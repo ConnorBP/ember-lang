@@ -47,7 +47,7 @@ use in our music system."
      with bit-identical output.
 3. **Tests in CTest:**
    - `filter_lab_selftest`: the analysis checks itself against analytic answers.
-   - `filter_lab_controls`: a textbook biquad must measure exactly right, and 14 deliberately broken scripts must
+   - `filter_lab_controls`: a textbook biquad must measure exactly right, and 19 deliberately broken scripts must
      each fail exactly the checks they should.
    - `filter_lab_howl`, `_cascade`, `_prism` and `_squelch`: each filter's spec at the quick tier.
    - CTest gates only exact outcomes. Time is printed and gated only on request (`--gate-time`), as the repo does
@@ -297,7 +297,7 @@ check slope      signal=ms Mode=1 Cutoff=8000 band=fc/16..fc/4 tol=0.3
 check resonance  signal=ms Mode=0 Cutoff=1000 Resonance=0..0.95/8 tol_db=0.3 tol_cents=5 tol_q=0.03
 check selfosc    Mode=0 Quality=1 Resonance=1.05 Cutoff=50..5000/9 tol_cents=25 level=-12..-1 onset=0.97..1.03
 check contrast   metric=thd signal=tone Mode=0 Cutoff=4000 Resonance=0.5 Drive=0.5 level=-24..-6/4 a=Character=0 b=Character=1 rule=classic_rises_late_clean
-check alias      Quality=1,2 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-50,-70
+check alias      Character=0 Quality=1,2 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-50,-70
 check dc         max_dbfs=-80
 check stability  scenario=torture seconds=10
 check denormal   Cutoff=20 silence=10
@@ -414,7 +414,7 @@ saturators are within 0.01 dB of linear.
 | `compress` | Resonance peak gain at a high level against a low level | Multisine at the two levels | The peak gain falls by at least `min_db`. |
 | `alias` | Aliasing of a driven sine | Spectrum, alias metric | At most `max_db`, given per `Quality` value. |
 | `dc` | Mean output | After excitation: with zero input, and with a zero-mean multisine | `max_dbfs` (default -80) in both cases. |
-| `stability` | The torture test (below) | Raw output | Every sample finite; peak at most +12 dBFS (4.0); every f64 in the `save_state` blob finite; after the input stops (at a non-oscillating resonance) the output is below -100 dBFS within 2 s. |
+| `stability` | The torture test (below) | Raw output | Every sample finite; peak at most max(4.0, 2 P_ref), where P_ref is the input's peak times the filter's net passband gain (Drive in, makeup out, `Output`), because a filter whose passband is linear by design (Howl Late, Prism) passes a driven input through; every f64 in the `save_state` blob finite; after the input stops (at a non-oscillating resonance) the output is below -100 dBFS within 2 s. |
 | `denormal` | Denormal hygiene with FTZ **off** | Loud noise for 1 s, then `silence` seconds of zeros at a low cutoff | No subnormal output sample and no subnormal f64 in the `save_state` blob from 1 s after the input stops. The time per block in silence against loud input is printed, and gated at 2x only with `--gate-time`. |
 | `zipper` | Parameter-change artefacts, three parts | (a) A host-style ramp: one change per 512-frame block, moving `param` across +/-2 octaves over 1 s, with a -12 dBFS sine at 300 Hz. Sideband energy at multiples of fs/512 (+/-2 bins) relative to the output. (b) A 4-octave jump. (c) A switch of every discrete parameter (`Mode`, `Character`, `Quality`) mid-note. | (a) At most -70 dB. (b) The output envelope overshoots the settled level by at most 1 dB. (c) The largest sample-to-sample step during the switch is at most 2x the largest step over the second before it. |
 | `glide` | Smoothing time | 63% rise time of the effective cutoff after a step: the measured pitch of a self-oscillation, or the response of a probe tone | `tau_ms` within `tol` (10%) at every rate. |
@@ -495,8 +495,10 @@ saturators are within 0.01 dB of linear.
 - Every generator is seeded (default seed 1, `--seed`).
 - Every analysis is f64.
 - A check's verdict never depends on wall time. Only `cpu` measures time, and it gates only with `--gate-time`.
-- Results are reproducible bit for bit on one machine. Between x86-64 and aarch64 they may differ in the last bits:
-  the ARM64 JIT's use of fused multiply-add is unverified. The tolerances cover that, and section 6.4 measures it.
+- Results are reproducible bit for bit on one machine. Across x86-64 and aarch64 they should match too: the JIT
+  emitters contain no fused multiply-add, and the interpreter and `ext_math.cpp` are built with
+  `-ffp-contract=off` (`CMakeLists.txt` 3062-3068). The lab does not rely on that (its tolerances cover
+  last-bit differences); the parity tests of option (b) confirm it under QEMU (section 6.3).
 
 ## 3. Filter script conventions (all four filters)
 
@@ -559,7 +561,7 @@ Each filter is one self-contained file (the VST path has no imports). Its sectio
 | `fl_tanh(x)` | x(27 + x^2) / (27 + 9x^2) for abs(x) < 3, else +/-1. This [3/2] Pade form meets +/-1 with zero slope at abs(x) = 3, so the clamp is C1. | Odd, monotonic and bounded. Not meant to equal tanh: the filters are specified by measured behaviour. |
 | `fl_tanh_d(x)` | The derivative of `fl_tanh`, for Newton steps (3.4) | |
 | `fl_limiter(x, g, c)` | x + c * fl_tanh((g - 1) x / c): gain g for small signals, unity slope plus an offset of c once limiting. This is the shape of the diode-limited gain stages measured by Stinchcombe (MS-20 study, section 5, figure 17). | |
-| `fl_flush(x)` | 0 if abs(x) < 1e-30, else x. Applied to every state variable once per block (cheap and deterministic), so states never decay into subnormals. | |
+| `fl_flush(x)` | 0 if abs(x) < 1e-30, else x. Applied to every state variable at the end of every tick, so states never decay into subnormals. Per sample, not per block: a per-block flush zeroes a decaying state at block-size-dependent positions and breaks `blocks` and `reload`. | |
 
 Only `+ - * /`, comparisons and the `as i64` truncation are used. JavaScript gets `Math.trunc` in the generator's
 output for the one cast.
@@ -580,13 +582,19 @@ output for the one cast.
 
 ### 3.5 Oversampling
 
-- **The filter.** A linear-phase FIR half-band filter from a Kaiser-windowed sinc, odd length 4m+3, so the combined
-  up and down delay is an integer number of base-rate samples.
+- **The filter.** A linear-phase FIR half-band filter from a Kaiser-windowed sinc, odd length 4m+3 (so the end taps
+  are non-zero and the combined up and down delay of the 2x stage, N - 1 samples at 2x, is a whole number of
+  base-rate samples).
 - **The design** comes from the lab's own `design-halfband` command, which prints Ember `const` lines. It is not
   taken from any library. Defaults:
-  - 2x: 47 taps, passband 0.42 fs, Kaiser beta 8;
-  - 4x: a second, shorter stage on top.
-- **Latency.** `get_latency()` reports the delay at the current `Quality` (0 at Eco).
+  - 2x: **71 taps, Kaiser beta 8**, passband edge 0.42 fs, stopband from 0.58 fs. Checked for this plan with a
+    windowed-sinc script: passband ripple 0.0007 dB, rejection 81.5 dB. (Kaiser's estimate gives about 63 to 67
+    taps for 80 dB over this transition; 67 taps measured 80.3 dB, too close to the limit, and 47 taps only 37 dB.)
+    Latency 35 base-rate samples (0.73 ms at 48 kHz).
+  - 4x: a second, much shorter stage between 2x and 4x, designed by the same command to the same 80 dB rule (its
+    transition band is far wider).
+- **Latency.** `get_latency()` reports the delay at the current `Quality` (0 at Eco), rounded to whole base-rate
+  samples where the 4x stage adds a fraction (the `latency` check allows 1 sample).
 - **The lab measures the half-band itself** with `Bypass=1`:
   - passband ripple at most 0.05 dB up to 0.42 fs;
   - image and alias rejection at least 80 dB;
@@ -607,7 +615,8 @@ output for the one cast.
   instead of misreading its state.
 - **Rate changes.** The glue keeps the last sample rate. On a change it recomputes the smoothing coefficient and the
   coefficients and keeps the states, so the filter re-tunes.
-- **Denormals.** `fl_flush` on every state once per block (3.3). The `denormal` check enforces it with FTZ off.
+- **Denormals.** `fl_flush` on every state at the end of every tick (3.3). The `denormal` check enforces it with FTZ
+  off.
 
 ## 4. The filters
 
@@ -615,6 +624,13 @@ Notation: s is normalized so that the model's integrator scale is 1. K is the lo
 Howl's two characters. All targets below are at 48 kHz unless the check sweeps rates. Linear checks run at -40 dBFS
 with Drive 0. A target missed in the build is a finding for review, never a silent change of tolerance; a deliberate
 change is recorded in section 10 with its reason.
+
+**Firm and provisional targets.** Linear targets (response, cutoff, slope, resonance, thresholds, self-oscillation
+pitch and onset) and qualitative rules (`monotonic`, `odd_over_even`, `contrast`, `compress`) are firm: they follow
+from the models and sources. Targets marked **(prov.)** depend on saturator scale constants and oversampling
+choices that are ours to make: the THD level windows at high drive and the alias limits. The filter's stage pins
+them at the first full-tier measurement, with renders, records the values in section 10, and from then on they
+gate like any other.
 
 ### 4.1 Howl (the MS-20 filters)
 
@@ -653,7 +669,10 @@ so the model and the script come from the same equations.
 - **Classic:** the forward gain stage Vo = fl_limiter(V3, g_c, c_c) / g_c inside the loop. The output itself is
   limited.
 - **Late:** the feedback stage only, feedback = K x fl_limiter(Vo, g_l, c_l) / g_l. The output is the clean second
-  state.
+  state. The feedback enters through the first capacitor (the s term of the denominator), so the limiter's
+  distortion is weighted by frequency and the passband stays clean, as in the study's figure 20. Late's passband is
+  therefore linear by design: at high drive it passes the driven input through, and the `stability` bound is
+  relative for that reason (2.8).
 - **The constants** g_c, c_c, g_l and c_l are design choices, chosen so that the THD targets below are met at the
   levels given. Starting points from the study's gains are g = 58 and g = 4, with c at one diode drop and three
   diode drops in normalized units.
@@ -684,8 +703,8 @@ Resonance (id 1) is the LP peak in series mode.
 | `selfosc` | Onset between Resonance 0.97 and 1.03. Pitch at Resonance 1.05 within 25 cents of Cutoff from 50 Hz to 5 kHz at 44.1, 48 and 96 kHz (Quality 1), and within 50 cents up to 10 kHz. RMS between -12 and -1 dBFS, steady within 0.5 dB. |
 | `contrast` `classic_rises_late_clean` | A tone at Cutoff/16 (Cutoff 4 kHz, tone 250 Hz), Resonance 0.5, Drive 0.5, input -24 to -6 dBFS. Classic: THD rises by at least 20 dB over that range and is at least -30 dB at -6 dBFS. Late: THD at most -60 dB at every level. This is the study's figure 20 as a test. |
 | `compress` | Both characters: at Resonance 0.9, the peak gain falls at least 3 dB from -40 to -6 dBFS input |
-| `thd` | Drive 0, tone at fc/8, Resonance 0: Late at most -60 dB at every level; Classic at most -40 dB at -24 dBFS. Drive 1, 0 dBFS: between -30 and -8 dB for both, and `monotonic=level,drive`. Late (symmetric): `odd_over_even=30`. |
-| `alias` | Tone 2.5 kHz at 0 dBFS, Cutoff 6 kHz, Resonance 0.7, Drive 1: Quality 1 at most -50 dB, Quality 2 at most -70 dB; Quality 0 printed only |
+| `thd` | Drive 0, tone at fc/8, Resonance 0: Late at most -60 dB at every level up to 0 dBFS; Classic at most -40 dB at -24 dBFS. Classic, tone at fc/8, Drive 1, 0 dBFS: between -30 and -8 dB (prov.). Late, tone at fc/2, Resonance 0.7 (where its limiter acts), Drive 1, 0 dBFS: at least -40 dB (prov.). `monotonic=level,drive` for Classic at fc/8 and Late at fc/2. Late (symmetric): `odd_over_even=30`. |
+| `alias` | Tone 2.5 kHz at 0 dBFS, Cutoff 6 kHz, Resonance 0.7, Drive 1, Classic: Quality 1 at most -50 dB, Quality 2 at most -70 dB (prov.); Quality 0 printed only |
 | Common | `dc` -80 dBFS; `stability`; `denormal`; `zipper`; `glide` 5 ms +/- 10%; `blocks`; `precision`; `channels`; `reload`; `rate_change`; `latency` |
 
 ### 4.2 Cascade (the transistor ladder)
@@ -722,7 +741,7 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
 | `resonance` | 0.3 dB, 5 cents, 3%. The passband loss 1/(1 + K) is within 0.3 dB at Comp 0. |
 | `selfosc` | Onset 0.97 to 1.03. Pitch within 20 cents from 50 Hz to 5 kHz (Quality 1, all rates), 50 cents to 10 kHz. RMS -15 to -3 dBFS. |
 | `compress` | 3 dB at Resonance 0.9, from -40 to -6 dBFS |
-| `thd` | Drive 0, -24 dBFS, fc/8, Resonance 0: at most -60 dB. Drive 1, 0 dBFS: -30 to -10 dB, monotonic. `odd_over_even=30`. |
+| `thd` | Drive 0, -24 dBFS, fc/8, Resonance 0: at most -60 dB. Drive 1, 0 dBFS: -30 to -10 dB (prov.), monotonic. `odd_over_even=30`. |
 | `alias` | As in 4.1 |
 | Common | As in 4.1 |
 
@@ -765,7 +784,7 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
 | `compress` | At Q 25, the peak falls at least 3 dB from -40 to -6 dBFS |
 | `thd` | Drive 0, -24 dBFS: at most -60 dB |
 | `zipper` (c) | Includes a 10 ms Morph sweep from 0 to 1: no click under the (c) rule |
-| `alias` | As in 4.1, at Quality 1 |
+| `alias` | As in 4.1, at Quality 1 (prov.) |
 | Common | As in 4.1 |
 
 ### 4.4 Squelch (the diode ladder, TB-303 configuration)
@@ -859,29 +878,35 @@ u = x - K y4,   output y4
 ### 5.3 Mutants (each must fail exactly the listed checks)
 
 Each mutant is a small edit of a correct filter or control, kept in `tests/filter_lab/controls/`. Its spec lists
-`expect <check> FAIL` for every **F** below and `expect <check> PASS` for every **P**; a "-" is not run. A mutant
-that fails an unexpected check, or passes an expected failure, fails `filter_lab_controls`.
+`expect <check> FAIL` for every check under "Must fail" and `expect <check> PASS` for every check under "Must pass".
+Checks in neither list are not run for that mutant. A mutant that fails an unexpected check, or passes an expected
+failure, fails `filter_lab_controls`. Together the mutants make every check in 2.8 except `cpu` fail at least once.
 
-| Mutant (based on) | Edit | response | cutoff | slope | resonance | selfosc | stability | denormal | dc | zipper | glide | blocks | channels | reload | latency | alias |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `m_noprewarp` (Howl Late, Eco) | g = pi fc / fs, no tangent | F | F | P | - | F | P | P | P | - | - | P | - | P | - | - |
-| `m_3pole` (Cascade) | Three stages | F | F | F | F | F | - | P | P | - | - | P | - | P | - | - |
-| `m_kscale` (Cascade) | K = 0.9 x Resonance x K_crit | F | P | P | F | F | - | P | P | - | - | P | - | P | - | - |
-| `m_nosat` (Cascade) | Saturators removed (linear) | P | P | P | P | F | F | - | P | - | - | P | - | P | - | - |
-| `m_noflush` (one-pole) | No `fl_flush` | P | P | P | - | - | P | F | P | - | - | P | P | P | - | - |
-| `m_dc` (Howl Classic) | Asymmetry kept, no DC blocker | - | - | - | - | - | P | P | F | - | - | P | - | P | - | - |
-| `m_blocksmooth` (Prism) | Smoothing once per block | P | P | P | P | - | P | P | P | F | - | F | P | P | - | - |
-| `m_nosmooth` (a DF1 biquad) | Coefficients step at each change | P | P | P | - | - | P | P | P | F | F | P | P | P | - | - |
-| `m_fixedsmooth` (Cascade) | Smoothing coefficient 0.005 per sample, whatever the rate | P | P | P | - | - | P | P | P | - | F | P | P | P | - | - |
-| `m_savepartial` (Squelch) | `save_state` omits y3 | P | P | P | - | - | P | P | P | - | - | P | P | F | - | - |
-| `m_sharedstate` (Prism) | One state for all channels | P (mono) | P | P | - | - | P | P | P | - | - | P | F | P | - | - |
-| `m_noclamp` (Howl Late) | Effective cutoff not clamped under CV | P | P | P | P | - | F | - | P | - | - | P | - | P | - | - |
-| `m_latency0` (delay8) | Reports 0 | - | - | - | - | - | - | - | - | - | - | P | - | P | F | - |
-| `m_no_os` (Howl, Quality 1) | Oversampler skipped (runs at 1x) | - | - | - | - | - | P | - | P | - | - | P | - | P | - | F |
+| # | Mutant (based on) | Edit | Must fail | Must pass |
+|---|---|---|---|---|
+| 1 | `m_noprewarp` (Howl Late, Eco) | g = pi fc / fs, no tangent | response, cutoff, selfosc | slope, stability, denormal, dc, blocks, reload |
+| 2 | `m_3pole` (Cascade) | Three stages | response, cutoff, slope, resonance, selfosc | denormal, dc, blocks, reload |
+| 3 | `m_kscale` (Cascade) | K = 0.9 x Resonance x K_crit | response, resonance, selfosc | cutoff (at Resonance 0), slope, dc, blocks, reload |
+| 4 | `m_nosat` (Cascade) | Saturators removed (linear) | selfosc, stability, compress, thd | response, cutoff, slope, resonance, dc, blocks, reload |
+| 5 | `m_asym` (Cascade) | Stage saturator fl_tanh(v) + 0.05 v^2 / (1 + v^2): even harmonics at high level, unchanged slope at 0 | thd (`odd_over_even`) | response, cutoff, slope, blocks |
+| 6 | `m_noflush` (one-pole) | No `fl_flush` | denormal | response, cutoff, slope, stability, dc, blocks, channels, reload |
+| 7 | `m_dc` (Cascade) | Adds 1e-3 to the first stage's input sum | dc | response, stability, blocks, reload |
+| 8 | `m_blocksmooth` (Prism) | Smoothers advanced once per block by a^frames (right time constant, staircase steps) | zipper, blocks | response, cutoff, slope, resonance, stability, denormal, dc, channels, reload |
+| 9 | `m_nosmooth` (a DF1 biquad) | Coefficients step at each change | zipper, glide | response, cutoff, slope, stability, denormal, dc, blocks, channels, reload |
+| 10 | `m_fixedsmooth` (Cascade) | Smoothing coefficient 0.005 per sample, whatever the rate | glide | response, cutoff, slope, stability, denormal, dc, blocks, channels, reload |
+| 11 | `m_ratecache` (Howl Late) | The sample rate is read on the first block only | rate_change | response, cutoff, selfosc, blocks, reload (each starts a fresh plan) |
+| 12 | `m_savepartial` (Squelch) | `save_state` omits y3 | reload | response, cutoff, slope, stability, denormal, dc, blocks, channels |
+| 13 | `m_sharedstate` (Prism) | One state for all channels | channels | response, cutoff, slope (these three run with `channels=1` in this spec) |
+| 14 | `m_pathsplit` (one-pole) | `process_f64` uses g = pi fc / fs; `process_f32` is correct | precision | response, cutoff, slope, blocks, channels, reload (all on the f32 path) |
+| 15 | `m_noclamp` (Howl Late) | Effective cutoff not clamped under CV | stability | response, cutoff, slope, resonance, dc, blocks, reload |
+| 16 | `m_noRfloor` (Prism) | Below Resonance 0.9 unchanged; above it R falls linearly to 0 at Resonance 1 | resonance (its sweep reaches 0.95), nonosc | response (grid tops at 0.9), cutoff, slope, dc, blocks |
+| 17 | `m_fwdlimit` (Howl Late) | Late's limiter moved into the forward path (Classic's position), Late's equations otherwise kept | contrast | response, cutoff, slope, resonance, blocks |
+| 18 | `m_latency0` (delay8) | `get_latency` reports 0 | latency | blocks, reload |
+| 19 | `m_no_os` (Howl Classic) | `Quality=1` runs the 1x path with 1x coefficients | alias, response (at Quality 1 the `tpt` model expects fs_int = 2 fs) | stability, dc, blocks, reload |
 
-A mutant must fail **exactly** its listed F checks and pass its P checks. The P columns are part of the contract: a check that cannot
-tell a broken filter from a good one on an unrelated property is suspect. If a P turns out to be impossible for a
-sound reason (an F that cascades), the reason goes in the spec as a comment, and the column changes to "-".
+The "Must pass" lists are part of the contract: a check that cannot tell a broken filter from a good one on an
+unrelated property is suspect. If a listed pass turns out to be impossible for a sound reason (a failure that
+cascades), the reason goes in the spec as a comment and the check leaves the list.
 
 ## 6. Integration with the console's music (plan only; the user chooses)
 
@@ -1026,7 +1051,7 @@ filter is wanted quickly and no more will follow.
 | Stage | Work | Done when |
 |---|---|---|
 | L0 | `plan_runner.hpp` and `denormal_guard.hpp`. `vst_dsp_harness` and `vst3_ember_processor.cpp` switch to them. | `vst_dsp_harness` prints the same lines (every `max_diff=0`). The VST stress tests that build on this machine pass. |
-| L1 | The lab: spec, signals, FFT, estimators, models, checks, report, CLI, `selftest`; controls and mutants (5.2, 5.3); CTest `filter_lab_selftest` and `filter_lab_controls`. | Both tests pass. The biquad control is within 0.001 dB. Every mutant fails exactly its F columns. `docs/FILTER_LAB.md` written. |
+| L1 | The lab: spec, signals, FFT, estimators, models, checks, report, CLI, `selftest`; controls and mutants (5.2, 5.3); CTest `filter_lab_selftest` and `filter_lab_controls`. | Both tests pass. The biquad control is within 0.001 dB. Every mutant fails exactly its "Must fail" checks and passes its "Must pass" checks. `docs/FILTER_LAB.md` written. |
 | F1 | Howl: Late first (the textbook OTA form), then Classic, then the HP and series modes. `howl.flab`; renders. | `filter_lab_howl` passes at the quick tier. The full tier report is reviewed. D5 and D6 go to the user with the renders. |
 | F2 | Cascade. | `filter_lab_cascade` |
 | F3 | Prism. | `filter_lab_prism` |
