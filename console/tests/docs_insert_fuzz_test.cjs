@@ -31,6 +31,7 @@ const SHIPPED_REFUSALS = {
   'tidewatch.ember': { call: 3585, decl: 106378 },
   'sunward.ember': { call: 4220, decl: 115742 },
   'updraft.ember': { call: 3349, decl: 60690 },
+  'glasskey_hall.ember': { call: 4229, decl: 79577 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

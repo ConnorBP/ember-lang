@@ -2401,7 +2401,7 @@ fn title_options_tick() {
 fn title_options_draw() {
     ui_hall_backdrop(0);
     ui_text_shadow_c("OPTIONS", 8, GLOW, EMBER);
-    ui_panel(14, 26, 132, 78, STEEL);
+    ui_panel(14, 24, 132, 90, STEEL);
     let vol: i64 = sv_volume();
     color(g_opt_row == 0 ? GLOW : FOG);
     cursor(24, 33);
@@ -2432,16 +2432,18 @@ fn title_options_draw() {
     color(g_opt_row == 2 ? GLOW : DUSK);
     rect(24 + (ph * 100) / 30, 70, 12, 8);
     if (g_opt_row == 2) {
-        ui_text_c("LEFT/RIGHT UNTIL THE BAR LANDS", 82, FROST);
-        ui_text_c("WITH THE CLICK", 90, FROST);
+        ui_text_c("LEFT/RIGHT UNTIL THE BAR LANDS", 84, FROST);
+        ui_text_c("WITH THE CLICK", 92, FROST);
     } else {
-        ui_text_c("OFFSET: FOR SLOW SPEAKERS", 90, STEEL);
+        ui_text_c("OFFSET: FOR SLOW SPEAKERS", 88, STEEL);
     }
-    ui_menu_row("BACK", 96 + 0, g_opt_row == 3);
+    ui_menu_row("BACK", 102, g_opt_row == 3);
     if (g_opt_row == 0) { ui_arrow(16, 33, AMBER); }
     if (g_opt_row == 1) { ui_arrow(16, 46, AMBER); }
     if (g_opt_row == 2) { ui_arrow(16, 59, AMBER); }
-    ui_text_c("LEFT RIGHT: CHANGE  B: BACK", 134, STEEL);
+    color(NIGHT);
+    rect(0, 126, 160, 18);
+    ui_text_c("LEFT RIGHT: CHANGE  B: BACK", 132, STEEL);
 }
 
 // ---- the erase prompt (NEW GAME over a save with progress): NO is the default; YES needs A held alone for ERASE_HOLD ticks ----
