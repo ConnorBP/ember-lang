@@ -100,8 +100,17 @@ public:
         const int64_t ns = fns_[root.slot].cost / 10;
         out_.cost = ns;
         if (ns > kShaderPixelCostLimit) {
-            err(root.loc, "this shader may take " + std::to_string(ns) + " ns for one pixel in the worst case; the limit is " +
-                              std::to_string(kShaderPixelCostLimit) + ". Lower the loops, or the helpers they call");
+            std::string m = "this shader may take " + std::to_string(ns) + " ns for one pixel in the worst case; the limit is " +
+                            std::to_string(kShaderPixelCostLimit) + " ns.";
+            if (loop_lines_.size() >= 2) {
+                m += " The loops in lines ";
+                for (size_t i = 0; i < loop_lines_.size(); ++i)
+                    m += (i ? (i + 1 == loop_lines_.size() ? " and " : ", ") : "") + std::to_string(loop_lines_[i]);
+                m += " multiply: lower one of them";
+            } else if (loop_lines_.size() == 1) {
+                m += " The loop in line " + std::to_string(loop_lines_[0]) + " is most of it: lower it";
+            }
+            err(loop_lines_.empty() ? root.loc : Loc{loop_lines_[0], 1}, m);
             return false;
         }
         if (ns > kShaderPixelCostHint)
@@ -137,6 +146,7 @@ private:
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
     int64_t cost_ = 0;                            // tenths of ns of the function being written
+    std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
 
     static std::string sanitize(const std::string& s) {
         std::string r;
@@ -381,6 +391,7 @@ private:
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
                         std::to_string(b) + (gt == "uint" ? "u" : "") + "; " + v + " += " + std::to_string(c) + (gt == "uint" ? "u" : "") + ") {\n";
+        if (trips > 1) loop_lines_.push_back(l.line);
         const int64_t c0 = cost_;
         s += block(f.body, d + 1, is_root);
         const int64_t body = cost_ - c0 + kCostStep;

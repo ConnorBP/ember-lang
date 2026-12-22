@@ -84,14 +84,14 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                 }
                 auto* id = dynamic_cast<Ident*>(c->args.back().get());
                 if (!id) {
-                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`"});
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked @shader"});
                     return;
                 }
                 auto si = shader_index.find(id->name);
                 if (si == shader_index.end()) {
-                    const std::string what = user.count(id->name) ? "a function, but it is not marked `@shader`"
-                                                                  : (global_names.count(id->name) ? "a number" : "not a function marked `@shader`");
-                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`; `" + id->name + "` is " + what});
+                    const std::string what = user.count(id->name) ? "a function, but it is not marked @shader"
+                                                                  : (global_names.count(id->name) ? "a number" : "not a function marked @shader");
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked @shader; `" + id->name + "` is " + what});
                     return;
                 }
                 const Loc l = c->loc;

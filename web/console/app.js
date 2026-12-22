@@ -2093,7 +2093,7 @@
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
-      const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }); });
+      const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }, M); });
       if (d0 !== ABORT) updateBlChip(d, now);
       if (r === true) drew = true;
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);

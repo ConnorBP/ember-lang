@@ -170,11 +170,15 @@
 
   // ------------------------------------------------------------------ the pipeline
   // create(canvas, {preserve}) -> { draw(st), setPalette(pal64), setLook(P, floor), status(), gl }
+  //   (opts.webgl2 === false: WebGL1 only; result.gl2 says which context it got; result.setOverride(idxTex, lvlTex): see below)
   //   st = { fb: Uint8Array(23040), level: 0..100, plane: Uint8Array(23040) | null, s, fx, glow (0..1), gain (0..1, default 1), today }
   EPD.create = function (canvas, opts) {
     opts = opts || {};
-    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false,
-                                            preserveDrawingBuffer: !!opts.preserve });
+    // WebGL2 first (plan_GPU_SHADERS 4.6): the pipeline below is GLSL ES 1.00 and runs in it unchanged, and the cart's @shader
+    // functions need it (web/console/shader.js). `opts.webgl2 === false` keeps the old WebGL1 context.
+    const ctxOpts = { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: !!opts.preserve };
+    const gl2 = opts.webgl2 === false ? null : canvas.getContext('webgl2', ctxOpts);
+    const gl = gl2 || canvas.getContext('webgl', ctxOpts);
     if (!gl) return null;
     const log = [];
     function sh(type, src) {
@@ -222,6 +226,7 @@
     const bloomOk = A.ok && B.ok && C.ok && D.ok;           // incomplete: composite without bloom
     const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
     let pal = null, look = null, w1 = null, w2 = null;
+    let ovIdx = null, ovLvl = null;                          // the cart's picture already on the GPU (setOverride)
     const lutBytes = new Uint8Array(16 * 256 * 4);
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
@@ -248,22 +253,26 @@
       gl.uniform1f(pB.u.u_w0, w[0]); gl.uniform4f(pB.u.u_w, w[1], w[2], w[3], w[4]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    // Two 160x144 RGBA8 textures of this context holding the colour index and the light in the red channel (EPS.create(...).render):
+    // draw() then reads them instead of uploading st.fb and st.plane. setOverride(null, null) goes back to the uploads.
+    function setOverride(idx, lvl) { ovIdx = idx; ovLvl = lvl; }
     function draw(st) {
       const s = st.s | 0, level = Math.max(0, Math.min(100, st.level | 0));
-      bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb);
+      const tI = ovIdx || tIdx, tL = ovLvl || tLvl;
+      if (!ovIdx) { bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb); }
       if (st.today) {                                         // today's shader: palette only, no backlight
         into(null); gl.useProgram(pT.p);
-        bind(0, tIdx); bind(1, tPal);
+        bind(0, tI); bind(1, tPal);
         gl.uniform1i(pT.u.u_idx, 0); gl.uniform1i(pT.u.u_pal, 1);
         gl.uniform1f(pT.u.u_s, s); gl.uniform1f(pT.u.u_h, H * s); gl.uniform1f(pT.u.u_fx, st.fx ? 1 : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         return;
       }
-      if (st.plane) { bind(2, tLvl); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.plane); }
+      if (st.plane && !ovLvl) { bind(2, tLvl); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.plane); }
       const P = look.P, glow = st.glow === undefined ? 1 : st.glow;
       const k1 = P.k1 * glow, k2 = P.k2 * glow;
       const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0), wide = bloom && k2 > 0;
-      bind(0, tIdx); bind(1, tLut); bind(2, tLvl);
+      bind(0, tI); bind(1, tLut); bind(2, tL);
       if (bloom) {
         into(A); gl.useProgram(pE.p); cellUniforms(pE, level, st.plane);       // P1
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -275,7 +284,7 @@
         }
       }
       into(null); gl.useProgram(pC.p);                                          // P6
-      bind(0, tIdx); bind(1, tLut); bind(2, tLvl);
+      bind(0, tI); bind(1, tLut); bind(2, tL);
       bind(3, bloom ? A.t : black); bind(4, wide ? D.t : black);
       cellUniforms(pC, level, st.plane);
       gl.uniform1i(pC.u.u_b1, 3); gl.uniform1i(pC.u.u_b2, 4);
@@ -291,6 +300,6 @@
                renderer: d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
                highp: !!gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision, log: log };
     }
-    return { gl: gl, draw: draw, setPalette: setPalette, setLook: setLook, status: status, lut: lutBytes };
+    return { gl: gl, gl2: !!gl2, draw: draw, setPalette: setPalette, setLook: setLook, setOverride: setOverride, status: status, lut: lutBytes };
   };
 })();

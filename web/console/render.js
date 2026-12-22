@@ -457,7 +457,51 @@
     // The app's per-frame call. fb: the 160x144 index bytes. Draws only when something changed (spec 7.4): the
     // framebuffer bytes, the level, the prefs or the size; Calm keeps drawing while its slew or gain is moving.
     // Returns true when a frame was presented.
-    function draw(fb, disp) {
+    // ---- the cart's @shader functions on the GPU (web/console/shader.js, plan_GPU_SHADERS 4.6) ----------
+    // With a WebGL2 context the core is told to leave the shader pixels as holes (ec_shade_host) and this draws them. Any
+    // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
+    let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '';
+    function setHost(M, on) {
+      if (!M || typeof M._ec_shade_host !== 'function') return;
+      if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
+    }
+    function shadeDraw(M, disp) {                           // true when it drew the shader frame
+      const ok = mode === 'gl' && pipe && pipe.gl2 && !pipe.gl.isContextLost() && window.EPS && typeof M._ec_shade_count === 'function';
+      if (!ok) { setHost(M, false); return false; }
+      if (!eps && !epsTried) {
+        epsTried = true;
+        try { eps = EPS.create(pipe.gl); } catch (e) { eps = null; }
+        epsState = EPS.newState();
+      }
+      if (!eps) { setHost(M, false); return false; }
+      setHost(M, true);
+      const n = M._ec_shade_count();
+      if (n <= 0) { if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
+      let calls;
+      try { calls = EPS.frame(M, eps, epsState); } catch (e) { shadeErr = String(e); calls = null; }
+      if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; eps = null; setHost(M, false); pipe.setOverride(null, null); return false; }
+      const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+      const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
+      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls });
+      pipe.setOverride(t.idx, t.lvl);
+      shadeActive = true;
+      if (calm) {                                           // the limiter and the slew read the picture on the CPU
+        const r = eps.readBack();
+        lastFb.set(r.idx); if (pl) { planeOn = true; lastPlane.set(r.lvl); }
+      }
+      return true;
+    }
+    let shadeActive = false;
+    function draw(fb, disp, M) {
+      if (M && shadeDraw(M, disp)) {                        // a shader frame: always presented, the picture moves with `frame`
+        if (disp) setLevel(disp.level);
+        const pl = !!(disp && disp.plane);
+        if (pl !== planeOn) planeOn = pl;
+        haveFb = true;
+        present(true);
+        return true;
+      }
+      if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }
       if (disp) setLevel(disp.level);                        // the cart's display block (app.js display())
       let changed = false;
       const plane = disp && disp.plane ? disp.plane : null;
