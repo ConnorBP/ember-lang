@@ -513,7 +513,7 @@ option(EMBER_BUILD_VST3 "Build the Ember VST3 audio plugin wrapper" ON)
 set(EMBER_VST3_SDK_DIR "" CACHE PATH "Optional path to external Steinberg VST3 SDK")
 if(EMBER_BUILD_VST3)
     # Static libs linked into the .vst3 shared library module must be PIC on POSIX.
-    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math
+    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
         PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(EMBER_VST3_SDK_DIR AND EXISTS "${EMBER_VST3_SDK_DIR}/CMakeLists.txt")
         set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)

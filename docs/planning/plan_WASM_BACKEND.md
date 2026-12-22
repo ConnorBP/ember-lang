@@ -650,7 +650,81 @@ Each stage is one or more commits and is reviewed before the next. W and N can r
 
 ## 10. Results
 
-To be filled in by the stages.
+### 10.1 N0 and the first native speed-up (2026-12-22)
+
+**The tool.** `tools/filter_bench/main.cpp` (target `filter_bench`, built with `EMBER_FILTER_LAB`). It compiles a filter script the way the VST wrapper does (`EmberVst3::ProcessPlan`), runs it over 512-frame blocks and prints ns a sample, percent of one core at 48 kHz, median and p99 per block, the output hash, the level per lane and a C++ biquad baseline. Options: `--scene 0|1` (scene 1 automates the knobs and flips Quality for a tenth of the run), `--quality`, `--lanes`, `--f64`, `--opts`, `--frames N` (fixed length, for counting), `--dir`, `--script`, `--seconds`, `--dump DIR`, `--ir DIR`. It prints the cpufreq governor and clocks, because a figure without a clock is not a figure. `tools/filter_bench/count_insns.sh` counts aarch64 instructions a sample under QEMU (the difference of two runs of different length). `tools/filter_bench/ref_hashes.sh` prints the bench hashes and the `filter_lab render` WAV hashes that every change here is compared against.
+
+**The deliverable.** `/home/connor/music_work/filter_bench/{before,after}/` holds an aarch64 binary built with the old-glibc recipe (needs GLIBC 2.27 or older), an x64 binary, the four scripts and `RUN.txt`. The command on the device is `taskset -c N ./filter_bench --dir scripts --seconds 5`; the `after` binary uses the new audio path by default and `--opts none` gives the old code.
+
+**What changed.** All of it is switched by `CodeGenCtx::audio` (set only by the wrapper's compile, `audio_pipeline.cpp`), so carts and every other compile are unchanged. The words of `--opts` (and the environment variable `EMBER_AUDIO_JIT`; `default` is all of them):
+
+| Word | What it does |
+|---|---|
+| `passes` | the IR passes: inline, ssa, constprop, forward, copyprop, instcombine, cse, gvn, licm, lsr, bounds-elim, boolbranch, dce, dse, simplifycfg, spill_elim, peephole. No pass reorders or fuses a float operation |
+| `regalloc` | the existing integer register allocator |
+| `inline` | whole-module inlining (no effect without `passes`) |
+| `samples` | `audio_load_sample` and `audio_store_sample` (f32 and f64) emitted inline, with the native's own guards (null context, precision, channel and index range, null buffer or channel pointer give 0 or no store). Marked by `NativeSig::intrinsic`, set by `ember_ext_audio`; the offsets are in `src/audio_abi.hpp` with static asserts against `AudioContext` |
+| `forward` | a value just produced in x9 or v0 is not reloaded (ARM64) |
+| `operands` | no operand shuffles; immediate forms for add, sub, compare (ARM64) |
+| `cmpbr` | a single-use compare feeding its block's branch becomes compare and conditional branch (ARM64 and x64) |
+| `index` | a global fixed array element becomes one scaled indexed load or store (ARM64) |
+| `layout` | no jump to the next block; `cbz` and `cbnz` fall through (ARM64 and x64) |
+| `framesp` | frame slots beyond the 9-bit offset reach use one SP-relative instruction, not two (ARM64) |
+
+The `boolbranch` pass is new (`extensions/opt`): `while (c)` and `if (c)` on a comparison lowered to a compare, a compare of that with false, and a branch; the pass turns it into one branch with the targets swapped.
+
+**Bit for bit.** Every configuration in the tables gives one hash per filter and quality (all 8 filter and quality pairs, each hash seen in every configuration). `ref_hashes.sh` (4 filters, Quality 0 and 1, scenes 0 and 1, three lanes, f64, and the `filter_lab render` WAV hashes at two settings) is identical before and after, on x64 and on aarch64 under QEMU. With the options off, the emitted code of `hello.ember` and `self_hosted/parse.ember` has the same size in every function as a build of the commit before this work and differs only in the embedded absolute addresses (two different binaries).
+
+**aarch64 instructions a sample under QEMU (cortex-a35), one lane, each option alone against `none`.**
+
+| Option | Howl q0 | Howl q1 | Cascade q0 | Cascade q1 | Prism q0 | Prism q1 | Squelch q0 | Squelch q1 |
+|---|---|---|---|---|---|---|---|---|
+| none (before) | 6,436 | 18,711 | 8,416 | 22,654 | 7,252 | 19,158 | 10,847 | 27,467 |
+| passes | 4,914 | 14,371 | 6,545 | 17,635 | 5,410 | 14,543 | 8,374 | 21,240 |
+| regalloc | 6,257 | 18,059 | 8,217 | 21,959 | 7,090 | 18,543 | 10,611 | 26,702 |
+| passes, regalloc, inline | 4,849 | 13,266 | 6,473 | 16,500 | 5,378 | 13,495 | 8,305 | 20,106 |
+| samples | 6,394 | 18,669 | 8,377 | 22,615 | 7,212 | 19,117 | 10,804 | 27,425 |
+| forward | 6,093 | 17,325 | 7,934 | 20,989 | 6,890 | 17,793 | 10,175 | 25,420 |
+| operands | 6,218 | 17,425 | 8,146 | 21,272 | 7,002 | 17,857 | 10,590 | 26,105 |
+| cmpbr | 5,955 | 16,930 | 7,858 | 20,713 | 6,698 | 17,339 | 10,307 | 25,566 |
+| index | 6,157 | 17,774 | 8,068 | 21,565 | 6,975 | 18,216 | 10,343 | 26,087 |
+| layout | 6,420 | 18,614 | 8,403 | 22,558 | 7,211 | 19,034 | 10,830 | 27,369 |
+| framesp | 5,660 | 16,928 | 7,410 | 20,403 | 6,534 | 17,523 | 9,320 | 24,181 |
+| **default (all)** | **3,649** | **9,073** | **4,844** | **11,428** | **4,135** | **9,363** | **6,117** | **13,914** |
+
+The options help each other (a value forwarded in x9 only helps once the operand shuffles are gone), so the alone figures do not add up: all together is 1.7 to 2.1 times fewer instructions at Quality 1 (Howl 2.06x, Cascade 1.98x, Prism 2.05x, Squelch 1.97x) and 1.7 to 1.8x at Quality 0. The C++ floor is 1,357 to 2,134 a sample at Quality 1, so at Quality 1 the Ember path is now 6.5 to 6.9 times the floor, down from 13 to 14 times; the target of 1.6 is not reached (section 10.3).
+
+**x64, ns a sample, one lane, pinned to one core, the host busy (load average 12 to 25 during the runs, so the last digit is noise; best of two).**
+
+| Option | Howl q0 | Howl q1 | Cascade q0 | Cascade q1 | Prism q0 | Prism q1 | Squelch q0 | Squelch q1 |
+|---|---|---|---|---|---|---|---|---|
+| none (before) | 833 | 2,010 | 1,193 | 2,673 | 995 | 2,100 | 1,782 | 3,747 |
+| passes | 665 | 1,621 | 914 | 2,111 | 839 | 1,748 | 1,285 | 2,759 |
+| regalloc | 759 | 1,808 | 1,054 | 2,422 | 950 | 1,916 | 1,684 | 3,465 |
+| passes, regalloc, inline | 666 | 1,570 | 935 | 2,101 | 704 | 1,616 | 1,252 | 2,872 |
+| samples | 757 | 1,922 | 1,096 | 2,600 | 938 | 2,051 | 1,684 | 3,738 |
+| cmpbr | 731 | 1,785 | 1,058 | 2,441 | 906 | 1,903 | 1,656 | 3,593 |
+| layout | 762 | 1,908 | 1,098 | 2,570 | 932 | 2,040 | 1,706 | 3,747 |
+| **default (all)** | **630** | **1,436** | **878** | **1,942** | **792** | **1,566** | **1,301** | **2,782** |
+
+Percent of one core at 48 kHz is ns a sample times 0.048 (Howl Quality 1: 9.6% before, 6.9% after, one lane). The C++ biquad baseline is 2.5 ns. x64 gains less (1.3 to 1.4x at Quality 1) because the x64 emitter keeps the same frame-home design and only rax and xmm0 forward; the floats never get registers.
+
+**Device.** Not measured; the main session runs it (`RUN.txt`). The instruction counts above are a bound on the work, not cycles: the A35 is in-order and a store followed by a load of the same slot stalls, so the frame-home style costs more cycles than instructions on the device.
+
+### 10.2 Controls
+
+- `ctest -R 'vst|filter|emit|thin|jit'`: 25 of 25 pass before and after (`filter_lab_howl`, `cascade`, `prism`, `squelch` included).
+- The hand-run `filter_lab` specs under QEMU used the ARM64 build with `EMBER_AUDIO_JIT=default` for the reference renders (the same WAV hashes as before).
+- Each ARM64 and x64 option is gated by a flag the wrapper alone sets; carts compile as before.
+
+### 10.3 Left on the table
+
+- **Float registers.** ARM64 and x64 allocate no floats. Every float is stored to its frame home and reloaded (about a third of the remaining instructions). This is the largest item and the one that closes most of the distance to 1.6 times the floor. On x64 there is no callee-saved xmm, so values live across a call must stay in memory; leaf inlined loops can use them.
+- **Budget and depth checks** (about 9 and 14 instructions) at every entry and back-edge, not yet removable inside the audio ABI without changing trap behaviour.
+- **The half-band loops** (`hb_downsample`, `hb_upsample`: about half of Howl's Quality 1 count) are still 60 or more instructions a tap; loop work (5.5) and the folded half-band (S1) go after them.
+- **The libm natives** (`tanh`, `exp`, `log`, `tan`): about 5% of the count, and a bit-for-bit risk, left to S1's own versions in Ember.
+- **x64 operands.** The VReg form of an x64 binary operation still pushes and pops.
+- **Device cycles**, and a check with the clock locked.
 
 ## 11. Risks
 

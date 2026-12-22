@@ -9,6 +9,7 @@
 // byte-identity. The peephole + AbsFixup/native-fixup lists are correct so the
 // .em serializer + Stage 1 peephole compose with the IR path.
 
+#include "audio_abi.hpp"
 #include "thin_emit.hpp"
 #include "codegen.hpp"    // CodeGenCtx, GlobalsBlock, ObfOptions
 #include "engine.hpp"     // CompiledFn, CompiledNativeBinding
@@ -2749,6 +2750,7 @@ struct EmitCtx {
             }
         }
 
+        if (ctx.audio.cmp_branch) compute_use_counts();
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];
@@ -2792,11 +2794,34 @@ struct EmitCtx {
                     blk.term.kind == TermKind::Return) {
                     continue;
                 }
+                // audio.inline_samples: the DepthCheck of an inlined native has no call to guard
+                if (in.op == ThinOp::DepthCheck && ii + 1 < blk.instrs.size() && intrinsic_of(blk.instrs[ii + 1]) != NativeIntrinsic::None)
+                    continue;
+                // audio.cmp_branch: an integer compare that only feeds this block's branch
+                if (ctx.audio.cmp_branch && ii + 1 == blk.instrs.size() && blk.term.kind == TermKind::Branch &&
+                    in.op == ThinOp::Cmp && in.dst != 0 && in.dst == blk.term.cond && use_count(in.dst) == 1 &&
+                    !(in.meta.is_f32 != 0 || (in.meta.type && in.meta.type->is_float()))) {
+                    const uint8_t cc = emit_int_cmp_flags(in);
+                    const Cond c = Cond(cc);
+                    const Cond inv = Cond(cc ^ 1);
+                    const uint32_t nxt = bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u;
+                    if (ctx.audio.layout && blk.term.false_target == nxt) {
+                        e.jcc(c, label_for(blk.term.target, "branch target"));
+                    } else if (ctx.audio.layout && blk.term.target == nxt) {
+                        e.jcc(inv, label_for(blk.term.false_target, "branch false target"));
+                    } else {
+                        e.jcc(c, label_for(blk.term.target, "branch target"));
+                        e.jmp(label_for(blk.term.false_target, "branch false target"));
+                    }
+                    rax_vreg = 0; xmm0_vreg = 0;
+                    tail_unit_emitted = true;   // the terminator is done
+                    break;
+                }
                 emit_instr(in);
                 home_after_def(in);
             }
             if (!tail_unit_emitted)
-                emit_term(blk.term);
+                emit_term(blk.term, bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u);
         }
 
         // resolve label fixups
@@ -2864,9 +2889,11 @@ struct EmitCtx {
     }
 
     // ─── term emission ───
-    void emit_term(const ThinTerm& term) {
+    void emit_term(const ThinTerm& term, uint32_t next_id = ~0u) {
+        const bool layout = ctx.audio.layout;
         switch (term.kind) {
         case TermKind::Jmp:
+            if (layout && term.target == next_id) break;
             e.jmp(label_for(term.target, "jump target"));
             break;
         case TermKind::Branch: {
@@ -2874,8 +2901,13 @@ struct EmitCtx {
             load_int_vreg(term.cond);
             e.cmp_reg_imm32(Reg::rax, 0);
             // cond true -> target; cond false -> false_target
-            e.jcc(Cond::ne, label_for(term.target, "branch target"));  // if true, jump to true-target
-            e.jmp(label_for(term.false_target, "branch false target"));  // else jump to false-target
+            if (layout && term.target == next_id) {
+                e.jcc(Cond::e, label_for(term.false_target, "branch false target"));
+            } else {
+                e.jcc(Cond::ne, label_for(term.target, "branch target"));  // if true, jump to true-target
+                if (!(layout && term.false_target == next_id))
+                    e.jmp(label_for(term.false_target, "branch false target"));  // else jump to false-target
+            }
             break;
         }
         case TermKind::Return:
@@ -3584,6 +3616,9 @@ struct EmitCtx {
 
         // ── calls ──
         case ThinOp::CallNative:
+            if (const NativeIntrinsic k = intrinsic_of(in); k != NativeIntrinsic::None) { emit_inline_sample(in, k); break; }
+            emit_call(in);
+            break;
         case ThinOp::CallScript:
         case ThinOp::CallIndirect:
         case ThinOp::CallCrossModule:
@@ -4046,11 +4081,133 @@ struct EmitCtx {
     }
 
     // ─── compare (cmp + setcc + movzx) ───
+    // ─── audio.* helpers ───
+    std::unordered_map<VReg, int> uses_;
+    void compute_use_counts() {
+        auto add = [&](VReg v) { if (v != 0) ++uses_[v]; };
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                add(in.src1); add(in.src2);
+                for (VReg a : in.args) add(a);
+                if (in.op == ThinOp::CopyBytes) add(in.dst);
+            }
+            add(blk.term.cond); add(blk.term.ret);
+        }
+    }
+    int use_count(VReg v) const { auto it = uses_.find(v); return it == uses_.end() ? 0 : it->second; }
+
+    NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
+        if (!ctx.audio.inline_samples || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
+            return NativeIntrinsic::None;
+        auto it = ctx.natives->find(in.meta.native_name);
+        if (it == ctx.natives->end()) return NativeIntrinsic::None;
+        const NativeIntrinsic k = it->second.intrinsic;
+        if (k == NativeIntrinsic::None) return k;
+        const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
+        const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
+        if (in.args.size() != (store ? 4u : 3u) || in.arg_types.size() != in.args.size()) return NativeIntrinsic::None;
+        for (size_t i = 0; i < 3; ++i)
+            if (!in.arg_types[i] || in.arg_types[i]->prim != Prim::I64 || !in.arg_types[i]->struct_name.empty()) return NativeIntrinsic::None;
+        if (store) {
+            const Type* vt = in.arg_types[3];
+            if (!vt || vt->prim != (f32 ? Prim::F32 : Prim::F64)) return NativeIntrinsic::None;
+        } else if (!in.ret_type || in.ret_type->prim != (f32 ? Prim::F32 : Prim::F64)) {
+            return NativeIntrinsic::None;
+        }
+        return k;
+    }
+
+    // audio_load_sample / audio_store_sample (+_f64) inline, with the native's own guards (see emit_inline_sample in the
+    // ARM64 emitter): a null context, wrong precision, channel or index out of range, or a missing buffer / channel pointer
+    // gives 0 (load) or no store. Scratch: rax, rcx, rdx, r10 (none is a regalloc pool register).
+    void emit_inline_sample(const ThinInstr& in, NativeIntrinsic k) {
+        const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
+        const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
+        if (store) load_float_vreg(in.args[3]);                 // xmm0 = value
+        load_int_vreg(in.args[2]); e.mov_reg_reg(Reg::rdx, Reg::rax);   // index
+        load_int_vreg(in.args[1]); e.mov_reg_reg(Reg::rcx, Reg::rax);   // channel
+        load_int_vreg(in.args[0]);                                       // context pointer
+        Label skip = e.alloc_label(), done = e.alloc_label();
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, skip);
+        e.load_reg_mem(Reg::r10, Reg::rax, int32_t(audio_abi::kSamplePrecision));
+        e.cmp_reg_imm32(Reg::r10, f32 ? 32 : 64);
+        e.jcc(Cond::ne, skip);
+        e.load_reg_mem(Reg::r10, Reg::rax, int32_t(store ? audio_abi::kNumOutputChannels : audio_abi::kNumInputChannels));
+        e.cmp_reg_reg(Reg::rcx, Reg::r10);
+        e.jcc(Cond::ae, skip);
+        e.load_reg_mem(Reg::r10, Reg::rax, int32_t(audio_abi::kBlockSize));
+        e.cmp_reg_reg(Reg::rdx, Reg::r10);
+        e.jcc(Cond::ae, skip);
+        e.load_reg_mem(Reg::rax, Reg::rax, int32_t(store ? audio_abi::kOutputBufferPtr : audio_abi::kInputBufferPtr));
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, skip);
+        e.lea_reg_mem_sib(Reg::rax, Reg::rax, Reg::rcx, 3);
+        e.load_reg_mem(Reg::rax, Reg::rax, 0);                  // channels[channel]
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, skip);
+        e.lea_reg_mem_sib(Reg::rax, Reg::rax, Reg::rdx, f32 ? 2 : 3);
+        if (store) {
+            if (f32) e.movss_mem_xmm(Reg::rax, 0, Xmm::xmm0); else e.movsd_mem_xmm(Reg::rax, 0, Xmm::xmm0);
+            e.bind(skip);
+        } else {
+            if (f32) e.movss_xmm_mem(Xmm::xmm0, Reg::rax, 0); else e.movsd_xmm_mem(Xmm::xmm0, Reg::rax, 0);
+            e.jmp(done);
+            e.bind(skip);
+            mov_imm64(Reg::rax, 0);
+            e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);   // movq xmm0, rax (0.0 in both widths)
+            e.bind(done);
+        }
+        rax_vreg = 0;
+        xmm0_vreg = 0;
+        if (!store && in.dst != 0) {
+            record_dst_rax(in.dst, in.ret_type);
+            if (in.meta.frame_off != 0) {
+                store_xmm0_to_rbp(e, in.meta.frame_off, in.ret_type);
+                vregs[in.dst].frame_off = in.meta.frame_off;
+            }
+        }
+    }
+
+    // The integer compare of `in`: sets the flags (lhs - rhs) and returns the x64 condition-code nibble for its predicate.
+    uint8_t emit_int_cmp_flags(const ThinInstr& in) {
+        bool is_unsigned = in.meta.is_unsigned != 0;
+        uint8_t cmp_pred = in.meta.cmp;
+        load_int_vreg(in.src1);
+        if (in.src2 == 0) {
+            // immediate
+            int64_t imm = in.imm.i;
+            if (imm >= INT32_MIN && imm <= INT32_MAX) {
+                e.cmp_reg_imm32(Reg::rax, int32_t(imm));
+            } else {
+                // imm doesn't fit in int32: materialize into rcx, compare reg-reg
+                mov_imm64(Reg::rcx, imm);
+                e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+            }
+        } else {
+            e.push(Reg::rax);
+            load_int_vreg(in.src2);
+            e.mov_reg_reg(Reg::rcx, Reg::rax);
+            e.pop(Reg::rax);
+            e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+        }
+        uint8_t cc = 0;
+        switch (cmp_pred) {
+        case 0: cc = 0x4; break;  // Eq (sete)
+        case 1: cc = 0x5; break;  // Neq (setne)
+        case 2: cc = is_unsigned ? 0x2 : 0xC; break;  // Lt (setb/setl)
+        case 3: cc = is_unsigned ? 0x6 : 0xE; break;  // Le (setbe/setle)
+        case 4: cc = is_unsigned ? 0x7 : 0xF; break;  // Gt (seta/setg)
+        case 5: cc = is_unsigned ? 0x3 : 0xD; break;  // Ge (setae/setge)
+        }
+        return cc;
+    }
+
     void emit_cmp(const ThinInstr& in) {
         // result is bool (0/1). predicate in meta.cmp (0=Eq..5=Ge).
         const Type* ty = in.meta.type;  // the operand type (for signed/unsigned)
         bool is_float = (in.meta.is_f32 != 0) || (ty && ty->is_float());
-        bool is_unsigned = in.meta.is_unsigned != 0;
+        [[maybe_unused]] bool is_unsigned = in.meta.is_unsigned != 0;
         uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
 
         if (is_float) {
@@ -4112,34 +4269,7 @@ struct EmitCtx {
             }
             e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);     // movzx rax,al
         } else {
-            // integer compare
-            load_int_vreg(in.src1);
-            if (in.src2 == 0) {
-                // immediate
-                int64_t imm = in.imm.i;
-                if (imm >= INT32_MIN && imm <= INT32_MAX) {
-                    e.cmp_reg_imm32(Reg::rax, int32_t(imm));
-                } else {
-                    // imm doesn't fit in int32: materialize into rcx, compare reg-reg
-                    mov_imm64(Reg::rcx, imm);
-                    e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
-                }
-            } else {
-                e.push(Reg::rax);
-                load_int_vreg(in.src2);
-                e.mov_reg_reg(Reg::rcx, Reg::rax);
-                e.pop(Reg::rax);
-                e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
-            }
-            uint8_t cc = 0;
-            switch (cmp_pred) {
-            case 0: cc = 0x4; break;  // Eq (sete)
-            case 1: cc = 0x5; break;  // Neq (setne)
-            case 2: cc = is_unsigned ? 0x2 : 0xC; break;  // Lt (setb/setl)
-            case 3: cc = is_unsigned ? 0x6 : 0xE; break;  // Le (setbe/setle)
-            case 4: cc = is_unsigned ? 0x7 : 0xF; break;  // Gt (seta/setg)
-            case 5: cc = is_unsigned ? 0x3 : 0xD; break;  // Ge (setae/setge)
-            }
+            const uint8_t cc = emit_int_cmp_flags(in);
             e.byte(0x0F); e.byte(0x90 | cc); e.byte(0xC0);              // setcc al
             e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);     // movzx rax,al
         }

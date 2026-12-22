@@ -36,13 +36,13 @@ static const char* kAudioPassRecipe =
 bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
 
 AudioJitOptions& audio_jit_options() {
-    // The environment variable EMBER_AUDIO_JIT (same words as filter_bench --opts) overrides the built-in default, so any
+    // The built-in default is the full audio recipe. The environment variable EMBER_AUDIO_JIT (same words as filter_bench --opts; "none" turns it all off) overrides it, so any
     // tool built on the wrapper (filter_lab, the VST plugin) can be run with or without the audio-path work.
     static AudioJitOptions o = [] {
         AudioJitOptions v;
         std::string err;
         const char* env = std::getenv("EMBER_AUDIO_JIT");
-        if (!parse_audio_jit_options(env && *env ? env : "none", v, err)) v = AudioJitOptions{};
+        if (!parse_audio_jit_options(env && *env ? env : "default", v, err)) v = AudioJitOptions{};
         return v;
     }();
     return o;

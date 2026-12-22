@@ -43,7 +43,7 @@ struct Opt {
     bool no_baseline = false;
     int scene = 0;             // 0: fixed working point; 1: parameters automated every block (Cutoff, Mode, the 5th parameter, Quality)
     bool f64 = false;          // run process_f64 on double buffers
-    std::string opts;            // the audio JIT options under test (parse_audio_jit_options): none | default | passes,regalloc,...; empty = EMBER_AUDIO_JIT or none
+    std::string opts;            // the audio JIT options under test (parse_audio_jit_options): none | default | passes,regalloc,...; empty = EMBER_AUDIO_JIT, else default
     std::string ir;            // directory: write the ThinIR of every function there (after the passes of --opts)
     std::string dump;          // directory: write each compiled function's bytes there and print a name/address/size map
 };
