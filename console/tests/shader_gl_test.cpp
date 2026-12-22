@@ -137,9 +137,11 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
       std::vector<int> kinds;
       const int nu = ec_shader_info(k, 0);
       for (int u = 0; u < nu; ++u) { names.push_back(ec_shader_uniform_name(k, u)); kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1); }
-      const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+      std::vector<std::string> anames;
+        for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
+        const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
       const double t0 = now_ms();
-      prog_of[size_t(k)] = sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err);
+      prog_of[size_t(k)] = sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
       if (compile_ms) *compile_ms += now_ms() - t0;
       if (prog_of[size_t(k)] < 0) return false;
     }
@@ -150,6 +152,8 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+    c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
+    for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
   }
   const double t0 = now_ms();
   if (!sg.render(ec_framebuffer(), ec_light_plane(), disp[2] != 0, calls.data(), n, err)) return false;

@@ -27,9 +27,20 @@ struct ShaderUniform {
     bool is_signed = true;
 };
 
+// A global array of u8 a shader reads with `name[i]`: the host puts it in a texture (a row of kArrayRow bytes per texture row).
+struct ShaderArray {
+    std::string key;
+    std::string glsl_name; // u_a_<key>, a usampler2D
+    uint32_t off = 0;      // byte offset in the globals block (also the array's id)
+    uint32_t len = 0;      // elements (bytes)
+};
+constexpr int kArrayRow = 2048;
+constexpr int kMaxShaderArrays = 4;
+
 struct GlslOut {
     std::string glsl;                      // a complete #version 300 es fragment shader
     std::vector<ShaderUniform> uniforms;   // uniform e_<key> in this order
+    std::vector<ShaderArray> arrays;       // u8 globals read with [i]
     bool reads_pict = false;               // calls pget: needs the picture as it was at `shade`
     bool can_leave = false;                // can return a negative number: leave the pixel as it was
     bool uses_lit = false;

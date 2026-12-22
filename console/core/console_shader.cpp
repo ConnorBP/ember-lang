@@ -656,6 +656,25 @@ EC_API int ec_shader_uniform_kind(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].kind : 0;
 }
+// The u8 arrays shader k reads with `name[i]` (each is a texture on a GPU host): its sampler's name, its length, an id that is the same
+// in every shader that reads that array, and its bytes (the live globals: what the cart holds now, not at the `shade` call).
+EC_API int ec_shader_array_count(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.arrays.size()) : 0; }
+EC_API const char* ec_shader_array_name(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? s->g.arrays[size_t(a)].glsl_name.c_str() : "";
+}
+EC_API int ec_shader_array_len(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? int(s->g.arrays[size_t(a)].len) : 0;
+}
+EC_API int ec_shader_array_id(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? int(s->g.arrays[size_t(a)].off) : -1;
+}
+EC_API const uint8_t* ec_shader_array_data(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && g_globals && a >= 0 && size_t(a) < s->g.arrays.size()) ? g_globals + s->g.arrays[size_t(a)].off : nullptr;
+}
 EC_API int ec_shade_count(void) { return int(g_calls.size()); }
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count

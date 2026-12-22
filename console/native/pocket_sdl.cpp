@@ -719,6 +719,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (shade_prog[size_t(k)] == -1) {
                 std::vector<std::string> names;
                 std::vector<int> kinds;
+                std::vector<std::string> anames;
+                for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
                 const int nu = ec_shader_info(k, 0);
                 for (int u = 0; u < nu; ++u) {
                     names.push_back(ec_shader_uniform_name(k, u));
@@ -726,7 +728,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
                 const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
-                shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err);
+                shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
                 if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
@@ -738,6 +740,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.plane = ec_shade_info(i, 9) != 0; c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+            c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
+            for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }
         const bool plane = d && d[2];
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}

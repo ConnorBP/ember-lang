@@ -17,7 +17,7 @@ namespace {
 struct Stop {};   // thrown after the first error of a construct is recorded
 
 // Cost is kept in tenths of a nanosecond (1.1 ns a step = 11).
-constexpr int64_t kCostStep = 11, kCostSin = 22, kCostRead = 19, kCostFar = 200;
+constexpr int64_t kCostStep = 11, kCostSin = 22, kCostRead = 19, kCostFar = 200, kCostArray = 60;
 
 const char kPrelude[] =
     "#version 300 es\n"
@@ -25,6 +25,7 @@ const char kPrelude[] =
     "precision highp int;\n"
     "uniform vec4 u_view;\n"                // x, y of the camera, frame number, draw light
     "uniform int u_pal0, u_pal1;\n"         // the `pal` table: 16 entries of 4 bits
+    "precision highp usampler2D;\n"
     "uniform sampler2D u_pic;\n"            // the picture as it was at `shade` (r colour, g light)
     "out vec4 o_col;\n"
     "int e_idiv(int a, int b) { return b == 0 ? 0 : (b == -1 ? -a : a / b); }\n"
@@ -122,6 +123,11 @@ public:
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
+        for (const ShaderArray& a : out_.arrays) {
+            g += "uniform usampler2D " + a.glsl_name + ";\n";
+            g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
+                 ", ivec2(i & " + std::to_string(kArrayRow - 1) + ", i >> 11), 0).r : 0u; }\n";
+        }
         for (const ShaderUniform& u : out_.uniforms)
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
         for (const int slot : order_) g += fns_[slot].glsl;
@@ -492,10 +498,38 @@ private:
             return "(" + c + " ? " + a + " : " + b + ")";
         }
         if (dynamic_cast<AssignExpr*>(&e)) fail(e.loc, "an assignment is a statement in a shader, not a value");
-        if (dynamic_cast<FieldExpr*>(&e) || dynamic_cast<IndexExpr*>(&e) || dynamic_cast<StructLit*>(&e) || dynamic_cast<ArrayLit*>(&e))
+        if (auto* x = dynamic_cast<IndexExpr*>(&e)) return array_read(*x);
+        if (dynamic_cast<FieldExpr*>(&e) || dynamic_cast<StructLit*>(&e) || dynamic_cast<ArrayLit*>(&e))
             fail(e.loc, "structs and arrays are not in a shader yet");
         if (dynamic_cast<StringLit*>(&e)) fail(e.loc, "strings are not available in a shader");
         fail(e.loc, "this expression is not available in a shader");
+    }
+
+    // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
+    std::string array_read(IndexExpr& x) {
+        auto* id = dynamic_cast<Ident*>(x.base.get());
+        const GlobalDecl* g = (id && !is_local(id->name)) ? find_global(id->name) : nullptr;
+        if (!g || !g->ty || g->ty->array_len == 0 || !g->ty->struct_name.empty() || g->ty->is_slice)
+            fail(x.loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
+        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(x.loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
+        const std::string key = g->key();
+        auto oi = gb_.offsets.find(key);
+        if (oi == gb_.offsets.end()) fail(x.loc, "`" + id->name + "` has no place in the globals");
+        bool seen = false;
+        for (const ShaderArray& a : out_.arrays) seen = seen || a.key == key;
+        if (!seen) {
+            if (int(out_.arrays.size()) >= kMaxShaderArrays)
+                fail(x.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
+            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(x.loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
+            ShaderArray a;
+            a.key = key;
+            a.glsl_name = "u_a_" + sanitize(key);
+            a.off = oi->second;
+            a.len = g->ty->array_len;
+            out_.arrays.push_back(a);
+        }
+        cost_ += kCostArray;
+        return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
     }
 
     std::string ident(Ident& x) {

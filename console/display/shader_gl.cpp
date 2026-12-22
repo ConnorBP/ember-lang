@@ -1,6 +1,7 @@
 // ShaderGl: see shader_gl.hpp.
 #include "shader_gl.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -187,6 +188,51 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   return true;
 }
 
+// GL ES 3.0 enums the lite table does not name.
+namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94; constexpr int kRow = 2048; }
+
+void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
+  ArrTex& a = arrays_[id];
+  const int rows = (len + kRow - 1) / kRow;
+  bind(10, a.tex);   // unit 10 is free of the picture and merge units while uploading
+  if (!a.tex || a.rows != rows || a.len != len) {
+    if (a.tex) g_.DeleteTextures(1, &a.tex);
+    a.tex = 0;
+    g_.ActiveTexture(TEXTURE0 + 10);
+    g_.GenTextures(1, &a.tex);
+    g_.BindTexture(TEXTURE_2D, a.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    a.rows = rows;
+    a.len = len;
+    a.shadow.assign(size_t(rows) * kRow, 0);
+    std::memcpy(a.shadow.data(), data, size_t(len));
+    g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, rows, 0, kRedInteger, UNSIGNED_BYTE, a.shadow.data());
+    return;
+  }
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  // rows that differ, in runs (a gap of up to 3 rows is sent too: fewer calls)
+  int r = 0;
+  while (r < rows) {
+    const size_t n_here = size_t(std::min(kRow, len - r * kRow));
+    if (std::memcmp(a.shadow.data() + size_t(r) * kRow, data + size_t(r) * kRow, n_here) == 0) { ++r; continue; }
+    int r1 = r + 1, last = r;
+    while (r1 < rows && r1 - last <= 3) {
+      const size_t n2 = size_t(std::min(kRow, len - r1 * kRow));
+      if (std::memcmp(a.shadow.data() + size_t(r1) * kRow, data + size_t(r1) * kRow, n2) != 0) last = r1;
+      ++r1;
+    }
+    const int cnt = last - r + 1;
+    const size_t bytes = std::min(size_t(cnt) * kRow, size_t(len) - size_t(r) * kRow);
+    std::memcpy(a.shadow.data() + size_t(r) * kRow, data + size_t(r) * kRow, bytes);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, a.shadow.data() + size_t(r) * kRow);
+    r = last + 1;
+  }
+}
+
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
@@ -200,6 +246,8 @@ void ShaderGl::free_all() {
     if (t.tex) g_.DeleteTextures(1, &t.tex);
     t = Target();
   };
+  for (auto& kv : arrays_) if (kv.second.tex) g_.DeleteTextures(1, &kv.second.tex);
+  arrays_.clear();
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
   for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
@@ -218,7 +266,7 @@ void ShaderGl::destroy() {
 }
 
 int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vector<std::string>& names, const std::vector<int>& kinds,
-                          std::string& err) {
+                          std::string& err, const std::vector<std::string>& array_names) {
   if (!ready_) { err = "ShaderGl is not ready"; return -1; }
   auto it = by_hash_.find(hash);
   if (it != by_hash_.end()) return it->second;
@@ -231,6 +279,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_pic = U("u_pic");
   for (const std::string& n : names) p.locs.push_back(U(n.c_str()));
   p.kinds = kinds;
+  for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
   progs_.push_back(std::move(p));
   const int id = int(progs_.size()) - 1;
   by_hash_[hash] = id;
@@ -290,6 +339,12 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     if (pr.u_pic >= 0) {
       bind(0, s_.tex);
       g_.Uniform1i(pr.u_pic, 0);
+    }
+    for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a) {
+      if (pr.aloc[size_t(a)] < 0 || !c.arr_data[a]) continue;
+      upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
+      bind(11 + a, arrays_[c.arr_id[a]].tex);
+      g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
     }
     const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
     for (int i = 0; i < n; ++i) {

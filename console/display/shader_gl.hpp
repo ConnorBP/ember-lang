@@ -30,6 +30,13 @@ class ShaderGl {
     const uint8_t* snap_fb = nullptr;       // the picture at the call, when the shader reads it
     const uint8_t* snap_lp = nullptr;
     bool plane = false;
+    // The u8 arrays the shader reads (ec_shader_array_*), in the program's order. Their bytes are the cart's live globals: they are
+    // compared with what the GPU holds and only the rows that changed are sent.
+    static constexpr int kMaxArrays = 4;
+    int n_arrays = 0;
+    int arr_id[kMaxArrays] = {};
+    const uint8_t* arr_data[kMaxArrays] = {};
+    int arr_len[kMaxArrays] = {};
   };
 
   ShaderGl() = default;
@@ -45,7 +52,7 @@ class ShaderGl {
   // Compile a generated fragment shader. Returns its number, -1 with err on failure (the driver's log, with the cart's lines).
   // The same hash is never compiled twice. `uniform_names` and `kinds` (0 float, 1 int/bool) are the shader's own uniforms.
   int add_program(uint64_t hash, const std::string& glsl, const std::vector<std::string>& uniform_names, const std::vector<int>& kinds,
-                  std::string& err);
+                  std::string& err, const std::vector<std::string>& array_names = {});
   // Forget every program (a new cart); the textures stay.
   void clear_programs();
 
@@ -64,7 +71,14 @@ class ShaderGl {
     int u_view = -1, u_pal0 = -1, u_pal1 = -1, u_pic = -1;
     std::vector<int> locs;
     std::vector<int> kinds;
+    std::vector<int> aloc;   // the samplers of the u8 arrays
   };
+  struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
+    unsigned tex = 0;
+    int rows = 0, len = 0;
+    std::vector<uint8_t> shadow;   // what the GPU holds (rows x 2048)
+  };
+  void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
     int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1;
@@ -88,6 +102,7 @@ class ShaderGl {
   std::vector<Prog> progs_;
   std::unordered_map<uint64_t, int> by_hash_;
   std::vector<uint8_t> rb_;
+  std::unordered_map<int, ArrTex> arrays_;
 };
 
 }  // namespace ember::display

@@ -27,7 +27,7 @@
     const R = EP.Render.create(cv, null);
     ok(R.isGL, 'the page renderer is on WebGL');
     ok(R.gl && R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') === 0, 'the page renderer got a WebGL2 context');
-    const names = ['plasma', 'water', 'warp', 'layers', 'ints'];
+    const names = ['plasma', 'water', 'warp', 'layers', 'ints', 'arrays'];
     for (const n of names) {
       const src = await (await fetch('../tests/shaders/' + n + '.ember')).text();
       const bytes = new TextEncoder().encode(src);

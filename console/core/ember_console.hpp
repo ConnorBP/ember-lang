@@ -161,6 +161,11 @@ EC_API int ec_shader_glsl_len(int k);
 EC_API int ec_shader_info(int k, int which);            // 0 uniform count, 1 flags (1 reads the picture, 2 may leave a pixel, 4 lit, 8 frame), 2 3 hash low high, 4 worst case ns a pixel
 EC_API const char* ec_shader_uniform_name(int k, int u);
 EC_API int ec_shader_uniform_kind(int k, int u);        // 0 float, 1 int, 2 bool (sent as int 0 or 1)
+EC_API int ec_shader_array_count(int k);                // the u8 global arrays shader k reads with name[i]: each is a texture, 2048 cells to a row
+EC_API const char* ec_shader_array_name(int k, int a);  // the sampler's name in the GLSL
+EC_API int ec_shader_array_len(int k, int a);           // cells
+EC_API int ec_shader_array_id(int k, int a);            // the same number for the same array in every shader
+EC_API const uint8_t* ec_shader_array_data(int k, int a);   // the cells now (the live globals), valid until the cart's next tick
 EC_API int ec_shade_count(void);                        // the `shade` calls whose pixels show in the picture
 EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader
