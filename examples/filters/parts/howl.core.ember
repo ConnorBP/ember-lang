@@ -1,6 +1,8 @@
 // @filter-core begin
 // Howl core: two sections, "late" or "classic", used as the high-pass in series mode and as the main filter.
 // State slots per channel: base+0, base+1 the two capacitor states, base+2 the limiter's secant gain minus 1.
+const FX_DRIVE_DB: f64 = 24.0;     // Drive 1 raises the input by this much (the shared glue reads it)
+const FX_MAKEUP_DB: f64 = 12.0;    // and takes this much off the output
 const FX_ID: f64 = 1.0;
 const HOWL_GL: f64 = 4.0;      // Late: small-signal gain of the feedback limiter stage (a diode string, gain about 4)
 const HOWL_CL: f64 = 3.2;      // Late: the limiter offset, in units of full scale (sets the oscillation amplitude and where the passband starts to distort)

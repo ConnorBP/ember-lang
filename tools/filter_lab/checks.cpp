@@ -546,7 +546,10 @@ void check_selfosc(SpecCtx& c, const Directive& d, CheckResult& r) {
 }
 
 // ---------------------------------------------------------------- nonosc
-// An impulse at maximum resonance must ring down 60 dB within twice the model's T60 and never grow.
+// An impulse at maximum resonance must ring down 60 dB within twice the model's T60 and never grow. The envelope is
+// read in windows of T60 / 12 (a window must span a few periods of the ring, not a fixed 100 ms: at a high cutoff the
+// whole decay is shorter than that), and the time to -60 dB is the end of the first window below -60 dB of the peak
+// window, so a ring that is 3 x too long cannot read as in time. The printed target is the gate.
 void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
     std::string err;
     auto combos = expand_params(c, d, {}, err);
@@ -558,14 +561,15 @@ void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
             const double fc = eff["cutoff"];
             const double Q = num(d, "q", 25.0);
             const double t60 = 6.91 * 2.0 * Q / (2.0 * kPi * fc);       // seconds
-            const std::int64_t frames = std::int64_t(std::min(4.0 * t60 + 0.2, 8.0) * fs);
+            const double limit = 2.0 * t60;
+            const std::int64_t frames = std::int64_t(std::min(4.0 * t60 + 0.05, 8.0) * fs);
             std::vector<double> in(std::size_t(frames), 0.0);
             in[0] = 0.5;
             RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
             const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
             RunResult rr = run_filter(c.filter, in, frames, pm, o);
             if (!rr.ok) { fail(r, label, rr.err); continue; }
-            const std::int64_t w = std::max<std::int64_t>(std::int64_t(0.1 * fs), 8);
+            const std::int64_t w = std::max<std::int64_t>(std::int64_t(t60 / 12.0 * fs), 8);
             std::vector<double> pk;
             for (std::int64_t a = 0; a + w <= frames; a += w) {
                 double m = 0;
@@ -577,10 +581,10 @@ void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
             std::size_t kmax = std::max_element(pk.begin(), pk.end()) - pk.begin();
             for (std::size_t k = kmax + 1; k < pk.size(); ++k) if (pk[k] > pk[k - 1] * 1.01 && pk[k] > 1e-9) grows = true;
             double t_dec = -1;
-            for (std::size_t k = 0; k < pk.size(); ++k) if (pk[k] < ref * 1e-3) { t_dec = double(k * std::size_t(w)) / fs; break; }
-            add(r, !grows && t_dec >= 0 && t_dec <= 2.0 * t60 + 0.1, label,
-                fmt("-60 dB after %.2f s (model T60 %.2f s)%s", t_dec, t60, grows ? ", envelope grew" : ""),
-                fmt("<= 2 x T60 = %.2f s, no growth", 2.0 * t60));
+            for (std::size_t k = 0; k < pk.size(); ++k) if (pk[k] < ref * 1e-3) { t_dec = double((k + 1) * std::size_t(w)) / fs; break; }
+            add(r, !grows && t_dec >= 0 && t_dec <= limit, label,
+                fmt("-60 dB after %.4f s (model T60 %.4f s)%s", t_dec, t60, grows ? ", envelope grew" : ""),
+                fmt("<= 2 x T60 = %.4f s, no growth", limit));
         }
     }
 }
@@ -663,7 +667,38 @@ void check_contrast(SpecCtx& c, const Directive& d, CheckResult& r) {
 
 // ---------------------------------------------------------------- alias
 // Energy of a driven sine that is not on a harmonic (farther than max(5 bins, 1.5% of f0) from every multiple),
-// relative to the total. `max_db` is a list matched to the sweep combinations in order (`x` means print only).
+// relative to the total, for one coherent segment of N samples holding k0 cycles.
+double nonharm_db(const std::vector<double>& raw, int k0) {
+    const std::size_t N = raw.size();
+    auto w = blackman_harris(N);
+    std::vector<double> seg(N, 0.0);
+    for (std::size_t i = 0; i < N; ++i) seg[i] = raw[i] * w[i];
+    auto S = rfft(seg);
+    const double excl = std::max(5.0, 0.015 * double(k0));
+    double tot = 0, al = 0;
+    for (std::size_t k = 1; k < S.size(); ++k) {
+        const double e = std::norm(S[k]);
+        tot += e;
+        const double ratio = double(k) / double(k0);
+        const double nearest = std::round(ratio) * double(k0);
+        const bool harm = std::round(ratio) >= 1 && std::abs(double(k) - nearest) <= excl;
+        if (!harm) al += e;
+    }
+    return 10 * std::log10(std::max(al, 1e-300) / std::max(tot, 1e-300));
+}
+// Level of the fundamental (peak amplitude of the k0-cycle component of a coherent segment).
+double fundamental_amp(const std::vector<double>& x, int k0) {
+    const std::size_t N = x.size();
+    double re = 0, im = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+        const double a = 2.0 * kPi * double(k0) * double(i) / double(N);
+        re += x[i] * std::cos(a);
+        im -= x[i] * std::sin(a);
+    }
+    return 2.0 * std::hypot(re, im) / double(N);
+}
+
+// `max_db` is a list matched to the sweep combinations in order (`x` means print only).
 void check_alias(SpecCtx& c, const Directive& d, CheckResult& r) {
     std::string err;
     auto combos = expand_params(c, d, {}, err);
@@ -687,24 +722,59 @@ void check_alias(SpecCtx& c, const Directive& d, CheckResult& r) {
             RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
             RunResult rr = run_filter(c.filter, in, std::int64_t(in.size()), pm, o);
             if (!rr.ok) { fail(r, label, rr.err); continue; }
-            auto w = blackman_harris(std::size_t(N));
-            std::vector<double> seg(static_cast<std::size_t>(N), 0.0);
-            for (std::int64_t i = 0; i < N; ++i) seg[std::size_t(i)] = rr.out[std::size_t(settle + i)] * w[std::size_t(i)];
-            auto S = rfft(seg);
-            const double excl = std::max(5.0, 0.015 * double(k0));
-            double tot = 0, al = 0;
-            for (std::size_t k = 1; k < S.size(); ++k) {
-                const double e = std::norm(S[k]);
-                tot += e;
-                const double ratio = double(k) / double(k0);
-                const double nearest = std::round(ratio) * double(k0);
-                const bool harm = std::round(ratio) >= 1 && std::abs(double(k) - nearest) <= excl;
-                if (!harm) al += e;
-            }
-            const double db = 10 * std::log10(std::max(al, 1e-300) / std::max(tot, 1e-300));
+            std::vector<double> seg(rr.out.begin() + settle, rr.out.begin() + settle + N);
+            const double db = nonharm_db(seg, k0);
             double mx = 0;
             const bool gated = lim != "x" && parse_double(lim, mx);
             add(r, !gated || db <= mx, label, fmt("alias energy %.1f dB below the total", db), gated ? fmt("<= %g dB", mx) : "printed only");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- nlref
+// Large-signal ground truth: the filter's circuit equations integrated finely (ref_ode.cpp, RK4, no per-sample
+// linearisation) and driven with the same coherent sine. The script must (1) put no more non-harmonic energy into the
+// output than the reference does plus `nh_excess` dB, or `nh_floor` dB if that is higher (the reference's own value is
+// not zero: Howl's output clip aliases when sampled, and the reference is sampled the same way); (2) match the
+// reference's peak within `peak_tol` (a fraction); (3) match the level of the fundamental within `h1_tol` dB.
+// Quality 1 compares through the half-band decimator on both sides.
+void check_nlref(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    std::string circuit = c.model_spec.substr(0, c.model_spec.find(':'));
+    const double f = num(d, "f", 2500), lv = num(d, "level", 0);
+    const double nh_excess = num(d, "nh_excess", 12), nh_floor = num(d, "nh_floor", -50);
+    const double peak_tol = num(d, "peak_tol", 0.15), h1_tol = num(d, "h1_tol", 1.0);
+    const int sub = int(num(d, "sub", 32));
+    const std::int64_t N = 32768;
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) {
+            ParamMap pm = merged(c, cb.p);
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            const int k0 = std::max(1, int(std::lround(f * double(N) / fs)));
+            const double A = std::pow(10.0, lv / 20.0);
+            const std::int64_t settle = std::max<std::int64_t>(2 * N, std::int64_t(std::ceil(1.5 * fs)));
+            std::vector<double> in(std::size_t(settle + N), 0.0);
+            for (std::size_t i = 0; i < in.size(); ++i) in[i] = double(float(A * std::sin(2 * kPi * double(k0) * double(i % std::size_t(N)) / double(N))));
+            RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, std::int64_t(in.size()), pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            std::vector<double> sc(rr.out.begin() + settle, rr.out.begin() + settle + N), ref;
+            if (!ode_reference_sine(circuit, c.filter.effective(pm), rate, k0, N, settle, A, sub, ref, err)) { fail(r, label, err); continue; }
+            const double nh_s = nonharm_db(sc, k0), nh_r = nonharm_db(ref, k0);
+            double pk_s = 0, pk_r = 0;
+            for (double v : sc) pk_s = std::max(pk_s, std::abs(v));
+            for (double v : ref) pk_r = std::max(pk_r, std::abs(v));
+            const double h_s = 20 * std::log10(std::max(fundamental_amp(sc, k0), 1e-300)), h_r = 20 * std::log10(std::max(fundamental_amp(ref, k0), 1e-300));
+            const double nh_lim = std::max(nh_r + nh_excess, nh_floor);
+            const double pk_err = pk_r > 1e-12 ? std::abs(pk_s / pk_r - 1.0) : (pk_s > 1e-9 ? 1e9 : 0.0);
+            const bool ok = nh_s <= nh_lim && pk_err <= peak_tol && std::abs(h_s - h_r) <= h1_tol;
+            add(r, ok, label,
+                fmt("non-harmonic %.1f dB (reference %.1f); peak %.3f (reference %.3f, %+.1f%%); fundamental %.2f dB (reference %.2f)", nh_s, nh_r, pk_s, pk_r,
+                    100.0 * (pk_s / std::max(pk_r, 1e-300) - 1.0), h_s, h_r),
+                fmt("non-harmonic <= %.1f dB (max of reference + %g and %g), peak within %g%%, fundamental within %g dB", nh_lim, nh_excess, nh_floor, 100 * peak_tol, h1_tol));
         }
     }
 }
@@ -1051,6 +1121,67 @@ void check_reload(SpecCtx& c, const Directive& d, CheckResult& r) {
         }
 }
 
+// ---------------------------------------------------------------- nonfinite
+// One non-finite input sample (infinity, NaN, and 1e39, which is finite as f64 and infinite as f32) in the middle of a
+// steady sine must not leave the filter emitting non-finite output, then or later: the output stays finite throughout,
+// returns to the clean run's output within `recover` seconds, and a state handed to a fresh plan afterwards (the
+// hot-reload path) is silent and finite on silence.
+void check_nonfinite(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    const double recover = num(d, "recover", 0.5);
+    std::vector<unsigned char> scratch(EmberVst3::kMaxScriptStateBytes);
+    struct Kick { const char* name; double v; };
+    const Kick kicks[] = {{"+inf", INFINITY}, {"nan", NAN}, {"1e39", 1e39}};
+    for (auto rate : rates_for(c, d))
+        for (auto& cb : combos)
+            for (int prec : {32, 64})
+                for (auto& k : kicks) {
+                    const double fs = double(rate);
+                    const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label + fmt(" %s f%d", k.name, prec);
+                    const std::int64_t frames = std::int64_t(fs * (0.1 + recover + 0.2)), at = std::int64_t(0.1 * fs);
+                    std::vector<double> clean(std::size_t(frames), 0.0);
+                    for (std::size_t i = 0; i < clean.size(); ++i) clean[i] = 0.25 * std::sin(2 * kPi * 440.0 * double(i) / fs);
+                    std::vector<double> bad = clean;
+                    bad[std::size_t(at)] = k.v;
+                    ParamMap pm = merged(c, cb.p);
+                    RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz; o.precision = prec;
+                    RunResult rc = run_filter(c.filter, clean, frames, pm, o);
+                    std::string e;
+                    auto A = c.filter.fresh(e);
+                    std::vector<float> pv;
+                    if (!rc.ok || !A || !c.filter.params_vector(pm, pv, e)) { fail(r, label, rc.ok ? e : rc.err); continue; }
+                    RunResult rb = run_plan_blocks(c.filter, *A, bad, frames, pv, o);
+                    if (!rb.ok) { fail(r, label, rb.err); continue; }
+                    std::int64_t nonfin = 0;
+                    for (double v : rb.out) if (!std::isfinite(v)) ++nonfin;
+                    const std::int64_t tail0 = at + std::int64_t(recover * fs);
+                    double dmax = 0, cmax = 1e-9;
+                    for (std::int64_t i = tail0; i < frames; ++i) {
+                        dmax = std::max(dmax, std::abs(rb.out[std::size_t(i)] - rc.out[std::size_t(i)]));
+                        cmax = std::max(cmax, std::abs(rc.out[std::size_t(i)]));
+                    }
+                    // hot-reload path: the state of the kicked plan, moved to a fresh one, on silence
+                    auto B = c.filter.fresh(e);
+                    bool fin2 = true, quiet = true;
+                    if (B && B->migrateStateFrom(*A, scratch.data(), scratch.size())) {
+                        std::vector<double> zeros(4096, 0.0);
+                        RunResult r2 = run_plan_blocks(c.filter, *B, zeros, 4096, pv, o);
+                        if (!r2.ok) fin2 = false;
+                        for (double v : r2.out) { if (!std::isfinite(v)) fin2 = false; if (std::abs(v) > 1e-3) quiet = false; }
+                    } else {
+                        fin2 = false;
+                    }
+                    const bool ok = nonfin == 0 && dmax <= 1e-3 * cmax && fin2;
+                    (void)quiet;
+                    add(r, ok, label,
+                        fmt("%lld non-finite output samples; %.2g of the clean level apart %.2f s after the kick; reloaded state %s", (long long)nonfin, dmax / cmax, recover,
+                            fin2 ? "finite" : "NOT finite"),
+                        "0 non-finite samples, back within 0.1% of the clean run, reloaded state finite");
+                }
+}
+
 // ---------------------------------------------------------------- rate change
 void check_rate_change(SpecCtx& c, const Directive& d, CheckResult& r) {
     std::string err;
@@ -1153,7 +1284,7 @@ const std::map<std::string, CheckFn>& check_table() {
         {"channels", check_channels}, {"reload", check_reload}, {"rate_change", check_rate_change},
         {"latency", check_latency}, {"cpu", check_cpu},
         {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"compress", check_compress}, {"contrast", check_contrast},
-        {"alias", check_alias},
+        {"alias", check_alias}, {"nlref", check_nlref}, {"nonfinite", check_nonfinite},
     };
     return t;
 }

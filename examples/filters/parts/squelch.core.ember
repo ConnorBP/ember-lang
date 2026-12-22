@@ -1,6 +1,8 @@
 // @filter-core begin
 // Squelch core. State slots per channel: base+0..3 the four capacitor states, base+4..8 the secant gains (minus 1) of
 // the five diode-pair terms (input, the three couplings, the output term), base+9 the feedback high-pass state.
+const FX_DRIVE_DB: f64 = 24.0;     // Drive 1 raises the input by this much (the shared glue reads it)
+const FX_MAKEUP_DB: f64 = 12.0;    // and takes this much off the output
 const FX_ID: f64 = 4.0;
 const SQ_WCAL: f64 = 1.4142135623730951;
 const SQ_S: f64 = 12.0;       // diode-pair scale: the fl_tanh knee, in units of full scale

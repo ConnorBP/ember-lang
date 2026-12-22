@@ -113,6 +113,13 @@ struct Model {
 std::unique_ptr<Model> make_model(const std::string& spec, std::string& err);
 std::unique_ptr<Model> make_circuit_model(const std::string& spec);   // howl, cascade, prism, squelch [:tpt|:analog]
 double clampd(double v, double lo, double hi);
+// The half-band FIR the filter scripts use (`pass` is only the design target, it does not enter the taps).
+std::vector<double> halfband_taps(int taps, double beta, double pass);
+// Large-signal reference (ref_ode.cpp): the named circuit's equations (howl, cascade, prism, squelch) integrated by RK4 with
+// `sub` steps per internal-rate sample, driven by amp x sin(2 pi k0 rate t / N) at the parameters `eff` (effective values, keyed
+// by norm_key). Writes N base-rate output samples after `settle` base-rate samples (Quality 1 goes through the half-band).
+bool ode_reference_sine(const std::string& circuit, const ParamMap& eff, std::int64_t rate, int k0, std::int64_t N,
+                        std::int64_t settle, double amp, int sub, std::vector<double>& out, std::string& err);
 
 // ---------------------------------------------------------------- estimators
 struct Curve {

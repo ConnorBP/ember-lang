@@ -196,6 +196,53 @@ int selftest() {
         ParamMap pn{{"cutoff", 1000}, {"resonance", 0.3}, {"mode", 0}, {"morph", 0.5}};
         expect(dbf(std::abs(pm->H(1000.0, pn, 48000))) < -200, "prism_notch", "the half-notch is unbounded-deep at the cutoff");
     }
+    // 5c. the large-signal reference (ref_ode.cpp): at a level where no saturator acts it must give the circuit's analog
+    // transfer function (the closed forms of 5b), and its RK4 step must be fine enough that halving it changes nothing
+    {
+        std::string e;
+        const std::int64_t N = 4096, settle = 2 * N, rate = 48000;
+        const int k0 = 85;                                   // 996 Hz
+        const double f = double(k0) * double(rate) / double(N);
+        struct Case { const char* circuit; ParamMap p; };
+        const Case cases[] = {{"howl", {{"cutoff", 2000}, {"resonance", 0.5}, {"mode", 0}, {"character", 0}}},
+                              {"howl", {{"cutoff", 2000}, {"resonance", 0.5}, {"mode", 1}, {"character", 1}}},
+                              {"howl", {{"cutoff", 1500}, {"resonance", 0.5}, {"mode", 2}, {"character", 0}, {"hpcutoff", 400}, {"hppeak", 0.5}}},
+                              {"cascade", {{"cutoff", 2000}, {"resonance", 0.6}, {"mode", 0}, {"comp", 0}}},
+                              {"cascade", {{"cutoff", 800}, {"resonance", 0.6}, {"mode", 3}, {"comp", 1}}},
+                              {"prism", {{"cutoff", 1500}, {"resonance", 0.5}, {"mode", 0}, {"morph", 0.3}}},
+                              {"squelch", {{"cutoff", 2000}, {"resonance", 0.6}, {"comp", 0.5}, {"thin", 0.5}}}};
+        double worst = 0;
+        std::string where;
+        for (auto& c : cases) {
+            auto m = make_model(std::string(c.circuit) + ":analog", e);
+            std::vector<double> y;
+            const double A = 1e-4;
+            if (!m || !ode_reference_sine(c.circuit, c.p, rate, k0, N, settle, A, 32, y, e)) { worst = 1e9; where += std::string(c.circuit) + " (no model) "; continue; }
+            double re = 0, im = 0;
+            for (std::size_t i = 0; i < y.size(); ++i) { re += y[i] * std::cos(2 * kPi * k0 * double(i) / double(N)); im -= y[i] * std::sin(2 * kPi * k0 * double(i) / double(N)); }
+            const double got = 2.0 * std::hypot(re, im) / double(N) / A;
+            const double want = std::abs(m->H(f, c.p, double(rate)));
+            const double d = std::abs(db(got) - db(want));
+            if (d > worst) { worst = d; where = std::string(c.circuit); }
+        }
+        expect(worst < 0.01, "ode_small_signal", fmt("RK4 reference within %.4f dB of the analog circuit model at 7 settings (worst: %s), < 0.01", worst, where.c_str()));
+        ParamMap hard{{"cutoff", 6000}, {"resonance", 0.7}, {"drive", 1}, {"mode", 0}, {"quality", 1}};
+        std::vector<double> a, b;
+        const std::int64_t N2 = 8192;
+        double dpk = 0, dh = 0;
+        for (const char* circ : {"howl", "cascade", "prism", "squelch"}) {
+            ode_reference_sine(circ, hard, 48000, 427, N2, 2 * N2, 1.0, 16, a, e);
+            ode_reference_sine(circ, hard, 48000, 427, N2, 2 * N2, 1.0, 64, b, e);
+            double pa = 0, pb = 0;
+            for (double v : a) pa = std::max(pa, std::abs(v));
+            for (double v : b) pb = std::max(pb, std::abs(v));
+            dpk = std::max(dpk, std::abs(pa / pb - 1.0));
+            double ea = 0, eb = 0;
+            for (std::size_t i = 0; i < a.size(); ++i) { ea += (a[i] - b[i]) * (a[i] - b[i]); eb += b[i] * b[i]; }
+            dh = std::max(dh, std::sqrt(ea / std::max(eb, 1e-300)));
+        }
+        expect(dpk < 1e-4 && dh < 1e-4, "ode_step_halving", fmt("sub 16 vs 64 at Drive 1, fc/fs 1/8: peak %.2g, waveform rms %.2g (both < 1e-4)", dpk, dh));
+    }
     // 6. RNG sanity
     {
         Rng r(1);

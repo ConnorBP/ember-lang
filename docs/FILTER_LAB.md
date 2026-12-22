@@ -8,7 +8,7 @@ that will be built on it are in `docs/planning/plan_FILTER_LAB.md`.
 
 Status (2026-12-22): the lab (stages L0 and L1) and the four classic-circuit filters (stages F1 to F4: Howl, Cascade,
 Prism, Squelch in `examples/filters/`) are built, with the checks they need (`selfosc`, `nonosc`, `compress`,
-`contrast`, `alias`) and the circuits' reference models. What is not built is listed at the end of "Controls and mutants".
+`contrast`, `alias`, `nlref`, `nonfinite`) and the circuits' reference models and large-signal reference. What is not built is listed at the end of "Controls and mutants".
 
 ## Build and test
 
@@ -126,10 +126,12 @@ failure. A trap fails the check with the trap reason. Defaults below are overrid
 | `rate_change` | The host changes the rate mid-stream (48k, 96k, 44.1k); a probe at `probe` x Cutoff (default 1) | within `tol_db` 0.1 of a fresh instance at the new rate, 200 ms after the change |
 | `latency` | Impulse delay against `get_latency()` (asked of the same plan after the run, since a script may set it while processing) | within 1 sample |
 | `selfosc` | A 1e-3 kick at `Resonance` 1.05 (or the one given): pitch against `Cutoff`, RMS level, steadiness over four 16384-sample windows; and, once per spec line (every point at the full tier), onset: a kicked filter at `onset=lo..hi` must decay below -60 dBFS under `lo` and exceed -40 dBFS over `hi` in 4 s or more. The settle time grows as 400/Cutoff seconds, so low cutoffs have time to grow. | `tol_cents` 25, `level=-12..-1` dBFS, steady within 0.5 dB, `onset=0.97..1.03`; `onset_test=off` skips the onset part |
-| `nonosc` | An impulse at the given resonance (the filter must not self-oscillate): decay time to -60 dB against the model's T60 = 6.91 x 2Q / (2 pi fc) (`q=25`), and the 100 ms envelope never grows | -60 dB within 2 x T60 and no growth |
+| `nonosc` | An impulse at the given resonance (the filter must not self-oscillate): decay time to -60 dB against the model's T60 = 6.91 x 2Q / (2 pi fc) (`q=25`), with the envelope read in windows of T60 / 12 (the decay time is the end of the first window below -60 dB) | -60 dB within 2 x T60 (the printed target is the gate) and the window envelope never grows |
 | `compress` | The resonance peak of a pink multisine measured at `level_lo` -40 and `level_hi` -6 dBFS | the peak gain falls at least `min_db` 3 |
 | `contrast` | THD of a tone at `f` against `level=lo..hi/n` for two parameter sets `a=Param=v[+Param=v]` (the clipping one) and `b=` (the clean one) | `a` rises at least `rise` 20 dB, reaches `a_min` -30 dB; `b` stays at most `b_max` -60 dB |
-| `alias` | Energy of a driven coherent sine that lies farther than max(5 bins, 1.5% of f0) from every harmonic, relative to the total | `max_db` is a list matched to the sweep in order (`x` prints only) |
+| `alias` | Energy of a driven coherent sine that lies farther than max(5 bins, 1.5% of f0) from every harmonic, relative to the total | `max_db` is a list matched to the sweep in order (`x` prints only). It is a pin fitted to the script's own output; `nlref` is the ground truth. |
+| `nlref` | The large-signal reference (`tools/filter_lab/ref_ode.cpp`): the circuit named by `model` (howl, cascade, prism, squelch) as its differential equations, integrated by RK4 with `sub` (32) steps per internal-rate sample, driven by the same coherent sine at `f` and `level` (the script's input gain, comp gain and output gain are applied; Quality 1 decimates the reference through the same half-band). Compared by non-harmonic energy (the `alias` metric), peak and the level of the fundamental | non-harmonic at most max(reference + `nh_excess` 12 dB, `nh_floor` -50 dB), peak within `peak_tol` 0.15, fundamental within `h1_tol` 1 dB. The reference is validated by the selftest (small signal against the analog models, step halving) |
+| `nonfinite` | One `+inf`, `NaN` or `1e39` input sample in a 440 Hz sine, at f32 and f64; then the state is moved to a fresh plan (hot reload) | finite output throughout, within 0.1% of the clean run `recover` (0.5) s after the kick, finite state on silence |
 | `cpu` | ns per sample per channel, median of 5 (includes JIT compile) | printed; `--gate-time` with `max_ns` gates it |
 
 ## Reports
@@ -157,7 +159,7 @@ good one on an unrelated property is suspect.
 | `dc_offset.ember` | `dc` must FAIL at -80 dBFS (it measures -60 dBFS). |
 | `delay8.ember` | Phase equals -2 pi f 8 / fs; `latency` agrees with `get_latency()`. |
 | Mutants of `rbj_lp_f64` | `m_nosmooth` (zipper, glide, and stability: the unsmoothed jumps blow up the DF2T state), `m_fixedsmooth` (glide at 96 kHz only), `m_blocksmooth` (blocks, zipper), `m_ratecache` (rate_change), `m_savepartial` (reload), `m_sharedstate` (channels), `m_pathsplit` (precision), `m_dc` (dc). |
-| Mutants of the filters (copies of `examples/filters/*_vst.ember` with one edit) | `m_nosat_cascade` (no saturators: `selfosc`, `compress` fail), `m_lateclip_howl` (Late limiter offset 0.01: `contrast` fails), `m_noos_howl` (Quality 1 runs the 1x path: `response`, `alias`, `latency` fail), `m_norfloor_prism` (damping falls to 0 above Resonance 0.9: `nonosc` fails), `m_noprewarp_howl` (g = pi fc / fs: `response`, `cutoff`, `selfosc` fail). The listed other checks pass. |
+| Mutants of the filters (copies of `examples/filters/*_vst.ember` with one edit) | `m_nosat_cascade` (no saturators: `selfosc`, `compress` fail), `m_lateclip_howl` (Late limiter offset 0.01: `contrast` fails), `m_noos_howl` (Quality 1 runs the 1x path: `response`, `alias`, `latency` fail), `m_norfloor_prism` (damping falls to 0 above Resonance 0.9: `nonosc` fails), `m_noprewarp_howl` (g = pi fc / fs: `response`, `cutoff`, `selfosc` fail), `m_hotdrive_prism` (the former +24 dB drive into Prism's loop: `nlref` and `alias` fail, -18.0 dB at Quality 1 against the reference's -151), `m_longring_prism` (damping 5 x too low: `nonosc` fails at Cutoff 500 and 3000; the former 100 ms window would have passed 3000), `m_noguard_cascade` (the non-finite guards removed: `nonfinite` fails with 33,600 non-finite samples). The listed other checks pass. |
 | Mutants of `onepole_tpt` / `delay8` | `m_noprewarp` (response, cutoff), `m_noflush` (denormal: with FTZ off the f32 state sticks in the subnormal range), `m_latency0` (latency). |
 
 The zipper threshold, settled at stage F1 to F4: the plan's -70 dB is not reachable with a few milliseconds of smoothing under this
@@ -178,7 +180,7 @@ absolute `peak_max` (the specs say 48) in place of the plan's relative bound, `z
 foreign-blob case, the selftest has no Welch, sweep or alias-floor test.
 Not built: the swept-sine and Welch estimators, noise and oscillator signals, the PNG spectrogram, `lint` (a shell check,
 `examples/filters/assemble.sh check`, keeps the shared blocks of the four filters byte-identical), `selfosc kick=none`, and the
-Squelch `scenario=acid`. Of the plan's 19 filter mutants, 5 are built (above).
+Squelch `scenario=acid`. Of the plan's 19 filter mutants, 8 are built (above).
 
 ## The four filters (`examples/filters/`)
 
@@ -193,8 +195,13 @@ spec and runs in CTest as `filter_lab_<name>`; `vst_dsp_harness` compile-checks 
   helpers (`fl_tanh`, secant gains, the half-band oversampler), the filter's core (`fx_coeffs`, `fx_tick`), the shared
   glue (parameters, smoothing, oversampling, channels), the `@plugin`/`@param` block, and the shared process and state
   functions. Edit the parts and run the script; `filter_scripts_assembled` (CTest) fails if a committed script differs.
+- **Prism's drive is bounded** (`FX_DRIVE_DB` 4, `FX_MAKEUP_DB` 2 in its core; the glue reads each core's constants): the trapezoidal
+  step cannot follow its flat-topped integrator saturators when a loud 1 kHz-and-up signal crosses the knee within a sample
+  (+24 dB gave -3.5 dB of non-harmonic energy against the circuit's -85; plan section 10). `nlref` gates this.
+- **A non-finite input sample is dropped** (anything not below 1e18 in magnitude, including NaN and infinity), and a channel whose
+  output is not finite is restarted (its core state and oversampler rings). The state blob layout is unchanged. `nonfinite` checks it.
 - **Parameters** (ids fixed across the four): 0 `Cutoff`, 1 `Resonance` (1.0 is the linear model's oscillation
-  threshold), 2 `Drive` (+24 dB in, -12 dB makeup), 3 `Mode`, 4 the per-filter parameter (`Character`, `Comp`, `Morph`),
+  threshold), 2 `Drive` (+24 dB in, -12 dB makeup; Prism +4 dB and -2 dB, see below), 3 `Mode`, 4 the per-filter parameter (`Character`, `Comp`, `Morph`),
   5 `Quality` (0 = 1x, 1 = 2x oversampling with a 71-tap half-band, 35 samples of latency, reported by `get_latency`),
   6 `CVDepth` (reserved, no effect: the CV input is not built), 7 `Output`, 8 `Bypass`, and per filter 9 and up
   (`HPCutoff`, `HPPeak` for Howl; `Thin` for Squelch).

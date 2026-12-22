@@ -166,6 +166,8 @@ global fx_g2: f64 = 0.0;                  // the same for the parameter at id 9 
 // @filter-core begin
 // Howl core: two sections, "late" or "classic", used as the high-pass in series mode and as the main filter.
 // State slots per channel: base+0, base+1 the two capacitor states, base+2 the limiter's secant gain minus 1.
+const FX_DRIVE_DB: f64 = 24.0;     // Drive 1 raises the input by this much (the shared glue reads it)
+const FX_MAKEUP_DB: f64 = 12.0;    // and takes this much off the output
 const FX_ID: f64 = 1.0;
 const HOWL_GL: f64 = 4.0;      // Late: small-signal gain of the feedback limiter stage (a diode string, gain about 4)
 const HOWL_CL: f64 = 0.01;      // Late: the limiter offset, in units of full scale (sets the oscillation amplitude and where the passband starts to distort)
@@ -267,6 +269,21 @@ fn fx_clamp(v: f64, lo: f64, hi: f64) -> f64 {
     return v;
 }
 
+// Forget one channel: its core state and its oversampler rings (the blob layout is unchanged). Called when the
+// channel's output is not finite, which can only follow a bad input or a bad loaded state.
+@realtime
+fn fx_reset_ch(ch: i64) -> void {
+    let mut i: i64 = 0;
+    while (i < 32) { fx_st[ch * 32 + i] = 0.0; i = i + 1; }
+    i = 0;
+    while (i < 36) { hb_up[ch * 36 + i] = 0.0; hb_ev[ch * 36 + i] = 0.0; i = i + 1; }
+    i = 0;
+    while (i < 19) { hb_od[ch * 19 + i] = 0.0; i = i + 1; }
+    hb_pos[ch * 3] = 0.0;
+    hb_pos[ch * 3 + 1] = 0.0;
+    hb_pos[ch * 3 + 2] = 0.0;
+}
+
 @realtime
 fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
     let channels: i64 = audio_get_num_input_channels(ctx);
@@ -332,8 +349,8 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
         fx_g2 = tan_f64(3.141592653589793 * fx_clamp(fx_p[9], 5.0, 0.45 * fs_int) / fs_int);
         fx_coeffs();
         fx_lat = 35.0 * (tq as f64);
-        let gin: f64 = exp_f64(fx_p[2] * 2.763102111592855);
-        let gout: f64 = exp_f64((fx_p[7] - 12.0 * fx_p[2]) * 0.11512925464970229);
+        let gin: f64 = exp_f64(fx_p[2] * (FX_DRIVE_DB * 0.11512925464970229));
+        let gout: f64 = exp_f64((fx_p[7] - FX_MAKEUP_DB * fx_p[2]) * 0.11512925464970229);
         let mut bypass: i64 = 0;
         if (fx_p[8] > 0.5) { bypass = 1; }
 
@@ -341,6 +358,9 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
         while (ch < channels && ch < 8) {
             let mut x: f64 = 0.0;
             if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            // a NaN, an infinity or an absurd value (anything past 1e18) is dropped before it reaches the state: the
+            // comparison is false for NaN, so it takes the same branch as an infinity
+            if (!(abs_f64(x) < 1.0e18)) { x = 0.0; }
             let xin: f64 = x * gin;
             let mut v: f64 = 0.0;
             if (tq == 0) {
@@ -356,6 +376,11 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
                     let c1: f64 = fx_tick(ch, u1);
                     v = hb_downsample(ch, c0, c1);
                 }
+            }
+            // if the state was poisoned anyway (a loaded blob, or an overflow inside the loop), restart the channel
+            if (!(abs_f64(v) < 1.0e18)) {
+                fx_reset_ch(ch);
+                v = 0.0;
             }
             let y: f64 = fl_flush(v) * gout;
             if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }

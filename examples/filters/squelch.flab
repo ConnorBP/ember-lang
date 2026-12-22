@@ -23,6 +23,11 @@ check thd       Quality=1 Resonance=0 Cutoff=1000 f=125 level=-24 max=-60
 check thd       Quality=1 Drive=1 Resonance=0 Cutoff=1000 f=125 level=-24,-12,0 monotonic=level odd_over_even=30
 check thd       Quality=1 Drive=1 Resonance=0 Cutoff=1000 f=125 level=0 min=-30 max=-10
 check alias     Quality=0,1 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-50
+# large-signal ground truth: the circuit's equations integrated by RK4 (tools/filter_lab/ref_ode.cpp), Drive 1.
+check nlref     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check nlref     Quality=1 Mode=0 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
+check nlref     Quality=1 Mode=0 Cutoff=2000 Resonance=0.9 Thin=1 Comp=0 Drive=1 f=300 level=-6
+check nonfinite Quality=0,1
 check dc        max_dbfs=-80
 check stability seconds=2 peak_max=48
 check denormal  Cutoff=20 Resonance=0.5 silence=4

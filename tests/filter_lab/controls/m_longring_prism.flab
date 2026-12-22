@@ -1,0 +1,9 @@
+# m_longring_prism: Prism whose damping is 5 x too low (Q 125 at Resonance 1), so an impulse rings about 5 x too long. nonosc must fail
+# at Cutoff 3000 as well as at 500 (the former fixed 100 ms envelope window hid a ring of up to 0.1 s at any cutoff above about 500 Hz).
+filter m_longring_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+expect nonosc FAIL
+check nonosc    Mode=0 Morph=0 Resonance=1 Cutoff=500,3000
+check blocks

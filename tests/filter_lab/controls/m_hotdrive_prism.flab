@@ -1,0 +1,14 @@
+# m_hotdrive_prism: Prism with the former +24 dB drive into the loop (FX_DRIVE_DB 24, FX_MAKEUP_DB 12). The trapezoidal step crosses the
+# integrator-input saturators within one sample, so the output carries non-harmonic junk the circuit does not make: -3.5 dB (Quality 0)
+# and -18 dB (Quality 1) against the circuit's -85 dB and -151 dB. The `nlref` large-signal reference and the alias pin must both fail.
+filter m_hotdrive_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect nlref FAIL
+expect alias FAIL
+check nlref     Quality=1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-60
+check response  signal=ms Mode=0 Cutoff=1000,5000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check blocks

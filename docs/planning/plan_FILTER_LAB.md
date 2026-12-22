@@ -24,13 +24,15 @@ use in our music system."
      (`points:30/-24,300/-12,3000/-12,15000/-36`). They can be played as periodic multisines or as noise. There are
      also log sweeps, sines, harmonic combs, band-limited saw, square and pulse waves at a pitch, and impulses.
    - **It measures:** magnitude and phase response, the -3 dB point, slope, resonance peak and Q, self-oscillation
-     onset and pitch tracking, THD and the harmonic profile against level and drive, aliasing, DC, stability under
+     onset and pitch tracking, THD and the harmonic profile against level and drive, aliasing, large-signal agreement with
+     the circuit's own differential equations (`nlref`, section 10), DC, stability under
      torture, denormal hygiene, zipper and click behaviour, block-size invariance, channel independence, hot-reload
      continuity, sample-rate changes and CPU cost.
    - **It compares** against built-in reference models: each circuit's linear analog prototype, its exact
-     trapezoidal (TPT) twin, and per-filter targets for the nonlinear behaviour.
-   - **It reports** PASS or FAIL per check, a Markdown report with SVG plots and a PNG spectrogram, CSV data, and WAV
-     renders for listening.
+     trapezoidal (TPT) twin, per-filter targets for the nonlinear behaviour, and a finely stepped RK4 integration of
+     each circuit's equations as the large-signal ground truth.
+   - **It reports** PASS or FAIL per check, a Markdown report with SVG plots, CSV data, and WAV renders for listening
+     (the PNG spectrogram of the plan was not built; section 10).
 2. **Four filters, each a single self-contained Ember VST script** in `examples/filters/`, named our own way:
 
    | Script | Our name | Models (named in comments and docs only) |
@@ -41,14 +43,21 @@ use in our music system."
    | `squelch_vst.ember` | **Squelch** | the diode ladder in its TB-303 configuration (one top diode, bottom capacitor halved) |
 
    - Every filter is zero-delay-feedback (trapezoidal, prewarped) and has the circuit's nonlinearities where the
-     circuit has them. Oversampling is 1x, 2x or 4x, selectable.
-   - Each filter's per-sample core is written in a **DSP subset**: f64 arithmetic only, no natives, no libm. So it
-     can run unchanged in Ember, and if the user chooses, it can be translated mechanically to C++ and JavaScript
-     with bit-identical output.
+     circuit has them. Oversampling is 1x or 2x, selectable (the plan's 4x stage was cut; section 10).
+   - Each filter's per-sample core (`fx_coeffs` and `fx_tick`, between `@filter-core` markers) is written in a **DSP
+     subset**: f64 arithmetic only, no natives, no libm. So the core can run unchanged in Ember, and if the user chooses,
+     it can be translated mechanically to C++ and JavaScript. **Only the core is exact:** given the same `fx_g` and
+     `fx_c` (and the same state) the translated cores are bit-identical. The glue around the core (the shared glue in
+     `examples/filters/parts/shared_b.ember`) calls `tan_f64` (the prewarped gain, twice per sample), `exp_f64` (four
+     calls per sample: the smoother coefficient, the effective cutoff, the input gain and the output gain) and
+     `log_f64` (when a Cutoff changes), plus the `audio_*` natives, so the cutoff-to-g mapping and the smoothers are
+     NOT in the subset. They need either their own subset implementations (a polynomial `tan`, `exp` and `log` written
+     in f64 arithmetic, used by every backend) or a stated tolerance between backends (libm and V8 differ in the last
+     bits; section 6.3).
 3. **Tests in CTest:**
    - `filter_lab_selftest`: the analysis checks itself against analytic answers.
-   - `filter_lab_controls`: a textbook biquad must measure exactly right, and 19 deliberately broken scripts must
-     each fail exactly the checks they should.
+   - `filter_lab_controls`: a textbook biquad must measure exactly right, and deliberately broken scripts must
+     each fail exactly the checks they should (the plan listed 19; 8 filter mutants are built, section 10).
    - `filter_lab_howl`, `_cascade`, `_prism` and `_squelch`: each filter's spec at the quick tier.
    - CTest gates only exact outcomes. Time is printed and gated only on request (`--gate-time`), as the repo does
      elsewhere.
@@ -71,7 +80,7 @@ The options:
 | Option | Native CPU for the shipped filters (projected, 3 lanes, 48 kHz) | Web | Verdict |
 |---|---|---|---|
 | (a) run the Ember scripts in the audio path: native JIT, and the ThinIR interpreter in an AudioWorklet | 40 to 115% of one A35 core | far slower still | does not fit today |
-| (b) a generator that translates the validated Ember cores mechanically into C++ for `pocket_audio.hpp` and JavaScript for an AudioWorklet, with bit-exact parity tests | 3 to 9% of one A35 core | fast | **recommended** |
+| (b) a generator that translates the validated Ember cores mechanically into C++ for `pocket_audio.hpp` and JavaScript for an AudioWorklet, with bit-exact parity tests on the cores and tolerance tests on the glue | 3 to 9% of one A35 core | fast | **recommended** |
 | (c) a hand port into both languages | the same as (b) | the same as (b) | drifts with every change to the Ember script |
 
 **The user decides** the option, the per-lane bus or per-voice filter, and which filters reach the console first
@@ -408,11 +417,13 @@ saturators are within 0.01 dB of linear.
 | `slope` | dB/oct over `band` | Least squares on log2(f) | Within 0.3 dB/oct of the reference's fit over the same band. The nominal slope is printed. |
 | `resonance` | Peak gain over the passband, peak frequency, Q (the -3 dB bandwidth below the peak) | Multisine | Within 0.3 dB, 5 cents and 3% of the reference. |
 | `selfosc` | Onset, pitch tracking, level and steadiness | Impulse kick of 1e-3 (`kick=none` tests self-start), settle 1 s, then 2^16 samples. Onset found by bisection on `Resonance`. | Onset within `onset=lo..hi`. Pitch within `tol_cents` of `Cutoff`. RMS within `level=lo..hi` dBFS. Level stays within 0.5 dB over 5 s. |
-| `nonosc` | The filter must not self-oscillate | Impulse at maximum resonance | Decays 60 dB within twice the model's T60, and the envelope never grows over 100 ms. |
+| `nonosc` | The filter must not self-oscillate | Impulse at maximum resonance; the envelope in windows of T60 / 12 | Decays 60 dB within twice the model's T60 (the end of the first window below -60 dB; the printed target is the gate), and the envelope never grows from one window to the next. |
 | `thd` | THD and H2..H10 over a grid of level, drive and frequency | Sine and spectrum (or `method=sweep`) | Rules: `max=`, `min=` at grid points; `monotonic=level\|drive` (non-decreasing within 1 dB); `odd_over_even=<dB>`. |
 | `contrast` | The same metric for two parameter sets `a=` and `b=` | As the metric | Named rules pinned in section 4, for example `classic_rises_late_clean`. |
 | `compress` | Resonance peak gain at a high level against a low level | Multisine at the two levels | The peak gain falls by at least `min_db`. |
-| `alias` | Aliasing of a driven sine | Spectrum, alias metric | At most `max_db`, given per `Quality` value. |
+| `alias` | Aliasing of a driven sine | Spectrum, alias metric | At most `max_db`, given per `Quality` value. A pin fitted to the script's own output can be vacuous (Prism's -15 was); gate the same point with `nlref`. |
+| `nlref` | Large-signal ground truth | The circuit's differential equations (Howl Classic and Late, Cascade, Prism, Squelch) integrated by RK4 with 32 steps per internal sample (`tools/filter_lab/ref_ode.cpp`; no linearisation, no oversampler, the scripts' saturator shapes), driven by the same coherent sine, sampled at the internal rate and decimated through the same half-band at Quality 1 | Non-harmonic energy at most max(reference + `nh_excess` 12 dB, `nh_floor` -50 dB); peak within `peak_tol` 15%; fundamental within `h1_tol` 1 dB. The reference's own non-harmonic energy is not zero where the circuit clips (Howl Classic's output clip aliases when sampled), so the script is compared with it, not with silence. |
+| `nonfinite` | One bad input sample | A 440 Hz sine with one `+inf`, `NaN` or `1e39` sample, f32 and f64 | No non-finite output sample at any time; within 0.1% of the clean run 0.5 s after the kick; the state moved to a fresh plan (hot reload) is finite on silence. |
 | `dc` | Mean output | After excitation: with zero input, and with a zero-mean multisine | `max_dbfs` (default -80) in both cases. |
 | `stability` | The torture test (below) | Raw output | Every sample finite; peak at most max(4.0, 2 P_ref), where P_ref is the input's peak times the filter's net passband gain (Drive in, makeup out, `Output`), because a filter whose passband is linear by design (Howl Late, Prism) passes a driven input through; every f64 in the `save_state` blob finite; after the input stops (at a non-oscillating resonance) the output is below -100 dBFS within 2 s. |
 | `denormal` | Denormal hygiene with FTZ **off** | Loud noise for 1 s, then `silence` seconds of zeros at a low cutoff | No subnormal output sample and no subnormal f64 in the `save_state` blob from 1 s after the input stops. The time per block in silence against loud input is printed, and gated at 2x only with `--gate-time`. |
@@ -533,7 +544,7 @@ Each filter is one self-contained file (the VST path has no imports). Its sectio
 |---|---|---|---|---|
 | 0 | `Cutoff` | 20 to 20000 Hz | 1000 | **Calibration rule:** the frequency at which the linear model self-oscillates at threshold, or for Prism the pole frequency. Cutoff and key tracking therefore follow pitch. The -3 dB point is wherever that model puts it (section 4 gives each one). |
 | 1 | `Resonance` | 0 to 1.1 (Prism: 0 to 1) | 0.2 | 1.0 is the linear model's oscillation threshold: K = Resonance x K_crit. Above 1, the nonlinearity limits the oscillation. |
-| 2 | `Drive` | 0 to 1 | 0 | Input gain 10^(24 x Drive / 20) into the core, and output makeup 10^(-12 x Drive / 20), which is half compensation. |
+| 2 | `Drive` | 0 to 1 | 0 | Input gain 10^(24 x Drive / 20) into the core, and output makeup 10^(-12 x Drive / 20), which is half compensation. (Built: each core sets `FX_DRIVE_DB` and `FX_MAKEUP_DB`; Prism's are 4 and 2, section 4.3.) |
 | 3 | `Mode` | per filter (integers) | 0 | Rounded to the nearest integer. |
 | 4 | per filter | | | Howl `Character`; Cascade and Squelch `Comp`; Prism `Morph`. |
 | 5 | `Quality` | 0 to 2 | 1 | 0 is Eco (1x), 1 is Good (2x), 2 is Best (4x) oversampling. |
@@ -762,6 +773,14 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
   s1 = g hp + bp and s2 = g bp + lp.
 - **Nonlinearity:** the OTA integrators. Each integrator input passes through `fl_tanh`, linearised per 3.4. At high
   levels this compresses the resonance; at low levels it stays clean.
+- **Drive is bounded to +4 dB (not +24).** The trapezoidal step samples the flat-topped `fl_tanh` once per sample. Driven
+  well past its knee (about +6 dB into the loop at 2.5 kHz, 48 kHz internal) the hp signal crosses the knee within one
+  sample, and the step stops following the circuit: with +24 dB the gated point (Cutoff 6000, Resonance 0.7, 2.5 kHz at
+  0 dBFS) read -3.5 dB of non-harmonic energy and a peak of 11.8 at Quality 0, against -84.7 dB and a peak of 3.1 from an
+  independent RK4 integration of Prism's own equations. More solver passes (8, 60) and an exact implicit solve of the
+  trapezoidal step gave the same numbers, so it is the step, not the corrector. Prism therefore takes 4 dB of drive
+  at Drive 1 with 2 dB makeup (`FX_DRIVE_DB`, `FX_MAKEUP_DB` in the core), and the lab gates it against the RK4 reference
+  (`nlref`, 2.8).
 
 **Parameters:**
 
@@ -780,11 +799,12 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
 | `slope` | LP -12, HP +12, BP +/-6 (model fits) +/- 0.3 |
 | Notch | Depth at Cutoff at least 60 dB (Quality 0, linear level) |
 | `resonance` | Q within 3% of 0.5 x 50^Resonance |
-| `nonosc` | At Resonance 1 (Q 25) an impulse decays 60 dB within twice the model's T60 (T60 = 6.91 x 2Q / (2 pi Cutoff)) |
+| `nonosc` | At Resonance 1 (Q 25) an impulse decays 60 dB within twice the model's T60 (T60 = 6.91 x 2Q / (2 pi Cutoff)); the envelope is read in windows of T60 / 12 |
 | `compress` | At Q 25, the peak falls at least 3 dB from -40 to -6 dBFS |
 | `thd` | Drive 0, -24 dBFS: at most -60 dB |
 | `zipper` (c) | Includes a 10 ms Morph sweep from 0 to 1: no click under the (c) rule |
-| `alias` | As in 4.1, at Quality 1 (prov.) |
+| `alias` | At most -60 dB at Quality 0 and 1 (built: -123.6 and -93.9 dB at 48 kHz) |
+| `nlref` | Against the RK4 reference at Drive 1: see 2.8 |
 | Common | As in 4.1 |
 
 ### 4.4 Squelch (the diode ladder, TB-303 configuration)
@@ -964,7 +984,10 @@ The user asked for a per-lane filter with cutoff, resonance and an envelope.
   several MB, or a new slim DSP runtime module) in the `AudioWorkletGlobalScope` and pass the filter's IR to it.
 - **CPU, native.** Measured 1.4: about 1,170 aarch64 instructions per sample for the 1x one-saturator probe. The
   shipped filters (per-stage saturators, 2x) are estimated at 4 to 6 times the probe's body: about 3,600 to 5,200
-  instructions per sample, or 175 to 250 M instructions per second per lane at 48 kHz. Three lanes take **40 to 115%
+  instructions per sample, or 175 to 250 M instructions per second per lane at 48 kHz. (A later single host run, a 60 s mono
+  render with a biquad baseline subtracted, gave about 1.0 to 2.1 us per sample at Quality 1, which is 5 to 11 times the
+  probe's 190 ns, so Cascade and Squelch sit above this 4-to-6 projection, which also assumed one `tan` per block and the
+  glue has two per sample. Re-measure before quoting any CPU figure for option (a).) Three lanes take **40 to 115%
   of one A35 core**, at the parity plan's assumptions of 1.3 GHz and 0.5 to 1.0 IPC. That does not fit beside the
   synth, which takes 24.4 to 46.4 M instructions per second (plan_NATIVE_AUDIO_PARITY section 10). Eco (1x) on
   one lane would fit.
@@ -984,7 +1007,11 @@ The user asked for a per-lane filter with cutoff, resonance and an envelope.
 ### 6.3 Option (b): a generator, from Ember core to C++ and JavaScript
 
 - **The generator.** A host tool, `tools/filter_lab/gen_core.cpp` (or a `filter_lab gen` command), parses a filter
-  script with the Ember frontend, extracts the `@filter-core` and `@shared` blocks, and prints:
+  script with the Ember frontend, extracts the `@filter-core` block and the `@shared` helper block (the saturators,
+  the half-band and the state arrays), and prints the cores and helpers; the shared glue (`@shared glue`, which calls
+  `tan_f64`, `exp_f64`, `log_f64` and the `audio_*` natives) is written once by hand per backend, or generated from a
+  subset rewrite of it (see "What is exact" below). The generator fails loudly on anything outside the f64-only subset
+  inside the blocks it extracts, and prints:
   - **C++:** `console/native/filters_gen.hpp`, one struct and tick function per filter. Built with
     `-ffp-contract=off` and without fast-math, as `ember_console_core` and the pocket display already are
     (`CMakeLists.txt` 3063-3068, 3208).
@@ -992,9 +1019,20 @@ The user asked for a per-lane filter with cutoff, resonance and an envelope.
     `Math` transcendentals (the core has none); `Math.trunc` for the single `as i64`.
 
   The generated files are committed. A CTest regenerates them and diffs, so they cannot drift from the scripts.
-- **Parity tests (exact):**
-  - the lab's signals through the Ember script (JIT), the generated C++ (a CTest binary) and the generated
-    JavaScript (node) give **bit-identical** f64 core outputs on x86-64;
+- **What is exact, and what is not.** The cores and helpers (`fx_coeffs`, `fx_tick`, `fl_tanh`, the half-band) use only
+  `+ - * /`, comparisons and one `as i64`, so given the same `fx_g`, `fx_c`, parameters and state the generated C++ and
+  JavaScript are bit-identical to the Ember JIT. The glue is not in that set: `tan_f64` sets `fx_g` and `fx_g2` (every
+  sample), `exp_f64` is called four times per sample (smoother coefficient, effective cutoff, input and output gain),
+  `log_f64` whenever a Cutoff target changes, and the `audio_*` natives carry the I/O. Two ways to close that gap, to be
+  chosen in the integration stage: (i) write `tan`, `exp` and `log` once in the f64 subset (range reduction and a
+  polynomial, a few hundred ulps of work to validate) and use it on every backend including Ember, which makes the whole
+  chain bit-exact at the cost of a slower per-sample mapping; or (ii) keep the natives and gate the glue's outputs
+  (`fx_g`, `fx_p[]`) by a stated tolerance (1e-12 relative on f64 is what libm against V8 should give; to be measured)
+  and the audio by the parity plan's metrics.
+- **Parity tests:**
+  - given the same `fx_g`, `fx_c` and parameters, the cores' f64 outputs from the Ember script (JIT), the generated C++
+    (a CTest binary) and the generated JavaScript (node) are **bit-identical** on x86-64; the glue's `fx_g` and `fx_p[]`
+    agree within the stated tolerance (or bit-exactly under (i));
   - Ember on aarch64 under QEMU against the C++, which settles the fused multiply-add question (2.11);
   - the console-level A/B (web in Chromium against native) then uses the parity plan's metrics.
 
@@ -1012,7 +1050,7 @@ The user asked for a per-lane filter with cutoff, resonance and an envelope.
   - the subset must stay small, and a filter that strays outside it fails generation loudly, which is the intent;
   - the worklet adds a module file and a secure-context requirement on the web.
 - **What "drop it in place" means here:** edit or add a filter script, run the lab, run `filter_lab gen`, commit.
-  No hand translation.
+  No hand translation of the cores (the glue is written once per backend).
 
 ### 6.4 Option (c): a hand port
 
@@ -1030,7 +1068,7 @@ The user asked for a per-lane filter with cutoff, resonance and an envelope.
   what the VST plays.
 - It puts native code on the 4-core A35, an order of magnitude cheaper than the JIT today, and a fast worklet on the
   web.
-- Its parity can be exact instead of statistical.
+- Its parity can be exact for the cores (and for the whole chain under 6.3 (i)), instead of statistical.
 
 (a) is the long-term shape if Ember gains a wasm backend and audio-path optimization. (c) only makes sense if one
 filter is wanted quickly and no more will follow.
@@ -1169,9 +1207,12 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
 3. **No crossfade for discrete changes.** `Character` and `Morph` pass through the 5 ms smoother (so Character moves over
    ~3.5 ms); `Mode` changes at once (the modes share state); a `Quality` change clears the oversampler (a click). The plan's `zipper`
    part (c) is not built, so none of this is measured.
-4. **The core calls no natives, but the glue does:** `tan_f64`, `exp_f64` and `log_f64` set the prewarped gain and the smoothers;
-   there are no `fl_tan` or `fl_exp2` helpers. Prism's Q is computed in the core by a Taylor series (no native). The cores are
-   still free of natives, which is what option (b) needs, given `fx_g`.
+4. **The cores call no natives, but the glue does:** `tan_f64` (twice per sample), `exp_f64` (four calls per sample) and `log_f64` (per Cutoff
+   change) set the prewarped gain, the smoothers and the gains, and the `audio_*` natives carry the I/O; there are no `fl_tan` or `fl_exp2`
+   helpers. Prism's Q is computed in the core by a Taylor series (no native). So the cores (`@filter-core`) and the shared helpers are free of
+   natives, which is what option (b) needs, but **bit-exact parity holds for the core given `fx_g` and `fx_c` only**: the cutoff-to-g mapping and the
+   smoothers need their own subset implementation or a stated tolerance (sections 0 and 6.3). The plan's "bit-identical C++ and JavaScript" for the
+   whole script was wrong as written.
 5. **Saturator constants** (ours, section 4's starting points were guesses). Howl Late: limiter gain 4, offset 3.2 (units of full
    scale); Howl Classic: a forward soft clip with ceiling 0.8 (not the gain-58 `fl_limiter`: dividing that by its gain crushes
    everything above 0.01 of the ceiling); Cascade: stage scale 3; Squelch: diode-pair scale 12; Prism: unit scale. They were set to
@@ -1198,10 +1239,44 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
   (= 0.8 x 0.25). The linear checks are unchanged (the gain state is zero at low level), self-oscillation level and pitch move by
   under 0.1 dB and 1 cent for Howl, none for the others.
 - **Alias (after the corrector), Howl Classic at Drive 1, 2.5 kHz at 0 dBFS, Cutoff 6 kHz:** -32.2 dB at 48 kHz and -54.0 dB at 96 kHz with 2x
-  oversampling (was -26.0 and -51.6); Howl Late -93.1 and -139.4. Prism -18.0 and -46.9 (was -15.2 and -45.6). Cascade -97.3 and -129.9, Squelch
-  -150.7 (the f32 floor). The plan's -50 at Quality 1 is met at 96 kHz and not at 48 kHz for Howl Classic (-32) and Prism (-18): the hard clip
-  of Classic and the integrator clipping of Prism generate harmonics that the 2x rate cannot hold. Pinned at -30 and -15; 4x oversampling or
-  anti-derivative anti-aliasing is the remedy and is not built.
+  oversampling (was -26.0 and -51.6); Howl Late -93.1 and -139.4. Cascade -97.3 and -129.9, Squelch -150.7 (the f32 floor). Howl Classic is
+  genuine aliasing of its output clip (the RK4 reference sampled the same way gives -17.7 dB at Quality 0 against the script's -17.2 dB,
+  and -32.6 against -32.2 at Quality 1), so its pins (-30 at Quality 1) are honest and 4x oversampling or anti-derivative anti-aliasing
+  of the output clip would be its remedy; it is not built. **Prism's original -18.0 and -46.9 dB were not aliasing, and the diagnosis
+  recorded here before ("the integrator clipping generates harmonics the 2x rate cannot hold", remedy 4x or ADAA) was wrong.** An
+  independent RK4 integration of Prism's own equations gives -84.7 dB of non-harmonic energy and a peak of 3.12 at that point; a C++ port
+  of the script's scheme reproduces the lab's numbers exactly (-3.5 dB and a peak of 11.8 at Quality 0, -17.7 dB at 96 kHz internal);
+  8 and 60 corrector passes and an exact implicit solve of the trapezoidal step by bisection land in the same place (-7.9 and -18.4 dB).
+  The cause is the trapezoidal step itself against the flat-topped `fl_tanh` on the integrator inputs, with +24 dB of drive: the high-pass
+  signal crosses the whole knee within one sample, so the sampled integrator input no longer follows the circuit. It tracks the ODE at
+  220 Hz at every drive (the driven saw bass peaks at 13.28 at 48 kHz and 13.07 at 192 kHz) and fails with loud content above about 1 kHz
+  at Drive 0.5 or more (Quality 0: -31 dB at 0 dBFS and Drive 0.5, up to -0.3 dB at Drive 1). **The fix is to bound Prism's drive** to +4 dB at
+  Drive 1 (2 dB makeup): at the gated point Prism now reads -123.6 dB (Quality 0) and -93.9 dB (Quality 1) at 48 kHz, and tracks the
+  reference within 2.5% on the peak and 0.2 dB on the fundamental at Quality 1. At Quality 0 and Cutoff 6000 (fs/8) the trapezoid's
+  warping puts the harmonics on the resonance differently from the analog circuit (peak -35%, fundamental -3.4 dB), so Quality 0 is gated at
+  Cutoff 3000 (the same ratio as Quality 1 at 6000). The `alias` pin is now `max_db=-60` for both qualities (it was `x,-15`, which gated nothing
+  at Quality 0 and passed -18 dB at Quality 1), and `nlref` gates the point against the circuit.
+- **Large-signal reference (`nlref`).** The `thd`, `compress`, `contrast` and `alias` windows are fitted to the scripts' own output, which is why
+  the Prism defect passed. `nlref` (2.8; `tools/filter_lab/ref_ode.cpp`) integrates each circuit's equations with RK4, 32 steps per internal
+  sample, and compares non-harmonic energy, peak and the fundamental with the script at Drive 1. The selftest checks the reference against
+  the analog circuit models at small signal (within 0.0000 dB at seven settings, covering every filter, mode and character) and that halving the step
+  changes the waveform by less than 2e-8 (relative rms). The reference's equations are the circuits' state equations (section 4); they share the
+  saturator shapes and scales with the scripts, so a wrong scale constant is invisible to it, but a wrong discretisation or solve is not. All
+  four filters agree with it in every gated point and mode to within 0.25 dB on the fundamental and 3% on the peak, except Prism and Cascade at Quality 0
+  and Cutoff 6000 (fs/8): Prism -35% on the peak and -3.4 dB on the fundamental, Cascade +6% and +0.6 dB (so the Cascade point there gates at
+  `nh_floor=-40`, and Prism is gated at Cutoff 3000 instead). Three mutants fail it for the reasons listed: `m_hotdrive_prism` (the former +24 dB: -18.0 dB at Quality 1 against the reference's
+  -151, fundamental -2.5 dB against +7.2), `m_longring_prism` (`nonosc`) and `m_noguard_cascade` (`nonfinite`).
+- **`nonosc`** had a 0.1 s envelope window, so a decay time could never read below 0.1 s, and the gate `t <= 2 T60 + 0.1` passed a ring
+  five times too long at Cutoff 3000 (it printed "-60 dB after 0.10 s ... target <= 0.04 s" and passed). The window is now T60 / 12, the
+  decay time is the end of the first window below -60 dB, and the gate is `t <= 2 T60` exactly as printed. Prism measures 0.119 s against
+  a T60 of 0.110 s at Cutoff 500 and 0.0213 s against 0.0183 s at 3000.
+- **A non-finite input sample** (one `inf`, `NaN` or `1e39` on the f32 path) left all four filters emitting NaN forever: `fl_flush` passes NaN, the
+  wrapper only zeroes the output, and `save_state` wrote the poisoned state into the blob, so it survived hot reload and a saved session. The shared
+  glue now drops any input that is not below 1e18 in magnitude (the comparison is false for NaN) before it reaches the oversampler, and restarts a
+  channel (its core state and its oversampler rings, not its smoothers) when its output is not below 1e18; the blob layout is unchanged. The
+  `nonfinite` check feeds `+inf`, `NaN` and `1e39` at Quality 0 and 1, f32 and f64, and requires finite output throughout, the clean run's output
+  within 0.1% half a second later, and a finite state after the hot-reload migration. `m_noguard_cascade` fails it with 33,600 non-finite samples.
+
 - **Howl Classic THD at Drive 1, 0 dBFS, fc/8:** -7.5 dB (unchanged by the corrector), just outside the plan's provisional -30..-8 window; pinned at -30..-6.
 - **Howl Late at fc/2, Resonance 0.7, Drive 1, 0 dBFS:** THD -42.6 dB (offset 2.0), -40.8 (2.5), -39.0 (3.2); the larger the offset
   the more it distorts at this extreme drive (the distortion is limiter-sized, not signal-sized). Offset 3.2 gives -39.0 dB, which meets the plan's at least -40.

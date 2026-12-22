@@ -139,11 +139,6 @@ static int cmd_measure(int argc, char** argv) {
 // design-halfband: a Kaiser-windowed-sinc half-band FIR of odd length N = 4m + 3 (all taps at even offsets from the
 // centre are zero except the centre, 0.5). Prints Ember const lines for the polyphase form used by the filters, and
 // measures the passband ripple and the stopband rejection of the result (direct DFT of the taps).
-static double bessel_i0(double x) {
-    double s = 1.0, t = 1.0;
-    for (int k = 1; k < 60; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; }
-    return s;
-}
 static int cmd_design_halfband(int argc, char** argv) {
     int taps = 71;
     double beta = 8.0, pass = 0.42;
@@ -157,16 +152,7 @@ static int cmd_design_halfband(int argc, char** argv) {
     }
     if (taps < 7 || (taps - 3) % 4 != 0) { std::fputs("filter_lab: --taps must be 4m+3\n", stderr); return 2; }
     const int c = taps / 2;                          // centre index
-    std::vector<double> h(std::size_t(taps), 0.0);
-    for (int n = 0; n < taps; ++n) {
-        const int t = n - c;
-        const double sinc = t == 0 ? 1.0 : (std::abs(t) % 2 == 0 ? 0.0 : std::sin(kPi * t / 2.0) / (kPi * t / 2.0));
-        const double r = double(t) / double(c);
-        h[std::size_t(n)] = 0.5 * sinc * bessel_i0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / bessel_i0(beta);
-    }
-    double other = 0;
-    for (int n = 0; n < taps; ++n) if (n != c) other += h[std::size_t(n)];
-    for (int n = 0; n < taps; ++n) h[std::size_t(n)] = n == c ? 0.5 : h[std::size_t(n)] * 0.5 / other;   // centre exactly 0.5, unit DC gain
+    const std::vector<double> h = halfband_taps(taps, beta, pass);
     // frequency response at the high rate; f in cycles per high-rate sample (0.25 is the half-band edge)
     auto resp = [&](double f) { cd z(0, 0); for (int n = 0; n < taps; ++n) z += h[std::size_t(n)] * std::polar(1.0, -2.0 * kPi * f * double(n)); return std::abs(z); };
     double rip = 0, smax = 0;

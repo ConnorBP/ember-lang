@@ -833,7 +833,7 @@ if(EMBER_FILTER_LAB)
     add_executable(filter_lab
         tools/filter_lab/main.cpp tools/filter_lab/dsp.cpp tools/filter_lab/checks.cpp
         tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp
-        tools/filter_lab/models_circuits.cpp tools/filter_lab/render.cpp)
+        tools/filter_lab/models_circuits.cpp tools/filter_lab/render.cpp tools/filter_lab/ref_ode.cpp)
     target_include_directories(filter_lab PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/filter_lab
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)

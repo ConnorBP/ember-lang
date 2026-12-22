@@ -41,6 +41,13 @@ check thd       Quality=1 Mode=0 Character=1 Drive=1 Resonance=0.7 Cutoff=1000 f
 check thd       Quality=1 Mode=0 Character=1 Drive=0,0.5,1 Resonance=0.7 Cutoff=1000 f=500 level=-12 monotonic=level odd_over_even=30
 # plan target -50 dB at Quality 1 (prov.): not met by the hard Classic clip at +24 dB drive with 2x oversampling; pinned at the measurement
 check alias     Quality=0,1 Mode=0 Character=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-30
+# large-signal ground truth: the circuit's equations integrated by RK4 (tools/filter_lab/ref_ode.cpp), Drive 1. Howl Classic's reference is itself
+# -17 dB at 48 kHz (its output clip aliases when sampled), and the script matches it within 0.5 dB.
+check nlref     Quality=0,1 Mode=0 Character=0,1 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check nlref     Quality=1 Mode=0 Character=0,1 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
+check nlref     Quality=1 Mode=1 Character=0,1 Cutoff=2000 Resonance=0.5 Drive=1 f=500 level=0
+check nlref     Quality=1 Mode=2 Character=0,1 Cutoff=3000 Resonance=0.5 HPCutoff=300 HPPeak=0.5 Drive=1 f=1000 level=0
+check nonfinite Quality=0,1
 
 # the shipped default is Quality 1 (2x oversampling): repeat the invariance, DC, denormal and precision checks through the oversampler
 check dc        Quality=1 max_dbfs=-80

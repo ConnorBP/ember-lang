@@ -23,7 +23,16 @@ check resonance signal=ms Mode=0 Morph=0 Cutoff=1000 Resonance=0.6,0.8,0.95 tol_
 check nonosc    Mode=0 Morph=0 Resonance=1 Cutoff=500,3000
 check compress  spectrum=pink Mode=1 Cutoff=1000 Resonance=1 min_db=3
 check thd       Quality=1 Resonance=0.2 Cutoff=1000 f=125 level=-24 max=-60
-check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-15
+# Drive 1 is +4 dB into the loop (the core's FX_DRIVE_DB). Before the fix it was +24 dB and this point read -3.5 dB (Quality 0) and -18 dB
+# (Quality 1) against the circuit's own -84.7 dB / -151 dB: the trapezoidal step could not follow a saturator crossed within one sample.
+check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-60
+# large-signal ground truth: the circuit's ODE integrated by RK4 (tools/filter_lab/ref_ode.cpp), same drive. Quality 0 at Cutoff 6000 (fs/8) is
+# not gated: the trapezoid's warping puts the harmonics on the resonance differently (peak -35%, fundamental -3.4 dB); Cutoff 3000 is the same ratio as Quality 1 at 6000.
+check nlref     Quality=1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check nlref     Quality=0 Mode=0 Cutoff=3000 Resonance=0.7 Drive=1 f=1250 level=0
+check nlref     Quality=1 Mode=0 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
+check nlref     Quality=1 Mode=1 Cutoff=2000 Resonance=0.5 Drive=1 f=500 level=0
+check nonfinite Quality=0,1
 check dc        max_dbfs=-80
 check stability seconds=2 peak_max=48
 check denormal  Cutoff=20 Resonance=0.5 silence=4

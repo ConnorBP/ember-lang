@@ -465,4 +465,26 @@ double mean_db_power(const std::vector<double>& x) {
     return 10.0 * std::log10(std::max(s / double(std::max<std::size_t>(x.size(), 1)), 1e-300));
 }
 
+
+// Kaiser-windowed-sinc half-band FIR of odd length N = 4m + 3 (the design-halfband command, and the reference decimator).
+static double bessel_i0(double x) {
+    double s = 1.0, t = 1.0;
+    for (int k = 1; k < 60; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; }
+    return s;
+}
+std::vector<double> halfband_taps(int taps, double beta, double /*pass*/) {
+    const int c = taps / 2;
+    std::vector<double> h(std::size_t(taps), 0.0);
+    for (int n = 0; n < taps; ++n) {
+        const int t = n - c;
+        const double sinc = t == 0 ? 1.0 : (std::abs(t) % 2 == 0 ? 0.0 : std::sin(kPi * t / 2.0) / (kPi * t / 2.0));
+        const double r = double(t) / double(c);
+        h[std::size_t(n)] = 0.5 * sinc * bessel_i0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / bessel_i0(beta);
+    }
+    double other = 0;
+    for (int n = 0; n < taps; ++n) if (n != c) other += h[std::size_t(n)];
+    for (int n = 0; n < taps; ++n) h[std::size_t(n)] = n == c ? 0.5 : h[std::size_t(n)] * 0.5 / other;   // centre exactly 0.5, unit DC gain
+    return h;
+}
+
 } // namespace flab

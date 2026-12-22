@@ -1,6 +1,13 @@
 // @filter-core begin
 // Prism core. State slots per channel: base+0, base+1 the two integrator states, base+2, base+3 the secant gains
 // (minus 1) of the two integrator-input saturators.
+// Drive is bounded to +4 dB here (the other filters take 24): the trapezoidal step samples the integrator-input
+// saturators once per sample, and a flat-topped saturator driven well past its knee (above about +6 dB into the loop
+// at 2.5 kHz and 48 kHz) crosses the knee within one sample, so the step no longer follows the circuit. Measured against
+// the RK4 reference of the same circuit (filter_lab `nlref`): -123 / -94 dB of non-harmonic energy at Quality 0 / 1 at the
+// gated point, against -3.5 dB with the former +24 dB drive. The makeup is -2 dB at Drive 1.
+const FX_DRIVE_DB: f64 = 4.0;
+const FX_MAKEUP_DB: f64 = 2.0;
 const FX_ID: f64 = 3.0;
 
 @realtime

@@ -14,7 +14,8 @@
 // Parameters (ids are fixed across the four filters):
 //   0 Cutoff 20..20000 Hz   The pole frequency (the model's -3 dB point at Q = 0.7071).
 //   1 Resonance 0..1        Q = 0.5 x 50^Resonance.
-//   2 Drive 0..1            Input gain 10^(24 Drive/20), output makeup 10^(-12 Drive/20).
+//   2 Drive 0..1            Input gain 10^(4 Drive/20), output makeup 10^(-2 Drive/20): bounded to +4 dB because the trapezoidal step cannot
+//                           follow the flat-topped integrator saturators when loud content crosses their knee within one sample.
 //   3 Mode 0..1             0 Morph (low-pass / notch / high-pass crossfade), 1 band-pass.
 //   4 Morph 0..1            The crossfade position (0 low-pass, 0.5 half notch, 1 high-pass); Mode 0 only.
 //   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
