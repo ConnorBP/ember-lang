@@ -143,8 +143,8 @@ const NAMES = RT.ALL_ROOMS;
     }
     ok = ok && T.go(node(16, 120, 100, 150), 80);
     ok = T.stage('up through the alcove to the Belfry', ok);
-    ok = ok && T.go(node(18, 120, 60, 90), 120);
-    if (ok) T.kneel(77);
+    ok = ok && T.go(node(18, 48, 16, 26), 160);      // the Gutter Walk's high run, at its west end (the Hover shrine stands at x 16..32)
+    if (ok) T.kneel(21);
     ok = T.stage('Hover on the Gutter Walk shrine', ok && (T.ab() & 8) === 8);
     // Hover itself: jump, hold UP at the top, the fall stops for a while
     if (ok) {
