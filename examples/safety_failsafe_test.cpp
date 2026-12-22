@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
 
 #if !defined(_WIN32)
 #include <sys/wait.h>
@@ -23,12 +22,20 @@ static int g_hits = 0;
 static size_t g_lastGrowth = 0;
 static void onBreach(size_t growth, size_t, size_t, size_t) { ++g_hits; g_lastGrowth = growth; }
 
+// memory the compiler cannot prove unused (a compiler may drop an allocation whose contents are never needed, and a system may compress
+// pages that are all one value; so the pages are filled with changing values and the pointer is kept in a volatile global)
+static char* volatile g_keep[16];
+static int g_kept = 0;
+static void growBy(size_t mb) {
+    const size_t n = mb << 20;
+    char* p = static_cast<char*>(std::malloc(n));
+    for (size_t i = 0; i < n; i += 4096) { p[i] = char(i >> 12); p[i + 1] = char(i * 2654435761u >> 24); }
+    if (g_kept < 16) g_keep[g_kept++] = p;
+}
 // take a baseline, grow the process by `mb` MiB of touched memory, and check once
 static void growAndCheck(size_t mb) {
     check_memory_limit();                                   // the baseline
-    std::vector<char> big(mb << 20);
-    std::memset(big.data(), 0x5a, big.size());              // touch every page
-    volatile char sink = big[big.size() / 2]; (void)sink;
+    growBy(mb);
     check_memory_limit();
 }
 

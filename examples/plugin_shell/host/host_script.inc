@@ -366,8 +366,9 @@ static void testScriptRates(Ctx& c) {
                 t->attachScript(0, file.c_str());
                 const bool live = waitFor(t, 0, kLive, 60000);
                 // The control for a busy machine: the built-in (compiled ahead of time) copy of the same filter is the same work. If this
-                // machine cannot run THAT within three quarters of real time, it cannot run the script either, and the plugin is right to refuse it.
-                if (!live && builtinLoad[ni] > 0.75) {
+                // machine needs more than half of real time for THAT (the trial runs a script at extreme settings, which can cost twice the average), it cannot run
+                // the script either, and the plugin is right to refuse it.
+                if (!live && builtinLoad[ni] > 0.5) {
                     ++machineSkips;
                     skip(label + " goes live", "this machine takes " + std::to_string(builtinLoad[ni]) + " of real time for the built-in copy of the same filter; refused: " + msgOf(t, 0));
                     continue;
@@ -384,7 +385,7 @@ static void testScriptRates(Ctx& c) {
                     processBlock(p, bi, bo, 0, 512, nullptr);
                     total += (fp::workSeconds() - t0) / (512.0 / rate);
                 }
-                if (!(t->scriptState(0) == kLive && t->engineTraps() == trapsBefore) && builtinLoad[ni] > 0.75) {
+                if (!(t->scriptState(0) == kLive && t->engineTraps() == trapsBefore) && builtinLoad[ni] > 0.5) {
                     ++machineSkips;
                     skip(label + " stays live", "this machine takes " + std::to_string(builtinLoad[ni]) + " of real time for the built-in copy of the same filter; stopped: " + msgOf(t, 0));
                     continue;
@@ -460,7 +461,7 @@ static size_t availableMemoryKb() {
     return GlobalMemoryStatusEx(&m) ? size_t(m.ullAvailPhys / 1024) : 0;
 #elif defined(__APPLE__)
     unsigned long long total = 0; size_t len = sizeof total;
-    return sysctlbyname("hw.memsize", &total, &len, nullptr, 0) == 0 ? size_t(total / 1024 / 2) : 0;       // half the RAM
+    return sysctlbyname("hw.memsize", &total, &len, nullptr, 0) == 0 ? size_t(total / 1024 / 4 * 3) : 0;   // three quarters of the RAM (macOS does not tell what is free)
 #else
     std::ifstream in("/proc/meminfo"); std::string k; size_t v = 0, kb = 0;
     while (in >> k >> v) { if (k == "MemAvailable:") kb = v; in.ignore(1024, '\n'); }
@@ -472,6 +473,7 @@ static void hostBreach(size_t, size_t, size_t, size_t) { ++g_hostHits; }
 
 static void testHostMemory(Ctx& c) {
     using namespace scripttest;
+    if (ember::safety::process_rss_kb() == 0) { skip("host memory: the host grows by more than 2 GiB", "the engine cannot measure this process's memory on this system, so its failsafe cannot fire"); return; }
     const size_t growMb = 2400;                       // 2.34 GiB: more than the 2 GiB of the failsafe
     if (availableMemoryKb() < (growMb + 1400) * 1024) { skip("host memory: the host grows by more than 2 GiB", "less than " + std::to_string(growMb + 1400) + " MiB of memory free on this machine"); return; }
     const std::string dir = tempDir("hostmem");
@@ -493,7 +495,8 @@ static void testHostMemory(Ctx& c) {
     ember::safety::check_memory_limit();
     std::vector<char> big;
     try { big.resize(growMb << 20); } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); f.close(); return; }
-    for (size_t i = 0; i < big.size(); i += 4096) big[i] = char(i >> 12);      // touch every page
+    for (size_t i = 0; i < big.size(); i += 4096) { big[i] = char(i >> 12); big[i + 1] = char(i * 2654435761u >> 24); }      // touch every page, with values that change
+    static char* volatile keep; keep = big.data();                                 // and keep the compiler from dropping the allocation
     const size_t grownKb = ember::safety::process_rss_kb();
     ember::safety::check_memory_limit();
     check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB");
