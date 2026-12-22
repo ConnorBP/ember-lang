@@ -3,6 +3,7 @@
 // values, texture parameters) to describe each pass the way the JS oracle does (tools/display/gen_native_display.cjs "passes"), and to
 // lint the calls against strict GLES2. No GL context, no GL headers.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -19,7 +20,7 @@ using namespace ember::display::gl;
 
 struct Up { std::string role, fmt; int w = 0, h = 0; uint32_t fnv = 0; };
 struct DrawRec {
-  std::string target, prog;
+  std::string target, prog;       // target: a role, "canvas" (the composite) or "window"
   int vp[4] = {0, 0, 0, 0};
   std::map<std::string, std::pair<int, std::string>> smp;   // sampler -> (unit, role of the texture bound there)
   std::map<std::string, std::vector<float>> f;
@@ -69,6 +70,7 @@ struct Rec {
   unsigned next_tex = 0, next_fbo = 0, next_prog = 0, next_shader = 0, next_buf = 0;
   std::set<unsigned> live_tex, live_fbo, live_prog, live_shader, live_buf;
   std::map<unsigned, Tex> tex;
+  std::map<unsigned, std::string> theirs;           // textures the test made itself -> their role
   std::map<unsigned, ProgSt> prog;
   std::map<unsigned, std::string> shader_src;
   std::map<std::string, int> loc_of;
@@ -81,13 +83,17 @@ struct Rec {
   bool need_clear = false;
   unsigned pending_error = 0;
   std::set<unsigned> disabled;
+  std::vector<uint8_t> verts;     // what the vertex buffer holds
+  std::map<unsigned, std::array<int, 4>> attr;   // location -> size, stride, offset, enabled
 };
 inline Rec* g = nullptr;
 
 inline std::string role_of(unsigned t) {
-  static const char* fixed[8] = {"idx", "lvl", "lut", "A", "B", "C", "D", "black"};
+  static const char* fixed[10] = {"idx", "lvl", "lut", "A", "B", "C", "D", "halo", "cells", "black"};
   if (t == 0) return "none";
-  if (t <= 8) return fixed[t - 1];   // init creates the first eight textures in this order
+  if (t <= 10) return fixed[t - 1];  // init creates the first ten textures in this order
+  const auto named = g->theirs.find(t);
+  if (named != g->theirs.end()) return named->second;
   return g->tex[t].fbo ? "canvas" : "border";
 }
 inline std::string fbo_role(unsigned f) {
@@ -119,7 +125,7 @@ inline void s_BindAttribLocation(GLuint p, GLuint i, const GLchar* n) { L("BindA
 inline void s_BindBuffer(GLenum, GLuint) { L("BindBuffer"); }
 inline void s_BindFramebuffer(GLenum, GLuint f) { L("BindFramebuffer", {(double)f}); g->fbo = f; g->need_clear = true; }
 inline void s_BindTexture(GLenum t, GLuint id) { L("BindTexture", {(double)id}); if (t != TEXTURE_2D) lint("BindTexture: not TEXTURE_2D"); g->units[g->unit] = id; }
-inline void s_BufferData(GLenum, GLsizeiptr, const void*, GLenum) { L("BufferData"); }
+inline void s_BufferData(GLenum, GLsizeiptr n, const void* d, GLenum) { L("BufferData"); g->verts.assign((const uint8_t*)d, (const uint8_t*)d + n); }
 inline GLenum s_CheckFramebufferStatus(GLenum) {
   L("CheckFramebufferStatus");
   return g->fail_status.count(g->status_calls++) ? 0x8CD6u : (GLenum)FRAMEBUFFER_COMPLETE;
@@ -137,10 +143,13 @@ inline void s_DeleteTextures(GLsizei n, const GLuint* b) { L("DeleteTextures"); 
 inline void s_Disable(GLenum c) { L("Disable", {(double)c}); g->disabled.insert(c); }
 inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
   L("DrawArrays", {(double)mode, (double)first, (double)count});
-  if (mode != TRIANGLE_STRIP || first != 0 || count != 4) lint("DrawArrays: not the fullscreen TRIANGLE_STRIP");
+  if (g->attr[0] != std::array<int, 4>{2, 16, 0, 1} || g->attr[1] != std::array<int, 4>{2, 16, 8, 1}) lint("DrawArrays: the vertex attributes are not x, y, a, b");
   if (g->need_clear) lint("DrawArrays: no Clear since the last BindFramebuffer");
   for (int u = 0; u < 8; ++u) if (g->units[u]) check_tex_ready(g->units[u], "DrawArrays");
   ProgSt& p = g->prog[g->cur_prog];
+  const bool win = p.role == "win" || p.role == "flat";
+  if (win ? mode != TRIANGLES || first != 4 || count != (int)(g->verts.size() / 16) - 4 : mode != TRIANGLE_STRIP || first != 0 || count != 4)
+    lint("DrawArrays: wrong vertices for " + p.role);
   if (p.role == "blit") {
     BlitRec b;
     b.fbo = g->fbo;
@@ -156,14 +165,12 @@ inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
   }
   DrawRec d;
   d.target = g->fbo == 0 ? "window" : fbo_role(g->fbo);
-  if (d.target == "canvas" || d.target == "window") { /* the composite is the oracle's canvas */ }
   std::memcpy(d.vp, g->vp, sizeof d.vp);
   d.prog = p.role;
-  static const char* samplers[] = {"u_idx", "u_lut", "u_lvl", "u_tex", "u_b1", "u_b2"};
-  for (const char* s : samplers) {
-    const bool used = p.role == "emit" ? (!std::strcmp(s, "u_idx") || !std::strcmp(s, "u_lut") || !std::strcmp(s, "u_lvl"))
-                      : p.role == "blur" ? !std::strcmp(s, "u_tex") : p.role == "comp" ? std::strcmp(s, "u_tex") != 0 : false;
-    if (!used) continue;
+  static const std::map<std::string, std::vector<std::string>> samplers = {{"cells", {"u_idx", "u_lut", "u_lvl"}}, {"emit", {"u_idx", "u_lut", "u_lvl"}},
+      {"blur", {"u_tex"}}, {"halo", {"u_b1", "u_b2"}}, {"win", {"u_cells", "u_halo"}}, {"flat", {"u_cells"}}};
+  const auto used = samplers.find(p.role);
+  for (const std::string& s : used == samplers.end() ? std::vector<std::string>() : used->second) {
     const auto it = p.ints.find(s);
     const int u = it == p.ints.end() ? -1 : it->second;
     d.smp[s] = {u, (u >= 0 && u < 8) ? role_of(g->units[u]) : "none"};
@@ -174,7 +181,7 @@ inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
   d.step = g->step;
   g->draws.push_back(d);
 }
-inline void s_EnableVertexAttribArray(GLuint) { L("EnableVertexAttribArray"); }
+inline void s_EnableVertexAttribArray(GLuint i) { L("EnableVertexAttribArray"); g->attr[i][3] = 1; }
 inline void s_FramebufferTexture2D(GLenum, GLenum att, GLenum tt, GLuint t, GLint lvl) {
   L("FramebufferTexture2D");
   if (att != COLOR_ATTACHMENT0 || tt != TEXTURE_2D || lvl != 0) lint("FramebufferTexture2D: not COLOR_ATTACHMENT0 / TEXTURE_2D / level 0");
@@ -211,7 +218,10 @@ inline void s_LinkProgram(GLuint p) {
     const std::string& src = g->shader_src[sh];
     if (src.find("gl_Position") != std::string::npos) s.vs = src; else s.fs = src;
   }
-  s.role = s.fs == ember::display::glsl::kFS_EMIT ? "emit" : s.fs == ember::display::glsl::kFS_BLUR ? "blur" : s.fs == ember::display::glsl::kFS_COMP ? "comp" : "blit";
+  namespace G = ember::display::glsl;
+  const std::pair<const char*, const char*> roles[] = {{G::kFS_CELLS, "cells"}, {G::kFS_EMIT, "emit"}, {G::kFS_BLUR, "blur"}, {G::kFS_HALO, "halo"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
+  s.role = "blit";
+  for (const auto& r : roles) if (s.fs == r.first) s.role = r.second;
 }
 inline void s_PixelStorei(GLenum p, GLint v) {
   L("PixelStorei", {(double)p, (double)v});
@@ -271,7 +281,11 @@ inline void s_Uniform1i(GLint l, GLint a) { L("Uniform1i"); g->prog[g->cur_prog]
 inline void s_Uniform2f(GLint l, GLfloat a, GLfloat b) { L("Uniform2f"); g->prog[g->cur_prog].floats[g->name_of[l]] = {a, b}; }
 inline void s_Uniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { L("Uniform4f"); g->prog[g->cur_prog].floats[g->name_of[l]] = {a, b, c, d}; }
 inline void s_UseProgram(GLuint p) { L("UseProgram", {(double)p}); g->cur_prog = p; }
-inline void s_VertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*) { L("VertexAttribPointer"); }
+inline void s_VertexAttribPointer(GLuint i, GLint n, GLenum type, GLboolean, GLsizei stride, const void* at) {
+  L("VertexAttribPointer");
+  if (type != FLOAT) lint("VertexAttribPointer: not FLOAT");
+  g->attr[i] = {n, stride, (int)(size_t)at, g->attr[i][3]};
+}
 inline void s_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) { L("Viewport", {(double)x, (double)y, (double)w, (double)h}); g->vp[0] = x; g->vp[1] = y; g->vp[2] = w; g->vp[3] = h; }
 
 inline Gles2 table() {

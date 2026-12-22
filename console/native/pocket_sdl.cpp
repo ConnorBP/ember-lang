@@ -414,7 +414,7 @@ public:
     }
 };
 
-// The composite scale and the sampling of the screen rect: an exact 160k x 144k rect is presented NEAREST at k; any other rect
+// The picture's scale and the sampling of the screen rect: an exact 160k x 144k rect is drawn at k (nearest); any other rect
 // (--fit, or a bare layout that does not fill) gets a composite at the largest whole scale that fits, presented LINEAR.
 struct ScreenFit { int s; bool nearest; };
 static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
@@ -471,7 +471,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
             const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
-            use_gl = glp.finish(f0.s, stage, reason);
+            use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
             if (!use_gl) glp.close();
         }
         if (use_gl) {
@@ -671,7 +671,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
             const ScreenFit f = fit_screen(lay);
-            glp.dg.ensure_composite(f.s);
             model.resize(f.s, lay.screen.w, lay.screen.h);
         }
         update_cursor();
@@ -684,7 +683,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_RenderCopy(ren, tex, nullptr, &dst);
         if (present) SDL_RenderPresent(ren);
     };
-    // GL: the border quad and the composite quad into the window; swap only when asked (the dump reads the back buffer).
+    // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
@@ -1257,7 +1256,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         if (steps > 0) model.frame(t_top_ms, present_now);
-        present_now = present_now || msink.drew;   // a ladder step redraws the composite
+        present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;

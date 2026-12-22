@@ -103,12 +103,51 @@
     function into(tg, x, y, w, h) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, tg.f); gl.viewport(x, y, w, h); gl.clear(gl.COLOR_BUFFER_BIT);
     }
-    function addProgram(hash, glsl, names, kinds) {
+    // u8 arrays a shader reads (ec_shader_array_*): one R8UI texture each, 2048 cells to a row; only the rows that changed are sent
+    const ROW = 2048, arrs = {};
+    function uploadArray(id, data, len) {
+      let a = arrs[id];
+      const rows = Math.ceil(len / ROW);
+      gl.activeTexture(gl.TEXTURE0 + 10);
+      if (!a || a.rows !== rows || a.len !== len) {
+        if (a) gl.deleteTexture(a.t);
+        a = arrs[id] = { t: gl.createTexture(), rows: rows, len: len, shadow: new Uint8Array(rows * ROW) };
+        gl.bindTexture(gl.TEXTURE_2D, a.t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        a.shadow.set(data.subarray(0, len));
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, a.shadow);
+        return a.t;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, a.t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      function same(r) {
+        const o = r * ROW, n = Math.min(ROW, len - o);
+        for (let i = 0; i < n; i++) if (a.shadow[o + i] !== data[o + i]) return false;
+        return true;
+      }
+      let r = 0;
+      while (r < rows) {
+        if (same(r)) { r++; continue; }
+        let r1 = r + 1, last = r;
+        while (r1 < rows && r1 - last <= 3) { if (!same(r1)) last = r1; r1++; }
+        const o = r * ROW, end = Math.min((last + 1) * ROW, len);
+        a.shadow.set(data.subarray(o, end), o);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r, ROW, last - r + 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, a.shadow.subarray(o, o + (last - r + 1) * ROW));
+        r = last + 1;
+      }
+      return a.t;
+    }
+    function addProgram(hash, glsl, names, kinds, anames) {
       if (byHash[hash] !== undefined) return byHash[hash];
       let p;
       try { p = prog(glsl); } catch (e) { addProgram.error = String(e && e.message || e); return -1; }
       const o = { p: p, view: loc(p, 'u_view'), pal0: loc(p, 'u_pal0'), pal1: loc(p, 'u_pal1'), pic: loc(p, 'u_pic'),
-                  locs: names.map(function (n) { return loc(p, n); }), kinds: kinds };
+                  locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
+                  aloc: (anames || []).map(function (n) { return loc(p, n); }) };
       progs.push(o);
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
@@ -143,6 +182,11 @@
         gl.uniform4f(pr.view, c.camX, c.camY, c.frame, c.dl);
         gl.uniform1i(pr.pal0, c.pal0); gl.uniform1i(pr.pal1, c.pal1);
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }
+        if (c.arrays) for (let a = 0; a < c.arrays.length && a < pr.aloc.length; a++) {
+          if (!pr.aloc[a]) continue;
+          const t = uploadArray(c.arrays[a].id, c.arrays[a].data, c.arrays[a].len);
+          bind(11 + a, t); gl.uniform1i(pr.aloc[a], 11 + a);
+        }
         const m = Math.min(pr.locs.length, c.uniforms.length);
         for (let i = 0; i < m; i++) {
           if (!pr.locs[i]) continue;
@@ -200,12 +244,20 @@
           kinds.push(M._ec_shader_uniform_kind(k, u) === 0 ? 0 : 1);
         }
         const glsl = M.UTF8ToString(M._ec_shader_glsl(k), M._ec_shader_glsl_len(k));
-        state.prog[k] = pipe.addProgram(hash, glsl, names, kinds);
+        const anames = [];
+        for (let a = 0; a < M._ec_shader_array_count(k); a++) anames.push(M.UTF8ToString(M._ec_shader_array_name(k, a)));
+        state.prog[k] = pipe.addProgram(hash, glsl, names, kinds, anames);
         if (state.prog[k] < 0) state.error = 'shader ' + k + ': ' + (pipe.addProgram.error || 'did not compile');
       }
       const up = M._ec_shade_uniforms(i), nu = M._ec_shade_info(i, 13);
       const sf = M._ec_shade_snap_fb(i), sl = M._ec_shade_snap_lp(i);
+      const arrays = [];
+      for (let a = 0; a < M._ec_shader_array_count(k); a++) {
+        const ap = M._ec_shader_array_data(k, a), al = M._ec_shader_array_len(k, a);
+        if (ap) arrays.push({ id: M._ec_shader_array_id(k, a), len: al, data: M.HEAPU8.subarray(ap, ap + al) });
+      }
       calls.push({
+        arrays: arrays,
         prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
         camX: M._ec_shade_info(i, 5), camY: M._ec_shade_info(i, 6), frame: M._ec_shade_info(i, 7), dl: M._ec_shade_info(i, 8),
         plane: M._ec_shade_info(i, 9) !== 0, pal0: M._ec_shade_info(i, 11), pal1: M._ec_shade_info(i, 12),

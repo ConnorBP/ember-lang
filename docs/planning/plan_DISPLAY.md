@@ -210,6 +210,9 @@ function display() {            // null on an older cached module or a mock with
 
 ## 4. The renderer (WebGL1)
 
+> **The passes changed on 2026-12-22 (section 17).** The picture is the same (at most 4 of 255 apart). P1 to P5 below are as they were; P6 (`FS_COMP`) is now
+> split into a cells pass, a halo pass and one light window pass. The formula of P6 below is still what the picture means, and `ref.py` still works it out that way.
+
 WebGL1 only, with no extensions.
 - **Render targets.** Every framebuffer object is an RGBA8/UNSIGNED_BYTE texture, which WebGL1 guarantees it can render to. NPOT targets use CLAMP_TO_EDGE and no mipmaps.
 - **Single source.** `tools/display/display.js` is the reference implementation, a classic ASCII script that render.js lifts whole. `tools/display/ref.py` mirrors it pass by pass, with 8-bit storage at every target.
@@ -945,6 +948,9 @@ The native console draws the same looks as the web page, on the GPU, with the sa
 
 The passes are those of section 4: LUT texture, the palette-indexed frame, the 80x72 and 40x36 bloom targets A to D (P1 to P5) and the final pass P6, with `plan_passes` (display_core) deciding which run and every uniform, called for call from `display.js`. The ladder's `k1`/`k2` trim the same uniforms.
 
+> **Changed on 2026-12-22 (section 17):** the picture is drawn straight into the window, the border only where the picture is not, and the composite FBO below is
+> made only when the picture has to be resampled (`--fit`).
+
 **The composite FBO.** P6 (`FS_COMP`) reads `gl_FragCoord`, which is framebuffer-absolute and has no x offset, so it can only be right when it renders at the origin of a target of exactly 160s x 144s. Drawing it straight into the window, inside the border's screen rect, would put the cell grid and vignette at the wrong phase. So `draw()` renders P6 into a 160s x 144s NEAREST composite FBO (`ensure_composite(s)`).
 
 **The present blit.** `present()` clears the target to the bare colour, blits the border texture (the CPU-rasterised `shell_raster` window, uploaded once per resize; only the controls band is re-uploaded on a pressed-state change), then the composite into the screen rect with a plain textured quad. The screen rect is an exact 160k x 144k rectangle (the composite is blitted NEAREST at k), else a scale `s0` composite with LINEAR. `draw()` and `present()` each set all their own state (framebuffer, viewport, program, texture units, vertex buffer).
@@ -974,6 +980,68 @@ The test rule and its measurements are in section 11.6.
 
 ### 16.7 Not built or verified
 
-- The per-frame cost on the R36S (Cortex-A35, Mali-G31), the Mali shader compile, and the KMSDRM GLES2 context have not been run on a device. Until then GA-POCKET-10 stays open. The ladder is **not** a safety net for a GPU that is fill-bound: it only removes the bloom passes, which are a small share of the frame (about 8% of the per-frame texture fetches; P6 and the two full-rect blits, composite and present, dominate), so it cannot help when the composite and the present blit are what is slow. The fallback for that case is `--display off` (or `EMBER_POCKET_DISPLAY=off`). A cheaper tier (for example P6 without the vignette, or a half-rate present) is a possible follow-up for the R36S and is not built. The trial goes to the cheapest level first (0 to 2); level 1 is only reached when refining. In forced slow-frame runs the level-2 trial was reverted and the ladder ended at level 0. At 3840x3456 and under qemu it printed nothing; the 250 ms stall cut-off is the likely reason, not confirmed.
+- **Measured on the ANS13 (RK3326, Mali-G31) on 2026-12-22, section 17:** the KMSDRM GLES2 context works, a shader compiles in 24 to 76 ms, and the looks hold 60 frames a second. The R36S itself has not been tried. What follows was written before that, about the old composite. The ladder is **not** a safety net for a GPU that is fill-bound: it only removes the bloom passes, which are a small share of the frame (about 8% of the per-frame texture fetches; P6 and the two full-rect blits, composite and present, dominate), so it cannot help when the composite and the present blit are what is slow. The fallback for that case is `--display off` (or `EMBER_POCKET_DISPLAY=off`). A cheaper tier (for example P6 without the vignette, or a half-rate present) is a possible follow-up for the R36S and is not built. The trial goes to the cheapest level first (0 to 2); level 1 is only reached when refining. In forced slow-frame runs the level-2 trial was reverted and the ladder ended at level 0. At 3840x3456 and under qemu it printed nothing; the 250 ms stall cut-off is the likely reason, not confirmed.
 - The arm64 GL runs (`pocket_display_gl_test` and `test_display_gl.sh` under qemu-aarch64 with arm64 llvmpipe) are local-only: CI has no arm64 Mesa and they skip there by design. The x64 runs are enforced in CI (`EMBER_REQUIRE_GL=1`).
 - Persistence of the look waits for GA-POCKET-02 (the native saved preferences).
+
+## 17. The cheaper look (2026-12-22)
+
+The soft look and its presenting took 11 ms of a 16.7 ms frame on the ANS13 (Mali-G31, one core at 520 MHz, 720x720). It now takes 7, with the same picture.
+
+### 17.1 Where the time went
+
+Measured on the ANS13 with `tools/look_proof` (a pass repeated, milliseconds for each):
+
+| Pass | Before | Now |
+|---|---|---|
+| The picture at 640x576 | 6.8 (7.0 with the light plane) | 2.1 with a halo, 0.9 without |
+| Frame and present at 720x720 | 0.64, after a full-size target | the frame's four strips, 0.1 to 0.6 |
+| Each small pass (emit, blurs, cells, halo) | 0.40 to 0.45 | 0.40 to 0.55 |
+| Uploading the picture | 0.37 | the same |
+
+- **Arithmetic was the limit, not texture reads.** The old composite worked out everything for each of 368,640 pixels in 32-bit floats: the cell, its index, its level, two bloom levels, the gap, the vignette.
+  In 16-bit floats the Mali does two at a time; that alone took the window pass from 3.3 to 2.1 ms.
+- **The picture was drawn twice**: into a 640x576 target, then copied over a border that had been drawn under it.
+- **A pass costs 0.33 to 0.39 ms of the driver's processor time** as soon as it draws anything, however small. A second draw in the same target is nearly free, and an upload adds 0.2 to 0.65 to the pass that reads it.
+- No blending, no missing clears, no depth buffer and no vsync wait were found in the numbers.
+
+### 17.2 The passes now
+
+| | Target | What |
+|---|---|---|
+| P0 cells | 160x144 | each cell's look-up table entry: shown colour, and how much halo it accepts |
+| P1 to P5 | 80x72, 40x36 | emission and both blurs, unchanged |
+| P6 halo | 80x72 | both bloom levels as one, `sqrt((k1 b1^2 + k2 b2^2) / (k1 + k2))` |
+| P7 window | the window itself | two texture reads and 16-bit arithmetic a pixel: `sqrt(q + min(h^2 (k1 + k2) accept, 1) (v - q))`, `q = shown^2 x gap x v`, `v` = vignette x Calm gain |
+
+- **P1 to P6 run only when something glows** (`glows()`, decided once a frame from the picture in memory). Then P7 is one read a pixel. In today's games that is rare, because their warm text always glows a little; it is there for shader worlds.
+- **P7 is drawn as 8x8-cell tiles.** Each vertex carries the place inside its tile, 0 to 8, so a 16-bit float finds the first row and column of a cell at any scale, and the vignette, which is straight enough across 8 cells.
+  Only the texture coordinate is 32-bit.
+- **A per-pixel early out was tried and dropped**: it cost what it saved.
+- **The ladder is unchanged**: level 1 leaves out P4 and P5, level 2 leaves out P1 to P6.
+
+### 17.3 The picture
+
+102 scenes (the title and play scenes of every cart, day and dark, with and without the light plane), four looks, plain, Calm and a dim backlight, at 720x720, 640x480, 1280x720 and 1920x1080, before against now:
+
+| Look | Largest difference | Average | Pixels off by more than 2 |
+|---|---|---|---|
+| Off | 0 | 0 | 0 |
+| Crisp | 1 | 0.000 | 0 |
+| Soft LCD | 4 | 0.03 to 0.06 | 0.004% |
+| Warm glow | 4 | 0.04 to 0.11 | 0.006% |
+
+The largest differences are in strong halos (the launcher's title, the sun of Sunward): the two bloom levels are now added before they are stretched to the window, not after. On the Mali: at most 3. `ref.py`, its images and the limits of `pocket_display_gl_test` did not move. One limit did: `compare_page.py` (the web page against `ref.py`, run by hand) allows an average of 0.08 instead of 0.05, because Warm glow now comes to 0.063 (largest 2): the sum of both bloom levels is rounded to 8 bits once more.
+
+### 17.4 A picture that is already on the GPU
+
+A shader of the cart (feat/gpu-shaders) can hand its picture over as two 160x144 textures, the palette index and the light plane, a byte each in the red channel, without an upload:
+`DisplayGl::draw_gpu(st, idx, lvl, glows)` natively, `st.tex = { idx, lvl, glows }` for `draw()` in `display.js`. The rules are in `console/display/display_gl.hpp`. `glows = false` leaves the halo passes out when the caller knows that nothing glows.
+
+### 17.5 Tried and not taken
+
+- **Five passes instead of eight** (targets shared side by side): 7.4 ms against 7.0. It saves processor time, but blurring level 2 sideways in one go costs 1.96 ms.
+- **The halo worked out on the processor**, two uploads and one pass: 6.1 to 6.8 ms, and 2.5 to 3 ms less processor time over all threads. It cannot serve a picture that is on the GPU. In TODO.md.
+- **A 16-bit window (565)**: no faster, and dark stone turns purple next to a lava light.
+- **Keeping the halo while the glowing cells stand still**: true in 0 to 14% of the frames in most games.
+- **How low it could go with small visible changes:** without any halo between 2 and 3.5 ms (the parts added up, not measured as a frame). One halo value a cell instead of one a pixel saves nothing, because the passes are the cost.

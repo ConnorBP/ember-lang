@@ -48,17 +48,21 @@ static bool near(double a, double b, double tol) { return std::fabs(a - b) <= to
 
 static void check_glsl() {
   struct G { const char* n; const char* s; unsigned len; uint32_t fnv; };
-  const G g[] = {{"HEAD", glsl::kHEAD, glsl::kHEADLen, glsl::kHEADFnv},       {"VS", glsl::kVS, glsl::kVSLen, glsl::kVSFnv},
-                 {"FS_EMIT", glsl::kFS_EMIT, glsl::kFS_EMITLen, glsl::kFS_EMITFnv}, {"FS_BLUR", glsl::kFS_BLUR, glsl::kFS_BLURLen, glsl::kFS_BLURFnv},
-                 {"FS_COMP", glsl::kFS_COMP, glsl::kFS_COMPLen, glsl::kFS_COMPFnv}};
+#define EMBER_G(n) {#n, glsl::k##n, glsl::k##n##Len, glsl::k##n##Fnv}
+  const G g[] = {EMBER_G(HEAD), EMBER_G(VS), EMBER_G(FS_CELLS), EMBER_G(FS_EMIT), EMBER_G(FS_BLUR), EMBER_G(FS_HALO), EMBER_G(VS_WIN), EMBER_G(FS_WIN), EMBER_G(FS_FLAT)};
+#undef EMBER_G
   for (const G& x : g) {
     const size_t n = std::strlen(x.s);
     ok(n == x.len, std::string("GLSL ") + x.n + " length");
     ok(fnv1a32((const uint8_t*)x.s, n) == x.fnv, std::string("GLSL ") + x.n + " fnv");
     ok(x.len > 20, std::string("GLSL ") + x.n + " is not empty");
   }
-  ok(std::strstr(glsl::kFS_COMP, "u_gap") && std::strstr(glsl::kFS_BLUR, "u_off") && std::strstr(glsl::kFS_EMIT, "u_lut"), "GLSL sources are the display.js ones");
-  ok(std::strncmp(glsl::kFS_COMP, glsl::kHEAD, glsl::kHEADLen) == 0, "fragment shaders start with the precision HEAD");
+  ok(std::strstr(glsl::kFS_WIN, "u_gap") && std::strstr(glsl::kFS_BLUR, "u_off") && std::strstr(glsl::kFS_EMIT, "u_lut"), "GLSL sources are the display.js ones");
+  for (const char* f : {glsl::kFS_CELLS, glsl::kFS_EMIT, glsl::kFS_BLUR, glsl::kFS_HALO})
+    ok(std::strncmp(f, glsl::kHEAD, glsl::kHEADLen) == 0, "the small passes' shaders start with the precision HEAD");
+  // the window's shaders run on 16-bit floats, but the texture coordinate must not: 160 cells x the scale do not fit 10 bits
+  for (const char* f : {glsl::kFS_WIN, glsl::kFS_FLAT})
+    ok(std::strncmp(f, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nvarying highp vec2 v_uv;", 58) == 0 && std::strstr(f, "precision mediump float;"), "the window's texture coordinate is highp");
 }
 
 // ---- display_native_vectors.json: the ladder and the screen model against the recorded render.js ---------------------------------
@@ -325,7 +329,11 @@ static void check_gl_passes(const jl::Value& N) {
   for (const auto& b : N.at("buffers").o) bufs[b.first] = decode_rle(b.second);
   for (const auto& p : N.at("palettes").o) pals[p.first] = unhex(p.second.s);
   const jl::Value& list = N.at("passes");
-  ok(list.size() >= 9, "pass vectors: scenarios");
+  ok(list.size() >= 12, "pass vectors: scenarios");
+  {
+    const std::vector<float> v = vertices();
+    ok((int)v.size() == N.at("vertices").at("n").i() && fnv1a32((const uint8_t*)v.data(), v.size() * 4) == (uint32_t)N.at("vertices").at("fnv").n, "vertices() equals EPD.vertices");
+  }
   size_t compared = 0;
   for (const jl::Value& sc : list.a) {
     const std::string name = "passes:" + sc.at("name").s;
@@ -336,6 +344,15 @@ static void check_gl_passes(const jl::Value& N) {
     std::string err;
     ok(dg.init(rec::table(), err), name + " init: " + err);
     ok(dg.info().bloom_ok == (sc.at("fail").size() == 0), name + " bloom_ok follows the targets' completeness");
+    gl::GLuint their[2] = {0, 0};
+    const gl::Gles2 raw = rec::table();
+    for (int i = 0; i < 2; ++i) {
+      raw.GenTextures(1, &their[i]);
+      R.theirs[their[i]] = i ? "their_lvl" : "their_idx";
+      rec::Tex& t = R.tex[their[i]];
+      t.wrap_s = t.wrap_t = (int)gl::CLAMP_TO_EDGE;
+      t.min = t.mag = (int)gl::NEAREST;
+    }
     int step = 0;
     for (const jl::Value& op : sc.at("steps").a) {
       R.step = step++;
@@ -345,9 +362,14 @@ static void check_gl_passes(const jl::Value& N) {
       else {
         DrawState st;
         st.level = op.at("level").i(); st.s = op.at("s").i(); st.fx = op.at("fx").b; st.glow = op.at("glow").n; st.gain = op.at("gain").n;
-        const bool pl = op.at("plane").kind != jl::Value::Null;
-        st.plane = pl;
-        dg.draw(st, bufs[op.at("fb").s].data(), pl ? bufs[op.at("plane").s].data() : nullptr);
+        if (k == "gpu") {
+          dg.draw_gpu(st, their[0], op.at("lvl").b ? their[1] : 0, op.at("glows").b);
+        } else {
+          const bool pl = op.at("plane").kind != jl::Value::Null;
+          st.plane = pl;
+          dg.draw(st, bufs[op.at("fb").s].data(), pl ? bufs[op.at("plane").s].data() : nullptr);
+        }
+        dg.present(0, 160 * st.s, 144 * st.s, 0, 0, 160 * st.s, 144 * st.s, true);   // display.js draws into its canvas: a bare window of that size
       }
     }
     const jl::Value& want = sc.at("draws");
@@ -358,7 +380,7 @@ static void check_gl_passes(const jl::Value& N) {
       const std::string cx = name + " draw " + std::to_string(i) + " (step " + std::to_string(w.at("step").i()) + " " + w.at("prog").s + " -> " + w.at("t").s + ")";
       ++compared;
       ok(d.step == w.at("step").i(), cx + ": step " + std::to_string(d.step));
-      ok(d.target == w.at("t").s, cx + ": target " + d.target);
+      ok(d.target == (w.at("t").s == "canvas" ? "window" : w.at("t").s), cx + ": target " + d.target);
       ok(d.prog == w.at("prog").s, cx + ": program " + d.prog);
       ok(d.vp[0] == w.at("vp").at(0).i() && d.vp[1] == w.at("vp").at(1).i() && d.vp[2] == w.at("vp").at(2).i() && d.vp[3] == w.at("vp").at(3).i(),
          cx + ": viewport " + std::to_string(d.vp[0]) + "," + std::to_string(d.vp[1]) + "," + std::to_string(d.vp[2]) + "," + std::to_string(d.vp[3]));
@@ -386,6 +408,7 @@ static void check_gl_passes(const jl::Value& N) {
     ok(R.counts["Disable"] == 5 && R.disabled == std::set<unsigned>({gl::DITHER, gl::BLEND, gl::DEPTH_TEST, gl::SCISSOR_TEST, gl::CULL_FACE}),
        name + ": init disables DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST and CULL_FACE");
     dg.destroy();
+    raw.DeleteTextures(2, their);
     check_no_leaks(R, name);
   }
   ok(compared > 100, "pass vectors compare many draws (" + std::to_string(compared) + ")");
@@ -398,21 +421,21 @@ static void check_gl_programs() {
   DisplayGl dg;
   std::string err;
   ok(dg.init(rec::table(), err), "programs: init " + err);
-  int emit = 0, blur = 0, comp = 0, blit = 0;
+  std::map<std::string, int> roles;
   for (auto& kv : R.prog) {
     const rec::ProgSt& p = kv.second;
     ok(p.attr0 == 1, "program " + p.role + ": a_pos is bound to location 0");
+    ++roles[p.role];
     if (p.role == "blit") {
-      ++blit;
       ok(p.fs.compare(0, glsl::kHEADLen, glsl::kHEAD) == 0 && p.fs.find("precision", glsl::kHEADLen) == std::string::npos,
          "the blit fragment shader starts with display.js's precision header (no bare mediump)");
     } else {
-      ok(p.vs == glsl::kVS, "program " + p.role + ": the vertex shader is the generated display.js one");
+      ok(p.vs == (p.role == "win" || p.role == "flat" ? glsl::kVS_WIN : glsl::kVS), "program " + p.role + ": the vertex shader is the generated display.js one");
     }
-    emit += p.role == "emit"; blur += p.role == "blur"; comp += p.role == "comp";
   }
-  ok(emit == 1 && blur == 1 && comp == 1 && blit == 1, "init links emit, blur, composite (generated GLSL byte for byte) and the blit program");
-  ok(R.counts["GenTextures"] == 8 && R.counts["GenFramebuffers"] == 4 && R.counts["CheckFramebufferStatus"] == 4, "init: 8 textures, 4 targets, 4 completeness checks");
+  ok(roles == std::map<std::string, int>({{"cells", 1}, {"emit", 1}, {"blur", 1}, {"halo", 1}, {"win", 1}, {"flat", 1}, {"blit", 1}}),
+     "init links the six display.js programs (generated GLSL byte for byte) and the blit program");
+  ok(R.counts["GenTextures"] == 10 && R.counts["GenFramebuffers"] == 6 && R.counts["CheckFramebufferStatus"] == 6, "init: 10 textures, 6 targets, 6 completeness checks");
   ok(dg.info().renderer == "rec renderer" && dg.info().version == "OpenGL ES 2.0 rec" && dg.info().highp && dg.info().max_tex == 4096 && dg.info().bloom_ok &&
          dg.info().init_gl_error == 0,
      "info()");
@@ -429,6 +452,15 @@ static void check_gl_programs() {
   ok(!d2.init(rec::table(), err) && err.find("bad shader") != std::string::npos && !d2.ready(), "a shader compile failure fails init with the log: " + err);
   check_no_leaks(R2, "compile failure");
   d2.destroy();
+
+  // no 160x144 target: init fails (the caller draws the flat screen) and leaves nothing behind
+  rec::Rec R4;
+  rec::g = &R4;
+  R4.fail_status.insert(5);
+  DisplayGl d4;
+  ok(!d4.init(rec::table(), err) && err.find("incomplete") != std::string::npos && !d4.ready(), "an incomplete cells target fails init: " + err);
+  check_no_leaks(R4, "cells target");
+  d4.destroy();
 
   // a table with any entry missing fails before the first call
   int nulls = 0;
@@ -507,26 +539,46 @@ static void check_gl_present() {
     DrawState st;
     st.s = c.s;
     dg.draw(st, fb, nullptr);
-    ok(dg.composite_scale() == c.s && !R.draws.empty() && R.draws.back().target == "canvas" && R.draws.back().vp[2] == 160 * c.s && R.draws.back().vp[3] == 144 * c.s,
-       name + ": the composite is 160s x 144s");
+    const size_t small = R.draws.size();
+    ok(small == 7 && R.draws.back().prog == "halo", name + ": draw() makes the small passes only");
     dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, true);
-    ok(R.blits.size() == 2, name + ": two blits");
-    if (R.blits.size() == 2) {
-      const rec::BlitRec& b = R.blits[0];
-      ok(b.tex == "border" && b.fbo == 0 && b.vp[0] == 0 && b.vp[1] == 0 && b.vp[2] == c.W && b.vp[3] == c.H, name + ": the border blit covers 0,0,W,H");
-      ok(b.xf[0] == 1 && b.xf[1] == -1 && b.xf[2] == 0 && b.xf[3] == 1, name + ": the border is flipped (row 0 = the window's top)");
-      ok(b.clear[0] == 11.0f / 255.0f && b.clear[1] == 14.0f / 255.0f && b.clear[2] == 20.0f / 255.0f && b.clear[3] == 1.0f, name + ": cleared to the bare colour");
-      const rec::BlitRec& m = R.blits[1];
-      ok(m.tex == "canvas" && m.fbo == 0 && m.vp[0] == c.x && m.vp[1] == c.H - (c.y + c.h) && m.vp[2] == c.w && m.vp[3] == c.h,
-         name + ": the composite blit viewport is (x, H-(y+h), w, h) = " + std::to_string(m.vp[0]) + "," + std::to_string(m.vp[1]) + "," + std::to_string(m.vp[2]) + "," + std::to_string(m.vp[3]));
-      ok(m.xf[0] == 1 && m.xf[1] == 1 && m.xf[2] == 0 && m.xf[3] == 0, name + ": the composite is not flipped");
-      ok(m.min_filter == (int)gl::NEAREST && m.mag_filter == (int)gl::NEAREST, name + ": NEAREST when asked");
+    // the picture goes straight into its rect of the window ...
+    ok(R.draws.size() == small + 1 && dg.composite_scale() == 0, name + ": one draw more, and no composite");
+    if (R.draws.size() == small + 1) {
+      const rec::DrawRec& d = R.draws.back();
+      ok(d.target == "window" && d.vp[0] == c.x && d.vp[1] == c.H - (c.y + c.h) && d.vp[2] == c.w && d.vp[3] == c.h,
+         name + ": the picture's viewport is (x, H-(y+h), w, h) = " + std::to_string(d.vp[0]) + "," + std::to_string(d.vp[1]) + "," + std::to_string(d.vp[2]) + "," + std::to_string(d.vp[3]));
     }
-    dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, false);
-    ok(R.blits.size() == 4 && R.blits[3].min_filter == (int)gl::LINEAR && R.blits[3].mag_filter == (int)gl::LINEAR, name + ": LINEAR when asked");
+    // ... and the border only where the picture is not: every window pixel is painted once
+    std::vector<uint8_t> seen((size_t)c.W * c.H, 0);
+    for (int y = 0; y < c.h; ++y) for (int x = 0; x < c.w; ++x) seen[(size_t)(c.y + y) * c.W + c.x + x] = 1;
+    bool texel = true;
+    for (const rec::BlitRec& b : R.blits) {
+      ok(b.tex == "border" && b.fbo == 0, name + ": a border strip goes into the window");
+      ok(b.clear[0] == 11.0f / 255.0f && b.clear[1] == 14.0f / 255.0f && b.clear[2] == 20.0f / 255.0f && b.clear[3] == 1.0f, name + ": cleared to the bare colour");
+      for (int j = 0; j < b.vp[3]; ++j)
+        for (int i = 0; i < b.vp[2]; ++i) {
+          const int X = b.vp[0] + i, Y = c.H - 1 - (b.vp[1] + j);   // the window pixel, y down
+          ++seen[(size_t)Y * c.W + X];
+          const double u = ((i + 0.5) / b.vp[2] * b.xf[0] + b.xf[2]) * c.W, v = ((j + 0.5) / b.vp[3] * b.xf[1] + b.xf[3]) * c.H;
+          if (std::fabs(u - X - 0.5) > 0.01 || std::fabs(v - Y - 0.5) > 0.01) texel = false;
+        }
+    }
+    bool once = true;
+    for (uint8_t n : seen) once = once && n == 1;
+    ok(once, name + ": the picture and the border strips cover every window pixel exactly once");
+    ok(texel, name + ": each border pixel shows its own texel (row 0 = the window's top)");
+    // a rect that is not a whole multiple goes through the composite, LINEAR
+    R.blits.clear();
+    dg.present(0, c.W, c.H, c.x, c.y, c.w - 7, c.h - 6, false);
+    ok(dg.composite_scale() == c.s && R.draws.back().target == "canvas" && R.draws.back().vp[2] == 160 * c.s && R.draws.back().vp[3] == 144 * c.s, name + ": resampled: the composite is 160s x 144s");
+    ok(!R.blits.empty() && R.blits.back().tex == "canvas" && R.blits.back().fbo == 0 && R.blits.back().vp[2] == c.w - 7 && R.blits.back().vp[3] == c.h - 6 &&
+           R.blits.back().min_filter == (int)gl::LINEAR && R.blits.back().mag_filter == (int)gl::LINEAR && R.blits.back().xf[0] == 1 && R.blits.back().xf[1] == 1,
+       name + ": resampled: the composite is blitted LINEAR, not flipped");
     dg.clear_border();
+    R.blits.clear();
     dg.present(0, c.W, c.H, c.x, c.y, c.w, c.h, true);
-    ok(R.blits.size() == 5 && R.blits[4].tex == "canvas", name + ": without a border only the composite is blitted");
+    ok(R.blits.empty() && R.draws.back().target == "window", name + ": without a border only the picture is drawn");
     // update_border_rect: the rect arrives as a tight sub-image
     ok(dg.set_border(border.data(), c.W, c.H), name + ": set_border again (a size-matched re-upload)");
     const size_t ups0 = R.border_ups.size();
@@ -584,26 +636,33 @@ static void check_gl_edges() {
     ok(!dg.ensure_composite(3) && !dg.ensure_composite(0) && dg.ensure_composite(2) && dg.composite_scale() == 2, "ensure_composite refuses a size above GL_MAX_TEXTURE_SIZE");
     dg.set_palette(pal);
     dg.set_look(kPresets[1], 0);
+    dg.present(0, 480, 432, 0, 0, 480, 432, true);
+    ok(R.draws.empty() && R.blits.empty(), "present() before the first draw() only clears");
     dg.draw(st, fb, nullptr);
-    ok(R.draws.empty(), "draw() with no composite draws nothing");
-    st.s = 2;
+    const size_t n = R.draws.size();
+    dg.present(0, 500, 450, 0, 0, 500, 450, false);
+    ok(R.draws.size() == n && R.blits.empty(), "a resampled picture whose composite does not fit is left out");
+    dg.present(0, 480, 432, 0, 0, 480, 432, true);
+    ok(R.draws.size() == n + 1 && R.draws.back().target == "window" && R.draws.back().vp[2] == 480, "the direct picture needs no texture of its size");
+    st.s = 0;
     dg.draw(st, fb, nullptr);
-    ok(!R.draws.empty() && R.draws.back().vp[2] == 320, "draw() at a size that fits does");
+    ok(R.draws.size() == n + 1, "draw() at scale 0 draws nothing");
     dg.destroy();
     check_no_leaks(R, "small max_tex");
   }
   {
     rec::Rec R;
     rec::g = &R;
-    R.fail_status.insert(4);   // the 5th check = the composite (after A..D)
+    R.fail_status.insert(6);   // the 7th check = the composite (after A..D, halo, cells)
     DisplayGl dg;
     ok(dg.init(rec::table(), err) && dg.info().bloom_ok, "incomplete-composite init");
     DrawState st;
     st.s = 3;
     ok(!dg.ensure_composite(3) && dg.composite_scale() == 0, "an incomplete composite framebuffer is reported");
     dg.draw(st, fb, nullptr);
-    dg.present(0, 640, 480, 80, 24, 480, 432, true);
-    ok(R.draws.empty() && R.blits.empty(), "nothing is drawn and no stale composite is blitted");
+    const size_t n = R.draws.size();
+    dg.present(0, 640, 480, 80, 24, 500, 450, false);
+    ok(R.draws.size() == n && R.blits.empty(), "nothing is drawn and no stale composite is blitted");
     ok(dg.ensure_composite(1) && dg.composite_scale() == 1, "another size can still be made");
     dg.destroy();
   }
