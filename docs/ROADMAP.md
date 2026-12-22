@@ -2686,6 +2686,8 @@ Built breadth first, as the user asked ("work breadth wise first and make the fu
 7. **The goal line:** nine steps: cairn, eight loam, four cinderwood, a workstone, a pick, the first night sheltered, alive at dawn, an emberstone, the bowl. Hints teach each thing when it first matters (27 of them, the ledger rereads them).
 8. **Saving:** version 2 (an 8 KB header: the player, the satchel, warmth, the belt, fires, crates and their contents, bundles, doors, hints, tame and stuffed creatures; then the changed blocks). A version 1 save from the first slice still loads (fixture `console/tests/fixtures/cairnlight_v1_save.bin`) and is written back as version 2.
 
+**View and light (user 2026-12-22, "a bit more view distance and better lighting"):** the VIEW setting (NEAR 16, NORMAL 20, FAR 24 blocks, default NORMAL, one step nearer by itself when the host's frame count jumps 12 times in 10 seconds), a five-phase sky (day, first gold, sunset, afterglow, night) and a night lantern that reaches 11 blocks (6 by day). The big jump waits for the GPU renderer: lit faces by side, smooth light across a block, darker caves with a wider lamp pool and a fogged last quarter are core changes. Before and after at six places: `/home/connor/romi_work/block_game/latest/light_before_after.png` (top row before, bottom after).
+
 **Polish list (left rough on purpose, in order of what the user will feel):**
 
 1. Creature art is 16 to 32 pixel sprites with one pose each: walking and windup frames, shadows, hurt flashes.
@@ -2698,7 +2700,7 @@ Built breadth first, as the user asked ("work breadth wise first and make the fu
 8. Spawn rules for peaceful creatures are by region only; the wide island (Stage D) decides the real map.
 9. Sleep skips creatures and weather instead of simulating them quickly.
 10. The kiln and hearth fuel use fixed times; fuel types should burn at their own rate in the UI (a bar).
-11. Frame cost: 187,000 units typical with the view (108,000 of it the renderer), p99 291,000 with 16 creatures in view; the Rimer thinking and the `fires_tick` loop could be spread over more ticks, and big global arrays are only touched through slices (GA-PERF-07 is still open in the compiler).
+11. Frame cost (units of the 1,000,000 budget; about 13.5 ms of wall time per million on this machine): a typical tick with the view is 187,000 at view 16 (the renderer is 108,000 of it; the spec guessed 75,000 typical); with 16 creatures in view at night (8 Rimers, 8 Tufts) the median is 251,000 and the p99 314,000 at view 16, 392,000 at view 20 (the default) and 333,000 at view 24; the worst tick in 20,000 random ticks was 444,000 (the satchel's making page); sowing the island is at most 397,000 a tick for 128 ticks; a save tick is 299,000. The Rimer thinking and the `fires_tick` loop could be spread over more ticks, and big global arrays are only touched through slices (GA-PERF-07 is still open in the compiler: a function that names a 2,048-word array pays 2,048 units a touch).
 
 ### CAIRNLIGHT Stages C to I
 
