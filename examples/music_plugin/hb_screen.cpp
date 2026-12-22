@@ -481,7 +481,7 @@ void HbScreen::drawMake(Canvas& c) {
     // the bottom row
     const int y = 234;
     pButton(c, {8, y, 40, 16}, "UNDO", tUndo, "UNDO THE LAST CHANGE", false, 0, 0, !port_.canUndo());
-    pButton(c, {52, y, 64, 16}, "SAVE MIDI", tSaveMidi, "WRITE THE TUNE AS A .MID FILE", false);
+    pButton(c, {52, y, 64, 16}, "SAVE MIDI", tSaveMidi, "SAVE A .MID, 4 PASSES IF VARY IS ON", false);
     {
         const Rect lb {120, y, 76, 16};
         const bool on = port_.listening(), over = lb.has(mx_, my_) && mouseIn_;

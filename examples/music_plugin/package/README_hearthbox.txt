@@ -41,7 +41,16 @@ OUTPUTS
   chords and drums on their own stereo outputs. A limiter on every output keeps a mistake from hurting your speakers; leave it on.
   The chords of the Studio presets are set low or off by default (Chords level is at its floor): raise it to hear them.
 
+FILES AND MIDI
+  SAVE MIDI, SAVE FILE and SAVE THIS write to the Hearthbox folder inside your Documents folder (on Windows the one Explorer
+  shows, OneDrive's backup included). SETUP has an OPEN FOLDER button. SAVE MIDI writes the host's last tempo, and four passes
+  when Vary is on, so the variations of later passes are in the file. The chords are sent and saved as MIDI whatever their
+  level (it sits at its floor by default, which makes no sound); muting a part, or soloing another, also takes it out of the
+  MIDI. Keys defaults to Key mode with MIDI Out on: a program that feeds this plugin's MIDI output back into its input would
+  re-key the tune; switch Keys off or MIDI Out off there. In FL Studio turn off Smart Disable for Hearthbox: it plays
+  without any note input, and Smart Disable would stop it.
+
 NOT IN THIS BUILD YET
   Dragging the .mid file out of the window (use SAVE MIDI), the key modes Trigger and Play lead, Arp Grid Even, your own
   scripts as part filters, editing the other sections of a tune in PATTERN (the TUNE page has them), a hand test in a real
-  music program. Four filters at once take a good part of one processor core; use one or two, or set Quality to Eco.
+  music program. Four filters at once take a good part of one processor core; use one or two. (Quality Auto already means Eco, so setting Eco changes nothing.)

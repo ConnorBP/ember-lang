@@ -84,6 +84,7 @@ jobs:
           V=$(find $D -name validator.exe | head -1)
           echo "validator: $V"
           "$V" build/VST3/Cinderbox.vst3 2>&1 | tee validator_windows.log
+          "$V" build/VST3/Hearthbox.vst3 2>&1 | tee validator_windows_hearthbox.log
       - name: pluginval (downloaded here; it only tests our file)
         continue-on-error: true
         timeout-minutes: 15
@@ -92,6 +93,7 @@ jobs:
           curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
           7z x pluginval.zip -opluginval > /dev/null
           ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Cinderbox.vst3" 2>&1 | tee pluginval_windows.log
+          ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Hearthbox.vst3" 2>&1 | tee pluginval_windows_hearthbox.log
       - name: Package
         shell: bash
         run: |
@@ -112,6 +114,8 @@ jobs:
             ctest_windows.log
             validator_windows.log
             pluginval_windows.log
+            validator_windows_hearthbox.log
+            pluginval_windows_hearthbox.log
             imports.txt
 
   # ------------------------------------------------------------------------------------------------ macOS Apple Silicon
@@ -203,6 +207,7 @@ jobs:
           curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip -d pluginval
           ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Cinderbox.vst3 2>&1 | tee pluginval_macos.log
+          ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Hearthbox.vst3 2>&1 | tee pluginval_macos_hearthbox.log
       - name: Package
         if: always()
         run: |
@@ -225,6 +230,7 @@ jobs:
             leaks_macos.log
             leaks_view_macos.log
             pluginval_macos.log
+            pluginval_macos_hearthbox.log
 
   # ------------------------------------------------------------------------------------------------ macOS Intel (advisory)
   macos-intel:

@@ -43,6 +43,11 @@ std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() 
 const char* const kBusNames[kBuses] = {"Mix", "Lead", "Bass", "Arp", "Chords", "Drums"};
 }
 
+template <class T, class Less>
+void insertionSort(T* a, int n, Less less) {   // no allocation on the audio thread (std::stable_sort may allocate); stable
+    for (int i = 1; i < n; ++i) { T v = a[i]; int j = i - 1; while (j >= 0 && less(v, a[j])) { a[j + 1] = a[j]; --j; } a[j + 1] = v; }
+}
+
 class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public IHearthControl, public Port {
 public:
     Plugin() {
@@ -242,7 +247,10 @@ public:
     void openFolder() override { hb::openFolder(folderPath(true)); }
     std::string userFolder() override { return folderPath(false); }
     std::string saveMidi() override {
-        const std::vector<std::uint8_t> bytes = midiBytes(0.0, 0, 0);
+        // the file holds 4 passes when Vary is on (so the variations of later passes are in it), else one; at the host's last tempo
+        int bars = 0;
+        { TuneBox box; TuneInfo ti; if (project_.copyBox(box) && (tuneInfo(box, ti), project_.recipe().vary)) bars = ti.passBars * 4; }
+        const std::vector<std::uint8_t> bytes = midiBytes(lastTempo_.load(std::memory_order_relaxed), bars, 0);
         const std::string dir = folderPath(true);
         const Recipe r = project_.recipe();
         char name[96];
@@ -419,6 +427,7 @@ private:
     std::string presetName_;
     std::atomic<bool> busActive_[kBuses];
     std::vector<float> scratch_[kBuses][2];
+    std::atomic<double> lastTempo_ {120.0};   // the host's last tempo: SAVE MIDI writes it
     std::vector<ParamEvent> pev_;
     std::vector<KeyEvent> keys_;
     std::vector<MidiOut> midiScratch_;
@@ -453,7 +462,7 @@ tresult Plugin::process(ProcessData& d) {
             }
             if (pc > 0) { int32 off = 0; double v = 0; if (queue->getPoint(pc - 1, off, v) == kResultOk && std::isfinite(v)) { value_[idx].store(std::min(std::max(v, 0.0), 1.0), std::memory_order_relaxed); applied_[idx] = value_[idx].load(); } }
         }
-        std::stable_sort(pev_.begin(), pev_.begin() + nPev, [](const ParamEvent& a, const ParamEvent& b) { return a.sample < b.sample; });
+        insertionSort(pev_.data(), nPev, [](const ParamEvent& a, const ParamEvent& b) { return a.sample < b.sample; });
     }
     int nKeys = 0;
     if (d.inputEvents) {
@@ -465,7 +474,7 @@ tresult Plugin::process(ProcessData& d) {
             if (e.type == Event::kNoteOnEvent) keys_[std::size_t(nKeys++)] = {std::max(0, e.sampleOffset), e.noteOn.velocity > 0.0f, e.noteOn.pitch, int(std::lround(e.noteOn.velocity * 127.0f))};
             else if (e.type == Event::kNoteOffEvent) keys_[std::size_t(nKeys++)] = {std::max(0, e.sampleOffset), false, e.noteOff.pitch, 0};
         }
-        std::stable_sort(keys_.begin(), keys_.begin() + nKeys, [](const KeyEvent& a, const KeyEvent& b) { return a.sample < b.sample; });
+        insertionSort(keys_.data(), nKeys, [](const KeyEvent& a, const KeyEvent& b) { return a.sample < b.sample; });
     }
     const int frames = d.numSamples;
     if (frames <= 0 || !d.outputs || d.numOutputs < 1 || !active_.load(std::memory_order_acquire)) {
@@ -484,6 +493,7 @@ tresult Plugin::process(ProcessData& d) {
         tr.cycle = (c->state & ProcessContext::kCycleActive) && (c->state & ProcessContext::kCycleValid) && std::isfinite(c->cycleStartMusic) && std::isfinite(c->cycleEndMusic) && std::fabs(c->cycleStartMusic) < 1.0e9 && std::fabs(c->cycleEndMusic) < 1.0e9 && c->cycleEndMusic > c->cycleStartMusic;
         tr.cycleStart = c->cycleStartMusic; tr.cycleEnd = c->cycleEndMusic;
         tempo = tr.tempo;
+        if (tr.tempoValid) lastTempo_.store(tr.tempo, std::memory_order_relaxed);
     }
     const bool f64 = d.symbolicSampleSize == kSample64;
     // which outputs are in use

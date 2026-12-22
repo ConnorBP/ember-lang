@@ -687,7 +687,11 @@ void Engine::process(const Block& b) noexcept {
                 } else m.pq[keep++] = m.pq[q];
             }
             m.pq.resize(keep);
-            if (ch) refresh(m, sr_);
+            if (ch) {
+                const bool wasMidi = m.midiOn;
+                refresh(m, sr_);
+                if (wasMidi && !m.midiOn) { m.midiOn = true; notesOff(rt, c); m.midiOn = false; }   // MIDI Out switched off: the notes still sounding end first
+            }
             for (int p = 0; p < kParts; ++p) m.part[p].envLevel *= m.part[p].envDecayK;
             const bool ex = m.exact;
             exactNow_.store(ex, std::memory_order_relaxed);
