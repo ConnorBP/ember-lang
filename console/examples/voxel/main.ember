@@ -51,7 +51,7 @@ fn sun_and_sky() {
     sun = normalize(vec3(cos(a) * 0.8, sin(a), 0.3 + cos(a) * 0.3));
     day = clamp(sun.y * 2.4 + 0.25, 0.0, 1.0);
     let mut ph: i64 = 4;
-    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > neg(0.05)) { ph = 2; } else if (sun.y > neg(0.2)) { ph = 3; }
+    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > -0.05f) { ph = 2; } else if (sun.y > -0.2f) { ph = 3; }
     sky_hi = SKY_HIGH[ph];
     sky_lo = SKY_LOW[ph];
 }
@@ -88,13 +88,13 @@ fn controls() {
     if (btn(BTN_R1)) { up += 1.0; }
     if (btn(BTN_L1)) { up -= 1.0; }
     if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {     // no sticks: the D-pad
-        let sx: f32 = sel(btn(1), 1.0, 0.0) - sel(btn(0), 1.0, 0.0);
-        let sy: f32 = sel(btn(2), 1.0, 0.0) - sel(btn(3), 1.0, 0.0);
+        let sx: f32 = (btn(1) ? 1.0f : 0.0f) - (btn(0) ? 1.0f : 0.0f);
+        let sy: f32 = (btn(2) ? 1.0f : 0.0f) - (btn(3) ? 1.0f : 0.0f);
         if (btn(BTN_A)) { lx = sx * 0.6; ly = sy * 0.6; } else { mx = sx; mz = sy; }
     }
     if (btn(BTN_SELECT)) { hour += (up) * 0.05; up = 0.0; }
     turn += lx * 0.045;
-    tilt = clamp(tilt + ly * 0.03, neg(1.4), 1.4);
+    tilt = clamp(tilt + ly * 0.03, -1.4f, 1.4);
     let s: f32 = sin(turn);  let c: f32 = cos(turn);
     let sp: f32 = 0.1;
     px += (s * mz + c * mx) * sp;

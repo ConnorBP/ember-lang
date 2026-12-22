@@ -654,10 +654,37 @@ std::string elem_name(const Type* t) {
     }
 }
 
+// The type rewrite below asks for the type of every node's children again, which is quadratic on a long chain such as
+// `x + x*0.5f + ... ` with thousands of terms. The sema refuses nesting past this depth anyway, so refuse it here first, before the pass.
+constexpr int kPrepMaxDepth = 3000;
+bool too_deep_block(Block& b, int d);
+bool too_deep_expr(ExprPtr& p, int d) {
+    if (d > kPrepMaxDepth) return true;
+    bool deep = false;
+    each_child(*p, [&](ExprPtr& c) { if (!deep && too_deep_expr(c, d + 1)) deep = true; });
+    return deep;
+}
+bool too_deep_block(Block& b, int d) {
+    if (d > kPrepMaxDepth) return true;
+    for (StmtPtr& sp : b.stmts) {
+        if (!sp) continue;
+        bool deep = false;
+        each_stmt(*sp, [&](ExprPtr& p) { if (!deep && too_deep_expr(p, d + 1)) deep = true; },
+                  [&](Block& nb) { if (!deep && too_deep_block(nb, d + 1)) deep = true; });
+        if (deep) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs) {
+    for (FuncDecl& f : prog.funcs)
+        if (too_deep_block(f.body, 0)) {
+            errs.push_back({f.loc.line, f.loc.col, "expression or nesting too deep for the console: split it into smaller pieces"});
+            return false;
+        }
     Prep P{prog, src, errs, {}, {}, {}, {}, false};
     for (const FuncDecl& f : prog.funcs) P.user_names.insert(f.name);
     for (const StructDecl& s : prog.structs) P.user_names.insert(s.name);

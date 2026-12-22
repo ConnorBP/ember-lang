@@ -697,10 +697,6 @@ fn gen_init_noise() {
 // A grid is `@grid(w, h, d) global world: u8[w * h * d];` and `world[x, y, z]` is the block in cell (x, y, z): 0 is air. Cell (x, y, z) fills
 // the space from (x, y, z) to (x + 1, y + 1, z + 1). Outside the grid a read gives 0.
 
-// Two small helpers: Ember reads a bare negative number or a `?:` of bare numbers as f64, so write neg(0.5) and sel(c, a, b) for f32.
-fn neg(a: f32) -> f32 { return 0.0 - a; }
-fn sel(c: bool, a: f32, b: f32) -> f32 { if (c) { return a; } return b; }
-
 struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }
 
 // What walk found. id is 0 when nothing was hit (and then nothing else is meant). side says which face the ray came through:
@@ -823,7 +819,7 @@ fn lamp_light(p: vec3, l: Lamp) -> f32 {
 
 // the sky in direction d: colours by height, the sun, and stars when it is dark
 fn sky(d: vec3, x: f32, y: f32) -> i64 {
-    if (dot(d, sun) > 0.9985 && sun.y > neg(0.05)) { return lit(14, 100); }
+    if (dot(d, sun) > 0.9985 && sun.y > -0.05) { return lit(14, 100); }
     if (day < 0.35 && d.y > 0.0) {
         let h: i64 = (floor(d.x * 61.0) as i64 * 7919 + floor(d.y * 61.0) as i64 * 104729 + floor(d.z * 61.0) as i64 * 15485863) & 1023;
         if (h < 6) { return lit(7, 80); }
@@ -848,12 +844,12 @@ fn blocks(x: f32, y: f32) -> i64 {
     if (h.id == 0) { return sky(d, x, y); }
     // where the ray met the block, and a point just outside the face
     let at: vec3 = eye.pos + d * h.far;
-    let ox: f32 = sel(h.side == 1, sel(d.x > 0.0, neg(1.0), 1.0), 0.0);
-    let oy: f32 = sel(h.side == 0, 1.0, sel(h.side == 3, neg(1.0), 0.0));
-    let oz: f32 = sel(h.side == 2, sel(d.z > 0.0, neg(1.0), 1.0), 0.0);
+    let ox: f32 = (h.side == 1 ? (d.x > 0.0 ? -1.0 : 1.0) : 0.0);
+    let oy: f32 = (h.side == 0 ? 1.0 : (h.side == 3 ? -1.0 : 0.0));
+    let oz: f32 = (h.side == 2 ? (d.z > 0.0 ? -1.0 : 1.0) : 0.0);
     let out: vec3 = at + vec3(ox, oy, oz) * 0.05;
     // the face shade: tops are brightest
-    let face: f32 = sel(h.side == 0, 1.0, sel(h.side == 3, 0.45, sel(h.side == 1, 0.8, 0.65)));
+    let face: f32 = (h.side == 0 ? 1.0 : (h.side == 3 ? 0.45 : (h.side == 1 ? 0.8 : 0.65)));
     let facing: f32 = max(ox * sun.x + oy * sun.y + oz * sun.z, 0.0);
     let lit_sun: f32 = facing > 0.0 ? sun_light(out) * facing * day : 0.0;
     let skylight: f32 = open_sky(out) * (0.18 + 0.4 * day) * face;
@@ -921,7 +917,7 @@ fn sun_and_sky() {
     sun = normalize(vec3(cos(a) * 0.8, sin(a), 0.3 + cos(a) * 0.3));
     day = clamp(sun.y * 2.4 + 0.25, 0.0, 1.0);
     let mut ph: i64 = 4;
-    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > neg(0.05)) { ph = 2; } else if (sun.y > neg(0.2)) { ph = 3; }
+    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > -0.05f) { ph = 2; } else if (sun.y > -0.2f) { ph = 3; }
     sky_hi = SKY_HIGH[ph];
     sky_lo = SKY_LOW[ph];
 }
@@ -958,13 +954,13 @@ fn controls() {
     if (btn(BTN_R1)) { up += 1.0; }
     if (btn(BTN_L1)) { up -= 1.0; }
     if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {     // no sticks: the D-pad
-        let sx: f32 = sel(btn(1), 1.0, 0.0) - sel(btn(0), 1.0, 0.0);
-        let sy: f32 = sel(btn(2), 1.0, 0.0) - sel(btn(3), 1.0, 0.0);
+        let sx: f32 = (btn(1) ? 1.0f : 0.0f) - (btn(0) ? 1.0f : 0.0f);
+        let sy: f32 = (btn(2) ? 1.0f : 0.0f) - (btn(3) ? 1.0f : 0.0f);
         if (btn(BTN_A)) { lx = sx * 0.6; ly = sy * 0.6; } else { mx = sx; mz = sy; }
     }
     if (btn(BTN_SELECT)) { hour += (up) * 0.05; up = 0.0; }
     turn += lx * 0.045;
-    tilt = clamp(tilt + ly * 0.03, neg(1.4), 1.4);
+    tilt = clamp(tilt + ly * 0.03, -1.4f, 1.4);
     let s: f32 = sin(turn);  let c: f32 = cos(turn);
     let sp: f32 = 0.1;
     px += (s * mz + c * mx) * sp;

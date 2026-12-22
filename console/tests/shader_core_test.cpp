@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <chrono>
 #include "ember_console.hpp"
 
 namespace {
@@ -113,6 +114,51 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "steps for one pixel; the limit is 8,000. The loops in lines 4 and 5 multiply: lower one of them"},
+    {"2 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) {  n += 1.0f; }}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"3 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) {  n += 1.0f; }}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"4 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) {  n += 1.0f; }}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"5 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) { for (let mut i4: i64 = 0; i4 < 2000000000; i4 += 1) {  n += 1.0f; }}}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"6 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) { for (let mut i4: i64 = 0; i4 < 2000000000; i4 += 1) { for (let mut i5: i64 = 0; i5 < 2000000000; i5 += 1) {  n += 1.0f; }}}}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
     {"a comma index on an array that is not a grid",
      "global a: u8[16];\n"
      "@shader\n"
@@ -217,6 +263,40 @@ int main() {
     std::string got;
     ok(rc < 0, std::string(b.name) + ": the cart is refused");
     ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
+  }
+
+  // ---- a stranger's cart with one huge expression is refused at once (the shader pass was quadratic: 8,000 terms took 11 s) ----
+  {
+    std::string e = "x";
+    for (int i = 0; i < 20000; ++i) e += " + x * 0.5f";
+    const std::string longsrc = "@shader\nfn s(x: f32, y: f32) -> i64 { return (" + e + ") as i64; }\n@on_tick fn tick() { shade(s); }\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    const int rc = load(longsrc);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ok(rc < 0, "a 20,000 term expression is refused");
+    ok(diag().find("too deep") != std::string::npos, "a 20,000 term expression says it is too deep (got: " + diag().substr(0, 120) + ")");
+    ok(secs < 5.0, "a 20,000 term expression is refused quickly (" + std::to_string(secs) + " s)");
+  }
+
+  // ---- bare, negative and computed numbers in a shader are f32 (they were f64 and refused: `-1.0`, `2.0 * 3.0`, `c ? 1.0 : 0.0`) ----
+  {
+    const char* bodies[] = {
+        "let a: f32 = -1.0; return 3 + (a + x * 0.0) as i64 + 1;",
+        "return 3 + (x * -0.5 + 40.0) as i64 % 4;",
+        "let c: bool = x < -1.0; return c ? 4 : 5;",
+        "return 3 + (clamp(x, -5.0, 5.0) + 6.0) as i64 % 4;",
+        "let v: vec3 = vec3(-1.0, 0.0, 1.0); return 3 + (v.x + 2.0) as i64;",
+        "let k: f32 = x < 50.0 ? 1.0 : 0.0; return 3 + k as i64;",
+        "return 3 + (2.0 * 3.0) as i64 % 5;",
+    };
+    for (const char* b : bodies) {
+      const std::string src = std::string("@shader\nfn s(x: f32, y: f32) -> i64 { ") + b + " }\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(src) >= 0, std::string("bare f32 numbers: ") + b + " (got: " + diag().substr(0, 160) + ")");
+    }
+    // the CPU result is what the number says
+    ok(run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { let a: f32 = -1.0; return 5 + a as i64 * -2; }\n@on_tick fn tick() { shade(s); }\n", 1, 1) ==
+           run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { return 7; }\n@on_tick fn tick() { shade(s); }\n", 1, 1),
+       "bare f32 numbers: -1.0 is -1.0");
   }
 
   // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----

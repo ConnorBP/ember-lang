@@ -76,6 +76,9 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     for (FuncDecl& f : prog.funcs) {
         const bool in_shader_code = reach.count(f.name) != 0;
         shaderkit::visit_block(f.body, [&](Expr& e) {
+            // a shader works in f32: a bare number there is an f32, so `-1.0`, `2.0 * 3.0` and `c ? 1.0 : 0.0` just work
+            if (in_shader_code)
+                if (auto* fl = dynamic_cast<FloatLit*>(&e)) fl->is_f32 = true;
             auto* c = dynamic_cast<CallExpr*>(&e);
             if (!c || !c->module_alias.empty() || c->receiver) return;
             if (c->name == "shade" && !user.count("shade")) {

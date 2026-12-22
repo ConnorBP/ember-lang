@@ -101,22 +101,7 @@ public:
         const int64_t ns = fns_[root.slot].cost / 10;
         out_.cost = ns;
         if (ns > kShaderPixelCostLimit) {
-            auto commas = [](int64_t v) {   // 91000 -> "91,000"
-                std::string d = std::to_string(v), r;
-                for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
-                return r;
-            };
-            // the model counts one step as one nanosecond of a pixel (plan 6.2)
-            std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
-            if (loop_lines_.size() >= 2) {
-                m += " The loops in lines ";
-                for (size_t i = 0; i < loop_lines_.size(); ++i)
-                    m += (i ? (i + 1 == loop_lines_.size() ? " and " : ", ") : "") + std::to_string(loop_lines_[i]);
-                m += " multiply: lower one of them";
-            } else if (loop_lines_.size() == 1) {
-                m += " The loop in line " + std::to_string(loop_lines_[0]) + " is most of it: lower it";
-            }
-            err(loop_lines_.empty() ? root.loc : Loc{loop_lines_[0], 1}, m);
+            too_much(ns);
             return false;
         }
         if (ns > kShaderPixelCostHint)
@@ -174,6 +159,42 @@ private:
         out_.errs.push_back({l.line, l.col, m});
         throw Stop{};
     }
+    // the running cost is a lower bound of the worst case, so a shader is refused as soon as it passes the limit
+    static constexpr int64_t kCostCap = int64_t(1) << 60;
+    static int64_t sat_add(int64_t a, int64_t b) { return a > kCostCap - b ? kCostCap : a + b; }
+    static int64_t sat_mul(int64_t a, int64_t b) {
+        if (a <= 0 || b <= 0) return 0;
+        return a > kCostCap / b ? kCostCap : a * b;
+    }
+    void add_cost(int64_t v) {
+        cost_ = sat_add(cost_, v);
+        check_cost();
+    }
+    void check_cost() {
+        if (cost_ / 10 > kShaderPixelCostLimit) {
+            too_much(cost_ / 10);
+            throw Stop{};
+        }
+    }
+    void too_much(int64_t ns) {
+        auto commas = [](int64_t v) {   // 91000 -> "91,000"
+            std::string d = std::to_string(v), r;
+            for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+            return r;
+        };
+        // the model counts one step as one nanosecond of a pixel (plan 6.2)
+        std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
+        if (loop_lines_.size() >= 2) {
+            m += " The loops in lines ";
+            for (size_t i = 0; i < loop_lines_.size(); ++i)
+                m += (i ? (i + 1 == loop_lines_.size() ? " and " : ", ") : "") + std::to_string(loop_lines_[i]);
+            m += " multiply: lower one of them";
+        } else if (loop_lines_.size() == 1) {
+            m += " The loop in line " + std::to_string(loop_lines_[0]) + " is most of it: lower it";
+        }
+        err(loop_lines_.empty() ? root_->loc : Loc{loop_lines_[0], 1}, m);
+    }
+
     void err(const Loc& l, const std::string& m) { out_.errs.push_back({l.line, l.col, m}); }
 
     const FuncDecl* find_slot(int slot) const {
@@ -200,7 +221,7 @@ private:
         switch (t->prim) {
         case Prim::Bool: return "bool";
         case Prim::F32: return "float";
-        case Prim::F64: fail(l, "a shader works in f32: write 0.5f or let the number adapt to an f32; f64 is not available");
+        case Prim::F64: fail(l, "a shader works in f32, not f64: write numbers like 0.5 or -1.0f (an f64 value cannot be used here)");
         case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: return "int";
         case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return "uint";
         case Prim::Void: return "void";
@@ -323,7 +344,7 @@ private:
             const bool is_struct = t && !t->struct_name.empty();
             std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
             scopes_.back().insert(x->name);
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
         }
@@ -333,12 +354,12 @@ private:
             if (is_root) {
                 if (reads_leaves(*x->value)) out_.can_leave = true;
             }
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
         }
         if (auto* x = dynamic_cast<IfStmt*>(&st)) {
             std::string s = line + ind(d) + "if (" + expr(*x->cond) + ") {\n";
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             const int64_t c0 = cost_;
             s += scoped_block(x->then_b, d + 1, is_root);
             const int64_t c_then = cost_ - c0;
@@ -437,7 +458,8 @@ private:
         const int64_t c0 = cost_;
         s += block(f.body, d + 1, is_root);
         const int64_t body = cost_ - c0 + kCostStep;
-        cost_ = c0 + body * std::max<int64_t>(trips, 0);
+        cost_ = sat_add(c0, sat_mul(body, trips));
+        check_cost();
         s += ind(d) + "}\n";
         scopes_.pop_back();
         return s;
@@ -459,7 +481,7 @@ private:
                 auto* rid = dynamic_cast<const Ident*>(root);
                 if (!rid || !is_local(rid->name)) fail(a.loc, "a shader can only change its own variables, not a global: change it in tick, before `shade`");
                 const std::string lhs = expr(*a.target);
-                cost_ += kCostStep;
+                add_cost(kCostStep);
                 const std::string rhs = expr(*a.value);
                 if (!a.compound) return lhs + " = " + rhs;
                 switch (*a.compound) {
@@ -480,7 +502,7 @@ private:
             fail(a.loc, "unknown name `" + id->name + "`");
         }
         const std::string nm = "e_" + sanitize(id->name);
-        cost_ += kCostStep;
+        add_cost(kCostStep);
         const std::string rhs = expr(*a.value);
         if (!a.compound) return nm + " = " + rhs;
         const Type* t = a.target->ty;
@@ -515,14 +537,14 @@ private:
             return x->v < 0 ? "(" + std::to_string(x->v) + ")" : std::to_string(x->v);
         }
         if (auto* x = dynamic_cast<FloatLit*>(&e)) {
-            if (x->ty && x->ty->prim == Prim::F64) fail(e.loc, "a shader works in f32: this number is an f64. Give it an f32 context or write it with an f32 suffix");
+            if (x->ty && x->ty->prim == Prim::F64) fail(e.loc, "a shader works in f32: this number is an f64. Write it like -1.0f");
             const std::string s = fmt_float(x->v);
             return x->v < 0 ? "(" + s + ")" : s;
         }
         if (auto* x = dynamic_cast<BoolLit*>(&e)) return x->v ? "true" : "false";
         if (auto* x = dynamic_cast<Ident*>(&e)) return ident(*x);
         if (auto* x = dynamic_cast<UnaryExpr*>(&e)) {
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             const std::string o = expr(*x->operand);
             switch (x->op) {
             case UnaryExpr::Op::Neg: return "(-" + o + ")";
@@ -534,7 +556,7 @@ private:
         if (auto* x = dynamic_cast<CastExpr*>(&e)) return cast(*x);
         if (auto* x = dynamic_cast<CallExpr*>(&e)) return call(*x);
         if (auto* x = dynamic_cast<TernaryExpr*>(&e)) {
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             const std::string c = expr(*x->cond);
             const int64_t c0 = cost_;
             const std::string a = expr(*x->then_e);
@@ -576,7 +598,7 @@ private:
             if (i) s += ", ";
             s += expr(**fe);
         }
-        cost_ += kCostStep;
+        add_cost(kCostStep);
         return s + ")";
     }
 
@@ -603,7 +625,7 @@ private:
             a.len = g->ty->array_len;
             out_.arrays.push_back(a);
         }
-        cost_ += kCostArray;
+        add_cost(kCostArray);
         return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
     }
 
@@ -651,7 +673,7 @@ private:
         if (g->ty && !g->ty->struct_name.empty() && !g->ty->is_slice && g->ty->array_len == 0) {
             auto oi0 = gb_.offsets.find(key);
             if (oi0 == gb_.offsets.end()) fail(x.loc, "`" + x.name + "` has no place in the globals");
-            cost_ += kCostRead;
+            add_cost(kCostRead);
             return struct_uniform(g->ty.get(), key, oi0->second, x.loc);
         }
         if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
@@ -674,14 +696,14 @@ private:
             uniform_seen_.insert(key);
             out_.uniforms.push_back(u);
         }
-        cost_ += kCostRead;
+        add_cost(kCostRead);
         const std::string nm = "e_" + sanitize(key);
         if (u.kind == 2) return "(" + nm + " != 0)";
         return nm;
     }
 
     std::string binary(BinExpr& b) {
-        cost_ += kCostStep;
+        add_cost(kCostStep);
         if (b.is_overload) fail(b.loc, "this operator is not available in a shader");
         const std::string l = expr(*b.lhs), r = expr(*b.rhs);
         const Type* t = b.lhs->ty;
@@ -722,7 +744,7 @@ private:
     }
 
     std::string cast(CastExpr& c) {
-        cost_ += kCostStep;
+        add_cost(kCostStep);
         const std::string o = expr(*c.operand);
         const Type* from = c.operand->ty;
         const Type* to = c.to.get();
@@ -763,14 +785,14 @@ private:
             out = n.substr(6) + "(";
             for (size_t i = 0; i < c.args.size(); ++i) out += (i ? ", " : "") + arg(i);
             out += ")";
-            cost_ += kCostStep;
+            add_cost(kCostStep);
             return true;
         }
         if (n.compare(0, 7, "ember_v") == 0 && (dm == 2 || dm == 3)) {
             const std::string op = n.substr(8);
             const char* sym = op == "add" ? "+" : op == "sub" ? "-" : (op == "mul" || op == "muls" || op == "smul") ? "*" : (op == "div" || op == "divs") ? "/" : nullptr;
-            if (op == "neg" && c.args.size() == 1) { out = "(-" + arg(0) + ")"; cost_ += kCostStep * dm; return true; }
-            if (sym && c.args.size() == 2) { const std::string a = arg(0), b = arg(1); out = "(" + a + " " + sym + " " + b + ")"; cost_ += kCostStep * dm; return true; }
+            if (op == "neg" && c.args.size() == 1) { out = "(-" + arg(0) + ")"; add_cost(kCostStep * dm); return true; }
+            if (sym && c.args.size() == 2) { const std::string a = arg(0), b = arg(1); out = "(" + a + " " + sym + " " + b + ")"; add_cost(kCostStep * dm); return true; }
         }
         struct F { const char* name; const char* glsl; int args; int64_t cost; };
         static const F fs[] = {{"ember_dot2", "dot", 2, 20}, {"ember_dot3", "dot", 2, 30}, {"ember_len2", "length", 1, 40}, {"ember_len3", "length", 1, 50},
@@ -778,7 +800,7 @@ private:
         for (const F& f : fs)
             if (n == f.name && int(c.args.size()) == f.args) {
                 out = std::string(f.glsl) + "(" + arg(0) + (f.args == 2 ? ", " + arg(1) : std::string()) + ")";
-                cost_ += f.cost;
+                add_cost(f.cost);
                 return true;
             }
         return false;
@@ -803,7 +825,7 @@ private:
                 s += expr(*c.args[i]);
             }
             s += ")";
-            cost_ += fns_[f->slot].cost + kCostStep + args_cost;
+            add_cost(fns_[f->slot].cost + kCostStep + args_cost);
             return s;
         }
         const std::string& bn = c.native_binding_name.empty() ? c.name : c.native_binding_name;
@@ -811,7 +833,7 @@ private:
         if (shown.rfind("__", 0) == 0) shown = shown.substr(2);
         if (bn == "__spget") {
             out_.reads_pict = true;
-            cost_ += kCostRead;
+            add_cost(kCostRead);
             return "e_pget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
         }
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
@@ -823,7 +845,7 @@ private:
             fail(c.loc, "`" + shown + "` is not available in a shader");
         }
         const NativeMap& nm = it->second;
-        cost_ += nm.cost;
+        add_cost(nm.cost);
         std::string s = nm.glsl;
         const bool is_round = bn == "round";
         s += "(";

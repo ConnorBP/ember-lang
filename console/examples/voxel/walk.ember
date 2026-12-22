@@ -8,10 +8,6 @@
 // A grid is `@grid(w, h, d) global world: u8[w * h * d];` and `world[x, y, z]` is the block in cell (x, y, z): 0 is air. Cell (x, y, z) fills
 // the space from (x, y, z) to (x + 1, y + 1, z + 1). Outside the grid a read gives 0.
 
-// Two small helpers: Ember reads a bare negative number or a `?:` of bare numbers as f64, so write neg(0.5) and sel(c, a, b) for f32.
-fn neg(a: f32) -> f32 { return 0.0 - a; }
-fn sel(c: bool, a: f32, b: f32) -> f32 { if (c) { return a; } return b; }
-
 struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }
 
 // What walk found. id is 0 when nothing was hit (and then nothing else is meant). side says which face the ray came through:
