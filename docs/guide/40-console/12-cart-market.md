@@ -33,7 +33,7 @@ Installed market carts are saved under their slug, appear immediately in `LIB`, 
 
 ### Linked Pre-Loaded Official Carts
 
-All 16 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `[VERIFIED]` / `[PLAY]`; if the Market ships a signed official release with `version_code > 100`, the Bootloader shows `[UPD]` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
+All 18 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `[VERIFIED]` / `[PLAY]`; if the Market ships a signed official release with `version_code > 100`, the Bootloader shows `[UPD]` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
 
 ## 2. Cart Headers, Versioning & `runtime_version()`
 
