@@ -255,6 +255,14 @@ wave2_cairnlight() {
   # the survival game: warmth, sleep, death and bundles, a night, light keeps them off, saves (and a version 1 save), the sowing, a scripted player, 16 creatures, a long random run
   node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
   grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
+  # the wide island (world 1) and the builder: regions, the five cairns with their answers, the long night and the ending, the year, crops, ice, saves per world, a scripted player from a new world to the ending, a random run (6,000 ticks)
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_wh_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_wasm.log"; echo "::error::cairnlight_wide_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_wh_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_js.log"; echo "::error::cairnlight_wide_test --hashes (wasm2js) failed"; sub_rc=1; }
+  local whw whj
+  whw=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_wasm.log" || true); whj=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_js.log" || true)
+  if [ -z "$whw" ] || [ "$whw" != "$whj" ]; then echo "::error::cairnlight wide hashes differ between wasm and wasm2js ($whw / $whj)"; sub_rc=1; fi
   # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
   node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
   local hw hj
