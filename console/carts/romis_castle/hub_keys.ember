@@ -169,9 +169,15 @@ fn hub_draw_note_key() {
 fn hub_draw_note_gifts() {
     ui_panel(6, 30, 148, 80, STEEL);
     ui_text_c("ALL FOUR GIFTS ARE ROMI'S!", 35, GLOW);
-    ui_text_c("THE CROWN GATE IS OPEN", 47, FROST);
-    ui_text_c("GO UP FROM THE BANNER HALL", 56, FROST);
-    ui_text_c("TO THE THRONE", 65, FROST);
+    if (gl_crest()) {
+        ui_text_c("THE CROWN GATE IS OPEN", 47, FROST);
+        ui_text_c("GO UP FROM THE BANNER HALL", 56, FROST);
+        ui_text_c("TO THE THRONE", 65, FROST);
+    } else {
+        ui_text_c("THE BELL IN THE BELFRY", 47, FROST);
+        ui_text_c("KEEPS THE CASTLE CREST.", 56, FROST);
+        ui_text_c("THE CROWN GATE WAITS FOR IT", 65, FROST);
+    }
     ui_text_c("STILL TO FIND:", 77, FOG);
     hub_draw_counts(-1, 86, FROST);
     ui_text_c("A: OK", 100, STEEL);
@@ -187,10 +193,9 @@ fn hub_text_at(s: u8[], y: i64, col: i64) {
 fn hub_draw_goal() {
     ui_panel(4, 92, 152, 31, STEEL);
     let g: i64 = hub_goal_code();
-    hub_text_at("GOAL: THE THRONE. GIFTS ", 96, FROST);
-    num(hub_gifts_got());
-    text("/");
-    num(HUB_GIFTS);
+    if (g == 4) { hub_text_at("GOAL: THE THRONE. CREST ", 96, FROST); num(gl_crest() ? 1 : 0); text("/1"); }
+    else if (g == 5) { hub_text_at("GOAL: THE THRONE. DONE!", 96, FROST); }
+    else { hub_text_at("GOAL: THE THRONE. GIFTS ", 96, FROST); num(hub_gifts_got()); text("/"); num(HUB_GIFTS); }
     hub_draw_next(g);
     let k: i64 = hub_key_state();
     if (k == 1) { hub_text_at("KEY: OPENS THE BANNER HALL DOOR", 114, AMBER); }
@@ -201,7 +206,14 @@ fn hub_draw_next(g: i64) {
     if (g == 0) { hub_text_at("NEXT: FLUTTER, ABOVE THE GREAT HALL", 105, GLOW); }
     else if (g == 1) { hub_text_at("NEXT: GLIDE IN THE LIBRARY (WEST)", 105, GLOW); }
     else if (g == 2) { hub_text_at("NEXT: DASH. SPARKLE THE FOYER CHALK", 105, GLOW); }
-    else if (g == 3) { hub_text_at("NEXT: HOVER. DASH THE BELL CROWN VEIL", 105, GLOW); }
-    else if (g == 4) { hub_text_at("NEXT: THE THRONE, UP FROM BANNER HALL", 105, GLOW); }
-    else { hub_text_at("THE GLOAM IS GONE. WELL DONE!", 105, GLOW); }
+    else if (g == 3) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
+    else if (g == 4) { hub_draw_next4(); }
+    else { hub_text_at("THE CASTLE IS LIT. FIND EVERY STAR", 105, GLOW); }
+}
+
+// all four gifts: the Castle Crest from the Belfry, then the Crown Gate, then the lamps
+fn hub_draw_next4() {
+    if (!gl_crest()) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
+    else if (g_hub_room == 21) { hub_text_at("NEXT: LIGHT A LAMP, STRIKE IT", 105, GLOW); }
+    else { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
 }

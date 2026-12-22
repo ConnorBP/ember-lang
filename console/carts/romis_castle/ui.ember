@@ -239,10 +239,10 @@ fn ui_toast(m: i64) {
 }
 
 fn ui_toast2(m: i64, first: bool) {
-    if (!first) { ui_text_band(m == 10 ? "ANOTHER TALE" : "NEXT BUILD", 5, FROST); }
+    if (!first && m == 10) { ui_text_band("ANOTHER TALE", 5, FROST); }
     else if (m == 10) { ui_text_band("GLASSKEY HALL", 5, FROST); }
     else if (m == 11) { ui_text_band("WINE CELLAR", 5, FROST); }
-    else if (m == 12) { ui_text_band("BROKEN BRIDGE", 5, FROST); }
+    else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }
 

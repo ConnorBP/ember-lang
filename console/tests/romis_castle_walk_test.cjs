@@ -17,11 +17,13 @@ const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs'));
 const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const RT = require(path.join(BOTS, 'hub_route.cjs'));
+const TL = require(path.join(BOTS, 'throne_lib.cjs'));      // the Crown's harness: lib.cjs plus the Gloam's private ops
+const FB = require(path.join(BOTS, 'throne_bot.cjs'));
 const { L, R, U, D, A, B } = lib;
 const WANT = process.env.ROMI_WALK || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
-const INSTR = lib.instrument(bundle);
+const INSTR = TL.instrument(bundle);
 const rooms_src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
 const EXITS = rooms_src.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
 const BUDGET = 28000;
@@ -128,7 +130,8 @@ const NAMES = RT.ALL_ROOMS;
     const part2 = Rn.masks.length;
     // ---- part 3: the Bell Crown veil, the Roof, Hover, the Crown and the Throne: from the save part 2 left, woken at the Foyer lantern ----
     const s2 = S.slots();
-    const save3 = lib.validBlock({ 1: s2[1], 2: (s2[2] & ~63) | (2 << 3), 3: s2[3], 4: s2[4], 5: s2[5] });      // five hearts, as in the user's save: the Paper Kites over Bell Crown's ledge are foes the route bot does not hunt
+    // JOINER: Bellmaw (the Roof's builder) gives the Castle Crest, SAV_PROGRESS bit 4, and F1's gate needs it; until Bellmaw is in this build's route the crest is put into the save here
+    const save3 = lib.validBlock({ 1: s2[1] | 16, 2: (s2[2] & ~63) | (2 << 3), 3: s2[3], 4: s2[4], 5: s2[5] });      // five hearts, as in the user's save: the Paper Kites over Bell Crown's ledge are foes the route bot does not hunt
     if (ok) {
       Rn = newPart(save3); T = tools(Rn);
       ok = T.stage('CONTINUE wakes in the Foyer with three gifts', Rn.s.room === 3 && (T.ab() & 7) === 7);
@@ -172,12 +175,18 @@ const NAMES = RT.ALL_ROOMS;
     ok = ok && T.go(node(20, 120, 20, 130), 300);
     ok = T.stage('the Banner Hall, up through the ceiling gap to the Crown Gate', ok && T.room() === 20);
     ok = ok && T.go(node(21, 120, 40, 120), 60);
-    ok = T.stage('east to the Throne', ok && T.room() === 21);
+    ok = T.stage('east through the open gate to the Throne', ok && T.room() === 21);
     if (ok) {
-      Rn.settle(60); Rn.walkTo(78); Rn.step(U); Rn.idle(8);
-      ok = T.stage('UP at the throne shows the ending card', Rn.s.hstate === 3 && Rn.s.scroll === 40 && ((slot(1) >> 9) & 1) === 1);
-      let k = 0; while (Rn.s.mode === 1 && k++ < 200) Rn.step(k % 20 === 15 ? A : 0);
-      ok = T.stage('A on the card goes back to the title', Rn.s.mode === 0 || Rn.s.fade > 0 || Rn.s.mode === 6);
+      // the Gloam: the fight bot climbs to each lamp, lights it (UP), walks to the stunned Gloam and casts (hearts are refilled between lamps)
+      const bot = new FB.FightBot(TL.attach(S), Rn, [0, 1, 2]);
+      bot.heal = true;
+      const res = bot.play(30000);
+      ok = T.stage('the three lamps are lit and the Gloam falls (hearts lost per lamp ' + res.hpLost.join(',') + ')', res.ok && ((slot(1) >> 9) & 1) === 1);
+      let k = 0; while (Rn.s.mode === 1 && k++ < 400) Rn.step(0);
+      ok = T.stage('the ending scene follows the last strike', Rn.s.mode === 6 && Rn.s.scene === 2);
+      for (let page = 0; page < 3 && ok; page++) { Rn.idle(50); Rn.step(A); Rn.idle(3); }
+      Rn.idle(40);
+      ok = T.stage('A on the three pages goes back to the title', Rn.s.mode === 0);
     }
     Rn.idle(40);
     runs.push({ saves: save3, masks: Rn.masks.slice(), skip: Rn.skip.slice() });

@@ -9,7 +9,7 @@ const { L, R, U, D, A, B } = lib;
 
 const EXTRA = `
     } else if (op == 30) {
-        g_gl_st = load(55); g_gl_t = load(56); g_gl_lamps = load(57);
+        g_gl_st = load(55); g_gl_t = load(56); g_gl_lamps = load(57) & 255; g_gl_cur = (load(57) >> 8) - 1;
     } else if (op == 31) {
         tracen(g_gl_st); tracen(g_gl_t); tracen(g_gl_x); tracen(g_gl_y); tracen(g_gl_hits); tracen(g_gl_lamps); tracen(g_gl_cur); tracen(g_gl_live); tracen(g_hub_hp); tracen(g_gl_ai); tracen(g_end_page);
         tracen(hub_px()); tracen(hub_py()); tracen(g_hub_room); tracen(g_sv[SAV_WING_E]); tracen(g_sv[SAV_PROGRESS]); tracen(g_sv[SAV_POS]); tracen(g_mode); tracen(g_scene); tracen(g_hub_ground ? 1 : 0);
@@ -20,6 +20,14 @@ const EXTRA = `
         g_gl_x = load(55); g_gl_y = load(56);
     } else if (op == 34) {
         g_hub_hp = hub_maxhp(); g_hub_inv = 0;
+    } else if (op == 39) {
+        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);
+    } else if (op == 36) {
+        g_hub_state = load(55); g_hub_menu = load(56);
+    } else if (op == 37) {
+        hub_note_open(load(55));
+    } else if (op == 38) {
+        mode_enter(load(55), load(56));
     } else if (op == 35) {
         g_scene_t = load(55); g_end_page = load(56);
     } else {
@@ -52,16 +60,22 @@ async function open(REPO, opts) {
   const bundle = fs.readFileSync(path.join(REPO, 'console/carts/romis_castle.ember'), 'utf8');
   const ins = instrument(bundle);
   const palPtr = M._ec_palette_rgba(); const pal = M.HEAPU8.slice(palPtr, palPtr + 64);
-  const T = { M, S, ins, lib, L, R, U, D, A, B, pal };
+  const T = attach(S);
+  Object.assign(T, { M, ins, lib, L, R, U, D, A, B, pal });
   T.start = (saves) => { S.start(o.real ? bundle : ins, { saves: saves || [], real: !!o.real, seed: 1 }); for (let i = 0; i < 4; i++) S.tick(0); S.tick(A); for (let i = 0; i < 70; i++) S.tick(0); };
+  T.shot = (file, sc, crop) => png(file, S.fb(), pal, sc || 3, crop);
+  return T;
+}
+// the private ops over a Sess that runs the instrumented bundle of throne_lib.instrument
+function attach(S) {
+  const T = { S };
   T.op = (n, a, b, c) => { S.setSlot(54, n); S.setSlot(55, a || 0); S.setSlot(56, b || 0); S.setSlot(57, c || 0); const nums = S.tick(0); for (let i = 54; i < 58; i++) S.setSlot(i, 0); return nums; };
   T.gl = () => { const n = T.op(31); const base = n.length - FIELDS.length; const g = {}; FIELDS.forEach((k, i) => { g[k] = n[base + i]; }); return g; };
-  T.setGl = (st, t, lamps) => T.op(30, st, t, lamps);
+  T.setGl = (st, t, lamps, cur) => T.op(30, st, t, (lamps | 0) | ((((cur === undefined ? -1 : cur) + 1)) << 8));
   T.place = (x, feet) => T.op(32, x, feet);
   T.tp = (room, x, feet) => S.tp(room, x, feet);
-  T.shot = (file, sc, crop) => png(file, S.fb(), pal, sc || 3, crop);
   T.step = (m) => S.st(m);
   T.run = (m, n) => { let s = null; for (let i = 0; i < n; i++) s = S.st(m); return s; };
   return T;
 }
-module.exports = { open, FIELDS, png, lib };
+module.exports = { open, attach, instrument, FIELDS, png, lib };

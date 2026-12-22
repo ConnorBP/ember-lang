@@ -1,5 +1,5 @@
 // ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / OPTIONS / SCORES, the erase prompt, options, the intro
-// story and the "TO BE CONTINUED" scene. Romi's Castle is game 1 of a series (plan 16, "Series decision"): the title
+// story (the ending scenes live in hub_rooms_e.ember). Romi's Castle is game 1 of a series (plan 16, "Series decision"): the title
 // shows no wing select and no sealed wing, so nothing on it promises a game this cart does not hold.
 //
 // The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
