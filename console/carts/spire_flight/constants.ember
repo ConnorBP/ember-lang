@@ -1,0 +1,166 @@
+// SPIRE FLIGHT - constants, palette, buttons, modes, save layout, tuning and the shared globals.
+// Everything a remixer is likely to tune is a const, so a hot swap applies it at once. Slots 54..57 belong to the test
+// harness (never read or written by the cart); 58..63 are the scoreboard player tag.
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's wings and nothing else) ----
+const VOID: i64 = 0;     // outlines, panels
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone, clouds
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // metal
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text
+const CINDER: i64 = 8;   // deep red-brown
+const EMBER: i64 = 9;    // deep red
+const FLAME: i64 = 10;   // red-orange
+const BLAZE: i64 = 11;   // orange
+const AMBER: i64 = 12;   // amber
+const GLOW: i64 = 13;    // yellow glow
+const SPARK: i64 = 14;   // hottest white
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- the global scoreboard overlay's settings (scoreboard.ember is the shared copy) ----
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- modes: g_mode changes only through mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_STORY: i64 = 1;
+const M_SELECT: i64 = 2;
+const M_BOON: i64 = 3;
+const M_FLY: i64 = 4;
+const M_RESULT: i64 = 5;
+const M_ENDING: i64 = 6;
+
+// ---- title screens ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_ERASE: i64 = 2;
+
+// ---- flight states ----
+const FS_CARD: i64 = 0;      // the stage card
+const FS_PLAY: i64 = 1;
+const FS_WARN: i64 = 2;      // the boss warning
+const FS_PAUSE: i64 = 3;
+const FS_LOST: i64 = 4;      // out of lives (or the boss left): continue or retire
+const FS_CLEAR: i64 = 5;     // the boss is down
+
+// ---- tuning (plan 5.1 and 5.2) ----
+const FP: i64 = 256;
+const AREA_TOP: i64 = 10;        // play area: y 10..143, x 0..159 (a 10-px HUD above)
+const AREA_BOT: i64 = 144;
+const MOVE_V: i64 = 384;         // 1.5 px/t; the diagonal is 272 per axis
+const MOVE_D: i64 = 272;
+const SHOT_CD: i64 = 6;
+const BOLT_V: i64 = 1024;        // 4 px/t
+const BEAM_CD: i64 = 10;
+const BEAM_V: i64 = 1536;        // 6 px/t
+const FLY_CD: i64 = 12;
+const BLOOM_T: i64 = 45;
+const BLOOM_MAX: i64 = 5;
+const BLOOM_DMG: i64 = 20;
+const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
+const LIVES0: i64 = 3;
+const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph
+const ARM_T: i64 = 20;
+const BOSS_TIMEOUT: i64 = 5400;
+const STAGE_LEN: i64 = 3600;     // script ticks before the boss warning
+const STAGE_MID: i64 = 1800;     // the mid-stage checkpoint
+const WARN_T: i64 = 120;
+const NSTAGES: i64 = 3;
+const NB: i64 = 128;             // enemy bullets
+const NE: i64 = 24;
+const NR: i64 = 32;              // Romi's bolts
+const NK: i64 = 8;
+const NH: i64 = 12;
+const NQ: i64 = 48;
+
+// ---- enemy kinds ----
+const EK_NONE: i64 = 0;
+const EK_KITE: i64 = 1;          // Paper Kite, a sine flock
+const EK_DUST: i64 = 2;          // Dustling, a drifting puff
+const EK_SPOUT: i64 = 3;         // Inkspout, a roof turret
+const EK_POD: i64 = 4;           // Petal Pod, the carrier
+const EK_BELL: i64 = 5;          // Bellfly, a diver
+const EK_CHAIN: i64 = 6;         // Chain Lamp, hangs from the top
+const EK_CLOUD: i64 = 7;         // Hush Cloud, a sponge
+const EK_THIM: i64 = 8;          // Thimble flyer
+const EK_LAMP: i64 = 9;          // Lantern turret
+const EK_GILT: i64 = 10;         // Gilt Beetle, armoured
+// ---- hazard kinds ----
+const HZ_WALL: i64 = 1;          // a spire or a chain: solid
+const HZ_BEAM: i64 = 2;          // a lightning column: warning, then a strike
+const HZ_WIND: i64 = 3;          // a gust lane: pushes Romi left, harmless otherwise
+// ---- pick-ups ----
+const PK_THISTLE: i64 = 1;
+const PK_MOON: i64 = 2;
+const PK_FIREFLY: i64 = 3;
+const PK_DEW: i64 = 4;
+const PK_STAR: i64 = 5;
+
+// ---- the save (own layout, version 1): 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x53464C01 ("SFL", v1)
+const SAV_PROGRESS: i64 = 1;     // bits 0-1 stages cleared (0..3); 2 story seen; 3 ending seen; 4-6 stage chosen last
+const SAV_STARS: i64 = 2;        // 2 bits per stage: stars 0..3
+const SAV_BEST: i64 = 3;         // 3..5: best score per stage (at most 999,999)
+const SAV_OPTIONS: i64 = 6;      // bits 0-3 music volume; 4 autofire on A hold is always on (spare); 5 screen shake
+const SAV_RUNBEST: i64 = 7;      // best whole-run score
+const SAV_CLEARS: i64 = 8;       // times the game was finished (capped)
+const SAV_SUM: i64 = 31;         // checksum of slots 0..30
+const SAV_LEN: i64 = 32;
+const SAV_MAGIC_VALUE: i64 = 0x53464C01;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SCORE_CAP: i64 = 999999;
+const SV_FRESH: i64 = 0;
+const SV_VALID: i64 = 1;
+const SV_BAD: i64 = 2;
+
+const FADE_LEN: i64 = 12;
+const REPEAT_FIRST: i64 = 16;
+const REPEAT_EVERY: i64 = 8;
+const NEW_SAVE_T: i64 = 150;
+
+// ---- tables ----
+// (the sine and direction tables and the pools are in pools.ember)
+
+// ---- globals: shell ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;
+global g_t: i64 = 0;
+global g_scr: i64 = 0;
+global g_row: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_lcg: i64 = 12345;
+global g_sv: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_sv_status: i64 = 0;
+global g_sv_notice: i64 = 0;
+global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;
+global g_stage: i64 = 0;             // the stage being flown (0..2)
+global g_cp: i64 = 0;                // its checkpoint: 0 start, 1 mid, 2 boss door
+global g_sel: i64 = 0;               // stage select cursor
+global g_boon_sel: i64 = 0;
+global g_boon: i64 = 0;              // the boon taken for the coming stage (0 none, 1 heart, 2 bloom, 3 wing)
+global g_run_score: i64 = 0;         // the score of the stages cleared in this run
+global g_run_cont: i64 = 0;
+global g_new_best: bool = false;
+global g_res_stars: i64 = 0;
+global g_res_t: i64 = 0;
+global g_end_page: i64 = 0;

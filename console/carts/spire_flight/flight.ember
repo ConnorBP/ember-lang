@@ -1,0 +1,878 @@
+// SPIRE FLIGHT - the flight engine: Romi, the bolts, the enemy bullets (constant velocity; only a telegraph and a split change one),
+// the enemies, the hazards, the pick-ups and the stage clock. Plan 5.1 and 5.2. No rnd(): every pattern is a const script or a
+// function of the tick. Every hot loop takes its views once (plan 9.7).
+//
+// Units: positions are 256 per pixel (FP); the play area is x 0..159, y 10..143 (a 10-px HUD above); the hitbox is the 2x2 heart.
+
+// ---- state ----
+global g_fs: i64 = 0;              // FS_*
+global g_fs_t: i64 = 0;
+global g_st_t: i64 = 0;            // the stage's script tick
+global g_sp: i64 = 0;              // the script pointer
+global g_scroll: i64 = 0;          // parallax clock (play ticks)
+global g_px: i64 = 40 * 256;
+global g_py: i64 = 77 * 256;
+global g_pinv: i64 = 0;
+global g_plives: i64 = 3;
+global g_pbloom: i64 = 3;
+global g_pwep: i64 = 0;            // 0 thistle, 1 moonbeam
+global g_plvl: i64 = 1;
+global g_pfly: i64 = 0;
+global g_pcd: i64 = 0;
+global g_pbt: i64 = 0;             // bloom ticks left
+global g_pface: i64 = 0;
+global g_trn: i64 = 0;
+global g_wind: i64 = 0;            // this tick's push on Romi (FP, negative = left); never on bullets
+global g_score: i64 = 0;           // the stage's score
+global g_lost_life: i64 = 0;       // lives lost this stage (stars)
+global g_conts: i64 = 0;           // continues used this stage (stars)
+global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests assert zero)
+global g_graze_t: i64 = 0;
+global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
+global g_note: i64 = 0;
+global g_flash: i64 = 0;
+global g_shake: i64 = 0;
+global g_dew_got: bool = false;    // the stage's one Dew has dropped
+global g_ax: i64 = 0;              // aim output
+global g_ay: i64 = 0;
+global g_nx: i64 = 0;
+global g_ny: i64 = 0;
+global g_bl: i64 = 100;            // the stage's backlight
+global g_bl_t: i64 = 100;
+global g_kill_n: i64 = 0;
+global g_over_reason: i64 = 0;     // 0 lives out, 1 the boss left
+
+// ---- the boss ----
+global g_bo_on: bool = false;
+global g_bo_id: i64 = 0;
+global g_bo_x: i64 = 0;
+global g_bo_y: i64 = 0;
+global g_bo_hp: i64 = 0;
+global g_bo_max: i64 = 1;
+global g_bo_t: i64 = 0;            // ticks since it appeared
+global g_bo_ph: i64 = 0;
+global g_bo_pt: i64 = 0;           // ticks in this phase
+global g_bo_fl: i64 = 0;           // hit flash
+global g_bo_a: i64 = 0;            // an angle counter for the spirals
+global g_bo_st: i64 = 0;           // 0 entering, 1 fighting, 2 dying
+global g_bo_dead_t: i64 = 0;
+
+// ---- tuning tables ----
+const EHP: i64[11] = [0, 2, 4, 5, 3, 3, 10, 12, 4, 8, 14];
+const EW: i64[11] = [0, 5, 5, 5, 5, 4, 4, 8, 5, 5, 6];
+const EH: i64[11] = [0, 4, 5, 5, 5, 4, 4, 5, 4, 5, 4];
+const ESC: i64[11] = [0, 10, 10, 30, 100, 20, 40, 30, 20, 40, 60];
+
+// ---- small maths ----
+fn fl_abs(v: i64) -> i64 {
+    return v < 0 ? -v : v;
+}
+
+fn fl_isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 65536) { x = 65536; }
+    if (n < 65536) { x = n; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut guard: i64 = 0;
+    while (y < x && guard < 40) {
+        x = y;
+        y = (x + n / x) / 2;
+        guard += 1;
+    }
+    return x;
+}
+
+// (dx, dy) scaled to length spd (all in FP units); the result is in g_nx, g_ny
+fn fl_norm(dx: i64, dy: i64, spd: i64) {
+    // work in 1/16 px so the squares stay small
+    let ax: i64 = dx / 16;
+    let ay: i64 = dy / 16;
+    let len: i64 = fl_isqrt(ax * ax + ay * ay);
+    if (len == 0) {
+        g_nx = -spd;
+        g_ny = 0;
+        return;
+    }
+    g_nx = ax * spd / len;
+    g_ny = ay * spd / len;
+}
+
+// the direction index (0..31, 0 = right, 8 = down) closest to (vx, vy)
+fn fl_dir_of(vx: i64, vy: i64) -> i64 {
+    let mut best: i64 = 0;
+    let mut bd: i64 = -999999999;
+    for (let mut a: i64 = 0; a < 32; a += 1) {
+        let d: i64 = DIRX[a] * vx + DIRY[a] * vy;
+        if (d > bd) { bd = d; best = a; }
+    }
+    return best;
+}
+
+// a shot from (sx, sy) at speed spd aimed at Romi; with lead the aim point is where Romi's last 8 ticks of motion carry the heart
+// by the time the shot arrives. The result is in g_ax, g_ay.
+fn fl_aim(sx: i64, sy: i64, spd: i64, lead: bool) {
+    let mut tx: i64 = g_px;
+    let mut ty: i64 = g_py;
+    if (lead) {
+        let tr: i64[] = g_trx[..];
+        let ty2: i64[] = g_try[..];
+        let k: i64 = (g_trn - 8) & 31;
+        let vx: i64 = (g_px - tr[k]) / 8;
+        let vy: i64 = (g_py - ty2[k]) / 8;
+        let dx: i64 = g_px - sx;
+        let dy: i64 = g_py - sy;
+        let dist: i64 = fl_isqrt((dx / 16) * (dx / 16) + (dy / 16) * (dy / 16)) * 16;
+        let tt: i64 = dist / spd;
+        tx = g_px + vx * tt;
+        ty = g_py + vy * tt;
+        if (tx < 4 * FP) { tx = 4 * FP; }
+        if (tx > 156 * FP) { tx = 156 * FP; }
+        if (ty < 14 * FP) { ty = 14 * FP; }
+        if (ty > 140 * FP) { ty = 140 * FP; }
+    }
+    fl_norm(tx - sx, ty - sy, spd);
+    g_ax = g_nx;
+    g_ay = g_ny;
+}
+
+// ---- the enemy bullets ----
+// The pool is dense: indices 0..g_bn-1 are live and a dead one is swapped out by the last (a pool scanned at 128 slots a tick costs more than
+// the bullets do: loop bodies are charged by their size per iteration).
+global g_bn: i64 = 0;
+
+fn fl_bpush(x: i64, y: i64, vx: i64, vy: i64, kind: i64, state: i64, timer: i64, p: i64, q: i64, sp: i64) {
+    let i: i64 = g_bn;
+    if (i >= NB) { g_dropped += 1; return; }
+    g_bx[i] = x;
+    g_by[i] = y;
+    g_bvx[i] = vx;
+    g_bvy[i] = vy;
+    g_bk[i] = kind;
+    g_bs[i] = state;
+    g_bt[i] = timer;
+    g_bp[i] = p;
+    g_bq[i] = q;
+    g_bsp[i] = sp;
+    g_bn = i + 1;
+}
+
+// a constant-velocity bullet; one that spawns within ARM_DIST of the heart starts in telegraph and arms after ARM_T ticks
+fn fl_bullet(x: i64, y: i64, vx: i64, vy: i64, kind: i64) {
+    let near: bool = fl_abs(x - g_px) < ARM_DIST * FP && fl_abs(y - g_py) < ARM_DIST * FP;
+    fl_bpush(x, y, vx, vy, kind, near ? 1 : 2, near ? ARM_T : 0, 0, 0, 0);
+}
+
+// a bullet at a direction index
+fn fl_bullet_dir(x: i64, y: i64, dir: i64, spd: i64, kind: i64) {
+    let d: i64 = dir & 31;
+    fl_bullet(x, y, DIRX[d] * spd / 256, DIRY[d] * spd / 256, kind);
+}
+
+// an orb that splits after `timer` ticks into n bullets: mode 0 a ring (phase), mode 1 a fan around its heading (spacing 2 steps)
+fn fl_orb(x: i64, y: i64, vx: i64, vy: i64, timer: i64, n: i64, mode: i64, spd: i64, phase: i64) {
+    fl_bpush(x, y, vx, vy, 2, 3, timer, n, mode * 64 + (phase & 31), spd);
+}
+
+// a ring of n bullets from (x, y); gapc >= 0 leaves a gap of +-gapn direction steps around direction gapc
+fn fl_ring(x: i64, y: i64, n: i64, spd: i64, a0: i64, gapc: i64, gapn: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let a: i64 = (a0 + k * 32 / n) & 31;
+        if (gapc >= 0) {
+            let mut d: i64 = fl_abs(a - gapc);
+            if (d > 16) { d = 32 - d; }
+            if (d <= gapn) { continue; }
+        }
+        fl_bullet_dir(x, y, a, spd, 1);
+    }
+}
+
+fn fl_split(i: i64) {
+    let x: i64 = g_bx[i];
+    let y: i64 = g_by[i];
+    let n: i64 = g_bp[i];
+    let mode: i64 = g_bq[i] / 64;
+    let phase: i64 = g_bq[i] & 31;
+    let spd: i64 = g_bsp[i];
+    if (mode == 0) {
+        fl_ring(x, y, n, spd, phase, -1, 0);
+    } else {
+        let h: i64 = fl_dir_of(g_bvx[i], g_bvy[i]);
+        for (let mut k: i64 = 0; k < n; k += 1) {
+            fl_bullet_dir(x, y, h + (k * 2 - (n - 1)), spd, 1);
+        }
+    }
+    voice(2, 3);
+    tone(900, 500, 30);
+}
+
+fn fl_bullets_clear() {
+    g_bn = 0;
+}
+
+// the first free slot of a pool (value <= 0), or -1; the loop body is kept tiny on purpose (bodies are charged per iteration)
+fn fl_free(v: i64[], n: i64) -> i64 {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        if (v[i] <= 0) { return i; }
+    }
+    return -1;
+}
+
+// cosmetic particles: a ring of NQ, the oldest is overwritten
+global g_qn: i64 = 0;
+
+fn fl_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_qn;
+    g_qn = (i + 1) % NQ;
+    g_qx[i] = x;
+    g_qy[i] = y;
+    g_qvx[i] = vx;
+    g_qvy[i] = vy;
+    g_ql[i] = life;
+    g_qc[i] = col;
+}
+
+fn fl_burst(x: i64, y: i64, n: i64, col: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let a: i64 = (k * 32 / n + g_t) & 31;
+        fl_part(x, y, DIRX[a] / 2 + (ui_lcg() & 63) - 32, DIRY[a] / 2 + (ui_lcg() & 63) - 32, 14 + (k & 7), (k & 1) == 0 ? col : SPARK);
+    }
+}
+
+fn fl_parts_step() {
+    let ql: i64[] = g_ql[..];
+    let qx: i64[] = g_qx[..];
+    let qy: i64[] = g_qy[..];
+    let qvx: i64[] = g_qvx[..];
+    let qvy: i64[] = g_qvy[..];
+    for (let mut i: i64 = 0; i < NQ; i += 1) {
+        if (ql[i] > 0) {
+            qx[i] += qvx[i];
+            qy[i] += qvy[i];
+            ql[i] -= 1;
+        }
+    }
+}
+
+// ---- pick-ups ----
+fn fl_drop(x: i64, y: i64, kind: i64) {
+    let i: i64 = fl_free(g_kt[..], NK);
+    if (i < 0) { return; }
+    g_kx[i] = x;
+    g_ky[i] = y;
+    g_kk[i] = kind;
+    g_kt[i] = 1;
+}
+
+fn fl_pickup(kind: i64) {
+    if (kind == PK_THISTLE || kind == PK_MOON) {
+        let w: i64 = kind - 1;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        sfx_power();
+    } else if (kind == PK_FIREFLY) {
+        if (g_pfly < 2) { g_pfly += 1; }
+        sfx_power();
+    } else if (kind == PK_DEW) {
+        if (g_plives < 5) { g_plives += 1; }
+        sfx_life();
+    } else {
+        if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        sfx_power();
+    }
+    g_score += 50;
+}
+
+// ---- enemies ----
+fn fl_spawn(kind: i64, y: i64, p: i64, q: i64) {
+    let i: i64 = fl_free(g_ek[..], NE);
+    if (i < 0) { return; }
+    g_ek[i] = kind;
+    g_ex[i] = 168 * FP;
+    g_ey[i] = y * FP;
+    g_eb[i] = y * FP;
+    g_et[i] = 0;
+    g_ehp[i] = EHP[kind];
+    g_ep[i] = p;
+    g_eq[i] = q;
+    g_ef[i] = 0;
+    g_ec[i] = 0;
+}
+
+fn fl_kill(i: i64) {
+    let k: i64 = g_ek[i];
+    let x: i64 = g_ex[i];
+    let y: i64 = g_ey[i];
+    g_score += ESC[k];
+    g_kill_n += 1;
+    g_ek[i] = 0;
+    fl_burst(x, y, 8, FLAME);
+    sfx_kill();
+    if (k == EK_POD) { fl_drop(x, y, g_ep[i]); }
+    if (k == EK_CLOUD) { fl_ring(x, y, 6, 224, g_et[i], -1, 0); }
+}
+
+fn fl_hurt_enemy(i: i64, d: i64) {
+    g_ehp[i] -= d;
+    g_ef[i] = 3;
+    if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
+}
+
+fn fl_enemy_update(i: i64) {
+    let k: i64 = g_ek[i];
+    let t: i64 = g_et[i];
+    let mut x: i64 = g_ex[i];
+    let mut y: i64 = g_ey[i];
+    let by: i64 = g_eb[i];
+    let q: i64 = g_eq[i];
+    if (k == EK_KITE) {
+        x -= 192;
+        y = by + SIN64[(t * 2 + q) & 63] * 14;
+    } else if (k == EK_DUST) {
+        x -= 100;
+        y = by + SIN64[(t + q) & 63] * 6;
+    } else if (k == EK_SPOUT) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 90 == 60) {
+            fl_aim(x, y, 320, true);
+            fl_bullet(x - 4 * FP, y - 3 * FP, g_ax, g_ay, 1);
+        }
+    } else if (k == EK_POD) {
+        x -= 150;
+        y = by + SIN64[(t + q) & 63] * 8;
+    } else if (k == EK_BELL) {
+        x -= 320;
+        if (x > 100 * FP) {
+            let dy: i64 = g_py - y;
+            if (dy > 150) { y += 150; } else if (dy < -150) { y -= 150; } else { y += dy; }
+        }
+        if (g_ec[i] == 0 && x < 128 * FP && x > 20 * FP) {
+            g_ec[i] = 1;
+            fl_aim(x, y, 360, false);
+            fl_bullet(x, y, g_ax, g_ay, 1);
+            fl_bullet(x, y + 6 * FP, g_ax, g_ay, 1);
+        }
+    } else if (k == EK_CHAIN) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 110 == 70) {
+            fl_ring(x, y, 8, 230, 0, -1, 0);
+        }
+    } else if (k == EK_CLOUD) {
+        x -= 128;
+        y = by + SIN64[(t + q) & 63] * 5;
+    } else if (k == EK_THIM) {
+        x -= 190;
+        y = by + SIN64[(t + q * 3) & 63] * 10;
+        if (x < 150 * FP && x > 20 * FP && t % 80 == 40) {
+            fl_aim(x, y, 352, true);
+            let h: i64 = fl_dir_of(g_ax, g_ay);
+            let spd: i64 = 352;
+            fl_bullet(x, y, g_ax, g_ay, 1);
+            fl_bullet(x, y, DIRX[(h + 1) & 31] * spd / 256, DIRY[(h + 1) & 31] * spd / 256, 1);
+            fl_bullet(x, y, DIRX[(h - 1) & 31] * spd / 256, DIRY[(h - 1) & 31] * spd / 256, 1);
+        }
+    } else if (k == EK_LAMP) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 120 == 80) {
+            let toward: i64 = fl_dir_of(g_px - x, g_py - y);
+            fl_ring(x, y, 12, 224, 0, toward, 2);
+        }
+    } else if (k == EK_GILT) {
+        x -= 90;
+        let dy: i64 = g_py - y;
+        if (dy > 50) { y += 50; } else if (dy < -50) { y -= 50; }
+        if (x < 140 * FP && x > 30 * FP) {
+            let m: i64 = t % 120;
+            if (m == 60 || m == 68 || m == 76) {
+                fl_aim(x, y, 352, false);
+                fl_bullet(x - 5 * FP, y, g_ax, g_ay, 1);
+            }
+        }
+    }
+    g_ex[i] = x;
+    g_ey[i] = y;
+    g_et[i] = t + 1;
+    if (g_ef[i] > 0) { g_ef[i] -= 1; }
+    if (x < -20 * FP) { g_ek[i] = 0; }
+}
+
+fn fl_enemies_step() {
+    for (let mut i: i64 = 0; i < NE; i += 1) {
+        if (g_ek[i] != 0) { fl_enemy_update(i); }
+    }
+}
+
+// ---- hazards ----
+fn fl_hz(kind: i64, x: i64, y: i64, w: i64, h: i64, vx: i64, t: i64) {
+    let i: i64 = fl_free(g_hk[..], NH);
+    if (i < 0) { return; }
+    g_hk[i] = kind;
+    g_hx[i] = x;
+    g_hy[i] = y;
+    g_hw[i] = w;
+    g_hh[i] = h;
+    g_hv[i] = vx;
+    g_ht[i] = t;
+    g_hs[i] = 0;
+}
+
+fn fl_hazards_step() {
+    g_wind = 0;
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == 0) { continue; }
+        g_ht[i] += 1;
+        if (k == HZ_WALL) {
+            g_hx[i] += g_hv[i];
+            if (g_hx[i] + g_hw[i] * FP < 0) { g_hk[i] = 0; }
+        } else if (k == HZ_BEAM) {
+            // 0..59 the warning, 60..73 the strike, then gone
+            if (g_ht[i] == 60) { sfx_thunder(); g_flash = 4; g_shake = 8; }
+            if (g_ht[i] > 74) { g_hk[i] = 0; }
+        } else {
+            if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+        }
+    }
+}
+
+// Romi's heart against a wall or a live beam
+fn fl_hazard_hit() -> i64 {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == HZ_WALL) {
+            let x: i64 = g_hx[i] / FP;
+            if (px + 1 >= x && px - 1 <= x + g_hw[i] - 1 && py + 1 >= g_hy[i] && py - 1 <= g_hy[i] + g_hh[i] - 1) { return i; }
+        } else if (k == HZ_BEAM && g_ht[i] >= 60) {
+            if (px + 1 >= g_hx[i] && px - 1 <= g_hx[i] + g_hw[i] - 1) { return i; }
+        }
+    }
+    return -1;
+}
+
+// ---- Romi ----
+fn fl_move() {
+    let mut vx: i64 = 0;
+    let mut vy: i64 = 0;
+    let pad: i64 = g_in_pad;
+    if ((pad & 2) != 0) { vx += MOVE_V; }
+    if ((pad & 1) != 0) { vx -= MOVE_V; }
+    if ((pad & 8) != 0) { vy += MOVE_V; }
+    if ((pad & 4) != 0) { vy -= MOVE_V; }
+    vx += g_in_sx * MOVE_V / 127;
+    vy += g_in_sy * MOVE_V / 127;
+    if (vx != 0 && vy != 0) {
+        let m: i64 = fl_isqrt((vx / 4) * (vx / 4) + (vy / 4) * (vy / 4)) * 4;
+        if (m > MOVE_V) { vx = vx * MOVE_V / m; vy = vy * MOVE_V / m; }
+    } else {
+        if (vx > MOVE_V) { vx = MOVE_V; }
+        if (vx < -MOVE_V) { vx = -MOVE_V; }
+        if (vy > MOVE_V) { vy = MOVE_V; }
+        if (vy < -MOVE_V) { vy = -MOVE_V; }
+    }
+    g_pface = vx > 0 ? 1 : 0;
+    g_px += vx + g_wind;
+    g_py += vy;
+    if (g_px < 6 * FP) { g_px = 6 * FP; }
+    if (g_px > 154 * FP) { g_px = 154 * FP; }
+    if (g_py < (AREA_TOP + 6) * FP) { g_py = (AREA_TOP + 6) * FP; }
+    if (g_py > (AREA_BOT - 6) * FP) { g_py = (AREA_BOT - 6) * FP; }
+    // the trail (fireflies follow it; lead-aimed shots read it)
+    g_trn += 1;
+    g_trx[g_trn & 31] = g_px;
+    g_try[g_trn & 31] = g_py;
+}
+
+fn fl_bolt(x: i64, y: i64, vx: i64, vy: i64, dmg: i64, kind: i64) {
+    let i: i64 = fl_free(g_rl[..], NR);
+    if (i < 0) { return; }
+    g_rx[i] = x;
+    g_ry[i] = y;
+    g_rvx[i] = vx;
+    g_rvy[i] = vy;
+    g_rd[i] = dmg;
+    g_rk[i] = kind;
+    g_rl[i] = 1;
+    g_rm[i] = 0;
+}
+
+fn fl_fire() {
+    if (g_pbt > 0) { return; }
+    if (g_pcd > 0) { g_pcd -= 1; }
+    if (!in_held(BTN_A) || g_pcd > 0) { return; }
+    let x: i64 = g_px + 7 * FP;
+    if (g_pwep == 0) {
+        fl_bolt(x, g_py, BOLT_V, 0, 1, 1);
+        if (g_plvl >= 2) {
+            fl_bolt(x, g_py, 1000, 143, 1, 1);
+            fl_bolt(x, g_py, 1000, -143, 1, 1);
+        }
+        if (g_plvl >= 3) {
+            fl_bolt(x, g_py, 985, 282, 1, 1);
+            fl_bolt(x, g_py, 985, -282, 1, 1);
+        }
+        g_pcd = SHOT_CD;
+        if ((g_t & 3) == 0) { sfx_shot(); }
+    } else {
+        fl_bolt(x, g_py, BEAM_V, 0, 2 + g_plvl, 2);
+        g_pcd = BEAM_CD;
+        sfx_beam();
+    }
+    // the fireflies fire along
+    if (g_pfly > 0 && (g_t % FLY_CD) < SHOT_CD) {
+        for (let mut f: i64 = 0; f < g_pfly; f += 1) {
+            let n: i64 = (g_trn - 10 - f * 10) & 31;
+            fl_bolt(g_trx[n] + 4 * FP, g_try[n], BOLT_V, 0, 1, 1);
+        }
+    }
+}
+
+fn fl_bloom() {
+    if (g_pbt > 0) { g_pbt -= 1; }
+    if (in_press(BTN_B) && g_pbloom > 0 && g_pbt == 0) {
+        g_pbloom -= 1;
+        g_pbt = BLOOM_T;
+        if (g_pinv < BLOOM_T) { g_pinv = BLOOM_T; }
+        fl_bullets_clear();
+        for (let mut i: i64 = 0; i < NE; i += 1) {
+            if (g_ek[i] != 0) { fl_hurt_enemy(i, BLOOM_DMG); }
+        }
+        g_flash = 5;
+        fl_burst(g_px, g_py, 16, GLOW);
+        sfx_bloom();
+    }
+}
+
+fn fl_hurt(why: i64) {
+    if (g_pinv > 0 || g_fs != FS_PLAY) { return; }
+    g_plives -= 1;
+    g_lost_life += 1;
+    let floor_l: i64 = g_bo_on ? 2 : 1;
+    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_pfly > 0) { g_pfly -= 1; }
+    g_pinv = INV_HIT;
+    fl_bullets_clear();
+    fl_burst(g_px, g_py, 14, FLAME);
+    g_shake = 10;
+    g_flash = 3;
+    sfx_hurt();
+    if (g_plives <= 0) {
+        g_fs = FS_LOST;
+        g_fs_t = 0;
+        g_over_reason = 0;
+        music_stop();
+        sfx_lost();
+    }
+}
+
+// walls throw Romi clear: out of a spire's top or below a chain, so a hit never repeats at once
+fn fl_hazard_throw(i: i64) {
+    if (g_hy[i] + g_hh[i] >= AREA_BOT - 1) { g_py = (g_hy[i] - 8) * FP; } else { g_py = (g_hy[i] + g_hh[i] + 8) * FP; }
+    if (g_py < (AREA_TOP + 6) * FP) { g_py = (AREA_TOP + 6) * FP; }
+}
+
+fn fl_bullets_step() {
+    let bs: i64[] = g_bs[..];
+    let bx: i64[] = g_bx[..];
+    let by: i64[] = g_by[..];
+    let bvx: i64[] = g_bvx[..];
+    let bvy: i64[] = g_bvy[..];
+    let bt: i64[] = g_bt[..];
+    let bk: i64[] = g_bk[..];
+    let bp: i64[] = g_bp[..];
+    let bq: i64[] = g_bq[..];
+    let bsp: i64[] = g_bsp[..];
+    let hx: i64 = g_px;
+    let hy: i64 = g_py;
+    let mut hit: bool = false;
+    let mut graze: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < g_bn) {
+        let s: i64 = bs[i];
+        let mut dead: bool = false;
+        if (s == 1) {
+            bt[i] -= 1;
+            if (bt[i] <= 0) { bs[i] = 2; }
+        } else {
+            bx[i] += bvx[i];
+            by[i] += bvy[i];
+            if (s == 3) {
+                bt[i] -= 1;
+                if (bt[i] <= 0) { fl_split(i); dead = true; }
+            }
+            let x: i64 = bx[i];
+            let y: i64 = by[i];
+            if (x < -4 * FP || x > 164 * FP || y < (AREA_TOP - 4) * FP || y > (AREA_BOT + 4) * FP) { dead = true; }
+            if (!dead) {
+                let dx: i64 = fl_abs(x - hx);
+                let dy: i64 = fl_abs(y - hy);
+                let r: i64 = bk[i] == 2 ? 3 : 2;
+                if (dx <= r * FP && dy <= r * FP) { hit = true; }
+                else if (dx <= 6 * FP && dy <= 6 * FP) { graze += 1; }
+            }
+        }
+        if (dead) {
+            let l: i64 = g_bn - 1;
+            bs[i] = bs[l]; bx[i] = bx[l]; by[i] = by[l]; bvx[i] = bvx[l]; bvy[i] = bvy[l];
+            bt[i] = bt[l]; bk[i] = bk[l]; bp[i] = bp[l]; bq[i] = bq[l]; bsp[i] = bsp[l];
+            g_bn = l;
+        } else {
+            i += 1;
+        }
+    }
+    if (hit) { fl_hurt(0); }
+    else if (graze > 0 && g_pinv == 0) { g_score += 5; g_graze_t = 4; }
+}
+
+fn fl_bolts_step() {
+    let rl: i64[] = g_rl[..];
+    let rx: i64[] = g_rx[..];
+    let ry: i64[] = g_ry[..];
+    let rvx: i64[] = g_rvx[..];
+    let rvy: i64[] = g_rvy[..];
+    let rd: i64[] = g_rd[..];
+    let rk: i64[] = g_rk[..];
+    let rm: i64[] = g_rm[..];
+    let ek: i64[] = g_ek[..];
+    let ex: i64[] = g_ex[..];
+    let ey: i64[] = g_ey[..];
+    let mut ne: i64 = 0;
+    for (let mut e: i64 = 0; e < NE; e += 1) { if (ek[e] != 0) { ne += 1; } }
+    let boss: bool = g_bo_on && g_bo_st == 1;
+    for (let mut i: i64 = 0; i < NR; i += 1) {
+        if (rl[i] == 0) { continue; }
+        rx[i] += rvx[i];
+        ry[i] += rvy[i];
+        let x: i64 = rx[i];
+        let y: i64 = ry[i];
+        if (x > 170 * FP || y < AREA_TOP * FP || y > AREA_BOT * FP) { rl[i] = 0; continue; }
+        let beam: bool = rk[i] == 2;
+        if (ne > 0) {
+            for (let mut e: i64 = 0; e < NE; e += 1) {
+                let k: i64 = ek[e];
+                if (k == 0) { continue; }
+                if (beam && (rm[i] & (1 << e)) != 0) { continue; }
+                if (fl_abs(x - ex[e]) <= (EW[k] + 2) * FP && fl_abs(y - ey[e]) <= (EH[k] + 1) * FP) {
+                    fl_hurt_enemy(e, rd[i]);
+                    if (beam) { rm[i] |= (1 << e); } else { rl[i] = 0; break; }
+                }
+            }
+        }
+        if (rl[i] == 0) { continue; }
+        if (boss) {
+            if (fl_abs(x - g_bo_x) <= 16 * FP && fl_abs(y - g_bo_y) <= 15 * FP) {
+                if (!beam || (rm[i] & (1 << 30)) == 0) {
+                    fl_boss_hit(rd[i]);
+                    if (beam) { rm[i] |= (1 << 30); } else { rl[i] = 0; }
+                }
+            }
+        }
+    }
+}
+
+fn fl_pickups_step() {
+    let kt: i64[] = g_kt[..];
+    for (let mut i: i64 = 0; i < NK; i += 1) {
+        if (kt[i] <= 0) { continue; }
+        g_kx[i] -= 128;
+        g_ky[i] += SIN64[(g_kt[i] + i * 9) & 63] / 12;
+        g_kt[i] += 1;
+        if (g_kx[i] < -10 * FP) { kt[i] = 0; continue; }
+        if (fl_abs(g_kx[i] - g_px) <= 8 * FP && fl_abs(g_ky[i] - g_py) <= 8 * FP) {
+            fl_pickup(g_kk[i]);
+            kt[i] = 0;
+        }
+    }
+}
+
+// the body of an enemy against the heart
+fn fl_contact() {
+    if (g_pinv > 0) { return; }
+    let ek: i64[] = g_ek[..];
+    let ex: i64[] = g_ex[..];
+    let ey: i64[] = g_ey[..];
+    for (let mut e: i64 = 0; e < NE; e += 1) {
+        let k: i64 = ek[e];
+        if (k == 0 || k == EK_POD) { continue; }
+        if (fl_abs(ex[e] - g_px) <= (EW[k] + 1) * FP && fl_abs(ey[e] - g_py) <= (EH[k] + 1) * FP) { fl_hurt(1); return; }
+    }
+    if (g_bo_on && g_bo_st == 1) {
+        if (fl_abs(g_bo_x - g_px) <= 14 * FP && fl_abs(g_bo_y - g_py) <= 13 * FP) { fl_hurt(2); }
+    }
+}
+
+fn fl_clear_all() {
+    fl_bullets_clear();
+    for (let mut i: i64 = 0; i < NE; i += 1) { g_ek[i] = 0; }
+    for (let mut i: i64 = 0; i < NR; i += 1) { g_rl[i] = 0; }
+    for (let mut i: i64 = 0; i < NK; i += 1) { g_kt[i] = 0; }
+    for (let mut i: i64 = 0; i < NH; i += 1) { g_hk[i] = 0; }
+    for (let mut i: i64 = 0; i < NQ; i += 1) { g_ql[i] = 0; }
+}
+
+// ---- a stage run ----
+// the loadout at a checkpoint (plan 5.1): the start and the middle give Thistle 1, a boss door Thistle 2; 3 blooms, no firefly
+fn fl_begin(stage: i64, cp: i64) {
+    g_stage = stage;
+    g_cp = cp;
+    fl_clear_all();
+    g_st_t = cp == 0 ? 0 : (cp == 1 ? STAGE_MID : STAGE_LEN);
+    g_sp = fl_script_from(stage, g_st_t);
+    g_scroll = g_st_t;
+    g_px = 30 * FP;
+    g_py = 77 * FP;
+    g_pinv = 90;
+    g_plives = LIVES0;
+    g_pbloom = 3;
+    g_pwep = 0;
+    g_plvl = cp == 2 ? 2 : 1;
+    g_pfly = 0;
+    g_pcd = 0;
+    g_pbt = 0;
+    g_wind = 0;
+    g_score = 0;
+    g_dew_got = false;
+    g_bo_on = false;
+    g_bo_st = 0;
+    g_note_t = 0;
+    g_flash = 0;
+    g_shake = 0;
+    g_graze_t = 0;
+    for (let mut i: i64 = 0; i < 32; i += 1) { g_trx[i] = g_px; g_try[i] = g_py; }
+    g_bl = 100;
+    g_bl_t = 100;
+    if (cp == 0) {
+        if (g_boon == 1) { g_plives = 4; }
+        if (g_boon == 2) { g_pbloom = 5; }
+        if (g_boon == 3) { g_plvl = 2; }
+    }
+    if (cp == 0) { g_lost_life = 0; g_conts = 0; }
+    g_fs = FS_CARD;
+    g_fs_t = 0;
+    if (cp == 2) { g_fs = FS_WARN; g_fs_t = 0; }
+}
+
+fn fl_warn_begin() {
+    g_fs = FS_WARN;
+    g_fs_t = 0;
+    g_cp = 2;
+    sfx_warn();
+}
+
+fn fl_spawn_script() {
+    let n: i64 = fl_script_n(g_stage);
+    let st: i64 = g_stage;
+    while (g_sp < n && fl_sc(st, g_sp * 5) <= g_st_t) {
+        let o: i64 = g_sp * 5;
+        let op: i64 = fl_sc(st, o + 1);
+        let a: i64 = fl_sc(st, o + 2);
+        let b: i64 = fl_sc(st, o + 3);
+        let c: i64 = fl_sc(st, o + 4);
+        if (op >= 1 && op <= 10) { fl_spawn(op, a, b, c); }
+        else if (op == 20) { fl_hz(HZ_WALL, 164 * FP, AREA_BOT - a, b, a, -256, 0); }
+        else if (op == 21) { fl_hz(HZ_WALL, 164 * FP, AREA_TOP, b, a, -256, 0); }
+        else if (op == 22) { fl_hz(HZ_BEAM, a, AREA_TOP, 12, AREA_BOT - AREA_TOP, 0, 0); }
+        else if (op == 23) { fl_hz(HZ_WIND, 0, a, 160, b, c, 0); }
+        g_sp += 1;
+    }
+}
+
+fn fl_tick_play() {
+    fl_move();
+    fl_fire();
+    fl_bloom();
+    if (g_pinv > 0) { g_pinv -= 1; }
+    if (g_graze_t > 0) { g_graze_t -= 1; }
+    if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    g_scroll += 1;
+    if (g_st_t < STAGE_LEN - 120) { fl_spawn_script(); }
+    g_st_t += 1;
+    if (g_st_t == STAGE_MID && g_cp < 1) { g_cp = 1; g_note = 1; g_note_t = 100; sfx_check(); }
+    fl_hazards_step();
+    fl_enemies_step();
+    if (g_bo_on) { fl_boss_step(); }
+    fl_bullets_step();
+    fl_bolts_step();
+    fl_pickups_step();
+    fl_parts_step();
+    let hz: i64 = fl_hazard_hit();
+    if (hz >= 0 && g_pinv == 0) {
+        let was: i64 = g_plives;
+        fl_hurt(3);
+        if (g_plives < was) { fl_hazard_throw(hz); }
+    }
+    fl_contact();
+    if (g_st_t == STAGE_LEN && !g_bo_on && g_fs == FS_PLAY) { fl_warn_begin(); }
+    fl_music_dyn();
+}
+
+fn fl_tick() {
+    g_fs_t += 1;
+    if (g_fs == FS_CARD) {
+        fl_parts_step();
+        g_scroll += 1;
+        if (g_fs_t > 90 || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
+    } else if (g_fs == FS_PLAY) {
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+    } else if (g_fs == FS_WARN) {
+        // the stage keeps flying while the warning shows; no spawns
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+        if (g_fs == FS_WARN && g_fs_t >= WARN_T) {
+            g_fs = FS_PLAY;
+            g_fs_t = 0;
+            fl_boss_begin(g_stage);
+        }
+    } else if (g_fs == FS_PAUSE) {
+        fl_pause_tick();
+    } else if (g_fs == FS_LOST) {
+        fl_lost_tick();
+    } else {
+        fl_clear_tick();
+    }
+}
+
+fn fl_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_row = (g_row + dy + 3) % 3; ui_sfx_move(); }
+    if (in_press(START) || in_cancel()) { g_fs = FS_PLAY; music_pause(0); ui_sfx_back(); return; }
+    if (in_press(BTN_A)) {
+        if (g_row == 0) { g_fs = FS_PLAY; music_pause(0); ui_sfx_ok(); }
+        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }
+        else { music_pause(0); mode_enter(M_SELECT, 0); }
+    }
+}
+
+// out of lives, or the boss left: A continues from the checkpoint (the score for the stage restarts), B gives up
+fn fl_lost_tick() {
+    fl_parts_step();
+    if (g_fs_t < 50) { return; }
+    if (in_press(BTN_A) || in_press(START)) {
+        g_conts += 1;
+        g_run_cont += 1;
+        let cp: i64 = g_cp;
+        let lost: i64 = g_lost_life;
+        let conts: i64 = g_conts;
+        fl_begin(g_stage, cp);
+        g_lost_life = lost;
+        g_conts = conts;
+        fl_music_stage();
+        ui_sfx_ok();
+        return;
+    }
+    if (in_cancel()) { mode_enter(M_SELECT, 0); }
+}
+
+// the boss is down: bonuses, then the result screen
+fn fl_clear_tick() {
+    fl_parts_step();
+    fl_bolts_step();
+    g_shake = 0;
+    if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
+    if (g_fs_t == 8) { sfx_clear(); }
+    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+}

@@ -1,0 +1,165 @@
+// SPIRE FLIGHT - the tunes and the sound effects (plan 7). Music calls are plain statements and gameplay never reads them back, so a
+// muted copy plays the same game. Each tune is called once where a scene starts and in @on_reload, never every tick.
+// Effects are short and never duck the music: the shot is a soft tick on every fourth volley, everything else is an event.
+
+fn sfx_shot() { voice(3, 2); tone(1400, 900, 14); }
+fn sfx_beam() { voice(2, 3); tone(1900, 700, 40); }
+fn sfx_tick() { voice(0, 3); tone(520, 420, 10); }
+fn sfx_kill() { voice(3, 5); tone(520, 140, 70); }
+fn sfx_power() { voice(1, 7); tone(660, 990, 60); tone(990, 1320, 80); }
+fn sfx_life() { voice(1, 8); tone(520, 780, 70); tone(780, 1040, 70); tone(1040, 1560, 120); }
+fn sfx_hurt() { voice(3, 9); tone(380, 90, 260); }
+fn sfx_bloom() { voice(1, 8); tone(300, 1800, 380); voice(2, 5); tone(1200, 400, 300); }
+fn sfx_thunder() { voice(3, 9); tone(160, 40, 420); }
+fn sfx_check() { voice(2, 6); tone(880, 880, 80); tone(1320, 1320, 140); }
+fn sfx_warn() { voice(0, 8); tone(300, 560, 300); tone(560, 300, 300); tone(300, 560, 300); tone(560, 300, 300); }
+fn sfx_phase() { voice(1, 8); tone(220, 440, 160); tone(440, 880, 220); }
+fn sfx_lost() { voice(0, 8); tone(440, 330, 160); tone(330, 220, 200); tone(220, 110, 340); }
+fn sfx_clear() { voice(2, 8); tone(523, 523, 100); tone(659, 659, 100); tone(784, 784, 100); tone(1046, 1046, 360); }
+fn sfx_bossdown() { voice(3, 9); tone(300, 40, 700); }
+
+// ---- the title: F lydian, a music box over a slow bass ----
+// @tune sf_title begin  gen=1 mood=calm seed=11 rolls=0.0.0.0.0
+fn tune_title() {
+    music(r"""tune sf_title tps 9 key F mode lydian lead triangle 7
+lead   4...6...7...9...|7...6...4...2...|3...4...6...4...|2.......0.......
+bass   r.......f.......|r.......t.......|f.......r.......|r.......f.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...
+chords 0354
+vary lead every 4 for 1 mode motif seed 11
+    """);
+}
+// @tune sf_title end
+
+// ---- stage 1, MOONRISE BATTLEMENTS: G mixolydian, a bright pulse over a walking bass ----
+// @tune sf_moon begin  gen=1 mood=bright seed=12 rolls=0.0.0.0.0
+fn tune_moon() {
+    music(r"""tune sf_moon tps 7 key G mode mixolydian lead pulse 6
+lead   0.2.4.5.7...5...|4.2.0.2.4.......|5.4.2.0.2.3.4...|0.......2.4.5...|7.9.7.5.4...2...|5.4.2.0.-.0.2.4.|5...7...9...7.5.|4.......0.......
+bass   r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.r.r.r.r.|r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|r...............
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1...2...4...2.4.
+chords 03540345
+vary lead every 4 for 1 mode ornament seed 12
+vary drums every 4 for 1 mode fill seed 13
+    """);
+}
+// @tune sf_moon end
+
+// ---- stage 2, LANTERN SPIRES: D dorian, warm and slower, a long singing lead ----
+// @tune sf_lantern begin  gen=1 mood=warm seed=21 rolls=0.0.0.0.0
+fn tune_lantern() {
+    music(r"""tune sf_lantern tps 9 key D mode dorian lead triangle 7
+lead   0.......2...4...|5.......4.......|2.......0.......|2...4...5...7...|9.......7...5...|4...5...7...5...|4.......2.......|0...............
+bass   r.......r.......|f.......f.......|t.......t.......|r.......f.......|r.......f.......|t.......f.......|r.......t.......|r.......--------
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
+drums  1.......4...4...|1.......4...4...|1.......4...4...|1...2...4...4...|1.......4...4...|1.......4...4...|1...2...4...4...|1...............
+chords 03540354
+vary lead every 4 for 1 mode motif seed 21
+    """);
+}
+// @tune sf_lantern end
+
+// ---- stage 3, STORM CROWN: E phrygian, fast, tense, a rolling bass ----
+// @tune sf_storm begin  gen=1 mood=tense seed=31 rolls=0.0.0.0.0
+fn tune_storm() {
+    music(r"""tune sf_storm tps 6 key E mode phrygian lead saw 5
+lead   0.0.1.0.3.1.0...|0.0.1.0.4.3.1...|3.3.4.3.5.4.3...|1.1.3.1.4.3.1...|0.2.3.2.4.3.2.0.|1.3.4.3.5.4.3.1.|5...4...3...1...|0...............
+bass   r.r.r.r.r.r.r.r.|r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|r.r.r.r.r.r.r.r.|t.t.t.t.f.f.f.f.|r.r.f.f.t.t.f.f.|r...............
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1...2...4...2.4.
+chords 01230123
+vary lead every 4 for 1 mode scramble seed 31
+    """);
+}
+// @tune sf_storm end
+
+// ---- boss 1, the Weathercock: D minor pentatonic, a steady spin ----
+// @tune sf_boss1 begin  gen=1 mood=tense seed=41 rolls=0.0.0.0.0
+fn tune_boss1() {
+    music(r"""tune sf_boss1 tps 6 key D mode minor lead square 6
+lead   0...0...2...3...|4...3...2...0...|0...0...2...4...|5...4...3...2...
+bass   r.r.r.r.r.r.r.r.|f.f.f.f.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.r.r.r.r.
+arp    3...............|3...............|3...............|3...............
+drums  1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.4.|1.4.2.4.1.2.2.25
+chords 0354
+vary lead every 2 for 1 mode ornament seed 41
+    """);
+}
+// @tune sf_boss1 end
+
+// ---- boss 2, the Kitebinder: A dorian, a lilting drive ----
+// @tune sf_boss2 begin  gen=1 mood=tense seed=51 rolls=0.0.0.0.0
+fn tune_boss2() {
+    music(r"""tune sf_boss2 tps 6 key A mode dorian lead pulse 6
+lead   0.2.4.2.0.2.4.5.|7...5...4...2...|0.2.4.2.0.2.4.7.|9...7...5...4...
+bass   r.r.r.f.f.f.t.t.|r.r.r.f.f.f.t.t.|r.r.r.f.f.f.t.t.|r.r.f.f.t.t.f.f.
+arp    3...............|3...............|3...............|3...............
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.2.2.25
+chords 0453
+vary lead every 2 for 1 mode motif seed 51
+    """);
+}
+// @tune sf_boss2 end
+
+// ---- boss 3, the Grey Lamplighter: B phrygian, heavy; a second section for the last stand ----
+// @tune sf_boss3 begin  gen=1 mood=dark seed=61 rolls=0.0.0.0.0
+fn tune_boss3() {
+    music(r"""tune sf_boss3 tps 7 key B mode phrygian lead saw 6
+lead   0...1...0...3...|4...3...1...0...|0...1...3...4...|5...4...3...1...
+bass   r...r...r...r...|f...f...f...f...|r...r...t...t...|f...f...r...r...
+arp    2...............|2...............|2...............|2...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.2.2.25
+chords 0123
+section last tps 5 key B mode phrygian lead square 6
+lead   0.0.1.0.3.1.0.3.|4.4.3.4.5.3.1.0.|0.0.1.0.3.4.5.4.|7...5...4...3...
+bass   r.r.r.r.r.r.r.r.|f.f.f.f.f.f.f.f.|r.r.t.t.r.r.t.t.|f.f.f.f.r.r.r.r.
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.2.2.25
+vary lead every 4 for 1 mode ornament seed 61
+    """);
+}
+// @tune sf_boss3 end
+
+// ---- the ending: F major, slow and warm ----
+// @tune sf_ending begin  gen=1 mood=calm seed=71 rolls=0.0.0.0.0
+fn tune_ending() {
+    music(r"""tune sf_ending tps 10 key F mode major lead triangle 8
+lead   0.......2...4...|5.......4...2...|0.......2...4...|7...............|5.......4...2...|4...2...0...2...|0...............|................
+bass   r.......f.......|r.......t.......|f.......r.......|r.......f.......|r.......f.......|t.......f.......|r.......--------|--------........
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...|1.......4.......|1.......4.......|1...............|................
+chords 03540354
+    """);
+}
+// @tune sf_ending end
+
+fn fl_music_stage() {
+    music_stop();
+    if (g_stage == 0) { tune_moon(); }
+    else if (g_stage == 1) { tune_lantern(); }
+    else { tune_storm(); }
+}
+
+fn fl_music_boss() {
+    music_stop();
+    if (g_stage == 0) { tune_boss1(); }
+    else if (g_stage == 1) { tune_boss2(); }
+    else { tune_boss3(); }
+}
+
+fn fl_music_dyn() {
+    // the last stand of the last boss switches the tune's section on the next bar
+    if (g_bo_on && g_bo_id == 2 && g_bo_ph == 2 && g_bo_pt == 1) { music_section("last", 1); }
+    if (g_bl < g_bl_t) { g_bl += 2; if (g_bl > g_bl_t) { g_bl = g_bl_t; } }
+    if (g_bl > g_bl_t) { g_bl -= 2; if (g_bl < g_bl_t) { g_bl = g_bl_t; } }
+}
+
+// the tune of the current screen (called at a scene change and in @on_reload)
+fn audio_start_mode_tune() {
+    if (g_mode == M_TITLE || g_mode == M_STORY || g_mode == M_SELECT || g_mode == M_BOON || g_mode == M_RESULT) { tune_title(); }
+    else if (g_mode == M_ENDING) { tune_ending(); }
+    else {
+        if (g_bo_on || g_fs == FS_CLEAR) { fl_music_boss(); } else { fl_music_stage(); }
+    }
+}

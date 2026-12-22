@@ -1,0 +1,4208 @@
+// SPIRE FLIGHT (cart id spire_flight): a Romi tale, game 4 of the Romi series. Plan: docs/planning/plan_ROMIS_CASTLE.md section 5.
+// The Gloam's heralds have snuffed the lanterns on the castle's spires. Romi flies out over the towers at night: three stages
+// (MOONRISE BATTLEMENTS, LANTERN SPIRES, STORM CROWN), a boss at the end of each, and the Grey Lamplighter last.
+//
+//   Fly:     D-pad, or the left stick when it is moved   A (hold) fairy bolts   B STARBLOOM (clears bullets, hurts small foes)
+//            START pause (restart from the checkpoint, or leave)
+//   Menus:   UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//
+// Save slots (64 int32): 0..30 the cart's block (magic "SFL" v1), 31 its checksum, 54..57 the test harness's op channel (never touched
+// by the cart), 58..63 the scoreboard player tag.
+
+// --- begin import: constants.ember ---
+// SPIRE FLIGHT - constants, palette, buttons, modes, save layout, tuning and the shared globals.
+// Everything a remixer is likely to tune is a const, so a hot swap applies it at once. Slots 54..57 belong to the test
+// harness (never read or written by the cart); 58..63 are the scoreboard player tag.
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's wings and nothing else) ----
+const VOID: i64 = 0;     // outlines, panels
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone, clouds
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // metal
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text
+const CINDER: i64 = 8;   // deep red-brown
+const EMBER: i64 = 9;    // deep red
+const FLAME: i64 = 10;   // red-orange
+const BLAZE: i64 = 11;   // orange
+const AMBER: i64 = 12;   // amber
+const GLOW: i64 = 13;    // yellow glow
+const SPARK: i64 = 14;   // hottest white
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- the global scoreboard overlay's settings (scoreboard.ember is the shared copy) ----
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- modes: g_mode changes only through mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_STORY: i64 = 1;
+const M_SELECT: i64 = 2;
+const M_BOON: i64 = 3;
+const M_FLY: i64 = 4;
+const M_RESULT: i64 = 5;
+const M_ENDING: i64 = 6;
+
+// ---- title screens ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_ERASE: i64 = 2;
+
+// ---- flight states ----
+const FS_CARD: i64 = 0;      // the stage card
+const FS_PLAY: i64 = 1;
+const FS_WARN: i64 = 2;      // the boss warning
+const FS_PAUSE: i64 = 3;
+const FS_LOST: i64 = 4;      // out of lives (or the boss left): continue or retire
+const FS_CLEAR: i64 = 5;     // the boss is down
+
+// ---- tuning (plan 5.1 and 5.2) ----
+const FP: i64 = 256;
+const AREA_TOP: i64 = 10;        // play area: y 10..143, x 0..159 (a 10-px HUD above)
+const AREA_BOT: i64 = 144;
+const MOVE_V: i64 = 384;         // 1.5 px/t; the diagonal is 272 per axis
+const MOVE_D: i64 = 272;
+const SHOT_CD: i64 = 6;
+const BOLT_V: i64 = 1024;        // 4 px/t
+const BEAM_CD: i64 = 10;
+const BEAM_V: i64 = 1536;        // 6 px/t
+const FLY_CD: i64 = 12;
+const BLOOM_T: i64 = 45;
+const BLOOM_MAX: i64 = 5;
+const BLOOM_DMG: i64 = 20;
+const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
+const LIVES0: i64 = 3;
+const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph
+const ARM_T: i64 = 20;
+const BOSS_TIMEOUT: i64 = 5400;
+const STAGE_LEN: i64 = 3600;     // script ticks before the boss warning
+const STAGE_MID: i64 = 1800;     // the mid-stage checkpoint
+const WARN_T: i64 = 120;
+const NSTAGES: i64 = 3;
+const NB: i64 = 128;             // enemy bullets
+const NE: i64 = 24;
+const NR: i64 = 32;              // Romi's bolts
+const NK: i64 = 8;
+const NH: i64 = 12;
+const NQ: i64 = 48;
+
+// ---- enemy kinds ----
+const EK_NONE: i64 = 0;
+const EK_KITE: i64 = 1;          // Paper Kite, a sine flock
+const EK_DUST: i64 = 2;          // Dustling, a drifting puff
+const EK_SPOUT: i64 = 3;         // Inkspout, a roof turret
+const EK_POD: i64 = 4;           // Petal Pod, the carrier
+const EK_BELL: i64 = 5;          // Bellfly, a diver
+const EK_CHAIN: i64 = 6;         // Chain Lamp, hangs from the top
+const EK_CLOUD: i64 = 7;         // Hush Cloud, a sponge
+const EK_THIM: i64 = 8;          // Thimble flyer
+const EK_LAMP: i64 = 9;          // Lantern turret
+const EK_GILT: i64 = 10;         // Gilt Beetle, armoured
+// ---- hazard kinds ----
+const HZ_WALL: i64 = 1;          // a spire or a chain: solid
+const HZ_BEAM: i64 = 2;          // a lightning column: warning, then a strike
+const HZ_WIND: i64 = 3;          // a gust lane: pushes Romi left, harmless otherwise
+// ---- pick-ups ----
+const PK_THISTLE: i64 = 1;
+const PK_MOON: i64 = 2;
+const PK_FIREFLY: i64 = 3;
+const PK_DEW: i64 = 4;
+const PK_STAR: i64 = 5;
+
+// ---- the save (own layout, version 1): 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x53464C01 ("SFL", v1)
+const SAV_PROGRESS: i64 = 1;     // bits 0-1 stages cleared (0..3); 2 story seen; 3 ending seen; 4-6 stage chosen last
+const SAV_STARS: i64 = 2;        // 2 bits per stage: stars 0..3
+const SAV_BEST: i64 = 3;         // 3..5: best score per stage (at most 999,999)
+const SAV_OPTIONS: i64 = 6;      // bits 0-3 music volume; 4 autofire on A hold is always on (spare); 5 screen shake
+const SAV_RUNBEST: i64 = 7;      // best whole-run score
+const SAV_CLEARS: i64 = 8;       // times the game was finished (capped)
+const SAV_SUM: i64 = 31;         // checksum of slots 0..30
+const SAV_LEN: i64 = 32;
+const SAV_MAGIC_VALUE: i64 = 0x53464C01;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SCORE_CAP: i64 = 999999;
+const SV_FRESH: i64 = 0;
+const SV_VALID: i64 = 1;
+const SV_BAD: i64 = 2;
+
+const FADE_LEN: i64 = 12;
+const REPEAT_FIRST: i64 = 16;
+const REPEAT_EVERY: i64 = 8;
+const NEW_SAVE_T: i64 = 150;
+
+// ---- tables ----
+// (the sine and direction tables and the pools are in pools.ember)
+
+// ---- globals: shell ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;
+global g_t: i64 = 0;
+global g_scr: i64 = 0;
+global g_row: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_lcg: i64 = 12345;
+global g_sv: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_sv_status: i64 = 0;
+global g_sv_notice: i64 = 0;
+global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;
+global g_stage: i64 = 0;             // the stage being flown (0..2)
+global g_cp: i64 = 0;                // its checkpoint: 0 start, 1 mid, 2 boss door
+global g_sel: i64 = 0;               // stage select cursor
+global g_boon_sel: i64 = 0;
+global g_boon: i64 = 0;              // the boon taken for the coming stage (0 none, 1 heart, 2 bloom, 3 wing)
+global g_run_score: i64 = 0;         // the score of the stages cleared in this run
+global g_run_cont: i64 = 0;
+global g_new_best: bool = false;
+global g_res_stars: i64 = 0;
+global g_res_t: i64 = 0;
+global g_end_page: i64 = 0;
+// --- end import: constants.ember ---
+// --- begin import: pools.ember ---
+const SIN64: i64[64] = [0, 25, 50, 74, 98, 121, 142, 162, 181, 198, 213, 226, 237, 245, 251, 255, 256, 255, 251, 245, 237, 226, 213, 198, 181, 162, 142, 121, 98, 74, 50, 25, 0, -25, -50, -74, -98, -121, -142, -162, -181, -198, -213, -226, -237, -245, -251, -255, -256, -255, -251, -245, -237, -226, -213, -198, -181, -162, -142, -121, -98, -74, -50, -25];
+const DIRX: i64[32] = [256, 251, 237, 213, 181, 142, 98, 50, 0, -50, -98, -142, -181, -213, -237, -251, -256, -251, -237, -213, -181, -142, -98, -50, 0, 50, 98, 142, 181, 213, 237, 251];
+const DIRY: i64[32] = [0, 50, 98, 142, 181, 213, 237, 251, 256, 251, 237, 213, 181, 142, 98, 50, 0, -50, -98, -142, -181, -213, -237, -251, -256, -251, -237, -213, -181, -142, -98, -50];
+
+// SPIRE FLIGHT - the pools (parallel i64 arrays; plan 9.7: no struct pools, views hoisted per function). Generated, then edited by hand.
+global g_bx: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_by: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bvx: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bvy: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bk: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bs: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bt: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bp: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bq: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_bsp: i64[128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ek: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ex: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ey: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_eb: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_et: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ehp: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ep: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_eq: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ef: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ec: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rx: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ry: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rvx: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rvy: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rd: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rk: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rl: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_rm: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_kx: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_ky: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_kk: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_kt: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_hk: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hx: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hy: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hw: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hh: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hv: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ht: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_hs: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qx: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qy: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qvx: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qvy: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_ql: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qc: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_qk: i64[48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_trx: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_try: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+// --- end import: pools.ember ---
+// --- begin import: input.ember ---
+// SPIRE FLIGHT - the input layer. Menus read buttons through here; the left stick also steps menus (past a threshold).
+// Arm-on-release latch: a button counts only after the cart has seen it up (in_disarm() on every mode change), so a press
+// carried over from a menu never fires in the next screen. B (cancel) wins over A on the same tick.
+// Flight reads the D-pad and the left stick through fl_move (flight.ember): the D-pad always, the stick when it is moved.
+
+global g_in_now: i64 = 0;        // bit b set = button b is down (the stick adds LEFT/RIGHT/UP/DOWN bits past 70 of 127)
+global g_in_prev: i64 = 0;
+global g_in_arm: i64 = 0;
+global g_in_pad: i64 = 0;        // the D-pad bits alone (bits 0..3)
+global g_in_hold: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_in_sx: i64 = 0;
+global g_in_sy: i64 = 0;
+
+fn in_begin() {
+    let hold: i64[] = g_in_hold[..];
+    let mut now: i64 = 0;
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if (btn(b)) { now |= 1 << b; }
+    }
+    g_in_pad = now & 15;
+    g_in_sx = stick(0, 0);
+    g_in_sy = stick(0, 1);
+    if (g_in_sx < -70) { now |= 1; }
+    if (g_in_sx > 70) { now |= 2; }
+    if (g_in_sy < -70) { now |= 4; }
+    if (g_in_sy > 70) { now |= 8; }
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if ((now & (1 << b)) != 0) { hold[b] += 1; } else { hold[b] = 0; }
+    }
+    g_in_prev = g_in_now;
+    g_in_now = now;
+    g_in_arm |= (~now) & 255;
+}
+
+fn in_disarm() {
+    g_in_arm = 0;
+}
+
+fn in_armed(b: i64) -> bool {
+    if (g_fade_t > 0) { return false; }
+    return (g_in_arm & (1 << b)) != 0;
+}
+
+fn in_held(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0;
+}
+
+fn in_press(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0 && (g_in_prev & (1 << b)) == 0;
+}
+
+fn in_rep(b: i64) -> bool {
+    if (in_press(b)) { return true; }
+    if (!in_held(b)) { return false; }
+    let h: i64 = g_in_hold[b];
+    return h >= REPEAT_FIRST && (h - REPEAT_FIRST) % REPEAT_EVERY == 0;
+}
+
+fn in_cancel() -> bool {
+    return in_press(BTN_B);
+}
+
+fn in_ok() -> bool {
+    if (in_press(BTN_B)) { return false; }
+    return in_press(BTN_A) || in_press(START);
+}
+
+fn in_menu_dy() -> i64 {
+    let u: i64 = in_rep(UP) ? 1 : 0;
+    let d: i64 = in_rep(DOWN) ? 1 : 0;
+    return d - u;
+}
+
+fn in_menu_dx() -> i64 {
+    let l: i64 = in_rep(LEFT) ? 1 : 0;
+    let r: i64 = in_rep(RIGHT) ? 1 : 0;
+    return r - l;
+}
+// --- end import: input.ember ---
+// --- begin import: save.ember ---
+// SPIRE FLIGHT - the save: slots 0..30 plus the checksum in slot 31. The cart keeps a mirror in g_sv, loads and validates it at
+// boot and writes it only on events (a stage result, an option, the ending), never every tick and never at boot.
+// 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
+
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) { v[i] = 0; }
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT;
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7F;
+    if ((v[SAV_PROGRESS] & 3) > NSTAGES) { v[SAV_PROGRESS] = (v[SAV_PROGRESS] & ~3) | NSTAGES; }
+    if (((v[SAV_PROGRESS] >> 4) & 7) >= NSTAGES) { v[SAV_PROGRESS] = v[SAV_PROGRESS] & 15; }
+    v[SAV_STARS] = v[SAV_STARS] & 63;
+    for (let mut i: i64 = 0; i < 3; i += 1) { sv_cap(v, SAV_BEST + i, SCORE_CAP); }
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x3F;
+    sv_cap(v, SAV_RUNBEST, SCORE_CAP);
+    sv_cap(v, SAV_CLEARS, 9999);
+    for (let mut i: i64 = SAV_CLEARS + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    let mut neg: bool = false;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(SAV_BASE + i);
+        any |= v[i];
+        if (v[i] < 0) { neg = true; }
+    }
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) { save(SAV_BASE + i, v[i]); }
+    g_sv_status = SV_VALID;
+}
+
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_cleared() -> i64 {
+    return g_sv[SAV_PROGRESS] & 3;
+}
+
+fn sv_stars(st: i64) -> i64 {
+    return (g_sv[SAV_STARS] >> (st * 2)) & 3;
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && (sv_cleared() > 0 || sv_field(SAV_PROGRESS, 2, 1) == 1);
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+    g_sv[SAV_PROGRESS] = 4;              // the story is seen from now on
+}
+
+fn sv_volume() -> i64 {
+    return sv_field(SAV_OPTIONS, 0, 15);
+}
+
+fn sv_total() -> i64 {
+    return g_sv[SAV_BEST] + g_sv[SAV_BEST + 1] + g_sv[SAV_BEST + 2];
+}
+// --- end import: save.ember ---
+// --- begin import: ui.ember ---
+// SPIRE FLIGHT - shared UI helpers: centred text, menu rows, panels, the curtain fade, the typed story box, the stars
+// and the cosmetic LCG. Menu blips are short; the music is audio.ember.
+
+fn ui_cx(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+// cosmetic randomness only (stars, sparks, rain): it never feeds a game state, and nothing here reads frame() or rnd()
+fn ui_lcg() -> i64 {
+    g_lcg = (g_lcg * 1103515245 + 12345) & 0x7FFFFFFF;
+    return g_lcg >> 8;
+}
+
+fn ui_text_c(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(textw(s)), y);
+    text(s);
+}
+
+fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
+    let x: i64 = ui_cx(textw(s));
+    color(shade);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn ui_sfx_move() {
+    voice(0, 5);
+    tone(440, 520, 20);
+}
+
+fn ui_sfx_ok() {
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn ui_sfx_back() {
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn ui_sfx_deny() {
+    voice(0, 8);
+    tone(240, 160, 70);
+}
+
+fn ui_sfx_type() {
+    voice(0, 3);
+    tone(900, 900, 6);
+}
+
+// the curtain: the screen closes from top and bottom to the middle, then opens (12 ticks each)
+fn ui_curtain_h() -> i64 {
+    if (g_fade_t <= 0) { return 0; }
+    let mut c: i64 = g_fade_t;
+    if (c > FADE_LEN) { c = 2 * FADE_LEN + 1 - c; }
+    return (c * 72) / FADE_LEN;
+}
+
+fn ui_fade_draw() {
+    let h: i64 = ui_curtain_h();
+    if (h <= 0) { return; }
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, h);
+    rect(0, 144 - h, 160, h);
+    color(DUSK);
+    rect(0, h, 160, 1);
+    rect(0, 143 - h, 160, 1);
+}
+
+fn ui_arrow(x: i64, y: i64, col: i64) {
+    color(col);
+    rect(x, y, 1, 5);
+    rect(x + 1, y + 1, 1, 3);
+    rect(x + 2, y + 2, 1, 1);
+}
+
+fn ui_menu_row(s: u8[], y: i64, selected: bool) {
+    let x: i64 = ui_cx(textw(s));
+    if (selected) {
+        color(GLOW);
+        cursor(x, y);
+        text(s);
+        ui_arrow(x - 8, y, AMBER);
+    } else {
+        color(FOG);
+        cursor(x, y);
+        text(s);
+    }
+}
+
+fn ui_panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(edge);
+    rectb(x, y, w, h);
+}
+
+// the typed story box: draws the first n chars of s at (x, y); returns n minus the line's length
+fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64) -> i64 {
+    let l: i64 = len(s);
+    if (n > 0) {
+        color(FROST);
+        cursor(x, y);
+        if (n >= l) { text(s); } else { text(s[0..n]); }
+    }
+    return n - l;
+}
+
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
+    for (let mut i: i64 = 0; i < 30; i += 1) {
+        let x: i64 = (i * 53 + 17) % 160;
+        let y: i64 = (i * 29 + 5) % 100;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
+        color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+        rect(x, y, 1, 1);
+    }
+}
+
+fn ui_tower(x: i64, top: i64, w: i64, base: i64) {
+    color(SLATE);
+    rect(x, top, w, base - top);
+    color(DUSK);
+    rect(x + w - 3, top, 3, base - top);
+    color(SLATE);
+    for (let mut cx: i64 = x; cx < x + w - 2; cx += 4) { rect(cx, top - 3, 3, 3); }
+    color(VOID);
+    rect(x + w / 2 - 1, top + 8, 2, 5);
+}
+
+// the night castle of the title and the story: stars, a hill, towers, a few lit windows
+fn ui_backdrop() {
+    light(-1);
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    color(DUSK);
+    rect(0, 100, 160, 44);
+    color(SLATE);
+    rect(0, 100, 160, 1);
+    ui_tower(12, 66, 22, 100);
+    ui_tower(126, 58, 22, 100);
+    ui_tower(66, 48, 28, 100);
+    color(SLATE);
+    rect(36, 80, 90, 20);
+    color(DUSK);
+    rect(36, 80, 90, 2);
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let lit: bool = ((g_t / 40 + i * 3) % 7) != 0;
+        color(lit ? GLOW : VOID);
+        rect(46 + i * 14 + (i > 2 ? 14 : 0), 86, 3, 4);
+    }
+}
+
+fn ui_num_w(n: i64) -> i64 {
+    let mut d: i64 = 1;
+    let mut v: i64 = n;
+    while (v >= 10) { v = v / 10; d += 1; }
+    return d * 4;
+}
+// --- end import: ui.ember ---
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v2 and 3-6 char arcade initials submitter.
+// One canonical file: every cart that uses it carries a byte-identical copy (tests check this).
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            color(10); cursor(76, 41); text("FAILED");
+            color(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            color(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        color(2); rect(11, 24, 138, 12);
+        color(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+// --- begin import: romi_art.ember ---
+// ROMI'S CASTLE - Romi's shared bank, sprite ids 0..15 (plan 1). Defined in @entry and @on_reload; every wing draws Romi from it.
+//
+// TIDE (palette index f) is Romi's wings and nothing else in the cart: no sprite text outside this file holds an f
+// (a lint in romis_castle_test checks it), and the TIDE constant is named only here and in the Romi helpers of ui.ember.
+// The legs are FOG (not SLATE): SLATE vanished on the dark hub zones, Glasskey's lanes and the Wall's ramparts (rendered in step 1b).
+// Hitbox: 6x10, frame columns 5..10 and rows 2..11; the feet are on row 11. The wings never hurt and are never hurt.
+//
+// 0 idle A (wings up)  1 idle B (wings down)  2 wings level  3 run 1  4 run 2  5 rise  6 fall  7 glide  8 flutter burst
+// 9 hover  10 dash streak (16x8)  11 hurt  12 cast  13 rest  14 dew heart (7x7)  15 crest socket (9x9, recoloured with pal)
+
+const S_ROMI: i64 = 0;
+const S_ROMI_DASH: i64 = 10;
+const S_HEART: i64 = 14;
+const S_SOCKET: i64 = 15;
+
+fn romi_art() {
+    // 0: idle A, wings up
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 0);
+    // 1: idle B, wings down
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .fff.0cce0e0
+        f7776fceeee0
+        .ff77f0ee0..
+        ...ff60aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        f776f.0aaa0.
+        .ff...5..5..
+        .....00..00.
+    """, 1);
+    // 2: wings level
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .......5.5..
+        ............
+    """, 2);
+    // 3: run 1, legs apart
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .....5....5.
+        ....00....00
+    """, 3);
+    // 4: run 2, legs together, wings a pixel higher
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        .......55...
+        ......0000..
+    """, 4);
+    // 5: rise, arms up, wings up
+    sprite(r"""
+        .ff....000.e
+        f77f..0cce0e
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aa0..
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5.5...
+        .....00.00..
+    """, 5);
+    // 6: fall, wings flared, legs dangling
+    sprite(r"""
+        f.f....000..
+        f7f...0cce0.
+        f76f.0cccee0
+        f776f0cce0e0
+        .f76f0ceeee0
+        ..ff..0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        ..f76f0a99a0
+        ...ff.0aaa0.
+        ......5...5.
+        ......0...0.
+    """, 6);
+    // 7: glide, body tilted forward, wings spread
+    sprite(r"""
+        ffff..000...
+        f7776f0cce0.
+        .f666f0cceee
+        ..fffe0cce0e
+        ...f.60eeee0
+        ..ff77f0ee0.
+        .f777f60aa0.
+        ff77f..0aae0
+        .ff....0a99a
+        .......0aa0.
+        ......5..5..
+        .....00..00.
+    """, 7);
+    // 8: flutter burst, wings slammed down, dust
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .....0cce0e0
+        ....f0ceeee0
+        ..fff60ee0..
+        .f777f0aa0..
+        f7776f0aae0.
+        f776f.0a99a0
+        .ff..e0aaa0.
+        e...e.5..5e.
+        ......00.00.
+    """, 8);
+    // 9: hover, idle A plus a dust trail
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ..e..5.5.e..
+        .d.e.00.0.d.
+    """, 9);
+    // 10: dash streak (16x8): body level, wings swept back, a FROST trail
+    sprite(r"""
+        .........0000...
+        .........0cce0..
+        ....ff..0cccee0.
+        .7776ff0cce0e0..
+        77766ff0aaaeee0.
+        .6777f.0aaaa0...
+        ..666...0..0....
+        ...7....00.00...
+    """, 10);
+    // 11: hurt, FOG wings, eyes shut
+    sprite(r"""
+        .55....000..
+        5445..0cce0.
+        545450cccee0
+        .54450cce000
+        ..5450ceeee0
+        ...55.0ee0..
+        ...55.0aa0..
+        ..54550aae0.
+        .544550a99a0
+        .555..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 11);
+    // 12: cast, an arm out with a GLOW star at the hand
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0.d
+        ...ff.0aa0.d
+        ..f76f0aaeed
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 12);
+    // 13: rest, sitting with the wings folded
+    sprite(r"""
+        ............
+        ............
+        .......000..
+        ......0cce0.
+        .ff..0cccee0
+        f77f.0cce0e0
+        f76f.0ceeee0
+        .ff77f0aaa0.
+        ..f76f0aaa0.
+        ...ff0a99a0.
+        ....0055555.
+        ....000000..
+    """, 13);
+    // 14: dew heart (7x7)
+    sprite(r"""
+        .00.00.
+        0aeaaa0
+        0aaaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, 14);
+    // 15: crest socket (9x9), recoloured per crest with pal(6, ...)
+    sprite(r"""
+        ..00000..
+        .0666660.
+        066000660
+        060000060
+        060000060
+        060000060
+        066000660
+        .0666660.
+        ..00000..
+    """, 15);
+}
+// --- end import: romi_art.ember ---
+// --- begin import: art.ember ---
+// SPIRE FLIGHT - sprite slots 16..63 (Romi and the shared bank are 0..15 in romi_art.ember). No colour f here: TIDE is Romi's wings.
+//   16 thistle  17 moonbeam  18 firefly  19 dew  20 star   (8x8 pictographs, no letters)
+//   21 22 petal pod   23 24 firefly helper   25 26 paper kite   27 28 dustling   29 inkspout
+//   30 31 bellfly   32 33 chain lamp   34 35 hush cloud   36 37 thimble   38 lantern turret   39 40 gilt beetle
+//   41 42 the bolt and the beam heads are drawn with rects
+
+const S_PK: i64 = 16;
+const S_POD: i64 = 21;
+const S_FIRE: i64 = 23;
+const S_KITE: i64 = 25;
+const S_DUST: i64 = 27;
+const S_SPOUT: i64 = 29;
+const S_BELL: i64 = 30;
+const S_CHAIN: i64 = 32;
+const S_CLOUD: i64 = 34;
+const S_THIM: i64 = 36;
+const S_LAMP: i64 = 38;
+const S_GILT: i64 = 39;
+
+fn art_pickups() {
+    // 16 thistle: a spiky head on a stem
+    sprite(r"""
+        .a.aa.a.
+        ..aaaa..
+        .aaddaa.
+        ..9999..
+        ...55...
+        ..5.5...
+        .5..55..
+        ....5...
+    """, 16);
+    // 17 moonbeam: a crescent
+    sprite(r"""
+        ..6777..
+        .677....
+        677.....
+        677.....
+        677.....
+        677.....
+        .677....
+        ..6777..
+    """, 17);
+    // 18 firefly: a body with a lit tail
+    sprite(r"""
+        .6....6.
+        ..6446..
+        ...44...
+        ...44...
+        ...dd...
+        ..deed..
+        ...dd...
+        ...cc...
+    """, 18);
+    // 19 dew: a drop
+    sprite(r"""
+        ...44...
+        ..4664..
+        ..4764..
+        .467764.
+        .467764.
+        .466664.
+        ..4664..
+        ...44...
+    """, 19);
+    // 20 star: five points
+    sprite(r"""
+        ...dd...
+        ...dd...
+        dddddddd
+        .cdddd..
+        ..dddd..
+        ..dccd..
+        .dc..cd.
+        .d....d.
+    """, 20);
+    art_pod();
+    art_stage1();
+}
+
+fn art_pod() {
+    // 21 22: a petal pod, closed and open
+    sprite(r"""
+        ....aa....
+        ...a99a...
+        ..a9aa9a..
+        .a99aa99a.
+        .a9aaaa9a.
+        .a99aa99a.
+        ..a9aa9a..
+        ...a99a...
+        ....55....
+        ....55....
+    """, 21);
+    sprite(r"""
+        .a..aa..a.
+        .a9a99a9a.
+        ..a9dd9a..
+        .a99dd99a.
+        .a9adda9a.
+        .a99dd99a.
+        ..a9dd9a..
+        ...a99a...
+        ....55....
+        ....5.....
+    """, 22);
+    // 23 24: the firefly helper
+    sprite(r"""
+        .6..6.
+        ..44..
+        ..dd..
+        .deed.
+        ..dd..
+        ..cc..
+    """, 23);
+    sprite(r"""
+        6....6
+        .4444.
+        ..dd..
+        .deed.
+        ..dd..
+        ...c..
+    """, 24);
+}
+
+fn art_stage1() {
+    // 25 26: a paper kite, tail down, tail swung
+    sprite(r"""
+        ....7a....
+        ...76aa...
+        ..76a9aa..
+        .76a9a9aa.
+        ..6a9a9a..
+        ...6a9a...
+        ....a9....
+        ...a..5...
+    """, 25);
+    sprite(r"""
+        ....7a....
+        ...76aa...
+        ..76a9aa..
+        .76a9a9aa.
+        ..6a9a9a..
+        ...6a9a...
+        ....a9....
+        .....5.a..
+    """, 26);
+    // 27 28: a dustling puff
+    sprite(r"""
+        ..5555....
+        .56666665.
+        5666666665
+        5667666665
+        5666666665
+        5666766665
+        .56666665.
+        ..5555555.
+    """, 27);
+    sprite(r"""
+        ...555....
+        .56666655.
+        5666666665
+        5667666665
+        5666666765
+        .56666665.
+        ..5566655.
+        ....555...
+    """, 28);
+    // 29 inkspout: a roof turret, a tilted spout
+    sprite(r"""
+        ...00000...
+        ..0444440..
+        .044444440.
+        04400000440
+        04406660440
+        04400000440
+        .044444440.
+        .033333330.
+        .033333330.
+        03333333330
+    """, 29);
+}
+
+fn art_stage2() {
+    // 30 31: a bellfly, wings up and down
+    sprite(r"""
+        6..cc..6
+        66.cc.66
+        .6caac6.
+        ..caac..
+        ..c99c..
+        ...99...
+        ....9...
+    """, 30);
+    sprite(r"""
+        ...cc...
+        ..caac..
+        66caac66
+        6.c99c.6
+        ..c99c..
+        ...99...
+        ....9...
+    """, 31);
+    // 32 33: a chain lamp, a hanging lantern (its chain is a rect), lit and flickering
+    sprite(r"""
+        ..0000..
+        .044440.
+        04dddd40
+        04dccd40
+        04dccd40
+        04dddd40
+        .044440.
+        ..0000..
+    """, 32);
+    sprite(r"""
+        ..0000..
+        .044440.
+        04dccd40
+        04ceec40
+        04ceec40
+        04dccd40
+        .044440.
+        ..0000..
+    """, 33);
+}
+
+fn art_stage3() {
+    // 34 35: a hush cloud, a sponge of grey
+    sprite(r"""
+        ....5555........
+        ..556666555.....
+        .5666666666555..
+        566667666666665.
+        5666666676666665
+        .56666666666665.
+        ..5555566655555.
+        ....555..55.....
+    """, 34);
+    sprite(r"""
+        .....555........
+        ..556666555.....
+        .5666666666555..
+        5666676666666655
+        5666666666766665
+        .56666666666665.
+        ..5555566655555.
+        ....5.5..5.5....
+    """, 35);
+    // 36 37: a thimble flyer, a rounded cap with a rim and little wings
+    sprite(r"""
+        ...444...
+        ..46664..
+        ..46664..
+        .4666664.
+        .4444444.
+        .5666665.
+        .5555555.
+        ..5...5..
+    """, 36);
+    sprite(r"""
+        ...444...
+        ..46664..
+        ..46664..
+        .4666664.
+        .4444444.
+        .5666665.
+        .5555555.
+        .5.....5.
+    """, 37);
+    // 38 lantern turret: a stone post with a cold lamp
+    sprite(r"""
+        ...55...
+        ..5665..
+        .569965.
+        .56dd65.
+        .569965.
+        ..5665..
+        ...55...
+        ..3333..
+        ..3333..
+        .333333.
+    """, 38);
+    // 39 40: a gilt beetle, armoured
+    sprite(r"""
+        ...cc....
+        ..cddc...
+        .cddddc..
+        cdd77ddc.
+        cdd77ddc.
+        cddddddc.
+        .cccccc..
+        .c.cc.c..
+    """, 39);
+    sprite(r"""
+        ...cc....
+        ..cddc...
+        .cddddc..
+        cdd77ddc.
+        cdd77ddc.
+        cddddddc.
+        .cccccc..
+        c..cc..c.
+    """, 40);
+}
+
+fn art_all() {
+    art_pickups();
+    art_stage2();
+    art_stage3();
+}
+// --- end import: art.ember ---
+// --- begin import: audio.ember ---
+// SPIRE FLIGHT - the tunes and the sound effects (plan 7). Music calls are plain statements and gameplay never reads them back, so a
+// muted copy plays the same game. Each tune is called once where a scene starts and in @on_reload, never every tick.
+// Effects are short and never duck the music: the shot is a soft tick on every fourth volley, everything else is an event.
+
+fn sfx_shot() { voice(3, 2); tone(1400, 900, 14); }
+fn sfx_beam() { voice(2, 3); tone(1900, 700, 40); }
+fn sfx_tick() { voice(0, 3); tone(520, 420, 10); }
+fn sfx_kill() { voice(3, 5); tone(520, 140, 70); }
+fn sfx_power() { voice(1, 7); tone(660, 990, 60); tone(990, 1320, 80); }
+fn sfx_life() { voice(1, 8); tone(520, 780, 70); tone(780, 1040, 70); tone(1040, 1560, 120); }
+fn sfx_hurt() { voice(3, 9); tone(380, 90, 260); }
+fn sfx_bloom() { voice(1, 8); tone(300, 1800, 380); voice(2, 5); tone(1200, 400, 300); }
+fn sfx_thunder() { voice(3, 9); tone(160, 40, 420); }
+fn sfx_check() { voice(2, 6); tone(880, 880, 80); tone(1320, 1320, 140); }
+fn sfx_warn() { voice(0, 8); tone(300, 560, 300); tone(560, 300, 300); tone(300, 560, 300); tone(560, 300, 300); }
+fn sfx_phase() { voice(1, 8); tone(220, 440, 160); tone(440, 880, 220); }
+fn sfx_lost() { voice(0, 8); tone(440, 330, 160); tone(330, 220, 200); tone(220, 110, 340); }
+fn sfx_clear() { voice(2, 8); tone(523, 523, 100); tone(659, 659, 100); tone(784, 784, 100); tone(1046, 1046, 360); }
+fn sfx_bossdown() { voice(3, 9); tone(300, 40, 700); }
+
+// ---- the title: F lydian, a music box over a slow bass ----
+// @tune sf_title begin  gen=1 mood=calm seed=11 rolls=0.0.0.0.0
+fn tune_title() {
+    music(r"""tune sf_title tps 9 key F mode lydian lead triangle 7
+lead   4...6...7...9...|7...6...4...2...|3...4...6...4...|2.......0.......
+bass   r.......f.......|r.......t.......|f.......r.......|r.......f.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...
+chords 0354
+vary lead every 4 for 1 mode motif seed 11
+    """);
+}
+// @tune sf_title end
+
+// ---- stage 1, MOONRISE BATTLEMENTS: G mixolydian, a bright pulse over a walking bass ----
+// @tune sf_moon begin  gen=1 mood=bright seed=12 rolls=0.0.0.0.0
+fn tune_moon() {
+    music(r"""tune sf_moon tps 7 key G mode mixolydian lead pulse 6
+lead   0.2.4.5.7...5...|4.2.0.2.4.......|5.4.2.0.2.3.4...|0.......2.4.5...|7.9.7.5.4...2...|5.4.2.0.-.0.2.4.|5...7...9...7.5.|4.......0.......
+bass   r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.r.r.r.r.|r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|r...............
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1...2...4...2.4.
+chords 03540345
+vary lead every 4 for 1 mode ornament seed 12
+vary drums every 4 for 1 mode fill seed 13
+    """);
+}
+// @tune sf_moon end
+
+// ---- stage 2, LANTERN SPIRES: D dorian, warm and slower, a long singing lead ----
+// @tune sf_lantern begin  gen=1 mood=warm seed=21 rolls=0.0.0.0.0
+fn tune_lantern() {
+    music(r"""tune sf_lantern tps 9 key D mode dorian lead triangle 7
+lead   0.......2...4...|5.......4.......|2.......0.......|2...4...5...7...|9.......7...5...|4...5...7...5...|4.......2.......|0...............
+bass   r.......r.......|f.......f.......|t.......t.......|r.......f.......|r.......f.......|t.......f.......|r.......t.......|r.......--------
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
+drums  1.......4...4...|1.......4...4...|1.......4...4...|1...2...4...4...|1.......4...4...|1.......4...4...|1...2...4...4...|1...............
+chords 03540354
+vary lead every 4 for 1 mode motif seed 21
+    """);
+}
+// @tune sf_lantern end
+
+// ---- stage 3, STORM CROWN: E phrygian, fast, tense, a rolling bass ----
+// @tune sf_storm begin  gen=1 mood=tense seed=31 rolls=0.0.0.0.0
+fn tune_storm() {
+    music(r"""tune sf_storm tps 6 key E mode phrygian lead saw 5
+lead   0.0.1.0.3.1.0...|0.0.1.0.4.3.1...|3.3.4.3.5.4.3...|1.1.3.1.4.3.1...|0.2.3.2.4.3.2.0.|1.3.4.3.5.4.3.1.|5...4...3...1...|0...............
+bass   r.r.r.r.r.r.r.r.|r.r.r.r.f.f.f.f.|t.t.t.t.f.f.f.f.|r.r.r.r.f.f.f.f.|r.r.r.r.r.r.r.r.|t.t.t.t.f.f.f.f.|r.r.f.f.t.t.f.f.|r...............
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1...2...4...2.4.
+chords 01230123
+vary lead every 4 for 1 mode scramble seed 31
+    """);
+}
+// @tune sf_storm end
+
+// ---- boss 1, the Weathercock: D minor pentatonic, a steady spin ----
+// @tune sf_boss1 begin  gen=1 mood=tense seed=41 rolls=0.0.0.0.0
+fn tune_boss1() {
+    music(r"""tune sf_boss1 tps 6 key D mode minor lead square 6
+lead   0...0...2...3...|4...3...2...0...|0...0...2...4...|5...4...3...2...
+bass   r.r.r.r.r.r.r.r.|f.f.f.f.f.f.f.f.|r.r.r.r.t.t.t.t.|f.f.f.f.r.r.r.r.
+arp    3...............|3...............|3...............|3...............
+drums  1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.4.|1.4.2.4.1.2.2.25
+chords 0354
+vary lead every 2 for 1 mode ornament seed 41
+    """);
+}
+// @tune sf_boss1 end
+
+// ---- boss 2, the Kitebinder: A dorian, a lilting drive ----
+// @tune sf_boss2 begin  gen=1 mood=tense seed=51 rolls=0.0.0.0.0
+fn tune_boss2() {
+    music(r"""tune sf_boss2 tps 6 key A mode dorian lead pulse 6
+lead   0.2.4.2.0.2.4.5.|7...5...4...2...|0.2.4.2.0.2.4.7.|9...7...5...4...
+bass   r.r.r.f.f.f.t.t.|r.r.r.f.f.f.t.t.|r.r.r.f.f.f.t.t.|r.r.f.f.t.t.f.f.
+arp    3...............|3...............|3...............|3...............
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.2.2.25
+chords 0453
+vary lead every 2 for 1 mode motif seed 51
+    """);
+}
+// @tune sf_boss2 end
+
+// ---- boss 3, the Grey Lamplighter: B phrygian, heavy; a second section for the last stand ----
+// @tune sf_boss3 begin  gen=1 mood=dark seed=61 rolls=0.0.0.0.0
+fn tune_boss3() {
+    music(r"""tune sf_boss3 tps 7 key B mode phrygian lead saw 6
+lead   0...1...0...3...|4...3...1...0...|0...1...3...4...|5...4...3...1...
+bass   r...r...r...r...|f...f...f...f...|r...r...t...t...|f...f...r...r...
+arp    2...............|2...............|2...............|2...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.2.2.25
+chords 0123
+section last tps 5 key B mode phrygian lead square 6
+lead   0.0.1.0.3.1.0.3.|4.4.3.4.5.3.1.0.|0.0.1.0.3.4.5.4.|7...5...4...3...
+bass   r.r.r.r.r.r.r.r.|f.f.f.f.f.f.f.f.|r.r.t.t.r.r.t.t.|f.f.f.f.r.r.r.r.
+drums  1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.4.2.45|1.4.2.4.1.2.2.25
+vary lead every 4 for 1 mode ornament seed 61
+    """);
+}
+// @tune sf_boss3 end
+
+// ---- the ending: F major, slow and warm ----
+// @tune sf_ending begin  gen=1 mood=calm seed=71 rolls=0.0.0.0.0
+fn tune_ending() {
+    music(r"""tune sf_ending tps 10 key F mode major lead triangle 8
+lead   0.......2...4...|5.......4...2...|0.......2...4...|7...............|5.......4...2...|4...2...0...2...|0...............|................
+bass   r.......f.......|r.......t.......|f.......r.......|r.......f.......|r.......f.......|t.......f.......|r.......--------|--------........
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...|1.......4.......|1.......4.......|1...............|................
+chords 03540354
+    """);
+}
+// @tune sf_ending end
+
+fn fl_music_stage() {
+    music_stop();
+    if (g_stage == 0) { tune_moon(); }
+    else if (g_stage == 1) { tune_lantern(); }
+    else { tune_storm(); }
+}
+
+fn fl_music_boss() {
+    music_stop();
+    if (g_stage == 0) { tune_boss1(); }
+    else if (g_stage == 1) { tune_boss2(); }
+    else { tune_boss3(); }
+}
+
+fn fl_music_dyn() {
+    // the last stand of the last boss switches the tune's section on the next bar
+    if (g_bo_on && g_bo_id == 2 && g_bo_ph == 2 && g_bo_pt == 1) { music_section("last", 1); }
+    if (g_bl < g_bl_t) { g_bl += 2; if (g_bl > g_bl_t) { g_bl = g_bl_t; } }
+    if (g_bl > g_bl_t) { g_bl -= 2; if (g_bl < g_bl_t) { g_bl = g_bl_t; } }
+}
+
+// the tune of the current screen (called at a scene change and in @on_reload)
+fn audio_start_mode_tune() {
+    if (g_mode == M_TITLE || g_mode == M_STORY || g_mode == M_SELECT || g_mode == M_BOON || g_mode == M_RESULT) { tune_title(); }
+    else if (g_mode == M_ENDING) { tune_ending(); }
+    else {
+        if (g_bo_on || g_fs == FS_CLEAR) { fl_music_boss(); } else { fl_music_stage(); }
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: stages.ember ---
+// SPIRE FLIGHT - the stage scripts (generated by console/tests/spire_flight_bots/gen_stages.cjs; edit that, not this).
+// A row is [tick, op, a, b, c]: ops 1..10 spawn an enemy kind at y=a (b its param, c its phase), 20 a spire (a height, b width),
+// 21 a chain (a length, b width), 22 a lightning column at x=a, 23 a gust lane (a top y, b height, c ticks). Sorted by tick.
+
+const SC1: i64[555] = [
+    60, 1, 50, 0, 0,
+    74, 1, 50, 0, 0,
+    88, 1, 50, 0, 0,
+    102, 1, 50, 0, 0,
+    116, 1, 50, 0, 0,
+    260, 1, 100, 0, 0,
+    274, 1, 100, 0, 0,
+    288, 1, 100, 0, 0,
+    302, 1, 100, 0, 0,
+    316, 1, 100, 0, 0,
+    480, 2, 40, 0, 0,
+    540, 2, 95, 0, 20,
+    660, 4, 40, 1, 0,
+    690, 4, 105, 2, 0,
+    820, 20, 28, 22, 0,
+    827, 3, 111, 0, 0,
+    900, 1, 60, 0, 0,
+    914, 1, 60, 0, 0,
+    928, 1, 60, 0, 0,
+    942, 1, 60, 0, 0,
+    1000, 20, 40, 18, 0,
+    1005, 3, 99, 0, 0,
+    1060, 2, 50, 0, 10,
+    1100, 1, 30, 0, 0,
+    1114, 1, 30, 0, 0,
+    1128, 1, 30, 0, 0,
+    1142, 1, 30, 0, 0,
+    1156, 1, 30, 0, 0,
+    1180, 20, 22, 26, 0,
+    1189, 3, 117, 0, 0,
+    1240, 4, 70, 3, 0,
+    1300, 23, 44, 44, 300,
+    1330, 1, 76, 0, 0,
+    1344, 1, 76, 0, 0,
+    1358, 1, 76, 0, 0,
+    1372, 1, 76, 0, 0,
+    1386, 1, 76, 0, 0,
+    1400, 1, 76, 0, 0,
+    1500, 2, 60, 0, 5,
+    1530, 2, 100, 0, 30,
+    1600, 20, 34, 20, 0,
+    1606, 3, 105, 0, 0,
+    1660, 1, 90, 0, 0,
+    1674, 1, 90, 0, 0,
+    1688, 1, 90, 0, 0,
+    1702, 1, 90, 0, 0,
+    1716, 1, 90, 0, 0,
+    1740, 4, 60, 5, 0,
+    1840, 1, 40, 0, 0,
+    1854, 1, 40, 0, 0,
+    1868, 1, 40, 0, 0,
+    1882, 1, 40, 0, 0,
+    1896, 1, 40, 0, 0,
+    1900, 1, 110, 0, 0,
+    1914, 1, 110, 0, 0,
+    1928, 1, 110, 0, 0,
+    1942, 1, 110, 0, 0,
+    1956, 1, 110, 0, 0,
+    1960, 20, 36, 20, 0,
+    1966, 3, 103, 0, 0,
+    2050, 20, 24, 18, 0,
+    2055, 3, 115, 0, 0,
+    2120, 2, 45, 0, 0,
+    2150, 2, 75, 0, 15,
+    2180, 2, 105, 0, 30,
+    2240, 4, 60, 1, 0,
+    2300, 23, 70, 50, 280,
+    2330, 1, 50, 0, 0,
+    2344, 1, 50, 0, 0,
+    2358, 1, 50, 0, 0,
+    2372, 1, 50, 0, 0,
+    2386, 1, 50, 0, 0,
+    2400, 1, 50, 0, 0,
+    2500, 20, 44, 24, 0,
+    2508, 3, 95, 0, 0,
+    2560, 1, 70, 0, 0,
+    2574, 1, 70, 0, 0,
+    2588, 1, 70, 0, 0,
+    2602, 1, 70, 0, 0,
+    2616, 1, 70, 0, 0,
+    2700, 2, 40, 0, 0,
+    2730, 2, 100, 0, 20,
+    2760, 20, 30, 22, 0,
+    2767, 3, 109, 0, 0,
+    2800, 4, 80, 4, 0,
+    2850, 1, 36, 0, 0,
+    2864, 1, 36, 0, 0,
+    2878, 1, 36, 0, 0,
+    2892, 1, 36, 0, 0,
+    2900, 1, 104, 0, 0,
+    2906, 1, 36, 0, 0,
+    2914, 1, 104, 0, 0,
+    2928, 1, 104, 0, 0,
+    2942, 1, 104, 0, 0,
+    2950, 20, 38, 20, 0,
+    2956, 1, 104, 0, 0,
+    2956, 3, 101, 0, 0,
+    3050, 20, 26, 24, 0,
+    3058, 3, 113, 0, 0,
+    3200, 4, 60, 2, 0,
+    3200, 1, 100, 0, 0,
+    3214, 1, 100, 0, 0,
+    3228, 1, 100, 0, 0,
+    3242, 1, 100, 0, 0,
+    3256, 1, 100, 0, 0,
+    3300, 2, 50, 0, 0,
+    3330, 2, 90, 0, 10,
+    3380, 1, 70, 0, 0,
+    3394, 1, 70, 0, 0,
+    3408, 1, 70, 0, 0,
+    3422, 1, 70, 0, 0
+];
+
+const SC2: i64[415] = [
+    60, 5, 40, 0, 0,
+    100, 5, 110, 0, 0,
+    200, 1, 76, 0, 0,
+    214, 1, 76, 0, 0,
+    228, 1, 76, 0, 0,
+    242, 1, 76, 0, 0,
+    256, 1, 76, 0, 0,
+    360, 21, 40, 4, 0,
+    363, 6, 54, 0, 0,
+    440, 21, 64, 4, 0,
+    443, 6, 78, 0, 0,
+    520, 4, 90, 1, 0,
+    550, 4, 40, 2, 0,
+    640, 10, 76, 0, 0,
+    760, 5, 60, 0, 0,
+    790, 5, 100, 0, 0,
+    900, 20, 36, 20, 0,
+    960, 21, 34, 4, 0,
+    963, 6, 48, 0, 0,
+    1000, 1, 100, 0, 0,
+    1014, 1, 100, 0, 0,
+    1028, 1, 100, 0, 0,
+    1042, 1, 100, 0, 0,
+    1056, 1, 100, 0, 0,
+    1150, 10, 50, 0, 0,
+    1220, 4, 100, 3, 0,
+    1240, 5, 70, 0, 0,
+    1320, 21, 52, 4, 0,
+    1323, 6, 66, 0, 0,
+    1400, 21, 30, 4, 0,
+    1403, 6, 44, 0, 0,
+    1480, 21, 60, 4, 0,
+    1483, 6, 74, 0, 0,
+    1540, 5, 40, 0, 0,
+    1560, 5, 100, 0, 0,
+    1580, 5, 70, 0, 0,
+    1700, 4, 76, 5, 0,
+    1840, 20, 40, 22, 0,
+    1900, 10, 40, 0, 0,
+    1960, 10, 110, 0, 0,
+    2040, 21, 58, 4, 0,
+    2043, 6, 72, 0, 0,
+    2090, 21, 26, 4, 0,
+    2093, 6, 40, 0, 0,
+    2140, 5, 90, 0, 0,
+    2200, 4, 60, 4, 0,
+    2280, 1, 50, 0, 0,
+    2294, 1, 50, 0, 0,
+    2308, 1, 50, 0, 0,
+    2322, 1, 50, 0, 0,
+    2330, 20, 30, 20, 0,
+    2336, 1, 50, 0, 0,
+    2350, 1, 50, 0, 0,
+    2400, 20, 46, 20, 0,
+    2460, 5, 40, 0, 0,
+    2480, 5, 70, 0, 0,
+    2500, 5, 100, 0, 0,
+    2580, 21, 44, 4, 0,
+    2583, 6, 58, 0, 0,
+    2650, 21, 66, 4, 0,
+    2653, 6, 80, 0, 0,
+    2700, 10, 76, 0, 0,
+    2760, 4, 50, 1, 0,
+    2790, 4, 100, 2, 0,
+    2860, 21, 36, 4, 0,
+    2863, 6, 50, 0, 0,
+    2900, 20, 34, 20, 0,
+    2960, 21, 56, 4, 0,
+    2963, 6, 70, 0, 0,
+    3000, 5, 76, 0, 0,
+    3080, 10, 50, 0, 0,
+    3140, 5, 110, 0, 0,
+    3200, 21, 48, 4, 0,
+    3203, 6, 62, 0, 0,
+    3260, 21, 28, 4, 0,
+    3263, 6, 42, 0, 0,
+    3300, 1, 90, 0, 0,
+    3314, 1, 90, 0, 0,
+    3328, 1, 90, 0, 0,
+    3342, 1, 90, 0, 0,
+    3356, 1, 90, 0, 0,
+    3380, 5, 60, 0, 0,
+    3410, 5, 100, 0, 0
+];
+
+const SC3: i64[370] = [
+    60, 7, 60, 0, 0,
+    160, 8, 100, 0, 0,
+    240, 1, 40, 0, 0,
+    254, 1, 40, 0, 0,
+    268, 1, 40, 0, 0,
+    282, 1, 40, 0, 0,
+    296, 1, 40, 0, 0,
+    340, 20, 30, 22, 0,
+    347, 9, 109, 0, 0,
+    420, 4, 70, 1, 0,
+    450, 4, 110, 2, 0,
+    560, 22, 100, 0, 0,
+    600, 22, 60, 0, 0,
+    640, 7, 90, 0, 0,
+    760, 8, 50, 0, 0,
+    800, 8, 90, 0, 2,
+    860, 20, 38, 20, 0,
+    866, 9, 101, 0, 0,
+    960, 7, 40, 0, 0,
+    1010, 7, 100, 0, 20,
+    1060, 4, 70, 3, 0,
+    1160, 22, 70, 0, 0,
+    1200, 22, 110, 0, 0,
+    1240, 22, 40, 0, 0,
+    1300, 8, 76, 0, 0,
+    1360, 20, 26, 24, 0,
+    1368, 9, 113, 0, 0,
+    1420, 1, 60, 0, 0,
+    1434, 1, 60, 0, 0,
+    1448, 1, 60, 0, 0,
+    1462, 1, 60, 0, 0,
+    1476, 1, 60, 0, 0,
+    1500, 7, 80, 0, 0,
+    1600, 4, 50, 5, 0,
+    1680, 22, 90, 0, 0,
+    1720, 8, 100, 0, 0,
+    1840, 7, 50, 0, 0,
+    1890, 7, 100, 0, 30,
+    1960, 8, 70, 0, 0,
+    2040, 22, 50, 0, 0,
+    2060, 22, 100, 0, 0,
+    2120, 20, 36, 20, 0,
+    2126, 9, 103, 0, 0,
+    2200, 4, 60, 4, 0,
+    2260, 8, 40, 0, 0,
+    2290, 8, 110, 0, 3,
+    2360, 7, 76, 0, 0,
+    2440, 22, 80, 0, 0,
+    2480, 22, 40, 0, 0,
+    2520, 22, 120, 0, 0,
+    2580, 20, 44, 22, 0,
+    2587, 9, 95, 0, 0,
+    2640, 4, 70, 1, 0,
+    2670, 4, 100, 2, 0,
+    2720, 7, 50, 0, 0,
+    2760, 7, 100, 0, 25,
+    2840, 8, 60, 0, 0,
+    2860, 8, 100, 0, 2,
+    2920, 22, 70, 0, 0,
+    2960, 22, 110, 0, 0,
+    3000, 20, 32, 22, 0,
+    3007, 9, 107, 0, 0,
+    3060, 1, 80, 0, 0,
+    3074, 1, 80, 0, 0,
+    3088, 1, 80, 0, 0,
+    3102, 1, 80, 0, 0,
+    3116, 1, 80, 0, 0,
+    3130, 1, 80, 0, 0,
+    3140, 7, 60, 0, 0,
+    3200, 8, 100, 0, 0,
+    3260, 22, 50, 0, 0,
+    3290, 22, 90, 0, 0,
+    3320, 22, 130, 0, 0,
+    3380, 7, 76, 0, 0
+];
+
+const SC_N: i64[3] = [111, 83, 74];
+
+fn fl_sc(stage: i64, i: i64) -> i64 {
+    if (stage == 0) { return SC1[i]; }
+    if (stage == 1) { return SC2[i]; }
+    return SC3[i];
+}
+
+fn fl_script_n(stage: i64) -> i64 {
+    return SC_N[stage];
+}
+
+// the first row at or after tick t (a checkpoint resumes the script there)
+fn fl_script_from(stage: i64, t: i64) -> i64 {
+    let n: i64 = SC_N[stage];
+    let mut i: i64 = 0;
+    while (i < n && fl_sc(stage, i * 5) < t) { i += 1; }
+    return i;
+}
+// --- end import: stages.ember ---
+// --- begin import: flight.ember ---
+// SPIRE FLIGHT - the flight engine: Romi, the bolts, the enemy bullets (constant velocity; only a telegraph and a split change one),
+// the enemies, the hazards, the pick-ups and the stage clock. Plan 5.1 and 5.2. No rnd(): every pattern is a const script or a
+// function of the tick. Every hot loop takes its views once (plan 9.7).
+//
+// Units: positions are 256 per pixel (FP); the play area is x 0..159, y 10..143 (a 10-px HUD above); the hitbox is the 2x2 heart.
+
+// ---- state ----
+global g_fs: i64 = 0;              // FS_*
+global g_fs_t: i64 = 0;
+global g_st_t: i64 = 0;            // the stage's script tick
+global g_sp: i64 = 0;              // the script pointer
+global g_scroll: i64 = 0;          // parallax clock (play ticks)
+global g_px: i64 = 40 * 256;
+global g_py: i64 = 77 * 256;
+global g_pinv: i64 = 0;
+global g_plives: i64 = 3;
+global g_pbloom: i64 = 3;
+global g_pwep: i64 = 0;            // 0 thistle, 1 moonbeam
+global g_plvl: i64 = 1;
+global g_pfly: i64 = 0;
+global g_pcd: i64 = 0;
+global g_pbt: i64 = 0;             // bloom ticks left
+global g_pface: i64 = 0;
+global g_trn: i64 = 0;
+global g_wind: i64 = 0;            // this tick's push on Romi (FP, negative = left); never on bullets
+global g_score: i64 = 0;           // the stage's score
+global g_lost_life: i64 = 0;       // lives lost this stage (stars)
+global g_conts: i64 = 0;           // continues used this stage (stars)
+global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests assert zero)
+global g_graze_t: i64 = 0;
+global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
+global g_note: i64 = 0;
+global g_flash: i64 = 0;
+global g_shake: i64 = 0;
+global g_dew_got: bool = false;    // the stage's one Dew has dropped
+global g_ax: i64 = 0;              // aim output
+global g_ay: i64 = 0;
+global g_nx: i64 = 0;
+global g_ny: i64 = 0;
+global g_bl: i64 = 100;            // the stage's backlight
+global g_bl_t: i64 = 100;
+global g_kill_n: i64 = 0;
+global g_over_reason: i64 = 0;     // 0 lives out, 1 the boss left
+
+// ---- the boss ----
+global g_bo_on: bool = false;
+global g_bo_id: i64 = 0;
+global g_bo_x: i64 = 0;
+global g_bo_y: i64 = 0;
+global g_bo_hp: i64 = 0;
+global g_bo_max: i64 = 1;
+global g_bo_t: i64 = 0;            // ticks since it appeared
+global g_bo_ph: i64 = 0;
+global g_bo_pt: i64 = 0;           // ticks in this phase
+global g_bo_fl: i64 = 0;           // hit flash
+global g_bo_a: i64 = 0;            // an angle counter for the spirals
+global g_bo_st: i64 = 0;           // 0 entering, 1 fighting, 2 dying
+global g_bo_dead_t: i64 = 0;
+
+// ---- tuning tables ----
+const EHP: i64[11] = [0, 2, 4, 5, 3, 3, 10, 12, 4, 8, 14];
+const EW: i64[11] = [0, 5, 5, 5, 5, 4, 4, 8, 5, 5, 6];
+const EH: i64[11] = [0, 4, 5, 5, 5, 4, 4, 5, 4, 5, 4];
+const ESC: i64[11] = [0, 10, 10, 30, 100, 20, 40, 30, 20, 40, 60];
+
+// ---- small maths ----
+fn fl_abs(v: i64) -> i64 {
+    return v < 0 ? -v : v;
+}
+
+fn fl_isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 65536) { x = 65536; }
+    if (n < 65536) { x = n; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut guard: i64 = 0;
+    while (y < x && guard < 40) {
+        x = y;
+        y = (x + n / x) / 2;
+        guard += 1;
+    }
+    return x;
+}
+
+// (dx, dy) scaled to length spd (all in FP units); the result is in g_nx, g_ny
+fn fl_norm(dx: i64, dy: i64, spd: i64) {
+    // work in 1/16 px so the squares stay small
+    let ax: i64 = dx / 16;
+    let ay: i64 = dy / 16;
+    let len: i64 = fl_isqrt(ax * ax + ay * ay);
+    if (len == 0) {
+        g_nx = -spd;
+        g_ny = 0;
+        return;
+    }
+    g_nx = ax * spd / len;
+    g_ny = ay * spd / len;
+}
+
+// the direction index (0..31, 0 = right, 8 = down) closest to (vx, vy)
+fn fl_dir_of(vx: i64, vy: i64) -> i64 {
+    let mut best: i64 = 0;
+    let mut bd: i64 = -999999999;
+    for (let mut a: i64 = 0; a < 32; a += 1) {
+        let d: i64 = DIRX[a] * vx + DIRY[a] * vy;
+        if (d > bd) { bd = d; best = a; }
+    }
+    return best;
+}
+
+// a shot from (sx, sy) at speed spd aimed at Romi; with lead the aim point is where Romi's last 8 ticks of motion carry the heart
+// by the time the shot arrives. The result is in g_ax, g_ay.
+fn fl_aim(sx: i64, sy: i64, spd: i64, lead: bool) {
+    let mut tx: i64 = g_px;
+    let mut ty: i64 = g_py;
+    if (lead) {
+        let tr: i64[] = g_trx[..];
+        let ty2: i64[] = g_try[..];
+        let k: i64 = (g_trn - 8) & 31;
+        let vx: i64 = (g_px - tr[k]) / 8;
+        let vy: i64 = (g_py - ty2[k]) / 8;
+        let dx: i64 = g_px - sx;
+        let dy: i64 = g_py - sy;
+        let dist: i64 = fl_isqrt((dx / 16) * (dx / 16) + (dy / 16) * (dy / 16)) * 16;
+        let tt: i64 = dist / spd;
+        tx = g_px + vx * tt;
+        ty = g_py + vy * tt;
+        if (tx < 4 * FP) { tx = 4 * FP; }
+        if (tx > 156 * FP) { tx = 156 * FP; }
+        if (ty < 14 * FP) { ty = 14 * FP; }
+        if (ty > 140 * FP) { ty = 140 * FP; }
+    }
+    fl_norm(tx - sx, ty - sy, spd);
+    g_ax = g_nx;
+    g_ay = g_ny;
+}
+
+// ---- the enemy bullets ----
+// The pool is dense: indices 0..g_bn-1 are live and a dead one is swapped out by the last (a pool scanned at 128 slots a tick costs more than
+// the bullets do: loop bodies are charged by their size per iteration).
+global g_bn: i64 = 0;
+
+fn fl_bpush(x: i64, y: i64, vx: i64, vy: i64, kind: i64, state: i64, timer: i64, p: i64, q: i64, sp: i64) {
+    let i: i64 = g_bn;
+    if (i >= NB) { g_dropped += 1; return; }
+    g_bx[i] = x;
+    g_by[i] = y;
+    g_bvx[i] = vx;
+    g_bvy[i] = vy;
+    g_bk[i] = kind;
+    g_bs[i] = state;
+    g_bt[i] = timer;
+    g_bp[i] = p;
+    g_bq[i] = q;
+    g_bsp[i] = sp;
+    g_bn = i + 1;
+}
+
+// a constant-velocity bullet; one that spawns within ARM_DIST of the heart starts in telegraph and arms after ARM_T ticks
+fn fl_bullet(x: i64, y: i64, vx: i64, vy: i64, kind: i64) {
+    let near: bool = fl_abs(x - g_px) < ARM_DIST * FP && fl_abs(y - g_py) < ARM_DIST * FP;
+    fl_bpush(x, y, vx, vy, kind, near ? 1 : 2, near ? ARM_T : 0, 0, 0, 0);
+}
+
+// a bullet at a direction index
+fn fl_bullet_dir(x: i64, y: i64, dir: i64, spd: i64, kind: i64) {
+    let d: i64 = dir & 31;
+    fl_bullet(x, y, DIRX[d] * spd / 256, DIRY[d] * spd / 256, kind);
+}
+
+// an orb that splits after `timer` ticks into n bullets: mode 0 a ring (phase), mode 1 a fan around its heading (spacing 2 steps)
+fn fl_orb(x: i64, y: i64, vx: i64, vy: i64, timer: i64, n: i64, mode: i64, spd: i64, phase: i64) {
+    fl_bpush(x, y, vx, vy, 2, 3, timer, n, mode * 64 + (phase & 31), spd);
+}
+
+// a ring of n bullets from (x, y); gapc >= 0 leaves a gap of +-gapn direction steps around direction gapc
+fn fl_ring(x: i64, y: i64, n: i64, spd: i64, a0: i64, gapc: i64, gapn: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let a: i64 = (a0 + k * 32 / n) & 31;
+        if (gapc >= 0) {
+            let mut d: i64 = fl_abs(a - gapc);
+            if (d > 16) { d = 32 - d; }
+            if (d <= gapn) { continue; }
+        }
+        fl_bullet_dir(x, y, a, spd, 1);
+    }
+}
+
+fn fl_split(i: i64) {
+    let x: i64 = g_bx[i];
+    let y: i64 = g_by[i];
+    let n: i64 = g_bp[i];
+    let mode: i64 = g_bq[i] / 64;
+    let phase: i64 = g_bq[i] & 31;
+    let spd: i64 = g_bsp[i];
+    if (mode == 0) {
+        fl_ring(x, y, n, spd, phase, -1, 0);
+    } else {
+        let h: i64 = fl_dir_of(g_bvx[i], g_bvy[i]);
+        for (let mut k: i64 = 0; k < n; k += 1) {
+            fl_bullet_dir(x, y, h + (k * 2 - (n - 1)), spd, 1);
+        }
+    }
+    voice(2, 3);
+    tone(900, 500, 30);
+}
+
+fn fl_bullets_clear() {
+    g_bn = 0;
+}
+
+// the first free slot of a pool (value <= 0), or -1; the loop body is kept tiny on purpose (bodies are charged per iteration)
+fn fl_free(v: i64[], n: i64) -> i64 {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        if (v[i] <= 0) { return i; }
+    }
+    return -1;
+}
+
+// cosmetic particles: a ring of NQ, the oldest is overwritten
+global g_qn: i64 = 0;
+
+fn fl_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_qn;
+    g_qn = (i + 1) % NQ;
+    g_qx[i] = x;
+    g_qy[i] = y;
+    g_qvx[i] = vx;
+    g_qvy[i] = vy;
+    g_ql[i] = life;
+    g_qc[i] = col;
+}
+
+fn fl_burst(x: i64, y: i64, n: i64, col: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let a: i64 = (k * 32 / n + g_t) & 31;
+        fl_part(x, y, DIRX[a] / 2 + (ui_lcg() & 63) - 32, DIRY[a] / 2 + (ui_lcg() & 63) - 32, 14 + (k & 7), (k & 1) == 0 ? col : SPARK);
+    }
+}
+
+fn fl_parts_step() {
+    let ql: i64[] = g_ql[..];
+    let qx: i64[] = g_qx[..];
+    let qy: i64[] = g_qy[..];
+    let qvx: i64[] = g_qvx[..];
+    let qvy: i64[] = g_qvy[..];
+    for (let mut i: i64 = 0; i < NQ; i += 1) {
+        if (ql[i] > 0) {
+            qx[i] += qvx[i];
+            qy[i] += qvy[i];
+            ql[i] -= 1;
+        }
+    }
+}
+
+// ---- pick-ups ----
+fn fl_drop(x: i64, y: i64, kind: i64) {
+    let i: i64 = fl_free(g_kt[..], NK);
+    if (i < 0) { return; }
+    g_kx[i] = x;
+    g_ky[i] = y;
+    g_kk[i] = kind;
+    g_kt[i] = 1;
+}
+
+fn fl_pickup(kind: i64) {
+    if (kind == PK_THISTLE || kind == PK_MOON) {
+        let w: i64 = kind - 1;
+        if (g_pwep == w) { if (g_plvl < 3) { g_plvl += 1; } } else { g_pwep = w; if (g_plvl < 1) { g_plvl = 1; } }
+        sfx_power();
+    } else if (kind == PK_FIREFLY) {
+        if (g_pfly < 2) { g_pfly += 1; }
+        sfx_power();
+    } else if (kind == PK_DEW) {
+        if (g_plives < 5) { g_plives += 1; }
+        sfx_life();
+    } else {
+        if (g_pbloom < BLOOM_MAX) { g_pbloom += 1; }
+        sfx_power();
+    }
+    g_score += 50;
+}
+
+// ---- enemies ----
+fn fl_spawn(kind: i64, y: i64, p: i64, q: i64) {
+    let i: i64 = fl_free(g_ek[..], NE);
+    if (i < 0) { return; }
+    g_ek[i] = kind;
+    g_ex[i] = 168 * FP;
+    g_ey[i] = y * FP;
+    g_eb[i] = y * FP;
+    g_et[i] = 0;
+    g_ehp[i] = EHP[kind];
+    g_ep[i] = p;
+    g_eq[i] = q;
+    g_ef[i] = 0;
+    g_ec[i] = 0;
+}
+
+fn fl_kill(i: i64) {
+    let k: i64 = g_ek[i];
+    let x: i64 = g_ex[i];
+    let y: i64 = g_ey[i];
+    g_score += ESC[k];
+    g_kill_n += 1;
+    g_ek[i] = 0;
+    fl_burst(x, y, 8, FLAME);
+    sfx_kill();
+    if (k == EK_POD) { fl_drop(x, y, g_ep[i]); }
+    if (k == EK_CLOUD) { fl_ring(x, y, 6, 224, g_et[i], -1, 0); }
+}
+
+fn fl_hurt_enemy(i: i64, d: i64) {
+    g_ehp[i] -= d;
+    g_ef[i] = 3;
+    if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
+}
+
+fn fl_enemy_update(i: i64) {
+    let k: i64 = g_ek[i];
+    let t: i64 = g_et[i];
+    let mut x: i64 = g_ex[i];
+    let mut y: i64 = g_ey[i];
+    let by: i64 = g_eb[i];
+    let q: i64 = g_eq[i];
+    if (k == EK_KITE) {
+        x -= 192;
+        y = by + SIN64[(t * 2 + q) & 63] * 14;
+    } else if (k == EK_DUST) {
+        x -= 100;
+        y = by + SIN64[(t + q) & 63] * 6;
+    } else if (k == EK_SPOUT) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 90 == 60) {
+            fl_aim(x, y, 320, true);
+            fl_bullet(x - 4 * FP, y - 3 * FP, g_ax, g_ay, 1);
+        }
+    } else if (k == EK_POD) {
+        x -= 150;
+        y = by + SIN64[(t + q) & 63] * 8;
+    } else if (k == EK_BELL) {
+        x -= 320;
+        if (x > 100 * FP) {
+            let dy: i64 = g_py - y;
+            if (dy > 150) { y += 150; } else if (dy < -150) { y -= 150; } else { y += dy; }
+        }
+        if (g_ec[i] == 0 && x < 128 * FP && x > 20 * FP) {
+            g_ec[i] = 1;
+            fl_aim(x, y, 360, false);
+            fl_bullet(x, y, g_ax, g_ay, 1);
+            fl_bullet(x, y + 6 * FP, g_ax, g_ay, 1);
+        }
+    } else if (k == EK_CHAIN) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 110 == 70) {
+            fl_ring(x, y, 8, 230, 0, -1, 0);
+        }
+    } else if (k == EK_CLOUD) {
+        x -= 128;
+        y = by + SIN64[(t + q) & 63] * 5;
+    } else if (k == EK_THIM) {
+        x -= 190;
+        y = by + SIN64[(t + q * 3) & 63] * 10;
+        if (x < 150 * FP && x > 20 * FP && t % 80 == 40) {
+            fl_aim(x, y, 352, true);
+            let h: i64 = fl_dir_of(g_ax, g_ay);
+            let spd: i64 = 352;
+            fl_bullet(x, y, g_ax, g_ay, 1);
+            fl_bullet(x, y, DIRX[(h + 1) & 31] * spd / 256, DIRY[(h + 1) & 31] * spd / 256, 1);
+            fl_bullet(x, y, DIRX[(h - 1) & 31] * spd / 256, DIRY[(h - 1) & 31] * spd / 256, 1);
+        }
+    } else if (k == EK_LAMP) {
+        x -= 256;
+        if (x < 150 * FP && x > 10 * FP && t % 120 == 80) {
+            let toward: i64 = fl_dir_of(g_px - x, g_py - y);
+            fl_ring(x, y, 12, 224, 0, toward, 2);
+        }
+    } else if (k == EK_GILT) {
+        x -= 90;
+        let dy: i64 = g_py - y;
+        if (dy > 50) { y += 50; } else if (dy < -50) { y -= 50; }
+        if (x < 140 * FP && x > 30 * FP) {
+            let m: i64 = t % 120;
+            if (m == 60 || m == 68 || m == 76) {
+                fl_aim(x, y, 352, false);
+                fl_bullet(x - 5 * FP, y, g_ax, g_ay, 1);
+            }
+        }
+    }
+    g_ex[i] = x;
+    g_ey[i] = y;
+    g_et[i] = t + 1;
+    if (g_ef[i] > 0) { g_ef[i] -= 1; }
+    if (x < -20 * FP) { g_ek[i] = 0; }
+}
+
+fn fl_enemies_step() {
+    for (let mut i: i64 = 0; i < NE; i += 1) {
+        if (g_ek[i] != 0) { fl_enemy_update(i); }
+    }
+}
+
+// ---- hazards ----
+fn fl_hz(kind: i64, x: i64, y: i64, w: i64, h: i64, vx: i64, t: i64) {
+    let i: i64 = fl_free(g_hk[..], NH);
+    if (i < 0) { return; }
+    g_hk[i] = kind;
+    g_hx[i] = x;
+    g_hy[i] = y;
+    g_hw[i] = w;
+    g_hh[i] = h;
+    g_hv[i] = vx;
+    g_ht[i] = t;
+    g_hs[i] = 0;
+}
+
+fn fl_hazards_step() {
+    g_wind = 0;
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == 0) { continue; }
+        g_ht[i] += 1;
+        if (k == HZ_WALL) {
+            g_hx[i] += g_hv[i];
+            if (g_hx[i] + g_hw[i] * FP < 0) { g_hk[i] = 0; }
+        } else if (k == HZ_BEAM) {
+            // 0..59 the warning, 60..73 the strike, then gone
+            if (g_ht[i] == 60) { sfx_thunder(); g_flash = 4; g_shake = 8; }
+            if (g_ht[i] > 74) { g_hk[i] = 0; }
+        } else {
+            if (g_ht[i] > g_hv[i]) { g_hk[i] = 0; }
+            else if (g_ht[i] > 20 && g_ht[i] < g_hv[i] - 20 && g_py >= g_hy[i] * FP && g_py < (g_hy[i] + g_hh[i]) * FP) { g_wind -= 128; }
+        }
+    }
+}
+
+// Romi's heart against a wall or a live beam
+fn fl_hazard_hit() -> i64 {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == HZ_WALL) {
+            let x: i64 = g_hx[i] / FP;
+            if (px + 1 >= x && px - 1 <= x + g_hw[i] - 1 && py + 1 >= g_hy[i] && py - 1 <= g_hy[i] + g_hh[i] - 1) { return i; }
+        } else if (k == HZ_BEAM && g_ht[i] >= 60) {
+            if (px + 1 >= g_hx[i] && px - 1 <= g_hx[i] + g_hw[i] - 1) { return i; }
+        }
+    }
+    return -1;
+}
+
+// ---- Romi ----
+fn fl_move() {
+    let mut vx: i64 = 0;
+    let mut vy: i64 = 0;
+    let pad: i64 = g_in_pad;
+    if ((pad & 2) != 0) { vx += MOVE_V; }
+    if ((pad & 1) != 0) { vx -= MOVE_V; }
+    if ((pad & 8) != 0) { vy += MOVE_V; }
+    if ((pad & 4) != 0) { vy -= MOVE_V; }
+    vx += g_in_sx * MOVE_V / 127;
+    vy += g_in_sy * MOVE_V / 127;
+    if (vx != 0 && vy != 0) {
+        let m: i64 = fl_isqrt((vx / 4) * (vx / 4) + (vy / 4) * (vy / 4)) * 4;
+        if (m > MOVE_V) { vx = vx * MOVE_V / m; vy = vy * MOVE_V / m; }
+    } else {
+        if (vx > MOVE_V) { vx = MOVE_V; }
+        if (vx < -MOVE_V) { vx = -MOVE_V; }
+        if (vy > MOVE_V) { vy = MOVE_V; }
+        if (vy < -MOVE_V) { vy = -MOVE_V; }
+    }
+    g_pface = vx > 0 ? 1 : 0;
+    g_px += vx + g_wind;
+    g_py += vy;
+    if (g_px < 6 * FP) { g_px = 6 * FP; }
+    if (g_px > 154 * FP) { g_px = 154 * FP; }
+    if (g_py < (AREA_TOP + 6) * FP) { g_py = (AREA_TOP + 6) * FP; }
+    if (g_py > (AREA_BOT - 6) * FP) { g_py = (AREA_BOT - 6) * FP; }
+    // the trail (fireflies follow it; lead-aimed shots read it)
+    g_trn += 1;
+    g_trx[g_trn & 31] = g_px;
+    g_try[g_trn & 31] = g_py;
+}
+
+fn fl_bolt(x: i64, y: i64, vx: i64, vy: i64, dmg: i64, kind: i64) {
+    let i: i64 = fl_free(g_rl[..], NR);
+    if (i < 0) { return; }
+    g_rx[i] = x;
+    g_ry[i] = y;
+    g_rvx[i] = vx;
+    g_rvy[i] = vy;
+    g_rd[i] = dmg;
+    g_rk[i] = kind;
+    g_rl[i] = 1;
+    g_rm[i] = 0;
+}
+
+fn fl_fire() {
+    if (g_pbt > 0) { return; }
+    if (g_pcd > 0) { g_pcd -= 1; }
+    if (!in_held(BTN_A) || g_pcd > 0) { return; }
+    let x: i64 = g_px + 7 * FP;
+    if (g_pwep == 0) {
+        fl_bolt(x, g_py, BOLT_V, 0, 1, 1);
+        if (g_plvl >= 2) {
+            fl_bolt(x, g_py, 1000, 143, 1, 1);
+            fl_bolt(x, g_py, 1000, -143, 1, 1);
+        }
+        if (g_plvl >= 3) {
+            fl_bolt(x, g_py, 985, 282, 1, 1);
+            fl_bolt(x, g_py, 985, -282, 1, 1);
+        }
+        g_pcd = SHOT_CD;
+        if ((g_t & 3) == 0) { sfx_shot(); }
+    } else {
+        fl_bolt(x, g_py, BEAM_V, 0, 2 + g_plvl, 2);
+        g_pcd = BEAM_CD;
+        sfx_beam();
+    }
+    // the fireflies fire along
+    if (g_pfly > 0 && (g_t % FLY_CD) < SHOT_CD) {
+        for (let mut f: i64 = 0; f < g_pfly; f += 1) {
+            let n: i64 = (g_trn - 10 - f * 10) & 31;
+            fl_bolt(g_trx[n] + 4 * FP, g_try[n], BOLT_V, 0, 1, 1);
+        }
+    }
+}
+
+fn fl_bloom() {
+    if (g_pbt > 0) { g_pbt -= 1; }
+    if (in_press(BTN_B) && g_pbloom > 0 && g_pbt == 0) {
+        g_pbloom -= 1;
+        g_pbt = BLOOM_T;
+        if (g_pinv < BLOOM_T) { g_pinv = BLOOM_T; }
+        fl_bullets_clear();
+        for (let mut i: i64 = 0; i < NE; i += 1) {
+            if (g_ek[i] != 0) { fl_hurt_enemy(i, BLOOM_DMG); }
+        }
+        g_flash = 5;
+        fl_burst(g_px, g_py, 16, GLOW);
+        sfx_bloom();
+    }
+}
+
+fn fl_hurt(why: i64) {
+    if (g_pinv > 0 || g_fs != FS_PLAY) { return; }
+    g_plives -= 1;
+    g_lost_life += 1;
+    let floor_l: i64 = g_bo_on ? 2 : 1;
+    if (g_plvl > floor_l) { g_plvl -= 1; }
+    if (g_pfly > 0) { g_pfly -= 1; }
+    g_pinv = INV_HIT;
+    fl_bullets_clear();
+    fl_burst(g_px, g_py, 14, FLAME);
+    g_shake = 10;
+    g_flash = 3;
+    sfx_hurt();
+    if (g_plives <= 0) {
+        g_fs = FS_LOST;
+        g_fs_t = 0;
+        g_over_reason = 0;
+        music_stop();
+        sfx_lost();
+    }
+}
+
+// walls throw Romi clear: out of a spire's top or below a chain, so a hit never repeats at once
+fn fl_hazard_throw(i: i64) {
+    if (g_hy[i] + g_hh[i] >= AREA_BOT - 1) { g_py = (g_hy[i] - 8) * FP; } else { g_py = (g_hy[i] + g_hh[i] + 8) * FP; }
+    if (g_py < (AREA_TOP + 6) * FP) { g_py = (AREA_TOP + 6) * FP; }
+}
+
+fn fl_bullets_step() {
+    let bs: i64[] = g_bs[..];
+    let bx: i64[] = g_bx[..];
+    let by: i64[] = g_by[..];
+    let bvx: i64[] = g_bvx[..];
+    let bvy: i64[] = g_bvy[..];
+    let bt: i64[] = g_bt[..];
+    let bk: i64[] = g_bk[..];
+    let bp: i64[] = g_bp[..];
+    let bq: i64[] = g_bq[..];
+    let bsp: i64[] = g_bsp[..];
+    let hx: i64 = g_px;
+    let hy: i64 = g_py;
+    let mut hit: bool = false;
+    let mut graze: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < g_bn) {
+        let s: i64 = bs[i];
+        let mut dead: bool = false;
+        if (s == 1) {
+            bt[i] -= 1;
+            if (bt[i] <= 0) { bs[i] = 2; }
+        } else {
+            bx[i] += bvx[i];
+            by[i] += bvy[i];
+            if (s == 3) {
+                bt[i] -= 1;
+                if (bt[i] <= 0) { fl_split(i); dead = true; }
+            }
+            let x: i64 = bx[i];
+            let y: i64 = by[i];
+            if (x < -4 * FP || x > 164 * FP || y < (AREA_TOP - 4) * FP || y > (AREA_BOT + 4) * FP) { dead = true; }
+            if (!dead) {
+                let dx: i64 = fl_abs(x - hx);
+                let dy: i64 = fl_abs(y - hy);
+                let r: i64 = bk[i] == 2 ? 3 : 2;
+                if (dx <= r * FP && dy <= r * FP) { hit = true; }
+                else if (dx <= 6 * FP && dy <= 6 * FP) { graze += 1; }
+            }
+        }
+        if (dead) {
+            let l: i64 = g_bn - 1;
+            bs[i] = bs[l]; bx[i] = bx[l]; by[i] = by[l]; bvx[i] = bvx[l]; bvy[i] = bvy[l];
+            bt[i] = bt[l]; bk[i] = bk[l]; bp[i] = bp[l]; bq[i] = bq[l]; bsp[i] = bsp[l];
+            g_bn = l;
+        } else {
+            i += 1;
+        }
+    }
+    if (hit) { fl_hurt(0); }
+    else if (graze > 0 && g_pinv == 0) { g_score += 5; g_graze_t = 4; }
+}
+
+fn fl_bolts_step() {
+    let rl: i64[] = g_rl[..];
+    let rx: i64[] = g_rx[..];
+    let ry: i64[] = g_ry[..];
+    let rvx: i64[] = g_rvx[..];
+    let rvy: i64[] = g_rvy[..];
+    let rd: i64[] = g_rd[..];
+    let rk: i64[] = g_rk[..];
+    let rm: i64[] = g_rm[..];
+    let ek: i64[] = g_ek[..];
+    let ex: i64[] = g_ex[..];
+    let ey: i64[] = g_ey[..];
+    let mut ne: i64 = 0;
+    for (let mut e: i64 = 0; e < NE; e += 1) { if (ek[e] != 0) { ne += 1; } }
+    let boss: bool = g_bo_on && g_bo_st == 1;
+    for (let mut i: i64 = 0; i < NR; i += 1) {
+        if (rl[i] == 0) { continue; }
+        rx[i] += rvx[i];
+        ry[i] += rvy[i];
+        let x: i64 = rx[i];
+        let y: i64 = ry[i];
+        if (x > 170 * FP || y < AREA_TOP * FP || y > AREA_BOT * FP) { rl[i] = 0; continue; }
+        let beam: bool = rk[i] == 2;
+        if (ne > 0) {
+            for (let mut e: i64 = 0; e < NE; e += 1) {
+                let k: i64 = ek[e];
+                if (k == 0) { continue; }
+                if (beam && (rm[i] & (1 << e)) != 0) { continue; }
+                if (fl_abs(x - ex[e]) <= (EW[k] + 2) * FP && fl_abs(y - ey[e]) <= (EH[k] + 1) * FP) {
+                    fl_hurt_enemy(e, rd[i]);
+                    if (beam) { rm[i] |= (1 << e); } else { rl[i] = 0; break; }
+                }
+            }
+        }
+        if (rl[i] == 0) { continue; }
+        if (boss) {
+            if (fl_abs(x - g_bo_x) <= 16 * FP && fl_abs(y - g_bo_y) <= 15 * FP) {
+                if (!beam || (rm[i] & (1 << 30)) == 0) {
+                    fl_boss_hit(rd[i]);
+                    if (beam) { rm[i] |= (1 << 30); } else { rl[i] = 0; }
+                }
+            }
+        }
+    }
+}
+
+fn fl_pickups_step() {
+    let kt: i64[] = g_kt[..];
+    for (let mut i: i64 = 0; i < NK; i += 1) {
+        if (kt[i] <= 0) { continue; }
+        g_kx[i] -= 128;
+        g_ky[i] += SIN64[(g_kt[i] + i * 9) & 63] / 12;
+        g_kt[i] += 1;
+        if (g_kx[i] < -10 * FP) { kt[i] = 0; continue; }
+        if (fl_abs(g_kx[i] - g_px) <= 8 * FP && fl_abs(g_ky[i] - g_py) <= 8 * FP) {
+            fl_pickup(g_kk[i]);
+            kt[i] = 0;
+        }
+    }
+}
+
+// the body of an enemy against the heart
+fn fl_contact() {
+    if (g_pinv > 0) { return; }
+    let ek: i64[] = g_ek[..];
+    let ex: i64[] = g_ex[..];
+    let ey: i64[] = g_ey[..];
+    for (let mut e: i64 = 0; e < NE; e += 1) {
+        let k: i64 = ek[e];
+        if (k == 0 || k == EK_POD) { continue; }
+        if (fl_abs(ex[e] - g_px) <= (EW[k] + 1) * FP && fl_abs(ey[e] - g_py) <= (EH[k] + 1) * FP) { fl_hurt(1); return; }
+    }
+    if (g_bo_on && g_bo_st == 1) {
+        if (fl_abs(g_bo_x - g_px) <= 14 * FP && fl_abs(g_bo_y - g_py) <= 13 * FP) { fl_hurt(2); }
+    }
+}
+
+fn fl_clear_all() {
+    fl_bullets_clear();
+    for (let mut i: i64 = 0; i < NE; i += 1) { g_ek[i] = 0; }
+    for (let mut i: i64 = 0; i < NR; i += 1) { g_rl[i] = 0; }
+    for (let mut i: i64 = 0; i < NK; i += 1) { g_kt[i] = 0; }
+    for (let mut i: i64 = 0; i < NH; i += 1) { g_hk[i] = 0; }
+    for (let mut i: i64 = 0; i < NQ; i += 1) { g_ql[i] = 0; }
+}
+
+// ---- a stage run ----
+// the loadout at a checkpoint (plan 5.1): the start and the middle give Thistle 1, a boss door Thistle 2; 3 blooms, no firefly
+fn fl_begin(stage: i64, cp: i64) {
+    g_stage = stage;
+    g_cp = cp;
+    fl_clear_all();
+    g_st_t = cp == 0 ? 0 : (cp == 1 ? STAGE_MID : STAGE_LEN);
+    g_sp = fl_script_from(stage, g_st_t);
+    g_scroll = g_st_t;
+    g_px = 30 * FP;
+    g_py = 77 * FP;
+    g_pinv = 90;
+    g_plives = LIVES0;
+    g_pbloom = 3;
+    g_pwep = 0;
+    g_plvl = cp == 2 ? 2 : 1;
+    g_pfly = 0;
+    g_pcd = 0;
+    g_pbt = 0;
+    g_wind = 0;
+    g_score = 0;
+    g_dew_got = false;
+    g_bo_on = false;
+    g_bo_st = 0;
+    g_note_t = 0;
+    g_flash = 0;
+    g_shake = 0;
+    g_graze_t = 0;
+    for (let mut i: i64 = 0; i < 32; i += 1) { g_trx[i] = g_px; g_try[i] = g_py; }
+    g_bl = 100;
+    g_bl_t = 100;
+    if (cp == 0) {
+        if (g_boon == 1) { g_plives = 4; }
+        if (g_boon == 2) { g_pbloom = 5; }
+        if (g_boon == 3) { g_plvl = 2; }
+    }
+    if (cp == 0) { g_lost_life = 0; g_conts = 0; }
+    g_fs = FS_CARD;
+    g_fs_t = 0;
+    if (cp == 2) { g_fs = FS_WARN; g_fs_t = 0; }
+}
+
+fn fl_warn_begin() {
+    g_fs = FS_WARN;
+    g_fs_t = 0;
+    g_cp = 2;
+    sfx_warn();
+}
+
+fn fl_spawn_script() {
+    let n: i64 = fl_script_n(g_stage);
+    let st: i64 = g_stage;
+    while (g_sp < n && fl_sc(st, g_sp * 5) <= g_st_t) {
+        let o: i64 = g_sp * 5;
+        let op: i64 = fl_sc(st, o + 1);
+        let a: i64 = fl_sc(st, o + 2);
+        let b: i64 = fl_sc(st, o + 3);
+        let c: i64 = fl_sc(st, o + 4);
+        if (op >= 1 && op <= 10) { fl_spawn(op, a, b, c); }
+        else if (op == 20) { fl_hz(HZ_WALL, 164 * FP, AREA_BOT - a, b, a, -256, 0); }
+        else if (op == 21) { fl_hz(HZ_WALL, 164 * FP, AREA_TOP, b, a, -256, 0); }
+        else if (op == 22) { fl_hz(HZ_BEAM, a, AREA_TOP, 12, AREA_BOT - AREA_TOP, 0, 0); }
+        else if (op == 23) { fl_hz(HZ_WIND, 0, a, 160, b, c, 0); }
+        g_sp += 1;
+    }
+}
+
+fn fl_tick_play() {
+    fl_move();
+    fl_fire();
+    fl_bloom();
+    if (g_pinv > 0) { g_pinv -= 1; }
+    if (g_graze_t > 0) { g_graze_t -= 1; }
+    if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    g_scroll += 1;
+    if (g_st_t < STAGE_LEN - 120) { fl_spawn_script(); }
+    g_st_t += 1;
+    if (g_st_t == STAGE_MID && g_cp < 1) { g_cp = 1; g_note = 1; g_note_t = 100; sfx_check(); }
+    fl_hazards_step();
+    fl_enemies_step();
+    if (g_bo_on) { fl_boss_step(); }
+    fl_bullets_step();
+    fl_bolts_step();
+    fl_pickups_step();
+    fl_parts_step();
+    let hz: i64 = fl_hazard_hit();
+    if (hz >= 0 && g_pinv == 0) {
+        let was: i64 = g_plives;
+        fl_hurt(3);
+        if (g_plives < was) { fl_hazard_throw(hz); }
+    }
+    fl_contact();
+    if (g_st_t == STAGE_LEN && !g_bo_on && g_fs == FS_PLAY) { fl_warn_begin(); }
+    fl_music_dyn();
+}
+
+fn fl_tick() {
+    g_fs_t += 1;
+    if (g_fs == FS_CARD) {
+        fl_parts_step();
+        g_scroll += 1;
+        if (g_fs_t > 90 || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
+    } else if (g_fs == FS_PLAY) {
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+    } else if (g_fs == FS_WARN) {
+        // the stage keeps flying while the warning shows; no spawns
+        if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
+        fl_tick_play();
+        if (g_fs == FS_WARN && g_fs_t >= WARN_T) {
+            g_fs = FS_PLAY;
+            g_fs_t = 0;
+            fl_boss_begin(g_stage);
+        }
+    } else if (g_fs == FS_PAUSE) {
+        fl_pause_tick();
+    } else if (g_fs == FS_LOST) {
+        fl_lost_tick();
+    } else {
+        fl_clear_tick();
+    }
+}
+
+fn fl_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_row = (g_row + dy + 3) % 3; ui_sfx_move(); }
+    if (in_press(START) || in_cancel()) { g_fs = FS_PLAY; music_pause(0); ui_sfx_back(); return; }
+    if (in_press(BTN_A)) {
+        if (g_row == 0) { g_fs = FS_PLAY; music_pause(0); ui_sfx_ok(); }
+        else if (g_row == 1) { music_pause(0); ui_sfx_ok(); fl_begin(g_stage, g_cp == 0 ? 0 : g_cp); g_conts += 1; fl_music_stage(); }
+        else { music_pause(0); mode_enter(M_SELECT, 0); }
+    }
+}
+
+// out of lives, or the boss left: A continues from the checkpoint (the score for the stage restarts), B gives up
+fn fl_lost_tick() {
+    fl_parts_step();
+    if (g_fs_t < 50) { return; }
+    if (in_press(BTN_A) || in_press(START)) {
+        g_conts += 1;
+        g_run_cont += 1;
+        let cp: i64 = g_cp;
+        let lost: i64 = g_lost_life;
+        let conts: i64 = g_conts;
+        fl_begin(g_stage, cp);
+        g_lost_life = lost;
+        g_conts = conts;
+        fl_music_stage();
+        ui_sfx_ok();
+        return;
+    }
+    if (in_cancel()) { mode_enter(M_SELECT, 0); }
+}
+
+// the boss is down: bonuses, then the result screen
+fn fl_clear_tick() {
+    fl_parts_step();
+    fl_bolts_step();
+    g_shake = 0;
+    if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
+    if (g_fs_t == 8) { sfx_clear(); }
+    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+}
+// --- end import: flight.ember ---
+// --- begin import: bosses.ember ---
+// SPIRE FLIGHT - the three bosses (plan 5.2). A boss is a state machine over its hit points: three phases, each a small set of
+// patterns on the tick clock of the phase (g_bo_pt). A phase change gives 40 quiet ticks and a banner. Nothing curves or homes:
+// every bullet is a constant-velocity dot, a telegraphed dot or an orb that splits (flight.ember). No rnd.
+//   0 THE WEATHERCOCK (300)  a spiral of four arms; lead-aimed bursts; the wind turns and slow rings fall
+//   1 THE KITEBINDER  (500)  curtains of bullets with a moving gap; kite orbs that burst into fans
+//   2 THE GREY LAMPLIGHTER (700)  snuffer cones and lamp orbs; the dark with the closing ring; the last stand's double spiral
+
+const BO_HP: i64[3] = [300, 500, 700];
+const KB_GAPS: i64[8] = [2, 5, 3, 6, 4, 1, 5, 3];
+
+fn fl_boss_begin(stage: i64) {
+    g_bo_on = true;
+    g_bo_id = stage;
+    g_bo_x = 190 * FP;
+    g_bo_y = 77 * FP;
+    g_bo_max = BO_HP[stage];
+    g_bo_hp = g_bo_max;
+    g_bo_t = 0;
+    g_bo_ph = 0;
+    g_bo_pt = 0;
+    g_bo_fl = 0;
+    g_bo_a = 0;
+    g_bo_st = 0;
+    g_bo_dead_t = 0;
+    fl_music_boss();
+}
+
+fn fl_boss_phase() -> i64 {
+    let hp: i64 = g_bo_hp;
+    let mx: i64 = g_bo_max;
+    if (g_bo_id == 0) { return hp > 200 ? 0 : (hp > 100 ? 1 : 2); }
+    if (g_bo_id == 1) { return hp > 333 ? 0 : (hp > 166 ? 1 : 2); }
+    return hp > 490 ? 0 : (hp > 210 ? 1 : 2);
+}
+
+fn fl_boss_hit(d: i64) {
+    if (g_bo_st != 1) { return; }
+    g_bo_hp -= d;
+    g_bo_fl = 3;
+    g_score += d;
+    if (g_bo_hp <= 0) {
+        g_bo_hp = 0;
+        g_bo_st = 2;
+        g_bo_dead_t = 0;
+        fl_bullets_clear();
+        g_score += 1000 * (g_stage + 1);
+        sfx_bossdown();
+    } else if ((g_t & 3) == 0) {
+        sfx_tick();
+    }
+}
+
+// a ring of 16 bullets on a circle of radius 52 around the (clamped) heart: telegraphed for ARM_T ticks, then closing at 0.75 px/t,
+// with a gap of three missing bullets starting at index gk
+fn fl_closing_ring(gk: i64) {
+    let mut cx: i64 = g_px;
+    let mut cy: i64 = g_py;
+    if (cx < 56 * FP) { cx = 56 * FP; }
+    if (cx > 104 * FP) { cx = 104 * FP; }
+    if (cy < 64 * FP) { cy = 64 * FP; }
+    if (cy > 90 * FP) { cy = 90 * FP; }
+    for (let mut k: i64 = 0; k < 16; k += 1) {
+        let rel: i64 = (k - gk + 16) & 15;
+        if (rel < 3) { continue; }
+        let a: i64 = k * 2;
+        let x: i64 = cx + DIRX[a] * 52;
+        let y: i64 = cy + DIRY[a] * 52;
+        fl_bpush(x, y, -DIRX[a] * 3 / 4, -DIRY[a] * 3 / 4, 1, 1, ARM_T + 10, 0, 0, 0);
+    }
+}
+
+fn fl_boss_weathercock(ph: i64, pt: i64) {
+    let x: i64 = g_bo_x - 12 * FP;
+    let y: i64 = g_bo_y;
+    if (ph == 0) {
+        if (pt % 8 == 0) {
+            for (let mut arm: i64 = 0; arm < 4; arm += 1) { fl_bullet_dir(x, y, g_bo_a + arm * 8, 256, 1); }
+            g_bo_a += 1;
+        }
+    } else if (ph == 1) {
+        if (pt % 12 == 0) {
+            fl_bullet_dir(x, y, g_bo_a, 256, 1);
+            fl_bullet_dir(x, y, g_bo_a + 16, 256, 1);
+            g_bo_a += 1;
+        }
+        let m: i64 = pt % 80;
+        if (m == 40 || m == 48 || m == 56) {
+            fl_aim(x, y, 384, true);
+            fl_bullet(x, y, g_ax, g_ay, 1);
+        }
+    } else {
+        g_wind -= 128;
+        if (pt % 90 == 20) {
+            let toward: i64 = fl_dir_of(g_px - x, g_py - y);
+            fl_ring(x, y, 14, 192, g_bo_a, toward, 2);
+            g_bo_a += 1;
+        }
+        let m2: i64 = pt % 120;
+        if (m2 == 70 || m2 == 78 || m2 == 86) {
+            fl_aim(x, y, 384, true);
+            fl_bullet(x, y, g_ax, g_ay, 1);
+        }
+    }
+}
+
+// a curtain: a column of 9 bullets drifting left with a gap of three missing at slot gk (14 px apart; the gap is 42 px)
+fn fl_kite_curtain(n: i64) {
+    let gk: i64 = KB_GAPS[n & 7];
+    for (let mut k: i64 = 0; k < 9; k += 1) {
+        if (k >= gk - 1 && k <= gk + 1) { continue; }
+        fl_bullet(166 * FP, (18 + k * 14) * FP, -256, 0, 1);
+    }
+}
+
+fn fl_boss_kitebinder(ph: i64, pt: i64) {
+    let x: i64 = g_bo_x - 10 * FP;
+    let y: i64 = g_bo_y;
+    if (ph == 0) {
+        if (pt % 100 == 50) { fl_kite_curtain(pt / 100); }
+        if (pt % 100 == 0) {
+            fl_aim(x, y, 320, false);
+            let h: i64 = fl_dir_of(g_ax, g_ay);
+            fl_bullet_dir(x, y, h - 1, 320, 1);
+            fl_bullet_dir(x, y, h + 1, 320, 1);
+        }
+    } else if (ph == 1) {
+        if (pt % 80 == 30) {
+            fl_aim(x, y, 288, true);
+            fl_orb(x, y, g_ax, g_ay, 45, 7, 1, 288, 0);
+        }
+        if (pt % 160 == 100) { fl_kite_curtain(pt / 160 + 3); }
+    } else {
+        if (pt % 100 == 40) { fl_kite_curtain(pt / 100 + 1); }
+        if (pt % 120 == 20) {
+            fl_aim(x, y, 288, true);
+            fl_orb(x, y, g_ax, g_ay, 45, 9, 1, 288, 0);
+        }
+        if (pt % 60 == 0) {
+            fl_aim(x, y, 352, false);
+            let h2: i64 = fl_dir_of(g_ax, g_ay);
+            fl_bullet_dir(x, y, h2 - 1, 352, 1);
+            fl_bullet_dir(x, y, h2 + 1, 352, 1);
+        }
+    }
+}
+
+fn fl_boss_lamplighter(ph: i64, pt: i64) {
+    let x: i64 = g_bo_x - 10 * FP;
+    let y: i64 = g_bo_y;
+    if (ph == 0) {
+        if (pt % 60 == 30) {
+            fl_aim(x, y, 384, false);
+            let h: i64 = fl_dir_of(g_ax, g_ay);
+            for (let mut k: i64 = -2; k <= 2; k += 1) { fl_bullet_dir(x, y, h + k * 2, 384, 1); }
+        }
+        if (pt % 100 == 80) {
+            fl_aim(x, y, 256, false);
+            fl_orb(x, y, g_ax, g_ay, 50, 10, 0, 224, g_bo_a);
+            g_bo_a += 1;
+        }
+    } else if (ph == 1) {
+        g_bl_t = 40;
+        if (pt % 220 == 60) { fl_closing_ring(((pt / 220) * 5) & 15); }
+        if (pt % 90 == 45) {
+            fl_aim(x, y, 352, false);
+            let h2: i64 = fl_dir_of(g_ax, g_ay);
+            for (let mut k: i64 = -1; k <= 1; k += 1) { fl_bullet_dir(x, y, h2 + k * 2, 352, 1); }
+        }
+        if (pt % 140 == 120) {
+            fl_aim(x, y, 256, false);
+            fl_orb(x, y, g_ax, g_ay, 50, 10, 0, 224, g_bo_a);
+            g_bo_a += 1;
+        }
+    } else {
+        g_bl_t = 100;
+        if (pt % 10 == 0) {
+            for (let mut arm: i64 = 0; arm < 3; arm += 1) { fl_bullet_dir(x, y, g_bo_a + arm * 11, 256, 1); }
+            g_bo_a += 1;
+        }
+        if (pt % 14 == 0) {
+            fl_bullet_dir(x, y, 20 - g_bo_a, 224, 1);
+            fl_bullet_dir(x, y, 36 - g_bo_a, 224, 1);
+        }
+        if (pt % 80 == 40) {
+            fl_aim(x, y, 384, false);
+            let h3: i64 = fl_dir_of(g_ax, g_ay);
+            for (let mut k: i64 = -1; k <= 1; k += 1) { fl_bullet_dir(x, y, h3 + k * 2, 384, 1); }
+        }
+    }
+}
+
+fn fl_boss_step() {
+    g_bo_t += 1;
+    if (g_bo_fl > 0) { g_bo_fl -= 1; }
+    if (g_bo_st == 0) {
+        g_bo_x -= 256;
+        if (g_bo_x <= 124 * FP) { g_bo_x = 124 * FP; g_bo_st = 1; g_bo_pt = 0; g_note = 10; g_note_t = 90; }
+        return;
+    }
+    if (g_bo_st == 2) {
+        g_bo_dead_t += 1;
+        if (g_bo_dead_t % 5 == 0) {
+            fl_burst(g_bo_x + (SIN64[(g_bo_dead_t * 5) & 63] / 8) * FP, g_bo_y + (SIN64[(g_bo_dead_t * 7 + 16) & 63] / 10) * FP, 10, FLAME);
+            sfx_kill();
+        }
+        g_shake = 3;
+        if (g_bo_dead_t >= 100) {
+            g_bo_on = false;
+            fl_burst(g_bo_x, g_bo_y, 24, GLOW);
+            g_fs = FS_CLEAR;
+            g_fs_t = 0;
+        }
+        return;
+    }
+    g_bo_y = 77 * FP + SIN64[(g_bo_t / 3) & 63] * 30;
+    if (g_bo_t > BOSS_TIMEOUT) {
+        // the boss leaves: a stage fail, retry from its door
+        g_fs = FS_LOST;
+        g_fs_t = 0;
+        g_over_reason = 1;
+        g_bo_on = false;
+        fl_bullets_clear();
+        music_stop();
+        return;
+    }
+    let ph: i64 = fl_boss_phase();
+    if (ph != g_bo_ph) {
+        g_bo_ph = ph;
+        g_bo_pt = 0;
+        g_note = 10 + ph;
+        g_note_t = 90;
+        g_bl_t = 100;
+        sfx_phase();
+    }
+    g_bo_pt += 1;
+    if (g_bo_pt < 40) { return; }
+    let pt: i64 = g_bo_pt - 40;
+    if (g_bo_id == 0) { fl_boss_weathercock(ph, pt); }
+    else if (g_bo_id == 1) { fl_boss_kitebinder(ph, pt); }
+    else { fl_boss_lamplighter(ph, pt); }
+}
+// --- end import: bosses.ember ---
+// --- begin import: render.ember ---
+// SPIRE FLIGHT - drawing: the three skies (each with its own parallax layers), the spires and chains, the enemies, the bosses, Romi,
+// the bullets, the HUD and the flight screens. Backgrounds draw with light(-1) so a storm can dim them; everything that can hurt
+// or help, and the HUD, draws at light(100) so nothing goes dark (plan 5.2).
+
+fn rd_hash(i: i64) -> i64 {
+    return ((i * 7919 + 13) * 31337 >> 3) & 255;
+}
+
+// a layer of towers: width tw, scrolled sc pixels, base at y=base, heights hmin..hmin+hvar
+fn rd_towers(sc: i64, tw: i64, base: i64, hmin: i64, hvar: i64, col: i64, edge: i64, win: i64) {
+    let first: i64 = sc / tw;
+    for (let mut k: i64 = 0; k < 160 / tw + 2; k += 1) {
+        let idx: i64 = first + k;
+        let x: i64 = idx * tw - sc;
+        let h: i64 = hmin + (rd_hash(idx) % (hvar + 1));
+        color(col);
+        rect(x, base - h, tw - 1, h);
+        color(edge);
+        rect(x, base - h, 1, h);
+        rect(x + tw - 2, base - h, 1, 1);
+        // a peaked cap on every other tower
+        if ((rd_hash(idx + 5) & 1) == 0) {
+            color(col);
+            rect(x + 2, base - h - 3, tw - 5, 3);
+            rect(x + 4, base - h - 6, tw - 9, 3);
+        }
+        if (win != 0 && (rd_hash(idx + 9) & 3) != 0) {
+            color(win);
+            rect(x + tw / 2 - 1, base - h + 5, 2, 3);
+        }
+    }
+}
+
+fn rd_cloud(x: i64, y: i64, w: i64, col: i64) {
+    color(col);
+    rect(x, y, w, 3);
+    rect(x + 3, y - 2, w - 7, 2);
+    rect(x + 6, y + 3, w - 12, 2);
+}
+
+fn rd_sky(stage: i64) {
+    let sc: i64 = g_scroll;
+    light(-1);
+    if (stage == 0) {
+        backlight(100);
+        cls(NIGHT);
+        for (let mut i: i64 = 0; i < 28; i += 1) {
+            let x: i64 = ((i * 53 + 17) % 200 - sc / 4) % 200;
+            let xx: i64 = x < 0 ? x + 200 : x;
+            if (xx < 160) {
+                color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+                rect(xx, AREA_TOP + (i * 29 + 5) % 70, 1, 1);
+            }
+        }
+        // the moon: a crescent
+        color(FROST);
+        circ(124, 30, 11);
+        color(MIST);
+        circ(121, 27, 3);
+        circ(128, 34, 2);
+        color(NIGHT);
+        circ(131, 25, 8);
+        // clouds at a quarter speed
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let cx: i64 = ((i * 71 + 20) - sc / 4) % 280;
+            rd_cloud((cx < -50 ? cx + 280 : cx) - 20, 40 + (i * 23) % 50, 38, DUSK);
+        }
+        rd_towers(sc / 2, 18, 144, 40, 34, DUSK, SLATE, 0);
+        rd_towers(sc * 3 / 4, 24, 150, 22, 24, SLATE, STEEL, GLOW);
+    } else if (stage == 1) {
+        backlight(100);
+        cls(DUSK);
+        color(CINDER);
+        rect(0, 36, 160, 100);
+        color(EMBER);
+        rect(0, 62, 160, 74);
+        color(FLAME);
+        rect(0, 92, 160, 44);
+        color(BLAZE);
+        rect(0, 112, 160, 24);
+        // a low sun behind the spires
+        color(AMBER);
+        circ(100, 112, 22);
+        color(GLOW);
+        circ(100, 112, 14);
+        // lanterns drifting up (cosmetic)
+        for (let mut i: i64 = 0; i < 14; i += 1) {
+            let lx: i64 = ((i * 37 + 11) - sc / 3) % 180;
+            let lxx: i64 = lx < 0 ? lx + 180 : lx;
+            let ly: i64 = AREA_TOP + 120 - ((i * 53 + sc / 5) % 110);
+            color(CINDER);
+            rect(lxx - 1, ly - 2, 4, 5);
+            color(GLOW);
+            rect(lxx, ly - 1, 2, 3);
+        }
+        rd_towers(sc / 2, 22, 144, 36, 40, CINDER, EMBER, 0);
+        rd_towers(sc * 3 / 4, 26, 150, 20, 26, VOID, CINDER, GLOW);
+    } else {
+        backlight(g_bl < 100 ? g_bl : 100);
+        cls(g_flash > 1 ? FROST : NIGHT);
+        if (g_flash <= 1) {
+            for (let mut i: i64 = 0; i < 5; i += 1) {
+                let cx: i64 = ((i * 67 + 10) - sc / 3) % 260;
+                rd_cloud((cx < -50 ? cx + 260 : cx) - 20, AREA_TOP + 4 + (i * 17) % 30, 54, DUSK);
+            }
+            rd_towers(sc / 2, 20, 144, 44, 36, DUSK, SLATE, 0);
+            rd_towers(sc * 3 / 4, 24, 150, 24, 26, SLATE, STEEL, AMBER);
+        }
+    }
+}
+
+// rain, drawn over everything but the HUD in the storm
+fn rd_rain() {
+    light(100);
+    color(FOG);
+    for (let mut i: i64 = 0; i < 36; i += 1) {
+        let x: i64 = (i * 37 + g_scroll * 3) % 175 - 5;
+        let y: i64 = AREA_TOP + (i * 29 + g_scroll * 6) % 134;
+        line(x, y, x - 2, y + 4);
+    }
+}
+
+fn rd_hazards() {
+    light(100);
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == 0) { continue; }
+        let x: i64 = g_hx[i] / FP;
+        let y: i64 = g_hy[i];
+        let w: i64 = g_hw[i];
+        let h: i64 = g_hh[i];
+        if (k == HZ_WALL) {
+            if (y == AREA_TOP) {
+                // a chain: links down from the top
+                for (let mut r: i64 = 0; r < h; r += 3) {
+                    color(((r / 3) & 1) == 0 ? STEEL : MIST);
+                    rect(x, y + r, w, 2);
+                    color(VOID);
+                    rect(x, y + r + 2, w, 1);
+                }
+            } else {
+                color(VOID);
+                rect(x - 1, y - 1, w + 2, h + 2);
+                color(STEEL);
+                rect(x, y, w, h);
+                color(MIST);
+                rect(x, y, 1, h);
+                rect(x, y, w, 2);
+                color(SLATE);
+                rect(x + w - 3, y + 2, 3, h - 2);
+                color(VOID);
+                for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, y + r, 2, 4); }
+            }
+        } else if (k == HZ_BEAM) {
+            let t: i64 = g_ht[i];
+            if (t < 60) {
+                // the warning: a thin line, a blinking frame closing in
+                color(((t / 4) & 1) == 0 ? FLAME : MIST);
+                rect(x + w / 2, y, 1, h);
+                if (t > 20) { rectb(x, y, w, h); }
+                color(AMBER);
+                rect(x + w / 2 - 1, y + 2, 3, 3);
+            } else {
+                color(SPARK);
+                rect(x, y, w, h);
+                color(GLOW);
+                rect(x - 1, y, 1, h);
+                rect(x + w, y, 1, h);
+                color(FROST);
+                rect(x + w / 2 - 1, y, 2, h);
+            }
+        } else {
+            // a gust lane: streaks sliding left, in the lane's band only
+            color(MIST);
+            for (let mut s: i64 = 0; s < 7; s += 1) {
+                let sx: i64 = 160 - (g_scroll * 3 + s * 31 + i * 17) % 190;
+                let sy: i64 = y + (s * 13 + i * 7) % h;
+                rect(sx, sy, 8 + (s & 3) * 2, 1);
+            }
+        }
+    }
+}
+
+fn rd_enemy(i: i64) {
+    let k: i64 = g_ek[i];
+    let x: i64 = g_ex[i] / FP;
+    let y: i64 = g_ey[i] / FP;
+    let fr: i64 = (g_et[i] / 8) & 1;
+    let mut id: i64 = 0;
+    let mut w: i64 = 10;
+    let mut h: i64 = 8;
+    if (k == EK_KITE) { id = S_KITE + fr; w = 10; h = 8; }
+    else if (k == EK_DUST) { id = S_DUST + fr; w = 10; h = 8; }
+    else if (k == EK_SPOUT) { id = S_SPOUT; w = 11; h = 10; }
+    else if (k == EK_POD) { id = S_POD + fr; w = 10; h = 10; }
+    else if (k == EK_BELL) { id = S_BELL + fr; w = 8; h = 7; }
+    else if (k == EK_CHAIN) { id = S_CHAIN + fr; w = 8; h = 8; }
+    else if (k == EK_CLOUD) { id = S_CLOUD + fr; w = 16; h = 8; }
+    else if (k == EK_THIM) { id = S_THIM + fr; w = 9; h = 8; }
+    else if (k == EK_LAMP) { id = S_LAMP; w = 8; h = 10; }
+    else { id = S_GILT + fr; w = 9; h = 8; }
+    if (k == EK_CHAIN) {
+        // the lamp's chain is drawn by the hazard; a lit core pulses
+        color(((g_et[i] / 6) & 1) == 0 ? GLOW : AMBER);
+    }
+    if (g_ef[i] > 0) {
+        for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); }
+    }
+    spr(id, x - w / 2, y - h / 2, 0);
+    palreset();
+}
+
+fn rd_enemies() {
+    light(100);
+    for (let mut i: i64 = 0; i < NE; i += 1) {
+        if (g_ek[i] != 0) { rd_enemy(i); }
+    }
+}
+
+fn rd_pickups() {
+    light(100);
+    for (let mut i: i64 = 0; i < NK; i += 1) {
+        if (g_kt[i] <= 0) { continue; }
+        let x: i64 = g_kx[i] / FP;
+        let y: i64 = g_ky[i] / FP;
+        color(VOID);
+        circ(x, y, 7);
+        color(((g_kt[i] / 8) & 1) == 0 ? GLOW : AMBER);
+        circb(x, y, 7);
+        spr(S_PK + g_kk[i] - 1, x - 4, y - 4, 0);
+    }
+}
+
+fn rd_bullets() {
+    light(100);
+    let bs: i64[] = g_bs[..];
+    let bx: i64[] = g_bx[..];
+    let by: i64[] = g_by[..];
+    let bk: i64[] = g_bk[..];
+    let bt: i64[] = g_bt[..];
+    let n: i64 = g_bn;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let s: i64 = bs[i];
+        let x: i64 = bx[i] / FP;
+        let y: i64 = by[i] / FP;
+        if (s == 1) {
+            // a telegraph: an outline, harmless
+            color(((bt[i] / 3) & 1) == 0 ? MIST : FLAME);
+            rectb(x - 2, y - 2, 5, 5);
+        } else if (bk[i] == 2) {
+            color(VOID);
+            circ(x, y, 4);
+            color(BLAZE);
+            circ(x, y, 3);
+            color(GLOW);
+            circ(x, y, 1);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        } else {
+            color(VOID);
+            rect(x - 2, y - 2, 5, 5);
+            color(FLAME);
+            rect(x - 1, y - 1, 3, 3);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        }
+    }
+}
+
+fn rd_bolts() {
+    light(100);
+    let rl: i64[] = g_rl[..];
+    let rx: i64[] = g_rx[..];
+    let ry: i64[] = g_ry[..];
+    let rk: i64[] = g_rk[..];
+    for (let mut i: i64 = 0; i < NR; i += 1) {
+        if (rl[i] == 0) { continue; }
+        let x: i64 = rx[i] / FP;
+        let y: i64 = ry[i] / FP;
+        if (rk[i] == 2) {
+            color(MIST);
+            rect(x - 9, y - 1, 18, 3);
+            color(SPARK);
+            rect(x - 7, y, 14, 1);
+        } else {
+            color(AMBER);
+            rect(x - 2, y, 5, 1);
+            color(GLOW);
+            rect(x - 1, y - 1, 3, 3);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        }
+    }
+}
+
+fn rd_particles() {
+    light(100);
+    let ql: i64[] = g_ql[..];
+    let qx: i64[] = g_qx[..];
+    let qy: i64[] = g_qy[..];
+    let qc: i64[] = g_qc[..];
+    for (let mut i: i64 = 0; i < NQ; i += 1) {
+        if (ql[i] <= 0) { continue; }
+        color(qc[i]);
+        rect(qx[i] / FP, qy[i] / FP, ql[i] > 6 ? 2 : 1, ql[i] > 6 ? 2 : 1);
+    }
+}
+
+fn rd_romi() {
+    light(100);
+    let x: i64 = g_px / FP;
+    let y: i64 = g_py / FP;
+    // fireflies trail behind
+    for (let mut f: i64 = 0; f < g_pfly; f += 1) {
+        let n: i64 = (g_trn - 10 - f * 10) & 31;
+        spr(S_FIRE + ((g_t / 6) & 1), g_trx[n] / FP + 2 - 3, g_try[n] / FP - 3 + (f == 0 ? -4 : 5), 0);
+    }
+    let blink: bool = g_pinv > 0 && g_pbt == 0 && ((g_pinv / 3) & 1) == 0;
+    if (g_fs == FS_LOST) { return; }
+    if (!blink) {
+        let fr: i64 = g_pface == 1 ? 7 : (((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2));
+        spr(g_pinv > 60 && g_pbt == 0 ? 11 : fr, x - 6, y - 6, 0);
+    }
+    if (g_pbt > 0) {
+        let r: i64 = (BLOOM_T - g_pbt) * 3;
+        color(GLOW);
+        circb(x, y, r);
+        color(SPARK);
+        circb(x, y, r > 6 ? r - 6 : 0);
+    }
+    // the hitbox is always shown: a pulsing pixel pair at the heart
+    color(((g_t / 8) & 1) == 0 ? SPARK : GLOW);
+    rect(x - 1, y - 1, 2, 2);
+}
+
+// ---- bosses (drawn from primitives; hp bar and flash) ----
+fn rd_boss_flash() {
+    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+}
+
+fn rd_weathercock(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    // the pole and the crossed arms of the vane (they spin)
+    color(VOID); rect(x - 2, y - 17, 5, 36);
+    color(STEEL); rect(x - 1, y - 16, 3, 34);
+    let a: i64 = (t / 3) & 31;
+    color(MIST);
+    line(x + DIRX[a] / 12, y + 14 + DIRY[a] / 40, x - DIRX[a] / 12, y + 14 - DIRY[a] / 40);
+    line(x + DIRX[(a + 8) & 31] / 12, y + 14 + DIRY[(a + 8) & 31] / 40, x - DIRX[(a + 8) & 31] / 12, y + 14 - DIRY[(a + 8) & 31] / 40);
+    // the bird: tail fan, body, wing, head, comb, beak
+    rd_boss_flash();
+    color(VOID); circ(x - 1, y + 1, 11);
+    color(EMBER); circ(x - 1, y + 1, 10);
+    color(FLAME); circ(x - 2, y, 7);
+    color(BLAZE); circ(x - 3, y - 1, 3);
+    let wf: i64 = ((t / 6) & 1) == 0 ? -3 : 3;
+    color(AMBER); line(x + 4, y - 3, x + 14, y - 7 + wf); line(x + 4, y, x + 16, y - 2 + wf); line(x + 4, y + 3, x + 15, y + 3 + wf);
+    color(GLOW); line(x + 6, y - 2, x + 15, y - 5 + wf);
+    color(VOID); circ(x - 11, y - 8, 6);
+    color(FLAME); circ(x - 11, y - 8, 5);
+    color(AMBER); rect(x - 16, y - 9, 5, 2); rect(x - 17, y - 8, 2, 2);
+    color(SPARK); rect(x - 12, y - 10, 2, 2);
+    color(VOID); rect(x - 12, y - 10, 1, 1);
+    color(EMBER); rect(x - 13, y - 15, 2, 3); rect(x - 10, y - 16, 2, 4); rect(x - 7, y - 15, 2, 3);
+    palreset();
+}
+
+fn rd_kitebinder(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a hooded figure with a cloak of folded paper
+    color(VOID); rect(x - 10, y - 6, 22, 24);
+    color(CINDER); rect(x - 9, y - 5, 20, 22);
+    color(EMBER); rect(x - 7, y + 2, 16, 14);
+    color(FLAME); rect(x - 5, y + 7, 12, 8);
+    color(VOID); circ(x, y - 11, 8);
+    color(CINDER); circ(x, y - 11, 7);
+    color(AMBER); rect(x - 4, y - 12, 9, 4);
+    color(VOID); rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    color(SPARK); rect(x - 2, y - 11, 1, 1); rect(x + 2, y - 11, 1, 1);
+    // three kites on strings, circling
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let a: i64 = (t / 4 + k * 11) & 31;
+        let kx: i64 = x + DIRX[a] / 7;
+        let ky: i64 = y - 6 + DIRY[a] / 9;
+        color(MIST);
+        line(x, y - 2, kx, ky);
+        color(VOID); rect(kx - 5, ky - 5, 11, 11);
+        color(k == 1 ? GLOW : (k == 2 ? BLAZE : AMBER));
+        line(kx, ky - 5, kx + 5, ky); line(kx + 5, ky, kx, ky + 5); line(kx, ky + 5, kx - 5, ky); line(kx - 5, ky, kx, ky - 5);
+        rect(kx - 2, ky - 2, 5, 5);
+        color(EMBER);
+        rect(kx, ky - 1, 1, 3);
+        rect(kx - 1, ky, 3, 1);
+    }
+    palreset();
+}
+
+fn rd_lamplighter(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a tall grey figure: robe, hood, a snuffer on a long pole
+    color(VOID); rect(x - 9, y - 4, 20, 26);
+    color(STEEL); rect(x - 8, y - 3, 18, 24);
+    color(SLATE); rect(x - 6, y + 4, 14, 17);
+    color(DUSK); rect(x - 6, y + 17, 14, 4);
+    color(VOID); circ(x + 1, y - 10, 8);
+    color(FOG); circ(x + 1, y - 10, 7);
+    color(STEEL); circ(x + 1, y - 10, 5);
+    color(VOID); rect(x - 3, y - 12, 7, 5);
+    color(g_bo_ph == 1 ? AMBER : MIST);
+    rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    let sw: i64 = SIN64[(t / 2) & 63] / 40;
+    color(VOID); line(x - 6, y + 4, x - 32, y - 14 + sw); line(x - 6, y + 5, x - 32, y - 13 + sw);
+    color(MIST); line(x - 6, y + 3, x - 32, y - 15 + sw);
+    // the snuffer: a cone at the pole's tip
+    color(VOID); rect(x - 38, y - 22 + sw, 9, 9);
+    color(FOG); rect(x - 37, y - 21 + sw, 7, 7);
+    color(MIST); rect(x - 37, y - 21 + sw, 7, 2);
+    palreset();
+}
+
+fn rd_boss() {
+    if (!g_bo_on) { return; }
+    light(100);
+    let x: i64 = g_bo_x / FP;
+    let y: i64 = g_bo_y / FP;
+    if (g_bo_st == 2 && ((g_bo_dead_t / 2) & 1) == 0) { return; }
+    if (g_bo_id == 0) { rd_weathercock(x, y); }
+    else if (g_bo_id == 1) { rd_kitebinder(x, y); }
+    else { rd_lamplighter(x, y); }
+}
+
+// ---- the HUD ----
+fn rd_text_score(x: i64, y: i64, v: i64) {
+    color(FROST);
+    cursor(x, y);
+    numz(v, 6);
+}
+
+fn rd_hud() {
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, AREA_TOP);
+    color(DUSK);
+    rect(0, AREA_TOP - 1, 160, 1);
+    rd_text_score(2, 2, g_score);
+    // lives: Romi's hearts; blooms: stars
+    for (let mut i: i64 = 0; i < g_plives; i += 1) { spr(14, 34 + i * 8, 1, 0); }
+    for (let mut i: i64 = 0; i < g_pbloom; i += 1) { spr(S_PK + 4, 76 + i * 8, 1, 0); }
+    // the weapon: its pictograph and level pips; fireflies
+    spr(S_PK + g_pwep, 120, 1, 0);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(i < g_plvl ? GLOW : SLATE);
+        rect(130 + i * 3, 3, 2, 4);
+    }
+    for (let mut i: i64 = 0; i < g_pfly; i += 1) { color(GLOW); rect(142 + i * 4, 4, 2, 2); color(AMBER); rect(142 + i * 4, 6, 2, 1); }
+    // the goal bar: the stage's progress to its boss, then the boss's strength
+    if (g_bo_on) {
+        color(SLATE);
+        rect(0, AREA_TOP - 3, 160, 2);
+        color(g_bo_fl > 0 ? SPARK : FLAME);
+        rect(0, AREA_TOP - 3, g_bo_hp * 160 / g_bo_max, 2);
+    } else {
+        color(SLATE);
+        rect(0, AREA_TOP - 2, 160, 1);
+        color(g_cp >= 1 ? AMBER : GLOW);
+        let mut w: i64 = g_st_t * 160 / STAGE_LEN;
+        if (w > 160) { w = 160; }
+        rect(0, AREA_TOP - 2, w, 1);
+        color(FROST);
+        rect(79, AREA_TOP - 3, 1, 3);
+    }
+}
+
+fn rd_banner(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    color(VOID);
+    rect(ui_cx(w) - 3, y - 2, w + 6, 9);
+    ui_text_c(s, y, col);
+}
+
+fn rd_note() {
+    if (g_note_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    if (g_note == 1) { rd_banner("CHECKPOINT", 24, GLOW); }
+    else if (g_note == 10) {
+        if (g_bo_id == 0) { rd_banner("THE WEATHERCOCK", 24, FLAME); }
+        else if (g_bo_id == 1) { rd_banner("THE KITEBINDER", 24, FLAME); }
+        else { rd_banner("THE GREY LAMPLIGHTER", 24, FLAME); }
+    } else if (g_note == 11) {
+        if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
+        else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
+    } else if (g_note == 12) {
+        if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
+        else { rd_banner("THE LAST STAND", 24, AMBER); }
+    }
+}
+
+fn rd_stage_name(stage: i64, y: i64, col: i64) {
+    if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
+    else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
+    else { ui_text_c("STORM CROWN", y, col); }
+}
+
+fn rd_stage_goal(stage: i64, y: i64) {
+    if (stage == 0) { ui_text_c("GOAL: BREAK THE WEATHERCOCK", y, FROST); ui_text_c("ON THE TALLEST SPIRE", y + 8, FOG); }
+    else if (stage == 1) { ui_text_c("GOAL: CATCH THE KITEBINDER", y, FROST); ui_text_c("BEFORE ITS STRINGS CATCH YOU", y + 8, FOG); }
+    else { ui_text_c("GOAL: SNUFF THE GREY LAMPLIGHTER", y, FROST); ui_text_c("AND LIGHT THE LAST SPIRE", y + 8, FOG); }
+}
+
+fn rd_cp_name(cp: i64, y: i64, col: i64) {
+    if (cp == 0) { ui_text_c("THE START", y, col); }
+    else if (cp == 1) { ui_text_c("THE MIDWAY CHECKPOINT", y, col); }
+    else { ui_text_c("THE BOSS DOOR", y, col); }
+}
+
+fn rd_overlay() {
+    light(100);
+    if (g_fs == FS_CARD) {
+        ui_panel(10, 40, 140, 62, SLATE);
+        ui_text_shadow_c("STAGE", 46, AMBER, VOID);
+        color(GLOW);
+        cursor(ui_cx(4) + 22, 46);
+        num(g_stage + 1);
+        rd_stage_name(g_stage, 58, GLOW);
+        rd_stage_goal(g_stage, 72);
+        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
+    } else if (g_fs == FS_WARN) {
+        if (((g_fs_t / 10) & 1) == 0) {
+            color(VOID);
+            rect(30, 56, 100, 28);
+            color(FLAME);
+            rectb(30, 56, 100, 28);
+            ui_text_c("WARNING", 60, FLAME);
+        }
+        if (g_stage == 0) { ui_text_c("THE WEATHERCOCK TURNS", 72, AMBER); }
+        else if (g_stage == 1) { ui_text_c("THE KITEBINDER DRAWS NEAR", 72, AMBER); }
+        else { ui_text_c("THE GREY LAMPLIGHTER", 72, AMBER); }
+    } else if (g_fs == FS_PAUSE) {
+        ui_panel(30, 44, 100, 56, SLATE);
+        ui_text_c("PAUSED", 48, GLOW);
+        ui_menu_row("RESUME", 62, g_row == 0);
+        ui_menu_row("RESTART CHECKPOINT", 72, g_row == 1);
+        ui_menu_row("LEAVE THE STAGE", 82, g_row == 2);
+    } else if (g_fs == FS_LOST) {
+        if (g_fs_t > 20) {
+            ui_panel(14, 38, 132, 70, EMBER);
+            ui_text_c(g_over_reason == 1 ? "THE BOSS FLEW OFF" : "OUT OF LIVES", 44, FLAME);
+            ui_text_c("TRY AGAIN FROM", 56, FOG);
+            rd_cp_name(g_cp, 64, GLOW);
+            if (g_fs_t > 50) {
+                ui_text_c("A: CONTINUE", 82, FROST);
+                ui_text_c("B: STAGE SELECT", 92, FOG);
+            }
+        }
+    } else if (g_fs == FS_CLEAR) {
+        if (g_fs_t > 20) {
+            ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
+        }
+    }
+}
+
+fn rd_frame() {
+    let sx: i64 = 0;
+    let sy: i64 = 0;
+    rd_sky(g_stage);
+    if (g_shake > 0 && sv_field(SAV_OPTIONS, 5, 1) == 0) { camera((g_t & 1) == 0 ? 1 : -1, (g_t & 2) == 0 ? 1 : -1); } else { camera(0, 0); }
+    rd_hazards();
+    rd_pickups();
+    rd_enemies();
+    rd_boss();
+    rd_bolts();
+    rd_romi();
+    rd_bullets();
+    rd_particles();
+    camera(0, 0);
+    if (g_stage == 2) { rd_rain(); }
+    rd_hud();
+    rd_note();
+    rd_overlay();
+}
+// --- end import: render.ember ---
+// --- begin import: screens.ember ---
+// SPIRE FLIGHT - the screens around the flight: the title, its options and the erase check, the story, the stage select, the gift
+// choice before a stage, the stage result and the ending. Each has a tick (input and state) and a draw.
+
+// title rows: what the menu holds is built per draw from the save (no row that does nothing)
+const R_NEW: i64 = 0;
+const R_CONT: i64 = 1;
+const R_OPT: i64 = 2;
+const R_SCORE: i64 = 3;
+
+global g_rows: i64[4] = [0, 0, 0, 0];
+global g_nrows: i64 = 0;
+global g_opt_row: i64 = 0;
+global g_story_n: i64 = 0;
+
+fn title_build_rows() {
+    g_nrows = 0;
+    g_rows[g_nrows] = R_NEW;
+    g_nrows += 1;
+    if (sv_has_progress()) { g_rows[g_nrows] = R_CONT; g_nrows += 1; }
+    g_rows[g_nrows] = R_OPT;
+    g_nrows += 1;
+    if (lb_available() != 0) { g_rows[g_nrows] = R_SCORE; g_nrows += 1; }
+}
+
+fn title_enter() {
+    g_scr = SC_MENU;
+    title_build_rows();
+    g_row = sv_has_progress() ? 1 : 0;
+    g_erase_yes = false;
+    g_erase_hold = 0;
+}
+
+fn title_new_game() {
+    sv_new_game();
+    sv_commit();
+    g_run_score = 0;
+    g_run_cont = 0;
+    g_stage = 0;
+    mode_enter(M_STORY, 0);
+}
+
+fn title_tick() {
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_scr == SC_OPTIONS) { title_options_tick(); return; }
+    if (g_scr == SC_ERASE) { title_erase_tick(); return; }
+    title_build_rows();
+    if (in_press(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_row = (g_row + dy + g_nrows) % g_nrows; ui_sfx_move(); }
+    if (g_row >= g_nrows) { g_row = 0; }
+    if (in_ok()) {
+        let r: i64 = g_rows[g_row];
+        ui_sfx_ok();
+        if (r == R_NEW) {
+            if (sv_has_progress()) { g_scr = SC_ERASE; g_erase_hold = 0; g_erase_yes = false; } else { title_new_game(); }
+        } else if (r == R_CONT) {
+            g_sel = sv_cleared();
+            if (g_sel >= NSTAGES) { g_sel = NSTAGES - 1; }
+            g_run_score = 0;
+            g_run_cont = 0;
+            mode_enter(M_SELECT, 0);
+        } else if (r == R_OPT) {
+            g_scr = SC_OPTIONS;
+            g_opt_row = 0;
+        } else {
+            lb_ui_open_browse(0);
+        }
+    }
+}
+
+fn title_options_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_opt_row = (g_opt_row + dy + 3) % 3; ui_sfx_move(); }
+    let dx: i64 = in_menu_dx();
+    if (g_opt_row == 0 && dx != 0) {
+        let mut v: i64 = sv_volume() + dx;
+        if (v < 0) { v = 0; }
+        if (v > 15) { v = 15; }
+        sv_set_field(SAV_OPTIONS, 0, 15, v);
+        music_volume(v);
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (g_opt_row == 1 && (dx != 0 || in_press(BTN_A))) {
+        sv_set_field(SAV_OPTIONS, 5, 1, 1 - sv_field(SAV_OPTIONS, 5, 1));
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (g_opt_row == 2 && in_press(BTN_A)) {
+        g_scr = SC_ERASE;
+        g_erase_hold = 0;
+        g_erase_yes = true;
+        ui_sfx_ok();
+    }
+    if (in_cancel()) { g_scr = SC_MENU; ui_sfx_back(); }
+}
+
+// ERASE: hold A for a second to clear the whole save (B or letting go cancels); from NEW GAME it then starts the story
+fn title_erase_tick() {
+    if (in_cancel()) { g_scr = g_erase_yes ? SC_OPTIONS : SC_MENU; g_erase_hold = 0; ui_sfx_back(); return; }
+    if (in_held(BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold >= 60) {
+            g_erase_hold = 0;
+            if (g_erase_yes) {
+                sv_clear();
+                sv_commit();
+                g_scr = SC_MENU;
+                title_build_rows();
+                g_row = 0;
+                ui_sfx_back();
+            } else {
+                title_new_game();
+            }
+        }
+    } else { g_erase_hold = 0; }
+}
+
+fn title_draw() {
+    ui_backdrop();
+    // Romi flies over the castle
+    let fx: i64 = 20 + (g_t / 2) % 150;
+    spr(((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2), fx, 38 + SIN64[(g_t / 3) & 63] / 40, 0);
+    light(100);
+    textscale(2);
+    ui_text_shadow_c("SPIRE FLIGHT", 8, GLOW, EMBER);
+    textscale(1);
+    ui_text_c("A ROMI TALE", 26, MIST);
+    if (g_scr == SC_MENU) {
+        ui_panel(26, 98, 108, 14 + g_nrows * 10, SLATE);
+        for (let mut i: i64 = 0; i < g_nrows; i += 1) {
+            let r: i64 = g_rows[i];
+            if (r == R_NEW) { ui_menu_row("NEW GAME", 104 + i * 10, g_row == i); }
+            else if (r == R_CONT) { ui_menu_row("CONTINUE", 104 + i * 10, g_row == i); }
+            else if (r == R_OPT) { ui_menu_row("OPTIONS", 104 + i * 10, g_row == i); }
+            else { ui_menu_row("SCOREBOARD", 104 + i * 10, g_row == i); }
+        }
+        if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
+        else { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+    } else if (g_scr == SC_OPTIONS) {
+        ui_panel(20, 80, 120, 52, SLATE);
+        ui_text_c("OPTIONS", 84, GLOW);
+        ui_menu_row("MUSIC", 96, g_opt_row == 0);
+        color(FROST);
+        cursor(112, 96);
+        num(sv_volume());
+        ui_menu_row(sv_field(SAV_OPTIONS, 5, 1) == 1 ? "SHAKE: OFF" : "SHAKE: ON", 106, g_opt_row == 1);
+        ui_menu_row("ERASE SAVE", 116, g_opt_row == 2);
+        ui_text_c("B: BACK", 126, FOG);
+    } else {
+        ui_panel(14, 80, 132, 50, FLAME);
+        ui_text_c(g_erase_yes ? "ERASE THE SAVE?" : "START OVER?", 84, FLAME);
+        ui_text_c("ALL PROGRESS IS LOST", 96, FROST);
+        ui_text_c("HOLD A TO CONFIRM   B: BACK", 108, FOG);
+        color(SLATE);
+        rect(40, 120, 80, 4);
+        color(FLAME);
+        rect(40, 120, g_erase_hold * 80 / 60, 4);
+    }
+}
+
+// ---- the story: typed out, START skips, A advances ----
+fn story_tick() {
+    g_scene_t += 1;
+    g_story_n = g_scene_t / 2;
+    if ((g_scene_t & 3) == 0 && g_story_n < 200) { ui_sfx_type(); }
+    if (in_press(START)) { mode_enter(M_BOON, 0); return; }
+    if (in_ok() && g_scene_t > 30) {
+        if (g_scene_t < 260) { g_scene_t = 300; } else { mode_enter(M_BOON, 0); }
+    }
+}
+
+fn story_draw() {
+    ui_backdrop();
+    light(100);
+    ui_panel(6, 6, 148, 82, SLATE);
+    let mut n: i64 = g_story_n;
+    n = ui_typed_line("THE GLOAM HAS HUSHED THE CASTLE.", n, 12, 12);
+    n = ui_typed_line("ITS HERALDS SNUFF THE LANTERNS ON", n, 12, 22);
+    n = ui_typed_line("THE SPIRES, ONE BY ONE, AND EVERY", n, 12, 32);
+    n = ui_typed_line("DARK SPIRE LETS MORE GREY IN.", n, 12, 42);
+    n = ui_typed_line("ROMI TAKES TO THE NIGHT AIR:", n, 12, 56);
+    n = ui_typed_line("THREE SPIRES, THREE HERALDS,", n, 12, 66);
+    n = ui_typed_line("THEN THE GREY LAMPLIGHTER.", n, 12, 76);
+    spr(((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2), 74, 92 + SIN64[(g_t / 3) & 63] / 40, 0);
+    ui_text_c("A: ON   START: SKIP", 134, FOG);
+}
+
+// ---- the stage select ----
+fn select_unlocked(st: i64) -> bool {
+    return st <= sv_cleared();
+}
+
+fn select_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        let mut s: i64 = (g_sel + dy + NSTAGES) % NSTAGES;
+        g_sel = s;
+        ui_sfx_move();
+    }
+    if (in_cancel()) { mode_enter(M_TITLE, 0); return; }
+    if (in_ok()) {
+        if (select_unlocked(g_sel)) { g_stage = g_sel; g_boon_sel = 0; mode_enter(M_BOON, 0); ui_sfx_ok(); }
+        else { ui_sfx_deny(); }
+    }
+}
+
+fn select_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("CHOOSE A SPIRE", 6, GLOW, VOID);
+    for (let mut i: i64 = 0; i < NSTAGES; i += 1) {
+        let y: i64 = 22 + i * 26;
+        let open: bool = select_unlocked(i);
+        ui_panel(8, y, 144, 23, g_sel == i ? AMBER : SLATE);
+        color(open ? FROST : FOG);
+        cursor(14, y + 4);
+        text("STAGE ");
+        num(i + 1);
+        if (open) {
+            color(GLOW);
+            cursor(14, y + 12);
+        } else {
+            color(SLATE);
+            cursor(14, y + 12);
+        }
+        if (open) {
+            if (i == 0) { text("MOONRISE BATTLEMENTS"); } else if (i == 1) { text("LANTERN SPIRES"); } else { text("STORM CROWN"); }
+        } else { text("LOCKED: CLEAR STAGE "); num(i); }
+        // stars and the best score
+        for (let mut s: i64 = 0; s < 3; s += 1) {
+            if (open && sv_stars(i) > s) { spr(S_PK + 4, 112 + s * 9, y + 3, 0); }
+            else { color(SLATE); rect(115 + s * 9, y + 6, 3, 3); }
+        }
+        if (open && g_sv[SAV_BEST + i] > 0) {
+            color(FOG);
+            cursor(112, y + 13);
+            numz(g_sv[SAV_BEST + i], 6);
+        }
+    }
+    if (sv_cleared() >= NSTAGES) { ui_text_c("ALL SPIRES LIT. FLY ANY AGAIN.", 104, GLOW); }
+    else { ui_text_c("NEXT: STAGE ", 104, AMBER); color(AMBER); cursor(ui_cx(textw("NEXT: STAGE 1")) + 48, 104); num(sv_cleared() + 1); }
+    ui_text_c("TOTAL BEST", 116, FOG);
+    color(FROST);
+    cursor(ui_cx(24), 124);
+    numz(sv_total(), 6);
+    ui_text_c("A: FLY   B: TITLE", 136, FOG);
+}
+
+// ---- the gift: one pick before every stage ----
+fn boon_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_boon_sel = (g_boon_sel + dy + 3) % 3; ui_sfx_move(); }
+    if (in_cancel()) { mode_enter(M_SELECT, 0); return; }
+    if (in_ok()) {
+        g_boon = g_boon_sel + 1;
+        ui_sfx_ok();
+        mode_enter(M_FLY, 0);
+    }
+}
+
+fn boon_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("A GIFT FOR THE NIGHT", 6, GLOW, VOID);
+    rd_stage_name(g_stage, 18, FOG);
+    ui_panel(8, 30, 144, 22, g_boon_sel == 0 ? AMBER : SLATE);
+    spr(14, 14, 34, 0);
+    ui_text_c("A DEWDROP HEART", 34, FROST);
+    ui_text_c("START WITH 4 LIVES", 43, FOG);
+    ui_panel(8, 56, 144, 22, g_boon_sel == 1 ? AMBER : SLATE);
+    spr(S_PK + 4, 13, 60, 0);
+    ui_text_c("A POCKET OF STARS", 60, FROST);
+    ui_text_c("START WITH 5 BLOOMS", 69, FOG);
+    ui_panel(8, 82, 144, 22, g_boon_sel == 2 ? AMBER : SLATE);
+    spr(S_PK, 13, 86, 0);
+    ui_text_c("STRONGER WINGS", 86, FROST);
+    ui_text_c("START WITH A LEVEL 2 SHOT", 95, FOG);
+    rd_stage_goal(g_stage, 110);
+    ui_text_c("A: TAKE IT   B: BACK", 134, FOG);
+}
+
+// ---- the result of a stage ----
+fn result_begin() {
+    let bonus: i64 = g_pbloom * 2000;
+    let total: i64 = g_score + bonus;
+    g_res_stars = 1;
+    if (g_conts == 0) { g_res_stars = 2; }
+    if (g_conts == 0 && g_lost_life == 0) { g_res_stars = 3; }
+    g_new_best = total > g_sv[SAV_BEST + g_stage];
+    if (g_new_best) { g_sv[SAV_BEST + g_stage] = total > SCORE_CAP ? SCORE_CAP : total; }
+    if (g_res_stars > sv_stars(g_stage)) { sv_set_field(SAV_STARS, g_stage * 2, 3, g_res_stars); }
+    if (sv_cleared() < g_stage + 1) { sv_set_field(SAV_PROGRESS, 0, 3, g_stage + 1); }
+    sv_set_field(SAV_PROGRESS, 4, 7, g_stage + 1 < NSTAGES ? g_stage + 1 : 0);
+    g_run_score += total;
+    g_res_t = 0;
+    g_score = total;
+    sv_commit();
+}
+
+fn result_tick() {
+    g_res_t += 1;
+    if (g_res_t > 40 && in_ok()) {
+        if (g_stage + 1 < NSTAGES) { g_stage += 1; g_boon_sel = 0; mode_enter(M_BOON, 0); }
+        else { mode_enter(M_ENDING, 0); }
+        ui_sfx_ok();
+    }
+    if (g_res_t > 40 && in_cancel()) { mode_enter(M_SELECT, 0); }
+}
+
+fn result_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("STAGE CLEAR", 8, GLOW, VOID);
+    rd_stage_name(g_stage, 20, AMBER);
+    ui_panel(14, 32, 132, 68, SLATE);
+    let st: i64 = g_res_t;
+    color(FOG);
+    cursor(22, 38);
+    text("SCORE");
+    color(FROST);
+    cursor(100, 38);
+    numz(g_score - g_pbloom * 2000, 6);
+    color(FOG);
+    cursor(22, 48);
+    text("BLOOMS LEFT x2000");
+    color(FROST);
+    cursor(100, 48);
+    numz(g_pbloom * 2000, 6);
+    color(FOG);
+    cursor(22, 58);
+    text("TOTAL");
+    color(GLOW);
+    cursor(100, 58);
+    numz(g_score, 6);
+    if (g_new_best) { color(FLAME); cursor(22, 68); text("NEW BEST"); }
+    ui_text_c(g_res_stars == 3 ? "NOT ONE LIFE LOST" : (g_res_stars == 2 ? "NO CONTINUE USED" : "CLEARED"), 78, FROST);
+    for (let mut s: i64 = 0; s < 3; s += 1) {
+        if (st > 12 + s * 14 && s < g_res_stars) { spr(S_PK + 4, 62 + s * 14, 88, 0); }
+        else { color(SLATE); rect(65 + s * 14, 91, 3, 3); }
+    }
+    if (g_stage + 1 < NSTAGES) { ui_text_c("NEXT: THE NEXT SPIRE", 112, AMBER); }
+    else { ui_text_c("THE LAST SPIRE AWAITS ITS LIGHT", 112, AMBER); }
+    ui_text_c(g_stage + 1 < NSTAGES ? "A: ON   B: STAGE SELECT" : "A: ON", 134, FOG);
+}
+
+// ---- the ending ----
+fn ending_begin() {
+    g_end_page = 0;
+    g_scene_t = 0;
+    sv_set_field(SAV_PROGRESS, 3, 1, 1);
+    g_sv[SAV_CLEARS] += 1;
+    if (g_run_score > g_sv[SAV_RUNBEST]) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
+    sv_commit();
+    lb_ui_run_end(g_run_score, 0);
+}
+
+fn ending_tick() {
+    g_scene_t += 1;
+    if (g_end_page == 2 && in_press(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
+    if (in_ok() && g_scene_t > 40) {
+        if (g_end_page < 2) { g_end_page += 1; g_scene_t = 0; ui_sfx_ok(); }
+        else { mode_enter(M_TITLE, 0); }
+    }
+}
+
+fn ending_draw() {
+    ui_backdrop();
+    light(100);
+    let n: i64 = g_scene_t / 2;
+    if (g_end_page == 0) {
+        // the last spire catches
+        color(GLOW);
+        rect(78, 36, 4, 4);
+        color(AMBER);
+        circb(80, 38, 4 + (g_t / 8) % 5);
+        spr(((g_t / 4) & 3) == 0 ? 0 : 2, 74, 54, 0);
+        let mut m: i64 = n;
+        ui_panel(6, 100, 148, 36, SLATE);
+        m = ui_typed_line("THE GREY LAMPLIGHTER FADES LIKE", m, 10, 104);
+        m = ui_typed_line("BREATH ON GLASS. ITS SNUFFER FALLS,", m, 10, 114);
+        m = ui_typed_line("AND THE LAST SPIRE CATCHES LIGHT.", m, 10, 124);
+    } else if (g_end_page == 1) {
+        // the windows wake one by one
+        for (let mut i: i64 = 0; i < 5; i += 1) {
+            color(g_scene_t / 12 > i ? GLOW : VOID);
+            rect(46 + i * 14 + (i > 2 ? 14 : 0), 86, 3, 4);
+        }
+        spr(((g_t / 4) & 3) == 0 ? 1 : 2, 20 + g_scene_t / 2, 60 + SIN64[(g_t / 3) & 63] / 30, 0);
+        let mut m2: i64 = n;
+        ui_panel(6, 100, 148, 36, SLATE);
+        m2 = ui_typed_line("LANTERN BY LANTERN THE SPIRES WAKE.", m2, 10, 104);
+        m2 = ui_typed_line("THE CASTLE HUMS AGAIN, AND ROMI", m2, 10, 114);
+        m2 = ui_typed_line("RIDES THE WARM AIR HOME.", m2, 10, 124);
+    } else {
+        ui_panel(10, 14, 140, 100, GLOW);
+        ui_text_shadow_c("THE END", 20, GLOW, EMBER);
+        ui_text_c("SPIRE FLIGHT: ALL SPIRES LIT", 36, FROST);
+        color(FOG);
+        cursor(22, 52);
+        text("RUN SCORE");
+        color(GLOW);
+        cursor(94, 52);
+        numz(g_run_score, 6);
+        color(FOG);
+        cursor(22, 62);
+        text("BEST RUN");
+        color(FROST);
+        cursor(94, 62);
+        numz(g_sv[SAV_RUNBEST], 6);
+        color(FOG);
+        cursor(22, 72);
+        text("CONTINUES");
+        color(FROST);
+        cursor(94, 72);
+        num(g_run_cont);
+        let mut stars: i64 = 0;
+        for (let mut i: i64 = 0; i < NSTAGES; i += 1) { stars += sv_stars(i); }
+        color(FOG);
+        cursor(22, 82);
+        text("STARS");
+        color(FROST);
+        cursor(94, 82);
+        num(stars);
+        text(" OF 9");
+        ui_text_c("ANOTHER ROMI TALE AWAITS", 98, AMBER);
+        if (lb_available() != 0) { ui_text_c("SELECT: POST THE SCORE   A: TITLE", 120, FOG); lb_ui_draw_hint(130); }
+        else { ui_text_c("A: TITLE", 120, FOG); }
+    }
+    if (g_end_page < 2) { ui_text_c("A: ON", 138, FOG); }
+}
+// --- end import: screens.ember ---
+
+// mode_enter is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, sets the new mode up on the dark
+// frame (state, then its tune: music_stop() clears every dynamic setting), and opens the curtain over 12 more.
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_msg_t = 0;
+    music_stop();
+    if (g_mode == M_TITLE) { title_enter(); }
+    else if (g_mode == M_STORY) { g_story_n = 0; }
+    else if (g_mode == M_SELECT) { if (g_sel < 0 || g_sel >= NSTAGES) { g_sel = 0; } }
+    else if (g_mode == M_BOON) { g_boon_sel = 0; }
+    else if (g_mode == M_FLY) { fl_begin(g_stage, 0); }
+    else if (g_mode == M_RESULT) { result_begin(); }
+    else { ending_begin(); }
+    audio_start_mode_tune();
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
+    }
+}
+
+fn draw_current() {
+    if (g_mode == M_FLY) { rd_frame(); }
+    else {
+        backlight(100);
+        if (g_mode == M_TITLE) { title_draw(); }
+        else if (g_mode == M_STORY) { story_draw(); }
+        else if (g_mode == M_SELECT) { select_draw(); }
+        else if (g_mode == M_BOON) { boon_draw(); }
+        else if (g_mode == M_RESULT) { result_draw(); }
+        else { ending_draw(); }
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    romi_art();
+    art_all();
+    g_mode = M_TITLE;
+    title_enter();
+    g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    romi_art();
+    art_all();
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_current();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    if (g_fade_t > 0) { fade_step(); }
+    if (g_mode == M_FLY) {
+        if (g_fade_t == 0 || g_fade_t > FADE_LEN) { fl_tick(); }
+    }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_STORY) { story_tick(); }
+    else if (g_mode == M_SELECT) { select_tick(); }
+    else if (g_mode == M_BOON) { boon_tick(); }
+    else if (g_mode == M_RESULT) { result_tick(); }
+    else { ending_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}
