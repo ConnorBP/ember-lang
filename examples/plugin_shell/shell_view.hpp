@@ -84,6 +84,7 @@ public:
     void hold(FUnknown* u) { if (u) u->addRef(); held_ = u; }
     int32 PLUGIN_API liveViews() override;
     int32 PLUGIN_API liveBackends() override;
+    tresult PLUGIN_API setFixedTime(double seconds) override { fixedT_ = seconds; dirty_ = true; return kResultOk; }
 
     // From the backend (host UI thread). Coordinates are in view units.
     void tick();                                                 // ~60 Hz
@@ -116,6 +117,7 @@ private:
     int frames_ {0};
     std::chrono::steady_clock::time_point t0_;
     bool inResize_ {false};
+    double fixedT_ {-1.0};
 };
 
 } // namespace shell

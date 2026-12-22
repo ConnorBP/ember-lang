@@ -2,6 +2,7 @@
 // the factory, and the module entry points.
 #include "vst3_view_abi.hpp"
 
+#include "filter_curve.hpp"
 #include "filter_engine.hpp"
 #include "filter_params.hpp"
 #include "filter_screen.hpp"
@@ -11,7 +12,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 using namespace Steinberg;
@@ -91,6 +95,8 @@ public:
         const auto& l = params();
         for (std::size_t i = 0; i < l.size(); ++i) d.values.push_back({l[i].id, value_[i].load(std::memory_order_relaxed)});
         d.unknown = unknownChunks_;
+        { std::lock_guard<std::mutex> g(uiMutex_); d.presetName = presetName_; }
+        d.haveWindow = true; d.page = std::uint8_t(ui_.page); d.slot = std::uint8_t(ui_.slot); d.bootOff = ui_.bootOff ? 1 : 0;
         const auto bytes = saveState(d);
         int32 written = 0;
         if (s->write(const_cast<std::uint8_t*>(bytes.data()), int32(bytes.size()), &written) != kResultOk || written != int32(bytes.size())) return kInternalError;
@@ -174,7 +180,10 @@ public:
     tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
         const std::size_t i = paramIndex(id);
         if (i >= params().size() || !std::isfinite(v)) return kInvalidArgument;
-        value_[i].store(std::min(std::max(v, 0.0), 1.0), std::memory_order_relaxed);
+        const double nv = std::min(std::max(v, 0.0), 1.0);
+        // a change the host made (automation, a host's own slider) is marked in the window; an echo of our own edit is not
+        if (!editing_[i].load(std::memory_order_relaxed) && std::fabs(value_[i].load(std::memory_order_relaxed) - nv) > 1e-9) stampHost(i);
+        value_[i].store(nv, std::memory_order_relaxed);
         return kResultOk;
     }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override { handler_ = h; return kResultOk; }
@@ -187,18 +196,57 @@ public:
 
     // ---- ParamPort (the editor's way to edit parameters)
     double get(std::size_t i) override { return i < params().size() ? value_[i].load(std::memory_order_relaxed) : 0.0; }
-    void begin(std::size_t i) override { if (handler_ && i < params().size()) handler_->beginEdit(params()[i].id); }
+    void begin(std::size_t i) override { if (i < params().size()) editing_[i].store(true, std::memory_order_relaxed); if (handler_ && i < params().size()) handler_->beginEdit(params()[i].id); }
     void set(std::size_t i, double v) override {
         if (i >= params().size()) return;
         v = std::min(std::max(v, 0.0), 1.0);
         value_[i].store(v, std::memory_order_relaxed);
         if (handler_) handler_->performEdit(params()[i].id, v);
     }
-    void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); }
+    void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); if (i < params().size()) editing_[i].store(false, std::memory_order_relaxed); }
     double meter() override { return level_.load(std::memory_order_relaxed); }
+    double meterIn() override { return inLevel_.load(std::memory_order_relaxed); }
+    int movedByHostMs(std::size_t i) override {
+        if (i >= 64) return 1 << 30;
+        const long long t = hostStamp_[i].load(std::memory_order_relaxed);
+        if (t == 0) return 1 << 30;
+        return int(std::min<long long>(nowMs() - t, 1 << 29));
+    }
+    double sampleRate() override { return sampleRate_; }
+    bool curve(int slot, CurveData& out) override {
+        out = CurveData();
+        if (slot < 0 || slot >= kSlots) return false;
+        const std::size_t base = paramIndex(slotId(slot, 0));
+        double sp[kSlotParamCount];
+        for (std::size_t k = 0; k < kSlotParamCount; ++k) sp[k] = params()[base + k].toPlain(value_[base + k].load(std::memory_order_relaxed));
+        const int pos = int(std::lround(sp[0]));
+        const int q = int(std::lround(params()[paramIndex(kQuality)].toPlain(value_[paramIndex(kQuality)].load(std::memory_order_relaxed))));
+        const bool eco = q == kQualityEco || (q == kQualityAuto && sampleRate_ >= 80000.0);
+        if (pos >= kFilterHowl && pos <= kFilterSquelch) return probe_.measureBuiltin(pos, sp, eco, sampleRate_, out);
+        return false;
+    }
+    std::string presetName() override { std::lock_guard<std::mutex> g(uiMutex_); return presetName_; }
+    void setPresetName(const std::string& n) override { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = n; }
+    std::string userFolder() override { return folder(); }
+    UiSettings& ui() override { return ui_; }
     double reductionDb() override { return engine_.gainReductionDb(); }
     bool safetyTripped() override { return engine_.safetyTripped(); }
     void safetyReset() override { engine_.safetyReset(); }
+
+    // where the player's presets and scripts live: Documents\Cinderbox on Windows, ~/Music/Cinderbox elsewhere. Nothing is
+    // created until something is saved.
+    std::string folder() {
+        if (const char* e = std::getenv("CINDERBOX_FOLDER")) if (*e) return e;
+#if defined(_WIN32)
+        const char* h = std::getenv("USERPROFILE");
+        return h && *h ? std::string(h) + "\\Documents\\Cinderbox" : std::string();
+#else
+        const char* h = std::getenv("HOME");
+        return h && *h ? std::string(h) + "/Music/Cinderbox" : std::string();
+#endif
+    }
+    static long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1; }
+    void stampHost(std::size_t i) { if (i < 64) hostStamp_[i].store(nowMs(), std::memory_order_relaxed); }
 
 private:
     tresult loadFrom(IBStream* s) {
@@ -218,6 +266,8 @@ private:
             if (i < params().size()) value_[i].store(v, std::memory_order_relaxed);
         }
         unknownChunks_ = d.unknown;
+        { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = d.presetName; }
+        if (d.haveWindow) { ui_.page = d.page; ui_.slot = d.slot; ui_.bootOff = d.bootOff != 0; }
         return kResultOk;
     }
 
@@ -229,6 +279,13 @@ private:
     double applied_[64] {};
     std::vector<std::uint8_t> unknownChunks_;
     std::atomic<double> level_ {0.0};
+    std::atomic<double> inLevel_ {0.0};
+    std::atomic<long long> hostStamp_[64] {};
+    std::atomic<bool> editing_[64] {};
+    CurveProbe probe_;
+    std::mutex uiMutex_;
+    std::string presetName_;
+    UiSettings ui_;
     double sampleRate_ {48000.0};
     int32 maxBlock_ {4096};
     int channels_ {2};
@@ -331,7 +388,7 @@ tresult Plugin::process(ProcessData& d) {
                         v = a.pts[j].v + (a.pts[j + 1].v - a.pts[j].v) * (double(s - a.pts[j].offset) / (span > 0 ? span : 1.0));
                         break;
                     }
-                if (v != applied_[a.idx]) { applied_[a.idx] = v; engine_.setNormalized(a.idx, v); }
+                if (v != applied_[a.idx]) { applied_[a.idx] = v; engine_.setNormalized(a.idx, v); if (!editing_[a.idx].load(std::memory_order_relaxed)) stampHost(a.idx); }
             }
             allZero = runSpan(s, e - s) && allZero;
         }
@@ -344,7 +401,11 @@ tresult Plugin::process(ProcessData& d) {
         const int n = std::min(frames, 256);
         for (int c = 0; c < nch; ++c)
             for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(f64 ? bo.channelBuffers64[c][frames - 1 - i] : double(bo.channelBuffers32[c][frames - 1 - i])));
-        level_.store(pk, std::memory_order_relaxed);
+        level_.store(std::max(pk, level_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
+        double pi2 = 0;
+        for (int c = 0; c < nch && bi.numChannels >= nch; ++c)
+            for (int i = 0; i < n; ++i) pi2 = std::max(pi2, std::fabs(f64 ? bi.channelBuffers64[c][frames - 1 - i] : double(bi.channelBuffers32[c][frames - 1 - i])));
+        inLevel_.store(std::max(pi2, inLevel_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
     }
     return kResultOk;
 }

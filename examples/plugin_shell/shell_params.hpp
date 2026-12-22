@@ -62,7 +62,7 @@ struct ParamDef {
         default: break;
         }
         if (units == "Hz") {
-            if (plain >= 1000.0) std::snprintf(b, sizeof b, "%.2f kHz", plain / 1000.0);
+            if (plain >= 999.5) std::snprintf(b, sizeof b, "%.2f kHz", plain / 1000.0);
             else std::snprintf(b, sizeof b, "%.1f Hz", plain);
         } else if (units == "dB") {
             std::snprintf(b, sizeof b, "%+.1f dB", plain);

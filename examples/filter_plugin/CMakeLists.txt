@@ -50,7 +50,7 @@ endif()
 # ---- the shell: canvas, the editor window, and the platform windows ----
 find_package(Threads REQUIRED)
 set(SHELL_DIR ${CMAKE_SOURCE_DIR}/examples/plugin_shell)
-set(FP_SHELL_SOURCES ${SHELL_DIR}/shell_canvas.cpp ${SHELL_DIR}/shell_view.cpp)
+set(FP_SHELL_SOURCES ${SHELL_DIR}/shell_canvas.cpp ${SHELL_DIR}/shell_font57.cpp ${SHELL_DIR}/shell_view.cpp)
 if(WIN32)
     list(APPEND FP_SHELL_SOURCES ${SHELL_DIR}/shell_view_win32.cpp)
 elseif(APPLE)
@@ -63,7 +63,7 @@ set(FP_INCLUDES ${SHELL_DIR} ${CMAKE_SOURCE_DIR}/examples/vst3_wrapper ${CMAKE_S
 
 # ---- the plugin: Cinderbox.vst3 ----
 add_library(cinderbox MODULE
-    filter_plugin.cpp filter_params.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp ${FP_SHELL_SOURCES})
+    filter_plugin.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp ${FP_SHELL_SOURCES})
 target_include_directories(cinderbox PRIVATE ${FP_INCLUDES})
 target_compile_features(cinderbox PRIVATE cxx_std_17)
 target_link_libraries(cinderbox PRIVATE fp_aot Threads::Threads)
@@ -100,6 +100,14 @@ add_executable(fp_unit tests/unit.cpp filter_params.cpp filter_state.cpp)
 target_include_directories(fp_unit PRIVATE ${FP_INCLUDES})
 target_link_libraries(fp_unit PRIVATE fp_aot)
 add_test(NAME fp_unit COMMAND fp_unit)
+
+# the factory presets through the engine: loudness, stability, distinctness, the player's preset files
+add_executable(fp_preset_test tests/preset_test.cpp filter_engine.cpp filter_params.cpp filter_presets.cpp)
+target_include_directories(fp_preset_test PRIVATE ${FP_INCLUDES})
+target_compile_features(fp_preset_test PRIVATE cxx_std_17)
+target_link_libraries(fp_preset_test PRIVATE fp_aot Threads::Threads)
+add_test(NAME fp_presets COMMAND fp_preset_test)
+set_tests_properties(fp_presets PROPERTIES TIMEOUT 300)
 
 # ---- the test host (loads the built .vst3 as a music program does) ----
 set(HOST_DIR ${SHELL_DIR}/host)
