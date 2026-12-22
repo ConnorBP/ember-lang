@@ -177,9 +177,9 @@ const NAMES = RT.ALL_ROOMS;
     ok = ok && T.go(node(21, 120, 40, 120), 60);
     ok = T.stage('east through the open gate to the Throne', ok && T.room() === 21);
     if (ok) {
-      // the Gloam: the fight bot climbs to each lamp, lights it (UP), walks to the stunned Gloam and casts (hearts are refilled between lamps)
+      // the Gloam: the fight bot climbs to each lamp, lights it (UP), walks to the stunned Gloam and casts (no refills)
       const bot = new FB.FightBot(TL.attach(S), Rn, [0, 1, 2]);
-      bot.heal = true;
+      bot.heal = false;      // no refills: the masks are replayed on the plain bundle (no test ops)
       const res = bot.play(30000);
       ok = T.stage('the three lamps are lit and the Gloam falls (hearts lost per lamp ' + res.hpLost.join(',') + ')', res.ok && ((slot(1) >> 9) & 1) === 1);
       let k = 0; while (Rn.s.mode === 1 && k++ < 400) Rn.step(0);
