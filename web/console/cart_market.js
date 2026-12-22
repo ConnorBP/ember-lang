@@ -38,6 +38,13 @@
     return typeof board === 'string' && /^[a-z0-9_-]{1,16}$/.test(board);
   }
 
+  // The board a cart's scoreboard is shown on when the viewer opens it without a board name. Most carts use "main";
+  // Ember Pinball moved to "table2" with its real table model (the old "main" board stays in the data, unused).
+  var DEFAULT_BOARDS = { ember_pinball: 'table2' };
+  function defaultBoardFor(slug) {
+    return Object.prototype.hasOwnProperty.call(DEFAULT_BOARDS, slug) ? DEFAULT_BOARDS[slug] : 'main';
+  }
+
   function sanitizeCartId(slug) {
     var s = String(slug || '').toLowerCase().replace(/-/g, '_').replace(/[^a-z0-9_]/g, '');
     if (!s) return 'cart';
@@ -820,6 +827,7 @@
     isValidLeaderboardSlug: isValidLeaderboardSlug,
     normalizePlayerTag: normalizePlayerTag,
     isValidBoard: isValidBoard,
+    defaultBoardFor: defaultBoardFor,
     sanitizeCartId: sanitizeCartId,
     isAllowedMarketUrl: isAllowedMarketUrl,
     resolveBaseUrl: resolveBaseUrl,

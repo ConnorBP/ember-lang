@@ -66,6 +66,48 @@ async function laps(source, name) {
   return o;
 }
 
+// ---- 3. a save from the old table ----
+// Slots 0..4 hold the records of the old table; 5 is the table version, 6 the kept old best (constants.ember). The records
+// start again on the new table and the old best is kept to show as OLD TABLE BEST; a later boot keeps what was earned since.
+async function oldSave() {
+  section('old save: the records start again, the old best is kept');
+  for (const file of [MODULE, FALLBACK].filter(Boolean)) {
+    const tag = path.basename(file) + ' ';
+    const Mod = await L.openWeb(file);
+    const slots = () => { const sp = Mod._ec_saves() >> 2; return Array.from({ length: 8 }, (_, i) => Mod.HEAP32[sp + i]); };
+    const put = (v) => { const sp = Mod._ec_saves() >> 2; for (let i = 0; i < Mod._ec_save_count(); i++) Mod.HEAP32[sp + i] = i < v.length ? v[i] : 0; Mod._ec_saves_dirty(); };
+    const boot = () => { Mod._ec_lb_reset(); Mod._ec_lb_set_enabled(0); Mod._ec_set_limits(50000000, 50000000, 256); Mod._ec_set_seed(7);
+      const enc = new TextEncoder().encode(src), p = Mod._ec_src_buffer(enc.length); Mod.HEAPU8.set(enc, p);
+      check(Mod._ec_load(enc.length, 1) === 0, tag + 'the cart loads');
+      for (let i = 0; i < 3; i++) check(Mod._ec_tick(0) === 0, tag + 'a title tick runs clean'); };
+    // an old save: records 91000, 40000, 30000, best multiball 3, best multiplier 5, no version
+    put([91000, 40000, 30000, 3, 5]);
+    boot();
+    let v = slots();
+    check(v[0] === 0 && v[1] === 0 && v[2] === 0 && v[3] === 0 && v[4] === 1, tag + 'old records cleared: ' + v.join(','));
+    check(v[5] === 2 && v[6] === 91000, tag + 'version stamped and old best kept: ' + v.join(','));
+    // the next boot keeps the new records, the old best stays
+    put([5000, 0, 0, 1, 2, 2, 91000]);
+    boot();
+    v = slots();
+    check(v[0] === 5000 && v[3] === 1 && v[4] === 2 && v[5] === 2 && v[6] === 91000, tag + 'a migrated save is kept as it is: ' + v.join(','));
+    // a first install: nothing to keep
+    put([]);
+    boot();
+    v = slots();
+    check(v[0] === 0 && v[5] === 2 && v[6] === 0, tag + 'a fresh install keeps no old best: ' + v.join(','));
+    // an old save that never played: the old best must not shrink on a second migration
+    put([0, 0, 0, 0, 0, 0, 77000]);
+    boot();
+    v = slots();
+    check(v[6] === 77000 && v[5] === 2, tag + 'an old best already kept survives: ' + v.join(','));
+    // a save with a score on the old table and an old best kept earlier: the larger stays
+    put([120000, 0, 0, 0, 0, 0, 77000]);
+    boot();
+    check(slots()[6] === 120000, tag + 'the larger old best is kept');
+  }
+}
+
 async function main() {
   await parity();
 
@@ -136,6 +178,8 @@ async function main() {
   check(ls.distinct[1] > 30, 'only ' + ls.distinct[1] + ' places at 1 s (limit 30)');
   const same = C.launchSpread(ctl('sameTable'), 60);
   check(same.distinct[1] <= 30, 'control sameTable: ' + same.distinct[1] + ' places at 1 s');
+
+  await oldSave();
 
   section('ball search');
   const PROBE = [['    g_search_t = SEARCH_TICKS - 90;', '    g_search_t = SEARCH_TICKS - 90;\n    g_probe += 1;'], ['global g_search_t: i64 = 0;', 'global g_search_t: i64 = 0;\nglobal g_probe: i64 = 0;']];

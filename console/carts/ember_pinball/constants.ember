@@ -119,6 +119,9 @@ const SAV_HI2: i64 = 1;
 const SAV_HI3: i64 = 2;
 const SAV_BEST_MB: i64 = 3;
 const SAV_BEST_MULT: i64 = 4;
+const SAV_TABLE_VER: i64 = 5;   // 0 = a save from the old table (before the real table model); TABLE_VER once migrated
+const SAV_OLD_BEST: i64 = 6;    // the old table's best score, kept only to show as OLD TABLE BEST
+const TABLE_VER: i64 = 2;
 
 // ---- table element limits ----
 const MAX_WALLS: i64 = 48;
@@ -202,6 +205,7 @@ global g_hi2: i64 = 0;
 global g_hi3: i64 = 0;
 global g_best_mb: i64 = 0;
 global g_best_mult: i64 = 1;
+global g_old_best: i64 = 0;   // best score earned on the old table (0 = none)
 
 // Camera & screen juice
 global g_cam_y: i64 = 140 * FP;

@@ -129,6 +129,9 @@ const SAV_HI2: i64 = 1;
 const SAV_HI3: i64 = 2;
 const SAV_BEST_MB: i64 = 3;
 const SAV_BEST_MULT: i64 = 4;
+const SAV_TABLE_VER: i64 = 5;   // 0 = a save from the old table (before the real table model); TABLE_VER once migrated
+const SAV_OLD_BEST: i64 = 6;    // the old table's best score, kept only to show as OLD TABLE BEST
+const TABLE_VER: i64 = 2;
 
 // ---- table element limits ----
 const MAX_WALLS: i64 = 48;
@@ -212,6 +215,7 @@ global g_hi2: i64 = 0;
 global g_hi3: i64 = 0;
 global g_best_mb: i64 = 0;
 global g_best_mult: i64 = 1;
+global g_old_best: i64 = 0;   // best score earned on the old table (0 = none)
 
 // Camera & screen juice
 global g_cam_y: i64 = 140 * FP;
@@ -513,6 +517,21 @@ fn show_banner(id: i64, dur: i64) {
 
 // ---- Top 3 High Score & Record Save Persistence ----
 fn load_records() {
+    g_old_best = load(SAV_OLD_BEST);
+    if (g_old_best < 0) { g_old_best = 0; }
+    if (load(SAV_TABLE_VER) != TABLE_VER) {
+        // A save from the old table: its scores came partly from an endless scoring bounce the new table removes,
+        // so start the records again, and keep only the old best to show as OLD TABLE BEST.
+        let old: i64 = load(SAV_HI1);
+        if (old > g_old_best) { g_old_best = old; }
+        save(SAV_OLD_BEST, g_old_best);
+        save(SAV_HI1, 0);
+        save(SAV_HI2, 0);
+        save(SAV_HI3, 0);
+        save(SAV_BEST_MB, 0);
+        save(SAV_BEST_MULT, 1);
+        save(SAV_TABLE_VER, TABLE_VER);
+    }
     g_hi1 = load(SAV_HI1);
     g_hi2 = load(SAV_HI2);
     g_hi3 = load(SAV_HI3);
@@ -2654,6 +2673,9 @@ fn draw_title_overlay() {
         color(MIST);  cursor(36, 65); text("HIGH ");
         color(GLOW);  numz(g_hi1, 6);
     }
+    if (g_old_best > 0) {
+        color(FOG); cursor(24, 78); text("OLD TABLE BEST "); numz(g_old_best, 6);
+    }
 
     // Pulsing Start Prompt
     if ((g_t / 18) % 2 == 0) {
@@ -2838,8 +2860,9 @@ fn lb_ui_open(score: i64, can_submit: bool) {
     g_lb_can_sub = can_submit && score > 0;
     g_lb_submitted = false;
     g_lb_cur = 0;
+    lb_board("table2");   // the board for the real table model; the old "main" board is left as it was
     if (lb_available() != 0 && lb_status() != 1) {
-        lb_fetch("main");
+        lb_fetch("table2");
     }
     voice(1, 7);
     tone(520, 780, 45);
@@ -2860,7 +2883,7 @@ fn lb_ui_tick() -> bool {
         return false;
     }
     if (btnp(7) && lb_available() != 0 && lb_status() != 1) {
-        lb_fetch("main");
+        lb_fetch("table2");
         voice(1, 6);
         beep(660, 35);
     }
