@@ -35,4 +35,8 @@ CODE PAGE: THE FILTERS ARE PROGRAMS
   coloured. EDIT A COPY writes a copy into your Cinderbox folder and opens it in your text
   editor (Notepad on Windows unless you have chosen a program for .ember files; TextEdit on a Mac). Save the file and you hear the change within a quarter of a second, while the sound
   keeps playing. If you make a mistake, the line is marked and the last good version keeps
-  playing. + NEW starts a small script of your own. Your Cinderbox folder is:
+  playing. + NEW starts a small script of your own. The OPEN FOLDER button on the CODE page shows
+  your Cinderbox folder in your file browser. A script that is too heavy to keep up with the sound at the
+  sample rate you are using is refused or switched off, and the page says TOO SLOW; the four filters that
+  come with the plugin are not too heavy at any rate from 44.1 to 192 kHz when Quality allows it
+  (at 192 kHz the Good quality of Prism needs a fast computer). Your Cinderbox folder is:

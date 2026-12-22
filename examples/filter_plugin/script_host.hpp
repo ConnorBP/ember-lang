@@ -31,16 +31,24 @@ namespace ember::ext_audio { struct AudioContext; }
 namespace fp {
 
 // Budget units one sample may cost. A unit is what the compiler charges at a loop pass or a call: about 25 for one pass of a
-// small loop, roughly 16 units a nanosecond on a current desktop. The built-in Howl costs 17,000 to 88,000 a sample (its worst case
-// with every knob at an end), so the limit of 150,000 is about 9 microseconds a sample: more than half a core at 48 kHz. A call may
-// spend twice that (frames * kBudgetPerSample + kBudgetBase) before the budget stops it.
+// small loop. The built-in filters cost 80,000 to 98,000 a sample (their worst case with every knob at an end). A call may spend
+// frames * kBudgetPerSample + kBudgetBase before the budget stops it.
+//
+// Two limits keep a script from starving the host, and neither depends on guessing the speed of the machine from units:
+//  1. kMaxUnitsPerSample: a fixed ceiling in units, the same at every sample rate (units are what the script does, not how fast
+//     the rate is). It refuses a script that is plainly too dear on any machine.
+//  2. TIME against the real length of the sound. A unit says nothing about a call into the math library, so the trial and the audio
+//     thread both measure the clock: the time a block took divided by the time the block lasts (its LOAD; 1.0 = exactly real time).
+//     The trial refuses a script whose best run takes more than kTrialMaxLoad of a block. The audio thread stops a script that,
+//     over a window of kLoadWindowSeconds of sound, takes more than kLiveMaxLoad of it, kSlowBlocksToStop windows in a row.
+//     This holds at every rate and every block size: the host never overruns for more than a few blocks.
 inline constexpr std::int64_t kBudgetPerSample = 300000;
 inline constexpr std::int64_t kBudgetBase = 200000;
-inline constexpr double kMaxUnitsPerSample = 150000.0;       // the trial refuses anything dearer
-// The same limit at another sample rate: the time a sample may take shrinks as the rate grows. Used by the trial and by the
-// audio thread, which stops a script that stays over it (see Engine).
-inline double maxUnitsPerSample(double rate) { return kMaxUnitsPerSample * 48000.0 / (rate < 32000.0 ? 32000.0 : rate > 192000.0 ? 192000.0 : rate); }
-inline constexpr int kSlowBlocksToStop = 4;                 // calls in a row over the limit before the audio thread stops a script
+inline constexpr double kMaxUnitsPerSample = 150000.0;
+inline constexpr double kTrialMaxLoad = 0.9;                // best time of a block in the trial / the time the block lasts
+inline constexpr double kLiveMaxLoad = 1.0;                 // a window of live sound that takes longer than it lasts is an overrun
+inline constexpr double kLoadWindowSeconds = 0.002;         // short blocks are added up until they last this long before they are judged
+inline constexpr int kSlowBlocksToStop = 4;                 // windows in a row over the limit before the audio thread stops a script
 inline constexpr std::size_t kMaxScriptBytes_() { return 256 * 1024; }
 inline constexpr int kMaxScriptLatency = 35;                // a slot has 35 samples of latency to give
 
@@ -65,7 +73,7 @@ public:
     void values(const double* slotPlain, bool eco, float* out) const noexcept;
 
     // trial: noise, silence and extreme settings. Fills `why` and returns false when the script must not be heard.
-    bool trial(double rate, std::string& why, double& unitsPerSample);
+    bool trial(double rate, std::string& why, double& unitsPerSample, double& load);
 
     std::uint64_t ver {0};                          // set by the worker before the runner is published
     int lat {0};                                    // get_latency(), measured by the worker
@@ -132,7 +140,7 @@ private:
         ScriptInfo::State state {ScriptInfo::None};
         int errorLine {0}, agree {0};
         long savedAt {0};
-        double compileMs {0}, cost {0};
+        double compileMs {0}, cost {0}, load {0};
         std::uint64_t verSeq {0};
         bool pathChosen {false}, awaitingChoice {false}, attached {false}, fileSeen {false}, projectLoaded {false}, freshAttach {false}, defaultsDue {false};
         std::vector<ScriptParamInfo> params;

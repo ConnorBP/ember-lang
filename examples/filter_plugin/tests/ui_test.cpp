@@ -54,7 +54,9 @@ struct Port : ParamPort {
     int movedByHostMs(std::size_t i) override { auto it = hostMs.find(i); return it == hostMs.end() ? (1 << 30) : it->second; }
     std::string presetName() override { return preset; }
     void setPresetName(const std::string& n) override { preset = n; }
+    int folderOpens {0}; bool folderOk {true};
     std::string userFolder() override { return folder; }
+    bool openUserFolder() override { ++folderOpens; return folderOk; }
     UiSettings& ui() override { return u; }
     ScriptInfo scriptInfo(int) override { return info; }
     void scriptAction(ScriptAction a, int) override { actions.push_back(a); }
@@ -361,6 +363,14 @@ int main() {
         const ui::Ctl* e = r.find("EDIT A COPY");
         check(e != nullptr, "code: a built-in filter offers EDIT A COPY");
         if (e) { r.click(e->r.cx(), e->r.cy()); check(r.port.actions.size() == 1 && r.port.actions[0] == ScriptAction::EditCopy, "code: pressing it asks the plugin for a copy"); }
+        const ui::Ctl* of = r.find("OPEN FOLDER");
+        check(of != nullptr, "code: the code page has an OPEN FOLDER button");
+        if (of) {
+            r.click(of->r.cx(), of->r.cy());
+            check(r.port.folderOpens == 1 && r.port.actions.size() == 1, "code: OPEN FOLDER asks the plugin to show the folder, and nothing else");
+            r.port.folderOk = false; r.click(of->r.cx(), of->r.cy());
+            check(r.port.folderOpens == 2, "code: control, a second press asks again (and a refusal does not crash)");
+        }
         const ui::Ctl* n = r.find("+ NEW");
         if (n) { r.click(n->r.cx(), n->r.cy()); check(r.port.actions.size() == 2 && r.port.actions[1] == ScriptAction::NewFromTemplate, "code: + NEW asks for a template script"); }
         // a script with an error: the mistaken line is shown and marked

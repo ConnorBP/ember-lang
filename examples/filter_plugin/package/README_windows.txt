@@ -1,4 +1,5 @@
-      Documents\Cinderbox        (made the first time you save something)
+      Documents\Cinderbox        (the Documents folder that Explorer shows you, even if OneDrive keeps it;
+                                      made the first time you save something)
 
 INSTALL (Windows 10 or 11, 64-bit)
   1. Copy the whole folder  Cinderbox.vst3  (not just the file inside) to

@@ -987,6 +987,15 @@ if(WIN32)
 endif()
 add_test(NAME gc_core COMMAND gc_test)
 
+# safety_failsafe_test: the RSS failsafe aborts by default; a host of the library can turn it off for good or replace the abort.
+add_executable(safety_failsafe_test examples/safety_failsafe_test.cpp)
+target_include_directories(safety_failsafe_test PRIVATE src)
+target_link_libraries(safety_failsafe_test PRIVATE ember)
+if(WIN32)
+    target_link_libraries(safety_failsafe_test PRIVATE kernel32)
+endif()
+add_test(NAME safety_failsafe COMMAND safety_failsafe_test)
+
 # gc_integration_test - the tracing GC WIRED INTO THE ENGINE: ext_gc host API
 # (alloc/pin/unroot/collect, heap-stays-bounded loop, auto-collect threshold)
 # + the codegen use_gc_env path (compile+run capturing/no-capture/nested/

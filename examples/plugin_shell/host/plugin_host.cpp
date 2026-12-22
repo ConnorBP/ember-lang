@@ -27,6 +27,8 @@
 #include <filesystem>
 #include <fstream>
 #include "filter_test_iface.hpp"
+#include "cpu_clock.hpp"
+#include "safety.hpp"
 #include <functional>
 #include <map>
 #include <mutex>
@@ -50,6 +52,7 @@
 #include <dirent.h>
 #if defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
+#include <sys/sysctl.h>
 #include <pthread.h>
 #endif
 #endif
@@ -365,6 +368,8 @@ struct Ctx {
     std::string path, scripts, golden, writeGolden, hashFile;
     bool map {false}, noView {false}, noRef {false}, quick {false};
     std::string shots;       // --shots DIR: the picture tour, saved to DIR
+    bool memoryOnly {false};   // --memory-only: just the host-memory test
+    bool ratesOnly {false};    // --rates-only: just the cost limit at each sample rate
     bool scriptsOnly {false};  // --scripts-only: scan, parameters and the own-script tests
     bool shotsOnly {false};  // --shots-only DIR: scan, parameters and the tour, nothing else
     int hold {0};            // --hold S: keep the process alive S seconds after the view test, for a heap inspector
@@ -1251,6 +1256,8 @@ int main(int argc, char** argv) {
         else if (a == "--shots") c.shots = next();
         else if (a == "--shots-only") { c.shots = next(); c.shotsOnly = true; }
         else if (a == "--scripts-only") c.scriptsOnly = true;
+        else if (a == "--rates-only") c.ratesOnly = true;
+        else if (a == "--memory-only") c.memoryOnly = true;
         else if (a == "--no-view") c.noView = true;
         else if (a == "--no-ref") c.noRef = true;
         else if (a == "--quick") c.quick = true;
@@ -1264,7 +1271,9 @@ int main(int argc, char** argv) {
     testScan(c);
     if (!c.factory || c.cls.cid[0] == 0 && c.cls.cid[1] == 0 && c.cls.cid[15] == 0) { std::printf("plugin_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
     testParams(c);
-    if (c.scriptsOnly && !c.infos.empty()) { testScripts(c); testShortInputBus(c); testScriptSafety(c); }
+    if (c.memoryOnly && !c.infos.empty()) testHostMemory(c);
+    else if (c.ratesOnly && !c.infos.empty()) testScriptRates(c);
+    else if (c.scriptsOnly && !c.infos.empty()) { testScripts(c); testScriptRates(c); testShortInputBus(c); testScriptSafety(c); testHostMemory(c); }
     else if (c.shotsOnly && !c.infos.empty()) testShots(c);
     else if (!c.infos.empty()) {
         testAudio(c);
@@ -1280,6 +1289,7 @@ int main(int argc, char** argv) {
         testScripts(c);
         testShortInputBus(c);
         testScriptSafety(c);
+        testHostMemory(c);
         testShots(c);
     }
     writeHashes(c);

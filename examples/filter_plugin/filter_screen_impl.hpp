@@ -17,7 +17,7 @@ class FilterScreen final : public shell::Screen {
 public:
     enum Page { kCarts = 0, kSound = 1, kCode = 2, kBoot = 9 };
     enum Tag { kTabCarts = 1, kTabSound, kTabCode, kSlotA, kSlotB, kPresetPrev, kPresetNext, kPresetOpen, kSafety, kSkipIntro,
-               kEditCopy, kOpenEditor, kNewScript, kUseFile, kKeepThis, kJumpKnobs, kJumpProcess, kSavePreset, kClosePresets, kUserPrev, kUserNext,
+               kEditCopy, kOpenEditor, kOpenFolder, kNewScript, kUseFile, kKeepThis, kJumpKnobs, kJumpProcess, kSavePreset, kClosePresets, kUserPrev, kUserNext,
                kPickFilter };
 
     explicit FilterScreen(ParamPort& p);

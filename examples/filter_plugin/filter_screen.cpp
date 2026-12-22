@@ -182,6 +182,7 @@ void FilterScreen::buildLayout() {
         return;
     }
     if (page_ == kCode) {
+        add(Kind::Button, {62, 28, 92, 13}, -1, kOpenFolder, "OPEN FOLDER", "SHOW YOUR PRESETS AND SCRIPTS FOLDER");
         add(Kind::Link, {162, 28, 40, 13}, -1, kJumpKnobs, "KNOBS", "JUMP TO THE @PARAM LINES: THE KNOBS");
         add(Kind::Link, {205, 28, 52, 13}, -1, kJumpProcess, "PROCESS", "JUMP TO THE FUNCTION THAT FILTERS AUDIO");
         const bool mine = fp_ == kFilterMyScript;
@@ -319,6 +320,7 @@ void FilterScreen::runTag(int tag) {
     case kUserNext: ++userPage_; dirty_ = true; break;
     case kEditCopy: port_.scriptAction(ScriptAction::EditCopy, slot_); layoutKey_ = ~0ull; codeInit_ = false; break;
     case kOpenEditor: port_.scriptAction(ScriptAction::OpenInEditor, slot_); break;
+    case kOpenFolder: toast(port_.openUserFolder() ? "OPENING THE FOLDER" : "NO FOLDER TO OPEN"); dirty_ = true; break;
     case kNewScript: port_.scriptAction(ScriptAction::NewFromTemplate, slot_); layoutKey_ = ~0ull; codeInit_ = false; break;
     case kUseFile: port_.scriptAction(ScriptAction::UseFile, slot_); codeInit_ = false; break;
     case kKeepThis: port_.scriptAction(ScriptAction::KeepThis, slot_); break;

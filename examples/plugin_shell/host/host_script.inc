@@ -308,6 +308,209 @@ static void testScripts(Ctx& c) {
 // Each of these killed the host process before (exit 139); a crash here ends the run, so the check that follows is the proof.
 
 // an input bus with fewer channels than the output, no buffers at all, a null channel pointer, or no input bus: silence
+
+// ---- the cost limit at every studio rate. The four bundled filters, attached as MY SCRIPT, must go live and stay live at 44.1, 48, 96 and 192 kHz
+// in both qualities; a script that cannot keep up must be stopped at each of those rates, by the trial or (when it was cheap in the trial) by the
+// audio thread, in a few blocks, whatever the block size. Times are set against the real length of the sound.
+static std::string readFileText(const std::string& path) { std::ifstream in(path, std::ios::binary); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); }
+
+static void testScriptRates(Ctx& c) {
+    using namespace scripttest;
+    if (c.scripts.empty()) { skip("rates: bundled filters as scripts", "no --scripts folder given"); return; }
+    const char* names[] = {"howl", "cascade", "prism", "squelch"};
+    const double rates[] = {44100, 48000, 96000, 192000};
+    const int qualities[] = {2 /* Good */, 1 /* Eco */};
+    const char* qn[] = {"Good", "Eco"};
+    // dear by units: a long loop (over the fixed ceiling at every rate). dear by the clock only: few units, but each pass calls the math library
+    // many times (a unit is a pass or a call, not what the call costs); the trial refuses it by measured time, not by units.
+    const std::string heavyUnits = src("            let mut j: i64 = 0;\n            while (j < 7500) { j = j + 1; }\n            y = x * 0.9;");
+    const std::string heavyClock = src("            let mut j: i64 = 0;\n            let mut a: f64 = 0.5;\n            while (j < 1800) { a = tan_f64(a) + 0.5; j = j + 1; }\n            y = x * 0.9;\n            if (a > 1000000000.0) { y = 0.0; }");
+    // cheap while the count is low, dear after: only the audio thread can see it; `unit` chooses a loop of passes or one of math calls
+    auto dearLater = [](bool unit) {
+        return src(std::string("            count = count + 1.0;\n            y = x * 0.5;\n            if (count > 60000.0) { let mut j: i64 = 0; let mut a: f64 = 0.5; ") +
+                   (unit ? "while (j < 7500) { j = j + 1; }" : "while (j < 1800) { a = tan_f64(a) + 0.5; j = j + 1; }") + " if (a > 1000000000.0) { y = 0.0; } }", "global count: f32 = 0.0;\n");
+    };
+    const std::string dir = tempDir("rates");
+    int machineSkips = 0;
+    for (double rate : rates) {
+        const std::string rl = std::to_string(int(rate)) + " Hz";
+        for (int qi = 0; qi < 2; ++qi) {
+            Fixture f;
+            if (!f.r.create(c, rate, 512)) { fail("rates: the plugin starts at " + rl, "create"); continue; }
+            f.r.p.comp->queryInterface(ICinderTest::iid.data, reinterpret_cast<void**>(&f.t));
+            if (!f.t) { fail("rates: test interface", "none"); f.close(); continue; }
+            ICinderTest* t = f.t; g_watched = t;
+            t->setFolder(dir.c_str()); t->setPollMs(20);
+            const std::string log = dir + "/launch.log"; t->setLauncherLog(log.c_str());
+            Plugin& p = f.r.p;
+            f.r.setPlain(c, "Limiter", 0); f.r.setPlain(c, "B Filter", 0); f.r.setPlain(c, "Quality", qualities[qi]);
+            p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), 63));
+            const std::string tag = std::to_string(int(rate)) + qn[qi];
+            double builtinLoad[4] = {};
+            for (int bi_ = 1; bi_ <= 4; ++bi_) {          // for comparison: the built-in (compiled ahead of time) copy of each filter, same blocks
+                p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), bi_));
+                Buf bi(2, 512, false), bo(2, 512, false);
+                fillNoise(bi, 7, 0.3);
+                for (int w = 0; w < 40; ++w) processBlock(p, bi, bo, 0, 512, nullptr);
+                double total = 0; int blocks = 0;
+                for (int done = 0; done < int(rate * 2); done += 512, ++blocks) { const double t0 = fp::workSeconds(); processBlock(p, bi, bo, 0, 512, nullptr); total += (fp::workSeconds() - t0) / (512.0 / rate); }
+                builtinLoad[bi_ - 1] = total / std::max(blocks, 1);
+                std::printf("INFO rates: built-in %s at %s, %s: %.3f of real time\n", names[bi_ - 1], rl.c_str(), qn[qi], builtinLoad[bi_ - 1]);
+            }
+            p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), 63));
+            for (int ni = 0; ni < 4; ++ni) {
+                const char* nm = names[ni];
+                const std::string label = std::string("rates: ") + nm + " as MY SCRIPT at " + rl + ", " + qn[qi];
+                const std::string file = pathIn(dir, std::string(nm) + "_" + tag + ".ember");
+                put(file, readFileText(c.scripts + "/" + nm + "_vst.ember"));
+                t->attachScript(0, file.c_str());
+                const bool live = waitFor(t, 0, kLive, 60000);
+                // The control for a busy machine: the built-in (compiled ahead of time) copy of the same filter is the same work. If this
+                // machine cannot run THAT within three quarters of real time, it cannot run the script either, and the plugin is right to refuse it.
+                if (!live && builtinLoad[ni] > 0.75) {
+                    ++machineSkips;
+                    skip(label + " goes live", "this machine takes " + std::to_string(builtinLoad[ni]) + " of real time for the built-in copy of the same filter; refused: " + msgOf(t, 0));
+                    continue;
+                }
+                check(live, label + " goes live", "state " + std::to_string(t->scriptState(0)) + " " + msgOf(t, 0));
+                if (!live) continue;
+                // it stays live: three seconds of noise in blocks of 512, timed against their real length
+                Buf bi(2, 512, false), bo(2, 512, false);
+                fillNoise(bi, 7, 0.3);
+                double total = 0; int blocks = 0;
+                const int64 trapsBefore = t->engineTraps();
+                for (int done = 0; done < int(rate * 3); done += 512, ++blocks) {
+                    const double t0 = fp::workSeconds();
+                    processBlock(p, bi, bo, 0, 512, nullptr);
+                    total += (fp::workSeconds() - t0) / (512.0 / rate);
+                }
+                if (!(t->scriptState(0) == kLive && t->engineTraps() == trapsBefore) && builtinLoad[ni] > 0.75) {
+                    ++machineSkips;
+                    skip(label + " stays live", "this machine takes " + std::to_string(builtinLoad[ni]) + " of real time for the built-in copy of the same filter; stopped: " + msgOf(t, 0));
+                    continue;
+                }
+                check(t->scriptState(0) == kLive && t->engineTraps() == trapsBefore, label + " stays live", "state " + std::to_string(t->scriptState(0)) + " " + msgOf(t, 0));
+                std::printf("INFO %s: %.0f units a sample, trial load %.3f, three seconds at %.3f of real time\n", label.c_str(), t->scriptCost(0), t->scriptLoad(0), total / std::max(blocks, 1));
+            }
+            // a script that cannot keep up is refused in the trial, at this rate and quality; the sound stays on the last good version
+            const std::string good = pathIn(dir, "good_" + tag + ".ember");
+            put(good, gainScript("0.5"));
+            t->attachScript(0, good.c_str());
+            check(waitFor(t, 0, kLive, 60000), "rates: control, a light script goes live at " + rl + ", " + qn[qi], msgOf(t, 0));
+            const std::string hu = pathIn(dir, "hu_" + tag + ".ember"), hc = pathIn(dir, "hc_" + tag + ".ember");
+            put(hu, heavyUnits); t->attachScript(0, hu.c_str());
+            check(waitRefused(t, 60000) && lowerHas(msgOf(t, 0), "too slow"), "rates: a script of too many units is refused at " + rl + ", " + qn[qi], msgOf(t, 0));
+            put(hc, heavyClock); t->attachScript(0, hc.c_str());
+            const bool refused = waitRefused(t, 60000);
+            check(refused && lowerHas(msgOf(t, 0), "too slow") && t->scriptCost(0) < 150000.0, "rates: a script too slow for the clock but cheap in units is refused at " + rl + ", " + qn[qi], msgOf(t, 0));
+            f.close();
+        }
+        // cheap in the trial, dear later: the audio thread stops it within a few blocks, in blocks of 512, and in blocks of 16 and 7
+        const int blockSizes[] = {512, 16, 7};
+        for (int unit = 0; unit < 2; ++unit) {
+            for (int bsz : blockSizes) {
+                Fixture f;
+                const std::string label = std::string("rates: a script ") + (unit ? "of many units" : "slow on the clock") + ", cheap at first, at " + rl + ", blocks of " + std::to_string(bsz);
+                if (!f.r.create(c, rate, 512)) { fail(label, "create"); continue; }
+                f.r.p.comp->queryInterface(ICinderTest::iid.data, reinterpret_cast<void**>(&f.t));
+                if (!f.t) { fail(label, "no test interface"); f.close(); continue; }
+                ICinderTest* t = f.t; g_watched = t;
+                t->setFolder(dir.c_str()); t->setPollMs(20);
+                const std::string log = dir + "/launch.log"; t->setLauncherLog(log.c_str());
+                Plugin& p = f.r.p;
+                f.r.setPlain(c, "Limiter", 0); f.r.setPlain(c, "B Filter", 0);
+                p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), 63));
+                const std::string file = pathIn(dir, "later_" + std::to_string(unit) + "_" + std::to_string(int(rate)) + "_" + std::to_string(bsz) + ".ember");
+                put(file, dearLater(unit != 0));
+                t->attachScript(0, file.c_str());
+                if (!check(waitFor(t, 0, kLive, 60000), label + ": cheap in the trial, so accepted", msgOf(t, 0))) { f.close(); continue; }
+                Buf bi(2, bsz, false), bo(2, bsz, false);
+                fillNoise(bi, 9, 0.3);
+                const int64 trapsBefore = t->engineTraps();
+                // 60000 counts happen in about a second; the script turns dear after that. Blocks run until the engine stops it; the sound processed after
+                // that point is counted: it may not exceed a few windows of sound.
+                long blocksAfterDear = 0; bool stopped = false; double slowSeconds = 0;
+                const long limitBlocks = long(rate * 6 / bsz);
+                for (long k = 0; k < limitBlocks && !stopped; ++k) {
+                    const double t0 = fp::workSeconds();
+                    processBlock(p, bi, bo, 0, bsz, nullptr);
+                    const double dt = fp::workSeconds() - t0;
+                    if (double(k) * bsz > 60000.0 / 2.0) {          // count rises twice a sample (two channels) once a sample: 30000 samples
+                        ++blocksAfterDear; if (dt > bsz / rate) slowSeconds += dt;
+                    }
+                    stopped = t->engineTraps() > trapsBefore;
+                }
+                check(stopped && t->scriptState(0) == kStopped && lowerHas(msgOf(t, 0), "too slow"), label + ": it is stopped, and the page says too slow", "state " + std::to_string(t->scriptState(0)) + " " + msgOf(t, 0));
+                // the overrun in the blocks after it turned dear: at most kSlowBlocksToStop windows of 2 ms each, with a margin for the budget per call
+                check(slowSeconds < 0.5, label + ": the time spent over the length of the sound before the stop stays small", std::to_string(slowSeconds) + " s over " + std::to_string(blocksAfterDear) + " blocks");
+                f.close();
+            }
+        }
+    }
+    std::printf("INFO rates: %d bundled-filter cases skipped because this machine could not run the built-in copy either\n", machineSkips);
+}
+
+// ---- the host's own memory is not ours to judge. A music program grows by gigabytes when it loads a sample library; the engine's failsafe (abort when the process
+// grew by 2 GiB) must never end it. The test host grows by 2.3 GiB of touched memory, with a script already live (the failsafe's baseline is taken at the first
+// compile), then saves the script again, several times, while sound runs. A plugin without the fix kills this process with SIGABRT at the first save.
+// The control: this host's own copy of the same library code, at its default limit, does see the growth as a breach (through a handler that counts instead of aborting).
+static size_t availableMemoryKb() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX m {}; m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) ? size_t(m.ullAvailPhys / 1024) : 0;
+#elif defined(__APPLE__)
+    unsigned long long total = 0; size_t len = sizeof total;
+    return sysctlbyname("hw.memsize", &total, &len, nullptr, 0) == 0 ? size_t(total / 1024 / 2) : 0;       // half the RAM
+#else
+    std::ifstream in("/proc/meminfo"); std::string k; size_t v = 0, kb = 0;
+    while (in >> k >> v) { if (k == "MemAvailable:") kb = v; in.ignore(1024, '\n'); }
+    return kb;
+#endif
+}
+static int g_hostHits = 0;
+static void hostBreach(size_t, size_t, size_t, size_t) { ++g_hostHits; }
+
+static void testHostMemory(Ctx& c) {
+    using namespace scripttest;
+    const size_t growMb = 2400;                       // 2.34 GiB: more than the 2 GiB of the failsafe
+    if (availableMemoryKb() < (growMb + 1400) * 1024) { skip("host memory: the host grows by more than 2 GiB", "less than " + std::to_string(growMb + 1400) + " MiB of memory free on this machine"); return; }
+    const std::string dir = tempDir("hostmem");
+    Fixture f;
+    if (!f.open(c, dir)) { fail("host memory: the plugin has the test interface", "no ICinderTest"); f.close(); return; }
+    ICinderTest* t = f.t; g_watched = t;
+    Plugin& p = f.r.p;
+    f.r.setPlain(c, "Limiter", 0); f.r.setPlain(c, "B Filter", 0);
+    const std::string A = pathIn(dir, "a.ember");
+    put(A, gainScript("0.5"));
+    t->attachScript(0, A.c_str());
+    p.setN(c.id("A Filter"), p.plainToN(c.id("A Filter"), 63));
+    if (!check(waitFor(t, 0, kLive), "host memory: a script is live before the host grows (the baseline of the failsafe is taken at its compile)", msgOf(t, 0))) { f.close(); return; }
+    Stream s(p);
+    s.run(0.3);
+    // the control: this host's own copy of the failsafe, at its default limit and baselined now, sees the coming growth as a breach
+    ember::safety::set_memory_failsafe_handler(hostBreach);
+    ember::safety::set_memory_limit_kb(2ull * 1024 * 1024);
+    ember::safety::check_memory_limit();
+    std::vector<char> big;
+    try { big.resize(growMb << 20); } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); f.close(); return; }
+    for (size_t i = 0; i < big.size(); i += 4096) big[i] = char(i >> 12);      // touch every page
+    const size_t grownKb = ember::safety::process_rss_kb();
+    ember::safety::check_memory_limit();
+    check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB");
+    ember::safety::disable_memory_failsafe();         // the host's own copy of the library: it is not under test
+    ember::safety::set_memory_failsafe_handler(nullptr);
+    // now the plugin: save the script again (a compile and a trial, which check the failsafe), switch, and run sound
+    for (int v = 2; v <= 4; ++v) {
+        put(A, gainScript(v == 2 ? "0.25" : v == 3 ? "0.125" : "0.5"));
+        for (int k = 0; k < 4000 && t->scriptVersion(0) < v; ++k) { s.run(0.05); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    }
+    s.run(0.4);
+    check(t->scriptVersion(0) == 4 && t->scriptState(0) == kLive, "host memory: three more saves compile while the host is 2.3 GiB larger, and the script plays the newest", "version " + std::to_string(t->scriptVersion(0)) + " " + msgOf(t, 0));
+    check(std::fabs(s.gain(3000) - 0.5) < 0.02 && s.finite(), "host memory: and the sound is right (gain 0.5)", std::to_string(s.gain(3000)));
+    big.clear(); big.shrink_to_fit();
+    f.close();
+}
+
 static void testShortInputBus(Ctx& c) {
     using namespace scripttest;
     Rig r;

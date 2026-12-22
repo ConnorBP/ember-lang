@@ -110,7 +110,9 @@ void sanitizeBufferF64(double* buf, int32 frames) noexcept {
 
 EmberProcessor::EmberProcessor()
     : crossfade_samples_(configuredCrossfadeSamples()),
-      watch_interval_ms_(configuredWatchIntervalMs()) {}
+      watch_interval_ms_(configuredWatchIntervalMs()) {
+    ember::safety::disable_memory_failsafe();   // a host's memory is not ours to judge
+}
 
 EmberProcessor::~EmberProcessor() {
     stopHotReload();
@@ -202,8 +204,8 @@ tresult PLUGIN_API EmberProcessor::initialize(FUnknown* context) {
     const tresult result = SingleComponentEffect::initialize(context);
     if (result != kResultOk) return result;
 
-    // Disable process-wide RSS abort failsafe inside host/DAW processes.
-    ember::safety::set_memory_limit_kb(0);
+    // Disable process-wide RSS abort failsafe inside host/DAW processes (permanent).
+    ember::safety::disable_memory_failsafe();
 
     addAudioInput(STR16("Stereo In"), SpeakerArr::kStereo);
     addAudioOutput(STR16("Stereo Out"), SpeakerArr::kStereo);

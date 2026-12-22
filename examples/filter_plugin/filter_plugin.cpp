@@ -5,6 +5,8 @@
 #include "filter_curve.hpp"
 #include "filter_test_iface.hpp"
 #include "script_host.hpp"
+#include "safety.hpp"
+#include "fp_fs.hpp"
 #include "filter_engine.hpp"
 #include "filter_params.hpp"
 #include "filter_screen.hpp"
@@ -40,6 +42,7 @@ std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() 
 class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort, public ICinderTest {
 public:
     Plugin() {
+        ember::safety::disable_memory_failsafe();
         engine_.setScriptHost(&scripts_);
         const auto& l = params();
         for (std::size_t i = 0; i < l.size(); ++i) { value_[i].store(l[i].defNorm()); applied_[i] = l[i].defNorm(); engine_.setNormalized(i, l[i].defNorm()); }
@@ -287,6 +290,7 @@ public:
     tresult PLUGIN_API scriptMessage(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.info(slot).message, out, cap); }
     tresult PLUGIN_API scriptPath(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.path(slot), out, cap); }
     double PLUGIN_API scriptCost(int32 slot) override { return scripts_.info(slot).costUnits; }
+    double PLUGIN_API scriptLoad(int32 slot) override { return scripts_.info(slot).load; }
     int32 PLUGIN_API scriptLatency(int32 slot) override { return slot >= 0 && slot < kSlots ? engine_.scriptLatency(slot) : 0; }
     int64 PLUGIN_API scriptCompiles() override { return int64(scripts_.counters().compiles); }
     int64 PLUGIN_API scriptRetired() override { return int64(scripts_.counters().retired); }
@@ -303,6 +307,7 @@ public:
     std::string presetName() override { std::lock_guard<std::mutex> g(uiMutex_); return presetName_; }
     void setPresetName(const std::string& n) override { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = n; }
     std::string userFolder() override { return folder(); }
+    bool openUserFolder() override { const std::string f = folder(); return !f.empty() && fp::openFolder(f); }
     UiSettings& ui() override { return ui_; }
     double reductionDb() override { return engine_.gainReductionDb(); }
     bool safetyTripped() override { return engine_.safetyTripped(); }
@@ -314,8 +319,9 @@ public:
         { std::lock_guard<std::mutex> g(uiMutex_); if (!folderOverride_.empty()) return folderOverride_; }
         if (const char* e = std::getenv("CINDERBOX_FOLDER")) if (*e) return e;
 #if defined(_WIN32)
-        const char* h = std::getenv("USERPROFILE");
-        return h && *h ? std::string(h) + "\\Documents\\Cinderbox" : std::string();
+        // the Documents folder as the system says (OneDrive may have moved it); HOME and USERPROFILE are not trusted: a programmer's machine sets HOME elsewhere
+        const std::string docs = fp::documentsDir();
+        return docs.empty() ? std::string() : docs + "\\Cinderbox";
 #else
         const char* h = std::getenv("HOME");
         return h && *h ? std::string(h) + "/Music/Cinderbox" : std::string();
@@ -518,8 +524,14 @@ void copyTrunc(char* dst, std::size_t cap, const char* src) {
 FUnknown* createPlugin(void*) { return static_cast<IComponent*>(new fp::Plugin); }
 }
 
+// The engine's memory failsafe aborts the whole process when it has grown by 2 GiB. In a music program that is an ordinary
+// sample library, so it is turned off for good before any of our code can run: at module load, at the factory and in the
+// constructor of the plugin.
+static bool hostSafe() { ember::safety::disable_memory_failsafe(); return true; }
+
 extern "C" {
 SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
+    hostSafe();
     PFactoryInfo info {};
     copyTrunc(info.vendor, sizeof info.vendor, "Ember");
     copyTrunc(info.url, sizeof info.url, "https://github.com/ConnorBP/ember-lang");
@@ -542,12 +554,12 @@ SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
 }
 
 #if defined(_WIN32)
-SMTG_EXPORT_SYMBOL bool InitDll() { return true; }
+SMTG_EXPORT_SYMBOL bool InitDll() { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool ExitDll() { return true; }
 #elif defined(__APPLE__)
-SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool bundleExit() { return true; }
 #else
-SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool ModuleExit() { return true; }
 #endif
