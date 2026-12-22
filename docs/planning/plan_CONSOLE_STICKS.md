@@ -340,6 +340,10 @@ An entry is `t:mask` (as today) or `t:mask:lx:ly:rx:ry`. Entries are separated b
 - Each axis is -127..127 and is used as is (post-deadzone, 4.1). Anything else is bad usage: `console_run` exits 2 and
   `ember_pocket_native` prints `error: invalid --input`.
 - An entry holds from its tick until the next entry, axes included. A 2-field entry sets the axes to 0.
+- **Scripts do not fold.** The script is the post-frontend input, so `lx = -127` with mask 0 is a state real hardware
+  never produces. A script that models a pad sets the D-pad bits itself (`0:1:-127:0:0:0` is the left stick pushed
+  left). The 9.5 probe test includes one such folded case, so a cart that double-counts the fold (rule 2.3.1) fails in
+  a bot run as it would on the device.
 - Old scripts parse to the same masks. A repo-wide grep on 2026-12-21 found no script mask above 255.
 - Each tool keeps its tick base: `console_run` counts from 1 (2.19), and `pocket_host` and the windowed `--input` count
   from 0.
@@ -362,17 +366,29 @@ An entry is `t:mask` (as today) or `t:mask:lx:ly:rx:ry`. Entries are separated b
 | `console/core/console_abi.cpp` | `ec_tick` delegates; `ec_tick_ex` |
 | `console/core/console_internal.hpp` | `axes`; `device_begin_tick`/`runtime_tick` signatures; "Registers the 89 console natives" becomes 90; the `device_reset` comment |
 | `console/core/console_device.cpp`, `console_runtime.cpp` | 3.2 and 3.3; `reg(m, "stick", &n_stick, I, {I, I}); // 90` |
-| `CMakeLists.txt` | `_ec_tick_ex` in `EC_EXPORTS`; the new ctests (9.3 to 9.5) |
+| `CMakeLists.txt` | `_ec_tick_ex` in `EC_EXPORTS`; the new ctests `pocket_pad`, `pocket_pad_window` and `console_run_sticks` (9.4, 9.5). The web test of 9.3 is a line in `tools/check_console_web.sh` |
 | `console/tests/console_headless_test.cpp` | `kConsole[89]` becomes 90 with `"stick"`; the new section (9.1) |
 | `web/console/editor.js` NATIVES, `web/console/ide_lex.js` | a `stick` row and name. ide_logic_test requires them equal and compiles a call to every row |
 | `docs/guide/40-console/00-ember-pocket.md` | section 3 Input: the `stick` row, and "outside 0..7" becomes 0..13. Section 6: the 14-bit table, the keys of 4.4, the gamepad, the rules of 2.3 and one short example (docs_examples_test compiles it). Line 118: L1+R1 is a quick press of both |
 | `web/console/ide_docs_data.js` | regenerate with `node tools/embed_console_docs.cjs`. It is 283,540 bytes against the 327,680 cap, room for the new text |
+| Docs Insert pins (checked 2026-12-21) | see below |
 | `web/console/index.html`, `app.js`, `ide_docs_ui.js`, `ide_docs.css`, `dev/mock_console.js` | section 6 |
 | `docs/planning/plan_RETRO_CONSOLE.md` | 2.4 (14 bits and `ec_tick_ex`), 2.5 (the `stick` row), 2.15 (the `ec_tick_ex` row), 2.19 and 2.20 (the grammar), 4.B.6 (gamepad, keys, mouse look) and the 4.C.6 grep list (`stick`) |
 | `docs/LINUX_HANDHELD.md` controls table (lines 195-207), `tools/ans13/README.txt` | the sticks, the six buttons, and the chord window |
 | `tools/market/ai_reviewer.cjs:38`, `functions/api/v1/[[route]].js:43` | `'stick'` in both `EMBER_NATIVES` copies |
 | `web/console/ember_console.js`, `ember_console_js.js`, `console/web_module_inputs.txt` | rebuild both modules and re-stamp (core and CMake change) |
 | `docs/ROADMAP.md`, `TODO.md` | progress per stage (section 10) |
+
+**Docs Insert pins** (checked 2026-12-21):
+
+- `console/tests/docs_ui_test.cjs:56` pins `Input: 2`. It becomes 3.
+- The guide's section 3 signature must equal editor.js's character for character: `stick(n: i64, axis: i64) -> i64`
+  (`docs_ui_test.cjs:68-72`).
+- Insert gives `stick(n, axis)` through `nativeTemplate`. The probe call is `stick(1, 1)` through `nativeProbe`, and it
+  compiles, so no `PROBE_CALLS` entry is needed (ide_docs_ui.js:126-137).
+- If an example goes under section 3 Input, it must be an ember block of at most 14 lines that calls an Input native
+  (`docs_ui_test.cjs:74-76`).
+- The Docs panel's `buttonsWidget` has no test pin.
 
 ## 9. Tests
 
@@ -384,9 +400,15 @@ commit message. Controls are never committed.
 
 These run in both `console_headless` and `console_headless_jit`, so the interpreter and the JIT are both covered.
 
-The fixture `console/tests/fixtures/stick_probe.ember` copies `stick(n, a)` for n, a in 0..2 and 0..2 and the
-`btn`/`btnp` masks of bits 0..15 into globals every tick. It reads no saves, writes no saves, and has no `@on_reload`.
-The test reads the globals with `debug::read_global_i64`.
+**The probe cart (one spec, used by every test and by the device check):** `console/tests/fixtures/stick_probe.ember`.
+
+- Every tick it stores `stick(n, a)` for n and a in 0..2 in `g_ax[9]`, and the `btn` and `btnp` masks of bits 0..15 in
+  `g_held` and `g_press`. The test reads them with `debug::read_global_i64` and `read_global_field_i64`.
+- It draws two rings, with a dot at centre + value / 8 for each stick, and 14 labelled boxes lit while held. So the frame
+  FNV depends on the input, and the device check needs no log.
+- It traces one line, `S lx ly rx ry held press`, only on ticks where one of those values changed. The log holds 8,192
+  bytes.
+- It reads and writes no saves, and has no `@on_reload`.
 
 | # | Check | Control |
 |---|---|---|
@@ -398,7 +420,7 @@ The test reads the globals with `debug::read_global_i64`.
 | f | `ec_tick(0x100 \| 16)` still latches only A (the existing check stays) and zeroes axes after an `ec_tick_ex` with axes | make the axes sticky (do not zero in `ec_tick`) |
 | g | cold start (`ec_reset`) zeroes the axes; a hot swap keeps them | skip the axes in `device_reset` |
 | h | `validate_native_shapes` passes and the native list equals `kConsole` with `stick` | unregister `stick` |
-| i | the same 60-tick axis script gives the same frame FNV on two runs, and under `--backend jit` the same FNV as the interpreter (the probe draws its axes as pixels) | none: this is a parity check, and the JIT gate is its control |
+| i | the same 60-tick axis script gives the same frame FNV on two runs, and under `--backend jit` the same FNV as the interpreter | none: this is a parity check, and the JIT gate is its control |
 | j | 60 ticks of full-range input with the probe: `ec_saves_dirty()` stays 0 and `ec_saves()` is unchanged | have `device_begin_tick` write `saves[0]` |
 
 ### 9.2 Node ABI test: `console_abi_test.cjs`
@@ -442,8 +464,24 @@ It drives `pad_map.hpp` with hand-built `ControllerSnap`/`RawSnap` values (the f
 | chord, same tick: cycle once; bits 10 and 11 clear until both are up | no mask |
 | chord, L1 then R1 after 4 ticks: L1 delivered for 4 ticks with one `btnp`, then masked; cycle once | window 0 |
 | L1 held 20 ticks, then R1: no cycle, both delivered | no window (any overlap cycles) |
+| boundary: R1 6 ticks after L1 cycles; R1 7 ticks after L1 does not | `<` for `<=` in the window test |
 | after a chord, release R1 only, press it again: no second cycle and still masked | clear `latched` on either release |
 | keyboard L1 (Q) and pad R1: no cycle | feed keyboard bits to the chord |
+
+**Required: `pocket_pad_window`** (ctest, a small bash script next to the test). It runs the real windowed binary under
+`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy` with `--no-audio --ticks 12 --cart <probe file>` and
+`--input "0:0:0:0:127:0,6:1025:-127:0:0:0"`. It checks that the probe's trace shows rx 127 from tick 0, and from tick 6
+L1 and LEFT with lx -127 (the left stick pushed left, folded as in 7.1). L1 is alone, so there is no chord. The way `console/linux/test_display_gl.sh` (lines 86-87) drives the
+windowed binary is the model. If the dummy driver cannot open a window on a host, use `offscreen` as that script
+does. Exit 77 (SKIP) only where the binary was built without SDL2.
+
+| Check | Control |
+|---|---|
+| the windowed loop passes scripted axes and bits 8..13 to the cart | call `ec_tick(cart_buttons)` in the windowed loop |
+
+This drives the windowed tick, the chord filter and the call, but not the SDL-to-snapshot adapter in `pocket_sdl.cpp`.
+Without the optional e2e below, only the device check (section 11) covers that adapter, so it is kept to the few
+lines of 5.1 and reviewed against the table in 5.3.
 
 **Optional, cut first if it runs long:** `pocket_pad_e2e`. The real windowed binary runs under `SDL_VIDEODRIVER=dummy`
 with `--no-audio` and a test-only `--fake-pad gc|ans13:SCRIPT` that attaches an SDL virtual joystick and drives its raw
@@ -460,12 +498,14 @@ buttons and axes per tick. The test checks the probe cart's LOG lines.
 |---|---|
 | `console_run stick_probe.ember --ticks 5 --input "1:0:0:0:127:-127,3:256" --watch ...` prints rx 127, ry -127 on ticks 1..2, and axes 0 with `btn(8)` on ticks 3..5 | ignore fields 3..6 |
 | `--input "1:0:0:0:128:0"` exits 2 | no range check |
+| folded case `--input "1:1:-127:0:0:0"`: the probe sees LEFT and lx -127 on the same tick | none (it pins the script convention of 7.1) |
 | `--input std` on last_ember prints the same `fnv=` as before (the golden) | none (parity) |
 | `ember_pocket_native --headless --cart <probe file> --input "0:0:-127:0:0:0"`: the probe's trace shows lx -127 | drop the axes in `run_headless` |
 
 Do not run `console/linux/test_headless.sh`, `test_live_run.sh` or `test_qemu_aarch64.sh` for this. Note that
 `ctest -R console_headless` also matches `linux_console_headless` (test_headless.sh), so always anchor the pattern:
-`ctest -R '^(console_headless|console_headless_jit|pocket_pad|console_run_sticks)$'`.
+`ctest -R '^(console_headless|console_headless_jit|pocket_pad|pocket_pad_window|console_run_sticks)$'`. The native
+targets need a build configured with `-DEMBER_BUILD_POCKET_NATIVE=ON` (CMakeLists.txt:3031).
 
 ### 9.6 Unchanged controls (stage gates)
 
@@ -480,15 +520,20 @@ Do not run `console/linux/test_headless.sh`, `test_live_run.sh` or `test_qemu_aa
 | Stage | Content | Visible result | Gate |
 |---|---|---|---|
 | 1. Core and scripts | section 3, section 7, the probe fixture, 9.1, 9.5, `EC_EXPORTS`, 9.2, both web modules rebuilt and re-stamped, the core pins of section 8 | `console_run stick_probe.ember --input "1:0:0:0:127:0"` moves a dot | anchored ctest of 9.5; the web gate as a scratch copy, rc 0 with no `::error`; 9.6 |
-| 2. Native | section 5, 9.4, `LINUX_HANDHELD.md`, `tools/ans13/README.txt` | the probe on a desktop pad, and on the ANS13 by the main session (section 11) | `pocket_pad`; the 9.6 QEMU build |
+| 2. Native | section 5, 9.4 (`pocket_pad`, `pocket_pad_window`), `LINUX_HANDHELD.md`, `tools/ans13/README.txt`, both web modules rebuilt and re-stamped (its ctests edit `CMakeLists.txt`) | the probe on a desktop pad, and on the ANS13 by the main session (section 11) | `pocket_pad` and `pocket_pad_window`; the 9.6 QEMU build; the stamp check |
 | 3. Web | 6.1-6.3, 6.5, 6.6, 9.3, the guide, `ide_docs_data.js`, the editor pins, the Market name lists | the page plays the probe with a gamepad and with WASD and arrows | the web gate (scratch copy) |
 | 4. Mouse look | 6.4 and its 9.3 rows | pointer-lock look on the probe | the web gate |
 | 5. (optional) e2e | `pocket_pad_e2e` | none | SKIP is acceptable only on SDL older than 2.24 |
 
 - Stage 1 comes first because everything else calls `ec_tick_ex`. Stages 2 and 3 can then run in parallel worktrees.
+- **The web-module stamp.** `tools/console_inputs_hash.sh` hashes `src/`, `extensions/`, `console/core/`, the cart
+  bundles, `CMakeLists.txt` and the two build scripts. It does not hash `console/native/`, `console/tools/`,
+  `console/tests/` or `web/console/`. So every stage that edits `CMakeLists.txt` or `console/core/` rebuilds both modules
+  (`tools/build_console_web.sh --no-test`, then with `--fallback`) and re-stamps: Stage 1 always, Stage 2 for its ctests,
+  Stage 5 if it is done. Stage 3 touches no hashed input. If Stages 2 and 3 run in parallel, only Stage 2 moves the
+  stamp, so the merge cannot conflict on it.
 - Stage 4 is the first thing to cut if time runs short.
-- The probe fixture also serves as the device check's cart: it draws both sticks as dots in two rings and the 14 buttons
-  as labelled boxes, so a reading on the ANS13 needs no log.
+- The probe cart (spec in 9.1) is also the device check's cart.
 
 ## 11. Device check on the ANS13 (the main session; implementers do not SSH)
 
@@ -510,8 +555,14 @@ Do not run `console/linux/test_headless.sh`, `test_live_run.sh` or `test_qemu_aa
 3. **Mouse look is opt-in** (as asked), with gain 4.
 4. **The runtime version stays 1.2.0** until the first Market cart that calls `stick` ships. That cart's release bumps
    it to 1.3.0 (10300) in `ember_console.hpp`, `tools/market/crypto.cjs` and `functions/api/v1/[[route]].js`, with the
-   tests that pin 10200, and publishes with `min_runtime_version: 10300`. Until then a Market cart must not call `stick`,
-   and the Market reviewer flags it.
+   tests that pin 10200, and publishes with `min_runtime_version: 10300`. Until then no Market cart calls `stick`. `'stick'`
+   still joins both reviewer name lists (section 8), because they record which natives a cart uses and do not gate on
+   versions. A community cart that calls it before the bump fails to compile on 1.2.0 devices. That is accepted until
+   the bump.
+5. **The physical D-pad is ignored for movement while any stick is off-centre** (rule 2.3.1). That rules out, say,
+   moving with the stick while picking a hotbar slot with the D-pad, because the cart cannot tell a D-pad press from the
+   fold. Default: accept it for now. Bits 14..17 stay reserved, so a later step can pass the unfolded physical D-pad
+   there through `ec_tick_ex` with no new export, if the game needs it.
 
 ## 13. Risks
 
