@@ -1,0 +1,64 @@
+// console_shader.hpp - @shader and shade() in the console core (docs/planning/plan_GPU_SHADERS.md 2, 3, 4.1, 5).
+// A shader is an ordinary Ember function; the core also writes it as GLSL (shader_glsl) for hosts that draw on the GPU, and
+// runs the function itself where no GPU draws it. Not part of the public ABI (the ec_shade_* functions at the end of
+// console_shader.cpp are).
+#pragma once
+#include "ast.hpp"
+#include "codegen.hpp"
+#include "sema.hpp"
+#include "shader_glsl.hpp"
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace ember::console {
+
+constexpr int kMaxShadeCalls = 8;          // `shade` calls alive in one picture
+constexpr int kHoleBase = 16;              // the framebuffer value of a pixel a shader draws: 16 + the call's number
+
+struct ShaderEntry {
+    std::string name;
+    int fn_slot = -1;      // the @shader function
+    int drv_slot = -1;     // the generated driver the CPU path calls for each pixel
+    Loc loc{0, 0};
+    GlslOut g;
+    uint64_t hash = 0;     // FNV-1a 64 of the GLSL, for host caches
+    bool needs_pic = false;   // reads the picture or can leave a pixel as it was
+};
+
+struct ShaderSet {
+    std::vector<ShaderEntry> list;
+};
+
+// ---- compile time ----
+struct ShadePrep {
+    bool active = false;                  // the cart has a @shader function
+    std::vector<std::string> names;       // its @shader functions, in order
+};
+// Before slots and sema: finds the shaders, gives the cart's calls of the shader names their hidden spelling (2.8: only in
+// a cart that has a shader), turns `shade(name)` into `__shade(__shade_rect(..), index)` and adds the CPU drivers.
+bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs);
+// Registers the hidden natives (`__lit`, `__shade`, ...) for a cart that has a shader.
+void register_shader_natives(std::unordered_map<std::string, NativeSig>& m);
+// After sema and the globals layout: checks each shader and writes it as GLSL. False with errs when one is refused.
+bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb,
+                  const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns);
+
+// ---- run time ----
+// Calls a CPU driver (a no-argument function returning i64) on the current module. False when it trapped.
+using ShaderDriverRunner = bool (*)(int drv_slot, int64_t* value);
+// A module with shaders was installed (or none: set == nullptr). Clears the frame list. `globals` is its globals block.
+void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner);
+// A cold start or reset emptied the framebuffer.
+void shade_clear();
+// After a tick: drops the calls no pixel shows any more and renumbers the rest.
+void shade_compact();
+// What ec_framebuffer / ec_light_plane give: the pictures with the shaders' pixels resolved, or the raw ones for a host that
+// draws shaders itself (ec_shade_host(1)).
+const uint8_t* shade_visible_fb();
+const uint8_t* shade_visible_lp();
+bool shade_host_draws();
+
+}  // namespace ember::console

@@ -150,6 +150,23 @@ EC_API int ec_cart_src_len(int i);
 EC_API const uint8_t* ec_display(void);   // 16-byte block owned by the core: [0] layout 1, [1] backlight 0..100, [2] light plane on, rest 0
 EC_API const uint8_t* ec_light_plane(void);   // 23,040 bytes, 0..100 or 255 = ambient; read only while ec_display()[2] == 1
 
+// ---- shaders (docs/planning/plan_GPU_SHADERS.md 4.1) ----
+// A host that draws shaders on a GPU itself calls ec_shade_host(1) once. Then ec_framebuffer() and ec_light_plane() are the raw
+// pictures: a pixel a shader draws holds 16 + the number of its `shade` call (0..7) in the framebuffer, and the host works the
+// pixel out from the list below. Without that call the core runs the shaders itself and the pictures are complete.
+EC_API void ec_shade_host(int on);
+EC_API int ec_shader_count(void);                       // the @shader functions of the current module
+EC_API const char* ec_shader_glsl(int k);               // GLSL ES 3.00 fragment shader of shader k (NUL ended)
+EC_API int ec_shader_glsl_len(int k);
+EC_API int ec_shader_info(int k, int which);            // 0 uniform count, 1 flags (1 reads the picture, 2 may leave a pixel, 4 lit, 8 frame), 2 3 hash low high, 4 worst case ns a pixel
+EC_API const char* ec_shader_uniform_name(int k, int u);
+EC_API int ec_shader_uniform_kind(int k, int u);        // 0 float, 1 int, 2 bool (sent as int 0 or 1)
+EC_API int ec_shade_count(void);                        // the `shade` calls whose pixels show in the picture
+EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count
+EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader
+EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the call (holes of earlier calls inside), or null
+EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
+
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----
 EC_API int ec_set_scripts_dir(const char* path);
 EC_API int ec_catalog_count(void);

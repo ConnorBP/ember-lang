@@ -4769,6 +4769,17 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             return e.ty;
         }
         namespace_resolved:
+        // plan_GPU_SHADERS 3.3: in a cart with a shader, min, max, clamp and abs (renamed `__min` ... before sema, console_shader.cpp)
+        // are the f32 or the whole-number native, by what their arguments are.
+        if (c->name == "__min" || c->name == "__max" || c->name == "__clamp" || c->name == "__abs") {
+            bool flt = false;
+            for (auto& a : c->args) {
+                const Type* at = check_expr(*a);
+                if (at && at->is_float()) flt = true;
+            }
+            const std::string base = c->name.substr(2);
+            c->name = flt ? (base == "abs" ? std::string("abs") : base + "_f32") : base + "_i64";
+        }
         // resolve: native first, then script function
         auto nit = natives->find(c->name);
         auto sit = script_slots->find(c->name);

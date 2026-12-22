@@ -1,0 +1,50 @@
+// shader_glsl.hpp - the @shader checker and the Ember to GLSL ES 3.00 writer (docs/planning/plan_GPU_SHADERS.md 3).
+// Input: the checked Program (after sema) and one @shader function. Output: GLSL text, what the shader reads, a cost,
+// or errors with the cart's own line numbers. No GL and no console state: tests and tools can call it directly.
+#pragma once
+#include "ast.hpp"
+#include "codegen.hpp"   // GlobalsBlock
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace ember::console {
+
+struct ShaderDiag {
+    uint32_t line = 0, col = 0;
+    std::string msg;
+};
+
+// One global a shader reads. It is sent along by itself: kind 0 f32 (a float), 1 whole number (32 bits, clamped), 2 bool.
+struct ShaderUniform {
+    std::string key;       // the global's key
+    std::string glsl_name; // its uniform in the GLSL
+    int kind = 0;
+    uint32_t off = 0;      // byte offset in the globals block
+    uint32_t size = 4;     // bytes in the block (4 f32, 1/2/4/8 ints, 1 bool)
+    bool is_signed = true;
+};
+
+struct GlslOut {
+    std::string glsl;                      // a complete #version 300 es fragment shader
+    std::vector<ShaderUniform> uniforms;   // uniform e_<key> in this order
+    bool reads_pict = false;               // calls pget: needs the picture as it was at `shade`
+    bool can_leave = false;                // can return a negative number: leave the pixel as it was
+    bool uses_lit = false;
+    bool uses_frame = false;
+    int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
+    std::vector<ShaderDiag> errs;
+    std::vector<ShaderDiag> warns;
+};
+
+// The worst-case limits of plan 6.2 (first values).
+constexpr int64_t kShaderPixelCostLimit = 5000;
+constexpr int64_t kShaderPixelCostHint = 600;
+constexpr int64_t kShaderFrameCostLimit = 120000000;
+
+// True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
+bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, GlslOut& out);
+
+}  // namespace ember::console

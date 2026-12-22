@@ -11,6 +11,7 @@
 #include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
+#include "console_shader.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -77,6 +78,7 @@ void device_reset(uint32_t seed) {
     std::memset(d.lp, 255, sizeof d.lp);
     d.dl = 255;
     catalog_clear_pending_launch();
+    shade_clear();
 }
 
 void device_clear_audio() {
@@ -94,6 +96,12 @@ void device_begin_tick(uint32_t buttons, const int axes[4]) {
 }
 
 void device_set_active_ctx(context_t* ctx) { g_active_ctx = ctx; }
+
+void device_charge(int64_t units) {
+    if (!g_active_ctx || units <= 0) return;
+    int64_t& b = g_active_ctx->budget_remaining;
+    b = b > units ? b - units : 0;
+}
 
 // Static initialisation: the palette map starts as the identity before any cold start.
 namespace {
@@ -249,7 +257,8 @@ int64_t n_pget(int64_t x, int64_t y) {
     x = clampi(x, -4096, 4096) - g_dev.cam_x;
     y = clampi(y, -4096, 4096) - g_dev.cam_y;
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
-    return g_dev.fb[y * kScreenW + x];
+    const uint8_t v = g_dev.fb[y * kScreenW + x];
+    return v >= 16 ? 0 : v;   // 16 and up: a pixel a shader draws; the game never sees what a shader drew (plan_GPU_SHADERS 5.2)
 }
 void n_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
     Work wk;

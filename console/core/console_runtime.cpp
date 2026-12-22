@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_shader.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
 #endif
@@ -60,6 +61,7 @@ struct Module {
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
+    ShaderSet shaders;          // the @shader functions, written as GLSL (empty for nearly every cart)
     int64_t code_ops = 0;       // instructions plus one terminator per block
     int64_t literal_bytes = 0;
     // Which engine runs this module's functions: the JIT (jit != null) or the interpreter. The interpreter's
@@ -203,8 +205,19 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         d.add("load", 1, 1, "no functions in the cart");
         return nullptr;
     }
+    // @shader (plan_GPU_SHADERS 2.8, 3): a cart without one compiles exactly as before; with one, the hidden names exist
+    ShadePrep sprep;
+    {
+        std::vector<ShaderDiag> sd;
+        shader_prepare(m->prog, sprep, sd);
+        if (!sd.empty()) {
+            for (const ShaderDiag& e : sd) d.add("sema", e.line, e.col, e.msg);
+            return nullptr;
+        }
+    }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    if (sprep.active) register_shader_natives(m->natives);
     m->layouts = build_struct_layouts(m->prog);
     if (struct_tree_too_big(m->layouts)) {
         d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");
@@ -268,6 +281,17 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->gb_store.assign(size_t(tgl.total_size), 0);
     m->gb.base = int64_t(reinterpret_cast<intptr_t>(m->gb_store.data()));
+
+    if (sprep.active) {
+        std::vector<ShaderDiag> er, wr;
+        const bool ok = shader_build(m->prog, m->slots, m->gb, sprep, m->shaders, er, wr);
+        for (const ShaderDiag& w : wr) d.add("warn", w.line, w.col, w.msg);
+        if (!ok) {
+            for (const ShaderDiag& e : er) d.add("sema", e.line, e.col, e.msg);
+            if (!d.failed()) d.add("sema", 0, 0, "a shader is not inside what a shader can do");
+            return nullptr;
+        }
+    }
 
     GlobalsGuard guard;
     g_globals_for_codegen = &m->gb;
@@ -664,6 +688,14 @@ void record_trap(const CallOutcome& o, int phase) {
     append_record(g_rt.diag, "trap", o.loc.line, o.loc.col, o.message);
 }
 
+// The CPU version of `shade`: one pixel of a shader is a call of its generated driver, with its own budget. The cart is not charged.
+bool shader_driver_runner(int drv_slot, int64_t* value) {
+    if (!g_rt.mod) return false;
+    const CallOutcome o = run_slot(*g_rt.mod, drv_slot, 200000, "shader");
+    *value = o.value;
+    return !o.trapped;
+}
+
 // Installs state after a successful compile (the "install" step of 2.13) and runs the entry or reload hook.
 // `cold` selects the cold-start branch. Returns the ec_load result code.
 int start_module(bool cold) {
@@ -673,6 +705,7 @@ int start_module(bool cold) {
     R.trap_phase = 0;
     R.trap_line = 0;
     R.status = m.tick_slot >= 0 ? kRunning : kIdle;
+    shade_install(m.shaders.list.empty() ? nullptr : &m.shaders, m.gb_store.empty() ? nullptr : m.gb_store.data(), &shader_driver_runner);
     R.max_tick_units = 0;
     R.last_tick_units = 0;
     R.last_setup_units = 0;
@@ -796,6 +829,7 @@ int runtime_tick(int buttons, const int axes[4]) {
         return 1;   // a trapped tick runs no sequencer step
     }
     device_music_tick();
+    shade_compact();   // calls whose pixels no longer show are dropped
     return 0;
 }
 
