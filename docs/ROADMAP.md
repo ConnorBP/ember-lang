@@ -2556,3 +2556,26 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 **Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## CAIRNLIGHT (Working Name): the Block-Building Survival Game's Build Plan (2026-12-22)
+
+The full plan is `docs/planning/plan_BLOCK_GAME.md`, on branch `feat/block-game`. It follows the section "New Game: 3D First-Person Block-Building Survival Sandbox" above and the renderer spike on `feat/block-game-spike`.
+
+1. **The user's renderer decision.** "B: 160x72 at 60 fps", from measurements on their ANS13 (medians of three JIT runs, hashes equal to the host's):
+
+   | View | p50 ms | p99 ms |
+   |---|---|---|
+   | **160x72, distance 16 (chosen)** | 6.06 | 9.41 |
+   | 80x72, distance 16 | 3.20 | 4.75 |
+   | 80x72, distance 24 | 3.44 | 6.29 |
+   | 160x144, distance 16 | 11.07 | 17.68 |
+
+   The chosen view had no tick over 16.7 ms. It was measured at distance 16 only.
+2. **The renderer** becomes a permanent console API: 16 natives, `vox_*`, 91 to 106. The spike's code is not merged.
+   - The console core owns the world (one byte a block, at most 1,048,576 cells), so no cart pays to slice it.
+   - New against the spike: 8x8 block textures, shading by face, cover, night and lantern, a round view distance, a far layer of hill silhouettes, and world sprites with depth.
+   - A planning probe on the host puts this at 1.14 to 1.2 times the spike's cost. The ANS13 cost is not measured yet.
+3. **The game.** An original one: relight four cold fire-towers on an ash-grey island, with one WARMTH meter and nights to prepare for. One finite island of 128 x 48 x 128 blocks, made from a seed. The next goal, a marker to it and the usable buttons are always on screen.
+4. **The first playable slice** comes before everything else, and work on the game stops there until the user has played it. It has no saving, enemies or crafting.
+5. **The save system must grow.** 64 slots (256 bytes) cannot hold a built world. The plan adds one 128 KB block of bytes per cart, on native and web, storing the seed and the changed blocks.
+6. **Stages:** base merge, renderer and ANS13 run A, slice, saving, second pass, survive, the island, the end, ship. Tests with controls and the budgets are in plan sections 5 and 6 (ANS13 tick p50 at most 8.0 ms, p99 at most 12.0 ms).
