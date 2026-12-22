@@ -100,8 +100,13 @@ public:
         const int64_t ns = fns_[root.slot].cost / 10;
         out_.cost = ns;
         if (ns > kShaderPixelCostLimit) {
-            std::string m = "this shader may take " + std::to_string(ns) + " ns for one pixel in the worst case; the limit is " +
-                            std::to_string(kShaderPixelCostLimit) + " ns.";
+            auto commas = [](int64_t v) {   // 91000 -> "91,000"
+                std::string d = std::to_string(v), r;
+                for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+                return r;
+            };
+            // the model counts one step as one nanosecond of a pixel (plan 6.2)
+            std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
             if (loop_lines_.size() >= 2) {
                 m += " The loops in lines ";
                 for (size_t i = 0; i < loop_lines_.size(); ++i)
@@ -231,7 +236,7 @@ private:
         if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
                 fn.params[1].ty->prim != Prim::F32 || !fn.ret || fn.ret->prim != Prim::I64)
-                fail(fn.loc, "a shader takes the pixel as (x: f32, y: f32) and returns i64");
+                fail(fn.loc, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`");
         }
         s += block(fn.body, 1, is_root);
         if (!rt.is_void()) s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";

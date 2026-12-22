@@ -112,29 +112,29 @@ const Bad kBad[] = {
      "    return n as i64;\n"
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
-     4, "The loops in lines 4 and 5 multiply: lower one of them"},
+     4, "steps for one pixel; the limit is 5,000. The loops in lines 4 and 5 multiply: lower one of them"},
     {"shade of a number",
      "global speed: i64 = 3;\n"
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 { return 3; }\n"
      "@on_tick fn tick() { shade(speed); }\n",
-     4, "`shade` needs the name of a function marked @shader; `speed` is a number"},
+     4, "`shade` needs the name of a function marked `@shader`; `speed` is a number"},
     {"shade of a plain function",
      "fn plain(x: f32, y: f32) -> i64 { return 3; }\n"
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 { return 3; }\n"
      "@on_tick fn tick() { shade(plain); }\n",
-     4, "`shade` needs the name of a function marked @shader; `plain` is a function, but it is not marked @shader"},
+     4, "`shade` needs the name of a function marked `@shader`; `plain` is a function, but it is not marked `@shader`"},
     {"a wrong signature",
      "@shader\n"
      "fn s(x: i64, y: i64) -> i64 { return 3; }\n"
      "@on_tick fn tick() { }\n",
-     2, "a shader takes the pixel as (x: f32, y: f32) and returns i64"},
+     2, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"},
     {"a wrong result",
      "@shader\n"
      "fn s(x: f32, y: f32) -> f32 { return 3.0; }\n"
      "@on_tick fn tick() { }\n",
-     2, "a shader takes the pixel as (x: f32, y: f32) and returns i64"},
+     2, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"},
     {"a number beyond 32 bits",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 { return 5000000000; }\n"

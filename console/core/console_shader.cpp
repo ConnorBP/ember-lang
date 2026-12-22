@@ -84,14 +84,14 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                 }
                 auto* id = dynamic_cast<Ident*>(c->args.back().get());
                 if (!id) {
-                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked @shader"});
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`"});
                     return;
                 }
                 auto si = shader_index.find(id->name);
                 if (si == shader_index.end()) {
-                    const std::string what = user.count(id->name) ? "a function, but it is not marked @shader"
-                                                                  : (global_names.count(id->name) ? "a number" : "not a function marked @shader");
-                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked @shader; `" + id->name + "` is " + what});
+                    const std::string what = user.count(id->name) ? "a function, but it is not marked `@shader`"
+                                                                  : (global_names.count(id->name) ? "a number" : "not a function marked `@shader`");
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`; `" + id->name + "` is " + what});
                     return;
                 }
                 const Loc l = c->loc;
@@ -125,7 +125,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         const bool ok = f->params.size() == 2 && f->params[0].ty && f->params[1].ty && f->params[0].ty->prim == Prim::F32 &&
                         f->params[1].ty->prim == Prim::F32 && f->params[0].ty->struct_name.empty() && f->params[1].ty->struct_name.empty() &&
                         f->ret && f->ret->prim == Prim::I64 && f->ret->struct_name.empty();
-        if (!ok) errs.push_back({f->loc.line, f->loc.col, "a shader takes the pixel as (x: f32, y: f32) and returns i64"});
+        if (!ok) errs.push_back({f->loc.line, f->loc.col, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"});
     }
     if (!errs.empty()) return true;
 

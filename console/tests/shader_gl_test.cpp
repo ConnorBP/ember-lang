@@ -277,6 +277,41 @@ int main(int argc, char** argv) {
       ec_shade_host(0);
     }
   }
+  // The control (plan 7): the comparison must be able to fail. The GPU draws ints.ember; the CPU draws the same cart with one operator
+  // changed (a / 7 became a / 5). The two pictures have to differ by far more than the tolerance above.
+  {
+    std::string src;
+    if (read_file(repo + "/console/tests/shaders/ints.ember", src)) {
+      auto load_run = [&](const std::string& text) {
+        char* buf = ec_src_buffer(int(text.size()));
+        std::memcpy(buf, text.data(), text.size());
+        const bool good = ec_load(int(text.size()), 1) >= 0;
+        for (int t = 0; good && t < ticks; ++t) ec_tick(0);
+        return good;
+      };
+      std::string mutated = src;
+      const size_t at = mutated.find("a / 7");
+      ok(at != std::string::npos, "control: the operator to change is in ints.ember");
+      if (at != std::string::npos) {
+        mutated.replace(at, 5, "a / 5");
+        sg.clear_programs();
+        std::vector<int> prog_of;
+        Compared r;
+        std::string e2;
+        ec_shade_host(1);
+        const bool g = load_run(src) && draw_gpu(sg, prog_of, r, e2, nullptr);
+        ok(g, "control: the GPU draws ints.ember (" + e2 + ")");
+        ec_shade_host(0);
+        if (g && load_run(mutated)) {
+          const uint8_t* fb = ec_framebuffer();
+          int diff = 0;
+          for (int i = 0; i < 23040; ++i) if (fb[i] != r.gpu_idx[size_t(i)]) ++diff;
+          std::printf("SHADER_GL_CONTROL gpu(a / 7) against cpu(a / 5): %d pixels differ (%.1f%%)\n", diff, 100.0 * diff / 23040.0);
+          ok(diff > 23040 / 20, "control: a changed operator is seen by the comparison");
+        } else ok(false, "control: the changed cart loads");
+      }
+    }
+  }
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
