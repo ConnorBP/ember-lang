@@ -1,11 +1,12 @@
 #!/bin/bash
 # Ember GPU shader test for the Gaminja ANS13. Run it with no arguments:   bash run_gpu.sh
-# It takes under two minutes. It stops the menu (EmulationStation), times shaders on the Mali GPU (the screen stays dark),
-# and starts the menu again if it was running, also after an error, a timeout or a dropped connection.
-# The result is gpu_round2.log beside this script; pictures2/ holds the soft look made in three ways.
+# It takes under two minutes. It stops the menu (EmulationStation), times shaders on the Mali GPU, shows a
+# quarter of a minute of moving pictures, and starts the menu again if it was running, also after an error, a timeout or a dropped connection.
+# The result is gpu_round2.log beside this script; pictures2/ holds the lit world by the hour (light_*) and the soft look made in three
+# ways (look_*).
 cd "$(dirname "$0")" || exit 1
 # Round 1 (the voxel shader, 2026-12-22) was:  WHAT="--window --budget 95 --ref ref --ppm pictures"; LOG gpu_proof.log
-WHAT="--window --budget 95 --round2 --only looks,copies --ppm pictures2"
+WHAT="--window --budget 95 --round2 --only lights,copies,looks --ppm pictures2"
 LOG="$PWD/gpu_round2.log"
 LIMIT=112      # seconds; the program itself stops measuring at 95
 for p in /proc/[0-9]*; do            # by the program a process runs, not by words in its command line

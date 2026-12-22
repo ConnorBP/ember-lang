@@ -4,7 +4,8 @@
 //   gpu_proof [--window] [--ref DIR] [--write-ref DIR] [--ppm DIR] [--frames N] [--only a,b,...] [--size WxH] [--budget SECONDS] [--dump-data DIR] [--round2]
 //
 // Sections (all by default): compile, voxel, probe, pipe, update, bands, pictures, screen (screen needs --window), and round 2:
-// looks (the soft look made three ways) and copies (changing a grid that is kept in three copies).
+// lights (sun, shadows, lamps, water and sky in the voxel shader, each switched on alone), copies (changing a grid that is kept in three
+// copies) and looks (the soft look made three ways).
 // Every "finish" time is one frame drawn alone and waited for with glFinish; "flow" is many frames in a row, waited for at the end.
 #include <SDL.h>
 
@@ -34,6 +35,10 @@ static const char kVoxel[] =
 #include "voxel_frag.inc"
     ;
 
+static const char kLight[] =
+#include "light_frag.inc"
+    ;
+
 // ------------------------------------------------------------------ the OpenGL ES 3.0 entry points
 struct Gl3 {
 #define GL3_FUNCS(X)                                                                                                             \
@@ -43,6 +48,7 @@ struct Gl3 {
   X(DrawBuffers, void, (GLsizei, const GLenum*))                                                                                 \
   X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                        \
   X(Uniform3i, void, (GLint, GLint, GLint, GLint))                                                                               \
+  X(Uniform4i, void, (GLint, GLint, GLint, GLint, GLint))                                                                        \
   X(Uniform3f, void, (GLint, float, float, float))                                                                               \
   X(FenceSync, void*, (GLenum, GLuint))                                                                                          \
   X(ClientWaitSync, GLenum, (void*, GLuint, uint64_t))                                                                           \
@@ -706,6 +712,158 @@ int main(int argc, char** argv) {
     gl_check(name.c_str());
   };
 
+  if (!round2.empty() && want(only, "lights")) {
+    enum { TOP = 1, SMOOTH = 2, SUN = 4, LAMPS = 8, LAMPRAY = 16, WATER = 32, MIRROR = 64, SKY = 128, SKIPB = 256 };
+    struct LightProg { GLuint id; int flags; };
+    auto lprog = [&](int flags) {
+      static const char* names[9] = {"TOP", "SMOOTH", "SUN", "LAMPS", "LAMPRAY", "WATER", "MIRROR", "SKY", "SKIP"};
+      std::string src = "#version 300 es\n";
+      for (int i = 0; i < 9; ++i) src += std::string("#define ") + names[i] + ((flags >> i) & 1 ? " 1\n" : " 0\n");
+      LightProg P = {program(src + kLight), flags};
+      g.UseProgram(P.id);
+      const char* tx[5] = {"u_world", "u_brick", "u_tex", "u_blk", "u_lut"};
+      for (int i = 0; i < 5; ++i) g.Uniform1i(g.GetUniformLocation(P.id, tx[i]), i + 1);
+      g3.Uniform3i(g.GetUniformLocation(P.id, "u_dim"), g_world.sx, g_world.sy, g_world.sz);
+      return P;
+    };
+    int top = 0;                                 // the highest block of the world, as the console would know it
+    for (int x = 0; x < 64; ++x) for (int z = 0; z < 64; ++z) for (int y = 0; y < 32; ++y) if (g_tile.c[g_tile.at(x, y, z)]) top = std::max(top, y + 1);
+    std::printf("INFO highest block %d of %d\n", top, g_world.sy);
+    struct Hour { const char* name; double x, y, z, day; int sky[4]; };
+    static const Hour hours[3] = {{"noon", 0.45, 0.75, 0.35, 1.0, {7, 6, 15, 15}}, {"evening", 0.85, 0.26, 0.30, 0.6, {12, 11, 9, 8}}, {"night", 0.3, 0.8, 0.3, 0.0, {2, 1, 1, 0}}};
+    auto draw_light = [&](const LightProg& P, const Fbo& f, const Cam& c, double dist, const Hour& h, double time) {
+      into(f);
+      g.UseProgram(P.id);
+      bind_at(1, T3D, t_world); bind_at(2, T3D, t_brick); bind_at(3, T2D, t_tex); bind_at(4, T2D, t_blk); bind_at(5, T2D, t_lut);
+      auto U = [&](const char* n) { return g.GetUniformLocation(P.id, n); };
+      const double k = 2 * 3.14159265358979323846 / 1024;
+      const double sy = std::sin(c.yaw * k), cy = std::cos(c.yaw * k), sp = std::sin(c.pitch * k), cp = std::cos(c.pitch * k);
+      const double ex = c.x + 128, ez = c.z + 128, sl = std::sqrt(h.x * h.x + h.y * h.y + h.z * h.z);
+      g.Uniform2f(U("u_size"), (float)f.w, (float)f.h);
+      g3.Uniform3f(U("u_eye"), (float)ex, (float)c.y, (float)ez);
+      g3.Uniform3f(U("u_f"), (float)(sy * cp), (float)sp, (float)(cy * cp)); g3.Uniform3f(U("u_r"), (float)cy, 0, (float)-sy); g3.Uniform3f(U("u_u"), (float)(-sy * sp), (float)cp, (float)(-cy * sp));
+      g3.Uniform3f(U("u_sun"), (float)(h.x / sl), (float)(h.y / sl), (float)(h.z / sl));
+      g.Uniform1f(U("u_dist"), (float)dist); g.Uniform1f(U("u_top"), (float)top); g.Uniform1f(U("u_day"), (float)h.day); g.Uniform1f(U("u_time"), (float)time);
+      g3.Uniform4i(U("u_sky"), h.sky[0], h.sky[1], h.sky[2], h.sky[3]);
+      if (P.flags & LAMPS) {                     // the eight nearest lamps, sorted out by the CPU as a game would
+        static const int L5[5][3] = {{34, 11, 17}, {42, 9, 21}, {26, 12, 46}, {12, 8, 44}, {21, 0, 45}};
+        std::vector<std::pair<double, std::vector<double>>> all;
+        for (int tx = 0; tx < 4; ++tx) for (int tz = 0; tz < 4; ++tz) for (const auto& l : L5) {
+          const double x = l[0] + tx * 64 + 0.5, y = (l[1] ? l[1] : (double)height_at(21, 45)) + 0.5, z = l[2] + tz * 64 + 0.5;
+          all.push_back({(x - ex) * (x - ex) + (y - c.y) * (y - c.y) + (z - ez) * (z - ez), {x, y, z}});
+        }
+        std::sort(all.begin(), all.end());
+        for (int i = 0; i < 8; ++i) {
+          char n[16];
+          std::snprintf(n, sizeof n, "u_lamp[%d]", i);
+          g.Uniform4f(U(n), (float)all[(size_t)i].second[0], (float)all[(size_t)i].second[1], (float)all[(size_t)i].second[2], 0.95f);
+        }
+      }
+      quad();
+    };
+    const int kAll = TOP | SMOOTH | SUN | LAMPS | WATER | SKY;
+    struct V { const char* name; int flags; };
+    const V vs[] = {{"as round 1", 0}, {"rays end at the top block", TOP}, {"top, smooth everywhere", TOP | SMOOTH}, {"top, sun with shadows", TOP | SUN}, {"top, 8 lamps", TOP | LAMPS}, {"top, 8 lamps, 1 casts", TOP | LAMPS | LAMPRAY},
+                    {"top, water", TOP | WATER}, {"top, water that mirrors", TOP | WATER | MIRROR}, {"top, sky", TOP | SKY}, {"ALL", kAll}, {"ALL, 2 more rays", kAll | LAMPRAY | MIRROR}, {"ALL, skipping", kAll | SKIPB}};
+    std::vector<LightProg> lp_;
+    for (const V& v : vs) { lp_.push_back(lprog(v.flags)); std::printf("COMPILE light %-28s %.0f ms\n", v.name, g_compile_ms); }
+    const LightProg &all = lp_[9], &allskip = lp_[11], &most = lp_[10];
+    if (!ppm.empty()) {                          // what each one looks like
+      static uint8_t lut[kLutBytes];
+      build_lut(kPal, kPresets[kDefaultPreset], 0, lut);
+      auto save = [&](const std::string& n) {
+        const std::vector<uint8_t> px = read_px(f144);
+        if (FILE* f = std::fopen((ppm + "/" + n + ".ppm").c_str(), "wb")) {
+          std::fprintf(f, "P6\n160 144\n255\n");
+          for (int i = 0; i < 160 * 144; ++i) std::fwrite(&lut[(std::min<int>(px[(size_t)i * 4 + 1], 100) * 16 + (px[(size_t)i * 4] & 15)) * 4], 1, 3, f);
+          std::fclose(f);
+        }
+      };
+      for (int v = 0; v < 8; ++v) {
+        const Cam c = v < 6 ? view_at(g_tile, v) : cam_path(g_tile, v == 6 ? 60 : 200);
+        draw_light(lp_[0], f144, c, 16, hours[0], 3); save("light_v" + std::to_string(v) + "_0_today16");
+        for (int h = 0; h < 3; ++h) { draw_light(most, f144, c, 32, hours[h], 3); save("light_v" + std::to_string(v) + "_" + std::to_string(h + 1) + "_" + hours[h].name); }
+      }
+      for (size_t i = 0; i < lp_.size(); ++i) { draw_light(lp_[i], f144, cam_path(g_tile, 60), 32, hours[1], 3); save("light_part_" + std::to_string(i)); }
+    }
+    for (size_t i = 0; i < lp_.size(); ++i) bench(std::string("light d32 ") + vs[i].name, [&](int k) { draw_light(lp_[i], f144, path_cam(k), 32, hours[0], k * 0.1); });
+    bench("light d32 ALL, evening", [&](int k) { draw_light(all, f144, path_cam(k), 32, hours[1], k * 0.1); });
+    bench("light d32 ALL, night", [&](int k) { draw_light(all, f144, path_cam(k), 32, hours[2], k * 0.1); });
+    bench("light d32 ALL, 160x72", [&](int k) { draw_light(all, f72, path_cam(k), 32, hours[0], k * 0.1); });
+    for (int d : {24, 48, 64}) {
+      bench("light d" + std::to_string(d) + " ALL", [&](int k) { draw_light(all, f144, path_cam(k), d, hours[0], k * 0.1); });
+      bench("light d" + std::to_string(d) + " ALL, skipping", [&](int k) { draw_light(allskip, f144, path_cam(k), d, hours[0], k * 0.1); });
+    }
+    if (window) {                                // on the real screen with today's look, and with the cheapest one of round 2
+      struct Case { const char* name; const LightProg* p; int d; };
+      const Case cases[] = {{"no light, d32", &lp_[1], 32}, {"ALL, d32", &all, 32}, {"ALL, 2 more rays, d32", &most, 32}, {"ALL, skipping, d48", &allskip, 48}};
+      SDL_GL_SetSwapInterval(1);
+      for (const Case& c : cases) {
+        if (late(c.name)) continue;
+        std::vector<double> iv, cpu;
+        double last_t = 0;
+        const double until = now_ms() + 3200;
+        for (int k = 0; now_ms() < until; ++k) {
+          const double a = now_ms();
+          draw_light(*c.p, f144, cam_path(g_tile, (k * 4) % 768), c.d, hours[(k / 64) % 3], k / 60.0);
+          upload(k); do_merge(f144); look(); dg.present(0, win_w, win_h, cx, cy, cw, ch, true);
+          cpu.push_back(now_ms() - a);
+          SDL_GL_SwapWindow(win);
+          const double b = now_ms();
+          if (k > 10) iv.push_back(b - last_t);
+          last_t = b;
+          SDL_PumpEvents();
+        }
+        const Stat s_ = stat_of(iv), cp_ = stat_of(cpu);
+        int slow = 0;
+        for (double x : iv) if (x > 25) ++slow;
+        std::printf("SCREEN light %-26s fps=%.1f interval p50=%.2f p95=%.2f max=%.2f ms late=%d/%d cpu_calls mean=%.2f p95=%.2f ms%s\n", c.name, s_.mean > 0 ? 1000 / s_.mean : 0, s_.p50, s_.p95, s_.max, slow, s_.n, cp_.mean, cp_.p95, mhz().c_str());
+        std::fflush(stdout);
+      }
+    }
+    gl_check("lights");
+  }
+
+  if (!round2.empty() && want(only, "copies")) {
+    // The world in one texture against three copies taken in turn: a change is written to a copy when its turn comes, two frames after the
+    // GPU last read it. n cells change every frame.
+    std::vector<uint8_t> many(4096 * 64, 0x87);
+    GLuint ring[3] = {t_atlas, 0, 0};
+    for (int i = 1; i < 3; ++i) ring[i] = tex2(R8UI, 4096, 1024, RED_INTEGER, g_world.c.data());
+    struct Way { const char* name; int copies, kind; };
+    const Way ways[] = {{"nothing changes", 1, 0}, {"1 cell, one texture", 1, 1}, {"1 cell, three copies", 3, 1}, {"8 far cells, three copies", 3, 2},
+                        {"a lamp 29^3, three copies", 3, 3}, {"16 rows of 4096, three copies", 3, 4}, {"64 rows of 4096, three copies", 3, 5}};
+    for (const Way& w : ways) {
+      std::vector<double> call;
+      steady(std::string("copies: ") + w.name, f144, [&](int k) {
+        const GLuint t = ring[k % w.copies];
+        const double a = now_ms();
+        g.PixelStorei(0x0CF5, 1);
+        bind_at(1, T2D, t);
+        auto cell_at = [&](int x, int y, int z, int ny) { const int i = (x * 256 + z) * 64 + y; g.TexSubImage2D(T2D, 0, i & 4095, i >> 12, ny, 1, RED_INTEGER, UBYTE, many.data()); };
+        for (int back = 0; back < w.copies; ++back) {       // what this copy missed since its last turn
+          const int c = k - back;
+          if (w.kind == 1) cell_at(100 + (c + 60) % 50, 20, 130, 1);
+          if (w.kind == 2) for (int j = 0; j < 8; ++j) cell_at((c * 31 + j * 37 + 400) % 256, 20, (c * 17 + j * 91 + 400) % 256, 1);
+          if (w.kind == 3) for (int x = 0; x < 29; ++x) for (int z = 0; z < 29; ++z) cell_at(100 + x, 5, 100 + z + (c & 7), 29);
+          if (w.kind == 4) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 16) & 1008, 4096, 16, RED_INTEGER, UBYTE, many.data());
+          if (w.kind == 5) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 64) & 960, 4096, 64, RED_INTEGER, UBYTE, many.data());
+        }
+        if (k >= 8) call.push_back(now_ms() - a);
+        const GLuint keep = t_atlas;
+        t_atlas = t;
+        draw_voxel(va, f144, path_cam(k), 24);
+        t_atlas = keep;
+      }, 90);
+      const Stat c = stat_of(call);
+      if (!call.empty()) std::printf("COPIES %-30s upload calls mean=%.3f p50=%.3f p95=%.3f max=%.3f ms\n", w.name, c.mean, c.p50, c.p95, c.max);
+    }
+    // the first upload of a grid, in slices of 256 KB
+    std::vector<double> sl;
+    for (int i = 0; i < 16; ++i) { const double a = now_ms(); bind_at(1, T2D, ring[2]); g.TexSubImage2D(T2D, 0, 0, i * 64, 4096, 64, RED_INTEGER, UBYTE, g_world.c.data() + i * 262144); sl.push_back(now_ms() - a); }
+    std::printf("COPIES first upload in 256 KB slices, idle texture: mean=%.2f max=%.2f ms a slice\n", stat_of(sl).mean, stat_of(sl).max);
+    gl_check("copies");
+  }
   if (!round2.empty() && want(only, "looks")) {
     // A: today. B: the same picture with the look-ups done once a cell, and drawn straight into the window. C: every cell worked out as 2x2
     // points (corner, top edge, left edge, inside) at 320x288, then spread over the window with one fetch a pixel.
@@ -827,46 +985,6 @@ void main() {
     dg.clear_border();
   }
 
-  if (!round2.empty() && want(only, "copies")) {
-    // The world in one texture against three copies taken in turn: a change is written to a copy when its turn comes, two frames after the
-    // GPU last read it. n cells change every frame.
-    std::vector<uint8_t> many(4096 * 64, 0x87);
-    GLuint ring[3] = {t_atlas, 0, 0};
-    for (int i = 1; i < 3; ++i) ring[i] = tex2(R8UI, 4096, 1024, RED_INTEGER, g_world.c.data());
-    struct Way { const char* name; int copies, kind; };
-    const Way ways[] = {{"nothing changes", 1, 0}, {"1 cell, one texture", 1, 1}, {"1 cell, three copies", 3, 1}, {"8 far cells, three copies", 3, 2},
-                        {"a lamp 29^3, three copies", 3, 3}, {"16 rows of 4096, three copies", 3, 4}, {"64 rows of 4096, three copies", 3, 5}};
-    for (const Way& w : ways) {
-      std::vector<double> call;
-      steady(std::string("copies: ") + w.name, f144, [&](int k) {
-        const GLuint t = ring[k % w.copies];
-        const double a = now_ms();
-        g.PixelStorei(0x0CF5, 1);
-        bind_at(1, T2D, t);
-        auto cell_at = [&](int x, int y, int z, int ny) { const int i = (x * 256 + z) * 64 + y; g.TexSubImage2D(T2D, 0, i & 4095, i >> 12, ny, 1, RED_INTEGER, UBYTE, many.data()); };
-        for (int back = 0; back < w.copies; ++back) {       // what this copy missed since its last turn
-          const int c = k - back;
-          if (w.kind == 1) cell_at(100 + (c + 60) % 50, 20, 130, 1);
-          if (w.kind == 2) for (int j = 0; j < 8; ++j) cell_at((c * 31 + j * 37 + 400) % 256, 20, (c * 17 + j * 91 + 400) % 256, 1);
-          if (w.kind == 3) for (int x = 0; x < 29; ++x) for (int z = 0; z < 29; ++z) cell_at(100 + x, 5, 100 + z + (c & 7), 29);
-          if (w.kind == 4) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 16) & 1008, 4096, 16, RED_INTEGER, UBYTE, many.data());
-          if (w.kind == 5) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 64) & 960, 4096, 64, RED_INTEGER, UBYTE, many.data());
-        }
-        if (k >= 8) call.push_back(now_ms() - a);
-        const GLuint keep = t_atlas;
-        t_atlas = t;
-        draw_voxel(va, f144, path_cam(k), 24);
-        t_atlas = keep;
-      }, 90);
-      const Stat c = stat_of(call);
-      std::printf("COPIES %-30s upload calls mean=%.3f p50=%.3f p95=%.3f max=%.3f ms\n", w.name, c.mean, c.p50, c.p95, c.max);
-    }
-    // the first upload of a grid, in slices of 256 KB
-    std::vector<double> sl;
-    for (int i = 0; i < 16; ++i) { const double a = now_ms(); bind_at(1, T2D, ring[2]); g.TexSubImage2D(T2D, 0, 0, i * 64, 4096, 64, RED_INTEGER, UBYTE, g_world.c.data() + i * 262144); sl.push_back(now_ms() - a); }
-    std::printf("COPIES first upload in 256 KB slices, idle texture: mean=%.2f max=%.2f ms a slice\n", stat_of(sl).mean, stat_of(sl).max);
-    gl_check("copies");
-  }
   dg.destroy();
   SDL_GL_DeleteContext(ctx);
   SDL_DestroyWindow(win);
