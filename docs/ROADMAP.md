@@ -2659,3 +2659,12 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Spire Flight: the Fourth Romi Tale, a Shoot-'em-up (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I want you to work breadth wise first and make the full game and then go back to hone in detail afterwards. It's been a week and you only have one game demo." and "Start the other Romi games in parallel while you make more rooms for game 1". Design: `docs/planning/plan_ROMIS_CASTLE.md` section 5 (branch `feat/spire-flight`).
+
+- **Built (breadth first).** `console/carts/spire_flight/` (cart id `spire_flight`, 17 files, bundled to `console/carts/spire_flight.ember`): title, story, a gift choice (heart, stars or stronger wings), three stages (Moonrise Battlements, Lantern Spires, Storm Crown) with a script of 74 to 111 spawns each, three bosses (Weathercock, Kitebinder, Grey Lamplighter), result screen with stars, a three-page ending, save and a Global Scoreboard board. Fly with the D-pad or the left stick, A fires (hold), B blooms (a bullet-clearing burst), START pauses.
+- **Test.** `console/tests/spire_flight_test.cjs` (in `tools/check_console_web.sh`): a planner plays NEW GAME to the ending (about 20,300 ticks), random input 2 x 60,000 ticks, save restart, stick, a sit-still control and an un-instrumented budget replay (worst tick about 154K of 1M units).
+- **Registered** everywhere updraft is: CMake, ABI, headless, cart files, bundle, market, docs, fuzz pin, audio pin, live and QEMU scripts.
+- **Polish still to do** is the open item in `TODO.md`.
