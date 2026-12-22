@@ -4010,6 +4010,7 @@ fn nearest_bundle() -> i64 {
     return best;
 }
 fn die(why: i64) {
+    if (g_world == 2) { g_breath = 600; return; }
     if (g_mode == M_DEAD) { return; }
     g_death_why = why;
     bundle_drop_all();
@@ -7283,6 +7284,7 @@ fn reloaded() {
 fn start_play() {
     reset_run();
     if (g_have_save != 0) { apply_save(); }
+    if (g_world == 2) { builder_fill(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();

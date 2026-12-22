@@ -140,6 +140,7 @@ fn reloaded() {
 fn start_play() {
     reset_run();
     if (g_have_save != 0) { apply_save(); }
+    if (g_world == 2) { builder_fill(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();

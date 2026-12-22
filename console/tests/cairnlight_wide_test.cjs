@@ -536,6 +536,38 @@ function endToEnd() {
   check(st.step === 12, 'run: the goal line reads THE SUN HOLDS');
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------- the Builder world
+function builderSection() {
+  section('the builder world');
+  const s = new L.Sess(M); s.start(L.instrument(CART, 2), 7, new L.BlobStore());
+  let st = s.tick(0), n = 0; while (st.mode === 0 && n++ < 3000) st = s.tick(0);
+  check(st.mode === 1, 'builder: the world is laid and the title shows');
+  st = play(s);
+  check(st.inv >= 24, 'builder: the satchel is full of every block (count ' + st.inv + ')');
+  set(s, 62, 18, 62, 0);
+  put(s, 60.5, 17, 66.5, 180, -30);
+  // placing does not use a block up: place ten times from slot 0 at the same spot
+  const before = st.inv;
+  for (let i = 0; i < 10; i++) { s.cmd(9, Math.round(180 / 360 * 65536) & 65535, Math.round(-40 / 88 * 1000) * 16); st = s.tick(bit(BTN.L2)); run(s, 8); }
+  check(s.tick(0).inv === before, 'builder: placing blocks does not use them up');
+  // night with no creatures, no cold
+  setTime(s, 32000); run(s, 3000);
+  st = s.tick(0);
+  check(st.hostile === 0, 'builder: no cold creature walks at night');
+  check(st.deaths === 0 && g62(s).warm >= 590, 'builder: no cold at night (warmth ' + g62(s).warm + ')');
+  // flying: a double tap of A, then A climbs
+  put(s, 60.5, 17, 66.5, 0, 0); run(s, 10);
+  const y0 = s.tick(0).py;
+  for (const m of [bit(BTN.A), 0, bit(BTN.A), bit(BTN.A), bit(BTN.A)]) run(s, 3, m);
+  st = run(s, 40, bit(BTN.A));
+  check(st.py - y0 > 4 * 256, 'builder: a double tap of A flies and A climbs (' + ((st.py - y0) / 256).toFixed(1) + ' blocks)');
+  st = run(s, 60, 0);
+  check(Math.abs(st.py - run(s, 10, 0).py) < 64, 'builder: flying hangs in the air when nothing is pressed');
+  // a fall does no harm
+  const sv = new L.BlobStore();
+}
+
 // ---------------------------------------------------------------------------------------------------------------- hashes
 function hashSection(s0) {
   section('hashes');
@@ -562,6 +594,7 @@ function hashSection(s0) {
   check(lampControl(), 'control: with the flame loss turned off the unprepared run holds (so the loss can fail it)');
   sowSection();
   savesSection();
+  builderSection();
   endToEnd();
   randomSection();
   hashSection();

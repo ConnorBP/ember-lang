@@ -235,6 +235,7 @@ fn nearest_bundle() -> i64 {
     return best;
 }
 fn die(why: i64) {
+    if (g_world == 2) { g_breath = 600; return; }
     if (g_mode == M_DEAD) { return; }
     g_death_why = why;
     bundle_drop_all();
