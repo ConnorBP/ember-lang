@@ -221,8 +221,9 @@ fn hub_kind_init() {
 
 // after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone. The pass is spread over the next ticks (PRUNE_N entries a
 // tick, compacting in place), so the tick of a chalk break or a web burn stays near an ordinary tick; a cleared tile is drawn for a few more ticks at most
-// (the entries not yet reached) and a half-compacted list only holds valid entries, some twice
-const PRUNE_N: i64 = 40;
+// (the entries not yet reached) and a half-compacted list only holds valid entries, some twice. 32, not 40: H2's chalk break shares its tick with the first
+// prune step, and at 40 that tick reached 28,187 units with a guard in its tell (27,843 at 32)
+const PRUNE_N: i64 = 32;
 global g_hub_pact: bool = false;
 global g_hub_pi: i64 = 0;
 global g_hub_pm: i64 = 0;

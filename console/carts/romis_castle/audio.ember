@@ -66,6 +66,12 @@ fn sfx_hurt() {
     tone(300, 120, 150);
 }
 
+// a Thimble Guard's spear sticks in the floor: its opening
+fn sfx_thunk() {
+    voice(0, 7);
+    tone(180, 70, 70);
+}
+
 // a sparkle blocked by a Thimble Guard's shield
 fn sfx_clink() {
     voice(4, 5);

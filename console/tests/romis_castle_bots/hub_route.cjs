@@ -320,7 +320,7 @@ class Runner {
         stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256;
         m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 78 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0);
       } else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
-      else if (p.z === 2 || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or the shield down): one cast, so the bolt lands as the shield drops
+      else if ((p.z === 2 && p.w === 0) || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or stuck in the floor): one cast, so the bolt lands while it is stuck; an alarmed guard's jab (red shield) is waited out
       this.step(m);
     }
     return t;

@@ -749,10 +749,11 @@ async function main() {
     {   // the guard's numbers that the plan's play depends on, pinned (each has a mutation: GUARD_OPEN 26 to 18 is short of a bolt cast from the edge of the tell)
       const C = cart.C;
       check(C.GUARD_OPEN >= C.BOLT_LIFE, 'the opening (' + C.GUARD_OPEN + ' ticks) is at least a bolt\'s whole flight (' + C.BOLT_LIFE + '): a bolt cast from the edge of its range lands inside it');
+      check(C.GUARD_HIDE > 120, 'the alarm (' + C.GUARD_HIDE + ' ticks) outlasts the longest cast period of the stateful plays (120): a cast rhythm the guard sees never meets a stuck spear (mutation: GUARD_HIDE 60 lets walk-to-x B/68..B/82 kill it)');
     }
     const X = GF.mk(S, INSTR);
     let runs = 0, passes = 0, kills = 0, i1 = 0, outMax = 0, minFlip = 999, windows = 0, hits = 0, mashHits = 0, secrets = 0, away = 0, thrusts = 0, maxUnits = 0;
-    let walkRuns = 0, walkWindows = 0, walkIdle = 0;
+    let walkRuns = 0, walkWindows = 0, walkThrusts = 0, walkIdle = 0;
     const killers = [], takers = [], awayBy = [];
     for (const g of GF.allMembers(FULL).filter(inShard)) {
       const r = GF.runOne(X, spec, g, FULL ? 3000 : 1500); runs++;
@@ -763,19 +764,20 @@ async function main() {
       if (r.secretUnhurt) takers.push(g.name);
       if (r.away) awayBy.push(g.name);
       if (GF.isMash(g.name)) mashHits += r.hits;
-      if (/^walk to/.test(g.name)) { walkRuns++; walkWindows += r.windows; if (r.windows === 0) walkIdle++; }
+      if (/^walk to/.test(g.name)) { walkRuns++; walkWindows += r.windows; walkThrusts += r.thrusts; if (r.thrusts === 0) walkIdle++; }
     }
     const nm = spec.name;
     check(kills === 0, nm + ': no member of the mash family, the legal walkers or the stateful plays kills the guard (' + kills + ' of ' + runs + ' runs: ' + killers.slice(0, 4).join('; ') + ')');
     check(passes === 0, nm + ': no member of the family (the mash, the LEFT-held hop and cast rhythms, the walkers) gets past the guard to ' + (spec.glide ? 'the Glide shrine' : 'the next room') + ' (' + passes + ' of ' + runs + ' runs do: ' + killers.filter((k) => /^PASSED/.test(k)).slice(0, 4).join('; ') + ')');
     check(i1 === 0, nm + ' I1: a bolt damages the guard only while it stands open, in every run (' + i1 + ' violations)');
-    check(outMax <= 60, nm + ' I3: after any lunge the guard is back inside its patrol within 60 ticks (longest run outside ' + outMax + ' ticks)');
+    check(outMax <= cart.C.GUARD_OPEN + 34, nm + ' I3: after any lunge the guard is back inside its patrol within ' + (cart.C.GUARD_OPEN + 34) + ' ticks: its stuck spear holds it ' + cart.C.GUARD_OPEN + ', then it walks home (longest run outside ' + outMax + ' ticks)');
     check(minFlip >= 12, nm + ' I4: its facing never flickers: never three facing changes inside 12 ticks (the shortest span of three changes ' + (minFlip === 999 ? 'none' : minFlip + ' ticks') + ', bound 12; two changes from two separate causes, a patrol turn and a look at Romi, may be close)');
     check(mashHits === 0, nm + ': a button-pressing member (toggled, held, hop-cast) never lands a hit, a guard that heard the cast keeps its shield up (' + mashHits + ' hits)');
     check(secrets === 0, nm + ': no member of the family takes the room\'s secret with no heart lost (' + secrets + ' do: ' + takers.slice(0, 4).join('; ') + ')');
     check(away === 0, nm + ': every thrust is aimed at Romi, none at empty air (' + away + ' of ' + thrusts + ' thrusts are aimed away: ' + awayBy.slice(0, 4).join('; ') + ')');
     check(maxUnits <= 28000, nm + ': no tick of any family run costs more than 28,000 instrumented units, the wasm2js 8 ms cutoff (' + maxUnits + ')');
-    if (walkRuns > 0 && !spec.doorOnly) check(walkWindows * 2 >= walkRuns, nm + ': the walk-to-x members (B metronomes and hops after a walk) really meet the guard from this door: at least one opening for every two runs (' + walkWindows + ' openings in ' + walkRuns + ' runs, ' + walkIdle + ' runs open none)');
+    // counted in thrusts (a jab or one that sticks), not openings: a cast the guard sees keeps its spear from sticking (plan 2.5, the alarm), so a member that meets the guard and casts sees jabs, not openings
+    if (walkRuns > 0 && !spec.doorOnly) check(walkThrusts * 2 >= walkRuns, nm + ': the walk-to-x members (B metronomes and hops after a walk) really meet the guard from this door: at least one thrust at Romi for every two runs (' + walkThrusts + ' thrusts and ' + walkWindows + ' openings in ' + walkRuns + ' runs, ' + walkIdle + ' runs see no thrust)');
     check(windows + (extraOpenings || 0) > 0, nm + ': the guard really opens in these runs or in the intended play of the same spec (' + windows + ' openings in the family, ' + (extraOpenings || 0) + ' hits by the intended play) so the controls are not vacuous');
     guardPart.last = { windows, hits };
     console.log('   ' + nm + ' (' + (FULL ? 'full' : 'default') + '): ' + runs + ' runs, ' + kills + ' kills, I1 violations ' + i1 + ', ' + windows + ' openings, ' + hits + ' hits (' + mashHits + ' by the button-pressing members), shortest facing gap ' + (minFlip === 999 ? 'none' : minFlip) + ', longest outside patrol ' + outMax + ' ticks, ' + thrusts + ' thrusts, ' + away + ' aimed away, ' + secrets + ' secrets taken unhurt, most expensive tick ' + maxUnits + ' units');

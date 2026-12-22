@@ -10,14 +10,14 @@ global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
 global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
 global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlekey's hop timer, an Inkspout's drip timer)
 global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlekey's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
-global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings); a Thimble Guard: 0 ready, 1 wary (it saw a cast: its next opening is skipped), 2 spent (hit this approach)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings); a Thimble Guard: the ticks left of its alarm (red shield)
 global g_hub_ew: i64[6] = [0, 0, 0, 0, 0, 0];     // a Thimble Guard's patrol heading (its facing ev follows Romi)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;

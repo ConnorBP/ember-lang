@@ -1,5 +1,5 @@
 // guard_family.cjs - the Thimble Guard invariants (plan 2.5, 8.1, 16 "Step 2a redesign"), measured on the cart with real masks.
-//   I1  a bolt damages a guard only while the guard stands open (state 3), from any Romi position, at any height, for bolts in flight
+//   I1  a bolt damages a guard only while its spear is stuck (state 3), from any Romi position, at any height, for bolts in flight
 //   I3  no ratchet: after a lunge the guard is back inside its patrol within N ticks
 //   I4  its facing never flickers (a minimum number of ticks between two facing changes)
 //   Mash  no input of the plan 8.1 family (toggled A+B, A and B on different periods, held buttons, hop-casts, seeded legal walkers, stateful plays)
@@ -133,9 +133,10 @@ function runOne(X, spec, gen, ticks) {
 }
 
 // the human model of I5: it acts on what it saw `react` ticks ago, its inputs reach the cart `lag` ticks late. It plays the row of the plan: walk toward the guard and
-// hold a standing spot 28..48 px away (the bolt flies 48 px, the lunge and spear reach 30), read the blue shield, and throw so that the sparkle leaves while the spear is
-// out (the tell is 20 ticks, so a player who has seen the shield go up throws at about 22 ticks after it, however slow the eyes and the thumbs: the throw is timed from the
-// shield, not from the spear). A red shield (wary, or spent by a hit) means back off: out of its tell range, or (against a wall) up to another floor with a jump and a Flutter.
+// hold a standing spot 28..48 px away (the bolt flies 48 px, the lunge and spear reach 30), read the white shield, and throw so that the sparkle leaves while the spear is
+// out or stuck (the tell is 20 ticks, so a player who has seen the shield go up throws at about 22 ticks after it; a throw on seeing the stuck spear also lands: the spear
+// stays stuck 60 ticks). A red shield (alarmed: it saw a cast, or was hit; it wears off by itself) means hold the throw; this model also backs off out of its tell range,
+// or (against a wall) up to another floor with a jump and a Flutter, and comes back.
 // A player stops early by what the latency will cost (about 1.3 px a tick of walking): `lead`. bk > 0 is the careless player: when the shield goes up inside the lunge
 // (closer than 36 px) it first steps back bk ticks (a player who arrives inside the reach, as from H2's west door); bk 0 backs off only to the standing spot.
 function human(X, s, gi, room, react, lag, bk, maxT) {
@@ -163,13 +164,13 @@ function human(X, s, gi, room, react, lag, bk, maxT) {
       else if (!pinned) m = dist + lead < 76 ? away : 0;
       else { climb = climb < 0 ? 0 : climb + 1; const c = climb % 64; m = (c < 30 ? away : 0) | ((c < 16 || (c >= 17 && c < 42)) ? A : 0); }      // an open-loop jump and Flutter up to the shelf: it does not depend on how late the eyes are
     } else if (p.z === 2) { m = 0; }
-    else if (p.off && p.z === 0 && (p.rx < 34 || (!p.gnd && p.rx < 60))) {
+    else if (p.off && (p.z === 0 || p.z === 4) && (p.rx < 34 || (!p.gnd && p.rx < 60))) {      // patrol, or recovering (state 4): it is not attacking
       // on a shelf above the guard's floor (H2's west door): it sees nothing yet; walk to the edge, step off, and hold back toward the wall while falling
       m = p.gnd ? (p.rx < 29 || stepped < 2 ? toward : 0) : away;
       if (p.gnd && p.rx >= 29) stepped++;
     } else {
       if (backLeft > 0 && dist < 40) { m = away; backLeft--; }
-      else if (dist - lead > 42 || (p.off && p.z === 0)) m = toward;
+      else if (dist - lead > 42 || (p.off && (p.z === 0 || p.z === 4))) m = toward;
       else if (dist < 28) m = away;
       else if (!facingToward) { if (t - lastTurn > lat + 4) { m = toward; lastTurn = t; } }      // a turn is a one-tick tap (a held press would walk into the spear)
       // the throw: timed from the shield. It must leave while the spear is out or the shield is down (a cast earlier makes the guard wary)

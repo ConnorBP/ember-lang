@@ -30,18 +30,47 @@ fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64) {
     else if (k == EK_MOTH) { spr(50 + ((g_hub_anim / 6) % 2), x, y, 0); }
 }
 
-// the shield glows during the tell and goes dull while the guard stands open
+// the shield shines white and the spear is drawn back during the tell; the shield burns red while it is alarmed (flashing red and white for GUARD_BANG ticks as it
+// sees the cast; a "!" over its head was measured at 183 units a tick, and L4's worst family tick was 36 under the 28,000 bound, so the flash stands in for it);
+// while its spear is stuck the shield is dull, the spear slants into the floor, the guard flashes as it sticks and then tugs at it. A guard hit once shows a crack.
+// The marks and the stuck pose are their own functions: a function is charged its whole body at every entry, and this runs for each guard every frame.
 fn hub_draw_guard(i: i64, x: i64, y: i64, flip: i64) {
-    let ez: i64[] = g_hub_ez[..];
-    let z: i64 = ez[i];
-    if (z == 1) { pal(12, g_hub_eyf[i] == 0 ? 13 : FLAME); }      // a wary or spent guard's shield burns red: no opening is coming
-    if (z == 3) { pal(12, 4); }
+    let z: i64 = g_hub_ez[i];
+    if (z == 3) { hub_draw_guard_stuck(i, x, y, flip); return; }
+    let al: i64 = g_hub_eyf[i];
+    if (al > GUARD_HIDE - GUARD_BANG) { hub_guard_flash(al); } else if (al > 0) { pal(12, FLAME); } else if (z == 1) { pal(12, SPARK); }
     spr(46 + ((g_hub_anim / 14) % 2), x, y, flip);
     palreset();
-    if (z == 2) {
-        color(FROST);
-        rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2);
-    }
+    if (z == 1 || z == 2 || g_hub_ehp[i] == 1) { hub_draw_guard_marks(i, z, x, y, flip); }
+}
+
+// the shield of a guard that has just seen a cast flashes red and white
+fn hub_guard_flash(al: i64) {
+    pal(12, (al / 4) % 2 == 0 ? SPARK : FLAME);
+}
+
+// the spear drawn back (the tell) or thrust out, and the crack down the thimble of a guard hit once
+fn hub_draw_guard_marks(i: i64, z: i64, x: i64, y: i64, flip: i64) {
+    color(FROST);
+    if (z == 1) { rect(flip == 0 ? x - 5 : x + 9, y + 5, 6, 2); }
+    if (z == 2) { rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2); }
+    if (g_hub_ehp[i] == 1) { color(0); rect(x + 4, y, 1, 3); rect(x + 5, y + 2, 1, 2); }
+}
+
+// stuck: a white flash for its first 6 ticks, then a dull shield and a tug at the spear (1 px every 6 ticks); the spear slants into the floor
+fn hub_draw_guard_stuck(i: i64, x: i64, y: i64, flip: i64) {
+    let t: i64 = g_hub_et[i];
+    let mut gx: i64 = x;
+    if (t >= GUARD_OPEN - 6) { pal(3, SPARK); pal(4, SPARK); pal(6, SPARK); pal(12, SPARK); } else { pal(12, 4); if ((t / 6) % 2 == 0) { gx += flip == 0 ? -1 : 1; } }
+    spr(46 + ((g_hub_anim / 14) % 2), gx, y, flip);
+    palreset();
+    color(FROST);
+    let sx: i64 = flip == 0 ? x + 10 : x - 4;
+    let d: i64 = flip == 0 ? 4 : -4;
+    rect(sx, y + 6, 4, 2);
+    rect(sx + d, y + 8, 4, 2);
+    rect(sx + d + d, y + 10, 4, 2);
+    if (g_hub_ehp[i] == 1) { color(0); rect(gx + 4, y, 1, 3); rect(gx + 5, y + 2, 1, 2); }
 }
 
 fn hub_draw_ents() {
