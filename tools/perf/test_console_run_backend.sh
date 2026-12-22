@@ -65,4 +65,21 @@ if run "$HELLO" --ticks 1 --quiet --test-private-stack >/dev/null 2>&1; then
 else
   echo "skip: --test-private-stack is not available here (ASan build or not Linux/macOS)"
 fi
+# the work limit and the COST line (2,000,000 units, 2026-12-22): a runaway loop traps at the limit on both backends,
+# the COST line gives the p99 tick in ms on the handheld and in the browser and warns when one is over a frame
+TL="$REPO/console/tests/fixtures/trap_loop.ember"
+for be in interp jit; do
+  t="$(run "$TL" --ticks 3 --backend "$be" 2>/dev/null)"
+  case "$t" in *"max_units=2000000"* | *"max_units=1999"*) ok "a runaway loop traps at the 2,000,000-unit limit ($be)" ;; *) bad "the runaway loop did not stop at 2,000,000 units ($be)"; echo "$t" ;; esac
+  case "$t" in *"COST p99_units="*"budget=2000000"*) ok "COST line names the budget ($be)" ;; *) bad "no COST line with budget=2000000 ($be)"; echo "$t" ;; esac
+  case "$t" in *"COST-WARN"*"in the browser"*) ok "a tick at the limit is over a frame in the browser ($be)" ;; *) bad "no browser COST-WARN at the limit ($be)" ;; esac
+done
+h="$(run "$HELLO" --ticks 50 --quiet 2>/dev/null)"
+case "$h" in *"COST p99_units="*"handheld_ms="*"browser_ms="*) ok "COST line of a small cart has both estimates" ;; *) bad "COST line is missing or incomplete"; echo "$h" ;; esac
+case "$h" in *COST-WARN*) bad "a small cart must not warn" ;; *) ok "a small cart does not warn" ;; esac
+
+# tools/perf/calibrate_units.sh: a short run measures the reference cart and suggests a budget
+cal="$(bash "$REPO/tools/perf/calibrate_units.sh" -n 40 -r "${EMBER_RUNNER:-}" "$BIN" 2>&1)"
+case "$cal" in *"suggested budget:"*"current budget  : 2000000"*) ok "calibrate_units.sh prints a suggestion next to the current budget" ;; *) bad "calibrate_units.sh printed no suggestion"; echo "$cal" ;; esac
+case "$cal" in *"raycast "*) ok "calibrate_units.sh measured the reference cart" ;; *) bad "calibrate_units.sh did not measure raycast" ;; esac
 exit "$fail"

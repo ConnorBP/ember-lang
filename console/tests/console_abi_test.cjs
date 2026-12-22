@@ -243,7 +243,7 @@ async function main() {
   function stdRun(src, label) {
     const res = { fnv: {}, ok: false, msPerTick: 0 };
     clearSaves();
-    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_limits(2000000, 10000000, 256);
     M._ec_set_seed(0xC0FFEE);
     const r = load(src, 1);
     check(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
@@ -456,7 +456,7 @@ async function main() {
   function homeRun(src, label, withChecks) {
     const res = { fnv: {}, ok: false, msPerTick: 0, peak: 0, words: [], entryUnits: 0, sumUnits: 0, audioTotal: 0 };
     clearSaves();
-    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_limits(2000000, 10000000, 256);
     M._ec_set_seed(0xC0FFEE);
     const r = load(src, 1);
     hcheck(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
