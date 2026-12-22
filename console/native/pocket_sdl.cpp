@@ -15,6 +15,7 @@
 #include "console_catalog.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
+#include "pad_map.hpp"
 #include "save_format.hpp"
 #include "shell_raster.hpp"
 
@@ -215,10 +216,56 @@ struct AudioSynth {
     }
 };
 
+static_assert(SDL_CONTROLLER_BUTTON_A == kGcA && SDL_CONTROLLER_BUTTON_B == kGcB && SDL_CONTROLLER_BUTTON_X == kGcX &&
+              SDL_CONTROLLER_BUTTON_Y == kGcY && SDL_CONTROLLER_BUTTON_BACK == kGcBack &&
+              SDL_CONTROLLER_BUTTON_START == kGcStart && SDL_CONTROLLER_BUTTON_LEFTSHOULDER == kGcLeftShoulder &&
+              SDL_CONTROLLER_BUTTON_RIGHTSHOULDER == kGcRightShoulder && SDL_CONTROLLER_BUTTON_DPAD_UP == kGcDpadUp &&
+              SDL_CONTROLLER_BUTTON_DPAD_DOWN == kGcDpadDown && SDL_CONTROLLER_BUTTON_DPAD_LEFT == kGcDpadLeft &&
+              SDL_CONTROLLER_BUTTON_DPAD_RIGHT == kGcDpadRight && SDL_CONTROLLER_AXIS_LEFTX == kGcLeftX &&
+              SDL_CONTROLLER_AXIS_LEFTY == kGcLeftY && SDL_CONTROLLER_AXIS_RIGHTX == kGcRightX &&
+              SDL_CONTROLLER_AXIS_RIGHTY == kGcRightY && SDL_CONTROLLER_AXIS_TRIGGERLEFT == kGcTriggerLeft &&
+              SDL_CONTROLLER_AXIS_TRIGGERRIGHT == kGcTriggerRight,
+              "pad_map.hpp's SDL index mirror must match SDL_GameController");
+
 struct InputState {
     SDL_GameController* controller = nullptr;
     SDL_Joystick* joystick = nullptr;
     int key_bits = 0;
+    int deadzone = kStickDeadzone;
+    bool pad_log = false;
+    bool quiet = false;
+    // Keyboard sticks (4.4): WASD is the left stick, the arrows the right. One flag per key.
+    bool k_lx_neg = false, k_lx_pos = false, k_ly_neg = false, k_ly_pos = false;
+    bool k_rx_neg = false, k_rx_pos = false, k_ry_neg = false, k_ry_pos = false;
+    // EMBER_POCKET_PAD_LOG: the raw axes over the last second.
+    int log_ticks = 0;
+    int16_t log_min[8] = {}, log_max[8] = {};
+    bool log_fresh = true;
+
+    void init_from_env() {
+        bool bad = false;
+        deadzone = parse_deadzone(std::getenv("EMBER_POCKET_STICK_DEADZONE"), kStickDeadzone, &bad);
+        if (bad) std::fprintf(stderr, "warning: EMBER_POCKET_STICK_DEADZONE must be 0..32766; using %d\n", deadzone);
+        const char* pl = std::getenv("EMBER_POCKET_PAD_LOG");
+        pad_log = pl && *pl && std::strcmp(pl, "0") != 0;
+    }
+
+    const char* pad_path() const {
+        if (controller) return "controller";
+        if (joystick) return raw_is_ans13(read_raw()) ? "raw-ans13" : "raw-generic";
+        return "none";
+    }
+
+    void print_pad() const {
+        if (quiet) return;
+        SDL_Joystick* j = controller ? SDL_GameControllerGetJoystick(controller) : joystick;
+        if (!j) { std::printf("PAD none dz=%d\n", deadzone); return; }
+        char guid[64] = "";
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(j), guid, sizeof guid);
+        const char* nm = SDL_JoystickName(j);
+        std::printf("PAD name=\"%s\" guid=%s path=%s dz=%d\n", nm ? nm : "", guid, pad_path(), deadzone);
+        std::fflush(stdout);
+    }
 
     void open_first_pad() {
         close_pad();
@@ -226,10 +273,11 @@ struct InputState {
         for (int i = 0; i < n; ++i) {
             if (SDL_IsGameController(i)) {
                 controller = SDL_GameControllerOpen(i);
-                if (controller) return;
+                if (controller) { print_pad(); return; }
             }
         }
         if (n > 0) joystick = SDL_JoystickOpen(0);
+        print_pad();
     }
 
     void close_pad() {
@@ -255,56 +303,90 @@ struct InputState {
             case SDL_SCANCODE_X:      case SDL_SCANCODE_K: bit = kBtnB;      break;
             case SDL_SCANCODE_RETURN:                      bit = kBtnStart;  break;
             case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: bit = kBtnSelect; break;
+            case SDL_SCANCODE_C: bit = kPadX;  break;
+            case SDL_SCANCODE_V: bit = kPadY;  break;
+            case SDL_SCANCODE_Q: bit = kPadL1; break;
+            case SDL_SCANCODE_E: bit = kPadR1; break;
+            case SDL_SCANCODE_R: bit = kPadL2; break;
+            case SDL_SCANCODE_F: bit = kPadR2; break;
             default: break;
         }
         if (bit) {
             if (down) key_bits |= bit;
             else key_bits &= ~bit;
         }
-    }
-
-    int poll_buttons() const {
-        int bits = key_bits;
-        constexpr int16_t kDeadzone = 12000;
-        if (controller) {
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT))  bits |= kBtnLeft;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) bits |= kBtnRight;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP))    bits |= kBtnUp;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  bits |= kBtnDown;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A))          bits |= kBtnA;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B))          bits |= kBtnB;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_START))      bits |= kBtnStart;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_BACK))       bits |= kBtnSelect;
-
-            int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
-            int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
-            if (lx < -kDeadzone) bits |= kBtnLeft;
-            if (lx >  kDeadzone) bits |= kBtnRight;
-            if (ly < -kDeadzone) bits |= kBtnUp;
-            if (ly >  kDeadzone) bits |= kBtnDown;
-        } else if (joystick) {
-            Uint8 hat = SDL_JoystickGetHat(joystick, 0);
-            if (hat & SDL_HAT_LEFT)  bits |= kBtnLeft;
-            if (hat & SDL_HAT_RIGHT) bits |= kBtnRight;
-            if (hat & SDL_HAT_UP)    bits |= kBtnUp;
-            if (hat & SDL_HAT_DOWN)  bits |= kBtnDown;
-            if (SDL_JoystickGetButton(joystick, 0)) bits |= kBtnA;
-            if (SDL_JoystickGetButton(joystick, 1)) bits |= kBtnB;
-            if (SDL_JoystickGetButton(joystick, 7)) bits |= kBtnStart;
-            if (SDL_JoystickGetButton(joystick, 6)) bits |= kBtnSelect;
-            int16_t ax = SDL_JoystickGetAxis(joystick, 0);
-            int16_t ay = SDL_JoystickGetAxis(joystick, 1);
-            if (ax < -kDeadzone) bits |= kBtnLeft;
-            if (ax >  kDeadzone) bits |= kBtnRight;
-            if (ay < -kDeadzone) bits |= kBtnUp;
-            if (ay >  kDeadzone) bits |= kBtnDown;
+        switch (sc) {
+            case SDL_SCANCODE_A:     k_lx_neg = down; break;
+            case SDL_SCANCODE_D:     k_lx_pos = down; break;
+            case SDL_SCANCODE_W:     k_ly_neg = down; break;
+            case SDL_SCANCODE_S:     k_ly_pos = down; break;
+            case SDL_SCANCODE_LEFT:  k_rx_neg = down; break;
+            case SDL_SCANCODE_RIGHT: k_rx_pos = down; break;
+            case SDL_SCANCODE_UP:    k_ry_neg = down; break;
+            case SDL_SCANCODE_DOWN:  k_ry_pos = down; break;
+            default: break;
         }
-        return bits;
     }
-    // L1 and R1 held together (a controller with a mapping only): the screen-look chord.
-    bool look_chord() const {
-        return controller && SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) &&
-               SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+
+    ControllerSnap read_controller() const {
+        ControllerSnap c;
+        for (int i = 0; i < kGcButtons; ++i) c.button[i] = SDL_GameControllerGetButton(controller, SDL_GameControllerButton(i)) != 0;
+        for (int i = 0; i < kGcAxes; ++i) c.axis[i] = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(i));
+        return c;
+    }
+    RawSnap read_raw() const {
+        RawSnap r;
+        const char* nm = SDL_JoystickName(joystick);
+        r.name = nm ? nm : "";
+        r.nbuttons = std::min(SDL_JoystickNumButtons(joystick), 32);
+        r.naxes = std::min(SDL_JoystickNumAxes(joystick), 8);
+        for (int i = 0; i < r.nbuttons; ++i) r.button[i] = SDL_JoystickGetButton(joystick, i) != 0;
+        for (int i = 0; i < r.naxes; ++i) r.axis[i] = SDL_JoystickGetAxis(joystick, i);
+        r.hat0 = SDL_JoystickNumHats(joystick) > 0 ? SDL_JoystickGetHat(joystick, 0) : 0;
+        return r;
+    }
+
+    // The attached pad only (controller or raw joystick); no keyboard.
+    PadFrame poll_pad() const {
+        if (controller) return map_controller(read_controller(), deadzone);
+        if (joystick) return map_raw(read_raw(), deadzone);
+        return PadFrame{};
+    }
+    // The keyboard's contribution: bits 0..13 and the two key sticks.
+    PadFrame poll_keys() const {
+        PadFrame f;
+        f.bits = key_bits;
+        f.axes[0] = (k_lx_pos ? 127 : 0) - (k_lx_neg ? 127 : 0);
+        f.axes[1] = (k_ly_pos ? 127 : 0) - (k_ly_neg ? 127 : 0);
+        f.axes[2] = (k_rx_pos ? 127 : 0) - (k_rx_neg ? 127 : 0);
+        f.axes[3] = (k_ry_pos ? 127 : 0) - (k_ry_neg ? 127 : 0);
+        return f;
+    }
+    // EMBER_POCKET_PAD_LOG: once a second, the raw axes' last value and the min/max over that second.
+    void log_tick() {
+        if (!pad_log || (!controller && !joystick)) return;
+        int16_t cur[8] = {};
+        int n = 0;
+        if (controller) { n = 6; for (int i = 0; i < 6; ++i) cur[i] = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(i)); }
+        else { n = std::min(SDL_JoystickNumAxes(joystick), 8); for (int i = 0; i < n; ++i) cur[i] = SDL_JoystickGetAxis(joystick, i); }
+        for (int i = 0; i < n; ++i) {
+            if (log_fresh) log_min[i] = log_max[i] = cur[i];
+            log_min[i] = std::min(log_min[i], cur[i]);
+            log_max[i] = std::max(log_max[i], cur[i]);
+        }
+        log_fresh = false;
+        if (++log_ticks >= 60) {
+            std::printf("PADRAW");
+            for (int i = 0; i < n; ++i) std::printf(" a%d=%d", i, int(cur[i]));
+            std::printf(" min=[");
+            for (int i = 0; i < n; ++i) std::printf(i ? ",%d" : "%d", int(log_min[i]));
+            std::printf("] max=[");
+            for (int i = 0; i < n; ++i) std::printf(i ? ",%d" : "%d", int(log_max[i]));
+            std::printf("]\n");
+            std::fflush(stdout);
+            log_ticks = 0;
+            log_fresh = true;
+        }
     }
     bool poll_guide() const {
         if (controller && SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_GUIDE)) {
@@ -338,7 +420,7 @@ static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
 }
 
 int run_sdl(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input_spec(opt.input_spec, script)) {
         std::fprintf(stderr, "error: invalid --input specification '%s'\n", opt.input_spec.c_str());
         return 2;
@@ -492,6 +574,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     InputState input;
+    input.init_from_env();
+    input.quiet = opt.quiet;
     input.open_first_pad();
 
     std::vector<uint32_t> rgba(size_t(fb_w) * size_t(fb_h));
@@ -621,7 +705,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool wait_chord_release = false;
     int total_ticks = 0;
     int launch_count = 0;
-    int scripted_buttons = 0;
+    ember::console::ScriptFrame scripted;
     int exit_code = 0;
 
     const double tick_sec = 1.0 / double(kTargetFps);
@@ -634,7 +718,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool exposed = false;          // an EXPOSED / SIZE_CHANGED / SHOWN / RESTORED window event: GL re-presents
     bool was_hidden = false;
     bool warned_look = false;
-    bool look_chord_prev = false;
+    LookChord look_chord;
     // F3 / L1+R1: off -> crisp -> soft -> glow -> off. The flat presenter cannot show looks: it says so once.
     auto cycle_look = [&]() {
         if (use_gl) {
@@ -841,7 +925,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             ++steps;
 
             auto sit = script.find(total_ticks);
-            if (sit != script.end()) scripted_buttons = sit->second;
+            if (sit != script.end()) scripted = sit->second;
 
             // --pointer-script: synthetic left-mouse events through the same handler, before this tick's buttons.
             for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= total_ticks;
@@ -865,14 +949,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
 
             // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.
-            const int raw_buttons = input.poll_buttons() | scripted_buttons | ps.game_bits() | ps.take_latched();
+            input.log_tick();
+            const PadFrame padf = input.poll_pad();
+            const PadFrame keyf = input.poll_keys();
+            PadFrame frame;
+            frame.bits = padf.bits | keyf.bits | scripted.mask;
+            for (int i = 0; i < 4; ++i) frame.axes[i] = std::clamp(padf.axes[i] + keyf.axes[i] + scripted.axes[i], -127, 127);
+            const int raw_buttons = frame.bits | ps.game_bits() | ps.take_latched();
             const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
-            last_buttons = raw_buttons;
-            {
-                const bool chord = input.look_chord();   // fires once, on the tick both shoulders become held
-                if (chord && !look_chord_prev) cycle_look();
-                look_chord_prev = chord;
-            }
+            last_buttons = raw_buttons & 0xFF;   // the shell art has no X, Y, shoulder or trigger parts
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -911,12 +996,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
             // Mask the reserved Select+Start chord (and any held chord buttons right after a
             // bootloader return) so holding Select+Start never triggers START/launch in the menu.
-            const int cart_buttons = (wait_chord_release || chord_held)
+            int cart_buttons = (wait_chord_release || chord_held)
                 ? (buttons & ~kBtnMenuChord)
                 : buttons;
+            {   // L1 + R1 on the pad: the screen-look chord (5.4); the cart does not see the shoulders once it fires
+                bool cycle = false;
+                cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
+                if (cycle) cycle_look();
+            }
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
-            const int trc = ec_tick(cart_buttons);
+            const int trc = ec_tick_ex(cart_buttons & 0x3FFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
             if (perf_on) perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1));
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
