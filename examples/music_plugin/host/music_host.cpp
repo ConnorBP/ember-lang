@@ -387,7 +387,17 @@ static void testConsoleSound(Ctx& c) {
         for (int x = 0; x < lim; ++x) { if (std::memcmp(&ref.out[std::size_t(x + ref.D)], &o.L[0][std::size_t(x + extra)], 4) != 0) { same = false; firstDiff = x; fdRef = ref.out[std::size_t(x + ref.D)]; fdOut = o.L[0][std::size_t(x + extra)]; break; } pk = std::max(pk, double(std::fabs(o.L[0][std::size_t(x + extra)]))); }
         ++tried; cmp += lim;
         if (same && pk > 0.05 && sameBits(o.L[0], o.R[0])) ++ok;
-        else { char t[200]; std::snprintf(t, sizeof t, " [%s at %d: %s, peak %.3f, first diff at %d, ref %g plugin %g, finite %d]", name.c_str(), rate, same ? "silent" : "differs", pk, firstDiff, double(fdRef), double(fdOut), int(o.finite)); detail += t; }
+        else {
+            // what is different: a shift in time, or in level
+            std::string how;
+            if (firstDiff >= 0) {
+                for (int o2 = -300; o2 <= 300 && how.empty(); ++o2) { bool eq = true; for (int x = firstDiff + 400; x < firstDiff + 600 && eq; ++x) eq = std::memcmp(&ref.out[std::size_t(x + ref.D)], &o.L[0][std::size_t(x + extra + o2)], 4) == 0; if (eq) how = " plugin is " + std::to_string(o2) + " samples late"; }
+                double sr2 = 0, sp = 0; for (int x = firstDiff; x < firstDiff + 4000; ++x) { const double a2 = ref.out[std::size_t(x + ref.D)], b2 = o.L[0][std::size_t(x + extra)]; sr2 += a2 * a2; sp += b2 * b2; }
+                char t2[120]; std::snprintf(t2, sizeof t2, " rms ratio plugin/ref over 4000 samples %.4f", sp > 0 && sr2 > 0 ? std::sqrt(sp / sr2) : 0.0); how += t2;
+            }
+            detail += how;
+        }
+        if (!same) { char t[200]; std::snprintf(t, sizeof t, " [%s at %d: %s, peak %.3f, first diff at %d, ref %g plugin %g, finite %d]", name.c_str(), rate, same ? "silent" : "differs", pk, firstDiff, double(fdRef), double(fdOut), int(o.finite)); detail += t; }
     }
     check(ok == tried && tried > 0, "console: Hearthbox plays a tune bit for bit as the console's own renderer does, at 900 / tps BPM", std::to_string(ok) + " of " + std::to_string(tried) + " (tune x rate), " + std::to_string(cmp) + " samples" + detail.substr(0, 1500));
     // control: a tempo that is not the console's must not be bit for bit

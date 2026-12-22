@@ -106,7 +106,9 @@ static void testParams() {
     char b[64]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
     const std::string want = hbtest::readFile(g_root + "/examples/music_plugin/params.golden");
     std::string w = want; while (!w.empty() && (w.back() == '\n' || w.back() == ' ')) w.pop_back();
-    check(w == b, "hb_params: the list equals the pinned digest", std::string("got ") + b + " pinned " + w);
+    std::string table;
+    if (w != b) for (std::size_t i = 0; i < l.size(); ++i) { const auto& d = l[i]; table += " " + std::to_string(d.id) + "=" + num(d.lo) + "," + num(d.hi) + "," + num(d.def) + "," + std::to_string(d.steps) + "," + std::to_string(int(d.curve)); }
+    check(w == b, "hb_params: the list equals the pinned digest", std::string("got ") + b + " pinned " + w + table);
 }
 
 // ================================================================================================================ clock

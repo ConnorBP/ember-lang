@@ -18,8 +18,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 #include <vector>
 
 using namespace Steinberg;
@@ -225,20 +231,21 @@ public:
     void newSeed() override { project_.newSeed(); changed(); }
     std::string saveMidi() override {
         const std::vector<std::uint8_t> bytes = midiBytes(0.0, 0, 0);
-        namespace fs = std::filesystem;
         const char* home = std::getenv("HOME");
         if (!home) home = std::getenv("USERPROFILE");
-        std::error_code ec;
-        fs::path dir = fs::path(home ? home : ".") / "Documents" / "Hearthbox";
-        fs::create_directories(dir, ec);
+        std::string dir = std::string(home ? home : ".") + "/Documents";
+        makeDir(dir);
+        dir += "/Hearthbox";
+        makeDir(dir);
         const Recipe r = project_.recipe();
         char name[96];
         std::snprintf(name, sizeof name, "%s_%s_%d.mid", r.name, kMoodNames[r.mood & 3], r.seed);
-        const fs::path f = dir / name;
-        std::ofstream o(f, std::ios::binary);
-        if (!o) return "COULD NOT WRITE " + f.string();
-        o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-        return o ? "SAVED " + f.string() : "COULD NOT WRITE " + f.string();
+        const std::string f = dir + "/" + name;
+        FILE* o = std::fopen(f.c_str(), "wb");
+        if (!o) return "COULD NOT WRITE " + f;
+        const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), o) == bytes.size();
+        std::fclose(o);
+        return ok ? "SAVED " + f : "COULD NOT WRITE " + f;
     }
     void setListen(bool on) override { listening_ = on; engine_.setListen(on); }
     bool listening() override { return listening_; }
@@ -283,6 +290,13 @@ public:
     int32 PLUGIN_API latencyNow() override { return engine_.latency(); }
 
 private:
+    static void makeDir(const std::string& d) {
+#if defined(_WIN32)
+        CreateDirectoryA(d.c_str(), nullptr);
+#else
+        mkdir(d.c_str(), 0755);
+#endif
+    }
     std::vector<std::uint8_t> midiBytes(double tempo, int bars, int startBar) {
         TuneBox box;
         if (!project_.copyBox(box)) return {};
