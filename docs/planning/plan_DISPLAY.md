@@ -1031,7 +1031,7 @@ Measured on the ANS13 with `tools/look_proof` (a pass repeated, milliseconds for
 | Soft LCD | 4 | 0.03 to 0.06 | 0.004% |
 | Warm glow | 4 | 0.04 to 0.11 | 0.006% |
 
-The largest differences are in strong halos (the launcher's title, the sun of Sunward): the two bloom levels are now added before they are stretched to the window, not after. On the Mali: at most 3. `ref.py`, its images and their limits did not move.
+The largest differences are in strong halos (the launcher's title, the sun of Sunward): the two bloom levels are now added before they are stretched to the window, not after. On the Mali: at most 3. `ref.py`, its images and the limits of `pocket_display_gl_test` did not move. One limit did: `compare_page.py` (the web page against `ref.py`, run by hand) allows an average of 0.08 instead of 0.05, because Warm glow now comes to 0.063 (largest 2): the sum of both bloom levels is rounded to 8 bits once more.
 
 ### 17.4 A picture that is already on the GPU
 
