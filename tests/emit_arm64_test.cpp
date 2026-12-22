@@ -119,6 +119,32 @@ static int64_t n_dirtybool_true(int64_t) { return int64_t(0xABCDEF01ULL << 8 | 1
 // Zero-arg native: its call site must stay serializable (symbolic NativeSig).
 static int64_t n_zero() { return 42; }
 
+// GA-PLAT-01: natives with MORE than 8 argument words, so the emitter must pass
+// the surplus on the stack exactly as the host C compiler's callee expects.
+// A C compiler generates the callee here, so this checks our CALL side against
+// the real AAPCS64 (not against our own callee).
+static int64_t n_sum10(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
+                       int64_t g, int64_t h, int64_t i, int64_t j) {
+    int64_t r = 0;
+    for (int64_t v : {a, b, c, d, e, f, g, h, i, j}) r = r * 3 + v;
+    return r;
+}
+// 7 ints, then {ptr,len} as two C parameters: ptr in x7, len = the first stack word.
+static int64_t n_sl7(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                     const int64_t* p, int64_t n, int64_t z) {
+    int64_t r = a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 100 * z;
+    for (int64_t i = 0; i < n; ++i) r = r * 5 + p[i];
+    return r;
+}
+// 8 ints in x0-x7, then an i64 (stack word 0), an f64 (v0), a stacked f64 after
+// v0-v7 are full (9 floats), and a narrow i32 stack word.
+static double n_mix(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                    int64_t h, int64_t s0, int32_t s1, double f0, double f1, double f2, double f3,
+                    double f4, double f5, double f6, double f7, double f8, double f9) {
+    return double(a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * s0 + 10 * int64_t(s1)) +
+           f0 + 2 * f1 + 3 * f2 + 4 * f3 + 5 * f4 + 6 * f5 + 7 * f6 + 8 * f7 + 9 * f8 + 10 * f9;
+}
+
 // Compile `src` through lex/parse/sema/lower_function/emit_arm64. Returns the
 // module with all fns finalized + installed in the dispatch table. Safety is
 // OFF (use_context_reg=false, no budget/depth checks) so the JIT'd code never
@@ -160,6 +186,21 @@ static std::unique_ptr<M> compile(const std::string& src) {
         NativeSig s7; s7.name = "zero_n"; s7.fn_ptr = (void*)&n_zero;
         s7.ret = type_i64();
         natives["zero_n"] = s7;
+        NativeSig s8; s8.name = "sum10"; s8.fn_ptr = (void*)&n_sum10;
+        s8.ret = type_i64(); s8.params = std::vector<Type>(10, type_i64());
+        natives["sum10"] = s8;
+        NativeSig s9; s9.name = "mix"; s9.fn_ptr = (void*)&n_mix;
+        s9.ret = type_f64();
+        for (int k = 0; k < 9; ++k) s9.params.push_back(type_i64());
+        { Type t32; t32.prim = Prim::I32; s9.params.push_back(t32); }
+        for (int k = 0; k < 10; ++k) s9.params.push_back(type_f64());
+        natives["mix"] = s9;
+        NativeSig s10; s10.name = "sl7"; s10.fn_ptr = (void*)&n_sl7;
+        s10.ret = type_i64();
+        for (int k = 0; k < 7; ++k) s10.params.push_back(type_i64());
+        s10.params.push_back(make_slice(std::make_shared<Type>(make_prim(Prim::I64))));
+        s10.params.push_back(type_i64());
+        natives["sl7"] = s10;
     }
     ext_string::register_natives(natives);
     ext_array::register_natives(natives);
@@ -702,6 +743,82 @@ int main() {
             char b[128];
             std::snprintf(b, sizeof b, "[6] h(10,20) == 51 (got %lld)", (long long)r);
             ck(r == 51, b);
+        }
+    }
+
+    // ── 6b. GA-PLAT-01: AAPCS64 stack arguments ──
+    // (a) natives with more than 8 argument words: the C callee reads them from
+    // [sp + 8k] at its entry, so this validates our caller side against the
+    // host compiler's real ABI (10 i64 words; 9 i64 + i32 + 10 f64 = x0-x7 +
+    // two stacked ints + one narrow stacked int + v0-v7 + two stacked f64).
+    {
+        auto m = compile(
+            "fn s10(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {\n"
+            "    return sum10(a, b, c, d, e, f, g, h, i, j); }\n"
+            "fn main() -> i64 { return s10(3, 1, 4, 1, 5, 9, 2, 6, 5, 3); }\n");
+        ck(m.get() != nullptr, "[6b] 10-word native + 10-word script wrapper: compiles (was refused)");
+        if (m) {
+            int64_t want = n_sum10(3, 1, 4, 1, 5, 9, 2, 6, 5, 3);
+            int64_t r = call0(*m, "main");
+            char b[128]; std::snprintf(b, sizeof b, "[6b] sum10 native through the stack == %lld (got %lld)", (long long)want, (long long)r);
+            ck(r == want, b);
+            // (b) the CALLEE side against a C CALLER: the script function takes
+            // its words 8 and 9 from [x29+16..], pushed by the host compiler.
+            using F10 = int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+            auto it = m->slots.find("s10");
+            int64_t r2 = reinterpret_cast<F10>(m->table->get(it->second))(7, 6, 5, 4, 3, 2, 1, 0, 11, 12);
+            want = n_sum10(7, 6, 5, 4, 3, 2, 1, 0, 11, 12);
+            std::snprintf(b, sizeof b, "[6b] script callee reads C-pushed stack words == %lld (got %lld)", (long long)want, (long long)r2);
+            ck(r2 == want, b);
+        }
+    }
+#if defined(__APPLE__)
+    // Apple arm64 packs stacked arguments at natural size (no 8-byte slots), which
+    // the emitter cannot match for a C native: a stacked i32 to a native is a
+    // documented, fail-closed compile error there (script-to-script is unaffected).
+    {
+        bool threw = false;
+        try { (void)compile(
+            "fn mx(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, s0: i64, s1: i32,\n"
+            "      f0: f64, f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64) -> f64 {\n"
+            "    return mix(a, b, c, d, e, f, g, h, s0, s1, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9); }\n"
+            "fn main() -> i64 { return 0; }\n"); }
+        catch (const std::runtime_error&) { threw = true; }
+        ck(threw, "[6b] Apple: a stacked i32 argument to a native is refused (Apple packs stack args)");
+    }
+#else
+    {
+        auto m = compile(
+            "fn mx(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, s0: i64, s1: i32,\n"
+            "      f0: f64, f1: f64, f2: f64, f3: f64, f4: f64, f5: f64, f6: f64, f7: f64, f8: f64, f9: f64) -> f64 {\n"
+            "    return mix(a, b, c, d, e, f, g, h, s0, s1, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9); }\n"
+            "fn main() -> i64 {\n"
+            "    let r: f64 = mx(1, 2, 3, 4, 5, 6, 7, 8, 9, 0 - 10 as i32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.5);\n"
+            "    return r as i64; }\n");
+        ck(m.get() != nullptr, "[6b] 20-argument native (stacked i64, i32, f64): compiles");
+        if (m) {
+            double want = n_mix(1, 2, 3, 4, 5, 6, 7, 8, 9, -10, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.5);
+            int64_t r = call0(*m, "main");
+            char b[128]; std::snprintf(b, sizeof b, "[6b] mixed stacked i64/i32/f64 native == %lld (got %lld)", (long long)int64_t(want), (long long)r);
+            ck(r == int64_t(want), b);
+        }
+    }
+
+#endif
+    // 7 ints + a slice passed to a C native taking (ptr, len) as two parameters:
+    // ptr in x7, len = the first stack word, z = the second stack word.
+    {
+        auto m = compile(
+            "fn main() -> i64 {\n"
+            "    let arr: i64[3] = [4, 8, 15];\n"
+            "    return sl7(1, 2, 3, 4, 5, 6, 7, arr[..], 9); }\n");
+        ck(m.get() != nullptr, "[6b] native with 7 ints + slice + int: compiles (slice splits x7 / stack)");
+        if (m) {
+            const int64_t arr[3] = {4, 8, 15};
+            int64_t want = n_sl7(1, 2, 3, 4, 5, 6, 7, arr, 3, 9);
+            int64_t r = call0(*m, "main");
+            char b[128]; std::snprintf(b, sizeof b, "[6b] sl7 native (ptr x7, len stacked) == %lld (got %lld)", (long long)want, (long long)r);
+            ck(r == want, b);
         }
     }
 
@@ -2573,6 +2690,49 @@ int main() {
            "[42c] control: an i64 LoadFrame home reused as a pair word emits");
         ck(!emit_throws(build(&type_i64(), false), CodeGenCtx{}),
            "[42c] control: an i64 LoadFrame home moved as an f64 emits");
+    }
+
+
+    // ── 43. CompiledFn::stack_bytes (docs/planning/plan_CONSOLE_JIT.md 4.6.3): SP is fixed after the prologue
+    //        (`stp x29,x30,[sp,#-16]!; mov x29,sp; sub sp,sp,#FRAME`), the outgoing stack-argument area is inside
+    //        FRAME, so one call holds exactly 16 + FRAME. ──
+    {
+        const char* src =
+            "fn leaf(a: i64) -> i64 { return a + 1; }\n"
+            "fn wide(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {\n"
+            "    return a + b + c + d + e + f + g + h + i + j; }\n"
+            "fn caller(x: i64) -> i64 { return wide(x, 2, 3, 4, 5, 6, 7, 8, 9, 10); }\n"
+            "fn slices(k: i64) -> i64 {\n"
+            "    let a: i64[8] = [1, 2, 3, 4, 5, 6, 7, 8];\n"
+            "    let s: i64[] = a[1..]; let t: i64[] = a[2..]; let u: i64[] = s[1..]; let v: i64[] = t[1..];\n"
+            "    return s.len + t.len + u.len + v.len + k; }\n"
+            "fn main() -> i64 { return caller(1) + leaf(2) + slices(3); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[43] stack_bytes: compiles");
+        if (m) {
+            // The prologue's `sub sp, sp, #imm12{, lsl #12}` (within the first words, after an optional bti).
+            auto prologue_frame = [](const CompiledFn& f) -> int64_t {
+                for (size_t i = 0; i + 4 <= f.bytes.size() && i < 8 * 4; i += 4) {
+                    uint32_t w;
+                    std::memcpy(&w, &f.bytes[i], 4);
+                    if ((w & 0xFF8003FFu) == 0xD10003FFu) return int64_t((w >> 10) & 0xFFF) << ((w >> 22) & 1 ? 12 : 0);
+                }
+                return -1;
+            };
+            auto fn = [&](const char* name) -> const CompiledFn& { return m->fns[size_t(m->slots[name])]; };
+            for (const char* name : {"leaf", "wide", "caller", "slices", "main"}) {
+                const CompiledFn& f = fn(name);
+                const int64_t fr = prologue_frame(f);
+                char b[200];
+                std::snprintf(b, sizeof b, "[43] stack_bytes of '%s' == 16 + the prologue frame %lld (got %u)", name, (long long)fr, f.stack_bytes);
+                ck(fr >= 0 && int64_t(f.stack_bytes) == 16 + fr, b);
+            }
+            ck(int64_t(fn("caller").stack_bytes) >= 16 + 16 + 16, "[43] the wide caller's frame holds its 16-byte outgoing stack-argument area");
+            ThinFunction thf;
+            for (auto& d : m->prog.funcs) if (d.name == "slices") { CodeGenCtx cg; thf = lower_function(d, cg); }
+            ck(int64_t(fn("slices").stack_bytes) >= 16 + int64_t(thf.frame.frame_size),
+               "[43] a function with slice temporaries: stack_bytes covers the lowered frame + 16");
+        }
     }
 
     std::printf("\nemit_arm64_test: %s\n", g_fail ? "FAIL" : "PASS");

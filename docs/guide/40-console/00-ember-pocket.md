@@ -352,6 +352,8 @@ if (lb_available() != 0 && lb_status() == 2) {
 }
 ```
 
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
+
 ### Other
 
 | Signature | What it does |
@@ -716,7 +718,7 @@ For a complete walkthrough with runnable recipes for `vary`, multi-section tunes
   `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
   Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
   the house in slots 1..37 and a checksum of slots 0..37 in slot 63, keeps its extras (job rank, dream best) in
-  slots 38..47 with their own checksum and leaves slots 48..62 free for remixes (see section 13). Without browser
+  slots 38..47 with their own checksum, keeps its Global Scoreboard tag in slots 57..62 and leaves slots 48..56 free for remixes (see section 13). Without browser
   storage the saves last for the session, and the Saves panel says so.
 - **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
   localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
@@ -973,7 +975,8 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 8..13 | wall items, two per slot (bits 0-8 and bits 9-17) |
 | 14..37 | floor items |
 | 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night, the stars best and the game dreamt last, 41 an XP check, 42 the other dream games' best scores, 43..46 zero, 47 their checksum |
-| 48..62 | free for you |
+| 48..56 | free for you |
+| 57..62 | the Global Scoreboard tag (the player's initials, six slots) |
 | 63 | checksum of slots 0..37 |
 
 On load the cart checks the magic and version in slot 0 and the checksum in slot 63; if either differs it
@@ -987,10 +990,10 @@ shift ends, when a dream pays out, when a goal from the daily letter is done and
 reload resumes (`RESUMES DAY d HH:00`: saves keep the hour, not the minute).
 
 **Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
-best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
+best score, a counter) uses slots 48..56. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
 overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
-new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there. A save file carries all 64 slots, so your
-slots 48..62 travel with the house.
+new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there, and leave 57..62 alone: they hold the
+Global Scoreboard tag. A save file carries all 64 slots, so your slots 48..56 travel with the house.
 
 **Save files.** The saves live in this browser at this page address (section 8). Play since the last save is not
 in the slots, so it is not in an exported file, and an import that restarts the cart loses it: press **SAVE NOW**

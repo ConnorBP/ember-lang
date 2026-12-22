@@ -1,0 +1,10 @@
+global n: i64 = 0;
+fn rec(k: i64) -> i64 { return rec(k + 1) + 1; }
+@on_tick
+fn tick() {
+    n = n + 1;
+    let z: i64 = n - 1;
+    if (n == 2) { let q: i64 = 10 / z; }
+    if (n == 3) { let q: i64 = 10 / (z - 2); }
+    if (n == 4) { let r: i64 = rec(0); }
+}

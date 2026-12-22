@@ -1,0 +1,395 @@
+// console/native/pocket_audio.hpp - SDL-free chiptune synth + tick-timed note scheduler of the
+// native Ember Pocket runtime.
+//
+// The native twin of web/console/audio.js startTime(frame) ("option A", plan_MUSIC_KIT.md 2.7):
+// the console frame counter is anchored to the sample counter of the audio device, so a note
+// queued on tick N starts at anchorS + tick_offset(N - anchorF) samples (ceil(k * rate / 60) in exact integers: 735 k
+// at 44.1 kHz, 800 k at 48 kHz, and no drift at a rate 60 does not divide), whatever the size or rhythm of the SDL
+// callbacks. The scheduler renders at the rate the audio device runs at (the constructor's argument). Before this, every note started at the next
+// callback, and on the ANS13 (dmix, callbacks in back-to-back pairs every ~21.3 ms) notes from
+// ticks 16.7 ms apart snapped to a 21.3 ms grid ("chunky").
+//
+// Voice rendering follows the web engine (web/console/audio.js playOne() as Web Audio renders it; see
+// pocket_audio_dsp.hpp and docs/planning/plan_NATIVE_AUDIO_PARITY.md): noise is a looped 1 s white-noise buffer read at
+// playbackRate f/440 through a lowpass biquad, square/pulse/triangle/saw are band-limited wavetables, the gain
+// envelope is the web's (3 ms attack, hold to 70%, exponential release), and the sum goes through the master gain
+// and Chromium's DynamicsCompressor.
+//
+// Over-budget loops (two re-anchors < 120 ticks apart, the first anchor after a reset not counted) fall back to next-callback starts.
+// Threads: queue()/clear_voices() run on the main thread, render()/note_callback() on the audio
+// thread. One short mutex guards the voices, the pending queue and the anchor; nothing allocates.
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "pocket_audio_dsp.hpp"
+
+namespace ember::pocket {
+
+namespace detail {
+// Wavetables and the noise buffer of one sample rate: built once, immutable afterwards. One set per rate, kept for the
+// process's lifetime; only AudioScheduler's constructor calls shared_for(), so nothing is built on the audio thread.
+struct Shared {
+    int rate = 0;
+    dsp::WaveTables tables;
+    std::vector<float> noise;
+};
+inline const Shared& shared_for(int sr) {
+    static std::mutex m;
+    static std::vector<std::unique_ptr<Shared>> all;
+    std::lock_guard<std::mutex> lk(m);
+    for (const auto& s : all) if (s->rate == sr) return *s;
+    auto s = std::make_unique<Shared>();
+    s->rate = sr; s->tables.build(sr); s->noise = dsp::make_noise_buffer(sr);
+    all.push_back(std::move(s));
+    return *all.back();
+}
+}  // namespace detail
+
+struct Voice {
+    bool active = false;
+    bool is_music = false;
+    int wave = 0;           // 0=square, 1=pulse(25%), 2=triangle, 3=saw, 4=noise
+    double f0 = 440.0;
+    double f1 = 440.0;
+    int64_t n = 0;          // frames rendered since the start
+    double d = 0.0;         // note length in frames
+    dsp::Envelope env;      // env.stop = the frame at which the voice is gone
+    double vri = 0.0;       // read index: table entries (tonal) or noise buffer samples
+    double f = 440.0;       // current frequency (tonal, running product for a sweep)
+    double fmul = 1.0;      // per-frame frequency ratio of a sweep (1 = constant)
+    float pitch = 0.0f, pstep = 0.0f;   // table pick (pitch ranges) and its per-frame step
+    double rate = 1.0;      // noise playback rate, updated every 128 frames
+    dsp::BiquadCoeffs bq;   // noise lowpass
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    uint64_t born = 0;
+};
+
+class AudioScheduler {
+public:
+    static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
+    static constexpr int kMaxVoices = 8;
+    static constexpr int kFields = 5;               // int32 per record: wave, f0, f1, ms, vol (= console kAudioFields)
+    static constexpr int kMaxPending = 256;         // pending starts; a tick queues at most 40
+    static constexpr int64_t kBurstWindowNs = 5000000000LL;  // the burst maximum forgets after 5-10 s
+    // Over-budget detection: two re-anchors less than kUnstableFrames ticks apart mean the main
+    // loop is not holding 60 Hz (the frame counter advances rate / 60 samples per tick, the audio clock
+    // more), so frame anchoring would clump notes. Notes then start at the next callback (the old
+    // behaviour) until the anchor has held for kStableFrames ticks.
+    static constexpr int kUnstableFrames = 120;
+    static constexpr int kStableFrames = 240;
+
+    // The rate is the audio device's own and fixed for the scheduler's life (changing it means a new scheduler); the
+    // lead, the burst cap and the re-anchor window scale with it. A burst is clamped so that base_lead + 2 * max_burst
+    // (+ jitter) stays well below reanchor_ahead (0.012 + 0.068 < 0.1 s): a larger lead would make every start look
+    // "too far ahead" and re-anchor on every tick (an underrun or a suspend/resume must never wedge the scheduler).
+    // The shared wavetables and noise buffer of this rate are built here, never on the audio thread.
+    explicit AudioScheduler(int sample_rate)
+        : sr_(std::clamp(sample_rate, kMinRate, kMaxRate)), reanchor_ahead_(sr_ / 10),
+          base_lead_(int(std::lround(0.012 * sr_))), max_burst_(int(int64_t(1500) * sr_ / 44100)),
+          sh_(&detail::shared_for(sr_)) { comp_.init(float(sr_)); }
+    int sample_rate() const { return sr_; }
+    int base_lead() const { return base_lead_; }
+    int max_burst() const { return max_burst_; }
+    int reanchor_ahead() const { return reanchor_ahead_; }
+    // Start offset, in samples, of the tick k ticks after the anchor tick: ceil(k * rate / 60) in exact integers (as
+    // Chromium starts a note on the first frame at or after its start time). Every 60 ticks add exactly `rate` samples.
+    static int64_t tick_offset(int64_t k, int sr) {
+        const int64_t num = k * int64_t(sr);
+        return num >= 0 ? (num + 59) / 60 : -((-num) / 60);
+    }
+    int64_t tick_offset(int64_t k) const { return tick_offset(k, sr_); }
+
+    std::atomic<bool> muted{false};
+    bool even = true;   // false: the old behaviour, a note starts at the next callback
+
+    // The web's master gain (volume 0.7 * 0.6) and the DynamicsCompressor behind it. Off: the master gain only, with
+    // no compressor and so no 6 ms pre-delay (tests that locate onsets or measure raw voices).
+    void set_master_stage(bool on) { std::lock_guard<std::mutex> lk(mtx_); master_stage_ = on; }
+
+    // Until a burst has been measured the lead assumes two buffers back to back (dmix pairs).
+    void set_buffer_samples(int n) { initial_burst_ = std::clamp(2 * n, 0, max_burst_); }
+
+    // Idle skip (test hook, default on): a block with no voice and an idle compressor is not run sample by sample.
+    void set_idle_skip(bool on) { std::lock_guard<std::mutex> lk(mtx_); idle_skip_ = on; }
+    int64_t idle_skipped() { std::lock_guard<std::mutex> lk(mtx_); return comp_.skipped(); }
+
+    // Samples rendered so far (the audio clock).
+    int64_t position() { std::lock_guard<std::mutex> lk(mtx_); return pos_; }
+    int lead_samples() const {
+        return base_lead_ + std::max(initial_burst_, observed_burst_.load(std::memory_order_relaxed));
+    }
+    int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
+    bool unstable() { std::lock_guard<std::mutex> lk(mtx_); return unstable_; }
+
+    void clear_voices() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
+        pend_n_ = 0;
+        anchored_ = false;
+        anchor_first_ = false;
+        unstable_ = false;
+    }
+
+    // Main thread. aq = records of kFields int32; records at index >= music_from are music.
+    // frame = the main loop's monotonic tick counter.
+    // backlog = ticks the main loop still owes after this one (catch-up after a stall or a cart
+    // load). While it is > 0 the loop runs ticks back to back with almost no audio time passing,
+    // so anchoring on one of them would pin the anchor to the oldest backlog tick and push every
+    // later tick's start ahead of the audio clock. Such a tick that cannot use the current
+    // anchor starts at the next callback and drops the anchor; the first tick without backlog
+    // anchors afresh (and a deferred anchor never counts towards the over-budget detection).
+    void queue(const int32_t* aq, int count, int music_from, int64_t frame, int backlog = 0) {
+        if (!aq || count <= 0 || muted.load(std::memory_order_relaxed)) return;
+        std::lock_guard<std::mutex> lk(mtx_);
+        int64_t t = 0;
+        if (even) {
+            const int64_t now = pos_;
+            t = anchored_ ? anchorS_ + tick_offset(frame - anchorF_) : -1;
+            if (!anchored_ || frame < lastF_ || t < now || t > now + reanchor_ahead_) {
+                if (backlog > 0) {
+                    anchored_ = false;       // catch-up tick: no anchor now, next callback start
+                    t = -1;
+                } else {
+                    if (anchored_ && !anchor_first_ && frame >= lastF_ && frame - anchorF_ < kUnstableFrames) {
+                        unstable_ = true;
+                    }
+                    anchor_first_ = !anchored_;
+                    anchorS_ = now + lead_samples();
+                    anchorF_ = frame;
+                    anchored_ = true;
+                    t = anchorS_;
+                }
+            } else if (unstable_ && frame - anchorF_ >= kStableFrames) {
+                unstable_ = false;
+            }
+            lastF_ = frame;
+            if (unstable_) t = -1;   // over budget: start at the next callback (the anchor is still tracked)
+        }
+        for (int i = 0; i < count; ++i) {
+            const int32_t* e = aq + i * kFields;
+            const int vol = std::clamp(int(e[4]), 0, 15);
+            if (vol <= 0) continue;
+            Pending p;
+            p.target = t;
+            p.wave = e[0];
+            p.f0 = double(std::clamp(int(e[1]), 20, 20000));
+            p.f1 = double(std::clamp(int(e[2]), 20, 20000));
+            p.ms = std::clamp(int(e[3]), 1, 2000);
+            p.peak = std::max(0.0002, (double(vol) / 15.0) * 0.25);   // audio.js play(): the master gain follows
+            p.music = (i >= music_from);
+            if (!even) { start_voice(p); continue; }
+            if (pend_n_ >= kMaxPending) { ++dropped_; continue; }
+            int k = pend_n_++;      // stable insert by target: arrival order breaks ties
+            while (k > 0 && pend_[k - 1].target > p.target) { pend_[k] = pend_[k - 1]; --k; }
+            pend_[k] = p;
+        }
+    }
+
+    // Audio thread. Optional burst measurement: callbacks arriving within ~2 ms of the previous
+    // one form a burst; the largest recent burst (in samples, clamped to max_burst_) grows the
+    // re-anchor lead. The maximum is windowed (current + previous 5 s window) so one hiccup does
+    // not inflate the lead for the whole session. The first 300 ms are ignored (the device
+    // prefills its buffer at open). Only the audio thread calls this.
+    void note_callback(int nsamples, int64_t now_ns) {
+        if (first_ns_ < 0) { first_ns_ = now_ns; win_ns_ = now_ns; }
+        if (last_ns_ >= 0 && now_ns - last_ns_ < 2000000) run_ += nsamples; else run_ = nsamples;
+        last_ns_ = now_ns;
+        if (now_ns - win_ns_ >= kBurstWindowNs) {
+            prev_burst_ = (now_ns - win_ns_ >= 2 * kBurstWindowNs) ? 0 : cur_burst_;
+            cur_burst_ = 0;
+            win_ns_ = now_ns;
+        }
+        if (now_ns - first_ns_ >= 300000000) cur_burst_ = std::max(cur_burst_, std::min(run_, max_burst_));
+        observed_burst_.store(std::max(cur_burst_, prev_burst_), std::memory_order_relaxed);
+    }
+
+    // Audio thread (SDL callback), or a test. Always advances the clock, also when muted.
+    void render(float* out, int nsamples) {
+        if (!out || nsamples <= 0) return;
+        std::memset(out, 0, size_t(nsamples) * sizeof(float));
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (muted.load(std::memory_order_relaxed)) {
+            pend_n_ = 0;
+            pos_ += nsamples;
+            return;
+        }
+        int i = 0;
+        while (i < nsamples) {
+            int n_started = 0;
+            while (n_started < pend_n_ && pend_[n_started].target <= pos_ + i) {
+                start_voice(pend_[n_started]);   // targets in the past start at this block's first sample
+                ++n_started;
+            }
+            if (n_started > 0) {
+                std::memmove(pend_, pend_ + n_started, size_t(pend_n_ - n_started) * sizeof(Pending));
+                pend_n_ -= n_started;
+            }
+            int end = nsamples;
+            if (pend_n_ > 0) end = int(std::min<int64_t>(end, pend_[0].target - pos_));
+            mix(out, i, end);
+            i = end;
+        }
+        pos_ += nsamples;
+    }
+
+private:
+    struct Pending {
+        int64_t target = 0;
+        int wave = 0;
+        double f0 = 440.0, f1 = 440.0, peak = 0.25;
+        int ms = 100;
+        bool music = false;
+    };
+
+    static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
+
+    // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
+    void start_voice(const Pending& p) {
+        int slot = -1;
+        for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose note has ended is free too
+            if (!voices_[v].active || voices_[v].n >= voices_[v].env.stop) { slot = v; break; }
+        }
+        if (slot < 0) {
+            int oldest_music = -1, oldest_any = 0;
+            for (int v = 0; v < kMaxVoices; ++v) {
+                if (voices_[v].born < voices_[oldest_any].born) oldest_any = v;
+                if (voices_[v].is_music &&
+                    (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) {
+                    oldest_music = v;
+                }
+            }
+            slot = (oldest_music >= 0) ? oldest_music : oldest_any;
+        }
+        Voice& dst = voices_[slot];
+        dst = Voice();
+        dst.active = true;
+        dst.is_music = p.music;
+        dst.wave = p.wave;
+        dst.f0 = p.f0;
+        dst.f1 = p.f1;
+        dst.env.init(p.peak, p.ms, sr_);
+        dst.d = dst.env.d;
+        dst.born = ++seq_;
+        if (p.wave == 4) {
+            dst.bq = dsp::lowpass_coeffs(std::min(p.f0 * 6.0, 12000.0), sr_);
+            dst.rate = noise_rate(p.f0);
+        } else {
+            const auto& tb = sh_->tables;
+            dst.fmul = (p.f1 == p.f0) ? 1.0 : std::pow(p.f1 / p.f0, 1.0 / dst.d);
+            dst.f = p.f0;
+            dst.pitch = tb.pitch(float(dst.f));
+            dst.pstep = (p.f1 == p.f0) ? 0.0f : float(3.0 * std::log2(dst.fmul));
+        }
+    }
+
+    // One frame of one voice, before the master gain.
+    double voice_sample(Voice& vc) {
+        const detail::Shared& sh = *sh_;
+        const double env = vc.env.next(vc.n);
+        double x;
+        if (vc.wave == 4) {
+            if ((vc.n & 127) == 0) {   // k-rate playbackRate, on a grid of 128 frames from the voice's first frame
+                if (vc.f1 == vc.f0) vc.rate = noise_rate(vc.f0);
+                else if (double(vc.n) >= vc.d) vc.rate = noise_rate(vc.f1);
+                else vc.rate = noise_rate(vc.f0) * std::pow(noise_rate(vc.f1) / noise_rate(vc.f0), double(vc.n) / vc.d);
+            }
+            const size_t len = sh.noise.size();
+            const size_t i0 = size_t(vc.vri);
+            const double fr = vc.vri - double(i0);
+            const size_t i1 = i0 + 1 >= len ? i0 + 1 - len : i0 + 1;
+            const float xin = float((1.0 - fr) * sh.noise[i0] + fr * sh.noise[i1]);
+            vc.vri += vc.rate;
+            if (vc.vri >= double(len)) vc.vri -= double(len);
+            const dsp::BiquadCoeffs& c = vc.bq;
+            const float y = float(c.b0 * xin + c.b1 * vc.x1 + c.b2 * vc.x2 - c.a1 * vc.y1 - c.a2 * vc.y2);
+            vc.x2 = vc.x1; vc.x1 = xin; vc.y2 = vc.y1; vc.y1 = y;
+            x = y;
+        } else {
+            const dsp::WaveTables& tb = sh.tables;
+            const int shape = (vc.wave >= 1 && vc.wave <= 3) ? vc.wave : 0;
+            const float p = std::clamp(vc.pitch, 0.0f, float(tb.ranges - 1));
+            const int r1 = int(p);
+            const int r2 = r1 < tb.ranges - 1 ? r1 + 1 : r1;
+            const float tf = p - float(r1);
+            const float* hi = tb.table(shape, r1);
+            const float* lo = tb.table(shape, r2);
+            const unsigned mask = unsigned(tb.size - 1);
+            unsigned i0 = unsigned(vc.vri);
+            const double fr = double(float(vc.vri)) - double(i0);   // Chromium: static_cast<float>(vri) - index
+            const unsigned i1 = (i0 + 1) & mask;
+            i0 &= mask;
+            const double sh_ = (1 - fr) * hi[i0] + fr * hi[i1];
+            const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
+            x = double(float((1 - tf) * sh_ + tf * sl));
+            vc.vri += std::min(vc.f, 0.5 * sr_) * tb.rate_scale;
+            vc.vri -= std::floor(vc.vri / tb.size) * tb.size;
+            if (vc.fmul != 1.0) {   // sweep: running product, no per-sample pow
+                if (double(vc.n) + 1 >= vc.d) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
+                else { vc.f *= vc.fmul; vc.pitch += vc.pstep; }
+            }
+        }
+        ++vc.n;
+        return x * env;
+    }
+
+    void mix(float* out, int from, int to) {
+        bool any = false;
+        for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active) { any = true; break; }
+        if (!any && idle_skip_ && (!master_stage_ || comp_.idle())) {
+            if (master_stage_) comp_.skip(to - from);
+            return;   // out[from, to) stays +0.0f, which is what the per-sample path produces
+        }
+        for (int i = from; i < to; ++i) {
+            float sum = 0.0f;
+            for (int v = 0; v < kMaxVoices; ++v) {
+                Voice& vc = voices_[v];
+                if (!vc.active) continue;
+                if (vc.n >= vc.env.stop) {
+                    vc.active = false;
+                    continue;
+                }
+                sum += float(voice_sample(vc));
+            }
+            float y = sum * kMaster;
+            if (master_stage_) y = comp_.process(y);
+            out[i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
+        }
+    }
+
+    static constexpr float kMaster = 0.7f * 0.6f;   // audio.js: the volume preference (default 0.7) * 0.6
+    const int sr_, reanchor_ahead_, base_lead_, max_burst_;
+    const detail::Shared* const sh_;
+    std::mutex mtx_;
+    bool master_stage_ = true;
+    bool idle_skip_ = true;
+    dsp::Compressor comp_;
+    Voice voices_[kMaxVoices];
+    Pending pend_[kMaxPending];
+    int pend_n_ = 0;
+    int dropped_ = 0;
+    uint64_t seq_ = 0;
+    int64_t pos_ = 0;                // samples rendered (the audio clock)
+    bool anchored_ = false;
+    bool anchor_first_ = false;      // the current anchor is the first since clear_voices / a deferral
+    int64_t anchorS_ = 0, anchorF_ = 0, lastF_ = 0;
+    // Re-anchor lead = 12 ms + the largest burst. The rendered counter does not advance smoothly:
+    // callbacks arriving back to back (dmix on the ANS13) each render a block at once, so right
+    // after a re-anchor the counter can jump by one whole burst before the next tick arrives; a
+    // lead of only 12 ms would then put that tick's start in the past and re-anchor again.
+    int initial_burst_ = 1024;       // until measured: two obtained buffers
+    std::atomic<int> observed_burst_{0};
+    int64_t first_ns_ = -1, last_ns_ = -1, win_ns_ = 0;
+    int cur_burst_ = 0, prev_burst_ = 0;
+    bool unstable_ = false;
+    int run_ = 0;
+};
+
+}  // namespace ember::pocket

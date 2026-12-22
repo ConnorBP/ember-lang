@@ -80,16 +80,97 @@ sides; see §14 for the deliberate struct-return divergence).
 - **Slice / lambda = 2 consecutive GP words** (`{ptr, len}` / `{fn, env}`).
   A 2-word arg needs `gp_idx + 2 > 8` (the quality-audit off-by-one fix: the
   old `gp_idx + 1 > 8` accessed `kGpArgRegs[8]` when `gp_idx == 7`).
-- **>8 GP or >8 FP args → stack:** currently **throws** (`emit_arm64:
-  <op> not yet supported (stack args)`). AAPCS64 stack-arg marshaling is a
-  future item; rare in ember scripts. No variadics.
-- **No shadow space** (that's Win64-only). AAPCS64 puts ≤8 GP args in
-  registers and the callee saves its own regs.
+- **Arguments that do not fit `x0–x7` / `v0–v7` go on the stack** (GA-PLAT-01,
+  AAPCS64 §6.4.2 stage C): see "Stack arguments" below. No variadics.
+- **No shadow space** (that's Win64-only). AAPCS64 puts the first 8 GP and
+  8 FP argument values in registers and the callee saves its own regs.
 - **SP 16-aligned** at every public call boundary (the prologue/epilogue and
   the thunks preserve this).
 
 The classifier that produces these slots lives in `src/aapcs64_classify.hpp`
 (see §12); `emit_arm64`'s param spills + call marshaling consume its result.
+
+### Stack arguments (GA-PLAT-01)
+
+Allocation state per call (AAPCS64 §6.4.2): **NGRN** (next `x` register),
+**NSRN** (next `v` register), **NSAA** (next stacked argument address, a byte
+offset from the SP at the call). `classify_aapcs64_arg(ty, structs,
+Aapcs64State&, flags)` (§12) advances them and returns either register slots or
+`on_stack` with `stack_off` / `stack_size`. The rules, in the order the
+standard states them:
+
+| Argument | Fits registers | Otherwise |
+|---|---|---|
+| `f32`/`f64` | `v[NSRN++]` | 8-byte stack slot (an `f32` sits in the low 4 bytes, C.5) |
+| HFA (1-4 same floats) | `v[NSRN..]` if `NSRN + n <= 8` | **NSRN = 8**; the whole aggregate to the stack, size rounded up to 8 (C.3/C.4) |
+| slice / lambda `{ptr,len}`, `<=16 B` non-HFA struct | `ceil(size/8)` consecutive `x` regs if they all fit | **NGRN = 8**; the **whole** composite to the stack, size rounded up to 8 (C.13): never split between `x7` and the stack |
+| `>16 B` struct | pointer in `x[NGRN++]` | the pointer in an 8-byte stack slot |
+| int / bool / ptr / handle | `x[NGRN++]` | 8-byte stack slot (narrow values are widened to 8 bytes, C.15/C.16) |
+
+Consequences worth remembering: a slice at `NGRN = 7` is stacked even though
+`x7` is free, and every later integer argument is then stacked too (NGRN is 8);
+the GP and FP streams stay independent, so a float after a stacked slice still
+uses `v0`. Stacked items are laid out contiguously from `[sp + 0]`; every item
+is a multiple of 8 bytes and 8-aligned (ember aggregates are alignment-1
+packed, so the larger-of-8-and-natural-alignment rule always yields 8).
+
+**Caller** (`marshal_call_args`; CallScript / CallIndirect / CallCrossModule /
+CallNative share it):
+1. `plan_call` classifies every argument and totals the NSAA. The outgoing area
+   is `S = round_up(NSAA, 16)` bytes; for a native call, caller-owned copies of
+   `>16 B` struct arguments (B.4) sit above it: `[sp+S, sp+S+C)`.
+2. **The area is part of the frame.** `plan_frame` runs `plan_call` over every
+   call in the function and reserves the maximum at the *bottom* of the frame
+   (`out_area_bytes`, included in `frame_total`, so it is under the prologue's
+   page probing and `THIN_MAX_FRAME_BYTES`). SP therefore never moves in the
+   body and is 16-byte aligned at every `blr`; the area is `[sp, sp+max)`. The
+   emitter re-checks `needed <= reserved` per call and fails closed otherwise.
+3. `x13 = sp` (a non-SP base), stacked arguments are stored first
+   (`[sp + stack_off]`, through `x9`/`v16` scratch; composites with
+   `copy_bytes`), then the register arguments are loaded into `x0-x7`/`v0-v7`
+   (so no register argument is clobbered by the stack stores).
+4. The callee never pops its stack arguments and the caller has nothing to undo.
+   A trap longjmps, so SP needs no unwinding.
+
+**Callee** (`emit_param_spills`): the prologue is `stp x29,x30,[sp,#-16]!;
+mov x29,sp` (nothing moves SP before it), so the caller's SP at entry is
+`x29 + 16` and stacked byte `k` is at `[x29 + 16 + k]`. Each stacked parameter
+is copied into its ordinary frame home from there (`x13 = x29 + 16`): scalars
+and slices as their memory image (an `f32` as 4 bytes, since its home may be 4
+bytes), `<=16 B` composites and HFAs with `copy_bytes`, and a `>16 B` aggregate
+by loading the pointer word and copying through it (like the register case).
+Register parameters spill exactly as before; the hidden `x8` result pointer is
+unchanged.
+
+**Native callees (C code)** use the same layout, so a C function with more than
+8 integer or 8 float parameters works. A C native declares a slice as two
+separate integer parameters `(ptr, len)`, so for a `CallNative` a slice at
+`NGRN == 7` is *split* (`ptr` in `x7`, `len` the first stacked word,
+`Aapcs64ArgClass::split_tail`); at `NGRN == 8` both words are stacked. Script
+callees get the composite rule above (the whole slice on the stack).
+
+One documented refusal exists, on **Apple arm64** (`__APPLE__`, flag
+`kAapcs64Apple`) for `CallNative` only: a stacked argument smaller than 8 bytes
+(`i32`, `bool`, `f32`...) or a composite whose size is not a multiple of 8 is
+rejected at compile time, because Apple's ABI packs stack arguments at their
+natural size and alignment instead of 8-byte slots. 8-byte stacked arguments are
+identical on Apple, and **script-to-script calls use 8-byte slots on every OS**
+(both sides are ember), so Apple is only restricted for natives. This path is
+unit-tested through the classifier flags on Linux; macOS itself has not been
+run. Host-entered functions (`ember_call_*` thunks) pass at most two words, all
+in registers, so the calling-sequence convention version is unchanged.
+
+Tests: `tests/aapcs64_classify_test.cpp` (the state machine, straddling,
+Apple/native flags), `tests/emit_arm64_test.cpp` `[6b]` (natives with 10 and 20
+arguments against the host C compiler's callee, and a C caller into a script
+callee), `tests/lang/runtime_many_params_{i64,mixed,struct_throw}.ember` (9-20 words,
+recursion, fn handles, lambdas, straddling slices/structs, floats past `v7`,
+HFAs, struct results, a throwing wide callee, ~4 KB frames), a 12-word
+cross-module call in `cross_module_handles_test`, and `thin_ir_struct_abi_test`'s
+`many` (7 ints + a struct straddling x7). The final design (the in-frame outgoing
+area and the native slice split) passes all of these under QEMU cortex-a35. The
+ANS13 ran the language suite (1,722/0/0) and the cart comparison only on the first
+design (a per-call `sub sp` outgoing area), so a re-run there is still open (TODO.md).
 
 ---
 
@@ -472,9 +553,14 @@ mirrors the role of Win64's word-class logic but for AAPCS64.
     occupy `ceil(size/8)` GP words).
 - **Composites > 16 bytes:** INDIRECT (passed/returned by pointer — `x8` for
   the RETURN dest; the caller allocates + passes the pointer for an arg).
-- **NOT yet (deferred, throw):** mixed-float+int HFAs that aren't pure HFA,
-  >4-member HFAs, stack args (>8 GP or >8 FP args in one call), variadics.
-  Rare in ember scripts; expand later if a real script needs them.
+- **Stack arguments (GA-PLAT-01):** an argument that does not fit the
+  remaining registers is stacked per AAPCS64 stage C (§2 "Stack arguments");
+  the `Aapcs64State&` overload tracks NGRN/NSRN/NSAA and flags
+  `kAapcs64Native` / `kAapcs64Apple` select the documented native refusals.
+  The older `(gp_used, fp_used)` overload stays register-only and throws if the
+  argument would be stacked.
+- **NOT supported (throw):** variadics. Mixed float+int aggregates are plain GP
+  composites (not HFAs); >4-member float aggregates are not HFAs.
 
 **Independent streams:** a GP arg consumes an `x` reg and an FP arg consumes a
 `v` reg, in parallel. The classifier tracks both `gp_used` / `fp_used` counts
@@ -562,9 +648,10 @@ x86 setcc+movzx).
   legacy/identity cross-module handle path is fully supported (§10).
 - **`arm64e` (PAC) — not targeted.** Apple's pointer-authenticated variant adds
   signing/signing-key concerns; a later target, not this effort.
-- **Stack args / variadics — throw.** >8 GP or >8 FP args in one call, and
-  variadics, are not yet marshaled (AAPCS64 stack-arg marshaling is a future
-  item). The classifier throws; rare in ember scripts.
+- **Variadics — not supported.** Stack arguments are supported (GA-PLAT-01,
+  §2). A native slice at NGRN 7 is split (pointer in `x7`, length in the first
+  stack word); the only refusal is on Apple, for a stacked argument to a native
+  that is smaller than 8 bytes or not a multiple of 8 in size.
 - **Register allocator — not yet on ARM64.** The emit is frame-only (every
   VReg spills to its frame slot). A target-configured linear-scan over ARM64
   callee-saved registers (`x19–x28`, avoiding `x18`) is additive — the emit

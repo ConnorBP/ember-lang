@@ -41,6 +41,7 @@ struct FnDebugLocs {
 // ---- process registry of live JIT code ranges ----
 void debug_locs_register(const void* code, size_t size, std::shared_ptr<const FnDebugLocs> t);
 void debug_locs_unregister(const void* code);   // relaxed atomic load when nothing is registered
+size_t debug_locs_count();                      // live registered code ranges (a leak check for tests)
 // The table whose [code, code+size) holds `pc`; *off = pc - code.
 std::shared_ptr<const FnDebugLocs> debug_locs_find(const void* pc, uint32_t* off);
 

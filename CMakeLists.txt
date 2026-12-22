@@ -3032,6 +3032,16 @@ option(EMBER_BUILD_POCKET_NATIVE "Build the native Ember Pocket runtime (ember_p
 option(EMBER_POCKET_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
 option(EMBER_BUILD_LINUX_CONSOLE "Deprecated alias of EMBER_BUILD_POCKET_NATIVE" OFF)
 option(EMBER_LINUX_HEADLESS_ONLY "Deprecated alias of EMBER_POCKET_HEADLESS_ONLY" OFF)
+# Old-firmware aarch64 handhelds (glibc 2.28): console/linux/toolchain-aarch64-rk3326-oldglibc.cmake sets this ON. It compiles
+# console/linux/glibc_compat.c (__libc_single_threaded, arc4random*) as plain OBJECT sources of the Pocket executables so the
+# static libstdc++.a's references resolve inside the executable. OFF everywhere else: no target changes.
+option(EMBER_GLIBC_COMPAT "Link console/linux/glibc_compat.c into the Pocket executables (old-glibc aarch64 builds)" OFF)
+set(EMBER_GLIBC_COMPAT_SRC "")
+if(EMBER_GLIBC_COMPAT)
+    set(EMBER_GLIBC_COMPAT_SRC ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    # Run on the old glibc (QEMU + the buster sysroot, or the device): exceptions through the gcc 8 unwinder, threads, timed waits, the shims.
+    add_executable(oldglibc_selftest console/linux/oldglibc_selftest.cpp ${EMBER_GLIBC_COMPAT_SRC})
+endif()
 set(EMBER_POCKET_NATIVE_ON OFF)
 if(EMBER_BUILD_POCKET_NATIVE OR EMBER_BUILD_LINUX_CONSOLE)
     set(EMBER_POCKET_NATIVE_ON ON)
@@ -3047,7 +3057,15 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_leaderboard.cpp
         console/core/console_market.cpp
         console/core/console_device.cpp
+        console/core/console_jit.cpp
         console/core/console_runtime.cpp)
+    # Console JIT (docs/planning/plan_CONSOLE_JIT.md 4.4): the interpreter and the emitters must agree bit for bit on
+    # floats. Neither emitter contains a fused multiply-add, and GCC's GNU-mode default (-ffp-contract=fast) could
+    # fuse a*b+c inside the console core or the interpreter on AArch64, so contraction is off for both.
+    target_compile_options(ember_console_core PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/thin_interp.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>")
     target_include_directories(ember_console_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
     target_link_libraries(ember_console_core PUBLIC ember ember_frontend ember_ext_math)
     if(EMBER_WASM_INTERP)
@@ -3084,27 +3102,66 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     target_include_directories(ember_console_carts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
 
     add_executable(console_headless_test
-        console/tests/console_headless_test.cpp console/core/console_abi.cpp)
+        console/tests/console_headless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
     target_link_libraries(console_headless_test PRIVATE ember_console_core ember_console_carts)
     target_include_directories(console_headless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
     add_test(NAME console_headless COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        # qemu-user is about 13x slower than real hardware: scale the suite's wall-clock limits (wallclock_scale()).
+        set_tests_properties(console_headless PROPERTIES ENVIRONMENT "EMBER_WALLCLOCK_SCALE=15")
+    endif()
     set_tests_properties(console_headless PROPERTIES TIMEOUT 1500)
 
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
-        add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp)
+        add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        # The console JIT (docs/planning/plan_CONSOLE_JIT.md): Linux x86-64 and AArch64, Apple AArch64. Elsewhere the core
+        # is built without it and ec_stat(16) is always 0.
+        set(EMBER_CONSOLE_JIT_HOST OFF)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            set(EMBER_CONSOLE_JIT_HOST ON)
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE))
+            set(EMBER_CONSOLE_JIT_HOST ON)
+        endif()
+        if(EMBER_CONSOLE_JIT_HOST)
+            # The same suite with every load on the JIT: each load must also END on the JIT unless the case is listed
+            # (the 1,023-struct ladder, the stack-rule cases); the RC58 native-budget trap is an expected failure
+            # until plan Stage 2.
+            add_test(NAME console_headless_jit COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR} --backend jit)
+            set_tests_properties(console_headless_jit PROPERTIES TIMEOUT 1500)
+            if(CMAKE_CROSSCOMPILING_EMULATOR)
+                set_tests_properties(console_headless_jit PROPERTIES ENVIRONMENT "EMBER_WALLCLOCK_SCALE=15")
+            endif()
+        endif()
+        find_program(EMBER_BASH bash)
+        if(EMBER_BASH)
+            # cart_cmp.sh against a fake runner (a DIFF or an unlisted fallback must exit non-zero; the allowlist is empty).
+            add_test(NAME console_cart_cmp_script COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_cart_cmp.sh)
+            if(EMBER_CONSOLE_JIT_HOST AND NOT CMAKE_CROSSCOMPILING)
+                add_test(NAME console_run_backend COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_backend.sh
+                         $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_run_backend PROPERTIES TIMEOUT 300)
+            endif()
+        endif()
+
         add_executable(console_bootloader_test
-            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp)
+            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME console_bootloader COMMAND console_bootloader_test)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
+        # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
+        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
+        target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        add_test(NAME pocket_audio COMMAND pocket_audio_test)
+        set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
+
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
-                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp)
+                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)

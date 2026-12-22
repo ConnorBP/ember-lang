@@ -1,0 +1,12 @@
+global n: i64 = 0;
+fn spin(k: i64) -> i64 {
+    let mut s: i64 = 0;
+    while (true) { s = s + k; }
+    return s;
+}
+@on_tick
+fn tick() {
+    n = n + 1;
+    if (n == 3) { cls(1); }
+    if (n == 5) { let x: i64 = spin(n); }
+}

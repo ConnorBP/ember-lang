@@ -119,6 +119,11 @@ jobs:
         run: |
           bash console/linux/test_qemu_aarch64.sh --build-dir build_rel_arm64
           readelf -d build_rel_arm64/ember_pocket_native | grep -q "libSDL2"
+          # SDL_GetDefaultAudioInfo is SDL 2.24+: a strong reference would make the binary need 2.24 wherever it is bound eagerly
+          readelf -d build_rel_arm64/ember_pocket_native | grep -E 'BIND_NOW|FLAGS' || true
+          if readelf -W --dyn-syms build_rel_arm64/ember_pocket_native | grep SDL_GetDefaultAudioInfo | grep -qv WEAK; then
+            echo "::error::ember_pocket_native has a strong reference to SDL_GetDefaultAudioInfo (SDL 2.24+)"; exit 1
+          fi
           cmake --build build_rel_arm64 -j "$(nproc)" \
             --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native
           echo "aarch64 g++ branch-protection defaults:"

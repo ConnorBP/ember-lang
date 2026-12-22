@@ -1,0 +1,19 @@
+global n: i64 = 0;
+global f: f64 = 0.5;
+@on_tick
+fn tick() {
+    n = n + 1;
+    let a: f64 = f * 3.0 + 0.1;
+    let b: f64 = a / 0.0;
+    let c: f64 = b - b;
+    let d: i64 = c as i64;
+    let e: i64 = (1.0e30 as i64);
+    let g: i64 = (-7) / 2;
+    let h: i64 = (-7) % 2;
+    let s: i64 = (-8) >> 1;
+    let u: i64 = 1 << 63;
+    let w: i64 = n << 70;
+    tracen(d); tracen(e); tracen(g); tracen(h); tracen(s); tracen(u); tracen(w);
+    let m: i64 = -9223372036854775807 - 1;
+    tracen(m / (n - n - 1));
+}

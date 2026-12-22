@@ -1,0 +1,78 @@
+Ember Pocket for the Gaminja ANS13 (and other RK3326 handhelds: R36S, RG351, RGB20S ... with an OLD firmware)
+================================================================================================================
+
+What is in this zip
+  Ember Pocket.sh          the game (shows in the Ports list)
+  Ember Pocket Probe.sh    writes a diagnostics file (probe.txt); RUN IT FIRST
+  emberpocket/             the program, the carts (scripts/), saves/, helper files (pad_lib.sh, es_restore.sh, ans13_probe.sh ...)
+
+The program is built against glibc 2.28 (Debian 10), so it starts on old ArkOS/R36S-clone images (glibc 2.28 or newer, needs
+SDL2 on the device, which every PortMaster firmware has) and on the ANS13's own EmuELEC 4.7 (glibc 2.36, SDL 2.28). C++ runtime is built in.
+
+Install on the ANS13 (EmuELEC 4.7: root, no sudo, ROMs card = /storage/roms)
+  The Ports menu lists /storage/roms/ports_scripts/*.sh; the data folders live in /storage/roms/ports/.
+  1. Put  Ember Pocket.sh  and  Ember Pocket Probe.sh  into  /storage/roms/ports_scripts/
+     and the folder  emberpocket/  into  /storage/roms/ports/   (so that /storage/roms/ports/emberpocket/ember_pocket_native exists).
+     The zip made with  tools/package_ans13.sh --layout emuelec  already has exactly that shape: unzip it in /storage/roms.
+     Over SSH:  unzip -o ember-pocket-ans13-emuelec.zip -d /storage/roms
+  2. Refresh the game list (Start > Game Settings > Update Gamelists).
+  3. Ports > "Ember Pocket Probe", then Ports > "Ember Pocket".
+  How it starts on EmuELEC: the launcher starts itself as a one-off systemd unit (emberpocket-game) that stops EmulationStation (the
+  menu), runs the game, and starts EmulationStation again when the game ends, however it ends (a crash, the safety timer, a kill). So the
+  menu is gone while you play and comes back when you quit. It uses the firmware's own gamecontrollerdb.txt, which already maps the
+  ANS13's pad ("play_joystick"). Settings: EMBER_POCKET_STOP_ES=0 in ember.conf runs the game directly under EmulationStation instead (NOT
+  verified to get the screen). The launcher logs what it found and decided in emberpocket/log.txt.
+
+Install on other firmware (ArkOS, R36S clones, PortMaster)
+  1. Open the ROMs partition of the SD card (the one with the "ports" folder).
+  2. Unzip the default (flat) zip so that, inside the ports folder, you get:
+         ports/Ember Pocket.sh
+         ports/Ember Pocket Probe.sh
+         ports/emberpocket/...
+     (copy BOTH scripts AND the emberpocket folder; do not put emberpocket inside another folder).
+     If the card ALSO has a folder "ports_scripts" next to "ports", copy the two .sh files into ports_scripts as well; emberpocket/ stays
+     in ports/ (the scripts find it there).
+  3. Put the card back, refresh the game list, then Ports > "Ember Pocket Probe", then Ports > "Ember Pocket".
+  Over SSH (user ark / root):  unzip -o ember-pocket-ans13.zip -d /roms/ports   (or /storage/roms/ports)
+
+First start (please do it in this order)
+  1. Run "Ember Pocket Probe.sh" from the Ports list once. It writes emberpocket/probe.txt (it only reads the system and writes
+     that one file). Take the card to a PC and send probe.txt back: it shows the glibc, SDL2, joypad name and GUID, whether the safety
+     timer would arm, the EmulationStation input and Ports-menu settings, and the display facts needed to fix a port.
+  2. Then run "Ember Pocket.sh". If the game closes by itself within 90 seconds, see "The safety timer" below.
+
+The safety timer (why the game may close by itself in the first 90 seconds, but only on a pad SDL does not know)
+  The game can only be left with Select+Start (the console has no keyboard). If the pad is not known to SDL, that chord does not work
+  and you could be locked inside. So the launcher looks at the connected joysticks (from /proc/bus/input/devices) and checks whether the
+  mappings the game gets (the firmware's gamecontrollerdb.txt, the shipped one, PortMaster's) name them. The ANS13's pad is mapped, so on
+  the ANS13 the timer does NOT arm and nothing below applies. Only when no connected joystick is mapped, the launcher stops the game
+  after 90 seconds (within the first 90 seconds of every start, until you have left the game once yourself) and writes "PAD NOT
+  RECOGNISED" into emberpocket/log.txt. What to do then:
+    - The pad works (you can play): quit yourself once, Select+Start (back to the menu), then Select+Start again in the menu. The
+      launcher then creates emberpocket/pad_ok and the timer never runs again. (Or create an empty file named pad_ok there.)
+    - The pad does not work: wait for the timer, then run "Ember Pocket Probe.sh" and send probe.txt.
+  Change the time, or switch it off, with  EMBER_POCKET_TRIAL_SECS=120  (0 = off)  in emberpocket/ember.conf.
+
+If something does not work
+  Black or wrong screen: create/edit emberpocket/ember.conf (plain text; Windows line endings and a BOM are fine) with the line
+         EMBER_POCKET_DISPLAY=off
+     (the flat picture without the shader looks; "soft" is the default). If the program cannot start at all, the launcher retries
+     once without audio and once more with the flat picture on its own (see log.txt).
+  Buttons do nothing / the D-pad is wrong: the pad is probably not recognised as an SDL game controller. The probe shows its
+  "SDL GUID" lines and whether the firmware's own gamecontrollerdb.txt knows them. Mappings for the ODROID-GO / R36S driver family are
+  shipped in gamecontrollerdb.txt, and the launcher also reads the firmware's own mapping files and an SDL_GAMECONTROLLERCONFIG the
+  firmware already set (those win over the shipped ones). Only Linux lines are used and the whole list is capped at 120 KB (a 470 KB
+  list from PortMaster is cut; log.txt says how much). For an unknown pad add a line to gamecontrollerdb.txt (format:
+  https://github.com/mdqinc/SDL_GameControllerDB). A built-in fallback map in the program itself is planned (docs/ROADMAP.md).
+  Last resort (UNTESTED on this firmware): create an empty file emberpocket/use_gptokeyb : the launcher then also starts gptokeyb
+  (PortMaster, or /usr/bin/gptokeyb on EmuELEC) or, on PortMaster 2.8, oga_controls, whichever it finds, which turn the pad into keyboard keys.
+  "Permission denied" at start: the SD card is mounted noexec; the launcher then runs a copy of the program from RAM automatically.
+  The Ports menu does not show the game: see step 2 of "Install" (ports_scripts), and send probe.txt: it prints the ports line of
+  EmulationStation's es_systems.cfg.
+
+Licenses         THIRD_PARTY_NOTICES.txt (the synth's compressor and wavetables derive from Chromium; BSD licence).
+Adding games     copy <game>.ember (and an optional <game>.bmp icon up to 32x32) into emberpocket/scripts/.
+Saves            emberpocket/saves/<cart_id>.sav (compatible with the web version).
+Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|soft|glow), EMBER_POCKET_BORDER (handheld|full),
+                 EMBER_MARKET_URL (cart market), EMBER_POCKET_TRIAL_SECS (safety timer, 0 = off),
+                 EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).

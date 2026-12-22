@@ -219,6 +219,7 @@ fn update_results() {
         }
     }
     if (btnp(BTN_B)) { g_r_t = 400; return; }
+    if (btnp(SELECT) && g_r_t >= RESULTS_A_GUARD && lb_available() != 0) { lb_ui_open_run(); return; }
     if (!btnp(BTN_A) || g_r_t < RESULTS_A_GUARD) { return; }
     if (!beat_done()) { g_r_t = 400; return; }
     let mut b: i64 = g_r_beat + 1;

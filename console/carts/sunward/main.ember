@@ -8,6 +8,7 @@
 //   A       Select ally -> Move -> Live Preview Aim -> Fire (or Wait)
 //   B       Cancel Aim / Instant Pre-Attack Move Undo / Back
 //   SELECT  Toggle Enemy Resolution Order (#1..#8) & Threat Overlay
+//           (title / victory screen: Global Scoreboard, online only)
 //   START   Tactics Menu (End Turn / Chronos Turn Rewind / Retreat)
 // ============================================================================
 
@@ -19,8 +20,9 @@ import "tactics.ember";
 import "ai.ember";
 import "camp.ember";
 import "render.ember";
+import "scoreboard.ember";
 
-// ---- Save / Load Persistence (slots 0..8) ----
+// ---- Save / Load Persistence (slots 0..16) ----
 
 fn load_progress() {
     if (load(SAV_MAGIC) == SAVE_MAGIC_VAL) {
@@ -35,6 +37,9 @@ fn load_progress() {
         g_stat_wins = st & 1023;
         g_stat_ringouts = (st >> 10) & 1023;
         g_stat_ff = (st >> 20) & 1023;
+        for (let mut i: i64 = 0; i < MAX_STAGES; i += 1) {
+            g_stage_win[i] = iclamp(load(SAV_STAGE_WIN0 + i), 0, 99999);
+        }
     } else {
         g_best_score = 0;
         g_stage_unlock = 1;
@@ -46,6 +51,7 @@ fn load_progress() {
         g_stat_wins = 0;
         g_stat_ringouts = 0;
         g_stat_ff = 0;
+        for (let mut i: i64 = 0; i < MAX_STAGES; i += 1) { g_stage_win[i] = 0; }
     }
 }
 
@@ -60,6 +66,15 @@ fn save_progress() {
     save(SAV_STAGE_BEST_A, g_stage_best_a);
     save(SAV_STAGE_BEST_B, g_stage_best_b);
     save(SAV_STATS, st);
+    for (let mut i: i64 = 0; i < MAX_STAGES; i += 1) { save(SAV_STAGE_WIN0 + i, g_stage_win[i]); }
+}
+
+// The Global Scoreboard ranks the campaign total: the sum, over the 8 stages, of each stage's best victory score.
+// A stage replay only raises that stage's own best, so the total has a ceiling; defeats add nothing.
+fn sw_board_total() -> i64 {
+    let mut total: i64 = 0;
+    for (let mut i: i64 = 0; i < MAX_STAGES; i += 1) { total += g_stage_win[i]; }
+    return total;
 }
 
 fn commit_score_live() {
@@ -166,6 +181,7 @@ fn restore_chronos_snapshot() {
 // ---- Battle Lifecycle ----
 
 fn start_stage(st: i64, from_camp: bool) {
+    lb_ui_run_begin();
     g_stage = iclamp(st, 0, MAX_STAGES - 1);
     g_turn = 1;
     g_phase = 0;
@@ -216,7 +232,7 @@ fn begin_player_phase() {
     g_state = ST_BANNER;
     sync_battle_music();
     if (g_turn > 1) {
-        g_stage_score += 50;
+        if (g_turn <= MAX_TURNS) { g_stage_score += 50; }
         commit_score_live();
         cue_turn_banner();
     }
@@ -243,6 +259,7 @@ fn finish_battle_victory() {
         g_medal_mask = g_medal_mask | (1 << (base_bit + 2));
         new_m += 1;
     }
+    if (g_stage_score > g_stage_win[g_stage]) { g_stage_win[g_stage] = g_stage_score; }
     g_stage_medals_new = new_m;
     g_crests += new_m;
     if (g_stage + 2 > g_stage_unlock && g_stage + 1 < MAX_STAGES) {
@@ -250,6 +267,7 @@ fn finish_battle_victory() {
     }
     commit_score_live();
     save_progress();
+    lb_ui_run_end(sw_board_total(), 0);
     g_mode = MODE_VICTORY;
     g_mode_t = 0;
     cue_victory_fanfare();
@@ -258,6 +276,7 @@ fn finish_battle_victory() {
 fn finish_battle_defeat() {
     commit_score_live();
     save_progress();
+    lb_ui_run_end(0, 0);
     g_mode = MODE_DEFEAT;
     g_mode_t = 0;
     sfx_defeat();
@@ -502,6 +521,12 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        if (g_mode == MODE_TITLE) { draw_title(); } else { draw_summary(); }
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
     if (g_mode == MODE_TITLE) {
         tick_title();
         draw_title();

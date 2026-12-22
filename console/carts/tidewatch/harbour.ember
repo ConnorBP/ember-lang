@@ -169,9 +169,17 @@ fn draw_title_diorama() {
 
     let pcol: i64 = ((g_tick / 18) & 1) == 0 ? SPARK : TIDE;
     ui_center_text("A / START : HARBOUR", 132, pcol, VOID);
+    // the score hint only while SELECT would post a saved Warden score; otherwise the plain hint
+    if (TW_PAR_MEASURED == 0) { return; }   // dark: no board to open, so no hint
+    if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }
 }
 
 fn tick_title() {
+    if (btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
+        // initials entry while a saved Warden score is waiting (boot opened its latch for it), else browse only
+        if (g_wd_post > 0) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
+        return;
+    }
     if (btnp(BTN_A) || btnp(START)) {
         sfx_confirm();
         g_mode = MODE_HARBOUR;
@@ -248,7 +256,7 @@ fn tick_harbour() {
                 set_toast(10, 60);
             }
         }
-        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); }
+        if (btnp(BTN_B)) { g_mode = MODE_TITLE; g_mode_t = 0; sfx_cursor(); tw_arm_wd(); }
     } else if (g_harb_tab == TAB_DRYDOCK) {
         if (btnp(UP)) { g_harb_cur = (g_harb_cur + 3) & 3; sfx_cursor(); }
         else if (btnp(DOWN)) { g_harb_cur = (g_harb_cur + 1) & 3; sfx_cursor(); }
@@ -463,6 +471,10 @@ fn draw_harbour() {
 
 // ---- Mode 3 & 4: Dive Summary & Leviathan Victory ----
 fn tick_summary() {
+    if (g_mode_t > 24 && g_dive_warden && btnp(SELECT) && TW_PAR_MEASURED != 0 && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
     if (g_mode_t > 24 && (btnp(BTN_A) || btnp(START) || btnp(BTN_B))) {
         sfx_confirm();
         g_mode = MODE_HARBOUR;
@@ -530,4 +542,5 @@ fn draw_summary() {
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
+    if (g_dive_warden && g_mode_t > 24 && TW_PAR_MEASURED != 0) { lb_end_hint(101); }   // dark: no board to open, so no hint
 }

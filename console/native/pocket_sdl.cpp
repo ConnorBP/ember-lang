@@ -4,6 +4,8 @@
 #include "pocket_sdl.hpp"
 
 #include "display_core.hpp"
+#include "alsa_hw.hpp"
+#include "pocket_audio.hpp"
 #include "pocket_sdl_gl.hpp"
 
 #include "ember_console.hpp"
@@ -16,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -27,50 +30,157 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include <SDL.h>
 
 namespace fs = std::filesystem;
 
 namespace ember::pocket {
 
-// ---- Polyphonic chiptune audio synth (8 voices, matches web/console/audio.js) ----
-struct Voice {
-    bool active = false;
-    bool is_music = false;
-    int wave = 0;           // 0=square, 1=pulse(25%), 2=triangle, 3=saw, 4=noise
-    double f0 = 440.0;
-    double f1 = 440.0;
-    double phase = 0.0;
-    double elapsed = 0.0;
-    double duration = 0.1;
-    double peak = 0.15;
-    uint32_t lfsr = 0xACE1u;
-    uint64_t born = 0;
+// ---- Polyphonic chiptune audio (synth + tick-timed scheduler: pocket_audio.hpp) ----
+static_assert(AudioScheduler::kFields == ember::console::kAudioFields, "audio record layout");
+
+// The device's own rate: opening at it means the host's mixer (ALSA plug, PulseAudio, CoreAudio, WASAPI) has nothing to
+// resample. The synth renders at whatever rate SDL actually returns (docs/planning/plan_NATIVE_AUDIO_PARITY.md section 10).
+struct RatePick {
+    int rate;
+    bool forced;
+    const char* source;
 };
 
+#if SDL_VERSION_ATLEAST(2, 24, 0) && defined(__linux__) && defined(__GNUC__)
+// SDL_GetDefaultAudioInfo is SDL 2.24+. A plain reference would be an undefined dynamic symbol: the binary then needs SDL
+// 2.24 wherever it is bound eagerly (-z now / LD_BIND_NOW), even though the call is guarded at run time. A weak
+// reference resolves to null on an older libSDL2 and is never an error, so the same build runs on SDL 2.0.9 and later.
+extern "C" __attribute__((weak)) int SDL_GetDefaultAudioInfo(char** name, SDL_AudioSpec* spec, int iscapture);
+#endif
+
+static int sdl_default_device_rate() {   // 0 = unknown
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+#if defined(__linux__) && defined(__GNUC__)
+    if (SDL_GetDefaultAudioInfo == nullptr) return 0;   // libSDL2 older than 2.24
+#else
+    SDL_version v;
+    SDL_GetVersion(&v);   // a newer header than the runtime library: do not call it
+    if (SDL_VERSIONNUM(v.major, v.minor, v.patch) < SDL_VERSIONNUM(2, 24, 0)) return 0;
+#endif
+    SDL_AudioSpec s{};
+    char* name = nullptr;
+    if (SDL_GetDefaultAudioInfo(&name, &s, 0) != 0) return 0;   // ALSA: "not supported"
+    SDL_free(name);
+    return s.freq;
+#else
+    return 0;   // SDL older than 2.24 headers: the symbol is never referenced
+#endif
+}
+
+// EMBER_POCKET_AUDIO_RATE (32000..96000, or auto), else the default device's rate when SDL can tell, else 48000 (ALSA's
+// dmix default, PulseAudio, PipeWire, and most WASAPI and CoreAudio devices).
+static RatePick pick_audio_rate(bool quiet) {
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
+        char* end = nullptr;
+        const long v = std::strtol(e, &end, 10);
+        if (end != e && end == e + std::strlen(e) && v >= AudioScheduler::kMinRate && v <= AudioScheduler::kMaxRate) return {int(v), true, "env"};
+        if (!quiet) {
+            std::fprintf(stderr, "warning: ignoring EMBER_POCKET_AUDIO_RATE='%s' (expected auto or %d to %d)\n", e,
+                         AudioScheduler::kMinRate, AudioScheduler::kMaxRate);
+        }
+    }
+    const int d = sdl_default_device_rate();
+    if (d >= AudioScheduler::kMinRate && d <= AudioScheduler::kMaxRate) return {d, false, "sdl-default"};
+    return {48000, false, "default"};
+}
+
 struct AudioSynth {
-    static constexpr int kSampleRate = 44100;
-    static constexpr int kMaxVoices = 8;
-
-    std::mutex mtx;
-    Voice voices[kMaxVoices];
-    uint64_t seq = 0;
+    std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
-    std::atomic<bool> muted{false};
+    int requested = 0;
+    const char* rate_source = "";            // env | sdl-default | default | fallback
+    SDL_AudioSpec have{};
+    int hw_rate = 0;                         // ALSA: the hardware stream's rate (0 = unknown)
+    bool hw_own = false;                     // hw_rate is this process's stream (false: a hardware stream, maybe another process's)
 
-    bool init() {
+    int scheduler_rate() const { return sched ? sched->sample_rate() : 0; }
+
+    // ALSA only: the hardware stream's rate right after an open (the device is still paused), identified against a snapshot
+    // taken before it (see alsa_hw.hpp). SDL cannot see it: plug converts silently.
+    void read_hw_rate(const std::vector<alsa_hw::Stream>& before) {
+        hw_rate = 0;
+        hw_own = false;
+#ifdef __linux__
+        const alsa_hw::Pick pk = alsa_hw::pick(before, alsa_hw::snapshot(), int(getpid()));
+        hw_rate = pk.rate;
+        hw_own = pk.own;
+#else
+        (void)before;
+#endif
+    }
+
+    bool init(bool quiet) {
+        const RatePick pick = pick_audio_rate(quiet);
         SDL_AudioSpec want{};
-        want.freq = kSampleRate;
+        want.freq = pick.rate;
         want.format = AUDIO_F32SYS;
         want.channels = 1;
         want.samples = 512;
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
-        dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+        requested = pick.rate;
+        rate_source = pick.source;
+        std::vector<alsa_hw::Stream> before;
+#ifdef __linux__
+        before = alsa_hw::snapshot();   // the driver name is only known once a device is open: snapshot unconditionally (cheap)
+#endif
+        dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        if (dev != 0 && (have.freq < AudioScheduler::kMinRate || have.freq > AudioScheduler::kMaxRate)) {
+            SDL_CloseAudioDevice(dev);   // e.g. a 192 kHz mix format: let SDL convert from 48 kHz instead
+            want.freq = 48000;
+            requested = 48000;
+            rate_source = "fallback";
+            dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+        }
         if (dev == 0) return false;
+        const char* drv = SDL_GetCurrentAudioDriver();
+        const bool alsa = drv && std::strcmp(drv, "alsa") == 0;
+        // Read before unpausing: the hardware rate is known once the device is open, through plug -> dmix -> hw. ALSA's plug
+        // resamples linearly when the synth's rate differs from it, so a guess of 48000 on a dmix at 44100 would turn "no
+        // resampling" into a resampling one. The device is closed and opened once at the hardware rate (EMBER_POCKET_AUDIO_RATE
+        // is the user's word and is kept). Only the game's own stream counts: a stream another process holds says nothing.
+        if (alsa) {
+            read_hw_rate(before);
+            if (!pick.forced && hw_own && hw_rate != have.freq && hw_rate >= AudioScheduler::kMinRate && hw_rate <= AudioScheduler::kMaxRate) {
+                const SDL_AudioSpec first = have;
+                const int first_hw = hw_rate;
+                SDL_CloseAudioDevice(dev);
+                std::vector<alsa_hw::Stream> before2;
+#ifdef __linux__
+                before2 = alsa_hw::snapshot();
+#endif
+                want.freq = first_hw;
+                dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+                if (dev != 0) {
+                    requested = first_hw;
+                    rate_source = "alsa-hw";
+                    read_hw_rate(before2);
+                    if (!hw_own) hw_rate = first_hw;   // the reopened stream is not identifiable (a held dmix): same device, same rate
+                } else {   // the hardware rate was refused: keep the first open
+                    want.freq = requested;
+                    dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+                    if (dev == 0) { have = first; return false; }
+                    hw_rate = first_hw;
+                }
+            }
+        }
+        sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
+        const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
+        if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
+        sched->set_buffer_samples(have.samples);
         SDL_PauseAudioDevice(dev, 0);
         return true;
     }
@@ -82,123 +192,23 @@ struct AudioSynth {
         }
     }
 
-    void clear_voices() {
-        std::lock_guard<std::mutex> lock(mtx);
-        for (int i = 0; i < kMaxVoices; ++i) voices[i].active = false;
-    }
+    void clear_voices() { if (sched) sched->clear_voices(); }
 
-    void queue_events(const int32_t* aq, int count, int music_from) {
-        if (!aq || count <= 0 || dev == 0 || muted.load(std::memory_order_relaxed)) return;
-        std::lock_guard<std::mutex> lock(mtx);
-        for (int i = 0; i < count; ++i) {
-            const int32_t* e = aq + i * ember::console::kAudioFields;
-            const int wave = e[0];
-            const double f0 = double(std::clamp(int(e[1]), 20, 20000));
-            const double f1 = double(std::clamp(int(e[2]), 20, 20000));
-            const double dur = double(std::clamp(int(e[3]), 1, 2000)) / 1000.0;
-            const int vol = std::clamp(int(e[4]), 0, 15);
-            const bool is_music = (i >= music_from);
-            if (vol <= 0) continue;
-
-            // Find free slot; otherwise steal oldest music voice, else oldest voice.
-            int slot = -1;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                if (!voices[v].active) { slot = v; break; }
-            }
-            if (slot < 0) {
-                int oldest_music = -1, oldest_any = 0;
-                for (int v = 0; v < kMaxVoices; ++v) {
-                    if (voices[v].born < voices[oldest_any].born) oldest_any = v;
-                    if (voices[v].is_music) {
-                        if (oldest_music < 0 || voices[v].born < voices[oldest_music].born) {
-                            oldest_music = v;
-                        }
-                    }
-                }
-                slot = (oldest_music >= 0) ? oldest_music : oldest_any;
-            }
-
-            Voice& dst = voices[slot];
-            dst.active = true;
-            dst.is_music = is_music;
-            dst.wave = wave;
-            dst.f0 = f0;
-            dst.f1 = f1;
-            dst.phase = 0.0;
-            dst.elapsed = 0.0;
-            dst.duration = dur;
-            dst.peak = (double(vol) / 15.0) * 0.18;
-            dst.lfsr = 0xACE1u ^ uint32_t(++seq * 2654435761u);
-            if (dst.lfsr == 0) dst.lfsr = 0xACE1u;
-            dst.born = seq;
-        }
+    void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
+        if (dev == 0 || !sched) return;
+        sched->queue(aq, count, music_from, frame, backlog);
     }
 
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
         if (!userdata || !stream || len <= 0) return;
         auto* self = static_cast<AudioSynth*>(userdata);
-        auto* out = reinterpret_cast<float*>(stream);
-        const int nsamples = len / int(sizeof(float));
-        std::memset(out, 0, size_t(len));
-        if (self->muted.load(std::memory_order_relaxed)) return;
-
-        std::lock_guard<std::mutex> lock(self->mtx);
-        const double dt = 1.0 / double(kSampleRate);
-        for (int i = 0; i < nsamples; ++i) {
-            double mix = 0.0;
-            for (int v = 0; v < kMaxVoices; ++v) {
-                Voice& vc = self->voices[v];
-                if (!vc.active) continue;
-                if (vc.elapsed >= vc.duration) {
-                    vc.active = false;
-                    continue;
-                }
-                const double u = vc.elapsed / vc.duration;
-                const double freq = (vc.f0 == vc.f1)
-                    ? vc.f0
-                    : vc.f0 * std::pow(vc.f1 / vc.f0, u);
-                vc.phase += freq * dt;
-                if (vc.phase >= 1.0) vc.phase -= std::floor(vc.phase);
-
-                double sample = 0.0;
-                switch (vc.wave) {
-                    case 1:  // 25% pulse
-                        sample = (vc.phase < 0.25) ? 1.0 : -1.0;
-                        break;
-                    case 2:  // triangle
-                        sample = 1.0 - 4.0 * std::fabs(vc.phase - 0.5);
-                        break;
-                    case 3:  // sawtooth
-                        sample = 2.0 * vc.phase - 1.0;
-                        break;
-                    case 4:  // white noise (LFSR stepped with freq)
-                        if (vc.phase < freq * dt * 2.0) {
-                            uint32_t bit = ((vc.lfsr >> 0) ^ (vc.lfsr >> 2) ^
-                                            (vc.lfsr >> 3) ^ (vc.lfsr >> 5)) & 1u;
-                            vc.lfsr = (vc.lfsr >> 1) | (bit << 15);
-                        }
-                        sample = (vc.lfsr & 1u) ? 0.8 : -0.8;
-                        break;
-                    default: // 0: 50% square
-                        sample = (vc.phase < 0.5) ? 1.0 : -1.0;
-                        break;
-                }
-
-                // Envelope: 3ms attack, sustain to 70%, release to 100%.
-                double env = 1.0;
-                if (vc.elapsed < 0.003) {
-                    env = vc.elapsed / 0.003;
-                } else if (u > 0.7) {
-                    env = (1.0 - u) / 0.3;
-                }
-                mix += sample * vc.peak * env;
-                vc.elapsed += dt;
-            }
-            // Soft clip.
-            if (mix > 0.95) mix = 0.95;
-            if (mix < -0.95) mix = -0.95;
-            out[i] = float(mix);
-        }
+        const int n = len / int(sizeof(float));
+        const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!self->sched) { std::memset(stream, 0, size_t(len)); return; }
+        self->sched->note_callback(n, ns);
+        self->sched->render(reinterpret_cast<float*>(stream), n);
+        if (n * int(sizeof(float)) < len) std::memset(stream + n * sizeof(float), 0, size_t(len) - size_t(n) * sizeof(float));
     }
 };
 
@@ -450,9 +460,32 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     AudioSynth synth;
-    if (!opt.no_audio && !synth.init() && !opt.quiet) {
-        std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n",
-                     SDL_GetError());
+    if (!opt.no_audio) {
+        if (synth.init(opt.quiet)) {
+            if (!opt.quiet) {
+                // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
+                // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
+                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d\n", SDL_GetCurrentAudioDriver(),
+                            synth.scheduler_rate(), synth.requested, synth.have.freq, synth.hw_rate, synth.rate_source,
+                            int(synth.have.samples));
+                std::fflush(stdout);
+                if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
+                    if (synth.hw_own) {   // the game's own stream (a forced EMBER_POCKET_AUDIO_RATE, or a hardware rate outside the synth's range)
+                        std::fprintf(stderr,
+                                     "warning: the ALSA hardware stream runs at %d Hz but the synth renders at %d Hz: "
+                                     "ALSA's plug layer resamples. Set EMBER_POCKET_AUDIO_RATE=%d or auto.\n",
+                                     synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                    } else {
+                        std::fprintf(stderr,
+                                     "warning: a hardware stream runs at %d Hz (it may be another program's) and the synth renders at %d Hz: "
+                                     "if it is this game's, ALSA's plug layer resamples. Set EMBER_POCKET_AUDIO_RATE=%d to match.\n",
+                                     synth.hw_rate, synth.scheduler_rate(), synth.hw_rate);
+                    }
+                }
+            }
+        } else if (!opt.quiet) {
+            std::fprintf(stderr, "warning: SDL audio unavailable (%s); continuing muted\n", SDL_GetError());
+        }
     }
 
     InputState input;
@@ -612,7 +645,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     };
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
-    auto cart_loaded = [&]() { model.forgive("cart"); };
+    // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
+    auto cart_loaded = [&]() {
+        model.forgive("cart");
+        prev_counter = SDL_GetPerformanceCounter();
+        accum = 0.0;
+    };
     // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
     auto handle_event = [&](const SDL_Event& ev) {
         // Window pixels -> renderer output pixels (HiDPI-safe).
@@ -673,8 +711,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F3) {
                         cycle_look();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
-                        synth.muted.store(!synth.muted.load(std::memory_order_relaxed),
-                                          std::memory_order_relaxed);
+                        if (synth.sched) {
+                            synth.sched->muted.store(!synth.sched->muted.load(std::memory_order_relaxed),
+                                                     std::memory_order_relaxed);
+                        }
                     } else {
                         input.handle_key(ev.key.keysym.scancode, true);
                     }
@@ -854,7 +894,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const int trc = ec_tick(cart_buttons);
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
-                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music());
+                synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
+                                   int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
             if (ec_saves_dirty()) {
                 save_cart_saves(opt.saves_dir, current);
@@ -1072,6 +1113,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     input.close_pad();
     synth.shutdown();
+    if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
+        std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
+    }
     if (use_gl) {
         glp.close();   // DisplayGl::destroy, the context, the window: before SDL_Quit (radeonsi crashed at exit without it)
     } else {

@@ -5,7 +5,7 @@
 
 const crypto = require('crypto');
 
-const OFFICIAL_PUBKEY_HEX = 'a6a67077476a058332ad81d2e7d6e40ca5b1b6a225df6d4fb330c9b052d62acf';
+const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
 const OFFICIAL_PUBKEYS = [OFFICIAL_PUBKEY_HEX];
 
 const MAX_SOURCE_BYTES = 1048576; // 1 MiB (matches ember::console::kMaxSourceBytes)
