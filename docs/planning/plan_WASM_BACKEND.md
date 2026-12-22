@@ -1103,7 +1103,7 @@ it, carts compile too. So this step asks for no new permission. J1d says so in t
 | 16 | `slice_readonly` ignored | a native that writes its buffer |
 | 17 | Two aggregates overlap by 8 bytes | the array fixture |
 | 18 | The shadow stack not restored on return | a call in a loop |
-| 19 | The frame not zeroed | the corpus |
+| 19 | The frame not zeroed | **nothing, and it cannot be**: the lowering initialises every local, so no script reads a frame before it writes it, and the native JIT, which does not zero its stack, agrees with the interpreter. The fill stays as a defence; the suite lists 19 as not observable (12.15) |
 | 20 | A by-value struct not copied | the struct fixture |
 | 21 | A slice's length taken from its neighbour | slice fixtures |
 | 22 | Two natives of one shape swapped | cart frames |
@@ -1116,7 +1116,7 @@ That second one matters most: every check passes if everything quietly falls bac
 | Stage | Work | Done when |
 |---|---|---|
 | **J0** | Measure three carts | Done, 12.1 |
-| **J1a** | `agg_exts`, slots one by one, slices, strings, struct values in the emitter; `slice_readonly` | The corpus passes in both memory modes. The modules of the four filters are unchanged byte for byte. Mutants 15 to 21 fail |
+| **J1a** | `agg_exts`, slots one by one, slices, strings, struct values in the emitter; `slice_readonly` | The corpus passes in both memory modes. The modules of the four filters are unchanged byte for byte. Mutants 15 to 21 fail. **Done 2026-12-22, 12.15** |
 | **J1b** | Imported memory, native imports, run-time depth limit, `console_wasm.*`, `run_slot`, a synchronous build for tests | `cart_wasm_test.cjs` passes on every bundled cart. Mutants 13, 14 and 22 fail |
 | **J1c** | `ec_wasm_step`: slices, the late-result rule, warm-up, unloading | The switch tests pass. The first compiled tick is under 1 ms on a quiet machine. 300 loads leave one live module |
 | **J1d** | The page: origin rule, reason in the log, settings, kill switch; both web modules rebuilt | The full web gate passes, and the browser test in Chromium and Firefox |
@@ -1143,6 +1143,61 @@ That second one matters most: every check passes if everything quietly falls bac
 | `agg_exts` misses an aggregate | An address taken outside a range is a refusal, never a guess |
 | W-RUN-4 wants to keep compiled carts between visits | These modules contain addresses of one session. That step must import them as constants instead. It gains little on its own: most of a load is the front end, not the emitter (12.1) |
 | The emitter's control-flow builder is recursive | The largest cart function has 279 blocks; the suite passes 1,804. Above 2,000 blocks the cart is refused |
+
+### 12.15 J1a: built (2026-12-22, branch `feat/carts-wasm`)
+
+The emitter half of W-RUN-1. Nothing runs in a browser yet: that is J1b. Three commits: the emitter, the suite, the census.
+
+**What was built**
+- `WasmEmitOptions::Memory::Imported` (`src/thin_emit_wasm.*`). Every address is an option: the budget, the depth limit, the trap record,
+  the shadow stack, the globals; with `embed_data` the module carries the globals image and the string literals as data segments, so a host
+  that is not the console (the test host) can run it. The self-contained mode is untouched: the 1,226 modules of the corpus (both pass
+  settings) and the four filters hash the same before and after.
+- `ThinFramePlan::agg_exts`, filled by `alloc_local` in `thin_lower.cpp`, not serialised. Only used aggregates get shadow-frame space
+  (16-byte aligned, 8 spare bytes). An access outside every extent is a named refusal (`range`), never a guess.
+- Slices in slots, parameters, arguments, results, aggregates, behind pointers and in globals (the global's stored pointer is relative to
+  the globals block, as the interpreter's). `MakeSlice`, `StringDecrypt`, `ConstStringRef`, `CopyBytes` in every direction, a struct result
+  through the hidden pointer, a struct by value (the callee copies it), `IndexAddr` and `FieldAddr` on locals, `StructLitInit`,
+  `ArrayLitInit`, floats in local structs, `FMod` (the import `ember.$fmod`, C's `fmod`).
+- Natives: `ember.<name>` imports, typed from the `NativeSig` (a slice is a pointer and a length, so the shapes of 12.5 need no list), and
+  after each one that may spend budget a check of the counter, with the interpreter's text. `NativeSig::slice_readonly` (default false).
+- Literals: used where they lie unless the function may write through a pointer: it stores through one (`StoreAddr`, `StoreFrame` with a
+  pointer, `CopyBytes` into one), passes a byte slice to a native not marked `slice_readonly`, or passes one to a function that may
+  write. This is wider than the probe's rule and copies in 15 to 156 functions per cart; the copy is one `memory.copy`.
+- Depth: without recursion no check, and the module records `min_call_depth`, the smallest limit at which that is right (the console runs a
+  call below it on the interpreter: J1b). With recursion the checks read the limit from memory.
+
+**What compiles.** All 16 bundled carts (Blaze Maze, Cinder Run, Ember Pinball, Ember Pong, Hello, Homefire, Iron Crater, Last Ember,
+Launcher, Mosskeep, Ridge Run, Steamworks, Sunward, Tidewatch, Updraft, Warmlings), the 3 market carts (Ember Spark, Glacier Slide, Star
+Hopper) and the 6 drafts in `ANS13_tools/drafts` (Ember Pinball, Glasskey Hall, Lantern Wall, Ridge Run, Romi's Castle, Spire Flight):
+25 of 25, each accepted by node's V8 (`tools/perf/test_cart_wasm_check.sh`). Sizes 4.8 KB (Hello) to 572 KB (Homefire), 4 to 453
+functions, 16 to 48 imports; every one without depth checks (minimum limit 5 to 21).
+
+**What is refused, and why** (each a named refusal that leaves the cart on the interpreter and says so):
+`CallIndirect`, `CallCrossModule`, `CallTargetGuard`, lambdas, `TryCatch`, `CatchCleanup`, `CatchEntry`, `Throw`, `GcDerefCheck`,
+`IntOverflowCheck` (`--debug` arithmetic), an encrypted literal (`str_key`), `FieldAddr` with a frame home (`field_addr_home`; the lowering
+only makes it for lambdas), a struct parameter of array type, overlapping or mixed-class slots, a call path that needs more shadow stack than
+the host gave. No bundled cart, market cart or draft meets any of them. Not run here: Cairnlight (`spec/block-game-full`) and
+`voxel.ember` (`feat/gpu-shaders`), which need natives of those branches; their shapes are covered by fixtures (IIII to I, structs by value,
+floats in structs) and `vox_pack` and `vox_unpack` must be registered without `slice_readonly` (they write their buffer).
+
+**Tests**
+- `run_backend_conf.sh corpus`: self-contained, passes none and default, 268 scripts compared, as before; imported, 385 of 617 compared
+  (floor 350, own allowlists `allowlist_imported_*.txt`); the 7 scripts of `tests/backend_conf/imported/` (45 cases: native shapes, slices,
+  literals, aggregates, traps and the budget with frames, shadow-stack give-back, hand-built IR); the matrix at a call-depth limit of 6.
+  One script is listed as `compiled:globals-hold-addresses`: a slice inside a global struct is stored as an absolute address, so the
+  globals hash differs by design (its result and units still compare).
+- Controls: an empty corpus fails; a perturbed result on the JIT, the interpreter, the module and the imported module is reported; a run
+  below its floor fails.
+- Mutants: 13 (no budget check after a native), 14 (a baked depth limit), 15 (literal used in place), 16 (`slice_readonly` ignored), 17
+  (two aggregates overlap by 8 bytes), 18 (shadow stack not given back), 20 (a struct by value not copied), 21 (a slice's length from the
+  wrong vreg) and 22 (two natives of one shape swapped) are killed, with 1 to 12 run on the imported module as well. **19 is not
+  observable** (12.12).
+- `ctest -R console_cart_wasm_check`: the census above, native, from `console_run --wasm-check [--wasm-out FILE]`.
+
+**Not done here.** Running a cart's module against the interpreter (frames, audio, saves, trap text) needs the console as host:
+`cart_wasm_test.cjs`, J1b. The module's bytes contain host addresses (literals), so they differ between runs; only the embedded-data form
+is byte-stable.
 
 ## Appendix A. How the measurements were made
 
