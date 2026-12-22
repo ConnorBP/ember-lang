@@ -118,7 +118,10 @@ void FilterScreen::codeLayoutRefresh() {
         a = b + 1;
     }
     scroll_ = 0; hscroll_ = 0;
-    if (hotLine_ > 0) scroll_ = std::clamp(hotLine_ - 8, 0, codeMaxScroll());
+    if (hotLine_ > 0) {                      // show the mistake: the line in the middle, scrolled so its end is in view
+        scroll_ = std::clamp(hotLine_ - 8, 0, codeMaxScroll());
+        if (hotLine_ <= int(srcLines_.size())) hscroll_ = std::clamp(int(srcLines_[std::size_t(hotLine_ - 1)].size()) - 40, 0, codeMaxHScroll());
+    } else if (pos >= kFilterHowl && pos <= kFilterSquelch) jumpTo("@plugin");     // a built-in opens at its knobs, not its helpers
     codeInit_ = true;
 }
 
@@ -179,15 +182,15 @@ void FilterScreen::drawCode(Canvas& c) {
     }
     for (std::size_t i = 0; i < ctls_.size(); ++i) if (ctls_[i].tag == kSlotA || ctls_[i].tag == kSlotB) drawControl(c, i);
     std::string fname = builtin ? upper(std::string(filterInfo(pos)->name)) + ".EMBER" : mine ? (info_.name.empty() ? "NO SCRIPT YET" : upper(info_.name)) : "EMPTY";
-    c.text7(62, 31, fit(fname, 14), builtin ? kAmber : kCream);
+    c.text7(62, 31, fit(fname, 17), builtin ? kAmber : kCream);
     // the state tag at the right
     std::string tag; std::uint8_t tc = kMist;
     if (builtin) { tag = "BUILT IN"; tc = kSteel; }
     else if (mine) switch (info_.state) {
         case ScriptInfo::Live: tag = "LIVE"; tc = kSky; break;
         case ScriptInfo::Error: tag = "ERROR"; tc = kRed; break;
-        case ScriptInfo::Missing: tag = "FILE GONE"; tc = kGold; break;
-        case ScriptInfo::Changed: tag = "FILE CHANGED"; tc = kGold; break;
+        case ScriptInfo::Missing: tag = "MISSING"; tc = kGold; break;
+        case ScriptInfo::Changed: tag = "CHANGED"; tc = kGold; break;
         case ScriptInfo::Blocked: tag = "BLOCKED"; tc = kRed; break;
         case ScriptInfo::Stopped: tag = "STOPPED"; tc = kRed; break;
         default: tag = "NONE"; tc = kSteel; break;
@@ -255,8 +258,8 @@ void FilterScreen::drawCode(Canvas& c) {
     } else if (mine) {
         switch (info_.state) {
         case ScriptInfo::Live:
-            l1 = "LIVE: SAVE THE FILE, HEAR IT WITHIN A QUARTER SECOND"; c1 = kSky;
-            l2 = "YOUR FILE: " + fit(info_.path, 30);
+            l1 = "LIVE: SAVE THE FILE, HEAR IT IN A QUARTER SECOND"; c1 = kSky;
+            l2 = "YOUR FILE: " + fitTail(info_.path, 39);
             break;
         case ScriptInfo::Error: {
             l1 = (info_.errorLine > 0 ? "LINE " + std::to_string(info_.errorLine) + ": " : std::string()) + info_.message; c1 = kRed;
@@ -276,7 +279,7 @@ void FilterScreen::drawCode(Canvas& c) {
     // the programmer's line
     if (mine && info_.version > 0) {
         char b[96];
-        std::snprintf(b, sizeof b, "v%llu  compiled in %.0f ms  cost %.0f units/sample  watching", (unsigned long long)info_.version, info_.compileMs, info_.costUnits);
+        std::snprintf(b, sizeof b, "v%llu  compiled in %.0f ms  cost %.0f units/sample", (unsigned long long)info_.version, info_.compileMs, info_.costUnits);
         c.text7(12, 232, fit(b, 50), kSteel);
     } else if (builtin) {
         const aot::FilterInfo* f = filterInfo(pos);

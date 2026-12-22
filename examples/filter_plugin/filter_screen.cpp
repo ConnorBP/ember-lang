@@ -158,7 +158,7 @@ void FilterScreen::buildLayout() {
     // ---- chrome: tabs, preset box, safety mark
     add(Kind::Tab, {6, 273, 58, 14}, -1, kTabCarts, "CARTS", "CARTS: PICK THE FILTER FOR A SLOT");
     add(Kind::Tab, {68, 273, 58, 14}, -1, kTabSound, "SOUND", "SOUND: THE CURVE AND THE KNOBS");
-    add(Kind::Tab, {130, 273, 58, 14}, -1, kTabCode, "CODE", "CODE: READ THE FILTER, EDIT A COPY");
+    add(Kind::Tab, {130, 273, 58, 14}, -1, kTabCode, "CODE", filterPos(slot_) == kFilterMyScript ? "CODE: SAVE THE FILE, HEAR IT LIVE" : "CODE: READ THE FILTER, EDIT A COPY");
     add(Kind::Link, {100, 4, 14, 17}, -1, kPresetPrev, "<", "PREVIOUS PRESET (PAGE UP)");
     add(Kind::Link, {236, 4, 14, 17}, -1, kPresetNext, ">", "NEXT PRESET (PAGE DOWN)");
     add(Kind::Link, {116, 4, 118, 17}, -1, kPresetOpen, "", "PRESETS: CLICK TO CHOOSE A SOUND");
@@ -182,8 +182,8 @@ void FilterScreen::buildLayout() {
         return;
     }
     if (page_ == kCode) {
-        add(Kind::Link, {150, 28, 42, 13}, -1, kJumpKnobs, "KNOBS", "JUMP TO THE @PARAM LINES: THE KNOBS");
-        add(Kind::Link, {196, 28, 54, 13}, -1, kJumpProcess, "PROCESS", "JUMP TO THE FUNCTION THAT FILTERS AUDIO");
+        add(Kind::Link, {170, 28, 40, 13}, -1, kJumpKnobs, "KNOBS", "JUMP TO THE @PARAM LINES: THE KNOBS");
+        add(Kind::Link, {214, 28, 52, 13}, -1, kJumpProcess, "PROCESS", "JUMP TO THE FUNCTION THAT FILTERS AUDIO");
         const bool mine = fp_ == kFilterMyScript;
         if (mine && info_.state == ScriptInfo::Changed) {
             add(Kind::Button, {8, 244, 120, 12}, -1, kUseFile, "USE THE FILE", "PLAY THE FILE ON DISK INSTEAD");
@@ -430,7 +430,8 @@ void FilterScreen::wheel(int x, int y, float notches, int mods) {
     if (page_ == kBoot) return;
     ensureLayout();
     if (page_ == kCode && !presetsOpen_) {
-        scroll_ = std::clamp(scroll_ - int(std::lround(notches * 3)), 0, codeMaxScroll());
+        if (mods & kShift) hscroll_ = std::clamp(hscroll_ - int(std::lround(notches * 6)), 0, codeMaxHScroll());
+        else scroll_ = std::clamp(scroll_ - int(std::lround(notches * 3)), 0, codeMaxScroll());
         dirty_ = true;
         return;
     }
@@ -460,6 +461,8 @@ bool FilterScreen::key(int vk, Steinberg::char16, int mods, bool down) {
         if (vk == KEY_DOWN) { scroll_ = std::min(codeMaxScroll(), scroll_ + 1); dirty_ = true; return true; }
         if (vk == KEY_HOME) { scroll_ = 0; dirty_ = true; return true; }
         if (vk == KEY_END) { scroll_ = codeMaxScroll(); dirty_ = true; return true; }
+        if (vk == KEY_LEFT) { hscroll_ = std::max(0, hscroll_ - 6); dirty_ = true; return true; }
+        if (vk == KEY_RIGHT) { hscroll_ = std::min(codeMaxHScroll(), hscroll_ + 6); dirty_ = true; return true; }
         return false;
     }
     // the controls of this page that can take the focus
@@ -531,7 +534,7 @@ void FilterScreen::draw(Canvas& c, double t) {
     now_ = t;
     if (page_ == kBoot) {
         const double bt = t;                       // the clock starts when the window opens
-        if (bt >= 1.35) { page_ = std::clamp(port_.ui().page, 0, 2); layoutKey_ = ~0ull; }
+        if (bt >= 1.6) { page_ = std::clamp(port_.ui().page, 0, 2); layoutKey_ = ~0ull; }
         else { drawBoot(c, bt); dirty_ = false; return; }
     }
     ensureLayout();
@@ -592,7 +595,24 @@ void FilterScreen::drawBoot(Canvas& c, double t) {
         const std::string sub2 = "A SMALL CONSOLE FOR BIG FILTERS";
         c.text7c(160, 196, sub2, kMist);
     }
-    if (t > 1.0 && int(t * 6) % 2 == 0) c.text7c(160, 262, "PRESS ANY KEY", kSilver);
+    if (t > 1.0) {                                                       // the four carts, lit one after another
+        const char* nm[4] = {"HOWL", "CASCADE", "PRISM", "SQUELCH"};
+        int x = 160 - Canvas::textWidth7("HOWL   CASCADE   PRISM   SQUELCH") / 2;
+        for (int i = 0; i < 4; ++i) {
+            const bool lit = t > 1.0 + 0.06 * i;
+            x += c.text7(x, 226, nm[i], lit ? kAmber : kSlate);
+            x += Canvas::textWidth7("   ");
+        }
+    }
+    // an ember bed along the floor
+    if (grow > 0.5) {
+        for (int i = 0; i < 70; ++i) {
+            const int ex = (i * 37 + int(t * 6.0) * (i % 3)) % 320;
+            const int ey = 270 + (i * 11) % 14;
+            c.pixel(ex, ey, (i + int(t * 8.0)) % 5 == 0 ? kOrange : (i % 3 == 0 ? kBlood : kSlate));
+        }
+    }
+    if (t > 1.0 && int(t * 6) % 2 == 0) c.text7c(160, 250, "PRESS ANY KEY", kSilver);
 }
 
 void FilterScreen::slotStrip(Canvas& c) {
@@ -621,9 +641,25 @@ void FilterScreen::drawControl(Canvas& c, std::size_t i) {
     case Kind::Knob: {
         const double v = port_.get(std::size_t(k.idx));
         const int cx = k.r.cx(), cy = k.r.y + 22;
+        // a script that does not declare this knob's name leaves it unused: drawn dim, and it says so
+        bool unused = false;
+        if (filterPos(slot_) == kFilterMyScript) {
+            const char* want = k.label == "CUTOFF" ? "cutoff" : k.label == "RESO" ? "resonance" : k.label == "DRIVE" ? "drive" : "output";
+            unused = true;
+            for (const auto& sp : info_.params) { std::string n = sp.name; for (auto& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch))); if (n == want) unused = false; }
+            if (info_.params.empty()) unused = false;       // nothing live yet: do not claim anything
+        }
+        const auto& d = params()[std::size_t(k.idx)];
+        if (unused) {
+            knob(c, cx, cy, 21, v, false, false, false);
+            c.rect(cx - 22, cy - 22, 44, 44, kInk);                      // darken the dial
+            c.ring(cx, cy, 21, kDeep);
+            c.textc(cx, k.r.y + 47, k.label, kDeep, 2);
+            c.text7c(cx, k.r.y + 59, "NOT USED", kDeep);
+            break;
+        }
         knob(c, cx, cy, 21, v, hot, autoMoved, focus);
         c.textc(cx, k.r.y + 47, k.label, hot ? kCream : kSilver, 2);
-        const auto& d = params()[std::size_t(k.idx)];
         c.text7c(cx, k.r.y + 59, d.toString(d.toPlain(v)), hot ? kGold : kMist);
         if (autoMoved) autoMark(c, k.r.x + k.r.w - 9, k.r.y + 4);
         break;

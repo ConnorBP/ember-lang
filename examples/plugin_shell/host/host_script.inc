@@ -274,6 +274,31 @@ static void testScripts(Ctx& c) {
             g.t->release(); g.t = nullptr;
         } else fail("scripts: copy fixture", "could not create");
     }
+
+    // ---- a script that goes bad later, after the trial: not-a-number after 3 seconds of sound. The engine stops it, the safety
+    // stage stays on (limiter at its ceiling), the sound stays finite, and the window is told it stopped.
+    {
+        Fixture g;
+        if (g.open(c, pathIn(dir, "late"))) {
+            const std::string L = pathIn(dir, "late.ember");
+            put(L, src("            count = count + 1.0;\n            if (count > 150000.0) { y = x * 1000000000000000000000000000000000000.0 * 1000000000000000000000000000000000000.0; } else { y = x * 3.0; }",
+                       "global count: f32 = 0.0;\n"));
+            g.t->attachScript(0, L.c_str());
+            g.r.p.setN(c.id("A Filter"), g.r.p.plainToN(c.id("A Filter"), 63));
+            g.r.p.setN(c.id("B Filter"), g.r.p.plainToN(c.id("B Filter"), 0));
+            check(waitFor(g.t, 0, kLive), "scripts: a script that turns bad only after the trial is accepted by it (control)", "state " + std::to_string(g.t->scriptState(0)) + " " + msgOf(g.t, 0));
+            Stream gs(g.r.p);
+            gs.run(1.0, 0.5, 220.0);
+            const double ceil = std::pow(10.0, -1.0 / 20.0);
+            check(gs.finite() && gs.peak(int(g.r.p.sr * 0.5)) <= ceil + 0.002 && gs.peak(int(g.r.p.sr * 0.5)) > 0.5, "scripts: a loud script is held at the limiter's ceiling (the safety stage is behind every script)", std::to_string(gs.peak(int(g.r.p.sr * 0.5))));
+            const std::size_t before = gs.out.size();
+            gs.run(3.0, 0.5, 220.0);
+            check(g.t->engineTraps() >= 1, "scripts: a script that returns not-a-number later is stopped by the engine", std::to_string(g.t->engineTraps()));
+            check(gs.finite() && gs.peak(int(before)) <= ceil + 0.002, "scripts: and nothing not-a-number or louder than the ceiling reached the output", std::to_string(gs.peak(int(before))));
+            check(g.t->scriptState(0) == kStopped, "scripts: the window is told the script stopped", "state " + std::to_string(g.t->scriptState(0)));
+            g.close();
+        } else fail("scripts: late fixture", "could not create");
+    }
     f.close();
     // the watcher thread ends with the plugin
     check(threadCount() <= threadsBefore, "scripts: no thread outlives the plugin (the watcher is joined)", std::to_string(threadCount()) + " vs " + std::to_string(threadsBefore));

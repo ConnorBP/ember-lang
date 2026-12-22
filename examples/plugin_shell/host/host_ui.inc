@@ -166,7 +166,48 @@ static void testShots(Ctx& c) {
     r.click(tour::kTabCode, tour::kTabY);
     r.settle();
     r.at(22.0); S(r, "19_code_builtin");
+    // ---- the player's own script: NEW from the template (good), then the same file with a mistake in it
+    {
+        ICinderTest* ct = nullptr;
+        r.p.comp->queryInterface(ICinderTest::iid.data, reinterpret_cast<void**>(&ct));
+        if (ct) {
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            const fs::path dir = fs::temp_directory_path(ec) / ("cinderbox_shots_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000));
+            fs::create_directories(dir, ec);
+            const std::string log = (dir / "launch.log").string(), folder = dir.string();
+            ct->setFolder(folder.c_str()); ct->setLauncherLog(log.c_str()); ct->setPollMs(20);
+            r.setPlain(c, "B Filter", 0);
+            ct->doAction(2, 0);                                  // + NEW
+            bool live = false;
+            for (int k = 0; k < 400 && !live; ++k) { ct->waitScripts(500); live = ct->scriptState(0) == 1; }
+            r.settle();
+            r.audio(0.6, 0.25);
+            if (live) {
+                r.click(tour::kTabCode, tour::kTabY);
+                r.at(23.0); S(r, "20_code_script_good");
+                r.click(tour::kTabSound, tour::kTabY);
+                r.audio(0.3, 0.25);
+                r.settle();
+                r.at(23.5); S(r, "21_my_script_sound");
+                char pth[400]; ct->scriptPath(0, pth, sizeof pth);
+                std::string text;
+                { std::ifstream f(pth, std::ios::binary); text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()); }
+                const std::string needle = "cutoff / rate;";
+                const std::size_t at = text.find(needle);
+                if (at != std::string::npos) text.replace(at, needle.size(), "cutoff / ;");
+                const int64 rej = ct->scriptRejected();
+                { std::ofstream f(pth, std::ios::binary | std::ios::trunc); f << text; }
+                for (int k = 0; k < 400 && ct->scriptRejected() == rej; ++k) ct->waitScripts(500);
+                r.audio(0.3, 0.25);
+                r.click(tour::kTabCode, tour::kTabY);
+                r.settle();
+                r.at(24.0); S(r, "22_code_script_broken");
+            } else fail("shots: the template script goes live", "state " + std::to_string(ct->scriptState(0)));
+            ct->release();
+        }
+    }
     r.destroy();
     hostp::shutdown();
-    check(made >= 18, "shots: the picture tour saved its pictures to " + D, std::to_string(made));
+    check(made >= 21, "shots: the picture tour saved its pictures to " + D, std::to_string(made));
 }

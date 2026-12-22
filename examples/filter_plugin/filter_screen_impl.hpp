@@ -90,6 +90,7 @@ private:
     int codeVisibleLines() const { return 17; }
     int codeMaxScroll() const;
     void jumpTo(const std::string& needle);
+    int codeMaxHScroll() const { std::size_t m = 0; for (const auto& l : srcLines_) m = std::max(m, l.size()); return std::max(0, int(m) - 44); }
     void highlight(const std::string& line, std::uint8_t* col) const;
     bool codeClick(int x, int y, bool dbl);
     std::string paramValueText(const std::string& line);

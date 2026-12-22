@@ -112,6 +112,11 @@ inline void autoMark(Canvas& c, int x, int y) {
 }
 
 // text that does not run past `maxChars`: cut with a "." at the end
+// the end of a long text (a path): "...er/my_script.ember"
+inline std::string fitTail(const std::string& s, std::size_t maxChars) {
+    if (s.size() <= maxChars || maxChars < 4) return s;
+    return "..." + s.substr(s.size() - (maxChars - 3));
+}
 inline std::string fit(const std::string& s, std::size_t maxChars) {
     if (s.size() <= maxChars) return s;
     if (maxChars < 2) return s.substr(0, maxChars);
