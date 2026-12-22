@@ -433,7 +433,7 @@ async function main() {
   // ec_stat(16) is the backend (docs/planning/plan_CONSOLE_JIT.md 4.8): the web has no JIT, so every module is on the interpreter.
   check(M._ec_stat(16) === 0, 'ec_stat(16) === 0: the web module runs every cart on the interpreter');
 
-  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 84 traced values as the native interpreter and JIT ----
+  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 180 traced values (60 per tick, lerp included) as the native interpreter and JIT ----
   {
     const fixDir = path.join(repo, 'console', 'tests', 'fixtures');
     const want = fs.readFileSync(path.join(fixDir, 'float_parity.golden'), 'utf8');
@@ -446,7 +446,7 @@ async function main() {
       for (const row of text.split('\n')) if (row.length) got += 't' + t + ' ' + row + '\n';
       M._ec_log_clear();
     }
-    check(got === want, 'float_parity: the 84 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
+    check(got === want, 'float_parity: the 180 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
   }
 
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----

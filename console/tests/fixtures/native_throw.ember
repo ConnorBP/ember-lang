@@ -1,0 +1,8 @@
+// Calls the test-only native debug_throw (debug::set_test_natives); the test replaces the capitalised word below with
+// the mode. The host exception must become a trap at THIS call's line and column.
+@on_tick
+fn tick() {
+    pset(1, 1, 1);
+    let r: i64 = debug_throw(MODE);
+    pset(2, 2, 2);
+}

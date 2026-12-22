@@ -312,6 +312,26 @@ public:
         imm32(disp);
     }
 
+    // movzx r32, byte [base + disp32]: zero-extends into the full register; touches nothing else
+    // (not rax unless dst is rax). Used for the one-byte context_t::pending_trap_flag.
+    void load_reg_mem8_zx(Reg dst, Reg base, int32_t disp) {
+        byte(rex(false, is_extended(dst), false, is_extended(base)));
+        byte(0x0F); byte(0xB6);
+        if ((uint8_t(base) & 7) == 4) {
+            byte(modrm(0b10, dst, Reg(4)));
+            byte(0x24);
+        } else {
+            byte(modrm(0b10, dst, base));
+        }
+        imm32(disp);
+    }
+    // test r32, r32 (flags only)
+    void test_reg32(Reg a, Reg b) {
+        byte(rex(false, is_extended(b), false, is_extended(a)));
+        byte(0x85);
+        byte(modrm(0b11, b, a));
+    }
+
     void store_reg_mem32(Reg base, int32_t disp, Reg src) {
         byte(rex(false, is_extended(src), false, is_extended(base)));
         byte(0x89);
