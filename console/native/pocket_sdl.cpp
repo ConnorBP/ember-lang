@@ -254,6 +254,11 @@ struct InputState {
         if (bad) std::fprintf(stderr, "warning: EMBER_POCKET_STICK_DEADZONE must be 0..32766; using %d\n", deadzone);
         const char* pl = std::getenv("EMBER_POCKET_PAD_LOG");
         pad_log = pl && *pl && std::strcmp(pl, "0") != 0;
+        if (const char* ck = std::getenv("EMBER_POCKET_CLICKS")) {   // the ANS13's stick clicks as raw joystick button numbers: "l,r"
+            int l = -1, r = -1;
+            if (std::sscanf(ck, "%d,%d", &l, &r) == 2 && l >= 0 && l < 32 && r >= 0 && r < 32) { g_ans13_l3 = l; g_ans13_r3 = r; }
+            else std::fprintf(stderr, "warning: EMBER_POCKET_CLICKS must be two raw button numbers like 10,11; ignored\n");
+        }
     }
 
     const char* pad_path() const {
@@ -325,6 +330,8 @@ struct InputState {
             case SDL_SCANCODE_V: bit = kPadY;  break;
             case SDL_SCANCODE_Q: bit = kPadL1; break;
             case SDL_SCANCODE_E: bit = kPadR1; break;
+            case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_G: bit = kPadL3; break;   // sprint (the left stick's click)
+            case SDL_SCANCODE_H: bit = kPadR3; break;                           // centre the view (the right stick's click)
             case SDL_SCANCODE_R: bit = kPadL2; break;
             case SDL_SCANCODE_F: bit = kPadR2; break;
             default: break;
@@ -366,11 +373,21 @@ struct InputState {
 
     // The attached pad only (controller or raw joystick); no keyboard.
     PadFrame poll_pad() const {
-        if (controller) return map_controller(read_controller(), deadzone);
+        if (controller) {
+            PadFrame f = map_controller(read_controller(), deadzone);
+            // the ANS13's firmware line maps no stick clicks, so SDL's controller view never shows them: read the raw buttons
+            SDL_Joystick* j = SDL_GameControllerGetJoystick(controller);
+            if (j && name_is_ans13(SDL_JoystickName(j))) {
+                const int nb = SDL_JoystickNumButtons(j);
+                if (g_ans13_l3 < nb && SDL_JoystickGetButton(j, g_ans13_l3)) f.bits |= kPadL3;
+                if (g_ans13_r3 < nb && SDL_JoystickGetButton(j, g_ans13_r3)) f.bits |= kPadR3;
+            }
+            return f;
+        }
         if (joystick) return map_raw(read_raw(), deadzone);
         return PadFrame{};
     }
-    // The keyboard's contribution: bits 0..13 and the two key sticks.
+    // The keyboard's contribution: bits 0..19 and the two key sticks.
     PadFrame poll_keys() const {
         PadFrame f;
         f.bits = key_bits;
@@ -381,8 +398,19 @@ struct InputState {
         return f;
     }
     // EMBER_POCKET_PAD_LOG: once a second, the raw axes' last value and the min/max over that second.
+    void log_buttons() {   // EMBER_POCKET_PAD_LOG: every raw joystick button that changes (to find the ANS13's stick clicks)
+        SDL_Joystick* j = controller ? SDL_GameControllerGetJoystick(controller) : joystick;
+        if (!j) return;
+        const int nb = std::min(SDL_JoystickNumButtons(j), 32);
+        for (int i = 0; i < nb; ++i) {
+            const bool d = SDL_JoystickGetButton(j, i) != 0;
+            if (d != log_btn[i]) { std::printf("PADBTN b%d %s\n", i, d ? "down" : "up"); std::fflush(stdout); log_btn[i] = d; }
+        }
+    }
+    bool log_btn[32] = {};
     void log_tick() {
         if (!pad_log || (!controller && !joystick)) return;
+        log_buttons();
         int16_t cur[8] = {};
         int n = 0;
         if (controller) { n = 6; for (int i = 0; i < 6; ++i) cur[i] = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(i)); }

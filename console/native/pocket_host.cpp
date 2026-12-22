@@ -75,7 +75,7 @@ void print_usage(const char* argv0) {
         "  --headless           Run without SDL2 display/audio\n"
         "  --ticks N            Number of 60Hz ticks to run (default: 120 in --headless; unlimited in SDL2)\n"
         "  --seed N             Deterministic RNG seed\n"
-        "  --input SPEC         Scripted input schedule: \"t:mask[:lx:ly:rx:ry],...\" (mask bits 0..13, axes -127..127)\n"
+        "  --input SPEC         Scripted input schedule: \"t:mask[:lx:ly:rx:ry],...\" (mask bits 0..19, axes -127..127)\n"
         "  --dump-ppm PATH      Write final framebuffer as a P6 PPM image\n"
         "  --width W            Window width in pixels (default: 640)\n"
         "  --height H           Window height in pixels (default: 480)\n"

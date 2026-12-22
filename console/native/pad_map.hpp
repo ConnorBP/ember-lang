@@ -106,6 +106,14 @@ inline PadFrame map_controller(const ControllerSnap& c, int dz) {
 
 // 5.3: the raw-joystick fallback. The ans13 row is the firmware's own gamecontrollerdb line for "play_joystick".
 inline bool raw_is_ans13(const RawSnap& r) { return r.name == "play_joystick"; }
+inline bool name_is_ans13(const char* n) { return n && std::string(n) == "play_joystick"; }
+
+// The ANS13's stick clicks. The firmware's gamecontrollerdb line for "play_joystick" has NO leftstick or rightstick entry (it maps a, b,
+// back, the d-pad, the shoulders, the triggers, start, x, y and the four axes only), so SDL's GameController API never shows a click:
+// the host reads them from the raw joystick buttons instead. Which two numbers is NOT yet confirmed on the device: b10 and b11 are the
+// guess (the first two numbers the line leaves free, between the triggers/start and the d-pad at b14). Run with EMBER_POCKET_PAD_LOG=1
+// and press each stick in: a "PADBTN" line names the raw button; then set EMBER_POCKET_CLICKS=l,r (or change these two numbers).
+inline int g_ans13_l3 = 10, g_ans13_r3 = 11;
 
 inline PadFrame map_raw(const RawSnap& r, int dz) {
     PadFrame f;
@@ -125,6 +133,8 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         if (b(15)) f.bits |= kPadDown | kPadDpadDown;
         if (b(16)) f.bits |= kPadLeft | kPadDpadLeft;
         if (b(17)) f.bits |= kPadRight | kPadDpadRight;
+        if (b(g_ans13_l3)) f.bits |= kPadL3;
+        if (b(g_ans13_r3)) f.bits |= kPadR3;
         const int lx = r.axis[0], ly = r.axis[3], rx = r.axis[2], ry = r.axis[1];
         f.bits |= fold_left_stick(lx, ly);
         f.axes[0] = axis_value(lx, dz);
@@ -153,7 +163,7 @@ inline int caps_controller() {
     return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad | kCapClicks;
 }
 inline int caps_raw(const RawSnap& r) {
-    if (raw_is_ans13(r)) return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad;
+    if (raw_is_ans13(r)) return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad | kCapClicks;
     int c = kCapLeftStick | (r.hat0 != 0 ? kCapDpad : 0);
     if (r.naxes >= 4) c |= kCapRightStick;
     if (r.nbuttons >= 4) c |= kCapXY;

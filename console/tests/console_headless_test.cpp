@@ -450,7 +450,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[106] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[124] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -465,16 +465,18 @@ static void sec_shapes() {
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
         "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick",
         "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
-        "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon"};
-    std::set<std::string> want(kConsole, kConsole + 106);
+        "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon",
+        "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
+        "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving"};
+    std::set<std::string> want(kConsole, kConsole + 124);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 106 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 106 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks and the block renderer");
+    check(cn.size() == 124 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 124 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, the block renderer and its bodies, saves and pads");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 90 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 124 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1862,11 +1864,13 @@ static void sec_sticks() {
         }
         check(ok, "(d) bit " + num(bit) + " btn and btnp edges (16, 16, 0, 16 pattern)");
     }
-    // (e) bits 14 and up are not latched
+    // (e) bits 14..19 (the physical D-pad and the stick clicks) are latched; bits 20 and up are not
     cold_start_defaults();
     load(fixture("stick_probe.ember"), 1);
-    ec_tick_ex(0x4000 | 0x8000 | 1, 0, 0, 0, 0);
-    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bit 14 and 15 give btn false (held " + num(gi("g_held")) + ")");
+    ec_tick_ex(0x100000 | 0x200000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bits 20 and 21 give btn false (held " + num(gi("g_held")) + ")");
+    ec_tick_ex(0x4000 | 0x8000 | 0x40000 | 0x80000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == (0x4000 | 0x8000 | 0x40000 | 0x80000 | 1) && gi("g_press") == (0x4000 | 0x8000 | 0x40000 | 0x80000), "(e) the D-pad bits 14, 15 and the stick clicks 18, 19 reach the cart (held " + num(gi("g_held")) + ")");
     // (f) ec_tick latches buttons & 0xFF and zeroes the axes
     ec_tick_ex(0, 60, 60, 60, 60);
     check(pax(0, 0) == 60, "(f) axes set by ec_tick_ex");

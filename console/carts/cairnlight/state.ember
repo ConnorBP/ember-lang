@@ -30,7 +30,12 @@ global g_vx: i64 = 0;
 global g_vz: i64 = 0;
 global g_coy: i64 = 0;          // ticks left in which a jump still works after leaving the ground
 global g_jbuf: i64 = 0;         // ticks left in which a jump pressed in the air is still remembered
-global g_run: i64 = 0;
+global g_run: i64 = 0;           // 1 while sprinting (g_sprint == 2)
+global g_sprint: i64 = 0;        // 0 off, 1 armed (clicked, not yet moving), 2 sprinting
+global g_sprint_t: i64 = 0;      // ticks in this sprint state
+global g_sprint_idle: i64 = 0;   // ticks the stick has not been pushed forward
+global g_dtap: i64 = 0;          // ticks left in which a second tap of UP makes a sprint (the D-pad layout)
+global g_sprints: i64 = 0;       // sprints begun
 global g_fall: i64 = 0;         // the last landing, in quarter blocks fallen (for the ledger and the tests)
 global g_ground: i64 = 0;
 global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water

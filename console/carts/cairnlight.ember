@@ -4,7 +4,7 @@
 // emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
 // points the way. The world saves itself (every 30 seconds, at pause and on leaving), and START then SELECT has a small settings screen.
 //
-//   left stick        walk (X or its click: run)     right stick       look (up looks up)
+//   left stick        walk (click it: sprint)        right stick       look (up looks up; click it: level the view)
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
@@ -46,7 +46,12 @@ global g_vx: i64 = 0;
 global g_vz: i64 = 0;
 global g_coy: i64 = 0;          // ticks left in which a jump still works after leaving the ground
 global g_jbuf: i64 = 0;         // ticks left in which a jump pressed in the air is still remembered
-global g_run: i64 = 0;
+global g_run: i64 = 0;           // 1 while sprinting (g_sprint == 2)
+global g_sprint: i64 = 0;        // 0 off, 1 armed (clicked, not yet moving), 2 sprinting
+global g_sprint_t: i64 = 0;      // ticks in this sprint state
+global g_sprint_idle: i64 = 0;   // ticks the stick has not been pushed forward
+global g_dtap: i64 = 0;          // ticks left in which a second tap of UP makes a sprint (the D-pad layout)
+global g_sprints: i64 = 0;       // sprints begun
 global g_fall: i64 = 0;         // the last landing, in quarter blocks fallen (for the ledger and the tests)
 global g_ground: i64 = 0;
 global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water
@@ -967,14 +972,17 @@ fn gen_init_noise() {
 // The body is 0.6 wide and 1.7 high. It has weight (the console's gravity), steps up one block, floats in water, and with the
 // careful button never walks off an edge. The walls are the world's sides, bottom and top.
 //
-// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a run (X or the left stick's click) one and a half
-// times as fast, a jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a
-// hard landing. Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two.
+// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a sprint (one press of the left stick's click, or G,
+// or a second tap of UP on a D-pad alone) one and a half times as fast with a wider view, quicker steps and a longer jump, which goes
+// on while the stick is held forward and ends when it is let go, when you stop against something, in water, or on a second click; a
+// jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a hard landing.
+// Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two. The right stick's click levels the view.
 
 const HW: i64 = 77;             // half the width
 const BH: i64 = 434;            // the body spans py .. py + BH
 const EYE: i64 = 384;           // the eye is 1.5 blocks up
 const JUMP_V: i64 = 848;
+const JUMP_V_SPRINT: i64 = 920;  // a sprinting jump goes higher and, at the faster speed, a good deal farther
 const WALK16: i64 = 288;        // 1/4096 block a tick at full stick: 4.2 blocks a second
 const REACH: i64 = 5 * 256;
 const PB: i64 = 0;              // the player's body
@@ -1028,7 +1036,6 @@ fn player_tick() {
     let mut jump_held: bool = false;
     let mut jump_press: bool = false;
     let careful: bool = btn(5);
-    g_run = (g_stk != 0 && (btn(8) || btn(18))) ? 1 : 0;
     if (g_stk != 0) {
         fwd = 0 - ly;
         strafe = lx;
@@ -1059,12 +1066,37 @@ fn player_tick() {
     let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
     if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
 
+    // sprint: one click starts it, it ends when the stick is let go or stops against something, in water, or on a second click
+    let pushing: bool = fwd > 25;
+    if (g_stk == 0) {
+        if (g_dtap > 0) { g_dtap -= 1; }
+        if (btnp(2) && !btn(7)) {
+            if (g_dtap > 0) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; g_dtap = 0; }
+            else { g_dtap = 14; }
+        }
+    } else if (btnp(18)) {
+        if (g_sprint != 0) { g_sprint = 0; }
+        else if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; }
+        else { g_sprint = 1; g_sprint_t = 0; g_sprint_idle = 0; }
+    }
+    if (btnp(19)) { g_pitch16 = 0; }
+    g_sprint_t += 1;
+    if (g_sprint == 1) {
+        if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprints += 1; }
+        else if (g_sprint_t > 40) { g_sprint = 0; }
+    } else if (g_sprint == 2) {
+        if (pushing) { g_sprint_idle = 0; } else { g_sprint_idle += 1; }
+        let sp: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+        if (g_sprint_idle >= 3 || g_wet > 0 || (g_sprint_t > 12 && sp < WALK16 / 2)) { g_sprint = 0; }
+    }
+    g_run = g_sprint == 2 ? 1 : 0;
+
     // somebody moved the player (a new run, a test): the body follows
     if (g_px != body_get(PB, 0) || g_py != body_get(PB, 1) || g_pz != body_get(PB, 2)) { player_place(); }
 
     let wet: i64 = g_wet;
     let mut full: i64 = WALK16;
-    if (g_run != 0 && wet == 0) { full = (WALK16 * 3) / 2; }
+    if (g_run != 0 && wet == 0) { full = (WALK16 * 8) / 5; }
     if (wet > 0) { full = WALK16 / 2; }
     let tx: i64 = ((fwd * sy + strafe * cy) * full) / 2080768;
     let tz: i64 = ((fwd * cy - strafe * sy) * full) / 2080768;
@@ -1093,7 +1125,7 @@ fn player_tick() {
             else { vy = 480; }
         }
     } else if (g_jbuf > 0 && g_coy > 0) {
-        vy = JUMP_V;
+        vy = g_run != 0 ? JUMP_V_SPRINT : JUMP_V;
         g_jbuf = 0;
         g_coy = 0;
         g_jumps += 1;
@@ -1118,7 +1150,7 @@ fn player_tick() {
     }
     // the eye settles after a step or a landing
     if (g_lag < 0) { g_lag = min_i64(0, g_lag + 20); }
-    if (g_ground != 0 && moving) { g_walk_t += 1; g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
+    if (g_ground != 0 && moving) { g_walk_t += (g_run != 0 ? 2 : 1); g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
 }
 
 fn eye_x() -> i64 { return g_px; }
@@ -1770,7 +1802,9 @@ fn check_under() {
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
-    vox_look(yaw, pitch, 16, 1 + g_set_fov * 16);
+    // a sprint widens the view a step (normal to wide, narrow to normal)
+    let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
+    vox_look(yaw, pitch, 16, 1 + fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {
@@ -1932,14 +1966,18 @@ fn draw_prompt() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(8, 102, 144, 26);
+    panel(6, 94, 148, 34);
     if (g_stk != 0) {
-        ctext(105, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(113, C_TEXT, "A JUMP  X RUN  R2 MINE  L2 PLACE");
+        ctext(97, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(105, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(113, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(113, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(113, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
         ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(105, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(113, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(97, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(105, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(113, C_TEXT, "TAP UP TWICE TO SPRINT");
         ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
@@ -1995,27 +2033,31 @@ fn draw_title() {
     ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
     ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
-    panel(8, 104, 144, 36);
+    panel(8, 92, 144, 50);
     color(C_TEXT);
     if (g_stk != 0) {
-        cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
-        cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+        cursor(12, 96); text("STICKS: LEFT WALK, RIGHT LOOK");
+        cursor(12, 103); text("R2 MINE   L2 PLACE   A JUMP");
+        cursor(12, 110); text("CLICK LEFT STICK: SPRINT");
+        cursor(12, 117); text("CLICK RIGHT STICK: LEVEL VIEW");
     } else {
-        cursor(12, 108); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
-        cursor(12, 115); text("A MINE, B PLACE, SELECT + A JUMP");
+        cursor(12, 96); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 103); text("A MINE, B PLACE, SELECT + A JUMP");
+        cursor(12, 110); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text("SELECT SETTINGS");
-    if (g_have_save != 0) { cursor(12, 130); text("HOLD B: A NEW WORLD"); }
+    cursor(12, 126); text("SELECT SETTINGS");
+    if (g_have_save != 0) { cursor(12, 133); text("HOLD B: A NEW WORLD"); }
 }
 
 fn draw_pause() {
-    panel(14, 34, 132, 66);
+    panel(14, 34, 132, 70);
     ctext(40, C_AMBER, "PAUSED");
     ctext(52, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(64, C_TEXT, "START  KEEP PLAYING");
     ctext(74, C_TEXT, "SELECT  SETTINGS");
     ctext(84, C_DIM, "B  SAVE AND BACK TO THE TITLE");
+    ctext(92, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
 }
 
 // the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
@@ -2057,6 +2099,9 @@ fn reset_run() {
     g_px = SPAWN_X * 256 + 128;
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
+    g_sprint = 0;
+    g_sprint_t = 0;
+    g_dtap = 0;
     g_vy = 0;
     g_vx = 0;
     g_vz = 0;
@@ -2153,7 +2198,7 @@ fn play_tick() {
     if ((g_play_t & 3) == 0) { vox_tidy(); }
     if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
     if (g_jumps != jumps0) { sfx_jump(); }
-    if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
+    if (g_walk_t >= 14 && g_ground != 0) { sfx_step(); g_walk_t -= 14; }
     if ((g_play_t & 7) == 0) { check_under(); }
     // choose a block
     if (g_stk != 0) {

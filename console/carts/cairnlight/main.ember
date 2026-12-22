@@ -4,7 +4,7 @@
 // emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
 // points the way. The world saves itself (every 30 seconds, at pause and on leaving), and START then SELECT has a small settings screen.
 //
-//   left stick        walk (X or its click: run)     right stick       look (up looks up)
+//   left stick        walk (click it: sprint)        right stick       look (up looks up; click it: level the view)
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
@@ -30,6 +30,9 @@ fn reset_run() {
     g_px = SPAWN_X * 256 + 128;
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
+    g_sprint = 0;
+    g_sprint_t = 0;
+    g_dtap = 0;
     g_vy = 0;
     g_vx = 0;
     g_vz = 0;
@@ -126,7 +129,7 @@ fn play_tick() {
     if ((g_play_t & 3) == 0) { vox_tidy(); }
     if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
     if (g_jumps != jumps0) { sfx_jump(); }
-    if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
+    if (g_walk_t >= 14 && g_ground != 0) { sfx_step(); g_walk_t -= 14; }
     if ((g_play_t & 7) == 0) { check_under(); }
     // choose a block
     if (g_stk != 0) {

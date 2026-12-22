@@ -24,7 +24,7 @@ fn tick() {
     let mut held: i64 = 0;
     let mut press: i64 = 0;
     let mut b: i64 = 0;
-    while (b < 16) {
+    while (b < 22) {
         if (btn(b)) { held = held | (1 << b); }
         if (btnp(b)) { press = press | (1 << b); }
         b += 1;

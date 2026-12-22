@@ -1836,7 +1836,8 @@
   const KEYMAP = {
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
     KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
-    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13
+    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13,
+    KeyG: 18, KeyH: 19   // G sprints (the left stick's click) and H centres the view (the right stick's)
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
@@ -1912,7 +1913,8 @@
       const f = { bits: 0, axes: [0, 0, 0, 0] };
       const g = pickPad();
       if (!g) return f;
-      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [12, 4], [13, 8], [14, 1], [15, 2]];
+      // bits 14..17 are the physical D-pad alone (the stick folds into 0..3 too), 18 and 19 the stick clicks (standard buttons 10 and 11)
+      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [10, 262144], [11, 524288], [12, 4 | 16384], [13, 8 | 32768], [14, 1 | 65536], [15, 2 | 131072]];
       for (let i = 0; i < map.length; i++) if (down(g, map[i][0])) f.bits |= map[i][1];
       const ax = g.axes || [];
       const raw = [rawOf(ax[0]), rawOf(ax[1]), rawOf(ax[2]), rawOf(ax[3])];

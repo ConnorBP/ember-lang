@@ -45,7 +45,7 @@ inline bool parse_input_entry(const std::string& item, int* tick, ScriptFrame* o
     }
     if (f.size() != 2 && f.size() != 6) return false;
     long t = 0, m = 0;
-    if (!script_int(f[0], &t) || t < 0 || !script_int(f[1], &m) || m < 0 || m > 0x3FFF) return false;
+    if (!script_int(f[0], &t) || t < 0 || !script_int(f[1], &m) || m < 0 || m > 0xFFFFF) return false;
     ScriptFrame sf;
     sf.mask = int(m);
     for (size_t k = 2; k < f.size(); ++k) {

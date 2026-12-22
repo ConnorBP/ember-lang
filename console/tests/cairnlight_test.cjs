@@ -171,11 +171,13 @@ function feelCheck(src) {
   for (let i = 0; i < 9; i++) { st = s.tick(0, 0, 0, 0, 0); stops.push(st.pz - z0); z0 = st.pz; }
   const stopT = stops.findIndex((v) => v === 0) + 1;
   const stop = stops[0] > 0 && stopT >= 4 && stopT <= 7;
-  // a run (X)
+  // a sprint (a click of the left stick) is faster; the plain run on X is gone
   put(s, 62.5, 17, 70.5, 0, 0); settle(s, 10);
   z0 = s.tick(0).pz;
-  for (let i = 0; i < 14; i++) { s.cmd(9, 0, 0); st = s.tick(bit(BTN.X), 0, -127, 0, 0); }
-  const run = st.pz - z0 >= 0 && (() => { const a = st.pz; st = s.tick(bit(BTN.X), 0, -127, 0, 0); return st.pz - a >= 25; })();
+  s.cmd(9, 0, 0); st = s.tick(bit(18), 0, -127, 0, 0);
+  for (let i = 0; i < 14; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); }
+  const a1 = st.pz; st = s.tick(0, 0, -127, 0, 0);
+  const run = st.sprint === 2 && st.pz - a1 >= 27 && st.pz - a1 <= 31;
   // a jump: 1.27 blocks
   put(s, 62.5, 17, 70.5, 0, 0); settle(s, 10);
   const y0 = s.tick(0).py;
@@ -212,6 +214,74 @@ function coyoteCheck(src) {
     out[late] = jumped;
   }
   return out[3] === true && out[12] === false;
+}
+
+// sprint: one click starts it and it goes on with the stick held forward; letting go, stopping, water or a second click end it; a sprinting
+// jump is higher; the right stick's click levels the view; on a D-pad alone a double tap of UP starts it and a single tap does not
+function sprintCheck(src) {
+  const out = {};
+  const { s } = boot(src);
+  startPlay(s);
+  put(s, 62.5, 17, 66.5, 0, 0); settle(s, 10);
+  let st;
+  // click while pushing forward: sprinting, and it stays on with no further click
+  s.cmd(9, 0, 0); st = s.tick(bit(18), 0, -127, 0, 0);
+  out.starts = st.sprint === 2;
+  for (let i = 0; i < 20; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); }
+  out.stays = st.sprint === 2;
+  // let go: it ends
+  for (let i = 0; i < 4; i++) st = s.tick(0, 0, 0, 0, 0);
+  out.letGo = st.sprint === 0;
+  // a second click ends it
+  put(s, 62.5, 17, 66.5, 0, 0); settle(s, 6);
+  s.cmd(9, 0, 0); st = s.tick(bit(18), 0, -127, 0, 0);
+  s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0);
+  st = s.tick(bit(18), 0, -127, 0, 0);
+  out.secondClick = st.sprint === 0;
+  // a click while standing waits for the stick (armed), then sprints
+  put(s, 62.5, 17, 66.5, 0, 0); settle(s, 6);
+  st = s.tick(bit(18), 0, 0, 0, 0);
+  const armed = st.sprint === 1;
+  s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0);
+  out.armed = armed && st.sprint === 2;
+  // stopping against a wall ends it
+  put(s, 62.5, 17, 66.5, 0, 0); settle(s, 6);
+  s.cmd(16, 62, 17, 70, 8); s.tick(0); s.cmd(16, 62, 18, 70, 8); s.tick(0); s.cmd(16, 62, 19, 70, 8); s.tick(0);
+  s.cmd(16, 61, 17, 70, 8); s.tick(0); s.cmd(16, 61, 18, 70, 8); s.tick(0); s.cmd(16, 61, 19, 70, 8); s.tick(0);
+  s.cmd(16, 63, 17, 70, 8); s.tick(0); s.cmd(16, 63, 18, 70, 8); s.tick(0); s.cmd(16, 63, 19, 70, 8); s.tick(0);
+  s.cmd(9, 0, 0); st = s.tick(bit(18), 0, -127, 0, 0);
+  for (let i = 0; i < 60; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); }
+  out.wall = st.sprint === 0;
+  // a sprinting jump is higher than a walking one
+  const jumpTop = (sprinting) => {
+    put(s, 62.5, 17, 60.5, 0, 0); settle(s, 8);
+    if (sprinting) { s.cmd(9, 0, 0); s.tick(bit(18), 0, -127, 0, 0); for (let i = 0; i < 8; i++) { s.cmd(9, 0, 0); s.tick(0, 0, -127, 0, 0); } }
+    const y0 = s.tick(0, 0, sprinting ? -127 : 0, 0, 0).py;
+    let top = y0;
+    st = s.tick(bit(BTN.A), 0, sprinting ? -127 : 0, 0, 0);
+    for (let i = 0; i < 40; i++) { st = s.tick(0, 0, sprinting ? -127 : 0, 0, 0); top = Math.max(top, st.py); }
+    return top - y0;
+  };
+  const jw = jumpTop(false), jsp = jumpTop(true);
+  out.jump = jsp > jw + 15;
+  // the right stick's click levels the view
+  s.cmd(9, 0, 700 * 16); s.tick(0);
+  st = s.tick(bit(19), 0, 0, 0, 0);
+  out.level = st.pitch16 === 0;
+  // a D-pad alone: a double tap of UP sprints, a single tap does not
+  {
+    const b = boot(src);
+    startPlay(b.s);
+    put(b.s, 62.5, 17, 60.5, 0, 0); settle(b.s, 8);
+    let q = b.s.tick(bit(2), 0, 0, 0, 0);
+    for (let i = 0; i < 3; i++) q = b.s.tick(0, 0, 0, 0, 0);
+    const single = q.sprint === 0;
+    q = b.s.tick(bit(2), 0, 0, 0, 0);
+    const dbl = q.sprint === 2;
+    for (let i = 0; i < 40; i++) q = b.s.tick(bit(2), 0, 0, 0, 0);
+    out.dpad = single && dbl && q.sprint === 2;
+  }
+  return out;
 }
 // sand falls: one set in the air drops to the ground; taking the block from under another sets it falling too
 function sandCheck(src) {
@@ -606,9 +676,11 @@ function trapCheck(src) {
     const f = feelCheck(CART);
     check(f.accel, 'feel: full speed in about 6 ticks, not at once (speeds ' + f.speeds.slice(0, 9).join(',') + ')');
     check(f.stop, 'feel: a stop takes about 5 ticks (' + f.stops.join(',') + ')');
-    check(f.run, 'feel: X runs faster than walking');
+    check(f.run, 'feel: a click of the left stick sprints, faster than walking');
     check(f.jump, 'feel: a jump rises 1.27 blocks and lands where it began');
     check(f.fall, 'feel: a fall of four blocks is reported to the cart');
+    const sp = sprintCheck(CART);
+    for (const k of Object.keys(sp)) check(sp[k], 'sprint: ' + ({ starts: 'a click of the left stick while pushing forward starts it', stays: 'it goes on with the stick held, no further click', letGo: 'letting go of the stick ends it', secondClick: 'a second click ends it', armed: 'a click while standing waits for the stick', wall: 'stopping against a wall ends it', jump: 'a sprinting jump is higher', level: 'the right stick\'s click levels the view', dpad: 'on a D-pad alone a double tap of UP starts it and a single tap does not' }[k] || k));
     check(coyoteCheck(CART), 'feel: a jump just after leaving an edge works, one long after does not');
     check(sandCheck(CART), 'sand: sand falls, a column of it follows a block taken from under it');
   }
@@ -679,6 +751,8 @@ function trapCheck(src) {
   ctl('the player starts at full speed at once', 'let mut acc: i64 = full / 6;', 'let mut acc: i64 = full;', (c) => feelCheck(c).accel);
   ctl('the jump is too low', 'const JUMP_V: i64 = 848;', 'const JUMP_V: i64 = 700;', (c) => feelCheck(c).jump);
   ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);
+  ctl('the click does not sprint', 'else if (btnp(18)) {', 'else if (btnp(17)) {', (c) => sprintCheck(c).starts);
+  ctl('the sprint never ends', 'if (g_sprint_idle >= 3 || g_wet > 0 ||', 'if (g_sprint_idle >= 3000 || g_wet > 0 ||', (c) => sprintCheck(c).letGo);
   ctl('the world is not saved', 'if (blob_save(a, 0 + 16 * r) == 0) {', 'if (r == r + 1) {', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the saved world is not read back', 'if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }', 'if (n > 0) { return 0; }', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the cart traps (a loop with no end)', 'fn check_under() {\n', 'fn check_under() {\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { g_under += 0; }\n', trapCheck);

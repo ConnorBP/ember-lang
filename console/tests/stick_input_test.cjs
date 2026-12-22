@@ -71,7 +71,14 @@ function make(opts) {
   const p2 = pad();
   p2.buttons[0].pressed = true; p2.buttons[1].pressed = true; p2.buttons[8].pressed = true; p2.buttons[9].pressed = true;
   p2.buttons[12].pressed = true; p2.buttons[13].pressed = true; p2.buttons[14].pressed = true; p2.buttons[15].pressed = true;
-  check(make({ pads: [p2] }).si.poll().bits === (16 | 32 | 128 | 64 | 4 | 8 | 1 | 2), 'A B SELECT START and the D-pad buttons');
+  check(make({ pads: [p2] }).si.poll().bits === (16 | 32 | 128 | 64 | 4 | 8 | 1 | 2 | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17)), 'A B SELECT START and the D-pad buttons (the D-pad is also bits 14..17)');
+  // the stick clicks (standard buttons 10 and 11) are bits 18 and 19, and the stick folds into 0..3 but never into 14..17
+  const pc = pad(); pc.buttons[10].pressed = true;
+  check(make({ pads: [pc] }).si.poll().bits === (1 << 18), 'the left stick click is bit 18');
+  const pr = pad(); pr.buttons[11].pressed = true;
+  check(make({ pads: [pr] }).si.poll().bits === (1 << 19), 'the right stick click is bit 19');
+  const pf = make({ pads: [pad({ axes: [-1, 0, 0, 0] })] }).si.poll();
+  check((pf.bits & 1) === 1 && (pf.bits & (0xF << 14)) === 0, 'a stick pushed left is button 0 and never the physical D-pad bits');
   const p3 = pad();
   p3.buttons[16].pressed = true;
   check(make({ pads: [p3] }).si.poll().bits === 0, 'the guide button (16) is ignored');
@@ -142,7 +149,7 @@ function make(opts) {
   check(x.si.poll().bits === 0, 'not locked: a mouse button sets nothing');
 }
 // static checks on the source
-check(/const KEYMAP = \{[^}]*KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13/.test(APP), 'KEYMAP has KeyC..KeyF on bits 8..13');
+check(/const KEYMAP = \{[^}]*KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13,\s*KeyG: 18, KeyH: 19/.test(APP), 'KEYMAP has KeyC..KeyF on bits 8..13, G and H on the clicks 18 and 19');
 check(/typeof M\._ec_tick_ex === 'function'/.test(APP), 'app.js feature-tests _ec_tick_ex');
 check(/function tickCore\([^)]*\)[^]*?M\._ec_tick_ex\(bits & 0xFFFFF/.test(APP), 'tickCore calls _ec_tick_ex with a 0xFFFFF mask');
 check(/function stepTicks\(bits, n, axes\)[^]*?tickCore\(bits, axes\)/.test(APP), 'stepTicks goes through tickCore with the axes');

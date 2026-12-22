@@ -3,14 +3,17 @@
 // The body is 0.6 wide and 1.7 high. It has weight (the console's gravity), steps up one block, floats in water, and with the
 // careful button never walks off an edge. The walls are the world's sides, bottom and top.
 //
-// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a run (X or the left stick's click) one and a half
-// times as fast, a jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a
-// hard landing. Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two.
+// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a sprint (one press of the left stick's click, or G,
+// or a second tap of UP on a D-pad alone) one and a half times as fast with a wider view, quicker steps and a longer jump, which goes
+// on while the stick is held forward and ends when it is let go, when you stop against something, in water, or on a second click; a
+// jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a hard landing.
+// Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two. The right stick's click levels the view.
 
 const HW: i64 = 77;             // half the width
 const BH: i64 = 434;            // the body spans py .. py + BH
 const EYE: i64 = 384;           // the eye is 1.5 blocks up
 const JUMP_V: i64 = 848;
+const JUMP_V_SPRINT: i64 = 920;  // a sprinting jump goes higher and, at the faster speed, a good deal farther
 const WALK16: i64 = 288;        // 1/4096 block a tick at full stick: 4.2 blocks a second
 const REACH: i64 = 5 * 256;
 const PB: i64 = 0;              // the player's body
@@ -64,7 +67,6 @@ fn player_tick() {
     let mut jump_held: bool = false;
     let mut jump_press: bool = false;
     let careful: bool = btn(5);
-    g_run = (g_stk != 0 && (btn(8) || btn(18))) ? 1 : 0;
     if (g_stk != 0) {
         fwd = 0 - ly;
         strafe = lx;
@@ -95,12 +97,37 @@ fn player_tick() {
     let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
     if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
 
+    // sprint: one click starts it, it ends when the stick is let go or stops against something, in water, or on a second click
+    let pushing: bool = fwd > 25;
+    if (g_stk == 0) {
+        if (g_dtap > 0) { g_dtap -= 1; }
+        if (btnp(2) && !btn(7)) {
+            if (g_dtap > 0) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; g_dtap = 0; }
+            else { g_dtap = 14; }
+        }
+    } else if (btnp(18)) {
+        if (g_sprint != 0) { g_sprint = 0; }
+        else if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; }
+        else { g_sprint = 1; g_sprint_t = 0; g_sprint_idle = 0; }
+    }
+    if (btnp(19)) { g_pitch16 = 0; }
+    g_sprint_t += 1;
+    if (g_sprint == 1) {
+        if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprints += 1; }
+        else if (g_sprint_t > 40) { g_sprint = 0; }
+    } else if (g_sprint == 2) {
+        if (pushing) { g_sprint_idle = 0; } else { g_sprint_idle += 1; }
+        let sp: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+        if (g_sprint_idle >= 3 || g_wet > 0 || (g_sprint_t > 12 && sp < WALK16 / 2)) { g_sprint = 0; }
+    }
+    g_run = g_sprint == 2 ? 1 : 0;
+
     // somebody moved the player (a new run, a test): the body follows
     if (g_px != body_get(PB, 0) || g_py != body_get(PB, 1) || g_pz != body_get(PB, 2)) { player_place(); }
 
     let wet: i64 = g_wet;
     let mut full: i64 = WALK16;
-    if (g_run != 0 && wet == 0) { full = (WALK16 * 3) / 2; }
+    if (g_run != 0 && wet == 0) { full = (WALK16 * 8) / 5; }
     if (wet > 0) { full = WALK16 / 2; }
     let tx: i64 = ((fwd * sy + strafe * cy) * full) / 2080768;
     let tz: i64 = ((fwd * cy - strafe * sy) * full) / 2080768;
@@ -129,7 +156,7 @@ fn player_tick() {
             else { vy = 480; }
         }
     } else if (g_jbuf > 0 && g_coy > 0) {
-        vy = JUMP_V;
+        vy = g_run != 0 ? JUMP_V_SPRINT : JUMP_V;
         g_jbuf = 0;
         g_coy = 0;
         g_jumps += 1;
@@ -154,7 +181,7 @@ fn player_tick() {
     }
     // the eye settles after a step or a landing
     if (g_lag < 0) { g_lag = min_i64(0, g_lag + 20); }
-    if (g_ground != 0 && moving) { g_walk_t += 1; g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
+    if (g_ground != 0 && moving) { g_walk_t += (g_run != 0 ? 2 : 1); g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
 }
 
 fn eye_x() -> i64 { return g_px; }

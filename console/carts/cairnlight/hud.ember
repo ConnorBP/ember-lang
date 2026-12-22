@@ -63,7 +63,9 @@ fn check_under() {
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
-    vox_look(yaw, pitch, 16, 1 + g_set_fov * 16);
+    // a sprint widens the view a step (normal to wide, narrow to normal)
+    let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
+    vox_look(yaw, pitch, 16, 1 + fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {
@@ -225,14 +227,18 @@ fn draw_prompt() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(8, 102, 144, 26);
+    panel(6, 94, 148, 34);
     if (g_stk != 0) {
-        ctext(105, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(113, C_TEXT, "A JUMP  X RUN  R2 MINE  L2 PLACE");
+        ctext(97, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(105, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(113, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(113, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(113, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
         ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(105, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(113, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(97, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(105, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(113, C_TEXT, "TAP UP TWICE TO SPRINT");
         ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
@@ -288,27 +294,31 @@ fn draw_title() {
     ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
     ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
-    panel(8, 104, 144, 36);
+    panel(8, 92, 144, 50);
     color(C_TEXT);
     if (g_stk != 0) {
-        cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
-        cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+        cursor(12, 96); text("STICKS: LEFT WALK, RIGHT LOOK");
+        cursor(12, 103); text("R2 MINE   L2 PLACE   A JUMP");
+        cursor(12, 110); text("CLICK LEFT STICK: SPRINT");
+        cursor(12, 117); text("CLICK RIGHT STICK: LEVEL VIEW");
     } else {
-        cursor(12, 108); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
-        cursor(12, 115); text("A MINE, B PLACE, SELECT + A JUMP");
+        cursor(12, 96); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 103); text("A MINE, B PLACE, SELECT + A JUMP");
+        cursor(12, 110); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text("SELECT SETTINGS");
-    if (g_have_save != 0) { cursor(12, 130); text("HOLD B: A NEW WORLD"); }
+    cursor(12, 126); text("SELECT SETTINGS");
+    if (g_have_save != 0) { cursor(12, 133); text("HOLD B: A NEW WORLD"); }
 }
 
 fn draw_pause() {
-    panel(14, 34, 132, 66);
+    panel(14, 34, 132, 70);
     ctext(40, C_AMBER, "PAUSED");
     ctext(52, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(64, C_TEXT, "START  KEEP PLAYING");
     ctext(74, C_TEXT, "SELECT  SETTINGS");
     ctext(84, C_DIM, "B  SAVE AND BACK TO THE TITLE");
+    ctext(92, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
 }
 
 // the corner: SAVING, SAVED or NOT SAVED, for a moment after each save

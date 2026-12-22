@@ -48,7 +48,7 @@ EC_API int ec_load(int len, int flags) {
 
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry) {
     const int axes[4] = {lx, ly, rx, ry};
-    return ember::console::runtime_tick(buttons & 0x3FFF, axes);
+    return ember::console::runtime_tick(buttons & 0xFFFFF, axes);
 }
 EC_API int ec_tick(int buttons) { return ec_tick_ex(buttons & 0xFF, 0, 0, 0, 0); }
 EC_API int ec_resume(void) { return ember::console::runtime_resume(); }
