@@ -226,7 +226,10 @@ fn w_say(code: i64) {
 
 // build kind at cell c for gold; returns 0 when built, else the message code that explains the refusal
 // 1 not enough glimmers, 2 a foe is there, 3 that would seal the path, 4 nothing fits here
-fn w_build(c: i64, kind: i64) -> i64 {
+fn w_build(c: i64, kind: i64) -> i64 { return w_place(c, kind, true); }
+
+// search = false places a blocking build with no path search (the caller checks reach once, then calls w_fields)
+fn w_place(c: i64, kind: i64, search: bool) -> i64 {
     let bl: i64[] = g_w_bld[..];
     if (bl[c] != 0 || !w_fits(c, kind) || !w_unlocked(kind)) { return 4; }
     let cost: i64 = w_price(BD_COST[kind]);
@@ -235,9 +238,11 @@ fn w_build(c: i64, kind: i64) -> i64 {
     if (blocking) {
         if (w_foe_in(c)) { return 2; }
         bl[c] = kind;
-        w_bfs(g_w_dist[..], 0);
-        if (!w_all_reach()) { bl[c] = 0; w_fields(); return 3; }
-        w_bfs(g_w_dist2[..], 1);
+        if (search) {
+            w_bfs(g_w_dist[..], 0);
+            if (!w_all_reach()) { bl[c] = 0; w_fields(); return 3; }
+            w_bfs(g_w_dist2[..], 1);
+        }
     } else {
         bl[c] = kind;
     }
@@ -282,6 +287,11 @@ fn w_refund(c: i64) -> i64 {
 }
 
 fn w_clear_cell(c: i64) {
+    if (w_clear_quiet(c)) { w_fields(); }
+}
+
+// clear the cell without touching the path fields; true when the caller must call w_fields()
+fn w_clear_quiet(c: i64) -> bool {
     let was: i64 = g_w_bld[c];
     g_w_bld[c] = 0;
     g_w_lvl[c] = 0;
@@ -289,12 +299,23 @@ fn w_clear_cell(c: i64) {
     g_w_hp[c] = 0;
     g_w_inv[c] = 0;
     g_w_aim[c] = 0;
-    if (w_blocks(was, 0)) { w_fields(); }
+    return w_blocks(was, 0);
 }
 
 fn w_sell(c: i64) {
     g_w_gold += w_refund(c);
     w_clear_cell(c);
+}
+
+// sell every building, one path search at the end
+fn w_sell_all() {
+    let mut any: bool = false;
+    for (let mut c: i64 = 0; c < NCELL; c += 1) {
+        if (g_w_bld[c] == 0) { continue; }
+        g_w_gold += w_refund(c);
+        if (w_clear_quiet(c)) { any = true; }
+    }
+    if (any) { w_fields(); }
 }
 
 // remember the board for REBUILD LAST
@@ -324,15 +345,30 @@ fn w_rebuild() {
     let lk: i64[] = g_w_lk[..];
     let ll: i64[] = g_w_ll[..];
     let la: i64[] = g_w_la[..];
+    let mut placed: bool = false;
+    let pl: i64[] = g_w_pl[..];
+    for (let mut c: i64 = 0; c < NCELL; c += 1) { pl[c] = 0; }
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut c: i64 = 0; c < NCELL; c += 1) {
             let k: i64 = lk[c];
             if (k == 0 || g_w_bld[c] != 0) { continue; }
             if ((pass == 0) != w_is_tower(k)) { continue; }
             if (!w_unlocked(k)) { continue; }
-            if (w_build(c, k) != 0) { continue; }
+            if (w_place(c, k, false) != 0) { continue; }
+            if (w_blocks(k, 0)) { placed = true; pl[c] = 1; }
             g_w_aim[c] = la[c];
             for (let mut l: i64 = 1; l < ll[c]; l += 1) { w_upgrade(c); }
         }
     }
+    if (!placed) { return; }
+    // one check for the whole board; the remembered board was legal, so this only fails after other builds crowded it
+    w_bfs(g_w_dist[..], 0);
+    if (w_all_reach()) { w_bfs(g_w_dist2[..], 1); return; }
+    // refuse the rebuild: undo every cell this call placed (they are not in the Dusk board that was there before)
+    for (let mut c: i64 = 0; c < NCELL; c += 1) {
+        if (g_w_bld[c] != 0 && g_w_pl[c] == 1) {
+            g_w_gold += g_w_inv[c]; w_clear_quiet(c);
+        }
+    }
+    w_fields();
 }

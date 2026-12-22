@@ -204,7 +204,7 @@ fn w_start_input() {
     if (id == 1) { w_begin_night(); }
     else if (id == 2) { w_rebuild(); w_say(6); sfx_build(); }
     else if (id == 3) {
-        for (let mut c: i64 = 0; c < NCELL; c += 1) { if (g_w_bld[c] != 0) { w_sell(c); } }
+        w_sell_all();
         sfx_sell();
     } else if (id == 4) { g_w_brief = true; sfx_ok(); }
     else { w_to_list(); }

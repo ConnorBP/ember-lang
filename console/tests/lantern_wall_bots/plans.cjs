@@ -27,7 +27,7 @@ function runNight(S, n, plan, opts) {
 function playPlan(S, plan) {
   const out = { built: [], refused: [] };
   if (plan.preBuilt) out.built = (plan.dusk || []).map((x) => x.slice());
-  else for (const it of plan.dusk || []) { const r = S.build(it[0], it[1], it[2] || 1, it[3] || 0); if (r) out.refused.push([it, r]); else out.built.push(it); }
+  else for (const it of plan.dusk || []) { const r = S.build(it[0], it[1], it[2] || 1, it[3] || 0, true); if (r) out.refused.push([it, r]); else out.built.push(it); }
   if (!plan.noBegin) S.beginNight();
   const later = (plan.later || []).slice();
   let ph = 1, guard = 0;

@@ -89,6 +89,9 @@ fn tick() {
     } else if (op == 13) {
         let e: i64[] = g_w_en[..];
         for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] == load(55)) { tracen(e[i * ES + EF_X] >> 8); tracen(e[i * ES + EF_Y] >> 8); tracen(e[i * ES + EF_HP]); tracen(e[i * ES + EF_SL]); } }
+    } else if (op == 14) {
+        w_remember();
+        tracen(g_w_lmap);
     } else if (op == 9) {
         tracen(w_upgrade(load(55)));
     } else if (op == 8) {
@@ -185,6 +188,7 @@ class Sess {
   rows() { const r = this.op(11), o = []; for (let i = 0; i < r.length; i += 6) o.push(r.slice(i, i + 6)); return o; }
   leaks() { return this.op(12); }
   foe(k) { return this.op(13, k); }
+  remember() { return this.op(14); }
   setGold(g) { return this.op(8, g); }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
   fbHash() { return this.M._ec_stat(3); }

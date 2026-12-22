@@ -12,7 +12,7 @@ const lib = require('./lantern_wall_bots/lib.cjs');
 const P = require('./lantern_wall_bots/plans.cjs');
 const refs = require('./lantern_wall_bots/refs.cjs');
 const Words = require('./lantern_wall_bots/lint_words.cjs');
-const { A, B, ST, U, D } = lib;
+const { A, B, ST, U, D, SE } = lib;
 const BUDGET = 1000000, TARGET = 300000;
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } else console.log('ok: ' + m); };
@@ -92,6 +92,31 @@ async function main() {
   ok(S3.other.length === 0, 'random run: ' + N + ' ticks, no trap and no stray log line');
   ok(mx <= BUDGET, 'random run: max units in a tick ' + mx + ' (budget ' + BUDGET + ', aim ' + TARGET + ')');
   ok(mx <= TARGET, 'random run: inside the 300k aim');
+
+  // ---- 3b: the biggest affordable hedge maze, sold at once and rebuilt, on the real limits ----
+  {
+    const S4 = await lib.open(modjs);
+    S4.start(lib.instrument(bundle), { real: true });
+    S4.idle(5); S4.setupNight(5, false); S4.idle(2);
+    let hedges = 0;
+    for (const x of [8, 7, 6, 5, 4, 3, 2, 1]) for (const y of [0, 1, 2, 3, 4, 5, 6, 7]) {
+      if (hedges >= 32) break;
+      const cc = y * 10 + x; S4.setGold(99999);
+      if (S4.build(cc, 5, 1, 0, true) === 0) hedges++;
+    }
+    ok(hedges >= 28, 'big maze: ' + hedges + ' hedges placed on the court');
+    S4.setGold(260); S4.idle(2);
+    S4.remember(); S4.units.length = 0;
+    S4.press(ST); S4.press(D); S4.press(D); S4.press(A); S4.idle(4);
+    ok(S4.board().length === 0, 'big maze: SELL EVERYTHING cleared the board');
+    ok(S4.other.length === 0 && Math.max(...S4.units) <= BUDGET, 'big maze: SELL EVERYTHING max ' + Math.max(...S4.units) + ' units');
+    S4.units.length = 0; S4.setGold(260);
+    S4.press(SE); S4.idle(4);
+    ok(S4.board().length === hedges, 'big maze: REBUILD LAST BOARD put back ' + S4.board().length + ' of ' + hedges);
+    ok(S4.other.length === 0 && Math.max(...S4.units) <= BUDGET, 'big maze: REBUILD max ' + Math.max(...S4.units) + ' units');
+    S4.units.length = 0; S4.press(ST); S4.press(D); S4.press(D); S4.press(A); S4.idle(4);
+    ok(S4.board().length === 0 && Math.max(...S4.units) <= BUDGET, 'big maze: SELL EVERYTHING after REBUILD max ' + Math.max(...S4.units) + ' units');
+  }
 }
 
 main().then(() => { console.log(fails ? 'lantern_wall_test: FAIL' : 'lantern_wall_test: PASS'); process.exit(fails ? 1 : 0); }).catch((e) => { console.log('FAIL', e.stack); process.exit(1); });
