@@ -1,5 +1,6 @@
 // DisplayGl: see display_gl.hpp. A call-for-call port of EPD.create / draw in tools/display/display.js over the Gles2 table.
 #include "display_gl.hpp"
+#include <cstdlib>
 
 #include <algorithm>
 #include <cmath>
@@ -282,7 +283,14 @@ void DisplayGl::blur(const Target& src, const Target& dst, const BlurPass& b) {
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
-  if (ov_idx_) { draw_gpu(st_in, ov_idx_, ov_lvl_, true); return; }
+  if (ov_idx_) {
+    // A shader frame has no bytes to look at, so whether something glows is not known. The halo passes (P1..P6) cost a third of a Mali frame,
+    // so they run only when the picture has a light plane (a shader that returns lit(...), or a cart that lights its drawing): a plain colour
+    // shader (plasma) has nothing to glow. EMBER_SHADER_GLOWS=1 forces them on, to measure.
+    static const bool force = std::getenv("EMBER_SHADER_GLOWS") != nullptr;
+    draw_gpu(st_in, ov_idx_, ov_lvl_, force || st_in.plane);
+    return;
+  }
   if (!ready_ || !fb || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;

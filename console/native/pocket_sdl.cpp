@@ -759,7 +759,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // read back: a synchronous glReadPixels makes the CPU wait for the GPU to finish the shaders, which on the Mali cost
         // a third of the frame (plasma 39 fps with it, 2026-12-22). Without Calm the model gets the core's raw picture, which it only
         // compares to see that something changed; the display draws the shader textures set above.
-        if (opt.calm) {
+        static const bool readback = std::getenv("EMBER_SHADER_READBACK") != nullptr;   // the old behaviour, to measure against
+        if (opt.calm || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
             model.invalidate();
             model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
