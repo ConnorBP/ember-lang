@@ -112,7 +112,7 @@ public:
     tresult PLUGIN_API canProcessSampleSize(int32 s) override { return (s == kSample32 || s == kSample64) ? kResultTrue : kResultFalse; }
     uint32 PLUGIN_API getLatencySamples() override { return uint32(kTotalLatency); }
     tresult PLUGIN_API setupProcessing(ProcessSetup& s) override {
-        if (s.sampleRate < 8000.0 || s.sampleRate > 1.0e6) return kInvalidArgument;
+        if (s.sampleRate < 100.0 || s.sampleRate > 1.0e8) return kInvalidArgument;
         const bool was = active_.load();
         sampleRate_ = s.sampleRate;
         maxBlock_ = std::max<int32>(s.maxSamplesPerBlock, 1);

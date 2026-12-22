@@ -479,7 +479,7 @@ static void testAudio(Ctx& c) {
     const int blocks[] = {1, 2, 7, 31, 32, 33, 64, 100, 127, 128, 480, 512, 1000, 1024, 2048, 4096};
     std::vector<int> all(std::begin(blocks), std::end(blocks));
     int cells = 0, bad = 0; std::string why;
-    for (int ch : {1, 2}) for (bool f64 : {false, true}) for (double sr : {22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0}) {
+    for (int ch : {1, 2}) for (bool f64 : {false, true}) for (double sr : {1234.568, 12345.678, 22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0, 384000.0, 1234567.8}) {
         Plugin p; std::string err;
         if (!p.create(c.factory, c.cls.cid, err)) { fail("audio: create", err); return; }
         ++cells;
@@ -489,7 +489,7 @@ static void testAudio(Ctx& c) {
         check(p.proc->getLatencySamples() == std::uint32_t(kLat), "audio: latency is the constant " + std::to_string(kLat) + " (two filter slots of 35 and the safety stage's 64)", std::to_string(p.proc->getLatencySamples()));
         p.destroy();
     }
-    check(bad == 0, "audio: " + std::to_string(cells) + " combinations of mono/stereo, 32/64 bit, sample rate 22.05..192 kHz, blocks 1..4096 give finite output", why);
+    check(bad == 0, "audio: " + std::to_string(cells) + " combinations of mono/stereo, 32/64 bit, sample rate 1.2 kHz..1.2 MHz including odd ones, blocks 1..4096 give finite output", why);
     // a change of sample rate on a live instance (deactivate, set up again, activate), keeping state
     {
         Plugin p; std::string err; p.create(c.factory, c.cls.cid, err);

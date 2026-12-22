@@ -88,7 +88,7 @@ Engine::~Engine() = default;
 
 bool Engine::activate(double sampleRate, int channels) {
     deactivate();
-    if (channels < 1 || channels > 2 || sampleRate < 8000.0) return false;
+    if (channels < 1 || channels > 2 || sampleRate < 100.0 || sampleRate > 1.0e8) return false;
     sr_ = sampleRate; channels_ = channels;
     Impl& m = *impl_;
     m.s32.alloc(kChunk); m.s64.alloc(kChunk);
