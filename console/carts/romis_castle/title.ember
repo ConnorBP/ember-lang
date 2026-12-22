@@ -339,27 +339,11 @@ fn scene_draw_intro() {
     }
 }
 
-// ---- the "TO BE CONTINUED" card: a wing whose cart is not built yet shows it (NEW GAME and CONTINUE go to the Castle hub) ----
-fn tbc_tick() {
-    g_scene_t += 1;
-    if (in_cancel() || (g_scene_t > 30 && in_ok())) {
-        ui_sfx_back();
-        mode_enter(M_TITLE, 0);
-    }
-}
-
-fn scene_draw_tbc() {
-    ui_backdrop();
-    ui_text_shadow_c("TO BE CONTINUED", 52, GLOW, EMBER);
-    ui_text_c("THE CASTLE STILL SLEEPS", 104, FROST);   // below the horizon, clear of the lit windows
-    ui_text_c("A: TITLE", 134, STEEL);
-}
-
 fn ui_scene_tick() {
     if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
         intro_tick();
     } else {
-        tbc_tick();
+        end_scene_tick();      // the ending (hub_rooms_e.ember)
     }
 }
 
@@ -367,6 +351,6 @@ fn ui_scene_draw() {
     if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
         scene_draw_intro();
     } else {
-        scene_draw_tbc();
+        end_scene_draw();
     }
 }

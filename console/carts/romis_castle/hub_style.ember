@@ -147,6 +147,8 @@ fn hub_zone_art(z: i64) {
         kl[54] = 2 as u8;
         kl[55] = 3 as u8;
         kl[56] = 3 as u8;
+    } else if (z == 7) {
+        hub_art_crown();
     } else {
         g_hub_icol = 0;
         hub_art_old();
