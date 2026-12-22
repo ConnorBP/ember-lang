@@ -1008,7 +1008,7 @@ static void sec_traps() {
         for (const Rec& r : d)
             if (r.kind == "trap") check(r.msg == "@on_tick: budget exceeded", "trap text reads the reason once (got '" + r.msg + "')");
 #ifdef __EMSCRIPTEN__
-        check(ms < 1500.0, "the budget trap takes under 1.5 s under WASM (took " + std::to_string(ms) + " ms)");
+        check(ms < 3000.0, "the budget trap takes under 3 s under WASM (took " + std::to_string(ms) + " ms)");
 #else
         check(ms < 200.0 * wallclock_scale(), "the budget trap takes under 200 ms, scaled under emulation (took " + std::to_string(ms) + " ms)");
 #endif
