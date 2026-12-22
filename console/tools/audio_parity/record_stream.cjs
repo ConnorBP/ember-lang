@@ -61,7 +61,7 @@ const ext = cartName === 'before_storm' ? null : Storm;
     const row = [tick, M._ec_stat(0), mf];
     for (let i = 0; i < n * 5; i++) row.push(M.HEAP32[p + i]);
     for (let r = 0; r < n; r++) {
-      const w = M.HEAP32[p + r * 5];
+      const w = M.HEAP32[p + r * 5] & 7;   // field 0: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5.1)
       if (w >= 0 && w <= 4) byWave[w]++;
       if (r < mf) count.cart++; else count.music++;
       if (w === 4 && M.HEAP32[p + r * 5 + 1] === 70 && M.HEAP32[p + r * 5 + 2] === 40 && M.HEAP32[p + r * 5 + 3] === 900) thunder.push(tick);

@@ -26,4 +26,6 @@ include controls/m_norfloor_prism.flab
 include controls/m_noprewarp_howl.flab
 include controls/m_hotdrive_prism.flab
 include controls/m_longring_prism.flab
+include controls/m_trapezoid_prism.flab
+include controls/m_bracketfirst_prism.flab
 include controls/m_noguard_cascade.flab

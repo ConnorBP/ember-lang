@@ -141,8 +141,12 @@ struct Sys {
 
 } // namespace
 
+double env_gain(double lv0, double ramp, double t) {
+    return ramp > 0 ? std::pow(10.0, lv0 * (1.0 - std::min(t / ramp, 1.0)) / 20.0) : 1.0;
+}
+
 bool ode_reference_sine(const std::string& circuit, const ParamMap& eff, std::int64_t rate, int k0, std::int64_t N,
-                        std::int64_t settle, double amp, int sub, std::vector<double>& out, std::string& err) {
+                        std::int64_t settle, double amp, int sub, std::vector<double>& out, std::string& err, double lv0, double ramp) {
     Sys S;
     double drive_db = 24.0, makeup_db = 12.0;
     if (circuit == "howl") { S.kind = Sys::HOWL; S.n = 4; }
@@ -200,7 +204,8 @@ bool ode_reference_sine(const std::string& circuit, const ParamMap& eff, std::in
     for (std::int64_t i = 0; i < nh; ++i) {
         for (int j = 0; j < sub; ++j) {
             const double t = (double(i) * double(sub) + double(j)) * h;
-            const double u0 = ua * std::sin(wi * t), um = ua * std::sin(wi * (t + 0.5 * h)), u1 = ua * std::sin(wi * (t + h));
+            const double u0 = env_gain(lv0, ramp, t) * ua * std::sin(wi * t), um = env_gain(lv0, ramp, t + 0.5 * h) * ua * std::sin(wi * (t + 0.5 * h)),
+                         u1 = env_gain(lv0, ramp, t + h) * ua * std::sin(wi * (t + h));
             S.deriv(s, u0, k1);
             for (int a = 0; a < S.n; ++a) tmp[a] = s[a] + 0.5 * h * k1[a];
             S.deriv(tmp, um, k2);
@@ -212,7 +217,7 @@ bool ode_reference_sine(const std::string& circuit, const ParamMap& eff, std::in
         }
         // the output at the sample instant t = (i + 1) / fs_int, with the input at that instant
         const double tn = double(i + 1) / fs_int;
-        yh[std::size_t(i)] = gout * S.output(s, ua * std::sin(wi * tn));
+        yh[std::size_t(i)] = gout * S.output(s, env_gain(lv0, ramp, tn) * ua * std::sin(wi * tn));
     }
     out.assign(std::size_t(N), 0.0);
     if (q == 0) {

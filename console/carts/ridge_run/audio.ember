@@ -1,4 +1,4 @@
-// RIDGE RUN - original chiptune music (multi-section dynamic drive theme),
+// RIDGE RUN - original chiptune music (one hook, a tune per stage with A/B sections and a slide lead),
 // reactive speed/nitro/fuel intensity layering, engine hum and procedural SFX.
 
 // Short note jingles (Hz), terminated by -1:
@@ -142,56 +142,111 @@ fn tick_engine_audio(gas: bool) {
 }
 
 // @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
-// Original upbeat title tune (D mixolydian, breezy alpine adventure) with organic variation.
+// Title and garage theme (D mixolydian, 112 bpm). The game's hook, a dip and a jump (tonic, step down, drop to the fifth,
+// slide back up), stated at an easy pace; section view is the calm half. The title previews crater and basalt by moving
+// the whole tune to lydian or phrygian, so the chords keep to the degrees that work in all three modes.
 fn tune_title() {
-    music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
-lead   4.5.7.9.8.7.5.4.|2.4.5.7.5...4...|4.5.7.a.9.7.5.4.|5.4.2.0.0.......
-bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.......
-arp    3...............|3...............|3...............|3...............
-drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.4.62..
-chords 0630
-vary lead every 4 for 4 mode ornament seed 5101
-vary drums every 4 for 2 mode fill seed 5113
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 9 glide 140
+lead   7..6..4~7.......|....a.8.....----|5..4..2~5.......|....3.8.....----|7..6..4~9.....8.|a.......8...----|8...7.5.....4..~|6.........------
+bass   r.....r.f...o...|r.....r.t...r.--|r.....r.f...t...|r.....f.o...f.--|r.....r.f...o...|r.....r.t...f...|r...f...o...f.t.|r.....t.f...----
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...--------
+drums  1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.4.|1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.22
+chords 06510616
+vary bass every 16 for 16 mode ornament seed 5107
+vary drums every 15 for 1 mode fill seed 5113
+section view tps 8 key D mode mixolydian lead triangle 6
+lead   2.......5.....4.|6......~8...----|9.....8.7.......|4..~7.......----|2.......5...--4.|6......~a...8...|....5...--3.5..~|6.......3...----
+bass   r.......f.....t.|r.......t.......|r.....f.o.......|r...f...o...f...|r.......f.....t.|r.......t.....r.|r...f...o...f...|r.......f...----
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...2.4.
+chords 56005616
+vary drums every 15 for 1 mode fill seed 5119
+order  main:8 view:8
     """);
 }
 // @tune title end
 
 // @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// Multi-stage dynamic driving theme: main (Alpine), crater (Low-Grav), basalt (Volcanic).
+// Alpine Ridge (G mixolydian, 150 bpm), 32 bars: main (the hook in a 3-3-2 rhythm, answered by a run up to a crest and a
+// tumble down the far side), open (the same rhythm twice as slow, a soaring line over rolling octaves), main again, and
+// coast (the bass takes over and the lead rests).
 fn tune_drive() {
-    music(r"""tune drive tps 6 key G mode mixolydian lead square 4
-lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
-bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.r.f.r.|r.r.f.r.o.f.t.r.
-arp    2...............|2...............|2...............|2...............
-drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.62..
-chords 0634
-vary lead every 4 for 4 mode motif seed 6203
-vary drums every 4 for 2 mode fill seed 6217
-vary bass every 8 for 4 mode drift seed 6229
-section crater tps 7 key D mode lydian lead triangle 6
-lead   4...7.9.b...9.7.|6...4.6.7...4...|7...9.b.d...b.9.|7.6.4.2.4...0...
-bass   r.......o...f...|r.......t...f...|r.......o...f...|r...f...o...r...
-arp    3...............|3...............|3...............|3...............
-drums  1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2.4.6...
-chords 0134
-vary lead every 4 for 4 mode ornament seed 6311
-vary arp every 8 for 2 mode drift seed 6323
-vary drums every 4 for 2 mode fill seed 6337
-section basalt tps 5 key E mode phrygian lead saw 5
-lead   0.1.3.4.7.4.3.1.|3.4.5.7.8...7.4.|7.8.a.8.7.5.4.3.|4.3.1.0.4...0...
-bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.r.f.r.o.f.t.|r.f.o.f.t.f.r.o.
-arp    2...............|2...............|2.......3.......|2...............
-drums  5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.4.5.1.2.6.|5.2.6.2.3.2.626.
-chords 0134
-vary lead every 4 for 2 mode motif seed 6421
-vary drums every 4 for 2 mode fill seed 6449
-vary bass every 8 for 4 mode drift seed 6469
+    music(r"""tune drive tps 6 key G mode mixolydian lead pulse 10 glide 90
+lead   7..6..4~7.......|..8.a..~d.....--|c..b..9~c.......|..b.9...4...----|7..6..4~9.......|..b.9..~e.....--|e...c.a...--8..~|a...8.6...------
+bass   r..r..f.o...f.t.|r..r..r.t...r...|r..r..f.o...f.t.|r...o.r.f...r.t.|r..r..f.o...f.t.|r..r..f.r...t...|r...f.o...f.t.r.|r...t.r...------
+arp    --2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--------
+drums  5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.1.4.5.6.2.|5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.5.2...2.22
+chords 06300536
+vary bass every 16 for 16 mode ornament seed 6229
+vary drums every 7 for 1 mode fill seed 6217
+section open tps 6 key G mode mixolydian lead square 4 glide 120
+lead   9.....b.....c..~|e.......c...--a.|b.....9.....4..~|8.......a...----|9.....b.....c..~|e.....d.c...--a.|d.....c.a...8..~|b.......4...----
+bass   r...r.f.r.r.t.f.|r.f.o.f.r.f.t.r.|r.f.o.f.r.f.o.t.|r...r.t.r.r.t.r.|r...r.f.r.r.t.f.|r.f.o.f.r.f.t.f.|r...r.t.r.r.t.r.|r.f.r.t.f...r.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.26|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.4.5.2.6.22
+chords 53065364
+vary bass every 32 for 32 mode ornament seed 6247
+vary drums every 7 for 1 mode fill seed 6263
+section coast tps 6 key G mode mixolydian lead triangle 6 glide 140
+lead   ----------------|----------4.7.9.|a......~c.......|....a...--------|----------------|----------9.7.4.|6......~8.......|b.....a.8.6.----
+bass   r..r..--f..o..f.|r..r..--t...r...|r..r..--f..o..f.|r..r..--t...f...|r..r..--f..o..f.|r..r..--t...f.r.|r.....r.t.....r.|r...f...o...f.t.
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|2...............|2...............
+drums  5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.6...4.4.|5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.2.4.2.22
+chords 00330064
+vary bass every 32 for 32 mode ornament seed 6271
+order  main:8 open:8 main:8 coast:8
     """);
 }
 // @tune drive end
 
+// @tune crater begin  gen=1 mood=wistful seed=3 rolls=0.0.0.0.0
+// Low-Grav Crater (D lydian, 129 bpm), 16 bars: main floats the drive hook at half speed, climbs to the raised fourth and
+// makes one slow octave jump; hover plays the hook at its own speed, up where the air is thin.
+fn tune_crater() {
+    music(r"""tune crater tps 7 key D mode lydian lead triangle 6 glide 200
+lead   7.....6.....4..~|8...........----|9.....8.....6..~|a...........----|b.......9...--4.|5......~c.......|....9...7...5..~|3.......1...----
+bass   r.....o.....f...|r.....o...f.....|r.....o.....f...|r.....o...t...--|r.....f...o.....|r.......o.......|r.....f.....t...|r.....o...f...--
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
+drums  1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..4.2..4.2..
+chords 01210151
+vary bass every 16 for 16 mode drift seed 6311
+section hover tps 7 key D mode lydian lead triangle 6 glide 160
+lead   7..6..4~7.......|....8.a.....----|7..6..4~9.......|....a.c.....----|c......~9.......|..8.9...6...----|5..~8......~a...|....8...6...----
+bass   r..r..f.o.......|r.....f...o...--|r..r..f.o.......|r.....f...t...--|r.......f.......|r.....f...o.....|r...f...o...f...|r.....t...f...--
+arp    3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...............|3.......--------
+drums  1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...2.2.
+chords 01015214
+vary drums every 15 for 1 mode fill seed 6337
+order  main:8 hover:8
+    """);
+}
+// @tune crater end
+
+// @tune basalt begin  gen=1 mood=tense seed=4 rolls=0.0.0.0.0
+// Basalt Bridge (F# phrygian, 180 bpm), 16 bars: main is a low half-time riff, the hook with its step turned up to the flat
+// second and a tritone drop, answered by growls an octave down; surge puts long moaning slides over a galloping bass.
+fn tune_basalt() {
+    music(r"""tune basalt tps 5 key F# mode phrygian lead saw 6 glide 70
+lead   7..8..4~7.......|..--0.0.1...0...|8..9..5~8.......|..7...4.....----|7..8..4~7.......|..--a..~c.......|c..b..8~a.......|--0.0.1.0...----
+bass   r..r..r.o...--r.|r...r.r.f...r...|r..r..r.o...--r.|r.r.--r.f...r.t.|r..r..r.o...--r.|r.r.--r.o...f.t.|r..r..r.t...f...|r.r.r.f.r...----
+arp    2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|----------------
+drums  5..1..1.6...4.1.|5...5.5.6...5...|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.5.4.6...2.22
+chords 00100310
+vary bass every 16 for 16 mode drift seed 6469
+vary drums every 7 for 1 mode fill seed 6449
+section surge tps 5 key F# mode phrygian lead saw 6 glide 110
+lead   b..........~c...|....b...8...----|9......~b......~|c.......8...----|a..........~c...|....b...9...----|8......~c......~|d...c.8.....----
+bass   r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rrf.rro.rrf.rr|r.rrf.rrt...f...|r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rro.rrf.rro.rr|r.rro.rrf.t.f...
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.5.1.6.2.|5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.6.2.6.22
+chords 01213211
+vary drums every 7 for 1 mode fill seed 6473
+order  main:8 surge:8
+    """);
+}
+// @tune basalt end
+
 fn reset_dyn_music_cache() {
-    g_mus_sec = -1;
     g_mus_arp = -1;
     g_mus_drm = -1;
     g_mus_tps = 0;
@@ -213,22 +268,22 @@ fn sync_title_music() {
     }
 }
 
-// Drive section, arp/drums intensity layers & smooth tempo from live vehicle state.
+// Each stage has its own tune; a run never changes stage, so the choice is made once, when the run starts.
+fn set_stage_tune() {
+    if (g_stage == STG_CRATER) {
+        tune_crater();
+    } else if (g_stage == STG_BASALT) {
+        tune_basalt();
+    } else {
+        tune_drive();
+    }
+}
+
+// Arp/drums intensity layers & smooth tempo from live vehicle state.
 fn sync_dynamic_music() {
     if (g_mode != M_PLAY || g_paused) { return; }
 
     let stg: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
-    if (stg != g_mus_sec) {
-        g_mus_sec = stg;
-        if (stg == STG_CRATER) {
-            music_section("crater", 0);
-        } else if (stg == STG_BASALT) {
-            music_section("basalt", 0);
-        } else {
-            music_section("main", 0);
-        }
-    }
-
     let spd: i64 = abs_i64(g_vx);
     let high_act: bool = g_boosting || g_turbo_t > 0 || spd >= 1100 || g_air_frames >= 22;
     let mid_act: bool = spd >= 480 || g_air_frames >= 8;
@@ -270,7 +325,7 @@ fn music_for_mode() {
         tune_title();
         sync_title_music();
     } else if (g_mode == M_PLAY) {
-        tune_drive();
+        set_stage_tune();
         sync_dynamic_music();
     } else {
         music_stop();

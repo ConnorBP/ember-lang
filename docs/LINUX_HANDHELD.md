@@ -154,7 +154,7 @@ Everything else still works; only the looks are missing, and `F3` then prints `d
 
 The window around the screen is a drawn Ember Pocket console, rasterised by the integer-only, SDL-free code in `console/shell/` (so it is identical on every CPU). It has two modes:
 
-- **`handheld`**: the console body is placed so its screen well holds the integer-scaled screen. Nothing costs a scale step (R36S `640x480` still gets `3x`). Art that does not fit is clipped, the body is cropped below the bezel, there is no controls band, and the top stripe (LED, name, lines) is drawn only if it fits whole.
+- **`handheld`**: the console body is placed so its screen well holds the integer-scaled screen. Nothing costs a scale step (R36S `640x480` still gets `3x`). Art that does not fit is clipped, the body is cropped below the bezel, there is no controls band, and the top stripe (LED, name, lines) is drawn only if it fits whole. With the status bar on (the default, next section) there is no body art at all: a flat bezel, the picture, and the bar above it.
 - **`full`**: the portrait phone shell with the d-pad, A/B, START/SELECT, MENU and `?` controls, fitted to the window like the web `?embed=1&shell=1` page. It needs a window that fits a shell with at least 2 pixels per screen cell; smaller windows fall back to `handheld`.
 
 A bare letterboxed screen (no art) is the automatic fallback with `--fit`, when the integer scale is not usable, or when every margin is under 2 px. The border art is only a frame: the screen pixels and every `fb_fnv` are unchanged by it.
@@ -179,6 +179,17 @@ WINDOW border=full mode=full size=1080x1920 cells=5 screen=140,423,800,720 shell
 
 `--dump-screen-state PATH` writes the final screen state (46,158 bytes: `EPSS`, version, look, ladder level, Calm flag, flash gain, backlight level shown, the indices, the light plane and the palette), which `console/tests/pocket_display_gl_test.cpp --compare-window` uses to rebuild the expected window.
 
+### The status bar (`--status`)
+
+With `--border handheld` the free rows go above the picture instead of below it, and one row of indicators sits there: the LED, the running game's name (the `EMBER POCKET` wordmark in the launcher), the red and amber stripe, then the time, Wi-Fi and the battery. Design, mockups and the numbers: `docs/planning/plan_STATUS_BAR.md`.
+
+- **720x720 (ANS13):** the picture stays 640x576 and moves from (40, 72) to (40, 104): an even 40 px of bezel left, right and bottom, a 104 px bar on top. Other sizes follow one rule (plan 1.2). A wide window with no room above (1280x720) gets only the time, Wi-Fi and battery in the top corner of the right margin; 960x720 has no room and is unchanged.
+- **Colour means attention.** Everything normal is one grey-blue. The battery turns amber with its number at 20% or less, and ember orange with a slow pulse (the only animation; steady with `--calm`) at 10% or less. A thermometer appears at 80 C (gone below 75 C). The LED turns amber for a second while a game saves, and while the Market downloads. Wi-Fi is three arcs when the link is up and a ghosted, crossed-out mark when it is not (also while the USB dongle is gone). On the charger the battery shows a bolt. The clock is hidden until the system clock has been set (year 2024 or later).
+- **Readings** come from a worker thread (`console/native/pocket_status.hpp`): `/sys/class/power_supply/*` (battery capacity, charger), `/sys/class/net/*/operstate` of a Wi-Fi interface (found again on every poll, under any name), `/sys/class/thermal/*/temp`, and `localtime`. No process is started and no interface address or network name is ever read. The main loop does one atomic load per frame and uploads a small rectangle only when something changed; the row costs nothing while nothing changes. Wi-Fi signal strength (needs nl80211) and a volume gauge are later stages.
+- **`--status on|off`** (and `EMBER_POCKET_STATUS=on|off`; the command line wins, a bad `--status` exits 2, a bad variable warns and is ignored). Default on. It applies only when the requested border is `handheld`: `--border full`, `--fit` and the bare screen keep their pixels, and `--status off` gives exactly the pixels of the plain handheld border (the goldens `160184cc` and `478530a7`).
+- **12 or 24 hours:** `EMBER_POCKET_CLOCK=12|24`, else the system locale's time format, else 24-hour. The ANS13 launcher also turns on 12-hour time when EmulationStation's `ClockMode12` is true in its `es_settings.cfg` (that key name is an assumption, to be confirmed on the device).
+- **Tests:** `EMBER_POCKET_STATUS_ROOT=DIR` replaces every source (files under `DIR/sys/class/...`, and `DIR/clock` holding `14:32`, or `2:32 12`). Headless runs without it use no readings, so a `--dump-window-ppm` never depends on the machine or the hour. The `WINDOW` line ends with `bar=X,Y,W,H` (the row's rectangle) when the bar is on. `EMBER_POCKET_STATUS_TRACE=1` prints a `STATUS upload x,y,w,h` line per row upload (the windowed run only).
+
 ### Mouse and touch in `full`
 
 In `full` mode the drawn controls work with the mouse and with touch screens; `handheld` and the bare screen ignore pointers. The hit test is the same code the tests check against the web shell (`console/shell/shell_layout.hpp`).
@@ -195,7 +206,12 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 
 | Ember Pocket | Handheld / GameController | Keyboard Fallback |
 | --- | --- | --- |
-| D-Pad | D-Pad or Left Analog Stick | Arrow keys or `WASD` |
+| D-Pad | D-Pad or Left Analog Stick (past 12,000 of 32,767) | Arrow keys or `WASD` |
+| Left stick (`stick(0, ..)`) | Left analog stick, -127..127 after a deadzone (default 4096 raw, `EMBER_POCKET_STICK_DEADZONE` overrides) | `W A S D` |
+| Right stick (`stick(1, ..)`) | Right analog stick | Arrow keys |
+| **X** / **Y** (buttons 8, 9) | `X` (west) / `Y` (north) | `C` / `V` |
+| **L1** / **R1** (buttons 10, 11) | Shoulders | `Q` / `E` |
+| **L2** / **R2** (buttons 12, 13) | Triggers (digital on the ANS13; an analog trigger counts past half travel) | `R` / `F` |
 | **A** | South (`A`) | `Z`, `J`, or `Space` |
 | **B** | East (`B`) | `X` or `K` |
 | **Start** | `Start` | `Enter` |
@@ -204,8 +220,10 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 | Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
-| Cycle the screen look (off, crisp, soft, glow) | Hold **L1 + R1** together (one step per press of the pair) | `F3` |
+| Cycle the screen look (off, crisp, soft, glow) | **L1 + R1** pressed together: both down within 6 ticks of each other, one step per press of the pair. A cart can see the first shoulder for up to 6 ticks, and neither shoulder after the chord until both are released | `F3` |
 | Click / touch the drawn controls | -- | `full` border only (see above) |
+
+Pad diagnostics (plan_CONSOLE_STICKS 5.3, 5.6): at start-up and on every hot-plug the app prints `PAD name="..." guid=... path=controller|raw-ans13|raw-generic dz=4096` (not with `--quiet`). The raw-joystick fallback knows the ANS13 ("play_joystick": A b0, B b1, Y b2, X b3, L1 b4, R1 b5, L2 b6, R2 b7, Select b8, Start b9, left stick a0/a3, right stick a2/a1); any other raw pad keeps the old guess (hat 0, A b0, B b1, Select b6, Start b7, left stick a0/a1). `EMBER_POCKET_PAD_LOG=1` prints `PADRAW a0=.. a1=.. min=[..] max=[..]` once a second, which is how to measure a pad's drift at rest. `--input "t:mask[:lx:ly:rx:ry],..."` scripts the sticks too (mask bits 0..13, axes -127..127, used as is).
 
 ## Audio timing
 

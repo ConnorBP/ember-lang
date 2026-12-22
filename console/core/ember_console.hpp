@@ -39,6 +39,14 @@ constexpr int kMaxSpriteDim = 32;
 constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call window
 constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
 constexpr int kAudioFields = 5;
+// Audio record field 0 (plan_MUSIC_SLIDE 5.1): bits 0-2 the wave (0..4); the music sequencer's lead records may add
+// slide flags above it. Cart tone/beep records never carry flags. Every reader masks the wave with kAudioWaveMask.
+constexpr int kAudioWaveMask = 7;
+constexpr int kAudioHold = 8;                       // slurred onward: hold the peak past ms until continued, else release at ms + 60 ms
+constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
+constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
+constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
+constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;
@@ -63,6 +71,13 @@ bool validate_native_shapes(std::string* why);
 // Every native name of the sandbox table (console natives plus ext_math) / the console natives only.
 std::vector<std::string> registered_native_names();
 std::vector<std::string> console_native_names();
+// Natives of the table whose entry point is not a NativeShim (must be exactly the ext_math names: pure C-linkage
+// <cmath> and integer wrappers that cannot throw or allocate).
+std::vector<std::string> unshimmed_native_names();
+// Tests only: also register `debug_throw(mode: i64) -> i64` in the native table of the NEXT compile. Mode 0 throws
+// std::runtime_error("test throw"), 1 throws an int, 2 throws std::bad_alloc, 3 charges 5000 units and raises an
+// OutOfMemory pending trap "test pending" without throwing. Off by default; carts cannot reach it while it is off.
+void set_test_natives(bool on);
 // Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the core's own size check).
 int load_source(const char* src, size_t len, int flags);
 // "ADDR_HEX SIZE NAME" per JIT function of the current module (empty on the interpreter): the symbol map of
@@ -72,6 +87,23 @@ std::string jit_code_map();
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();
 int jit_module_functions();
+// Tests only: turn CodeGenCtx::native_budget_recheck off (true = on, the default) for the NEXT JIT compile, to prove the
+// RC58 fixtures exercise the check and that run_slot's pending-trap backstop still traps without it. No-op on the web.
+void set_jit_native_recheck(bool on);
+// Per-call interpreter fallbacks: how many calls of a JIT module ran on the interpreter because the per-call stack check
+// failed (a host calling from a private or much deeper stack), and the first reason. Not an ec_stat selector (17 is
+// pinned as unknown). 0 and "" on the web.
+uint64_t jit_call_fallbacks();
+const char* jit_call_fallback_reason();
+void reset_jit_call_fallbacks();
+// The native-stack rule of the JIT (plan 4.6.3), pure: a call tree of `depth` calls of at most `max_stack_bytes`
+// each, the host native reserve and (at load only) a 64 KiB slack must fit `headroom` bytes. false with `reason` =
+// "stack: headroom unknown" for SIZE_MAX, else "stack: need N KiB, headroom M KiB". false with "built without a JIT"
+// on builds with no JIT.
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason);
+// The slack the most recent real stack check used: after a JIT load it is the load-time slack (64 KiB), after a per-call
+// check 0. 0 on builds with no JIT.
+size_t jit_last_stack_slack();
 }  // namespace debug
 
 }  // namespace ember::console
@@ -85,6 +117,8 @@ EC_API const uint8_t* ec_framebuffer(void);
 EC_API char* ec_src_buffer(int len);
 EC_API int ec_load(int len, int flags);
 EC_API int ec_tick(int buttons);
+// One tick with the full input: buttons bits 0..13, then left and right stick X/Y (each clamped to -127..127).
+EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
 EC_API void ec_set_seed(int seed);

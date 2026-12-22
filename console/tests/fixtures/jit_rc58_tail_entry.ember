@@ -1,0 +1,11 @@
+// RC58, tail position in @entry: cls exhausts the setup budget right before `return 1`. Run with a setup budget of 1000.
+@entry
+fn boot() -> i64 {
+    cls(2);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    pset(1, 1, 1);
+}

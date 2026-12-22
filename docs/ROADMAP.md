@@ -1367,6 +1367,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
+| 15 | Ember Pocket carts on the native JIT (user decision 2026-12-20: "They NEED TO USE JIT"): Stages 0-1 merged (PR #70); Stage 2 (post-native budget and pending-trap checks, noexcept shims), the review follow-ups and Stage 5 (JIT default natively, trust-based backend choice, quarantine marker, PERF lines, backlog clamp) | `docs/planning/plan_CONSOLE_JIT.md` | done on `feat/console-jit-default`; open: the ANS13 device run, macos-arm64 CI, D1, Stage 4, Stage 6 (see the "Carts on the JIT" status in the ANS13 section) |
 
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
@@ -2300,10 +2301,36 @@ x86) remain documented above rather than queued here.
    - **Done when:**
      - all three carts above fit the 16.7 ms budget on the ANS13;
      - every console test passes with both the JIT and the interpreter.
-   - **Open after Stage 0+1 review (2026-12-21):** macos-arm64 CI green for `console_headless_jit`,
-     `console_run_backend` and `console_cart_cmp_script` before merge; Stage 2 tail-position RC58 fixtures and a
-     `pending_trap` check in `run_slot`; count per-call interpreter fallbacks (`console_run --backend jit` exits 3)
-     plus ~64 KiB load-time stack slack; scale wall-clock test limits by an emulation flag, not `__aarch64__`.
+   - **Status (2026-12-21, branch `feat/console-jit-default`):** Stages 0 and 1 merged (PR #70). Stage 2 and Stage 5 are
+     done on the branch, plus the PR #70 follow-ups; `docs/planning/plan_CONSOLE_JIT.md` has the deviations.
+     - Stage 2: `native_budget_recheck` after every native in both emitters (pending trap, then `budget <= 0`);
+       `pending_trap_flag` in the `context_t` POD prefix with one writer API; `NativeShim` noexcept wrappers on every
+       console native; the RC58 tail fixtures (no expected-fail left); the `run_slot` pending-trap backstop.
+     - Follow-ups: per-call fallback counter (`console_run --backend jit` exits 3), 64 KiB load-time stack slack, lerp
+       in the float parity pin, headless sections renumbered 47/48, `prof_symbolize` names.
+     - Stage 5: the native frontends and `console_run` default to the JIT, chosen per load at one choke point;
+       community and unreadable-record Market carts stay on the interpreter; the `jit.booting` / `jit.crashed` /
+       `jit_quarantine.txt` marker (two strikes quarantine a cart+source until the build changes, `--jit-retry`);
+       `EMBER_POCKET_PERF=1` PERF and PERF_SUMMARY lines; the frame loop drops the catch-up backlog beyond one tick,
+       which closes the audio item (5) below.
+     - Review 2: the Market record file is escaped and validated (version `[0-9A-Za-z.+-]{1,16}`), never rebuilt from an
+       unparsable file, fsynced, and its provisional write is checked; the shim registry is filled from the shim itself;
+       the 64 KiB slack is pinned through the load path. Still open: a signature re-check at load instead of the
+       installer-written `official` flag (TODO.md, "Market record integrity").
+     - Review 3: the launcher retries a start that died with a signal (status above 128) or left `jit.crashed` once with
+       the same options before dropping audio; `jit.booting` carries the writer's pid and start time and a marker whose
+       process is still running is not a crash (a second instance); plan text fixed. Left as they are: the quarantine
+       list is never removed so each start hashes the executable (about 30 ms on x64, not a bug), the native Market
+       client hides catalog versions the core and the web still list, and the fallback counter is not atomic.
+     - **Open:** the device run on the ANS13 (p99 under 8 ms with `EMBER_POCKET_PERF=1`; the user plays); macos-arm64 CI
+       green before merge, and the macOS `ucontext` use in `console_run --test-private-stack` is unverified; D1 (the user
+       decides when community Market carts may use the JIT) and Stage 4 (reserved script stack, K1 check, fuzz); Stage 6
+       (CI, device scripts, gate-2 `--units-trace` and a second `std` input); a deterministic JIT hang alternates
+       hang, interpreter, hang across boots instead of being quarantined (no fault, so no crash record; the options are
+       counting two stale markers as a strike, or keeping the rule); no replacement for `test_live_run.sh`
+       (`pocket_display_e2e` and `pocket_backends_e2e` cover the windowed binary and the shared backend code); the
+       duplicate headless section 5 (not renumbered); Market item (4), shipping the JIT build as the packaged port,
+       follows the device run.
 4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
    maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
    whether the 4-ticks-per-frame catch-up rule should change.
@@ -2553,6 +2580,8 @@ The spike reports ticks and units per frame at each resolution and view distance
 5. The L1+R1 screen-look chord must keep working without stealing single shoulder presses from carts.
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
+**Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
+
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
 
 ## Filter Lab and Classic Filter Models (user-requested 2026-12-21)
@@ -2568,7 +2597,7 @@ The user, 2026-12-21: "You know what else we need, I think, is filter emulation 
 
 **Status (2026-12-22, branch `feat/filter-lab`): F1 to F4 are built.** `examples/filters/` holds Howl (the MS-20's Classic and Late characters, LP, 6 dB/oct HP, series), Cascade (transistor ladder: LP24, LP12, BP12, HP24, `Comp`), Prism (SEM-style SVF: LP/notch/HP morph and BP) and Squelch (TB-303 diode ladder, `Comp`, `Thin`), each one self-contained VST script (assembled from `examples/filters/parts/` by `assemble.sh`), trapezoidal and zero-delay-feedback, with the circuits' nonlinearities, 1x or 2x oversampling and per-sample smoothing, and each with a lab spec (`howl.flab` and so on) that passes at the quick tier against closed-form circuit models (response within 0.05 dB and 0.5 degrees, -3 dB points, slopes, resonance, self-oscillation pitch, THD, compression, DC, torture, denormals, zipper, glide, block, channel, reload and rate invariance). New lab pieces: checks `selfosc`, `nonosc`, `compress`, `contrast`, `alias`; `render` and `design-halfband`; five filter mutants. Listening renders (saw bass line through a slow cutoff sweep at low, medium and high resonance for every filter, plus the MS-20 driven into its scream) and a response contact sheet are in `/home/connor/music_work/filters/`. Deviations and findings (2x oversampling only, no CV, Howl Classic and Prism alias above the plan's -50 dB at 48 kHz, zipper pinned at -46 dB, 14 of the plan's mutants not built) are in `docs/planning/plan_FILTER_LAB.md` section 10. The integration into the console's music (stage I) waits for the user's listening verdict and D1-D4.
 
-**Review fixes (2026-12-22, branch `feat/filter-lab`).** (1) Prism under heavy drive emitted non-harmonic junk that its own circuit does not make (-3.5 dB at the gated point against the circuit's -84.7 dB; the plan had recorded it as aliasing and named 4x oversampling as the remedy, which was the wrong diagnosis: it is the trapezoidal step against the flat-topped integrator saturators). Prism's drive is now bounded to +4 dB (-123.6 dB at Quality 0, -93.9 dB at Quality 1 at the gated point), the plan section 10 and the spec comment are corrected, and the vacuous `alias` pin (`x,-15`) is replaced by `-60`. (2) New check `nlref`: the large-signal ground truth, each circuit's equations integrated by RK4 (`tools/filter_lab/ref_ode.cpp`), compared with the script at Drive 1 by non-harmonic energy, peak and fundamental; validated against the analog models in the selftest; all four filters gated on it; mutant `m_hotdrive_prism` (the former drive) fails it. (3) `nonosc` windows scale with T60 and the printed target is the gate; mutant `m_longring_prism`. (4) A non-finite input sample no longer poisons the filters for good (input and output guards in the shared glue; new check `nonfinite`; mutant `m_noguard_cascade`). (5) The plan's sections 0, 6.3, 6.5 and 10 note 4 now say that bit-exact parity holds for the cores given `fx_g` only.
+**Review fixes (2026-12-22, branch `feat/filter-lab`).** (1) Prism under heavy drive emitted non-harmonic junk that its own circuit does not make (-3.5 dB at the gated point against the circuit's -84.7 dB; the plan had recorded it as aliasing and named 4x oversampling as the remedy, which was the wrong diagnosis: it is the trapezoidal step against the flat-topped integrator saturators). Prism's drive was bounded to +4 dB (-123.6 dB at Quality 0, -93.9 dB at Quality 1 at the gated point; item (6) found the cause was the step, not the level, so the bound is now only the level the circuit reference is gated at, `FX_DRIVE_DB`), the plan section 10 and the spec comment are corrected, and the vacuous `alias` pin (`x,-15`) is replaced by `-60`. (2) New check `nlref`: the large-signal ground truth, each circuit's equations integrated by RK4 (`tools/filter_lab/ref_ode.cpp`), compared with the script at Drive 1 by non-harmonic energy, peak and fundamental; validated against the analog models in the selftest; all four filters gated on it; mutant `m_hotdrive_prism` (the former drive) fails it. (3) `nonosc` windows scale with T60 and the printed target is the gate; mutant `m_longring_prism`. (4) A non-finite input sample no longer poisons the filters for good (input and output guards in the shared glue; new check `nonfinite`; mutant `m_noguard_cascade`). (5) The plan's sections 0, 6.3, 6.5 and 10 note 4 now say that bit-exact parity holds for the cores given `fx_g` only. (6) Second review (2026-12-22): Prism at Quality 0 latched into a full-level oscillation after one click at a high Cutoff (the circuit and Quality 1 decay), and hot input still made junk; the cause is the plain trapezoid against the flat-topped saturators (an exact nonlinear solve latches too), fixed in the core by a discrete-gradient (energy-conserving) step with no change to the small-signal response; new check `decay` (impulse then silence, Quality 0 and 1, Cutoff to 20000, kicks 1 and 4, 44.1 and 48 kHz), `nlref` widened to Cutoff 12000 to 15000 and above 0 dBFS, mutant `m_trapezoid_prism`; what stays off the gates (Quality 0 hot-peak overshoot from the prewarped slew, the circuit's jump resonance at 0 dBFS, Quality 1 Cutoff 15000 above 0 dBFS at -49 dB against a -50 gate) is in plan section 10. (7) Third review: Prism's Newton loop clamped to the bracket before it tested for convergence, so a step that rounded to zero was thrown away and the loop bisected for 18 to 40 iterations (5 to 12 times the cost, over real time at 96 kHz Quality 1, a noise floor on silence); it now tests convergence first (2 to 3 iterations on average, exact zero on silence), with new check `silence` and mutant `m_bracketfirst_prism`, and the filter_lab CTest timeout is back to 300 s. Quality 0 at Cutoff 12000 to 15000 with a strong or high tone makes junk its circuit does not (plan section 4.3): a two-steps-per-sample fix was tried and rejected, so it is documented (core, head, `prism.flab`) and printed as `nlref gate=0` rows. `nlref` gained `ramp`/`lv0`/`settle_s` (the jump resonance is gated per branch: the script reaches both of the circuit's responses) and `gate=0`.
 
 **Order:** L0 (shared runner), L1 (the lab, controls and mutants), F1 Howl, F2 Cascade, F3 Prism, F4 Squelch, R (full reports, device instruction counts, renders to the user), then I (integration, its own plan) after the user's decisions.
 
@@ -2588,3 +2617,79 @@ The user, 2026-12-22: "I want you to bundle all of our cool filters we made into
 ## Filter plugin build status: Cinderbox P0 to P2 (2026-12-22)
 
 Branch `feat/filter-plugin`; details in `docs/planning/plan_FILTER_PLUGIN.md` ("Build status"). Done: the ahead-of-time generator `ember_aot` (bit-identical to the JIT on Linux x64, Windows x64 and macOS arm64, CI), the combined plugin `Cinderbox` (four filters, two slots in series, 54 parameters with fixed ids, state, click-free switching, constant latency 134), the shared window shell with Win32, Cocoa and X11 backends and a test screen, the output safety stage (guard, limiter, DC servo, runaway guard), the test host `plugin_host` and its own CI workflow (Windows, macOS arm64, Linux, sanitizers). Open: Intel macOS needs x86-64 entry thunks in `src/` (advisory job); the menu as an Ember script and presets (P2 remainder), the code side (P3), the speed gate (P4), real-host hand tests in Cakewalk, Cubase and FL Studio, the macOS hardened-runtime result, the second plugin (instrument) on the same shell.
+
+## Ember Pocket: a Status Bar on the Handheld Screen (user-requested 2026-12-22)
+
+The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game player, there's a gap bar at the bottom. Instead of that, I would like that gap to be at the top and have indicators for battery and Wi-Fi, along with the time if possible, and whatever else you think might be good for a status bar. Make them sleek, subtle, and stylish".
+
+**Design:** `docs/planning/plan_STATUS_BAR.md` (branch `feat/handheld-status-bar`), with mockups in `/home/connor/romi_work/statusbar/`.
+
+- **Layout.** On the ANS13 the picture stays 640x576 at 4x and moves from (40, 72) to (40, 104). The bezel is then 40 px on the left, right and bottom, and one 104 px bar sits at the top. The strip at the bottom and the cropped bezel art go away. Other sizes follow one rule. Where there is no room above (1280x720), the readouts go to the corner of the right margin; with no wide margin either, nothing changes.
+- **The row.** LED, the running game's name (the wordmark in the launcher), the stripe, the time, Wi-Fi, battery. It is thin type at the panel's own resolution, so it never looks like a game's own readouts. Colour appears only for warnings: battery at 20% and 10%, and heat.
+- **Cost.** A worker thread reads the system files and draws the row. The main loop does one atomic load per frame and a small upload when something changed. No process is started.
+- **Options.** On by default for `--border handheld`; `--status off` gives today's pixels. The full border and the bare screen do not change. `EMBER_POCKET_STATUS_ROOT` lets tests fake every reading.
+
+**Done 2026-12-22 (stage 1, branch `feat/handheld-status-bar`):** the layout rule (`status_geometry` in `console/shell/shell_layout.hpp`), the flat bezel and the row (`console/shell/status_bar.hpp`), the sampler and the worker thread (`console/native/pocket_status.hpp`), `--status on|off`, `EMBER_POCKET_STATUS`, `EMBER_POCKET_CLOCK`, `EMBER_POCKET_STATUS_ROOT`, the Market's `busy()` for the LED, the launcher variables, docs (`docs/LINUX_HANDHELD.md`, `tools/ans13/README.txt`), and tests: `pocket_shell_test` (layout table and sweep, pixels, partial redraw for every pair of states, goldens in both palettes, the sampler on fake roots, the worker), `test_headless.sh` (sb640, sb720, sb1280 goldens headless and through SDL, `--status` precedence, off is today's pixels), `test_display_gl.sh` (the bar through the shaders and a change while the picture stands still), `test_qemu_oldglibc.sh` (old glibc). Not done: the JS oracle vectors for the status layout, and the `shell_spec.json` block (constants are in the header).
+
+**Stages:**
+1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs. (Done, see above; the device look is still to do.)
+2. Wi-Fi strength through nl80211, only if the ANS13's drop log shows that asking for it does no harm to the USB dongle.
+3. A volume gauge in the stripe, from ALSA mixer events, after the mixer control has been identified on the device.
+
+## Ember Pocket Music: a Smooth Slide Lead and New Cinder Run Melodies (user-requested 2026-12-21)
+
+1. **The request (verbatim).** "I want our music engine to have a smooth slide type of synth. I believe our cinder run lead could benefit from that because it just sounds like an amateur playing up and down the scale constantly at the moment."
+2. **Plan:** `docs/planning/plan_MUSIC_SLIDE.md` (branch `feat/music-slide-lead`, worktree `/home/connor/ember-lang-music`).
+   - **Status 2026-12-21:** stages S0 to S6 are built on the branch (sequencer, twin, both synths, Music tool, docs; plan 17 has the numbers). Not done: S5's C++ parity checks and reference file, and S7 (vibrato).
+   - **Status 2026-12-22:** S8 is composed: Cinder Run's new title, chase and vault leads (plan 17 has the leads, the 12.1 numbers and the render paths). It waits for the user's listening (decisions U1-U5); the before and after renders are in `/home/connor/music_work/`.
+3. **Diagnosis** (plan 1, measured 2026-12-21):
+   - Every lead note is a fresh pluck. It ends 20 ms before the next step and decays from 70% of its length, so nothing can be legato or slide.
+   - Cinder Run's chase lead is 56 of 59 notes as eighths, with a chain of 30 back-to-back short notes and one fifth and no octave in 8 bars. The vault section is 60 of 61 eighths, all back to back. The title is milder but just as scalar.
+4. **The engine feature** (plan 0, 2-7):
+   - **The slur mark `~`** replaces a `.` hold in the lead row (`4..~7...`). The next note plays legato with portamento: an even glide in log frequency, a continuous oscillator phase and no envelope retrigger, over `glide <ms>` (a new header word, default 60; sections inherit it).
+   - **Records.** The departing note carries a HOLD flag and the arriving one a SLIDE flag, in spare bits of the audio record's field 0. The record stays 5 ints.
+   - **Fallbacks.** A held voice that is never continued releases by itself at `ms + 60 ms`. A SLIDE with no live voice starts an attacked note.
+   - **Both synths** behave identically: the web (`audio.js`) and the native (`pocket_audio.hpp`).
+   - **Old music** without `~` or the new words gives byte-identical record streams and takes today's synth paths.
+5. **Parity and tests** (plan 9, 11):
+   - NAP's tooling gains slide probes and a pitch-track metric (native against Chromium, ±15 cents).
+   - Every check has a control that fails when the feature is removed. Every existing cart's record stream is pinned on master before the change.
+6. **The Music tool** (plan 10): a Slide tool on the piano roll, a Glide field, the round-trip and print rules, and the docs (the pocket guide and the dynamic-audio guide). The generator is unchanged.
+7. **Vibrato** (plan 8, stage S7): `vibrato <cents>`, a delayed 5.5 Hz vibrato on held lead notes (300 ms or longer). It is isolated and kept only if the user likes it in the renders.
+8. **Cinder Run** (plan 12, 13):
+   - New title, chase and vault leads with breaths, held notes, slides into targets, leaps, call and response and a recurring hook, measured by the plan's 12.1 guard rails.
+   - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
+   - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
+9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.
+10. **Ridge Run's music** (user 2026-12-22: "Btw the driving games music could use some improvement also with slides and filters"; plan 18; branch `feat/ridge-run-music`, worktree `/home/connor/ember-lang-ridgemusic`): new title, drive, crater and basalt tunes around one hook, with slides, moving bass lines and 16- to 32-bar forms (one tune per stage). It waits for the user's listening. The filters are the next step, after the filter lab's integration choice; plan 18.6 says where they would help.
+
+
+## Music Generator Plugin: Ember Pocket's Music System as a VST3 Instrument (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I also want to bundle our music generation system into a VST plugin. Do you think we should make that a tab on our Ember filter plugin, or should we make that its own plugin?" Recommended: its own plugin, as a sibling of the filter plugin. The user: "Okay, perfect. I like that. Queue that up".
+
+**Why its own plugin.** The filter plugin is an effect on an existing track. The generator makes sound, so it is an instrument on a track of its own, and music programs list the two separately.
+
+**What it is.**
+1. An instrument with the console's sequencer, variation engine and synth, slides included, following the music program's tempo, play position, start and stop.
+2. Generation from a mood, a key and a seed: reroll one part or all of them, and lock the parts to keep.
+3. The Ember filters built in, one for each part (lead, bass, arp, drums), run as Ember scripts like everywhere else (user, 2026-12-22: "use the filters directly in ember form").
+4. The notes out as MIDI, so the tunes can play other instruments and be edited: live event output where the program takes it, and a MIDI file to drag or save where it does not. The console's own Music tool keeps its "no MIDI export" rule (plan_MUSIC_KIT); this is the plugin only.
+5. The tune text on a code screen, editable with sound running.
+6. The filter plugin's look, window, controls, preset browser, code screen, test host and packaging, shared and not copied.
+
+**What exists and what is new.** Native already: the sequencer and `vary` (`console/core/console_music.inc`) and the synth (`console/native/pocket_audio.hpp`). JavaScript only: the generator that writes a tune from a mood and a seed (`web/console/music_kit.js`). It is to be rewritten in Ember and pinned to the JavaScript's golden checksums, so the same seed gives the same tune in both. New: tempo and position sync, MIDI out, several outputs (one a part) if the hosts handle them well.
+
+**Hosts and systems.** Windows x64 and macOS, VST3, for Cakewalk, Cubase and FL Studio, shipped in the same download as the filter plugin.
+
+**Order.** Starts when the filter plugin's window works (branch `feat/filter-plugin`); that plan carries a binding note to build the shell for two plugins. Needs `feat/music-slide-lead` for the slides.
+
+## ANS13 Menu Art, Video and Music as a Repository Tool (user-requested 2026-12-21)
+
+The user asked for "a splash screen for the ember cart like the other games have", then a game-list picture, "some of its tunes" and "the video previews". All of it is on the user's device, made by hand-run scripts outside the repository:
+- a 720x720 loading splash and a game-list picture, drawn from real console frames;
+- a 29-second preview video of six games with their own sound;
+- six title themes, 60 seconds each, for the menu music;
+- the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
+
+**To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.

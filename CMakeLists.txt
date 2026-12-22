@@ -3155,6 +3155,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     endif()
     set_tests_properties(console_headless PROPERTIES TIMEOUT 1500)
 
+    # No source writes context_t::pending_trap directly (the flag JIT code reads must stay in step).
+    add_test(NAME pending_trap_writers
+        COMMAND ${CMAKE_COMMAND} -DREPO=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/lint/pending_trap_writers.cmake)
+
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
         add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3171,13 +3175,19 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         endif()
         if(EMBER_CONSOLE_JIT_HOST)
             # The same suite with every load on the JIT: each load must also END on the JIT unless the case is listed
-            # (the 1,023-struct ladder, the stack-rule cases); the RC58 native-budget trap is an expected failure
-            # until plan Stage 2.
+            # (the 1,023-struct ladder, the stack-rule cases).
             add_test(NAME console_headless_jit COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR} --backend jit)
             set_tests_properties(console_headless_jit PROPERTIES TIMEOUT 1500)
             if(CMAKE_CROSSCOMPILING_EMULATOR)
                 set_tests_properties(console_headless_jit PROPERTIES ENVIRONMENT "EMBER_WALLCLOCK_SCALE=15")
             endif()
+        endif()
+        find_program(EMBER_PYTHON3 python3)
+        if(EMBER_PYTHON3)
+            # tools/perf/prof_symbolize.py keeps names that contain "(" (anonymous namespace, operator()).
+            add_test(NAME prof_symbolize_names
+                COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
@@ -3204,7 +3214,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
-                console/linux/main.cpp console/native/pocket_host.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
+                console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
@@ -3233,6 +3244,16 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME linux_save_format COMMAND linux_save_format_test)
             set_tests_properties(linux_save_format PROPERTIES TIMEOUT 30)
 
+            # Scripted stick input (plan_CONSOLE_STICKS 7, 9.5): console_run and the headless runner, with the stick probe cart.
+            if(TARGET console_run)
+                find_program(EMBER_BASH_STICKS bash)
+                if(EMBER_BASH_STICKS)
+                    add_test(NAME console_run_sticks COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_sticks.sh
+                             $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:ember_pocket_native>)
+                    set_tests_properties(console_run_sticks PROPERTIES TIMEOUT 120)
+                endif()
+            endif()
+
             add_test(NAME linux_market_live
                 COMMAND /bin/bash
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_market_live.sh
@@ -3245,12 +3266,44 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_shell COMMAND pocket_shell_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_shell PROPERTIES TIMEOUT 120)
 
+            # The SDL-free pad mapping, the stick deadzone vectors and the L1+R1 look chord, with a fake controller (plan_CONSOLE_STICKS 9.4).
+            add_executable(pocket_pad_test console/tests/pocket_pad_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(pocket_pad_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests)
+            add_test(NAME pocket_pad COMMAND pocket_pad_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_pad PROPERTIES TIMEOUT 60)
+            # The real windowed loop (SDL dummy driver) with scripted axes and buttons 8..13 (plan_CONSOLE_STICKS 9.4). Exit 77 = SKIP.
+            find_program(EMBER_BASH_STICKS bash)
+            if(EMBER_BASH_STICKS)
+                add_test(NAME pocket_pad_window COMMAND ${EMBER_BASH_STICKS} ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_pocket_pad_window.sh
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_pad_window PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+            endif()
+
             # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
             # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
             add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp)
             target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
             target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
+
+            # The backend choice (D1(b)), the JIT quarantine marker and the PERF lines: SDL-free C++ tests that also run under QEMU.
+            foreach(_pt pocket_backend pocket_jit_guard)
+                add_executable(${_pt}_test console/tests/${_pt}_test.cpp
+                    console/native/pocket_host.cpp console/native/pocket_backend.cpp console/native/pocket_jit_guard.cpp
+                    console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+                target_link_libraries(${_pt}_test PRIVATE ember_console_core ember_console_carts ember_pocket_display Threads::Threads)
+                target_include_directories(${_pt}_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
+                    ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
+                add_test(NAME ${_pt} COMMAND ${_pt}_test)
+                set_tests_properties(${_pt} PROPERTIES TIMEOUT 120)
+                if(CMAKE_CROSSCOMPILING_EMULATOR)
+                    set_tests_properties(${_pt} PROPERTIES TIMEOUT 600)
+                endif()
+            endforeach()
+            add_executable(pocket_perf_test console/tests/pocket_perf_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(pocket_perf_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_perf COMMAND pocket_perf_test)
+            set_tests_properties(pocket_perf PROPERTIES TIMEOUT 60)
             add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
             target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
@@ -3275,6 +3328,13 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
             endif()
+            if(NOT CMAKE_CROSSCOMPILING)
+                # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and
+                # the PERF lines (the coverage console/linux/test_headless.sh had, which cannot run on the dev machine).
+                add_test(NAME pocket_backends_e2e COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/pocket_backends_e2e.sh
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_backends_e2e PROPERTIES TIMEOUT 300 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+            endif()
             find_program(EMBER_NODE_EXE node)
             if(EMBER_NODE_EXE)
                 add_test(NAME display_native_gen
@@ -3293,7 +3353,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")
