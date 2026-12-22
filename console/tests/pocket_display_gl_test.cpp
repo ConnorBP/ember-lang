@@ -46,6 +46,7 @@
 #include "png_lite.hpp"
 #include "shell_layout.hpp"
 #include "shell_raster.hpp"
+#include "../native/pocket_status.hpp"
 
 using namespace ember::display;
 
@@ -600,6 +601,11 @@ static bool read_ppm(const std::string& path, int& w, int& h, std::vector<uint8_
   return true;
 }
 
+// --status on|off, --status-root DIR, --status-title T: the window of a binary run with the handheld status bar (plan_STATUS_BAR.md): the
+// bar's row is drawn from the fake root's readings, exactly as the binary does. Off by default, so every existing case is unchanged.
+static bool g_status = false;
+static std::string g_status_root, g_status_title;
+
 static int compare_window(Egl& egl, const std::string& ppm_path, const std::string& state_path, const std::string& border_name, int W,
                           int H, const std::string& outside_path, bool fit) {
   Rig rig;
@@ -631,7 +637,7 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
               plane_on ? 1 : 0);
 
   const ember::shell::Border border = border_name == "full" ? ember::shell::Border::Full : ember::shell::Border::Handheld;
-  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, fit);
+  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, fit, g_status);
   const int sw = L.screen.w, sh_ = L.screen.h;
   const bool nearest = sw >= kW && sw % kW == 0 && sh_ == (sw / kW) * kH;
   const int s = nearest ? sw / kW : std::max(1, std::min(sw / kW, sh_ / kH));
@@ -640,6 +646,11 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
     ember::shell::Canvas cv = ember::shell::make_canvas(border_px.data(), W, H);
     ember::shell::State st0;
     ember::shell::draw_border(L, ember::shell::spec::kPaletteDark, st0, cv);
+    if (L.bar) {
+      ember::shell::bar::Readings rd;
+      if (!g_status_root.empty()) { ember::pocket::StatusSampler sampler(g_status_root, false); rd = sampler.poll(0, 0, true); }
+      ember::shell::bar::render_row(L, ember::shell::spec::kPaletteDark, rd, g_status_title.c_str(), cv, false);
+    }
   }
   rig.dg.set_palette(pal);
   rig.dg.set_look(effective_preset(preset_for_look(look), ladder), 0);
@@ -706,9 +717,12 @@ int main(int argc, char** argv) {
     else if (a == "--height" && i + 1 < argc) cmp_h = std::atoi(argv[++i]);
     else if (a == "--outside-of" && i + 1 < argc) cmp_outside = argv[++i];
     else if (a == "--fit") cmp_fit = true;
+    else if (a == "--status" && i + 1 < argc) g_status = std::string(argv[++i]) == "on";
+    else if (a == "--status-root" && i + 1 < argc) g_status_root = argv[++i];
+    else if (a == "--status-title" && i + 1 < argc) g_status_title = argv[++i];
     else {
       std::fprintf(stderr, "usage: pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]\n"
-                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm] [--fit]\n");
+                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm] [--fit] [--status on|off --status-root DIR --status-title T]\n");
       return 2;
     }
   }

@@ -80,5 +80,7 @@ Licenses         THIRD_PARTY_NOTICES.txt (the synth's compressor and wavetables 
 Adding games     copy <game>.ember (and an optional <game>.bmp icon up to 32x32) into emberpocket/scripts/.
 Saves            emberpocket/saves/<cart_id>.sav (compatible with the web version).
 Settings         emberpocket/ember.conf may set EMBER_POCKET_DISPLAY (off|crisp|soft|glow), EMBER_POCKET_BORDER (handheld|full),
+                 EMBER_POCKET_STATUS (on|off: the status bar above the picture with the time, Wi-Fi and battery; default on),
+                 EMBER_POCKET_CLOCK (12|24: the bar's clock; default 24, or 12 when EmulationStation's 12-hour setting is on),
                  EMBER_MARKET_URL (cart market), EMBER_POCKET_TRIAL_SECS (safety timer, 0 = off),
                  EMBER_POCKET_STOP_ES (auto|0|1: stop EmulationStation while the game runs; default auto = on EmuELEC only).

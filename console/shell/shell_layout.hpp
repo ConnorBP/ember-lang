@@ -94,6 +94,15 @@ struct ShellLayout {
   bool stripe = false;    // handheld: the top stripe rect is fully inside the window, so it is drawn
   WebFit web;             // raw fit_shell(W-24, H-24) of a full request, for parity with the web page
   IRect controls;         // full: window rect that holds every control, shadow and hint label (clipped to the window)
+  // The handheld status bar (layout_shell with status = true; plan_STATUS_BAR.md 1.2). With it, shell_* = 0, crop_y = none, stripe = false:
+  // the whole window is flat bezel and the row (LED, name, stripe, time, Wi-Fi, battery) sits above the picture.
+  bool bar = false;       // the bar is on (also in corner mode)
+  bool corner = false;    // no room above the picture: only the right group (time, Wi-Fi, battery) in the right margin's top corner
+  int cap = 0, stroke = 0;  // height of the bar's capitals and the stroke width of its type and icons
+  int bar_y = 0, bar_h = 0; // the bar's window rows (0 in corner mode)
+  int under = 0;          // bezel rows under the picture
+  int frame = 0;          // bezel columns left and right of the picture
+  IRect row;              // everything the row ever paints (window pixels)
 };
 
 // Where the screen sits inside a shell `shw` px wide (centred in the well, floor).
@@ -105,8 +114,36 @@ inline void place_screen(int64_t shw, int screen_w, int screen_h, int& off_x, in
   off_y = (int)(wy0 + (sy >= 0 ? sy / 2 : -((-sy + 1) / 2)));
 }
 
+// The status bar's geometry for the handheld layout of a window (plan_STATUS_BAR.md 1.2). Integer division throughout.
+struct StatusGeo {
+  bool ok = false, corner = false;
+  int bar_y = 0, bar_h = 0, screen_y = 0, under = 0, cap = 0, stroke = 0;
+};
+inline StatusGeo status_geometry(int W, int H, const Viewport& v) {
+  StatusGeo g;
+  if (v.cells <= 0) return g;
+  const int side = v.x, free_rows = H - v.h, s = std::min(W, H);
+  int bottom = std::min(side, free_rows * 2 / 7);
+  if (free_rows - bottom < 32) bottom = std::max(0, free_rows - 32);
+  const int bar = free_rows - bottom;
+  int cap = std::max(12, s / 45 / 2 * 2);
+  if (bar >= 28) {
+    while (cap > 10 && cap * 5 > bar * 2) cap -= 2;
+    g.bar_h = std::min(bar, 8 * cap);
+    g.bar_y = g.bar_h == bar ? 0 : (free_rows - g.bar_h) / 2;
+    g.screen_y = g.bar_y + g.bar_h;
+    g.under = H - g.screen_y - v.h;
+    g.ok = true;
+  } else if (side >= 11 * cap) {
+    g.corner = true; g.screen_y = v.y; g.under = 0; g.ok = true;
+  }
+  g.cap = cap; g.stroke = std::max(2, (cap + 4) / 8);
+  return g;
+}
+
 // full -> handheld (below 2 cells) -> bare. `fit` forces bare in every mode (an explicit request for a letterboxed screen).
-inline ShellLayout layout_shell(Border requested, int W, int H, bool fit) {
+// `status` (default off) asks for the handheld status bar; it only applies to a requested Handheld border whose layout is not bare.
+inline ShellLayout layout_shell(Border requested, int W, int H, bool fit, bool status = false) {
   ShellLayout L;
   L.border = requested; L.w = W; L.h = H; L.fit = fit;
   if (requested == Border::Full && !fit) {
@@ -132,6 +169,23 @@ inline ShellLayout layout_shell(Border requested, int W, int H, bool fit) {
     L.screen = {hh.x, hh.y, hh.w, hh.h};
     L.cells = hh.cells;
     return L;
+  }
+  if (status && requested == Border::Handheld) {
+    const StatusGeo g = status_geometry(W, H, hh);
+    if (g.ok) {
+      L.mode = Mode::Handheld; L.cells = hh.cells;
+      L.screen = {hh.x, g.screen_y, hh.w, hh.h};
+      L.bar = true; L.corner = g.corner; L.cap = g.cap; L.stroke = g.stroke;
+      L.bar_y = g.bar_y; L.bar_h = g.bar_h; L.under = g.under; L.frame = hh.x;
+      if (g.corner) {
+        const int m = g.cap * 3 / 2, y = m, x0 = hh.x + hh.w + 4;
+        L.row = {x0, y - 4, W, y + g.cap + 4};
+      } else {
+        const int m = std::max(g.cap, hh.x), cy = g.bar_y + g.bar_h / 2, y = cy - g.cap / 2;
+        L.row = {m, y - 4, W - m, y + g.cap + 4};
+      }
+      return L;
+    }
   }
   int shw = shell_width_for(hh.w);
   int ox = 0, oy = 0;
