@@ -18,3 +18,9 @@ include controls/m_dc.flab
 include controls/m_noprewarp.flab
 include controls/m_noflush.flab
 include controls/m_latency0.flab
+# mutants of the classic-circuit filters (copies of examples/filters/*_vst.ember with one edit each, see the specs)
+include controls/m_nosat_cascade.flab
+include controls/m_lateclip_howl.flab
+include controls/m_noos_howl.flab
+include controls/m_norfloor_prism.flab
+include controls/m_noprewarp_howl.flab
