@@ -514,7 +514,8 @@ static void testHostMemory(Ctx& c) {
     } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); f.close(); return; }
     const size_t grownKb = ember::safety::process_rss_kb();
     ember::safety::check_memory_limit();
-    check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before");
+    if (grownKb < rss0 + size_t(2150) * 1024) skip("host memory: control, the same growth is past the engine's default limit", "this system did not count the memory as resident (rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before: it compresses or swaps pages), so the engine's failsafe could not fire here either");
+    else check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before");
     ember::safety::disable_memory_failsafe();         // the host's own copy of the library: it is not under test
     ember::safety::set_memory_failsafe_handler(nullptr);
     // now the plugin: save the script again (a compile and a trial, which check the failsafe), switch, and run sound
