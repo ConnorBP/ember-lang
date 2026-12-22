@@ -15,6 +15,8 @@ public:
     virtual tresult PLUGIN_API renderNow() = 0;
     virtual int32 PLUGIN_API frames() = 0;
     virtual int32 PLUGIN_API pixelSize() = 0;
+    virtual int32 PLUGIN_API liveViews() = 0;      // editor views alive in this module, this one included
+    virtual int32 PLUGIN_API liveBackends() = 0;   // of them, the ones with a native window
     static inline constexpr FUID iid {0x43494E44, 0x45524258, 0x56494557, 0x54455354};   // "CINDERBX VIEWTEST"
 };
 

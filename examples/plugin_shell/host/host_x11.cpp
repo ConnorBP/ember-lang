@@ -148,6 +148,7 @@ bool capture(void* parent, std::vector<std::uint32_t>& rgb, int& w, int& h) {
 unsigned guiObjects() { return 0; }
 std::size_t heapBytes() { struct mallinfo2 mi = mallinfo2(); return mi.uordblks + mi.hblkhd; }
 std::size_t heapSlack(int cycles) { return std::size_t(cycles) * 100; }
+bool memoryIsAuthoritative() { return true; }
 std::string describe() { return std::string("X11 ") + (g_dpy ? DisplayString(g_dpy) : "?") + (g_map ? " (parent mapped)" : " (parent never mapped)"); }
 
 } // namespace hostp

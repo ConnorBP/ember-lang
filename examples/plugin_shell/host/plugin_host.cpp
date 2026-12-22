@@ -328,6 +328,13 @@ static bool snapshotOf(IPlugView* v, std::uint32_t* px, int32 cap, int32* w, int
     t->release();
     return ok;
 }
+static int liveViewsOf(IPlugView* v, bool backends) {
+    shell::IShellViewTest* t = nullptr;
+    if (v->queryInterface(shell::IShellViewTest::iid.data, reinterpret_cast<void**>(&t)) != kResultOk || !t) return -1;
+    const int n = backends ? t->liveBackends() : t->liveViews();
+    t->release();
+    return n;
+}
 static int framesOf(IPlugView* v) {
     shell::IShellViewTest* t = nullptr;
     if (v->queryInterface(shell::IShellViewTest::iid.data, reinterpret_cast<void**>(&t)) != kResultOk || !t) return -1;
@@ -948,9 +955,16 @@ static void testView(Ctx& c) {
         const long grow = long(heap1) - long(heap0) - std::max(0L, bareGrow);
         std::printf("  host windows alone over the same cycles: %+ld bytes (taken off below)\n", bareGrow);
         std::printf("  %d open/close cycles: heap %+ld bytes, window-system objects %u -> %u, threads %d -> %d\n", cycles, grow, gui0, gui1, th0, th1);
-        check(grow < long(hostp::heapSlack(cycles)) || heap0 == 0, "view: memory does not grow over the open/close cycles", std::to_string(grow) + " bytes");
+        if (hostp::memoryIsAuthoritative()) check(grow < long(hostp::heapSlack(cycles)) || heap0 == 0, "view: memory does not grow over the open/close cycles", std::to_string(grow) + " bytes");
+        else skip("view: memory growth over the open/close cycles", std::to_string(grow) + " bytes seen; this system frees window objects late, so the exact object count below is the check");
         check(gui1 <= gui0, "view: no window-system objects (GDI/USER handles) left behind", std::to_string(gui0) + " -> " + std::to_string(gui1));
         check(th1 == th0 || th0 < 0, "view: no threads left behind");
+        {   // the exact count of what the plugin still holds: it does not depend on when the system frees memory
+            IPlugView* probe = p.ctrl->createView("editor");
+            const int views = liveViewsOf(probe, false), backends = liveViewsOf(probe, true);
+            probe->release();
+            check(views == 1 && backends == 0, "view: after all the cycles the plugin holds no editor view and no native window (only the probe)", std::to_string(views) + " views, " + std::to_string(backends) + " native");
+        }
         check(hh.openEdits() == 0 && hh.unbracketed == 0 && hh.badValues == 0, "view: every edit was bracketed and every value in 0..1", "unbracketed " + std::to_string(hh.unbracketed));
     }
     p.ctrl->setComponentHandler(nullptr);

@@ -1,5 +1,6 @@
 #if defined(__APPLE__)
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <mach/mach.h>
 
 #include "host_platform.hpp"
@@ -38,7 +39,10 @@ void* createParent(int w, int h) {
 void destroyParent(void* p) {
     auto it = g_windows.find(p);
     if (it == g_windows.end()) return;
-    [it->second close]; [it->second release];
+    NSWindow* win = it->second;
+    @autoreleasepool { [win orderOut:nil]; [win setContentView:nil]; [win close]; }
+    [win release];
+    [CATransaction flush];
     g_windows.erase(it);
 }
 void resizeParent(void* p, int w, int h) {
@@ -113,6 +117,7 @@ std::size_t heapBytes() {
     return std::size_t(info.phys_footprint);
 }
 std::size_t heapSlack(int) { return 8u << 20; }
+bool memoryIsAuthoritative() { return false; }
 std::string describe() { return std::string("Cocoa (parent window ") + (g_map ? "shown" : "never shown") + ")"; }
 
 } // namespace hostp

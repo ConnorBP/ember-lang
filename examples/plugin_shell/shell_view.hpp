@@ -80,6 +80,8 @@ public:
     tresult PLUGIN_API renderNow() override;
     int32 PLUGIN_API frames() override { return frames_; }
     int32 PLUGIN_API pixelSize() override { return pixel_; }
+    int32 PLUGIN_API liveViews() override;
+    int32 PLUGIN_API liveBackends() override;
 
     // From the backend (host UI thread). Coordinates are in view units.
     void tick();                                                 // ~60 Hz

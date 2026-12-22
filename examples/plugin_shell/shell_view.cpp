@@ -1,16 +1,25 @@
 #include "shell_view.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
 namespace shell {
 
-ShellView::ShellView(std::unique_ptr<Screen> screen) : screen_(std::move(screen)), t0_(std::chrono::steady_clock::now()) {}
+namespace {
+std::atomic<int> g_liveViews {0}, g_liveBackends {0};
+}
+
+ShellView::ShellView(std::unique_ptr<Screen> screen) : screen_(std::move(screen)), t0_(std::chrono::steady_clock::now()) { ++g_liveViews; }
 
 ShellView::~ShellView() {
     if (attached_) removed();
+    --g_liveViews;
 }
+
+int32 ShellView::liveViews() { return g_liveViews.load(); }
+int32 ShellView::liveBackends() { return g_liveBackends.load(); }
 
 tresult ShellView::queryInterface(const TUID iid, void** obj) {
     if (!obj) return kInvalidArgument;
@@ -34,6 +43,7 @@ tresult ShellView::attached(void* parent, FIDString type) {
     if (!backend_) return kNotImplemented;
     backend_->setFrame(frame_);
     if (!backend_->attach(parent, *this, kCanvasW * pixel_, kCanvasH * pixel_)) { backend_.reset(); return kResultFalse; }
+    ++g_liveBackends;
     renderScale_ = std::max(1, int(std::lround(pixel_ * backend_->backingScale())));
     attached_ = true;
     dirty_ = true;
@@ -44,7 +54,7 @@ tresult ShellView::attached(void* parent, FIDString type) {
 
 tresult ShellView::removed() {
     if (screen_) screen_->closing();                // ends any edit a drag left open
-    if (backend_) { backend_->detach(); backend_.reset(); }
+    if (backend_) { backend_->detach(); backend_.reset(); --g_liveBackends; }
     attached_ = false;
     pointerInside_ = false;
     return kResultOk;
