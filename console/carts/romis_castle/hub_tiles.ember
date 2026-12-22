@@ -234,9 +234,9 @@ fn hub_kind_init() {
     hub_style_init();
 }
 
-// after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone, PRUNE_N entries a tick, compacting in place. 32, not 40:
-// H2's chalk break shares its tick with the first prune step, and at 40 that tick reached 28,187 units with a guard in its tell (27,843 at 32)
-const PRUNE_N: i64 = 32;
+// after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone, PRUNE_N entries a tick, compacting in place.
+// H2's chalk break shares its tick with the first prune step, and the tick stays under the 28,000-unit budget at 24 (28,322 with 32)
+const PRUNE_N: i64 = 24;
 global g_hub_pact: bool = false;
 global g_hub_pi: i64 = 0;
 global g_hub_pm: i64 = 0;

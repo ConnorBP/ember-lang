@@ -1,6 +1,6 @@
 // ROMI'S CASTLE - the Castle's rooms, second half (plan 2.2): B2, L1, L3, L4 (the library wing). The legend is in hub_rooms_a.ember.
 
-// B2 Bell Crown (round 5): from the entry floor, step planks lead to a shelf (feet 72); a full run-up jump over a five-tile thorn gap lands on the dais (feet 72) with the Flutter shrine, which teaches whoever kneels (UP held, standing still, 40 ticks) while a Paper Kite sweeps the gap. The practice ledge (a plank, jump-through from below) five tiles above the dais holds a mote under the upper Kite; a veil blocks the tunnel at the east end.
+// B2 Bell Crown: step planks to a shelf (feet 72); a full run-up jump over the five-tile thorn gap lands on the dais with the Flutter shrine (kneel: UP held, still, 40 ticks) while a Paper Kite sweeps the gap. A practice ledge above holds a mote under the upper Kite; a veil wall blocks the east tunnel until Dash.
 fn hub_room_b2() {
     hub_load(r"""####################
 #..................#
@@ -20,7 +20,7 @@ fn hub_room_b2() {
 ###....#############""");
 }
 
-// L1 Library Door (the necessary web): cobwebs fill the air over the entry ledge (rows 8-9, the whole width) and over the west block; a web halves every jump, so the first plank (24 px up, directly over the ledge) is out of reach, with or without Flutter, until the webs round Romi are burnt: a cast west and one east along the row, then straight up (UP+B) from two spots; chalk at the foot of the west block hides a dew heart; the east shelf is five tiles up from the floor (Flutter).
+// L1 Library Door: cobwebs fill the air over the entry ledge and the west block; a web halves every jump, so the first plank is out of reach until the webs round Romi are burnt (cast west and east along the row, then UP+B from two spots). Chalk at the west block's foot hides a dew heart; the east shelf is five tiles up (Flutter).
 fn hub_room_l1() {
     hub_load(r"""####....############
 #..................#
@@ -40,7 +40,7 @@ fn hub_room_l1() {
 ====================""");
 }
 
-// L3 Map Room: save lantern 2, the map scroll on the launch plank, and one Inkspout (its drop covers the launch plank: time the launch between drips). The far shelf (cols 0-1, feet 64) holds the Glide mote and is reached only by a glide from the launch plank (cols 18-19, feet 48): a Flutter-only Romi misses it by 12 px or more from every foothold (the user's 2026-12-21 decision moved the glide gate here from L4, which every player crosses straight after the Glide shrine).
+// L3 Map Room: save lantern 2, the map scroll on the launch plank, and one Inkspout (time the launch between drips). The far shelf (cols 0-1, feet 64) holds the Glide mote and is reached only by a glide from the launch plank (cols 18-19, feet 48): a Flutter-only Romi misses it by 12 px or more.
 fn hub_room_l3() {
     hub_load(r"""####################
 #..................#
@@ -60,7 +60,7 @@ fn hub_room_l3() {
 ====....============""");
 }
 
-// L4 Reading Nook (user decision 2026-12-21): two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The west stack's guard stands on its landing edge (a climb there lands inside its reach); the east stack's guard stands at the far east end, 44 to 48 px from every landing (14 beyond its 30 px reach: the wall caps it at x 142 and the stack-top patrol must be 6 px wide): the choice is the stack whose guard's thrust does not cover the landing. From the east stack a Flutter climb through the alcove plank (five tiles up) reaches the shrine. The glide shelf and its mote moved to L3.
+// L4 Reading Nook: two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The west stack's guard stands on its landing edge; the east stack's guard stands 44 to 48 px from every landing (its reach is 30 px). From the east stack a Flutter climb through the alcove plank reaches the shrine.
 fn hub_room_l4() {
     hub_load(r"""####################
 ##......#..........#

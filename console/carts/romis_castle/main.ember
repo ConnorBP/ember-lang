@@ -1,30 +1,15 @@
-// ROMI'S CASTLE - a four-wing fairy adventure for Ember Pocket (cart id romis_castle).
+// ROMI'S CASTLE (cart id romis_castle), game 1 of the Romi series. Plan: docs/planning/plan_ROMIS_CASTLE.md.
+// Romi, the castle's lantern-keeper fairy, wakes the night the grey Gloam hushes the castle. This build is the
+// castle platformer: eleven rooms (G0 G1 G2 H0 H1 H2 H3 B2 L1 L3 L4), Flutter and Glide won at their shrines, the
+// Rattlepot foes, one key and its door, five starmotes. Dash, Hover and the Throne come in a later build.
 //
-// Romi, the castle's lantern-keeper fairy, wakes on the night a grey hush called the Gloam has put the castle to
-// sleep. Romi explores the castle room by room, regains the wing abilities, and opens three wings, each a game of its
-// own: a rhythm hall, a castle defence and a flight over the towers. The plan is docs/planning/plan_ROMIS_CASTLE.md.
+//   Menus:   UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//   Castle:  LEFT / RIGHT run; A jump (hold for higher; DOWN+A drops through a plank); B cast (UP+B straight up);
+//            UP light a save lantern; START pause; SELECT the map
 //
-// This is step 2a of that plan: the shared core (the title, the intro, options, wing select, Romi's art, the tunes and sound
-// effects, the save and the input layer), the Castle's physics with all four abilities (Flutter and Glide are granted at their
-// shrines; Dash and Hover exist but have no shrine yet), the seven enemies, and eleven rooms (G0, G1, G2, H0, H1, H2, H3, B2,
-// L1, L3, L4) through the Glide shrine; the chalk way down from H0 and H3's east door are sealed until step 2b, and the
-// wings arrive in later steps.
-//
-//   In menus:  UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
-//   In the Castle:
-//     LEFT / RIGHT   run          A   jump (hold for a higher jump; DOWN+A drops through a plank)
-//     B              cast a sparkle (UP+B casts it straight up)
-//     UP             light a save lantern     START   pause     SELECT   the map
-//
-// Remix notes: WINGS_ON and FINALE_ON in constants.ember are the switches that open the wings and the finale; every
-// tuning number is a const, so a hot swap applies it at once.
-//
-// Save slots (64 int32 per cart; plan 9.6):
-//   0..30    the cart's block: magic "RMC" v1, progress, position, rooms, secrets, time, wing bests, options
-//   31       checksum of 0..30 (a bad magic or checksum starts a new save; the title says NEW SAVE)
-//   32..53   free for remixers
-//   54..57   the test harness's op channel: the cart never reads or writes them
-//   58..63   the scoreboard player tag
+// Save slots (64 int32; plan 9.6): 0..30 the cart's block (magic "RMC" v1, progress, position, rooms, secrets, time,
+// options), 31 its checksum (a bad magic or checksum starts a new save), 32..53 free, 54..57 the test harness's
+// op channel (never touched by the cart), 58..63 the scoreboard player tag.
 
 // the palette, buttons, switches, mode ids, save-slot numbers and the shared globals
 import "constants.ember";
