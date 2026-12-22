@@ -1,17 +1,20 @@
-// CAIRNLIGHT - an early build: the first playable slice of a first-person block-building game for Ember Pocket.
+// CAIRNLIGHT - a survival game of blocks for Ember Pocket. The sun over the island is failing. You wake at the foot of a cold cairn with an empty
+// satchel. Dig, cut cinderwood, make a workstone and a pick; when the light goes amber, make a fire or dig in: something tall waits at the edge of
+// your light. Find emberstone in the cave across the lake and set it in the cairn's bowl. One goal line is always on screen, and a marker points the way.
+// The world saves itself (every 30 seconds, at pause, on a fire, on sleeping, on leaving).
 //
-// The sun over the island is failing. You wake at the foot of a cold cairn with an empty satchel. Mine blocks, build, find the
-// emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
-// points the way. The world saves itself (every 30 seconds, at pause and on leaving), and START then SELECT has a small settings screen.
+//   left stick        walk (click it: sprint)        right stick       look (click it: level the view)
+//   R2 (hold)         mine, or strike what you point at (3 blocks)     L2   place, or use what you point at (door, crate, hearth, bedroll)
+//   B + L2            always place, even on a crate  B (hold) careful: never walk off an edge     A jump, swim up, climb
+//   X                 use; with nothing in reach, eat   Y   the satchel and making   L1 / R1  choose a block
+//   D-pad             up: put down a light   down: take back the last block (5 s)   left: drop one (hold: the stack)   right: eat
+//   SELECT            the ledger   START pause
+//   D-pad only        up and down walk, left and right turn, A mine and strike, B place or use, SELECT + A jump, SELECT + up and down tilt,
+//                     SELECT + B always place, SELECT + left and right choose a block; the satchel is in the pause menu
 //
-//   left stick        walk (click it: sprint)        right stick       look (up looks up; click it: level the view)
-//   R2 (hold)         mine the block you point at (the outline shows it)
-//   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
-//   SELECT            the ledger (done, now, next)  START pause
-//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt, SELECT + left and right choose a block, in water A swims up
-//
-// The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart only edits it with vox_set, vox_box and
-// vox_ball. Everything the game looks like is in looks.ember; where things are is in places.ember.
+// The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart edits it with vox_set, vox_box and vox_ball. What the game
+// looks like is in looks.ember and looks2.ember; where things are is in places.ember; warmth, food, sleep and dying in survive.ember; the nine
+// creatures in creatures.ember; things, tools and recipes in things.ember; lights, crates and doors in use.ember.
 
 import "state.ember";
 import "looks.ember";
@@ -20,10 +23,18 @@ import "mathx.ember";
 import "audio.ember";
 import "gen.ember";
 import "player.ember";
+import "looks2.ember";
+import "things.ember";
+import "use.ember";
+import "survive.ember";
+import "creatures.ember";
+import "hints.ember";
+import "menu.ember";
 import "interact.ember";
 import "save.ember";
 import "goals.ember";
 import "hud.ember";
+import "hud2.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
@@ -48,7 +59,8 @@ fn reset_run() {
     g_jumps = 0;
     g_dist_walked = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; }
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; g_it_n[i] = 0; g_it_hold[i] = 0; }
+    reset_survival();
     for (let mut i: i64 = 0; i < 8; i += 1) { g_fl_id[i] = 0; }
     g_fl_n = 0;
     g_sel = 0;
@@ -67,13 +79,38 @@ fn reset_run() {
     g_lit = 0;
     g_lit_t = 0;
     g_banner_t = 0;
-    g_time = 3000;
+    g_time = 1500;
     g_under = 0;
     g_play_t = 0;
     player_place();
 }
 
 global g_sv_left: i64 = 0;      // the console's leaving() has been answered
+
+// everything the survival layer keeps, back to a new world's
+fn reset_survival() {
+    for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 0; g_edge[k] = 0; }
+    g_logs = 0; g_wood_taken = 0;
+    g_warm = WARM_MAX; g_bank = 0; g_wnext = 0; g_wet_until = 0; g_breath = 600; g_rate = 0; g_where = 0;
+    g_diff = g_set_diff;
+    g_hurt_t = 0; g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
+    g_home = 0; g_deaths = 0; g_slept = 0; g_blows = 0; g_blow_min = 9999; g_swing_t = 0; g_kills = 0; g_msg_t = 0;
+    for (let mut b: i64 = 0; b < NBD; b += 1) { g_bd_on[b] = 0; }
+    for (let mut i: i64 = 0; i < 192; i += 1) { g_bd_n[i] = 0; g_bd_id[i] = 0; }
+    for (let mut i: i64 = 0; i < NF; i += 1) { g_f_k[i] = 0; }
+    for (let mut i: i64 = 0; i < NCR; i += 1) { g_cr_on[i] = 0; }
+    for (let mut i: i64 = 0; i < 256; i += 1) { g_cr_n[i] = 0; g_cr_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 16; i += 1) { g_dr_on[i] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_gh_on[i] = 0; }
+    g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;
+    g_sow = 0; g_sow_t = 0; g_lp_id = 0;
+    g_toll_stuffed = 0; g_toll_gone = 0; g_slag_gone = 0; g_ms_fed = 0; g_ms_day = 0 - 9; g_ms_tame = 0; g_alert_until = 0;
+    g_cr_next = 0; g_cr_next2 = 0; g_rim_day = 0 - 1; g_rim_used = 0; g_field_t = 0; g_field_n = 0;
+    g_stat_made = 0; g_stat_found = 0; g_stat_used = 0;
+    g_bag = 0; g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
+    g_mslip = 0;
+    creatures_clear(false);
+}
 
 @entry
 fn boot() -> i64 {
@@ -113,9 +150,73 @@ fn select_ledger() -> bool {
     return released;
 }
 
-fn play_tick() {
+// one tick of the world: you (unless you are in the satchel or asleep), the clock, the cold, the creatures, the lights, the drawing
+fn world_tick(control: bool) {
+    g_blind = !control;
     g_play_t += 1;
     g_time += 1;
+    let jumps0: i64 = g_jumps;
+    player_tick();
+    falls_tick();
+    survive_tick();
+    creatures_tick();
+    if ((g_play_t & 3) == 0) { vox_tidy(); bundles_tick(); }
+    if ((g_play_t % 20) == 7) { fires_tick(); }
+    if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
+    if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
+    if (g_jumps != jumps0) { sfx_jump(); }
+    if (g_walk_t >= 14 && g_ground != 0) { sfx_step(); g_walk_t -= 14; }
+    if ((g_play_t & 7) == 0) { check_under(); }
+    if (control) {
+        // choose a block
+        if (g_stk != 0) {
+            if (btnp(10)) { select_slot(0 - 1); }
+            if (btnp(11)) { select_slot(1); }
+            if (sk(0, 0) == 0 && sk(0, 1) == 0 && sk(1, 0) == 0 && sk(1, 1) == 0) {
+                if (btnp(0)) { select_slot(0 - 1); }
+                if (btnp(1)) { select_slot(1); }
+            }
+        } else if (btn(7)) {
+            if (btnp(0)) { select_slot(0 - 1); }
+            if (btnp(1)) { select_slot(1); }
+        }
+    }
+    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
+    g_aimc = aim_creature(3 * 256);
+    if (control) {
+        let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2);
+        let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
+        let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
+        // B with L2 always places (even on a crate); SELECT with B on the D-pad layout
+        g_force_place = g_stk != 0 ? btn(5) : btn(7);
+        if (g_stk != 0) {
+            if (btnp(8)) { use_press(); }
+            if (btnp(14)) { put_light(); }
+            if (btnp(15)) { take_back(); }
+            if (btn(16)) { g_drop_t += 1; } else { g_drop_t = 0; }
+            if (btnp(16)) { drop_selected(false); }
+            if (g_drop_t == 40) { drop_selected(true); }
+            if (btnp(17)) { if (!eat_selected()) { say(M_NOTHING); } }
+        }
+        let striking: bool = swing_tick(mine_held);
+        if (!striking) { mine_tick(mine_held); } else { g_mprog = 0; }
+        place_tick(place_held && !striking, place_press);
+        if (g_cr_open_pannier != 0) { g_cr_open_pannier = 0; g_bag_crate = 15; open_bag(0); }
+    } else {
+        if (g_swing_t > 0) { g_swing_t -= 1; }
+    }
+    items_tick();
+    goal_update();
+    hint_tick();
+    if ((g_play_t % 30) == 3) { hint_watch(); }
+    sow_tick();
+    regrow_tick();
+    view_draw();
+    draw_play_hud();
+    music_sync();
+}
+
+fn play_tick() {
     let open_ledger: bool = select_ledger();
     if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); save_world(); return; }
     if (open_ledger) { g_mode = M_LEDGER; g_mt = 0; return; }
@@ -123,37 +224,9 @@ fn play_tick() {
         g_banner_t -= 1;
         if (g_banner_t < 540 && (btnp(4) || btnp(5) || btnp(6))) { g_banner_t = 0; }
     }
-    let jumps0: i64 = g_jumps;
-    player_tick();
-    falls_tick();
-    if ((g_play_t & 3) == 0) { vox_tidy(); }
-    if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
-    if (g_jumps != jumps0) { sfx_jump(); }
-    if (g_walk_t >= 14 && g_ground != 0) { sfx_step(); g_walk_t -= 14; }
-    if ((g_play_t & 7) == 0) { check_under(); }
-    // choose a block
-    if (g_stk != 0) {
-        if (btnp(10)) { select_slot(0 - 1); }
-        if (btnp(11)) { select_slot(1); }
-        if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {
-            if (btnp(0)) { select_slot(0 - 1); }
-            if (btnp(1)) { select_slot(1); }
-        }
-    } else if (btn(7)) {
-        if (btnp(0)) { select_slot(0 - 1); }
-        if (btnp(1)) { select_slot(1); }
-    }
-    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
-    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2);
-    let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
-    let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
-    mine_tick(mine_held);
-    place_tick(place_held, place_press);
-    items_tick();
-    goal_update();
-    view_draw();
-    draw_play_hud();
-    music_sync();
+    // Y: the satchel and making
+    if (g_stk != 0 && btnp(9)) { world_tick(false); open_bag(0); return; }
+    world_tick(true);
 }
 
 fn static_view() {
@@ -183,7 +256,7 @@ fn tick() {
                 vox_base();
                 g_lt = 2;
                 // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
-                g_have_save = (g_new == 0 && blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
+                g_have_save = (g_new == 0 && blob_info(0, 0) == 2 && blob_info(0, 1) > V1_BYTES) ? 1 : 0;
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
@@ -210,12 +283,16 @@ fn tick() {
         return;
     }
     if (g_mode == M_PLAY) { play_tick(); return; }
+    if (g_mode == M_BAG) { bag_tick(); return; }
+    if (g_mode == M_SLEEP) { sleep_tick(); return; }
+    if (g_mode == M_DEAD) { dead_tick(); return; }
     if (g_mode == M_SET) { settings_tick(); return; }
     if (g_mode == M_PAUSE) {
         static_view();
         draw_hotbar();
         draw_pause();
         if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
+        if (btnp(4)) { g_mode = M_PLAY; music_pause(0); g_mt = 0; open_bag(0); return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
         if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
@@ -224,5 +301,21 @@ fn tick() {
     static_view();
     draw_hotbar();
     draw_ledger();
+    if (btnp(2) || btnp(14)) { g_led_hint += 1; }
+    if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); }
+    draw_ledger_hint();
     if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
+}
+
+// your ember has gone out: a still moment, then dawn at the last hearth
+fn dead_tick() {
+    static_view();
+    backlight(clamp_i64(100 - g_mt / 2, 35, 100));
+    panel(10, 40, 140, 56);
+    ctext(46, C_FLAME, "YOUR EMBER GOES OUT");
+    ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW PUT IT OUT" : (g_death_why == 4 ? "THE FALL PUT IT OUT" : "THE COLD TOOK IT")));
+    ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
+    ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
+    if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, "PRESS A"); }
+    if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); respawn(); }
 }

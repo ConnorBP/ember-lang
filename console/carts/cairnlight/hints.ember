@@ -1,0 +1,130 @@
+// CAIRNLIGHT - teaching. Nothing is explained before it is needed: each hint is shown once, at the moment it first matters, in two short lines
+// under the goal line. The ledger keeps every hint that has been shown, so they can be read again.
+
+const H_NIGHT: i64 = 0;
+const H_COLD: i64 = 1;
+const H_RIMER: i64 = 2;
+const H_WORKSTONE: i64 = 3;
+const H_HURT: i64 = 4;
+const H_TUFT: i64 = 5;
+const H_RESIN: i64 = 6;
+const H_BED: i64 = 7;
+const H_DEATH: i64 = 8;
+const H_FOOD: i64 = 9;
+const H_CRATE: i64 = 10;
+const H_KILN: i64 = 11;
+const H_DULL: i64 = 12;
+const H_BREATH: i64 = 13;
+const H_GALE: i64 = 14;
+const H_WING: i64 = 15;
+const H_GNAWL: i64 = 16;
+const H_TOLL: i64 = 17;
+const H_SLAG: i64 = 18;
+const H_STILT: i64 = 19;
+const H_MOSS: i64 = 20;
+const H_RUSH: i64 = 21;
+const H_HEARTH: i64 = 22;
+const H_TOOL: i64 = 23;
+const H_FULL: i64 = 24;
+const H_EMBER: i64 = 25;
+const H_ASHROOT: i64 = 26;
+const NHINT: i64 = 27;
+const HINT_TICKS: i64 = 400;
+
+fn hint_l1(h: i64) -> i64 {
+    if (h == H_NIGHT) { return text("NIGHT IS COMING."); }
+    if (h == H_COLD) { return text("THE COLD TAKES YOUR EMBERS."); }
+    if (h == H_RIMER) { return text("A RIMER. IT WALKS TO YOU."); }
+    if (h == H_WORKSTONE) { return text("SLATE AND WOOD MAKE A WORKSTONE."); }
+    if (h == H_HURT) { return text("IT HIT YOU. HIT BACK."); }
+    if (h == H_TUFT) { return text("A TUFT. IT BOLTS IF YOU HURRY."); }
+    if (h == H_RESIN) { return text("THE HATCHET FREES RESIN."); }
+    if (h == H_BED) { return text("A BEDROLL SKIPS THE NIGHT."); }
+    if (h == H_DEATH) { return text("YOUR THINGS LIE IN A BUNDLE."); }
+    if (h == H_FOOD) { return text("FOOD BANKS WARMTH."); }
+    if (h == H_CRATE) { return text("A CRATE KEEPS 16 THINGS."); }
+    if (h == H_KILN) { return text("THE KILN WORKS BY THE CLOCK."); }
+    if (h == H_DULL) { return text("A TOOL HAS GONE DULL."); }
+    if (h == H_BREATH) { return text("YOUR BREATH IS GOING."); }
+    if (h == H_GALE) { return text("A GALE. DRIFTS BLOW IN."); }
+    if (h == H_WING) { return text("A GUTTERWING PUTS LIGHTS OUT."); }
+    if (h == H_GNAWL) { return text("A GNAWL. IT EATS THROUGH EARTH."); }
+    if (h == H_TOLL) { return text("A TOLL RINGS WHEN IT SEES YOU."); }
+    if (h == H_SLAG) { return text("A SLAGLING. WATER COOLS IT."); }
+    if (h == H_STILT) { return text("A STILT DIGS CLAY AS IT GOES."); }
+    if (h == H_MOSS) { return text("THE MOSSBACK FOLLOWS YOU NOW."); }
+    if (h == H_RUSH) { return text("A RUSHLIGHT BURNS ONE NIGHT."); }
+    if (h == H_HEARTH) { return text("A HEARTH WARMS WITHIN 4 BLOCKS."); }
+    if (h == H_TOOL) { return text("THE RIGHT TOOL COMES TO HAND."); }
+    if (h == H_FULL) { return text("THE SATCHEL IS FULL."); }
+    if (h == H_EMBER) { return text("EMBERSTONE: ONE FIRE OR THE CAIRN."); }
+    return text("ASHROOT ROASTS AT A HEARTH.");
+}
+fn hint_l2(h: i64) -> i64 {
+    if (h == H_NIGHT) { return text("A HEARTH KEEPS THE COLD OFF"); }
+    if (h == H_COLD) { return text("FIND A WALL, A ROOF OR A FIRE"); }
+    if (h == H_RIMER) { return text("IT WILL NOT STEP INTO LAMP LIGHT"); }
+    if (h == H_WORKSTONE) { return text("MAKE IT FROM THE SATCHEL"); }
+    if (h == H_HURT) { return text("AIM AT IT AND HOLD THE MINE BUTTON"); }
+    if (h == H_TUFT) { return text("WALK SLOWLY UP TO IT, THEN USE"); }
+    if (h == H_RESIN) { return text("RUSHLIGHTS AND BLADES NEED IT"); }
+    if (h == H_BED) { return text("NEEDS A LIT HEARTH AND A ROOF"); }
+    if (h == H_DEATH) { return text("THE MARKER LEADS YOU TO IT"); }
+    if (h == H_FOOD) { return text("THE COLD TAKES HALF WHILE IT LASTS"); }
+    if (h == H_CRATE) { return text("YOUR OWN DEATH CANNOT TAKE THEM"); }
+    if (h == H_KILN) { return text("LEAVE AND IT IS DONE WHEN YOU COME"); }
+    if (h == H_DULL) { return text("USE A WORKSTONE WITH ONE SLATE"); }
+    if (h == H_BREATH) { return text("SWIM UP: HOLD A"); }
+    if (h == H_GALE) { return text("GET INDOORS: THEY SMOTHER FIRES"); }
+    if (h == H_WING) { return text("GLASS OVER A LAMP STOPS IT"); }
+    if (h == H_GNAWL) { return text("SLATE AND STONE STOP IT"); }
+    if (h == H_TOLL) { return text("DOWN IN ITS MOUTH STILLS IT"); }
+    if (h == H_SLAG) { return text("LEAD IT INTO THE LAKE"); }
+    if (h == H_STILT) { return text("FOLLOW IT FOR CLAY"); }
+    if (h == H_MOSS) { return text("IT CARRIES 16 THINGS: USE IT"); }
+    if (h == H_RUSH) { return text("KINDLING LIGHTS IT AGAIN"); }
+    if (h == H_HEARTH) { return text("AND IS WHERE YOU WAKE"); }
+    if (h == H_TOOL) { return text("FOR WHAT YOU POINT AT"); }
+    if (h == H_FULL) { return text("MAKE ROOM, OR USE A CRATE"); }
+    if (h == H_EMBER) { return text("THE CAIRN KEEPS THE COLD FAR OFF"); }
+    return text("EAT FROM THE SATCHEL OR X");
+}
+
+// show a hint now, or when the one on screen is done; once only
+fn hint_show(h: i64) {
+    if (((g_hint_seen >> h) & 1) != 0) { return; }
+    g_hint_seen = g_hint_seen | (1 << h);
+    if (g_hint_now < 0) { g_hint_now = h; g_hint_t = HINT_TICKS; sfx_tick(); }
+    else { g_hint_q = g_hint_q | (1 << h); }
+}
+fn hint_tick() {
+    if (g_hint_now >= 0) {
+        g_hint_t -= 1;
+        if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
+    }
+    if (g_hint_now < 0 && g_hint_q != 0) {
+        for (let mut h: i64 = 0; h < NHINT; h += 1) {
+            if (((g_hint_q >> h) & 1) != 0) { g_hint_q = g_hint_q & ~(1 << h); g_hint_now = h; g_hint_t = HINT_TICKS; break; }
+        }
+    }
+}
+// something picked up for the first time that needs teaching
+fn hint_found(id: i64) {
+    if (id == B_STONE) { hint_show(H_EMBER); }
+    if (id == B_ASHROOT) { hint_show(H_ASHROOT); }
+    if (id == I_DOWN) { hint_show(H_BED); }
+}
+// the things that start a hint by themselves: dusk, the stuff for a workstone, a full satchel, a bedroll
+fn hint_watch() {
+    if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
+    if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
+    if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
+}
+fn draw_hint() {
+    if (g_hint_now < 0 || g_set_hints == 0) { return; }
+    panel(4, 21, 152, 19);
+    color(C_TEXT);
+    cursor(7, 23); hint_l1(g_hint_now);
+    color(C_DIM);
+    cursor(7, 32); hint_l2(g_hint_now);
+}

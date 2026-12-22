@@ -1,79 +1,9 @@
-// CAIRNLIGHT - the satchel, mining, placing and the blocks that fly to you. Every block mined ends up in the satchel, in the air
-// on its way, or (when the satchel is full) stays lying where it fell, so blocks are conserved: mined = carried + placed + lying.
-// The cairn and the keel cannot be broken, so the world cannot be dug away from under the goal. An emptied cell next to water, or
+// CAIRNLIGHT - hands: items that lie about and fly to you, falling sand, breaking, placing, and using what you point at (a door, a crate, a
+// hearth). Every block mined ends up in the satchel, in the air on its way, or (when nothing has room) stays where it is, so things are
+// conserved: made + found = carried + used + stored + lying. The cairn and the keel cannot be broken. An emptied cell next to water, or
 // under it, fills with water, so you can wall water out and dig a dry hole.
 
-const NSLOT: i64 = 8;
-const STACK: i64 = 50;
-const NITEM: i64 = 8;
-
-// ticks of holding to break a block; 0 = cannot be broken
-fn hardness(id: i64) -> i64 {
-    if (id == B_TURF) { return 36; }
-    if (id == B_LOAM) { return 24; }
-    if (id == B_SAND) { return 18; }
-    if (id == B_SLATE) { return 110; }
-    if (id == B_WOOD) { return 80; }
-    if (id == B_LEAF) { return 12; }
-    if (id == B_STONE) { return 100; }
-    return 0;
-}
-// what a broken block leaves
-fn drop_of(id: i64) -> i64 {
-    if (id == B_TURF) { return B_LOAM; }
-    return id;
-}
-
-// ---- the satchel ----
-fn inv_room(id: i64) -> bool {
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] == 0 || (g_inv_id[i] == id && g_inv_n[i] < STACK)) { return true; }
-    }
-    return false;
-}
-fn inv_add(id: i64) -> bool {
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] > 0 && g_inv_id[i] == id && g_inv_n[i] < STACK) {
-            g_inv_n[i] += 1;
-            inv_taken(id);
-            return true;
-        }
-    }
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] == 0) {
-            g_inv_id[i] = id;
-            g_inv_n[i] = 1;
-            inv_taken(id);
-            return true;
-        }
-    }
-    return false;
-}
-fn inv_taken(id: i64) {
-    g_n_picked += 1;
-    if (id == B_LOAM) { g_loam_taken += 1; }
-    if (id == B_STONE) { g_stone_taken += 1; }
-}
-fn inv_count(id: i64) -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] > 0 && g_inv_id[i] == id) { n += g_inv_n[i]; }
-    }
-    return n;
-}
-fn inv_total() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; }
-    return n;
-}
-fn items_flying() -> i64 {
-    let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
-    return n;
-}
-
-// ---- items ----
-// An item is a small body (bodies 16..23): it hops out of the broken block, falls with the console's weight, lies where it lands,
+// ---- items: a heap is a small body (bodies 16..23): it hops out of the broken block, falls with the console's weight, lies where it lands,
 // and flies to the player once it is within six blocks (after a third of a second). One stuck for six seconds is carried there.
 fn item_free() -> i64 {
     for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == 0) { return i; } }
@@ -97,13 +27,14 @@ fn items_tick() {
             let ey: i64 = ty - g_it_y[i];
             let ez: i64 = tz - g_it_z[i];
             let d2: i64 = ex * ex + ey * ey + ez * ez;
-            if (g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536) {
+            if (g_it_hold[i] > 0) { g_it_hold[i] -= 1; }
+            if (g_it_hold[i] == 0 && g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536 && inv_room(g_it_id[i])) {
                 body_size(bi, 100, 100, 8);        // pulled: it flies (no weight), but still cannot pass through blocks
                 body_vel(bi, pull(ex), pull(ey), pull(ez));
             } else {
                 body_size(bi, 100, 100, 0);
             }
-            if (g_it_t[i] >= 400) {
+            if (g_it_hold[i] == 0 && g_it_t[i] >= 400 && d2 < 1536 * 1536 && inv_room(g_it_id[i])) {
                 body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
             } else {
                 body_step(bi);
@@ -111,8 +42,11 @@ fn items_tick() {
             g_it_x[i] = body_get(bi, 0);
             g_it_y[i] = body_get(bi, 1);
             g_it_z[i] = body_get(bi, 2);
-            if (ex * ex + ez * ez < 170 * 170 && ey > 0 - 60 && ey < 340 && g_it_t[i] >= 12) {
-                if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
+            if (g_it_hold[i] == 0 && ex * ex + ez * ez < 170 * 170 && ey > 0 - 60 && ey < 340 && g_it_t[i] >= 12) {
+                let left: i64 = inv_add_n(g_it_id[i], g_it_n[i]);
+                if (left < g_it_n[i]) { sfx_pickup(); hint_found(g_it_id[i]); }
+                g_it_n[i] = left;
+                if (left == 0) { g_it_id[i] = 0; }
             }
         }
     }
@@ -123,6 +57,20 @@ fn items_draw() {
             vox_at(g_it_x[i], g_it_y[i] - 40, g_it_z[i]);
             vox_spr(64 + side_tex(g_it_id[i]), 72, 72, 0);
         }
+    }
+}
+// put n of a thing where a block was: a heap that hops out (merged into one lying close by), else straight into the satchel; false if nowhere
+fn drop_room(id: i64) -> bool { return item_free() >= 0 || inv_room(id); }
+fn drop_out(id: i64, n: i64, x: i64, y: i64, z: i64) {
+    if (id == 0 || n <= 0) { return; }
+    g_stat_found += n;
+    let slot: i64 = item_free();
+    if (slot >= 0) {
+        g_it_id[slot] = id; g_it_n[slot] = n;
+        g_it_x[slot] = x * 256 + 128; g_it_y[slot] = y * 256 + 100; g_it_z[slot] = z * 256 + 128; g_it_t[slot] = 0;
+    } else {
+        let left: i64 = inv_add_n(id, n);
+        if (left > 0) { spill(id, left); }
     }
 }
 
@@ -162,12 +110,13 @@ fn fall_land(f: i64) {
     } else {
         let slot: i64 = item_free();
         if (slot >= 0) {
-            g_it_id[slot] = id;
+            g_it_id[slot] = id; g_it_n[slot] = 1;
             g_it_x[slot] = x * 256 + 128;
             g_it_y[slot] = y * 256 + 100;
             g_it_z[slot] = z * 256 + 128;
             g_it_t[slot] = 0;
-        } else { inv_add(id); }
+            g_stat_found += 1;
+        } else { inv_add(id); g_stat_found += 1; }
     }
 }
 fn falls_tick() {
@@ -198,26 +147,33 @@ fn water_beside(x: i64, y: i64, z: i64) -> bool {
     return vox_get(x - 1, y, z) == B_WATER || vox_get(x + 1, y, z) == B_WATER || vox_get(x, y, z - 1) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y + 1, z) == B_WATER;
 }
 
+// may this one be broken now? (a crate with things in it may not, and a heap needs somewhere to go)
+fn can_break(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (mine_need(id) == 0) { return false; }
+    if (id == B_CRATE && crate_used_at(x, y, z) > 0) { return false; }
+    return drop_room(drop_of(id)) || drop_of(id) == 0;
+}
+
 fn break_block(c: i64) {
     let x: i64 = c & 255;
     let y: i64 = (c >> 8) & 255;
     let z: i64 = (c >> 16) & 255;
     let id: i64 = vox_get(x, y, z);
-    if (hardness(id) == 0) { return; }
+    if (!can_break(id, x, y, z)) {
+        if (id == B_CRATE) { say(M_CRATE_FULL); }
+        return;
+    }
     let d: i64 = drop_of(id);
-    let slot: i64 = item_free();
-    if (slot < 0 && !inv_room(d)) { return; }       // nowhere to put it: the block stays
+    on_broken(id, x, y, z);
     vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
     g_n_mined += 1;
     g_mine_acts += 1;
-    if (slot >= 0) {
-        g_it_id[slot] = d;
-        g_it_x[slot] = x * 256 + 128;
-        g_it_y[slot] = y * 256 + 100;
-        g_it_z[slot] = z * 256 + 128;
-        g_it_t[slot] = 0;
-    } else {
-        inv_add(d);
+    let k: i64 = tool_for(id);
+    if (k < 4) { tool_use(k); }
+    drop_out(d, drop_count(id), x, y, z);
+    if (id == B_WOOD && g_tool[2] > 0) {
+        g_logs += 1;
+        if (g_logs % 3 == 0) { drop_out(I_RESIN, 1, x, y, z); hint_show(H_RESIN); }
     }
     sfx_break();
     fall_check(x, y + 1, z);
@@ -227,13 +183,17 @@ fn break_block(c: i64) {
 fn mine_tick(held: bool) {
     let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
     let id: i64 = c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
-    let need: i64 = hardness(id);
+    let need: i64 = mine_need(id);
     if (!held || c < 0 || need == 0) {
-        g_mprog = 0;
-        g_mcell = c;
+        // the cracks stay for two seconds when your aim slips off
+        if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; g_mcell = c; }
         return;
     }
-    if (c != g_mcell) { g_mprog = 0; g_mcell = c; }
+    if (c != g_mcell) {
+        if (g_mcell >= 0 && g_mslip < 120 && g_mprog > 0) { g_mslip += 1; return; }
+        g_mprog = 0; g_mcell = c;
+    }
+    g_mslip = 0;
     g_mprog += 1;
     if ((g_mprog & 7) == 1) { sfx_chip(); }
     if (g_mprog >= need) {
@@ -244,10 +204,9 @@ fn mine_tick(held: bool) {
 
 // the crack stage for the outline, 0..8
 fn crack_stage() -> i64 {
-    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
-    if (c < 0 || c != g_mcell || g_mprog == 0) { return 0; }
-    let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
-    let need: i64 = hardness(id);
+    if (g_mcell < 0 || g_mprog == 0) { return 0; }
+    let id: i64 = vox_get(g_mcell & 255, (g_mcell >> 8) & 255, (g_mcell >> 16) & 255);
+    let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
     return min_i64(8, (g_mprog * 9) / need);
 }
@@ -279,29 +238,64 @@ fn place_target() -> i64 {
 
 fn place_block() -> bool {
     if (g_inv_n[g_sel] <= 0) { return false; }
+    let id: i64 = g_inv_id[g_sel];
+    if (!placeable(id)) { return false; }
     let t: i64 = place_target();
     if (t < 0) { return false; }
-    let id: i64 = g_inv_id[g_sel];
     let x: i64 = t & 255;
     let y: i64 = (t >> 8) & 255;
     let z: i64 = (t >> 16) & 255;
+    if (!place_ok(id)) { return false; }
     vox_set(x, y, z, id);
     g_inv_n[g_sel] -= 1;
+    if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
+    g_stat_used += 1;
+    g_lp_id = id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
+    on_placed(id, x, y, z);
     if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
     fall_check(x, y, z);
     return true;
 }
 
+// take back the last block you put down (within five seconds): it goes back into the satchel
+fn take_back() -> bool {
+    if (g_lp_id == 0 || g_time - g_lp_t > 300) { return false; }
+    let id: i64 = vox_get(g_lp_x, g_lp_y, g_lp_z);
+    if (id != g_lp_id || !drop_room(id)) { return false; }
+    if (id == B_CRATE && crate_used_at(g_lp_x, g_lp_y, g_lp_z) > 0) { return false; }
+    on_broken(id, g_lp_x, g_lp_y, g_lp_z);
+    vox_set(g_lp_x, g_lp_y, g_lp_z, water_beside(g_lp_x, g_lp_y, g_lp_z) ? B_WATER : B_AIR);
+    if (inv_add_n(id, 1) > 0) { spill(id, 1); }
+    g_stat_used -= 1;
+    g_lp_id = 0;
+    sfx_pickup();
+    return true;
+}
+
+// drop one (hold: the stack) of the selected slot at your feet
+fn drop_selected(all: bool) {
+    if (g_inv_n[g_sel] <= 0) { return; }
+    let id: i64 = g_inv_id[g_sel];
+    let n: i64 = all ? g_inv_n[g_sel] : 1;
+    g_inv_n[g_sel] -= n;
+    if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
+    let slot: i64 = item_free();
+    if (slot >= 0) {
+        g_it_id[slot] = id; g_it_n[slot] = n;
+        g_it_x[slot] = g_px + isin(g_yaw16 >> 4) / 20; g_it_y[slot] = g_py + 300; g_it_z[slot] = g_pz + icos(g_yaw16 >> 4) / 20; g_it_t[slot] = 0; g_it_hold[slot] = 90;
+    } else { inv_add_n(id, n); }
+}
+
 fn place_tick(held: bool, pressed: bool) {
     if (g_place_t > 0) { g_place_t -= 1; }
-    if (pressed) { if (place_block()) { g_place_t = 16; } else { g_place_t = 0; } }
+    if (pressed) { if (place_or_use()) { g_place_t = 16; } else { g_place_t = 0; } }
     else if (held && g_place_t == 0) { if (place_block()) { g_place_t = 10; } }
     if (!held) { g_place_t = 0; }
 }
 
 fn select_slot(d: i64) {
-    g_sel = (g_sel + d + NSLOT) % NSLOT;
+    g_sel = (g_sel + d + HOTBAR) % HOTBAR;
 }

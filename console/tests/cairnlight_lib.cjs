@@ -61,6 +61,10 @@ fn cl_dump() {
     tracen(g_sel); tracen(g_wet); tracen(g_gen); tracen(goal_step()); tracen(g_dist_walked); tracen(g_jumps);
     tracen(g_banner_t); tracen(g_mine_acts); tracen(g_place_acts); tracen(g_mprog); tracen(g_time);
     tracen(g_sv_state); tracen(g_have_save); tracen(g_sv_ok); tracen(g_fl_n); tracen(g_lag); tracen(g_fall); tracen(g_vx); tracen(g_vz); tracen(g_sprint);
+    tracen(g_warm); tracen(g_bank); tracen(g_where); tracen(g_rate); tracen(c_count(true)); tracen(c_count(false)); tracen(g_deaths); tracen(bundle_count());
+    tracen(crates_total()); tracen(g_sp_bad); tracen(g_light_viol); tracen(g_blows); tracen(g_blow_min); tracen(g_sow); tracen(g_kills);
+    tracen(g_stat_made); tracen(g_stat_found); tracen(g_stat_used); tracen(bundle_total()); tracen(day_index()); tracen(g_hint_seen); tracen(g_diff);
+    tracen(g_stn); tracen(g_aimc); tracen(g_sp_n); tracen(heaps()); tracen(g_wood_taken); tracen(g_mprog);
 }
 @on_tick
 fn tick() {
@@ -85,6 +89,28 @@ fn tick() {
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
     if (op == 19) { g_fall = 0; }
     if (op == 14) { tracen(vox_get(load(51), load(52), load(53))); tracen(inv_count(load(54))); tracen(items_flying()); }
+    if (op == 21) { g_warm = load(51); g_bank = load(52); }
+    if (op == 22) { tracen(c_add(load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128)); }
+    if (op == 23) { for (let mut i: i64 = 0; i < NC; i += 1) { if (c_k[i] != 0) { tracen(c_k[i]); tracen(c_x(i)); tracen(c_y(i)); tracen(c_z(i)); tracen(c_st[i]); tracen(c_hp[i]); tracen(c_wind[i]); } } }
+    if (op == 24) { g_tool[load(51)] = load(52); g_edge[load(51)] = load(53); }
+    if (op == 26) { g_diff = load(51); }
+    if (op == 27) { die(load(51)); }
+    if (op == 28) { g_stn = 15; tracen(make_one(load(51)) ? 1 : 0); }
+    if (op == 29) { on_placed(load(51), load(52), load(53), load(54)); }
+    if (op == 30) { for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] != 0) { tracen(g_f_k[i]); tracen(g_f_x[i]); tracen(g_f_y[i]); tracen(g_f_z[i]); tracen(g_f_t[i]); tracen(g_f_a[i]); } } }
+    if (op == 31) { g_sow = 16384; }
+    if (op == 32) { tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); }
+    if (op == 33) { creatures_clear(false); }
+    if (op == 34) { try_sleep(load(51), load(52), load(53)); }
+    if (op == 35) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(do_use_target() ? 1 : 0); }
+    if (op == 36) { tracen(rec_missing(load(51))); tracen(NREC); }
+    if (op == 37) { g_inv_id[load(51)] = load(52); g_inv_n[load(51)] = load(53); }
+    if (op == 38) { g_wnext = 0; g_time = g_time; }
+    if (op == 39) { tracen(g_time); tracen(g_home); tracen(g_home_x); tracen(g_home_y); tracen(g_home_z); }
+    if (op == 40) { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }
+    if (op == 41) { g_wet_until = 0; g_breath = 600; g_rate = 0; }
+    if (op == 42) { g_done = load(51); g_hit = 0 - 1; }
+    if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     cl_inner();
     cl_check();
@@ -96,8 +122,8 @@ function instrument(src) {
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
   return src.replace(HEAD, 'fn cl_inner() {') + DRIVER;
 }
-const NDUMP = 37;
-const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time', 'svstate', 'havesave', 'svok', 'fln', 'lag', 'fall', 'vx', 'vz', 'sprint'];
+const NDUMP = 37 + 28;
+const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time', 'svstate', 'havesave', 'svok', 'fln', 'lag', 'fall', 'vx', 'vz', 'sprint', 'warm', 'bank', 'where', 'rate', 'hostile', 'peace', 'deaths', 'bundles', 'crated', 'spbad', 'lightviol', 'blows', 'blowmin', 'sow', 'kills', 'made', 'found', 'used', 'bundled', 'day', 'hintseen', 'diff', 'stn', 'aimc', 'spn', 'heaps', 'wood', 'mprog2'];
 
 // What the host keeps between runs of a cart: the two copies of each big-save slot (the files of the native host, the records of the
 // web one). `torn` marks a copy that a kill left half written: it fails its check, as the host's CRC would show.

@@ -1,0 +1,321 @@
+// CAIRNLIGHT - survival: ONE meter, WARMTH, ten embers (600 points, 60 to an ember). Cold, blows, falls and drowning take from it; food banks up to
+// five extra embers that are burnt first (and while any are left the cold takes half as much). A lit hearth within four blocks warms; sleeping
+// by one skips the night; when the ember goes out you wake at dawn at the last hearth you lit (or at the first cairn) and everything you carried
+// lies in a bundle where you fell. Difficulty: QUIET (no hostile creatures, half the cold), NORMAL, HARSH (more cold and harder blows).
+// Points a second: day 0; night in the open -2, walled in -1; in water by day -4, by night -8, then wet for 30 seconds -1; roof and lamplight +3;
+// within 4 blocks of a lit hearth +12. The step is worked out once a second on the one clock.
+
+const WARM_MAX: i64 = 600;
+const BANK_MAX: i64 = 300;
+const EMBER: i64 = 60;
+
+fn is_night() -> bool { return night_level() >= 8; }
+fn day_index() -> i64 { return g_time / DAY_TICKS; }
+
+// a solid block (not leaf, not water) above the cell within ten blocks?
+fn roof_over(x: i64, y: i64, z: i64) -> bool {
+    for (let mut k: i64 = 1; k <= 10; k += 1) {
+        let v: i64 = vox_get(x, y + k, z);
+        if (v > 0 && v != B_LEAF && v != B_WATER && v != B_CURTAIN && v != B_GLASS) { return true; }
+        if (v < 0) { return false; }
+    }
+    return false;
+}
+// walls on all four sides within three blocks, at the feet and at the head
+fn walled_in(x: i64, y: i64, z: i64) -> bool {
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        let dx: i64 = d == 0 ? 1 : (d == 1 ? 0 - 1 : 0);
+        let dz: i64 = d == 2 ? 1 : (d == 3 ? 0 - 1 : 0);
+        for (let mut h: i64 = 0; h < 2; h += 1) {
+            let mut hit: bool = false;
+            for (let mut k: i64 = 1; k <= 3 && !hit; k += 1) {
+                let v: i64 = vox_get(x + dx * k, y + h, z + dz * k);
+                if (v > 0 && v != B_WATER && v != B_LEAF && v != B_CURTAIN) { hit = true; }
+                if (v < 0) { hit = true; }
+            }
+            if (!hit) { return false; }
+        }
+    }
+    return true;
+}
+
+// the points a second you are gaining or losing right now, and why (g_where)
+fn warmth_rate() -> i64 {
+    let x: i64 = cx(g_px); let y: i64 = cx(g_py); let z: i64 = cx(g_pz);
+    let night: bool = is_night();
+    if (g_wet == 2) { g_where = 3; return night ? 0 - 8 : 0 - 4; }
+    let mut r: i64 = 0;
+    g_where = 0;
+    let near_fire: bool = hearth_near(x, y, z, 4) || (g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4);
+    let roof: bool = roof_over(x, y + 1, z);
+    let lamp: i64 = vox_light(x, y + 1, z);
+    if (near_fire) { g_where = 4; r = 12; }
+    else if (roof && lamp >= 0 && (lamp & 15) >= 6) { g_where = 5; r = 3; }
+    else if (night) {
+        if (roof && walled_in(x, y, z)) { g_where = 2; r = 0 - 1; }
+        else { g_where = roof ? 1 : 0; r = 0 - 2; }
+    }
+    if (g_time < g_wet_until && g_wet == 0) { r -= 1; }
+    return r;
+}
+// the cold after difficulty
+fn cold_of(loss: i64) -> i64 {
+    let sec: i64 = g_time / 60;
+    if (g_diff == 0) { return (sec & 1) == 0 ? loss : 0; }
+    if (g_diff == 2) { return loss + ((sec & 1) == 0 ? 1 : 0); }
+    return loss;
+}
+// take points from the bank, then the meter
+fn take_warmth(p: i64) {
+    if (p <= 0) { return; }
+    let b: i64 = min_i64(g_bank, p);
+    g_bank -= b;
+    g_warm -= p - b;
+}
+fn warmth_step() {
+    let r: i64 = warmth_rate();
+    g_rate = r;
+    if (g_wet == 2) { g_wet_until = g_time + 1800; }
+    else if (g_wet == 1) { g_wet_until = max_i64(g_wet_until, g_time + 600); }
+    if (r > 0) { g_warm = min_i64(WARM_MAX, g_warm + r); }
+    else if (r < 0) {
+        let mut loss: i64 = cold_of(0 - r);
+        if (g_bank > 0) { loss = (loss + 1) / 2; }
+        take_warmth(loss);
+    }
+    if (g_warm < 5 * EMBER) { hint_show(H_COLD); }
+    if (g_warm <= 0 && g_bank <= 0) { die(g_wet == 2 ? 2 : 1); }
+}
+fn survive_tick() {
+    if (g_time >= g_wnext) { g_wnext = g_time + 60; warmth_step(); }
+    // breath: ten seconds with the eyes under
+    if (g_wet == 2) {
+        g_breath -= 1;
+        if (g_breath < 240) { hint_show(H_BREATH); }
+        if (g_breath <= 0) { g_breath = 60; take_warmth(EMBER / 2); sfx_hurt(); g_hurt_t = 8; g_hurt_x = 0; g_hurt_z = 0; }
+    } else { g_breath = min_i64(600, g_breath + 12); }
+    if (g_hurt_t > 0) { g_hurt_t -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+    // the knock of a blow fades
+    g_kn_x = (g_kn_x * 3) / 4;
+    g_kn_z = (g_kn_z * 3) / 4;
+    if (g_warm <= 0 && g_bank <= 0) { die(1); }
+}
+// a blow of n embers from a place (cell units): the bank takes it first, then a shove away and a little up
+fn hit_player(n: i64, fx: i64, fz: i64, shove: i64) {
+    let dmg: i64 = n * EMBER + (g_diff == 2 ? EMBER / 2 : 0);
+    take_warmth(dmg);
+    g_hurt_t = 14;
+    g_hurt_x = fx - g_px;
+    g_hurt_z = fz - g_pz;
+    let dx: i64 = g_px - fx;
+    let dz: i64 = g_pz - fz;
+    let d: i64 = max_i64(1, isqrt(dx * dx + dz * dz));
+    g_kn_x = (dx * shove) / d;
+    g_kn_z = (dz * shove) / d;
+    g_kn_y = 380;
+    g_blows += 1;
+    sfx_hurt();
+    hint_show(H_HURT);
+    if (g_warm <= 0 && g_bank <= 0) { die(3); }
+}
+// a fall: nothing up to four blocks, then one ember a block more
+fn fall_harm(fallen: i64) {
+    if (fallen > 16) {
+        let blocks: i64 = (fallen - 16 + 3) / 4;
+        take_warmth(blocks * EMBER);
+        g_hurt_t = 10; g_hurt_x = 0; g_hurt_z = 0;
+        sfx_hurt();
+        if (g_warm <= 0 && g_bank <= 0) { die(4); }
+    }
+}
+
+// ---- dying and the bundle ----
+// a place for a bundle: the cell if it is free, else up, else beside; never inside a block or under water or sand
+fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut r: i64 = 0; r <= 2; r += 1) {
+        for (let mut dx: i64 = 0 - r; dx <= r; dx += 1) {
+            for (let mut dz: i64 = 0 - r; dz <= r; dz += 1) {
+                if (max_i64(abs_i64(dx), abs_i64(dz)) != r) { continue; }
+                for (let mut k: i64 = 0; k <= 10; k += 1) {
+                    let a: i64 = vox_get(x + dx, y + k, z + dz);
+                    let b: i64 = vox_get(x + dx, y + k - 1, z + dz);
+                    if (a == B_AIR && b > 0 && b != B_WATER && y + k >= 1) { return cell(x + dx, y + k, z + dz); }
+                }
+            }
+        }
+    }
+    return cell(x, y, z);
+}
+fn bundle_free() -> i64 {
+    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] == 0) { return b; } }
+    return 0 - 1;
+}
+fn bundle_count() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
+    return n;
+}
+fn bundle_total() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += g_bd_n[i]; }
+    return n;
+}
+// put one stack into bundle b (merging with alike); false if it has no room
+fn bundle_put(b: i64, id: i64, n: i64) -> bool {
+    let mut left: i64 = n;
+    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
+        let i: i64 = b * 48 + s;
+        if (g_bd_n[i] > 0 && g_bd_id[i] == id && g_bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - g_bd_n[i]); g_bd_n[i] += t; left -= t; }
+    }
+    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
+        let i: i64 = b * 48 + s;
+        if (g_bd_n[i] == 0) { g_bd_id[i] = id; g_bd_n[i] = left; left = 0; }
+    }
+    return left == 0;
+}
+fn bundle_drop_all() {
+    if (inv_total() == 0) { return; }
+    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    // an existing bundle within three blocks takes more; else a new one
+    let mut b: i64 = 0 - 1;
+    for (let mut k: i64 = 0; k < NBD; k += 1) {
+        if (g_bd_on[k] != 0 && abs_i64(g_bd_x[k] - x) <= 3 && abs_i64(g_bd_z[k] - z) <= 3 && abs_i64(g_bd_y[k] - y) <= 3) { b = k; break; }
+    }
+    if (b < 0) { b = bundle_free(); }
+    if (b < 0) { b = 0; }
+    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_n[b * 48 + s] = 0; g_bd_id[b * 48 + s] = 0; } }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] > 0) {
+            // a bundle that is full: try the others; if none has room the stack stays with you (nothing is ever deleted)
+            let mut ok: bool = bundle_put(b, g_inv_id[i], g_inv_n[i]);
+            for (let mut k: i64 = 0; k < NBD && !ok; k += 1) { if (g_bd_on[k] != 0 && k != b) { ok = bundle_put(k, g_inv_id[i], g_inv_n[i]); } }
+            if (ok) { g_inv_n[i] = 0; g_inv_id[i] = 0; }
+        }
+    }
+}
+// walking into a bundle takes its things back
+fn bundles_tick() {
+    for (let mut b: i64 = 0; b < NBD; b += 1) {
+        if (g_bd_on[b] == 0) { continue; }
+        // never buried: a block or water that comes over it lifts it to the nearest free cell
+        if ((g_time & 31) == 0) {
+            let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
+            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = c & 255; g_bd_y[b] = (c >> 8) & 255; g_bd_z[b] = (c >> 16) & 255; }
+        }
+        let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
+        let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
+        let dy: i64 = g_bd_y[b] * 256 - g_py;
+        if (dx * dx + dz * dz < 200 * 200 && dy > 0 - 400 && dy < 500) {
+            let mut left: i64 = 0;
+            for (let mut s: i64 = 0; s < 48; s += 1) {
+                let i: i64 = b * 48 + s;
+                if (g_bd_n[i] > 0) {
+                    let r: i64 = inv_add_n(g_bd_id[i], g_bd_n[i]);
+                    g_bd_n[i] = r;
+                    if (r == 0) { g_bd_id[i] = 0; } else { left += r; }
+                }
+            }
+            if (left == 0) { g_bd_on[b] = 0; say(M_BUNDLE); sfx_pickup(); }
+            else { say(M_FULL); }
+        }
+    }
+}
+fn nearest_bundle() -> i64 {
+    let mut best: i64 = 0 - 1;
+    let mut bd: i64 = 1000000000;
+    for (let mut b: i64 = 0; b < NBD; b += 1) {
+        if (g_bd_on[b] != 0) {
+            let dx: i64 = g_bd_x[b] * 256 - g_px; let dz: i64 = g_bd_z[b] * 256 - g_pz;
+            let d: i64 = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = b; }
+        }
+    }
+    return best;
+}
+fn die(why: i64) {
+    if (g_mode == M_DEAD) { return; }
+    g_death_why = why;
+    bundle_drop_all();
+    g_mode = M_DEAD;
+    g_mt = 0;
+    g_deaths += 1;
+    g_warm = 0; g_bank = 0;
+    hint_show(H_DEATH);
+    creatures_clear(false);
+    sfx_die();
+    save_soon();
+}
+// at dawn, at the last hearth (or beside the first cairn), warm but not whole
+fn respawn() {
+    g_time = (day_index() + 1) * DAY_TICKS;
+    g_wnext = g_time + 60;
+    g_warm = 8 * EMBER;
+    g_bank = 0;
+    g_wet_until = 0;
+    g_breath = 600;
+    g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
+    g_sprint = 0;
+    if (g_home != 0) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; }
+    else { g_px = SPAWN_X * 256 + 128; g_py = GROUND * 256; g_pz = SPAWN_Z * 256 + 128; }
+    // the nearest free standing place at that spot
+    let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
+    g_px = (c & 255) * 256 + 128; g_py = ((c >> 8) & 255) * 256; g_pz = ((c >> 16) & 255) * 256 + 128;
+    player_place();
+    g_lag = 0;
+    g_mode = M_PLAY;
+    g_mt = 0;
+    music_pause(0);
+    save_soon();
+}
+
+// ---- sleeping ----
+fn hostile_near(r: i64) -> bool {
+    return creature_hostile_within(r * 256);
+}
+fn try_sleep(x: i64, y: i64, z: i64) {
+    if (night_level() < 8) { say(M_SLEEP_DAY); return; }
+    if (!hearth_near(x, y, z, 4)) { say(M_SLEEP_HEARTH); return; }
+    if (!roof_over(x, y, z)) { say(M_SLEEP_ROOF); return; }
+    if (hostile_near(24)) { say(M_SLEEP_NEAR); return; }
+    g_mode = M_SLEEP;
+    g_mt = 0;
+    g_slept = 1;
+    g_home = 1; g_home_x = hearth_x_near(x, y, z); g_home_y = y; g_home_z = hearth_z_near(x, y, z);
+    sfx_tick();
+}
+fn hearth_x_near(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= 4 && abs_i64(g_f_z[i] - z) <= 4) { return g_f_x[i]; }
+    }
+    return x;
+}
+fn hearth_z_near(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= 4 && abs_i64(g_f_z[i] - z) <= 4) { return g_f_z[i]; }
+    }
+    return z;
+}
+global g_sleep_to: i64 = 0;
+// the night passes in about three seconds; something that comes near wakes you
+fn sleep_tick() {
+    if (g_mt == 1) { g_sleep_to = (day_index() + 1) * DAY_TICKS; }
+    let left: i64 = max_i64(1, 190 - g_mt);
+    if (g_time < g_sleep_to) { g_time += max_i64(1, (g_sleep_to - g_time) / left); }
+    fires_tick();
+    static_view();
+    let dim: i64 = g_mt < 60 ? 100 - g_mt : (g_mt > 130 ? 40 + (g_mt - 130) : 40);
+    backlight(clamp_i64(dim, 40, 100));
+    ctext(60, C_TEXT, "ZZZ");
+    if (hostile_near(8)) { g_mode = M_PLAY; g_slept = 0; say(M_SLEEP_NEAR); backlight(100); return; }
+    if (g_mt >= 190 || g_time >= g_sleep_to) {
+        g_time = max_i64(g_time, g_sleep_to);
+        g_warm = WARM_MAX;
+        g_wnext = g_time + 60;
+        g_mode = M_PLAY;
+        g_slept = 0;
+        backlight(100);
+        save_soon();
+    }
+}

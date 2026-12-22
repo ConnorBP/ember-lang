@@ -2,8 +2,10 @@
 // by a latched flag (so progress never goes back), except "dig out an emberstone", which is true while you hold one: put it down
 // somewhere and the line asks for one again. Steps may be done in any order; the line always shows the first one still open.
 
-const GOAL_STEPS: i64 = 6;
+const GOAL_STEPS: i64 = 9;
+const GOAL_ALL: i64 = 511;
 const NEED_LOAM: i64 = 8;
+const NEED_WOOD: i64 = 4;
 
 fn dist2d(ax: i64, az: i64, bx: i64, bz: i64) -> i64 {
     let dx: i64 = ax - bx;
@@ -11,42 +13,49 @@ fn dist2d(ax: i64, az: i64, bx: i64, bz: i64) -> i64 {
     return isqrt(dx * dx + dz * dz);
 }
 
+// the chain (plan 7.6): the cairn, eight loam, four cinderwood, a workstone, a pick; at first dusk, whatever you were doing, a fire or a hole; live
+// until dawn; an emberstone; the bowl. A step is done by a latched flag, except "an emberstone", which is true while you hold one.
 fn goal_update() {
-    // 0: reach the cairn (within 4 blocks of its middle)
     if ((g_done & 1) == 0 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 4 * 256) { g_done = g_done | 1; sfx_goal(); }
-    // 1: take eight loam
     if ((g_done & 2) == 0 && g_loam_taken >= NEED_LOAM) { g_done = g_done | 2; sfx_goal(); }
-    // 2: stand as high as the bowl's rim beside the cairn
-    if ((g_done & 4) == 0 && g_py >= (BOWL_Y + 1) * 256 - 20 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 5 * 256) { g_done = g_done | 4; sfx_goal(); }
-    // 3: come to the cave mouth
-    if ((g_done & 8) == 0 && dist2d(g_px, g_pz, MX * 256 + 128, MZ * 256 + 128) < 5 * 256) { g_done = g_done | 8; sfx_goal(); }
-    // 4: hold an emberstone (not latched)
-    if (inv_count(B_STONE) > 0 || g_lit != 0) { g_done = g_done | 16; } else { g_done = g_done & (63 - 16); }
-    if (g_lit != 0) { g_done = 63; }
+    if ((g_done & 4) == 0 && g_wood_taken >= NEED_WOOD) { g_done = g_done | 4; sfx_goal(); }
+    // 3 (a workstone) is set when one is put down, 4 when a pick is on the belt
+    if ((g_done & 16) == 0 && g_tool[0] > 0) { g_done = g_done | 16; sfx_goal(); }
+    // first night: sheltered (walled in, roofed with light, or warmed by a hearth) while it is night
+    if ((g_done & 32) == 0 && day_index() == 0 && night_level() >= 6 && (g_where == 2 || g_where == 4 || g_where == 5)) { g_done = g_done | 32; sfx_goal(); }
+    // dawn of the second day, alive
+    if ((g_done & 64) == 0 && day_index() >= 1) { g_done = g_done | 32 | 64; if (g_deaths == 0) { sfx_goal(); } }
+    if (inv_count(B_STONE) > 0 || g_lit != 0) { g_done = g_done | 128; } else { g_done = g_done & (GOAL_ALL - 128); }
+    if (g_lit != 0) { g_done = GOAL_ALL; }
 }
 
-// the first open step, 0..5, or 6 when the cairn burns
+// the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
 fn goal_step() -> i64 {
-    if (g_lit != 0) { return 6; }
-    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) {
-        if (i < 5 && ((g_done >> i) & 1) == 0) { return i; }
+    if (g_lit != 0) { return 9; }
+    if (day_index() == 0 && night_level() >= 2) {
+        if ((g_done & 32) == 0) { return 5; }
+        return 6;
     }
-    return 5;
+    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) {
+        if (i == 5 || i == 6) { continue; }
+        if (((g_done >> i) & 1) == 0) { return i; }
+    }
+    return 8;
 }
 
-// the world position the marker points at, as a block cell
+// the world position the marker points at (x, z), or -1 for none
 fn goal_tx(step: i64) -> i64 {
-    if (step == 0 || step == 1 || step == 2 || step == 5 || step == 6) { return CX * 256 + 128; }
-    if (step == 3) { return MX * 256 + 128; }
-    return vein_cx(vein_pick()) * 256 + 128;
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_x * 256 + 128 : 0 - 1; }
+    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }
+    return CX * 256 + 128;
 }
 fn goal_tz(step: i64) -> i64 {
-    if (step == 0 || step == 1 || step == 2 || step == 5 || step == 6) { return CZ * 256 + 128; }
-    if (step == 3) { return MZ * 256 + 128; }
-    return vein_cz(vein_pick()) * 256 + 128;
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_z * 256 + 128 : 0 - 1; }
+    if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
+    return CZ * 256 + 128;
 }
 fn goal_ty(step: i64) -> i64 {
-    if (step == 2 || step == 5) { return BOWL_Y * 256 + 128; }
+    if (step == 8) { return BOWL_Y * 256 + 128; }
     return GROUND * 256 + 128;
 }
 
@@ -74,7 +83,7 @@ fn light_cairn() {
     g_lit = 1;
     g_lit_t = 0;
     g_banner_t = 600;
-    g_done = 63;
+    g_done = GOAL_ALL;
     sfx_light();
     music_lit();
 }

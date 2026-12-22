@@ -1,0 +1,283 @@
+// CAIRNLIGHT - the satchel and making. The game does not stop while it is open (QUIET worlds stop). Two pages, L1 and R1 turn them.
+//   SATCHEL  a grid of 8 x 3 (the bottom row is the hotbar), the belt, and an open crate or pannier above.  A takes and puts (swaps), X splits a stack,
+//            Y sends a stack to the crate and back (with no crate: eats the food, sharpens), B or START closes.
+//   MAKE     a plain list: what you have against what it needs and what it is for. A makes one, X makes five. Rows you cannot make show what is missing.
+//            The workstone, a lit hearth and a lit kiln within four blocks add their rows.
+
+const GW: i64 = 19;
+const GH: i64 = 13;
+global g_order: i64[40];
+global g_norder: i64 = 0;
+
+fn crate_rows_for(c: i64) -> i64 { return c >= 0 ? 2 : 0; }
+fn open_bag(page: i64) {
+    if (g_mode != M_PLAY) { return; }
+    g_mode = M_BAG;
+    g_mt = 0;
+    g_bag = page;
+    g_bag_cur = page == 0 ? crate_rows_for(g_bag_crate) * 8 + 16 + g_sel : 0;
+    g_bag_lift = 0 - 1;
+    g_bag_scroll = 0;
+    stations_scan();
+    build_order();
+    sfx_tick();
+}
+fn close_bag() {
+    g_mode = M_PLAY;
+    g_mt = 0;
+    g_bag_crate = 0 - 1;
+    g_bag_lift = 0 - 1;
+    g_sel_used = 0;
+    g_prev_sel = btn(7) ? 1 : 0;
+}
+
+// stations within four blocks: bit 1 workstone, bit 2 a lit hearth, bit 3 a lit kiln with nothing in it
+fn stations_scan() {
+    let x0: i64 = cx(g_px); let y0: i64 = cx(g_py); let z0: i64 = cx(g_pz);
+    let mut m: i64 = 1;
+    for (let mut x: i64 = x0 - 4; x <= x0 + 4; x += 1) {
+        for (let mut z: i64 = z0 - 4; z <= z0 + 4; z += 1) {
+            for (let mut y: i64 = y0 - 1; y <= y0 + 3; y += 1) {
+                if (vox_get(x, y, z) == B_WORKSTONE) { m = m | 2; }
+            }
+        }
+    }
+    if (hearth_near(x0, y0, z0, 4)) { m = m | 4; }
+    let k: i64 = kiln_lit_near(x0, y0, z0, 4);
+    if (k >= 0 && g_f_a[k] == 0) { m = m | 8; }
+    g_stn = m;
+}
+// the list of recipes: the ones you can make first, then the rest
+fn build_order() {
+    let mut n: i64 = 0;
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        for (let mut r: i64 = 0; r < NREC; r += 1) {
+            let ok: bool = rec_missing(r) == 0;
+            if ((pass == 0) == ok) { g_order[n] = r; n += 1; }
+        }
+    }
+    g_norder = n;
+}
+
+// the grid position p: crate rows first (when one is open), then the satchel's three rows from the top. Returns the slot, or -1 - crate slot for a crate cell
+fn crate_rows() -> i64 { return g_bag_crate >= 0 ? 2 : 0; }
+fn pos_cells() -> i64 { return (crate_rows() + 3) * 8; }
+fn pos_is_crate(p: i64) -> bool { return p < crate_rows() * 8; }
+fn pos_slot(p: i64) -> i64 {
+    if (pos_is_crate(p)) { return p; }
+    let q: i64 = p - crate_rows() * 8;
+    let row: i64 = q / 8;
+    return (2 - row) * 8 + (q % 8);
+}
+fn pos_id(p: i64) -> i64 {
+    if (pos_is_crate(p)) { return g_cr_id[g_bag_crate * 16 + p]; }
+    return g_inv_id[pos_slot(p)];
+}
+fn pos_n(p: i64) -> i64 {
+    if (pos_is_crate(p)) { return g_cr_n[g_bag_crate * 16 + p]; }
+    return g_inv_n[pos_slot(p)];
+}
+fn pos_set(p: i64, id: i64, n: i64) {
+    if (pos_is_crate(p)) { g_cr_id[g_bag_crate * 16 + p] = n > 0 ? id : 0; g_cr_n[g_bag_crate * 16 + p] = n; }
+    else { let s: i64 = pos_slot(p); g_inv_id[s] = n > 0 ? id : 0; g_inv_n[s] = n; }
+}
+// A: lift a stack, or put it down (merging alike, else swapping)
+fn bag_take_put() {
+    if (g_bag_lift < 0) {
+        if (pos_n(g_bag_cur) > 0) { g_bag_lift = g_bag_cur; sfx_tick(); }
+        return;
+    }
+    let a: i64 = g_bag_lift;
+    let b: i64 = g_bag_cur;
+    g_bag_lift = 0 - 1;
+    if (a == b) { return; }
+    let ia: i64 = pos_id(a); let na: i64 = pos_n(a);
+    let ib: i64 = pos_id(b); let nb: i64 = pos_n(b);
+    if (nb > 0 && ib == ia && nb < STACK) {
+        let t: i64 = min_i64(na, STACK - nb);
+        pos_set(b, ib, nb + t);
+        pos_set(a, ia, na - t);
+    } else {
+        pos_set(b, ia, na);
+        pos_set(a, ib, nb);
+    }
+    sfx_place();
+}
+// X: half of the stack into the first free place of the same side
+fn bag_split() {
+    let p: i64 = g_bag_cur;
+    let n: i64 = pos_n(p);
+    if (n < 2) { return; }
+    let lo: i64 = pos_is_crate(p) ? 0 : crate_rows() * 8;
+    let hi: i64 = pos_is_crate(p) ? crate_rows() * 8 : pos_cells();
+    for (let mut q: i64 = lo; q < hi; q += 1) {
+        if (pos_n(q) == 0) {
+            let h: i64 = n / 2;
+            pos_set(q, pos_id(p), h);
+            pos_set(p, pos_id(p), n - h);
+            sfx_tick();
+            return;
+        }
+    }
+}
+// Y: with a crate open, send the stack across; else eat it or sharpen with it
+fn bag_send() {
+    let p: i64 = g_bag_cur;
+    if (pos_n(p) <= 0) { return; }
+    if (g_bag_crate >= 0) {
+        if (pos_is_crate(p)) { crate_swap_stack(g_bag_crate, p, false); }
+        else { crate_swap_stack(g_bag_crate, pos_slot(p), true); }
+        sfx_place();
+        return;
+    }
+    let s: i64 = pos_slot(p);
+    let keep: i64 = g_sel;
+    g_sel = s;
+    let ok: bool = eat_selected();
+    g_sel = keep;
+    if (!ok) { say(M_NOTHING); }
+}
+
+fn bag_tick() {
+    // the world goes on behind it, unless the world is QUIET
+    if (g_diff != 0) { world_tick(false); } else { static_view(); }
+    g_bag_t += 1;
+    if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
+    if (btnp(10) || btnp(11)) { g_bag = 1 - g_bag; g_bag_cur = 0; g_bag_lift = 0 - 1; stations_scan(); build_order(); sfx_tick(); }
+    // move: left stick or the D-pad
+    let up: bool = btnp(2) || btnp(14);
+    let dn: bool = btnp(3) || btnp(15);
+    let lf: bool = btnp(0) || btnp(16);
+    let rt: bool = btnp(1) || btnp(17);
+    if (g_bag == 0) {
+        let n: i64 = pos_cells();
+        if (g_bag_cur >= n) { g_bag_cur = 0; }
+        if (lf) { g_bag_cur = (g_bag_cur + n - 1) % n; }
+        if (rt) { g_bag_cur = (g_bag_cur + 1) % n; }
+        if (up) { g_bag_cur = (g_bag_cur + n - 8) % n; }
+        if (dn) { g_bag_cur = (g_bag_cur + 8) % n; }
+        if (btnp(4)) { bag_take_put(); }
+        if (btnp(8)) { bag_split(); }
+        if (btnp(9)) { bag_send(); }
+        draw_bag_satchel();
+    } else {
+        if (g_bag_t % 30 == 0) { stations_scan(); build_order(); }
+        if (up) { g_bag_cur = max_i64(0, g_bag_cur - 1); }
+        if (dn) { g_bag_cur = min_i64(g_norder - 1, g_bag_cur + 1); }
+        let r: i64 = g_order[clamp_i64(g_bag_cur, 0, g_norder - 1)];
+        if (btnp(4)) { make_one(r); build_order(); }
+        if (btnp(8)) { for (let mut k: i64 = 0; k < 5; k += 1) { if (!make_one(r)) { break; } } build_order(); }
+        draw_bag_make();
+    }
+    if (g_msg_t > 0) { draw_msg(); }
+    draw_danger();
+}
+
+fn bag_tabs() {
+    panel(2, 2, 156, 125);
+    color(g_bag == 0 ? C_ACCENT : C_DIM);
+    cursor(6, 5); text("SATCHEL");
+    color(g_bag == 1 ? C_ACCENT : C_DIM);
+    cursor(54, 5); text("MAKE");
+    color(C_DIM);
+    cursor(88, 5); text("L1 R1 PAGE");
+    color(C_STEEL);
+    rect(2, 13, 156, 1);
+}
+fn draw_slot(x: i64, y: i64, id: i64, n: i64, sel: bool, lifted: bool) {
+    color(sel ? C_ACCENT : (lifted ? C_FLAME : C_SLATE));
+    rectb(x, y, GW, GH);
+    if (sel) { rectb(x + 1, y + 1, GW - 2, GH - 2); }
+    if (n > 0) {
+        vox_icon(id, x + 3, y + 2, 0);
+        color(C_TEXT);
+        cursor(x + 12, y + 4);
+        if (n > 1) { num(n); }
+    }
+}
+fn draw_bag_satchel() {
+    bag_tabs();
+    let cr: i64 = crate_rows();
+    let top: i64 = 17;
+    if (cr > 0) { color(C_DIM); cursor(6, 16); text(g_bag_crate == 15 ? "PANNIER" : "CRATE"); }
+    let y0: i64 = cr > 0 ? 24 : top;
+    for (let mut p: i64 = 0; p < pos_cells(); p += 1) {
+        let row: i64 = p / 8;
+        let col: i64 = p % 8;
+        let y: i64 = y0 + row * (GH + 1) + (row >= cr && cr > 0 ? 6 : 0);
+        draw_slot(4 + col * (GW), y, pos_id(p), pos_n(p), p == g_bag_cur, p == g_bag_lift);
+    }
+    // the belt
+    let by: i64 = y0 + (cr + 3) * (GH + 1) + (cr > 0 ? 6 : 0) + 2;
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        let x: i64 = 4 + k * 38;
+        color(g_tool[k] == 0 ? C_DIM : (g_edge[k] <= 0 ? C_FLAME : C_TEXT));
+        cursor(x, by); tool_name(k);
+        color(C_DIM);
+        cursor(x, by + 7);
+        if (g_tool[k] == 0) { text("HANDS"); } else { tier_name(g_tool[k]); }
+    }
+    // the cursor's thing
+    let id: i64 = pos_id(g_bag_cur);
+    let n: i64 = pos_n(g_bag_cur);
+    let iy: i64 = by + 17;
+    if (n > 0) { color(C_TEXT); cursor(6, iy); item_name(id); color(C_DIM); cursor(6, iy + 8); item_use(id); }
+    color(C_DIM);
+    cursor(6, 118);
+    if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
+}
+// what a recipe needs, with what you have
+fn draw_need(r: i64, x: i64, y: i64) {
+    let mut cxp: i64 = x;
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let t: i64 = rec(r, 3 + 2 * j);
+        if (t != 0) {
+            let need: i64 = rec(r, 4 + 2 * j);
+            let have: i64 = inv_count(t);
+            color(have >= need ? C_GOOD : C_FLAME);
+            cursor(cxp, y);
+            cxp = num(have);
+            cxp = text("/");
+            cxp = num(need);
+            cxp = text(" ");
+            color(C_TEXT);
+            cursor(cxp, y);
+            cxp = item_name(t);
+            cxp += 6;
+        }
+    }
+}
+fn draw_bag_make() {
+    bag_tabs();
+    let cur: i64 = clamp_i64(g_bag_cur, 0, g_norder - 1);
+    let first: i64 = clamp_i64(cur - 4, 0, max_i64(0, g_norder - 9));
+    for (let mut k: i64 = 0; k < 9; k += 1) {
+        let q: i64 = first + k;
+        if (q >= g_norder) { break; }
+        let r: i64 = g_order[q];
+        let y: i64 = 16 + k * 9;
+        let ok: bool = rec_missing(r) == 0;
+        color(q == cur ? C_ACCENT : (ok ? C_GOOD : C_DIM));
+        cursor(q == cur ? 4 : 8, y);
+        if (q == cur) { text(">"); cursor(10, y); }
+        rec_name(r);
+        if (rec(r, 1) > 1) { text(" X"); num(rec(r, 1)); }
+        // where
+        color(C_DIM);
+        cursor(112, y);
+        station_name(rec(r, 2));
+    }
+    let r: i64 = g_order[cur];
+    let miss: i64 = rec_missing(r);
+    color(C_STEEL);
+    rect(2, 99, 156, 1);
+    draw_need(r, 6, 102);
+    color(C_DIM);
+    cursor(6, 111);
+    if (miss == 0) { text(rec(r, 2) == 3 ? "READY: THE KILN WORKS BY THE CLOCK" : "A MAKES ONE  X MAKES FIVE"); }
+    else if (miss >= 2000) { text("YOU HAVE THIS OR BETTER"); }
+    else if (miss >= 1000) { text("NEEDS A "); station_name(miss - 1000); text(" NEAR (LIT)"); }
+    else { text("MISSING "); item_name(miss); }
+    cursor(6, 119);
+    if (rec(r, 0) == B_HEARTH) { text("WARMTH, FOOD, WHERE YOU WAKE"); } else { item_use(rec(r, 0) < 200 ? rec(r, 0) : 0); }
+}

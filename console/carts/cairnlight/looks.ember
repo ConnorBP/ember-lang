@@ -47,6 +47,51 @@ const B_STONE: i64 = 8;     // emberstone
 const B_CAIRN: i64 = 9;     // cairnstone: cannot be broken
 const B_FIRE: i64 = 10;     // cairnfire
 const B_KEEL: i64 = 11;     // the bottom layer: cannot be broken
+const B_BOARDS: i64 = 12;
+const B_WORKSTONE: i64 = 13;
+const B_HEARTH: i64 = 14;       // cold
+const B_HEARTH_LIT: i64 = 15;
+const B_RUSH: i64 = 16;         // a rushlight, burning
+const B_RUSH_OUT: i64 = 17;     // burnt out; kindling lights it again
+const B_CRATE: i64 = 18;
+const B_REEDS: i64 = 19;
+const B_CURTAIN: i64 = 20;      // reed curtain: the player walks through it, nothing else does
+const B_BEDROLL: i64 = 21;
+const B_ASHROOT: i64 = 22;
+const B_CELLARCAP: i64 = 23;
+const B_KILN: i64 = 24;         // cold
+const B_KILN_LIT: i64 = 25;
+const B_BRICKS: i64 = 26;
+const B_GLASS: i64 = 27;
+const B_TINSTONE: i64 = 28;
+const B_COPPERSTONE: i64 = 29;
+const B_LAMP: i64 = 30;
+const B_LAMP_OUT: i64 = 31;
+const B_GLAZED: i64 = 32;       // a lamp behind glass: Gutterwings cannot put it out
+const B_DOOR: i64 = 33;         // closed; an open door is air, kept in the door list
+const B_SHUTTER: i64 = 34;
+const B_LADDER: i64 = 35;       // climbed by pushing against its face
+const B_STAIRS: i64 = 36;       // stand-in cubes until shapes exist (plan 4.6)
+const B_HALF: i64 = 37;
+const B_SLATEBRICK: i64 = 38;
+const B_SIGN: i64 = 39;
+// items that are not blocks: they have an id and a picture (registered as blocks for vox_icon and dropped sprites) but are never placed
+const I_FIRST: i64 = 48;
+const I_DOWN: i64 = 48;
+const I_RESIN: i64 = 49;
+const I_KINDLING: i64 = 50;
+const I_SHARD: i64 = 51;        // rime shard
+const I_ROAST: i64 = 52;
+const I_BROTH: i64 = 53;
+const I_BRONZE: i64 = 54;
+const I_TIN: i64 = 55;
+const I_COPPER: i64 = 56;
+const I_SILK: i64 = 57;
+const I_CHITIN: i64 = 58;
+const I_WHET: i64 = 59;
+const I_BUCKET: i64 = 60;
+const I_CLAY: i64 = 61;
+const I_LAST: i64 = 61;
 
 // ---- textures (0..95): the slot each block uses ----
 const T_TURF_TOP: i64 = 0;
@@ -63,6 +108,8 @@ const T_CAIRN_SIDE: i64 = 10;
 const T_CAIRN_TOP: i64 = 11;
 const T_FIRE: i64 = 12;
 const T_KEEL: i64 = 13;
+// every id from 12 up uses texture 2 + id for its side and 80 + id for its top (when it has its own); one table drives them
+const T_TOP0: i64 = 80;
 
 // the texture a block shows on its side, for a dropped item (vox_spr draws 64 + texture)
 fn side_tex(id: i64) -> i64 {
@@ -76,6 +123,7 @@ fn side_tex(id: i64) -> i64 {
     if (id == B_STONE) { return T_STONE; }
     if (id == B_CAIRN) { return T_CAIRN_SIDE; }
     if (id == B_FIRE) { return T_FIRE; }
+    if (id >= 12) { return 2 + id; }
     return T_KEEL;
 }
 
@@ -312,6 +360,11 @@ fn load_sprites() {
 fn load_looks() {
     load_textures_a();
     load_textures_b();
+    load_textures_c();
+    load_textures_d();
+    load_textures_e();
     load_blocks();
+    load_blocks_b();
     load_sprites();
+    load_sprites_b();
 }

@@ -7,6 +7,9 @@ const M_PLAY: i64 = 2;
 const M_PAUSE: i64 = 3;
 const M_LEDGER: i64 = 4;
 const M_SET: i64 = 5;       // the small settings screen
+const M_BAG: i64 = 6;       // the satchel and making: the world goes on behind it
+const M_DEAD: i64 = 7;      // your ember has gone out
+const M_SLEEP: i64 = 8;     // the night passes
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
@@ -46,14 +49,19 @@ global g_walk_t: i64 = 0;       // for the footstep sound
 global g_jumps: i64 = 0;
 global g_dist_walked: i64 = 0;
 
-// ---- the satchel: eight slots ----
-global g_inv_id: i64[8];
-global g_inv_n: i64[8];
+// ---- the satchel: 24 slots (a grid of 8 x 3; the bottom row, slots 0..7, is the hotbar) ----
+global g_inv_id: i64[24];
+global g_inv_n: i64[24];
 global g_sel: i64 = 0;
+// the belt: pick, spade, hatchet, blade. Tier 0 none (bare hands), 1 slate, 2 bronze; the edge is blocks left before it dulls
+global g_tool: i64[4];
+global g_edge: i64[4];
+global g_logs: i64 = 0;         // wood broken with a hatchet (every third frees resin)
 
 // ---- mining and placing ----
 global g_mcell: i64 = 0 - 1;
 global g_mprog: i64 = 0;
+global g_mslip: i64 = 0;        // ticks the aim has been off the cracked block
 global g_hit: i64 = 0 - 1;      // this tick's pick
 global g_place_t: i64 = 0;
 global g_n_mined: i64 = 0;      // blocks broken
@@ -69,10 +77,13 @@ global g_it_x: i64[8];
 global g_it_y: i64[8];
 global g_it_z: i64[8];
 global g_it_t: i64[8];
+global g_it_hold: i64[8];       // ticks before it may be picked up (a thing you dropped)
+global g_it_n: i64[8];          // how many lie in this heap
 
 // ---- the goal: latched flags, one per step ----
 global g_done: i64 = 0;
 global g_loam_taken: i64 = 0;
+global g_wood_taken: i64 = 0;
 global g_stone_taken: i64 = 0;
 global g_lit: i64 = 0;          // 1 once the first cairn burns
 global g_lit_t: i64 = 0;
@@ -85,6 +96,7 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
+global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;
 global g_set_back: i64 = 0;     // the mode the settings screen returns to
@@ -96,7 +108,7 @@ global g_fl_n: i64 = 0;         // blocks that have fallen and settled
 
 // ---- the save (plan_BLOCK_GAME_FULL 4.2): one slot, written every 30 seconds, at pause and when the console asks us to leave ----
 global g_sv: u8[131072];
-global g_ld: i64[104];           // the state read from a save, applied at the start of play
+global g_ld: i64[2048];           // the state read from a save, applied at the start of play
 global g_ld_ok: i64 = 0;
 global g_have_save: i64 = 0;    // a save was found at start
 global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save
@@ -111,3 +123,105 @@ global g_hold_b: i64 = 0;       // ticks B has been held on the title (a new wor
 // ---- the ledger of this run (for the tests and the finale) ----
 global g_play_t: i64 = 0;
 global g_music: i64 = 0 - 1;
+
+// ---- survival (warmth.ember) ----
+global g_warm: i64 = 600;       // 600 points, 60 to an ember
+global g_bank: i64 = 0;         // banked by food, at most 300, burnt first
+global g_wnext: i64 = 0;        // the clock tick of the next warmth step (once a second)
+global g_wet_until: i64 = 0;    // wet until this clock tick
+global g_breath: i64 = 600;     // ticks of air left with the eyes in water
+global g_diff: i64 = 1;         // 0 QUIET, 1 NORMAL, 2 HARSH
+global g_rate: i64 = 0;         // the last step's points a second (the HUD and the tests read it)
+global g_where: i64 = 0;        // 0 open, 1 roofed, 2 walled in, 3 in water, 4 warmed by a hearth, 5 roof and lamplight
+global g_hurt_t: i64 = 0;       // ticks of the red edge after a blow
+global g_hurt_x: i64 = 0;       // the way the blow came from, for the edge mark
+global g_hurt_z: i64 = 0;
+global g_kn_x: i64 = 0;         // a shove, 1/4096 block a tick, fading
+global g_kn_z: i64 = 0;
+global g_kn_y: i64 = 0;
+global g_home: i64 = 0;         // 1 once a hearth has been lit: you wake there
+global g_home_x: i64 = 0;
+global g_home_y: i64 = 0;
+global g_home_z: i64 = 0;
+global g_deaths: i64 = 0;
+global g_slept: i64 = 0;        // 0 awake, else ticks of sleep left
+global g_blows: i64 = 0;        // blows that landed, and the shortest wind-up any of them had (the tests read both)
+global g_blow_min: i64 = 9999;
+global g_swing_t: i64 = 0;
+global g_kills: i64 = 0;
+global g_msg_t: i64 = 0;        // a one-line message above the hotbar
+global g_msg: i64 = 0;
+global g_death_why: i64 = 0;
+
+// bundles: what you carried when your ember went out. Four places, 48 stacks each
+const NBD: i64 = 4;
+global g_bd_on: i64[4];
+global g_bd_x: i64[4];
+global g_bd_y: i64[4];
+global g_bd_z: i64[4];
+global g_bd_id: i64[192];
+global g_bd_n: i64[192];
+
+// lit things: hearths, rushlights, lamps, kilns. Cell, a clock tick (fuel or burning ends), one spare number
+const NF: i64 = 32;
+global g_f_k: i64[32];
+global g_f_x: i64[32];
+global g_f_y: i64[32];
+global g_f_z: i64[32];
+global g_f_t: i64[32];
+global g_f_a: i64[32];          // a kiln's job: what it makes
+global g_f_b: i64[32];          // how many
+global g_f_c: i64[32];          // the clock tick it is ready
+
+// crates: a cell and 16 slots each
+const NCR: i64 = 16;
+global g_cr_on: i64[16];
+global g_cr_x: i64[16];
+global g_cr_y: i64[16];
+global g_cr_z: i64[16];
+global g_cr_id: i64[256];
+global g_cr_n: i64[256];
+global g_cr_open: i64 = 0 - 1;
+
+// open doors (the cell is air) and open curtains (air while the player stands in them)
+global g_dr_on: i64[16];
+global g_dr_x: i64[16];
+global g_dr_y: i64[16];
+global g_dr_z: i64[16];
+global g_gh_on: i64[8];
+global g_gh_x: i64[8];
+global g_gh_y: i64[8];
+global g_gh_z: i64[8];
+
+// teaching: one bit a hint, shown once; the ledger keeps them
+global g_hint_seen: i64 = 0;
+global g_hint_now: i64 = 0 - 1;
+global g_hint_t: i64 = 0;
+global g_hint_q: i64 = 0;       // hints waiting (bits)
+
+// sowing by the clock
+global g_sow: i64 = 0;          // columns of the island looked at so far (16384 when done)
+global g_sow_t: i64 = 0;
+global g_lp_id: i64 = 0;        // the last block placed, to take it back
+global g_lp_x: i64 = 0;
+global g_lp_y: i64 = 0;
+global g_lp_z: i64 = 0;
+global g_lp_t: i64 = 0;
+
+// the satchel screen
+global g_bag: i64 = 0;          // 0 satchel, 1 make, 2 ledger page
+global g_bag_cur: i64 = 0;
+global g_bag_scroll: i64 = 0;
+global g_bag_lift: i64 = 0 - 1;
+global g_bag_crate: i64 = 0 - 1;
+global g_bag_t: i64 = 0;
+
+// the ledger's pages and the weather
+global g_gale_day: i64 = 0 - 1;
+global g_gale: i64 = 0;
+global g_stat_made: i64 = 0;
+global g_stat_found: i64 = 0;
+global g_stat_used: i64 = 0;
+global g_aimc: i64 = 0 - 1;     // the creature under the crosshair within reach
+global g_save_req: i64 = 0;
+global g_drop_t: i64 = 0;
