@@ -114,7 +114,7 @@ function jsChecksum(slots) {
 
 // a valid save block (slot -> value over a fresh save), as [slot, value] pairs, checksum included
 function validBlock(over) {
-  const b = new Array(32).fill(0); b[0] = 0x4C574101; b[12] = 12;
+  const b = new Array(32).fill(0); b[0] = 0x4C574101; b[12] = 15;
   Object.keys(over || {}).forEach((k) => { b[+k] = over[k]; });
   b[31] = jsChecksum(b);
   return b.map((v, i) => [i, v | 0]);
