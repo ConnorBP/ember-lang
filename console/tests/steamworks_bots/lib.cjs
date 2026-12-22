@@ -78,7 +78,7 @@ class Sess {
   setSlot(i, v) { this.M.HEAP32[(this.M._ec_saves() >> 2) + i] = v; }
   boot(src, seed, keepSaves) {
     if (!keepSaves) this.clearSaves();
-    this.M._ec_set_limits(this.tickBudget || 1000000, 50000000, 256);
+    this.M._ec_set_limits(this.tickBudget || 2000000, 50000000, 256);
     this.M._ec_set_seed(seed == null ? 1 : seed);
     this.M._ec_log_clear();
     const b = enc.encode(src), p = this.M._ec_src_buffer(b.length);
@@ -119,7 +119,7 @@ class Sess {
     this.setSlot(S_ARG, k); this.setSlot(S_OP, 2);
     this.M._ec_set_limits(5000000, 50000000, 256);
     const s = this.tick(0);
-    this.M._ec_set_limits(this.tickBudget || 1000000, 50000000, 256);
+    this.M._ec_set_limits(this.tickBudget || 2000000, 50000000, 256);
     this.setSlot(S_OP, 0);
     this.maxUnits = 0;
     return s;

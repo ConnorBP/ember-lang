@@ -214,7 +214,7 @@ static int64_t gi(const char* name) {
 }
 
 static void cold_start_defaults() {
-    ec_set_limits(1000000, 10000000, 256);
+    ec_set_limits(2000000, 10000000, 256);
     ec_set_seed(0xC0FFEE);
     clear_saves();
 }
@@ -1012,7 +1012,7 @@ static void sec_traps() {
 #else
         check(ms < 200.0 * wallclock_scale(), "the budget trap takes under 200 ms, scaled under emulation (took " + std::to_string(ms) + " ms)");
 #endif
-        check(ec_stat(5) == 1000000 && ec_stat(1) >= 999000, "the whole 1,000,000-unit budget was used");
+        check(ec_stat(5) == 2000000 && ec_stat(1) >= 1999000, "the whole 2,000,000-unit budget was used");
         check(ec_tick(0) == 1 && count_kind(diag(), "trap") == 1, "ticking stops after the trap");
     }
     {   // unbounded recursion
@@ -1780,12 +1780,12 @@ static void sec_abi() {
           "ec_cart_* with huge indices: empty");
     check(ec_stat(-1) == 0 && ec_stat(17) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
     ec_set_limits(-5, 0, -1);
-    check(ec_stat(5) == 1000000, "ec_set_limits keeps a value <= 0");
+    check(ec_stat(5) == 2000000, "ec_set_limits keeps a value <= 0");
     ec_set_limits(1234, 0, 0);
     check(ec_stat(5) == 1234, "ec_set_limits changes the tick budget");
     ec_set_limits(0x7fffffff, 0, 0);
     check(ec_stat(5) == 0x7fffffff, "a large tick budget is accepted");
-    ec_set_limits(1000000, 10000000, 256);
+    ec_set_limits(2000000, 10000000, 256);
     const uint8_t* pal = ec_palette_rgba();
     static const uint8_t kPal[16][3] = {{0x0b,0x0e,0x14},{0x15,0x1b,0x27},{0x21,0x2a,0x3a},{0x32,0x3e,0x53},{0x4b,0x5a,0x70},
         {0x71,0x81,0x9a},{0xa5,0xb2,0xc4},{0xdd,0xe5,0xee},{0x3e,0x13,0x16},{0x8e,0x1d,0x19},{0xd4,0x40,0x1c},{0xf4,0x7b,0x1b},
@@ -6757,7 +6757,7 @@ static void sec_jit() {
                           {"jit_rc58_callee.ember", 3, 1000, 0}};
     for (const Case& c : cases) {
         cold_start_defaults();
-        if (c.tick_budget || c.setup_budget) ec_set_limits(int(c.tick_budget ? c.tick_budget : 1000000), int(c.setup_budget ? c.setup_budget : 10000000), 256);
+        if (c.tick_budget || c.setup_budget) ec_set_limits(int(c.tick_budget ? c.tick_budget : 2000000), int(c.setup_budget ? c.setup_budget : 10000000), 256);
         const std::string src = fixture(c.fixture);
         const JitRun a = run_signature(src, 1, c.ticks);
         const JitRun b = run_signature(src, 0, c.ticks);
@@ -6783,7 +6783,7 @@ static void sec_jit() {
             int64_t units_ref = -1, units_jit = -1;
             auto go = [&](int backend, int ticks, int64_t* units) {
                 cold_start_defaults();
-                ec_set_limits(int(rc.tick_budget ? rc.tick_budget : 1000000), int(rc.setup_budget ? rc.setup_budget : 10000000), 256);
+                ec_set_limits(int(rc.tick_budget ? rc.tick_budget : 2000000), int(rc.setup_budget ? rc.setup_budget : 10000000), 256);
                 JitRun r = run_signature(src, backend, ticks);
                 *units = ec_stat(1);
                 return r;

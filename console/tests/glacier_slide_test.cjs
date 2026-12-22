@@ -433,7 +433,7 @@ function fuzzOne(C, k, seed, nmoves) {
     }
   }
 
-  check(C.peak > 0 && C.peak < 400000, 'work units: peak per tick ' + C.peak + ' (budget 1,000,000; test limit 400,000)');
+  check(C.peak > 0 && C.peak < 400000, 'work units: peak per tick ' + C.peak + ' (budget 2,000,000; test limit 400,000)');
 
   // 4. negative control: swap the gust directions in the cart; the fuzz must notice
   const mutated = cart.replace('dx=t==8?-1:(t==9?1:0)', 'dx=t==8?1:(t==9?-1:0)');
