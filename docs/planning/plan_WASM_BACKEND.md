@@ -521,6 +521,8 @@ filter lab. The floors below come from the C++ translation with the same change.
 
 ## 6. The console's carts on the wasm backend (plan only)
 
+**J0 is done and the detailed plan is section 12, which replaces this outline (2026-12-22).**
+
 **What it gains.** On the host, carts run 19 to 67 times slower on the interpreter than on the JIT
 (`plan_CONSOLE_JIT.md`), before any wasm overhead. The web pays that today. The filters' C++ translation ran in wasm
 at 0.9 to 2 times its x64 time (loaded host), so most of the gap should close. J0 measures it on three carts first.
@@ -641,8 +643,8 @@ Each stage is one or more commits and is reviewed before the next. W and N can r
 | **N5** | Device measurement | **Three lanes under 25% of one A35 core**, or the shortfall and the next step reported |
 | **W3** | Packaging, worklet, fallbacks, a dev page | 8.2's worklet test passes in Chromium and Firefox. Each fallback is tested |
 | **M** | Music integration (section 7), after the slide lead merges and N5 | Its own plan. Old streams byte-identical |
-| **J0** | Three carts through the load-time route, by hand | A measured speed-up, and a decision on J1 |
-| **J1** | Carts on wasm (section 6) | All carts equal to the interpreter; tier-up; fuzzer clean |
+| **J0** | Three carts through the load-time route, by hand | Done 2026-12-22 (12.1): 19 to 65 times faster at p50; go |
+| **J1** | Carts on wasm, in the stages J1a to J1f of 12.13 | All carts equal to the interpreter; tier-up; fuzzer clean |
 
 - **First:** W0. Then W1 and W2, which answer the user's "pre compile straight to WASM".
 - **Any stage that changes `src/`, `extensions/` headers or `CMakeLists.txt`** rebuilds both web modules and re-stamps
@@ -821,6 +823,327 @@ The interpreter column is the mean over 3,584 frames after the first block. The 
 | Another branch changes the filters while this one compiles them | The generated-file test fails until it is regenerated |
 | Audio and video share the ANS13's cores | N5 measures with a cart running, not in isolation |
 
+## 12. W-RUN-1: the carts compiled in the browser (detailed plan, 2026-12-22, branch `feat/carts-wasm`)
+
+This section replaces the outline in section 6. The user, 2026-12-22: "What can we do to optimize our web runtime?", and
+to the plan whose first step this is: "Hell yes." J0 is done (12.1). Nothing else here is built.
+
+**In short.** A cart starts on the interpreter, as today. The console then turns the ThinIR it already has into one
+WebAssembly module that shares the console's memory, and switches to it between two ticks. A throwaway version of this
+ran 27 carts with the same frames and units as the interpreter. The four that were timed with care ran 9 to 65 times faster.
+
+### 12.1 J0: measured
+
+The emitter was extended in a scratch copy and linked into the real console module (Appendix B). Node 22, 1,800 ticks
+after a 300-tick warm-up, four cores, load average 29, best of three runs, ms per tick:
+
+| Cart | Interpreter p50 / p99 | WebAssembly p50 / p99 | Faster (p50) | Native x64 JIT p50 / p99 |
+|---|---|---|---|---|
+| Ridge Run | 4.04 / 12.2 | 0.062 / 0.26 | 65x | 0.057 / 0.074 |
+| Mosskeep | 2.76 / 9.9 | 0.146 / 1.26 | 19x | 0.083 / 0.102 |
+| Steamworks | 2.15 / 4.4 | 0.048 / 0.10 | 45x | 0.037 / 0.042 |
+| Cairnlight (`spec/block-game-full`, one run, 900 ticks) | 6.16 / 27.8 | 0.717 / 1.11 | 9x | not measured |
+
+- **The p99 of a busy host is mostly the host.** At load 50 the WebAssembly p50 stayed at 0.05 to 0.16 ms, while its
+  p99 rose to between 0.5 and 12 ms, most likely because the process lost its core. `web_perf.cjs` on a quiet machine decides.
+- **Cairnlight gains least,** most likely because its time is already C++ (the `vox_*` drawing). W-RUN-2 is its next step.
+- **In real browsers,** median of 50-tick batches, ms per tick, interpreter then WebAssembly:
+
+| Cart | Chromium 135 | Firefox 128 |
+|---|---|---|
+| Ridge Run | 5.92, 0.106 | 5.88, 0.080 |
+| Mosskeep | 3.73, 0.164 | 2.90, 0.200 |
+| Steamworks | 2.83, 0.050 | 2.26, 0.060 |
+
+**The results are equal, not close:**
+
+| Check | Runs | Differences |
+|---|---|---|
+| Frame hash, units, setup units, trap line, audio count: 27 carts, 900 ticks | 27 | 0 |
+| Also light plane, display block, audio records, saves, log and trap text: 25 carts, 400 ticks, budgets 2,000,000 / 60,000 / 20,000 / 7,001 / 1,500 and depth limits 256 / 6 / 3 | 175 pairs, 85,570 trapped ticks over both back ends | 0 with depth checks kept; see 12.6 |
+| The back end changed at tick 300, and chosen at random every tick: 6 carts, 700 ticks | 12 | 0 |
+| Final frame and units against the native JIT, tick 1,800: 3 carts | 3 | 0 |
+
+**What a native call costs** (a loop of 100,000 calls of `color`, loop cost removed):
+
+| Route | ns per call | Ridge Run p50 |
+|---|---|---|
+| Import of the console's own function, `wasmTable.get(i)` | 2.9 | 0.062 ms |
+| `call_indirect` through the shared table | 3.5 | 0.073 ms |
+| Import of a JavaScript closure around it | 24.4 | 0.099 ms |
+
+**What it costs to make a module:** 2 KB to 440 KB of code. The browser's compile call takes 1 to 21 ms. The emitter takes
+3 to 20 ms, but 50 to 100 ms for the first cart after a start on this loaded host, probably because V8 is then compiling
+the emitter itself. Loading most carts already takes 100 to 500 ms here, all of it front end. The console module grows by at most 9%
+(118 KB gzipped, scratch code included).
+
+**The one bad surprise: the first compiled tick took 2 to 48 ms** (six carts, two runs). V8 compiles each function when it
+is first called. With the warm-up of 12.8 that tick took 0.1 to 0.24 ms in five of the six. Mosskeep's took 12 ms, at load
+60 where gaps of that size are common, so the cause is not proven; J1c checks it on a quiet machine.
+
+**Decision: go.** J1 follows, in the stages of 12.13.
+
+### 12.2 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| C1 | Natives are function imports taken from the console's table (`wasmTable.get(fn_ptr)`). The cart module does **not** import the table | As fast as `call_indirect`. The signature is checked when the module is linked. A faulty cart module can then call only the natives the cart names |
+| C2 | One static `context_t` for compiled calls. Its address is a constant in the module, and the budget stays in it | Natives charge it there. A copy in a wasm global was no faster and has to be synchronised around every native |
+| C3 | Frame slots become locals one by one. Only aggregates go to memory | Today one aggregate moves the whole frame there (12.4) |
+| C4 | A string literal is used where it lies, unless the function may write through a byte slice | No copy for nearly every literal; the rule is in 12.4 |
+| C5 | No optimiser passes on carts | The browser's compiler does that work, and units are defined on the lowered IR |
+| C6 | The whole cart is compiled, or none of it | A call tree never mixes back ends |
+| C7 | Emit, compile and warm up in slices between frames; switch at a tick boundary | 12.8 |
+| C8 | The emitter's own-memory mode does not change by one byte | The filters and the conformance suite depend on it |
+
+### 12.3 What the emitter refuses today, and what each becomes
+
+**The census.** ThinIR of 28 carts: the 16 bundled, the 3 market carts, 6 drafts (Ember Pinball, Glasskey Hall, Lantern
+Wall, Ridge Run, Romi's Castle, Spire Flight), Cairnlight (two versions) and `voxel.ember` of `feat/gpu-shaders`. The
+table counts out of 28. **Every cart is refused today.** None has an indirect call, a lambda, try/catch or a GC
+operation. None of the 27 that were run has a recursive call (`voxel.ember` was only counted).
+
+| Refused today | Carts | Becomes |
+|---|---|---|
+| A slice in a frame slot (`LoadFrame`, `StoreFrame`) | all | Two i64 locals, pointer and length |
+| A slice parameter or argument | 22 | Two i64 parameters |
+| `MakeSlice` of a global | 12 | Two constants |
+| `MakeSlice` of a local array | 21 | The array's address in the shadow frame, and the length |
+| `StringDecrypt` | all | The literal's address and length (12.4) |
+| `StoreFrame` into a local aggregate, `IndexAddr` on a local array | 22, 21 | Exact-width store, or address arithmetic, in the shadow frame |
+| Struct result through a hidden pointer | Mosskeep, voxel | The hidden pointer is the first parameter, i64 |
+| Struct passed by value | voxel | The caller passes the address of its bytes; the callee copies them into its own frame at entry, as the interpreter does |
+| `CopyBytes`, all directions between frame, global and pointer | Mosskeep, voxel | `memory.copy`, which allows overlap as `memmove` does |
+| Console natives | all | Function imports (12.5) |
+
+- **Floats.** Only `voxel.ember` uses them. The operations are in the emitter and the suite; floats inside local
+  structs are new.
+- **Also added, though no cart uses them,** because the language corpus does and carts may tomorrow: `ConstStringRef`,
+  `FieldAddr`, `StructLitInit`, `ArrayLitInit`, slices inside aggregates and behind pointers, slice globals (the stored
+  pointer is relative to the globals block), slice results (two results), `FMod` (an import of the C `fmod`, so the bits
+  are the interpreter's).
+- **Still refused, by name and line:** `CallIndirect`, `CallCrossModule`, `CallTargetGuard`, lambdas, try/catch, GC
+  operations, `IntOverflowCheck`, encrypted literals. Such a cart stays on the interpreter and says why.
+
+### 12.4 Frames, strings and globals
+
+**Frames.**
+- `ThinFramePlan` gains `agg_exts`: offset and size of every aggregate local. `alloc_local` in `src/thin_lower.cpp`
+  fills it, since only the lowering knows the sizes. It is not serialised.
+- A slot inside one of those ranges is memory. Any other slot is a local. Overlapping slots outside them are a refusal.
+- Only ranges that are used get space, 16-byte aligned, with 8 spare bytes because the interpreter reads and writes 8
+  bytes at a slot. Functions with none have no shadow frame. Cart frames reach 12,144 bytes today, nearly all of it
+  scalars.
+- The shadow frame is zeroed at entry, as the interpreter's is. Leaving that out made no clear difference in time.
+- A pass that grows the frame clears `agg_exts`. The emitter then uses the whole-frame rule it has now.
+
+**The shadow stack** is a block the console allocates per module and frees with it. With no recursion its size is the
+worst path of the call graph; otherwise the largest frame times the depth limit, and above 4 MiB the cart is refused. The
+prologue check stays.
+
+**Strings.**
+- The console compiles with string key 0, so the bytes already lie in `ThinFunction::rodata`, which lives as long as the
+  module. The slice points there.
+- Ember lets a script write through a `u8[]`. So a function **may write** when it stores through a byte pointer that
+  came from a slice, or passes a byte slice to a function that may write. In those functions the literal is copied into
+  the frame each time, as the JIT does. That is 5 to 45 functions in the carts that have any.
+- **Natives count too:** `vox_pack` and `vox_unpack` take a `u8[]` buffer. `NativeSig` gains `slice_readonly`, false
+  unless the registration says so, so a new native is safe by default. Passing a byte slice to a native without the mark
+  counts as a write. The probe did not have this rule.
+
+**Globals** are at `ctx.globals_base`, already an address in the shared memory, so each access is a constant address.
+`ec_reset`, hot-swap migration and the interpreter keep working on the same bytes.
+
+**Memory growth** needs nothing: the module imports the `WebAssembly.Memory` object, and a grown memory stays the same
+object.
+
+### 12.5 Natives
+
+- `NativeSig::fn_ptr` is the function's index in the console's table. The loader passes `wasmTable.get(index)`. No
+  JavaScript runs in a call, and no BigInt is made.
+- **Shapes in use** (I is i64, P is an i32 pointer, F is f32, V is nothing):
+
+| Shape | Examples |
+|---|---|
+| `() -> I`, `() -> V` | `frame`, `palreset` |
+| `I -> I`, `I -> V` | `btn`, `color` |
+| `II -> I`, `II -> V` | `pget`, `cursor` |
+| `III -> I`, `III -> V` | `lb_draw_name`, `pset` |
+| `IIII -> I`, `IIII -> V` | `vox_set` (Cairnlight), `rect` |
+| `PI -> I`, `PI -> V` | `text`, `trace` |
+| `PII -> I` | `sprite` |
+| `() -> F`, `F -> F`, `FF -> F`, `FFF -> F` | `sin` and the shader helpers (`voxel.ember`) |
+
+- **The rule, not the list, is what is implemented:** the type is built from the `NativeSig`, with a slice as P and I. A
+  new native needs no emitter change. A wrong signature fails at link time and the cart stays on the interpreter.
+- The integer and float helpers (`abs_i64`, `min_i64`, `clamp_i64`, `sqrt` and so on) stay inline code.
+- Library functions (`sin`, `pow`) are imported from the console, not from `Math`. They are the functions the
+  interpreter calls, so the bits agree.
+
+### 12.6 Budget, depth and traps
+
+- **Budget:** the same `BudgetCheck` costs, against `context_t::budget_remaining`.
+- **After every console native:** if the budget is 0 or less, trap with the interpreter's text, `budget exceeded (work
+  charged by native 'rect')`. A pending trap also sets the budget to 0, so this one check delivers both. C++ then
+  prefers the pending reason, as `effective_trap` does now.
+- **Depth:** the interpreter reads the limit at run time, and `ec_set_limits` can change it after a load. The emitter
+  has a constant, which is wrong here. So:
+  - Without recursion the checks are dropped, and the module records the smallest limit at which none could fire. If
+    the current limit is below it, that call runs on the interpreter. The probe lacked this and did differ at limits 6
+    and 3; with the checks kept it was equal at every limit.
+  - With recursion the checks stay and read `max_call_depth` from the context.
+- **A trap** writes the site number and two operands to a fixed record and executes `unreachable`. The site table stays
+  in C++.
+- **Entry:** C++ calls one JavaScript function, which calls the module's `run<slot>` inside `try/catch` and returns 0 or 1.
+  `run<slot>` takes and returns nothing; an `@entry` result goes to the record.
+- **The C++ stack** needs no repair: natives have returned before a cart can trap, and none calls back into a script. The
+  trampoline still saves and restores the pointer, for an engine-level error inside a native.
+- **The engine's own stack:** a `RangeError`, or a trap with no site, is reported as a stack overflow. No cart recurses.
+  A recursive cart is compiled only if its largest frame of locals times the depth limit fits 256 KiB.
+
+### 12.7 The interfaces
+
+| Where | What |
+|---|---|
+| `WasmEmitOptions` | `Memory::Imported`, with the addresses of the context, the trap record and the shadow stack, and the entry slots |
+| `console/core/console_wasm.{hpp,cpp}` | The web counterpart of `console_jit.*`: `wasm_build`, `wasm_call`, the state machine, the JavaScript glue as `EM_JS` |
+| `Module` in `console_runtime.cpp` | Owns the compiled module, as it owns `jit` |
+| `run_slot` | A third back end beside the JIT and the interpreter |
+| `ec_set_backend`, `ec_backend_reason` | Exported on the web as well. The core's default stays the interpreter |
+| `ec_wasm_step(max_ms) -> int` | One slice of work. Returns the state: 0 none, 1 working, 2 ready, 3 refused |
+| `ec_stat(16)` | 3 for WebAssembly |
+
+The page tests for each new export before it calls it, as it does for `_ec_tick_ex`, because a cached older module may
+be loaded.
+
+### 12.8 Compiling in the background
+
+1. **Load.** `ec_load` does what it does today, and the cart runs on the interpreter at once.
+2. **Wait** until the source has been unchanged for 30 ticks, so typing in the IDE does not compile every edit.
+3. **Emit,** a few functions per slice, after a frame has been shown. The emitter already works function by function; its
+   state is kept between slices. One slice for all would be a visible hitch on the first cart (12.1).
+4. **Compile** with `WebAssembly.compile`, off the main thread where the browser does that. Then instantiate.
+5. **Warm up,** a few functions per frame, at most 2 ms. The module exports `warm(k)`, which calls function k with the
+   budget at 0. The browser compiles the function, and the function traps at its entry check before it does anything.
+   - All 1,203 functions of the six carts tried did exactly that, and the run after it stayed equal.
+   - The emitter proves it for each function: no call and no store to a global or a pointer before the first check. A
+     function that fails the test is left out of the warm-up.
+   - Cost: 8 ms in all for Steamworks' 153 functions.
+6. **Switch.** The step runs between ticks, so the next tick is on the new module.
+
+**A result that arrives late is dropped:** each build belongs to one `Module`, and a load or hot swap in between makes it
+stale. A reset does not, because the module and its addresses stay the same (so `build_id`, which a reset raises, is not the
+mark to use).
+
+**A tick that was going to trap** traps at the same place on either side of the switch. A trapped cart is not switched
+until it is resumed.
+
+### 12.9 Hot swap, reset and unloading
+
+- **Hot swap** makes a new `Module` with new addresses, so its code is emitted again. The new source runs on the
+  interpreter until then. Migration copies globals as it does now.
+- **`ec_reset`** restores the globals in place and keeps the compiled module.
+- **Unloading** drops the JavaScript reference and frees the shadow stack in `~Module`. The browser frees the code. A
+  test loads 300 carts in a row and checks that the live count returns to one.
+- **The IDE's checker** is a second console instance (`loadChecker` in `app.js`). It never sets the back end, so it never
+  compiles.
+
+### 12.10 Browsers, fallbacks and the content security policy
+
+| Case | What happens |
+|---|---|
+| The page runs the main console module | Cart modules use only sign extension, saturating conversion and bulk memory, which by the published feature tables are older than the exception support that module already needs. No other check is made |
+| Compile or link fails for any reason | The cart stays on the interpreter. `ec_backend_reason()` holds the browser's message, and the log shows it once |
+| The wasm2js page | Keeps the interpreter for good. The glue is compiled out |
+| Safari | **Not tested.** If it fails, the row above applies |
+
+**Policy.** The site sends no content security policy today (`_headers` in `tools/build_pages_site.sh` has none). Tested
+in Chromium 135 and Firefox 128: with a `script-src` that lacks `'wasm-unsafe-eval'`, the console itself does not start; with
+it, carts compile too. So this step asks for no new permission. J1d says so in the README, for sites that embed the console.
+
+### 12.11 Safety
+
+- **What a cart module can reach:** the console's linear memory, and the natives its source names. It cannot reach other
+  console functions (C1), the page or the network. An emitter bug could corrupt the console, the cart's saves included.
+- **Which carts are compiled:**
+
+| Origin | Back end |
+|---|---|
+| Bundled carts, official Market carts (signed) | WebAssembly |
+| The user's own carts in the IDE | WebAssembly |
+| Community Market carts, share links, imported files, remixes of either | Interpreter until J1f |
+
+- The rule matches the native one (`console/native/pocket_backend.cpp`), and an origin that cannot be read counts as
+  community. The page passes it by `ec_set_backend` before each load. "Save as my cart" keeps the origin mark, so saving a
+  shared cart does not lift the rule.
+- **A kill switch:** `?backend=interp`, and a preference in the settings.
+
+### 12.12 Tests and controls
+
+- **`tests/backend_conf`** runs its corpus in both memory modes. The imported mode uses a small host in `run_wasm.cjs` with
+  its own memory, context and natives. The allowlist shrinks, and the floor of compared scripts rises with it.
+- **`console/tests/cart_wasm_test.cjs`** (new, in the web gate) is the probe's deep comparison: every bundled cart, the
+  budgets and depth limits of 12.1, a switch at a fixed tick and at random ticks. It compares frame, light plane, display
+  block, audio records, saves, log, trap text and units.
+- **`tools/perf/cart_cmp.sh -w`** drives a node runner that prints `console_run`'s summary line, so the interpreter, the
+  JIT and WebAssembly are compared in one table. `console_run` counts ticks from 1, so an input entry at 0 is ignored.
+- **Fixtures** for what no cart does: each trap in a call, a loop and after a native; recursion to the limit; a write into
+  a literal; overlapping `CopyBytes`; a struct changed by its callee; two local arrays side by side; a native that raises
+  a pending trap; memory growth in the middle of a tick.
+- **The fallback** is tested by making the compile, the link and the emitter fail in turn.
+- **Browsers:** the same test in headless Chromium and Firefox, skipped where they are not installed.
+
+**Mutants.** Each must fail the suite, in the named place:
+
+| # | Fault | Caught by |
+|---|---|---|
+| 13 | No budget check after a native | low-budget carts |
+| 14 | A fixed depth limit | depth limits 6 and 3 |
+| 15 | A literal used in place in a function that writes | the literal fixture |
+| 16 | `slice_readonly` ignored | a native that writes its buffer |
+| 17 | Two aggregates overlap by 8 bytes | the array fixture |
+| 18 | The shadow stack not restored on return | a call in a loop |
+| 19 | The frame not zeroed | the corpus |
+| 20 | A by-value struct not copied | the struct fixture |
+| 21 | A slice's length taken from its neighbour | slice fixtures |
+| 22 | Two natives of one shape swapped | cart frames |
+
+**Controls:** a cart whose hash is changed by one bit must be reported, and a run in which no cart was compiled must fail.
+That second one matters most: every check passes if everything quietly falls back to the interpreter.
+
+### 12.13 Stages
+
+| Stage | Work | Done when |
+|---|---|---|
+| **J0** | Measure three carts | Done, 12.1 |
+| **J1a** | `agg_exts`, slots one by one, slices, strings, struct values in the emitter; `slice_readonly` | The corpus passes in both memory modes. The modules of the four filters are unchanged byte for byte. Mutants 15 to 21 fail |
+| **J1b** | Imported memory, native imports, run-time depth limit, `console_wasm.*`, `run_slot`, a synchronous build for tests | `cart_wasm_test.cjs` passes on every bundled cart. Mutants 13, 14 and 22 fail |
+| **J1c** | `ec_wasm_step`: slices, the late-result rule, warm-up, unloading | The switch tests pass. The first compiled tick is under 1 ms on a quiet machine. 300 loads leave one live module |
+| **J1d** | The page: origin rule, reason in the log, settings, kill switch; both web modules rebuilt | The full web gate passes, and the browser test in Chromium and Firefox |
+| **J1e** | Measure with `web_perf.cjs`, on a phone too if one is available. Set `kBrowserNsPerUnit` and its copy in `editor.js`. Update the guide and the README | The ROADMAP table has the new column |
+| **J1f** | The differential fuzzer (GA-COMP-06): generated carts, interpreter against WebAssembly against the x64 JIT | A clean run of at least 100,000 programs, and every mutant found by it or listed as out of its reach. Then community carts are compiled |
+
+- **J1a and J1b touch `src/`.** Each ends with both web modules rebuilt and re-stamped.
+- **`web_perf.cjs` needs one change:** it ticks without ever yielding, so a background compile would never finish and it
+  would go on measuring the interpreter. It must call `ec_wasm_step` until ready, and print `ec_stat(16)` in each row.
+- **The browser's cost per unit is no longer one number.** It was 22 ns on the interpreter. Compiled, it was 0.2 ns for
+  Ridge Run, 0.4 for Mosskeep, 0.8 for Steamworks and 1.3 for Cairnlight, because drawing is undercharged. J1e sets it from
+  the worst cart, and keeps 22 for a cart that is on the interpreter.
+- **Ridge Run, Mosskeep and Steamworks in `web_perf.cjs` are the measure of success.** The aim is a p50 under 0.25 ms and
+  a p99 under 2 ms on a quiet desktop.
+
+### 12.14 Risks
+
+| Risk | Answer |
+|---|---|
+| A cart is wrong in a place no test plays | The random back end at every tick, low budgets, then the fuzzer. The kill switch |
+| Phones compile slowly | Nothing waits for the compile. The cart runs as it does today until it is ready |
+| The warm-up steals frames | 2 ms a frame, after the frame is shown; measured on a phone in J1e |
+| Other branches add natives or operations (`spec/block-game-full`, `feat/gpu-shaders`) | Natives need no emitter change (12.5). A new operation is a named refusal, and the cart stays on the interpreter. Bundled carts may not be refused: that fails the test |
+| `agg_exts` misses an aggregate | An address taken outside a range is a refusal, never a guess |
+| W-RUN-4 wants to keep compiled carts between visits | These modules contain addresses of one session. That step must import them as constants instead. It gains little on its own: most of a load is the front end, not the emitter (12.1) |
+| The emitter's control-flow builder is recursive | The largest cart function has 279 blocks; the suite passes 1,804. Above 2,000 blocks the cart is refused |
+
 ## Appendix A. How the measurements were made
 
 Scratch only; nothing was committed. Host: 16 threads, load average 6 to 11, so host times are indicative. Instruction
@@ -840,3 +1163,19 @@ counts do not depend on load.
 - **Library comparison (1.4):** the same generator built for each target; `GLIBC_TUNABLES` turned FMA off.
 - **IR shape (1.6):** `--wrap` on `lower_function` in `ember_cli` and `console_run`.
 - **Browsers (1.5):** a page served from localhost and opened from `file://`, results posted to a local server.
+
+## Appendix B. How the cart measurements were made
+
+Scratch only; nothing was committed. Host: 16 threads, load average 25 to 60, so times are indicative and the p99 most of
+all. Frame hashes and units do not depend on load.
+
+- **Build:** a copy of this branch at be3c2b84 with a load-time mode in the emitter and a hook in `run_slot`, built with
+  `tools/build_console_web.sh --no-test`. Cairnlight ran in the same change applied to bcf95fab, and the `voxel.ember`
+  census in the same change applied to 11674240.
+- **Timing table:** `ec_tick` with `web_perf.cjs`'s input, pinned to four cores. The native column is `console_run --backend
+  jit --timing` with the same input. Saves were cleared before each run; without that Ridge Run differs from run to run,
+  because it saves.
+- **Census:** a dump of the lowered ThinIR in `compile_inner`, run by `console_run`. It counts instructions in the code, not
+  executions.
+- **Browsers:** a page served from localhost that posts its results back, with and without a policy header.
+- **Not measured:** Safari, any phone, the ANS13's browser, a quiet machine.
