@@ -449,7 +449,7 @@ async function main() {
         // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
         const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
-          'glacier_slide', 'star_hopper', 'ember_spark'];
+          'glacier_slide', 'star_hopper', 'ember_spark', 'lantern_wall'];
         const darkBoards = ['ember_pong', 'tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
         for (const slug of arcadeCarts) {
           const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
