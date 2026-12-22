@@ -2418,7 +2418,8 @@ fn fl_hazard_hit() -> i64 {
             let x: i64 = g_hx[i] / FP;
             if (px + 1 >= x && px - 1 <= x + g_hw[i] - 1 && py + 1 >= g_hy[i] && py - 1 <= g_hy[i] + g_hh[i] - 1) { return i; }
         } else if (k == HZ_BEAM && g_ht[i] >= 60) {
-            if (px + 1 >= g_hx[i] && px - 1 <= g_hx[i] + g_hw[i] - 1) { return i; }
+            let bx: i64 = g_hx[i] / FP;
+            if (px + 1 >= bx && px - 1 <= bx + g_hw[i] - 1) { return i; }
         }
     }
     return -1;
@@ -2745,7 +2746,7 @@ fn fl_spawn_script() {
         if (op >= 1 && op <= 10) { fl_spawn(op, a, b, c); }
         else if (op == 20) { fl_hz(HZ_WALL, 164 * FP, AREA_BOT - a, b, a, -256, 0); }
         else if (op == 21) { fl_hz(HZ_WALL, 164 * FP, AREA_TOP, b, a, -256, 0); }
-        else if (op == 22) { fl_hz(HZ_BEAM, a, AREA_TOP, 12, AREA_BOT - AREA_TOP, 0, 0); }
+        else if (op == 22) { fl_hz(HZ_BEAM, a * FP, AREA_TOP, 12, AREA_BOT - AREA_TOP, 0, 0); }
         else if (op == 23) { fl_hz(HZ_WIND, 0, a, 160, b, c, 0); }
         g_sp += 1;
     }
@@ -2889,7 +2890,7 @@ fn fl_boss_phase() -> i64 {
 fn fl_boss_hit(d: i64) {
     if (g_bo_st != 1) { return; }
     g_bo_hp -= d;
-    g_bo_fl = 3;
+    g_bo_fl = 1;
     g_score += d;
     if (g_bo_hp <= 0) {
         g_bo_hp = 0;
@@ -3193,8 +3194,8 @@ fn rd_sky(stage: i64) {
         rd_towers(sc * 3 / 4, 26, 150, 20, 26, VOID, CINDER, GLOW);
     } else {
         backlight(g_bl < 100 ? g_bl : 100);
-        cls(g_flash > 1 ? FROST : NIGHT);
-        if (g_flash <= 1) {
+        cls(g_flash > 2 ? MIST : NIGHT);
+        if (g_flash <= 2) {
             for (let mut i: i64 = 0; i < 5; i += 1) {
                 let cx: i64 = ((i * 67 + 10) - sc / 3) % 260;
                 rd_cloud((cx < -50 ? cx + 260 : cx) - 20, AREA_TOP + 4 + (i * 17) % 30, 54, DUSK);

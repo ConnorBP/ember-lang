@@ -447,7 +447,7 @@ async function main() {
 
         // 3e. Verify every shipped cart with a Global Scoreboard opens, fetches board "main", renders, and closes it cleanly
         // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
-        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
+        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft', 'spire_flight',
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
           'glacier_slide', 'star_hopper', 'ember_spark'];
         const darkBoards = ['ember_pong', 'tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live

@@ -24,6 +24,7 @@ const SHIPPED_CART_META = {
   tidewatch: { title: 'Tidewatch', tag: 'RPG', summary: 'Tend the coastal lighthouse and guide ships through squalls.' },
   sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
+  spire_flight: { title: 'Spire Flight', tag: 'ACTION', summary: 'A Romi tale: fly the fairy through three storm-lit stages and three bosses to light the last spire.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

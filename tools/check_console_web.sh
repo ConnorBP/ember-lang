@@ -240,6 +240,16 @@ wave2_updraft() {
   return "$sub_rc"
 }
 
+wave2_spire_flight() {
+  local sub_rc=0 t_sf=$SECONDS
+  # spire_flight_test: SPIRE FLIGHT end to end (a planner flies NEW GAME to the ending through all three stages and bosses with button masks
+  # only), a long random-input run with no trap, the save across a restart, the stick, and an un-instrumented budget replay at the real limits
+  node "$ROOT/console/tests/spire_flight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/spire_flight.log" 2>&1 || { tail -40 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test failed"; sub_rc=1; }
+  grep -q '^spire_flight_test: PASS' "$LOGDIR/spire_flight.log" || { tail -20 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test printed no PASS line"; sub_rc=1; }
+  echo "== spire_flight_test: $((SECONDS - t_sf)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -328,7 +338,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.

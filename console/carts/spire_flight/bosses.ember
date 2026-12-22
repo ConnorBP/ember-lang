@@ -36,7 +36,7 @@ fn fl_boss_phase() -> i64 {
 fn fl_boss_hit(d: i64) {
     if (g_bo_st != 1) { return; }
     g_bo_hp -= d;
-    g_bo_fl = 3;
+    g_bo_fl = 1;
     g_score += d;
     if (g_bo_hp <= 0) {
         g_bo_hp = 0;
