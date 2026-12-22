@@ -29,7 +29,7 @@ inline void put_sleb(Bytes& b, int64_t v) {
     bool more = true;
     while (more) {
         uint8_t c = v & 0x7F;
-        v >>= 7;   // arithmetic shift on every supported compiler
+        v = v < 0 ? ~(~v >> 7) : v >> 7;   // the arithmetic shift, without shifting a negative number
         if ((v == 0 && !(c & 0x40)) || (v == -1 && (c & 0x40))) more = false;
         else c |= 0x80;
         b.push_back(c);
