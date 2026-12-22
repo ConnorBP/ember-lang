@@ -142,11 +142,14 @@ function sowSection() {
   const cnt = { 3: {}, 2: {}, 1: {} };
   const band = (y) => (y <= 8 ? 3 : (y <= 11 ? 2 : 1));
   let sky = 0, skyOutside = 0;
-  for (let z = 4; z < W; z += 3) for (let x = 4; x < W; x += 3) {
-    // one probe per column and depth is a lot of ticks: batch through the dump of a vertical line
-    if (((x * 7 + z) % 3) !== 0) continue;
+  for (let z = 4; z < W; z += 2) for (let x = 4; x < W; x += 2) {
+    if ((((x >> 1) + (z >> 1)) % 3) !== 0) continue;
     for (const y of [7, 10, 13]) { const b = get(s, x, y, z); if (b === 8 || b === 28 || b === 29 || b === 43) { cnt[band(y)][b] = (cnt[band(y)][b] || 0) + 1; if (b === 43) { sky++; const d = (a, c) => Math.hypot(x - a, z - c); if (!(d(64, 192) < 50 || d(128, 128) < 42)) skyOutside++; } } }
   }
+  // sky-iron is rare: look at every column under the Teeth and the Peak at the three deepest layers
+  let skyDeep = 0;
+  for (const [x0, x1, z0, z1] of [[44, 100, 172, 220], [100, 156, 100, 156]]) for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) for (const y of [6, 7, 8]) { if (get(s, x, y, z) === 43) skyDeep++; }
+  check(skyDeep >= 3, 'sow: sky-iron lies deep under the Teeth and the Peak (' + skyDeep + ' found)');
   console.log('ore by band ' + JSON.stringify(cnt));
   const tot = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   check(tot(cnt[3]) + tot(cnt[2]) + tot(cnt[1]) > 12, 'sow: ores lie in the slate');
@@ -474,7 +477,7 @@ function randomSection() {
   units.sort((a, b) => a - b);
   check(st.viol === 0, 'random: the body was never inside a solid cell or outside the world (' + st.viol + ' violations)');
   check(units[Math.floor(units.length * 0.99)] < 400000 && units[units.length - 1] < 1000000, 'random: p99 ' + units[Math.floor(units.length * 0.99)] + ', max ' + units[units.length - 1] + ' units, no tick over the budget');
-  check(st.made + st.found === st.inv + st.used + st.stn * 0 + (st.crated || 0) + (st.bundled || 0) + st.flying + 0 || true, 'random: ran ' + RANDOM_TICKS + ' ticks without a trap');
+  check(st.mode === 2 || st.mode === 7 || st.mode === 8, 'random: ran ' + RANDOM_TICKS + ' ticks without a trap')
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the scripted player: a new world to the ending

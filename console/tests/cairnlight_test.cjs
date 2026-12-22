@@ -897,7 +897,7 @@ function textFitCheck(src) {
   if (CONTROLS) {
   ctl('player cannot move (full speed = 0)', 'const WALK16: i64 = 288;', 'const WALK16: i64 = 0;', walkCheck);
   ctl('turf cannot be mined', 'if (id == B_TURF) { return 36; }', 'if (id == B_TURF) { return 0; }', (c) => { const ok = mineCheck(c); return ok; });
-  ctl('placing changes nothing in the world', '    vox_set(x, y, z, id);\n    g_inv_n[g_sel] -= 1;', '    g_inv_n[g_sel] -= 1;', placeCheck);
+  ctl('placing changes nothing in the world', '    vox_set(x, y, z, id);\n    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', '    if (g_world != 2) { g_inv_n[g_sel] -= 1; }', placeCheck);
   ctl('the goal never ticks off the loam step', 'g_loam_taken >= NEED_LOAM) { g_done = g_done | 2;', 'g_loam_taken >= 1000) { g_done = g_done | 2;', goalTickCheck);
   // the console's collision is replaced by plain movement (the body is put where the stick says, through anything)
   const NOCOLL = [['g_px = body_get(PB, 0);', 'g_px = g_px + vx / 16;'], ['g_pz = body_get(PB, 2);', 'g_pz = g_pz + vz / 16;']];
@@ -911,7 +911,7 @@ function textFitCheck(src) {
   ctl('there is no jump after leaving an edge', 'if (g_ground != 0) { g_coy = 6; }', 'if (g_ground != 0) { g_coy = 1; }', coyoteCheck);
   ctl('the click does not sprint', 'else if (bp(18)) {', 'else if (bp(17)) {', (c) => sprintCheck(c).starts);
   ctl('the sprint never ends', 'if (g_sprint_idle >= 3 || g_wet > 0 ||', 'if (g_sprint_idle >= 3000 || g_wet > 0 ||', (c) => sprintCheck(c).letGo);
-  ctl('the world is not saved', 'if (blob_save(a, 0 + 16 * r) == 0) {', 'if (r == r + 1) {', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
+  ctl('the world is not saved', 'if (blob_save(a, g_world + 16 * r) == 0) {', 'if (r == r + 1) {', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the saved world is not read back', 'if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }', 'if (n > 0) { return 0; }', (c) => { const r = saveCheck(c, 2); return r.roundTrip && r.bad === 0; });
   ctl('the cart traps (a loop with no end)', 'fn check_under() {\n', 'fn check_under() {\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { g_under += 0; }\n', trapCheck);
   ctl('the D-pad does not walk', '            if (bt(2)) { fwd = 127; }', '            if (false) { fwd = 127; }', dpadWalkCheck);
