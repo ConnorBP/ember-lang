@@ -145,7 +145,12 @@ inline bool clock_is_12h() {
   locale_t loc = newlocale(LC_TIME_MASK, "", (locale_t)0);
   if (loc) {
     const char* f = nl_langinfo_l(T_FMT, loc);
-    if (f) h12 = std::strstr(f, "%I") || std::strstr(f, "%r") || std::strstr(f, "%p") || std::strstr(f, "%l");
+    // a 12-hour format has one of the conversions I (hour 01..12), l (the same, space padded), r (the whole 12-hour time) or p (AM/PM)
+    for (const char* c = f; c && *c; ++c) {
+      if (*c != '%' || !c[1]) continue;
+      ++c;
+      if (*c == 'I' || *c == 'l' || *c == 'r' || *c == 'p') h12 = true;
+    }
     freelocale(loc);
   }
   return h12;
