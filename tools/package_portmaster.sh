@@ -138,7 +138,9 @@ fi
 
 BORDER="${EMBER_POCKET_BORDER:-handheld}"
 LOOK="${EMBER_POCKET_DISPLAY:-soft}"
-# A typo must not stop the port from starting (the binary exits 2 on a bad --display): fall back to the default look.
+STATUS="${EMBER_POCKET_STATUS:-on}"
+# A typo must not stop the port from starting (the binary exits 2 on a bad --display or --status): fall back to the defaults.
+case "$STATUS" in on|off) ;; *) echo "warning: ignoring EMBER_POCKET_STATUS='$STATUS' (expected on or off)" >&2; STATUS=on ;; esac
 case "$LOOK" in off|crisp|soft|glow) ;; *) echo "warning: ignoring EMBER_POCKET_DISPLAY='$LOOK' (expected off, crisp, soft or glow)" >&2; LOOK=soft ;; esac
 
 pm_platform_helper "$GAMEDIR/ember_pocket_native"
@@ -146,6 +148,7 @@ pm_platform_helper "$GAMEDIR/ember_pocket_native"
   --fullscreen \
   --border "$BORDER" \
   --display "$LOOK" \
+  --status "$STATUS" \
   --scripts-dir "$GAMEDIR/scripts" \
   --saves-dir "$GAMEDIR/saves" \
   "${MARKET_ARGS[@]}"
