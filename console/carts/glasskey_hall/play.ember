@@ -1,0 +1,501 @@
+// GLASSKEY HALL - one song: load the chart, a ready card, the judged play, pause, a fall, the results (plan 3.1-3.4).
+//
+// THE CLOCK (plan 3.3). g_k_rt counts ticks from the @on_tick tick that called music(): that tick is rt 0, and step k of the tune sounds
+// in the tick with rt = k * tps (probed: the step's audio records leave the sequencer in that very tick; music_pos() reports it one tick
+// later, so it is never used for judging). A key's judge tick is kt = step * tps + OFFSET, and it is drawn from kt, so a key crosses the
+// hit line on the tick it is judged. Pausing freezes the music and the clock together: the pause tick does not advance rt.
+
+const KP_LOAD: i64 = 0;
+const KP_READY: i64 = 1;
+const KP_PLAY: i64 = 2;
+const KP_PAUSE: i64 = 3;
+const KP_FAIL: i64 = 4;
+const KP_CLEAR: i64 = 5;
+const READY_T: i64 = 100;
+
+global g_k_ph: i64 = 0;
+global g_k_ld: i64 = 0;
+global g_k_ready: i64 = 0;
+global g_k_rt: i64 = 0;
+global g_k_tps: i64 = 9;
+global g_k_sc4: i64 = 4;
+global g_k_K: i64 = 7;
+global g_k_R: i64 = 600;
+global g_k_steps: i64 = 512;
+global g_k_score: i64 = 0;
+global g_k_combo: i64 = 0;
+global g_k_maxc: i64 = 0;
+global g_k_bright: i64 = 0;
+global g_k_good: i64 = 0;
+global g_k_miss: i64 = 0;
+global g_k_drop: i64 = 0;
+global g_k_tailn: i64 = 0;
+global g_k_stray: i64 = 0;
+global g_k_crack: i64 = 0;
+global g_k_ring: u8[20];
+global g_k_wi: i64 = 0;
+global g_k_wn: i64 = 0;
+global g_k_wh: i64 = 0;
+global g_k_scan: i64 = 0;
+global g_k_hold: i64[4] = [0, 0, 0, 0];      // the tick a held lane's tail is due (0 = no hold)
+global g_k_pop_k: i64[4] = [0, 0, 0, 0];     // a judgement popped above a lane: its kind and its age
+global g_k_pop_t: i64[4] = [0, 0, 0, 0];
+global g_k_flash: i64[4] = [0, 0, 0, 0];     // a socket's flash and the sparkle streaking to it
+global g_k_cast_t: i64 = 0;
+global g_k_hurt_t: i64 = 0;
+global g_k_shake_t: i64 = 0;
+global g_k_dim_t: i64 = 0;                   // ticks left of the one-bar lead dip after a crack
+global g_k_arp_dim: bool = false;
+global g_k_fail: i64 = 0;                    // 1 the hall fell silent, 2 the glass shattered, 3 too many misses and strays
+global g_k_stars: i64 = 0;
+global g_k_acc: i64 = 0;
+global g_k_newbest: bool = false;
+global g_k_row: i64 = 0;                     // the highlighted row of the pause menu or the result card
+global g_k_res_t: i64 = 0;
+global g_k_burst: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];   // a hit's wick-sparks: x, y, age per slot (cosmetic)
+
+fn kp_btn(lane: i64) -> i64 {
+    if (lane == 0) { return LEFT; }
+    if (lane == 1) { return DOWN; }
+    if (lane == 2) { return g_swap ? BTN_A : BTN_B; }
+    return g_swap ? BTN_B : BTN_A;
+}
+
+// ---- entering a song: reset everything, then load the chart one order entry a tick ----
+fn kp_enter(song: i64) {
+    g_song = song;
+    g_k_ph = KP_LOAD;
+    g_k_ld = 0;
+    g_k_ready = 0;
+    g_k_rt = 0;
+    g_k_tps = SONG_TPS[song];
+    g_k_sc4 = SONG_SC4[song];
+    g_k_K = SONG_K[song];
+    g_k_R = SONG_R[song];
+    g_k_steps = SONG_STEPS[song];
+    kp_reset_run();
+    chart_reset();
+}
+
+// the per-attempt state (a retry keeps the chart)
+fn kp_reset_run() {
+    g_k_score = 0;
+    g_k_combo = 0;
+    g_k_maxc = 0;
+    g_k_bright = 0;
+    g_k_good = 0;
+    g_k_miss = 0;
+    g_k_drop = 0;
+    g_k_tailn = 0;
+    g_k_stray = 0;
+    g_k_crack = 0;
+    g_k_wi = 0;
+    g_k_wn = 0;
+    g_k_wh = 0;
+    g_k_scan = 0;
+    g_k_cast_t = 0;
+    g_k_hurt_t = 0;
+    g_k_shake_t = 0;
+    g_k_dim_t = 0;
+    g_k_arp_dim = false;
+    g_k_fail = 0;
+    g_k_row = 0;
+    g_k_res_t = 0;
+    let hold: i64[] = g_k_hold[..];
+    let pk: i64[] = g_k_pop_k[..];
+    let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        hold[l] = 0;
+        pk[l] = 0;
+        pt[l] = 0;
+        fl[l] = 0;
+    }
+    let bu: i64[] = g_k_burst[..];
+    for (let mut i: i64 = 0; i < 8; i += 1) { bu[i] = 0; }
+    let dn: u8[] = g_k_dn[..];
+    for (let mut i: i64 = 0; i < 768; i += 1) { dn[i] = 0; }
+}
+
+// start the song's tune and the clock in the same tick (plan 3.3); songs are only ever started from @on_tick
+fn kp_start_music() {
+    music_stop();
+    let s: i64 = g_song;
+    if (s == 0) { tune_candlestep(); }
+    else if (s == 1) { tune_inkglass(); }
+    else if (s == 2) { tune_turretreel(); }
+    else { tune_hushnocturne(); }
+    g_k_rt = 0;
+    g_k_ph = KP_PLAY;
+    g_k_arp_dim = false;
+    g_k_dim_t = 0;
+}
+
+fn kp_retry() {
+    kp_reset_run();
+    kp_start_music();
+}
+
+// ---- harmony: the window of the last 20 judged keys and strays (1 a hit, 0 a miss or a stray) ----
+fn kp_harm_push(v: i64) {
+    let ring: u8[] = g_k_ring[..];
+    if (g_k_wn < HARM_N) {
+        ring[g_k_wn] = v as u8;
+        g_k_wn += 1;
+        g_k_wh += v;
+    } else {
+        g_k_wh = g_k_wh - (ring[g_k_wi] as i64) + v;
+        ring[g_k_wi] = v as u8;
+        g_k_wi = (g_k_wi + 1) % HARM_N;
+    }
+    if (g_k_wn == HARM_N && g_k_wh < g_k_K) { kp_fail(1); }
+}
+
+// the pips lit: an unfilled window counts as hits so a song never opens in danger; 0..12
+fn kp_harm_pips() -> i64 {
+    return ((g_k_wh + (HARM_N - g_k_wn)) * 12 + 10) / HARM_N;
+}
+
+fn kp_fail(kind: i64) {
+    if (g_k_ph != KP_PLAY) { return; }
+    g_k_ph = KP_FAIL;
+    g_k_fail = kind;
+    g_k_row = 0;
+    g_k_res_t = 0;
+    music_stop();
+    tune_keys_hush();
+    if (kind == 2) { sfx_crack(); }
+}
+
+fn kp_pop(lane: i64, kind: i64) {
+    let pk: i64[] = g_k_pop_k[..];
+    let pt: i64[] = g_k_pop_t[..];
+    pk[lane] = kind;
+    pt[lane] = 22;
+}
+
+// the shared bookkeeping of a key that was hit
+fn kp_hit(lane: i64, s: i64, ad: i64) {
+    let dn: u8[] = g_k_dn[..];
+    dn[s] = ((dn[s] as i64) | (1 << lane)) as u8;
+    g_k_combo += 1;
+    if (g_k_combo > g_k_maxc) { g_k_maxc = g_k_combo; }
+    let cb: i64 = min_i64(g_k_combo, 50);
+    if (ad <= WIN_BRIGHT) {
+        g_k_bright += 1;
+        g_k_score += 100 + 2 * cb;
+        kp_pop(lane, 1);
+    } else {
+        g_k_good += 1;
+        g_k_score += 50 + cb;
+        kp_pop(lane, 2);
+    }
+    if (g_k_score > SCORE_CAP) { g_k_score = SCORE_CAP; }
+    g_k_cast_t = 8;
+    let fl: i64[] = g_k_flash[..];
+    fl[lane] = 8;
+    let bu: i64[] = g_k_burst[..];
+    let slot: i64 = (g_k_bright + g_k_good) % 4;
+    bu[slot * 2] = lane;
+    bu[slot * 2 + 1] = 12;
+    let hn: i64 = chart_hold_n(lane, s);
+    if (hn > 0) {
+        let hold: i64[] = g_k_hold[..];
+        hold[lane] = (s + hn) * g_k_tps + g_off;
+    }
+    kp_harm_push(1);
+}
+
+fn kp_miss(lane: i64, s: i64) {
+    let dn: u8[] = g_k_dn[..];
+    dn[s] = ((dn[s] as i64) | (16 << lane)) as u8;
+    g_k_miss += 1;
+    g_k_combo = 0;
+    kp_pop(lane, 3);
+    kp_harm_push(0);
+}
+
+// a press on `lane`: an ink key within the GOOD window, else a glass key within 4 ticks, else a near key (part of its miss), else a stray
+fn kp_press(lane: i64) {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    let tps: i64 = g_k_tps;
+    let rel: i64 = g_k_rt - g_off;
+    let mut smid: i64 = 0;
+    if (rel > 0) { smid = rel / tps; }
+    let mut best: i64 = -1;
+    let mut bestd: i64 = 99;
+    let mut gl: i64 = -1;
+    let mut near: bool = false;
+    for (let mut s: i64 = smid - 3; s <= smid + 3; s += 1) {
+        if (s < 0 || s >= g_k_steps) { continue; }
+        let t: i64 = ((tl[s] as i64) >> (2 * lane)) & 3;
+        if (t != 1 && t != 2) { continue; }
+        let ad: i64 = abs_i64(g_k_rt - (s * tps + g_off));
+        let done: i64 = dn[s] as i64;
+        let hit: bool = ((done >> lane) & 1) == 1;
+        if (hit) { continue; }
+        if (t == 1) {
+            if (ad <= WIN_GOOD) {
+                if (ad < bestd) { best = s; bestd = ad; }
+            } else if (ad <= WIN_NEAR) {
+                near = true;
+            }
+        } else if (ad <= WIN_GLASS) {
+            gl = s;
+        }
+    }
+    if (best >= 0) {
+        kp_hit(lane, best, bestd);
+    } else if (gl >= 0) {
+        dn[gl] = ((dn[gl] as i64) | (1 << lane)) as u8;
+        g_k_crack += 1;
+        g_k_combo = 0;
+        g_k_hurt_t = 14;
+        g_k_shake_t = 6;
+        g_k_dim_t = 16 * g_k_tps;
+        music_lane(0, 6);
+        kp_pop(lane, 4);
+        sfx_crack();
+        if (g_k_crack >= PANES) { kp_fail(2); }
+    } else if (near) {
+        kp_pop(lane, 5);
+    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR) {
+        g_k_stray += 1;
+        kp_pop(lane, 6);
+        sfx_stray();
+        kp_harm_push(0);
+    }
+}
+
+// the miss sweep: every key whose GOOD window has closed (7 ticks past its judge tick) and was not hit is a miss
+fn kp_sweep() {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    let tps: i64 = g_k_tps;
+    while (g_k_scan < g_k_steps && g_k_scan * tps + g_off + WIN_GOOD + 1 <= g_k_rt) {
+        let s: i64 = g_k_scan;
+        let v: i64 = tl[s] as i64;
+        if (v != 0) {
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                if (((v >> (2 * l)) & 3) == 1 && (((dn[s] as i64) >> l) & 1) == 0) { kp_miss(l, s); }
+            }
+        }
+        g_k_scan += 1;
+    }
+}
+
+// the held lanes: a release before the tail is due (less HOLD_SLACK) is a DROP, holding on to the end completes the tail
+fn kp_holds() {
+    let hold: i64[] = g_k_hold[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (hold[l] <= 0) { continue; }
+        let down: bool = (g_in_now & (1 << kp_btn(l))) != 0;
+        let due: bool = g_k_rt >= hold[l] - HOLD_SLACK;
+        if (due) {
+            g_k_tailn += 1;
+            g_k_score += 50;
+            hold[l] = 0;
+            kp_pop(l, 7);
+        } else if (!down) {
+            g_k_drop += 1;
+            g_k_combo = 0;
+            hold[l] = 0;
+            kp_pop(l, 8);
+            sfx_drop();
+        }
+    }
+}
+
+// the song's last step has sounded: the hall plays on to the end or falls
+fn kp_finish() {
+    let ink: i64 = g_k_ink;
+    let hits: i64 = g_k_bright + g_k_good;
+    let den: i64 = ink + 2 * g_k_stray;
+    let frac: i64 = den > 0 ? (hits * 1000) / den : 1000;
+    let accn: i64 = 100 * g_k_bright + 60 * g_k_good + 100 * g_k_tailn;
+    let accd: i64 = 100 * (ink + g_k_tails);
+    g_k_acc = accd > 0 ? (accn * 100) / accd : 0;
+    music_stop();
+    if (g_k_crack > 2 || frac < g_k_R) {
+        g_k_ph = KP_PLAY;
+        kp_fail(3);
+        return;
+    }
+    g_k_ph = KP_CLEAR;
+    g_k_row = 0;
+    g_k_res_t = 0;
+    let mut st: i64 = 1;
+    if (g_k_acc >= 80) { st = 2; }
+    if (g_k_acc >= 95 && g_k_crack == 0) { st = 3; }
+    g_k_stars = st;
+    kp_save_result();
+    tune_keys_fanfare();
+}
+
+// the result into the save: best score, best accuracy, stars, the cleared bit; the next song unlocks with it
+fn kp_save_result() {
+    let s: i64 = g_song;
+    g_k_newbest = false;
+    if (g_k_score > g_sv[SAV_BEST + s]) {
+        g_sv[SAV_BEST + s] = g_k_score;
+        g_k_newbest = true;
+    }
+    if (g_k_stars > sv_stars(s)) { sv_set_field(SAV_STARS, 2 * s, 3, g_k_stars); }
+    if (g_k_acc > sv_field(SAV_ACC, 8 * s, 127)) { sv_set_field(SAV_ACC, 8 * s, 127, g_k_acc); }
+    sv_set_field(SAV_PROGRESS, 1 + s, 1, 1);
+    sv_set_field(SAV_PLAYS, 0, 0xFFFF, sv_field(SAV_PLAYS, 0, 0xFFFF) + 1);
+    sv_commit();
+}
+
+// ---- the tick of a song ----
+fn kp_tick() {
+    let ph: i64 = g_k_ph;
+    if (ph == KP_LOAD) {
+        kp_load_tick();
+    } else if (ph == KP_READY) {
+        kp_ready_tick();
+    } else if (ph == KP_PLAY) {
+        kp_play_tick();
+    } else if (ph == KP_PAUSE) {
+        kp_pause_tick();
+    } else {
+        kp_result_tick();
+    }
+    kp_anim_tick();
+}
+
+// one order entry a tick, then the finish
+fn kp_load_tick() {
+    let n: i64 = SONG_NPOS[g_song];
+    if (g_k_ld < n) {
+        chart_load_pos(g_song, g_k_ld);
+    } else {
+        chart_finish();
+        g_k_ph = KP_READY;
+        g_k_ready = 0;
+    }
+    g_k_ld += 1;
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_SONGS, 0);
+    }
+}
+
+fn kp_ready_tick() {
+    g_k_ready += 1;
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_SONGS, 0);
+        return;
+    }
+    if (g_k_ready >= READY_T || (g_k_ready > 30 && in_ok())) {
+        kp_start_music();
+    }
+}
+
+fn kp_play_tick() {
+    if (in_press(START)) {
+        g_k_ph = KP_PAUSE;
+        g_k_row = 0;
+        music_pause(1);
+        return;
+    }
+    g_k_rt += 1;
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (in_press(kp_btn(l))) { kp_press(l); }
+        if (g_k_ph != KP_PLAY) { return; }
+    }
+    kp_holds();
+    kp_sweep();
+    if (g_k_ph != KP_PLAY) { return; }
+    // the melody falters for a bar after a crack; a window within 2 hits of falling silent dims the arpeggio (volume only: the clock is not touched)
+    if (g_k_dim_t > 0) {
+        g_k_dim_t -= 1;
+        if (g_k_dim_t == 0) { music_lane(0, -1); }
+    }
+    let danger: bool = g_k_wn == HARM_N && g_k_wh <= g_k_K + 2;
+    if (danger != g_k_arp_dim) {
+        g_k_arp_dim = danger;
+        music_lane(2, danger ? 5 : -1);
+    }
+    if (g_k_rt >= g_k_steps * g_k_tps) { kp_finish(); }
+}
+
+fn kp_pause_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_k_row = (g_k_row + 3 + dy) % 3;
+        ui_sfx_move();
+    }
+    if (in_press(START) || in_cancel()) {
+        g_k_ph = KP_PLAY;
+        music_pause(0);
+        g_k_rt += 1;     // the resume tick sequences normally
+        return;
+    }
+    if (in_ok()) {
+        if (g_k_row == 0) {
+            g_k_ph = KP_PLAY;
+            music_pause(0);
+            g_k_rt += 1;
+        } else if (g_k_row == 1) {
+            ui_sfx_ok();
+            kp_retry();
+        } else {
+            ui_sfx_back();
+            music_stop();
+            mode_enter(M_SONGS, 0);
+        }
+    }
+}
+
+// the result or fall card: A is the first choice, B goes back to the list
+fn kp_result_tick() {
+    g_k_res_t += 1;
+    let rows: i64 = 2;
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_k_row = (g_k_row + rows + dy) % rows;
+        ui_sfx_move();
+    }
+    if (in_cancel()) {
+        ui_sfx_back();
+        music_stop();
+        mode_enter(M_SONGS, 0);
+        return;
+    }
+    if (g_k_res_t < 20 || !in_ok()) { return; }
+    ui_sfx_ok();
+    if (g_k_ph == KP_FAIL) {
+        if (g_k_row == 0) { kp_retry(); } else { music_stop(); mode_enter(M_SONGS, 0); }
+    } else if (g_k_row == 0) {
+        kp_after_clear();
+    } else {
+        kp_retry();
+    }
+}
+
+// A on a cleared song: the story card of the next song (or the ending after the last), the list
+fn kp_after_clear() {
+    music_stop();
+    if (g_song == NSONGS - 1) {
+        mode_enter(M_ENDING, 0);
+    } else {
+        mode_enter(M_SCENE, g_song + 1);
+    }
+}
+
+fn kp_anim_tick() {
+    if (g_k_cast_t > 0) { g_k_cast_t -= 1; }
+    if (g_k_hurt_t > 0) { g_k_hurt_t -= 1; }
+    if (g_k_shake_t > 0) { g_k_shake_t -= 1; }
+    let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
+    let bu: i64[] = g_k_burst[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        if (pt[l] > 0) { pt[l] -= 1; }
+        if (fl[l] > 0) { fl[l] -= 1; }
+        if (bu[l * 2 + 1] > 0) { bu[l * 2 + 1] -= 1; }
+    }
+}

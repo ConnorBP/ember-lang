@@ -1,0 +1,103 @@
+// GLASSKEY HALL - the mode dispatch, the curtain fade, the boot and the one tick.
+//
+// mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain, and on the dark frame sets the new mode
+// up and starts its tune (judged songs are started later, from play.ember's ready card, so their clock starts with the music).
+
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+// runs on the dark frame
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_intro_skip = false;
+    g_msg_t = 0;
+    music_stop();
+    music_lane(-1, -1);
+    if (g_mode == M_TITLE) {
+        g_scr = SC_MENU;
+        g_title_row = sv_has_progress() ? 1 : 0;
+    } else if (g_mode == M_SCENE) {
+        g_scene = g_next_arg;
+    } else if (g_mode == M_SONGS) {
+        let n: i64 = sv_next_song();
+        g_song = n >= NSONGS ? NSONGS - 1 : n;
+        g_list_t = 0;
+    } else if (g_mode == M_PLAY) {
+        kp_enter(g_next_arg);
+    } else {
+        g_scene_t = 0;
+    }
+    audio_start_mode_tune();
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
+        in_axes();
+    }
+}
+
+fn draw_current() {
+    if (g_mode == M_PLAY) {
+        kp_draw();
+    } else {
+        backlight(100);
+        light(100);
+        if (g_mode == M_TITLE) { title_draw(); }
+        else if (g_mode == M_SCENE) { scene_draw(); }
+        else if (g_mode == M_SONGS) { list_draw(); }
+        else { ending_draw(); }
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    romi_art();
+    title_art();
+    g_mode = M_TITLE;
+    g_scr = SC_MENU;
+    g_title_row = sv_has_progress() ? 1 : 0;
+    g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    romi_art();
+    title_art();
+    music_volume(sv_volume());
+    if (g_mode == M_PLAY) {
+        // a hot swap during a song restarts it from rt 0 with fresh judgement (plan 3.3)
+        kp_reset_run();
+        kp_start_music();
+    } else {
+        audio_start_mode_tune();
+    }
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    if (g_fade_t > 0) { fade_step(); }
+    if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_SCENE) { scene_tick(); }
+    else if (g_mode == M_SONGS) { list_tick(); }
+    else if (g_mode == M_PLAY) { kp_tick(); }
+    else { ending_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}

@@ -1,0 +1,498 @@
+// GLASSKEY HALL - the title (NEW GAME / CONTINUE / OPTIONS), the options with the OFFSET metronome, the typed story cards, the song list
+// and the ending. Game 2 of the Romi series; its title says so and promises no other game.
+
+global g_title_row: i64 = 0;
+global g_opt_row: i64 = 0;
+global g_opt_dirty: bool = false;
+global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;
+global g_intro_skip: bool = false;
+global g_list_t: i64 = 0;
+
+// ---- the title bank: sprite 16 a candle (8x8), 17 a twinkle (8x8) ----
+fn title_art() {
+    sprite(r"""
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0dcce0.
+        .0dccd0.
+        ..0dd0..
+        ...00...
+    """, 16);
+    sprite(r"""
+        ...6....
+        ...6....
+        ...e....
+        66eeee66
+        ...e....
+        ...6....
+        ...6....
+        ........
+    """, 17);
+}
+
+fn title_rows() -> i64 {
+    return sv_has_progress() ? 3 : 2;
+}
+
+// the row ids: 0 NEW GAME, 1 CONTINUE, 2 OPTIONS
+fn title_row_id(k: i64) -> i64 {
+    if (sv_has_progress()) { return k; }
+    return k == 0 ? 0 : 2;
+}
+
+fn title_begin_new_game() {
+    sv_new_game();
+    mode_enter(M_SCENE, SCENE_INTRO);
+}
+
+fn title_menu_tick() {
+    let n: i64 = title_rows();
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_title_row = (g_title_row + n + dy) % n;
+        ui_sfx_move();
+    }
+    if (!in_ok()) { return; }
+    let id: i64 = title_row_id(g_title_row);
+    ui_sfx_ok();
+    if (id == 0) {
+        if (sv_has_progress()) {
+            g_scr = SC_ERASE;
+            g_erase_yes = false;
+            g_erase_hold = 0;
+        } else {
+            title_begin_new_game();
+        }
+    } else if (id == 1) {
+        mode_enter(M_SONGS, 0);
+    } else {
+        g_scr = SC_OPTIONS;
+        g_opt_row = 0;
+        g_opt_dirty = false;
+    }
+}
+
+fn title_menu_draw() {
+    ui_hall_backdrop(sv_has_progress() ? sv_ncleared() * 3 : 0);
+    textscale(2);
+    ui_text_shadow_c("GLASSKEY HALL", 12, GLOW, EMBER);
+    textscale(1);
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 30, AMBER);
+    } else {
+        ui_text_c("A ROMI TALE", 30, FOG);
+    }
+    spr(17, 14, 12, 0);
+    spr(17, 138, 12, 0);
+    let n: i64 = title_rows();
+    ui_panel(40, 80, 80, 9 * n + 9, STEEL);
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let id: i64 = title_row_id(k);
+        let y: i64 = 85 + k * 9;
+        let sel: bool = (k == g_title_row);
+        if (id == 0) { ui_menu_row("NEW GAME", y, sel); }
+        else if (id == 1) { ui_menu_row("CONTINUE", y, sel); }
+        else { ui_menu_row("OPTIONS", y, sel); }
+    }
+    if (sv_has_progress()) {
+        ui_star(58, 128, true);
+        color(FROST);
+        cursor(68, 129);
+        num(sv_total_stars());
+        text("/12 STARS");
+    }
+}
+
+// ---- options: the music volume, SWAP (lanes 3 and 4 as A and B), the OFFSET with its metronome ----
+fn title_options_leave() {
+    if (g_opt_dirty) {
+        sv_commit();
+        g_opt_dirty = false;
+    }
+    g_scr = SC_MENU;
+}
+
+fn title_options_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        title_options_leave();
+        return;
+    }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_opt_row = (g_opt_row + 4 + dy) % 4;
+        ui_sfx_move();
+    }
+    let dx: i64 = in_menu_dx();
+    if (g_opt_row == 0 && dx != 0) {
+        let v: i64 = sv_volume() + dx;
+        if (v >= 0 && v <= 15) {
+            sv_set_field(SAV_OPTIONS, 0, 15, v);
+            music_volume(v);
+            g_opt_dirty = true;
+            ui_sfx_move();
+        } else {
+            ui_sfx_deny();
+        }
+    } else if (g_opt_row == 1 && (dx != 0 || in_ok())) {
+        g_swap = !g_swap;
+        sv_set_field(SAV_OPTIONS, 4, 1, g_swap ? 1 : 0);
+        g_opt_dirty = true;
+        ui_sfx_move();
+    } else if (g_opt_row == 2 && dx != 0) {
+        let v: i64 = g_off + dx;
+        if (v >= -OFFSET_MAX && v <= OFFSET_MAX) {
+            g_off = v;
+            sv_set_field(SAV_OPTIONS, 5, 31, v + 12);
+            g_opt_dirty = true;
+            ui_sfx_move();
+        } else {
+            ui_sfx_deny();
+        }
+    } else if (g_opt_row == 3 && in_ok()) {
+        ui_sfx_back();
+        title_options_leave();
+    }
+    // the metronome: a click every 30 ticks; the bar reaches its line OFFSET ticks later, so the player can match picture to sound
+    if (g_opt_row == 2 && g_t % 30 == 0) { sfx_tick(); }
+}
+
+fn title_options_draw() {
+    ui_hall_backdrop(0);
+    ui_text_shadow_c("OPTIONS", 8, GLOW, EMBER);
+    ui_panel(14, 26, 132, 78, STEEL);
+    let vol: i64 = sv_volume();
+    color(g_opt_row == 0 ? GLOW : FOG);
+    cursor(24, 33);
+    text("MUSIC");
+    for (let mut i: i64 = 0; i < 15; i += 1) {
+        color(i < vol ? AMBER : DUSK);
+        rect(70 + i * 4, 33, 3, 6);
+    }
+    color(g_opt_row == 1 ? GLOW : FOG);
+    cursor(24, 46);
+    text("SWAP A B");
+    color(g_swap ? AMBER : STEEL);
+    cursor(90, 46);
+    text(g_swap ? "ON: < v A B" : "OFF: < v B A");
+    color(g_opt_row == 2 ? GLOW : FOG);
+    cursor(24, 59);
+    text("OFFSET");
+    color(AMBER);
+    cursor(70, 59);
+    if (g_off > 0) { text("+"); }
+    num(g_off);
+    color(FOG);
+    text(" TICKS");
+    // the metronome bar falls to its line; the click sounds at phase 0, the bar lands at phase OFFSET
+    let ph: i64 = (g_t - g_off + 300) % 30;
+    color(SLATE);
+    rect(24, 74, 112, 1);
+    color(g_opt_row == 2 ? GLOW : DUSK);
+    rect(24 + (ph * 100) / 30, 70, 12, 8);
+    if (g_opt_row == 2) {
+        ui_text_c("LEFT/RIGHT UNTIL THE BAR LANDS", 82, FROST);
+        ui_text_c("WITH THE CLICK", 90, FROST);
+    } else {
+        ui_text_c("OFFSET: FOR SLOW SPEAKERS", 90, STEEL);
+    }
+    ui_menu_row("BACK", 96 + 0, g_opt_row == 3);
+    if (g_opt_row == 0) { ui_arrow(16, 33, AMBER); }
+    if (g_opt_row == 1) { ui_arrow(16, 46, AMBER); }
+    if (g_opt_row == 2) { ui_arrow(16, 59, AMBER); }
+    ui_text_c("LEFT RIGHT: CHANGE  B: BACK", 134, STEEL);
+}
+
+// ---- the erase prompt (NEW GAME over a save with progress): NO is the default; YES needs A held alone for ERASE_HOLD ticks ----
+fn title_erase_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        g_erase_hold = 0;
+        g_scr = SC_MENU;
+        return;
+    }
+    if (!g_erase_yes) {
+        g_erase_hold = 0;
+        if (in_ok()) {
+            ui_sfx_back();
+            g_scr = SC_MENU;
+        } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = true;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (g_erase_hold == 0) {
+        if (in_press(BTN_A) && g_in_now == (1 << BTN_A)) { g_erase_hold = 1; }
+        else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = false;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (in_held(BTN_A) && g_in_now == (1 << BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold % 30 == 0) { ui_sfx_move(); }
+        if (g_erase_hold >= ERASE_HOLD) {
+            g_erase_hold = 0;
+            title_begin_new_game();
+        }
+    } else {
+        g_erase_hold = 0;
+    }
+}
+
+fn title_erase_draw() {
+    ui_hall_backdrop(0);
+    ui_panel(20, 40, 120, 70, AMBER);
+    ui_text_c("START OVER?", 48, GLOW);
+    ui_text_c("THIS ERASES THE HALL SAVE", 60, FROST);
+    ui_menu_row("NO", 74, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 84, g_erase_yes);
+    if (g_erase_yes) {
+        color(DUSK);
+        rect(40, 96, 80, 4);
+        color(FLAME);
+        rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
+        ui_text_c("HOLD A", 102, STEEL);
+    }
+}
+
+fn title_tick() {
+    if (g_scr == SC_OPTIONS) { title_options_tick(); }
+    else if (g_scr == SC_ERASE) { title_erase_tick(); }
+    else { title_menu_tick(); }
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+}
+
+fn title_draw() {
+    if (g_scr == SC_OPTIONS) { title_options_draw(); }
+    else if (g_scr == SC_ERASE) { title_erase_draw(); }
+    else { title_menu_draw(); }
+}
+
+// ---- the story cards: typed out; A finishes the typing then continues, START skips ----
+const SCENE_SPEED: i64 = 2;
+
+// the lines of scene sc, the first n characters of the card typed; returns n minus the card's characters (threaded like ui_typed_line)
+fn scene_text(sc: i64, n: i64) -> i64 {
+    let mut r: i64 = n;
+    if (sc == 0) {
+        r = ui_typed_line("UNDER THE CASTLE ROOF STANDS THE", r, 8, 10, FROST);
+        r = ui_typed_line("GREAT ORGAN. WHEN THE GLOAM'S HUSH", r, 8, 19, FROST);
+        r = ui_typed_line("CAME, IT TURNED THE KEYS TO INK AND", r, 8, 28, FROST);
+        r = ui_typed_line("GLASS, AND THE ORGAN FELL SILENT.", r, 8, 37, FROST);
+        r = ui_typed_line("ROMI WILL PLAY IT AWAKE: FOUR SONGS.", r, 8, 51, GLOW);
+        r = ui_typed_line("PRESS A BUTTON WHEN AN INK KEY MEETS", r, 8, 65, FROST);
+        r = ui_typed_line("THE LINE. NEVER TOUCH THE GLASS.", r, 8, 74, FROST);
+    } else if (sc == 1) {
+        r = ui_typed_line("THE FIRST PIPES SIGH AND GLOW.", r, 8, 10, FROST);
+        r = ui_typed_line("BUT THE KEYS AHEAD ARE CLEVERER:", r, 8, 24, FROST);
+        r = ui_typed_line("GLASS HIDES AMONG THE INK, AND LONG", r, 8, 33, FROST);
+        r = ui_typed_line("KEYS WANT A STEADY HAND.", r, 8, 42, FROST);
+        r = ui_typed_line("NEXT SONG: INK AND GLASS", r, 8, 62, GLOW);
+    } else if (sc == 2) {
+        r = ui_typed_line("A WARM CHORD ROLLS DOWN THE LOFT.", r, 8, 10, FROST);
+        r = ui_typed_line("THE TURRET PIPES WANT BOTH HANDS:", r, 8, 24, FROST);
+        r = ui_typed_line("SOME KEYS NOW FALL TWO AT A TIME.", r, 8, 33, FROST);
+        r = ui_typed_line("NEXT SONG: TURRET REEL", r, 8, 62, GLOW);
+    } else {
+        r = ui_typed_line("THE GREAT PIPES STAND UP AND LISTEN.", r, 8, 10, FROST);
+        r = ui_typed_line("ONE SONG IS LEFT, AND IT IS THE", r, 8, 24, FROST);
+        r = ui_typed_line("HUSH ITSELF: SOFT, FAST, AND FULL", r, 8, 33, FROST);
+        r = ui_typed_line("OF GLASS. HOLD ON TO THE BEAT.", r, 8, 42, FROST);
+        r = ui_typed_line("LAST SONG: HUSH NOCTURNE", r, 8, 62, GLOW);
+    }
+    return r;
+}
+
+fn scene_total() -> i64 {
+    return 0 - scene_text(g_scene, 0);
+}
+
+fn scene_finish() {
+    if (g_scene == SCENE_INTRO) {
+        sv_set_field(SAV_PROGRESS, 0, 1, 1);
+        sv_commit();
+    }
+    mode_enter(M_SONGS, 0);
+}
+
+fn scene_tick() {
+    g_scene_t += 1;
+    let total: i64 = scene_total();
+    let n: i64 = g_scene_t / SCENE_SPEED;
+    if (n > 0 && n < total && g_scene_t % (SCENE_SPEED * 3) == 0 && !g_intro_skip) { ui_sfx_type(); }
+    if (in_press(START)) {
+        ui_sfx_ok();
+        scene_finish();
+        return;
+    }
+    if (in_press(BTN_A)) {
+        if (g_intro_skip || n >= total) {
+            ui_sfx_ok();
+            scene_finish();
+        } else {
+            g_intro_skip = true;
+        }
+    }
+}
+
+fn scene_draw() {
+    ui_hall_backdrop(g_scene == 0 ? 0 : g_scene * 3);
+    // clear a night panel under the text so the window and the stars stay out of the glyphs
+    color(NIGHT);
+    rect(4, 6, 152, 84);
+    color(DUSK);
+    rectb(4, 6, 152, 84);
+    let total: i64 = scene_total();
+    let n: i64 = g_intro_skip ? total : g_scene_t / SCENE_SPEED;
+    scene_text(g_scene, n);
+    // Romi at the keyboard: asleep by a candle until the last line
+    let awake: bool = n >= total - 20;
+    spr(awake ? (g_scene_t / 12) % 2 : 13, 76, 98, 0);
+    spr(16, 94, 102, 0);
+    if (n >= total) {
+        if ((g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 132, GLOW); }
+    } else {
+        ui_text_c("START: SKIP", 132, STEEL);
+    }
+}
+
+// ---- the song list ----
+fn list_song_dy(dy: i64) {
+    let mut s: i64 = g_song + dy;
+    if (s < 0) { s = NSONGS - 1; }
+    if (s >= NSONGS) { s = 0; }
+    g_song = s;
+    ui_sfx_move();
+}
+
+fn list_tick() {
+    g_list_t += 1;
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { list_song_dy(dy); }
+    if (in_press(SELECT)) {
+        g_swap = !g_swap;
+        sv_set_field(SAV_OPTIONS, 4, 1, g_swap ? 1 : 0);
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (in_cancel()) {
+        ui_sfx_back();
+        mode_enter(M_TITLE, 0);
+        return;
+    }
+    if (in_ok()) {
+        if (sv_unlocked(g_song)) {
+            ui_sfx_ok();
+            mode_enter(M_PLAY, g_song);
+        } else {
+            ui_sfx_deny();
+            g_msg_t = 40;
+        }
+    }
+}
+
+fn list_row(i: i64) {
+    let y: i64 = 38 + i * 21;
+    let sel: bool = g_song == i;
+    let open: bool = sv_unlocked(i);
+    ui_panel(8, y, 144, 19, sel ? GLOW : (open ? STEEL : SLATE));
+    color(open ? (sel ? GLOW : FROST) : FOG);
+    cursor(14, y + 3);
+    num(i + 1);
+    text(" ");
+    kd_song_name(i);
+    if (!open) {
+        color(FOG);
+        cursor(14, y + 11);
+        text("LOCKED: CLEAR THE SONG BEFORE");
+        return;
+    }
+    ui_stars_row(112, y + 3, sv_stars(i));
+    color(FOG);
+    cursor(14, y + 11);
+    if (sv_cleared(i)) {
+        text("BEST ");
+        num(g_sv[SAV_BEST + i]);
+        text("  ");
+        num(sv_field(SAV_ACC, 8 * i, 127));
+        text("%");
+    } else if (sv_next_song() == i) {
+        color(AMBER);
+        text("NEXT: PLAY THIS ONE");
+    } else {
+        text("NOT PLAYED");
+    }
+}
+
+fn list_draw() {
+    ui_hall_backdrop(sv_ncleared() * 3);
+    color(NIGHT);
+    rect(0, 0, 160, 36);
+    color(DUSK);
+    rect(0, 36, 160, 1);
+    ui_text_shadow_c("GLASSKEY HALL", 3, GLOW, EMBER);
+    color(FROST);
+    cursor(8, 14);
+    text("WAKE THE ORGAN: ");
+    num(sv_ncleared());
+    text("/4 SONGS");
+    ui_text_c("STRIKE THE INK. SPARE THE GLASS.", 24, AMBER);
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) { list_row(i); }
+    color(NIGHT);
+    rect(0, 120, 160, 24);
+    color(FOG);
+    cursor(8, 122);
+    num(SONG_BPM[g_song]);
+    text(" BPM");
+    color(STEEL);
+    cursor(60, 122);
+    text(g_swap ? "KEYS: < v A B" : "KEYS: < v B A");
+    if (g_msg_t > 0) { ui_text_c("CLEAR THE SONG BEFORE IT FIRST", 131, FLAME); }
+    else { ui_text_c("A: PLAY  SELECT: SWAP  B: BACK", 134, STEEL); }
+}
+
+// ---- the ending: the organ sings; totals; A returns to the title ----
+fn ending_tick() {
+    g_scene_t += 1;
+    if (g_scene_t == 1) {
+        sv_set_field(SAV_PROGRESS, 5, 1, 1);
+        sv_commit();
+    }
+    if (g_scene_t > 60 && (in_ok() || in_cancel())) {
+        ui_sfx_ok();
+        mode_enter(M_TITLE, 0);
+    }
+}
+
+fn ending_draw() {
+    ui_hall_backdrop(min_i64(12, g_scene_t / 10));
+    let n: i64 = g_scene_t / 3;
+    color(NIGHT);
+    rect(4, 6, 152, 56);
+    color(DUSK);
+    rectb(4, 6, 152, 56);
+    let mut r: i64 = n;
+    r = ui_typed_line("THE LAST NOTE RINGS UP THE LOFT.", r, 8, 10, FROST);
+    r = ui_typed_line("EVERY PIPE IS AGLOW, AND THE GLOAM'S", r, 8, 19, FROST);
+    r = ui_typed_line("HUSH LIFTS FROM THE GREAT ORGAN.", r, 8, 28, FROST);
+    r = ui_typed_line("ROMI BOWS. THE HALL SINGS ON.", r, 8, 42, GLOW);
+    if (r >= 0 && g_scene_t > 140) {
+        textscale(2);
+        ui_text_shadow_c("THE END", 70, GLOW, EMBER);
+        textscale(1);
+        ui_star(40, 90, sv_total_stars() >= 4);
+        color(FROST);
+        cursor(52, 91);
+        num(sv_total_stars());
+        text("/12 STARS");
+        if (g_scene_t > 200 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 132, GLOW); }
+    }
+    spr((g_scene_t / 12) % 2, 76, 52 + ((g_scene_t / 20) % 2), 0);
+}

@@ -1,0 +1,116 @@
+// GLASSKEY HALL - constants, palette, mode ids, save-slot numbers, the song tables and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Slots 54..57 belong to the test harness and
+// are never read or written by the cart.
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's: only the Romi art and the Romi helpers of ui use it) ----
+const VOID: i64 = 0;     // outlines, ink keys
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // lane floor, metal
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text, glass
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+const REPEAT_FIRST: i64 = 16;
+const REPEAT_EVERY: i64 = 8;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_SCENE: i64 = 1;       // a typed story card (g_scene says which)
+const M_SONGS: i64 = 2;       // the song list
+const M_PLAY: i64 = 3;        // a song: loading, ready, playing, paused, failed, results
+const M_ENDING: i64 = 4;
+const FADE_LEN: i64 = 10;
+
+// ---- scenes (g_scene): 0 the intro, 1..3 the card after song 1..3 ----
+const SCENE_INTRO: i64 = 0;
+
+// ---- title screens (g_scr) ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_ERASE: i64 = 2;
+const ERASE_HOLD: i64 = 90;
+
+// ---- the song tables: 0 CANDLESTEP, 1 INK AND GLASS, 2 TURRET REEL, 3 HUSH NOCTURNE (plan 3.3-3.5) ----
+const NSONGS: i64 = 4;
+const SONG_TPS: i64[4] = [9, 8, 7, 6];                 // ticks a step
+const SONG_STEPS: i64[4] = [512, 576, 640, 704];       // bars x 16
+const SONG_NPOS: i64[4] = [5, 5, 6, 6];                // order entries
+const SONG_SC4: i64[4] = [4, 5, 6, 7];                 // scroll in quarter pixels a tick
+const SONG_R: i64[4] = [600, 650, 690, 735];           // clear: hits / (ink + 2 strays) in thousandths
+const SONG_K: i64[4] = [7, 8, 9, 10];                  // fall silent: fewer than K hits among the last 20 judged
+const SONG_BPM: i64[4] = [100, 112, 128, 150];
+
+// ---- the hall's look and the judge windows (plan 3.1, 3.3) ----
+const HIT_Y: i64 = 120;
+const LANE_X0: i64 = 33;
+const LANE_PITCH: i64 = 24;
+const LANE_W: i64 = 22;
+const KEY_H: i64 = 10;
+const WIN_BRIGHT: i64 = 3;
+const WIN_GOOD: i64 = 6;
+const WIN_GLASS: i64 = 4;
+const WIN_NEAR: i64 = 12;
+const HOLD_SLACK: i64 = 4;
+const HARM_N: i64 = 20;
+const PANES: i64 = 3;
+const SCORE_CAP: i64 = 999999;
+const OFFSET_MAX: i64 = 12;
+
+// ---- the save: one block of 32 slots (checksum in 31); 54..57 the test harness; nothing here is per-tick ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x474B4801, "GKH", v1
+const SAV_PROGRESS: i64 = 1;     // bit 0 intro seen; 1..4 songs cleared; 5 the ending seen
+const SAV_BEST: i64 = 2;         // 2..5 best score per song (at most 999,999)
+const SAV_STARS: i64 = 6;        // bits 0-7 stars (2 bits a song)
+const SAV_OPTIONS: i64 = 7;      // bits 0-3 music volume; 4 SWAP; 5-9 OFFSET + 12
+const SAV_ACC: i64 = 8;          // bits 0-31 best accuracy per song (8 bits each, percent)
+const SAV_PLAYS: i64 = 9;        // songs played (capped)
+const SAV_SUM: i64 = 31;
+const SAV_LEN: i64 = 32;
+const SAV_MAGIC_VALUE: i64 = 0x474B4801;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SV_FRESH: i64 = 0;
+const SV_VALID: i64 = 1;
+const SV_BAD: i64 = 2;
+const NEW_SAVE_T: i64 = 150;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; the judged clock is g_k_rt)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds a game state
+global g_sv: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_sv_status: i64 = 1;
+global g_sv_notice: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_song: i64 = 0;          // the song being played or highlighted (0..3)
+global g_off: i64 = 0;           // OFFSET in ticks, from the save
+global g_swap: bool = false;
