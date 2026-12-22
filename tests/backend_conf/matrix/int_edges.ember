@@ -1,0 +1,159 @@
+// Integer edge cases at every width: wrapping arithmetic, shifts, signed and unsigned division, casts, float to int saturation,
+// and the traps (divide by zero, MIN / -1 at the operand width, bounds). Table-driven so that no pass can fold the operands.
+// conf-case: arith32
+// conf-case: arith8_16
+// conf-case: unsigned
+// conf-case: shifts
+// conf-case: divmod
+// conf-case: casts
+// conf-case: satcast
+// conf-case: trap_div0
+// conf-case: trap_min_div32
+// conf-case: trap_min_div64
+// conf-case: trap_min_mod32
+// conf-case: trap_idx
+global t64: i64[16] = [0, 1, -1, 2, 127, 128, -128, 255, 32767, -32768, 65535, 2147483647, -2147483648, 4294967295, 9223372036854775807, -9223372036854775808];
+global ff: f64[12] = [0.0, -0.0, 0.5, -0.5, 1e10, -1e10, 3e9, -3e9, 1e19, -1e19, 255.9, -128.9];
+global idx: i64[2] = [3, 40];
+
+fn arith32() -> i64 {
+    let mut h: i64 = 1;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        for (let mut j: i64 = 0; j < 16; j += 1) {
+            let a: i32 = t64[i] as i32;
+            let b: i32 = t64[j] as i32;
+            h = h * 31 + ((a + b) as i64);
+            h = h * 31 + ((a - b) as i64);
+            h = h * 31 + ((a * b) as i64);
+            h = h * 31 + ((-a) as i64);
+        }
+    }
+    return h;
+}
+
+fn arith8_16() -> i64 {
+    let mut h: i64 = 3;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        for (let mut j: i64 = 0; j < 16; j += 1) {
+            let a: i8 = t64[i] as i8;
+            let b: i8 = t64[j] as i8;
+            let c: i16 = t64[i] as i16;
+            let d: i16 = t64[j] as i16;
+            h = h * 31 + ((a + b) as i64);
+            h = h * 31 + ((a * b) as i64);
+            h = h * 31 + ((c - d) as i64);
+            h = h * 31 + ((c * d) as i64);
+        }
+    }
+    return h;
+}
+
+fn unsigned() -> i64 {
+    let mut h: i64 = 5;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        for (let mut j: i64 = 0; j < 16; j += 1) {
+            let a: u32 = t64[i] as u32;
+            let b: u32 = t64[j] as u32;
+            let c: u8 = t64[i] as u8;
+            let d: u8 = t64[j] as u8;
+            h = h * 31 + ((a + b) as i64);
+            h = h * 31 + ((a - b) as i64);
+            h = h * 31 + ((a * b) as i64);
+            h = h * 31 + ((c + d) as i64);
+            h = h * 31 + ((c - d) as i64);
+            if (a < b) { h = h + 1; }
+            if (a >= b) { h = h + 2; }
+            if (c > d) { h = h + 4; }
+            if (b != 0) { h = h * 31 + ((a / b) as i64); h = h * 31 + ((a % b) as i64); }
+            if (d != 0) { h = h * 31 + ((c / d) as i64); h = h * 31 + ((c % d) as i64); }
+        }
+    }
+    return h;
+}
+
+fn shifts() -> i64 {
+    let mut h: i64 = 7;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        for (let mut s: i64 = 0; s < 70; s += 3) {
+            let a: i32 = t64[i] as i32;
+            let b: u32 = t64[i] as u32;
+            let c: i8 = t64[i] as i8;
+            let d: u8 = t64[i] as u8;
+            let e: i64 = t64[i];
+            h = h * 31 + ((a >> s) as i64);
+            h = h * 31 + ((a << s) as i64);
+            h = h * 31 + ((b >> s) as i64);
+            h = h * 31 + ((c >> s) as i64);
+            h = h * 31 + ((d >> s) as i64);
+            h = h * 31 + (e >> s);
+            h = h * 31 + (e << s);
+        }
+    }
+    return h;
+}
+
+fn divmod() -> i64 {
+    let mut h: i64 = 9;
+    let mn32: i32 = t64[12] as i32;
+    let m1_32: i32 = t64[2] as i32;
+    let mn8: i8 = t64[6] as i8;
+    let m1_8: i8 = t64[2] as i8;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        for (let mut j: i64 = 0; j < 16; j += 1) {
+            let b: i64 = t64[j];
+            if (b != 0 && !(t64[i] == -9223372036854775808 && b == -1)) { h = h * 31 + t64[i] / b; h = h * 31 + t64[i] % b; }
+            let x: i32 = t64[i] as i32;
+            let y: i32 = t64[j] as i32;
+            if (y != 0 && !(x == mn32 && y == m1_32)) { h = h * 31 + ((x / y) as i64); h = h * 31 + ((x % y) as i64); }
+            let p: i8 = t64[i] as i8;
+            let q: i8 = t64[j] as i8;
+            if (q != 0 && !(p == mn8 && q == m1_8)) { h = h * 31 + ((p / q) as i64); h = h * 31 + ((p % q) as i64); }
+        }
+    }
+    return h;
+}
+
+fn casts() -> i64 {
+    let mut h: i64 = 11;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        let v: i64 = t64[i];
+        h = h * 31 + ((v as i8) as i64);
+        h = h * 31 + ((v as u8) as i64);
+        h = h * 31 + ((v as i16) as i64);
+        h = h * 31 + ((v as u16) as i64);
+        h = h * 31 + ((v as i32) as i64);
+        h = h * 31 + ((v as u32) as i64);
+        h = h * 31 + (((v as f32) as f64) as i64);
+        h = h * 31 + ((v as f64) as i64);
+        h = h * 31 + (((v as u32) as f32) as i64);
+    }
+    return h;
+}
+
+fn satcast() -> i64 {
+    let mut h: i64 = 13;
+    let zero: f64 = ff[0];
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        let f: f64 = ff[i];
+        h = h * 31 + (f as i64);
+        h = h * 31 + ((f as i32) as i64);
+        h = h * 31 + ((f as u8) as i64);
+        h = h * 31 + ((f as i8) as i64);
+        h = h * 31 + ((f as u32) as i64);
+        h = h * 31 + ((f as u64) as i64);
+        h = h * 31 + (((f as f32) as i32) as i64);
+    }
+    let nan: f64 = zero / zero;
+    h = h * 31 + (nan as i64) + ((nan as i32) as i64);
+    let inf: f64 = 1.0 / zero;
+    h = h * 31 + (inf as i64) + ((inf as i32) as i64) + ((inf as u64) as i64);
+    return h;
+}
+
+fn trap_div0() -> i64 { let z: i64 = t64[0]; return t64[3] / z; }
+fn trap_min_div32() -> i64 { let a: i32 = t64[12] as i32; let b: i32 = t64[2] as i32; return (a / b) as i64; }
+fn trap_min_div64() -> i64 { let a: i64 = t64[15]; let b: i64 = t64[2]; return a / b; }
+fn trap_min_mod32() -> i64 { let a: i32 = t64[12] as i32; let b: i32 = t64[2] as i32; return (a % b) as i64; }
+fn trap_idx() -> i64 { return t64[idx[1]]; }
+
+fn main() -> i64 { return arith32() + arith8_16() + unsigned() + shifts() + divmod() + casts() + satcast(); }

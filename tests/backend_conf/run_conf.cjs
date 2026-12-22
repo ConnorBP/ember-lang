@@ -1,0 +1,219 @@
+// run_conf.cjs - the backend conformance driver (docs/planning/plan_WASM_BACKEND.md section 8).
+//
+// For every script it runs backend_conf_runner (the ThinIR interpreter and the host JIT; the same runner under qemu-aarch64 gives the ARM64
+// JIT) and compares their one-line-per-case output with the same cases run on the WebAssembly module the emitter made, under node. All
+// backends must print the same text: the result bits or the trap (reason, line, column, operands), the budget units used and a hash of
+// the globals block. NaNs never appear in the text, so they need no special case.
+//
+// Skips are explicit. allowlist.txt names every script the wasm emitter refuses, with the sorted list of constructs it refuses; a refusal
+// that is not listed fails, a listed script that now compiles fails, and the number of scripts compared must reach --floor.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const { load, runCase } = require('./run_wasm.cjs');
+
+function parseArgs(argv) {
+  const o = { dirs: [], files: [], globs: [], passes: 'default', jobs: 6, floor: 0, timeout: 60000, runner: null, a64: null, allowlist: null,
+              update: false, mutant: 0, verbose: false, tmp: null, expectMismatch: false, wasmOnlyAgainst: 'interp' };
+  for (let i = 2; i < argv.length; ++i) {
+    const a = argv[i];
+    const next = () => argv[++i];
+    if (a === '--runner') o.runner = next();
+    else if (a === '--a64') o.a64 = next();               // a command prefix + runner path, as one string: "qemu-aarch64 -cpu cortex-a35 /path/runner"
+    else if (a === '--dir') o.dirs.push(next());           // DIR or DIR:prefix1,prefix2 (only files starting with a prefix)
+    else if (a === '--file') o.files.push(next());
+    else if (a === '--passes') o.passes = next();
+    else if (a === '--jobs') o.jobs = +next();
+    else if (a === '--floor') o.floor = +next();
+    else if (a === '--allowlist') o.allowlist = next();
+    else if (a === '--update-allowlist') o.update = true;
+    else if (a === '--mutant') o.mutant = +next();
+    else if (a === '--tmp') o.tmp = next();
+    else if (a === '--timeout') o.timeout = +next();
+    else if (a === '--verbose') o.verbose = true;
+    else if (a === '--expect-mismatch') o.expectMismatch = true;   // the runner's control: a deliberate difference must be reported
+    else throw new Error('unknown argument ' + a);
+  }
+  return o;
+}
+
+function sh(cmdline, args, timeout) {
+  return new Promise((resolve) => {
+    cp.execFile(cmdline, args, { timeout, maxBuffer: 64 << 20, encoding: 'utf8' }, (err, stdout, stderr) => {
+      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, killed: !!(err && err.killed), stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+function casesOf(src) {
+  const cases = ['main'];
+  for (const m of src.matchAll(/^\/\/\s*matrix-case:\s*([A-Za-z_][A-Za-z0-9_]*)/gm)) if (!cases.includes(m[1])) cases.push(m[1]);
+  for (const m of src.matchAll(/^\/\/\s*conf-case:\s*([A-Za-z_][A-Za-z0-9_]*)/gm)) if (!cases.includes(m[1])) cases.push(m[1]);
+  return cases;
+}
+
+function parseLines(text) {
+  const per = {};   // backend -> case -> line (without the backend prefix)
+  const refused = [];
+  let compileError = null, other = [], skip = null;
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    if (line.startsWith('COMPILE-ERROR')) { compileError = line.slice(14); continue; }
+    if (line.startsWith('REFUSED ')) { refused.push(line.slice(8).split(' :: ')[0]); continue; }
+    if (line === 'wasm-refused') continue;
+    if (line.startsWith('NATIVE-SKIP')) { skip = line.slice(12); continue; }
+    const m = /^(interp|jit) (\S+) (.*)$/.exec(line);
+    if (m) { (per[m[1]] = per[m[1]] || {})[m[2]] = m[3]; continue; }
+    other.push(line);
+  }
+  return { per, refused, compileError, other, skip };
+}
+
+async function runFile(o, file, wasmPath) {
+  const src = fs.readFileSync(file, 'utf8');
+  const cases = casesOf(src);
+  const args = ['--passes', o.passes, '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
+  const r = await sh(o.runner, args, o.timeout);
+  const res = { file, cases, native: null, a64: null, wasm: null, status: 'ok', notes: [] };
+  if (r.killed) { res.status = 'timeout'; return res; }
+  const p = parseLines(r.stdout);
+  if (p.compileError !== null) { res.status = 'frontend'; res.reason = p.compileError; return res; }
+  if (r.code !== 0 && Object.keys(p.per).length === 0) { res.status = 'runner-failed'; res.reason = (r.stderr || r.stdout).slice(0, 300); return res; }
+  res.native = p.per;
+  if (p.skip) { res.status = 'native-skip'; res.reason = p.skip; res.constructs = [...new Set(p.refused)].sort(); return res; }
+  if (o.a64) {
+    const parts = o.a64.split(' ');
+    const ra = await sh(parts[0], [...parts.slice(1), '--passes', o.passes, '--cases', cases.join(','), '--mutant', '0', file], o.timeout * 3);
+    if (ra.killed) res.notes.push('a64 timeout');
+    else res.a64 = parseLines(ra.stdout).per;
+  }
+  if (p.refused.length) { res.status = 'refused'; res.constructs = [...new Set(p.refused)].sort(); return res; }
+  // wasm
+  const out = {};
+  try {
+    const { mod, meta } = load(wasmPath);
+    for (const c of cases) {
+      const t0 = Date.now();
+      out[c] = runCase(mod, meta, c, {}).replace(/^wasm \S+ /, '');
+      if (Date.now() - t0 > o.timeout) break;
+    }
+  } catch (e) { res.status = 'wasm-error'; res.reason = String(e && e.message || e).slice(0, 400); return res; }
+  res.wasm = out;
+  return res;
+}
+
+function compare(res) {
+  const diffs = [];
+  const ref = res.native.interp || {};
+  const named = { jit: res.native.jit, wasm: res.wasm };
+  if (res.a64) { named['a64-interp'] = res.a64.interp; named['a64-jit'] = res.a64.jit; }
+  for (const c of res.cases) {
+    const base = ref[c];
+    for (const [name, got] of Object.entries(named)) {
+      if (!got) continue;
+      if (got[c] !== base) diffs.push(`${c}: interp=[${base}] ${name}=[${got[c]}]`);
+    }
+  }
+  return diffs;
+}
+
+function readAllow(p) {
+  const m = new Map();
+  if (!p || !fs.existsSync(p)) return m;
+  for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const t = line.indexOf('\t');
+    m.set(line.slice(0, t), line.slice(t + 1));
+  }
+  return m;
+}
+
+async function main() {
+  const o = parseArgs(process.argv);
+  if (!o.runner) throw new Error('--runner is required');
+  const tmp = o.tmp || fs.mkdtempSync(path.join(require('os').tmpdir(), 'conf-'));
+  fs.mkdirSync(tmp, { recursive: true });
+  let files = [...o.files];
+  for (const spec of o.dirs) {
+    const [d, pf] = spec.split(':');
+    const prefixes = pf ? pf.split(',') : [''];
+    for (const f of fs.readdirSync(d).sort()) {
+      if (!f.endsWith('.ember')) continue;
+      if (prefixes.some((p) => f.startsWith(p))) files.push(path.join(d, f));
+    }
+  }
+  if (files.length === 0) { console.error('conformance: the corpus is empty'); process.exit(1); }
+  const allow = readAllow(o.allowlist);
+  const results = [];
+  let next = 0;
+  async function worker(id) {
+    while (next < files.length) {
+      const i = next++;
+      const f = files[i];
+      const wasm = path.join(tmp, `w${id}_${path.basename(f)}.wasm`);
+      results[i] = await runFile(o, f, wasm);
+      try { fs.unlinkSync(wasm); } catch (e) { /* not written */ }
+    }
+  }
+  await Promise.all(Array.from({ length: o.jobs }, (_, k) => worker(k)));
+
+  let compared = 0, failures = 0, mismatches = 0, nativeOnly = 0, gcSkipped = 0;
+  const newAllow = [];
+  const counts = { frontend: 0, refused: 0, timeout: 0 };
+  const byConstruct = {};
+  const failLines = [];
+  for (const r of results) {
+    const base = path.basename(r.file);
+    if (r.status === 'frontend') {
+      counts.frontend++; newAllow.push(`${base}\tfrontend`);
+      const al = allow.get(base);
+      if (o.allowlist && !o.update && al !== 'frontend') { failures++; failLines.push(`FAIL ${base}: front end rejected it (${r.reason}) and it is not in the allowlist`); }
+      continue;
+    }
+    if (r.status === 'native-skip') {
+      gcSkipped++; newAllow.push(`${base}\tnative-skip:${r.reason}`);
+      const al = allow.get(base);
+      if (o.allowlist && !o.update && al !== `native-skip:${r.reason}`) { failures++; failLines.push(`FAIL ${base}: skipped (${r.reason}) but the allowlist says ${al === undefined ? 'nothing' : al}`); }
+      continue;
+    }
+    if (r.status === 'timeout') { counts.timeout++; failures++; failLines.push(`FAIL ${base}: timed out`); continue; }
+    if (r.status === 'runner-failed' || r.status === 'wasm-error') { failures++; failLines.push(`FAIL ${base}: ${r.status}: ${r.reason}`); continue; }
+    if (r.status === 'refused') {
+      counts.refused++;
+      const key = 'refused:' + r.constructs.join(',');
+      for (const c of r.constructs) byConstruct[c] = (byConstruct[c] || 0) + 1;
+      newAllow.push(`${base}\t${key}`);
+      // the native backends must still agree with each other
+      const d = compare({ ...r, wasm: null });
+      if (d.length) { nativeOnly++; failLines.push(`NOTE ${base}: interpreter and native JIT disagree (wasm refused it, so not a wasm matter): ${d[0]}`); }
+      const al = allow.get(base);
+      if (o.allowlist && !o.update && al !== key) { failures++; failLines.push(`FAIL ${base}: refused (${r.constructs.join(', ')}) but the allowlist says ${al === undefined ? 'nothing' : al}`); }
+      continue;
+    }
+    // compiled to wasm
+    const al = allow.get(base);
+    if (o.allowlist && !o.update && al !== undefined) { failures++; failLines.push(`FAIL ${base}: listed in the allowlist (${al}) but it now compiles to wasm`); }
+    compared++;
+    const d = compare(r);
+    if (d.length) {
+      mismatches++; failures++;
+      failLines.push(`MISMATCH ${base}:`); for (const x of d.slice(0, 4)) failLines.push('    ' + x);
+    }
+    for (const n of r.notes) failLines.push(`NOTE ${base}: ${n}`);
+  }
+  if (o.update && o.allowlist) {
+    newAllow.sort();
+    fs.writeFileSync(o.allowlist, '# Scripts that backend_conf does not compare on wasm, with the reason (generated by run_conf.cjs --update-allowlist).\n' + newAllow.join('\n') + '\n');
+  }
+  for (const l of failLines) console.log(l);
+  console.log(`backend_conf: ${results.length} scripts, ${compared} compared on every backend, ${counts.refused} refused by the wasm emitter (listed), ${counts.frontend} rejected by the front end (listed), ${gcSkipped} on the GC heap (not run), ${nativeOnly} interp/JIT-only disagreements on refused scripts (noted), ${mismatches} mismatched, ${failures} failure(s); passes=${o.passes}`);
+  if (Object.keys(byConstruct).length) {
+    const top = Object.entries(byConstruct).sort((a, b) => b[1] - a[1]);
+    console.log('refusals by construct: ' + top.map(([k, v]) => `${k}=${v}`).join(' '));
+  }
+  if (o.floor && compared < o.floor) { console.log(`FAIL: only ${compared} scripts compared, the floor is ${o.floor}`); failures++; }
+  if (o.expectMismatch) { process.exit(mismatches > 0 ? 0 : 1); }
+  process.exit(failures ? 1 : 0);
+}
+main().catch((e) => { console.error(e); process.exit(2); });

@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ember filter in an AudioWorklet (offline render test)</title>
+<body>
+<pre id="log">loading</pre>
+<script>
+// Fetches /job.json ({ frames, rate, paramCount }), the module (/mod.wasm), the input (/in.f32) and the per-quantum parameters
+// (/params.f32), renders them through an OfflineAudioContext with ember_worklet.js, and POSTs the f32 output to /result.
+const log = (s) => { document.getElementById('log').textContent += '\n' + s; };
+async function post(path, body) { await fetch(path, { method: 'POST', body }); }
+(async () => {
+  try {
+    const job = await (await fetch('/job.json')).json();
+    const wasm = await (await fetch('/mod.wasm')).arrayBuffer();
+    const inp = new Float32Array(await (await fetch('/in.f32')).arrayBuffer());
+    const params = new Float32Array(await (await fetch('/params.f32')).arrayBuffer());
+    const ctx = new OfflineAudioContext(1, job.frames, job.rate);
+    await ctx.audioWorklet.addModule('/ember_worklet.js');
+    const buf = ctx.createBuffer(1, job.frames, job.rate);
+    buf.copyToChannel(inp, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const node = new AudioWorkletNode(ctx, 'ember-filter', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+      processorOptions: { wasm, params, paramCount: job.paramCount, rate: job.rate } });
+    let trap = null;
+    node.port.onmessage = (e) => { if (e.data && e.data.trap) trap = e.data.trap; };
+    src.connect(node); node.connect(ctx.destination);
+    src.start();
+    const t0 = performance.now();
+    const rendered = await ctx.startRendering();
+    const ms = performance.now() - t0;
+    log('rendered ' + job.frames + ' frames in ' + ms.toFixed(1) + ' ms' + (trap ? '; TRAP ' + trap : ''));
+    const out = rendered.getChannelData(0);
+    await post('/result?trap=' + encodeURIComponent(trap || '') + '&ms=' + ms.toFixed(2), out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
+    await post('/done', 'ok');
+  } catch (e) {
+    log('FAILED ' + e);
+    await post('/log', String(e && e.stack || e));
+    await post('/done', 'fail');
+  }
+})();
+</script>

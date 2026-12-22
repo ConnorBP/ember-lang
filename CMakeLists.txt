@@ -368,6 +368,7 @@ set(EMBER_FRONTEND_SOURCES
 list(APPEND EMBER_FRONTEND_SOURCES
     src/thin_emit.cpp
     src/thin_emit_arm64.cpp
+    src/thin_emit_wasm.cpp
     src/module_build.cpp
     src/keyed_hot_reload.cpp
     src/aapcs64_classify.cpp
@@ -413,6 +414,11 @@ ember_add_extension(mat       extensions/mat/ext_mat.cpp)
 ember_add_extension(string   extensions/string/ext_string.cpp)
 ember_add_extension(array    extensions/array/ext_array.cpp)
 ember_add_extension(math     extensions/math/ext_math.cpp)
+# lerp_f64/lerp_f32 are `a + (b - a) * t`: no backend fuses it, so the host build must not either (GCC on AArch64
+# contracts to fmadd by default). The conformance suite (tests/backend_conf) compares the results bit for bit.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/thin_interp.cpp
+    PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>")
 ember_add_extension(map      extensions/map/ext_map.cpp)
 # c1 GC trace-callback integration: the array / map / vec / string host-store
 # extensions register idempotent trace callbacks + invoke the write-barrier
@@ -873,6 +879,20 @@ if(EMBER_FILTER_LAB)
     endif()
 endif()
 
+# filter_ref: the native reference of the wasm filter comparison (tests/backend_conf/filter_ref.cpp; docs/planning/plan_WASM_BACKEND.md section 8.2).
+if(EMBER_FILTER_LAB AND UNIX AND NOT APPLE)
+    add_executable(filter_ref tests/backend_conf/filter_ref.cpp)
+    target_include_directories(filter_ref PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    if(TARGET ember_vst3_processor)
+        target_link_libraries(filter_ref PRIVATE ember_vst3_processor ember_wasm_build ${CMAKE_DL_LIBS})
+    else()
+        target_sources(filter_ref PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+        target_include_directories(filter_ref PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+        target_link_libraries(filter_ref PRIVATE ember_wasm_build ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt ${CMAKE_DL_LIBS})
+    endif()
+endif()
+
 # filter_bench: CPU cost of the Ember filters, measured through the wrapper's own compile path (tools/filter_bench/main.cpp).
 if(EMBER_FILTER_LAB)
     add_executable(filter_bench tools/filter_bench/main.cpp)
@@ -1327,8 +1347,37 @@ set_tests_properties(lang_suite PROPERTIES TIMEOUT 1500)
 # resolves `import "path";` inlining, compiles, calls the entry fn (default
 # main), and exits with the i64 return code (or 0 for void). No prism linkage:
 # no VFS, no backends, no proc/shader api, no pak/assets, no print natives.
+# Script source to WebAssembly (docs/planning/plan_WASM_BACKEND.md): the emitter itself is in ember_frontend
+# (src/thin_emit_wasm.cpp); this library adds the source-to-module recipe, which needs the audio, math and opt extensions.
+add_library(ember_wasm_build STATIC src/wasm_build.cpp)
+target_link_libraries(ember_wasm_build PUBLIC ember_frontend ember_import ember_ext_audio ember_ext_math ember_ext_opt)
+
+# The backend conformance suite (tests/backend_conf, docs/planning/plan_WASM_BACKEND.md section 8): one runner that executes a
+# script on the interpreter and the host's JIT and writes the wasm module for the same IR; a node driver compares everything.
+add_executable(backend_conf_runner tests/backend_conf/backend_conf_runner.cpp)
+target_link_libraries(backend_conf_runner PRIVATE ember_wasm_build ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+# The same runner built against a copy of the emitter with deliberate faults (the 12 mutants of the plan, section 8.3).
+# The mutated objects come first on the link line, so they replace the emitter archived in ember_frontend.
+add_library(ember_wasm_mutant_objs OBJECT src/thin_emit_wasm.cpp src/wasm_build.cpp)
+target_compile_definitions(ember_wasm_mutant_objs PRIVATE EMBER_WASM_MUTANTS=1)
+target_include_directories(ember_wasm_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+    ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math ${CMAKE_CURRENT_SOURCE_DIR}/extensions/opt)
+add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
+target_link_libraries(backend_conf_runner_mut PRIVATE ember ember_frontend ember_import
+    ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+if(UNIX)
+    # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
+    foreach(mode corpus controls mutants filters)
+        add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "backend_conf")
+    endforeach()
+endif()
+
 add_executable(ember_cli examples/ember_cli.cpp)
-target_link_libraries(ember_cli PRIVATE
+target_link_libraries(ember_cli PRIVATE ember_wasm_build
     ember ember_frontend ember_import
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math

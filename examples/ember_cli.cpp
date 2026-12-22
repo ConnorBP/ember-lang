@@ -17,6 +17,8 @@
 //   ember bundle <input.ember> <output.exe> [--stub PATH] [--fn NAME]
 //                [--permissions none|ffi] [--output-permissions stub|preserve]
 //   ember run --load-em <file.em> [--fn <name>]
+//   ember emit-wasm <input.ember> <output.wasm> [--profile script|audio] [--passes default|none|LIST]
+//                   [--export NAME]... [--print-sites] [--print-imports]
 //
 //   run        compiles <file.ember> and calls the entry function unless
 //              --emit-em selects precompile-only output.
@@ -64,6 +66,7 @@
 #include "../src/em_writer.hpp"       // v0.5 --emit-em (write_em_file)
 #include "../src/thin_ir.hpp"         // THIN_MAX_FRAME_BYTES (RC54 stack sizing)
 #include "../src/thin_lower.hpp"      // RC68: emit-em lowers each fn to ThinIR
+#include "../src/wasm_build.hpp"       // emit-wasm: ThinIR to WebAssembly (plan_WASM_BACKEND.md)
 #include "../src/thin_ir_ser.hpp"     // RC68: serialize_thin_function (v5 IR records)
 
 #include "ext_vec.hpp"
@@ -312,6 +315,9 @@ static void usage(FILE* out) {
         "               [--permissions none|ffi]\n"
         "               [--output-permissions stub|preserve]\n"
         "  ember run --load-em <input.em> [--fn NAME]\n"
+        "  ember emit-wasm <input.ember> <output.wasm> [--profile script|audio]\n"
+        "                  [--passes default|none|LIST] [--export NAME]...\n"
+        "                  [--print-sites] [--print-imports]\n"
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
         "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags]\n"
         "                       run every .ember file in <dir> (default tests/lang/);\n"
@@ -334,6 +340,8 @@ static void usage(FILE* out) {
         "\n"
         "  run                 compile and call the entry function\n"
         "  emit-em             compile without running and write <output.em>\n"
+        "  emit-wasm           compile ahead of time to one WebAssembly module (exit 3 and\n"
+        "                      every reason when the emitter refuses a construct)\n"
         "  bundle              create a standalone executable using the sibling\n"
         "                      ember_stub_main executable; source permissions are\n"
         "                      none by default, or FFI/IO with --permissions ffi\n"
@@ -3215,6 +3223,73 @@ static int cli_main(int argc, char** argv);
 // forked children) runs on one big-stack thread, so the 512-call depth limit
 // is backed by real stack at the worst-case frame size and every thread-
 // affine runtime piece (GC heap, coroutine owner, fibers) sees one thread.
+// ---- emit-wasm: compile a script ahead of time to one WebAssembly module (docs/planning/plan_WASM_BACKEND.md section 3) ----
+//   ember_cli emit-wasm <script.ember> <out.wasm> [--profile script|audio] [--passes default|none|LIST]
+//                       [--export NAME]... [--print-sites] [--print-imports] [--max-call-depth N]
+// Exit codes: 0 written, 2 usage, 3 compile error or refusal (every reason is printed; no file is written).
+static int cli_emit_wasm(int argc, char** argv) {
+    std::string in_path, out_path;
+    ember::WasmBuildInput bi;
+    bool print_sites = false, print_imports = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        auto need = [&](const char* what) -> const char* {
+            if (++i >= argc) { std::fprintf(stderr, "ember: emit-wasm: %s needs a value\n", what); return nullptr; }
+            return argv[i];
+        };
+        if (a == "--profile") {
+            const char* v = need("--profile"); if (!v) return 2;
+            if (std::string(v) == "script") bi.profile = ember::WasmEmitOptions::Profile::Script;
+            else if (std::string(v) == "audio") bi.profile = ember::WasmEmitOptions::Profile::Audio;
+            else { std::fprintf(stderr, "ember: emit-wasm: --profile is script or audio\n"); return 2; }
+        } else if (a == "--passes") { const char* v = need("--passes"); if (!v) return 2; bi.passes = v; }
+        else if (a == "--export") { const char* v = need("--export"); if (!v) return 2; bi.exports.push_back(v); }
+        else if (a == "--max-call-depth") { const char* v = need("--max-call-depth"); if (!v) return 2; bi.max_call_depth = std::atoi(v); }
+        else if (a == "--print-sites") print_sites = true;
+        else if (a == "--print-imports") print_imports = true;
+        else if (a == "--no-depth-elision") bi.depth_elision = false;
+        else if (!a.empty() && a[0] != '-' && in_path.empty()) in_path = a;
+        else if (!a.empty() && a[0] != '-' && out_path.empty()) out_path = a;
+        else { std::fprintf(stderr, "ember: emit-wasm: unknown argument '%s'\n", a.c_str()); return 2; }
+    }
+    if (in_path.empty() || out_path.empty()) {
+        std::fprintf(stderr, "usage: ember_cli emit-wasm <script.ember> <out.wasm> [--profile script|audio] [--passes default|none|LIST]\n"
+                             "                           [--export NAME]... [--print-sites] [--print-imports]\n");
+        return 2;
+    }
+    {
+        std::ifstream f(in_path, std::ios::binary);
+        if (!f) { std::fprintf(stderr, "ember: emit-wasm: cannot read %s\n", in_path.c_str()); return 3; }
+        std::stringstream ss; ss << f.rdbuf();
+        bi.source = ss.str();
+        bi.path = in_path;
+    }
+    ember::WasmBuildOutput bo;
+    ember::build_wasm_module(bi, bo);
+    if (!bo.error.empty()) { std::fprintf(stderr, "ember: emit-wasm: %s\n", bo.error.c_str()); return 3; }
+    if (!bo.emit.ok()) {
+        std::fprintf(stderr, "ember: emit-wasm: refused, %zu reason(s):\n", bo.emit.refusals.size());
+        for (const auto& r : bo.emit.refusals) std::fprintf(stderr, "  %s\n", r.c_str());
+        return 3;
+    }
+    std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+    if (!out) { std::fprintf(stderr, "ember: emit-wasm: cannot write %s\n", out_path.c_str()); return 3; }
+    out.write(reinterpret_cast<const char*>(bo.emit.bytes.data()), std::streamsize(bo.emit.bytes.size()));
+    out.close();
+    if (!out) { std::fprintf(stderr, "ember: emit-wasm: write failed for %s\n", out_path.c_str()); return 3; }
+    std::fprintf(stderr, "ember: emit-wasm: wrote %s (%zu bytes, %zu functions, %u memory page(s), %zu import(s))\n", out_path.c_str(),
+                 bo.emit.bytes.size(), bo.entry_names.size(), bo.emit.memory_pages, bo.emit.imports.size());
+    if (print_imports) for (const auto& n : bo.emit.imports) std::printf("import %s\n", n.c_str());
+    if (print_sites)
+        for (size_t i = 0; i < bo.emit.sites.size(); ++i) {
+            const auto& st = bo.emit.sites[i];
+            std::printf("site %zu reason=%u fn=%s line=%u col=%u detail=%s\n", i + 1, unsigned(st.reason), st.fn.c_str(), st.line, st.col, st.detail.c_str());
+        }
+    return 0;
+}
+
+static int cli_main(int argc, char** argv);
+
 int main(int argc, char** argv) {
     int rc = 2;
     cli_run_on_big_stack([&]() { rc = cli_main(argc, argv); });
@@ -3236,6 +3311,8 @@ static int cli_main(int argc, char** argv) {
     // reimplemented here. argv[0] becomes "bundle", matching a normal main().
     if (argc > 1 && std::string(argv[1]) == "bundle")
         return ember_bundle::command(argc - 1, argv + 1);
+    if (argc > 1 && std::string(argv[1]) == "emit-wasm")
+        return cli_emit_wasm(argc - 1, argv + 1);
 
     // ---- arg parse ----
     std::string action;
