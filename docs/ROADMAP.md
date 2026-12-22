@@ -2581,3 +2581,19 @@ The spike reports ticks and units per frame at each resolution and view distance
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Ember Pocket: a Status Bar on the Handheld Screen (user-requested 2026-12-22)
+
+The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game player, there's a gap bar at the bottom. Instead of that, I would like that gap to be at the top and have indicators for battery and Wi-Fi, along with the time if possible, and whatever else you think might be good for a status bar. Make them sleek, subtle, and stylish".
+
+**Design:** `docs/planning/plan_STATUS_BAR.md` (branch `feat/handheld-status-bar`), with mockups in `/home/connor/romi_work/statusbar/`.
+
+- **Layout.** On the ANS13 the picture stays 640x576 at 4x and moves from (40, 72) to (40, 104). The bezel is then 40 px on the left, right and bottom, and one 104 px bar sits at the top. The strip at the bottom and the cropped bezel art go away. Other sizes follow one rule. Where there is no room above (1280x720), the readouts go to the corner of the right margin; with no wide margin either, nothing changes.
+- **The row.** LED, the running game's name (the wordmark in the launcher), the stripe, the time, Wi-Fi, battery. It is thin type at the panel's own resolution, so it never looks like a game's own readouts. Colour appears only for warnings: battery at 20% and 10%, and heat.
+- **Cost.** A worker thread reads the system files and draws the row. The main loop does one atomic load per frame and a small upload when something changed. No process is started.
+- **Options.** On by default for `--border handheld`; `--status off` gives today's pixels. The full border and the bare screen do not change. `EMBER_POCKET_STATUS_ROOT` lets tests fake every reading.
+
+**Stages:**
+1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs.
+2. Wi-Fi strength through nl80211, only if the ANS13's drop log shows that asking for it does no harm to the USB dongle.
+3. A volume gauge in the stripe, from ALSA mixer events, after the mixer control has been identified on the device.
