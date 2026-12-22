@@ -1,0 +1,46 @@
+// @filter-core begin
+// Prism core. State slots per channel: base+0, base+1 the two integrator states, base+2, base+3 the secant gains
+// (minus 1) of the two integrator-input saturators.
+const FX_ID: f64 = 3.0;
+
+@realtime
+fn fx_coeffs() -> void {
+    // Q = 0.5 * 50^Resonance without a native: exp(lq) = exp(lq / 4)^4, with a Taylor series for exp(lq / 4) (lq / 4 <= 0.98).
+    let lq: f64 = fx_clamp(fx_p[1], 0.0, 1.0) * 3.912023005428146;   // Resonance * ln 50
+    let h: f64 = lq * 0.25;
+    let mut e: f64 = 1.0;
+    let mut term: f64 = 1.0;
+    let mut n: f64 = 1.0;
+    while (n < 14.0) {
+        term = term * h / n;
+        e = e + term;
+        n = n + 1.0;
+    }
+    e = e * e;
+    e = e * e;
+    fx_c[0] = 1.0 / (0.5 * e);                 // 2R = 1/Q
+    fx_c[1] = (fx_clamp(fx_p[3], 0.0, 1.0) + 0.5) as i64 as f64;
+    fx_c[2] = fx_clamp(fx_p[4], 0.0, 1.0);
+}
+
+@realtime
+fn fx_tick(ch: i64, x: f64) -> f64 {
+    let b: i64 = ch * 32;
+    let g: f64 = fx_g;
+    let r2: f64 = fx_c[0];                     // 2R = 1/Q
+    let th: f64 = 1.0 + fx_st[b + 2];          // saturator on the band-pass integrator's input (the high-pass signal)
+    let tb: f64 = 1.0 + fx_st[b + 3];          // saturator on the low-pass integrator's input (the band-pass signal)
+    let s1: f64 = fx_st[b];
+    let s2: f64 = fx_st[b + 1];
+    let hp: f64 = (x - (r2 + g * tb) * s1 - s2) / (1.0 + r2 * g * th + g * g * tb * th);
+    let bp: f64 = s1 + g * th * hp;
+    let lp: f64 = s2 + g * tb * bp;
+    fx_st[b] = fl_flush(2.0 * bp - s1);
+    fx_st[b + 1] = fl_flush(2.0 * lp - s2);
+    fx_st[b + 2] = fl_tau(hp) - 1.0;
+    fx_st[b + 3] = fl_tau(bp) - 1.0;
+    if (fx_c[1] > 0.5) { return r2 * bp; }
+    let m: f64 = fx_c[2];
+    return (1.0 - m) * lp + m * hp;
+}
+// @filter-core end

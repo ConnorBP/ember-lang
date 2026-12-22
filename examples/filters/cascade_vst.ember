@@ -1,0 +1,414 @@
+// cascade_vst.ember -- "Cascade": a model of the Moog transistor ladder filter (four buffered one-pole stages in a
+// feedback loop, 24 dB/oct, resonance that sweeps up to self-oscillation, and the loss of passband gain as the
+// resonance rises). A VST3 script for the Ember VST wrapper and the filter lab (docs/FILTER_LAB.md,
+// docs/planning/plan_FILTER_LAB.md section 4.2).
+//
+// Sources (maths only; no third-party code): R. A. Moog, US patent 3,475,623 (1969); T. Stilson and J. O. Smith,
+// "Analyzing the Moog VCF with considerations for digital implementation", ICMC 1996; A. Huovilainen, "Non-linear
+// digital implementation of the Moog ladder filter", DAFx-04; T. Stinchcombe, "Analysis of the Moog Transistor
+// Ladder and Derivative Filters", 2008; V. Zavalishin, "The Art of VA Filter Design" (trapezoidal integration,
+// zero-delay feedback, pole mixing).
+//
+// Model: four buffered one-pole sections 1/(1+s) with u = x - K y4, so LP24 = 1/((1+s)^4 + K), K_crit = 4 and the
+// loop self-oscillates at the cutoff. Each stage runs the saturator fl_tanh on its input difference (Huovilainen's
+// form), solved per sample by linearising each saturator at the previous sample's operating point (secant gain)
+// and solving the resulting linear zero-delay system exactly.
+//
+// Parameters (ids are fixed across the four filters):
+//   0 Cutoff 20..20000 Hz   Calibration: the frequency at which the linear model self-oscillates at threshold.
+//   1 Resonance 0..1.1      1.0 = threshold (K = 4); above it the saturators bound the oscillation.
+//   2 Drive 0..1            Input gain 10^(24 Drive/20), output makeup 10^(-12 Drive/20).
+//   3 Mode 0..3             0 LP24, 1 LP12, 2 BP12, 3 HP24 (the stage outputs mixed, feedback from the fourth stage).
+//   4 Comp 0..1             Input gain 1 + Comp K: restores the passband that resonance takes away (0 = as built).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   6 CVDepth               Reserved for the CV input; no effect in this build.
+//   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)
+// @shared helpers begin
+// Helpers shared by every filter in examples/filters (assembled by assemble.sh; the block is byte-identical in each).
+// Everything here is f64, uses only + - * / and comparisons, and calls no natives, so the maths means the same on
+// every backend.
+
+// Odd, monotonic, bounded; x (27 + x^2) / (27 + 9 x^2) up to |x| = 3, then +/-1 (zero slope at the join).
+// Not tanh: the filters are specified by measured behaviour, not by this curve.
+@realtime
+fn fl_tanh(x: f64) -> f64 {
+    let ax: f64 = abs_f64(x);
+    if (ax >= 3.0) {
+        if (x > 0.0) { return 1.0; }
+        return -1.0;
+    }
+    let x2: f64 = x * x;
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+// The secant gain fl_tanh(x) / x, with the limit 1 at the origin (so zero-initialised memory means "linear").
+@realtime
+fn fl_tau(x: f64) -> f64 {
+    let ax: f64 = abs_f64(x);
+    if (ax < 0.000001) { return 1.0; }
+    if (ax >= 3.0) { return 1.0 / ax; }
+    let x2: f64 = x * x;
+    return (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+// A diode-limited gain stage: gain g for small signals, slope 1 and an offset of c once limiting.
+@realtime
+fn fl_limiter(x: f64, g: f64, c: f64) -> f64 {
+    return x + c * fl_tanh((g - 1.0) * x / c);
+}
+
+// fl_limiter(x) / (g x): the secant gain of the limiter normalised to 1 for small signals.
+@realtime
+fn fl_limiter_tau(x: f64, g: f64, c: f64) -> f64 {
+    if (abs_f64(x) < 0.000001) { return 1.0; }
+    return fl_limiter(x, g, c) / (g * x);
+}
+
+// Flush tiny state to zero, per sample (the console's native audio thread does not set FTZ). 1e-24 rather than 1e-30:
+// the output is a state times the integrator gains (g^3 at a low cutoff), which must not land in the f32 subnormals.
+@realtime
+fn fl_flush(x: f64) -> f64 {
+    if (abs_f64(x) < 1e-24) { return 0.0; }
+    return x;
+}
+
+// Half-band FIR for the 2x oversampler: 71 taps, Kaiser beta 8, passband edge 0.42 fs, stopband from 0.58 fs
+// (passband ripple 0.00074 dB, rejection 81.4 dB, latency 35 base-rate samples). Made by
+// `filter_lab design-halfband --taps 71 --beta 8 --pass 0.42`. HB_E holds 2 h[2i] (the even-offset taps; the odd
+// offsets are zero except the centre tap h[35] = 0.5).
+const HB_E: f64[36] = [-4.2541397722795221e-05, 0.00016872175206523879, -0.00042469729855858511, 0.00088115430197613939, -0.0016288671786497473, 0.0027806544158800821, -0.0044738813651145834, 0.0068748061257458198, -0.01018723356078486, 0.014670182167722054, -0.020674003099768017, 0.028715487314182948, -0.03964159379000784, 0.055018649987469991, -0.078195453078907226, 0.11792231682713801, -0.2064443611780663, 0.63467959398127216, 0.63467959398127216, -0.2064443611780663, 0.11792231682713801, -0.078195453078907226, 0.055018649987469991, -0.03964159379000784, 0.028715487314182948, -0.020674003099768017, 0.014670182167722054, -0.01018723356078486, 0.0068748061257458198, -0.0044738813651145834, 0.0027806544158800821, -0.0016288671786497473, 0.00088115430197613939, -0.00042469729855858511, 0.00016872175206523879, -4.2541397722795221e-05];
+
+// Per-channel oversampler memory: delay rings and their write positions. All of it goes into the state blob.
+global hb_up: f64[288] = [0.0; 288];      // 8 channels x 36 input samples
+global hb_ev: f64[288] = [0.0; 288];      // 8 x 36 even-phase samples at the high rate
+global hb_od: f64[152] = [0.0; 152];      // 8 x 19 odd-phase samples at the high rate
+global hb_pos: f64[24] = [0.0; 24];       // 8 x 3 write positions (up, even, odd)
+global hb_o0: f64 = 0.0;                  // the two high-rate samples hb_up produces
+global hb_o1: f64 = 0.0;
+
+// 2x up: one base-rate sample in, two high-rate samples out (hb_o0 at the base instant, hb_o1 half a sample later).
+@realtime
+fn hb_upsample(ch: i64, u: f64) -> void {
+    let pi: i64 = ch * 3;
+    let mut head: i64 = hb_pos[pi] as i64;
+    let base: i64 = ch * 36;
+    hb_up[base + head] = u;
+    let mut acc: f64 = 0.0;
+    let mut i: i64 = 0;
+    let mut idx: i64 = head;
+    while (i < 36) {
+        acc = acc + HB_E[i] * hb_up[base + idx];
+        idx = idx - 1;
+        if (idx < 0) { idx = 35; }
+        i = i + 1;
+    }
+    // odd phase: the centre tap alone, 17 samples back
+    let mut j: i64 = head - 17;
+    if (j < 0) { j = j + 36; }
+    hb_o0 = acc;
+    hb_o1 = hb_up[base + j];
+    head = head + 1;
+    if (head >= 36) { head = 0; }
+    hb_pos[pi] = head as f64;
+}
+
+// 2x down: two high-rate samples in (c0 first), one base-rate sample out.
+@realtime
+fn hb_downsample(ch: i64, c0: f64, c1: f64) -> f64 {
+    let pi: i64 = ch * 3;
+    let mut he: i64 = hb_pos[pi + 1] as i64;
+    let mut ho: i64 = hb_pos[pi + 2] as i64;
+    let be: i64 = ch * 36;
+    let bo: i64 = ch * 19;
+    hb_ev[be + he] = c0;
+    hb_od[bo + ho] = c1;
+    let mut acc: f64 = 0.0;
+    let mut i: i64 = 0;
+    let mut idx: i64 = he;
+    while (i < 36) {
+        acc = acc + HB_E[i] * hb_ev[be + idx];
+        idx = idx - 1;
+        if (idx < 0) { idx = 35; }
+        i = i + 1;
+    }
+    let mut j: i64 = ho - 18;
+    if (j < 0) { j = j + 19; }
+    // HB_E holds 2 h, so the even taps get 0.5 and the centre tap (0.5) gets the odd sample at 0.5
+    let out: f64 = 0.5 * acc + 0.5 * hb_od[bo + j];
+    he = he + 1;
+    if (he >= 36) { he = 0; }
+    ho = ho + 1;
+    if (ho >= 19) { ho = 0; }
+    hb_pos[pi + 1] = he as f64;
+    hb_pos[pi + 2] = ho as f64;
+    return out;
+}
+
+@realtime
+fn hb_clear() -> void {
+    let mut i: i64 = 0;
+    while (i < 288) { hb_up[i] = 0.0; hb_ev[i] = 0.0; i = i + 1; }
+    i = 0;
+    while (i < 152) { hb_od[i] = 0.0; i = i + 1; }
+    i = 0;
+    while (i < 24) { hb_pos[i] = 0.0; i = i + 1; }
+}
+// Filter state and the per-frame values shared between the glue and the core.
+global fx_st: f64[256] = [0.0; 256];      // 8 channels x 32 core state slots
+global fx_c: f64[32] = [0.0; 32];         // coefficients, set once per frame by fx_coeffs
+global fx_p: f64[16] = [0.0; 16];         // smoothed parameters by id (0 holds the effective cutoff in Hz)
+global fx_g: f64 = 0.0;                   // tan(pi fc / fs_int): the prewarped integrator gain
+global fx_g2: f64 = 0.0;                  // the same for the parameter at id 9 read as Hz (Howl's HPCutoff)
+// @shared helpers end
+// @filter-core begin
+// Cascade core. State slots per channel: base+0..3 the four stage states, base+4..8 the secant gains (minus 1) of
+// the five saturators (the input sum, then each stage output).
+const FX_ID: f64 = 2.0;
+const CASC_S: f64 = 3.0;      // saturator scale: the stages' fl_tanh knee, in units of full scale
+
+@realtime
+fn fx_coeffs() -> void {
+    fx_c[0] = fx_p[1] * 4.0;                                   // K
+    fx_c[1] = (fx_clamp(fx_p[3], 0.0, 3.0) + 0.5) as i64 as f64;
+    fx_c[2] = 1.0 + fx_clamp(fx_p[4], 0.0, 1.0) * fx_c[0];     // input gain for Comp
+}
+
+@realtime
+fn fx_tick(ch: i64, x0: f64) -> f64 {
+    let b: i64 = ch * 32;
+    let g: f64 = fx_g;
+    let k: f64 = fx_c[0];
+    let x: f64 = x0 * fx_c[2];
+    let t0: f64 = 1.0 + fx_st[b + 4];
+    let t1: f64 = 1.0 + fx_st[b + 5];
+    let t2: f64 = 1.0 + fx_st[b + 6];
+    let t3: f64 = 1.0 + fx_st[b + 7];
+    let t4: f64 = 1.0 + fx_st[b + 8];
+    // stage i: y_i = (s_i + g t_{i-1} y_{i-1}) / (1 + g t_i), with y_0 standing for the loop input w = x - K y4
+    let d1: f64 = 1.0 + g * t1;
+    let a1: f64 = fx_st[b] / d1;
+    let b1: f64 = g * t0 / d1;
+    let d2: f64 = 1.0 + g * t2;
+    let a2: f64 = (fx_st[b + 1] + g * t1 * a1) / d2;
+    let b2: f64 = g * t1 * b1 / d2;
+    let d3: f64 = 1.0 + g * t3;
+    let a3: f64 = (fx_st[b + 2] + g * t2 * a2) / d3;
+    let b3: f64 = g * t2 * b2 / d3;
+    let d4: f64 = 1.0 + g * t4;
+    let a4: f64 = (fx_st[b + 3] + g * t3 * a3) / d4;
+    let b4: f64 = g * t3 * b3 / d4;
+    let y4: f64 = (a4 + b4 * x) / (1.0 + k * b4);
+    let w: f64 = x - k * y4;
+    let y1: f64 = a1 + b1 * w;
+    let y2: f64 = a2 + b2 * w;
+    let y3: f64 = a3 + b3 * w;
+    fx_st[b] = fl_flush(2.0 * y1 - fx_st[b]);
+    fx_st[b + 1] = fl_flush(2.0 * y2 - fx_st[b + 1]);
+    fx_st[b + 2] = fl_flush(2.0 * y3 - fx_st[b + 2]);
+    fx_st[b + 3] = fl_flush(2.0 * y4 - fx_st[b + 3]);
+    fx_st[b + 4] = fl_tau(w / CASC_S) - 1.0;
+    fx_st[b + 5] = fl_tau(y1 / CASC_S) - 1.0;
+    fx_st[b + 6] = fl_tau(y2 / CASC_S) - 1.0;
+    fx_st[b + 7] = fl_tau(y3 / CASC_S) - 1.0;
+    fx_st[b + 8] = fl_tau(y4 / CASC_S) - 1.0;
+    let mode: i64 = fx_c[1] as i64;
+    if (mode == 1) { return y2; }
+    if (mode == 2) { return 4.0 * (y2 - 2.0 * y3 + y4); }
+    if (mode == 3) { return t0 * w - 4.0 * y1 + 6.0 * y2 - 4.0 * y3 + y4; }
+    return y4;
+}
+// @filter-core end
+// @shared glue begin
+// The glue: parameters, smoothing, oversampling, the channel loop, state. It calls fx_coeffs() once per frame and
+// fx_tick(ch, x) once per (oversampled) sample per channel, both defined by the filter's core above.
+
+global fx_tgt: f64[16] = [0.0; 16];       // parameter targets (re-read every block)
+global fx_sm: f64[16] = [0.0; 16];        // smoothed values; [0] is ln(Cutoff). State.
+global fx_init: f64 = 0.0;
+global fx_qprev: f64 = 0.0;
+global fx_lat: f64 = 35.0;      // the latency at the default Quality (1); updated every frame
+
+@realtime
+fn fx_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@realtime
+fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 1000.0) { fs = 48000.0; }
+    // one-pole smoothers, tau = 5 ms at whatever rate the host runs
+    let a: f64 = 1.0 - exp_f64(-1.0 / (0.005 * fs));
+    let np: i64 = 11;
+    let mut k: i64 = 0;
+    while (k < np) {
+        fx_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        k = k + 1;
+    }
+    let mut tlc: f64 = log_f64(fx_clamp(fx_tgt[0], 20.0, 20000.0));
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, ci);
+            if (pid >= 0 && pid < np) {
+                fx_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                if (pid == 0) { tlc = log_f64(fx_clamp(fx_tgt[0], 20.0, 20000.0)); }
+            }
+            ci = ci + 1;
+        }
+        let tq: i64 = (fx_clamp(fx_tgt[5], 0.0, 1.0) + 0.5) as i64;
+        if (fx_init == 0.0) {
+            fx_sm[0] = tlc;
+            k = 1;
+            while (k < np) { fx_sm[k] = fx_tgt[k]; k = k + 1; }
+            fx_qprev = tq as f64;
+            hb_clear();
+            fx_init = 1.0;
+        } else {
+            fx_sm[0] = fx_sm[0] + (tlc - fx_sm[0]) * a;
+            fx_sm[1] = fl_flush(fx_sm[1] + (fx_tgt[1] - fx_sm[1]) * a);
+            fx_sm[2] = fl_flush(fx_sm[2] + (fx_tgt[2] - fx_sm[2]) * a);
+            fx_sm[4] = fl_flush(fx_sm[4] + (fx_tgt[4] - fx_sm[4]) * a);
+            fx_sm[7] = fx_sm[7] + (fx_tgt[7] - fx_sm[7]) * a;
+            fx_sm[9] = fx_sm[9] + (fx_tgt[9] - fx_sm[9]) * a;
+            fx_sm[10] = fl_flush(fx_sm[10] + (fx_tgt[10] - fx_sm[10]) * a);
+            if ((tq as f64) != fx_qprev) {
+                hb_clear();
+                fx_qprev = tq as f64;
+            }
+        }
+        // discrete parameters take effect directly (the smoothers above already delay Character and Morph)
+        fx_p[0] = exp_f64(fx_sm[0]);
+        fx_p[1] = fx_clamp(fx_sm[1], 0.0, 1.1);
+        fx_p[2] = fx_clamp(fx_sm[2], 0.0, 1.0);
+        fx_p[3] = fx_tgt[3];
+        fx_p[4] = fx_clamp(fx_sm[4], 0.0, 1.0);
+        fx_p[5] = tq as f64;
+        fx_p[7] = fx_clamp(fx_sm[7], -24.0, 12.0);
+        fx_p[8] = fx_tgt[8];
+        fx_p[9] = fx_sm[9];
+        fx_p[10] = fx_clamp(fx_sm[10], 0.0, 1.1);
+        let fs_int: f64 = fs * (1.0 + (tq as f64));
+        let fc_eff: f64 = fx_clamp(fx_p[0], 5.0, 0.45 * fs_int);
+        fx_g = tan_f64(3.141592653589793 * fc_eff / fs_int);
+        fx_g2 = tan_f64(3.141592653589793 * fx_clamp(fx_p[9], 5.0, 0.45 * fs_int) / fs_int);
+        fx_coeffs();
+        fx_lat = 35.0 * (tq as f64);
+        let gin: f64 = exp_f64(fx_p[2] * 2.763102111592855);
+        let gout: f64 = exp_f64((fx_p[7] - 12.0 * fx_p[2]) * 0.11512925464970229);
+        let mut bypass: i64 = 0;
+        if (fx_p[8] > 0.5) { bypass = 1; }
+
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            let xin: f64 = x * gin;
+            let mut v: f64 = 0.0;
+            if (tq == 0) {
+                if (bypass == 1) { v = xin; } else { v = fx_tick(ch, xin); }
+            } else {
+                hb_upsample(ch, xin);
+                let u0: f64 = hb_o0;
+                let u1: f64 = hb_o1;
+                if (bypass == 1) {
+                    v = hb_downsample(ch, u0, u1);
+                } else {
+                    let c0: f64 = fx_tick(ch, u0);
+                    let c1: f64 = fx_tick(ch, u1);
+                    v = hb_downsample(ch, c0, c1);
+                }
+            }
+            let y: f64 = fl_flush(v) * gout;
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+// @shared glue end
+@plugin("Cascade", "Ember", "1.0.0", "Fx")
+@param(0, "Cutoff", 20.0, 20000.0, 1000.0, "Hz")
+@param(1, "Resonance", 0.0, 1.1, 0.2, "")
+@param(2, "Drive", 0.0, 1.0, 0.0, "")
+@param(3, "Mode", 0.0, 3.0, 0.0, "")
+@param(4, "Comp", 0.0, 1.0, 0.0, "")
+@param(5, "Quality", 0.0, 1.0, 1.0, "")
+@param(6, "CVDepth", -8.0, 8.0, 0.0, "oct")
+@param(7, "Output", -24.0, 12.0, 0.0, "dB")
+@param(8, "Bypass", 0.0, 1.0, 0.0, "")
+// @shared process begin
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { fx_run(ctx, frames, 0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { fx_run(ctx, frames, 1); }
+
+fn get_latency() -> i64 { return fx_lat as i64; }
+fn get_tail() -> i64 { return 0; }
+
+// State blob (all f64): magic, layout version, filter id, init, last quality, then the smoothers, the core state, and
+// the oversampler rings and positions. load_state takes only a blob with the same magic, version, id and exact length.
+fn save_state() -> i64 {
+    let n: i64 = 1030;
+    let buf: i64 = audio_state_buffer(n * 8);
+    if (buf == 0) { return 0; }
+    store_f64(buf, 0, 1162691142.0);
+    store_f64(buf, 1, 1.0);
+    store_f64(buf, 2, FX_ID);
+    store_f64(buf, 3, fx_init);
+    store_f64(buf, 4, fx_qprev);
+    store_f64(buf, 5, fx_lat);
+    let mut o: i64 = 6;
+    let mut i: i64 = 0;
+    while (i < 16) { store_f64(buf, o + i, fx_sm[i]); i = i + 1; }
+    o = o + 16;
+    i = 0;
+    while (i < 256) { store_f64(buf, o + i, fx_st[i]); i = i + 1; }
+    o = o + 256;
+    i = 0;
+    while (i < 288) { store_f64(buf, o + i, hb_up[i]); i = i + 1; }
+    o = o + 288;
+    i = 0;
+    while (i < 288) { store_f64(buf, o + i, hb_ev[i]); i = i + 1; }
+    o = o + 288;
+    i = 0;
+    while (i < 152) { store_f64(buf, o + i, hb_od[i]); i = i + 1; }
+    o = o + 152;
+    i = 0;
+    while (i < 24) { store_f64(buf, o + i, hb_pos[i]); i = i + 1; }
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len != 8240) { return; }
+    if (load_f64(ptr, 0) != 1162691142.0 || load_f64(ptr, 1) != 1.0 || load_f64(ptr, 2) != FX_ID) { return; }
+    fx_init = load_f64(ptr, 3);
+    fx_qprev = load_f64(ptr, 4);
+    fx_lat = load_f64(ptr, 5);
+    let mut o: i64 = 6;
+    let mut i: i64 = 0;
+    while (i < 16) { fx_sm[i] = load_f64(ptr, o + i); i = i + 1; }
+    o = o + 16;
+    i = 0;
+    while (i < 256) { fx_st[i] = load_f64(ptr, o + i); i = i + 1; }
+    o = o + 256;
+    i = 0;
+    while (i < 288) { hb_up[i] = load_f64(ptr, o + i); i = i + 1; }
+    o = o + 288;
+    i = 0;
+    while (i < 288) { hb_ev[i] = load_f64(ptr, o + i); i = i + 1; }
+    o = o + 288;
+    i = 0;
+    while (i < 152) { hb_od[i] = load_f64(ptr, o + i); i = i + 1; }
+    o = o + 152;
+    i = 0;
+    while (i < 24) { hb_pos[i] = load_f64(ptr, o + i); i = i + 1; }
+}
+// @shared process end

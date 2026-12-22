@@ -807,7 +807,7 @@ set_tests_properties(realtime_sema PROPERTIES TIMEOUT 30)
 
 # VST3 headless DSP gate: legacy gain/delay + all 5 reference VST3 plugins +
 # 3-node AudioPipeline vs C++ references + 7-size block-partition invariance +
-# compile-check of all 13 *_vst.ember plugins.
+# compile-check of all 13 *_vst.ember plugins and of the 4 filters in examples/filters.
 add_executable(vst_dsp_harness examples/vst_dsp_harness.cpp)
 if(TARGET ember_vst3_processor)
     target_link_libraries(vst_dsp_harness PRIVATE ember_vst3_processor)
@@ -832,7 +832,8 @@ option(EMBER_FILTER_LAB "Build the filter lab (tools/filter_lab) and its tests" 
 if(EMBER_FILTER_LAB)
     add_executable(filter_lab
         tools/filter_lab/main.cpp tools/filter_lab/dsp.cpp tools/filter_lab/checks.cpp
-        tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp)
+        tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp
+        tools/filter_lab/models_circuits.cpp tools/filter_lab/render.cpp)
     target_include_directories(filter_lab PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/filter_lab
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
@@ -856,6 +857,17 @@ if(EMBER_FILTER_LAB)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/filter_lab/controls.flab --tier quick
         --out ${CMAKE_CURRENT_BINARY_DIR}/filter_lab_out/controls)
     set_tests_properties(filter_lab_controls PROPERTIES TIMEOUT ${FILTER_LAB_TIMEOUT})
+    # The four classic-circuit filters (examples/filters): one quick-tier lab run each, and a check that the committed
+    # scripts equal what assemble.sh builds from their parts (the shared blocks stay byte-identical).
+    foreach(_flt howl cascade prism squelch)
+        add_test(NAME filter_lab_${_flt} COMMAND filter_lab run
+            ${CMAKE_CURRENT_SOURCE_DIR}/examples/filters/${_flt}.flab --tier quick
+            --out ${CMAKE_CURRENT_BINARY_DIR}/filter_lab_out/${_flt})
+        set_tests_properties(filter_lab_${_flt} PROPERTIES TIMEOUT ${FILTER_LAB_TIMEOUT})
+    endforeach()
+    if(UNIX)
+        add_test(NAME filter_scripts_assembled COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/examples/filters/assemble.sh check)
+    endif()
 endif()
 
 if(TARGET ember_gain)

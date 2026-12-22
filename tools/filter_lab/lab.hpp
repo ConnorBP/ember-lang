@@ -111,6 +111,7 @@ struct Model {
     virtual std::string name() const = 0;
 };
 std::unique_ptr<Model> make_model(const std::string& spec, std::string& err);
+std::unique_ptr<Model> make_circuit_model(const std::string& spec);   // howl, cascade, prism, squelch [:tpt|:analog]
 double clampd(double v, double lo, double hi);
 
 // ---------------------------------------------------------------- estimators

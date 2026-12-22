@@ -147,6 +147,55 @@ int selftest() {
         const cd z = dl->H(3000, p2, 48000);
         expect(std::abs(std::arg(z) - std::remainder(-2 * kPi * 3000 / 48000 * 8, 2 * kPi)) < 1e-12, "delay_phase", "phase -2 pi f D / fs");
     }
+    // 5b. the circuit models (Howl, Cascade, Prism, Squelch): closed-form anchors from the plan's section 4
+    {
+        auto dbf = [](double v) { return 20 * std::log10(std::max(v, 1e-300)); };
+        auto curve = [&](const char* spec, ParamMap p, std::vector<double>& f, std::vector<double>& d) {
+            std::string e;
+            auto m = make_model(spec, e);
+            f.clear(); d.clear();
+            for (double v = 1.0; v < 60000; v *= std::pow(2.0, 1 / 192.0)) { f.push_back(v); d.push_back(dbf(std::abs(m->H(v, p, 192000)))); }
+        };
+        std::vector<double> f, d;
+        struct Anchor { const char* name; const char* spec; ParamMap p; double ratio; };
+        const Anchor an[] = {
+            {"howl_late_lp_minus3db", "howl:analog", {{"cutoff", 1000}, {"resonance", 0}, {"mode", 0}, {"character", 1}}, 0.6436},
+            {"howl_classic_lp_minus3db", "howl:analog", {{"cutoff", 1000}, {"resonance", 0}, {"mode", 0}, {"character", 0}}, 0.5189},
+            {"cascade_lp24_minus3db", "cascade:analog", {{"cutoff", 1000}, {"resonance", 0}, {"mode", 0}}, 0.4350},
+            {"squelch_minus3db", "squelch:analog", {{"cutoff", 1000}, {"resonance", 0}, {"comp", 0}}, 0.1056},
+        };
+        for (auto& a : an) {
+            curve(a.spec, a.p, f, d);
+            const double fm = minus3db(f, d, true);
+            expect(std::abs(fm / 1000.0 / a.ratio - 1) < 0.002, a.name, fmt("%.4f x Cutoff (plan: %.4f)", fm / 1000.0, a.ratio));
+        }
+        // resonance peak at 0.9 of the threshold: Classic 12.7 dB, Late 14.0 dB (plan 4.1)
+        curve("howl:analog", {{"cutoff", 1000}, {"resonance", 0.9}, {"mode", 0}, {"character", 0}}, f, d);
+        const double pc = analyze_peak(f, d).peak_db;
+        curve("howl:analog", {{"cutoff", 1000}, {"resonance", 0.9}, {"mode", 0}, {"character", 1}}, f, d);
+        const double pl = analyze_peak(f, d).peak_db;
+        expect(std::abs(pc - 12.7) < 0.1 && std::abs(pl - 14.0) < 0.1, "howl_peak_at_0.9", fmt("Classic %.2f dB, Late %.2f dB (plan 12.7, 14.0)", pc, pl));
+        // thresholds: at Resonance 1 the loop gain is exactly 1 at the cutoff, so the response there is unbounded
+        std::string e;
+        bool ok = true;
+        std::string where;
+        struct Thr { const char* spec; ParamMap p; };
+        const Thr th[] = {{"howl:analog", {{"cutoff", 1000}, {"resonance", 1}, {"mode", 0}, {"character", 0}}},
+                          {"howl:analog", {{"cutoff", 1000}, {"resonance", 1}, {"mode", 0}, {"character", 1}}},
+                          {"cascade:analog", {{"cutoff", 1000}, {"resonance", 1}, {"mode", 0}}},
+                          {"squelch:analog", {{"cutoff", 1000}, {"resonance", 1}, {"comp", 0}}}};
+        for (auto& t : th) {
+            auto m = make_model(t.spec, e);
+            if (std::abs(m->H(1000.0, t.p, 48000)) < 1e9) { ok = false; where += std::string(t.spec) + " "; }
+        }
+        expect(ok, "circuit_thresholds", ok ? "unbounded at Cutoff for Resonance 1 (K_crit 7/3, 2, 4, 17)" : "bounded: " + where);
+        // Prism: Q = 0.5 x 50^Resonance; the peak of the band-pass is 0 dB at the cutoff
+        auto pm = make_model("prism:analog", e);
+        ParamMap pp{{"cutoff", 1000}, {"resonance", 1}, {"mode", 1}};
+        expect(std::abs(dbf(std::abs(pm->H(1000.0, pp, 48000)))) < 1e-9, "prism_bp_0db", "band-pass is 0 dB at the cutoff");
+        ParamMap pn{{"cutoff", 1000}, {"resonance", 0.3}, {"mode", 0}, {"morph", 0.5}};
+        expect(dbf(std::abs(pm->H(1000.0, pn, 48000))) < -200, "prism_notch", "the half-notch is unbounded-deep at the cutoff");
+    }
     // 6. RNG sanity
     {
         Rng r(1);

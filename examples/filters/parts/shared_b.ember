@@ -1,0 +1,115 @@
+// @shared glue begin
+// The glue: parameters, smoothing, oversampling, the channel loop, state. It calls fx_coeffs() once per frame and
+// fx_tick(ch, x) once per (oversampled) sample per channel, both defined by the filter's core above.
+
+global fx_tgt: f64[16] = [0.0; 16];       // parameter targets (re-read every block)
+global fx_sm: f64[16] = [0.0; 16];        // smoothed values; [0] is ln(Cutoff). State.
+global fx_init: f64 = 0.0;
+global fx_qprev: f64 = 0.0;
+global fx_lat: f64 = 35.0;      // the latency at the default Quality (1); updated every frame
+
+@realtime
+fn fx_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@realtime
+fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 1000.0) { fs = 48000.0; }
+    // one-pole smoothers, tau = 5 ms at whatever rate the host runs
+    let a: f64 = 1.0 - exp_f64(-1.0 / (0.005 * fs));
+    let np: i64 = 11;
+    let mut k: i64 = 0;
+    while (k < np) {
+        fx_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        k = k + 1;
+    }
+    let mut tlc: f64 = log_f64(fx_clamp(fx_tgt[0], 20.0, 20000.0));
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, ci);
+            if (pid >= 0 && pid < np) {
+                fx_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                if (pid == 0) { tlc = log_f64(fx_clamp(fx_tgt[0], 20.0, 20000.0)); }
+            }
+            ci = ci + 1;
+        }
+        let tq: i64 = (fx_clamp(fx_tgt[5], 0.0, 1.0) + 0.5) as i64;
+        if (fx_init == 0.0) {
+            fx_sm[0] = tlc;
+            k = 1;
+            while (k < np) { fx_sm[k] = fx_tgt[k]; k = k + 1; }
+            fx_qprev = tq as f64;
+            hb_clear();
+            fx_init = 1.0;
+        } else {
+            fx_sm[0] = fx_sm[0] + (tlc - fx_sm[0]) * a;
+            fx_sm[1] = fl_flush(fx_sm[1] + (fx_tgt[1] - fx_sm[1]) * a);
+            fx_sm[2] = fl_flush(fx_sm[2] + (fx_tgt[2] - fx_sm[2]) * a);
+            fx_sm[4] = fl_flush(fx_sm[4] + (fx_tgt[4] - fx_sm[4]) * a);
+            fx_sm[7] = fx_sm[7] + (fx_tgt[7] - fx_sm[7]) * a;
+            fx_sm[9] = fx_sm[9] + (fx_tgt[9] - fx_sm[9]) * a;
+            fx_sm[10] = fl_flush(fx_sm[10] + (fx_tgt[10] - fx_sm[10]) * a);
+            if ((tq as f64) != fx_qprev) {
+                hb_clear();
+                fx_qprev = tq as f64;
+            }
+        }
+        // discrete parameters take effect directly (the smoothers above already delay Character and Morph)
+        fx_p[0] = exp_f64(fx_sm[0]);
+        fx_p[1] = fx_clamp(fx_sm[1], 0.0, 1.1);
+        fx_p[2] = fx_clamp(fx_sm[2], 0.0, 1.0);
+        fx_p[3] = fx_tgt[3];
+        fx_p[4] = fx_clamp(fx_sm[4], 0.0, 1.0);
+        fx_p[5] = tq as f64;
+        fx_p[7] = fx_clamp(fx_sm[7], -24.0, 12.0);
+        fx_p[8] = fx_tgt[8];
+        fx_p[9] = fx_sm[9];
+        fx_p[10] = fx_clamp(fx_sm[10], 0.0, 1.1);
+        let fs_int: f64 = fs * (1.0 + (tq as f64));
+        let fc_eff: f64 = fx_clamp(fx_p[0], 5.0, 0.45 * fs_int);
+        fx_g = tan_f64(3.141592653589793 * fc_eff / fs_int);
+        fx_g2 = tan_f64(3.141592653589793 * fx_clamp(fx_p[9], 5.0, 0.45 * fs_int) / fs_int);
+        fx_coeffs();
+        fx_lat = 35.0 * (tq as f64);
+        let gin: f64 = exp_f64(fx_p[2] * 2.763102111592855);
+        let gout: f64 = exp_f64((fx_p[7] - 12.0 * fx_p[2]) * 0.11512925464970229);
+        let mut bypass: i64 = 0;
+        if (fx_p[8] > 0.5) { bypass = 1; }
+
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let mut x: f64 = 0.0;
+            if (wide == 1) { x = audio_load_sample_f64(ctx, ch, i); } else { x = audio_load_sample(ctx, ch, i) as f64; }
+            let xin: f64 = x * gin;
+            let mut v: f64 = 0.0;
+            if (tq == 0) {
+                if (bypass == 1) { v = xin; } else { v = fx_tick(ch, xin); }
+            } else {
+                hb_upsample(ch, xin);
+                let u0: f64 = hb_o0;
+                let u1: f64 = hb_o1;
+                if (bypass == 1) {
+                    v = hb_downsample(ch, u0, u1);
+                } else {
+                    let c0: f64 = fx_tick(ch, u0);
+                    let c1: f64 = fx_tick(ch, u1);
+                    v = hb_downsample(ch, c0, c1);
+                }
+            }
+            let y: f64 = fl_flush(v) * gout;
+            if (wide == 1) { audio_store_sample_f64(ctx, ch, i, y); } else { audio_store_sample(ctx, ch, i, y as f32); }
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+// @shared glue end

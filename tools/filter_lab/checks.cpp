@@ -396,7 +396,8 @@ void check_thd(SpecCtx& c, const Directive& d, CheckResult& r) {
     for (auto rate : rates_for(c, d)) {
         const double fs = double(rate);
         for (auto& cb : combos)
-            for (double f : fl)
+            for (double f : fl) {
+                double prev_thd = -1e9;                       // monotonic=level: THD must not fall by more than 1 dB as the level rises
                 for (double lv : ll) {
                     const int k0 = std::max(1, int(std::lround(f * double(N) / fs)));
                     const double fsnap = double(k0) * fs / double(N), A = std::pow(10.0, lv / 20.0);
@@ -414,6 +415,19 @@ void check_thd(SpecCtx& c, const Directive& d, CheckResult& r) {
                         hs += fmt(" H%d=%.1f", n, h.amp[std::size_t(n)] > 0 ? 20 * std::log10(h.amp[std::size_t(n)] / h.amp[1]) : -300.0);
                     bool pass = h.thd_db <= mx && h.thd_db >= mn;
                     std::string tgt = fmt("THD in [%g, %g] dB", mn, mx);
+                    if (d.get("monotonic") == "level") {
+                        pass = pass && h.thd_db >= prev_thd - 1.0;
+                        tgt += " and non-decreasing with level";
+                        prev_thd = h.thd_db;
+                    }
+                    if (d.has("odd_over_even")) {
+                        double ev = 0, od = 0;
+                        for (int n = 2; n <= 10; ++n) (n % 2 ? od : ev) += h.amp[std::size_t(n)] * h.amp[std::size_t(n)];
+                        const double ooe = 10 * std::log10(std::max(od, 1e-300) / std::max(ev, 1e-300));
+                        pass = pass && ooe >= num(d, "odd_over_even", 30);
+                        hs += fmt(" odd/even %.1f dB", ooe);
+                        tgt += fmt(" and odd/even >= %g dB", num(d, "odd_over_even", 30));
+                    }
                     if (cubic) {
                         const double h3 = 20 * std::log10((ca * A * A * A / 12.0) / (A - ca * A * A * A / 4.0));
                         const double m3 = 20 * std::log10(h.amp[3] / h.amp[1]);
@@ -423,6 +437,275 @@ void check_thd(SpecCtx& c, const Directive& d, CheckResult& r) {
                     }
                     add(r, pass, label, fmt("THD %.2f dB;%s", h.thd_db, hs.c_str()) + (cubic ? fmt(" (H3 %.3f dBc)", 20 * std::log10(h.amp[3] / h.amp[1])) : ""), tgt);
                 }
+            }
+    }
+}
+
+// ---------------------------------------------------------------- helpers for the nonlinear checks
+// Frequency of the strongest line: 4-term Blackman-Harris window, parabolic interpolation on log magnitude.
+double peak_freq(const std::vector<double>& x, std::int64_t off, std::int64_t N, double fs) {
+    auto w = blackman_harris(std::size_t(N));
+    std::vector<double> seg(static_cast<std::size_t>(N), 0.0);
+    for (std::int64_t i = 0; i < N; ++i) seg[std::size_t(i)] = x[std::size_t(off + i)] * w[std::size_t(i)];
+    auto S = rfft(seg);
+    std::size_t k = 2;
+    for (std::size_t i = 2; i + 2 < S.size(); ++i) if (std::abs(S[i]) > std::abs(S[k])) k = i;
+    const double a = std::log(std::max(std::abs(S[k - 1]), 1e-300)), b = std::log(std::max(std::abs(S[k]), 1e-300)),
+                 cc = std::log(std::max(std::abs(S[k + 1]), 1e-300));
+    const double den = a - 2 * b + cc, delta = den == 0 ? 0.0 : 0.5 * (a - cc) / den;
+    return (double(k) + delta) * fs / double(N);
+}
+double rms_db(const std::vector<double>& x, std::int64_t a, std::int64_t b) {
+    double s = 0;
+    for (std::int64_t i = a; i < b; ++i) s += x[std::size_t(i)] * x[std::size_t(i)];
+    return 10 * std::log10(std::max(s / double(std::max<std::int64_t>(b - a, 1)), 1e-300));
+}
+// THD of a coherent sine through a fresh plan (the thd check's procedure).
+bool thd_run(const SpecCtx& c, const ParamMap& pm, std::int64_t rate, double f, double level_db, double settle_s,
+             double& thd_db, std::string& err, std::vector<double>* out_seg = nullptr, int* k0_out = nullptr) {
+    const std::int64_t N = 32768;
+    const double fs = double(rate);
+    const int k0 = std::max(1, int(std::lround(f * double(N) / fs)));
+    const double A = std::pow(10.0, level_db / 20.0);
+    const std::int64_t settle = std::int64_t(std::ceil(settle_s * fs / double(N))) * N;
+    std::vector<double> in(std::size_t(settle + N), 0.0);
+    for (std::size_t i = 0; i < in.size(); ++i)
+        in[i] = double(float(A * std::sin(2 * kPi * double(k0) * double(i % std::size_t(N)) / double(N))));
+    RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
+    RunResult rr = run_filter(c.filter, in, std::int64_t(in.size()), pm, o);
+    if (!rr.ok) { err = rr.err; return false; }
+    Harmonics h = harmonics(rr.out, settle, N, k0, 10);
+    thd_db = h.thd_db;
+    if (out_seg) out_seg->assign(rr.out.begin() + settle, rr.out.begin() + settle + N);
+    if (k0_out) *k0_out = k0;
+    return true;
+}
+// "a..b" closed interval; a single number gives a == b
+bool interval(const std::string& s, double& lo, double& hi) {
+    auto p = s.find("..");
+    if (p == std::string::npos) return parse_double(s, lo) && (hi = lo, true);
+    return parse_double(s.substr(0, p), lo) && parse_double(s.substr(p + 2), hi);
+}
+
+// ---------------------------------------------------------------- selfosc
+// A kicked filter at Resonance 1.05: pitch against Cutoff, level and steadiness. Onset: below `onset` lo the kick
+// must die away, above hi it must grow into a steady oscillation.
+void check_selfosc(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    double lvl_lo = -12, lvl_hi = -1, on_lo = 0.97, on_hi = 1.03;
+    if (d.has("level") && !interval(d.get("level"), lvl_lo, lvl_hi)) { fail(r, "setup", "bad level=lo..hi"); return; }
+    if (d.has("onset") && !interval(d.get("onset"), on_lo, on_hi)) { fail(r, "setup", "bad onset=lo..hi"); return; }
+    const double tol = num(d, "tol_cents", 25), kick = num(d, "kick", 1e-3), settle_s = num(d, "settle", 1.5);
+    const bool do_onset = d.get("onset_test", "on") != "off";
+    const bool explicit_res = [&] { for (auto& kv : d.kv) if (norm_key(kv.key) == "resonance") return true; return false; }();
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) {
+            ParamMap pm = merged(c, cb.p);
+            if (!explicit_res) pm["resonance"] = 1.05;
+            ParamMap eff = c.filter.effective(pm);
+            const double fc = eff["cutoff"];
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            // growth from the kick takes a number of periods, so low cutoffs need longer than the default settle
+            const double long_s = std::max(settle_s, 400.0 / std::max(fc, 1.0));
+            const std::int64_t N = 65536, settle = std::int64_t(long_s * fs), win = 16384, frames = settle + N + 4 * win;
+            std::vector<double> in(std::size_t(frames), 0.0);
+            in[0] = double(float(kick));
+            RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, frames, pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            const double f = peak_freq(rr.out, settle, N, fs);
+            const double cents = 1200.0 * std::log2(f / fc);
+            const double lvl = rms_db(rr.out, settle, settle + N);
+            double lo = 1e9, hi = -1e9;
+            for (int k = 0; k < 4; ++k) {
+                const double v = rms_db(rr.out, settle + N + k * win, settle + N + (k + 1) * win);
+                lo = std::min(lo, v); hi = std::max(hi, v);
+            }
+            const bool ok_p = std::abs(cents) <= tol, ok_l = lvl >= lvl_lo && lvl <= lvl_hi, ok_s = hi - lo <= 0.5;
+            add(r, ok_p && ok_l && ok_s, label,
+                fmt("pitch %.3f Hz (%+.2f cents), level %.2f dBFS, steady within %.3f dB", f, cents, lvl, hi - lo),
+                fmt("+/- %g cents, level %g..%g dBFS, steady <= 0.5 dB", tol, lvl_lo, lvl_hi));
+            if (do_onset && (&cb == &combos.front() || c.tier == "full")) {
+                const std::int64_t fr2 = std::int64_t(std::max(4.0, 400.0 / std::max(fc, 1.0)) * fs);
+                std::vector<double> in2(std::size_t(fr2), 0.0);
+                in2[0] = double(float(kick));
+                ParamMap pl = pm, ph = pm;
+                pl["resonance"] = on_lo; ph["resonance"] = on_hi;
+                RunResult a = run_filter(c.filter, in2, fr2, pl, o), b = run_filter(c.filter, in2, fr2, ph, o);
+                if (!a.ok || !b.ok) { fail(r, label + " onset", a.ok ? b.err : a.err); continue; }
+                const double ea = rms_db(a.out, fr2 - fr2 / 8, fr2), eb = rms_db(b.out, fr2 - fr2 / 8, fr2);
+                add(r, ea < -60 && eb > -40, label + " onset",
+                    fmt("Resonance %.3f: %.1f dBFS after 4 s; Resonance %.3f: %.1f dBFS", on_lo, ea, on_hi, eb),
+                    "decays below -60 dBFS under onset lo, oscillates above -40 dBFS over hi");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- nonosc
+// An impulse at maximum resonance must ring down 60 dB within twice the model's T60 and never grow.
+void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) {
+            ParamMap pm = merged(c, cb.p), eff = c.filter.effective(pm);
+            const double fc = eff["cutoff"];
+            const double Q = num(d, "q", 25.0);
+            const double t60 = 6.91 * 2.0 * Q / (2.0 * kPi * fc);       // seconds
+            const std::int64_t frames = std::int64_t(std::min(4.0 * t60 + 0.2, 8.0) * fs);
+            std::vector<double> in(std::size_t(frames), 0.0);
+            in[0] = 0.5;
+            RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            RunResult rr = run_filter(c.filter, in, frames, pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            const std::int64_t w = std::max<std::int64_t>(std::int64_t(0.1 * fs), 8);
+            std::vector<double> pk;
+            for (std::int64_t a = 0; a + w <= frames; a += w) {
+                double m = 0;
+                for (std::int64_t i = a; i < a + w; ++i) m = std::max(m, std::abs(rr.out[std::size_t(i)]));
+                pk.push_back(m);
+            }
+            const double ref = *std::max_element(pk.begin(), pk.end());
+            bool grows = false;
+            std::size_t kmax = std::max_element(pk.begin(), pk.end()) - pk.begin();
+            for (std::size_t k = kmax + 1; k < pk.size(); ++k) if (pk[k] > pk[k - 1] * 1.01 && pk[k] > 1e-9) grows = true;
+            double t_dec = -1;
+            for (std::size_t k = 0; k < pk.size(); ++k) if (pk[k] < ref * 1e-3) { t_dec = double(k * std::size_t(w)) / fs; break; }
+            add(r, !grows && t_dec >= 0 && t_dec <= 2.0 * t60 + 0.1, label,
+                fmt("-60 dB after %.2f s (model T60 %.2f s)%s", t_dec, t60, grows ? ", envelope grew" : ""),
+                fmt("<= 2 x T60 = %.2f s, no growth", 2.0 * t60));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- compress
+// The resonance peak must lose gain as the level rises (the saturators compress it).
+void check_compress(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    SigDef sd;
+    if (!get_sig(c, d, sd, err, 48)) { fail(r, "setup", err); return; }
+    const double lo_lv = num(d, "level_lo", -40), hi_lv = num(d, "level_hi", -6), need = num(d, "min_db", 3);
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) {
+            ParamMap pm = merged(c, cb.p);
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            double pk[2] = {0, 0};
+            bool ok = true;
+            for (int k = 0; k < 2; ++k) {
+                Multisine ms = make_multisine(sd.spec, fs, sd.period, k ? hi_lv : lo_lv, sd.lpo, sd.fmin, 0.45 * fs);
+                RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
+                Measured m = measure_multisine(c.filter, pm, ms, o, sd.periods, sd.settle);
+                if (!m.ok) { fail(r, label, m.err); ok = false; break; }
+                std::vector<double> db;
+                for (std::size_t i = 0; i < m.curve.f.size(); ++i) db.push_back(m.curve.db(i));
+                pk[k] = analyze_peak(m.curve.f, db).peak_db;
+            }
+            if (!ok) continue;
+            add(r, pk[0] - pk[1] >= need, label, fmt("peak gain %.2f dB at %g dBFS, %.2f dB at %g dBFS: falls %.2f dB", pk[0], lo_lv, pk[1], hi_lv, pk[0] - pk[1]),
+                fmt("falls at least %g dB", need));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- contrast (THD of two parameter sets against level)
+// rule=classic_rises_late_clean: set a (the clipping one) rises at least `rise` dB over the level range and reaches at
+// least `a_min` dB at the top; set b (the clean one) stays at or below `b_max` dB at every level.
+void check_contrast(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    auto parse_set = [&](const std::string& s, ParamMap& m) {
+        for (auto& w : split(s, '+')) {
+            auto eq = w.find('=');
+            double v;
+            if (eq == std::string::npos || !parse_double(w.substr(eq + 1), v)) return false;
+            m[norm_key(w.substr(0, eq))] = v;
+        }
+        return true;
+    };
+    ParamMap A, B;
+    if (!parse_set(d.get("a"), A) || !parse_set(d.get("b"), B)) { fail(r, "setup", "a= and b= need Param=value[+Param=value]"); return; }
+    std::vector<double> lv;
+    if (!expand_values("level", d.get("level", "-24..-6/4"), false, false, lv, err)) { fail(r, "setup", err); return; }
+    const double f = num(d, "f", 250), rise = num(d, "rise", 20), a_min = num(d, "a_min", -30), b_max = num(d, "b_max", -60);
+    for (auto rate : rates_for(c, d))
+        for (auto& cb : combos) {
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            double ta[64], tb[64];
+            bool ok = true;
+            for (std::size_t i = 0; i < lv.size() && i < 64 && ok; ++i) {
+                ParamMap pa = merged(c, cb.p), pb = pa;
+                for (auto& kv : A) pa[kv.first] = kv.second;
+                for (auto& kv : B) pb[kv.first] = kv.second;
+                if (!thd_run(c, pa, rate, f, lv[i], 1.0, ta[i], err) || !thd_run(c, pb, rate, f, lv[i], 1.0, tb[i], err)) { fail(r, label, err); ok = false; }
+            }
+            if (!ok) continue;
+            const std::size_t n = std::min<std::size_t>(lv.size(), 64);
+            double bmax = -1e9;
+            for (std::size_t i = 0; i < n; ++i) bmax = std::max(bmax, tb[i]);
+            const bool pass = ta[n - 1] - ta[0] >= rise && ta[n - 1] >= a_min && bmax <= b_max;
+            std::string seq_a, seq_b;
+            for (std::size_t i = 0; i < n; ++i) { seq_a += fmt(" %.1f", ta[i]); seq_b += fmt(" %.1f", tb[i]); }
+            add(r, pass, label, fmt("a THD (dB) at levels %g..%g:%s; b:%s", lv.front(), lv.back(), seq_a.c_str(), seq_b.c_str()),
+                fmt("a rises >= %g dB and reaches >= %g dB; b <= %g dB", rise, a_min, b_max));
+        }
+}
+
+// ---------------------------------------------------------------- alias
+// Energy of a driven sine that is not on a harmonic (farther than max(5 bins, 1.5% of f0) from every multiple),
+// relative to the total. `max_db` is a list matched to the sweep combinations in order (`x` means print only).
+void check_alias(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    auto lims = split(d.get("max_db", "x"), ',');
+    const double f = num(d, "f", 2500), lv = num(d, "level", 0);
+    const std::int64_t N = 32768;
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        std::size_t ci = 0;
+        for (auto& cb : combos) {
+            const std::string lim = lims[std::min(ci, lims.size() - 1)];
+            ++ci;
+            ParamMap pm = merged(c, cb.p);
+            const std::string label = fmt("fs=%lld ", (long long)rate) + cb.label;
+            const int k0 = std::max(1, int(std::lround(f * double(N) / fs)));
+            const double A = std::pow(10.0, lv / 20.0);
+            const std::int64_t settle = 2 * N;
+            std::vector<double> in(std::size_t(settle + N), 0.0);
+            for (std::size_t i = 0; i < in.size(); ++i) in[i] = double(float(A * std::sin(2 * kPi * double(k0) * double(i % std::size_t(N)) / double(N))));
+            RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, std::int64_t(in.size()), pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            auto w = blackman_harris(std::size_t(N));
+            std::vector<double> seg(static_cast<std::size_t>(N), 0.0);
+            for (std::int64_t i = 0; i < N; ++i) seg[std::size_t(i)] = rr.out[std::size_t(settle + i)] * w[std::size_t(i)];
+            auto S = rfft(seg);
+            const double excl = std::max(5.0, 0.015 * double(k0));
+            double tot = 0, al = 0;
+            for (std::size_t k = 1; k < S.size(); ++k) {
+                const double e = std::norm(S[k]);
+                tot += e;
+                const double ratio = double(k) / double(k0);
+                const double nearest = std::round(ratio) * double(k0);
+                const bool harm = std::round(ratio) >= 1 && std::abs(double(k) - nearest) <= excl;
+                if (!harm) al += e;
+            }
+            const double db = 10 * std::log10(std::max(al, 1e-300) / std::max(tot, 1e-300));
+            double mx = 0;
+            const bool gated = lim != "x" && parse_double(lim, mx);
+            add(r, !gated || db <= mx, label, fmt("alias energy %.1f dB below the total", db), gated ? fmt("<= %g dB", mx) : "printed only");
+        }
     }
 }
 
@@ -588,7 +871,8 @@ void check_glide(SpecCtx& c, const Directive& d, CheckResult& r) {
         const std::int64_t S = std::int64_t(0.1 * fs), frames = S + std::int64_t(0.08 * fs);
         std::vector<double> in(std::size_t(frames), 0.0);
         for (std::int64_t i = 0; i < frames; ++i) in[std::size_t(i)] = double(float(0.5 * std::sin(2 * kPi * fp / fs * double(i))));
-        ParamMap pm = merged(c, {});
+        auto gcombos = expand_params(c, d, {}, err);
+        ParamMap pm = merged(c, gcombos.empty() ? ParamMap{} : gcombos.front().p);
         pm[pi->key] = c1;
         RunOpts o; o.rate = rate; o.ftz = !c.no_ftz;
         o.changes.push_back({S, pi->key, c2});
@@ -605,7 +889,10 @@ void check_glide(SpecCtx& c, const Directive& d, CheckResult& r) {
             }
             return 2.0 * std::hypot(sr, si) / 16.0 / 0.5;     // relative to the 0.5 input amplitude
         };
-        const double target = c1 + (1.0 - std::exp(-1.0)) * (c2 - c1);
+        // domain=log: the script smooths log(cutoff) (an exponential glide in pitch), so the 63% point is taken in
+        // octaves, not in Hz.
+        const bool lg = d.get("domain") == "log";
+        const double target = lg ? c1 * std::pow(c2 / c1, 1.0 - std::exp(-1.0)) : c1 + (1.0 - std::exp(-1.0)) * (c2 - c1);
         double t63 = -1;
         double prev = c1, prevt = double(S);
         for (std::int64_t i = S; i < frames - 8; ++i) {
@@ -817,9 +1104,12 @@ void check_latency(SpecCtx& c, const Directive& d, CheckResult& r) {
             std::vector<double> in(std::size_t(frames), 0.0);
             in[std::size_t(at)] = 1.0;
             RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
-            RunResult rr = run_filter(c.filter, in, frames, merged(c, cb.p), o);
+            // one plan: run the impulse, then ask the same plan for its latency (a script may set it while processing)
             std::string e;
             auto P = c.filter.fresh(e);
+            std::vector<float> pv;
+            RunResult rr;
+            if (P && c.filter.params_vector(merged(c, cb.p), pv, e)) rr = run_plan_blocks(c.filter, *P, in, frames, pv, o);
             if (!rr.ok || !P) { fail(r, label, rr.err + e); continue; }
             std::int64_t arg = 0;
             for (std::int64_t i = 0; i < frames; ++i) if (std::abs(rr.out[std::size_t(i)]) > std::abs(rr.out[std::size_t(arg)])) arg = i;
@@ -862,6 +1152,8 @@ const std::map<std::string, CheckFn>& check_table() {
         {"glide", check_glide}, {"blocks", check_blocks}, {"precision", check_precision},
         {"channels", check_channels}, {"reload", check_reload}, {"rate_change", check_rate_change},
         {"latency", check_latency}, {"cpu", check_cpu},
+        {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"compress", check_compress}, {"contrast", check_contrast},
+        {"alias", check_alias},
     };
     return t;
 }

@@ -652,6 +652,28 @@ int main(int argc, char** argv) {
         if (!allCompiled) ++failures;
     }
 
+    // ---- 4b. Compile-check the four classic-circuit filters (examples/filters, next to examples/vst3_wrapper) ----
+    {
+        const std::vector<std::string> filters = {"howl_vst.ember", "cascade_vst.ember", "prism_vst.ember",
+                                                  "squelch_vst.ember"};
+        const fs::path filterDir = vstDir.parent_path() / "filters";
+        int compiledCount = 0;
+        bool allCompiled = true;
+        for (const auto& name : filters) {
+            EmberVst3::EmberModule mod;
+            std::string err;
+            if (!mod.compileFile((filterDir / name).string(), err)) {
+                std::fprintf(stderr, "[FAIL] compile-check %s: %s\n", name.c_str(), err.c_str());
+                allCompiled = false;
+            } else {
+                ++compiledCount;
+            }
+        }
+        std::printf("[%s] compile-check %d/%zu classic-circuit filters (examples/filters)\n",
+                    allCompiled ? "PASS" : "FAIL", compiledCount, filters.size());
+        if (!allCompiled) ++failures;
+    }
+
     // ---- 5. Sidechain key ducking + Factory presets headless verification ----
     {
         std::string scErr;

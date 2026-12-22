@@ -1,0 +1,92 @@
+// @filter-core begin
+// Squelch core. State slots per channel: base+0..3 the four capacitor states, base+4..8 the secant gains (minus 1) of
+// the five diode-pair terms (input, the three couplings, the output term), base+9 the feedback high-pass state.
+const FX_ID: f64 = 4.0;
+const SQ_WCAL: f64 = 1.4142135623730951;
+const SQ_S: f64 = 12.0;       // diode-pair scale: the fl_tanh knee, in units of full scale
+
+@realtime
+fn fx_coeffs() -> void {
+    fx_c[0] = fx_p[1] * 17.0;                                   // K
+    fx_c[1] = 1.0 + fx_clamp(fx_p[4], 0.0, 1.0) * fx_c[0];      // input gain for Comp
+    // the integrator gain in the model's units: tan(pi fc / fs) / wcal, because the cutoff is sqrt(2) omega0
+    fx_c[3] = fx_g / SQ_WCAL;
+    // the feedback high-pass corner is Thin x wcal / 4 in the model's units, so its integrator gain is g Thin wcal / 4
+    fx_c[2] = fx_c[3] * fx_clamp(fx_p[9], 0.0, 1.0) * SQ_WCAL * 0.25;
+}
+
+// Solve the tridiagonal system T y = r for the four capacitor voltages (Thomas algorithm).
+// Rows: [1 + 2 g t1, -2 g t1, 0, 0], [-g t1, 1 + g (t1 + t2), -g t2, 0], [0, -g t2, 1 + g (t2 + t3), -g t3],
+//       [0, 0, -g t3, 1 + g (t3 + t4)].
+@realtime
+fn sq_solve(g: f64, t1: f64, t2: f64, t3: f64, t4: f64, r1: f64, r2: f64, r3: f64, r4: f64) -> void {
+    // forward elimination
+    let m11: f64 = 1.0 + 2.0 * g * t1;
+    let u1: f64 = (-2.0 * g * t1) / m11;
+    let q1: f64 = r1 / m11;
+    let m22: f64 = 1.0 + g * (t1 + t2) - (-g * t1) * u1;
+    let u2: f64 = (-g * t2) / m22;
+    let q2: f64 = (r2 - (-g * t1) * q1) / m22;
+    let m33: f64 = 1.0 + g * (t2 + t3) - (-g * t2) * u2;
+    let u3: f64 = (-g * t3) / m33;
+    let q3: f64 = (r3 - (-g * t2) * q2) / m33;
+    let m44: f64 = 1.0 + g * (t3 + t4) - (-g * t3) * u3;
+    let q4: f64 = (r4 - (-g * t3) * q3) / m44;
+    // back substitution
+    sq_y[3] = q4;
+    sq_y[2] = q3 - u3 * q4;
+    sq_y[1] = q2 - u2 * sq_y[2];
+    sq_y[0] = q1 - u1 * sq_y[1];
+}
+global sq_y: f64[4] = [0.0; 4];
+global sq_z: f64[4] = [0.0; 4];
+
+@realtime
+fn fx_tick(ch: i64, x0: f64) -> f64 {
+    let b: i64 = ch * 32;
+    let g: f64 = fx_c[3];
+    let k: f64 = fx_c[0];
+    let x: f64 = x0 * fx_c[1];
+    let t0: f64 = 1.0 + fx_st[b + 4];
+    let t1: f64 = 1.0 + fx_st[b + 5];
+    let t2: f64 = 1.0 + fx_st[b + 6];
+    let t3: f64 = 1.0 + fx_st[b + 7];
+    let t4: f64 = 1.0 + fx_st[b + 8];
+    // feedback high-pass: hp(y4) = kap (y4 - sh), kap = 1 / (1 + gh); the loop input is w = x - K hp(y4)
+    let gh: f64 = fx_c[2];
+    let kap: f64 = 1.0 / (1.0 + gh);
+    let sh: f64 = fx_st[b + 9];
+    let ke: f64 = k * kap;                                       // effective feedback gain on y4
+    let xe: f64 = x + ke * sh;                                   // input including the high-pass state's contribution
+    let s1: f64 = fx_st[b];
+    let s2: f64 = fx_st[b + 1];
+    let s3: f64 = fx_st[b + 2];
+    let s4: f64 = fx_st[b + 3];
+    // T y = s + e1 (2 g t0) w with w = xe - ke y4. Write y = z - q ke y4 where T z = s + e1 (2 g t0) xe and
+    // T q = e1 (2 g t0).
+    sq_solve(g, t1, t2, t3, t4, s1 + 2.0 * g * t0 * xe, s2, s3, s4);
+    let z4: f64 = sq_y[3];
+    let z1: f64 = sq_y[0];
+    let z2: f64 = sq_y[1];
+    let z3: f64 = sq_y[2];
+    sq_solve(g, t1, t2, t3, t4, 2.0 * g * t0, 0.0, 0.0, 0.0);
+    let q4: f64 = sq_y[3];
+    let y4: f64 = z4 / (1.0 + ke * q4);
+    let y1: f64 = z1 - sq_y[0] * ke * y4;
+    let y2: f64 = z2 - sq_y[1] * ke * y4;
+    let y3: f64 = z3 - sq_y[2] * ke * y4;
+    let w: f64 = xe - ke * y4;
+    fx_st[b] = fl_flush(2.0 * y1 - s1);
+    fx_st[b + 1] = fl_flush(2.0 * y2 - s2);
+    fx_st[b + 2] = fl_flush(2.0 * y3 - s3);
+    fx_st[b + 3] = fl_flush(2.0 * y4 - s4);
+    // the feedback high-pass's low-pass state: lp = (sh + gh y4) / (1 + gh), sh <- 2 lp - sh
+    fx_st[b + 9] = fl_flush(2.0 * (sh + gh * y4) / (1.0 + gh) - sh);
+    fx_st[b + 4] = fl_tau(w / SQ_S) - 1.0;
+    fx_st[b + 5] = fl_tau((y1 - y2) / SQ_S) - 1.0;
+    fx_st[b + 6] = fl_tau((y2 - y3) / SQ_S) - 1.0;
+    fx_st[b + 7] = fl_tau((y3 - y4) / SQ_S) - 1.0;
+    fx_st[b + 8] = fl_tau(y4 / SQ_S) - 1.0;
+    return y4;
+}
+// @filter-core end

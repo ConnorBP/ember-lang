@@ -320,7 +320,8 @@ std::unique_ptr<Model> make_model(const std::string& spec, std::string& err) {
     if (spec == "rbj_bp") return std::make_unique<RbjModel>('b');
     if (spec == "onepole_lp") return std::make_unique<OnePoleModel>(false);
     if (spec == "onepole_hp") return std::make_unique<OnePoleModel>(true);
-    err = "unknown model '" + spec + "' (thru, delay:N, rbj_lp, rbj_hp, rbj_bp, onepole_lp, onepole_hp)";
+    if (auto m = make_circuit_model(spec)) return m;
+    err = "unknown model '" + spec + "' (howl, cascade, prism, squelch [:tpt|:analog], thru, delay:N, rbj_lp, rbj_hp, rbj_bp, onepole_lp, onepole_hp)";
     return nullptr;
 }
 

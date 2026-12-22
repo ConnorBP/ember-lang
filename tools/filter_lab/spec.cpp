@@ -124,8 +124,7 @@ int run_spec(const std::string& path, SpecCtx ctx, std::vector<CheckResult>& all
             const std::string name = d.pos[0];
             auto it = check_table().find(name);
             if (it == check_table().end()) {
-                err = where + "check '" + name + "' is not implemented in this build (selfosc, nonosc, compress, contrast and "
-                      "alias need the real filters and come with stage F1)";
+                err = where + "check '" + name + "' is not implemented in this build";
                 return 2;
             }
             if (!have_filter) { err = where + "no `filter` before the first check"; return 2; }

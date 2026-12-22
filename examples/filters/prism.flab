@@ -1,0 +1,36 @@
+# Prism (SEM-style state-variable filter): lab spec. See docs/planning/plan_FILTER_LAB.md section 4.3.
+filter prism_vst.ember
+rates 48000 96000
+set Drive=0 Quality=0 Output=0 Bypass=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+
+# floor -40 dB: inside the notch the output is a difference of two large signals and sits at the measurement floor
+check response  signal=ms Mode=0 Morph=0,0.25,0.5,0.75,1 Cutoff=50,1000,5000,15000 Resonance=0,0.5,1 floor_db=-40 tol_db=0.05 tol_deg=0.5
+check response  signal=ms Mode=1 Cutoff=50,1000,5000,15000 Resonance=0,0.5,1 tol_db=0.05 tol_deg=0.5
+check response  signal=ms Quality=1 Mode=0,1 Morph=0,0.5,1 Cutoff=200,2000,9000 Resonance=0,0.8 f_hi=0.4fs floor_db=-40 tol_db=0.05 tol_deg=0.5
+check response  signal=ms Mode=0 Morph=0,1 Cutoff=100,400 Resonance=0,0.5 against=prism:analog f_hi=4fc tol_db=1.0 tol_deg=1e9
+# the notch: the model dips without bound at the cutoff, and the script follows it down to -100 dB
+check response  signal=ms Mode=0 Morph=0.5 Cutoff=1000,5000 Resonance=0.2 floor_db=-100 tol_db=0.05 tol_deg=0.5
+check cutoff    signal=ms vs=set Mode=0 Morph=0 Resonance=0.0886 Cutoff=100,1000,8000 tol_cents=5
+check cutoff    signal=ms vs=set type=hp Mode=0 Morph=1 Resonance=0.0886 Cutoff=100,1000,8000 tol_cents=5
+check slope     signal=ms Mode=0 Morph=0 Resonance=0.0886 Cutoff=100 band=4fc..16fc tol=0.3
+check slope     signal=ms Mode=0 Morph=1 Resonance=0.0886 Cutoff=8000 band=fc/16..fc/4 tol=0.3
+check slope     signal=ms Mode=1 Resonance=0.0886 Cutoff=100 band=4fc..16fc tol=0.3
+check slope     signal=ms Mode=1 Resonance=0.0886 Cutoff=8000 band=fc/16..fc/4 tol=0.3
+check resonance signal=ms Mode=0 Morph=0 Cutoff=1000 Resonance=0.6,0.8,0.95 tol_db=0.3 tol_cents=5 tol_q=0.03
+check nonosc    Mode=0 Morph=0 Resonance=1 Cutoff=500,3000
+check compress  spectrum=pink Mode=1 Cutoff=1000 Resonance=1 min_db=3
+check thd       Quality=1 Resonance=0.2 Cutoff=1000 f=125 level=-24 max=-60
+check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-12
+check dc        max_dbfs=-80
+check stability seconds=2 peak_max=48
+check denormal  Cutoff=20 Resonance=0.5 silence=4
+check zipper    param=Cutoff max_db=-46
+check blocks
+check precision
+check channels
+check reload
+check rate_change
+check glide     param=Cutoff Resonance=0 tau_ms=5 domain=log tol=0.10
+check latency   Quality=1 Bypass=1
