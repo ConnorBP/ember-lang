@@ -870,6 +870,25 @@ if(EMBER_FILTER_LAB)
     endif()
 endif()
 
+# filter_bench: CPU cost of the Ember filters, measured through the wrapper's own compile path (tools/filter_bench/main.cpp).
+if(EMBER_FILTER_LAB)
+    add_executable(filter_bench tools/filter_bench/main.cpp)
+    if(EMBER_GLIBC_COMPAT)   # old-glibc aarch64 build: the shims for the static libstdc++ (see the toolchain file)
+        target_sources(filter_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
+    target_include_directories(filter_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    if(TARGET ember_vst3_processor)
+        target_link_libraries(filter_bench PRIVATE ember_vst3_processor)
+    else()
+        target_sources(filter_bench PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+        target_include_directories(filter_bench PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+        target_link_libraries(filter_bench PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+    endif()
+endif()
+
 if(TARGET ember_gain)
     # Dynamically loads the built .vst3 shared module via dlopen/LoadLibrary and
     # validates VST3 COM factory/component/processor/controller ABI end-to-end.
