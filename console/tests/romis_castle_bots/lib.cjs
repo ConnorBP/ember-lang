@@ -57,6 +57,11 @@ fn rc_tp(r: i64, x: i64, feet: i64) {
     g_hub_inv = 0; g_hub_state = HS_PLAY; g_hub_pend = -1; g_hub_kb_t = 0; g_hub_dash_t = 0;
     g_hub_scroll = 0; g_hub_note_t = 0;
 }
+// op 12: the room's safe point, or with slot 55 = 1 the live tile map (its own function: a bigger tick() frame costs every tick units)
+fn rc_op12() {
+    if (load(55) == 1) { let tm: u8[] = g_hub_tm[..]; for (let mut i: i64 = 0; i < 320; i += 1) { tracen(tm[i] as i64); } }
+    else { tracen(g_hub_safe_x); tracen(g_hub_safe_y); tracen(g_hub_safe_pend ? 1 : 0); }
+}
 @on_tick
 fn tick() {
     let op: i64 = load(54);
@@ -76,8 +81,7 @@ fn tick() {
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
         g_hub_hp = hub_maxhp(); g_hub_dead = false; g_hub_cd = 0; g_hub_flut = 0; g_hub_pips = HOVER_T;
     } else if (op == 12) {
-        if (load(55) == 1) { let tm: u8[] = g_hub_tm[..]; for (let mut i: i64 = 0; i < 320; i += 1) { tracen(tm[i] as i64); } }
-        else { tracen(g_hub_safe_x); tracen(g_hub_safe_y); tracen(g_hub_safe_pend ? 1 : 0); }
+        rc_op12();
     } else if (op == 8) {
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
     } else if (op == 7) {

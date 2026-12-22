@@ -1,7 +1,7 @@
 // ROMI'S CASTLE (cart id romis_castle), game 1 of the Romi series. Plan: docs/planning/plan_ROMIS_CASTLE.md.
 // Romi, the castle's lantern-keeper fairy, wakes the night the grey Gloam hushes the castle. This build is the
 // castle platformer: eleven rooms (G0 G1 G2 H0 H1 H2 H3 B2 L1 L3 L4), Flutter and Glide won at their shrines, the
-// Rattlepot foes, one key and its door, five starmotes. Dash, Hover and the Throne come in a later build.
+// Rattlepot foes, one key and its door, seven starmotes and three dew hearts. Dash, Hover and the Throne come in a later build.
 //
 //   Menus:   UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
 //   Castle:  LEFT / RIGHT run; A jump (hold for higher; DOWN+A drops through a plank); B cast (UP+B straight up);

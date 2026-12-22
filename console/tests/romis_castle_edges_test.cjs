@@ -110,11 +110,15 @@ async function main() {
   console.log('-- ' + every.length + ' crossing classes from the model, ' + all.length + ' in ' + (PART < 0 ? 'this run (all parts)' : 'part ' + PARTS[PART]) + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
   // with the room emptied, a held direction may touch one hazard and the bounce lets go of it: at most one heart. With the foes in (mode foes) a held direction can walk into a
   // foe again once its 60 i-frames are over, so the bound is the hearts the foes can take in T_POST ticks at one per i-frame window: 1 + floor((150 - 1) / 60) = 3
+  // The count of replays that lose MORE than one heart is kept in both modes (DOUBLE_BOUND 1): in foes mode the 3-hearts bound alone cannot fail (60 i-frames in 150 ticks
+  // allow at most 3), so the double hits are listed and pinned to the known class below.
   const MAX_HURT = MODE === 'foes' ? 3 : 1;
+  const DOUBLE_BOUND = 1;
   const perEdge = {};
   let maxPlayAt = '', maxFlipAt = '';
   let curAb = -1, replays = 0, deaths = 0, overHurt = 0, badSafe = 0, inStone = 0, maxPlay = 0, maxFlip = 0, flipsSeen = 0, vertLand = 0;
-  const fails = { death: [], hurt: [], safe: [], stone: [] };
+  const fails = { death: [], hurt: [], safe: [], stone: [], dbl: [] };
+  let doubles = 0; const doubleEdges = {};
   const boot = (ab) => { S.start(INSTR, { saves: lib.validBlock(MODE === 'foes' ? { 1: (1 << 10) | ab, 2: (2 << 3) } : { 1: (1 << 10) | ab }) }); S.idle(4); S.st(A); S.idle(70); curAb = ab; };
   for (const c of all) {
     const p = patterns(c.ab)[c.pi];
@@ -157,7 +161,8 @@ async function main() {
     e.n++;
     if (died) { deaths++; e.deaths++; curAb = -1; if (fails.death.length < 8) fails.death.push(tag); }
     if (hurtAfter > 0) e.hurt1++;
-    if (hurtAfter > MAX_HURT) { overHurt++; e.hurt2++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    if (hurtAfter > DOUBLE_BOUND) { doubles++; e.hurt2++; doubleEdges[k] = (doubleEdges[k] || 0) + 1; if (fails.dbl.length < 40) fails.dbl.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    if (hurtAfter > MAX_HURT) { overHurt++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
   }
   for (const k of Object.keys(perEdge)) console.log('   ' + k.padEnd(9) + ' ' + perEdge[k].n + ' replays, ' + perEdge[k].deaths + ' deaths, ' + perEdge[k].hurt2 + ' with more than one heart lost, ' + perEdge[k].hurt1 + ' that cost any heart');
   // the report the ROADMAP promises (the sweeps that missed the B2 heart counted only deaths and double hits): every edge whose crossings cost any heart
@@ -169,6 +174,12 @@ async function main() {
   check(Object.keys(perEdge).length >= 20, 'every open edge of the built rooms is crossed (' + Object.keys(perEdge).length + ' room edges)');
   check(deaths === 0, 'no edge crossing dies with its own buttons held on for ' + T_POST + ' ticks (' + deaths + ' deaths: ' + fails.death.join(' | ') + ')');
   check(overHurt === 0, 'a held direction loses at most ' + MAX_HURT + (MAX_HURT === 1 ? ' heart' : ' hearts (one per i-frame window of 60 ticks, the foes are in)') + ' after a flip' + (MAX_HURT === 1 ? ': a bounce lets go of it' : '') + ' (' + overHurt + ' replays lose more: ' + fails.hurt.join(' | ') + ')');
+  // replays that lose more than one heart after a flip (the foes are in): measured 17 = 16 from G0 west (G0 west into G1's roof Dustling; the draft's bound of 1 flagged 14 there)
+  // + 1 from H1 east (ab3, Flutter, from (150,120)). The pin is exact, so a new double-hit edge, or one more replay on these two, fails;
+  // in the plain and glide modes the room is emptied and the bound is 1 (the check below)
+  if (MODE === 'foes') check(doubles === 17 && doubleEdges['G0 west'] === 16 && doubleEdges['H1 east'] === 1 && Object.keys(doubleEdges).length === 2,
+    'replays that lose more than one heart after a flip are the known ones and no others: ' + doubles + ' (pinned 17: G0 west ' + (doubleEdges['G0 west'] || 0) + ' of 16, H1 east ' + (doubleEdges['H1 east'] || 0) + ' of 1; all edges ' + JSON.stringify(doubleEdges) + '; first: ' + fails.dbl.slice(0, 4).join(' | ') + ')');
+  else check(doubles === 0, 'no replay loses more than one heart after a flip (' + doubles + ': ' + fails.dbl.join(' | ') + ')');
   check(vertLand >= (MODE === 'plain' ? MIN_REPLAYS : 600) && badSafe === 0, 'after a vertical entry the safe point is the first footing clear of thorns, veils and stone, with a floor under it (' + vertLand + ' landings, ' + badSafe + ' bad: ' + fails.safe.join(' | ') + ')');
   check(inStone === 0, 'no arrival is left inside stone (' + fails.stone.join(' | ') + ')');
   check(maxPlay <= 28000 && maxFlip <= 28000, 'no play or flip tick of the sweep costs more than 28,000 instrumented units (play max ' + maxPlay + ', flip max ' + maxFlip + ')');

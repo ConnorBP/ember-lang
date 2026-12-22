@@ -813,6 +813,12 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // G1's rungs stand at feet y 120 (the culvert floor), 64 (the roof), 48, 40 (the upper door) and 16 (the plank under the ceiling gap): a mash must never stand on the top rung. The runs
   // that start at G1's two east doors (above) are what reach G1 at all; the check reports who holds the highest rung
   check(legalStats.minFeet > 16, 'no mash stands on the top rung of G1 (one jump under the ceiling gap): the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (rungs 120, 64, 48, 40, 16; lower is higher; the highest is ' + (legalStats.minFeetRun || 'none') + ')');
+  // the same family never reaches G1 at all (default mode, measured: the farthest room index is 0, G0), so the check above passes on 'none': pin that, so a mash that gets out of G0 is a failure
+  // here and the check above starts to measure
+  if (!FULL) check(legalStats.farthest === 0 && legalStats.minFeet === 1e9, 'no mash from the title, CONTINUE or the START OVER? prompt leaves G0 (farthest room index ' + legalStats.farthest + ', G1 standing feet y ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ')');
+  // the runs placed at G1's two east doors (measured, default mode: 21 runs each; from feet 40 exactly 1 stands on the plank under the ceiling gap and reaches the Foyer, from feet 120 none)
+  if (!FULL) check(doorStats[40].runs === 21 && doorStats[40].top === 1 && doorStats[40].h0 === 1 && doorStats[120].runs === 21 && doorStats[120].top === 0 && doorStats[120].h0 === 0,
+    'mash from the G1 doors, measured: feet 40 ' + doorStats[40].top + ' of ' + doorStats[40].runs + ' stand on the top plank and ' + doorStats[40].h0 + ' reach the Foyer (pinned 1 and 1); feet 120 ' + doorStats[120].top + ' of ' + doorStats[120].runs + ' and ' + doorStats[120].h0 + ' (pinned 0 and 0)');
   console.log('   erase hold: the family\'s longest hold was ' + legalStats.eholdMax + ' of 90 ticks (the confirm needs 90 with no other button)');
   console.log('   margins: ' + legalStats.hubTicks + ' mash ticks spent in the Castle; the farthest room index reached is ' + legalStats.farthest + ' (0 G0, 1 G1, 3 H0); the closest approach to the sealed arch of H0 is ' + (legalStats.closest < 1e9 ? legalStats.closest.toFixed(1) + ' px' : 'never in H0') + '; the dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
 
@@ -889,6 +895,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       minFeet = Math.min(minFeet, feet);
     }
     console.log('   mash walker margin (CONTINUE, N ' + Ns.join(',') + ' x ' + SEEDS + ' seeds x ' + LEN + ' ticks): ' + runs + ' runs, ' + g1 + ' reach G1, ' + top + ' stand on the top rung of G1' + (top ? ' (' + tops.join(', ') + ')' : '') + ', ' + h0 + ' enter H0' + (h0 ? ' (' + h0s.join(', ') + ')' : '') + ', highest standing feet y ' + (minFeet < 1e9 ? minFeet.toFixed(1) : 'none'));
+    // measured, default mode: 12 runs, none reaches G1 (the walker is stopped in G0), so the top-rung count is 0 because G1 is never entered; pinned, so a walker that leaves G0 fails here
+    if (!FULL) check(g1 === 0 && top === 0, 'no walker from CONTINUE leaves G0 in the default sample: ' + g1 + ' of ' + runs + ' runs reach G1 and ' + top + ' stand on its top rung');
     check(h0 * 50 <= runs, 'a walker from CONTINUE almost never leaves the opening: ' + h0 + ' of ' + runs + ' runs enter H0 (at most 2 percent) and ' + top + ' reach the top rung');
   }
 

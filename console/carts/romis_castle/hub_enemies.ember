@@ -60,10 +60,10 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     let dir: i64 = ev[i];
     let nx: i64 = ex[i] + dir * v;
     let px: i64 = nx >> 8;
-    if (px == (ex[i] >> 8)) { ex[i] = nx; return; }      // a step inside the same pixel meets no new tile and no new limit: only a new pixel is tested (the walkers move half a pixel a tick or less)
+    if (px == (ex[i] >> 8)) { ex[i] = nx; return; }      // a step inside the same pixel meets no new tile or limit
     let y: i64 = ey[i];
     let front: i64 = dir > 0 ? px + w - 1 : px;
-    // one pass down the tile column in front: a solid tile, a spike or a veil is a wall; the tile under the feet row is the ledge test (a call pays for its callee's frame, so the three box tests are one loop)
+    // one pass down the tile column in front: a solid tile, a spike or a veil is a wall; the tile under the feet row is the ledge test
     let t: u8[] = g_hub_tm[..];
     let tx: i64 = front >> 3;
     let mut wall: bool = false;
@@ -102,7 +102,7 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
     if (eyf[i] > 0) { eyf[i] -= 1; }
     if (g_hub_cast_t == 8) { hub_guard_saw(i, adx, st, eyf); }      // it saw a sparkle: the alarm (a cast while its spear is out to stick, or stuck, is the play)
     if (st == 0) { hub_guard_patrol(i, dx, adx, hub_guard_row(ey[i]), ex, ey, ev, ep, et, ez, ew); return; }
-    if ((st == 1 || st == 4) && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }      // the tell and the recovery face Romi wherever Romi stands: a hop over it is met by a turn, the thrust is aimed at Romi (stuck, it cannot turn)
+    if ((st == 1 || st == 4) && adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }      // the tell and the recovery face Romi
     if (st == 4 && et[i] > GUARD_REST - 16) { hub_guard_back(i, ex, ey, ev, ep); }      // the recovery starts by stepping back its lunge
     if (st == 2) { hub_guard_lunge(i, ex, ey, ev, ep); }
     et[i] -= 1;
@@ -128,7 +128,7 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
         et[i] = GUARD_TELL;
         return;
     }
-    let face0: i64 = ev[i];      // its facing before this tick: kept while Romi is within 6 px sideways (a Romi passing under or over it no longer flips it every tick, I4)
+    let face0: i64 = ev[i];      // its facing before this tick: kept while Romi is within 6 px sideways (I4)
     let enx: i64 = ex[i] >> 8;
     let lo: i64 = ep[i] >> 8;
     let hi: i64 = ep[i] & 255;
@@ -145,7 +145,7 @@ fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], 
         hub_walk_step(i, GUARD_V, 10, 12, ex, ey, ev, ep);
         ew[i] = ev[i];
     }
-    let looking: bool = adx <= GUARD_LOOK || (et[i] == 1 && adx <= GUARD_LOOK + 8);      // et is 1 while it looks at Romi: it keeps looking out to LOOK + 8 px (no flicker at the edge)
+    let looking: bool = adx <= GUARD_LOOK || (et[i] == 1 && adx <= GUARD_LOOK + 8);      // et is 1 while it looks at Romi: it keeps looking out to LOOK + 8 px
     et[i] = looking ? 1 : 0;
     if (looking) { ev[i] = adx >= 6 ? (dx < 0 ? -1 : 1) : face0; }
 }
@@ -241,14 +241,15 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
-// the Rattlepot: after POT_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stands at the takeoff; ev is the px it will cover); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
-fn hub_pot_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
+// the Rattlepot: after POT_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stood at the takeoff; ev is the px it covers). ez is its vy, et the ticks to the next hop; it sleeps while Romi's left edge is west of ep >> 8 px (the doorway).
+fn hub_pot_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[], ep: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
+        if (hub_px() < (ep[i] >> 8)) { return; }
         ez[i] = -POT_HOP_VY;
-        let aim: i64 = hub_px() + 3 - (px + 5);      // the hop is aimed at where Romi stands now: a caster who stands still is landed on, one who moves after the takeoff is not
+        let aim: i64 = hub_px() + 3 - (px + 5);      // aimed at where Romi stands now: a caster who stands still is landed on, one who moves is not
         ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
         et[i] = POT_HOP_T;
     }
@@ -359,7 +360,7 @@ fn hub_enemies_tick() {
         else if (k == EK_SNAIL) { hub_walk_step(i, SNAIL_V, 12, 10, ex, ey, ev, ep); }
         else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez, eyf, ew); }
         else if (k == EK_KITE) { hub_kite_step(i, ex, ey, ev, et, ez); }
-        else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf); }
+        else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf, ep); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
         if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
