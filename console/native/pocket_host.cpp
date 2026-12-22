@@ -2,6 +2,7 @@
 // Moved verbatim from console/linux/main.cpp (GA-POCKET-01); see pocket_host.hpp.
 
 #include "pocket_host.hpp"
+#include "cart_seed.hpp"
 
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
@@ -35,6 +36,10 @@ namespace ember::pocket {
 
 volatile std::sig_atomic_t g_quit_requested = 0;
 
+namespace {
+bool g_fresh_seed_each_load = false;   // set by pocket_main from wants_fresh_seed(); read by load_cart_into_core
+}
+
 void handle_termination_signal(int /*sig*/) {
     g_quit_requested = 1;
 }
@@ -65,7 +70,8 @@ void print_usage(const char* argv0) {
         "  --market-pubkey HEX  Optional 64-hex dev Ed25519 pubkey for market signature trust\n"
         "  --headless           Run without SDL2 display/audio\n"
         "  --ticks N            Number of 60Hz ticks to run (default: 120 in --headless; unlimited in SDL2)\n"
-        "  --seed N             Deterministic RNG seed\n"
+        "  --seed N             Fixed RNG seed (repeatable run). Without it a windowed run with no --ticks or --input\n"
+        "                       draws a new seed for every cart load and prints \"SEED n\"; --headless always repeats\n"
         "  --input SPEC         Scripted input schedule: \"t:mask,t:mask,...\"\n"
         "  --dump-ppm PATH      Write final framebuffer as a P6 PPM image\n"
         "  --width W            Window width in pixels (default: 640)\n"
@@ -490,6 +496,11 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ec_lb_clear_cart();
     }
     load_cart_saves(saves_dir, cart);
+    if (g_fresh_seed_each_load) {
+        const uint32_t seed = ember::pocket::fresh_seed();
+        ec_set_seed(seed);
+        if (!quiet) std::printf("SEED %u\n", seed);
+    }
     const int rc = ec_load(len, 1);  // FORCE_COLD
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
@@ -862,6 +873,7 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 std::fprintf(stderr, "error: --seed must be an integer\n");
                 return 2;
             }
+            opt.seed_explicit = true;
         } else if (a == "--input") {
             opt.input_spec = need("--input");
         } else if (a == "--dump-ppm") {
@@ -959,6 +971,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
 
     ec_set_seed(opt.seed);
+    g_fresh_seed_each_load = ember::pocket::wants_fresh_seed(
+        opt.headless, opt.seed_explicit, opt.explicit_ticks, !opt.input_spec.empty());
 
     if (explicit_scripts_dir) {
         if (!opt.scripts_dir.empty()) {
