@@ -504,7 +504,10 @@ static void testHostMemory(Ctx& c) {
             const size_t n = size_t(128) << 20;
             chunks.emplace_back(new char[n]);
             char* q = chunks.back().get();
-            for (size_t i = 0; i < n; i += 4096) { q[i] = char(i >> 12); q[i + 1] = char(i * 2654435761u >> 24); }   // touch every page, with values that change
+            // fill every page with values that do not compress (macOS compresses pages that hold little, and does not count them as resident)
+            std::uint64_t x = 0x9E3779B97F4A7C15ull + grownMb;
+            std::uint64_t* w = reinterpret_cast<std::uint64_t*>(q);
+            for (size_t i = 0; i < n / 8; ++i) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; w[i] = x; }
             keep = q;                                                                                           // keep the compiler from dropping the allocation
             grownMb += 128;
         }
