@@ -40,7 +40,7 @@ Two things to know about big arrays in game code (not in shaders): every `world[
 
 ## 4. A block world in under 100 lines
 
-`console/carts/voxel` is the Cairnlight island drawn this way. **walk.ember** is the ray walk, a small library you can read: `view` builds a camera, `ray(eye, x, y)` gives the direction of a pixel, and `walk(world, from, dir, reach)` steps from block to block and returns a `Hit` (block, face, how far, where on the face).
+`console/examples/voxel` is the Cairnlight island drawn this way. **walk.ember** is the ray walk, a small library you can read: `view` builds a camera, `ray(eye, x, y)` gives the direction of a pixel, and `walk(world, from, dir, reach)` steps from block to block and returns a `Hit` (block, face, how far, where on the face).
 
 ```shader
 let eye: View = view(vec3(px, py, pz), turn, tilt, 70.0, 160.0, 144.0);

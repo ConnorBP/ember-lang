@@ -1,4 +1,4 @@
-// VOXEL (small) - a little block world, a ray walk through it, on the GPU. This is the short version of console/carts/voxel:
+// VOXEL (small) - a little block world, a ray walk through it, on the GPU. This is the short version of console/examples/voxel:
 // the world is a 16 x 8 x 16 grid, `walk` steps the ray from block to block and the shader colours the block it hits.
 // The camera turns by itself; press A to put a block in front of you.
 @grid(16, 8, 16) global world: u8[2048];

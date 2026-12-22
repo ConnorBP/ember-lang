@@ -87,7 +87,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - [ ] Device facts for the main session: the 12-hour clock key in EmulationStation's `es_settings.cfg`, the temperature after 30 minutes of play, `amixer controls` before and after a volume key; then the look and the `PERF` check on the ANS13.
   - [ ] Stage 2: Wi-Fi strength (nl80211), only if the dongle's drop log does not change.
   - [ ] Stage 3: the volume gauge in the stripe (ALSA mixer events).
-- [ ] **Ember Pocket: a Cheaper Screen Look on the Handheld (user 2026-12-22: more view distance and better lighting in the shader worlds, and the look was the dearest thing on the GPU)** (`docs/ROADMAP.md#L2680-L2698`; design and numbers in `docs/planning/plan_DISPLAY.md` section 17, branch `feat/cheaper-look`): the same picture for less GPU time.
+- [ ] **Ember Pocket: a Cheaper Screen Look on the Handheld (user 2026-12-22: more view distance and better lighting in the shader worlds, and the look was the dearest thing on the GPU)** (`docs/ROADMAP.md#L2713-L2731`; design and numbers in `docs/planning/plan_DISPLAY.md` section 17, branch `feat/cheaper-look`): the same picture for less GPU time.
   - [x] The look worked out once a cell and drawn straight into the window in 16-bit arithmetic, web and native: 7.0 ms instead of 11.0 on the ANS13 (waited for, median), at most 4 of 255 from the old picture (2026-12-22).
   - [x] A shader's picture as two textures without an upload: `DisplayGl::draw_gpu`, `st.tex` in `display.js` (2026-12-22).
   - [ ] Wire `draw_gpu` / `st.tex` up in `feat/gpu-shaders`, which also has to work out the Calm gain and `glows` for such a picture.
@@ -395,3 +395,12 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 - *Ghost Replays & Daily Challenge Seed* (`day_seed()` / `"daily"` boards / compact input-log replay sharing): saved as a future option only — do not plan or add new cart-wide APIs unless explicitly requested.
 - *Hardware-gated platform ports* (`docs/ROADMAP.md#L1504-L1513`): Windows ARM64 (`arm64-windows`), Intel macOS (`x86_64-apple-darwin`), `arm64e` PAC, 32-bit x86.
+
+## GPU shaders, second build (2026-12-22)
+
+- [ ] **Cairnlight on the GPU world.** It needs: its `vox_*` calls replaced by `wget/wset/wbox/wball` of `console/examples/voxel/world.ember` (the same arguments), the world generator staged as in `island.ember` (about 290 ticks), the camera and sticks of `main.ember` mapped to its player (units: 1/256 block, 4096 steps a turn), `look.ember`'s sun and lamps fed from its day clock and lights, creatures and items as sprites drawn over it (or as blocks), and the wide island (256x64x256: its grid is 4 million cells, so three arrays of 2048 per row; the array limit is 4 and the slice cost 4 times as much). It also needs a decision on the CPU fallback (none for this shader).
+- [ ] Measure on the handheld: `run_gpu.sh` in `/home/connor/romi_work/gpu/device/` (voxel at 160x144 and 160x72, plasma 10 s both ways, an ordinary cart 10 s); then decide the view distance (32 or 48) and whether the halo passes follow the light plane.
+- [ ] Item 1 (plasma 39 fps, water 35): the cause is not proven; read `gpu_voxel.log` (draw_ms and present_ms with and without the old read-back and halo).
+- [ ] A cart-to-cart comparison harness against `console_vox` (a reference cart in the blockspec tree, the same camera by numbers, a pixel diff report).
+- [ ] The CPU path for shaders that walk big arrays (the core could read them unmetered) so the headless tests can compare the voxel shader.
+- [ ] View distance 48 and sun shadows from the grid itself (not the height map), if the handheld has the time.

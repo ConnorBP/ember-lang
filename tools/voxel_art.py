@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes console/carts/voxel/art.ember from Cairnlight's looks.ember: its 8x8 block textures and its block table, as one u8 array a shader reads.
+"""Writes console/examples/voxel/art.ember from Cairnlight's looks.ember: its 8x8 block textures and its block table, as one u8 array a shader reads.
 Usage: voxel_art.py <cairnlight looks.ember> <out art.ember>.  Layout of `art`: texture t at t*64 (row by row, a palette index each;
 '.' (a hole in a leaf) is 1), then at 1024 + id*4: side texture, top texture, flags (1 liquid, 4 holes), light given off (0..15);
 then at 2048 + t the texture's most common colour (what far blocks show)."""
