@@ -20,7 +20,7 @@ const SHIPPED_REFUSALS = {
   'last_ember.ember': { call: 2809, decl: 40648 },
   'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
-  'ridge_run.ember': { call: 8486, decl: 114000 },
+  'ridge_run.ember': { call: 8546, decl: 118520 },
   'mosskeep.ember': { call: 10920, decl: 143231, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
   'ember_pong.ember': { call: 2108, decl: 45995 },
