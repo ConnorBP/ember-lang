@@ -7,6 +7,8 @@
 #include "thin_emit_wasm.hpp"
 
 #include "audio_abi.hpp"
+#include "globals.hpp"
+#include "thin_effects.hpp"
 #include "wasm_writer.hpp"
 
 #include <algorithm>
@@ -86,6 +88,7 @@ struct NativeInfo {
     std::string why;     // for Unsupported
     uint8_t opcode = 0;  // for Inline
     uint32_t index = 0;  // function index, for Helper and Import
+    bool charges = false; // imported memory: a console native may spend budget, so one is checked after it
 };
 
 struct Helper {
@@ -120,6 +123,14 @@ struct Module {
     uint32_t globals_base = 0, globals_size = 0, stack_limit = 0, stack_top = 0, max_frame_R = 0, pages = 0;
     bool audio = false;
     bool elide_depth = false;
+    // imported memory (WasmEmitOptions::Memory::Imported)
+    bool imp = false;
+    uint32_t budget_addr = 0, dlim_addr = 0, trap_addr = 0;
+    std::vector<uint8_t> lit_copy;                       // per function: a string literal must be copied to the frame
+    std::vector<uint32_t> rod_pos;                       // embed_data: address of each function's literals
+    uint32_t rod_end = 0;
+    int32_t min_depth = 0;
+    uint32_t fmod_import = UINT32_MAX;                   // index of ember.fmod when a function uses FMod
     // wasm globals: 0 budget (i64), 1 depth (i32), 2 sp (i32)
     static constexpr uint32_t G_BUDGET = 0, G_DEPTH = 1, G_SP = 2;
     uint32_t trap_helper = 0;                            // index of $trap
@@ -149,9 +160,10 @@ struct Module {
     }
 };
 
-FuncType sig_type(const NativeSig& s, std::string& why) {
+FuncType sig_type(const NativeSig& s, std::string& why, bool imp = false) {
     FuncType ft;
     for (const Type& p : s.params) {
+        if (imp && p.is_slice) { ft.params.push_back(I32); ft.params.push_back(I64); continue; }   // pointer, length
         VC c = class_of_type(&p);
         if (c == C_NONE) { why = "a parameter of type " + p.to_string() + " has no wasm form"; return ft; }
         ft.params.push_back(valtype_of(c));
@@ -440,7 +452,7 @@ const NativeInfo& classify_native(Module& M, const std::string& name, const char
         return M.natives.emplace(name, std::move(ni)).first->second;
     }
     std::string why;
-    ni.ft = sig_type(*sig, why);
+    ni.ft = sig_type(*sig, why, M.imp);
     if (!why.empty()) {
         ni.why = "native '" + name + "' has no wasm form: " + why;
         return M.natives.emplace(name, std::move(ni)).first->second;
@@ -471,6 +483,9 @@ const NativeInfo& classify_native(Module& M, const std::string& name, const char
     } else if (imports_ok.count(name)) {
         if (M.opt.allow_imports) ni.kind = NK::Import;
         else ni.why = "native '" + name + "' is a library function: its last bit differs between platforms, so it has no module form here";
+    } else if (M.imp && (M.opt.import_all_natives ||
+                         std::find(M.opt.importable_natives.begin(), M.opt.importable_natives.end(), name) != M.opt.importable_natives.end())) {
+        ni.kind = NK::Import; ni.charges = true;   // a native of the host: it may spend budget
     } else {
         ni.why = "native '" + name + "' has no wasm form";
     }
@@ -512,6 +527,14 @@ struct FnEmit {
     bool ret_void = true;
     VC ret_cls = C_NONE;
     FuncType ftype;
+
+    // imported memory: aggregate locals live in a shadow frame at fp32, everything else in wasm locals
+    struct Range { int32_t off, size; uint32_t pos; bool used; };
+    std::vector<Range> ranges;
+    uint32_t fp32 = 0;
+    bool ret_pair = false;
+    std::vector<uint32_t> param_agg;     // a struct passed by value: its size in bytes (the parameter is its address), else 0
+    std::vector<uint8_t> pairv;          // the vreg is the first half of a slice's (pointer, length) pair
 
     // locals
     uint32_t n_params = 0, n_i64 = 0, n_f32 = 0, n_f64 = 0;
@@ -576,7 +599,17 @@ struct FnEmit {
         }
     }
 
+    bool analyse_imp();
+    bool emit_imp(const ThinInstr& in);
+    Range* find_range(int32_t off) { for (auto& r : ranges) if (off >= r.off && off < r.off + r.size) return &r; return nullptr; }
+    uint32_t range_pos(int32_t off) { Range* r = find_range(off); return r->pos + uint32_t(off - r->off); }
+    void raddr(int32_t off) { code.local_get(fp32); code.i32c(int32_t(range_pos(off))); code.op(op::i32_add); }   // i32 address
+    void pair_dst(const ThinInstr& in);
+    void lit_addr(const ThinInstr& in);
+    void emit_pair_arg(VReg v, uint32_t line) { get_i(v, line); get_i(MUT(21) ? v - 1 : v + 1, line); }   // the pointer, then the length: the next vreg
+
     bool analyse() {
+        if (M.imp) return analyse_imp();
         if (f.non_serializable) { refuse(0, "non_serializable", "function is not serialisable IR (" + f.non_serializable_reason + ")"); return false; }
         if (f.blocks.empty()) { refuse(0, "empty", "function has no blocks"); return false; }
         if (f.frame.returns_struct_by_ptr) { refuse(0, "struct_return", "returns a struct by pointer"); return false; }
@@ -703,6 +736,7 @@ struct FnEmit {
         n_i64 = c64; n_f32 = c32; n_f64 = cf64;
         first_i64 = n_params; first_f32 = first_i64 + n_i64; first_f64 = first_f32 + n_f32;
         tmp_i32 = first_f64 + n_f64;
+        if (M.imp) { n_i32 = 2; fp32 = tmp_i32 + 1; }
         vloc.assign(nv, 0);
         for (uint32_t v = 1; v < nv; ++v) {
             if (vcls[v] == C_I64) vloc[v] = first_i64 + rel[v];
@@ -923,10 +957,13 @@ struct FnEmit {
     // ----- block and terminator -----
     void emit_return_value(const ThinTerm& t) {
         if (ret_void) { /* nothing */ }
+        else if (ret_pair) { if (t.ret == 0) { code.i64c(0); code.i64c(0); } else emit_pair_arg(t.ret, 0); }
         else if (t.ret == 0) { if (ret_cls == C_I64) code.i64c(0); else if (ret_cls == C_F32) code.f32c(0); else code.f64c(0); }
         else if (ret_cls == C_I64) { get_i(t.ret, 0); norm(f.ret_type); }
         else get_f(t.ret, ret_cls, 0);
-        if (mem_mode) { code.local_get(fp_local); code.i64c(frame_R); code.op(op::i64_add); code.op(op::i32_wrap_i64); code.global_set(Module::G_SP); }
+        if (M.imp) {
+            if (frame_R && !MUT(18)) { code.local_get(fp32); code.i32c(int32_t(frame_R)); code.op(op::i32_add); code.global_set(Module::G_SP); }
+        } else if (mem_mode) { code.local_get(fp_local); code.i64c(frame_R); code.op(op::i64_add); code.op(op::i32_wrap_i64); code.global_set(Module::G_SP); }
         code.op(op::return_);
     }
     void emit_block(uint32_t bi) {
@@ -989,7 +1026,20 @@ struct FnEmit {
             code.local_get(fp_local); code.op(op::i32_wrap_i64); code.global_set(Module::G_SP);
             code.local_get(fp_local); code.op(op::i32_wrap_i64); code.i32c(0); code.i32c(int32_t(frame_R)); code.fc(kMemFill); code.u8(0);
         }
+        if (M.imp && frame_R) {
+            // compare before subtracting: sp - frame_R must not wrap past zero (sp >= stack_limit always holds)
+            code.global_get(Module::G_SP); code.i32c(int32_t(M.stack_limit)); code.op(op::i32_sub); code.i32c(int32_t(frame_R)); code.op(op::i32_lt_u);
+            code.if_void();
+            { uint32_t site = M.add_site(uint8_t(TrapReason::StackOverflow), "stack overflow: call depth exceeded", name, Loc{0, 0}, false); trap_plain(site); }
+            code.end();
+            code.global_get(Module::G_SP); code.i32c(int32_t(frame_R)); code.op(op::i32_sub); code.local_tee(fp32); code.global_set(Module::G_SP);
+            if (!MUT(19)) { code.local_get(fp32); code.i32c(0); code.i32c(int32_t(frame_R)); code.fc(kMemFill); code.u8(0); }
+        }
         for (size_t i = 0; i < param_cls.size(); ++i) {
+            if (M.imp && param_agg[i]) {   // a struct by value: the callee copies it, as the interpreter does
+                if (!MUT(20)) { raddr(param_off[i]); code.local_get(uint32_t(i)); code.op(op::i32_wrap_i64); code.i32c(int32_t(param_agg[i])); code.fc(kMemCopy); code.u8(0); code.u8(0); }
+                continue;
+            }
             const Slot* s = find_slot(param_off[i], 0);
             if (!s) continue;
             code.local_get(uint32_t(i));
@@ -1021,9 +1071,318 @@ struct FnEmit {
     }
 };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// imported memory (WasmEmitOptions::Memory::Imported): the cart and test hosts. Aggregate locals live in a shadow frame in
+// the host's memory, every other frame slot is a wasm local, a slice is two i64 locals (pointer, length), natives are
+// imports named ember.<name>. Anything the analysis cannot place is a named refusal, never a guess.
+// ---------------------------------------------------------------------------------------------------------------------
+bool FnEmit::analyse_imp() {
+    if (f.non_serializable) { refuse(0, "non_serializable", "function is not serialisable IR (" + f.non_serializable_reason + ")"); return false; }
+    if (f.blocks.empty()) { refuse(0, "empty", "function has no blocks"); return false; }
+    auto addp = [&](VC c, int32_t off, const Type* t, uint32_t agg) {
+        param_cls.push_back(c); param_off.push_back(off); param_ty.push_back(t); param_agg.push_back(agg); ftype.params.push_back(valtype_of(c));
+    };
+    for (const auto& p : f.frame.params) {
+        if (!p.ty) { addp(C_I64, f.frame.struct_ret_ptr_offset, &type_i64(), 0); continue; }   // the hidden struct-return pointer
+        if (p.ty->is_lambda) { refuse(0, "lambda", "parameter '" + p.name + "' is a lambda"); return false; }
+        if (p.ty->is_slice) { addp(C_I64, p.off, &type_i64(), 0); addp(C_I64, p.off + 8, &type_i64(), 0); continue; }
+        if (is_aggregate(p.ty)) {
+            const size_t sz = p.ty->array_len > 0 ? 0 : global_value_bytes(p.ty, M.ctx.structs);
+            if (sz == 0) { refuse(0, "aggregate_param", "parameter '" + p.name + "' has the aggregate type " + p.ty->to_string()); return false; }
+            addp(C_I64, p.off, &type_i64(), uint32_t(sz)); continue;   // passed as the address of the caller's bytes
+        }
+        addp(class_of_type(p.ty), p.off, p.ty, 0);
+    }
+    if (f.ret_type && !f.ret_type->is_void() && !f.frame.returns_struct_by_ptr) {
+        if (f.ret_type->is_slice) { ret_pair = true; ret_void = false; ftype.results = {I64, I64}; }
+        else {
+            ret_cls = class_of_type(f.ret_type);
+            if (ret_cls == C_NONE) { refuse(0, "aggregate_return", "returns the aggregate type " + f.ret_type->to_string()); return false; }
+            ret_void = false; ftype.results.push_back(valtype_of(ret_cls));
+        }
+    }
+    uint32_t maxv = 0;
+    for (const auto& b : f.blocks) {
+        for (const auto& in : b.instrs) {
+            maxv = std::max({maxv, in.dst + (thin_defines_pair(in) ? 1u : 0u), in.src1, in.src2});
+            for (VReg a : in.args) maxv = std::max(maxv, a + 1);
+        }
+        maxv = std::max({maxv, b.term.cond, b.term.ret + (ret_pair ? 1u : 0u)});
+    }
+    nv = maxv + 2;
+    vcls.assign(nv, C_NONE); vty.assign(nv, nullptr); vty_conflict.assign(nv, 0); pairv.assign(nv, 0);
+    bool changed = true;
+    for (int iter = 0; changed && iter < 64; ++iter) {
+        changed = false;
+        for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            const bool pair = thin_defines_pair(in) || (in.op == ThinOp::Move && in.src1 < nv && pairv[in.src1]);
+            if (pair) {
+                if (in.meta.type && in.meta.type->is_lambda) { refuse(in.loc.line, "lambda", "a lambda value"); return false; }
+                if (!pairv[in.dst]) { pairv[in.dst] = 1; changed = true; }
+                for (VReg v : {in.dst, in.dst + 1}) {
+                    if (vcls[v] == C_NONE) { vcls[v] = C_I64; changed = true; }
+                    else if (vcls[v] != C_I64) { refuse(in.loc.line, "vreg_two_classes", "v" + std::to_string(v) + " is defined with two value classes"); return false; }
+                }
+                continue;
+            }
+            const uint8_t c = def_class(in);
+            if (c == C_NONE || c == 254) continue;
+            if (vcls[in.dst] == C_NONE) { vcls[in.dst] = c; changed = true; }
+            else if (vcls[in.dst] != c) { refuse(in.loc.line, "vreg_two_classes", "v" + std::to_string(in.dst) + " is defined with two value classes"); return false; }
+            const Type* t = def_type(in);
+            if (!vty_conflict[in.dst]) {
+                if (vty[in.dst] == nullptr && t) { vty[in.dst] = t; changed = true; }
+                else if (t && vty[in.dst] && norm_key(t) != norm_key(vty[in.dst])) { vty_conflict[in.dst] = 1; vty[in.dst] = nullptr; changed = true; }
+            }
+        }
+    }
+    if (f.frame.frame_size < 0 || f.frame.frame_size > THIN_MAX_FRAME_BYTES) { refuse(0, "frame_size", "frame size out of range"); return false; }
+    for (const auto& e : f.frame.agg_exts) ranges.push_back({e.off, e.size, 0, false});
+    std::map<int32_t, std::set<uint8_t>> use_cls;
+    auto touch = [&](int32_t off) { if (Range* r = find_range(off)) { r->used = true; return true; } return false; };
+    auto slot_use = [&](int32_t off, VC c) { use_cls[off].insert(c); };
+    for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
+        const Type* t = in.meta.type;
+        const bool pair = t && t->is_slice;
+        switch (in.op) {
+        case ThinOp::LoadFrame:
+            if (in.src1 != 0 || touch(in.meta.frame_off)) break;
+            if (pair) { slot_use(in.meta.frame_off, C_I64); slot_use(in.meta.frame_off + 8, C_I64); break; }
+            { VC c = class_of_type(t); if (c == C_NONE) { refuse(in.loc.line, "aggregate_slot", "load of an aggregate frame slot"); return false; } slot_use(in.meta.frame_off, c); }
+            break;
+        case ThinOp::StoreFrame:
+            if (in.src2 != 0 || touch(in.meta.frame_off)) break;
+            if (in.meta.field_off != 0) { refuse(in.loc.line, "field_store", "a field store outside every aggregate local"); return false; }
+            if (pair) { slot_use(in.meta.frame_off, C_I64); slot_use(in.meta.frame_off + 8, C_I64); break; }
+            {
+                const Type* ty = t ? t : (in.src1 < nv ? vty[in.src1] : nullptr);
+                VC c = C_I64;
+                if (in.src1 < nv && vcls[in.src1] != C_NONE && vcls[in.src1] != C_I64)
+                    c = (ty && ty->is_float()) ? (ty->prim == Prim::F32 ? C_F32 : C_F64) : VC(vcls[in.src1]);
+                slot_use(in.meta.frame_off, c);
+            }
+            break;
+        case ThinOp::IndexAddr: if (in.src1 == 0 && in.meta.base_kind != AbsFixup::GlobalsBase) touch(in.meta.frame_off); break;
+        case ThinOp::MakeSlice: if (in.meta.base_kind != AbsFixup::GlobalsBase) touch(in.meta.frame_off); break;
+        case ThinOp::FieldAddr: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: touch(in.meta.frame_off + in.meta.field_off); break;
+        case ThinOp::StringDecrypt: case ThinOp::ConstStringRef: if (M.lit_copy[fn_pos] && in.meta.len > 0) touch(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off); break;
+        case ThinOp::CopyBytes: touch(in.meta.frame_off); touch(in.meta.field_off); break;
+        case ThinOp::CallScript: for (int32_t o : in.arg_frame_offs) if (o != -1) touch(o); break;
+        default: break;
+        }
+    }
+    for (size_t i = 0; i < param_cls.size(); ++i) {
+        if (param_agg[i]) { if (!touch(param_off[i])) { refuse(0, "aggregate_param", "a struct parameter outside every aggregate local"); return false; } }
+        else slot_use(param_off[i], param_cls[i]);
+    }
+    // scalar slots: one local each; a slot with two classes, or two slots that overlap, cannot be a pair of locals
+    int64_t prev_end = INT64_MIN;
+    for (auto& kv : use_cls) {
+        const VC c = VC(*kv.second.begin());
+        if (kv.second.size() > 1 || kv.first < prev_end) { refuse(0, "slot_overlap", "overlapping frame slots at offset " + std::to_string(kv.first)); return false; }
+        prev_end = int64_t(kv.first) + (c == C_F32 ? 4 : 8);
+        Slot s; s.off = kv.first; s.cls = c; s.local = 0; s.size = c == C_F32 ? 4 : 8;
+        slots.emplace(kv.first, s);
+    }
+    // the shadow frame: only the aggregates that are used, 16-byte aligned, with 8 spare bytes (the interpreter reads and writes 8 at a slot)
+    uint32_t pos = 0;
+    for (auto& r : ranges) if (r.used) { if (r.size < 0) { refuse(0, "agg_ext", "bad aggregate extent"); return false; } r.pos = pos; pos += MUT(17) ? uint32_t(r.size) - 8 : (uint32_t(r.size) + 8 + 15) & ~15u; }
+    frame_R = pos;
+    if (frame_R > M.max_frame_R) M.max_frame_R = frame_R;
+    return true;
+}
+
+void FnEmit::pair_dst(const ThinInstr& in) {   // stack: i64 pointer, i64 length
+    if (in.dst == 0) { code.op(op::drop); code.op(op::drop); return; }
+    code.local_set(vloc[in.dst + 1]); code.local_set(vloc[in.dst]);
+    if (in.meta.frame_off != 0 && in.op != ThinOp::LoadFrame && in.op != ThinOp::MakeSlice) {   // the vreg's home is also a slot pair: keep both in step
+        auto a = slots.find(in.meta.frame_off), b = slots.find(in.meta.frame_off + 8);
+        if (a != slots.end() && a->second.cls == C_I64) { code.local_get(vloc[in.dst]); code.local_set(a->second.local); }
+        if (b != slots.end() && b->second.cls == C_I64) { code.local_get(vloc[in.dst + 1]); code.local_set(b->second.local); }
+    }
+}
+
+// The pointer and length of a string literal. Where it lies, unless this function may write through a byte slice: then a copy in the frame.
+void FnEmit::lit_addr(const ThinInstr& in) {
+    const uint32_t line = in.loc.line;
+    if (in.op == ThinOp::StringDecrypt && uint8_t(in.imm.i) != 0) { refuse(line, "str_key", "an encrypted string literal"); return; }
+    if (in.meta.len < 0 || uint64_t(in.meta.addend) + uint64_t(in.meta.len) > f.rodata.size()) { refuse(line, "lit_range", "string literal outside rodata"); return; }
+    const uint32_t src = (M.opt.embed_data ? M.rod_pos[fn_pos] : uint32_t(reinterpret_cast<uintptr_t>(f.rodata.data()))) + in.meta.addend;
+    if (M.lit_copy[fn_pos] && in.meta.len > 0 && !MUT(15)) {
+        const int32_t off = in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off;
+        Range* r = find_range(off);
+        if (!r || off + in.meta.len > r->off + r->size) { refuse(line, "lit_buffer", "no frame buffer for a string literal that may be written"); return; }
+        raddr(off); code.i32c(int32_t(src)); code.i32c(in.meta.len); code.fc(kMemCopy); code.u8(0); code.u8(0);
+        raddr(off); code.op(op::i64_extend_i32_u); code.i64c(in.meta.len);
+    } else { code.i64c(int64_t(src)); code.i64c(in.meta.len); }
+    pair_dst(in);
+}
+
+bool FnEmit::emit_imp(const ThinInstr& in) {
+    const uint32_t line = in.loc.line;
+    const Type* t = in.meta.type;
+    const bool pair = t && t->is_slice;
+    if (t && t->is_lambda && (in.op == ThinOp::LoadFrame || in.op == ThinOp::StoreFrame || in.op == ThinOp::StoreAddr || in.op == ThinOp::Move ||
+                              in.op == ThinOp::LoadGlobal || in.op == ThinOp::StoreGlobal)) { refuse(line, "lambda", "a lambda value"); return true; }
+    auto store_pair_at = [&](VReg v, bool via_tmp, uint32_t disp) {   // address: fp32 (frame) or tmp_i32 (computed)
+        if (!check_def(v, line, "slice store") || !check_def(v + 1, line, "slice store")) return;
+        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v, line); code.mem(op::i64_store, 3, disp);
+        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v + 1, line); code.mem(op::i64_store, 3, disp + 8);
+    };
+    auto ptr_addr = [&](VReg base, int32_t disp) {   // computed address into tmp_i32
+        get_i(base, line); if (disp != 0) { code.i64c(disp); code.op(op::i64_add); } code.op(op::i32_wrap_i64); code.local_set(tmp_i32);
+    };
+    switch (in.op) {
+    case ThinOp::LoadFrame:
+        if (in.src1 == 0) {
+            if (find_range(in.meta.frame_off)) {
+                const uint32_t p = range_pos(in.meta.frame_off);
+                if (pair) { code.local_get(fp32); code.mem(op::i64_load, 3, p); code.local_get(fp32); code.mem(op::i64_load, 3, p + 8); pair_dst(in); return true; }
+                const VC c = class_of_type(t);
+                if (c == C_NONE) { refuse(line, "aggregate_load", "load of an aggregate"); return true; }
+                code.local_get(fp32); code.mem(c == C_I64 ? op::i64_load : (c == C_F32 ? op::f32_load : op::f64_load), c == C_F32 ? 2 : 3, p);
+                if (c == C_I64) norm(t);
+                set_dst(in); return true;
+            }
+            if (pair) {
+                auto a = slots.find(in.meta.frame_off), b = slots.find(in.meta.frame_off + 8);
+                if (a == slots.end() || b == slots.end()) { refuse(line, "missing_slot", "slice slot not analysed"); return true; }
+                code.local_get(a->second.local); code.local_get(b->second.local); pair_dst(in); return true;
+            }
+            return false;
+        }
+        if (!pair) return false;
+        ptr_addr(in.src1, in.meta.field_off);
+        code.local_get(tmp_i32); code.mem(op::i64_load, 3, 0); code.local_get(tmp_i32); code.mem(op::i64_load, 3, 8); pair_dst(in);
+        return true;
+    case ThinOp::StoreFrame: case ThinOp::StoreAddr: {
+        const bool ptr = in.op == ThinOp::StoreAddr || in.src2 != 0;
+        if (!ptr) {
+            if (find_range(in.meta.frame_off)) {
+                const uint32_t p = range_pos(in.meta.frame_off);
+                if (pair) { store_pair_at(in.src1, false, p); return true; }
+                if (!check_def(in.src1, line, "store")) return true;
+                const Type* ty = t ? t : (known_ty(in.src1) ? vty[in.src1] : nullptr);
+                code.local_get(fp32);
+                if (vcls[in.src1] == C_I64) {
+                    get_i(in.src1, line); norm_from(known_ty(in.src1) ? vty[in.src1] : nullptr, ty, known_ty(in.src1));
+                    const int w = in.meta.field_off != 0 ? in.meta.width : 8;
+                    if (w != 1 && w != 2 && w != 4 && w != 8) { refuse(line, "store_width", "store width " + std::to_string(w)); return true; }
+                    code.mem(w == 1 ? op::i64_store8 : (w == 2 ? op::i64_store16 : (w == 4 ? op::i64_store32 : op::i64_store)), w == 1 ? 0 : (w == 2 ? 1 : (w == 4 ? 2 : 3)), p);
+                } else {
+                    const VC w = (ty && ty->prim == Prim::F32) ? C_F32 : C_F64;
+                    get_f(in.src1, w, line); code.mem(w == C_F32 ? op::f32_store : op::f64_store, w == C_F32 ? 2 : 3, p);
+                }
+                return true;
+            }
+            if (pair) {
+                auto a = slots.find(in.meta.frame_off), b = slots.find(in.meta.frame_off + 8);
+                if (a == slots.end() || b == slots.end()) { refuse(line, "missing_slot", "slice slot not analysed"); return true; }
+                if (!check_def(in.src1, line, "slice store")) return true;
+                get_i(in.src1, line); get_i(in.src1 + 1, line); code.local_set(b->second.local); code.local_set(a->second.local); return true;
+            }
+            return false;
+        }
+        if (!pair) return false;
+        ptr_addr(in.src2, in.meta.frame_off);
+        store_pair_at(in.src1, true, 0);
+        return true;
+    }
+    case ThinOp::LoadGlobal:
+        if (!pair) return false;
+        code.i32c(int32_t(M.globals_base + in.meta.addend)); code.mem(op::i64_load, 3, 0); code.i64c(int64_t(M.globals_base)); code.op(op::i64_add);   // relative -> absolute
+        code.i32c(int32_t(M.globals_base + in.meta.addend)); code.mem(op::i64_load, 3, 8);
+        pair_dst(in); return true;
+    case ThinOp::StoreGlobal:
+        if (!pair) return false;
+        if (!check_def(in.src1, line, "global store") || !check_def(in.src1 + 1, line, "global store")) return true;
+        code.i32c(int32_t(M.globals_base + in.meta.addend)); get_i(in.src1, line); code.i64c(int64_t(M.globals_base)); code.op(op::i64_sub); code.mem(op::i64_store, 3, 0);   // absolute -> relative
+        code.i32c(int32_t(M.globals_base + in.meta.addend)); get_i(in.src1 + 1, line); code.mem(op::i64_store, 3, 8);
+        return true;
+    case ThinOp::Move:
+        if (!(pair || (in.src1 < nv && pairv[in.src1]))) return false;
+        if (!check_def(in.src1, line, "move") || !check_def(in.src1 + 1, line, "move")) return true;
+        emit_pair_arg(in.src1, line); pair_dst(in); return true;
+    case ThinOp::MakeSlice:
+        if (in.meta.base_kind == AbsFixup::GlobalsBase) code.i64c(int64_t(M.globals_base) + int64_t(int32_t(in.meta.addend)));
+        else {
+            Range* r = find_range(in.meta.frame_off);
+            if (!r) { refuse(line, "range", "a slice of a local that is not an aggregate"); return true; }
+            raddr(in.meta.frame_off); code.op(op::i64_extend_i32_u);
+        }
+        code.i64c(in.meta.len); pair_dst(in); return true;
+    case ThinOp::StringDecrypt: case ThinOp::ConstStringRef: lit_addr(in); return true;
+    case ThinOp::CopyBytes: {
+        const bool g = in.meta.base_kind == AbsFixup::GlobalsBase, dv = in.dst != 0, sg = g && (dv || in.src1 == 0), dg = g && !dv && in.src1 != 0;
+        if (in.meta.len <= 0) return true;
+        auto fits = [&](int32_t off) { Range* r = find_range(off); return r && off + in.meta.len <= r->off + r->size; };
+        if ((!dv && !dg && !fits(in.meta.frame_off)) || (!sg && !fits(in.meta.field_off))) { refuse(line, "range", "CopyBytes outside the aggregate locals"); return true; }
+        if (dv) { if (!check_def(in.dst, line, "copy")) return true; get_i(in.dst, line); code.op(op::i32_wrap_i64); }
+        else if (dg) code.i32c(int32_t(M.globals_base + uint32_t(in.meta.frame_off)));
+        else raddr(in.meta.frame_off);
+        if (sg) code.i32c(int32_t(M.globals_base + uint32_t(in.meta.field_off))); else raddr(in.meta.field_off);
+        code.i32c(in.meta.len); code.fc(kMemCopy); code.u8(0); code.u8(0);
+        return true;
+    }
+    case ThinOp::IndexAddr:
+        if (in.src1 != 0 || in.meta.base_kind == AbsFixup::GlobalsBase) return false;
+        if (!find_range(in.meta.frame_off)) { refuse(line, "range", "IndexAddr on a local that is not an aggregate"); return true; }
+        raddr(in.meta.frame_off); code.op(op::i64_extend_i32_u);
+        if (in.src2 == 0) code.i64c(int64_t(uint64_t(in.imm.i) * uint64_t(int64_t(in.meta.width)))); else { get_i(in.src2, line); if (in.meta.width != 1) { code.i64c(in.meta.width); code.op(op::i64_mul); } }
+        code.op(op::i64_add);
+        if (in.dst == 0) code.op(op::drop); else code.local_set(vloc[in.dst]);
+        return true;
+    case ThinOp::FieldAddr:
+        // the lowering only makes FieldAddr with frame_off 0 (the address of a captured local); the interpreter and the JITs write the
+        // address back to frame_off when it is not 0, and nothing here does, so that form is refused
+        if (in.meta.frame_off != 0) { refuse(line, "field_addr_home", "FieldAddr with a frame home"); return true; }
+        if (!find_range(in.meta.frame_off + in.meta.field_off)) { refuse(line, "range", "FieldAddr outside the aggregate locals"); return true; }
+        raddr(in.meta.frame_off + in.meta.field_off); code.op(op::i64_extend_i32_u);
+        norm(t ? t : &type_i64()); set_dst(in); return true;
+    case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: {
+        const int32_t off = in.meta.frame_off + in.meta.field_off;
+        if (!find_range(off)) { refuse(line, "range", "a literal initialiser outside the aggregate locals"); return true; }
+        const uint32_t p = range_pos(off);
+        if (pair) { store_pair_at(in.src1, false, p); return true; }
+        if (!check_def(in.src1, line, "initialiser")) return true;
+        code.local_get(fp32);
+        if (vcls[in.src1] == C_I64) {
+            const size_t w = t ? global_value_bytes(t, M.ctx.structs) : 8;
+            if (w != 1 && w != 2 && w != 4 && w != 8) { refuse(line, "store_width", "initialiser width " + std::to_string(w)); return true; }
+            get_i(in.src1, line); norm(t);
+            code.mem(w == 1 ? op::i64_store8 : (w == 2 ? op::i64_store16 : (w == 4 ? op::i64_store32 : op::i64_store)), w == 1 ? 0 : (w == 2 ? 1 : (w == 4 ? 2 : 3)), p);
+        } else {
+            const VC w = (t && t->prim == Prim::F32) ? C_F32 : C_F64;
+            get_f(in.src1, w, line); code.mem(w == C_F32 ? op::f32_store : op::f64_store, w == C_F32 ? 2 : 3, p);
+        }
+        return true;
+    }
+    case ThinOp::FMod: {
+        const VC c = float_class(in);
+        get_f(in.src1, C_F64, line);
+        if (in.src2 == 0) code.f64c(in.imm.f); else get_f(in.src2, C_F64, line);
+        code.call(M.fmod_import);   // C fmod, exactly: the host's remainder
+        convert_f(C_F64, c); set_dst(in);
+        return true;
+    }
+    default: return false;
+    }
+}
+
 void FnEmit::emit_budget(int64_t cost, const ThinInstr* in, const char* detail) {
     if (cost <= 0) return;
     if (MUT(9)) cost -= 1;
+    if (M.imp) {   // the counter is in the host's memory: if (remaining <= cost) trap; remaining -= cost (cost > 0, so this covers <= 0 too)
+        code.i32c(int32_t(M.budget_addr)); code.mem(op::i64_load, 3, 0); code.local_tee(tmp_i64[0]);
+        code.i64c(cost); code.op(op::i64_le_s);
+        code.if_void();
+        uint32_t st = in ? site_for(*in, TrapReason::BudgetExceeded, detail, false) : M.add_site(uint8_t(TrapReason::BudgetExceeded), detail, name, Loc{0, 0}, false);
+        trap_plain(st);
+        code.end();
+        code.i32c(int32_t(M.budget_addr)); code.local_get(tmp_i64[0]); code.i64c(cost); code.op(op::i64_sub); code.mem(op::i64_store, 3, 0);
+        return;
+    }
     // if (remaining <= 0 || remaining <= cost) trap; remaining -= cost
     code.global_get(Module::G_BUDGET); code.i64c(0); code.op(op::i64_le_s);
     code.global_get(Module::G_BUDGET); code.i64c(cost); code.op(op::i64_le_s); code.op(op::i32_or);
@@ -1242,6 +1601,36 @@ void FnEmit::emit_call_script(const ThinInstr& in) {
     auto it = M.slot_to_fn.find(in.meta.slot);
     if (it == M.slot_to_fn.end()) { refuse(line, "call_target", "call to a function outside the module (slot " + std::to_string(in.meta.slot) + ")"); return; }
     const ThinFunction& callee = *M.fns[it->second];
+    if (M.imp) {
+        size_t a = 0, pi = 0;
+        if (callee.frame.returns_struct_by_ptr) {   // the hidden result pointer comes first
+            const int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+            if (in.args.empty() || callee.frame.params.empty() || callee.frame.params[0].ty) { refuse(line, "sret", "a struct result without its hidden pointer"); return; }
+            if (in.args[0] != 0 && afo0 == -1) get_i(in.args[0], line);
+            else { if (!find_range(afo0)) { refuse(line, "range", "a struct result outside the aggregate locals"); return; } raddr(afo0); code.op(op::i64_extend_i32_u); }
+            a = 1; pi = 1;
+        }
+        for (; a < in.args.size(); ++a) {
+            const int32_t afo = a < in.arg_frame_offs.size() ? in.arg_frame_offs[a] : -1;
+            const Type* at = a < in.arg_types.size() ? in.arg_types[a] : nullptr;
+            if (pi >= callee.frame.params.size()) { refuse(line, "call_arity", "more arguments than parameters"); return; }
+            const Type* pt = callee.frame.params[pi++].ty;
+            if (in.args[a] == 0 && afo != -1) {   // a struct by value: the address of the caller's bytes
+                if (!find_range(afo)) { refuse(line, "range", "a struct argument outside the aggregate locals"); return; }
+                raddr(afo); code.op(op::i64_extend_i32_u); continue;
+            }
+            if (at && at->is_slice) { emit_pair_arg(in.args[a], line); ++a; continue; }
+            if (is_aggregate(at) || !pt) { refuse(line, "aggregate_arg", "an aggregate argument"); return; }
+            const VC pc = class_of_type(pt);
+            if (pc == C_I64) get_i(in.args[a], line); else get_f(in.args[a], pc, line);
+        }
+        code.call(M.script_index(it->second));
+        depth_leave();
+        if (!callee.ret_type || callee.ret_type->is_void() || callee.frame.returns_struct_by_ptr) return;
+        if (callee.ret_type->is_slice) { if (in.dst != 0) pair_dst(in); else { code.op(op::drop); code.op(op::drop); } return; }
+        if (in.dst != 0) { if (vcls[in.dst] == C_I64) norm_from(callee.ret_type, in.ret_type, true); set_dst(in); } else code.op(op::drop);
+        return;
+    }
     // arguments in order, converted to the callee's parameter classes
     size_t pi = 0;
     for (size_t i = 0; i < in.args.size(); ++i) {
@@ -1274,6 +1663,42 @@ void FnEmit::emit_call_native(const ThinInstr& in) {
     if (ni.kind == NK::Unsupported) { refuse(line, "native:" + in.meta.native_name, ni.why); return; }
     const NativeSig* sig = nullptr;
     if (M.ctx.natives) { auto s = M.ctx.natives->find(in.meta.native_name); if (s != M.ctx.natives->end()) sig = &s->second; }
+    if (M.imp && sig) {
+        depth_leave();
+        size_t a = 0;
+        for (const Type& p : sig->params) {
+            if (a >= in.args.size()) { refuse(line, "native:" + in.meta.native_name, "native '" + in.meta.native_name + "' called with too few arguments"); return; }
+            if (p.is_slice) { get_i(in.args[a], line); code.op(op::i32_wrap_i64); get_i(in.args[a] + 1, line); a += 2; continue; }
+            const VC pc = class_of_type(&p);
+            if (pc == C_I64) get_i(in.args[a], line); else get_f(in.args[a], pc, line);
+            ++a;
+        }
+        if (a != in.args.size()) { refuse(line, "native:" + in.meta.native_name, "native '" + in.meta.native_name + "' argument count differs from its signature"); return; }
+        if (ni.kind == NK::Inline) code.op(ni.opcode);
+        else if (ni.kind == NK::Helper) code.call(M.helper_fn_index(ni.index));
+        else {
+            auto idx = std::find(M.import_names.begin(), M.import_names.end(), in.meta.native_name);
+            uint32_t target = uint32_t(idx - M.import_names.begin());
+            if (MUT(22)) {   // another native of the same shape
+                const FuncType& mine = M.natives[in.meta.native_name].ft;
+                for (uint32_t j = 0; j < M.import_names.size(); ++j) {
+                    if (j == target || M.import_names[j] == "$fmod") continue;
+                    const FuncType& other = M.natives[M.import_names[j]].ft;
+                    if (other.params == mine.params && other.results == mine.results) { target = j; break; }
+                }
+            }
+            code.call(target);
+        }
+        const bool has = !sig->ret.is_void();
+        if (in.dst != 0 && has) { if (vcls[in.dst] == C_I64) norm(in.ret_type); set_dst(in); } else if (has) code.op(op::drop);
+        if (ni.charges && !MUT(13)) {   // the native may have spent the budget, or raised a pending trap (which saturates it at 0)
+            code.i32c(int32_t(M.budget_addr)); code.mem(op::i64_load, 3, 0); code.i64c(0); code.op(op::i64_le_s);
+            code.if_void();
+            trap_plain(site_for(in, TrapReason::BudgetExceeded, ("budget exceeded (work charged by native '" + in.meta.native_name + "')").c_str(), false));
+            code.end();
+        }
+        return;
+    }
     if (!sig || sig->params.size() != in.args.size()) { refuse(line, "native:" + in.meta.native_name, "native '" + in.meta.native_name + "' argument count differs from its signature"); return; }
     // the depth leave happens before the native runs (the DepthCheck before the call counted it)
     depth_leave();
@@ -1298,6 +1723,7 @@ void FnEmit::emit_call_native(const ThinInstr& in) {
 
 void FnEmit::emit_instr(const ThinInstr& in) {
     const uint32_t line = in.loc.line;
+    if (M.imp && emit_imp(in)) return;
     switch (in.op) {
     case ThinOp::ConstInt: case ThinOp::ConstBool:
         code.i64c(in.op == ThinOp::ConstBool ? (in.imm.i ? 1 : 0) : in.imm.i);
@@ -1469,7 +1895,10 @@ void FnEmit::emit_instr(const ThinInstr& in) {
         if (!M.ctx.emit_depth_checks || elide_depth) break;
         // if (depth < 0 || depth >= max - 1) trap; ++depth
         code.global_get(Module::G_DEPTH); code.i32c(0); code.op(op::i32_lt_s);
-        code.global_get(Module::G_DEPTH); code.i32c(M.ctx.max_call_depth - 1); code.op(op::i32_ge_s); code.op(op::i32_or);
+        code.global_get(Module::G_DEPTH);
+        if (M.imp && !MUT(14)) { code.i32c(int32_t(M.dlim_addr)); code.mem(op::i32_load, 2, 0); code.i32c(1); code.op(op::i32_sub); }   // the limit can change after a load
+        else code.i32c(M.ctx.max_call_depth - 1);
+        code.op(op::i32_ge_s); code.op(op::i32_or);
         code.if_void(); trap_plain(site_for(in, TrapReason::StackOverflow, "stack overflow: call depth exceeded", false)); code.end();
         code.global_get(Module::G_DEPTH); code.i32c(1); code.op(op::i32_add); code.global_set(Module::G_DEPTH);
         break;
@@ -1488,8 +1917,8 @@ void FnEmit::emit_instr(const ThinInstr& in) {
     }
 }
 
-// call-graph analysis: acyclic and shallow enough that no depth check can fire
-bool depth_checks_unneeded(const Module& M) {
+// call-graph analysis: the longest call chain, or -1 when the graph is cyclic or has a call the module cannot see
+int32_t call_graph_depth(const Module& M) {
     const size_t n = M.fns.size();
     std::vector<std::vector<uint32_t>> edges(n);
     std::vector<uint8_t> has_native(n, 0);
@@ -1497,10 +1926,10 @@ bool depth_checks_unneeded(const Module& M) {
         for (const auto& b : M.fns[i]->blocks) for (const auto& in : b.instrs) {
             if (in.op == ThinOp::CallScript) {
                 auto it = M.slot_to_fn.find(in.meta.slot);
-                if (it == M.slot_to_fn.end()) return false;
+                if (it == M.slot_to_fn.end()) return -1;
                 edges[i].push_back(it->second);
             } else if (in.op == ThinOp::CallNative) has_native[i] = 1;
-            else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return false;
+            else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
         }
     }
     // longest chain by DFS with colours; any back edge means recursion
@@ -1518,8 +1947,13 @@ bool depth_checks_unneeded(const Module& M) {
         return true;
     };
     int32_t worst = 0;
-    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return false; worst = std::max(worst, depth[i]); }
-    return worst + 1 < M.ctx.max_call_depth - 1;
+    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
+    return worst;
+}
+// acyclic and shallow enough that no depth check can fire
+bool depth_checks_unneeded(const Module& M) {
+    const int32_t worst = call_graph_depth(M);
+    return worst >= 0 && worst + 1 < M.ctx.max_call_depth - 1;
 }
 
 }  // namespace
@@ -1534,25 +1968,70 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     Module M(ctx, opt);
     M.fns = fns;
     M.audio = opt.profile == WasmEmitOptions::Profile::Audio;
+    M.imp = opt.memory == WasmEmitOptions::Memory::Imported;
     for (uint32_t i = 0; i < fns.size(); ++i) M.slot_to_fn[fns[i]->slot] = i;
-    M.elide_depth = opt.depth_elision && depth_checks_unneeded(M);
+    int32_t imp_worst = -1;
+    if (M.imp) {
+        // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
+        imp_worst = call_graph_depth(M);
+        M.elide_depth = opt.depth_elision && imp_worst >= 0;
+        if (M.elide_depth) M.min_depth = imp_worst + 3;
+        M.budget_addr = opt.budget_addr; M.dlim_addr = opt.depth_limit_addr; M.trap_addr = opt.trap_addr;
+        if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return M.res; }
+        if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return M.res; }
+        if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return M.res; }
+        // a string literal may have to be copied: the function writes through a pointer, or hands a byte slice to something that may
+        M.lit_copy.assign(fns.size(), 0);
+        for (size_t fi = 0; fi < fns.size(); ++fi)
+            for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
+                if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) M.lit_copy[fi] = 1;
+                else if (in.op == ThinOp::CallNative) {
+                    const NativeSig* sg = nullptr;
+                    if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
+                    if (!sg) M.lit_copy[fi] = 1;   // unknown: assume it writes
+                    else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (p.is_slice) M.lit_copy[fi] = 1;
+                }
+            }
+        for (bool ch = true; ch;) {
+            ch = false;
+            for (size_t fi = 0; fi < fns.size(); ++fi) if (!M.lit_copy[fi])
+                for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
+                    if (in.op != ThinOp::CallScript) continue;
+                    auto q = M.slot_to_fn.find(in.meta.slot);
+                    if (q == M.slot_to_fn.end() || !M.lit_copy[q->second]) continue;
+                    for (const Type* at : in.arg_types) if (at && at->is_slice && at->elem && at->elem->byte_size() == 1) { M.lit_copy[fi] = 1; ch = true; break; }
+                }
+        }
+        for (auto x : M.lit_copy) M.res.literal_copies += x;
+        if (opt.embed_data) {
+            uint32_t at = (opt.rodata_base + 15u) & ~15u;
+            for (const ThinFunction* f : fns) { M.rod_pos.push_back(at); at += (uint32_t(f->rodata.size()) + 15u) & ~15u; }
+            M.rod_end = at;
+        }
+    } else M.elide_depth = opt.depth_elision && depth_checks_unneeded(M);
 
     // memory plan
     const uint32_t gsize = opt.globals_image ? uint32_t(opt.globals_image->size()) : 0;
     M.globals_size = gsize;
-    M.globals_base = M.audio ? kHostEnd : wasm_layout::kReserved;
-    M.globals_base = (M.globals_base + 15u) & ~15u;
-    M.stack_limit = (M.globals_base + gsize + 15u) & ~15u;
+    if (M.imp) {
+        M.globals_base = opt.globals_addr ? opt.globals_addr : uint32_t(ctx.globals_base);
+        M.stack_limit = opt.stack_base;
+    } else {
+        M.globals_base = M.audio ? kHostEnd : wasm_layout::kReserved;
+        M.globals_base = (M.globals_base + 15u) & ~15u;
+        M.stack_limit = (M.globals_base + gsize + 15u) & ~15u;
+    }
     M.res.globals_base = M.globals_base;
 
     // $trap is helper 0
     {
         Helper h;
         h.name = "$trap"; h.ft = FuncType{{I32, I64, I64}, {}};
-        h.body = [](Code& c) {
-            c.i32c(wasm_layout::kTrapRecord); c.local_get(0); c.mem(op::i32_store, 2, 0);
-            c.i32c(wasm_layout::kTrapRecord); c.local_get(1); c.mem(op::i64_store, 3, 8);
-            c.i32c(wasm_layout::kTrapRecord); c.local_get(2); c.mem(op::i64_store, 3, 16);
+        const int32_t rec = int32_t(M.imp ? M.trap_addr : wasm_layout::kTrapRecord);
+        h.body = [rec](Code& c) {
+            c.i32c(rec); c.local_get(0); c.mem(op::i32_store, 2, 0);
+            c.i32c(rec); c.local_get(1); c.mem(op::i64_store, 3, 8);
+            c.i32c(rec); c.local_get(2); c.mem(op::i64_store, 3, 16);
             c.op(op::unreachable);
         };
         M.add_helper(std::move(h));
@@ -1566,10 +2045,18 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                 if (ni.kind == NK::Import && std::find(M.import_names.begin(), M.import_names.end(), in.meta.native_name) == M.import_names.end())
                     M.import_names.push_back(in.meta.native_name);
             }
+    if (M.imp)   // the remainder of a float division is C's fmod, which the host provides exactly
+        for (const ThinFunction* f : fns) {
+            bool has = false;
+            for (const auto& b : f->blocks) for (const auto& in : b.instrs) if (in.op == ThinOp::FMod) has = true;
+            if (has) { M.import_names.push_back("$fmod"); break; }
+        }
     std::sort(M.import_names.begin(), M.import_names.end());
+    if (M.imp) { auto q = std::find(M.import_names.begin(), M.import_names.end(), "$fmod"); if (q != M.import_names.end()) M.fmod_import = uint32_t(q - M.import_names.begin()); }
     M.n_imports = uint32_t(M.import_names.size());
     M.trap_helper = M.helper_fn_index(0);   // $trap is the first helper
     for (const auto& n : M.import_names) M.res.imports.push_back("ember." + n);
+    M.res.native_imports = M.res.imports;
     // helpers registered by classify_native have final indices only now: the $trap helper is index 0 of the helpers, and the
     // script functions come before every helper. The helper table is complete once every function has been emitted, but a
     // helper's function index depends only on its position, which add_helper fixed in discovery order. Discovery order
@@ -1589,7 +2076,19 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     // shadow stack size: the configured size, or enough for max_call_depth frames of the largest function when that is more
     // (so a program the native backends run within the call-depth limit does not fail here), capped at 256 MiB; the prologue
     // check turns anything beyond that into a StackOverflow trap.
-    {
+    if (M.imp) {
+        M.stack_top = (opt.stack_base + opt.stack_size) & ~15u;
+        M.res.max_frame = M.max_frame_R;
+        M.res.depth_elided = M.elide_depth; M.res.min_call_depth = M.min_depth;
+        if (M.elide_depth) {
+            M.res.stack_need = M.max_frame_R * uint32_t(imp_worst + 1);
+            if (M.res.stack_need > opt.stack_size) M.refuse("module", 0, "stack_size", "the call path needs " + std::to_string(M.res.stack_need) + " bytes of shadow stack and " + std::to_string(opt.stack_size) + " were given");
+        }
+        uint32_t top = M.stack_top;
+        if (opt.embed_data) { top = std::max(top, M.rod_end); top = std::max(top, M.globals_base + gsize); }
+        M.pages = (top + 65535u) / 65536u;
+        M.res.memory_pages = M.pages;
+    } else {
         uint64_t need = uint64_t(M.max_frame_R) * uint64_t(ctx.max_call_depth > 0 ? ctx.max_call_depth : 0);
         if (need > (256ull << 20)) need = 256ull << 20;
         const uint64_t sb = need > opt.stack_bytes ? need : opt.stack_bytes;
@@ -1661,7 +2160,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     Bytes out = {0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00};
     // types: gather in a deterministic order: imports, script functions, helpers, wrappers
     std::vector<uint32_t> import_types, fn_types, helper_types, wrapper_types;
-    for (const auto& n : M.import_names) import_types.push_back(M.type_index(M.natives[n].ft));
+    for (const auto& n : M.import_names) import_types.push_back(M.type_index(n == "$fmod" ? FuncType{{F64, F64}, {F64}} : M.natives[n].ft));
     for (uint32_t i = 0; i < n_script; ++i) fn_types.push_back(M.type_index(bodies[i].ft));
     for (const auto& h : M.helpers) helper_types.push_back(M.type_index(h.ft));
     for (const auto& h : wrappers) wrapper_types.push_back(M.type_index(h.ft));
@@ -1674,11 +2173,12 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         }
         put_section(out, 1, s);
     }
-    if (!M.import_names.empty()) {
-        Bytes s; put_uleb(s, M.import_names.size());
+    if (!M.import_names.empty() || M.imp) {
+        Bytes s; put_uleb(s, M.import_names.size() + (M.imp ? 1 : 0));
         for (size_t i = 0; i < M.import_names.size(); ++i) {
             put_name(s, "ember"); put_name(s, M.import_names[i]); put_u8(s, 0x00); put_uleb(s, import_types[i]);
         }
+        if (M.imp) { put_name(s, "env"); put_name(s, "memory"); put_u8(s, 0x02); put_u8(s, 0x00); put_uleb(s, 0); }   // the host's memory, no minimum
         put_section(out, 2, s);
     }
     {
@@ -1688,7 +2188,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         for (auto t : wrapper_types) put_uleb(s, t);
         put_section(out, 3, s);
     }
-    {   // memory: one, fixed size
+    if (!M.imp) {   // memory: one, fixed size
         Bytes s; put_uleb(s, 1); put_u8(s, 0x01); put_uleb(s, M.pages); put_uleb(s, M.pages);
         put_section(out, 5, s);
     }
@@ -1708,8 +2208,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         // exports
         Bytes e;
         std::vector<std::pair<std::string, std::pair<uint8_t, uint32_t>>> ex;   // name -> (kind, index)
-        ex.push_back({"memory", {0x02, 0}});
-        ex.push_back({"ember_budget", {0x03, 0}});
+        if (!M.imp) { ex.push_back({"memory", {0x02, 0}}); ex.push_back({"ember_budget", {0x03, 0}}); }
         ex.push_back({"ember_depth", {0x03, 1}});
         ex.push_back({"ember_sp", {0x03, 2}});
         for (size_t i = 0; i < consts.size(); ++i) ex.push_back({consts[i].first, {0x03, uint32_t(3 + i)}});
@@ -1762,7 +2261,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
             setp(0, kInBuf); setp(8, kInBuf + kChannelStride); setp(16, kOutBuf); setp(24, kOutBuf + kChannelStride);
             segs.push_back({kInPtrs, tabs});
         }
-        if (opt.globals_image) {
+        if (opt.globals_image && (!M.imp || opt.embed_data)) {
             // only the non-zero runs; memory starts zeroed
             const auto& g = *opt.globals_image;
             size_t i = 0;
@@ -1775,6 +2274,8 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                 i = last + 1;
             }
         }
+        if (M.imp && opt.embed_data)   // the string literals, where each function's code expects them
+            for (uint32_t i = 0; i < n_script; ++i) if (!fns[i]->rodata.empty()) segs.push_back({M.rod_pos[i], Bytes(fns[i]->rodata.begin(), fns[i]->rodata.end())});
         if (!segs.empty()) {
             Bytes s; put_uleb(s, segs.size());
             for (auto& sg : segs) {
@@ -1785,7 +2286,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         }
     }
     {   // custom section: the metadata
-        std::string j = "{\"profile\":\"" + std::string(M.audio ? "audio" : "script") + "\",\"abi\":1,\"trap_record\":" + std::to_string(wasm_layout::kTrapRecord) +
+        std::string j = "{\"profile\":\"" + std::string(M.audio ? "audio" : "script") + "\",\"abi\":1,\"trap_record\":" + std::to_string(M.imp ? M.trap_addr : wasm_layout::kTrapRecord) +
                         ",\"globals_base\":" + std::to_string(M.globals_base) + ",\"globals_size\":" + std::to_string(gsize) +
                         ",\"stack_top\":" + std::to_string(M.stack_top) + ",\"depth_elided\":" + (M.elide_depth ? "true" : "false") +
                         ",\"max_call_depth\":" + std::to_string(ctx.max_call_depth) + ",\"imports\":[";
@@ -1798,6 +2299,10 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                  std::to_string(st.col) + "," + (st.has_operands ? "1" : "0") + "]";
         }
         j += "]";
+        if (M.imp) {
+            j += ",\"memory\":\"imported\",\"budget_addr\":" + std::to_string(M.budget_addr) + ",\"depth_limit_addr\":" + std::to_string(M.dlim_addr) +
+                 ",\"min_call_depth\":" + std::to_string(M.min_depth) + ",\"max_frame\":" + std::to_string(M.max_frame_R) + ",\"pages\":" + std::to_string(M.pages);
+        }
         if (!opt.extra_meta.empty()) j += "," + opt.extra_meta;
         j += "}";
         Bytes s; put_name(s, "ember.meta"); s.insert(s.end(), j.begin(), j.end());
