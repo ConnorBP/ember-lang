@@ -1,0 +1,180 @@
+// The scripted driver that sim.cjs appends to the bundled cart. Commands arrive in save slots 40..44, events leave by tracen.
+global sm_quiet: bool = true;
+global sm_drv: i64 = 0;
+global sm_rng: i64 = 1;
+global sm_need: i64 = 60;      // frames for a full turn from rest at this gyro level
+global sm_max_m: i64 = 0;
+global sm_on: bool = false;
+global sm_f: i64 = 0;          // frames of this run
+global sm_mask: i64 = 0;       // buttons now
+global sm_prev: i64 = 0;
+global sm_q: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   // reaction delay
+global sm_lapse: i64 = 0;      // frames of not paying attention left
+global sm_flip: bool = false;  // committed to a flip in this jump
+global sm_seen_air: bool = false;
+global sm_left: i64 = 0;       // predicted frames to the ground
+global sm_tang: i64 = 0;       // ground angle where the car will come down
+global sm_v0: i64 = 0;
+global sm_sl0: i64 = 0;
+global sm_av0: i64 = 0;
+global sm_was_air: bool = false;
+
+fn sm_btn(b: i64) -> bool { return (sm_mask & (1 << b)) != 0; }
+fn sm_btnp(b: i64) -> bool { return (sm_mask & (1 << b)) != 0 && (sm_prev & (1 << b)) == 0; }
+fn sm_rand(n: i64) -> i64 { sm_rng = (sm_rng * 16807) % 2147483647; return (sm_rng / 64) % n; }
+
+// pitch (ANG_CIRCLE units) of the ground at wx: atan2 by search over the cart's own sine table
+fn sm_ground_ang(wx: i64) -> i64 {
+    let dy: i64 = terrain_dy_scaled(wx) * 16;      // over 4 px
+    let dx: i64 = 4 * FP;
+    let mut lo: i64 = -4000;
+    let mut hi: i64 = 4000;
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let mid: i64 = (lo + hi) / 2;
+        if (sin_fp(mid / 16) * dx < dy * cos_fp(mid / 16)) { lo = mid; } else { hi = mid; }
+    }
+    return (lo + hi) / 2;
+}
+
+// where and when the car comes down if nothing changes (4 substeps at a time)
+fn sm_predict() {
+    let mut x: i64 = g_cx;
+    let mut y: i64 = g_cy;
+    let mut vy: i64 = g_vy;
+    let g: i64 = cur_stage_grav();
+    let mut n: i64 = 0;
+    while (n < 120) {
+        vy += 4 * g;
+        x += 4 * g_vx;
+        y += 4 * vy;
+        n += 1;
+        if (y + 9 * FP >= terrain_y(x)) { break; }
+    }
+    sm_left = n * 2;
+    sm_tang = sm_ground_ang(x);
+}
+
+fn sm_decide() -> i64 {
+    if (sm_drv == 0) { return 1 << RIGHT; }
+    let air: bool = !g_rw_gnd && !g_fw_gnd;
+    let skilled: bool = sm_drv >= 2;
+    if (!air) {
+        sm_flip = false;
+        sm_seen_air = false;
+        let rel: i64 = wrap_angle(g_ang - sm_ground_ang(g_cx));
+        let nose_up: i64 = -rel - g_angv * 6;
+        let limit: i64 = skilled ? 1300 : 1700;
+        if (nose_up > limit * 2) { return 1 << LEFT; }
+        if (nose_up > limit) { return 0; }
+        let mut m: i64 = 1 << RIGHT;
+        let climb: bool = terrain_dy_scaled(g_cx + 10 * FP) < -80;
+        if (climb && g_vx < 1100 && g_boost > 60) { m |= 1 << UP; }
+        if (skilled && g_boost > (cur_boost_cap() * 3) / 4) { m |= 1 << UP; }
+        return m;
+    }
+    if (!sm_seen_air || sm_f % 4 == 0) { sm_predict(); }
+    if (!sm_seen_air) {
+        sm_seen_air = true;
+        let margin: i64 = skilled ? 8 : 16;
+        let room: bool = sm_left >= sm_need + margin;
+        sm_flip = room && (sm_drv == 2 || (sm_drv == 1 && sm_rand(100) < 50));
+    }
+    let mut err: i64 = 0;
+    if (sm_flip) {
+        // still to turn, nose up (negative): a full circle to the landing angle
+        let goal: i64 = sm_tang - ANG_CIRCLE;
+        err = (g_ang + g_angv * 14) - goal;
+    } else {
+        err = wrap_angle((g_ang + g_angv * 14) - sm_tang);
+    }
+    let dead: i64 = skilled ? 500 : 900;
+    if (err > dead) { return 1 << RIGHT; }
+    if (err < -dead) { return 1 << LEFT; }
+    return 0;
+}
+
+fn sm_event(k: i64, n: i64) { tracen(k); tracen(n); tracen(sm_f); tracen(g_dist_m); }
+
+fn sm_landing(now_air: bool) {
+    if (!sm_on) { return; }
+    if (now_air && !sm_was_air) { sm_v0 = g_vx; sm_sl0 = terrain_dy_scaled(g_cx); sm_av0 = g_angv; }
+    if (!now_air && sm_was_air) {
+        tracen(1); tracen(g_air_frames); tracen(g_air_rot); tracen(sm_v0); tracen(sm_sl0); tracen(sm_av0); tracen(g_dist_m);
+    }
+    sm_was_air = now_air;
+}
+
+fn sm_frame() {
+    let react: i64 = (sm_drv == 0) ? 0 : ((sm_drv == 1) ? 13 : 7);
+    let want: i64 = sm_decide();
+    if (sm_drv != 0) {
+        if (sm_lapse > 0) { sm_lapse -= 1; }
+        else if (sm_drv == 1 && sm_rand(700) == 0) { sm_lapse = 20 + sm_rand(25); }
+        else if (sm_drv >= 2 && sm_rand(2400) == 0) { sm_lapse = 14 + sm_rand(16); }
+    }
+    let at: i64 = sm_f % 24;
+    sm_q[at] = (sm_lapse > 0) ? sm_q[(at + 23) % 24] : want;
+    sm_prev = sm_mask;
+    sm_mask = sm_q[(at + 24 - react) % 24];
+    let c0: i64 = g_coins;
+    let fl0: i64 = g_flips;
+    let ml0: i64 = g_last_mile_m;
+    sm_f += 1;
+    sm_game_tick();
+    let got: i64 = g_coins - c0;
+    if (got > 0) {
+        if (g_flips != fl0) { sm_event(4, got); }
+        else if (g_last_mile_m != ml0) { sm_event(3, got); }
+        else if (g_pop_kind == 3 && g_pop_t >= 43) { sm_event(5, got); }
+        else { sm_event(2, got); }
+    }
+    if (g_mode == M_OVER || (sm_max_m > 0 && g_dist_m >= sm_max_m)) {
+        tracen(9); tracen(g_dist_m); tracen(sm_f); tracen(g_coins); tracen(g_over_why); tracen(g_flips); tracen(g_score);
+        sm_on = false;
+    }
+}
+
+fn sm_spin() {
+    reset_run(false);
+    g_mode = M_PLAY;
+    g_cy = -4000 * FP;
+    g_ang = 0;
+    g_angv = 0;
+    let mut credit: i64 = 0;
+    let mut full: i64 = 0;
+    for (let mut n: i64 = 1; n < 600 && full == 0; n += 1) {
+        g_fuel = 9000;
+        g_vy = 0;
+        update_vehicle(true, false, false);
+        if (credit == 0 && g_air_rot <= -(ANG_CIRCLE * 78) / 100) { credit = n; }
+        if (g_air_rot <= -ANG_CIRCLE) { full = n; }
+    }
+    tracen(10); tracen(credit); tracen(full);
+}
+
+@on_tick
+fn tick() {
+    let op: i64 = load(44);
+    if (op != 0) {
+        g_run_gear = 0;
+        load_progress();
+        sm_drv = load(40);
+        sm_rng = load(41) * 7919 + 17;
+        seed(sm_rng);
+        sm_need = load(42);
+        sm_max_m = load(43);
+        sm_mask = 0;
+        sm_prev = 0;
+        for (let mut i: i64 = 0; i < 24; i += 1) { sm_q[i] = 0; }
+        sm_lapse = 0;
+        sm_flip = false;
+        sm_seen_air = false;
+        sm_was_air = false;
+        sm_f = 0;
+        if (op == 1) { sm_on = false; sm_spin(); return; }
+        g_bank = 0;
+        launch_play_run();
+        sm_on = true;
+    }
+    for (let mut n: i64 = 0; n < 120 && sm_on; n += 1) { sm_frame(); }
+}
