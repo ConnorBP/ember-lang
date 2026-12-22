@@ -12,6 +12,8 @@ const V1_BYTES: i64 = 416;          // the slice's header, which still loads
 const SAVE_MAGIC: i64 = 0x31474C43;     // "CLG1"
 const PACK_BUSY: i64 = 0 - 1099511627776;
 const SAVE_EVERY: i64 = 1800;
+const EXT0: i64 = 1900;             // the extension block: the wide island's state (after a magic word at EXT0 - 1)
+const EXT_MAGIC: i64 = 0x57444531;   // "WDE1"
 
 // NOTE the buffer is only ever touched through a slice taken once per save or load: a function that names the 128 KB array itself
 // is charged for its size every time it runs.
@@ -98,14 +100,22 @@ fn write_header(a: u8[]) {
         if (g_gh_on[i] != 0) { put32(a, p, i); put32(a, p + 1, g_gh_x[i]); put32(a, p + 2, g_gh_y[i]); put32(a, p + 3, g_gh_z[i]); p += 4; n += 1; }
     }
     put32(a, 184, n);
-    put32(a, 185, p);
+    put32(a, 185, HDR_WORDS);
+    // version 2, part two (the wide island): from word 1899 on
+    put32(a, EXT0 - 1, EXT_MAGIC);
+    put32(a, EXT0, g_world); put32(a, EXT0 + 1, g_cairns); put32(a, EXT0 + 2, g_last); put32(a, EXT0 + 3, g_last_day); put32(a, EXT0 + 4, g_flame);
+    put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
+    put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
+    for (let mut i: i64 = 0; i < NCROP; i += 1) {
+        put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
+    }
 }
 
 fn save_soon() { g_save_req = 1; }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
-    if (blob_info(0, 0) == 1) { return; }
+    if (blob_info(g_world, 0) == 1) { return; }
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
@@ -117,7 +127,7 @@ fn save_world() {
     g_sv_t = 0;
     if (r < 0) { g_sv_state = 3; return; }
     write_header(a);
-    if (blob_save(a, 0 + 16 * r) == 0) { g_sv_state = 3; return; }
+    if (blob_save(a, g_world + 16 * r) == 0) { g_sv_state = 3; return; }
     g_sv_state = 1;
     g_sv_n += 1;
 }
@@ -125,7 +135,7 @@ fn save_world() {
 // the host's answer
 fn sv_poll() {
     if (g_sv_state == 1) {
-        let st: i64 = blob_info(0, 0);
+        let st: i64 = blob_info(g_world, 0);
         if (st == 2) { g_sv_state = 2; g_sv_ok += 1; }
         else if (st == 3 || st == 4) { g_sv_state = 3; }
     }
@@ -136,18 +146,22 @@ fn sv_poll() {
 global g_ld_ver: i64 = 0;
 fn try_load() -> i64 {
     let a: u8[] = g_sv[..];
-    let n: i64 = blob_load(a, 0);
+    let n: i64 = blob_load(a, g_world);
     if (n <= V1_BYTES) { return 0; }
     if (get32(a, 0) != SAVE_MAGIC) { return 0; }
     let ver: i64 = get32(a, 1);
     if (ver == 1) {
         let l1: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l1[i] = 0; }
         for (let mut i: i64 = 0; i < 104; i += 1) { l1[i] = get32(a, i); }
+        if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
     } else if (ver == 2 && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
-        for (let mut i: i64 = 0; i < used; i += 1) { l[i] = get32(a, i); }
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = i < used ? get32(a, i) : 0; }
+        if (l[EXT0 - 1] == EXT_MAGIC && l[EXT0] != g_world) { return 0; }
+        if (l[EXT0 - 1] != EXT_MAGIC && g_world == 1) { return 0; }
         if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
     } else { return 0; }
     g_ld_ver = ver;
@@ -160,7 +174,7 @@ fn snapshot_run() {
     let a: u8[] = g_sv[..];
     write_header(a);
     let l2: i64[] = g_ld[..];
-    for (let mut i: i64 = 0; i < clamp_i64(get32(a, 185), 200, HDR_WORDS); i += 1) { l2[i] = get32(a, i); }
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l2[i] = get32(a, i); }
     g_ld_ver = 2;
     g_ld_ok = 1;
 }
@@ -243,13 +257,25 @@ fn apply_save() {
         g_gh_on[i] = 1; g_gh_x[i] = ld[p + 1]; g_gh_y[i] = ld[p + 2]; g_gh_z[i] = ld[p + 3];
         p += 4;
     }
+    if (ld[EXT0 - 1] == EXT_MAGIC) {
+        g_cairns = ld[EXT0 + 1]; g_last = ld[EXT0 + 2]; g_last_day = ld[EXT0 + 3]; g_flame = ld[EXT0 + 4]; g_won = ld[EXT0 + 5];
+        g_drain = ld[EXT0 + 6]; g_drain_i = ld[EXT0 + 7]; g_lake = ld[EXT0 + 8]; g_lake_i = ld[EXT0 + 9]; g_fly = ld[EXT0 + 10];
+        g_last_fails = ld[EXT0 + 11]; g_crops_ripe = ld[EXT0 + 12];
+        for (let mut i: i64 = 0; i < NCROP; i += 1) {
+            g_cp_k[i] = ld[EXT0 + 20 + 5 * i]; g_cp_x[i] = ld[EXT0 + 21 + 5 * i]; g_cp_y[i] = ld[EXT0 + 22 + 5 * i]; g_cp_z[i] = ld[EXT0 + 23 + 5 * i]; g_cp_t[i] = ld[EXT0 + 24 + 5 * i];
+        }
+    }
+    if (g_lit != 0) { g_cairns = g_cairns | 1; }
     g_wnext = g_time + 60;
     g_lag = 0;
     player_place();
 }
 
+fn save_world_pick() { save(8, g_world + 1); }
+
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
 fn load_settings() {
+    if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
     g_set_inv = load(2) != 0 ? 1 : 0;

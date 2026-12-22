@@ -67,7 +67,7 @@ fn cold_of(loss: i64) -> i64 {
 }
 // take points from the bank, then the meter
 fn take_warmth(p: i64) {
-    if (p <= 0) { return; }
+    if (p <= 0 || g_world == 2) { return; }
     let b: i64 = min_i64(g_bank, p);
     g_bank -= b;
     g_warm -= p - b;

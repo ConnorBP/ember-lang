@@ -170,8 +170,8 @@ fn break_block(c: i64) {
     g_mine_acts += 1;
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
-    drop_out(d, drop_count(id), x, y, z);
-    if (id == B_WOOD && g_tool[2] > 0) {
+    if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
+    if (id == B_WOOD && g_tool[2] > 0 && g_world != 2) {
         g_logs += 1;
         if (g_logs % 3 == 0) { drop_out(I_RESIN, 1, x, y, z); hint_show(H_RESIN); }
     }
@@ -247,7 +247,7 @@ fn place_block() -> bool {
     let z: i64 = (t >> 16) & 255;
     if (!place_ok(id)) { return false; }
     vox_set(x, y, z, id);
-    g_inv_n[g_sel] -= 1;
+    if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;

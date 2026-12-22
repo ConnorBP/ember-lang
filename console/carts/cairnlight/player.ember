@@ -147,9 +147,10 @@ fn player_tick() {
     let mut vz: i64 = approach(g_vz, tz, acc) + g_kn_z;
     // beyond the shelf a current pushes a swimmer back toward the island
     if (wet > 0) {
-        let gx: i64 = 64 * 256 - g_px;
-        let gz: i64 = 64 * 256 - g_pz;
-        if (gx * gx + gz * gz > 56 * 256 * 56 * 256) {
+        let gx: i64 = (g_wx / 2) * 256 - g_px;
+        let gz: i64 = (g_wz / 2) * 256 - g_pz;
+        let rr: i64 = g_wx > 128 ? 150 : 56;
+        if (gx * gx + gz * gz > rr * 256 * rr * 256) {
             vx += gx > 0 ? 90 : 0 - 90;
             vz += gz > 0 ? 90 : 0 - 90;
         }
@@ -176,7 +177,17 @@ fn player_tick() {
         else if (careful) { vy = 64; }
         else { vy = max_i64(vy, 0 - 90); }
     }
-    body_size(PB, 2 * HW, BH, careful ? 3 : 1);
+    // the Builder world flies: a double tap of A (or SELECT + A on the D-pad) toggles it; A climbs, B sinks
+    let mut flags: i64 = careful ? 3 : 1;
+    if (g_world == 2) {
+        if (g_fly_t > 0) { g_fly_t -= 1; }
+        if (jump_press) { if (g_fly_t > 0) { g_fly = 1 - g_fly; g_fly_t = 0; } else { g_fly_t = 14; } }
+        if (g_fly != 0) {
+            flags = 8 | 1;
+            vy = jump_held ? 420 : (bt(5) ? 0 - 420 : 0);
+        }
+    }
+    body_size(PB, 2 * HW, BH, flags);
     body_vel(PB, vx, vy, vz);
     curtains_open();
     let r: i64 = body_step(PB);

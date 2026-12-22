@@ -246,6 +246,10 @@ global g_stat_used: i64 = 0;
 global g_aimc: i64 = 0 - 1;     // the creature under the crosshair within reach
 global g_save_req: i64 = 0;
 global g_drop_t: i64 = 0;
+
+// the Builder world flies
+global g_fly: i64 = 0;
+global g_fly_t: i64 = 0;
 // --- end import: state.ember ---
 // --- begin import: looks.ember ---
 // CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
@@ -892,9 +896,99 @@ chords 0306
 }
 // @tune night end
 
+// @tune fen begin  gen=1 mood=calm seed=23 rolls=0.0.0.0.0
+// The Fen tune: low and slow, dorian, water dripping in the arpeggio.
+fn tune_fen() {
+    music(r"""tune fen tps 13 key A mode dorian lead triangle 5
+lead   2.......1.....0.|-.......4.......|3.......2...1...|0...............
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3.......--------
+drums  ................|................|................|......4.........
+chords 0503
+    """);
+}
+// @tune fen end
+
+// @tune teeth begin  gen=1 mood=calm seed=25 rolls=0.0.0.0.0
+// The Teeth tune: bare and bright, a hard wind in the pulse.
+fn tune_teeth() {
+    music(r"""tune teeth tps 8 key D mode lydian lead pulse 4
+lead   4...5...7...5...|4.......2.......|5...7...9...7...|4.......--------
+bass   r...f...r...f...|r...f...t...o...|r...f...r...f...|f...t...r.......
+arp    2...............|2...............|2...............|2.......--------
+drums  1...4...1...4...|1...4...1...4...|1...4...1...4.2.|1.......4.......
+chords 0345
+    """);
+}
+// @tune teeth end
+
+// @tune rime begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
+// The Rime tune: slow and glassy, high notes with a lot of room.
+fn tune_rime() {
+    music(r"""tune rime tps 14 key E mode pentatonic lead triangle 6
+lead   7...9...a...9...|7.......5.......|9...a...c...a...|7...............
+bass   r...............|r.......f.......|r...............|r.......o.......
+arp    4...............|4...............|4...............|----------------
+drums  ................|................|................|......4.........
+chords 0403
+    """);
+}
+// @tune rime end
+
+// @tune peak begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
+// The Peak tune: wide and steady, a march up the mountain.
+fn tune_peak() {
+    music(r"""tune peak tps 9 key C mode major lead saw 5
+lead   0...2...4...7...|7.......4.......|5...4...2...4...|0.......--------
+bass   r...r...f...f...|r...r...t...t...|r...f...r...f...|r.......o.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...5...4...|1...4...5...4...|1...4...5...4...|1...4.2.1...4.2.
+chords 0345
+    """);
+}
+// @tune peak end
+
+// @tune last begin  gen=1 mood=calm seed=24 rolls=0.0.0.0.0
+// The Long Night tune: fast and tight, phrygian, a drum that does not stop.
+fn tune_last() {
+    music(r"""tune last tps 6 key E mode phrygian lead square 6
+lead   0.1.0.1.3.1.0.1.|0.1.0.1.4.3.1.0.|3.4.3.1.0.1.3.4.|0.0.1.0.-.-.1.0.
+bass   r.......r.......|f.......f.......|r.......t.......|f.......r.......
+arp    4...............|4...............|3...............|3...............
+drums  1.4.1.4.1.4.1.4.|1.4.1.4.1.4.1.4.|1.5.1.5.1.5.1.5.|1.4.2.4.1.2.2.2.
+chords 0136
+    """);
+}
+// @tune last end
+
+// @tune sun begin  gen=1 mood=calm seed=23 rolls=0.0.0.0.0
+// The tune once the sun holds: the dawn tune's notes with a lighter beat.
+fn tune_sun() {
+    music(r"""tune sun tps 10 key G mode pentatonic lead triangle 7
+lead   4...5...7...5...|4...2...0...----|2...4...5...7...|9...7...5...4...
+bass   r...f...r...f...|r...f...t...o...|r...f...r...f...|f...t...r.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
+chords 0354
+    """);
+}
+// @tune sun end
+
 // which tune should play now: 0 meadow, 1 hollow (under rock), 2 dawn (the cairn burns), -1 none
 fn music_want() -> i64 {
     if (g_mode == M_LOAD) { return 0 - 1; }
+    if (g_world == 1 && g_mode != M_TITLE) {
+        if (g_won != 0) { return 9; }
+        if (g_last != 0) { return 8; }
+        if (g_under != 0) { return 1; }
+        if (night_level() >= 8) { return 3; }
+        let r: i64 = region_of(cx(g_px), cx(g_pz));
+        if (r == 1) { return 4; }
+        if (r == 2) { return 5; }
+        if (r == 3) { return 6; }
+        if (r == 4) { return 7; }
+        return g_lit != 0 ? 2 : 0;
+    }
     if (g_lit != 0) { return 2; }
     if (g_mode != M_TITLE && g_under != 0) { return 1; }
     if (g_mode != M_TITLE && night_level() >= 8) { return 3; }
@@ -908,6 +1002,12 @@ fn music_sync() {
     else if (w == 1) { tune_hollow(); }
     else if (w == 2) { tune_dawn(); }
     else if (w == 3) { tune_night(); }
+    else if (w == 4) { tune_fen(); }
+    else if (w == 5) { tune_teeth(); }
+    else if (w == 6) { tune_rime(); }
+    else if (w == 7) { tune_peak(); }
+    else if (w == 8) { tune_last(); }
+    else if (w == 9) { tune_sun(); }
     else { music_stop(); }
 }
 fn music_lit() { music_duck(900); }
@@ -922,7 +1022,7 @@ global g_cur_m: i64 = 0;                // the second noise of the column being 
 global g_rows_per: i64 = 4;
 const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
 const GEN_FEATURES: i64 = 9;
-fn gen_total() -> i64 { if (g_world == 0) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
+fn gen_total() -> i64 { if (g_world != 1) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
 
 fn hash2(i: i64, j: i64) -> i64 {
     let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
@@ -1192,20 +1292,20 @@ fn gen_step() -> i64 {
     let s: i64 = g_gen;
     g_gen += 1;
     if (s == 0) {
-        if (g_world == 0) { g_wx = 128; g_wy = 48; g_wz = 128; g_rows_per = 4; g_nwa = 10; g_nwb = 18; }
+        if (g_world != 1) { g_wx = 128; g_wy = 48; g_wz = 128; g_rows_per = 4; g_nwa = 10; g_nwb = 18; }
         else { g_wx = 256; g_wy = 64; g_wz = 256; g_rows_per = 1; g_nwa = 18; g_nwb = 34; }
         vox_new(g_wx, g_wy, g_wz);
         vox_box(cell(0, 0, 0), cell(g_wx - 1, 0, g_wz - 1), B_KEEL, 0 - 1);
         vox_box(cell(0, 1, 0), cell(g_wx - 1, 5, g_wz - 1), B_SLATE, 0 - 1);
         return 0;
     }
-    let rows: i64 = g_world == 0 ? g_wx / g_rows_per : 512;
+    let rows: i64 = g_world != 1 ? g_wx / g_rows_per : 512;
     if (s <= rows) {
-        if (g_world == 0) { gen_rows((s - 1) * g_rows_per); } else { gen_rows_w((s - 1) >> 1, (s - 1) & 1); }
+        if (g_world != 1) { gen_rows((s - 1) * g_rows_per); } else { gen_rows_w((s - 1) >> 1, (s - 1) & 1); }
         return 0;
     }
     let f: i64 = s - rows - 1;
-    if (g_world != 0) { return gen_feature_w(f); }
+    if (g_world == 1) { return gen_feature_w(f); }
     if (f == 0) { build_cairn(); build_hut(); return 0; }
     if (f == 1) { build_giant(); build_stones(); build_jetty(); return 0; }
     if (f == 2) { carve_cave(); build_seat(); return 0; }
@@ -1754,9 +1854,10 @@ fn player_tick() {
     let mut vz: i64 = approach(g_vz, tz, acc) + g_kn_z;
     // beyond the shelf a current pushes a swimmer back toward the island
     if (wet > 0) {
-        let gx: i64 = 64 * 256 - g_px;
-        let gz: i64 = 64 * 256 - g_pz;
-        if (gx * gx + gz * gz > 56 * 256 * 56 * 256) {
+        let gx: i64 = (g_wx / 2) * 256 - g_px;
+        let gz: i64 = (g_wz / 2) * 256 - g_pz;
+        let rr: i64 = g_wx > 128 ? 150 : 56;
+        if (gx * gx + gz * gz > rr * 256 * rr * 256) {
             vx += gx > 0 ? 90 : 0 - 90;
             vz += gz > 0 ? 90 : 0 - 90;
         }
@@ -1783,7 +1884,17 @@ fn player_tick() {
         else if (careful) { vy = 64; }
         else { vy = max_i64(vy, 0 - 90); }
     }
-    body_size(PB, 2 * HW, BH, careful ? 3 : 1);
+    // the Builder world flies: a double tap of A (or SELECT + A on the D-pad) toggles it; A climbs, B sinks
+    let mut flags: i64 = careful ? 3 : 1;
+    if (g_world == 2) {
+        if (g_fly_t > 0) { g_fly_t -= 1; }
+        if (jump_press) { if (g_fly_t > 0) { g_fly = 1 - g_fly; g_fly_t = 0; } else { g_fly_t = 14; } }
+        if (g_fly != 0) {
+            flags = 8 | 1;
+            vy = jump_held ? 420 : (bt(5) ? 0 - 420 : 0);
+        }
+    }
+    body_size(PB, 2 * HW, BH, flags);
     body_vel(PB, vx, vy, vz);
     curtains_open();
     let r: i64 = body_step(PB);
@@ -3547,7 +3658,7 @@ fn use_press() {
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
-    if (g_world != 0 && sow_selected()) { return true; }
+    if (g_world == 1 && sow_selected()) { return true; }
     return place_block();
 }
 global g_force_place: bool = false;
@@ -3636,17 +3747,18 @@ fn sow_wide(x: i64, z: i64) {
 fn sow_tick() {
     let total: i64 = g_wx * g_wz;
     if (g_sow >= total) { return; }
-    for (let mut k: i64 = 0; k < 128; k += 1) {
+    let per: i64 = g_world == 1 ? 64 : 128;
+    for (let mut k: i64 = 0; k < per; k += 1) {
         let i: i64 = g_sow + k;
         let x: i64 = i / g_wz;
         let z: i64 = i % g_wz;
-        if (g_world == 0) {
+        if (g_world != 1) {
             sow_at(x, z);
             sow_ore(x, z);
             if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
         } else { sow_wide(x, z); }
     }
-    g_sow += 128;
+    g_sow += per;
 }
 // afterwards, a few tries a minute near you keep the island growing
 fn regrow_tick() {
@@ -3729,7 +3841,7 @@ fn cold_of(loss: i64) -> i64 {
 }
 // take points from the bank, then the meter
 fn take_warmth(p: i64) {
-    if (p <= 0) { return; }
+    if (p <= 0 || g_world == 2) { return; }
     let b: i64 = min_i64(g_bank, p);
     g_bank -= b;
     g_warm -= p - b;
@@ -4031,7 +4143,7 @@ fn cairn_lit(k: i64) -> bool { return ((g_cairns >> k) & 1) != 0; }
 fn cairns_lit_n() -> i64 { let mut n: i64 = 0; for (let mut k: i64 = 0; k < 4; k += 1) { if (cairn_lit(k)) { n += 1; } } return n; }
 // the bowl at a cell, or -1 (only on the wide island, and the first cairn of the small isle)
 fn cairn_k_at(x: i64, y: i64, z: i64) -> i64 {
-    if (g_world == 0) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
+    if (g_world != 1) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
         if (x == CAIRN_X[k] && y == CAIRN_GY[k] + 4 && z == CAIRN_Z[k]) { return k; }
     }
@@ -4085,7 +4197,7 @@ fn cairn_placed(x: i64, y: i64, z: i64) {
     let k: i64 = cairn_k_at(x, y, z);
     if (k < 0) { return; }
     g_cn_msg = 0;
-    if (g_world == 0 || k == 0) { if (cairn_lit(0) == false) { light_cairn(); g_cairns = g_cairns | 1; } return; }
+    if (g_world != 1 || k == 0) { if (cairn_lit(0) == false) { light_cairn(); g_cairns = g_cairns | 1; } return; }
     cairn_try(k, false);
 }
 
@@ -4170,7 +4282,7 @@ fn last_spawn() {
 // ---- the Fen's pool ----
 const DRAIN_X0: i64 = 178;
 const DRAIN_Z0: i64 = 46;
-fn drain_start() { if (g_drain == 0 && g_world != 0) { g_drain = 1; g_drain_i = 0; say(M_DRAIN); } }
+fn drain_start() { if (g_drain == 0 && g_world == 1) { g_drain = 1; g_drain_i = 0; say(M_DRAIN); } }
 // two columns of the pool's square a tick, water to air from the top down
 fn drain_tick() {
     if (g_drain == 0) { return; }
@@ -4216,9 +4328,9 @@ fn cairn_msg_text(m: i64) -> i64 {
 
 // every tick: the waiting stones, the long night, the drain, the ice
 fn cairns_tick() {
-    if (g_world == 0) { return; }
+    if (g_world != 1) { return; }
     if (g_drain == 1) { drain_tick(); }
-    if (g_world == 1 || g_world == 2) { ice_tick(); }
+    ice_tick();
     if ((g_time % 20) == 3) {
         for (let mut k: i64 = 1; k < NCAIRN; k += 1) {
             if (!cairn_lit(k) && vox_get(cairn_bx(k), cairn_by(k), cairn_bz(k)) == B_STONE) { cairn_try(k, false); }
@@ -4260,7 +4372,7 @@ fn reset_cairns() {
 }
 // is a lit cairn within four blocks of a cell? it warms like a hearth
 fn cairn_warm_near(x: i64, z: i64) -> bool {
-    if (g_world == 0) { return g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4; }
+    if (g_world != 1) { return g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4; }
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
         if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 4 && abs_i64(z - CAIRN_Z[k]) <= 4) { return true; }
     }
@@ -4276,6 +4388,23 @@ fn last_think(i: i64) -> bool {
     c_walk(i, cairn_bx(4) * 256 + 128, cairn_bz(4) * 256 + 128, c_speed(K_RIMER), true);
     c_step(i);
     return true;
+}
+
+// ---- the Builder world: every block, no cold, no creatures, flying ----
+const NBUILD: i64 = 42;
+const BUILD_IDS: i64[42] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
+fn builder_fill() {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = BUILD_IDS[i]; g_inv_n[i] = STACK; }
+    for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 2; g_edge[k] = 99999; }
+    g_fly = 0; g_fly_t = 0;
+}
+// the selected slot shows the next (or the last) block of the whole palette
+fn builder_cycle(d: i64) {
+    let cur: i64 = g_inv_id[g_sel];
+    let mut j: i64 = 0;
+    for (let mut i: i64 = 0; i < NBUILD; i += 1) { if (BUILD_IDS[i] == cur) { j = i; } }
+    let n: i64 = BUILD_IDS[(j + d + NBUILD) % NBUILD];
+    g_inv_id[g_sel] = n; g_inv_n[g_sel] = STACK;
 }
 // --- end import: cairns.ember ---
 // --- begin import: year.ember ---
@@ -4311,7 +4440,7 @@ global g_lake_i: i64 = 0;         // the column the freezing or thawing has reac
 global g_crops_ripe: i64 = 0;     // crops that ripened (the tests read it)
 global g_sleet_day: i64 = 0 - 1;
 
-fn season() -> i64 { if (g_world == 0) { return 0; } return (day_index() % 12) / 4; }
+fn season() -> i64 { if (g_world != 1) { return 0; } return (day_index() % 12) / 4; }
 fn season_name(s: i64) -> i64 { if (s == 0) { return text("THAW"); } if (s == 1) { return text("ASH"); } return text("FROST"); }
 fn year_no() -> i64 { return day_index() / 12 + 1; }
 
@@ -4377,7 +4506,7 @@ fn crop_broken(id: i64, x: i64, y: i64, z: i64) {
     if (id == B_SPROUT) {
         let c: i64 = crop_find(x, y, z);
         if (c >= 0) { drop_out(seed_of(g_cp_k[c]), 1, x, y, z); g_cp_k[c] = 0; }
-    } else if (g_world != 0 && crop_kind_of(id) != 0) {
+    } else if (g_world == 1 && crop_kind_of(id) != 0) {
         drop_out(seed_of(crop_kind_of(id)), 1, x, y, z);
     }
 }
@@ -4402,7 +4531,7 @@ fn crops_tick() {
 
 // ---- weather ----
 fn weather_year_tick() {
-    if (g_world == 0) { g_sleet = 0; g_ashfall = 0; return; }
+    if (g_world != 1) { g_sleet = 0; g_ashfall = 0; return; }
     let d: i64 = day_index();
     let t: i64 = g_time % DAY_TICKS;
     let s: i64 = season();
@@ -4429,7 +4558,7 @@ const RL_X0: i64 = 168;
 const RL_Z0: i64 = 176;
 const RL_W: i64 = 48;
 fn lake_tick() {
-    if (g_world == 0) { return; }
+    if (g_world != 1) { return; }
     let want: i64 = season() == SEASON_FROST ? 1 : 0;
     if (g_lake == want) { return; }
     for (let mut k: i64 = 0; k < 16; k += 1) {
@@ -4450,7 +4579,7 @@ fn lake_tick() {
 }
 
 fn year_tick() {
-    if (g_world == 0) { return; }
+    if (g_world != 1) { return; }
     crops_tick();
     weather_year_tick();
     lake_tick();
@@ -4656,7 +4785,7 @@ fn spawn_tick() {
     let night: bool = night_level() >= 6;
     let d: i64 = day_index();
     if (d != g_rim_day) { g_rim_day = d; g_rim_used = 0; }
-    let quiet: bool = g_diff == 0;
+    let quiet: bool = g_diff == 0 || g_world == 2;
     let hc: i64 = c_count(true);
     // the cold ones: from dusk, at once 1 + the number of nights (at most 6), the night's whole count 5 and two more each night
     if (night && !quiet && hc < 8) {
@@ -5327,7 +5456,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
-    if (g_world != 0 && (g_time & 31) == 5) { region_hints(); }
+    if (g_world == 1 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0) { return; }
@@ -5345,8 +5474,8 @@ fn region_hints() {
     if (r == 2) { hint_show(H_TEETH); }
     if (r == 3) { hint_show(H_RIME); }
     if (r == 4) { hint_show(H_PEAK); }
-    if (g_world != 0 && season() == SEASON_FROST) { hint_show(H_FROST); }
-    if (g_world != 0 && season() == SEASON_ASH) { hint_show(H_ASH); }
+    if (g_world == 1 && season() == SEASON_FROST) { hint_show(H_FROST); }
+    if (g_world == 1 && season() == SEASON_ASH) { hint_show(H_ASH); }
     if (g_last != 0) { hint_show(H_LAST); }
     if (g_hit >= 0 && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
 }
@@ -5810,8 +5939,8 @@ fn break_block(c: i64) {
     g_mine_acts += 1;
     let k: i64 = tool_for(id);
     if (k < 4) { tool_use(k); }
-    drop_out(d, drop_count(id), x, y, z);
-    if (id == B_WOOD && g_tool[2] > 0) {
+    if (g_world != 2) { drop_out(d, drop_count(id), x, y, z); }
+    if (id == B_WOOD && g_tool[2] > 0 && g_world != 2) {
         g_logs += 1;
         if (g_logs % 3 == 0) { drop_out(I_RESIN, 1, x, y, z); hint_show(H_RESIN); }
     }
@@ -5887,7 +6016,7 @@ fn place_block() -> bool {
     let z: i64 = (t >> 16) & 255;
     if (!place_ok(id)) { return false; }
     vox_set(x, y, z, id);
-    g_inv_n[g_sel] -= 1;
+    if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
     g_place_acts += 1;
@@ -5955,6 +6084,8 @@ const V1_BYTES: i64 = 416;          // the slice's header, which still loads
 const SAVE_MAGIC: i64 = 0x31474C43;     // "CLG1"
 const PACK_BUSY: i64 = 0 - 1099511627776;
 const SAVE_EVERY: i64 = 1800;
+const EXT0: i64 = 1900;             // the extension block: the wide island's state (after a magic word at EXT0 - 1)
+const EXT_MAGIC: i64 = 0x57444531;   // "WDE1"
 
 // NOTE the buffer is only ever touched through a slice taken once per save or load: a function that names the 128 KB array itself
 // is charged for its size every time it runs.
@@ -6041,14 +6172,22 @@ fn write_header(a: u8[]) {
         if (g_gh_on[i] != 0) { put32(a, p, i); put32(a, p + 1, g_gh_x[i]); put32(a, p + 2, g_gh_y[i]); put32(a, p + 3, g_gh_z[i]); p += 4; n += 1; }
     }
     put32(a, 184, n);
-    put32(a, 185, p);
+    put32(a, 185, HDR_WORDS);
+    // version 2, part two (the wide island): from word 1899 on
+    put32(a, EXT0 - 1, EXT_MAGIC);
+    put32(a, EXT0, g_world); put32(a, EXT0 + 1, g_cairns); put32(a, EXT0 + 2, g_last); put32(a, EXT0 + 3, g_last_day); put32(a, EXT0 + 4, g_flame);
+    put32(a, EXT0 + 5, g_won); put32(a, EXT0 + 6, g_drain); put32(a, EXT0 + 7, g_drain_i); put32(a, EXT0 + 8, g_lake); put32(a, EXT0 + 9, g_lake_i);
+    put32(a, EXT0 + 10, g_fly); put32(a, EXT0 + 11, g_last_fails); put32(a, EXT0 + 12, g_crops_ripe);
+    for (let mut i: i64 = 0; i < NCROP; i += 1) {
+        put32(a, EXT0 + 20 + 5 * i, g_cp_k[i]); put32(a, EXT0 + 21 + 5 * i, g_cp_x[i]); put32(a, EXT0 + 22 + 5 * i, g_cp_y[i]); put32(a, EXT0 + 23 + 5 * i, g_cp_z[i]); put32(a, EXT0 + 24 + 5 * i, g_cp_t[i]);
+    }
 }
 
 fn save_soon() { g_save_req = 1; }
 
 // begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
 fn save_world() {
-    if (blob_info(0, 0) == 1) { return; }
+    if (blob_info(g_world, 0) == 1) { return; }
     let a: u8[] = g_sv[..];
     let mut r: i64 = 0 - 1;
     curtains_close(true);
@@ -6060,7 +6199,7 @@ fn save_world() {
     g_sv_t = 0;
     if (r < 0) { g_sv_state = 3; return; }
     write_header(a);
-    if (blob_save(a, 0 + 16 * r) == 0) { g_sv_state = 3; return; }
+    if (blob_save(a, g_world + 16 * r) == 0) { g_sv_state = 3; return; }
     g_sv_state = 1;
     g_sv_n += 1;
 }
@@ -6068,7 +6207,7 @@ fn save_world() {
 // the host's answer
 fn sv_poll() {
     if (g_sv_state == 1) {
-        let st: i64 = blob_info(0, 0);
+        let st: i64 = blob_info(g_world, 0);
         if (st == 2) { g_sv_state = 2; g_sv_ok += 1; }
         else if (st == 3 || st == 4) { g_sv_state = 3; }
     }
@@ -6079,18 +6218,22 @@ fn sv_poll() {
 global g_ld_ver: i64 = 0;
 fn try_load() -> i64 {
     let a: u8[] = g_sv[..];
-    let n: i64 = blob_load(a, 0);
+    let n: i64 = blob_load(a, g_world);
     if (n <= V1_BYTES) { return 0; }
     if (get32(a, 0) != SAVE_MAGIC) { return 0; }
     let ver: i64 = get32(a, 1);
     if (ver == 1) {
         let l1: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l1[i] = 0; }
         for (let mut i: i64 = 0; i < 104; i += 1) { l1[i] = get32(a, i); }
+        if (g_world == 1) { return 0; }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
     } else if (ver == 2 && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
         let l: i64[] = g_ld[..];
-        for (let mut i: i64 = 0; i < used; i += 1) { l[i] = get32(a, i); }
+        for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l[i] = i < used ? get32(a, i) : 0; }
+        if (l[EXT0 - 1] == EXT_MAGIC && l[EXT0] != g_world) { return 0; }
+        if (l[EXT0 - 1] != EXT_MAGIC && g_world == 1) { return 0; }
         if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
     } else { return 0; }
     g_ld_ver = ver;
@@ -6103,7 +6246,7 @@ fn snapshot_run() {
     let a: u8[] = g_sv[..];
     write_header(a);
     let l2: i64[] = g_ld[..];
-    for (let mut i: i64 = 0; i < clamp_i64(get32(a, 185), 200, HDR_WORDS); i += 1) { l2[i] = get32(a, i); }
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { l2[i] = get32(a, i); }
     g_ld_ver = 2;
     g_ld_ok = 1;
 }
@@ -6186,13 +6329,25 @@ fn apply_save() {
         g_gh_on[i] = 1; g_gh_x[i] = ld[p + 1]; g_gh_y[i] = ld[p + 2]; g_gh_z[i] = ld[p + 3];
         p += 4;
     }
+    if (ld[EXT0 - 1] == EXT_MAGIC) {
+        g_cairns = ld[EXT0 + 1]; g_last = ld[EXT0 + 2]; g_last_day = ld[EXT0 + 3]; g_flame = ld[EXT0 + 4]; g_won = ld[EXT0 + 5];
+        g_drain = ld[EXT0 + 6]; g_drain_i = ld[EXT0 + 7]; g_lake = ld[EXT0 + 8]; g_lake_i = ld[EXT0 + 9]; g_fly = ld[EXT0 + 10];
+        g_last_fails = ld[EXT0 + 11]; g_crops_ripe = ld[EXT0 + 12];
+        for (let mut i: i64 = 0; i < NCROP; i += 1) {
+            g_cp_k[i] = ld[EXT0 + 20 + 5 * i]; g_cp_x[i] = ld[EXT0 + 21 + 5 * i]; g_cp_y[i] = ld[EXT0 + 22 + 5 * i]; g_cp_z[i] = ld[EXT0 + 23 + 5 * i]; g_cp_t[i] = ld[EXT0 + 24 + 5 * i];
+        }
+    }
+    if (g_lit != 0) { g_cairns = g_cairns | 1; }
     g_wnext = g_time + 60;
     g_lag = 0;
     player_place();
 }
 
+fn save_world_pick() { save(8, g_world + 1); }
+
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
 fn load_settings() {
+    if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
     if (load(0) != 24017) { return; }
     g_set_look = clamp_i64(load(1), 1, 5);
     g_set_inv = load(2) != 0 ? 1 : 0;
@@ -6291,7 +6446,7 @@ fn goal_update() {
 
 // the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
 fn goal_step() -> i64 {
-    if (g_lit != 0) { if (g_world != 0) { return wide_step(); } return 9; }
+    if (g_lit != 0) { if (g_world == 1) { return wide_step(); } return 9; }
     if (day_index() == 0 && night_level() >= 2) {
         if ((g_done & 32) == 0) { return 5; }
         return 6;
@@ -6396,7 +6551,7 @@ const DAY_TICKS: i64 = 43200;
 fn night_level() -> i64 {
     if (g_won != 0) { return 0; }
     let mut t: i64 = g_time % DAY_TICKS;
-    if (g_world != 0 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
+    if (g_world == 1 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
     if (t < 25200) { return 0; }
     if (t < 28800) { return ((t - 25200) * 15) / 3600; }
     if (t < 39600) { return 15; }
@@ -6441,7 +6596,11 @@ fn view_draw() {
     vox_spr(1, 1100, 2560, 4);
     vox_at(112 * 256 + 128, g_smoke_y + 2400, 87 * 256);
     vox_spr(1, 900, 2100, 4);
-    if (g_lit != 0) {
+    if (g_world == 1) {
+        for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
+            if (cairn_lit(k)) { vox_at(CAIRN_X[k] * 256 + 128, (CAIRN_GY[k] + 5) * 256, CAIRN_Z[k] * 256 + 128); vox_spr(2, 1500, 3400, 6); }
+        }
+    } else if (g_lit != 0) {
         vox_at(CX * 256 + 128, (BOWL_Y + 1) * 256, CZ * 256 + 128);
         vox_spr(2, 1500, 3400, 6);
         vox_at(24 * 256, 22 * 256, 40 * 256);
@@ -6503,7 +6662,7 @@ fn goal_line1(y: i64, step: i64) -> i64 {
     if (step == 6) { return text("LIVE UNTIL DAWN"); }
     if (step == 7) { return text("FIND AN EMBERSTONE"); }
     if (step == 8) { return text("SET IT IN THE BOWL"); }
-    if (g_world != 0 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
+    if (g_world == 1 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
     if (step == 10) { return text("CLIMB TO THE GREAT CAIRN"); }
     if (step == 11) { return text("HOLD THE FLAME UNTIL DAWN"); }
     if (step == 12) { return text("THE SUN HOLDS"); }
@@ -6526,7 +6685,7 @@ fn goal_line2(y: i64, step: i64) -> i64 {
         if (g_stk == 0) { return text("ON THE RIM: SELECT+DOWN AIMS, B PLACES"); }
         text("STAND ON THE RIM, AIM DOWN: "); return hint_place();
     }
-    if (g_world != 0 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
+    if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
     if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
     if (step == 11) { text("FLAME "); num(g_flame); return text("  LAMPS KEEP RIMERS OFF"); }
     if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
@@ -6534,6 +6693,7 @@ fn goal_line2(y: i64, step: i64) -> i64 {
 }
 
 fn draw_goal() {
+    if (g_world == 2) { return; }
     let step: i64 = goal_step();
     color(C_TEXT);
     let w1: i64 = goal_line1(0 - 30, step);
@@ -6541,7 +6701,7 @@ fn draw_goal() {
     rect(0, 0, w1 + 3, 9);
     color(C_STEEL);
     rect(0, 9, w1 + 3, 1);
-    color((step == 9 && g_world == 0) || step == 12 ? C_GOOD : C_TEXT);
+    color((step == 9 && g_world != 1) || step == 12 ? C_GOOD : C_TEXT);
     goal_line1(2, step);
     color(C_DIM);
     let w2: i64 = goal_line2(0 - 30, step);
@@ -6593,7 +6753,7 @@ fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
 }
 fn draw_marker() {
     let step: i64 = goal_step();
-    if ((step == 9 && g_world == 0) || step == 12) { return; }
+    if ((step == 9 && g_world != 1) || step == 12) { return; }
     marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT);
     // your bundle: a second marker, in frost
     let b: i64 = nearest_bundle();
@@ -6653,8 +6813,10 @@ fn draw_title() {
     cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
     textscale(1);
     ctext(38, C_BLAZE, "SURVIVE THE NIGHT");
-    ctext(47, C_TEXT, "DIG, MAKE, KEEP A FIRE");
     ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    // the three worlds: left and right choose
+    color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
+    if (g_world == 0) { ctext(47, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(47, C_TEXT, "WIDE ISLAND"); } else { ctext(47, C_TEXT, "BUILDER"); }
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
@@ -6684,6 +6846,7 @@ fn draw_save_corner() {
     else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
     else { otext(2, 2, C_FLAME, "NOT SAVED"); }
 }
+
 
 // --- end import: hud.ember ---
 // --- begin import: hud2.ember ---
@@ -6823,7 +6986,7 @@ fn draw_clock() {
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
-    if (g_world != 0) { color(C_DIM); text(" "); season_name(season()); }
+    if (g_world == 1) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
     else if (g_sleet != 0) { color(C_TIDE); text(" SLEET"); }
     else if (g_ashfall != 0) { color(C_FOG); text(" ASH"); }
@@ -6869,7 +7032,7 @@ fn draw_finale() {
     panel(10, 40, 140, 44);
     if (g_banner_k == 0) {
         ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
-        ctext(56, C_TEXT, g_world == 0 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
+        ctext(56, C_TEXT, g_world != 1 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
         ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
         ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
     } else if (g_banner_k == 4) {
@@ -6974,6 +7137,46 @@ fn draw_ledger_hint() {
     panel(4, 70, 152, 24);
     color(C_TEXT); cursor(8, 74); hint_l1(found);
     color(C_DIM); cursor(8, 83); hint_l2(found);
+}
+
+// ---- the ledger as the guide: page 1 the cairns, page 2 the year (left and right turn the page) ----
+global g_led_page: i64 = 0;
+fn led_cairn_row(y: i64, k: i64, name_c: i64) {
+    let lit: bool = cairn_lit(k);
+    otext(8, y, lit ? C_GOOD : C_TEXT, lit ? "X" : "-");
+    cursor(16, y); color(lit ? C_GOOD : C_TEXT);
+    if (k == 0) { text("COLD CAIRN"); } else if (k == 1) { text("FEN CAIRN"); } else if (k == 2) { text("TEETH CAIRN"); } else if (k == 3) { text("RIME CAIRN"); } else { text("GREAT CAIRN"); }
+    cursor(100, y); color(lit ? C_GOOD : C_DIM); text(lit ? "BURNS" : "COLD");
+    color(C_DIM); cursor(16, y + 8);
+    if (k == 0) { text("AN EMBERSTONE IN THE BOWL"); }
+    else if (k == 1) { if (((g_hint_seen >> H_FEN) & 1) != 0 || lit) { text("WET HANDS: CAUSEWAY, SLUICE, DRY"); } else { text("SOMEWHERE EAST ON THE ROAD"); } }
+    else if (k == 2) { if (((g_hint_seen >> H_TEETH) & 1) != 0 || lit) { text("WIND: SHUT ALL 4 SIDES, OR DAWN"); } else { text("SOMEWHERE SOUTH ON THE ROAD"); } }
+    else if (k == 3) { if (((g_hint_seen >> H_RIME) & 1) != 0 || lit) { text("WARM HANDS: FROST ICE, CAUSEWAY"); } else { text("FAR SOUTH-EAST, ROAD ON ROAD"); } }
+    else { if (((g_hint_seen >> H_PEAK) & 1) != 0 || lit) { text("ALL FOUR, THEN HOLD TO DAWN"); } else { text("THE PEAK IN THE MIDDLE"); } }
+}
+fn draw_ledger_cairns() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_AMBER, "THE CAIRNS");
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) { led_cairn_row(27 + k * 18, k, 0); }
+    color(C_STEEL); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
+}
+fn draw_ledger_year() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_AMBER, "THE YEAR");
+    let s: i64 = season();
+    cursor(8, 28); color(C_TEXT); text("YEAR "); num(year_no()); text("  DAY "); num((day_index() % 12) + 1); text(" OF 12  "); color(C_ACCENT); season_name(s);
+    cursor(8, 37); color(s == 0 ? C_GOOD : C_DIM); text("THAW: CROPS GROW TWICE AS FAST");
+    cursor(8, 45); color(s == 1 ? C_GOOD : C_DIM); text("ASH: DIM DAYS, KEEP A LIGHT");
+    cursor(8, 53); color(s == 2 ? C_GOOD : C_DIM); text("FROST: LONG NIGHTS, LAKES FREEZE");
+    cursor(8, 65); color(C_TEXT); text("TODAY: ");
+    if (g_gale != 0) { text("GALE"); } else if (g_sleet != 0) { text("SLEET"); } else if (g_ashfall != 0) { text("ASHFALL"); } else { text("CLEAR"); }
+    cursor(8, 77); color(C_DIM); text("ASHROOT: SOW NEAR A FIRE");
+    cursor(8, 85); text("CELLARCAP: SOW IN THE DARK");
+    cursor(8, 93); text("RIMEKALE: SOW IN THE COLD");
+    cursor(8, 101); text("A PICKED CROP GIVES A SEED");
+    color(C_STEEL); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }
 // --- end import: hud2.ember ---
 
@@ -7138,9 +7341,14 @@ fn world_tick(control: bool) {
             if (btnp(14)) { put_light(); }
             if (btnp(15)) { take_back(); }
             if (btn(16)) { g_drop_t += 1; } else { g_drop_t = 0; }
-            if (btnp(16)) { drop_selected(false); }
-            if (g_drop_t == 40) { drop_selected(true); }
-            if (btnp(17)) { if (!eat_selected()) { say(M_NOTHING); } }
+            if (g_world == 2) {
+                if (btnp(16)) { builder_cycle(0 - 1); }
+                if (btnp(17)) { builder_cycle(1); }
+            } else {
+                if (btnp(16)) { drop_selected(false); }
+                if (g_drop_t == 40) { drop_selected(true); }
+                if (btnp(17)) { if (!eat_selected()) { say(M_NOTHING); } }
+            }
         }
         let striking: bool = swing_tick(mine_held);
         if (!striking) { mine_tick(mine_held); } else { g_mprog = 0; }
@@ -7201,7 +7409,7 @@ fn tick() {
                 vox_base();
                 g_lt = 2;
                 // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
-                g_have_save = (g_new == 0 && blob_info(0, 0) == 2 && blob_info(0, 1) > V1_BYTES) ? 1 : 0;
+                g_have_save = (g_new == 0 && blob_info(g_world, 0) == 2 && blob_info(g_world, 1) > V1_BYTES) ? 1 : 0;
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
@@ -7220,6 +7428,9 @@ fn tick() {
         read_layout();
         draw_title();
         if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
+        // left and right: the three worlds (the island is laid again)
+        let wd: i64 = (btnp(1) || btnp(11)) ? 1 : ((btnp(0) || btnp(10)) ? 2 : 0);
+        if (wd != 0) { g_world = (g_world + wd) % 3; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
         if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_AMBER); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
@@ -7245,10 +7456,18 @@ fn tick() {
     // the ledger
     static_view();
     draw_hotbar();
-    draw_ledger();
-    if (btnp(2) || btnp(14)) { g_led_hint += 1; }
-    if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); }
-    draw_ledger_hint();
+    if (g_world == 1) {
+        if (btnp(1) || btnp(17)) { g_led_page = (g_led_page + 1) % 3; }
+        if (btnp(0) || btnp(16)) { g_led_page = (g_led_page + 2) % 3; }
+    } else { g_led_page = 0; }
+    if (g_led_page == 1) { draw_ledger_cairns(); }
+    else if (g_led_page == 2) { draw_ledger_year(); }
+    else {
+        draw_ledger();
+        if (btnp(2) || btnp(14)) { g_led_hint += 1; }
+        if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); }
+        draw_ledger_hint();
+    }
     if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
 }
 

@@ -227,3 +227,7 @@ global g_stat_used: i64 = 0;
 global g_aimc: i64 = 0 - 1;     // the creature under the crosshair within reach
 global g_save_req: i64 = 0;
 global g_drop_t: i64 = 0;
+
+// the Builder world flies
+global g_fly: i64 = 0;
+global g_fly_t: i64 = 0;

@@ -31,7 +31,7 @@ fn goal_update() {
 
 // the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
 fn goal_step() -> i64 {
-    if (g_lit != 0) { if (g_world != 0) { return wide_step(); } return 9; }
+    if (g_lit != 0) { if (g_world == 1) { return wide_step(); } return 9; }
     if (day_index() == 0 && night_level() >= 2) {
         if ((g_done & 32) == 0) { return 5; }
         return 6;

@@ -422,7 +422,7 @@ fn use_press() {
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
-    if (g_world != 0 && sow_selected()) { return true; }
+    if (g_world == 1 && sow_selected()) { return true; }
     return place_block();
 }
 global g_force_place: bool = false;
@@ -511,17 +511,18 @@ fn sow_wide(x: i64, z: i64) {
 fn sow_tick() {
     let total: i64 = g_wx * g_wz;
     if (g_sow >= total) { return; }
-    for (let mut k: i64 = 0; k < 128; k += 1) {
+    let per: i64 = g_world == 1 ? 64 : 128;
+    for (let mut k: i64 = 0; k < per; k += 1) {
         let i: i64 = g_sow + k;
         let x: i64 = i / g_wz;
         let z: i64 = i % g_wz;
-        if (g_world == 0) {
+        if (g_world != 1) {
             sow_at(x, z);
             sow_ore(x, z);
             if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
         } else { sow_wide(x, z); }
     }
-    g_sow += 128;
+    g_sow += per;
 }
 // afterwards, a few tries a minute near you keep the island growing
 fn regrow_tick() {

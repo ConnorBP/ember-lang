@@ -45,7 +45,7 @@ fn cairn_lit(k: i64) -> bool { return ((g_cairns >> k) & 1) != 0; }
 fn cairns_lit_n() -> i64 { let mut n: i64 = 0; for (let mut k: i64 = 0; k < 4; k += 1) { if (cairn_lit(k)) { n += 1; } } return n; }
 // the bowl at a cell, or -1 (only on the wide island, and the first cairn of the small isle)
 fn cairn_k_at(x: i64, y: i64, z: i64) -> i64 {
-    if (g_world == 0) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
+    if (g_world != 1) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
         if (x == CAIRN_X[k] && y == CAIRN_GY[k] + 4 && z == CAIRN_Z[k]) { return k; }
     }
@@ -99,7 +99,7 @@ fn cairn_placed(x: i64, y: i64, z: i64) {
     let k: i64 = cairn_k_at(x, y, z);
     if (k < 0) { return; }
     g_cn_msg = 0;
-    if (g_world == 0 || k == 0) { if (cairn_lit(0) == false) { light_cairn(); g_cairns = g_cairns | 1; } return; }
+    if (g_world != 1 || k == 0) { if (cairn_lit(0) == false) { light_cairn(); g_cairns = g_cairns | 1; } return; }
     cairn_try(k, false);
 }
 
@@ -184,7 +184,7 @@ fn last_spawn() {
 // ---- the Fen's pool ----
 const DRAIN_X0: i64 = 178;
 const DRAIN_Z0: i64 = 46;
-fn drain_start() { if (g_drain == 0 && g_world != 0) { g_drain = 1; g_drain_i = 0; say(M_DRAIN); } }
+fn drain_start() { if (g_drain == 0 && g_world == 1) { g_drain = 1; g_drain_i = 0; say(M_DRAIN); } }
 // two columns of the pool's square a tick, water to air from the top down
 fn drain_tick() {
     if (g_drain == 0) { return; }
@@ -230,9 +230,9 @@ fn cairn_msg_text(m: i64) -> i64 {
 
 // every tick: the waiting stones, the long night, the drain, the ice
 fn cairns_tick() {
-    if (g_world == 0) { return; }
+    if (g_world != 1) { return; }
     if (g_drain == 1) { drain_tick(); }
-    if (g_world == 1 || g_world == 2) { ice_tick(); }
+    ice_tick();
     if ((g_time % 20) == 3) {
         for (let mut k: i64 = 1; k < NCAIRN; k += 1) {
             if (!cairn_lit(k) && vox_get(cairn_bx(k), cairn_by(k), cairn_bz(k)) == B_STONE) { cairn_try(k, false); }
@@ -274,7 +274,7 @@ fn reset_cairns() {
 }
 // is a lit cairn within four blocks of a cell? it warms like a hearth
 fn cairn_warm_near(x: i64, z: i64) -> bool {
-    if (g_world == 0) { return g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4; }
+    if (g_world != 1) { return g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4; }
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
         if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 4 && abs_i64(z - CAIRN_Z[k]) <= 4) { return true; }
     }
@@ -290,4 +290,21 @@ fn last_think(i: i64) -> bool {
     c_walk(i, cairn_bx(4) * 256 + 128, cairn_bz(4) * 256 + 128, c_speed(K_RIMER), true);
     c_step(i);
     return true;
+}
+
+// ---- the Builder world: every block, no cold, no creatures, flying ----
+const NBUILD: i64 = 42;
+const BUILD_IDS: i64[42] = [1, 2, 3, 4, 6, 7, 8, 12, 13, 14, 16, 18, 19, 20, 21, 24, 26, 27, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 9, 11, 15, 17, 25, 31, 22, 23, 28, 29, 45];
+fn builder_fill() {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = BUILD_IDS[i]; g_inv_n[i] = STACK; }
+    for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 2; g_edge[k] = 99999; }
+    g_fly = 0; g_fly_t = 0;
+}
+// the selected slot shows the next (or the last) block of the whole palette
+fn builder_cycle(d: i64) {
+    let cur: i64 = g_inv_id[g_sel];
+    let mut j: i64 = 0;
+    for (let mut i: i64 = 0; i < NBUILD; i += 1) { if (BUILD_IDS[i] == cur) { j = i; } }
+    let n: i64 = BUILD_IDS[(j + d + NBUILD) % NBUILD];
+    g_inv_id[g_sel] = n; g_inv_n[g_sel] = STACK;
 }

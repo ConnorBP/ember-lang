@@ -134,7 +134,7 @@ fn draw_clock() {
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
-    if (g_world != 0) { color(C_DIM); text(" "); season_name(season()); }
+    if (g_world == 1) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
     else if (g_sleet != 0) { color(C_TIDE); text(" SLEET"); }
     else if (g_ashfall != 0) { color(C_FOG); text(" ASH"); }
@@ -180,7 +180,7 @@ fn draw_finale() {
     panel(10, 40, 140, 44);
     if (g_banner_k == 0) {
         ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
-        ctext(56, C_TEXT, g_world == 0 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
+        ctext(56, C_TEXT, g_world != 1 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
         ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
         ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
     } else if (g_banner_k == 4) {
@@ -285,4 +285,44 @@ fn draw_ledger_hint() {
     panel(4, 70, 152, 24);
     color(C_TEXT); cursor(8, 74); hint_l1(found);
     color(C_DIM); cursor(8, 83); hint_l2(found);
+}
+
+// ---- the ledger as the guide: page 1 the cairns, page 2 the year (left and right turn the page) ----
+global g_led_page: i64 = 0;
+fn led_cairn_row(y: i64, k: i64, name_c: i64) {
+    let lit: bool = cairn_lit(k);
+    otext(8, y, lit ? C_GOOD : C_TEXT, lit ? "X" : "-");
+    cursor(16, y); color(lit ? C_GOOD : C_TEXT);
+    if (k == 0) { text("COLD CAIRN"); } else if (k == 1) { text("FEN CAIRN"); } else if (k == 2) { text("TEETH CAIRN"); } else if (k == 3) { text("RIME CAIRN"); } else { text("GREAT CAIRN"); }
+    cursor(100, y); color(lit ? C_GOOD : C_DIM); text(lit ? "BURNS" : "COLD");
+    color(C_DIM); cursor(16, y + 8);
+    if (k == 0) { text("AN EMBERSTONE IN THE BOWL"); }
+    else if (k == 1) { if (((g_hint_seen >> H_FEN) & 1) != 0 || lit) { text("WET HANDS: CAUSEWAY, SLUICE, DRY"); } else { text("SOMEWHERE EAST ON THE ROAD"); } }
+    else if (k == 2) { if (((g_hint_seen >> H_TEETH) & 1) != 0 || lit) { text("WIND: SHUT ALL 4 SIDES, OR DAWN"); } else { text("SOMEWHERE SOUTH ON THE ROAD"); } }
+    else if (k == 3) { if (((g_hint_seen >> H_RIME) & 1) != 0 || lit) { text("WARM HANDS: FROST ICE, CAUSEWAY"); } else { text("FAR SOUTH-EAST, ROAD ON ROAD"); } }
+    else { if (((g_hint_seen >> H_PEAK) & 1) != 0 || lit) { text("ALL FOUR, THEN HOLD TO DAWN"); } else { text("THE PEAK IN THE MIDDLE"); } }
+}
+fn draw_ledger_cairns() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_AMBER, "THE CAIRNS");
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) { led_cairn_row(27 + k * 18, k, 0); }
+    color(C_STEEL); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
+}
+fn draw_ledger_year() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_AMBER, "THE YEAR");
+    let s: i64 = season();
+    cursor(8, 28); color(C_TEXT); text("YEAR "); num(year_no()); text("  DAY "); num((day_index() % 12) + 1); text(" OF 12  "); color(C_ACCENT); season_name(s);
+    cursor(8, 37); color(s == 0 ? C_GOOD : C_DIM); text("THAW: CROPS GROW TWICE AS FAST");
+    cursor(8, 45); color(s == 1 ? C_GOOD : C_DIM); text("ASH: DIM DAYS, KEEP A LIGHT");
+    cursor(8, 53); color(s == 2 ? C_GOOD : C_DIM); text("FROST: LONG NIGHTS, LAKES FREEZE");
+    cursor(8, 65); color(C_TEXT); text("TODAY: ");
+    if (g_gale != 0) { text("GALE"); } else if (g_sleet != 0) { text("SLEET"); } else if (g_ashfall != 0) { text("ASHFALL"); } else { text("CLEAR"); }
+    cursor(8, 77); color(C_DIM); text("ASHROOT: SOW NEAR A FIRE");
+    cursor(8, 85); text("CELLARCAP: SOW IN THE DARK");
+    cursor(8, 93); text("RIMEKALE: SOW IN THE COLD");
+    cursor(8, 101); text("A PICKED CROP GIVES A SEED");
+    color(C_STEEL); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }

@@ -182,7 +182,7 @@ fn spawn_tick() {
     let night: bool = night_level() >= 6;
     let d: i64 = day_index();
     if (d != g_rim_day) { g_rim_day = d; g_rim_used = 0; }
-    let quiet: bool = g_diff == 0;
+    let quiet: bool = g_diff == 0 || g_world == 2;
     let hc: i64 = c_count(true);
     // the cold ones: from dusk, at once 1 + the number of nights (at most 6), the night's whole count 5 and two more each night
     if (night && !quiet && hc < 8) {
