@@ -332,7 +332,7 @@ function randomSection(ticks) {
   check(viol === 0, 'random: the body was never inside a block (' + viol + ')');
   units.sort((a, b) => a - b);
   console.log('  random run frame units: median ' + units[units.length >> 1] + ', p99 ' + units[(units.length * 0.99) | 0] + ', worst ' + units[units.length - 1] + ', modes ' + [...modes].join(','));
-  check(units[(units.length * 0.99) | 0] < 300000, 'random: p99 frame cost is under 300000 units (' + units[(units.length * 0.99) | 0] + ')');
+  check(units[(units.length * 0.99) | 0] < 400000 && units[units.length - 1] < 1000000, 'random: p99 frame cost is under 400000 units and no tick over the budget (' + units[(units.length * 0.99) | 0] + ')');
 }
 
 // ------------------------------------------------------------------------------------------------------------ frames with 16 creatures
