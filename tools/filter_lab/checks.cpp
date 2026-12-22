@@ -589,6 +589,45 @@ void check_nonosc(SpecCtx& c, const Directive& d, CheckResult& r) {
     }
 }
 
+// ---------------------------------------------------------------- decay
+// A single-sample impulse of `kick` into a filter that then gets silence must decay: the last `tail` seconds of a
+// `seconds` run stay below `max_db` dBFS (a filter that latches into a full-level oscillation fails by 100 dB or more),
+// and every output sample is finite. Unlike `nonosc` it does not time the ring, so it holds at the cutoffs where the
+// bilinear step stretches the decay (and, for Drive 1, at kicks that reach the integrators' saturators).
+void check_decay(SpecCtx& c, const Directive& d, CheckResult& r) {
+    std::string err;
+    auto combos = expand_params(c, d, {}, err);
+    if (combos.empty()) { fail(r, "setup", err); return; }
+    std::vector<double> kicks;
+    for (auto& w : split(d.get("kick", "1"), ',')) { double v; if (!parse_double(w, v)) { fail(r, "setup", "bad kick="); return; } kicks.push_back(v); }
+    const double secs = num(d, "seconds", 1.5), tail = num(d, "tail", 0.25), max_db = num(d, "max_db", -100);
+    for (auto rate : rates_for(c, d)) {
+        const double fs = double(rate);
+        for (auto& cb : combos) for (double kick : kicks) {
+            ParamMap pm = merged(c, cb.p);
+            const std::string label = fmt("fs=%lld kick=%g ", (long long)rate, kick) + cb.label;
+            const std::int64_t frames = std::int64_t(secs * fs), t0 = frames - std::int64_t(tail * fs);
+            std::vector<double> in(std::size_t(frames), 0.0);
+            in[0] = double(float(kick));
+            RunOpts o; o.rate = rate; o.channels = 1; o.ftz = !c.no_ftz;
+            RunResult rr = run_filter(c.filter, in, frames, pm, o);
+            if (!rr.ok) { fail(r, label, rr.err); continue; }
+            double pk = 0, all = 0;
+            bool finite = true;
+            for (std::int64_t i = 0; i < frames; ++i) {
+                const double v = rr.out[std::size_t(i)];
+                if (!std::isfinite(v)) { finite = false; continue; }
+                all = std::max(all, std::abs(v));
+                if (i >= t0) pk = std::max(pk, std::abs(v));
+            }
+            const double db = 20.0 * std::log10(std::max(pk, 1e-300));
+            add(r, finite && db <= max_db, label,
+                fmt("last %.2f s peak %.1f dBFS (run peak %.3f)%s", tail, db, all, finite ? "" : ", non-finite output"),
+                fmt("<= %g dBFS after %g s of silence", max_db, secs));
+        }
+    }
+}
+
 // ---------------------------------------------------------------- compress
 // The resonance peak must lose gain as the level rises (the saturators compress it).
 void check_compress(SpecCtx& c, const Directive& d, CheckResult& r) {
@@ -1283,7 +1322,7 @@ const std::map<std::string, CheckFn>& check_table() {
         {"glide", check_glide}, {"blocks", check_blocks}, {"precision", check_precision},
         {"channels", check_channels}, {"reload", check_reload}, {"rate_change", check_rate_change},
         {"latency", check_latency}, {"cpu", check_cpu},
-        {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"compress", check_compress}, {"contrast", check_contrast},
+        {"selfosc", check_selfosc}, {"nonosc", check_nonosc}, {"decay", check_decay}, {"compress", check_compress}, {"contrast", check_contrast},
         {"alias", check_alias}, {"nlref", check_nlref}, {"nonfinite", check_nonfinite},
     };
     return t;

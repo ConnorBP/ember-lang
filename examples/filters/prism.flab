@@ -23,15 +23,33 @@ check resonance signal=ms Mode=0 Morph=0 Cutoff=1000 Resonance=0.6,0.8,0.95 tol_
 check nonosc    Mode=0 Morph=0 Resonance=1 Cutoff=500,3000
 check compress  spectrum=pink Mode=1 Cutoff=1000 Resonance=1 min_db=3
 check thd       Quality=1 Resonance=0.2 Cutoff=1000 f=125 level=-24 max=-60
-# Drive 1 is +4 dB into the loop (the core's FX_DRIVE_DB). Before the fix it was +24 dB and this point read -3.5 dB (Quality 0) and -18 dB
-# (Quality 1) against the circuit's own -84.7 dB / -151 dB: the trapezoidal step could not follow a saturator crossed within one sample.
+# Drive 1 is +4 dB into the loop (the core's FX_DRIVE_DB). The core's step is the discrete-gradient form of the trapezoid (see
+# parts/prism.core.ember): it cannot latch and it does not make junk when a signal crosses the flat-topped saturators within one
+# sample. The former plain-trapezoid step read -3.5 dB (Quality 0) and -18 dB (Quality 1) of non-harmonic energy at this point against
+# the circuit's -84.7 dB / -151 dB, and left Quality 0 oscillating at full level for ever after one click at a high Cutoff.
 check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-60
-# large-signal ground truth: the circuit's ODE integrated by RK4 (tools/filter_lab/ref_ode.cpp), same drive. Quality 0 at Cutoff 6000 (fs/8) is
-# not gated: the trapezoid's warping puts the harmonics on the resonance differently (peak -35%, fundamental -3.4 dB); Cutoff 3000 is the same ratio as Quality 1 at 6000.
+# large-signal ground truth: the circuit's ODE integrated by RK4 (tools/filter_lab/ref_ode.cpp), same drive.
 check nlref     Quality=1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
 check nlref     Quality=0 Mode=0 Cutoff=3000 Resonance=0.7 Drive=1 f=1250 level=0
 check nlref     Quality=1 Mode=0 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
 check nlref     Quality=1 Mode=1 Cutoff=2000 Resonance=0.5 Drive=1 f=500 level=0
+# high cutoffs (12000 to 15000) and input above 0 dBFS (a float host can deliver it). Quality 0 is gated at +3 dBFS, Quality 1 up to +12.
+# Not gated, with the reason (plan section 10): at 0 dBFS the circuit itself has two stable responses at Cutoff fs_int/8 to fs_int/4
+# (a jump resonance: an abrupt start lands on the high branch, a level ramp on the low one; the script sits on the low one, as the ramped
+# circuit does), so Quality 0 Cutoff 6000 and 12000 and Quality 1 Cutoff 12000 at 0 dBFS compare two valid branches; and Quality 0 at
+# +6 dBFS and up reads the peak 34 to 70 percent high, which is the bilinear rule's slew (tan(theta)/theta, theta = pi fc / fs_int:
+# 1.27 at fs/4), the price of the exact cutoff; Quality 1 Cutoff 15000 above 0 dBFS reads -49 to -47 dB of non-harmonic energy against a -50 gate.
+[full] check nlref     Quality=0 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=3
+[full] check nlref     Quality=0 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=3
+check nlref     Quality=0 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=3
+[full] check nlref     Quality=1 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=6
+check nlref     Quality=1 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=12
+check nlref     Quality=1 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=3
+[full] check nlref     Quality=1 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=12
+check nlref     Quality=1 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=0
+# a click into silence must die away at every Cutoff up to 20000 (the plain trapezoid latched into a full-level oscillation here)
+check decay     rates=44100,48000 Quality=0,1 Mode=0 Resonance=1 Drive=0,1 Cutoff=1000,6000,12000,14000,16000,18000,20000 kick=1,4 max_db=-100
+[full] check decay     rates=44100,48000 Quality=0,1 Mode=0 Resonance=0.7 Drive=0,1 Cutoff=13000,15000,17000,19000 kick=0.5,30 max_db=-100
 check nonfinite Quality=0,1
 check dc        max_dbfs=-80
 check stability seconds=2 peak_max=48

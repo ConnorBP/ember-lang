@@ -1,0 +1,17 @@
+# m_trapezoid_prism: Prism as it was before the discrete-gradient step (examples/filters/prism_vst.ember at commit 5171658): the plain
+# trapezoidal step with secant gains and a corrector pass, Drive bounded to +4 dB. A click leaves Quality 0 oscillating at full level for
+# ever at a high Cutoff (the circuit and Quality 1 decay), and hot input makes non-harmonic junk. `decay` and `nlref` must fail; the small-signal
+# response, which the step does not change, and the block invariance still pass.
+filter m_trapezoid_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect decay FAIL
+expect nlref FAIL
+check decay     rates=44100,48000 Quality=0,1 Mode=0 Resonance=1 Drive=0,1 Cutoff=12000,16000,18000,20000 kick=1,4 max_db=-100
+check nlref     Quality=0 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=12
+check nlref     Quality=1 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=12
+check nlref     Quality=1 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=0
+check response  signal=ms Mode=0 Cutoff=1000,5000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check blocks
