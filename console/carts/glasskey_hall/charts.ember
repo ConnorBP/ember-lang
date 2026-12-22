@@ -13,6 +13,7 @@ global g_k_ink: i64 = 0;         // ink keys (hold heads count), glass keys, hol
 global g_k_glass: i64 = 0;
 global g_k_tails: i64 = 0;
 global g_k_base: i64 = 0;        // steps parsed so far
+global g_k_last: i64 = 0;        // the step of the last ink key
 global g_k_first: i64 = 0;       // the step of the first ink key
 global g_k_hint_ink: i64 = 0;    // the step of the first ink key, glass key, hold head and chord (for the first-song hints), -1 none
 global g_k_hint_glass: i64 = -1;
@@ -35,6 +36,7 @@ fn chart_reset() {
     g_k_tails = 0;
     g_k_base = 0;
     g_k_first = 99999;
+    g_k_last = -1;
     g_k_hint_ink = -1;
     g_k_hint_glass = -1;
     g_k_hint_hold = -1;
@@ -66,6 +68,7 @@ fn chart_row(lane: i64, base: i64, s: u8[]) -> i64 {
             if (c == 120 || c == 104) {
                 tl[at] = (v | (1 << sh)) as u8;
                 g_k_ink += 1;
+                if (at > g_k_last) { g_k_last = at; }
                 if (at < g_k_first) { g_k_first = at; g_k_hint_lane = lane; }
                 if (c == 104 && g_k_nh < 24) {
                     hh[lane] = g_k_nh;

@@ -265,7 +265,8 @@ fn kp_press(lane: i64) {
         if (g_k_crack >= PANES) { kp_fail(2); }
     } else if (near) {
         kp_pop(lane, 5);
-    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR) {
+    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR && g_k_rt <= g_k_last * tps + g_off + WIN_GOOD) {
+        // strays count from the first key until the last ink key's window has closed: the keyless outro is free
         g_k_stray += 1;
         kp_pop(lane, 6);
         sfx_stray();

@@ -6,6 +6,8 @@
 fn mode_enter(m: i64, arg: i64) {
     if (g_fade_t > 0) { return; }
     in_disarm();
+    // every song cleared and the ending unseen: the song list gives way to the ending, so it is never lost by leaving a result card
+    if (m == M_SONGS && sv_ncleared() == NSONGS && sv_field(SAV_PROGRESS, 5, 1) == 0) { m = M_ENDING; }
     g_next_mode = m;
     g_next_arg = arg;
     g_fade_t = 1;

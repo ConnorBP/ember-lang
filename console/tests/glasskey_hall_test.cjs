@@ -352,6 +352,22 @@ function leadModel(m) {
     check(g2.st.ph === 5 && g2.st.stars === 3, 'with OFFSET +7 a player on a +7 tick output lag still earns three stars');
   }
 
+  // strays after the last ink key are free: a perfect song 1 followed by mashing in its keyless outro still clears
+  {
+    const m = models[0], g = freshAt(0);
+    const lastRt = Math.max(...m.tl.keys.filter((k) => k.kind === 'ink').map((k) => k.s * m.tps + (k.tail || 0) * m.tps)) + 20;
+    const sched = schedule(m, 0, { rng: lcg(5), miss: 0 });
+    playOut(g, sched, { extra: (nrt) => (nrt > lastRt + 30 && (nrt >> 1) % 2 === 0 ? 15 | 48 : 0) });
+    check(g.st.ph === 5 && g.st.stray === 0, 'mashing in the keyless outro neither strays nor fails a perfect song (ph ' + g.st.ph + ' stray ' + g.st.stray + ')');
+  }
+  // all four cleared and the ending unseen: the song list gives way to the ending; once seen the list stays
+  for (const [bits, mode] of [[31, 4], [63, 2]]) {
+    S.start(inst, { audio: false, saves: lib.validBlock({ 1: bits }) });
+    const g = new Game(S); g.st = S.tick(0);
+    g.ticks(0, 5); g.press(A); g.settle(); g.ticks(0, 3);
+    check(g.st.mode === mode, 'progress ' + bits + ': continue lands on mode ' + mode + ' (' + g.st.mode + ')');
+  }
+
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');
   {

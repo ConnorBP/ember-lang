@@ -387,27 +387,40 @@ fn kd_result_card() {
     } else {
         ui_text_c(g_k_fail == 2 ? "THE GLASS SHATTERED" : (g_k_fail == 1 ? "THE HALL FELL SILENT" : "NOT QUITE ENOUGH"), 21, FLAME);
         kd_song_title_c(g_song, 30, FROST);
-        ui_text_c(g_k_fail == 3 ? "TOO MANY MISSES" : "TRY AGAIN", 41, FOG);
+        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : "TRY AGAIN", 41, FOG);
     }
     color(FROST);
-    cursor(28, 54);
+    cursor(28, 50);
     text("SCORE ");
     num(g_k_score);
     if (clear && g_k_newbest) {
         color(GLOW);
-        cursor(98, 54);
+        cursor(98, 50);
         text("NEW BEST");
     }
-    kd_num_row("BRIGHT ", g_k_bright, 28, 64, GLOW);
-    kd_num_row("GOOD ", g_k_good, 82, 64, AMBER);
-    kd_num_row("MISS ", g_k_miss, 28, 72, FOG);
-    kd_num_row("CRACKS ", g_k_crack, 82, 72, FROST);
-    kd_num_row("COMBO ", g_k_maxc, 28, 80, FROST);
-    kd_num_row("ACCURACY ", g_k_acc, 70, 80, FROST);
+    kd_num_row("BRIGHT ", g_k_bright, 28, 58, GLOW);
+    kd_num_row("GOOD ", g_k_good, 82, 58, AMBER);
+    kd_num_row("MISS ", g_k_miss, 28, 66, FOG);
+    kd_num_row("CRACKS ", g_k_crack, 82, 66, FROST);
+    kd_num_row("COMBO ", g_k_maxc, 28, 74, FROST);
+    kd_num_row("ACC ", g_k_acc, 82, 74, FROST);
     text("%");
-    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 96, g_k_row == 0);
-    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 106, g_k_row == 1);
-    ui_text_c("B: SONG LIST", 117, STEEL);
+    // the real clear rule: keys hit against keys needed, strays counting double in the denominator
+    if (clear || g_k_fail == 3) {
+        let hits: i64 = g_k_bright + g_k_good;
+        let need: i64 = (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
+        kd_num_row("KEYS ", hits, 28, 83, hits >= need ? GLOW : FLAME);
+        color(FOG);
+        text("/NEED ");
+        color(FROST);
+        num(need);
+    }
+    kd_num_row("STRAYS ", g_k_stray, 28, 91, g_k_stray > 0 ? AMBER : FOG);
+    color(FOG);
+    text(" COUNT 2X");
+    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
+    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
+    ui_text_c("B: SONG LIST", 120, STEEL);
 }
 
 fn kp_draw() {

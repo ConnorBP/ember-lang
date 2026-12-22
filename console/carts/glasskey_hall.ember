@@ -1055,6 +1055,7 @@ global g_k_ink: i64 = 0;         // ink keys (hold heads count), glass keys, hol
 global g_k_glass: i64 = 0;
 global g_k_tails: i64 = 0;
 global g_k_base: i64 = 0;        // steps parsed so far
+global g_k_last: i64 = 0;        // the step of the last ink key
 global g_k_first: i64 = 0;       // the step of the first ink key
 global g_k_hint_ink: i64 = 0;    // the step of the first ink key, glass key, hold head and chord (for the first-song hints), -1 none
 global g_k_hint_glass: i64 = -1;
@@ -1077,6 +1078,7 @@ fn chart_reset() {
     g_k_tails = 0;
     g_k_base = 0;
     g_k_first = 99999;
+    g_k_last = -1;
     g_k_hint_ink = -1;
     g_k_hint_glass = -1;
     g_k_hint_hold = -1;
@@ -1108,6 +1110,7 @@ fn chart_row(lane: i64, base: i64, s: u8[]) -> i64 {
             if (c == 120 || c == 104) {
                 tl[at] = (v | (1 << sh)) as u8;
                 g_k_ink += 1;
+                if (at > g_k_last) { g_k_last = at; }
                 if (at < g_k_first) { g_k_first = at; g_k_hint_lane = lane; }
                 if (c == 104 && g_k_nh < 24) {
                     hh[lane] = g_k_nh;
@@ -1570,7 +1573,8 @@ fn kp_press(lane: i64) {
         if (g_k_crack >= PANES) { kp_fail(2); }
     } else if (near) {
         kp_pop(lane, 5);
-    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR) {
+    } else if (g_k_rt >= g_k_first * tps + g_off - WIN_NEAR && g_k_rt <= g_k_last * tps + g_off + WIN_GOOD) {
+        // strays count from the first key until the last ink key's window has closed: the keyless outro is free
         g_k_stray += 1;
         kp_pop(lane, 6);
         sfx_stray();
@@ -2207,27 +2211,40 @@ fn kd_result_card() {
     } else {
         ui_text_c(g_k_fail == 2 ? "THE GLASS SHATTERED" : (g_k_fail == 1 ? "THE HALL FELL SILENT" : "NOT QUITE ENOUGH"), 21, FLAME);
         kd_song_title_c(g_song, 30, FROST);
-        ui_text_c(g_k_fail == 3 ? "TOO MANY MISSES" : "TRY AGAIN", 41, FOG);
+        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : "TRY AGAIN", 41, FOG);
     }
     color(FROST);
-    cursor(28, 54);
+    cursor(28, 50);
     text("SCORE ");
     num(g_k_score);
     if (clear && g_k_newbest) {
         color(GLOW);
-        cursor(98, 54);
+        cursor(98, 50);
         text("NEW BEST");
     }
-    kd_num_row("BRIGHT ", g_k_bright, 28, 64, GLOW);
-    kd_num_row("GOOD ", g_k_good, 82, 64, AMBER);
-    kd_num_row("MISS ", g_k_miss, 28, 72, FOG);
-    kd_num_row("CRACKS ", g_k_crack, 82, 72, FROST);
-    kd_num_row("COMBO ", g_k_maxc, 28, 80, FROST);
-    kd_num_row("ACCURACY ", g_k_acc, 70, 80, FROST);
+    kd_num_row("BRIGHT ", g_k_bright, 28, 58, GLOW);
+    kd_num_row("GOOD ", g_k_good, 82, 58, AMBER);
+    kd_num_row("MISS ", g_k_miss, 28, 66, FOG);
+    kd_num_row("CRACKS ", g_k_crack, 82, 66, FROST);
+    kd_num_row("COMBO ", g_k_maxc, 28, 74, FROST);
+    kd_num_row("ACC ", g_k_acc, 82, 74, FROST);
     text("%");
-    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 96, g_k_row == 0);
-    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 106, g_k_row == 1);
-    ui_text_c("B: SONG LIST", 117, STEEL);
+    // the real clear rule: keys hit against keys needed, strays counting double in the denominator
+    if (clear || g_k_fail == 3) {
+        let hits: i64 = g_k_bright + g_k_good;
+        let need: i64 = (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
+        kd_num_row("KEYS ", hits, 28, 83, hits >= need ? GLOW : FLAME);
+        color(FOG);
+        text("/NEED ");
+        color(FROST);
+        num(need);
+    }
+    kd_num_row("STRAYS ", g_k_stray, 28, 91, g_k_stray > 0 ? AMBER : FOG);
+    color(FOG);
+    text(" COUNT 2X");
+    ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
+    ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
+    ui_text_c("B: SONG LIST", 120, STEEL);
 }
 
 fn kp_draw() {
@@ -2784,6 +2801,8 @@ fn ending_draw() {
 fn mode_enter(m: i64, arg: i64) {
     if (g_fade_t > 0) { return; }
     in_disarm();
+    // every song cleared and the ending unseen: the song list gives way to the ending, so it is never lost by leaving a result card
+    if (m == M_SONGS && sv_ncleared() == NSONGS && sv_field(SAV_PROGRESS, 5, 1) == 0) { m = M_ENDING; }
     g_next_mode = m;
     g_next_arg = arg;
     g_fade_t = 1;
