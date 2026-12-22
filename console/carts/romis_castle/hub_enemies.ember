@@ -1,7 +1,7 @@
 // ROMI'S CASTLE - the hub's seven enemy kinds (plan 2.5). No `rnd` anywhere and no global clock: every timer is room-local (a room's entities
 // are spawned fresh on entry, so a Kite's phase, an Inkspout's drip and a Guard's patrol start the same way on every visit).
 // Each kind has its own step function taking the entity views (plan 9.7); hub_enemies_tick only dispatches. Foes hurt on contact; a dash (and its afterglow) does
-// 1 damage to the foe it touches instead; a Hush veil and a spike bounce Romi back (hub_hazard_tick).
+// 1 damage to the foe it touches instead; a spike bounces Romi back (hub_hazard_tick), and so does a Hush veil once Dash is owned.
 
 const HUB_SINE: i64[31] = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12];
 
@@ -38,15 +38,15 @@ fn hub_bolt_box(j: i64, k: i64, bx: i64, by: i64) -> bool {
     return bx >= enx && bx < enx + HUB_EW[k] && by < ey[j] + HUB_EH[k];
 }
 
-// a bolt meets foe j: a Guard takes it only while its spear is stuck (I1), a Rattlekey in the air glances it off, anything else takes 1 damage
+// a bolt meets foe j: a Guard takes it only while its spear is stuck (I1), a Rattlepot in the air glances it off, anything else takes 1 damage
 fn hub_bolt_hit(j: i64, k: i64) {
     let ez: i64[] = g_hub_ez[..];
     if (k == EK_GUARD && ez[j] != 3) {      // a Thimble Guard takes damage only while its spear is stuck (I1): any other bolt clinks off, and the toast says what to do
         sfx_clink();
-        if (g_hub_msg_t == 0) { hub_msg(g_hub_eyf[j] > 0 ? 8 : 7); }      // a clink on a red (alarmed) guard says to wait; on any other, to let it strike
+        if (g_hub_msg_t == 0 || (g_hub_msg == 7 && g_hub_guard_re == 1)) { hub_msg(7 + g_hub_guard_re); }
         return;
     }
-    if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
+    if (k == EK_POT && ez[j] != 0) {      // a Rattlepot in the air glances a bolt off
         sfx_clink();
         return;
     }
@@ -86,17 +86,13 @@ fn hub_walk_step(i: i64, v: i64, w: i64, h: i64, ex: i64[], ey: i64[], ev: i64[]
     ex[i] = nx;
 }
 
-// the Thimble Guard (plan 2.5). ez: 0 patrol, 1 guard (the tell: shield raised and shining, spear drawn back), 2 thrust, 3 stuck (its spear in the floor, shield down:
-// the opening), 4 recover (it steps back its lunge, looking as on patrol); et: the ticks left of the state; eyf: the ticks left of its alarm (red shield, flashing
-// for its first GUARD_BANG ticks). Every tell is GUARD_TELL ticks long and looks the same, so the rhythm a player learns from the first one holds.
-// Patrol: it faces Romi within GUARD_LOOK px at any height (keeping that facing to GUARD_LOOK + 8 px and while Romi is over it), steps toward Romi on its row
-// within GUARD_FACE px (never past its limits), backs up to its post when a lunge has carried it out, and otherwise walks its patrol (ew is its heading).
-// On its row within GUARD_SEE px it raises its shield for GUARD_TELL ticks, then lunges GUARD_LUNGE sub-px a tick for GUARD_THRUST ticks with its spear out; the spear
-// then sticks in the floor for GUARD_OPEN ticks (a flash and a thunk): the only time a bolt hurts it. Then it recovers for GUARD_REST ticks (stepping back its lunge
-// first), tells and thrusts again, or patrols if Romi is out of sight.
-// It sees every sparkle cast within GUARD_SIGHT px of it (any height), except while its spear is stuck, or out on a thrust that will stick: its shield flashes and it is
-// alarmed (red shield) for GUARD_HIDE ticks, and a cast it sees while alarmed starts the alarm again. An alarmed guard still attacks, but its spear does not stick
-// (a quick jab: no opening). A hit alarms it too. Nothing else is hidden: no rule depends on where Romi walks to.
+// the Thimble Guard (plan 2.5). ez: 0 patrol, 1 guard (the tell: shield raised, spear drawn back), 2 thrust, 3 stuck (spear in the floor, shield down: the
+// opening), 4 recover; et: ticks left of the state; eyf: ticks left of its alarm (red shield). Every tell is GUARD_TELL ticks, so the rhythm holds.
+// Patrol: it faces Romi within GUARD_LOOK px, steps toward Romi on its row within GUARD_FACE px (never past its limits), backs up to its post after a lunge,
+// else walks its patrol (ew is its heading). On its row within GUARD_SEE px it tells, lunges for GUARD_THRUST ticks, then its spear sticks for GUARD_OPEN
+// ticks: the only time a bolt hurts it. It recovers for GUARD_REST ticks, then tells again, or patrols if Romi is out of sight.
+// It sees every cast within GUARD_SIGHT px (any height) except while its spear is stuck or about to stick: it is alarmed (red shield) for GUARD_HIDE ticks and
+// its spear does not stick (a quick jab: no opening). A hit alarms it too. No rule depends on where Romi walks to.
 fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], eyf: i64[], ew: i64[]) {
     // every branch is its own small function: a call pays for every slot of its callee's frame, and this runs for each guard every tick
     let st: i64 = ez[i];
@@ -115,7 +111,7 @@ fn hub_guard_step(i: i64, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[],
 
 // a cast this tick: seen within GUARD_SIGHT px, except while its spear is stuck or out on a thrust that will stick (its own function: the check runs only on a cast tick)
 fn hub_guard_saw(i: i64, adx: i64, st: i64, eyf: i64[]) {
-    if (adx <= GUARD_SIGHT && st != 3 && (st != 2 || eyf[i] > 0)) { eyf[i] = GUARD_HIDE; }
+    if (adx <= GUARD_SIGHT && st != 3 && (st != 2 || eyf[i] > 0)) { if (eyf[i] > 0) { g_hub_guard_re = 1; } eyf[i] = GUARD_HIDE; }
 }
 
 // is Romi on the row of a guard whose top is at y (feet within 6 px of its feet)? (asked on patrol and at the end of a state, not every tick)
@@ -200,8 +196,8 @@ fn hub_guard_next(i: i64, st: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[]) {
     }
 }
 
-// a Thimble Guard is a body Romi cannot walk through: when Romi's box overlaps its box (a hop over it clears it only where the room is tall enough), Romi is put flush against the side Romi is on
-// (unless that spot is solid). In H2 the guard stands in a tunnel two tiles high, so the way on is the fight. In L4 the guards stand in open air on the stack tops; the route climbs past the safe stack's guard and need not fight it.
+// a Thimble Guard is a body Romi cannot walk through: when the boxes overlap Romi is put flush against the side Romi is on (unless that spot is solid).
+// In H2 the guard stands in a two-tile tunnel, so the way on is the fight; in L4 the route climbs past the safe stack's guard.
 fn hub_guard_block(enx: i64, eny: i64) {      // called only when the centres are under 8 px apart: the boxes already overlap sideways
     let ry: i64 = g_hub_y >> 8;
     if (ry + HB_H <= eny || ry >= eny + 12) { return; }
@@ -245,20 +241,20 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
-// the Rattlekey: after KEY_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stands at the takeoff; ev is the px it will cover); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
-fn hub_key_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
+// the Rattlepot: after POT_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stands at the takeoff; ev is the px it will cover); it lands on ground or planks. ez is its vy, et the ticks to the next hop.
+fn hub_pot_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
-        ez[i] = -KEY_HOP_VY;
+        ez[i] = -POT_HOP_VY;
         let aim: i64 = hub_px() + 3 - (px + 5);      // the hop is aimed at where Romi stands now: a caster who stands still is landed on, one who moves after the takeoff is not
         ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
-        et[i] = KEY_HOP_T;
+        et[i] = POT_HOP_T;
     }
-    let vy: i64 = ez[i] + KEY_G;
+    let vy: i64 = ez[i] + POT_G;
     ez[i] = vy > VY_MAX ? VY_MAX : vy;
-    let nx: i64 = ex[i] + ((ev[i] * KEY_HOP_VX) >> 5);
+    let nx: i64 = ex[i] + ((ev[i] * POT_HOP_VX) >> 5);
     if (!hub_hit_solid(nx >> 8, py, 10, 10) && (nx >> 8) >= 0 && (nx >> 8) <= 150) { ex[i] = nx; }
     let ny: i64 = eyf[i] + ez[i];
     let nfeet: i64 = (ny >> 8) + 10;
@@ -363,7 +359,7 @@ fn hub_enemies_tick() {
         else if (k == EK_SNAIL) { hub_walk_step(i, SNAIL_V, 12, 10, ex, ey, ev, ep); }
         else if (k == EK_GUARD) { hub_guard_step(i, ex, ey, ev, ep, et, ez, eyf, ew); }
         else if (k == EK_KITE) { hub_kite_step(i, ex, ey, ev, et, ez); }
-        else if (k == EK_KEY) { hub_key_step(i, ex, ey, ev, et, ez, eyf); }
+        else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
         if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }

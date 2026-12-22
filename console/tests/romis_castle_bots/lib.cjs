@@ -22,7 +22,7 @@ const HUB_FIELDS = ['room', 'x', 'y', 'vx', 'vy', 'face', 'ground', 'coyote', 'b
   'e0k', 'e0x', 'e0y', 'e0v', 'e1k', 'e1x', 'e1y', 'e1v', 'e2k', 'e2x', 'e2y', 'e2v', 'e3k', 'e3x', 'e3y', 'e3v', 'e4k', 'e4x', 'e4y', 'e4v', 'e5k', 'e5x', 'e5y', 'e5v',
   'b0l', 'b0x', 'b0y', 'b1l', 'b1x', 'b1y', 'b2l', 'b2x', 'b2y', 'web', 'scroll',
   'e0t', 'e0z', 'e1t', 'e1z', 'e2t', 'e2z', 'e3t', 'e3z', 'e4t', 'e4z', 'e5t', 'e5z',
-  'pend', 'e0yf', 'e1yf', 'e2yf', 'e3yf', 'e4yf', 'e5yf', 'e0hp', 'e1hp', 'e2hp', 'e3hp', 'e4hp', 'e5hp', 'e0p', 'e1p', 'e2p', 'e3p', 'e4p', 'e5p', 'msgid'];
+  'pend', 'e0yf', 'e1yf', 'e2yf', 'e3yf', 'e4yf', 'e5yf', 'e0hp', 'e1hp', 'e2hp', 'e3hp', 'e4hp', 'e5hp', 'e0p', 'e1p', 'e2p', 'e3p', 'e4p', 'e5p', 'hmsgid', 'keyst', 'goal'];
 // bytes of log a tick's dump may reach (the log holds 8,192 per tick); asserted on every tick, never truncated silently
 const DUMP_BOUND = { 0: 512, 1: 512, 6: 512 };
 
@@ -48,13 +48,14 @@ fn rc_dump_hub() {
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_eyf[i]); }
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ehp[i]); }
     for (let mut i: i64 = 0; i < 6; i += 1) { tracen(g_hub_ep[i]); }
-    tracen(g_hub_msg);
+    tracen(g_hub_msg); tracen(hub_key_state()); tracen(hub_goal_code());
 }
 fn rc_tp(r: i64, x: i64, feet: i64) {
     hub_load_whole(r);
     g_hub_x = x * FP; g_hub_y = (feet - HB_H) * FP; g_hub_vx = 0; g_hub_vy = 0;
     hub_room_ready(r);
     g_hub_inv = 0; g_hub_state = HS_PLAY; g_hub_pend = -1; g_hub_kb_t = 0; g_hub_dash_t = 0;
+    g_hub_scroll = 0; g_hub_note_t = 0;
 }
 @on_tick
 fn tick() {
@@ -70,6 +71,12 @@ fn tick() {
     } else if (op == 9) {
         rc_tp(load(55), load(56), load(57));
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
+    } else if (op == 11) {
+        rc_tp(load(55), load(56), load(57));
+        for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
+        g_hub_hp = hub_maxhp(); g_hub_dead = false; g_hub_cd = 0; g_hub_flut = 0; g_hub_pips = HOVER_T;
+    } else if (op == 12) {
+        tracen(g_hub_safe_x); tracen(g_hub_safe_y); tracen(g_hub_safe_pend ? 1 : 0);
     } else if (op == 8) {
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
     } else if (op == 7) {
@@ -106,7 +113,9 @@ function jsChecksum(slots) {
 // a valid save block with given slots (slot -> value over a fresh save), as [slot, value] pairs, checksum included
 function validBlock(over) {
   const b = new Array(32).fill(0); b[0] = 0x524D4301; b[23] = 12; b[11] = 12 << 12;
-  Object.keys(over || {}).forEach((k) => { b[+k] = over[k]; });
+  Object.keys(over || {}).forEach((k) => { if (/^\d+$/.test(k)) b[+k] = over[k]; });
+  // both gift bits set: the one-time notices are marked shown (bits 21, 22) unless the test wants them (notices: false)
+  if ((b[1] & 3) === 3 && (over || {}).notices !== false) b[1] |= (1 << 21) | (1 << 22);
   b[31] = jsChecksum(b);
   return b.map((v, i) => [i, v | 0]);
 }
@@ -188,6 +197,9 @@ class Sess {
   // the cobweb tiles standing in the current room (harness op 10): their indices, row * 20 + column
   webTiles() { this.setSlot(54, 10); const n = this.tick(0); this.setSlot(54, 0); return n; }
   clearEnts() { this.setSlot(54, 8); this.tick(0); this.setSlot(54, 0); }
+  // harness op 11: a teleport into an empty room with full hearts (the edge sweep's start); op 12: the room's safe point [x, y, pending] (neither runs a tick of the cart)
+  tpFresh(room, x, feet) { this.setSlot(54, 11); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); [54, 55, 56, 57].forEach((i) => this.setSlot(i, 0)); }
+  safePoint() { this.setSlot(54, 12); const n = this.tick(0); this.setSlot(54, 0); return n; }
   cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
   fbHash() { return this.M._ec_stat(3); }

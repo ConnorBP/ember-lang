@@ -1,84 +1,84 @@
 // ROMI'S CASTLE - the Castle's rooms, first half (plan 2.2): G0, G1, G2, H0, H1, H2, H3. Each room is one raw-string literal of 16 rows of 20 tiles (hub_tiles.ember: # stone,
-// = stone lip, b brick, B banner, w window, - plank, ^ spikes, x chalk, s bookshelf, c cobweb, v veil). The tables are in hub_rooms.ember.
+// = stone lip, b brick, B banner, w window, - plank, ^ spikes, m hanging thorns, % interior, p wax splash, x chalk, s bookshelf, c cobweb, v veil, 1..8 the zone's decor). The tables are in hub_rooms.ember.
 
-// G0 Moat Garden: the start, in the east. A thorn hedge three tiles high between Romi and the west exit: a tap hop lands in it, a full jump clears it; one Dustling. A gap in the ceiling (east) is the way up from G2: the drop is one way.
+// G0 Moat Garden: the start, on the east terrace. A fork west to G1: up (a gap, the deck, a thorn hedge to full-jump, the bank, then a stop and a climb onto the door ledge under the Paper Kite) or down (the stair into the moat: a rock under stone, mote 0, a bramble under hanging thorns that only a low hop clears, the culvert). The ceiling gap (east) is the one-way drop from G2.
 fn hub_room_g0() {
-    hub_load(r"""################..##
-#..................#
-#...B..........B...#
-#..................#
-#.......w..w.......#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-...................#
-..........^........#
-..........^........#
-..........^........#
-====================
-####################""");
+    hub_load(r"""%%%%%%%%%%%%%%%%..%%
+%*.......2...*.....%
+..1................%
+...................%
+...................%
+##.................%
+%6.....^.....4.3...%
+%......^...........%
+####...^..5.7.....8%
+%%%%==========..===%
+%%%%#mmm#####...%%%%
+................%%%%
+..............==%%%%
+.............=%%%%%%
+...8..^....#.%%%%%%%
+=============%%%%%%%""");
 }
 
-// G1 Garden Gate: the first fight. Two Dustlings on a raised walkway; plank rungs climb three tiles at a time, zigzagging, to the ceiling gap; the top rung is offset from the third (cols 2-6 against 9-15), so the last step is a run and a jump.
+// G1 Garden Gate: the first fight, at a gatehouse. Upper door: the wall-walk, the hoarding, the roof (Dustling A), a leap to the west ledge, a turn back up to the plank under the ceiling gap (west). Culvert: the courtyard (Dustling B), under the portcullis teeth (walk), the crate, the ledge, the roof, and the same climb.
 fn hub_room_g1() {
-    hub_load(r"""##########..########
-#..................#
-#........-------...#
-#..B............B..#
-#..................#
-#...-----..........#
-#.............w....#
-#..................#
-#.........---------#
-#....w.............#
-#...................
-#.------------......
-#...................
-#...................
-====================
-####################""");
+    hub_load(r"""%%%..%%%%%%%%%%%%%%%
+%.......2......*...%
+%..--......1.....4..
+%...................
+%.............7.....
+%==.........========
+%.........---......%
+%..................%
+%..#######.........%
+%6.#######.........%
+%..#######.........%
+%=.#######..........
+%...mm........3.....
+%...................
+%.#........5....8...
+%===================""");
 }
 
 // G2 Courtyard (optional): a terrace over a well. Drop in for the mote on the island among the thorns and climb out by the plank; a Paper Kite crosses the well; the heart sits on a ledge five tiles up (Flutter); the shaft in the east drops to G0.
 fn hub_room_g2() {
-    hub_load(r"""####################
-#.......w..........#
-#..B...........B...#
-#..................#
-#.............====.#
-#.............####.#
-#..................#
-...................#
-...................#
+    hub_load(r"""%%%%%%%%%%%%%%%%%%%%
+%*......2.....*....%
+%..........1.......%
+%..................%
+%.............====.%
+%.............%%%%.%
+%.4..3.............%
+...................%
+...8.........5..8..%
 =======......===..==
-#######......###..##
-#######....--###..##
-#######......###..##
-#######...==.###..##
-#######^^^##^###..##
-################..##""");
+%%%%%%%......%%%..%%
+%%%%%%%....--%%%..%%
+%%%%%%%......%%%..%%
+%%%%%%%...==.%%%..%%
+%%%%%%%^^^%%^%%%..%%
+%%%%%%%%%%%%%%%%..%%""");
 }
 
-// H0 Foyer: save lantern 1. A stair of blocks and planks climbs the east side: the east block is the way on to G2, the top plank under the ceiling gap the way up to H1. Chalk bricks in the west wall hide a sealed arch (the way down to U2).
+// H0 Foyer: save lantern 1; the way in is a plank over the gap from G1. An S: east up the stair to the G2 door shelf, west along the corridor under the chandelier's wax drip, up to the beams and east to the gallery under H1's gap (or up through the chandelier slot, a short way under the drip). Chalk in the west wall hides a sealed arch.
 fn hub_room_h0() {
-    hub_load(r"""############......##
-#..................#
-#.......B...------.#
-#..................#
-#..ww..-----.......#
-#..................#
-#..ww.....-----....#
-#...................
-#...................
-#..............=====
-#..............#####
-#..............#####
-#............==#####
-#xx..........#######
-#xx..........#######
-==========..========""");
+    hub_load(r"""%%%%%%%%%%%%......%%
+%..................%
+%...........------.%
+%..................%
+%###..###6.####....%
+%..................%
+%.4......p......8..%
+%...=========.......
+%.......5...........
+%.1....1.......====%
+%..............%%%%%
+%............==%%%%%
+%........2...%%%%%%%
+%xx........==%%%%%%%
+%xx........%%%%%%%%%
+%==--======%%%%%%%%%""");
 }
 
 // H1 Great Hall: the crossroads and the bell stair. Planks climb west, two Candlesnails on them; the floor gap in the east is where H0's stair comes up.
@@ -121,7 +121,7 @@ fn hub_room_h2() {
 ====================""");
 }
 
-// H3 Banner Hall: banners are one-way planks; two Rattlekeys hop between the floor and the planks; the highest banner holds a mote (Flutter); a sealed arch in the east.
+// H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter); a sealed arch in the east.
 fn hub_room_h3() {
     hub_load(r"""####################
 #..................#

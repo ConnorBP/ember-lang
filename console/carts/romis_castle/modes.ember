@@ -30,7 +30,7 @@ fn mode_apply() {
         if (g_mode == M_SCENE) {
             g_scene = g_next_arg;
         } else if (g_mode == M_TITLE) {
-            g_scr = g_next_arg == 1 ? SC_SELECT : SC_MENU;
+            g_scr = SC_MENU;
             g_title_row = sv_has_progress() ? 1 : 0;
         } else {
             g_scene = SCENE_TBC;
@@ -81,7 +81,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     romi_art();
-    if (g_mode == M_HUB) { hub_art(); hub_art2(); } else { title_art(); }
+    if (g_mode == M_HUB) { let z: i64 = g_hub_zone; hub_art(); hub_art2(); if (z >= 0) { hub_zone_art(z); } } else { title_art(); }
     music_volume(sv_volume());
     audio_start_mode_tune();
 }

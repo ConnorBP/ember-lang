@@ -49,7 +49,7 @@ class Model {
   get py() { return this.y >> 8; }
   place(px, feet) { this.x = px * 256; this.y = (feet - this.C.HB_H) * 256; this.vx = 0; this.vy = 0; }
   has(a) { return ((this.ab >> a) & 1) === 1; }
-  isSolid(k) { return k === this.C.T_STONE || k === this.C.T_LIP || k === this.C.T_BRICK || k === this.C.T_CHALK; }
+  isSolid(k) { return k === this.C.T_STONE || k === this.C.T_LIP || k === this.C.T_BRICK || k === this.C.T_CHALK || (k === this.C.T_VEIL && !this.has(this.C.AB_DASH)); }   // a Hush veil is a wall until Dash is owned
   hitSolid(x, y, w, h) {
     const tx1 = (x + w - 1) >> 3, ty1 = (y + h - 1) >> 3;
     for (let ty = y >> 3; ty <= ty1; ty++) for (let tx = x >> 3; tx <= tx1; tx++) {

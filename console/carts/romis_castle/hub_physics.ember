@@ -28,6 +28,7 @@ global g_hub_kb_dir: i64 = 0;
 global g_hub_inv: i64 = 0;
 global g_hub_cd: i64 = 0;
 global g_hub_cast_t: i64 = 0;
+global g_hub_guard_re: i64 = 0;      // 1 when a guard that saw the last cast was already alarmed (its blocked bolt then says WAIT OUT RED, not LET IT STRIKE); cleared by every cast
 global g_hub_nent: i64 = 0;      // the entities of the room (slots 0..n-1 are used: the foe and bolt loops stop there)
 global g_hub_hp: i64 = 3;
 global g_hub_safe_x: i64 = 0;     // the room's safe point, px

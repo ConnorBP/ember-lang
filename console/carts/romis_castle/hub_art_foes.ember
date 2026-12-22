@@ -1,7 +1,7 @@
 // ROMI'S CASTLE - the hub's second sprite bank: the foes of 2.5 (Dustlings are in hub_tiles.ember), the pickups, the scroll and the ability shrine.
 // It is defined one tick after hub_art() on the dark frame of the hub entry (the two halves together would be one long tick, plan 9.4).
-// ids: 42,43 Candlesnail 12x10; 44,45 Paper Kite 10x8; 46,47 Thimble Guard 10x12; 48,49 Rattlekey 10x10; 50,51 Mothling 8x8; 52 Inkspout 8x8;
-// 56 map scroll; 57 starmote; 59 shrine 16x16.
+// ids: 42,43 Candlesnail 12x10; 44,45 Paper Kite 10x8; 46,47 Thimble Guard 10x12; 48,49 Rattlepot 10x10; 50,51 Mothling 8x8; 52 Inkspout 8x8;
+// 56 map scroll; 57 starmote; 59 shrine 16x16; 29 the Glasskey door mark 8x8; 62 the key 8x8; 63 the padlock 8x8.
 
 fn hub_art2() {
     // 42, 43: Candlesnail, a snail with a lit candle on its shell
@@ -79,30 +79,30 @@ fn hub_art2() {
         ..3....3..
         .44....44.
     """, 47);
-    // 48, 49: Rattlekey, a living iron key
+    // 48, 49: Rattlepot, a living iron pot
     sprite(r"""
-        ..444444..
-        .44....44.
-        .4.a..a.4.
-        .44....44.
-        ..444444..
-        ....44....
-        ....44c...
-        ....44....
-        ....44cc..
-        ....44....
+        ...0000...
+        .00444400.
+        .04666640.
+        .00000000.
+        .0a0000a0.
+        0444444440
+        0464444440
+        0464444440
+        .04444440.
+        ..000000..
     """, 48);
     sprite(r"""
-        ..444444..
-        .44....44.
-        .4.a..a.4.
-        .44....44.
-        ..444444..
-        ....44....
-        ...c44....
-        ....44....
-        ...cc44...
-        ....44....
+        .00444400.
+        .04666640.
+        .00000000.
+        .0a0000a0.
+        .00000000.
+        0444444440
+        0464444440
+        0464444440
+        .04444440.
+        ..000000..
     """, 49);
     // 50, 51: Mothling, a grey moth
     sprite(r"""
@@ -177,4 +177,35 @@ fn hub_art2() {
         ..333333333333..
         .22222222222222.
     """, 59);
+    // 29 Glasskey door note, 62 key, 63 padlock
+    sprite(r"""
+        ....77..
+        ....767.
+        ....7.67
+        ....7...
+        ..777...
+        .7777...
+        ..77....
+        ........
+    """, 29);
+    sprite(r"""
+        ........
+        .ccc....
+        cd.cdddd
+        cc.ccccc
+        .ccc.c.c
+        .....c.c
+        ........
+        ........
+    """, 62);
+    sprite(r"""
+        ..cccc..
+        ..c..c..
+        .cccccc.
+        .ccddcc.
+        .ccddcc.
+        .cccccc.
+        .cccccc.
+        ........
+    """, 63);
 }

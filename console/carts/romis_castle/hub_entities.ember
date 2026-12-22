@@ -8,16 +8,16 @@ global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
 global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
 global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
 global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
-global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlekey's hop timer, an Inkspout's drip timer)
-global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlekey's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
-global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlekeys and Mothlings); a Thimble Guard: the ticks left of its alarm (red shield)
+global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlepot's hop timer, an Inkspout's drip timer)
+global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlepot's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlepots and Mothlings); a Thimble Guard: the ticks left of its alarm (red shield)
 global g_hub_ew: i64[6] = [0, 0, 0, 0, 0, 0];     // a Thimble Guard's patrol heading (its facing ev follows Romi)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE, 8 WAIT OUT RED
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
@@ -26,9 +26,9 @@ global g_hub_scroll_save: bool = false;                 // a shrine's ability wa
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
 // the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
-const HUB_EW: i64[16] = [0, 8, 8, 16, 0, 12, 10, 10, 10, 8, 8, 8, 8, 16, 8, 16];
-const HUB_EH: i64[16] = [0, 8, 16, 24, 0, 10, 8, 12, 10, 8, 8, 8, 8, 16, 8, 24];
-const HUB_EHP: i64[16] = [0, 1, 0, 0, 0, 2, 1, 2, 3, 1, 0, 0, 0, 0, 0, 0];
+const HUB_EW: i64[17] = [0, 8, 8, 16, 0, 12, 10, 10, 10, 8, 8, 8, 8, 16, 8, 16, 8];
+const HUB_EH: i64[17] = [0, 8, 16, 24, 0, 10, 8, 12, 10, 8, 8, 8, 8, 16, 8, 24, 8];
+const HUB_EHP: i64[17] = [0, 1, 0, 0, 0, 2, 1, 2, 3, 1, 0, 0, 0, 0, 0, 0, 0];
 
 fn hub_is_foe(k: i64) -> bool {
     return k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH);
@@ -42,6 +42,7 @@ fn hub_spawn_entities(r: i64) {
     let tbl: i64[] = HUB_ENTS[..];
     for (let mut i: i64 = 0; i < 6; i += 1) { ek[i] = EK_NONE; }
     let mut n: i64 = 0;
+    g_hub_wait = -1;
     let first: i64[] = HUB_ENT0[..];
     for (let mut i: i64 = first[r]; i < first[r + 1] && n < 6; i += 1) {
         hub_spawn_one(tbl, i, n);
@@ -77,10 +78,12 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_KEY) { g_hub_et[n] = 14 + par; }      // a Rattlekey rests 14 ticks (plus its parameter, so two keys do not hop as one) on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
-    else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par; }
+    else if (kind == EK_POT) { g_hub_et[n] = 14 + par; }      // a Rattlepot rests 14 ticks (plus its parameter, so two keys do not hop as one) on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
+    else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par & 255; g_hub_ev[n] = par >> 8; }     // a parameter of 256 and up is wax from a candle: no tap, amber drops
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
-    else if (kind == EK_HEART) { hub_sp_taken(n, par); }
+    else if (kind == EK_HEART) { hub_sp_heart(n, par); }
+    else if (kind == EK_DOORKEY) { hub_sp_key(n); }
+    else if (kind == EK_ARCH) { hub_sp_arch(n, par); }
     else if (kind == EK_SCROLL) { if (((g_sv[SAV_PROGRESS] >> 8) & 1) == 1) { g_hub_ek[n] = EK_NONE; } }
 }
 
@@ -132,6 +135,7 @@ fn hub_cast_fire() {
         bl[i] = BOLT_LIFE;
         g_hub_cd = CAST_CD;
         g_hub_cast_t = 8;
+        g_hub_guard_re = 0;      // set again this tick by a guard that sees this cast while it is already red
         sfx_cast();
         return;
     }
@@ -226,26 +230,42 @@ fn hub_hazard_tick() {
     if (g_hub_inv > 0) { g_hub_inv -= 1; }
     let x: i64 = hub_px();
     let y: i64 = hub_py();
-    if (g_hub_safe_pend && g_hub_ground) {
-        g_hub_safe_pend = false;
-        g_hub_safe_x = x < 16 ? 16 : (x > 136 ? 136 : x);
-        g_hub_safe_y = y;
-    }
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
-    if (!bad && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
+    if (!bad && !g_hub_veil_wall && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
+    // B2 holds the only veil of this build
+    if (g_hub_room == 7) { hub_veil_hint(x, y); }
+    if (g_hub_safe_pend && g_hub_ground && !bad) { hub_safe_land(x, y); }
     if (!bad) { return; }
     hub_hazard_hit();
 }
 
-// the safe point of a vertical entry is still the mid-air entry spot (Romi has not touched a floor yet): snap it to the nearest floor of the room's bottom row beside it
-// that is clear of thorns, so a hazard hit before the first landing never bounces Romi back out through the entry gap
+// the first footing of a vertical entry becomes the safe point (pulled in to x 16..136 when that spot is a footing too, else the landing spot itself).
+// A landing in a thorn strip is a hazard hit instead, and the snap below finds the floor beside it; recorded there, the safe point was inside the
+// thorns and a held RIGHT through H1's ceiling gap killed Romi with no further input (2026-12-21 playtest).
+fn hub_safe_land(x: i64, y: i64) {
+    if ((g_hub_dash_t > 0 || g_hub_grace > 0) && hub_hit_kind(x, y, HB_W, HB_H, T_VEIL)) { return; }
+    let mut sx: i64 = x < 16 ? 16 : (x > 136 ? 136 : x);
+    if (sx != x && !hub_safe_ok(sx, y)) { sx = x; }
+    g_hub_safe_pend = false;
+    if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
+    g_hub_safe_x = sx;
+    g_hub_safe_y = y;
+}
+
+fn hub_safe_ok(x: i64, y: i64) -> bool {
+    return hub_floor_row(x, y + HB_H, HB_W) != 0 && !hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE) && !hub_hit_kind(x, y, HB_W, HB_H, T_VEIL) && !hub_hit_solid(x, y, HB_W, HB_H);
+}
+
+// the safe point is still the mid-air entry spot (no floor touched yet): snap it to the nearest clear floor of the room's bottom row, so a hazard hit
+// never bounces Romi back out through the entry gap. The tile rows are read straight from the room (the generic box tests cost over the 28,000 budget).
 fn hub_safe_snap() {
+    let t: u8[] = g_hub_tm[..];
     let x0: i64 = hub_px();
     for (let mut k: i64 = 0; k < 20; k += 1) {
         for (let mut s: i64 = 0; s < 2; s += 1) {
             let x: i64 = s == 0 ? x0 + k * 4 : x0 - k * 4;
             if (x < 16 || x > 136) { continue; }
-            if (hub_is_solid(hub_tile(x + 3, 120)) && !hub_hit_solid(x, 110, HB_W, HB_H) && !hub_hit_kind(x, 110, HB_W, HB_H, T_SPIKE)) {
+            if (hub_is_solid(t[300 + ((x + 3) >> 3)] as i64) && hub_snap_free(t, x >> 3) && hub_snap_free(t, (x + 5) >> 3)) {
                 g_hub_safe_x = x;
                 g_hub_safe_y = 110;
                 g_hub_safe_pend = false;
@@ -255,7 +275,15 @@ fn hub_safe_snap() {
     }
 }
 
-// a spike or a veil: hurt (unless invulnerable) and back to the last safe footing
+// a column a Romi standing on the bottom row's floor overlaps (rows 13 and 14): no stone, no thorns, no veil
+fn hub_snap_free(t: u8[], c: i64) -> bool {
+    let a: i64 = t[260 + c] as i64;
+    let b: i64 = t[280 + c] as i64;
+    return !hub_is_solid(a) && !hub_is_solid(b) && a != T_SPIKE && b != T_SPIKE && a != T_VEIL && b != T_VEIL;
+}
+
+// a spike or a veil: hurt (unless invulnerable) and back to the last safe footing. A held LEFT or RIGHT is let go there until pressed anew: the safe
+// point can lie a few px from the hazard, and a held direction would walk Romi back in, costing a heart every INV_T ticks (2026-12-21 playtest).
 fn hub_hazard_hit() {
     if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
     if (g_hub_safe_pend) { hub_safe_snap(); }
@@ -264,6 +292,8 @@ fn hub_hazard_hit() {
     g_hub_vx = 0;
     g_hub_vy = 0;
     g_hub_kb_t = 0;
+    g_in_arm = g_in_arm & ~(in_bit(LEFT) | in_bit(RIGHT));
+    g_in_dx = 0;
 }
 
 fn hub_msg(m: i64) {
@@ -329,9 +359,7 @@ fn hub_interact_up() {
             return;
         }
         if (k == EK_ARCH && rx + HB_W > enx && rx < enx + 16 && ry + HB_H > eny && ry < eny + 24 + 2) {
-            sfx_hit();
-            ui_sfx_deny();
-            hub_msg(1);
+            hub_arch_up(i);
             return;
         }
     }
@@ -356,6 +384,8 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
+    hub_sync();
+    g_hub_chk = true;
     g_hub_scroll_save = true;
     g_hub_scroll = a + 1;
     g_hub_state = HS_SCROLL;
@@ -372,7 +402,7 @@ fn hub_pickup_tick() {
     let ry: i64 = hub_py();
     for (let mut i: i64 = 0; i < 6; i += 1) {
         let k: i64 = ek[i];
-        if (k != EK_MOTE && k != EK_HEART && k != EK_SCROLL) { continue; }
+        if (((0x15800 >> k) & 1) == 0) { continue; }      // a pickup: a starmote (11), a dew heart (12), the map scroll (14) or the key (16)
         let enx: i64 = ex[i] >> 8;
         if (rx + HB_W <= enx || rx >= enx + 8 || ry + HB_H <= ey[i] || ry >= ey[i] + 8) { continue; }
         hub_pickup(i, k, ep[i]);
@@ -381,6 +411,8 @@ fn hub_pickup_tick() {
 
 // Romi touches a pickup: it is taken and saved
 fn hub_pickup(i: i64, k: i64, p: i64) {
+    if (k == EK_HEART && g_hub_msg == 9 && g_hub_msg_t > 0) { return; }      // the door's reveal is seen first
+    g_hub_chk = true;
     let ek: i64[] = g_hub_ek[..];
     let ep: i64[] = g_hub_ep[..];
     {
@@ -393,6 +425,10 @@ fn hub_pickup(i: i64, k: i64, p: i64) {
             sv_set_field(SAV_POS, 3, 7, sv_field(SAV_POS, 3, 7) + 1);
             g_hub_hp = hub_maxhp();
             hub_msg(4);
+        } else if (k == EK_DOORKEY) {
+            sv_set_field(SAV_PROGRESS, 19, 1, 1);
+            g_hub_keyh = true;
+            hub_note_open(SCR_KEY);
         } else {
             sv_set_field(SAV_PROGRESS, 8, 1, 1);
             hub_msg(5);
@@ -401,3 +437,16 @@ fn hub_pickup(i: i64, k: i64, p: i64) {
         play_jingle(0);
     }
 }
+
+// ---- the counts of the map and the toasts: what Romi holds (the denominators are HUB_NMOTES, HUB_NHEARTS and HUB_GIFTS) ----
+// the set bits of a value under 2^31, without a loop (the toast draws this on play ticks)
+fn hub_pop(v: i64) -> i64 {
+    let mut x: i64 = v - ((v >> 1) & 0x55555555);
+    x = (x & 0x33333333) + ((x >> 2) & 0x33333333);
+    x = (x + (x >> 4)) & 0x0F0F0F0F;
+    return ((x * 0x01010101) >> 24) & 0xFF;
+}
+
+fn hub_motes_got() -> i64 { return hub_pop((g_sv[SAV_SECRETS] >> 4) & 0xFFF); }
+fn hub_hearts_got() -> i64 { return hub_pop(g_sv[SAV_SECRETS] & 15); }
+fn hub_gifts_got() -> i64 { return hub_pop(g_sv[SAV_PROGRESS] & ((1 << HUB_GIFTS) - 1)); }

@@ -9,8 +9,8 @@
 //   - the room graph per ability set (hub_route.cjs) and a way back to a lantern from every place, for every ability prefix;
 //   - the route bot: TITLE to the Flutter shrine to the Glide shrine with real masks (fights included), a save and a resume, route distinctness by
 //     ordered action signature, the per-tick cost of the whole route;
-//   - negative controls, each with its margin: the hardware-legal mash family, the toward-the-route walker, the wall-bounce walker, the spike and
-//     the veil tanked, the veil dashed;
+//   - negative controls, each with its margin: the hardware-legal mash family, the toward-the-route walker, the wall-bounce walker, the spike
+//     tanked, the veil a wall (no heart lost) without Dash and hurting with it, the veil dashed;
 //   - the robustness sweep of the route over input lags and tick offsets.
 // ROMI_SWEEP=full runs the whole lag/offset sweep, the finer knock-back search and the long mash runs. ASCII only. Prints "romis_castle_hub_test: PASS".
 'use strict';
@@ -200,7 +200,7 @@ async function main() {
   // every room of the room table (plan 2.2) holds its listed enemies and secret, nothing more
   if (want('a')) {
     const EK = (n) => cart.C['EK_' + n];
-    const EXPECT = { 0: ['DUST'], 1: ['DUST', 'DUST'], 2: ['KITE', 'MOTE', 'HEART'], 3: ['LANTERN', 'CHALK', 'HIDE'], 4: ['SNAIL', 'SNAIL'], 5: ['GUARD', 'MOTE', 'CHALK', 'ARCH'], 6: ['KEY', 'KEY', 'ARCH', 'MOTE'],
+    const EXPECT = { 0: ['KITE', 'MOTE'], 1: ['DUST', 'DUST'], 2: ['KITE', 'MOTE', 'HEART'], 3: ['LANTERN', 'CHALK', 'HIDE', 'SPOUT'], 4: ['SNAIL', 'SNAIL', 'DOORKEY'], 5: ['GUARD', 'MOTE', 'CHALK', 'ARCH', 'MOTE'], 6: ['POT', 'POT', 'ARCH', 'MOTE', 'HEART'],
       7: ['KITE', 'KITE', 'SHRINE', 'MOTE'], 8: ['CHALK', 'HEART'], 9: ['LANTERN', 'SCROLL', 'SPOUT', 'MOTE'], 10: ['GUARD', 'GUARD', 'SHRINE'] };
     let badRows = 0;
     for (let r = 0; r < 11; r++) {
@@ -291,7 +291,7 @@ async function main() {
 
   // =================================================================================================================================
   section('4. the room graph per ability set, and a way back to a lantern');
-  const g0node = world.nodeAt(0, 136, 112);
+  const g0node = world.nodeAt(0, 144, 72);
   const lantNodes = [world.nodeAt(3, LANT_TX[0] * 8 + 2, (LANT_TY[0] + 2) * 8), world.nodeAt(9, LANT_TX[1] * 8 + 2, (LANT_TY[1] + 2) * 8)];
   const shrineNode = { 1: world.nodeAt(7, 133, 72), 3: world.nodeAt(10, 84, 40) };
   // the graph per ability set: set 0 and 1 in part b, set 3 in part i (the way-back search is a reach per place: split to stay under 90 s)
@@ -381,6 +381,8 @@ async function main() {
     Rn.settle(100); Rn.walkTo(shx);      // the goal node is a whole dais or plank: walk to the shrine's centre first
     if (process.env.ROMI_V) console.log('   at the shrine: x ' + Rn.px().toFixed(1) + ' feet ' + Rn.feet() + ' room ' + Rn.s.room + ' hp ' + Rn.s.hp); for (let i = 0; i < cart.C.SHRINE_HOLD + 2; i++) Rn.step(U); Rn.step(0); Rn.idle((Rn.lag || 0) + 3);      // kneel: UP held, standing still
     let k = 0; while (Rn.s.hstate !== 0 && k++ < 400) Rn.step(k % 20 === 5 ? A : 0);
+    // the gifts notice may chain after the last panel: wait until the state has been play for 100 ticks in a row, pressing A every 20 ticks while it is not
+    for (let calm = 0, w = 0; calm < 100 && w < 600; w++) { if (Rn.s.hstate === 0) calm++; else calm = 0; Rn.step(Rn.s.hstate !== 0 && w % 20 === 5 ? A : 0); }
     Rn.idle(4);
     if (process.env.ROMI_V) console.log('   after the kneel: ab ' + Rn.ab() + ' hp ' + Rn.s.hp + ' hstate ' + Rn.s.hstate + ' x ' + Rn.px().toFixed(1));
     return Rn.ab() === exp;
@@ -666,9 +668,9 @@ async function main() {
     S.tpClear(4, 30, 16);
     let maxX = 0, hpMin = 9, s = S.st(0), hits = 0, lastHp = s.hp, leftRoom = 0, entered = false;
     for (let t = 0; t < 90; t++) { s = S.st(R | A); if (s.room === 7) entered = true; if (entered && s.ground) break; }
-    for (let t = 0; t < 700; t++) { s = S.st(R); const px = s.x / 256; if (s.room !== 7) { if (hits < 3) leftRoom++; break; } if (s.room === 7 && s.ground && px > maxX) maxX = px; if (s.hp < lastHp) hits++; lastHp = s.hp; hpMin = Math.min(hpMin, s.hp); }
+    for (let t = 0; t < 700; t++) { s = S.st(t % 20 === 19 ? 0 : R); const px = s.x / 256; if (s.room !== 7) { if (hits < 3) leftRoom++; break; } if (s.room === 7 && s.ground && px > maxX) maxX = px; if (s.hp < lastHp) hits++; lastHp = s.hp; hpMin = Math.min(hpMin, s.hp); }
     check(entered, 'the walked-in B2 entry reaches B2 from H1');
-    check(maxX < 76 && hits >= 1, 'the spike strip tanked: it never gets across and each touch costs a heart (furthest standing x ' + maxX.toFixed(1) + ', ' + hits + ' hearts lost)');
+    check(maxX < 76 && hits >= 1, 'the spike strip tanked (RIGHT released one tick in 20, since the 90-tick entry grace makes a held run vacuous): it never gets across and each touch costs a heart (furthest standing x ' + maxX.toFixed(1) + ', ' + hits + ' hearts lost)');
     check(leftRoom === 0, 'a thorn touch in B2 sets Romi back inside B2, never through the entry gap into H1 (' + leftRoom + ' ticks out of the room)');
     console.log('   spikes tanked from a walked-in entry: 700 ticks pushing east, ' + hits + ' hearts lost, furthest standing x ' + maxX.toFixed(1) + ' (the strip starts at x 80 and a 6 px hitbox standing at x 74 or more already overlaps it; the check bound is x 76: margin ' + (76 - maxX).toFixed(1) + ' px)');
     // B2-SAFE-POINT-AIR: a Flutter holder who re-enters B2 from below and flutters into the strip before first touching the floor is bounced to a floor of B2, never back into H1
@@ -677,11 +679,14 @@ async function main() {
       let touches = 0;
       for (const rel of [4, 8, 12, 16, 20, 24, 28, 36]) {
         start(1); toHub(); S.tpClear(4, 30, 16); let sa = S.st(0); let t0 = -1, hp0 = -1, tHit = -1, outAfter = 0;
+        let prev = null;
         for (let t = 0; t < 400; t++) {
           sa = S.st(t0 >= 0 && t - t0 === rel ? R : (R | A));      // RIGHT and A held, A released for one tick: Flutter
           if (sa.room === 7 && t0 < 0) { t0 = t; hp0 = sa.hp; }
-          if (t0 >= 0 && tHit < 0 && sa.hp < hp0) { tHit = t; touches++; }
+          // a thorn touch is the bounce: a one-tick jump inside B2 (the entry grace means it no longer costs a heart)
+          if (t0 >= 0 && tHit < 0 && prev && sa.room === 7 && prev.room === 7 && (Math.abs(sa.x - prev.x) / 256 > 6 || Math.abs(sa.y - prev.y) / 256 > 12)) { tHit = t; touches++; }
           if (tHit >= 0 && t - tHit < 120 && sa.room !== 7) outAfter++;
+          prev = sa;
         }
         runsA++; if (outAfter > 0) bad++;
       }
@@ -713,7 +718,7 @@ async function main() {
     }
 
     // the kit without a shrine yet: Dash (a streak of 36 px in 12 ticks, no second one in the air) and Hover (UP in the air holds the height, 4 pips of it)
-    start(4); toHub(); S.tpClear(3, 40, 120); S.st(0);
+    start(4); toHub(); S.tpClear(3, 26, 120); S.st(0);
     let sj = S.st(R | A); for (let i = 0; i < 6; i++) sj = S.st(R | A);
     const dx0 = sj.x / 256; let dashT = 0; sj = S.st(R | B); dashT = sj.dash; for (let i = 0; i < 11; i++) sj = S.st(R);
     check(dashT > 0 && sj.x / 256 - dx0 >= 30, 'Dash: a streak of at least 30 px in 12 ticks (' + (sj.x / 256 - dx0).toFixed(1) + ' px, dash ticks ' + dashT + ')');
@@ -722,15 +727,21 @@ async function main() {
     const hy0 = sj.y; let holdN = 0; for (let i = 0; i < 20; i++) { sj = S.st(U); if (sj.y === hy0 || Math.abs(sj.y - hy0) < 40) holdN++; }
     check(holdN >= 12 && sj.pips <= 72, 'Hover: UP in the air holds the height and spends pips (held ' + holdN + ' of 20 ticks, pips ' + sj.pips + ')');
 
-    // the veil: without a dash it is a wall that hurts; with a dash it is crossed with no heart lost
+    // the veil: without a dash it is a wall that costs nothing; with a dash it is crossed with no heart lost
     start(0); toHub();
     S.tpClear(7, 137, 32);
     let vmax = 0; s = S.st(0); lastHp = s.hp; let vhits = 0;
-    for (let t = 0; t < 300; t++) { s = S.st(R); vmax = Math.max(vmax, s.x / 256); if (s.hp < lastHp) vhits++; lastHp = s.hp; }
-    check(vmax < 146 && vhits >= 1, 'the veil tanked: not crossed without a dash, and it hurts (furthest x ' + vmax.toFixed(1) + ', ' + vhits + ' hearts lost)');
+    let vmsg = 0;
+    for (let t = 0; t < 300; t++) { s = S.st(R); vmax = Math.max(vmax, s.x / 256); if (s.hp < lastHp) vhits++; lastHp = s.hp; if (s.hmsgid === 13 && s.hmsg > 0) vmsg++; }
+    check(Math.floor(vmax) <= 138 && vhits === 0 && vmsg > 0, 'the veil is a wall without a dash: never past x 138, no heart lost, "HUSH VEIL" shown (furthest x ' + vmax.toFixed(1) + ', ' + vhits + ' hearts lost, ' + vmsg + ' ticks of the toast)');
     console.log('   veil: without a dash furthest x ' + vmax.toFixed(1) + ' (veil from 144; ' + vhits + ' hearts lost)');
+    // control: with Dash owned the veil hurts again (the 2b rule)
+    start(4); toHub(); S.tpClear(7, 137, 32);
+    let cmax = 0; s = S.st(0); lastHp = s.hp; let chits = 0;
+    for (let t = 0; t < 300; t++) { s = S.st(R); cmax = Math.max(cmax, s.x / 256); if (s.hp < lastHp) chits++; lastHp = s.hp; }
+    check(cmax < 146 && chits >= 1, 'veil control: with Dash owned an undashed touch still hurts and never crosses (furthest x ' + cmax.toFixed(1) + ', ' + chits + ' hearts lost)');
 
-    // stand-and-cast: a caster who never moves must not win the foes that ask for a decision. H3: the Rattlekeys glance bolts off in the air and hop onto a standing caster,
+    // stand-and-cast: a caster who never moves must not win the foes that ask for a decision. H3: the Rattlepots glance bolts off in the air and hop onto a standing caster,
     // from both doorways (the west door and, with the east door open in 2b, the far end)
     const stand = (ab, room, x, dirMask, ticks) => {
       start(ab); toHub(); S.tp(room, x, 120); S.st(dirMask);
@@ -741,7 +752,7 @@ async function main() {
     };
     for (const [x, d] of [[8, R], [20, R], [60, L], [100, L], [130, L], [146, L]]) {
       const h3 = stand(1, 6, x, d);
-      check(h3.alive > 0 || h3.hp < 3 || h3.left || h3.mode !== 1, 'H3: a caster standing at x ' + x + ' does not clear the Rattlekeys for free (keys left ' + h3.alive + ', fewest hearts ' + h3.hp + ', left the room ' + h3.left + ')');
+      check(h3.alive > 0 || h3.hp < 3 || h3.left || h3.mode !== 1, 'H3: a caster standing at x ' + x + ' does not clear the Rattlepots for free (keys left ' + h3.alive + ', fewest hearts ' + h3.hp + ', left the room ' + h3.left + ')');
     }
     // L3's Inkspout drips onto the launch plank (round 5, control for the L3 spout): a Romi who stands on the glide launch (feet 48, x 145) is hit by the drop within two drip periods
     {
@@ -753,19 +764,20 @@ async function main() {
     // opening has closed) says LET IT STRIKE (7)
     {
       const X4 = GF.mk(S, INSTR);
-      const run = (late) => {
+      const run = (late, again) => {
         X4.begin(1); let s = S.tp(5, 112, 120); s = S.st(L); const seen = new Set(); let cast = -99;
         for (let t = 0; t < 260; t++) {
           const g = GF.ents(s).find((e) => e.k === 7);
           let m = 0;
-          if (!late && t === 6) m = B;      // an early cast: the guard sees it, turns red, and the bolt clinks
+          if (!late && (t === 6 || (again && t === 46))) m = B;      // an early cast: the guard sees it, turns red, and the bolt clinks; `again`: a second cast at the red guard
           if (late && g && g.z === 3 && g.t <= 3 && cast < t - 40) { m = B; cast = t; }
-          s = S.st(m); if (s.hmsg > 0) seen.add(s.msgid);
+          s = S.st(m); if (s.hmsg > 0) seen.add(s.hmsgid);
         }
         return seen;
       };
-      const early = run(false), lateSeen = run(true);
-      check(early.has(8) && !early.has(7), 'the guard toasts: a bolt cast early (seen, so the guard is red) that clinks off it says WAIT OUT RED, not LET IT STRIKE (toasts seen ' + [...early].join(',') + ')');
+      const early = run(false), recast = run(false, true), lateSeen = run(true);
+check(early.has(7) && !early.has(8), 'the guard toasts: the first bolt at a guard that was not red says LET IT STRIKE, not WAIT OUT RED (toasts seen ' + [...early].join(',') + ')');
+      check(recast.has(8), 'the guard toasts: a second bolt cast while the guard is red says WAIT OUT RED (toasts seen ' + [...recast].join(',') + ')');
       check(lateSeen.has(7), 'the guard toasts: a bolt cast at the very end of the opening, landing on a guard that is not red, says LET IT STRIKE (toasts seen ' + [...lateSeen].join(',') + ')');
     }
     // L3's positive leg (the row's play: "time the glide launch between drips", review 5 L3-NO-POSITIVE-LEG): stand on the plank below the launch (feet 72), wait until the drop has been seen to vanish (a screen

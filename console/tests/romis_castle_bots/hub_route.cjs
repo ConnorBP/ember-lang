@@ -71,7 +71,7 @@ class World {
         }
       }
       masks.push(mask);
-      if (frozen > 0) {                    // the two frozen ticks of a room flip (hub_flip_step): no physics, and a press made on them reads as up on the next tick
+      if (frozen > 0) {                    // the frozen ticks of a room flip (hub_flip_step: HUB_PARTS + 1): no physics, and a press made on them reads as up on the next tick
         frozen--;
         m.prev = mask & m.prev;
         continue;
@@ -97,7 +97,7 @@ class World {
         const to = this.exits[room * 4 + d];
         if (to < 0) return null;                    // a wall edge holds Romi in; never a useful leap
         if (via.length >= 1) return null;
-        frozen = 2; via.push(to); room = to; m.t = this.tiles[room];
+        frozen = 5; via.push(to); room = to; m.t = this.tiles[room];
         if (d === 0) m.x += 160 * 256; else if (d === 1) m.x -= 160 * 256; else if (d === 2) m.y += 128 * 256; else m.y -= 128 * 256;
       }
       if (!m.ground) air = true;

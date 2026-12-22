@@ -53,6 +53,7 @@ fn hub_set_zone(r: i64) {
 // the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point, the name card and the zone's music section
 fn hub_room_ready(r: i64) {
     g_hub_room = r;
+    hub_sync();
     hub_spawn_entities(r);
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
     hub_set_zone(r);
@@ -91,6 +92,7 @@ fn hub_enter() {
     g_seq_i = -1;
     g_hub_pend = -1;
     g_hub_scroll = 0;
+    g_hub_chk = true;
     g_hub_web = false;
     let r: i64 = hub_wake_room();
     hub_load_whole(r);
@@ -105,18 +107,19 @@ fn hub_enter() {
 
 // load a whole room in one go (the hub entry, behind the curtain)
 fn hub_load_whole(r: i64) {
-    g_hub_part = 0;
-    hub_load_room(r);
-    g_hub_part = 1;
-    hub_load_room(r);
+    hub_zone_art_for(r);
+    for (let mut q: i64 = 0; q < HUB_PARTS; q += 1) {
+        g_hub_part = q;
+        hub_load_room(r);
+    }
 }
 
-// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a two-tick flip
-// (hub_flip_step): the tiles of the next room are decoded over two ticks (11 rows, then the other 5 with the entities and the first
-// drawing, so the two ticks cost about the same), the sim waits, and Romi is moved across when the room is ready.
+// Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a flip of HUB_PARTS + 1 frozen
+// ticks (hub_flip_step): the next room is decoded a part per tick (the screen keeps the last frame), then the entities are spawned and the
+// first frame drawn; the sim waits, and Romi is moved across when the room is ready.
 global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
 global g_hub_pend_d: i64 = 0;
-global g_hub_pend_t: i64 = 0;     // 0 nothing decoded yet, 1 the first half is in
+global g_hub_pend_t: i64 = 0;     // how many parts of the room are decoded
 
 fn hub_flip(d: i64) {
     let to: i64 = hub_exit(g_hub_room, d);
@@ -134,14 +137,13 @@ fn hub_flip(d: i64) {
 
 fn hub_flip_step() {
     let to: i64 = g_hub_pend;
-    if (g_hub_pend_t == 0) {
-        g_hub_part = 0;
+    if (g_hub_pend_t < HUB_PARTS) {
+        if (g_hub_pend_t == 0) { hub_zone_art_for(to); }
+        g_hub_part = g_hub_pend_t;
         hub_load_room(to);
-        g_hub_pend_t = 1;
+        g_hub_pend_t += 1;
         return;
     }
-    g_hub_part = 1;
-    hub_load_room(to);
     g_hub_pend = -1;
     let d: i64 = g_hub_pend_d;
     if (d == 0) { g_hub_x += 160 * FP; }
@@ -151,7 +153,8 @@ fn hub_flip_step() {
     hub_room_ready(to);
     g_hub_safe_pend = d >= 2 && !g_hub_ground;
     // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
-    if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
+    let grace: i64 = g_hub_safe_pend ? ENTRY_AIR : ENTRY_T;
+    if (g_hub_inv < grace) { g_hub_inv = grace; }
 }
 
 fn hub_edge_tick() {
@@ -179,6 +182,8 @@ fn hub_play_tick() {
         return;
     }
     g_hub_anim += 1;
+    g_hub_tsec += 1;
+    if (g_hub_tsec >= 60) { hub_time_add(); }
     if (in_press(START)) {
         g_hub_state = HS_PAUSE;
         g_hub_menu = 0;
@@ -203,10 +208,10 @@ fn hub_play_tick() {
     if (g_hub_dead) {
         g_hub_dead = false;
         hub_die();
-    }
+    } else if (g_hub_chk) { hub_chk_tick(); }
 }
 
-const PAUSE_ROWS: i64 = 4;
+const PAUSE_ROWS: i64 = 3;       // RESUME, MAP, QUIT TO TITLE (game 1 of the series has no wing select)
 
 fn hub_pause_tick() {
     let dy: i64 = in_menu_dy();
@@ -225,8 +230,6 @@ fn hub_pause_tick() {
         g_hub_state = HS_PLAY;
     } else if (g_hub_menu == 1) {
         g_hub_state = HS_MAP;
-    } else if (g_hub_menu == 2) {
-        mode_enter(M_TITLE, 1);
     } else {
         mode_enter(M_TITLE, 0);
     }
@@ -243,6 +246,7 @@ fn hub_map_tick() {
 // the ability scroll after a shrine: A, B or START closes it
 fn hub_scroll_tick() {
     if (g_hub_scroll_save) { g_hub_scroll_save = false; sv_commit(); }
+    if (g_hub_note_t < NOTE_HOLD) { g_hub_note_t += 1; if (g_hub_scroll >= SCR_KEY) { return; } }
     if (in_ok() || in_cancel() || in_press(START)) {
         ui_sfx_back();
         g_hub_scroll = 0;

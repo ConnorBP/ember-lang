@@ -1,11 +1,12 @@
-// ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / WING SELECT / OPTIONS / SCORES, the erase prompt, wing
-// select, options, the intro story and the "TO BE CONTINUED" scene (the sealed-wing card of the wing select).
+// ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / OPTIONS / SCORES, the erase prompt, options, the intro
+// story and the "TO BE CONTINUED" scene. Romi's Castle is game 1 of a series (plan 16, "Series decision"): the title
+// shows no wing select and no sealed wing, so nothing on it promises a game this cart does not hold.
 //
 // The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
-// SELECT opens the `main` board from the title (and the board of the highlighted wing from wing select).
+// SELECT opens the `main` board from the title.
 
 global g_title_row: i64 = 0;     // the highlighted title row (an index into the visible rows)
-global g_sel_wing: i64 = 0;      // the highlighted card of wing select
+global g_sel_wing: i64 = 0;      // the old wing select's card: no screen reads it now; the test harness still dumps it
 global g_opt_row: i64 = 0;
 global g_opt_dirty: bool = false;
 global g_erase_yes: bool = false;
@@ -41,19 +42,14 @@ fn title_art() {
     """, 17);
 }
 
-// ---- the visible title rows: CONTINUE only shows once the intro has been seen on a valid save ----
+// ---- the visible title rows: CONTINUE only shows once the intro has been seen on a valid save; there is no wing select row ----
 fn title_rows() -> i64 {
-    return sv_has_progress() ? 5 : 4;
+    return sv_has_progress() ? 4 : 3;
 }
 
 fn title_row_id(k: i64) -> i64 {
-    if (sv_has_progress()) { return k; }
-    if (k == 0) { return ROW_NEW; }
-    return k + 1;
-}
-
-fn wing_open(k: i64) -> bool {
-    return ((WINGS_ON >> k) & 1) == 1;
+    if (sv_has_progress()) { return k < 2 ? k : k + 1; }
+    return k == 0 ? ROW_NEW : k + 2;
 }
 
 // ---- starting a game ----
@@ -94,10 +90,6 @@ fn title_menu_tick() {
     } else if (id == ROW_CONT) {
         ui_sfx_ok();
         mode_enter(M_HUB, 0);
-    } else if (id == ROW_WING) {
-        ui_sfx_ok();
-        g_scr = SC_SELECT;
-        g_msg_t = 0;
     } else if (id == ROW_OPT) {
         ui_sfx_ok();
         g_scr = SC_OPTIONS;
@@ -131,54 +123,13 @@ fn title_menu_draw() {
             ui_menu_row("NEW GAME", y, sel);
         } else if (id == ROW_CONT) {
             ui_menu_row("CONTINUE", y, sel);
-        } else if (id == ROW_WING) {
-            ui_menu_row("WING SELECT", y, sel);
         } else if (id == ROW_OPT) {
             ui_menu_row("OPTIONS", y, sel);
         } else {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // with five rows the panel reaches y=143: the hint would sit inside it as a sixth row (SCORES is a row anyway)
-    if (n < 5) { ui_text_c("SEL: SCORES", 137, STEEL); }
-}
-
-// ---- wing select: three cards, each sealed until its wing is built and open ----
-fn title_select_tick() {
-    let dy: i64 = in_menu_dy();
-    if (dy != 0) {
-        g_sel_wing = (g_sel_wing + 3 + dy) % 3;
-        ui_sfx_move();
-        g_msg_t = 0;
-    }
-    if (in_cancel()) {
-        ui_sfx_back();
-        g_scr = SC_MENU;
-        return;
-    }
-    if (in_press(SELECT)) {
-        ui_sfx_ok();
-        lb_ui_open(0, false, LB_KEYS + g_sel_wing);
-        return;
-    }
-    if (in_ok()) {
-        if (wing_open(g_sel_wing)) {
-            ui_sfx_ok();
-            mode_enter(M_KEYS + g_sel_wing, 1);
-        } else {
-            ui_sfx_deny();
-            title_msg(1);   // flashes the card
-        }
-    }
-}
-
-fn title_select_draw() {
-    ui_backdrop();
-    ui_text_shadow_c("WING SELECT", 6, GLOW, EMBER);
-    ui_sealed_card("GLASSKEY HALL", "KEYS AND LIGHT", 22, g_sel_wing == 0, wing_open(0));
-    ui_sealed_card("THE LANTERN WALL", "HOLD THE RAMPARTS", 52, g_sel_wing == 1, wing_open(1));
-    ui_sealed_card("SPIRE FLIGHT", "OVER THE TOWERS", 82, g_sel_wing == 2, wing_open(2));
-    ui_text_c("A: ENTER  SEL: SCORES  B: BACK", 134, STEEL);
+    // SCORES is a row, so the line under the panel is free: it stays empty (a series line would go here, plan 16, keys.md)
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
@@ -300,8 +251,6 @@ fn title_erase_draw() {
 fn title_tick() {
     if (g_scr == SC_OPTIONS) {
         title_options_tick();
-    } else if (g_scr == SC_SELECT) {
-        title_select_tick();
     } else if (g_scr == SC_ERASE) {
         title_erase_tick();
     } else {
@@ -314,8 +263,6 @@ fn title_tick() {
 fn title_draw() {
     if (g_scr == SC_OPTIONS) {
         title_options_draw();
-    } else if (g_scr == SC_SELECT) {
-        title_select_draw();
     } else if (g_scr == SC_ERASE) {
         title_erase_draw();
     } else {
@@ -325,26 +272,27 @@ fn title_draw() {
 
 // ---- the intro story: one screen, typed out; A finishes the typing then continues, START skips ----
 const INTRO_SPEED: i64 = 2;      // ticks per typed char
-const INTRO_CHARS: i64 = 294;    // the chars of the nine lines below (a test sums them)
+const INTRO_CHARS: i64 = 301;    // the chars of the nine lines below (a test sums them)
+const INTRO_LAST: i64 = 37;      // the chars of the last line: Romi wakes as it starts typing
 
 fn intro_draw(n: i64) -> i64 {
     let mut r: i64 = n;
     r = ui_typed_line("ROMI KEEPS THE LANTERNS OF A SMALL", r, 10, 12);
     r = ui_typed_line("CASTLE ON THE HILL. ONE NIGHT THE", r, 10, 21);
     r = ui_typed_line("GLOAM DRIFTED IN: A GREY HUSH THAT", r, 10, 30);
-    r = ui_typed_line("EATS SONG AND LIGHT. THE HALLS FELL", r, 10, 39);
-    r = ui_typed_line("QUIET AND THE FOUR CRESTS WENT DARK.", r, 10, 48);
+    r = ui_typed_line("EATS SONG AND LIGHT. THE HALLS WENT", r, 10, 39);
+    r = ui_typed_line("QUIET AND THE CASTLE FELL ASLEEP.", r, 10, 48);
     r = ui_typed_line("ROMI'S WINGS ARE DUSTED GREY, GOOD", r, 10, 57);
     r = ui_typed_line("FOR A HOP AND LITTLE MORE.", r, 10, 66);
-    r = ui_typed_line("WAKE THE CASTLE, ROOM BY ROOM,", r, 10, 75);
-    r = ui_typed_line("AND LIGHT THE FOUR CRESTS AGAIN.", r, 10, 84);
+    r = ui_typed_line("FIND THE FOUR LOST WING GIFTS, THEN", r, 10, 75);
+    r = ui_typed_line("LIFT THE GLOAM'S HUSH FROM THE HALLS.", r, 10, 84);
     return r;
 }
 
 // Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing, or when A finishes the typing
 fn intro_lantern() {
     let typed: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
-    let awake: bool = typed >= INTRO_CHARS - 32;
+    let awake: bool = typed >= INTRO_CHARS - INTRO_LAST;
     spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
     spr(S_LANTERN, 78, 112, 0);
     if ((g_scene_t / 6) % 5 == 0) {

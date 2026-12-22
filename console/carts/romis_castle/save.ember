@@ -33,7 +33,8 @@ fn sv_cap(v: i64[], i: i64, cap: i64) {
 fn sv_clamp() {
     let v: i64[] = g_sv[..];
     v[SAV_MAGIC] = SAV_MAGIC_VALUE;
-    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFF;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFFF;
+    if (((v[SAV_PROGRESS] >> 20) & 1) == 1) { v[SAV_PROGRESS] = v[SAV_PROGRESS] | (1 << 19); }     // an open door implies the key was taken
     if ((v[SAV_POS] & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~7; }
     if (((v[SAV_POS] >> 3) & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~56; }
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;

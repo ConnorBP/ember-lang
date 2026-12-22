@@ -39,7 +39,7 @@ const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 180000;   // the plan's KB is 1,000 bytes   // step 2a's checkpoint (9.2): the cart through Glide must fit under it
+const CHECKPOINT_BYTES = 196000;   // the plan's KB is 1,000 bytes   // step 2a plus the playtest-3 fixes (keys layer, end of build; decisions 2-3); the 450 KB ceiling and the fuzz stop rule (plan 9.2) are unchanged
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 // the neighbours of each room (HUB_EXITS: room * 4 + d), to tell an edge flip from a hub entry in the room-change logs
 const FLIP_EXITS = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
@@ -209,6 +209,14 @@ section('2. lints');
   const hide = ["sh" + "e'd fly", "h" + "e'll go", "sh" + "e'll go", "h" + "e'd go", "'h" + "er wings'", "h" + "er_x", "H" + "ER'S", "(h" + "is)", "a_sh" + "e_b"];
   check(hide.every((t) => Words.scanPronouns(t).length >= 1), 'the pronoun lint catches contractions, quoted words and snake_case: ' + hide.map((t) => Words.scanPronouns(t).length).join(','));
   check(Words.scanForbidden('a plain castle').length === 0 && Words.scanForbidden('the ' + 'Ma' + 'rio pipe').length === 1, 'the forbidden-word lint catches a planted word');
+  // the counts of the map and the toasts: HUB_NMOTES and HUB_NHEARTS equal the starmotes and dew hearts placed in HUB_ENTS (no count the build cannot reach)
+  {
+    const rs = parts['hub_rooms.ember'];
+    const ents = /const HUB_ENTS: i64\[\d+\] = \[([^\]]*)\]/.exec(rs)[1];
+    const nOf = (k) => (ents.match(new RegExp('\\b' + k + '\\b', 'g')) || []).length;
+    const cOf = (n) => +new RegExp('const ' + n + ': i64 = (\\d+);').exec(rs)[1];
+    check(nOf('EK_MOTE') === cOf('HUB_NMOTES') && nOf('EK_HEART') === cOf('HUB_NHEARTS'), 'HUB_NMOTES and HUB_NHEARTS equal the starmotes (' + nOf('EK_MOTE') + ') and dew hearts (' + nOf('EK_HEART') + ') in HUB_ENTS');
+  }
   // the intro: every line at most 40 columns, and INTRO_CHARS is the sum of the nine lines
   const introLines = [...parts['title.ember'].matchAll(/ui_typed_line\("([^"]*)"/g)].map((m) => m[1]);
   check(introLines.length === 9 && introLines.every((l) => l.length <= 37), 'the intro is nine lines of at most 37 columns (x = 10 and 4 px glyphs fit 37 in 160 px)');
@@ -249,12 +257,10 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   check(s0.mode === 0 && s0.scr === 0 && s0.svstatus === 1 && s0.fade === 0 && s0.row === 0, 'a cold boot with an empty save opens the title menu on NEW GAME, status FRESH');
   check(s0.notice === 0, 'an empty save shows no NEW SAVE notice');
   check(S.slots().every((v) => v === 0), 'nothing is written at boot');
-  // navigate: down, up, wing select in and out, options in, volume change, SELECT board and back
+  // navigate: down, up, options in, volume change, SELECT board and back (game 1 of the series has no WING SELECT row)
   [D, U].forEach((m) => tap(S, m));
-  const sNav = S.play([[1, D], [1, 0], [1, A], [1, 0]]);
-  check(sNav.scr === 2 && sNav.fade === 0, 'WING SELECT opens from the second row');
-  S.play([[1, B], [1, 0]]);
-  S.play([[1, D], [1, 0], [1, A], [1, 0]]);     // OPTIONS
+  const sNav = S.play([[1, D], [1, 0], [1, A], [1, 0]]);     // OPTIONS
+  check(sNav.scr === 1 && sNav.fade === 0, 'OPTIONS opens from the second row of a fresh title (there is no WING SELECT row)');
   const sOpt = S.play([[1, R], [1, 0], [1, R], [1, 0]]);
   check(sOpt.scr === 1 && sOpt.vol === 14, 'OPTIONS: RIGHT twice raises the music volume 12 to 14 (' + sOpt.vol + ')');
   check(S.slots().every((v) => v === 0), 'a volume change alone writes nothing until the screen is left');
@@ -308,7 +314,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const junk = (v) => { const b = new Array(32).fill(v); b[0] = 0x524D4301; b[31] = 0; b[31] = jsChecksum(b); return b; };
   const expectClamp = (b) => {
     const o = b.slice(), cap = (i, c) => { if (o[i] < 0 || o[i] > c) o[i] = 0; };
-    o[1] &= 0x7ffff;
+    o[1] &= 0x7fffff; if (o[1] & (1 << 20)) o[1] |= 1 << 19;
     if ((o[2] & 7) > 4) o[2] &= ~7;
     if (((o[2] >> 3) & 7) > 4) o[2] &= ~56;
     o[2] &= 0xffff; o[3] &= 0x3fffff; o[4] &= 0x0fffffff;
@@ -351,7 +357,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
     for (let k = 0; k < 100; k++) {
       // every slot 1..30 varied inside its clamp range (slots 18, 22 and 24..30 clamp to 0, so they stay 0)
-      const v = { 1: rnd() & 0x7ffff, 2: (rnd() % 5) | ((rnd() % 5) << 3) | ((rnd() & 1023) << 6), 3: rnd() & 0x3fffff, 4: rnd() & 0x0fffffff, 5: rnd() % 360000, 6: rnd() % 360000,
+      const v = { 1: (() => { let p = rnd() & 0x7fffff; if (p & (1 << 20)) p |= 1 << 19; return p; })(), 2: (rnd() % 5) | ((rnd() % 5) << 3) | ((rnd() & 1023) << 6), 3: rnd() & 0x3fffff, 4: rnd() & 0x0fffffff, 5: rnd() % 360000, 6: rnd() % 360000,
         11: (rnd() & 0xfff) | ((rnd() % 25) << 12), 12: (rnd() & 0xf0) | (rnd() % 9), 13: rnd() & 0xffff, 19: (rnd() & 0x3c) | (rnd() % 3), 20: rnd() % 1000000, 21: rnd() % 1000000,
         23: (rnd() & 15) | ((rnd() % 5) << 4) };
       for (let i = 7; i <= 10; i++) v[i] = rnd() % 1000000;
@@ -393,11 +399,11 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   check(s.mode === 0 && s.fade === 0 && s.scr === 0, 'title: A and B together do nothing (B wins over A)');
   S.play([[1, D], [1, 0], [1, A], [1, 0]]);
   s = S.play([[1, A | B], [1, 0]]);
-  check(s.scr === 0 && s.msgt === 0, 'wing select: A and B together go back, no "sealed" message');
+  check(s.scr === 0 && s.msgt === 0, 'options: A and B together go back (B wins)');
   // the repeat: a held direction steps once, again after 16 ticks, then every 8
   S.start(INSTR);
   S.st(0);
-  S.play([[1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);   // OPTIONS
+  S.play([[1, D], [1, 0], [1, A], [1, 0]]);   // OPTIONS
   const v0 = S.st(0).vol;
   s = S.play([[41, L]]);
   check(s.vol === v0 - 5, 'a held direction repeats at ticks 1, 16, 24, 32 and 40: 5 steps (volume ' + v0 + ' -> ' + s.vol + ')');
@@ -451,8 +457,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   s = S.play([[1, ST], [1, 0]]);
   s = S.play([[30, 0]]);
   check(s.mode === 1 && s.room === 0 && s.fade === 0 && (S.slot(1) & (1 << 10)) !== 0 && S.slot(0) === 0x524D4301, 'START skips the intro: the intro-seen bit is saved and the way on is the hub, in G0 (mode ' + s.mode + ', room ' + s.room + ')');
-  // the pause menu: START, three DOWN to QUIT TO TITLE, A: the title again, with CONTINUE
-  s = S.play([[40, 0], [1, ST], [1, 0], [1, D], [1, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [30, 0]]);
+  // the pause menu: START, two DOWN to QUIT TO TITLE, A: the title again, with CONTINUE
+  s = S.play([[40, 0], [1, ST], [1, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [30, 0]]);
   check(s.mode === 0 && s.scr === 0 && s.row === 1, 'QUIT TO TITLE leaves the hub for the title, now with CONTINUE (row ' + s.row + ')');
   // CONTINUE
   s = S.play([[1, A], [1, 0], [30, 0]]);
@@ -461,7 +467,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   S.start(INSTR);
   S.st(0);
   S.play([[1, A], [1, 0], [14, 0]]);
-  S.play([[2 * 294 + 30, 0]]);
+  S.play([[2 * 301 + 30, 0]]);
   s = S.play([[1, A], [1, 0], [30, 0]]);
   check(s.mode === 1 && s.room === 0, 'the intro, typed to its end, A moves on to the hub');
   // NEW GAME over a save with progress asks first; the default is NO
@@ -487,22 +493,20 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // OPTIONS: volume persists across a boot
   S.start(INSTR);
   S.st(0);
-  S.play([[1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, B], [1, 0]]);
+  S.play([[1, D], [1, 0], [1, A], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, L], [1, 0], [1, B], [1, 0]]);
   check(S.slot(23) === 9, 'OPTIONS: volume 9 saved on leaving');
   s = S.play([[0, 0]]);
   S.start(INSTR, { saves: S.slots().map((v, i) => [i, v]) });
   check(S.st(0).vol === 9, 'the volume survives a reboot');
-  // WING SELECT: three sealed cards; A is refused with a message; B closes
+  // no WING SELECT (game 1 of the series, plan 16): three rows on a fresh title, four with CONTINUE; DOWN wraps after SCORES
   S.start(INSTR);
   S.st(0);
-  S.play([[1, D], [1, 0], [1, A], [1, 0]]);
-  for (let k = 0; k < 3; k++) {
-    s = S.play([[1, A], [1, 0]]);
-    check(s.scr === 2 && s.msgt > 0 && s.mode === 0 && s.fade === 0 && s.selw === k, 'WING SELECT: sealed card ' + k + ' refuses entry with "SEALED FOR NOW"');
-    S.play([[1, D], [1, 0]]);
-  }
-  s = S.play([[1, B], [1, 0]]);
-  check(s.scr === 0, 'B leaves WING SELECT');
+  s = S.play([[1, D], [1, 0], [1, D], [1, 0], [1, D], [1, 0]]);
+  check(s.row === 0 && s.scr === 0, 'a fresh title has three rows: DOWN three times wraps to NEW GAME (row ' + s.row + ')');
+  S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
+  S.st(0);
+  s = S.play([[1, D], [1, 0], [1, D], [1, 0], [1, D], [1, 0]]);
+  check(s.row === 0 && s.scr === 0, 'with CONTINUE the title has four rows: DOWN three times from CONTINUE wraps to NEW GAME (row ' + s.row + ')');
 
   // the scoreboard path, exactly as leaderboard_test.cjs:449-467 runs it for every cart in arcadeCarts
   const M = Rl.M;
@@ -523,7 +527,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   check(!Buffer.from(Rl.fb()).equals(fbOpen), 'B closes the board (the frame changes)');
   // the same path on the instrumented cart reads the board state
   const mktS = CartMarket.create({ M: S.M, fetchFn: () => Promise.reject(new Error('offline')), baseUrl: 'http://127.0.0.1:9/api/v1' });
-  // boards by screen: SCORES and SELECT on the title are main; wing select asks for the highlighted wing's board
+  // boards by screen: SCORES and SELECT on the title are main (no other board is reachable: game 1 of the series has one board)
   const boardOf = () => { const r = S.M._ec_lb_take_request(); return r === 1 ? S.M.UTF8ToString(S.M._ec_lb_req_board_ptr(), S.M._ec_lb_req_board_len()) : ('req' + r); };
   const wantBoards = [];
   S.start(INSTR);
@@ -535,14 +539,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   S.M._ec_lb_set_status(2);
   s = S.play([[1, B], [1, 0]]);
   check(s.lbopen === 0, 'B closes it');
-  S.play([[1, D], [1, 0], [1, A], [1, 0]]);
-  for (let k = 0; k < 3; k++) {
-    S.play([[1, SE], [1, 0]]); wantBoards.push(boardOf());
-    S.M._ec_lb_set_status(2);
-    S.play([[1, B], [1, 0], [1, D], [1, 0]]);
-  }
-  check(JSON.stringify(wantBoards) === JSON.stringify(['main', 'keys', 'wall', 'flight']), 'the boards asked for: ' + wantBoards.join(', '));
-  S.play([[1, B], [1, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);   // SCORES from the title
+  check(JSON.stringify(wantBoards) === JSON.stringify(['main']), 'the boards asked for: ' + wantBoards.join(', '));
+  S.play([[1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);   // SCORES from the title (the third row)
   check(boardOf() === 'main', 'the SCORES row opens main');
   // a submit goes to the board that was open: op 3 opens the scoreboard with a score on the wall board
   S.start(INSTR);
@@ -577,10 +575,13 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     S.st(0);
     const plain = { amber: px(band, [C.AMBER]), fog: px(band, [C.FOG]) };
     check(withNotice.amber >= 20 && withNotice.fog <= plain.fog - 20 && plain.amber === 0, 'NEW SAVE and the subtitle do not share pixels: the notice shows amber ' + withNotice.amber + ' and FOG ' + withNotice.fog + ' against the subtitle\'s FOG ' + plain.fog);
-    // 2. with five rows (CONTINUE shown) the SEL: SCORES hint is not drawn inside the panel: STEEL below the panel edge is the border only
+    // 2. the SEL: SCORES hint is gone (SCORES is a row): nothing is drawn under the panel, with three rows or four
+    S.start(INSTR);
+    S.st(0);
+    const under3 = px([36, 137, 88, 6], [C.STEEL]);
     S.start(INSTR, { saves: validBlock({ 1: 1 << 10 }) });
     S.st(0);
-    check(px([36, 139, 88, 4], [C.STEEL]) === 0, 'with five rows nothing but the panel border is drawn at the foot of the panel (the hint is hidden)');
+    check(under3 === 0 && px([36, 137, 88, 6], [C.STEEL]) === 0, 'nothing is drawn under the title panel, with three rows or four (the hint is gone)');
     // 4. the intro: no star pixel between the glyphs of the typed text
     S.start(INSTR);
     S.st(0);
@@ -596,7 +597,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const asleep = patch();
       S.play([[100, 0]]);
       check(patch() === asleep, 'Romi sleeps through the first lines of the intro (the rest frame)');
-      S.play([[2 * 294 + 20, 0]]);
+      S.play([[2 * 301 + 20, 0]]);
       const awake1 = patch();
       S.play([[12, 0]]);
       check(awake1 !== asleep && patch() !== awake1, 'Romi wakes on the last line of the intro (the picture changes, and breathes)');
@@ -616,7 +617,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     }
     // 6. the erase prompt on YES: the label HOLD A is under the bar, never on it (text over art), with the bar empty and half full
     {
-      S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 5: 1234 }) });
+      S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 6: 1234 }) });
       S.st(0);
       S.play([[1, U], [1, 0], [1, A], [1, 0], [1, D], [1, 0]]);
       check(px([40, 96, 80, 4], [C.STEEL]) === 0 && px([60, 102, 40, 7], [C.STEEL]) > 10, 'HOLD A is drawn below the fill bar (no label pixel on the bar, label glyphs present)');
@@ -652,7 +653,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     for (let i = 0; i < 5; i++) Rl.tick(0);
     // the state carries over a hot swap on the instrumented cart: the title row, the open options and the tick clock continue
     S.start(INSTR, { saves: validBlock({ 1: 1 << 10, 23: 9 }) });
-    S.play([[2, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0]]);
+    S.play([[2, 0], [1, D], [1, 0], [1, A], [1, 0]]);     // OPTIONS, the row under CONTINUE
     const pre = S.st(0);
     const hs = S.load(INSTR, 0);
     const post = S.st(0);
@@ -686,7 +687,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const DIRS = { none: 0, R, L, U, D, UR: U | R, UL: U | L, DR: D | R, DL: D | L };
   const LEGAL_LEN = FULL ? 4000 : 500;
   // a save with progress: the intro seen, a plant of fields a wipe would zero (the CONTINUE row and the erase prompt are then reachable)
-  const PROGRESS = validBlock({ 1: (1 << 10) | 0x35, 5: 1234, 7: 4242, 23: 9 });
+  const PROGRESS = validBlock({ 1: (1 << 10) | 0x35, 6: 1234, 7: 4242, 23: 9 });
   const legalStats = { runs: 0, never: 0, wiped: 0, earliest: -1, earliestName: '', farthest: 0, closest: 1e9, hubTicks: 0, deaths: 0, eholdMax: 0, minFeet: 1e9 };
   const ARCH_X = 128;   // the sealed arch of H0: the nearest thing to a shrine until step 2a
   const legalMasks = [];
@@ -710,7 +711,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
           if (last.room > legalStats.farthest) legalStats.farthest = last.room;
           if (last.room === 3) legalStats.closest = Math.min(legalStats.closest, Math.abs(last.x / 256 - ARCH_X));
         }
-        if (pre && lost < 0 && (S.slot(5) !== 1234 || S.slot(7) !== 4242)) lost = i + 1;
+        if (pre && lost < 0 && (S.slot(6) !== 1234 || S.slot(7) !== 4242)) lost = i + 1;
       }
     } catch (e) { trapped = e.message; }
     check(trapped === null && S.other.length === 0, 'legal mash ' + name + ': no trap and no log line' + (trapped ? ' (' + trapped + ')' : ''));
@@ -762,7 +763,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       S.start(INSTR, { saves: PROGRESS });
       S.st(0); S.play([[1, U], [1, 0], [1, A], [1, 0], [1, D], [1, 0]]);
       let top = 0, wiped = false;
-      for (let i = 0; i < 400; i++) { const st = S.st((i % P) < P / 2 ? A : 0); top = Math.max(top, st.ehold); if (S.slot(5) !== 1234) { wiped = true; break; } }
+      for (let i = 0; i < 400; i++) { const st = S.st((i % P) < P / 2 ? A : 0); top = Math.max(top, st.ehold); if (S.slot(6) !== 1234) { wiped = true; break; } }
       return { top, wiped };
     };
     const n178 = holdRun(178), n180 = holdRun(180);
@@ -945,7 +946,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check([W.s.e0k, W.s.e1k, W.s.e2k, W.s.e3k, W.s.e4k, W.s.e5k].indexOf(3) >= 0, 'the broken chalk wall shows the hidden arch');
     W.walkTo(16);
     W.step(U); W.step(0);
-    check(W.s.hmsg > 0 && W.s.room === 3, 'UP at the sealed chalk arch shows "SEALED" and goes nowhere (room ' + W.s.room + ')');
+    check(W.s.hmsg > 0 && W.s.room === 3, 'UP at the chalk arch shows a toast and goes nowhere (room ' + W.s.room + ')');
     // the west wall of the Foyer is closed behind the chalk (no neighbour is built there): pushing on holds Romi inside the room, on the screen
     for (let i = 0; i < 120; i++) W.step(L);
     check(W.s.room === 3 && px(W) >= 8 && W.s.ground === 1, 'behind the broken chalk wall the Foyer is closed: Romi stops at x ' + px(W).toFixed(1) + ' in room ' + W.s.room);
@@ -1102,7 +1103,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // room the travel direction held 30 more ticks, and then 60 ticks of no input, end with the hearts unchanged (the entry's i-frames are the grace
   // and the lanes keep clear of the doors). The entries: G1 -> G0 (east), G0 -> G1 (west), G1 -> H0 (up), H0 -> G1 (down).
   {
-    const probe = (name, W, dir, enter) => {
+    const probe = (name, W, dir, enter, minInv) => {
       enter(W);
       const hp0 = W.s.hp, room = W.s.room;
       const inv0 = W.s.inv;
@@ -1110,7 +1111,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const hpHeld = W.s.hp;
       W.wait(60);
       check(hp0 > 0 && hpHeld === hp0 && W.s.hp === hp0 && W.s.mode === 1, 'edge entry ' + name + ': the travel direction held 30 ticks, then 60 ticks of no input, lose no heart (hp ' + hp0 + ' -> ' + hpHeld + ' -> ' + W.s.hp + ', i-frames on arrival ' + inv0 + ', room ' + room + ' -> ' + W.s.room + ')');
-      check(inv0 >= 25, 'edge entry ' + name + ' starts with i-frames (' + inv0 + ')');
+      check(inv0 >= (minInv || 25), 'edge entry ' + name + ' starts with i-frames (' + inv0 + (minInv ? '; an entry through a ceiling in the air gets ENTRY_AIR 90' : '') + ')');
     };
     {
       const W = hubStart();
@@ -1121,7 +1122,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       probe('G1 -> G0', V, R, (X) => { X.until((s) => s.room === 0, R, 400); });
       const U2 = hubStart();
       U2.crossG0(); U2.climb(1); U2.killDust(12); U2.climb(4);
-      probe('G1 -> H0', U2, A, (X) => { S.tp(1, 84, 16); X.step(0); X.until((s) => s.room === 3, A, 80); });
+      probe('G1 -> H0', U2, A, (X) => { S.tp(1, 28, 16); X.step(0); X.until((s) => s.room === 3, A, 80); }, 85);
     }
     {
       const W = hubStart(validBlock({ 1: 1 << 10, 2: 0, 3: 11 }));
@@ -1165,8 +1166,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(W.s.x === x0 && W.s.y === 102 * 256, 'the world stands still behind the pause menu');
     W.step(D); W.step(0); W.step(D); W.step(0);
     check(W.s.hmenu === 2, 'DOWN moves the cursor down the rows');
-    W.step(D); W.step(0); W.step(D); W.step(0);
-    check(W.s.hmenu === 0, 'the cursor wraps from QUIT TO TITLE to RESUME');
+    W.step(D); W.step(0);
+    check(W.s.hmenu === 0, 'the cursor wraps from QUIT TO TITLE (the third row: there is no WING SELECT) to RESUME');
     W.step(A); W.step(0);
     check(W.s.hstate === 0 && W.s.mode === 1, 'RESUME returns to play');
     W.step(ST); W.step(0); W.step(ST); W.step(0);
@@ -1180,12 +1181,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.step(SE); W.step(0);
     check(W.s.hstate === 0, 'SELECT closes the map');
     const sv = S.slots();
-    W.step(ST); W.step(0); W.step(D); W.step(0); W.step(D); W.step(0); W.step(A);
-    W.until((s) => s.mode === 0 && s.fade === 0, 0, 120);
-    check(W.s.mode === 0 && W.s.scr === 2, 'WING SELECT leaves the Castle for the wing select screen (mode ' + W.s.mode + ', screen ' + W.s.scr + ')');
-    check(S.slots().every((v, i) => v === sv[i]), 'pausing, the map and the wing select write nothing');
-    W.step(B); W.until((s) => s.fade === 0, 0, 120);
-    W.step(0);
+    W.step(ST); W.step(0); W.step(D); W.step(0); W.step(A); W.step(0); W.wait(3); W.step(B); W.step(0);
+    check(W.s.hstate === 0 && W.s.mode === 1, 'the map from the pause menu and back: still in the Castle');
+    check(S.slots().every((v, i) => v === sv[i]), 'pausing and the map write nothing');
     const W2 = hubStart();
     W2.step(ST); W2.step(0); W2.step(U); W2.step(0); W2.step(A);
     W2.until((s) => s.mode === 0 && s.fade === 0, 0, 120);
@@ -1373,17 +1371,17 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(hp99 <= 150000 && hmx <= 300000, 'Castle and title ticks on the real bundle: p99 ' + hp99 + ' <= 150,000 and max ' + hmx + ' <= 300,000');
     // the screens one by one on the instrumented session
     S.start(INSTR); S.units = [];
-    S.play([[2, 0], [1, D], [1, 0], [1, A], [10, 0], [1, B], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [20, 0], [1, B], [30, 0]]);
+    S.play([[2, 0], [1, D], [1, 0], [1, A], [10, 0], [1, R], [20, 0], [1, B], [30, 0]]);
     const u2 = S.units;
-    check(maxOf(u2) <= 150000, 'a walk through the title, wing select and options peaks at ' + maxOf(u2) + ' units');
+    check(maxOf(u2) <= 150000, 'a walk through the title and options peaks at ' + maxOf(u2) + ' units');
   }
 
   // ===================================================================================================================
   section('10. seed invariance over the title, the intro and the hub');
   // ===================================================================================================================
   {
-    const script = [[2, 0], [1, D], [1, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [1, 0], [1, R], [1, 0], [1, B], [1, 0], [3, 0],
-      [1, U], [1, 0], [1, U], [1, 0], [1, A], [1, 0], [150, 0], [1, A], [1, 0], [200, 0], [1, ST], [1, 0], [60, 0], [30, L], [60, L | A], [40, R], [1, B], [1, 0], [40, 0]];
+    const script = [[2, 0], [1, D], [1, 0], [1, A], [1, 0], [1, R], [1, 0], [1, R], [1, 0], [1, B], [1, 0], [3, 0],
+      [1, U], [1, 0], [1, A], [1, 0], [150, 0], [1, A], [1, 0], [200, 0], [1, ST], [1, 0], [60, 0], [30, L], [60, L | A], [40, R], [1, B], [1, 0], [40, 0]];
     const run = (seed, sc, saves) => {
       const X = new Sess(S.M);
       X.start(INSTR, { seed, saves });
@@ -1411,7 +1409,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
         let trapped = null;
         S.start(INSTR, { saves: mash.saves });
         try { for (const m of vm) S.tick(m); } catch (e) { trapped = e.message; }
-        check(trapped === null && S.slot(5) === 1234 && saveValid(S), 'the mash replay "' + mash.name + '" with ' + vn + ': no trap, the save is valid and nothing is wiped' + (trapped ? ' (' + trapped + ')' : ''));
+        check(trapped === null && S.slot(6) === 1234 && saveValid(S), 'the mash replay "' + mash.name + '" with ' + vn + ': no trap, the save is valid and nothing is wiped' + (trapped ? ' (' + trapped + ')' : ''));
       }
     }
     const settled = a.dumps.length > 0 && a.dumps[a.dumps.length - 1].split(',')[0] === '1';
