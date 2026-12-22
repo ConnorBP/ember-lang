@@ -841,6 +841,9 @@ void FilterScreen::drawSound(Canvas& c) {
         c.textc(160, 126, "THIS SLOT IS EMPTY", kSilver, 2);
         c.text7c(160, 140, "THE SOUND PASSES THROUGH", kMist);
     }
+    // a line about the filter where its own controls leave room
+    if (fpos == kFilterSquelch) { c.text7(8, 210, kBlurb[3][0], kSteel); c.text7(8, 218, kBlurb[3][1], kSteel); }
+    else if (fpos == kFilterMyScript && info_.params.size() <= 4) c.text7(8, 214, "THE CODE TAB SHOWS YOUR FILE. SAVE IT TO HEAR IT.", kSteel);
     // the divider between the filter's and the master controls
     c.hline(8, 225, 304, kDeep);
 }
@@ -1016,7 +1019,7 @@ void FilterScreen::drawPresets(Canvas& c) {
         c.text7(r.x + 2, r.y + 2, fit(upper(p->name), 22), now ? kCream : kSilver);
         if (now && presetModified()) c.text7(r.x + 2 + Canvas::textWidth7(fit(upper(p->name), 22)) + 4, r.y + 2, "*", kGold);
     }
-    if (user_.empty()) c.text7(164, 214, "NONE YET: SAVE AS ADDS ONE", kSteel);
+    if (user_.empty()) c.text7(164, 214, "NONE YET", kSteel);
     if (user_.size() > 3) {
         button(c, {208, 200, 12, 10}, "<", false, false);
         button(c, {222, 200, 12, 10}, ">", false, false);

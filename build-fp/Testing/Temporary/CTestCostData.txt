@@ -1,0 +1,21 @@
+vst_dsp_harness 2 0.547333
+filter_lab_selftest 4 5.4869
+filter_lab_controls 4 99.6506
+filter_lab_howl 1 0
+filter_lab_cascade 2 146.796
+filter_lab_prism 1 0
+filter_lab_squelch 2 229.732
+filter_scripts_assembled 2 0.0899744
+vst3_abi_validator 5 0.0817019
+vst3_stress 5 0.198499
+vst3_realtime_contract 4 0.074041
+vst3_hot_reload_soak 4 2.83958
+vst3_fuzz 4 0.555611
+vst3_soak 4 30.0208
+fp_aot_equal 5 5.81749
+fp_unit 5 0.0466034
+fp_host 38 1.60145
+fp_presets 1 151.295
+fp_ui 1 0.123061
+fp_curve 1 1.69996
+---

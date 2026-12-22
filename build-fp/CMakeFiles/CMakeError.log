@@ -1,0 +1,285 @@
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Ch3tX
+
+Run Build Command(s):/usr/bin/ninja cmTC_62049 && [1/2] Building CXX object CMakeFiles/cmTC_62049.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_62049.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_62049.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Ch3tX/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Ch3tX/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-GiYU47
+
+Run Build Command(s):/usr/bin/ninja cmTC_b5545 && [1/2] Building CXX object CMakeFiles/cmTC_b5545.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_b5545.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_b5545.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-GiYU47/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-GiYU47/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LMVh4m
+
+Run Build Command(s):/usr/bin/ninja cmTC_c2081 && [1/2] Building CXX object CMakeFiles/cmTC_c2081.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_c2081.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_c2081.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LMVh4m/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LMVh4m/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Lz7SB
+
+Run Build Command(s):/usr/bin/ninja cmTC_f7fa8 && [1/2] Building CXX object CMakeFiles/cmTC_f7fa8.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_f7fa8.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_f7fa8.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Lz7SB/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-7Lz7SB/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-n6ujct
+
+Run Build Command(s):/usr/bin/ninja cmTC_3abf5 && [1/2] Building CXX object CMakeFiles/cmTC_3abf5.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_3abf5.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_3abf5.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-n6ujct/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-n6ujct/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-H7XVO6
+
+Run Build Command(s):/usr/bin/ninja cmTC_5b86f && [1/2] Building CXX object CMakeFiles/cmTC_5b86f.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_5b86f.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_5b86f.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-H7XVO6/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-H7XVO6/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-RiWoAI
+
+Run Build Command(s):/usr/bin/ninja cmTC_42f0e && [1/2] Building CXX object CMakeFiles/cmTC_42f0e.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_42f0e.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_42f0e.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-RiWoAI/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-RiWoAI/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-mwtfBo
+
+Run Build Command(s):/usr/bin/ninja cmTC_d3112 && [1/2] Building CXX object CMakeFiles/cmTC_d3112.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_d3112.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_d3112.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-mwtfBo/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-mwtfBo/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-8KW7zH
+
+Run Build Command(s):/usr/bin/ninja cmTC_b6b14 && [1/2] Building CXX object CMakeFiles/cmTC_b6b14.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_b6b14.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_b6b14.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-8KW7zH/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-8KW7zH/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LHWfWF
+
+Run Build Command(s):/usr/bin/ninja cmTC_eba02 && [1/2] Building CXX object CMakeFiles/cmTC_eba02.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_eba02.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_eba02.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LHWfWF/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-LHWfWF/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-U5zVTl
+
+Run Build Command(s):/usr/bin/ninja cmTC_d5728 && [1/2] Building CXX object CMakeFiles/cmTC_d5728.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_d5728.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_d5728.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-U5zVTl/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-U5zVTl/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-4C5UmV
+
+Run Build Command(s):/usr/bin/ninja cmTC_84e90 && [1/2] Building CXX object CMakeFiles/cmTC_84e90.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_84e90.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_84e90.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-4C5UmV/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-4C5UmV/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-yufkHZ
+
+Run Build Command(s):/usr/bin/ninja cmTC_fcf55 && [1/2] Building CXX object CMakeFiles/cmTC_fcf55.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_fcf55.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_fcf55.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-yufkHZ/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-yufkHZ/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-powkE5
+
+Run Build Command(s):/usr/bin/ninja cmTC_ddb80 && [1/2] Building CXX object CMakeFiles/cmTC_ddb80.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_ddb80.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_ddb80.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-powkE5/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-powkE5/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-m0dsPZ
+
+Run Build Command(s):/usr/bin/ninja cmTC_fb26b && [1/2] Building CXX object CMakeFiles/cmTC_fb26b.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_fb26b.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_fb26b.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-m0dsPZ/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-m0dsPZ/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
