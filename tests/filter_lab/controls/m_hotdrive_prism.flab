@@ -1,0 +1,15 @@
+# m_hotdrive_prism: Prism with the former +24 dB drive into the loop (FX_DRIVE_DB 24, FX_MAKEUP_DB 12). The reference circuit is fixed at the shipped
+# +4 dB, so this mutant fails `nlref` on the level it delivers (peak 68 percent low) and `alias` at Quality 0 (-36 dB), as a drive change that
+# nobody re-gated must. With the discrete-gradient step it no longer makes the -3.5 dB / -18 dB junk the plain trapezoid made at this drive
+# (that script is m_trapezoid_prism); the Drive bound is now a level choice and the reference's, not a stability limit.
+filter m_hotdrive_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect nlref FAIL
+expect alias FAIL
+check nlref     Quality=1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0
+check alias     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=-60
+check response  signal=ms Mode=0 Cutoff=1000,5000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check blocks

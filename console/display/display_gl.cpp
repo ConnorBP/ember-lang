@@ -2,6 +2,7 @@
 #include "display_gl.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -11,7 +12,7 @@ using namespace gl;
 
 namespace {
 constexpr int kW = ScreenModel::W, kH = ScreenModel::H;
-constexpr int kTexUnitIdx = 0, kTexUnitLut = 1, kTexUnitLvl = 2, kTexUnitB1 = 3, kTexUnitB2 = 4;   // display.js units
+constexpr int kTexUnitIdx = 0, kTexUnitLut = 1, kTexUnitLvl = 2;   // display.js units of P0 and P1
 
 // The native-only present shaders. The fragment shader takes display.js's precision header (highp where the driver has it): a bare
 // `precision mediump float` is fp16 on some GPUs and cannot address texels exactly at 1920 px.
@@ -47,6 +48,7 @@ bool DisplayGl::make_prog(const char* what, const std::string& vs, const std::st
   g_.AttachShader(id, v);
   g_.AttachShader(id, f);
   g_.BindAttribLocation(id, 0, "a_pos");
+  g_.BindAttribLocation(id, 1, "a_loc");
   g_.LinkProgram(id);
   g_.DeleteShader(v);
   g_.DeleteShader(f);
@@ -78,10 +80,10 @@ unsigned DisplayGl::make_tex(int w, int h, unsigned fmt, unsigned filter, const 
   return t;
 }
 
-void DisplayGl::make_target(Target& t, int w, int h) {
+void DisplayGl::make_target(Target& t, int w, int h, unsigned filter) {
   t.w = w;
   t.h = h;
-  t.tex = make_tex(w, h, RGBA, LINEAR, nullptr);
+  t.tex = make_tex(w, h, RGBA, filter, nullptr);
   g_.GenFramebuffers(1, &t.fbo);
   g_.BindFramebuffer(FRAMEBUFFER, t.fbo);
   g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, t.tex, 0);
@@ -102,10 +104,12 @@ void DisplayGl::into(unsigned fbo, int w, int h) {
   g_.Clear(COLOR_BUFFER_BIT);
 }
 
-void DisplayGl::bind_quad() {
-  g_.BindBuffer(ARRAY_BUFFER, quad_);
+void DisplayGl::bind_vertices() {
+  g_.BindBuffer(ARRAY_BUFFER, verts_);
   g_.EnableVertexAttribArray(0);
-  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
+  g_.EnableVertexAttribArray(1);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 16, nullptr);
+  g_.VertexAttribPointer(1, 2, FLOAT, FALSE_, 16, reinterpret_cast<const void*>(8));
 }
 
 bool DisplayGl::init(const Gles2& gl, std::string& err) {
@@ -134,8 +138,10 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
 
   std::string e;
   const std::string vs = glsl::kVS;
-  if (!make_prog("emit", vs, glsl::kFS_EMIT, emit_, e) || !make_prog("blur", vs, glsl::kFS_BLUR, blur_, e) ||
-      !make_prog("composite", vs, glsl::kFS_COMP, comp_, e) ||
+  const std::string win = glsl::kVS_WIN;
+  if (!make_prog("cells", vs, glsl::kFS_CELLS, cells_p_, e) || !make_prog("emit", vs, glsl::kFS_EMIT, emit_, e) ||
+      !make_prog("blur", vs, glsl::kFS_BLUR, blur_, e) || !make_prog("halo", vs, glsl::kFS_HALO, halo_p_, e) ||
+      !make_prog("window", win, glsl::kFS_WIN, win_, e) || !make_prog("window without halo", win, glsl::kFS_FLAT, flat_, e) ||
       !make_prog("blit", kBlitVS, std::string(glsl::kHEAD) + kBlitFSBody, blit_, e)) {
     err = e;
     free_all();
@@ -143,31 +149,39 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   }
   // uniform locations, looked up once
   auto U = [&](const Prog& p, const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
-  for (Prog* p : {&emit_, &comp_}) {
+  for (Prog* p : {&cells_p_, &emit_}) {
     p->u_idx = U(*p, "u_idx"); p->u_lut = U(*p, "u_lut"); p->u_lvl = U(*p, "u_lvl");
     p->u_level = U(*p, "u_level"); p->u_plane = U(*p, "u_plane");
   }
-  comp_.u_b1 = U(comp_, "u_b1"); comp_.u_b2 = U(comp_, "u_b2"); comp_.u_s = U(comp_, "u_s"); comp_.u_h = U(comp_, "u_h");
-  comp_.u_fx = U(comp_, "u_fx"); comp_.u_gap = U(comp_, "u_gap"); comp_.u_k1 = U(comp_, "u_k1"); comp_.u_k2 = U(comp_, "u_k2");
-  comp_.u_vig = U(comp_, "u_vig"); comp_.u_gain = U(comp_, "u_gain");
   blur_.u_tex = U(blur_, "u_tex"); blur_.u_dst = U(blur_, "u_dst"); blur_.u_off = U(blur_, "u_off");
   blur_.u_w0 = U(blur_, "u_w0"); blur_.u_w = U(blur_, "u_w");
+  halo_p_.u_b1 = U(halo_p_, "u_b1"); halo_p_.u_b2 = U(halo_p_, "u_b2"); halo_p_.u_k = U(halo_p_, "u_k");
+  for (Prog* p : {&win_, &flat_}) { p->u_cells = U(*p, "u_cells"); p->u_v = U(*p, "u_v"); p->u_gap = U(*p, "u_gap"); }
+  win_.u_halo = U(win_, "u_halo");
   blit_.u_tex = U(blit_, "u_tex"); blit_.u_xf = U(blit_, "u_xf");
 
-  g_.GenBuffers(1, &quad_);
-  g_.BindBuffer(ARRAY_BUFFER, quad_);
-  const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};   // a_pos at location 0, a TRIANGLE_STRIP over the whole target
-  g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)sizeof quad, quad, STATIC_DRAW);
-  bind_quad();
+  const std::vector<float> vtx = vertices();
+  n_verts_ = (int)(vtx.size() / 4);
+  g_.GenBuffers(1, &verts_);
+  g_.BindBuffer(ARRAY_BUFFER, verts_);
+  g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)(vtx.size() * sizeof(float)), vtx.data(), STATIC_DRAW);
+  bind_vertices();
 
   t_idx_ = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr);
   t_lvl_ = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr);
   t_lut_ = make_tex(16, 256, RGBA, NEAREST, nullptr);
-  make_target(A_, 80, 72);
-  make_target(B_, 80, 72);
-  make_target(C_, 40, 36);
-  make_target(D_, 40, 36);
-  info_.bloom_ok = A_.ok && B_.ok && C_.ok && D_.ok;   // incomplete: composite without bloom
+  make_target(A_, 80, 72, LINEAR);
+  make_target(B_, 80, 72, LINEAR);
+  make_target(C_, 40, 36, LINEAR);
+  make_target(D_, 40, 36, LINEAR);
+  make_target(halo_, 80, 72, LINEAR);
+  make_target(cells_, kW, kH, NEAREST);
+  info_.bloom_ok = A_.ok && B_.ok && C_.ok && D_.ok && halo_.ok;   // incomplete: no bloom
+  if (!cells_.ok) {
+    err = "the 160x144 framebuffer is incomplete";
+    free_all();
+    return false;
+  }
   const uint8_t black[4] = {0, 0, 0, 255};
   t_black_ = make_tex(1, 1, RGBA, NEAREST, black);
 
@@ -185,15 +199,16 @@ void DisplayGl::free_all() {
     if (t.fbo) { g_.DeleteFramebuffers(1, &t.fbo); t.fbo = 0; }
     t = Target();
   };
-  for (Target* t : {&A_, &B_, &C_, &D_, &comp_t_}) del_target(*t);
+  for (Target* t : {&A_, &B_, &C_, &D_, &halo_, &cells_, &comp_t_}) del_target(*t);
   for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_}) del_tex(*t);
-  if (quad_) { g_.DeleteBuffers(1, &quad_); quad_ = 0; }
-  for (Prog* p : {&emit_, &blur_, &comp_, &blit_}) {
+  if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
+  for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_}) {
     if (p->id) g_.DeleteProgram(p->id);
     *p = Prog();
   }
   comp_s_ = 0;
   comp_ok_ = false;
+  drawn_ = false;
   has_border_ = false;
   border_w_ = border_h_ = 0;
   ready_ = false;
@@ -269,14 +284,10 @@ void DisplayGl::blur(const Target& src, const Target& dst, const BlurPass& b) {
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
-  if (!ready_ || !fb) return;
+  if (!ready_ || !fb || st_in.s < 1) return;
   DrawState st = st_in;
-  if (!ensure_composite(st.s)) return;
   st.plane = st.plane && plane != nullptr;
-  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok);
-
-  bind_quad();
-  g_.ClearColor(0, 0, 0, 1);
+  st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   bind(kTexUnitIdx, t_idx_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
@@ -284,40 +295,68 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     bind(kTexUnitLvl, t_lvl_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
   }
-  bind(kTexUnitIdx, t_idx_);
+  passes(st, t_idx_, t_lvl_, st.fx && glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr));
+}
+
+void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {
+  if (!ready_ || !idx || st_in.s < 1) return;
+  DrawState st = st_in;
+  st.plane = lvl != 0;
+  passes(st, idx, lvl ? lvl : idx, glows);
+}
+
+// P0..P6 from the index and level textures; present() draws P7 from what they leave
+void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows) {
+  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
+  last_ = pl;
+  drawn_ = true;
+  bind_vertices();
+  g_.ClearColor(0, 0, 0, 1);
+  bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
-  bind(kTexUnitLvl, t_lvl_);
-  if (pl.bloom) {
-    into(A_.fbo, A_.w, A_.h);                                               // P1
-    g_.UseProgram(emit_.id);
-    cell_uniforms(emit_, pl.u_level, pl.u_plane);
-    g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
-    blur(A_, B_, pl.blur[0]);                                               // P2
-    blur(B_, A_, pl.blur[1]);                                               // P3: level 1 in A
-    if (pl.wide) {
-      blur(A_, C_, pl.blur[2]);                                             // P4: 2x2 block means, 40x36
-      blur(C_, D_, pl.blur[3]);                                             // P5: level 2 in D
-    }
-  }
-  into(comp_t_.fbo, comp_t_.w, comp_t_.h);                                  // P6
-  g_.UseProgram(comp_.id);
-  bind(kTexUnitIdx, t_idx_);
-  bind(kTexUnitLut, t_lut_);
-  bind(kTexUnitLvl, t_lvl_);
-  bind(kTexUnitB1, pl.bloom ? A_.tex : t_black_);
-  bind(kTexUnitB2, pl.wide ? D_.tex : t_black_);
-  cell_uniforms(comp_, pl.u_level, pl.u_plane);
-  g_.Uniform1i(comp_.u_b1, kTexUnitB1);
-  g_.Uniform1i(comp_.u_b2, kTexUnitB2);
-  g_.Uniform1f(comp_.u_s, (float)pl.u_s);
-  g_.Uniform1f(comp_.u_h, (float)pl.u_h);
-  g_.Uniform1f(comp_.u_fx, (float)pl.u_fx);
-  g_.Uniform1f(comp_.u_gain, (float)pl.u_gain);
-  g_.Uniform1f(comp_.u_gap, (float)pl.u_gap);
-  g_.Uniform1f(comp_.u_vig, (float)pl.u_vig);
-  g_.Uniform1f(comp_.u_k1, (float)pl.u_k1);
-  g_.Uniform1f(comp_.u_k2, (float)pl.u_k2);
+  bind(kTexUnitLvl, lvl);
+  into(cells_.fbo, cells_.w, cells_.h);                                     // P0
+  g_.UseProgram(cells_p_.id);
+  cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
   g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  if (!pl.bloom) return;
+  into(A_.fbo, A_.w, A_.h);                                                 // P1
+  g_.UseProgram(emit_.id);
+  cell_uniforms(emit_, pl.u_level, pl.u_plane);
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  blur(A_, B_, pl.blur[0]);                                                 // P2
+  blur(B_, A_, pl.blur[1]);                                                 // P3: level 1 in A
+  if (pl.wide) {
+    blur(A_, C_, pl.blur[2]);                                               // P4: 2x2 block means, 40x36
+    blur(C_, D_, pl.blur[3]);                                               // P5: level 2 in D
+  }
+  const double k = pl.u_k1 + pl.u_k2;
+  into(halo_.fbo, halo_.w, halo_.h);                                        // P6
+  g_.UseProgram(halo_p_.id);
+  bind(0, A_.tex);
+  bind(1, pl.wide ? D_.tex : t_black_);
+  g_.Uniform1i(halo_p_.u_b1, 0);
+  g_.Uniform1i(halo_p_.u_b2, 1);
+  g_.Uniform2f(halo_p_.u_k, (float)(pl.u_k1 / k), (float)(pl.u_k2 / k));
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+}
+
+// P7: the picture of the last draw() over the whole viewport in force
+void DisplayGl::draw_window() {
+  const PassPlan& pl = last_;
+  const Prog& p = pl.bloom ? win_ : flat_;
+  const bool fx = pl.u_fx > 0;
+  g_.UseProgram(p.id);
+  bind(0, cells_.tex);
+  g_.Uniform1i(p.u_cells, 0);
+  if (pl.bloom) {
+    bind(1, halo_.tex);
+    g_.Uniform1i(p.u_halo, 1);
+  }
+  g_.Uniform2f(p.u_v, fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain);
+  const double lit = 1 - (fx ? pl.u_gap : 0.0);
+  g_.Uniform4f(p.u_gap, (float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2));
+  g_.DrawArrays(TRIANGLES, 4, n_verts_ - 4);
 }
 
 bool DisplayGl::set_border(const uint32_t* abgr, int W, int H) {
@@ -356,26 +395,46 @@ void DisplayGl::blit(unsigned tex, const float xf[4]) {
   g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
 }
 
+// The border texture, only where the picture x, y, w, h is not: four strips, each sampled texel for pixel.
+void DisplayGl::draw_border(int W, int H, int x, int y, int w, int h) {
+  g_.UseProgram(blit_.id);
+  const int strip[4][4] = {{0, 0, W, y}, {0, y + h, W, H - y - h}, {0, y, x, h}, {x + w, y, W - x - w, h}};   // y down
+  for (const auto& r : strip) {
+    if (r[2] <= 0 || r[3] <= 0) continue;
+    g_.Viewport(r[0], H - r[1] - r[3], r[2], r[3]);
+    const float xf[4] = {(float)r[2] / W, -(float)r[3] / H, (float)r[0] / W, (float)(r[1] + r[3]) / H};   // texture row 0 is the window's top
+    blit(border_tex_, xf);
+  }
+}
+
 void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, int h, bool nearest) {
   if (!ready_) return;
-  bind_quad();
+  bind_vertices();
+  const int s = (int)last_.u_s;
+  bool pic = drawn_ && w > 0 && h > 0;
+  const bool direct = pic && nearest && w == kW * s && h == kH * s;
+  if (pic && !direct) {                            // resampled: the picture at its own size first
+    pic = ensure_composite(s);
+    if (pic) {
+      g_.ClearColor(0, 0, 0, 1);
+      into(comp_t_.fbo, comp_t_.w, comp_t_.h);
+      draw_window();
+    }
+  }
   g_.BindFramebuffer(FRAMEBUFFER, target_fbo);
   g_.Viewport(0, 0, W, H);
   g_.ClearColor(11.0f / 255.0f, 14.0f / 255.0f, 20.0f / 255.0f, 1.0f);   // spec::kFixedBare
   g_.Clear(COLOR_BUFFER_BIT);
+  if (has_border_) draw_border(W, H, pic ? x : 0, pic ? y : 0, pic ? w : 0, pic ? h : 0);
+  if (!pic) return;
+  g_.Viewport(x, H - (y + h), w, h);
+  if (direct) { draw_window(); return; }
+  static const float same[4] = {1, 1, 0, 0};       // the composite was rendered "up" already: no flip
   g_.UseProgram(blit_.id);
-  if (has_border_) {
-    static const float flip[4] = {1, -1, 0, 1};    // texture row 0 is the window's top row, GL's v = 0 is the bottom
-    blit(border_tex_, flip);
-  }
-  if (comp_ok_ && w > 0 && h > 0) {
-    static const float same[4] = {1, 1, 0, 0};     // the composite was rendered "up" already: no flip
-    g_.Viewport(x, H - (y + h), w, h);
-    bind(0, comp_t_.tex);
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
-    blit(comp_t_.tex, same);
-  }
+  bind(0, comp_t_.tex);
+  g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
+  g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)(nearest ? NEAREST : LINEAR));
+  blit(comp_t_.tex, same);
 }
 
 bool DisplayGl::read_pixels(unsigned fbo, int x, int y, int w, int h, std::vector<uint8_t>& rgba) {

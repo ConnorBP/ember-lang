@@ -1,0 +1,7 @@
+# Control: a script that adds 1e-3 must be caught by the DC check (and report -60 dBFS).
+filter dc_offset.ember
+rates 48000
+expect dc FAIL
+check dc max_dbfs=-80
+check blocks
+check channels

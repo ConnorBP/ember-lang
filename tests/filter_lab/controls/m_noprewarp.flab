@@ -1,0 +1,15 @@
+# MUTANT of the TPT one-pole: g = pi fc/fs (no tangent). Must fail response and cutoff; the slope far above
+# the cutoff, denormals, DC, blocks and reload are unaffected.
+filter m_noprewarp.ember
+rates 48000
+set Cutoff=1000
+model onepole_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+expect response FAIL
+expect cutoff FAIL
+check response signal=ms Cutoff=1000,8000,15000 tol_db=0.0005 tol_deg=0.005
+check cutoff signal=ms vs=set Cutoff=1000,8000 tol_cents=0.5
+check denormal Cutoff=20 silence=4
+check dc max_dbfs=-100
+check blocks
+check reload

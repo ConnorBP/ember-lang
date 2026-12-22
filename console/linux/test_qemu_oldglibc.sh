@@ -151,7 +151,7 @@ SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
 declare -A PIN_FNV=([homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=817a2bda [updraft]=7682fdf2 [warmlings]=a27e12f0
-                    [cinder_run]=7ed1396b [ember_pinball]=4a2f580c [steamworks]=0801de42)
+                    [cinder_run]=7ed1396b [ember_pinball]=e122175c [steamworks]=0801de42)
 specs=(
  "homefire|10:8,11:0,14:2,15:0,20:16,21:0"
  "sunward|10:8,11:0,14:8,15:0,18:2,19:0,22:2,23:0,26:2,27:0,32:16,33:0"
@@ -180,7 +180,7 @@ done
 echo "== [4/6] real SDL2 2.0.9 (dummy video/audio) on the 720x720 ANS13 window"
 win="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sdl_sv" --width 720 --height 720 --border handheld --seed 42 --ticks 5 --dump-window-ppm "$TMP/sdl720.ppm" 2>&1)" || { echo "$win" >&2; echo "FAIL: SDL run" >&2; exit 1; }
 echo "$win" | grep -E 'WINDOW|warning' || true
-echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,72,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
+echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,104,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
 hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0")"
 sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0")"
 hf="$(echo "$hl" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"; sf="$(echo "$sd" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"

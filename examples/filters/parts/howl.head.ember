@@ -1,0 +1,28 @@
+// howl_vst.ember -- "Howl": a model of the Korg MS-20 filters (the two-pole, Sallen-Key-style low-pass and high-pass
+// with a resonance peak that can self-oscillate, and the diode limiting that gives the "scream"). A VST3 script for
+// the Ember VST wrapper and for the filter lab (docs/FILTER_LAB.md, docs/planning/plan_FILTER_LAB.md section 4.1).
+//
+// Sources (maths only; no third-party code): T. Stinchcombe, "A Study of the Korg MS10 & MS20 Filters", 2006 (the
+// transfer functions, the limiting diodes, the 6 dB/oct high-pass); V. Zavalishin, "The Art of VA Filter Design"
+// (trapezoidal integration, zero-delay feedback, the linearised nonlinear solve).
+//
+// Two characters, as in the circuit's two revisions:
+//   Character 0 "Classic" (the Korg35 IC): a Sallen-Key low-pass with unity-gain feedback by a gain K. The
+//     limiter sits in the forward path after the second pole, so the output itself is clipped at every frequency.
+//     LP = 1 / (s^2 + (7/3 - K) s + 1), HP = (s^2 + 4/3 s) / (s^2 + (7/3 - K) s + 1); self-oscillates at K = 7/3.
+//   Character 1 "Late" (the OTA revision): two buffered one-pole sections, feedback through the first capacitor.
+//     The limiter acts on the feedback current only, so the passband stays clean and only the region around the
+//     corner is distorted. LP = 1 / (s^2 + (2 - K) s + 1), HP = (s^2 + s) / (s^2 + (2 - K) s + 1); K = 2 at threshold.
+// Both high-passes are 6 dB/oct below the corner, not 12: that is the circuit, not a bug.
+// (s is normalised so the corner is 1; Resonance = K / K_crit, so 1.0 is the linear oscillation threshold.)
+//
+// Parameters (ids are fixed across the four filters):
+//   0 Cutoff 20..20000 Hz   Calibration: the frequency at which the linear model self-oscillates at threshold.
+//   1 Resonance 0..1.1      1.0 = threshold; above it the limiter bounds the oscillation.
+//   2 Drive 0..1            Input gain 10^(24 Drive/20), output makeup 10^(-12 Drive/20) (half compensation).
+//   3 Mode 0..2             0 low-pass, 1 high-pass, 2 high-pass into low-pass (the MS-20 panel routing).
+//   4 Character 0..1        0 Classic, 1 Late (smoothed over 5 ms, so a switch is not a click).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   6 CVDepth               Reserved for the CV input; no effect in this build.
+//   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)
+//   9 HPCutoff 20..20000    In mode 2, the high-pass section's own cutoff.   10 HPPeak 0..1.1: its resonance.

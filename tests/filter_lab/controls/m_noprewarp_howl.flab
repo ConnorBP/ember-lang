@@ -1,0 +1,13 @@
+# m_noprewarp_howl: Howl with g = pi fc / fs instead of tan(pi fc / fs). Response, cutoff and self-oscillation pitch fail.
+filter m_noprewarp_howl.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Character=1
+model howl
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect response FAIL
+expect cutoff FAIL
+expect selfosc FAIL
+check response  signal=ms Cutoff=1000,8000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check cutoff    signal=ms Resonance=0 Cutoff=8000 tol_cents=5
+check selfosc   Quality=0 Cutoff=5000 tol_cents=25 level=-12..-1 onset_test=off
+check blocks

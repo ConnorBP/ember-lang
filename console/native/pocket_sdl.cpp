@@ -10,6 +10,7 @@
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
+#include "pocket_status.hpp"
 
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
@@ -413,7 +414,7 @@ public:
     }
 };
 
-// The composite scale and the sampling of the screen rect: an exact 160k x 144k rect is presented NEAREST at k; any other rect
+// The picture's scale and the sampling of the screen rect: an exact 160k x 144k rect is drawn at k (nearest); any other rect
 // (--fit, or a bare layout that does not fill) gets a composite at the largest whole scale that fits, presented LINEAR.
 struct ScreenFit { int s; bool nearest; };
 static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
@@ -469,8 +470,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int dw = 0, dh = 0;
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
-            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale));
-            use_gl = glp.finish(f0.s, stage, reason);
+            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
             if (!use_gl) glp.close();
         }
         if (use_gl) {
@@ -611,6 +612,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto update_cursor = [&]() {
         SDL_ShowCursor((is_fullscreen && lay.mode != sh::Mode::Full) ? SDL_DISABLE : SDL_ENABLE);
     };
+    // The handheld status bar: a worker thread that reads the battery, Wi-Fi and clock and keeps the row drawn (pocket_status.hpp).
+    std::unique_ptr<ember::pocket::StatusBar> status;
+    const char* trace_env = std::getenv("EMBER_POCKET_STATUS_TRACE");   // tests: one STATUS line on stderr per row upload
+    const bool status_trace = trace_env && std::strcmp(trace_env, "1") == 0;
+    if (opt.status && opt.border == sh::Border::Handheld) {
+        status.reset(new ember::pocket::StatusBar(ember::pocket::status_root_from_env(), market.enabled(), opt.calm));
+        if (market.enabled()) status->set_busy_source([&market]() { return market.busy(); });   // else the worker never needs to look at the Market
+        status->set_title(ember::pocket::cart_display_title(current));
+        if (!opt.dump_window_ppm.empty()) status->freeze_busy();
+        status->start();
+    }
     bool border_changed = false;   // the border pixels changed since the loop last presented (GL)
     bool relaid = false;           // a relayout happened since the loop last presented (GL)
     auto has_border = [&]() { return use_gl ? glp.dg.has_border() : tex_border != nullptr; };
@@ -626,7 +638,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         relaid = true;
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         if (use_gl) glp.dg.clear_border();
-        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale);
+        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale, opt.status);
         if (lay.mode != sh::Mode::Bare) {
             bool got = false;
             if (use_gl) {
@@ -637,6 +649,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 border_state.hints_on = hints_on;
                 border_state.menu_down = ps.menu_held();
                 sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
+                if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                 got = glp.dg.set_border(border_buf.data(), w, h);
                 if (!got) warn_border("window larger than the GL texture limit or the upload failed");
             } else {
@@ -652,14 +665,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     border_state.hints_on = hints_on;
                     border_state.menu_down = ps.menu_held();
                     sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
+                    if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
                 }
             }
             if (!got) lay = sh::layout_bare(opt.border, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
         }
+        if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
             const ScreenFit f = fit_screen(lay);
-            glp.dg.ensure_composite(f.s);
             model.resize(f.s, lay.screen.w, lay.screen.h);
         }
         update_cursor();
@@ -672,7 +686,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_RenderCopy(ren, tex, nullptr, &dst);
         if (present) SDL_RenderPresent(ren);
     };
-    // GL: the border quad and the composite quad into the window; swap only when asked (the dump reads the back buffer).
+    // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
@@ -740,6 +754,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
     // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
     auto cart_loaded = [&]() {
+        if (status) status->set_title(ember::pocket::cart_display_title(current));
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
@@ -981,7 +996,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 request_menu_return = false;
                 chord_ticks = 0;
                 wait_chord_release = true;
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                 if (current.is_bootloader) {
                     running = false;
                     break;
@@ -1020,7 +1035,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
             if (ec_saves_dirty()) {
-                save_cart_saves(opt.saves_dir, current);
+                { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
             }
             if (trc != 0) {
                 if (watchdog_armed && current.is_bootloader && current.from_disk_override) {
@@ -1065,7 +1080,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 char name_buf[128] = {};
                 const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
                 if (idx >= 0) {
-                    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                     CartSource next;
                     if (find_scripts_dir_file(opt.scripts_dir, name_buf, next) ||
                         (!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
@@ -1129,6 +1144,19 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
             }
         }
+        if (status && lay.bar && has_border()) {   // one atomic load; a small copy and upload only when the worker redrew the row
+            sh::IRect d;
+            if (status->take(border_buf.data(), lay_w, lay_h, d)) {
+                if (status_trace) std::fprintf(stderr, "STATUS upload %d,%d,%d,%d\n", d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+                if (use_gl) {
+                    glp.dg.update_border_rect(border_buf.data(), lay_w, d.x0, d.y0, d.x1, d.y1);
+                    border_changed = true;
+                } else {
+                    SDL_Rect r{d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0};
+                    SDL_UpdateTexture(tex_border, &r, border_buf.data() + size_t(d.y0) * size_t(lay_w) + size_t(d.x0), lay_w * int(sizeof(uint32_t)));
+                }
+            }
+        }
         if (!use_gl) {
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
             f_draw_ms = perf_on ? perf_p0 - perf_draw0 : 0.0;
@@ -1149,7 +1177,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         if (steps > 0) model.frame(t_top_ms, present_now);
-        present_now = present_now || msink.drew;   // a ladder step redraws the composite
+        present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
@@ -1175,7 +1203,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
-    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         exit_code = 1;
@@ -1197,6 +1225,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             exit_code = 1;
         } else {
             if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
+            if (status && lay.bar && has_border()) {   // the worker's row for the dump (deterministic: it waits for the first sample)
+                sh::IRect d;
+                if (status->sync(border_buf.data(), lay_w, lay_h, d)) {
+                    if (use_gl) glp.dg.update_border_rect(border_buf.data(), lay_w, d.x0, d.y0, d.x1, d.y1);
+                    else {
+                        SDL_Rect r{d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0};
+                        SDL_UpdateTexture(tex_border, &r, border_buf.data() + size_t(d.y0) * size_t(lay_w) + size_t(d.x0), lay_w * int(sizeof(uint32_t)));
+                    }
+                }
+            }
             std::vector<uint8_t> rgb(size_t(out_w) * size_t(out_h) * 3);
             bool read_ok = false;
             const char* renderer_name = "unknown";

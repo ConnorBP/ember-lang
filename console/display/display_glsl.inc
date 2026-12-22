@@ -20,6 +20,26 @@ constexpr const char kVS[] =
 constexpr unsigned kVSLen = 74;
 constexpr uint32_t kVSFnv = 0x5dbd7adbu;
 
+constexpr const char kFS_CELLS[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "const vec2 R = vec2(160.0, 144.0);\n"
+    "uniform sampler2D u_idx, u_lut, u_lvl;\n"
+    "uniform float u_level, u_plane;\n"
+    "float idxAt(vec2 cell) { return floor(texture2D(u_idx, (cell + 0.5) / R).r * 255.0 + 0.5); }\n"
+    "float levelAt(vec2 cell) {\n"
+    "  if (u_plane < 0.5) return u_level;\n"
+    "  float l = floor(texture2D(u_lvl, (cell + 0.5) / R).r * 255.0 + 0.5);\n"
+    "  return l > 100.5 ? u_level : l;\n"
+    "}\n"
+    "vec4 lut(float i, float row) { return texture2D(u_lut, vec2((i + 0.5) / 16.0, (row + 0.5) / 256.0)); }\n"
+    "void main() { vec2 cell = floor(gl_FragCoord.xy); gl_FragColor = lut(idxAt(cell), levelAt(cell)); }";
+constexpr unsigned kFS_CELLSLen = 667;
+constexpr uint32_t kFS_CELLSFnv = 0xa3ae854fu;
+
 constexpr const char kFS_EMIT[] =
     "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
     "precision highp float;\n"
@@ -69,42 +89,73 @@ constexpr const char kFS_BLUR[] =
 constexpr unsigned kFS_BLURLen = 663;
 constexpr uint32_t kFS_BLURFnv = 0x8f918422u;
 
-constexpr const char kFS_COMP[] =
+constexpr const char kFS_HALO[] =
     "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
     "precision highp float;\n"
     "#else\n"
     "precision mediump float;\n"
     "#endif\n"
     "const vec2 R = vec2(160.0, 144.0);\n"
-    "uniform sampler2D u_idx, u_lut, u_lvl;\n"
-    "uniform float u_level, u_plane;\n"
-    "float idxAt(vec2 cell) { return floor(texture2D(u_idx, (cell + 0.5) / R).r * 255.0 + 0.5); }\n"
-    "float levelAt(vec2 cell) {\n"
-    "  if (u_plane < 0.5) return u_level;\n"
-    "  float l = floor(texture2D(u_lvl, (cell + 0.5) / R).r * 255.0 + 0.5);\n"
-    "  return l > 100.5 ? u_level : l;\n"
-    "}\n"
-    "vec4 lut(float i, float row) { return texture2D(u_lut, vec2((i + 0.5) / 16.0, (row + 0.5) / 256.0)); }\n"
     "uniform sampler2D u_b1, u_b2;\n"
-    "uniform float u_s, u_h, u_fx, u_gap, u_k1, u_k2, u_vig, u_gain;\n"
+    "uniform vec2 u_k;\n"
     "void main() {\n"
-    "  vec2 dp = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y);\n"
-    "  vec2 gp = dp / u_s;\n"
-    "  vec2 cell = floor(gp);\n"
-    "  vec4 base = lut(idxAt(cell), levelAt(cell));\n"
-    "  if (u_fx < 0.5) { gl_FragColor = vec4(base.rgb * (u_gain < 1.0 ? sqrt(u_gain) : 1.0), 1.0); return; }\n"
-    "  vec3 c = base.rgb * base.rgb;\n"
-    "  vec2 k = floor(dp) - cell * u_s;\n"
-    "  c *= (k.x < 0.5 ? 1.0 - u_gap : 1.0) * (k.y < 0.5 ? 1.0 - u_gap : 1.0);\n"
-    "  vec2 uv = gp / R;\n"
+    "  vec2 uv = gl_FragCoord.xy / (R * 0.5);\n"
     "  vec3 b1 = texture2D(u_b1, uv).rgb, b2 = texture2D(u_b2, uv).rgb;\n"
-    "  vec3 b = min((u_k1 * b1 * b1 + u_k2 * b2 * b2) * base.a, 1.0);\n"
-    "  c = 1.0 - (1.0 - c) * (1.0 - b);\n"
-    "  vec2 d = uv - 0.5;\n"
-    "  c *= 1.0 - u_vig * dot(d, d);\n"
-    "  gl_FragColor = vec4(sqrt(c * u_gain), 1.0);\n"
+    "  gl_FragColor = vec4(sqrt(u_k.x * b1 * b1 + u_k.y * b2 * b2), 1.0);\n"
     "}";
-constexpr unsigned kFS_COMPLen = 1358;
-constexpr uint32_t kFS_COMPFnv = 0xaeb4b387u;
+constexpr unsigned kFS_HALOLen = 370;
+constexpr uint32_t kFS_HALOFnv = 0x139b3198u;
+
+constexpr const char kVS_WIN[] =
+    "attribute vec2 a_pos, a_loc;\n"
+    "uniform vec2 u_v;\n"
+    "varying vec2 v_uv;\n"
+    "varying vec4 v_loc;\n"
+    "void main() {\n"
+    "  v_uv = a_pos / vec2(160.0, 144.0);\n"
+    "  vec2 d = v_uv - 0.5;\n"
+    "  float v = (1.0 - u_v.x * dot(d, d)) * u_v.y;\n"
+    "  v_loc = vec4(a_loc, v, sqrt(v));\n"
+    "  gl_Position = vec4(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0, 0.0, 1.0);\n"
+    "}";
+constexpr unsigned kVS_WINLen = 315;
+constexpr uint32_t kVS_WINFnv = 0xd9281399u;
+
+constexpr const char kFS_WIN[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "varying highp vec2 v_uv;\n"
+    "#else\n"
+    "varying mediump vec2 v_uv;\n"
+    "#endif\n"
+    "precision mediump float;\n"
+    "varying vec4 v_loc;\n"
+    "uniform mediump sampler2D u_cells;\n"
+    "uniform vec4 u_gap;\n"
+    "float gap(float k) { vec2 f = fract(v_loc.xy); return (f.x < u_gap.x ? k : 1.0) * (f.y < u_gap.x ? k : 1.0); }\n"
+    "uniform mediump sampler2D u_halo;\n"
+    "void main() {\n"
+    "  vec4 base = texture2D(u_cells, v_uv);\n"
+    "  vec3 h = texture2D(u_halo, v_uv).rgb;\n"
+    "  vec3 q = base.rgb * base.rgb * (gap(u_gap.y) * v_loc.z);\n"
+    "  vec3 b = clamp(h * h * (base.a * u_gap.w), 0.0, 1.0);\n"
+    "  gl_FragColor = vec4(sqrt(q + b * (v_loc.z - q)), 1.0);\n"
+    "}";
+constexpr unsigned kFS_WINLen = 611;
+constexpr uint32_t kFS_WINFnv = 0x3fc9a35bu;
+
+constexpr const char kFS_FLAT[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "varying highp vec2 v_uv;\n"
+    "#else\n"
+    "varying mediump vec2 v_uv;\n"
+    "#endif\n"
+    "precision mediump float;\n"
+    "varying vec4 v_loc;\n"
+    "uniform mediump sampler2D u_cells;\n"
+    "uniform vec4 u_gap;\n"
+    "float gap(float k) { vec2 f = fract(v_loc.xy); return (f.x < u_gap.x ? k : 1.0) * (f.y < u_gap.x ? k : 1.0); }\n"
+    "void main() { gl_FragColor = vec4(texture2D(u_cells, v_uv).rgb * (gap(u_gap.z) * v_loc.w), 1.0); }";
+constexpr unsigned kFS_FLATLen = 408;
+constexpr uint32_t kFS_FLATFnv = 0x307f5bf6u;
 
 }  // namespace ember::display::glsl

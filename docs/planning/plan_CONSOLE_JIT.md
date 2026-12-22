@@ -80,7 +80,7 @@ What this means:
    (mean at most 2.11 ms, p99 at most 3.45 ms, about 13% / 21% of 16.7 ms); `ridge_run` (variant) is at most
    1.55 ms. That is about 8x headroom on the mean of the slowest cart. The cost per unit (step) varies with the mix
    of script work and native-charged drawing: 2.7 to 3.8 ns (last_ember), 3.4 to 4.4 ns (ridge_run), 5.6 to 7.2 ns
-   (mosskeep) and 8.7 to 11.3 ns (cinder_run). Even a cart that used the whole 1,000,000-unit tick budget at the
+   (mosskeep) and 8.7 to 11.3 ns (cinder_run). Even a cart that used a whole 1,000,000-unit tick budget (the budget is 2,000,000 since 2026-12-22, see the ANS13 measurements in tools/perf/calibrate_units.sh and docs/ROADMAP.md) at the
    worst of these rates would take about 11 ms on average, still under 16.7 ms (its slowest ticks could pass
    16.7 ms at cinder_run's p99-to-mean ratio of 1.5 to 1.9, but such a cart is at its step limit on every backend).
    No codegen-quality work (passes, regalloc, hot natives) is needed for the goal.
@@ -182,7 +182,7 @@ All in `console/core/console_runtime.cpp` unless noted.
   (`src/thin_lower.cpp:2358`) and one at every loop latch (5788, 5819, 5856, 6000, 6121); the op is built at
   1251-1256. The interpreter traps when `remaining <= 0 || remaining <= cost`, else subtracts
   (`src/thin_interp.cpp:1986-1996`); a function without an explicit block-0 check is charged its instruction count
-  at entry (974-990). Defaults: 1,000,000 per tick, 10,000,000 per setup call (`ember_console.hpp:41-42`).
+  at entry (974-990). Defaults: 1,000,000 per tick (2,000,000 since 2026-12-22), 10,000,000 per setup call (`ember_console.hpp`).
 - **Traps** (`run_slot` 558-569, `record_trap` 573-578): status TRAPPED, a `trap<TAB>line<TAB>col<TAB>message`
   record with `<phase>: <reason>[: <detail>]` (`plan_RETRO_CONSOLE.md` 2.12), `ec_stat(11)`/`(12)` give line and
   phase; ticks stop until `ec_resume`, a load or a reset.

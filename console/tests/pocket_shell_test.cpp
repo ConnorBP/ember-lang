@@ -554,8 +554,14 @@ static void emit_ppms(const std::string& dir) {
   }
 }
 
+#if defined(__unix__)
+#include "pocket_status_tests.hpp"
+#endif
+
 int main(int argc, char** argv) {
   std::string repo = ".", emit;
+  bool print_status_goldens = false;
+  for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--print-status-goldens") print_status_goldens = true;
   for (int i = 1; i + 1 < argc; ++i) {
     if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
     if (std::string(argv[i]) == "--emit-ppm") emit = argv[i + 1];
@@ -582,6 +588,10 @@ int main(int argc, char** argv) {
   check_tiny_canvases();
   check_bare_fallback();
   check_goldens();
+#if defined(__unix__)
+  status_tests::run_all(repo, print_status_goldens);
+  if (print_status_goldens) return 0;
+#endif
   if (!emit.empty()) emit_ppms(emit);
   if (g_fails) { std::fprintf(stderr, "pocket_shell_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
   std::printf("pocket_shell_test: PASS (%d checks)\n", g_checks);

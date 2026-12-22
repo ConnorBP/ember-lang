@@ -2074,6 +2074,9 @@
   // ---- main loop (spec 4.B.7, pinned) --------------------------------------------------------------------
   let acc = 0, last = performance.now();
   let tickMsSum = 0, tickN = 0, perfAt = 0;
+  const unitRing = [];                  // the units of the last 300 ticks, for the p99 estimate in the meter
+  const UNIT_RING_MAX = 300, UNIT_RING_MIN = 30;
+  let unitRingBuild = -1;               // the build the ring belongs to: a new build (load, hot swap) starts it again
   let chordTicks = 0, waitChordRelease = false;
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
@@ -2113,6 +2116,8 @@
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
+          const bid = stat(10); if (bid !== unitRingBuild) { unitRing.length = 0; unitRingBuild = bid; }
+          unitRing.push(stat(1)); if (unitRing.length > UNIT_RING_MAX) unitRing.shift();
           if (bootWatchdogArmed) {
             bootWatchdogArmed = false;
             if (rc !== 0 && cartId === 'launcher' && cartMarket) {
@@ -2152,7 +2157,16 @@
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
     const ms = tickN ? tickMsSum / tickN : 0;
-    el.perf.textContent = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms';
+    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms', over = '';
+    if (unitRing.length >= UNIT_RING_MIN && EP.Editor && EP.Editor.tickCost) {   // the p99 tick on the handheld and in the browser
+      const pt = EP.Editor.tickCost.perfText(unitRing);
+      txt += ' ' + MID + ' ' + pt.text; over = pt.over;
+    }
+    el.perf.textContent = txt;
+    el.perf.classList.toggle('perf-warn', over !== '');
+    el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
+      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about 22 ns in the browser).'
+      : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
   }
   document.addEventListener('visibilitychange', function () {

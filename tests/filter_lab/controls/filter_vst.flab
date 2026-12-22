@@ -1,0 +1,22 @@
+# The shipped biquad, unchanged. Its coefficients are f32 and 1-cos(w0) is computed in f32, so at
+# very low cutoffs and high Q the response is off by a real, small amount: measured 0.034 dB and 0.34 deg
+# at Cutoff=50 Hz Q=10 (an independent f32 coefficient calculation gives 0.033 dB), 0.0001 dB at 1 kHz.
+# That is a finding about the script, not the lab (the f64 control above is exact to 1e-4 dB). The
+# tolerances here are 0.05 dB and 0.5 deg for that reason.
+filter ../../../examples/vst3_wrapper/filter_vst.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+
+check response   signal=ms Cutoff=50,1000,15000 Q=0.7071,2,10 tol_db=0.05 tol_deg=0.5
+check cutoff     signal=ms vs=set Cutoff=100,1000,8000 Q=0.7071 tol_cents=1.0
+check slope      signal=ms Cutoff=200 Q=0.7071 band=8fc..16fc tol=0.1
+check resonance  signal=ms Cutoff=1000 Q=2,5,10 tol_db=0.05 tol_cents=1 tol_q=0.01
+check dc         max_dbfs=-80
+check stability  seconds=2
+check blocks
+check precision
+check channels
+check reload
+check glide      param=Cutoff tau_ms=4.156 tol=0.08

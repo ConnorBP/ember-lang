@@ -112,6 +112,10 @@ The `@realtime` annotation tells the ember compiler to validate that your functi
 | Gain | `gain_vst.ember` | Simple gain effect with parameter automation |
 | Delay | `delay_vst.ember` | Delay with feedback and mix controls |
 | Filter | `filter_vst.ember` | Biquad lowpass filter with cutoff/resonance |
+| Howl | `examples/filters/howl_vst.ember` | MS-20-style filters (Classic and Late characters, LP, 6 dB/oct HP, series), self-oscillating resonance, drive; 2x oversampling |
+| Cascade | `examples/filters/cascade_vst.ember` | Transistor-ladder filter (LP24, LP12, BP12, HP24), self-oscillating resonance, drive |
+| Prism | `examples/filters/prism_vst.ember` | State-variable filter with an LP/notch/HP morph and band-pass; no self-oscillation |
+| Squelch | `examples/filters/squelch_vst.ember` | Diode-ladder (TB-303-style) low-pass with squelchy resonance; see `docs/FILTER_LAB.md` |
 | Oscillator | `oscillator_vst.ember` | MIDI instrument with sine/square/saw waveforms |
 | Synth | `synth_vst.ember` | Simple synthesizer with ADSR envelope |
 

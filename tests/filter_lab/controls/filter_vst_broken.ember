@@ -1,0 +1,172 @@
+// filter_vst_broken -- filter_lab control: a copy of examples/vst3_wrapper/filter_vst.ember with ONE deliberate
+// DSP error: alpha is 12% too large (Q reads 12% low). It compiles and runs cleanly; only its response is wrong.
+// filter_vst.ember — VST3 Transposed Direct Form II biquad lowpass filter.
+// Parameters: 0=Cutoff (Hz, 20-20000), 1=Q (0.1-10.0)
+// Persistent per-channel state (z1, z2) + smoothed parameters preserved across
+// blocks and across live hot reloads via save_state()/load_state().
+
+global filter_z1: f32[8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+global filter_z2: f32[8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+global filter_smooth_cutoff: f32 = 1000.0;
+global filter_smooth_q: f32 = 0.707;
+global filter_initialized: i64 = 0;
+
+@realtime
+fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@plugin("Ember Biquad Filter", "Ember", "1.0.0", "Fx")
+@param(0, "Cutoff", 20.0, 20000.0, 1000.0, "Hz")
+@param(1, "Q", 0.1, 10.0, 0.707, "")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void {
+    let mut target_cutoff: f32 = audio_get_parameter(ctx, 0);
+    let mut target_q: f32 = audio_get_parameter(ctx, 1);
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut sample_rate: f32 = audio_get_sample_rate(ctx) as f32;
+    if (sample_rate < 1000.0) { sample_rate = 48000.0; }
+    let max_cutoff: f32 = sample_rate * 0.45;
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut change_index: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (change_index < changes && audio_get_param_change_offset(ctx, change_index) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, change_index);
+            if (pid == 0) {
+                target_cutoff = audio_get_param_change_value(ctx, change_index);
+            } else if (pid == 1) {
+                target_q = audio_get_param_change_value(ctx, change_index);
+            }
+            change_index = change_index + 1;
+        }
+
+        let clamped_cutoff: f32 = clamp_f32(target_cutoff, 20.0, max_cutoff);
+        let clamped_q: f32 = clamp_f32(target_q, 0.1, 10.0);
+        if (filter_initialized == 0) {
+            filter_smooth_cutoff = clamped_cutoff;
+            filter_smooth_q = clamped_q;
+            filter_initialized = 1;
+        } else {
+            filter_smooth_cutoff = filter_smooth_cutoff + (clamped_cutoff - filter_smooth_cutoff) * 0.005;
+            filter_smooth_q = filter_smooth_q + (clamped_q - filter_smooth_q) * 0.005;
+        }
+
+        let w0: f32 = 6.283185307179586 * filter_smooth_cutoff / sample_rate;
+        let cos_w0: f32 = cos(w0);
+        let sin_w0: f32 = sin(w0);
+        let alpha: f32 = sin_w0 / (2.0 * filter_smooth_q) * 1.12;
+
+        let inv_a0: f32 = 1.0 / (1.0 + alpha);
+        let nb0: f32 = ((1.0 - cos_w0) * 0.5) * inv_a0;
+        let nb1: f32 = (1.0 - cos_w0) * inv_a0;
+        let nb2: f32 = nb0;
+        let na1: f32 = (0.0f - 2.0f * cos_w0) * inv_a0;
+        let na2: f32 = (1.0 - alpha) * inv_a0;
+
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let x: f32 = audio_load_sample(ctx, ch, i);
+            let y: f32 = nb0 * x + filter_z1[ch];
+            filter_z1[ch] = nb1 * x - na1 * y + filter_z2[ch];
+            filter_z2[ch] = nb2 * x - na2 * y;
+            audio_store_sample(ctx, ch, i, y);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void {
+    let mut target_cutoff: f32 = audio_get_parameter(ctx, 0);
+    let mut target_q: f32 = audio_get_parameter(ctx, 1);
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut sample_rate: f32 = audio_get_sample_rate(ctx) as f32;
+    if (sample_rate < 1000.0) { sample_rate = 48000.0; }
+    let max_cutoff: f32 = sample_rate * 0.45;
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut change_index: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        while (change_index < changes && audio_get_param_change_offset(ctx, change_index) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, change_index);
+            if (pid == 0) {
+                target_cutoff = audio_get_param_change_value(ctx, change_index);
+            } else if (pid == 1) {
+                target_q = audio_get_param_change_value(ctx, change_index);
+            }
+            change_index = change_index + 1;
+        }
+
+        let clamped_cutoff: f32 = clamp_f32(target_cutoff, 20.0, max_cutoff);
+        let clamped_q: f32 = clamp_f32(target_q, 0.1, 10.0);
+        if (filter_initialized == 0) {
+            filter_smooth_cutoff = clamped_cutoff;
+            filter_smooth_q = clamped_q;
+            filter_initialized = 1;
+        } else {
+            filter_smooth_cutoff = filter_smooth_cutoff + (clamped_cutoff - filter_smooth_cutoff) * 0.005;
+            filter_smooth_q = filter_smooth_q + (clamped_q - filter_smooth_q) * 0.005;
+        }
+
+        let w0: f32 = 6.283185307179586 * filter_smooth_cutoff / sample_rate;
+        let cos_w0: f32 = cos(w0);
+        let sin_w0: f32 = sin(w0);
+        let alpha: f32 = sin_w0 / (2.0 * filter_smooth_q) * 1.12;
+
+        let inv_a0: f32 = 1.0 / (1.0 + alpha);
+        let nb0: f32 = ((1.0 - cos_w0) * 0.5) * inv_a0;
+        let nb1: f32 = (1.0 - cos_w0) * inv_a0;
+        let nb2: f32 = nb0;
+        let na1: f32 = (0.0f - 2.0f * cos_w0) * inv_a0;
+        let na2: f32 = (1.0 - alpha) * inv_a0;
+
+        let mut ch: i64 = 0;
+        while (ch < channels && ch < 8) {
+            let x: f32 = audio_load_sample_f64(ctx, ch, i) as f32;
+            let y: f32 = nb0 * x + filter_z1[ch];
+            filter_z1[ch] = nb1 * x - na1 * y + filter_z2[ch];
+            filter_z2[ch] = nb2 * x - na2 * y;
+            audio_store_sample_f64(ctx, ch, i, y as f64);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+fn get_latency() -> i64 { return 0; }
+fn get_tail() -> i64 { return 0; }
+
+fn save_state() -> i64 {
+    // 8*f32 z1 + 8*f32 z2 + 2*f32 smooth + 1*i32 init = 76 bytes
+    let buf: i64 = audio_state_buffer(76);
+    if (buf == 0) { return 0; }
+    let mut ch: i64 = 0;
+    while (ch < 8) {
+        store_f32(buf, ch, filter_z1[ch]);
+        store_f32(buf, 8 + ch, filter_z2[ch]);
+        ch = ch + 1;
+    }
+    store_f32(buf, 16, filter_smooth_cutoff);
+    store_f32(buf, 17, filter_smooth_q);
+    store_i32(buf, 18, filter_initialized as i32);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len < 76) { return; }
+    let mut ch: i64 = 0;
+    while (ch < 8) {
+        filter_z1[ch] = load_f32(ptr, ch);
+        filter_z2[ch] = load_f32(ptr, 8 + ch);
+        ch = ch + 1;
+    }
+    filter_smooth_cutoff = load_f32(ptr, 16);
+    filter_smooth_q = load_f32(ptr, 17);
+    filter_initialized = load_i32(ptr, 18) as i64;
+}

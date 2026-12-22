@@ -50,7 +50,19 @@ constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;
-constexpr int64_t kDefaultTickBudget = 1000000;
+// The work limit of one @on_tick: a safety net against runaway loops, not a target. It is the same on every backend and
+// platform, so a cart never traps in one place and runs in another. Measured 2026-12-22 on the ANS13 (RK3326, Cortex-A35,
+// native JIT): a per-pixel raycaster written in Ember costs 5.4 ns a unit; a frame is 16.7 ms, of which showing the picture
+// and drawing it took about 3 ms in 172 s of real play; keeping 2.7 ms free for sound, the system and slow moments leaves
+// 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units (it was 1,000,000). Re-measure with tools/perf/calibrate_units.sh
+// whenever the JIT gets faster (float registers, better code) and raise it then.
+constexpr int64_t kDefaultTickBudget = 2000000;
+// What a unit costs, for the "about N ms" the IDE's meter and console_run's summary print (kept beside the budget; the web
+// IDE mirrors them in web/console/editor.js, a test keeps the two in step). The handheld figure is the raycaster's rate on
+// the ANS13's JIT; the browser figure is the interpreter the web builds still run (about 22 ns a unit).
+constexpr double kHandheldNsPerUnit = 5.4;
+constexpr double kBrowserNsPerUnit = 22.0;
+constexpr double kFrameMs = 1000.0 / 60.0;
 constexpr int64_t kDefaultSetupBudget = 10000000;
 constexpr int kDefaultMaxDepth = 256;
 constexpr int kLogCapacity = 8192;
