@@ -79,6 +79,16 @@ fn tick() {
         tracen(g_w_ph);
     } else if (op == 7) {
         lw_op_board();
+    } else if (op == 10) {
+        for (let mut r: i64 = 0; r < g_w_nrow; r += 1) { g_w_sg[r] = max_i64(4, (g_w_sg[r] * 100) / load(55)); let n: i64 = max_i64(1, (g_w_sn[r] * (100 + (load(55) - 100) / 2) + 50) / 100); g_w_sn[r] = n; g_w_sleft[r] = n; }
+        tracen(g_w_nrow);
+    } else if (op == 11) {
+        for (let mut r: i64 = 0; r < g_w_nrow; r += 1) { tracen(g_w_sw[r]); tracen(g_w_st[r]); tracen(g_w_se[r]); tracen(g_w_sk[r]); tracen(g_w_sn[r]); tracen(g_w_sg[r]); }
+    } else if (op == 12) {
+        for (let mut k: i64 = 0; k < 7; k += 1) { tracen(g_w_leak_by[k]); }
+    } else if (op == 13) {
+        let e: i64[] = g_w_en[..];
+        for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] == load(55)) { tracen(e[i * ES + EF_X] >> 8); tracen(e[i * ES + EF_Y] >> 8); tracen(e[i * ES + EF_HP]); tracen(e[i * ES + EF_SL]); } }
     } else if (op == 9) {
         tracen(w_upgrade(load(55)));
     } else if (op == 8) {
@@ -171,6 +181,10 @@ class Sess {
   steps(n) { return this.op(5, n)[0]; }
   beginNight() { return this.op(6)[0]; }
   board() { const r = this.op(7), o = []; for (let i = 0; i < r.length; i += 3) o.push({ c: r[i], k: r[i + 1], lv: r[i + 2] }); return o; }
+  scale(pct) { return this.op(10, pct)[0]; }
+  rows() { const r = this.op(11), o = []; for (let i = 0; i < r.length; i += 6) o.push(r.slice(i, i + 6)); return o; }
+  leaks() { return this.op(12); }
+  foe(k) { return this.op(13, k); }
   setGold(g) { return this.op(8, g); }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }
   fbHash() { return this.M._ec_stat(3); }

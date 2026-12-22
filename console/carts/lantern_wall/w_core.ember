@@ -58,7 +58,7 @@ fn w_map_text(id: i64) {
             ####+.+###
             #####....#
             ##+#+##+.+
-            #........#
+            #........+
             L.#+##+###
             ##########
         """);
@@ -222,21 +222,6 @@ fn w_start_gold() -> i64 {
 fn w_say(code: i64) {
     g_w_msg = code;
     g_w_msgt = 110;
-}
-
-// an enemy walking to or standing in the cell
-fn w_foe_in(c: i64) -> bool {
-    let ek: i64[] = g_w_ek[..];
-    let ec: i64[] = g_w_ecell[..];
-    let ex: i64[] = g_w_ex[..];
-    let ey: i64[] = g_w_ey[..];
-    for (let mut i: i64 = 0; i < NEN; i += 1) {
-        if (ek[i] == 0 || ek[i] == E_KITE) { continue; }
-        if (ec[i] == c) { return true; }
-        let pc: i64 = ((ey[i] >> 8) / CELL) * GW + ((ex[i] >> 8) / CELL);
-        if (pc == c) { return true; }
-    }
-    return false;
 }
 
 // build kind at cell c for gold; returns 0 when built, else the message code that explains the refusal

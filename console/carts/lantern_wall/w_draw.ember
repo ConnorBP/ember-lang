@@ -119,13 +119,15 @@ fn w_draw_beam(c: i64) {
 }
 
 fn w_draw_builds() {
+    let bl: i64[] = g_w_bld[..];
+    let fxv: i64[] = g_w_fx[..];
     for (let mut c: i64 = 0; c < NCELL; c += 1) {
-        let b: i64 = g_w_bld[c];
+        let b: i64 = bl[c];
         if (b == 0) { continue; }
-        let x: i64 = w_cell_px(c);
-        let y: i64 = w_cell_py(c);
-        light(b == B_SAP || b == B_BRAM || b == B_SPRING || b == B_HEDGE ? 70 : 100);
-        if (g_w_fx[c] > 0 && (g_w_fx[c] / 2) % 2 == 0) { pal(9, 13); pal(11, 14); pal(12, 14); }
+        let x: i64 = (c % GW) * CELL;
+        let y: i64 = HUD_H + (c / GW) * CELL;
+        light((b == B_SAP || b == B_BRAM || b == B_SPRING || b == B_HEDGE) ? 70 : 100);
+        if (fxv[c] > 0 && (fxv[c] / 2) % 2 == 0) { pal(9, 13); pal(11, 14); pal(12, 14); }
         spr(BD_SPR[b], x, y, 0);
         palreset();
         if (b == B_GLOW) { w_draw_beam(c); }
@@ -140,28 +142,33 @@ fn w_foe_spr(k: i64, age: i64) -> i64 {
 
 fn w_draw_foes() {
     light(100);
+    let e: i64[] = g_w_en[..];
+    let lx: i64 = (g_w_lamp % GW) * CELL + 8;
     for (let mut i: i64 = 0; i < NEN; i += 1) {
-        let k: i64 = g_w_ek[i];
+        let q: i64 = i * ES;
+        let k: i64 = e[q + EF_K];
         if (k == 0) { continue; }
         let w: i64 = (k == E_SIEGE) ? 24 : ((k == E_MOP) ? 16 : 10);
         let h: i64 = (k == E_SIEGE) ? 16 : ((k == E_MOP) ? 12 : ((k == E_THIM) ? 12 : ((k == E_KITE) ? 8 : 10)));
-        let mut x: i64 = (g_w_ex[i] >> 8) - w / 2;
-        let mut y: i64 = HUD_H + (g_w_ey[i] >> 8) - h / 2;
+        let px: i64 = e[q + EF_X] >> 8;
+        let x: i64 = px - w / 2;
+        let mut y: i64 = HUD_H + (e[q + EF_Y] >> 8) - h / 2;
+        let age: i64 = e[q + EF_AGE];
         let mut flip: i64 = 0;
-        let tc: i64 = g_w_ecell[i];
         if (k == E_KITE) {
-            y += ((g_w_eage[i] / 10) % 2 == 0) ? -3 : -1;
-            if ((g_w_ex[i] >> 8) > (g_w_lamp % GW) * CELL + 8) { flip = 1; }
-        } else if ((g_w_ex[i] >> 8) > (tc % GW) * CELL + 8) { flip = 1; }
-        if (g_w_efl[i] > 0) { pal(5, 7); pal(4, 7); pal(3, 7); pal(9, 7); pal(11, 7); }
-        spr(w_foe_spr(k, g_w_eage[i]), x, y, flip);
+            y += ((age / 10) % 2 == 0) ? -3 : -1;
+            if (px > lx) { flip = 1; }
+        } else if (px > (e[q + EF_CELL] % GW) * CELL + 8) { flip = 1; }
+        if (e[q + EF_FL] > 0) { pal(5, 7); pal(4, 7); pal(3, 7); pal(9, 7); pal(11, 7); }
+        spr(w_foe_spr(k, age), x, y, flip);
         palreset();
-        if (g_w_esl[i] > 0) { color(MIST); rect(x + 2, y + h, 1, 2); rect(x + w - 3, y + h + 1, 1, 2); }
-        if (g_w_ehp[i] < EN_HP[k]) {
+        let hp: i64 = e[q + EF_HP];
+        if (e[q + EF_SL] > 0) { color(MIST); rect(x + 2, y + h, 1, 2); rect(x + w - 3, y + h + 1, 1, 2); }
+        if (hp < EN_HP[k]) {
             color(VOID);
             rect(x, y - 3, w, 2);
-            color(g_w_ehp[i] * 3 > EN_HP[k] ? GLOW : FLAME);
-            rect(x, y - 3, (w * g_w_ehp[i]) / EN_HP[k], 2);
+            color(hp * 3 > EN_HP[k] ? GLOW : FLAME);
+            rect(x, y - 3, (w * hp) / EN_HP[k], 2);
         }
     }
 }

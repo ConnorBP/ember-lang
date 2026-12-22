@@ -31,38 +31,38 @@ fn w_load_night(n: i64) {
 
 // night 1, the east rampart: dustlings only; where the archers stand is the whole decision
 fn w_night1() {
-    ws(1, 60, 0, E_DUST, 5, 90);
-    ws(2, 900, 0, E_DUST, 7, 60);
-    ws(3, 1700, 0, E_DUST, 9, 45);
+    ws(1, 60, 0, E_DUST, 12, 23);
+    ws(2, 900, 0, E_DUST, 20, 14);
+    ws(3, 1700, 0, E_DUST, 32, 8);
 }
 
 // night 2: rattlepots are fast and hop over traps
 fn w_night2() {
-    ws(1, 60, 0, E_DUST, 6, 70);
-    ws(2, 800, 0, E_POT, 5, 55);
-    ws(3, 1500, 0, E_DUST, 6, 50);
-    ws(3, 1500, 0, E_POT, 4, 100);
+    ws(1, 60, 0, E_DUST, 18, 14);
+    ws(2, 800, 0, E_POT, 15, 11);
+    ws(3, 1500, 0, E_DUST, 18, 10);
+    ws(3, 1500, 0, E_POT, 12, 20);
 }
 
 // night 3: thimble guards turn one point of damage away
 fn w_night3() {
-    ws(1, 60, 0, E_DUST, 6, 60);
-    ws(2, 700, 0, E_THIM, 3, 150);
-    ws(3, 1500, 0, E_POT, 4, 70);
-    ws(3, 1500, 0, E_THIM, 2, 200);
-    ws(4, 2400, 0, E_THIM, 4, 110);
-    ws(4, 2400, 0, E_DUST, 6, 70);
+    ws(1, 60, 0, E_DUST, 21, 10);
+    ws(2, 700, 0, E_THIM, 11, 25);
+    ws(3, 1500, 0, E_POT, 14, 11);
+    ws(3, 1500, 0, E_THIM, 7, 33);
+    ws(4, 2400, 0, E_THIM, 14, 18);
+    ws(4, 2400, 0, E_DUST, 21, 11);
 }
 
 // night 4, the twin stairs: three ways in, and the first paper kites fly over the walls
 fn w_night4() {
-    ws(1, 60, 0, E_DUST, 5, 70);
-    ws(1, 60, 2, E_DUST, 5, 70);
-    ws(2, 700, 1, E_POT, 5, 55);
-    ws(3, 1300, 1, E_KITE, 6, 70);
-    ws(4, 2100, 0, E_THIM, 2, 140);
-    ws(4, 2100, 2, E_THIM, 2, 140);
-    ws(4, 2100, 1, E_KITE, 6, 55);
+    ws(1, 60, 0, E_DUST, 6, 53);
+    ws(1, 60, 2, E_DUST, 6, 53);
+    ws(2, 700, 1, E_POT, 6, 42);
+    ws(3, 1300, 1, E_KITE, 7, 53);
+    ws(4, 2100, 0, E_THIM, 2, 107);
+    ws(4, 2100, 2, E_THIM, 2, 107);
+    ws(4, 2100, 1, E_KITE, 7, 42);
 }
 
 // night 5: armour from one stair, hoppers from another, a kite flock over both
@@ -79,41 +79,41 @@ fn w_night5() {
 
 // night 6, the moat court: open ground, towers and hedges are the maze, mop rams bash hedges
 fn w_night6() {
-    ws(1, 60, 0, E_DUST, 6, 60);
-    ws(1, 60, 1, E_DUST, 6, 60);
-    ws(2, 800, 0, E_MOP, 2, 220);
-    ws(3, 1500, 1, E_POT, 6, 50);
-    ws(3, 1500, 0, E_THIM, 3, 130);
-    ws(4, 2400, 0, E_MOP, 2, 200);
-    ws(4, 2400, 1, E_MOP, 2, 200);
-    ws(4, 2400, 1, E_DUST, 8, 40);
+    ws(1, 60, 0, E_DUST, 21, 10);
+    ws(1, 60, 1, E_DUST, 21, 10);
+    ws(2, 800, 0, E_MOP, 7, 36);
+    ws(3, 1500, 1, E_POT, 21, 8);
+    ws(3, 1500, 0, E_THIM, 11, 21);
+    ws(4, 2400, 0, E_MOP, 7, 33);
+    ws(4, 2400, 1, E_MOP, 7, 33);
+    ws(4, 2400, 1, E_DUST, 28, 6);
 }
 
 // night 7: everything, with kites from both sides
 fn w_night7() {
-    ws(1, 60, 0, E_THIM, 3, 120);
-    ws(1, 60, 1, E_POT, 6, 55);
-    ws(2, 800, 0, E_KITE, 6, 45);
-    ws(2, 800, 1, E_KITE, 6, 45);
-    ws(3, 1500, 0, E_MOP, 2, 200);
-    ws(3, 1500, 1, E_THIM, 3, 120);
-    ws(3, 1500, 0, E_DUST, 8, 40);
-    ws(4, 2500, 1, E_KITE, 6, 40);
-    ws(4, 2500, 0, E_POT, 6, 45);
-    ws(4, 2500, 1, E_MOP, 2, 180);
+    ws(1, 60, 0, E_THIM, 5, 60);
+    ws(1, 60, 1, E_POT, 9, 27);
+    ws(2, 800, 0, E_KITE, 9, 22);
+    ws(2, 800, 1, E_KITE, 9, 22);
+    ws(3, 1500, 0, E_MOP, 3, 100);
+    ws(3, 1500, 1, E_THIM, 5, 60);
+    ws(3, 1500, 0, E_DUST, 12, 20);
+    ws(4, 2500, 1, E_KITE, 9, 20);
+    ws(4, 2500, 0, E_POT, 9, 22);
+    ws(4, 2500, 1, E_MOP, 3, 90);
 }
 
 // night 8: the Siege Ram and its escorts
 fn w_night8() {
-    ws(1, 60, 0, E_DUST, 8, 50);
-    ws(1, 60, 1, E_POT, 6, 55);
-    ws(2, 700, 0, E_KITE, 6, 45);
-    ws(2, 700, 1, E_KITE, 6, 45);
-    ws(3, 1400, 1, E_THIM, 4, 100);
-    ws(3, 1400, 0, E_MOP, 2, 180);
-    ws(4, 2300, 0, E_SIEGE, 1, 100);
-    ws(4, 2300, 1, E_THIM, 3, 150);
-    ws(4, 3000, 0, E_KITE, 6, 40);
+    ws(1, 60, 0, E_DUST, 13, 22);
+    ws(1, 60, 1, E_POT, 10, 25);
+    ws(2, 700, 0, E_KITE, 10, 20);
+    ws(2, 700, 1, E_KITE, 10, 20);
+    ws(3, 1400, 1, E_THIM, 6, 45);
+    ws(3, 1400, 0, E_MOP, 3, 81);
+    ws(4, 2300, 0, E_SIEGE, 1, 45);
+    ws(4, 2300, 1, E_THIM, 5, 68);
+    ws(4, 3000, 0, E_KITE, 10, 18);
 }
 
 // ---- the cards (4 lines of at most 36 characters) ----

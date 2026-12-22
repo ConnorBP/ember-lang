@@ -10,8 +10,8 @@ fn w_clear_board() {
     let f: i64[] = g_w_inv[..];
     let g: i64[] = g_w_fx[..];
     for (let mut i: i64 = 0; i < NCELL; i += 1) { a[i] = 0; b[i] = 0; c[i] = 0; d[i] = 0; e[i] = 0; f[i] = 0; g[i] = 0; }
-    let ek: i64[] = g_w_ek[..];
-    for (let mut i: i64 = 0; i < NEN; i += 1) { ek[i] = 0; }
+    let en: i64[] = g_w_en[..];
+    for (let mut i: i64 = 0; i < NEN; i += 1) { en[i * ES + EF_K] = 0; }
     let fk: i64[] = g_w_xfk[..];
     for (let mut i: i64 = 0; i < 24; i += 1) { fk[i] = 0; }
     let lb: i64[] = g_w_leak_by[..];

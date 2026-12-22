@@ -171,3 +171,18 @@ global g_opt_row: i64 = 0;
 global g_erase_yes: bool = false;
 global g_intro_skip: bool = false;
 global g_tune: i64 = -1;         // the tune the cart last started (a hot swap restarts it)
+
+// ---- the enemy pool: 32 slots of ES fields in one array (a field is e[slot * ES + EF_x]) ----
+const ES: i64 = 16;
+const EF_K: i64 = 0;        // kind, 0 = a free slot
+const EF_X: i64 = 1;        // x in 1/256 px
+const EF_Y: i64 = 2;
+const EF_HP: i64 = 3;
+const EF_SL: i64 = 4;       // slow ticks left
+const EF_CELL: i64 = 5;     // the cell it walks to
+const EF_P1: i64 = 6;       // the cell it left
+const EF_P2: i64 = 7;       // and the one before
+const EF_BASH: i64 = 8;
+const EF_ST: i64 = 9;       // siege: ticks to the next escort
+const EF_FL: i64 = 10;      // hit flash
+const EF_AGE: i64 = 11;
