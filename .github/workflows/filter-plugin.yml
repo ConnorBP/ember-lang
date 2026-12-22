@@ -91,6 +91,7 @@ jobs:
         run: |
           mkdir -p pkg
           cp build/VST3/Cinderbox.vst3 pkg/
+          mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
           cp "examples/filter_plugin/package/READ ME.txt" pkg/
           cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
@@ -99,6 +100,7 @@ jobs:
           name: cinderbox-windows-x64
           path: |
             Cinderbox-windows-x64.zip
+            testtools/plugin_host.exe
             pics/
             ctest_windows.log
             validator_windows.log
