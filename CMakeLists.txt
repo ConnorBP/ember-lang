@@ -3377,3 +3377,8 @@ if(EMBER_TEST_EMULATOR)
         set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
     endforeach()
 endif()
+
+# ---- the filters as one VST3 plugin (docs/planning/plan_FILTER_PLUGIN.md) ----
+if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
+    add_subdirectory(examples/filter_plugin)
+endif()

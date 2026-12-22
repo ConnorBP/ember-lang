@@ -757,3 +757,32 @@ Results on x64, 200,000 stereo frames, Resonance 0.9, Drive 0.6 (qemu: 20,000 fr
 | Squelch | 20 | 229, 51, 207 | yes | yes | yes | yes |
 
 Compiling Howl with the JIT took 10 to 26 ms. Error messages carry the line ("unexpected token ';' @ line 3").
+
+## Addendum from the main session (2026-12-22): a second plugin will share this one's shell. Binding for the window stage
+
+The user has approved a sibling plugin: an instrument that holds the console's music generator (its own plugin, not a tab here; same look, same code
+side, shipped in the same download). It is queued to start once this plugin's window works. So build the shared parts to be used twice, without
+building any of the second plugin now:
+- The window, the framebuffer interface, the mouse and keyboard handling, the pixel controls, the preset browser, the code screen with hot reload, the
+  parameter and state code, the test host, the CI workflow and the packaging go in shared files that take the plugin's own screens, parameters and
+  scripts as input. The filter plugin is one user of them.
+- The code must allow for an instrument later: no audio input, note events in and out (the wrapper's ABI header already has IEventList), and the
+  music program's tempo and play position (ProcessContext).
+- One package can hold both plugins. Decide in the build whether that is two .vst3 bundles or one bundle with two entries, by what Cakewalk, Cubase and
+  FL Studio are documented to handle, and note the reason here.
+
+## Addendum 2 from the main session (2026-12-22): a safety limiter on the output. Binding for the window stage
+
+The user: "make sure we have a safety limiter on the output in case of glitches. This should be a configurable, of course."
+- **Where:** the last thing in the chain, after the filters, the mix and the output gain, so nothing gets past it: a filter that howls, a user's own script that
+  blows up, a preset or filter change. It is the plugin's own code, not part of any Ember script, so a broken script cannot take it down.
+- **What:** a look-ahead peak limiter that does nothing audible below its ceiling (bit-identical when it is not acting, apart from its latency), stereo-linked,
+  with its latency reported to the music program. Decide on true-peak detection by its cost. Behind it, a hard stop for what is not music: non-finite samples
+  become silence, constant DC is removed, and a full-level signal that stays far over the ceiling (a runaway) fades to silence, says so in the window, and
+  comes back by itself once the signal is sane or when the user clicks. Never a click or a burst while it acts.
+- **Controls:** on/off (on by default), ceiling (default -1 dBFS) and release, as normal automatable parameters saved with the project. The non-finite guard stays
+  on even when the limiter is off; say so in the help line. A small gain-reduction light by the output meter, and a clear "SAFETY" mark when the hard stop acts.
+- **Turning it off** must also remove its latency, or keep it constant: choose what the three hosts handle best and note why.
+- **Tests, with controls:** NaN, infinity, 1e30, a full-scale square burst, sudden +40 dB, a runaway filter and a user script that returns garbage, at every block size,
+  mono and stereo: the output never exceeds the ceiling and never clicks. A quiet mix passes unchanged. The tests fail when the limiter is bypassed.
+- **It belongs to the shared shell,** so the music generator plugin gets the same one.

@@ -1,0 +1,74 @@
+# The filter plugin (examples/filter_plugin, docs/planning/plan_FILTER_PLUGIN.md): builds the VST3 plugin, runs
+# the test host against the built file on each system, and uploads the packages. Own workflow: it runs on pushes
+# to feat/filter-plugin and by hand, and does not touch the other workflows.
+name: filter-plugin
+
+on:
+  push:
+    branches: [feat/filter-plugin]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: filter-plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-cmake
+      - name: Configure and build
+        shell: msys2 {0}
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc \
+            -DEMBER_BUILD_VST3=ON -B build
+          cmake --build build -j 4 --target ember_aot fp_aot_equal
+      - name: Tests
+        shell: msys2 {0}
+        run: |
+          cd build
+          ctest -R '^fp_' --timeout 300 --output-on-failure
+
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
+          cmake --build build -j "$(sysctl -n hw.ncpu)" --target ember_aot fp_aot_equal
+      - name: Tests
+        run: |
+          cd build
+          ctest -R '^fp_' --timeout 300 --output-on-failure
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
+          cmake --build build -j 4 --target ember_aot fp_aot_equal
+      - name: Tests
+        run: |
+          cd build
+          ctest -R '^fp_' --timeout 300 --output-on-failure
