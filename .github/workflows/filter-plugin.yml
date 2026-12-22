@@ -251,7 +251,7 @@ jobs:
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON \
             -DCMAKE_CXX_FLAGS="$F" -DCMAKE_C_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_EXE_LINKER_FLAGS="$F" -B build
           cmake --build build -j 4 --target cinderbox plugin_host fp_unit
-      - name: The test host under the sanitizer (the JIT reference is left out: it runs unsanitised machine code)
+      - name: The test host under the sanitizer, JIT reference left out because it runs unsanitised machine code
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
           TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
