@@ -298,7 +298,7 @@ class Runner {
   hurry() { for (const t of this.threats(66)) if (t.k === 7) return true; return false; }
   // the Thimble Guard as a player plays it (plan 2.5, I5): every decision is made on the screen `react` ticks ago, and every input lands `lag` ticks late.
   //   patrol: walk toward it; blue shield (the tell): back away `bk` ticks, then stand facing it; spear out: stand; shield down (open): turn if needed, then one cast;
-  //   red shield (wary or spent: no opening is coming): back off out of its tell range, or (pinned against a wall) jump and flutter up to another floor and come back.
+  //   red shield (alarmed: no opening is coming until it fades): hold the spot (step away only from inside the reach), throw nothing.
   guardFight(gi, maxT) {
     const react = this.react === undefined ? 3 : this.react, lag = this.lag || 0, bk = this.back === undefined ? 0 : this.back;
     const room = this.s.room;
@@ -315,10 +315,8 @@ class Runner {
       const dist = Math.abs(p.rx + 3 - (p.gx + 5));
       if (p.z === 0) m = dist > 48 ? toward : 0;      // walk up to casting range (the bolt flies 48 px; the lunge reaches 38) and stand
       else if (p.z === 1 && p.w === 0 && bk === 0) { m = dist > 50 ? toward : (dist < 36 ? away : 0); if (m === 0 && !facingToward) m = tap(toward); }      // blue shield: hold the sweet spot, 36..50 px
-      else if (p.z === 1 && p.w !== 0) {
-        const pinned = (away === R && s.x / 256 > 148) || (away === L && s.x / 256 < 10);      // never back out through a doorway: a player pinned at the edge hops up and flutters to another floor
-        stuck = pinned || Math.abs(s.x / 256 - lastX) < 0.3 ? stuck + 1 : 0; lastX = s.x / 256;
-        m = (Math.abs(p.rx + 3 - (p.gx + 5)) < 78 && !pinned ? away : 0) | (stuck > 8 && t % 20 < 2 ? A : 0) | (stuck > 8 && t % 20 >= 10 && t % 20 < 12 ? A : 0);
+      else if (p.z === 1 && p.w !== 0) {      // a red shield (alarmed: nothing depends on where Romi stands, the alarm wears off by itself): hold the spot, step away only from inside the reach
+        m = dist < 36 ? away : 0; stuck = 0;
       } else if (p.z === 1) { if (backLeft > 0) { m = away; backLeft--; } else if (!facingToward) m = tap(toward); }
       else if ((p.z === 2 && p.w === 0) || p.z === 3) { if (!facingToward) m = tap(toward); else if (castWin < 0 || t - castWin > 30) { m = B; castWin = t; } }      // the spear out (or stuck in the floor): one cast, so the bolt lands while it is stuck; an alarmed guard's jab (red shield) is waited out
       this.step(m);
