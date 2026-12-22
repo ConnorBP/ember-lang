@@ -442,3 +442,9 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [ ] A cart-to-cart comparison with `console_vox`: a reference cart in the blockspec tree (Cairnlight's gen and looks, the `vox_*` natives, HUD off), the same camera by numbers, a pixel diff report and times. Not done in the second build.
 - [ ] The CPU path for shaders that walk big arrays (the core could read them unmetered) so the headless tests can compare the voxel shader.
 - [ ] View distance 48 and sun shadows from the grid itself (not the height map), if the handheld has the time.
+
+## GPU shaders, review fixes (2026-12-22, third pass)
+
+- [x] Review fixes (`docs/ROADMAP.md#L2808-L2817`): work limit cannot wrap, long-expression hang, web context loss, bare f32 numbers, CPU and GPU ints and `sin`, the no-GPU line on the screen; merged `origin/master` into `feat/gpu-shaders`; web modules rebuilt.
+- [ ] From the review, not done: integer and float divide by zero and 1-D index out of range equal on CPU and GPU; a per-frame limit for the CPU fallback; `shade_off` per cart and freeing programs across carts; wrapping `u32`/`u64` sums on the CPU; guide lines for `dither`, `frame`, `pget` and `tan`; the second line after `unknown function`; the Market and `@shader` carts (quarantine first).
+- [ ] Run `/home/connor/romi_work/gpu/device/run_gpu.sh` on the ANS13 (refreshed build, 2026-12-22) and write the numbers to `/home/connor/romi_work/gpu/ANS13.md`.
