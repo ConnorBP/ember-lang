@@ -1,0 +1,32 @@
+v0 0 no texture.ember        moved   3.55%  flicker  0.07%  
+v0 1 8x8 everywhere.ember    moved  13.65%  flicker  1.27%  
+v0 2 8x8 within 8 blocks.ember moved  11.31%  flicker  1.06%  
+v0 3 8x8 by apparent size.ember moved   9.17%  flicker  0.75%  
+v0 4 the same + half detail.ember moved   9.23%  flicker  0.75%  
+v0 5 16x16 everywhere.ember  moved  17.83%  flicker  4.32%  
+v0 6 16x16 by size + half detail.ember moved  14.00%  flicker  2.78%  
+v0 7 16x16, half the range.ember moved  10.14%  flicker  1.59%  
+v2 0 no texture.ember        moved   5.18%  flicker  0.29%  
+v2 1 8x8 everywhere.ember    moved  20.48%  flicker  1.64%  
+v2 2 8x8 within 8 blocks.ember moved  19.79%  flicker  1.41%  
+v2 3 8x8 by apparent size.ember moved  18.70%  flicker  1.07%  
+v2 4 the same + half detail.ember moved  18.69%  flicker  1.08%  
+v2 5 16x16 everywhere.ember  moved  24.50%  flicker  3.00%  
+v2 6 16x16 by size + half detail.ember moved  23.14%  flicker  2.45%  
+v2 7 16x16, half the range.ember moved  22.59%  flicker  2.24%  
+v3 0 no texture.ember        moved   2.70%  flicker  0.21%  
+v3 1 8x8 everywhere.ember    moved  14.65%  flicker  0.38%  
+v3 2 8x8 within 8 blocks.ember moved  14.25%  flicker  0.36%  
+v3 3 8x8 by apparent size.ember moved  13.46%  flicker  0.32%  
+v3 4 the same + half detail.ember moved  13.62%  flicker  0.32%  
+v3 5 16x16 everywhere.ember  moved  20.09%  flicker  2.45%  
+v3 6 16x16 by size + half detail.ember moved  18.67%  flicker  1.78%  
+v3 7 16x16, half the range.ember moved  15.79%  flicker  0.98%  
+v4 0 no texture.ember        moved   5.95%  flicker  0.03%  
+v4 1 8x8 everywhere.ember    moved  17.92%  flicker  1.45%  
+v4 2 8x8 within 8 blocks.ember moved  16.69%  flicker  1.39%  
+v4 3 8x8 by apparent size.ember moved  12.61%  flicker  0.80%  
+v4 4 the same + half detail.ember moved  12.74%  flicker  0.80%  
+v4 5 16x16 everywhere.ember  moved  16.92%  flicker  1.31%  
+v4 6 16x16 by size + half detail.ember moved  15.05%  flicker  1.05%  
+v4 7 16x16, half the range.ember moved  12.42%  flicker  0.80%  

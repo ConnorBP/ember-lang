@@ -1,0 +1,322 @@
+bt_flat backend: jit-arm64
+bt_flat dump t=17 fnv=5d3eee89
+bt_flat dump t=110 fnv=a46109e6
+bt_flat dump t=140 fnv=01a79386
+bt_base backend: jit-arm64
+bt_base dump t=17 fnv=5d3eee89
+bt_base dump t=110 fnv=a46109e6
+bt_base dump t=140 fnv=01a79386
+bt_tex8 backend: jit-arm64
+bt_tex8 dump t=17 fnv=cc2fca8e
+bt_tex8 dump t=110 fnv=95b02e92
+bt_tex8 dump t=140 fnv=0307b76a
+bt_tex16 backend: jit-arm64
+bt_tex16 dump t=17 fnv=a05d1c6a
+bt_tex16 dump t=110 fnv=85456f51
+bt_tex16 dump t=140 fnv=ab38636a
+bt_face backend: jit-arm64
+bt_face dump t=17 fnv=c5f89325
+bt_face dump t=110 fnv=6b6ca616
+bt_face dump t=140 fnv=9596550e
+bt_dist backend: jit-arm64
+bt_dist dump t=17 fnv=d2d0b4bc
+bt_dist dump t=110 fnv=0f08c20e
+bt_dist dump t=140 fnv=f35b930b
+bt_cover backend: jit-arm64
+bt_cover dump t=17 fnv=c997bfea
+bt_cover dump t=110 fnv=5d747b2d
+bt_cover dump t=140 fnv=7209b3a2
+bt_light backend: jit-arm64
+bt_light dump t=17 fnv=e039884e
+bt_light dump t=110 fnv=d3039bdd
+bt_light dump t=140 fnv=feb93f8a
+bt_ao backend: jit-arm64
+bt_ao dump t=17 fnv=1f1a9702
+bt_ao dump t=110 fnv=31d8c176
+bt_ao dump t=140 fnv=cd577982
+bt_smooth backend: jit-arm64
+bt_smooth dump t=17 fnv=e039884e
+bt_smooth dump t=110 fnv=62a7c309
+bt_smooth dump t=140 fnv=9e1a0cb6
+bt_fog backend: jit-arm64
+bt_fog dump t=17 fnv=efecbe56
+bt_fog dump t=110 fnv=31d8c176
+bt_fog dump t=140 fnv=cbe8ae72
+bt_ramp backend: jit-arm64
+bt_ramp dump t=17 fnv=bfeed119
+bt_ramp dump t=110 fnv=f1026cc5
+bt_ramp dump t=140 fnv=64902762
+bt_plane backend: jit-arm64
+bt_plane dump t=17 fnv=acdd3cd2
+bt_plane display t=17 bl=100 plane=1 lp_fnv=fdc88217
+bt_plane dump t=110 fnv=31d8c176
+bt_plane display t=110 bl=100 plane=1 lp_fnv=13444f04
+bt_plane dump t=140 fnv=cd577982
+bt_plane display t=140 bl=100 plane=1 lp_fnv=be8a9d9e
+bt_lit backend: jit-arm64
+bt_lit dump t=17 fnv=3bb92a8e
+bt_lit display t=17 bl=100 plane=1 lp_fnv=8f5bd6ff
+bt_lit dump t=110 fnv=31d8c176
+bt_lit display t=110 bl=100 plane=1 lp_fnv=7aeb3ec5
+bt_lit dump t=140 fnv=cbe8ae72
+bt_lit display t=140 bl=100 plane=1 lp_fnv=d6f1ff67
+bt_all backend: jit-arm64
+bt_all dump t=17 fnv=eb4bb4c2
+bt_all display t=17 bl=100 plane=1 lp_fnv=5896a6ae
+bt_all dump t=110 fnv=95b02e92
+bt_all display t=110 bl=100 plane=1 lp_fnv=c24001dd
+bt_all dump t=140 fnv=0198ec5a
+bt_all display t=140 bl=100 plane=1 lp_fnv=860c50b3
+bt_all_ramp backend: jit-arm64
+bt_all_ramp dump t=17 fnv=698e9f55
+bt_all_ramp dump t=110 fnv=44fe78ae
+bt_all_ramp dump t=140 fnv=87ccc25b
+bt_all_own backend: jit-arm64
+bt_all_own dump t=17 fnv=036c1e8b
+bt_all_own display t=17 bl=100 plane=1 lp_fnv=5896a6ae
+bt_all_own dump t=110 fnv=72d0ae59
+bt_all_own display t=110 bl=100 plane=1 lp_fnv=c24001dd
+bt_all_own dump t=140 fnv=2bd5511f
+bt_all_own display t=140 bl=100 plane=1 lp_fnv=860c50b3
+bt_today backend: jit-arm64
+bt_today dump t=17 fnv=26112db1
+bt_today dump t=110 fnv=a6791a81
+bt_today dump t=140 fnv=65413b9a
+bt_first backend: jit-arm64
+bt_first dump t=17 fnv=4fd36fee
+bt_first display t=17 bl=100 plane=1 lp_fnv=70fb36ae
+bt_first dump t=110 fnv=95b02e92
+bt_first display t=110 bl=100 plane=1 lp_fnv=2cd612d7
+bt_first dump t=140 fnv=0198ec5a
+bt_first display t=140 bl=100 plane=1 lp_fnv=d6845279
+bt_all_play backend: jit-arm64
+bt_all_play dump t=17 fnv=eb4bb4c2
+bt_all_play display t=17 bl=100 plane=1 lp_fnv=5896a6ae
+bt_all_play dump t=110 fnv=95b02e92
+bt_all_play display t=110 bl=100 plane=1 lp_fnv=c24001dd
+bt_all_play dump t=140 fnv=0198ec5a
+bt_all_play display t=140 bl=100 plane=1 lp_fnv=860c50b3
+bt_big_base backend: jit-arm64
+bt_big_base dump t=17 fnv=5d3eee89
+bt_big_base dump t=110 fnv=a46109e6
+bt_big_base dump t=140 fnv=01a79386
+bt_big_all backend: jit-arm64
+bt_big_all dump t=17 fnv=eb4bb4c2
+bt_big_all display t=17 bl=100 plane=1 lp_fnv=5896a6ae
+bt_big_all dump t=110 fnv=95b02e92
+bt_big_all display t=110 bl=100 plane=1 lp_fnv=c24001dd
+bt_big_all dump t=140 fnv=0198ec5a
+bt_big_all display t=140 bl=100 plane=1 lp_fnv=860c50b3
+bt_edit_none backend: jit-arm64
+bt_edit_none dump t=17 fnv=6349dfc5
+bt_edit_none dump t=110 fnv=6349dfc5
+bt_edit_none dump t=140 fnv=6349dfc5
+bt_edit_lampsky backend: jit-arm64
+bt_edit_lampsky dump t=17 fnv=6349dfc5
+bt_edit_lampsky dump t=110 fnv=6349dfc5
+bt_edit_lampsky dump t=140 fnv=6349dfc5
+bt_edit_lampcave backend: jit-arm64
+bt_edit_lampcave dump t=17 fnv=6349dfc5
+bt_edit_lampcave dump t=110 fnv=6349dfc5
+bt_edit_lampcave dump t=140 fnv=6349dfc5
+bt_edit_ground backend: jit-arm64
+bt_edit_ground dump t=17 fnv=6349dfc5
+bt_edit_ground dump t=110 fnv=6349dfc5
+bt_edit_ground dump t=140 fnv=6349dfc5
+bt_edit_shaft backend: jit-arm64
+bt_edit_shaft dump t=17 fnv=6349dfc5
+bt_edit_shaft dump t=110 fnv=6349dfc5
+bt_edit_shaft dump t=140 fnv=6349dfc5
+bt_relight backend: jit-arm64
+bt_relight dump t=17 fnv=6349dfc5
+bt_relight dump t=110 fnv=6349dfc5
+bt_relight dump t=140 fnv=6349dfc5
+bt_relight_hash backend: jit-arm64
+bt_relight_hash dump t=17 fnv=6349dfc5
+bt_relight_hash dump t=110 fnv=6349dfc5
+bt_relight_hash dump t=140 fnv=6349dfc5
+bs_c160h_d16_s4 backend: jit-arm64
+bs_c160h_d16_s4 dump t=17 fnv=2870379f
+bs_c160h_d16_s4 dump t=110 fnv=c89ad137
+bs_c160h_d16_s4 dump t=140 fnv=2b6a42e6
+== bt_flat run 1 load 2.00
+TIMING ticks=384 mean_ms=6.3640 p50_ms=5.8949 p99_ms=9.0382 max_ms=9.0717 over16_7=0
+ticks=384 max_units=99551 avg_units=73120 audio=0 saves0=0 fnv=a1247798
+== bt_base run 1 load 2.16
+TIMING ticks=384 mean_ms=5.0187 p50_ms=4.4987 p99_ms=7.3004 max_ms=7.3278 over16_7=0
+ticks=384 max_units=99551 avg_units=73120 audio=0 saves0=0 fnv=a1247798
+== bt_tex8 run 1 load 2.16
+TIMING ticks=384 mean_ms=5.5266 p50_ms=5.2678 p99_ms=7.3439 max_ms=7.4223 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_tex16 run 1 load 2.23
+TIMING ticks=384 mean_ms=5.5292 p50_ms=5.2704 p99_ms=7.3360 max_ms=7.4034 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_face run 1 load 2.23
+TIMING ticks=384 mean_ms=5.3367 p50_ms=4.9382 p99_ms=7.3421 max_ms=7.4302 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_dist run 1 load 2.53
+TIMING ticks=384 mean_ms=5.3785 p50_ms=5.0698 p99_ms=7.3590 max_ms=7.4028 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_cover run 1 load 2.53
+TIMING ticks=384 mean_ms=5.4468 p50_ms=5.1249 p99_ms=7.3173 max_ms=7.3380 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_light run 1 load 2.57
+TIMING ticks=384 mean_ms=5.5067 p50_ms=5.2060 p99_ms=7.3305 max_ms=18.5147 over16_7=1
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_ao run 1 load 2.57
+TIMING ticks=384 mean_ms=5.7597 p50_ms=5.4868 p99_ms=7.3882 max_ms=7.4425 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_smooth run 1 load 2.69
+TIMING ticks=384 mean_ms=5.9204 p50_ms=5.8106 p99_ms=7.3308 max_ms=7.3698 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_fog run 1 load 2.69
+TIMING ticks=384 mean_ms=5.3308 p50_ms=4.9035 p99_ms=7.4690 max_ms=7.4880 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_ramp run 1 load 2.71
+TIMING ticks=384 mean_ms=6.0197 p50_ms=5.9188 p99_ms=7.3701 max_ms=8.7725 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_plane run 1 load 2.71
+TIMING ticks=384 mean_ms=6.0321 p50_ms=5.9325 p99_ms=7.3774 max_ms=7.4072 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_lit run 1 load 2.65
+TIMING ticks=384 mean_ms=6.1498 p50_ms=6.0541 p99_ms=7.9724 max_ms=11.7332 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all run 1 load 2.65
+TIMING ticks=384 mean_ms=6.3186 p50_ms=6.4432 p99_ms=7.4486 max_ms=7.5536 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_ramp run 1 load 2.60
+TIMING ticks=384 mean_ms=6.4778 p50_ms=6.4768 p99_ms=8.8731 max_ms=16.5530 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_own run 1 load 2.55
+TIMING ticks=384 mean_ms=6.3223 p50_ms=6.4248 p99_ms=7.4967 max_ms=7.5988 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_today run 1 load 2.55
+TIMING ticks=384 mean_ms=5.8377 p50_ms=5.6044 p99_ms=7.5469 max_ms=7.7015 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_first run 1 load 2.59
+TIMING ticks=384 mean_ms=6.1731 p50_ms=6.2323 p99_ms=7.4696 max_ms=7.5270 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_play run 1 load 2.59
+TIMING ticks=384 mean_ms=6.1928 p50_ms=6.2373 p99_ms=7.6898 max_ms=7.7933 over16_7=0
+ticks=384 max_units=129877 avg_units=99547 audio=0 saves0=0 fnv=a1247798
+== bt_big_base run 1 load 2.62
+TIMING ticks=384 mean_ms=5.0838 p50_ms=4.5926 p99_ms=7.4305 max_ms=7.4497 over16_7=0
+ticks=384 max_units=99727 avg_units=73281 audio=0 saves0=0 fnv=a1247798
+== bt_big_all run 1 load 2.62
+TIMING ticks=384 mean_ms=6.3798 p50_ms=6.5529 p99_ms=7.5997 max_ms=7.6353 over16_7=0
+ticks=384 max_units=111247 avg_units=84801 audio=0 saves0=0 fnv=a1247798
+== bt_edit_none run 1 load 2.65
+TIMING ticks=120 mean_ms=0.0092 p50_ms=0.0090 p99_ms=0.0117 max_ms=0.0318 over16_7=0
+ticks=120 max_units=20416 avg_units=20416 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_lampsky run 1 load 2.65
+TIMING ticks=120 mean_ms=14.1739 p50_ms=14.1356 p99_ms=15.0520 max_ms=15.0795 over16_7=0
+ticks=120 max_units=128116 avg_units=128116 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_lampcave run 1 load 2.65
+TIMING ticks=120 mean_ms=3.5525 p50_ms=3.5510 p99_ms=3.6190 max_ms=3.6266 over16_7=0
+ticks=120 max_units=45156 avg_units=45156 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_ground run 1 load 2.65
+TIMING ticks=120 mean_ms=0.4318 p50_ms=0.4244 p99_ms=0.4827 max_ms=0.4929 over16_7=0
+ticks=120 max_units=27917 avg_units=27917 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_shaft run 1 load 2.65
+TIMING ticks=120 mean_ms=4.3901 p50_ms=4.3838 p99_ms=4.4701 max_ms=4.4765 over16_7=0
+ticks=120 max_units=53316 avg_units=53316 audio=0 saves0=0 fnv=6349dfc5
+== bt_relight run 1 load 2.84
+TIMING ticks=20 mean_ms=36.6233 p50_ms=36.6030 p99_ms=38.0185 max_ms=38.0185 over16_7=20
+ticks=20 max_units=20405 avg_units=20405 audio=0 saves0=0 fnv=6349dfc5
+== bt_relight_hash run 1 load 2.84
+TIMING ticks=20 mean_ms=3.7387 p50_ms=3.7354 p99_ms=3.7966 max_ms=3.7966 over16_7=0
+ticks=20 max_units=20405 avg_units=20405 audio=0 saves0=0 fnv=6349dfc5
+== bs_c160h_d16_s4 run 1 load 2.84
+TIMING ticks=384 mean_ms=6.3539 p50_ms=5.8354 p99_ms=9.1123 max_ms=9.2044 over16_7=0
+ticks=384 max_units=105331 avg_units=78946 audio=0 saves0=0 fnv=a1247798
+== bt_flat run 2 load 2.84
+TIMING ticks=384 mean_ms=6.5336 p50_ms=6.1682 p99_ms=9.8347 max_ms=12.8640 over16_7=0
+ticks=384 max_units=99551 avg_units=73120 audio=0 saves0=0 fnv=a1247798
+== bt_base run 2 load 2.77
+TIMING ticks=384 mean_ms=5.2308 p50_ms=4.8773 p99_ms=10.3399 max_ms=11.2688 over16_7=0
+ticks=384 max_units=99551 avg_units=73120 audio=0 saves0=0 fnv=a1247798
+== bt_tex8 run 2 load 2.77
+TIMING ticks=384 mean_ms=5.6066 p50_ms=5.3912 p99_ms=7.7423 max_ms=7.9590 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_tex16 run 2 load 2.63
+TIMING ticks=384 mean_ms=5.4822 p50_ms=5.2048 p99_ms=7.2829 max_ms=7.3299 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_face run 2 load 2.63
+TIMING ticks=384 mean_ms=5.2940 p50_ms=4.8918 p99_ms=7.2899 max_ms=7.3687 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_dist run 2 load 2.58
+TIMING ticks=384 mean_ms=5.3206 p50_ms=5.0537 p99_ms=7.3520 max_ms=7.4384 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_cover run 2 load 2.58
+TIMING ticks=384 mean_ms=5.4151 p50_ms=5.0972 p99_ms=7.2637 max_ms=7.3331 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_light run 2 load 2.45
+TIMING ticks=384 mean_ms=5.4233 p50_ms=5.1155 p99_ms=7.2858 max_ms=7.3354 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_ao run 2 load 2.45
+TIMING ticks=384 mean_ms=5.6763 p50_ms=5.4375 p99_ms=7.2628 max_ms=7.3634 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_smooth run 2 load 2.34
+TIMING ticks=384 mean_ms=5.9974 p50_ms=5.8785 p99_ms=7.6417 max_ms=8.5578 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_fog run 2 load 2.34
+TIMING ticks=384 mean_ms=5.2466 p50_ms=4.8277 p99_ms=7.3558 max_ms=7.4652 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_ramp run 2 load 2.31
+TIMING ticks=384 mean_ms=5.9416 p50_ms=5.8575 p99_ms=7.2931 max_ms=7.3200 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_plane run 2 load 2.31
+TIMING ticks=384 mean_ms=5.9701 p50_ms=5.8899 p99_ms=7.3112 max_ms=7.3573 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=e59c1649
+== bt_lit run 2 load 2.20
+TIMING ticks=384 mean_ms=6.0554 p50_ms=6.0317 p99_ms=7.3786 max_ms=7.4063 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all run 2 load 2.20
+TIMING ticks=384 mean_ms=6.2485 p50_ms=6.3598 p99_ms=7.4054 max_ms=7.4681 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_ramp run 2 load 2.11
+TIMING ticks=384 mean_ms=6.2325 p50_ms=6.3347 p99_ms=7.3792 max_ms=7.4451 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_own run 2 load 2.11
+TIMING ticks=384 mean_ms=6.2519 p50_ms=6.3715 p99_ms=7.4430 max_ms=7.4938 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_today run 2 load 2.10
+TIMING ticks=384 mean_ms=5.7512 p50_ms=5.5099 p99_ms=7.3383 max_ms=7.3745 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_first run 2 load 2.10
+TIMING ticks=384 mean_ms=6.1062 p50_ms=6.1647 p99_ms=7.3748 max_ms=7.4040 over16_7=0
+ticks=384 max_units=111071 avg_units=84640 audio=0 saves0=0 fnv=a1247798
+== bt_all_play run 2 load 2.01
+TIMING ticks=384 mean_ms=6.1524 p50_ms=6.2145 p99_ms=7.6280 max_ms=7.7933 over16_7=0
+ticks=384 max_units=129877 avg_units=99547 audio=0 saves0=0 fnv=a1247798
+== bt_big_base run 2 load 1.93
+TIMING ticks=384 mean_ms=5.0458 p50_ms=4.5328 p99_ms=7.4063 max_ms=7.4445 over16_7=0
+ticks=384 max_units=99727 avg_units=73281 audio=0 saves0=0 fnv=a1247798
+== bt_big_all run 2 load 1.93
+TIMING ticks=384 mean_ms=6.3476 p50_ms=6.5380 p99_ms=7.5638 max_ms=7.6507 over16_7=0
+ticks=384 max_units=111247 avg_units=84801 audio=0 saves0=0 fnv=a1247798
+== bt_edit_none run 2 load 1.94
+TIMING ticks=120 mean_ms=0.0097 p50_ms=0.0093 p99_ms=0.0120 max_ms=0.0312 over16_7=0
+ticks=120 max_units=20416 avg_units=20416 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_lampsky run 2 load 1.94
+TIMING ticks=120 mean_ms=14.1747 p50_ms=14.1587 p99_ms=14.3824 max_ms=14.3917 over16_7=0
+ticks=120 max_units=128116 avg_units=128116 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_lampcave run 2 load 1.94
+TIMING ticks=120 mean_ms=3.5406 p50_ms=3.5394 p99_ms=3.5986 max_ms=3.6117 over16_7=0
+ticks=120 max_units=45156 avg_units=45156 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_ground run 2 load 1.94
+TIMING ticks=120 mean_ms=0.4398 p50_ms=0.4340 p99_ms=0.4964 max_ms=0.4985 over16_7=0
+ticks=120 max_units=27917 avg_units=27917 audio=0 saves0=0 fnv=6349dfc5
+== bt_edit_shaft run 2 load 1.94
+TIMING ticks=120 mean_ms=4.4130 p50_ms=4.4094 p99_ms=4.4710 max_ms=4.4797 over16_7=0
+ticks=120 max_units=53316 avg_units=53316 audio=0 saves0=0 fnv=6349dfc5
+== bt_relight run 2 load 1.94
+TIMING ticks=20 mean_ms=37.0297 p50_ms=36.9008 p99_ms=39.5424 max_ms=39.5424 over16_7=20
+ticks=20 max_units=20405 avg_units=20405 audio=0 saves0=0 fnv=6349dfc5
+== bt_relight_hash run 2 load 1.94
+TIMING ticks=20 mean_ms=3.7445 p50_ms=3.7400 p99_ms=3.7914 max_ms=3.7914 over16_7=0
+ticks=20 max_units=20405 avg_units=20405 audio=0 saves0=0 fnv=6349dfc5
+== bs_c160h_d16_s4 run 2 load 1.94
+TIMING ticks=384 mean_ms=6.3084 p50_ms=5.7840 p99_ms=9.0557 max_ms=9.1260 over16_7=0
+ticks=384 max_units=105331 avg_units=78946 audio=0 saves0=0 fnv=a1247798
+OK all frames are the host's

@@ -1,5 +1,7 @@
 # Block game Step 0 renderer spike: results (2026-12-21)
 
+**Textures and light** were prototyped on top of candidate C on 2026-12-22, with ANS13 times: `TEXTURES_AND_LIGHT.md` beside this file.
+
 Branch `feat/block-game-spike`. Plan: `docs/planning/plan_BLOCK_GAME_SPIKE.md`. The game is our own original game in the genre; the block
 names here (Ashloam, Greyrock, Tidewater, ...) are working names, not final art.
 
