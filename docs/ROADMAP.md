@@ -2676,3 +2676,25 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Ember Pocket: Real GPU Shaders Written in Ember (user-requested 2026-12-22)
+
+1. **The request (verbatim).** "What kind of simplified user friendly shader type api can we expose to our retro game engine to make this voxel renderer possible in native ember?" and "To be clear I want ACTUAL gpu shaders, not
+   multi core cpu calculation of visuals. How can we expose some shader capability without the mess of raw native graphics apis".
+2. **Plan:** `docs/planning/plan_GPU_SHADERS.md` (branch `feat/gpu-shaders`, worktree `/home/connor/ember-lang-gpu`).
+3. **The API.** A function marked `@shader` takes a pixel and returns a palette colour, or `lit(colour, brightness)`. `shade(fn)` or `shade(x, y, w, h, fn)` draws it in the usual order. Globals go along by themselves, `@grid` names the
+   sides of an array, `pget` and `sget` read the picture and the sprites, and `view`, `ray` and `walk` make a voxel world in a dozen lines.
+4. **The proof** (`tools/gpu_proof/`, 2026-12-22). The block spike's world as a hand-written GLSL ES 3.00 fragment shader:
+   - the same colours in every pixel of twelve pictures on the ANS13's Mali, an AMD GPU, Mesa and Chromium;
+   - on the ANS13 4.2 ms at 160x144 and distance 24 (p95 5.7), and 60 frames a second on the screen with the soft look, also at distance 48;
+   - today's soft look with present takes 11.4 ms there, more than the shader; changing one cell of a world in use costs 5.5 ms; a shader compiles in 250 to 390 ms and loads from a saved program in 0.7 ms.
+5. **Stages** (plan 7):
+   - **0** the proof: done. Round 2 of the device test (two cheaper soft looks, a world kept in three copies) waits in `/home/connor/romi_work/gpu/device/`.
+   - **1** a cheaper soft look with the same picture, OpenGL ES 3.0 and WebGL2 contexts first, the merge step. Every game gains from it.
+   - **2** the language: four gaps found with the examples (plan 3.2), `vec2` and `vec3`, `@shader` with its checks and messages, the GLSL writer, the same function on the CPU.
+   - **3** the hosts: `shade` on native and web, work limit, Calm mode on the GPU, program cache, loading bar, context loss.
+   - **4** worlds: `@grid`, three copies of each array, `view`, `ray`, `walk`.
+   - **5** for strangers' carts: frame-time controller, quarantine, hostile tests. Until then the Market refuses `@shader` carts.
+   - **6** the guide page, editor help and example carts.
+6. **Rules.** The game never sees what a shader drew, so saves, scores and hashes are equal with a GPU and without one. A cart never supplies GLSL. Every loop has a fixed limit, and the compiler refuses a shader whose worst case is too long.
+7. **Left out at first:** sprites behind a shader's walls (the next thing after the first version; until then Cairnlight keeps its C++ renderer), pictures finer than 160x144, vertex and compute shaders.
