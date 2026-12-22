@@ -38,7 +38,7 @@ Mark a global array `@grid(w, h, d)` and read it as `world[x, y, z]`. The GPU ge
 
 Two things to know about big arrays in game code (not in shaders): every `world[i]` costs about the array's size divided by 8 units of your tick's budget, so touch many cells through a slice: `let wd: u8[] = world[..];` and then `wd[x, y, z]` (the console reads the slice as the same grid). Spread a big change (a lava lake) over several ticks.
 
-## 4. A block world in under 100 lines
+## 4. A block world in 190 lines of shader
 
 `console/examples/voxel` is the Cairnlight island drawn this way. **walk.ember** is the ray walk, a small library you can read: `view` builds a camera, `ray(eye, x, y)` gives the direction of a pixel, and `walk(world, from, dir, reach)` steps from block to block and returns a `Hit` (block, face, how far, where on the face).
 
