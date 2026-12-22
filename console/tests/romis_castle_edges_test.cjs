@@ -175,6 +175,7 @@ async function main() {
   if (MODE === 'plain' && PART <= 0) {
     // addendum 2 (2026-12-22): the user's "the top exit kills me". H1's top plank (row 2, cols 3-6, feet 16) under the ceiling gap into B2; Romi jumps holding RIGHT (A for 40
     // ticks). Three modes, as the playtest repro: plain, with Flutter, and every button let go 12 ticks after a first heart is lost. No takeoff may cost a heart.
+    // The check fails on the playtest's cart: the same repro (exits_tools/repro_b2.cjs) on the draft baseline 9d99d13 loses a heart 31 to 33 ticks after the flip, at x 75 (B2's thorns), on 14 of 14 takeoffs.
     const modes = [[0, 0], [1, 0], [0, -12]];
     let tried = 0, hurts = 0, dead = 0;
     for (const [ab, react] of modes) for (let x = 24; x <= 50; x += 2) {
