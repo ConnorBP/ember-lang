@@ -3,13 +3,14 @@
 // of every size, notes in and out, state, parameters, other threads. It compares the sound with the console's own renderer for the
 // same tune. One PASS or FAIL line per check; every check has a control that must fail.
 //
-//   music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick]
+//   music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick] [--map] [--no-view]
 #include "module_loader.hpp"
 
 #include "hb_control.hpp"
 #include "hb_engine.hpp"
 #include "hb_handler2.hpp"
 #include "hb_params.hpp"
+#include "hb_state.hpp"
 #include "seq.hpp"
 #include "pocket_audio.hpp"
 #include "tests/corpus.hpp"
@@ -36,7 +37,7 @@ using namespace hb;
 
 static int g_pass = 0, g_fail = 0, g_skip = 0;
 static std::string g_root = ".", g_out = ".";
-static bool g_quick = false, g_san = false;
+static bool g_quick = false, g_san = false, g_noView = false, g_map = false;
 static void pass(const std::string& n, const std::string& d = "") { ++g_pass; std::printf("PASS %s%s%s\n", n.c_str(), d.empty() ? "" : ": ", d.c_str()); std::fflush(stdout); }
 static void fail(const std::string& n, const std::string& w) { ++g_fail; std::printf("FAIL %s: %s\n", n.c_str(), w.c_str()); std::fflush(stdout); }
 static void skip(const std::string& n, const std::string& w) { ++g_skip; std::printf("SKIP %s: %s\n", n.c_str(), w.c_str()); std::fflush(stdout); }
@@ -918,6 +919,8 @@ static void testCpu(Ctx& c) {
     check(a.first && b.first && d.first && e.first && a.second < 15.0 && b.second < 15.0, "cpu: with no filter on, the console sound and the studio sound each cost under 15 percent of one core", std::to_string(a.second) + " / " + std::to_string(b.second) + " / " + std::to_string(d.second) + " percent, Eco " + std::to_string(e.second));
 }
 
+#include "music_host_view.inc"
+
 int main(int argc, char** argv) {
     std::string path;
     for (int i = 1; i < argc; ++i) {
@@ -926,9 +929,11 @@ int main(int argc, char** argv) {
         else if (a == "--out" && i + 1 < argc) g_out = argv[++i];
         else if (a == "--quick") g_quick = true;
         else if (a == "--san") g_san = true;
+        else if (a == "--no-view") g_noView = true;
+        else if (a == "--map") g_map = true;
         else if (a[0] != '-') path = a;
     }
-    if (path.empty()) { std::fprintf(stderr, "usage: music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick]\n"); return 2; }
+    if (path.empty()) { std::fprintf(stderr, "usage: music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick] [--map] [--no-view]\n"); return 2; }
     Ctx c;
     testScan(c, path);
     if (!c.factory || !c.cls.cid[0]) { std::printf("music_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
@@ -943,6 +948,7 @@ int main(int argc, char** argv) {
     testInstances(c);
     testHostile(c);
     testThreads(c);
+    testView(c);
     if (!g_san) testCpu(c); else skip("cpu", "not measured under a sanitizer");
     c.factory->release(); c.factory = nullptr;
     c.mod.unload();

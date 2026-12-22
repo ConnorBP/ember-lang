@@ -12,11 +12,11 @@ using ui::Rect;
 
 namespace {
 constexpr int kGx = 46, kCw = 8, kViewSteps = 32;
-constexpr int kLeadY = 50, kLeadRow = 5, kLeadRows = 15;
-constexpr int kBassY = 130, kBassH = 14;
-constexpr int kArpY = 148, kArpH = 10;
-constexpr int kDrumY = 162, kDrumH = 8;
-constexpr int kChordY = 190, kChordH = 14;
+constexpr int kLeadY = 48, kLeadRow = 6, kLeadRows = 15;
+constexpr int kBassY = 142, kBassH = 14;
+constexpr int kArpY = 160, kArpH = 10;
+constexpr int kDrumY = 174, kDrumH = 9;
+constexpr int kChordY = 206, kChordH = 14;
 const char* const kRoman[7] = {"I", "II", "III", "IV", "V", "VI", "VII"};
 const char* const kDegNames = "0123456789abcde";
 
@@ -72,11 +72,11 @@ void HbScreen::drawPattern(Canvas& c) {
     // header
     c.text7(8, 32, "MAIN", kAmber);
     c.text7(44, 32, "BARS " + std::to_string(patBar_ + 1) + "-" + std::to_string(std::min(bars, patBar_ + 2)) + " OF " + std::to_string(bars), kMist);
-    pButton(c, {112, 29, 14, 12}, "<", tBarsPrev, "THE BARS BEFORE", false, 0, 0, patBar_ == 0);
-    pButton(c, {128, 29, 14, 12}, ">", tBarsNext, "THE NEXT BARS", false, 0, 0, patBar_ + 2 >= bars);
+    pButton(c, {128, 29, 14, 12}, "<", tBarsPrev, "THE BARS BEFORE", false, 0, 0, patBar_ == 0);
+    pButton(c, {144, 29, 14, 12}, ">", tBarsNext, "THE NEXT BARS", false, 0, 0, patBar_ + 2 >= bars);
     {
         static const char* const tn[3] = {"NOTE", "SLIDE", "ERASE"};
-        static const char* const th[3] = {"CLICK TO PUT A NOTE. DRAG TO HOLD IT", "CLICK A NOTE TO SLIDE INTO IT FROM THE ONE BEFORE", "CLICK A NOTE TO REMOVE IT"};
+        static const char* const th[3] = {"CLICK TO PUT A NOTE. DRAG TO HOLD IT", "CLICK A NOTE: SLIDE INTO IT", "CLICK A NOTE TO REMOVE IT"};
         for (int i = 0; i < 3; ++i) pButton(c, {196 + i * 40, 29, 38, 12}, tn[i], tTool, th[i], tool_ == i, i);
         if (rows_.chords.empty()) return;
     }
@@ -85,12 +85,12 @@ void HbScreen::drawPattern(Canvas& c) {
     auto cellX = [&](int s) { return kGx + (s - s0) * kCw; };
     auto at = [&](const std::string& row, int s) { const int i = rowIndex(s); return i < int(row.size()) ? row[std::size_t(i)] : '.'; };
     // labels
-    c.text7(8, kLeadY + 28, "LEAD", kGold);
+    c.text7(8, kLeadY + 38, "LEAD", kGold);
     c.text7(8, kBassY + 4, "BASS", kOrange);
     c.text7(8, kArpY + 2, "ARP", kSky);
     c.text7(8, kDrumY + 1, "KICK", kRed);
-    c.text7(8, kDrumY + 9, "SNARE", kCream);
-    c.text7(8, kDrumY + 17, "HAT", kSteel);
+    c.text7(8, kDrumY + 10, "SNARE", kCream);
+    c.text7(8, kDrumY + 19, "HAT", kSteel);
     c.text7(8, kChordY + 4, "CHORD", kSilver);
     // backgrounds and the beat grid
     c.rect(kGx, kLeadY, kViewSteps * kCw, kLeadRows * kLeadRow, kInk);
@@ -165,11 +165,9 @@ void HbScreen::drawPattern(Canvas& c) {
     // the playing step
     if (playStep_ >= 0 && now_ - playSeenAt_ < 1.5 && playSection_ == 0 && playStep_ >= s0 && playStep_ < s0 + kViewSteps) {
         const int x = cellX(playStep_);
-        c.rect(x, kLeadY, kCw, kChordY + kChordH - kLeadY, kAmber);
-        // redraw nothing: the bar is a thin frame
-        c.rect(x + 1, kLeadY, kCw - 2, kChordY + kChordH - kLeadY, kInk);
         c.vline(x, kLeadY, kChordY + kChordH - kLeadY, kAmber);
         c.vline(x + kCw - 1, kLeadY, kChordY + kChordH - kLeadY, kAmber);
+        c.rect(x, kLeadY - 3, kCw, 2, kAmber);
     }
     // the cell under the pointer
     Lane lane; int step = 0, deg = 0;
@@ -185,16 +183,13 @@ void HbScreen::drawPattern(Canvas& c) {
         const int x = cellX(step);
         if (lane == Lane::Lead) c.frame(x, kLeadY + (14 - deg) * kLeadRow, kCw, kLeadRow, kCream, 1);
     }
-    c.text7(8, 214, info, kMist);
+    c.text7(8, 226, info, kMist);
     {
-        const std::string e = rowOf(text_, Lane::Lead);
         const bool edited = port_.recipe().edited;
-        c.text7(8, 226, edited ? "EDITED BY HAND: A NEW TUNE REPLACES THE UNLOCKED PARTS" : "THE TUNE AS MADE. EVERY CLICK CHANGES THE TEXT", edited ? kGold : kSteel);
-        c.text7(8, 238, "SLIDES: THE STEP BEFORE A NOTE BECOMES A SLUR", kSteel);
-        (void)e;
+        c.text7(8, 238, edited ? "EDITED BY HAND. A NEW TUNE REPLACES IT" : "THE TUNE AS MADE. CLICKS CHANGE THE TEXT", edited ? kGold : kSteel);
     }
     // the grid is one control; its cells are found by position
-    add({kGx, kLeadY, kViewSteps * kCw, kChordY + kChordH - kLeadY}, tCell, "CLICK TO CHANGE. DRAG A NOTE TO HOLD IT");
+    add({kGx, kLeadY, kViewSteps * kCw, kChordY + kChordH - kLeadY}, tCell, "CLICK TO CHANGE. DRAG TO HOLD A NOTE");
 }
 
 void HbScreen::patternClick(int x, int y, bool right, bool drag) {
@@ -343,8 +338,8 @@ void HbScreen::keepCaretVisible() {
         if (rc < leftCol_) leftCol_ = std::max(0, rc);
         if (rc >= leftCol_ + room) leftCol_ = rc - room + 1;
     } else {
-        if (caretCol_ < leftCol_) leftCol_ = caretCol_;
-        if (caretCol_ >= leftCol_ + tuneVisibleCols()) leftCol_ = caretCol_ - tuneVisibleCols() + 1;
+        if (caretCol_ < headCol_) headCol_ = caretCol_;
+        if (caretCol_ >= headCol_ + tuneVisibleCols()) headCol_ = caretCol_ - tuneVisibleCols() + 1;
     }
 }
 
@@ -360,7 +355,7 @@ void HbScreen::caretFromMouse(int x, int y) {
         col = std::min(col, std::max(rs, int(s.size()) - 1));
         if (col < int(s.size()) && s[std::size_t(col)] == '|') ++col;
     } else {
-        col = std::min(leftCol_ + std::max(0, (x - 24) / 6), int(s.size()));
+        col = std::min(headCol_ + std::max(0, (x - 24) / 6), int(s.size()));
     }
     caretCol_ = std::max(0, col);
     keepCaretVisible();
@@ -474,8 +469,8 @@ void HbScreen::colorLine(const std::string& l, int, std::vector<std::uint8_t>& c
 void HbScreen::drawTune(Canvas& c) {
     if (buf_.empty() || (port_.changes() != bufChanges_)) bufferFromPort();
     c.text7(8, 31, ui::fit(ui::upper(port_.tuneName()), 20) + ".TUNE", kAmber);
-    pButton(c, {196, 28, 56, 12}, "SAVE FILE", tSaveTune, "WRITE THE TUNE TO ITS FILE IN YOUR FOLDER", false);
-    pButton(c, {256, 28, 56, 12}, "LOAD FILE", tLoadTune, "READ THE FILE AGAIN (EDITED ELSEWHERE)", false);
+    pButton(c, {196, 28, 56, 12}, "SAVE FILE", tSaveTune, "WRITE THE TUNE TO ITS FILE", false);
+    pButton(c, {256, 28, 56, 12}, "LOAD FILE", tLoadTune, "READ THE FILE AGAIN", false);
     const Rect area {6, 44, 308, 160};
     ui::panel(c, area, kInk, editing_ ? kAmber : kSlate);
     const bool playing = playStep_ >= 0 && now_ - playSeenAt_ < 1.5 && playSection_ == 0;
@@ -499,13 +494,13 @@ void HbScreen::drawTune(Canvas& c) {
         for (int k = 0; k < int(s.size()); ++k) {
             int sc;
             if (isLane) { if (k < rs) sc = k; else { const int rcol = k - rs - leftCol_; if (rcol < 0) continue; sc = rs + rcol; } }
-            else { sc = k - leftCol_; if (sc < 0) continue; }
+            else { sc = k - headCol_; if (sc < 0) continue; }
             if (sc >= tuneVisibleCols()) break;
             c.text7(24 + sc * 6, y, std::string(1, s[std::size_t(k)]), col[std::size_t(k)]);
         }
         if (editing_ && ln == caretLine_ && std::fmod(now_, 1.0) < 0.6) {
             int sc;
-            if (isLane && caretCol_ >= rs) sc = rs + (caretCol_ - rs - leftCol_); else sc = caretCol_ - leftCol_;
+            if (isLane && caretCol_ >= rs) sc = rs + (caretCol_ - rs - leftCol_); else sc = caretCol_ - (isLane ? leftCol_ : headCol_);
             if (sc >= 0 && sc < tuneVisibleCols()) c.rect(24 + sc * 6 - 1, y + 8, 7, 1, kAmber);
         }
     }
@@ -515,13 +510,18 @@ void HbScreen::drawTune(Canvas& c) {
     ui::panel(c, msg, kNight, err_.empty() ? kSlate : kRed);
     if (err_.empty()) {
         c.text7(12, 213, "THE TUNE READS. THE SOUND FOLLOWS EVERY KEY.", kGold);
-        c.text7(12, 224, "LEAD 0-9 A-E . ~ -   BASS R T F O   ARP 2 3 4   DRUMS 1-7", kSteel);
+        c.text7(12, 226, "LEAD 0-9 A-E . ~ -  BASS R T F O  ARP 2 3 4  DRUMS 1-7", kSteel);
     } else {
         std::string e = err_;
-        const std::size_t p = e.find(": ");
-        if (e.compare(0, 6, "music:") == 0 && p != std::string::npos) e = e.substr(7);
-        c.text7(12, 213, "NOT A TUNE YET. THE LAST GOOD ONE PLAYS:", kRed);
-        c.text7(12, 224, ui::fit(ui::upper(e), 50), kCream);
+        if (e.compare(0, 6, "music:") == 0) e = e.substr(7);
+        e = ui::upper(e);
+        c.text7(12, 211, "NOT A TUNE YET. THE LAST GOOD ONE PLAYS:", kRed);
+        for (int ln = 0; ln < 2 && !e.empty(); ++ln) {
+            std::size_t cut = e.size() <= 50 ? e.size() : e.rfind(' ', 50);
+            if (cut == std::string::npos || cut == 0) cut = std::min<std::size_t>(50, e.size());
+            c.text7(12, 220 + ln * 9, e.substr(0, cut), kCream);
+            e = cut < e.size() ? e.substr(cut + 1) : std::string();
+        }
     }
     c.text7(8, 244, "CTRL-Z: UNDO.  ARROWS, HOME, END, PAGE KEYS MOVE.", kSteel);
 }

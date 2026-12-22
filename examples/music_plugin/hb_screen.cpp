@@ -97,6 +97,29 @@ void HbScreen::closing() {
 
 // ---------------------------------------------------------------------------------------------------------- widgets
 
+namespace {
+// the number of choices a list shows: a part's filter has 5 that exist (the rest of its 64 are for scripts of the player's own)
+int listCount(std::size_t idx) {
+    const auto& d = params()[idx];
+    if (d.curve == Curve::List && d.id >= 1000 && d.id < 6000 && d.id % 1000 == pFilter) return 5;
+    return int(d.hi - d.lo) + 1;
+}
+std::string fmtValue(const shell::ParamDef& d, double plain) {
+    char b[40];
+    if (d.curve == Curve::List || d.curve == Curve::Toggle) return d.toString(plain);
+    if (d.units == "ms") { std::snprintf(b, sizeof b, "%.0f ms", plain); return b; }
+    if (d.units.empty()) {
+        if (d.steps > 0) std::snprintf(b, sizeof b, "%+d", int(std::lround(plain)));
+        else std::snprintf(b, sizeof b, "%.1f", plain);
+        if (d.steps > 0 && d.lo > 0) std::snprintf(b, sizeof b, "%d", int(std::lround(plain)));
+        return b;
+    }
+    return d.toString(plain);
+}
+// a tune's name as the window shows it: capitals, spaces for the underscores
+std::string pretty(const std::string& n) { std::string r = ui::upper(n); for (char& c : r) if (c == '_') c = ' '; return r; }
+}
+
 void HbScreen::pButton(Canvas& c, const Rect& r, const std::string& label, int tag, const std::string& help, bool lit, int a, int b, bool dim) {
     const bool over = r.has(mx_, my_) && mouseIn_;
     if (dim) {
@@ -125,15 +148,17 @@ void HbScreen::pSlider(Canvas& c, const Rect& r, std::uint32_t id, const std::st
     } else {
         ui::slider(c, r, v, over, false, false);
     }
-    std::string val = valueOverride.empty() ? d.toString(d.toPlain(v)) : valueOverride;
-    if (valueOverride.empty() && d.curve == Curve::Linear && d.units.empty()) {
-        char b[24];
-        if (d.steps > 0) std::snprintf(b, sizeof b, "%+d", int(std::lround(d.toPlain(v)))); else std::snprintf(b, sizeof b, "%.1f", d.toPlain(v));
-        val = b;
-        if (d.steps > 0 && d.lo > 0) val = std::to_string(int(std::lround(d.toPlain(v))));
-    }
-    c.text7(r.x + 3, r.y + (r.h - 7) / 2 + 1, label, kCream);
-    c.text7(r.x + r.w - 3 - Canvas::textWidth7(val), r.y + (r.h - 7) / 2 + 1, val, kCream);
+    std::string val = valueOverride.empty() ? fmtValue(d, d.toPlain(v)) : valueOverride;
+    if (valueOverride.empty() && d.id >= 1000 && d.id < 6000 && d.id % 1000 == pLevel && d.toPlain(v) <= d.lo + 0.05) val = "OFF";
+    const int fillEnd = bipolar ? -1 : r.x + 1 + int(std::lround(v * (r.w - 2)));
+    auto over_text = [&](int x, const std::string& str) {
+        for (std::size_t i = 0; i < str.size(); ++i) {
+            const int cx = x + int(i) * 6;
+            c.text7(cx, r.y + (r.h - 7) / 2 + 1, std::string(1, str[i]), (cx + 3 < fillEnd) ? kInk : kCream);
+        }
+    };
+    over_text(r.x + 3, label);
+    over_text(r.x + r.w - 3 - Canvas::textWidth7(val), val);
     add(r, tParam, help, 0, 0, idx);
 }
 
@@ -144,7 +169,7 @@ void HbScreen::pCycle(Canvas& c, const Rect& r, std::uint32_t id, const std::str
     const bool over = r.has(mx_, my_) && mouseIn_;
     ui::panel(c, r, kNight, over ? kAmber : kSlate);
     c.text7(r.x + 4, r.y + (r.h - 7) / 2 + 1, label, kSteel);
-    const std::string val = ui::upper(d.toString(d.toPlain(port_.get(idx))));
+    const std::string val = ui::upper(fmtValue(d, d.toPlain(port_.get(idx))));
     c.text7(r.x + r.w - 4 - Canvas::textWidth7(val), r.y + (r.h - 7) / 2 + 1, val, kCream);
     add(r, tParamCycle, help, 0, 0, idx);
 }
@@ -153,7 +178,7 @@ void HbScreen::pSegments(Canvas& c, int x, int y, int w, int h, std::uint32_t id
     const std::size_t idx = paramIndex(id);
     if (idx >= params().size()) return;
     const auto& d = params()[idx];
-    const int n = int(d.hi - d.lo) + 1;
+    const int n = listCount(idx);
     const int cur = int(std::lround(d.toPlain(port_.get(idx))));
     int cx = x;
     for (int i = 0; i < n; ++i) {
@@ -189,7 +214,7 @@ void HbScreen::pKnob(Canvas& c, int cx, int cy, int radius, std::uint32_t id, co
     const bool over = r.has(mx_, my_) && mouseIn_;
     ui::knob(c, cx, cy, radius, v, over, false, false);
     c.text7c(cx, cy + radius + 4, label, live ? kSilver : kSteel);
-    std::string val = d.toString(d.toPlain(v));
+    const std::string val = fmtValue(d, d.toPlain(v));
     c.text7c(cx, cy + radius + 13, ui::fit(val, 10), live ? kMist : kDeep);
     add(r, tParamKnob, help, 0, 0, idx);
 }
@@ -234,7 +259,7 @@ void HbScreen::chrome(Canvas& c) {
         ui::panel(c, box, presetsOpen_ ? kDeep : kInk, hot || presetsOpen_ ? kAmber : kSlate);
         std::string name = port_.presetName();
         if (name.empty()) name = port_.tuneName();
-        name = ui::fit(ui::upper(name), 17);
+        name = ui::fit(pretty(name), 17);
         c.text7(box.x + 5, box.y + 5, name, kCream);
         if (presetApplied_ && port_.changes() != presetBase_) c.text7(box.x + 5 + Canvas::textWidth7(name) + 3, box.y + 5, "*", kGold);
         add(prev, tPresetPrev, "PREVIOUS PRESET (PAGE UP)");
@@ -353,7 +378,18 @@ void HbScreen::miniPattern(Canvas& c, const Rect& r, int part) {
 }
 
 void HbScreen::autoName(Recipe& r) {
-    std::snprintf(r.name, sizeof r.name, "%s%d", kMoodNames[r.mood & 3], r.seed);
+    static const char* const adj[4][12] = {
+        {"quiet", "soft", "slow", "still", "warm", "gentle", "hushed", "mellow", "sleepy", "golden", "lazy", "pale"},
+        {"cold", "sharp", "tight", "hollow", "grim", "dark", "narrow", "bitter", "restless", "thin", "iron", "ashen"},
+        {"bright", "brisk", "merry", "bouncy", "sunny", "lively", "jolly", "zesty", "happy", "swift", "giddy", "bold"},
+        {"faded", "distant", "last", "fallen", "lost", "old", "lonely", "silver", "misty", "autumn", "late", "drifting"}};
+    static const char* const noun[4][12] = {
+        {"harbor", "orchard", "meadow", "lantern", "kettle", "hearth", "porch", "garden", "river", "cabin", "window", "blanket"},
+        {"corridor", "signal", "vault", "tunnel", "engine", "bridge", "wire", "border", "chase", "alarm", "furnace", "stairwell"},
+        {"parade", "market", "picnic", "carnival", "kite", "trolley", "fiesta", "harvest", "skiff", "festival", "sprint", "balloon"},
+        {"letter", "station", "lighthouse", "snowfall", "postcard", "rooftop", "shoreline", "carousel", "orchard", "train", "photograph", "evening"}};
+    const int m = r.mood & 3, a = (r.seed % 12 + 12) % 12, n = ((r.seed / 12) % 12 + 12) % 12;
+    std::snprintf(r.name, sizeof r.name, "%s_%s", adj[m][a], noun[m][n]);
 }
 
 void HbScreen::newTune(int part) {
@@ -367,7 +403,7 @@ void HbScreen::newTune(int part) {
 void HbScreen::drawMake(Canvas& c) {
     const Recipe r = port_.recipe();
     // the tune's name, and where the music is
-    c.text(8, 31, ui::fit(ui::upper(port_.tuneName()), 14), kCream, 2);
+    c.text(8, 31, ui::fit(pretty(port_.tuneName()), 24), kCream, 2);
     {
         std::string where;
         const bool playing = playStep_ >= 0 && now_ - playSeenAt_ < 1.5;
@@ -406,23 +442,21 @@ void HbScreen::drawMake(Canvas& c) {
     // mode, seed, the new-tune button
     c.text7(8, 113, "MODE", kSteel);
     {
-        const Rect m {34, 108, 110, 16};
+        const Rect m {34, 108, 102, 16};
         const bool over = m.has(mx_, my_) && mouseIn_;
         ui::panel(c, m, kNight, over ? kAmber : kSlate);
-        std::string w = ui::upper(kModeWords[r.mode & 7]);
-        for (char& ch : w) if (ch == '_') ch = ' ';
-        c.text7c(m.cx(), m.y + 5, ui::fit(w, 17), kCream);
-        add(m, tModeCycle, "MODE: CLICK FOR THE NEXT (RIGHT: BACK)");
-        const Rect sp {150, 108, 14, 16}, sn {216, 108, 14, 16}, sv {166, 108, 48, 16};
+        c.text7c(m.cx(), m.y + 5, ui::fit(pretty(kModeWords[r.mode & 7]), 16), kCream);
+        add(m, tModeCycle, "MODE: CLICK FOR THE NEXT, RIGHT: BACK");
+        c.text7(142, 113, "SEED", kSteel);
+        const Rect sp {168, 108, 12, 16}, sv {182, 108, 44, 16}, sn {228, 108, 12, 16};
         for (const Rect& q : {sp, sn}) { const bool hot = q.has(mx_, my_) && mouseIn_; ui::panel(c, q, kInk, hot ? kAmber : kSlate); c.text7c(q.cx(), q.y + 5, q.x == sp.x ? "<" : ">", hot ? kCream : kSilver); }
         ui::panel(c, sv, kInk, kSlate);
         c.text7c(sv.cx(), sv.y + 5, std::to_string(r.seed), kAmber);
         add(sp, tSeedPrev, "THE SEED BEFORE THIS ONE");
         add(sn, tSeedNext, "THE SEED AFTER THIS ONE");
-        c.text7(150, 98, "SEED", kSteel);
     }
     {
-        const Rect nb {240, 108, 72, 16};
+        const Rect nb {244, 108, 68, 16};
         const bool over = nb.has(mx_, my_) && mouseIn_;
         c.rect(nb.x, nb.y, nb.w, nb.h, over ? kOrange : kAmber);
         c.frame(nb.x, nb.y, nb.w, nb.h, kCream, 1);
@@ -431,27 +465,35 @@ void HbScreen::drawMake(Canvas& c) {
     }
     // the parts
     c.text7(8, 129, "PARTS", kAmber);
-    c.hline(46, 132, 60, kSlate);
-    c.text7(176, 129, "REROLL", kSteel); c.text7(236, 129, "LOCK", kSteel);
+    c.hline(40, 132, 272, kDeep);
     for (int p = 0; p < kPartsN; ++p) {
         const int y = 138 + p * 18;
         const bool lamp = now_ - lampAt_[p] < 0.15;
         c.rect(8, y + 5, 4, 4, lamp ? kCream : kDeep);
         c.text7(16, y + 4, partName(p), kPartCol[p]);
-        miniPattern(c, {60, y, 112, 14}, p);
-        pButton(c, {176, y, 56, 14}, "REROLL", tReroll, std::string("MAKE ") + partName(p) + " AGAIN, THE REST STAYS", false, p);
-        pButton(c, {236, y, 36, 14}, (r.locks >> p) & 1 ? "KEPT" : "LOCK", tLock, std::string("KEEP ") + partName(p) + " WHEN THE TUNE IS MADE AGAIN", (r.locks >> p) & 1, p);
-        if (p == kLead) pButton(c, {276, y, 36, 14}, r.slides == 0 ? "SLIDE-" : r.slides == 1 ? "SLIDE+" : "SLIDE++", tSlides, "SLIDES BETWEEN LEAD NOTES: OFF, FEW, MANY", r.slides > 0, p);
-        else if (p == kArp) pButton(c, {276, y, 36, 14}, r.arp ? "ON" : "OFF", tToggleArp, "THE ARPEGGIO ON OR OFF", r.arp, p);
-        else if (p == kDrums) pButton(c, {276, y, 36, 14}, r.drums ? "ON" : "OFF", tToggleDrums, "THE DRUMS ON OR OFF", r.drums, p);
+        miniPattern(c, {60, y, 94, 14}, p);
+        pButton(c, {158, y, 52, 14}, "REROLL", tReroll, std::string("MAKE ") + partName(p) + " AGAIN. THE REST STAYS", false, p);
+        pButton(c, {214, y, 42, 14}, (r.locks >> p) & 1 ? "KEPT" : "LOCK", tLock, std::string("KEEP ") + partName(p) + " WHEN YOU MAKE A NEW TUNE", (r.locks >> p) & 1, p);
+        if (p == kLead) pButton(c, {260, y, 52, 14}, r.slides == 0 ? "NO SLIDE" : r.slides == 1 ? "SLIDE" : "SLIDE++", tSlides, "SLIDES BETWEEN LEAD NOTES: 0/FEW/MANY", r.slides > 0, p);
+        else if (p == kArp) pButton(c, {260, y, 52, 14}, r.arp ? "ARP ON" : "ARP OFF", tToggleArp, "THE ARPEGGIO ON OR OFF", r.arp, p);
+        else if (p == kDrums) pButton(c, {260, y, 52, 14}, r.drums ? "DRUMS ON" : "DRUMS OFF", tToggleDrums, "THE DRUMS ON OR OFF", r.drums, p);
     }
     // the bottom row
     const int y = 234;
-    pButton(c, {8, y, 40, 16}, "UNDO", tUndo, "UNDO THE LAST CHANGE TO THE TUNE", false, 0, 0, !port_.canUndo());
+    pButton(c, {8, y, 40, 16}, "UNDO", tUndo, "UNDO THE LAST CHANGE", false, 0, 0, !port_.canUndo());
     pButton(c, {52, y, 64, 16}, "SAVE MIDI", tSaveMidi, "WRITE THE TUNE AS A .MID FILE", false);
-    pButton(c, {120, y, 76, 16}, port_.listening() ? "STOP" : "LISTEN", tListen, "PLAY THE TUNE NOW, WITHOUT THE PROGRAM'S PLAY", port_.listening());
-    pButton(c, {200, y, 50, 16}, std::to_string(r.bars) + (r.bars == 1 ? " BAR" : " BARS"), tBars, "LENGTH OF THE TUNE: 1, 2, 4 OR 8 BARS", false);
-    pButton(c, {254, y, 58, 16}, r.vary ? "VARY ON" : "VARY OFF", tVary, "VARY: THE LOOP CHANGES A LITTLE EVERY PASS", r.vary);
+    {
+        const Rect lb {120, y, 76, 16};
+        const bool on = port_.listening(), over = lb.has(mx_, my_) && mouseIn_;
+        c.rect(lb.x, lb.y, lb.w, lb.h, on ? kBlood : over ? kDeep : kNight);
+        c.frame(lb.x, lb.y, lb.w, lb.h, on ? kRed : over ? kAmber : kOrange, 1);
+        if (on) c.rect(lb.x + 14, lb.y + 5, 6, 6, kCream);
+        else for (int i = 0; i < 6; ++i) c.vline(lb.x + 14 + i, lb.y + 4 + i / 2, 8 - i, kAmber);
+        c.text7(lb.x + 26, lb.y + 5, on ? "STOP" : "LISTEN", kCream);
+        add(lb, tListen, "PLAY THE TUNE HERE, WITHOUT THE PROGRAM");
+    }
+    pButton(c, {200, y, 50, 16}, std::to_string(r.bars) + (r.bars == 1 ? " BAR" : " BARS"), tBars, "LENGTH: 1, 2, 4 OR 8 BARS", false);
+    pButton(c, {254, y, 58, 16}, r.vary ? "VARY ON" : "VARY OFF", tVary, "VARY: THE LOOP CHANGES EVERY PASS", r.vary);
 }
 
 // ---------------------------------------------------------------------------------------------------------- SETUP
@@ -461,22 +503,22 @@ void HbScreen::drawSetup(Canvas& c) {
     auto head = [&](const char* s) { c.text7(8, y, s, kAmber); c.hline(10 + Canvas::textWidth7(s), y + 3, 300 - Canvas::textWidth7(s), kSlate); y += 10; };
     auto label = [&](const char* s) { c.text7(8, y + 3, s, kSteel); };
     head("SOUND");
-    label("SOUND");   pSegments(c, 80, y, 232, 12, kSound, {}, "CONSOLE: THE CONSOLE'S OWN SOUND. STUDIO: MIX, PAN, FILTERS"); y += 14;
+    label("SOUND");   pSegments(c, 80, y, 232, 12, kSound, {}, "CONSOLE: PLAIN. STUDIO: MIX AND FILTERS"); y += 14;
     label("OUTPUTS"); pSegments(c, 80, y, 232, 12, kOutputs, {}, "SEPARATE: A STEREO OUTPUT FOR EACH PART"); y += 14;
     label("MIDI OUT"); pSegments(c, 80, y, 232, 12, kMidiOut, {}, "SEND THE NOTES OUT AS MIDI", {"OFF", "ON"}); y += 16;
     head("TRANSPORT");
-    label("SPEED");   pSegments(c, 80, y, 232, 12, kSpeed, {}, "SPEED OF THE TUNE AGAINST THE PROGRAM'S TEMPO"); y += 14;
-    label("START");   pSegments(c, 80, y, 232, 12, kStart, {}, "WHERE THE TUNE STARTS WHEN YOU PRESS PLAY"); y += 14;
+    label("SPEED");   pSegments(c, 80, y, 232, 12, kSpeed, {}, "SPEED AGAINST THE PROGRAM'S TEMPO"); y += 14;
+    label("START");   pSegments(c, 80, y, 232, 12, kStart, {}, "WHERE THE TUNE STARTS ON PLAY"); y += 14;
     label("CHANGE");  pSegments(c, 80, y, 232, 12, kChange, {}, "WHEN A NEW TUNE TAKES OVER"); y += 14;
-    label("SECTION"); pSegments(c, 80, y, 232, 12, kSection, {}, "THE ORDER, OR ONE SECTION ON ITS OWN"); y += 16;
+    label("SECTION"); pSegments(c, 80, y, 232, 12, kSection, {}, "THE ORDER, OR ONE SECTION ALONE"); y += 16;
     head("KEYS AND SCALE");
-    label("KEYS");    pSegments(c, 80, y, 232, 12, kKeys, {kKeysTrigger, kKeysPlayLead}, "NOTES IN: SET THE KEY, TRANSPOSE, OR OFF", {"KEY", "TRANSPOSE", "TRIGGER", "PLAY LEAD", "OFF"}); y += 14;
+    label("KEYS");    pSegments(c, 80, y, 232, 12, kKeys, {kKeysTrigger, kKeysPlayLead}, "WHAT NOTES FROM YOUR KEYBOARD DO", {"KEY", "TRANSPOSE", "TRIGGER", "PLAY LEAD", "OFF"}); y += 14;
     label("SHIFT");   pSlider(c, {80, y, 150, 12}, kTranspose, "SEMITONES", "TRANSPOSE THE WHOLE TUNE"); pCycle(c, {234, y, 78, 12}, kMode, "SCALE", "PLAY THE TUNE IN ANOTHER SCALE"); y += 14;
     label("ARP GRID"); pSegments(c, 80, y, 232, 12, kArpGrid, {kGridEven}, "ARPEGGIO TIMING"); y += 16;
     head("SAFETY AND LEVEL");
     label("LIMITER"); pToggle(c, {80, y, 60, 12}, kLimOn, params()[paramIndex(kLimOn)].toPlain(port_.get(paramIndex(kLimOn))) >= 0.5 ? "ON" : "OFF", "THE SAFETY LIMITER. LEAVE IT ON"); pSlider(c, {144, y, 90, 12}, kCeiling, "CEILING", "THE LIMITER'S CEILING"); pSlider(c, {238, y, 74, 12}, kRelease, "REL", "HOW FAST THE LIMITER LETS GO"); y += 14;
     label("OUTPUT");  pSlider(c, {80, y, 150, 12}, kOutputGain, "LEVEL", "OUTPUT LEVEL OF EVERY OUTPUT"); pCycle(c, {234, y, 78, 12}, kQuality, "QUAL", "SOUND QUALITY AGAINST CPU"); y += 14;
-    label("RUN");     pToggle(c, {80, y, 60, 12}, kRun, params()[paramIndex(kRun)].toPlain(port_.get(paramIndex(kRun))) >= 0.5 ? "RUN" : "HELD", "STOP THE TUNE WHILE THE PROGRAM PLAYS"); pToggle(c, {144, y, 60, 12}, kBypass, "BYPASS", "PASS NOTHING: SILENCE"); y += 14;
+    label("RUN");     pToggle(c, {80, y, 60, 12}, kRun, params()[paramIndex(kRun)].toPlain(port_.get(paramIndex(kRun))) >= 0.5 ? "RUN" : "HELD", "HOLD THE TUNE WHILE THE PROGRAM PLAYS"); pToggle(c, {144, y, 60, 12}, kBypass, "BYPASS", "PASS NOTHING: SILENCE"); y += 14;
     c.text7(8, y + 3, "FOLDER", kSteel);
     c.text7(80, y + 3, ui::fitTail(port_.userFolder().empty() ? "NONE" : port_.userFolder(), 38), kMist);
 }
@@ -523,19 +565,25 @@ void HbScreen::drawPresets(Canvas& c) {
     c.text(16, 34, "TUNES", kCream, 2);
     {
         const Rect sv {232, 32, 72, 12};
-        pButton(c, sv, "SAVE THIS", tSavePreset, "KEEP THIS TUNE AND ITS SOUND AS A PRESET", false);
+        pButton(c, sv, "SAVE THIS", tSavePreset, "KEEP THIS TUNE AND SOUND AS A PRESET", false);
     }
     const auto all = allPresets();
     const std::string cur = port_.presetName();
+    const Preset* shown = nullptr;
     auto row = [&](int x, int y, std::size_t i) {
         const Preset& p = *all[i];
         const Rect r {x - 2, y, 144, 10};
         const bool now = p.name == cur, over = r.has(mx_, my_) && mouseIn_;
+        if (over) shown = &p;
         c.rect(r.x, r.y, r.w, r.h, now ? kBlood : over ? kDeep : kNight);
+        {   // the mood's own colour in a small square
+            static const std::uint8_t moodCol[4] = {kSky, kOrange, kGold, kSteel};
+            c.rect(r.x + 3, r.y + 3, 3, 4, moodCol[p.recipe.mood & 3]);
+        }
         const std::string nm = ui::fit(ui::upper(p.name), 22);
-        c.text7(x + 2, y + 2, nm, now ? kCream : kSilver);
-        if (now && presetApplied_ && port_.changes() != presetBase_) c.text7(x + 6 + Canvas::textWidth7(nm), y + 2, "*", kGold);
-        add(r, tPickPreset, "CLICK TO LOAD: " + ui::upper(p.name), int(i));
+        c.text7(x + 8, y + 2, nm, now ? kCream : kSilver);
+        if (now && presetApplied_ && port_.changes() != presetBase_) c.text7(x + 12 + Canvas::textWidth7(nm), y + 2, "*", kGold);
+        add(r, tPickPreset, "LOAD " + ui::upper(p.name), int(i));
     };
     auto header = [&](int x, int y, const char* s) { c.text7(x, y + 2, s, kAmber); c.hline(x + Canvas::textWidth7(s) + 4, y + 5, 140 - Canvas::textWidth7(s) - 4, kSlate); };
     int yl = 48;
@@ -549,14 +597,34 @@ void HbScreen::drawPresets(Canvas& c) {
     header(14, yl, "MINE"); yl += 12;
     const std::size_t firstUser = i;
     const std::size_t perPage = 4;
-    if (user_.empty()) c.text7(16, yl + 2, "NONE YET. SAVE THIS KEEPS ONE", kSteel);
+    if (user_.empty()) c.text7(16, yl + 2, "NONE YET", kSteel);
     const std::size_t start = firstUser + std::size_t(userPage_) * perPage;
     for (std::size_t k = start; k < all.size() && k < start + perPage; ++k) { row(14, yl, k); yl += 10; }
     if (user_.size() > perPage) {
         pButton(c, {118, yl + 2, 14, 11}, "<", tUserPrev, "PREVIOUS PAGE OF YOUR TUNES");
         pButton(c, {134, yl + 2, 14, 11}, ">", tUserNext, "NEXT PAGE OF YOUR TUNES");
     }
-    c.text7(14, 240, "PAGE UP AND DOWN STEP THROUGH THEM", kSteel);
+    // what the tune under the pointer is
+    c.hline(14, 206, 292, kDeep);
+    if (shown) {
+        const Recipe& r = shown->recipe;
+        std::string l1 = std::string(ui::upper(kMoodNames[r.mood & 3])) + "  " + kKeyNames[r.key % 12] + " " + pretty(kModeWords[r.mode & 7]) + "  " + std::to_string(r.bars) + " BARS";
+        c.text7(14, 212, l1, kCream);
+        std::string l2 = shown->group == 0 ? "CONSOLE SOUND, AS THE MUSIC TOOL MAKES IT" : shown->user ? "YOUR OWN TUNE AND SOUND" : "STUDIO SOUND";
+        std::string fl;
+        for (const auto& pv : shown->v) {
+            const std::uint32_t id = pv.id;
+            if (id >= 1000 && id < 6000 && id % 1000 == pFilter && pv.plain >= 1 && pv.plain <= 4) {
+                static const char* const fn[5] = {"", "HOWL", "CASCADE", "PRISM", "SQUELCH"};
+                fl += std::string(fl.empty() ? "" : "  ") + partName(int(id / 1000) - 1) + " " + fn[int(pv.plain)];
+            }
+        }
+        c.text7(14, 224, l2, kMist);
+        c.text7(14, 236, fl.empty() ? (shown->group == 1 ? "NO FILTERS" : "") : "FILTERS: " + fl, kAmber);
+    } else {
+        c.text7(14, 214, "POINT AT A TUNE TO SEE WHAT IT IS", kSteel);
+        c.text7(14, 240, "PAGE UP AND DOWN STEP THROUGH THEM", kSteel);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------- input
@@ -651,8 +719,9 @@ void HbScreen::wheel(int x, int y, float notches, int mods) {
 
 void HbScreen::stepParam(std::size_t idx, int dir) {
     const auto& d = params()[idx];
-    const int n = int(d.hi - d.lo) + 1;
+    const int n = listCount(idx);
     int cur = int(std::lround(d.toPlain(port_.get(idx))));
+    if (cur >= n) cur = 0;
     cur = (cur + dir + n) % n;
     setNorm(idx, d.toNorm(d.lo + cur));
 }

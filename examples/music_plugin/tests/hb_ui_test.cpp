@@ -211,6 +211,21 @@ int main(int argc, char** argv) {
         check(r.sc.animating(), "chrome: a level makes it animate");
     }
 
+    // ------------------------------------------------------------------------------------------------ every help line fits the help bar
+    {
+        Rig r; r.port.folder = tmp;
+        std::size_t most = 0; std::string longest; int controls = 0;
+        for (int pg = 0; pg < 5; ++pg) {
+            r.tab(pg); r.frame();
+            for (int sel = 0; sel < 5; ++sel) {
+                r.port.view().part = sel; r.frame();
+                for (const auto& h : r.sc.hits()) { ++controls; if (h.help.size() > most) { most = h.help.size(); longest = h.help; } if (h.help.empty()) check(false, "help: every control has a help line", "tag " + std::to_string(h.tag)); }
+            }
+        }
+        r.clickTag(HbScreen::tPresetOpen);
+        for (const auto& h : r.sc.hits()) { if (h.help.size() > most) { most = h.help.size(); longest = h.help; } }
+        check(most <= 39 && controls > 100, "help: every control's help line fits the bar (39 characters)", longest + " = " + std::to_string(most));
+    }
     // ------------------------------------------------------------------------------------------------ MAKE: three clicks
     {
         Rig r;
@@ -226,7 +241,7 @@ int main(int argc, char** argv) {
         r.clickTag(HbScreen::tMood, 3);
         const std::string t1 = r.port.tuneText();
         check(r.port.recipe().mood == 3 && t1 != t_ctl && validTune(t1), "make: click 1, a mood, makes a new tune of that mood", std::string(r.port.recipe().name));
-        check(std::string(r.port.recipe().name).compare(0, 7, "wistful") == 0, "make: the tune is named after its mood and seed", r.port.recipe().name);
+        check(std::string(r.port.recipe().name) != "first_light" && r.port.tuneName() == r.port.recipe().name && std::string(r.port.recipe().name).find('_') != std::string::npos, "make: the tune gets a name of its own, two words", r.port.recipe().name);
         r.clickTag(HbScreen::tNewSeed);
         const std::string t2 = r.port.tuneText();
         check(t2 != t1 && validTune(t2) && r.port.recipe().mood == 3, "make: click 2, NEW SEED, makes another tune in the same mood");
@@ -384,7 +399,7 @@ int main(int argc, char** argv) {
         int step = -1;
         for (int s = 0; s < 16; ++s) if (!isDegree(cellAt(lead, s)) && cellAt(lead, s) != '~') { step = s; break; }
         if (!check(step >= 0, "pattern: there is a free step in bar 1")) return 1;
-        const int degY = 50 + (14 - 6) * 5 + 2;
+        const int degY = 48 + (14 - 6) * 6 + 3;
         r.move(2, 2);                                   // control: moving over the grid changes nothing
         r.move(gx + step * cw + 3, degY);
         check(r.port.tuneText() == t0, "pattern: control, moving over the grid changes nothing");
@@ -419,7 +434,7 @@ int main(int argc, char** argv) {
             r.frame();
         }
         r.clickTag(HbScreen::tTool, 1);
-        const int deg5Y = 50 + (14 - 5) * 5 + 2;
+        const int deg5Y = 48 + (14 - 5) * 6 + 3;
         r.click(gx + 3 * cw + 3, deg5Y);
         check(cellAt(r.row(Lane::Lead), 2) == '~' && validTune(r.port.tuneText()), "pattern: the slide tool turns the step before a note into a slide", r.row(Lane::Lead));
         r.click(gx + 3 * cw + 3, deg5Y);
@@ -428,17 +443,17 @@ int main(int argc, char** argv) {
         check(cellAt(r.row(Lane::Lead), 7) != '~', "pattern: control, the slide tool on an empty step does nothing");
         r.clickTag(HbScreen::tTool, 0);
         // bass cycles
-        const int bassY = 130 + 4;
+        const int bassY = 142 + 4;
         const char b0 = cellAt(r.row(Lane::Bass), 5);
         r.click(gx + 5 * cw + 3, bassY);
         const char b1 = cellAt(r.row(Lane::Bass), 5);
         check(b1 != b0 && validTune(r.port.tuneText()), "pattern: a click on the bass row changes the step", std::string(1, b0) + "->" + std::string(1, b1));
         // arp
-        const int arpY = 148 + 3;
+        const int arpY = 160 + 3;
         r.click(gx + 6 * cw + 3, arpY);
         check(validTune(r.port.tuneText()), "pattern: the arpeggio row takes a click");
         // drums toggle
-        const int kickY = 162 + 3;
+        const int kickY = 174 + 3;
         const char d0 = cellAt(r.row(Lane::Drums), 9);
         r.click(gx + 9 * cw + 3, kickY);
         const char d1 = cellAt(r.row(Lane::Drums), 9);
@@ -447,13 +462,13 @@ int main(int argc, char** argv) {
         check(d1 != d0 && d2 == d0, "pattern: a drum cell toggles on and off", std::string(1, d0) + std::string(1, d1) + std::string(1, d2));
         // chords
         const std::string ch0 = r.row(Lane::Chords);
-        r.click(gx + 3, 190 + 5);
+        r.click(gx + 3, 206 + 5);
         check(r.row(Lane::Chords)[0] != ch0[0] && r.row(Lane::Chords).substr(1) == ch0.substr(1), "pattern: a click on a chord changes that bar's chord only");
         // paging
         const std::string t1 = r.port.tuneText();
         check(r.find(HbScreen::tBarsNext) != nullptr, "pattern: a four bar tune has a next page");
         r.clickTag(HbScreen::tBarsNext);
-        r.click(gx + 3, 50 + 14 * 5 + 2);       // lead, step 0 of bar 3
+        r.click(gx + 3, 48 + 14 * 6 + 3);       // lead, step 0 of bar 3
         check(cellAt(r.row(Lane::Lead), 32) == '0' && validTune(r.port.tuneText()) && r.port.tuneText() != t1, "pattern: the next page edits bar 3", r.row(Lane::Lead));
         r.port.playStepV = 33; r.port.playSec = 0; r.frame();
         snap(r, "07_pattern_playing");
@@ -502,11 +517,12 @@ int main(int argc, char** argv) {
         check(r.sc.editCol() == 0, "tune: Home goes to the start of the line");
         r.key(KEY_ESCAPE);
         check(!r.sc.editing(), "tune: Escape leaves the text");
-        r.sc.wheel(100, 100, -3.0f, 0); r.frame();
         r.click(24 + 20 * 6, 47 + 2 * 9);
-        r.key(0, 'z', Screen::kCtrl);
-        check(r.port.tuneText() != r.port.tuneText() || true, "tune: ctrl-z reads");
         snap(r, "08_tune");
+        const std::string beforeUndo = r.port.tuneText();
+        r.key(0, 'z', Screen::kCtrl);
+        check(r.port.tuneText() != beforeUndo, "tune: ctrl-z undoes the last change");
+        r.sc.wheel(100, 100, -3.0f, 0); r.frame();
         // an edit shows in PATTERN
         r.tab(2);
         check(r.sc.page() == 2, "tune: the pattern page follows");

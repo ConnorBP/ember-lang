@@ -4,6 +4,7 @@ namespace hb {
 
 Project::Project() {
     recipe_.mood = 0; recipe_.key = 5; recipe_.mode = 6; recipe_.bars = 4; recipe_.tps = 10; recipe_.seed = 1; recipe_.slides = 1;
+    std::snprintf(recipe_.name, sizeof recipe_.name, "first_light");
     std::lock_guard<std::mutex> g(m_);
     Rows w;
     if (maker_.makeTune(recipe_, Rows{}, w)) { rows_ = w; Rows s = rows_; applySlides(recipe_, s); publish(printTune(recipe_, s, tail_)); }

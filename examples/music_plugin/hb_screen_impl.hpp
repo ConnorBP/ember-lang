@@ -165,7 +165,7 @@ private:
     int tool_ {0};
     // the text page
     std::vector<std::string> buf_;
-    int caretLine_ {0}, caretCol_ {0}, topLine_ {0}, leftCol_ {0};
+    int caretLine_ {0}, caretCol_ {0}, topLine_ {0}, leftCol_ {0}, headCol_ {0};      // leftCol_ scrolls the rows, headCol_ the other lines
     bool editing_ {false};
     std::string err_;
     int errLine_ {0};
