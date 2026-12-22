@@ -118,17 +118,20 @@ jobs:
           cd build
           ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
       - name: Sign the bundle ad hoc, as Apple Silicon needs to load it at all
+        if: always()
         run: |
           codesign --force --deep -s - build/VST3/Cinderbox.vst3
           codesign -dv --verbose=2 build/VST3/Cinderbox.vst3 2>&1 | tail -8
           file build/VST3/Cinderbox.vst3/Contents/MacOS/Cinderbox
       - name: The test host with the window shown, pictures saved
+        if: always()
         run: |
           mkdir -p pics
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
             --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Hardened runtime, no JIT entitlement (what a music program that did not ask for it gives us)
+        if: always()
         run: |
           cp build/examples/filter_plugin/plugin_host host_hardened
           codesign --force -s - -o runtime host_hardened
@@ -147,6 +150,11 @@ jobs:
           codesign --force -s - -o runtime --entitlements lv.plist host_hardened_lv
           ./host_hardened_lv build/VST3/Cinderbox.vst3 --out pics --no-ref --quick --map 2>&1 | tee hardened_lv_run.log | tail -12 || true
           grep -E "^plugin_host:" hardened_run.log hardened_lv_run.log || true
+      - name: Leaks with the editor cycles (the system's checker; shows retain cycles by name)
+        if: always()
+        continue-on-error: true
+        run: |
+          leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick 2>&1 | grep -vE "^PASS" | tail -80 | tee leaks_view_macos.log
       - name: Leaks (the system's own checker, on the normal run)
         continue-on-error: true
         run: |
@@ -172,6 +180,7 @@ jobs:
             hardened_run.log
             hardened_lv_run.log
             leaks_macos.log
+            leaks_view_macos.log
             pluginval_macos.log
 
   # ------------------------------------------------------------------------------------------------ macOS Intel (advisory)
