@@ -1,0 +1,44 @@
+// raycast - the calibration cart of tools/perf/calibrate_units.sh: a ray marcher (one ray per 4x4 pixels) written in Ember.
+// It spends its work on script operations (a pset per pixel, a short march per ray), not on drawing natives that charge
+// by area, so its ns per unit is the rate of "ordinary" cart code. The budget formula in the script uses it as the reference
+// (the ANS13 measurement of 2026-12-22 used a per-pixel raycaster of the same kind: 5.4 ns a unit). Do not edit it casually:
+// a changed cart changes the reference rate, and every number in docs/ROADMAP.md that quotes it.
+global t: i64 = 0;
+
+fn wall(mx: i64, my: i64) -> i64 {
+    if (mx < 0 || my < 0 || mx > 15 || my > 15) { return 1; }
+    if ((mx * 7 + my * 11 + mx * my) % 5 == 0) { return 1; }
+    return 0;
+}
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    t += 1;
+    let px: i64 = 8 * 256 + 100 + (t % 40);
+    let py: i64 = 8 * 256 + 60;
+    let mut x: i64 = 0;
+    while (x < 40) {
+        let mut y: i64 = 0;
+        while (y < 36) {
+            let dx: i64 = x * 4 - 80;
+            let dy: i64 = y * 4 - 72;
+            let mut d: i64 = 1;
+            let mut hit: i64 = 0;
+            while (d < 6) {
+                let mx: i64 = (px + dx * d * 6) >> 8;
+                let my: i64 = (py + dy * d * 6) >> 8;
+                hit = wall(mx, my);
+                if (hit == 1) { d = 100; } else { d += 1; }   // no && in the loop condition: see TODO (licm hang)
+            }
+            let c: i64 = hit == 1 ? 1 + (x + y) % 14 : 0;
+            pset(x * 4, y * 4, c);
+            y += 1;
+        }
+        x += 1;
+    }
+}
