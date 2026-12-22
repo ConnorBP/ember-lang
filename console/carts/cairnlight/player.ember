@@ -44,7 +44,7 @@ fn wet_of(r: i64) -> i64 {
 
 // put the body where g_px, g_py, g_pz say (a new run, or a test that moves the player)
 fn player_place() {
-    body_size(PB, 2 * HW, BH, 1 | 4);
+    body_size(PB, 2 * HW, BH, 1);
     body_set(PB, g_px, g_py, g_pz);
     g_vx = 0; g_vz = 0; g_vy = 0;
 }
@@ -85,6 +85,8 @@ fn player_tick() {
             if (btn(3)) { fwd = 0 - 127; }
             if (btn(0)) { g_yaw16 -= 600; }
             if (btn(1)) { g_yaw16 += 600; }
+            // in water A swims up (the walk keys keep walking); out of it A mines, and SELECT + A jumps
+            if (g_wet > 0) { jump_held = btn(4); }
         }
     }
     g_yaw16 = g_yaw16 & 65535;
@@ -161,7 +163,7 @@ fn player_tick() {
         g_coy = 0;
         g_jumps += 1;
     }
-    body_size(PB, 2 * HW, BH, careful ? 7 : 5);
+    body_size(PB, 2 * HW, BH, careful ? 3 : 1);
     body_vel(PB, vx, vy, vz);
     let r: i64 = body_step(PB);
     g_px = body_get(PB, 0);

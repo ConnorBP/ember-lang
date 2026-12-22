@@ -75,6 +75,7 @@ fn tick() {
     if (op == 7) { g_done = load(51); g_lit = load(52); }
     if (op == 9) { g_yaw16 = load(51); g_pitch16 = load(52); }
     if (op == 10) { for (let mut st: i64 = 0; st < 7; st += 1) { tracen(goal_line1(0 - 30, st) - 3); } }
+    if (op == 20) { let keep: i64 = g_stk; for (let mut k: i64 = 0; k < 2; k += 1) { g_stk = k; for (let mut st: i64 = 0; st < 7; st += 1) { tracen(goal_line2(0 - 30, st) - 3); } } g_stk = keep; }
     if (op == 11) { let st: i64 = load(51); tracen(marker_sx(st)); tracen(goal_tx(st)); tracen(goal_tz(st)); }
     if (op == 12) { cl_row(load(51)); }
     if (op == 15) { tracen(g_hit); tracen(place_target()); tracen(g_sel); tracen(g_yaw16); tracen(g_pitch16); }

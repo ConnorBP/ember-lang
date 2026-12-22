@@ -368,6 +368,8 @@ if (lb_available() != 0 && lb_status() == 2) {
 
 ### Blocks
 
+**Provisional.** The `vox_*` natives (91 to 106) may still change: two API changes are open (a cart-set shade table, and `vox_sky` night widened from 0..3 to 0..15; see `docs/ROADMAP.md`). A cart that uses them should expect to be rebuilt against the final API.
+
 A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays, each two screen rows). The console holds the world, so a cart never copies it: you build it with `vox_set`, `vox_box` and `vox_ball`, describe how each kind of block looks, point the camera, and call `vox_draw` once a tick. Positions and sizes are in 1/256 block, angles are 4,096 to a full turn, and `y` is up. A **cell** is one number, `x | y << 8 | z << 16`, each part 0 to 255.
 
 | Signature | What it does |
