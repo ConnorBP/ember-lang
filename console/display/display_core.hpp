@@ -38,6 +38,12 @@ void gauss9(double sigma, double out[5]);
 // EPD.gapEff: the cell gap scaled so its mean cost is the 6x cost at every scale; off below 3x.
 double gap_eff(double gap, int s);
 
+// EPD.vertices: x, y, a, b for each vertex. 0..3 = a TRIANGLE_STRIP over a whole target; from 4 on TRIANGLES for the window: x, y in
+// cells and a, b = the place inside the vertex's 8x8-cell tile.
+std::vector<float> vertices();
+// EPD.glows: does any cell give off light? lut = build_lut's table, plane = the light plane or nullptr. False: no bloom passes.
+bool glows(const uint8_t lut[kLutBytes], const uint8_t* fb, int level, const uint8_t* plane);
+
 // The quality ladder (render.js ladderK / ladderLevels): 0 full, 1 = k2 dropped (no level-2 halo), 2 = bloom dropped. Only
 // the levels that change the look are listed (crisp has k2 = 0: 0, 2).
 void ladder_k(const PresetDef& P, int level, double& k1, double& k2);
@@ -59,14 +65,16 @@ struct BlurPass {        // display.js blur(src, dst, ox, oy, w)
 };
 struct PassPlan {
   bool bloom = false, wide = false;
-  // P1 (emit into A 80x72), P2 A->B, P3 B->A, [P4 A->C 40x36, P5 C->D when wide], P6 composite. n_blur = 0, 2 or 4 (P2..P5).
+  // P0 cells 160x144, [P1 (emit into A 80x72), P2 A->B, P3 B->A, [P4 A->C 40x36, P5 C->D when wide], P6 halo 80x72 when bloom], P7 the
+  // window. n_blur = 0, 2 or 4 (P2..P5).
   int n_blur = 0;
   BlurPass blur[4];
-  // P1/P6 cell uniforms and the composite's
+  // the cell uniforms of P0 and P1, and what P0, P6 and P7 derive theirs from (DisplayGl::draw)
   double u_level = 0, u_plane = 0, u_s = 0, u_h = 0, u_fx = 0, u_gain = 1, u_gap = 0, u_vig = 0, u_k1 = 0, u_k2 = 0;
 };
 // display.js draw(): `eff` is the look's preset at the ladder's level (effective_preset), floor is unused by the plan itself
-// (the LUT carries it) but kept so a caller passes what it set the look with. bloom_ok = the bloom targets are complete.
+// (the LUT carries it) but kept so a caller passes what it set the look with. bloom_ok = the bloom targets are complete and
+// something on the screen glows.
 PassPlan plan_passes(const DrawState& st, const PresetDef& eff, int floor, bool bloom_ok);
 
 // ---- the quality ladder (render.js createLadder / LADDER) ----------------------------------------------------------------
