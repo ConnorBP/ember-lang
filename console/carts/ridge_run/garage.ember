@@ -87,68 +87,6 @@ fn add_bank_coins(n: i64) {
     save(SAV_BANK, g_bank);
 }
 
-// ---- current vehicle stats derived from 6 upgrade levels (Lv 1..8) ----
-fn cur_drive_rear() -> i64  { return ENG_REAR_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_drive_front() -> i64 { return ENG_FRONT_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_max_speed() -> i64   { return ENG_TOP_TBL[clamp_i64(g_lv_eng - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_tire_grip() -> i64   { return TIRE_GRIP_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_brake() -> i64       { return TIRE_BRK_TBL[clamp_i64(g_lv_tire - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_susp_k() -> i64      { return SUSP_K_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_damp() -> i64        { return SUSP_DAMP_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_susp_rest() -> i64   { return SUSP_REST_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_susp_max() -> i64    { return SUSP_MAX_TBL[clamp_i64(g_lv_susp - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_land_hard() -> i64   { return 840 + (g_lv_susp - 1) * 42; }
-fn cur_fuel_cap() -> i64    { return FUEL_CAP_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_fuel_idle() -> i64   { return FUEL_IDLE_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_fuel_gas() -> i64    { return FUEL_GAS_TBL[clamp_i64(g_lv_fuel - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_fuel_low() -> i64    { return (cur_fuel_cap() * FUEL_LOW_PCT) / 100; }
-fn cur_boost_cap() -> i64   { return BST_CAP_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_boost_force() -> i64 { return BST_FORCE_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_boost_regen() -> i64 { return BST_REGEN_TBL[clamp_i64(g_lv_boost - 1, 0, MAX_UPG_LV - 1)]; }
-fn cur_gyro_wind() -> i64   { return (GYRO_WIND_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)] * STAGE_WIND_PCT[view_stage()] * MAG_WIND_TBL[mag_level()]) / 10000; }
-fn cur_gyro_steady() -> i64 { return GYRO_STEADY_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-fn mag_level() -> i64       { return (g_mag_on && g_mode == M_PLAY) ? g_lv_mag : 0; }
-fn cur_flip_coins() -> i64 {
-    let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
-    return base;
-}
-fn cur_air_coins() -> i64 {
-    let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
-    return base;
-}
-fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
-
-// Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
-fn cur_mile_coins(meters: i64) -> i64 {
-    if (g_stage != STG_ALPINE && meters <= 100) { return 0; }
-    let mut base: i64 = 5;
-    if (meters >= 1000) { base = 16; }
-    else if (meters >= 500) { base = 12; }
-    else if (meters >= 200) { base = 8; }
-    return base;
-}
-
-// ---- upgrade slot accessors (0=Eng, 1=Tire, 2=Susp, 3=Fuel, 4=Nitro, 5=Gyro) ----
-fn upg_level(idx: i64) -> i64 {
-    if (idx == 0) { return g_lv_eng; }
-    if (idx == 1) { return g_lv_tire; }
-    if (idx == 2) { return g_lv_susp; }
-    if (idx == 3) { return g_lv_fuel; }
-    if (idx == 4) { return g_lv_boost; }
-    if (idx == 5) { return g_lv_gyro; }
-    return g_lv_mag;
-}
-
-// Top level of a TUNE row: the six go to 8, MAGWHEELS to 4.
-fn upg_max(idx: i64) -> i64 { return (idx >= NUM_STD) ? MAG_MAX_LV : MAX_UPG_LV; }
-
-fn upg_cost(idx: i64) -> i64 {
-    let lv: i64 = upg_level(idx);
-    if (lv >= upg_max(idx)) { return 0; }
-    if (idx >= NUM_STD) { return UPG_COST_MAG[lv]; }
-    return (idx == 4) ? UPG_COST_BST[lv - 1] : UPG_COST_STD[lv - 1];
-}
-
 fn tab_item_count(tab: i64) -> i64 {
     if (tab == TAB_STAGE) { return NUM_STAGES; }
     if (tab == TAB_TUNE) { return NUM_UPGS; }

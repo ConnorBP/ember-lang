@@ -15,6 +15,7 @@
 import "constants.ember";
 import "cosmetics.ember";
 import "stages.ember";
+import "upgrades.ember";
 import "garage.ember";
 import "hud.ember";
 import "terrain.ember";
