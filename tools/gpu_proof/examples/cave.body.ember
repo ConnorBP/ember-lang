@@ -1,0 +1,27 @@
+const Y0: i64 = 0; const Y1: i64 = 144;
+global t: f32 = 0.0;
+global cave: u8[360];
+global lamp: vec2;
+fn cell(x: i64, y: i64) -> i64 { if (x < 0 || y < 0 || x > 19 || y > 17) { return 0; } return cave[y * 20 + x] as i64; }
+fn px(x: f32, y: f32) -> i64 {
+    let c: i64 = under(x as i64, y as i64);                     // the cave as we drew it
+    let tx: f32 = lamp.x - x; let ty: f32 = lamp.y - y;
+    let far: f32 = sqrt(tx * tx + ty * ty);
+    let mut glow: f32 = 1.0 - far / 80.0;
+    for (let mut i: i64 = 1; i < 24; i += 1) {                         // walk towards the lamp
+        let px: f32 = x + tx * (i as f32 / 24.0); let py: f32 = y + ty * (i as f32 / 24.0);
+        if (cell((px / 8.0) as i64, (py / 8.0) as i64) != 0) { glow -= 0.12; }
+    }
+    return lit(c, 8 + (92.0 * max_f32(glow, 0.0)) as i64);
+}
+fn update() { lamp.x = 62.0; lamp.y = 70.0; }
+fn draw() {
+    cls(4);
+    for (let mut i: i64 = 0; i < 360; i += 1) {
+        let x: i64 = i % 20; let y: i64 = i / 20;
+        let w: bool = x == 0 || y == 0 || x == 19 || y == 17 || (x * 7 + y * 13 + x * y * 3) % 5 == 0 && (x - 7) * (x - 7) + (y - 8) * (y - 8) > 3;
+        if (w) { cave[i] = 1 as u8; color(5); rect(x * 8, y * 8, 8, 8); color(6); rect(x * 8, y * 8, 8, 1); color(3); rect(x * 8 + 7, y * 8, 1, 8); }
+    }
+    color(12); circ(62, 70, 2);
+}
+fn after() { color(7); cursor(4, 4); text("SCORE 120"); }
