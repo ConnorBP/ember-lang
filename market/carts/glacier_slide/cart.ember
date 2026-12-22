@@ -1,10 +1,10 @@
 // @cart.title: Glacier Slide
 // @cart.author: Community
 // @cart.tag: PUZZLE
-// @cart.version: 1.1.0
-// @cart.version_code: 110
+// @cart.version: 1.2.0
+// @cart.version_code: 120
 // @cart.min_runtime_version: 10000
-// Ice-sliding puzzle (40 stages in 5 worlds, par stars, stage select with saved progress). 0=L 1=R 2=U 3=D 4=A 5=B 6=ST 7=SEL.
+// Ice-sliding puzzle (40 stages in 5 worlds, par stars, stage select with saved progress). 0=L 1=R 2=U 3=D 4=A 5=B 6=ST 7=SEL (stage select in play; on the title and after a clear, the global scoreboard when online).
 // Tiles (4 bits per cell): 0 ice, 1 wall, 2 snowdrift (stops you), 3 beacon, 4 gem, 5 thin ice (cracks to a
 // hole once left), 6 hole (reset), 7 start marker, 8-11 gust L/R/U/D (turns your slide), 12 ice block (kick it
 // by sliding into it; it fills the first hole it reaches), 13 portal (pairs; keeps your direction).
@@ -16,6 +16,8 @@ global sl:i64=0;global sp:i64=0;global fc:i64=0;global fl:i64=0;global sk:i64=0;
 global qn:i64=0;global ms:i64=0;global ma:i64=0;global wp:i64=0;
 // 1.1 progress: op = open stages (save slot 1), st2/st3 = par-star bits for stages 1-20 / 21-40 (slots 2, 3).
 global fp:i64=0;global op:i64=1;global cur:i64=0;global st2:i64=0;global st3:i64=0;
+// 1.2 scoreboard: bm = fewest moves per cleared stage (0 = not cleared), 5 stages per save slot 4..11, 6 bits each.
+global bm:i64[40]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
 global bd:i64[8]=[0,0,0,0,0,0,0,0];
 global q:i64[36]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
 const NS:i64=40;
@@ -62,6 +64,381 @@ const LV:i64[320]=[
 0x4000100007,0xd2,0,0x1111111111,0,0x60000cd00,0,0x3000010040,
 0x4013100001,0x1d1000c0,0,0x40000,0x1000010000,0x6666665666,0xd000040090,0x40010007
 ];
+
+// ---- BEGIN scoreboard.ember (copy of console/carts/last_ember/scoreboard.ember) ----
+// Shared Global Scoreboard (lb_*) overlay v2 and 3-6 char arcade initials submitter.
+// One canonical file: every cart that uses it carries a byte-identical copy (tests check this).
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    color(0); rect(6, 6, 148, 132);
+    color(1); rect(7, 7, 146, 14);
+    color(12); rectb(6, 6, 148, 132);
+
+    color(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        color(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        color(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        color(10); cursor(124, 11); text("ERROR");
+    } else {
+        color(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        color(2); rect(11, 24, 138, 28);
+        color(11); rectb(11, 24, 138, 28);
+        color(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            color(active ? 10 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                color(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            color(active ? 14 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        color(7); cursor(15, 41); text("PTS ");
+        color(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            color(10); cursor(76, 41); text("FAILED");
+            color(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            color(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        color(2); rect(11, 24, 138, 12);
+        color(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            color(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            color(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            color(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        color(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                color(2); rect(11, ry - 1, 138, 9);
+            }
+            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            color(14);
+            lb_draw_name(i, 36, ry);
+            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    color(1); rect(7, 125, 146, 12);
+    color(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// ---- END scoreboard.ember ----
+
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// The run-end screen's hint. Online, once the run has a board score it names the number SELECT will post, which
+// is not always the score the screen shows. Offline it draws nothing, like lb_ui_draw_hint.
+fn lb_end_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
+    color(0); rect(24, y, 112, 9);
+    color(15); rectb(24, y, 112, 9);
+    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+}
 
 fn art(){
  sprite(r"""
@@ -158,7 +535,7 @@ fn fx(x:i64,y:i64,c1:i64,c2:i64,n:i64){
 }
 
 fn load_lv(n:i64){
-lv=n;mv=0;sl=0;dx=0;dy=0;fl=0;gm=0;sp=0;gx=0;gy=n==3?1:0;
+lb_ui_run_begin();lv=n;mv=0;sl=0;dx=0;dy=0;fl=0;gm=0;sp=0;gx=0;gy=n==3?1:0;
 for(let mut y:i64=0;y<8;y+=1){bd[y]=LV[n*8+y];for(let mut x:i64=0;x<10;x+=1){let c:i64=at(x,y);if(c==4){gm+=1;}if(c==7){bd[y]-=7<<(x*4);gx=x;gy=y;}}}
 px=gx*14;py=gy*14;
 let ws:i64=lv%8>=4?1:0;if(ws!=ms){ms=ws;music_section(ws==1?"summit":"main",1);}
@@ -167,6 +544,23 @@ let wa:i64=gm==0?14:6;if(wa!=ma){ma=wa;music_lane(2,wa);}
 
 fn star(k:i64)->bool{return k<20?((st2>>k)&1)==1:((st3>>(k-20))&1)==1;}
 fn stars()->i64{let mut c:i64=0;for(let mut k:i64=0;k<NS;k+=1){if(star(k)){c+=1;}}return c;}
+// Campaign efficiency (the board score): per cleared stage max(10, 100 - 10 * (best moves - PAR)), so at most 4000.
+fn bm_total()->i64{
+ let mut t:i64=0;
+ for(let mut s:i64=0;s<NS;s+=1){
+  if(bm[s]>0){let x:i64=100-10*(bm[s]>PAR[s]?bm[s]-PAR[s]:0);t+=x<10?10:x;}
+ }
+ return t;
+}
+fn bm_pack(j:i64)->i64{let mut v:i64=0;for(let mut k:i64=0;k<5;k+=1){v=v|((bm[j*5+k]&63)<<(k*6));}return v;}
+fn bm_boot(){
+ let mut any:i64=0;
+ for(let mut j:i64=0;j<8;j+=1){let v:i64=load(4+j);any=any|v;for(let mut k:i64=0;k<5;k+=1){bm[j*5+k]=(v>>(k*6))&63;}}
+ if(any!=0){return;}
+ // a 1.1.0 save has no best moves: a par star counts as par, any other cleared stage as 10 points until it is replayed
+ for(let mut s:i64=0;s<NS;s+=1){if(star(s)){bm[s]=PAR[s];}else if(s<op-1){bm[s]=PAR[s]+9;}}
+ for(let mut j:i64=0;j<8;j+=1){let v:i64=bm_pack(j);if(v!=0){save(4+j,v);}}
+}
 fn go_play(n:i64){
 m=1;pau=0;tk=0;sc=0;stc=0;nb=0;sk=0;ms=0;ma=0;
 for(let mut i:i64=4;i<36;i+=6){q[i]=0;}
@@ -218,11 +612,12 @@ fn step(){
   }
   if(t==3 && gm==0){
    sl=0;wp=mv<=PAR[lv]?1:0;stc+=wp;sc+=100+wp*50;
+   if(bm[lv]==0||mv<bm[lv]){bm[lv]=mv>63?63:mv;save(4+lv/5,bm_pack(lv/5));}
    if(sc>hi){hi=sc;nb=1;save(0,hi);}
    if(lv+2>op&&op<NS){op=lv+2>NS?NS:lv+2;save(1,op);}
    if(wp==1&&!star(lv)){if(lv<20){st2=st2|(1<<lv);save(2,st2);}else{st3=st3|(1<<(lv-20));save(3,st3);}}
    music_duck(350);voice(1,9);tone(523,1047,200);fx(cx,cy,12,14,6);
-   m=lv>=NS-1?3:2;tk=0;return;
+   m=lv>=NS-1?3:2;tk=0;lb_ui_run_end(bm_total(),0);return;
   }
   if(t==2){sl=0;voice(4,5);tone(500,240,55);fx(cx,cy,7,6,4);return;}
   if(t>=8&&t<=11){dx=t==8?-1:(t==9?1:0);dy=t==10?-1:(t==11?1:0);voice(4,6);tone(800,1200,50);fx(cx,cy,7,15,3);}
@@ -318,13 +713,18 @@ if(tk>35&&frame()%40<26){color(13);cursor(44,94);text("START: STAGES");}
 }
 
 @entry
-fn boot()->i64{hi=load(0);op=load(1);if(op<1){op=1;}if(op>NS){op=NS;}if(op<9&&hi>0&&load(1)<1){op=8;save(1,op);}st2=load(2);st3=load(3);art();tune_glacier();music_lane(2,6);return 1;}
+fn boot()->i64{hi=load(0);op=load(1);if(op<1){op=1;}if(op>NS){op=NS;}if(op<9&&hi>0&&load(1)<1){op=8;save(1,op);}st2=load(2);st3=load(3);bm_boot();art();tune_glacier();music_lane(2,6);return 1;}
 @on_reload
 fn reloaded(){art();if(m==1){tune_glacier();}}
 @on_tick
 fn tick(){
+if(g_lb_open){let open_now:bool=lb_ui_tick();if(m==0){draw_title();}else{draw_msg();}if(open_now){lb_ui_draw();}return;}
 tk+=1;for(let mut i:i64=0;i<36;i+=6){if(q[i+4]>0){q[i+4]-=1;q[i]+=q[i+2];q[i+1]+=q[i+3];}}
-if(m==0){if(btnp(6)||btnp(4)){m=4;fp=0;cur=op-1;tk=0;}draw_title();}
+if(m==0){
+ if(btnp(6)||btnp(4)){m=4;fp=0;cur=op-1;tk=0;}
+ draw_title();
+ if(m==0){lb_ui_draw_hint(134);if(btnp(7)&&lb_available()!=0){lb_ui_open_browse(0);return;}}
+}
 else if(m==4){
  if(btnp(0)&&cur>0){cur-=1;}else if(btnp(1)&&cur<op-1){cur+=1;}
  else if(btnp(2)&&cur>=8){cur-=8;}else if(btnp(3)){cur=cur+8<op?cur+8:op-1;}
@@ -333,6 +733,10 @@ else if(m==4){
  draw_select();
 }
 else if(m==1){if(btnp(6)){pau=1-pau;music_pause(pau);}if(pau==0){step();}draw_play();}
-else{if(m==2&&tk>20&&(btnp(6)||btnp(4))){m=1;load_lv(lv+1);}else if(m==3&&tk>35&&(btnp(6)||btnp(4))){m=4;cur=op-1;tk=0;}draw_msg();}
+else{
+ if(m==2&&tk>20&&(btnp(6)||btnp(4))){m=1;load_lv(lv+1);}else if(m==3&&tk>35&&(btnp(6)||btnp(4))){m=4;cur=op-1;tk=0;}
+ draw_msg();
+ if((m==2&&tk>20)||(m==3&&tk>35)){lb_end_hint(110);if(btnp(7)&&lb_available()!=0){lb_ui_open_run();return;}}
+}
 if(sk>0){sk-=1;camera(rnd(5)-2,rnd(5)-2);}else{camera(0,0);}
 }

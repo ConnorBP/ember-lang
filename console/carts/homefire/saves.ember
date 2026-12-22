@@ -1,4 +1,4 @@
-// ---- saves (layout version 1; spec 2.9). Slots 38..47 are the extension block (2.9.1), 48..62 are free for remixes. ----
+// ---- saves (layout version 1; spec 2.9). Slots 38..47 are the extension block (2.9.1), 48..56 are free for remixes, 57..62 hold the Global Scoreboard tag (63 is the checksum). ----
 fn level_of(xp: i64) -> i64 {
   let mut l: i64 = 1;
   for (let mut i: i64 = 1; i < 8; i += 1) { if (xp >= LEVEL_XP[i]) { l = i + 1; } }
@@ -33,7 +33,7 @@ fn pack_words(w: i64[]) {
 fn save_game() { g_svp = max_i64(g_svp, 1); }
 
 // Writes only the words that changed (so the page stores only on a real change), except that SAVE NOW (force)
-// always writes slot 63 so the page stores the whole save; never slots 48..62.
+// always writes slot 63 so the page stores the whole save; never slots 48..62 (48..56 are yours, 57..62 are the scoreboard tag).
 fn flush_save(force: bool) {
   let mut w: i64[38];
   pack_words(w[..]);

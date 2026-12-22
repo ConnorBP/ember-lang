@@ -7,7 +7,7 @@
 //
 //   A / B / UP     jump (hold for height); press again in the air to FLARE
 //   DOWN           drop fast            START   pause
-//   SELECT         show hitboxes
+//   SELECT         show hitboxes (online: on the title and when snuffed out, the Global Scoreboard)
 //
 // Past 20,000 points the storm rises in four steps (GALE, SLEET, SQUALL,
 // TEMPEST): the night speeds up, new hazards join the old ones, and kindling
@@ -32,3 +32,5 @@ import "world.ember";
 import "hazards.ember";
 // the HUD and the game flow: reset, play, music, boot and the tick
 import "hud_game.ember";
+// the Global Scoreboard overlay (online only): the same file every scoreboard cart carries
+import "scoreboard.ember";

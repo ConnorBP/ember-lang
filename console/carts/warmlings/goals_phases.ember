@@ -41,6 +41,7 @@ fn start_house(h: i64) {
     g_moves_total = LV_MOVES[h];
     g_moves = g_moves_total;
     g_score = 0;
+    lb_ui_run_begin();
     g_gather_kind = 0;
     for (let mut i: i64 = 0; i < 2; i += 1) {
         let goal: i64 = goal_of(h, i);

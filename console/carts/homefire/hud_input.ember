@@ -377,6 +377,7 @@ fn draw_title() {
   if ((g_tick / 30) % 3 != 2) { color(FROST); title_prompt(); }
   if (g_has_save != 0) { color(FOG); cursor(centre_x(textw("B: START OVER")), 127); text("B: START OVER"); }
   if (g_has_save != 0 && g_level >= 8) { color(GLOW); cursor(centre_x(textw("KEEPER OF THE HOMEFIRE")), 136); text("KEEPER OF THE HOMEFIRE"); }
+  lb_ui_draw_hint(106);
   if (g_panel == 7) { draw_confirm(); }
 }
 
