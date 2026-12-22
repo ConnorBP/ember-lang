@@ -3294,7 +3294,7 @@ const HUB_ENTS: i64[190] = [
     6, EK_POT, 5, 14, 4096,             // asleep while Romi stands in the west doorway (x < 16)
     6, EK_POT, 18, 14, 4120,            // east of the arch, behind a walker to it; asleep in the doorway too
     6, EK_ARCH, 16, 12, 1,              // the Banner Hall door, locked until the key
-    6, EK_MOTE, 3, 2, 3,
+    6, EK_MOTE, 3, 1, 3,
     6, EK_HEART, 16, 14, 2,             // dew heart 2, the door's reward (hidden until the door opens)
     7, EK_KITE, 19, 4, 128,
     7, EK_KITE, 0, 1, 60,
@@ -3598,11 +3598,11 @@ fn hub_room_h2() {
 ====================""");
 }
 
-// H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter), and the gap in the ceiling over it (columns 3-4) climbs to the Crown Gate; the east doorway (rows 13-14) leads to the Broken Bridge.
+// H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter), and the gap in the ceiling over it (columns 3-4, a plank under it at feet 16 to jump from) climbs to the Crown Gate; the east doorway (rows 13-14) leads to the Broken Bridge.
 fn hub_room_h3() {
     hub_load(r"""###..###############
 #..................#
-#.........B...B....#
+#..--.....B...B....#
 #..................#
 #.------...........#
 #...........ww.....#
@@ -3736,21 +3736,21 @@ fn hub_room_u2() {
 =========..=========""");
 }
 
-// U1 Cellar Stair (stand-in): save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
+// U1 Cellar Stair (stand-in): a zigzag of planks (3 tiles a step, the last plank at feet 16 under the ceiling gap) climbs to U2; save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
 fn hub_room_u1() {
     hub_load(r"""#########..#########
 #..................#
+#.......----.......#
+#...........----...#
 #..................#
 #..................#
+#..........----....#
 #..................#
 #..................#
+#......----........#
 #..................#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
+#..----............#
 ...................#
 ...................#
 ====================""");

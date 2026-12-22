@@ -31,21 +31,21 @@ fn hub_room_u2() {
 =========..=========""");
 }
 
-// U1 Cellar Stair (stand-in): save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
+// U1 Cellar Stair (stand-in): a zigzag of planks (3 tiles a step, the last plank at feet 16 under the ceiling gap) climbs to U2; save lantern 3 (column 14); the arch at column 16 is the hatch door to the Garden Gate (door 21); west to the Root Tunnel; the ceiling gap is U2's floor gap.
 fn hub_room_u1() {
     hub_load(r"""#########..#########
 #..................#
+#.......----.......#
+#...........----...#
 #..................#
 #..................#
+#..........----....#
 #..................#
 #..................#
+#......----........#
 #..................#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
+#..----............#
 ...................#
 ...................#
 ====================""");

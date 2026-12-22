@@ -1,5 +1,5 @@
 // hub_model.cjs - a JS replica of the Castle's physics (plan 8.4): Romi's run, jump, coyote time, jump buffer, corner nudge, planks, cobwebs and the four abilities.
-// The constants are parsed from console/carts/romis_castle/constants.ember and the rooms from hub_rooms_a/b.ember, so a hot-swapped number or a moved tile is
+// The constants are parsed from console/carts/romis_castle/constants.ember and the rooms from hub_rooms_a..e.ember, so a hot-swapped number or a moved tile is
 // followed at once. hub_test.cjs proves the model equal to the cart tick for tick on seeded scripts, then uses it for the enumerated reach search (HUB-2).
 // Nothing here reads the platform's random: scripts come from a small LCG.
 'use strict';
@@ -22,7 +22,7 @@ function loadCart(repo) {
   for (const m of tiles.matchAll(/kt\[(\d+)\]\s*=\s*(T_[A-Z]+)\s+as u8;/g)) kindOf[String.fromCharCode(+m[1])] = C[m[2]];
   // the room literals, by function name
   const rooms = {};
-  for (const n of ['hub_rooms_a.ember', 'hub_rooms_b.ember']) {
+  for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {      // every wing file: a, b (finished), c, d, e (the Undercroft, the Roof, the Crown)
     for (const m of read(n).matchAll(/fn hub_room_([a-z0-9]+)\(\) \{\s*hub_load\(r"""([\s\S]*?)"""\);/g)) {
       const chars = m[2].replace(/\s+/g, '');
       if (chars.length !== 320) throw new Error('room ' + m[1] + ' has ' + chars.length + ' tiles');

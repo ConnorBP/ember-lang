@@ -13,8 +13,7 @@
 // that reaches the doorway: the first pot (column 5) hopped at her from tick ~28 (23 of 30 start delays), and the second one (column 18) would have come the same way.
 // Each pot now sleeps while Romi's left edge is west of x 16 (the parameter's high byte; she wakes them by walking out of the doorway); walking into them is still a fight.
 // Checks: standing 0..600 ticks, then the walk to the arch (the run player): no heart lost while standing, no death, door opened, at 1 and at 5 hearts;
-// control: the same on a bundle with the pots as in commit 14f4bfb (always awake) loses a heart standing in at least 10 runs. H3's east door is sealed (HUB_EXITS),
-// so there is no east entry to check; the test fails when it opens, to be extended then.
+// control: the same on a bundle with the pots as in commit 14f4bfb (always awake) loses a heart standing in at least 10 runs. H3's east doorway (to D2) opened with the kit: see the end of this file.
 // ASCII only. Prints "romis_castle_door_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -109,7 +108,9 @@ const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL
     console.log('     control (pots always awake, commit 14f4bfb): ' + hp + ' heart(s): hurt standing in ' + c.stood + ' of ' + c.n + ', dead ' + c.dead);
   }
   check(sCtl >= 10, 'control: with the pots always awake a player standing at the door loses a heart in ' + sCtl + ' of ' + sCtlN + ' runs (at least 10), so the checks above fail on 14f4bfb');
-  check(EXITS[6 * 4 + 1] === -1, 'H3 has no east door yet (HUB_EXITS), so the west door is its only entry; extend this test when it opens');
+  // the kit (2026-12-22) opened H3's east doorway to D2 (a plain stand-in): a player who comes back from D2 enters H3 at x ~154, east of the second pot (column 18, x 144), with 30 ticks of entry grace;
+  // that east entry is the Ramparts builder's to extend this test with. Until then the doorway is only pinned.
+  check(EXITS[6 * 4 + 1] === 19, 'H3 has its east doorway to D2 (HUB_EXITS)');
   console.log(fails ? 'romis_castle_door_test: FAIL (' + fails + ')' : 'romis_castle_door_test: PASS');
   process.exit(fails ? 1 : 0);
 })();

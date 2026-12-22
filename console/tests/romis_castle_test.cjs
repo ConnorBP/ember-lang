@@ -39,7 +39,7 @@ const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 196000;   // the plan's KB is 1,000 bytes   // step 2a plus the playtest-3 fixes (keys layer, end of build; decisions 2-3); the 450 KB ceiling and the fuzz stop rule (plan 9.2) are unchanged
+const CHECKPOINT_BYTES = 330000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 // the neighbours of each room (HUB_EXITS: room * 4 + d), to tell an edge flip from a hub entry in the room-change logs
 const FLIP_EXITS = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
@@ -212,7 +212,7 @@ section('2. lints');
   // the counts of the map and the toasts: HUB_NMOTES and HUB_NHEARTS equal the starmotes and dew hearts placed in HUB_ENTS (no count the build cannot reach)
   {
     const rs = parts['hub_rooms.ember'];
-    const ents = /const HUB_ENTS: i64\[\d+\] = \[([^\]]*)\]/.exec(rs)[1];
+    const ents = [['hub_rooms.ember', 'HUB_ENTS'], ['hub_rooms_c.ember', 'HUB_ENTS_C'], ['hub_rooms_d.ember', 'HUB_ENTS_D'], ['hub_rooms_e.ember', 'HUB_ENTS_E']].map(([f, t]) => new RegExp('const ' + t + ': i64\\[\\d+\\] = \\[([^\\]]*)\\]').exec(parts[f])[1]).join('\n');
     const nOf = (k) => (ents.match(new RegExp('\\b' + k + '\\b', 'g')) || []).length;
     const cOf = (n) => +new RegExp('const ' + n + ': i64 = (\\d+);').exec(rs)[1];
     check(nOf('EK_MOTE') === cOf('HUB_NMOTES') && nOf('EK_HEART') === cOf('HUB_NHEARTS'), 'HUB_NMOTES and HUB_NHEARTS equal the starmotes (' + nOf('EK_MOTE') + ') and dew hearts (' + nOf('EK_HEART') + ') in HUB_ENTS');

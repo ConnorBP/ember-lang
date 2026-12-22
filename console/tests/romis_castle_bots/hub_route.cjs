@@ -8,13 +8,14 @@ const { Model, L, R, U, A, B, D } = require('./hub_model.cjs');
 const HOLDS = [-2, -1, 0, 3, 6, 9, 12, 16, 22, 30, 999];
 const RUNUPS = [1, 6, 12, 20];   // the tick of the jump press: the run-up before it (a run along the floor line keeps its speed into the leap)
 const ROOM_NAMES = ['G0', 'G1', 'G2', 'H0', 'H1', 'H2', 'H3', 'B2', 'L1', 'L3', 'L4'];
+const ALL_ROOMS = ROOM_NAMES.concat(['U2', 'U1', 'U3', 'U6', 'U5', 'R3', 'R2', 'R1', 'D2', 'F1', 'F2']);      // the whole castle (opts.all): the walk test
 
 class World {
   // cart: loadCart result; exits: HUB_EXITS parsed (room*4+d -> room or -1)
   // opts.webs: keep the cobwebs as tiles (the graph of a player who never casts); by default they count as burnt, and the Runner burns them on entering a room
   constructor(cart, exits, opts) {
     this.cart = cart; this.C = cart.C; this.exits = exits; this.nodeCache = new Map(); this.edgeCache = new Map();
-    this.raw = ROOM_NAMES.map((n) => cart.rooms[n].kinds); this.keepWebs = !!(opts && opts.webs);
+    this.raw = (opts && opts.all ? ALL_ROOMS : ROOM_NAMES).map((n) => cart.rooms[n].kinds); this.keepWebs = !!(opts && opts.webs);
     this.tiles = this.raw.map((t) => (this.keepWebs ? t : Array.from(t, (k) => (k === cart.C.T_WEB ? 0 : k))));
     this.mdl = new Model(cart, this.tiles[0], 0);
   }
@@ -510,7 +511,7 @@ class Runner {
       const e = path[0];
       this.legs++;
       const okEdge = this.runEdge(n, e, ab);
-      if (this.log) this.log(`leg ${this.legs} t=${this.masks.length} ${ROOM_NAMES[n.room]}#${n.id}@${Math.floor(this.px())} -> ${ROOM_NAMES[e.to.room]}#${e.to.id} ${okEdge ? 'ran' : 'FAILED'} now ${ROOM_NAMES[this.s.room]} ${this.px().toFixed(1)},${this.feet()} hp ${this.s.hp}${this.usedLegs && this.usedLegs.length && okEdge ? ' ' + JSON.stringify(this.usedLegs[this.usedLegs.length - 1].cand) : ''}`);
+      if (this.log) this.log(`leg ${this.legs} t=${this.masks.length} ${ALL_ROOMS[n.room]}#${n.id}@${Math.floor(this.px())} -> ${ALL_ROOMS[e.to.room]}#${e.to.id} ${okEdge ? 'ran' : 'FAILED'} now ${ALL_ROOMS[this.s.room]} ${this.px().toFixed(1)},${this.feet()} hp ${this.s.hp}${this.usedLegs && this.usedLegs.length && okEdge ? ' ' + JSON.stringify(this.usedLegs[this.usedLegs.length - 1].cand) : ''}`);
       if (!okEdge) {
         this.fails++; this.idle(3);
         const bk = n.room + ':' + n.id + '>' + e.to.room + ':' + e.to.id;
@@ -521,4 +522,4 @@ class Runner {
   }
 }
 
-module.exports = { World, ROOM_NAMES, HOLDS, Runner };
+module.exports = { World, ROOM_NAMES, ALL_ROOMS, HOLDS, Runner };
