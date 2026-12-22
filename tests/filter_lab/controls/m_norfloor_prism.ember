@@ -188,13 +188,27 @@ fn fx_tick(ch: i64, x: f64) -> f64 {
     let b: i64 = ch * 32;
     let g: f64 = fx_g;
     let r2: f64 = fx_c[0];                     // 2R = 1/Q
-    let th: f64 = 1.0 + fx_st[b + 2];          // saturator on the band-pass integrator's input (the high-pass signal)
-    let tb: f64 = 1.0 + fx_st[b + 3];          // saturator on the low-pass integrator's input (the band-pass signal)
+    // th: saturator on the band-pass integrator's input (the high-pass signal); tb: on the low-pass integrator's input
+    // (the band-pass signal). Both start from the previous sample's secant gains; a second pass re-solves with the
+    // gains taken from the first solution (a fixed corrector).
+    let mut th: f64 = 1.0 + fx_st[b + 2];
+    let mut tb: f64 = 1.0 + fx_st[b + 3];
     let s1: f64 = fx_st[b];
     let s2: f64 = fx_st[b + 1];
-    let hp: f64 = (x - (r2 + g * tb) * s1 - s2) / (1.0 + r2 * g * th + g * g * tb * th);
-    let bp: f64 = s1 + g * th * hp;
-    let lp: f64 = s2 + g * tb * bp;
+    let mut hp: f64 = 0.0;
+    let mut bp: f64 = 0.0;
+    let mut lp: f64 = 0.0;
+    let mut pass: i64 = 0;
+    while (pass < 2) {
+        hp = (x - (r2 + g * tb) * s1 - s2) / (1.0 + r2 * g * th + g * g * tb * th);
+        bp = s1 + g * th * hp;
+        lp = s2 + g * tb * bp;
+        if (pass == 0) {
+            th = fl_tau(hp);
+            tb = fl_tau(bp);
+        }
+        pass = pass + 1;
+    }
     fx_st[b] = fl_flush(2.0 * bp - s1);
     fx_st[b + 1] = fl_flush(2.0 * lp - s2);
     fx_st[b + 2] = fl_tau(hp) - 1.0;

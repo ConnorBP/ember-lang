@@ -1159,7 +1159,7 @@ x Cutoff, peaks of 12.7 and 14.0 dB at 0.9 of threshold, K_crit 7/3, 2, 4 and 17
 (`m_nosat_cascade`, `m_lateclip_howl`, `m_noos_howl`, `m_norfloor_prism`, `m_noprewarp_howl`, each failing exactly its listed
 checks and passing the rest).
 
-*Quick-tier summary lines* (48 and 96 kHz): Howl 30 checks, Cascade 28, Prism 27, Squelch 27, all as expected. The linear
+*Quick-tier summary lines* (48 and 96 kHz): Howl 37 checks, Cascade 35, Prism 35, Squelch 34, all as expected (0 not as expected). The linear
 checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25 degrees (tolerance 0.05 dB, 0.5 degrees).
 
 *Deviations from the plan, with reasons.*
@@ -1183,8 +1183,7 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
 8. **`stability`** uses `peak_max=48` (the plan's relative bound, input peak x net passband gain, is not built; measured peaks are 2.3 to 3.4).
 9. **Rates** in the specs are 48 and 96 kHz (44.1 kHz is covered by `rate_change`, not by the sweeps). No full-tier report was run:
    the specs contain no `[full]` lines, so the full tier differs from the quick tier only in running `selfosc` onset at every point.
-10. **The analog-reference rule** is checked at Cutoff 100 and 400 Hz up to 4 fc (not min(4 fc, 0.1 fs) at every cutoff): at fc = 1 kHz
-    the analog and `tpt` curves already differ by 1.05 dB at 4.8 fc.
+10. (Withdrawn: the analog-reference rule is checked at Cutoff 100 and 1000 Hz up to 4 fc, see "Checks added after review".)
 11. `denormal`: the state flush threshold is 1e-24, not 1e-30. Squelch's output is a state times g^3 at a low cutoff, and a
     flushed-at-1e-30 state produced f32 subnormal output samples (88 of them at Cutoff 20, FTZ off). The glue also flushes the output.
 12. `latency` asks the plan that ran the impulse (a script may set its latency while processing); `get_latency()` returns the default
@@ -1192,11 +1191,18 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
 
 *Findings (targets not reached, and what was pinned).*
 - **Zipper:** the plan's -70 dB is unreachable (section 10, stage L1). The filters measure -47.2 to -59.0 dB; the specs gate at -46.
-- **Alias (prov.):** Howl Classic at Drive 1, 2.5 kHz at 0 dBFS, Cutoff 6 kHz: -26.0 dB at 48 kHz and -51.6 dB at 96 kHz with 2x
-  oversampling, against the plan's -50 at Quality 1; pinned at -24 (the 48 kHz figure). Prism: -15.2 dB at 48 kHz, -45.6 dB at 96 kHz;
-  pinned at -12. Cascade and Squelch meet -50 (Cascade -101.5 dB, Squelch -150.7 dB, at the f32 floor, in the 48 kHz Quality 1 runs). The hard forward clip of Classic and the
-  unfiltered integrator clipping of Prism alias; 4x oversampling or antiderivative anti-aliasing is the remedy, not built.
-- **Howl Classic THD at Drive 1, 0 dBFS, fc/8:** -7.5 dB, just outside the plan's provisional -30..-8 window; pinned at -30..-6.
+- **Solver fix found by the review of the alias numbers.** The first build linearised each nonlinearity at the previous sample's
+  operating point only; at hard drive that let one unclamped sample through at each zero crossing (Howl Classic's raw render peaked
+  above its 0.27 ceiling). Each core now runs a fixed corrector: solve, recompute the secant gains from the solution, solve again
+  (`howl_sec`, Cascade, Prism and Squelch `fx_tick`; Newton iteration was not needed). Howl Classic with `Drive=1, Quality=0` now peaks at 0.201
+  (= 0.8 x 0.25). The linear checks are unchanged (the gain state is zero at low level), self-oscillation level and pitch move by
+  under 0.1 dB and 1 cent for Howl, none for the others.
+- **Alias (after the corrector), Howl Classic at Drive 1, 2.5 kHz at 0 dBFS, Cutoff 6 kHz:** -32.2 dB at 48 kHz and -54.0 dB at 96 kHz with 2x
+  oversampling (was -26.0 and -51.6); Howl Late -93.1 and -139.4. Prism -18.0 and -46.9 (was -15.2 and -45.6). Cascade -97.3 and -129.9, Squelch
+  -150.7 (the f32 floor). The plan's -50 at Quality 1 is met at 96 kHz and not at 48 kHz for Howl Classic (-32) and Prism (-18): the hard clip
+  of Classic and the integrator clipping of Prism generate harmonics that the 2x rate cannot hold. Pinned at -30 and -15; 4x oversampling or
+  anti-derivative anti-aliasing is the remedy and is not built.
+- **Howl Classic THD at Drive 1, 0 dBFS, fc/8:** -7.5 dB (unchanged by the corrector), just outside the plan's provisional -30..-8 window; pinned at -30..-6.
 - **Howl Late at fc/2, Resonance 0.7, Drive 1, 0 dBFS:** THD -42.6 dB (offset 2.0), -40.8 (2.5), -39.0 (3.2); the larger the offset
   the more it distorts at this extreme drive (the distortion is limiter-sized, not signal-sized). Offset 3.2 gives -39.0 dB, which meets the plan's at least -40.
 - **Self-oscillation pitch:** Howl 1 to 20 cents up to 5 kHz at Quality 1, 40 cents at 10 kHz (rule 25 and 50); Cascade -19.6 cents at 50 Hz
@@ -1204,6 +1210,14 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
   solve was enough; no Newton steps were added.
 - **Howl onset** 0.97 to 1.03 holds; **Prism** does not self-oscillate (`nonosc`: 60 dB decay within 2 T60 at Q 25).
 - **Squelch Thin** adds a slow pole at high resonance and a low cutoff (tens of ms at 50 Hz), so its response grid starts at 200 Hz.
+
+*Checks added after review.* Every spec now repeats `dc`, `denormal`, `blocks`, `precision`, `channels` and `reload` at `Quality=1` (the shipped
+default, the oversampler path), and `stability` runs a second torture at `Resonance=1.1 Drive=1` held (Comp=1 for Cascade and Squelch) with only the other parameters
+jumping: all pass (peaks 1.4 to 5.8). Prism's response grid is split: `floor_db=-40` applies only to Morph 0.25 to 0.75 (the notch region). The analog-reference
+comparisons are restored to Cutoff 100 and 1000 Hz with `f_hi=4fc` (the 1.05 dB miss of note 10 above was at 4.8 fc, beyond the plan's 4 fc bound; note 10 is
+withdrawn). Squelch's Thin response grid keeps the 50 Hz point with a longer settle (7 periods of 65536; the loop pole is about (1+K)/wh, a few hundred ms).
+Known: the Squelch `compress` check needs `Comp=0.5` (at Comp 0 the resonance peak falls only 0.44 dB, because the diode ladder's compression is the Comp feature),
+and Howl's `resonance` grid starts at 0.6 (at 0.3 there is no peak to measure).
 
 *Not done.* The plan's other 14 mutants, Newton steps, CV, the 4x stage, crossfades and `zipper` (c), the relative `stability` bound,
 the save_state blob scan, `lint` (replaced by the assemble check), the acid-retrigger scenario, full-tier reports, the aarch64 instruction

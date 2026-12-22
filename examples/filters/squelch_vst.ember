@@ -216,11 +216,13 @@ fn fx_tick(ch: i64, x0: f64) -> f64 {
     let g: f64 = fx_c[3];
     let k: f64 = fx_c[0];
     let x: f64 = x0 * fx_c[1];
-    let t0: f64 = 1.0 + fx_st[b + 4];
-    let t1: f64 = 1.0 + fx_st[b + 5];
-    let t2: f64 = 1.0 + fx_st[b + 6];
-    let t3: f64 = 1.0 + fx_st[b + 7];
-    let t4: f64 = 1.0 + fx_st[b + 8];
+    // the secant gains start from the previous sample's values; a second pass re-solves with the gains taken from the
+    // first solution (a fixed corrector)
+    let mut t0: f64 = 1.0 + fx_st[b + 4];
+    let mut t1: f64 = 1.0 + fx_st[b + 5];
+    let mut t2: f64 = 1.0 + fx_st[b + 6];
+    let mut t3: f64 = 1.0 + fx_st[b + 7];
+    let mut t4: f64 = 1.0 + fx_st[b + 8];
     // feedback high-pass: hp(y4) = kap (y4 - sh), kap = 1 / (1 + gh); the loop input is w = x - K hp(y4)
     let gh: f64 = fx_c[2];
     let kap: f64 = 1.0 / (1.0 + gh);
@@ -231,20 +233,35 @@ fn fx_tick(ch: i64, x0: f64) -> f64 {
     let s2: f64 = fx_st[b + 1];
     let s3: f64 = fx_st[b + 2];
     let s4: f64 = fx_st[b + 3];
-    // T y = s + e1 (2 g t0) w with w = xe - ke y4. Write y = z - q ke y4 where T z = s + e1 (2 g t0) xe and
-    // T q = e1 (2 g t0).
-    sq_solve(g, t1, t2, t3, t4, s1 + 2.0 * g * t0 * xe, s2, s3, s4);
-    let z4: f64 = sq_y[3];
-    let z1: f64 = sq_y[0];
-    let z2: f64 = sq_y[1];
-    let z3: f64 = sq_y[2];
-    sq_solve(g, t1, t2, t3, t4, 2.0 * g * t0, 0.0, 0.0, 0.0);
-    let q4: f64 = sq_y[3];
-    let y4: f64 = z4 / (1.0 + ke * q4);
-    let y1: f64 = z1 - sq_y[0] * ke * y4;
-    let y2: f64 = z2 - sq_y[1] * ke * y4;
-    let y3: f64 = z3 - sq_y[2] * ke * y4;
-    let w: f64 = xe - ke * y4;
+    let mut y1: f64 = 0.0;
+    let mut y2: f64 = 0.0;
+    let mut y3: f64 = 0.0;
+    let mut y4: f64 = 0.0;
+    let mut w: f64 = 0.0;
+    let mut pass: i64 = 0;
+    while (pass < 2) {
+        // T y = s + e1 (2 g t0) w with w = xe - ke y4. Write y = z - q ke y4 where T z = s + e1 (2 g t0) xe and
+        // T q = e1 (2 g t0).
+        sq_solve(g, t1, t2, t3, t4, s1 + 2.0 * g * t0 * xe, s2, s3, s4);
+        let z1: f64 = sq_y[0];
+        let z2: f64 = sq_y[1];
+        let z3: f64 = sq_y[2];
+        let z4: f64 = sq_y[3];
+        sq_solve(g, t1, t2, t3, t4, 2.0 * g * t0, 0.0, 0.0, 0.0);
+        y4 = z4 / (1.0 + ke * sq_y[3]);
+        y1 = z1 - sq_y[0] * ke * y4;
+        y2 = z2 - sq_y[1] * ke * y4;
+        y3 = z3 - sq_y[2] * ke * y4;
+        w = xe - ke * y4;
+        if (pass == 0) {
+            t0 = fl_tau(w / SQ_S);
+            t1 = fl_tau((y1 - y2) / SQ_S);
+            t2 = fl_tau((y2 - y3) / SQ_S);
+            t3 = fl_tau((y3 - y4) / SQ_S);
+            t4 = fl_tau(y4 / SQ_S);
+        }
+        pass = pass + 1;
+    }
     fx_st[b] = fl_flush(2.0 * y1 - s1);
     fx_st[b + 1] = fl_flush(2.0 * y2 - s2);
     fx_st[b + 2] = fl_flush(2.0 * y3 - s3);

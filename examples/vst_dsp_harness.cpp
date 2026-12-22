@@ -656,7 +656,9 @@ int main(int argc, char** argv) {
     {
         const std::vector<std::string> filters = {"howl_vst.ember", "cascade_vst.ember", "prism_vst.ember",
                                                   "squelch_vst.ember"};
-        const fs::path filterDir = vstDir.parent_path() / "filters";
+        fs::path wrapperDir = vstDir;
+        if (!wrapperDir.has_filename()) wrapperDir = wrapperDir.parent_path();   // a trailing slash
+        const fs::path filterDir = wrapperDir.parent_path() / "filters";
         int compiledCount = 0;
         bool allCompiled = true;
         for (const auto& name : filters) {

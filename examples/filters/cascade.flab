@@ -9,7 +9,7 @@ signal ms multisine spectrum=pink level=-60 period=65536 periods=4 settle=2 line
 check response  signal=ms Mode=0,1,2,3 Cutoff=50,1000,5000,15000 Resonance=0,0.5,0.9 tol_db=0.05 tol_deg=0.5
 check response  signal=ms Mode=0,3 Comp=0.5,1 Cutoff=500 Resonance=0.7 tol_db=0.05 tol_deg=0.5
 check response  signal=ms Quality=1 Mode=0,1,2,3 Cutoff=200,2000,9000 Resonance=0,0.8 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
-check response  signal=ms Mode=0,1 Cutoff=100,400 Resonance=0,0.5 against=cascade:analog f_hi=4fc tol_db=1.0 tol_deg=1e9
+check response  signal=ms Mode=0,1 Cutoff=100,1000 Resonance=0,0.5 against=cascade:analog f_hi=4fc tol_db=1.0 tol_deg=1e9
 check cutoff    signal=ms Mode=0,1 Resonance=0 Cutoff=50,1000,8000 tol_cents=5
 check slope     signal=ms Mode=0 Resonance=0 Cutoff=100 band=4fc..16fc tol=0.3
 check slope     signal=ms Mode=1 Resonance=0 Cutoff=100 band=4fc..16fc tol=0.3
@@ -34,3 +34,13 @@ check reload
 check rate_change
 check glide     param=Cutoff tau_ms=5 domain=log tol=0.10
 check latency   Quality=1 Bypass=1
+
+# the shipped default is Quality 1 (2x oversampling): repeat the invariance, DC, denormal and precision checks through the oversampler
+check dc        Quality=1 max_dbfs=-80
+check denormal  Quality=1 Cutoff=20 Resonance=0.5 silence=4
+check blocks    Quality=1 rates=48000
+check precision Quality=1
+check channels  Quality=1 rates=48000
+check reload    Quality=1 rates=48000
+# torture at the settings that matter: top resonance and full drive held, everything else jumping every 32 samples
+check stability Resonance=1.1 Drive=1 Quality=0,1 Comp=1 skip=resonance,drive,bypass,quality seconds=2 peak_max=48

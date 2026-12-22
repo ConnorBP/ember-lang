@@ -179,29 +179,47 @@ fn fx_tick(ch: i64, x0: f64) -> f64 {
     let g: f64 = fx_g;
     let k: f64 = fx_c[0];
     let x: f64 = x0 * fx_c[2];
-    let t0: f64 = 1.0 + fx_st[b + 4];
-    let t1: f64 = 1.0 + fx_st[b + 5];
-    let t2: f64 = 1.0 + fx_st[b + 6];
-    let t3: f64 = 1.0 + fx_st[b + 7];
-    let t4: f64 = 1.0 + fx_st[b + 8];
-    // stage i: y_i = (s_i + g t_{i-1} y_{i-1}) / (1 + g t_i), with y_0 standing for the loop input w = x - K y4
-    let d1: f64 = 1.0 + g * t1;
-    let a1: f64 = fx_st[b] / d1;
-    let b1: f64 = g * t0 / d1;
-    let d2: f64 = 1.0 + g * t2;
-    let a2: f64 = (fx_st[b + 1] + g * t1 * a1) / d2;
-    let b2: f64 = g * t1 * b1 / d2;
-    let d3: f64 = 1.0 + g * t3;
-    let a3: f64 = (fx_st[b + 2] + g * t2 * a2) / d3;
-    let b3: f64 = g * t2 * b2 / d3;
-    let d4: f64 = 1.0 + g * t4;
-    let a4: f64 = (fx_st[b + 3] + g * t3 * a3) / d4;
-    let b4: f64 = g * t3 * b3 / d4;
-    let y4: f64 = (a4 + b4 * x) / (1.0 + k * b4);
-    let w: f64 = x - k * y4;
-    let y1: f64 = a1 + b1 * w;
-    let y2: f64 = a2 + b2 * w;
-    let y3: f64 = a3 + b3 * w;
+    // the secant gains start from the previous sample's values; a second pass re-solves with the gains taken from the
+    // first solution (a fixed corrector)
+    let mut t0: f64 = 1.0 + fx_st[b + 4];
+    let mut t1: f64 = 1.0 + fx_st[b + 5];
+    let mut t2: f64 = 1.0 + fx_st[b + 6];
+    let mut t3: f64 = 1.0 + fx_st[b + 7];
+    let mut t4: f64 = 1.0 + fx_st[b + 8];
+    let mut w: f64 = 0.0;
+    let mut y1: f64 = 0.0;
+    let mut y2: f64 = 0.0;
+    let mut y3: f64 = 0.0;
+    let mut y4: f64 = 0.0;
+    let mut pass: i64 = 0;
+    while (pass < 2) {
+        // stage i: y_i = (s_i + g t_{i-1} y_{i-1}) / (1 + g t_i), with y_0 standing for the loop input w = x - K y4
+        let d1: f64 = 1.0 + g * t1;
+        let a1: f64 = fx_st[b] / d1;
+        let b1: f64 = g * t0 / d1;
+        let d2: f64 = 1.0 + g * t2;
+        let a2: f64 = (fx_st[b + 1] + g * t1 * a1) / d2;
+        let b2: f64 = g * t1 * b1 / d2;
+        let d3: f64 = 1.0 + g * t3;
+        let a3: f64 = (fx_st[b + 2] + g * t2 * a2) / d3;
+        let b3: f64 = g * t2 * b2 / d3;
+        let d4: f64 = 1.0 + g * t4;
+        let a4: f64 = (fx_st[b + 3] + g * t3 * a3) / d4;
+        let b4: f64 = g * t3 * b3 / d4;
+        y4 = (a4 + b4 * x) / (1.0 + k * b4);
+        w = x - k * y4;
+        y1 = a1 + b1 * w;
+        y2 = a2 + b2 * w;
+        y3 = a3 + b3 * w;
+        if (pass == 0) {
+            t0 = fl_tau(w / CASC_S);
+            t1 = fl_tau(y1 / CASC_S);
+            t2 = fl_tau(y2 / CASC_S);
+            t3 = fl_tau(y3 / CASC_S);
+            t4 = fl_tau(y4 / CASC_S);
+        }
+        pass = pass + 1;
+    }
     fx_st[b] = fl_flush(2.0 * y1 - fx_st[b]);
     fx_st[b + 1] = fl_flush(2.0 * y2 - fx_st[b + 1]);
     fx_st[b + 2] = fl_flush(2.0 * y3 - fx_st[b + 2]);

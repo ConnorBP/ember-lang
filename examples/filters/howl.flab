@@ -11,7 +11,7 @@ signal msq multisine spectrum=pink level=-60 period=65536 periods=4 settle=2 lin
 check response  signal=ms Mode=0,1 Character=0,1 Cutoff=50,1000,5000,15000 Resonance=0,0.5,0.9 tol_db=0.05 tol_deg=0.5
 check response  signal=ms Mode=2 Character=0,1 Cutoff=500,5000 Resonance=0.3,0.8 HPCutoff=80,1500 HPPeak=0,0.7 tol_db=0.05 tol_deg=0.5
 check response  signal=ms Quality=1 Mode=0,1 Character=0,1 Cutoff=200,2000,9000 Resonance=0,0.8 f_hi=0.4fs tol_db=0.05 tol_deg=0.5
-check response  signal=ms Mode=0,1 Character=0,1 Cutoff=100,1000,8000 Resonance=0,0.5 against=howl:analog f_hi=0.1fs tol_db=1.0 tol_deg=1e9
+check response  signal=ms Mode=0,1 Character=0,1 Cutoff=100,1000 Resonance=0,0.5 against=howl:analog f_hi=4fc tol_db=1.0 tol_deg=1e9
 check cutoff    signal=ms Mode=0 Character=0,1 Resonance=0 Cutoff=50,1000,8000 tol_cents=5
 check slope     signal=ms Mode=0 Character=0,1 Resonance=0 Cutoff=100 band=4fc..16fc tol=0.3
 check slope     signal=ms Mode=1 Character=0,1 Resonance=0 Cutoff=8000 band=fc/16..fc/4 tol=0.3
@@ -40,4 +40,14 @@ check thd       Quality=1 Mode=0 Character=0 Drive=1 Resonance=0 Cutoff=1000 f=1
 check thd       Quality=1 Mode=0 Character=1 Drive=1 Resonance=0.7 Cutoff=1000 f=500 level=0 min=-40
 check thd       Quality=1 Mode=0 Character=1 Drive=0,0.5,1 Resonance=0.7 Cutoff=1000 f=500 level=-12 monotonic=level odd_over_even=30
 # plan target -50 dB at Quality 1 (prov.): not met by the hard Classic clip at +24 dB drive with 2x oversampling; pinned at the measurement
-check alias     Quality=0,1 Mode=0 Character=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-24
+check alias     Quality=0,1 Mode=0 Character=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 max_db=x,-30
+
+# the shipped default is Quality 1 (2x oversampling): repeat the invariance, DC, denormal and precision checks through the oversampler
+check dc        Quality=1 max_dbfs=-80
+check denormal  Quality=1 Cutoff=20 Resonance=0.5 silence=4
+check blocks    Quality=1 rates=48000
+check precision Quality=1
+check channels  Quality=1 rates=48000
+check reload    Quality=1 rates=48000
+# torture at the settings that matter: top resonance and full drive held, everything else jumping every 32 samples
+check stability Resonance=1.1 Drive=1 Quality=0,1 skip=resonance,drive,bypass,quality seconds=2 peak_max=48

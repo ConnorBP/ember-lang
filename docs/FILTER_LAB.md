@@ -199,7 +199,7 @@ spec and runs in CTest as `filter_lab_<name>`; `vst_dsp_harness` compile-checks 
   6 `CVDepth` (reserved, no effect: the CV input is not built), 7 `Output`, 8 `Bypass`, and per filter 9 and up
   (`HPCutoff`, `HPPeak` for Howl; `Thin` for Squelch).
 - **Method.** Trapezoidal (TPT) integrators prewarped at the cutoff, the zero-delay feedback loop solved exactly per
-  sample, each nonlinearity linearised at the previous sample's operating point (the secant gain; stored as gain minus
+  sample, each nonlinearity linearised by its secant gain (first from the previous sample's operating point, then re-solved once with the gain taken from the first solution: a fixed corrector; stored as gain minus
   1, so zeroed memory means linear). Parameters are smoothed per sample (5 ms one-pole; log-domain for the cutoff).
   Per-channel state, all in the `save_state` blob (magic, version, filter id, exact length).
 - **Reading a result.** The linear checks compare against the closed-form models with the saturators out of the way

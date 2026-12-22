@@ -187,36 +187,50 @@ fn fx_coeffs() -> void {
 fn howl_sec(b: i64, x: f64, g: f64, k: f64, late: i64, hp: i64) -> f64 {
     let s1: f64 = fx_st[b];
     let s2: f64 = fx_st[b + 1];
-    let ks: f64 = k * (1.0 + fx_st[b + 2]);
+    // The nonlinearity's secant gain starts from the previous sample's value; a second pass re-solves with the gain
+    // taken from the first solution (a fixed corrector, so a hard-driven sample cannot slip through at the old gain).
+    let mut sg: f64 = 1.0 + fx_st[b + 2];
     let mut out: f64 = 0.0;
-    if (late == 1) {
-        let gp: f64 = 1.0 + g;
-        let den: f64 = gp - g * ks / gp;
-        let v1: f64 = (s1 + g * x - g * ks * s2 / gp) / den;
-        let v2: f64 = (s2 + g * v1) / gp;
-        let d: f64 = v1 - v2;
-        out = v2;
-        if (hp == 1) { out = x - v1 + ks * d; }
-        fx_st[b] = fl_flush(2.0 * v1 - s1);
-        fx_st[b + 1] = fl_flush(2.0 * v2 - s2);
-        fx_st[b + 2] = fl_limiter_tau(d, HOWL_GL, HOWL_CL) - 1.0;
-    } else {
-        // unknowns p (the first capacitor) and q (the second, the buffered node)
-        let a11: f64 = 1.0 + g * 1.3333333333333333;
-        let a12: f64 = g * (1.3333333333333333 * ks - 0.3333333333333333);
-        let a21: f64 = -g;
-        let a22: f64 = 1.0 - g * (ks - 1.0);
-        let r1: f64 = s1 + g * x;
-        let det: f64 = a11 * a22 - a12 * a21;
-        let p: f64 = (r1 * a22 - a12 * s2) / det;
-        let q: f64 = (a11 * s2 - a21 * r1) / det;
-        let node: f64 = p + ks * q;
-        let sg: f64 = 1.0 + fx_st[b + 2];
-        out = sg * q;
-        if (hp == 1) { out = (x - node) + ks * (node - q); }
-        fx_st[b] = fl_flush(2.0 * p - s1);
-        fx_st[b + 1] = fl_flush(2.0 * q - s2);
-        fx_st[b + 2] = fl_tau(q / HOWL_CC) - 1.0;
+    let mut pass: i64 = 0;
+    while (pass < 2) {
+        let ks: f64 = k * sg;
+        if (late == 1) {
+            let gp: f64 = 1.0 + g;
+            let den: f64 = gp - g * ks / gp;
+            let v1: f64 = (s1 + g * x - g * ks * s2 / gp) / den;
+            let v2: f64 = (s2 + g * v1) / gp;
+            let d: f64 = v1 - v2;
+            out = v2;
+            if (hp == 1) { out = x - v1 + ks * d; }
+            sg = 1.0 + (fl_limiter_tau(d, HOWL_GL, HOWL_CL) - 1.0);
+            if (pass == 1) {
+                fx_st[b] = fl_flush(2.0 * v1 - s1);
+                fx_st[b + 1] = fl_flush(2.0 * v2 - s2);
+                fx_st[b + 2] = sg - 1.0;
+            }
+        } else {
+            // unknowns p (the first capacitor) and q (the second, the buffered node)
+            let a11: f64 = 1.0 + g * 1.3333333333333333;
+            let a12: f64 = g * (1.3333333333333333 * ks - 0.3333333333333333);
+            let a21: f64 = -g;
+            let a22: f64 = 1.0 - g * (ks - 1.0);
+            let r1: f64 = s1 + g * x;
+            let det: f64 = a11 * a22 - a12 * a21;
+            let p: f64 = (r1 * a22 - a12 * s2) / det;
+            let q: f64 = (a11 * s2 - a21 * r1) / det;
+            let node: f64 = p + ks * q;
+            // the output is the clipped second capacitor, formed from this sample's value
+            let vo: f64 = HOWL_CC * fl_tanh(q / HOWL_CC);
+            out = vo;
+            if (hp == 1) { out = (x - node) + ks * (node - q); }
+            sg = fl_tau(q / HOWL_CC);
+            if (pass == 1) {
+                fx_st[b] = fl_flush(2.0 * p - s1);
+                fx_st[b + 1] = fl_flush(2.0 * q - s2);
+                fx_st[b + 2] = sg - 1.0;
+            }
+        }
+        pass = pass + 1;
     }
     return out;
 }
