@@ -68,13 +68,13 @@ units), about 4 ms on Mesa's software renderer, about 7 ms on Chromium's.
 
 1. **Today's screen look is the dearest thing on the GPU**, not the shader. Look and present take 11.4 ms when waited for. With the voxel world at 160x144
    the whole frame is 13.2 ms (p95 14.8, worst 17.2). A cheaper look frees more than any shader trick (4.4).
-2. **Changing the world is the hard part.** Writing one cell into a texture that the GPU may still be reading costs 5.5 ms (up to 9.8), because the
-   driver copies the whole texture first. The whole 4 MB takes 305 ms as a 3D texture and 38 ms as a 2D one, which draws just as fast (4.3).
+2. **Changing the world is the hard part.** Writing one cell into a texture that the GPU may still be reading costs 5.5 ms (up to 9.8), most
+   likely because the driver copies the whole texture first: a cell and a whole region cost nearly the same. The whole 4 MB takes 305 ms as a 3D texture and 38 ms as a 2D one, which draws just as fast (4.3).
 3. **Compiling takes 250 to 390 ms, and as long again the second time.** A saved program (10.7 KB) loads in 0.7 ms (4.5).
 4. **Every GL frame also costs CPU time**: 3.8 ms of calls for today's look, 4.6 to 5.2 ms with a shader. That leaves the game about 11 ms a tick.
 
-Three notes on reading the log. One separate pass had a single picture of 15.4 ms at distance 24 that did not come back in the timed run. The `flow` column is not usable on the Mali: it skips pictures that nobody reads. And 11.4 ms includes the 3.8 ms of calls, so
-the GPU's own share is smaller. Round 2 of the test separates them (4.4).
+Three notes on reading the log. The `flow` column is not usable on the Mali, which skips pictures that nobody reads. The 11.4 ms include the 3.8 ms of calls, so the GPU's own
+share is smaller; round 2 of the test separates them (4.4). And one extra pass over the 48 places had a single picture of 15.4 ms at distance 24, where the timed run had at most 5.8.
 
 **Other measurements the plan uses:** a floating-point step costs 1.1 ns a pixel, a sine 2.2, a texture read near the last one 1.6 to 1.9, one far away 20. Jumping over
 empty 4x4x4 blocks makes the typical frame a little slower and the slow ones faster (p95 at distance 48: 8.2 against 10.1 ms).
@@ -260,6 +260,7 @@ the rules of section 3 and run in WebGL2: of 21,440 pixels compared, plasma diff
 ### 2.6 How it fits the drawing model
 
 - **Order.** `shade` draws at the moment it is called. Sprites and text before it lie under it, those after it on top.
+- **Colours** are masked with `& 15`, as everywhere. `lit` keeps its brightness above that, in bits 8 to 14 of the number.
 - **`pal`** applies to a shader's colours, and **`light`** to pixels returned without `lit`, as for every drawing.
 - **Depth** (`zmode`) is not touched by `shade` in the first version (8).
 - **Price.** `shade` costs the tick `(w * h) / 16 + 64` units, about as much as a filled rectangle, on every machine. What the GPU does is limited separately (6.2).
@@ -380,9 +381,9 @@ and it keeps the framebuffer the same on every machine.
 | Step | What happens |
 |---|---|
 | 1. Changes | array changes go to textures (4.3) |
-| 2. Shaders | each `shade` draws its rectangle into one 160x144 picture `P` (two bytes: colour, brightness). If it reads the picture, the cart's drawing so far is first merged over `P` into a second texture, which it reads |
+| 2. Shaders | each `shade` draws its rectangle into one 160x144 picture `P` (two bytes: colour, brightness). If it reads the picture or can return -1, the cart's drawing so far is first merged over `P` into a second texture; `pget` reads that, and -1 copies it |
 | 3. Merge | the cart's drawing goes over `P`: where it holds a 16, `P` shows. The output is two one-byte textures, colour and brightness |
-| 4. Look | the display shaders run as today. The two textures are exactly the two they read now (`u_idx`, `u_lvl`), so their text, palette table and tests stay as they are |
+| 4. Look | the display shaders run on those two textures. They are exactly the two they read now (`u_idx`, `u_lvl`), so the looks need no change for shaders |
 
 Nothing is read back. The merge and the two uploads it needs took 1.6 ms on the ANS13 when waited for. A frame without `shade` takes today's path, call for call.
 
