@@ -62,14 +62,21 @@ function makeWalk(S, repo) {
     return casts;
   };
   const dustNear = (x0, x1) => { for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1 && W.s['e' + i + 'x'] + 8 > x0 && W.s['e' + i + 'x'] < x1) return true; return false; };
-  // the opening route (plan 2.2): G0 (clear the hedge with a full jump taken in the middle of the takeoff window, x 105..117, with the Dustling alive:
-  // it patrols x 8..30, west of every landing, then fight it from the landing strip), G1 (kill the walkway's Dustlings from the floor's rung, climb
-  // the plank rungs three tiles at a time), then up through the ceiling gap into H0
-  const HEDGE_TAKEOFF = 111;
+  // the opening route (plan 2.2): G0 starts on the east terrace (x 144, feet 72); the way west is a hop over the 16 px gap onto the deck, then a full jump over
+  // the thorn hedge (column 7, rows 6 to 8) taken from the deck at x 80..94 (a tap hop from x 62..94 always loses a heart); the Paper Kite is left alone
+  const HEDGE_TAKEOFF = 87;
+  // from the terrace: run to its west edge and hop the gap onto the deck (feet 72)
+  const deckHop = () => {
+    until((s) => s.x / 256 <= 132, L, 100);
+    step(A | L);
+    until((s) => s.ground === 1 && s.x / 256 < 112, L, 60);
+  };
+  // from anywhere on the terrace or the deck: the gap, then the full jump over the hedge; ends on the deck's west end (x 32)
   const hedgeJump = () => {
-    until((s) => s.x / 256 >= 128, R, 100);   // a full run-up
+    if (px() > 112) deckHop();
     until((s) => s.x / 256 <= HEDGE_TAKEOFF, L, 100);
-    until((s) => s.ground && s.x / 256 < 78, L | A, 120);
+    step(A | L);
+    until((s) => s.ground === 1 && s.x / 256 < 56, L | A, 120);
   };
   // the route bot (hub_route.cjs) drives this walker's own step, so the masks land in W.masks like every other press
   const runner = () => {
@@ -80,20 +87,11 @@ function makeWalk(S, repo) {
   const gotoNode = (room, feet, legs) => runner().goto((n) => n.room === room && (feet === undefined || n.feet === feet), legs || 40);
   // G0 -> G1 by the route bot: the hedge jumped, the Dustling sparkled
   const crossG0 = () => { gotoNode(1, undefined, 20); };
-  // G1: the rungs, by feet row (88 the walkway, 64, 40, 16 the top plank under the ceiling gap); `to` counts rungs from the floor
-  const FEET = [88, 64, 40, 16];
-  const climb = (to) => { gotoNode(1, FEET[to - 1], 30); };
+  // G1: the rungs, by feet row (120 the culvert floor, 64 the roof, 48 the plank, 40 the upper door, 16 the plank under the ceiling gap)
+  const climb = (feet) => { gotoNode(1, feet, 30); };
   // from G1 up through the ceiling gap onto the Foyer floor
   const upToH0 = () => { runner().goto((n) => n.room === 3 && n.feet === 120 && n.x1 >= 36 && n.x0 <= 50, 40); };
-  // H0's floor has a 16 px gap at x 80..96: hop it from one side to the other with a full jump (dir L or R)
-  const hopGap = (dir) => {
-    walkTo(dir === L ? 102 : 74);
-    until((s) => s.ground === 1 && s.vy === 0, 0, 10);
-    step(A | dir);
-    until((s) => s.ground === 1 || s.room !== 3, (s) => (s.vy < 0 ? A | dir : dir), 80);
-    until((s) => s.vx === 0, 0, 20);
-  };
-  return Object.assign(W, { hopGap, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, gotoNode, dustNear });
+  return Object.assign(W, { deckHop, step, px, py, until, walkTo, jumpUp, wait, living, killDust, crossG0, hedgeJump, HEDGE_TAKEOFF, climb, upToH0, gotoNode, dustNear });
 }
 
 module.exports = { makeWalk };

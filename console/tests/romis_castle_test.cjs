@@ -754,6 +754,46 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   family(false);
   family(true);
   family('prompt');
+  // G1's two east doors (feet 40 and 120): a hardware-legal mash from the title never gets as far as G1 (G0's hedge stops it), so the family also starts there: the held
+  // directions and the walkers, from a save with progress, placed at each door by the harness. This is a measurement of how far luck carries a player who has already beaten
+  // the hedge, not a claim about the opening: it is reported per door, and the checks (no trap, a valid save, no ability, no wipe) are on every run.
+  const doorStats = {};
+  {
+    const g1Run = (name, maskAt, feet) => {
+      const ds = doorStats[feet] || (doorStats[feet] = { runs: 0, top: 0, h0: 0, minFeet: 1e9, tops: [] });
+      S.start(INSTR, { saves: PROGRESS });
+      S.st(0); S.st(A); S.st(0); for (let i = 0; i < 40; i++) S.st(0);
+      let last = S.tp(1, 150, feet), trapped = null, top = false, h0 = false;
+      try {
+        for (let i = 0; i < LEGAL_LEN; i++) {
+          last = S.st(maskAt(i));
+          if (last.mode !== 1) break;
+          if (last.room === 1 && last.ground === 1 && last.y / 256 + 10 < ds.minFeet) ds.minFeet = last.y / 256 + 10;
+          if (last.room === 1 && last.ground === 1 && last.y / 256 + 10 <= 16) top = true;
+          if (last.room === 3) h0 = true;
+        }
+      } catch (e) { trapped = e.message; }
+      ds.runs++; if (top) { ds.top++; if (ds.tops.length < 3) ds.tops.push(name); } if (h0) ds.h0++;
+      check(trapped === null && saveValid(S) && (S.slot(1) & 15 & ~5) === 0 && S.slot(6) === 1234 && S.other.length === 0, 'legal mash ' + name + ' from the G1 door at feet ' + feet + ': no trap, a valid save, no ability gained, nothing wiped');
+    };
+    for (const feet of [40, 120]) {
+      Object.keys(DIRS).forEach((dn) => g1Run('held ' + dn, () => DIRS[dn], feet));
+      [4, 15, 60].forEach((N) => {
+        for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
+          let x = seed * 7919 + N, cur = 0;
+          const next = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x >> 8; };
+          g1Run('walker N=' + N + ' seed ' + seed, (i) => {
+            if (i % N === 0) { const h = [0, L, R][next() % 3], v = [0, U, D][next() % 3]; cur = h | v | (next() & 3 ? (next() & 3) << 4 : 0); }
+            return cur;
+          }, feet);
+        }
+      });
+    }
+    for (const feet of [40, 120]) {
+      const ds = doorStats[feet];
+      console.log('   mash from the G1 door at feet ' + feet + ': ' + ds.runs + ' runs of ' + LEGAL_LEN + ' ticks, ' + ds.top + ' stand on the plank under the ceiling gap (feet 16)' + (ds.top ? ' (' + ds.tops.join(', ') + ')' : '') + ', ' + ds.h0 + ' reach the Foyer, highest standing feet y ' + ds.minFeet.toFixed(0));
+    }
+  }
   console.log('   save margin (a hardware-legal mash from a save with progress, ' + LEGAL_LEN + ' ticks, from the title and from the START OVER? prompt on YES): ' + legalStats.runs + ' runs, progress kept in ' + legalStats.never + ', lost in ' + legalStats.wiped +
     (legalStats.wiped ? ', earliest at tick ' + legalStats.earliest + ' (' + legalStats.earliestName + ')' : ''));
   check(legalStats.wiped === 0, 'the erase prompt needs a deliberate hold: 0 wipes across the whole mash family (' + legalStats.runs + ' runs, ' + legalStats.wiped + ' wiped' + (legalStats.wiped ? ', first ' + legalStats.earliestName : '') + ')');
@@ -770,9 +810,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(n178.top === 89 && !n178.wiped && n180.wiped, 'the erase hold near miss: A held 89 ticks (period 178) reaches ' + n178.top + ' of 90 and wipes nothing; held 90 (period 180) confirms (wiped ' + n180.wiped + ')');
   }
   check(legalStats.farthest < 3, 'no mash reaches the Foyer: the farthest room index reached is ' + legalStats.farthest + ' (G1 at most)');
-  // G1's rungs stand at feet y 88 (the walkway), 64, 40 and 16 (the ceiling gap is above 16): a mash must never stand on the top rung. The margin is thin: the
-  // full family's best walker (N=4, seed 9) reaches the third rung (feet 40); the check reports who holds it. TODO (Romi's Castle, 2a): offset G1's top rung so the jump into the gap is a deliberate step
-  check(legalStats.minFeet > 16, 'no mash stands on the top rung of G1 (one jump under the ceiling gap): the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (rungs 88, 64, 40, 16; lower is higher; default mode stays on the walkway; the highest is ' + (legalStats.minFeetRun || 'none') + ')');
+  // G1's rungs stand at feet y 120 (the culvert floor), 64 (the roof), 48, 40 (the upper door) and 16 (the plank under the ceiling gap): a mash must never stand on the top rung. The runs
+  // that start at G1's two east doors (above) are what reach G1 at all; the check reports who holds the highest rung
+  check(legalStats.minFeet > 16, 'no mash stands on the top rung of G1 (one jump under the ceiling gap): the highest standing feet y in G1 is ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ' (rungs 120, 64, 48, 40, 16; lower is higher; the highest is ' + (legalStats.minFeetRun || 'none') + ')');
   console.log('   erase hold: the family\'s longest hold was ' + legalStats.eholdMax + ' of 90 ticks (the confirm needs 90 with no other button)');
   console.log('   margins: ' + legalStats.hubTicks + ' mash ticks spent in the Castle; the farthest room index reached is ' + legalStats.farthest + ' (0 G0, 1 G1, 3 H0); the closest approach to the sealed arch of H0 is ' + (legalStats.closest < 1e9 ? legalStats.closest.toFixed(1) + ' px' : 'never in H0') + '; the dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
 
@@ -796,7 +836,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   {
     const W = hubStart();
     check(W.s.mode === 1 && W.s.room === 0 && W.s.fade === 0 && W.s.ground === 1 && W.s.hp === 3 && W.s.maxhp === 3, 'CONTINUE: Romi is standing in G0 with three hearts');
-    check(px(W) === 136 && py(W) === 102 && W.s.face === 1, 'Romi wakes at the east end of G0 on the floor, facing west (' + px(W) + ', ' + py(W) + ')');
+    check(px(W) === 144 && py(W) === 62 && W.s.face === 1, 'Romi wakes on the terrace at the east end of G0, standing, facing west (' + px(W) + ', ' + py(W) + ')');
     // run: 8 ticks to top speed, 7 to stop (plan 2.3)
     const vxs = []; for (let i = 0; i < 9; i++) vxs.push(W.step(L).vx);
     check(vxs[7] === -320 && vxs[6] === -280 && vxs[8] === -320, 'run: ACC_G 40 reaches VX_MAX 320 on the 8th tick (' + vxs.join(',') + ')');
@@ -807,7 +847,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const full = W.jumpUp(0, 0);
     check(Math.abs(full - 30.19) < 0.1, 'a full jump (A held) rises 30.2 px (' + full.toFixed(2) + ')');
     W.wait(4);
-    let tap = 0; W.step(A); for (let i = 0; i < 40; i++) { W.step(0); tap = Math.max(tap, 102 - py(W)); if (W.s.ground && i > 2) break; }
+    const yTake = py(W);   // the terrace, feet 72 (y 62)
+    let tap = 0; W.step(A); for (let i = 0; i < 40; i++) { W.step(0); tap = Math.max(tap, yTake - py(W)); if (W.s.ground && i > 2) break; }
     check(tap > 11 && tap < 15, 'a tap hop (A released at once) rises ' + tap.toFixed(2) + ' px, nowhere near the 3 tiles of a jump-only ledge (plan 2.3 says 12.5: the press tick here still applies the rising gravity)');
     physics = { full, tap };
     // the jump buffer: A pressed 5 ticks before landing jumps on landing; 8 ticks before it does not
@@ -851,37 +892,55 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(h0 * 50 <= runs, 'a walker from CONTINUE almost never leaves the opening: ' + h0 + ' of ' + runs + ' runs enter H0 (at most 2 percent) and ' + top + ' reach the top rung');
   }
 
-  // G0: the thorn hedge. A tap hop lands in it (a heart lost, a bounce back to the room's safe point); a full jump clears it;
-  // the bounce ignores i-frames (plan 2.1): walking into the hedge straight after a hit bounces again and costs nothing
+  // G0: the thorn hedge (column 7, rows 6 to 8, x 56..63) stands on the deck, west of a 16 px gap in the terrace. A tap hop from the deck lands in it (a heart lost, a bounce
+  // back to the room's safe point); a full jump from x 80..94 clears it; the bounce ignores i-frames (plan 2.1): walking into the hedge straight after a hit bounces again
+  // and costs nothing. The Paper Kite flies over the garden the whole time and is left alone.
+  const kiteGap = (s) => { let g = 1e9; for (let i = 0; i < 6; i++) if (s['e' + i + 'k'] === 6) g = Math.min(g, Math.max(Math.abs(s['e' + i + 'x'] + 5 - s.x / 256 - 3) - 8, Math.abs(s['e' + i + 'y'] + 4 - (s.y / 256 + 5)) - 9)); return g; };
   {
     const W = hubStart();
-    W.until((s) => s.x / 256 <= 98, L, 200);
-    W.step(A | L); W.step(L);
-    W.until((s) => s.x / 256 < 72 || s.hp < 3, L, 80);
-    check(W.s.hp === 2 && W.s.inv > 50 && px(W) === 136 && py(W) === 102, 'a tap hop into the hedge: one heart lost, i-frames up, and Romi is back at the safe point (hp ' + W.s.hp + ', inv ' + W.s.inv + ', at ' + px(W) + ',' + py(W) + ')');
-    W.until((s) => s.x / 256 <= 98, L, 200);
-    W.until((s) => s.x / 256 < 82 || s.x / 256 >= 136 && s.inv < 55, L, 120);
-    W.until((s) => s.hp !== 2 || s.x / 256 >= 136, L, 120);
-    check(W.s.hp === 2 && W.s.inv > 0, 'the bounce ignores i-frames: the second touch bounces Romi back and costs nothing (hp ' + W.s.hp + ')');
+    W.deckHop();
+    check(W.s.room === 0 && W.s.hp === 3 && W.s.ground === 1 && px(W) < 112 && py(W) === 62, 'the 16 px gap in the terrace is hopped unhurt: Romi stands on the deck (x ' + px(W).toFixed(1) + ', y ' + py(W) + ', hp ' + W.s.hp + ')');
+    W.s = S.tp(0, 104, 72); W.step(0);   // the harness puts Romi on the deck at x 104: the safe point is then known and near, so the second touch below comes inside the i-frames
+    W.until((s) => s.x / 256 <= W.HEDGE_TAKEOFF, L, 100);
+    W.step(A | L); W.step(L);   // a tap hop: A is let go after one tick
+    W.until((s) => s.hp < 3 || s.x / 256 < 40, L, 80);
+    const sp = S.safePoint();
+    check(W.s.hp === 2 && W.s.inv > 50 && px(W) === sp[0] && py(W) === sp[1], 'a tap hop into the hedge from the deck: one heart lost, i-frames up, and Romi is back at the safe point (hp ' + W.s.hp + ', inv ' + W.s.inv + ', at ' + px(W) + ',' + py(W) + ', safe point ' + sp[0] + ',' + sp[1] + ')');
+    W.step(0);   // after a bounce LEFT does nothing until it is pressed again
+    W.until((s) => s.x / 256 <= 90, L, 100);
+    W.until((s) => s.x / 256 >= sp[0], L, 150);   // west into the hedge again and back from it
+    check(W.s.hp === 2 && W.s.inv > 0 && px(W) === sp[0], 'the bounce ignores i-frames: the second touch bounces Romi back and costs nothing (hp ' + W.s.hp + ', inv ' + W.s.inv + ')');
     W.wait(70);
-    // the Dustling patrols x 0..28, west of every landing: the hedge is jumped with it alive and the landing is clear; the fight is a separate decision
+    // the Paper Kite flies over the garden, never over the landing: the hedge is jumped with it alive
     const hp0 = W.s.hp;
     W.hedgeJump();
     W.wait(30);
-    check(W.s.room === 0 && W.s.hp === hp0 && px(W) < 78 && W.dustNear(-100, 1000), 'a full jump clears the hedge unhurt with the Dustling alive, and Romi stays west of it (x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ', room ' + W.s.room + ')');
-    const casts = W.killDust(12, 900);
-    check(!W.dustNear(-100, 1000) && casts >= 1 && casts <= 6 && W.s.hp === hp0, 'then the Dustling is sparkled from the landing strip (' + casts + ' casts, x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ')');
-    // the room edge: west leads to G1 at the same height; the east wall of G0 holds Romi in
-    W.until((s) => s.room !== 0, L, 400);
-    check(W.s.room === 1 && px(W) > 150 && py(W) === 102, 'the west exit of G0 enters G1 at its east edge at the same height (' + px(W).toFixed(1) + ',' + py(W) + ')');
-    check((S.slot(3) & 7) === 0, 'visiting rooms writes nothing (the save changes only on an event)');
+    check(W.s.room === 0 && W.s.hp === hp0 && px(W) < 56 && px(W) > 24 && W.s.ground === 1, 'a full jump from the deck clears the hedge unhurt with the Paper Kite alive, and Romi lands west of it (x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ', room ' + W.s.room + ')');
+    // the room edge: two ways west, the upper door (feet 40) and the culvert (feet 120); both arrive in G1 at its east edge at the same height
+    for (const f of [40, 120]) {
+      const H = hubStart();
+      H.s = S.tp(0, 4, f);
+      H.until((s) => s.room !== 0, L, 80);
+      check(H.s.room === 1 && px(H) > 150 && py(H) + 10 === f && H.s.hp === 3, 'the west exit of G0 at feet ' + f + ' enters G1 at its east edge at the same height (' + px(H).toFixed(1) + ', feet ' + (py(H) + 10) + ', hp ' + H.s.hp + ')');
+    }
+    // the save changes only on an event: the upper route over the hedge and out through the upper door touches no pickup and writes nothing; taking mote 0 (the control) does
+    {
+      const V = hubStart();
+      const before = S.slots();
+      V.hedgeJump(); V.gotoNode(1, undefined, 20);
+      check(V.s.room === 1 && S.slots().every((v, i) => v === before[i]), 'visiting rooms writes nothing (the upper route G0 -> G1, no pickup: the save is unchanged; room ' + V.s.room + ')');
+      const M = hubStart();
+      const b4 = S.slots();
+      M.s = S.tp(0, 70, 120); M.wait(4);
+      check(!S.slots().every((v, i) => v === b4[i]) && [0, 1, 2, 3, 4, 5].every((i) => M.s['e' + i + 'k'] !== 11), 'the control: taking mote 0 in the moat does write the save');
+    }
   }
 
   // the route G0 -> G1 -> H0 by masks, the sparkle, the plank rungs, the ceiling-gap corner nudge, the lantern, the sealed arch and the chalk wall
   {
     {   // the hand-walked hedge crossing (a full jump in the middle of the takeoff window): the hedge is jumped with all three hearts
       const H = hubStart(); H.hedgeJump(); H.wait(30);
-      check(H.s.room === 0 && H.s.hp === 3 && px(H) < 78, 'G0 is crossed unhurt by a hand-walked full jump (the hedge jumped; hp ' + H.s.hp + ', x ' + px(H).toFixed(1) + ')');
+      check(H.s.room === 0 && H.s.hp === 3 && px(H) < 56, 'G0 is crossed unhurt by a hand-walked full jump (the gap hopped, the hedge jumped; hp ' + H.s.hp + ', x ' + px(H).toFixed(1) + ')');
     }
     // the corner nudge (plan 2.3), in a lab: H2's block (cols 13-18, rows 10-11) hangs 24 px over the floor. A jump from under its west corner with 4 px of the
     // hitbox overlapping it is a bump (the jump is stopped); with 2 px it slides round into the gap and goes on up
@@ -904,32 +963,37 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     check(b1 === 23 && W.s.b1l === 0, 'the sparkle: one bolt of 24 ticks of life (23 left after the cast tick); a second press inside the 18-tick cooldown casts nothing (' + b1 + ',' + W.s.b1l + ')');
     W.wait(30);
     check(W.s.b0l === 0, 'the bolt is gone after 24 ticks');
-    W.climb(1);
-    check(W.s.ground === 1 && py(W) === 78, 'G1: a jump up under the walkway plank lands on it (rise 24 px, 3 tiles)');
-    W.killDust(12);
-    let casts = 0; for (let i = startMasks + 1; i < W.masks.length; i++) if ((W.masks[i] & B) && !(W.masks[i - 1] & B)) casts++;   // the bot's own casts count too
-    check(!W.dustNear(-100, 1000) && casts >= 2 && casts <= 12 && W.s.hp >= 2, 'the walkway Dustlings are sparkled (' + casts + ' casts since the start, hp ' + W.s.hp + ')');
-    // DOWN+A on a plank drops through it
+    W.climb(64);
+    check(W.s.room === 1 && W.s.ground === 1 && py(W) === 54, 'G1: the climb from the culvert floor reaches the roof (feet 64) by real jumps (y ' + py(W) + ')');
+    // the first fight: Dustling A walks the roof (x 24..72); the route bot comes in through the upper door and sparkles it on the way
+    const roofDust = () => [0, 1, 2, 3, 4, 5].some((i) => W.s['e' + i + 'k'] === 1 && W.s['e' + i + 'y'] === 56);
+    const roofHp = W.s.hp;
+    W.killDust(6, 900);
+    let roofCasts = 0; for (let i = startMasks + 1; i < W.masks.length; i++) if ((W.masks[i] & B) && !(W.masks[i - 1] & B)) roofCasts++;   // the bot's own casts count too
+    check(!roofDust() && roofCasts >= 1 && roofCasts <= 6 && W.s.hp >= roofHp - 1, 'the roof Dustling is sparkled in 1 to 6 casts (' + roofCasts + ' casts, hp ' + roofHp + ' -> ' + W.s.hp + ')');
+    // DOWN+A on a plank drops through it: the row-6 plank (feet 48)
+    W.climb(48);
     const y0 = py(W);
     W.step(D | A); W.wait(2);
     check(py(W) > y0 && W.s.ground === 0 && W.s.vy >= 0, 'DOWN+A on a plank drops Romi through it without a jump');
     W.until((s) => s.ground === 1, 0, 80);
-    W.climb(3);
-    check(W.s.ground === 1 && py(W) === 30, 'the rungs climb three tiles at a time (rung 5, y ' + py(W) + ')');
-    // the top rung (feet 16) sits under the 16 px ceiling gap: the climb out of G1 goes through it into H0
+    W.climb(40);
+    check(W.s.ground === 1 && py(W) === 30, 'the way up goes on from the plank to the upper door ledge (feet 40, y ' + py(W) + ')');
+    // the top plank (feet 16) sits under the 16 px ceiling gap: the climb out of G1 goes through it into H0
+    W.climb(16);
+    check(W.s.ground === 1 && py(W) === 6, 'the top plank under the ceiling gap is reached (feet 16, y ' + py(W) + ')');
     W.upToH0();
     check(W.s.room === 3 && W.s.ground === 1, 'the ceiling gap leads up into H0: the climb out of G1 lands on the Foyer floor (room ' + W.s.room + ')');
-    // the coyote window (6 ticks): walk east off the Foyer floor into the gap and press A k ticks later
+    // the coyote window (6 ticks): walk west off the terrace's edge (G0, feet 72) and press A k ticks later
     for (const [k, want] of [[6, true], [7, false]]) {
-      W.upToH0();
-      W.until((s) => s.ground === 1 && s.vx === 0, 0, 40);
-      W.walkTo(70);
-      W.until((s) => s.ground === 0, R, 100);
-      for (let i = 1; i < k; i++) W.step(R);
-      W.step(A | R);
+      W.s = S.tpClear(0, 132, 72);
+      W.until((s) => s.ground === 0, L, 60);
+      for (let i = 1; i < k; i++) W.step(L);
+      W.step(A | L);
       const jumped = W.s.vy < -300;
-      check(jumped === want, 'coyote time: an A press ' + k + ' ticks after walking off the floor ' + (want ? 'still jumps' : 'does not jump') + ' (vy ' + W.s.vy + ')');
+      check(jumped === want, 'coyote time: an A press ' + k + ' ticks after walking off the terrace ' + (want ? 'still jumps' : 'does not jump') + ' (vy ' + W.s.vy + ')');
     }
+    W.wait(60);
     W.upToH0();
     check(W.s.room === 3 && W.s.ground === 1, 'Romi is in the Foyer (H0) again');
     // the chalk wall: two sparkles break it
@@ -957,8 +1021,13 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const sl = S.slots();
     check((sl[2] & 7) === 0 && (sl[3] & 11) === 11 && ((sl[4] >> 16) & 1) === 1, 'the lantern saves: lantern 0, rooms G0, G1 and H0 visited, the chalk bit (slot 2 ' + sl[2] + ', slot 3 ' + sl[3] + ', slot 4 ' + sl[4] + ')');
     check(sl[31] === jsChecksum(sl) && sl[0] === 0x524D4301 && sl.every((v) => v >= 0) && sl.slice(32, 58).every((v) => v === 0), 'the save after the lantern is a valid block, and slots 32..57 are untouched');
+    const lanternTicks = W.masks.length - startMasks;
+    // on from the lantern through the Foyer into the Great Hall and the Gallery (H0 -> H1 -> H2), by the route bot: the flip budget below needs at least four room flips
+    // and the route to the lantern has only two (G0 -> G1, G1 -> H0); these ticks are part of the recorded route
+    W.gotoNode(5, undefined, 60);
+    check(W.s.room === 5, 'the route goes on from the lantern to the Gallery (H2) by the route bot (room ' + W.s.room + ')');
     replays.push({ name: 'the route to the lantern', masks: W.masks.slice(), saves: SAVE0 });
-    console.log('   route: CONTINUE to the lit lantern in ' + (W.masks.length - startMasks) + ' ticks; dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
+    console.log('   route: CONTINUE to the lit lantern in ' + lanternTicks + ' ticks, on to the Gallery in ' + (W.masks.length - startMasks) + '; dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
   }
 
   // the first lantern is the respawn point once H0 has been visited; CONTINUE wakes Romi beside it, the chalk stays broken
@@ -967,18 +1036,19 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const W = hubStart(saves);
     check(W.s.room === 3 && W.s.ground === 1 && px(W) >= 50 && px(W) <= 62 && W.s.hp === 3, 'CONTINUE with the Foyer visited wakes Romi beside the lantern in H0 (' + px(W).toFixed(1) + ')');
     check([W.s.e0k, W.s.e1k, W.s.e2k, W.s.e3k, W.s.e4k, W.s.e5k].indexOf(4) < 0, 'the chalk wall broken in the save stays broken');
-    const before = S.slots(); W.walkTo(80); W.hopGap(R); W.wait(10);
+    const before = S.slots(); W.walkTo(60); W.walkTo(20); W.walkTo(60); W.wait(10);
     check(S.slots().every((v, i) => v === before[i]), 'walking about the Foyer writes nothing');
   }
 
-  // the lantern refills the hearts: Romi arrives hurt (a hedge touch and the Dustlings) and UP at the lantern restores every heart
+  // the lantern refills the hearts: Romi arrives hurt (a tap hop into the new hedge) and UP at the lantern restores every heart
   {
     const W = hubStart();
-    W.until((s) => s.x / 256 <= 98, L, 200);
+    W.deckHop();
+    W.until((s) => s.x / 256 <= W.HEDGE_TAKEOFF, L, 100);
     W.step(A | L); W.step(L);
-    W.until((s) => s.x / 256 < 72 || s.hp < 3, L, 80);
+    W.until((s) => s.hp < 3 || s.x / 256 < 40, L, 80);
     W.wait(70);
-    W.crossG0(); W.climb(1); W.killDust(12); W.climb(4); W.upToH0();
+    W.hedgeJump(); W.upToH0();
     W.walkTo(40);
     const hpBefore = W.s.hp;
     W.step(U); W.step(0);
@@ -989,108 +1059,118 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   {
     const W = hubStart(validBlock({ 1: 1 << 10, 2: 0, 3: 11 }));
     check(W.s.room === 3, 'a save with the Foyer visited wakes in H0');
-    W.walkTo(104);
-    W.until((s) => s.room !== 3, L, 100);
-    check(W.s.room === 1, 'walking off the Foyer floor into the gap falls into G1 (room ' + W.s.room + ')');
-    let tt = 0;
-    W.until((s) => s.room === 0, (s) => (s.y / 256 < 100 && s.ground ? ((tt++ % 4) < 2 ? (D | A) : 0) : R), 1200);
-    check(W.s.room === 0, 'DOWN+A through the planks and a walk east reach G0 from the top plank of G1 (room ' + W.s.room + ')');
+    // the Foyer's floor gap is capped by two planks (x 16..31): walking across them does not fall; DOWN+A on the cap falls into G1
+    W.walkTo(24);
+    W.wait(10);
+    check(W.s.room === 3 && W.s.ground === 1, 'walking across the plank cap of the Foyer floor does not fall (room ' + W.s.room + ', x ' + px(W).toFixed(1) + ')');
+    W.step(D | A);
+    W.until((s) => s.room !== 3, 0, 80);
+    check(W.s.room === 1, 'DOWN+A on the cap drops Romi into G1 (room ' + W.s.room + ')');
+    // placed on the deck of G0 (the way back from G1 is the exits test below), three hearts are lost to the hedge
+    W.s = S.tp(0, 104, 72);
     const deaths0 = (S.slot(2) >> 6) & 1023;
     let died = false;
     for (let k = 0; k < 8 && !died; k++) {
       W.until((s) => s.inv === 0 || s.fade > 0, 0, 200);
       for (let i = 0; i < 400; i++) {
         const hp = W.s.hp;
-        W.step(W.s.room !== 0 || W.s.x / 256 < 80 ? R : L);   // a Dustling's knock-back can push Romi out of G0's west edge: walk back in
+        W.step(L);
         if (W.s.hp < hp || W.s.fade > 0) break;
       }
       if (W.s.fade > 0) died = true;
     }
     W.until((s) => s.fade === 0, 0, 120);
-    check(died && W.s.mode === 1 && W.s.room === 3 && W.s.hp === 3 && W.s.ground === 1 && px(W) >= 50 && px(W) <= 62, 'dying in G0 with a lit lantern wakes Romi beside the Foyer lantern with the hearts full (room ' + W.s.room + ', x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ')');
+    check(died && W.s.mode === 1 && W.s.room === 3 && W.s.hp === 3 && W.s.ground === 1 && px(W) >= 50 && px(W) <= 62, 'dying at the hedge of G0 with a lit lantern wakes Romi beside the Foyer lantern with the hearts full (room ' + W.s.room + ', x ' + px(W).toFixed(1) + ', hp ' + W.s.hp + ')');
     check(((S.slot(2) >> 6) & 1023) === deaths0 + 1 && (S.slot(2) & 7) === 0, 'that death counts once and keeps lantern 0 (slot 2 ' + S.slot(2) + ')');
   }
 
-  // G0 is fair at the spawn: Romi pressing nothing loses no heart. The Dustling turns at the thorn hedge, so it never reaches the spawn point
-  // (which is also the hedge's bounce-back point). The margin is the closest the Dustling's right edge gets to Romi's left edge.
-  {
+  // the way back from G1 into G0 has two doors, the wall-walk (feet 40) and the culvert (feet 120): both arrive in G0 at the same height with the entry grace
+  for (const f of [40, 120]) {
     const W = hubStart();
-    let closest = 1e9, minX = 1e9, maxX = -1;
-    for (let t = 0; t < 3000; t++) {
-      W.step(0);
-      for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1) { const ex = W.s['e' + i + 'x']; closest = Math.min(closest, px(W) - (ex + 8)); minX = Math.min(minX, ex); maxX = Math.max(maxX, ex); }
-    }
-    check(W.s.hp === 3 && W.s.room === 0 && closest > 40, 'idle at the spawn for 3,000 ticks loses no heart: the Dustling patrols x ' + minX + '..' + maxX + ' and never comes closer than ' + closest.toFixed(1) + ' px');
-    console.log('   G0 idle margin: closest Dustling approach ' + closest.toFixed(1) + ' px (patrol x ' + minX + '..' + maxX + ', the hedge starts at x 80)');
+    W.s = S.tp(1, 140, f);
+    W.until((s) => s.room !== 1, R, 80);
+    check(W.s.room === 0 && py(W) + 10 === f && px(W) < 10 && W.s.inv >= 25, 'G1 east door at feet ' + f + ' leads back into G0 at the same height with i-frames (feet ' + (py(W) + 10) + ', x ' + px(W).toFixed(1) + ', inv ' + W.s.inv + ')');
   }
 
-  // the hedge's takeoff window (x of the A press while running west from the east wall): where a full jump clears it, and the bot's margin.
+  // G0 is fair at the spawn: Romi pressing nothing loses no heart. The Paper Kite sweeps the garden; the margin is the closest it gets to Romi's box on the terrace.
+  {
+    const W = hubStart();
+    let closest = 1e9;
+    for (let t = 0; t < 4000; t++) { W.step(0); closest = Math.min(closest, kiteGap(W.s)); }
+    check(W.s.hp === 3 && W.s.room === 0 && closest > 20 && closest < 1e8, 'idle at the spawn for 4,000 ticks loses no heart: the Paper Kite never comes closer than ' + closest.toFixed(1) + ' px');
+    console.log('   G0 idle margin: closest Paper Kite approach ' + closest.toFixed(1) + ' px over 4,000 ticks on the terrace');
+  }
+
+  // the hedge's takeoff window (x of the A press while running west along the deck): where a full jump clears it, and the bot's margin.
   // The check judges the landing: A and LEFT are held until Romi is back on the ground, then 30 ticks pass; the jump clears the hedge if hp is
-  // still 3 and Romi is west of it in G0 (not bounced back to the spawn, not in the thorns)
+  // still 3 and Romi is west of it in G0 (not bounced back to the safe point, not in the thorns)
   const hedgeRun = (xt, wait0, lag) => {
     const W = hubStart();
     W.wait(wait0 || 0);
-    W.until((s) => s.x / 256 <= xt, L, 200);
+    W.deckHop();
+    W.until((s) => s.x /256 <= xt, L, 200);
     W.step(A | L);
-    let air = false, n = 0, minX = 1e9;
+    let air = false, n = 0, gap = 1e9;
     for (; n < 120; n++) {
       if (W.s.ground === 0) air = true;
       if (air && W.s.ground === 1) break;
-      if (W.s.x / 256 >= 136 || W.s.hp < 3) break;
+      if (W.s.x / 256 >= 100 || W.s.hp < 3) break;
       W.step(A | L);
-      minX = Math.min(minX, W.s.x / 256);
+      gap = Math.min(gap, kiteGap(W.s));
     }
     const landX = W.s.x / 256;
     if (lag !== undefined) {
       for (let i = 0; i < lag; i++) W.step(L);
       W.wait(60);
-      return { W, landX, ok: true };
+      return { W, landX, gap, ok: true };
     }
     W.wait(30);
-    return { W, landX, ok: air && W.s.hp === 3 && W.s.room === 0 && W.s.x / 256 < 78 && W.s.x / 256 > 8 };
+    return { W, landX, gap, ok: air && W.s.hp === 3 && W.s.room === 0 && W.s.x / 256 < 56 && W.s.x / 256 > 24 };
   };
-  let hedgeLo = null, hedgeHi = null;
+  let hedgeLo = null, hedgeHi = null, hedgeT = 0;
   {
-    for (let xt = 96; xt <= 128; xt++) if (hedgeRun(xt).ok) { if (hedgeLo === null) hedgeLo = xt; hedgeHi = xt; }
-    const W = hubStart(); const T = W.HEDGE_TAKEOFF;
-    check(hedgeLo !== null && hedgeLo < T && hedgeHi > T, 'the hedge takeoff window is x ' + hedgeLo + '..' + hedgeHi + ' (judged at the landing, hp 3 and west of the hedge 30 ticks later) and the route bot takes off at x ' + T);
+    for (let xt = 70; xt <= 104; xt++) if (hedgeRun(xt).ok) { if (hedgeLo === null) hedgeLo = xt; hedgeHi = xt; }
+    const W = hubStart(); const T = W.HEDGE_TAKEOFF; hedgeT = T;
+    check(hedgeLo === 80 && hedgeHi === 94 && hedgeLo < T && hedgeHi > T, 'the hedge takeoff window is x ' + hedgeLo + '..' + hedgeHi + ' (judged at the landing, hp 3 and west of the hedge 30 ticks later; pinned to 80..94) and the route bot takes off at x ' + T);
     const ticks = (d) => Math.round(d / 1.25);
     console.log('   hedge takeoff window x ' + hedgeLo + '..' + hedgeHi + ' (' + ticks(hedgeHi - hedgeLo) + ' ticks wide at 1.25 px/t); the bot jumps at x ' + T + ': ' + ticks(T - hedgeLo) + ' ticks from the late edge and ' + ticks(hedgeHi - T) + ' from the early edge');
     check(ticks(T - hedgeLo) >= 4 && ticks(hedgeHi - T) >= 4, 'the bot has at least 4 ticks of margin on each side of the hedge window');
+    // the control that the window is real: a tap hop from every takeoff of the window loses a heart
+    let tapHurt = 0, tapN = 0;
+    for (let xt = hedgeLo; xt <= hedgeHi; xt += 2) {
+      const V = hubStart(); V.deckHop(); V.until((s) => s.x / 256 <= xt, L, 200); V.step(A | L); V.step(L);
+      V.until((s) => s.hp < 3 || s.x / 256 < 40, L, 80);
+      tapN++; if (V.s.hp < 3) tapHurt++;
+    }
+    check(tapN > 0 && tapHurt === tapN, 'the control: a tap hop from the same takeoffs always loses a heart (' + tapHurt + ' of ' + tapN + ')');
   }
 
-  // G0-LANDING-IN-DUSTLING-LANE: the Dustling is alive and its patrol never reaches the landing strip, so the correct jump is never punished by where the
-  // Dustling happens to be. For every takeoff in the window and every phase of its 80-tick patrol (a wait of d ticks at the spawn, d step 4),
+  // G0-LANDING-AND-THE-KITE: the Paper Kite is alive and its sweep never reaches the landing, so the correct jump is never punished by where the Kite happens to be.
+  // For every takeoff in the window and every phase of its 2,040-tick period (a wait of d ticks on the terrace; d step 136 in default mode, 40 in full mode),
   // LEFT+A held to the landing ends with all three hearts, and Romi is west of the hedge 30 ticks later.
   if (!GATE) {
-    let n = 0, bad = 0, landMin = 1e9, dustMax = -1e9, worst = '';
+    let n = 0, bad = 0, landMin = 1e9, gapMin = 1e9, worst = '';
     for (let xt = hedgeLo; xt <= hedgeHi; xt++) {
-      for (let d = 0; d <= 76; d += 4) {
+      for (let d = 0; d < 2040; d += (FULL ? 40 : 136)) {
         const r = hedgeRun(xt, d);
         n++;
-        landMin = Math.min(landMin, r.landX);
+        landMin = Math.min(landMin, r.landX); gapMin = Math.min(gapMin, r.gap);
         if (!r.ok) { bad++; worst = 'xt ' + xt + ' d ' + d + ' (hp ' + r.W.s.hp + ', x ' + (r.W.s.x / 256).toFixed(1) + ')'; }
       }
     }
-    const W = hubStart();
-    for (let t = 0; t < 400; t++) { W.step(0); for (let i = 0; i < 6; i++) if (W.s['e' + i + 'k'] === 1) dustMax = Math.max(dustMax, W.s['e' + i + 'x'] + 8); }
-    check(n > 0 && bad === 0, 'with the Dustling alive, ' + n + ' jumps (every takeoff x ' + hedgeLo + '..' + hedgeHi + ' x every patrol phase, step 4) end with hp 3 and Romi west of the hedge 30 ticks later' + (bad ? ' (' + bad + ' failed, e.g. ' + worst + ')' : ''));
-    console.log('   G0 landing lane: ' + n + ' jumps, landings from x ' + landMin.toFixed(1) + ', the Dustling\'s right edge at most x ' + dustMax + '; ' + bad + ' hit');
-    check(landMin - dustMax >= 3, 'the Dustling\'s right edge reaches x ' + dustMax + ', ' + (landMin - dustMax).toFixed(1) + ' px short of the nearest landing (x ' + landMin.toFixed(1) + ')');
+    check(n > 0 && bad === 0, 'with the Paper Kite alive, ' + n + ' jumps (every takeoff x ' + hedgeLo + '..' + hedgeHi + ' x every phase of its period, step ' + (FULL ? 40 : 136) + ') end with hp 3 and Romi west of the hedge 30 ticks later' + (bad ? ' (' + bad + ' failed, e.g. ' + worst + ')' : ''));
+    console.log('   G0 landing and the Kite: ' + n + ' jumps, landings from x ' + landMin.toFixed(1) + ', the Kite never closer than ' + gapMin.toFixed(1) + ' px in the air; ' + bad + ' hit');
+    check(gapMin >= 3, 'the Paper Kite is never closer than ' + gapMin.toFixed(1) + ' px to Romi during the jump');
   }
 
-  // G0-LANDING-STRIP-DEPTH: the strip between the landings and the Dustling's lane must be deep enough that letting go of LEFT late is still safe.
+  // G0-LANDING-STRIP-DEPTH: the landing is the deck's west end (x 32..35), against the wall: letting go of LEFT late is still safe.
   // For every release lag r = 0..12 ticks after touchdown (LEFT held r more ticks, then 60 ticks of no input) the hearts stay 3, over the takeoff
-  // window and the patrol phases (the end points and the bot's takeoff, step 8 in default mode; every takeoff and step 4 in full mode)
+  // window and the Kite's phases (the end points and the bot's takeoff, phases 0 and 1,020 in default mode; every takeoff and step 136 in full mode)
   if (!GATE) {
-    const lagRun = (xt, d, r) => {
-      const { W } = hedgeRun(xt, d, r);
-      return W;
-    };
     let n = 0, bad = 0, worst = '', landMin = 1e9;
-    const xts = FULL ? Array.from({ length: hedgeHi - hedgeLo + 1 }, (_, i) => hedgeLo + i) : [hedgeLo, (hedgeLo + hedgeHi) >> 1, hedgeHi];
-    for (const xt of xts) for (let d = 0; d <= 76; d += (FULL ? 4 : 8)) for (let r = 0; r <= 12; r++) {
-      const W = lagRun(xt, d, r);
+    const xts = FULL ? Array.from({ length: hedgeHi - hedgeLo + 1 }, (_, i) => hedgeLo + i) : [hedgeLo, hedgeT, hedgeHi];
+    for (const xt of xts) for (let d = 0; d < 2040; d += (FULL ? 136 : 1020)) for (let r = 0; r <= 12; r++) {
+      const { W } = hedgeRun(xt, d, r);
       n++;
       if (!(W.s.hp === 3 && W.s.room === 0)) { bad++; worst = 'xt ' + xt + ' d ' + d + ' lag ' + r + ' (hp ' + W.s.hp + ')'; }
     }
@@ -1101,7 +1181,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
 
   // G0-REENTRY-DUSTLING-AT-THE-DOOR: a room entered through an edge never costs a heart to what stands by the door. For every edge entry of every built
   // room the travel direction held 30 more ticks, and then 60 ticks of no input, end with the hearts unchanged (the entry's i-frames are the grace
-  // and the lanes keep clear of the doors). The entries: G1 -> G0 (east), G0 -> G1 (west), G1 -> H0 (up), H0 -> G1 (down).
+  // and the lanes keep clear of the doors). The entries: G1 -> G0 (east), G0 -> G1 (west, both doors), G1 -> H0 (up), H0 -> G1 (down, through the plank cap).
   {
     const probe = (name, W, dir, enter, minInv) => {
       enter(W);
@@ -1116,54 +1196,57 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     {
       const W = hubStart();
       W.crossG0();
-      probe('G0 -> G1', W, L, (X) => { S.tp(0, 3, 112); X.step(0); X.until((s) => s.room === 1, L, 80); });   // read on the tick the room changes: the entry's i-frames are 30
+      for (const f of [40, 120]) {
+        const G = hubStart();
+        probe('G0 -> G1 (feet ' + f + ')', G, L, (X) => { X.s = S.tp(0, 3, f); X.until((s) => s.room === 1, L, 80); });   // read on the tick the room changes: the entry's i-frames are 30
+      }
       const V = hubStart();
       V.crossG0();
       probe('G1 -> G0', V, R, (X) => { X.until((s) => s.room === 0, R, 400); });
       const U2 = hubStart();
-      U2.crossG0(); U2.climb(1); U2.killDust(12); U2.climb(4);
-      probe('G1 -> H0', U2, A, (X) => { S.tp(1, 28, 16); X.step(0); X.until((s) => s.room === 3, A, 80); }, 85);
+      U2.crossG0();
+      probe('G1 -> H0', U2, A, (X) => { X.s = S.tp(1, 28, 16); X.until((s) => s.room === 3, A, 80); }, 85);
     }
     {
       const W = hubStart(validBlock({ 1: 1 << 10, 2: 0, 3: 11 }));
-      probe('H0 -> G1', W, D, (X) => { X.until((s) => s.room !== 3, R, 200); });   // from the lantern east into the floor gap
+      probe('H0 -> G1', W, D, (X) => { X.walkTo(24); X.step(D | A); X.until((s) => s.room !== 3, 0, 80); }, 85);   // DOWN+A on the plank cap: an entry through the floor in the air gets the 90 ticks of grace
     }
   }
 
-  // Dustling contact: after a clean landing Romi walks on west into the Dustling. One heart, a knock-back away from it, 60 ticks of i-frames; three hearts gone sends Romi to the wake point
+  // Dustling contact: Romi walks into Dustling A on G1's roof (x 24..72, placed by the harness at x 60 on the roof, hearts full). One heart, a knock-back away from it,
+  // 60 ticks of i-frames; three hearts gone sends Romi to the wake point (the terrace of G0)
   {
     const W = hubStart();
-    const hp = []; let kbSeen = 0, minInv = 99, seenDeath = -1, deathsBefore = (S.slot(2) >> 6) & 1023;
-    let t = 0, faded = false, landedHp = -1, landed = false, back = false;
+    W.s = S.tp(1, 60, 64);
+    const hp = []; let kbSeen = 0, seenDeath = -1, deathsBefore = (S.slot(2) >> 6) & 1023;
+    const hpAtStart = W.s.hp;
+    let t = 0;
     for (; t < 2600; t++) {
       const x = px(W);
-      // after the landing Romi keeps walking into the Dustling's lane: west to x 6, then back east to x 50, over and over
-      if (landed && x < 6) back = true;
-      if (landed && x > 50) back = false;
-      W.step(W.s.room !== 0 ? R : (x > HEDGE_X ? L : (x >= 78 && !landed ? (A | L) : (back ? R : L))));
-      if (x < 78 && W.s.ground === 1 && !landed) { landed = true; landedHp = W.s.hp; }
+      // Romi keeps walking into the roof's Dustling: west to x 40, then back east to the plank end, over and over
+      W.step(W.s.room !== 1 ? R : (x < 40 ? R : L));
       if (hp.length === 0 || hp[hp.length - 1][0] !== W.s.hp) hp.push([W.s.hp, t, W.s.inv, W.s.kb]);
       if (W.s.kb > 0) kbSeen++;
       if (W.s.fade > 0 && seenDeath < 0) seenDeath = t;
       if (seenDeath >= 0 && W.s.fade === 0 && t > seenDeath + 5) break;
     }
     const seq = hp.map((h) => h[0] + '@' + h[1]).join(' ');
-    check(landed && landedHp === 3, 'the jump over the hedge lands clean (hp ' + landedHp + ') before Romi meets the Dustling');
+    check(hpAtStart === 3, 'Romi meets the roof Dustling at full hearts (hp ' + hpAtStart + ')');
     check(hp.length >= 3 && hp[1][0] === 2 && hp[1][2] >= 55 && kbSeen >= 8 && hp[2][0] === 1, 'a Dustling touch costs one heart, starts the i-frames (' + (hp[1] && hp[1][2]) + ') and a knock-back (' + kbSeen + ' ticks); hearts over time ' + seq);
     check(hp.length >= 3 && hp[2][1] - hp[1][1] >= 58, 'the i-frames last 60 ticks: the next heart goes no sooner than that (' + (hp.length >= 3 ? hp[2][1] - hp[1][1] : '?') + ' ticks)');
-    check(seenDeath >= 0 && W.s.mode === 1 && W.s.hp === 3 && W.s.room === 0 && W.s.inv === 0, 'the third heart sends Romi through the curtain back to the wake point with the hearts full (hp ' + W.s.hp + ', room ' + W.s.room + ')');
+    check(seenDeath >= 0 && W.s.mode === 1 && W.s.hp === 3 && W.s.room === 0 && W.s.inv === 0 && px(W) === 144 && py(W) === 62, 'the third heart sends Romi through the curtain back to the wake point on the terrace with the hearts full (hp ' + W.s.hp + ', room ' + W.s.room + ', at ' + px(W) + ',' + py(W) + ')');
     check(((S.slot(2) >> 6) & 1023) === deathsBefore + 1 && S.slots()[31] === jsChecksum(S.slots()), 'a death counts once in SAV_POS bits 6..15 and the save stays valid');
   }
 
   // the pause menu and the map
   {
     const W = hubStart();
-    W.walkTo(120);
+    W.walkTo(140);
     const x0 = W.s.x;
     W.step(ST); W.step(0);
     check(W.s.hstate === 1 && W.s.hmenu === 0, 'START opens the pause menu on RESUME');
     W.step(R); W.step(0); W.step(L); W.step(0); W.wait(3);
-    check(W.s.x === x0 && W.s.y === 102 * 256, 'the world stands still behind the pause menu');
+    check(W.s.x === x0 && W.s.y === 62 * 256, 'the world stands still behind the pause menu (the terrace, x ' + (x0 / 256) + ', y 62)');
     W.step(D); W.step(0); W.step(D); W.step(0);
     check(W.s.hmenu === 2, 'DOWN moves the cursor down the rows');
     W.step(D); W.step(0);
@@ -1244,7 +1327,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // 32 slots would (G0)
   {
     const W = hubStart();
-    W.crossG0(); W.climb(1); W.killDust(12); W.climb(4); W.upToH0();
+    W.crossG0(); W.upToH0();
     check(W.s.room === 3 && (S.slot(3) & 8) === 0, 'Romi has been in the Foyer, which was not saved (slot 3 ' + S.slot(3) + ')');
     W.step(ST); W.step(0); W.step(U); W.step(0); W.step(A);
     W.until((s) => s.mode === 0 && s.fade === 0, 0, 120);
@@ -1253,7 +1336,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.wait(3);
     const viaTitle = [W.s.room, px(W)];
     const cold = hubStart(S.slots().slice(0, 32).map((v, i) => [i, v]));
-    check(viaTitle[0] === 0 && cold.s.room === 0 && viaTitle[1] === 136 && px(cold) === 136, 'QUIT TO TITLE then CONTINUE wakes in G0, as a cold boot of the same save does (room ' + viaTitle[0] + ', x ' + viaTitle[1] + '; cold room ' + cold.s.room + ')');
+    check(viaTitle[0] === 0 && cold.s.room === 0 && viaTitle[1] === 144 && px(cold) === 144, 'QUIT TO TITLE then CONTINUE wakes on the terrace of G0, as a cold boot of the same save does (room ' + viaTitle[0] + ', x ' + viaTitle[1] + '; cold room ' + cold.s.room + ')');
   }
 
   // FADE-DROPPED-PRESS (TODO line 55), checked against the hub's first tick: a button let go and pressed again during the curtain acts on the first
@@ -1275,20 +1358,21 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     console.log('   FADE-DROPPED-PRESS verdict: fixed in fade_step; a press made during the curtain is not dropped in the hub (first open tick at i=' + (repress && repress.i) + ')');
   }
 
-  // FLIP-FREEZE-DROPS-PRESSES: a room flip freezes the sim for two ticks (c+1, c+2 after the crossing tick c); a button pressed on a frozen tick and
-  // still held acts on the first live tick (c+3), the same rule as the curtain. A, B, START and SELECT, on each frozen tick, tapped (down for one
-  // tick: nothing fires, the press is gone) and held (fires on the first live tick).
+  // FLIP-FREEZE-DROPS-PRESSES: a room flip freezes the sim for five ticks (c+1 .. c+5 after the crossing tick c, the first with Romi past the edge); a button pressed on a
+  // frozen tick and still held acts on the first live tick (c+6), the same rule as the curtain. A, B, START and SELECT, on each of the five frozen ticks, tapped (down
+  // for one tick: nothing fires, the press is gone) and held (fires on the first live tick).
   {
+    const FROZEN = 5;
     const crossed = () => {
       const W = hubStart();
-      W.hedgeJump(); W.wait(2); W.killDust(12, 900);
+      W.s = S.tp(0, 10, 120);                         // at the culvert door (the harness places Romi on a real foothold)
       W.until((s) => s.x / 256 < -3, L, 400);      // the crossing tick c: Romi is past the edge and the flip starts
       return W;
     };
     const probe = (btn, frozen, hold) => {
       const W = crossed();
       const room0 = W.s.room;
-      for (let k = 1; k <= 2; k++) W.step(L | (hold ? (k >= frozen ? btn : 0) : (k === frozen ? btn : 0)));
+      for (let k = 1; k <= FROZEN; k++) W.step(L | (hold ? (k >= frozen ? btn : 0) : (k === frozen ? btn : 0)));
       const inRoom = W.s.room !== room0;
       // the first live tick, and then the rest of the hold
       const out = { room: inRoom, fired: false };
@@ -1303,16 +1387,16 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     };
     let ok = true, notes = [];
     for (const [name, btn] of [['A', A], ['B', B], ['START', ST], ['SELECT', SE]]) {
-      for (const frozen of [1, 2]) {
+      for (const frozen of [1, 2, 3, 4, 5]) {
         const held = probe(btn, frozen, true), tapped = probe(btn, frozen, false);
         if (!held.room) { ok = false; notes.push(name + ' tick ' + frozen + ': the flip did not finish'); }
         if (!held.fired) { ok = false; notes.push(name + ' pressed on frozen tick ' + frozen + ' and held did not fire'); }
         if (tapped.fired) { ok = false; notes.push(name + ' tapped on frozen tick ' + frozen + ' fired'); }
       }
     }
-    check(ok, 'a press made on either frozen tick of a room flip (A, B, START, SELECT) fires on the first live tick when it is still held, and a tap does nothing' + (ok ? '' : ': ' + notes.join('; ')));
+    check(ok, 'a press made on any of the 5 frozen ticks of a room flip (A, B, START, SELECT) fires on the first live tick when it is still held, and a tap does nothing' + (ok ? '' : ': ' + notes.join('; ')));
     // the control: the same press on the live tick after the freeze fires the ordinary way
-    const live = (() => { const W = crossed(); W.step(L); W.step(L); W.step(L | A); let f = false; for (let k = 0; k < 4; k++) { W.step(L | A); if (W.s.vy < 0) f = true; } return f; })();
+    const live = (() => { const W = crossed(); for (let k = 0; k < FROZEN; k++) W.step(L); W.step(L | A); let f = false; for (let k = 0; k < 4; k++) { W.step(L | A); if (W.s.vy < 0) f = true; } return f; })();
     check(live, 'an A press on the first live tick after a flip jumps (the control for the frozen-tick presses)');
   }
 
@@ -1339,8 +1423,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     const hp99 = pctl(hubUnits, 0.99), hmx = maxOf(hubUnits);
     console.log('   Castle replays: ' + replays.length + ' scripts, ' + hubUnits.length + ' ticks on the real limits: p99 ' + hp99 + ', max ' + hmx + ' units');
     check(replayTraps === 0, 'every replay of the mash family and the lantern route runs inside the real 1M-unit limit');
-    // the flip ticks: a room flip loads the next room over two frozen ticks outside any curtain. The wasm2js module measures about 0.28 ms per 1,000 units
-    // on these ticks (4 repeats), so its 8 ms cutoff is about 28,000 units: neither frozen tick may pass it, and the two should be about even.
+    // the flip ticks: a room flip loads the next room over five frozen ticks outside any curtain. The wasm2js module measures about 0.28 ms per 1,000 units
+    // on these ticks (4 repeats), so its 8 ms cutoff is about 28,000 units: none of the five frozen ticks may pass it, and they should be about even.
     // The hub-entry tick (behind the curtain) is exempt.
     {
       Rl.start(cartSrc, { lim: LIM, saves: SAVE0 });
@@ -1350,23 +1434,23 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const u = Rl.units, big = [];
       u.forEach((x, i) => { if (x > 22000) big.push(i + ':' + x); });
       const entryTick = u.indexOf(maxOf(u.slice(0, 60)));
-      // the flip ticks come from the room changes of the same masks on the instrumented session (not from a unit threshold): a flip freezes two
-      // ticks and the room changes on the second, so the two are i - 1 and i for every change i between two hub ticks
+      // the flip ticks come from the room changes of the same masks on the instrumented session (not from a unit threshold): a flip freezes five
+      // ticks and the room changes on the fifth, so the five are i - 4 .. i for every change i between two hub ticks
       const rooms = [], pend = [];
       S.start(INSTR, { saves: SAVE0 });
       if (route.prompt) for (const m of [0, U, 0, A, 0, D, 0]) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
       for (const m of route.masks) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
       const isFlip = new Array(u.length).fill(false), pairs = [];
       for (let i = 1; i < rooms.length && i < u.length; i++) {
-        if (rooms[i] >= 0 && rooms[i - 1] >= 0 && rooms[i] !== rooms[i - 1] && [0, 1, 2, 3].some((d) => FLIP_EXITS[rooms[i - 1] * 4 + d] === rooms[i]) && pend[i - 1]) { isFlip[i] = isFlip[i - 1] = true; pairs.push([u[i - 1], u[i]]); }
+        if (rooms[i] >= 0 && rooms[i - 1] >= 0 && rooms[i] !== rooms[i - 1] && [0, 1, 2, 3].some((d) => FLIP_EXITS[rooms[i - 1] * 4 + d] === rooms[i]) && pend[i - 1]) { for (let k = i - 4; k <= i; k++) isFlip[k] = true; pairs.push(u.slice(i - 4, i + 1)); }
       }
-      const flipMax = pairs.reduce((m, p) => Math.max(m, p[0], p[1]), 0);
+      const flipMax = pairs.reduce((m, p) => Math.max(m, ...p), 0);
       const rest = u.filter((x, i) => i !== entryTick && !isFlip[i]);
       const restMax = maxOf(rest), restAt = u.indexOf(restMax);
-      console.log('   lantern route ' + u.length + ' ticks: hub-entry tick ' + u[entryTick] + ' units (tick ' + entryTick + '); ' + pairs.length + ' flips, the larger frozen tick at most ' + flipMax + ' units (' + (flipMax * 0.28 / 1000).toFixed(1) + ' ms on wasm2js at 0.28 ms per 1,000); every other tick at most ' + restMax + ' (tick ' + restAt + ', the chalk break, a draw-list rebuild); ticks over 22,000: ' + big.join(' '));
-      check(pairs.length >= 4 && flipMax <= 28000, 'both frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,000 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
+      console.log('   lantern route ' + u.length + ' ticks: hub-entry tick ' + u[entryTick] + ' units (tick ' + entryTick + '); ' + pairs.length + ' flips, the largest frozen tick at most ' + flipMax + ' units (' + (flipMax * 0.28 / 1000).toFixed(1) + ' ms on wasm2js at 0.28 ms per 1,000); every other tick at most ' + restMax + ' (tick ' + restAt + ', the chalk break, a draw-list rebuild); ticks over 22,000: ' + big.join(' '));
+      check(pairs.length >= 4 && flipMax <= 28000, 'all five frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,000 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
       check(restMax <= 28000, 'every other tick of the route except the hub entry stays at or under 28,000 units, about 8 ms on wasm2js (the largest is ' + restMax + ')');
-      check(pairs.every((p) => Math.abs(p[0] - p[1]) <= 6000), 'the two frozen ticks of a flip are within 6,000 units of each other (' + pairs.map((p) => p.join('/')).join(' ') + ')');
+      check(pairs.every((p) => Math.max(...p) - Math.min(...p) <= 10000), 'the five frozen ticks of a flip are within 10,000 units of each other (measured spread at most 8,851; the room is decoded a part per tick, so the ticks cannot be even; ' + pairs.map((p) => p.join('/')).join(' ') + ')');
     }
     check(hp99 <= 150000 && hmx <= 300000, 'Castle and title ticks on the real bundle: p99 ' + hp99 + ' <= 150,000 and max ' + hmx + ' <= 300,000');
     // the screens one by one on the instrumented session

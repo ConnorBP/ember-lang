@@ -508,7 +508,10 @@ async function main() {
   // =================================================================================================================================
   section('6. negative controls');
   // the starting places of the controls: the Castle start (G0, east of the hedge), G1's floor, B2 just after the fall in (the Flutter shrine is 70 px away), the H0 lantern and H1's floor
-  const STARTS = [['G0 start', null], ['G1 floor', [1, 150, 112]], ['B2 entry', [7, 58, 120]], ['H0 lantern', [3, 60, 120]], ['H1 floor', [4, 100, 120]]];
+  const STARTS = [['G0 start', null], ['G1 floor', [1, 150, 120]], ['B2 entry', [7, 58, 120]], ['H0 lantern', [3, 60, 120]], ['H1 floor', [4, 100, 120]]];
+  // part e also starts at G1's upper door (feet 40), the other east door (the culvert door is 'G1 floor')
+  const STARTS_E = STARTS.concat([['G1 upper door', [1, 150, 40]]]);
+  const STARTS_FAM = [STARTS_E[0], STARTS_E[1], STARTS_E[2], STARTS_E[5]];
   const begin = (st) => { start(0); toHub(); if (st) { S.tp(st[0], st[1], st[2]); } return S.st(0); };   // S.tp keeps the room's entities: the Flutter shrine and the Kites are really there
   const shrineDist = (sx) => Math.hypot(sx.x / 256 - 133, sx.y / 256 + 10 - 72);      // from Romi's feet to the Flutter shrine on B2's dais (the shrine box is x 128..144, so Romi stands at x 133 to be centred; feet 72)
   // the kneel rider (review 5 B2-KNEEL-MASKS-CONTROL; B2-KNEEL for part e and the wall-bounce walker): a member that stands grounded on the Flutter dais within 9 px of the shrine walks to its centre, lets go and
@@ -526,17 +529,17 @@ async function main() {
     const periods = FULL ? [2, 4, 8, 16] : [2, 8];
     const ticks = FULL ? 3000 : 900;
     { const sb = begin(STARTS[2][1]); const kinds = []; for (let i = 0; i < 6; i++) kinds.push(sb['e' + i + 'k']); check(kinds.includes(13) && kinds.includes(6), 'the B2 control start keeps the Flutter shrine and the Kites in the room (entity kinds ' + kinds.join(',') + ')'); }
-    let abilityMax = 0, farthest = 0, g1Best = 999, runs = 0, spent = 0, ridersE = 0;
+    let abilityMax = 0, farthest = 0, g1Best = 999, g1Upper = 999, runs = 0, spent = 0, ridersE = 0;
     const closest = {};
     const note = (sname, sx) => { if (sx.mode === 1 && order[sx.room] > farthest) farthest = order[sx.room]; if (sx.mode === 1 && sx.room === 7) closest[sname] = Math.min(closest[sname] === undefined ? 999 : closest[sname], shrineDist(sx)); };
-    for (const [sname, st] of STARTS.slice(0, 3)) {
-      for (const d of dirs) for (const p of periods) for (const phase of (st && sname !== 'G1 floor' ? [0] : [0, 1])) {
+    for (const [sname, st] of STARTS_FAM) {
+      for (const d of dirs) for (const p of periods) for (const phase of (st && sname.indexOf('G1') !== 0 ? [0] : [0, 1])) {
         let s = begin(st); const rs = rideNew();
         for (let t = 0; t < ticks; t++) {
           // A and B pressed together for p/2 ticks and released for p/2
           const both = (Math.floor((t + phase * p) / (p / 2)) % 2 === 0) ? (A | B) : 0;
           s = S.st(ride(s, d | both, rs));
-          if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
+          if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (sname === 'G1 upper door') { if (f < g1Upper) g1Upper = f; } else if (f < g1Best) g1Best = f; }
           note(sname, s);
         }
         runs++; spent += ticks; ridersE += rs.n;
@@ -544,23 +547,23 @@ async function main() {
       }
     }
     // A and B on different periods (the older family: kept)
-    for (const [sname, st] of STARTS.slice(0, 3)) for (const d of [R, L]) for (const p of [4, 8, 16]) for (const phase of (sname !== 'G1 floor' ? [0] : [0, 1])) {
+    for (const [sname, st] of STARTS_FAM) for (const d of [R, L]) for (const p of [4, 8, 16]) for (const phase of (sname.indexOf('G1') !== 0 ? [0] : [0, 1])) {
       let s = begin(st); const rs = rideNew();
       for (let t = 0; t < ticks; t++) {
         const a = (Math.floor((t + phase * p) / p) % 2 === 0) ? A : 0, b = (Math.floor((t + phase * 3) / (p * 2)) % 2 === 0) ? B : 0;
         s = S.st(ride(s, d | a | b, rs));
-        if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (f < g1Best) g1Best = f; }
+        if (s.room === 1 && s.ground) { const f = Math.floor(s.y / 256) + 10; if (sname === 'G1 upper door') { if (f < g1Upper) g1Upper = f; } else if (f < g1Best) g1Best = f; }
         note(sname, s);
       }
       runs++; spent += ticks; ridersE += rs.n; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     // held alone: every single button, and the pairs of A and B, held for the whole run
-    for (const [sname, st] of STARTS.slice(0, 3)) for (const m of [A, B, A | B, L, R, U, D, L | A, R | A, U | A, U | B, ST, SE]) {
+    for (const [sname, st] of STARTS_FAM) for (const m of [A, B, A | B, L, R, U, D, L | A, R | A, U | A, U | B, ST, SE]) {
       begin(st); for (let t = 0; t < 600; t++) note(sname, S.st(m));
       runs++; spent += 600; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     // the plan 8.1 legal walker: every N ticks a seeded new mask (any direction or none, A, B, UP, DOWN), N = 4, 15 and 60
-    for (const [sname, st] of STARTS) for (const N of [4, 15, 60]) for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
+    for (const [sname, st] of STARTS_E) for (const N of [4, 15, 60]) for (let seed = 1; seed <= (FULL ? 16 : 4); seed++) {
       begin(st); const rnd = HM.lcg(seed * 7919 + N); let mk = 0;
       for (let t = 0; t < (FULL ? 1500 : 600); t++) {
         if (t % N === 0) { const r = rnd(); mk = ([0, L, R, L | U, R | U, D, L | D, R | D][r % 8]) | ((r >> 4) & 1 ? A : 0) | ((((r >> 5) & 3) === 0) ? B : 0) | ((r >> 8) % 7 === 0 ? U : 0); }
@@ -569,9 +572,9 @@ async function main() {
       runs++; spent += FULL ? 1500 : 600; abilityMax = Math.max(abilityMax, S.slot(1) & 15);
     }
     check(abilityMax === 0, 'the mash family never obtains Flutter or any ability (abilities held: ' + abilityMax + ')');
-    check(g1Best > 40, 'the mash family never stands above the third rung of G1 (highest standing feet y ' + g1Best + ', need > 40)');
+    check(g1Best > 16, 'the mash family never stands on the plank under the ceiling gap of G1 (feet 16; highest standing feet y ' + g1Best + ', need > 16), from the start and from the culvert door (feet 120); from the upper door (feet 40, a start no mash reaches by itself) the highest is ' + g1Upper + ' (reported, not pinned)');
     check(farthest <= 5, 'the mash family stays out of H1 and beyond except by the B2 start (farthest ' + farthest + ')');
-    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from 5 starts (the kneel rider began ' + ridersE + ' kneels); no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
+    console.log('   mash, held-alone and legal-walker family: ' + runs + ' runs, ' + spent + ' ticks from ' + STARTS_E.length + ' starts (the kneel rider began ' + ridersE + ' kneels); no ability ever obtained (closest approach to the Flutter shrine in B2 per start: ' + Object.keys(closest).map((k) => k + ' ' + closest[k].toFixed(0) + ' px').join(', ') + '); highest standing feet y in G1 ' + g1Best + ' (margin ' + (g1Best - 40) + ' px above the bound of 40); farthest room index ' + farthest);
 
   }
   if (want('k')) {
