@@ -14,6 +14,7 @@
 #include "pocket_perf.hpp"
 #include "pocket_status.hpp"
 #include "save_format.hpp"
+#include "blob_store.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
@@ -518,6 +519,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ec_lb_clear_cart();
     }
     load_cart_saves(saves_dir, cart);
+    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir));
     // The one choke point where the backend is chosen (ec_set_backend is sticky, so a community cart's interpreter choice must
     // not leak into the next load): every first boot, launch, menu return, bootloader reload and trap fallback comes through here.
     BackendPolicy& policy = backend_policy();
@@ -764,10 +766,13 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         tick_buttons = held.mask | pointers.game_bits() | pointers.take_latched();
 
         const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
+        if (const char* pc = std::getenv("EMBER_POCKET_PAD_CAPS")) ec_set_pad_caps(int(std::strtol(pc, nullptr, 0)));
         const int trc = ec_tick_ex(tick_buttons, held.axes[0], held.axes[1], held.axes[2], held.axes[3]);
+        ember::linux_save::blob_host().poll();
         if (perf_on) {
             const double t1 = perf_now_ms();
             perf.add_tick(t1 - perf_t0, ec_stat(1));
+            perf.add_vox(ec_stat(18) / 1000.0);
             perf.add_frame(1, 0.0, 0.0);
             if (t1 - perf_last_ms >= 1000.0) {
                 perf_last_ms = t1;
@@ -815,6 +820,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             char name_buf[128] = {};
             const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
             if (idx >= 0) {
+                ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
                 if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
                 CartSource next;
                 if (!find_scripts_dir_file(opt.scripts_dir, name_buf, next) &&
@@ -838,7 +844,8 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     }
 
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
-    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+    ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
+                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         return 1;

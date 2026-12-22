@@ -20,6 +20,7 @@
 #include "../../extensions/math/ext_math.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1085,6 +1086,7 @@ int64_t n_vox_draw() {
     Work wk;
     static uint8_t cb[vox::kRays], gl[vox::kRays];
     vox::DrawResult r;
+    const auto t_draw0 = std::chrono::steady_clock::now();
     vox::draw(cb, gl, &r);
     if (!r.ok) return 0;
     // the picture is shaded by the light plane: the first draw turns the plane on (anything drawn after it at light 255 stays full)
@@ -1104,6 +1106,7 @@ int64_t n_vox_draw() {
         }
     }
     wk.extra = r.units;
+    g_dev.draw_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t_draw0).count();
     return 1;
 }
 int64_t n_vox_pick(int64_t reach) {

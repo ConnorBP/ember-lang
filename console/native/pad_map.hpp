@@ -12,6 +12,12 @@ namespace ember::pocket {
 constexpr int kPadLeft = 1 << 0, kPadRight = 1 << 1, kPadUp = 1 << 2, kPadDown = 1 << 3;
 constexpr int kPadA = 1 << 4, kPadB = 1 << 5, kPadStart = 1 << 6, kPadSelect = 1 << 7;
 constexpr int kPadX = 1 << 8, kPadY = 1 << 9, kPadL1 = 1 << 10, kPadR1 = 1 << 11, kPadL2 = 1 << 12, kPadR2 = 1 << 13;
+// 14..17: the physical D-pad by itself (buttons 0..3 also fire from the left stick and the keyboard, so a cart cannot tell them apart);
+// 18 and 19: the stick clicks, where a pad has them (plan_BLOCK_GAME_FULL 3).
+constexpr int kPadDpadUp = 1 << 14, kPadDpadDown = 1 << 15, kPadDpadLeft = 1 << 16, kPadDpadRight = 1 << 17, kPadL3 = 1 << 18, kPadR3 = 1 << 19;
+// What pad_caps() tells a cart: the bits of what the player has in hand.
+constexpr int kCapLeftStick = 1 << 0, kCapRightStick = 1 << 1, kCapXY = 1 << 2, kCapShoulders = 1 << 3, kCapTriggers = 1 << 4,
+              kCapDpad = 1 << 5, kCapClicks = 1 << 6, kCapKeyboard = 1 << 7, kCapMouse = 1 << 8, kCapTouch = 1 << 9;
 
 constexpr int kStickDeadzone = 4096;        // provisional until the ANS13 measurement (plan section 11)
 constexpr int kFoldThreshold = 12000;       // the left stick sets the D-pad bits past this raw value (4.2)
@@ -41,14 +47,14 @@ inline int parse_deadzone(const char* s, int def, bool* bad) {
 }
 
 struct PadFrame {
-    int bits = 0;                 // bits 0..13
+    int bits = 0;                 // bits 0..19
     int axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127
 };
 
 // SDL_GameController indices, mirrored so this header needs no SDL (pocket_sdl.cpp static_asserts they match).
 enum : int {
     kGcA = 0, kGcB = 1, kGcX = 2, kGcY = 3, kGcBack = 4, kGcGuide = 5, kGcStart = 6, kGcLeftShoulder = 9,
-    kGcRightShoulder = 10, kGcDpadUp = 11, kGcDpadDown = 12, kGcDpadLeft = 13, kGcDpadRight = 14, kGcButtons = 21
+    kGcLeftStick = 7, kGcRightStick = 8, kGcRightShoulder = 10, kGcDpadUp = 11, kGcDpadDown = 12, kGcDpadLeft = 13, kGcDpadRight = 14, kGcButtons = 21
 };
 enum : int { kGcLeftX = 0, kGcLeftY = 1, kGcRightX = 2, kGcRightY = 3, kGcTriggerLeft = 4, kGcTriggerRight = 5, kGcAxes = 6 };
 
@@ -77,10 +83,12 @@ inline int fold_left_stick(int rawx, int rawy) {
 inline PadFrame map_controller(const ControllerSnap& c, int dz) {
     PadFrame f;
     auto b = [&](int i) { return c.button[i]; };
-    if (b(kGcDpadLeft)) f.bits |= kPadLeft;
-    if (b(kGcDpadRight)) f.bits |= kPadRight;
-    if (b(kGcDpadUp)) f.bits |= kPadUp;
-    if (b(kGcDpadDown)) f.bits |= kPadDown;
+    if (b(kGcDpadLeft)) f.bits |= kPadLeft | kPadDpadLeft;
+    if (b(kGcDpadRight)) f.bits |= kPadRight | kPadDpadRight;
+    if (b(kGcDpadUp)) f.bits |= kPadUp | kPadDpadUp;
+    if (b(kGcDpadDown)) f.bits |= kPadDown | kPadDpadDown;
+    if (b(kGcLeftStick)) f.bits |= kPadL3;
+    if (b(kGcRightStick)) f.bits |= kPadR3;
     if (b(kGcA)) f.bits |= kPadA;
     if (b(kGcB)) f.bits |= kPadB;
     if (b(kGcStart)) f.bits |= kPadStart;
@@ -113,10 +121,10 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         if (b(7)) f.bits |= kPadR2;
         if (b(8)) f.bits |= kPadSelect;
         if (b(9)) f.bits |= kPadStart;
-        if (b(14)) f.bits |= kPadUp;
-        if (b(15)) f.bits |= kPadDown;
-        if (b(16)) f.bits |= kPadLeft;
-        if (b(17)) f.bits |= kPadRight;
+        if (b(14)) f.bits |= kPadUp | kPadDpadUp;
+        if (b(15)) f.bits |= kPadDown | kPadDpadDown;
+        if (b(16)) f.bits |= kPadLeft | kPadDpadLeft;
+        if (b(17)) f.bits |= kPadRight | kPadDpadRight;
         const int lx = r.axis[0], ly = r.axis[3], rx = r.axis[2], ry = r.axis[1];
         f.bits |= fold_left_stick(lx, ly);
         f.axes[0] = axis_value(lx, dz);
@@ -124,10 +132,10 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         f.axes[2] = axis_value(rx, dz);
         f.axes[3] = axis_value(ry, dz);
     } else {
-        if (r.hat0 & 8) f.bits |= kPadLeft;
-        if (r.hat0 & 2) f.bits |= kPadRight;
-        if (r.hat0 & 1) f.bits |= kPadUp;
-        if (r.hat0 & 4) f.bits |= kPadDown;
+        if (r.hat0 & 8) f.bits |= kPadLeft | kPadDpadLeft;
+        if (r.hat0 & 2) f.bits |= kPadRight | kPadDpadRight;
+        if (r.hat0 & 1) f.bits |= kPadUp | kPadDpadUp;
+        if (r.hat0 & 4) f.bits |= kPadDown | kPadDpadDown;
         if (b(0)) f.bits |= kPadA;
         if (b(1)) f.bits |= kPadB;
         if (b(7)) f.bits |= kPadStart;
@@ -137,6 +145,19 @@ inline PadFrame map_raw(const RawSnap& r, int dz) {
         f.axes[1] = axis_value(r.axis[1], dz);
     }
     return f;
+}
+
+// What pad_caps() reports for the attached pad (0 for none): the same facts the cart help needs on its first frame. The ANS13's
+// stick clicks are not known yet (EMBER_POCKET_PAD_LOG), so its raw path reports none.
+inline int caps_controller() {
+    return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad | kCapClicks;
+}
+inline int caps_raw(const RawSnap& r) {
+    if (raw_is_ans13(r)) return kCapLeftStick | kCapRightStick | kCapXY | kCapShoulders | kCapTriggers | kCapDpad;
+    int c = kCapLeftStick | (r.hat0 != 0 ? kCapDpad : 0);
+    if (r.naxes >= 4) c |= kCapRightStick;
+    if (r.nbuttons >= 4) c |= kCapXY;
+    return c;
 }
 
 // 5.4: the L1 + R1 screen-look chord. Input: the pad's own bits (never the keyboard) and all bits. Output: the cart's bits.

@@ -144,7 +144,7 @@ function make(opts) {
 // static checks on the source
 check(/const KEYMAP = \{[^}]*KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13/.test(APP), 'KEYMAP has KeyC..KeyF on bits 8..13');
 check(/typeof M\._ec_tick_ex === 'function'/.test(APP), 'app.js feature-tests _ec_tick_ex');
-check(/function tickCore\([^)]*\)[^]*?M\._ec_tick_ex\(bits & 0x3FFF/.test(APP), 'tickCore calls _ec_tick_ex with a 0x3FFF mask');
+check(/function tickCore\([^)]*\)[^]*?M\._ec_tick_ex\(bits & 0xFFFFF/.test(APP), 'tickCore calls _ec_tick_ex with a 0xFFFFF mask');
 check(/function stepTicks\(bits, n, axes\)[^]*?tickCore\(bits, axes\)/.test(APP), 'stepTicks goes through tickCore with the axes');
 check(/tickCore\(b, sf\.axes\)/.test(APP), 'the frame loop ticks through tickCore with the stick axes');
 check(!/M\._ec_tick\(b\)/.test(APP) && (APP.match(/M\._ec_tick\(/g) || []).length === 1, '_ec_tick is called only inside tickCore');

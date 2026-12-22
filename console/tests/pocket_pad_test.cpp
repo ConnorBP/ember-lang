@@ -67,7 +67,7 @@ static void controller() {
         ControllerSnap c = cs();
         c.button[kGcA] = c.button[kGcB] = c.button[kGcStart] = c.button[kGcBack] = true;
         c.button[kGcDpadUp] = c.button[kGcDpadDown] = c.button[kGcDpadLeft] = c.button[kGcDpadRight] = true;
-        check(map_controller(c, dz).bits == 0xFF, "controller: A, B, START, BACK and the D-pad are bits 0..7 as before");
+        check(map_controller(c, dz).bits == (0xFF | kPadDpadUp | kPadDpadDown | kPadDpadLeft | kPadDpadRight), "controller: A, B, START, BACK and the D-pad are bits 0..7 as before, and the physical D-pad is also 14..17");
     }
     {
         ControllerSnap c = cs();
@@ -134,7 +134,7 @@ static void rawpad() {
         r.button[0] = r.button[1] = r.button[7] = r.button[6] = true;
         r.button[14] = r.button[3] = r.button[4] = true;
         PadFrame f = map_raw(r, dz);
-        check(f.bits == (kPadUp | kPadLeft | kPadA | kPadB | kPadStart | kPadSelect), "raw unknown: hat, b0 A, b1 B, b7 START, b6 SELECT only");
+        check(f.bits == (kPadUp | kPadLeft | kPadDpadUp | kPadDpadLeft | kPadA | kPadB | kPadStart | kPadSelect), "raw unknown: hat, b0 A, b1 B, b7 START, b6 SELECT only");
         r = raw("Some Pad");
         r.axis[0] = 20000;
         r.axis[1] = -20000;
@@ -234,6 +234,25 @@ static void deadzone_env() {
     check(parse_deadzone("12x", 4096, &bad) == 4096 && bad, "deadzone env: trailing text is ignored");
 }
 
+static void block_game_bits() {
+    const int dz = 4096;
+    ControllerSnap c = cs();
+    c.axis[kGcLeftX] = -32000;   // the left stick folds into 0..3 but never into the D-pad bits 14..17
+    PadFrame f = map_controller(c, dz);
+    check((f.bits & kPadLeft) && !(f.bits & (kPadDpadLeft | kPadDpadUp | kPadDpadDown | kPadDpadRight)), "block bits: a stick pushed left is button 2 but not the physical D-pad");
+    c = cs();
+    c.button[kGcDpadUp] = true;
+    f = map_controller(c, dz);
+    check((f.bits & kPadUp) && (f.bits & kPadDpadUp), "block bits: the D-pad is both button 0 and bit 14");
+    c = cs();
+    c.button[kGcLeftStick] = true;
+    check(map_controller(c, dz).bits == kPadL3, "block bits: a left stick click is bit 18 only");
+    c = cs();
+    c.button[kGcRightStick] = true;
+    check(map_controller(c, dz).bits == kPadR3, "block bits: a right stick click is bit 19 only");
+    check((caps_controller() & (kCapLeftStick | kCapRightStick | kCapClicks)) == (kCapLeftStick | kCapRightStick | kCapClicks), "caps: a controller has two sticks and clicks");
+}
+
 int main(int argc, char** argv) {
     std::string repo = ".";
     for (int i = 1; i + 1 < argc; ++i)
@@ -243,6 +262,7 @@ int main(int argc, char** argv) {
     rawpad();
     chord();
     deadzone_env();
+    block_game_bits();
     std::printf("pocket_pad_test: %d checks, %d failed\n", g_pass + g_fail, g_fail);
     return g_fail ? 1 : 0;
 }

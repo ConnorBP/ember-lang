@@ -3207,6 +3207,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME linux_save_format COMMAND linux_save_format_test)
             set_tests_properties(linux_save_format PROPERTIES TIMEOUT 30)
 
+            add_executable(blob_store_test console/tests/blob_store_test.cpp)
+            add_test(NAME blob_store COMMAND blob_store_test)
+            set_tests_properties(blob_store PROPERTIES TIMEOUT 120)
+
             # Scripted stick input (plan_CONSOLE_STICKS 7, 9.5): console_run and the headless runner, with the stick probe cart.
             if(TARGET console_run)
                 find_program(EMBER_BASH_STICKS bash)

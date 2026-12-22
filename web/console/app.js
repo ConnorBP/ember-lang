@@ -291,6 +291,7 @@
     const r = safe(function () {
       drainAudio(tick);
       drainLog();
+      if (tick) blobPoll();
       if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
     });
     if (savesTouched) { savesTouched = false; refreshSavesUi(); }
@@ -329,6 +330,143 @@
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
     for (let i = 0; i < n; i++) M.HEAP32[p + i] = (a[i] | 0);
+  }
+
+  // ---- big saves (plan_BLOCK_GAME_FULL 2.2, 4.5): the block game's worlds in IndexedDB --------------------------------
+  // One record per slot and copy ("a" and "b") under the cart's id: { counter, crc, bytes }. A write goes to the copy with the
+  // lower counter, and done() is reported only when the transaction has completed. Both copies bad = damaged (state 4): nothing is
+  // written over it (a save of length 0, the cart's delete, is let through). The cart is not ticked until its slots are in.
+  const BLOB_DB = 'ember-pocket-blobs';
+  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = [false, false, false, false];
+  function crc32(u8) {
+    let t = crc32.t;
+    if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } }
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = t[(c ^ u8[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function blobOpen() {
+    if (blobDb) return Promise.resolve(blobDb);
+    return new Promise(function (resolve) {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      let r;
+      try { r = indexedDB.open(BLOB_DB, 1); } catch (e) { resolve(null); return; }
+      r.onupgradeneeded = function () { r.result.createObjectStore('b'); };
+      r.onsuccess = function () { blobDb = r.result; resolve(blobDb); };
+      r.onerror = function () { resolve(null); };
+      r.onblocked = function () { resolve(null); };
+    });
+  }
+  function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
+  function blobGet(db, key) {
+    return new Promise(function (resolve) {
+      try {
+        const r = db.transaction('b', 'readonly').objectStore('b').get(key);
+        r.onsuccess = function () { resolve({ ok: true, v: r.result }); };
+        r.onerror = function () { resolve({ ok: false }); };
+      } catch (e) { resolve({ ok: false }); }
+    });
+  }
+  function blobGood(rec) {   // a record that checks out: counter, crc and bytes agree
+    if (!rec || !(rec.bytes instanceof Uint8Array || rec.bytes instanceof ArrayBuffer)) return null;
+    const u = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+    if (u.length > 131072 || (rec.counter >>> 0) !== rec.counter || crc32(u) !== rec.crc) return null;
+    return { counter: rec.counter, bytes: u };
+  }
+  async function blobReadSlot(db, id, slot) {
+    const base = blobKeyBase(id) + slot;
+    const ra = await blobGet(db, base + 'a'), rb = await blobGet(db, base + 'b');
+    const a = ra.ok ? blobGood(ra.v) : null, b = rb.ok ? blobGood(rb.v) : null;
+    const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null) || !ra.ok || !rb.ok;
+    const best = a && (!b || a.counter >= b.counter) ? a : b;
+    return { best: best, a: a, b: b, damaged: !best && any };
+  }
+  // At a cart load: hold the ticks until the cart's stored worlds are in the core.
+  function blobBind(id) {
+    const gen = ++blobGen;
+    blobWait = true;
+    blobDamaged = [false, false, false, false];
+    const go = typeof M._ec_blob_provide === 'function';
+    if (!go) { blobWait = false; return; }
+    blobOpen().then(async function (db) {
+      for (let s = 0; s < 4 && gen === blobGen; s++) {
+        let len = 0, state = 0, counter = 0;
+        if (db) {
+          const r = await blobReadSlot(db, id, s);
+          if (r.best) {
+            const p = M._ec_blob_buffer(s);
+            if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
+          } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
+        }
+        if (gen === blobGen) M._ec_blob_provide(s, len, state, counter);
+      }
+      if (gen === blobGen) blobWait = false;
+    }).catch(function () { if (gen === blobGen) blobWait = false; });
+  }
+  // After each tick: take what the cart saved and store it.
+  function blobPoll() {
+    if (!M || typeof M._ec_blob_pending !== 'function') return;
+    for (let s = 0; s < 4; s++) {
+      if (!M._ec_blob_pending(s)) continue;
+      const n = M._ec_blob_len(s), counter = M._ec_blob_counter(s) >>> 0, p = M._ec_blob_data(s);
+      const bytes = n > 0 ? M.HEAPU8.slice(p, p + n) : new Uint8Array(0);
+      M._ec_blob_taken(s);
+      const id = cartId, gen = blobGen;
+      blobBusy++;
+      blobStore(id, s, counter, bytes).then(function (ok) {
+        blobBusy--;
+        if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
+      });
+    }
+  }
+  async function blobStore(id, slot, counter, bytes) {
+    const db = await blobOpen();
+    if (!db) return false;
+    const r = await blobReadSlot(db, id, slot);
+    if (r.damaged && bytes.length > 0) return false;   // never over a damaged world
+    const base = blobKeyBase(id) + slot;
+    let put;
+    if (r.damaged) put = ['a', 'b'];                   // an explicit delete of a damaged slot
+    else put = [!r.a ? 'a' : (!r.b ? 'b' : (r.a.counter < r.b.counter ? 'a' : 'b'))];
+    return new Promise(function (resolve) {
+      try {
+        const tx = db.transaction('b', 'readwrite');
+        const os = tx.objectStore('b');
+        put.forEach(function (c) { os.put({ counter: counter, crc: crc32(bytes), bytes: bytes }, base + c); });
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = tx.onabort = function () { resolve(false); };
+      } catch (e) { resolve(false); }
+    });
+  }
+  // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
+  // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
+  function blobLeave() {
+    if (!M || crashed || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
+    safe(function () {
+      M._ec_set_leaving(1);
+      for (let i = 0; i < 30; i++) {
+        tickCore(0, [0, 0, 0, 0]);
+        blobPoll();
+        let writing = false;
+        for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
+        if (i >= 1 && !writing) break;
+      }
+      M._ec_set_leaving(0);
+    });
+  }
+  // What the player has in hand (pad_caps): bits 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 D-pad,
+  // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch.
+  function webPadCaps() {
+    let c = 0;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < pads.length; i++) {
+      const g = pads[i];
+      if (g && g.connected) { c |= 3 | (g.buttons && g.buttons.length >= 4 ? 4 : 0) | (g.buttons && g.buttons.length >= 8 ? 24 : 0) | (g.buttons && g.buttons.length >= 16 ? 32 : 0) | (g.buttons && g.buttons.length >= 12 ? 64 : 0); break; }
+    }
+    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (coarse || navigator.maxTouchPoints > 0 && !c) c |= 512;
+    if (!coarse) c |= 128 | 256;
+    return c;
   }
 
   // ---- save files and persistent storage (spec RC 4.B.14) ---------------------------------------------------------
@@ -576,7 +714,8 @@
   function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
   function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
     const ax = axes || [0, 0, 0, 0];
-    return hasTickEx() ? M._ec_tick_ex(bits & 0x3FFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
+    if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());
+    return hasTickEx() ? M._ec_tick_ex(bits & 0xFFFFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
   }
   function stepTicks(bits, n, axes) {
     const want = Math.max(1, Math.min(100000, (n | 0) || 1));
@@ -1373,6 +1512,7 @@
     refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     safe(function () { writeSaves(cartId); });
+    safe(function () { blobBind(cartId); });
     savesOnCartLoad();
     const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
     if (musicHook) musicHook.onCartSwitch();
@@ -1971,6 +2111,8 @@
   window.addEventListener('blur', clearAllInput);
   window.addEventListener('pagehide', clearAllInput);
   document.addEventListener('visibilitychange', function () { if (document.hidden) clearAllInput(); });
+  window.addEventListener('pagehide', blobLeave);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) blobLeave(); });
   // click-only activation (assistive technology, button.click()): a pointer click already pressed through pointerdown
   padBtns.forEach(function (b) {
     b.addEventListener('click', function (ev) {
@@ -2033,7 +2175,7 @@
   let chordTicks = 0, waitChordRelease = false;
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
-  function canTick() { return M && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
+  function canTick() { return M && !blobWait && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }
@@ -2055,6 +2197,7 @@
             waitChordRelease = true;
             latched = 0;
             if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+            blobLeave();
             coldLoadCart('launcher');
             rebuildPicker();
             acc = 0;
@@ -2066,6 +2209,7 @@
         const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
         const rc = safe(function () { return tickCore(b, sf.axes); });
+        safe(blobPoll);
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;

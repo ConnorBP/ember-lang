@@ -96,6 +96,7 @@ struct Music {
 
 struct Device {
     uint8_t fb[kFbBytes];
+    int64_t draw_us = 0;   // wall microseconds spent inside vox_draw since the host last read ec_stat(18) (the picture, apart from the tick)
     int pen = 7;
     int64_t cam_x = 0, cam_y = 0;
     int64_t cur_x = 0, cur_y = 0, cur_x0 = 0;

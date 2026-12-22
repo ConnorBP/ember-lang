@@ -18,6 +18,7 @@
 #include "market_client.hpp"
 #include "pad_map.hpp"
 #include "save_format.hpp"
+#include "blob_store.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
@@ -238,6 +239,7 @@ struct InputState {
     int deadzone = kStickDeadzone;
     bool pad_log = false;
     bool quiet = false;
+    bool saw_key = false, saw_mouse = false, saw_touch = false;   // for pad_caps()
     // Keyboard sticks (4.4): WASD is the left stick, the arrows the right. One flag per key.
     bool k_lx_neg = false, k_lx_pos = false, k_ly_neg = false, k_ly_pos = false;
     bool k_rx_neg = false, k_rx_pos = false, k_ry_neg = false, k_ry_pos = false;
@@ -295,7 +297,19 @@ struct InputState {
         }
     }
 
+    // What the player has in hand, told to the cart (pad_caps): the pad's facts, and the keyboard and mouse of a desktop.
+    int pad_caps() const {
+        if (const char* e = std::getenv("EMBER_POCKET_PAD_CAPS")) return int(std::strtol(e, nullptr, 0));   // tests and the first-frame help
+        int c = controller ? caps_controller() : (joystick ? caps_raw(read_raw()) : 0);
+        if (!controller && !joystick) c |= kCapKeyboard | kCapMouse;   // a desktop with no pad
+        if (saw_key) c |= kCapKeyboard;
+        if (saw_mouse) c |= kCapMouse;
+        if (saw_touch) c |= kCapTouch;
+        return c;
+    }
+
     void handle_key(SDL_Scancode sc, bool down) {
+        saw_key = true;
         int bit = 0;
         switch (sc) {
             case SDL_SCANCODE_LEFT:   case SDL_SCANCODE_A: bit = kBtnLeft;   break;
@@ -851,6 +865,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 break;
             case SDL_MOUSEMOTION:
                 if (ev.motion.which != SDL_TOUCH_MOUSEID) {
+                    input.saw_mouse = true;
                     if ((ev.motion.state & SDL_BUTTON_LMASK) == 0) {
                         ps.up(-1);  // the button went up outside the window; motion alone never presses
                     } else {
@@ -863,6 +878,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             case SDL_FINGERDOWN:
             case SDL_FINGERMOTION:
             case SDL_FINGERUP: {
+                input.saw_touch = true;
 #if SDL_VERSION_ATLEAST(2, 0, 10)
                 // Only direct touch screens: a laptop trackpad reports indirect fingers with pad-normalised coordinates.
                 if (SDL_GetTouchDeviceType(ev.tfinger.touchId) != SDL_TOUCH_DEVICE_DIRECT) break;
@@ -994,6 +1010,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 request_menu_return = false;
                 chord_ticks = 0;
                 wait_chord_release = true;
+                { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
                 if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                 if (current.is_bootloader) {
                     running = false;
@@ -1025,8 +1042,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
-            const int trc = ec_tick_ex(cart_buttons & 0x3FFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
-            if (perf_on) perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1));
+            ec_set_pad_caps(input.pad_caps());
+            const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            ember::linux_save::blob_host().poll();
+            if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
@@ -1078,7 +1097,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 char name_buf[128] = {};
                 const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
                 if (idx >= 0) {
-                    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+                    { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
+                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                     CartSource next;
                     if (find_scripts_dir_file(opt.scripts_dir, name_buf, next) ||
                         (!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
@@ -1201,7 +1221,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
-    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
+    { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
+                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         exit_code = 1;
