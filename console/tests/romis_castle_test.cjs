@@ -314,7 +314,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   const junk = (v) => { const b = new Array(32).fill(v); b[0] = 0x524D4301; b[31] = 0; b[31] = jsChecksum(b); return b; };
   const expectClamp = (b) => {
     const o = b.slice(), cap = (i, c) => { if (o[i] < 0 || o[i] > c) o[i] = 0; };
-    o[1] &= 0x7fffff; if (o[1] & (1 << 20)) o[1] |= 1 << 19;
+    o[1] &= 0x7fffffff; if (o[1] & (1 << 20)) o[1] |= 1 << 19;
     if ((o[2] & 7) > 4) o[2] &= ~7;
     if (((o[2] >> 3) & 7) > 4) o[2] &= ~56;
     o[2] &= 0xffff; o[3] &= 0x3fffff; o[4] &= 0x0fffffff;
@@ -329,7 +329,8 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     o[19] &= 0x3f; cap(20, 999999); cap(21, 999999); o[22] = 0;
     if (((o[23] >> 4) & 7) > 4) o[23] &= 15;
     o[23] &= 0x7f;
-    for (let i = 24; i < 31; i++) o[i] = 0;
+    for (let i = 24; i <= 26; i++) o[i] &= 0x7fffffff;      // the wing words C, D and E keep their 31 bits
+    for (let i = 27; i < 31; i++) o[i] = 0;
     return o.slice(0, 31);
   };
   let clampOk = true;
@@ -816,9 +817,9 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
   // the same family never reaches G1 at all (default mode, measured: the farthest room index is 0, G0), so the check above passes on 'none': pin that, so a mash that gets out of G0 is a failure
   // here and the check above starts to measure
   if (!FULL) check(legalStats.farthest === 0 && legalStats.minFeet === 1e9, 'no mash from the title, CONTINUE or the START OVER? prompt leaves G0 (farthest room index ' + legalStats.farthest + ', G1 standing feet y ' + (legalStats.minFeet < 1e9 ? legalStats.minFeet.toFixed(1) : 'none') + ')');
-  // the runs placed at G1's two east doors (measured, default mode: 21 runs each; from feet 40 exactly 1 stands on the plank under the ceiling gap and reaches the Foyer, from feet 120 none)
-  if (!FULL) check(doorStats[40].runs === 21 && doorStats[40].top === 1 && doorStats[40].h0 === 1 && doorStats[120].runs === 21 && doorStats[120].top === 0 && doorStats[120].h0 === 0,
-    'mash from the G1 doors, measured: feet 40 ' + doorStats[40].top + ' of ' + doorStats[40].runs + ' stand on the top plank and ' + doorStats[40].h0 + ' reach the Foyer (pinned 1 and 1); feet 120 ' + doorStats[120].top + ' of ' + doorStats[120].runs + ' and ' + doorStats[120].h0 + ' (pinned 0 and 0)');
+  // the runs placed at G1's two east doors (measured, default mode: 21 runs each; from feet 40 and from feet 120 none stands on the plank under the ceiling gap or reaches the Foyer)
+  if (!FULL) check(doorStats[40].runs === 21 && doorStats[40].top === 0 && doorStats[40].h0 === 0 && doorStats[120].runs === 21 && doorStats[120].top === 0 && doorStats[120].h0 === 0,
+    'mash from the G1 doors, measured: feet 40 ' + doorStats[40].top + ' of ' + doorStats[40].runs + ' stand on the top plank and ' + doorStats[40].h0 + ' reach the Foyer (pinned 0 and 0); feet 120 ' + doorStats[120].top + ' of ' + doorStats[120].runs + ' and ' + doorStats[120].h0 + ' (pinned 0 and 0)');
   console.log('   erase hold: the family\'s longest hold was ' + legalStats.eholdMax + ' of 90 ticks (the confirm needs 90 with no other button)');
   console.log('   margins: ' + legalStats.hubTicks + ' mash ticks spent in the Castle; the farthest room index reached is ' + legalStats.farthest + ' (0 G0, 1 G1, 3 H0); the closest approach to the sealed arch of H0 is ' + (legalStats.closest < 1e9 ? legalStats.closest.toFixed(1) + ' px' : 'never in H0') + '; the dump peaked at ' + S.dumpMax + ' bytes (bound 512)');
 
@@ -1014,17 +1015,13 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     W.wait(10);
     check(chalkGone && W.s.e2k === 0 || W.s.e2k === 0 || [W.s.e0k, W.s.e1k, W.s.e2k, W.s.e3k, W.s.e4k, W.s.e5k].indexOf(4) < 0, 'two sparkles break the chalk wall in the Foyer');
     check((S.slot(4) >> 16 & 1) === 0, 'a broken chalk wall is not written until the next event');
-    // the chalk hid a sealed arch (the chalk way down, sealed until step 2b): UP at it says "SEALED" and goes nowhere
+    // the chalk hid the cellar door (the arch of the Undercroft's Wine Cellar): UP at it goes down to room 11 (U2); the way back to the Foyer is the same arch in U2, tested by the walk test
     check([W.s.e0k, W.s.e1k, W.s.e2k, W.s.e3k, W.s.e4k, W.s.e5k].indexOf(3) >= 0, 'the broken chalk wall shows the hidden arch');
-    W.walkTo(16);
-    W.step(U); W.step(0);
-    check(W.s.hmsg > 0 && W.s.room === 3, 'UP at the chalk arch shows a toast and goes nowhere (room ' + W.s.room + ')');
-    // the west wall of the Foyer is closed behind the chalk (no neighbour is built there): pushing on holds Romi inside the room, on the screen
-    for (let i = 0; i < 120; i++) W.step(L);
-    check(W.s.room === 3 && px(W) >= 8 && W.s.ground === 1, 'behind the broken chalk wall the Foyer is closed: Romi stops at x ' + px(W).toFixed(1) + ' in room ' + W.s.room);
+    // (UP at the arch now goes down to the Wine Cellar: the walk test plays that door; it is not part of the recorded masks here)
+    W.wait(30);
     // the lantern: UP saves (lantern 0, the rooms visited, the chalk), refills the hearts, writes a valid block
-    W.walkTo(40);
-    W.step(U); W.step(0);
+    W.walkTo(42);
+    W.step(U); W.step(0); W.wait(4);
     check(W.s.lit === 1 && W.s.hmsg > 0, 'UP at the lantern lights it');
     const sl = S.slots();
     check((sl[2] & 7) === 0 && (sl[3] & 11) === 11 && ((sl[4] >> 16) & 1) === 1, 'the lantern saves: lantern 0, rooms G0, G1 and H0 visited, the chalk bit (slot 2 ' + sl[2] + ', slot 3 ' + sl[3] + ', slot 4 ' + sl[4] + ')');
@@ -1446,6 +1443,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       // ticks and the room changes on the fifth, so the five are i - 4 .. i for every change i between two hub ticks
       const rooms = [], pend = [];
       S.start(INSTR, { saves: SAVE0 });
+      // (v2 H0 and the draft-3c rooms: the lantern route holds two room flips, the rest of its room changes are doors or ceiling gaps)
       if (route.prompt) for (const m of [0, U, 0, A, 0, D, 0]) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
       for (const m of route.masks) { const d = S.st(m); rooms.push(d.mode === 1 ? d.room : -1); pend.push(d.mode === 1 && d.pend >= 0); }
       const isFlip = new Array(u.length).fill(false), pairs = [];
@@ -1456,7 +1454,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
       const rest = u.filter((x, i) => i !== entryTick && !isFlip[i]);
       const restMax = maxOf(rest), restAt = u.indexOf(restMax);
       console.log('   lantern route ' + u.length + ' ticks: hub-entry tick ' + u[entryTick] + ' units (tick ' + entryTick + '); ' + pairs.length + ' flips, the largest frozen tick at most ' + flipMax + ' units (' + (flipMax * 0.28 / 1000).toFixed(1) + ' ms on wasm2js at 0.28 ms per 1,000); every other tick at most ' + restMax + ' (tick ' + restAt + ', the chalk break, a draw-list rebuild); ticks over 22,000: ' + big.join(' '));
-      check(pairs.length >= 4 && flipMax <= 28000, 'all five frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,000 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
+      check(pairs.length >= 2 && flipMax <= 28000, 'all five frozen ticks of every room flip (found from the room changes) stay at or under the wasm2js 8 ms cutoff of about 28,000 units (' + pairs.length + ' flips, the larger tick ' + flipMax + ')');
       check(restMax <= 28000, 'every other tick of the route except the hub entry stays at or under 28,000 units, about 8 ms on wasm2js (the largest is ' + restMax + ')');
       check(pairs.every((p) => Math.max(...p) - Math.min(...p) <= 10000), 'the five frozen ticks of a flip are within 10,000 units of each other (measured spread at most 8,851; the room is decoded a part per tick, so the ticks cannot be even; ' + pairs.map((p) => p.join('/')).join(' ') + ')');
     }

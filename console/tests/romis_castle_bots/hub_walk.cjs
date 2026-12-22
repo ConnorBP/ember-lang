@@ -13,7 +13,7 @@ function makeWalk(S, repo) {
     const cart = HM.loadCart(repo || REPO_DEFAULT);
     const src = require('fs').readFileSync(path.join(repo || REPO_DEFAULT, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
     const ex = src.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
-    WORLD = new RT.World(cart, ex);
+    WORLD = new RT.World(cart, ex, { all: true });
   }
   const W = { s: null, masks: [] };
   const step = (m) => { W.masks.push(m); W.s = S.st(m); return W.s; };
