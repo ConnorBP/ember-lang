@@ -97,6 +97,9 @@ fn draw_title_overlay() {
         color(MIST);  cursor(36, 65); text("HIGH ");
         color(GLOW);  numz(g_hi1, 6);
     }
+    if (g_old_best > 0) {
+        color(FOG); cursor(24, 78); text("OLD TABLE BEST "); numz(g_old_best, 6);
+    }
 
     // Pulsing Start Prompt
     if ((g_t / 18) % 2 == 0) {

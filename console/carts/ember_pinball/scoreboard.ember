@@ -100,8 +100,9 @@ fn lb_ui_open(score: i64, can_submit: bool) {
     g_lb_can_sub = can_submit && score > 0;
     g_lb_submitted = false;
     g_lb_cur = 0;
+    lb_board("table2");   // the board for the real table model; the old "main" board is left as it was
     if (lb_available() != 0 && lb_status() != 1) {
-        lb_fetch("main");
+        lb_fetch("table2");
     }
     voice(1, 7);
     tone(520, 780, 45);
@@ -122,7 +123,7 @@ fn lb_ui_tick() -> bool {
         return false;
     }
     if (btnp(7) && lb_available() != 0 && lb_status() != 1) {
-        lb_fetch("main");
+        lb_fetch("table2");
         voice(1, 6);
         beep(660, 35);
     }
