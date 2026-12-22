@@ -2228,7 +2228,7 @@ Order from here:
 3. Only then run another review round.
 
 Port of draft 3 (2026-12-22), done on this branch (plan 16 "Port of draft 3"):
-- origin/master merged first; the draft's cart ported with three branch fixes kept (the guard landing delay `GUARD_LAND`, the shorter H1 snail patrols, the cheaper bolt box), the wall fix and its stone test, `PRUNE_N` 24 for the one H2 tick over budget, and the comments trimmed so the cart is 195,508 bytes (pin 196,000).
+- origin/master merged first; the draft's cart ported with three branch fixes kept (the guard landing delay `GUARD_LAND`, the shorter H1 snail patrols, the cheaper bolt box), the wall fix and its stone test, the Banner Hall doorway fix (addendum 4: the pots sleep in the west doorway; draft 3c is the reference), `PRUNE_N` 24 for the one H2 tick over budget, and the comments trimmed so the cart is 195,467 bytes (pin 196,000).
 - The core test was rewritten for the v2 G0, G1 and H0: each old check kept its meaning, and the checks that had gone empty now measure something (the Kite, the pinned hedge window 80 to 94, both G1 doors, five frozen flip ticks).
 - The edge sweep runs in parts a to d plus the modes foes and glide, prints the crossings that cost any heart, and pins that H1 to B2 costs none.
 - The CI job is split into three; no test was cut.

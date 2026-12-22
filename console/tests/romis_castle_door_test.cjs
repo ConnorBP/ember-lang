@@ -10,8 +10,8 @@
 // Checks: no heart lost and no death before the door opens, and none between the door opening and the heart (the reward) being taken; the door opens and the
 // heart is taken in every run; control: the same replay on a bundle with the old position (column 14) loses a heart in at least 20 of the runs.
 // The doorway (2026-12-22): a player who stands still just inside the west door for 0..600 ticks (x 1..8 is where the flip puts Romi) must not lose a heart to a pot
-// that reaches the doorway: the first pot (column 5) hopped at her from tick ~28 (23 of 30 start delays), and the second one (column 18) would have come the same way.
-// Each pot now sleeps while Romi's left edge is west of x 16 (the parameter's high byte; she wakes them by walking out of the doorway); walking into them is still a fight.
+// that reaches the doorway: the first pot (column 5) hopped at Romi from tick ~28 (23 of 30 start delays), and the second one (column 18) would have come the same way.
+// Each pot now sleeps while Romi's left edge is west of x 16 (the parameter's high byte; walking out of the doorway wakes them); walking into them is still a fight.
 // Checks: standing 0..600 ticks, then the walk to the arch (the run player): no heart lost while standing, no death, door opened, at 1 and at 5 hearts;
 // control: the same on a bundle with the pots as in commit 14f4bfb (always awake) loses a heart standing in at least 10 runs. H3's east doorway (to D2) opened with the kit: see the end of this file.
 // ASCII only. Prints "romis_castle_door_test: PASS".
