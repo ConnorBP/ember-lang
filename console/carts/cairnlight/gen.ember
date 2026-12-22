@@ -4,10 +4,10 @@
 // Only integers are used. The world lives in the console (vox_*), never in the cart.
 
 global g_cur_m: i64 = 0;                // the second noise of the column being built (the bare-earth patches use it)
-const ROWS_PER: i64 = 4;
+global g_rows_per: i64 = 4;
 const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
 const GEN_FEATURES: i64 = 9;
-const GEN_TOTAL: i64 = 1 + GEN_ROWS + GEN_FEATURES;   // stage 0 (new world), the rows, the features
+fn gen_total() -> i64 { if (g_world == 0) { return 1 + GEN_ROWS + GEN_FEATURES; } return 1 + 512 + GEN_FEAT_W; }
 
 fn hash2(i: i64, j: i64) -> i64 {
     let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
@@ -64,8 +64,8 @@ fn height_at(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
     let r2: i64 = dx * dx + dz * dz;
     let mut h: i64 = GROUND;
     if (r2 > 1600) { h = GROUND - (r2 - 1600) / 400; }
-    g_cur_m = noise(gb, 18, 3, x, z);
-    h += (noise(ga, 10, 4, x, z) - 128) / 50 + (g_cur_m - 128) / 100;
+    g_cur_m = noise(gb, g_nwb, 3, x, z);
+    h += (noise(ga, g_nwa, 4, x, z) - 128) / 50 + (g_cur_m - 128) / 100;
     if (x >= KNOLL_X - 10 && x <= KNOLL_X + 10 && z >= KNOLL_Z - 10 && z <= KNOLL_Z + 10) { h += dome(x - KNOLL_X, z - KNOLL_Z, 10, 12); }
     if (x >= 92 && x <= 122 && z >= 69 && z <= 99) { h += dome(x - 107, z - 84, 15, 16); }
     if (x >= 36 && x <= 80 && z <= 48) { h += dome(x - 58, z - 26, 22, 20); }
@@ -113,8 +113,8 @@ fn gen_rows(row0: i64) {
     let ga: i64[] = g_na[..];
     let gb: i64[] = g_nb[..];
     let mut x: i64 = row0;
-    while (x < row0 + ROWS_PER && x < WX) {
-        for (let mut z: i64 = 0; z < WZ; z += 1) { gen_column(x, z, height_at(x, z, ga, gb)); }
+    while (x < row0 + g_rows_per && x < g_wx) {
+        for (let mut z: i64 = 0; z < g_wz; z += 1) { gen_column(x, z, height_at(x, z, ga, gb)); }
         x += 1;
     }
 }
@@ -277,13 +277,20 @@ fn gen_step() -> i64 {
     let s: i64 = g_gen;
     g_gen += 1;
     if (s == 0) {
-        vox_new(WX, WY, WZ);
-        vox_box(cell(0, 0, 0), cell(WX - 1, 0, WZ - 1), B_KEEL, 0 - 1);
-        vox_box(cell(0, 1, 0), cell(WX - 1, 5, WZ - 1), B_SLATE, 0 - 1);
+        if (g_world == 0) { g_wx = 128; g_wy = 48; g_wz = 128; g_rows_per = 4; g_nwa = 10; g_nwb = 18; }
+        else { g_wx = 256; g_wy = 64; g_wz = 256; g_rows_per = 1; g_nwa = 18; g_nwb = 34; }
+        vox_new(g_wx, g_wy, g_wz);
+        vox_box(cell(0, 0, 0), cell(g_wx - 1, 0, g_wz - 1), B_KEEL, 0 - 1);
+        vox_box(cell(0, 1, 0), cell(g_wx - 1, 5, g_wz - 1), B_SLATE, 0 - 1);
         return 0;
     }
-    if (s <= GEN_ROWS) { gen_rows((s - 1) * ROWS_PER); return 0; }
-    let f: i64 = s - GEN_ROWS - 1;
+    let rows: i64 = g_world == 0 ? g_wx / g_rows_per : 512;
+    if (s <= rows) {
+        if (g_world == 0) { gen_rows((s - 1) * g_rows_per); } else { gen_rows_w((s - 1) >> 1, (s - 1) & 1); }
+        return 0;
+    }
+    let f: i64 = s - rows - 1;
+    if (g_world != 0) { return gen_feature_w(f); }
     if (f == 0) { build_cairn(); build_hut(); return 0; }
     if (f == 1) { build_giant(); build_stones(); build_jetty(); return 0; }
     if (f == 2) { carve_cave(); build_seat(); return 0; }
@@ -297,6 +304,7 @@ fn gen_step() -> i64 {
 }
 
 fn gen_init_noise() {
+    wide_init_noise();
     for (let mut i: i64 = 0; i < 100; i += 1) { g_na[i] = hash2(i, 1) & 255; }
     for (let mut i: i64 = 0; i < 400; i += 1) { g_nb[i] = hash2(i, 2) & 255; }
 }

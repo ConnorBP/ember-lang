@@ -21,7 +21,7 @@ global g_cl_viol: i64 = 0;
 fn cl_check() {
     if (g_mode == M_LOAD || g_mode == M_TITLE) { return; }
     let mut bad: i64 = 0;
-    if (g_px - 77 < 0 || g_px + 77 >= 128 * 256 || g_pz - 77 < 0 || g_pz + 77 >= 128 * 256 || g_py < 256 || g_py + 434 >= 46 * 256) { bad = 1; }
+    if (g_px - 77 < 0 || g_px + 77 >= g_wx * 256 || g_pz - 77 < 0 || g_pz + 77 >= g_wz * 256 || g_py < 256 || g_py + 434 >= (g_wy - 2) * 256) { bad = 1; }
     let x0: i64 = (g_px - 77 + 4096) / 256 - 16;
     let x1: i64 = (g_px + 76 + 4096) / 256 - 16;
     let y0: i64 = (g_py + 4096) / 256 - 16;
@@ -53,6 +53,7 @@ fn cl_row(z: i64) {
         tracen(s_lo); tracen(s_hi); tracen(w_lo); tracen(w_hi);
     }
 }
+fn cl_top(z: i64) { for (let mut x: i64 = 0; x < g_wx; x += 1) { let y: i64 = top_cell(x, z, g_wy - 3); tracen(y); tracen(vox_get(x, y, z)); } }
 fn cl_dump() {
     tracen(g_cl_viol);
     tracen(g_mode); tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_vy); tracen(g_ground);
@@ -116,16 +117,18 @@ fn tick() {
     if (op == 47) { g_set_view = load(51); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
-    if (op == 12) { cl_dump(); return; }
+    if (op == 12 || op == 60) { if (op == 60) { cl_top(load(51)); } cl_dump(); return; }
     cl_inner();
     cl_check();
     cl_dump();
 }
 `;
-function instrument(src) {
+function instrument(src, world) {
   const i = src.indexOf(HEAD);
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
-  return src.replace(HEAD, 'fn cl_inner() {') + DRIVER;
+  const w = world === undefined ? 0 : world;
+  if (!src.includes('global g_world: i64 = 1;')) throw new Error('cannot find g_world');
+  return src.replace('global g_world: i64 = 1;', 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
 }
 const NDUMP = 37 + 28;
 const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time', 'svstate', 'havesave', 'svok', 'fln', 'lag', 'fall', 'vx', 'vz', 'sprint', 'warm', 'bank', 'where', 'rate', 'hostile', 'peace', 'deaths', 'bundles', 'crated', 'spbad', 'lightviol', 'blows', 'blowmin', 'sow', 'kills', 'made', 'found', 'used', 'bundled', 'day', 'hintseen', 'diff', 'stn', 'aimc', 'spn', 'heaps', 'wood', 'mprog2'];

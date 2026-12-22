@@ -76,6 +76,14 @@ const B_STAIRS: i64 = 36;       // stand-in cubes until shapes exist (plan 4.6)
 const B_HALF: i64 = 37;
 const B_SLATEBRICK: i64 = 38;
 const B_SIGN: i64 = 39;
+const B_MUD: i64 = 40;        // fen ground
+const B_SNOW: i64 = 41;
+const B_ICE: i64 = 42;        // the lake of the Rime in frost; thin ice cracks under a long stand
+const B_SKYIRON: i64 = 43;    // iron that fell from the sky: deep, on the peak and under the Teeth
+const B_SPROUT: i64 = 44;     // a seedling: ripens by the clock into the crop it was sown as
+const B_RIMEKALE: i64 = 45;
+const B_WAYSTONE: i64 = 46;   // marks the old roads; cannot be broken
+const B_SLUICE: i64 = 47;     // the Fen's sluice plug: break it and the pool drains
 // items that are not blocks: they have an id and a picture (registered as blocks for vox_icon and dropped sprites) but are never placed
 const I_FIRST: i64 = 48;
 const I_DOWN: i64 = 48;
@@ -92,7 +100,12 @@ const I_CHITIN: i64 = 58;
 const I_WHET: i64 = 59;
 const I_BUCKET: i64 = 60;
 const I_CLAY: i64 = 61;
-const I_LAST: i64 = 61;
+const I_SEED_A: i64 = 62;     // ashroot seed
+const I_SEED_C: i64 = 63;     // cellarcap spores
+const I_SEED_K: i64 = 64;     // rimekale seed
+const I_SKYIRON: i64 = 65;
+const I_KALE: i64 = 66;       // a cooked-free meal: rimekale, eaten raw
+const I_LAST: i64 = 66;
 
 // ---- textures (0..95): the slot each block uses ----
 const T_TURF_TOP: i64 = 0;
@@ -364,8 +377,10 @@ fn load_looks() {
     load_textures_c();
     load_textures_d();
     load_textures_e();
+    load_textures_f();
     load_blocks();
     load_blocks_b();
+    load_blocks_c();
     load_sprites();
     load_sprites_b();
 }

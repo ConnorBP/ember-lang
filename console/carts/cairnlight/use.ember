@@ -490,8 +490,8 @@ fn regrow_tick() {
     if (g_time < g_sow_t) { return; }
     g_sow_t = g_time + 240;
     for (let mut k: i64 = 0; k < 6; k += 1) {
-        let x: i64 = clamp_i64(cx(g_px) + rnd(41) - 20, 2, WX - 3);
-        let z: i64 = clamp_i64(cx(g_pz) + rnd(41) - 20, 2, WZ - 3);
+        let x: i64 = clamp_i64(cx(g_px) + rnd(41) - 20, 2, g_wx - 3);
+        let z: i64 = clamp_i64(cx(g_pz) + rnd(41) - 20, 2, g_wz - 3);
         sow_at(x, z);
     }
 }

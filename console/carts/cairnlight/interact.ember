@@ -82,7 +82,7 @@ fn free_cell(x: i64, y: i64, z: i64) -> bool {
     return v == B_AIR || v == B_WATER;
 }
 fn fall_check(x: i64, y: i64, z: i64) {
-    if (y < 2 || y > WY - 5) { return; }
+    if (y < 2 || y > g_wy - 5) { return; }
     let id: i64 = vox_get(x, y, z);
     if (!falls(id) || !free_cell(x, y - 1, z)) { return; }
     for (let mut f: i64 = 0; f < 8; f += 1) {
@@ -229,7 +229,7 @@ fn place_target() -> i64 {
     let nx: i64 = (c & 255) + face_dx(f);
     let ny: i64 = ((c >> 8) & 255) + face_dy(f);
     let nz: i64 = ((c >> 16) & 255) + face_dz(f);
-    if (nx < 0 || nx >= WX || nz < 0 || nz >= WZ || ny < 1 || ny > WY - 5) { return 0 - 1; }
+    if (nx < 0 || nx >= g_wx || nz < 0 || nz >= g_wz || ny < 1 || ny > g_wy - 5) { return 0 - 1; }
     let there: i64 = vox_get(nx, ny, nz);
     if (there != B_AIR && there != B_WATER) { return 0 - 1; }
     if (cell_hits_body(nx, ny, nz)) { return 0 - 1; }

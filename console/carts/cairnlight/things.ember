@@ -7,9 +7,9 @@ const HOTBAR: i64 = 8;
 const STACK: i64 = 50;
 const NITEM: i64 = 8;
 
-fn placeable(id: i64) -> bool { return id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT; }
-fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH; }
-fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } return 0; }
+fn placeable(id: i64) -> bool { return id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
+fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
+fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
 // ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
 fn fuel_of(id: i64) -> i64 {
     if (id == B_BOARDS) { return 2400; }
@@ -68,6 +68,19 @@ fn item_name(id: i64) -> i64 {
     if (id == I_WHET) { return text("WHETSTONE"); }
     if (id == I_BUCKET) { return text("BUCKET"); }
     if (id == I_CLAY) { return text("CLAY"); }
+    if (id == B_MUD) { return text("FEN MUD"); }
+    if (id == B_SNOW) { return text("PACKED SNOW"); }
+    if (id == B_ICE) { return text("ICE"); }
+    if (id == B_SKYIRON) { return text("SKY-IRON ORE"); }
+    if (id == B_SPROUT) { return text("SEEDLING"); }
+    if (id == B_RIMEKALE) { return text("RIMEKALE"); }
+    if (id == B_WAYSTONE) { return text("WAYSTONE"); }
+    if (id == B_SLUICE) { return text("SLUICE PLUG"); }
+    if (id == I_SEED_A) { return text("ASHROOT SEED"); }
+    if (id == I_SEED_C) { return text("CELLARCAP SPORE"); }
+    if (id == I_SEED_K) { return text("RIMEKALE SEED"); }
+    if (id == I_SKYIRON) { return text("SKY-IRON"); }
+    if (id == I_KALE) { return text("RIMEKALE LEAF"); }
     return text("?");
 }
 // what a thing is for, in a few words
@@ -92,6 +105,13 @@ fn item_use(id: i64) -> i64 {
     if (id == I_SHARD) { return text("FOR GLASS"); }
     if (id == I_WHET) { return text("USE: SHARPENS TOOLS"); }
     if (id == I_BUCKET) { return text("USE: SCOOP WATER"); }
+    if (id == B_MUD || id == B_SNOW) { return text("BUILD, FILL"); }
+    if (id == B_ICE) { return text("CRACKS UNDER A LONG STAND"); }
+    if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }
+    if (id == I_SEED_C) { return text("SOW IN THE DARK"); }
+    if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
+    if (id == I_SKYIRON) { return text("THE BEST PICK"); }
+    if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
     return text("");
 }
 
@@ -105,6 +125,11 @@ fn hardness(id: i64) -> i64 {
     if (id == B_WOOD) { return 80; }
     if (id == B_LEAF) { return 12; }
     if (id == B_STONE || id == B_TINSTONE || id == B_COPPERSTONE) { return 420; }
+    if (id == B_SKYIRON) { return 600; }
+    if (id == B_MUD || id == B_SNOW) { return 20; }
+    if (id == B_ICE) { return 30; }
+    if (id == B_SPROUT || id == B_RIMEKALE) { return 6; }
+    if (id == B_SLUICE) { return 60; }
     if (id == B_BOARDS || id == B_STAIRS || id == B_DOOR) { return 40; }
     if (id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_BRICKS || id == B_SLATEBRICK) { return 100; }
     if (id == B_KILN || id == B_KILN_LIT) { return 120; }
@@ -116,13 +141,13 @@ fn hardness(id: i64) -> i64 {
 }
 // which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
 fn tool_for(id: i64) -> i64 {
-    if (id == B_TURF || id == B_LOAM || id == B_SAND) { return 1; }
+    if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
     if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
-    if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL) { return 4; }
+    if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
     return 0;
 }
 // the edge of a new tool, in blocks
-fn edge_of(tier: i64) -> i64 { if (tier >= 2) { return 360; } return 120; }
+fn edge_of(tier: i64) -> i64 { if (tier >= 3) { return 700; } if (tier >= 2) { return 360; } return 120; }
 // ticks to break it now, with the right tool from the belt (a dull one works at half speed)
 fn mine_need(id: i64) -> i64 {
     let h: i64 = hardness(id);
@@ -132,7 +157,8 @@ fn mine_need(id: i64) -> i64 {
     let tier: i64 = g_tool[k];
     let mut need: i64 = h;
     if (tier == 1) { need = h / 2; }
-    if (tier >= 2) { need = h / 3; }
+    if (tier == 2) { need = h / 3; }
+    if (tier >= 3) { need = h / 4; }
     if (tier > 0 && g_edge[k] <= 0) { need = need * 2; }
     return max_i64(3, need);
 }
@@ -144,7 +170,10 @@ fn drop_of(id: i64) -> i64 {
     if (id == B_LAMP_OUT) { return B_LAMP; }
     if (id == B_TINSTONE) { return I_TIN; }
     if (id == B_COPPERSTONE) { return I_COPPER; }
-    if (id == B_RUSH_OUT) { return 0; }
+    if (id == B_SKYIRON) { return I_SKYIRON; }
+    if (id == B_SPROUT) { return 0; }
+    if (id == B_RIMEKALE) { return I_KALE; }
+    if (id == B_RUSH_OUT || id == B_SLUICE) { return 0; }
     return id;
 }
 fn drop_count(id: i64) -> i64 {
@@ -240,7 +269,8 @@ fn tool_name(k: i64) -> i64 {
 fn tier_name(t: i64) -> i64 {
     if (t == 0) { return text("HANDS"); }
     if (t == 1) { return text("SLATE"); }
-    return text("BRONZE");
+    if (t == 2) { return text("BRONZE"); }
+    return text("SKY-IRON");
 }
 // the blade's damage: hands 1, slate 2, bronze 3 (a Rimer has 5)
 fn blade_dmg() -> i64 {
@@ -265,9 +295,9 @@ fn tools_dull() -> bool {
 
 // ---- what you can make ----
 // a row is: out, how many, where (0 hands, 1 workstone, 2 hearth, 3 kiln), then three (thing, count) pairs. An out of 200 + 4 * tool + tier is a tool.
-const NREC: i64 = 34;
+const NREC: i64 = 35;
 const RC: i64 = 9;
-const REC: i64[306] = [
+const REC: i64[315] = [
     B_BOARDS, 3, 0,   B_WOOD, 1, 0, 0, 0, 0,
     I_KINDLING, 2, 0,   B_LEAF, 3, 0, 0, 0, 0,
     B_RUSH, 3, 0,   B_REEDS, 2, I_RESIN, 1, 0, 0,
@@ -301,14 +331,15 @@ const REC: i64[306] = [
     B_SLATEBRICK, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
     B_SIGN, 1, 1,   B_BOARDS, 2, 0, 0, 0, 0,
     I_BUCKET, 1, 1,   I_BRONZE, 3, 0, 0, 0, 0,
-    B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0
+    B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0,
+    203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0
 ];
 fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
 fn rec_name(r: i64) -> i64 {
     let o: i64 = rec(r, 0);
     if (o >= 200) {
         let t: i64 = o & 3;
-        if (t == 0) { text("SLATE "); } else { text("BRONZE "); }
+        if (t == 1) { text("SLATE "); } else if (t == 2) { text("BRONZE "); } else { text("SKY-IRON "); }
         return tool_name((o - 200) >> 2);
     }
     return item_name(o);

@@ -266,7 +266,7 @@ fn draw_loading() {
     color(C_STEEL);
     rectb(40, 82, 80, 8);
     color(C_AMBER);
-    rect(42, 84, (min_i64(g_gen, GEN_TOTAL) * 76) / GEN_TOTAL, 4);
+    rect(42, 84, (min_i64(g_gen, gen_total()) * 76) / gen_total(), 4);
 }
 
 fn draw_title() {

@@ -13,6 +13,7 @@ const M_SLEEP: i64 = 8;     // the night passes
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
+global g_world: i64 = 1;    // 0 SMALL ISLE (the meadow island), 1 WIDE ISLAND, 2 BUILDER (the wide island's land, every block, no cold, flying)
 global g_na: i64[100];
 global g_nb: i64[400];
 

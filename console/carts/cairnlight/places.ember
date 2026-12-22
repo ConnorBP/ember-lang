@@ -1,9 +1,9 @@
 // CAIRNLIGHT - where things are. One table of authored places, used by the world builder, the goal marker and the tests.
 // Positions are block cells (x east, z south, y up). The island is 128 x 48 x 128; the sea level is 14 (water fills cells 0..13).
 
-const WX: i64 = 128;
-const WY: i64 = 48;
-const WZ: i64 = 128;
+global g_wx: i64 = 128;
+global g_wy: i64 = 48;
+global g_wz: i64 = 128;
 const SEA: i64 = 14;        // the sea fills cells up to SEA - 1
 const GROUND: i64 = 17;     // the meadow: its top face is at y = 17, so a body stands at y = 17
 const LAKE_TOP: i64 = 16;   // the lake fills cells up to LAKE_TOP - 1; its shore is level with the water

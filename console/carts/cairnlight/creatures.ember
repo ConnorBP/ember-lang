@@ -150,9 +150,9 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     let r: i64 = rmin + rnd(rmax - rmin + 1);
     let x: i64 = cx(g_px) + (icos(a) * r) / 16384;
     let z: i64 = cx(g_pz) + (isin(a) * r) / 16384;
-    if (x < 2 || z < 2 || x > WX - 3 || z > WZ - 3) { return 0 - 1; }
-    let y: i64 = top_cell(x, z, 45);
-    if (y < 2 || y > 44) { return 0 - 1; }
+    if (x < 2 || z < 2 || x > g_wx - 3 || z > g_wz - 3) { return 0 - 1; }
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    if (y < 2 || y > g_wy - 4) { return 0 - 1; }
     let below: i64 = vox_get(x, y, z);
     if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return 0 - 1; }
     return cell(x, y + 1, z);
@@ -227,8 +227,8 @@ fn spawn_tick() {
 fn spawn_cave_spot() -> i64 {
     let a: i64 = rnd(4096);
     let r: i64 = 14 + rnd(17);
-    let x: i64 = clamp_i64(cx(g_px) + (icos(a) * r) / 16384, 2, WX - 3);
-    let z: i64 = clamp_i64(cx(g_pz) + (isin(a) * r) / 16384, 2, WZ - 3);
+    let x: i64 = clamp_i64(cx(g_px) + (icos(a) * r) / 16384, 2, g_wx - 3);
+    let z: i64 = clamp_i64(cx(g_pz) + (isin(a) * r) / 16384, 2, g_wz - 3);
     let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
     for (let mut y: i64 = y0; y > 5; y -= 1) {
         if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
@@ -267,12 +267,12 @@ fn spawn_peaceful() {
     if (c_count_kind(K_MOSS) == 0) {
         if (g_ms_tame != 0) { c_add(K_MOSS, g_px + 400, g_py, g_pz + 400); }
         else if (abs_i64(cx(g_px) - KNOLL_X) < 40 && abs_i64(cx(g_pz) - KNOLL_Z) < 40) {
-            c_add(K_MOSS, (KNOLL_X + 3) * 256 + 128, (top_cell(KNOLL_X + 3, KNOLL_Z, 45) + 1) * 256, KNOLL_Z * 256 + 128);
+            c_add(K_MOSS, (KNOLL_X + 3) * 256 + 128, (top_cell(KNOLL_X + 3, KNOLL_Z, g_wy - 3) + 1) * 256, KNOLL_Z * 256 + 128);
         }
     }
     // the Toll of the standing stones
     if (c_count_kind(K_TOLL) == 0 && g_time >= g_toll_gone && abs_i64(cx(g_px) - STONES_X) < 48 && abs_i64(cx(g_pz) - STONES_Z) < 48) {
-        c_add(K_TOLL, (STONES_X + 3) * 256 + 128, (top_cell(STONES_X + 3, STONES_Z + 1, 45) + 1) * 256, (STONES_Z + 1) * 256 + 128);
+        c_add(K_TOLL, (STONES_X + 3) * 256 + 128, (top_cell(STONES_X + 3, STONES_Z + 1, g_wy - 3) + 1) * 256, (STONES_Z + 1) * 256 + 128);
     }
 }
 
