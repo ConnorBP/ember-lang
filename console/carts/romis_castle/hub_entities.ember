@@ -47,6 +47,7 @@ fn hub_spawn_entities(r: i64) {
         hub_spawn_one(tbl, i, n);
         n += 1;
     }
+    g_hub_nent = n;
     let bl: i64[] = g_hub_bl[..];
     for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
 }

@@ -2825,6 +2825,7 @@ global g_hub_kb_dir: i64 = 0;
 global g_hub_inv: i64 = 0;
 global g_hub_cd: i64 = 0;
 global g_hub_cast_t: i64 = 0;
+global g_hub_nent: i64 = 0;      // the entities of the room (slots 0..n-1 are used: the foe and bolt loops stop there)
 global g_hub_hp: i64 = 3;
 global g_hub_safe_x: i64 = 0;     // the room's safe point, px
 global g_hub_safe_y: i64 = 0;
@@ -3124,6 +3125,7 @@ fn hub_spawn_entities(r: i64) {
         hub_spawn_one(tbl, i, n);
         n += 1;
     }
+    g_hub_nent = n;
     let bl: i64[] = g_hub_bl[..];
     for (let mut i: i64 = 0; i < 3; i += 1) { bl[i] = 0; }
 }
@@ -3498,18 +3500,25 @@ fn hub_foe_damage(i: i64) {
 // does a sparkle bolt at pixel (bx, by) travelling bdx hit a foe? A Thimble Guard's shield blocks every bolt (from any side, at any height) except in the
 // GUARD_OPEN ticks after its thrust. A hit foe takes 1 damage and the bolt is spent; a blocked bolt is spent with a clink.
 fn hub_bolt_foes(bx: i64, by: i64, bdx: i64) -> bool {
+    // only the kinds and the rows are looked at here (a bolt is stepped every tick it flies, so this frame is kept small); the box test is its own function for a foe on the bolt's row
     let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
     let ey: i64[] = g_hub_ey[..];
-    let ew: i64[] = HUB_EW[..];
-    let eh: i64[] = HUB_EH[..];
-    for (let mut j: i64 = 0; j < 6; j += 1) {
+    for (let mut j: i64 = 0; j < g_hub_nent; j += 1) {
         let k: i64 = ek[j];
         if (k != EK_DUST && (k < EK_SNAIL || k > EK_MOTH)) { continue; }
-        let enx: i64 = ex[j] >> 8;
-        if (bx >= enx && bx < enx + ew[k] && by >= ey[j] && by < ey[j] + eh[k]) { hub_bolt_hit(j, k); return true; }
+        let dy: i64 = by - ey[j];
+        if (dy < 0 || dy >= 12) { continue; }
+        if (hub_bolt_box(j, k, bx, by)) { hub_bolt_hit(j, k); return true; }
     }
     return false;
+}
+
+// is the bolt at pixel (bx, by) inside the box of foe j (kind k)?
+fn hub_bolt_box(j: i64, k: i64, bx: i64, by: i64) -> bool {
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    let enx: i64 = ex[j] >> 8;
+    return bx >= enx && bx < enx + HUB_EW[k] && by < ey[j] + HUB_EH[k];
 }
 
 // a bolt meets foe j: a Guard takes it only while open (I1), a Rattlekey in the air glances it off, anything else takes 1 damage
@@ -3826,7 +3835,7 @@ fn hub_enemies_tick() {
     let ez: i64[] = g_hub_ez[..];
     let eyf: i64[] = g_hub_eyf[..];
     let ew: i64[] = g_hub_ew[..];
-    for (let mut i: i64 = 0; i < 6; i += 1) {
+    for (let mut i: i64 = 0; i < g_hub_nent; i += 1) {
         let k: i64 = ek[i];
         if (k == EK_NONE) { continue; }
         if (k == EK_DUST) { hub_walk_step(i, DUST_V, 8, 8, ex, ey, ev, ep); }
