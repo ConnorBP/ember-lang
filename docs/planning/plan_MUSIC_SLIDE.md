@@ -156,6 +156,14 @@ A continuation calls `stop(t)` with a later time, so it is never counted as a st
   - `4.~~7` is rejected by V2 (the first `~` is not before a note).
   - `-~4` is rejected by V1.
   - A row ending in `~` is valid when its first step is a degree: the slide happens on the loop.
+- **A tie:** `~` into the same degree (`7......~7.......`) is a legal slide with `f0 == f1`. The voice continues
+  with no attack and no pitch change, so a tone can sound longer than one note's 16-step and 2,000 ms cap. The
+  title's long tones use this (12.2).
+- **The 2-second limit on slurring onward:** HOLD is set only when the departing note's unclamped length
+  `r * tps * 50 / 3 - 20` is 2,000 ms or less (4.2). Its record `ms` is clamped to 2,000, so a longer note's held
+  voice would time out before the next onset. Examples: 16 steps at tps 8 is 2,113 ms, and 14 steps at tps 9 is
+  2,080 ms. A slower `music_tempo` (Cinder Run's slow motion) reaches the limit with fewer steps. Such a `~` plays
+  as a plain note change: no HOLD, so no slide.
 
 ### 3.2 Header words
 
@@ -242,6 +250,7 @@ mu_lead(sv, ch, run_r, run_last):              // ch = this step's lead byte (va
         f    = mhz(tm + mdeg(md, d))
         ms   = mu_ms(run_r)                    // run counts '.' and '~', skips '|', caps at 16 (unchanged arithmetic)
         hold = run_r >= 2 && run_last == '~'   // run_last: the byte of the note's final step
+               && run_r * eff_tps * 50 / 3 - 20 <= 2000   // 3.1: the clamped ms must still reach the next onset
         sl   = m.ls_slur && m.ls_tie
         g    = sl ? min(sv.glide, ms) : 0
         vib  = (S7) sv.vibrato > 0 && ms >= 300 ? sv.vibrato : 0
@@ -285,6 +294,7 @@ mu_lead(sv, ch, run_r, run_last):              // ch = this step's lead byte (va
 | `music_pause` during the hold | No steps until resume | The hold times out; after resume the SLIDE finds no voice and plays an attacked note gliding from `f0` (D6) |
 | Lead lane or music volume 0 for the HOLD or the SLIDE | That record is missing | A missing HOLD means the SLIDE falls back (D6); a missing SLIDE means the hold times out (D5) |
 | `music_tempo` slows the music during the hold, so the next onset comes after `ms + 60` | Both | Hold timeout, then the fallback |
+| The departing note is longer than 2,000 ms unclamped (3.1) | No HOLD, so no SLIDE | A plain note change. Ties (`~` into the same degree) avoid it |
 | Web: Music switch off (option B drops music), Sound muted, a muted lane in the audition | Not played | As volume 0 |
 | Web default timing (`now + 12 ms` per drain): a stall delays the continuation past the deadline, or a tick batch brings it early | Both | Late: the fallback re-attacks. Early: cancel-and-hold keeps a running glide continuous. Firefox (plain cancel) can blip the pitch for the early part (risk R1) |
 | The held voice is stolen (a ninth voice) | Both | Fallback |
@@ -445,16 +455,29 @@ The same semantics, applied when the record's target sample is reached (`start_v
   6. a HOLD with no continuation (the timeout);
   7. a continuation with a peak change (vol 8 -> 12);
   8. a SLIDE with another wave (fallback);
-  9. (S7) a triangle 600 ms at vibrato 25, and a 2-note slur with vibrato.
+  9. (S7) a triangle 600 ms at vibrato 25, and a 2-note slur with vibrato;
+  10. a tie (`f0 == f1`, glide 60) across 3 records of 1,500 ms each.
 
   Add a 30 s slide stream from the new Cinder Run chase (S8) to the stream checks.
+- **Alignment per record, not per probe.** NAP 5.1 opens each probe's window at its first start sample, but a slide
+  probe has several records, and the two engines' grids drift apart by up to 127 frames per record. Native uses
+  exact tick offsets, the web 128-frame quanta: at 20 cents/ms (an octave over 60 ms) that is up to about 55 cents.
+  So every pitch-track and joint window is opened at **that record's own start sample in each engine**:
+  - **native:** the scheduler's target for the record's tick, `anchor + tick_offset(tick - anchor tick)`;
+  - **web:** `ceil((currentTime at that tick's play() + 0.012) * sr)`, taken from the render's play log.
+
+  A continuation never calls `start()`, so the `starts` log has no entry for it. `web_render_page.js` must log the
+  `currentTime` of every `play()` call (NAP 1.5 already proposes this). The reference stores the web start sample
+  of every record next to its numbers.
+- **A separate reference file.** The slide numbers go in a new generated `console/tests/audio_parity_slide_ref.inc`
+  (made by `compare.cjs ref --slides`). `audio_parity_ref.inc` is not regenerated, so "the existing numbers are
+  unchanged" does not depend on today's Chromium reproducing the old renders.
 - **Pitch-track metric** (`dsp.cjs` and the C++ `audio_metrics.hpp`, the same algorithm):
   - rising zero crossings, linearly interpolated, of the pre-compressor tap;
   - one period estimate per crossing;
   - resampled on a 2 ms grid from the probe's own start sample (NAP 5.1 alignment), as cents relative to `f1`.
 
-  `compare.cjs ref` writes the tracks for the slide probes into `audio_parity_ref.inc`. The existing reference
-  numbers must not change: the diff only adds lines.
+  `compare.cjs ref --slides` writes the tracks for the slide probes into `audio_parity_slide_ref.inc`.
 - **Checks in `audio_parity_test.hpp`** (native against Chromium, at 44.1 and 48 kHz, each engine aligned at its own
   start sample):
 
@@ -490,15 +513,22 @@ The same semantics, applied when the record's target sample is reached (`start_v
   `~` that breaks V1 or V2 becomes `.`. `parseText` and `validate` still reject such rows in typed text.
 - `validate` gains V1, V2, T24 and T25 with the parser's exact messages.
 - `clone`, `tuneSig` and the section copy carry `glide`/`vibrato`.
+- So does `ide_music.js`'s own `tuneText(t)` signature (line 170), which decides whether an edit is committed.
+  Without it, a Glide field change is dropped.
 
 **Unchanged:**
 - The generator (`generate`, presets, re-roll's lead generator: no `~`, no words). Every `printFnv`/`eventsFnv`
   golden and preset pin stays.
 - `planInsert` and its cases.
 
-**Docs** (the cart API reference has no new native, so the natives table is unchanged):
-- `docs/guide/40-console/00-ember-pocket.md` "### Music": the lead row in the lane table gains `~`; the header
-  table gains `glide` (and `vibrato`); add a short "Smooth leads" paragraph with a 2-bar example.
+**Docs.** There is no new native, so no row is added to the natives table. These places describe the tune text and
+are updated:
+- `docs/guide/40-console/00-ember-pocket.md`:
+  - the `music(tune)` row of the API table (line 312, "a header line, up to four lanes ...") mentions the slur mark;
+  - "### Music": the lead row in the lane table gains `~`, and the header table gains `glide` (and `vibrato`). Add
+    a short "Smooth leads" paragraph with a 2-bar example, the tie, and the 2-second rule;
+  - the lane description at line 682.
+- `web/console/editor.js` line 54, the `music` hint, when it lists the tune text's parts.
 - `docs/guide/40-console/10-dynamic-audio.md`: the header settings and lane notation tables, plus a section "Smooth
   leads: slides and vibrato". It shows a before/after lead (detached eighths against a phrased, slurred line), the
   2-step rule, the glide clamp and the timeout behaviour.
@@ -512,12 +542,12 @@ The same semantics, applied when the record's target sample is reached (`start_v
 |---|---|---|---|
 | T1 | **Old carts unchanged.** New `sec_music_streams` in `console/tests/console_headless_test.cpp`, pins in `console/tests/music/cart_audio_pins.txt` (committed in S0, on master's code) | For every embedded cart: 3,600 ticks of the pinned `scripted` mask (START at 30, then the presses `music_kit_test` `shipped_carts` uses). FNV-1a of the music records (`t,field0,f0,f1,ms,vol` lines, `console_run --audio`'s summary format) and of the cart records separately, equal to the pins. If the suite slows by more than 10 s, use 1,800 ticks | Any change to a flagless record (for example a mutant that ORs `kAudioHold` into every lead record, or counts `~` wrongly) fails a pin. Only `cinder_run`'s line changes, in S8, with its reason in the commit |
 | T2 | Existing pins: `music_kit_test` `module_equal` (22 pinned streams), `format`/`presets` (`printFnv`), `audio_test` (node-call logs), `player_identity` | Unchanged, byte for byte | These are existing pins |
-| T3 | **Slide records.** `sec_music` (core) and `music_kit_test` `slide_records` (twin and module) | A hand-written 2-bar tune (`lead 0.....~4...1.0.-\|--3.5..~8.......`, glide 50, tps 6) gives the hand-computed record list: HOLD on 0 and 5, SLIDE on 4 and 8 with `f0` the previous pitch, glide `min(50, ms)`, and `ms` unchanged. The same tune with `~` turned into `.` gives the same records with flags 0 and `f0 == f1` | Treating `~` as `.` fails the first list. Dropping HOLD's look-ahead fails the HOLD bits |
+| T3 | **Slide records.** `sec_music` (core) and `music_kit_test` `slide_records` (twin and module) | A hand-written 2-bar tune (`lead 0.....~4...1.0.-\|--3.5..~8.......`, glide 50, tps 6) gives the hand-computed record list: HOLD on 0 and 5, SLIDE on 4 and 8 with `f0` the previous pitch, glide `min(50, ms)`, and `ms` unchanged. The same tune with `~` turned into `.` gives the same records with flags 0 and `f0 == f1`. A tie (`~` into the same degree) gives SLIDE with `f0 == f1`. A slur off a 16-step note at tps 8 (2,113 ms unclamped) gives no HOLD and no SLIDE; the same at tps 6 (1,580 ms) gives both | Treating `~` as `.` fails the first list. Dropping HOLD's look-ahead fails the HOLD bits. Dropping the 2-second rule fails the tps 8 case |
 | T4 | **Core against twin with slides.** `music_kit_test` `module_equal`, a new set | 40 random tunes: generator output plus a seeded pass that places `~` at valid positions and draws glide 0..300. Edge texts: a slur across `\|`; across the loop wrap; at the 16-step cap; into a section switch (quantized and immediate) and an `order` advance; into a varied bar (each of the 5 modes); through `music_tempo`, `music_lane(0, 0)`, `music_pause`, `music_stop` and a cue; a queued tune. Equal streams per tick, both call styles | Removing the twin's slide logic, or the core's, gives a mismatch |
 | T5 | Parse rejects, both parsers | T24, T26 and T27 with exact strings and positions (a `~` after `-`, at the row start, `~~`, past 15 holds, before `-` or `.`, at the row end before a non-degree first step, in a section, in bass/arp/drums); T11 and T22/T23 updated | These are pins of messages |
 | T6 | Round trip (`music_kit_test` `format`, `parse_text`) | `printText(parseText(x))` for slide tunes, sections with inherited, overridden and default-equal glide, and `vibrato`; old tunes print byte-identically | Dropping or always printing the glide word fails |
 | T7 | **Web synth.** `audio_test.cjs` `slides`, with `fake_audio.cjs`: cancel-and-hold present, and absent | A continuation creates no oscillator or gain; it calls hold, `setValueAtTime(f0, t)` and `exponentialRampToValueAtTime(f1, t + G)` on the frequency, the gain hold and re-schedule, and a later `stop(t)` (not counted as a steal); it moves the voice to the newest position. A HOLD voice stops at `holdEnd + 0.05`. The fallback creates a voice with an attack and a glide of `G`, not `dur`. A wave mismatch falls back. The voice count does not grow over a 16-note slur | Decoding flags as plain fails every assertion. The T2 pins prove the plain path |
-| T8 | **Native synth.** `pocket_audio_test.cpp` `slide_tests`, master stage off where a test reads raw voices | (a) **no retrigger:** 1 ms RMS across each joint ≥ 0.8 × the held RMS; (b) **phase continuity:** for a triangle joint at a phase far from 0, max \|Δx\| across the joint ≤ 1.5 × the steady max; (c) **glide curve:** the log2 frequency against time is linear within 10 cents; (d) **glide time:** within 5 cents of `f1` from `t + G` (±1 ms) and not before `t + G − 2 ms`; (e) **hold timeout:** no energy after `ms + 95 ms` for an uncontinued HOLD; (f) **fallback:** the first 2 ms RMS < 0.5 × steady (an attack is present) and the glide is present; (g) the continued voice is the last steal victim; (h) the manual bit-exact gate of section 7 | Restarting the envelope fails (a). Resetting `vri` fails (b). A linear-Hz glide fails (c): 102 cents off at an octave's midpoint. Ignoring the glide clamp or time fails (d). Ignoring HOLD fails (a) and (e) |
+| T8 | **Native synth.** `pocket_audio_test.cpp` `slide_tests`, master stage off where a test reads raw voices | (a) **no retrigger:** 1 ms RMS across each joint ≥ 0.8 × the held RMS; (b) **phase continuity:** for a triangle joint at a phase far from 0, max \|Δx\| across the joint ≤ 1.5 × the steady max; (c) **glide curve:** the log2 frequency against time is linear within 10 cents; (d) **glide time:** within 5 cents of `f1` from `t + G` (±1 ms) and not before `t + G − 2 ms`; (e) **hold timeout:** no energy after `ms + 95 ms` for an uncontinued HOLD; (f) **fallback:** the first 2 ms RMS < 0.5 × steady (an attack is present) and the glide is present; (g) the continued voice is the last steal victim; (h) the manual bit-exact gate of section 7; (i) **tie:** a 3-record tie at `f0 == f1` keeps the level within 0.8 of held at both joints, with a constant pitch | Restarting the envelope fails (a). Resetting `vri` fails (b). A linear-Hz glide fails (c): 102 cents off at an octave's midpoint. Ignoring the glide clamp or time fails (d). Ignoring HOLD fails (a) and (e) |
 | T9 | **Web/native parity** (section 9, L1-L5) | Native against Chromium on the slide probes | Native with flags masked fails L1, L3 and L4 |
 | T10 | **The tool.** `music_ui_test.cjs` and `music_kit_test` `edits` | The Slide tool toggles `~`; it refuses a 1-step predecessor with the message; `fixSlides` repairs after an erase, a paint and a re-roll; the readout text; a connector is drawn (the fake canvas call log); the Glide field writes the header word | Removing the tool or `fixSlides` fails |
 | T11 | Docs | `embed_console_docs.cjs --check`. The guide's slide example parses: add it to the docs example check that `docs_ui_test.cjs`/`music_kit_test` already run, or to `parse_text` | An example that does not parse fails |
@@ -563,6 +593,10 @@ The chords stay (chase `01063410`: Em F Em D Am B° F Em).
   has rests, and the slides are on climaxes. It must be heard as the chase theme at a higher intensity.
 - **Title** (D phrygian, pulse, tps 9) states the hook slowly, in half and whole notes, with slides between long
   tones. The title then previews the chase theme, which gives the game one melodic identity.
+  - At tps 9 a note that slurs onward may last at most 13 steps (1,930 ms). Longer tones are written as ties,
+    `~` into the same degree (3.1).
+  - In the chase under slow motion, a long note that slurs onward plays as a plain change when its unclamped
+    length passes 2 s. That is acceptable: it only happens in slow motion.
 - **Grammar illustration** (chase bars 1-2, not the final music):
 
   ```
@@ -663,7 +697,7 @@ The house gates apply to every stage that names them:
 | S2 | **Twin:** `parseText`, `validate`, `printText`, `clone`/`tuneSig`, `createVaryPlayer` lead emitter and resets, `varyBar` post-pass, the `simulate` predicate, `scanVoices`; T3-T6 | `music_kit.js`, `music_model.cjs`, `music_kit_test.cjs` | Web gate (T2 pins unchanged; `createPlayer` hash unchanged) |
 | S3 | **Web synth** (section 6); T7 | `audio.js`, `fake_audio.cjs`, `audio_test.cjs`, `app.js` (comment) | Web gate (`audio_test` pins unchanged) |
 | S4 | **Native synth** (section 7); T8; the bit-exact `cmp` gate | `pocket_audio.hpp`, `pocket_audio_dsp.hpp`, `pocket_sdl.cpp`, `pocket_audio_test.cpp` | Native tests; the `cmp` gate recorded in 17 |
-| S5 | **Parity** (section 9): slide probes, the pitch metric, the regenerated reference (additions only), L1-L4 and the control, `web_port.hpp`, the harness re-check | `probe_stream.cjs`, `compare.cjs`, `dsp.cjs`, `audio_metrics.hpp`, `audio_parity_test.hpp`, `audio_parity_ref.inc`, `web_port.hpp` | Native tests; the manual re-check recorded |
+| S5 | **Parity** (section 9): slide probes, the pitch metric, per-record alignment (and the web play log), the new slide reference, L1-L4 and the control, `web_port.hpp`, the harness re-check | `probe_stream.cjs`, `compare.cjs`, `dsp.cjs`, `web_render_page.js`, `audio_metrics.hpp`, `audio_parity_test.hpp`, new `audio_parity_slide_ref.inc`, `web_port.hpp` | Native tests; the manual re-check recorded |
 | S6 | **Tool and docs** (section 10); T10, T11 | `ide_music.js`, `music_kit.js`, `console.css`, `music_ui_test.cjs`, the two guide pages, `ide_docs_data.js`, `plan_MUSIC_KIT.md` notes | Web gate (the `embed_console_docs` check) |
 | S7 | **Vibrato** (section 8) across every layer, with its tests, probes and docs. Its own commits | All of the above, as needed | Web rebuild and restamp; web gate; native tests |
 | S8 | **Cinder Run** (section 12): compose, bundle, renders, the user's listening, T1's `cinder_run` pin, results; tick ROADMAP and TODO | `cinder_run/audio.ember`, `cinder_run.ember`, `cart_audio_pins.txt`, plan 17 | Web rebuild and restamp; web gate; native tests; the user's verdict |
