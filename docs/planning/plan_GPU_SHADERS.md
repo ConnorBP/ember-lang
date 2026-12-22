@@ -85,7 +85,7 @@ empty 4x4x4 blocks makes the typical frame a little slower and the slow ones fas
 
 ### 1.1 Cairnlight: further and better lit
 
-Today the game draws 160x72 on the CPU at a view distance of 16, 20 or 24, with one brightness for each cell corner, a flat sky and nothing that casts a shadow. Round 2 of the proof
+Today the game draws 160x72 on the CPU at a view distance of 16, 20 or 24, with light blended between cells only near the eye, a sky of two colours and nothing that casts a shadow. Round 2 of the proof
 (`tools/gpu_proof/light_frag.inc`) adds each part of a better light behind its own switch. For three places: today's light at distance 16, then all parts at distance 32 at noon, in the evening and at night.
 
 ![the light by the hour](gpu_shaders/lights.png)
@@ -627,7 +627,6 @@ a cart's shader runs twice in one session, that cart's shaders run on the CPU, a
 | The game sees nothing: a cart that hashes `pget`, units and `zhidden` gives one value with GPU, on the CPU and headless | let `pget` read the merged picture |
 | Distances: sprites under `away` before, inside and behind a hill, and `vox_spr` against today's CPU picture | compare the wrong way round |
 | Array changes: random writes through slices and functions, then GPU texture against the array | skip one 64-byte block in the comparison; skip one of the three copies |
-| Look B: equal to today's at scales 2 to 6 | shift the gap by one pixel |
 | Calm: a shader that alternates black and white brightens no faster than `cls` doing the same | apply gain 1 |
 | Context loss, forced with `WEBGL_lose_context`: the picture returns, equal | do not resend the arrays |
 | Hostile: 5,001 steps, doubling helpers, deep nesting, index -1 and 2^31, `INT_MIN / -1`; the largest legal shader at 8 calls | raise the limit and see the test's clock fail |
@@ -641,7 +640,7 @@ Continuous integration uses Mesa's software renderer (`EMBER_REQUIRE_GL=1`, as t
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.
 - **Vertex shaders, triangles, compute, shaders that write a picture for the next shader.** `pget` and arrays cover the console's needs.
-- **Jumping over empty blocks in `walk`.** It needs a second texture kept in step, and in round 1 it helped only the slowest frames, from distance 48 on.
+- **Jumping over empty blocks in `walk`.** It needs a second texture kept in step, and in round 1 it helped only the slowest frames (p95 at distance 32: 6.3 against 7.4 ms).
 - **Arrays of structs** in a shader, except `vec2` and `vec3`. Use one array for each field.
 - **`while`**, `f64`, 64-bit whole numbers, and extra arguments to `shade` (globals do that).
 
