@@ -1,5 +1,6 @@
 // aot_instance.cpp - runs the generated filter code (see ember_aot.cpp). No executable memory is ever made:
 // the code lives in the plugin's own code section, and the per-instance table points it at its data.
+#include <optional>
 #include "aot_info.hpp"
 
 #include "context.hpp"
@@ -72,7 +73,8 @@ Instance::~Instance() {
 
 bool Instance::call(int slot, std::int64_t a, std::int64_t b, std::int64_t budget, std::int64_t* result) noexcept {
     if (!ctx_ || slot < 0 || std::size_t(slot) >= info_->slot_count || !dispatch_[slot]) return false;
-    ember::ext_audio::ScopedContextGuard guard(reinterpret_cast<const ember::ext_audio::AudioContext*>(a));   // natives refuse any other ctx
+    std::optional<ember::ext_audio::ScopedContextGuard> guard;
+    if (!trusted_) guard.emplace(reinterpret_cast<const ember::ext_audio::AudioContext*>(a));   // natives refuse any other ctx
     ctx_->budget_remaining = budget;
     ctx_->call_depth = 0;
     ctx_->last_trap = ember::TrapReason::None;

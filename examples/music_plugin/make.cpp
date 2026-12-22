@@ -37,7 +37,7 @@ int degOf(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 
 struct Maker::Impl {
     fp::aot::Instance inst;
-    Impl() : inst(kAot_music_gen) {}
+    Impl() : inst(kAot_music_gen) { inst.trusted(); }
 };
 
 Maker::Maker() : d_(new Impl) {}

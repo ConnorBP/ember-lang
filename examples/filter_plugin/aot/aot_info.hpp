@@ -58,6 +58,7 @@ public:
     void reset() noexcept;               // back to the start values of the globals
     int lastTrap() const noexcept;
     const FilterInfo& info() const noexcept { return *info_; }
+    void trusted() noexcept { trusted_ = true; }   // a program of our own (Hearthbox's generator) that hands in its own buffer, not an audio context
 
 private:
     bool call(int slot, std::int64_t a, std::int64_t b, std::int64_t budget, std::int64_t* result) noexcept;
@@ -67,6 +68,7 @@ private:
     ember::context_t* ctx_ {nullptr};
     unsigned char* globals_ {nullptr};
     void** dispatch_ {nullptr};
+    bool trusted_ {false};
 };
 
 // The four built-in filters, in the order the plugin lists them.
