@@ -2659,3 +2659,14 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## GLASSKEY HALL: Romi Tale 2, a Rhythm Game (user-requested 2026-12-22, built breadth first)
+
+The user asked for the Romi games to start in parallel and for the whole game first, detail later. GLASSKEY HALL (`console/carts/glasskey_hall/`, plan `plan_ROMIS_CASTLE.md` section 3) is complete from the title to the ending: four songs (Candlestep 100 BPM, Ink and Glass 112, Turret Reel 128, Hush Nocturne 150) that unlock in order, a story card before the first song and after each of the first three, and an ending scene after song 4.
+
+- **Play.** Four lanes (LEFT, DOWN, B, A; SELECT swaps B and A). Press the lane when an ink key meets the line, never touch a glass key, hold a long key until its tail. Harmony is a window of the last 20 judgements; if it holds too few hits the hall falls silent. Three panes; the third crack shatters. Stars: 1 clear, 2 at 80% accuracy, 3 at 95% with no cracks.
+- **Timing.** The cart counts ticks from the `music()` call and judges at `step * tps + OFFSET`; `music_pos` is never used (it reports a tick late). The test proves the lead onsets in the audio stream land exactly there, also across a pause. OFFSET (-12..+12) is on the options screen with a metronome.
+- **Charts** are generated from the tunes by `tools/romi_chart_draft.cjs` into `charts_data.ember` and linted (R1..R10). They load one lane row a tick (worst tick about 48k units).
+- **Save** is its own 32-slot block with a checksum (slots 54..57 stay the test harness's). No global scoreboard (local bests only).
+- **Test** `console/tests/glasskey_hall_test.cjs` (wave 3 of `tools/check_console_web.sh`): lints, exact-timing proof, a scripted NEW GAME to ending run (18,718 ticks, 5.2 minutes, 3 stars each), controls, 108,000 random ticks, save across restart, budget replay at the real limits.
+- **Polish later:** song 1 is sparse (82 keys); more drum keys and pattern variety per song; hand-tuned charts instead of the draft policy; a longer story and a nicer ending picture; Romi poses and a boss-like backdrop per song; more hint wording; the handheld listening check of the OFFSET default.

@@ -373,3 +373,4 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 - *Ghost Replays & Daily Challenge Seed* (`day_seed()` / `"daily"` boards / compact input-log replay sharing): saved as a future option only — do not plan or add new cart-wide APIs unless explicitly requested.
 - *Hardware-gated platform ports* (`docs/ROADMAP.md#L1504-L1513`): Windows ARM64 (`arm64-windows`), Intel macOS (`x86_64-apple-darwin`), `arm64e` PAC, 32-bit x86.
+- [ ] **GLASSKEY HALL polish (Romi tale 2, built breadth first 2026-12-22)** (`docs/ROADMAP.md#L2663-L2672`): the whole game is in (four songs, story, ending, save, options with OFFSET, its test). Go back for detail: richer charts (song 1 has only 82 keys; more drum keys and variety), hand-tuned patterns instead of the draft policy, a longer story and ending picture, Romi poses and a backdrop per song, the user's handheld check of timing and OFFSET. Draft: /home/connor/ANS13_tools/drafts/glasskey_hall.ember.
