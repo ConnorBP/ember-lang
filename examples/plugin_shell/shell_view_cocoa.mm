@@ -68,6 +68,8 @@ public:
         if (nsview_) {
             Ivar iv = class_getInstanceVariable(g_viewClass, "cbx");
             *(void**)((char*)nsview_ + ivar_getOffset(iv)) = nullptr;
+            // a tracking area holds its owner (the view) strongly: take them off or the view is never freed
+            for (NSTrackingArea* a in [NSArray arrayWithArray:[nsview_ trackingAreas]]) [nsview_ removeTrackingArea:a];
             [nsview_ removeFromSuperview];
             [nsview_ release];
             nsview_ = nil;
