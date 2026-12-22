@@ -110,10 +110,9 @@ inline bool name_is_ans13(const char* n) { return n && std::string(n) == "play_j
 
 // The ANS13's stick clicks. The firmware's gamecontrollerdb line for "play_joystick" has NO leftstick or rightstick entry (it maps a, b,
 // back, the d-pad, the shoulders, the triggers, start, x, y and the four axes only), so SDL's GameController API never shows a click:
-// the host reads them from the raw joystick buttons instead. Which two numbers is NOT yet confirmed on the device: b10 and b11 are the
-// guess (the first two numbers the line leaves free, between the triggers/start and the d-pad at b14). Run with EMBER_POCKET_PAD_LOG=1
-// and press each stick in: a "PADBTN" line names the raw button; then set EMBER_POCKET_CLICKS=l,r (or change these two numbers).
-inline int g_ans13_l3 = 10, g_ans13_r3 = 11;
+// the host reads them from the raw joystick buttons instead. Confirmed from the kernel on the device: raw b11 is the left stick
+// (BTN_THUMBL) and b12 the right (BTN_THUMBR); b10 is BTN_MODE and is not a click. EMBER_POCKET_CLICKS=l,r still moves them.
+inline int g_ans13_l3 = 11, g_ans13_r3 = 12;
 
 inline PadFrame map_raw(const RawSnap& r, int dz) {
     PadFrame f;

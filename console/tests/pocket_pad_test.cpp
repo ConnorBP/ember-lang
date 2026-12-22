@@ -236,21 +236,24 @@ static void deadzone_env() {
 
 static void ans13_clicks() {
     // the firmware's gamecontrollerdb line for play_joystick has no leftstick or rightstick: the host reads the clicks from the raw
-    // buttons (b10 and b11 until the device says otherwise, EMBER_POCKET_CLICKS=l,r changes them)
+    // buttons (b11 and b12, confirmed from the kernel on the device; b10 is BTN_MODE; EMBER_POCKET_CLICKS=l,r changes them)
     RawSnap r = raw("play_joystick");
-    r.button[10] = true;
-    check(map_raw(r, 4096).bits == kPadL3, "ans13 raw: b10 is the left stick click (bit 18) and nothing else");
-    r = raw("play_joystick");
     r.button[11] = true;
-    check(map_raw(r, 4096).bits == kPadR3, "ans13 raw: b11 is the right stick click (bit 19) and nothing else");
-    g_ans13_l3 = 12; g_ans13_r3 = 13;
+    check(map_raw(r, 4096).bits == kPadL3, "ans13 raw: b11 is the left stick click (bit 18) and nothing else");
     r = raw("play_joystick");
-    r.button[12] = true; r.button[10] = true;
-    check(map_raw(r, 4096).bits == kPadL3, "ans13 raw: the click numbers can be moved (12 is now the left click, 10 nothing)");
-    g_ans13_l3 = 10; g_ans13_r3 = 11;
+    r.button[12] = true;
+    check(map_raw(r, 4096).bits == kPadR3, "ans13 raw: b12 is the right stick click (bit 19) and nothing else");
+    r = raw("play_joystick");
+    r.button[10] = true;
+    check(map_raw(r, 4096).bits == 0, "ans13 raw: b10 (BTN_MODE) is not a click");
+    g_ans13_l3 = 13; g_ans13_r3 = 14;
+    r = raw("play_joystick");
+    r.button[13] = true; r.button[11] = true;
+    check(map_raw(r, 4096).bits == kPadL3, "ans13 raw: the click numbers can be moved (13 is now the left click, 11 nothing)");
+    g_ans13_l3 = 11; g_ans13_r3 = 12;
     r = raw("Some Pad");
-    r.button[10] = true; r.button[11] = true;
-    check((map_raw(r, 4096).bits & (kPadL3 | kPadR3)) == 0, "an unknown raw pad does not get clicks from b10 and b11");
+    r.button[11] = true; r.button[12] = true;
+    check((map_raw(r, 4096).bits & (kPadL3 | kPadR3)) == 0, "an unknown raw pad does not get clicks from b11 and b12");
     check(name_is_ans13("play_joystick") && !name_is_ans13("play_joystick2") && !name_is_ans13(nullptr), "the ANS13 is told by its name alone");
 }
 

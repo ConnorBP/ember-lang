@@ -257,7 +257,7 @@ struct InputState {
         if (const char* ck = std::getenv("EMBER_POCKET_CLICKS")) {   // the ANS13's stick clicks as raw joystick button numbers: "l,r"
             int l = -1, r = -1;
             if (std::sscanf(ck, "%d,%d", &l, &r) == 2 && l >= 0 && l < 32 && r >= 0 && r < 32) { g_ans13_l3 = l; g_ans13_r3 = r; }
-            else std::fprintf(stderr, "warning: EMBER_POCKET_CLICKS must be two raw button numbers like 10,11; ignored\n");
+            else std::fprintf(stderr, "warning: EMBER_POCKET_CLICKS must be two raw button numbers like 11,12; ignored\n");
         }
     }
 
