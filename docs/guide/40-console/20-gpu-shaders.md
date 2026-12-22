@@ -59,3 +59,5 @@ A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The o
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
 - A cart with a very heavy shader (the block world) needs the GPU: the CPU fallback stops after the first pixel that is over its budget and leaves the screen as it was.
+
+The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).

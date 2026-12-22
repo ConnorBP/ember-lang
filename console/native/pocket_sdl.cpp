@@ -1282,8 +1282,29 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    // What the GPU drew in the last frame (the dumps below are the core's CPU picture, which for a shader the CPU cannot draw is not it): its
+    // colour and light plane are read back once and summarised on one line; EMBER_DUMP_SHADER_PPM=file also writes the colours as a PPM (160x144).
+    if (use_gl && shade_active && !opt.quiet) {
+        std::vector<uint8_t> gi(160 * 144), gl(160 * 144);
+        if (glp.sg.read_back(gi.data(), gl.data())) {
+            uint32_t h = 2166136261u; double ls = 0; int hist[16] = {0};
+            for (size_t i = 0; i < gi.size(); ++i) { h = (h ^ gi[i]) * 16777619u; ls += std::min<int>(100, gl[i]); ++hist[gi[i] & 15]; }
+            std::printf("SHADER_FRAME colour_fnv=%08x light_mean=%.1f hist=", h, ls / double(gi.size()));
+            for (int c = 0; c < 16; ++c) std::printf("%s%d", c ? "," : "", hist[c]);
+            std::printf("\n");
+            if (const char* dp = std::getenv("EMBER_DUMP_SHADER_PPM")) {
+                if (std::FILE* f = std::fopen(dp, "wb")) {
+                    const uint8_t* pal = ec_palette_rgba();
+                    std::fprintf(f, "P6\n160 144\n255\n");
+                    for (size_t i = 0; i < gi.size(); ++i) { const int c = gi[i] & 15; std::fputc(pal[c * 4], f); std::fputc(pal[c * 4 + 1], f); std::fputc(pal[c * 4 + 2], f); }
+                    std::fclose(f);
+                }
+            }
+        }
+    }
     // From here the dumps and the DONE hash read the core's own (CPU) picture, which is the same picture the GPU drew.
-    if (use_gl && shade_active) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
+    // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
+    if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
     if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

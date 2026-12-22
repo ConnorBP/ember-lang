@@ -29,7 +29,7 @@ run() {  # run <cart> <out.ppm> [env...]
 n=0
 for f in "$REPO"/console/tests/shaders/*.ember; do
     c="$(basename "$f" .ember)"
-    g="$(run "$c" "$T/$c.gpu.ppm" X=1)" || fail "$c: the GPU run failed: $g"
+    g="$(run "$c" "$T/$c.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "$c: the GPU run failed: $g"
     echo "$g" | grep -q 'OpenGL ES 2.0 unavailable' && skip "no offscreen OpenGL ES context"
     echo "$g" | grep -q '^SHADER gpu on' || { echo "$g" | grep -q 'shader: the GPU path is off' && fail "$c: $g"; skip "the context has no ES 3.0 ($(echo "$g" | grep '^DISPLAY' | head -1))"; }
     p="$(run "$c" "$T/$c.cpu.ppm" EMBER_GL_ES2=1)" || fail "$c: the CPU run failed: $p"

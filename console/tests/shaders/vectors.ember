@@ -7,6 +7,9 @@ global t: f32 = 0.0;
 
 fn rock(g: u8[], x: i64, y: i64) -> i64 { return g[x, y] as i64; }
 
+global seen: i64 = 0;
+fn both(g: u8[]) -> i64 { return g[2, 2] as i64 + g[3, 3] as i64 + g[99, 0] as i64; }   // a grid through a slice, and a read outside it (0)
+
 fn make(x: f32, y: f32) -> Spot {
     let p: vec2 = vec2(x, y) - spot.at;
     return Spot { at: p * 0.5, r: length(p), hue: spot.hue };
@@ -36,6 +39,11 @@ fn tick() {
         } }
     }
     spot.at.x = 60.0 + 30.0 * sin(t);
+    let cv: u8[] = cave[..];                // a slice of the grid: cv[x, y] works on it, at a small price in the tick
+    cv[2, 2] = 5 as u8;
+    cv[3, 3] += 2 as u8;
+    seen = both(cv);
+    cave[3, 4] = (seen % 7) as u8;
     cave[3, 3] = (frame() % 7) as u8;
     cave[40, 3] = 9 as u8;     // outside the grid: nothing happens
     shade(dots);

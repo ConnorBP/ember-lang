@@ -113,6 +113,29 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "steps for one pixel; the limit is 8,000. The loops in lines 4 and 5 multiply: lower one of them"},
+    {"a comma index on an array that is not a grid",
+     "global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "an index with commas is for an array marked with `@grid(w, h)`; this one is not"},
+    {"a grid index with the wrong number of sides",
+     "@grid(4, 4) global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2, 3] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`a` is marked @grid(4, 4): it has 2 sides, but this index has 3"},
+    {"a grid with too few cells",
+     "@grid(8, 8) global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     1, "@grid(8, 8) needs 64 cells, but `a` has 16"},
+    {"a vector operator that is not defined",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { let a: vec3 = vec3(x, y, 1.0); let b: vec3 = a + 2.0; return b.x as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "this operator is not defined for vec3 and"},
     {"shade of a number",
      "global speed: i64 = 3;\n"
      "@shader\n"
