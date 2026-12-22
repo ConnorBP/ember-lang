@@ -323,7 +323,8 @@ console palette.
   `palette_set`, the console palette comes back. A trap freezes the colours with the picture. Saves are never touched:
   a game that offers a choice of colour schemes saves its own number.
 - **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
-  16-frame fade and cannot flash. With Calm off a game may cut hard, as it can with `cls`.
+  16-frame fade and cannot flash. A launch, Reset or reboot never fades in from the previous colours. With Calm off a game
+  may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
 - **The launcher, the icons and the Market stay in the console palette.** An `icon.bmp` is drawn in it.
 - **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
   every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest

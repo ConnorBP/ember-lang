@@ -2614,7 +2614,7 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 
 The user, 2026-12-22: "What if we let games register their own colour palette on start-up for the 16 colour palette. That way we're not locked to one set of colour scheme for all games. [...] Because not every game may wanna have a colour palette leaning so far towards fire colours and lacking greens and purples and other shades."
 
-Plan: `docs/planning/plan_CART_PALETTES.md`. Pictures and values: `docs/planning/cart_palettes/`. Nothing is built yet.
+Plan: `docs/planning/plan_CART_PALETTES.md`. Pictures and values: `docs/planning/cart_palettes/`. Stages 1 and 2 are built on `feat/cart-palettes` (2026-12-22): see the TODO entry for the list, the proof and what is open (ANS13 run, community carts, Stages 3 to 5).
 
 **Design:** a cart calls `palette("16 hex colours")` at start-up, and may fade or change colours while it runs (`palette_fade`, `palette_set`) at no drawing cost. Every launch and Reset starts from the console palette. A game that never calls it is unchanged: same pixels, hashes, saves, Market files and glow.
 
