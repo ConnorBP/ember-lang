@@ -9,6 +9,7 @@
 #include "filter_engine.hpp"
 #include "filter_presets.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -241,14 +242,8 @@ int main(int argc, char** argv) {
     // the player's presets: a file round trip, a hand-edited file, damaged files
     {
         namespace fs = std::filesystem;
-        char tmpl[] = "/tmp/fp_preset_XXXXXX";
-        std::string dir;
-#if defined(_WIN32)
-        dir = (fs::temp_directory_path() / "fp_preset_test").string();
+        std::string dir = (fs::temp_directory_path() / ("fp_preset_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 100000000))).string();
         fs::create_directories(dir);
-#else
-        dir = mkdtemp(tmpl) ? tmpl : "/tmp";
-#endif
         const auto& l = params();
         // a made-up state: every covered parameter at a value from a simple generator
         std::vector<double> plain(l.size(), std::nan(""));

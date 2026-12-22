@@ -754,3 +754,17 @@ Source file was:
 #endif
 int main() { return 0; }
 
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_X64 succeeded with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-4jJSmP
+
+Run Build Command(s):/usr/bin/ninja cmTC_f4786 && [1/2] Building CXX object CMakeFiles/cmTC_f4786.dir/src.cxx.o
+[2/2] Linking CXX executable cmTC_f4786
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__x86_64__)
+#error "not a Linux x86-64 target"
+#endif
+int main() { return 0; }
+

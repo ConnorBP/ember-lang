@@ -283,3 +283,22 @@ Source file was:
 #endif
 int main() { return 0; }
 
+Performing C++ SOURCE FILE Test EMBER_TARGET_IS_LINUX_ARM64 failed with the following output:
+Change Dir: /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-K13vbu
+
+Run Build Command(s):/usr/bin/ninja cmTC_4de5b && [1/2] Building CXX object CMakeFiles/cmTC_4de5b.dir/src.cxx.o
+FAILED: CMakeFiles/cmTC_4de5b.dir/src.cxx.o 
+/usr/bin/c++ -DEMBER_TARGET_IS_LINUX_ARM64  -std=c++17 -o CMakeFiles/cmTC_4de5b.dir/src.cxx.o -c /home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-K13vbu/src.cxx
+/home/connor/ember-lang-plugin/build-fp/CMakeFiles/CMakeScratch/TryCompile-K13vbu/src.cxx:3:2: error: #error "not a Linux AArch64 target"
+    3 | #error "not a Linux AArch64 target"
+      |  ^~~~~
+ninja: build stopped: subcommand failed.
+
+
+Source file was:
+
+#if !defined(__linux__) || !defined(__aarch64__)
+#error "not a Linux AArch64 target"
+#endif
+int main() { return 0; }
+
