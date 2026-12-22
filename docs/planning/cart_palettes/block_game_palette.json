@@ -1,0 +1,251 @@
+{
+ "name": "CAIRNLIGHT",
+ "for_game": "the block game only (feat/block-game); the console palette and every other game stay as they are",
+ "status": "recommended 2026-12-22; the user has not picked between this and the alternative yet. The alternative differs in slots 4, 14 and 15 only",
+ "notes": [
+  "shade[level][index]: the colour one to four steps darker, 16 hex digits a level, level 0 first. It replaces the fixed table kShade in console_vox.cpp, which assumes the console palette",
+  "textures: 8 rows of 8 hex digits, row 0 first, as used by the renders. They are planning art: the colour roles matter, the pixels may change",
+  "glow: 0 none to 6 strongest (plan_CART_PALETTES.md, the glow marks). AMBER is the light; EMBER and FLAME keep the weak glow they have today",
+  "green rule: MOSS and LICHEN together cover about 2 to 6% of an outdoor view. They mark water, shelter and old stone, and never replace the grey turf"
+ ],
+ "palette_text": "0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE 34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST 3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE",
+ "colors": [
+  {"index": 0, "hex": "#0b0e14", "name": "VOID", "use": "darkest: outlines, crosshair shadow, keel, deepest shade", "glow": 0, "console_hex": "#0b0e14"},
+  {"index": 1, "hex": "#151b27", "name": "NIGHT", "use": "night sky, shade of DUSK and MOSS", "glow": 0, "console_hex": "#151b27"},
+  {"index": 2, "hex": "#212a3a", "name": "DUSK", "use": "dark grey: slate specks, cave walls in shade, HUD panels", "glow": 0, "console_hex": "#212a3a"},
+  {"index": 3, "hex": "#35425a", "name": "SLATE", "use": "main colour of slate; cinderwood bark; turf in shade; deep water", "glow": 0, "console_hex": "#323e53"},
+  {"index": 4, "hex": "#34503a", "name": "MOSS", "use": "NEW dark muted green: the shaded side of moss and ferns, roots, moss in cave mouths", "glow": 0, "console_hex": "#4b5a70"},
+  {"index": 5, "hex": "#687891", "name": "FOG", "use": "main colour of turf; joints of cairnstone. Replaces the two greys 4 and 5 of the console palette", "glow": 0, "console_hex": "#71819a"},
+  {"index": 6, "hex": "#a5b2c4", "name": "MIST", "use": "high sky, far hills, cairnstone, water glints, secondary text", "glow": 0, "console_hex": "#a5b2c4"},
+  {"index": 7, "hex": "#dde5ee", "name": "FROST", "use": "horizon and fog, HUD text, tinstone, frost, the white heart of a fire", "glow": 0, "console_hex": "#dde5ee"},
+  {"index": 8, "hex": "#3e1316", "name": "CINDER", "use": "loam in shade, board seams, burnt ground", "glow": 0, "console_hex": "#3e1316"},
+  {"index": 9, "hex": "#8e1d19", "name": "EMBER", "use": "main colour of loam, cracks in cinderwood bark, WARMTH empty, warnings", "glow": 1, "console_hex": "#8e1d19"},
+  {"index": 10, "hex": "#d4401c", "name": "FLAME", "use": "main colour of emberleaf, dusk sky, WARMTH full, flames", "glow": 2, "console_hex": "#d4401c"},
+  {"index": 11, "hex": "#85552f", "name": "TIMBER", "use": "NEW brown: boards, the jetty, hut roofs, doors, crates, tool handles, sand in shade, tree rings", "glow": 0, "console_hex": "#f47b1b"},
+  {"index": 12, "hex": "#ffb53d", "name": "AMBER", "use": "light and nothing else: emberstone veins, lamps, hearths, the cairnfire, the dusk horizon, the marker", "glow": 5, "console_hex": "#ffb53d"},
+  {"index": 13, "hex": "#efd08c", "name": "SAND", "use": "shoresand, the light side of boards and cut wood, straw, pale items. Muted from ffe38b", "glow": 0, "console_hex": "#ffe38b"},
+  {"index": 14, "hex": "#83995e", "name": "LICHEN", "use": "NEW light muted green: the lit side of moss, fern tips, lichen on old stone, HUD 'done'", "glow": 0, "console_hex": "#fff8e7"},
+  {"index": 15, "hex": "#4b9bc9", "name": "TIDE", "use": "shallow water, ice, glass, the cold end of the WARMTH bar", "glow": 0, "console_hex": "#4b9bc9"}
+ ],
+ "shade": [
+  "0123456789abcdef",
+  "001223560898bb43",
+  "0001123500808822",
+  "0000012300000011",
+  "0000001200000000"
+ ],
+ "textures": {
+  "turf": {
+   "top": "55556555 53555555 55555536 55655555 55555555 35555655 55535555 56555553",
+   "side": "55655556 55355555 95559559 99599995 99999989 99899999 9999999a 98999999",
+   "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+  },
+  "mossy turf": {
+   "top": "55eee555 5eeeee45 ee4ee4e5 eeeeeee4 5e4eeeee 5ee44ee5 55eeee55 e555e555",
+   "side": "ee4ee4ee 4ee4e44e 94e94494 99499949 99999989 99899999 9999999a 98999999",
+   "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+  },
+  "loam": {
+   "top": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989",
+   "side": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989",
+   "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+  },
+  "slate": {
+   "top": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233",
+   "side": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233",
+   "bottom": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233"
+  },
+  "mossy slate": {
+   "top": "ee4e4eee 4e444e44 44e34434 34433244 23243332 33333333 33533333 33333233",
+   "side": "ee4e4eee 4e444e44 44e34434 34433244 23243332 33333333 33533333 33333233",
+   "bottom": "ee4e4eee 4e444e44 44e34434 34433244 23243332 33333333 33533333 33333233"
+  },
+  "shoresand": {
+   "top": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd",
+   "side": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd",
+   "bottom": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd"
+  },
+  "water": {
+   "top": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff",
+   "side": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff",
+   "bottom": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff"
+  },
+  "deep water": {
+   "top": "33333333 333ff333 33333333 33333333 3f333333 333333ff 33333333 33333333",
+   "side": "33333333 333ff333 33333333 33333333 3f333333 333333ff 33333333 33333333",
+   "bottom": "33333333 333ff333 33333333 33333333 3f333333 333333ff 33333333 33333333"
+  },
+  "cinderwood": {
+   "top": "bddddddb dbbbbbbd dbddddbd dbdbbdbd dbdbbdbd dbddddbd dbbbbbbd bddddddb",
+   "side": "33933393 33933b93 32993933 33993932 33b33933 33993933 39933932 33933933",
+   "bottom": "bddddddb dbbbbbbd dbddddbd dbdbbdbd dbdbbdbd dbddddbd dbbbbbbd bddddddb"
+  },
+  "emberleaf": {
+   "top": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa",
+   "side": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa",
+   "bottom": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa"
+  },
+  "emberstone": {
+   "top": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233",
+   "side": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233",
+   "bottom": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233"
+  },
+  "tinstone": {
+   "top": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233",
+   "side": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233",
+   "bottom": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233"
+  },
+  "cairnstone": {
+   "top": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555",
+   "side": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555",
+   "bottom": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555"
+  },
+  "mossy cairnstone": {
+   "top": "6e6666e5 eee66ee5 4eeeeee5 e4e5ee4e eee5eeee 4ee4eee4 eee4e4ee 54e545e4",
+   "side": "6e6666e5 eee66ee5 4eeeeee5 e4e5ee4e eee5eeee 4ee4eee4 eee4e4ee 54e545e4",
+   "bottom": "6e6666e5 eee66ee5 4eeeeee5 e4e5ee4e eee5eeee 4ee4eee4 eee4e4ee 54e545e4"
+  },
+  "cairnfire": {
+   "top": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc",
+   "side": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc",
+   "bottom": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc"
+  },
+  "keel": {
+   "top": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000",
+   "side": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000",
+   "bottom": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000"
+  },
+  "board": {
+   "top": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888",
+   "side": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888",
+   "bottom": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888"
+  },
+  "fern (holes)": {
+   "top": "........ .e....e. .ee..e4. ..e44e.. .e.44.e. e.4ee4.4 .4.e4.4. ..4ee4..",
+   "side": "........ .e....e. .ee..e4. ..e44e.. .e.44.e. e.4ee4.4 .4.e4.4. ..4ee4..",
+   "bottom": "........ .e....e. .ee..e4. ..e44e.. .e.44.e. e.4ee4.4 .4.e4.4. ..4ee4.."
+  }
+ },
+ "alternative": {
+  "name": "CAIRNLIGHT DEEP WATER",
+  "why": "one green instead of two, and a deep blue for the sea",
+  "palette_text": "0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE 3f5a3c:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST 3e1316:CINDER 8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER ffb53d*5:AMBER efd08c:SAND 235482:DEEP 5aa7cf:TIDE",
+  "colors": [
+   {"index": 0, "hex": "#0b0e14", "name": "VOID", "use": "darkest: outlines, crosshair shadow, keel, deepest shade", "glow": 0, "console_hex": "#0b0e14"},
+   {"index": 1, "hex": "#151b27", "name": "NIGHT", "use": "night sky, shade of DUSK and MOSS", "glow": 0, "console_hex": "#151b27"},
+   {"index": 2, "hex": "#212a3a", "name": "DUSK", "use": "dark grey: slate specks, cave walls in shade, HUD panels", "glow": 0, "console_hex": "#212a3a"},
+   {"index": 3, "hex": "#35425a", "name": "SLATE", "use": "main colour of slate; cinderwood bark; turf in shade", "glow": 0, "console_hex": "#323e53"},
+   {"index": 4, "hex": "#3f5a3c", "name": "MOSS", "use": "NEW muted green, the only one: moss, ferns, lichen", "glow": 0, "console_hex": "#4b5a70"},
+   {"index": 5, "hex": "#687891", "name": "FOG", "use": "main colour of turf; joints of cairnstone. Replaces the two greys 4 and 5 of the console palette", "glow": 0, "console_hex": "#71819a"},
+   {"index": 6, "hex": "#a5b2c4", "name": "MIST", "use": "high sky, far hills, cairnstone, water glints, secondary text", "glow": 0, "console_hex": "#a5b2c4"},
+   {"index": 7, "hex": "#dde5ee", "name": "FROST", "use": "horizon and fog, HUD text, tinstone, frost, the white heart of a fire", "glow": 0, "console_hex": "#dde5ee"},
+   {"index": 8, "hex": "#3e1316", "name": "CINDER", "use": "loam in shade, board seams, burnt ground", "glow": 0, "console_hex": "#3e1316"},
+   {"index": 9, "hex": "#8e1d19", "name": "EMBER", "use": "main colour of loam, cracks in cinderwood bark, WARMTH empty, warnings", "glow": 1, "console_hex": "#8e1d19"},
+   {"index": 10, "hex": "#d4401c", "name": "FLAME", "use": "main colour of emberleaf, dusk sky, WARMTH full, flames", "glow": 2, "console_hex": "#d4401c"},
+   {"index": 11, "hex": "#85552f", "name": "TIMBER", "use": "NEW brown: boards, the jetty, hut roofs, doors, crates, tool handles, sand in shade, tree rings", "glow": 0, "console_hex": "#f47b1b"},
+   {"index": 12, "hex": "#ffb53d", "name": "AMBER", "use": "light and nothing else: emberstone veins, lamps, hearths, the cairnfire, the dusk horizon, the marker", "glow": 5, "console_hex": "#ffb53d"},
+   {"index": 13, "hex": "#efd08c", "name": "SAND", "use": "shoresand, the light side of boards and cut wood, straw, pale items. Muted from ffe38b", "glow": 0, "console_hex": "#ffe38b"},
+   {"index": 14, "hex": "#235482", "name": "DEEP", "use": "NEW deep blue: deep water, water in shade, the sea at night, ice cracks", "glow": 0, "console_hex": "#fff8e7"},
+   {"index": 15, "hex": "#5aa7cf", "name": "TIDE", "use": "shallow water, glints on deep water, glass", "glow": 0, "console_hex": "#4b9bc9"}
+  ],
+  "shade": [
+   "0123456789abcdef",
+   "001243560898bb2e",
+   "0001223500808812",
+   "0000112300000001",
+   "0000001200000000"
+  ],
+  "textures": {
+   "turf": {
+    "top": "55556555 53555555 55555536 55655555 55555555 35555655 55535555 56555553",
+    "side": "55655556 55355555 95559559 99599995 99999989 99899999 9999999a 98999999",
+    "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+   },
+   "mossy turf": {
+    "top": "55444555 54444435 44344345 44444443 54344444 54433445 55444455 45554555",
+    "side": "44344344 34434334 94394394 99499949 99999989 99899999 9999999a 98999999",
+    "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+   },
+   "loam": {
+    "top": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989",
+    "side": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989",
+    "bottom": "99989999 99999998 99a99999 89999989 99999999 99899a99 99999999 98999989"
+   },
+   "slate": {
+    "top": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233",
+    "side": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233",
+    "bottom": "33335333 33333335 53333333 33323333 22333332 33333333 33533333 33333233"
+   },
+   "mossy slate": {
+    "top": "44344444 34434433 33433433 33433233 23233332 33333333 33533333 33333233",
+    "side": "44344444 34434433 33433433 33433233 23233332 33333333 33533333 33333233",
+    "bottom": "44344444 34434433 33433433 33433233 23233332 33333333 33533333 33333233"
+   },
+   "shoresand": {
+    "top": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd",
+    "side": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd",
+    "bottom": "dddddddd ddbddddd dddddddd ddddddbd dddddddd bddddddd dddddddd ddddbddd"
+   },
+   "water": {
+    "top": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff",
+    "side": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff",
+    "bottom": "ffffffff fff66fff ffffffff ffffffff f6ffffff ffffff66 ffffffff ffffffff"
+   },
+   "deep water": {
+    "top": "eeeeeeee eeeffeee eeeeeeee eeeeeeee efeeeeee eeeeeeff eeeeeeee eeeeeeee",
+    "side": "eeeeeeee eeeffeee eeeeeeee eeeeeeee efeeeeee eeeeeeff eeeeeeee eeeeeeee",
+    "bottom": "eeeeeeee eeeffeee eeeeeeee eeeeeeee efeeeeee eeeeeeff eeeeeeee eeeeeeee"
+   },
+   "cinderwood": {
+    "top": "bddddddb dbbbbbbd dbddddbd dbdbbdbd dbdbbdbd dbddddbd dbbbbbbd bddddddb",
+    "side": "33933393 33933b93 32993933 33993932 33b33933 33993933 39933932 33933933",
+    "bottom": "bddddddb dbbbbbbd dbddddbd dbdbbdbd dbdbbdbd dbddddbd dbbbbbbd bddddddb"
+   },
+   "emberleaf": {
+    "top": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa",
+    "side": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa",
+    "bottom": "a9aa.aaa aaaaaaa9 .aa9aaaa aaa.aaaa aaaa8aa. 9aaaa9aa aaa.aaaa a9aaaaaa"
+   },
+   "emberstone": {
+    "top": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233",
+    "side": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233",
+    "bottom": "33335333 33cc3335 5c7dc333 33cc3333 2233333c 3333c7c3 335333c3 33333233"
+   },
+   "tinstone": {
+    "top": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233",
+    "side": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233",
+    "bottom": "33335333 33773335 53673333 33323333 22333776 33333763 33533333 37333233"
+   },
+   "cairnstone": {
+    "top": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555",
+    "side": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555",
+    "bottom": "66666665 66666665 66666665 55555555 66656666 66656666 66656666 55555555"
+   },
+   "mossy cairnstone": {
+    "top": "64666645 44466445 34444445 43454434 44454444 34434443 44434344 54454543",
+    "side": "64666645 44466445 34444445 43454434 44454444 34434443 44434344 54454543",
+    "bottom": "64666645 44466445 34444445 43454434 44454444 34434443 44434344 54454543"
+   },
+   "cairnfire": {
+    "top": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc",
+    "side": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc",
+    "bottom": "cccccccc cccccccc cc7777cc cc7777cc cc7777cc cc7777cc cccccccc cccccccc"
+   },
+   "keel": {
+    "top": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000",
+    "side": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000",
+    "bottom": "00010000 00000000 10000001 00000000 00100000 00000010 00000000 01000000"
+   },
+   "board": {
+    "top": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888",
+    "side": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888",
+    "bottom": "bbbbbbbb bbdbbbbb bbbbbbdb 88888888 bbbbbbbb bdbbbbbb bbbbbdbb 88888888"
+   },
+   "fern (holes)": {
+    "top": "........ .4....4. .44..42. ..4224.. .4.22.4. 4.2442.2 .2.42.2. ..2442..",
+    "side": "........ .4....4. .44..42. ..4224.. .4.22.4. 4.2442.2 .2.42.2. ..2442..",
+    "bottom": "........ .4....4. .44..42. ..4224.. .4.22.4. 4.2442.2 .2.42.2. ..2442.."
+   }
+  }
+ }
+}
