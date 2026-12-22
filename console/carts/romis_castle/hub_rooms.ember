@@ -33,7 +33,7 @@ const HUB_MAPX: i64[22] = [4, 3, 4, 3, 3, 2, 4, 3, 1, 1, 0, 2, 2, 1, 1, 0, 3, 2,
 const HUB_MAPY: i64[22] = [4, 4, 3, 3, 2, 2, 2, 1, 2, 1, 1, 3, 4, 3, 4, 4, 0, 0, 0, 2, 1, 1];
 // the five save lanterns: the room, the tile column and the top tile row of each (the lantern is two tiles high and stands on the floor)
 const HUB_LANT_ROOM: i64[5] = [3, 9, 12, 17, 20];
-const HUB_LANT_TX: i64[5] = [5, 14, 14, 9, 8];      // BUILDER: the Undercroft's lantern (room 12, U1), the Roof's (17, R2) and the Crown's (20, F1) move with their EK_LANTERN rows
+const HUB_LANT_TX: i64[5] = [5, 14, 14, 15, 8];      // BUILDER: the Undercroft's lantern (room 12, U1), the Roof's (17, R2) and the Crown's (20, F1) move with their EK_LANTERN rows
 const HUB_LANT_TY: i64[5] = [13, 13, 13, 13, 13];
 
 // per zone: the background colour, the remaps of palette 3, 2, 4 and 6 (stone, shade, edge, highlight) and the backlight
@@ -43,8 +43,8 @@ const HUB_ZPAL: i64[48] = [
     8, 3, 2, 5, 13, 90,     // Bells
     1, 9, 8, 10, 12, 85,    // Library
     1, 2, 1, 3, 5, 60,      // Undercroft
-    1, 3, 2, 4, 6, 70,      // Roof
-    2, 4, 3, 6, 7, 100,     // Ramparts
+    1, 3, 2, 4, 6, 85,      // Roof (its bank draws its own stone: no remap)
+    8, 3, 2, 4, 6, 88,      // Ramparts (a sunset sky; the same)
     8, 10, 9, 11, 13, 100   // Crown
 ];
 
