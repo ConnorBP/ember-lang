@@ -439,7 +439,7 @@ async function main() {
       for (let t = 0; t < 300; t++) { if (M._ec_tick((t * 37) & 0x3FFF) === 1) break; if (!isConsole()) { allConsole = false; check(false, 'cart ' + cartName(i) + ' left the console palette'); break; } }
     }
     check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts keep the console palette and glow for 300 ticks');
-    clearSaves();
+    clearSaves(); M._ec_log_clear();
   }
 
   // ---- 64 save slots (2.1): slot 63 is readable and writable, load(64) reads 0 ----
