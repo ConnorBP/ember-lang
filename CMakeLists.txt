@@ -3142,7 +3142,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         if(EMBER_PYTHON3)
             # tools/perf/prof_symbolize.py keeps names that contain "(" (anonymous namespace, operator()).
             add_test(NAME prof_symbolize_names
-                COMMAND ${EMBER_PYTHON3} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
+                COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
         endif()
         find_program(EMBER_BASH bash)

@@ -128,7 +128,11 @@ bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, size_t
     return true;
 }
 
+static size_t g_last_stack_slack = 0;
+size_t jit_last_stack_slack() { return g_last_stack_slack; }
+
 bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason, size_t slack) {
+    g_last_stack_slack = slack;
     return jit_stack_rule(safety::stack_headroom_bytes(), max_stack_bytes, depth, slack, reason);
 }
 #else

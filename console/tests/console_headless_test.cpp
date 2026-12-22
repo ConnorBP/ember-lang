@@ -6398,6 +6398,15 @@ static void sec_stack_rule() {
               "stack rule: unknown headroom (SIZE_MAX) fails closed with exactly 'stack: headroom unknown' (got '" + why + "')");
         check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, false, &why), "stack rule: unknown headroom fails closed per call too");
     }
+    // --- the real load path passes the 64 KiB slack (not just the pure rule) ---
+    {
+        cold_start_defaults();
+        ec_set_backend(0);
+        check(load_raw(fixture("float_parity.ember"), 1) == 0, "load-path slack: float_parity loads");
+        if (ec_stat(16) != 0)
+            check(dbg::jit_last_stack_slack() == (size_t(64) << 10),
+                  "load-path slack: the stack check at load used 64 KiB of slack (got " + std::to_string(dbg::jit_last_stack_slack()) + ")");
+    }
 #if defined(HEADLESS_PRIVATE_STACK)
     // --- a load on a private stack stays on the interpreter, says why, and ticks fine from the main stack ---
     {

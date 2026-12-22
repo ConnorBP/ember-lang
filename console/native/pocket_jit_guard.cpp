@@ -168,7 +168,14 @@ void JitGuard::init(const std::string& saves_dir) {
     if (dir_.empty()) { usable_ = false; return; }
     fs::create_directories(dir_, ec);
     usable_ = !ec && fs::is_directory(dir_, ec);
-    if (!usable_) return;
+    if (!usable_) {
+        // The JIT stays on (plan 4.7), without the crash marker: say so once, as arm() does for a read-only directory.
+        if (!warned_) {
+            warned_ = true;
+            std::fprintf(stderr, "jit guard: cannot use %s as the saves directory: crash quarantine is off\n", dir_.c_str());
+        }
+        return;
+    }
     load_list();
     bool had_marker = false;
     const std::string stale_key = read_first_line(booting_path(), &had_marker);

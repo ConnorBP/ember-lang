@@ -1010,7 +1010,7 @@ std::unordered_set<const void*>& shim_registry() {
 }
 
 template <class R, class... A>
-void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*)(A...), void* shim, Type ret,
+void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*)(A...), Type ret,
                  std::vector<Type> params) {
     static_assert(std::is_same_v<R, void> || std::is_same_v<R, int64_t>, "native return must be void or int64_t");
     static_assert((kArgOk<A> && ...), "native params must be int64_t or uint8_t* (+ int64_t len)");
@@ -1034,8 +1034,7 @@ void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name
     if (m.count(name) != 0) reg_fail(name, "name already registered (no silent override)");
     NativeSig s;
     s.name = name;
-    s.fn_ptr = shim;
-    shim_registry().insert(shim);
+    s.fn_ptr = nullptr;   // reg<Fn> sets it (and the shim registry) from NativeShim<Fn>::call; no caller supplies a pointer
     s.ret = std::move(ret);
     s.params = std::move(params);
     m[name] = std::move(s);
@@ -1043,7 +1042,10 @@ void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name
 
 template <auto Fn>
 void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type ret, std::vector<Type> params) {
-    reg_checked(m, name, Fn, reinterpret_cast<void*>(&NativeShim<Fn>::call), std::move(ret), std::move(params));
+    reg_checked(m, name, Fn, std::move(ret), std::move(params));
+    void* const shim = reinterpret_cast<void*>(&NativeShim<Fn>::call);
+    m[name].fn_ptr = shim;
+    shim_registry().insert(shim);
 }
 
 }  // namespace

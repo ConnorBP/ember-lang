@@ -55,6 +55,8 @@ bool jit_call(void* entry, context_t& ctx, int64_t* value);
 // native reserve, must fit the loading thread's remaining stack. Returns true when it fits; otherwise `reason`
 // is "stack: need N KiB, headroom M KiB" or "stack: headroom unknown" (unknown bounds fail closed).
 bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason, size_t slack = 0);
+// The slack the most recent jit_stack_fits call was given (tests: the load path really passes kJitLoadStackSlackBytes).
+size_t jit_last_stack_slack();
 
 // The same rule as a pure function of the measured headroom (testable with any number): fits when
 // depth x max_stack_bytes + kHostNativeReserveBytes + slack <= headroom. SIZE_MAX headroom (unknown bounds: a

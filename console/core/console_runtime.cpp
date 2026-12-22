@@ -949,6 +949,13 @@ void reset_jit_call_fallbacks() {
     g_jit_call_fallbacks = 0;
     g_jit_call_fallback_reason.clear();
 }
+size_t jit_last_stack_slack() {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return ember::console::jit_last_stack_slack();
+#else
+    return 0;
+#endif
+}
 bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason) {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     return ember::console::jit_stack_rule(headroom, max_stack_bytes, depth, at_load ? kJitLoadStackSlackBytes : 0, reason);

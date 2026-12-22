@@ -390,9 +390,11 @@ bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& 
             const fs::path wd = bootloader_watchdog_path(cand.override_dir);
             if (fs::exists(wd, ec) && !ec) {
                 // A crash WITH THE JIT is not proof the override is bad: the JIT guard knows this candidate's last load died
-                // on the JIT, so it loads once on the interpreter and is only quarantined if that crashes too.
+                // on the JIT, so it loads once on the interpreter and is only quarantined if that crashes too. (Not with
+                // --jit-retry: choose_backend then never consumes interp_once, so the forgiven load would be on the JIT again
+                // and a deterministic JIT crash would loop at every boot instead of reaching the embedded launcher.)
                 JitGuard* g = backend_policy().guard;
-                if (g && !g->interp_once_key().empty() && g->interp_once_key() == jit_key(cand.id, cand.src)) {
+                if (g && !backend_policy().jit_retry && !g->interp_once_key().empty() && g->interp_once_key() == jit_key(cand.id, cand.src)) {
                     std::error_code rm;
                     fs::remove(wd, rm);
                     out = std::move(cand);
@@ -730,7 +732,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     int launch_count = 0;
     int completed_ticks = 0;
 
-    // EMBER_POCKET_PERF=1: PERF per wall second of this loop and PERF_SUMMARY at exit, on stderr (draw/present 0, one step a frame).
+    // EMBER_POCKET_PERF=1: PERF per wall second of this loop and PERF_SUMMARY per minute and at exit, on stderr (draw/present 0, one step a frame).
     const char* perf_env = std::getenv("EMBER_POCKET_PERF");
     const bool perf_on = perf_env && std::strcmp(perf_env, "1") == 0;
     PerfStats perf;
@@ -762,6 +764,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                 perf_last_ms = t1;
                 ++perf_sec;
                 std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, 0.0, perf_backend_name(ec_stat(16))).c_str());
+                if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());   // bounds window_ms
             }
         }
         flush_console_log(opt.quiet);

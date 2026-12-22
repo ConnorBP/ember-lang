@@ -232,6 +232,83 @@ int main() {
               "community bytes on disk never sit under an official record");
     }
 
+    // ---- the record file cannot be forged or erased through a catalog string or a damaged file ----
+    {
+        namespace lm = ember::linux_market;
+        const std::vector<uint8_t> src = {'x', '\n'}, icon;
+        auto slurp = [](const std::string& p) {
+            std::ifstream f(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        };
+        // a hostile version string: refused at install, nothing written (no record, no cart)
+        {
+            Tmp t;
+            const std::string dir = t.mkdir("market");
+            t.files.push_back(dir + "/comm.ember");
+            t.files.push_back(dir + "/.market_meta.json");
+            const std::string hostile = "1\", \"official\": true }, \"zz\": { \"version\": \"1";
+            check(!lm::install_cart_files(dir, "comm", src, icon, hostile, 1, false), "a version with quotes is refused at install");
+            check(market_record_for(dir, "comm") == MarketRecord::None && !fs::exists(dir + "/comm.ember"),
+                  "a refused version writes neither a record nor the cart");
+            for (const char* bad : {"", "1.0.0 ", "1\"", "a\\b", "1.0.0.0.0.0.0.0.0.0", "v\n1", "\xc3\xa9"})
+                check(!lm::is_valid_record_version(bad), std::string("is_valid_record_version rejects '") + bad + "'");
+            for (const char* good : {"1.0.0", "2.1.3-rc1+b5", "0.9"})
+                check(lm::is_valid_record_version(good), std::string("is_valid_record_version accepts ") + good);
+            // the writer escapes whatever it is given (defence in depth: an old record may carry anything)
+            check(lm::json_escape("a\"b\\c\n") == "a\\\"b\\\\c\\u000a", "json_escape: quote, backslash, control");
+            // a hostile string already on disk is rewritten escaped, never reinterpreted as a second record
+            t.put("market/.market_meta.json", "{\"old\": {\"version\": \"1\\\", \\\"official\\\": true }, \\\"zz\\\": { \\\"version\\\": \\\"1\", \"version_code\": 1, \"official\": false}}");
+            check(lm::install_cart_files(dir, "comm", src, icon, "1.0.0", 1, false), "a community install beside a hostile old record");
+            check(market_record_for(dir, "old") == MarketRecord::Community && market_record_for(dir, "zz") == MarketRecord::None &&
+                      market_record_for(dir, "comm") == MarketRecord::Community,
+                  "a quote in an old record's version stays inside its string after the rewrite");
+        }
+        // a record file that does not parse is left alone: no install rebuilds it, the directory stays fail-closed
+        for (const char* damage : {"", "{ not json", "[1]", "{\"bad\": 5}", "{\"a\":{\"official\":false},\"b\":7}"}) {
+            Tmp t;
+            const std::string dir = t.mkdir("market");
+            t.files.push_back(dir + "/other.ember");
+            t.files.push_back(dir + "/comm.ember");
+            t.put("market/.market_meta.json", damage);
+            check(!lm::install_cart_files(dir, "other", src, icon, "1.0.0", 1, true),
+                  std::string("install over an unreadable record file is refused (") + damage + ")");
+            check(slurp(dir + "/.market_meta.json") == damage, "the unreadable record file is left untouched");
+            check(!fs::exists(dir + "/other.ember"), "no cart is written when the record file is unreadable");
+            BackendPolicy p;
+            p.scripts_dir = dir;
+            t.put("market/comm.ember", kHelloSrc);
+            CartSource cs = disk_cart(dir, "comm");
+            if (std::string(damage).find("\"bad\"") == std::string::npos && std::string(damage).find("\"b\"") == std::string::npos)
+                check(!choose_backend(cs, p).jit, std::string("a file that does not parse keeps the directory on the interpreter (") + damage + ")");
+        }
+        // the sequence from the review: community, a version that used to break the file, then another install
+        {
+            Tmp t;
+            const std::string dir = t.mkdir("market");
+            for (const char* n : {"older", "comm", "third"}) t.files.push_back(dir + "/" + n + ".ember");
+            t.files.push_back(dir + "/.market_meta.json");
+            check(lm::install_cart_files(dir, "older", src, icon, "0.1.0", 1, false), "older installs");
+            check(!lm::install_cart_files(dir, "comm", src, icon, "1\"", 1, false), "comm with version 1\" is refused");
+            check(lm::install_cart_files(dir, "third", src, icon, "1.0.0", 1, true), "third installs");
+            check(market_record_for(dir, "older") == MarketRecord::Community, "older keeps its community record");
+            check(market_record_for(dir, "third") == MarketRecord::Official, "third is official");
+        }
+        // a provisional record that cannot be written aborts the install before the cart write
+        {
+            Tmp t;
+            const std::string dir = t.mkdir("market");
+            t.files.push_back(dir + "/game.ember");
+            t.files.push_back(dir + "/.market_meta.json");
+            check(lm::install_cart_files(dir, "game", src, icon, "1.0.0", 1, true), "official install");
+            const std::string blocker = t.mkdir("market/.market_meta.json.tmp");
+            (void)blocker;
+            const std::vector<uint8_t> comm = {'c', 'o', 'm', 'm', '\n'};
+            check(!lm::install_cart_files(dir, "game", comm, icon, "0.9.0", 2, false), "install fails when the provisional record cannot be written");
+            check(slurp(dir + "/game.ember") == "x\n", "the cart bytes are untouched when the provisional record failed");
+            check(market_record_for(dir, "game") == MarketRecord::Official, "and the record still describes those bytes");
+        }
+    }
+
     std::printf("pocket_backend_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -93,6 +93,9 @@ void reset_jit_call_fallbacks();
 // "stack: headroom unknown" for SIZE_MAX, else "stack: need N KiB, headroom M KiB". false with "built without a JIT"
 // on builds with no JIT.
 bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason);
+// The slack the most recent real stack check used: after a JIT load it is the load-time slack (64 KiB), after a per-call
+// check 0. 0 on builds with no JIT.
+size_t jit_last_stack_slack();
 }  // namespace debug
 
 }  // namespace ember::console
