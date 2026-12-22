@@ -2227,6 +2227,13 @@ Order from here:
 2. Take L4's two-stack row and H2's west approach, which have failed two or more review rounds, to the user with renders and options.
 3. Only then run another review round.
 
+Port of draft 3 (2026-12-22), done on this branch (plan 16 "Port of draft 3"):
+- origin/master merged first; the draft's cart ported with three branch fixes kept (the guard landing delay `GUARD_LAND`, the shorter H1 snail patrols, the cheaper bolt box), the wall fix and its stone test, `PRUNE_N` 24 for the one H2 tick over budget, and the comments trimmed so the cart is 195,508 bytes (pin 196,000).
+- The core test was rewritten for the v2 G0, G1 and H0: each old check kept its meaning, and the checks that had gone empty now measure something (the Kite, the pinned hedge window 80 to 94, both G1 doors, five frozen flip ticks).
+- The edge sweep runs in parts a to d plus the modes foes and glide, prints the crossings that cost any heart, and pins that H1 to B2 costs none.
+- The CI job is split into three; no test was cut.
+- Red until the user decides, never waived: L4's two guarded stacks (hub part n) and H2's west approach (a guard 17 to 23 px from the landing). Options are in the TODO and in the plan, with renders in /home/connor/romi_work/draft3/user_calls/.
+
 ## Procedural Music: Modern Generation Techniques for `vary` (user-requested 2026-12-20)
 
 1. **Why.** The user asked for more advanced, more modern ways to generate the piano rolls that `vary` produces

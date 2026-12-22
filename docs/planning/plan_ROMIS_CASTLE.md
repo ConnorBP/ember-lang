@@ -482,18 +482,18 @@ new thing or decision the room asks for. No two rooms share an idea, and the rou
 
 | room | step | purpose | hazards and enemies | the one new idea or decision | secret | exits |
 |---|---|---|---|---|---|---|
-| G0 Moat Garden | 1b | start; walk and jump | thorn hedge (3 tiles high, x 80..87), 1 Dustling that patrols x 8..30, clear of the west door and 19 px west of every landing | variable jump height: a tap hop lands on the spikes, a full jump clears them | none | W G1, up G2 |
-| G1 Garden Gate | 1b | first fight | 2 Dustlings on a raised walkway | cast or jump: sparkle a Dustling or time a jump over it | mote behind the cellar hatch (taken after the hatch opens from U1) | E G0, up H0, W U1 (hatch, one-way) |
+| G0 Moat Garden | 1b, v2 (port 2026-12-22) | start on the east terrace (x 144, feet 72, facing west); walk and jump | a 16 px gap, the deck, a thorn hedge (column 7, rows 6 to 8, x 56..63) and a moat bramble (column 6, row 14); 1 Paper Kite at row 1, no Dustling | variable jump height: a full jump from the deck at x 80..94 clears the hedge, a tap hop from x 62..94 always loses a heart; the bramble is cleared by holds of 1 to 6 ticks only | starmote 0 in the moat (feet 120) | W G1 by two doors (upper, feet 40; culvert, feet 120), up G2 |
+| G1 Garden Gate | 1b, v2 (port 2026-12-22) | first fight, at a gatehouse; two lines over or under it | Dustling A on the roof (x 24..72), Dustling B in the courtyard (x 96..104) | cast or jump: sparkle a Dustling or time a jump over it; the climb to the top plank (feet 16) goes up through the ceiling gap into H0 | none (the cellar-hatch mote of the plan is not built; mote 0 is in G0) | E G0 by two doors (feet 40 and 120), up H0, W U1 (hatch, one-way) |
 | G2 Courtyard | 2a | optional; the first "come back later" | the well's thorn floor, 1 Paper Kite overhead | drop into the well for the mote and climb out on 3-tile steps under the Kite's sine | mote in the well; heart on a 5-tile ledge (F) | down G0, W H0 |
-| H0 Foyer | 1b | save lantern 1 | none | the save lantern and chalk bricks: two sparkles open the way down to U2 | none | E G2, down G1, up H1, W U2 (chalk) |
-| H1 Great Hall | 2a | crossroads and the bell stair | 2 Candlesnails on the hall floor; the stair is 3-tile steps | a flame-topped enemy: sparkle it from the side, never jump on it | none | down H0, W H2, E H3, up B2 |
-| H2 Gallery | 2a | the Glasskey door and the Library entrance | a Thimble Guard patrolling the gallery floor | the shield tell: wait out the 20-tick tell and the thrust, then strike in the 60-tick opening while the spear is stuck in the floor (a guard cannot be struck from behind; a red shield means it is alarmed, no opening is coming, wait it out). Built by round 6; the wording and the six guard numbers (tell 20, open 60, rest 30, hide 124, bang 24, land 24) wait for the user's sign-off | mote behind a chalk portrait | E H1, W L1 (F), balcony Glasskey door (F) |
-| H3 Banner Hall | 2a | link to the Ramparts and the Crown | banners as one-way planks; 2 Rattlekeys | dodge Rattlekey arcs by dropping through planks (DOWN+A) | mote atop the highest banner (F) | W H1, E D2, up F1 |
-| B2 Bell Crown | 2a | the FLUTTER shrine | 2 Paper Kites over the shrine gap | learn Flutter on a practice ledge 5 tiles up, under the Kites' sine | mote on the practice ledge (F) | down H1, up R3 (D veil) |
+| H0 Foyer | 1b, v2 (port 2026-12-22) | save lantern 1; an S: east up the stair to the G2 door shelf, west along the corridor under the chandelier's wax drip, up to the beams and east to the gallery under H1's gap | a wax drip (the chandelier slot is the short way) | the save lantern and chalk bricks: two sparkles open the sealed arch toward U2; the floor gap is capped by two planks (DOWN+A drops into G1, walking across does not); no padlock on the arch, since nothing opens it | none | E G2, down G1 (the plank cap), up H1, W U2 (chalk, sealed) |
+| H1 Great Hall | 2a, key added (port 2026-12-22) | crossroads and the bell stair; the Banner Hall key | 2 Candlesnails (patrols 20566 and 11316) | a flame-topped enemy: sparkle it from the side, never jump on it | the Banner Hall key at the top right (18, 2), reached with Flutter | down H0, W H2, E H3, up B2 |
+| H2 Gallery | 2a | the Glasskey door and the Library entrance | a Thimble Guard patrolling the gallery floor | the shield tell: wait out the 20-tick tell and the thrust, then strike in the 60-tick opening while the spear is stuck in the floor (a guard cannot be struck from behind; a red shield means it is alarmed, no opening is coming, wait it out). Built by round 6; the wording and the six guard numbers (tell 20, open 60, rest 30, hide 124, bang 24, land 24) wait for the user's sign-off | mote behind a chalk portrait; starmote 6 on the balcony east of the Glasskey door (F) | E H1, W L1 (F), balcony Glasskey door (F): no padlock, a series link that stays shut in game 1 (toast GLASSKEY HALL, then ANOTHER TALE) |
+| H3 Banner Hall | 2a, key door added (port 2026-12-22) | link to the Ramparts and the Crown; the Banner Hall door, opened by the H1 key | 2 Rattlepots (columns 5 and 18; hopping iron pots, not keys) | dodge Rattlepot arcs by dropping through planks (DOWN+A); the key opens the door | mote atop the highest banner (F); dew heart 2 behind the door (the key's reward) | W H1, E D2 (sealed until step 2b), up F1 |
+| B2 Bell Crown | 2a, thorns moved (exits fix) | the FLUTTER shrine | 2 Paper Kites over the shrine gap | learn Flutter on a practice ledge 5 tiles up, under the Kites' sine; the thorns are cols 11-14, clear of every entry landing from H1 | mote on the practice ledge (F) | down H1 (costs no heart, whatever is held), up R3 (a veil wall until Dash, with a 90-tick entry grace) |
 | L1 Library Door | 2a | library entry; the heart closet (merged L2) | cobweb on the shelves | burn cobweb to make a jump possible (cobweb halves the jump) | heart behind chalk bricks | E H2, up L3 |
 | L3 Map Room | 2a | save lantern 2 and the map scroll; the glide-only far shelf (moved from L4, user decision 2026-12-21) | an Inkspout over the launch plank (round 5: one spout; a second one over the floor or the west door crossed the route and the lag-4 bot died there) | time the glide launch between drips; the far shelf is crossed only by a glide from the launch plank | the map scroll; a mote on the far shelf, glide only (taught at once: the Glide shrine is the room before) | down L1, W L4 |
 | L4 Reading Nook | 2a | the GLIDE shrine | 2 Thimble Guards on book-stack climbs (F) | choose the stack whose guard's thrust does not cover the landing | none (the far-shelf mote moved to L3) | E L3 |
-| U2 Wine Cellar | 2b | the way down | a 3-tile ink pool (jumpable), 1 Rattlekey | punish the Rattlekey's landing beside the pool | mote under a plank | E H0 (chalk), down U1, W U3 |
+| U2 Wine Cellar | 2b | the way down | a 3-tile ink pool (jumpable), 1 Rattlepot | punish the Rattlepot's landing beside the pool | mote under a plank | E H0 (chalk), down U1, W U3 |
 | U1 Cellar Stair | 2b | save lantern 3; the hatch shortcut | none | open the first shortcut (the hatch to G1) | heart behind a hover socket (H) | up U2, E G1 (hatch), W U6 (veil, D) |
 | U3 Cistern | 2b | the cellar glide gate | the 16-tile ink pool; an Inkspout dripping over it | glide the pool under the drip's timing | mote above the pool on the high flutter-glide arc | E U2, down U6 (floor hole, west of the pool) |
 | U6 Root Tunnel | 2b | the boss approach and the veil shortcut | a low ceiling (3 tiles), cobweb roots, 2 Dustlings | move under a low ceiling with tap hops only; the veil is seen before it can be crossed | mote in a root pocket between spikes (tap hop) | up U3, W U5, E U1 (veil, D) |
@@ -598,14 +598,14 @@ least 6 px either way:
 | Candlesnail | a snail with a lit candle on its shell, 12x10 | crawls 0.25 px/t; the flame on top hurts | 2 | sparkle from the side; dashing from above hurts Romi |
 | Paper Kite | a folded-paper bird, 10x8 | flies a fixed sine across the room (amplitude 12 px, period 120 t) and wraps at the edges | 1 | UP+B sparkle or dash |
 | Thimble Guard | a tiny soldier in a thimble with a pin spear, 10x12 | patrols between two limits and faces Romi within 80 px at any height; when Romi has stood on its floor for 24 ticks and is on its row within 72 px it raises its shield (white, the spear drawn back) for a 20-tick tell (every tell is 20 ticks, so the rhythm of the first holds for the rest), thrusts (8 ticks, a lunge of 1 px per tick (60 px/s) at most 30 px out, aimed where Romi stands when it starts), and its spear sticks in the floor for 60 ticks (a flash, a thunk, the shield dull): the only time a bolt hurts it (a bolt at any other time clinks off); then it recovers for 30 ticks, stepping back its lunge, and tells again while Romi stands on its floor in range. A guard that sees a sparkle cast within 80 px (any height) is alarmed for 124 ticks: its shield turns red (white flash for the first 24 ticks) and its thrust is a quick jab whose spear does not stick, so no opening comes until the red fades; a cast made while its spear is stuck, or out on an unalarmed thrust, is not seen (it is the play), and a hit alarms it too, so the second hit needs a new opening; a bolt that clinks shows LET IT STRIKE, or WAIT OUT RED when the guard is red; it keeps its facing while Romi is within 6 px sideways of it. Nothing depends on where Romi walks (round 6: the hidden wary rule and the distance-based spent rule are gone). In L4 two guards stand on the stack tops, in open air, and the route climbs past the east one without fighting it | 2 | read the white tell, let it strike (step back out of the lunge), cast while the spear is stuck (60 ticks); a red shield means wait for it to fade |
-| Rattlekey | a living iron key, 10x10 | hops toward Romi every 40 ticks (an arc of 3 tiles up and 4 tiles across; the first hop 14 ticks after entry plus the key's parameter, aimed where Romi stands at the takeoff; a bolt glances off one in the air) | 3 | punish the landing |
+| Rattlepot | a living iron key, 10x10 | hops toward Romi every 40 ticks (an arc of 3 tiles up and 4 tiles across; the first hop 14 ticks after entry plus the key's parameter, aimed where Romi stands at the takeoff; a bolt glances off one in the air) | 3 | punish the landing |
 | Mothling | a grey moth, 8x8 | drifts at 0.4 px/t toward Romi when within 64 px; contact also drains a hover pip | 1 | sparkle; roof and Belfry only |
 | Inkspout | a wall-mounted ink tap, 8x8 | drips a drop every 90 ticks; it cannot be killed | n/a | timing |
 
 Enemies respawn when a room is re-entered; bosses, hearts and motes do not.
 
 **Room timers.** Every hub timer is room-local, reset on room entry: the Kite sine phase, Inkspout drips, Thimble
-patrols, Rattlekey hops, Bellmaw's pendulum and the Cobwarden's loop. None reads `frame()`, so no outcome depends on
+patrols, Rattlepot hops, Bellmaw's pendulum and the Cobwarden's loop. None reads `frame()`, so no outcome depends on
 the global tick parity.
 
 ### 2.6 Bosses
@@ -645,7 +645,7 @@ Each boss has a telegraph of at least 24 ticks before any attack, and a single a
 
 ### 2.7 Secrets, saves, map
 - **4 dew hearts** (+1 max HP each), in G2 (**F**), L1 (chalk), U1 (socket, **H**) and R1 (veil alcove, **D**).
-- **12 starmotes**, placed by the room table (2.2). They feed completion and the 100% ending line (section 6). Motes and hearts save
+- **12 starmotes**, placed by the room table (2.2). Seven are built in step 2a: 0 in G0's moat (in place of the cellar-hatch mote the plan gave G1), 1 in G2's well, 2 behind H2's chalk portrait, 6 on H2's balcony, 3 atop H3's banner, 4 on B2's practice ledge, 5 on L3's glide shelf; 5 are left for 2b. They feed completion and the 100% ending line (section 6). Motes and hearts save
   the moment they are taken.
 - **5 save lanterns**, in H0, L3, U1, R2 and F1. UP at a lantern saves and refills HP.
   - The game also saves automatically on an ability, a crest, a boss kill and a heart.
@@ -1048,7 +1048,7 @@ Ties break by a fixed direction order (W, N, S, E), never by `rnd`.
 | GLOW LANTERN | 50 | pad or floor; aimed N/E/S/W when placed | a beam 4 cells long: 1 damage every 8 t to every ground enemy in it, piercing and ignoring armour; never hits fliers | L2 (+35): 5 cells. L3 (+50): 1 damage every 5 t |
 | PIXIE NEST | 45 | pad or floor | **anti-air only**: 2 damage every 30 t to fliers within 4 cells | L2 (+30): 3 damage. L3 (+40): two pixies |
 | HEDGE WALL | 8 | floor, **map C only** | blocks walking; 12 HP; Mop Rams bash it | none |
-| BRAMBLE TRAP | 15 | walkable floor | 2 damage to each ground enemy that steps on it; 6 charges; **Rattlekeys hop over it** | none |
+| BRAMBLE TRAP | 15 | walkable floor | 2 damage to each ground enemy that steps on it; 6 charges; **Rattlepots hop over it** | none |
 | SAP POOL | 12 | walkable floor | 60% slow while inside; permanent. Slows do not stack: the strongest applies | none |
 | SPRING TRAP | 20 | walkable floor | flings the first ground enemy back 2 cells along its path; 4 charges, +1 charge every 300 t | none |
 
@@ -1064,7 +1064,7 @@ Ties break by a fixed direction order (W, N, S, E), never by `rnd`.
 | enemy | HP | speed | trait | glimmers | leak |
 |---|---|---|---|---|---|
 | Dustling | 5 | 0.50 px/t | basic walker | 3 | 1 |
-| Rattlekey | 4 | 1.00 px/t | hops over traps | 4 | 1 |
+| Rattlepot | 4 | 1.00 px/t | hops over traps | 4 | 1 |
 | Thimble Guard | 12 | 0.40 px/t | armour 1 | 8 | 2 |
 | Paper Kite | 4 | 0.75 px/t | **flier**: a straight line from its spawn edge to L, ignoring the maze, traps and beams | 4 | 1 |
 | Mop Ram | 24 | 0.35 px/t | routes as if hedges were floor and bashes any hedge in its way (4 damage every 30 t); routes round towers | 12 | 3 |
@@ -1076,10 +1076,10 @@ Each night is 3 to 5 waves, scripted as (tick, entrance, kind, count, spacing).
 | night | map | budget | new idea | what single strategy it punishes |
 |---|---|---|---|---|
 | 1 | A | 90 | Dustlings; Archers; **which pads** | the worst pads; any A-mash or random build (see below) |
-| 2 | A | 110 | Rattlekeys, fast and hopping traps | trap-only |
+| 2 | A | 110 | Rattlepots, fast and hopping traps | trap-only |
 | 3 | A | 130 | Thimble Guards | Archer L1 spam; teaches Lanterns and Chime L2 |
 | 4 | B | 150 | three entrances; first Paper Kites | Lantern/trap-only (no anti-air) |
-| 5 | B | 175 | Thimbles from one stair, Rattlekeys from another, a Kite flock over a mixed march | merge-only stacking (Rattlekeys at 1 px/t pass a merge-only line); Archer-only (armour) and Nest-only (ground) |
+| 5 | B | 175 | Thimbles from one stair, Rattlepots from another, a Kite flock over a mixed march | merge-only stacking (Rattlepots at 1 px/t pass a merge-only line); Archer-only (armour) and Nest-only (ground) |
 | 6 | C | 190 | the open court; hedges unlock; Mop Rams | towers in a line with no maze; hedge-only mazes |
 | 7 | C | 215 | everything, with two-sided Kite flocks | any one-type build |
 | 8 | C | 240 | the Siege Ram and escorts | everything that is not layered |
@@ -1133,7 +1133,7 @@ Each night is 3 to 5 waves, scripted as (tick, entrance, kind, count, spacing).
   - Chimes slow Kites but never damage them, at any level (4.3; asserted).
 - **All Nests:** they never hit ground enemies.
 - **All hedges in map C:** Mop Rams (nights 6-8).
-- **All traps:** Rattlekeys hop them, and charges run out.
+- **All traps:** Rattlepots hop them, and charges run out.
 - **Cheapest-item spam** (hedges, Sap, Brambles): Kites and Rams.
 - **Romi's spark alone:** at most 2 damage a second against nights with more than 400 enemy HP. Its armour rules match
   the Archer's.
@@ -1572,6 +1572,8 @@ harness (`steamworks_bots/lib.cjs` exists only on the unmerged `feat/steamworks-
 
 ### 8.5 Glasskey Hall: `console/tests/romis_castle_keys_test.cjs`, `romis_castle_bots/keys_bot.cjs` (step 3)
 
+> Name clash (port 2026-12-22): `romis_castle_keys_test.cjs` is now the Castle's key layer test (the Banner Hall key, the door, the end-of-build card and the goal line; draft 3). Game 2 (Glasskey Hall) gets a test file of its own, `romis_castle_glasskey_test.cjs`, and the CI list names it then.
+
 **Proofs.**
 - **Chart lint** R1-R10 (3.6), against an independent JS parse of the tune texts, with one chart block per order entry.
 - **Parse equality:** the cart's timeline dump equals the JS parse of the chart and tune texts, step for step.
@@ -1726,6 +1728,12 @@ ticks so they do not depend on machine load; each test prints its tick count and
 | `romis_castle_finale_test` | 3 phases + ending + the 8 masks from F1 + per-phase controls ≈ 70k ticks (≈ 60 s) | plus the full campaign: about 30 minutes |
 
 - A default run over 90 s locally is split into two files rather than trimmed of its controls.
+- **The Castle's test files (port 2026-12-22).** `romis_castle_test.cjs` (core), `romis_castle_hub_test.cjs` (parts a to o and s0..s5), `romis_castle_edges_test.cjs` (parts a to d, plus
+  the modes `foes` and `glide`, which run every class of the Glide set; part a also replays H1's top plank into B2), `romis_castle_stone_test.cjs` (parts a to d: Romi is never inside stone),
+  `romis_castle_keys_test.cjs` (the key layer), `romis_castle_door_test.cjs`, `romis_castle_exits_test.cjs` (the user's save), and the helpers under `romis_castle_bots/`. The three old
+  copies (`edges_foes`, `edges_glide`, `key_test`) are gone; their checks are modes of the edges test and of the key test.
+- **The CI job is a matrix of three** (`console-romis-castle` in `ci.yml`; core with hub a to f, hub g to o, and the sweep cells with the other files), because the whole list summed to
+  about 29 minutes on a runner's 4 cores against the 30-minute limit. No test was cut. Hub part n stays red until the user's L4 call (16, "Port of draft 3").
 - **Where they run (GATE-1).** The gate script runs in three places, and the tightest limit sets the plan:
 
   | where | what it runs | wall time today | limit |
@@ -1798,7 +1806,7 @@ the next table.
 | shared core (steps 1a, 1b) | `main` (2: header and imports only), `modes` (3: the boot, the tick, `mode_enter` and the curtain fade; step 1a added this part, measured 2 KB for the stub), `constants` (16: four wings' tuning), `input` (4), `save` (10), `romi_art` (6: 16 sprites, 13 of them 12x12), `ui` (10), `title` (10: title, intro, options, wing select, sealed cards, ending hook), `audio` (12: title about 2, `castle` near the 4 KB cap, `boss_hub` about 2, about 25 SFX about 4), `scoreboard` (9: UPDRAFT's copy) | 81 | 73 |
 | the Castle (steps 1b, 2a, 2b) | `hub_tiles` (10: MOSSKEEP's 16.5 KB tilemap cut to the subset), `hub_physics` (16), `hub_rooms_a`, `hub_rooms_b` (16: 22 rooms x 0.7 as one literal each), `hub_entities` (14: doors, lanterns, sockets, gates, motes, hearts, chalk, shrines, persistence), `hub_enemies` (18: 7 kinds x 2.5), `hub_boss_cob` (10), `hub_boss_bell` (10), `hub_art_tiles` (6: 24 tiles x 0.18 plus 8 zone palettes), `hub_art_foes` (8: 14 enemy frames x 0.23, 8 pick-ups x 0.18, the Cobwarden's 3 frames of 16x16, Bellmaw's 2 of 24x24), `hub_render` (10), `hub_map` (6) | 124 | 122 |
 | Glasskey Hall (step 3) | `k_play` (17: judging, holds, the window, the strike sparkle), `k_songs` (10: the four songs 6.6, `keys_menu` 1.5, `keys_fanfare` 0.5), `k_charts_a`, `k_charts_b` (12: 152 bars x 68 bytes, plus headers), `k_ui` (10), `k_art` (6: 18 sprites, the window art 16x16) | 55 | 54 |
-| the Lantern Wall (step 4) | `w_core` (16: grid, BFS, placement, economy), `w_units` (18: 8 builds at 3 levels, 6 enemies), `w_nights` (8: 3 maps, 8 night scripts at about 0.8), `w_ui` (12), `w_art` (15: 8 floor tiles and 16 builds at 16x16, 4 new enemy frames; the Dustling, Rattlekey, Thimble and Kite frames reuse the hub's define functions) | 69 | 66 |
+| the Lantern Wall (step 4) | `w_core` (16: grid, BFS, placement, economy), `w_units` (18: 8 builds at 3 levels, 6 enemies), `w_nights` (8: 3 maps, 8 night scripts at about 0.8), `w_ui` (12), `w_art` (15: 8 floor tiles and 16 builds at 16x16, 4 new enemy frames; the Dustling, Rattlepot, Thimble and Kite frames reuse the hub's define functions) | 69 | 66 |
 | Spire Flight (step 5) | `f_core` (16: movement, autofire, bloom, the bullet pool, collisions, pick-ups, lives, checkpoints, parallax), `f_enemies` (14), `f_stages` (8: 2 scripts), `f_bosses` (20: 2 bosses), `f_art` (18: per stage a boss of 4 frames at 24x24 to 32x32 and 6 background pieces, about 6.7; 13 shared small sprites; the Kite, Dustling and Mothling frames reuse the hub's) | 76 | 68 |
 | finale and ending (step 6) | `fin_play` (17: three phases on the wing engines, the fallback phase), `fin_art` (4: the owl's 3 frames at 32x24), `fin_audio` (3: `gloam`, three sections), `fin_ending` (6) | 30 | 17 |
 | **total** | about 40 parts | **435** | 400 |
@@ -1832,7 +1840,7 @@ overrun. That is why the trimmed scope is the default (0.4, item 11; 14.3).
   32 KB of string literals per function at most, so sprite banks, songs, chart blocks and rooms are each their own
   function.
 - **Checkpoints** (bundle bytes at the end of each step, from the table above plus a little slack): step 1a: the stub
-  (no checkpoint; A6 runs on a padded scratch bundle); 1b ≤ 135 KB (the core and the hub skeleton); 2a ≤ 180; 2b ≤ 210;
+  (no checkpoint; A6 runs on a padded scratch bundle); 1b ≤ 135 KB (the core and the hub skeleton); 2a ≤ 196 (raised from 180 at the draft 3 port, 2026-12-22: the v2 rooms, the layered style and the key layer; the cart is 195,508 bytes and `romis_castle_test` pins 196,000; the Throne is estimated at 20 to 25 KB, so 196 KB plus it passes 210 KB and the scope decision is the user's); 2b ≤ 210;
   3 ≤ 265; 4 ≤ 335; 5 ≤ 412; 6 ≤ 445.
 - **Why the ceiling, and what the fuzz really costs.** The Docs Insert fuzz was quadratic in the size of the cart. The first
   projection (written before step 1a, exponents 1.7 and 2.3 from one 296 KB cart that took 1,211 CPU-s; CI's fuzz step is
@@ -1986,7 +1994,7 @@ read 0. Every value the cart writes is in 0..2^31-1.
 | slot | contents |
 |---|---|
 | 0 | magic and version: `0x524D4301` ("RMC", v1) |
-| 1 | progress: bits 0-3 abilities (Flutter, Glide, Dash, Hover); 4-7 crests (Castle, Key, Wall, Flight); 8 map scroll; 9 finale cleared; 10 intro seen; 11-13 wing doors seen (Glasskey, Wall, Flight); 14 the G1 hatch; 15 the first lantern has been used (step 1b: lantern 0 is the value a fresh save holds, so the Foyer lantern needs its own bit to show dim until first used; it replaces the draft's reserved B2 plank bit, B1 merged into H1); 16 the U6 veil route; 17-18 bosses beaten (Cobwarden, Bellmaw) |
+| 1 | progress: bits 0-3 abilities (Flutter, Glide, Dash, Hover); 4-7 crests (Castle, Key, Wall, Flight); 8 map scroll; 9 finale cleared; 10 intro seen; 11-13 wing doors seen (Glasskey, Wall, Flight); 14 the G1 hatch; 15 the first lantern has been used (step 1b: lantern 0 is the value a fresh save holds, so the Foyer lantern needs its own bit to show dim until first used; it replaces the draft's reserved B2 plank bit, B1 merged into H1); 16 the U6 veil route; 17-18 bosses beaten (Cobwarden, Bellmaw); 19 the Banner Hall key is taken; 20 the Banner Hall door is open (the key is used; held = bit 19 set and bit 20 clear); 21 the "both wing gifts" notice has been shown; 22 the "end of this build" card has been shown (draft 3; bit 11, the doors, stays reserved for the day game 2 exists) |
 | 2 | hub position: bits 0-2 last lantern (0-4); 3-5 max HP - 3 (0-4); 6-15 deaths (capped at 1,023) |
 | 3 | rooms visited (22 bits) |
 | 4 | secrets: bits 0-3 hearts; 4-15 motes; 16-23 chalk walls broken; 24-27 sockets lit |
@@ -2055,6 +2063,7 @@ read 0. Every value the cart writes is in 0..2^31-1.
 | bank | contents |
 |---|---|
 | hub | tiles 24 (16..39); enemies 7 x 2 frames (40..53); pickups, lantern, door, scroll, mote and socket 8 (54..61); 2 spare. Boss rooms swap 40..53 for boss frames (the Cobwarden 3 x 16x16 drawn at 2x; Bellmaw 2 x 24x24), because a boss room has no regular enemies |
+|  | hub, draft 3 (port 2026-12-22) | ids 29, 62 and 63 are used in `hub_art2()` (hub_art_foes.ember): 29 the Glasskey door's mark (a note, not a lock), 62 the Banner Hall key, 63 the padlock (drawn only where a key really opens something); 55, the arch, is redrawn without its lock |
 | Glasskey | about 18: window art 6, sparkle and shard 6, song-card icons 4, socket 2; the keys are `rect` calls |
 | Wall | about 44: tiles 8, builds 4 x 3 levels (12) plus hedge and 3 traps (4), enemies 6 x 2 (12), projectiles 4, cursor and wheel icons 4 |
 | Flight | stage sub-banks of about 44: enemies 7 x 2 (14), boss 3-4 frames up to 32x32, bullets 4, pictograph pick-ups 5, background pieces 6, Petal Pod 2, Starbloom 2, Firefly 2 |
@@ -3088,3 +3097,46 @@ The decisions and the findings live in /home/connor/romi_work/playtest_1221/:
 - /home/connor/romi_work/draft3/SPEC.md: the draft-3 spec covering the key, the Rattlepot, the Glasskey teaser, the end-of-build card, the goal line and the top exit.
 
 Round 5 (wf_47cbb570-3ca, 9.5 hours) ended in a reject: TOP-EXIT-DEATH-UNFIXED, PART-N-RED-L4-ROW-NOT-BUILT and FULL-MODE-RED, plus the majors ANSWERED-CALLS-REQUEUED, ROOM-RICHNESS-OPEN, H3-ROW-NOT-BUILT and H2-WEST-INSIDE-REACH. The next branch step is the port of draft 3, not another round on the same rooms.
+
+### Port of draft 3 (2026-12-22)
+
+The cart the user plays on the ANS13 (draft 3, md5 98b2cc51; `/home/connor/romi_work/draft3/repo`, a plain git repo cut from `93628ad`) was ported onto `feat/romis-castle` (draft PR #57) by `/home/connor/romi_work/draft3/PORT.md`. The rule: what the user plays is the reference, so the draft wins wherever the two disagree, unless a test on the branch proves a real defect in the draft (it did three times, below).
+
+**Order of the commits on the branch.** origin/master merged first (TODO.md and ROADMAP.md keep both sides, the anchors are checked); the merge of the cart and the tests (`port_tools/merge_on_4a01c06.patch`, reviewed as new work); the wall fix; the comment trim and `PRUNE_N` 24; the route bot's walk fix; the core test rewrite; the edges modes, the renames and the CI matrix; the docs; the web modules, the stamp and the fuzz pin.
+
+**Rulings** (PORT.md section 3):
+1. `GUARD_LAND` (24 ticks): the branch wins. In the draft H2's guard is already attacking when Romi lands from L1 (standing still is hit 20 ticks after landing); with the port it is 43. A partial fix: the room itself is the user's call (below).
+2. H1's Candlesnail patrols: the branch wins (`20566` and `11316`, not `20580` and `8244`). With the draft's the route bot died once in H1 and lost 4 hearts there.
+3. `hub_bolt_box` and `g_hub_nent`: the branch wins; the same behaviour, cheaper (the guard rooms' worst ticks fall by 600 to 1,300 units).
+4. WAIT OUT RED: the draft wins (`g_hub_guard_re`, two reds on the thimble; the first blocked bolt says LET IT STRIKE, a cast at a guard already red says WAIT OUT RED). The branch's toast test changed to match.
+5. Everything else about the game: the draft wins (rooms, key, door, Rattlepots, teaser, goal line, end card, veil wall, entry grace, no wing select, 5-frame flips).
+6. The route bot is the branch's, plus `frozen = 5` from the draft, plus one fix: under input lag `walkTo` covered the last 18 px in taps of 0.16 px (one 12 px walk took 419 ticks); the slowest lag-4 segment now takes 1,633 ticks, lag 0 is unchanged.
+7. The wall fix is part of the port (playtest 3, addendum 3): no safe-point snap and no arrival ends inside stone (G1's thorn bounce at tile (2,14), the H0 east door into G2's lintel).
+
+**Size and ticks.** The cart is 195,508 bytes (the pin is 196,000; the merge was 196,966, 197,194 with the wall fix); 1,700 bytes of comments went (the `main.ember` header, which still described a four-wing game with a wing select, and the B2, L1, L3 and L4 room notes; the history is here). The H2 west approach with the guard family was one tick over the 28,000-unit budget (28,322): `PRUNE_N` 24 brings it to 27,595 at no byte cost.
+
+**Core test rewrite** (all 26 failing checks kept their meaning; none deleted; PORT.md section 6). Measured facts of the v2 G0 and G1: start x 144, feet 72, facing west; a 16 px gap in the terrace, then the deck; the hedge is column 7, rows 6 to 8 (x 56..63); a full jump from the deck clears it from x 80 to 94 (pinned, 11 ticks wide, the bot takes off at 87 with 6 ticks on each side) and a tap hop from x 62 to 94 always loses a heart (control); the moat bramble is cleared by holds of 1 to 6 ticks only; two ways west, feet 40 and feet 120, both arrive in G1 at the same height with 30 ticks of grace; G1's Dustlings patrol x 24..72 (the roof) and x 96..104; the floor gap in H0 is capped by planks (DOWN+A drops into G1 with 90 ticks of grace, walking across does not); a room flip freezes 5 ticks, not 2. The checks that had gone empty were rewritten in the same pass (the idle margin now reads the Paper Kite, 34 px; the hedge window and the bot's margin; the landing lane over the Kite's whole 2,040-tick period; the late-release strip; the walker margin and the mash family also start at G1's two east doors; part e's bound is the plank under the ceiling gap, feet 16, from the start and the culvert door). A legal random walker placed at G1's upper door does reach that plank in some runs (reported per door by the core test, not pinned; no mash reaches that door by itself). The flip budget now covers all five frozen ticks over at least 4 flips (the recorded route goes on from the lantern to the Gallery); the five ticks are within 10,000 units of each other (measured spread at most 8,851), each at most 28,000.
+
+**Edges.** One test file with the modes `a..d`, `foes` and `glide` (the two old copies are gone). It prints the crossings that cost any heart (the report the ROADMAP promised): G1 east into G0's moat bramble and H0 east cost a heart when a direction is held; H1 up into B2 costs none, and the three modes of the playtest repro (14 takeoffs each: plain, Flutter, every button let go 12 ticks after a first heart) lose no heart and no life. In the foes-in mode a held direction can meet a foe again after its 60 i-frames, so the bound is 3 hearts in 150 ticks, not 1.
+
+**Known open, from the draft, not built.** H3: the plan's plank-drop play for the Rattlepots, and a player who stands still at the west door for 28 ticks or more is hit by the first pot (the last heart at 1 heart).
+
+**The user's decisions (DECISIONS.md and PLAYTEST3.md, verbatim; binding).**
+- The ending: "B: The Throne (Recommended)".
+- Keys: "Make the levels that don't need keys more clear, and we can add keys for other levels without throwing out our current designs".
+- The Gallery's Glasskey door: "Do both, also I would like it to transition to game 2 still later".
+- The Thimble Guard's mash-then-rest case: "Accept it (Recommended)".
+- Playtest 3: "The goal of romis castle is still very unclear. The top exit kills me, every door is locked, and there are no fucking keys." and "Huh when I clicked start over I ended up on a different map" and, after the key draft, "Yet again I got all 5 stars in romis castle and it is very friggen unclear what is next".
+- On the renders: "What the hell is Romi passing through a wall in one of the renders?"
+
+**Two rooms wait for the user** (both failed two or more review rounds; renders in `/home/connor/romi_work/draft3/user_calls/`, drawn from draft 3 with Romi placed only by real play).
+- **L4 Reading Nook, the two guarded stacks** (`L4_call.png`). Every landing on the west stack is 8 to 15 px from its guard, with no safe spot to fight from, and nothing is up there; no landing on the east stack is ever hit and it leads to the Glide shrine: one right answer and no reason to try the other.
+  - A: widen the west stack so there is a safe spot, and put a reward up there (risk for a prize; the gap and the east stack shift, so the climb is re-tuned).
+  - B: the east guard also patrols onto its landing (measured on an older guard in round 5: the shrine reached unhurt in 40 of 100 tries, so everyone must learn to wait).
+  - C: keep the room and call the west stack a trap (no cart change; the red test is waived in the user's words).
+- **H2 Gallery, the way back from the library** (`H2_west_call.png`). The shaft drops Romi 17 to 23 px from a guard whose spear reaches 30 px, in a two-tile tunnel; the east door gives 76 px. After the port, standing still is hit 43 ticks after landing instead of 20. A walker can also take the mote behind the chalk without fighting.
+  - A: move the pillar and the guard two or three tiles east and widen the shaft (the east door drops from 76 px to 52 or 60, so that guard starts its tell as Romi walks in).
+  - B: once beaten, this guard stays beaten (one save bit; the way back is always free, also for a save that wakes at the Map Room lantern; the Gallery becomes a one-time fight).
+  - C: a longer first tell when Romi starts inside its reach (smallest change, but two tell lengths, and playtest 2 asked for one clear rhythm).
+
+**Red until then, and why.** Hub part n fails its one L4 check (`L4unsafe I5`, 130 of 130 cells: "the unsafe stack's guard stands 8 to 15 px from every landing against a wall, so no standing spot of 28 px or more exists"); the CI job `console-romis-castle` (group two) stays red on it. In full mode the branch also knew two reds from the same two rooms (H2 west shards: walkers take the mote unhurt, a 28,482-unit pickup tick; L4 safe I2: 42.5 px against 44); full mode was not re-run in the port.
