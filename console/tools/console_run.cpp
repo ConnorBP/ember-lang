@@ -346,7 +346,8 @@ int main(int argc, char** argv) {
     if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
-    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n".
+    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
+    // queued: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5).
     std::string a_file, a_music, a_cart;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
     long a_nm = 0, a_nc = 0;

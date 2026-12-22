@@ -190,6 +190,9 @@ async function main() {
   }
   function framebuffer() { const p = M._ec_framebuffer(); return M.HEAPU8.subarray(p, p + 160 * 144); }
   function audio() { const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(); return M.HEAP32.slice(p, p + n * 5); }
+  // plan_MUSIC_SLIDE 5.1 / T12: bits 0-2 are the wave (0..4); the sequencer's lead records may carry slide flags (bits 3-21), a cart's tone/beep never do
+  const FLAG_MASK = ~7 & ((1 << 22) - 1);
+  function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~7) === 0); }
   function cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); }
   function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
   function saves() { const p = M._ec_saves() >> 2; return M.HEAP32.slice(p, p + M._ec_save_count()); }
@@ -257,7 +260,7 @@ async function main() {
       audioTotal += M._ec_audio_music();
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
-        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+        if (!waveOk(w, i / 5 >= M._ec_audio_music()) || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
       if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {
@@ -451,7 +454,7 @@ async function main() {
       res.sumUnits += M._ec_stat(1);
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
-        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+        if (!waveOk(w, i / 5 >= M._ec_audio_music()) || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
       if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {

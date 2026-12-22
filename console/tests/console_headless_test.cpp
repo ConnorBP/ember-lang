@@ -5377,6 +5377,177 @@ static MuTape mu_run(const std::string& src, int n, const std::function<void(int
     return tp;
 }
 
+// plan_MUSIC_SLIDE T1: every embedded cart's audio record stream is pinned. 1800 ticks of a scripted mask (START at 30,
+// then the presses music_kit_test's shipped_carts uses); FNV-1a of the music records and of the cart records
+// separately ("t,field0,f0,f1,ms,vol\n" lines, as console_run --audio summarises them). The pins were taken on master's
+// code before any slide change, so a flagless record must stay byte-identical. Only a deliberate music change moves a
+// pin (cinder_run, in S8). `--write-music-pins` rewrites the file.
+static bool g_write_music_pins = false;
+static bool g_music_only = false;
+using ember::console::kAudioFlagMask;
+using ember::console::kAudioGlideShift;
+using ember::console::kAudioHold;
+using ember::console::kAudioSlide;   // --music-only: the music sections alone (a quick loop while editing the sequencer)
+static void sec_music_streams(const std::vector<std::string>& names) {
+    section(47, "music record streams of every embedded cart (plan_MUSIC_SLIDE T1)");
+    constexpr int kTicks = 1800;
+    std::vector<int> mask(size_t(kTicks) + 1, 0);
+    mask[30] = 64;
+    static const int kPress[6] = {16, 32, 16, 128, 8, 16};
+    for (int t = 100; t <= kTicks; t += 50)
+        for (int k = t; k <= t + 12 && k <= kTicks; ++k) mask[size_t(k)] = kPress[(t / 50) % 6];
+    std::string out = "# plan_MUSIC_SLIDE T1: name music_records music_fnv cart_records cart_fnv (console_headless_test --write-music-pins)\n";
+    std::map<std::string, std::string> pins;
+    {
+        std::string txt;
+        read_file(g_repo + "/console/tests/music/cart_audio_pins.txt", &txt);
+        size_t i = 0;
+        while (i < txt.size()) {
+            size_t e = txt.find('\n', i);
+            if (e == std::string::npos) e = txt.size();
+            const std::string line = txt.substr(i, e - i);
+            i = e + 1;
+            if (line.empty() || line[0] == '#') continue;
+            const size_t sp = line.find(' ');
+            pins[line.substr(0, sp)] = line.substr(sp + 1);
+        }
+    }
+    for (size_t c = 0; c < names.size(); ++c) {
+        cold_start_defaults();
+        const std::string src(ec_cart_src_ptr(int(c)), size_t(ec_cart_src_len(int(c))));
+        const int rc = load(src, 1);
+        check(rc == 0, names[c] + ": loads for the stream pin");
+        uint32_t hm = 2166136261u, hc = 2166136261u;
+        long nm = 0, nc = 0;
+        for (int t = 1; t <= kTicks; ++t) {
+            ec_tick(mask[size_t(t)]);
+            const int n = ec_audio_count(), mf = ec_audio_music();
+            const int32_t* q = ec_audio_ptr();
+            for (int r = 0; r < n; ++r) {
+                char line[96];
+                const int len = std::snprintf(line, sizeof line, "%d,%d,%d,%d,%d,%d\n", t, q[r * 5], q[r * 5 + 1],
+                                              q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]);
+                if (r < mf) check((q[r * 5] & ~7) == 0 && (q[r * 5] & 7) <= 4, names[c] + ": a cart record carries no slide flags (t " + std::to_string(t) + ")");
+                else check((q[r * 5] & 7) <= 4 && (q[r * 5] & ~(7 | kAudioFlagMask)) == 0, names[c] + ": a music record's field 0 is a wave 0..4 plus flag bits only");
+                uint32_t& h = r >= mf ? hm : hc;
+                for (int k = 0; k < len; ++k) { h ^= uint8_t(line[k]); h *= 16777619u; }
+                (r >= mf ? nm : nc) += 1;
+            }
+        }
+        char got[96];
+        std::snprintf(got, sizeof got, "%ld %08x %ld %08x", nm, hm, nc, hc);
+        out += names[c] + " " + got + "\n";
+        if (!g_write_music_pins) {
+            const auto it = pins.find(names[c]);
+            check(it != pins.end() && it->second == got,
+                  names[c] + ": the music and cart record streams equal the pin (want " + (it == pins.end() ? std::string("none") : it->second) +
+                      ", got " + got + ")");
+        }
+    }
+    if (g_write_music_pins) {
+        FILE* f = std::fopen((g_repo + "/console/tests/music/cart_audio_pins.txt").c_str(), "wb");
+        if (f) { std::fwrite(out.data(), 1, out.size(), f); std::fclose(f); }
+        std::printf("wrote console/tests/music/cart_audio_pins.txt\n");
+    }
+}
+
+// plan_MUSIC_SLIDE T3/T5/T12: the slur mark, the glide word and the slide flags of the lead's records.
+static void sec_music_slides() {
+    section(48, "music slides: ~ and glide (plan_MUSIC_SLIDE T3, T5, T12)");
+    constexpr int H = kAudioHold, S = kAudioSlide;
+    auto lead_recs = [](const MuTape& tp, int to) {   // (tick, record) of the lead's wave-0..3 records, all of them here
+        std::vector<std::pair<int, MuRec>> v;
+        for (int t = 1; t <= to && t < int(tp.music.size()); ++t)
+            for (const MuRec& r : tp.music[size_t(t)]) v.push_back({t, r});
+        return v;
+    };
+    auto run_text = [&](const std::string& text, int ticks) { return mu_run(mu_cart("    " + mu_call(text.c_str()) + "\n", "", {}), ticks); };
+    // ---- T3: the hand-checked 2-bar list. tps 6, E phrygian, square 6, glide 50
+    const std::string slur = "tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0.....~4...1.0.-|--3.5..~8.......\nchords 01\n";
+    const std::string plain = "tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0......4...1.0.-|--3.5...8.......\nchords 01\n";
+    const MuTape a = run_text(slur, 200), b = run_text(plain, 200);
+    const auto ra = lead_recs(a, 200), rb = lead_recs(b, 200);
+    const std::vector<std::pair<int, MuRec>> want = {
+        {1, {H, 330, 330, 680, 6}},
+        {43, {S | (50 << kAudioGlideShift), 330, 494, 380, 6}},
+        {67, {0, 349, 349, 180, 6}},
+        {79, {0, 330, 330, 180, 6}},
+        {109, {0, 440, 440, 180, 6}},
+        {121, {H, 524, 524, 380, 6}},
+        {145, {S | (50 << kAudioGlideShift), 524, 699, 780, 6}},
+        {193, {H, 330, 330, 680, 6}},
+    };
+    check(ra == want, "slide records: HOLD on the notes slurred onward, SLIDE with f0 = the previous pitch and glide 50 on the notes they slur into (" + std::to_string(ra.size()) + " records)");
+    bool same = ra.size() == rb.size();
+    for (size_t i = 0; same && i < ra.size(); ++i)
+        same = ra[i].first == rb[i].first && ra[i].second[3] == rb[i].second[3] && ra[i].second[4] == rb[i].second[4] &&
+               rb[i].second[0] == 0 && rb[i].second[1] == rb[i].second[2] && ra[i].second[2] == rb[i].second[2];
+    check(same, "the same tune with ~ written as . has the same ticks, f1, ms and vol, with flags 0 and f0 == f1");
+    // ---- a tie (~ into the same degree) is a SLIDE with f0 == f1; the loop wrap slurs the row's last step into its first
+    {
+        const MuTape tie = run_text("tune ti tps 6\nlead   7......~7.......\nchords 0\n", 200);
+        const auto rt = lead_recs(tie, 200);
+        check(rt.size() >= 3 && (rt[0].second[0] & kAudioHold) && !(rt[0].second[0] & kAudioSlide), "a tie: the first onset is HOLD only");
+        check(rt.size() >= 3 && (rt[1].second[0] & kAudioSlide) && rt[1].second[1] == rt[1].second[2], "a tie: the second onset is a SLIDE with f0 == f1");
+        const MuTape wrap = run_text("tune wr tps 6\nlead   0..............~\nchords 0\n", 300);
+        const auto rw = lead_recs(wrap, 300);
+        check(rw.size() >= 3 && rw[0].second[0] == H && rw[1].second[0] == (H | S | (60 << kAudioGlideShift)) && rw[1].second[1] == rw[1].second[2],
+              "a ~ at the row's end slurs into the row's first step on the loop (a 60 ms default glide, a 16-step note at tps 6 is 1580 ms)");
+    }
+    // ---- the 2-second limit: 16 steps at tps 8 is 2,113 ms unclamped, so it cannot slur onward; the same at tps 6 can
+    {
+        const MuTape slow = run_text("tune s8 tps 8\nlead   0..............~\nchords 0\n", 500);
+        const auto r8 = lead_recs(slow, 500);
+        check(r8.size() >= 2 && r8[0].second[0] == 0 && r8[1].second[0] == 0 && r8[0].second[3] == 2000,
+              "a 2,113 ms note gets no HOLD and no SLIDE after it: a plain note change (ms clamped to 2000)");
+    }
+    // ---- sections inherit glide, and may override it
+    {
+        const std::string t = "tune sg tps 6 glide 80\nlead   0.~4............\nchords 0\nsection b\nlead   0.~5............\nsection c glide 20\nlead   0.~6............\n";
+        const MuTape m = mu_run(mu_cart("    " + mu_call(t.c_str()) + "\n    music_section(\"b\", 0);\n", "", {{100, "music_section(\"c\", 0);"}}), 200);
+        std::vector<int> glides;
+        for (int tk = 1; tk <= 200; ++tk)
+            for (const MuRec& r : m.music[size_t(tk)])
+                if (r[0] & S) glides.push_back((r[0] >> kAudioGlideShift) & 1023);
+        check(!glides.empty() && glides.front() == 80 && glides.back() == 20, "a section starts from the main glide (80) and its own glide word overrides it (20)");
+    }
+    // ---- T5: the rejects, exact lines
+    {
+        struct Rej { const char* what; std::string text; const char* line; };
+        const std::string head = "tune a\n";
+        const std::vector<Rej> cases = {
+            {"glide 1001", "tune a glide 1001\nchords 0\n", "line 1: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"glide of 5 digits", "tune a glide 12345\nchords 0\n", "line 1: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"glide with no value", "tune a glide\nchords 0\n", "line 1: a header word needs a value"},
+            {"a section glide 2000", "tune a\nchords 0\nsection b glide 2000\n", "line 3: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"~ at the row start", head + "lead   ~...............\nchords 0\n", "lead, bar 1 step 1: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~ after a rest", head + "lead   0.-~4...........\nchords 0\n", "lead, bar 1 step 4: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~~", head + "lead   0.~~4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ before a hold", head + "lead   0.~.4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ before a rest", head + "lead   0.~-4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ at the end before a rest first step", head + "lead   -0.............~\nchords 0\n", "lead, bar 1 step 16: '~' must come right before a note (the note it slides into)"},
+            {"~ after the next bar's first hold", "tune a\nlead   0...............|.~..............\nchords 00\n", "lead, bar 2 step 2: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~ right after the bar-1 note", "tune a\nlead   0..............~|~...............\nchords 00\n", "lead, bar 1 step 16: '~' must come right before a note (the note it slides into)"},
+            {"~ in the bass", head + "bass   r.~.............\nchords 0\n", "bass, bar 1 step 3: '~' is not a bass note (use r, t, f, o, . or -)"},
+            {"~ in the arp", head + "arp    2.~.............\nchords 0\n", "arp, bar 1 step 3: '~' is not an arpeggio code (use 2, 3, 4, . or -)"},
+            {"~ in the drums", head + "drums  1.~.............\nchords 0\n", "drums, bar 1 step 3: '~' is not a drum code (use 1-7, . or 0)"},
+            {"~ in a section's lead", "tune a\nchords 0\nsection b\nlead   0.~.............\n", "section b lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+        };
+        for (const Rej& c : cases) {
+            const std::string src = "@entry\nfn boot() -> i64 {\n    save(0, music(r\"\"\"" + c.text + "\"\"\"));\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n";
+            cold_start_defaults();
+            const int rc = load(src, 1);
+            std::vector<std::string> music_lines;
+            for (const std::string& l : mu_log()) if (l.compare(0, 7, "music: ") == 0) music_lines.push_back(l);
+            const std::string what = std::string("slide reject '") + c.what + "'";
+            check(rc == 0, what + ": the cart loads");
+            check(music_lines.size() == 1 && music_lines[0] == std::string("music: ") + c.line && ec_saves()[0] == 0,
+                  what + ": one log line '" + c.line + "', returns 0 (got " + (music_lines.empty() ? std::string("none") : music_lines[0]) + ")");
+        }
+    }
+    cold_start_defaults();
+}
+
 static void sec_music(const std::string& ember_src, const std::string& home_src, const std::string& warm_src) {
     section(36, "the music sequencer, natives 42-47");
     const auto mu_t0 = std::chrono::steady_clock::now();
@@ -5432,14 +5603,14 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             {"key of 12 digits", "tune a key " + longword(12) + "\nchords 0\n", "line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)"},
             {"mode 9", "tune a mode 9\nchords 0\n", "line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)"},
             {"bass x", head + "bass   r..x............\nchords 0\n", "bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)"},
-            {"a UTF-8 letter in lead", head + "lead   0.\xc3\xa9" + "............\nchords 0\n", "lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)"},
+            {"a UTF-8 letter in lead", head + "lead   0.\xc3\xa9" + "............\nchords 0\n", "lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, ., ~ or -)"},
             {"chords 0x", "tune a\nchords 0x\n", "line 2: chords: bar 2: 'x' is not a chord (use 0-6)"},
             {"a UTF-8 letter in chords", "tune a\nchords 0\xc3\xa9\n", "line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)"},
             {"a 240-character row", head + "lead   " + std::string(240, '.') + "\nchords 0\n", "line 2: lead: the row is longer than 8 bars"},
             {"tune Town", "tune Town\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"a 25-character name", "tune " + std::string(25, 'a') + "\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"song a", "song a\nchords 0\n", "line 1: the first line must start with 'tune <name>'"},
-            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead)"},
+            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead, glide)"},
             {"chords twice", "tune a\nchords 0\nchords 1\n", "line 3: chords is given twice"},
             {"a space in a row", head + "lead   0... ...........\nchords 0\n", "line 2: lead needs one row with no spaces"},
             {"9 chord digits", "tune a\nchords 012345601\n", "line 2: chords needs 1 to 8 digits, one per bar"},
@@ -5449,7 +5620,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             {"4097 bytes", "tune a\nchords 0\n" + std::string(4097 - 16, '\n'), "tune too large (max 4096 bytes)"},
             {"drums 8", head + "drums  8...............\nchords 0\n", "drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)"},
             {"arp 5", head + "arp    5...............\nchords 0\n", "arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)"},
-            {"lead f", head + "lead   f...............\nchords 0\n", "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)"},
+            {"lead f", head + "lead   f...............\nchords 0\n", "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, ., ~ or -)"},
         };
         int bad_ok = 0;
         for (const Ragged& c : cases) {
@@ -5483,7 +5654,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             const std::vector<std::string> l = mu_log();
             bool ascii = true;
             for (const std::string& s : l) for (char c : s) if (uint8_t(c) < 0x20 || uint8_t(c) > 0x7e) ascii = false;
-            check(ascii && !l.empty() && l[0] == "music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, . or -)", "a high byte is echoed as byte 0xHH, so the log stays ASCII");
+            check(ascii && !l.empty() && l[0] == "music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, ., ~ or -)", "a high byte is echoed as byte 0xHH, so the log stays ASCII");
         }
     }
     // ---- 3. the bad-text ring (4 entries; emptied by a hot swap and a cold load)
@@ -6438,6 +6609,8 @@ int main(int argc, char** argv) {
         if (a == "--repo" && i + 1 < argc) g_repo = argv[++i];
         else if (a == "--golden" && i + 1 < argc) golden_path = argv[++i];
         else if (a == "--write-golden") write_golden = true;
+        else if (a == "--write-music-pins") g_write_music_pins = true;
+        else if (a == "--music-only") g_music_only = true;
         else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "interp") g_backend_mode = 1;
@@ -6475,6 +6648,14 @@ int main(int argc, char** argv) {
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);
+    if (g_music_only) {
+        const std::string e0(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0))), e2(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2))), e3(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
+        sec_music(e0, e2, e3);
+        sec_music_streams(names);
+        sec_music_slides();
+        std::printf("%d checks, %d failed\nconsole_headless_test (music only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
 
     const std::string live_ember(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));
     const std::string live_hello(ec_cart_src_ptr(1), size_t(ec_cart_src_len(1)));
@@ -6512,6 +6693,8 @@ int main(int argc, char** argv) {
     sec_light(live_ember, live_hello, live_home, dg, home);
     const std::string live_warm(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
     sec_music(live_ember, live_home, live_warm);
+    sec_music_streams(names);
+    sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
 #ifndef __EMSCRIPTEN__
