@@ -7,7 +7,7 @@
 //   (b) FX off is byte-exact against the C++ LUT expansion at s = 2, 3, 4 with a backlight level and the light plane
 //   (c) the Calm flash gain 0.64: |out - round(out1 * sqrt(0.64))| <= 1, FX on and FX off
 //   (d) the window through present(): FX off equals shell::compose_window(draw_border(...)) byte for byte at the handheld 640x480,
-//       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the composite inside;
+//       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
@@ -512,7 +512,10 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       rig.dg.present(win.fbo, wc.w, wc.h, L.screen.x, L.screen.y, L.screen.w, L.screen.h, true);
       std::vector<uint8_t> got;
       ok(rig.dg.read_pixels(win.fbo, 0, 0, wc.w, wc.h, got), std::string(wc.name) + ": readback");
+      // The picture is drawn in its place in the window, not copied there: at another place the tile corners' values may be interpolated
+      // to another last bit, so a few pixels may differ by 1 from the bare window's.
       size_t out_diff = 0, in_diff = 0, in_n = 0;
+      int in_max = 0;
       for (int y = 0; y < wc.h && !got.empty() && !comp.empty(); ++y)
         for (int x = 0; x < wc.w; ++x) {
           const size_t p = size_t(y) * wc.w + x;
@@ -522,13 +525,14 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
             const uint8_t* c = &comp[(size_t(y - L.screen.y) * L.screen.w + (x - L.screen.x)) * 4];
             ++in_n;
             if (g[0] != c[0] || g[1] != c[1] || g[2] != c[2]) ++in_diff;
+            for (int ch = 0; ch < 3; ++ch) in_max = std::max(in_max, std::abs(int(g[ch]) - int(c[ch])));
           } else {
             const uint32_t b = border[p];
             if (g[0] != (b & 0xFF) || g[1] != ((b >> 8) & 0xFF) || g[2] != ((b >> 16) & 0xFF)) ++out_diff;
           }
         }
-      std::printf("%s FX on: %zu border px differ outside, %zu of %zu px differ inside\n", wc.name, out_diff, in_diff, in_n);
-      ok(out_diff == 0 && in_diff == 0 && in_n > 0, std::string(wc.name) + ": FX on window = CPU border outside + composite inside");
+      std::printf("%s FX on: %zu border px differ outside, %zu of %zu px differ inside, by at most %d\n", wc.name, out_diff, in_diff, in_n, in_max);
+      ok(out_diff == 0 && in_max <= 1 && in_diff * 1000 <= in_n && in_n > 0, std::string(wc.name) + ": FX on window = CPU border outside + the picture inside (0.1% of its pixels may differ by 1)");
     }
 
     // update_border_rect on the controls band after a pressed-state change equals a full upload (full layout only).

@@ -1,7 +1,7 @@
-/* display.js - the final Ember Pocket display pipeline (SPEC.md sections 4-5). Classic script, WebGL1 only, no
+/* display.js - the final Ember Pocket display pipeline (SPEC.md sections 4-5; the passes: plan_DISPLAY.md section 17). Classic script, WebGL1 only, no
    extensions, RGBA8 framebuffer objects only, ASCII. Written so web/console/render.js can lift it whole.
    Single source for: the integer LUT (EPD.buildLut), the GLSL (EPD.GLSL), the pipeline (EPD.create) and today's
-   shader (EPD.TODAY_FS, verbatim from render.js at 5278811, for the comparison toggle). final/ref.py mirrors it. */
+   shader (EPD.TODAY_FS, verbatim from render.js at 5278811, for the comparison toggle). ref.py works out the same picture. */
 (function () {
   'use strict';
   const EPD = (window.EPD = window.EPD || {});
@@ -104,27 +104,64 @@
     '  gl_FragColor = vec4(sqrt(s), 1.0);',
     '}'].join('\n');
 
-  // P6 composite at 160s x 144s: 4 fetches (idx, LUT, level 1, level 2), 5 with the light plane; no pow.
-  const FS_COMP = HEAD + CELL + [
+  // The picture, 160s x 144s, costs one pass: everything that is the same all over a cell, or changes slowly, is worked out in small
+  // passes first, and the big one runs on 16-bit floats (docs/planning/plan_DISPLAY.md section 17). With g = the cell gap,
+  // v = vignette x Calm gain, k1 and k2 = the look's bloom gains:
+  //   light = v * (1 - (1 - g * shown^2) * (1 - min((k1 * b1^2 + k2 * b2^2) * accept, 1))),   on the screen: sqrt(light)
+
+  // P0 cells, 160x144: each cell's LUT entry, the exact bytes: shown colour, a = accept
+  const FS_CELLS = HEAD + CELL + 'void main() { vec2 cell = floor(gl_FragCoord.xy); gl_FragColor = lut(idxAt(cell), levelAt(cell)); }';
+
+  // P6 halo, 80x72: both bloom levels as one, light / (k1 + k2) so it fits 0..1, sqrt-coded (u_k = k1, k2 over their sum)
+  const FS_HALO = HEAD + [
     'uniform sampler2D u_b1, u_b2;',
-    'uniform float u_s, u_h, u_fx, u_gap, u_k1, u_k2, u_vig, u_gain;',
+    'uniform vec2 u_k;',
     'void main() {',
-    '  vec2 dp = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y);',             // device px centre, y down
-    '  vec2 gp = dp / u_s;',                                               // game px
-    '  vec2 cell = floor(gp);',
-    '  vec4 base = lut(idxAt(cell), levelAt(cell));',                      // shown colour (exact bytes), a = accept
-    '  if (u_fx < 0.5) { gl_FragColor = vec4(base.rgb * (u_gain < 1.0 ? sqrt(u_gain) : 1.0), 1.0); return; }',   // FX off: the LUT, byte for byte (Calm gain only below 1)
-    '  vec3 c = base.rgb * base.rgb;',                                     // to light (gamma 2)
-    '  vec2 k = floor(dp) - cell * u_s;',                                  // device px inside the cell
-    '  c *= (k.x < 0.5 ? 1.0 - u_gap : 1.0) * (k.y < 0.5 ? 1.0 - u_gap : 1.0);',   // the cell gap (u_gap 0 below 3x)
-    '  vec2 uv = gp / R;',
-    '  vec3 b1 = texture2D(u_b1, uv).rgb, b2 = texture2D(u_b2, uv).rgb;',  // LINEAR upsample, sqrt-coded
-    '  vec3 b = min((u_k1 * b1 * b1 + u_k2 * b2 * b2) * base.a, 1.0);',    // self-cut: a light keeps its own art
-    '  c = 1.0 - (1.0 - c) * (1.0 - b);',                                 // screen in light: adds, never clips
-    '  vec2 d = uv - 0.5;',
-    '  c *= 1.0 - u_vig * dot(d, d);',
-    '  gl_FragColor = vec4(sqrt(c * u_gain), 1.0);',                       // u_gain: the Calm rising-flash limiter, 1.0 = exact no-op
+    '  vec2 uv = gl_FragCoord.xy / (R * 0.5);',
+    '  vec3 b1 = texture2D(u_b1, uv).rgb, b2 = texture2D(u_b2, uv).rgb;',
+    '  gl_FragColor = vec4(sqrt(u_k.x * b1 * b1 + u_k.y * b2 * b2), 1.0);',
     '}'].join('\n');
+
+  // P7 the window, drawn as 8x8-cell tiles: a_pos in cells, a_loc = the place inside the tile, 0..8, small enough for 16-bit floats
+  // to find the first device row and column of a cell at any scale. v_loc.z = v and v_loc.w = sqrt(v), straight between a tile's corners.
+  const VS_WIN = [
+    'attribute vec2 a_pos, a_loc;',
+    'uniform vec2 u_v;',                                                   // vignette, gain
+    'varying vec2 v_uv;',
+    'varying vec4 v_loc;',
+    'void main() {',
+    '  v_uv = a_pos / vec2(160.0, 144.0);',
+    '  vec2 d = v_uv - 0.5;',
+    '  float v = (1.0 - u_v.x * dot(d, d)) * u_v.y;',
+    '  v_loc = vec4(a_loc, v, sqrt(v));',
+    '  gl_Position = vec4(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0, 0.0, 1.0);',   // row 0 is the top
+    '}'].join('\n');
+  // Only the texture coordinate needs more than 16 bits, and it goes to the texture unit untouched.
+  const WIN = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'varying highp vec2 v_uv;',
+    '#else',
+    'varying mediump vec2 v_uv;',
+    '#endif',
+    'precision mediump float;',
+    'varying vec4 v_loc;',
+    'uniform mediump sampler2D u_cells;',
+    'uniform vec4 u_gap;',                                                 // 1 / s, 1 - gap, sqrt(1 - gap), k1 + k2
+    // the cell gap: k on the first device row and column of a cell, k * k where they cross (gap 0 below 3x: k = 1)
+    'float gap(float k) { vec2 f = fract(v_loc.xy); return (f.x < u_gap.x ? k : 1.0) * (f.y < u_gap.x ? k : 1.0); }'
+  ].join('\n') + '\n';
+  // with bloom: 2 texture reads a pixel
+  const FS_WIN = WIN + [
+    'uniform mediump sampler2D u_halo;',
+    'void main() {',
+    '  vec4 base = texture2D(u_cells, v_uv);',
+    '  vec3 h = texture2D(u_halo, v_uv).rgb;',                             // LINEAR upsample, sqrt-coded
+    '  vec3 q = base.rgb * base.rgb * (gap(u_gap.y) * v_loc.z);',          // to light (gamma 2), with the gap and v
+    '  vec3 b = clamp(h * h * (base.a * u_gap.w), 0.0, 1.0);',             // self-cut: a light keeps its own art
+    '  gl_FragColor = vec4(sqrt(q + b * (v_loc.z - q)), 1.0);',            // screen in light: adds, never clips
+    '}'].join('\n');
+  // without (nothing on the screen glows, the look has no bloom, or FX off): 1 read, and no light to add, so no square root
+  const FS_FLAT = WIN + 'void main() { gl_FragColor = vec4(texture2D(u_cells, v_uv).rgb * (gap(u_gap.z) * v_loc.w), 1.0); }';
 
   // today's shader, verbatim from web/console/render.js:7-45 at 5278811 (the comparison toggle only)
   const TODAY_VS = [
@@ -165,8 +202,27 @@
     '  gl_FragColor = vec4(min(col, vec3(1.0)), 1.0);',
     '}'
   ].join('\n');
-  EPD.GLSL = { VS: VS, HEAD: HEAD, CELL: CELL, FS_EMIT: FS_EMIT, FS_BLUR: FS_BLUR, FS_COMP: FS_COMP,
-               TODAY_VS: TODAY_VS, TODAY_FS: TODAY_FS };
+  EPD.GLSL = { VS: VS, HEAD: HEAD, CELL: CELL, FS_CELLS: FS_CELLS, FS_EMIT: FS_EMIT, FS_BLUR: FS_BLUR, FS_HALO: FS_HALO,
+               VS_WIN: VS_WIN, FS_WIN: FS_WIN, FS_FLAT: FS_FLAT, TODAY_VS: TODAY_VS, TODAY_FS: TODAY_FS };
+
+  // ------------------------------------------------------------------ the vertices: x, y, a, b each
+  // 0..3 a TRIANGLE_STRIP over a whole target (clip space); from 4 on TRIANGLES for the window: (x, y) in cells and (a, b) inside
+  // the vertex's own 8x8-cell tile, two triangles a tile, tiles row by row.
+  const TILE = 8;
+  function vertices() {
+    const v = [-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0];
+    for (let y = 0; y < H; y += TILE) for (let x = 0; x < W; x += TILE)
+      for (const c of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) v.push(x + c[0] * TILE, y + c[1] * TILE, c[0] * TILE, c[1] * TILE);
+    return new Float32Array(v);
+  }
+  // Does any cell give off light? lut = the look's table, level = the backlight, plane = the light plane or null. False: no bloom passes.
+  function glows(lut, fb, level, plane) {
+    const lit = new Uint8Array(101 * 16);
+    for (let k = 0, o = 128 * 16 * 4; k < lit.length; k++, o += 4) lit[k] = lut[o] | lut[o + 1] | lut[o + 2];
+    for (let i = 0; i < W * H; i++) if (lit[(plane && plane[i] <= 100 ? plane[i] : level) * 16 + (fb[i] & 15)]) return true;
+    return false;
+  }
+  EPD.vertices = vertices; EPD.glows = glows;
 
   // ------------------------------------------------------------------ the pipeline
   // create(canvas, {preserve}) -> { draw(st), setPalette(pal64), setLook(P, floor), status(), gl }
@@ -185,7 +241,7 @@
     function prog(vs, fs) {
       const p = gl.createProgram();
       gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
-      gl.bindAttribLocation(p, 0, 'a_pos'); gl.linkProgram(p);
+      gl.bindAttribLocation(p, 0, 'a_pos'); gl.bindAttribLocation(p, 1, 'a_loc'); gl.linkProgram(p);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
       const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
       for (let k = 0; k < n; k++) { const a = gl.getActiveUniform(p, k); u[a.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, a.name); }
@@ -202,30 +258,37 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, fmt, gl.UNSIGNED_BYTE, data || null);
       return t;
     }
-    function target(w, h) {
-      const t = tex(w, h, gl.RGBA, gl.LINEAR), f = gl.createFramebuffer();
+    function target(w, h, filter) {
+      const t = tex(w, h, gl.RGBA, filter || gl.LINEAR), f = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
       const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { t: t, f: f, w: w, h: h, ok: ok };
     }
-    const pE = prog(VS, FS_EMIT), pB = prog(VS, FS_BLUR), pC = prog(VS, FS_COMP), pT = prog(TODAY_VS, TODAY_FS);
-    const buf = gl.createBuffer();
+    const pP = prog(VS, FS_CELLS), pE = prog(VS, FS_EMIT), pB = prog(VS, FS_BLUR), pH = prog(VS, FS_HALO);
+    const pW = prog(VS_WIN, FS_WIN), pF = prog(VS_WIN, FS_FLAT), pT = prog(TODAY_VS, TODAY_FS);
+    const buf = gl.createBuffer(), verts = vertices();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
     const tIdx = tex(W, H, gl.LUMINANCE, gl.NEAREST), tLvl = tex(W, H, gl.LUMINANCE, gl.NEAREST);
     const tLut = tex(16, 256, gl.RGBA, gl.NEAREST), tPal = tex(16, 1, gl.RGBA, gl.NEAREST);
     const A = target(80, 72), B = target(80, 72), C = target(40, 36), D = target(40, 36);
-    const bloomOk = A.ok && B.ok && C.ok && D.ok;           // incomplete: composite without bloom
+    const halo = target(80, 72), cells = target(W, H, gl.NEAREST);
+    const bloomOk = A.ok && B.ok && C.ok && D.ok && halo.ok;   // incomplete: no bloom
+    if (!cells.ok) return null;                             // no picture: the caller draws in 2D
     const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
     let pal = null, look = null, w1 = null, w2 = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
-    function into(tg) { gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null); gl.viewport(0, 0, tg ? tg.w : canvas.width, tg ? tg.h : canvas.height); }
+    // every pass covers its whole target: the clear changes no output, it tells a tile-based GPU not to load the old contents
+    function into(tg) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null); gl.viewport(0, 0, tg ? tg.w : canvas.width, tg ? tg.h : canvas.height);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     function setPalette(p64) {
       pal = new Uint8Array(p64);
       bind(0, tPal); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA, gl.UNSIGNED_BYTE, pal);
@@ -260,10 +323,12 @@
         return;
       }
       if (st.plane) { bind(2, tLvl); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.plane); }
-      const P = look.P, glow = st.glow === undefined ? 1 : st.glow;
-      const k1 = P.k1 * glow, k2 = P.k2 * glow;
-      const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0), wide = bloom && k2 > 0;
+      const P = look.P, glow = st.glow === undefined ? 1 : st.glow, gain = st.gain === undefined ? 1 : st.gain;
+      const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
+      const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) && glows(lutBytes, st.fb, level, st.plane), wide = bloom && k2 > 0;
       bind(0, tIdx); bind(1, tLut); bind(2, tLvl);
+      into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, st.plane);      // P0
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (bloom) {
         into(A); gl.useProgram(pE.p); cellUniforms(pE, level, st.plane);       // P1
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -273,17 +338,20 @@
           blur(A, C, 2 / 80, 0, w2);                                            // P4: 2x2 block means, 40x36
           blur(C, D, 0, 1 / 36, w2);                                            // P5: level 2 in D
         }
+        const k = wide ? k1 + k2 : k1;
+        into(halo); gl.useProgram(pH.p);                                        // P6
+        bind(0, A.t); bind(1, wide ? D.t : black);
+        gl.uniform1i(pH.u.u_b1, 0); gl.uniform1i(pH.u.u_b2, 1);
+        gl.uniform2f(pH.u.u_k, k1 / k, wide ? k2 / k : 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      into(null); gl.useProgram(pC.p);                                          // P6
-      bind(0, tIdx); bind(1, tLut); bind(2, tLvl);
-      bind(3, bloom ? A.t : black); bind(4, wide ? D.t : black);
-      cellUniforms(pC, level, st.plane);
-      gl.uniform1i(pC.u.u_b1, 3); gl.uniform1i(pC.u.u_b2, 4);
-      gl.uniform1f(pC.u.u_s, s); gl.uniform1f(pC.u.u_h, H * s); gl.uniform1f(pC.u.u_fx, st.fx ? 1 : 0);
-      gl.uniform1f(pC.u.u_gain, st.gain === undefined ? 1 : st.gain);
-      gl.uniform1f(pC.u.u_gap, gapEff(P.gap, s)); gl.uniform1f(pC.u.u_vig, P.vig);
-      gl.uniform1f(pC.u.u_k1, bloom ? k1 : 0); gl.uniform1f(pC.u.u_k2, wide ? k2 : 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const pr = bloom ? pW : pF;                                               // P7
+      into(null); gl.useProgram(pr.p);
+      bind(0, cells.t); gl.uniform1i(pr.u.u_cells, 0);
+      if (bloom) { bind(1, halo.t); gl.uniform1i(pr.u.u_halo, 1); }
+      gl.uniform2f(pr.u.u_v, vig, gain);
+      gl.uniform4f(pr.u.u_gap, 1 / s, 1 - gap, Math.sqrt(1 - gap), bloom ? (wide ? k1 + k2 : k1) : 0);
+      gl.drawArrays(gl.TRIANGLES, 4, verts.length / 4 - 4);
     }
     function status() {
       const d = gl.getExtension('WEBGL_debug_renderer_info');
