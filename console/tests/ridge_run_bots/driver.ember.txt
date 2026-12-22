@@ -211,6 +211,22 @@ fn sm_spin() {
     tracen(10); tracen(credit); tracen(full);
 }
 
+// op 4: from rest in the air, one direction held for 60 frames; the angle turned after every frame (nose up is +)
+fn sm_trace(gas: bool, spin: i64) {
+    reset_run(false);
+    g_mode = M_PLAY;
+    g_cy = -4000 * FP;
+    g_ang = 0;
+    g_angv = spin;
+    tracen(12);
+    for (let mut n: i64 = 0; n < 60; n += 1) {
+        g_fuel = 9000;
+        g_vy = 0;
+        update_vehicle(gas, !gas, false);
+        tracen(gas ? -g_air_rot : g_air_rot);
+    }
+}
+
 // A made-up road for op 3: flat for 1600 px, then down at sm_ramp/1024 (sm_ramp < 0: up at that grade for 40 px first).
 global sm_ramp: i64 = 0;
 fn sm_ramp_y(wx: i64) -> i64 {
@@ -259,6 +275,7 @@ fn tick() {
         sm_f = 0;
         sm_ramp = 0;
         if (op == 1) { sm_on = false; sm_spin(); return; }
+        if (op == 4) { sm_on = false; sm_trace(load(42) != 0, load(43)); return; }
         if (op == 3) { sm_on = false; sm_ramp = load(43); sm_ramp_run(load(42) != 0); sm_ramp = 0; return; }
         g_bank = 0;
         launch_play_run();

@@ -142,3 +142,14 @@ The best tenth of skilled runs with a maxed car then starts at these scores (bef
   its levels and coins.
 - If it feels wrong on the handheld, turn these first: `GYRO_WIND_TBL` (how long to hold), `STAGE_MULT_STEP` (how fast the hard stages start to
   pay), the last two prices.
+
+## The gyro, second version (user playtest, 2026-12-22)
+
+The user, on the version with a locked start: "The new gyro system SUCKS. It should not be hard locked until a certain amount of time, it should progressively affect the momentum more and more over time SMOOTHLY".
+
+- **What was wrong.** The review's fix gave no turning force for the first 5/8 of the wind-up: 0.5 s of nothing with the first gyro, 0.25 s with the best. Pressing against a spin snapped, and whole-number rounding swallowed small pushes.
+- **Now.** One curve: `force = GYRO_BASE + (GYRO_PEAK - GYRO_BASE) * w^2`, w from 0 to 1 as the wind-up fills. It starts at the first touch and grows smoothly. Spin is kept in 1/1024 units in the air (`g_angv_f`). The gyro still steadies the car at first and lets go as it winds up, which keeps gentle slopes from turning into backflips. A spin the other way is taken off in proportion to its speed.
+- **Degrees turned after holding 0.1 / 0.2 / 0.3 / 0.4 / 0.5 / 0.6 s on Alpine:** first gyro 2 / 9 / 21 / 38 / 63 / 96, best gyro 2 / 9 / 24 / 52 / 101 / 167. The locked one: 0 / 0 / 0 / 0 / 0 / 0 and 0 / 0 / 0 / 10 / 64 / 130.
+- **A flip on Alpine** takes about 0.93 s of air with the first gyro and 0.78 s with the best.
+- **Given up on purpose:** a maxed car that keeps the gas down for the first 0.4 s of every jump can land on its roof on the first hills again (42 to 55 m on Alpine). Letting go, or a tap of the brake, prevents it.
+- `ridge_run_balance_test` now checks the feel: the car answers within 0.1 s, only ever turns faster while a direction is held, and the push never jumps. The locked gyro is its control and fails.

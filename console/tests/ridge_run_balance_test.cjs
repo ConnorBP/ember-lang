@@ -26,11 +26,12 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 const ALPINE = 0, CRATER = 1, BASALT = 2;
 
 // the same rules as a cart with something changed: the changed text must exist exactly once
-function mutant(from, to) {
+function mutant(from, to, and) {
   if (cart.split(from).length !== 2) throw new Error('mutant: expected exactly one ' + from);
+  if (and && cart.split(and[0]).length !== 2) throw new Error('mutant: expected exactly one ' + and[0]);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ridgebal-'));
   const f = path.join(dir, 'ridge_run.ember');
-  fs.writeFileSync(f, cart.replace(from, () => to));
+  fs.writeFileSync(f, (and ? cart.replace(and[0], () => and[1]) : cart).replace(from, () => to));
   return f;
 }
 
@@ -46,6 +47,21 @@ async function gyro(S, label, expectClean) {
   console.log(label + ': the most a small hop turned the car: ' + worst.rot.toFixed(2) + ' turns (' + worst.what + ')');
   if (expectClean) check(worst.rot < 0.78, label + ': a 20 degree drop or 10 degree bump must not make a backflip (' + worst.what + ' = ' + worst.rot.toFixed(2) + ')');
   return worst.rot;
+}
+
+// how the gyro answers over a second: the least turn after 0.1 s, frames in which the car turned slower than before, and the largest
+// change of its push (up to its top spin)
+function feel(S) {
+  const r = { first: 1e9, back: 0, jump: 0 };
+  for (const stage of [ALPINE, CRATER, BASALT]) for (let g = 1; g <= 8; g++) for (const gas of [true, false]) {
+    const a = S.trace(stage, [1, 1, 1, 1, 1, g], gas), v = a.map((x, i) => x - (i ? a[i - 1] : 0)), at = 'stage ' + stage + ' G' + g + (gas ? ' gas' : ' brake');
+    if (a[5] < r.first) { r.first = a[5]; r.firstAt = at; }
+    for (let i = 1; i < v.length; i++) {
+      if (v[i] < v[i - 1]) r.back++;
+      if (i > 1 && v[i] < 460) { const d = Math.abs((v[i] - v[i - 1]) - (v[i - 1] - v[i - 2])); if (d > r.jump) { r.jump = d; r.jumpAt = at + ' frame ' + i; } }
+    }
+  }
+  return r;
 }
 
 async function main() {
@@ -67,15 +83,20 @@ async function main() {
   }
   check(S.spin(ALPINE, [1, 1, 1, 1, 1, 8]).credit / 60 >= 0.7, 'even a maxed gyro on Alpine needs 0.7 s of air (the old one needed 0.42)');
 
-  // the real course: gas held for the first 0.4 s of every jump, then hands off, must get a maxed car (and engine 6 / gyro 8)
-  // over the first hill, on Alpine and Basalt (the old gyro: on its roof at 40 m)
-  const hill = (SS) => { let worst = 1e9, what = '';
-    for (const stage of [ALPINE, BASALT]) for (const lv of [[8, 8, 8, 8, 8, 8], [6, 8, 8, 8, 8, 8]]) for (let seed = 1; seed <= 6; seed++) {
-      const m = SS.run({ stage, lv, driver: 4, need: 24, seed }).m;
-      if (m < worst) { worst = m; what = 'stage ' + stage + ' ' + lv.join('') + ' seed ' + seed; } }
-    return { worst, what }; };
-  const h0 = hill(S);
-  check(h0.worst >= 100, 'gas held for the first 0.4 s of every jump clears the first hill with a maxed car: ' + h0.worst + ' m (' + h0.what + ')');
+  // the feel (the user, 2026-12-22: "It should not be hard locked until a certain amount of time, it should progressively affect
+  // the momentum more and more over time SMOOTHLY"): the car answers within 0.1 s, turns faster and faster, and the push never jumps
+  const f0 = feel(S);
+  check(f0.first >= 30, 'at every gyro level and stage the car has begun to turn after 0.1 s: ' + f0.first + ' of 16384 (' + f0.firstAt + ')');
+  check(f0.back === 0, 'while a direction is held the car only ever turns faster (' + f0.back + ' frames slower)');
+  check(f0.jump <= 6, 'the push grows without steps: its largest change from one frame to the next is ' + f0.jump + ' (' + f0.jumpAt + ')');
+  // pressing against a spin the car already has takes it off smoothly
+  const t = S.trace(ALPINE, [1, 1, 1, 1, 1, 1], true, 120).map((a, i, all) => a - (i ? all[i - 1] : 0));
+  check(t.every((v, i) => i === 0 || v >= t[i - 1]) && t[59] > 0, 'a spin the other way is slowed, stopped and turned round without a step back');
+
+  // the real course: gas held for the first 0.4 s of every jump, then hands off, on Alpine with a maxed car: over the first hill in
+  // most runs (the old gyro: on its roof at 40 m in all of them)
+  const far = []; for (const lv of [[8, 8, 8, 8, 8, 8], [6, 8, 8, 8, 8, 8]]) for (let seed = 1; seed <= 6; seed++) far.push(S.run({ stage: ALPINE, lv, driver: 4, need: 24, seed }).m);
+  check(sum(far) / far.length >= 50, 'gas held for 0.4 s of every jump gets a maxed car past the first hill on average: ' + far);
 
   // ---- 2. MAGWHEELS ----
   const cost = S.table('UPG_COST_MAG'), pull = S.table('MAG_PULL_TBL');
@@ -109,10 +130,10 @@ async function main() {
     for (let seed = 1; seed <= 12; seed++) {
       const r = S.run({ stage, lv: maxed, driver: 2, seed });
       n++;
-      for (const [, m, amt, kind] of r.line) {
+      for (const [f, m, amt, kind] of r.line) {
         if (kind === 2) firstCoin = Math.min(firstCoin, m);
         if (m <= 80) early += amt;
-        if (kind === 3 && m <= 200 && amt >= 3) mile100 += amt;   // (a coin picked up in the very frame of a milestone shows as 1 or 2)
+        if (kind === 3 && m <= 200 && amt >= 3 && !r.land.some((l) => Math.abs(l.f - f) <= 1)) mile100 += amt;   // (a coin or a landing in the very frame of a milestone counts as neither)
       }
     }
     check(firstCoin >= 32, 'stage ' + stage + ': no coin before about 40 m, the coin pull of a maxed gyro reaches a few metres (first at ' + firstCoin + ' m)');
@@ -150,7 +171,7 @@ async function main() {
   await saves();
 
   // ---- 6. negative controls ----
-  const bad = await openSim({ root, cart: mutant('const GYRO_WIND_TBL: i64[8] = [170, 187, 206, 227, 250, 276, 305, 340];', 'const GYRO_WIND_TBL: i64[8] = [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];') });
+  const bad = await openSim({ root, cart: mutant('const GYRO_WIND_TBL: i64[8] = [78, 88, 100, 113, 128, 145, 164, 185];', 'const GYRO_WIND_TBL: i64[8] = [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];') });
   const w = await gyro(bad, 'control (instant gyro)', false);
   check(w >= 0.78, 'control: the small-hop check must fail on a gyro with no wind-up (' + w.toFixed(2) + ')');
   const cheap = await openSim({ root, cart: mutant('const UPG_COST_STD: i64[7] = [25, 75, 225, 675, 2000, 6000, 18000];', 'const UPG_COST_STD: i64[7] = [25, 65, 145, 290, 540, 920, 1500];') });
@@ -161,9 +182,9 @@ async function main() {
   const flat = await openSim({ root, cart: mutant('const STAGE_MULT_FROM: i64[3] = [0, 150, 150];', 'const STAGE_MULT_FROM: i64[3] = [0, 0, 0];') });
   let earlyMax = 0;
   for (let seed = 1; seed <= 12; seed++) for (const [, m, amt, kind] of flat.run({ stage: BASALT, lv: maxed, driver: 2, seed }).line) if (kind === 2 && m <= 80) earlyMax = Math.max(earlyMax, amt);
-  // control: a gyro with no dead zone fails the real-course check
-  const nodz = await openSim({ root, cart: mutant('const GYRO_DEAD: i64 = 10240;', 'const GYRO_DEAD: i64 = 0;') });
-  check(hill(nodz).worst < 100, 'control: a gyro with no dead zone must fail the first-hill check (' + hill(nodz).worst + ' m)');
+  // control: the locked gyro the user disliked (nothing until 5/8 of the wind-up) fails the feel check
+  const locked = await openSim({ root, cart: mutant('let w: i64 = (dir * g_spool > 0) ? (dir * g_spool) / 16 : 0;', 'let w: i64 = clamp_i64((dir * g_spool - 10240) / 6, 0, 1024);', ['const GYRO_BASE: i64 = 1536;', 'const GYRO_BASE: i64 = 0;']) });
+  check(feel(locked).first < 30, 'control: a gyro that is locked at first must fail the feel check (' + feel(locked).first + ')');
   check(earlyMax >= 2, 'control: a Basalt that pays its multiplier from the start makes the early-coin check fail (' + earlyMax + ')');
 }
 

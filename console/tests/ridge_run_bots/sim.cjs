@@ -87,6 +87,13 @@ async function openSim(o) {
       if (ev[0] !== EV.SPIN) throw new Error('no spin answer: ' + ev);
       return (needs[key] = { credit: ev[1], full: ev[2] });
     },
+    // the angle turned after each of 60 frames in the air with one direction held (gas: nose up), from a spin of `spin`
+    trace(stage, lv, gas, spin) {
+      setup({ stage, lv }); set(42, gas ? 1 : 0); set(43, spin || 0); set(44, 4);
+      const ev = tick(); set(44, 0);
+      if (ev[0] !== 12 || ev.length !== 61) throw new Error('no trace answer: ' + ev.slice(0, 4));
+      return ev.slice(1);
+    },
     // hold the gas along a flat road that turns down at `deg` degrees (roll: climbs at `deg` for 5 m first), in `gear` nitro or
     // not: the longest time in the air and how far the car turns in it if the gas stays down
     ramp(stage, lv, deg, roll, nitro, mag) {

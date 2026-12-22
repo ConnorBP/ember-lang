@@ -129,24 +129,29 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
     g_prev_fw_comp = g_fw_comp;
 }
 
-// Turning in the air, one substep. Holding a direction winds the gyro up; catching a spin the car already has is immediate.
+// Turning in the air, one substep. The gyro answers at once and pushes harder and harder the longer a direction is held: its
+// force follows one smooth curve from GYRO_BASE to GYRO_PEAK, with no dead time and no steps. Spin is kept in 1/1024 units here
+// (g_angv and the rest in g_angv_f), so that even the first, gentle push counts.
 fn air_turn(gas: bool, brake: bool) {
     let dir: i64 = (gas ? 1 : 0) - (brake ? 1 : 0);        // + is nose up, which is a negative g_angv
+    let mut spin: i64 = g_angv * 1024 + g_angv_f;
     if (dir == 0) {
         g_spool = (abs_i64(g_spool) <= GYRO_FADE) ? 0 : ((g_spool > 0) ? g_spool - GYRO_FADE : g_spool + GYRO_FADE);
-        g_angv = (g_angv * cur_gyro_steady()) / 1000;
-    } else if (dir * g_angv > 0) {
-        g_spool = 0;
-        g_angv -= dir * GYRO_CATCH;
+        spin = (spin * cur_gyro_steady()) / 1000;
     } else {
-        if (dir * g_spool < 0) { g_spool = 0; }
-        g_spool = clamp_i64(g_spool + dir * cur_gyro_wind(), -GYRO_FULL, GYRO_FULL);
-        let w: i64 = (clamp_i64(abs_i64(g_spool) - GYRO_DEAD, 0, GYRO_FULL) * 1024) / (GYRO_FULL - GYRO_DEAD);   // 0..1024 after the dead zone
-        let f: i64 = GYRO_BASE * 1024 + (GYRO_PEAK - GYRO_BASE) * ((w * w) / 1024);
-        g_angv -= dir * ((f * STAGE_GYRO_PCT[view_stage()]) / 102400);
-        g_angv = (g_angv * 990) / 1000;
+        // turning the other way first lets the old wind-up run down, quickly but not in one step
+        g_spool = clamp_i64(g_spool + dir * (cur_gyro_wind() + ((dir * g_spool < 0) ? GYRO_FADE : 0)), -GYRO_FULL, GYRO_FULL);
+        let w: i64 = (dir * g_spool > 0) ? (dir * g_spool) / 16 : 0;                       // 0..1024
+        let f: i64 = GYRO_BASE + ((GYRO_PEAK - GYRO_BASE) * ((w * w) / 1024)) / 1024;      // in 1/1024 units a substep
+        spin -= dir * ((f * STAGE_GYRO_PCT[view_stage()]) / 100);
+        // against a spin the car already has, the gyro holds it: the faster the spin, the harder. With the spin, it still steadies
+        // the car at first and lets go little by little as it winds up.
+        let st: i64 = cur_gyro_steady();
+        spin = (spin * ((dir * spin > 0) ? GYRO_CATCH : st + ((990 - st) * w) / 1024)) / 1000;
     }
-    g_angv = clamp_i64(g_angv, -AIR_MAX_SPIN, AIR_MAX_SPIN);
+    spin = clamp_i64(spin, -AIR_MAX_SPIN * 1024, AIR_MAX_SPIN * 1024);
+    g_angv = spin / 1024;
+    g_angv_f = spin - g_angv * 1024;
 }
 
 // MAGWHEELS: each wheel near the ground is pulled square to it. Only right way up, and less and less on steep faces, so
@@ -354,6 +359,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
             }
         } else {
             g_spool = 0;
+            g_angv_f = 0;
             g_angv = (g_angv * 968) / 1000;
         }
 

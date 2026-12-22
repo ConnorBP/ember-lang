@@ -119,20 +119,19 @@ const BST_FORCE_TBL: i64[8] = [11, 14, 17, 20, 24, 28, 32, 37];
 const BST_REGEN_TBL: i64[8] = [1, 1, 2, 2, 3, 4, 5, 6];
 
 // 6. STUNT GYRO: mid-air pitch torque, flip/air coin bonuses & passive coin pull
-// Holding a direction in the air winds the gyro up: the turning force grows from GYRO_BASE to GYRO_PEAK as the wind-up
-// goes from 0 to GYRO_FULL. An upgrade winds it up sooner and steadies the car more when nothing is held.
+// Holding a direction in the air winds the gyro up: the turning force starts gentle and grows smoothly, faster and faster, up to
+// GYRO_PEAK at a wind-up of GYRO_FULL. An upgrade winds it up sooner and steadies the car more when nothing is held.
 const GYRO_FULL: i64 = 16384;
-const GYRO_BASE: i64 = 0;           // turning force of a gyro at rest (per substep)
-const GYRO_DEAD: i64 = 10240;       // no turning force until the wind-up passes this (5/8 of GYRO_FULL), then a ramp to the peak
-const GYRO_PEAK: i64 = 20;          // and fully wound up, at every level
-const GYRO_CATCH: i64 = 9;          // force against a spin the car already has: at once, no wind-up
+const GYRO_BASE: i64 = 1536;        // the force at the first touch, in 1/1024 of a unit a substep
+const GYRO_PEAK: i64 = 30720;       // and fully wound up, at every level
+const GYRO_CATCH: i64 = 940;        // what is left of a spin after one substep of pushing against it, in 1/1000
 const GYRO_FADE: i64 = 700;         // wind-up lost per substep with nothing held
 const AIR_MAX_SPIN: i64 = 250;      // fastest spin in the air (1.8 turns a second)
 const TAKEOFF_SPIN: i64 = 36;       // most nose-up spin the wheels may carry into a jump
-const GYRO_WIND_TBL: i64[8] = [170, 187, 206, 227, 250, 276, 305, 340];   // wind-up per substep
+const GYRO_WIND_TBL: i64[8] = [78, 88, 100, 113, 128, 145, 164, 185];   // wind-up per substep
 const GYRO_STEADY_TBL: i64[8] = [990, 987, 984, 980, 976, 971, 966, 960];
 const GYRO_FLIP_TBL: i64[8] = [12, 13, 15, 16, 18, 20, 22, 25];
-const GYRO_FLIP_S10: i64[8] = [12, 11, 11, 10, 10, 9, 9, 8];   // about the seconds of air a flip needs on Alpine, in tenths (garage text)
+const GYRO_FLIP_S10: i64[8] = [9, 9, 9, 9, 8, 8, 8, 8];   // about the seconds of air a flip needs on Alpine, in tenths (garage text)
 const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
 const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
 
@@ -159,8 +158,8 @@ const STAGE_GRAV: i64[3]      = [40, 22, 46];
 const STAGE_GRIP: i64[3]      = [100, 88, 118];
 const STAGE_TOP_ADD: i64[3]   = [0, 60, 160];
 const STAGE_DRIVE_PCT: i64[3] = [100, 96, 115];
-const STAGE_GYRO_PCT: i64[3]  = [100, 70, 105];   // the gyro's force; below 50 its first push would round to nothing
-const STAGE_WIND_PCT: i64[3]  = [100, 60, 105];   // and its wind-up: low gravity means more time in the air
+const STAGE_GYRO_PCT: i64[3]  = [100, 50, 105];   // the gyro's force
+const STAGE_WIND_PCT: i64[3]  = [100, 54, 105];   // and its wind-up: low gravity means more time in the air
 const STAGE_PART_GRAV: i64[3] = [28, 14, 32];
 const STAGE_C0: i64[3]        = [FROST, TIDE, BLAZE];
 const STAGE_C1: i64[3]        = [TIDE, STEEL, FLAME];
@@ -331,6 +330,7 @@ global g_invuln: i64 = 0;      // post-shield-save crash grace frames
 
 // ---- airborne, stunt & crash tracking ----
 global g_spool: i64 = 0;        // gyro wind-up, + nose up, - nose down
+global g_angv_f: i64 = 0;      // the part of g_angv below one unit, in 1/1024 (in the air only)
 global g_pay_tenths: i64 = 0;
 global g_mult_prev: i64 = 10;   // the multiplier last frame, in tenths (for the HUD flash)
 global g_mult_flash: i64 = 0;   // coins owed, in tenths
