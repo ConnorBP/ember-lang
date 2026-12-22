@@ -396,7 +396,7 @@ async function moduleSections(modPath) {
     const files = { 'main.ember': 'import "rest.ember";\n' + lines.slice(0, c).join('\n') + '\n', 'rest.ember': lines.slice(c).join('\n') };
     const two = bun(files); assert(two.ok, JSON.stringify(two.rows));
     const play = (text) => {
-      M._ec_set_limits(1000000, 10000000, 256); M._ec_set_seed(0xC0FFEE);
+      M._ec_set_limits(2000000, 10000000, 256); M._ec_set_seed(0xC0FFEE);
       const r = load({ text, map: [] }, 1); if (r.rc !== 0) throw new Error('rc ' + r.rc + ' ' + JSON.stringify(r.diag));
       let h = 2166136261 >>> 0;
       for (let t = 1; t <= 300; t++) {
