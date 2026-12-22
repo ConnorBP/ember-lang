@@ -1,0 +1,23 @@
+# look_proof: today's screen look against the cheaper one, timed pass by pass (docs/ROADMAP.md, "A cheaper screen look"). Not part of the product build:
+#   cmake -S tools/look_proof -B build_look_proof -G Ninja && cmake --build build_look_proof
+#   the ANS13 build adds -DCMAKE_TOOLCHAIN_FILE=$PWD/console/linux/toolchain-aarch64-rk3326-oldglibc.cmake
+cmake_minimum_required(VERSION 3.16)
+project(look_proof C CXX)
+set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+find_package(SDL2 REQUIRED)
+add_executable(look_proof look_proof.cpp today/today_gl.cpp ${REPO}/console/display/display_gl.cpp ${REPO}/console/display/display_core.cpp)
+target_include_directories(look_proof PRIVATE ${REPO}/console/display ${CMAKE_CURRENT_LIST_DIR})
+target_compile_options(look_proof PRIVATE -ffp-contract=off -Wall)
+if(EMBER_GLIBC_COMPAT)
+  target_sources(look_proof PRIVATE ${REPO}/console/linux/glibc_compat.c)
+endif()
+if(TARGET SDL2::SDL2)
+  target_link_libraries(look_proof PRIVATE SDL2::SDL2)
+else()
+  target_include_directories(look_proof PRIVATE ${SDL2_INCLUDE_DIRS})
+  target_link_libraries(look_proof PRIVATE ${SDL2_LIBRARIES})
+endif()
