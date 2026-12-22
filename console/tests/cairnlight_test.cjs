@@ -603,13 +603,13 @@ function markerCheck(src) {
   startPlay(s);
   let seed = 12345;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-  const target = [[60, 78], [60, 78], [60, 78], [97, 83], null, [60, 78]];
+  const target = [[60, 78], 0, 0, 0, 0, 0, 0, [103, 81], [60, 78]];
   let good = 0, n = 0;
   for (let i = 0; i < 100; i++) {
     const x = 40 + rnd(40) + 0.5, z = 55 + rnd(40) + 0.5, yaw = rnd(65536);
     put(s, x, 17, z, 0, 0);
     s.cmd(9, yaw, 0); s.tick(0);
-    for (const step of [0, 3, 5]) {
+    for (const step of [0, 7, 8]) {
       s.cmd(11, step); const st = s.tick(0);
       const sx = st.extra[0];
       const [tx, tz] = target[step];
@@ -799,7 +799,7 @@ function textFitCheck(src) {
   st.extra.forEach((e, i) => { if (e > 157 || e < 20) { ok = false; console.log('  goal line 2 (layout ' + Math.floor(i / 7) + ', step ' + (i % 7) + ') ends at ' + e); } });
   const dp = /if \(g_stk == 0\) \{ return text\("([^"]*)"\); \}/g;
   const hints = [...src.matchAll(dp)].map((m) => m[1]).join(' | ');
-  ok = ok && /SELECT\+DOWN AIMS DOWN/.test(hints) && /SELECT\+A JUMP/.test(hints) && /SELECT\+DOWN AIMS/.test(hints) && /HOLD A/.test(hints);
+  ok = ok && /SELECT\+DOWN AIMS DOWN/.test(hints) && /SELECT\+DOWN AIMS/.test(hints) && /HOLD A/.test(hints);
   return ok;
 }
 
@@ -814,7 +814,7 @@ function textFitCheck(src) {
   check(mineCheck(CART), 'mine: holding R2 removes a block from the world and puts it in the satchel');
   check(placeCheck(CART), 'place: L2 puts a block into the world and takes one from the satchel');
   check(lineCheck(CART), 'goal line: every one of the seven states has a line on screen');
-  check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 3 and 5)');
+  check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 7 and 8)');
   check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
   check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');
   {

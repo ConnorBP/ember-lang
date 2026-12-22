@@ -4795,8 +4795,6 @@ fn get32(a: u8[], i: i64) -> i64 {
 
 fn put_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { put32(a, at + i, v[i]); } }
 fn get_arr(a: u8[], at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { v[i] = get32(a, at + i); } }
-// the same in the loaded copy g_ld (a plain array of words)
-fn ld_arr(at: i64, v: i64[], n: i64) { for (let mut i: i64 = 0; i < n; i += 1) { v[i] = g_ld[at + i]; } }
 
 fn write_header(a: u8[]) {
     put32(a, 0, SAVE_MAGIC);
@@ -4907,11 +4905,13 @@ fn try_load() -> i64 {
     if (get32(a, 0) != SAVE_MAGIC) { return 0; }
     let ver: i64 = get32(a, 1);
     if (ver == 1) {
-        for (let mut i: i64 = 0; i < 104; i += 1) { g_ld[i] = get32(a, i); }
+        let l1: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < 104; i += 1) { l1[i] = get32(a, i); }
         if (vox_unpack(a, V1_BYTES) < 0) { return 0; }
     } else if (ver == 2 && n > HDR_BYTES) {
         let used: i64 = clamp_i64(get32(a, 185), 200, HDR_WORDS);
-        for (let mut i: i64 = 0; i < used; i += 1) { g_ld[i] = get32(a, i); }
+        let l: i64[] = g_ld[..];
+        for (let mut i: i64 = 0; i < used; i += 1) { l[i] = get32(a, i); }
         if (vox_unpack(a, HDR_BYTES) < 0) { return 0; }
     } else { return 0; }
     g_ld_ver = ver;
@@ -4923,7 +4923,8 @@ fn try_load() -> i64 {
 fn snapshot_run() {
     let a: u8[] = g_sv[..];
     write_header(a);
-    for (let mut i: i64 = 0; i < clamp_i64(get32(a, 185), 200, HDR_WORDS); i += 1) { g_ld[i] = get32(a, i); }
+    let l2: i64[] = g_ld[..];
+    for (let mut i: i64 = 0; i < clamp_i64(get32(a, 185), 200, HDR_WORDS); i += 1) { l2[i] = get32(a, i); }
     g_ld_ver = 2;
     g_ld_ok = 1;
 }
@@ -4931,26 +4932,27 @@ fn snapshot_run() {
 // the saved run, put on the player and the satchel (after reset_run)
 fn apply_save() {
     if (g_ld_ok == 0) { return; }
+    let ld: i64[] = g_ld[..];
     g_ld_ok = 0;
-    g_time = g_ld[2];
-    g_px = g_ld[3]; g_py = g_ld[4]; g_pz = g_ld[5];
-    g_yaw16 = g_ld[6]; g_pitch16 = g_ld[7];
-    g_sel = clamp_i64(g_ld[8], 0, HOTBAR - 1);
-    g_done = g_ld[9]; g_lit = g_ld[10];
-    g_loam_taken = g_ld[11]; g_stone_taken = g_ld[12];
-    g_n_mined = g_ld[13]; g_n_placed = g_ld[14]; g_n_picked = g_ld[15];
-    g_mine_acts = g_ld[16]; g_place_acts = g_ld[17];
-    g_play_t = g_ld[18]; g_jumps = g_ld[19]; g_dist_walked = g_ld[20]; g_fl_n = g_ld[21];
+    g_time = ld[2];
+    g_px = ld[3]; g_py = ld[4]; g_pz = ld[5];
+    g_yaw16 = ld[6]; g_pitch16 = ld[7];
+    g_sel = clamp_i64(ld[8], 0, HOTBAR - 1);
+    g_done = ld[9]; g_lit = ld[10];
+    g_loam_taken = ld[11]; g_stone_taken = ld[12];
+    g_n_mined = ld[13]; g_n_placed = ld[14]; g_n_picked = ld[15];
+    g_mine_acts = ld[16]; g_place_acts = ld[17];
+    g_play_t = ld[18]; g_jumps = ld[19]; g_dist_walked = ld[20]; g_fl_n = ld[21];
     if (g_ld_ver == 1) {
         // the slice's save: eight slots, single items, no survival yet (the island gets its plants and ores by the clock)
-        for (let mut i: i64 = 0; i < 8; i += 1) { g_inv_id[i] = g_ld[22 + 2 * i]; g_inv_n[i] = g_ld[23 + 2 * i]; }
+        for (let mut i: i64 = 0; i < 8; i += 1) { g_inv_id[i] = ld[22 + 2 * i]; g_inv_n[i] = ld[23 + 2 * i]; }
         for (let mut i: i64 = 0; i < 8; i += 1) {
-            g_it_id[i] = g_ld[38 + 4 * i]; g_it_x[i] = g_ld[39 + 4 * i]; g_it_y[i] = g_ld[40 + 4 * i]; g_it_z[i] = g_ld[41 + 4 * i];
+            g_it_id[i] = ld[38 + 4 * i]; g_it_x[i] = ld[39 + 4 * i]; g_it_y[i] = ld[40 + 4 * i]; g_it_z[i] = ld[41 + 4 * i];
             g_it_n[i] = g_it_id[i] != 0 ? 1 : 0; g_it_t[i] = 0;
         }
         for (let mut f: i64 = 0; f < 8; f += 1) {
-            g_fl_id[f] = g_ld[70 + 4 * f];
-            if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, g_ld[71 + 4 * f], g_ld[72 + 4 * f], g_ld[73 + 4 * f]); }
+            g_fl_id[f] = ld[70 + 4 * f];
+            if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, ld[71 + 4 * f], ld[72 + 4 * f], ld[73 + 4 * f]); }
         }
         g_wood_taken = 0;
         g_done = g_done & 3;
@@ -4959,50 +4961,50 @@ fn apply_save() {
         player_place();
         return;
     }
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = g_ld[22 + 2 * i]; g_inv_n[i] = g_ld[23 + 2 * i]; }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = ld[22 + 2 * i]; g_inv_n[i] = ld[23 + 2 * i]; }
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
-        g_it_id[i] = g_ld[70 + 5 * i]; g_it_x[i] = g_ld[71 + 5 * i]; g_it_y[i] = g_ld[72 + 5 * i]; g_it_z[i] = g_ld[73 + 5 * i]; g_it_n[i] = g_ld[74 + 5 * i];
+        g_it_id[i] = ld[70 + 5 * i]; g_it_x[i] = ld[71 + 5 * i]; g_it_y[i] = ld[72 + 5 * i]; g_it_z[i] = ld[73 + 5 * i]; g_it_n[i] = ld[74 + 5 * i];
         g_it_t[i] = 0;
     }
     for (let mut f: i64 = 0; f < 8; f += 1) {
-        g_fl_id[f] = g_ld[110 + 4 * f];
-        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, g_ld[111 + 4 * f], g_ld[112 + 4 * f], g_ld[113 + 4 * f]); }
+        g_fl_id[f] = ld[110 + 4 * f];
+        if (g_fl_id[f] != 0) { body_size(8 + f, 230, 230, 0); body_set(8 + f, ld[111 + 4 * f], ld[112 + 4 * f], ld[113 + 4 * f]); }
     }
-    g_warm = g_ld[142]; g_bank = g_ld[143]; g_wet_until = g_ld[144]; g_breath = g_ld[145]; g_diff = g_ld[146];
-    g_home = g_ld[147]; g_home_x = g_ld[148]; g_home_y = g_ld[149]; g_home_z = g_ld[150];
-    g_deaths = g_ld[151]; g_wood_taken = g_ld[152]; g_logs = g_ld[153];
-    ld_arr(154, g_tool[..], 4); ld_arr(158, g_edge[..], 4);
-    g_hint_seen = g_ld[162]; g_hint_q = g_ld[163]; g_sow = g_ld[164];
-    g_toll_stuffed = g_ld[165]; g_ms_fed = g_ld[166]; g_ms_day = g_ld[167]; g_ms_tame = g_ld[168]; g_toll_gone = g_ld[169]; g_slag_gone = g_ld[170];
-    g_rim_day = g_ld[172]; g_rim_used = g_ld[173]; g_stat_made = g_ld[174]; g_stat_found = g_ld[175]; g_stat_used = g_ld[176];
-    g_kills = g_ld[177]; g_blows = g_ld[178]; g_sleep_to = g_ld[179];
+    g_warm = ld[142]; g_bank = ld[143]; g_wet_until = ld[144]; g_breath = ld[145]; g_diff = ld[146];
+    g_home = ld[147]; g_home_x = ld[148]; g_home_y = ld[149]; g_home_z = ld[150];
+    g_deaths = ld[151]; g_wood_taken = ld[152]; g_logs = ld[153];
+    for (let mut q: i64 = 0; q < 4; q += 1) { g_tool[q] = ld[154 + q]; g_edge[q] = ld[158 + q]; }
+    g_hint_seen = ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
+    g_toll_stuffed = ld[165]; g_ms_fed = ld[166]; g_ms_day = ld[167]; g_ms_tame = ld[168]; g_toll_gone = ld[169]; g_slag_gone = ld[170];
+    g_rim_day = ld[172]; g_rim_used = ld[173]; g_stat_made = ld[174]; g_stat_found = ld[175]; g_stat_used = ld[176];
+    g_kills = ld[177]; g_blows = ld[178]; g_sleep_to = ld[179];
     let mut p: i64 = 200;
-    for (let mut k: i64 = 0; k < g_ld[180]; k += 1) {
-        let i: i64 = clamp_i64(g_ld[p], 0, NF - 1);
-        g_f_k[i] = g_ld[p + 1]; g_f_x[i] = g_ld[p + 2]; g_f_y[i] = g_ld[p + 3]; g_f_z[i] = g_ld[p + 4];
-        g_f_t[i] = g_ld[p + 5]; g_f_a[i] = g_ld[p + 6]; g_f_b[i] = g_ld[p + 7]; g_f_c[i] = g_ld[p + 8];
+    for (let mut k: i64 = 0; k < ld[180]; k += 1) {
+        let i: i64 = clamp_i64(ld[p], 0, NF - 1);
+        g_f_k[i] = ld[p + 1]; g_f_x[i] = ld[p + 2]; g_f_y[i] = ld[p + 3]; g_f_z[i] = ld[p + 4];
+        g_f_t[i] = ld[p + 5]; g_f_a[i] = ld[p + 6]; g_f_b[i] = ld[p + 7]; g_f_c[i] = ld[p + 8];
         p += 9;
     }
-    for (let mut k: i64 = 0; k < g_ld[181]; k += 1) {
-        let i: i64 = clamp_i64(g_ld[p], 0, NCR - 1);
-        g_cr_on[i] = 1; g_cr_x[i] = g_ld[p + 1]; g_cr_y[i] = g_ld[p + 2]; g_cr_z[i] = g_ld[p + 3];
-        for (let mut q: i64 = 0; q < 16; q += 1) { g_cr_id[i * 16 + q] = g_ld[p + 4 + 2 * q]; g_cr_n[i * 16 + q] = g_ld[p + 5 + 2 * q]; }
+    for (let mut k: i64 = 0; k < ld[181]; k += 1) {
+        let i: i64 = clamp_i64(ld[p], 0, NCR - 1);
+        g_cr_on[i] = 1; g_cr_x[i] = ld[p + 1]; g_cr_y[i] = ld[p + 2]; g_cr_z[i] = ld[p + 3];
+        for (let mut q: i64 = 0; q < 16; q += 1) { g_cr_id[i * 16 + q] = ld[p + 4 + 2 * q]; g_cr_n[i * 16 + q] = ld[p + 5 + 2 * q]; }
         p += 36;
     }
-    for (let mut k: i64 = 0; k < g_ld[182]; k += 1) {
-        let b: i64 = clamp_i64(g_ld[p], 0, NBD - 1);
-        g_bd_on[b] = 1; g_bd_x[b] = g_ld[p + 1]; g_bd_y[b] = g_ld[p + 2]; g_bd_z[b] = g_ld[p + 3];
-        for (let mut q: i64 = 0; q < 48; q += 1) { g_bd_id[b * 48 + q] = g_ld[p + 4 + 2 * q]; g_bd_n[b * 48 + q] = g_ld[p + 5 + 2 * q]; }
+    for (let mut k: i64 = 0; k < ld[182]; k += 1) {
+        let b: i64 = clamp_i64(ld[p], 0, NBD - 1);
+        g_bd_on[b] = 1; g_bd_x[b] = ld[p + 1]; g_bd_y[b] = ld[p + 2]; g_bd_z[b] = ld[p + 3];
+        for (let mut q: i64 = 0; q < 48; q += 1) { g_bd_id[b * 48 + q] = ld[p + 4 + 2 * q]; g_bd_n[b * 48 + q] = ld[p + 5 + 2 * q]; }
         p += 100;
     }
-    for (let mut k: i64 = 0; k < g_ld[183]; k += 1) {
-        let i: i64 = clamp_i64(g_ld[p], 0, 15);
-        g_dr_on[i] = 1; g_dr_x[i] = g_ld[p + 1]; g_dr_y[i] = g_ld[p + 2]; g_dr_z[i] = g_ld[p + 3];
+    for (let mut k: i64 = 0; k < ld[183]; k += 1) {
+        let i: i64 = clamp_i64(ld[p], 0, 15);
+        g_dr_on[i] = 1; g_dr_x[i] = ld[p + 1]; g_dr_y[i] = ld[p + 2]; g_dr_z[i] = ld[p + 3];
         p += 4;
     }
-    for (let mut k: i64 = 0; k < g_ld[184]; k += 1) {
-        let i: i64 = clamp_i64(g_ld[p], 0, 7);
-        g_gh_on[i] = 1; g_gh_x[i] = g_ld[p + 1]; g_gh_y[i] = g_ld[p + 2]; g_gh_z[i] = g_ld[p + 3];
+    for (let mut k: i64 = 0; k < ld[184]; k += 1) {
+        let i: i64 = clamp_i64(ld[p], 0, 7);
+        g_gh_on[i] = 1; g_gh_x[i] = ld[p + 1]; g_gh_y[i] = ld[p + 2]; g_gh_z[i] = ld[p + 3];
         p += 4;
     }
     g_wnext = g_time + 60;
@@ -5018,11 +5020,11 @@ fn load_settings() {
     g_set_dz = clamp_i64(load(3), 0, 3);
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
-    g_set_diff = clamp_i64(load(6), 0, 2);
+    g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {

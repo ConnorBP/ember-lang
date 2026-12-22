@@ -71,7 +71,8 @@ fn tick() {
     let op: i64 = load(50);
     if (op != 0) { save(50, 0); }
     if (op == 1) { cl_set_player(); }
-    if (op == 2) { start_play(); }
+    if (op == 2) { start_play(); g_sow = 16384; }
+    if (op == 44) { start_play(); }
     if (op == 3) { g_time = load(51); }
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
     if (op == 5) { g_mode = load(51); }
@@ -112,6 +113,7 @@ fn tick() {
     if (op == 42) { g_done = load(51); g_hit = 0 - 1; }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
+    if (op == 12) { cl_dump(); return; }
     cl_inner();
     cl_check();
     cl_dump();
