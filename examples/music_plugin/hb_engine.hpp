@@ -85,6 +85,10 @@ public:
     std::int64_t globalPos() const noexcept;          // samples since play started (audio thread): the 32-sample lines count from it
     std::int64_t step() const noexcept { return stepNow_.load(std::memory_order_relaxed); }
     int section() const noexcept { return sectionNow_.load(std::memory_order_relaxed); }
+    int stepInSection() const noexcept { return stepInSecNow_.load(std::memory_order_relaxed); }
+    // the step the sound is at, for the window: the global step and the host's play state as the audio call last saw it
+    std::uint32_t noteCount(int part) const noexcept { return notes_[part].load(std::memory_order_relaxed); }   // notes started by a part so far (the window's lamps)
+    bool running() const noexcept { return runningNow_.load(std::memory_order_relaxed); }
     bool exactPath() const noexcept { return exactNow_.load(std::memory_order_relaxed); }
     std::uint64_t trapCount() const noexcept { return traps_.load(std::memory_order_relaxed); }
     std::uint64_t nonFiniteCount() const noexcept;
@@ -103,6 +107,9 @@ private:
     std::atomic<double> meter_ {0.0};
     std::atomic<std::int64_t> stepNow_ {0};
     std::atomic<int> sectionNow_ {0};
+    std::atomic<int> stepInSecNow_ {0};
+    std::atomic<bool> runningNow_ {false};
+    std::atomic<std::uint32_t> notes_[kParts] {};
     std::atomic<bool> exactNow_ {false};
     std::atomic<std::uint64_t> traps_ {0};
     double peaks_[kBuses] {};

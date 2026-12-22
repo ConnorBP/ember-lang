@@ -22,7 +22,7 @@ add_custom_command(OUTPUT ${HB_GEN_CPP}
     COMMENT "ember_aot music_gen.ember" VERBATIM)
 
 # ---- the parts every build of the plugin and its tests share ----
-add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp hb_state.cpp hb_project.cpp midi_file.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
+add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp hb_state.cpp hb_project.cpp midi_file.cpp hb_edit.cpp hb_presets.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
 set_target_properties(hb_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hb_core PUBLIC ${HB_INCLUDES})
 target_compile_features(hb_core PUBLIC cxx_std_17)
@@ -56,8 +56,16 @@ else()
     list(APPEND HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_view_x11.cpp)
 endif()
 
+# ---- the window's pages, driven without a window (and the pictures of them with --pics) ----
+add_executable(hb_ui_test tests/hb_ui_test.cpp hb_screen.cpp hb_screen_parts.cpp hb_screen_pages.cpp ${HB_SHELL_DIR}/shell_canvas.cpp ${HB_SHELL_DIR}/shell_font57.cpp)
+target_include_directories(hb_ui_test PRIVATE ${HB_INCLUDES} ${HB_DIR}/tests)
+target_compile_features(hb_ui_test PRIVATE cxx_std_17)
+target_link_libraries(hb_ui_test PRIVATE hb_core Threads::Threads)
+add_test(NAME hb_ui COMMAND hb_ui_test --root ${HB_ROOT})
+set_tests_properties(hb_ui PROPERTIES TIMEOUT 300)
+
 # ---- the plugin: Hearthbox.vst3 ----
-add_library(hearthbox MODULE hb_plugin.cpp hb_screen.cpp ${HB_SHELL_SOURCES})
+add_library(hearthbox MODULE hb_plugin.cpp hb_screen.cpp hb_screen_parts.cpp hb_screen_pages.cpp ${HB_SHELL_SOURCES})
 target_include_directories(hearthbox PRIVATE ${HB_INCLUDES})
 target_compile_features(hearthbox PRIVATE cxx_std_17)
 target_link_libraries(hearthbox PRIVATE hb_core Threads::Threads)

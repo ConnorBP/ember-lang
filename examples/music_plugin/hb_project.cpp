@@ -26,6 +26,28 @@ const TuneBox* Project::poll() noexcept {
     return &slot_[front_];
 }
 
+bool Project::undo() {
+    std::lock_guard<std::mutex> g(m_);
+    if (undo_.empty()) return false;
+    Snap s = undo_.back();
+    if (!publish(s.text)) return false;
+    undo_.pop_back();
+    recipe_ = s.recipe; rows_ = s.rows; tail_ = s.tail;
+    return true;
+}
+bool Project::canUndo() const { std::lock_guard<std::mutex> g(m_); return !undo_.empty(); }
+
+bool Project::replace(const std::string& text, const Recipe& recipe) {
+    std::lock_guard<std::mutex> g(m_);
+    const Snap before{text_, recipe_, rows_, tail_};
+    Rows w;
+    if (!publish(text)) return false;
+    if (!before.text.empty()) { undo_.push_back(before); if (undo_.size() > 50) undo_.erase(undo_.begin()); }
+    recipe_ = recipe;
+    if (rowsFromText(text, w)) { rows_ = w; tail_ = tailOfText(text); }
+    return true;
+}
+
 bool Project::generate(int part) {
     std::lock_guard<std::mutex> g(m_);
     Rows w;
@@ -39,7 +61,23 @@ bool Project::generate(int part) {
     r.edited = false;
     Rows s = w;
     applySlides(r, s);
+    {   // what is kept stays as written: a kept lead with its slides, and, when one part is made again, every other part (but a new chord
+        // row, which the lead is fitted to)
+        Rows old;
+        const bool have = rowsFromText(text_, old);
+        auto keep = [&](std::string& dst, const std::string& src) { if (have && dst.size() == src.size()) dst = src; };
+        if ((r.locks >> kLead) & 1) keep(s.lead, old.lead);
+        if (part >= 0 && part != kChords) {
+            if (part != kLead) keep(s.lead, old.lead);
+            if (part != kBass) keep(s.bass, old.bass);
+            if (part != kArp) keep(s.arp, old.arp);
+            if (part != kDrums) keep(s.drums, old.drums);
+            keep(s.chords, old.chords);
+        }
+    }
+    const Snap before{text_, recipe_, rows_, tail_};
     if (!publish(printTune(r, s, tail_))) return false;
+    if (!before.text.empty()) { undo_.push_back(before); if (undo_.size() > 50) undo_.erase(undo_.begin()); }
     recipe_ = r; rows_ = w;
     return true;
 }
@@ -54,7 +92,9 @@ bool Project::setText(const std::string& text, std::string& err) {
     TuneBox probe;
     if (text.size() > 4096 || !parseTune(text.data(), int(text.size()), probe, err)) { if (err.empty()) err = "too long"; return false; }
     Rows w;
+    const Snap before{text_, recipe_, rows_, tail_};
     if (!publish(text)) return false;
+    if (!before.text.empty() && before.text != text) { undo_.push_back(before); if (undo_.size() > 50) undo_.erase(undo_.begin()); }
     if (rowsFromText(text, w)) { rows_ = w; tail_ = tailOfText(text); }
     TuneInfo ti;
     if (tuneInfo(probe, ti)) { recipe_.tps = ti.tps; recipe_.key = ti.key; recipe_.mode = ti.mode; }

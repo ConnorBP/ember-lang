@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace hb {
 
@@ -28,11 +29,17 @@ public:
     bool copyBox(TuneBox& out) const;
     std::uint32_t changes() const { return changes_.load(std::memory_order_relaxed); }
     void setLock(int part, bool on);
+    bool undo();                                   // back to the tune and recipe before the last change (the last 50 are kept)
+    bool canUndo() const;
+    // the whole of one tune as saved and loaded: text and recipe (a preset, a .tune file)
+    bool replace(const std::string& text, const Recipe& recipe);
 
     // ---- audio thread: the newest finished tune, once; null when there is nothing new
     const TuneBox* poll() noexcept;
 
 private:
+    struct Snap { std::string text; Recipe recipe; Rows rows; std::string tail; };
+    std::vector<Snap> undo_;
     bool publish(const std::string& text);         // parses and hands over; caller holds the lock
     mutable std::mutex m_;
     Maker maker_;

@@ -128,6 +128,7 @@ public:
         for (std::size_t i = 0; i < l.size(); ++i) d.values.push_back({l[i].id, value_[i].load(std::memory_order_relaxed)});
         d.haveTune = true; d.tune = project_.text();
         d.haveRecipe = true; d.recipe = project_.recipe();
+        d.page = std::uint32_t(view_.page); d.selected = std::uint32_t(view_.part);
         d.unknown = unknownChunks_;
         const auto bytes = saveState(d);
         int32 written = 0;
@@ -229,14 +230,19 @@ public:
     void setRecipe(const Recipe& r) override { project_.setRecipe(r); changed(); }
     void generate(int part) override { if (project_.generate(part)) changed(); }
     void newSeed() override { project_.newSeed(); changed(); }
-    std::string saveMidi() override {
-        const std::vector<std::uint8_t> bytes = midiBytes(0.0, 0, 0);
+    std::string folderPath(bool make) {
         const char* home = std::getenv("HOME");
         if (!home) home = std::getenv("USERPROFILE");
         std::string dir = std::string(home ? home : ".") + "/Documents";
-        makeDir(dir);
+        if (make) { makeDir(dir); }
         dir += "/Hearthbox";
-        makeDir(dir);
+        if (make) { makeDir(dir); }
+        return dir;
+    }
+    std::string userFolder() override { return folderPath(false); }
+    std::string saveMidi() override {
+        const std::vector<std::uint8_t> bytes = midiBytes(0.0, 0, 0);
+        const std::string dir = folderPath(true);
         const Recipe r = project_.recipe();
         char name[96];
         std::snprintf(name, sizeof name, "%s_%s_%d.mid", r.name, kMoodNames[r.mood & 3], r.seed);
@@ -247,6 +253,49 @@ public:
         std::fclose(o);
         return ok ? "SAVED " + f : "COULD NOT WRITE " + f;
     }
+    std::string tuneFileName() { return folderPath(false) + "/" + std::string(project_.recipe().name) + ".tune"; }
+    std::string saveTuneFile() override {
+        const std::string dir = folderPath(true);
+        const std::string f = tuneFileName();
+        const std::string t = project_.text();
+        FILE* o = std::fopen(f.c_str(), "wb");
+        if (!o) return {};
+        const bool ok = std::fwrite(t.data(), 1, t.size(), o) == t.size();
+        std::fclose(o);
+        (void)dir;
+        return ok ? f : std::string();
+    }
+    std::string loadTuneFile() override {
+        const std::string f = tuneFileName();
+        FILE* in = std::fopen(f.c_str(), "rb");
+        if (!in) return "NO FILE " + f;
+        std::string t;
+        char buf[1024];
+        std::size_t got;
+        while ((got = std::fread(buf, 1, sizeof buf, in)) > 0 && t.size() < 100000) t.append(buf, got);
+        std::fclose(in);
+        t.erase(std::remove(t.begin(), t.end(), '\r'), t.end());
+        std::string err;
+        if (!project_.setText(t, err)) return err.empty() ? "THE TUNE DID NOT READ" : err;
+        changed();
+        return {};
+    }
+    std::string tuneText() override { return project_.text(); }
+    bool setTuneText(const std::string& text, std::string& error) override {
+        if (!project_.setText(text, error)) return false;
+        changed();
+        return true;
+    }
+    bool undo() override { if (!project_.undo()) return false; changed(); return true; }
+    bool canUndo() override { return project_.canUndo(); }
+    std::uint32_t changes() override { return project_.changes(); }
+    int playSection() override { return engine_.section(); }
+    int playStep() override { return engine_.running() ? engine_.stepInSection() : -1; }
+    std::uint32_t partNotes(int p) override { return p >= 0 && p < kParts ? engine_.noteCount(p) : 0; }
+    View& view() override { return view_; }
+    std::string presetName() override { return presetName_; }
+    void setPresetName(const std::string& n) override { presetName_ = n; }
+    void replaceTune(const std::string& text, const Recipe& r) override { if (project_.replace(text, r)) changed(); }
     void setListen(bool on) override { listening_ = on; engine_.setListen(on); }
     bool listening() override { return listening_; }
     std::int64_t step() override { return engine_.step(); }
@@ -355,6 +404,7 @@ private:
         }
         project_.restore(d.haveTune ? &d.tune : nullptr, d.haveRecipe ? &d.recipe : nullptr);
         unknownChunks_ = d.unknown;
+        view_.page = int(std::min<std::uint32_t>(d.page, 4)); view_.part = int(std::min<std::uint32_t>(d.selected, 4));
         if (!active_.load()) { const auto& l = params(); for (std::size_t i = 0; i < l.size(); ++i) engine_.setNormalized(i, value_[i].load()); }
         return kResultOk;
     }
@@ -372,6 +422,8 @@ private:
     double sampleRate_ {48000.0};
     int32 maxBlock_ {4096};
     bool listening_ {false};
+    View view_;
+    std::string presetName_;
     std::atomic<bool> busActive_[kBuses];
     std::vector<float> scratch_[kBuses][2];
     std::vector<ParamEvent> pev_;

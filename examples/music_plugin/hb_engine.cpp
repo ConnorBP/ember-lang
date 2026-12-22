@@ -620,6 +620,7 @@ void Engine::process(const Block& b) noexcept {
         playing = true; cin.free = true; cin.tempo = tuneTempo;
     }
     if (cin.tempo < 1.0 || cin.tempo > 999.0 || !std::isfinite(cin.tempo)) cin.tempo = 120.0;
+    runningNow_.store(playing, std::memory_order_relaxed);
     if (playing && !m.prevPlaying) {                 // play starts: everything begins from the same state
         m.ex.rebuild();
         for (int p = 0; p < kParts; ++p) {
@@ -727,11 +728,12 @@ void Engine::process(const Block& b) noexcept {
                 m.clock.setTicks(m.seq.ticks());
                 stepNow_.store(e.step, std::memory_order_relaxed);
                 sectionNow_.store(m.seq.section(), std::memory_order_relaxed);
-                for (int i = 0; i < n; ++i) emit(rt, recs[i], c, double(e.step), m.seq.ticks(), m.seq.arpTicks());
+                stepInSecNow_.store(m.seq.stepInSection(), std::memory_order_relaxed);
+                for (int i = 0; i < n; ++i) { emit(rt, recs[i], c, double(e.step), m.seq.ticks(), m.seq.arpTicks()); notes_[recs[i].part % kParts].fetch_add(1, std::memory_order_relaxed); }
             } else {
                 Rec rec[2];
                 const int n = m.seq.tick(rec);
-                for (int i = 0; i < n; ++i) emit(rt, rec[i], c, double(e.step) + double(e.tick) / double(std::max(1, m.seq.ticks())), m.seq.ticks(), m.seq.arpTicks());
+                for (int i = 0; i < n; ++i) { emit(rt, rec[i], c, double(e.step) + double(e.tick) / double(std::max(1, m.seq.ticks())), m.seq.ticks(), m.seq.arpTicks()); notes_[rec[i].part % kParts].fetch_add(1, std::memory_order_relaxed); }
             }
             m.haveEv = m.clock.next(m.ev);
         }
