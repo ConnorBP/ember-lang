@@ -2629,3 +2629,61 @@ Stage 2 of `docs/planning/plan_BLOCK_GAME.md` is the cart `console/carts/cairnli
 6. **Tests.** `console/tests/cairnlight_test.cjs` (in `tools/check_console_web.sh` as `wave2_cairnlight`): the build is inside budget and the same twice; the island has a dry spawn, a land way and a shorter swimming way to the cave (breadth-first search over the real world), a place within 14 blocks all along both ways, and all three veins reachable; walk, mine, place and goal ticking with real masks and stick axes; the marker against independently computed bearings from 100 places; a bot that finishes the whole goal with real input (it digs sixteen loam, pillars up, walks round the lake to the cave, digs a vein, swims back, pillars again and sets the emberstone in the bowl); a long random-input run of 30,000 ticks on wasm (3,000 on wasm2js) with an independent body check (never inside a block or outside the world) and block conservation; ten controls, each a deliberately broken cart that must fail its named check; and the world and frame hashes equal on wasm and wasm2js.
 7. **Registered everywhere an updraft-style cart is**: `CMakeLists.txt`, the shipped-cart lists and counts in the console tests, `tools/market/build_index.cjs`, the market guide, and the Linux scripts. The launcher lists carts alphabetically, so cairnlight is launcher index 1 and every later cart moved up one; `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` have the new indices, the catalog count 16, and the 9 pinned frame hashes re-taken from the host build (the launch tick moved).
 8. **Not done.** Bots for all three layouts and the bridge route (the bot walks the land way out and swims back); dusk and night sheets for all places; the web page's offer of mouse look; saving (Stage 3); the ANS13 device run (the main session); `test_live_run.sh` and `test_qemu_aarch64.sh` were edited but not run by the builder. The 9th place (standing stones) is beyond the plan's eight. The runtime stays 1.2.0 (the vox natives are already in it; whether a Market cart that uses them needs a bump is open).
+
+## CAIRNLIGHT, the Full Game: Stages A to I (2026-12-22)
+
+The full plan is `docs/planning/plan_BLOCK_GAME_FULL.md` (branch `spec/block-game-full`). It replaces Stages 3 to 8 of `docs/planning/plan_BLOCK_GAME.md`. The user, after trying the renderer trial on their ANS13: "We need physics. Also you are not using both the left and right joystick when it is available! ... We aim for a playable game." Status of every stage: TODO unless it says otherwise. Each stage ends with something the user plays.
+
+1. **What it adds up to.** A world that stays, that feels solid, a night worth fearing, and things to make that change what you can do. Then a bigger island, living things, four cairns and an ending.
+2. **The order, and why it is not quite the expected one** (saving, night, crafting, bigger world). Physics, real light and controls go in with saving: they change the same engine, and a dark night needs the light first. The first tools and recipes go in with the night. The save format is ready for chunks and a new generator from the first day.
+3. **Originality.** Another game is only the yardstick for how complete ours should be. Two old working names were too close to that game's creatures: the Drowned Flats are now the Low Fens, and the Snuffer is the Gutterwing.
+4. **Numbers behind it** (QEMU instruction counts at the spike's 1.07 ns each, and unit counts under `console_run`):
+
+   | Job | Cost |
+   |---|---|
+   | `vox_draw` today, distance 16 / 20 / 24, slowest 1% | 9.5 / 11.4 / 13.0 ms on the ANS13 (counted); the light prototype measured 7.4 at 16 |
+   | One body moved in the core, against 2,150 units in the cart | 0.8 us |
+   | Walk field of 48 x 48 columns for all creatures; in the cart it traps | 0.31 ms |
+   | Shapes beyond the cube, none placed to very many | 0.3 to 0.9 ms |
+   | One 16 x 16 chunk of land, made in the cart | 298,000 units |
+   | A changed block in a save, mixed play | 1.66 bytes, so about 74,000 blocks in a world's 128 KB |
+   | Whole tick of the finished game, typical / slowest 1% | 7.7 / 11.6 ms (estimate) |
+
+5. **Not known:** what showing the picture costs on the ANS13. It is the first job of Stage A.
+
+### CAIRNLIGHT Stage A: It Stays, and It Feels Solid (next)
+
+Plan section 6.
+
+1. **Light in the core:** the prototype of `TEXTURES_AND_LIGHT.md`, block numbers to 127, `night` 0 to 15, field of view, `vox_light`.
+2. **Bodies in the core** (`body_*`, 48 of them): one collision rule for the player, creatures, items and falling blocks.
+3. **Physics in the game:** speeding up and slowing down, air control, late and early jumps, running, landing, falling sand, items with weight and piles.
+4. **Saving:** `blob_*`, `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack`, `leaving`; two copies with checksums; its own thread natively, IndexedDB on the web; every 30 seconds and at every pause; three worlds; a generator number.
+5. **Both sticks from the first frame:** `pad_caps`, the physical D-pad as buttons 14 to 17, stick clicks 18 and 19, the mouse wheel, the page's offer of mouse look.
+6. **Settings, WORLDS screen, placing outline, taking the last block back,** and three building aims after the first cairn.
+7. **Done when** 200 random kills during a save never lose more than the last one, a save causes no tick over 16.7 ms on the ANS13, and the user says it feels solid after coming back another day.
+
+### CAIRNLIGHT Stage B: The First Night
+
+Plan section 7.
+
+1. **Survival:** one WARMTH meter of ten embers, food that banks warmth, hearths, a bedroll, a 12-minute day with a 3-minute night, dying and finding your bundle, three difficulties.
+2. **The Rimer and the Tuft,** the shared walk field (`vox_path`, `vox_toward`), spawning by light, a wind-up before every blow, knockback, `body_pick`.
+3. **Making and keeping:** 14 recipes, a tool belt that picks the right tool, tools that dull instead of breaking, a 24-slot satchel, crates.
+4. **Shapes,** first part: posts, plants, low half blocks.
+5. **Done when** three bots survive in three different ways, one that ignores the warning dies, and the user has played three nights.
+
+### CAIRNLIGHT Stages C to I
+
+1. **C. The workshop:** kiln, tinstone, copperstone and bronze, glass, lamps; doors, shutters, stairs, half blocks, ladders; flowing water and buckets (`vox_flow`); seeds; the Builder world.
+2. **D. The wide island:** 512 x 64 x 512 in 16 x 16 chunks through a moving window (`vox_shift`, `vox_restore`) with fixed memory of about 1.5 MB; four regions and a peak, three depth bands, slag, 24 landmark kinds, old roads, drawings that teach recipes, sky-iron, a map. Today's island stays as SMALL ISLE.
+3. **E. Living things:** Gutterwing, Gnawl, Toll, Drift, Slagling, Stilt, Mossback; taming; three crops; sleet, ashfall and gales; the year of Thaw, Ash and Frost, with lakes that freeze.
+4. **F. The four cairns:** Fen, Teeth and Rime beside the first, each with two or more answers of like cost; Deeds.
+5. **G. The long night:** the Great Cairn, the ending, Long Night with a global scoreboard.
+6. **H. Ship:** worlds as files between web and handheld, a virtual stick for phones, icon, bootloader, guide, name checks, Market.
+7. **I. Later, only if the user asks:** endless outer isles; two players. Live play is not promised: carts have no network, and the plan says what it would take.
+
+### CAIRNLIGHT Full Game: Risks and Questions
+
+1. **Risks with numbers** (plan section 8): showing the picture on the ANS13 is unmeasured, with 5.1 ms left for it in the slowest 1%; the finished cart is estimated at 44,000 of our 45,000 code operations; reading one byte of a 128 KB global array is charged 16,384 units until GA-PERF-07 is fixed.
+2. **Questions for the user** (plan section 9), with the defaults the work goes ahead on: a large island with an ending (yes); one WARMTH meter (yes); things never lost on dying, and a QUIET choice without hostile creatures (yes); sending worlds as files instead of live play (yes).
