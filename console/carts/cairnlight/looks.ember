@@ -1,5 +1,5 @@
 // CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
-// block is drawn (which texture on the sides and on top, glowing, holes), and the two world sprites (smoke and the fire column).
+// block is drawn (which texture on the sides and on top, glowing, holes, and the lamp light it gives: flags bits 4..7), and the two world sprites (smoke and the fire column).
 // Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
 // the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
 
@@ -234,9 +234,9 @@ fn load_blocks() {
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
-    vox_block(B_STONE, T_STONE, T_STONE, 2);
+    vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
-    vox_block(B_FIRE, T_FIRE, T_FIRE, 2);
+    vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
     vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
 }
 

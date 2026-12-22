@@ -73,29 +73,43 @@ fn items_flying() -> i64 {
 }
 
 // ---- items ----
+// An item is a small body (bodies 16..23): it hops out of the broken block, falls with the console's weight, lies where it lands,
+// and flies to the player once it is within six blocks (after a third of a second). One stuck for six seconds is carried there.
 fn item_free() -> i64 {
     for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == 0) { return i; } }
     return 0 - 1;
 }
+fn pull(e: i64) -> i64 { return clamp_i64(e * 2, 0 - 380, 380); }
 fn items_tick() {
     let tx: i64 = g_px;
     let ty: i64 = g_py + 190;
     let tz: i64 = g_pz;
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
         if (g_it_id[i] != 0) {
+            let bi: i64 = 16 + i;
+            if (g_it_t[i] == 0) {
+                body_size(bi, 100, 100, 0);
+                body_set(bi, g_it_x[i], g_it_y[i], g_it_z[i]);
+                body_vel(bi, (rnd(9) - 4) * 24, 520, (rnd(9) - 4) * 24);
+            }
             g_it_t[i] += 1;
-            if (g_it_t[i] < 10) {
-                g_it_y[i] += 5;
+            let ex: i64 = tx - g_it_x[i];
+            let ey: i64 = ty - g_it_y[i];
+            let ez: i64 = tz - g_it_z[i];
+            let d2: i64 = ex * ex + ey * ey + ez * ez;
+            if (g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536) {
+                body_vel(bi, pull(ex), body_get(bi, 4) + (ey > 0 ? 60 : 0), pull(ez));
+            }
+            if (g_it_t[i] >= 400) {
+                body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
             } else {
-                g_it_x[i] += (tx - g_it_x[i]) / 5;
-                g_it_y[i] += (ty - g_it_y[i]) / 5;
-                g_it_z[i] += (tz - g_it_z[i]) / 5;
-                let ex: i64 = tx - g_it_x[i];
-                let ey: i64 = ty - g_it_y[i];
-                let ez: i64 = tz - g_it_z[i];
-                if (ex * ex + ey * ey + ez * ez < 150 * 150) {
-                    if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
-                }
+                body_step(bi);
+            }
+            g_it_x[i] = body_get(bi, 0);
+            g_it_y[i] = body_get(bi, 1);
+            g_it_z[i] = body_get(bi, 2);
+            if (d2 < 150 * 150 && g_it_t[i] >= 12) {
+                if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
             }
         }
     }
@@ -105,6 +119,73 @@ fn items_draw() {
         if (g_it_id[i] != 0) {
             vox_at(g_it_x[i], g_it_y[i] - 40, g_it_z[i]);
             vox_spr(64 + side_tex(g_it_id[i]), 72, 72, 0);
+        }
+    }
+}
+
+// ---- falling blocks: sand drops when nothing holds it. Each is a body (8..15) that falls with the console's weight and settles in
+// the cell where it lands (or, if the player stands there, comes out as an item). A block that settles checks the one above it.
+fn falls(id: i64) -> bool { return id == B_SAND; }
+fn free_cell(x: i64, y: i64, z: i64) -> bool {
+    let v: i64 = vox_get(x, y, z);
+    return v == B_AIR || v == B_WATER;
+}
+fn fall_check(x: i64, y: i64, z: i64) {
+    if (y < 2 || y > WY - 5) { return; }
+    let id: i64 = vox_get(x, y, z);
+    if (!falls(id) || !free_cell(x, y - 1, z)) { return; }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] == 0) {
+            g_fl_id[f] = id;
+            g_fl_t[f] = 0;
+            vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+            body_size(8 + f, 230, 230, 0);
+            body_set(8 + f, x * 256 + 128, y * 256, z * 256 + 128);
+            return;
+        }
+    }
+}
+fn fall_land(f: i64) {
+    let bi: i64 = 8 + f;
+    let x: i64 = cx(body_get(bi, 0));
+    let y: i64 = cx(body_get(bi, 1) + 8);
+    let z: i64 = cx(body_get(bi, 2));
+    let id: i64 = g_fl_id[f];
+    g_fl_id[f] = 0;
+    if (free_cell(x, y, z) && !cell_hits_body(x, y, z)) {
+        vox_set(x, y, z, id);
+        g_fl_n += 1;
+        fall_check(x, y + 1, z);
+    } else {
+        let slot: i64 = item_free();
+        if (slot >= 0) {
+            g_it_id[slot] = id;
+            g_it_x[slot] = x * 256 + 128;
+            g_it_y[slot] = y * 256 + 100;
+            g_it_z[slot] = z * 256 + 128;
+            g_it_t[slot] = 0;
+        } else { inv_add(id); }
+    }
+}
+fn falls_tick() {
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) {
+            g_fl_t[f] += 1;
+            let r: i64 = body_step(8 + f);
+            if ((r & 1) != 0 || g_fl_t[f] > 600) { fall_land(f); }
+        }
+    }
+}
+fn falls_busy() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut f: i64 = 0; f < 8; f += 1) { if (g_fl_id[f] != 0) { n += 1; } }
+    return n;
+}
+fn falls_draw() {
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) {
+            vox_at(body_get(8 + f, 0), body_get(8 + f, 1) + 4, body_get(8 + f, 2));
+            vox_spr(64 + side_tex(g_fl_id[f]), 230, 230, 0);
         }
     }
 }
@@ -136,6 +217,7 @@ fn break_block(c: i64) {
         inv_add(d);
     }
     sfx_break();
+    fall_check(x, y + 1, z);
 }
 
 // one tick of mining: hit is this tick's pick, held is the mine button
@@ -206,6 +288,7 @@ fn place_block() -> bool {
     g_place_acts += 1;
     sfx_place();
     if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
+    fall_check(x, y, z);
     return true;
 }
 

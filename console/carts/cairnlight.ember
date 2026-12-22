@@ -2,9 +2,9 @@
 //
 // The sun over the island is failing. You wake at the foot of a cold cairn with an empty satchel. Mine blocks, build, find the
 // emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
-// points the way. THIS BUILD DOES NOT SAVE.
+// points the way. The world saves itself (every 30 seconds, at pause and on leaving), and START then SELECT has a small settings screen.
 //
-//   left stick        walk                 right stick       look (up looks up)
+//   left stick        walk (X or its click: run)     right stick       look (up looks up)
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
@@ -22,14 +22,17 @@ const M_TITLE: i64 = 1;
 const M_PLAY: i64 = 2;
 const M_PAUSE: i64 = 3;
 const M_LEDGER: i64 = 4;
+const M_SET: i64 = 5;       // the small settings screen
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
 global g_na: i64[100];
 global g_nb: i64[400];
 
-// ---- input: the layout is STICKS once a stick or one of the buttons 8..13 has been seen, otherwise D-PAD ----
+// ---- input: the layout is STICKS when the console says the player has a stick, a keyboard or a mouse (pad_caps), or once a stick
+// or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
+global g_caps: i64 = 0;         // pad_caps() of this tick
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;
@@ -38,7 +41,13 @@ global g_prev_sel: i64 = 0;
 global g_px: i64 = 0;
 global g_py: i64 = 0;
 global g_pz: i64 = 0;
-global g_vy: i64 = 0;
+global g_vy: i64 = 0;           // 1/4096 block a tick (as the body has it)
+global g_vx: i64 = 0;
+global g_vz: i64 = 0;
+global g_coy: i64 = 0;          // ticks left in which a jump still works after leaving the ground
+global g_jbuf: i64 = 0;         // ticks left in which a jump pressed in the air is still remembered
+global g_run: i64 = 0;
+global g_fall: i64 = 0;         // the last landing, in quarter blocks fallen (for the ledger and the tests)
 global g_ground: i64 = 0;
 global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water
 global g_lag: i64 = 0;          // the eye lags behind a step up, so a step is not a jump of the picture
@@ -80,7 +89,35 @@ global g_lit: i64 = 0;          // 1 once the first cairn burns
 global g_lit_t: i64 = 0;
 global g_banner_t: i64 = 0;
 global g_time: i64 = 3000;      // the day clock, in ticks
-global g_under: i64 = 0;        // 1 while under a roof of rock
+global g_under: i64 = 0;        // 1 while the eye has no sky light (for the music only: the shading is the console's)
+
+// ---- settings: kept in the ordinary slots 1..5 ----
+global g_set_look: i64 = 3;     // 1..5 look speed
+global g_set_inv: i64 = 0;      // 1 = up looks down
+global g_set_dz: i64 = 0;       // 0..3 extra dead zone
+global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
+global g_set_hints: i64 = 1;    // 1 = help text on
+global g_set_row: i64 = 0;
+global g_set_back: i64 = 0;     // the mode the settings screen returns to
+
+// ---- falling blocks (bodies 8..15) and items (bodies 16..23) ----
+global g_fl_id: i64[8];
+global g_fl_t: i64[8];
+global g_fl_n: i64 = 0;         // blocks that have fallen and settled
+
+// ---- the save (plan_BLOCK_GAME_FULL 4.2): one slot, written every 30 seconds, at pause and when the console asks us to leave ----
+global g_sv: u8[131072];
+global g_ld: i64[96];           // the state read from a save, applied at the start of play
+global g_ld_ok: i64 = 0;
+global g_have_save: i64 = 0;    // a save was found at start
+global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save
+global g_lt: i64 = 0;           // load stage after the island is laid
+global g_sv_state: i64 = 0;     // 0 nothing yet, 1 SAVING, 2 SAVED, 3 NOT SAVED
+global g_sv_t: i64 = 0;         // ticks since the last save was begun
+global g_sv_n: i64 = 0;         // saves begun
+global g_sv_ok: i64 = 0;        // saves the host has confirmed
+global g_sv_busy: i64 = 0;      // a pack waits for the changed chunks to be tidied
+global g_hold_b: i64 = 0;       // ticks B has been held on the title (a new world takes a long hold)
 
 // ---- the ledger of this run (for the tests and the finale) ----
 global g_play_t: i64 = 0;
@@ -88,7 +125,7 @@ global g_music: i64 = 0 - 1;
 // --- end import: state.ember ---
 // --- begin import: looks.ember ---
 // CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
-// block is drawn (which texture on the sides and on top, glowing, holes), and the two world sprites (smoke and the fire column).
+// block is drawn (which texture on the sides and on top, glowing, holes, and the lamp light it gives: flags bits 4..7), and the two world sprites (smoke and the fire column).
 // Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
 // the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
 
@@ -323,9 +360,9 @@ fn load_blocks() {
     vox_block(B_WATER, T_WATER, T_WATER, 1);
     vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
     vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
-    vox_block(B_STONE, T_STONE, T_STONE, 2);
+    vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
     vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
-    vox_block(B_FIRE, T_FIRE, T_FIRE, 2);
+    vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
     vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
 }
 
@@ -925,171 +962,78 @@ fn gen_init_noise() {
 }
 // --- end import: gen.ember ---
 // --- begin import: player.ember ---
-// CAIRNLIGHT - the body and how it is driven: looking, walking, jumping, swimming, one axis at a time against vox_get.
-// A body is 0.6 wide and 1.7 high (HW and BH in 1/256 block). Each axis is moved alone and checked on the one plane of cells it
-// enters, so the body is never inside a block: a move that would enter one stops flush against it. One-block ledges are climbed
-// automatically (with head room). Water is slow and carries the jump button up. The world is never left: the sides and the
-// bottom read -1 from vox_get (solid), and the top layers count as solid.
+// CAIRNLIGHT - the body and how it is driven: looking, walking, running, jumping, swimming. The console's body (body_*) does the
+// collision (one rule for the player, falling blocks and items): this file chooses a velocity each tick and reads the place back.
+// The body is 0.6 wide and 1.7 high. It has weight (the console's gravity), steps up one block, floats in water, and with the
+// careful button never walks off an edge. The walls are the world's sides, bottom and top.
+//
+// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a run (X or the left stick's click) one and a half
+// times as fast, a jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a
+// hard landing. Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two.
 
 const HW: i64 = 77;             // half the width
 const BH: i64 = 434;            // the body spans py .. py + BH
 const EYE: i64 = 384;           // the eye is 1.5 blocks up
-const GRAV: i64 = 4;
-const JUMP_V: i64 = 51;         // a jump rises 1.27 blocks: over one block, not two
-const FALL_MAX: i64 = 127;
-const WALK: i64 = 18;           // units a tick at full stick: 4.2 blocks a second
+const JUMP_V: i64 = 848;
+const WALK16: i64 = 288;        // 1/4096 block a tick at full stick: 4.2 blocks a second
 const REACH: i64 = 5 * 256;
+const PB: i64 = 0;              // the player's body
 
 fn cx(v: i64) -> i64 { return ((v + 1024) >> 8) - 4; }
-
-fn is_solid_cell(x: i64, y: i64, z: i64) -> bool {
-    if (y >= WY - 2) { return true; }
-    let b: i64 = vox_get(x, y, z);
-    if (b < 0) { return true; }
-    return b != B_AIR && b != B_WATER;
-}
-
-// is the whole body, placed with its feet at (x, y, z), clear of solid cells?
-fn body_free(x: i64, y: i64, z: i64) -> bool {
-    let x0: i64 = cx(x - HW);
-    let x1: i64 = cx(x + HW);
-    let y0: i64 = cx(y);
-    let y1: i64 = cx(y + BH);
-    let z0: i64 = cx(z - HW);
-    let z1: i64 = cx(z + HW);
-    for (let mut a: i64 = x0; a <= x1; a += 1) {
-        for (let mut b: i64 = y0; b <= y1; b += 1) {
-            for (let mut c: i64 = z0; c <= z1; c += 1) {
-                if (is_solid_cell(a, b, c)) { return false; }
-            }
-        }
-    }
-    return true;
-}
-
-// is any cell of the plane x = ex (over the body's y and z extent) solid?
-fn slab_x(ex: i64, y: i64, z: i64) -> bool {
-    let y0: i64 = cx(y);
-    let y1: i64 = cx(y + BH);
-    let z0: i64 = cx(z - HW);
-    let z1: i64 = cx(z + HW);
-    for (let mut b: i64 = y0; b <= y1; b += 1) {
-        for (let mut c: i64 = z0; c <= z1; c += 1) {
-            if (is_solid_cell(ex, b, c)) { return true; }
-        }
-    }
-    return false;
-}
-fn slab_z(ez: i64, x: i64, y: i64) -> bool {
-    let y0: i64 = cx(y);
-    let y1: i64 = cx(y + BH);
-    let x0: i64 = cx(x - HW);
-    let x1: i64 = cx(x + HW);
-    for (let mut b: i64 = y0; b <= y1; b += 1) {
-        for (let mut a: i64 = x0; a <= x1; a += 1) {
-            if (is_solid_cell(a, b, ez)) { return true; }
-        }
-    }
-    return false;
-}
-fn slab_y(ey: i64, x: i64, z: i64) -> bool {
-    let x0: i64 = cx(x - HW);
-    let x1: i64 = cx(x + HW);
-    let z0: i64 = cx(z - HW);
-    let z1: i64 = cx(z + HW);
-    for (let mut a: i64 = x0; a <= x1; a += 1) {
-        for (let mut c: i64 = z0; c <= z1; c += 1) {
-            if (is_solid_cell(a, ey, c)) { return true; }
-        }
-    }
-    return false;
-}
-
-// is there ground under the feet (any corner)?
-fn supported(x: i64, y: i64, z: i64) -> bool {
-    let cy: i64 = cx(y - 1);
-    return is_solid_cell(cx(x - HW), cy, cx(z - HW)) || is_solid_cell(cx(x + HW), cy, cx(z - HW)) || is_solid_cell(cx(x - HW), cy, cx(z + HW)) || is_solid_cell(cx(x + HW), cy, cx(z + HW));
-}
-
-// a step of one block up, if there is head room at both the old and the new place
-fn try_step(nx: i64, nz: i64) -> bool {
-    if (g_ground == 0 || g_wet > 0) { return false; }
-    let ny: i64 = (cx(g_py) + 1) * 256;
-    if (body_free(g_px, ny, g_pz) && body_free(nx, ny, nz)) {
-        g_px = nx;
-        g_pz = nz;
-        g_py = ny;
-        g_lag -= 256;
-        return true;
-    }
-    return false;
-}
-
-fn move_x(dx: i64, careful: bool) {
-    if (dx == 0) { return; }
-    let nx: i64 = g_px + dx;
-    let oe: i64 = cx(dx > 0 ? g_px + HW : g_px - HW);
-    let ne: i64 = cx(dx > 0 ? nx + HW : nx - HW);
-    if (ne != oe && slab_x(ne, g_py, g_pz)) {
-        if (try_step(nx, g_pz)) { return; }
-        if (dx > 0) { g_px = ne * 256 - HW - 1; } else { g_px = (ne + 1) * 256 + HW; }
-        return;
-    }
-    if (careful && g_ground != 0 && !supported(nx, g_py, g_pz)) { return; }
-    g_px = nx;
-}
-fn move_z(dz: i64, careful: bool) {
-    if (dz == 0) { return; }
-    let nz: i64 = g_pz + dz;
-    let oe: i64 = cx(dz > 0 ? g_pz + HW : g_pz - HW);
-    let ne: i64 = cx(dz > 0 ? nz + HW : nz - HW);
-    if (ne != oe && slab_z(ne, g_px, g_py)) {
-        if (try_step(g_px, nz)) { return; }
-        if (dz > 0) { g_pz = ne * 256 - HW - 1; } else { g_pz = (ne + 1) * 256 + HW; }
-        return;
-    }
-    if (careful && g_ground != 0 && !supported(g_px, g_py, nz)) { return; }
-    g_pz = nz;
-}
-fn move_y(dy: i64) {
-    if (dy == 0) { return; }
-    let ny: i64 = g_py + dy;
-    if (dy > 0) {
-        let ne: i64 = cx(ny + BH);
-        if (ne != cx(g_py + BH) && slab_y(ne, g_px, g_pz)) { g_py = ne * 256 - BH - 1; g_vy = 0; return; }
-    } else {
-        let ne: i64 = cx(ny);
-        if (ne != cx(g_py) && slab_y(ne, g_px, g_pz)) { g_py = (ne + 1) * 256; g_vy = 0; g_ground = 1; return; }
-    }
-    g_py = ny;
-}
 
 // the shaping of a stick value: fine near the centre, linear at the end. Mouse look arrives as a small stick value.
 fn shape(v: i64) -> i64 { return (v + (v * abs_i64(v)) / 127) / 2; }
 
-fn wet_level() -> i64 {
-    if (vox_get(cx(g_px), cx(g_py + EYE), cx(g_pz)) == B_WATER) { return 2; }
-    if (vox_get(cx(g_px), cx(g_py + 40), cx(g_pz)) == B_WATER) { return 1; }
+// a stick value with the player's extra dead zone taken off
+fn dead(v: i64) -> i64 {
+    let dz: i64 = g_set_dz * 6;
+    if (abs_i64(v) <= dz) { return 0; }
+    return v > 0 ? ((v - dz) * 127) / (127 - dz) : ((v + dz) * 127) / (127 - dz);
+}
+
+// what the console says the player holds: sticks (or a keyboard, or a mouse) mean the STICKS layout from the first frame
+fn read_layout() {
+    g_caps = pad_caps();
+    if ((g_caps & (1 | 2 | 128 | 256)) != 0) { g_stk = 1; }
+}
+
+fn wet_of(r: i64) -> i64 {
+    if ((r & 32) != 0) { return 2; }
+    if ((r & 16) != 0) { return 1; }
     return 0;
+}
+
+// put the body where g_px, g_py, g_pz say (a new run, or a test that moves the player)
+fn player_place() {
+    body_size(PB, 2 * HW, BH, 1 | 4);
+    body_set(PB, g_px, g_py, g_pz);
+    g_vx = 0; g_vz = 0; g_vy = 0;
+}
+
+fn approach(v: i64, target: i64, step: i64) -> i64 {
+    if (v < target) { return min_i64(v + step, target); }
+    return max_i64(v - step, target);
 }
 
 // the whole input for one tick of play: look, walk, jump
 fn player_tick() {
-    let lx: i64 = stick(0, 0);
-    let ly: i64 = stick(0, 1);
-    let rx: i64 = stick(1, 0);
-    let ry: i64 = stick(1, 1);
-    if (lx != 0 || ly != 0 || rx != 0 || ry != 0 || btn(8) || btn(9) || btn(10) || btn(11) || btn(12) || btn(13)) { g_stk = 1; }
+    read_layout();
+    let lx: i64 = dead(stick(0, 0));
+    let ly: i64 = dead(stick(0, 1));
+    let rx: i64 = dead(stick(1, 0));
+    let ry: i64 = dead(stick(1, 1));
+    if (stick(0, 0) != 0 || stick(0, 1) != 0 || stick(1, 0) != 0 || stick(1, 1) != 0 || btn(8) || btn(9) || btn(10) || btn(11) || btn(12) || btn(13)) { g_stk = 1; }
     let mut fwd: i64 = 0;
     let mut strafe: i64 = 0;
     let mut jump_held: bool = false;
     let mut jump_press: bool = false;
-    let mut careful: bool = btn(5);
+    let careful: bool = btn(5);
+    g_run = (g_stk != 0 && (btn(8) || btn(18))) ? 1 : 0;
     if (g_stk != 0) {
         fwd = 0 - ly;
         strafe = lx;
-        g_yaw16 += shape(rx) * 5;
-        g_pitch16 += shape(0 - ry) * 3;
+        g_yaw16 += (shape(rx) * 5 * g_set_look) / 3;
+        g_pitch16 += (shape(g_set_inv != 0 ? ry : 0 - ry) * 3 * g_set_look) / 3;
         jump_held = btn(4);
         jump_press = btnp(4);
     } else {
@@ -1114,39 +1058,67 @@ fn player_tick() {
     let b: i64 = abs_i64(strafe);
     let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
     if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
-    g_wet = wet_level();
-    let spd: i64 = g_wet > 0 ? WALK / 2 : WALK;
-    let mut dx: i64 = ((fwd * sy + strafe * cy) * spd) / 2080768;
-    let mut dz: i64 = ((fwd * cy - strafe * sy) * spd) / 2080768;
+
+    // somebody moved the player (a new run, a test): the body follows
+    if (g_px != body_get(PB, 0) || g_py != body_get(PB, 1) || g_pz != body_get(PB, 2)) { player_place(); }
+
+    let wet: i64 = g_wet;
+    let mut full: i64 = WALK16;
+    if (g_run != 0 && wet == 0) { full = (WALK16 * 3) / 2; }
+    if (wet > 0) { full = WALK16 / 2; }
+    let tx: i64 = ((fwd * sy + strafe * cy) * full) / 2080768;
+    let tz: i64 = ((fwd * cy - strafe * sy) * full) / 2080768;
+    let moving: bool = tx != 0 || tz != 0;
+    let mut acc: i64 = full / 6;
+    if (!moving) { acc = full / 5; }
+    if (g_ground == 0 && wet == 0) { acc = full / 18; }        // little control in the air
+    let mut vx: i64 = approach(g_vx, tx, acc);
+    let mut vz: i64 = approach(g_vz, tz, acc);
     // beyond the shelf a current pushes a swimmer back toward the island
-    if (g_wet > 0) {
+    if (wet > 0) {
         let gx: i64 = 64 * 256 - g_px;
         let gz: i64 = 64 * 256 - g_pz;
         if (gx * gx + gz * gz > 56 * 256 * 56 * 256) {
-            dx += gx > 0 ? 6 : 0 - 6;
-            dz += gz > 0 ? 6 : 0 - 6;
+            vx += gx > 0 ? 90 : 0 - 90;
+            vz += gz > 0 ? 90 : 0 - 90;
         }
     }
-    // vertical: gravity, the jump, swimming
-    if (g_wet > 0) {
-        g_vy = max_i64(g_vy - 1, 0 - 14);
+    // vertical: the body has the weight; here the jump and the swimming
+    let mut vy: i64 = body_get(PB, 4);
+    if (g_ground != 0) { g_coy = 6; } else if (g_coy > 0) { g_coy -= 1; }
+    if (jump_press || jump_held) { g_jbuf = 6; } else if (g_jbuf > 0) { g_jbuf -= 1; }
+    if (wet > 0) {
         if (jump_held) {
-            if (g_wet == 2) { g_vy = min_i64(g_vy + 4, 20); }
-            else { g_vy = 30; }
+            if (wet == 2) { vy = min_i64(vy + 70, 330); }
+            else { vy = 480; }
         }
-    } else {
-        g_vy = max_i64(g_vy - GRAV, 0 - FALL_MAX);
-        if ((jump_press || jump_held) && g_ground != 0) { g_vy = JUMP_V; g_jumps += 1; }
+    } else if (g_jbuf > 0 && g_coy > 0) {
+        vy = JUMP_V;
+        g_jbuf = 0;
+        g_coy = 0;
+        g_jumps += 1;
     }
-    let was_ground: bool = g_ground != 0;
-    move_x(dx, careful && was_ground);
-    move_z(dz, careful && was_ground);
-    g_ground = 0;
-    move_y(g_vy);
-    g_wet = wet_level();
-    // the eye settles after a step
-    if (g_lag < 0) { g_lag = min_i64(0, g_lag + 36); }
-    if (g_ground != 0 && (dx != 0 || dz != 0)) { g_walk_t += 1; g_dist_walked += abs_i64(dx) + abs_i64(dz); }
+    body_size(PB, 2 * HW, BH, careful ? 7 : 5);
+    body_vel(PB, vx, vy, vz);
+    let r: i64 = body_step(PB);
+    g_px = body_get(PB, 0);
+    g_py = body_get(PB, 1);
+    g_pz = body_get(PB, 2);
+    g_vx = body_get(PB, 3);
+    g_vy = body_get(PB, 4);
+    g_vz = body_get(PB, 5);
+    g_ground = r & 1;
+    g_wet = wet_of(r);
+    if ((r & 64) != 0) { g_lag -= 256; }
+    let fallen: i64 = r >> 8;
+    if (fallen >= 3) {
+        g_fall = fallen;
+        g_lag = min_i64(g_lag, 0 - min_i64(fallen * 9, 110));
+        sfx_step();
+    }
+    // the eye settles after a step or a landing
+    if (g_lag < 0) { g_lag = min_i64(0, g_lag + 20); }
+    if (g_ground != 0 && moving) { g_walk_t += 1; g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
 }
 
 fn eye_x() -> i64 { return g_px; }
@@ -1229,29 +1201,43 @@ fn items_flying() -> i64 {
 }
 
 // ---- items ----
+// An item is a small body (bodies 16..23): it hops out of the broken block, falls with the console's weight, lies where it lands,
+// and flies to the player once it is within six blocks (after a third of a second). One stuck for six seconds is carried there.
 fn item_free() -> i64 {
     for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == 0) { return i; } }
     return 0 - 1;
 }
+fn pull(e: i64) -> i64 { return clamp_i64(e * 2, 0 - 380, 380); }
 fn items_tick() {
     let tx: i64 = g_px;
     let ty: i64 = g_py + 190;
     let tz: i64 = g_pz;
     for (let mut i: i64 = 0; i < NITEM; i += 1) {
         if (g_it_id[i] != 0) {
+            let bi: i64 = 16 + i;
+            if (g_it_t[i] == 0) {
+                body_size(bi, 100, 100, 0);
+                body_set(bi, g_it_x[i], g_it_y[i], g_it_z[i]);
+                body_vel(bi, (rnd(9) - 4) * 24, 520, (rnd(9) - 4) * 24);
+            }
             g_it_t[i] += 1;
-            if (g_it_t[i] < 10) {
-                g_it_y[i] += 5;
+            let ex: i64 = tx - g_it_x[i];
+            let ey: i64 = ty - g_it_y[i];
+            let ez: i64 = tz - g_it_z[i];
+            let d2: i64 = ex * ex + ey * ey + ez * ez;
+            if (g_it_t[i] >= 20 && g_it_t[i] < 400 && d2 < 1536 * 1536) {
+                body_vel(bi, pull(ex), body_get(bi, 4) + (ey > 0 ? 60 : 0), pull(ez));
+            }
+            if (g_it_t[i] >= 400) {
+                body_set(bi, g_it_x[i] + ex / 6, g_it_y[i] + ey / 6, g_it_z[i] + ez / 6);
             } else {
-                g_it_x[i] += (tx - g_it_x[i]) / 5;
-                g_it_y[i] += (ty - g_it_y[i]) / 5;
-                g_it_z[i] += (tz - g_it_z[i]) / 5;
-                let ex: i64 = tx - g_it_x[i];
-                let ey: i64 = ty - g_it_y[i];
-                let ez: i64 = tz - g_it_z[i];
-                if (ex * ex + ey * ey + ez * ez < 150 * 150) {
-                    if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
-                }
+                body_step(bi);
+            }
+            g_it_x[i] = body_get(bi, 0);
+            g_it_y[i] = body_get(bi, 1);
+            g_it_z[i] = body_get(bi, 2);
+            if (d2 < 150 * 150 && g_it_t[i] >= 12) {
+                if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
             }
         }
     }
@@ -1261,6 +1247,73 @@ fn items_draw() {
         if (g_it_id[i] != 0) {
             vox_at(g_it_x[i], g_it_y[i] - 40, g_it_z[i]);
             vox_spr(64 + side_tex(g_it_id[i]), 72, 72, 0);
+        }
+    }
+}
+
+// ---- falling blocks: sand drops when nothing holds it. Each is a body (8..15) that falls with the console's weight and settles in
+// the cell where it lands (or, if the player stands there, comes out as an item). A block that settles checks the one above it.
+fn falls(id: i64) -> bool { return id == B_SAND; }
+fn free_cell(x: i64, y: i64, z: i64) -> bool {
+    let v: i64 = vox_get(x, y, z);
+    return v == B_AIR || v == B_WATER;
+}
+fn fall_check(x: i64, y: i64, z: i64) {
+    if (y < 2 || y > WY - 5) { return; }
+    let id: i64 = vox_get(x, y, z);
+    if (!falls(id) || !free_cell(x, y - 1, z)) { return; }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] == 0) {
+            g_fl_id[f] = id;
+            g_fl_t[f] = 0;
+            vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+            body_size(8 + f, 230, 230, 0);
+            body_set(8 + f, x * 256 + 128, y * 256, z * 256 + 128);
+            return;
+        }
+    }
+}
+fn fall_land(f: i64) {
+    let bi: i64 = 8 + f;
+    let x: i64 = cx(body_get(bi, 0));
+    let y: i64 = cx(body_get(bi, 1) + 8);
+    let z: i64 = cx(body_get(bi, 2));
+    let id: i64 = g_fl_id[f];
+    g_fl_id[f] = 0;
+    if (free_cell(x, y, z) && !cell_hits_body(x, y, z)) {
+        vox_set(x, y, z, id);
+        g_fl_n += 1;
+        fall_check(x, y + 1, z);
+    } else {
+        let slot: i64 = item_free();
+        if (slot >= 0) {
+            g_it_id[slot] = id;
+            g_it_x[slot] = x * 256 + 128;
+            g_it_y[slot] = y * 256 + 100;
+            g_it_z[slot] = z * 256 + 128;
+            g_it_t[slot] = 0;
+        } else { inv_add(id); }
+    }
+}
+fn falls_tick() {
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) {
+            g_fl_t[f] += 1;
+            let r: i64 = body_step(8 + f);
+            if ((r & 1) != 0 || g_fl_t[f] > 600) { fall_land(f); }
+        }
+    }
+}
+fn falls_busy() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut f: i64 = 0; f < 8; f += 1) { if (g_fl_id[f] != 0) { n += 1; } }
+    return n;
+}
+fn falls_draw() {
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        if (g_fl_id[f] != 0) {
+            vox_at(body_get(8 + f, 0), body_get(8 + f, 1) + 4, body_get(8 + f, 2));
+            vox_spr(64 + side_tex(g_fl_id[f]), 230, 230, 0);
         }
     }
 }
@@ -1292,6 +1345,7 @@ fn break_block(c: i64) {
         inv_add(d);
     }
     sfx_break();
+    fall_check(x, y + 1, z);
 }
 
 // one tick of mining: hit is this tick's pick, held is the mine button
@@ -1362,6 +1416,7 @@ fn place_block() -> bool {
     g_place_acts += 1;
     sfx_place();
     if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
+    fall_check(x, y, z);
     return true;
 }
 
@@ -1376,6 +1431,189 @@ fn select_slot(d: i64) {
     g_sel = (g_sel + d + NSLOT) % NSLOT;
 }
 // --- end import: interact.ember ---
+// --- begin import: save.ember ---
+// CAIRNLIGHT - the world that saves itself, and the small settings screen.
+//
+// The island is laid the same way every time (gen.ember); vox_base then starts the console recording what changes. A save is the
+// header of this file (the run: where you stand, the satchel, the goal, items lying about, blocks in the air) followed by
+// vox_pack's changed chunks, handed to the host as one blob (blob_save, slot 0). The host keeps two copies and always writes the
+// older one, so a power cut loses at most the last save. Every 30 seconds, at pause, on leaving the game, and when the console
+// asks us to leave (leaving()). The corner says SAVING, SAVED or NOT SAVED. Settings are kept in the ordinary save slots 1..6.
+
+const HDR_WORDS: i64 = 104;
+const HDR_BYTES: i64 = 416;
+const SAVE_MAGIC: i64 = 0x31474C43;     // "CLG1"
+const PACK_BUSY: i64 = 0 - 1099511627776;
+const SAVE_EVERY: i64 = 1800;
+
+fn put32(i: i64, v: i64) {
+    let p: i64 = i * 4;
+    g_sv[p] = (v & 255) as u8;
+    g_sv[p + 1] = ((v >> 8) & 255) as u8;
+    g_sv[p + 2] = ((v >> 16) & 255) as u8;
+    g_sv[p + 3] = ((v >> 24) & 255) as u8;
+}
+fn get32(i: i64) -> i64 {
+    let p: i64 = i * 4;
+    let v: i64 = (g_sv[p] as i64) | ((g_sv[p + 1] as i64) << 8) | ((g_sv[p + 2] as i64) << 16) | ((g_sv[p + 3] as i64) << 24);
+    if (v >= 2147483648) { return v - 4294967296; }
+    return v;
+}
+
+fn write_header() {
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { put32(i, 0); }
+    put32(0, SAVE_MAGIC);
+    put32(1, 1);
+    put32(2, g_time);
+    put32(3, g_px); put32(4, g_py); put32(5, g_pz);
+    put32(6, g_yaw16); put32(7, g_pitch16);
+    put32(8, g_sel); put32(9, g_done); put32(10, g_lit);
+    put32(11, g_loam_taken); put32(12, g_stone_taken);
+    put32(13, g_n_mined); put32(14, g_n_placed); put32(15, g_n_picked);
+    put32(16, g_mine_acts); put32(17, g_place_acts);
+    put32(18, g_play_t); put32(19, g_jumps); put32(20, g_dist_walked); put32(21, g_fl_n);
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { put32(22 + 2 * i, g_inv_id[i]); put32(23 + 2 * i, g_inv_n[i]); }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        put32(38 + 4 * i, g_it_id[i]); put32(39 + 4 * i, g_it_x[i]); put32(40 + 4 * i, g_it_y[i]); put32(41 + 4 * i, g_it_z[i]);
+    }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        put32(70 + 4 * f, g_fl_id[f]);
+        put32(71 + 4 * f, body_get(8 + f, 0)); put32(72 + 4 * f, body_get(8 + f, 1)); put32(73 + 4 * f, body_get(8 + f, 2));
+    }
+}
+
+// begin a save: the header, the changed chunks, then the host. Returns without waiting; sv_poll sees the host finish.
+fn save_world() {
+    if (blob_info(0, 0) == 1) { return; }
+    let mut r: i64 = 0 - 1;
+    for (let mut k: i64 = 0; k < 40; k += 1) {
+        r = vox_pack(g_sv[..], HDR_BYTES);
+        if (r != PACK_BUSY) { break; }
+        vox_tidy();
+    }
+    g_sv_t = 0;
+    if (r < 0) { g_sv_state = 3; return; }
+    write_header();
+    if (blob_save(g_sv[..], 0 + 16 * r) == 0) { g_sv_state = 3; return; }
+    g_sv_state = 1;
+    g_sv_n += 1;
+}
+
+// the host's answer
+fn sv_poll() {
+    if (g_sv_state == 1) {
+        let st: i64 = blob_info(0, 0);
+        if (st == 2) { g_sv_state = 2; g_sv_ok += 1; }
+        else if (st == 3 || st == 4) { g_sv_state = 3; }
+    }
+    g_sv_t += 1;
+}
+
+// read a save into the world and g_ld; 1 if it was whole. The world is untouched when it is not.
+fn try_load() -> i64 {
+    let n: i64 = blob_load(g_sv[..], 0);
+    if (n <= HDR_BYTES) { return 0; }
+    if (get32(0) != SAVE_MAGIC || get32(1) != 1) { return 0; }
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(i); }
+    if (vox_unpack(g_sv[..], HDR_BYTES) < 0) { return 0; }
+    g_ld_ok = 1;
+    return 1;
+}
+
+// keep the run as it is, so that going back to the title and pressing A carries on from here
+fn snapshot_run() {
+    write_header();
+    for (let mut i: i64 = 0; i < HDR_WORDS; i += 1) { g_ld[i] = get32(i); }
+    g_ld_ok = 1;
+}
+
+// the saved run, put on the player and the satchel (after reset_run)
+fn apply_save() {
+    if (g_ld_ok == 0) { return; }
+    g_ld_ok = 0;
+    g_time = g_ld[2];
+    g_px = g_ld[3]; g_py = g_ld[4]; g_pz = g_ld[5];
+    g_yaw16 = g_ld[6]; g_pitch16 = g_ld[7];
+    g_sel = clamp_i64(g_ld[8], 0, NSLOT - 1);
+    g_done = g_ld[9]; g_lit = g_ld[10];
+    g_loam_taken = g_ld[11]; g_stone_taken = g_ld[12];
+    g_n_mined = g_ld[13]; g_n_placed = g_ld[14]; g_n_picked = g_ld[15];
+    g_mine_acts = g_ld[16]; g_place_acts = g_ld[17];
+    g_play_t = g_ld[18]; g_jumps = g_ld[19]; g_dist_walked = g_ld[20]; g_fl_n = g_ld[21];
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = g_ld[22 + 2 * i]; g_inv_n[i] = g_ld[23 + 2 * i]; }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        g_it_id[i] = g_ld[38 + 4 * i]; g_it_x[i] = g_ld[39 + 4 * i]; g_it_y[i] = g_ld[40 + 4 * i]; g_it_z[i] = g_ld[41 + 4 * i];
+        g_it_t[i] = 0;
+    }
+    for (let mut f: i64 = 0; f < 8; f += 1) {
+        g_fl_id[f] = g_ld[70 + 4 * f];
+        if (g_fl_id[f] != 0) {
+            body_size(8 + f, 230, 230, 0);
+            body_set(8 + f, g_ld[71 + 4 * f], g_ld[72 + 4 * f], g_ld[73 + 4 * f]);
+        }
+    }
+    g_lag = 0;
+    player_place();
+}
+
+// ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
+fn load_settings() {
+    if (load(0) != 24017) { return; }
+    g_set_look = clamp_i64(load(1), 1, 5);
+    g_set_inv = load(2) != 0 ? 1 : 0;
+    g_set_dz = clamp_i64(load(3), 0, 3);
+    g_set_fov = clamp_i64(load(4), 0, 2);
+    g_set_hints = load(5) != 0 ? 1 : 0;
+}
+fn store_settings() {
+    save(0, 24017);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints);
+}
+
+fn set_value_text(row: i64) -> i64 {
+    if (row == 0) { num(g_set_look); return 0; }
+    if (row == 1) { return text(g_set_inv != 0 ? "ON" : "OFF"); }
+    if (row == 2) { num(g_set_dz); return 0; }
+    if (row == 3) { return text(g_set_fov == 0 ? "NORMAL" : (g_set_fov == 1 ? "NARROW" : "WIDE")); }
+    return text(g_set_hints != 0 ? "ON" : "OFF");
+}
+fn draw_settings() {
+    panel(8, 22, 144, 104);
+    ctext(28, C_AMBER, "SETTINGS");
+    for (let mut r: i64 = 0; r < 5; r += 1) {
+        let y: i64 = 44 + r * 12;
+        color(r == g_set_row ? C_ACCENT : C_TEXT);
+        cursor(16, y);
+        if (r == 0) { text("LOOK SPEED"); }
+        else if (r == 1) { text("INVERT LOOK"); }
+        else if (r == 2) { text("DEAD ZONE"); }
+        else if (r == 3) { text("FIELD OF VIEW"); }
+        else { text("HINTS"); }
+        cursor(104, y);
+        set_value_text(r);
+        if (r == g_set_row) { cursor(8, y); text(">"); }
+    }
+    ctext(110, C_DIM, "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
+    ctext(118, C_DIM, "A OR START  BACK");
+}
+fn settings_tick() {
+    if (btnp(2)) { g_set_row = (g_set_row + 4) % 5; }
+    if (btnp(3)) { g_set_row = (g_set_row + 1) % 5; }
+    let d: i64 = btnp(1) ? 1 : (btnp(0) ? 0 - 1 : 0);
+    if (d != 0) {
+        if (g_set_row == 0) { g_set_look = clamp_i64(g_set_look + d, 1, 5); }
+        else if (g_set_row == 1) { g_set_inv = 1 - g_set_inv; }
+        else if (g_set_row == 2) { g_set_dz = clamp_i64(g_set_dz + d, 0, 3); }
+        else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
+        else { g_set_hints = 1 - g_set_hints; }
+        store_settings();
+        sfx_tick();
+    }
+    static_view();
+    draw_settings();
+    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = g_set_back; g_mt = 0; }
+}
+// --- end import: save.ember ---
 // --- begin import: goals.ember ---
 // CAIRNLIGHT - the goal. Six steps, one line on screen at all times, and a marker that points at the next place. A step is done
 // by a latched flag (so progress never goes back), except "dig out an emberstone", which is true while you hold one: put it down
@@ -1495,38 +1733,36 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 }
 
 // ---- the sky and the clock ----
-// the day is 28,800 ticks: day, dusk, night, dawn
+// The day is 12 minutes (43,200 ticks): 7 of day, 1 of dusk, 3 of night, 1 of dawn. night_level is the console's 0 (day) .. 15 (night);
+// the light itself (the sky reaching in, lamps and fire, soft corners) is the console's.
+const DAY_TICKS: i64 = 43200;
+fn night_level() -> i64 {
+    let t: i64 = g_time % DAY_TICKS;
+    if (t < 25200) { return 0; }
+    if (t < 28800) { return ((t - 25200) * 15) / 3600; }
+    if (t < 39600) { return 15; }
+    return 15 - ((t - 39600) * 15) / 3600;
+}
 fn day_phase() -> i64 {
-    let t: i64 = g_time % 28800;
-    if (t < 18000) { return 0; }
-    if (t < 19800) { return 1; }
-    if (t < 27000) { return 2; }
-    return 1;
+    let n: i64 = night_level();
+    if (n < 4) { return 0; }
+    if (n < 12) { return 1; }
+    return 2;
 }
 fn set_sky() {
-    let ph: i64 = day_phase();
-    let mut night: i64 = ph;
-    if (g_under != 0 && night < 2) { night = 2; }
-    vox_sky(SKY_HIGH[ph], SKY_LOW[ph], night, 6 * 256);
+    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], night_level(), 6 * 256);
 }
 
-// is there rock over the eye? (a block that is not leaves within 24 cells straight up)
+// is the eye out of the sky's light? (the music goes quiet under the hill)
 fn check_under() {
-    let ex: i64 = cx(g_px);
-    let ez: i64 = cx(g_pz);
-    let ey: i64 = cx(g_py + EYE);
-    let mut under: i64 = 0;
-    for (let mut k: i64 = 1; k <= 24; k += 1) {
-        let b: i64 = vox_get(ex, ey + k, ez);
-        if (b > 0 && b != B_LEAF && b != B_WATER) { under = 1; break; }
-    }
-    g_under = under;
+    let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+    g_under = (l >= 0 && ((l >> 4) & 7) <= 1) ? 1 : 0;
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
-    vox_look(yaw, pitch, 16, 1);
+    vox_look(yaw, pitch, 16, 1 + g_set_fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {
@@ -1549,6 +1785,7 @@ fn view_draw() {
         vox_spr(1, 500, 1500, 4);
     }
     items_draw();
+    falls_draw();
 }
 
 // ---- the satchel bar ----
@@ -1683,13 +1920,20 @@ fn draw_prompt() {
     }
 }
 
-// the first seconds: how to move, until you have walked a little
+// the first seconds: how to move, until you have walked a little (settings can turn the hints off). Known from the first frame:
+// the console says which pad is in hand.
 fn draw_move_hint() {
-    if (g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(16, 108, 128, 20);
-    if (g_stk != 0) { ctext(111, C_TEXT, "LEFT STICK WALK   A JUMP"); }
-    else { ctext(111, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN"); }
-    ctext(120, C_DIM, "SELECT LEDGER   START PAUSE");
+    if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
+    panel(8, 102, 144, 26);
+    if (g_stk != 0) {
+        ctext(105, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(113, C_TEXT, "A JUMP  X RUN  R2 MINE  L2 PLACE");
+        ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
+    } else {
+        ctext(105, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(113, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
+    }
 }
 
 fn draw_play_hud() {
@@ -1700,6 +1944,7 @@ fn draw_play_hud() {
     draw_move_hint();
     draw_hotbar();
     if (g_banner_t > 0) { draw_finale(); }
+    draw_save_corner();
 }
 
 fn draw_finale() {
@@ -1714,11 +1959,11 @@ fn draw_finale() {
 fn draw_loading() {
     cls(C_NIGHT);
     ctext(52, C_AMBER, "CAIRNLIGHT");
-    ctext(68, C_DIM, "LAYING THE ISLAND");
+    ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
     color(C_STEEL);
     rectb(40, 82, 80, 8);
     color(C_AMBER);
-    rect(42, 84, (g_gen * 76) / GEN_TOTAL, 4);
+    rect(42, 84, (min_i64(g_gen, GEN_TOTAL) * 76) / GEN_TOTAL, 4);
 }
 
 fn draw_title() {
@@ -1740,23 +1985,37 @@ fn draw_title() {
     textscale(1);
     ctext(38, C_BLAZE, "EARLY BUILD");
     ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
-    ctext(56, C_DIM, "THIS BUILD DOES NOT SAVE");
-    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, "PRESS A TO BEGIN"); }
+    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 104, 144, 36);
     color(C_TEXT);
-    cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
-    cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    if (g_stk != 0) {
+        cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
+        cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    } else {
+        cursor(12, 108); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
+        cursor(12, 115); text("A MINE, B PLACE, SELECT + A JUMP");
+    }
     color(C_DIM);
-    cursor(12, 123); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
-    cursor(12, 130); text("A MINE, B PLACE, SELECT + A JUMP");
+    cursor(12, 123); text("SELECT SETTINGS");
+    if (g_have_save != 0) { cursor(12, 130); text("HOLD B: A NEW WORLD"); }
 }
 
 fn draw_pause() {
-    panel(14, 38, 132, 56);
-    ctext(44, C_AMBER, "PAUSED");
-    ctext(56, C_TEXT, "THIS BUILD DOES NOT SAVE");
-    ctext(70, C_TEXT, "START  KEEP PLAYING");
-    ctext(80, C_DIM, "B  BACK TO THE TITLE");
+    panel(14, 34, 132, 66);
+    ctext(40, C_AMBER, "PAUSED");
+    ctext(52, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
+    ctext(64, C_TEXT, "START  KEEP PLAYING");
+    ctext(74, C_TEXT, "SELECT  SETTINGS");
+    ctext(84, C_DIM, "B  SAVE AND BACK TO THE TITLE");
+}
+
+// the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
+fn draw_save_corner() {
+    if (g_sv_state == 0 || g_sv_t > 300 && g_sv_state != 3) { return; }
+    if (g_sv_state == 1) { otext(2, 2, C_DIM, "SAVING"); }
+    else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
+    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
 }
 
 fn ledger_line(y: i64, i: i64, step: i64) {
@@ -1791,6 +2050,11 @@ fn reset_run() {
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
     g_vy = 0;
+    g_vx = 0;
+    g_vz = 0;
+    g_coy = 0;
+    g_jbuf = 0;
+    g_fall = 0;
     g_ground = 0;
     g_wet = 0;
     g_lag = 0;
@@ -1801,6 +2065,8 @@ fn reset_run() {
     g_dist_walked = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; }
     for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_fl_id[i] = 0; }
+    g_fl_n = 0;
     g_sel = 0;
     g_mcell = 0 - 1;
     g_mprog = 0;
@@ -1820,12 +2086,19 @@ fn reset_run() {
     g_time = 3000;
     g_under = 0;
     g_play_t = 0;
+    player_place();
 }
+
+global g_sv_left: i64 = 0;      // the console's leaving() has been answered
 
 @entry
 fn boot() -> i64 {
     load_looks();
     gen_init_noise();
+    load_settings();
+    g_have_save = (blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
+    g_new = 0;
+    g_lt = 0;
     reset_run();
     g_mode = M_LOAD;
     g_gen = 0;
@@ -1841,6 +2114,7 @@ fn reloaded() {
 
 fn start_play() {
     reset_run();
+    if (g_have_save != 0) { apply_save(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();
@@ -1860,7 +2134,7 @@ fn play_tick() {
     g_play_t += 1;
     g_time += 1;
     let open_ledger: bool = select_ledger();
-    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); return; }
+    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); save_world(); return; }
     if (open_ledger) { g_mode = M_LEDGER; g_mt = 0; return; }
     if (g_banner_t > 0) {
         g_banner_t -= 1;
@@ -1868,6 +2142,9 @@ fn play_tick() {
     }
     let jumps0: i64 = g_jumps;
     player_tick();
+    falls_tick();
+    if ((g_play_t & 3) == 0) { vox_tidy(); }
+    if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
     if (g_jumps != jumps0) { sfx_jump(); }
     if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
     if ((g_play_t & 7) == 0) { check_under(); }
@@ -1901,32 +2178,63 @@ fn static_view() {
     view_draw();
 }
 
+fn draw_loading_view() {
+    draw_loading();
+}
+
 @on_tick
 fn tick() {
     g_mt += 1;
+    sv_poll();
+    // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
+    if (leaving() != 0) {
+        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
+    } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
-        let done: i64 = gen_step();
-        draw_loading();
-        if (done != 0) {
-            g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
-            g_mode = M_TITLE;
-            g_mt = 0;
+        if (g_lt == 0) {
+            let done: i64 = gen_step();
+            if (done != 0) { g_lt = 1; }
+        } else if (g_lt == 1) {
+            // the light of the new island is laid in slices; the world is recorded and the save (if any) read when it is lit
+            if (vox_relight() != 0) {
+                vox_base();
+                g_lt = 2;
+                if (g_new == 0 && g_have_save != 0) {
+                    if (try_load() == 0) { g_have_save = 0; }
+                } else { g_have_save = 0; }
+            }
+        } else if (g_lt == 2) {
+            if (vox_relight() != 0) {
+                g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
+                g_mode = M_TITLE;
+                g_mt = 0;
+                g_lt = 0;
+                g_new = 0;
+            }
         }
+        draw_loading();
         return;
     }
     if (g_mode == M_TITLE) {
+        read_layout();
         draw_title();
+        if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
+        if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_AMBER); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
     }
     if (g_mode == M_PLAY) { play_tick(); return; }
+    if (g_mode == M_SET) { settings_tick(); return; }
     if (g_mode == M_PAUSE) {
         static_view();
         draw_hotbar();
         draw_pause();
+        if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); g_mode = M_LOAD; g_gen = 0; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
     // the ledger

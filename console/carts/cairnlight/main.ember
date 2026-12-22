@@ -2,9 +2,9 @@
 //
 // The sun over the island is failing. You wake at the foot of a cold cairn with an empty satchel. Mine blocks, build, find the
 // emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
-// points the way. THIS BUILD DOES NOT SAVE.
+// points the way. The world saves itself (every 30 seconds, at pause and on leaving), and START then SELECT has a small settings screen.
 //
-//   left stick        walk                 right stick       look (up looks up)
+//   left stick        walk (X or its click: run)     right stick       look (up looks up)
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
@@ -21,6 +21,7 @@ import "audio.ember";
 import "gen.ember";
 import "player.ember";
 import "interact.ember";
+import "save.ember";
 import "goals.ember";
 import "hud.ember";
 
@@ -30,6 +31,11 @@ fn reset_run() {
     g_py = GROUND * 256;
     g_pz = SPAWN_Z * 256 + 128;
     g_vy = 0;
+    g_vx = 0;
+    g_vz = 0;
+    g_coy = 0;
+    g_jbuf = 0;
+    g_fall = 0;
     g_ground = 0;
     g_wet = 0;
     g_lag = 0;
@@ -40,6 +46,8 @@ fn reset_run() {
     g_dist_walked = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; }
     for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 8; i += 1) { g_fl_id[i] = 0; }
+    g_fl_n = 0;
     g_sel = 0;
     g_mcell = 0 - 1;
     g_mprog = 0;
@@ -59,12 +67,19 @@ fn reset_run() {
     g_time = 3000;
     g_under = 0;
     g_play_t = 0;
+    player_place();
 }
+
+global g_sv_left: i64 = 0;      // the console's leaving() has been answered
 
 @entry
 fn boot() -> i64 {
     load_looks();
     gen_init_noise();
+    load_settings();
+    g_have_save = (blob_info(0, 0) == 2 && blob_info(0, 1) > HDR_BYTES) ? 1 : 0;
+    g_new = 0;
+    g_lt = 0;
     reset_run();
     g_mode = M_LOAD;
     g_gen = 0;
@@ -80,6 +95,7 @@ fn reloaded() {
 
 fn start_play() {
     reset_run();
+    if (g_have_save != 0) { apply_save(); }
     g_mode = M_PLAY;
     g_mt = 0;
     sfx_tick();
@@ -99,7 +115,7 @@ fn play_tick() {
     g_play_t += 1;
     g_time += 1;
     let open_ledger: bool = select_ledger();
-    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); return; }
+    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); save_world(); return; }
     if (open_ledger) { g_mode = M_LEDGER; g_mt = 0; return; }
     if (g_banner_t > 0) {
         g_banner_t -= 1;
@@ -107,6 +123,9 @@ fn play_tick() {
     }
     let jumps0: i64 = g_jumps;
     player_tick();
+    falls_tick();
+    if ((g_play_t & 3) == 0) { vox_tidy(); }
+    if (g_sv_t >= SAVE_EVERY && g_sv_state != 1) { save_world(); }
     if (g_jumps != jumps0) { sfx_jump(); }
     if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
     if ((g_play_t & 7) == 0) { check_under(); }
@@ -140,32 +159,63 @@ fn static_view() {
     view_draw();
 }
 
+fn draw_loading_view() {
+    draw_loading();
+}
+
 @on_tick
 fn tick() {
     g_mt += 1;
+    sv_poll();
+    // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
+    if (leaving() != 0) {
+        if (g_sv_left == 0 && (g_mode == M_PLAY || g_mode == M_PAUSE || g_mode == M_LEDGER || g_mode == M_SET)) { save_world(); g_sv_left = 1; }
+    } else { g_sv_left = 0; }
     if (g_mode == M_LOAD) {
-        let done: i64 = gen_step();
-        draw_loading();
-        if (done != 0) {
-            g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
-            g_mode = M_TITLE;
-            g_mt = 0;
+        if (g_lt == 0) {
+            let done: i64 = gen_step();
+            if (done != 0) { g_lt = 1; }
+        } else if (g_lt == 1) {
+            // the light of the new island is laid in slices; the world is recorded and the save (if any) read when it is lit
+            if (vox_relight() != 0) {
+                vox_base();
+                g_lt = 2;
+                if (g_new == 0 && g_have_save != 0) {
+                    if (try_load() == 0) { g_have_save = 0; }
+                } else { g_have_save = 0; }
+            }
+        } else if (g_lt == 2) {
+            if (vox_relight() != 0) {
+                g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
+                g_mode = M_TITLE;
+                g_mt = 0;
+                g_lt = 0;
+                g_new = 0;
+            }
         }
+        draw_loading();
         return;
     }
     if (g_mode == M_TITLE) {
+        read_layout();
         draw_title();
+        if (btnp(7)) { g_set_back = M_TITLE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
+        if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
+        if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
+        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_AMBER); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
     }
     if (g_mode == M_PLAY) { play_tick(); return; }
+    if (g_mode == M_SET) { settings_tick(); return; }
     if (g_mode == M_PAUSE) {
         static_view();
         draw_hotbar();
         draw_pause();
+        if (btnp(7)) { g_set_back = M_PAUSE; g_set_row = 0; g_mode = M_SET; g_mt = 0; return; }
         if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
-        if (btnp(5)) { music_pause(0); g_mode = M_LOAD; g_gen = 0; g_mt = 0; g_music = 0 - 1; }
+        if (btnp(5)) { music_pause(0); save_world(); snapshot_run(); g_have_save = 1; g_mode = M_TITLE; g_mt = 0; g_music = 0 - 1; }
         return;
     }
     // the ledger

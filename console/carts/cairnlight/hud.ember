@@ -34,38 +34,36 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 }
 
 // ---- the sky and the clock ----
-// the day is 28,800 ticks: day, dusk, night, dawn
+// The day is 12 minutes (43,200 ticks): 7 of day, 1 of dusk, 3 of night, 1 of dawn. night_level is the console's 0 (day) .. 15 (night);
+// the light itself (the sky reaching in, lamps and fire, soft corners) is the console's.
+const DAY_TICKS: i64 = 43200;
+fn night_level() -> i64 {
+    let t: i64 = g_time % DAY_TICKS;
+    if (t < 25200) { return 0; }
+    if (t < 28800) { return ((t - 25200) * 15) / 3600; }
+    if (t < 39600) { return 15; }
+    return 15 - ((t - 39600) * 15) / 3600;
+}
 fn day_phase() -> i64 {
-    let t: i64 = g_time % 28800;
-    if (t < 18000) { return 0; }
-    if (t < 19800) { return 1; }
-    if (t < 27000) { return 2; }
-    return 1;
+    let n: i64 = night_level();
+    if (n < 4) { return 0; }
+    if (n < 12) { return 1; }
+    return 2;
 }
 fn set_sky() {
-    let ph: i64 = day_phase();
-    let mut night: i64 = ph;
-    if (g_under != 0 && night < 2) { night = 2; }
-    vox_sky(SKY_HIGH[ph], SKY_LOW[ph], night, 6 * 256);
+    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], night_level(), 6 * 256);
 }
 
-// is there rock over the eye? (a block that is not leaves within 24 cells straight up)
+// is the eye out of the sky's light? (the music goes quiet under the hill)
 fn check_under() {
-    let ex: i64 = cx(g_px);
-    let ez: i64 = cx(g_pz);
-    let ey: i64 = cx(g_py + EYE);
-    let mut under: i64 = 0;
-    for (let mut k: i64 = 1; k <= 24; k += 1) {
-        let b: i64 = vox_get(ex, ey + k, ez);
-        if (b > 0 && b != B_LEAF && b != B_WATER) { under = 1; break; }
-    }
-    g_under = under;
+    let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+    g_under = (l >= 0 && ((l >> 4) & 7) <= 1) ? 1 : 0;
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
-    vox_look(yaw, pitch, 16, 1);
+    vox_look(yaw, pitch, 16, 1 + g_set_fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {
@@ -88,6 +86,7 @@ fn view_draw() {
         vox_spr(1, 500, 1500, 4);
     }
     items_draw();
+    falls_draw();
 }
 
 // ---- the satchel bar ----
@@ -222,13 +221,20 @@ fn draw_prompt() {
     }
 }
 
-// the first seconds: how to move, until you have walked a little
+// the first seconds: how to move, until you have walked a little (settings can turn the hints off). Known from the first frame:
+// the console says which pad is in hand.
 fn draw_move_hint() {
-    if (g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(16, 108, 128, 20);
-    if (g_stk != 0) { ctext(111, C_TEXT, "LEFT STICK WALK   A JUMP"); }
-    else { ctext(111, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN"); }
-    ctext(120, C_DIM, "SELECT LEDGER   START PAUSE");
+    if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
+    panel(8, 102, 144, 26);
+    if (g_stk != 0) {
+        ctext(105, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(113, C_TEXT, "A JUMP  X RUN  R2 MINE  L2 PLACE");
+        ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
+    } else {
+        ctext(105, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(113, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(121, C_DIM, "SELECT LEDGER  START PAUSE");
+    }
 }
 
 fn draw_play_hud() {
@@ -239,6 +245,7 @@ fn draw_play_hud() {
     draw_move_hint();
     draw_hotbar();
     if (g_banner_t > 0) { draw_finale(); }
+    draw_save_corner();
 }
 
 fn draw_finale() {
@@ -253,11 +260,11 @@ fn draw_finale() {
 fn draw_loading() {
     cls(C_NIGHT);
     ctext(52, C_AMBER, "CAIRNLIGHT");
-    ctext(68, C_DIM, "LAYING THE ISLAND");
+    ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
     color(C_STEEL);
     rectb(40, 82, 80, 8);
     color(C_AMBER);
-    rect(42, 84, (g_gen * 76) / GEN_TOTAL, 4);
+    rect(42, 84, (min_i64(g_gen, GEN_TOTAL) * 76) / GEN_TOTAL, 4);
 }
 
 fn draw_title() {
@@ -279,23 +286,37 @@ fn draw_title() {
     textscale(1);
     ctext(38, C_BLAZE, "EARLY BUILD");
     ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
-    ctext(56, C_DIM, "THIS BUILD DOES NOT SAVE");
-    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, "PRESS A TO BEGIN"); }
+    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 104, 144, 36);
     color(C_TEXT);
-    cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
-    cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    if (g_stk != 0) {
+        cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
+        cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    } else {
+        cursor(12, 108); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
+        cursor(12, 115); text("A MINE, B PLACE, SELECT + A JUMP");
+    }
     color(C_DIM);
-    cursor(12, 123); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
-    cursor(12, 130); text("A MINE, B PLACE, SELECT + A JUMP");
+    cursor(12, 123); text("SELECT SETTINGS");
+    if (g_have_save != 0) { cursor(12, 130); text("HOLD B: A NEW WORLD"); }
 }
 
 fn draw_pause() {
-    panel(14, 38, 132, 56);
-    ctext(44, C_AMBER, "PAUSED");
-    ctext(56, C_TEXT, "THIS BUILD DOES NOT SAVE");
-    ctext(70, C_TEXT, "START  KEEP PLAYING");
-    ctext(80, C_DIM, "B  BACK TO THE TITLE");
+    panel(14, 34, 132, 66);
+    ctext(40, C_AMBER, "PAUSED");
+    ctext(52, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
+    ctext(64, C_TEXT, "START  KEEP PLAYING");
+    ctext(74, C_TEXT, "SELECT  SETTINGS");
+    ctext(84, C_DIM, "B  SAVE AND BACK TO THE TITLE");
+}
+
+// the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
+fn draw_save_corner() {
+    if (g_sv_state == 0 || g_sv_t > 300 && g_sv_state != 3) { return; }
+    if (g_sv_state == 1) { otext(2, 2, C_DIM, "SAVING"); }
+    else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
+    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
 }
 
 fn ledger_line(y: i64, i: i64, step: i64) {

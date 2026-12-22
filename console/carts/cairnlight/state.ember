@@ -6,14 +6,17 @@ const M_TITLE: i64 = 1;
 const M_PLAY: i64 = 2;
 const M_PAUSE: i64 = 3;
 const M_LEDGER: i64 = 4;
+const M_SET: i64 = 5;       // the small settings screen
 global g_mode: i64 = 0;
 global g_mt: i64 = 0;       // ticks in the current mode
 global g_gen: i64 = 0;      // world builder stage (gen.ember)
 global g_na: i64[100];
 global g_nb: i64[400];
 
-// ---- input: the layout is STICKS once a stick or one of the buttons 8..13 has been seen, otherwise D-PAD ----
+// ---- input: the layout is STICKS when the console says the player has a stick, a keyboard or a mouse (pad_caps), or once a stick
+// or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
+global g_caps: i64 = 0;         // pad_caps() of this tick
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;
@@ -22,7 +25,13 @@ global g_prev_sel: i64 = 0;
 global g_px: i64 = 0;
 global g_py: i64 = 0;
 global g_pz: i64 = 0;
-global g_vy: i64 = 0;
+global g_vy: i64 = 0;           // 1/4096 block a tick (as the body has it)
+global g_vx: i64 = 0;
+global g_vz: i64 = 0;
+global g_coy: i64 = 0;          // ticks left in which a jump still works after leaving the ground
+global g_jbuf: i64 = 0;         // ticks left in which a jump pressed in the air is still remembered
+global g_run: i64 = 0;
+global g_fall: i64 = 0;         // the last landing, in quarter blocks fallen (for the ledger and the tests)
 global g_ground: i64 = 0;
 global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water
 global g_lag: i64 = 0;          // the eye lags behind a step up, so a step is not a jump of the picture
@@ -64,7 +73,35 @@ global g_lit: i64 = 0;          // 1 once the first cairn burns
 global g_lit_t: i64 = 0;
 global g_banner_t: i64 = 0;
 global g_time: i64 = 3000;      // the day clock, in ticks
-global g_under: i64 = 0;        // 1 while under a roof of rock
+global g_under: i64 = 0;        // 1 while the eye has no sky light (for the music only: the shading is the console's)
+
+// ---- settings: kept in the ordinary slots 1..5 ----
+global g_set_look: i64 = 3;     // 1..5 look speed
+global g_set_inv: i64 = 0;      // 1 = up looks down
+global g_set_dz: i64 = 0;       // 0..3 extra dead zone
+global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
+global g_set_hints: i64 = 1;    // 1 = help text on
+global g_set_row: i64 = 0;
+global g_set_back: i64 = 0;     // the mode the settings screen returns to
+
+// ---- falling blocks (bodies 8..15) and items (bodies 16..23) ----
+global g_fl_id: i64[8];
+global g_fl_t: i64[8];
+global g_fl_n: i64 = 0;         // blocks that have fallen and settled
+
+// ---- the save (plan_BLOCK_GAME_FULL 4.2): one slot, written every 30 seconds, at pause and when the console asks us to leave ----
+global g_sv: u8[131072];
+global g_ld: i64[96];           // the state read from a save, applied at the start of play
+global g_ld_ok: i64 = 0;
+global g_have_save: i64 = 0;    // a save was found at start
+global g_new: i64 = 0;          // 1: lay a fresh island, ignoring the save
+global g_lt: i64 = 0;           // load stage after the island is laid
+global g_sv_state: i64 = 0;     // 0 nothing yet, 1 SAVING, 2 SAVED, 3 NOT SAVED
+global g_sv_t: i64 = 0;         // ticks since the last save was begun
+global g_sv_n: i64 = 0;         // saves begun
+global g_sv_ok: i64 = 0;        // saves the host has confirmed
+global g_sv_busy: i64 = 0;      // a pack waits for the changed chunks to be tidied
+global g_hold_b: i64 = 0;       // ticks B has been held on the title (a new world takes a long hold)
 
 // ---- the ledger of this run (for the tests and the finale) ----
 global g_play_t: i64 = 0;
