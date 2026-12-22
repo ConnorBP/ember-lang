@@ -429,6 +429,14 @@ run_game "normal" "$LOOK"
 # A start that dies at once (for example SDL_Init failing because the audio device cannot be opened) is retried: first without audio,
 # then, if the look was not already "off", with the flat picture. Each attempt is logged.
 if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then
+  # A fatal signal (status above 128) or a crash record from the JIT guard is not an audio problem: retry once with the same options,
+  # audio kept. The guard grants exactly one interpreter load after a JIT boot crash, and that load should not also be silent.
+  if [ "$RC" -gt 128 ] || [ -e "$GAMEDIR/saves/jit.crashed" ]; then
+    echo "  the start crashed (status $RC): retrying once with the same options"
+    run_game "retry, same options" "$LOOK"
+  fi
+fi
+if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ]; then
   echo "  the start failed at once: retrying without audio"
   run_game "no audio" "$LOOK" --no-audio
   if [ "$RC" != 0 ] && [ "$FIRED" = 0 ] && [ "$ELAPSED" -lt 8 ] && [ "$LOOK" != "off" ]; then

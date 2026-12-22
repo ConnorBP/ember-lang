@@ -22,8 +22,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <exception>
+#include <new>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 
 namespace ember::console {
 
@@ -976,9 +980,38 @@ template <class T> constexpr bool kArgOk = std::is_same_v<T, int64_t> || std::is
     std::abort();
 }
 
+// Every console native is registered through NativeShim<Fn>: a noexcept wrapper that turns a host exception into a
+// pending trap (BudgetExceeded, "host exception: <what>") instead of letting it unwind through JIT frames (which carry
+// no unwind tables) or the interpreter's frames. The shim allocates nothing itself on the exception path.
+void shim_host_exception(const char* what) {
+    static thread_local char buf[192];
+    std::snprintf(buf, sizeof buf, "host exception: %s", what ? what : "unknown exception");
+    raise_pending_trap(g_active_ctx, TrapReason::BudgetExceeded, buf);
+}
+
+template <auto Fn> struct NativeShim;
+template <class R, class... A, R (*Fn)(A...)> struct NativeShim<Fn> {
+    static R call(A... a) noexcept {
+        try {
+            return Fn(a...);
+        } catch (const std::exception& e) {
+            shim_host_exception(e.what());
+        } catch (...) {
+            shim_host_exception(nullptr);
+        }
+        if constexpr (!std::is_void_v<R>) return R{};
+    }
+};
+
+// The shim entry points handed out, for debug::unshimmed_native_names (a native registered without its shim is a bug).
+std::unordered_set<const void*>& shim_registry() {
+    static auto* s = new std::unordered_set<const void*>;
+    return *s;
+}
+
 template <class R, class... A>
-void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*fn)(A...), Type ret,
-         std::vector<Type> params) {
+void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*)(A...), Type ret,
+                 std::vector<Type> params) {
     static_assert(std::is_same_v<R, void> || std::is_same_v<R, int64_t>, "native return must be void or int64_t");
     static_assert((kArgOk<A> && ...), "native params must be int64_t or uint8_t* (+ int64_t len)");
     if (ret.is_void() != std::is_void_v<R>) reg_fail(name, "return type mismatch");
@@ -1001,10 +1034,18 @@ void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*fn
     if (m.count(name) != 0) reg_fail(name, "name already registered (no silent override)");
     NativeSig s;
     s.name = name;
-    s.fn_ptr = reinterpret_cast<void*>(fn);
+    s.fn_ptr = nullptr;   // reg<Fn> sets it (and the shim registry) from NativeShim<Fn>::call; no caller supplies a pointer
     s.ret = std::move(ret);
     s.params = std::move(params);
     m[name] = std::move(s);
+}
+
+template <auto Fn>
+void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type ret, std::vector<Type> params) {
+    reg_checked(m, name, Fn, std::move(ret), std::move(params));
+    void* const shim = reinterpret_cast<void*>(&NativeShim<Fn>::call);
+    m[name].fn_ptr = shim;
+    shim_registry().insert(shim);
 }
 
 }  // namespace
@@ -1014,100 +1055,121 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     const Type B = type_bool();
     const Type V = type_void();
     const Type U8S = make_slice(std::make_shared<Type>(make_prim(Prim::U8)));
-    reg(m, "cls", &n_cls, V, {I});
-    reg(m, "color", &n_color, V, {I});
-    reg(m, "pset", &n_pset, V, {I, I, I});
-    reg(m, "pget", &n_pget, I, {I, I});
-    reg(m, "rect", &n_rect, V, {I, I, I, I});
-    reg(m, "rectb", &n_rectb, V, {I, I, I, I});
-    reg(m, "line", &n_line, V, {I, I, I, I});
-    reg(m, "circ", &n_circ, V, {I, I, I});
-    reg(m, "circb", &n_circb, V, {I, I, I});
-    reg(m, "sprite", &n_sprite, I, {U8S, I});
-    reg(m, "spr", &n_spr, V, {I, I, I, I});
-    reg(m, "cursor", &n_cursor, V, {I, I});
-    reg(m, "textscale", &n_textscale, V, {I});
-    reg(m, "text", &n_text, I, {U8S});
-    reg(m, "textw", &n_textw, I, {U8S});
-    reg(m, "num", &n_num, I, {I});
-    reg(m, "numz", &n_numz, I, {I, I});
-    reg(m, "pal", &n_pal, V, {I, I});
-    reg(m, "palreset", &n_palreset, V, {});
-    reg(m, "camera", &n_camera, V, {I, I});
-    reg(m, "btn", &n_btn, B, {I});
-    reg(m, "btnp", &n_btnp, B, {I});
-    reg(m, "voice", &n_voice, V, {I, I});
-    reg(m, "tone", &n_tone, V, {I, I, I});
-    reg(m, "beep", &n_beep, V, {I, I});
-    reg(m, "rnd", &n_rnd, I, {I});
-    reg(m, "seed", &n_seed, V, {I});
-    reg(m, "frame", &n_frame, I, {});
-    reg(m, "save", &n_save, V, {I, I});
-    reg(m, "load", &n_load, I, {I});
-    reg(m, "trace", &n_trace, V, {U8S});
-    reg(m, "tracen", &n_tracen, V, {I});
-    reg(m, "zmode", &n_zmode, V, {I});
-    reg(m, "zclear", &n_zclear, V, {I});
-    reg(m, "zdepth", &n_zdepth, V, {I});
-    reg(m, "ztent", &n_ztent, V, {I, I, I, I});
-    reg(m, "zsprite", &n_zsprite, I, {U8S, I});
-    reg(m, "zget", &n_zget, I, {I, I});
-    reg(m, "zhidden", &n_zhidden, I, {});
-    reg(m, "backlight", &n_backlight, V, {I});   // native 40
-    reg(m, "light", &n_light, V, {I});           // native 41
-    reg(m, "music", &n_music, I, {U8S});         // native 42 (plan_MUSIC_KIT 2.4)
-    reg(m, "music_stop", &n_music_stop, V, {});  // 43
-    reg(m, "music_pause", &n_music_pause, V, {I});   // 44
-    reg(m, "music_volume", &n_music_volume, V, {I}); // 45
-    reg(m, "music_duck", &n_music_duck, V, {I}); // 46
-    reg(m, "music_pos", &n_music_pos, I, {});    // 47
-    reg(m, "cart_count", &n_cart_count, I, {});                  // 48
-    reg(m, "cart_draw_name", &n_cart_draw_name, I, {I});         // 49
-    reg(m, "cart_name_w", &n_cart_name_w, I, {I});               // 50
-    reg(m, "cart_has_icon", &n_cart_has_icon, B, {I});           // 51
-    reg(m, "cart_load_icon", &n_cart_load_icon, I, {I, I});      // 52
-    reg(m, "cart_draw_icon", &n_cart_draw_icon, I, {I, I, I});   // 53
-    reg(m, "cart_launch", &n_cart_launch, I, {I});               // 54
-    reg(m, "cart_launch_name", &n_cart_launch_name, I, {U8S});   // 55
-    reg(m, "music_lane", &n_music_lane, V, {I, I});              // 56
-    reg(m, "music_tempo", &n_music_tempo, V, {I});               // 57
-    reg(m, "music_transpose", &n_music_transpose, V, {I, I});    // 58
-    reg(m, "music_vary", &n_music_vary, V, {I, I, I, I});        // 59
-    reg(m, "music_section", &n_music_section, I, {U8S, I});      // 60
-    reg(m, "music_queue", &n_music_queue, I, {U8S});             // 61
-    reg(m, "music_cue", &n_music_cue, I, {U8S, I});              // 62
-    reg(m, "runtime_version", &n_runtime_version, I, {});        // 63
-    reg(m, "runtime_draw_version", &n_runtime_draw_version, I, {I, I}); // 64
-    reg(m, "market_available", &n_market_available, I, {});      // 65
-    reg(m, "market_state", &n_market_state, I, {});              // 66
-    reg(m, "market_refresh", &n_market_refresh, I, {});          // 67
-    reg(m, "market_count", &n_market_count, I, {});              // 68
-    reg(m, "market_draw_name", &n_market_draw_name, I, {I, I, I});       // 69
-    reg(m, "market_draw_author", &n_market_draw_author, I, {I, I, I});   // 70
-    reg(m, "market_draw_tag", &n_market_draw_tag, I, {I, I, I});         // 71
-    reg(m, "market_draw_version", &n_market_draw_version, I, {I, I, I}); // 72
-    reg(m, "market_icon", &n_market_icon, I, {I, I});            // 73
-    reg(m, "market_installed", &n_market_installed, I, {I});     // 74
-    reg(m, "market_info", &n_market_info, I, {I, I});            // 75
-    reg(m, "market_install", &n_market_install, I, {I});         // 76
-    reg(m, "market_launch", &n_market_launch, I, {I});           // 77
-    reg(m, "market_progress", &n_market_progress, I, {});        // 78
-    reg(m, "lb_available", &n_lb_available, I, {});              // 79
-    reg(m, "lb_status", &n_lb_status, I, {});                    // 80
-    reg(m, "lb_board", &n_lb_board, I, {U8S});                   // 81
-    reg(m, "lb_fetch", &n_lb_fetch, I, {U8S});                   // 82
-    reg(m, "lb_submit", &n_lb_submit, I, {U8S, I});              // 83
-    reg(m, "lb_count", &n_lb_count, I, {});                      // 84
-    reg(m, "lb_rank", &n_lb_rank, I, {I});                       // 85
-    reg(m, "lb_score", &n_lb_score, I, {I});                     // 86
-    reg(m, "lb_draw_name", &n_lb_draw_name, I, {I, I, I});       // 87
-    reg(m, "lb_name_char", &n_lb_name_char, I, {I, I});          // 88
-    reg(m, "lb_my_rank", &n_lb_my_rank, I, {});                  // 89
+    reg<&n_cls>(m, "cls", V, {I});
+    reg<&n_color>(m, "color", V, {I});
+    reg<&n_pset>(m, "pset", V, {I, I, I});
+    reg<&n_pget>(m, "pget", I, {I, I});
+    reg<&n_rect>(m, "rect", V, {I, I, I, I});
+    reg<&n_rectb>(m, "rectb", V, {I, I, I, I});
+    reg<&n_line>(m, "line", V, {I, I, I, I});
+    reg<&n_circ>(m, "circ", V, {I, I, I});
+    reg<&n_circb>(m, "circb", V, {I, I, I});
+    reg<&n_sprite>(m, "sprite", I, {U8S, I});
+    reg<&n_spr>(m, "spr", V, {I, I, I, I});
+    reg<&n_cursor>(m, "cursor", V, {I, I});
+    reg<&n_textscale>(m, "textscale", V, {I});
+    reg<&n_text>(m, "text", I, {U8S});
+    reg<&n_textw>(m, "textw", I, {U8S});
+    reg<&n_num>(m, "num", I, {I});
+    reg<&n_numz>(m, "numz", I, {I, I});
+    reg<&n_pal>(m, "pal", V, {I, I});
+    reg<&n_palreset>(m, "palreset", V, {});
+    reg<&n_camera>(m, "camera", V, {I, I});
+    reg<&n_btn>(m, "btn", B, {I});
+    reg<&n_btnp>(m, "btnp", B, {I});
+    reg<&n_voice>(m, "voice", V, {I, I});
+    reg<&n_tone>(m, "tone", V, {I, I, I});
+    reg<&n_beep>(m, "beep", V, {I, I});
+    reg<&n_rnd>(m, "rnd", I, {I});
+    reg<&n_seed>(m, "seed", V, {I});
+    reg<&n_frame>(m, "frame", I, {});
+    reg<&n_save>(m, "save", V, {I, I});
+    reg<&n_load>(m, "load", I, {I});
+    reg<&n_trace>(m, "trace", V, {U8S});
+    reg<&n_tracen>(m, "tracen", V, {I});
+    reg<&n_zmode>(m, "zmode", V, {I});
+    reg<&n_zclear>(m, "zclear", V, {I});
+    reg<&n_zdepth>(m, "zdepth", V, {I});
+    reg<&n_ztent>(m, "ztent", V, {I, I, I, I});
+    reg<&n_zsprite>(m, "zsprite", I, {U8S, I});
+    reg<&n_zget>(m, "zget", I, {I, I});
+    reg<&n_zhidden>(m, "zhidden", I, {});
+    reg<&n_backlight>(m, "backlight", V, {I});   // native 40
+    reg<&n_light>(m, "light", V, {I});           // native 41
+    reg<&n_music>(m, "music", I, {U8S});         // native 42 (plan_MUSIC_KIT 2.4)
+    reg<&n_music_stop>(m, "music_stop", V, {});  // 43
+    reg<&n_music_pause>(m, "music_pause", V, {I});   // 44
+    reg<&n_music_volume>(m, "music_volume", V, {I}); // 45
+    reg<&n_music_duck>(m, "music_duck", V, {I}); // 46
+    reg<&n_music_pos>(m, "music_pos", I, {});    // 47
+    reg<&n_cart_count>(m, "cart_count", I, {});                  // 48
+    reg<&n_cart_draw_name>(m, "cart_draw_name", I, {I});         // 49
+    reg<&n_cart_name_w>(m, "cart_name_w", I, {I});               // 50
+    reg<&n_cart_has_icon>(m, "cart_has_icon", B, {I});           // 51
+    reg<&n_cart_load_icon>(m, "cart_load_icon", I, {I, I});      // 52
+    reg<&n_cart_draw_icon>(m, "cart_draw_icon", I, {I, I, I});   // 53
+    reg<&n_cart_launch>(m, "cart_launch", I, {I});               // 54
+    reg<&n_cart_launch_name>(m, "cart_launch_name", I, {U8S});   // 55
+    reg<&n_music_lane>(m, "music_lane", V, {I, I});              // 56
+    reg<&n_music_tempo>(m, "music_tempo", V, {I});               // 57
+    reg<&n_music_transpose>(m, "music_transpose", V, {I, I});    // 58
+    reg<&n_music_vary>(m, "music_vary", V, {I, I, I, I});        // 59
+    reg<&n_music_section>(m, "music_section", I, {U8S, I});      // 60
+    reg<&n_music_queue>(m, "music_queue", I, {U8S});             // 61
+    reg<&n_music_cue>(m, "music_cue", I, {U8S, I});              // 62
+    reg<&n_runtime_version>(m, "runtime_version", I, {});        // 63
+    reg<&n_runtime_draw_version>(m, "runtime_draw_version", I, {I, I}); // 64
+    reg<&n_market_available>(m, "market_available", I, {});      // 65
+    reg<&n_market_state>(m, "market_state", I, {});              // 66
+    reg<&n_market_refresh>(m, "market_refresh", I, {});          // 67
+    reg<&n_market_count>(m, "market_count", I, {});              // 68
+    reg<&n_market_draw_name>(m, "market_draw_name", I, {I, I, I});       // 69
+    reg<&n_market_draw_author>(m, "market_draw_author", I, {I, I, I});   // 70
+    reg<&n_market_draw_tag>(m, "market_draw_tag", I, {I, I, I});         // 71
+    reg<&n_market_draw_version>(m, "market_draw_version", I, {I, I, I}); // 72
+    reg<&n_market_icon>(m, "market_icon", I, {I, I});            // 73
+    reg<&n_market_installed>(m, "market_installed", I, {I});     // 74
+    reg<&n_market_info>(m, "market_info", I, {I, I});            // 75
+    reg<&n_market_install>(m, "market_install", I, {I});         // 76
+    reg<&n_market_launch>(m, "market_launch", I, {I});           // 77
+    reg<&n_market_progress>(m, "market_progress", I, {});        // 78
+    reg<&n_lb_available>(m, "lb_available", I, {});              // 79
+    reg<&n_lb_status>(m, "lb_status", I, {});                    // 80
+    reg<&n_lb_board>(m, "lb_board", I, {U8S});                   // 81
+    reg<&n_lb_fetch>(m, "lb_fetch", I, {U8S});                   // 82
+    reg<&n_lb_submit>(m, "lb_submit", I, {U8S, I});              // 83
+    reg<&n_lb_count>(m, "lb_count", I, {});                      // 84
+    reg<&n_lb_rank>(m, "lb_rank", I, {I});                       // 85
+    reg<&n_lb_score>(m, "lb_score", I, {I});                     // 86
+    reg<&n_lb_draw_name>(m, "lb_draw_name", I, {I, I, I});       // 87
+    reg<&n_lb_name_char>(m, "lb_name_char", I, {I, I});          // 88
+    reg<&n_lb_my_rank>(m, "lb_my_rank", I, {});                  // 89
 }
+
+// debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it
+// while it is not registered. Mode 0 throws std::runtime_error("test throw"), 1 throws an int, 2 throws std::bad_alloc,
+// 3 charges 5000 units and raises an OutOfMemory pending trap ("test pending") without throwing.
+static bool g_test_natives = false;
+namespace {
+int64_t n_debug_throw(int64_t mode) {
+    switch (mode) {
+    case 0: throw std::runtime_error("test throw");
+    case 1: throw 7;
+    case 2: throw std::bad_alloc();
+    case 3: {
+        { Work w; w.extra = 5000; }   // charged now, before the pending trap records the budget left
+        raise_pending_trap(g_active_ctx, TrapReason::OutOfMemory, "test pending");
+        return 0;
+    }
+    default: return 0;
+    }
+}
+}  // namespace
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {
     ext_math::register_natives(m);       // pure functions, registered unchanged
     register_console_natives(m);         // reg() aborts if a console name collides with an ext_math name
+    if (g_test_natives) reg<&n_debug_throw>(m, "debug_throw", type_i64(), {type_i64()});
 }
 
 // ------------------------------------------------------------------ shape validator (2.5)
@@ -1175,6 +1237,16 @@ std::vector<std::string> registered_native_names() {
     std::sort(out.begin(), out.end());
     return out;
 }
+std::vector<std::string> unshimmed_native_names() {
+    std::unordered_map<std::string, NativeSig> m;
+    build_native_table(m);
+    std::vector<std::string> out;
+    for (const auto& kv : m)
+        if (shim_registry().count(kv.second.fn_ptr) == 0) out.push_back(kv.first);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+void set_test_natives(bool on) { g_test_natives = on; }
 std::vector<std::string> console_native_names() {
     std::unordered_map<std::string, NativeSig> m;
     register_console_natives(m);

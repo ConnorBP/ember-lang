@@ -1648,8 +1648,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                                                              avals.data(), avals.size());
                     // GA-SAFE-03: an extension store refused an allocation (quota
                     // or bad_alloc) and raised a pending trap: deliver it now,
-                    // regardless of emit_budget_checks (the JIT delivers it at
-                    // its next budget check).
+                    // regardless of emit_budget_checks (JIT code compiled with
+                    // CodeGenCtx::native_budget_recheck delivers it right after the
+                    // native; other JIT code at its next budget check).
                     if (ic.ectx && ic.ectx->pending_trap != TrapReason::None) {
                         EMBER_INTERP_TRAP_THROW(ic.ectx->pending_trap,
                                                 ic.ectx->pending_detail);

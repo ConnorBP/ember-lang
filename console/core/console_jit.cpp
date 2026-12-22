@@ -40,7 +40,11 @@ extern "C" void console_jit_trap(context_t* ctx, int reason, const char* detail)
     std::abort();
 }
 
+bool g_native_recheck = true;
+
 }  // namespace
+
+void set_native_recheck(bool on) { g_native_recheck = on; }
 
 JitModule::~JitModule() {
     for (CompiledFn& f : fns)
@@ -54,6 +58,7 @@ std::unique_ptr<JitModule> jit_build(const InterpDispatch& dispatch, const CodeG
     CodeGenCtx j = base;
     j.dispatch_base = int64_t(reinterpret_cast<intptr_t>(jm->table.data()));
     j.trap_stub = reinterpret_cast<void*>(&console_jit_trap);
+    j.native_budget_recheck = g_native_recheck;   // RC58 + pending traps: trap right after the native (Stage 2)
     j.debug_trap_locs = true;   // trap line/column, as the interpreter reports them (cold paths only)
     for (size_t slot = 0; slot < dispatch.size(); ++slot) {
         if (!dispatch[slot]) continue;
@@ -108,20 +113,27 @@ bool jit_call(void* entry, context_t& ctx, int64_t* value) {
     return trapped;
 }
 
-bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason) {
-    const size_t need = size_t(depth > 0 ? depth : 0) * size_t(max_stack_bytes) + kHostNativeReserveBytes;
-    const size_t head = safety::stack_headroom_bytes();
-    if (head == SIZE_MAX) {
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, size_t slack, std::string* reason) {
+    const size_t need = size_t(depth > 0 ? depth : 0) * size_t(max_stack_bytes) + kHostNativeReserveBytes + slack;
+    if (headroom == SIZE_MAX) {
         if (reason) *reason = "stack: headroom unknown";
         return false;
     }
-    if (need > head) {
+    if (need > headroom) {
         if (reason)
             *reason = "stack: need " + std::to_string((need + 1023) / 1024) + " KiB, headroom " +
-                      std::to_string(head / 1024) + " KiB";
+                      std::to_string(headroom / 1024) + " KiB";
         return false;
     }
     return true;
+}
+
+static size_t g_last_stack_slack = 0;
+size_t jit_last_stack_slack() { return g_last_stack_slack; }
+
+bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason, size_t slack) {
+    g_last_stack_slack = slack;
+    return jit_stack_rule(safety::stack_headroom_bytes(), max_stack_bytes, depth, slack, reason);
 }
 #else
 int jit_backend_id() { return 0; }

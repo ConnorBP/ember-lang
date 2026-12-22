@@ -1367,6 +1367,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
+| 15 | Ember Pocket carts on the native JIT (user decision 2026-12-20: "They NEED TO USE JIT"): Stages 0-1 merged (PR #70); Stage 2 (post-native budget and pending-trap checks, noexcept shims), the review follow-ups and Stage 5 (JIT default natively, trust-based backend choice, quarantine marker, PERF lines, backlog clamp) | `docs/planning/plan_CONSOLE_JIT.md` | done on `feat/console-jit-default`; open: the ANS13 device run, macos-arm64 CI, D1, Stage 4, Stage 6 (see the "Carts on the JIT" status in the ANS13 section) |
 
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
@@ -2300,10 +2301,36 @@ x86) remain documented above rather than queued here.
    - **Done when:**
      - all three carts above fit the 16.7 ms budget on the ANS13;
      - every console test passes with both the JIT and the interpreter.
-   - **Open after Stage 0+1 review (2026-12-21):** macos-arm64 CI green for `console_headless_jit`,
-     `console_run_backend` and `console_cart_cmp_script` before merge; Stage 2 tail-position RC58 fixtures and a
-     `pending_trap` check in `run_slot`; count per-call interpreter fallbacks (`console_run --backend jit` exits 3)
-     plus ~64 KiB load-time stack slack; scale wall-clock test limits by an emulation flag, not `__aarch64__`.
+   - **Status (2026-12-21, branch `feat/console-jit-default`):** Stages 0 and 1 merged (PR #70). Stage 2 and Stage 5 are
+     done on the branch, plus the PR #70 follow-ups; `docs/planning/plan_CONSOLE_JIT.md` has the deviations.
+     - Stage 2: `native_budget_recheck` after every native in both emitters (pending trap, then `budget <= 0`);
+       `pending_trap_flag` in the `context_t` POD prefix with one writer API; `NativeShim` noexcept wrappers on every
+       console native; the RC58 tail fixtures (no expected-fail left); the `run_slot` pending-trap backstop.
+     - Follow-ups: per-call fallback counter (`console_run --backend jit` exits 3), 64 KiB load-time stack slack, lerp
+       in the float parity pin, headless sections renumbered 47/48, `prof_symbolize` names.
+     - Stage 5: the native frontends and `console_run` default to the JIT, chosen per load at one choke point;
+       community and unreadable-record Market carts stay on the interpreter; the `jit.booting` / `jit.crashed` /
+       `jit_quarantine.txt` marker (two strikes quarantine a cart+source until the build changes, `--jit-retry`);
+       `EMBER_POCKET_PERF=1` PERF and PERF_SUMMARY lines; the frame loop drops the catch-up backlog beyond one tick,
+       which closes the audio item (5) below.
+     - Review 2: the Market record file is escaped and validated (version `[0-9A-Za-z.+-]{1,16}`), never rebuilt from an
+       unparsable file, fsynced, and its provisional write is checked; the shim registry is filled from the shim itself;
+       the 64 KiB slack is pinned through the load path. Still open: a signature re-check at load instead of the
+       installer-written `official` flag (TODO.md, "Market record integrity").
+     - Review 3: the launcher retries a start that died with a signal (status above 128) or left `jit.crashed` once with
+       the same options before dropping audio; `jit.booting` carries the writer's pid and start time and a marker whose
+       process is still running is not a crash (a second instance); plan text fixed. Left as they are: the quarantine
+       list is never removed so each start hashes the executable (about 30 ms on x64, not a bug), the native Market
+       client hides catalog versions the core and the web still list, and the fallback counter is not atomic.
+     - **Open:** the device run on the ANS13 (p99 under 8 ms with `EMBER_POCKET_PERF=1`; the user plays); macos-arm64 CI
+       green before merge, and the macOS `ucontext` use in `console_run --test-private-stack` is unverified; D1 (the user
+       decides when community Market carts may use the JIT) and Stage 4 (reserved script stack, K1 check, fuzz); Stage 6
+       (CI, device scripts, gate-2 `--units-trace` and a second `std` input); a deterministic JIT hang alternates
+       hang, interpreter, hang across boots instead of being quarantined (no fault, so no crash record; the options are
+       counting two stale markers as a strike, or keeping the rule); no replacement for `test_live_run.sh`
+       (`pocket_display_e2e` and `pocket_backends_e2e` cover the windowed binary and the shared backend code); the
+       duplicate headless section 5 (not renumbered); Market item (4), shipping the JIT build as the packaged port,
+       follows the device run.
 4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
    maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
    whether the 4-ticks-per-frame catch-up rule should change.
