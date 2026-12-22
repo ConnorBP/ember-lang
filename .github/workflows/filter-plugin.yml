@@ -92,7 +92,7 @@ jobs:
           mkdir -p pkg
           cp -r build/VST3/Cinderbox.vst3 pkg/
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_windows.txt | sed 's/$/\r/' > pkg/README.txt
+          sh examples/filter_plugin/package/make_readme.sh windows | sed 's/$/\r/' > pkg/README.txt
           cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
@@ -193,7 +193,7 @@ jobs:
         run: |
           mkdir -p pkgmac
           cp -R build/VST3/Cinderbox.vst3 pkgmac/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_macos.txt > pkgmac/README.txt
+          sh examples/filter_plugin/package/make_readme.sh macos > pkgmac/README.txt
           (cd pkgmac && ditto -c -k . ../Cinderbox-macos-arm64.zip)
       - uses: actions/upload-artifact@v4
         if: always()
@@ -275,7 +275,7 @@ jobs:
         run: |
           mkdir -p pkglin
           cp -r build/VST3/Cinderbox.vst3 pkglin/
-          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_linux.txt > pkglin/README.txt
+          sh examples/filter_plugin/package/make_readme.sh linux > pkglin/README.txt
           tar -C pkglin -czf Cinderbox-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: always()
