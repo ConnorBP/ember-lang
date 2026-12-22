@@ -208,15 +208,16 @@ class Runner {
   locate() { return this.W.nodeAt(this.s.room, Math.floor(this.px()), this.feet()); }
   settle(max) { let n = 0; while (!(this.s.ground && this.s.vx === 0 && this.s.vy === 0) && n++ < (max || 150)) this.step(0); return n < (max || 150); }
   // walk to the pixel x on the current floor line (taps for the last pixels), then stand still
-  walkTo(x, max) {
+  walkTo(x, max, tol) {      // tol: stop within this many px (a leap run-up is searched again from the exact position, so a takeoff needs no pixel-exact stand; with lag a pixel-exact tap loop overshoots for hundreds of ticks)
     let n = 0;
     const room = this.s.room;
     const lg = this.lag || 0;
     while (Math.abs(this.px() - x) > 10 + 2 * lg && n++ < (max || 400)) { this.step(this.px() < x ? R : L); if (this.s.room !== room) return false; }
     { let k = 0; this.idle(lg + 1); while (this.s.vx !== 0 && k++ < 40) this.step(0); }
-    while (Math.floor(this.px()) !== Math.floor(x) && n++ < (max || 400)) { this.step(this.px() < x ? R : L); this.idle(lg + 1); }
+    const off = () => tol ? Math.abs(this.px() - x) > tol : Math.floor(this.px()) !== Math.floor(x);
+    while (off() && n++ < (max || 400)) { this.step(this.px() < x ? R : L); this.idle(lg + 1); }
     let k = 0; while (this.s.vx !== 0 && k++ < 30) this.step(0);
-    return Math.floor(this.px()) === Math.floor(x);
+    return !off();
   }
   // the ground foes on Romi's floor line within `range` px: [{i, k, dx (foe centre minus Romi centre), z}]
   threats(range) {
@@ -417,7 +418,7 @@ class Runner {
   }
   tryLeap(n, e, ab, c) {
     const rush = this.hurry();      // a guard in its sight: no walking about, take off from here
-    if (!rush) { if (!this.walkTo(c.x)) { if (this.dbg) this.dbg('walk fail', c.x, this.px()); return false; } this.idle(this.lag || 0); }
+    if (!rush) { if (!this.walkTo(c.x, 400, (this.lag || 0) > 0 ? 1.5 : 0)) { if (this.dbg) this.dbg('walk fail', c.x, this.px()); return false; } this.idle(this.lag || 0); }
     // search again from Romi's exact position (sub-pixels and all): the grid candidate c only chose where to stand
     let r = null;
     for (let k = 0; k < 4 && !r; k++) {
