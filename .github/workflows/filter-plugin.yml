@@ -19,12 +19,18 @@ concurrency:
   group: filter-plugin-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit cinderbox plugin_host
+
 jobs:
+  # ------------------------------------------------------------------------------------------------ Windows x64
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive      # Steinberg's SDK, only to build their validator and test our file with it
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -33,42 +39,232 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-cmake
-      - name: Configure and build
+      - name: Configure and build (MinGW, one static file)
         shell: msys2 {0}
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc \
             -DEMBER_BUILD_VST3=ON -B build
-          cmake --build build -j 4 --target ember_aot fp_aot_equal
-      - name: Tests
+          cmake --build build -j 4 --target $FP_TARGETS
+      - name: Tests (ctest, with output)
         shell: msys2 {0}
         run: |
           cd build
-          ctest -R '^fp_' --timeout 300 --output-on-failure
+          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_windows.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#" 
+      - name: The test host with the window shown, pictures saved
+        shell: msys2 {0}
+        run: |
+          mkdir -p pics
+          ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+          grep -E "^plugin_host:" pics/host.log
+      - name: Imports (nothing but Windows' own DLLs) and names
+        shell: msys2 {0}
+        run: |
+          objdump -p build/VST3/Cinderbox.vst3 | grep "DLL Name" | sort | uniq | tee imports.txt
+          bad=$(grep -viE "^\s*DLL Name: (KERNEL32|USER32|GDI32|msvcrt|ADVAPI32|SHELL32|api-ms-win-[a-z0-9-]+)\.dll" imports.txt || true)
+          if [ -n "$bad" ]; then echo "::error::non-system DLL imports:"; echo "$bad"; exit 1; fi
+          if strings -a build/VST3/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a build/VST3/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
+          ls -l build/VST3/Cinderbox.vst3
+      - name: Steinberg's validator (built with MSVC from the SDK submodule; it only tests our file)
+        continue-on-error: true
+        shell: bash
+        run: |
+          cmake -S thirdparty/vst3sdk -B build_sdk -G "Visual Studio 17 2022" -A x64 \
+            -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          cmake --build build_sdk --config Release --target validator
+          V=$(find build_sdk -name validator.exe | head -1)
+          echo "validator: $V"
+          "$V" build/VST3/Cinderbox.vst3 2>&1 | tee validator_windows.log
+      - name: pluginval (downloaded here; it only tests our file)
+        continue-on-error: true
+        shell: bash
+        run: |
+          curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip -d pluginval
+          ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Cinderbox.vst3" 2>&1 | tee pluginval_windows.log
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p pkg
+          cp build/VST3/Cinderbox.vst3 pkg/
+          cp "examples/filter_plugin/package/READ ME.txt" pkg/
+          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinderbox-windows-x64
+          path: |
+            Cinderbox-windows-x64.zip
+            pics/
+            ctest_windows.log
+            validator_windows.log
+            pluginval_windows.log
+            imports.txt
 
+  # ------------------------------------------------------------------------------------------------ macOS Apple Silicon
   macos-arm64:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - name: Configure and build
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
-          cmake --build build -j "$(sysctl -n hw.ncpu)" --target ember_aot fp_aot_equal
+          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -B build
+          cmake --build build -j "$(sysctl -n hw.ncpu)" --target $FP_TARGETS
+      - name: Tests (ctest, with output)
+        run: |
+          cd build
+          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+      - name: Sign the bundle ad hoc, as Apple Silicon needs to load it at all
+        run: |
+          codesign --force --deep -s - build/VST3/Cinderbox.vst3
+          codesign -dv --verbose=2 build/VST3/Cinderbox.vst3 2>&1 | tail -8
+          file build/VST3/Cinderbox.vst3/Contents/MacOS/Cinderbox
+      - name: The test host with the window shown, pictures saved
+        run: |
+          mkdir -p pics
+          ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+          grep -E "^plugin_host:" pics/host.log
+      - name: Hardened runtime, no JIT entitlement (what a music program that did not ask for it gives us)
+        run: |
+          cp build/examples/filter_plugin/plugin_host host_hardened
+          codesign --force -s - -o runtime host_hardened
+          codesign -d --entitlements - --verbose=2 host_hardened 2>&1 | tail -6 || true
+          echo "--- the machine-code probe in the hardened host"
+          ./host_hardened --probe-jit | tee hardened_probe.log
+          echo "--- the plugin in the hardened host (library validation on)"
+          ./host_hardened build/VST3/Cinderbox.vst3 --out pics --no-ref --quick --map 2>&1 | tee hardened_run.log | tail -40 || true
+          echo "--- again with only disable-library-validation"
+          cat > lv.plist <<'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>
+          PL
+          cp build/examples/filter_plugin/plugin_host host_hardened_lv
+          codesign --force -s - -o runtime --entitlements lv.plist host_hardened_lv
+          ./host_hardened_lv build/VST3/Cinderbox.vst3 --out pics --no-ref --quick --map 2>&1 | tee hardened_lv_run.log | tail -12 || true
+          grep -E "^plugin_host:" hardened_run.log hardened_lv_run.log || true
+      - name: Leaks (the system's own checker, on the normal run)
+        continue-on-error: true
+        run: |
+          leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --no-view 2>&1 | tail -30 | tee leaks_macos.log
+      - name: Steinberg's validator and pluginval (they only test our file)
+        continue-on-error: true
+        run: |
+          curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip -d pluginval
+          ./pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate build/VST3/Cinderbox.vst3 2>&1 | tee pluginval_macos.log
+      - name: Package
+        run: |
+          ditto -c -k --keepParent build/VST3/Cinderbox.vst3 Cinderbox-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinderbox-macos-arm64
+          path: |
+            Cinderbox-macos-arm64.zip
+            pics/
+            ctest_macos_arm64.log
+            hardened_probe.log
+            hardened_run.log
+            hardened_lv_run.log
+            leaks_macos.log
+            pluginval_macos.log
+
+  # ------------------------------------------------------------------------------------------------ macOS Intel (advisory)
+  macos-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 80
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -DCMAKE_OSX_ARCHITECTURES=x86_64 -B build
+          cmake --build build -j "$(sysctl -n hw.ncpu)" --target $FP_TARGETS
       - name: Tests
         run: |
           cd build
-          ctest -R '^fp_' --timeout 300 --output-on-failure
+          ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinderbox-macos-intel
+          path: ctest_macos_intel.log
 
+  # ------------------------------------------------------------------------------------------------ Linux (development build)
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
       - name: Configure and build
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON -B build
-          cmake --build build -j 4 --target ember_aot fp_aot_equal
-      - name: Tests
+          cmake --build build -j 4 --target $FP_TARGETS
+      - name: Tests (ctest, with output)
         run: |
           cd build
-          ctest -R '^fp_' --timeout 300 --output-on-failure
+          xvfb-run -a ctest -R '^fp_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_linux.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+      - name: The test host on a virtual display with the window mapped
+        run: |
+          mkdir -p pics
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
+            --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+          grep -E "^plugin_host:" pics/host.log
+      - name: Names
+        run: |
+          so=build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so
+          if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
+      - name: Package
+        run: tar -C build/VST3 -czf Cinderbox-linux-x64.tar.gz Cinderbox.vst3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinderbox-linux-x64
+          path: |
+            Cinderbox-linux-x64.tar.gz
+            pics/
+            ctest_linux.log
+
+  # ------------------------------------------------------------------------------------------------ Linux with sanitizers
+  linux-sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [address_undefined, thread]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
+      - name: Configure and build
+        run: |
+          if [ "${{ matrix.san }}" = "thread" ]; then F="-fsanitize=thread -g -O1"; else F="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"; fi
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=ON \
+            -DCMAKE_CXX_FLAGS="$F" -DCMAKE_C_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F" -DCMAKE_EXE_LINKER_FLAGS="$F" -B build
+          cmake --build build -j 4 --target cinderbox plugin_host fp_unit
+      - name: The test host under the sanitizer (the JIT reference is left out: it runs unsanitised machine code)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
+          TSAN_OPTIONS: halt_on_error=0:second_deadlock_stack=1
+        run: |
+          mkdir -p pics
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
+            --out pics --no-ref --quick --map 2>&1 | tee pics/host_${{ matrix.san }}.log
+          grep -E "^plugin_host:" pics/host_${{ matrix.san }}.log
+          ! grep -E "ERROR: (Address|Leak|Thread)Sanitizer|runtime error|WARNING: ThreadSanitizer" pics/host_${{ matrix.san }}.log
+      - name: fp_unit under the sanitizer
+        run: ./build/examples/filter_plugin/fp_unit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinderbox-sanitizer-${{ matrix.san }}
+          path: pics/

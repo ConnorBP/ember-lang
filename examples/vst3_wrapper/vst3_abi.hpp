@@ -78,10 +78,25 @@ inline constexpr uint32 kMaxInt32u = 0xFFFFFFFFu;
 inline constexpr int32 kLittleEndian = 0;
 inline constexpr int32 kBigEndian = 1;
 
+// Result codes. On Windows the host expects the COM HRESULT values; everywhere else the small numbers.
+// (A host that tests for failure the Windows way reads 2 or 3 as success, so this must follow the platform.)
+#if defined(_WIN32)
+enum : tresult {
+    kNoInterface = static_cast<tresult>(0x80004002),        // E_NOINTERFACE
+    kResultOk = 0,                                          // S_OK
+    kResultTrue = kResultOk,
+    kResultFalse = 1,                                       // S_FALSE
+    kInvalidArgument = static_cast<tresult>(0x80070057),    // E_INVALIDARG
+    kNotImplemented = static_cast<tresult>(0x80004001),     // E_NOTIMPL
+    kInternalError = static_cast<tresult>(0x80004005),      // E_FAIL
+    kNotInitialized = static_cast<tresult>(0x8000FFFF),     // E_UNEXPECTED
+    kOutOfMemory = static_cast<tresult>(0x8007000E),        // E_OUTOFMEMORY
+};
+#else
 enum : tresult {
     kNoInterface = -1,
     kResultOk = 0,
-    kResultTrue = 0,
+    kResultTrue = kResultOk,
     kResultFalse = 1,
     kInvalidArgument = 2,
     kNotImplemented = 3,
@@ -89,6 +104,7 @@ enum : tresult {
     kNotInitialized = 5,
     kOutOfMemory = 6,
 };
+#endif
 
 struct FUID {
     TUID data {};
@@ -351,6 +367,8 @@ private:
     std::size_t pos_ {0};
 };
 
+class IPlugView;
+
 namespace Vst {
 
 inline constexpr CString kVstAudioEffectClass = "Audio Module Class";
@@ -446,6 +464,14 @@ struct ProcessContext {
     double tempo {120.0};
     int32 timeSigNumerator {4};
     int32 timeSigDenominator {4};
+    // struct Chord (keyNote, rootNote, chordMask), smpteOffsetSubframes and struct FrameRate sit between the time
+    // signature and samplesToNextClock; without them the last field reads the wrong bytes.
+    uint8 chordKeyNote {0};
+    uint8 chordRootNote {0};
+    int16 chordMask {0};
+    int32 smpteOffsetSubframes {0};
+    uint32 framesPerSecond {0};
+    uint32 frameRateFlags {0};
     int32 samplesToNextClock {0};
 };
 
@@ -562,7 +588,9 @@ struct ParameterInfo {
         kIsReadOnly = 1 << 1,
         kIsWrapAround = 1 << 2,
         kIsList = 1 << 3,
-        kIsBypass = 1 << 15,
+        kIsHidden = 1 << 4,
+        kIsProgramChange = 1 << 15,   // the parameter selects a program (preset); NOT the bypass flag
+        kIsBypass = 1 << 16,
     };
 };
 
@@ -574,7 +602,7 @@ public:
     virtual tresult PLUGIN_API restartComponent(int32 flags) = 0;
 };
 
-class IPlugView : public FUnknown {};
+using Steinberg::IPlugView;   // defined in plugin_shell/vst3_view_abi.hpp; only pointers are used here
 
 class IComponent : public IPluginBase {
 public:

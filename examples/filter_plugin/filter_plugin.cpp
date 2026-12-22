@@ -1,0 +1,390 @@
+// filter_plugin.cpp - the VST3 component: one object that is processor and controller (a single-component effect),
+// the factory, and the module entry points.
+#include "vst3_view_abi.hpp"
+
+#include "filter_engine.hpp"
+#include "filter_params.hpp"
+#include "filter_screen.hpp"
+#include "filter_state.hpp"
+#include "shell_view.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+namespace fp {
+
+// class id; made once and never changed
+static const FUID kClassId(0x7E702BD3, 0xEAF87963, 0x309021AD, 0x174D1EED);
+
+namespace {
+constexpr int kSegment = 32;          // automation is applied on a 32-sample grid, as straight lines between points
+constexpr int kMaxPoints = 64;
+
+char16 u16(char c) { return static_cast<char16>(static_cast<unsigned char>(c)); }
+void toU16(String128 dst, const std::string& s) { copyAsciiToString128(dst, s.c_str()); }
+std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() < 127) r.push_back(char(*s++ & 0x7F)); return r; }
+}
+
+class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public ParamPort {
+public:
+    Plugin() {
+        const auto& l = params();
+        for (std::size_t i = 0; i < l.size(); ++i) { value_[i].store(l[i].defNorm()); applied_[i] = l[i].defNorm(); engine_.setNormalized(i, l[i].defNorm()); }
+    }
+
+    // ---- FUnknown (every interface answers for the same object)
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        if (!obj) return kInvalidArgument;
+        void* r = nullptr;
+        if (iidEqual(iid, FUnknown::iid.data) || iidEqual(iid, IPluginBase::iid.data) || iidEqual(iid, IComponent::iid.data)) r = static_cast<IComponent*>(this);
+        else if (iidEqual(iid, IAudioProcessor::iid.data)) r = static_cast<IAudioProcessor*>(this);
+        else if (iidEqual(iid, IEditController::iid.data)) r = static_cast<IEditController*>(this);
+        if (!r) { *obj = nullptr; return kNoInterface; }
+        addRef();
+        *obj = r;
+        return kResultOk;
+    }
+    uint32 PLUGIN_API addRef() override { return ++refs_; }
+    uint32 PLUGIN_API release() override { const uint32 r = --refs_; if (r == 0) delete this; return r; }
+
+    // ---- IPluginBase
+    tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
+    tresult PLUGIN_API terminate() override { engine_.deactivate(); handler_ = nullptr; return kResultOk; }
+
+    // ---- IComponent
+    tresult PLUGIN_API getControllerClassId(TUID) override { return kNotImplemented; }
+    tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
+    int32 PLUGIN_API getBusCount(MediaType t, BusDirection) override { return t == kAudio ? 1 : 0; }
+    tresult PLUGIN_API getBusInfo(MediaType t, BusDirection dir, int32 index, BusInfo& b) override {
+        if (t != kAudio || index != 0) return kInvalidArgument;
+        b = BusInfo();
+        b.mediaType = kAudio; b.direction = dir; b.channelCount = channels_;
+        copyAsciiToString128(b.name, dir == kInput ? "Input" : "Output");
+        b.busType = kMain; b.flags = BusInfo::kDefaultActive;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
+    tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
+    tresult PLUGIN_API setActive(TBool state) override {
+        if (state) {
+            const auto& l = params();
+            for (std::size_t i = 0; i < l.size(); ++i) { applied_[i] = value_[i].load(); engine_.setNormalized(i, applied_[i]); }
+            engine_.activate(sampleRate_, channels_);
+            active_.store(true, std::memory_order_release);
+        } else {
+            active_.store(false, std::memory_order_release);
+            engine_.deactivate();
+        }
+        return kResultOk;
+    }
+    tresult PLUGIN_API setState(IBStream* s) override { return loadFrom(s); }
+    tresult PLUGIN_API getState(IBStream* s) override {
+        if (!s) return kInvalidArgument;
+        StateData d;
+        const auto& l = params();
+        for (std::size_t i = 0; i < l.size(); ++i) d.values.push_back({l[i].id, value_[i].load(std::memory_order_relaxed)});
+        d.unknown = unknownChunks_;
+        const auto bytes = saveState(d);
+        int32 written = 0;
+        if (s->write(const_cast<std::uint8_t*>(bytes.data()), int32(bytes.size()), &written) != kResultOk || written != int32(bytes.size())) return kInternalError;
+        return kResultOk;
+    }
+
+    // ---- IAudioProcessor
+    tresult PLUGIN_API setBusArrangements(SpeakerArrangement* ins, int32 nin, SpeakerArrangement* outs, int32 nout) override {
+        if (nin != 1 || nout != 1 || ins[0] != outs[0]) return kResultFalse;
+        if (ins[0] == SpeakerArr::kStereo) channels_ = 2;
+        else if (ins[0] == SpeakerArr::kMono) channels_ = 1;
+        else return kResultFalse;
+        return kResultTrue;
+    }
+    tresult PLUGIN_API getBusArrangement(BusDirection, int32 index, SpeakerArrangement& a) override {
+        if (index != 0) return kInvalidArgument;
+        a = channels_ == 1 ? SpeakerArr::kMono : SpeakerArr::kStereo;
+        return kResultOk;
+    }
+    tresult PLUGIN_API canProcessSampleSize(int32 s) override { return (s == kSample32 || s == kSample64) ? kResultTrue : kResultFalse; }
+    uint32 PLUGIN_API getLatencySamples() override { return uint32(kTotalLatency); }
+    tresult PLUGIN_API setupProcessing(ProcessSetup& s) override {
+        if (s.sampleRate < 8000.0 || s.sampleRate > 1.0e6) return kInvalidArgument;
+        const bool was = active_.load();
+        sampleRate_ = s.sampleRate;
+        maxBlock_ = std::max<int32>(s.maxSamplesPerBlock, 1);
+        zeros32_.assign(std::size_t(maxBlock_), 0.0f);
+        zeros64_.assign(std::size_t(maxBlock_), 0.0);
+        if (was) { setActive(false); setActive(true); }       // a new rate or size outside the host's rules: start clean
+        return kResultOk;
+    }
+    tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
+    uint32 PLUGIN_API getTailSamples() override { return kInfiniteTail; }
+
+    tresult PLUGIN_API process(ProcessData& d) override;
+
+    // ---- IEditController
+    tresult PLUGIN_API setComponentState(IBStream* s) override { return loadFrom(s); }
+    int32 PLUGIN_API getParameterCount() override { return int32(params().size()); }
+    tresult PLUGIN_API getParameterInfo(int32 i, ParameterInfo& info) override {
+        if (i < 0 || std::size_t(i) >= params().size()) return kInvalidArgument;
+        const auto& p = params()[std::size_t(i)];
+        info = ParameterInfo();
+        info.id = p.id;
+        toU16(info.title, p.name); toU16(info.shortTitle, p.name); toU16(info.units, p.curve == shell::Curve::Linear || p.curve == shell::Curve::Log ? p.units : "");
+        info.stepCount = p.curve == shell::Curve::Toggle ? 1 : p.steps;
+        info.defaultNormalizedValue = p.defNorm();
+        info.unitId = 0;
+        info.flags = ParameterInfo::kCanAutomate;
+        if (p.curve == shell::Curve::List) info.flags |= ParameterInfo::kIsList;
+        if (p.bypass) info.flags |= ParameterInfo::kIsBypass;
+        return kResultOk;
+    }
+    tresult PLUGIN_API getParamStringByValue(ParamID id, ParamValue v, String128 s) override {
+        const std::size_t i = paramIndex(id);
+        if (i >= params().size()) return kInvalidArgument;
+        toU16(s, params()[i].toString(params()[i].toPlain(v)));
+        return kResultOk;
+    }
+    tresult PLUGIN_API getParamValueByString(ParamID id, tchar* s, ParamValue& v) override {
+        const std::size_t i = paramIndex(id);
+        if (i >= params().size()) return kInvalidArgument;
+        double plain = 0;
+        if (!params()[i].fromString(fromU16(s), plain)) return kResultFalse;
+        v = params()[i].toNorm(plain);
+        return kResultOk;
+    }
+    ParamValue PLUGIN_API normalizedParamToPlain(ParamID id, ParamValue v) override {
+        const std::size_t i = paramIndex(id);
+        return i < params().size() ? params()[i].toPlain(v) : 0.0;
+    }
+    ParamValue PLUGIN_API plainParamToNormalized(ParamID id, ParamValue p) override {
+        const std::size_t i = paramIndex(id);
+        return i < params().size() ? params()[i].toNorm(p) : 0.0;
+    }
+    ParamValue PLUGIN_API getParamNormalized(ParamID id) override {
+        const std::size_t i = paramIndex(id);
+        return i < params().size() ? value_[i].load(std::memory_order_relaxed) : 0.0;
+    }
+    tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
+        const std::size_t i = paramIndex(id);
+        if (i >= params().size() || !std::isfinite(v)) return kInvalidArgument;
+        value_[i].store(std::min(std::max(v, 0.0), 1.0), std::memory_order_relaxed);
+        return kResultOk;
+    }
+    tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override { handler_ = h; return kResultOk; }
+    IPlugView* PLUGIN_API createView(FIDString name) override {
+        if (!name || std::strcmp(name, "editor") != 0) return nullptr;
+        return new shell::ShellView(makeFilterScreen(*this));       // starts with one reference, which is the host's
+    }
+
+    // ---- ParamPort (the editor's way to edit parameters)
+    double get(std::size_t i) override { return i < params().size() ? value_[i].load(std::memory_order_relaxed) : 0.0; }
+    void begin(std::size_t i) override { if (handler_ && i < params().size()) handler_->beginEdit(params()[i].id); }
+    void set(std::size_t i, double v) override {
+        if (i >= params().size()) return;
+        v = std::min(std::max(v, 0.0), 1.0);
+        value_[i].store(v, std::memory_order_relaxed);
+        if (handler_) handler_->performEdit(params()[i].id, v);
+    }
+    void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); }
+    double meter() override { return level_.load(std::memory_order_relaxed); }
+
+private:
+    tresult loadFrom(IBStream* s) {
+        if (!s) return kInvalidArgument;
+        std::vector<std::uint8_t> bytes;
+        std::uint8_t buf[4096];
+        for (;;) {
+            int32 got = 0;
+            if (s->read(buf, int32(sizeof buf), &got) != kResultOk || got <= 0) break;
+            bytes.insert(bytes.end(), buf, buf + got);
+            if (bytes.size() > kMaxStateBytes) return kResultFalse;
+        }
+        StateData d;
+        if (!loadState(bytes.data(), bytes.size(), d)) return kResultFalse;
+        for (const auto& [id, v] : d.values) {
+            const std::size_t i = paramIndex(id);
+            if (i < params().size()) value_[i].store(v, std::memory_order_relaxed);
+        }
+        unknownChunks_ = d.unknown;
+        return kResultOk;
+    }
+
+    std::atomic<uint32> refs_ {1};
+    IComponentHandler* handler_ {nullptr};
+    Engine engine_;
+    std::atomic<bool> active_ {false};
+    std::atomic<double> value_[64];
+    double applied_[64] {};
+    std::vector<std::uint8_t> unknownChunks_;
+    std::atomic<double> level_ {0.0};
+    double sampleRate_ {48000.0};
+    int32 maxBlock_ {4096};
+    int channels_ {2};
+    std::vector<float> zeros32_;
+    std::vector<double> zeros64_;
+    struct Pt { int offset; double v; };
+    struct Auto { std::size_t idx; int n; Pt pts[kMaxPoints]; };
+    Auto auto_[64];
+};
+
+// Apply what the host sent for this block, then run the engine in pieces: one piece when nothing moves, otherwise
+// 32-sample segments with every automated parameter on its straight line between the host's points.
+tresult Plugin::process(ProcessData& d) {
+    // the control thread's values (a drag in our own window, a state load) reach the engine first
+    const auto& l = params();
+    for (std::size_t i = 0; i < l.size(); ++i) {
+        const double v = value_[i].load(std::memory_order_relaxed);
+        if (v != applied_[i]) { applied_[i] = v; engine_.setNormalized(i, v); }
+    }
+    int nAuto = 0;
+    if (d.inputParameterChanges) {
+        const int32 count = d.inputParameterChanges->getParameterCount();
+        for (int32 q = 0; q < count && nAuto < 64; ++q) {
+            IParamValueQueue* queue = d.inputParameterChanges->getParameterData(q);
+            if (!queue) continue;
+            const std::size_t idx = paramIndex(queue->getParameterId());
+            if (idx >= l.size()) continue;
+            const int32 pc = queue->getPointCount();
+            if (pc <= 0) continue;
+            Auto& a = auto_[nAuto];
+            a.idx = idx; a.n = 0;
+            for (int32 k = 0; k < pc; ++k) {
+                int32 off = 0; double v = 0;
+                if (queue->getPoint(k, off, v) != kResultOk || !std::isfinite(v)) continue;
+                v = std::min(std::max(v, 0.0), 1.0);
+                if (a.n == kMaxPoints) a.pts[kMaxPoints - 1] = {off, v};      // too many: keep the last one
+                else a.pts[a.n++] = {off, v};
+            }
+            if (a.n > 0) ++nAuto;
+        }
+    }
+    const int frames = d.numSamples;
+    const int nch = channels_;
+    if (frames <= 0 || d.numInputs < 1 || d.numOutputs < 1 || !d.inputs || !d.outputs) {
+        for (int k = 0; k < nAuto; ++k) { const Auto& a = auto_[k]; value_[a.idx].store(a.pts[a.n - 1].v); applied_[a.idx] = a.pts[a.n - 1].v; engine_.setNormalized(a.idx, a.pts[a.n - 1].v); }
+        return kResultOk;
+    }
+    AudioBusBuffers& bi = d.inputs[0];
+    AudioBusBuffers& bo = d.outputs[0];
+    const bool f64 = d.symbolicSampleSize == kSample64;
+    if (!active_.load(std::memory_order_acquire) || bo.numChannels < nch) {
+        // not set up: the sound passes through unchanged rather than garbage
+        for (int c = 0; c < std::min<int>(bo.numChannels, bi.numChannels); ++c)
+            if (f64) std::memcpy(bo.channelBuffers64[c], bi.channelBuffers64[c], sizeof(double) * std::size_t(frames));
+            else std::memcpy(bo.channelBuffers32[c], bi.channelBuffers32[c], sizeof(float) * std::size_t(frames));
+        return kResultOk;
+    }
+    // input flagged silent may hold anything: read zeros instead
+    const bool silentIn = bi.numChannels >= nch && (bi.silenceFlags & ((1ull << nch) - 1)) == ((1ull << nch) - 1);
+
+    auto runSpan = [&](int start, int count) -> bool {
+        bool allZero = true;
+        if (f64) {
+            const double* ip[2]; double* op[2];
+            for (int c = 0; c < nch; ++c) { ip[c] = bi.channelBuffers64[c] + start; op[c] = bo.channelBuffers64[c] + start; }
+            for (int done = 0; done < count;) {
+                const int n = std::min(count - done, int(maxBlock_));
+                const double* in2[2]; double* out2[2];
+                for (int c = 0; c < nch; ++c) { in2[c] = silentIn ? zeros64_.data() : ip[c] + done; out2[c] = op[c] + done; }
+                allZero = engine_.process(in2, out2, n) && allZero;
+                done += n;
+            }
+        } else {
+            const float* ip[2]; float* op[2];
+            for (int c = 0; c < nch; ++c) { ip[c] = bi.channelBuffers32[c] + start; op[c] = bo.channelBuffers32[c] + start; }
+            for (int done = 0; done < count;) {
+                const int n = std::min(count - done, int(maxBlock_));
+                const float* in2[2]; float* out2[2];
+                for (int c = 0; c < nch; ++c) { in2[c] = silentIn ? zeros32_.data() : ip[c] + done; out2[c] = op[c] + done; }
+                allZero = engine_.process(in2, out2, n) && allZero;
+                done += n;
+            }
+        }
+        return allZero;
+    };
+
+    bool allZero = true;
+    if (nAuto == 0) {
+        allZero = runSpan(0, frames);
+    } else {
+        for (int s = 0; s < frames; s += kSegment) {
+            const int e = std::min(frames, s + kSegment);
+            for (int k = 0; k < nAuto; ++k) {
+                const Auto& a = auto_[k];
+                double v = a.pts[a.n - 1].v;
+                if (s <= a.pts[0].offset) v = a.pts[0].v;
+                else for (int j = 0; j + 1 < a.n; ++j)
+                    if (s >= a.pts[j].offset && s < a.pts[j + 1].offset) {
+                        const double span = double(a.pts[j + 1].offset - a.pts[j].offset);
+                        v = a.pts[j].v + (a.pts[j + 1].v - a.pts[j].v) * (double(s - a.pts[j].offset) / (span > 0 ? span : 1.0));
+                        break;
+                    }
+                if (v != applied_[a.idx]) { applied_[a.idx] = v; engine_.setNormalized(a.idx, v); }
+            }
+            allZero = runSpan(s, e - s) && allZero;
+        }
+        for (int k = 0; k < nAuto; ++k) value_[auto_[k].idx].store(applied_[auto_[k].idx], std::memory_order_relaxed);   // for the window and the state
+    }
+    bo.silenceFlags = allZero ? ((1ull << nch) - 1) : 0;       // flagged silent only when it really is
+    // a level for the flame
+    {
+        double pk = 0;
+        const int n = std::min(frames, 256);
+        for (int c = 0; c < nch; ++c)
+            for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(f64 ? bo.channelBuffers64[c][frames - 1 - i] : double(bo.channelBuffers32[c][frames - 1 - i])));
+        level_.store(pk, std::memory_order_relaxed);
+    }
+    return kResultOk;
+}
+
+} // namespace fp
+
+// ---- the factory ----------------------------------------------------------------------------------------------
+
+namespace {
+void copyTrunc(char* dst, std::size_t cap, const char* src) {
+    std::memset(dst, 0, cap);
+    const std::size_t n = std::min(std::strlen(src), cap - 1);
+    std::memcpy(dst, src, n);
+}
+FUnknown* createPlugin(void*) { return static_cast<IComponent*>(new fp::Plugin); }
+}
+
+extern "C" {
+SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
+    PFactoryInfo info {};
+    copyTrunc(info.vendor, sizeof info.vendor, "Ember");
+    copyTrunc(info.url, sizeof info.url, "https://github.com/ConnorBP/ember-lang");
+    copyTrunc(info.email, sizeof info.email, "");
+    info.flags = PFactoryInfo::kUnicode;
+    auto* f = new CPluginFactory(info);
+    PClassInfo2 c {};
+    std::memcpy(c.cid, fp::kClassId.toTUID(), 16);
+    c.cardinality = PClassInfo::kManyInstances;
+    copyTrunc(c.category, sizeof c.category, kVstAudioEffectClass);
+    copyTrunc(c.name, sizeof c.name, "Cinderbox");
+    c.classFlags = 0;
+    copyTrunc(c.subCategories, sizeof c.subCategories, "Fx|Filter");
+    copyTrunc(c.vendor, sizeof c.vendor, "Ember");
+    copyTrunc(c.version, sizeof c.version, "0.1.0");
+    copyTrunc(c.sdkVersion, sizeof c.sdkVersion, kVstVersionString);
+    f->registerClass(c, createPlugin);
+    return f;
+}
+}
+
+#if defined(_WIN32)
+SMTG_EXPORT_SYMBOL bool InitDll() { return true; }
+SMTG_EXPORT_SYMBOL bool ExitDll() { return true; }
+#elif defined(__APPLE__)
+SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool bundleExit() { return true; }
+#else
+SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool ModuleExit() { return true; }
+#endif

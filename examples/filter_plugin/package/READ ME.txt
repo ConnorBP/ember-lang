@@ -1,0 +1,33 @@
+CINDERBOX  (version 0.1, test build)
+Four filters in one plugin: Howl, Cascade, Prism and Squelch.
+
+INSTALL (Windows)
+  Copy the one file  Cinderbox.vst3  to
+      C:\Program Files\Common Files\VST3
+  and confirm the question Windows asks. Then let your music program scan for new plugins.
+
+INSTALL (Mac)
+  Copy  Cinderbox.vst3  to  /Library/Audio/Plug-Ins/VST3
+  (or to ~/Library/Audio/Plug-Ins/VST3 for just your own user).
+  If the Mac says the file cannot be checked, open Terminal and run this once:
+      xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/Cinderbox.vst3
+
+WHERE TO FIND IT
+  Cakewalk / Sonar : Preferences, VST Settings, Scan. It is under Audio FX.
+  Cubase           : it is under Filter in the insert list. If it is missing: Studio, VST Plug-in Manager,
+                     Blocklist, and reactivate it.
+  FL Studio        : Options, Manage plugins, Find more plugins. Add it on a mixer track.
+                     If the window looks blurred, turn on "DPI aware" in the plugin's wrapper settings.
+  (These menu names are from memory; the person who tests each program corrects them.)
+
+USING IT
+  Click a cart to choose a filter. Drag a knob up and down; hold Shift for fine moves; double-click a knob for its
+  default. The mouse wheel also works. Everything is also in your music program's own parameter list, so it can
+  be automated. The plugin adds 70 samples of delay and tells the program, which lines everything up.
+
+THE FILTERS ARE SCRIPTS
+  Each filter is a short Ember program (examples/filters in the source). The plugin runs a ready-made compiled
+  copy, so it works in every music program.
+
+WHAT THIS BUILD DOES NOT HAVE YET
+  Presets, the second filter slot on screen (it is in the parameter list already), and your own scripts.
