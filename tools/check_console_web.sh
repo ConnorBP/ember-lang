@@ -237,6 +237,12 @@ wave2_updraft() {
   node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { tail -40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
   grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { tail -20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
   echo "== updraft_test: $((SECONDS - t_ud)) s (time is information only)"
+
+  # ridge_run_balance_test: Ridge Run's wind-up gyro (no backflip from a small hop at any level, a real jump still flips), MAGWHEELS, the tripling prices, the hard stages' bare start and growing multiplier, old saves, and negative controls; about 10 seconds
+  t_rb=$SECONDS
+  node "$ROOT/console/tests/ridge_run_balance_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ridge_run_balance.log" 2>&1 || { tail -40 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test failed"; sub_rc=1; }
+  grep -q '^ridge_run_balance_test: PASS' "$LOGDIR/ridge_run_balance.log" || { tail -20 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test printed no PASS line"; sub_rc=1; }
+  echo "== ridge_run_balance_test: $((SECONDS - t_rb)) s (time is information only)"
   return "$sub_rc"
 }
 

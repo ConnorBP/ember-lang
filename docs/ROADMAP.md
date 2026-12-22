@@ -2659,3 +2659,17 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Ridge Run Balance: a Wind-up Gyro, MAGWHEELS, Tripling Prices and Hard Stages That Pay for Distance (user-requested 2026-12-22)
+
+The user: with the engine and gyro upgraded a lot, "it becomes VERY easy to do a backflip any time you go down the slightest incline"; add "more wind up time to the gyro effect" and "an extra expensive upgrade for magnet wheels or MAGWHEELS that gives us more pull towards the terrain"; upgrades "should get exponentially more expensive as we max out too fast"; and the double and triple bonus stages "should not give us too many coins up front" so that you "need to actually use some skill to start getting coins instead of dying at the first hill and restarting to get rich".
+
+Plan: `docs/planning/plan_RIDGE_BALANCE.md` (numbers tried in the simulator `console/tests/ridge_run_bots/`). Built on `feat/ridge-run-balance`:
+- **Gyro:** the turning force builds from 2 to 14 while a direction is held in the air (a 12 px bar over the car shows it: blue while it fills, gold when full); pressing against a spin works at once; the peak is the same at every level, upgrades build it sooner; nose-up spin into a jump is capped. A flip now needs about 0.7 to 1.0 s of air on Alpine (was 0.42 to 0.55).
+- **MAGWHEELS:** a seventh TUNE row, four levels at 10,000 / 20,000 / 40,000 / 80,000, pull of 50 / 75 / 100 / 125% of gravity within 16 px of the ground, +3% climbing grip a level, 5 extra fuel a frame and a slower wind-up. SELECT on the row switches them on or off. Rings on the wheels show them.
+- **Prices:** each level costs three times the last (25 to 18,000; nitro a little more): 165,590 for all six instead of 21,215.
+- **Hard stages:** the multiplier is 1.0 to 80 m, then grows 0.1 every 35 m (Crater, 2.0 at 430 m) or every 12 m (Basalt, 3.0 at 320 m); the HUD pill shows it (`1.4X`). The first coin is at 40 m, single coins up to 150 m, nothing at the 50 m and 100 m milestones; milestones are 5 / 8 / 12 / 16 everywhere. A flip is worth 800 points.
+- **Saves:** slot 23 is the MAGWHEELS level, 24 the switch. Old saves keep levels, coins and stages.
+- **Test:** `console/tests/ridge_run_balance_test.cjs` (in `tools/check_console_web.sh`), with negative controls.
+
+**To do.** The user's play on the handheld decides the numbers; the knobs are `GYRO_WIND_TBL`, `STAGE_MULT_STEP` and the last two prices. Not done: a sound for the wind-up, a MAGWHEELS switch in the pause menu.
