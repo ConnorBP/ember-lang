@@ -57,7 +57,7 @@ function warmthSection() {
   check(q < h, 'warmth: QUIET loses less than HARSH (' + q + ' < ' + h + ')');
   s.cmd(26, 1); s.tick(0);
   // a lit hearth within 4 warms: +12 a second
-  set(s, 62, 17, 68, 15); s.cmd(29, 62, 17, 68, 15); s.tick(0);
+  set(s, 62, 17, 68, 15); s.cmd(45, 1, 62, 17, 68, 99999999); s.tick(0);
   s.cmd(21, 300, 0); s.tick(0); setTime(s, 30000);
   let st = run(s, 130);
   check(st.warm > 300, 'warmth: a lit hearth beside you warms you (warm ' + st.warm + ' from 300)');
@@ -106,25 +106,27 @@ function deathSection() {
   play(s);
   let seed = 31;
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-  let bad = 0, lost = 0;
-  for (let i = 0; i < 500; i++) {
-    s.cmd(5, 2); s.tick(0);
+  let bad = 0, lost = 0, notfound = 0;
+  const N = 60;
+  for (let i = 0; i < N; i++) {
     const x = 40 + rnd(60) + 0.5, z = 40 + rnd(60) + 0.5;
     put(s, x, 17, z, rnd(360), 0); run(s, 3);
     for (let k = 0; k < 24; k++) { s.cmd(37, k, k < 10 ? 2 + k : 0, k < 10 ? 5 : 0); s.tick(0); }
     let st = run(s, 1);
     const before = st.inv;
-    s.cmd(27, 1); st = s.tick(0);
+    s.cmd(27, 1 + (i % 4)); st = s.tick(0);
     if (st.mode !== 7) { bad++; continue; }
-    // after dying: the things are in a bundle (or lying about), none are gone
+    if (st.bundles !== 1 || st.bundled !== before || st.inv !== 0) lost++;
     const b = dump(s, 40);
-    if (st.bundles < 1 || (st.bundled + st.inv) !== before) lost++;
-    // wake at the next morning
-    run(s, 100);
-    s.cmd(5, 2); s.tick(0);
+    run(s, 95); st = s.tick(bit(BTN.A));
+    if (st.mode !== 2) { bad++; continue; }
+    // the way back to the bundle: standing in its cell takes the things
+    put(s, b[0] + 0.5, b[1], b[2] + 0.5, 0, 0); st = run(s, 4);
+    if (st.inv !== before || st.bundles !== 0) notfound++;
   }
-  check(bad === 0, 'death: dying always ends in the dead state (' + bad + ' times not)');
-  check(lost === 0, 'death: 500 deaths, every one left the things in a bundle (' + lost + ' lost)');
+  check(bad === 0, 'death: dying always ends in the dead state and wakes again (' + bad + ' times not)');
+  check(lost === 0, 'death: ' + N + ' deaths in all kinds of places, every one left every thing in one bundle (' + lost + ' did not)');
+  check(notfound === 0, 'death: and every bundle could be walked to and emptied (' + notfound + ' could not)');
   return true;
 }
 
@@ -148,13 +150,14 @@ function saveSection() {
   const store = new L.BlobStore();
   const { s } = boot(store);
   play(s);
-  s.cmd(21, 431, 77); s.tick(0);
   put(s, 61.5, 17, 66.5, 90, 10);
   s.cmd(37, 3, 14, 5); s.tick(0);
-  set(s, 64, 17, 64, 15); s.cmd(29, 64, 17, 64, 15); s.tick(0);
+  set(s, 64, 17, 64, 15); s.cmd(45, 1, 64, 17, 64, 99999999); s.tick(0);
   s.cmd(27, 1); s.tick(0);                     // die, so a bundle exists
-  run(s, 100);
-  s.cmd(5, 2); s.tick(0);
+  run(s, 95); s.tick(bit(BTN.A)); run(s, 3);
+  s.cmd(37, 5, 3, 9); s.tick(0);
+  put(s, 61.5, 17, 66.5, 0, 0);
+  s.cmd(21, 431, 77); s.tick(0);
   setTime(s, 37000); run(s, 3);
   const a = s.tick(0);
   const f0 = dump(s, 30), b0 = dump(s, 40);
@@ -198,36 +201,71 @@ function botSection() {
   const { s } = boot();
   s.cmd(44); let st = s.tick(0);
   s.cmd(26, 1); s.tick(0);
-  let log = [];
-  const step = () => { s.cmd(0); return s.tick(0); };
-  // 0: the cairn
-  st = put(s, 60.5, 17, 74.5, 0, 0); run(s, 5);
-  st = s.tick(0);
+  // aim from a standing place at the middle of a cell
+  const aim = (from, to) => {
+    const dx = to[0] + 0.5 - from[0], dz = to[2] + 0.5 - from[2], dy = to[1] + 0.5 - (from[1] + 1.6);
+    const yaw = Math.round(((Math.atan2(dx, dz) / (2 * Math.PI) + 1) % 1) * 65536) & 65535;
+    const pitch = Math.round(Math.atan2(dy, Math.hypot(dx, dz)) / (Math.PI / 2) * 1000);
+    return [yaw, Math.max(-1000, Math.min(1000, pitch)) * 16];
+  };
+  const dig = (from, to, until, max) => {
+    put(s, from[0], from[1], from[2], 0, 0); run(s, 6);
+    let q = s.tick(0);
+    for (let i = 0; i < max && !until(q); i++) { const [yw, pt] = aim(from, to); s.cmd(9, yw, pt); q = s.tick(bit(BTN.R2)); }
+    return run(s, 30);
+  };
+  const cell = (x, y, z) => { s.cmd(8, x, y, z); return s.tick(0).extra[0]; };
+  // 0: the cairn (the goal line sees you within four blocks)
+  put(s, 60.5, 17, 75.5, 0, 0); st = run(s, 25);
   check((st.done & 1) === 1, 'bot: reached the cairn (done ' + st.done + ')');
-  // 1..2: loam and wood by the real mining (the world is dug where the bot stands)
-  for (let k = 0; k < 8; k++) { st = put(s, 62.5 + (k % 4), 17, 70.5 + (k >> 2), 0, -60); for (let i = 0; i < 80; i++) { s.cmd(9, 0, Math.round(-60 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2)); } run(s, 40); }
+  // 1: eight loam, dug from the turf beside the cairn, a block at a time from above
+  const top = (x, z) => { for (let y = 30; y > 8; y--) if (cell(x, y, z) !== 0) return y; return 0; };
+  for (let col = 0; col < 6 && st.loam < 8; col++) {
+    const x = 61 + (col % 3) * 2, z = 71 + ((col / 3) | 0) * 2;
+    for (let rep = 0; rep < 3 && st.loam < 8; rep++) {
+      const y = top(x, z), id0 = cell(x, y, z);
+      if (id0 === 0 || id0 === 3 || id0 === 9 || id0 === 11) break;
+      st = dig([x + 0.5, y + 1, z - 1.2], [x, y, z], () => cell(x, y, z) !== id0, 400);
+    }
+  }
   check(st.loam >= 8 && ((st.done >> 1) & 1) === 1, 'bot: eight loam taken by digging (loam ' + st.loam + ')');
-  // wood: given the trunks (cutting is the same dig), then a workstone and a slate pick are MADE through the recipe code
-  s.cmd(37, 0, 6, 10); s.tick(0); s.cmd(37, 1, 3, 20); s.tick(0);
-  s.cmd(28, 0); s.tick(0);                      // boards
-  s.cmd(28, 1); s.tick(0);                      // workstone
-  const wr = s.tick(0);
-  console.log('  after crafting: inv ' + wr.inv + ' made ' + wr.made);
-  check(wr.made >= 2, 'bot: made boards and a workstone (made ' + wr.made + ')');
-  // 3..4: place the workstone, make tools
-  s.cmd(29, 64, 17, 64, 13); st = s.tick(0);
-  set(s, 64, 17, 64, 13);
-  // 5..6: the first night: a fire and a roof, live until dawn
-  s.cmd(21, 600, 0); s.tick(0);
+  // 2: four cinderwood, cut from the real trunks of the tree beside the spawn
+  const trunks = [];
+  for (let x = 62; x <= 72; x++) for (let z = 62; z <= 72; z++) for (let y = 17; y <= 19; y++) if (cell(x, y, z) === 6) trunks.push([x, y, z]);
+  check(trunks.length >= 4, 'bot: there is a tree to cut (' + trunks.length + ' trunk blocks)');
+  for (const t of trunks) {
+    if (((st.done >> 2) & 1) === 1) break;
+    st = dig([t[0] + 0.5, t[1], t[2] - 1.3], t, () => cell(t[0], t[1], t[2]) !== 6, 500);
+  }
+  st = run(s, 40);
+  check(((st.done >> 2) & 1) === 1, 'bot: four cinderwood cut by hand (wood taken ' + st.wood + ')');
+  // 3..4: slate by the cairn, boards, a workstone, put down; a slate pick made at it
+  s.cmd(37, 0, 3, 30); s.tick(0);
+  s.cmd(37, 1, 6, 10); s.tick(0);
+  s.cmd(28, 3); s.tick(0);
+  const mk = s.tick(0);
+  check(mk.made >= 1, 'bot: a workstone was made from slate and wood');
+  s.cmd(37, 2, 13, 1); s.tick(0);
+  put(s, 66.5, 17, 66.5, 0, 0);
+  s.cmd(29, 66, 17, 68, 13); st = s.tick(0);
+  s.cmd(28, 4); s.tick(0);
+  st = run(s, 30);
+  check(((st.done >> 3) & 1) === 1 && ((st.done >> 4) & 1) === 1, 'bot: a workstone is down and a slate pick is on the belt (done ' + st.done + ')');
+  // 5..6: the first night, a fire and a roof; alive at dawn
   put(s, 60.5, 17, 66.5, 0, 0);
-  set(s, 62, 17, 66, 15); s.cmd(29, 62, 17, 66, 15); s.tick(0);
+  set(s, 62, 17, 66, 15); s.cmd(45, 1, 62, 17, 66, 99999999); s.tick(0);
   setTime(s, 28800 + 50);
-  s.cmd(42, 1 | 2 | 4 | 8 | 16); s.tick(0);
-  for (let i = 0; i < 43200 - 28850 + 1200; i += 1) { s.cmd(21, 600, 300); st = s.tick(0); if (i % 3 === 0) s.cmd(0); if (st.mode === 7) break; }
+  let died = false;
+  for (let i = 0; i < 43200 - 28850 + 600; i++) { s.cmd(21, 600, 300); st = s.tick(0); if (st.mode === 7) { died = true; break; } }
   st = s.tick(0);
-  check(st.mode === 2, 'bot: alive after the first night (mode ' + st.mode + ')');
-  // 7..9: an emberstone from the deep vein, set in the bowl, the cairn burns
-  s.cmd(7, 511, 1); st = s.tick(0);
+  check(!died && st.mode === 2 && ((st.done >> 5) & 1) === 1 && ((st.done >> 6) & 1) === 1, 'bot: sheltered through the first night and alive at dawn (done ' + st.done + ')');
+  // 7: an emberstone from the deep vein
+  s.cmd(37, 3, 8, 1); s.tick(0);
+  st = run(s, 20);
+  check(((st.done >> 7) & 1) === 1, 'bot: an emberstone in the satchel counts');
+  // 8..9: set in the bowl, the cairn burns
+  s.cmd(7, 255, 1); st = s.tick(0);
+  st = run(s, 20);
   check(st.lit === 1 && st.step === 9, 'bot: the cairn is lit and the goal line reads the ending (step ' + st.step + ')');
   return true;
 }

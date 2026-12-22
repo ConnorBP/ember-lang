@@ -156,25 +156,25 @@ fn bundle_count() -> i64 {
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
     return n;
 }
-fn bundle_total() -> i64 {
+fn bundle_total() -> i64 { let bd_n: i64[] = g_bd_n[..];
     let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += g_bd_n[i]; }
+    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += bd_n[i]; }
     return n;
 }
 // put one stack into bundle b (merging with alike); false if it has no room
-fn bundle_put(b: i64, id: i64, n: i64) -> bool {
+fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     let mut left: i64 = n;
     for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
         let i: i64 = b * 48 + s;
-        if (g_bd_n[i] > 0 && g_bd_id[i] == id && g_bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - g_bd_n[i]); g_bd_n[i] += t; left -= t; }
+        if (bd_n[i] > 0 && bd_i[i] == id && bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - bd_n[i]); bd_n[i] += t; left -= t; }
     }
     for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
         let i: i64 = b * 48 + s;
-        if (g_bd_n[i] == 0) { g_bd_id[i] = id; g_bd_n[i] = left; left = 0; }
+        if (bd_n[i] == 0) { bd_i[i] = id; bd_n[i] = left; left = 0; }
     }
     return left == 0;
 }
-fn bundle_drop_all() {
+fn bundle_drop_all() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     if (inv_total() == 0) { return; }
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
     let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
@@ -185,7 +185,7 @@ fn bundle_drop_all() {
     }
     if (b < 0) { b = bundle_free(); }
     if (b < 0) { b = 0; }
-    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_n[b * 48 + s] = 0; g_bd_id[b * 48 + s] = 0; } }
+    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { bd_n[b * 48 + s] = 0; bd_i[b * 48 + s] = 0; } }
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
         if (g_inv_n[i] > 0) {
             // a bundle that is full: try the others; if none has room the stack stays with you (nothing is ever deleted)
@@ -196,7 +196,7 @@ fn bundle_drop_all() {
     }
 }
 // walking into a bundle takes its things back
-fn bundles_tick() {
+fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     for (let mut b: i64 = 0; b < NBD; b += 1) {
         if (g_bd_on[b] == 0) { continue; }
         // never buried: a block or water that comes over it lifts it to the nearest free cell
@@ -211,10 +211,10 @@ fn bundles_tick() {
             let mut left: i64 = 0;
             for (let mut s: i64 = 0; s < 48; s += 1) {
                 let i: i64 = b * 48 + s;
-                if (g_bd_n[i] > 0) {
-                    let r: i64 = inv_add_n(g_bd_id[i], g_bd_n[i]);
-                    g_bd_n[i] = r;
-                    if (r == 0) { g_bd_id[i] = 0; } else { left += r; }
+                if (bd_n[i] > 0) {
+                    let r: i64 = inv_add_n(bd_i[i], bd_n[i]);
+                    bd_n[i] = r;
+                    if (r == 0) { bd_i[i] = 0; } else { left += r; }
                 }
             }
             if (left == 0) { g_bd_on[b] = 0; say(M_BUNDLE); sfx_pickup(); }

@@ -2492,11 +2492,15 @@ fn rec_missing(r: i64) -> i64 {
 fn make_one(r: i64) -> bool {
     if (rec_missing(r) != 0) { return false; }
     let o: i64 = rec(r, 0);
+    // a kiln recipe is a job: it is ready after KILN_TICKS on the clock, in the lit kiln beside you
+    if (rec(r, 2) == 3) { if (!kiln_start(o, rec(r, 1))) { return false; } }
     for (let mut j: i64 = 0; j < 3; j += 1) {
         let t: i64 = rec(r, 3 + 2 * j);
         if (t != 0) { inv_take(t, rec(r, 4 + 2 * j)); }
     }
-    if (o >= 200) {
+    if (rec(r, 2) == 3) {
+        say(M_KILN_START);
+    } else if (o >= 200) {
         let k: i64 = (o - 200) >> 2;
         g_tool[k] = o & 3;
         g_edge[k] = edge_of(o & 3);
@@ -2557,6 +2561,7 @@ const M_LIGHT_NONE: i64 = 20;
 const M_KILN_DONE: i64 = 21;
 const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
+const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
@@ -2581,6 +2586,7 @@ fn msg_text(m: i64) -> i64 {
     if (m == M_LIGHT_NONE) { return text("NO LIGHT IN THE SATCHEL"); }
     if (m == M_KILN_DONE) { return text("THE KILN HAS FINISHED"); }
     if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
+    if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
     if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
     return text("");
 }
@@ -2669,18 +2675,18 @@ fn crate_find(x: i64, y: i64, z: i64) -> i64 {
     for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0 && g_cr_x[i] == x && g_cr_y[i] == y && g_cr_z[i] == z) { return i; } }
     return 0 - 1;
 }
-fn crate_used_at(x: i64, y: i64, z: i64) -> i64 {
+fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
     let i: i64 = crate_find(x, y, z);
     if (i < 0) { return 0; }
     let mut n: i64 = 0;
-    for (let mut s: i64 = 0; s < 16; s += 1) { if (g_cr_n[i * 16 + s] > 0) { n += 1; } }
+    for (let mut s: i64 = 0; s < 16; s += 1) { if (cr_n[i * 16 + s] > 0) { n += 1; } }
     return n;
 }
-fn crate_new(x: i64, y: i64, z: i64) -> bool {
+fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     for (let mut i: i64 = 0; i < NCR; i += 1) {
         if (g_cr_on[i] == 0) {
             g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
-            for (let mut s: i64 = 0; s < 16; s += 1) { g_cr_id[i * 16 + s] = 0; g_cr_n[i * 16 + s] = 0; }
+            for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
             return true;
         }
     }
@@ -2691,38 +2697,38 @@ fn crate_has_room() -> bool {
     return false;
 }
 // things stored: the total of every crate
-fn crates_total() -> i64 {
+fn crates_total() -> i64 { let cr_n: i64[] = g_cr_n[..];
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NCR; i += 1) {
-        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += g_cr_n[i * 16 + s]; } }
+        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += cr_n[i * 16 + s]; } }
     }
     return n;
 }
 // move a whole stack between the satchel (slot) and the open crate; returns true if anything moved
-fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool {
+fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     if (from_bag) {
         let id: i64 = g_inv_id[slot];
         let n: i64 = g_inv_n[slot];
         if (n <= 0) { return false; }
         let mut left: i64 = n;
         for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (g_cr_n[c * 16 + s] > 0 && g_cr_id[c * 16 + s] == id && g_cr_n[c * 16 + s] < STACK) {
-                let t: i64 = min_i64(left, STACK - g_cr_n[c * 16 + s]); g_cr_n[c * 16 + s] += t; left -= t;
+            if (cr_n[c * 16 + s] > 0 && cr_i[c * 16 + s] == id && cr_n[c * 16 + s] < STACK) {
+                let t: i64 = min_i64(left, STACK - cr_n[c * 16 + s]); cr_n[c * 16 + s] += t; left -= t;
             }
         }
         for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (g_cr_n[c * 16 + s] == 0) { g_cr_id[c * 16 + s] = id; g_cr_n[c * 16 + s] = left; left = 0; }
+            if (cr_n[c * 16 + s] == 0) { cr_i[c * 16 + s] = id; cr_n[c * 16 + s] = left; left = 0; }
         }
         g_inv_n[slot] = left;
         if (left == 0) { g_inv_id[slot] = 0; }
         return left < n;
     }
-    let id: i64 = g_cr_id[c * 16 + slot];
-    let n: i64 = g_cr_n[c * 16 + slot];
+    let id: i64 = cr_i[c * 16 + slot];
+    let n: i64 = cr_n[c * 16 + slot];
     if (n <= 0) { return false; }
     let left: i64 = inv_add_n(id, n);
-    g_cr_n[c * 16 + slot] = left;
-    if (left == 0) { g_cr_id[c * 16 + slot] = 0; }
+    cr_n[c * 16 + slot] = left;
+    if (left == 0) { cr_i[c * 16 + slot] = 0; }
     return left < n;
 }
 
@@ -2813,6 +2819,7 @@ fn on_placed(id: i64, x: i64, y: i64, z: i64) {
     if (id == B_RUSH) { f_add(FK_RUSH, x, y, z, rush_expiry(g_time)); hint_show(H_RUSH); }
     if (id == B_LAMP || id == B_GLAZED) { f_add(FK_LAMP, x, y, z, 0); }
     if (id == B_CRATE) { crate_new(x, y, z); hint_show(H_CRATE); }
+    if (id == B_WORKSTONE && (g_done & 8) == 0) { g_done = g_done | 8; sfx_goal(); }
 }
 fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     let i: i64 = f_find(x, y, z);
@@ -3176,25 +3183,25 @@ fn bundle_count() -> i64 {
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0) { n += 1; } }
     return n;
 }
-fn bundle_total() -> i64 {
+fn bundle_total() -> i64 { let bd_n: i64[] = g_bd_n[..];
     let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += g_bd_n[i]; }
+    for (let mut i: i64 = 0; i < NBD * 48; i += 1) { n += bd_n[i]; }
     return n;
 }
 // put one stack into bundle b (merging with alike); false if it has no room
-fn bundle_put(b: i64, id: i64, n: i64) -> bool {
+fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     let mut left: i64 = n;
     for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
         let i: i64 = b * 48 + s;
-        if (g_bd_n[i] > 0 && g_bd_id[i] == id && g_bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - g_bd_n[i]); g_bd_n[i] += t; left -= t; }
+        if (bd_n[i] > 0 && bd_i[i] == id && bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - bd_n[i]); bd_n[i] += t; left -= t; }
     }
     for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
         let i: i64 = b * 48 + s;
-        if (g_bd_n[i] == 0) { g_bd_id[i] = id; g_bd_n[i] = left; left = 0; }
+        if (bd_n[i] == 0) { bd_i[i] = id; bd_n[i] = left; left = 0; }
     }
     return left == 0;
 }
-fn bundle_drop_all() {
+fn bundle_drop_all() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     if (inv_total() == 0) { return; }
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
     let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
@@ -3205,7 +3212,7 @@ fn bundle_drop_all() {
     }
     if (b < 0) { b = bundle_free(); }
     if (b < 0) { b = 0; }
-    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_n[b * 48 + s] = 0; g_bd_id[b * 48 + s] = 0; } }
+    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { bd_n[b * 48 + s] = 0; bd_i[b * 48 + s] = 0; } }
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
         if (g_inv_n[i] > 0) {
             // a bundle that is full: try the others; if none has room the stack stays with you (nothing is ever deleted)
@@ -3216,7 +3223,7 @@ fn bundle_drop_all() {
     }
 }
 // walking into a bundle takes its things back
-fn bundles_tick() {
+fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     for (let mut b: i64 = 0; b < NBD; b += 1) {
         if (g_bd_on[b] == 0) { continue; }
         // never buried: a block or water that comes over it lifts it to the nearest free cell
@@ -3231,10 +3238,10 @@ fn bundles_tick() {
             let mut left: i64 = 0;
             for (let mut s: i64 = 0; s < 48; s += 1) {
                 let i: i64 = b * 48 + s;
-                if (g_bd_n[i] > 0) {
-                    let r: i64 = inv_add_n(g_bd_id[i], g_bd_n[i]);
-                    g_bd_n[i] = r;
-                    if (r == 0) { g_bd_id[i] = 0; } else { left += r; }
+                if (bd_n[i] > 0) {
+                    let r: i64 = inv_add_n(bd_i[i], bd_n[i]);
+                    bd_n[i] = r;
+                    if (r == 0) { bd_i[i] = 0; } else { left += r; }
                 }
             }
             if (left == 0) { g_bd_on[b] = 0; say(M_BUNDLE); sfx_pickup(); }
@@ -4245,16 +4252,16 @@ fn pos_slot(p: i64) -> i64 {
     let row: i64 = q / 8;
     return (2 - row) * 8 + (q % 8);
 }
-fn pos_id(p: i64) -> i64 {
-    if (pos_is_crate(p)) { return g_cr_id[g_bag_crate * 16 + p]; }
+fn pos_id(p: i64) -> i64 { let cr_i: i64[] = g_cr_id[..];
+    if (pos_is_crate(p)) { return cr_i[g_bag_crate * 16 + p]; }
     return g_inv_id[pos_slot(p)];
 }
-fn pos_n(p: i64) -> i64 {
-    if (pos_is_crate(p)) { return g_cr_n[g_bag_crate * 16 + p]; }
+fn pos_n(p: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
+    if (pos_is_crate(p)) { return cr_n[g_bag_crate * 16 + p]; }
     return g_inv_n[pos_slot(p)];
 }
-fn pos_set(p: i64, id: i64, n: i64) {
-    if (pos_is_crate(p)) { g_cr_id[g_bag_crate * 16 + p] = n > 0 ? id : 0; g_cr_n[g_bag_crate * 16 + p] = n; }
+fn pos_set(p: i64, id: i64, n: i64) { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
+    if (pos_is_crate(p)) { cr_i[g_bag_crate * 16 + p] = n > 0 ? id : 0; cr_n[g_bag_crate * 16 + p] = n; }
     else { let s: i64 = pos_slot(p); g_inv_id[s] = n > 0 ? id : 0; g_inv_n[s] = n; }
 }
 // A: lift a stack, or put it down (merging alike, else swapping)
@@ -5799,7 +5806,7 @@ fn reset_run() {
 global g_sv_left: i64 = 0;      // the console's leaving() has been answered
 
 // everything the survival layer keeps, back to a new world's
-fn reset_survival() {
+fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..]; let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 0; g_edge[k] = 0; }
     g_logs = 0; g_wood_taken = 0;
     g_warm = WARM_MAX; g_bank = 0; g_wnext = 0; g_wet_until = 0; g_breath = 600; g_rate = 0; g_where = 0;
@@ -5807,10 +5814,10 @@ fn reset_survival() {
     g_hurt_t = 0; g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_home = 0; g_deaths = 0; g_slept = 0; g_blows = 0; g_blow_min = 9999; g_swing_t = 0; g_kills = 0; g_msg_t = 0;
     for (let mut b: i64 = 0; b < NBD; b += 1) { g_bd_on[b] = 0; }
-    for (let mut i: i64 = 0; i < 192; i += 1) { g_bd_n[i] = 0; g_bd_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 192; i += 1) { bd_n[i] = 0; bd_i[i] = 0; }
     for (let mut i: i64 = 0; i < NF; i += 1) { g_f_k[i] = 0; }
     for (let mut i: i64 = 0; i < NCR; i += 1) { g_cr_on[i] = 0; }
-    for (let mut i: i64 = 0; i < 256; i += 1) { g_cr_n[i] = 0; g_cr_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 256; i += 1) { cr_n[i] = 0; cr_i[i] = 0; }
     for (let mut i: i64 = 0; i < 16; i += 1) { g_dr_on[i] = 0; }
     for (let mut i: i64 = 0; i < 8; i += 1) { g_gh_on[i] = 0; }
     g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;

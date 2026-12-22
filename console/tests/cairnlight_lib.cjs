@@ -73,7 +73,7 @@ fn tick() {
     if (op == 1) { cl_set_player(); }
     if (op == 2) { start_play(); g_sow = 16384; }
     if (op == 44) { start_play(); }
-    if (op == 3) { g_time = load(51); }
+    if (op == 3) { g_time = load(51); g_wnext = g_time + 60; }
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
     if (op == 5) { g_mode = load(51); }
     if (op == 6) { g_sel = load(51); }
@@ -97,7 +97,7 @@ fn tick() {
     if (op == 26) { g_diff = load(51); }
     if (op == 27) { die(load(51)); }
     if (op == 28) { g_stn = 15; tracen(make_one(load(51)) ? 1 : 0); }
-    if (op == 29) { on_placed(load(51), load(52), load(53), load(54)); }
+    if (op == 29) { on_placed(load(54), load(51), load(52), load(53)); }
     if (op == 30) { for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] != 0) { tracen(g_f_k[i]); tracen(g_f_x[i]); tracen(g_f_y[i]); tracen(g_f_z[i]); tracen(g_f_t[i]); tracen(g_f_a[i]); } } }
     if (op == 31) { g_sow = 16384; }
     if (op == 32) { tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); }
@@ -111,6 +111,7 @@ fn tick() {
     if (op == 40) { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }
     if (op == 41) { g_wet_until = 0; g_breath = 600; g_rate = 0; }
     if (op == 42) { g_done = load(51); g_hit = 0 - 1; }
+    if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     if (op == 12) { cl_dump(); return; }

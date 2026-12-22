@@ -33,6 +33,7 @@ const M_LIGHT_NONE: i64 = 20;
 const M_KILN_DONE: i64 = 21;
 const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
+const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
 fn msg_text(m: i64) -> i64 {
     if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
@@ -57,6 +58,7 @@ fn msg_text(m: i64) -> i64 {
     if (m == M_LIGHT_NONE) { return text("NO LIGHT IN THE SATCHEL"); }
     if (m == M_KILN_DONE) { return text("THE KILN HAS FINISHED"); }
     if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
+    if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
     if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
     return text("");
 }
@@ -145,18 +147,18 @@ fn crate_find(x: i64, y: i64, z: i64) -> i64 {
     for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0 && g_cr_x[i] == x && g_cr_y[i] == y && g_cr_z[i] == z) { return i; } }
     return 0 - 1;
 }
-fn crate_used_at(x: i64, y: i64, z: i64) -> i64 {
+fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
     let i: i64 = crate_find(x, y, z);
     if (i < 0) { return 0; }
     let mut n: i64 = 0;
-    for (let mut s: i64 = 0; s < 16; s += 1) { if (g_cr_n[i * 16 + s] > 0) { n += 1; } }
+    for (let mut s: i64 = 0; s < 16; s += 1) { if (cr_n[i * 16 + s] > 0) { n += 1; } }
     return n;
 }
-fn crate_new(x: i64, y: i64, z: i64) -> bool {
+fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     for (let mut i: i64 = 0; i < NCR; i += 1) {
         if (g_cr_on[i] == 0) {
             g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
-            for (let mut s: i64 = 0; s < 16; s += 1) { g_cr_id[i * 16 + s] = 0; g_cr_n[i * 16 + s] = 0; }
+            for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
             return true;
         }
     }
@@ -167,38 +169,38 @@ fn crate_has_room() -> bool {
     return false;
 }
 // things stored: the total of every crate
-fn crates_total() -> i64 {
+fn crates_total() -> i64 { let cr_n: i64[] = g_cr_n[..];
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NCR; i += 1) {
-        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += g_cr_n[i * 16 + s]; } }
+        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += cr_n[i * 16 + s]; } }
     }
     return n;
 }
 // move a whole stack between the satchel (slot) and the open crate; returns true if anything moved
-fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool {
+fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     if (from_bag) {
         let id: i64 = g_inv_id[slot];
         let n: i64 = g_inv_n[slot];
         if (n <= 0) { return false; }
         let mut left: i64 = n;
         for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (g_cr_n[c * 16 + s] > 0 && g_cr_id[c * 16 + s] == id && g_cr_n[c * 16 + s] < STACK) {
-                let t: i64 = min_i64(left, STACK - g_cr_n[c * 16 + s]); g_cr_n[c * 16 + s] += t; left -= t;
+            if (cr_n[c * 16 + s] > 0 && cr_i[c * 16 + s] == id && cr_n[c * 16 + s] < STACK) {
+                let t: i64 = min_i64(left, STACK - cr_n[c * 16 + s]); cr_n[c * 16 + s] += t; left -= t;
             }
         }
         for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (g_cr_n[c * 16 + s] == 0) { g_cr_id[c * 16 + s] = id; g_cr_n[c * 16 + s] = left; left = 0; }
+            if (cr_n[c * 16 + s] == 0) { cr_i[c * 16 + s] = id; cr_n[c * 16 + s] = left; left = 0; }
         }
         g_inv_n[slot] = left;
         if (left == 0) { g_inv_id[slot] = 0; }
         return left < n;
     }
-    let id: i64 = g_cr_id[c * 16 + slot];
-    let n: i64 = g_cr_n[c * 16 + slot];
+    let id: i64 = cr_i[c * 16 + slot];
+    let n: i64 = cr_n[c * 16 + slot];
     if (n <= 0) { return false; }
     let left: i64 = inv_add_n(id, n);
-    g_cr_n[c * 16 + slot] = left;
-    if (left == 0) { g_cr_id[c * 16 + slot] = 0; }
+    cr_n[c * 16 + slot] = left;
+    if (left == 0) { cr_i[c * 16 + slot] = 0; }
     return left < n;
 }
 
@@ -289,6 +291,7 @@ fn on_placed(id: i64, x: i64, y: i64, z: i64) {
     if (id == B_RUSH) { f_add(FK_RUSH, x, y, z, rush_expiry(g_time)); hint_show(H_RUSH); }
     if (id == B_LAMP || id == B_GLAZED) { f_add(FK_LAMP, x, y, z, 0); }
     if (id == B_CRATE) { crate_new(x, y, z); hint_show(H_CRATE); }
+    if (id == B_WORKSTONE && (g_done & 8) == 0) { g_done = g_done | 8; sfx_goal(); }
 }
 fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     let i: i64 = f_find(x, y, z);

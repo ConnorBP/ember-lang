@@ -337,11 +337,15 @@ fn rec_missing(r: i64) -> i64 {
 fn make_one(r: i64) -> bool {
     if (rec_missing(r) != 0) { return false; }
     let o: i64 = rec(r, 0);
+    // a kiln recipe is a job: it is ready after KILN_TICKS on the clock, in the lit kiln beside you
+    if (rec(r, 2) == 3) { if (!kiln_start(o, rec(r, 1))) { return false; } }
     for (let mut j: i64 = 0; j < 3; j += 1) {
         let t: i64 = rec(r, 3 + 2 * j);
         if (t != 0) { inv_take(t, rec(r, 4 + 2 * j)); }
     }
-    if (o >= 200) {
+    if (rec(r, 2) == 3) {
+        say(M_KILN_START);
+    } else if (o >= 200) {
         let k: i64 = (o - 200) >> 2;
         g_tool[k] = o & 3;
         g_edge[k] = edge_of(o & 3);

@@ -88,7 +88,7 @@ fn reset_run() {
 global g_sv_left: i64 = 0;      // the console's leaving() has been answered
 
 // everything the survival layer keeps, back to a new world's
-fn reset_survival() {
+fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..]; let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     for (let mut k: i64 = 0; k < 4; k += 1) { g_tool[k] = 0; g_edge[k] = 0; }
     g_logs = 0; g_wood_taken = 0;
     g_warm = WARM_MAX; g_bank = 0; g_wnext = 0; g_wet_until = 0; g_breath = 600; g_rate = 0; g_where = 0;
@@ -96,10 +96,10 @@ fn reset_survival() {
     g_hurt_t = 0; g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_home = 0; g_deaths = 0; g_slept = 0; g_blows = 0; g_blow_min = 9999; g_swing_t = 0; g_kills = 0; g_msg_t = 0;
     for (let mut b: i64 = 0; b < NBD; b += 1) { g_bd_on[b] = 0; }
-    for (let mut i: i64 = 0; i < 192; i += 1) { g_bd_n[i] = 0; g_bd_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 192; i += 1) { bd_n[i] = 0; bd_i[i] = 0; }
     for (let mut i: i64 = 0; i < NF; i += 1) { g_f_k[i] = 0; }
     for (let mut i: i64 = 0; i < NCR; i += 1) { g_cr_on[i] = 0; }
-    for (let mut i: i64 = 0; i < 256; i += 1) { g_cr_n[i] = 0; g_cr_id[i] = 0; }
+    for (let mut i: i64 = 0; i < 256; i += 1) { cr_n[i] = 0; cr_i[i] = 0; }
     for (let mut i: i64 = 0; i < 16; i += 1) { g_dr_on[i] = 0; }
     for (let mut i: i64 = 0; i < 8; i += 1) { g_gh_on[i] = 0; }
     g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;

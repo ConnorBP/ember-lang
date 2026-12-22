@@ -69,16 +69,16 @@ fn pos_slot(p: i64) -> i64 {
     let row: i64 = q / 8;
     return (2 - row) * 8 + (q % 8);
 }
-fn pos_id(p: i64) -> i64 {
-    if (pos_is_crate(p)) { return g_cr_id[g_bag_crate * 16 + p]; }
+fn pos_id(p: i64) -> i64 { let cr_i: i64[] = g_cr_id[..];
+    if (pos_is_crate(p)) { return cr_i[g_bag_crate * 16 + p]; }
     return g_inv_id[pos_slot(p)];
 }
-fn pos_n(p: i64) -> i64 {
-    if (pos_is_crate(p)) { return g_cr_n[g_bag_crate * 16 + p]; }
+fn pos_n(p: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
+    if (pos_is_crate(p)) { return cr_n[g_bag_crate * 16 + p]; }
     return g_inv_n[pos_slot(p)];
 }
-fn pos_set(p: i64, id: i64, n: i64) {
-    if (pos_is_crate(p)) { g_cr_id[g_bag_crate * 16 + p] = n > 0 ? id : 0; g_cr_n[g_bag_crate * 16 + p] = n; }
+fn pos_set(p: i64, id: i64, n: i64) { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
+    if (pos_is_crate(p)) { cr_i[g_bag_crate * 16 + p] = n > 0 ? id : 0; cr_n[g_bag_crate * 16 + p] = n; }
     else { let s: i64 = pos_slot(p); g_inv_id[s] = n > 0 ? id : 0; g_inv_n[s] = n; }
 }
 // A: lift a stack, or put it down (merging alike, else swapping)

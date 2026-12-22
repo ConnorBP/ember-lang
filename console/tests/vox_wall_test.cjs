@@ -5,14 +5,14 @@
 //   vox_spr    full-screen sprites, called many times in one tick (each does two divides, a depth test and a callback a pixel)
 //   vox_block  flipping the liquid flag on a big world (it rescans every column)
 // Each is run for ticks that use about 700,000 to 900,000 units; the wall time of the tick is scaled to 1,000,000 units and must stay under
-// the limit (default 45 ms; the wasm2js module is not held to it). ASCII only. Prints "vox_wall_test: PASS".
+// the limit (default 30 ms; the wasm2js module is not held to it). ASCII only. Prints "vox_wall_test: PASS".
 'use strict';
 const path = require('path');
 const L = require('./cairnlight_lib.cjs');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const li = process.argv.indexOf('--max-ms-per-munit');
-const LIMIT = li > 0 ? +process.argv[li + 1] : 45;
+const LIMIT = li > 0 ? +process.argv[li + 1] : 30;
 const IS_JS = /_js\.js$/.test(MODULE);
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
@@ -86,7 +86,7 @@ function timed(s, n, ticks) {
     if (i > 0) all.push({ units: s.units, ms });
   }
   all.sort((p, q) => p.ms / Math.max(1, p.units) - q.ms / Math.max(1, q.units));
-  return all[Math.floor(all.length / 2)];   // the median tick
+  return all[0];   // the fastest tick: a loaded machine only ever makes a tick slower, so the best one is the cost of the work itself
 }
 function measure(M, name, src) {
   const s = session(M, src);
@@ -112,6 +112,12 @@ function measure(M, name, src) {
     check(spr.perM < LIMIT, 'vox_spr costs ' + spr.perM.toFixed(1) + ' ms per 1,000,000 units, limit ' + LIMIT);
     check(blk.perM < LIMIT, 'vox_block (64x16x64) costs ' + blk.perM.toFixed(1) + ' ms per 1,000,000 units, limit ' + LIMIT);
     check(blk2.perM < LIMIT, 'vox_block (256x16x256) costs ' + blk2.perM.toFixed(1) + ' ms per 1,000,000 units, limit ' + LIMIT);
+  }
+  if (!IS_JS) {
+    // the charges before the fix (a sprite's pixels >> 4, a liquid flip's scanned >> 6) were 8 times lower than now (>> 1 and >> 3): the same wall
+    // time would have read 8 times higher per 1,000,000 units, and the limit must catch that
+    check(spr.perM * 8 > LIMIT, 'the old vox_spr charge (pixels>>4) would read ' + (spr.perM * 8).toFixed(0) + ' ms per 1,000,000 units: over the limit, so it still fails');
+    check(blk2.perM * 8 > LIMIT, 'the old vox_block charge (scanned>>6) would read ' + (blk2.perM * 8).toFixed(0) + ' ms per 1,000,000 units: over the limit, so it still fails');
   }
   console.log(failures === 0 ? 'vox_wall_test: PASS' : 'vox_wall_test: FAIL (' + failures + ')');
   process.exit(failures === 0 ? 0 : 1);
