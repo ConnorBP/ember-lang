@@ -2195,3 +2195,31 @@ is a fairy (user, 2026-12-19).
 - **Corrected in the docs:** plan 2.2's H2 row (the stuck spear replaces the 18-tick window and the strike from behind; the six guard numbers await the user's sign-off), plan 8.9's part list, plan 16's m shard 7 note, the route (5,216), s4 and s5 (3,633 and 3,634 at round 6), and L4unsafe I5 (130 of 130).
 - **Honest status:** step 2a is NOT done. Seen this round in default mode: parts a to m and o and s0 to s5 PASS, part n FAIL (1, the L4 call).
 
+
+**Romi's Castle: playtests 2 and 3 on the ANS13 (2026-12-21) and the device-draft line.**
+
+The user's decisions after playtest 2 are recorded verbatim in TODO and plan 16:
+- the ending is The Throne;
+- keys are added without redesigning rooms, with padlocks only where a key really opens something;
+- the Glasskey door stays as the game-2 link, with no padlock and a balcony reward;
+- the guard's mash-then-rest case is accepted.
+
+Playtest 3 showed the draft fails the player on clarity:
+- The build ends after two gifts and six stars with no notice; the star count read 5.
+- Every visible arch looks locked and nothing opens it.
+- Key-shaped enemies stand in front of one arch.
+- Entering B2 from H1 with RIGHT held costs a heart.
+
+The fix is draft 3, built off-branch and installed on the device for the user:
+- a real key and door with a reward;
+- the Rattlepot redraw;
+- the Glasskey teaser;
+- an end-of-build card and a pause goal line;
+- a safe B2 entry.
+
+The sweeps that missed the B2 heart counted only deaths and double hits. From now on the edge sweep reports every entry that costs any heart.
+
+Order from here:
+1. Port draft 3 and the room-richness v2 rooms onto feat/romis-castle.
+2. Take L4's two-stack row and H2's west approach, which have failed two or more review rounds, to the user with renders and options.
+3. Only then run another review round.

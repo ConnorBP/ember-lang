@@ -3078,3 +3078,13 @@ Not done: part n (L4 unsafe I5, 130 of 130 cells) stays red and is the user's ca
 
 **Queued for the user (measured, nothing waived or decided):** see docs/ROADMAP.md "fix round 7". A scratch trial that makes the guard hold its post during GUARD_LAND (no step toward a Romi it cannot yet tell at) moved the L4 safe stack to tell from 46.0 px and closest landing 49.5 px in default mode and kept parts g, h, i, l and m passing, but it cut the unsafe stack's landings to 3 (the check needs 5) and left the H2 west landing hurt at seen-tell latencies 14 to 20 (12: 1 of 16, 14: 8, 16: 12, 18: 16, 20: 16), so it was not adopted.
 
+
+### Playtests 2 and 3 (2026-12-21)
+
+The decisions and the findings live in /home/connor/romi_work/playtest_1221/:
+- DECISIONS.md: the user's four answers after playtest 2, the designer defaults taken, and the build order.
+- PLAYTEST3.md: what the user hit on the combined draft, their save decoded, the renders, and the binding additions (the end-of-build card at full completion, and the B2 entry costing no heart).
+- exits.md, guard.md, keys.md: the three playtest-2 analyses with their patches.
+- /home/connor/romi_work/draft3/SPEC.md: the draft-3 spec covering the key, the Rattlepot, the Glasskey teaser, the end-of-build card, the goal line and the top exit.
+
+Round 5 (wf_47cbb570-3ca, 9.5 hours) ended in a reject: TOP-EXIT-DEATH-UNFIXED, PART-N-RED-L4-ROW-NOT-BUILT and FULL-MODE-RED, plus the majors ANSWERED-CALLS-REQUEUED, ROOM-RICHNESS-OPEN, H3-ROW-NOT-BUILT and H2-WEST-INSIDE-REACH. The next branch step is the port of draft 3, not another round on the same rooms.
