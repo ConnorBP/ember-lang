@@ -17,7 +17,7 @@
 //
 // --full adds the robustness sweep (8 seeds x 2 entry parities, waits jittered +-20 frames, 0-15 idle frames before every
 // dig / clay / valve press and a 6-24 frame reaction after every until() that had to wait, plus a late start after 900 idle
-// ticks: every run must win at the real 1,000,000-unit tick budget) and the stress case (every dirt cell dug and every gate
+// ticks: every run must win at the real 2,000,000-unit tick budget) and the stress case (every dirt cell dug and every gate
 // opened at once, 1500 ticks), checks the unit ceilings (play 720k, stress 850k), and prints the star thresholds each chamber
 // should carry in g_par3/g_par2/g_cpar3/g_cpar2: T3 = ceil60(1.5 W + 600), T2 = ceil60(3 W + 1200), C3 = max clay, C2 = C3 + 4
 // (W = worst winning run in frames); for chambers 11-30 the row must equal the g_par tables in constants.ember (the test fails on a

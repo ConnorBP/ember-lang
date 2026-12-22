@@ -494,7 +494,7 @@ function genStream(S, seed, nRows) {
   section('F. budget replay');
   for (const seed of [44, 11]) {
     const r = res[seed];
-    P.start(cartSrc, seed, true, 1000000);
+    P.start(cartSrc, seed, true, 2000000);
     let max = 0, sum = 0, n = 0; const hash = {};
     for (let t = 1; t < r.masks.length; t++) {
       P.tick(r.masks[t]);
