@@ -45,7 +45,7 @@ filter_lab measure examples/vst3_wrapper/filter_vst.ember --param Cutoff=800 --p
 ```
 
 It writes `report.md`, `plots/*.svg` (measured solid, reference dashed, log frequency, dB) and `data/*.csv`
-(frequency, measured dB and degrees, reference dB and degrees). Without `--model` no reference is drawn.
+(frequency, measured dB and degrees, reference dB and degrees). Without `--model` the reference is the flat 0 dB `thru` line and the tolerances are opened, so only the measured curve is of interest.
 
 **Spectrum forms** (`spectrum=`): `white`, `pink` (-3.01 dB/oct), `brown` (-6.02 dB/oct), `tilt:<dB/oct>`,
 `points:<Hz>/<dB>,...` (linear in dB over log frequency, flat beyond the ends), `band:<f1>-<f2>`. A spectrum is a
@@ -147,12 +147,21 @@ good one on an unrelated property is suspect.
 | Mutants of `rbj_lp_f64` | `m_nosmooth` (zipper, glide, and stability: the unsmoothed jumps blow up the DF2T state), `m_fixedsmooth` (glide at 96 kHz only), `m_blocksmooth` (blocks, zipper), `m_ratecache` (rate_change), `m_savepartial` (reload), `m_sharedstate` (channels), `m_pathsplit` (precision), `m_dc` (dc). |
 | Mutants of `onepole_tpt` / `delay8` | `m_noprewarp` (response, cutoff), `m_noflush` (denormal: with FTZ off the f32 state sticks in the subnormal range), `m_latency0` (latency). |
 
-The zipper threshold: the control's 4 ms smoothing of a 128-step host ramp measures -50 dB; the unsmoothed and
-block-rate mutants measure -41 dB; the controls use `max_db=-46`. A real filter with a longer smoothing time clears
-the default -70 dB by a wide margin.
+The zipper threshold (an open finding, to be settled at stage F1): the control's 4 ms smoothing of a 128-step host ramp
+measures -50 dB; the unsmoothed and block-rate mutants measure -41 dB; the controls use `max_db=-46`, which is fitted
+between those two. Measured on variants of the control: 5 ms gives -52 dB, 20 ms gives -63 dB, 100 ms gives -75 dB. So
+the plan's default of -70 dB is not reachable with a smoothing time of a few milliseconds under this stimulus (a 4-octave
+ramp in 128 block steps, carrier at the cutoff, where the response is steepest). The default stays at -70 as the plan
+has it, but no script tested so far meets it; F1 re-pins it against Howl's real smoothing time.
 
-Not yet proven by a mutant (built, but only exercised by the controls that pass): `cpu`, `thd` bounds (`max`/`min`),
-`cutoff type=hp`. Not built: `selfosc`, `nonosc`, `compress`, `contrast`, `alias`, the swept-sine and Welch estimators,
+An expected failure is only accepted from a real measurement: a setup or run error (unknown parameter, compile problem,
+trap, non-finite output) marks the check as an error, and an error is never excused by `expect ... FAIL`.
+
+Not yet shown to fail: `cpu`, the `thd` lower bound `min=`, `cutoff type=hp`.
+`slope` and `thd` (`ref_cubic` and `max=`) are shown to fail by negative controls in `onepole_tpt.flab` and `shaper_cubic.flab`. Known limits against the plan's rules: `stability` and `denormal` do not inspect the `save_state` blob (a filter whose
+state is f64 can sit in the subnormal range while its f32 output is zero; F1 to F4 add a blob scan), `stability` has no decay
+test, `zipper` is part (a) only, `reload` has no foreign-blob case, the selftest has no Welch, sweep or alias-floor test.
+Not built: `selfosc`, `nonosc`, `compress`, `contrast`, `alias`, the swept-sine and Welch estimators,
 noise and oscillator signals, the PNG spectrogram, listening renders and the `lint` and `design-halfband` commands.
 They arrive with the filters (stage F1 onward in the plan).
 

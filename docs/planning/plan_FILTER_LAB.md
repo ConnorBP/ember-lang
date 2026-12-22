@@ -9,7 +9,7 @@ filters. Set up a test harness where you can enter in spectrums and analyze the 
 behaving correctly and create the code in an Ember script for each filter. Then you can just drop them in place for
 use in our music system."
 
-**Tracking:** ROADMAP section "Filter Lab and Classic Filter Models (user-requested 2026-12-21)" (`docs/ROADMAP.md#L2558-L2567`) and the TODO item
+**Tracking:** ROADMAP section "Filter Lab and Classic Filter Models (user-requested 2026-12-21)" (`docs/ROADMAP.md#L2558-L2569`) and the TODO item
 "Filter Lab and Classic-Circuit Filters in Ember".
 
 ## 0. Summary

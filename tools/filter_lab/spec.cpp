@@ -2,6 +2,8 @@
 #include "lab.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -24,8 +26,9 @@ bool parse_spec_file(const std::string& path, std::vector<Directive>& out, std::
     int n = 0;
     while (std::getline(in, line)) {
         ++n;
-        auto h = line.find('#');
-        if (h != std::string::npos) line = line.substr(0, h);
+        // `#` starts a comment at the start of a line or after whitespace (`slope#2` in `expect` is not one)
+        for (std::size_t q = 0; q < line.size(); ++q)
+            if (line[q] == '#' && (q == 0 || std::isspace(static_cast<unsigned char>(line[q - 1])))) { line.resize(q); break; }
         std::istringstream ss(line);
         std::vector<std::string> tok;
         std::string t;

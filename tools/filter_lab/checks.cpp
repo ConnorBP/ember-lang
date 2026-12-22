@@ -3,7 +3,9 @@
 #include "lab.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 
@@ -178,7 +180,14 @@ void add(CheckResult& r, bool pass, const std::string& label, const std::string&
     r.points.push_back(p);
     if (!pass) r.pass = false;
 }
-void fail(CheckResult& r, const std::string& label, const std::string& why) { add(r, false, label, why, ""); }
+// A setup or run error (bad key, compile problem, trap, non-finite output): the check is marked errored, which no
+// `expect FAIL` can excuse.
+void fail(CheckResult& r, const std::string& label, const std::string& why) {
+    add(r, false, label, "ERROR: " + why, "");
+    r.errored = true;
+}
+// A measurement that found the filter wrong (a legitimate FAIL).
+void fail_meas(CheckResult& r, const std::string& label, const std::string& why) { add(r, false, label, why, ""); }
 
 std::unique_ptr<Model> model_for(const SpecCtx& c, const Directive& d, std::string& err) {
     std::string spec = d.has("against") ? d.get("against") : c.model_spec;
@@ -290,7 +299,7 @@ void check_cutoff(SpecCtx& c, const Directive& d, CheckResult& r) {
             const double fm = minus3db(m.curve.f, db, lp, ref_db);
             double ft;
             if (vs_set) ft = eff["cutoff"]; else ft = minus3db(m.curve.f, rdb, lp);
-            if (fm <= 0 || ft <= 0) { fail(r, label, "no -3 dB crossing found"); continue; }
+            if (fm <= 0 || ft <= 0) { fail_meas(r, label, "no -3 dB crossing found"); continue; }
             const double cents = 1200.0 * std::log2(fm / ft);
             add(r, std::abs(cents) <= tol, label, fmt("-3dB at %.3f Hz (%+.3f cents)", fm, cents),
                 fmt("%.3f Hz +/- %.3g cents (%s)", ft, tol, vs_set ? "set cutoff" : model->name().c_str()));
@@ -611,7 +620,7 @@ void check_glide(SpecCtx& c, const Directive& d, CheckResult& r) {
             if (fe >= target) { t63 = prevt + (target - prev) / std::max(fe - prev, 1e-12) * (double(i) - prevt); break; }
             prev = fe; prevt = double(i);
         }
-        if (t63 < 0) { fail(r, label, "effective cutoff never reached 63% of the step"); continue; }
+        if (t63 < 0) { fail_meas(r, label, "effective cutoff never reached 63% of the step"); continue; }
         const double meas = (t63 - double(S)) / fs * 1000.0;
         add(r, std::abs(meas / tau_ms - 1.0) <= tol, label, fmt("63%% rise %.3f ms", meas), fmt("%.3f ms +/- %.0f%%", tau_ms, tol * 100));
     }

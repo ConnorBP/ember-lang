@@ -92,10 +92,10 @@ void write_report(const std::string& dir, const std::string& title, const SpecCt
     md << "| check | file:line | expected | outcome | verdict |\n|---|---|---|---|---|\n";
     int bad = 0;
     for (auto& r : rs) {
-        const bool ok = r.pass == (r.expect == "PASS");
+        const bool ok = !r.errored && r.pass == (r.expect == "PASS");
         if (!ok) ++bad;
         md << "| " << r.name << "#" << r.index << " | " << base_of(r.file) << ":" << r.line << " | " << r.expect << " | "
-           << (r.pass ? "PASS" : "FAIL") << " | " << (ok ? "ok" : "**WRONG**") << " |\n";
+           << (r.pass ? "PASS" : "FAIL") << (r.errored ? " (error)" : "") << " | " << (ok ? "ok" : "**WRONG**") << " |\n";
     }
     md << "\n" << (bad ? "RESULT: FAIL" : "RESULT: OK") << " (" << rs.size() << " checks, " << bad << " unexpected)\n\n";
     tsv << "check\tindex\tfile\tline\texpected\tpoint_pass\tlabel\tmeasured\ttarget\n";

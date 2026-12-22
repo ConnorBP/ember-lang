@@ -1,7 +1,9 @@
 // filter_lab CLI. See docs/FILTER_LAB.md.
 #include "lab.hpp"
 
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <sstream>
@@ -27,10 +29,11 @@ static void print_results(const std::vector<CheckResult>& rs, int& bad) {
             std::printf("[%s] %s %s measured=%s target=%s\n", p.pass ? "PASS" : "FAIL", r.name.c_str(), p.label.c_str(),
                         p.measured.c_str(), p.target.c_str());
         if (!r.note.empty()) std::printf("  note: %s\n", r.note.c_str());
-        const bool ok = r.pass == (r.expect == "PASS");
+        const bool ok = !r.errored && r.pass == (r.expect == "PASS");
         if (!ok) ++bad;
         std::printf("== %s#%d (%s:%d): %s%s\n", r.name.c_str(), r.index, r.file.c_str(), r.line, r.pass ? "PASS" : "FAIL",
-                    r.expect == "FAIL" ? (ok ? " (expected FAIL: ok)" : " (expected FAIL: it PASSED)") : (ok ? "" : " (unexpected)"));
+                    r.errored ? " (ERROR: a setup or run error is never an expected failure)"
+                              : r.expect == "FAIL" ? (ok ? " (expected FAIL: ok)" : " (expected FAIL: it PASSED)") : (ok ? "" : " (unexpected)"));
     }
 }
 

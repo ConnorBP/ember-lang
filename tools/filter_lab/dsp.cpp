@@ -2,6 +2,8 @@
 #include "lab.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>

@@ -165,6 +165,7 @@ struct CheckResult {
     std::string file;
     bool pass {true};
     bool skipped {false};
+    bool errored {false};          // a setup or run error (compile, trap, bad key): never counts as an expected FAIL
     std::string expect;            // "PASS" or "FAIL"
     std::vector<Point> points;
     std::string note;
