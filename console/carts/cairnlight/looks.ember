@@ -1,0 +1,317 @@
+// CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
+// block is drawn (which texture on the sides and on top, glowing, holes), and the two world sprites (smoke and the fire column).
+// Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
+// the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
+
+// ---- the console palette of today, by job ----
+const C_VOID: i64 = 0;
+const C_NIGHT: i64 = 1;
+const C_DUSK: i64 = 2;
+const C_SLATE: i64 = 3;
+const C_STEEL: i64 = 4;
+const C_FOG: i64 = 5;
+const C_MIST: i64 = 6;
+const C_FROST: i64 = 7;
+const C_CINDER: i64 = 8;
+const C_EMBER: i64 = 9;
+const C_FLAME: i64 = 10;
+const C_BLAZE: i64 = 11;
+const C_AMBER: i64 = 12;
+const C_GLOW: i64 = 13;
+const C_SPARK: i64 = 14;
+const C_TIDE: i64 = 15;
+// jobs: the cairnfire's hottest colour (it moves with the palette), text, outline, the pointed-at block
+const C_CAIRNFIRE: i64 = 14;
+const C_TEXT: i64 = 7;
+const C_TEXT_SHADOW: i64 = 0;
+const C_DIM: i64 = 5;
+const C_OUTLINE: i64 = 7;
+const C_ACCENT: i64 = 12;
+const C_GOOD: i64 = 13;
+const C_PANEL: i64 = 1;
+
+// ---- sky: [day, dusk, night] colours overhead and at the horizon ----
+const SKY_HIGH: i64[3] = [6, 11, 1];
+const SKY_LOW: i64[3] = [7, 12, 2];
+
+// ---- block ids ----
+const B_AIR: i64 = 0;
+const B_TURF: i64 = 1;
+const B_LOAM: i64 = 2;
+const B_SLATE: i64 = 3;
+const B_SAND: i64 = 4;
+const B_WATER: i64 = 5;
+const B_WOOD: i64 = 6;
+const B_LEAF: i64 = 7;
+const B_STONE: i64 = 8;     // emberstone
+const B_CAIRN: i64 = 9;     // cairnstone: cannot be broken
+const B_FIRE: i64 = 10;     // cairnfire
+const B_KEEL: i64 = 11;     // the bottom layer: cannot be broken
+
+// ---- textures (0..95): the slot each block uses ----
+const T_TURF_TOP: i64 = 0;
+const T_TURF_SIDE: i64 = 1;
+const T_LOAM: i64 = 2;
+const T_SLATE: i64 = 3;
+const T_SAND: i64 = 4;
+const T_WATER: i64 = 5;
+const T_WOOD_SIDE: i64 = 6;
+const T_WOOD_TOP: i64 = 7;
+const T_LEAF: i64 = 8;
+const T_STONE: i64 = 9;
+const T_CAIRN_SIDE: i64 = 10;
+const T_CAIRN_TOP: i64 = 11;
+const T_FIRE: i64 = 12;
+const T_KEEL: i64 = 13;
+
+// the texture a block shows on its side, for a dropped item (vox_spr draws 64 + texture)
+fn side_tex(id: i64) -> i64 {
+    if (id == B_TURF) { return T_TURF_SIDE; }
+    if (id == B_LOAM) { return T_LOAM; }
+    if (id == B_SLATE) { return T_SLATE; }
+    if (id == B_SAND) { return T_SAND; }
+    if (id == B_WATER) { return T_WATER; }
+    if (id == B_WOOD) { return T_WOOD_SIDE; }
+    if (id == B_LEAF) { return T_LEAF; }
+    if (id == B_STONE) { return T_STONE; }
+    if (id == B_CAIRN) { return T_CAIRN_SIDE; }
+    if (id == B_FIRE) { return T_FIRE; }
+    return T_KEEL;
+}
+
+fn load_textures_a() {
+    vox_tex(r"""
+        55655555
+        55555455
+        45555565
+        55655555
+        55555545
+        65555555
+        55545655
+        55555555
+    """, T_TURF_TOP);
+    vox_tex(r"""
+        56545655
+        45554545
+        99a99899
+        98999a99
+        99899989
+        a9999989
+        99899a99
+        89999899
+    """, T_TURF_SIDE);
+    vox_tex(r"""
+        99a99899
+        98999a99
+        99899989
+        a9999989
+        99899a99
+        89a99899
+        99989999
+        98999a98
+    """, T_LOAM);
+    vox_tex(r"""
+        33334333
+        33333332
+        44333343
+        33233333
+        33333433
+        23333333
+        33343333
+        34333332
+    """, T_SLATE);
+    vox_tex(r"""
+        ddddcddd
+        dcddddcd
+        dddddddd
+        ddcddddd
+        dddddcdd
+        cddddddd
+        dddcdddd
+        dddddddc
+    """, T_SAND);
+    vox_tex(r"""
+        ffff6fff
+        ffffffff
+        f6ffffff
+        fffffff6
+        ffff66ff
+        ffffffff
+        6fffffff
+        ffffff6f
+    """, T_WATER);
+    vox_tex(r"""
+        43443449
+        43443439
+        44434449
+        34443448
+        43443449
+        43343439
+        44443449
+        43444438
+    """, T_WOOD_SIDE);
+    vox_tex(r"""
+        44444444
+        4cccccc4
+        4c4444c4
+        4c4cc4c4
+        4c4cc4c4
+        4c4444c4
+        4cccccc4
+        44444444
+    """, T_WOOD_TOP);
+}
+
+fn load_textures_b() {
+    vox_tex(r"""
+        ab.aabab
+        aa9ba.aa
+        .aabaa9a
+        aba.aaab
+        ab.aab.a
+        9aabaaab
+        aa.9aaba
+        ba.aab.a
+    """, T_LEAF);
+    vox_tex(r"""
+        33343333
+        33cc3334
+        4cedc333
+        33cc3333
+        2233ce3c
+        333cdc33
+        3343c3c3
+        33333233
+    """, T_STONE);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, T_CAIRN_SIDE);
+    vox_tex(r"""
+        55555555
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        55555555
+    """, T_CAIRN_TOP);
+    vox_tex(r"""
+        cdeeeedc
+        deeeeeed
+        eeedeeee
+        eeeeeeee
+        eedeeeee
+        eeeeeede
+        deeeeeee
+        cdeeeedc
+    """, T_FIRE);
+    vox_tex(r"""
+        22212222
+        22222221
+        12222222
+        22232222
+        22222122
+        22222222
+        32222221
+        22122222
+    """, T_KEEL);
+}
+
+// a block: texture on the four sides, texture on top, flags (1 liquid, 2 glowing, 4 holes, 8 not a target)
+fn load_blocks() {
+    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 0);
+    vox_block(B_LOAM, T_LOAM, T_LOAM, 0);
+    vox_block(B_SLATE, T_SLATE, T_SLATE, 0);
+    vox_block(B_SAND, T_SAND, T_SAND, 0);
+    vox_block(B_WATER, T_WATER, T_WATER, 1);
+    vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
+    vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
+    vox_block(B_STONE, T_STONE, T_STONE, 2);
+    vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
+    vox_block(B_FIRE, T_FIRE, T_FIRE, 2);
+    vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
+}
+
+fn load_sprites() {
+    // sprite 1: smoke, drawn by vox_spr flag 4 (only where the view shows sky, so it is seen from across the island)
+    sprite(r"""
+        ..5.........
+        ...4.5......
+        ....5.5.....
+        .......5.5.5
+        ......4.5...
+        .....5.4.5..
+        ..5.5.5.5.5.
+        ...4.5.5.4..
+        ....5.5.5...
+        ...5.5.4....
+        ..5.4.4.4...
+        ...5.5.5....
+        ..5.5.5.5...
+        ...5.4.5.5..
+        ....4...5...
+        ...5.5.5.4..
+        ......5.5...
+        .....4.4.5..
+        ......4.4...
+        .....5.4.4..
+        ....4.5.5...
+        .....5.4....
+        ......4.....
+        .....5.5....
+        ....4.......
+        .....5......
+        ....4.4.....
+        .......4....
+    """, 1);
+    // sprite 2: the cairnfire's column of flame
+    sprite(r"""
+        ......c.c.....
+        .....a.d.a....
+        ......c.d.c...
+        .....a.d.d.a..
+        ......c.d.c...
+        ...aacdddcaa..
+        ...aacdddcaa..
+        .aaccdddccaa..
+        .aaccdddccaa..
+        .aaccdddccaa..
+        .bbccdddddccbb
+        .bbcceeeeeccbb
+        ..bbcceeeeeccb
+        ..bbcceeeeeccb
+        ..bbcceeeeeccb
+        .bbcceeeeeccbb
+        .bbddeeeeeddbb
+        bbddeeeeeddbb.
+        bbddeeeeeddbb.
+        bbddeeeeeddbb.
+        .bbddeeeeeddbb
+        .bbddeeeeeddbb
+        ..bbddeeeddbb.
+        ...bbddeeeddbb
+        ...bbddeeeddbb
+        ...bbdeeedbb..
+        ...bbdeeedbb..
+        bbbddeeeeeddbb
+        bbddeeeeeddbb.
+        .bbddeeeddbb..
+        ..bbdeeedbb...
+        ....bdeeedb...
+    """, 2);
+}
+
+fn load_looks() {
+    load_textures_a();
+    load_textures_b();
+    load_blocks();
+    load_sprites();
+}

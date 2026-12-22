@@ -1,0 +1,221 @@
+// CAIRNLIGHT - the satchel, mining, placing and the blocks that fly to you. Every block mined ends up in the satchel, in the air
+// on its way, or (when the satchel is full) stays lying where it fell, so blocks are conserved: mined = carried + placed + lying.
+// The cairn and the keel cannot be broken, so the world cannot be dug away from under the goal. An emptied cell next to water, or
+// under it, fills with water, so you can wall water out and dig a dry hole.
+
+const NSLOT: i64 = 8;
+const STACK: i64 = 50;
+const NITEM: i64 = 8;
+
+// ticks of holding to break a block; 0 = cannot be broken
+fn hardness(id: i64) -> i64 {
+    if (id == B_TURF) { return 36; }
+    if (id == B_LOAM) { return 24; }
+    if (id == B_SAND) { return 18; }
+    if (id == B_SLATE) { return 110; }
+    if (id == B_WOOD) { return 80; }
+    if (id == B_LEAF) { return 12; }
+    if (id == B_STONE) { return 100; }
+    return 0;
+}
+// what a broken block leaves
+fn drop_of(id: i64) -> i64 {
+    if (id == B_TURF) { return B_LOAM; }
+    return id;
+}
+
+// ---- the satchel ----
+fn inv_room(id: i64) -> bool {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] == 0 || (g_inv_id[i] == id && g_inv_n[i] < STACK)) { return true; }
+    }
+    return false;
+}
+fn inv_add(id: i64) -> bool {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] > 0 && g_inv_id[i] == id && g_inv_n[i] < STACK) {
+            g_inv_n[i] += 1;
+            inv_taken(id);
+            return true;
+        }
+    }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] == 0) {
+            g_inv_id[i] = id;
+            g_inv_n[i] = 1;
+            inv_taken(id);
+            return true;
+        }
+    }
+    return false;
+}
+fn inv_taken(id: i64) {
+    g_n_picked += 1;
+    if (id == B_LOAM) { g_loam_taken += 1; }
+    if (id == B_STONE) { g_stone_taken += 1; }
+}
+fn inv_count(id: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] > 0 && g_inv_id[i] == id) { n += g_inv_n[i]; }
+    }
+    return n;
+}
+fn inv_total() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; }
+    return n;
+}
+fn items_flying() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
+    return n;
+}
+
+// ---- items ----
+fn item_free() -> i64 {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == 0) { return i; } }
+    return 0 - 1;
+}
+fn items_tick() {
+    let tx: i64 = g_px;
+    let ty: i64 = g_py + 190;
+    let tz: i64 = g_pz;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        if (g_it_id[i] != 0) {
+            g_it_t[i] += 1;
+            if (g_it_t[i] < 10) {
+                g_it_y[i] += 5;
+            } else {
+                g_it_x[i] += (tx - g_it_x[i]) / 5;
+                g_it_y[i] += (ty - g_it_y[i]) / 5;
+                g_it_z[i] += (tz - g_it_z[i]) / 5;
+                let ex: i64 = tx - g_it_x[i];
+                let ey: i64 = ty - g_it_y[i];
+                let ez: i64 = tz - g_it_z[i];
+                if (ex * ex + ey * ey + ez * ez < 150 * 150) {
+                    if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
+                }
+            }
+        }
+    }
+}
+fn items_draw() {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        if (g_it_id[i] != 0) {
+            vox_at(g_it_x[i], g_it_y[i] - 40, g_it_z[i]);
+            vox_spr(64 + side_tex(g_it_id[i]), 72, 72, 0);
+        }
+    }
+}
+
+// ---- breaking a block ----
+fn water_beside(x: i64, y: i64, z: i64) -> bool {
+    return vox_get(x - 1, y, z) == B_WATER || vox_get(x + 1, y, z) == B_WATER || vox_get(x, y, z - 1) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y + 1, z) == B_WATER;
+}
+
+fn break_block(c: i64) {
+    let x: i64 = c & 255;
+    let y: i64 = (c >> 8) & 255;
+    let z: i64 = (c >> 16) & 255;
+    let id: i64 = vox_get(x, y, z);
+    if (hardness(id) == 0) { return; }
+    let d: i64 = drop_of(id);
+    let slot: i64 = item_free();
+    if (slot < 0 && !inv_room(d)) { return; }       // nowhere to put it: the block stays
+    vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+    g_n_mined += 1;
+    g_mine_acts += 1;
+    if (slot >= 0) {
+        g_it_id[slot] = d;
+        g_it_x[slot] = x * 256 + 128;
+        g_it_y[slot] = y * 256 + 100;
+        g_it_z[slot] = z * 256 + 128;
+        g_it_t[slot] = 0;
+    } else {
+        inv_add(d);
+    }
+    sfx_break();
+}
+
+// one tick of mining: hit is this tick's pick, held is the mine button
+fn mine_tick(held: bool) {
+    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    let id: i64 = c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let need: i64 = hardness(id);
+    if (!held || c < 0 || need == 0) {
+        g_mprog = 0;
+        g_mcell = c;
+        return;
+    }
+    if (c != g_mcell) { g_mprog = 0; g_mcell = c; }
+    g_mprog += 1;
+    if ((g_mprog & 7) == 1) { sfx_chip(); }
+    if (g_mprog >= need) {
+        break_block(c);
+        g_mprog = 0;
+    }
+}
+
+// the crack stage for the outline, 0..8
+fn crack_stage() -> i64 {
+    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    if (c < 0 || c != g_mcell || g_mprog == 0) { return 0; }
+    let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let need: i64 = hardness(id);
+    if (need == 0) { return 0; }
+    return min_i64(8, (g_mprog * 9) / need);
+}
+
+// ---- placing a block ----
+fn face_dx(f: i64) -> i64 { if (f == 0) { return 0 - 1; } if (f == 1) { return 1; } return 0; }
+fn face_dy(f: i64) -> i64 { if (f == 2) { return 0 - 1; } if (f == 3) { return 1; } return 0; }
+fn face_dz(f: i64) -> i64 { if (f == 4) { return 0 - 1; } if (f == 5) { return 1; } return 0; }
+
+// does the cell (x, y, z) overlap the body?
+fn cell_hits_body(x: i64, y: i64, z: i64) -> bool {
+    return x * 256 < g_px + HW + 1 && x * 256 + 256 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z * 256 < g_pz + HW + 1 && z * 256 + 256 > g_pz - HW;
+}
+
+// where a block would go: the cell in front of the pointed face, or -1 when it cannot go there
+fn place_target() -> i64 {
+    if (g_hit < 0) { return 0 - 1; }
+    let c: i64 = g_hit & 0xffffff;
+    let f: i64 = g_hit >> 24;
+    let nx: i64 = (c & 255) + face_dx(f);
+    let ny: i64 = ((c >> 8) & 255) + face_dy(f);
+    let nz: i64 = ((c >> 16) & 255) + face_dz(f);
+    if (nx < 0 || nx >= WX || nz < 0 || nz >= WZ || ny < 1 || ny > WY - 5) { return 0 - 1; }
+    let there: i64 = vox_get(nx, ny, nz);
+    if (there != B_AIR && there != B_WATER) { return 0 - 1; }
+    if (cell_hits_body(nx, ny, nz)) { return 0 - 1; }
+    return cell(nx, ny, nz);
+}
+
+fn place_block() -> bool {
+    if (g_inv_n[g_sel] <= 0) { return false; }
+    let t: i64 = place_target();
+    if (t < 0) { return false; }
+    let id: i64 = g_inv_id[g_sel];
+    let x: i64 = t & 255;
+    let y: i64 = (t >> 8) & 255;
+    let z: i64 = (t >> 16) & 255;
+    vox_set(x, y, z, id);
+    g_inv_n[g_sel] -= 1;
+    g_n_placed += 1;
+    g_place_acts += 1;
+    sfx_place();
+    if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
+    return true;
+}
+
+fn place_tick(held: bool, pressed: bool) {
+    if (g_place_t > 0) { g_place_t -= 1; }
+    if (pressed) { if (place_block()) { g_place_t = 16; } else { g_place_t = 0; } }
+    else if (held && g_place_t == 0) { if (place_block()) { g_place_t = 10; } }
+    if (!held) { g_place_t = 0; }
+}
+
+fn select_slot(d: i64) {
+    g_sel = (g_sel + d + NSLOT) % NSLOT;
+}

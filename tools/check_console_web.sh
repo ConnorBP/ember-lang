@@ -241,6 +241,24 @@ wave2_updraft() {
   return "$sub_rc"
 }
 
+wave2_cairnlight() {
+  local sub_rc=0 t_cl=$SECONDS
+  # cairnlight_test: the first playable slice of the block game: the island builds inside the unit budget and is the same world every time,
+  # a land way and a shorter swimming way to the cave, walk / mine / place, the goal marker, and a bot that finishes the whole goal with real
+  # button masks and stick axes, a long random-input run (body never in a block or outside the world, blocks conserved, no trap), and ten
+  # controls (a deliberately broken cart per check) that must fail; then the quick part again on the wasm2js module, whose world hash and frame
+  # hashes must equal the wasm module's
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { tail -20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
+  local hw hj
+  hw=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_wasm.log" || true); hj=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_js.log" || true)
+  if [ -z "$hw" ] || [ "$hw" != "$hj" ]; then echo "::error::cairnlight frame hashes differ between wasm and wasm2js ($hw / $hj)"; sub_rc=1; fi
+  echo "== cairnlight_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -329,7 +347,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_cairnlight wave2_scoreboards wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.

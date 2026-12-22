@@ -1,0 +1,302 @@
+// CAIRNLIGHT - the island. One fixed hand-checked island, the same for everyone, built in stages so no tick goes past its budget
+// (the web runs the cart on an interpreter): the world first (vox_new, the keel and the slate below), then rows of columns
+// (a height from value noise plus authored shapes, then soil, turf or sand, water), then the authored places, the cave, the trees.
+// Only integers are used. The world lives in the console (vox_*), never in the cart.
+
+global g_cur_m: i64 = 0;                // the second noise of the column being built (the bare-earth patches use it)
+const ROWS_PER: i64 = 4;
+const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
+const GEN_FEATURES: i64 = 9;
+const GEN_TOTAL: i64 = 1 + GEN_ROWS + GEN_FEATURES;   // stage 0 (new world), the rows, the features
+
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+
+// value noise on a lattice of 2^s blocks, bilinear; the table is w points wide; the result is 0..255
+fn noise(a: i64[], w: i64, s: i64, x: i64, z: i64) -> i64 {
+    let m: i64 = (1 << s) - 1;
+    let i: i64 = (z >> s) * w + (x >> s);
+    let fx: i64 = x & m;
+    let fz: i64 = z & m;
+    let t: i64 = a[i] * (m + 1 - fx) + a[i + 1] * fx;
+    let b: i64 = a[i + w] * (m + 1 - fx) + a[i + w + 1] * fx;
+    return (t * (m + 1 - fz) + b * fz) >> (2 * s);
+}
+
+fn near2(x: i64, z: i64, cx: i64, cz: i64, r: i64) -> bool {
+    let dx: i64 = x - cx;
+    let dz: i64 = z - cz;
+    return dx * dx + dz * dz < r * r;
+}
+
+// a smooth hill: height * (r^2 - d^2) / r^2 inside radius r
+fn dome(dx: i64, dz: i64, r: i64, hgt: i64) -> i64 {
+    let d2: i64 = dx * dx + dz * dz;
+    let r2: i64 = r * r;
+    if (d2 >= r2) { return 0; }
+    return (hgt * (r2 - d2)) / r2;
+}
+
+// ground that is GROUND inside radius r and fades into h over w blocks outside it (by the square of the distance)
+fn flat(h: i64, x: i64, z: i64, cx0: i64, cz0: i64, r: i64, w: i64) -> i64 {
+    let dx: i64 = x - cx0;
+    let dz: i64 = z - cz0;
+    let d2: i64 = dx * dx + dz * dz;
+    if (d2 <= r * r) { return GROUND; }
+    if (d2 >= (r + w) * (r + w)) { return h; }
+    return GROUND + ((h - GROUND) * (d2 - r * r)) / ((r + w) * (r + w) - r * r);
+}
+
+// the lake ellipse (8 blocks across to either side, 24 to the north and south): below 36864 inside, below 47500 on the shore ring
+fn lake_e(x: i64, z: i64) -> i64 {
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    return lx * lx * 576 + lz * lz * 64;
+}
+
+// the height of the column at (x, z): the top solid cell is h - 1 and a body stands at y = h
+fn height_at(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
+    let dx: i64 = x - 64;
+    let dz: i64 = z - 64;
+    let r2: i64 = dx * dx + dz * dz;
+    let mut h: i64 = GROUND;
+    if (r2 > 1600) { h = GROUND - (r2 - 1600) / 400; }
+    g_cur_m = noise(gb, 18, 3, x, z);
+    h += (noise(ga, 10, 4, x, z) - 128) / 50 + (g_cur_m - 128) / 100;
+    if (x >= KNOLL_X - 10 && x <= KNOLL_X + 10 && z >= KNOLL_Z - 10 && z <= KNOLL_Z + 10) { h += dome(x - KNOLL_X, z - KNOLL_Z, 10, 12); }
+    if (x >= 92 && x <= 122 && z >= 69 && z <= 99) { h += dome(x - 107, z - 84, 15, 16); }
+    if (x >= 36 && x <= 80 && z <= 48) { h += dome(x - 58, z - 26, 22, 20); }
+    if (x <= 36 && z >= 62 && z <= 86) { h += dome(x - 24, z - 74, 12, 7); }
+    if (x <= 31 && z >= 31 && z <= 49) { h += dome(x - 22, z - 40, 9, 5); }
+    // the authored flat ground, blended into the land around it: the cairn, the giant tree, the hut, the standing stones, and
+    // the shore in front of the cave (which ends in a cliff on purpose)
+    if (x >= 41 && x <= 111 && z >= 53 && z <= 93) {
+        h = flat(h, x, z, CX, CZ, 9, 8);
+        h = flat(h, x, z, GIANT_X, GIANT_Z, 5, 4);
+        h = flat(h, x, z, HUT_X, HUT_Z, 5, 4);
+        h = flat(h, x, z, STONES_X, STONES_Z, 4, 3);
+        if (near2(x, z, MX - 1, MZ, 6)) { h = GROUND; }
+    }
+    let e: i64 = lake_e(x, z);
+    if (e < 36864) { h = 12 - ((36864 - e) * 3) / 36864; }
+    else if (e < 47500) { h = min_i64(h, LAKE_TOP); }
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    if (lx * lx + lz * lz < 6) { h = GROUND; }     // the islet
+    return clamp_i64(h, 7, 44);
+}
+
+// soil, turf or sand and water for one column of height h
+fn gen_column(x: i64, z: i64, h: i64) {
+    let top: i64 = h - 1;
+    if (top - 3 >= 6) { vox_box(cell(x, 6, z), cell(x, top - 3, z), B_SLATE, 0 - 1); }
+    let lo: i64 = max_i64(6, top - 2);
+    if (top - 1 >= lo) { vox_box(cell(x, lo, z), cell(x, top - 1, z), B_LOAM, 0 - 1); }
+    if (h <= LAKE_TOP) { vox_set(x, top, z, B_SAND); }
+    else if (g_cur_m > 172) { vox_set(x, top, z, B_LOAM); }
+    else { vox_set(x, top, z, B_TURF); }
+    if (lake_e(x, z) < 36864 && h < LAKE_TOP) { vox_box(cell(x, h, z), cell(x, LAKE_TOP - 1, z), B_WATER, 0 - 1); }
+    else if (h < SEA) { vox_box(cell(x, h, z), cell(x, SEA - 1, z), B_WATER, 0 - 1); }
+}
+
+// the highest solid (not air) cell of a column below the sky, searching down from y0; -1 when none
+fn top_cell(x: i64, z: i64, y0: i64) -> i64 {
+    let mut y: i64 = y0;
+    while (y > 0 && vox_get(x, y, z) == 0) { y -= 1; }
+    return y;
+}
+
+fn gen_rows(row0: i64) {
+    let ga: i64[] = g_na[..];
+    let gb: i64[] = g_nb[..];
+    let mut x: i64 = row0;
+    while (x < row0 + ROWS_PER && x < WX) {
+        for (let mut z: i64 = 0; z < WZ; z += 1) { gen_column(x, z, height_at(x, z, ga, gb)); }
+        x += 1;
+    }
+}
+
+fn build_cairn() {
+    vox_box(cell(CX - 1, GROUND, CZ - 1), cell(CX + 1, GROUND + 3, CZ + 1), B_CAIRN, 0 - 1);
+    vox_box(cell(CX - 1, BOWL_Y, CZ - 1), cell(CX + 1, BOWL_Y, CZ + 1), B_CAIRN, 0 - 1);
+    vox_set(CX, BOWL_Y, CZ, B_AIR);
+    // a fallen wall beside it
+    vox_box(cell(CX + 5, GROUND, CZ + 4), cell(CX + 8, GROUND, CZ + 4), B_CAIRN, 0 - 1);
+    vox_box(cell(CX + 5, GROUND + 1, CZ + 4), cell(CX + 6, GROUND + 1, CZ + 4), B_CAIRN, 0 - 1);
+    vox_set(CX + 5, GROUND + 2, CZ + 4, B_CAIRN);
+    vox_box(cell(CX + 8, GROUND, CZ + 5), cell(CX + 9, GROUND, CZ + 6), B_SLATE, 0 - 1);
+    vox_box(cell(CX - 6, GROUND, CZ + 3), cell(CX - 5, GROUND, CZ + 3), B_CAIRN, 0 - 1);
+    vox_set(CX - 6, GROUND + 1, CZ + 3, B_CAIRN);
+}
+
+fn build_hut() {
+    vox_box(cell(HUT_X - 2, GROUND, HUT_Z - 2), cell(HUT_X + 2, GROUND + 2, HUT_Z + 2), B_SLATE, 0 - 1);
+    vox_box(cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X + 1, GROUND + 2, HUT_Z + 1), B_AIR, 0 - 1);
+    vox_box(cell(HUT_X + 1, GROUND, HUT_Z + 2), cell(HUT_X + 1, GROUND + 1, HUT_Z + 2), B_AIR, 0 - 1);   // the doorway
+    // the roofless walls are broken: knock out some of the top layer
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let hx: i64 = HUT_X - 2 + i;
+        if ((hash2(hx, 11) & 3) == 0) { vox_set(hx, GROUND + 2, HUT_Z - 2, B_AIR); }
+        if ((hash2(hx, 12) & 3) == 0) { vox_set(hx, GROUND + 2, HUT_Z + 2, B_AIR); }
+        if ((hash2(hx, 13) & 3) == 0 && i != 1) { vox_set(HUT_X - 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+        if ((hash2(hx, 14) & 3) == 0) { vox_set(HUT_X + 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+    }
+    // the cache: twelve slate blocks stacked in the far corner
+    vox_box(cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X, GROUND + 1, HUT_Z + 1), B_SLATE, 0 - 1);
+}
+
+fn build_giant() {
+    vox_box(cell(GIANT_X - 1, GROUND, GIANT_Z - 1), cell(GIANT_X + 1, GROUND + 8, GIANT_Z + 1), B_WOOD, 0 - 1);
+    vox_box(cell(GIANT_X, GROUND, GIANT_Z), cell(GIANT_X, GROUND + 7, GIANT_Z), B_AIR, 0 - 1);
+    vox_box(cell(GIANT_X, GROUND, GIANT_Z + 1), cell(GIANT_X, GROUND + 1, GIANT_Z + 1), B_AIR, 0 - 1);   // the opening
+    vox_ball(cell(GIANT_X, GROUND + 10, GIANT_Z), 20, B_LEAF, 0);
+    // roots
+    vox_set(GIANT_X - 2, GROUND, GIANT_Z, B_WOOD);
+    vox_set(GIANT_X + 2, GROUND, GIANT_Z - 1, B_WOOD);
+    vox_set(GIANT_X + 2, GROUND, GIANT_Z + 1, B_WOOD);
+}
+
+fn build_stones() {
+    vox_box(cell(STONES_X - 1, GROUND, STONES_Z), cell(STONES_X - 1, GROUND + 2, STONES_Z), B_CAIRN, 0 - 1);
+    vox_box(cell(STONES_X + 1, GROUND, STONES_Z), cell(STONES_X + 1, GROUND + 3, STONES_Z), B_CAIRN, 0 - 1);
+    vox_box(cell(STONES_X, GROUND, STONES_Z + 2), cell(STONES_X, GROUND + 1, STONES_Z + 2), B_CAIRN, 0 - 1);
+    vox_set(STONES_X, GROUND + 3, STONES_Z, B_CAIRN);
+}
+
+fn build_jetty() {
+    // planks level with the water, broken: two gaps, and a few posts standing in the lake
+    vox_box(cell(JETTY_X + 4, LAKE_TOP - 1, JETTY_Z), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z), B_WOOD, 0 - 1);
+    vox_set(JETTY_X + 8, LAKE_TOP - 1, JETTY_Z, B_WOOD);
+    vox_set(JETTY_X + 4, LAKE_TOP - 1, JETTY_Z + 1, B_WOOD);
+    vox_box(cell(JETTY_X + 6, 12, JETTY_Z - 1), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z - 1), B_WOOD, 0 - 1);
+    vox_box(cell(JETTY_X + 9, 12, JETTY_Z + 1), cell(JETTY_X + 9, LAKE_TOP, JETTY_Z + 1), B_WOOD, 0 - 1);
+}
+
+fn build_seat() {
+    let ty: i64 = top_cell(KNOLL_X, KNOLL_Z, 40);
+    vox_box(cell(KNOLL_X - 1, ty + 1, KNOLL_Z), cell(KNOLL_X + 1, ty + 1, KNOLL_Z), B_SLATE, 0 - 1);
+    vox_box(cell(KNOLL_X - 1, ty + 1, KNOLL_Z - 1), cell(KNOLL_X + 1, ty + 2, KNOLL_Z - 1), B_SLATE, 0 - 1);
+}
+
+fn carve_cave() {
+    // the mouth is flanked by two posts of cairnstone
+    vox_box(cell(TUN_X0 - 1, GROUND, MZ - 2), cell(TUN_X0 - 1, GROUND + 2, MZ - 2), B_CAIRN, 0 - 1);
+    vox_box(cell(TUN_X0 - 1, GROUND, MZ + 2), cell(TUN_X0 - 1, GROUND + 2, MZ + 2), B_CAIRN, 0 - 1);
+    vox_box(cell(TUN_X0, GROUND, MZ - 1), cell(TUN_X1, GROUND + 2, MZ + 1), B_AIR, 0 - 1);
+    vox_box(cell(HALL_X0, GROUND, HALL_Z0), cell(HALL_X1, GROUND + 4, HALL_Z1), B_AIR, 0 - 1);
+    // two slate pillars and some low rubble make the hall less bare
+    vox_box(cell(GX - 1, GROUND, GZ - 2), cell(GX - 1, GROUND + 4, GZ - 2), B_SLATE, 0 - 1);
+    vox_box(cell(GX - 1, GROUND, GZ + 2), cell(GX - 1, GROUND + 4, GZ + 2), B_SLATE, 0 - 1);
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let bx: i64 = HALL_X0 + 1 + (hash2(i, 31) % 8);
+        let bz: i64 = HALL_Z0 + (hash2(i, 32) % 9);
+        if (!(bx == GX - 1 && (bz == GZ - 2 || bz == GZ + 2)) && !(bx >= HALL_X0 && bx <= HALL_X0 + 1 && bz >= MZ - 1 && bz <= MZ + 1)) { vox_set(bx, GROUND, bz, B_SLATE); }
+    }
+    // the shaft of daylight, in the north-east corner
+    vox_box(cell(HALL_X1 - 2, GROUND + 5, HALL_Z1 - 2), cell(HALL_X1 - 1, 46, HALL_Z1 - 1), B_AIR, 0 - 1);
+    // the veins of emberstone: near the mouth, in the hall, and the richest at the back
+    vox_box(cell(VEIN_NEAR_X, GROUND + 1, VEIN_NEAR_Z), cell(VEIN_NEAR_X + 1, GROUND + 2, VEIN_NEAR_Z), B_STONE, 0 - 1);
+    vox_box(cell(VEIN_MID_X, GROUND + 1, VEIN_MID_Z), cell(VEIN_MID_X + 1, GROUND + 2, VEIN_MID_Z), B_STONE, 0 - 1);
+    vox_box(cell(VEIN_DEEP_X, GROUND, VEIN_DEEP_Z - 1), cell(VEIN_DEEP_X, GROUND + 2, VEIN_DEEP_Z + 1), B_STONE, 0 - 1);
+    vox_set(HALL_X0 + 3, GROUND + 4, HALL_Z0 - 1, B_STONE);
+    vox_set(HALL_X1 + 1, GROUND + 3, HALL_Z0 + 2, B_STONE);
+}
+
+// a two-wide ribbon of sand laid over the turf from (x0, z0) to (x1, z1): the worn ways between the places
+fn path_seg(x0: i64, z0: i64, x1: i64, z1: i64) {
+    let dx: i64 = x1 - x0;
+    let dz: i64 = z1 - z0;
+    let n: i64 = max_i64(abs_i64(dx), abs_i64(dz));
+    for (let mut i: i64 = 0; i <= n; i += 1) {
+        let x: i64 = x0 + (dx * i) / n;
+        let z: i64 = z0 + (dz * i) / n;
+        for (let mut k: i64 = 0; k < 2; k += 1) {
+            let y: i64 = top_cell(x + k, z, 36);
+            let b: i64 = vox_get(x + k, y, z);
+            if (b == B_TURF || b == B_LOAM) { vox_set(x + k, y, z, B_SAND); }
+        }
+    }
+}
+fn lay_paths() {
+    path_seg(SPAWN_X, SPAWN_Z, CX, CZ - 3);
+    path_seg(CX + 2, CZ + 1, JETTY_X + 3, JETTY_Z);
+    path_seg(CX + 2, CZ - 2, GIANT_X - 2, GIANT_Z + 2);
+    path_seg(GIANT_X + 2, GIANT_Z - 1, HUT_X, HUT_Z + 4);
+    path_seg(HUT_X + 3, HUT_Z - 2, KNOLL_X - 4, KNOLL_Z + 1);
+    path_seg(KNOLL_X + 3, KNOLL_Z + 6, STONES_X, STONES_Z - 2);
+    path_seg(STONES_X + 1, STONES_Z + 3, MX, MZ - 4);
+    path_seg(MX - 1, MZ, TUN_X0 - 1, MZ);
+}
+
+fn too_close(x: i64, z: i64, r: i64) -> bool {
+    for (let mut i: i64 = 0; i < NPLACES; i += 1) {
+        if (near2(x, z, PLACE_X[i], PLACE_Z[i], r)) { return true; }
+    }
+    return near2(x, z, SPAWN_X, SPAWN_Z, r);
+}
+
+fn plant_trees(k0: i64, k1: i64) {
+    let gb: i64[] = g_nb[..];
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 3) % 120;
+        let z: i64 = 4 + hash2(i, 4) % 120;
+        let forest: i64 = noise(gb, 18, 3, x, z);
+        if (forest > 130 || (hash2(i, 6) & 3) == 0) {
+            if (!too_close(x, z, 6) && lake_e(x, z) > 55000) {
+                let y: i64 = top_cell(x, z, 36);
+                if (vox_get(x, y, z) == B_TURF && vox_get(x, y + 1, z) == 0) {
+                    let th: i64 = 3 + hash2(i, 5) % 3;
+                    vox_box(cell(x, y + 1, z), cell(x, y + th, z), B_WOOD, 0 - 1);
+                    vox_ball(cell(x, y + th + 1, z), 10, B_LEAF, 0);
+                }
+            }
+        }
+    }
+}
+
+fn scatter(k0: i64, k1: i64) {
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 41) % 120;
+        let z: i64 = 4 + hash2(i, 42) % 120;
+        if (!too_close(x, z, 7) && lake_e(x, z) > 55000) {
+            let y: i64 = top_cell(x, z, 36);
+            let t: i64 = vox_get(x, y, z);
+            if ((t == B_TURF || t == B_SAND) && vox_get(x, y + 1, z) == 0) {
+                if ((i & 1) == 0) { vox_ball(cell(x, y + 1, z), 8 + (hash2(i, 43) & 3), B_SLATE, 0); }
+                else { vox_ball(cell(x, y + 1, z), 6, B_LEAF, 0); }
+            }
+        }
+    }
+}
+
+// one stage a tick; returns 1 when the island is finished
+fn gen_step() -> i64 {
+    let s: i64 = g_gen;
+    g_gen += 1;
+    if (s == 0) {
+        vox_new(WX, WY, WZ);
+        vox_box(cell(0, 0, 0), cell(WX - 1, 0, WZ - 1), B_KEEL, 0 - 1);
+        vox_box(cell(0, 1, 0), cell(WX - 1, 5, WZ - 1), B_SLATE, 0 - 1);
+        return 0;
+    }
+    if (s <= GEN_ROWS) { gen_rows((s - 1) * ROWS_PER); return 0; }
+    let f: i64 = s - GEN_ROWS - 1;
+    if (f == 0) { build_cairn(); build_hut(); return 0; }
+    if (f == 1) { build_giant(); build_stones(); build_jetty(); return 0; }
+    if (f == 2) { carve_cave(); build_seat(); return 0; }
+    if (f == 3) { plant_trees(0, 110); return 0; }
+    if (f == 4) { plant_trees(110, 220); return 0; }
+    if (f == 5) { plant_trees(220, 330); return 0; }
+    if (f == 6) { scatter(0, 110); return 0; }
+    if (f == 7) { scatter(110, 220); return 0; }
+    lay_paths();
+    return 1;
+}
+
+fn gen_init_noise() {
+    for (let mut i: i64 = 0; i < 100; i += 1) { g_na[i] = hash2(i, 1) & 255; }
+    for (let mut i: i64 = 0; i < 400; i += 1) { g_nb[i] = hash2(i, 2) & 255; }
+}

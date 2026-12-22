@@ -1,0 +1,71 @@
+// CAIRNLIGHT - every global of the cart, in one place.
+
+// ---- modes ----
+const M_LOAD: i64 = 0;      // the island is being laid
+const M_TITLE: i64 = 1;
+const M_PLAY: i64 = 2;
+const M_PAUSE: i64 = 3;
+const M_LEDGER: i64 = 4;
+global g_mode: i64 = 0;
+global g_mt: i64 = 0;       // ticks in the current mode
+global g_gen: i64 = 0;      // world builder stage (gen.ember)
+global g_na: i64[100];
+global g_nb: i64[400];
+
+// ---- input: the layout is STICKS once a stick or one of the buttons 8..13 has been seen, otherwise D-PAD ----
+global g_stk: i64 = 0;
+global g_sel_down: i64 = 0;     // SELECT is held
+global g_sel_used: i64 = 0;     // another button was used while SELECT was held
+global g_prev_sel: i64 = 0;
+
+// ---- the body: positions in 1/256 block, the feet at the middle of the base ----
+global g_px: i64 = 0;
+global g_py: i64 = 0;
+global g_pz: i64 = 0;
+global g_vy: i64 = 0;
+global g_ground: i64 = 0;
+global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water
+global g_lag: i64 = 0;          // the eye lags behind a step up, so a step is not a jump of the picture
+global g_yaw16: i64 = 0;        // 65536 to a turn
+global g_pitch16: i64 = 0;
+global g_walk_t: i64 = 0;       // for the footstep sound
+global g_jumps: i64 = 0;
+global g_dist_walked: i64 = 0;
+
+// ---- the satchel: eight slots ----
+global g_inv_id: i64[8];
+global g_inv_n: i64[8];
+global g_sel: i64 = 0;
+
+// ---- mining and placing ----
+global g_mcell: i64 = 0 - 1;
+global g_mprog: i64 = 0;
+global g_hit: i64 = 0 - 1;      // this tick's pick
+global g_place_t: i64 = 0;
+global g_n_mined: i64 = 0;      // blocks broken
+global g_n_placed: i64 = 0;     // blocks placed
+global g_n_picked: i64 = 0;     // items that reached the satchel
+global g_n_lost: i64 = 0;       // always 0: an item is never thrown away
+global g_mine_acts: i64 = 0;    // times the player has mined and placed: the prompts stop after three
+global g_place_acts: i64 = 0;
+
+// ---- items lying about or flying to the player: eight at most ----
+global g_it_id: i64[8];
+global g_it_x: i64[8];
+global g_it_y: i64[8];
+global g_it_z: i64[8];
+global g_it_t: i64[8];
+
+// ---- the goal: latched flags, one per step ----
+global g_done: i64 = 0;
+global g_loam_taken: i64 = 0;
+global g_stone_taken: i64 = 0;
+global g_lit: i64 = 0;          // 1 once the first cairn burns
+global g_lit_t: i64 = 0;
+global g_banner_t: i64 = 0;
+global g_time: i64 = 3000;      // the day clock, in ticks
+global g_under: i64 = 0;        // 1 while under a roof of rock
+
+// ---- the ledger of this run (for the tests and the finale) ----
+global g_play_t: i64 = 0;
+global g_music: i64 = 0 - 1;

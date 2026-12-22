@@ -1,0 +1,500 @@
+#!/usr/bin/env node
+// cairnlight_test.cjs <REPO> <module.js> [--hashes] [--random N]
+// CAIRNLIGHT (console/carts/cairnlight.ember), the first playable slice of the block game, played through the real module with real
+// button masks and stick axes. A small driver is appended to the cart source in memory (console/tests/cairnlight_lib.cjs): it can put the
+// player somewhere, hand over blocks and report the state, and it checks the body on its OWN code (never the cart's collision functions).
+//
+// What is proven:
+//   island   the world builds inside the unit budget, the same world every time; the spawn is dry and free; a walkable way exists from the
+//            spawn to the cave on land alone, and another across the lake (swimming), the swim way is much shorter; all three emberstone
+//            veins can be reached; on both ways no stretch of 14 blocks is without one of the authored places
+//   play     walk, mine (a block leaves the world and reaches the satchel), place (a block enters the world and leaves the satchel), the
+//            goal line is never empty, the marker points at the goal from 100 random places, a bot finishes the whole goal with real
+//            input (to the cairn, eight loam, a pillar up to the bowl, the cave by the walk-round way, a vein, back across the lake, a second
+//            pillar, the emberstone in the bowl) and every step ticks off, the bowl turns into cairnfire
+//   safety   a long run of random input (all 14 buttons and both sticks): the body is never in a solid cell or outside the world, blocks are
+//            conserved (mined = picked up + in the air), nothing traps; the world's edge holds
+//   budget   units a tick over the bot run, with and without the view
+// Then CONTROLS: the cart source is broken in memory in a known way and the named check must fail (so the checks can fail).
+// ASCII only. Prints "cairnlight_test: PASS". --hashes: only the quick part and the hash lines the gate compares across modules.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const L = require('./cairnlight_lib.cjs');
+
+const REPO = path.resolve(process.argv[2] || '.');
+const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
+const HASHES = process.argv.includes('--hashes');
+const ri = process.argv.indexOf('--random');
+const IS_JS = /_js\.js$/.test(MODULE);
+const RANDOM_TICKS = ri > 0 ? +process.argv[ri + 1] : (IS_JS ? 3000 : 30000);
+const t0 = Date.now();
+let failures = 0;
+const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
+const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+const CART = L.cartSource(REPO);
+
+function mutate(src, from, to) {
+  const n = src.split(from).length - 1;
+  if (n !== 1) throw new Error('control: "' + from.slice(0, 50) + '" occurs ' + n + ' times, need exactly 1');
+  return src.replace(from, to);
+}
+
+let M = null;
+const fnv = (a) => { let h = 2166136261 >>> 0; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; };
+
+// a fresh run of a cart source: the world built and the title showing; returns the session and the last state
+function boot(src) {
+  const s = new L.Sess(M);
+  s.start(L.instrument(src));
+  let st = s.tick(0), n = 0, worst = 0;
+  while (st.mode === 0) { st = s.tick(0); worst = Math.max(worst, s.units); if (++n > 200) throw new Error('the island never finished'); }
+  s.buildTicks = n; s.buildWorst = worst;
+  return { s, st };
+}
+const startPlay = (s) => { s.cmd(2); return s.tick(0); };
+const put = (s, x, y, z, yawDeg, pitchDeg) => {
+  s.cmd(1, Math.round(x * 256), Math.round(y * 256), Math.round(z * 256), (Math.round(yawDeg / 360 * 65536) & 65535), Math.round(pitchDeg / 88 * 1000) * 16);
+  return s.tick(0);
+};
+const settle = (s, n) => { let st; for (let i = 0; i < (n || 10); i++) st = s.tick(0); return st; };
+const BTN = { A: 4, B: 5, START: 6, SELECT: 7, X: 8, Y: 9, L1: 10, R1: 11, L2: 12, R2: 13 };
+const bit = (b) => 1 << b;
+
+// ---------------------------------------------------------------------------------------------------------------- island
+function readWorld(s) {
+  // per column: stand masks (lo: y 0..23, hi: y 24..47) and water masks
+  const S = new Int32Array(128 * 128 * 2), W = new Int32Array(128 * 128 * 2);
+  for (let z = 0; z < 128; z++) {
+    s.cmd(12, z);
+    const st = s.tick(0);
+    const e = st.extra;
+    if (e.length !== 512) throw new Error('row dump has ' + e.length + ' numbers');
+    for (let x = 0; x < 128; x++) {
+      const k = (z * 128 + x) * 2;
+      S[k] = e[x * 4]; S[k + 1] = e[x * 4 + 1]; W[k] = e[x * 4 + 2]; W[k + 1] = e[x * 4 + 3];
+    }
+  }
+  const has = (a, x, y, z) => { if (x < 0 || x > 127 || z < 0 || z > 127 || y < 1 || y > 45) return false; const k = (z * 128 + x) * 2 + (y < 24 ? 0 : 1); return ((a[k] >> (y % 24)) & 1) === 1; };
+  return { stand: (x, y, z) => has(S, x, y, z), water: (x, y, z) => has(W, x, y, z) };
+}
+// breadth-first search over standing places; moves are four-way, up one block (a step) or down up to three; swim allows nodes in water
+function bfs(w, start, goal, swim) {
+  const key = (x, y, z) => (z * 128 + x) * 64 + y;
+  const prev = new Map();
+  prev.set(key(...start), null);
+  let q = [start];
+  for (let qi = 0; qi < q.length; qi++) {
+    const [x, y, z] = q[qi];
+    if (goal(x, y, z)) { const path = []; let k = key(x, y, z); let cur = [x, y, z]; while (cur) { path.push(cur); cur = prev.get(key(...cur)); } return path.reverse(); }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let dy = 1; dy >= -3; dy--) {
+        const nx = x + dx, ny = y + dy, nz = z + dz;
+        if (!w.stand(nx, ny, nz)) continue;
+        if (!swim && w.water(nx, ny, nz)) continue;
+        if (prev.has(key(nx, ny, nz))) continue;
+        prev.set(key(nx, ny, nz), [x, y, z]);
+        q.push([nx, ny, nz]);
+        break;
+      }
+    }
+  }
+  return null;
+}
+const PLACES = [[60, 78], [70, 72], [73, 82], [86, 84], [97, 83], [109, 84], [76, 62], [89, 59], [93, 70]];
+const dist = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
+function maxGap(path) {
+  let worst = 0;
+  for (const [x, , z] of path) { let best = 1e9; for (const [px, pz] of PLACES) best = Math.min(best, dist(x + 0.5, z + 0.5, px, pz)); worst = Math.max(worst, best); }
+  return worst;
+}
+let ROUTES = null;   // { world, out, back } computed once on the real cart
+
+function islandSection() {
+  section('island');
+  const { s } = boot(CART);
+  check(s.buildWorst < 1000000, 'island: a build tick used ' + s.buildWorst + ' units (limit 1,000,000)');
+  check(s.buildWorst < 700000, 'island: a build tick used ' + s.buildWorst + ' units, over the 700,000 margin');
+  check(s.buildTicks >= 30 && s.buildTicks <= 60, 'island: built in ' + s.buildTicks + ' ticks');
+  const h1 = s.worldHash();
+  check(h1 !== 0, 'island: the world hash is not 0');
+  const { s: s2 } = boot(CART);
+  check(s2.worldHash() === h1, 'island: the same world every time');
+  console.log('ok world hash ' + h1.toString(16) + ' (built in ' + s.buildTicks + ' ticks, worst tick ' + s.buildWorst + ' units)');
+  const w = readWorld(s);
+  const spawn = [60, 17, 68];
+  check(w.stand(60, 17, 68) && !w.water(60, 17, 68), 'island: the spawn is dry ground');
+  const isMouth = (x, y, z) => y === 17 && Math.abs(x - 97) <= 1 && Math.abs(z - 83) <= 1;
+  const walk = bfs(w, spawn, isMouth, false);
+  const swim = bfs(w, spawn, isMouth, true);
+  check(!!walk, 'island: a way from the spawn to the cave mouth on land');
+  check(!!swim, 'island: a way from the spawn to the cave mouth by swimming');
+  if (walk && swim) {
+    if (process.env.CL_DEBUG) console.log('walk', walk.filter((_, i) => i % 3 === 0).map((p) => p.join(',')).join(' '), '\nswim', swim.filter((_, i) => i % 3 === 0).map((p) => p.join(',')).join(' '));
+    console.log('ok ways to the cave: ' + walk.length + ' blocks round the lake, ' + swim.length + ' across it');
+    check(swim.length * 1.2 <= walk.length, 'island: crossing the lake is a real shortcut (' + swim.length + ' against ' + walk.length + ')');
+    check(maxGap(walk) <= 14.01, 'island: on the walk-round way a place is always within 14 blocks (worst ' + maxGap(walk).toFixed(1) + ')');
+    check(maxGap(swim) <= 14.01, 'island: on the swim way a place is always within 14 blocks (worst ' + maxGap(swim).toFixed(1) + ')');
+    const wet = swim.filter((p) => w.water(...p)).length;
+    check(wet >= 8 && wet <= 22, 'island: the swim way is ' + wet + ' blocks of water, between 8 and 22 (a bridge of that many blocks stays possible)');
+  }
+  for (const [name, vx, vz] of [['near', 103, 81], ['middle', 107, 79], ['deep', 114, 84]]) {
+    const p = bfs(w, spawn, (x, y, z) => y >= 16 && y <= 18 && dist(x + 0.5, z + 0.5, vx + 0.5, vz + 0.5) <= 2.1, true);
+    check(!!p, 'island: the ' + name + ' vein can be reached');
+  }
+  const first = bfs(w, spawn, (x, y, z) => x === 60 && z === 75 && y === 17, false);
+  check(!!first, 'island: a way from the spawn to the foot of the cairn');
+  const cairnToCave = bfs(w, [60, 17, 75], isMouth, false);
+  const caveToCairn = bfs(w, [103, 17, 83], (x, y, z) => x === 61 && z === 75 && y === 17, true);
+  check(!!cairnToCave && !!caveToCairn, 'island: the bot can go from the cairn to the cave and back');
+  ROUTES = { first, out: cairnToCave && cairnToCave.concat([[103, 17, 83]]), back: caveToCairn };
+  return { w };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- bot
+// walks a list of cells with real input: the heading is set by the driver, the walking by the left stick, A is held in water
+function follow(s, path, opts) {
+  opts = opts || {};
+  const wp = path.map(([x, , z]) => [x + 0.5, z + 0.5]);
+  let st = s.tick(0), i = 0, stuck = 0, last = [st.px, st.pz], ticks = 0, jump = 0;
+  while (i < wp.length) {
+    const px = st.px / 256, pz = st.pz / 256;
+    while (i < wp.length && dist(px, pz, wp[i][0], wp[i][1]) < (opts.tol || 0.55)) i++;
+    if (i >= wp.length) break;
+    // skip ahead when a later cell is already close (cut corners that are free)
+    const yaw = Math.atan2(wp[i][0] - px, wp[i][1] - pz) * 65536 / (2 * Math.PI);
+    s.cmd(9, (Math.round(yaw) & 65535), 0);
+    const wet = st.wet > 0;
+    const mask = (wet || jump > 0) ? bit(BTN.A) : 0;
+    if (jump > 0) jump--;
+    st = s.tick(mask, 0, -127, 0, 0);
+    ticks++;
+    if (Math.abs(st.px - last[0]) + Math.abs(st.pz - last[1]) < 40) stuck++; else { stuck = 0; last = [st.px, st.pz]; }
+    if (stuck > 25 && stuck % 25 === 0) jump = 14;       // a jump gets over what the auto-step does not
+    if (stuck > 400) { check(false, 'bot: stuck at ' + (px).toFixed(1) + ',' + (pz).toFixed(1) + ' going to cell ' + path[i]); return { st, ticks, ok: false }; }
+    if (ticks > 6000) { check(false, 'bot: path too long'); return { st, ticks, ok: false }; }
+  }
+  return { st, ticks, ok: true };
+}
+const aimAt = (s, ax, ay, az, tx, ty, tz) => {
+  const dx = tx - ax, dy = ty - ay, dz = tz - az;
+  const yaw = Math.atan2(dx, dz) * 65536 / (2 * Math.PI);
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz)) / (Math.PI / 2) * 1000;
+  s.cmd(9, Math.round(yaw) & 65535, Math.round(pitch) * 16);
+};
+// hold buttons until cond(state) or a tick limit; returns the final state and the ticks used
+function holdUntil(s, mask, cond, limit, aim) {
+  let st = s.tick(0), n = 0;
+  while (!cond(st) && n < limit) { if (aim) aim(st); st = s.tick(mask, 0, 0, 0, 0); n++; }
+  return { st, n };
+}
+
+// the whole goal, with real input. Returns { ok, ticks, units[] }
+function goalRun(src, routes, log) {
+  const { s } = boot(src);
+  let st = startPlay(s);
+  const units = [];
+  const tickUnits = () => units.push(s.units);
+  const origTick = s.tick.bind(s);
+  s.tick = (...a) => { const r = origTick(...a); tickUnits(); return r; };
+  const steps = [];
+  const stepIs = (n) => st.step === n;
+  // 1: walk to the cairn
+  let r = follow(s, routes.first);
+  st = r.st;
+  settle(s, 2);
+  st = s.tick(0);
+  check((st.done & 1) === 1, 'goal 1: reaching the cairn ticks off (done=' + st.done + ')');
+  check(st.step === 1, 'goal 1: the line moves on to taking loam (step ' + st.step + ')');
+  // 2: dig loam: stand on the plain west of the path, look down and ahead, and turn a little when the reachable ground has been dug
+  st = put(s, 56.5, 17, 71.5, 270, -42);
+  settle(s, 5);
+  let yawD = 270, nDig = 0;
+  while (st.loam < 16 && nDig < 40) {
+    const res0 = holdUntil(s, bit(BTN.R2), (q) => q.loam >= 16, 220, () => s.cmd(9, Math.round(yawD / 360 * 65536) & 65535, Math.round(-42 / 88 * 1000) * 16));
+    st = res0.st;
+    yawD = (yawD + 35) % 360;
+    nDig++;
+  }
+  check(st.loam >= 16, 'goal 2: sixteen loam taken (got ' + st.loam + ')');
+  settle(s, 40);
+  st = s.tick(0);
+  check((st.done & 2) === 2, 'goal 2: taking eight loam ticks off');
+  check(st.mined === st.picked + st.flying, 'blocks: mined ' + st.mined + ' = picked ' + st.picked + ' + flying ' + st.flying);
+  // 3: a pillar up beside the bowl: stand at (60, 76), look down, jump and place under the feet
+  const pillar = (cx0, cz0) => {
+    st = put(s, cx0 + 0.5, 17, cz0 + 0.5, 0, -88);
+    settle(s, 4);
+    const down = () => s.cmd(9, 0, -15900);
+    const gotUp = holdUntil(s, bit(BTN.A) | bit(BTN.L2), (q) => q.py >= 22 * 256, 900, down);
+    st = gotUp.st;
+    return gotUp.n;
+  };
+  // walk there first: the cell in front of the tower, from where the dig left the player
+  r = follow(s, [[62, 17, 73], [61, 17, 74], [60, 17, 75], [60, 17, 76]]);
+  s.tick(0);
+  const n1 = pillar(60, 76);
+  settle(s, 3);
+  st = s.tick(0);
+  check(st.py >= 22 * 256, 'goal 3: a pillar of loam carries the player up to the bowl\'s rim (y ' + (st.py / 256).toFixed(2) + ', ' + n1 + ' ticks)');
+  check((st.done & 4) === 4, 'goal 3: standing as high as the rim ticks off');
+  check(st.step === 3, 'goal 3: the line asks to follow the smoke (step ' + st.step + ')');
+  // 4: the cave, the long way round
+  st = s.tick(0, 0, 0, 0, 0);
+  r = follow(s, routes.out);
+  st = r.st;
+  check(r.ok, 'goal 4: the bot walked round the lake to the cave (' + r.ticks + ' ticks)');
+  settle(s, 2);
+  st = s.tick(0);
+  check((st.done & 8) === 8, 'goal 4: reaching the cave mouth ticks off');
+  check(st.step === 4, 'goal 4: the line asks for an emberstone (step ' + st.step + ')');
+  // 5: dig out an emberstone from the near vein: stand at (103,17,82) and face north
+  r = follow(s, [[103, 17, 83], [103, 17, 82]]);
+  st = put(s, 103.5, 17, 82.5, 180, 0);
+  settle(s, 3);
+  const res = holdUntil(s, bit(BTN.R2), (q) => q.done & 16, 400, () => s.cmd(9, Math.round(180 / 360 * 65536) & 65535, 0));
+  st = res.st;
+  check((st.done & 16) === 16, 'goal 5: an emberstone was dug out of the near vein (' + res.n + ' ticks)');
+  check(st.step === 5, 'goal 5: the line asks to set it in the bowl (step ' + st.step + ')');
+  // 6: back across the lake
+  r = follow(s, routes.back, { tol: 0.6 });
+  st = r.st;
+  check(r.ok, 'goal 6: the bot swam back across the lake (' + r.ticks + ' ticks)');
+  // a second pillar, in front of the tower's south-east corner
+  const sx = 61, sz = 76;
+  r = follow(s, [[61, 17, 75]]);
+  st = put(s, sx + 0.5, 17, sz + 0.5, 0, -88);
+  settle(s, 4);
+  const down2 = () => s.cmd(9, 0, -15900);
+  holdUntil(s, bit(BTN.A) | bit(BTN.L2), (q) => q.py >= 22 * 256, 900, down2);
+  st = settle(s, 6);
+  check(st.py >= 22 * 256, 'goal 6: the second pillar carries the player up (y ' + (st.py / 256).toFixed(2) + ')');
+  // step forward onto the rim (the pillar's top is level with it), then aim into the bowl, select the emberstone's slot, place it
+  for (let i = 0; i < 14; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); }
+  st = settle(s, 4);
+  s.cmd(14, 60, 21, 78, 8); st = s.tick(0);
+  if (process.env.CL_DEBUG) console.log('before placing: stone in satchel ' + st.extra[1] + ' loam-slot sel ' + st.sel + ' inv ' + st.inv + ' pos ' + (st.px / 256).toFixed(2) + ',' + (st.py / 256).toFixed(2) + ',' + (st.pz / 256).toFixed(2));
+  s.cmd(6, 1); s.tick(0);       // the satchel holds the loam in slot 0 and the emberstone in slot 1
+  const ex = st.px / 256, ey = st.py / 256 + 1.5, ez = st.pz / 256;
+  aimAt(s, ex, ey, ez, 60.5, 21.0, 78.5);
+  st = s.tick(0);
+  aimAt(s, ex, ey, ez, 60.5, 21.0, 78.5);
+  s.cmd(15); st = s.tick(0);
+  if (process.env.CL_DEBUG) console.log('aim: hit ' + st.extra[0] + ' (cell ' + (st.extra[0] & 255) + ',' + ((st.extra[0] >> 8) & 255) + ',' + ((st.extra[0] >> 16) & 255) + ' face ' + (st.extra[0] >> 24) + ') target ' + st.extra[1] + ' sel ' + st.extra[2] + ' yaw ' + st.extra[3] + ' pitch ' + st.extra[4]);
+  aimAt(s, ex, ey, ez, 60.5, 21.0, 78.5);
+  st = s.tick(bit(BTN.L2), 0, 0, 0, 0);
+  st = settle(s, 3);
+  check(st.lit === 1, 'goal 7: setting the emberstone in the bowl lights the cairn');
+  check(st.done === 63, 'goal 7: every step is ticked off (done=' + st.done + ')');
+  s.cmd(14, 60, 21, 78, 8); st = s.tick(0);
+  check(st.extra[0] === 10, 'goal 7: the bowl holds cairnfire (cell is ' + st.extra[0] + ')');
+  check(st.step === 6, 'goal 7: the line reads that the first cairn burns');
+  check(st.viol === 0, 'bot: the body was never inside a block (' + st.viol + ' ticks)');
+  check(st.mined === st.picked + st.flying, 'blocks: conserved at the end');
+  return { s, units, ok: failures === 0 };
+}
+const pct = (a, p) => { const b = a.slice().sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(b.length * p))]; };
+
+// ---------------------------------------------------------------------------------------------------------------- small checks (each has a control)
+function walkCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  let st = settle(s, 8);
+  const z0 = st.pz;
+  for (let i = 0; i < 90; i++) { s.cmd(9, 0, 0); st = s.tick(0, 0, -127, 0, 0); }
+  return st.pz - z0 >= 3 * 256 && st.viol === 0;
+}
+function mineCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  put(s, 62.5, 17, 70.5, 0, -45);
+  settle(s, 8);
+  const h0 = s.worldHash();
+  let st;
+  for (let i = 0; i < 110; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); }
+  st = settle(s, 30);
+  s.cmd(14, 0, 0, 0, 2); st = s.tick(0);
+  return s.worldHash() !== h0 && st.mined >= 1 && st.picked >= 1 && st.extra[1] >= 1;
+}
+function placeCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  s.cmd(4, 0, 2, 8); s.tick(0);
+  put(s, 62.5, 17, 70.5, 0, -30);
+  settle(s, 6);
+  const h0 = s.worldHash();
+  let st;
+  for (let i = 0; i < 4; i++) { s.cmd(9, 0, Math.round(-30 / 88 * 1000) * 16); st = s.tick(i === 0 ? bit(BTN.L2) : 0, 0, 0, 0, 0); }
+  st = settle(s, 2);
+  s.cmd(14, 0, 0, 0, 2); st = s.tick(0);
+  return s.worldHash() !== h0 && st.placed === 1 && st.extra[1] === 7;
+}
+function goalTickCheck(src) {
+  // the first two goals: reach the cairn, take eight loam
+  const { s } = boot(src);
+  let st = startPlay(s);
+  const r = follow(s, ROUTES.first);
+  put(s, 62.5, 17, 72.5, 0, -42);
+  settle(s, 5);
+  const res1 = holdUntil(s, bit(BTN.R2), (q) => q.loam >= 8, 1500, () => s.cmd(9, 0, Math.round(-42 / 88 * 1000) * 16));
+  st = settle(s, 40);
+  return (st.done & 3) === 3 && st.step >= 2;
+}
+function edgeCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  let st = put(s, 4.5, 13.0, 64.5, 270, 0);
+  settle(s, 5);
+  for (let i = 0; i < 220; i++) { s.cmd(9, Math.round(270 / 360 * 65536) & 65535, 0); st = s.tick(bit(BTN.A), 0, -127, 0, 0); }
+  return st.viol === 0 && st.px - 77 >= 0;
+}
+function lostCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  for (let k = 0; k < 8; k++) { s.cmd(4, k, 3, 50); s.tick(0); }
+  put(s, 62.5, 17, 70.5, 0, -45);
+  settle(s, 8);
+  let ok = true, st;
+  for (let i = 0; i < 400; i++) { s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16); st = s.tick(bit(BTN.R2), 0, 0, 0, 0); if (st.mined !== st.picked + st.flying) ok = false; }
+  return ok && st.mined >= 1;
+}
+function lineCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  s.cmd(10); const st = s.tick(0);
+  return st.extra.length === 7 && st.extra.every((v) => v > 20);
+}
+function markerCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  let seed = 12345;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  const target = [[60, 78], [60, 78], [60, 78], [97, 83], null, [60, 78]];
+  let good = 0, n = 0;
+  for (let i = 0; i < 100; i++) {
+    const x = 40 + rnd(40) + 0.5, z = 55 + rnd(40) + 0.5, yaw = rnd(65536);
+    put(s, x, 17, z, 0, 0);
+    s.cmd(9, yaw, 0); s.tick(0);
+    for (const step of [0, 3, 5]) {
+      s.cmd(11, step); const st = s.tick(0);
+      const sx = st.extra[0];
+      const [tx, tz] = target[step];
+      const dx = tx + 0.5 - st.px / 256, dz = tz + 0.5 - st.pz / 256;
+      const yawr = ((yaw >> 4) / 4096) * 2 * Math.PI;
+      const f = dx * Math.sin(yawr) + dz * Math.cos(yawr), r = dx * Math.cos(yawr) - dz * Math.sin(yawr);
+      const want = f > 0.01 ? Math.max(-999, Math.min(999, 80 + 114 * r / f)) : (r >= 0 ? 999 : -999);
+      if (Math.hypot(dx, dz) < 3 || f < 3) continue;      // too close: a pixel of rounding is a long way on screen
+      n++;
+      if (Math.abs(sx - want) <= 3 || (Math.abs(want) >= 999 && Math.abs(sx) >= 999 && Math.sign(sx) === Math.sign(want))) good++;
+    }
+  }
+  return good === n;
+}
+// a long run of random input. Returns { ok, ticks, units: [], viol, lost, pauses }
+function randomRun(src, ticks, seed0) {
+  const { s } = boot(src);
+  startPlay(s);
+  let seed = seed0 || 777;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  let mask = 0, lx = 0, ly = 0, rx = 0, ry = 0, hold = 0, st, units = [], pauses = 0, lost = 0, maxViol = 0;
+  const modes = new Set();
+  for (let i = 0; i < ticks; i++) {
+    if (hold-- <= 0) {
+      hold = 5 + rnd(60);
+      const kind = rnd(5);
+      mask = 0;
+      for (const b of [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13]) if (rnd(6) === 0) mask |= bit(b);
+      if (rnd(500) === 0) mask |= bit(BTN.START);
+      if (rnd(40) === 0) mask |= bit(BTN.SELECT);
+      lx = kind === 0 ? 0 : rnd(255) - 127; ly = kind === 1 ? -127 : rnd(255) - 127; rx = rnd(255) - 127; ry = rnd(160) - 80;
+      if (kind === 2) { lx = 0; ly = -127; }
+      if (rnd(3) === 0) { mask |= bit(BTN.R2); }
+    }
+    st = s.tick(mask, lx, ly, rx, ry);
+    units.push(s.units);
+    modes.add(st.mode);
+    if (st.mode === 3) pauses++;
+    if (st.mined !== st.picked + st.flying) lost++;
+    maxViol = Math.max(maxViol, st.viol);
+    if (st.mode === 3 && rnd(30) === 0) { mask |= bit(BTN.START); }
+  }
+  return { ok: maxViol === 0 && lost === 0, ticks, units, viol: maxViol, lost, pauses, modes, s };
+}
+function trapCheck(src) {
+  try { const r = randomRun(src, 2500, 99); return r.ok; } catch (e) { return false; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- main
+(async () => {
+  M = await L.openModule(MODULE);
+  const { w } = islandSection();
+  const ROUTES_OK = !!(ROUTES && ROUTES.first && ROUTES.out && ROUTES.back);
+
+  section('play: walk, mine, place, the goal line, the marker, the edge');
+  check(walkCheck(CART), 'walk: holding the stick forward moves the player (and never into a block)');
+  check(mineCheck(CART), 'mine: holding R2 removes a block from the world and puts it in the satchel');
+  check(placeCheck(CART), 'place: L2 puts a block into the world and takes one from the satchel');
+  check(lineCheck(CART), 'goal line: every one of the seven states has a line on screen');
+  check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 3 and 5)');
+  check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
+  check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');
+
+  if (HASHES) {
+    // the frame hashes the gate compares across the two modules: the title, and a scripted walk
+    const { s } = boot(CART);
+    for (let i = 0; i < 60; i++) s.tick(0);
+    const hTitle = fnv(s.fb());
+    startPlay(s);
+    for (let i = 0; i < 80; i++) { s.cmd(9, 0, 0); s.tick(0, 0, -127, 0, 0); }
+    const hPlay = fnv(s.fb());
+    console.log('ok frame hashes title ' + hTitle.toString(16) + ' play ' + hPlay.toString(16) + ' world ' + s.worldHash().toString(16));
+  } else if (ROUTES_OK) {
+    section('the whole goal, with real input');
+    const run = goalRun(CART, ROUTES);
+    if (run.units.length) {
+      const u = run.units;
+      console.log('ok bot run: ' + u.length + ' ticks, units a tick p50 ' + pct(u, 0.5) + ' p99 ' + pct(u, 0.99) + ' max ' + Math.max(...u));
+      check(Math.max(...u) < 1000000, 'budget: the bot run stays under 1,000,000 units a tick');
+      check(pct(u, 0.99) < 400000, 'budget: p99 units a tick ' + pct(u, 0.99) + ' is under 400,000');
+    }
+    section('a long run of random input (' + RANDOM_TICKS + ' ticks)');
+    const rr = randomRun(CART, RANDOM_TICKS, 4242);
+    check(rr.viol === 0, 'random: the body was never inside a solid cell or outside the world (' + rr.viol + ')');
+    check(rr.lost === 0, 'random: blocks conserved (' + rr.lost + ' ticks out of balance)');
+    check(rr.modes.has(1) || rr.modes.has(2), 'random: the run played');
+    const u = rr.units;
+    console.log('ok random run: ' + rr.ticks + ' ticks, no trap, pauses ' + rr.pauses + ', units a tick p50 ' + pct(u, 0.5) + ' p99 ' + pct(u, 0.99) + ' max ' + Math.max(...u));
+    section('units without the view (what the cart itself costs)');
+    const noDraw = mutate(CART, '    vox_draw();\n', '    0;\n');
+    const nd = randomRun(noDraw, Math.min(RANDOM_TICKS, 4000), 4242);
+    const un = nd.units;
+    console.log('ok cart only (vox_draw stubbed): ' + nd.ticks + ' ticks, units a tick p50 ' + pct(un, 0.5) + ' p99 ' + pct(un, 0.99) + ' max ' + Math.max(...un));
+    check(pct(un, 0.99) < 180000, 'budget: the cart without the view stays under 180,000 units at p99 (' + pct(un, 0.99) + ')');
+  }
+
+  if (!HASHES) section('controls: break the cart in a known way, the named check must fail');
+  const ctl = (name, from, to, fn) => {
+    let broken;
+    try { broken = mutate(CART, from, to); } catch (e) { check(false, 'control ' + name + ': ' + e.message); return; }
+    let r;
+    try { r = fn(broken); } catch (e) { r = false; }
+    check(r === false, 'control "' + name + '" was NOT caught (the check still passed)');
+    console.log('ok control: ' + name + ' fails its check');
+  };
+  const CONTROLS = !HASHES;
+  if (CONTROLS) {
+  ctl('player cannot move (WALK = 0)', 'const WALK: i64 = 18;', 'const WALK: i64 = 0;', walkCheck);
+  ctl('turf cannot be mined', 'if (id == B_TURF) { return 36; }', 'if (id == B_TURF) { return 0; }', (c) => { const ok = mineCheck(c); return ok; });
+  ctl('placing changes nothing in the world', '    vox_set(x, y, z, id);\n    g_inv_n[g_sel] -= 1;', '    g_inv_n[g_sel] -= 1;', placeCheck);
+  ctl('the goal never ticks off the loam step', 'g_loam_taken >= NEED_LOAM) { g_done = g_done | 2;', 'g_loam_taken >= 1000) { g_done = g_done | 2;', goalTickCheck);
+  ctl('z collision is skipped (two axes at once)', 'if (ne != oe && slab_z(ne, g_px, g_py)) {', 'if (false) {', (c) => { const r = randomRun(c, 2500, 31); return r.viol === 0; });
+  ctl('the world wall is not solid', '    if (b < 0) { return true; }\n    return b != B_AIR', '    if (b < 0) { return false; }\n    return b > 0 && b != B_WATER;//', edgeCheck);
+  ctl('an item is thrown away when the satchel is full', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); } else { g_it_id[i] = 0; }', lostCheck);
+  ctl('the goal line is empty at step 4', 'if (step == 4) { return text("DIG OUT AN EMBERSTONE"); }', 'if (step == 4) { return 3; }', lineCheck);
+  ctl('the marker points at the cairn for the cave', 'if (step == 3) { return MX * 256 + 128; }', 'if (step == 3) { return CX * 256 + 128; }', markerCheck);
+  ctl('the cart traps (a loop with no end)', '    let mut under: i64 = 0;\n', '    let mut under: i64 = 0;\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { under += 0; }\n', trapCheck);
+  }
+
+  console.log(failures === 0 ? 'cairnlight_test: PASS' : 'cairnlight_test: FAIL (' + failures + ' failures)');
+  process.exit(failures === 0 ? 0 : 1);
+})().catch((e) => { console.error(e); console.log('cairnlight_test: FAIL (exception)'); process.exit(1); });

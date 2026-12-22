@@ -109,39 +109,40 @@ echo "== [1/5] Default boot into Ember Bootloader (launcher.ember)"
 OUT_EMB="$(run_bin "$BIN" --headless --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_embedded.ppm")"
 echo "$OUT_EMB" | grep -q "BOOT launcher"
-echo "$OUT_EMB" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=15"
+echo "$OUT_EMB" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=16"
 check_ppm "$FRAME_DIR/launcher_embedded.ppm" 8 "launcher (embedded catalog)"
 
 OUT_DIR="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_scripts.ppm")"
 echo "$OUT_DIR" | grep -q "BOOT launcher"
-echo "$OUT_DIR" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=15"
+echo "$OUT_DIR" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=16"
 check_ppm "$FRAME_DIR/launcher_scripts.ppm" 8 "launcher (scripts/ catalog)"
 
-echo "== [2/5] Live D-Pad + A/START navigation launching all 15 shipped games from launcher"
+echo "== [2/5] Live D-Pad + A/START navigation launching all 16 shipped games from launcher"
 # Sorted host scripts/ catalog order (4-column grid, 4 rows with vertical scroll):
 #   0: blaze_maze    (A at t=10)
-#   1: cinder_run    (Right, A)
-#   2: ember_pinball (2x Right, A)
-#   3: ember_pong    (3x Right, START)
-#   4: hello         (Down, A)
-#   5: homefire      (Down, Right, A)
-#   6: iron_crater   (Down, 2x Right, A)
-#   7: last_ember    (Down, 3x Right, A)
-#   8: mosskeep      (2x Down, A)
-#   9: ridge_run     (2x Down, Right, A)
-#  10: steamworks    (2x Down, 2x Right, A)
-#  11: sunward       (2x Down, 3x Right, A)
-#  12: tidewatch     (3x Down, A)
-#  13: updraft       (3x Down, Right, A)
-#  14: warmlings     (3x Down, 2x Right, A)
-CARTS=(blaze_maze cinder_run ember_pinball ember_pong hello homefire iron_crater last_ember mosskeep ridge_run steamworks sunward tidewatch updraft warmlings)
+#   1: cairnlight    (Right, A)
+#   2: cinder_run    (2x Right, A)
+#   3: ember_pinball (3x Right, A)
+#   4: ember_pong    (Down, START)
+#   5: hello         (Down, Right, A)
+#   6: homefire      (Down, 2x Right, A)
+#   7: iron_crater   (Down, 3x Right, A)
+#   8: last_ember    (2x Down, A)
+#   9: mosskeep      (2x Down, Right, A)
+#  10: ridge_run     (2x Down, 2x Right, A)
+#  11: steamworks    (2x Down, 3x Right, A)
+#  12: sunward       (3x Down, A)
+#  13: tidewatch     (3x Down, Right, A)
+#  14: updraft       (3x Down, 2x Right, A)
+#  15: warmlings     (3x Down, 3x Right, A)
+CARTS=(blaze_maze cairnlight cinder_run ember_pinball ember_pong hello homefire iron_crater last_ember mosskeep ridge_run steamworks sunward tidewatch updraft warmlings)
 INPUTS=(
     "10:16,11:0"
     "10:2,11:0,16:16,17:0"
     "10:2,11:0,14:2,15:0,20:16,21:0"
-    "10:2,11:0,14:2,15:0,18:2,19:0,24:64,25:0"
-    "10:8,11:0,16:16,17:0"
+    "10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
+    "10:8,11:0,16:64,17:0"
     "10:8,11:0,14:2,15:0,20:16,21:0"
     "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
     "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0"
@@ -152,9 +153,10 @@ INPUTS=(
     "10:8,11:0,14:8,15:0,18:8,19:0,24:16,25:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0"
     "10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0"
+    "10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
 )
 
-for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     cart="${CARTS[$idx]}"
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"
@@ -164,7 +166,7 @@ for idx in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     echo "$out" | grep -q "BOOT launcher"
     echo "$out" | grep -q "LAUNCH t=.* target=${cart} idx=${idx}"
     echo "$out" | grep -q "BOOT ${cart}"
-    echo "$out" | grep -q "DONE cart=${cart} ticks=85 launches=1 catalog=15"
+    echo "$out" | grep -q "DONE cart=${cart} ticks=85 launches=1 catalog=16"
     check_ppm "$FRAME_DIR/game_${cart}.ppm" 3 "launched ${cart} (idx=${idx})"
 done
 
@@ -186,12 +188,12 @@ else
         exit 1
     fi
 
-    # 3a. Determinism: SDL2 vs Headless launching homefire (idx=5) from launcher.
+    # 3a. Determinism: SDL2 vs Headless launching homefire (idx=6) from launcher.
     HL_HOME="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_hl" \
-        --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0")"
+        --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0")"
     SDL_HOME="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_sdl" \
-        --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,20:16,21:0" \
+        --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0" \
         --dump-ppm "$FRAME_DIR/sdl_ans13_homefire.ppm")"
     HL_FNV="$(echo "$HL_HOME" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     SDL_FNV="$(echo "$SDL_HOME" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
@@ -203,13 +205,13 @@ else
 
     # 3b. Full handheld Select+Start chord lifecycle on R36S 640x480:
     #   t=10: Down, t=14: Right -> select homefire (idx 5)
-    #   t=20: A -> launch homefire
+    #   t=24: A -> launch homefire
     #   t=40..66: hold Select+Start (192) for 26 ticks -> return to launcher!
     #   t=70..99: hold Select+Start (192) for 25 ticks in launcher -> clean quit BEFORE t=140!
     CHORD_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$SDL_SAVES" \
         --width 640 --height 480 --fit --seed 42 --ticks 140 \
-        --input "10:8,11:0,14:2,15:0,20:16,21:0,40:192,66:0,70:192" \
+        --input "10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0,40:192,66:0,70:192" \
         --dump-ppm "$FRAME_DIR/sdl_chord_exit.ppm")"
     echo "$CHORD_OUT"
     BOOT_COUNT="$(echo "$CHORD_OUT" | grep -c "BOOT launcher")"
@@ -217,7 +219,7 @@ else
         echo "error: expected 2 'BOOT launcher' lines (initial + chord return), got $BOOT_COUNT" >&2
         exit 1
     fi
-    echo "$CHORD_OUT" | grep -q "LAUNCH t=20 target=homefire idx=5"
+    echo "$CHORD_OUT" | grep -q "LAUNCH t=24 target=homefire idx=6"
     echo "$CHORD_OUT" | grep -q "BOOT homefire"
     echo "$CHORD_OUT" | grep -q "DONE cart=launcher"
     FINAL_TICKS="$(echo "$CHORD_OUT" | sed -n 's/.*ticks=\([0-9]*\).*/\1/p')"
@@ -238,11 +240,11 @@ python3 -m json.tool "$PM_UNPACK/emberpocket/port.json" >/dev/null
 PM_OUT="$(run_bin "$PM_UNPACK/emberpocket/ember_pocket_native" --headless \
     --scripts-dir "$PM_UNPACK/emberpocket/scripts" \
     --saves-dir "$PM_UNPACK/emberpocket/saves" \
-    --seed 42 --ticks 55 --input "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0")"
+    --seed 42 --ticks 55 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
 echo "$PM_OUT" | grep -q "BOOT launcher"
-echo "$PM_OUT" | grep -q "LAUNCH t=28 target=last_ember idx=7"
+echo "$PM_OUT" | grep -q "LAUNCH t=20 target=last_ember idx=8"
 echo "$PM_OUT" | grep -q "BOOT last_ember"
-echo "$PM_OUT" | grep -q "DONE cart=last_ember ticks=55 launches=1 catalog=15"
+echo "$PM_OUT" | grep -q "DONE cart=last_ember ticks=55 launches=1 catalog=16"
 echo "  [portmaster ok] zip unpacked and ran launcher -> last_ember cleanly"
 
 echo "== [5/5] Online web runtime default-cart & bootloader ABI sanity check"

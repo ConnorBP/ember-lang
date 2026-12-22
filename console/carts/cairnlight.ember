@@ -1,0 +1,1937 @@
+// CAIRNLIGHT - an early build: the first playable slice of a first-person block-building game for Ember Pocket.
+//
+// The sun over the island is failing. You wake at the foot of a cold cairn with an empty satchel. Mine blocks, build, find the
+// emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
+// points the way. THIS BUILD DOES NOT SAVE.
+//
+//   left stick        walk                 right stick       look (up looks up)
+//   R2 (hold)         mine the block you point at (the outline shows it)
+//   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
+//   SELECT            the ledger (done, now, next)  START pause
+//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt
+//
+// The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart only edits it with vox_set, vox_box and
+// vox_ball. Everything the game looks like is in looks.ember; where things are is in places.ember.
+
+// --- begin import: state.ember ---
+// CAIRNLIGHT - every global of the cart, in one place.
+
+// ---- modes ----
+const M_LOAD: i64 = 0;      // the island is being laid
+const M_TITLE: i64 = 1;
+const M_PLAY: i64 = 2;
+const M_PAUSE: i64 = 3;
+const M_LEDGER: i64 = 4;
+global g_mode: i64 = 0;
+global g_mt: i64 = 0;       // ticks in the current mode
+global g_gen: i64 = 0;      // world builder stage (gen.ember)
+global g_na: i64[100];
+global g_nb: i64[400];
+
+// ---- input: the layout is STICKS once a stick or one of the buttons 8..13 has been seen, otherwise D-PAD ----
+global g_stk: i64 = 0;
+global g_sel_down: i64 = 0;     // SELECT is held
+global g_sel_used: i64 = 0;     // another button was used while SELECT was held
+global g_prev_sel: i64 = 0;
+
+// ---- the body: positions in 1/256 block, the feet at the middle of the base ----
+global g_px: i64 = 0;
+global g_py: i64 = 0;
+global g_pz: i64 = 0;
+global g_vy: i64 = 0;
+global g_ground: i64 = 0;
+global g_wet: i64 = 0;          // 0 dry, 1 feet in water, 2 eye in water
+global g_lag: i64 = 0;          // the eye lags behind a step up, so a step is not a jump of the picture
+global g_yaw16: i64 = 0;        // 65536 to a turn
+global g_pitch16: i64 = 0;
+global g_walk_t: i64 = 0;       // for the footstep sound
+global g_jumps: i64 = 0;
+global g_dist_walked: i64 = 0;
+
+// ---- the satchel: eight slots ----
+global g_inv_id: i64[8];
+global g_inv_n: i64[8];
+global g_sel: i64 = 0;
+
+// ---- mining and placing ----
+global g_mcell: i64 = 0 - 1;
+global g_mprog: i64 = 0;
+global g_hit: i64 = 0 - 1;      // this tick's pick
+global g_place_t: i64 = 0;
+global g_n_mined: i64 = 0;      // blocks broken
+global g_n_placed: i64 = 0;     // blocks placed
+global g_n_picked: i64 = 0;     // items that reached the satchel
+global g_n_lost: i64 = 0;       // always 0: an item is never thrown away
+global g_mine_acts: i64 = 0;    // times the player has mined and placed: the prompts stop after three
+global g_place_acts: i64 = 0;
+
+// ---- items lying about or flying to the player: eight at most ----
+global g_it_id: i64[8];
+global g_it_x: i64[8];
+global g_it_y: i64[8];
+global g_it_z: i64[8];
+global g_it_t: i64[8];
+
+// ---- the goal: latched flags, one per step ----
+global g_done: i64 = 0;
+global g_loam_taken: i64 = 0;
+global g_stone_taken: i64 = 0;
+global g_lit: i64 = 0;          // 1 once the first cairn burns
+global g_lit_t: i64 = 0;
+global g_banner_t: i64 = 0;
+global g_time: i64 = 3000;      // the day clock, in ticks
+global g_under: i64 = 0;        // 1 while under a roof of rock
+
+// ---- the ledger of this run (for the tests and the finale) ----
+global g_play_t: i64 = 0;
+global g_music: i64 = 0 - 1;
+// --- end import: state.ember ---
+// --- begin import: looks.ember ---
+// CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
+// block is drawn (which texture on the sides and on top, glowing, holes), and the two world sprites (smoke and the fire column).
+// Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
+// the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
+
+// ---- the console palette of today, by job ----
+const C_VOID: i64 = 0;
+const C_NIGHT: i64 = 1;
+const C_DUSK: i64 = 2;
+const C_SLATE: i64 = 3;
+const C_STEEL: i64 = 4;
+const C_FOG: i64 = 5;
+const C_MIST: i64 = 6;
+const C_FROST: i64 = 7;
+const C_CINDER: i64 = 8;
+const C_EMBER: i64 = 9;
+const C_FLAME: i64 = 10;
+const C_BLAZE: i64 = 11;
+const C_AMBER: i64 = 12;
+const C_GLOW: i64 = 13;
+const C_SPARK: i64 = 14;
+const C_TIDE: i64 = 15;
+// jobs: the cairnfire's hottest colour (it moves with the palette), text, outline, the pointed-at block
+const C_CAIRNFIRE: i64 = 14;
+const C_TEXT: i64 = 7;
+const C_TEXT_SHADOW: i64 = 0;
+const C_DIM: i64 = 5;
+const C_OUTLINE: i64 = 7;
+const C_ACCENT: i64 = 12;
+const C_GOOD: i64 = 13;
+const C_PANEL: i64 = 1;
+
+// ---- sky: [day, dusk, night] colours overhead and at the horizon ----
+const SKY_HIGH: i64[3] = [6, 11, 1];
+const SKY_LOW: i64[3] = [7, 12, 2];
+
+// ---- block ids ----
+const B_AIR: i64 = 0;
+const B_TURF: i64 = 1;
+const B_LOAM: i64 = 2;
+const B_SLATE: i64 = 3;
+const B_SAND: i64 = 4;
+const B_WATER: i64 = 5;
+const B_WOOD: i64 = 6;
+const B_LEAF: i64 = 7;
+const B_STONE: i64 = 8;     // emberstone
+const B_CAIRN: i64 = 9;     // cairnstone: cannot be broken
+const B_FIRE: i64 = 10;     // cairnfire
+const B_KEEL: i64 = 11;     // the bottom layer: cannot be broken
+
+// ---- textures (0..95): the slot each block uses ----
+const T_TURF_TOP: i64 = 0;
+const T_TURF_SIDE: i64 = 1;
+const T_LOAM: i64 = 2;
+const T_SLATE: i64 = 3;
+const T_SAND: i64 = 4;
+const T_WATER: i64 = 5;
+const T_WOOD_SIDE: i64 = 6;
+const T_WOOD_TOP: i64 = 7;
+const T_LEAF: i64 = 8;
+const T_STONE: i64 = 9;
+const T_CAIRN_SIDE: i64 = 10;
+const T_CAIRN_TOP: i64 = 11;
+const T_FIRE: i64 = 12;
+const T_KEEL: i64 = 13;
+
+// the texture a block shows on its side, for a dropped item (vox_spr draws 64 + texture)
+fn side_tex(id: i64) -> i64 {
+    if (id == B_TURF) { return T_TURF_SIDE; }
+    if (id == B_LOAM) { return T_LOAM; }
+    if (id == B_SLATE) { return T_SLATE; }
+    if (id == B_SAND) { return T_SAND; }
+    if (id == B_WATER) { return T_WATER; }
+    if (id == B_WOOD) { return T_WOOD_SIDE; }
+    if (id == B_LEAF) { return T_LEAF; }
+    if (id == B_STONE) { return T_STONE; }
+    if (id == B_CAIRN) { return T_CAIRN_SIDE; }
+    if (id == B_FIRE) { return T_FIRE; }
+    return T_KEEL;
+}
+
+fn load_textures_a() {
+    vox_tex(r"""
+        55655555
+        55555455
+        45555565
+        55655555
+        55555545
+        65555555
+        55545655
+        55555555
+    """, T_TURF_TOP);
+    vox_tex(r"""
+        56545655
+        45554545
+        99a99899
+        98999a99
+        99899989
+        a9999989
+        99899a99
+        89999899
+    """, T_TURF_SIDE);
+    vox_tex(r"""
+        99a99899
+        98999a99
+        99899989
+        a9999989
+        99899a99
+        89a99899
+        99989999
+        98999a98
+    """, T_LOAM);
+    vox_tex(r"""
+        33334333
+        33333332
+        44333343
+        33233333
+        33333433
+        23333333
+        33343333
+        34333332
+    """, T_SLATE);
+    vox_tex(r"""
+        ddddcddd
+        dcddddcd
+        dddddddd
+        ddcddddd
+        dddddcdd
+        cddddddd
+        dddcdddd
+        dddddddc
+    """, T_SAND);
+    vox_tex(r"""
+        ffff6fff
+        ffffffff
+        f6ffffff
+        fffffff6
+        ffff66ff
+        ffffffff
+        6fffffff
+        ffffff6f
+    """, T_WATER);
+    vox_tex(r"""
+        43443449
+        43443439
+        44434449
+        34443448
+        43443449
+        43343439
+        44443449
+        43444438
+    """, T_WOOD_SIDE);
+    vox_tex(r"""
+        44444444
+        4cccccc4
+        4c4444c4
+        4c4cc4c4
+        4c4cc4c4
+        4c4444c4
+        4cccccc4
+        44444444
+    """, T_WOOD_TOP);
+}
+
+fn load_textures_b() {
+    vox_tex(r"""
+        ab.aabab
+        aa9ba.aa
+        .aabaa9a
+        aba.aaab
+        ab.aab.a
+        9aabaaab
+        aa.9aaba
+        ba.aab.a
+    """, T_LEAF);
+    vox_tex(r"""
+        33343333
+        33cc3334
+        4cedc333
+        33cc3333
+        2233ce3c
+        333cdc33
+        3343c3c3
+        33333233
+    """, T_STONE);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, T_CAIRN_SIDE);
+    vox_tex(r"""
+        55555555
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        55555555
+    """, T_CAIRN_TOP);
+    vox_tex(r"""
+        cdeeeedc
+        deeeeeed
+        eeedeeee
+        eeeeeeee
+        eedeeeee
+        eeeeeede
+        deeeeeee
+        cdeeeedc
+    """, T_FIRE);
+    vox_tex(r"""
+        22212222
+        22222221
+        12222222
+        22232222
+        22222122
+        22222222
+        32222221
+        22122222
+    """, T_KEEL);
+}
+
+// a block: texture on the four sides, texture on top, flags (1 liquid, 2 glowing, 4 holes, 8 not a target)
+fn load_blocks() {
+    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 0);
+    vox_block(B_LOAM, T_LOAM, T_LOAM, 0);
+    vox_block(B_SLATE, T_SLATE, T_SLATE, 0);
+    vox_block(B_SAND, T_SAND, T_SAND, 0);
+    vox_block(B_WATER, T_WATER, T_WATER, 1);
+    vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
+    vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
+    vox_block(B_STONE, T_STONE, T_STONE, 2);
+    vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
+    vox_block(B_FIRE, T_FIRE, T_FIRE, 2);
+    vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
+}
+
+fn load_sprites() {
+    // sprite 1: smoke, drawn by vox_spr flag 4 (only where the view shows sky, so it is seen from across the island)
+    sprite(r"""
+        ..5.........
+        ...4.5......
+        ....5.5.....
+        .......5.5.5
+        ......4.5...
+        .....5.4.5..
+        ..5.5.5.5.5.
+        ...4.5.5.4..
+        ....5.5.5...
+        ...5.5.4....
+        ..5.4.4.4...
+        ...5.5.5....
+        ..5.5.5.5...
+        ...5.4.5.5..
+        ....4...5...
+        ...5.5.5.4..
+        ......5.5...
+        .....4.4.5..
+        ......4.4...
+        .....5.4.4..
+        ....4.5.5...
+        .....5.4....
+        ......4.....
+        .....5.5....
+        ....4.......
+        .....5......
+        ....4.4.....
+        .......4....
+    """, 1);
+    // sprite 2: the cairnfire's column of flame
+    sprite(r"""
+        ......c.c.....
+        .....a.d.a....
+        ......c.d.c...
+        .....a.d.d.a..
+        ......c.d.c...
+        ...aacdddcaa..
+        ...aacdddcaa..
+        .aaccdddccaa..
+        .aaccdddccaa..
+        .aaccdddccaa..
+        .bbccdddddccbb
+        .bbcceeeeeccbb
+        ..bbcceeeeeccb
+        ..bbcceeeeeccb
+        ..bbcceeeeeccb
+        .bbcceeeeeccbb
+        .bbddeeeeeddbb
+        bbddeeeeeddbb.
+        bbddeeeeeddbb.
+        bbddeeeeeddbb.
+        .bbddeeeeeddbb
+        .bbddeeeeeddbb
+        ..bbddeeeddbb.
+        ...bbddeeeddbb
+        ...bbddeeeddbb
+        ...bbdeeedbb..
+        ...bbdeeedbb..
+        bbbddeeeeeddbb
+        bbddeeeeeddbb.
+        .bbddeeeddbb..
+        ..bbdeeedbb...
+        ....bdeeedb...
+    """, 2);
+}
+
+fn load_looks() {
+    load_textures_a();
+    load_textures_b();
+    load_blocks();
+    load_sprites();
+}
+// --- end import: looks.ember ---
+// --- begin import: places.ember ---
+// CAIRNLIGHT - where things are. One table of authored places, used by the world builder, the goal marker and the tests.
+// Positions are block cells (x east, z south, y up). The island is 128 x 48 x 128; the sea level is 14 (water fills cells 0..13).
+
+const WX: i64 = 128;
+const WY: i64 = 48;
+const WZ: i64 = 128;
+const SEA: i64 = 14;        // the sea fills cells up to SEA - 1
+const GROUND: i64 = 17;     // the meadow: its top face is at y = 17, so a body stands at y = 17
+const LAKE_TOP: i64 = 16;   // the lake fills cells up to LAKE_TOP - 1; its shore is level with the water
+
+const SPAWN_X: i64 = 60;
+const SPAWN_Z: i64 = 68;
+
+// the cold cairn: a 3 x 3 tower of cairnstone, four layers, a rim layer with the bowl in its middle (five blocks up)
+const CX: i64 = 60;
+const CZ: i64 = 78;
+const BOWL_Y: i64 = 21;
+
+// the lake and its islet
+const LKX: i64 = 86;
+const LKZ: i64 = 84;
+
+// the cave: its mouth in the cliff, a tunnel, the glowing hall, and its three veins (anchor cells)
+const MX: i64 = 97;         // the place "cave mouth": the shore in front of it
+const MZ: i64 = 83;
+const TUN_X0: i64 = 102;    // the tunnel: x 102..104, z 82..84, y 17..19
+const TUN_X1: i64 = 104;
+const HALL_X0: i64 = 105;   // the hall: x 105..113, z 80..88, y 17..21
+const HALL_X1: i64 = 113;
+const HALL_Z0: i64 = 80;
+const HALL_Z1: i64 = 88;
+const GX: i64 = 109;
+const GZ: i64 = 84;
+const VEIN_NEAR_X: i64 = 103;   // in the tunnel's north wall, seen from the mouth
+const VEIN_NEAR_Z: i64 = 81;
+const VEIN_MID_X: i64 = 107;    // in the hall's north wall
+const VEIN_MID_Z: i64 = 79;
+const VEIN_DEEP_X: i64 = 114;   // the richest, in the back wall
+const VEIN_DEEP_Z: i64 = 84;
+
+// the authored places, centres (x, z). A route from the cairn to the cave never goes more than 14 blocks without one in range.
+//  0 cairn and its fallen wall   1 hollow giant cinderwood   2 beach with the broken jetty   3 lake with its islet
+//  4 smoking cave mouth          5 glowing hall              6 roofless hut with a slate cache   7 lookout hill
+//  8 standing stones
+const NPLACES: i64 = 9;
+const PLACE_X: i64[9] = [60, 70, 73, 86, 97, 109, 76, 89, 93];
+const PLACE_Z: i64[9] = [78, 72, 82, 84, 83, 84, 62, 59, 70];
+const HUT_X: i64 = 76;
+const HUT_Z: i64 = 62;
+const GIANT_X: i64 = 70;
+const GIANT_Z: i64 = 72;
+const STONES_X: i64 = 93;
+const STONES_Z: i64 = 70;
+const KNOLL_X: i64 = 89;
+const KNOLL_Z: i64 = 59;
+const JETTY_X: i64 = 73;
+const JETTY_Z: i64 = 82;
+// --- end import: places.ember ---
+// --- begin import: mathx.ember ---
+// CAIRNLIGHT - small integer helpers: a quarter-wave sine table, sin and cos of a 4096-step turn (Q14), an integer square root,
+// and the cell packing the vox_* natives use. Integers only, so every backend agrees.
+
+const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423, 8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384];
+
+fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+// sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
+fn sin_quarter(f: i64) -> i64 {
+    let i: i64 = f >> 4;
+    let r: i64 = f & 15;
+    if (i >= 64) { return 16384; }
+    return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
+}
+// yaw 0..4095 (4096 to a turn), Q14
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let q: i64 = m >> 10;
+    let f: i64 = m & 1023;
+    if (q == 0) { return sin_quarter(f); }
+    if (q == 1) { return sin_quarter(1024 - f); }
+    if (q == 2) { return 0 - sin_quarter(f); }
+    return 0 - sin_quarter(1024 - f);
+}
+fn icos(a: i64) -> i64 { return isin(a + 1024); }
+
+// floor of the square root
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 4194304) { x = 4194304; }
+    let mut g: i64 = 1;
+    while (g * g <= n && g < 4194304) { g = g << 1; }
+    // g is a power of two above the root: Newton from there, which only decreases
+    let mut r: i64 = g;
+    let mut k: i64 = 0;
+    while (k < 24) {
+        let nr: i64 = (r + n / r) >> 1;
+        if (nr >= r) { return r; }
+        r = nr;
+        k += 1;
+    }
+    return r;
+}
+
+// floor division and modulo for a positive divisor (the language's / and % round toward zero)
+fn fdiv(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    return 0 - ((0 - a + b - 1) / b);
+}
+// --- end import: mathx.ember ---
+// --- begin import: audio.ember ---
+// CAIRNLIGHT - two tunes (the open island by day, the quiet under the hill) and the sound effects. All original, synth only.
+// Sound never changes what the game does.
+
+fn sfx_step() {
+    voice(4, 3);
+    tone(150, 110, 24);
+}
+fn sfx_chip() {
+    voice(0, 5);
+    tone(190 + (g_mprog & 15) * 6, 140, 30);
+}
+fn sfx_break() {
+    voice(4, 7);
+    tone(320, 80, 90);
+    voice(2, 5);
+    tone(150, 90, 80);
+}
+fn sfx_place() {
+    voice(2, 6);
+    tone(180, 300, 55);
+}
+fn sfx_pickup() {
+    voice(1, 5);
+    tone(620, 1040, 45);
+}
+fn sfx_goal() {
+    voice(1, 7);
+    tone(523, 784, 120);
+    tone(784, 1046, 160);
+}
+fn sfx_light() {
+    voice(1, 9);
+    tone(392, 523, 200);
+    tone(523, 659, 220);
+    tone(659, 784, 240);
+    tone(784, 1046, 500);
+}
+fn sfx_jump() {
+    voice(2, 4);
+    tone(220, 380, 70);
+}
+fn sfx_tick() {
+    voice(0, 4);
+    tone(600, 600, 20);
+}
+
+// @tune meadow begin  gen=1 mood=calm seed=11 rolls=0.0.0.0.0
+// The day tune: D minor pentatonic, slow, a little wind in the arpeggio.
+fn tune_meadow() {
+    music(r"""tune meadow tps 11 key D mode minor_pentatonic lead triangle 5
+lead   0.......2...4...|3.......2.......|0.......4...5...|4.......2...----
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o...----
+arp    3...............|3...............|3...............|3.......--------
+drums  ................|......4.........|................|......4.....2...
+chords 0503
+    """);
+}
+// @tune meadow end
+
+// @tune hollow begin  gen=1 mood=calm seed=12 rolls=0.0.0.0.0
+// The tune under the hill: sparse, low, in dorian, with room between the notes.
+fn tune_hollow() {
+    music(r"""tune hollow tps 14 key A mode dorian lead pulse 4
+lead   0...........2...|3...........--..|4.......2...0...|-...............
+bass   r...............|f...............|r...............|t...............
+arp    ................|................|2...............|................
+drums  ................|................|................|................
+chords 0402
+    """);
+}
+// @tune hollow end
+
+// @tune dawn begin  gen=1 mood=bright seed=13 rolls=0.0.0.0.0
+// The tune once the cairn burns: the day tune's notes, higher and in a major mode, with a steady beat.
+fn tune_dawn() {
+    music(r"""tune dawn tps 9 key G mode major lead triangle 7
+lead   4...5...7...5...|4...2...0...----|2...4...5...7...|9...7...5...4...
+bass   r...f...r...f...|r...f...t...o...|r...f...r...f...|f...t...r...----
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
+chords 0354
+    """);
+}
+// @tune dawn end
+
+// which tune should play now: 0 meadow, 1 hollow (under rock), 2 dawn (the cairn burns), -1 none
+fn music_want() -> i64 {
+    if (g_mode == M_LOAD) { return 0 - 1; }
+    if (g_lit != 0) { return 2; }
+    if (g_mode != M_TITLE && g_under != 0) { return 1; }
+    return 0;
+}
+fn music_sync() {
+    let w: i64 = music_want();
+    if (w == g_music) { return; }
+    g_music = w;
+    if (w == 0) { tune_meadow(); }
+    else if (w == 1) { tune_hollow(); }
+    else if (w == 2) { tune_dawn(); }
+    else { music_stop(); }
+}
+fn music_lit() { music_duck(900); }
+// --- end import: audio.ember ---
+// --- begin import: gen.ember ---
+// CAIRNLIGHT - the island. One fixed hand-checked island, the same for everyone, built in stages so no tick goes past its budget
+// (the web runs the cart on an interpreter): the world first (vox_new, the keel and the slate below), then rows of columns
+// (a height from value noise plus authored shapes, then soil, turf or sand, water), then the authored places, the cave, the trees.
+// Only integers are used. The world lives in the console (vox_*), never in the cart.
+
+global g_cur_m: i64 = 0;                // the second noise of the column being built (the bare-earth patches use it)
+const ROWS_PER: i64 = 4;
+const GEN_ROWS: i64 = 32;               // 128 / 4 ticks of columns
+const GEN_FEATURES: i64 = 9;
+const GEN_TOTAL: i64 = 1 + GEN_ROWS + GEN_FEATURES;   // stage 0 (new world), the rows, the features
+
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+
+// value noise on a lattice of 2^s blocks, bilinear; the table is w points wide; the result is 0..255
+fn noise(a: i64[], w: i64, s: i64, x: i64, z: i64) -> i64 {
+    let m: i64 = (1 << s) - 1;
+    let i: i64 = (z >> s) * w + (x >> s);
+    let fx: i64 = x & m;
+    let fz: i64 = z & m;
+    let t: i64 = a[i] * (m + 1 - fx) + a[i + 1] * fx;
+    let b: i64 = a[i + w] * (m + 1 - fx) + a[i + w + 1] * fx;
+    return (t * (m + 1 - fz) + b * fz) >> (2 * s);
+}
+
+fn near2(x: i64, z: i64, cx: i64, cz: i64, r: i64) -> bool {
+    let dx: i64 = x - cx;
+    let dz: i64 = z - cz;
+    return dx * dx + dz * dz < r * r;
+}
+
+// a smooth hill: height * (r^2 - d^2) / r^2 inside radius r
+fn dome(dx: i64, dz: i64, r: i64, hgt: i64) -> i64 {
+    let d2: i64 = dx * dx + dz * dz;
+    let r2: i64 = r * r;
+    if (d2 >= r2) { return 0; }
+    return (hgt * (r2 - d2)) / r2;
+}
+
+// ground that is GROUND inside radius r and fades into h over w blocks outside it (by the square of the distance)
+fn flat(h: i64, x: i64, z: i64, cx0: i64, cz0: i64, r: i64, w: i64) -> i64 {
+    let dx: i64 = x - cx0;
+    let dz: i64 = z - cz0;
+    let d2: i64 = dx * dx + dz * dz;
+    if (d2 <= r * r) { return GROUND; }
+    if (d2 >= (r + w) * (r + w)) { return h; }
+    return GROUND + ((h - GROUND) * (d2 - r * r)) / ((r + w) * (r + w) - r * r);
+}
+
+// the lake ellipse (8 blocks across to either side, 24 to the north and south): below 36864 inside, below 47500 on the shore ring
+fn lake_e(x: i64, z: i64) -> i64 {
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    return lx * lx * 576 + lz * lz * 64;
+}
+
+// the height of the column at (x, z): the top solid cell is h - 1 and a body stands at y = h
+fn height_at(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
+    let dx: i64 = x - 64;
+    let dz: i64 = z - 64;
+    let r2: i64 = dx * dx + dz * dz;
+    let mut h: i64 = GROUND;
+    if (r2 > 1600) { h = GROUND - (r2 - 1600) / 400; }
+    g_cur_m = noise(gb, 18, 3, x, z);
+    h += (noise(ga, 10, 4, x, z) - 128) / 50 + (g_cur_m - 128) / 100;
+    if (x >= KNOLL_X - 10 && x <= KNOLL_X + 10 && z >= KNOLL_Z - 10 && z <= KNOLL_Z + 10) { h += dome(x - KNOLL_X, z - KNOLL_Z, 10, 12); }
+    if (x >= 92 && x <= 122 && z >= 69 && z <= 99) { h += dome(x - 107, z - 84, 15, 16); }
+    if (x >= 36 && x <= 80 && z <= 48) { h += dome(x - 58, z - 26, 22, 20); }
+    if (x <= 36 && z >= 62 && z <= 86) { h += dome(x - 24, z - 74, 12, 7); }
+    if (x <= 31 && z >= 31 && z <= 49) { h += dome(x - 22, z - 40, 9, 5); }
+    // the authored flat ground, blended into the land around it: the cairn, the giant tree, the hut, the standing stones, and
+    // the shore in front of the cave (which ends in a cliff on purpose)
+    if (x >= 41 && x <= 111 && z >= 53 && z <= 93) {
+        h = flat(h, x, z, CX, CZ, 9, 8);
+        h = flat(h, x, z, GIANT_X, GIANT_Z, 5, 4);
+        h = flat(h, x, z, HUT_X, HUT_Z, 5, 4);
+        h = flat(h, x, z, STONES_X, STONES_Z, 4, 3);
+        if (near2(x, z, MX - 1, MZ, 6)) { h = GROUND; }
+    }
+    let e: i64 = lake_e(x, z);
+    if (e < 36864) { h = 12 - ((36864 - e) * 3) / 36864; }
+    else if (e < 47500) { h = min_i64(h, LAKE_TOP); }
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    if (lx * lx + lz * lz < 6) { h = GROUND; }     // the islet
+    return clamp_i64(h, 7, 44);
+}
+
+// soil, turf or sand and water for one column of height h
+fn gen_column(x: i64, z: i64, h: i64) {
+    let top: i64 = h - 1;
+    if (top - 3 >= 6) { vox_box(cell(x, 6, z), cell(x, top - 3, z), B_SLATE, 0 - 1); }
+    let lo: i64 = max_i64(6, top - 2);
+    if (top - 1 >= lo) { vox_box(cell(x, lo, z), cell(x, top - 1, z), B_LOAM, 0 - 1); }
+    if (h <= LAKE_TOP) { vox_set(x, top, z, B_SAND); }
+    else if (g_cur_m > 172) { vox_set(x, top, z, B_LOAM); }
+    else { vox_set(x, top, z, B_TURF); }
+    if (lake_e(x, z) < 36864 && h < LAKE_TOP) { vox_box(cell(x, h, z), cell(x, LAKE_TOP - 1, z), B_WATER, 0 - 1); }
+    else if (h < SEA) { vox_box(cell(x, h, z), cell(x, SEA - 1, z), B_WATER, 0 - 1); }
+}
+
+// the highest solid (not air) cell of a column below the sky, searching down from y0; -1 when none
+fn top_cell(x: i64, z: i64, y0: i64) -> i64 {
+    let mut y: i64 = y0;
+    while (y > 0 && vox_get(x, y, z) == 0) { y -= 1; }
+    return y;
+}
+
+fn gen_rows(row0: i64) {
+    let ga: i64[] = g_na[..];
+    let gb: i64[] = g_nb[..];
+    let mut x: i64 = row0;
+    while (x < row0 + ROWS_PER && x < WX) {
+        for (let mut z: i64 = 0; z < WZ; z += 1) { gen_column(x, z, height_at(x, z, ga, gb)); }
+        x += 1;
+    }
+}
+
+fn build_cairn() {
+    vox_box(cell(CX - 1, GROUND, CZ - 1), cell(CX + 1, GROUND + 3, CZ + 1), B_CAIRN, 0 - 1);
+    vox_box(cell(CX - 1, BOWL_Y, CZ - 1), cell(CX + 1, BOWL_Y, CZ + 1), B_CAIRN, 0 - 1);
+    vox_set(CX, BOWL_Y, CZ, B_AIR);
+    // a fallen wall beside it
+    vox_box(cell(CX + 5, GROUND, CZ + 4), cell(CX + 8, GROUND, CZ + 4), B_CAIRN, 0 - 1);
+    vox_box(cell(CX + 5, GROUND + 1, CZ + 4), cell(CX + 6, GROUND + 1, CZ + 4), B_CAIRN, 0 - 1);
+    vox_set(CX + 5, GROUND + 2, CZ + 4, B_CAIRN);
+    vox_box(cell(CX + 8, GROUND, CZ + 5), cell(CX + 9, GROUND, CZ + 6), B_SLATE, 0 - 1);
+    vox_box(cell(CX - 6, GROUND, CZ + 3), cell(CX - 5, GROUND, CZ + 3), B_CAIRN, 0 - 1);
+    vox_set(CX - 6, GROUND + 1, CZ + 3, B_CAIRN);
+}
+
+fn build_hut() {
+    vox_box(cell(HUT_X - 2, GROUND, HUT_Z - 2), cell(HUT_X + 2, GROUND + 2, HUT_Z + 2), B_SLATE, 0 - 1);
+    vox_box(cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X + 1, GROUND + 2, HUT_Z + 1), B_AIR, 0 - 1);
+    vox_box(cell(HUT_X + 1, GROUND, HUT_Z + 2), cell(HUT_X + 1, GROUND + 1, HUT_Z + 2), B_AIR, 0 - 1);   // the doorway
+    // the roofless walls are broken: knock out some of the top layer
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let hx: i64 = HUT_X - 2 + i;
+        if ((hash2(hx, 11) & 3) == 0) { vox_set(hx, GROUND + 2, HUT_Z - 2, B_AIR); }
+        if ((hash2(hx, 12) & 3) == 0) { vox_set(hx, GROUND + 2, HUT_Z + 2, B_AIR); }
+        if ((hash2(hx, 13) & 3) == 0 && i != 1) { vox_set(HUT_X - 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+        if ((hash2(hx, 14) & 3) == 0) { vox_set(HUT_X + 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+    }
+    // the cache: twelve slate blocks stacked in the far corner
+    vox_box(cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X, GROUND + 1, HUT_Z + 1), B_SLATE, 0 - 1);
+}
+
+fn build_giant() {
+    vox_box(cell(GIANT_X - 1, GROUND, GIANT_Z - 1), cell(GIANT_X + 1, GROUND + 8, GIANT_Z + 1), B_WOOD, 0 - 1);
+    vox_box(cell(GIANT_X, GROUND, GIANT_Z), cell(GIANT_X, GROUND + 7, GIANT_Z), B_AIR, 0 - 1);
+    vox_box(cell(GIANT_X, GROUND, GIANT_Z + 1), cell(GIANT_X, GROUND + 1, GIANT_Z + 1), B_AIR, 0 - 1);   // the opening
+    vox_ball(cell(GIANT_X, GROUND + 10, GIANT_Z), 20, B_LEAF, 0);
+    // roots
+    vox_set(GIANT_X - 2, GROUND, GIANT_Z, B_WOOD);
+    vox_set(GIANT_X + 2, GROUND, GIANT_Z - 1, B_WOOD);
+    vox_set(GIANT_X + 2, GROUND, GIANT_Z + 1, B_WOOD);
+}
+
+fn build_stones() {
+    vox_box(cell(STONES_X - 1, GROUND, STONES_Z), cell(STONES_X - 1, GROUND + 2, STONES_Z), B_CAIRN, 0 - 1);
+    vox_box(cell(STONES_X + 1, GROUND, STONES_Z), cell(STONES_X + 1, GROUND + 3, STONES_Z), B_CAIRN, 0 - 1);
+    vox_box(cell(STONES_X, GROUND, STONES_Z + 2), cell(STONES_X, GROUND + 1, STONES_Z + 2), B_CAIRN, 0 - 1);
+    vox_set(STONES_X, GROUND + 3, STONES_Z, B_CAIRN);
+}
+
+fn build_jetty() {
+    // planks level with the water, broken: two gaps, and a few posts standing in the lake
+    vox_box(cell(JETTY_X + 4, LAKE_TOP - 1, JETTY_Z), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z), B_WOOD, 0 - 1);
+    vox_set(JETTY_X + 8, LAKE_TOP - 1, JETTY_Z, B_WOOD);
+    vox_set(JETTY_X + 4, LAKE_TOP - 1, JETTY_Z + 1, B_WOOD);
+    vox_box(cell(JETTY_X + 6, 12, JETTY_Z - 1), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z - 1), B_WOOD, 0 - 1);
+    vox_box(cell(JETTY_X + 9, 12, JETTY_Z + 1), cell(JETTY_X + 9, LAKE_TOP, JETTY_Z + 1), B_WOOD, 0 - 1);
+}
+
+fn build_seat() {
+    let ty: i64 = top_cell(KNOLL_X, KNOLL_Z, 40);
+    vox_box(cell(KNOLL_X - 1, ty + 1, KNOLL_Z), cell(KNOLL_X + 1, ty + 1, KNOLL_Z), B_SLATE, 0 - 1);
+    vox_box(cell(KNOLL_X - 1, ty + 1, KNOLL_Z - 1), cell(KNOLL_X + 1, ty + 2, KNOLL_Z - 1), B_SLATE, 0 - 1);
+}
+
+fn carve_cave() {
+    // the mouth is flanked by two posts of cairnstone
+    vox_box(cell(TUN_X0 - 1, GROUND, MZ - 2), cell(TUN_X0 - 1, GROUND + 2, MZ - 2), B_CAIRN, 0 - 1);
+    vox_box(cell(TUN_X0 - 1, GROUND, MZ + 2), cell(TUN_X0 - 1, GROUND + 2, MZ + 2), B_CAIRN, 0 - 1);
+    vox_box(cell(TUN_X0, GROUND, MZ - 1), cell(TUN_X1, GROUND + 2, MZ + 1), B_AIR, 0 - 1);
+    vox_box(cell(HALL_X0, GROUND, HALL_Z0), cell(HALL_X1, GROUND + 4, HALL_Z1), B_AIR, 0 - 1);
+    // two slate pillars and some low rubble make the hall less bare
+    vox_box(cell(GX - 1, GROUND, GZ - 2), cell(GX - 1, GROUND + 4, GZ - 2), B_SLATE, 0 - 1);
+    vox_box(cell(GX - 1, GROUND, GZ + 2), cell(GX - 1, GROUND + 4, GZ + 2), B_SLATE, 0 - 1);
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let bx: i64 = HALL_X0 + 1 + (hash2(i, 31) % 8);
+        let bz: i64 = HALL_Z0 + (hash2(i, 32) % 9);
+        if (!(bx == GX - 1 && (bz == GZ - 2 || bz == GZ + 2)) && !(bx >= HALL_X0 && bx <= HALL_X0 + 1 && bz >= MZ - 1 && bz <= MZ + 1)) { vox_set(bx, GROUND, bz, B_SLATE); }
+    }
+    // the shaft of daylight, in the north-east corner
+    vox_box(cell(HALL_X1 - 2, GROUND + 5, HALL_Z1 - 2), cell(HALL_X1 - 1, 46, HALL_Z1 - 1), B_AIR, 0 - 1);
+    // the veins of emberstone: near the mouth, in the hall, and the richest at the back
+    vox_box(cell(VEIN_NEAR_X, GROUND + 1, VEIN_NEAR_Z), cell(VEIN_NEAR_X + 1, GROUND + 2, VEIN_NEAR_Z), B_STONE, 0 - 1);
+    vox_box(cell(VEIN_MID_X, GROUND + 1, VEIN_MID_Z), cell(VEIN_MID_X + 1, GROUND + 2, VEIN_MID_Z), B_STONE, 0 - 1);
+    vox_box(cell(VEIN_DEEP_X, GROUND, VEIN_DEEP_Z - 1), cell(VEIN_DEEP_X, GROUND + 2, VEIN_DEEP_Z + 1), B_STONE, 0 - 1);
+    vox_set(HALL_X0 + 3, GROUND + 4, HALL_Z0 - 1, B_STONE);
+    vox_set(HALL_X1 + 1, GROUND + 3, HALL_Z0 + 2, B_STONE);
+}
+
+// a two-wide ribbon of sand laid over the turf from (x0, z0) to (x1, z1): the worn ways between the places
+fn path_seg(x0: i64, z0: i64, x1: i64, z1: i64) {
+    let dx: i64 = x1 - x0;
+    let dz: i64 = z1 - z0;
+    let n: i64 = max_i64(abs_i64(dx), abs_i64(dz));
+    for (let mut i: i64 = 0; i <= n; i += 1) {
+        let x: i64 = x0 + (dx * i) / n;
+        let z: i64 = z0 + (dz * i) / n;
+        for (let mut k: i64 = 0; k < 2; k += 1) {
+            let y: i64 = top_cell(x + k, z, 36);
+            let b: i64 = vox_get(x + k, y, z);
+            if (b == B_TURF || b == B_LOAM) { vox_set(x + k, y, z, B_SAND); }
+        }
+    }
+}
+fn lay_paths() {
+    path_seg(SPAWN_X, SPAWN_Z, CX, CZ - 3);
+    path_seg(CX + 2, CZ + 1, JETTY_X + 3, JETTY_Z);
+    path_seg(CX + 2, CZ - 2, GIANT_X - 2, GIANT_Z + 2);
+    path_seg(GIANT_X + 2, GIANT_Z - 1, HUT_X, HUT_Z + 4);
+    path_seg(HUT_X + 3, HUT_Z - 2, KNOLL_X - 4, KNOLL_Z + 1);
+    path_seg(KNOLL_X + 3, KNOLL_Z + 6, STONES_X, STONES_Z - 2);
+    path_seg(STONES_X + 1, STONES_Z + 3, MX, MZ - 4);
+    path_seg(MX - 1, MZ, TUN_X0 - 1, MZ);
+}
+
+fn too_close(x: i64, z: i64, r: i64) -> bool {
+    for (let mut i: i64 = 0; i < NPLACES; i += 1) {
+        if (near2(x, z, PLACE_X[i], PLACE_Z[i], r)) { return true; }
+    }
+    return near2(x, z, SPAWN_X, SPAWN_Z, r);
+}
+
+fn plant_trees(k0: i64, k1: i64) {
+    let gb: i64[] = g_nb[..];
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 3) % 120;
+        let z: i64 = 4 + hash2(i, 4) % 120;
+        let forest: i64 = noise(gb, 18, 3, x, z);
+        if (forest > 130 || (hash2(i, 6) & 3) == 0) {
+            if (!too_close(x, z, 6) && lake_e(x, z) > 55000) {
+                let y: i64 = top_cell(x, z, 36);
+                if (vox_get(x, y, z) == B_TURF && vox_get(x, y + 1, z) == 0) {
+                    let th: i64 = 3 + hash2(i, 5) % 3;
+                    vox_box(cell(x, y + 1, z), cell(x, y + th, z), B_WOOD, 0 - 1);
+                    vox_ball(cell(x, y + th + 1, z), 10, B_LEAF, 0);
+                }
+            }
+        }
+    }
+}
+
+fn scatter(k0: i64, k1: i64) {
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 41) % 120;
+        let z: i64 = 4 + hash2(i, 42) % 120;
+        if (!too_close(x, z, 7) && lake_e(x, z) > 55000) {
+            let y: i64 = top_cell(x, z, 36);
+            let t: i64 = vox_get(x, y, z);
+            if ((t == B_TURF || t == B_SAND) && vox_get(x, y + 1, z) == 0) {
+                if ((i & 1) == 0) { vox_ball(cell(x, y + 1, z), 8 + (hash2(i, 43) & 3), B_SLATE, 0); }
+                else { vox_ball(cell(x, y + 1, z), 6, B_LEAF, 0); }
+            }
+        }
+    }
+}
+
+// one stage a tick; returns 1 when the island is finished
+fn gen_step() -> i64 {
+    let s: i64 = g_gen;
+    g_gen += 1;
+    if (s == 0) {
+        vox_new(WX, WY, WZ);
+        vox_box(cell(0, 0, 0), cell(WX - 1, 0, WZ - 1), B_KEEL, 0 - 1);
+        vox_box(cell(0, 1, 0), cell(WX - 1, 5, WZ - 1), B_SLATE, 0 - 1);
+        return 0;
+    }
+    if (s <= GEN_ROWS) { gen_rows((s - 1) * ROWS_PER); return 0; }
+    let f: i64 = s - GEN_ROWS - 1;
+    if (f == 0) { build_cairn(); build_hut(); return 0; }
+    if (f == 1) { build_giant(); build_stones(); build_jetty(); return 0; }
+    if (f == 2) { carve_cave(); build_seat(); return 0; }
+    if (f == 3) { plant_trees(0, 110); return 0; }
+    if (f == 4) { plant_trees(110, 220); return 0; }
+    if (f == 5) { plant_trees(220, 330); return 0; }
+    if (f == 6) { scatter(0, 110); return 0; }
+    if (f == 7) { scatter(110, 220); return 0; }
+    lay_paths();
+    return 1;
+}
+
+fn gen_init_noise() {
+    for (let mut i: i64 = 0; i < 100; i += 1) { g_na[i] = hash2(i, 1) & 255; }
+    for (let mut i: i64 = 0; i < 400; i += 1) { g_nb[i] = hash2(i, 2) & 255; }
+}
+// --- end import: gen.ember ---
+// --- begin import: player.ember ---
+// CAIRNLIGHT - the body and how it is driven: looking, walking, jumping, swimming, one axis at a time against vox_get.
+// A body is 0.6 wide and 1.7 high (HW and BH in 1/256 block). Each axis is moved alone and checked on the one plane of cells it
+// enters, so the body is never inside a block: a move that would enter one stops flush against it. One-block ledges are climbed
+// automatically (with head room). Water is slow and carries the jump button up. The world is never left: the sides and the
+// bottom read -1 from vox_get (solid), and the top layers count as solid.
+
+const HW: i64 = 77;             // half the width
+const BH: i64 = 434;            // the body spans py .. py + BH
+const EYE: i64 = 384;           // the eye is 1.5 blocks up
+const GRAV: i64 = 4;
+const JUMP_V: i64 = 51;         // a jump rises 1.27 blocks: over one block, not two
+const FALL_MAX: i64 = 127;
+const WALK: i64 = 18;           // units a tick at full stick: 4.2 blocks a second
+const REACH: i64 = 5 * 256;
+
+fn cx(v: i64) -> i64 { return ((v + 1024) >> 8) - 4; }
+
+fn is_solid_cell(x: i64, y: i64, z: i64) -> bool {
+    if (y >= WY - 2) { return true; }
+    let b: i64 = vox_get(x, y, z);
+    if (b < 0) { return true; }
+    return b != B_AIR && b != B_WATER;
+}
+
+// is the whole body, placed with its feet at (x, y, z), clear of solid cells?
+fn body_free(x: i64, y: i64, z: i64) -> bool {
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut a: i64 = x0; a <= x1; a += 1) {
+        for (let mut b: i64 = y0; b <= y1; b += 1) {
+            for (let mut c: i64 = z0; c <= z1; c += 1) {
+                if (is_solid_cell(a, b, c)) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+// is any cell of the plane x = ex (over the body's y and z extent) solid?
+fn slab_x(ex: i64, y: i64, z: i64) -> bool {
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut b: i64 = y0; b <= y1; b += 1) {
+        for (let mut c: i64 = z0; c <= z1; c += 1) {
+            if (is_solid_cell(ex, b, c)) { return true; }
+        }
+    }
+    return false;
+}
+fn slab_z(ez: i64, x: i64, y: i64) -> bool {
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    for (let mut b: i64 = y0; b <= y1; b += 1) {
+        for (let mut a: i64 = x0; a <= x1; a += 1) {
+            if (is_solid_cell(a, b, ez)) { return true; }
+        }
+    }
+    return false;
+}
+fn slab_y(ey: i64, x: i64, z: i64) -> bool {
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut a: i64 = x0; a <= x1; a += 1) {
+        for (let mut c: i64 = z0; c <= z1; c += 1) {
+            if (is_solid_cell(a, ey, c)) { return true; }
+        }
+    }
+    return false;
+}
+
+// is there ground under the feet (any corner)?
+fn supported(x: i64, y: i64, z: i64) -> bool {
+    let cy: i64 = cx(y - 1);
+    return is_solid_cell(cx(x - HW), cy, cx(z - HW)) || is_solid_cell(cx(x + HW), cy, cx(z - HW)) || is_solid_cell(cx(x - HW), cy, cx(z + HW)) || is_solid_cell(cx(x + HW), cy, cx(z + HW));
+}
+
+// a step of one block up, if there is head room at both the old and the new place
+fn try_step(nx: i64, nz: i64) -> bool {
+    if (g_ground == 0 || g_wet > 0) { return false; }
+    let ny: i64 = (cx(g_py) + 1) * 256;
+    if (body_free(g_px, ny, g_pz) && body_free(nx, ny, nz)) {
+        g_px = nx;
+        g_pz = nz;
+        g_py = ny;
+        g_lag -= 256;
+        return true;
+    }
+    return false;
+}
+
+fn move_x(dx: i64, careful: bool) {
+    if (dx == 0) { return; }
+    let nx: i64 = g_px + dx;
+    let oe: i64 = cx(dx > 0 ? g_px + HW : g_px - HW);
+    let ne: i64 = cx(dx > 0 ? nx + HW : nx - HW);
+    if (ne != oe && slab_x(ne, g_py, g_pz)) {
+        if (try_step(nx, g_pz)) { return; }
+        if (dx > 0) { g_px = ne * 256 - HW - 1; } else { g_px = (ne + 1) * 256 + HW; }
+        return;
+    }
+    if (careful && g_ground != 0 && !supported(nx, g_py, g_pz)) { return; }
+    g_px = nx;
+}
+fn move_z(dz: i64, careful: bool) {
+    if (dz == 0) { return; }
+    let nz: i64 = g_pz + dz;
+    let oe: i64 = cx(dz > 0 ? g_pz + HW : g_pz - HW);
+    let ne: i64 = cx(dz > 0 ? nz + HW : nz - HW);
+    if (ne != oe && slab_z(ne, g_px, g_py)) {
+        if (try_step(g_px, nz)) { return; }
+        if (dz > 0) { g_pz = ne * 256 - HW - 1; } else { g_pz = (ne + 1) * 256 + HW; }
+        return;
+    }
+    if (careful && g_ground != 0 && !supported(g_px, g_py, nz)) { return; }
+    g_pz = nz;
+}
+fn move_y(dy: i64) {
+    if (dy == 0) { return; }
+    let ny: i64 = g_py + dy;
+    if (dy > 0) {
+        let ne: i64 = cx(ny + BH);
+        if (ne != cx(g_py + BH) && slab_y(ne, g_px, g_pz)) { g_py = ne * 256 - BH - 1; g_vy = 0; return; }
+    } else {
+        let ne: i64 = cx(ny);
+        if (ne != cx(g_py) && slab_y(ne, g_px, g_pz)) { g_py = (ne + 1) * 256; g_vy = 0; g_ground = 1; return; }
+    }
+    g_py = ny;
+}
+
+// the shaping of a stick value: fine near the centre, linear at the end. Mouse look arrives as a small stick value.
+fn shape(v: i64) -> i64 { return (v + (v * abs_i64(v)) / 127) / 2; }
+
+fn wet_level() -> i64 {
+    if (vox_get(cx(g_px), cx(g_py + EYE), cx(g_pz)) == B_WATER) { return 2; }
+    if (vox_get(cx(g_px), cx(g_py + 40), cx(g_pz)) == B_WATER) { return 1; }
+    return 0;
+}
+
+// the whole input for one tick of play: look, walk, jump
+fn player_tick() {
+    let lx: i64 = stick(0, 0);
+    let ly: i64 = stick(0, 1);
+    let rx: i64 = stick(1, 0);
+    let ry: i64 = stick(1, 1);
+    if (lx != 0 || ly != 0 || rx != 0 || ry != 0 || btn(8) || btn(9) || btn(10) || btn(11) || btn(12) || btn(13)) { g_stk = 1; }
+    let mut fwd: i64 = 0;
+    let mut strafe: i64 = 0;
+    let mut jump_held: bool = false;
+    let mut jump_press: bool = false;
+    let mut careful: bool = btn(5);
+    if (g_stk != 0) {
+        fwd = 0 - ly;
+        strafe = lx;
+        g_yaw16 += shape(rx) * 5;
+        g_pitch16 += shape(0 - ry) * 3;
+        jump_held = btn(4);
+        jump_press = btnp(4);
+    } else {
+        if (btn(7)) {
+            if (btn(2)) { g_pitch16 += 400; }
+            if (btn(3)) { g_pitch16 -= 400; }
+            jump_held = btn(4);
+            jump_press = btnp(4);
+        } else {
+            if (btn(2)) { fwd = 127; }
+            if (btn(3)) { fwd = 0 - 127; }
+            if (btn(0)) { g_yaw16 -= 600; }
+            if (btn(1)) { g_yaw16 += 600; }
+        }
+    }
+    g_yaw16 = g_yaw16 & 65535;
+    g_pitch16 = clamp_i64(g_pitch16, 0 - 15900, 15900);
+    let yaw: i64 = g_yaw16 >> 4;
+    let sy: i64 = isin(yaw);
+    let cy: i64 = icos(yaw);
+    let a: i64 = abs_i64(fwd);
+    let b: i64 = abs_i64(strafe);
+    let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
+    if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
+    g_wet = wet_level();
+    let spd: i64 = g_wet > 0 ? WALK / 2 : WALK;
+    let mut dx: i64 = ((fwd * sy + strafe * cy) * spd) / 2080768;
+    let mut dz: i64 = ((fwd * cy - strafe * sy) * spd) / 2080768;
+    // beyond the shelf a current pushes a swimmer back toward the island
+    if (g_wet > 0) {
+        let gx: i64 = 64 * 256 - g_px;
+        let gz: i64 = 64 * 256 - g_pz;
+        if (gx * gx + gz * gz > 56 * 256 * 56 * 256) {
+            dx += gx > 0 ? 6 : 0 - 6;
+            dz += gz > 0 ? 6 : 0 - 6;
+        }
+    }
+    // vertical: gravity, the jump, swimming
+    if (g_wet > 0) {
+        g_vy = max_i64(g_vy - 1, 0 - 14);
+        if (jump_held) {
+            if (g_wet == 2) { g_vy = min_i64(g_vy + 4, 20); }
+            else { g_vy = 30; }
+        }
+    } else {
+        g_vy = max_i64(g_vy - GRAV, 0 - FALL_MAX);
+        if ((jump_press || jump_held) && g_ground != 0) { g_vy = JUMP_V; g_jumps += 1; }
+    }
+    let was_ground: bool = g_ground != 0;
+    move_x(dx, careful && was_ground);
+    move_z(dz, careful && was_ground);
+    g_ground = 0;
+    move_y(g_vy);
+    g_wet = wet_level();
+    // the eye settles after a step
+    if (g_lag < 0) { g_lag = min_i64(0, g_lag + 36); }
+    if (g_ground != 0 && (dx != 0 || dz != 0)) { g_walk_t += 1; g_dist_walked += abs_i64(dx) + abs_i64(dz); }
+}
+
+fn eye_x() -> i64 { return g_px; }
+fn eye_y() -> i64 { return g_py + EYE + g_lag; }
+fn eye_z() -> i64 { return g_pz; }
+// --- end import: player.ember ---
+// --- begin import: interact.ember ---
+// CAIRNLIGHT - the satchel, mining, placing and the blocks that fly to you. Every block mined ends up in the satchel, in the air
+// on its way, or (when the satchel is full) stays lying where it fell, so blocks are conserved: mined = carried + placed + lying.
+// The cairn and the keel cannot be broken, so the world cannot be dug away from under the goal. An emptied cell next to water, or
+// under it, fills with water, so you can wall water out and dig a dry hole.
+
+const NSLOT: i64 = 8;
+const STACK: i64 = 50;
+const NITEM: i64 = 8;
+
+// ticks of holding to break a block; 0 = cannot be broken
+fn hardness(id: i64) -> i64 {
+    if (id == B_TURF) { return 36; }
+    if (id == B_LOAM) { return 24; }
+    if (id == B_SAND) { return 18; }
+    if (id == B_SLATE) { return 110; }
+    if (id == B_WOOD) { return 80; }
+    if (id == B_LEAF) { return 12; }
+    if (id == B_STONE) { return 100; }
+    return 0;
+}
+// what a broken block leaves
+fn drop_of(id: i64) -> i64 {
+    if (id == B_TURF) { return B_LOAM; }
+    return id;
+}
+
+// ---- the satchel ----
+fn inv_room(id: i64) -> bool {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] == 0 || (g_inv_id[i] == id && g_inv_n[i] < STACK)) { return true; }
+    }
+    return false;
+}
+fn inv_add(id: i64) -> bool {
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] > 0 && g_inv_id[i] == id && g_inv_n[i] < STACK) {
+            g_inv_n[i] += 1;
+            inv_taken(id);
+            return true;
+        }
+    }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] == 0) {
+            g_inv_id[i] = id;
+            g_inv_n[i] = 1;
+            inv_taken(id);
+            return true;
+        }
+    }
+    return false;
+}
+fn inv_taken(id: i64) {
+    g_n_picked += 1;
+    if (id == B_LOAM) { g_loam_taken += 1; }
+    if (id == B_STONE) { g_stone_taken += 1; }
+}
+fn inv_count(id: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (g_inv_n[i] > 0 && g_inv_id[i] == id) { n += g_inv_n[i]; }
+    }
+    return n;
+}
+fn inv_total() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; }
+    return n;
+}
+fn items_flying() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
+    return n;
+}
+
+// ---- items ----
+fn item_free() -> i64 {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == 0) { return i; } }
+    return 0 - 1;
+}
+fn items_tick() {
+    let tx: i64 = g_px;
+    let ty: i64 = g_py + 190;
+    let tz: i64 = g_pz;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        if (g_it_id[i] != 0) {
+            g_it_t[i] += 1;
+            if (g_it_t[i] < 10) {
+                g_it_y[i] += 5;
+            } else {
+                g_it_x[i] += (tx - g_it_x[i]) / 5;
+                g_it_y[i] += (ty - g_it_y[i]) / 5;
+                g_it_z[i] += (tz - g_it_z[i]) / 5;
+                let ex: i64 = tx - g_it_x[i];
+                let ey: i64 = ty - g_it_y[i];
+                let ez: i64 = tz - g_it_z[i];
+                if (ex * ex + ey * ey + ez * ez < 150 * 150) {
+                    if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }
+                }
+            }
+        }
+    }
+}
+fn items_draw() {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        if (g_it_id[i] != 0) {
+            vox_at(g_it_x[i], g_it_y[i] - 40, g_it_z[i]);
+            vox_spr(64 + side_tex(g_it_id[i]), 72, 72, 0);
+        }
+    }
+}
+
+// ---- breaking a block ----
+fn water_beside(x: i64, y: i64, z: i64) -> bool {
+    return vox_get(x - 1, y, z) == B_WATER || vox_get(x + 1, y, z) == B_WATER || vox_get(x, y, z - 1) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y + 1, z) == B_WATER;
+}
+
+fn break_block(c: i64) {
+    let x: i64 = c & 255;
+    let y: i64 = (c >> 8) & 255;
+    let z: i64 = (c >> 16) & 255;
+    let id: i64 = vox_get(x, y, z);
+    if (hardness(id) == 0) { return; }
+    let d: i64 = drop_of(id);
+    let slot: i64 = item_free();
+    if (slot < 0 && !inv_room(d)) { return; }       // nowhere to put it: the block stays
+    vox_set(x, y, z, water_beside(x, y, z) ? B_WATER : B_AIR);
+    g_n_mined += 1;
+    g_mine_acts += 1;
+    if (slot >= 0) {
+        g_it_id[slot] = d;
+        g_it_x[slot] = x * 256 + 128;
+        g_it_y[slot] = y * 256 + 100;
+        g_it_z[slot] = z * 256 + 128;
+        g_it_t[slot] = 0;
+    } else {
+        inv_add(d);
+    }
+    sfx_break();
+}
+
+// one tick of mining: hit is this tick's pick, held is the mine button
+fn mine_tick(held: bool) {
+    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    let id: i64 = c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let need: i64 = hardness(id);
+    if (!held || c < 0 || need == 0) {
+        g_mprog = 0;
+        g_mcell = c;
+        return;
+    }
+    if (c != g_mcell) { g_mprog = 0; g_mcell = c; }
+    g_mprog += 1;
+    if ((g_mprog & 7) == 1) { sfx_chip(); }
+    if (g_mprog >= need) {
+        break_block(c);
+        g_mprog = 0;
+    }
+}
+
+// the crack stage for the outline, 0..8
+fn crack_stage() -> i64 {
+    let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    if (c < 0 || c != g_mcell || g_mprog == 0) { return 0; }
+    let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let need: i64 = hardness(id);
+    if (need == 0) { return 0; }
+    return min_i64(8, (g_mprog * 9) / need);
+}
+
+// ---- placing a block ----
+fn face_dx(f: i64) -> i64 { if (f == 0) { return 0 - 1; } if (f == 1) { return 1; } return 0; }
+fn face_dy(f: i64) -> i64 { if (f == 2) { return 0 - 1; } if (f == 3) { return 1; } return 0; }
+fn face_dz(f: i64) -> i64 { if (f == 4) { return 0 - 1; } if (f == 5) { return 1; } return 0; }
+
+// does the cell (x, y, z) overlap the body?
+fn cell_hits_body(x: i64, y: i64, z: i64) -> bool {
+    return x * 256 < g_px + HW + 1 && x * 256 + 256 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z * 256 < g_pz + HW + 1 && z * 256 + 256 > g_pz - HW;
+}
+
+// where a block would go: the cell in front of the pointed face, or -1 when it cannot go there
+fn place_target() -> i64 {
+    if (g_hit < 0) { return 0 - 1; }
+    let c: i64 = g_hit & 0xffffff;
+    let f: i64 = g_hit >> 24;
+    let nx: i64 = (c & 255) + face_dx(f);
+    let ny: i64 = ((c >> 8) & 255) + face_dy(f);
+    let nz: i64 = ((c >> 16) & 255) + face_dz(f);
+    if (nx < 0 || nx >= WX || nz < 0 || nz >= WZ || ny < 1 || ny > WY - 5) { return 0 - 1; }
+    let there: i64 = vox_get(nx, ny, nz);
+    if (there != B_AIR && there != B_WATER) { return 0 - 1; }
+    if (cell_hits_body(nx, ny, nz)) { return 0 - 1; }
+    return cell(nx, ny, nz);
+}
+
+fn place_block() -> bool {
+    if (g_inv_n[g_sel] <= 0) { return false; }
+    let t: i64 = place_target();
+    if (t < 0) { return false; }
+    let id: i64 = g_inv_id[g_sel];
+    let x: i64 = t & 255;
+    let y: i64 = (t >> 8) & 255;
+    let z: i64 = (t >> 16) & 255;
+    vox_set(x, y, z, id);
+    g_inv_n[g_sel] -= 1;
+    g_n_placed += 1;
+    g_place_acts += 1;
+    sfx_place();
+    if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
+    return true;
+}
+
+fn place_tick(held: bool, pressed: bool) {
+    if (g_place_t > 0) { g_place_t -= 1; }
+    if (pressed) { if (place_block()) { g_place_t = 16; } else { g_place_t = 0; } }
+    else if (held && g_place_t == 0) { if (place_block()) { g_place_t = 10; } }
+    if (!held) { g_place_t = 0; }
+}
+
+fn select_slot(d: i64) {
+    g_sel = (g_sel + d + NSLOT) % NSLOT;
+}
+// --- end import: interact.ember ---
+// --- begin import: goals.ember ---
+// CAIRNLIGHT - the goal. Six steps, one line on screen at all times, and a marker that points at the next place. A step is done
+// by a latched flag (so progress never goes back), except "dig out an emberstone", which is true while you hold one: put it down
+// somewhere and the line asks for one again. Steps may be done in any order; the line always shows the first one still open.
+
+const GOAL_STEPS: i64 = 6;
+const NEED_LOAM: i64 = 8;
+
+fn dist2d(ax: i64, az: i64, bx: i64, bz: i64) -> i64 {
+    let dx: i64 = ax - bx;
+    let dz: i64 = az - bz;
+    return isqrt(dx * dx + dz * dz);
+}
+
+fn goal_update() {
+    // 0: reach the cairn (within 4 blocks of its middle)
+    if ((g_done & 1) == 0 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 4 * 256) { g_done = g_done | 1; sfx_goal(); }
+    // 1: take eight loam
+    if ((g_done & 2) == 0 && g_loam_taken >= NEED_LOAM) { g_done = g_done | 2; sfx_goal(); }
+    // 2: stand as high as the bowl's rim beside the cairn
+    if ((g_done & 4) == 0 && g_py >= (BOWL_Y + 1) * 256 - 20 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 5 * 256) { g_done = g_done | 4; sfx_goal(); }
+    // 3: come to the cave mouth
+    if ((g_done & 8) == 0 && dist2d(g_px, g_pz, MX * 256 + 128, MZ * 256 + 128) < 5 * 256) { g_done = g_done | 8; sfx_goal(); }
+    // 4: hold an emberstone (not latched)
+    if (inv_count(B_STONE) > 0 || g_lit != 0) { g_done = g_done | 16; } else { g_done = g_done & (63 - 16); }
+    if (g_lit != 0) { g_done = 63; }
+}
+
+// the first open step, 0..5, or 6 when the cairn burns
+fn goal_step() -> i64 {
+    if (g_lit != 0) { return 6; }
+    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) {
+        if (i < 5 && ((g_done >> i) & 1) == 0) { return i; }
+    }
+    return 5;
+}
+
+// the world position the marker points at, as a block cell
+fn goal_tx(step: i64) -> i64 {
+    if (step == 0 || step == 1 || step == 2 || step == 5 || step == 6) { return CX * 256 + 128; }
+    if (step == 3) { return MX * 256 + 128; }
+    return vein_cx(vein_pick()) * 256 + 128;
+}
+fn goal_tz(step: i64) -> i64 {
+    if (step == 0 || step == 1 || step == 2 || step == 5 || step == 6) { return CZ * 256 + 128; }
+    if (step == 3) { return MZ * 256 + 128; }
+    return vein_cz(vein_pick()) * 256 + 128;
+}
+fn goal_ty(step: i64) -> i64 {
+    if (step == 2 || step == 5) { return BOWL_Y * 256 + 128; }
+    return GROUND * 256 + 128;
+}
+
+// the three veins (anchor cells); index 3 is the middle of the hall
+fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
+fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }
+// the nearest vein still standing, else the hall
+fn vein_pick() -> i64 {
+    let mut best: i64 = 3;
+    let mut bd: i64 = 1000000000;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let vx: i64 = vein_cx(i);
+        let vz: i64 = vein_cz(i);
+        if (vox_get(vx, GROUND + 1, vz) == B_STONE || vox_get(vx, GROUND, vz) == B_STONE) {
+            let d: i64 = dist2d(g_px, g_pz, vx * 256 + 128, vz * 256 + 128);
+            if (d < bd) { bd = d; best = i; }
+        }
+    }
+    return best;
+}
+
+// the cairn catches
+fn light_cairn() {
+    vox_set(CX, BOWL_Y, CZ, B_FIRE);
+    g_lit = 1;
+    g_lit_t = 0;
+    g_banner_t = 600;
+    g_done = 63;
+    sfx_light();
+    music_lit();
+}
+// --- end import: goals.ember ---
+// --- begin import: hud.ember ---
+// CAIRNLIGHT - drawing: the world view and its sprites, the goal line, the marker, the prompt, the satchel bar, and the screens
+// (loading, title, pause, ledger, the finale). The HUD is drawn at the full 160 x 144 over the 3D view, with a dark outline on
+// every letter so it reads over sky and snow alike.
+
+global g_smoke_y: i64 = 0;
+
+// outlined text: the string is drawn five times
+fn otext(x: i64, y: i64, c: i64, s: u8[]) {
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); text(s);
+    cursor(x - 1, y); text(s);
+    cursor(x, y + 1); text(s);
+    cursor(x, y - 1); text(s);
+    color(c);
+    cursor(x, y); text(s);
+}
+fn ctext(y: i64, c: i64, s: u8[]) {
+    otext((160 - textw(s)) / 2, y, c, s);
+}
+fn onum(x: i64, y: i64, c: i64, v: i64) {
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); num(v);
+    cursor(x - 1, y); num(v);
+    cursor(x, y + 1); num(v);
+    cursor(x, y - 1); num(v);
+    color(c);
+    cursor(x, y); num(v);
+}
+fn panel(x: i64, y: i64, w: i64, h: i64) {
+    color(C_PANEL);
+    rect(x, y, w, h);
+    color(C_STEEL);
+    rectb(x, y, w, h);
+}
+
+// ---- the sky and the clock ----
+// the day is 28,800 ticks: day, dusk, night, dawn
+fn day_phase() -> i64 {
+    let t: i64 = g_time % 28800;
+    if (t < 18000) { return 0; }
+    if (t < 19800) { return 1; }
+    if (t < 27000) { return 2; }
+    return 1;
+}
+fn set_sky() {
+    let ph: i64 = day_phase();
+    let mut night: i64 = ph;
+    if (g_under != 0 && night < 2) { night = 2; }
+    vox_sky(SKY_HIGH[ph], SKY_LOW[ph], night, 6 * 256);
+}
+
+// is there rock over the eye? (a block that is not leaves within 24 cells straight up)
+fn check_under() {
+    let ex: i64 = cx(g_px);
+    let ez: i64 = cx(g_pz);
+    let ey: i64 = cx(g_py + EYE);
+    let mut under: i64 = 0;
+    for (let mut k: i64 = 1; k <= 24; k += 1) {
+        let b: i64 = vox_get(ex, ey + k, ez);
+        if (b > 0 && b != B_LEAF && b != B_WATER) { under = 1; break; }
+    }
+    g_under = under;
+}
+
+// ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
+fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
+    vox_cam(x, y, z);
+    vox_look(yaw, pitch, 16, 1);
+    if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+}
+fn view_draw() {
+    vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
+    set_sky();
+    vox_draw();
+    // far sprites first: the smoke over the cave, the fire column once the cairn burns
+    vox_at(112 * 256, g_smoke_y, 87 * 256);
+    vox_spr(1, 1100, 2560, 4);
+    vox_at(112 * 256 + 128, g_smoke_y + 2400, 87 * 256);
+    vox_spr(1, 900, 2100, 4);
+    if (g_lit != 0) {
+        vox_at(CX * 256 + 128, (BOWL_Y + 1) * 256, CZ * 256 + 128);
+        vox_spr(2, 1500, 3400, 6);
+        vox_at(24 * 256, 22 * 256, 40 * 256);
+        vox_spr(1, 500, 1500, 4);
+        vox_at(104 * 256, 24 * 256, 28 * 256);
+        vox_spr(1, 500, 1500, 4);
+        vox_at(28 * 256, 22 * 256, 104 * 256);
+        vox_spr(1, 500, 1500, 4);
+    }
+    items_draw();
+}
+
+// ---- the satchel bar ----
+fn draw_hotbar() {
+    color(C_PANEL);
+    rect(0, 130, 160, 14);
+    color(C_SLATE);
+    rect(0, 130, 160, 1);
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        let x: i64 = 8 + i * 18;
+        color(i == g_sel ? C_ACCENT : C_SLATE);
+        rectb(x, 131, 18, 12);
+        if (i == g_sel) { rectb(x + 1, 132, 16, 10); }
+        if (g_inv_n[i] > 0) {
+            vox_icon(g_inv_id[i], x + 2, 133, 0);
+            color(C_TEXT);
+            cursor(x + 11, 135);
+            num(g_inv_n[i]);
+        }
+    }
+}
+
+fn draw_crosshair() {
+    color(C_TEXT_SHADOW);
+    rect(78, 71, 5, 3);
+    rect(79, 70, 3, 5);
+    color(C_TEXT);
+    rect(79, 72, 3, 1);
+    rect(80, 71, 1, 3);
+}
+
+// ---- the goal line, its hint and the marker ----
+fn hint_mine() -> i64 { if (g_stk != 0) { return text("R2"); } return text("A"); }
+fn hint_place() -> i64 { if (g_stk != 0) { return text("L2"); } return text("B"); }
+
+// each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
+fn goal_line1(y: i64, step: i64) -> i64 {
+    cursor(3, y);
+    if (step == 0) { return text("REACH THE COLD CAIRN"); }
+    if (step == 1) { text("TAKE LOAM "); num(min_i64(g_loam_taken, NEED_LOAM)); return text("/8"); }
+    if (step == 2) { return text("BUILD STEPS UP TO THE BOWL"); }
+    if (step == 3) { return text("THE BOWL IS EMPTY. FOLLOW THE SMOKE"); }
+    if (step == 4) { return text("DIG OUT AN EMBERSTONE"); }
+    if (step == 5) { return text("SET IT IN THE BOWL"); }
+    return text("THE FIRST CAIRN BURNS");
+}
+fn goal_line2(y: i64, step: i64) -> i64 {
+    cursor(3, y);
+    if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 1) { text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG"); }
+    if (step == 2) { text("JUMP, "); hint_place(); return text(" UNDER YOU, OR BUILD A STAIR"); }
+    if (step == 3) { return text("BRIDGE THE LAKE, SWIM, OR WALK ROUND"); }
+    if (step == 4) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
+    if (step == 5) { text("STAND ON THE RIM, AIM DOWN: "); return hint_place(); }
+    return text("THREE ARE STILL COLD. KEEP BUILDING");
+}
+
+fn draw_goal() {
+    let step: i64 = goal_step();
+    color(C_TEXT);
+    let w1: i64 = goal_line1(0 - 30, step);
+    color(C_PANEL);
+    rect(0, 0, w1 + 3, 9);
+    color(C_STEEL);
+    rect(0, 9, w1 + 3, 1);
+    color(step == 6 ? C_GOOD : C_TEXT);
+    goal_line1(2, step);
+    color(C_DIM);
+    let w2: i64 = goal_line2(0 - 30, step);
+    color(C_PANEL);
+    rect(0, 10, w2 + 3, 8);
+    color(C_DIM);
+    goal_line2(11, step);
+}
+
+// the marker's screen x for the goal of `step`: where it would be seen (80 straight ahead, 114 pixels to the side per unit of
+// tangent), or 999 / -999 when the place is behind you to the right / left
+fn marker_sx(step: i64) -> i64 {
+    let dx: i64 = goal_tx(step) - g_px;
+    let dz: i64 = goal_tz(step) - g_pz;
+    let yaw: i64 = g_yaw16 >> 4;
+    let sy: i64 = isin(yaw);
+    let cy: i64 = icos(yaw);
+    let f: i64 = (dx * sy + dz * cy) >> 14;
+    let r: i64 = (dx * cy - dz * sy) >> 14;
+    if (f > 0) { return clamp_i64(80 + (114 * r) / f, 0 - 999, 999); }
+    return r >= 0 ? 999 : 0 - 999;
+}
+
+fn draw_marker() {
+    let step: i64 = goal_step();
+    if (step == 6) { return; }
+    let dx: i64 = goal_tx(step) - g_px;
+    let dz: i64 = goal_tz(step) - g_pz;
+    let d: i64 = isqrt(dx * dx + dz * dz) / 256;
+    let sx: i64 = marker_sx(step);
+    let my: i64 = 27;
+    if (sx >= 8 && sx <= 151) {
+        // on screen: a diamond over the place
+        color(C_TEXT_SHADOW);
+        rect(sx - 3, my - 1, 7, 3); rect(sx - 2, my - 2, 5, 5); rect(sx - 1, my - 3, 3, 7);
+        color(C_ACCENT);
+        rect(sx - 2, my, 5, 1); rect(sx - 1, my - 1, 3, 3); rect(sx, my - 2, 1, 5);
+        onum(sx - 3, my + 5, C_TEXT, d);
+    } else {
+        // off screen: an arrow at the edge, pointing the way to turn
+        let left: bool = sx < 8;
+        let ax: i64 = left ? 4 : 155;
+        color(C_TEXT_SHADOW);
+        if (left) { rect(ax - 1, my - 4, 7, 9); } else { rect(ax - 5, my - 4, 7, 9); }
+        color(C_ACCENT);
+        for (let mut k: i64 = 0; k < 4; k += 1) {
+            if (left) { rect(ax + k, my - k, 1, 2 * k + 1); } else { rect(ax - k, my - k, 1, 2 * k + 1); }
+        }
+        if (left) { onum(ax, my + 6, C_TEXT, d); } else { onum(ax - 8, my + 6, C_TEXT, d); }
+    }
+}
+
+// the prompt by the crosshair: what you can do here and which button does it; it stops after you have done it three times
+fn draw_prompt() {
+    if (g_hit >= 0) {
+        let c: i64 = g_hit & 0xffffff;
+        let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+        if (hardness(id) > 0 && g_mine_acts < 3) {
+            if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
+            return;
+        }
+        if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
+    }
+    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0) {
+        if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+    }
+}
+
+// the first seconds: how to move, until you have walked a little
+fn draw_move_hint() {
+    if (g_dist_walked > 2400 || g_play_t > 1500) { return; }
+    panel(16, 108, 128, 20);
+    if (g_stk != 0) { ctext(111, C_TEXT, "LEFT STICK WALK   A JUMP"); }
+    else { ctext(111, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN"); }
+    ctext(120, C_DIM, "SELECT LEDGER   START PAUSE");
+}
+
+fn draw_play_hud() {
+    draw_crosshair();
+    draw_goal();
+    draw_marker();
+    draw_prompt();
+    draw_move_hint();
+    draw_hotbar();
+    if (g_banner_t > 0) { draw_finale(); }
+}
+
+fn draw_finale() {
+    panel(10, 40, 140, 44);
+    ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
+    ctext(56, C_TEXT, "THREE ARE STILL COLD");
+    ctext(66, C_DIM, "END OF THIS EARLY BUILD");
+    ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
+}
+
+// ---- screens ----
+fn draw_loading() {
+    cls(C_NIGHT);
+    ctext(52, C_AMBER, "CAIRNLIGHT");
+    ctext(68, C_DIM, "LAYING THE ISLAND");
+    color(C_STEEL);
+    rectb(40, 82, 80, 8);
+    color(C_AMBER);
+    rect(42, 84, (g_gen * 76) / GEN_TOTAL, 4);
+}
+
+fn draw_title() {
+    // the island turns slowly behind the title
+    let a: i64 = (g_mt * 3) & 4095;
+    let ex: i64 = CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    view_draw();
+    panel(8, 14, 144, 64);
+    textscale(2);
+    let tw: i64 = textw("CAIRNLIGHT");
+    textscale(1);
+    textscale(2);
+    color(C_TEXT_SHADOW);
+    cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
+    color(C_AMBER);
+    cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
+    textscale(1);
+    ctext(38, C_BLAZE, "EARLY BUILD");
+    ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
+    ctext(56, C_DIM, "THIS BUILD DOES NOT SAVE");
+    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, "PRESS A TO BEGIN"); }
+    panel(8, 104, 144, 36);
+    color(C_TEXT);
+    cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
+    cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    color(C_DIM);
+    cursor(12, 123); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
+    cursor(12, 130); text("A MINE, B PLACE, SELECT + A JUMP");
+}
+
+fn draw_pause() {
+    panel(14, 38, 132, 56);
+    ctext(44, C_AMBER, "PAUSED");
+    ctext(56, C_TEXT, "THIS BUILD DOES NOT SAVE");
+    ctext(70, C_TEXT, "START  KEEP PLAYING");
+    ctext(80, C_DIM, "B  BACK TO THE TITLE");
+}
+
+fn ledger_line(y: i64, i: i64, step: i64) {
+    let done: bool = ((g_done >> i) & 1) != 0;
+    let now: bool = step == i;
+    let c: i64 = done ? C_GOOD : (now ? C_TEXT : C_DIM);
+    if (done) { otext(14, y, C_GOOD, "X"); } else if (now) { otext(14, y, C_ACCENT, ">"); } else { otext(14, y, C_DIM, "-"); }
+    if (i == 0) { otext(24, y, c, "REACH THE COLD CAIRN"); }
+    else if (i == 1) { otext(24, y, c, "TAKE EIGHT LOAM"); }
+    else if (i == 2) { otext(24, y, c, "BUILD UP TO THE BOWL"); }
+    else if (i == 3) { otext(24, y, c, "FOLLOW THE SMOKE TO THE CAVE"); }
+    else if (i == 4) { otext(24, y, c, "DIG OUT AN EMBERSTONE"); }
+    else { otext(24, y, c, "SET IT IN THE BOWL"); }
+}
+fn draw_ledger() {
+    panel(8, 22, 144, 104);
+    ctext(28, C_AMBER, "THE LEDGER");
+    let step: i64 = goal_step();
+    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(42 + i * 10, i, step); }
+    if (g_lit != 0) {
+        ctext(104, C_GOOD, "THE FIRST CAIRN BURNS.");
+        ctext(112, C_GOOD, "THREE ARE STILL COLD.");
+    } else {
+        ctext(106, C_DIM, "X DONE   > NOW   - NEXT");
+    }
+}
+// --- end import: hud.ember ---
+
+// a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
+fn reset_run() {
+    g_px = SPAWN_X * 256 + 128;
+    g_py = GROUND * 256;
+    g_pz = SPAWN_Z * 256 + 128;
+    g_vy = 0;
+    g_ground = 0;
+    g_wet = 0;
+    g_lag = 0;
+    g_yaw16 = 0;
+    g_pitch16 = 0;
+    g_walk_t = 0;
+    g_jumps = 0;
+    g_dist_walked = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; }
+    g_sel = 0;
+    g_mcell = 0 - 1;
+    g_mprog = 0;
+    g_hit = 0 - 1;
+    g_place_t = 0;
+    g_n_mined = 0;
+    g_n_placed = 0;
+    g_n_picked = 0;
+    g_mine_acts = 0;
+    g_place_acts = 0;
+    g_done = 0;
+    g_loam_taken = 0;
+    g_stone_taken = 0;
+    g_lit = 0;
+    g_lit_t = 0;
+    g_banner_t = 0;
+    g_time = 3000;
+    g_under = 0;
+    g_play_t = 0;
+}
+
+@entry
+fn boot() -> i64 {
+    load_looks();
+    gen_init_noise();
+    reset_run();
+    g_mode = M_LOAD;
+    g_gen = 0;
+    g_mt = 0;
+    g_music = 0 - 1;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_looks();
+}
+
+fn start_play() {
+    reset_run();
+    g_mode = M_PLAY;
+    g_mt = 0;
+    sfx_tick();
+}
+
+// SELECT opens the ledger when it is let go without another button
+fn select_ledger() -> bool {
+    let down: bool = btn(7);
+    if (down && g_prev_sel == 0) { g_sel_used = 0; }
+    if (down && (btnp(0) || btnp(1) || btnp(2) || btnp(3) || btnp(4) || btnp(5) || btnp(8) || btnp(9) || btnp(10) || btnp(11) || btnp(12) || btnp(13))) { g_sel_used = 1; }
+    let released: bool = !down && g_prev_sel != 0 && g_sel_used == 0;
+    g_prev_sel = down ? 1 : 0;
+    return released;
+}
+
+fn play_tick() {
+    g_play_t += 1;
+    g_time += 1;
+    let open_ledger: bool = select_ledger();
+    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); return; }
+    if (open_ledger) { g_mode = M_LEDGER; g_mt = 0; return; }
+    if (g_banner_t > 0) {
+        g_banner_t -= 1;
+        if (g_banner_t < 540 && (btnp(4) || btnp(5) || btnp(6))) { g_banner_t = 0; }
+    }
+    let jumps0: i64 = g_jumps;
+    player_tick();
+    if (g_jumps != jumps0) { sfx_jump(); }
+    if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
+    if ((g_play_t & 7) == 0) { check_under(); }
+    // choose a block
+    if (g_stk != 0) {
+        if (btnp(10)) { select_slot(0 - 1); }
+        if (btnp(11)) { select_slot(1); }
+        if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {
+            if (btnp(0)) { select_slot(0 - 1); }
+            if (btnp(1)) { select_slot(1); }
+        }
+    } else if (btn(7)) {
+        if (btnp(0)) { select_slot(0 - 1); }
+        if (btnp(1)) { select_slot(1); }
+    }
+    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
+    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7));
+    let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
+    let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
+    mine_tick(mine_held);
+    place_tick(place_held, place_press);
+    items_tick();
+    goal_update();
+    view_draw();
+    draw_play_hud();
+    music_sync();
+}
+
+fn static_view() {
+    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, false);
+    view_draw();
+}
+
+@on_tick
+fn tick() {
+    g_mt += 1;
+    if (g_mode == M_LOAD) {
+        let done: i64 = gen_step();
+        draw_loading();
+        if (done != 0) {
+            g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
+            g_mode = M_TITLE;
+            g_mt = 0;
+        }
+        return;
+    }
+    if (g_mode == M_TITLE) {
+        draw_title();
+        if (btnp(4) || btnp(6)) { start_play(); }
+        music_sync();
+        return;
+    }
+    if (g_mode == M_PLAY) { play_tick(); return; }
+    if (g_mode == M_PAUSE) {
+        static_view();
+        draw_hotbar();
+        draw_pause();
+        if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
+        if (btnp(5)) { music_pause(0); g_mode = M_LOAD; g_gen = 0; g_mt = 0; g_music = 0 - 1; }
+        return;
+    }
+    // the ledger
+    static_view();
+    draw_hotbar();
+    draw_ledger();
+    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
+}

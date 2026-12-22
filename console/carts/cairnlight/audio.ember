@@ -1,0 +1,102 @@
+// CAIRNLIGHT - two tunes (the open island by day, the quiet under the hill) and the sound effects. All original, synth only.
+// Sound never changes what the game does.
+
+fn sfx_step() {
+    voice(4, 3);
+    tone(150, 110, 24);
+}
+fn sfx_chip() {
+    voice(0, 5);
+    tone(190 + (g_mprog & 15) * 6, 140, 30);
+}
+fn sfx_break() {
+    voice(4, 7);
+    tone(320, 80, 90);
+    voice(2, 5);
+    tone(150, 90, 80);
+}
+fn sfx_place() {
+    voice(2, 6);
+    tone(180, 300, 55);
+}
+fn sfx_pickup() {
+    voice(1, 5);
+    tone(620, 1040, 45);
+}
+fn sfx_goal() {
+    voice(1, 7);
+    tone(523, 784, 120);
+    tone(784, 1046, 160);
+}
+fn sfx_light() {
+    voice(1, 9);
+    tone(392, 523, 200);
+    tone(523, 659, 220);
+    tone(659, 784, 240);
+    tone(784, 1046, 500);
+}
+fn sfx_jump() {
+    voice(2, 4);
+    tone(220, 380, 70);
+}
+fn sfx_tick() {
+    voice(0, 4);
+    tone(600, 600, 20);
+}
+
+// @tune meadow begin  gen=1 mood=calm seed=11 rolls=0.0.0.0.0
+// The day tune: D minor pentatonic, slow, a little wind in the arpeggio.
+fn tune_meadow() {
+    music(r"""tune meadow tps 11 key D mode minor_pentatonic lead triangle 5
+lead   0.......2...4...|3.......2.......|0.......4...5...|4.......2...----
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o...----
+arp    3...............|3...............|3...............|3.......--------
+drums  ................|......4.........|................|......4.....2...
+chords 0503
+    """);
+}
+// @tune meadow end
+
+// @tune hollow begin  gen=1 mood=calm seed=12 rolls=0.0.0.0.0
+// The tune under the hill: sparse, low, in dorian, with room between the notes.
+fn tune_hollow() {
+    music(r"""tune hollow tps 14 key A mode dorian lead pulse 4
+lead   0...........2...|3...........--..|4.......2...0...|-...............
+bass   r...............|f...............|r...............|t...............
+arp    ................|................|2...............|................
+drums  ................|................|................|................
+chords 0402
+    """);
+}
+// @tune hollow end
+
+// @tune dawn begin  gen=1 mood=bright seed=13 rolls=0.0.0.0.0
+// The tune once the cairn burns: the day tune's notes, higher and in a major mode, with a steady beat.
+fn tune_dawn() {
+    music(r"""tune dawn tps 9 key G mode major lead triangle 7
+lead   4...5...7...5...|4...2...0...----|2...4...5...7...|9...7...5...4...
+bass   r...f...r...f...|r...f...t...o...|r...f...r...f...|f...t...r...----
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
+chords 0354
+    """);
+}
+// @tune dawn end
+
+// which tune should play now: 0 meadow, 1 hollow (under rock), 2 dawn (the cairn burns), -1 none
+fn music_want() -> i64 {
+    if (g_mode == M_LOAD) { return 0 - 1; }
+    if (g_lit != 0) { return 2; }
+    if (g_mode != M_TITLE && g_under != 0) { return 1; }
+    return 0;
+}
+fn music_sync() {
+    let w: i64 = music_want();
+    if (w == g_music) { return; }
+    g_music = w;
+    if (w == 0) { tune_meadow(); }
+    else if (w == 1) { tune_hollow(); }
+    else if (w == 2) { tune_dawn(); }
+    else { music_stop(); }
+}
+fn music_lit() { music_duck(900); }

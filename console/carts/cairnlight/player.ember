@@ -1,0 +1,227 @@
+// CAIRNLIGHT - the body and how it is driven: looking, walking, jumping, swimming, one axis at a time against vox_get.
+// A body is 0.6 wide and 1.7 high (HW and BH in 1/256 block). Each axis is moved alone and checked on the one plane of cells it
+// enters, so the body is never inside a block: a move that would enter one stops flush against it. One-block ledges are climbed
+// automatically (with head room). Water is slow and carries the jump button up. The world is never left: the sides and the
+// bottom read -1 from vox_get (solid), and the top layers count as solid.
+
+const HW: i64 = 77;             // half the width
+const BH: i64 = 434;            // the body spans py .. py + BH
+const EYE: i64 = 384;           // the eye is 1.5 blocks up
+const GRAV: i64 = 4;
+const JUMP_V: i64 = 51;         // a jump rises 1.27 blocks: over one block, not two
+const FALL_MAX: i64 = 127;
+const WALK: i64 = 18;           // units a tick at full stick: 4.2 blocks a second
+const REACH: i64 = 5 * 256;
+
+fn cx(v: i64) -> i64 { return ((v + 1024) >> 8) - 4; }
+
+fn is_solid_cell(x: i64, y: i64, z: i64) -> bool {
+    if (y >= WY - 2) { return true; }
+    let b: i64 = vox_get(x, y, z);
+    if (b < 0) { return true; }
+    return b != B_AIR && b != B_WATER;
+}
+
+// is the whole body, placed with its feet at (x, y, z), clear of solid cells?
+fn body_free(x: i64, y: i64, z: i64) -> bool {
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut a: i64 = x0; a <= x1; a += 1) {
+        for (let mut b: i64 = y0; b <= y1; b += 1) {
+            for (let mut c: i64 = z0; c <= z1; c += 1) {
+                if (is_solid_cell(a, b, c)) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+// is any cell of the plane x = ex (over the body's y and z extent) solid?
+fn slab_x(ex: i64, y: i64, z: i64) -> bool {
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut b: i64 = y0; b <= y1; b += 1) {
+        for (let mut c: i64 = z0; c <= z1; c += 1) {
+            if (is_solid_cell(ex, b, c)) { return true; }
+        }
+    }
+    return false;
+}
+fn slab_z(ez: i64, x: i64, y: i64) -> bool {
+    let y0: i64 = cx(y);
+    let y1: i64 = cx(y + BH);
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    for (let mut b: i64 = y0; b <= y1; b += 1) {
+        for (let mut a: i64 = x0; a <= x1; a += 1) {
+            if (is_solid_cell(a, b, ez)) { return true; }
+        }
+    }
+    return false;
+}
+fn slab_y(ey: i64, x: i64, z: i64) -> bool {
+    let x0: i64 = cx(x - HW);
+    let x1: i64 = cx(x + HW);
+    let z0: i64 = cx(z - HW);
+    let z1: i64 = cx(z + HW);
+    for (let mut a: i64 = x0; a <= x1; a += 1) {
+        for (let mut c: i64 = z0; c <= z1; c += 1) {
+            if (is_solid_cell(a, ey, c)) { return true; }
+        }
+    }
+    return false;
+}
+
+// is there ground under the feet (any corner)?
+fn supported(x: i64, y: i64, z: i64) -> bool {
+    let cy: i64 = cx(y - 1);
+    return is_solid_cell(cx(x - HW), cy, cx(z - HW)) || is_solid_cell(cx(x + HW), cy, cx(z - HW)) || is_solid_cell(cx(x - HW), cy, cx(z + HW)) || is_solid_cell(cx(x + HW), cy, cx(z + HW));
+}
+
+// a step of one block up, if there is head room at both the old and the new place
+fn try_step(nx: i64, nz: i64) -> bool {
+    if (g_ground == 0 || g_wet > 0) { return false; }
+    let ny: i64 = (cx(g_py) + 1) * 256;
+    if (body_free(g_px, ny, g_pz) && body_free(nx, ny, nz)) {
+        g_px = nx;
+        g_pz = nz;
+        g_py = ny;
+        g_lag -= 256;
+        return true;
+    }
+    return false;
+}
+
+fn move_x(dx: i64, careful: bool) {
+    if (dx == 0) { return; }
+    let nx: i64 = g_px + dx;
+    let oe: i64 = cx(dx > 0 ? g_px + HW : g_px - HW);
+    let ne: i64 = cx(dx > 0 ? nx + HW : nx - HW);
+    if (ne != oe && slab_x(ne, g_py, g_pz)) {
+        if (try_step(nx, g_pz)) { return; }
+        if (dx > 0) { g_px = ne * 256 - HW - 1; } else { g_px = (ne + 1) * 256 + HW; }
+        return;
+    }
+    if (careful && g_ground != 0 && !supported(nx, g_py, g_pz)) { return; }
+    g_px = nx;
+}
+fn move_z(dz: i64, careful: bool) {
+    if (dz == 0) { return; }
+    let nz: i64 = g_pz + dz;
+    let oe: i64 = cx(dz > 0 ? g_pz + HW : g_pz - HW);
+    let ne: i64 = cx(dz > 0 ? nz + HW : nz - HW);
+    if (ne != oe && slab_z(ne, g_px, g_py)) {
+        if (try_step(g_px, nz)) { return; }
+        if (dz > 0) { g_pz = ne * 256 - HW - 1; } else { g_pz = (ne + 1) * 256 + HW; }
+        return;
+    }
+    if (careful && g_ground != 0 && !supported(g_px, g_py, nz)) { return; }
+    g_pz = nz;
+}
+fn move_y(dy: i64) {
+    if (dy == 0) { return; }
+    let ny: i64 = g_py + dy;
+    if (dy > 0) {
+        let ne: i64 = cx(ny + BH);
+        if (ne != cx(g_py + BH) && slab_y(ne, g_px, g_pz)) { g_py = ne * 256 - BH - 1; g_vy = 0; return; }
+    } else {
+        let ne: i64 = cx(ny);
+        if (ne != cx(g_py) && slab_y(ne, g_px, g_pz)) { g_py = (ne + 1) * 256; g_vy = 0; g_ground = 1; return; }
+    }
+    g_py = ny;
+}
+
+// the shaping of a stick value: fine near the centre, linear at the end. Mouse look arrives as a small stick value.
+fn shape(v: i64) -> i64 { return (v + (v * abs_i64(v)) / 127) / 2; }
+
+fn wet_level() -> i64 {
+    if (vox_get(cx(g_px), cx(g_py + EYE), cx(g_pz)) == B_WATER) { return 2; }
+    if (vox_get(cx(g_px), cx(g_py + 40), cx(g_pz)) == B_WATER) { return 1; }
+    return 0;
+}
+
+// the whole input for one tick of play: look, walk, jump
+fn player_tick() {
+    let lx: i64 = stick(0, 0);
+    let ly: i64 = stick(0, 1);
+    let rx: i64 = stick(1, 0);
+    let ry: i64 = stick(1, 1);
+    if (lx != 0 || ly != 0 || rx != 0 || ry != 0 || btn(8) || btn(9) || btn(10) || btn(11) || btn(12) || btn(13)) { g_stk = 1; }
+    let mut fwd: i64 = 0;
+    let mut strafe: i64 = 0;
+    let mut jump_held: bool = false;
+    let mut jump_press: bool = false;
+    let mut careful: bool = btn(5);
+    if (g_stk != 0) {
+        fwd = 0 - ly;
+        strafe = lx;
+        g_yaw16 += shape(rx) * 5;
+        g_pitch16 += shape(0 - ry) * 3;
+        jump_held = btn(4);
+        jump_press = btnp(4);
+    } else {
+        if (btn(7)) {
+            if (btn(2)) { g_pitch16 += 400; }
+            if (btn(3)) { g_pitch16 -= 400; }
+            jump_held = btn(4);
+            jump_press = btnp(4);
+        } else {
+            if (btn(2)) { fwd = 127; }
+            if (btn(3)) { fwd = 0 - 127; }
+            if (btn(0)) { g_yaw16 -= 600; }
+            if (btn(1)) { g_yaw16 += 600; }
+        }
+    }
+    g_yaw16 = g_yaw16 & 65535;
+    g_pitch16 = clamp_i64(g_pitch16, 0 - 15900, 15900);
+    let yaw: i64 = g_yaw16 >> 4;
+    let sy: i64 = isin(yaw);
+    let cy: i64 = icos(yaw);
+    let a: i64 = abs_i64(fwd);
+    let b: i64 = abs_i64(strafe);
+    let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
+    if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
+    g_wet = wet_level();
+    let spd: i64 = g_wet > 0 ? WALK / 2 : WALK;
+    let mut dx: i64 = ((fwd * sy + strafe * cy) * spd) / 2080768;
+    let mut dz: i64 = ((fwd * cy - strafe * sy) * spd) / 2080768;
+    // beyond the shelf a current pushes a swimmer back toward the island
+    if (g_wet > 0) {
+        let gx: i64 = 64 * 256 - g_px;
+        let gz: i64 = 64 * 256 - g_pz;
+        if (gx * gx + gz * gz > 56 * 256 * 56 * 256) {
+            dx += gx > 0 ? 6 : 0 - 6;
+            dz += gz > 0 ? 6 : 0 - 6;
+        }
+    }
+    // vertical: gravity, the jump, swimming
+    if (g_wet > 0) {
+        g_vy = max_i64(g_vy - 1, 0 - 14);
+        if (jump_held) {
+            if (g_wet == 2) { g_vy = min_i64(g_vy + 4, 20); }
+            else { g_vy = 30; }
+        }
+    } else {
+        g_vy = max_i64(g_vy - GRAV, 0 - FALL_MAX);
+        if ((jump_press || jump_held) && g_ground != 0) { g_vy = JUMP_V; g_jumps += 1; }
+    }
+    let was_ground: bool = g_ground != 0;
+    move_x(dx, careful && was_ground);
+    move_z(dz, careful && was_ground);
+    g_ground = 0;
+    move_y(g_vy);
+    g_wet = wet_level();
+    // the eye settles after a step
+    if (g_lag < 0) { g_lag = min_i64(0, g_lag + 36); }
+    if (g_ground != 0 && (dx != 0 || dz != 0)) { g_walk_t += 1; g_dist_walked += abs_i64(dx) + abs_i64(dz); }
+}
+
+fn eye_x() -> i64 { return g_px; }
+fn eye_y() -> i64 { return g_py + EYE + g_lag; }
+fn eye_z() -> i64 { return g_pz; }

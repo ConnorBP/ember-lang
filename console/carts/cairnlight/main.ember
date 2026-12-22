@@ -1,0 +1,176 @@
+// CAIRNLIGHT - an early build: the first playable slice of a first-person block-building game for Ember Pocket.
+//
+// The sun over the island is failing. You wake at the foot of a cold cairn with an empty satchel. Mine blocks, build, find the
+// emberstone in the cave across the lake, and set it in the cairn's bowl. One goal line is always on screen, and a marker
+// points the way. THIS BUILD DOES NOT SAVE.
+//
+//   left stick        walk                 right stick       look (up looks up)
+//   R2 (hold)         mine the block you point at (the outline shows it)
+//   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
+//   SELECT            the ledger (done, now, next)  START pause
+//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt
+//
+// The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart only edits it with vox_set, vox_box and
+// vox_ball. Everything the game looks like is in looks.ember; where things are is in places.ember.
+
+import "state.ember";
+import "looks.ember";
+import "places.ember";
+import "mathx.ember";
+import "audio.ember";
+import "gen.ember";
+import "player.ember";
+import "interact.ember";
+import "goals.ember";
+import "hud.ember";
+
+// a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
+fn reset_run() {
+    g_px = SPAWN_X * 256 + 128;
+    g_py = GROUND * 256;
+    g_pz = SPAWN_Z * 256 + 128;
+    g_vy = 0;
+    g_ground = 0;
+    g_wet = 0;
+    g_lag = 0;
+    g_yaw16 = 0;
+    g_pitch16 = 0;
+    g_walk_t = 0;
+    g_jumps = 0;
+    g_dist_walked = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_id[i] = 0; g_inv_n[i] = 0; }
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; }
+    g_sel = 0;
+    g_mcell = 0 - 1;
+    g_mprog = 0;
+    g_hit = 0 - 1;
+    g_place_t = 0;
+    g_n_mined = 0;
+    g_n_placed = 0;
+    g_n_picked = 0;
+    g_mine_acts = 0;
+    g_place_acts = 0;
+    g_done = 0;
+    g_loam_taken = 0;
+    g_stone_taken = 0;
+    g_lit = 0;
+    g_lit_t = 0;
+    g_banner_t = 0;
+    g_time = 3000;
+    g_under = 0;
+    g_play_t = 0;
+}
+
+@entry
+fn boot() -> i64 {
+    load_looks();
+    gen_init_noise();
+    reset_run();
+    g_mode = M_LOAD;
+    g_gen = 0;
+    g_mt = 0;
+    g_music = 0 - 1;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_looks();
+}
+
+fn start_play() {
+    reset_run();
+    g_mode = M_PLAY;
+    g_mt = 0;
+    sfx_tick();
+}
+
+// SELECT opens the ledger when it is let go without another button
+fn select_ledger() -> bool {
+    let down: bool = btn(7);
+    if (down && g_prev_sel == 0) { g_sel_used = 0; }
+    if (down && (btnp(0) || btnp(1) || btnp(2) || btnp(3) || btnp(4) || btnp(5) || btnp(8) || btnp(9) || btnp(10) || btnp(11) || btnp(12) || btnp(13))) { g_sel_used = 1; }
+    let released: bool = !down && g_prev_sel != 0 && g_sel_used == 0;
+    g_prev_sel = down ? 1 : 0;
+    return released;
+}
+
+fn play_tick() {
+    g_play_t += 1;
+    g_time += 1;
+    let open_ledger: bool = select_ledger();
+    if (btnp(6)) { g_mode = M_PAUSE; g_mt = 0; music_pause(1); return; }
+    if (open_ledger) { g_mode = M_LEDGER; g_mt = 0; return; }
+    if (g_banner_t > 0) {
+        g_banner_t -= 1;
+        if (g_banner_t < 540 && (btnp(4) || btnp(5) || btnp(6))) { g_banner_t = 0; }
+    }
+    let jumps0: i64 = g_jumps;
+    player_tick();
+    if (g_jumps != jumps0) { sfx_jump(); }
+    if (g_walk_t > 0 && (g_walk_t % 14) == 0 && g_ground != 0) { sfx_step(); g_walk_t += 1; }
+    if ((g_play_t & 7) == 0) { check_under(); }
+    // choose a block
+    if (g_stk != 0) {
+        if (btnp(10)) { select_slot(0 - 1); }
+        if (btnp(11)) { select_slot(1); }
+        if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {
+            if (btnp(0)) { select_slot(0 - 1); }
+            if (btnp(1)) { select_slot(1); }
+        }
+    } else if (btn(7)) {
+        if (btnp(0)) { select_slot(0 - 1); }
+        if (btnp(1)) { select_slot(1); }
+    }
+    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
+    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7));
+    let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
+    let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
+    mine_tick(mine_held);
+    place_tick(place_held, place_press);
+    items_tick();
+    goal_update();
+    view_draw();
+    draw_play_hud();
+    music_sync();
+}
+
+fn static_view() {
+    view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, false);
+    view_draw();
+}
+
+@on_tick
+fn tick() {
+    g_mt += 1;
+    if (g_mode == M_LOAD) {
+        let done: i64 = gen_step();
+        draw_loading();
+        if (done != 0) {
+            g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
+            g_mode = M_TITLE;
+            g_mt = 0;
+        }
+        return;
+    }
+    if (g_mode == M_TITLE) {
+        draw_title();
+        if (btnp(4) || btnp(6)) { start_play(); }
+        music_sync();
+        return;
+    }
+    if (g_mode == M_PLAY) { play_tick(); return; }
+    if (g_mode == M_PAUSE) {
+        static_view();
+        draw_hotbar();
+        draw_pause();
+        if (btnp(6)) { g_mode = M_PLAY; music_pause(0); }
+        if (btnp(5)) { music_pause(0); g_mode = M_LOAD; g_gen = 0; g_mt = 0; g_music = 0 - 1; }
+        return;
+    }
+    // the ledger
+    static_view();
+    draw_hotbar();
+    draw_ledger();
+    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
+}
