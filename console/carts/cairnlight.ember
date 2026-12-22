@@ -3425,6 +3425,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } }
     if (id == B_SLUICE) { drain_start(); }
+    if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }
 
 // ---- hearths, kilns, rushlights and lamps: lighting and feeding ----
@@ -3546,6 +3547,7 @@ fn use_press() {
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
+    if (g_world != 0 && sow_selected()) { return true; }
     return place_block();
 }
 global g_force_place: bool = false;
@@ -3598,16 +3600,51 @@ fn sow_ore(x: i64, z: i64) {
     if (vox_get(x, y, z) != B_SLATE) { return; }
     vox_set(x, y, z, r < 5 ? B_COPPERSTONE : (r < 8 ? B_TINSTONE : B_STONE));
 }
-// the whole island over about 130 ticks, 128 columns a tick, once per world
+// the wide island: reeds on the fen's mud, rimekale on the Rime's snow, cellarcap in the dark of the tunnels, and ore by depth
+fn sow_wide(x: i64, z: i64) {
+    let reg: i64 = region_of(x, z);
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    if (y < 2) { return; }
+    let t: i64 = vox_get(x, y, z);
+    let h: i64 = hash2(x * 131 + z, 77);
+    if (vox_get(x, y + 1, z) == B_AIR) {
+        if ((t == B_SAND || t == B_MUD) && y >= SEA - 1 && y <= 17 && (vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER)) {
+            if ((h % 3) == 0) { vox_set(x, y + 1, z, B_REEDS); }
+        } else if ((t == B_LOAM || t == B_TURF || t == B_MUD) && y >= GROUND - 2 && y <= GROUND + 3 && !(x < 126 && z < 126 && too_close(x, z, 4)) && !too_close_w(x, z)) {
+            if ((h % 90) == 0) { vox_set(x, y + 1, z, B_ASHROOT); }
+        } else if (t == B_SNOW && reg == 3 && (h % 110) == 0 && !too_close_w(x, z)) { vox_set(x, y + 1, z, B_RIMEKALE); }
+    }
+    // the tunnels: cellarcap on the floors out of the sky's light
+    for (let mut yy: i64 = 8; yy <= 13; yy += 1) {
+        if (vox_get(x, yy, z) == B_AIR && vox_get(x, yy - 1, z) > 0 && vox_get(x, yy - 1, z) != B_WATER) {
+            if ((hash2(x * 17 + z, yy) % 8) == 0) { vox_set(x, yy, z, B_CELLARCAP); }
+            break;
+        }
+    }
+    // ore by depth: deep (6..8) emberstone and sky-iron (under the Teeth and on the Peak), middle (9..11) tin and emberstone, upper (12..14) copper
+    let r: i64 = hash2(x * 7 + z * 3, 91) % 400;
+    if (r > 12) { return; }
+    let yo: i64 = 6 + (hash2(x, z + 5) % 9);
+    if (yo > y - 5) { return; }
+    if (vox_get(x, yo, z) != B_SLATE) { return; }
+    let mut b: i64 = B_COPPERSTONE;
+    if (yo <= 8) { b = (r < 4 && (reg == 2 || reg == 4)) ? B_SKYIRON : (r < 8 ? B_STONE : B_TINSTONE); }
+    else if (yo <= 11) { b = r < 5 ? B_TINSTONE : (r < 7 ? B_STONE : B_COPPERSTONE); }
+    vox_set(x, yo, z, b);
+}
+// the whole island over about 130 ticks (the small isle) or 512 (the wide one), 128 columns a tick, once per world
 fn sow_tick() {
-    if (g_sow >= 16384) { return; }
+    let total: i64 = g_wx * g_wz;
+    if (g_sow >= total) { return; }
     for (let mut k: i64 = 0; k < 128; k += 1) {
         let i: i64 = g_sow + k;
-        let x: i64 = i >> 7;
-        let z: i64 = i & 127;
-        sow_at(x, z);
-        sow_ore(x, z);
-        if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
+        let x: i64 = i / g_wz;
+        let z: i64 = i % g_wz;
+        if (g_world == 0) {
+            sow_at(x, z);
+            sow_ore(x, z);
+            if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
+        } else { sow_wide(x, z); }
     }
     g_sow += 128;
 }
@@ -4174,7 +4211,7 @@ fn cairn_msg_text(m: i64) -> i64 {
     if (m == M_DRAIN) { return text("THE POOL DRAINS"); }
     if (m == M_ICE) { return text("THE ICE IS CRACKING. MOVE"); }
     if (m == M_FLAME_OUT) { return text("THE GREAT FLAME WENT OUT. TRY AGAIN"); }
-    return text("");
+    return year_msg_text(m);
 }
 
 // every tick: the waiting stones, the long night, the drain, the ice
@@ -4218,6 +4255,7 @@ fn next_cairn() -> i64 {
 
 fn reset_cairns() {
     g_cairns = 0; g_last = 0; g_last_day = 0; g_flame = 0; g_won = 0; g_won_t = 0; g_banner_k = 0; g_drain = 0; g_drain_i = 0;
+    reset_year();
     g_ice_x = 0 - 1; g_ice_t = 0; g_last_fails = 0; g_last_hit = 0; g_cn_msg = 0; g_next_last = 0;
 }
 // is a lit cairn within four blocks of a cell? it warms like a hearth
@@ -4240,6 +4278,199 @@ fn last_think(i: i64) -> bool {
     return true;
 }
 // --- end import: cairns.ember ---
+// --- begin import: year.ember ---
+// CAIRNLIGHT - the year, the weather, farming and the frozen lakes (wide island and builder only: the small isle has no year).
+// The year is 12 days: THAW (days 1-4, crops grow twice as fast), ASH (days 5-8, dim days), FROST (days 9-12, long nights, and the lakes freeze).
+// Weather: SLEET puts out open rushlights and wets you (a minute's warning), a GALE (creatures.ember) brings Drifts, ASHFALL (in the Ash) dims the day.
+// Crops grow by the clock, so a field grows while you are away and costs nothing to run: three crops, three places.
+//   ashroot  wants warm ground, within 6 blocks of a burning fire        cellarcap  wants the dark, out of the sky's light     rimekale  wants cold ground: snow, or any open ground in Frost
+// A seed is sown by pointing at the ground with it selected and pressing the place button. Every crop gives back a seed when it is picked.
+
+const SEASON_THAW: i64 = 0;
+const SEASON_ASH: i64 = 1;
+const SEASON_FROST: i64 = 2;
+const NCROP: i64 = 24;
+const M_SOW_FIRE: i64 = 35;
+const M_SOW_DARK: i64 = 36;
+const M_SOW_COLD: i64 = 37;
+const M_SOW_SOIL: i64 = 38;
+const M_SOW_FULL: i64 = 39;
+const M_SOWN: i64 = 40;
+const M_SLEET: i64 = 41;
+const M_FREEZE: i64 = 42;
+
+global g_cp_k: i64[24];          // 0 free, 1 ashroot, 2 cellarcap, 3 rimekale
+global g_cp_x: i64[24];
+global g_cp_y: i64[24];
+global g_cp_z: i64[24];
+global g_cp_t: i64[24];          // the clock tick it is ripe
+global g_sleet: i64 = 0;
+global g_ashfall: i64 = 0;
+global g_lake: i64 = 0;           // 0 the lakes are water, 1 ice
+global g_lake_i: i64 = 0;         // the column the freezing or thawing has reached
+global g_crops_ripe: i64 = 0;     // crops that ripened (the tests read it)
+global g_sleet_day: i64 = 0 - 1;
+
+fn season() -> i64 { if (g_world == 0) { return 0; } return (day_index() % 12) / 4; }
+fn season_name(s: i64) -> i64 { if (s == 0) { return text("THAW"); } if (s == 1) { return text("ASH"); } return text("FROST"); }
+fn year_no() -> i64 { return day_index() / 12 + 1; }
+
+fn seed_kind(id: i64) -> i64 { if (id == I_SEED_A) { return 1; } if (id == I_SEED_C) { return 2; } if (id == I_SEED_K) { return 3; } return 0; }
+fn seed_of(k: i64) -> i64 { if (k == 1) { return I_SEED_A; } if (k == 2) { return I_SEED_C; } return I_SEED_K; }
+fn crop_block(k: i64) -> i64 { if (k == 1) { return B_ASHROOT; } if (k == 2) { return B_CELLARCAP; } return B_RIMEKALE; }
+fn crop_kind_of(id: i64) -> i64 { if (id == B_ASHROOT) { return 1; } if (id == B_CELLARCAP) { return 2; } if (id == B_RIMEKALE) { return 3; } return 0; }
+// the time a crop takes: 2 minutes, half that in the Thaw
+fn grow_ticks() -> i64 { return season() == SEASON_THAW ? 3600 : 7200; }
+
+fn burning_near(x: i64, y: i64, z: i64, r: i64) -> bool {
+    if (hearth_near(x, y, z, r)) { return true; }
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if ((g_f_k[i] == FK_LAMP || g_f_k[i] == FK_RUSH || g_f_k[i] == FK_KILN) && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= r) { return true; }
+    }
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
+        if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= r + 2 && abs_i64(z - CAIRN_Z[k]) <= r + 2) { return true; }
+    }
+    return false;
+}
+// may a crop of this kind stand in the air cell (x, y, z) with soil below?
+fn crop_place_rule(k: i64, x: i64, y: i64, z: i64) -> i64 {
+    let below: i64 = vox_get(x, y - 1, z);
+    if (!(below == B_TURF || below == B_LOAM || below == B_MUD || below == B_SNOW || below == B_SAND)) { return M_SOW_SOIL; }
+    if (k == 1 && !burning_near(x, y, z, 6)) { return M_SOW_FIRE; }
+    if (k == 2) { let l: i64 = vox_light(x, y, z); if (l < 0 || ((l >> 4) & 7) > 0 || (l & 15) >= 4) { return M_SOW_DARK; } }
+    if (k == 3) {
+        let cold: bool = below == B_SNOW || season() == SEASON_FROST;
+        if (!cold || roof_over(x, y, z)) { return M_SOW_COLD; }
+    }
+    return 0;
+}
+fn crop_free() -> i64 { for (let mut i: i64 = 0; i < NCROP; i += 1) { if (g_cp_k[i] == 0) { return i; } } return 0 - 1; }
+fn crop_find(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NCROP; i += 1) { if (g_cp_k[i] != 0 && g_cp_x[i] == x && g_cp_y[i] == y && g_cp_z[i] == z) { return i; } }
+    return 0 - 1;
+}
+// the selected seed, sown at the cell in front of the pointed face. true if the press was used
+fn sow_selected() -> bool {
+    let id: i64 = g_inv_id[g_sel];
+    let k: i64 = seed_kind(id);
+    if (k == 0 || g_inv_n[g_sel] <= 0) { return false; }
+    let t: i64 = place_target();
+    if (t < 0) { return true; }
+    let x: i64 = t & 255; let y: i64 = (t >> 8) & 255; let z: i64 = (t >> 16) & 255;
+    if (vox_get(x, y, z) != B_AIR) { return true; }
+    let r: i64 = crop_place_rule(k, x, y, z);
+    if (r != 0) { say(r); return true; }
+    let c: i64 = crop_free();
+    if (c < 0) { say(M_SOW_FULL); return true; }
+    vox_set(x, y, z, B_SPROUT);
+    g_cp_k[c] = k; g_cp_x[c] = x; g_cp_y[c] = y; g_cp_z[c] = z; g_cp_t[c] = g_time + grow_ticks();
+    g_inv_n[g_sel] -= 1;
+    if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
+    g_stat_used += 1;
+    sfx_place();
+    say(M_SOWN);
+    hint_show(H_SOW);
+    return true;
+}
+// a sprout that is broken gives its seed back; a ripe crop gives the crop and a seed
+fn crop_broken(id: i64, x: i64, y: i64, z: i64) {
+    if (id == B_SPROUT) {
+        let c: i64 = crop_find(x, y, z);
+        if (c >= 0) { drop_out(seed_of(g_cp_k[c]), 1, x, y, z); g_cp_k[c] = 0; }
+    } else if (g_world != 0 && crop_kind_of(id) != 0) {
+        drop_out(seed_of(crop_kind_of(id)), 1, x, y, z);
+    }
+}
+// every 40 ticks: ripen what is ready, lose what the ground no longer holds
+fn crops_tick() {
+    if ((g_time % 40) != 11) { return; }
+    for (let mut i: i64 = 0; i < NCROP; i += 1) {
+        let k: i64 = g_cp_k[i];
+        if (k == 0) { continue; }
+        let x: i64 = g_cp_x[i]; let y: i64 = g_cp_y[i]; let z: i64 = g_cp_z[i];
+        if (vox_get(x, y, z) != B_SPROUT) { g_cp_k[i] = 0; continue; }
+        if (g_time >= g_cp_t[i]) {
+            // a crop ripens only while its need still holds
+            if (crop_place_rule(k, x, y, z) == 0 || (k == 3 && season() == SEASON_FROST)) {
+                vox_set(x, y, z, crop_block(k));
+                g_cp_k[i] = 0;
+                g_crops_ripe += 1;
+            } else { g_cp_t[i] = g_time + 600; }
+        }
+    }
+}
+
+// ---- weather ----
+fn weather_year_tick() {
+    if (g_world == 0) { g_sleet = 0; g_ashfall = 0; return; }
+    let d: i64 = day_index();
+    let t: i64 = g_time % DAY_TICKS;
+    let s: i64 = season();
+    let sleet_day: bool = s != SEASON_FROST && (hash2(d, 7) % 4) == 0;
+    g_sleet = (sleet_day && t >= 9600 && t < 15600) ? 1 : 0;
+    if (sleet_day && t >= 8400 && t < 9600) { hint_show(H_SLEET); }
+    g_ashfall = (s == SEASON_ASH && t < 25200) ? 1 : 0;
+    if (g_sleet != 0 && (g_time % 30) == 0) {
+        let x: i64 = cx(g_px); let y: i64 = cx(g_py); let z: i64 = cx(g_pz);
+        if (!roof_over(x, y + 1, z) && g_wet < 2) { g_wet_until = max_i64(g_wet_until, g_time + 600); }
+        for (let mut i: i64 = 0; i < NF; i += 1) {
+            if (g_f_k[i] == FK_RUSH && !roof_over(g_f_x[i], g_f_y[i], g_f_z[i])) { put_out(i); f_del(i); }
+        }
+    }
+}
+
+// ---- the lakes freeze in the Frost and thaw after it ----
+// the two boxes: the Rime's lake and the Fen. 16 columns a tick; the top cell of the water (y 15) turns to ice and back
+const FZ_X0: i64 = 140;
+const FZ_Z0: i64 = 12;
+const FZ_W: i64 = 105;
+const FZ_COLS: i64 = 11025;
+const RL_X0: i64 = 168;
+const RL_Z0: i64 = 176;
+const RL_W: i64 = 48;
+fn lake_tick() {
+    if (g_world == 0) { return; }
+    let want: i64 = season() == SEASON_FROST ? 1 : 0;
+    if (g_lake == want) { return; }
+    for (let mut k: i64 = 0; k < 16; k += 1) {
+        let i: i64 = g_lake_i;
+        if (i < FZ_COLS) {
+            let x: i64 = FZ_X0 + (i % FZ_W); let z: i64 = FZ_Z0 + (i / FZ_W);
+            if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
+            else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
+        } else {
+            let j: i64 = i - FZ_COLS;
+            let x: i64 = RL_X0 + (j % RL_W); let z: i64 = RL_Z0 + (j / RL_W);
+            if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
+            else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
+        }
+        g_lake_i += 1;
+        if (g_lake_i >= FZ_COLS + RL_W * 48) { g_lake = want; g_lake_i = 0; if (want == 1) { say(M_FREEZE); } return; }
+    }
+}
+
+fn year_tick() {
+    if (g_world == 0) { return; }
+    crops_tick();
+    weather_year_tick();
+    lake_tick();
+}
+fn reset_year() {
+    for (let mut i: i64 = 0; i < NCROP; i += 1) { g_cp_k[i] = 0; }
+    g_sleet = 0; g_ashfall = 0; g_lake = 0; g_lake_i = 0; g_crops_ripe = 0;
+}
+fn year_msg_text(m: i64) -> i64 {
+    if (m == M_SOW_FIRE) { return text("ASHROOT NEEDS WARM GROUND: A FIRE NEAR"); }
+    if (m == M_SOW_DARK) { return text("CELLARCAP NEEDS THE DARK"); }
+    if (m == M_SOW_COLD) { return text("RIMEKALE NEEDS OPEN COLD GROUND"); }
+    if (m == M_SOW_SOIL) { return text("SEEDS NEED EARTH, MUD, SAND OR SNOW"); }
+    if (m == M_SOW_FULL) { return text("TOO MANY SEEDLINGS ABOUT"); }
+    if (m == M_SOWN) { return text("SOWN. IT GROWS BY THE CLOCK"); }
+    if (m == M_SLEET) { return text("SLEET PUTS OUT OPEN LIGHTS"); }
+    if (m == M_FREEZE) { return text("THE LAKES HAVE FROZEN"); }
+    return text("");
+}
+// --- end import: year.ember ---
 // --- begin import: creatures.ember ---
 // CAIRNLIGHT - the nine creatures. Few, and each asks for a different answer. All are our own drawings, seen as flat pictures that turn to face you.
 //   Tuft       a round ash-coloured grazer: flees when you hurry, gives down if you come slowly                (peaceful, days)
@@ -4975,7 +5206,17 @@ const H_TOOL: i64 = 23;
 const H_FULL: i64 = 24;
 const H_EMBER: i64 = 25;
 const H_ASHROOT: i64 = 26;
-const NHINT: i64 = 27;
+const H_SOW: i64 = 27;
+const H_SLEET: i64 = 28;
+const H_FEN: i64 = 29;
+const H_TEETH: i64 = 30;
+const H_RIME: i64 = 31;
+const H_LAST: i64 = 32;
+const H_PEAK: i64 = 33;
+const H_WAY: i64 = 34;
+const H_FROST: i64 = 35;
+const H_ASH: i64 = 36;
+const NHINT: i64 = 37;
 const HINT_TICKS: i64 = 400;
 
 fn hint_l1(h: i64) -> i64 {
@@ -5005,6 +5246,16 @@ fn hint_l1(h: i64) -> i64 {
     if (h == H_TOOL) { return text("THE RIGHT TOOL COMES TO HAND."); }
     if (h == H_FULL) { return text("THE SATCHEL IS FULL."); }
     if (h == H_EMBER) { return text("EMBERSTONE: ONE FIRE OR THE CAIRN."); }
+    if (h == H_SOW) { return text("A SEEDLING."); }
+    if (h == H_SLEET) { return text("SLEET IS COMING."); }
+    if (h == H_FEN) { return text("THE FEN. A CAIRN IN THE POOL."); }
+    if (h == H_TEETH) { return text("THE TEETH. A CAIRN ON THE TOOTH."); }
+    if (h == H_RIME) { return text("THE RIME. A CAIRN ON THE LAKE."); }
+    if (h == H_LAST) { return text("THE LONG NIGHT."); }
+    if (h == H_PEAK) { return text("THE PEAK. THE GREAT CAIRN."); }
+    if (h == H_WAY) { return text("A WAYSTONE MARKS AN OLD ROAD."); }
+    if (h == H_FROST) { return text("THE FROST. LONG NIGHTS."); }
+    if (h == H_ASH) { return text("THE ASH. THE DAYS ARE DIM."); }
     return text("ASHROOT ROASTS AT A HEARTH.");
 }
 fn hint_l2(h: i64) -> i64 {
@@ -5034,6 +5285,16 @@ fn hint_l2(h: i64) -> i64 {
     if (h == H_TOOL) { return text("FOR WHAT YOU POINT AT"); }
     if (h == H_FULL) { return text("MAKE ROOM, OR USE A CRATE"); }
     if (h == H_EMBER) { return text("THE CAIRN KEEPS THE COLD FAR OFF"); }
+    if (h == H_SOW) { return text("IT RIPENS BY THE CLOCK, EVEN AWAY"); }
+    if (h == H_SLEET) { return text("OPEN RUSHLIGHTS GO OUT: GET UNDER A ROOF"); }
+    if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
+    if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
+    if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
+    if (h == H_LAST) { return text("LAMPS KEEP RIMERS FROM THE FLAME"); }
+    if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
+    if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
+    if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }
+    if (h == H_ASH) { return text("DARK DAYS: KEEP A LIGHT"); }
     return text("EAT FROM THE SATCHEL OR X");
 }
 
@@ -5066,6 +5327,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
+    if (g_world != 0 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0) { return; }
@@ -5074,6 +5336,19 @@ fn draw_hint() {
     cursor(7, 23); hint_l1(g_hint_now);
     color(C_DIM);
     cursor(7, 32); hint_l2(g_hint_now);
+}
+
+// the island teaches its places as you come to them
+fn region_hints() {
+    let r: i64 = region_of(cx(g_px), cx(g_pz));
+    if (r == 1) { hint_show(H_FEN); }
+    if (r == 2) { hint_show(H_TEETH); }
+    if (r == 3) { hint_show(H_RIME); }
+    if (r == 4) { hint_show(H_PEAK); }
+    if (g_world != 0 && season() == SEASON_FROST) { hint_show(H_FROST); }
+    if (g_world != 0 && season() == SEASON_ASH) { hint_show(H_ASH); }
+    if (g_last != 0) { hint_show(H_LAST); }
+    if (g_hit >= 0 && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
 }
 // --- end import: hints.ember ---
 // --- begin import: menu.ember ---
@@ -6120,7 +6395,8 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 const DAY_TICKS: i64 = 43200;
 fn night_level() -> i64 {
     if (g_won != 0) { return 0; }
-    let t: i64 = g_time % DAY_TICKS;
+    let mut t: i64 = g_time % DAY_TICKS;
+    if (g_world != 0 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
     if (t < 25200) { return 0; }
     if (t < 28800) { return ((t - 25200) * 15) / 3600; }
     if (t < 39600) { return 15; }
@@ -6136,7 +6412,7 @@ fn day_phase() -> i64 {
 }
 // the lantern you carry reaches further as it gets dark: 6 blocks by day, 11 at night
 fn set_sky() {
-    let n: i64 = night_level();
+    let n: i64 = g_ashfall != 0 ? max_i64(night_level(), 5) : night_level();
     vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], n, 6 * 256 + (n * 5 * 256) / 15);
 }
 
@@ -6547,7 +6823,10 @@ fn draw_clock() {
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
+    if (g_world != 0) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
+    else if (g_sleet != 0) { color(C_TIDE); text(" SLEET"); }
+    else if (g_ashfall != 0) { color(C_FOG); text(" ASH"); }
     else if (night_level() >= 8) { color(C_FROST); text(" NIGHT"); }
 }
 fn draw_frost() {
@@ -6824,6 +7103,7 @@ fn world_tick(control: bool) {
     survive_tick();
     creatures_tick();
     cairns_tick();
+    year_tick();
     if ((g_play_t & 3) == 0) { vox_tidy(); bundles_tick(); }
     if ((g_play_t % 20) == 7) { fires_tick(); }
     if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }

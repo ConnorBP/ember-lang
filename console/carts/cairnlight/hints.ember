@@ -28,7 +28,17 @@ const H_TOOL: i64 = 23;
 const H_FULL: i64 = 24;
 const H_EMBER: i64 = 25;
 const H_ASHROOT: i64 = 26;
-const NHINT: i64 = 27;
+const H_SOW: i64 = 27;
+const H_SLEET: i64 = 28;
+const H_FEN: i64 = 29;
+const H_TEETH: i64 = 30;
+const H_RIME: i64 = 31;
+const H_LAST: i64 = 32;
+const H_PEAK: i64 = 33;
+const H_WAY: i64 = 34;
+const H_FROST: i64 = 35;
+const H_ASH: i64 = 36;
+const NHINT: i64 = 37;
 const HINT_TICKS: i64 = 400;
 
 fn hint_l1(h: i64) -> i64 {
@@ -58,6 +68,16 @@ fn hint_l1(h: i64) -> i64 {
     if (h == H_TOOL) { return text("THE RIGHT TOOL COMES TO HAND."); }
     if (h == H_FULL) { return text("THE SATCHEL IS FULL."); }
     if (h == H_EMBER) { return text("EMBERSTONE: ONE FIRE OR THE CAIRN."); }
+    if (h == H_SOW) { return text("A SEEDLING."); }
+    if (h == H_SLEET) { return text("SLEET IS COMING."); }
+    if (h == H_FEN) { return text("THE FEN. A CAIRN IN THE POOL."); }
+    if (h == H_TEETH) { return text("THE TEETH. A CAIRN ON THE TOOTH."); }
+    if (h == H_RIME) { return text("THE RIME. A CAIRN ON THE LAKE."); }
+    if (h == H_LAST) { return text("THE LONG NIGHT."); }
+    if (h == H_PEAK) { return text("THE PEAK. THE GREAT CAIRN."); }
+    if (h == H_WAY) { return text("A WAYSTONE MARKS AN OLD ROAD."); }
+    if (h == H_FROST) { return text("THE FROST. LONG NIGHTS."); }
+    if (h == H_ASH) { return text("THE ASH. THE DAYS ARE DIM."); }
     return text("ASHROOT ROASTS AT A HEARTH.");
 }
 fn hint_l2(h: i64) -> i64 {
@@ -87,6 +107,16 @@ fn hint_l2(h: i64) -> i64 {
     if (h == H_TOOL) { return text("FOR WHAT YOU POINT AT"); }
     if (h == H_FULL) { return text("MAKE ROOM, OR USE A CRATE"); }
     if (h == H_EMBER) { return text("THE CAIRN KEEPS THE COLD FAR OFF"); }
+    if (h == H_SOW) { return text("IT RIPENS BY THE CLOCK, EVEN AWAY"); }
+    if (h == H_SLEET) { return text("OPEN RUSHLIGHTS GO OUT: GET UNDER A ROOF"); }
+    if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
+    if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
+    if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
+    if (h == H_LAST) { return text("LAMPS KEEP RIMERS FROM THE FLAME"); }
+    if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
+    if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
+    if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }
+    if (h == H_ASH) { return text("DARK DAYS: KEEP A LIGHT"); }
     return text("EAT FROM THE SATCHEL OR X");
 }
 
@@ -119,6 +149,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
+    if (g_world != 0 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0) { return; }
@@ -127,4 +158,17 @@ fn draw_hint() {
     cursor(7, 23); hint_l1(g_hint_now);
     color(C_DIM);
     cursor(7, 32); hint_l2(g_hint_now);
+}
+
+// the island teaches its places as you come to them
+fn region_hints() {
+    let r: i64 = region_of(cx(g_px), cx(g_pz));
+    if (r == 1) { hint_show(H_FEN); }
+    if (r == 2) { hint_show(H_TEETH); }
+    if (r == 3) { hint_show(H_RIME); }
+    if (r == 4) { hint_show(H_PEAK); }
+    if (g_world != 0 && season() == SEASON_FROST) { hint_show(H_FROST); }
+    if (g_world != 0 && season() == SEASON_ASH) { hint_show(H_ASH); }
+    if (g_last != 0) { hint_show(H_LAST); }
+    if (g_hit >= 0 && aimed_id() == B_WAYSTONE) { hint_show(H_WAY); }
 }

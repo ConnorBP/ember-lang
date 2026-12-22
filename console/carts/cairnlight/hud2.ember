@@ -134,7 +134,10 @@ fn draw_clock() {
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
+    if (g_world != 0) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
+    else if (g_sleet != 0) { color(C_TIDE); text(" SLEET"); }
+    else if (g_ashfall != 0) { color(C_FOG); text(" ASH"); }
     else if (night_level() >= 8) { color(C_FROST); text(" NIGHT"); }
 }
 fn draw_frost() {

@@ -300,6 +300,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } }
     if (id == B_SLUICE) { drain_start(); }
+    if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }
 
 // ---- hearths, kilns, rushlights and lamps: lighting and feeding ----
@@ -421,6 +422,7 @@ fn use_press() {
 // L2 (or B on the D-pad): use what is pointed at, else place the block
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
+    if (g_world != 0 && sow_selected()) { return true; }
     return place_block();
 }
 global g_force_place: bool = false;
@@ -473,16 +475,51 @@ fn sow_ore(x: i64, z: i64) {
     if (vox_get(x, y, z) != B_SLATE) { return; }
     vox_set(x, y, z, r < 5 ? B_COPPERSTONE : (r < 8 ? B_TINSTONE : B_STONE));
 }
-// the whole island over about 130 ticks, 128 columns a tick, once per world
+// the wide island: reeds on the fen's mud, rimekale on the Rime's snow, cellarcap in the dark of the tunnels, and ore by depth
+fn sow_wide(x: i64, z: i64) {
+    let reg: i64 = region_of(x, z);
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    if (y < 2) { return; }
+    let t: i64 = vox_get(x, y, z);
+    let h: i64 = hash2(x * 131 + z, 77);
+    if (vox_get(x, y + 1, z) == B_AIR) {
+        if ((t == B_SAND || t == B_MUD) && y >= SEA - 1 && y <= 17 && (vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER)) {
+            if ((h % 3) == 0) { vox_set(x, y + 1, z, B_REEDS); }
+        } else if ((t == B_LOAM || t == B_TURF || t == B_MUD) && y >= GROUND - 2 && y <= GROUND + 3 && !(x < 126 && z < 126 && too_close(x, z, 4)) && !too_close_w(x, z)) {
+            if ((h % 90) == 0) { vox_set(x, y + 1, z, B_ASHROOT); }
+        } else if (t == B_SNOW && reg == 3 && (h % 110) == 0 && !too_close_w(x, z)) { vox_set(x, y + 1, z, B_RIMEKALE); }
+    }
+    // the tunnels: cellarcap on the floors out of the sky's light
+    for (let mut yy: i64 = 8; yy <= 13; yy += 1) {
+        if (vox_get(x, yy, z) == B_AIR && vox_get(x, yy - 1, z) > 0 && vox_get(x, yy - 1, z) != B_WATER) {
+            if ((hash2(x * 17 + z, yy) % 8) == 0) { vox_set(x, yy, z, B_CELLARCAP); }
+            break;
+        }
+    }
+    // ore by depth: deep (6..8) emberstone and sky-iron (under the Teeth and on the Peak), middle (9..11) tin and emberstone, upper (12..14) copper
+    let r: i64 = hash2(x * 7 + z * 3, 91) % 400;
+    if (r > 12) { return; }
+    let yo: i64 = 6 + (hash2(x, z + 5) % 9);
+    if (yo > y - 5) { return; }
+    if (vox_get(x, yo, z) != B_SLATE) { return; }
+    let mut b: i64 = B_COPPERSTONE;
+    if (yo <= 8) { b = (r < 4 && (reg == 2 || reg == 4)) ? B_SKYIRON : (r < 8 ? B_STONE : B_TINSTONE); }
+    else if (yo <= 11) { b = r < 5 ? B_TINSTONE : (r < 7 ? B_STONE : B_COPPERSTONE); }
+    vox_set(x, yo, z, b);
+}
+// the whole island over about 130 ticks (the small isle) or 512 (the wide one), 128 columns a tick, once per world
 fn sow_tick() {
-    if (g_sow >= 16384) { return; }
+    let total: i64 = g_wx * g_wz;
+    if (g_sow >= total) { return; }
     for (let mut k: i64 = 0; k < 128; k += 1) {
         let i: i64 = g_sow + k;
-        let x: i64 = i >> 7;
-        let z: i64 = i & 127;
-        sow_at(x, z);
-        sow_ore(x, z);
-        if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
+        let x: i64 = i / g_wz;
+        let z: i64 = i % g_wz;
+        if (g_world == 0) {
+            sow_at(x, z);
+            sow_ore(x, z);
+            if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
+        } else { sow_wide(x, z); }
     }
     g_sow += 128;
 }

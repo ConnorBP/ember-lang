@@ -39,7 +39,8 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 const DAY_TICKS: i64 = 43200;
 fn night_level() -> i64 {
     if (g_won != 0) { return 0; }
-    let t: i64 = g_time % DAY_TICKS;
+    let mut t: i64 = g_time % DAY_TICKS;
+    if (g_world != 0 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
     if (t < 25200) { return 0; }
     if (t < 28800) { return ((t - 25200) * 15) / 3600; }
     if (t < 39600) { return 15; }
@@ -55,7 +56,7 @@ fn day_phase() -> i64 {
 }
 // the lantern you carry reaches further as it gets dark: 6 blocks by day, 11 at night
 fn set_sky() {
-    let n: i64 = night_level();
+    let n: i64 = g_ashfall != 0 ? max_i64(night_level(), 5) : night_level();
     vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], n, 6 * 256 + (n * 5 * 256) / 15);
 }
 

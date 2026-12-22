@@ -225,7 +225,7 @@ fn cairn_msg_text(m: i64) -> i64 {
     if (m == M_DRAIN) { return text("THE POOL DRAINS"); }
     if (m == M_ICE) { return text("THE ICE IS CRACKING. MOVE"); }
     if (m == M_FLAME_OUT) { return text("THE GREAT FLAME WENT OUT. TRY AGAIN"); }
-    return text("");
+    return year_msg_text(m);
 }
 
 // every tick: the waiting stones, the long night, the drain, the ice
@@ -269,6 +269,7 @@ fn next_cairn() -> i64 {
 
 fn reset_cairns() {
     g_cairns = 0; g_last = 0; g_last_day = 0; g_flame = 0; g_won = 0; g_won_t = 0; g_banner_k = 0; g_drain = 0; g_drain_i = 0;
+    reset_year();
     g_ice_x = 0 - 1; g_ice_t = 0; g_last_fails = 0; g_last_hit = 0; g_cn_msg = 0; g_next_last = 0;
 }
 // is a lit cairn within four blocks of a cell? it warms like a hearth

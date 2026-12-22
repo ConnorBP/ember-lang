@@ -72,7 +72,7 @@ fn tick() {
     let op: i64 = load(50);
     if (op != 0) { save(50, 0); }
     if (op == 1) { cl_set_player(); }
-    if (op == 2) { start_play(); g_sow = 16384; }
+    if (op == 2) { start_play(); g_sow = g_wx * g_wz; }
     if (op == 44) { start_play(); }
     if (op == 3) { g_time = load(51); g_wnext = g_time + 60; }
     if (op == 4) { let s: i64 = load(51); g_inv_id[s] = load(52); g_inv_n[s] = load(53); }
@@ -100,7 +100,7 @@ fn tick() {
     if (op == 28) { stations_scan(); tracen(make_one(load(51)) ? 1 : 0); }
     if (op == 29) { on_placed(load(54), load(51), load(52), load(53)); }
     if (op == 30) { for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] != 0) { tracen(g_f_k[i]); tracen(g_f_x[i]); tracen(g_f_y[i]); tracen(g_f_z[i]); tracen(g_f_t[i]); tracen(g_f_a[i]); } } }
-    if (op == 31) { g_sow = 16384; }
+    if (op == 31) { g_sow = g_wx * g_wz; }
     if (op == 32) { tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); }
     if (op == 33) { creatures_clear(false); }
     if (op == 34) { try_sleep(load(51), load(52), load(53)); }
@@ -118,6 +118,8 @@ fn tick() {
     if (op == 62) { tracen(g_cairns); tracen(g_last); tracen(g_flame); tracen(g_won); tracen(g_drain); tracen(g_world); tracen(g_msg); tracen(g_last_hit); tracen(g_last_fails); tracen(g_banner_t); tracen(g_wet); tracen(g_wet_until); tracen(g_warm); tracen(g_sp_bad); tracen(g_light_viol); }
     if (op == 63) { g_cairns = load(51); if ((g_cairns & 1) != 0) { g_lit = 1; g_done = GOAL_ALL; } }
     if (op == 64) { g_world = load(51); }
+    if (op == 65) { tracen(season()); tracen(g_sleet); tracen(g_ashfall); tracen(g_lake); tracen(g_crops_ripe); tracen(g_cp_k[0]); tracen(g_cp_t[0]); tracen(night_level()); tracen(g_msg); tracen(g_sow); }
+    if (op == 66) { g_hit = cell(load(51), load(52), load(53)) | (3 << 24); tracen(sow_selected() ? 1 : 0); }
     if (op == 43) { open_bag(load(51)); }
     if (op == 8) { tracen(vox_get(load(51), load(52), load(53))); tracen(top_cell(load(51), load(53), 46)); }
     if (op == 12 || op == 60) { if (op == 60) { cl_top(load(51)); } cl_dump(); return; }

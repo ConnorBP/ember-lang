@@ -30,6 +30,7 @@ import "things.ember";
 import "use.ember";
 import "survive.ember";
 import "cairns.ember";
+import "year.ember";
 import "creatures.ember";
 import "hints.ember";
 import "menu.ember";
@@ -165,6 +166,7 @@ fn world_tick(control: bool) {
     survive_tick();
     creatures_tick();
     cairns_tick();
+    year_tick();
     if ((g_play_t & 3) == 0) { vox_tidy(); bundles_tick(); }
     if ((g_play_t % 20) == 7) { fires_tick(); }
     if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
