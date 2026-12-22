@@ -47,7 +47,7 @@ set_tests_properties(hb_engine PROPERTIES TIMEOUT 900)
 # ---- the shell, as the filter plugin has it (its variables are local to its directory) ----
 find_package(Threads REQUIRED)
 set(HB_SHELL_DIR ${CMAKE_SOURCE_DIR}/examples/plugin_shell)
-set(HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_canvas.cpp ${HB_SHELL_DIR}/shell_view.cpp)
+set(HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_canvas.cpp ${HB_SHELL_DIR}/shell_font57.cpp ${HB_SHELL_DIR}/shell_view.cpp)
 if(WIN32)
     list(APPEND HB_SHELL_SOURCES ${HB_SHELL_DIR}/shell_view_win32.cpp)
 elseif(APPLE)
