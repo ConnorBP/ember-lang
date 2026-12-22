@@ -325,7 +325,7 @@ const boardSum = (w) => { let c = 0; for (let i = 26; i < 53; i++) c = (c * 31 +
 
 // one bot run: plays `ticks` ticks (or until `stopAfterEnds` houses ended) with a policy and checks the invariants
 async function play(E, src, opt) {
-  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_limits(2000000, 10000000, 256);
   E.M._ec_set_seed(opt.seed);
   if (!opt.keepSaves) E.setSaves(new Array(64).fill(0));
   const r = E.load(src, 1);
@@ -637,7 +637,7 @@ async function main() {
       const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
       return { serial: (w[25] >> 5) & 1048575, cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
     };
-    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_limits(2000000, 10000000, 256);
     E.M._ec_set_seed(0xC0FFEE);
     E.setSaves(new Array(64).fill(0));
     const cold = E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
@@ -683,7 +683,7 @@ async function main() {
       const lit = (n) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 64 + 15 * 65536; w[7] = 10; w[23] = 2097152; for (let h = 0; h < n; h++) w[2 + Math.floor(h / 15)] |= 1 << (2 * (h % 15)); return w; };
       const loadedWith = (w, label) => {
         w[63] = sum(w);
-        E.M._ec_set_limits(1000000, 10000000, 256);
+        E.M._ec_set_limits(2000000, 10000000, 256);
         E.M._ec_set_seed(5);
         E.setSaves(w);
         E.logClear();
@@ -712,7 +712,7 @@ async function main() {
       return hit;
     };
     const attempt = (seed, mode) => {
-      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_limits(2000000, 10000000, 256);
       E.M._ec_set_seed(seed);
       E.setSaves(new Array(64).fill(0));
       E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 0 }), 1);
@@ -759,7 +759,7 @@ async function main() {
 
   // ---- 6c. a resting kindling is drawn as a kindling, not as the BELLOWS badge (SPARK chevrons) ----
   {
-    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_limits(2000000, 10000000, 256);
     E.M._ec_set_seed(21);
     E.setSaves(new Array(64).fill(0));
     E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 4 }), 1);
@@ -815,7 +815,7 @@ async function main() {
     const SWAP_SEED = 777;
     const base = patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 2 });
     const bootToBoard = (src) => {
-      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_limits(2000000, 10000000, 256);
       E.M._ec_set_seed(SWAP_SEED);
       E.setSaves(new Array(64).fill(0));
       const r = E.load(src, 1);
@@ -879,7 +879,7 @@ async function main() {
     w[19] = (3 + 127 * 8) + (3 + 127 * 8) * 1024 + (3 + 127 * 8) * 1048576;
     w[21] = 7 * 262144;
     w[63] = sum(w);
-    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_limits(2000000, 10000000, 256);
     E.M._ec_set_seed(31);
     E.setSaves(w);
     ok(E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1).rc === 0, 'pity: cold load');
@@ -920,7 +920,7 @@ async function main() {
     // Wick is moved off the lane while a house is played, so only the route back can put him at the house just played
     const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    if (g_mode == M_BOARD || g_mode == M_RESULTS) { g_wick_x = 0; }\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
     const watch = (src, seed, saves) => {
-      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_limits(2000000, 10000000, 256);
       E.M._ec_set_seed(seed);
       E.setSaves(saves || new Array(64).fill(0));
       const r = E.load(src, 1);
@@ -1045,7 +1045,7 @@ const isTipRecord = (code) => code < 150000 || code >= 210000;
 const tipSeenIn = (w, t) => (t === 15 ? (w[1] >> 26) & 1 : (w[23] >> t) & 1);
 const tipTable = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map((x) => BigInt(x.trim()));
 function tipSession(E, src, seed, saves) {
-  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_limits(2000000, 10000000, 256);
   E.M._ec_set_seed(seed);
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
@@ -1516,7 +1516,7 @@ async function saveDiscipline(E) {
   // a session that follows the hint and records every tick that changed a save word, with the board's phase after that tick
   const session = (opt, seed, saves) => {
     const src = withPhase(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, opt)));
-    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_limits(2000000, 10000000, 256);
     E.M._ec_set_seed(seed);
     E.setSaves(saves || new Array(64).fill(0));
     const r = E.load(src, 1);
@@ -1701,7 +1701,7 @@ const withQ = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\
 
 // a run of the cart with a record of every tick: the screen state `q` after it, the settles `blocks`, the ends, the tips and the words it changed
 function sbSession(E, src, seed, saves) {
-  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_limits(2000000, 10000000, 256);
   E.M._ec_set_seed(seed);
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
@@ -1807,7 +1807,7 @@ function playMove(s, a, c) { for (const m of moveQueue(s.q.cursor, a, c)) s.pump
 // the same text drawn alone on a black screen; every lit pixel of it must carry its colour in the frame. Loads the reference cart, so call it after the session is done
 function overlay(E, frame, text, x, y, colour) {
   const src = '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n    cls(0);\n    color(' + colour + ');\n    cursor(' + x + ', ' + y + ');\n    text("' + text + '");\n}\n';
-  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_limits(2000000, 10000000, 256);
   const r = E.load(src, 1);
   ok(r.rc === 0, 'helpers: the reference text compiles: ' + r.diag.slice(0, 80));
   E.tick(0);
@@ -2260,7 +2260,7 @@ async function routing(E) {
   fixture[0] = 1464598528 + 1; fixture[1] = 3 + 64 + 15 * 65536; fixture[2] = 1 + 4 + 16; fixture[7] = 10;
   fixture[63] = sum(fixture);
   const run = () => {
-    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_limits(2000000, 10000000, 256);
     E.M._ec_set_seed(77);
     E.setSaves(fixture.slice());
     const r = E.load(probe, 1);
@@ -2497,7 +2497,7 @@ async function wishes(E, rollsOnly) {
         '    g_carried = carried;\n    roll_wishes();\n' +
         '    tracen(wish_id[0] + wish_id[1] * 32 + wish_id[2] * 1024 + (wish_n[0] + wish_n[1] * 32 + wish_n[2] * 1024) * 32768 + g_carried * 1073741824);\n}\n' +
         '\nfn dbg_rolls() {\n    trace("A");\n' + calls + '}\n';
-      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_limits(2000000, 10000000, 256);
       E.M._ec_set_seed(5000);
       E.setSaves(new Array(64).fill(0));
       E.logClear();
@@ -3337,7 +3337,7 @@ async function probes(E) {
   lines.push('    dbg_n += 1;\n}');
   const cardProbe = 'fn dbg_cards() {\n    trace("K");\n    for (let mut h: i64 = 0; h < HOUSES; h += 1) { tracen(card_caption(h)); }\n    g_call = 0;\n    g_chain = 10;\n    start_pop();\n    tracen(g_call_n);\n    g_call = 40;\n    g_call_n = COMBO_CALL + 3;\n    g_chain = 2;\n    start_pop();\n    tracen(g_call_n);\n    g_call = 0;\n    start_pop();\n    tracen(g_call_n);\n}';
   const src = patched(SOURCE, { BOT_TRACE: 1 }).replace('    draw_screen();\n}', '    draw_screen();\n    dbg_run();\n    if (dbg_n == ' + scenes.length + ') { dbg_cards(); dbg_n += 1; }\n}') + '\n' + lines.join('\n') + '\n' + cardProbe + '\n';
-  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_limits(2000000, 10000000, 256);
   E.M._ec_set_seed(31);
   E.setSaves(new Array(64).fill(0));
   const r = E.load(src, 1);
@@ -3660,7 +3660,7 @@ async function basket(E) {
     const NIGHT = 1, MIST = 6, FROST = 7;
     const band = (text, y, colour) => {
       const src = '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n    cls(' + NIGHT + ');\n    color(' + colour + ');\n    cursor(4, ' + y + ');\n    text("' + text + '");\n}\n';
-      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_limits(2000000, 10000000, 256);
       const r = E.load(src, 1);
       ok(r.rc === 0, 'basket: the reference text compiles: ' + r.diag.slice(0, 80));
       E.tick(0);

@@ -1279,7 +1279,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
 - **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
 - **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
-- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget. Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
+- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget (the budget is 2M since 2026-12-22, so 27%). Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
 - **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
 - **Code density** (GA-PERF-09, P2) — Use short immediate encodings at emit time; `movabs` everywhere is about 190 B of x64 per source line. Add a `ZeroFill` op (`rep stosq` / `stp xzr` loop) in place of unrolled zero-init, which turns a 32 KB local array into 57 KB of code. **Dependency:** overlaps GA-PERF-02. **Status:** TODO.
 - **JIT code arena** (GA-PERF-10, P2) — Bump-allocate per module or hot-reload generation with one seal per arena, in place of one `mmap` per function, which uses 4.0x the memory on 16K pages (Apple Silicon and iOS dev builds). **Dependency:** none. **Status:** TODO.
@@ -2096,7 +2096,7 @@ x86) remain documented above rather than queued here.
      fallback.
    - Cut the dig-tick peak; `render.ember` rebuild_terrain_spans is about 350k of the 712k units.
    - Cut the cost of settled pools that keep shimmering.
-   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
+   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 2,000,000-unit ceiling.
 6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
 7. **Global Scoreboard.** The Steamworks board lands with this overhaul, so its metric survives the redesign: board `main` =
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
@@ -2699,3 +2699,18 @@ The web runs carts on the ThinIR interpreter. The module is 4.4 MB (1.35 MB gzip
 5. **W-RUN-5, SIMD drawing.** `cls`, `rect`, `spr`, `text` and the light plane with WebAssembly SIMD, with a scalar build for browsers without it. The frames and unit counts stay identical. Measure first: with W-RUN-1 and W-RUN-2 done, this may matter only to carts that draw a lot.
 
 **Order:** 1 first, because it speeds up every cart. 2 runs alongside. Then 3, 4 and 5, each after a fresh measurement.
+
+## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
+
+The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
+
+**Measured on the device** (`units_ans13.log`, `cairn_perf.log`; ns per unit on the JIT): a per-pixel raycaster written in Ember 5.4, a column renderer 4.2, Ridge Run 3.7, Mosskeep 4.0, Last Ember 3.1. Games that mostly draw through natives cost more per unit: Iron Crater 6.9, Cinder Run and Blaze Maze 9.4, Steamworks 10.0 and Romi's Castle 77, because its time goes into drawing natives whose charge (pixels >> 4) is far below their real cost. A frame is 16.7 ms. In 172 s of real play showing the picture took 2.6 ms and drawing it 0.4 ms on average. Keeping 2.7 ms free for sound, the system and slow moments leaves 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units.
+
+**Done.**
+1. `kDefaultTickBudget` is 2,000,000 on every backend and platform (it was 1,000,000), with the formula beside it. The setup budget (10,000,000) and the call depth (256) are unchanged. The guide, `plan_RETRO_CONSOLE.md`, the plans that quote the limit, the trap hint in `web/console/editor.js`, the dev mock and every test that restores the default or pins a trap at the limit use the new number. A cart's own stricter checks (for example "under 28,000 units") are design choices and stay.
+2. The limit is a safety net, not a target. The web still runs carts on an interpreter at about 22 ns a unit, so 2,000,000 units there is about 44 ms, well over a frame. The IDE's meter and `console_run`'s `COST` line show the p99 tick in milliseconds on the handheld (5.4 ns) and in the browser (22 ns) and warn when either is over a frame. The two rates are `kHandheldNsPerUnit` and `kBrowserNsPerUnit` beside the budget, mirrored in `editor.js`, and a test keeps them in step.
+3. `tools/perf/calibrate_units.sh` re-measures the rate on any machine (bash and BusyBox tools, so on the handheld too) and suggests a budget with the formula. Run it again when the JIT gets faster (float registers, better code): the limit can then rise further. See `docs/LINUX_HANDHELD.md`, "Re-measuring the tick budget".
+
+**To do.**
+- Run `tools/perf/calibrate_units.sh` on the ANS13 itself and compare its raycast cart's rate with the 5.4 ns of the original raycaster; adjust `kHandheldNsPerUnit` if the reference cart is the better stand-in.
+- Correct the charges of the drawing natives that are far below their real cost (measured on a PC, TODO.md lists them). That would change the unit counts and the golden values of every cart, so it is a separate change that regenerates them all.
