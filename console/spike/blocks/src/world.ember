@@ -1,0 +1,176 @@
+// SPIKE ONLY (plan_BLOCK_GAME_SPIKE section 4). Test world: 64 x 32 (y up) x 64, index (x * 64 + z) * 32 + y = x << 11 | z << 5 | y.
+// Material ids: 1 Ashloam, 2 Rustclay, 3 Greyrock, 4 Glowdune, 5 Tidewater, 6 Kindlewood, 7 Duskleaf, 8 Sparkvein, 9 Slatebrick.
+// Working names only; the real game's blocks, names and look are its own.
+const NVOX: i64 = 131072;
+global g_vox: u8[NVOX];
+global g_lat: i64[81];
+global g_pal: u8[80];
+global g_ctop: i64[16];      // the highest solid y + 1 of each 16 x 16 terrain chunk (cx * 4 + cz)
+global g_top: i64 = 0;       // an upper bound of the highest solid y + 1 anywhere (terrain 24, trees 27)
+
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+
+fn height_at(x: i64, z: i64) -> i64 {
+    let gx: i64 = x >> 3;
+    let gz: i64 = z >> 3;
+    let fx: i64 = x & 7;
+    let fz: i64 = z & 7;
+    let a: i64 = g_lat[gz * 9 + gx];
+    let b: i64 = g_lat[gz * 9 + gx + 1];
+    let c: i64 = g_lat[(gz + 1) * 9 + gx];
+    let d: i64 = g_lat[(gz + 1) * 9 + gx + 1];
+    let top: i64 = a * (8 - fx) + b * fx;
+    let bot: i64 = c * (8 - fx) + d * fx;
+    let mut h: i64 = 4 + ((top * (8 - fz) + bot * fz) >> 6);
+    let dx: i64 = x - 44;
+    let dz: i64 = z - 20;
+    let hill: i64 = 24 - (dx * dx + dz * dz) / 10;
+    if (hill > h) { h = hill; }
+    if (x <= 13 && z >= 34 && z <= 53) { h = 6; }             // the lagoon under the overhang
+    if (x >= 22 && x <= 30 && z >= 42 && z <= 50) { h = 10; } // the hut's flat
+    return h;
+}
+
+fn put(w: u8[], x: i64, y: i64, z: i64, m: i64) {
+    if (((x | z) >> 6) == 0 && (y >> 5) == 0) { w[(x << 11) | (z << 5) | y] = m as u8; }
+}
+
+fn gen_chunk(w: u8[], cx: i64, cz: i64) {
+    let mut top: i64 = 0;
+    for (let mut x: i64 = cx * 16; x < cx * 16 + 16; x += 1) {
+        for (let mut z: i64 = cz * 16; z < cz * 16 + 16; z += 1) {
+            let h: i64 = height_at(x, z);
+            if (h > top) { top = h; }
+            let base: i64 = (x << 11) | (z << 5);
+            let ur: i64 = max_i64(h - 3, 0);
+            for (let mut y: i64 = 0; y < ur; y += 1) { w[base + y] = 3 as u8; }
+            for (let mut y: i64 = ur; y < h - 1; y += 1) { w[base + y] = 2 as u8; }
+            w[base + h - 1] = ((h <= 9) ? 4 : 1) as u8;
+            for (let mut y: i64 = h; y < 8; y += 1) { w[base + y] = 5 as u8; }
+        }
+    }
+    g_ctop[cx * 4 + cz] = top;
+}
+
+fn tree(w: u8[], x: i64, z: i64) {
+    let h: i64 = height_at(x, z);
+    let th: i64 = 4 + (hash2(x, z) & 1);
+    for (let mut y: i64 = h; y < h + th; y += 1) { put(w, x, y, z, 6); }
+    for (let mut dx: i64 = -2; dx <= 2; dx += 1) {
+        for (let mut dz: i64 = -2; dz <= 2; dz += 1) {
+            for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+                let d: i64 = abs_i64(dx) + abs_i64(dz) + abs_i64(dy);
+                if (d <= 3 && !(dx == 0 && dz == 0 && dy < 1)) { put(w, x + dx, h + th + dy, z + dz, 7); }
+            }
+        }
+    }
+}
+
+fn features(w: u8[]) {
+    // cave: a tunnel of radius 2 along x at z = 20, y = 11, from the hillside (x = 29) to x = 46, plus a skylight shaft
+    for (let mut x: i64 = 29; x <= 46; x += 1) {
+        for (let mut y: i64 = 8; y <= 14; y += 1) {
+            for (let mut z: i64 = 17; z <= 23; z += 1) {
+                let dy: i64 = y - 11;
+                let dz: i64 = z - 20;
+                if (dy * dy + dz * dz <= 5) { put(w, x, y, z, 0); }
+            }
+        }
+    }
+    for (let mut y: i64 = 11; y < 31; y += 1) { put(w, 40, y, 20, 0); put(w, 41, y, 20, 0); }
+    // ore in the cave's end wall and ceiling
+    for (let mut x: i64 = 44; x <= 49; x += 1) {
+        for (let mut y: i64 = 7; y <= 15; y += 1) {
+            for (let mut z: i64 = 16; z <= 24; z += 1) {
+                if (w[(x << 11) | (z << 5) | y] == 3 && (hash2(x * 31 + y, z) & 3) == 0) { w[(x << 11) | (z << 5) | y] = 8 as u8; }
+            }
+        }
+    }
+    // overhang: a rock cliff over the lagoon with a ledge 3 deep, open underneath
+    for (let mut x: i64 = 12; x <= 16; x += 1) {
+        for (let mut z: i64 = 36; z <= 52; z += 1) {
+            for (let mut y: i64 = 6; y < 17; y += 1) { put(w, x, y, z, 3); }
+        }
+    }
+    for (let mut x: i64 = 9; x <= 11; x += 1) {
+        for (let mut z: i64 = 38; z <= 50; z += 1) {
+            put(w, x, 11, z, 3);
+            put(w, x, 12, z, 2);
+        }
+    }
+    tree(w, 20, 12);
+    tree(w, 12, 24);
+    tree(w, 33, 36);
+    tree(w, 54, 44);
+    // a 5 x 5 hut of built blocks with a doorway on its west side
+    for (let mut x: i64 = 24; x <= 28; x += 1) {
+        for (let mut z: i64 = 44; z <= 48; z += 1) {
+            let wall: bool = (x == 24 || x == 28 || z == 44 || z == 48);
+            for (let mut y: i64 = 10; y < 14; y += 1) {
+                if (y == 13) { put(w, x, y, z, 9); }
+                else if (wall && !(x == 24 && z == 46 && y < 12)) { put(w, x, y, z, 9); }
+            }
+        }
+    }
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (g_ctop[i] > g_top) { g_top = g_ctop[i]; }
+    }
+    g_top = max_i64(g_top, 28);
+}
+
+fn world_fnv(w: u8[]) -> i64 {
+    let mut h: i64 = 2166136261;
+    for (let mut i: i64 = 0; i < NVOX; i += 1) {
+        h = ((h ^ (w[i] as i64)) * 16777619) & 0xffffffff;
+    }
+    return h;
+}
+
+fn gen_world(w: u8[]) {
+    for (let mut j: i64 = 0; j < 9; j += 1) {
+        for (let mut i: i64 = 0; i < 9; i += 1) { g_lat[j * 9 + i] = hash2(i, j) & 15; }
+    }
+    for (let mut cx: i64 = 0; cx < 4; cx += 1) {
+        for (let mut cz: i64 = 0; cz < 4; cz += 1) { gen_chunk(w, cx, cz); }
+    }
+    features(w);
+}
+
+// ---- column run lists (candidate B): per (x, z) column 16 bytes: [0] count, then up to 5 runs of (y0, y1 exclusive, material)
+global g_runs: u8[65536];
+global g_ovf: i64 = 0;       // columns that needed more than 5 runs (the upper ones are dropped)
+
+// the column already has 5 runs: drop the lowest (deepest, most likely hidden under the ground) and append the new one
+fn push_run(rn: u8[], rb: i64, st: i64, y: i64, m: i64) {
+    for (let mut j: i64 = 1; j < 15; j += 1) { rn[rb + j] = rn[rb + j + 3]; }
+    rn[rb + 13] = st as u8;
+    rn[rb + 14] = y as u8;
+    rn[rb + 15] = m as u8;
+    g_ovf += 1;
+}
+
+fn build_cols(w: u8[], rn: u8[], c0: i64, c1: i64) {
+    for (let mut c: i64 = c0; c < c1; c += 1) {
+        let base: i64 = c << 5;
+        let rb: i64 = c << 4;
+        let mut cnt: i64 = 0;
+        let mut cur: i64 = 0;
+        let mut st: i64 = 0;
+        for (let mut y: i64 = 0; y <= 32; y += 1) {
+            let m: i64 = (y < 32) ? (w[base + y] as i64) : 0;
+            if (m != cur) {
+                if (cur != 0) {
+                    if (cnt < 5) { rn[rb + 1 + cnt * 3] = st as u8; rn[rb + 2 + cnt * 3] = y as u8; rn[rb + 3 + cnt * 3] = cur as u8; cnt += 1; }
+                    else { push_run(rn, rb, st, y, cur); }
+                }
+                st = y;
+                cur = m;
+            }
+        }
+        rn[rb] = cnt as u8;
+    }
+}

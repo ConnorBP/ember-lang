@@ -1,0 +1,87 @@
+// SPIKE ONLY. Shared by every candidate: the crosshair (5 x 5 plus, FROST with a VOID outline) and the targeted-face
+// outline from one short ray (reach 6 blocks). Part of every candidate's measured cost.
+global g_hit: i64 = 0;
+global g_hx: i64 = 0;
+global g_hy: i64 = 0;
+global g_hz: i64 = 0;
+global g_haxis: i64 = 0;
+global g_hstep: i64 = 0;
+global g_pt: i64[3];
+
+fn pick(w: u8[]) -> i64 {
+    let ox: i64 = g_cx << 8;
+    let oy: i64 = g_cy << 8;
+    let oz: i64 = g_cz << 8;
+    let dx: i64 = g_fx;
+    let dy: i64 = g_fy;
+    let dz: i64 = g_fz;
+    let mut x: i64 = ox >> 16;
+    let mut y: i64 = oy >> 16;
+    let mut z: i64 = oz >> 16;
+    let sx: i64 = (dx > 0) ? 1 : -1;
+    let sy: i64 = (dy > 0) ? 1 : -1;
+    let sz: i64 = (dz > 0) ? 1 : -1;
+    let tdx: i64 = 1099511627776 / (abs_i64(dx) + 1);
+    let tdy: i64 = 1099511627776 / (abs_i64(dy) + 1);
+    let tdz: i64 = 1099511627776 / (abs_i64(dz) + 1);
+    let mut tmx: i64 = (((dx > 0) ? (65536 - (ox & 65535)) : (ox & 65535)) * tdx) >> 16;
+    let mut tmy: i64 = (((dy > 0) ? (65536 - (oy & 65535)) : (oy & 65535)) * tdy) >> 16;
+    let mut tmz: i64 = (((dz > 0) ? (65536 - (oz & 65535)) : (oz & 65535)) * tdz) >> 16;
+    let mut axis: i64 = 0;
+    let mut st: i64 = sx;
+    let mut n: i64 = 0;
+    while (n < 14) {
+        if (tmx < tmy && tmx < tmz) { x += sx; tmx += tdx; axis = 0; st = sx; }
+        else if (tmy < tmz) { y += sy; tmy += tdy; axis = 1; st = sy; }
+        else { z += sz; tmz += tdz; axis = 2; st = sz; }
+        if ((((x | z) >> 6) | (y >> 5)) != 0) { return 0; }
+        if (w[(x << 11) | (z << 5) | y] != 0) {
+            g_hx = x; g_hy = y; g_hz = z; g_haxis = axis; g_hstep = st;
+            return 1;
+        }
+        n += 1;
+    }
+    return 0;
+}
+
+// project the world point g_pt (1/256 block) to the screen; returns x | y << 8 (each + 1024 biased), or -1 behind the eye
+fn project() -> i64 {
+    let rx: i64 = g_pt[0] - g_cx;
+    let ry: i64 = g_pt[1] - g_cy;
+    let rz: i64 = g_pt[2] - g_cz;
+    let zc: i64 = (rx * g_fx + ry * g_fy + rz * g_fz) >> 14;
+    if (zc < 32) { return -1; }
+    let xc: i64 = (rx * g_rx + rz * g_rz) >> 14;
+    let yc: i64 = (rx * g_ux + ry * g_uy + rz * g_uz) >> 14;
+    let sx: i64 = clamp_i64(80 + (xc * 114) / zc, -1000, 1000) + 1024;
+    let sy: i64 = clamp_i64(72 - (yc * 114) / zc, -1000, 1000) + 1024;
+    return sx | (sy << 12);
+}
+
+fn outline(w: u8[]) {
+    if (pick(w) == 0) { return; }
+    let a: i64 = g_haxis;
+    let c: i64 = (a == 0 ? g_hx : (a == 1 ? g_hy : g_hz)) + ((g_hstep < 0) ? 1 : 0);
+    color(14);
+    let mut px: i64 = 0; let mut py: i64 = 0;
+    for (let mut k: i64 = 0; k <= 4; k += 1) {
+        let kk: i64 = k & 3;
+        let o1: i64 = (kk == 1 || kk == 2) ? 256 : 0;
+        let o2: i64 = (kk >= 2) ? 256 : 0;
+        if (a == 0) { g_pt[0] = c * 256; g_pt[1] = g_hy * 256 + o1; g_pt[2] = g_hz * 256 + o2; }
+        else if (a == 1) { g_pt[0] = g_hx * 256 + o1; g_pt[1] = c * 256; g_pt[2] = g_hz * 256 + o2; }
+        else { g_pt[0] = g_hx * 256 + o1; g_pt[1] = g_hy * 256 + o2; g_pt[2] = c * 256; }
+        let q: i64 = project();
+        if (q >= 0) {
+            let sx: i64 = (q & 4095) - 1024;
+            let sy: i64 = (q >> 12) - 1024;
+            if (k > 0 && px != -9999) { line(px, py, sx, sy); }
+            px = sx; py = sy;
+        } else { px = -9999; }
+    }
+}
+
+fn crosshair() {
+    color(0); rect(79, 69, 3, 7); rect(77, 71, 7, 3);
+    color(7); rect(80, 70, 1, 5); rect(78, 72, 5, 1);
+}

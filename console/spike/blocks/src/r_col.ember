@@ -1,0 +1,116 @@
+// SPIKE ONLY, candidate B: a cart-side per-column renderer. One ray per screen column walks the (x, z) cells front to
+// back (a 2D DDA, view distance DIST blocks of depth); every cell holds up to 5 solid runs; each run's wall, top and
+// bottom faces are projected to rows and painted into the column's open row intervals (at most 4; a split past 4 keeps
+// the larger piece and is counted). Pitch is a shear of the horizon row (clamped to +-56 rows). Yaw is exact.
+const CW: i64 = 160 / RW;
+const K0: i64 = 3735552;           // depth (1/65536 block) of one block of distance along an axis = K0 / |d|
+global g_ol: i64[4];
+global g_oh: i64[4];
+global g_no: i64 = 0;
+global g_ccx: i64 = 0;
+global g_lmin: i64 = 0;            // the smallest open row and the largest open row + 1: a face outside them is hidden
+global g_hmax: i64 = 0;
+global g_ovfi: i64 = 0;            // interval-list overflows
+
+fn span(ra: i64, rb: i64, c: i64) {
+    let a: i64 = max_i64(ra, 0);
+    let b: i64 = min_i64(rb, 144);
+    if (a >= b) { return; }
+    color(c);
+    let mut i: i64 = 0;
+    while (i < g_no) {
+        let lo: i64 = g_ol[i];
+        let hi: i64 = g_oh[i];
+        if (b <= lo || a >= hi) { i += 1; }
+        else {
+            let s: i64 = max_i64(a, lo);
+            let e: i64 = min_i64(b, hi);
+            rect(g_ccx, s, CW, e - s);
+            if (s > lo && e < hi) {
+                if (g_no < 4) { g_oh[i] = s; g_ol[g_no] = e; g_oh[g_no] = hi; g_no += 1; }
+                else { g_ovfi += 1; if (s - lo >= hi - e) { g_oh[i] = s; } else { g_ol[i] = e; } }
+                i += 1;
+            } else if (s > lo) { g_oh[i] = s; i += 1; }
+            else if (e < hi) { g_ol[i] = e; i += 1; }
+            else { g_no -= 1; g_ol[i] = g_ol[g_no]; g_oh[i] = g_oh[g_no]; }
+        }
+    }
+    let mut lm: i64 = 144;
+    let mut hm: i64 = 0;
+    for (let mut j: i64 = 0; j < g_no; j += 1) { lm = min_i64(lm, g_ol[j]); hm = max_i64(hm, g_oh[j]); }
+    g_lmin = lm;
+    g_hmax = hm;
+}
+
+fn render_b(rn: u8[], pal: u8[], slice: i64) {
+    let ey: i64 = g_cy;
+    let cp: i64 = SIN[(g_pitch + 256) & 1023];
+    let hor: i64 = clamp_i64(72 - (114 * SIN[g_pitch & 1023]) / cp, 16, 128);
+    let fhx: i64 = SIN[g_yaw] * 228;
+    let fhz: i64 = SIN[(g_yaw + 256) & 1023] * 228;
+    let x0: i64 = g_cx >> 8;
+    let z0: i64 = g_cz >> 8;
+    let fx16: i64 = (g_cx & 255) << 8;
+    let fz16: i64 = (g_cz & 255) << 8;
+    let rgx: i64 = g_rx;
+    let rgz: i64 = g_rz;
+    let dmax: i64 = DIST << 16;
+    let hs: i64 = 114 * 256;
+    for (let mut c: i64 = slice; c < RW; c += SLICES) {
+        let u2: i64 = (2 * c + 1) * CW - 160;
+        let dx: i64 = fhx + rgx * u2;
+        let dz: i64 = fhz + rgz * u2;
+        let nx: i64 = dx >> 63;
+        let nz: i64 = dz >> 63;
+        let sx: i64 = nx | 1;
+        let sz: i64 = nz | 1;
+        let tdx: i64 = (65536 * K0) / (((dx ^ nx) - nx) + 1);
+        let tdz: i64 = (65536 * K0) / (((dz ^ nz) - nz) + 1);
+        let mut tmx: i64 = (((nx == 0) ? (65536 - fx16) : fx16) * tdx) >> 16;
+        let mut tmz: i64 = (((nz == 0) ? (65536 - fz16) : fz16) * tdz) >> 16;
+        let mut x: i64 = x0;
+        let mut z: i64 = z0;
+        let mut te: i64 = 8192;
+        let mut axis: i64 = 0;
+        let mut first: i64 = 1;
+        g_ccx = c * CW;
+        g_no = 1;
+        g_ol[0] = 0;
+        g_oh[0] = 144;
+        g_lmin = 0;
+        g_hmax = 144;
+        while (g_no > 0 && te < dmax) {
+            let tx: i64 = max_i64(min_i64(tmx, tmz), 8192);
+            let far: i64 = (te * 4 >= dmax * 3) ? 40 : 0;
+            let rb: i64 = ((x << 6) | z) << 4;
+            let cnt: i64 = rn[rb] as i64;
+            for (let mut k: i64 = cnt - 1; k >= 0; k -= 1) {
+                let y0: i64 = (rn[rb + 1 + k * 3] as i64) << 8;
+                let y1: i64 = (rn[rb + 2 + k * 3] as i64) << 8;
+                let m: i64 = rn[rb + 3 + k * 3] as i64;
+                let a1: i64 = hor - (((y1 - ey) * hs) / te);
+                let a0: i64 = hor - (((y0 - ey) * hs) / te);
+                if (first == 0 && a1 < a0 && a0 > g_lmin && a1 < g_hmax) { span(a1, a0, pal[far + m * 4 + axis] as i64); }
+                if (ey > y1 && a1 > g_lmin && (k == cnt - 1 || (rn[rb + 4 + k * 3] as i64) << 8 > y1)) {
+                    let bt: i64 = hor - (((y1 - ey) * hs) / tx);
+                    if (bt < a1 && bt < g_hmax) { span(bt, a1, pal[far + m * 4 + 1] as i64); }
+                }
+                if (ey < y0 && a0 < g_hmax && (k == 0 || (rn[rb + k * 3] as i64) << 8 < y0)) {
+                    let bb: i64 = hor - (((y0 - ey) * hs) / tx);
+                    if (a0 < bb && bb > g_lmin) { span(a0, bb, pal[far + m * 4 + 3] as i64); }
+                }
+            }
+            first = 0;
+            if (tmx < tmz) { x += sx; te = max_i64(tmx, 8192); tmx += tdx; axis = 0; }
+            else { z += sz; te = max_i64(tmz, 8192); tmz += tdz; axis = 2; }
+            if (((x | z) >> 6) != 0) { break; }
+        }
+        // whatever is still open sees sky (or the haze at the view distance)
+        color(6);
+        for (let mut i: i64 = 0; i < g_no; i += 1) { rect(g_ccx, g_ol[i], CW, g_oh[i] - g_ol[i]); }
+    }
+}
+
+fn draw_frame(w: u8[], slice: i64) { render_b(g_runs[..], g_pal[..], slice); }
+
+fn setup_renderer() { }

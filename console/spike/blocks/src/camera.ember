@@ -1,0 +1,91 @@
+// SPIKE ONLY. Camera: position in 1/256 block, yaw 0..1023 (1/1024 turn; 0 looks along +z, 256 along +x), pitch in the
+// same units (positive looks up). The flythrough is a pure function of the path index (plan section 5). Needs tables.ember.
+global g_cx: i64 = 0;
+global g_cy: i64 = 0;
+global g_cz: i64 = 0;
+global g_yaw: i64 = 0;
+global g_pitch: i64 = 0;
+global g_manual: i64 = 0;
+global g_f: i64 = 0;          // ticks since the cart was ready (frame() - 1 - LOADT)
+// view basis, 1.14: forward, right (horizontal) and up
+global g_fx: i64 = 0;
+global g_fy: i64 = 0;
+global g_fz: i64 = 0;
+global g_rx: i64 = 0;
+global g_rz: i64 = 0;
+global g_ux: i64 = 0;
+global g_uy: i64 = 0;
+global g_uz: i64 = 0;
+
+// station keyframes: start and end x, y, z (blocks * 256), yaw, pitch; follow = 1 puts the eye 2 blocks over the ground
+const ST_X0: i64[6] = [2560, 11264, 11264, 6912, 512, 5376];
+const ST_Z0: i64[6] = [2560, 5120, 4096, 5120, 11264, 11776];
+const ST_Y0: i64[6] = [0, 0, 6784, 2944, 2458, 3584];
+const ST_X1: i64[6] = [7680, 11264, 11264, 11008, 1536, 5376];
+const ST_Z1: i64[6] = [6144, 5120, 4096, 5120, 11264, 11776];
+const ST_Y1: i64[6] = [0, 0, 6784, 2944, 2458, 3584];
+const ST_YAW0: i64[6] = [156, 0, 0, 256, 256, 256];
+const ST_YAW1: i64[6] = [156, 1024, 96, 256, 256, 256];
+const ST_P0: i64[6] = [-28, -14, -28, 0, 0, -200];
+const ST_P1: i64[6] = [-28, -14, -28, 0, 85, 200];
+const ST_FOLLOW: i64[6] = [1, 1, 0, 0, 0, 0];
+
+fn lerp(a: i64, b: i64, t: i64) -> i64 { return a + ((b - a) * t) / 128; }
+
+fn surface(w: u8[], x: i64, z: i64) -> i64 {
+    let base: i64 = (clamp_i64(x, 0, 63) << 11) | (clamp_i64(z, 0, 63) << 5);
+    let mut y: i64 = 31;
+    while (y > 0 && w[base + y] == 0) { y -= 1; }
+    return y + 1;
+}
+
+fn cam_path(w: u8[], p: i64) {
+    let s: i64 = p >> 7;
+    let t: i64 = p & 127;
+    g_cx = lerp(ST_X0[s], ST_X1[s], t);
+    g_cz = lerp(ST_Z0[s], ST_Z1[s], t);
+    if (ST_FOLLOW[s] == 1) { g_cy = (surface(w, g_cx >> 8, g_cz >> 8) + 2) * 256; }
+    else { g_cy = lerp(ST_Y0[s], ST_Y1[s], t); }
+    g_yaw = lerp(ST_YAW0[s], ST_YAW1[s], t) & 1023;
+    g_pitch = lerp(ST_P0[s], ST_P1[s], t);
+}
+
+fn cam_manual() {
+    if (btn(7)) {                       // SELECT + up/down pitches
+        if (btn(2)) { g_pitch = min_i64(200, g_pitch + 4); }
+        if (btn(3)) { g_pitch = max_i64(-200, g_pitch - 4); }
+    } else {
+        if (btn(2)) { g_cx += (SIN[g_yaw] * 40) >> 14; g_cz += (SIN[(g_yaw + 256) & 1023] * 40) >> 14; }
+        if (btn(3)) { g_cx -= (SIN[g_yaw] * 40) >> 14; g_cz -= (SIN[(g_yaw + 256) & 1023] * 40) >> 14; }
+    }
+    if (btn(0)) { g_yaw = (g_yaw - 6) & 1023; }
+    if (btn(1)) { g_yaw = (g_yaw + 6) & 1023; }
+    if (btn(4)) { g_cy += 40; }
+    if (btn(5)) { g_cy -= 40; }
+    g_cx = clamp_i64(g_cx, 256, 63 * 256);
+    g_cz = clamp_i64(g_cz, 256, 63 * 256);
+    g_cy = clamp_i64(g_cy, 256, 31 * 256);
+}
+
+fn cam_basis() {
+    let sy: i64 = SIN[g_yaw];
+    let cy: i64 = SIN[(g_yaw + 256) & 1023];
+    let sp: i64 = SIN[g_pitch & 1023];
+    let cp: i64 = SIN[(g_pitch + 256) & 1023];
+    g_fx = (sy * cp) >> 14;
+    g_fy = sp;
+    g_fz = (cy * cp) >> 14;
+    g_rx = cy;
+    g_rz = -sy;
+    g_ux = -((sy * sp) >> 14);
+    g_uy = cp;
+    g_uz = -((cy * sp) >> 14);
+}
+
+// once per frame (slice 0): the path index is complete at tick (p / STRIDE + 1) * SLICES
+fn cam_update(w: u8[]) {
+    if (btnp(6)) { g_manual = 1 - g_manual; }
+    if (g_manual == 1) { cam_manual(); }
+    else { cam_path(w, ((g_f / SLICES) * STRIDE) % 768); }
+    cam_basis();
+}

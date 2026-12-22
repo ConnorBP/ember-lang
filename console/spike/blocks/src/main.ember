@@ -1,0 +1,31 @@
+// SPIKE ONLY (plan_BLOCK_GAME_SPIKE). Assembled by tools/blockspike/make_variants.cjs: knobs, tables, world, camera, hud,
+// one renderer, then this file. A frame takes SLICES ticks; the camera updates on slice 0 only. Candidate B builds its
+// run lists in its first LOADT ticks (a loading phase; not counted: the path starts when the cart is ready).
+const LOADT: i64 = (REN == 1) ? 26 : 0;
+
+@entry
+fn boot() -> i64 {
+    gen_world(g_vox[..]);
+    for (let mut i: i64 = 0; i < 80; i += 1) { g_pal[i] = COL[i] as u8; }
+    tracen(world_fnv(g_vox[..]));
+    setup_renderer();
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    let t: i64 = frame() - 1;
+    let w: u8[] = g_vox[..];
+    if (t < LOADT) {
+        build_cols(w, g_runs[..], t * 160, min_i64(4096, t * 160 + 160));
+        if (t == LOADT - 1) { tracen(g_ovf); }
+        cls(1);
+        return;
+    }
+    g_f = t - LOADT;
+    let slice: i64 = g_f % SLICES;
+    if (slice == 0) { cam_update(w); }
+    draw_frame(w, slice);
+    crosshair();
+    outline(w);
+}

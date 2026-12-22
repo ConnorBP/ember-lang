@@ -4,7 +4,7 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE]
+//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--units-out FILE] [--prof FILE]
 //
 // --backend: interp (the default; the ThinIR interpreter), auto (the native JIT, the whole cart falls back to the
 // interpreter on any refusal and says why on stderr) or jit (auto, but exit 3 with the reason if it fell back: the
@@ -269,6 +269,7 @@ int main(int argc, char** argv) {
     long watch_every = 0;
     std::string audio_out, backend_arg, prof_out;
     bool timing = false;
+    std::string units_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -290,6 +291,7 @@ int main(int argc, char** argv) {
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
         else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
         else if (a == "--timing") timing = true;
+        else if (a == "--units-out" && i + 1 < argc) { units_out = argv[++i]; timing = true; }
         else if (a == "--dump-lit") dump_lit = true;
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
@@ -397,6 +399,7 @@ int main(int argc, char** argv) {
     int last_tick = 0, last_watch = -1;
     std::sort(dumps.begin(), dumps.end());
     std::vector<double> tick_ms;
+    std::vector<int> tick_units;
     if (timing) tick_ms.reserve(size_t(ticks));
     if (!prof_out.empty()) prof::start();
     for (int t = 1; t <= ticks; ++t) {
@@ -422,6 +425,7 @@ int main(int argc, char** argv) {
         ++ran;
         last_tick = t;
         const int u = ec_stat(1);
+        if (!units_out.empty()) tick_units.push_back(u);
         sum_units += u;
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
@@ -461,6 +465,12 @@ int main(int argc, char** argv) {
     if (!audio_out.empty()) write_audio();
     if (!prof_out.empty() && !prof::stop_and_write(prof_out, ember::console::debug::jit_code_map()))
         std::fprintf(stderr, "console_run: cannot write --prof %s\n", prof_out.c_str());
+    if (!units_out.empty()) {   // --units-out: one line per tick, "tick units ms" (the block game spike harness reads it)
+        if (FILE* uf = std::fopen(units_out.c_str(), "w")) {
+            for (size_t k = 0; k < tick_units.size(); ++k) std::fprintf(uf, "%zu\t%d\t%.4f\n", k + 1, tick_units[k], tick_ms[k]);
+            std::fclose(uf);
+        } else std::fprintf(stderr, "console_run: cannot write --units-out %s\n", units_out.c_str());
+    }
     if (timing) {
         std::vector<double> v = tick_ms;
         std::sort(v.begin(), v.end());

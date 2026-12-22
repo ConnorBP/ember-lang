@@ -1,0 +1,71 @@
+// SPIKE ONLY, candidate A: a cart-side per-pixel DDA voxel raycaster (true pitch). Knobs: RW, RH (internal size), PXW, PXH
+// (drawn size of one ray), DIST (view distance in blocks: MAXS = 3 * DIST / 2 cell crossings), SLICES (row interlace).
+// Optimisations (plan 3.A), all applied: no call per ray, per-row precompute of everything that only depends on dy,
+// one packed bounds test with the world-top early exit, step cap at the view distance.
+const MAXS: i64 = (3 * DIST) / 2;
+const FOGN: i64 = (MAXS * 3) / 4;
+const BIG: i64 = 1099511627776;
+
+fn render(w: u8[], pal: u8[], slice: i64) {
+    let ox: i64 = g_cx << 8;
+    let oy: i64 = g_cy << 8;
+    let oz: i64 = g_cz << 8;
+    let x0: i64 = ox >> 16;
+    let y0: i64 = oy >> 16;
+    let z0: i64 = oz >> 16;
+    let fxr: i64 = ox & 65535;
+    let fyr: i64 = oy & 65535;
+    let fzr: i64 = oz & 65535;
+    let rgx: i64 = g_rx;
+    let rgz: i64 = g_rz;
+    let ftop: i64 = g_top;
+    for (let mut py: i64 = slice; py < RH; py += SLICES) {
+        let v2: i64 = 144 - (2 * py + 1) * PXH;
+        let rx0: i64 = g_fx * 228 + g_ux * v2;
+        let ry: i64 = g_fy * 228 + g_uy * v2;
+        let rz0: i64 = g_fz * 228 + g_uz * v2;
+        let sy: i64 = (ry > 0) ? 1 : -1;
+        let tdy: i64 = BIG / (abs_i64(ry) + 1);
+        let tmy0: i64 = (((ry > 0) ? (65536 - fyr) : fyr) * tdy) >> 16;
+        let fy: i64 = (ry > 0) ? 3 : 1;
+        let yhi: i64 = (ry > 0) ? ftop : 31;
+        let prow: i64 = py * PXH;
+        for (let mut px: i64 = 0; px < RW; px += 1) {
+            let u2: i64 = (2 * px + 1) * PXW - 160;
+            let dx: i64 = rx0 + rgx * u2;
+            let dz: i64 = rz0 + rgz * u2;
+            let nx: i64 = dx >> 63;
+            let nz: i64 = dz >> 63;
+            let sx: i64 = nx | 1;
+            let sz: i64 = nz | 1;
+            let tdx: i64 = BIG / (((dx ^ nx) - nx) + 1);
+            let tdz: i64 = BIG / (((dz ^ nz) - nz) + 1);
+            let mut tmx: i64 = (((nx == 0) ? (65536 - fxr) : fxr) * tdx) >> 16;
+            let mut tmz: i64 = (((nz == 0) ? (65536 - fzr) : fzr) * tdz) >> 16;
+            let mut tmy: i64 = tmy0;
+            let mut x: i64 = x0;
+            let mut y: i64 = y0;
+            let mut z: i64 = z0;
+            let mut face: i64 = 0;
+            let mut m: i64 = 0;
+            let mut n: i64 = 0;
+            while (n < MAXS) {
+                if (tmx < tmy && tmx < tmz) { x += sx; tmx += tdx; face = 0; }
+                else if (tmy < tmz) { y += sy; tmy += tdy; face = fy; }
+                else { z += sz; tmz += tdz; face = 2; }
+                if ((((x | z) >> 6) | (y >> 5) | ((yhi - y) >> 63)) != 0) { break; }
+                m = w[(x << 11) | (z << 5) | y] as i64;
+                if (m != 0) { break; }
+                n += 1;
+            }
+            let mut c: i64 = 6;
+            if (m != 0) { c = pal[((n >= FOGN) ? 40 : 0) + m * 4 + face] as i64; }
+            if (PXW == 1 && PXH == 1) { pset(px, prow, c); }
+            else { color(c); rect(px * PXW, prow, PXW, PXH); }
+        }
+    }
+}
+
+fn draw_frame(w: u8[], slice: i64) { render(w, g_pal[..], slice); }
+
+fn setup_renderer() { }
