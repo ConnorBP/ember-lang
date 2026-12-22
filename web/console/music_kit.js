@@ -2458,11 +2458,12 @@
       sc[field] = t[field];
     } else if (field === 'lead' || field === 'bass' || field === 'arp' || field === 'drums') {
       sc[field] = t.chords.length === targetBars ? t[field] : fitLaneBars(t[field], targetBars, field === 'drums' ? '.' : '-');
+      if (field === 'lead') sc.lead = fixSlurRow(sc.lead);
     } else if (field === 'chords') {
       sc.chords = t.chords;
       var mb = clamp(t.chords.length, 1, 8);
       if (mb !== targetBars) {
-        sc.lead = fitLaneBars(sc.lead, mb, '-');
+        sc.lead = fixSlurRow(fitLaneBars(sc.lead, mb, '-'));
         sc.bass = fitLaneBars(sc.bass, mb, '-');
         sc.arp = fitLaneBars(sc.arp, mb, '.');
         sc.drums = fitLaneBars(sc.drums, mb, '.');
@@ -2484,7 +2485,7 @@
     var oldCh = target.chords || '0', ob = Math.max(1, oldCh.length), nextCh = '';
     for (var b = 0; b < nb; b++) nextCh += oldCh.charAt(b % ob);
     target.chords = nextCh;
-    target.lead = fitLaneBars(target.lead, nb, '-');
+    target.lead = fixSlurRow(fitLaneBars(target.lead, nb, '-'));
     target.bass = fitLaneBars(target.bass, nb, '-');
     target.arp = fitLaneBars(target.arp, nb, '.');
     target.drums = fitLaneBars(target.drums, nb, '.');

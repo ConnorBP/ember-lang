@@ -342,6 +342,20 @@ section('parse_rejects', () => {
   return '(' + cases.length + ' broken blocks)';
 });
 
+section('resize_slur_repair', () => {
+  const t0 = M.generate({ name: 'town', mood: 'calm', key: 5, mode: 6, tps: 10, bars: 2, seed: 1 });
+  const lead = '-...0..~4......~|3...............';
+  const bad = Object.assign({}, t0, { lead: lead });
+  const r = M.resizeBars(bad, 1, 'main');
+  eq(M.validate(r), [], 'resized to 1 bar validates');
+  assert(r.lead.indexOf('~') === 7 && r.lead.length === 16 && r.lead.charAt(15) === '.', 'dangling ~ became a hold, good ~ kept: ' + r.lead);
+  // control: the unrepaired fit would have been invalid
+  const raw = Object.assign({}, bad, { lead: lead.slice(0, 16) });
+  assert(M.validate(raw).length > 0, 'control: unrepaired truncation is invalid');
+  // a valid slide survives a no-op resize
+  eq(M.resizeBars(bad, 2, 'main').lead, lead, 'same-size resize keeps the lead');
+});
+
 section('validate_numbers', () => {
   const t0 = M.generate({ name: 'town', mood: 'calm', key: 5, mode: 6, tps: 10, bars: 1, seed: 1 });
   eq(M.validate(t0), [], 'valid');
