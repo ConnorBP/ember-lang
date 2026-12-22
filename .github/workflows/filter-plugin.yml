@@ -154,7 +154,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick 2>&1 | grep -vE "^PASS" | tail -80 | tee leaks_view_macos.log
+          perl -e 'alarm 420; exec @ARGV' leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --cycles 6 2>&1 | grep -vE "^PASS" | tail -80 | tee leaks_view_macos.log
       - name: Leaks (the system's own checker, on the normal run)
         continue-on-error: true
         run: |

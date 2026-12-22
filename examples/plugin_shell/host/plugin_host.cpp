@@ -340,6 +340,7 @@ static int framesOf(IPlugView* v) {
 struct Ctx {
     std::string path, scripts, golden, writeGolden, hashFile;
     bool map {false}, noView {false}, noRef {false}, quick {false};
+    int cycles {0};          // --cycles N: open/close cycles of the view test (0 = default)
     Module mod;
     IPluginFactory* factory {nullptr};
     PClassInfo2 cls {};
@@ -923,7 +924,7 @@ static void testView(Ctx& c) {
     }
     // open and close many times: no growth in memory or window-system objects
     {
-        const int cycles = c.quick ? 60 : 200;
+        const int cycles = c.cycles > 0 ? c.cycles : (c.quick ? 60 : 200);
         auto cycle = [&](int k) {
             IPlugView* w = p.ctrl->createView("editor");
             HostFrame f2; w->setFrame(&f2);
@@ -1033,6 +1034,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-view") c.noView = true;
         else if (a == "--no-ref") c.noRef = true;
         else if (a == "--quick") c.quick = true;
+        else if (a == "--cycles") c.cycles = std::atoi(next().c_str());
         else if (a == "--probe-jit") return probeJit();
         else if (a[0] != '-') c.path = a;
     }
