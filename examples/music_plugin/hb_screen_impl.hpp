@@ -27,7 +27,7 @@ public:
     enum Tag {
         tNone = 0, tTab, tPresetPrev, tPresetNext, tPresetOpen, tSafety, tClosePresets, tPickPreset, tSavePreset, tUserPrev, tUserNext,
         tMood, tKey, tModeCycle, tSeedNext, tSeedPrev, tNewTune, tNewSeed, tReroll, tLock, tSlides, tToggleArp, tToggleDrums, tBars, tVary,
-        tUndo, tSaveMidi, tListen, tSelectPart, tParam, tParamKnob, tParamCycle, tParamSeg, tParamToggle, tParamNote,
+        tUndo, tSaveMidi, tOpenFolder, tListen, tSelectPart, tParam, tParamKnob, tParamCycle, tParamSeg, tParamToggle, tParamNote,
         tBarsPrev, tBarsNext, tTool, tCell, tSaveTune, tLoadTune, tTextArea, tDisabled,
     };
     struct Hit {
@@ -73,7 +73,7 @@ private:
     void setNorm(std::size_t idx, double n);
     void setNormDrag(double n);
     void caretFromMouse(int x, int y);
-    void toast(const std::string& s) { toast_ = s; toastUntil_ = now_ + 3.0; dirty_ = true; }
+    void toast(const std::string& s, double secs = 3.0) { toast_ = s; toastUntil_ = now_ + secs; dirty_ = true; }
     Hit& add(const ui::Rect& r, int tag, const std::string& help, int a = 0, int b = 0, std::size_t idx = 0);
     int hitAt(int x, int y) const;
     void activate(const Hit& h, int x, int y, int mods, bool right, bool dbl);

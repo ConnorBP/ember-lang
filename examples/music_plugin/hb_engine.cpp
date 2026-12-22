@@ -143,6 +143,7 @@ struct PartState {
     double slot[fp::kSlotParamCount] {};
     // the settings read at each line
     bool audible {true};
+    bool sends {true};      // mute and solo only: the part's notes go out as MIDI whatever its level (Chords sit at the floor by default)
     double cutoff {1000}, env {0};
     int octave {0}, voices {1}, wave {0};
     double detune {8}, sub {0}, length {100};
@@ -337,6 +338,7 @@ void refresh(Engine::Impl& m, double sr) {
         const double lvl = g(partId(p, pLevel)), pan = g(partId(p, pPan)) * 0.01;
         const bool mute = g(partId(p, pMute)) >= 0.5, solo = g(partId(p, pSolo)) >= 0.5;
         P.audible = !mute && (!m.anySolo || solo);
+        P.sends = P.audible;
         if (p == kChords && lvl <= -60.0) P.audible = false;
         const double lin = dbToLin(lvl);
         const double gl = std::min(1.0, 1.0 - pan) * lin, gr = std::min(1.0, 1.0 + pan) * lin;
@@ -504,7 +506,7 @@ void emit(Rt& r, const Rec& rec, int sample, double pos, int ticksInStep, int ar
     Engine::Impl& m = r.m;
     const int p = rec.part;
     const PartState& P = m.part[p];
-    if (!P.audible) return;
+    if (!P.sends) return;
     const double sps = m.clock.samplesPerStep();
     const double stepMs = sps * 1000.0 / r.sr;
     std::int32_t wave = rec.wave, ms = rec.ms, vol = rec.vol, f0 = rec.f0, f1 = rec.f1;
@@ -554,7 +556,8 @@ void emit(Rt& r, const Rec& rec, int sample, double pos, int ticksInStep, int ar
         }
     }
     const bool toExact = m.exact;
-    if (toExact) { if (p == kChords) return; queueRec(m, p, wave, f0, f1, ms, vol, true); }
+    if (!P.audible) {}                               // a part at its floor: no sound, but its notes still go out as MIDI
+    else if (toExact) { if (p != kChords) queueRec(m, p, wave, f0, f1, ms, vol, true); }
     else if (vol > 0) {
         queueRec(m, p, wave, f0, f1, ms, vol, false);
         for (int i = 0; i < nExtra; ++i) m.part[p].port.queue(extra[i]);

@@ -519,7 +519,10 @@ void HbScreen::drawSetup(Canvas& c) {
     label("LIMITER"); pToggle(c, {80, y, 60, 12}, kLimOn, params()[paramIndex(kLimOn)].toPlain(port_.get(paramIndex(kLimOn))) >= 0.5 ? "ON" : "OFF", "THE SAFETY LIMITER. LEAVE IT ON"); pSlider(c, {144, y, 90, 12}, kCeiling, "CEIL", "THE LIMITER'S CEILING"); pSlider(c, {238, y, 74, 12}, kRelease, "REL", "HOW FAST THE LIMITER LETS GO"); y += 14;
     label("OUTPUT");  pSlider(c, {80, y, 150, 12}, kOutputGain, "LEVEL", "OUTPUT LEVEL OF EVERY OUTPUT"); pCycle(c, {234, y, 78, 12}, kQuality, "QUAL", "SOUND QUALITY AGAINST CPU"); y += 14;
     label("RUN");     pToggle(c, {80, y, 60, 12}, kRun, params()[paramIndex(kRun)].toPlain(port_.get(paramIndex(kRun))) >= 0.5 ? "RUN" : "HELD", "HOLD THE TUNE WHILE THE PROGRAM PLAYS"); pToggle(c, {144, y, 60, 12}, kBypass, "BYPASS", "PASS NOTHING: SILENCE");
-    c.text7(210, y + 3, ui::fitTail(port_.userFolder().empty() ? "NO FOLDER" : port_.userFolder(), 17), kSteel);
+    {
+        const std::string uf = port_.userFolder();
+        pButton(c, {208, y, 104, 12}, "OPEN FOLDER", tOpenFolder, uf.empty() ? "NO FOLDER" : "SAVED FILES: " + ui::fitTail(ui::upper(uf), 26), false, 0, 0, uf.empty());
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------- presets
@@ -761,7 +764,8 @@ void HbScreen::runTag(const Hit& h, int mods, bool right) {
     case tBars: { static const int cyc[4] = {1, 2, 4, 8}; int k = 0; for (int i = 0; i < 4; ++i) if (cyc[i] == r.bars) k = i; r.bars = cyc[(k + 4 + dir) % 4]; port_.setRecipe(r); newTune(-1); break; }
     case tVary: r.vary = !r.vary; port_.setRecipe(r); newTune(-1); break;
     case tUndo: if (!port_.undo()) toast("NOTHING TO UNDO"); break;
-    case tSaveMidi: toast(port_.saveMidi()); break;
+    case tSaveMidi: { const std::string r = port_.saveMidi(); toast(r.size() > 39 ? ui::fitTail(r, 39) : r, 8.0); break; }
+    case tOpenFolder: port_.openFolder(); toast("OPENING THE FOLDER", 3.0); break;
     case tListen: port_.setListen(!port_.listening()); dirty_ = true; break;
     case tSelectPart: port_.view().part = h.a; dirty_ = true; break;
     case tParamCycle: stepParam(h.idx, dir); break;
@@ -770,7 +774,7 @@ void HbScreen::runTag(const Hit& h, int mods, bool right) {
     case tBarsPrev: patBar_ = std::max(0, patBar_ - 2); break;
     case tBarsNext: patBar_ = std::min(std::max(0, info_.passBars - 1), patBar_ + 2); break;
     case tTool: tool_ = h.a; break;
-    case tSaveTune: { const std::string f = port_.saveTuneFile(); toast(f.empty() ? "COULD NOT SAVE THE FILE" : "SAVED " + ui::fitTail(f, 30)); break; }
+    case tSaveTune: { const std::string f = port_.saveTuneFile(); toast(f.empty() ? "COULD NOT SAVE THE FILE" : "SAVED " + ui::fitTail(f, 30), 8.0); break; }
     case tLoadTune: { const std::string e = port_.loadTuneFile(); if (e.empty()) { toast("TUNE LOADED"); bufChanges_ = ~0u; } else toast(ui::upper(e).substr(0, 39)); break; }
     case tTextArea: editing_ = true; caretFromMouse(mx_, my_); break;
     default: break;

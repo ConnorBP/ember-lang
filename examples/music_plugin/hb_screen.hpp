@@ -44,6 +44,7 @@ public:
     virtual std::uint32_t partNotes(int part) { (void)part; return 0; }   // notes the part has started so far: the strips flash when it grows
     // ---- files
     virtual std::string userFolder() = 0;           // where saved things go; "" when there is none
+    virtual void openFolder() {}                    // shows that folder in the system's file browser
     virtual std::string saveTuneFile() = 0;         // the tune as <name>.tune there: the path, or "" when it failed
     virtual std::string loadTuneFile() = 0;         // reads <name>.tune again (edited elsewhere): "" when it worked, else the reason
     // ---- what the window remembers with the project

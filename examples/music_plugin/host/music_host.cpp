@@ -688,6 +688,24 @@ static void testMidi(Ctx& c) {
         check(ch.count(0) && ch.count(1) && ch.count(9), "midi: the file has the lead, bass and drums on their channels (0, 1, 9)");
         check(good1.names.size() >= 5 && good1.names[1] == "Lead", "midi: a named track for each part");
     }
+    // the chords sit at their floor by default (no sound in Console sound) and still go out as MIDI, live and in the file
+    {
+        auto s = open(c.factory, c.cls.cid, rate, 4096, false, kRealtime, false, false);
+        const std::string text = pinned("preset_2"); setTune(*s, text); s->set(kMidiOut, 1); s->start(rate, 4096);
+        const Out o = run(*s, std::int64_t(rate) * 8, {512}, constTempo(120, rate));
+        check(!notesOf(o, 3).empty(), "midi: a default instance sends the chords on channel 4 although their level is at the floor", std::to_string(notesOf(o, 3).size()) + " notes");
+        std::vector<std::uint8_t> file(200000); const int n = s->ctl->midiFile(120, 0, 0, file.data(), int32(file.size())); file.resize(std::size_t(std::min(n, 200000)));
+        const Smf f = readSmf(file);
+        bool chords = false; for (const auto& nn : f.notes) chords = chords || nn.chan == 3;
+        bool named = false; for (const auto& nm : f.names) named = named || nm == "Chords";
+        check(f.ok && chords && named, "midi: the saved file of a default instance has a Chords track on channel 4");
+        s->set(partId(kChords, pMute), 1);   // control: muted, the part is in neither
+        const Out o2 = run(*s, std::int64_t(rate) * 8, {512}, constTempo(120, rate));
+        std::vector<std::uint8_t> f2(200000); const int n2 = s->ctl->midiFile(120, 0, 0, f2.data(), int32(f2.size())); f2.resize(std::size_t(std::min(n2, 200000)));
+        const Smf g2 = readSmf(f2);
+        bool any = false; for (const auto& nn : g2.notes) any = any || nn.chan == 3;
+        check(notesOf(o2, 3).empty() && !any, "midi control: a muted Chords part sends nothing and writes no notes");
+    }
 }
 
 // ---- keys: transpose and key

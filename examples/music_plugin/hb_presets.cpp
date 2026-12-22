@@ -1,6 +1,7 @@
 #include "hb_presets.hpp"
 
 #include "hb_params.hpp"
+#include "hb_fs.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -115,31 +116,9 @@ std::string safeFile(const std::string& name) {
     return r.empty() ? "preset" : r;
 }
 std::string presetDir(const std::string& folder) { return folder + "/presets"; }
-void makeDir(const std::string& d) {
-#if defined(_WIN32)
-    CreateDirectoryA(d.c_str(), nullptr);
-#else
-    mkdir(d.c_str(), 0755);
-#endif
-}
-bool fileExists(const std::string& p) { FILE* f = std::fopen(p.c_str(), "rb"); if (f) std::fclose(f); return f != nullptr; }
-std::vector<std::string> listTxt(const std::string& dir) {
-    std::vector<std::string> out;
-#if defined(_WIN32)
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA((dir + "/*.txt").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return out;
-    do { out.push_back(fd.cFileName); } while (FindNextFileA(h, &fd));
-    FindClose(h);
-#else
-    DIR* d = opendir(dir.c_str());
-    if (!d) return out;
-    while (dirent* e = readdir(d)) { const std::string n = e->d_name; if (n.size() > 4 && n.compare(n.size() - 4, 4, ".txt") == 0) out.push_back(n); }
-    closedir(d);
-#endif
-    std::sort(out.begin(), out.end());
-    return out;
-}
+using hb::makeDir;
+using hb::fileExists;
+std::vector<std::string> listTxt(const std::string& dir) { return hb::listFiles(dir, ".txt"); }
 } // namespace
 
 std::string slugOf(const std::string& name) {
@@ -239,7 +218,7 @@ std::vector<Preset> loadUserPresets(const std::string& folder) {
     int n = 0;
     for (const std::string& f : listTxt(dir)) {
         if (++n > 500) break;
-        FILE* fp = std::fopen((dir + "/" + f).c_str(), "rb");
+        FILE* fp = hb::openFile(dir + "/" + f, "rb");
         if (!fp) continue;
         std::string s;
         char buf[4096];
@@ -271,7 +250,7 @@ std::string saveUserPreset(const std::string& folder, const Preset& src, const s
     Preset p = src;
     p.name = name;
     const std::string body = presetToText(p);
-    FILE* f = std::fopen((presetDir(folder) + "/" + safeFile(name) + ".txt").c_str(), "wb");
+    FILE* f = hb::openFile(presetDir(folder) + "/" + safeFile(name) + ".txt", "wb");
     if (!f) return {};
     const bool ok = std::fwrite(body.data(), 1, body.size(), f) == body.size();
     std::fclose(f);

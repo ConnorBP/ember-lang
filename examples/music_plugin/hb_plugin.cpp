@@ -5,6 +5,7 @@
 #include "hb_control.hpp"
 #include "hb_handler2.hpp"
 #include "hb_engine.hpp"
+#include "hb_fs.hpp"
 #include "hb_params.hpp"
 #include "hb_project.hpp"
 #include "hb_screen.hpp"
@@ -231,14 +232,14 @@ public:
     void generate(int part) override { if (project_.generate(part)) changed(); }
     void newSeed() override { project_.newSeed(); changed(); }
     std::string folderPath(bool make) {
-        const char* home = std::getenv("HOME");
-        if (!home) home = std::getenv("USERPROFILE");
-        std::string dir = std::string(home ? home : ".") + "/Documents";
-        if (make) { makeDir(dir); }
+        std::string dir = hb::documentsDir();
+        if (dir.empty()) dir = ".";
+        if (make) hb::makeDir(dir);
         dir += "/Hearthbox";
-        if (make) { makeDir(dir); }
+        if (make) hb::makeDir(dir);
         return dir;
     }
+    void openFolder() override { hb::openFolder(folderPath(true)); }
     std::string userFolder() override { return folderPath(false); }
     std::string saveMidi() override {
         const std::vector<std::uint8_t> bytes = midiBytes(0.0, 0, 0);
@@ -247,7 +248,7 @@ public:
         char name[96];
         std::snprintf(name, sizeof name, "%s_%s_%d.mid", r.name, kMoodNames[r.mood & 3], r.seed);
         const std::string f = dir + "/" + name;
-        FILE* o = std::fopen(f.c_str(), "wb");
+        FILE* o = hb::openFile(f, "wb");
         if (!o) return "COULD NOT WRITE " + f;
         const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), o) == bytes.size();
         std::fclose(o);
@@ -258,7 +259,7 @@ public:
         const std::string dir = folderPath(true);
         const std::string f = tuneFileName();
         const std::string t = project_.text();
-        FILE* o = std::fopen(f.c_str(), "wb");
+        FILE* o = hb::openFile(f, "wb");
         if (!o) return {};
         const bool ok = std::fwrite(t.data(), 1, t.size(), o) == t.size();
         std::fclose(o);
@@ -267,7 +268,7 @@ public:
     }
     std::string loadTuneFile() override {
         const std::string f = tuneFileName();
-        FILE* in = std::fopen(f.c_str(), "rb");
+        FILE* in = hb::openFile(f, "rb");
         if (!in) return "NO FILE " + f;
         std::string t;
         char buf[1024];
@@ -339,13 +340,6 @@ public:
     int32 PLUGIN_API latencyNow() override { return engine_.latency(); }
 
 private:
-    static void makeDir(const std::string& d) {
-#if defined(_WIN32)
-        CreateDirectoryA(d.c_str(), nullptr);
-#else
-        mkdir(d.c_str(), 0755);
-#endif
-    }
     std::vector<std::uint8_t> midiBytes(double tempo, int bars, int startBar) {
         TuneBox box;
         if (!project_.copyBox(box)) return {};
@@ -362,12 +356,11 @@ private:
         TuneInfo ti; tuneInfo(box, ti);
         o.title = ti.name;
         o.partMask = 0;
-        {   // the parts that sound: not muted, not left out by a solo, and the chords unless they are at their floor
+        {   // the parts that sound: not muted, not left out by a solo (the level does not matter: Chords sit at their floor by default)
             bool anySolo = false;
             for (int q = 0; q < kParts; ++q) anySolo = anySolo || plain(partId(q, pSolo)) >= 0.5;
             for (int q = 0; q < kParts; ++q) {
                 bool on = plain(partId(q, pMute)) < 0.5 && (!anySolo || plain(partId(q, pSolo)) >= 0.5);
-                if (q == kChords && plain(partId(q, pLevel)) <= -60.0) on = false;
                 if (on) o.partMask |= 1 << q;
             }
         }

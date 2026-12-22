@@ -90,6 +90,7 @@ struct FakePort : Port {
     std::uint32_t notes[5] {};
     double meterV {0};
     std::string lastMidi;
+    int opened {0};
     FakePort() { for (std::size_t i = 0; i < params().size(); ++i) v.push_back(params()[i].defNorm()); }
     double get(std::size_t i) override { return v[i]; }
     void begin(std::size_t) override { ++begins; ++openEdits; }
@@ -99,6 +100,7 @@ struct FakePort : Port {
     void setRecipe(const Recipe& r) override { project.setRecipe(r); }
     void generate(int part) override { project.generate(part); }
     void newSeed() override { project.newSeed(); }
+    void openFolder() override { ++opened; }
     std::string saveMidi() override { lastMidi = "SAVED Documents/Hearthbox/test.mid"; return lastMidi; }
     void setListen(bool on) override { listen = on; }
     bool listening() override { return listen; }
@@ -536,6 +538,9 @@ int main(int argc, char** argv) {
         const auto oi = paramIndex(kOutputs);
         r.clickHit(r.find(HbScreen::tParamSeg, kOutSeparate, oi));
         check(r.port.plain(kOutputs) == 1.0, "setup: Outputs Separate");
+        check(r.port.opened == 0, "setup: control, the folder is not opened before the click");
+        r.port.folder = tmp; r.clickTag(HbScreen::tOpenFolder);
+        check(r.port.opened == 1, "setup: OPEN FOLDER asks the plugin to show the folder");
         const auto lim = paramIndex(kLimOn);
         r.clickHit(r.find(HbScreen::tParamToggle, -999, lim));
         check(r.port.plain(kLimOn) == 0.0, "setup: the limiter can be switched off");
