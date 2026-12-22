@@ -414,7 +414,7 @@ and the logs. `/storage/roms/ports/emberpocket/` is not touched. Nothing is dele
 | `/home/connor/ember-lang-blocks/build_ans13_spike/ember_pocket_native` | `ember_pocket_native_spike` | 2 |
 | `/home/connor/ember-lang-blocks/build_ans13_spike/console_run` | `console_run_spike` | 2 |
 | `console/spike/blocks/carts/bs_*.ember` (the round's carts) | `scripts/` | 1, 2 |
-| `carts.txt`, `ticks.txt`, `expected.txt` (`<id> <N> <fb_fnv>`, from the host runs) | same | 1, 2 |
+| `carts.txt`, `ticks.txt`, `expected.txt` (`<id> <N> <fb_fnv> <max_units> <avg_units>`, from the host runs) | same | 1, 2 |
 
 The card already holds `emberpocket_test/cjit_r1/console_run3` (plan_CONSOLE_JIT A.4). It prints `TIMING2` with a
 p99, but it predates stack arguments: a cart with a function over 8 argument words falls back to the interpreter
