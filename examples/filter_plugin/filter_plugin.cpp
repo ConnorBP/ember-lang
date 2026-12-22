@@ -278,7 +278,7 @@ public:
     tresult PLUGIN_API setFolder(const char* f) override { std::lock_guard<std::mutex> g(uiMutex_); folderOverride_ = f ? f : ""; return kResultOk; }
     tresult PLUGIN_API setLauncherLog(const char* f) override { scripts_.setLauncherLog(f ? f : ""); return kResultOk; }
     tresult PLUGIN_API setPollMs(int32 ms) override { scripts_.setPollMs(ms); return kResultOk; }
-    tresult PLUGIN_API attachScript(int32 slot, const char* path) override { scripts_.attach(slot, path ? path : "", ""); pickScript(slot); return kResultOk; }
+    tresult PLUGIN_API attachScript(int32 slot, const char* path) override { scripts_.attach(slot, path ? path : "", "", true); pickScript(slot); return kResultOk; }
     tresult PLUGIN_API doAction(int32 a, int32 slot) override { scriptAction(static_cast<ScriptAction>(a), slot); return kResultOk; }
     tresult PLUGIN_API waitScripts(int32 ms) override { return scripts_.waitIdle(ms) ? kResultOk : kResultFalse; }
     int32 PLUGIN_API scriptState(int32 slot) override { pollScripts(); return int32(scripts_.info(slot).state); }
@@ -409,28 +409,43 @@ tresult Plugin::process(ProcessData& d) {
     }
     const int frames = d.numSamples;
     const int nch = channels_;
-    if (frames <= 0 || d.numInputs < 1 || d.numOutputs < 1 || !d.inputs || !d.outputs) {
+    if (frames <= 0 || d.numOutputs < 1 || !d.outputs) {
         for (int k = 0; k < nAuto; ++k) { const Auto& a = auto_[k]; value_[a.idx].store(a.pts[a.n - 1].v); applied_[a.idx] = a.pts[a.n - 1].v; engine_.setNormalized(a.idx, a.pts[a.n - 1].v); }
         return kResultOk;
     }
-    AudioBusBuffers& bi = d.inputs[0];
+    AudioBusBuffers noInput {};       // a host with no input bus at all: the same as an input of silence
+    AudioBusBuffers& bi = (d.numInputs >= 1 && d.inputs) ? d.inputs[0] : noInput;
     AudioBusBuffers& bo = d.outputs[0];
     const bool f64 = d.symbolicSampleSize == kSample64;
-    if (!active_.load(std::memory_order_acquire) || bo.numChannels < nch) {
+    // A host may hand over an input bus with fewer channels than the output, or with no buffers at all: a missing input is silence.
+    // The output bus must be whole, or nothing can be written.
+    auto busOk = [&](const AudioBusBuffers& b, int want) {
+        if (b.numChannels < want || !b.channelBuffers32) return false;
+        for (int c = 0; c < want; ++c) if (f64 ? !b.channelBuffers64[c] : !b.channelBuffers32[c]) return false;
+        return true;
+    };
+    const bool outOk = busOk(bo, nch);
+    if (!active_.load(std::memory_order_acquire) || !outOk) {
         // not set up: the sound passes through unchanged rather than garbage
-        for (int c = 0; c < std::min<int>(bo.numChannels, bi.numChannels); ++c)
-            if (f64) std::memcpy(bo.channelBuffers64[c], bi.channelBuffers64[c], sizeof(double) * std::size_t(frames));
-            else std::memcpy(bo.channelBuffers32[c], bi.channelBuffers32[c], sizeof(float) * std::size_t(frames));
+        if (bo.channelBuffers32)
+            for (int c = 0; c < bo.numChannels; ++c) {
+                const bool haveOut = f64 ? bo.channelBuffers64[c] != nullptr : bo.channelBuffers32[c] != nullptr;
+                if (!haveOut) continue;
+                const bool haveIn = bi.channelBuffers32 && c < bi.numChannels && (f64 ? bi.channelBuffers64[c] != nullptr : bi.channelBuffers32[c] != nullptr);
+                if (f64) { if (haveIn) std::memcpy(bo.channelBuffers64[c], bi.channelBuffers64[c], sizeof(double) * std::size_t(frames)); else std::memset(bo.channelBuffers64[c], 0, sizeof(double) * std::size_t(frames)); }
+                else { if (haveIn) std::memcpy(bo.channelBuffers32[c], bi.channelBuffers32[c], sizeof(float) * std::size_t(frames)); else std::memset(bo.channelBuffers32[c], 0, sizeof(float) * std::size_t(frames)); }
+            }
         return kResultOk;
     }
     // input flagged silent may hold anything: read zeros instead
-    const bool silentIn = bi.numChannels >= nch && (bi.silenceFlags & ((1ull << nch) - 1)) == ((1ull << nch) - 1);
+    const bool inOk = busOk(bi, nch);
+    const bool silentIn = !inOk || (bi.silenceFlags & ((1ull << nch) - 1)) == ((1ull << nch) - 1);
 
     auto runSpan = [&](int start, int count) -> bool {
         bool allZero = true;
         if (f64) {
             const double* ip[2]; double* op[2];
-            for (int c = 0; c < nch; ++c) { ip[c] = bi.channelBuffers64[c] + start; op[c] = bo.channelBuffers64[c] + start; }
+            for (int c = 0; c < nch; ++c) { ip[c] = inOk ? bi.channelBuffers64[c] + start : nullptr; op[c] = bo.channelBuffers64[c] + start; }
             for (int done = 0; done < count;) {
                 const int n = std::min(count - done, int(maxBlock_));
                 const double* in2[2]; double* out2[2];
@@ -440,7 +455,7 @@ tresult Plugin::process(ProcessData& d) {
             }
         } else {
             const float* ip[2]; float* op[2];
-            for (int c = 0; c < nch; ++c) { ip[c] = bi.channelBuffers32[c] + start; op[c] = bo.channelBuffers32[c] + start; }
+            for (int c = 0; c < nch; ++c) { ip[c] = inOk ? bi.channelBuffers32[c] + start : nullptr; op[c] = bo.channelBuffers32[c] + start; }
             for (int done = 0; done < count;) {
                 const int n = std::min(count - done, int(maxBlock_));
                 const float* in2[2]; float* out2[2];
@@ -483,7 +498,7 @@ tresult Plugin::process(ProcessData& d) {
             for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(f64 ? bo.channelBuffers64[c][frames - 1 - i] : double(bo.channelBuffers32[c][frames - 1 - i])));
         level_.store(std::max(pk, level_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
         double pi2 = 0;
-        for (int c = 0; c < nch && bi.numChannels >= nch; ++c)
+        for (int c = 0; c < nch && inOk; ++c)
             for (int i = 0; i < n; ++i) pi2 = std::max(pi2, std::fabs(f64 ? bi.channelBuffers64[c][frames - 1 - i] : double(bi.channelBuffers32[c][frames - 1 - i])));
         inLevel_.store(std::max(pi2, inLevel_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
     }

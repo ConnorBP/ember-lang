@@ -8,6 +8,11 @@
 # ship here; prism wires the host-side natives (__str_decrypt etc.).
 
 cmake_minimum_required(VERSION 3.16)
+# macOS: the oldest system the filter plugin promises to load on (its Info.plist says 11.0). Must come before project() so every
+# target, including the libraries linked into the plugin, is built for it, not for the SDK of the machine that built it.
+if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
 project(ember VERSION 1.0.0 LANGUAGES CXX)
 # The vendored ed25519 (thirdparty/ed25519) is C99; enable the C language so
 # CMake links it correctly (F2 .em content authentication). ember itself stays C++17.

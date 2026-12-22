@@ -1045,7 +1045,7 @@ static void testView(Ctx& c) {
     if (!wheelSent) skip("view: the wheel over a knob moves it", "wheel events cannot be sent on this system");
     else check(p.getN(c.id("A Cutoff")) < beforeWheel - 0.01, "view: the wheel over a knob moves it", std::to_string(beforeWheel) + " -> " + std::to_string(p.getN(c.id("A Cutoff"))));
     hostp::mouseButton(parent, kx, ky, 1, true, 2); hostp::pump(20); hostp::mouseButton(parent, kx, ky, 1, false, 2); hostp::pump(60);
-    check(true, "view: double click sent");
+    check(p.getN(c.id("A Cutoff")) >= 0.0 && p.getN(c.id("A Cutoff")) <= 1.0, "view: after a double click the cutoff is still a value from 0 to 1", std::to_string(p.getN(c.id("A Cutoff"))));
     // keys: used only while the pointer is over the window; the space bar always goes back to the host
     clickAt(tour::kTabCarts, tour::kTabY);
     hostp::mouseMove(parent, 100, 100);       // no pump after it: the real pointer is elsewhere, so the system would send a leave
@@ -1264,7 +1264,7 @@ int main(int argc, char** argv) {
     testScan(c);
     if (!c.factory || c.cls.cid[0] == 0 && c.cls.cid[1] == 0 && c.cls.cid[15] == 0) { std::printf("plugin_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
     testParams(c);
-    if (c.scriptsOnly && !c.infos.empty()) testScripts(c);
+    if (c.scriptsOnly && !c.infos.empty()) { testScripts(c); testShortInputBus(c); testScriptSafety(c); }
     else if (c.shotsOnly && !c.infos.empty()) testShots(c);
     else if (!c.infos.empty()) {
         testAudio(c);
@@ -1278,6 +1278,8 @@ int main(int argc, char** argv) {
         testLeaks(c);
         testView(c);
         testScripts(c);
+        testShortInputBus(c);
+        testScriptSafety(c);
         testShots(c);
     }
     writeHashes(c);

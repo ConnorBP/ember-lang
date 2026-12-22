@@ -72,6 +72,7 @@ Instance::~Instance() {
 
 bool Instance::call(int slot, std::int64_t a, std::int64_t b, std::int64_t budget, std::int64_t* result) noexcept {
     if (!ctx_ || slot < 0 || std::size_t(slot) >= info_->slot_count || !dispatch_[slot]) return false;
+    ember::ext_audio::ScopedContextGuard guard(reinterpret_cast<const ember::ext_audio::AudioContext*>(a));   // natives refuse any other ctx
     ctx_->budget_remaining = budget;
     ctx_->call_depth = 0;
     ctx_->last_trap = ember::TrapReason::None;
