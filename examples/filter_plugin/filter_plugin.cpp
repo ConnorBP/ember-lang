@@ -2,6 +2,9 @@
 // the factory, and the module entry points.
 #include "vst3_view_abi.hpp"
 
+#include "filter_curve.hpp"
+#include "filter_test_iface.hpp"
+#include "script_host.hpp"
 #include "filter_engine.hpp"
 #include "filter_params.hpp"
 #include "filter_screen.hpp"
@@ -11,7 +14,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 using namespace Steinberg;
@@ -31,9 +37,10 @@ void toU16(String128 dst, const std::string& s) { copyAsciiToString128(dst, s.c_
 std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() < 127) r.push_back(char(*s++ & 0x7F)); return r; }
 }
 
-class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort {
+class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort, public ICinderTest {
 public:
     Plugin() {
+        engine_.setScriptHost(&scripts_);
         const auto& l = params();
         for (std::size_t i = 0; i < l.size(); ++i) { value_[i].store(l[i].defNorm()); applied_[i] = l[i].defNorm(); engine_.setNormalized(i, l[i].defNorm()); }
     }
@@ -46,6 +53,7 @@ public:
         else if (iidEqual(iid, IAudioProcessor::iid.data)) r = static_cast<IAudioProcessor*>(this);
         else if (iidEqual(iid, IEditController::iid.data)) r = static_cast<IEditController*>(this);
         else if (iidEqual(iid, IProcessContextRequirements::iid.data)) r = static_cast<IProcessContextRequirements*>(this);
+        else if (iidEqual(iid, ICinderTest::iid.data)) r = static_cast<ICinderTest*>(this);
         if (!r) { *obj = nullptr; return kNoInterface; }
         addRef();
         *obj = r;
@@ -56,7 +64,7 @@ public:
 
     // ---- IPluginBase
     tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
-    tresult PLUGIN_API terminate() override { engine_.deactivate(); handler_ = nullptr; return kResultOk; }
+    tresult PLUGIN_API terminate() override { engine_.deactivate(); scripts_.shutdown(); handler_ = nullptr; return kResultOk; }
 
     // ---- IComponent
     tresult PLUGIN_API getControllerClassId(TUID) override { return kNotImplemented; }
@@ -76,7 +84,9 @@ public:
         if (state) {
             const auto& l = params();
             for (std::size_t i = 0; i < l.size(); ++i) { applied_[i] = value_[i].load(); engine_.setNormalized(i, applied_[i]); }
+            scripts_.setRate(sampleRate_);
             engine_.activate(sampleRate_, channels_);
+            for (int sl = 0; sl < kSlots; ++sl) if (scripts_.ready(sl)) scripts_.republish(sl);
             active_.store(true, std::memory_order_release);
         } else {
             active_.store(false, std::memory_order_release);
@@ -91,6 +101,12 @@ public:
         const auto& l = params();
         for (std::size_t i = 0; i < l.size(); ++i) d.values.push_back({l[i].id, value_[i].load(std::memory_order_relaxed)});
         d.unknown = unknownChunks_;
+        { std::lock_guard<std::mutex> g(uiMutex_); d.presetName = presetName_; }
+        for (int sl = 0; sl < kSlots; ++sl) {
+            StateData::Script sc; sc.path = scripts_.path(sl); sc.source = scripts_.projectSource(sl);
+            d.scripts.push_back(std::move(sc));
+        }
+        d.haveWindow = true; d.page = std::uint8_t(ui_.page); d.slot = std::uint8_t(ui_.slot); d.bootOff = ui_.bootOff ? 1 : 0;
         const auto bytes = saveState(d);
         int32 written = 0;
         if (s->write(const_cast<std::uint8_t*>(bytes.data()), int32(bytes.size()), &written) != kResultOk || written != int32(bytes.size())) return kInternalError;
@@ -174,7 +190,10 @@ public:
     tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
         const std::size_t i = paramIndex(id);
         if (i >= params().size() || !std::isfinite(v)) return kInvalidArgument;
-        value_[i].store(std::min(std::max(v, 0.0), 1.0), std::memory_order_relaxed);
+        const double nv = std::min(std::max(v, 0.0), 1.0);
+        // a change the host made (automation, a host's own slider) is marked in the window; an echo of our own edit is not
+        if (!editing_[i].load(std::memory_order_relaxed) && std::fabs(value_[i].load(std::memory_order_relaxed) - nv) > 1e-9) stampHost(i);
+        value_[i].store(nv, std::memory_order_relaxed);
         return kResultOk;
     }
     tresult PLUGIN_API setComponentHandler(IComponentHandler* h) override { handler_ = h; return kResultOk; }
@@ -187,18 +206,123 @@ public:
 
     // ---- ParamPort (the editor's way to edit parameters)
     double get(std::size_t i) override { return i < params().size() ? value_[i].load(std::memory_order_relaxed) : 0.0; }
-    void begin(std::size_t i) override { if (handler_ && i < params().size()) handler_->beginEdit(params()[i].id); }
+    void begin(std::size_t i) override { if (i < params().size()) editing_[i].store(true, std::memory_order_relaxed); if (handler_ && i < params().size()) handler_->beginEdit(params()[i].id); }
     void set(std::size_t i, double v) override {
         if (i >= params().size()) return;
         v = std::min(std::max(v, 0.0), 1.0);
         value_[i].store(v, std::memory_order_relaxed);
         if (handler_) handler_->performEdit(params()[i].id, v);
     }
-    void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); }
+    void end(std::size_t i) override { if (handler_ && i < params().size()) handler_->endEdit(params()[i].id); if (i < params().size()) editing_[i].store(false, std::memory_order_relaxed); }
     double meter() override { return level_.load(std::memory_order_relaxed); }
+    double meterIn() override { return inLevel_.load(std::memory_order_relaxed); }
+    int movedByHostMs(std::size_t i) override {
+        if (i >= 64) return 1 << 30;
+        const long long t = hostStamp_[i].load(std::memory_order_relaxed);
+        if (t == 0) return 1 << 30;
+        return int(std::min<long long>(nowMs() - t, 1 << 29));
+    }
+    double sampleRate() override { return sampleRate_; }
+    bool curve(int slot, CurveData& out) override {
+        out = CurveData();
+        if (slot < 0 || slot >= kSlots) return false;
+        const std::size_t base = paramIndex(slotId(slot, 0));
+        double sp[kSlotParamCount];
+        for (std::size_t k = 0; k < kSlotParamCount; ++k) sp[k] = params()[base + k].toPlain(value_[base + k].load(std::memory_order_relaxed));
+        const int pos = int(std::lround(sp[0]));
+        const int q = int(std::lround(params()[paramIndex(kQuality)].toPlain(value_[paramIndex(kQuality)].load(std::memory_order_relaxed))));
+        const bool eco = q == kQualityEco || (q == kQualityAuto && sampleRate_ >= 80000.0);
+        if (pos >= kFilterHowl && pos <= kFilterSquelch) return probe_.measureBuiltin(pos, sp, eco, sampleRate_, out);
+        if (pos == kFilterMyScript) return scripts_.measure(slot, sp, eco, sampleRate_, out);
+        return false;
+    }
+    // A script that has just gone live from a file starts with its own default knob positions (not zero).
+    void pollScripts() {
+        for (int sl = 0; sl < kSlots; ++sl) {
+            if (!scripts_.takeDefaultsDue(sl)) continue;
+            for (const auto& p : scripts_.info(sl).params) {
+                if (p.knob < 0 || p.knob >= int(kKnobCount)) continue;
+                const double lo = p.lo, hi = p.hi, def = std::min(std::max(p.def, lo), hi);
+                const double t = (p.units == "Hz" && lo > 0) ? std::log(def / lo) / std::log(hi / lo) : (hi > lo ? (def - lo) / (hi - lo) : 0.0);
+                const std::size_t i = paramIndex(slotId(sl, kKnob1 + std::uint32_t(p.knob)));
+                if (i >= params().size()) continue;
+                begin(i); set(i, std::min(std::max(t, 0.0), 1.0)); end(i);
+            }
+        }
+    }
+    ScriptInfo scriptInfo(int slot) override { pollScripts(); return scripts_.info(slot); }
+    std::uint64_t scriptStamp(int slot) override { return scripts_.stamp(slot); }
+    void scriptAction(ScriptAction a, int slot) override {
+        const int pos = int(std::lround(params()[paramIndex(slotId(slot, 0))].toPlain(value_[paramIndex(slotId(slot, 0))].load())));
+        const std::string name = pos >= kFilterHowl && pos <= kFilterSquelch && filterInfo(pos) ? std::string(filterInfo(pos)->name) : std::string("script");
+        switch (a) {
+        case ScriptAction::EditCopy: {
+            std::string src = pos == kFilterMyScript ? scripts_.projectSource(slot) : (filterInfo(pos) && filterInfo(pos)->source ? std::string(filterInfo(pos)->source, filterInfo(pos)->source_size) : std::string());
+            const std::string p = scripts_.editCopy(slot, folder(), name, src);
+            if (!p.empty()) pickScript(slot);
+            break;
+        }
+        case ScriptAction::NewFromTemplate: if (!scripts_.newFromTemplate(slot, folder()).empty()) pickScript(slot); break;
+        case ScriptAction::OpenInEditor: scripts_.openInEditor(slot); break;
+        case ScriptAction::UseFile: scripts_.useFile(slot); break;
+        case ScriptAction::KeepThis: scripts_.keepThis(slot); break;
+        }
+    }
+    // the filter chooser of a slot goes to MY SCRIPT (an edit by the player: host gets begin/perform/end)
+    void pickScript(int slot) {
+        const std::size_t i = paramIndex(slotId(slot, 0));
+        begin(i); set(i, params()[i].toNorm(kFilterMyScript)); end(i);
+    }
+
+    // ---- ICinderTest
+    tresult PLUGIN_API setFolder(const char* f) override { std::lock_guard<std::mutex> g(uiMutex_); folderOverride_ = f ? f : ""; return kResultOk; }
+    tresult PLUGIN_API setLauncherLog(const char* f) override { scripts_.setLauncherLog(f ? f : ""); return kResultOk; }
+    tresult PLUGIN_API setPollMs(int32 ms) override { scripts_.setPollMs(ms); return kResultOk; }
+    tresult PLUGIN_API attachScript(int32 slot, const char* path) override { scripts_.attach(slot, path ? path : "", ""); pickScript(slot); return kResultOk; }
+    tresult PLUGIN_API doAction(int32 a, int32 slot) override { scriptAction(static_cast<ScriptAction>(a), slot); return kResultOk; }
+    tresult PLUGIN_API waitScripts(int32 ms) override { return scripts_.waitIdle(ms) ? kResultOk : kResultFalse; }
+    int32 PLUGIN_API scriptState(int32 slot) override { pollScripts(); return int32(scripts_.info(slot).state); }
+    int64 PLUGIN_API scriptVersion(int32 slot) override { return int64(scripts_.info(slot).version); }
+    int32 PLUGIN_API scriptErrorLine(int32 slot) override { return scripts_.info(slot).errorLine; }
+    tresult PLUGIN_API scriptMessage(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.info(slot).message, out, cap); }
+    tresult PLUGIN_API scriptPath(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.path(slot), out, cap); }
+    double PLUGIN_API scriptCost(int32 slot) override { return scripts_.info(slot).costUnits; }
+    int32 PLUGIN_API scriptLatency(int32 slot) override { return slot >= 0 && slot < kSlots ? engine_.scriptLatency(slot) : 0; }
+    int64 PLUGIN_API scriptCompiles() override { return int64(scripts_.counters().compiles); }
+    int64 PLUGIN_API scriptRetired() override { return int64(scripts_.counters().retired); }
+    int64 PLUGIN_API scriptRejected() override { return int64(scripts_.counters().rejected); }
+    int64 PLUGIN_API engineTraps() override { return int64(engine_.trapCount()); }
+    tresult PLUGIN_API scriptSource(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.projectSource(slot), out, cap); }
+    int32 PLUGIN_API ownScriptWorkerRunning() override { return scripts_.workerRunning() ? 1 : 0; }
+    static tresult copyOut(const std::string& s, char* out, int32 cap) {
+        if (!out || cap <= 0) return kInvalidArgument;
+        const std::size_t n = std::min<std::size_t>(s.size(), std::size_t(cap - 1));
+        std::memcpy(out, s.data(), n); out[n] = 0;
+        return s.size() > n ? kResultFalse : kResultOk;
+    }
+    std::string presetName() override { std::lock_guard<std::mutex> g(uiMutex_); return presetName_; }
+    void setPresetName(const std::string& n) override { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = n; }
+    std::string userFolder() override { return folder(); }
+    UiSettings& ui() override { return ui_; }
     double reductionDb() override { return engine_.gainReductionDb(); }
     bool safetyTripped() override { return engine_.safetyTripped(); }
     void safetyReset() override { engine_.safetyReset(); }
+
+    // where the player's presets and scripts live: Documents\Cinderbox on Windows, ~/Music/Cinderbox elsewhere. Nothing is
+    // created until something is saved.
+    std::string folder() {
+        { std::lock_guard<std::mutex> g(uiMutex_); if (!folderOverride_.empty()) return folderOverride_; }
+        if (const char* e = std::getenv("CINDERBOX_FOLDER")) if (*e) return e;
+#if defined(_WIN32)
+        const char* h = std::getenv("USERPROFILE");
+        return h && *h ? std::string(h) + "\\Documents\\Cinderbox" : std::string();
+#else
+        const char* h = std::getenv("HOME");
+        return h && *h ? std::string(h) + "/Music/Cinderbox" : std::string();
+#endif
+    }
+    static long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() + 1; }
+    void stampHost(std::size_t i) { if (i < 64) hostStamp_[i].store(nowMs(), std::memory_order_relaxed); }
 
 private:
     tresult loadFrom(IBStream* s) {
@@ -218,6 +342,11 @@ private:
             if (i < params().size()) value_[i].store(v, std::memory_order_relaxed);
         }
         unknownChunks_ = d.unknown;
+        { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = d.presetName; }
+        for (int sl = 0; sl < kSlots && sl < int(d.scripts.size()); ++sl)
+            if (!d.scripts[std::size_t(sl)].path.empty() || !d.scripts[std::size_t(sl)].source.empty())
+                scripts_.attach(sl, d.scripts[std::size_t(sl)].path, d.scripts[std::size_t(sl)].source);
+        if (d.haveWindow) { ui_.page = d.page; ui_.slot = d.slot; ui_.bootOff = d.bootOff != 0; }
         return kResultOk;
     }
 
@@ -229,6 +358,14 @@ private:
     double applied_[64] {};
     std::vector<std::uint8_t> unknownChunks_;
     std::atomic<double> level_ {0.0};
+    std::atomic<double> inLevel_ {0.0};
+    std::atomic<long long> hostStamp_[64] {};
+    std::atomic<bool> editing_[64] {};
+    CurveProbe probe_;
+    std::mutex uiMutex_;
+    std::string presetName_, folderOverride_;
+    ScriptHost scripts_;
+    UiSettings ui_;
     double sampleRate_ {48000.0};
     int32 maxBlock_ {4096};
     int channels_ {2};
@@ -331,7 +468,7 @@ tresult Plugin::process(ProcessData& d) {
                         v = a.pts[j].v + (a.pts[j + 1].v - a.pts[j].v) * (double(s - a.pts[j].offset) / (span > 0 ? span : 1.0));
                         break;
                     }
-                if (v != applied_[a.idx]) { applied_[a.idx] = v; engine_.setNormalized(a.idx, v); }
+                if (v != applied_[a.idx]) { applied_[a.idx] = v; engine_.setNormalized(a.idx, v); if (!editing_[a.idx].load(std::memory_order_relaxed)) stampHost(a.idx); }
             }
             allZero = runSpan(s, e - s) && allZero;
         }
@@ -344,7 +481,11 @@ tresult Plugin::process(ProcessData& d) {
         const int n = std::min(frames, 256);
         for (int c = 0; c < nch; ++c)
             for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(f64 ? bo.channelBuffers64[c][frames - 1 - i] : double(bo.channelBuffers32[c][frames - 1 - i])));
-        level_.store(pk, std::memory_order_relaxed);
+        level_.store(std::max(pk, level_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
+        double pi2 = 0;
+        for (int c = 0; c < nch && bi.numChannels >= nch; ++c)
+            for (int i = 0; i < n; ++i) pi2 = std::max(pi2, std::fabs(f64 ? bi.channelBuffers64[c][frames - 1 - i] : double(bi.channelBuffers32[c][frames - 1 - i])));
+        inLevel_.store(std::max(pi2, inLevel_.load(std::memory_order_relaxed) * 0.93), std::memory_order_relaxed);
     }
     return kResultOk;
 }

@@ -2693,3 +2693,9 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Filter plugin Cinderbox: the window, 26 sounds and the player's own scripts (2026-12-22)
+
+Branch `feat/filter-plugin`; details in `docs/planning/plan_FILTER_PLUGIN.md` ("Build status 2"). The user, 2026-12-22: "I want you to bundle all of our cool filters we made into a standalone VST plugin with a cool Ember game console style menu", for Cakewalk, Cubase and FL Studio on Windows and Mac, and that programmers who make music will like the code side.
+Done: the Ember Pocket window (flame boot, carts, sound page with the measured response curve, code page, preset browser with 26 factory sounds and the player's own), own scripts with hot reload while the sound plays (a trial run, a budget, a lock-free swap, the project keeps the text), the picture tour, and tests with controls (`plugin_host`, `fp_ui`, `fp_curve`, `fp_presets`).
+Open: hand tests in the three programs and on a real Mac, the macOS hardened-runtime result for own scripts, the speed gate, the right-click menu, a scope page, Intel macOS, the installer and signing, the second plugin.

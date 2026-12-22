@@ -24,7 +24,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include "filter_test_iface.hpp"
 #include <functional>
 #include <map>
 #include <mutex>
@@ -53,6 +55,7 @@
 #endif
 
 using namespace Steinberg;
+using fp::ICinderTest;
 using namespace Steinberg::Vst;
 
 // ---------------------------------------------------------------------------------------------------- reporting
@@ -361,6 +364,9 @@ static int framesOf(IPlugView* v) {
 struct Ctx {
     std::string path, scripts, golden, writeGolden, hashFile;
     bool map {false}, noView {false}, noRef {false}, quick {false};
+    std::string shots;       // --shots DIR: the picture tour, saved to DIR
+    bool scriptsOnly {false};  // --scripts-only: scan, parameters and the own-script tests
+    bool shotsOnly {false};  // --shots-only DIR: scan, parameters and the tour, nothing else
     int hold {0};            // --hold S: keep the process alive S seconds after the view test, for a heap inspector
     int cycles {0};          // --cycles N: open/close cycles of the view test (0 = default)
     Module mod;
@@ -949,8 +955,11 @@ static void testSafety(Ctx& c) {
         check(std::fabs(mean) < 0.03, "safety: a constant offset of 0.5 is gone after four seconds", "mean " + std::to_string(mean));
         p.destroy();
     }
-    skip("safety: a user script that returns garbage", "own scripts are not built yet (stage P3); the stage is plain C++ after the scripts, so the cases above cover it");
+    // (a player's script that returns garbage is tested in testScripts, with the safety stage on)
 }
+
+#include "host_ui.inc"
+#include "host_script.inc"
 
 // ---- the editor view
 static void testView(Ctx& c) {
@@ -992,17 +1001,31 @@ static void testView(Ctx& c) {
         if (hostp::capture(parent, px, w, h)) { writePng(g_out + "/view_screen.png", px.data(), w, h); pass("view: the real window captured from the screen", std::to_string(w) + "x" + std::to_string(h)); }
         else skip("view: capture of the real window", "not available (window not shown or system refuses)");
     }
-    // mouse through the operating system: a click on the CASCADE cart (canvas 16+76,52 -> centre) selects it
+    // the boot plays for about a second and a half; after it the window is still: nothing is drawn until something changes
+    hostp::pump(1700);
+    {
+        const int f1 = framesOf(v);
+        hostp::pump(900);
+        const int f2 = framesOf(v);
+        check(f2 - f1 <= 2, "view: an idle window draws (almost) nothing: no frames while nothing moves", std::to_string(f2 - f1) + " frames in 0.9 s");
+    }
     const int px2 = 2;
+    auto clickAt = [&](int cx, int cy) {
+        const int wx = cx * px2 + 1, wy = cy * px2 + 1;
+        hostp::mouseMove(parent, wx, wy); hostp::pump(60);
+        hostp::mouseButton(parent, wx, wy, 1, true, 1); hostp::pump(30);
+        hostp::mouseButton(parent, wx, wy, 1, false, 1); hostp::pump(80);
+    };
+    // mouse through the operating system: a click on the CASCADE cart (the second of the grid) selects it
     const double filterBefore = p.getN(c.id("A Filter"));
-    hostp::mouseMove(parent, (16 + 76 + 30) * px2, (52 + 30) * px2); hostp::pump(60);
-    hostp::mouseButton(parent, (16 + 76 + 30) * px2, (52 + 30) * px2, 1, true, 1); hostp::pump(30);
-    hostp::mouseButton(parent, (16 + 76 + 30) * px2, (52 + 30) * px2, 1, false, 1); hostp::pump(80);
+    clickAt(tour::kTabCarts, tour::kTabY);
+    clickAt(8 + 104 + 48, 46 + 32);
     check(std::fabs(p.getN(c.id("A Filter")) - 2.0 / 63.0) < 1e-9 && filterBefore != p.getN(c.id("A Filter")), "view: a click on a cart changes the filter parameter", std::to_string(p.getN(c.id("A Filter"))));
     check(hh.begins >= 1 && hh.begins == hh.ends && hh.performs >= 1, "view: the click was sent to the host as begin, perform, end", std::to_string(hh.begins) + "/" + std::to_string(hh.performs) + "/" + std::to_string(hh.ends));
+    clickAt(tour::kTabSound, tour::kTabY);
     // a drag on the cutoff knob (canvas x 16+6.., y 150..): up 100 px of window = 0.25 of the range
     const double cutBefore = p.getN(c.id("A Cutoff"));
-    const int kx = (16 + 6 + 28) * px2, ky = (150 + 24) * px2;
+    const int kx = 43 * px2, ky = 138 * px2;       // the cutoff knob of the sound page
     hostp::mouseMove(parent, kx, ky); hostp::pump(40);
     hostp::mouseButton(parent, kx, ky, 1, true, 1); hostp::pump(30);
     for (int s = 1; s <= 10; ++s) { hostp::mouseMove(parent, kx, ky - s * 10); hostp::pump(16); }
@@ -1024,10 +1047,11 @@ static void testView(Ctx& c) {
     hostp::mouseButton(parent, kx, ky, 1, true, 2); hostp::pump(20); hostp::mouseButton(parent, kx, ky, 1, false, 2); hostp::pump(60);
     check(true, "view: double click sent");
     // keys: used only while the pointer is over the window; the space bar always goes back to the host
+    clickAt(tour::kTabCarts, tour::kTabY);
     hostp::mouseMove(parent, 100, 100);       // no pump after it: the real pointer is elsewhere, so the system would send a leave
     const double selBefore = p.getN(c.id("A Filter"));
     const tresult kr = v->onKeyDown(0, VirtualKey::KEY_RIGHT, 0);
-    check(kr == kResultTrue && p.getN(c.id("A Filter")) != selBefore, "view: the right arrow key changes the chosen filter while the pointer is over the window");
+    check(kr == kResultTrue && p.getN(c.id("A Filter")) != selBefore, "view: on the carts page the right arrow key moves the choice while the pointer is over the window");
     check(v->onKeyDown(u' ', VirtualKey::KEY_SPACE, 0) != kResultTrue, "view: the space bar is refused so the host gets it");
     check(v->onKeyDown(u'x', 0, 0) != kResultTrue, "view: ordinary letters are refused");
     // scale: 150 percent asks the host to resize
@@ -1224,6 +1248,9 @@ int main(int argc, char** argv) {
         else if (a == "--write-golden") c.writeGolden = next();
         else if (a == "--hash-file") c.hashFile = next();
         else if (a == "--map") c.map = true;
+        else if (a == "--shots") c.shots = next();
+        else if (a == "--shots-only") { c.shots = next(); c.shotsOnly = true; }
+        else if (a == "--scripts-only") c.scriptsOnly = true;
         else if (a == "--no-view") c.noView = true;
         else if (a == "--no-ref") c.noRef = true;
         else if (a == "--quick") c.quick = true;
@@ -1237,7 +1264,9 @@ int main(int argc, char** argv) {
     testScan(c);
     if (!c.factory || c.cls.cid[0] == 0 && c.cls.cid[1] == 0 && c.cls.cid[15] == 0) { std::printf("plugin_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
     testParams(c);
-    if (!c.infos.empty()) {
+    if (c.scriptsOnly && !c.infos.empty()) testScripts(c);
+    else if (c.shotsOnly && !c.infos.empty()) testShots(c);
+    else if (!c.infos.empty()) {
         testAudio(c);
         testBlocksInvariance(c);
         testSwitching(c);
@@ -1248,6 +1277,8 @@ int main(int argc, char** argv) {
         testThreads(c);
         testLeaks(c);
         testView(c);
+        testScripts(c);
+        testShots(c);
     }
     writeHashes(c);
     if (c.factory) { c.factory->release(); c.factory = nullptr; }

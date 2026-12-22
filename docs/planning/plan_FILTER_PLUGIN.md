@@ -850,3 +850,45 @@ ships the bundle folder `Cinderbox.vst3\Contents\x86_64-win\Cinderbox.vst3`; it 
 100 MHz is now accepted. pluginval at strictness 5 (downloaded on the runner): SUCCESS on Windows and macOS arm64. The IIDs written from memory (IPlugView, IPlugFrame,
 IProcessContextRequirements, content scale) are therefore confirmed by two independent hosts. Output of each filter through the plugin, limiter off, is bit-identical to the
 script on the JIT on each system, and the eight output hashes (four filters, Eco and Good) are the same on Linux x64, Windows x64 and macOS arm64, and under wine for the Windows build.
+
+## Build status 2 (2026-12-22, branch `feat/filter-plugin`): the window and the player's own scripts
+
+**What exists now.** The window (320x288 fine pixels at 2x, 3x or 4x, the console palette, the 5x7 pixel font in `shell_font57.cpp`) has a flame boot, and three pages.
+CARTS is a 3x2 grid (Howl, Cascade, Prism, Squelch, MY SCRIPT, EMPTY) with a banner for the one under the pointer. SOUND has the slot tabs A and B, a line
+`IN > A > B > OUT` with the slot lit, the response curve, four knobs (Cutoff, Reso, Drive, Level), each filter's own controls (mode segments and sliders),
+MIX, OUT, QUALITY, LIMITER and BYPASS. CODE shows the filter's source with colours and line numbers, and the player's script with its state. A preset box in the
+title bar opens the browser: 26 factory sounds in six groups, the player's own (SAVE AS, text files), and Page Up and Page Down step through them.
+Controls: drag, Shift for ten times finer, the wheel, double click or Ctrl/Command click to reset, arrow keys, Home, Enter, Escape, Page Up and Down; every
+control is also a host parameter and the host's own moves show as an amber mark on the knob for a second.
+
+**Deviations from this plan, on purpose.** (1) 6.1: the menu is C++ drawing behind the shell's `Screen` interface, not an Ember script compiled ahead of time. String constants in ahead-of-time
+code were unproven, the code page needed none of it, and the Ember-script menu would have added a second code path to every host without helping the player. What
+Ember does show is every filter's source. (2) 6.6: no scope page. (3) The curve is measured, not drawn from a formula: a quiet click (0.001) goes through a spare copy of the
+filter and the spectrum of the answer is the curve (the UI thread, about 66 ms apart at most, only while a knob moves), so it is also right for every later fix to the scripts and for
+the player's own scripts. `fp_curve` compares it with the lab's circuit models at 50 settings: the largest difference is 0.01 dB. (4) The window does not ask the host for
+a right-click menu (needs `IComponentHandler3`); not built.
+
+**Idle cost.** The shell asks the screen `animating()` on each tick and draws only when it says so. `animating()` is true for a change of a parameter value, a meter step (24 steps), the
+flame (about 14 frames a second, and only while sound passes), the automation mark, a toast, a curve being measured, or a script state change; otherwise nothing is drawn.
+`fp_ui` checks 20000 idle ticks at 60 Hz: no frames, 2 ms of processor time; with sound on the meter the same loop draws.
+
+**Own scripts (P3), built.** `script_host.{hpp,cpp}`. A slot set to MY SCRIPT (filter position 63) plays an Ember file the player writes. The JIT is used here and nowhere else. A worker
+thread polls the file (every 100 ms; the file must read the same twice), compiles it (`EmberModule::compileSource`), and tries it out before it can be heard: noise, silence, each parameter at both ends,
+a loud square at full settings, under a budget. The trial refuses a script that does not compile (the line number is shown), traps (index out of range, divide by zero), runs too long (the budget stops
+an endless loop), returns a value that is not a number, costs more than 150,000 budget units a sample, or reports more than 35 samples of latency. Only then is a second, fresh copy published through
+an atomic pointer. The audio thread takes it at the start of a chunk, warms it up for 5 ms and crossfades 20 ms (the same machinery as a filter change), runs it under a budget of 300,000 units a sample, copies its output
+through a clamp of plus and minus 4 and a not-a-number check, and hands the old copy back through a ring the worker empties. The audio thread never allocates, locks or frees. A script that fails later is switched off
+(the slot passes the sound; the page says STOPPED and why), and the safety stage is behind every script. **Budget units**: about 25 for a pass of a small loop, about 16 a nanosecond today; Howl costs 17,000 to 88,000 a sample
+in the JIT. The limit is stated in units so that the test is exact on every machine. Parameters of a script: the names Cutoff, Resonance (percent over 100), Drive (percent over 100) and Output are tied to the slot's four knobs, Quality and Bypass
+to those controls, every other `@param` goes to Knob 1 to 8 in the order written (a knob not declared shows NOT USED); a script from a file starts with its knobs at its own defaults.
+**Files.** The folder is `Documents\Cinderbox` on Windows and `~/Music/Cinderbox` elsewhere. EDIT A COPY writes `my_<filter>.ember` (the shown source of a built-in: our two-line header, then the filter from its shared helpers on, with maker names taken out of
+comments; the generator fails the build if one remains in code), opens it in the player's editor (`ShellExecute`, `open` or `xdg-open`), and points the slot at it. + NEW writes a small low-pass template. The project keeps the script's text
+(state chunk SCRP, up to 256 KB a slot) so a project opens on another computer: a deleted file plays the project's copy and says MISSING, a changed file is reported CHANGED with USE THE FILE and KEEP THIS ONE.
+
+**What the host tests pin now** (`plugin_host`, 196 checks without the scripts, 70 in `--scripts-only`): everything from before, the window's size and clicks on the new layout, an idle window drawing nothing, and `testScripts`: a good file goes live, a saved change replaces
+it with no step in the sound, a mistake is refused with its line and the last good version plays on, an endless loop and a too-slow script are refused (and a light loop of the same shape is accepted: controls), an index out of range, a not-a-number output, a late not-a-number
+(stopped by the engine, the limiter's ceiling holds), a deleted file, a project loaded without its file, a changed file, EDIT A COPY of Howl compiles as a script and plays like the built-in, no maker name in the copy, no thread outlives the plugin.
+`fp_ui` (62 checks): the screens driven without a window; `fp_curve` (14); `fp_presets` (25: 26 sounds, none louder than 6 dB over the input, none unstable, all different by at least 1.5 dB, the user's file round trip).
+
+**Not done.** The right-click menu; the scope page; the macOS hardened-runtime result for own scripts (the plugin shows BLOCKED and passes the sound if the host refuses code generation; the CI step reports it); the hand tests in the three programs; the speed gate;
+Intel macOS; the filters' Prism fix (`feat/filter-lab`) and the JIT speed work (`feat/wasm-backend`) merge in without changes here because the plugin reads `examples/filters/` and the generator runs on every build.

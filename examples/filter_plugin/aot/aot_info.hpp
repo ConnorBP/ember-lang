@@ -38,6 +38,8 @@ struct FilterInfo {
     std::uint64_t code_hash;          // FNV-1a of `code`, for the cross-processor report
     std::size_t trap_sites;           // statistics
     std::size_t patched_sites;
+    const char* source;               // the script as the window shows it (our header, no maker names; see ember_aot.cpp)
+    std::size_t source_size;
 };
 
 // One running copy of a filter. Create and destroy on a non-audio thread; process() never allocates.

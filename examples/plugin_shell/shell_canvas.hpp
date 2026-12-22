@@ -46,6 +46,14 @@ public:
     // one glyph row of the console font at `scale` fine pixels per font pixel; returns the advance
     int text(int x, int y, const std::string& s, std::uint8_t c, int scale = 2);
     static int textWidth(const std::string& s, int scale = 2) { return int(s.size()) * 4 * scale - scale; }
+    // the 5x7 font with real lower case (shell_font57.cpp): 6 fine pixels per letter, 7 tall
+    int text7(int x, int y, const std::string& s, std::uint8_t c);
+    static int textWidth7(const std::string& s) { return s.empty() ? 0 : int(s.size()) * 6 - 1; }
+    // text centred on cx / right-aligned at x
+    void text7c(int cx, int y, const std::string& s, std::uint8_t c) { text7(cx - textWidth7(s) / 2, y, s, c); }
+    void textc(int cx, int y, const std::string& s, std::uint8_t c, int scale = 2) { text(cx - textWidth(s, scale) / 2, y, s, c, scale); }
+    void hline(int x, int y, int w, std::uint8_t c) { rect(x, y, w, 1, c); }
+    void vline(int x, int y, int h, std::uint8_t c) { rect(x, y, 1, h, c); }
     // the flame of the logo, `h` fine pixels tall; `heat` 0..1 grows it, `t` (seconds) makes it flicker
     void flame(int x, int y, int h, double heat, double t);
 

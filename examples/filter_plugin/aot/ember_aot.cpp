@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cctype>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -255,6 +256,64 @@ std::uint64_t fnv(const std::vector<std::uint8_t>& b) {
     return h;
 }
 
+
+// The source the window shows. The built-in scripts open with a comment that says which classic circuit a filter models;
+// the product must not carry those names, so the shown source starts at the shared helpers behind our own header, and any
+// other line that names a maker is cut. A name left in code (not a comment) fails the build.
+std::string lowerOf(std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
+bool namesMaker(const std::string& line) {
+    static const char* const bad[] = {"korg", "ms-20", "ms20", "ms10", "moog", "oberheim", "roland", "tb-303", "tb303", "yamaha", "tr-808", "juno", "jupiter-"};
+    const std::string l = lowerOf(line);
+    for (const char* b : bad) if (l.find(b) != std::string::npos) return true;
+    // the three-letter name, as a word and in capitals
+    for (std::size_t i = line.find("SEM"); i != std::string::npos; i = line.find("SEM", i + 1)) {
+        const bool l0 = i == 0 || !std::isalnum(static_cast<unsigned char>(line[i - 1]));
+        const bool r0 = i + 3 >= line.size() || !std::isalnum(static_cast<unsigned char>(line[i + 3]));
+        if (l0 && r0) return true;
+    }
+    return false;
+}
+bool displaySource(const std::string& src, const std::string& sym, std::string& out, std::string& err) {
+    std::vector<std::string> lines;
+    { std::istringstream is(src); std::string l; while (std::getline(is, l)) { if (!l.empty() && l.back() == '\r') l.pop_back(); lines.push_back(l); } }
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < lines.size(); ++i) if (lines[i].rfind("// @shared helpers begin", 0) == 0) { start = i; break; }
+    if (start == 0) while (start < lines.size() && lines[start].rfind("//", 0) == 0) ++start;      // no marker: skip the opening comment block
+    std::string name = sym; if (!name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+    out = "// " + name + ": built into Cinderbox, as plain Ember. Press EDIT A COPY to make it yours.\n"
+          "// The @param lines are the knobs; the rest is the filter itself.\n\n";
+    for (std::size_t i = start; i < lines.size(); ++i) {
+        std::string l = lines[i];
+        if (namesMaker(l)) {
+            const std::size_t c = l.find("//");
+            if (c == std::string::npos) { err = "line " + std::to_string(i + 1) + " names a maker in code: " + l; return false; }
+            l = l.substr(0, c);
+            while (!l.empty() && l.back() == ' ') l.pop_back();
+            if (l.empty()) l = "//";
+        }
+        out += l + "\n";
+    }
+    if (namesMaker(out)) { err = "a maker's name is left in the shown source"; return false; }
+    return true;
+}
+std::string cLiteral(const std::string& s) {
+    std::string o = "\n";
+    std::size_t i = 0;
+    while (i < s.size()) {
+        o += "    \"";
+        for (; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c == '\n') { o += "\\n\""; ++i; break; }
+            if (c == '\\') o += "\\\\"; else if (c == '"') o += "\\\""; else if (c == '?') o += "\\?";
+            else if (c < 32 || c > 126) { char b[8]; std::snprintf(b, sizeof b, "\\%03o", c); o += b; }
+            else o += char(c);
+        }
+        if (i >= s.size() && (s.empty() || s.back() != '\n')) o += "\"";
+        o += "\n";
+    }
+    return o;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -306,10 +365,13 @@ int main(int argc, char** argv) {
     if (a.params.empty()) { o << "{0,\"\",\"\",0,0,0}"; }
     o << "};\n}\n\n";
     auto slotOf = [&](const char* n) { auto it = a.slots.find(n); return it == a.slots.end() ? -1 : it->second; };
+    std::string shown, serr;
+    if (!displaySource(src, sym, shown, serr)) { std::fprintf(stderr, "ember_aot: %s: %s\n", argv[1], serr.c_str()); return 1; }
+    o << "namespace {\nconst char k_source[] =" << cLiteral(shown) << ";\n}\n\n";
     o << "extern const fp::aot::FilterInfo kAot_" << sym << " = {\"" << sym << "\", " << sym << "_code, " << blob.size() << ", " << tab << ", "
       << slotOff.size() << ", k_slots, " << a.natives.size() << ", k_natives, k_globals, " << a.globals.size() << ", "
       << slotOf("process_f32") << ", " << slotOf("process_f64") << ", " << slotOf("get_latency") << ", " << slotOf("get_tail") << ", "
-      << a.params.size() << ", k_params, " << fnv(blob) << "ULL, " << a.trapSites << ", " << a.patched << "};\n";
+      << a.params.size() << ", k_params, " << fnv(blob) << "ULL, " << a.trapSites << ", " << a.patched << ", k_source, sizeof k_source - 1};\n";
     std::printf("ember_aot %s: %zu functions, %zu code bytes, %zu sites rewritten (%zu trap), %zu natives, %zu global bytes, two builds identical, hash %016llx\n",
                 sym.c_str(), a.fns.size(), blob.size(), a.patched, a.trapSites, a.natives.size(), a.globals.size(), (unsigned long long)fnv(blob));
     return 0;

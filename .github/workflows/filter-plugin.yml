@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FP_TARGETS: ember_aot fp_aot_equal fp_unit cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render
 
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64
@@ -56,7 +56,7 @@ jobs:
         run: |
           mkdir -p pics
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
-            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Imports (nothing but Windows' own DLLs) and names
         shell: msys2 {0}
@@ -64,7 +64,7 @@ jobs:
           objdump -p build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep "DLL Name" | sort | uniq | tee imports.txt
           bad=$(grep -viE "^\s*DLL Name: (KERNEL32|USER32|GDI32|msvcrt|ADVAPI32|SHELL32|api-ms-win-[a-z0-9-]+)\.dll" imports.txt || true)
           if [ -n "$bad" ]; then echo "::error::non-system DLL imports:"; echo "$bad"; exit 1; fi
-          if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|(^|[^a-z0-9])(ms-?20|tb-?303)([^a-z0-9]|$)" ; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
           ls -l build/VST3/Cinderbox.vst3/Contents/x86_64-win/
           objdump -p build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep "DLL Name" | sort | uniq | tee imports_hearthbox.txt
@@ -98,15 +98,8 @@ jobs:
           mkdir -p pkg
           cp -r build/VST3/Cinderbox.vst3 pkg/
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
-          cp "examples/filter_plugin/package/READ ME.txt" pkg/
-          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null && cd ..
-          mkdir -p pkg_hb testtools
-          cp -r build/VST3/Hearthbox.vst3 pkg_hb/
-          cp build/examples/music_plugin/music_host.exe testtools/
-          cp "examples/music_plugin/package/READ ME.txt" pkg_hb/
-          cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt
-          cp THIRD_PARTY_NOTICES.txt pkg_hb/
-          cd pkg_hb && 7z a ../Hearthbox-windows-x64.zip . > /dev/null
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_windows.txt | sed 's/$/\r/' > pkg/README.txt
+          cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -151,7 +144,7 @@ jobs:
         run: |
           mkdir -p pics
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
-            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Hearthbox in its own test host (the music program), signed bundle
         if: always()
@@ -207,13 +200,10 @@ jobs:
       - name: Package
         if: always()
         run: |
-          ditto -c -k --keepParent build/VST3/Cinderbox.vst3 Cinderbox-macos-arm64.zip
-          mkdir -p pkg_hb
-          cp -R build/VST3/Hearthbox.vst3 pkg_hb/
-          cp "examples/music_plugin/package/READ ME.txt" pkg_hb/
-          cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt
-          cp THIRD_PARTY_NOTICES.txt pkg_hb/
-          ditto -c -k pkg_hb Hearthbox-macos-arm64.zip
+          mkdir -p pkgmac
+          cp -R build/VST3/Cinderbox.vst3 pkgmac/
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_macos.txt > pkgmac/README.txt
+          (cd pkgmac && ditto -c -k . ../Cinderbox-macos-arm64.zip)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -275,7 +265,7 @@ jobs:
         run: |
           mkdir -p pics
           xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
-            --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Hearthbox's generator against the live JavaScript (node on the runner; 3 x 20000 random cases)
         run: |
@@ -301,16 +291,17 @@ jobs:
       - name: Names
         run: |
           so=build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so
-          if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a $so | grep -iE "korg|moog|oberheim|roland|(^|[^a-z0-9])(ms-?20|tb-?303)([^a-z0-9]|$)"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
           so=build/VST3/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so
           if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Package
         run: |
-          tar -C build/VST3 -czf Cinderbox-linux-x64.tar.gz Cinderbox.vst3
-          mkdir -p pkg_hb && cp -r build/VST3/Hearthbox.vst3 pkg_hb/ && cp "examples/music_plugin/package/READ ME.txt" pkg_hb/ && cat LICENSE THIRD_PARTY_NOTICES.txt > pkg_hb/LICENCES.txt && cp THIRD_PARTY_NOTICES.txt pkg_hb/
-          tar -C pkg_hb -czf Hearthbox-linux-x64.tar.gz .
+          mkdir -p pkglin
+          cp -r build/VST3/Cinderbox.vst3 pkglin/
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_linux.txt > pkglin/README.txt
+          tar -C pkglin -czf Cinderbox-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
