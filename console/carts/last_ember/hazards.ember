@@ -224,6 +224,7 @@ fn hurt() {
         music_scene();
         voice(0, 8); tone(392, 98, 600);
         burst(PX + 4, g_py / FP - 3, 10, FOG, 200);
+        lb_ui_run_end(g_score, 0);
         if (g_score > g_hi) { g_hi = g_score; g_newbest = true; save(0, g_hi); play_seq(8); }
         return;
     }

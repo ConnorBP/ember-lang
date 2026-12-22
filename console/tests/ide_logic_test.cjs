@@ -619,7 +619,7 @@ section('suggestions, signature help, hover, snippets');
   { const fnS = Assist.SNIPPETS.find((s) => s.name === 'fn'); const e = Assist.expand(fnS, ''); eq(e.text, 'fn name() {\n    \n}\n', 'fn snippet text'); }
   eq(Assist.SNIPPETS.map((s) => s.name), ['cart', 'fn', 'struct', 'enum', 'enumval', 'global', 'const', 'for', 'if', 'ife', 'while', 'switch', 'btnp', 'sfx', 'hiscore', 'center', 'blink', 'sprite', 'cartmeta', 'scoreboard'], 'snippet names');
   check(Assist.SNIPPETS.find((s) => s.name === 'while').body.indexOf('${1:false}') > 0, 'the while default condition is false');
-  check(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body.indexOf('${1:0}') > 0 && /HOMEFIRE keeps its save header in slot 0 and leaves 48\.\.62 free/.test(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body), 'hiscore: slot tab stop and the HOMEFIRE comment');
+  check(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body.indexOf('${1:0}') > 0 && /HOMEFIRE keeps its save header in slot 0 and leaves 48\.\.56 free \(57\.\.62 hold its scoreboard tag\)/.test(Assist.SNIPPETS.find((s) => s.name === 'hiscore').body), 'hiscore: slot tab stop and the HOMEFIRE comment');
   // signature help
   const sig = (body) => { const m = atMarker(SRC.replace('    @@', '    ' + body)); return Assist.signatureAt({ hl: fullLex(m.text), text: m.text, off: m.off, idx: Sym.index(m.text) }); };
   { const s = sig('rect(1, |'); eq([s.name, s.kind, s.active, s.params.length], ['rect', 'native', 1, 4], 'signature of a native');

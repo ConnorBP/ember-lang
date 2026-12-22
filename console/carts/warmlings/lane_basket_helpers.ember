@@ -49,6 +49,7 @@ fn update_title() {
         return;
     }
     if (btnp(BTN_B) && g_has_save) { g_confirm = true; return; }
+    if (btnp(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }
     if (btnp(BTN_A) || btnp(START)) {
         if (!g_has_save) { new_game(); }
         else { g_sel_house = board_waits() ? (sv[27] & 63) : first_unlit(); }

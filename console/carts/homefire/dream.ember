@@ -20,6 +20,7 @@ fn dream_open() {
   g_panel = 10; dr_ph = 1; dr_t = 0;
   if (dr_pn != dream_night()) { dr_pn = dream_night(); dr_game = dream_pick(); }
   dr_pts = 0; dr_count = 0; dr_act = 0; dr_lock = 0; dr_x = 1200; dr_y = 1600; dr_gap = 60; dr_left = dr_len(); dr_play = 0;
+  lb_ui_run_begin();
   for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }
   sp_dir = 0; sp_t = 240; fx_t = 0;
   ts_n = 0;
@@ -48,7 +49,10 @@ fn tick_dream() {
     return;
   }
   if (dr_ph == 3) { dream_play(); return; }
-  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= 300) { dr_ph = 5; dr_t = 0; snd_open(); }
+  if (dr_t > 30 && btnp(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
+  // online, a score that can still be posted keeps the card up for 20 s (SELECT opens the board); offline it is 5 s
+  let hold: i64 = (g_lb_run_open && lb_available() != 0) ? 1200 : 300;
+  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= hold) { dr_ph = 5; dr_t = 0; snd_open(); }
 }
 
 fn dream_play() {
@@ -140,6 +144,7 @@ fn sheep_step() {
 fn dream_end() {
   dr_ph = 4; dr_t = 0; dr_play = 1; dr_act = 0;
   let p: i64 = dr_pts;
+  lb_ui_run_end(p, dr_game);
   let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;
   dr_new = p > dr_bst() ? 1 : 0;
   if (dr_new != 0) { if (dr_game == 0) { dr_best = min_i64(p, 1023); } else { dr_bg[dr_game] = min_i64(p, 1023); } }
@@ -268,6 +273,7 @@ fn dream_card_out() {
   if (dr_new != 0 && dr_pts > 0) { color((g_tick / 15) % 2 == 0 ? GLOW : AMBER); cursor(34, 72); text("NEW BEST!"); }
   else { color(FOG); cursor(34, 72); text("BEST "); num(dr_bst()); }
   color(dr_t > 30 ? FROST : STEEL); cursor(34, 83); text("A: SLEEP TILL MORNING");
+  if (dr_ph == 4 && dr_t > 30) { lb_ui_draw_hint(30); }
 }
 
 // Dream game 3, the pillow pile. A drops the sliding pillow on the pile Wick sleeps on: within 3 px of the top one it

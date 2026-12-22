@@ -146,6 +146,7 @@ fn draw_title() {
         center_text("A: YES  B: NO", 122, FROST, -1);
         return;
     }
+    lb_ui_draw_hint(56);
     if ((frame() / 20) % 2 == 0) { center_text(g_has_save ? "A: CONTINUE" : "A: NEW HEARTH", 112, FROST, -1); }
     if (g_has_save) { center_text("B: START OVER", 124, STEEL, -1); }
 }

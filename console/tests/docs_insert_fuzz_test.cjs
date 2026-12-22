@@ -17,19 +17,19 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 // a function header, after a closing brace, or between the braces of data; a declaration for a caret in a function. A shipped cart has no lambda.
 const SHIPPED_REFUSALS = {
   'hello.ember': { call: 94, decl: 887 },
-  'last_ember.ember': { call: 2809, decl: 40648 },
-  'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
-  'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
+  'last_ember.ember': { call: 3350, decl: 50754 },
+  'warmlings.ember': { call: 17823, decl: 123452, callRefusal: 'move the caret into a case block or out of the switch' },
+  'homefire.ember': { call: 20612, decl: 162399, call3: 6846, decl3: 54141, callRefusal: 'move the caret into a case block or out of the switch' },
   'ridge_run.ember': { call: 8486, decl: 114000 },
-  'mosskeep.ember': { call: 10920, decl: 143231, callRefusal: 'put the caret inside a function to insert code' },
-  'iron_crater.ember': { call: 2843, decl: 54171 },
-  'ember_pong.ember': { call: 2108, decl: 45995 },
+  'mosskeep.ember': { call: 11641, decl: 154927, callRefusal: 'put the caret inside a function to insert code' },
+  'iron_crater.ember': { call: 3384, decl: 64266 },
+  'ember_pong.ember': { call: 2704, decl: 56722 },
   'cinder_run.ember': { call: 6381, decl: 91681, callRefusal: 'put the caret inside a function to insert code' },
   'ember_pinball.ember': { call: 5053, decl: 85360, callRefusal: 'put the caret inside a function to insert code' },
   'blaze_maze.ember': { call: 2428, decl: 67648 },
   'steamworks.ember': { call: 6424, decl: 113245 },
-  'tidewatch.ember': { call: 2792, decl: 91081 },
-  'sunward.ember': { call: 3625, decl: 104955 },
+  'tidewatch.ember': { call: 3585, decl: 106378 },
+  'sunward.ember': { call: 4220, decl: 115742 },
   'updraft.ember': { call: 3349, decl: 60690 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
