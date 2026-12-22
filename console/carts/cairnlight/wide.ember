@@ -26,7 +26,7 @@ const POOL_R: i64 = 17;
 const ILAKE_X: i64 = 192;
 const ILAKE_Z: i64 = 198;
 const ILAKE_R: i64 = 20;
-const SLUICE_X: i64 = 178;
+const SLUICE_X: i64 = 179;
 const SLUICE_Z: i64 = 64;
 const TOOTH_X: i64 = 70;       // the neck: a 5 x 5 spire rising from the cone's top
 const TOOTH_Z: i64 = 196;
@@ -94,8 +94,9 @@ fn wide_h(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
         let mut hf: i64 = 16 + (n1 - 128) / 20 + (g_cur_m - 128) / 36;
         if (df > REG_R - 4) { hf = min_i64(hf, 16 - ((df - (REG_R - 4)) * 9) / 16); }
         if (df < REG_R) { g_cwl = 16; }
-        if (d8(x - POOL_X, z - POOL_Z) < POOL_R) { hf = 10; }
-        else if (d8(x - POOL_X, z - POOL_Z) < POOL_R + 6) { hf = min_i64(hf, 17); }
+        if (d8(x - POOL_X, z - POOL_Z) < POOL_R) { hf = clamp_i64(13 + (7 - d8(x - POOL_X, z - POOL_Z)), 13, 16); }
+        else if (d8(x - POOL_X, z - POOL_Z) < POOL_R + 2) { hf = 16; }
+        else if (d8(x - POOL_X, z - POOL_Z) < POOL_R + 6) { hf = max_i64(16, min_i64(hf, 17)); }
         if (d8(x - POOL_X, z - POOL_Z) <= 3) { hf = GROUND; }
         if (hf > h) { h = hf; if (g_cwl == 16 || df < REG_R) { g_ctop = (hf > 18) ? B_TURF : B_MUD; } }
     }
@@ -227,8 +228,8 @@ fn build_cairns_w() {
     vox_box(cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] + 5), cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] + 5), B_CAIRN, 0 - 1);
     vox_box(cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] - 4), cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] + 4), B_CAIRN, 0 - 1);
     vox_box(cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] - 4), cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] + 4), B_CAIRN, 0 - 1);
-    // the sluice: a plug of slate in the pool's wall on the road side (the pool floor at 10, the plug at 11..12)
-    vox_box(cell(SLUICE_X, 11, SLUICE_Z), cell(SLUICE_X, 12, SLUICE_Z), B_SLUICE, 0 - 1);
+    // the sluice: a grate in the shore on the road side, level with the ground. Break it and the pool drains
+    vox_set(SLUICE_X, 16, SLUICE_Z, B_SLUICE);
 }
 
 // worm tunnels: a mouth in the ground, a way down, then a wandering tunnel at the depth of the veins

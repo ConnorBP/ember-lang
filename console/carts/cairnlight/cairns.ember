@@ -192,7 +192,7 @@ fn drain_tick() {
         let i: i64 = g_drain_i;
         let x: i64 = DRAIN_X0 + (i % 36);
         let z: i64 = DRAIN_Z0 + (i / 36);
-        for (let mut y: i64 = 15; y >= 9; y -= 1) { if (vox_get(x, y, z) == B_WATER) { vox_set(x, y, z, B_AIR); } }
+        for (let mut y: i64 = 15; y >= 12; y -= 1) { if (vox_get(x, y, z) == B_WATER) { vox_set(x, y, z, B_AIR); } }
         g_drain_i += 1;
         if (g_drain_i >= 36 * 36) { g_drain = 2; return; }
     }
@@ -233,6 +233,8 @@ fn cairns_tick() {
     if (g_world != 1) { return; }
     if (g_drain == 1) { drain_tick(); }
     ice_tick();
+    // a swim wets the hands at once (the warmth step only looks once a second)
+    if (g_wet == 2) { g_wet_until = max_i64(g_wet_until, g_time + 1800); } else if (g_wet == 1) { g_wet_until = max_i64(g_wet_until, g_time + 600); }
     if ((g_time % 20) == 3) {
         for (let mut k: i64 = 1; k < NCAIRN; k += 1) {
             if (!cairn_lit(k) && vox_get(cairn_bx(k), cairn_by(k), cairn_bz(k)) == B_STONE) { cairn_try(k, false); }
