@@ -132,6 +132,9 @@ public:
     }
     // test hook (plan_MUSIC_SLIDE T8g): a voice slot as the audio thread left it; not for use while render() runs elsewhere
     const Voice& voice_for_test(int i) const { return voices_[i]; }
+    // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
+    // parity tools (slide_compare), which align every record at its own start. Written under the lock in queue(), read by a test.
+    int64_t last_target_for_test() const { return last_target_; }
     int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
     bool unstable() { std::lock_guard<std::mutex> lk(mtx_); return unstable_; }
 
@@ -184,6 +187,7 @@ public:
             const int32_t* e = aq + i * kFields;
             const int vol = std::clamp(int(e[4]), 0, 15);
             if (vol <= 0) continue;
+            last_target_ = t;
             Pending p;
             p.target = t;
             p.wave = e[0] & kWaveMask;
@@ -453,6 +457,7 @@ private:
     dsp::Compressor comp_;
     Voice voices_[kMaxVoices];
     Pending pend_[kMaxPending];
+    int64_t last_target_ = -1;
     int pend_n_ = 0;
     int dropped_ = 0;
     uint64_t seq_ = 0;

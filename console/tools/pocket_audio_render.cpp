@@ -16,7 +16,7 @@
 //                    --env web|native, --level web|native, --master comp|clip|none, --no-tail, --no-krate,
 //                    --no-quirks (plan section 3.7; noise then follows section 3.2), --noise-subsample.
 // Modes:
-//   render:        --stream S.json --out O.wav [--from T] [--to T] [--rate 44100] [--pad 0.1] [--tail 2.0]
+//   render:        --stream S.json --out O.wav [--from T] [--to T] [--rate 44100] [--pad 0.1] [--tail 2.0] [--starts F.json]
 //                  writes 32-bit float, 2 channels: 0 = output, 1 = pre-master-stage tap (port; native: = output)
 //   --verify-comp IN.wav   IN = a web_render.cjs "comp" render (ch0 Chromium's compressor output, ch1 its input):
 //                  runs ch1 through the shipped dsp::Compressor and prints the residual against ch0
@@ -100,6 +100,7 @@ bool read_wav2(const std::string& path, std::vector<float>& c0, std::vector<floa
 struct Args {
     std::string stream, out, verify_comp, verify_tap, bench;
     std::string engine = "native";
+    std::string starts;     // --starts F.json: native, the start sample of every queued tick ([[tick, sample], ...], web-aligned)
     int from = 0, to = -1, rate = 44100;
     double pad = 0.1, tail = 2.0, seconds = 0;
     webport::Options po;
@@ -143,6 +144,7 @@ void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, st
     const double cb_s = 512.0 / a.rate;
     int64_t block = 0;
     int64_t anchor = -1, anchor_tick = 0;
+    std::vector<std::pair<int, int64_t>> tstarts;
     float buf[512];
     auto render_until = [&](double wall) {
         while (double(block) * cb_s <= wall) {
@@ -163,6 +165,7 @@ void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, st
             if (audible) { anchor = sch.position() + sch.lead_samples(); anchor_tick = t.tick; }
         }
         sch.queue(t.recs.data(), n, std::min(t.music_from, n), t.tick, 0);
+        if (n > 0) tstarts.push_back({t.tick, sch.last_target_for_test() < 0 ? sch.position() : sch.last_target_for_test()});
     }
     render_until(double(len + 2048) / a.rate + 1.0);
     // shift so the anchor lands on the web start frame of the anchor tick
@@ -177,6 +180,12 @@ void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, st
         if (j >= 0 && j < int64_t(raw.size())) out[i] = raw[size_t(j)];
     }
     if (anchor_out) *anchor_out = anchor < 0 ? -1 : anchor + shift;
+    if (!a.starts.empty()) {
+        std::ofstream f(a.starts);
+        f << "[";
+        for (size_t i = 0; i < tstarts.size(); ++i) f << (i ? "," : "") << "[" << tstarts[i].first << "," << (tstarts[i].second + shift) << "]";
+        f << "]\n";
+    }
 }
 
 int verify(const std::string& path, bool tap_mode) {
@@ -220,6 +229,7 @@ int main(int argc, char** argv) {
         else if (s == "--rate") a.rate = std::atoi(need().c_str());
         else if (s == "--pad") a.pad = std::atof(need().c_str());
         else if (s == "--tail") a.tail = std::atof(need().c_str());
+        else if (s == "--starts") a.starts = need();
         else if (s == "--seconds") a.seconds = std::atof(need().c_str());
         else if (s == "--verify-comp") a.verify_comp = need();
         else if (s == "--verify-tap") a.verify_tap = need();
