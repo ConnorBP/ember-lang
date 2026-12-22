@@ -46,12 +46,16 @@ fn night_level() -> i64 {
 }
 fn day_phase() -> i64 {
     let n: i64 = night_level();
-    if (n < 4) { return 0; }
-    if (n < 12) { return 1; }
-    return 2;
+    if (n < 2) { return 0; }
+    if (n < 5) { return 1; }
+    if (n < 9) { return 2; }
+    if (n < 13) { return 3; }
+    return 4;
 }
+// the lantern you carry reaches further as it gets dark: 6 blocks by day, 11 at night
 fn set_sky() {
-    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], night_level(), 6 * 256);
+    let n: i64 = night_level();
+    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], n, 6 * 256 + (n * 5 * 256) / 15);
 }
 
 // is the eye out of the sky's light? (the music goes quiet under the hill)
@@ -61,11 +65,21 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
+// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting), one step nearer for a while when the host cannot keep up
+fn view_dist() -> i64 { return 16 + 4 * max_i64(0, g_set_view - g_view_slow); }
+// ticks that run slow (the host's frame count jumps by more than one) take the view in a step; the view comes back with the next run
+fn view_watch() {
+    let f: i64 = frame();
+    if (g_view_f != 0 && f - g_view_f > 1) { g_view_n += 1; }
+    g_view_f = f;
+    if ((g_play_t % 600) == 0) { g_view_n = 0; }
+    if (g_view_n >= 12 && g_set_view - g_view_slow > 0) { g_view_slow += 1; g_view_n = 0; }
+}
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
-    vox_look(yaw, pitch, 16, 1 + fov * 16);
+    vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {

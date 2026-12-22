@@ -115,6 +115,10 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
+global g_set_view: i64 = 1;     // 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks
+global g_view_slow: i64 = 0;    // steps taken off the view because the ticks run slow (reset at the start of each run)
+global g_view_f: i64 = 0;       // the host's frame count at the last tick
+global g_view_n: i64 = 0;       // slow ticks seen lately
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;
@@ -279,8 +283,9 @@ const C_GOOD: i64 = 13;
 const C_PANEL: i64 = 1;
 
 // ---- sky: [day, dusk, night] colours overhead and at the horizon ----
-const SKY_HIGH: i64[3] = [6, 11, 1];
-const SKY_LOW: i64[3] = [7, 12, 2];
+// the sky by phase of the day: day, the first gold, sunset, afterglow, night (dusk and dawn are the same run of phases)
+const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];
+const SKY_LOW: i64[5] = [7, 12, 10, 9, 2];
 
 // ---- block ids ----
 const B_AIR: i64 = 0;
@@ -2685,7 +2690,7 @@ fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
     return n;
 }
 fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
-    for (let mut i: i64 = 0; i < NCR; i += 1) {
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) {
         if (g_cr_on[i] == 0) {
             g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
             for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
@@ -2695,7 +2700,7 @@ fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let
     return false;
 }
 fn crate_has_room() -> bool {
-    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] == 0) { return true; } }
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) { if (g_cr_on[i] == 0) { return true; } }
     return false;
 }
 // things stored: the total of every crate
@@ -5030,11 +5035,12 @@ fn load_settings() {
     g_set_dz = clamp_i64(load(3), 0, 3);
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
+    g_set_view = load(7) == 0 ? 1 : clamp_i64(load(7) - 1, 0, 2);
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -5043,21 +5049,23 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 2) { num(g_set_dz); return 0; }
     if (row == 3) { return text(g_set_fov == 0 ? "NORMAL" : (g_set_fov == 1 ? "NARROW" : "WIDE")); }
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
-    return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH"));
+    if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
+    return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
 }
 fn draw_settings() {
-    panel(8, 22, 144, 104);
-    ctext(28, C_AMBER, "SETTINGS");
-    for (let mut r: i64 = 0; r < 6; r += 1) {
-        let y: i64 = 44 + r * 12;
+    panel(6, 14, 148, 116);
+    ctext(19, C_AMBER, "SETTINGS");
+    for (let mut r: i64 = 0; r < 7; r += 1) {
+        let y: i64 = 32 + r * 11;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
-        cursor(16, y);
+        cursor(14, y);
         if (r == 0) { text("LOOK SPEED"); }
         else if (r == 1) { text("INVERT LOOK"); }
         else if (r == 2) { text("DEAD ZONE"); }
         else if (r == 3) { text("FIELD OF VIEW"); }
         else if (r == 4) { text("HINTS"); }
-        else { text("NEW WORLDS ARE"); }
+        else if (r == 5) { text("NEW WORLDS ARE"); }
+        else { text("VIEW DISTANCE"); }
         cursor(104, y);
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
@@ -5066,8 +5074,8 @@ fn draw_settings() {
     ctext(119, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {
-    if (btnp(2)) { g_set_row = (g_set_row + 5) % 6; }
-    if (btnp(3)) { g_set_row = (g_set_row + 1) % 6; }
+    if (btnp(2)) { g_set_row = (g_set_row + 6) % 7; }
+    if (btnp(3)) { g_set_row = (g_set_row + 1) % 7; }
     let d: i64 = btnp(1) ? 1 : (btnp(0) ? 0 - 1 : 0);
     if (d != 0) {
         if (g_set_row == 0) { g_set_look = clamp_i64(g_set_look + d, 1, 5); }
@@ -5075,7 +5083,8 @@ fn settings_tick() {
         else if (g_set_row == 2) { g_set_dz = clamp_i64(g_set_dz + d, 0, 3); }
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
-        else { g_set_diff = (g_set_diff + d + 3) % 3; }
+        else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
+        else { g_set_view = (g_set_view + d + 3) % 3; g_view_slow = 0; }
         store_settings();
         sfx_tick();
     }
@@ -5224,12 +5233,16 @@ fn night_level() -> i64 {
 }
 fn day_phase() -> i64 {
     let n: i64 = night_level();
-    if (n < 4) { return 0; }
-    if (n < 12) { return 1; }
-    return 2;
+    if (n < 2) { return 0; }
+    if (n < 5) { return 1; }
+    if (n < 9) { return 2; }
+    if (n < 13) { return 3; }
+    return 4;
 }
+// the lantern you carry reaches further as it gets dark: 6 blocks by day, 11 at night
 fn set_sky() {
-    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], night_level(), 6 * 256);
+    let n: i64 = night_level();
+    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], n, 6 * 256 + (n * 5 * 256) / 15);
 }
 
 // is the eye out of the sky's light? (the music goes quiet under the hill)
@@ -5239,11 +5252,21 @@ fn check_under() {
 }
 
 // ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
+// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting), one step nearer for a while when the host cannot keep up
+fn view_dist() -> i64 { return 16 + 4 * max_i64(0, g_set_view - g_view_slow); }
+// ticks that run slow (the host's frame count jumps by more than one) take the view in a step; the view comes back with the next run
+fn view_watch() {
+    let f: i64 = frame();
+    if (g_view_f != 0 && f - g_view_f > 1) { g_view_n += 1; }
+    g_view_f = f;
+    if ((g_play_t % 600) == 0) { g_view_n = 0; }
+    if (g_view_n >= 12 && g_set_view - g_view_slow > 0) { g_view_slow += 1; g_view_n = 0; }
+}
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
-    vox_look(yaw, pitch, 16, 1 + fov * 16);
+    vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
 }
 fn view_draw() {
@@ -5826,6 +5849,7 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
     g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;
     g_sow = 0; g_sow_t = 0; g_lp_id = 0;
     g_toll_stuffed = 0; g_toll_gone = 0; g_slag_gone = 0; g_ms_fed = 0; g_ms_day = 0 - 9; g_ms_tame = 0; g_alert_until = 0;
+    g_view_slow = 0; g_view_n = 0; g_view_f = 0;
     g_cr_next = 0; g_cr_next2 = 0; g_rim_day = 0 - 1; g_rim_used = 0; g_field_t = 0; g_field_n = 0;
     g_stat_made = 0; g_stat_found = 0; g_stat_used = 0;
     g_bag = 0; g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
@@ -5929,6 +5953,7 @@ fn world_tick(control: bool) {
     items_tick();
     goal_update();
     hint_tick();
+    view_watch();
     if ((g_play_t % 30) == 3) { hint_watch(); }
     sow_tick();
     regrow_tick();

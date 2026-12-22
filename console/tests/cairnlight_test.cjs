@@ -596,7 +596,7 @@ function lineCheck(src) {
   const { s } = boot(src);
   startPlay(s);
   s.cmd(10); const st = s.tick(0);
-  return st.extra.length === 7 && st.extra.every((v) => v > 20);
+  return st.extra.length === 10 && st.extra.every((v) => v > 20);
 }
 function markerCheck(src) {
   const { s } = boot(src);
@@ -792,11 +792,11 @@ function textFitCheck(src) {
   lines.forEach(([x, t], i) => { if (x + w[i] > 151) { ok = false; console.log('  title line too wide: "' + t + '" ends at ' + (x + w[i]) + ', the panel ends at 151'); } });
   const all = lines.map((l) => l[1]).join(' | ');
   ok = ok && /SELECT\+A JUMP/.test(all) && /TILT/.test(all) && /CHOOSE BLOCK/.test(all) && /L1 R1/.test(all);
-  // the goal lines, both layouts, steps 0..6
+  // the goal lines, both layouts, steps 0..9
   const g = boot(src).s;
   g.cmd(20); st = g.tick(0);
-  if (st.extra.length !== 14) return false;
-  st.extra.forEach((e, i) => { if (e > 157 || e < 20) { ok = false; console.log('  goal line 2 (layout ' + Math.floor(i / 7) + ', step ' + (i % 7) + ') ends at ' + e); } });
+  if (st.extra.length !== 20) return false;
+  st.extra.forEach((e, i) => { if (e > 157 || e < 20) { ok = false; console.log('  goal line 2 (layout ' + Math.floor(i / 10) + ', step ' + (i % 10) + ') ends at ' + e); } });
   const dp = /if \(g_stk == 0\) \{ return text\("([^"]*)"\); \}/g;
   const hints = [...src.matchAll(dp)].map((m) => m[1]).join(' | ');
   ok = ok && /SELECT\+DOWN AIMS DOWN/.test(hints) && /SELECT\+DOWN AIMS/.test(hints) && /HOLD A/.test(hints);
@@ -813,7 +813,7 @@ function textFitCheck(src) {
   check(walkCheck(CART), 'walk: holding the stick forward moves the player (and never into a block)');
   check(mineCheck(CART), 'mine: holding R2 removes a block from the world and puts it in the satchel');
   check(placeCheck(CART), 'place: L2 puts a block into the world and takes one from the satchel');
-  check(lineCheck(CART), 'goal line: every one of the seven states has a line on screen');
+  check(lineCheck(CART), 'goal line: every one of the ten states has a line on screen');
   check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 7 and 8)');
   check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
   check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');

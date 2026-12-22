@@ -31,8 +31,9 @@ const C_GOOD: i64 = 13;
 const C_PANEL: i64 = 1;
 
 // ---- sky: [day, dusk, night] colours overhead and at the horizon ----
-const SKY_HIGH: i64[3] = [6, 11, 1];
-const SKY_LOW: i64[3] = [7, 12, 2];
+// the sky by phase of the day: day, the first gold, sunset, afterglow, night (dusk and dawn are the same run of phases)
+const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];
+const SKY_LOW: i64[5] = [7, 12, 10, 9, 2];
 
 // ---- block ids ----
 const B_AIR: i64 = 0;

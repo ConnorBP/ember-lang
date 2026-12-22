@@ -105,10 +105,28 @@ function nightSection() {
   check(st.spbad === 0, 'night: nothing spawned where it was not allowed (' + st.spbad + ' bad spawns)');
   check(st.lightviol === 0, 'night: no Rimer ever stood in lamp light of 8 or more (' + st.lightviol + ')');
   check(st.blowmin >= 20, 'night: no blow lands without a wind-up of at least 20 ticks (shortest ' + st.blowmin + ')');
+  check(!s.other.some((l) => /music|tune|error/i.test(l)), 'night: the night tune and every sound played without a complaint (' + s.other.slice(0, 2).join(' | ') + ')');
   units.sort((a, b) => a - b);
   check(units[units.length - 1] < 1000000, 'night: no tick over the budget (worst ' + units[units.length - 1] + ')');
   console.log('  night frame units: median ' + units[units.length >> 1] + ', p99 ' + units[(units.length * 0.99) | 0] + ', worst ' + units[units.length - 1]);
   return units;
+}
+
+// light keeps them off: a ring of glazed lamps round the player; a night of 3000 ticks with creatures about; no blow lands and no Rimer enters the light
+function lightSection() {
+  const { s } = boot();
+  play(s);
+  s.cmd(21, 600, 300); s.tick(0);
+  put(s, 90.5, 17, 50.5, 0, 0); run(s, 5);
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.max(Math.abs(dx), Math.abs(dz)) === 2) set(s, 90 + dx, 17, 50 + dz, 32);
+  s.cmd(33); s.tick(0);
+  setTime(s, DAY + 28800 + 100);
+  let st = s.tick(0), maxHost = 0;
+  const b0 = st.blows;
+  for (let i = 0; i < 3000; i++) { s.cmd(21, 600, 300); s.tick(0); st = s.tick(0); maxHost = Math.max(maxHost, st.hostile); }
+  check(maxHost >= 1, 'light: hostile creatures were about while the player stood in the lamp ring (most ' + maxHost + ')');
+  check(st.blows === b0 && st.mode === 2, 'light: not one blow landed inside the lamp ring (' + (st.blows - b0) + ' blows)');
+  check(st.lightviol === 0, 'light: no Rimer stood in light of 8 or more (' + st.lightviol + ')');
 }
 
 // ------------------------------------------------------------------------------------------------------------ death and the bundle
@@ -256,20 +274,27 @@ function botSection() {
   s.cmd(28, 3); s.tick(0);
   const mk = s.tick(0);
   check(mk.made >= 1, 'bot: a workstone was made from slate and wood');
+  // the workstone is put down with L2 (the real placing path), and a slate pick made at it (the stations are scanned by the cart)
   s.cmd(37, 2, 13, 1); s.tick(0);
-  put(s, 66.5, 17, 66.5, 0, 0);
-  s.cmd(29, 66, 17, 68, 13); st = s.tick(0);
+  s.cmd(6, 2); s.tick(0);
+  put(s, 66.5, 17, 66.5, 0, -30); run(s, 6);
+  for (let i = 0; i < 4; i++) { s.cmd(9, 0, Math.round(-30 / 88 * 1000) * 16); st = s.tick(i === 0 ? bit(BTN.L2) : 0); }
+  st = run(s, 4);
+  check(((st.done >> 3) & 1) === 1, 'bot: the workstone was placed with L2 (done ' + st.done + ')');
   s.cmd(28, 4); s.tick(0);
   st = run(s, 30);
-  check(((st.done >> 3) & 1) === 1 && ((st.done >> 4) & 1) === 1, 'bot: a workstone is down and a slate pick is on the belt (done ' + st.done + ')');
-  // 5..6: the first night, a fire and a roof; alive at dawn
+  check(((st.done >> 4) & 1) === 1, 'bot: a slate pick is on the belt, made at the workstone (done ' + st.done + ')');
+  // 5..6: the first night, a lit hearth beside the bot and a roof; the cold is NOT refilled: the hearth keeps the bot warm
   put(s, 60.5, 17, 66.5, 0, 0);
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) set(s, 60 + dx, 21, 66 + dz, 3);
   set(s, 62, 17, 66, 15); s.cmd(45, 1, 62, 17, 66, 99999999); s.tick(0);
+  s.cmd(21, 400, 0); s.tick(0);
   setTime(s, 28800 + 50);
   let died = false;
-  for (let i = 0; i < 43200 - 28850 + 600; i++) { s.cmd(21, 600, 300); st = s.tick(0); if (st.mode === 7) { died = true; break; } }
+  for (let i = 0; i < 43200 - 28850 + 600; i++) { st = s.tick(0); if (st.mode === 7) { died = true; break; } }
   st = s.tick(0);
-  check(!died && st.mode === 2 && ((st.done >> 5) & 1) === 1 && ((st.done >> 6) & 1) === 1, 'bot: sheltered through the first night and alive at dawn (done ' + st.done + ')');
+  check(!died && st.mode === 2 && ((st.done >> 5) & 1) === 1 && ((st.done >> 6) & 1) === 1, 'bot: sheltered through the first night by a hearth and alive at dawn (done ' + st.done + ', warm ' + st.warm + ')');
+  // 7..9: an emberstone and the bowl are walked for real by cairnlight_test.cjs (goal 7); here the last steps are set directly
   // 7: an emberstone from the deep vein
   s.cmd(37, 3, 8, 1); s.tick(0);
   st = run(s, 20);
@@ -313,18 +338,41 @@ function randomSection(ticks) {
 // ------------------------------------------------------------------------------------------------------------ frames with 16 creatures
 function framesSection() {
   const { s } = boot();
-  play(s);
-  setTime(s, 6000);
+  s.cmd(44); s.tick(0); s.cmd(26, 1); s.tick(0);
+  run(s, 140);                                    // let the sowing finish: it is part of the frame cost
+  setTime(s, 30500);
   put(s, 60.5, 17, 66.5, 0, 0);
   s.cmd(33); s.tick(0);
-  for (let i = 0; i < 16; i++) { s.cmd(22, 1 + (i % 9), 52 + (i % 8) * 2, 17, 70 + ((i >> 3) * 3)); s.tick(0); }
+  for (let i = 0; i < 16; i++) { s.cmd(22, i < 8 ? 2 : 1, 52 + (i % 8) * 2, 17, 70 + ((i >> 3) * 4)); s.tick(0); }
   run(s, 30);
-  const u = [];
-  for (let i = 0; i < 300; i++) { s.tick(0); u.push(s.units); }
+  const limits = [330000, 400000, 500000];
+  for (let view = 0; view < 3; view++) {
+    s.cmd(47, view); s.tick(0);
+    const u = []; let st;
+    for (let i = 0; i < 300; i++) { s.cmd(21, 600, 300); s.tick(0); st = s.tick(0); u.push(s.units); }
+    check(st.hostile + st.peace === 16, '16 creatures at view ' + [16, 20, 24][view] + ': sixteen are about on the last measured tick (' + st.hostile + ' hostile, ' + st.peace + ' peaceful)');
+    u.sort((a, b) => a - b);
+    console.log('  view ' + [16, 20, 24][view] + ', 16 creatures in view at night: median ' + u[150] + ', p99 ' + u[297] + ', worst ' + u[299]);
+    check(u[297] <= limits[view] && u[299] < 1000000, 'view ' + [16, 20, 24][view] + ': p99 ' + u[297] + ' is within ' + limits[view] + ' and the worst frame ' + u[299] + ' is within the budget');
+  }
+}
+
+// the sowing after the world is made: plants and ores appear, and the first 300 ticks stay in the budget
+function sowSection() {
+  const { s } = boot();
+  const h0 = s.worldHash();
+  s.cmd(44); let st = s.tick(0);
+  let worst = 0; const u = [];
+  for (let i = 0; i < 300; i++) { st = s.tick(0); worst = Math.max(worst, s.units); u.push(s.units); }
+  const h1 = s.worldHash();
+  check(h1 !== h0, 'sow: plants and buried ores were added to the island');
+  check(st.sow >= 16384, 'sow: every column was visited (' + st.sow + ' of 16384)');
   u.sort((a, b) => a - b);
-  console.log('  16 creatures, in view: median ' + u[150] + ', p99 ' + u[297] + ', worst ' + u[299]);
-  check(u[297] <= 300000, '16 creatures: p99 is under 300000 units (' + u[297] + ')');
-  check(u[299] < 1000000, '16 creatures: worst frame is within the budget (' + u[299] + ')');
+  check(worst < 700000, 'sow: the worst tick while sowing is ' + worst + ' units (p99 ' + u[297] + ')');
+  const t = boot();
+  t.s.cmd(44); t.s.tick(0); for (let i = 0; i < 300; i++) t.s.tick(0);
+  check(t.s.worldHash() === h1, 'sow: the same sown world every time (hash ' + h1.toString(16) + ')');
+  console.log('  sown world hash ' + h1.toString(16) + ' (the pinned un-sown island is ' + h0.toString(16) + ')');
 }
 
 (async () => {
@@ -336,6 +384,8 @@ function framesSection() {
   run1('craft', craftSection);
   run1('death', deathSection);
   run1('night', nightSection);
+  run1('light', lightSection);
+  run1('sow', sowSection);
   run1('saves', saveSection);
   run1('v1', v1Section);
   run1('bot', botSection);

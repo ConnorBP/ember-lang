@@ -155,7 +155,7 @@ fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
     return n;
 }
 fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
-    for (let mut i: i64 = 0; i < NCR; i += 1) {
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) {
         if (g_cr_on[i] == 0) {
             g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
             for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
@@ -165,7 +165,7 @@ fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let
     return false;
 }
 fn crate_has_room() -> bool {
-    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] == 0) { return true; } }
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) { if (g_cr_on[i] == 0) { return true; } }
     return false;
 }
 // things stored: the total of every crate
