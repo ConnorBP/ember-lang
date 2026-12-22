@@ -4,7 +4,7 @@
 'use strict';
 const { L, R, B } = require('./lib.cjs');
 const node = (feet, x0, x1) => (n) => n.room === 15 && n.feet === feet && n.x1 >= x0 && n.x0 <= x1;
-const WEST = node(96, 11, 47), EAST = node(96, 107, 143);
+const WEST = node(96, 11, 47), EAST = node(96, 107, 143), MID = node(72, 59, 95);
 
 // Rn: a Runner whose Romi stands in U5 (the Cobwarden alive); returns { ok, ticks, hits }
 function fightCobwarden(Rn, opts) {
@@ -17,12 +17,13 @@ function fightCobwarden(Rn, opts) {
   if (!Rn.goto(EAST, 40)) { Rn.roomsOnly = was; return { ok: false, why: 'could not reach the east plank', ticks: 0 }; }
   let crossed = false;
   for (let guard = 0; guard < 14000 && alive(); guard++) {
-    if (Rn.s.mode !== 1 || Rn.s.room !== 15) { Rn.roomsOnly = was; return { ok: false, why: 'left the hall (died?)', ticks: Rn.masks.length - t0, casts }; }
+    if (Rn.s.mode !== 1 || Rn.s.room !== 15) { Rn.roomsOnly = was; return { ok: false, why: "left the hall (died?)", hp: Rn.s.hp, ticks: Rn.masks.length - t0, casts }; }
     const st = Rn.s.e5y, f = Rn.s.e5v;
     if ((st === 1 || st === 2) && !crossed) {
       // the boss faces Romi: its back is on the other side
       const goal = Rn.px() < 80 ? EAST : WEST;
-      if (!Rn.goto(goal, 20)) { Rn.idle(1); }
+      // over the middle plank, above its head (a flat leap from one side plank to the other passes through its belly)
+      if (Rn.goto(MID, 20)) { if (!Rn.goto(goal, 20)) Rn.idle(1); } else Rn.idle(1);
       crossed = true;
       continue;
     }

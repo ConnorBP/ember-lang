@@ -309,7 +309,7 @@ const HUB_ENTS_C: i64[90] = [
 // speeds up with each hit. The planks of the hall are the way round it (24 px a step: the west plank, the middle one above its head, the east plank). Its death saves SAV_PROGRESS bit 17 and
 // brings the Dash shrine; a fallen Romi meets it whole again. ----
 const CW_TOP: i64 = 88;                 // the body is drawn 32 x 32, feet on the floor (y 120); a sparkle is spent on it from y 88
-const CW_BODY: i64 = 96;                // but only the lower 24 px hurt to touch: a leap over its shoulders from a plank is safe
+const CW_BODY: i64 = 103;                // but only the lower 17 px (belly and legs) hurt to touch: a leap over its shoulders from a plank is safe
 const CW_WALK: i64[3] = [100, 76, 54];  // ticks of walking before the tell, by phase (hits taken)
 const CW_TELL: i64[3] = [36, 30, 24];   // the tell: 24 ticks at least in every phase
 const CW_OPEN: i64 = 120;               // the lantern is bare this long after a slam (crossing over the middle plank takes about 90 ticks)

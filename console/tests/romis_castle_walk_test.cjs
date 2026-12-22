@@ -112,7 +112,7 @@ const NAMES = RT.ALL_ROOMS;
     // the cellar: west, down the Cistern's floor gap, west to the Cobweb Hall and its Dash shrine
     Rn.noHunt = true;      // the Undercroft is walked, not hunted: the bot's hunt of the Wine Cellar's Rattlepot walks it into the floor gap
     ok = ok && T.go(node(15, 120, 120, 154), 120);
-    if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls to three sparkles on its back lantern (' + fr.ticks + ' ticks, ' + fr.casts + ' casts)', fr.ok); Rn.idle(60); }
+    if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls to three sparkles on its back lantern (' + fr.ticks + ' ticks, ' + fr.casts + ' casts, hearts ' + fr.hp + (fr.why ? ', ' + fr.why : '') + ')', fr.ok); Rn.idle(60); }
     ok = ok && T.go(node(15, 120, 60, 90), 120);
     Rn.noHunt = false;
     if (ok) T.kneel(77);
