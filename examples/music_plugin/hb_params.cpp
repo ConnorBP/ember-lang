@@ -17,8 +17,8 @@ ParamDef toggle(std::uint32_t id, const std::string& name, bool def, const std::
     return mk(id, name, "", Curve::Toggle, 0, 1, def ? 1 : 0, 1, {"Off", "On"}, group);
 }
 ParamDef list(std::uint32_t id, const std::string& name, std::vector<std::string> names, int def, const std::string& group = "") {
-    const double hi = double(names.size() - 1);
-    return mk(id, name, "", Curve::List, 0, hi, def, int(names.size() - 1), std::move(names), group);
+    const int last = int(names.size()) - 1;      // before the names are moved: the order of evaluation of the arguments is not fixed
+    return mk(id, name, "", Curve::List, 0, double(last), def, last, std::move(names), group);
 }
 
 shell::ParamList buildList() {

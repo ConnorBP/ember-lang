@@ -320,15 +320,15 @@ void refresh(Engine::Impl& m, double sr) {
     m.studio = int(g(kSound)) == kSoundStudio;
     m.separate = int(g(kOutputs)) == kOutSeparate;
     m.midiOn = g(kMidiOut) >= 0.5;
-    const int q = int(g(kQuality));
+    const int q = int(std::lround(g(kQuality)));
     m.eco = q != kQualityGood;                       // Auto means Eco here: five filters may run
     m.speedIdx = int(g(kSpeed)); m.startMode = int(g(kStart)); m.changeMode = int(g(kChange));
     m.sectionSel = int(g(kSection)); m.keysMode = int(g(kKeys)); m.modeSel = int(g(kMode));
-    m.transposeP = int(g(kTranspose));
+    m.transposeP = int(std::lround(g(kTranspose)));
     m.kit = int(g(kKit)); m.kitTune = g(kKitTune);
     m.kitGain[0] = dbToLin(g(kKick)); m.kitGain[1] = dbToLin(g(kSnare)); m.kitGain[2] = dbToLin(g(kHat));
     if (m.kitGain[0] == 0 && g(kKick) > -60) m.kitGain[0] = 1;
-    m.leadGlide = int(g(kLeadGlide));
+    m.leadGlide = int(std::lround(g(kLeadGlide)));
     m.anySolo = false;
     for (int p = 0; p < kParts; ++p) m.anySolo = m.anySolo || g(partId(p, pSolo)) >= 0.5;
     bool plain = !m.studio;
@@ -365,7 +365,8 @@ void refresh(Engine::Impl& m, double sr) {
             P.sub = g(partId(p, pSub)); P.length = g(partId(p, pLength));
         }
         // is this part plain (the console's own sound passes through it untouched)?
-        if (p != kChords) plain = plain && lvl == 0.0 && pan == 0.0 && P.audible && ft == 0;
+        // a level of 0 dB comes back from the host's 0..1 value as 0 plus the last bit or two (and differently where the machine fuses a multiply and an add)
+        if (p != kChords) plain = plain && std::fabs(lvl) < 1e-6 && std::fabs(pan) < 1e-9 && P.audible && ft == 0;
         else plain = plain && !P.audible;
     }
     plain = plain && !m.separate;
