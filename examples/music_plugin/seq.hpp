@@ -77,6 +77,7 @@ public:
     int barsOfSection() const;
     std::int64_t barCount() const;         // the console's bar counter (what vary is keyed on)
     int tps() const;
+    int arpTicks() const;                  // ticks between the arpeggio's notes now (0: none)
     bool hasTune() const { return loaded_; }
 
     struct Impl;

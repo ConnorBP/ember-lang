@@ -22,7 +22,7 @@ add_custom_command(OUTPUT ${HB_GEN_CPP}
     COMMENT "ember_aot music_gen.ember" VERBATIM)
 
 # ---- the parts every build of the plugin and its tests share ----
-add_library(hb_core STATIC seq.cpp make.cpp ${HB_GEN_CPP})
+add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
 set_target_properties(hb_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hb_core PUBLIC ${HB_INCLUDES})
 target_compile_features(hb_core PUBLIC cxx_std_17)
@@ -38,3 +38,8 @@ add_executable(hb_gen tests/hb_gen.cpp)
 target_link_libraries(hb_gen PRIVATE hb_core)
 add_test(NAME hb_gen COMMAND hb_gen ${HB_ROOT})
 set_tests_properties(hb_gen PROPERTIES TIMEOUT 600)
+
+add_executable(hb_engine tests/hb_engine_test.cpp)
+target_link_libraries(hb_engine PRIVATE hb_core)
+add_test(NAME hb_engine COMMAND hb_engine ${HB_ROOT})
+set_tests_properties(hb_engine PROPERTIES TIMEOUT 900)

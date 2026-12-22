@@ -140,6 +140,7 @@ bool tuneInfo(const TuneBox& b, TuneInfo& o) {
 }
 
 void Seq::load(const TuneBox& tb) {
+    if (!tb.valid) { loaded_ = false; return; }
     Scope sc(&d_->dev);
     Music& m = d_->dev.mu;
     const int ks = m.key_shift, mo = m.mode_ovr, ps = m.pending_sec;
@@ -252,5 +253,6 @@ int Seq::stepInSection() const { return std::max(0, d_->dev.mu.last); }
 int Seq::barsOfSection() const { return sec_view(d_->dev.mu.t, d_->dev.mu.cur_sec).bars; }
 std::int64_t Seq::barCount() const { return d_->dev.mu.bar_count; }
 int Seq::tps() const { return eff_tps(d_->dev.mu); }
+int Seq::arpTicks() const { return d_->dev.mu.ar; }
 
 }  // namespace hb

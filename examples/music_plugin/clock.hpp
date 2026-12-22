@@ -56,6 +56,9 @@ public:
     void setTicks(int t) { ticksInStep_ = t < 1 ? 1 : t; tickJ_ = ticksInStep_ > 1 ? 1 : ticksInStep_; }
     void end();
 
+    // the sample of a position (in steps) within the current segment of the block; 2e9 when far past the block
+    int sampleOfPos(double x) const { return sampleOf(seg_[curSeg_ < nSeg_ ? curSeg_ : (nSeg_ > 0 ? nSeg_ - 1 : 0)], x); }
+    double samplesPerStep() const { return sps_; }
     // For the window and the meter: the step index the clock stands before
     std::int64_t nextStep() const { return nextStep_; }
     double predictedX() const { return predX_; }
@@ -158,7 +161,7 @@ inline bool StepClock::next(ClockEvent& e) {
         const double pos = useTick ? tickPos : stepPos;
         int s = sampleOf(g, pos);
         // a step just before the block (continuity) plays on its first sample; nothing earlier than the segment's start
-        if (s >= g.s1) { ++curSeg_; if (curSeg_ < nSeg_) { /* ticks of the old step that fall past the loop's end are dropped */ if (haveTick && segJump_[1]) { tickJ_ = ticksInStep_; } } continue; }
+        if (s >= g.s1) { ++curSeg_; continue; }          // the jump at a loop's end drops what is left of the old step
         if (useTick) {
             e = ClockEvent{ClockEvent::Tick, s, curStep_, tickJ_};
             ++tickJ_;
@@ -177,7 +180,7 @@ inline void StepClock::end() {
     const Seg& g = seg_[nSeg_ - 1];
     predX_ = g.x0 + double(g.s1 - g.s0) / sps_;
     havePred_ = true;
-    if (in_.free) free_ = (predX_ - 0.0);       // free running: the position is ours; `free_` is in steps
+    if (in_.free) free_ = predX_;               // free running: the position is ours; `free_` is in steps
 }
 
 } // namespace hb
