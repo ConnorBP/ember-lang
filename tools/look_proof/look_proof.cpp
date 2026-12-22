@@ -1,7 +1,8 @@
 // look_proof - today's screen look against cheaper ones: the cost of every pass and the difference of every picture.
 //   look_proof --scenes FILE [--window] [--budget SECONDS] [--frames N] [--size WxH] [--ppm DIR] [--only a,b,...]
-//   look_proof --scenes FILE --compare WxH[,WxH...] [--looks soft,glow,...] [--ppm DIR] [--variant step1|five|cpu] [--against today]     (a PC job)
-// tools/look_proof/today is the display as it was before this work, kept so the two can always be compared.
+//   look_proof --scenes FILE --compare WxH[,WxH...] [--looks soft,glow,...] [--ppm DIR] [--variant built|five|cpu] [--against today]     (a PC job)
+// How to build and run it: CMakeLists.txt. today/ is the display as it was before the cheaper look, kept so the two can always be
+// compared; merged.inc (five passes) and halo_cpu.hpp (the halo on the processor) are two ways that were measured and not taken.
 #include <SDL.h>
 
 #include <algorithm>
@@ -289,7 +290,7 @@ static bool in_list(const std::string& l, const std::string& s) { return l.empty
 int main(int argc, char** argv) {
   bool window = false;
   double budget = 0;
-  std::string scenes_f, ppm, only, compare, looks = "off,crisp,soft,glow", variant = "step1", against = "today";
+  std::string scenes_f, ppm, only, compare, looks = "off,crisp,soft,glow", variant = "built", against = "today";
   int win_w = 720, win_h = 720;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -348,7 +349,7 @@ int main(int argc, char** argv) {
   mg.init(dg);
   auto set_look = [&](const uint8_t* pal, const PresetDef& P) { old.set_palette(pal); old.set_look(P, 0); dg.set_palette(pal); dg.set_look(P, 0); mg.look(P); };
   set_look(scenes[0].pal, kPresets[kDefaultPreset]);
-  // one frame of a scene, the way `v` draws it: today, step1 (the product), five (five passes), cpu (the halo on the CPU)
+  // one frame of a scene, the way `v` draws it: today, built (the display as it is in this tree), five (five passes), cpu (the halo on the CPU)
   auto frame = [&](const std::string& v, const Scene& s, const DrawState& st, const PresetDef& P, const Fbo& to, const Rect& r) {
     const uint8_t* lp = st.plane ? s.lp.data() : nullptr;
     if (v == "today") { old.draw(st, s.fb.data(), lp); old.present(to.fbo, to.w, to.h, r.x, r.y, r.w, r.h, true); }
@@ -438,7 +439,7 @@ int main(int argc, char** argv) {
     };
     const Scene& busy = find("blaze_maze_t1500");
     set_look(busy.pal, soft);
-    show("step1", busy, out[0]); show("five", busy, out[0]); show("cpu", busy, out[0]);
+    show("built", busy, out[0]); show("five", busy, out[0]); show("cpu", busy, out[0]);
 
     // ---- what makes a pass dear for the processor: one thing more at a time
     const Fbo half[2] = {make_fbo(80, 72, gl::LINEAR), make_fbo(80, 72, gl::LINEAR)}, small[2] = {make_fbo(160, 144, gl::NEAREST), make_fbo(160, 144, gl::NEAREST)};
@@ -529,7 +530,7 @@ int main(int argc, char** argv) {
       const Scene& s = find(pick[n]);
       set_look(s.pal, soft);
       whole(std::string(pick[n]) + " today", [&](int i) { show("today", s, out[i & 1]); });
-      whole(std::string(pick[n]) + " step 1", [&](int i) { show("step1", s, out[i & 1]); });
+      whole(std::string(pick[n]) + " as built", [&](int i) { show("built", s, out[i & 1]); });
       whole(std::string(pick[n]) + " five passes", [&](int i) { show("five", s, out[i & 1]); });
       whole(std::string(pick[n]) + " five, no upload", [&](int i) { show("fed", s, out[i & 1]); });
       double c = 0; int k = 0;
@@ -544,7 +545,7 @@ int main(int argc, char** argv) {
         set_look(s.pal, soft);
         show("today", s, out[0]); const std::vector<uint8_t> a = read_px(out[0]);
         if (!ppm.empty()) write_ppm(ppm + "/" + n + "_today.ppm", a, win_w, win_h);
-        for (const char* v : {"step1", "five", "cpu"}) {
+        for (const char* v : {"built", "five", "cpu"}) {
           show(v, s, out[1]); const std::vector<uint8_t> b = read_px(out[1]);
           Diff D;
           add_diff(D, a, b, win_w, win_h, r);
@@ -561,7 +562,7 @@ int main(int argc, char** argv) {
 
     // on the screen itself, with its vsync
     if (window && in_list(only, "screen"))
-      for (const char* v : {"today", "step1", "five", "cpu"}) {
+      for (const char* v : {"today", "built", "five", "cpu"}) {
         if (late(std::string("screen ") + v)) continue;
         SDL_GL_SetSwapInterval(1);
         const Fbo screen = {0, 0, win_w, win_h};
