@@ -1,0 +1,353 @@
+// LANTERN WALL - the board: maps, the ground distance fields, placement, the economy (plan 4.1 to 4.3).
+//
+// Cells are numbered y * 10 + x. A ground enemy walks the BFS distance field to the Great Lantern; the field is rebuilt only when
+// a building that blocks is placed, sold or destroyed. Ties break by a fixed direction order (W, N, S, E), never by rnd.
+
+const DX4: i64[4] = [-1, 0, 0, 1];
+const DY4: i64[4] = [0, -1, 1, 0];
+
+global g_w_night: i64 = 0;       // 0-based night being played
+global g_w_mapid: i64 = 0;       // 0 east rampart, 1 twin stairs, 2 moat court
+global g_w_ph: i64 = 0;
+global g_w_ui: i64 = 0;
+global g_w_sel: i64 = 0;         // the highlighted slot of the wheel, the card or a menu
+global g_w_gold: i64 = 0;
+global g_w_glow: i64 = 10;
+global g_w_t: i64 = 0;           // night ticks (sim steps)
+global g_w_lamp: i64 = 0;
+global g_w_nent: i64 = 0;
+global g_w_cx: i64 = 5;
+global g_w_cy: i64 = 3;
+global g_w_rx: i64 = 80;         // Romi's drawn position, px (cell centre)
+global g_w_ry: i64 = 56;
+global g_w_spd: i64 = 1;
+global g_w_msg: i64 = 0;
+global g_w_msgt: i64 = 0;
+global g_w_wn: i64 = 0;          // slots in the wheel
+global g_w_spark_cd: i64 = 0;
+global g_w_spark_x: i64 = -1;
+global g_w_spark_y: i64 = 0;
+global g_w_spark_t: i64 = 0;
+global g_w_win: i64 = 0;         // 0 playing, 1 the night held, 2 the night was lost
+global g_w_stars: i64 = 0;
+global g_w_score: i64 = 0;
+global g_w_best: i64 = 0;
+global g_w_newbest: bool = false;
+global g_w_brief: bool = false;  // the night's card is showing
+global g_w_lmap: i64 = -1;       // the map of the remembered layout (REBUILD LAST)
+global g_w_leak_t: i64 = 0;      // the shake after a leak
+global g_w_leak_by: i64[7] = [0, 0, 0, 0, 0, 0, 0];
+global g_w_kills: i64 = 0;
+global g_w_nrow: i64 = 0;
+global g_w_wave: i64 = 0;        // the wave being sent
+global g_w_nwave: i64 = 0;
+global g_w_dawn_t: i64 = 0;
+global g_w_dusk_t: i64 = 0;      // ticks spent at Dusk
+global g_w_lost_hint: i64 = 0;
+global g_w_first_night: bool = false;
+
+fn w_x(c: i64) -> i64 { return c % GW; }
+fn w_y(c: i64) -> i64 { return c / GW; }
+
+// ---- maps (plan 4.2): # rampart, . floor, + tower pad, E entrance, L the Great Lantern, ~ moat ----
+fn w_map_text(id: i64) {
+    if (id == 0) {
+        w_parse(r"""
+            ##########
+            #####....E
+            ####+.+###
+            #####....#
+            ##+#+##+.+
+            #........#
+            L.#+##+###
+            ##########
+        """);
+    } else if (id == 1) {
+        w_parse(r"""
+            #####E####
+            ####+.+###
+            ##++#.#+##
+            L........E
+            ###+#.#+##
+            ####+.+###
+            #####E####
+            ##########
+        """);
+    } else {
+        w_parse(r"""
+            ~~~~~~~~~~
+            #........E
+            #........#
+            L........#
+            #........#
+            #........#
+            #........E
+            ~~~~~~~~~~
+        """);
+    }
+}
+
+// the map text into g_w_map, the entrances and the lantern cell; spaces and newlines are skipped
+fn w_parse(s: u8[]) {
+    let mp: i64[] = g_w_map[..];
+    let en: i64[] = g_w_ent[..];
+    let mut n: i64 = 0;
+    let mut ne: i64 = 0;
+    for (let mut i: i64 = 0; i < len(s); i += 1) {
+        let ch: i64 = s[i] as i64;
+        if (ch <= 32) { continue; }
+        let mut t: i64 = T_FLOOR;
+        if (ch == 35) { t = T_WALL; }
+        else if (ch == 43) { t = T_PAD; }
+        else if (ch == 69) { t = T_ENT; en[ne] = n; ne += 1; }
+        else if (ch == 76) { t = T_LAMP; g_w_lamp = n; }
+        else if (ch == 126) { t = T_MOAT; }
+        mp[n] = t;
+        n += 1;
+    }
+    g_w_nent = ne;
+}
+
+fn w_walkable(t: i64) -> bool {
+    return t == T_FLOOR || t == T_ENT || t == T_LAMP;
+}
+
+// does the building stop a walker? mode 0 the ground field (towers and hedges), mode 1 the ram field (towers only)
+fn w_blocks(b: i64, mode: i64) -> bool {
+    if (b >= B_ARCH && b <= B_NEST) { return true; }
+    return mode == 0 && b == B_HEDGE;
+}
+
+fn w_bfs(d: i64[], mode: i64) {
+    let mp: i64[] = g_w_map[..];
+    let bl: i64[] = g_w_bld[..];
+    let q: i64[] = g_w_q[..];
+    for (let mut i: i64 = 0; i < NCELL; i += 1) { d[i] = 255; }
+    let mut head: i64 = 0;
+    let mut tail: i64 = 1;
+    q[0] = g_w_lamp;
+    d[g_w_lamp] = 0;
+    while (head < tail) {
+        let c: i64 = q[head];
+        head += 1;
+        let cx: i64 = c % GW;
+        let cy: i64 = c / GW;
+        for (let mut k: i64 = 0; k < 4; k += 1) {
+            let nx: i64 = cx + DX4[k];
+            let ny: i64 = cy + DY4[k];
+            if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) { continue; }
+            let n: i64 = ny * GW + nx;
+            if (d[n] != 255) { continue; }
+            if (!w_walkable(mp[n])) { continue; }
+            if (w_blocks(bl[n], mode)) { continue; }
+            d[n] = d[c] + 1;
+            q[tail] = n;
+            tail += 1;
+        }
+    }
+}
+
+fn w_fields() {
+    w_bfs(g_w_dist[..], 0);
+    w_bfs(g_w_dist2[..], 1);
+}
+
+// the neighbour of c with the smallest field value below c's own, W N S E first; -1 when none
+fn w_next(d: i64[], c: i64) -> i64 {
+    let mut best: i64 = d[c];
+    let mut at: i64 = -1;
+    let cx: i64 = c % GW;
+    let cy: i64 = c / GW;
+    for (let mut k: i64 = 0; k < 4; k += 1) {
+        let nx: i64 = cx + DX4[k];
+        let ny: i64 = cy + DY4[k];
+        if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) { continue; }
+        let n: i64 = ny * GW + nx;
+        if (d[n] < best) { best = d[n]; at = n; }
+    }
+    return at;
+}
+
+// every entrance still reaches the lantern
+fn w_all_reach() -> bool {
+    let d: i64[] = g_w_dist[..];
+    let en: i64[] = g_w_ent[..];
+    for (let mut i: i64 = 0; i < g_w_nent; i += 1) {
+        if (d[en[i]] == 255) { return false; }
+    }
+    return true;
+}
+
+// ---- what a cell may hold ----
+fn w_is_tower(b: i64) -> bool { return b >= B_ARCH && b <= B_NEST; }
+fn w_is_trap(b: i64) -> bool { return b >= B_BRAM && b <= B_SPRING; }
+
+// can this kind stand on this (empty) cell of this map?
+fn w_fits(c: i64, kind: i64) -> bool {
+    let t: i64 = g_w_map[c];
+    if (w_is_tower(kind)) {
+        if (g_w_mapid == 2) { return t == T_FLOOR; }
+        return t == T_PAD;
+    }
+    if (kind == B_HEDGE) { return g_w_mapid == 2 && t == T_FLOOR; }
+    return t == T_FLOOR;
+}
+
+fn w_unlocked(kind: i64) -> bool {
+    return BD_NIGHT[kind] <= g_w_night + 1;
+}
+
+// the wheel for a cell: slot 0 is CANCEL, then every unlocked build that fits the cell
+fn w_wheel_fill(c: i64) {
+    let wl: i64[] = g_w_wl[..];
+    wl[0] = 0;
+    let mut n: i64 = 1;
+    for (let mut k: i64 = 1; k <= 8; k += 1) {
+        if (w_unlocked(k) && w_fits(c, k)) { wl[n] = k; n += 1; }
+    }
+    g_w_wn = n;
+}
+
+fn w_price(base: i64) -> i64 {
+    if (g_w_ph == PH_NIGHT) { return (base * RUSH_PCT + 99) / 100; }
+    return base;
+}
+
+fn w_perk(p: i64) -> bool { return sv_perk(p); }
+
+fn w_start_gold() -> i64 {
+    return NIGHT_BUDGET[g_w_night] + (w_perk(2) ? 20 : 0);
+}
+
+fn w_say(code: i64) {
+    g_w_msg = code;
+    g_w_msgt = 110;
+}
+
+// an enemy walking to or standing in the cell
+fn w_foe_in(c: i64) -> bool {
+    let ek: i64[] = g_w_ek[..];
+    let ec: i64[] = g_w_ecell[..];
+    let ex: i64[] = g_w_ex[..];
+    let ey: i64[] = g_w_ey[..];
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        if (ek[i] == 0 || ek[i] == E_KITE) { continue; }
+        if (ec[i] == c) { return true; }
+        let pc: i64 = ((ey[i] >> 8) / CELL) * GW + ((ex[i] >> 8) / CELL);
+        if (pc == c) { return true; }
+    }
+    return false;
+}
+
+// build kind at cell c for gold; returns 0 when built, else the message code that explains the refusal
+// 1 not enough glimmers, 2 a foe is there, 3 that would seal the path, 4 nothing fits here
+fn w_build(c: i64, kind: i64) -> i64 {
+    let bl: i64[] = g_w_bld[..];
+    if (bl[c] != 0 || !w_fits(c, kind) || !w_unlocked(kind)) { return 4; }
+    let cost: i64 = w_price(BD_COST[kind]);
+    if (g_w_gold < cost) { return 1; }
+    let blocking: bool = w_blocks(kind, 0);
+    if (blocking) {
+        if (w_foe_in(c)) { return 2; }
+        bl[c] = kind;
+        w_bfs(g_w_dist[..], 0);
+        if (!w_all_reach()) { bl[c] = 0; w_fields(); return 3; }
+        w_bfs(g_w_dist2[..], 1);
+    } else {
+        bl[c] = kind;
+    }
+    let lv: i64[] = g_w_lvl[..];
+    let hp: i64[] = g_w_hp[..];
+    lv[c] = 1;
+    g_w_aim[c] = 0;
+    g_w_cd[c] = (kind == B_CHIME) ? 20 : 0;
+    g_w_inv[c] = cost;
+    g_w_fx[c] = 14;
+    if (kind == B_HEDGE) { hp[c] = HEDGE_HP; }
+    else if (kind == B_BRAM) { hp[c] = BRAM_CHARGES + (w_perk(1) ? 2 : 0); }
+    else if (kind == B_SPRING) { hp[c] = SPRING_CHARGES; }
+    else { hp[c] = 0; }
+    g_w_gold -= cost;
+    return 0;
+}
+
+// the price of the next level of the building at c, 0 when it cannot be upgraded
+fn w_up_cost(c: i64) -> i64 {
+    let k: i64 = g_w_bld[c];
+    let l: i64 = g_w_lvl[c];
+    if (k < B_ARCH || k > B_NEST || l >= 3) { return 0; }
+    return w_price(l == 1 ? BD_UP1[k] : BD_UP2[k]);
+}
+
+fn w_upgrade(c: i64) -> i64 {
+    let cost: i64 = w_up_cost(c);
+    if (cost == 0) { return 4; }
+    if (g_w_gold < cost) { return 1; }
+    g_w_gold -= cost;
+    g_w_inv[c] += cost;
+    g_w_lvl[c] += 1;
+    g_w_fx[c] = 14;
+    return 0;
+}
+
+// the refund: planning is free (Dusk gives it all back), a sale at night returns half
+fn w_refund(c: i64) -> i64 {
+    if (g_w_ph == PH_DUSK) { return g_w_inv[c]; }
+    return g_w_inv[c] / 2;
+}
+
+fn w_clear_cell(c: i64) {
+    let was: i64 = g_w_bld[c];
+    g_w_bld[c] = 0;
+    g_w_lvl[c] = 0;
+    g_w_cd[c] = 0;
+    g_w_hp[c] = 0;
+    g_w_inv[c] = 0;
+    g_w_aim[c] = 0;
+    if (w_blocks(was, 0)) { w_fields(); }
+}
+
+fn w_sell(c: i64) {
+    g_w_gold += w_refund(c);
+    w_clear_cell(c);
+}
+
+// remember the board for REBUILD LAST
+fn w_remember() {
+    let bl: i64[] = g_w_bld[..];
+    let lk: i64[] = g_w_lk[..];
+    let ll: i64[] = g_w_ll[..];
+    let la: i64[] = g_w_la[..];
+    let lv: i64[] = g_w_lvl[..];
+    let ai: i64[] = g_w_aim[..];
+    let mut any: bool = false;
+    for (let mut c: i64 = 0; c < NCELL; c += 1) {
+        lk[c] = bl[c];
+        ll[c] = lv[c];
+        la[c] = ai[c];
+        if (bl[c] != 0) { any = true; }
+    }
+    g_w_lmap = any ? g_w_mapid : -1;
+}
+
+fn w_can_rebuild() -> bool {
+    return g_w_lmap == g_w_mapid && g_w_ph == PH_DUSK;
+}
+
+// put back as much of the remembered board as the budget allows: towers first, then traps and hedges
+fn w_rebuild() {
+    let lk: i64[] = g_w_lk[..];
+    let ll: i64[] = g_w_ll[..];
+    let la: i64[] = g_w_la[..];
+    for (let mut pass: i64 = 0; pass < 2; pass += 1) {
+        for (let mut c: i64 = 0; c < NCELL; c += 1) {
+            let k: i64 = lk[c];
+            if (k == 0 || g_w_bld[c] != 0) { continue; }
+            if ((pass == 0) != w_is_tower(k)) { continue; }
+            if (!w_unlocked(k)) { continue; }
+            if (w_build(c, k) != 0) { continue; }
+            g_w_aim[c] = la[c];
+            for (let mut l: i64 = 1; l < ll[c]; l += 1) { w_upgrade(c); }
+        }
+    }
+}

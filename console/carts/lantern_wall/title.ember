@@ -1,0 +1,231 @@
+// LANTERN WALL - the title: NEW GAME / CONTINUE / HOW TO PLAY / OPTIONS / SCORES, the erase prompt, the how-to-play pages and the
+// night backdrop. The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
+// SELECT opens the global board from the title.
+
+const ROW_NEW: i64 = 0;
+const ROW_CONT: i64 = 1;
+const ROW_HOW: i64 = 2;
+const ROW_OPT: i64 = 3;
+const ROW_SCORE: i64 = 4;
+
+global g_how_page: i64 = 0;
+
+// the visible rows, top to bottom: CONTINUE only when there is a saved game
+fn title_rows() -> i64 {
+    return sv_has_progress() ? 5 : 4;
+}
+
+// the row id of the i-th visible row
+fn title_row_id(i: i64) -> i64 {
+    if (sv_has_progress()) {
+        if (i == 0) { return ROW_CONT; }
+        if (i == 1) { return ROW_NEW; }
+        return i + 1;
+    }
+    if (i == 0) { return ROW_NEW; }
+    return i + 1;
+}
+
+fn ui_backdrop() {
+    cls(NIGHT);
+    ui_stars();
+    color(DUSK);
+    rect(0, 100, 160, 44);
+    color(SLATE);
+    rect(0, 100, 160, 1);
+    // the wall, its towers and the Great Lantern
+    color(SLATE);
+    rect(10, 84, 140, 16);
+    color(DUSK);
+    for (let mut x: i64 = 10; x < 148; x += 8) { rect(x, 80, 5, 4); }
+    color(STEEL);
+    rect(10, 84, 140, 1);
+    ui_tower(14, 62, 22);
+    ui_tower(124, 58, 22);
+    // the lantern on the wall, with a halo
+    let flick: i64 = ((g_t / 6) % 5 == 0) ? 1 : 0;
+    light(-1);
+    color(DUSK);
+    circ(80, 78, 24 + flick);
+    light(100);
+    spr(21, 72, 70, 0);
+}
+
+fn ui_tower(x: i64, top: i64, w: i64) {
+    color(SLATE);
+    rect(x, top, w, 100 - top);
+    color(DUSK);
+    rect(x + w - 3, top, 3, 100 - top);
+    color(SLATE);
+    for (let mut cx: i64 = x; cx < x + w - 2; cx += 4) { rect(cx, top - 3, 3, 3); }
+    color(VOID);
+    rect(x + w / 2 - 1, top + 8, 2, 5);
+    color(AMBER);
+    rect(x + w / 2 - 1, top + 9, 2, 3);
+}
+
+fn title_draw() {
+    backlight(100);
+    light(-1);
+    camera(0, 0);
+    ui_backdrop();
+    light(100);
+    // Romi on the wing
+    let f: i64 = (g_t / 6) % 4;
+    spr(f == 3 ? 2 : (f == 1 ? 2 : f), 20 + (g_t / 3) % 120, 46 - ((g_t / 12) % 2) * 2, 0);
+    if (g_scr == SC_HOW) { how_draw(); return; }
+    textscale(2);
+    ui_text_shadow_c("LANTERN WALL", 14, GLOW, EMBER);
+    textscale(1);
+    ui_text_c("A ROMI TALE", 34, AMBER);
+    if (g_scr == SC_OPTIONS) { options_draw(); }
+    else if (g_scr == SC_ERASE) { erase_draw(); }
+    else { menu_draw(); }
+    if (g_sv_notice > 0) { ui_text_c("NEW SAVE", 134, FLAME); }
+    lb_ui_draw_hint(1);
+}
+
+fn menu_row_text(id: i64, y: i64, sel: bool) {
+    if (id == ROW_NEW) { ui_menu_row("NEW GAME", y, sel); }
+    else if (id == ROW_CONT) { ui_menu_row("CONTINUE", y, sel); }
+    else if (id == ROW_HOW) { ui_menu_row("HOW TO PLAY", y, sel); }
+    else if (id == ROW_OPT) { ui_menu_row("OPTIONS", y, sel); }
+    else { ui_menu_row("SCORES", y, sel); }
+}
+
+fn menu_draw() {
+    ui_panel(34, 48, 92, 5 + title_rows() * 11, SLATE);
+    for (let mut i: i64 = 0; i < title_rows(); i += 1) {
+        menu_row_text(title_row_id(i), 53 + i * 11, i == g_title_row);
+    }
+}
+
+fn options_draw() {
+    ui_panel(24, 52, 112, 46, SLATE);
+    ui_text_c("OPTIONS", 56, GLOW);
+    let sel0: bool = g_opt_row == 0;
+    color(sel0 ? GLOW : FOG);
+    cursor(34, 70);
+    text("MUSIC");
+    for (let mut i: i64 = 0; i < 15; i += 1) {
+        color(i < sv_volume() ? (sel0 ? AMBER : FOG) : DUSK);
+        rect(68 + i * 4, 70, 3, 5);
+    }
+    ui_menu_row("BACK", 84, g_opt_row == 1);
+}
+
+fn erase_draw() {
+    ui_panel(18, 52, 124, 50, FLAME);
+    ui_text_c("START A NEW GAME?", 57, FLAME);
+    ui_text_c("YOUR SAVED GAME IS ERASED.", 68, FROST);
+    color(g_erase_yes ? FLAME : FOG);
+    cursor(40, 84);
+    if (g_erase_yes) { text(">YES"); } else { text(" YES"); }
+    color(g_erase_yes ? FOG : GLOW);
+    cursor(90, 84);
+    if (g_erase_yes) { text(" NO"); } else { text(">NO"); }
+}
+
+fn how_draw() {
+    ui_panel(4, 4, 152, 136, AMBER);
+    if (g_how_page == 0) {
+        ui_text_c("HOW TO PLAY 1/2", 8, GLOW);
+        color(FROST);
+        cursor(9, 20); text("THE GOAL: KEEP THE GREAT LANTERN");
+        cursor(9, 28); text("LIT FOR EIGHT NIGHTS. FOES THAT");
+        cursor(9, 36); text("REACH IT DIM IT. AT ZERO GLOW THE");
+        cursor(9, 44); text("NIGHT IS LOST (TRY IT AGAIN).");
+        color(AMBER);
+        cursor(9, 58); text("DUSK: THE CLOCK IS STOPPED.");
+        color(FROST);
+        cursor(9, 66); text("BUILD AND UPGRADE WITH GLIMMERS.");
+        color(AMBER);
+        cursor(9, 78); text("NIGHT: FOES MARCH IN REAL TIME.");
+        color(FROST);
+        cursor(9, 86); text("KILLS PAY GLIMMERS. BUILDING NOW");
+        cursor(9, 94); text("IS STILL OK BUT COSTS 25% MORE.");
+        color(AMBER);
+        cursor(9, 108); text("DAWN: STARS FOR A HOLDING LANTERN.");
+        color(FROST);
+        cursor(9, 116); text("STARS BUY PERKS ON THE NIGHT LIST.");
+    } else {
+        ui_text_c("HOW TO PLAY 2/2", 8, GLOW);
+        color(FROST);
+        cursor(9, 20); text("D-PAD    FLY ROMI AROUND THE WALL");
+        cursor(9, 30); text("A        BUILD / OPEN A BUILDING");
+        cursor(9, 40); text("B HOLD   ROMI SPARKS NEAR FOES");
+        cursor(9, 50); text("START    DUSK: MENU, NIGHT: PAUSE");
+        cursor(9, 60); text("SELECT   NIGHT: 2X SPEED");
+        cursor(9, 70); text("         DUSK: REBUILD LAST BOARD");
+        color(AMBER);
+        cursor(9, 86); text("THE WHEEL OPENS ON CANCEL: PICK WITH");
+        cursor(9, 94); text("LEFT AND RIGHT, THEN A. NO ONE KIND");
+        cursor(9, 102); text("OF TOWER WINS EVERY NIGHT: CHECK");
+        cursor(9, 110); text("THE NIGHT'S CARD FOR WHO IS COMING.");
+    }
+    ui_text_c("LEFT RIGHT: PAGE   B: BACK", 128, FOG);
+}
+
+// ---- the title's input ----
+fn title_action(id: i64) {
+    if (id == ROW_NEW) {
+        if (sv_has_progress()) { g_scr = SC_ERASE; g_erase_yes = false; sfx_ok(); }
+        else { title_new_game(); }
+    } else if (id == ROW_CONT) {
+        sfx_ok();
+        mode_enter(M_LIST, 0);
+    } else if (id == ROW_HOW) { g_scr = SC_HOW; g_how_page = 0; sfx_ok(); }
+    else if (id == ROW_OPT) { g_scr = SC_OPTIONS; g_opt_row = 0; sfx_ok(); }
+    else { lb_ui_open(sv_total_score(), false); sfx_ok(); }
+}
+
+fn title_new_game() {
+    sv_new_game();
+    sv_commit();
+    sfx_ok();
+    mode_enter(M_SCENE, SCENE_INTRO);
+}
+
+fn title_tick() {
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_scr == SC_OPTIONS) { options_tick(); return; }
+    if (g_scr == SC_ERASE) { erase_tick(); return; }
+    if (g_scr == SC_HOW) { how_tick(); return; }
+    if (in_press(SELECT)) { lb_ui_open(sv_total_score(), false); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) {
+        g_title_row = (g_title_row + d + title_rows()) % title_rows();
+        sfx_move();
+    }
+    if (in_ok()) { title_action(title_row_id(g_title_row)); }
+}
+
+fn options_tick() {
+    if (in_cancel()) { g_scr = SC_MENU; sv_commit(); sfx_back(); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) { g_opt_row = (g_opt_row + d + 2) % 2; sfx_move(); }
+    if (g_opt_row == 0) {
+        let h: i64 = in_menu_dx();
+        if (h != 0) {
+            sv_set_field(SAV_OPTIONS, 0, 15, clamp_i64(sv_volume() + h, 0, 15));
+            music_volume(sv_volume());
+            sfx_move();
+        }
+    } else if (in_ok()) { g_scr = SC_MENU; sv_commit(); sfx_back(); }
+}
+
+fn erase_tick() {
+    if (in_cancel()) { g_scr = SC_MENU; sfx_back(); return; }
+    let h: i64 = in_menu_dx();
+    if (h != 0) { g_erase_yes = !g_erase_yes; sfx_move(); }
+    if (in_ok()) {
+        if (g_erase_yes) { title_new_game(); } else { g_scr = SC_MENU; sfx_back(); }
+    }
+}
+
+fn how_tick() {
+    let h: i64 = in_menu_dx();
+    if (h != 0) { g_how_page = 1 - g_how_page; sfx_move(); }
+    if (in_cancel() || (in_ok() && g_how_page == 1)) { g_scr = SC_MENU; sfx_back(); }
+    else if (in_ok()) { g_how_page = 1; sfx_move(); }
+}

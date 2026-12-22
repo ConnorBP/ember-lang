@@ -1,0 +1,183 @@
+// LANTERN WALL - the eight nights (plan 4.5): each is a few waves of scripted rows (wave, tick, entrance, kind, count, spacing),
+// a map, a budget (constants.ember) and a card that says what is new. Entrance numbers follow the map's rows, top to bottom.
+
+fn ws(wave: i64, t: i64, e: i64, k: i64, n: i64, g: i64) {
+    let r: i64 = g_w_nrow;
+    if (r >= NROW) { return; }
+    g_w_sw[r] = wave;
+    g_w_st[r] = t;
+    g_w_se[r] = e;
+    g_w_sk[r] = k;
+    g_w_sn[r] = n;
+    g_w_sg[r] = g;
+    g_w_snx[r] = t;
+    g_w_sleft[r] = n;
+    g_w_nrow = r + 1;
+    if (wave > g_w_nwave) { g_w_nwave = wave; }
+}
+
+fn w_load_night(n: i64) {
+    g_w_nrow = 0;
+    g_w_nwave = 0;
+    if (n == 0) { w_night1(); }
+    else if (n == 1) { w_night2(); }
+    else if (n == 2) { w_night3(); }
+    else if (n == 3) { w_night4(); }
+    else if (n == 4) { w_night5(); }
+    else if (n == 5) { w_night6(); }
+    else if (n == 6) { w_night7(); }
+    else { w_night8(); }
+}
+
+// night 1, the east rampart: dustlings only; where the archers stand is the whole decision
+fn w_night1() {
+    ws(1, 60, 0, E_DUST, 5, 90);
+    ws(2, 900, 0, E_DUST, 7, 60);
+    ws(3, 1700, 0, E_DUST, 9, 45);
+}
+
+// night 2: rattlepots are fast and hop over traps
+fn w_night2() {
+    ws(1, 60, 0, E_DUST, 6, 70);
+    ws(2, 800, 0, E_POT, 5, 55);
+    ws(3, 1500, 0, E_DUST, 6, 50);
+    ws(3, 1500, 0, E_POT, 4, 100);
+}
+
+// night 3: thimble guards turn one point of damage away
+fn w_night3() {
+    ws(1, 60, 0, E_DUST, 6, 60);
+    ws(2, 700, 0, E_THIM, 3, 150);
+    ws(3, 1500, 0, E_POT, 4, 70);
+    ws(3, 1500, 0, E_THIM, 2, 200);
+    ws(4, 2400, 0, E_THIM, 4, 110);
+    ws(4, 2400, 0, E_DUST, 6, 70);
+}
+
+// night 4, the twin stairs: three ways in, and the first paper kites fly over the walls
+fn w_night4() {
+    ws(1, 60, 0, E_DUST, 5, 70);
+    ws(1, 60, 2, E_DUST, 5, 70);
+    ws(2, 700, 1, E_POT, 5, 55);
+    ws(3, 1300, 1, E_KITE, 6, 70);
+    ws(4, 2100, 0, E_THIM, 2, 140);
+    ws(4, 2100, 2, E_THIM, 2, 140);
+    ws(4, 2100, 1, E_KITE, 6, 55);
+}
+
+// night 5: armour from one stair, hoppers from another, a kite flock over both
+fn w_night5() {
+    ws(1, 60, 0, E_THIM, 3, 140);
+    ws(1, 60, 2, E_POT, 6, 60);
+    ws(2, 900, 1, E_KITE, 8, 50);
+    ws(3, 1600, 0, E_POT, 5, 50);
+    ws(3, 1600, 2, E_THIM, 3, 120);
+    ws(3, 1600, 1, E_DUST, 8, 40);
+    ws(4, 2600, 1, E_KITE, 6, 45);
+    ws(4, 2600, 0, E_THIM, 2, 100);
+}
+
+// night 6, the moat court: open ground, towers and hedges are the maze, mop rams bash hedges
+fn w_night6() {
+    ws(1, 60, 0, E_DUST, 6, 60);
+    ws(1, 60, 1, E_DUST, 6, 60);
+    ws(2, 800, 0, E_MOP, 2, 220);
+    ws(3, 1500, 1, E_POT, 6, 50);
+    ws(3, 1500, 0, E_THIM, 3, 130);
+    ws(4, 2400, 0, E_MOP, 2, 200);
+    ws(4, 2400, 1, E_MOP, 2, 200);
+    ws(4, 2400, 1, E_DUST, 8, 40);
+}
+
+// night 7: everything, with kites from both sides
+fn w_night7() {
+    ws(1, 60, 0, E_THIM, 3, 120);
+    ws(1, 60, 1, E_POT, 6, 55);
+    ws(2, 800, 0, E_KITE, 6, 45);
+    ws(2, 800, 1, E_KITE, 6, 45);
+    ws(3, 1500, 0, E_MOP, 2, 200);
+    ws(3, 1500, 1, E_THIM, 3, 120);
+    ws(3, 1500, 0, E_DUST, 8, 40);
+    ws(4, 2500, 1, E_KITE, 6, 40);
+    ws(4, 2500, 0, E_POT, 6, 45);
+    ws(4, 2500, 1, E_MOP, 2, 180);
+}
+
+// night 8: the Siege Ram and its escorts
+fn w_night8() {
+    ws(1, 60, 0, E_DUST, 8, 50);
+    ws(1, 60, 1, E_POT, 6, 55);
+    ws(2, 700, 0, E_KITE, 6, 45);
+    ws(2, 700, 1, E_KITE, 6, 45);
+    ws(3, 1400, 1, E_THIM, 4, 100);
+    ws(3, 1400, 0, E_MOP, 2, 180);
+    ws(4, 2300, 0, E_SIEGE, 1, 100);
+    ws(4, 2300, 1, E_THIM, 3, 150);
+    ws(4, 3000, 0, E_KITE, 6, 40);
+}
+
+// ---- the cards (4 lines of at most 36 characters) ----
+fn w_night_name(n: i64) {
+    if (n == 0) { text("THE EAST RAMPART"); }
+    else if (n == 1) { text("FAST AND HOPPING"); }
+    else if (n == 2) { text("THIMBLE GUARDS"); }
+    else if (n == 3) { text("THE TWIN STAIRS"); }
+    else if (n == 4) { text("THREE FRONTS"); }
+    else if (n == 5) { text("THE MOAT COURT"); }
+    else if (n == 6) { text("THE LONG NIGHT"); }
+    else { text("THE SIEGE RAM"); }
+}
+
+fn w_brief_line(n: i64, l: i64) {
+    if (n == 0) {
+        if (l == 0) { text("DUSTLINGS CLIMB THE WALL TO SNUFF"); }
+        else if (l == 1) { text("THE GREAT LANTERN. YOU HAVE 90"); }
+        else if (l == 2) { text("GLIMMERS: THE SPOT YOU BUILD ON"); }
+        else { text("MATTERS. SOME PADS SEE MORE PATH."); }
+    } else if (n == 1) {
+        if (l == 0) { text("RATTLEPOTS RUN FAST AND HOP OVER"); }
+        else if (l == 1) { text("TRAPS. NEW: SAP POOLS SLOW WALKERS,"); }
+        else if (l == 2) { text("SPRING TRAPS FLING THEM BACK."); }
+        else { text("TOWERS STILL HIT WHAT HOPS."); }
+    } else if (n == 2) {
+        if (l == 0) { text("THIMBLE ARMOUR TURNS 1 DAMAGE AWAY."); }
+        else if (l == 1) { text("NEW: CHIME BELL SLOWS EVERYONE;"); }
+        else if (l == 2) { text("GLOW LANTERN BURNS A LINE, ARMOUR"); }
+        else { text("OR NOT. UPGRADE YOUR ARCHERS."); }
+    } else if (n == 3) {
+        if (l == 0) { text("THREE WAYS IN, ONE LANTERN. PAPER"); }
+        else if (l == 1) { text("KITES FLY OVER THE WALLS: TRAPS AND"); }
+        else if (l == 2) { text("BEAMS CANNOT TOUCH THEM. NEW: THE"); }
+        else { text("PIXIE NEST HITS FLIERS ONLY."); }
+    } else if (n == 4) {
+        if (l == 0) { text("ARMOUR FROM THE TOP STAIR, HOPPERS"); }
+        else if (l == 1) { text("FROM THE BOTTOM, KITES OVER BOTH."); }
+        else if (l == 2) { text("NO ONE KIND OF TOWER ANSWERS ALL"); }
+        else { text("OF IT. MIX YOUR BUILDS."); }
+    } else if (n == 5) {
+        if (l == 0) { text("THE COURT IS OPEN: TOWERS GO ON THE"); }
+        else if (l == 1) { text("FLOOR AND THEY, WITH NEW HEDGE WALLS,"); }
+        else if (l == 2) { text("MAKE THE MAZE. MOP RAMS BASH HEDGES."); }
+        else { text("YOU CANNOT SEAL THE PATH SHUT."); }
+    } else if (n == 6) {
+        if (l == 0) { text("EVERYTHING AT ONCE, AND KITES FROM"); }
+        else if (l == 1) { text("BOTH ENTRANCES. LAYER YOUR DEFENCE:"); }
+        else if (l == 2) { text("A MAZE, BEAMS, ARCHERS AND NESTS,"); }
+        else { text("AND KEEP SOME GLIMMERS BACK."); }
+    } else {
+        if (l == 0) { text("THE GLOAM SENDS ITS GREAT RAM. ARMOUR"); }
+        else if (l == 1) { text("2 SHRUGS OFF ARROWS AND SPARKS. ONLY"); }
+        else if (l == 2) { text("BEAMS, THORNS AND UPGRADED CHIMES"); }
+        else { text("HURT IT. HOLD THE LANTERN: DAWN."); }
+    }
+}
+
+// what the lost night teaches (one line, 36 characters at most), by the kind that leaked most
+fn w_lost_hint(k: i64) {
+    if (k == E_DUST) { text("DUSTLINGS WALKED IN: SLOW AND THIN"); }
+    else if (k == E_POT) { text("POTS HOP TRAPS: USE TOWERS FOR THEM"); }
+    else if (k == E_THIM) { text("THIMBLES SHRUG OFF 1 DAMAGE: UPGRADE"); }
+    else if (k == E_KITE) { text("KITES FLY OVER: ARCHERS AND NESTS"); }
+    else if (k == E_MOP) { text("MOP RAMS BASH HEDGES: BURN THEM FIRST"); }
+    else { text("THE RAM NEEDS BEAMS AND THORNS"); }
+}

@@ -1,0 +1,293 @@
+// LANTERN WALL - the board's panels: the build wheel, the building card, the menus, the night card and the dawn card.
+
+fn w_bname(k: i64) {
+    if (k == 0) { text("CANCEL"); }
+    else if (k == B_ARCH) { text("ARCHER LOFT"); }
+    else if (k == B_CHIME) { text("CHIME BELL"); }
+    else if (k == B_GLOW) { text("GLOW LANTERN"); }
+    else if (k == B_NEST) { text("PIXIE NEST"); }
+    else if (k == B_HEDGE) { text("HEDGE WALL"); }
+    else if (k == B_BRAM) { text("BRAMBLE TRAP"); }
+    else if (k == B_SAP) { text("SAP POOL"); }
+    else { text("SPRING TRAP"); }
+}
+
+fn w_bdesc(k: i64) {
+    if (k == 0) { text("CLOSE THIS MENU"); }
+    else if (k == B_ARCH) { text("SHOOTS GROUND AND AIR. ARMOUR -1."); }
+    else if (k == B_CHIME) { text("SLOWS EVERY FOE NEAR. NO DAMAGE."); }
+    else if (k == B_GLOW) { text("A BEAM BURNS GROUND FOES IN A LINE."); }
+    else if (k == B_NEST) { text("PIXIES HIT FLIERS ONLY. STRONG."); }
+    else if (k == B_HEDGE) { text("BLOCKS THE WAY. RAMS BASH IT."); }
+    else if (k == B_BRAM) { text("THORNS HURT WALKERS. POTS HOP IT."); }
+    else if (k == B_SAP) { text("STICKY: SLOWS WALKERS ON IT. KEEPS."); }
+    else { text("FLINGS A WALKER BACK 2 CELLS."); }
+}
+
+fn w_updesc(k: i64, l: i64) {
+    if (k == B_ARCH) { if (l == 2) { text("2 DAMAGE A SHOT"); } else { text("2 DAMAGE, TWICE AS OFTEN"); } }
+    else if (k == B_CHIME) { if (l == 2) { text("ALSO HURTS WALKERS, PAST ARMOUR"); } else { text("A WIDER RING"); } }
+    else if (k == B_GLOW) { if (l == 2) { text("THE BEAM REACHES 5 CELLS"); } else { text("BURNS NEARLY TWICE AS FAST"); } }
+    else { if (l == 2) { text("3 DAMAGE A STING"); } else { text("TWO PIXIES AT ONCE"); } }
+}
+
+// the panel goes to the screen half the cursor is not in
+fn w_panel_y(h: i64) -> i64 {
+    if (g_w_cy >= 4) { return HUD_H + 2; }
+    return 144 - h - 2;
+}
+
+fn w_draw_x(x: i64, y: i64, col: i64) {
+    color(col);
+    line(x + 3, y + 3, x + 12, y + 12);
+    line(x + 12, y + 3, x + 3, y + 12);
+}
+
+fn w_draw_wheel() {
+    let py: i64 = w_panel_y(46);
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    let wl: i64[] = g_w_wl[..];
+    ui_panel(2, py, 156, 46, AMBER);
+    for (let mut i: i64 = 0; i < g_w_wn; i += 1) {
+        let x: i64 = 6 + i * 17;
+        let y: i64 = py + 4;
+        let k: i64 = wl[i];
+        color(i == g_w_sel ? GLOW : SLATE);
+        rectb(x - 1, y - 1, 18, 18);
+        if (k == 0) { w_draw_x(x, y, i == g_w_sel ? FLAME : FOG); }
+        else {
+            if (w_price(BD_COST[k]) > g_w_gold) { pal(9, 3); pal(11, 4); pal(12, 5); pal(13, 5); pal(14, 6); }
+            spr(BD_SPR[k], x, y, 0);
+            palreset();
+        }
+    }
+    let k: i64 = wl[g_w_sel];
+    color(GLOW);
+    cursor(6, py + 24);
+    w_bname(k);
+    if (k != 0) {
+        let price: i64 = w_price(BD_COST[k]);
+        color(price > g_w_gold ? FLAME : AMBER);
+        cursor(110, py + 24);
+        text("COST ");
+        num(price);
+    }
+    color(FROST);
+    cursor(6, py + 34);
+    w_bdesc(k);
+    // the reach of the tower under consideration
+    if (k != 0) { w_draw_range(c, k, 1); }
+}
+
+// the card of a standing building: close, upgrade, sell (turn, for a lantern)
+fn w_card_rows() -> i64 {
+    let k: i64 = g_w_bld[g_w_cy * GW + g_w_cx];
+    return (k == B_GLOW) ? 4 : 3;
+}
+
+fn w_draw_card() {
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    let k: i64 = g_w_bld[c];
+    let py: i64 = w_panel_y(48);
+    ui_panel(2, py, 156, 48, AMBER);
+    color(GLOW);
+    cursor(6, py + 4);
+    w_bname(k);
+    if (w_is_tower(k)) { text("  LEVEL "); num(g_w_lvl[c]); }
+    color(FROST);
+    cursor(6, py + 13);
+    w_bdesc(k);
+    let up: i64 = w_up_cost(c);
+    let rows: i64 = w_card_rows();
+    for (let mut i: i64 = 0; i < rows; i += 1) {
+        let x: i64 = 6 + i * 38;
+        let y: i64 = py + 24;
+        let sel: bool = i == g_w_sel;
+        color(sel ? GLOW : SLATE);
+        rectb(x, y, 36, 11);
+        cursor(x + 3, y + 3);
+        if (i == 0) { color(sel ? FROST : FOG); text("CLOSE"); }
+        else if (i == 1) {
+            if (up > 0) { color(sel ? (up > g_w_gold ? FLAME : FROST) : FOG); text("UP "); num(up); }
+            else { color(STEEL); if (w_is_tower(k)) { text("MAX"); } else { text("NO UP"); } }
+        }
+        else if (i == 2) { color(sel ? FROST : FOG); text("SELL +"); num(w_refund(c)); }
+        else { color(sel ? FROST : FOG); text("TURN"); }
+    }
+    if (g_w_sel == 1 && up > 0) {
+        color(AMBER);
+        cursor(6, py + 38);
+        w_updesc(k, g_w_lvl[c] + 1);
+    } else if (g_w_sel == 2) {
+        color(FOG);
+        cursor(6, py + 38);
+        if (g_w_ph == PH_DUSK) { text("PLANNING IS FREE: YOU GET ALL BACK"); } else { text("A SALE AT NIGHT RETURNS HALF"); }
+    } else if (g_w_sel == 3) {
+        color(FOG);
+        cursor(6, py + 38);
+        text("TURN THE BEAM A QUARTER ROUND");
+    }
+    w_draw_range(c, k, g_w_lvl[c]);
+}
+
+fn w_draw_menu_row(s: u8[], i: i64, y: i64) {
+    let sel: bool = i == g_w_sel;
+    color(sel ? GLOW : FOG);
+    cursor(32, y);
+    text(s);
+    if (sel) { ui_arrow(22, y, AMBER); }
+}
+
+// the Dusk menu: begin, rebuild, sell all, see the foes, leave. Row ids are stored in the wheel array.
+fn w_draw_start_menu() {
+    ui_panel(18, 40, 124, 14 + g_w_wn * 11 + 4, AMBER);
+    ui_text_c("THE NIGHT MENU", 44, GLOW);
+    let wl: i64[] = g_w_wl[..];
+    for (let mut i: i64 = 0; i < g_w_wn; i += 1) {
+        let id: i64 = wl[i];
+        let y: i64 = 56 + i * 11;
+        if (id == 1) { w_draw_menu_row("BEGIN THE NIGHT", i, y); }
+        else if (id == 2) { w_draw_menu_row("REBUILD LAST BOARD", i, y); }
+        else if (id == 3) { w_draw_menu_row("SELL EVERYTHING", i, y); }
+        else if (id == 4) { w_draw_menu_row("SEE THE NIGHT'S FOES", i, y); }
+        else if (id == 5) { w_draw_menu_row("BACK TO THE NIGHTS", i, y); }
+        else if (id == 6) { w_draw_menu_row("KEEP BUILDING", i, y); }
+    }
+}
+
+fn w_draw_pause_menu() {
+    ui_panel(26, 46, 108, 52, AMBER);
+    ui_text_c("PAUSED", 51, GLOW);
+    w_draw_menu_row("RESUME", 0, 63);
+    w_draw_menu_row("RESTART THE NIGHT", 1, 74);
+    w_draw_menu_row("LEAVE THE WALL", 2, 85);
+}
+
+// ---- the night's card: name, four lines, what is new, and the foes that come ----
+fn w_count_kind(k: i64) -> i64 {
+    let sk: i64[] = g_w_sk[..];
+    let sn: i64[] = g_w_sn[..];
+    let mut n: i64 = 0;
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) { if (sk[r] == k) { n += sn[r]; } }
+    return n;
+}
+
+fn w_draw_brief() {
+    ui_panel(4, 18, 152, 122, AMBER);
+    color(GLOW);
+    cursor(10, 22);
+    text("NIGHT ");
+    num(g_w_night + 1);
+    text(" OF 8: ");
+    w_night_name(g_w_night);
+    color(FROST);
+    for (let mut l: i64 = 0; l < 4; l += 1) {
+        cursor(10, 33 + l * 8);
+        w_brief_line(g_w_night, l);
+    }
+    // the builds this night teaches
+    color(AMBER);
+    cursor(10, 68);
+    text("NEW BUILDS:");
+    let mut x: i64 = 62;
+    let mut any: bool = false;
+    for (let mut k: i64 = 1; k <= 8; k += 1) {
+        if (BD_NIGHT[k] == g_w_night + 1) { spr(BD_SPR[k], x, 62, 0); x += 17; any = true; }
+    }
+    if (!any) { color(FOG); cursor(62, 68); text("NONE: USE YOUR KIT"); }
+    // the foes
+    color(AMBER);
+    cursor(10, 86);
+    text("THEY COME:");
+    let mut fx: i64 = 10;
+    for (let mut k: i64 = 1; k <= 6; k += 1) {
+        let n: i64 = w_count_kind(k);
+        if (n == 0) { continue; }
+        let h: i64 = (k == E_SIEGE) ? 16 : 12;
+        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 97, 0);
+        color(FROST);
+        cursor(fx + 2, 114);
+        text("X");
+        num(n);
+        fx += (k == E_SIEGE) ? 28 : ((k == E_MOP) ? 20 : 17);
+    }
+    color(GLOW);
+    cursor(10, 127);
+    text("A: PLAN THE DEFENCE");
+}
+
+// ---- dawn ----
+fn w_draw_dawn() {
+    ui_panel(14, 24, 132, 96, g_w_win == 1 ? GLOW : FLAME);
+    if (g_w_win == 1) {
+        ui_text_c("THE LANTERN HOLDS", 30, GLOW);
+        ui_text_c("DAWN OF NIGHT", 41, FROST);
+        cursor(ui_cx(textw("DAWN OF NIGHT")) + textw("DAWN OF NIGHT") + 4, 41);
+        color(FROST);
+        num(g_w_night + 1);
+        for (let mut i: i64 = 0; i < 3; i += 1) { spr(i < g_w_stars ? 47 : 48, 60 + i * 14, 54, 0); }
+        color(FROST);
+        cursor(26, 68);
+        text("GLOW LEFT ");
+        num(g_w_glow);
+        text("  GLIMMERS ");
+        num(g_w_gold);
+        cursor(26, 78);
+        text("SCORE ");
+        color(GLOW);
+        num(g_w_score);
+        if (g_w_newbest) { color(AMBER); text("  NEW BEST"); }
+        else { color(FOG); text("  BEST "); num(g_w_best); }
+        color(AMBER);
+        cursor(26, 90);
+        if (g_w_night + 1 == NIGHTS) { text("THE WALL HAS HELD."); }
+        else { text("NEXT: NIGHT "); num(g_w_night + 2); }
+        color(GLOW);
+        cursor(26, 104);
+        text("A: ");
+        if (g_w_night + 1 == NIGHTS) { text("ONWARD"); } else { text("NEXT NIGHT"); }
+        color(FOG);
+        text("  B: LIST");
+    } else {
+        ui_text_c("THE LANTERN WENT DARK", 30, FLAME);
+        ui_text_c("THE GLOAM GOT THROUGH", 41, FROST);
+        color(AMBER);
+        cursor(22, 56);
+        w_lost_hint(w_worst_leak());
+        color(FOG);
+        cursor(22, 68);
+        text("NOTHING IS LOST: TRY IT AGAIN.");
+        cursor(22, 78);
+        text("YOUR BOARD IS ONE KEY AWAY:");
+        color(FROST);
+        cursor(22, 88);
+        text("SELECT ON THE NEXT DUSK REBUILDS IT");
+        color(GLOW);
+        cursor(26, 104);
+        text("A: TRY AGAIN");
+        color(FOG);
+        text("  B: LIST");
+    }
+}
+
+// the kind that leaked most (ties go to the more dangerous kind)
+fn w_worst_leak() -> i64 {
+    let lb: i64[] = g_w_leak_by[..];
+    let mut best: i64 = E_DUST;
+    let mut bv: i64 = -1;
+    for (let mut k: i64 = 1; k <= 6; k += 1) {
+        if (lb[k] * EN_LEAK[k] >= bv && lb[k] > 0) { bv = lb[k] * EN_LEAK[k]; best = k; }
+    }
+    return best;
+}
+
+fn w_draw_overlay() {
+    camera(0, 0);
+    light(100);
+    if (g_w_brief) { w_draw_brief(); return; }
+    if (g_w_ph == PH_DAWN) { w_draw_dawn(); return; }
+    if (g_w_ui == UI_WHEEL) { w_draw_wheel(); }
+    else if (g_w_ui == UI_CARD) { w_draw_card(); }
+    else if (g_w_ui == UI_START) { w_draw_start_menu(); }
+    else if (g_w_ui == UI_PAUSE) { w_draw_pause_menu(); }
+}

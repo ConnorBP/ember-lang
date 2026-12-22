@@ -1,0 +1,112 @@
+// LANTERN WALL - the save: version 1, slots 0..30 plus the checksum in slot 31. The cart keeps a mirror of the block in g_sv,
+// loads and validates it at boot, and writes it only on events (never every tick, never at boot). Slots 32..53 are free for
+// remixers, 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
+
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) { v[i] = 0; }
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT;
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 7;
+    if ((v[SAV_NIGHTS] & 15) > NIGHTS) { v[SAV_NIGHTS] = (v[SAV_NIGHTS] & ~15) | NIGHTS; }
+    v[SAV_NIGHTS] = v[SAV_NIGHTS] & 0xFF;
+    v[SAV_STARS] = v[SAV_STARS] & 0xFFFF;
+    for (let mut i: i64 = 0; i < NIGHTS; i += 1) { sv_cap(v, SAV_BEST + i, 99999); }
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 15;
+    sv_cap(v, SAV_TIME, TIME_CAP);
+    sv_cap(v, SAV_LOST, 9999);
+    for (let mut i: i64 = SAV_LOST + 1; i < SAV_SUM; i += 1) { v[i] = 0; }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    let mut neg: bool = false;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(i);
+        any |= v[i];
+        if (v[i] < 0) { neg = true; }
+    }
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+// the one place the block is written: every event (a night result, a perk, an option) calls this
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) { save(i, v[i]); }
+    g_sv_status = SV_VALID;
+}
+
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 0, 1) == 1;
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+}
+
+fn sv_volume() -> i64 { return sv_field(SAV_OPTIONS, 0, 15); }
+fn sv_cleared() -> i64 { return sv_field(SAV_NIGHTS, 0, 15); }
+fn sv_perk(p: i64) -> bool { return sv_field(SAV_NIGHTS, 4 + p, 1) == 1; }
+fn sv_stars_of(n: i64) -> i64 { return sv_field(SAV_STARS, n * 2, 3); }
+
+fn sv_stars_total() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NIGHTS; i += 1) { s += sv_stars_of(i); }
+    return s;
+}
+
+fn sv_stars_spent() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut p: i64 = 0; p < 4; p += 1) { if (sv_perk(p)) { s += PERK_COST[p]; } }
+    return s;
+}
+
+// the total score: the sum of the best of every night
+fn sv_total_score() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NIGHTS; i += 1) { s += g_sv[SAV_BEST + i]; }
+    return s;
+}
