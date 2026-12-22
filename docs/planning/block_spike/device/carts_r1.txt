@@ -1,0 +1,9 @@
+bs_a160_d16_k144_s32
+bs_a160h_d16_k72_s32
+bs_a80_d16_k24_s16
+bs_a80_d24_k36_s16
+bs_b160_d16_k9_s4
+bs_b160_d24_k14_s4
+bs_b80_d16_k2_s4
+bs_b80_d16_k5_s4
+bs_b80_d24_k7_s4

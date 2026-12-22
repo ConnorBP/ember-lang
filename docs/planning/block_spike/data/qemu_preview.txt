@@ -1,0 +1,9 @@
+a80_d16_k24_s16 P1=120 fnv=3f8ae8ea max_units=704660 rc=0
+a80_d24_k36_s16 P1=180 fnv=a5489812 max_units=636103 rc=0
+a160h_d16_k72_s32 P1=216 fnv=95ddefab max_units=501981 rc=0
+a160_d16_k144_s32 P1=432 fnv=3c4cc75b max_units=502205 rc=0
+b80_d16_k5_s4 P1=111 fnv=650871ff max_units=702648 rc=0
+b80_d24_k7_s4 P1=145 fnv=53973a64 max_units=881106 rc=0
+b160_d16_k9_s4 P1=179 fnv=b3b6eb7a max_units=772900 rc=0
+b160_d24_k14_s4 P1=264 fnv=bb7b39ae max_units=875239 rc=0
+b80_d16_k2_s4 P1=60  max_units=999912 rc=70

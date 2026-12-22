@@ -2448,7 +2448,7 @@ The spike reports ticks and units per frame at each resolution and view distance
   - C: a `vox_*` native in console/core, built only on the spike branch to measure it, never merged.
 - **Test world:** 64 x 32 x 64 blocks, with a cave, an overhang, an original 16-colour block palette, a crosshair and a scripted flythrough.
 - **Pass bar:** units at most 1M a tick (p99 at most 500k), p99 at most 8.3 ms a tick on the ANS13 JIT, and p99 at most 4 ms on wasm. 60 fps, or 30 fps with the frame split over two ticks.
-- **Results:** `docs/planning/BLOCK_GAME_SPIKE_RESULTS.md`, with tables and renders.
+- **Results (2026-12-21):** `docs/planning/block_spike/RESULTS.md`, with tables and renders. Cart-side renderers fail (A 2.5 fps, B 12 fps at 80x72; B at 30 fps traps). The native `vox_draw` prototype passes on the web (60 fps at 160x144 d16, 2.9 ms p99 on wasm). Device runs pending; the user decides the console API change.
 
 **Then, the usual cart plan:** world generation (terrain, caves, ores, water), the block and item set, mining and placing with a readable 16-colour block palette and a crosshair, crafting, a day and night cycle with creatures at night, health and hunger or a lighter survival layer, saves (chunk deltas within the console's save size), music and sound, a 24x24 icon, the bootloader, catalog and Market link, a global `lb_*` scoreboard if a scored mode fits, and full web, native and QEMU verification. The user's bar applies: every system must give real decisions, not filler (see the Steamworks feedback).
 

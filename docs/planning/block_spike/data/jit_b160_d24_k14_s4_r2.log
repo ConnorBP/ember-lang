@@ -1,0 +1,8 @@
+load 31.06
+backend: jit-x64
+load rc=0 build=1 entry_units=6421056
+dump t=264 fnv=bb7b39ae
+TIMING ticks=5402 mean_ms=0.2719 p50_ms=0.0828 p99_ms=8.1747 max_ms=24.1471 over16_7=2
+TIMING2 p999_ms=16.1513 over4=106
+ticks=5402 max_units=908986 avg_units=489690 audio=0 saves0=0 fnv=ab24a005
+rc=0

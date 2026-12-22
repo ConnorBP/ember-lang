@@ -1,0 +1,8 @@
+load 26.93
+backend: jit-x64
+load rc=0 build=1 entry_units=6421056
+TRAP t27 trap	530	13	@on_tick: budget exceeded
+TIMING ticks=27 mean_ms=0.0584 p50_ms=0.0538 p99_ms=0.1778 max_ms=0.1778 over16_7=0
+TIMING2 p999_ms=0.1778 over4=0
+ticks=27 max_units=999912 avg_units=647241 audio=0 saves0=0 fnv=fe2a7ca1
+rc=70
