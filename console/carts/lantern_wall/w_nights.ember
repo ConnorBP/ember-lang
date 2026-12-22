@@ -67,14 +67,14 @@ fn w_night4() {
 
 // night 5: armour from one stair, hoppers from another, a kite flock over both
 fn w_night5() {
-    ws(1, 60, 0, E_THIM, 3, 140);
-    ws(1, 60, 2, E_POT, 6, 60);
-    ws(2, 900, 1, E_KITE, 8, 50);
-    ws(3, 1600, 0, E_POT, 5, 50);
-    ws(3, 1600, 2, E_THIM, 3, 120);
-    ws(3, 1600, 1, E_DUST, 8, 40);
-    ws(4, 2600, 1, E_KITE, 6, 45);
-    ws(4, 2600, 0, E_THIM, 2, 100);
+    ws(1, 60, 0, E_THIM, 2, 161);
+    ws(1, 60, 2, E_POT, 5, 69);
+    ws(2, 900, 1, E_KITE, 6, 57);
+    ws(3, 1600, 0, E_POT, 4, 57);
+    ws(3, 1600, 2, E_THIM, 2, 138);
+    ws(3, 1600, 1, E_DUST, 6, 46);
+    ws(4, 2600, 1, E_KITE, 5, 52);
+    ws(4, 2600, 0, E_THIM, 2, 115);
 }
 
 // night 6, the moat court: open ground, towers and hedges are the maze, mop rams bash hedges

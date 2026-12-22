@@ -161,7 +161,7 @@ class Sess {
   tick(mask) {
     const rc = this.M._ec_tick(mask || 0);
     if (rc !== 0) throw new Error('tick rc ' + rc + ' ' + this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()));
-    this.units.push(this.M._ec_stat(1));
+    if (!this.rawOp) this.units.push(this.M._ec_stat(1));
     const text = this.M.UTF8ToString(this.M._ec_log_ptr(), this.M._ec_log_len());
     this.M._ec_log_clear();
     const nums = [];

@@ -20,7 +20,11 @@ function runNight(S, n, plan, opts) {
   const o = opts || {};
   S.setupNight(n, false); S.idle(1);
   if (o.scale && o.scale !== 100) S.scale(o.scale);
-  if (o.perks) for (const p of o.perks) S.setPerk && S.setPerk(p);
+  return playPlan(S, plan);
+}
+
+// the night is already set up at Dusk (by setupNight or by the real menus): build, begin, and keep building as glimmers allow
+function playPlan(S, plan) {
   const out = { built: [], refused: [] };
   for (const it of plan.dusk || []) { const r = S.build(it[0], it[1], it[2] || 1, it[3] || 0); if (r) out.refused.push([it, r]); else out.built.push(it); }
   S.beginNight();
@@ -33,15 +37,15 @@ function runNight(S, n, plan, opts) {
       const it = later[0];
       const have = out.built.find((b) => b[0] === it[0]);
       const r = have ? S.upgrade(it[0]) : S.build(it[0], it[1], it[2] || 1, it[3] || 0, true);
-      if (r === 0) { if (!have) out.built.push(it); if (have && (have[2] || 1) + 1 < (it[2] || 1)) { have[2] = (have[2] || 1) + 1; } else { later.shift(); } } else if (r === 1) break; else { later.shift(); out.refused.push([it, r]); }
+      if (r === 0) { if (!have) out.built.push(it); if (have && (have[2] || 1) + 1 < (it[2] || 1)) { have[2] = (have[2] || 1) + 1; } else { later.shift(); } } else if (r === 1) break; else { later.shift(); }
     }
   }
   const s = S.st(0);
-  out.win = s.win === 1; out.glow = s.glow; out.gold = s.gold; out.t = s.t; out.kills = s.kills; out.win2 = s.win;
+  out.win = s.win === 1; out.glow = s.glow; out.gold = s.gold; out.t = s.t; out.kills = s.kills; out.win2 = s.win; out.steps = guard * 30;
   return out;
 }
 
-module.exports = { KIND, cell, openCart, runNight };
+module.exports = { KIND, cell, openCart, runNight, playPlan };
 
 // ---- single-strategy controls (plan 4.6): every one of these must lose the nights it is meant to lose ----
 const c10 = cell;
