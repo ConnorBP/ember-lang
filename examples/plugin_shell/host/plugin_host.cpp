@@ -24,7 +24,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include "filter_test_iface.hpp"
 #include <functional>
 #include <map>
 #include <mutex>
@@ -53,6 +55,7 @@
 #endif
 
 using namespace Steinberg;
+using fp::ICinderTest;
 using namespace Steinberg::Vst;
 
 // ---------------------------------------------------------------------------------------------------- reporting
@@ -362,6 +365,7 @@ struct Ctx {
     std::string path, scripts, golden, writeGolden, hashFile;
     bool map {false}, noView {false}, noRef {false}, quick {false};
     std::string shots;       // --shots DIR: the picture tour, saved to DIR
+    bool scriptsOnly {false};  // --scripts-only: scan, parameters and the own-script tests
     bool shotsOnly {false};  // --shots-only DIR: scan, parameters and the tour, nothing else
     int hold {0};            // --hold S: keep the process alive S seconds after the view test, for a heap inspector
     int cycles {0};          // --cycles N: open/close cycles of the view test (0 = default)
@@ -955,6 +959,7 @@ static void testSafety(Ctx& c) {
 }
 
 #include "host_ui.inc"
+#include "host_script.inc"
 
 // ---- the editor view
 static void testView(Ctx& c) {
@@ -1230,6 +1235,7 @@ int main(int argc, char** argv) {
         else if (a == "--map") c.map = true;
         else if (a == "--shots") c.shots = next();
         else if (a == "--shots-only") { c.shots = next(); c.shotsOnly = true; }
+        else if (a == "--scripts-only") c.scriptsOnly = true;
         else if (a == "--no-view") c.noView = true;
         else if (a == "--no-ref") c.noRef = true;
         else if (a == "--quick") c.quick = true;
@@ -1243,7 +1249,8 @@ int main(int argc, char** argv) {
     testScan(c);
     if (!c.factory || c.cls.cid[0] == 0 && c.cls.cid[1] == 0 && c.cls.cid[15] == 0) { std::printf("plugin_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
     testParams(c);
-    if (c.shotsOnly && !c.infos.empty()) testShots(c);
+    if (c.scriptsOnly && !c.infos.empty()) testScripts(c);
+    else if (c.shotsOnly && !c.infos.empty()) testShots(c);
     else if (!c.infos.empty()) {
         testAudio(c);
         testBlocksInvariance(c);
@@ -1255,6 +1262,7 @@ int main(int argc, char** argv) {
         testThreads(c);
         testLeaks(c);
         testView(c);
+        testScripts(c);
         testShots(c);
     }
     writeHashes(c);

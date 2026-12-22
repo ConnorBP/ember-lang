@@ -3,6 +3,8 @@
 #include "vst3_view_abi.hpp"
 
 #include "filter_curve.hpp"
+#include "filter_test_iface.hpp"
+#include "script_host.hpp"
 #include "filter_engine.hpp"
 #include "filter_params.hpp"
 #include "filter_screen.hpp"
@@ -35,9 +37,10 @@ void toU16(String128 dst, const std::string& s) { copyAsciiToString128(dst, s.c_
 std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() < 127) r.push_back(char(*s++ & 0x7F)); return r; }
 }
 
-class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort {
+class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort, public ICinderTest {
 public:
     Plugin() {
+        engine_.setScriptHost(&scripts_);
         const auto& l = params();
         for (std::size_t i = 0; i < l.size(); ++i) { value_[i].store(l[i].defNorm()); applied_[i] = l[i].defNorm(); engine_.setNormalized(i, l[i].defNorm()); }
     }
@@ -50,6 +53,7 @@ public:
         else if (iidEqual(iid, IAudioProcessor::iid.data)) r = static_cast<IAudioProcessor*>(this);
         else if (iidEqual(iid, IEditController::iid.data)) r = static_cast<IEditController*>(this);
         else if (iidEqual(iid, IProcessContextRequirements::iid.data)) r = static_cast<IProcessContextRequirements*>(this);
+        else if (iidEqual(iid, ICinderTest::iid.data)) r = static_cast<ICinderTest*>(this);
         if (!r) { *obj = nullptr; return kNoInterface; }
         addRef();
         *obj = r;
@@ -60,7 +64,7 @@ public:
 
     // ---- IPluginBase
     tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
-    tresult PLUGIN_API terminate() override { engine_.deactivate(); handler_ = nullptr; return kResultOk; }
+    tresult PLUGIN_API terminate() override { engine_.deactivate(); scripts_.shutdown(); handler_ = nullptr; return kResultOk; }
 
     // ---- IComponent
     tresult PLUGIN_API getControllerClassId(TUID) override { return kNotImplemented; }
@@ -80,7 +84,9 @@ public:
         if (state) {
             const auto& l = params();
             for (std::size_t i = 0; i < l.size(); ++i) { applied_[i] = value_[i].load(); engine_.setNormalized(i, applied_[i]); }
+            scripts_.setRate(sampleRate_);
             engine_.activate(sampleRate_, channels_);
+            for (int sl = 0; sl < kSlots; ++sl) if (scripts_.ready(sl)) scripts_.republish(sl);
             active_.store(true, std::memory_order_release);
         } else {
             active_.store(false, std::memory_order_release);
@@ -96,6 +102,10 @@ public:
         for (std::size_t i = 0; i < l.size(); ++i) d.values.push_back({l[i].id, value_[i].load(std::memory_order_relaxed)});
         d.unknown = unknownChunks_;
         { std::lock_guard<std::mutex> g(uiMutex_); d.presetName = presetName_; }
+        for (int sl = 0; sl < kSlots; ++sl) {
+            StateData::Script sc; sc.path = scripts_.path(sl); sc.source = scripts_.projectSource(sl);
+            d.scripts.push_back(std::move(sc));
+        }
         d.haveWindow = true; d.page = std::uint8_t(ui_.page); d.slot = std::uint8_t(ui_.slot); d.bootOff = ui_.bootOff ? 1 : 0;
         const auto bytes = saveState(d);
         int32 written = 0;
@@ -223,7 +233,72 @@ public:
         const int q = int(std::lround(params()[paramIndex(kQuality)].toPlain(value_[paramIndex(kQuality)].load(std::memory_order_relaxed))));
         const bool eco = q == kQualityEco || (q == kQualityAuto && sampleRate_ >= 80000.0);
         if (pos >= kFilterHowl && pos <= kFilterSquelch) return probe_.measureBuiltin(pos, sp, eco, sampleRate_, out);
+        if (pos == kFilterMyScript) return scripts_.measure(slot, sp, eco, sampleRate_, out);
         return false;
+    }
+    // A script that has just gone live from a file starts with its own default knob positions (not zero).
+    void pollScripts() {
+        for (int sl = 0; sl < kSlots; ++sl) {
+            if (!scripts_.takeDefaultsDue(sl)) continue;
+            for (const auto& p : scripts_.info(sl).params) {
+                if (p.knob < 0 || p.knob >= int(kKnobCount)) continue;
+                const double lo = p.lo, hi = p.hi, def = std::min(std::max(p.def, lo), hi);
+                const double t = (p.units == "Hz" && lo > 0) ? std::log(def / lo) / std::log(hi / lo) : (hi > lo ? (def - lo) / (hi - lo) : 0.0);
+                const std::size_t i = paramIndex(slotId(sl, kKnob1 + std::uint32_t(p.knob)));
+                if (i >= params().size()) continue;
+                begin(i); set(i, std::min(std::max(t, 0.0), 1.0)); end(i);
+            }
+        }
+    }
+    ScriptInfo scriptInfo(int slot) override { pollScripts(); return scripts_.info(slot); }
+    std::uint64_t scriptStamp(int slot) override { return scripts_.stamp(slot); }
+    void scriptAction(ScriptAction a, int slot) override {
+        const int pos = int(std::lround(params()[paramIndex(slotId(slot, 0))].toPlain(value_[paramIndex(slotId(slot, 0))].load())));
+        const std::string name = pos >= kFilterHowl && pos <= kFilterSquelch && filterInfo(pos) ? std::string(filterInfo(pos)->name) : std::string("script");
+        switch (a) {
+        case ScriptAction::EditCopy: {
+            std::string src = pos == kFilterMyScript ? scripts_.projectSource(slot) : (filterInfo(pos) && filterInfo(pos)->source ? std::string(filterInfo(pos)->source, filterInfo(pos)->source_size) : std::string());
+            const std::string p = scripts_.editCopy(slot, folder(), name, src);
+            if (!p.empty()) pickScript(slot);
+            break;
+        }
+        case ScriptAction::NewFromTemplate: if (!scripts_.newFromTemplate(slot, folder()).empty()) pickScript(slot); break;
+        case ScriptAction::OpenInEditor: scripts_.openInEditor(slot); break;
+        case ScriptAction::UseFile: scripts_.useFile(slot); break;
+        case ScriptAction::KeepThis: scripts_.keepThis(slot); break;
+        }
+    }
+    // the filter chooser of a slot goes to MY SCRIPT (an edit by the player: host gets begin/perform/end)
+    void pickScript(int slot) {
+        const std::size_t i = paramIndex(slotId(slot, 0));
+        begin(i); set(i, params()[i].toNorm(kFilterMyScript)); end(i);
+    }
+
+    // ---- ICinderTest
+    tresult PLUGIN_API setFolder(const char* f) override { std::lock_guard<std::mutex> g(uiMutex_); folderOverride_ = f ? f : ""; return kResultOk; }
+    tresult PLUGIN_API setLauncherLog(const char* f) override { scripts_.setLauncherLog(f ? f : ""); return kResultOk; }
+    tresult PLUGIN_API setPollMs(int32 ms) override { scripts_.setPollMs(ms); return kResultOk; }
+    tresult PLUGIN_API attachScript(int32 slot, const char* path) override { scripts_.attach(slot, path ? path : "", ""); pickScript(slot); return kResultOk; }
+    tresult PLUGIN_API doAction(int32 a, int32 slot) override { scriptAction(static_cast<ScriptAction>(a), slot); return kResultOk; }
+    tresult PLUGIN_API waitScripts(int32 ms) override { return scripts_.waitIdle(ms) ? kResultOk : kResultFalse; }
+    int32 PLUGIN_API scriptState(int32 slot) override { pollScripts(); return int32(scripts_.info(slot).state); }
+    int64 PLUGIN_API scriptVersion(int32 slot) override { return int64(scripts_.info(slot).version); }
+    int32 PLUGIN_API scriptErrorLine(int32 slot) override { return scripts_.info(slot).errorLine; }
+    tresult PLUGIN_API scriptMessage(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.info(slot).message, out, cap); }
+    tresult PLUGIN_API scriptPath(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.path(slot), out, cap); }
+    double PLUGIN_API scriptCost(int32 slot) override { return scripts_.info(slot).costUnits; }
+    int32 PLUGIN_API scriptLatency(int32 slot) override { return slot >= 0 && slot < kSlots ? engine_.scriptLatency(slot) : 0; }
+    int64 PLUGIN_API scriptCompiles() override { return int64(scripts_.counters().compiles); }
+    int64 PLUGIN_API scriptRetired() override { return int64(scripts_.counters().retired); }
+    int64 PLUGIN_API scriptRejected() override { return int64(scripts_.counters().rejected); }
+    int64 PLUGIN_API engineTraps() override { return int64(engine_.trapCount()); }
+    tresult PLUGIN_API scriptSource(int32 slot, char* out, int32 cap) override { return copyOut(scripts_.projectSource(slot), out, cap); }
+    int32 PLUGIN_API ownScriptWorkerRunning() override { return scripts_.workerRunning() ? 1 : 0; }
+    static tresult copyOut(const std::string& s, char* out, int32 cap) {
+        if (!out || cap <= 0) return kInvalidArgument;
+        const std::size_t n = std::min<std::size_t>(s.size(), std::size_t(cap - 1));
+        std::memcpy(out, s.data(), n); out[n] = 0;
+        return s.size() > n ? kResultFalse : kResultOk;
     }
     std::string presetName() override { std::lock_guard<std::mutex> g(uiMutex_); return presetName_; }
     void setPresetName(const std::string& n) override { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = n; }
@@ -236,6 +311,7 @@ public:
     // where the player's presets and scripts live: Documents\Cinderbox on Windows, ~/Music/Cinderbox elsewhere. Nothing is
     // created until something is saved.
     std::string folder() {
+        { std::lock_guard<std::mutex> g(uiMutex_); if (!folderOverride_.empty()) return folderOverride_; }
         if (const char* e = std::getenv("CINDERBOX_FOLDER")) if (*e) return e;
 #if defined(_WIN32)
         const char* h = std::getenv("USERPROFILE");
@@ -267,6 +343,9 @@ private:
         }
         unknownChunks_ = d.unknown;
         { std::lock_guard<std::mutex> g(uiMutex_); presetName_ = d.presetName; }
+        for (int sl = 0; sl < kSlots && sl < int(d.scripts.size()); ++sl)
+            if (!d.scripts[std::size_t(sl)].path.empty() || !d.scripts[std::size_t(sl)].source.empty())
+                scripts_.attach(sl, d.scripts[std::size_t(sl)].path, d.scripts[std::size_t(sl)].source);
         if (d.haveWindow) { ui_.page = d.page; ui_.slot = d.slot; ui_.bootOff = d.bootOff != 0; }
         return kResultOk;
     }
@@ -284,7 +363,8 @@ private:
     std::atomic<bool> editing_[64] {};
     CurveProbe probe_;
     std::mutex uiMutex_;
-    std::string presetName_;
+    std::string presetName_, folderOverride_;
+    ScriptHost scripts_;
     UiSettings ui_;
     double sampleRate_ {48000.0};
     int32 maxBlock_ {4096};

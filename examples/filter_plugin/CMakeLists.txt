@@ -63,10 +63,10 @@ set(FP_INCLUDES ${SHELL_DIR} ${CMAKE_SOURCE_DIR}/examples/vst3_wrapper ${CMAKE_S
 
 # ---- the plugin: Cinderbox.vst3 ----
 add_library(cinderbox MODULE
-    filter_plugin.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp ${FP_SHELL_SOURCES})
+    filter_plugin.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp script_host.cpp ${FP_SHELL_SOURCES})
 target_include_directories(cinderbox PRIVATE ${FP_INCLUDES})
 target_compile_features(cinderbox PRIVATE cxx_std_17)
-target_link_libraries(cinderbox PRIVATE fp_aot Threads::Threads)
+target_link_libraries(cinderbox PRIVATE fp_aot ember_vst3_processor ember_frontend Threads::Threads)
 set_target_properties(cinderbox PROPERTIES PREFIX "" OUTPUT_NAME "Cinderbox" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 set(FP_VST3_ROOT ${CMAKE_BINARY_DIR}/VST3)
 if(WIN32)
@@ -102,10 +102,10 @@ target_link_libraries(fp_unit PRIVATE fp_aot)
 add_test(NAME fp_unit COMMAND fp_unit)
 
 # the factory presets through the engine: loudness, stability, distinctness, the player's preset files
-add_executable(fp_preset_test tests/preset_test.cpp filter_engine.cpp filter_params.cpp filter_presets.cpp)
+add_executable(fp_preset_test tests/preset_test.cpp filter_engine.cpp filter_params.cpp filter_presets.cpp script_host.cpp filter_curve.cpp)
 target_include_directories(fp_preset_test PRIVATE ${FP_INCLUDES})
 target_compile_features(fp_preset_test PRIVATE cxx_std_17)
-target_link_libraries(fp_preset_test PRIVATE fp_aot Threads::Threads)
+target_link_libraries(fp_preset_test PRIVATE fp_aot ember_vst3_processor ember_frontend Threads::Threads)
 add_test(NAME fp_presets COMMAND fp_preset_test)
 set_tests_properties(fp_presets PROPERTIES TIMEOUT 300)
 

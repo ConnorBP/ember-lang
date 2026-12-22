@@ -2,6 +2,7 @@
 
 #include "denormal_guard.hpp"
 #include "ext_audio.hpp"
+#include "script_host.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,10 +46,12 @@ double dbToLin(double db) { return std::pow(10.0, db / 20.0); }
 struct Engine::Impl {
     struct Bank {
         std::unique_ptr<aot::Instance> inst;
+        ScriptRunner* runner {nullptr};      // bank 5 only: the player's script, owned here, given back to the host when replaced
         std::array<float, 32> pv {};
         int type {0};
         bool eco {false};
         bool broken {false};
+        std::uint64_t runnerVer {0};
         int pad {kSlotLatency};
         Ring<float> ring32;
         Ring<double> ring64;
@@ -56,7 +59,7 @@ struct Engine::Impl {
     };
     enum class Phase { Steady, Warm, Fade };
     struct Slot {
-        Bank banks[5][2];
+        Bank banks[6][2];
         int curType {0}, curBank {0};
         bool curEco {false};
         Phase phase {Phase::Steady};
@@ -101,11 +104,11 @@ bool Engine::activate(double sampleRate, int channels) {
     for (int s = 0; s < kSlots; ++s) {
         Impl::Slot& sl = m.slot[s];
         sl.phase = Impl::Phase::Steady;
-        for (int t = 0; t < 5; ++t)
+        for (int t = 0; t < 6; ++t)
             for (int b = 0; b < 2; ++b) {
                 Impl::Bank& bk = sl.banks[t][b];
                 bk.type = t; bk.broken = false; bk.pad = kSlotLatency; bk.clearRings();
-                if (t > 0) {
+                if (t > 0 && t < 5) {
                     bk.inst = std::make_unique<aot::Instance>(*filterInfo(t));
                     if (!bk.inst->ok()) { deactivate(); return false; }
                 }
@@ -129,7 +132,11 @@ void Engine::deactivate() {
     active_ = false;
     Impl& m = *impl_;
     for (int s = 0; s < kSlots; ++s)
-        for (int t = 0; t < 5; ++t) for (int b = 0; b < 2; ++b) m.slot[s].banks[t][b].inst.reset();
+        for (int t = 0; t < 6; ++t) for (int b = 0; b < 2; ++b) {
+            Impl::Bank& bk = m.slot[s].banks[t][b];
+            bk.inst.reset();
+            if (bk.runner) { if (host_) host_->giveBack(s, bk.runner); bk.runner = nullptr; }
+        }
     asleep_.store(false);
 }
 
@@ -155,7 +162,8 @@ void Engine::setNormalized(std::size_t index, double norm) noexcept {
         const std::size_t base = paramIndex(slotId(s, 0));
         for (std::size_t k = 0; k < kSlotParamCount; ++k) m.slot[s].plain[k] = plain_[base + k];
         int t = int(m.slot[s].plain[0]);
-        if (t < 0 || t > kFilterSquelch) t = 0;           // "My script" and the reserved positions: nothing yet
+        if (t == kFilterMyScript) t = 5;                  // the player's script (bank 5)
+        else if (t < 0 || t > kFilterSquelch) t = 0;      // the reserved positions: nothing
         m.desiredType[s] = t;
         m.desiredEco[s] = eco;
     }
@@ -178,6 +186,46 @@ template <class T> bool callFilter(aot::Instance& i, ember::ext_audio::AudioCont
 template <> bool callFilter<float>(aot::Instance& i, ember::ext_audio::AudioContext& c, int n) { return i.process32(c, n, kBudget); }
 template <> bool callFilter<double>(aot::Instance& i, ember::ext_audio::AudioContext& c, int n) { return i.process64(c, n, kBudget); }
 } // namespace
+
+// One call of the player's script: a copy of the input in its own buffers (the script works in place), the call under its
+// budget, then a check of what came out. A number that is not finite, or beyond +-4, stops the script.
+template <class T>
+static bool runScript(ScriptRunner& r, const double*, const T* const* ip, T* const* fo, int n, int nch, std::int64_t rate, float* pv) {
+    static_assert(sizeof(T) == 4 || sizeof(T) == 8, "");
+    ember::ext_audio::AudioContext c;
+    c.sample_rate = rate; c.block_size = n; c.num_input_channels = nch; c.num_output_channels = nch;
+    c.parameter_count = std::int64_t(r.params().size()); c.parameter_values_ptr = reinterpret_cast<std::int64_t>(pv);
+    c.sample_precision = 32;
+    const bool wide = sizeof(T) == 8 && r.hasF64();
+    float* fp[2] = {nullptr, nullptr};
+    const void* inp[2];
+    void* outp[2];
+    if (sizeof(T) == 8 && !wide) {
+        if (r.conv.size() < std::size_t(2) * std::size_t(n)) return false;   // never allocates here: sized for kChunk
+        for (int ch = 0; ch < nch; ++ch) {
+            fp[ch] = r.conv.data() + std::size_t(ch) * std::size_t(n);
+            for (int i = 0; i < n; ++i) fp[ch][i] = float(ip[ch][i]);
+        }
+        inp[0] = fp[0]; inp[1] = fp[1]; outp[0] = fp[0]; outp[1] = fp[1];
+    } else {
+        for (int ch = 0; ch < nch; ++ch) { for (int i = 0; i < n; ++i) fo[ch][i] = ip[ch][i]; inp[ch] = fo[ch]; outp[ch] = fo[ch]; }
+        if (nch == 1) { inp[1] = inp[0]; outp[1] = outp[0]; }
+    }
+    if (nch == 1) { inp[1] = inp[0]; outp[1] = outp[0]; }
+    c.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp); c.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
+    c.sample_precision = wide ? 64 : 32;
+    const bool ok = wide ? r.process64(c, n) : r.process32(c, n);
+    if (!ok) return false;
+    for (int ch = 0; ch < nch; ++ch) {
+        for (int i = 0; i < n; ++i) {
+            double y = (sizeof(T) == 8 && !wide) ? double(fp[ch][i]) : double(fo[ch][i]);
+            if (!(y == y) || std::fabs(y) > 1.0e6) return false;
+            if (y > 4.0) y = 4.0; else if (y < -4.0) y = -4.0;
+            fo[ch][i] = T(y);
+        }
+    }
+    return true;
+}
 
 // Delay `in` by `d` samples through the ring (d may be 0); in and out may be the same buffer.
 template <class T>
@@ -239,21 +287,56 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
             Impl::Slot& sl = m.slot[s];
             T* so[2] = {slotOut[s][0], slotOut[s][1]};
             // a new choice starts only when no fade is running
-            if (sl.phase == Impl::Phase::Steady && (m.desiredType[s] != sl.curType || (sl.curType != 0 && m.desiredEco[s] != sl.curEco))) {
+            if (sl.phase == Impl::Phase::Steady) {
                 const int nt = m.desiredType[s];
-                int nb = 0;
-                if (nt == sl.curType) nb = 1 - sl.curBank;
-                Impl::Bank& bk = sl.banks[nt][nb];
-                bk.broken = false; bk.clearRings(); bk.eco = m.desiredEco[s];
-                bk.pad = nt == 0 ? kSlotLatency : (bk.eco ? kSlotLatency : 0);
-                if (bk.inst) bk.inst->reset();
-                sl.nextType = nt; sl.nextBank = nb; sl.nextEco = m.desiredEco[s];
-                sl.phase = Impl::Phase::Warm; sl.counter = m.warmN; sl.fadePos = 0;
+                const bool scriptNow = nt == 5 && host_ && host_->ready(s);
+                const bool newScript = scriptNow && (sl.curType != 5 || host_->version(s) != sl.banks[5][sl.curBank].runnerVer);
+                if (nt != sl.curType || (sl.curType != 0 && m.desiredEco[s] != sl.curEco) || newScript) {
+                    int nb = 0;
+                    if (nt == sl.curType) nb = 1 - sl.curBank;
+                    Impl::Bank& bk = sl.banks[nt][nb];
+                    bool go = true;
+                    if (nt == 5) {
+                        if (ScriptRunner* r = scriptNow ? host_->take(s) : nullptr) {
+                            if (bk.runner) host_->giveBack(s, bk.runner);
+                            bk.runner = r; bk.runnerVer = r->ver;
+                            bk.pad = std::max(0, kSlotLatency - std::min(r->lat, kMaxScriptLatency));
+                            scriptLat_[s].store(std::min(r->lat, kMaxScriptLatency), std::memory_order_relaxed);
+                        } else if (nt == sl.curType && !(m.desiredEco[s] != sl.curEco)) go = false;   // nothing new to swap in
+                    }
+                    if (go) {
+                        bk.broken = false; bk.clearRings(); bk.eco = m.desiredEco[s];
+                        if (nt != 5) bk.pad = nt == 0 ? kSlotLatency : (bk.eco ? kSlotLatency : 0);
+                        else if (!bk.runner) bk.pad = kSlotLatency;
+                        if (bk.inst) bk.inst->reset();
+                        if (bk.runner) bk.runner->reset();
+                        sl.nextType = nt; sl.nextBank = nb; sl.nextEco = m.desiredEco[s];
+                        sl.phase = Impl::Phase::Warm; sl.counter = m.warmN; sl.fadePos = 0;
+                    }
+                }
             }
             // run one bank over [off, off+len): the filter, then its padding delay
             auto runBank = [&](Impl::Bank& bk, const T* const* bin, T* const* bout, int off, int len) {
                 const T* ip[2] = {bin[0] + off, bin[nch > 1 ? 1 : 0] + off};
                 T* op[2] = {bout[0] + off, bout[nch > 1 ? 1 : 0] + off};
+                if (bk.type == 5) {
+                    if (!bk.runner || bk.broken) {
+                        delayThrough<T>(bankRing<T>(bk), kPadRing, bk.runner ? kSlotLatency : kSlotLatency, nch, ip, op, len);
+                        return;
+                    }
+                    ScriptRunner& r = *bk.runner;
+                    r.values(sl.plain.data(), bk.eco, bk.pv.data());
+                    T* fo[2] = {tc[0], tc[1]};
+                    if (!runScript<T>(r, sl.plain.data(), ip, fo, len, nch, std::int64_t(sr_), bk.pv.data())) {
+                        bk.broken = true; traps_.fetch_add(1, std::memory_order_relaxed);
+                        if (host_) host_->reportStopped(s, r.lastTrapText());
+                        delayThrough<T>(bankRing<T>(bk), kPadRing, kSlotLatency, nch, ip, op, len);
+                        return;
+                    }
+                    const T* fo2[2] = {fo[0], fo[1]};
+                    delayThrough<T>(bankRing<T>(bk), kPadRing, bk.pad, nch, fo2, op, len);
+                    return;
+                }
                 if (bk.type == 0 || bk.broken || !bk.inst) {
                     delayThrough<T>(bankRing<T>(bk), kPadRing, bk.type == 0 ? kSlotLatency : bk.pad, nch, ip, op, len);
                     return;

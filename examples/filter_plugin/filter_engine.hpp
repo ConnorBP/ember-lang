@@ -25,6 +25,8 @@
 
 namespace fp {
 
+class ScriptHost;
+
 inline constexpr int kSlotLatency = 35;
 inline constexpr int kFilterLatency = kSlots * kSlotLatency;                      // the two filter slots, and the dry path
 inline constexpr int kTotalLatency = kFilterLatency + shell::SafetyLimiter::kLatency;   // what the host is told
@@ -60,6 +62,9 @@ public:
     bool safetyTripped() const noexcept { return safety_.tripped(); }
     std::uint64_t nonFiniteCount() const noexcept { return safety_.nonFiniteCount(); }
     void safetyReset() noexcept { safety_.requestReset(); }
+    // the player's own scripts (filter position 63 plays the script of that slot). Set before activate(); may stay null.
+    void setScriptHost(ScriptHost* h) noexcept { host_ = h; }
+    int scriptLatency(int slot) const noexcept { return scriptLat_[slot].load(std::memory_order_relaxed); }
     int activeFilter(int slot) const noexcept { return shownType_[slot].load(std::memory_order_relaxed); }
 
     struct Impl;
@@ -76,6 +81,8 @@ private:
     std::array<std::atomic<int>, kSlots> shownType_ {};
     std::atomic<std::uint64_t> traps_ {0};
     std::atomic<bool> asleep_ {false};
+    ScriptHost* host_ {nullptr};
+    std::array<std::atomic<int>, kSlots> scriptLat_ {};
 };
 
 } // namespace fp
