@@ -4,6 +4,7 @@
 #pragma once
 #include "ast.hpp"
 #include "codegen.hpp"   // GlobalsBlock
+#include "sema.hpp"      // StructLayoutTable
 
 #include <cstdint>
 #include <string>
@@ -56,6 +57,6 @@ constexpr int64_t kShaderPixelCostHint = 600;
 constexpr int64_t kShaderFrameCostLimit = 120000000;
 
 // True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
-bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, GlslOut& out);
+bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out);
 
 }  // namespace ember::console

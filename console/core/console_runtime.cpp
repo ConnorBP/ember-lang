@@ -209,7 +209,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     ShadePrep sprep;
     {
         std::vector<ShaderDiag> sd;
-        shader_prepare(m->prog, sprep, sd);
+        shader_prepare(m->prog, sprep, sd, src);
         if (!sd.empty()) {
             for (const ShaderDiag& e : sd) d.add("sema", e.line, e.col, e.msg);
             return nullptr;
@@ -284,7 +284,7 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 
     if (sprep.active) {
         std::vector<ShaderDiag> er, wr;
-        const bool ok = shader_build(m->prog, m->slots, m->gb, sprep, m->shaders, er, wr);
+        const bool ok = shader_build(m->prog, m->slots, m->gb, m->layouts, sprep, m->shaders, er, wr);
         for (const ShaderDiag& w : wr) d.add("warn", w.line, w.col, w.msg);
         if (!ok) {
             for (const ShaderDiag& e : er) d.add("sema", e.line, e.col, e.msg);

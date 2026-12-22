@@ -86,7 +86,7 @@ struct FnState {
 
 class Writer {
 public:
-    Writer(const Program& p, const GlobalsBlock& gb, GlslOut& o) : prog_(p), gb_(gb), out_(o) {}
+    Writer(const Program& p, const GlobalsBlock& gb, const StructLayoutTable& lay, GlslOut& o) : prog_(p), gb_(gb), lay_(lay), out_(o) {}
 
     bool run(const FuncDecl& root) {
         root_ = &root;
@@ -130,6 +130,7 @@ public:
         }
         for (const ShaderUniform& u : out_.uniforms)
             g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
+        g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
         g += "void main() {\n";
         g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
@@ -148,7 +149,10 @@ public:
 private:
     const Program& prog_;
     const GlobalsBlock& gb_;
+    const StructLayoutTable& lay_;
     GlslOut& out_;
+    std::string struct_text_;                     // the GLSL structs, dependencies first
+    std::set<std::string> struct_done_;
     const FuncDecl* root_ = nullptr;
     std::map<int, FnState> fns_;
     std::vector<int> order_;
@@ -162,6 +166,7 @@ private:
     static std::string sanitize(const std::string& s) {
         std::string r;
         for (char c : s) r += (std::isalnum((unsigned char)c) || c == '_') ? c : '_';
+        for (size_t i; (i = r.find("__")) != std::string::npos;) r.replace(i, 2, "_u");   // GLSL reserves names with two underscores
         return r;
     }
 
@@ -189,8 +194,9 @@ private:
 
     std::string gl_type(const Type* t, const Loc& l) {
         if (!t) fail(l, "this value has no type the shader can use");
-        if (t->is_slice || t->array_len > 0 || !t->struct_name.empty() || t->is_lambda || t->is_fn_handle || t->is_gc_ref)
-            fail(l, "a shader can use numbers and bools only for now, not " + t->to_string());
+        if (t->is_slice || t->array_len > 0 || t->is_lambda || t->is_fn_handle || t->is_gc_ref)
+            fail(l, "a shader can use numbers, bools, vec2, vec3 and structs of them, not " + t->to_string());
+        if (!t->struct_name.empty()) return glsl_struct(t->struct_name, l);
         switch (t->prim) {
         case Prim::Bool: return "bool";
         case Prim::F32: return "float";
@@ -202,8 +208,28 @@ private:
         return "int";
     }
 
+    // a struct as a GLSL type: vec2 and vec3 are GLSL's own, every other struct is declared once, before the functions
+    static std::string sfield(const std::string& st, const std::string& f) { return (st == "vec2" || st == "vec3") ? f : "f_" + sanitize(f); }
+    std::string glsl_struct(const std::string& name, const Loc& l) {
+        if (name == "vec2" || name == "vec3") return name;
+        const std::string gn = "S_" + sanitize(name);
+        if (struct_done_.count(gn)) return gn;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == name) sd = &d;
+        if (!sd) fail(l, "unknown struct `" + name + "`");
+        std::string body;
+        for (const FieldDecl& f : sd->fields) {
+            const std::string ft = gl_type(f.ty.get(), l);
+            body += "  " + ft + " " + sfield(name, f.name) + ";\n";
+        }
+        struct_done_.insert(gn);
+        struct_text_ += "struct " + gn + " {\n" + body + "};\n";
+        return gn;
+    }
+
     static bool is_uns(const Type* t) { return t && (t->prim == Prim::U8 || t->prim == Prim::U16 || t->prim == Prim::U32 || t->prim == Prim::U64); }
     static bool is_flt(const Type* t) { return t && t->prim == Prim::F32 && t->struct_name.empty() && !t->is_slice && t->array_len == 0; }
+    static bool is_vecty(const Type* t) { return t && (t->struct_name == "vec2" || t->struct_name == "vec3"); }
     static bool is_bl(const Type* t) { return t && t->prim == Prim::Bool; }
 
     // ---- functions ----
@@ -245,7 +271,10 @@ private:
                 fail(fn.loc, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`");
         }
         s += block(fn.body, 1, is_root);
-        if (!rt.is_void()) s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";
+        if (!rt.is_void()) {
+            if (!rt.struct_name.empty()) s += "  " + gl_type(&rt, fn.loc) + " e_nothing; return e_nothing;\n";
+            else s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";
+        }
         s += "}\n";
         FnState st;
         st.fn = &fn;
@@ -291,9 +320,11 @@ private:
             if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
             const std::string gt = gl_type(t, x->loc);
             const std::string nm = "e_" + sanitize(x->name);
-            std::string init = x->init ? expr(*x->init) : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0")));
+            const bool is_struct = t && !t->struct_name.empty();
+            std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
             scopes_.back().insert(x->name);
             cost_ += kCostStep;
+            if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
             return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
         }
         if (auto* x = dynamic_cast<ExprStmt*>(&st)) return line + ind(d) + effect(*x->expr) + ";\n";
@@ -422,8 +453,25 @@ private:
     std::string assign(AssignExpr& a) {
         auto* id = dynamic_cast<Ident*>(a.target.get());
         if (!id) {
-            if (dynamic_cast<IndexExpr*>(a.target.get()) || dynamic_cast<FieldExpr*>(a.target.get()))
-                fail(a.loc, "a shader can only change its own plain variables for now");
+            if (auto* fe = dynamic_cast<FieldExpr*>(a.target.get())) {   // h.x = ..., p.pos.y += ... on a local struct
+                const Expr* root = fe;
+                while (auto* f2 = dynamic_cast<const FieldExpr*>(root)) root = f2->base.get();
+                auto* rid = dynamic_cast<const Ident*>(root);
+                if (!rid || !is_local(rid->name)) fail(a.loc, "a shader can only change its own variables, not a global: change it in tick, before `shade`");
+                const std::string lhs = expr(*a.target);
+                cost_ += kCostStep;
+                const std::string rhs = expr(*a.value);
+                if (!a.compound) return lhs + " = " + rhs;
+                switch (*a.compound) {
+                case BinExpr::Op::Add: return lhs + " += " + rhs;
+                case BinExpr::Op::Sub: return lhs + " -= " + rhs;
+                case BinExpr::Op::Mul: return lhs + " *= " + rhs;
+                case BinExpr::Op::Div: return lhs + " /= " + rhs;
+                default: fail(a.loc, "this assignment is not available in a shader");
+                }
+            }
+            if (dynamic_cast<IndexExpr*>(a.target.get()))
+                fail(a.loc, "a shader cannot write to an array or grid; it only reads them");
             fail(a.loc, "this cannot be assigned in a shader");
         }
         if (!is_local(id->name)) {
@@ -499,10 +547,37 @@ private:
         }
         if (dynamic_cast<AssignExpr*>(&e)) fail(e.loc, "an assignment is a statement in a shader, not a value");
         if (auto* x = dynamic_cast<IndexExpr*>(&e)) return array_read(*x);
+        if (auto* x = dynamic_cast<StructLit*>(&e)) return struct_lit(*x);
+        if (auto* x = dynamic_cast<FieldExpr*>(&e)) {
+            if (x->is_len) fail(e.loc, "`.len` is not available in a shader");
+            const Type* bt = x->base->ty;
+            if (!bt || bt->struct_name.empty()) fail(e.loc, "only the fields of a struct are available in a shader");
+            return expr(*x->base) + "." + sfield(bt->struct_name, x->field);
+        }
         if (dynamic_cast<FieldExpr*>(&e) || dynamic_cast<StructLit*>(&e) || dynamic_cast<ArrayLit*>(&e))
             fail(e.loc, "structs and arrays are not in a shader yet");
         if (dynamic_cast<StringLit*>(&e)) fail(e.loc, "strings are not available in a shader");
         fail(e.loc, "this expression is not available in a shader");
+    }
+
+    std::string struct_lit(StructLit& x) {
+        const std::string name = x.type_name;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == name) sd = &d;
+        if (!sd) fail(x.loc, "unknown struct `" + name + "`");
+        const Type* st = x.ty;
+        std::string gt = name == "vec2" || name == "vec3" ? name : glsl_struct(name, x.loc);
+        (void)st;
+        std::string s = gt + "(";
+        for (size_t i = 0; i < sd->fields.size(); ++i) {
+            const ExprPtr* fe = nullptr;
+            for (auto& p : x.fields) if (p.first == sd->fields[i].name) fe = &p.second;
+            if (!fe) fail(x.loc, "`" + name + "` needs a value for every field: `" + sd->fields[i].name + "` is missing");
+            if (i) s += ", ";
+            s += expr(**fe);
+        }
+        cost_ += kCostStep;
+        return s + ")";
     }
 
     // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
@@ -532,13 +607,55 @@ private:
         return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
     }
 
+    // a global struct, sent as one uniform for each number in it, built back into the struct where it is read
+    std::string leaf_uniform(const Type* t, const std::string& key, uint32_t off, const Loc& l) {
+        ShaderUniform u;
+        u.key = key;
+        u.glsl_name = "e_" + sanitize(key);
+        if (t->prim == Prim::F32) u.kind = 0;
+        else if (t->prim == Prim::Bool) u.kind = 2;
+        else if (t->is_int()) u.kind = 1;
+        else if (t->prim == Prim::F64) fail(l, "`" + key + "` is an f64; a shader works in f32");
+        else fail(l, "`" + key + "` cannot be used in a shader");
+        u.is_signed = !t->is_uint();
+        u.off = off;
+        u.size = uint32_t(t->prim == Prim::Bool ? 1 : t->byte_size());
+        if (!uniform_seen_.count(key)) { uniform_seen_.insert(key); out_.uniforms.push_back(u); }
+        const std::string nm = u.glsl_name;
+        if (u.kind == 2) return "(" + nm + " != 0)";
+        if (u.kind == 1 && is_uns(t)) return "uint(" + nm + ")";
+        return nm;
+    }
+    std::string struct_uniform(const Type* t, const std::string& key, uint32_t off, const Loc& l) {
+        if (t->struct_name.empty()) return leaf_uniform(t, key, off, l);
+        if (t->is_slice || t->array_len > 0) fail(l, "`" + key + "` is an array inside a struct: a shader cannot read that yet");
+        auto it = lay_.find(t->struct_name);
+        if (it == lay_.end()) fail(l, "unknown struct `" + t->struct_name + "`");
+        const std::string gt = glsl_struct(t->struct_name, l);
+        std::string s = gt + "(";
+        bool first = true;
+        for (const std::string& fn : it->second.field_names) {
+            const auto& fl = it->second.fields.at(fn);
+            if (!first) s += ", ";
+            first = false;
+            s += struct_uniform(fl.ty, key + "." + fn, off + uint32_t(fl.offset), l);
+        }
+        return s + ")";
+    }
+
     std::string ident(Ident& x) {
         if (is_local(x.name)) return "e_" + sanitize(x.name);
         const GlobalDecl* g = find_global(x.name);
         if (!g) fail(x.loc, "unknown name `" + x.name + "`");
         const std::string key = g->key();
-        if (!g->ty || !g->ty->struct_name.empty() || g->ty->is_slice || g->ty->array_len > 0)
-            fail(x.loc, "`" + x.name + "` is not a number: structs and arrays are not in a shader yet");
+        if (g->ty && !g->ty->struct_name.empty() && !g->ty->is_slice && g->ty->array_len == 0) {
+            auto oi0 = gb_.offsets.find(key);
+            if (oi0 == gb_.offsets.end()) fail(x.loc, "`" + x.name + "` has no place in the globals");
+            cost_ += kCostRead;
+            return struct_uniform(g->ty.get(), key, oi0->second, x.loc);
+        }
+        if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
+            fail(x.loc, "`" + x.name + "` is an array: read it with `" + x.name + "[i]` (an array of `u8`) or mark it @grid and read `" + x.name + "[x, y]`");
         ShaderUniform u;
         u.key = key;
         u.glsl_name = "e_" + sanitize(key);
@@ -637,9 +754,43 @@ private:
         }
     }
 
+    // the calls the pre-pass made from vec2 and vec3 (shader_prep.cpp) go back to GLSL's own operators and functions
+    bool vec_call(CallExpr& c, std::string& out) {
+        const std::string& n = c.name;
+        auto arg = [&](size_t i) { return expr(*c.args[i]); };
+        const int dm = n.size() > 7 ? n[7] - '0' : 0;
+        if ((n == "ember_vec2" && c.args.size() == 2) || (n == "ember_vec3" && c.args.size() == 3)) {
+            out = n.substr(6) + "(";
+            for (size_t i = 0; i < c.args.size(); ++i) out += (i ? ", " : "") + arg(i);
+            out += ")";
+            cost_ += kCostStep;
+            return true;
+        }
+        if (n.compare(0, 7, "ember_v") == 0 && (dm == 2 || dm == 3)) {
+            const std::string op = n.substr(8);
+            const char* sym = op == "add" ? "+" : op == "sub" ? "-" : (op == "mul" || op == "muls" || op == "smul") ? "*" : (op == "div" || op == "divs") ? "/" : nullptr;
+            if (op == "neg" && c.args.size() == 1) { out = "(-" + arg(0) + ")"; cost_ += kCostStep * dm; return true; }
+            if (sym && c.args.size() == 2) { const std::string a = arg(0), b = arg(1); out = "(" + a + " " + sym + " " + b + ")"; cost_ += kCostStep * dm; return true; }
+        }
+        struct F { const char* name; const char* glsl; int args; int64_t cost; };
+        static const F fs[] = {{"ember_dot2", "dot", 2, 20}, {"ember_dot3", "dot", 2, 30}, {"ember_len2", "length", 1, 40}, {"ember_len3", "length", 1, 50},
+                               {"ember_norm2", "normalize", 1, 60}, {"ember_norm3", "normalize", 1, 70}, {"ember_cross3", "cross", 2, 40}};
+        for (const F& f : fs)
+            if (n == f.name && int(c.args.size()) == f.args) {
+                out = std::string(f.glsl) + "(" + arg(0) + (f.args == 2 ? ", " + arg(1) : std::string()) + ")";
+                cost_ += f.cost;
+                return true;
+            }
+        return false;
+    }
+
     std::string call(CallExpr& c) {
         if (c.is_lambda_call || c.is_indirect || c.receiver || !c.module_alias.empty())
             fail(c.loc, "a shader can only call plain functions");
+        if (!c.is_native && c.name.compare(0, 6, "ember_") == 0) {
+            std::string r;
+            if (vec_call(c, r)) return r;
+        }
         if (!c.is_native) {
             const FuncDecl* f = find_slot(c.script_slot);
             if (!f) fail(c.loc, "`" + c.name + "` is not a function a shader can call");
@@ -687,8 +838,8 @@ private:
 
 }  // namespace
 
-bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, GlslOut& out) {
-    Writer w(prog, gb, out);
+bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {
+    Writer w(prog, gb, layouts, out);
     return w.run(root) && out.errs.empty();
 }
 

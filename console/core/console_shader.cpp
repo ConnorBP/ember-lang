@@ -31,7 +31,7 @@ ExprPtr make_int(int64_t v, Loc l) {
 
 }  // namespace
 
-bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs) {
+bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
     prep = ShadePrep{};
     std::unordered_set<std::string> user;
     for (const FuncDecl& f : prog.funcs) user.insert(f.name);
@@ -40,6 +40,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
             if (a.name == "shader") prep.names.push_back(f.name);
     if (prep.names.empty()) return false;
     prep.active = true;
+    if (!shader_language_prepass(prog, src, errs)) return true;
 
     // the functions a shader can reach are shader code: `pget` and the maths there are the shader's
     std::unordered_map<std::string, FuncDecl*> by_name;
@@ -147,7 +148,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     return true;
 }
 
-bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb,
+bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb, const StructLayoutTable& layouts,
                   const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns) {
     out.list.clear();
     for (size_t i = 0; i < prep.names.size(); ++i) {
@@ -166,7 +167,7 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             if (f.slot == e.fn_slot) fd = &f;
         if (!fd) continue;
         e.loc = fd->loc;
-        if (!shader_to_glsl(prog, *fd, gb, e.g)) {
+        if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
             for (const ShaderDiag& d : e.g.errs) errs.push_back(d);
             if (e.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do"});
             continue;

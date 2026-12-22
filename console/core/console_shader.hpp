@@ -39,11 +39,13 @@ struct ShadePrep {
 };
 // Before slots and sema: finds the shaders, gives the cart's calls of the shader names their hidden spelling (2.8: only in
 // a cart that has a shader), turns `shade(name)` into `__shade(__shade_rect(..), index)` and adds the CPU drivers.
-bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs);
+bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src);
+// The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
+bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
 // Registers the hidden natives (`__lit`, `__shade`, ...) for a cart that has a shader.
 void register_shader_natives(std::unordered_map<std::string, NativeSig>& m);
 // After sema and the globals layout: checks each shader and writes it as GLSL. False with errs when one is refused.
-bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb,
+bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb, const StructLayoutTable& layouts,
                   const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns);
 
 // ---- run time ----

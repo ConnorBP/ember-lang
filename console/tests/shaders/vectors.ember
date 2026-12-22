@@ -1,0 +1,43 @@
+// vec2 and vec3 with operators, a struct as a result, a struct global, a @grid read with commas and a function that takes the grid
+struct Spot { at: vec2; r: f32; hue: i64; }
+global spot: Spot;
+global sun: vec3;
+global t: f32 = 0.0;
+@grid(20, 18) global cave: u8[360];
+
+fn rock(g: u8[], x: i64, y: i64) -> i64 { return g[x, y] as i64; }
+
+fn make(x: f32, y: f32) -> Spot {
+    let p: vec2 = vec2(x, y) - spot.at;
+    return Spot { at: p * 0.5, r: length(p), hue: spot.hue };
+}
+
+@shader
+fn dots(x: f32, y: f32) -> i64 {
+    let s: Spot = make(x, y);
+    let n: vec3 = normalize(vec3(s.at.x, s.at.y, 12.0));
+    let mut k: f32 = dot(n, sun) * 0.5 + 0.5;
+    let cell: i64 = rock(cave, (x as i64) / 8 - 1, (y as i64) / 8);   // the first column reads outside the grid: 0
+    if (cell != 0) { return lit(3 + cell % 4, 30 + (k * 40.0) as i64); }
+    let m: vec3 = (sun * 2.0 - n) / 3.0;
+    k += m.z * 0.1;
+    if (s.r < spot.r + 4.0 * sin(t)) { return lit(spot.hue, 90); }
+    return lit(9 + (cross(n, sun).y * 3.0 + 3.0) as i64, clamp((k * 100.0) as i64, 10, 100));
+}
+
+@on_tick
+fn tick() {
+    t += 0.07;
+    if (frame() == 0) {
+        spot = Spot { at: vec2(60.0, 50.0), r: 14.0, hue: 12 };
+        sun = normalize(vec3(0.3, 0.8, 0.5));
+        for (let mut i: i64 = 0; i < 18; i += 1) { for (let mut j: i64 = 0; j < 20; j += 1) {
+            if ((i * 7 + j * 3) % 11 == 0) { cave[j, i] = (1 + (i + j) % 5) as u8; }
+        } }
+    }
+    spot.at.x = 60.0 + 30.0 * sin(t);
+    cave[3, 3] = (frame() % 7) as u8;
+    cave[40, 3] = 9 as u8;     // outside the grid: nothing happens
+    shade(dots);
+    color(7); cursor(4, 4); text("VECTORS");
+}

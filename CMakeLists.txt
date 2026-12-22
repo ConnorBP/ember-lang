@@ -3104,7 +3104,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_jit.cpp
         console/core/console_runtime.cpp
         console/core/console_shader.cpp
-        console/core/shader_glsl.cpp)
+        console/core/shader_glsl.cpp
+        console/core/shader_prep.cpp)
     # Console JIT (docs/planning/plan_CONSOLE_JIT.md 4.4): the interpreter and the emitters must agree bit for bit on
     # floats. Neither emitter contains a fused multiply-add, and GCC's GNU-mode default (-ffp-contract=fast) could
     # fuse a*b+c inside the console core or the interpreter on AArch64, so contraction is off for both.

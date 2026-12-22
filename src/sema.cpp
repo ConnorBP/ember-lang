@@ -5782,6 +5782,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
     if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+        if (!ix->more.empty()) sema_err("an index with commas, `a[x, y]`, is for an array marked `@grid(w, h)` in a cart with a `@shader`", e.loc.line, e.loc.col);
         // base[index]: base must be a fixed array T[N] or a slice T[]
         // (codegen Section index-expr - CG::eval's IndexExpr case).
         // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
