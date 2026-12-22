@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // spire_flight_test.cjs <REPO> [module.js]
-// SPIRE FLIGHT (the fourth Romi tale), the lean test set:
+// SPIRE FLIGHT (a Romi tale), the lean test set:
 //   1. the cart compiles clean on the module, all eight tunes parse, the log is empty
 //   2. the scripted run: a planner (bot.cjs: a 16-tick lookahead over the state dump, button masks only) plays NEW GAME to the ending through
 //      the three stages and their bosses (continues allowed); the ending is reached, the save says so, no enemy-bullet spawn was dropped, the

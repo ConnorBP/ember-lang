@@ -2660,7 +2660,7 @@ The user asked for "a splash screen for the ember cart like the other games have
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
 
-## Spire Flight: the Fourth Romi Tale, a Shoot-'em-up (user-requested 2026-12-22)
+## Spire Flight: a Romi Tale, a Shoot-'em-up (user-requested 2026-12-22)
 
 The user, 2026-12-22: "I want you to work breadth wise first and make the full game and then go back to hone in detail afterwards. It's been a week and you only have one game demo." and "Start the other Romi games in parallel while you make more rooms for game 1". Design: `docs/planning/plan_ROMIS_CASTLE.md` section 5 (branch `feat/spire-flight`).
 
