@@ -793,7 +793,7 @@ JIT) on 2026-12-22: a unit costs about 5 ns there for script code (more for cart
 drawing natives), a frame is 16.7 ms, and about 11 ms of it is the game's, which is 2,000,000 units. The browser
 still runs carts on an interpreter at about 22 ns a unit, so a tick near the limit takes about 44 ms there: far more
 than a frame. A cart that is smooth on the handheld at 1,500,000 units a tick will stutter in the browser. The
-readout at the right of the status bar shows the units of the last tick and, once a few hundred ticks have run, the
+readout at the right of the status bar shows the units of the last tick and, once 30 ticks have run, the
 estimated milliseconds of the p99 tick on the handheld and in the browser; it turns to a warning when either is over
 a frame. `console_run` prints the same on its `COST` line. The same limit applies on every backend, so a cart never
 traps in one place and runs in another. When the JIT gets faster the limit will rise

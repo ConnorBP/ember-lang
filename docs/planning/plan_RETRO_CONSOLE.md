@@ -125,7 +125,7 @@ not use Nintendo or Game Boy names or logos.
 | C ABI | `extern "C"` exports taking/returning only `int` or pointers; core-owned buffers; tab-separated diagnostics | no BigInt, no malloc/free from JS, trivial parsing |
 | Hot reload | per-global migration keyed by qualified name + type string + size + plain-data + struct-layout fingerprint of the innermost element type (fixed-array levels peeled); `const` globals never copied | adding a global keeps the run; an edited const takes effect; shape changes (including a field reorder inside `Haz[8]`) reset only what changed |
 | Lifecycle | `@entry` on a cold start, `@on_reload` after a hot swap, `@on_tick` every frame | matches `docs/LIFECYCLE.md` section 4 |
-| Limits | 2,000,000 units per `@on_tick` (raised from 1,000,000 on 2026-12-22 from the ANS13 measurements, `ember_console.hpp`), 10,000,000 per `@entry`/`@on_reload`, call depth 256 | 7x over LAST EMBER's peak; a runaway loop traps after about 30 to 60 ms (wasm EH) or about 800 ms (wasm2js, after JIT warm-up; a 10,000,000-unit setup budget about 4 s) on desktop (measured, corrected 2026-12-07), once, after which ticking stops. Both builds use the same budgets, so a cart traps at the same point on either |
+| Limits | 2,000,000 units per `@on_tick` (raised from 1,000,000 on 2026-12-22 from the ANS13 measurements, `ember_console.hpp`), 10,000,000 per `@entry`/`@on_reload`, call depth 256 | 7x over LAST EMBER's peak; a runaway loop trapped after about 15 to 30 ms (wasm EH) or about 400 ms (wasm2js, after JIT warm-up; a 10,000,000-unit setup budget about 4 s) on desktop at the old 1,000,000-unit limit (measured, corrected 2026-12-07); at 2,000,000 expect about twice that (an estimate, not measured), once, after which ticking stops. Both builds use the same budgets, so a cart traps at the same point on either |
 | Native work | natives charge `pixels_written >> 4` plus per-native extras to the same budget | one limit with a clear trap message, and runaway native work stays bounded |
 | Palette, font, sprites | experience prototype palette (VOID..TIDE), 3x5 font (ASCII 32..126), hex-art sprites | validated renders; the cart uses them |
 | Audio | event queue of 5 x int32 records, 32 per call from the cart (+ 8 music slots, 2.8), waves square/pulse25/triangle/saw/noise | fits 4-arg natives (`voice` + `tone`); simple WebAudio synth |
@@ -1568,7 +1568,7 @@ function frame(now) {
 ```
 
 The 8 ms cut-off is checked after each tick, so every frame that owes a tick runs at least one. A legal cart near
-the 2,000,000-unit budget costs 30 to 60 ms per tick (wasm EH) or about 800 ms (wasm2js); it then runs slower
+the 2,000,000-unit budget costs about 30 to 60 ms per tick (wasm EH) or about 800 ms (wasm2js), twice the figures measured at 1,000,000 units (15 to 30 ms and about 400 ms); it then runs slower
 than 60 Hz instead of stalling the page for 4 ticks per frame. LAST EMBER costs about 0.14 ms per tick (wasm EH,
 max 0.55 ms) and 0.58 ms (wasm2js, max 2.7 ms), so it never reaches the cut-off.
 

@@ -33,7 +33,7 @@ fn tick() {
                 let mx: i64 = (px + dx * d * 6) >> 8;
                 let my: i64 = (py + dy * d * 6) >> 8;
                 hit = wall(mx, my);
-                if (hit == 1) { d = 100; } else { d += 1; }   // no && in the loop condition: see TODO (licm hang)
+                if (hit == 1) { d = 100; } else { d += 1; }   // a hit ends the march by pushing d past the limit
             }
             let c: i64 = hit == 1 ? 1 + (x + y) % 14 : 0;
             pset(x * 4, y * 4, c);

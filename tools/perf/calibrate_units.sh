@@ -69,7 +69,8 @@ measure() {   # measure LABEL FILE
 }
 if [ -f "$REF" ]; then measure raycast "$REF"; else echo "calibrate_units: $REF is missing"; fi
 for c in $SET; do
-  if [ -f "$CARTS/$c.ember" ]; then measure "$c" "$CARTS/$c.ember"; fi
+  if [ -f "$CARTS/$c.ember" ]; then measure "$c" "$CARTS/$c.ember"
+  else printf "%-14s %10s %10s %10s %10s  %s\n" "$c" - - - - "missing: not in $CARTS"; fi
 done
 
 echo
