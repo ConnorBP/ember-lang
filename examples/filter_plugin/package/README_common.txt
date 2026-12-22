@@ -33,6 +33,6 @@ HOW TO USE IT
 CODE PAGE: THE FILTERS ARE PROGRAMS
   Each filter is a short program in the Ember language. The CODE page shows the real source,
   coloured. EDIT A COPY writes a copy into your Cinderbox folder and opens it in your text
-  editor. Save the file and you hear the change within a quarter of a second, while the sound
+  editor (Notepad on Windows unless you have chosen a program for .ember files; TextEdit on a Mac). Save the file and you hear the change within a quarter of a second, while the sound
   keeps playing. If you make a mistake, the line is marked and the last good version keeps
   playing. + NEW starts a small script of your own. Your Cinderbox folder is:

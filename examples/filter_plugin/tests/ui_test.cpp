@@ -217,7 +217,6 @@ int main() {
         r.frame(0.05); r.frame(0.05);
         const int marked = count(r.canvas, mx - 3, my - 3, mx + 4, my + 4, {shell::kAmber, shell::kGold});
         check(quiet == 0 && marked >= 8, "automation: a knob the host just moved shows the amber mark (and not before)", std::to_string(quiet) + " -> " + std::to_string(marked));
-        check(r.sc.animating() || true, "automation: (the window redraws while the mark is shown)");
         r.port.hostMs[std::size_t(k->idx)] = 5000;               // long ago
         r.frame(2.0); r.frame(0.5);
         const int gone = count(r.canvas, mx - 3, my - 3, mx + 4, my + 4, {shell::kAmber, shell::kGold});
@@ -226,7 +225,17 @@ int main() {
         r.port.v[std::size_t(k->idx)] = 0.8;
         r.frame();
         const std::string shown = params()[std::size_t(k->idx)].toString(params()[std::size_t(k->idx)].toPlain(0.8));
-        check(!shown.empty(), "automation: the value text follows the host's value", shown);
+        // the text under the knob changes with the host's value: compare the text area of two different values
+        Rig w; w.settle(); const ui::Ctl* kw = w.find("CUTOFF");
+        w.port.v[std::size_t(kw->idx)] = 0.2; w.frame();
+        const int a1 = count(w.canvas, kw->r.x, kw->r.y + 58, kw->r.x + kw->r.w, kw->r.y + 67, {shell::kMist});
+        w.port.v[std::size_t(kw->idx)] = 0.9; w.frame();
+        std::vector<std::uint8_t> snap(w.canvas.pixels(), w.canvas.pixels() + std::size_t(shell::kCanvasW) * shell::kCanvasH);
+        w.port.v[std::size_t(kw->idx)] = 0.2; w.frame();
+        int diff = 0;
+        for (int y = kw->r.y + 58; y < kw->r.y + 67; ++y) for (int x = kw->r.x; x < kw->r.x + kw->r.w; ++x)
+            if (snap[std::size_t(y) * shell::kCanvasW + std::size_t(x)] != w.canvas.pixels()[std::size_t(y) * shell::kCanvasW + std::size_t(x)]) ++diff;
+        check(a1 > 10 && diff > 10, "automation: the value text under the knob follows the host's value (" + shown + ")", std::to_string(a1) + " / " + std::to_string(diff));
     }
     // ---------------------------------------------------------------------------------------------------- idle: nothing redraws
     {

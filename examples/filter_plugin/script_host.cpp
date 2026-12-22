@@ -645,13 +645,15 @@ std::string uniquePath(const std::string& folder, const std::string& stem) {
 void ScriptHost::launch(const std::string& path, const std::string& logFile) {
     if (!logFile.empty()) { std::ofstream f(logFile, std::ios::app); f << path << "\n"; return; }
 #if defined(_WIN32)
-    ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // ".ember" has no program of its own on a fresh Windows: when "open" finds none, Notepad takes the file
+    const auto r = reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (r <= 32) ShellExecuteA(nullptr, "open", "notepad.exe", ("\"" + path + "\"").c_str(), nullptr, SW_SHOWNORMAL);
 #else
     std::string q = "'";
     for (char c : path) { if (c == '\'') q += "'\\''"; else q += c; }
     q += "'";
 #if defined(__APPLE__)
-    const std::string cmd = "open " + q + " >/dev/null 2>&1 &";
+    const std::string cmd = "open -t " + q + " >/dev/null 2>&1 &";     // -t: the default text editor
 #else
     const std::string cmd = "xdg-open " + q + " >/dev/null 2>&1 &";
 #endif
