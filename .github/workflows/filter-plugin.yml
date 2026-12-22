@@ -66,23 +66,25 @@ jobs:
           if strings -a build/VST3/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a build/VST3/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
           ls -l build/VST3/Cinderbox.vst3
-      - name: Steinberg's validator (built with MSVC from the SDK submodule; it only tests our file)
+      - name: Steinberg's validator (built from the SDK submodule with the runner's own Visual Studio; it only tests our file)
         continue-on-error: true
+        timeout-minutes: 25
         shell: bash
         run: |
-          cmake -S thirdparty/vst3sdk -B build_sdk -G "Visual Studio 17 2022" -A x64 \
-            -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF \
-            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
-          cmake --build build_sdk --config Release --target validator
-          V=$(find build_sdk -name validator.exe | head -1)
+          SDKARGS="-DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF"
+          cmake -S thirdparty/vst3sdk -B build_sdk_a $SDKARGS -A x64 || cmake -S thirdparty/vst3sdk -B build_sdk_b $SDKARGS -G "Visual Studio 17 2022" -A x64 || { echo "no Visual Studio generator found"; exit 1; }
+          D=$(ls -d build_sdk_a build_sdk_b 2>/dev/null | head -1)
+          cmake --build $D --config Release --target validator -j 4
+          V=$(find $D -name validator.exe | head -1)
           echo "validator: $V"
           "$V" build/VST3/Cinderbox.vst3 2>&1 | tee validator_windows.log
       - name: pluginval (downloaded here; it only tests our file)
         continue-on-error: true
+        timeout-minutes: 15
         shell: bash
         run: |
           curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
-          unzip -q pluginval.zip -d pluginval
+          7z x pluginval.zip -opluginval > /dev/null
           ./pluginval/pluginval.exe --strictness-level 5 --validate "build/VST3/Cinderbox.vst3" 2>&1 | tee pluginval_windows.log
       - name: Package
         shell: bash
@@ -221,6 +223,8 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb ninja-build
       - name: Configure and build
@@ -237,6 +241,16 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
             --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
+      - name: Steinberg's validator (built from the SDK submodule; it only tests our file)
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF \
+            -DSMTG_CREATE_PLUGIN_LINK=OFF -DSMTG_RUN_VST_VALIDATOR=OFF -S thirdparty/vst3sdk -B build_sdk
+          cmake --build build_sdk --target validator -j 4
+          V=$(find build_sdk -name validator -type f | head -1)
+          echo "validator: $V"
+          xvfb-run -a "$V" build/VST3/Cinderbox.vst3 2>&1 | tee validator_linux.log
       - name: Names
         run: |
           so=build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so
@@ -252,6 +266,7 @@ jobs:
             Cinderbox-linux-x64.tar.gz
             pics/
             ctest_linux.log
+            validator_linux.log
 
   # ------------------------------------------------------------------------------------------------ Linux with sanitizers
   linux-sanitizers:
