@@ -176,6 +176,8 @@ fn player_tick() {
             if (btn(3)) { fwd = 0 - 127; }
             if (btn(0)) { g_yaw16 -= 600; }
             if (btn(1)) { g_yaw16 += 600; }
+            // in water A swims up (the walk keys keep walking); out of it A mines, and SELECT + A jumps
+            if (g_wet > 0) { jump_held = btn(4); }
         }
     }
     g_yaw16 = g_yaw16 & 65535;

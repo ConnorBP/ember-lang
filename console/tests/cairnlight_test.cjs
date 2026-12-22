@@ -424,6 +424,151 @@ function trapCheck(src) {
   try { const r = randomRun(src, 2500, 99); return r.ok; } catch (e) { return false; }
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------- controls: each input path with real input
+// The D-pad layout, the right stick and L1/R1 are driven with real button masks and axes only. The yaw and pitch are NOT set through the
+// driver here, and the player is not teleported once play has begun, except to stand at a dig site or in the lake.
+const D = { LEFT: 0, RIGHT: 1, UP: 2, DOWN: 3 };
+const dpadStart = (s) => { startPlay(s); return settle(s, 8); };
+const yawDelta = (a, b) => ((b - a + 98304) & 65535) - 32768;   // signed, in 1/65536 turn
+function dpadWalkCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  const z0 = st.pz;
+  for (let i = 0; i < 90; i++) st = s.tick(bit(D.UP), 0, 0, 0, 0);
+  const fwd = st.pz - z0 >= 3 * 256 && st.viol === 0;
+  const z1 = st.pz;
+  for (let i = 0; i < 30; i++) st = s.tick(bit(D.DOWN), 0, 0, 0, 0);
+  return fwd && st.pz < z1 - 256;
+}
+function dpadTurnCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  const y0 = st.yaw16;
+  for (let i = 0; i < 20; i++) st = s.tick(bit(D.RIGHT), 0, 0, 0, 0);
+  const right = yawDelta(y0, st.yaw16) >= 20 * 300;
+  const y1 = st.yaw16;
+  for (let i = 0; i < 40; i++) st = s.tick(bit(D.LEFT), 0, 0, 0, 0);
+  return right && yawDelta(y1, st.yaw16) <= -40 * 300 && st.pz < 80 * 256;
+}
+function dpadTiltCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  const p0 = st.pitch16, z0 = st.pz;
+  for (let i = 0; i < 10; i++) st = s.tick(bit(BTN.SELECT) | bit(D.UP), 0, 0, 0, 0);
+  const up = st.pitch16 > p0 + 10 * 200;
+  for (let i = 0; i < 30; i++) st = s.tick(bit(BTN.SELECT) | bit(D.DOWN), 0, 0, 0, 0);
+  return up && st.pitch16 < p0 - 10 * 200 && Math.abs(st.pz - z0) < 64;    // tilting does not walk
+}
+function dpadMineCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  put(s, 62.5, 17, 70.5, 0, 0);
+  settle(s, 8);
+  let st;
+  for (let i = 0; i < 45; i++) st = s.tick(bit(BTN.SELECT) | bit(D.DOWN), 0, 0, 0, 0);      // tilt right down to the ground
+  const h0 = s.worldHash();
+  for (let i = 0; i < 110; i++) st = s.tick(bit(BTN.A), 0, 0, 0, 0);
+  st = settle(s, 30);
+  return s.worldHash() !== h0 && st.mined >= 1 && st.picked >= 1;
+}
+function dpadPlaceCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  s.cmd(4, 0, 2, 8); s.tick(0);
+  put(s, 62.5, 17, 70.5, 0, 0);
+  settle(s, 8);
+  let st;
+  for (let i = 0; i < 20; i++) st = s.tick(bit(BTN.SELECT) | bit(D.DOWN), 0, 0, 0, 0);
+  for (let i = 0; i < 4; i++) st = s.tick(i === 0 ? bit(BTN.B) : 0, 0, 0, 0, 0);
+  st = settle(s, 2);
+  return st.placed >= 1 && st.inv === 7;
+}
+function dpadJumpCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  const j0 = st.jumps, y0 = st.py;
+  for (let i = 0; i < 3; i++) st = s.tick(bit(BTN.A), 0, 0, 0, 0);      // A alone does not jump
+  const none = st.jumps === j0 && st.py === y0;
+  let top = y0;
+  for (let i = 0; i < 20; i++) { st = s.tick(bit(BTN.SELECT) | bit(BTN.A), 0, 0, 0, 0); top = Math.max(top, st.py); }
+  return none && st.jumps > j0 && top > y0 + 128;
+}
+function dpadSlotCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  s.cmd(6, 2); st = s.tick(0);
+  st = s.tick(bit(BTN.SELECT) | bit(D.RIGHT), 0, 0, 0, 0); st = s.tick(0);
+  const r = st.sel === 3;
+  st = s.tick(bit(BTN.SELECT) | bit(D.LEFT), 0, 0, 0, 0); st = s.tick(0); st = s.tick(bit(BTN.SELECT) | bit(D.LEFT), 0, 0, 0, 0); st = s.tick(0);
+  return r && st.sel === 1 && st.mode === 2;     // still playing: SELECT with a chord does not open the ledger
+}
+function dpadSwimCheck(src) {
+  const { s } = boot(src);
+  startPlay(s);
+  let st = put(s, 86.5, 12, 78.5, 0, 0);
+  for (let i = 0; i < 80; i++) st = s.tick(0, 0, 0, 0, 0);     // sinks to the bed
+  const bed = st.py, wet = st.wet === 2 && bed <= 11 * 256;
+  for (let i = 0; i < 90; i++) st = s.tick(bit(BTN.A) | bit(D.UP), 0, 0, 0, 0);
+  // A rose to the surface and UP kept walking at the same time (the body moved on the ground plane too)
+  return wet && st.py > bed + 3 * 256 && Math.abs(st.pz - 78.5 * 256) > 2 * 256 && st.viol === 0;
+}
+function stickLookCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  const y0 = st.yaw16, p0 = st.pitch16;
+  for (let i = 0; i < 20; i++) st = s.tick(0, 0, 0, 100, 0);
+  const yr = yawDelta(y0, st.yaw16) > 20 * 100;
+  const y1 = st.yaw16;
+  for (let i = 0; i < 20; i++) st = s.tick(0, 0, 0, -100, 0);
+  const yl = yawDelta(y1, st.yaw16) < -20 * 100;
+  for (let i = 0; i < 20; i++) st = s.tick(0, 0, 0, 0, -100);      // stick up looks up
+  const up = st.pitch16 > p0 + 20 * 100;
+  const p1 = st.pitch16;
+  for (let i = 0; i < 20; i++) st = s.tick(0, 0, 0, 0, 100);
+  return yr && yl && up && st.pitch16 < p1 - 20 * 100;
+}
+function shoulderCheck(src) {
+  const { s } = boot(src);
+  let st = dpadStart(s);
+  s.cmd(6, 0); st = s.tick(0);
+  st = s.tick(bit(BTN.R1), 0, 0, 0, 0); st = s.tick(0);
+  const a = st.sel === 1;
+  st = s.tick(bit(BTN.R1), 0, 0, 0, 0); st = s.tick(0);
+  const b = st.sel === 2;
+  st = s.tick(bit(BTN.L1), 0, 0, 0, 0); st = s.tick(0);
+  const c = st.sel === 1;
+  st = s.tick(bit(BTN.L1), 0, 0, 0, 0); st = s.tick(0); st = s.tick(bit(BTN.L1), 0, 0, 0, 0); st = s.tick(0);
+  return a && b && c && st.sel === 7;      // wraps round the eight slots
+}
+// every hint and title line fits on the 160 pixel screen, and the lines for the D-pad name the SELECT chords the goal needs
+function textFitCheck(src) {
+  const title = /fn draw_title\(\) \{[^]*?\n\}\n/.exec(src);
+  if (!title) return false;
+  const lines = [...title[0].matchAll(/cursor\((\d+), \d+\); text\("([^"]*)"\)/g)].map((m) => [+m[1], m[2]]);
+  if (lines.length < 6) return false;
+  const body = title[0].replace(/\n    panel\(/, '\n    tracen(0);\n    panel(');
+  // widths measured by the cart itself: trace textw of every title line from the top of draw_title
+  const probe = src.replace('fn draw_title() {\n', 'fn draw_title() {\n' + lines.map(([, t]) => '    tracen(textw("' + t + '"));\n').join(''));
+  const { s } = boot(probe);
+  let st = s.tick(0);
+  const w = st.extra.slice(0, lines.length);
+  if (w.length !== lines.length) return false;
+  let ok = true;
+  lines.forEach(([x, t], i) => { if (x + w[i] > 151) { ok = false; console.log('  title line too wide: "' + t + '" ends at ' + (x + w[i]) + ', the panel ends at 151'); } });
+  const all = lines.map((l) => l[1]).join(' | ');
+  ok = ok && /SELECT\+A JUMP/.test(all) && /TILT/.test(all) && /CHOOSE BLOCK/.test(all) && /L1 R1/.test(all);
+  // the goal lines, both layouts, steps 0..6
+  const g = boot(src).s;
+  g.cmd(17); st = g.tick(0);
+  if (st.extra.length !== 14) return false;
+  st.extra.forEach((e, i) => { if (e > 157 || e < 20) { ok = false; console.log('  goal line 2 (layout ' + Math.floor(i / 7) + ', step ' + (i % 7) + ') ends at ' + e); } });
+  const dp = /if \(g_stk == 0\) \{ return text\("([^"]*)"\); \}/g;
+  const hints = [...src.matchAll(dp)].map((m) => m[1]).join(' | ');
+  ok = ok && /SELECT\+DOWN AIMS DOWN/.test(hints) && /SELECT\+A JUMP/.test(hints) && /SELECT\+DOWN AIMS/.test(hints) && /HOLD A/.test(hints);
+  return ok;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- main
 (async () => {
   M = await L.openModule(MODULE);
@@ -438,6 +583,18 @@ function trapCheck(src) {
   check(markerCheck(CART), 'marker: it points at the goal from 100 random places (steps 0, 3 and 5)');
   check(edgeCheck(CART), 'edge: walking into the world\'s west wall from the sea stays inside');
   check(lostCheck(CART), 'blocks: with a full satchel nothing is thrown away (mined = picked up + in the air)');
+  section('input: the D-pad layout, the right stick and L1 / R1, with real input');
+  check(dpadWalkCheck(CART), 'D-pad: UP walks forward and DOWN back');
+  check(dpadTurnCheck(CART), 'D-pad: LEFT and RIGHT turn');
+  check(dpadTiltCheck(CART), 'D-pad: SELECT + UP and DOWN tilt the view without walking');
+  check(dpadMineCheck(CART), 'D-pad: tilt down, then holding A mines');
+  check(dpadPlaceCheck(CART), 'D-pad: B places a block');
+  check(dpadJumpCheck(CART), 'D-pad: SELECT + A jumps and A alone does not');
+  check(dpadSlotCheck(CART), 'D-pad: SELECT + LEFT and RIGHT choose a slot (and do not open the ledger)');
+  check(dpadSwimCheck(CART), 'D-pad: in the lake A swims up while UP keeps walking');
+  check(stickLookCheck(CART), 'sticks: the right stick turns and tilts (up looks up)');
+  check(shoulderCheck(CART), 'sticks: R1 and L1 choose the next and the last slot (wrapping)');
+  check(textFitCheck(CART), 'text: the title and the goal lines fit on screen and name the SELECT chords');
 
   if (HASHES) {
     // the frame hashes the gate compares across the two modules: the title, and a scripted walk
@@ -492,6 +649,20 @@ function trapCheck(src) {
   ctl('an item is thrown away when the satchel is full', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); }', 'if (inv_add(g_it_id[i])) { g_it_id[i] = 0; sfx_pickup(); } else { g_it_id[i] = 0; }', lostCheck);
   ctl('the goal line is empty at step 4', 'if (step == 4) { return text("DIG OUT AN EMBERSTONE"); }', 'if (step == 4) { return 3; }', lineCheck);
   ctl('the marker points at the cairn for the cave', 'if (step == 3) { return MX * 256 + 128; }', 'if (step == 3) { return CX * 256 + 128; }', markerCheck);
+  ctl('the D-pad does not walk', '            if (btn(2)) { fwd = 127; }', '            if (false) { fwd = 127; }', dpadWalkCheck);
+  ctl('the D-pad does not turn right', '            if (btn(1)) { g_yaw16 += 600; }', '            if (btn(1)) { g_yaw16 += 0; }', dpadTurnCheck);
+  ctl('SELECT + UP does not tilt', '            if (btn(2)) { g_pitch16 += 400; }', '            if (btn(2)) { g_pitch16 += 0; }', dpadTiltCheck);
+  ctl('A does not mine on the D-pad', '(btn(4) && !btn(7) && g_wet < 2)', 'false', dpadMineCheck);
+  ctl('B does not place on the D-pad', ': btn(5);\n    let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);', ': false;\n    let place_press: bool = g_stk != 0 ? btnp(12) : false;', dpadPlaceCheck);
+  ctl('SELECT + A does not jump', '            jump_press = btnp(4);\n        } else {', '            jump_press = false; jump_held = false;\n        } else {', dpadJumpCheck);
+  ctl('SELECT + RIGHT does not choose a slot', '    } else if (btn(7)) {\n        if (btnp(0)) { select_slot(0 - 1); }\n        if (btnp(1)) { select_slot(1); }', '    } else if (btn(7)) {\n        if (btnp(0)) { select_slot(0 - 1); }', dpadSlotCheck);
+  ctl('A does not swim up on the D-pad', '            if (g_wet > 0) { jump_held = btn(4); }', '            0;', dpadSwimCheck);
+  ctl('the right stick does not turn', '        g_yaw16 += shape(rx) * 5;', '        g_yaw16 += shape(0) * 5;', stickLookCheck);
+  ctl('the right stick does not tilt', '        g_pitch16 += shape(0 - ry) * 3;', '        g_pitch16 += shape(0) * 3;', stickLookCheck);
+  ctl('R1 does not choose the next slot', '        if (btnp(11)) { select_slot(1); }\n        if (stick(0, 0)', '        if (stick(0, 0)', shoulderCheck);
+  ctl('L1 does not choose the last slot', '        if (btnp(10)) { select_slot(0 - 1); }', '        0;', shoulderCheck);
+  ctl('the title is cut off at the panel edge', 'text("LEFT RIGHT TURN  A MINE  B PLACE");', 'text("LEFT RIGHT TURN  A MINE  B PLACE  AND MORE");', textFitCheck);
+  ctl('the D-pad hint for the dig step drops the tilt chord', 'text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN")', 'text("HOLD A TO DIG")', textFitCheck);
   ctl('the cart traps (a loop with no end)', '    let mut under: i64 = 0;\n', '    let mut under: i64 = 0;\n    for (let mut q: i64 = 0; q < 2000000; q += 1) { under += 0; }\n', trapCheck);
   }
 

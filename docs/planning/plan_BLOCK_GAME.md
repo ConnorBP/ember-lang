@@ -706,3 +706,38 @@ The build goes ahead on the defaults.
   rejected see-through water switched on. The probe starts new threads every frame, which a real version would not.
 - The probe's far layer, night shading and sky are the ones on the sheet. Its marks, sprites, icons and HUD do not exist yet.
 - **Not measured by this plan:** anything on the ANS13, anything on wasm, and any cart code other than terrain generation.
+
+## Addendum from the main session (2026-12-22): the game gets its own palette. Binding for the renderer and the slice
+
+The user approved the look sheet ("Block game looks awesome!") and wants the ember look kept, with the hardly used colours replaced so there is more range,
+above all "some green, maybe a darker muted green". The palette is specified in /home/connor/ember-lang-palette/docs/planning/cart_palettes/
+(block_game_palette.json, block_game_compare.png; plan_CART_PALETTES.md). The user picked CAIRNLIGHT on 2026-12-22 ("yes use Cairnlight"); it has two
+muted greens (slots 4 and 14) and a wood brown (slot 11).
+
+1. **The shade table must be the cart's to set before the vox_* API is final.** kShade in console_vox.cpp assumes the console palette. Keep it as the
+   default, and add a native that sets the 5 x 16 table (or takes it with the block definitions), with bad input rejected like the other vox_* natives, reset
+   on launch and reload, included in the frame-hash tests, and a control that fails when the table is ignored. The JSON's "shade" field is an example.
+2. **The first playable slice ships in the console's palette of today** if per-game palettes have not merged by then. Write the cart so that changing to its
+   own palette is a change of tables (colours, textures, shades, glow) and not of code: keep them together in one source file.
+3. **Green marks something:** water, shelter, old stone, cave mouths. It never replaces the grey turf.
+4. Slot 14 carries the cairnfire on the look sheet. In the new palette that job moves to amber with a white heart, so use a named constant for it.
+
+## Addendum 2 from the main session (2026-12-22): real light, measured on the ANS13
+
+/home/connor/ember-lang-blocks/docs/planning/block_spike/TEXTURES_AND_LIGHT.md (branch feat/block-game-spike; section 6 is the list for this game's builder)
+prototyped sky light, lamps and soft corners. On the ANS13, everything together draws in 6.40 ms at the median and 7.43 ms at p99, against 6.03 and 9.44 for
+flat colours. Changing a block or a lamp costs about 0.35 ms. Light is kept in unused bits of the air cells and shown through the console's light plane.
+1. **Now, before the vox_* API is final:** widen `night` in `vox_sky` from 0-3 to 0-15, and keep room in the block flags for lamp brightness.
+2. **The first playable slice does not wait for this.** It ships with the look it has.
+3. **The next stage after the slice** is the light: air cells store their light, `vox_set` updates it, the world is lit once after it is built (29 ms), hits
+   are shaded by the air cell in front of them, and the cart's own `g_under` darkening goes. Textures stay 8x8: 16x16 costs the same but flickers 2.3 to 2.7
+   times as much while walking.
+4. Not measured: the cost of showing the light plane on the device's screen, and the light inside this renderer.
+
+## Addendum 3 from the main session (2026-12-22): the user played the renderer trial
+
+"We need physics. Also you are not using both the left and right joystick when it is available! ... We aim for a playable game. Oh also the grass is glowing like it is toxic waste
+which is kind of distracting". They had the trial, not this slice. So for this slice, check above all that both sticks work from the first second on a pad that has them (without having
+to find a setting), that walking, falling, jumping and landing feel solid, and that the on-screen help shows the stick layout as soon as the frontend reports sticks, not only after
+one is moved (the review sheet shows the D-pad text on a stick device until a stick moves). Nothing but fire, lamps and emberstone may glow; when the game moves to its own palette, the
+greens must carry glow 0.

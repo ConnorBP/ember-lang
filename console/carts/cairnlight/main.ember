@@ -8,7 +8,7 @@
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
-//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt
+//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt, SELECT + left and right choose a block, in water A swims up
 //
 // The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart only edits it with vox_set, vox_box and
 // vox_ball. Everything the game looks like is in looks.ember; where things are is in places.ember.
@@ -123,7 +123,7 @@ fn play_tick() {
         if (btnp(1)) { select_slot(1); }
     }
     view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
-    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7));
+    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2);
     let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
     let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
     mine_tick(mine_held);

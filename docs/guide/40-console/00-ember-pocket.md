@@ -368,6 +368,8 @@ if (lb_available() != 0 && lb_status() == 2) {
 
 ### Blocks
 
+**Provisional.** The `vox_*` natives (91 to 106) may still change: two API changes are open (a cart-set shade table, and `vox_sky` night widened from 0..3 to 0..15; see `docs/ROADMAP.md`). A cart that uses them should expect to be rebuilt against the final API.
+
 A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays, each two screen rows). The console holds the world, so a cart never copies it: you build it with `vox_set`, `vox_box` and `vox_ball`, describe how each kind of block looks, point the camera, and call `vox_draw` once a tick. Positions and sizes are in 1/256 block, angles are 4,096 to a full turn, and `y` is up. A **cell** is one number, `x | y << 8 | z << 16`, each part 0 to 255.
 
 | Signature | What it does |
@@ -433,7 +435,7 @@ fn boot() -> i64 {
 
 **What `vox_draw` follows and ignores.** It follows `pal()` and the light plane, and ignores `camera()` and `zmode()` and does not write the depth buffer. It fills all 160 x 144 pixels; draw the HUD afterwards with `rect`, `text`, `spr` and `vox_icon`. `vox_spr` and `vox_pick` work from the camera as it is, and `vox_spr` draws nothing before `vox_draw` in the same tick. Sprites do not hide each other: draw far ones first. Flag 4 of `vox_spr` draws only where the view shows sky (the sun, the moon, smoke above a tower: it works beyond the view distance); flag 1 mirrors; flag 2 draws at full brightness.
 
-**Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1)` units: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one per 16 pixels and one per column. Every machine draws the same pixels.
+**Cost.** A `vox_draw` charges `(pixels >> 4) + rays + (steps >> 1)` units: about 60,000 to 150,000 for a full frame, so draw once a tick. `vox_new` charges `cells >> 6`, `vox_box` and `vox_ball` about one unit per column and one per 16 cells, `vox_set` one, `vox_pick` one plus its steps, `vox_spr` one per two pixels and one per column, and `vox_block` one plus a sixteenth of the cells scanned when it turns a block liquid or solid. Every machine draws the same pixels.
 
 **Bad arguments never trap.** Numbers clamp where the table says so; a bad id, cell or texture does nothing and returns the "nothing" value, and the first misuse of each native writes one log line. The world, textures, block looks and camera survive a hot swap (so edited art shows at once: register textures and blocks in `@on_reload` too), but `vox_new` belongs in `@entry` only, because calling it on reload would erase the world. A reset, a cold start or switching cart frees the world.
 

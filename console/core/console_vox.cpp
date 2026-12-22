@@ -310,7 +310,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     if (g.cells && was_liquid != is_liquid) {
         int64_t scanned = 0;
         rescan_all(&scanned);
-        *units = 1 + (scanned >> 6);
+        *units = 1 + (scanned >> 4);
     }
     return true;
 }
@@ -665,7 +665,7 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     if (ya < 0) ya = 0;
     if (yb > 143) yb = 143;
     if (xa > xb || ya > yb) return 0;
-    *units = 1 + (xb - xa + 1) + (((xb - xa + 1) * (yb - ya + 1)) >> 4);
+    *units = 1 + (xb - xa + 1) + (((xb - xa + 1) * (yb - ya + 1)) >> 1);
     // light on the sprite, like a block standing where it stands
     int lvl_base = 0;
     int fog = 0;

@@ -252,6 +252,8 @@ wave2_cairnlight() {
   grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { tail -20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
+  # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
+  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
   local hw hj
   hw=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_wasm.log" || true); hj=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_js.log" || true)
   if [ -z "$hw" ] || [ "$hw" != "$hj" ]; then echo "::error::cairnlight frame hashes differ between wasm and wasm2js ($hw / $hj)"; sub_rc=1; fi

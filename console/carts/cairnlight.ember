@@ -8,7 +8,7 @@
 //   R2 (hold)         mine the block you point at (the outline shows it)
 //   L2                place the selected block      L1 / R1 choose a block      A jump, swim up      B (hold) careful: never walk off an edge
 //   SELECT            the ledger (done, now, next)  START pause
-//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt
+//   D-pad only        up and down walk, left and right turn, A mine, B place, SELECT + A jump, SELECT + up and down tilt, SELECT + left and right choose a block, in water A swims up
 //
 // The world (128 x 48 x 128) is held by the console and drawn by vox_draw; this cart only edits it with vox_set, vox_box and
 // vox_ball. Everything the game looks like is in looks.ember; where things are is in places.ember.
@@ -1103,6 +1103,8 @@ fn player_tick() {
             if (btn(3)) { fwd = 0 - 127; }
             if (btn(0)) { g_yaw16 -= 600; }
             if (btn(1)) { g_yaw16 += 600; }
+            // in water A swims up (the walk keys keep walking); out of it A mines, and SELECT + A jumps
+            if (g_wet > 0) { jump_held = btn(4); }
         }
     }
     g_yaw16 = g_yaw16 & 65535;
@@ -1598,11 +1600,23 @@ fn goal_line1(y: i64, step: i64) -> i64 {
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
     if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
-    if (step == 1) { text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG"); }
-    if (step == 2) { text("JUMP, "); hint_place(); return text(" UNDER YOU, OR BUILD A STAIR"); }
-    if (step == 3) { return text("BRIDGE THE LAKE, SWIM, OR WALK ROUND"); }
+    if (step == 1) {
+        if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
+        text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
+    }
+    if (step == 2) {
+        if (g_stk == 0) { return text("SELECT+A JUMP, B UNDER YOU, OR STAIR"); }
+        text("JUMP, "); hint_place(); return text(" UNDER YOU, OR BUILD A STAIR");
+    }
+    if (step == 3) {
+        if (g_stk == 0) { return text("BRIDGE IT, WALK ROUND, OR SWIM: HOLD A"); }
+        return text("BRIDGE THE LAKE, SWIM, OR WALK ROUND");
+    }
     if (step == 4) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
-    if (step == 5) { text("STAND ON THE RIM, AIM DOWN: "); return hint_place(); }
+    if (step == 5) {
+        if (g_stk == 0) { return text("ON THE RIM: SELECT+DOWN AIMS, B PLACES"); }
+        text("STAND ON THE RIM, AIM DOWN: "); return hint_place();
+    }
     return text("THREE ARE STILL COLD. KEEP BUILDING");
 }
 
@@ -1669,6 +1683,8 @@ fn draw_marker() {
 
 // the prompt by the crosshair: what you can do here and which button does it; it stops after you have done it three times
 fn draw_prompt() {
+    // wet to the eyes: the way up (the D-pad layout has no stick, so A swims up there too and the walk keys keep walking)
+    if (g_wet == 2) { ctext(88, C_ACCENT, "HOLD A TO SWIM UP"); return; }
     if (g_hit >= 0) {
         let c: i64 = g_hit & 0xffffff;
         let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
@@ -1680,6 +1696,9 @@ fn draw_prompt() {
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0) {
         if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
+        // the chosen slot is empty but the satchel is not: say how to choose another
+        if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
 
@@ -1742,13 +1761,16 @@ fn draw_title() {
     ctext(47, C_TEXT, "A FIRST PLAYABLE SLICE");
     ctext(56, C_DIM, "THIS BUILD DOES NOT SAVE");
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, "PRESS A TO BEGIN"); }
-    panel(8, 104, 144, 36);
+    panel(8, 84, 144, 56);
     color(C_TEXT);
-    cursor(12, 108); text("STICKS: LEFT WALK, RIGHT LOOK");
-    cursor(12, 115); text("R2 MINE   L2 PLACE   A JUMP");
+    cursor(12, 87); text("STICKS  LEFT WALK  RIGHT LOOK");
+    cursor(12, 94); text("R2 MINE  L2 PLACE  A JUMP");
+    cursor(12, 101); text("L1 R1 CHOOSE BLOCK");
     color(C_DIM);
-    cursor(12, 123); text("D-PAD: UP DOWN WALK, LEFT RIGHT TURN");
-    cursor(12, 130); text("A MINE, B PLACE, SELECT + A JUMP");
+    cursor(12, 110); text("D-PAD  UP DOWN WALK");
+    cursor(12, 117); text("LEFT RIGHT TURN  A MINE  B PLACE");
+    cursor(12, 124); text("SELECT+A JUMP  SELECT+UP DOWN TILT");
+    cursor(12, 131); text("SELECT+LEFT RIGHT CHOOSE BLOCK");
 }
 
 fn draw_pause() {
@@ -1884,7 +1906,7 @@ fn play_tick() {
         if (btnp(1)) { select_slot(1); }
     }
     view_setup(eye_x(), eye_y(), eye_z(), g_yaw16 >> 4, g_pitch16 >> 4, true);
-    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7));
+    let mine_held: bool = g_stk != 0 ? btn(13) : (btn(4) && !btn(7) && g_wet < 2);
     let place_held: bool = g_stk != 0 ? btn(12) : btn(5);
     let place_press: bool = g_stk != 0 ? btnp(12) : btnp(5);
     mine_tick(mine_held);
