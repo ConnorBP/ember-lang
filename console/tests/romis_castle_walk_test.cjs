@@ -136,7 +136,7 @@ const NAMES = RT.ALL_ROOMS;
     ok = ok && T.go(node(7, 32, 100, 112), 300);
     ok = T.stage('the way up to the Bell Crown veil', ok);
     if (ok) {
-      Rn.settle(60); Rn.walkTo(104);
+      Rn.settle(60); T.walkUntil(R, () => Rn.px() >= 100, 120);
       const hp0 = Rn.s.hp;
       Rn.step(R | A); Rn.step(R | B); T.walkUntil(R, () => Rn.s.hstate === 0 && Rn.s.ground && Rn.px() >= 136, 80);
       ok = T.stage('the Bell Crown veil is crossed with a dash (into the alcove)', Rn.px() >= 136 && Rn.s.hp === hp0 && T.room() === 7);
@@ -158,12 +158,13 @@ const NAMES = RT.ALL_ROOMS;
     // back down the roof, west through the veil again (a dash west), then the Banner Hall and up to the Crown Gate
     ok = ok && T.go(node(16, 120, 100, 150), 200);
     if (ok) {      // fall through the Belfry's plank gap into the alcove
-      Rn.settle(60); Rn.walkTo(141); T.walkUntil(0, () => T.room() === 7, 80);
-      for (let i = 0; i < 80 && !(T.room() === 7 && Rn.s.ground); i++) Rn.step(0);
+      Rn.settle(60); Rn.walkTo(141); Rn.step(D | A); Rn.step(D);      // DOWN+A drops through the planks of the floor gap
+      for (let i = 0; i < 120 && !(T.room() === 7 && Rn.s.ground); i++) Rn.step(0);
     }
     ok = T.stage('down from the Belfry into the Bell Crown alcove', ok && T.room() === 7);
     if (ok) {
-      Rn.settle(60); Rn.walkTo(140);
+      Rn.settle(60); Rn.step(D | A); Rn.step(D); Rn.settle(60);      // Romi lands on the alcove's plank (feet 16): DOWN+A to the floor, then a hop and the dash
+      T.walkUntil(L, () => Rn.px() <= 142, 40); Rn.step(0);
       const hp0 = Rn.s.hp;
       Rn.step(L | A); Rn.step(L | B); T.walkUntil(L, () => Rn.s.ground && Rn.px() <= 112, 80);
       ok = T.stage('the Bell Crown veil is crossed again with a dash west', Rn.px() <= 112 && Rn.s.hp === hp0 && T.room() === 7);
