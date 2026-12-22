@@ -103,30 +103,44 @@
     function into(tg, x, y, w, h) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, tg.f); gl.viewport(x, y, w, h); gl.clear(gl.COLOR_BUFFER_BIT);
     }
-    // u8 arrays a shader reads (ec_shader_array_*): one R8UI texture each, 2048 cells to a row; only the rows that changed are sent
+    // u8 arrays a shader reads (ec_shader_array_*): R8UI textures, 2048 cells to a row; only the rows that changed are sent. Three copies are used
+    // in turn: a frame draws from one and sub-uploads into the next, which the GPU finished with two frames ago (uploading into the texture that is
+    // being drawn from makes the driver wait or copy it: 5.8 ms against 0.12 ms for one changed cell).
     const ROW = 2048, arrs = {};
+    let frameNo = 0;
+    function newTex() {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
     function uploadArray(id, data, len) {
       let a = arrs[id];
       const rows = Math.ceil(len / ROW);
       gl.activeTexture(gl.TEXTURE0 + 10);
-      if (!a || a.rows !== rows || a.len !== len) {
-        if (a) gl.deleteTexture(a.t);
-        a = arrs[id] = { t: gl.createTexture(), rows: rows, len: len, shadow: new Uint8Array(rows * ROW) };
-        gl.bindTexture(gl.TEXTURE_2D, a.t);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        a.shadow.set(data.subarray(0, len));
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, a.shadow);
-        return a.t;
-      }
-      gl.bindTexture(gl.TEXTURE_2D, a.t);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (!a || a.rows !== rows || a.len !== len) {
+        if (a) a.t.forEach(function (t) { gl.deleteTexture(t); });
+        a = arrs[id] = { t: [newTex(), newTex(), newTex()], rows: rows, len: len, shadow: [], cur: 0, stamp: frameNo };
+        for (let k = 0; k < 3; k++) {
+          a.shadow[k] = new Uint8Array(rows * ROW);
+          a.shadow[k].set(data.subarray(0, len));
+          gl.bindTexture(gl.TEXTURE_2D, a.t[k]);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, a.shadow[k]);
+        }
+        return a.t[0];
+      }
+      if (a.stamp === frameNo) return a.t[a.cur];   // a second shade call of the same frame
+      a.stamp = frameNo;
+      a.cur = (a.cur + 1) % 3;
+      const sh = a.shadow[a.cur];
+      gl.bindTexture(gl.TEXTURE_2D, a.t[a.cur]);
       function same(r) {
         const o = r * ROW, n = Math.min(ROW, len - o);
-        for (let i = 0; i < n; i++) if (a.shadow[o + i] !== data[o + i]) return false;
+        for (let i = 0; i < n; i++) if (sh[o + i] !== data[o + i]) return false;
         return true;
       }
       let r = 0;
@@ -135,11 +149,11 @@
         let r1 = r + 1, last = r;
         while (r1 < rows && r1 - last <= 3) { if (!same(r1)) last = r1; r1++; }
         const o = r * ROW, end = Math.min((last + 1) * ROW, len);
-        a.shadow.set(data.subarray(o, end), o);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r, ROW, last - r + 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, a.shadow.subarray(o, o + (last - r + 1) * ROW));
+        sh.set(data.subarray(o, end), o);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r, ROW, last - r + 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, sh.subarray(o, o + (last - r + 1) * ROW));
         r = last + 1;
       }
-      return a.t;
+      return a.t[a.cur];
     }
     function addProgram(hash, glsl, names, kinds, anames) {
       if (byHash[hash] !== undefined) return byHash[hash];
@@ -164,6 +178,7 @@
     }
     // frame = { fb, lp, plane, calls: [{ prog, x0, y0, x1, y1, camX, camY, frame, dl, pal0, pal1, uniforms, snapFb, snapLp, plane }] }
     function render(frame) {
+      frameNo++;
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       [gl.DITHER, gl.BLEND, gl.DEPTH_TEST, gl.SCISSOR_TEST, gl.CULL_FACE].forEach(function (c) { gl.disable(c); });
       gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);

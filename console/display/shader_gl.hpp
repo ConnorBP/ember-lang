@@ -74,10 +74,15 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
-    unsigned tex = 0;
+    // Three copies, used in turn: a frame draws from one and sub-uploads into the next one, which the GPU finished drawing from two frames ago.
+    // (Uploading into the texture that is being drawn from makes the driver wait or copy it: 5.8 ms against 0.12 ms for one changed cell.)
+    unsigned tex[3] = {0, 0, 0};
+    std::vector<uint8_t> shadow[3];   // what each copy holds (rows x 2048)
+    int cur = 0;
+    unsigned long long stamp = ~0ull; // the frame this array was last prepared for
     int rows = 0, len = 0;
-    std::vector<uint8_t> shadow;   // what the GPU holds (rows x 2048)
   };
+  unsigned long long frame_no_ = 0;
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;

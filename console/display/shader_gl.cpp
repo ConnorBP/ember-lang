@@ -194,41 +194,48 @@ namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94; constexpr i
 void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   ArrTex& a = arrays_[id];
   const int rows = (len + kRow - 1) / kRow;
-  bind(10, a.tex);   // unit 10 is free of the picture and merge units while uploading
-  if (!a.tex || a.rows != rows || a.len != len) {
-    if (a.tex) g_.DeleteTextures(1, &a.tex);
-    a.tex = 0;
-    g_.ActiveTexture(TEXTURE0 + 10);
-    g_.GenTextures(1, &a.tex);
-    g_.BindTexture(TEXTURE_2D, a.tex);
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
-    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  if (!a.tex[0] || a.rows != rows || a.len != len) {
+    for (int k = 0; k < 3; ++k) {
+      if (a.tex[k]) g_.DeleteTextures(1, &a.tex[k]);
+      a.tex[k] = 0;
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &a.tex[k]);
+      g_.BindTexture(TEXTURE_2D, a.tex[k]);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+      g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+      a.shadow[k].assign(size_t(rows) * kRow, 0);
+      std::memcpy(a.shadow[k].data(), data, size_t(len));
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, rows, 0, kRedInteger, UNSIGNED_BYTE, a.shadow[k].data());
+    }
     a.rows = rows;
     a.len = len;
-    a.shadow.assign(size_t(rows) * kRow, 0);
-    std::memcpy(a.shadow.data(), data, size_t(len));
-    g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, rows, 0, kRedInteger, UNSIGNED_BYTE, a.shadow.data());
+    a.cur = 0;
+    a.stamp = frame_no_;
     return;
   }
-  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  // rows that differ, in runs (a gap of up to 3 rows is sent too: fewer calls)
+  if (a.stamp == frame_no_) return;   // a second shade call of the same frame draws from the copy the first one prepared
+  a.stamp = frame_no_;
+  a.cur = (a.cur + 1) % 3;
+  std::vector<uint8_t>& sh = a.shadow[a.cur];
+  bind(10, a.tex[a.cur]);   // unit 10 is free of the picture and merge units while uploading
+  // rows that differ from what this copy holds, in runs (a gap of up to 3 rows is sent too: fewer calls)
   int r = 0;
   while (r < rows) {
     const size_t n_here = size_t(std::min(kRow, len - r * kRow));
-    if (std::memcmp(a.shadow.data() + size_t(r) * kRow, data + size_t(r) * kRow, n_here) == 0) { ++r; continue; }
+    if (std::memcmp(sh.data() + size_t(r) * kRow, data + size_t(r) * kRow, n_here) == 0) { ++r; continue; }
     int r1 = r + 1, last = r;
     while (r1 < rows && r1 - last <= 3) {
       const size_t n2 = size_t(std::min(kRow, len - r1 * kRow));
-      if (std::memcmp(a.shadow.data() + size_t(r1) * kRow, data + size_t(r1) * kRow, n2) != 0) last = r1;
+      if (std::memcmp(sh.data() + size_t(r1) * kRow, data + size_t(r1) * kRow, n2) != 0) last = r1;
       ++r1;
     }
     const int cnt = last - r + 1;
     const size_t bytes = std::min(size_t(cnt) * kRow, size_t(len) - size_t(r) * kRow);
-    std::memcpy(a.shadow.data() + size_t(r) * kRow, data + size_t(r) * kRow, bytes);
-    g_.TexSubImage2D(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, a.shadow.data() + size_t(r) * kRow);
+    std::memcpy(sh.data() + size_t(r) * kRow, data + size_t(r) * kRow, bytes);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, r, kRow, cnt, kRedInteger, UNSIGNED_BYTE, sh.data() + size_t(r) * kRow);
     r = last + 1;
   }
 }
@@ -246,7 +253,7 @@ void ShaderGl::free_all() {
     if (t.tex) g_.DeleteTextures(1, &t.tex);
     t = Target();
   };
-  for (auto& kv : arrays_) if (kv.second.tex) g_.DeleteTextures(1, &kv.second.tex);
+  for (auto& kv : arrays_) for (unsigned& t : kv.second.tex) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   arrays_.clear();
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
@@ -307,6 +314,7 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
 }
 
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
+  ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
   if (n_calls > kMaxCalls) n_calls = kMaxCalls;
   g_.GetError();
@@ -343,7 +351,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a) {
       if (pr.aloc[size_t(a)] < 0 || !c.arr_data[a]) continue;
       upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
-      bind(11 + a, arrays_[c.arr_id[a]].tex);
+      { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
       g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
     }
     const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
