@@ -40,7 +40,8 @@ fn tick_jingle() {
     g_seq_t = (g_seq == 2) ? 8 : 10;
 }
 
-fn tune_title() {
+// @tune lw_title begin  gen=1 mood=calm seed=40 rolls=0.0.0.0.0
+fn tune_lw_title() {
     music(r"""tune lw_title tps 11 key D mode dorian lead triangle 8
 lead   4...5...7...5...|4...5...9...7...|2...4...5...4...|0.......2.......
 bass   r.......f.......|r.......o.......|t.......f.......|r.......r.......
@@ -49,8 +50,10 @@ drums  ................|................|................|................
 chords 0430
     """);
 }
+// @tune lw_title end
 
-fn tune_dusk() {
+// @tune lw_dusk begin  gen=1 mood=calm seed=41 rolls=0.0.0.0.0
+fn tune_lw_dusk() {
     music(r"""tune lw_dusk tps 12 key G mode pentatonic lead pulse 6
 lead   2...4...5...4...|2...4...7...5...|4...5...7...9...|7.......5.......
 bass   r.......f.......|r.......t.......|f.......o.......|r.......r.......
@@ -59,8 +62,10 @@ drums  4...4...4...4...|4...4...4...4...|4...4...4...4...|4...4...4...4...
 chords 0240
     """);
 }
+// @tune lw_dusk end
 
-fn tune_night() {
+// @tune lw_night begin  gen=1 mood=driving seed=42 rolls=0.0.0.0.0
+fn tune_lw_night() {
     music(r"""tune lw_night tps 8 key A mode minor lead saw 6
 lead   0.2.4.2.0.2.4.5.|4.2.0.2.4.-.-.-.|0.2.4.2.0.2.4.7.|5.4.2.4.0.-.-.-.
 bass   r.r.r.r.r.r.r.r.|f.f.f.f.f.f.f.f.|r.r.r.r.r.r.r.r.|t.t.t.t.f.f.f.f.
@@ -69,8 +74,10 @@ drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1.1.4...2.2.4.2.
 chords 0302
     """);
 }
+// @tune lw_night end
 
-fn tune_siege() {
+// @tune lw_siege begin  gen=1 mood=driving seed=43 rolls=0.0.0.0.0
+fn tune_lw_siege() {
     music(r"""tune lw_siege tps 6 key E mode phrygian lead saw 7
 lead   0.0.2.0.0.0.3.0.|2.2.3.2.0.0.-.-.|0.0.2.0.4.4.3.2.|0.-.0.-.7.-.5.-.
 bass   r.r.r.r.r.r.r.r.|r.r.r.r.f.f.f.f.|r.r.r.r.r.r.r.r.|t.t.t.t.f.f.o.o.
@@ -79,15 +86,16 @@ drums  1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.1.2.4.|1.4.2.4.2.2.2.2.
 chords 0100
     """);
 }
+// @tune lw_siege end
 
 fn audio_tune(t: i64) {
     if (t == g_tune) { return; }
     g_tune = t;
     music_stop();
-    if (t == TU_TITLE) { tune_title(); }
-    else if (t == TU_DUSK) { tune_dusk(); }
-    else if (t == TU_NIGHT) { tune_night(); }
-    else if (t == TU_SIEGE) { tune_siege(); }
+    if (t == TU_TITLE) { tune_lw_title(); }
+    else if (t == TU_DUSK) { tune_lw_dusk(); }
+    else if (t == TU_NIGHT) { tune_lw_night(); }
+    else if (t == TU_SIEGE) { tune_lw_siege(); }
 }
 
 // after a hot swap or a cold boot: the tune that belongs to where the player is
