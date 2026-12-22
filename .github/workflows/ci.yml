@@ -251,7 +251,7 @@ jobs:
   # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
   # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md
   # section 8). The whole corpus runs here and in no other job (the Windows job does not build it; macos-arm64 and linux-arm64-qemu
-  # exclude the backend_conf label). Chromium is not installed, so the AudioWorklet part of the filters test is skipped.
+  # exclude the backend_conf label). NO_WORKLET=1: the AudioWorklet part of the filters test is not run here.
   backend-conf:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -269,6 +269,8 @@ jobs:
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
           cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
       - name: ctest -L backend_conf
+        env:
+          NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
         run: |
           cd build_conf
           ctest -L backend_conf --output-on-failure

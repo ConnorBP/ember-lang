@@ -70,7 +70,10 @@ filters)
       if "$NODE" "$here/filter_wasm.cjs" "$tmp/$f.wasm" "$tmp/${f}_$q" --check >"$tmp/${f}_$q.log" 2>&1; then echo "ok: $f q$q wasm == native JIT (96000 samples)"
       else echo "FAIL: $f q$q"; cat "$tmp/${f}_$q.log"; fail=1; fi
       if [ -x "${CHROMIUM:-/usr/bin/chromium}" ] && [ -z "$NO_WORKLET" ]; then
-        if "$NODE" "$here/worklet/worklet_render.cjs" "$tmp/$f.wasm" "$tmp/${f}_$q" --chrome "${CHROMIUM:-/usr/bin/chromium}" --max-abs 6e-8 --out "$tmp" --port $((9700 + $$ % 200)) ; then :; else echo "FAIL: $f q$q in the AudioWorklet"; fail=1; fi
+        # Prism only: with the worklet's Math.tan/exp/log (not glibc's) 110 of 96,000 samples differ by at most 1.9e-9, the same samples
+        # filter_wasm.cjs names for Math under node (plan 10.1); the others are bit for bit. Remove the tolerance with S1 (own libm).
+        tol=0; [ "$f" = prism ] && tol=6e-8
+        if "$NODE" "$here/worklet/worklet_render.cjs" "$tmp/$f.wasm" "$tmp/${f}_$q" --chrome "${CHROMIUM:-/usr/bin/chromium}" --max-abs $tol --out "$tmp" --port $((9700 + $$ % 200)) ; then :; else echo "FAIL: $f q$q in the AudioWorklet"; fail=1; fi
       fi
     done
   done
