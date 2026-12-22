@@ -2580,6 +2580,8 @@ The spike reports ticks and units per frame at each resolution and view distance
 5. The L1+R1 screen-look chord must keep working without stealing single shoulder presses from carts.
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
+**Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
+
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
 
 ## Ember Pocket: a Status Bar on the Handheld Screen (user-requested 2026-12-22)
@@ -2599,3 +2601,59 @@ The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game pla
 1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs. (Done, see above; the device look is still to do.)
 2. Wi-Fi strength through nl80211, only if the ANS13's drop log shows that asking for it does no harm to the USB dongle.
 3. A volume gauge in the stripe, from ALSA mixer events, after the mixer control has been identified on the device.
+
+## Ember Pocket Music: a Smooth Slide Lead and New Cinder Run Melodies (user-requested 2026-12-21)
+
+1. **The request (verbatim).** "I want our music engine to have a smooth slide type of synth. I believe our cinder run lead could benefit from that because it just sounds like an amateur playing up and down the scale constantly at the moment."
+2. **Plan:** `docs/planning/plan_MUSIC_SLIDE.md` (branch `feat/music-slide-lead`, worktree `/home/connor/ember-lang-music`).
+   - **Status 2026-12-21:** stages S0 to S6 are built on the branch (sequencer, twin, both synths, Music tool, docs; plan 17 has the numbers). Not done: S5's C++ parity checks and reference file, and S7 (vibrato).
+   - **Status 2026-12-22:** S8 is composed: Cinder Run's new title, chase and vault leads (plan 17 has the leads, the 12.1 numbers and the render paths). It waits for the user's listening (decisions U1-U5); the before and after renders are in `/home/connor/music_work/`.
+3. **Diagnosis** (plan 1, measured 2026-12-21):
+   - Every lead note is a fresh pluck. It ends 20 ms before the next step and decays from 70% of its length, so nothing can be legato or slide.
+   - Cinder Run's chase lead is 56 of 59 notes as eighths, with a chain of 30 back-to-back short notes and one fifth and no octave in 8 bars. The vault section is 60 of 61 eighths, all back to back. The title is milder but just as scalar.
+4. **The engine feature** (plan 0, 2-7):
+   - **The slur mark `~`** replaces a `.` hold in the lead row (`4..~7...`). The next note plays legato with portamento: an even glide in log frequency, a continuous oscillator phase and no envelope retrigger, over `glide <ms>` (a new header word, default 60; sections inherit it).
+   - **Records.** The departing note carries a HOLD flag and the arriving one a SLIDE flag, in spare bits of the audio record's field 0. The record stays 5 ints.
+   - **Fallbacks.** A held voice that is never continued releases by itself at `ms + 60 ms`. A SLIDE with no live voice starts an attacked note.
+   - **Both synths** behave identically: the web (`audio.js`) and the native (`pocket_audio.hpp`).
+   - **Old music** without `~` or the new words gives byte-identical record streams and takes today's synth paths.
+5. **Parity and tests** (plan 9, 11):
+   - NAP's tooling gains slide probes and a pitch-track metric (native against Chromium, ±15 cents).
+   - Every check has a control that fails when the feature is removed. Every existing cart's record stream is pinned on master before the change.
+6. **The Music tool** (plan 10): a Slide tool on the piano roll, a Glide field, the round-trip and print rules, and the docs (the pocket guide and the dynamic-audio guide). The generator is unchanged.
+7. **Vibrato** (plan 8, stage S7): `vibrato <cents>`, a delayed 5.5 Hz vibrato on held lead notes (300 ms or longer). It is isolated and kept only if the user likes it in the renders.
+8. **Cinder Run** (plan 12, 13):
+   - New title, chase and vault leads with breaths, held notes, slides into targets, leaps, call and response and a recurring hook, measured by the plan's 12.1 guard rails.
+   - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
+   - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
+9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.
+
+## Music Generator Plugin: Ember Pocket's Music System as a VST3 Instrument (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I also want to bundle our music generation system into a VST plugin. Do you think we should make that a tab on our Ember filter plugin, or should we make that its own plugin?" Recommended: its own plugin, as a sibling of the filter plugin. The user: "Okay, perfect. I like that. Queue that up".
+
+**Why its own plugin.** The filter plugin is an effect on an existing track. The generator makes sound, so it is an instrument on a track of its own, and music programs list the two separately.
+
+**What it is.**
+1. An instrument with the console's sequencer, variation engine and synth, slides included, following the music program's tempo, play position, start and stop.
+2. Generation from a mood, a key and a seed: reroll one part or all of them, and lock the parts to keep.
+3. The Ember filters built in, one for each part (lead, bass, arp, drums), run as Ember scripts like everywhere else (user, 2026-12-22: "use the filters directly in ember form").
+4. The notes out as MIDI, so the tunes can play other instruments and be edited: live event output where the program takes it, and a MIDI file to drag or save where it does not. The console's own Music tool keeps its "no MIDI export" rule (plan_MUSIC_KIT); this is the plugin only.
+5. The tune text on a code screen, editable with sound running.
+6. The filter plugin's look, window, controls, preset browser, code screen, test host and packaging, shared and not copied.
+
+**What exists and what is new.** Native already: the sequencer and `vary` (`console/core/console_music.inc`) and the synth (`console/native/pocket_audio.hpp`). JavaScript only: the generator that writes a tune from a mood and a seed (`web/console/music_kit.js`). It is to be rewritten in Ember and pinned to the JavaScript's golden checksums, so the same seed gives the same tune in both. New: tempo and position sync, MIDI out, several outputs (one a part) if the hosts handle them well.
+
+**Hosts and systems.** Windows x64 and macOS, VST3, for Cakewalk, Cubase and FL Studio, shipped in the same download as the filter plugin.
+
+**Order.** Starts when the filter plugin's window works (branch `feat/filter-plugin`); that plan carries a binding note to build the shell for two plugins. Needs `feat/music-slide-lead` for the slides.
+
+## ANS13 Menu Art, Video and Music as a Repository Tool (user-requested 2026-12-21)
+
+The user asked for "a splash screen for the ember cart like the other games have", then a game-list picture, "some of its tunes" and "the video previews". All of it is on the user's device, made by hand-run scripts outside the repository:
+- a 720x720 loading splash and a game-list picture, drawn from real console frames;
+- a 29-second preview video of six games with their own sound;
+- six title themes, 60 seconds each, for the menu music;
+- the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
+
+**To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.

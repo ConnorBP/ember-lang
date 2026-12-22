@@ -41,6 +41,12 @@ First start (please do it in this order)
      timer would arm, the EmulationStation input and Ports-menu settings, and the display facts needed to fix a port.
   2. Then run "Ember Pocket.sh". If the game closes by itself within 90 seconds, see "The safety timer" below.
 
+Controls (carts with sticks, plan_CONSOLE_STICKS)
+  Both analog sticks and the buttons X, Y, L1, R1, L2, R2 reach the carts (stick(n, axis), buttons 8..13). The left stick also still drives
+  the D-pad. L1 + R1 pressed together (within 6 ticks) cycle the screen look and neither shoulder reaches the cart until both are released.
+  The game prints a line "PAD name=... path=controller|raw-ans13|raw-generic dz=..." at start (log.txt). Set EMBER_POCKET_PAD_LOG=1 to
+  print the raw axes once a second, and EMBER_POCKET_STICK_DEADZONE=N (raw, 0..32766, default 4096) to change the deadzone.
+
 The safety timer (why the game may close by itself in the first 90 seconds, but only on a pad SDL does not know)
   The game can only be left with Select+Start (the console has no keyboard). If the pad is not known to SDL, that chord does not work
   and you could be locked inside. So the launcher looks at the connected joysticks (from /proc/bus/input/devices) and checks whether the

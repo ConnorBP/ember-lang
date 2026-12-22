@@ -21,7 +21,7 @@
   <main class="grid" id="grid">
     <section class="console-col" id="consoleCol" aria-label="Console">
       <div class="shell" id="shell" tabindex="0" role="application"
-           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, Enter for START, Shift for SELECT.">
+           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, C and V for X and Y, Q and E for L1 and R1, R and F for L2 and R2, Enter for START, Shift for SELECT. W A S D is also the left stick and the arrow keys the right stick. Any standard gamepad works too.">
         <div class="shell-body">
           <div class="bezel">
             <div class="stripe">
@@ -88,8 +88,15 @@
                 <dt>B</dt><dd><kbd>X</kbd> or <kbd>K</kbd></dd>
                 <dt>START</dt><dd><kbd>Enter</kbd></dd>
                 <dt>SELECT</dt><dd><kbd>Shift</kbd></dd>
+                <dt>X / Y</dt><dd><kbd>C</kbd> <kbd>V</kbd></dd>
+                <dt>L1 / R1</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd>
+                <dt>L2 / R2</dt><dd><kbd>R</kbd> <kbd>F</kbd></dd>
+                <dt>Left stick</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
+                <dt>Right stick</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></dd>
+                <dt>Gamepad</dt><dd>any standard controller</dd>
                 <dt>Menu</dt><dd><kbd>Shift</kbd>+<kbd>Enter</kbd> (Select+Start)</dd>
               </dl>
+              <div class="km-mouse"><label><input type="checkbox" id="chkMouseLook"> Mouse look (click the screen; Esc leaves)</label></div>
               <dl class="km-list km-game km-touch">
                 <dt>Touch</dt><dd>D-pad, A, B, START and SELECT: the buttons on the console</dd>
               </dl>
@@ -240,7 +247,7 @@
           <p class="doc-status" id="docsStatus" role="status">Loading the docs when this panel opens.</p>
           <div id="docsRoot"></div>
           <section id="docsKeys" class="docs-keys" hidden>
-            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
+            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, C and V, Q and E, R and F, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
             <table class="api-table" id="docsKeysTable">
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>undo</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>redo</td></tr>

@@ -70,12 +70,16 @@ struct Voice {
     dsp::BiquadCoeffs bq;   // noise lowpass
     double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     uint64_t born = 0;
+    double sweep_end = 0.0; // frame at which the pitch sweep ends: d for a plain note, the glide for a slide (plan_MUSIC_SLIDE 7)
+    double level = 0.0;     // the envelope level of the last frame rendered (the start of a continuation's linear move)
 };
 
 class AudioScheduler {
 public:
     static constexpr int kMinRate = 32000, kMaxRate = 96000;   // 32 kHz is the lowest tested rate: below about 30,100 Hz the burst cap is under two 512-sample callbacks
     static constexpr int kMaxVoices = 8;
+    // Field 0 of a record (plan_MUSIC_SLIDE 5.1; the same constants as ember::console::kAudio*, asserted in pocket_sdl.cpp)
+    static constexpr int kWaveMask = 7, kHold = 8, kSlide = 16, kGlideShift = 12;
     static constexpr int kFields = 5;               // int32 per record: wave, f0, f1, ms, vol (= console kAudioFields)
     static constexpr int kMaxPending = 256;         // pending starts; a tick queues at most 40
     static constexpr int64_t kBurstWindowNs = 5000000000LL;  // the burst maximum forgets after 5-10 s
@@ -126,12 +130,18 @@ public:
     int lead_samples() const {
         return base_lead_ + std::max(initial_burst_, observed_burst_.load(std::memory_order_relaxed));
     }
+    // test hook (plan_MUSIC_SLIDE T8g): a voice slot as the audio thread left it; not for use while render() runs elsewhere
+    const Voice& voice_for_test(int i) const { return voices_[i]; }
+    // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
+    // parity tools (slide_compare), which align every record at its own start. Written under the lock in queue(), read by a test.
+    int64_t last_target_for_test() const { return last_target_; }
     int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
     bool unstable() { std::lock_guard<std::mutex> lk(mtx_); return unstable_; }
 
     void clear_voices() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
+        tie_ = -1;
         pend_n_ = 0;
         anchored_ = false;
         anchor_first_ = false;
@@ -177,9 +187,13 @@ public:
             const int32_t* e = aq + i * kFields;
             const int vol = std::clamp(int(e[4]), 0, 15);
             if (vol <= 0) continue;
+            last_target_ = t;
             Pending p;
             p.target = t;
-            p.wave = e[0];
+            p.wave = e[0] & kWaveMask;
+            p.hold = (e[0] & kHold) != 0;
+            p.slide = (e[0] & kSlide) != 0;
+            p.glide_ms = (e[0] >> kGlideShift) & 1023;
             p.f0 = double(std::clamp(int(e[1]), 20, 20000));
             p.f1 = double(std::clamp(int(e[2]), 20, 20000));
             p.ms = std::clamp(int(e[3]), 1, 2000);
@@ -247,12 +261,15 @@ private:
         double f0 = 440.0, f1 = 440.0, peak = 0.25;
         int ms = 100;
         bool music = false;
+        bool hold = false, slide = false;   // the lead's flags; honoured on tonal waves only
+        int glide_ms = 0;
     };
 
     static double noise_rate(double f) { return std::min(4.0, std::max(0.05, f / 440.0)); }
 
     // Free slot, else the oldest music voice, else the oldest voice (web: musicFirst).
     void start_voice(const Pending& p) {
+        if ((p.hold || p.slide) && p.wave >= 0 && p.wave <= 3) { start_lead(p); return; }
         int slot = -1;
         for (int v = 0; v < kMaxVoices; ++v) {   // a voice whose note has ended is free too
             if (!voices_[v].active || voices_[v].n >= voices_[v].env.stop) { slot = v; break; }
@@ -278,6 +295,7 @@ private:
         dst.env.init(p.peak, p.ms, sr_);
         dst.d = dst.env.d;
         dst.born = ++seq_;
+        dst.sweep_end = dst.d;
         if (p.wave == 4) {
             dst.bq = dsp::lowpass_coeffs(std::min(p.f0 * 6.0, 12000.0), sr_);
             dst.rate = noise_rate(p.f0);
@@ -290,10 +308,76 @@ private:
         }
     }
 
+    // Free slot, else the oldest music voice, else the oldest voice (as start_voice picks it).
+    int pick_slot() {
+        for (int v = 0; v < kMaxVoices; ++v)
+            if (!voices_[v].active || voices_[v].n >= voices_[v].env.stop) return v;
+        int oldest_music = -1, oldest_any = 0;
+        for (int v = 0; v < kMaxVoices; ++v) {
+            if (voices_[v].born < voices_[oldest_any].born) oldest_any = v;
+            if (voices_[v].is_music && (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) oldest_music = v;
+        }
+        return oldest_music >= 0 ? oldest_music : oldest_any;
+    }
+
+    // The lead's HOLD and SLIDE records (plan_MUSIC_SLIDE 7). A SLIDE continues the held voice when it is still the same,
+    // live, same-wave and not yet released: no new voice, the phase and the level carry on, the pitch glides f0 -> f1
+    // over the glide frames. Otherwise (D6) a fresh voice attacks and glides. A HOLD note holds its peak until ms + 60 ms
+    // and releases over 30 ms unless a SLIDE continues it first.
+    void start_lead(const Pending& p) {
+        const double glide = p.slide ? double(p.glide_ms) * 0.001 * sr_ : 0.0;   // frames; 0 = a hammer-on
+        const bool cont = p.slide && tie_ >= 0 && voices_[tie_].active && voices_[tie_].born == tie_born_ &&
+                          voices_[tie_].wave == p.wave && voices_[tie_].env.hold && double(voices_[tie_].n) < voices_[tie_].env.hold_end;
+        int slot;
+        if (cont) {
+            slot = tie_;
+            Voice& v = voices_[slot];
+            v.env.init_ext(p.peak, v.level, p.ms, p.hold, 5.0, sr_);
+            v.n = 0;
+            v.d = v.env.d;
+            v.is_music = p.music;
+        } else {
+            slot = pick_slot();
+            Voice& dst = voices_[slot];
+            dst = Voice();
+            dst.active = true;
+            dst.is_music = p.music;
+            dst.wave = p.wave;
+            dst.env.init_ext(p.peak, 0.0, p.ms, p.hold, 3.0, sr_);
+            dst.d = dst.env.d;
+            dst.f = p.f0;
+        }
+        Voice& v = voices_[slot];
+        const auto& tb = sh_->tables;
+        v.born = ++seq_;
+        v.f0 = p.f0;
+        v.f1 = p.f1;
+        if (!p.slide || p.f1 == p.f0) {
+            v.f = p.f0;
+            v.fmul = 1.0;
+            v.sweep_end = v.d;
+            v.pstep = 0.0f;
+        } else if (glide < 1.0) {
+            v.f = p.f1;                     // glide 0: the pitch steps at the onset, still legato
+            v.fmul = 1.0;
+            v.sweep_end = v.d;
+            v.pstep = 0.0f;
+        } else {
+            v.f = p.f0;
+            v.fmul = std::pow(p.f1 / p.f0, 1.0 / glide);
+            v.sweep_end = glide;
+            v.pstep = float(3.0 * std::log2(v.fmul));
+        }
+        v.pitch = tb.pitch(float(v.f));
+        tie_ = p.hold ? slot : -1;
+        tie_born_ = v.born;
+    }
+
     // One frame of one voice, before the master gain.
     double voice_sample(Voice& vc) {
         const detail::Shared& sh = *sh_;
         const double env = vc.env.next(vc.n);
+        vc.level = env;
         double x;
         if (vc.wave == 4) {
             if ((vc.n & 127) == 0) {   // k-rate playbackRate, on a grid of 128 frames from the voice's first frame
@@ -332,7 +416,7 @@ private:
             vc.vri += std::min(vc.f, 0.5 * sr_) * tb.rate_scale;
             vc.vri -= std::floor(vc.vri / tb.size) * tb.size;
             if (vc.fmul != 1.0) {   // sweep: running product, no per-sample pow
-                if (double(vc.n) + 1 >= vc.d) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
+                if (double(vc.n) + 1 >= vc.sweep_end) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
                 else { vc.f *= vc.fmul; vc.pitch += vc.pstep; }
             }
         }
@@ -373,9 +457,12 @@ private:
     dsp::Compressor comp_;
     Voice voices_[kMaxVoices];
     Pending pend_[kMaxPending];
+    int64_t last_target_ = -1;
     int pend_n_ = 0;
     int dropped_ = 0;
     uint64_t seq_ = 0;
+    int tie_ = -1;                   // the held lead voice a SLIDE continues, and its born stamp
+    uint64_t tie_born_ = 0;
     int64_t pos_ = 0;                // samples rendered (the audio clock)
     bool anchored_ = false;
     bool anchor_first_ = false;      // the current anchor is the first since clear_voices / a deferral

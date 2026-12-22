@@ -1302,7 +1302,7 @@
     function buttonsWidget() {
       var s = el('section', 'dx-group dx-widget', ui.view); s.id = 'dx-buttons';
       var h = el('header', 'dx-ghead', s); el('i', 'dx-gbar sw-10', h); el('h3', '', h, 'Buttons'); el('span', 'dx-gcount', h, 'btn(b) held, btnp(b) pressed this frame');
-      var names = ['LEFT', 'RIGHT', 'UP', 'DOWN', 'A', 'B', 'START', 'SELECT'], keys = ['Left or A', 'Right or D', 'Up or W', 'Down or S', 'Z, J or Space', 'X or K', 'Enter', 'Shift'];
+      var names = ['LEFT', 'RIGHT', 'UP', 'DOWN', 'A', 'B', 'START', 'SELECT', 'X', 'Y', 'L1', 'R1', 'L2', 'R2'], keys = ['Left or A', 'Right or D', 'Up or W', 'Down or S', 'Z, J or Space', 'X or K', 'Enter', 'Shift', 'C', 'V', 'Q', 'E', 'R', 'F'];
       var pad = el('div', 'dx-pad', s);
       names.forEach(function (n, i) {
         var b = el('div', 'dx-pb dx-pb-' + n.toLowerCase(), pad);

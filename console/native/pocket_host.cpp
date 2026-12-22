@@ -6,6 +6,7 @@
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
 #include "display_core.hpp"
+#include "input_script.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
 #include "pocket_backend.hpp"
@@ -73,7 +74,7 @@ void print_usage(const char* argv0) {
         "  --headless           Run without SDL2 display/audio\n"
         "  --ticks N            Number of 60Hz ticks to run (default: 120 in --headless; unlimited in SDL2)\n"
         "  --seed N             Deterministic RNG seed\n"
-        "  --input SPEC         Scripted input schedule: \"t:mask,t:mask,...\"\n"
+        "  --input SPEC         Scripted input schedule: \"t:mask[:lx:ly:rx:ry],...\" (mask bits 0..13, axes -127..127)\n"
         "  --dump-ppm PATH      Write final framebuffer as a P6 PPM image\n"
         "  --width W            Window width in pixels (default: 640)\n"
         "  --height H           Window height in pixels (default: 480)\n"
@@ -114,26 +115,8 @@ bool parse_int_arg(const char* s, int& out) {
     return true;
 }
 
-bool parse_input_spec(const std::string& spec, std::map<int, int>& out) {
-    out.clear();
-    if (spec.empty() || spec == "none") return true;
-    size_t i = 0;
-    while (i < spec.size()) {
-        size_t comma = spec.find(',', i);
-        if (comma == std::string::npos) comma = spec.size();
-        std::string item = spec.substr(i, comma - i);
-        size_t colon = item.find(':');
-        if (colon == std::string::npos) return false;
-        int tick = 0, mask = 0;
-        if (!parse_int_arg(item.substr(0, colon).c_str(), tick) ||
-            !parse_int_arg(item.substr(colon + 1).c_str(), mask) ||
-            tick < 0) {
-            return false;
-        }
-        out[tick] = mask;
-        i = comma + 1;
-    }
-    return true;
+bool parse_input_spec(const std::string& spec, std::map<int, ember::console::ScriptFrame>& out) {
+    return ember::console::parse_input_list(spec, &out);
 }
 
 bool is_safe_cart_name(const std::string& name) {
@@ -736,7 +719,7 @@ bool parse_pointer_script(const std::string& spec, std::vector<PointerEvent>& ou
 }
 
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input_spec(opt.input_spec, script)) {
         std::fprintf(stderr, "error: invalid --input specification '%s'\n", opt.input_spec.c_str());
         return 2;
@@ -753,7 +736,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     ember::shell::PointerSet pointers;
     size_t next_pointer_event = 0;
 
-    int held_buttons = 0;   // persistent --input state only; pointer bits never go in here
+    ember::console::ScriptFrame held;   // persistent --input state only; pointer bits never go in here
     int tick_buttons = 0;   // what the last tick actually saw (input | pointers)
     int launch_count = 0;
     int completed_ticks = 0;
@@ -770,7 +753,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
 
     for (int t = 0; t < opt.ticks && !g_quit_requested; ++t) {
         auto it = script.find(t);
-        if (it != script.end()) held_buttons = it->second;
+        if (it != script.end()) held = it->second;
 
         for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= t; ++next_pointer_event) {
             const PointerEvent& pe = pointer_events[next_pointer_event];
@@ -778,10 +761,10 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             else if (pe.kind == 'm') pointers.move(ptr_layout, -1, pe.x, pe.y);
             else pointers.up(-1);
         }
-        tick_buttons = held_buttons | pointers.game_bits() | pointers.take_latched();
+        tick_buttons = held.mask | pointers.game_bits() | pointers.take_latched();
 
         const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
-        const int trc = ec_tick(tick_buttons);
+        const int trc = ec_tick_ex(tick_buttons, held.axes[0], held.axes[1], held.axes[2], held.axes[3]);
         if (perf_on) {
             const double t1 = perf_now_ms();
             perf.add_tick(t1 - perf_t0, ec_stat(1));
