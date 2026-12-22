@@ -1,0 +1,30 @@
+// dc_offset -- filter_lab control: passes the signal and adds 1e-3 (-60 dBFS). The `dc` check must
+// report -60.00 dBFS and fail at max_dbfs=-80.
+@plugin("dc_offset", "Ember", "1.0.0", "Fx")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut ch: i64 = 0;
+        while (ch < channels) {
+            audio_store_sample(ctx, ch, i, audio_load_sample(ctx, ch, i) + 0.001);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut ch: i64 = 0;
+        while (ch < channels) {
+            audio_store_sample_f64(ctx, ch, i, audio_load_sample_f64(ctx, ch, i) + 0.001);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}

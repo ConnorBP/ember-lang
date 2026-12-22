@@ -1,0 +1,19 @@
+# MUTANT: no coefficient smoothing. Must fail zipper, glide and (see below) stability; the response is untouched.
+filter m_nosmooth.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+# Without smoothing, the random coefficient jumps of the torture test blow the DF2T state up (peak > 4e4):
+# a real consequence, so stability is an expected failure here.
+expect stability FAIL
+expect zipper FAIL
+expect glide FAIL
+check response signal=ms Cutoff=50,1000 Q=0.7071,2 tol_db=0.001 tol_deg=0.01
+check dc max_dbfs=-100
+check stability seconds=2
+check blocks
+check channels
+check reload
+check zipper param=Cutoff max_db=-46
+check glide param=Cutoff tau_ms=4 tol=0.08

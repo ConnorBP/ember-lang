@@ -1,0 +1,11 @@
+# m_lateclip_howl: Howl with the Late limiter's offset cut to 0.01, so it limits at tiny levels and the passband is no
+# longer clean. The contrast rule (Late THD at most -60 dB) must fail; the linear response at -60 dBFS is unaffected.
+filter m_lateclip_howl.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0
+model howl
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect contrast FAIL
+check contrast  Mode=0 Cutoff=4000 Resonance=0.5 Drive=0.5 f=250 a=Character=0 b=Character=1 level=-24..-6/4
+check response  signal=ms Character=1 Cutoff=1000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check blocks
