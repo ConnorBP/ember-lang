@@ -150,11 +150,18 @@ jobs:
           codesign --force -s - -o runtime --entitlements lv.plist host_hardened_lv
           ./host_hardened_lv build/VST3/Cinderbox.vst3 --out pics --no-ref --quick --map 2>&1 | tee hardened_lv_run.log | tail -12 || true
           grep -E "^plugin_host:" hardened_run.log hardened_lv_run.log || true
-      - name: Leaks with the editor cycles (the system's checker; shows retain cycles by name)
+      - name: Heap census with the editor cycles (what objects survive 40 open/close cycles)
         if: always()
         continue-on-error: true
+        timeout-minutes: 8
         run: |
-          perl -e 'alarm 420; exec @ARGV' leaks --atExit -- ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --cycles 6 2>&1 | grep -vE "^PASS" | tail -80 | tee leaks_view_macos.log
+          ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --no-ref --quick --cycles 40 --hold 40 > census_run.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 100); do grep -q "^holding" census_run.log && break; sleep 2; done
+          grep -E "cycles|holding" census_run.log
+          heap $pid 2>&1 | grep -iE "Cinderbox|NSTimer|NSTrackingArea|CocoaBackend|ShellView|NSView|NSWindow|CGImage|CGDataProvider|Canvas|Screen|ZONE|Process" | head -40 | tee leaks_view_macos.log
+          vmmap -summary $pid 2>&1 | head -40 | tee -a leaks_view_macos.log
+          kill $pid || true
       - name: Leaks (the system's own checker, on the normal run)
         continue-on-error: true
         run: |

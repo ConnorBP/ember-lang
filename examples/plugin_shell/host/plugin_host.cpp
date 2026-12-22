@@ -340,6 +340,7 @@ static int framesOf(IPlugView* v) {
 struct Ctx {
     std::string path, scripts, golden, writeGolden, hashFile;
     bool map {false}, noView {false}, noRef {false}, quick {false};
+    int hold {0};            // --hold S: keep the process alive S seconds after the view test, for a heap inspector
     int cycles {0};          // --cycles N: open/close cycles of the view test (0 = default)
     Module mod;
     IPluginFactory* factory {nullptr};
@@ -954,6 +955,7 @@ static void testView(Ctx& c) {
     }
     p.ctrl->setComponentHandler(nullptr);
     p.destroy();
+    if (c.hold > 0) { std::printf("holding for %d s (pid %ld)\n", c.hold, long(getpid())); std::fflush(stdout); for (int i = 0; i < c.hold * 10; ++i) hostp::pump(100); }
     hostp::shutdown();
 }
 
@@ -1034,6 +1036,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-view") c.noView = true;
         else if (a == "--no-ref") c.noRef = true;
         else if (a == "--quick") c.quick = true;
+        else if (a == "--hold") c.hold = std::atoi(next().c_str());
         else if (a == "--cycles") c.cycles = std::atoi(next().c_str());
         else if (a == "--probe-jit") return probeJit();
         else if (a[0] != '-') c.path = a;
