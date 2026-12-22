@@ -1,138 +1,933 @@
-// ROMI'S CASTLE - the Roof's and the Ramparts' rooms (wing D): R3 Belfry, R2 Spire Stair, R1 Gutter Walk (zone 5) and D2 Broken Bridge (zone 6): room indexes 16..19.
-// THE ROOF BUILDER OWNS THIS FILE (and the Roof's tests). Every room below is a plain walkable STAND-IN: a floor, the doorways the map needs, one mote or a shrine, so the whole castle
-// can be walked end to end today. Replace a literal, keep its doorways (see the list), keep or move its entities (HUB_ENTS_D).
+// ROMI'S CASTLE - the Roof's and the Ramparts' rooms (wing D): R3 Belfry, R2 Spire Stair, R1 Gutter Walk (zone 5, the Roof) and D2 Broken Bridge (zone 6, the Ramparts): room indexes 16..19.
+// THE ROOF BUILDER OWNS THIS FILE (and the Roof's tests: console/tests/romis_castle_roof_test.cjs). It holds the four literals, their entity table, the two art banks (hub_art_roof, hub_art_ramparts:
+// the tile sprites and the decor characters 1..8 of each zone) and the wing's hooks (Bellmaw, the wind vent).
 //
-// What this wing is for (plan 2.2, 2.6): R3 Bellmaw, the bell boss, built on three hover sockets (it sleeps until Romi owns Hover; winning gives the Castle Crest, SAV_PROGRESS bit 4, and boss
-// bit 18); R2 save lantern 4, two Mothlings, the mote on the top spire reached by a dash; R1 the HOVER shrine (the stand-in holds it: keep EK_SHRINE with parameter 3) past a gutter walk of
-// planks and thorns; D2 the 16-tile broken bridge that lands 2 tiles lower (Glide), two Paper Kites crossing it, a wind vent under it, and the mote below the bridge.
+// The rooms and their ideas:
+//  R3 Belfry     Bellmaw, the bell boss, on three hover sockets. It sleeps until Romi owns Hover and pulls the rope (UP under it, x 108); winning gives the Castle Crest (SAV_PROGRESS bit 4) and bit 18.
+//  R2 Spire Stair a spire fills the middle; the way over it is the stair. Save lantern 4 (column 15). Two Mothlings. A bell turret above the summit holds mote 10 behind a Hush veil: a dash.
+//  R1 Gutter Walk three gutter runs west over a trough of thorns (planks, spouts that drip, a Mothling); the Hover shrine on the high run's west end.
+//  D2 Broken Bridge the bridge is gone: a 16-tile gap from the bridgehead (row 6) to the far tower (row 8), glide only; two Paper Kites cross it; a wind vent under it lifts a gliding Romi; mote 11 on the far tower.
 //
 // Doorways, fixed by the neighbours: R3 floor gap columns 17-18 (planks; B2's ceiling gap is the same columns, behind the Hush veil), R3 west rows 13-14 (to R2 east), R2 east rows 13-14,
 // R2 west rows 13-14 (to R1 east), R1 east rows 13-14, D2 west rows 13-14 (to H3, whose east doorway is rows 13-14 and whose floor is row 15).
 // Dash is needed to enter this wing (B2's veil) and Hover is won in R1: nothing before R1's shrine may need Hover. The way back down to B2 is the same alcove and veil (dash west).
-// Reserved here: tile kinds 16..19 (characters g h j k), toast and note ids 30..39, SAV_PROGRESS bits 26-27, SAV_WING_D, chalk index 5, mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw), the four hover sockets SAV_SECRETS bits 24-27.
+// Reserved here: tile kinds 16..19 (characters g h j k: none used), toast and note ids 30..39 (30 31 33 35 36 and the panel 30 are used), SAV_PROGRESS bits 26-27 and SAV_WING_D (unused), chalk index 5
+// (unused), mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw). The three sockets of Bellmaw are not saved (they live in the fight).
+//
+// Decor characters (the Roof / the Ramparts): 1 far spires / far towers, 2 moon / sun, 3 cloud / cloud bands, 4 (Bellmaw's bell, drawn by the hook) / a broken arch, 5 gargoyle / pennant,
+// 6 pennant / chain, 7 pinnacle / rubble, 8 chain / crow. A room's draw list holds FAR <= 40, LIT <= 56 and FG <= 32 characters (no bounds check): keep the decor sparse.
 
-// R3 Belfry (stand-in): the planks in the floor (columns 17-18) are the way up from Bell Crown; west to the Spire Stair. Bellmaw's belfry goes here.
+// R3 Belfry: Bellmaw's hall (zone 5). West door to the Spire Stair; the planks in the floor (columns 17-18) are the way up from Bell Crown. Three plank ledges climb the west side (rows 12, 9, 6) and one holds the east (row 12): they are the take-off spots for the three hover sockets.
 fn hub_room_r3() {
     hub_load(r"""####################
+##*..6.....*...6.*##
+#.......3......2...#
+#..................#
+#...........1......#
+#..................#
+#.---..............#
+#..................#
+#.1................#
+#...---..........1.#
 #..................#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-...................#
-...................#
+#.---..........---.#
+..5................#
+..5................#
 =================--=""");
 }
 
-// R2 Spire Stair (stand-in): save lantern 4 (column 9); east to the Belfry, west to the Gutter Walk; the mote is on the plank.
+// R2 Spire Stair: a spire fills the middle and the way over it is the stair: planks up the west face (rows 12, 9), the summit (row 6), planks down the east face (rows 9, 12). Lantern 4 stands under the east planks (column 15). Above the summit a bell turret (planks, row 4) holds a Hush veil (columns 11-12): a dash through it reaches the mote.
 fn hub_room_r2() {
-    hub_load(r"""####################
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#...........-----..#
-#..................#
-....................
-....................
+    hub_load(r"""#*......#########.*#
+#..2....#...vv..#..#
+#.......#...vv..#6.#
+#...3...#...vv..#..#
+#.......------===..#
+#.....5............#
+#......======......#
+#.1....#%%%%#....1.#
+#......#%%%%#......#
+#...---#%%%%#---...#
+#......#%%%%#..3...#
+#......#%%%%#......#
+#.----.#%%%%#..----#
+.......#%%%%#.......
+.......#%%%%#.......
 ====================""");
 }
 
-// R1 Gutter Walk (stand-in): the Hover shrine; east to the Spire Stair.
+// R1 Gutter Walk: three gutter runs west along the roofline over a trough of thorns, and the Hover shrine on the top run's west end. Low run: planks over the thorns, two spouts drip on it. Middle run: a two-tile gap and a Mothling. High run: the ridge, past a spout; the shrine stands at its end. Porch (east) at the door.
 fn hub_room_r1() {
-    hub_load(r"""####################
+    hub_load(r"""#.*.............*..#
+#......2...3.......#
+#.....###..........#
+#...............7..#
 #..................#
 #..................#
+#.-------=--------.#
 #..................#
 #..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
+#.....----...------#
+#..1...............#
+#.........1........#
+#.-----------...1..#
 #...................
 #...................
+=^^^^^^^^^^^^=======""");
+}
+
+// D2 Broken Bridge: the bridgehead (west, rows 8-12) stands over the gate arch; planks climb to it from the court. The bridge is gone: a 10-tile gap, and the far tower (east, row 10) lands 2 tiles lower. Two Paper Kites cross the gap. A wind vent stands under it (columns 11-12): holding A while falling in it lifts Romi. The mote is on the far tower; the court below is a dead end with a Dustling.
+fn hub_room_d2() {
+    hub_load(r""".3........*......3..
+................*...
+......2.......3.....
+....................
+5...................
+.8................4.
+==..................
+##..................
+##................==
+##--..............##
+##....1......1....##
+##................##
+##..--............##
+..................##
+.......7..........##
 ====================""");
 }
 
-// D2 Broken Bridge (stand-in): a plain floor from the Banner Hall's east doorway; the mote is on the floor. The 16-tile gap goes here.
-fn hub_room_d2() {
-    hub_load(r"""####################
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-#..................#
-...................#
-...................#
-====================""");
+// ---- the Roof's art bank (zone 5): iron-grey slate, frost-lipped ridges, and the decor 1..8 (1 far spires, 2 moon, 3 cloud, 4 the bell Bellmaw, 5 gargoyle, 6 pennant, 7 pinnacle, 8 chain) ----
+fn hub_art_roof() {
+    let kl: u8[] = g_hub_kl[..];
+    kl[49] = 1 as u8; kl[50] = 2 as u8; kl[51] = 1 as u8; kl[52] = 3 as u8; kl[53] = 3 as u8; kl[54] = 3 as u8; kl[55] = 3 as u8; kl[56] = 4 as u8;
+    sprite(r"""
+........
+...a....
+...a..a.
+.a.9..a.
+.a.9.a9a
+9a99a99a
+99999999
+88888888
+""", 22);
+    sprite(r"""
+33333432
+34333332
+33333332
+22222222
+33433333
+33333343
+33343333
+22222222
+""", 16);
+    sprite(r"""
+33333432333433333333333234333332
+34333332333333323343333333333332
+33333332334333323333333233333432
+22222222222222222222222222222222
+33433333343333333333343333343333
+33333343333333433343333333333333
+33343333333334333333333333333343
+22222222222222222222222222222222
+""", 27);
+    sprite(r"""
+76676667
+63636363
+33333332
+22222222
+33323333
+33333343
+33333333
+22222222
+""", 17);
+    sprite(r"""
+76676667676676767676667767676767
+63636363636363636363636363636363
+33333332333333323343333233333332
+22222222222222222222222222222222
+33323333333332333332333333333233
+33333343333433333333333334333333
+33333333333333333333334333333333
+22222222222222222222222222222222
+""", 28);
+    sprite(r"""
+..2.............................
+..2.............................
+..2.............................
+.222............................
+.222............................
+22222..2.......................2
+32222...........................
+32222..2........................
+32222..2......................22
+32222.222........322222.......22
+3cc22.322...32222322222......222
+32222.322...32222322222..2...322
+32222.3c2...32222322222......322
+32222.322...3222232c222......322
+32222.3c2...3c222322222.22...322
+32222.32232232222322222.22...322
+32222.322322322223222222222..322
+32222.32232232c2232c2223222..3c2
+32222.3223c2322223222223222..322
+32222.322322322223222223222..322
+32222.3223223222232222232c2..322
+32222.322322322223222223222..322
+32222.322322322223222223222..322
+32222.322322322223222223222..322
+""", 32);
+    sprite(r"""
+................
+.....666........
+...6667.........
+..6677..........
+..6777..........
+.6677...........
+.6776...........
+.6777...........
+.67677..........
+.67776..........
+.667777.........
+..677777........
+..667777777766..
+...6667777666...
+.....666666.....
+................
+""", 33);
+    sprite(r"""
+................................
+......4....................4....
+4444443444444...........4443444.
+......3..........4.....433333334
+..4........44444434444433333333.
+4434444444433333333333333333333.
+..3........33333333333333.......
+.................3..............
+""", 34);
+    sprite(r"""
+..........8888..........
+.........888888.........
+.........899998.........
+.......8999999998.......
+......8aa999999998......
+.....8aa99999999998.....
+.....88888888888888.....
+....8ab9999999999998....
+....8ab9999999999998....
+...8ab999999999999998...
+...8cccccccccccccccc8...
+...8bbbbbbbbbbbbbbbb8...
+..88888888888888888888..
+..8ab99999999999999998..
+..8ab99999999999999998..
+.8ab9999999999999999998.
+.8ab9999999999999999998.
+.8ab9999999999999999998.
+888888888888888888888888
+8ab999999999999999999998
+8ab999999999999999999998
+8ab999999999999999999998
+8ab999999999999999999998
+8ab999999999999999999998
+""", 35);
+    sprite(r"""
+..3...3.
+.343.343
+.33333.3
+..3d3d3.
+..33333.
+..3.4.3.
+.333333.
+33.33.33
+3.3333.3
+..3333..
+..3333..
+.333333.
+.233332.
+22222222
+33333332
+22222222
+""", 36);
+    sprite(r"""
+.4......
+.9aaaaa.
+.9aaaa..
+.99aab..
+.99aa...
+.899a...
+.88a....
+.8......
+.4......
+.5......
+.4......
+.5......
+.4......
+.5......
+.4......
+.5......
+""", 37);
+    sprite(r"""
+.......66.......
+.......65.......
+.......42.......
+.......42.......
+.......42.......
+.......42.......
+.......42.......
+.......42.......
+......4332......
+......4332......
+......4332......
+......4332......
+......4332......
+....43333332....
+....43333332....
+....43333332....
+...4444444444...
+...4333333332...
+...4333333332...
+...4332222332...
+...4333333332...
+...4332222332...
+...4333333332...
+...2222222222...
+""", 38);
+    sprite(r"""
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+""", 39);
+}
+
+// ---- the Ramparts' art bank (zone 6), a sunset: 1 far towers, 2 the sun, 3 cloud bands, 4 a broken arch, 5 a pennant, 6 a chain, 7 rubble, 8 a crow ----
+fn hub_art_ramparts() {
+    let kl: u8[] = g_hub_kl[..];
+    kl[49] = 1 as u8; kl[50] = 2 as u8; kl[51] = 1 as u8; kl[52] = 3 as u8; kl[53] = 3 as u8; kl[54] = 4 as u8; kl[55] = 3 as u8; kl[56] = 3 as u8;
+    sprite(r"""
+........
+...a....
+...a..a.
+.a.9..a.
+.a.9.a9a
+9a99a99a
+99999999
+88888888
+""", 22);
+    sprite(r"""
+33333382
+34333332
+33333332
+22222222
+33823333
+33333343
+33333333
+22222222
+""", 16);
+    sprite(r"""
+33333382333833333333333234333382
+34333332333333323843333333333332
+33333332334333823333333233333432
+22222222222222222222222222222222
+33823333343333333333343333343333
+33333343333333433383333333333333
+33333333333334333333333338333343
+22222222222222222222222222222222
+""", 27);
+    sprite(r"""
+6cb66cb6
+63636363
+33333332
+22222222
+33823333
+33333343
+33333333
+22222222
+""", 17);
+    sprite(r"""
+6cb66cb6b66c66b66c66b66c66b6c66b
+63636363636363636363636363636363
+33333332333333323343333233333332
+22222222222222222222222222222222
+33823333333332333332333333333233
+33333343333433333333333334333333
+33333333333333333333334333333333
+22222222222222222222222222222222
+""", 28);
+    sprite(r"""
+................................
+........................0.......
+.......................00.......
+...0...................00.......
+..00..................0000......
+..00..................0000......
+.0000................000000.....
+.0000................800000.....
+000000...............800000.....
+800000.800000....0...800000.....
+800000.800000........800000....0
+800000.800000........800000.....
+800000.800000...00...800000.....
+800000.800000...00...800000...00
+800000.800000..0000..800000...00
+800000.800000..8000..800000..000
+800000.800000..8000..800000..800
+800000.800000..8c00..800000..800
+800000.800000..8000..80c000..800
+8c0000.800000..8000..800000..80c
+8c0000.80c000..8000..800000..800
+800000.8000c0..8000..8c0000..800
+800000.800000..8000..800000..800
+800000.800000..8000..800000..800
+""", 32);
+    sprite(r"""
+................
+....bbbbbbbb....
+...bbccccccbb...
+..bbccccccccbb..
+.bbccddddddccbb.
+.bccddddddddccb.
+.bccddddddddccb.
+.bccddddddddccb.
+.bccddddddddccb.
+.bccddddddddccb.
+.bccddddddddccb.
+.bbccddddddccbb.
+..bbccccccccbb..
+...bbccccccbb...
+....bbbbbbbb....
+................
+""", 33);
+    sprite(r"""
+................................
+.........a............a.........
+....aaaaa9aaaaaaaaaaaa9aaaaaaaa.
+...a9999999999999999..9.........
+..a999999999999.............a...
+aa9999999999999aa.....aaaaaa9aaa
+..9999999999999.............9...
+........9.......................
+""", 34);
+    sprite(r"""
+432.............
+432.............
+4323............
+43233...........
+432.33..........
+432..33.........
+432...33........
+432....33.......
+432.....3.......
+432.............
+432.............
+432.............
+432.............
+432...........33
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+432..........433
+""", 35);
+    sprite(r"""
+.4......
+.9aaaaa.
+.9aaaa..
+.99aab..
+.99aa...
+.899a...
+.88a....
+.8......
+.4......
+.5......
+.4......
+.5......
+.4......
+.5......
+.4......
+.5......
+""", 36);
+    sprite(r"""
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+...56...
+...56...
+..4..4..
+..4544..
+""", 37);
+    sprite(r"""
+................
+................
+.......33.......
+.....33233......
+....33334333....
+...3333343233...
+..333333333332..
+2222222222222222
+""", 38);
+    sprite(r"""
+........
+..00....
+.0000...
+00000.0.
+.00000..
+..000...
+..0.0...
+........
+""", 39);
 }
 
 // the entities of rooms 16..19; HUB_ENT0_D is the first row of each room, then the row count
-const HUB_ENT0_D: i64[5] = [0, 0, 2, 3, 4];
-const HUB_ENTS_D: i64[20] = [
-    17, EK_LANTERN, 9, 13, 0,           // save lantern 4 (HUB_LANT_TX/TY say where Romi wakes)
-    17, EK_MOTE, 14, 10, 10,            // mote 10 on the plank
-    18, EK_SHRINE, 9, 13, 3,            // the HOVER shrine
-    19, EK_MOTE, 12, 14, 11             // mote 11 on the floor
+const HUB_ENT0_D: i64[5] = [0, 0, 4, 9, 13];
+const HUB_ENTS_D: i64[65] = [
+    17, EK_LANTERN, 15, 13, 0,          // save lantern 4, under the east planks
+    17, EK_MOTE, 14, 3, 10,             // mote 10 in the bell turret, behind the veil
+    17, EK_MOTH, 4, 4, 0,               // two Mothlings drift over the stair
+    17, EK_MOTH, 14, 6, 0,
+    18, EK_SHRINE, 2, 4, 3,             // the HOVER shrine, on the high run's west end
+    18, EK_MOTH, 15, 8, 0,
+    18, EK_SPOUT, 7, 3, 0,              // gutter spouts: over the high run, the middle run, the low run
+    18, EK_SPOUT, 9, 7, 45,
+    18, EK_SPOUT, 6, 10, 20,
+    19, EK_KITE, 4, 6, 0,               // two Paper Kites cross the gap at the bridge's height
+    19, EK_KITE, 14, 3, 190,
+    19, EK_MOTE, 18, 7, 11,             // mote 11 on the far tower
+    19, EK_DUST, 10, 14, 0              // a Dustling in the court
 ];
 
-// ---- the wing's hooks (called only in rooms 16..19; see hub_rooms.ember). Empty here: the stand-ins need none. ----
+// ---- the wing's hooks (called only in rooms 16..19; see hub_rooms.ember) ----
+// BELLMAW (R3). The bell sleeps (state 0) until Romi owns Hover and pulls the rope (UP under it); then it is awake (1): it swings on a pendulum (period 180), sends sound rings out of its
+// mouth (a ring has a 10-px gap facing the way the bell was swinging when it rang, at the mouth's height) and lets Mothlings out. Romi lights a hover socket by hovering 45 ticks in its 16x16 zone
+// (the progress fades if she leaves); a lit socket chimes and STUNS the bell for 180 ticks (state 2): it hangs still and its clapper shows. Two hits (a sparkle, or a dash through it) crack it;
+// three cracks win (state 3): SAV_PROGRESS bit 4 (the Castle Crest) and bit 18 (Bellmaw). Leaving the room or dying puts the bell back to sleep (or cracked, if it was won).
+const BM_X: i64 = 80;
+const BM_TOP: i64 = 42;          // the top of the bell's body, px
+const BM_AMP: i64 = 20;          // the swing, px each way
+const BM_STUN: i64 = 180;
+const BM_ROPE: i64 = 108;        // the rope's x
+const SOCK_T: i64 = 45;
+const HD_SOCK_X: i64[3] = [28, 132, 28];
+const HD_SOCK_Y: i64[3] = [60, 60, 16];
+const HD_COS: i64[24] = [16, 15, 14, 11, 8, 4, 0, -4, -8, -11, -14, -15, -16, -15, -14, -11, -8, -4, 0, 4, 8, 11, 14, 15];
+
+global g_hd_st: i64 = 0;         // 0 asleep, 1 awake, 2 stunned, 3 cracked (won)
+global g_hd_t: i64 = 0;          // the swing clock
+global g_hd_fx: i64 = 0;         // the swing offset while stunned
+global g_hd_stun: i64 = 0;
+global g_hd_hits: i64 = 0;
+global g_hd_cracks: i64 = 0;
+global g_hd_dh: i64 = 0;         // this dash already struck the clapper
+global g_hd_rt: i64 = 0;         // ticks to the next ring
+global g_hd_mt: i64 = 0;         // ticks to the next Mothling
+global g_hd_flash: i64 = 0;
+global g_hd_sp: i64[3] = [0, 0, 0];
+global g_hd_rr: i64[2] = [0, 0];     // a ring's radius (0: none), its centre and its gap side
+global g_hd_rx: i64[2] = [0, 0];
+global g_hd_ry: i64[2] = [0, 0];
+global g_hd_rg: i64[2] = [0, 0];
+global g_hd_vent: i64 = 0;       // D2: 1 riding the vent, 2 the vent's hint was shown
+global g_hd_hint: i64 = 0;       // the room's hint was shown (a rope hint in the Belfry, the glide hint on the bridgehead)
+
+fn hd_abs(v: i64) -> i64 { return v < 0 ? -v : v; }
+
+// the bell's swing offset at clock t: a sine of amplitude BM_AMP over 180 ticks (HUB_SINE is a quarter wave of 31 steps)
+fn hd_swing(t: i64) -> i64 {
+    let p: i64 = t % 180;
+    let q: i64 = p / 45;
+    let idx: i64 = ((p % 45) * 2) / 3;
+    let s: i64 = HUB_SINE[(q & 1) == 0 ? idx : 30 - idx];
+    let v: i64 = s * BM_AMP / 12;
+    return q >= 2 ? -v : v;
+}
+
+// +1 when the bell is moving right at clock t, -1 when left
+fn hd_swing_dir(t: i64) -> i64 {
+    let q: i64 = (t % 180) / 45;
+    return (q == 0 || q == 3) ? 1 : -1;
+}
+
+fn hd_bell_x() -> i64 {
+    if (g_hd_st == 1) { return BM_X + hd_swing(g_hd_t); }
+    if (g_hd_st == 2) { return BM_X + g_hd_fx; }
+    return BM_X;
+}
+
 fn hub_d_enter(r: i64) {
-    // a room was entered: reset the wing's globals for it
+    g_hd_t = 0; g_hd_stun = 0; g_hd_hits = 0; g_hd_cracks = 0; g_hd_dh = 0; g_hd_flash = 0; g_hd_vent = 0; g_hd_hint = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
+    g_hd_rr[0] = 0; g_hd_rr[1] = 0;
+    g_hd_st = 0;
+    if (r == 16) {
+        g_hub_nent = 6;      // the Belfry has no table rows: its six slots are free for Bellmaw's Mothlings
+        if (((g_sv[SAV_PROGRESS] >> 18) & 1) == 1) { g_hd_st = 3; }
+    }
 }
 
 fn hub_d_tick() {
-    // every play tick in the wing's rooms
+    if (g_hub_room == 16) { hd_belfry_tick(); }
+    else if (g_hub_room == 19) { hd_vent_tick(); }
+    else if (g_hub_room == 17) { hd_spire_tick(); }
 }
 
-fn hub_d_draw() {
-    // after the entities, before Romi
+fn hd_spire_tick() {
+    if (g_hub_veil_wall) { hub_veil_hint(hub_px(), hub_py()); }
 }
 
+// ---- D2: the wind vent under the bridge (columns 9-10): A held while falling in it lifts Romi at 0.75 px/t, as long as Glide is owned ----
+fn hd_vent_tick() {
+    let cx: i64 = hub_px() + 3;
+    if (g_hd_hint == 0 && g_hub_ground && hub_px() < 14 && hub_py() == 38 && g_hub_msg_t == 0 && hub_ability(AB_GLIDE)) { g_hd_hint = 1; hub_msg(37); }
+    if (cx < 72 || cx >= 88 || g_hub_ground || hub_py() < 20 || !hub_ability(AB_GLIDE)) { g_hd_vent = 0; return; }
+    if (in_held(BTN_A)) {
+        if (g_hub_vy > -192) { g_hub_vy = -192; }
+        g_hd_vent = 1;
+    } else if (g_hd_vent == 0 && g_hub_vy > 0 && g_hub_msg_t == 0) {
+        g_hd_vent = 2;
+        hub_msg(36);
+    }
+}
+
+// ---- R3: Bellmaw ----
+fn hd_belfry_tick() {
+    g_hd_t += 1;
+    if (g_hd_st == 0 && g_hd_hint == 0 && g_hub_ground && g_hub_msg_t == 0 && hub_ability(AB_HOVER) && hd_abs(hub_px() + 3 - BM_ROPE) <= 12) { g_hd_hint = 1; hub_msg(32); }
+    if (g_hd_flash > 0) { g_hd_flash -= 1; }
+    if (g_hd_st == 1) { hd_awake_tick(); }
+    else if (g_hd_st == 2) { hd_stun_tick(); }
+}
+
+fn hd_awake_tick() {
+    hd_rings_tick();
+    hd_socks_tick();
+    hd_moth_tick();
+    hd_body_touch();
+}
+
+// a ring rings every 120 ticks out of the mouth; it grows 1 px a tick to 62 px; a ring that meets Romi (4 px thick) hurts, unless she is in its gap
+fn hd_rings_tick() {
+    g_hd_rt -= 1;
+    if (g_hd_rt <= 0) {
+        g_hd_rt = 120;
+        let slot: i64 = g_hd_rr[0] == 0 ? 0 : 1;
+        g_hd_rr[slot] = 6;
+        g_hd_rx[slot] = hd_bell_x();
+        g_hd_ry[slot] = BM_TOP + 22;
+        g_hd_rg[slot] = hd_swing_dir(g_hd_t);
+        sfx_thunk();
+    }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_hd_rr[i] != 0) { hd_ring_step(i); }
+    }
+}
+
+fn hd_ring_step(i: i64) {
+    let r: i64 = g_hd_rr[i] + 1;
+    g_hd_rr[i] = r > 62 ? 0 : r;
+    let dx: i64 = hub_px() + 3 - g_hd_rx[i];
+    let dy: i64 = hub_py() + 5 - g_hd_ry[i];
+    let d2: i64 = dx * dx + dy * dy;
+    if (d2 < (r - 2) * (r - 2) || d2 > (r + 2) * (r + 2)) { return; }
+    if (dx * g_hd_rg[i] > 0 && hd_abs(dy) < 7) { return; }
+    hub_hurt(dx < 0 ? -1 : 1);
+}
+
+fn hd_socks_tick() {
+    let rx: i64 = hub_px() + 3;
+    let ry: i64 = hub_py() + 5;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let sx: i64 = HD_SOCK_X[i];
+        let sy: i64 = HD_SOCK_Y[i];
+        if (g_hub_hovering && rx >= sx - 8 && rx < sx + 8 && ry >= sy - 8 && ry < sy + 8) {
+            g_hd_sp[i] += 1;
+            if (g_hd_sp[i] >= SOCK_T) { hd_stun(); return; }
+        } else if (g_hd_sp[i] > 0 && (g_hd_t & 1) == 0) {
+            g_hd_sp[i] -= 1;
+        }
+    }
+}
+
+// a socket is lit: the bell chimes, stops where it is and shows its clapper
+fn hd_stun() {
+    g_hd_fx = hd_swing(g_hd_t);
+    g_hd_st = 2;
+    g_hd_stun = BM_STUN;
+    g_hd_hits = 0;
+    g_hd_dh = 0;
+    g_hd_rr[0] = 0; g_hd_rr[1] = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
+    play_jingle(0);
+    hub_msg(35);
+}
+
+fn hd_stun_tick() {
+    g_hd_stun -= 1;
+    if (g_hub_dash_t == 0) { g_hd_dh = 0; }
+    else if (g_hd_dh == 0 && hd_clapper_box(hub_px(), hub_py(), HB_W, HB_H)) { g_hd_dh = 1; hd_hit(); }
+    if (g_hd_stun <= 0 && g_hd_st == 2) {
+        g_hd_st = 1;
+        g_hd_rt = 60;
+    }
+}
+
+// the clapper's box: 10 px wide, hanging out of the mouth (y 62..76)
+fn hd_clapper_box(x: i64, y: i64, w: i64, h: i64) -> bool {
+    let cx: i64 = hd_bell_x();
+    return x + w > cx - 5 && x < cx + 5 && y + h > 62 && y < 76;
+}
+
+fn hd_hit() {
+    g_hd_hits += 1;
+    g_hd_flash = 8;
+    sfx_hit();
+    if (g_hd_hits < 2) { return; }
+    g_hd_cracks += 1;
+    g_hd_hits = 0;
+    if (g_hd_cracks >= 3) { hd_win(); return; }
+    g_hd_st = 1;
+    g_hd_rt = 80;
+    g_hd_mt = 120;
+}
+
+fn hd_win() {
+    g_hd_st = 3;
+    sv_set_field(SAV_PROGRESS, 4, 1, 1);
+    sv_set_field(SAV_PROGRESS, 18, 1, 1);
+    sv_commit();
+    for (let mut i: i64 = 0; i < 6; i += 1) { if (g_hub_ek[i] == EK_MOTH) { g_hub_ek[i] = EK_NONE; } }
+    g_hd_rr[0] = 0; g_hd_rr[1] = 0;
+    play_jingle(0);
+    hub_note_open(30);
+}
+
+// a Mothling comes out of the mouth every 300 ticks, two at most
+fn hd_moth_tick() {
+    g_hd_mt -= 1;
+    if (g_hd_mt > 0) { return; }
+    g_hd_mt = 300;
+    let mut n: i64 = 0;
+    let mut free: i64 = -1;
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (g_hub_ek[i] == EK_MOTH) { n += 1; }
+        else if (g_hub_ek[i] == EK_NONE && free < 0) { free = i; }
+    }
+    if (n >= 2 || free < 0) { return; }
+    g_hub_ek[free] = EK_MOTH;
+    g_hub_ex[free] = (hd_bell_x() - 4) * FP;
+    g_hub_ey[free] = 68;
+    g_hub_eyf[free] = 68 * FP;
+    g_hub_ev[free] = 1;
+    g_hub_ehp[free] = 1;
+    g_hub_ep[free] = 0;
+    g_hub_et[free] = 0;
+    g_hub_ez[free] = 0;
+    g_hub_ew[free] = 1;
+}
+
+// the awake bell's body hurts
+fn hd_body_touch() {
+    let cx: i64 = hd_bell_x();
+    let x: i64 = hub_px();
+    let y: i64 = hub_py();
+    if (x + HB_W > cx - 11 && x < cx + 11 && y + HB_H > BM_TOP && y < BM_TOP + 22) { hub_hurt(x + 3 < cx ? -1 : 1); }
+}
+
+// UP under the rope: wake the bell (Hover owned)
 fn hub_d_up() -> bool {
-    return false;
+    if (g_hub_room != 16 || !g_hub_ground || hd_abs(hub_px() + 3 - BM_ROPE) > 8) { return false; }
+    if (g_hd_st == 3) { hub_msg(33); return true; }
+    if (g_hd_st != 0) { return true; }
+    if (!hub_ability(AB_HOVER)) { hub_msg(30); return true; }
+    g_hd_st = 1;
+    g_hd_t = 0;
+    g_hd_rt = 90;
+    g_hd_mt = 240;
+    hub_msg(31);
+    sfx_thunk();
+    return true;
 }
 
 fn hub_d_bolt(bx: i64, by: i64) -> bool {
+    if (g_hub_room != 16 || g_hd_st != 2) { return false; }
+    if (bx >= hd_bell_x() - 5 && bx < hd_bell_x() + 5 && by >= 62 && by < 76) { hd_hit(); return true; }
     return false;
 }
 
 fn hub_d_toast(m: i64) {
-    // toast ids 30..39, in the HUD band: ui_text_band("...", 5, FROST)
+    if (m == 30) { ui_text_band("BELL SLEEPS", 5, FROST); }
+    else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
+    else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
+    else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
+    else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
+    else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
+    else if (m == 36) { ui_text_band("HOLD A: RIDE", 5, GLOW); }
 }
 
 fn hub_d_note(m: i64) {
-    // panel ids 30..39 (g_hub_scroll), drawn over the room: ui_panel and ui_text_c
+    ui_panel(10, 30, 140, 70, STEEL);
+    ui_text_c("BELLMAW IS CRACKED", 36, GLOW);
+    ui_text_c("THE CASTLE CREST", 50, FROST);
+    ui_text_c("IS ROMI'S", 59, FROST);
+    ui_text_c("THE CROWN GATE ABOVE", 72, FOG);
+    ui_text_c("THE BANNER HALL WAITS", 81, FOG);
+    ui_text_c("A: OK", 91, STEEL);
 }
 
 fn hub_d_kinds() {
-    // character -> tile kind: g_hub_kt[CHAR] = KIND as u8, and its sprite and layer in g_hub_ks and g_hub_kl
 }
 
 fn hub_d_solid() -> i64 {
-    return 0;      // e.g. 1 << 12 when the wing's kind 12 blocks like stone
+    return 0;
+}
+
+// ---- drawing: after the entities, before Romi ----
+fn hub_d_draw() {
+    let r: i64 = g_hub_room;
+    hd_dust(r);
+    if (r == 16) { hd_draw_belfry(); }
+    else if (r == 19) { hd_draw_vent(); }
+}
+
+// a few specks of wind-blown dust drift across the open sky of the Roof and the Ramparts
+fn hd_dust(r: i64) {
+    color(FOG);
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let x: i64 = (i * 53 + g_hub_anim * (1 + (i & 1))) % 170 - 5;
+        let y: i64 = 16 + (i * 29 + (r * 17)) % 100 + ((g_hub_anim / 10 + i * 3) & 3);
+        pset(x, y, i == 2 ? MIST : FOG);
+    }
+}
+
+fn hd_draw_vent() {
+    color(MIST);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        let y: i64 = 16 + 120 - ((g_hub_anim * 2 + i * 13) % 100);
+        let x: i64 = 72 + (i * 5 + (g_hub_anim / 6)) % 15;
+        rect(x, y, 1, 3);
+    }
+    color(FOG);
+    rect(72, 16 + 114, 16, 1);
+    rect(75, 16 + 100, 10, 1);
+}
+
+fn hd_draw_belfry() {
+    hd_draw_sockets();
+    hd_draw_rope();
+    hd_draw_bell();
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_hd_rr[i] != 0) { hd_draw_ring(i); }
+    }
+}
+
+fn hd_draw_rope() {
+    color(AMBER);
+    rect(BM_ROPE, 16 + 16, 2, 62);
+    color(GLOW);
+    rect(BM_ROPE - 1, 16 + 78, 4, 4);
+    color(CINDER);
+    rect(BM_ROPE, 16 + 82, 2, 3);
+}
+
+fn hd_draw_sockets() {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let sx: i64 = HD_SOCK_X[i];
+        let sy: i64 = 16 + HD_SOCK_Y[i];
+        let p: i64 = g_hd_sp[i];
+        color(STEEL);
+        rect(sx - 1, sy - 7, 3, 2);
+        rect(sx - 4, sy - 5, 8, 9);
+        color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
+        rect(sx - 3, sy - 4, 6, 7);
+        if (g_hd_st == 1) {
+            color(p > 0 ? GLOW : DUSK);
+            pset(sx - 8, sy - 8, FOG); pset(sx + 7, sy - 8, FOG); pset(sx - 8, sy + 7, FOG); pset(sx + 7, sy + 7, FOG);
+            rect(sx - 6, sy + 6, p * 12 / SOCK_T, 1);
+        }
+    }
+}
+
+fn hd_draw_ring(i: i64) {
+    let r: i64 = g_hd_rr[i];
+    let cx: i64 = g_hd_rx[i];
+    let cy: i64 = g_hd_ry[i];
+    for (let mut a: i64 = 0; a < 24; a += 1) {
+        let dx: i64 = r * HD_COS[a] / 16;
+        let dy: i64 = r * HD_COS[(a + 18) % 24] / 16;
+        if (dx * g_hd_rg[i] > 0 && hd_abs(dy) < 6) { continue; }
+        color((a & 1) == 0 ? AMBER : FLAME);
+        rect(cx + dx - 1, 16 + cy + dy - 1, 3, 3);
+    }
+}
+
+fn hd_draw_bell() {
+    let cx: i64 = hd_bell_x();
+    let cracked: bool = g_hd_st == 3;
+    color(STEEL);
+    line(BM_X - 1, 16 + 16, cx - 1, 16 + BM_TOP);
+    line(BM_X + 1, 16 + 16, cx + 1, 16 + BM_TOP);
+    if (cracked) { pal(9, 4); pal(10, 5); pal(11, 5); pal(12, 6); pal(8, 2); }
+    else if (g_hd_flash > 0 && (g_hd_flash & 1) == 1) { pal(9, 12); pal(10, 13); pal(8, 11); }
+    spr(35, cx - 12, 16 + BM_TOP, 0);
+    palreset();
+    hd_draw_face(cx);
+    for (let mut i: i64 = 0; i < g_hd_cracks; i += 1) {
+        color(VOID);
+        line(cx - 3 + i * 4, 16 + BM_TOP + 3, cx - 1 + i * 4, 16 + BM_TOP + 11);
+        line(cx - 1 + i * 4, 16 + BM_TOP + 11, cx - 4 + i * 4, 16 + BM_TOP + 19);
+    }
+}
+
+fn hd_draw_face(cx: i64) {
+    let y: i64 = 16 + BM_TOP + 11;
+    if (g_hd_st == 0 || g_hd_st == 3) {
+        color(CINDER);
+        rect(cx - 6, y + 2, 4, 1);
+        rect(cx + 2, y + 2, 4, 1);
+        return;
+    }
+    if (g_hd_st == 1) {
+        color(((g_hub_anim / 6) & 1) == 0 ? GLOW : FLAME);
+        rect(cx - 6, y, 4, 3);
+        rect(cx + 2, y, 4, 3);
+        color(VOID);
+        line(cx - 7, y - 2, cx - 2, y);
+        line(cx + 7, y - 2, cx + 2, y);
+        return;
+    }
+    color(SPARK);
+    line(cx - 6, y, cx - 3, y + 3); line(cx - 3, y, cx - 6, y + 3);
+    line(cx + 2, y, cx + 5, y + 3); line(cx + 5, y, cx + 2, y + 3);
+    color(VOID);
+    rect(cx - 6, y + 9, 12, 3);
+    color(((g_hub_anim / 5) & 1) == 0 ? GLOW : SPARK);
+    rect(cx - 3, 16 + 64, 6, 10);
+    color(AMBER);
+    rect(cx - 2, 16 + 70, 4, 4);
 }

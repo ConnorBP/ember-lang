@@ -151,6 +151,12 @@ fn hub_zone_art(z: i64) {
         g_hub_icol = 0;
         hub_art_old();
         hub_art_under();      // BUILDER (Undercroft): the zone's decor and ink, in hub_rooms_c.ember
+    } else if (z == 5) {
+        g_hub_icol = 2;
+        hub_art_roof();
+    } else if (z == 6) {
+        g_hub_icol = 0;
+        hub_art_ramparts();
     } else {
         g_hub_icol = 0;
         hub_art_old();
