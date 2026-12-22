@@ -77,7 +77,7 @@ fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_POT) { g_hub_et[n] = 14 + par; }      // a Rattlepot rests 14 ticks plus its parameter, then hops
+    else if (kind == EK_POT) { g_hub_et[n] = 14 + (par & 255); }      // a Rattlepot rests 14 ticks plus the low byte of its parameter (the rest is the wake column)
     else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par & 255; g_hub_ev[n] = par >> 8; }     // a parameter of 256 and up is candle wax: no tap, amber drops
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_heart(n, par); }

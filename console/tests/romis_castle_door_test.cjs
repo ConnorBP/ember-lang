@@ -9,7 +9,12 @@
 //   pause  walks RIGHT but stands still while a Rattlepot 40..90 px ahead is mid-hop, then goes on.
 // Checks: no heart lost and no death before the door opens, and none between the door opening and the heart (the reward) being taken; the door opens and the
 // heart is taken in every run; control: the same replay on a bundle with the old position (column 14) loses a heart in at least 20 of the runs.
-// Information: a player who dawdles 28 or more ticks at the west door is landed on by the FIRST pot (column 5), a foe that is meant to be fought.
+// The doorway (2026-12-22): a player who stands still just inside the west door for 0..600 ticks (x 1..8 is where the flip puts Romi) must not lose a heart to a pot
+// that reaches the doorway: the first pot (column 5) hopped at Romi from tick ~28 (23 of 30 start delays), and the second one (column 18) would have come the same way.
+// Each pot now sleeps while Romi's left edge is west of x 16 (the parameter's high byte; walking out of the doorway wakes them); walking into them is still a fight.
+// Checks: standing 0..600 ticks, then the walk to the arch (the run player): no heart lost while standing, no death, door opened, at 1 and at 5 hearts;
+// control: the same on a bundle with the pots as in commit 14f4bfb (always awake) loses a heart standing in at least 10 runs. H3's east door is sealed (HUB_EXITS),
+// so there is no east entry to check; the test fails when it opens, to be extended then.
 // ASCII only. Prints "romis_castle_door_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -21,11 +26,14 @@ const lib = require(path.join(BOTS, 'lib.cjs'));
 const { R, U } = lib;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
 const withOp13 = (src) => lib.instrument(src).replace('    } else if (op == 12) {', '    } else if (op == 13) {\n        g_hub_hp = load(55);\n        tracen(g_hub_hp);\n    } else if (op == 12) {');
-const NEW_LINE = '    6, EK_POT, 18, 14, 24,';
-if (!bundle.includes(NEW_LINE)) throw new Error('the second Rattlepot line is not in the bundle');
-const OLD = bundle.replace(NEW_LINE, '    6, EK_POT, 14, 14, 24,');
-if (OLD === bundle) throw new Error('the control bundle edit did not apply');
-const INSTR = withOp13(bundle), INSTR_OLD = withOp13(OLD);
+const POT1 = '    6, EK_POT, 5, 14, 4096,', POT2 = '    6, EK_POT, 18, 14, 4120,';
+if (!bundle.includes(POT1) || !bundle.includes(POT2)) throw new Error('the Rattlepot lines are not in the bundle');
+const OLD = bundle.replace(POT2, '    6, EK_POT, 14, 14, 24,');          // draft 3: the second pot at column 14
+const NOLIM = bundle.replace(POT1, '    6, EK_POT, 5, 14, 0,').replace(POT2, '    6, EK_POT, 18, 14, 24,');          // commit 14f4bfb: no limits
+if (OLD === bundle || NOLIM === bundle) throw new Error('the control bundle edit did not apply');
+const INSTR = withOp13(bundle), INSTR_OLD = withOp13(OLD), INSTR_NOLIM = withOp13(NOLIM);
+const roomsSrc = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
+const EXITS = roomsSrc.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
 const BIT = (v, n) => (v >> n) & 1;
 let fails = 0;
 const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + msg); };
@@ -40,7 +48,7 @@ const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL
     let s = S.tp(4, 146, 120);
     if (hp === 1) { S.setSlot(54, 13); S.setSlot(55, hp); S.tick(0); S.setSlot(54, 0); S.setSlot(55, 0); }
     s = S.st(0);
-    const hp0 = s.hp; let opened = -1, got = -1, lostPre = 0, lostPost = 0, prev = s, tEnter = -1;
+    const hp0 = s.hp; let opened = -1, got = -1, lostPre = 0, lostPost = 0, lostStand = 0, prev = s, tEnter = -1;
     for (let t = 0; t < 900; t++) {
       let m = 0;
       const px = s.x >> 8;
@@ -61,13 +69,13 @@ const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL
         }
       }
       s = S.st(m);
-      if (s.mode !== 1 || s.fade > 0) return { hp0, dead: true, opened, got, lostPre, lostPost };
-      if (s.hp < prev.hp) { if (opened < 0) lostPre++; else lostPost++; }
+      if (s.mode !== 1 || s.fade > 0) return { hp0, dead: true, opened, got, lostPre, lostPost, lostStand };
+      if (s.hp < prev.hp) { if (opened < 0) lostPre++; else lostPost++; if (s.room === 6 && tEnter >= 0 && t < tEnter + delay) lostStand++; }
       if (opened < 0 && BIT(S.slot(1), 20)) opened = t;
       if (opened >= 0 && got < 0 && BIT(S.slot(4), 2)) { got = t; break; }
       prev = s;
     }
-    return { hp0, dead: false, opened, got, lostPre, lostPost };
+    return { hp0, dead: false, opened, got, lostPre, lostPost, lostStand };
   };
   const DELAYS = []; for (let d = 0; d <= 24; d += 2) DELAYS.push(d);
   const sweep = (instr, hp, policy) => {
@@ -89,9 +97,19 @@ const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL
     console.log('     control (second pot at column 14): ' + hp + ' heart(s), ' + policy + ': hurt ' + c.hurt + ' of ' + c.n + ', dead ' + c.dead);
   }
   check(ctlHurt >= 20, 'control: the old position loses a heart in ' + ctlHurt + ' of ' + ctlRuns + ' runs (at least 20), so the checks above fail on the old position');
-  let dh = 0, dn = 0;
-  for (let d = 28; d <= 60; d += 8) { const r = run(INSTR, 5, d, 'run'); dn++; if (r.lostPre) dh++; }
-  console.log('info: a player who waits 28..60 ticks at the west door is landed on by the first pot in ' + dh + ' of ' + dn + ' runs');
+  // the doorway: stand still 0..600 ticks, then walk to the arch
+  const STAND = [0, 10, 20, 28, 36, 50, 70, 100, 150, 250, 400, 600];
+  const standSweep = (instr, hp) => { const o = { n: 0, stood: 0, dead: 0, unfinished: 0, walk: 0 }; for (const d of STAND) { const r = run(instr, hp, d, 'run'); o.n++; if (r.lostStand) o.stood++; if (r.dead) o.dead++; else if (r.got < 0) o.unfinished++; if (r.lostPre > r.lostStand) o.walk++; } return o; };
+  let sCtl = 0, sCtlN = 0;
+  for (const hp of [1, 5]) {
+    const o = standSweep(INSTR, hp), c = standSweep(INSTR_NOLIM, hp);
+    check(o.stood === 0 && o.dead === 0, hp + ' heart(s): standing at the west door for 0..600 ticks (' + o.n + ' delays) loses no heart and does not die (hurt standing ' + o.stood + ', dead ' + o.dead + ')');
+    console.log('     info: after the stand, hearts lost on the walk to the arch in ' + o.walk + ' of ' + o.n + ' runs (a pot met on the way is a foe); door not opened in ' + o.unfinished);
+    sCtl += c.stood + c.dead; sCtlN += c.n;
+    console.log('     control (pots always awake, commit 14f4bfb): ' + hp + ' heart(s): hurt standing in ' + c.stood + ' of ' + c.n + ', dead ' + c.dead);
+  }
+  check(sCtl >= 10, 'control: with the pots always awake a player standing at the door loses a heart in ' + sCtl + ' of ' + sCtlN + ' runs (at least 10), so the checks above fail on 14f4bfb');
+  check(EXITS[6 * 4 + 1] === -1, 'H3 has no east door yet (HUB_EXITS), so the west door is its only entry; extend this test when it opens');
   console.log(fails ? 'romis_castle_door_test: FAIL (' + fails + ')' : 'romis_castle_door_test: PASS');
   process.exit(fails ? 1 : 0);
 })();

@@ -36,7 +36,7 @@ const HUB_ZPAL: i64[48] = [
 
 // the entities: room, kind, tile column, tile row, parameter. A foe's row is the one its feet are in; a fixture's is its top row.
 //  Dustling: the right limit in px it turns back at (0 for none) plus 256 times the left limit (0 for the wall); Candlesnail and Thimble Guard the same;
-//  Paper Kite: the phase in ticks, plus 128 to fly west; Inkspout: the phase of its drip; chalk: its index in the save's chalk bits; the arch hidden behind it: 100 plus that index;
+//  Rattlepot: extra rest ticks plus 256 times the px column it sleeps west of; Paper Kite: the phase in ticks, plus 128 to fly west; Inkspout: the phase of its drip; chalk: its index in the save's chalk bits; the arch hidden behind it: 100 plus that index;
 //  an arch: 1 for the Banner Hall door (a key opens it), 2 for the Glasskey door (a series link: it never opens in game 1); a mote or a heart: its index (plan 2.2); a shrine: its ability; dew heart 2 is the Banner Hall door's reward.
 const HUB_NENTS: i64 = 37;
 // the first row of each room in HUB_ENTS (rows are sorted by room; the last entry is the row count)
@@ -61,8 +61,8 @@ const HUB_ENTS: i64[185] = [
     5, EK_CHALK, 2, 13, 1,
     5, EK_ARCH, 15, 7, 2,
     5, EK_MOTE, 18, 9, 6,               // starmote 6 on the Gallery balcony, east of the Glasskey door (Flutter)
-    6, EK_POT, 5, 14, 0,
-    6, EK_POT, 18, 14, 24,              // east of the arch, behind a walker to it
+    6, EK_POT, 5, 14, 4096,             // asleep while Romi stands in the west doorway (x < 16)
+    6, EK_POT, 18, 14, 4120,            // east of the arch, behind a walker to it; asleep in the doorway too
     6, EK_ARCH, 16, 12, 1,              // the Banner Hall door, locked until the key
     6, EK_MOTE, 3, 2, 3,
     6, EK_HEART, 16, 14, 2,             // dew heart 2, the door's reward (hidden until the door opens)
