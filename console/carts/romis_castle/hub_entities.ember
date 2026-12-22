@@ -17,7 +17,7 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE, 8 WAIT OUT RED
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;

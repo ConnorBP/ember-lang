@@ -108,6 +108,7 @@ const GUARD_SEE: i64 = 72;       // it raises its shield when Romi stands on its
 const GUARD_LOOK: i64 = 80;      // it faces Romi within this many px, at any height (and keeps facing Romi out to 8 px more)
 const GUARD_SIGHT: i64 = 80;     // it sees a sparkle cast within this many px, at any height (except while its spear is out or stuck)
 const GUARD_FACE: i64 = 72;      // on patrol it turns to face Romi when Romi is on its row within this many px (a frontal bolt is blocked)
+const GUARD_LAND: i64 = 24;      // a guard raises its shield only at a Romi who has stood on its floor this many ticks (a Romi who lands beside it, as from H2's west shaft, has the time to step away)
 const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
 const GUARD_LUNGE: i64 = 256;    // the Guard steps 1 px/t toward its facing during the thrust
 const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks

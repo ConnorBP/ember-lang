@@ -11,6 +11,7 @@ global g_hub_vx: i64 = 0;
 global g_hub_vy: i64 = 0;
 global g_hub_face: i64 = 0;       // 0 right, 1 left
 global g_hub_ground: bool = false;
+global g_hub_land: i64 = 0;       // ticks Romi has stood on the ground (0 in the air): a Thimble Guard does not tell at a Romi who has just landed
 global g_hub_coyote: i64 = 0;
 global g_hub_buf: i64 = 0;
 global g_hub_drop: i64 = 0;       // ticks planks are ignored after DOWN+A
@@ -274,5 +275,6 @@ fn hub_romi_step() {
     hub_move_y();
     if (g_hub_grace > 0 && g_hub_dash_t == 0) { g_hub_grace -= 1; }
     g_hub_ground = hub_support() != 0;
+    g_hub_land = g_hub_ground ? g_hub_land + 1 : 0;
     g_hub_b_used = dashed;
 }

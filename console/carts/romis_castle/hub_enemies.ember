@@ -43,7 +43,7 @@ fn hub_bolt_hit(j: i64, k: i64) {
     let ez: i64[] = g_hub_ez[..];
     if (k == EK_GUARD && ez[j] != 3) {      // a Thimble Guard takes damage only while its spear is stuck (I1): any other bolt clinks off, and the toast says what to do
         sfx_clink();
-        if (g_hub_msg_t == 0) { hub_msg(7); }
+        if (g_hub_msg_t == 0) { hub_msg(g_hub_eyf[j] > 0 ? 8 : 7); }      // a clink on a red (alarmed) guard says to wait; on any other, to let it strike
         return;
     }
     if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
@@ -126,7 +126,7 @@ fn hub_guard_row(y: i64) -> bool {
 
 // patrol: raise the shield at Romi on its row within GUARD_SEE, else walk (home, toward Romi, or its patrol), facing Romi within GUARD_LOOK
 fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], ew: i64[]) {
-    if (row && adx <= GUARD_SEE && g_hub_ground) {      // the tell starts only while Romi stands on its floor: a hop in its reach starts nothing
+    if (row && adx <= GUARD_SEE && g_hub_land >= GUARD_LAND) {      // the tell starts only once Romi has stood on its floor for GUARD_LAND ticks: a hop in its reach starts nothing, and a Romi who lands beside it has time to step away
         if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
         ez[i] = 1;
         et[i] = GUARD_TELL;
@@ -184,7 +184,7 @@ fn hub_guard_next(i: i64, st: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[]) {
     if (st == 1) {
         ez[i] = 2;
         et[i] = GUARD_THRUST;
-    } else if (st == 4 && g_hub_ground && adx <= GUARD_SEE && hub_guard_row(g_hub_ey[i])) {
+    } else if (st == 4 && g_hub_land >= GUARD_LAND && adx <= GUARD_SEE && hub_guard_row(g_hub_ey[i])) {
         ez[i] = 1;
         et[i] = GUARD_TELL;
     } else if (st == 2 && eyf[i] == 0) {

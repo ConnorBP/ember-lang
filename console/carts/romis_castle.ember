@@ -138,6 +138,7 @@ const GUARD_SEE: i64 = 72;       // it raises its shield when Romi stands on its
 const GUARD_LOOK: i64 = 80;      // it faces Romi within this many px, at any height (and keeps facing Romi out to 8 px more)
 const GUARD_SIGHT: i64 = 80;     // it sees a sparkle cast within this many px, at any height (except while its spear is out or stuck)
 const GUARD_FACE: i64 = 72;      // on patrol it turns to face Romi when Romi is on its row within this many px (a frontal bolt is blocked)
+const GUARD_LAND: i64 = 24;      // a guard raises its shield only at a Romi who has stood on its floor this many ticks (a Romi who lands beside it, as from H2's west shaft, has the time to step away)
 const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
 const GUARD_LUNGE: i64 = 256;    // the Guard steps 1 px/t toward its facing during the thrust
 const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks
@@ -724,6 +725,7 @@ fn ui_toast(m: i64) {
     else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
     else if (m == 6) { ui_text_band("HOLD UP", 5, GLOW); }
     else if (m == 7) { ui_text_band("LET IT STRIKE", 5, AMBER); }
+    else if (m == 8) { ui_text_band("WAIT OUT RED", 5, FLAME); }
     else { ui_text_band("", 5, FROST); }
 }
 
@@ -2484,8 +2486,8 @@ const HUB_ENTS: i64[160] = [
     3, EK_LANTERN, 5, 13, 0,
     3, EK_CHALK, 1, 13, 0,
     3, EK_HIDE, 1, 12, 100,
-    4, EK_SNAIL, 10, 12, 20580,
-    4, EK_SNAIL, 4, 6, 8244,
+    4, EK_SNAIL, 10, 12, 20566,
+    4, EK_SNAIL, 4, 6, 11316,
     5, EK_GUARD, 9, 14, 16970,
     5, EK_MOTE, 1, 14, 2,
     5, EK_CHALK, 2, 13, 1,
@@ -2765,7 +2767,7 @@ fn hub_room_l1() {
 ====================""");
 }
 
-// L3 Map Room: save lantern 2, the map scroll on the launch plank, and two Inkspouts. The far shelf (cols 0-1, feet 64) holds the Glide mote and is reached only by a glide from the launch plank (cols 18-19, feet 48): a Flutter-only Romi misses it by 12 px or more from every foothold (the user's 2026-12-21 decision moved the glide gate here from L4, which every player crosses straight after the Glide shrine).
+// L3 Map Room: save lantern 2, the map scroll on the launch plank, and one Inkspout (its drop covers the launch plank: time the launch between drips). The far shelf (cols 0-1, feet 64) holds the Glide mote and is reached only by a glide from the launch plank (cols 18-19, feet 48): a Flutter-only Romi misses it by 12 px or more from every foothold (the user's 2026-12-21 decision moved the glide gate here from L4, which every player crosses straight after the Glide shrine).
 fn hub_room_l3() {
     hub_load(r"""####################
 #..................#
@@ -2785,7 +2787,7 @@ fn hub_room_l3() {
 ====....============""");
 }
 
-// L4 Reading Nook (user decision 2026-12-21): two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The west stack's guard stands on its landing edge (a climb there lands inside its reach); the east stack's guard stands at the far east end, 52 px or more from every landing: the choice is the stack whose guard's thrust does not cover the landing. From the east stack a Flutter climb through the alcove plank (five tiles up) reaches the shrine. The glide shelf and its mote moved to L3.
+// L4 Reading Nook (user decision 2026-12-21): two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The west stack's guard stands on its landing edge (a climb there lands inside its reach); the east stack's guard stands at the far east end, 44 to 48 px from every landing (14 beyond its 30 px reach: the wall caps it at x 142 and the stack-top patrol must be 6 px wide): the choice is the stack whose guard's thrust does not cover the landing. From the east stack a Flutter climb through the alcove plank (five tiles up) reaches the shrine. The glide shelf and its mote moved to L3.
 fn hub_room_l4() {
     hub_load(r"""####################
 ##......#..........#
@@ -2819,6 +2821,7 @@ global g_hub_vx: i64 = 0;
 global g_hub_vy: i64 = 0;
 global g_hub_face: i64 = 0;       // 0 right, 1 left
 global g_hub_ground: bool = false;
+global g_hub_land: i64 = 0;       // ticks Romi has stood on the ground (0 in the air): a Thimble Guard does not tell at a Romi who has just landed
 global g_hub_coyote: i64 = 0;
 global g_hub_buf: i64 = 0;
 global g_hub_drop: i64 = 0;       // ticks planks are ignored after DOWN+A
@@ -3082,6 +3085,7 @@ fn hub_romi_step() {
     hub_move_y();
     if (g_hub_grace > 0 && g_hub_dash_t == 0) { g_hub_grace -= 1; }
     g_hub_ground = hub_support() != 0;
+    g_hub_land = g_hub_ground ? g_hub_land + 1 : 0;
     g_hub_b_used = dashed;
 }
 // --- end import: hub_physics.ember ---
@@ -3105,7 +3109,7 @@ global g_hub_by: i64[3] = [0, 0, 0];
 global g_hub_bdx: i64[3] = [0, 0, 0];
 global g_hub_bdy: i64[3] = [0, 0, 0];
 global g_hub_bl: i64[3] = [0, 0, 0];             // ticks of life left, 0 = free
-global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE
+global g_hub_msg: i64 = 0;                        // 1 SEALED, 2 SAVED, 3 STARMOTE, 4 DEW HEART, 5 MAP SCROLL, 6 HOLD UP, 7 LET IT STRIKE, 8 WAIT OUT RED
 global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
@@ -3536,7 +3540,7 @@ fn hub_bolt_hit(j: i64, k: i64) {
     let ez: i64[] = g_hub_ez[..];
     if (k == EK_GUARD && ez[j] != 3) {      // a Thimble Guard takes damage only while its spear is stuck (I1): any other bolt clinks off, and the toast says what to do
         sfx_clink();
-        if (g_hub_msg_t == 0) { hub_msg(7); }
+        if (g_hub_msg_t == 0) { hub_msg(g_hub_eyf[j] > 0 ? 8 : 7); }      // a clink on a red (alarmed) guard says to wait; on any other, to let it strike
         return;
     }
     if (k == EK_KEY && ez[j] != 0) {      // a Rattlekey in the air glances a bolt off
@@ -3619,7 +3623,7 @@ fn hub_guard_row(y: i64) -> bool {
 
 // patrol: raise the shield at Romi on its row within GUARD_SEE, else walk (home, toward Romi, or its patrol), facing Romi within GUARD_LOOK
 fn hub_guard_patrol(i: i64, dx: i64, adx: i64, row: bool, ex: i64[], ey: i64[], ev: i64[], ep: i64[], et: i64[], ez: i64[], ew: i64[]) {
-    if (row && adx <= GUARD_SEE && g_hub_ground) {      // the tell starts only while Romi stands on its floor: a hop in its reach starts nothing
+    if (row && adx <= GUARD_SEE && g_hub_land >= GUARD_LAND) {      // the tell starts only once Romi has stood on its floor for GUARD_LAND ticks: a hop in its reach starts nothing, and a Romi who lands beside it has time to step away
         if (adx >= 6) { ev[i] = dx < 0 ? -1 : 1; }
         ez[i] = 1;
         et[i] = GUARD_TELL;
@@ -3677,7 +3681,7 @@ fn hub_guard_next(i: i64, st: i64, adx: i64, et: i64[], ez: i64[], eyf: i64[]) {
     if (st == 1) {
         ez[i] = 2;
         et[i] = GUARD_THRUST;
-    } else if (st == 4 && g_hub_ground && adx <= GUARD_SEE && hub_guard_row(g_hub_ey[i])) {
+    } else if (st == 4 && g_hub_land >= GUARD_LAND && adx <= GUARD_SEE && hub_guard_row(g_hub_ey[i])) {
         ez[i] = 1;
         et[i] = GUARD_TELL;
     } else if (st == 2 && eyf[i] == 0) {

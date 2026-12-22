@@ -223,6 +223,7 @@ fn ui_toast(m: i64) {
     else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
     else if (m == 6) { ui_text_band("HOLD UP", 5, GLOW); }
     else if (m == 7) { ui_text_band("LET IT STRIKE", 5, AMBER); }
+    else if (m == 8) { ui_text_band("WAIT OUT RED", 5, FLAME); }
     else { ui_text_band("", 5, FROST); }
 }
 
