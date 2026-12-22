@@ -395,7 +395,7 @@ const RAGGED = [
   ['range_vol20', 'tune a lead square 20\nchords 0\n', 'line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15'],
   ['tps_one', 'tune a tps 1\nchords 0\n', 'line 1: tps must be 2..30 (ticks per step; 10 = 90 bpm)'],
   ['odd_bass_x', 'tune a\nbass r..x............\nchords 0\n', "bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)"],
-  ['odd_lead_utf8', 'tune a\nlead 4.\u00e9............\nchords 0\n', 'lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)'],
+  ['odd_lead_utf8', 'tune a\nlead 4.\u00e9............\nchords 0\n', 'lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, ., ~ or -)'],
   ['odd_chords_x', 'tune a\nchords 0x\n', "line 2: chords: bar 2: 'x' is not a chord (use 0-6)"],
   ['odd_chords_utf8', 'tune a\nchords 0\u00e9\n', 'line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)'],
   ['long_rows_240', 'tune a\nlead ' + '.'.repeat(240) + '\nchords 0\n', 'line 2: lead: the row is longer than 8 bars'],
@@ -404,7 +404,7 @@ const RAGGED = [
   ['name_caps', 'tune Town\nchords 0\n', 'line 1: the name must be a lowercase letter then up to 23 letters, digits or _'],
   ['name_25', 'tune ' + 'a'.repeat(25) + '\nchords 0\n', 'line 1: the name must be a lowercase letter then up to 23 letters, digits or _'],
   ['no_tune_word', 'song a\nchords 0\n', "line 1: the first line must start with 'tune <name>'"],
-  ['unknown_header', 'tune a speed 5\nchords 0\n', 'line 1: unknown header word (use tps, key, mode, lead)'],
+  ['unknown_header', 'tune a speed 5\nchords 0\n', 'line 1: unknown header word (use tps, key, mode, lead, glide)'],
   ['lane_twice', 'tune a\nchords 0\nchords 1\n', 'line 3: chords is given twice'],
   ['lane_spaces', 'tune a\nlead 4... ....\nchords 0\n', 'line 2: lead needs one row with no spaces'],
   ['chords_9', 'tune a\nchords 012345601\n', 'line 2: chords needs 1 to 8 digits, one per bar'],
@@ -414,7 +414,7 @@ const RAGGED = [
   ['too_large', 'tune a\nchords 0\n' + ' '.repeat(4100), 'tune too large (max 4096 bytes)'],
   ['drums_bad', 'tune a\ndrums 8...............\nchords 0\n', "drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)"],
   ['arp_bad', 'tune a\narp 5...............\nchords 0\n', "arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)"],
-  ['lead_bad', 'tune a\nlead f...............\nchords 0\n', "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)"]
+  ['lead_bad', 'tune a\nlead f...............\nchords 0\n', "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, ., ~ or -)"]
 ];
 const ONE = '................';       // one empty bar of a row
 const bytesOf = (...parts) => Uint8Array.from([].concat(...parts.map((p) => (typeof p === 'string' ? Array.from(Buffer.from(p, 'latin1')) : p))));
@@ -436,7 +436,7 @@ const TEMPLATES = [
   [9, 'line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)', 'tune a mode loud\n'],
   [10, 'line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15', 'tune a lead saw 0\n'],
   [10, 'line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15', 'tune a lead 4 8\n'],
-  [11, 'line 1: unknown header word (use tps, key, mode, lead)', 'tune a bpm 90\n'],
+  [11, 'line 1: unknown header word (use tps, key, mode, lead, glide)', 'tune a bpm 90\n'],
   [12, 'line 2: a line must start with lead, bass, arp, drums or chords', 'tune a\nmelody 1\n'],
   ...['lead', 'bass', 'arp', 'drums', 'chords'].map((l) => [13, 'line 3: ' + l + ' is given twice', 'tune a\n' + l + ' 0\n' + l + ' 0\n']),
   ...['lead', 'bass', 'arp', 'drums', 'chords'].map((l) => [14, 'line 2: ' + l + ' needs one row with no spaces', 'tune a\n' + l + ' 0 0\n']),
@@ -455,14 +455,28 @@ const TEMPLATES = [
   [20, 'drums: the row has 134 characters, need 135 for 8 bars', 'tune a\nchords 01234560\ndrums ' + '.'.repeat(134) + '\n'],
   [21, "lead, bar 1: expected '|' between bars", 'tune a\nchords 00\nlead ' + ONE + '.' + ONE + '\n'],
   [21, "arp, bar 2: expected '|' between bars", 'tune a\nchords 000\narp ' + ONE + '|' + ONE + '.' + ONE + '\n'],
-  ...[['lead', '!', 'is not a degree (use 0-9, a-e, . or -)'], ['bass', 'q', 'is not a bass note (use r, t, f, o, . or -)'],
+  ...[['lead', '!', 'is not a degree (use 0-9, a-e, ., ~ or -)'], ['bass', 'q', 'is not a bass note (use r, t, f, o, . or -)'],
     ['arp', '1', 'is not an arpeggio code (use 2, 3, 4, . or -)'], ['drums', '9', 'is not a drum code (use 1-7, . or 0)']]
     .map(([l, ch, help]) => [22, l + ", bar 1 step 2: '" + ch + "' " + help, 'tune a\n' + l + ' .' + ch + '..............\nchords 0\n']),
-  ...[['lead', 'is not a degree (use 0-9, a-e, . or -)'], ['bass', 'is not a bass note (use r, t, f, o, . or -)'],
+  ...[['lead', 'is not a degree (use 0-9, a-e, ., ~ or -)'], ['bass', 'is not a bass note (use r, t, f, o, . or -)'],
     ['arp', 'is not an arpeggio code (use 2, 3, 4, . or -)'], ['drums', 'is not a drum code (use 1-7, . or 0)']]
     .map(([l, help]) => [23, l + ', bar 1 step 3: byte 0x01 ' + help, bytesOf('tune a\n' + l + ' ..', [1], '.............\nchords 0\n')]),
-  [23, 'lead, bar 2 step 1: byte 0xe2 is not a degree (use 0-9, a-e, . or -)', bytesOf('tune a\nchords 00\nlead ' + ONE + '|', [0xe2], '...............\n')],
-  [23, 'bass, bar 1 step 5: byte 0x7f is not a bass note (use r, t, f, o, . or -)', bytesOf('tune a\nbass ....', [127], '...........\nchords 0\n')]
+  [23, 'lead, bar 2 step 1: byte 0xe2 is not a degree (use 0-9, a-e, ., ~ or -)', bytesOf('tune a\nchords 00\nlead ' + ONE + '|', [0xe2], '...............\n')],
+  [23, 'bass, bar 1 step 5: byte 0x7f is not a bass note (use r, t, f, o, . or -)', bytesOf('tune a\nbass ....', [127], '...........\nchords 0\n')],
+  // plan_MUSIC_SLIDE 3.3: T24 (glide), T26 and T27 (the slur mark; T25 is the vibrato word of stage S7)
+  [24, 'line 1: glide must be 0..1000 (milliseconds a slide takes)', 'tune a glide 1001\n'],
+  [24, 'line 1: glide must be 0..1000 (milliseconds a slide takes)', 'tune a glide x\n'],
+  [24, 'line 3: glide must be 0..1000 (milliseconds a slide takes)', 'tune a\nchords 0\nsection b glide 2000\n'],
+  [26, "lead, bar 1 step 1: '~' must follow a note or its holds (it slurs that note into the next)", 'tune a\nlead ~...............\nchords 0\n'],
+  [26, "lead, bar 1 step 4: '~' must follow a note or its holds (it slurs that note into the next)", 'tune a\nlead 0.-~4...........\nchords 0\n'],
+  [26, "lead, bar 2 step 2: '~' must follow a note or its holds (it slurs that note into the next)", 'tune a\nlead 0...............|.~..............\nchords 00\n'],
+  [27, "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)", 'tune a\nlead 0.~~4...........\nchords 0\n'],
+  [27, "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)", 'tune a\nlead 0.~-4...........\nchords 0\n'],
+  [27, "lead, bar 1 step 16: '~' must come right before a note (the note it slides into)", 'tune a\nlead -0.............~\nchords 0\n'],
+  [27, "section b lead, bar 1 step 3: '~' must come right before a note (the note it slides into)", 'tune a\nchords 0\nsection b\nlead 0.~.............\n'],
+  [22, "bass, bar 1 step 3: '~' is not a bass note (use r, t, f, o, . or -)", 'tune a\nbass r.~.............\nchords 0\n'],
+  [22, "arp, bar 1 step 3: '~' is not an arpeggio code (use 2, 3, 4, . or -)", 'tune a\narp 2.~.............\nchords 0\n'],
+  [22, "drums, bar 1 step 3: '~' is not a drum code (use 1-7, . or 0)", 'tune a\ndrums 1.~.............\nchords 0\n']
 ];
 section('parse_text', () => {
   const names = new Set();
@@ -483,7 +497,7 @@ section('parse_text', () => {
     assert(/^[\x20-\x7e]*$/.test(r.error), 'template ' + n + ': the line is not printable ASCII');
     seenT.add(n);
   });
-  for (let n = 1; n <= 23; n++) assert(seenT.has(n), 'no text for template ' + n);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27]) assert(seenT.has(n), 'no text for template ' + n);
   // acceptance: exactly what the core accepts
   const canon = M.parseText(RAGGED[0][1]);
   assert(!canon.error, 'canonical');
@@ -515,10 +529,108 @@ section('parse_text', () => {
   for (const lone of ['\ud800', '\udc00', '\ud83d']) {
     const t = 'tune a\nlead 4.' + lone + '...........\nchords 0\n';
     eq(M.parseText(t), M.parseText(Buffer.from(new TextEncoder().encode(t))), 'a lone surrogate parses like its TextEncoder bytes');
-    eq(M.parseText(t).error, 'lead, bar 1 step 3: byte 0xef is not a degree (use 0-9, a-e, . or -)', 'a lone surrogate is byte 0xef');
+    eq(M.parseText(t).error, 'lead, bar 1 step 3: byte 0xef is not a degree (use 0-9, a-e, ., ~ or -)', 'a lone surrogate is byte 0xef');
   }
-  eq(M.parseText('tune a\nlead 4.\ud83d\ude00..........\nchords 0\n').error, 'lead, bar 1 step 3: byte 0xf0 is not a degree (use 0-9, a-e, . or -)', 'a valid pair stays 4 bytes');
+  eq(M.parseText('tune a\nlead 4.\ud83d\ude00..........\nchords 0\n').error, 'lead, bar 1 step 3: byte 0xf0 is not a degree (use 0-9, a-e, ., ~ or -)', 'a valid pair stays 4 bytes');
   return '(38 ragged texts, ' + TEMPLATES.length + ' template texts, acceptance table)';
+});
+
+// ---- plan_MUSIC_SLIDE: the slur mark, the glide word and the slide flags (T3, T5, T6 and the texts T4 plays through the core) ----
+const SLUR = 'tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0.....~4...1.0.-|--3.5..~8.......\nbass   r.......f.......|r.......o.......\narp    4...............|2...............\ndrums  1.2.4.1.2.4.1.2.|1.2.4.1.2.4.1.2.\nchords 01\n';
+const SLUR_PLAIN = SLUR.replace(/~/g, '.');
+const H = 8, S = 16, GL = (ms) => ms << 12;
+// texts for T4: edge cases of the slur through the twin and the core (every tick equal), then seeded random ones
+const SLIDE_TEXTS = (() => {
+  const full = (head, l, extra) => 'tune sx ' + head + '\nlead   ' + l + '\nbass   ' + 'r.......f.......|r.......o.......'.slice(0, l.length) + '\narp    ' + '4...............|2...............'.slice(0, l.length) + '\ndrums  ' + '1.2.4.1.2.4.1.2.|1.2.4.1.2.4.1.2.'.slice(0, l.length) + '\nchords ' + '03'.slice(0, (l.length + 1) / 17) + '\n' + (extra || '');
+  return [
+    SLUR,
+    full('tps 5 glide 0', '0.....~4...1.0.-|--3.5..~8.......'),
+    full('tps 5 glide 1000', '0.....~4...1.0.-|--3.5..~8.......'),
+    full('tps 7 key A mode minor lead pulse 9 glide 20', '3~7.~5.2~1.....~|3...~d...~2.....'),                         // a slur across '|', the loop wrap, runs of eighths
+    full('tps 8', '0..............~|0..............~'),                                                                 // 16-step notes: 2,113 ms unclamped, no HOLD at tps 8
+    full('tps 6', '0..............~|7..............~'),                                                                 // 16-step notes slurred onward at tps 6
+    full('tps 5', '7......~7.......|7......~7.......'),                                                                 // ties
+    full('tps 5 glide 40', '0.....~4...1.0.-|--3.5..~8.......', 'vary lead every 1 mode scramble\n'),
+    full('tps 5 glide 40', '0.....~4...1.0.-|--3.5..~8.......', 'vary lead every 1 mode motif\n'),
+    full('tps 5 glide 40', '0.....~4...1.0.-|--3.5..~8.......', 'vary lead every 1 mode ornament\n'),
+    full('tps 5 glide 40', '0.....~4...1.0.-|--3.5..~8.......', 'vary lead every 1 mode fill\n'),
+    full('tps 5 glide 40', '0.....~4...1.0.-|--3.5..~8.......', 'vary lead every 1 for 1 mode drift\n'),
+    // sections: glide inherited, overridden, and a slur into a section switch through order
+    'tune sx tps 5 key E mode phrygian lead square 6 glide 80\nlead   0.~4...~7.......\nbass   r...............\narp    4...............\ndrums  1.......2.......\nchords 0\nsection b tps 6 lead saw 7\nlead   7.~4.~2.........\nsection c glide 10\nlead   2.~5....~0......\norder  main:2 b:1 c:2\n'
+  ];
+})();
+const slurify = (text, seed) => {      // a seeded pass that turns valid '.' of each lead row into '~' and draws a glide word
+  const r = lcg(seed), isDeg = (c) => /[0-9a-e]/.test(c);
+  const out = text.split('\n').map((line, i) => {
+    if (i === 0) return line.startsWith('tune ') && r(3) ? line + ' glide ' + [0, 25, 60, 90, 300][r(5)] : line;
+    const m = /^lead(\s+)(\S+)$/.exec(line);
+    if (!m) return line;
+    const a = m[2].split('');
+    for (let k = 0; k < a.length; k++) {
+      if (a[k] !== '.' || r(4) !== 0) continue;
+      let j = k + 1; while (j < a.length && a[j] === '|') j++;
+      if (j >= a.length) j = 0;
+      if (!isDeg(a[j])) continue;
+      let d = 1, ok = false;
+      for (let q = k - 1; q >= 0 && d <= 15; q--) { if (a[q] === '|') continue; if (isDeg(a[q])) { ok = true; break; } if (a[q] !== '.') break; d++; }
+      if (ok) a[k] = '~';
+    }
+    return 'lead' + m[1] + a.join('');
+  });
+  return out.join('\n');
+};
+const SLIDE_RANDOM = (() => {
+  const a = [];
+  for (let i = 0; i < 40; i++) {
+    const t = slurify(M.printText(RANDOM_TUNES[i * 5]), 7000 + i);
+    if (/~/.test(t) && !M.parseText(t).error) a.push(t);
+  }
+  return a;
+})();
+section('slide_records', () => {
+  // (T3) the hand-checked records of the 2-bar tune: HOLD on the notes slurred onward, SLIDE on the notes they slur into
+  const recs = (text, ticks) => { const o = []; for (const r of M.simulate(M.parseText(text).tune, ticks)) for (const e of r.ev) if (e[5] === 0) o.push([r.t].concat(e.slice(0, 5))); return o; };
+  const want = [[1, H, 330, 330, 680, 6], [43, S | GL(50), 330, 494, 380, 6], [67, 0, 349, 349, 180, 6], [79, 0, 330, 330, 180, 6], [109, 0, 440, 440, 180, 6],
+    [121, H, 524, 524, 380, 6], [145, S | GL(50), 524, 699, 780, 6], [193, H, 330, 330, 680, 6]];
+  eq(recs(SLUR, 200), want, 'the slide records of the hand-checked tune');
+  // the same tune with ~ written as . : same ticks, f1, ms and vol, flags 0 and f0 == f1
+  const plain = recs(SLUR_PLAIN, 200);
+  eq(plain.map((r) => [r[0], r[3], r[4], r[5]]), want.map((r) => [r[0], r[3], r[4], r[5]]), 'the plain copy has the same ticks, f1, ms and vol');
+  assert(plain.every((r) => r[1] === 0 && r[2] === r[3]), 'the plain copy has flags 0 and f0 == f1');
+  // a tie and the loop wrap; the 2-second limit (16 steps at tps 8 is 2,113 ms unclamped)
+  const tie = recs('tune ti tps 6\nlead   7......~7.......\nchords 0\n', 200);
+  assert(tie[0][1] === H && tie[1][1] === (S | GL(60)) && tie[1][2] === tie[1][3], 'a tie: HOLD, then SLIDE with f0 == f1 and the 60 ms default glide: ' + JSON.stringify(tie.slice(0, 2)));
+  const w8 = recs('tune w8 tps 8\nlead   0..............~\nchords 0\n', 500), w6 = recs('tune w6 tps 6\nlead   0..............~\nchords 0\n', 500);
+  assert(w8[0][1] === 0 && w8[1][1] === 0 && w8[0][4] === 2000, 'a 2,113 ms note slurs into nothing: plain records, ms 2000');
+  assert(w6[0][1] === H && w6[1][1] === (H | S | GL(60)), 'a 1,580 ms note slurs onward');
+  // glide is clamped to the note: glide 1000 on a 180 ms note
+  const gl = recs('tune gl tps 6 glide 1000\nlead   0.~3.-..........\nchords 0\n', 100);
+  assert(gl[1][4] === 180 && ((gl[1][1] >> 12) & 1023) === 180, 'the glide is min(glide, ms): ' + JSON.stringify(gl[1]));
+  // (T5) the rejects equal the table, and validate() reports the same text
+  for (const [n, want2, text] of TEMPLATES.filter((t) => t[0] === 26 || t[0] === 27 || t[0] === 24)) assert(M.parseText(text).error === want2, 'T' + n + ': ' + M.parseText(text).error);
+  const tn = M.parseText(SLUR).tune;
+  assert(M.validate(tn).length === 0, 'the slur tune validates');
+  assert(M.validate(Object.assign({}, tn, { lead: '~...............|................' })).some((e) => /'~' must follow a note/.test(e.msg)), 'validate: T26');
+  assert(M.validate(Object.assign({}, tn, { lead: '0.~.............|................' })).some((e) => /'~' must come right before a note/.test(e.msg)), 'validate: T27');
+  assert(M.validate(Object.assign({}, tn, { glide: 1001 })).some((e) => e.lane === 'glide'), 'validate: glide range');
+  // (T6) round trip: glide prints only when it is not 60; a section prints its own only when it differs from main's; old tunes print as before
+  assert(/^tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0\.\.\.\.\.~4\.\.\.1\.0\.-\|--3\.5\.\.~8\.\.\.\.\.\.\.\nbass /.test(M.printText(M.parseText(SLUR).tune)), 'the slur tune prints with its glide word and its rows as written');
+  assert(!/glide/.test(M.printText(M.parseText(SLUR.replace(' glide 50', ' glide 60')).tune)), 'glide 60 is the default and is not printed');
+  const sec = 'tune a glide 80\nlead   0.~4............\nbass   r...............\narp    4...............\ndrums  1...............\nchords 0\nsection b\nlead   0.~5............\nsection c glide 20\nlead   0.~6............\nsection d glide 80\nlead   0.~7............\n';
+  const st = M.parseText(sec).tune;
+  eq(st.sections.map((x) => x.glide), [undefined, 20, 80], 'sections keep an explicit glide only');
+  const pt = M.printText(st);
+  assert(/^section b tps 8 key C mode major lead square 8\n/m.test(pt) && /^section c [^\n]* glide 20\n/m.test(pt) && /^section d tps 8 key C mode major lead square 8\n/m.test(pt) && /^tune a [^\n]* glide 80\n/.test(pt), 'the printed header words: ' + pt.split('\n').filter((l) => /^(tune|section)/.test(l)).join(' / '));
+  eq(M.printText(M.parseText(pt).tune), pt, 'print(parse(print(t))) is stable');
+  for (const t of SLIDE_TEXTS.concat(SLIDE_RANDOM)) { const p = M.printText(M.parseText(t).tune); eq(M.printText(M.parseText(p).tune), p, 'stable print of a slide text'); }
+  // the old texts carry no ~, no glide word and no flag: the printed form and the records are what they were
+  assert(!/glide|~/.test(M.printText(GOLDEN_TUNES[0])), 'a generated tune prints without the new words');
+  assert(M.simulate(GOLDEN_TUNES[0], 600).every((r) => r.ev.every((e) => e[0] <= 4)), 'generated tunes play flagless records');
+  // vary_fix_slurs: a ~ whose next step in a varied bar is not a degree becomes a plain hold, and never turns up on its own
+  const vt = M.parseText('tune v tps 5 glide 40\nlead   0.....~4...1.0.-\nvary lead every 1 mode scramble\nchords 0\n').tune;
+  const flagged = M.simulate(vt, 3000).filter((r) => r.ev.some((e) => e[0] > 4)).length;
+  assert(flagged > 0, 'varied lead bars still carry slides');
+  return '(8 hand-checked records, tie, wrap, 2 s rule, glide clamp, 3 templates, validate, round trip, ' + SLIDE_TEXTS.length + ' + ' + SLIDE_RANDOM.length + ' texts print stable)';
 });
 
 // ---- insert (2.8): exact before/after strings ----
@@ -1314,6 +1426,8 @@ async function moduleSections(modPath) {
     const rnd = RANDOM_TUNES.map((t, i) => ({ name: 'random_' + i, text: M.printText(t), ticks: 1200 }));
     (fallback ? rnd.filter((x, i) => i % 5 === 0) : rnd).forEach((x) => sets.push(x));
     EDGE_TEXTS.forEach((t, i) => { sets.push({ name: 'edge_' + (i + 1), text: t, ticks: 1200 }); });
+    SLIDE_TEXTS.forEach((t, i) => { sets.push({ name: 'slide_' + (i + 1), text: t, ticks: 1200 }); });
+    (fallback ? SLIDE_RANDOM.filter((x, i) => i % 4 === 0) : SLIDE_RANDOM).forEach((t, i) => { sets.push({ name: 'slide_random_' + (i + 1), text: t, ticks: 900 }); });
     // the pinned texts are exactly what the kit prints (the generator, the printer and the core agree on bytes)
     GSETS.forEach((g, i) => assert(PINNED.find((p) => p.name === g[0]).text === M.printText(GOLDEN_TUNES[i]), g[0] + ': the fixture text is not printText of the golden tune'));
     let nEvents = 0;
@@ -1355,6 +1469,44 @@ async function moduleSections(modPath) {
     return '(' + sets.length + ' tunes x 2 call styles' + (fallback ? ', every fifth random tune' : '') + ', ' + nEvents + ' records equal the model; the 22 equal their pinned FNV)';
   });
 
+  // ---- plan_MUSIC_SLIDE T4: slurs through every native (tempo, lane, pause, stop, sections, vary, queue, cue), core against model ----
+  await asection(tag('slides_dynamic'), async () => {
+    const mainText =
+      'tune sd tps 4 key C mode major lead square 8 glide 70\n' +
+      'lead   0..~4.~7...4.~2.|0.~3.5~7...~9.4.\n' + 'bass   r.......f.......|r.......o.......\n' +
+      'arp    4...............|2...............\ndrums  1...2...1...4...|1...2...1...4...\nchords 01\n' +
+      'section hi tps 5 key E mode phrygian lead saw 10 glide 20\nlead   7.~b.5~9..9.~c..|7...~9.~3.~c....\nchords 10\n' +
+      'order  main:2 hi:2\n';
+    const nextText = 'tune sq tps 5 key G mode dorian lead triangle 9\nlead   0.~4.7.~9.7.4.2~\nbass   r...f...r...o...\ndrums  1.4.2.4.1.4.2.6.\nchords 0\n';
+    const cueText = 'tune sc tps 4 key C mode major lead pulse 12\nlead   7.~9.c.e~c.~7...\nchords 0\n';
+    const ops = [
+      [10, 'music_lane(0, 0);', (m) => m.lane(0, 0)], [14, 'music_lane(0, 15);', (m) => m.lane(0, 15)],
+      [40, 'music_transpose(2, 1);', (m) => m.transpose(2, 1)], [60, 'music_pause(1);', (m) => m.pause(1)], [75, 'music_pause(0);', (m) => m.pause(0)],
+      [100, 'music_tempo(7);', (m) => m.tempo(7)], [140, 'music_tempo(0); music_transpose(0, -1);', (m) => { m.tempo(0); m.transpose(0, -1); }],
+      [170, 'music_vary(0, 1, 1, 344);', (m) => m.vary(0, 1, 1, 344)], [230, 'music_section("hi", 0);', (m) => m.section('hi', 0)],
+      [280, 'music_cue(' + rawLit(cueText) + ', 1);', (m) => m.cue(cueText, 1)], [380, 'music_queue(' + rawLit(nextText) + ');', (m) => m.queue(nextText)],
+      [520, 'music_stop();', (m) => m.stop()], [540, callMusic(mainText).trim(), (m) => m.music(mainText)], [600, 'music_section("main", 1);', (m) => m.section('main', 1)]
+    ];
+    let body = '';
+    for (const [t, src] of ops) body += '    if (frame() == ' + t + ') { ' + src + ' }\n';
+    R.fresh();
+    const lr = R.load(entryCart('    ' + callMusic(mainText), body), 1);
+    assert(lr.rc === 0 && lr.diag.length === 0, 'the cart loads: ' + JSON.stringify(lr.diag));
+    assert(R.takeLog().length === 0, 'the core logged a line for the slide texts');
+    const mod = MODEL.createModel(M);
+    assert(mod.music(mainText) === 1, 'the model accepts the tune');
+    let slides = 0, holds = 0;
+    for (let t = 1; t <= 760; t++) {
+      for (const [at, , f] of ops) if (at === t) f(mod);
+      tick(M2, R);
+      const a = R.audio().music.join('|'), want = mod.tick(t).map((e) => e.join(',')).join('|');
+      assert(a === want, 'tick ' + t + ': core ' + a + ' != model ' + want);
+      for (const e of R.audio().music) { if (e[0] & 16) slides++; if (e[0] & 8) holds++; }
+    }
+    assert(slides > 20 && holds > 20, 'the run plays slides (' + slides + ') and holds (' + holds + ')');
+    return '(760 ticks equal through lane, transpose, pause, tempo, vary, section, cue, queue, stop; ' + slides + ' SLIDE and ' + holds + ' HOLD records)';
+  });
+
   // ---- parse_text on the module -------------------------------------------------------------------------------
   await asection(tag('parse_text'), async () => {
     let n = 0, rejected = 0;
@@ -1378,7 +1530,7 @@ async function moduleSections(modPath) {
     R.fresh();
     R.load(bytesJoin('@entry\nfn boot() -> i64 {\n    music(', rawLit(bytesJoin('tune a\nlead   0.', [0xe2, 0x82, 0xac], '...........\nchords 0\n')), ');\n    return 1;\n}\n'), 1);
     const l = R.takeLog();
-    assert(l.length === 1 && l[0] === 'music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, . or -)', 'the high byte is echoed as byte 0xe2: ' + JSON.stringify(l));
+    assert(l.length === 1 && l[0] === 'music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, ., ~ or -)', 'the high byte is echoed as byte 0xe2: ' + JSON.stringify(l));
     return '(' + n + ' texts, ' + rejected + ' rejected: every error line equals the core\'s)';
   });
 
