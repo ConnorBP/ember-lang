@@ -24,6 +24,7 @@ const SHIPPED_CART_META = {
   tidewatch: { title: 'Tidewatch', tag: 'RPG', summary: 'Tend the coastal lighthouse and guide ships through squalls.' },
   sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
+  glasskey_hall: { title: 'Glasskey Hall', tag: 'MUSIC', summary: 'A Romi tale: strike the ink keys and spare the glass to play the great organ awake.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

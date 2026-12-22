@@ -251,6 +251,18 @@ wave2_pinball() {
   return "$sub_rc"
 }
 
+wave3_glasskey_hall() {
+  local sub_rc=0 t_gk=$SECONDS
+  # glasskey_hall_test: GLASSKEY HALL's charts linted against its tunes (plan 3.6 R1..R10), the notes landing exactly on the music as
+  # heard (the lead onsets in the audio record stream at step * tps, with and without a pause), a scripted run from NEW GAME through
+  # four songs to the ending, the controls (silence, glass, mashing, one hand), 108,000 random-input ticks, the save across a restart,
+  # and the budget replay on the plain cart at the real limits; about 70 s on the committed wasm module
+  node "$ROOT/console/tests/glasskey_hall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glasskey_hall.log" 2>&1 || { tail -40 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test failed"; sub_rc=1; }
+  grep -q '^glasskey_hall_test: PASS' "$LOGDIR/glasskey_hall.log" || { tail -20 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test printed no PASS line"; sub_rc=1; }
+  echo "== glasskey_hall_test: $((SECONDS - t_gk)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -340,6 +352,8 @@ wave2_mod_wasm2js() {
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
 run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_scoreboards wave2_cart_bundle_and_files
+# a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
+run_wave wave3_glasskey_hall
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
