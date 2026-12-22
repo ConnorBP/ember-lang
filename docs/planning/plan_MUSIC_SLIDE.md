@@ -759,3 +759,102 @@ After S8: a review (the orchestrator's reviewer), then push and PR, which only t
     - Files: `/home/connor/music_work/cinder_{title,chase,vault}_{before,after}.ogg` (22.6 s, 41.6 s and 33.6 s) and `slide_demo.ogg` (the guide's `slides` tune, four loops). Each is ch0 only, mono to stereo, libvorbis q5, with a 1.5 s fade. Each clip has one static gain that brings it to -18 LUFS (measured mono), so a before and after pair is loudness-matched (about -15 LUFS as stereo files).
     - The clips are music only. An in-game capture (with SFX, the start jingle and the crash duck) was not attempted.
   - **Not done:** S7 (vibrato) and its option renders, the glide and pulse option renders, and S5's C++ parity checks, slide reference and committed Cinder Run stream check.
+
+## 18. Ridge Run (composed 2026-12-22; it waits for the user's ear)
+
+**The request (the user, 2026-12-22):** "Btw the driving games music could use some improvement also with slides and filters". Branch `feat/ridge-run-music`, from this branch. This is the slides and the writing; filters are the next step (18.6).
+
+### 18.1 The idea
+
+- **One hook for the whole game: a dip and a jump.** Tonic, one step down, drop to the fifth, slide back up and hold, in a 3-3-2 rhythm (`7..6..4~7.......`). Even bars answer it.
+  - It is not Cinder Run's hook (a held tonic, a slide up a fifth, then the b2 sigh). `ngram.py` (interval and length patterns) finds no run of four or more notes in any Ridge Run lead that is also in a Cinder Run lead.
+- **Each stage is its own tune with an `order` form.** Before, the stages were sections of `drive`, pinned with `music_section`, so a run heard one 8-bar loop for minutes. A tune holds four extra sections at most, which is too few for a second part per stage. A run never changes stage, so `set_stage_tune()` picks `drive`, `crater` or `basalt` when the run starts. The lane, tempo, pause and duck logic is unchanged.
+- `vary lead` is gone from every tune (as D12). `vary` on the bass and drums is timed to the form: a fill in the last bar of an 8- or 16-bar block, and a changed bass on the second pass.
+
+| Tune | Form | Loop | Character |
+|---|---|---|---|
+| `title` (D mixolydian, 112 bpm) | main 8, view 8 | 34 s | The hook at an easy pace, off-beat strums, a half-time beat; `view` is the calm half (triangle). The title previews the stages by moving the tune to lydian or phrygian, so its chords keep to degrees 0, 1, 5 and 6, which have no diminished triad in any of the three modes |
+| `drive` (G mixolydian, 150 bpm) | main 8, open 8, main 8, coast 8 | 51 s | `main`: the hook, a run up to a crest, the hook again with a bigger jump, a tumble down the far side, and a stop before the next downbeat. `open`: the 3-3-2 rhythm twice as slow (6-6-4), a soaring line over rolling octaves. `coast`: the lead rests for half the time and the bass leads |
+| `crater` (D lydian, 129 bpm) | main 8, hover 8 | 30 s | `main`: the hook at half speed, stepping up to the raised fourth (G#), then one slow octave slide, a low-gravity jump. `hover`: the hook at its own speed, higher |
+| `basalt` (F# phrygian, 180 bpm) | main 8, surge 8 | 21 s | `main`: a half-time riff. The hook's step turns up to the flat second and drops a tritone; the bass and kick play it too, and growls an octave down answer. `surge`: long moaning slides over a galloping bass |
+
+- **Basalt moved from E to F#.** The engine puts a lead in E at E4 and up, and one in F# at F#3 and up, so the lead drops 10 semitones and the bass rises only 2. It also moves away from Cinder Run's chase (E phrygian).
+
+### 18.2 The lines
+
+```
+    title main    lead   7..6..4~7.......|....a.8.....----|5..4..2~5.......|....3.8.....----|7..6..4~9.....8.|a.......8...----|8...7.5.....4..~|6.........------
+                  bass   r.....r.f...o...|r.....r.t...r.--|r.....r.f...t...|r.....f.o...f.--|r.....r.f...o...|r.....r.t...f...|r...f...o...f.t.|r.....t.f...----
+    title view    lead   2.......5.....4.|6......~8...----|9.....8.7.......|4..~7.......----|2.......5...--4.|6......~a...8...|....5...--3.5..~|6.......3...----
+                  bass   r.......f.....t.|r.......t.......|r.....f.o.......|r...f...o...f...|r.......f.....t.|r.......t.....r.|r...f...o...f...|r.......f...----
+    drive main    lead   7..6..4~7.......|..8.a..~d.....--|c..b..9~c.......|..b.9...4...----|7..6..4~9.......|..b.9..~e.....--|e...c.a...--8..~|a...8.6...------
+                  bass   r..r..f.o...f.t.|r..r..r.t...r...|r..r..f.o...f.t.|r...o.r.f...r.t.|r..r..f.o...f.t.|r..r..f.r...t...|r...f.o...f.t.r.|r...t.r...------
+    drive open    lead   9.....b.....c..~|e.......c...--a.|b.....9.....4..~|8.......a...----|9.....b.....c..~|e.....d.c...--a.|d.....c.a...8..~|b.......4...----
+                  bass   r...r.f.r.r.t.f.|r.f.o.f.r.f.t.r.|r.f.o.f.r.f.o.t.|r...r.t.r.r.t.r.|r...r.f.r.r.t.f.|r.f.o.f.r.f.t.f.|r...r.t.r.r.t.r.|r.f.r.t.f...r.t.
+    drive coast   lead   ----------------|----------4.7.9.|a......~c.......|....a...--------|----------------|----------9.7.4.|6......~8.......|b.....a.8.6.----
+                  bass   r..r..--f..o..f.|r..r..--t...r...|r..r..--f..o..f.|r..r..--t...f...|r..r..--f..o..f.|r..r..--t...f.r.|r.....r.t.....r.|r...f...o...f.t.
+    crater main   lead   7.....6.....4..~|8...........----|9.....8.....6..~|a...........----|b.......9...--4.|5......~c.......|....9...7...5..~|3.......1...----
+                  bass   r.....o.....f...|r.....o...f.....|r.....o.....f...|r.....o...t...--|r.....f...o.....|r.......o.......|r.....f.....t...|r.....o...f...--
+    crater hover  lead   7..6..4~7.......|....8.a.....----|7..6..4~9.......|....a.c.....----|c......~9.......|..8.9...6...----|5..~8......~a...|....8...6...----
+                  bass   r..r..f.o.......|r.....f...o...--|r..r..f.o.......|r.....f...t...--|r.......f.......|r.....f...o.....|r...f...o...f...|r.....t...f...--
+    basalt main   lead   7..8..4~7.......|..--0.0.1...0...|8..9..5~8.......|..7...4.....----|7..8..4~7.......|..--a..~c.......|c..b..8~a.......|--0.0.1.0...----
+                  bass   r..r..r.o...--r.|r...r.r.f...r...|r..r..r.o...--r.|r.r.--r.f...r.t.|r..r..r.o...--r.|r.r.--r.o...f.t.|r..r..r.t...f...|r.r.r.f.r...----
+    basalt surge  lead   b..........~c...|....b...8...----|9......~b......~|c.......8...----|a..........~c...|....b...9...----|8......~c......~|d...c.8.....----
+                  bass   r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rrf.rro.rrf.rr|r.rrf.rrt...f...|r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rro.rrf.rro.rr|r.rro.rrf.t.f...
+```
+
+- Glide: title 140 ms, drive 90 (open 120, coast 140), crater 200 (hover 160), basalt 70 (surge 110).
+- **Bass:** the old lines were mostly repeated roots. Now the bass plays the hook's 3-3-2 with the lead and walks down (octave, fifth, third) while the lead holds; it rolls through octaves in `open`, takes the solo in `coast`, leaps with the lead in the crater, and gallops in `surge`.
+- **Arpeggio:** off-beat strums in `drive` main, a held wash in `open`, chords on the riff's accents in `basalt`. It is quiet at low speed as before (`music_lane(2, 5)`).
+
+### 18.3 Numbers (`lead_stats.py`, the 12.1 measures; per 8 bars)
+
+| Section | Notes | Held share | Short chain | Slides | Step or repeat | Fifth+ / octave | Rest steps |
+|---|---|---|---|---|---|---|---|
+| before: `title` | 27 | 25% | 12 | 0 | 50% | 0 / 0 | 0 |
+| before: `drive` | 28 | 25% | 12 | 0 | 30% | 1 / 0 | 0 |
+| before: `crater` | 23 | 56% | 6 | 0 | 14% | 1 / 0 | 0 |
+| before: `basalt` | 29 | 19% | 14 | 0 | 50% | 2 / 0 | 0 |
+| `title` main | 24 | 71% | 1 | 4 | 35% | 2 / 0 | 18 |
+| `title` view | 21 | 93% | 1 | 4 | 30% | 2 / 0 | 16 |
+| `drive` main | 28 | 70% | 1 | 6 | 26% | 3 / 0 | 16 |
+| `drive` open | 24 | 93% | 1 | 4 | 30% | 3 / 1 | 12 |
+| `drive` coast | 15 | 72% | 3 | 2 | 21% | 0 / 0 | 64 |
+| `crater` main | 18 | 98% | 1 | 4 | 29% | 4 / 1 | 14 |
+| `crater` hover | 22 | 80% | 1 | 5 | 38% | 1 / 0 | 16 |
+| `basalt` main | 28 | 63% | 3 | 5 | 44% | 6 / 3 | 14 |
+| `basalt` surge | 17 | 98% | 1 | 6 | 50% | 3 / 0 | 16 |
+
+- Every 2-bar phrase has a rest of 2 or more steps, and every slide lands on a beat and is held for 4 steps or more.
+- `basalt` surge is over the 45% step guard rail on purpose: its half-step moans are the phrygian colour.
+- Held notes of 3 or more steps that are not chord tones are sevenths, sixths, ninths and suspensions, and in `basalt` also the flat second and the tritone.
+- **Loops, on the real sequencer:** over 64 bars, no two neighbouring 8-bar blocks are the same. The second pass of each tune differs from the first in bass or drums.
+- **Slides, on the real sequencer:** every SLIDE record continues a live held voice (0 fallbacks).
+- **Voices:** at most 6 at once, as before.
+
+### 18.4 Levels
+
+- At the same volume number, the engine's pulse is about 8 dB quieter than its square. The old title lead (pulse 5) sat 10 dB under its bass.
+- The new lead volumes (pulse 9 and 10, square 4, triangle 6, saw 6) put every section's lead at -31.8 to -30.3 LUFS on its own stem. The old drive lead read -31.0. The bass is within 0.4 dB of before.
+
+### 18.5 Pins, tests and renders
+
+- **Pins moved:** T1 `ridge_run` music `1180 87582c47` -> `751 aad9bc7a`; the cart records are unchanged (`230 94f3441b`). `docs_insert_fuzz_test` `ridge_run` refusals: calls 8486 -> 8546, declarations 114000 -> 118520, because the cart grew by 5,771 bytes (147,756 -> 153,527); no insert is misplaced.
+- **Native tests:** `console_headless_test --repo .`: 14,114 checks, 0 failed (429 fewer than before, one per music record no longer in the pinned run). `pocket_audio_test`: ok.
+- **Web:** both modules rebuilt and re-stamped. The web gate (scratch copy) ends with rc 0 and no `::error` line.
+- **In the game** (scripted runs on all three stages): each stage starts its own tune on the downbeat, and the engine and effect records are identical to the old cart's.
+- **Round trip:** every tune's text prints back unchanged from the Music tool's parser.
+- **Renders:** `/home/connor/music_work/ridge_{title,drive,crater,basalt}_{before,after}.ogg` (40 to 45 s, music only, 48 kHz native engine, each at -18 LUFS measured mono), and `ridge_drive_after_full.ogg` (the whole 32-bar form; the 38 s pair ends before `coast`). The stage clips hold the arp lane at 10 and the drums at 12, as at cruising speed. The scripts are in `/home/connor/music_work/ridge/` (`render.sh`).
+- **For the user's ear:** whether the hook sticks, whether the slides feel right at these glide times, whether the mix sits well under the engine and effects, and whether `basalt` is heavy rather than muddy. None of that is measured.
+
+### 18.6 Where a filter would help (for the next step)
+
+The names follow `plan_FILTER_LAB.md` 6.1 (branch of the filter lab): `filter <lane> <type> cut res env dec drive key` and `music_filter(lane, cut, res)`. Settings are starting points to try by ear.
+
+- **First: the bass wave.** The bass lane is always a triangle, whose third harmonic is already 19 dB down, so a low-pass has almost nothing to remove. A bass filter needs a saw or square bass (a new header word), or drive before the filter.
+- **`drive`, bass (the most useful one):** a low-pass near 250 Hz with an envelope pluck of 150 to 200 ms on each 3-3-2 hit. Move the cutoff with the car's speed through `music_filter`, so the bass opens up as the player accelerates. `coast`, where the bass is alone, shows it best.
+- **`drive`, lead:** a gentle low-pass near 2.5 kHz to take the edge off the pulse, opened for `open`.
+- **`basalt`, bass:** the dirtiest setting: low cutoff, high resonance and drive, so the gallop growls. **Lead:** a low-pass whose envelope opens on each slide in `surge`, for a vocal moan.
+- **`crater`, arpeggio:** a slow sweep over 8 bars, up and back, for the floating feel. The bass stays dark (cutoff near 200 Hz). The triangle lead needs nothing.
+- **`title`, lead:** start muffled and open over the 8 bars of `main`, so `view` arrives bright. A soft pluck on the bass.
+- **All stages:** close the filters when the fuel runs out, next to the slower tempo the game already sets.

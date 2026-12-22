@@ -2627,6 +2627,8 @@ The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game pla
    - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
    - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
 9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.
+10. **Ridge Run's music** (user 2026-12-22: "Btw the driving games music could use some improvement also with slides and filters"; plan 18; branch `feat/ridge-run-music`, worktree `/home/connor/ember-lang-ridgemusic`): new title, drive, crater and basalt tunes around one hook, with slides, moving bass lines and 16- to 32-bar forms (one tune per stage). It waits for the user's listening. The filters are the next step, after the filter lab's integration choice; plan 18.6 says where they would help.
+
 
 ## Music Generator Plugin: Ember Pocket's Music System as a VST3 Instrument (user-requested 2026-12-22)
 
