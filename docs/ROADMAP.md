@@ -2609,3 +2609,24 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
    - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
    - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
 9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.
+
+## Ember Pocket: Each Game Picks Its Own 16 Colours (user-requested 2026-12-22)
+
+The user, 2026-12-22: "What if we let games register their own colour palette on start-up for the 16 colour palette. That way we're not locked to one set of colour scheme for all games. [...] Because not every game may wanna have a colour palette leaning so far towards fire colours and lacking greens and purples and other shades."
+
+Plan: `docs/planning/plan_CART_PALETTES.md`. Pictures and values: `docs/planning/cart_palettes/`. Nothing is built yet.
+
+**Design:** a cart calls `palette("16 hex colours")` at start-up, and may fade or change colours while it runs (`palette_fade`, `palette_set`) at no drawing cost. Every launch and Reset starts from the console palette. A game that never calls it is unchanged: same pixels, hashes, saves, Market files and glow.
+
+**What has to be fixed on the way** (measured 2026-12-22):
+1. The web page reads the palette only at start and reboot. The native host already compares it every frame.
+2. A palette change costs a second full draw, and a palette flash gets past Calm.
+3. The glow is tied to slot numbers 8 to 14. The cart marks its own light colours instead (`ffb53d*4`), and the console palette written that way gives today's table byte for byte.
+4. The shared scoreboard is unreadable in other colours. `palette_ui(slot)` picks readable ones, and only carts that opt in take the new overlay.
+5. A new native breaks a cart that has a function of the same name. The console should let the cart's own function win.
+
+**The block game's palette.** The user likes its ember look and asked for "some green, maybe a darker muted green" from the colours it hardly uses. Recommended: CAIRNLIGHT, with a dark and a light muted green and a wood brown in slots 4, 14 and 11 (`cart_palettes/block_game_palette.json`, `block_game_compare.png`). It needs the renderer's fixed shade table (`kShade` in `console_vox.cpp`) to be settable by the cart, before that API is frozen.
+
+**No console-wide palette setting.** Forced on games drawn for other colours, it hides titles and breaks colour matching (`cart_palettes/console_wide_setting.png`). A small option to recolour the launcher alone is left for the user to ask for.
+
+**Order:** PR #75, PR #74, `feat/music-slide-lead`, then palette Stages 1 and 2 in one PR (core and display). The block game's final textures wait for those two stages; its renderer does not. Stages 3 and 4 (scoreboard, IDE palette panel) follow.
