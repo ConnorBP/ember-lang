@@ -3712,7 +3712,7 @@ fn hub_room_l4() {
 // the entities are rows of HUB_ENTS_C, the wing's own code is in the hooks at the end of the file.
 //
 // The Undercroft is the DOWN wing: dark, wet, rooty. Its zone art (hub_art_under, called from hub_zone_art in hub_style.ember) gives the decor characters:
-//   1 wine rack (2x2 tiles)   2 barrel (2x2)   3 hanging lamp (1x2, a light)   4 web corner (2x2)   5 wall candle (a light)   6 hanging roots (1x2)   7 bones
+//   1 wine rack (2x2 tiles)   2 barrel (2x2)   3 hanging lamp (1x2, a light)   4 web corner (2x2)   5 wall candle (a light)   6 hanging roots (1x2)   7 pillar (2x4 tiles, stacked)
 //   i  INK: a tile of kind 12 that hurts like a thorn and bounces Romi to the room's safe point (the model reads it as a thorn: see the "model:" comment in hub_c_kinds)
 //   the other characters are the castle's (# stone, = lip, - plank, ^ thorn roots, c cobweb, v veil, x chalk)
 //
@@ -3748,7 +3748,7 @@ fn hub_room_u2() {
 #..................#
 #.................##
 .1..........1.2...##
-...........7......##
+..................##
 ===iii===..=========""");
 }
 
@@ -3768,7 +3768,7 @@ fn hub_room_u1() {
 #..................#
 #.....--------.....#
 ..1.....2.......xx.#
-....7.......7...xx.#
+................xx.#
 ====================""");
 }
 
@@ -3777,18 +3777,18 @@ fn hub_room_u3() {
     hub_load(r"""####################
 #4.63.6...63...6.4.#
 #..................#
-#..................#
+#.....7.....7......#
 #..................#
 #.................5#
 #..................#
-#..................#
+#.....7.....7......#
 #..................#
 #5.................#
 #..................#
-#.................5#
+#.....7.....7.....5#
 ...................#
 .................2..
-.7..................
+....................
 ==..iiiiiiiiiiiii===""");
 }
 
@@ -3808,27 +3808,27 @@ fn hub_room_u6() {
 #.....6.############
 #....--5.cc6.6.#####
 .................vv.
-.........7.......vv.
+.................vv.
 ==========^^==^^====""");
 }
 
 // U5 Cobweb Hall: the Cobwarden's hall; east to the Root Tunnel. Planks at the sides (feet 96, columns 1-4 and 15-18) and above its head (feet 72, columns 7-12) are the way round it. The Dash shrine (UP held, still) is the reward, and only appears once the Cobwarden has fallen.
 fn hub_room_u5() {
     hub_load(r"""####################
-#4...3...6.6..3..4.#
+#4...7.4.6.4.73..4.#
 #..................#
 #..................#
 #..................#
+#4...7.......7...4.#
 #..................#
 #..................#
 #..................#
-#..................#
-#......------......#
+#....7.------7.....#
 #5................5#
 #..................#
 #----..........----#
 #...................
-#.....7......7......
+#...................
 ====================""");
 }
 
@@ -3935,14 +3935,38 @@ fn hub_art_under() {
 ........
 """, 37);
     sprite(r"""
-........
-........
-..7777..
-.770077.
-.777777.
-..7557..
-5.5555.5
-.5.55.5.
+5555555555555555
+4444444444444444
+3333333333333333
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..333333333333..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..333333333333..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..544444444433..
+..333333333333..
+..544444444433..
+..544444444433..
 """, 38);
     sprite(r"""
 .6..6.6.
@@ -3961,7 +3985,7 @@ fn hub_art_under() {
     kl[52] = 1 as u8;       // 4 web corner: far (flipped by position)
     kl[53] = 2 as u8;       // 5 wall candle: lit
     kl[54] = 1 as u8;       // 6 hanging roots: far
-    kl[55] = 3 as u8;       // 7 bones: main
+    kl[55] = 1 as u8;       // 7 pillar (2x4 tiles, stack them): far
     kl[56] = 2 as u8;       // 8 (unused: the ink is character i)
 }
 

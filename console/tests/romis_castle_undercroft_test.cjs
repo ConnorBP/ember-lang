@@ -105,7 +105,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
     S.start(INSTR, { seed: 1, saves: SAVE() }); toHub();
     S.tp(11, 133, 120);
     const Rn = new RT.Runner(S, world); Rn.lag = 0; Rn.lagQ = []; Rn.s = S.st(0);
-    Rn.log = process.env.ROMI_V ? (m) => console.log('   ' + m) : null;
+    Rn.noHunt = true;      // walked, not hunted (the hunt of the Rattlepot walks the bot into the floor gap) Rn.log = process.env.ROMI_V ? (m) => console.log('   ' + m) : null;
     const step = (name, ok) => check(ok, 'walk: ' + name + ' (tick ' + Rn.masks.length + ', hearts ' + Rn.s.hp + ')');
     let ok = Rn.goto(node(13, 120, 131, 154), 80);
     step('Wine Cellar to the Cistern', ok && Rn.s.room === 13);
