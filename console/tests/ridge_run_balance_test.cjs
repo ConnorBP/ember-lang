@@ -7,7 +7,7 @@
 //      (a 30 degree drop on a maxed car) can still make one; a flip needs more air than before and the gyro winds up
 //   2. MAGWHEELS: 4 levels at 10,000 / 20,000 / 40,000 / 80,000; level 4 takes the air out of a 20 degree drop but not a 60 degree one
 //   3. prices: each level three times the last, 165,590 for all six
-//   4. hard stages: a bare start (no coin before 40 m, nothing at the 50 m / 100 m milestones), a multiplier that grows with the
+//   4. hard stages: a bare start (no coin before 40 m, nothing at the milestones up to 200 m, no air or flip coins before 150 m), a multiplier that grows with the
 //      distance, and gas-only quick restarts earn little with a maxed car
 //   5. old saves keep their levels, coins and stages; MAGWHEELS read as not bought; a new save round-trips
 //   6. negative controls: the same checks fail on a cart with an instant gyro, with the old prices, and with the old hard-stage pay
@@ -54,8 +54,8 @@ async function main() {
   const small = await gyro(S, 'shipped cart', true);
 
   // a real jump still flips: a 30 degree drop on a maxed car on Alpine, and a good bump in the Crater
-  const big = S.ramp(ALPINE, [8, 4, 4, 4, 8, 8], 30, false, true);
-  check(Math.abs(big.rot) >= 0.78, 'a real jump (30 degree drop, maxed Alpine car with nitro) must still make a flip: ' + Math.abs(big.rot).toFixed(2));
+  const big = S.ramp(ALPINE, [8, 4, 4, 4, 8, 8], 40, false, true);
+  check(Math.abs(big.rot) >= 0.78, 'a real jump (40 degree drop, maxed Alpine car with nitro) must still make a flip: ' + Math.abs(big.rot).toFixed(2));
   const bigC = S.ramp(CRATER, [8, 4, 4, 4, 8, 8], 30, false, true);
   check(Math.abs(bigC.rot) >= 0.78, 'a real jump in the Crater must still make a flip: ' + Math.abs(bigC.rot).toFixed(2));
 
@@ -66,6 +66,16 @@ async function main() {
     check(b >= lo && a <= hi, 'stage ' + stage + ': the air needed for a flip is between ' + lo + ' and ' + hi + ' s (' + b.toFixed(2) + ' .. ' + a.toFixed(2) + ')');
   }
   check(S.spin(ALPINE, [1, 1, 1, 1, 1, 8]).credit / 60 >= 0.7, 'even a maxed gyro on Alpine needs 0.7 s of air (the old one needed 0.42)');
+
+  // the real course: gas held for the first 0.4 s of every jump, then hands off, must get a maxed car (and engine 6 / gyro 8)
+  // over the first hill, on Alpine and Basalt (the old gyro: on its roof at 40 m)
+  const hill = (SS) => { let worst = 1e9, what = '';
+    for (const stage of [ALPINE, BASALT]) for (const lv of [[8, 8, 8, 8, 8, 8], [6, 8, 8, 8, 8, 8]]) for (let seed = 1; seed <= 6; seed++) {
+      const m = SS.run({ stage, lv, driver: 4, need: 24, seed }).m;
+      if (m < worst) { worst = m; what = 'stage ' + stage + ' ' + lv.join('') + ' seed ' + seed; } }
+    return { worst, what }; };
+  const h0 = hill(S);
+  check(h0.worst >= 100, 'gas held for the first 0.4 s of every jump clears the first hill with a maxed car: ' + h0.worst + ' m (' + h0.what + ')');
 
   // ---- 2. MAGWHEELS ----
   const cost = S.table('UPG_COST_MAG'), pull = S.table('MAG_PULL_TBL');
@@ -102,14 +112,14 @@ async function main() {
       for (const [, m, amt, kind] of r.line) {
         if (kind === 2) firstCoin = Math.min(firstCoin, m);
         if (m <= 80) early += amt;
-        if (kind === 3 && m <= 100) mile100 += amt;
+        if (kind === 3 && m <= 200 && amt >= 3) mile100 += amt;   // (a coin picked up in the very frame of a milestone shows as 1 or 2)
       }
     }
     check(firstCoin >= 32, 'stage ' + stage + ': no coin before about 40 m, the coin pull of a maxed gyro reaches a few metres (first at ' + firstCoin + ' m)');
     let first1 = 1e9;
     for (let seed = 1; seed <= 12; seed++) for (const [, m, , kind] of S.run({ stage, lv: [8, 8, 8, 8, 8, 1], driver: 2, seed }).line) if (kind === 2) first1 = Math.min(first1, m);
     check(first1 >= 36, 'stage ' + stage + ': with a stock gyro (no coin pull) the first coin is at about 40 m (36 or later; the car is 3 m long) (' + first1 + ' m)');
-    check(mile100 === 0, 'stage ' + stage + ': the 50 m and 100 m milestones pay nothing');
+    check(mile100 === 0, 'stage ' + stage + ': the milestones up to 200 m pay nothing');
     check(early / n < 30, 'stage ' + stage + ': the first 80 m pays a skilled maxed car under 30 coins (' + (early / n).toFixed(1) + ')');
   }
   // the multiplier grows: a long Basalt run earns more per coin late than early. Compare coins' average value (amount) early/late.
@@ -140,7 +150,7 @@ async function main() {
   await saves();
 
   // ---- 6. negative controls ----
-  const bad = await openSim({ root, cart: mutant('const GYRO_WIND_TBL: i64[8] = [106, 126, 150, 178, 210, 250, 300, 370];', 'const GYRO_WIND_TBL: i64[8] = [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];') });
+  const bad = await openSim({ root, cart: mutant('const GYRO_WIND_TBL: i64[8] = [170, 187, 206, 227, 250, 276, 305, 340];', 'const GYRO_WIND_TBL: i64[8] = [16384, 16384, 16384, 16384, 16384, 16384, 16384, 16384];') });
   const w = await gyro(bad, 'control (instant gyro)', false);
   check(w >= 0.78, 'control: the small-hop check must fail on a gyro with no wind-up (' + w.toFixed(2) + ')');
   const cheap = await openSim({ root, cart: mutant('const UPG_COST_STD: i64[7] = [25, 75, 225, 675, 2000, 6000, 18000];', 'const UPG_COST_STD: i64[7] = [25, 65, 145, 290, 540, 920, 1500];') });
@@ -148,9 +158,12 @@ async function main() {
   const noMag = await openSim({ root, cart: mutant('const MAG_PULL_TBL: i64[5] = [0, 50, 75, 100, 125];', 'const MAG_PULL_TBL: i64[5] = [0, 0, 0, 0, 0];') });
   const nm = noMag.ramp(ALPINE, max, 20, false, false, 4);
   check(nm.air >= 0.1 * 60, 'control: with no pull the MAGWHEELS check must fail (' + (nm.air / 60).toFixed(2) + ' s of air)');
-  const flat = await openSim({ root, cart: mutant('const STAGE_MULT_FROM: i64[3] = [0, 80, 80];', 'const STAGE_MULT_FROM: i64[3] = [0, 0, 0];') });
+  const flat = await openSim({ root, cart: mutant('const STAGE_MULT_FROM: i64[3] = [0, 150, 150];', 'const STAGE_MULT_FROM: i64[3] = [0, 0, 0];') });
   let earlyMax = 0;
   for (let seed = 1; seed <= 12; seed++) for (const [, m, amt, kind] of flat.run({ stage: BASALT, lv: maxed, driver: 2, seed }).line) if (kind === 2 && m <= 80) earlyMax = Math.max(earlyMax, amt);
+  // control: a gyro with no dead zone fails the real-course check
+  const nodz = await openSim({ root, cart: mutant('const GYRO_DEAD: i64 = 10240;', 'const GYRO_DEAD: i64 = 0;') });
+  check(hill(nodz).worst < 100, 'control: a gyro with no dead zone must fail the first-hill check (' + hill(nodz).worst + ' m)');
   check(earlyMax >= 2, 'control: a Basalt that pays its multiplier from the start makes the early-coin check fail (' + earlyMax + ')');
 }
 

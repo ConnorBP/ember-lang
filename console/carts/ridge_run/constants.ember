@@ -122,16 +122,17 @@ const BST_REGEN_TBL: i64[8] = [1, 1, 2, 2, 3, 4, 5, 6];
 // Holding a direction in the air winds the gyro up: the turning force grows from GYRO_BASE to GYRO_PEAK as the wind-up
 // goes from 0 to GYRO_FULL. An upgrade winds it up sooner and steadies the car more when nothing is held.
 const GYRO_FULL: i64 = 16384;
-const GYRO_BASE: i64 = 2;           // turning force of a gyro at rest (per substep)
-const GYRO_PEAK: i64 = 14;          // and fully wound up, at every level
+const GYRO_BASE: i64 = 0;           // turning force of a gyro at rest (per substep)
+const GYRO_DEAD: i64 = 10240;       // no turning force until the wind-up passes this (5/8 of GYRO_FULL), then a ramp to the peak
+const GYRO_PEAK: i64 = 20;          // and fully wound up, at every level
 const GYRO_CATCH: i64 = 9;          // force against a spin the car already has: at once, no wind-up
 const GYRO_FADE: i64 = 700;         // wind-up lost per substep with nothing held
 const AIR_MAX_SPIN: i64 = 250;      // fastest spin in the air (1.8 turns a second)
 const TAKEOFF_SPIN: i64 = 36;       // most nose-up spin the wheels may carry into a jump
-const GYRO_WIND_TBL: i64[8] = [106, 126, 150, 178, 210, 250, 300, 370];   // wind-up per substep
+const GYRO_WIND_TBL: i64[8] = [170, 187, 206, 227, 250, 276, 305, 340];   // wind-up per substep
 const GYRO_STEADY_TBL: i64[8] = [990, 987, 984, 980, 976, 971, 966, 960];
 const GYRO_FLIP_TBL: i64[8] = [12, 13, 15, 16, 18, 20, 22, 25];
-const GYRO_FLIP_S10: i64[8] = [10, 10, 9, 9, 8, 8, 7, 7];   // about the seconds of air a flip needs on Alpine, in tenths (garage text)
+const GYRO_FLIP_S10: i64[8] = [12, 11, 11, 10, 10, 9, 9, 8];   // about the seconds of air a flip needs on Alpine, in tenths (garage text)
 const GYRO_AIR_TBL: i64[8]  = [2, 2, 3, 3, 4, 5, 6, 7];
 const GYRO_PULL_TBL: i64[8] = [0, 14, 18, 22, 26, 30, 34, 38];
 
@@ -152,14 +153,14 @@ const NUM_STAGES: i64 = 3;
 
 const STAGE_PRICE: i64[3]     = [0, 600, 1800];
 const STAGE_MULT: i64[3]      = [1, 2, 3];       // where the multiplier ends up
-const STAGE_MULT_FROM: i64[3] = [0, 80, 80];   // it is 1.0 up to this distance (m)
-const STAGE_MULT_STEP: i64[3] = [0, 35, 12];     // then grows by 0.1 every so many metres
+const STAGE_MULT_FROM: i64[3] = [0, 150, 150];   // it is 1.0 up to this distance (m)
+const STAGE_MULT_STEP: i64[3] = [0, 35, 7];     // then grows by 0.1 every so many metres
 const STAGE_GRAV: i64[3]      = [40, 22, 46];
 const STAGE_GRIP: i64[3]      = [100, 88, 118];
 const STAGE_TOP_ADD: i64[3]   = [0, 60, 160];
 const STAGE_DRIVE_PCT: i64[3] = [100, 96, 115];
-const STAGE_GYRO_PCT: i64[3]  = [100, 50, 105];   // the gyro's force; below 50 its first push would round to nothing
-const STAGE_WIND_PCT: i64[3]  = [100, 45, 105];   // and its wind-up: low gravity means more time in the air
+const STAGE_GYRO_PCT: i64[3]  = [100, 70, 105];   // the gyro's force; below 50 its first push would round to nothing
+const STAGE_WIND_PCT: i64[3]  = [100, 60, 105];   // and its wind-up: low gravity means more time in the air
 const STAGE_PART_GRAV: i64[3] = [28, 14, 32];
 const STAGE_C0: i64[3]        = [FROST, TIDE, BLAZE];
 const STAGE_C1: i64[3]        = [TIDE, STEEL, FLAME];
@@ -358,6 +359,7 @@ global g_shake: i64 = 0;
 global g_pop_t: i64 = 0;
 global g_pop_kind: i64 = 0;    // 1=coin,2=fuel,3=air,4=backflip,5=frontflip,6=magnet,7=turbo,8=shield,9=save,10=mile
 global g_pop_val: i64 = 0;
+global g_pop_aux: i64 = 0;     // milestone popup: the coins pay_coins returned
 global g_pop_x: i64 = 0;
 global g_pop_y: i64 = 0;
 

@@ -142,8 +142,8 @@ fn draw_popup() {
         else if (g_pop_kind == 7) { text("OVERDRIVE!"); }
         else if (g_pop_kind == 8) { text("SHIELD ON!"); }
         else if (g_pop_kind == 9) { text("SHIELD SAVE!"); }
-        else if (cur_mile_coins(g_pop_val) == 0) { num(g_pop_val); text("M"); }
-        else { num(g_pop_val); text("M +"); num(cur_mile_coins(g_pop_val)); text("C"); }
+        else if (g_pop_aux == 0) { num(g_pop_val); text("M"); }
+        else { num(g_pop_val); text("M +"); num(g_pop_aux); text("C"); }
     }
 }
 

@@ -213,7 +213,7 @@ fn spawn_ahead() {
         }
         if (!near_special) {
             let mut arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
-            if (view_stage() != STG_ALPINE && dm < 150) { arc_n = 1; }
+            if (view_stage() != STG_ALPINE && dm < 250) { arc_n = 1; }
             let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
             for (let mut k: i64 = 0; k < arc_n; k += 1) {
                 let xk: i64 = cx0 + k * 14 * FP;

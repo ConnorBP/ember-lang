@@ -22,10 +22,12 @@ fn cur_gyro_wind() -> i64   { return (GYRO_WIND_TBL[clamp_i64(g_lv_gyro - 1, 0, 
 fn cur_gyro_steady() -> i64 { return GYRO_STEADY_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)]; }
 fn mag_level() -> i64       { return (g_mag_on && g_mode == M_PLAY) ? g_lv_mag : 0; }
 fn cur_flip_coins() -> i64 {
+    if (g_stage != STG_ALPINE && g_dist_m < STAGE_MULT_FROM[clamp_i64(g_stage, 0, NUM_STAGES - 1)]) { return 0; }   // a bare start on the hard stages
     let base: i64 = GYRO_FLIP_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
     return base;
 }
 fn cur_air_coins() -> i64 {
+    if (g_stage != STG_ALPINE && g_dist_m < STAGE_MULT_FROM[clamp_i64(g_stage, 0, NUM_STAGES - 1)]) { return 0; }
     let base: i64 = GYRO_AIR_TBL[clamp_i64(g_lv_gyro - 1, 0, MAX_UPG_LV - 1)];
     return base;
 }
@@ -33,7 +35,7 @@ fn cur_gyro_pull() -> i64   { return GYRO_PULL_TBL[clamp_i64(g_lv_gyro - 1, 0, M
 
 // Distance milestone coin bonus scales up past 200m / 500m / 1000m and by stage multiplier!
 fn cur_mile_coins(meters: i64) -> i64 {
-    if (g_stage != STG_ALPINE && meters <= 100) { return 0; }
+    if (g_stage != STG_ALPINE && meters <= 200) { return 0; }
     let mut base: i64 = 5;
     if (meters >= 1000) { base = 16; }
     else if (meters >= 500) { base = 12; }

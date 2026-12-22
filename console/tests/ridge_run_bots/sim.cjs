@@ -4,7 +4,8 @@
 // drawing skipped. Buttons go through sm_btn / sm_btnp, so the physics, pickups and coin rules are the shipped code.
 //   const S = await openSim({ root, module, cart });   // cart: path of a bundled ridge_run.ember
 //   S.run({ stage, lv: [eng, tire, susp, fuel, nitro, gyro], mag, driver, seed })  -> { m, frames, coins, flips, ... }
-// Drivers: 0 holds the gas and nothing else, 1 fair, 2 skilled, 3 skilled that never tries a flip.
+// Drivers: 0 holds the gas and nothing else, 1 fair, 2 skilled, 3 skilled that never tries a flip, 4 holds the gas for the first
+// `need` frames of every jump (pass need: frames) and then lets go.
 const fs = require('fs');
 const path = require('path');
 

@@ -141,7 +141,7 @@ fn air_turn(gas: bool, brake: bool) {
     } else {
         if (dir * g_spool < 0) { g_spool = 0; }
         g_spool = clamp_i64(g_spool + dir * cur_gyro_wind(), -GYRO_FULL, GYRO_FULL);
-        let w: i64 = abs_i64(g_spool) / 16;                // 0..1024
+        let w: i64 = (clamp_i64(abs_i64(g_spool) - GYRO_DEAD, 0, GYRO_FULL) * 1024) / (GYRO_FULL - GYRO_DEAD);   // 0..1024 after the dead zone
         let f: i64 = GYRO_BASE * 1024 + (GYRO_PEAK - GYRO_BASE) * ((w * w) / 1024);
         g_angv -= dir * ((f * STAGE_GYRO_PCT[view_stage()]) / 102400);
         g_angv = (g_angv * 990) / 1000;
@@ -437,7 +437,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
                 g_score += bonus;
                 let ac: i64 = pay_coins(cur_air_coins());
                 g_boost = clamp_i64(g_boost + 100, 0, cap_b);
-                trigger_pop(3, ac, g_cx, g_cy - 14 * FP);
+                if (ac > 0) { trigger_pop(3, ac, g_cx, g_cy - 14 * FP); }
                 sfx_air_bonus();
             }
         }
@@ -537,8 +537,9 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_dist_m = meters;
         if (g_dist_m >= g_last_mile_m + 50) {
             g_last_mile_m += 50;
-            pay_coins(cur_mile_coins(g_last_mile_m));
+            let mc: i64 = pay_coins(cur_mile_coins(g_last_mile_m));
             trigger_pop(10, g_last_mile_m, g_cx, g_cy - 16 * FP);
+            g_pop_aux = mc;
             sfx_air_bonus();
         }
     }
