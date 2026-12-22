@@ -846,7 +846,7 @@ fn romi_art() {
 // music_tempo, music_transpose, music_section, music_queue, music_cue or music_duck while one plays. Each song is started once, from
 // @on_tick, by play_start_song(); the clock g_k_rt counts ticks from that call (plan 3.3). `~` in a lead row slides the lead into the
 // next note and moves no onset (it replaces a hold step), so the chart is unchanged by it.
-// A gen=1 @tune block round-trips through the Music panel; the songs are kept as plain functions so the panel never rewrites a judged tune.
+// Each tune sits in a gen=1 @tune block so the Music panel and music_kit_test see it; the chart is judged against the text, so edit a song's rows only together with charts_data (run tools/romi_chart_draft.cjs).
 
 // @tune candlestep begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
 fn tune_candlestep() {
@@ -1469,6 +1469,7 @@ fn kp_fail(kind: i64) {
     if (g_k_ph != KP_PLAY) { return; }
     g_k_ph = KP_FAIL;
     g_k_fail = kind;
+    kp_calc_acc();
     g_k_row = 0;
     g_k_res_t = 0;
     music_stop();
@@ -1616,15 +1617,20 @@ fn kp_holds() {
     }
 }
 
+// accuracy of the whole song so far played: a fail card shows it too
+fn kp_calc_acc() {
+    let accn: i64 = 100 * g_k_bright + 60 * g_k_good + 100 * g_k_tailn;
+    let accd: i64 = 100 * (g_k_ink + g_k_tails);
+    g_k_acc = accd > 0 ? (accn * 100) / accd : 0;
+}
+
 // the song's last step has sounded: the hall plays on to the end or falls
 fn kp_finish() {
     let ink: i64 = g_k_ink;
     let hits: i64 = g_k_bright + g_k_good;
     let den: i64 = ink + 2 * g_k_stray;
     let frac: i64 = den > 0 ? (hits * 1000) / den : 1000;
-    let accn: i64 = 100 * g_k_bright + 60 * g_k_good + 100 * g_k_tailn;
-    let accd: i64 = 100 * (ink + g_k_tails);
-    g_k_acc = accd > 0 ? (accn * 100) / accd : 0;
+    kp_calc_acc();
     music_stop();
     if (g_k_crack > 2 || frac < g_k_R) {
         g_k_ph = KP_PLAY;

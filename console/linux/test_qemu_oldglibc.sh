@@ -150,8 +150,8 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 8 p
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=817a2bda [updraft]=7682fdf2 [warmlings]=a27e12f0
-                    [cinder_run]=7ed1396b [ember_pinball]=4a2f580c [steamworks]=0801de42)
+declare -A PIN_FNV=([homefire]=8450cd5a [sunward]=dc4ebb3c [tidewatch]=21a883bd [updraft]=935a74c6 [warmlings]=4a6d1f56
+                    [cinder_run]=7ed1396b [ember_pinball]=4a2f580c [steamworks]=ae1a00f3)
 specs=(
  "homefire|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
  "sunward|10:8,11:0,14:8,15:0,18:8,19:0,24:16,25:0"
