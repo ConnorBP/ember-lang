@@ -211,7 +211,9 @@ int main(int argc, char** argv) {
     if (!read_file(path, src)) { ok(false, "read " + path); continue; }
     char* buf = ec_src_buffer(int(src.size()));
     std::memcpy(buf, src.data(), src.size());
+    const double load0 = now_ms();
     const int rc = ec_load(int(src.size()), 1);
+    const double load_ms = now_ms() - load0;   // the whole cart: parse, check, ThinIR, JIT and the Ember-to-GLSL step
     ok(rc >= 0, path + " loads (rc " + std::to_string(rc) + ")");
     if (rc < 0) { std::fprintf(stderr, "%s\n", ec_diag_ptr()); continue; }
     sg.clear_programs();
@@ -240,8 +242,8 @@ int main(int argc, char** argv) {
       }
     }
     const double pct_i = 100.0 * r.idx_diff / 23040.0, pct_l = 100.0 * r.lvl_big / 23040.0;
-    std::printf("SHADER_GL cart=%s shades=%d colour_diff=%d (%.3f%%) light_diff=%d (%.3f%%) gpu_ms=%.2f cpu_ms=%.1f compile_ms=%.1f glsl_bytes=%d\n",
-                path.substr(path.find_last_of('/') + 1).c_str(), r.shades, r.idx_diff, pct_i, r.lvl_big, pct_l, r.gpu_ms, r.cpu_ms, compile_ms,
+    std::printf("SHADER_GL cart=%s shades=%d colour_diff=%d (%.3f%%) light_diff=%d (%.3f%%) gpu_ms=%.2f cpu_ms=%.1f compile_ms=%.1f load_ms=%.1f glsl_bytes=%d\n",
+                path.substr(path.find_last_of('/') + 1).c_str(), r.shades, r.idx_diff, pct_i, r.lvl_big, pct_l, r.gpu_ms, r.cpu_ms, compile_ms, load_ms,
                 r.shades > 0 ? ec_shader_glsl_len(ec_shade_info(0, 0)) : 0);
     ok(r.shades > 0, path + ": the cart calls shade");
     ok(pct_i <= 0.5, path + ": colour within 0.5% of the CPU picture");
