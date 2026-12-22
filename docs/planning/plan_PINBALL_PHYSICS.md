@@ -89,7 +89,8 @@ already turns with it and is not braked. **Spin earns its cost**: friction and s
 104 units of a 183,000-unit tick, and without the spin friction would brake every ball that rolls along a rail.
 
 **Flippers.** The bat used to jump to full speed, so a ball at rest always left at the first instant and in the same direction;
-once the ball rolls smoothly, that sent nearly every shot to the same target. Now the coil speeds the bat up: 5, 7, 9 ... 16
+once the ball rolls smoothly, that sent half of the left flipper's shots to the two lower drop targets and 39 % of the right one's
+to one rune target. Now the coil speeds the bat up: 5, 7, 9 ... 16
 angle units a substep (`FLIP_START`, `FLIP_GAIN`, `FLIP_TOP`), 13 substeps for the sweep (it was 14.4), so a resting ball is
 carried and leaves in mid-stroke. `boost` goes 165 to 125, `rest` 172 rising and 96 still, and the `vsx / 5` carry is gone.
 The top shot speed is as today (555 against 554), the median angle 19 degrees (today 22), quartiles 6 and 28 (today 2 and 36).
@@ -111,9 +112,9 @@ and the substeps look only at those. With all of the above a tick costs **183,00
 
 - **Slingshots** fire only when struck at 34 or more into the rubber (`SLING_MIN`), and not on the 1/16 next to either post
   (`SLING_POST` 112); a softer touch is just rubber. The coil *adds* to what the rubber gives back: 225 in the middle, falling
-  by a parabola to 158 at the last place it fires (`SLING_KICK`, `SLING_ENDS` 100). Off the middle the rubber stands at a slant, so the ball is
-  thrown towards the nearer post, up to 5.9 degrees (`SLING_FAN` 30). Random part: +-8 of force (3.5 %) and +-6/256 of angle
-  (1.3 degrees).
+  by a parabola to 158 at the last place it fires (`SLING_KICK`, `SLING_ENDS` 100). Off the middle the rubber stands at a
+  slant, so the ball is thrown towards the nearer post, up to 5.9 degrees (`SLING_FAN` 30). Random part: +-8 of force (3.5 %)
+  and +-6/256 of angle (1.3 degrees).
 - **Pop bumpers**: the rubber's bounce (170, with friction, so the angle of arrival counts) plus 215 +-10 straight out, turned
   by up to 1.8 degrees. Today they erase the ball's motion and send it out at 310.
 - **Targets do not kick any more**: they are rubber (drops 180, runes 190), and the switch needs a hit of 22 (`TARGET_MIN`). A
