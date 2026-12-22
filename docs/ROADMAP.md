@@ -2682,7 +2682,7 @@ The user, 2026-12-22: "I also want to bundle our music generation system into a 
 
 **Hosts and systems.** Windows x64 and macOS, VST3, for Cakewalk, Cubase and FL Studio, shipped in the same download as the filter plugin.
 
-**Order.** Starts when the filter plugin's window works (branch `feat/filter-plugin`); that plan carries a binding note to build the shell for two plugins. Needs `feat/music-slide-lead` for the slides.
+**Order.** Planned 2026-12-22: `docs/planning/plan_MUSIC_PLUGIN.md` (branch `feat/music-plugin`, from `feat/filter-plugin`), name **Hearthbox**. Probes: the console's sequencer runs unmodified per instance and jumps to any step in the state of a play-through (30,600 jumps, no difference); the whole generator in Ember equals the JavaScript on 20,000 tunes, goldens included; synth 0.5% of a core, each filter 3 to 11% in Eco. Stages: M0 bundle and CI, M1 clock and Console sound, M2 generator, recipe and a plain MAKE page, M3 MIDI file, live notes and incoming notes, M4 mixer, filters, Studio sound and separate outputs, M5 the pages on the shared shell (merged from `feat/filter-plugin`), M6 one download with both plugins. M0 to M4 do not wait for the shell's window.
 
 ## ANS13 Menu Art, Video and Music as a Repository Tool (user-requested 2026-12-21)
 
