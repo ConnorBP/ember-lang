@@ -1287,6 +1287,7 @@ int main(int argc, char** argv) {
         testLeaks(c);
         testView(c);
         testScripts(c);
+        testScriptRates(c);
         testShortInputBus(c);
         testScriptSafety(c);
         testHostMemory(c);

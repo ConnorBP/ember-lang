@@ -156,4 +156,4 @@ set(HOST_ARGS ${FP_PLUGIN_FILE} --out ${CMAKE_BINARY_DIR}/fp_pictures --scripts 
     --golden ${FP_DIR}/params.golden --hash-file ${CMAKE_BINARY_DIR}/fp_pictures/hashes.txt)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/fp_pictures)
 add_test(NAME fp_host COMMAND plugin_host ${HOST_ARGS})
-set_tests_properties(fp_host PROPERTIES TIMEOUT 600)
+set_tests_properties(fp_host PROPERTIES TIMEOUT 1800)
