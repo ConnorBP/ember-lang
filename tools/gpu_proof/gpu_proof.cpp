@@ -1,9 +1,10 @@
 // gpu_proof - the proof for docs/planning/plan_GPU_SHADERS.md: the block spike's voxel world as one hand-written fragment shader
 // (GLSL ES 3.00), timed. It uses SDL for the context and the console's own DisplayGl for the screen look; nothing in the product uses it.
 //
-//   gpu_proof [--window] [--ref DIR] [--write-ref DIR] [--ppm DIR] [--frames N] [--only a,b,...] [--size WxH] [--budget SECONDS] [--dump-data DIR]
+//   gpu_proof [--window] [--ref DIR] [--write-ref DIR] [--ppm DIR] [--frames N] [--only a,b,...] [--size WxH] [--budget SECONDS] [--dump-data DIR] [--round2]
 //
-// Sections (all by default): compile, voxel, probe, pipe, update, bands, pictures, screen (screen needs --window).
+// Sections (all by default): compile, voxel, probe, pipe, update, bands, pictures, screen (screen needs --window), and round 2:
+// looks (the soft look made three ways) and copies (changing a grid that is kept in three copies).
 // Every "finish" time is one frame drawn alone and waited for with glFinish; "flow" is many frames in a row, waited for at the end.
 #include <SDL.h>
 
@@ -53,7 +54,8 @@ struct Gl3 {
   X(Finish, void, (void))                                                                                                        \
   X(Flush, void, (void))                                                                                                         \
   X(Enable, void, (GLenum))                                                                                                      \
-  X(Scissor, void, (GLint, GLint, GLsizei, GLsizei))
+  X(Scissor, void, (GLint, GLint, GLsizei, GLsizei))                                                                             \
+  X(BlitFramebuffer, void, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLuint, GLenum))
 #define M(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   GL3_FUNCS(M)
 #undef M
@@ -253,7 +255,7 @@ static std::vector<uint8_t> read_px(const Fbo& f) {
 int main(int argc, char** argv) {
   bool window = false;
   double budget = 0;
-  std::string ref, wref, ppm, only, data;
+  std::string ref, wref, ppm, only, data, round2;
   int win_w = 720, win_h = 720;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -264,6 +266,7 @@ int main(int argc, char** argv) {
     else if (a == "--ppm") ppm = next();
     else if (a == "--frames") g_frames = std::max(4, std::atoi(next().c_str()));
     else if (a == "--only") only = next();
+    else if (a == "--round2") round2 = "1";
     else if (a == "--dump-data") data = next();
     else if (a == "--budget") budget = std::atof(next().c_str());
     else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &win_w, &win_h);
@@ -666,6 +669,204 @@ int main(int argc, char** argv) {
     gl_check("bands");
   }
 
+
+  // ================================================================ round 2
+  // Whole frames in a row with at most two in flight. One pixel of each finished frame goes to a buffer, so no driver can leave a frame
+  // out. `frame` is what limits the frame rate, `cpu` the time spent inside GL calls.
+  GLuint pack = 0;
+  g.GenBuffers(1, &pack);
+  g.BindBuffer(0x88EB, pack); g.BufferData(0x88EB, 1024, nullptr, 0x88E1); g.BindBuffer(0x88EB, 0);
+  auto steady = [&](const std::string& name, const Fbo& last, const std::function<void(int)>& frame, int N = 60) {
+    if (late(name)) return;
+    std::vector<double> cpu, iv;
+    void* fence[2] = {nullptr, nullptr};
+    double prev = 0, t0 = 0;
+    for (int k = 0; k < N + 8; ++k) {
+      void*& f = fence[k & 1];
+      if (f) { g3.ClientWaitSync(f, 1, 1000000000ull); g3.DeleteSync(f); f = nullptr; }
+      const double a = now_ms();
+      if (k == 8) t0 = a;
+      if (k > 8) iv.push_back(a - prev);
+      prev = a;
+      frame(k);
+      g.BindFramebuffer(FB, last.fbo);
+      g.BindBuffer(0x88EB, pack);
+      g.ReadPixels(k % last.w, last.h / 2, 1, 1, 0x1908, UBYTE, (void*)(size_t)((k % 200) * 4));
+      g.BindBuffer(0x88EB, 0);
+      f = g3.FenceSync(SYNC_DONE, 0);
+      g3.Flush();
+      if (k >= 8) cpu.push_back(now_ms() - a);
+    }
+    g3.Finish();
+    const double all = (now_ms() - t0) / N;
+    for (void*& f : fence) if (f) { g3.DeleteSync(f); f = nullptr; }
+    const Stat c = stat_of(cpu), i = stat_of(iv);
+    std::printf("STEADY %-34s frame mean=%.2f p95=%.2f max=%.2f  cpu mean=%.2f p95=%.2f max=%.2f ms  n=%d%s\n", name.c_str(), all, i.p95, i.max, c.mean, c.p95, c.max, N, mhz().c_str());
+    std::fflush(stdout);
+    gl_check(name.c_str());
+  };
+
+  if (!round2.empty() && want(only, "looks")) {
+    // A: today. B: the same picture with the look-ups done once a cell, and drawn straight into the window. C: every cell worked out as 2x2
+    // points (corner, top edge, left edge, inside) at 320x288, then spread over the window with one fetch a pixel.
+    const std::string head = "#version 300 es\nprecision highp float;\n";
+    const GLuint p_cells = program(head + R"GLSL(
+uniform sampler2D u_idx, u_lvl, u_lut; uniform float u_level;
+layout(location = 0) out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float l = floor(texelFetch(u_lvl, p, 0).r * 255.0 + 0.5);
+  o = texelFetch(u_lut, ivec2(int(texelFetch(u_idx, p, 0).r * 255.0 + 0.5) & 15, int(l > 100.5 ? u_level : l)), 0);
+})GLSL");
+    const char* math = R"GLSL(
+uniform sampler2D u_cells, u_b1, u_b2; uniform vec4 u_rect; uniform float u_s, u_gap, u_k1, u_k2, u_vig, u_gain;
+layout(location = 0) out vec4 o;
+vec3 shown(vec4 base, vec2 uv, vec2 edge) {
+  vec3 c = base.rgb * base.rgb;
+  c *= (edge.x < 0.5 ? 1.0 - u_gap : 1.0) * (edge.y < 0.5 ? 1.0 - u_gap : 1.0);
+  vec3 b1 = texture(u_b1, uv).rgb, b2 = texture(u_b2, uv).rgb;
+  vec3 b = min((u_k1 * b1 * b1 + u_k2 * b2 * b2) * base.a, 1.0);
+  c = 1.0 - (1.0 - c) * (1.0 - b);
+  vec2 d = uv - 0.5;
+  return sqrt(c * (1.0 - u_vig * dot(d, d)) * u_gain);
+}
+)GLSL";
+    const GLuint p_straight = program(head + math + R"GLSL(
+void main() {
+  vec2 dp = vec2(gl_FragCoord.x - u_rect.x, u_rect.y - gl_FragCoord.y), gp = dp / u_s, cell = floor(gp);
+  o = vec4(shown(texelFetch(u_cells, ivec2(cell), 0), gp / vec2(160.0, 144.0), floor(dp) - cell * u_s), 1.0);
+})GLSL");
+    const GLuint p_points = program(head + math + R"GLSL(
+void main() {
+  vec2 p = floor(gl_FragCoord.xy), cell = floor(p * 0.5);
+  o = vec4(shown(texelFetch(u_cells, ivec2(cell), 0), (cell + 0.5) / vec2(160.0, 144.0), p - cell * 2.0), 1.0);
+})GLSL");
+    const GLuint p_spread = program(head + R"GLSL(
+uniform sampler2D u_points; uniform vec4 u_rect; uniform float u_s;
+layout(location = 0) out vec4 o;
+void main() {
+  vec2 dp = vec2(gl_FragCoord.x - u_rect.x, u_rect.y - gl_FragCoord.y), cell = floor(dp / u_s);
+  vec2 e = floor(dp) - cell * u_s;
+  o = texelFetch(u_points, ivec2(cell) * 2 + ivec2(e.x < 0.5 ? 0 : 1, e.y < 0.5 ? 0 : 1), 0);
+})GLSL");
+    auto rgba = [&](int w, int h) { Fbo f; f.w = w; f.h = h; f.tex = tex2(0x8058, w, h, 0x1908, nullptr); g.GenFramebuffers(1, &f.fbo); g.BindFramebuffer(FB, f.fbo); g.FramebufferTexture2D(FB, CA0, T2D, f.tex, 0); return f; };
+    const Fbo cells = rgba(160, 144), points = rgba(320, 288);
+    std::vector<uint32_t> frame_px((size_t)win_w * win_h, 0xff302820u);
+    dg.set_border(frame_px.data(), win_w, win_h);
+    DrawState st;
+    st.plane = true; st.s = scale;
+    const PassPlan pl = plan_passes(st, kPresets[kDefaultPreset], 0, true);
+    auto bloom = [&]() {                         // P1..P5 of DisplayGl::draw on the merged picture
+      dg.bind_quad();
+      g.ClearColor(0, 0, 0, 1);
+      dg.bind(0, merged.tex); dg.bind(1, dg.t_lut_); dg.bind(2, merged.tex1);
+      dg.into(dg.A_.fbo, 80, 72); g.UseProgram(dg.emit_.id); dg.cell_uniforms(dg.emit_, pl.u_level, pl.u_plane); g.DrawArrays(5, 0, 4);
+      dg.blur(dg.A_, dg.B_, pl.blur[0]); dg.blur(dg.B_, dg.A_, pl.blur[1]);
+      dg.blur(dg.A_, dg.C_, pl.blur[2]); dg.blur(dg.C_, dg.D_, pl.blur[3]);
+    };
+    auto cell_pass = [&]() {
+      into(cells); g.UseProgram(p_cells);
+      bind_at(0, T2D, merged.tex); bind_at(1, T2D, merged.tex1); bind_at(2, T2D, dg.t_lut_);
+      g.Uniform1i(g.GetUniformLocation(p_cells, "u_idx"), 0); g.Uniform1i(g.GetUniformLocation(p_cells, "u_lvl"), 1); g.Uniform1i(g.GetUniformLocation(p_cells, "u_lut"), 2);
+      g.Uniform1f(g.GetUniformLocation(p_cells, "u_level"), 100.0f);
+      quad();
+    };
+    auto look_uniforms = [&](GLuint p) {
+      auto U = [&](const char* n) { return g.GetUniformLocation(p, n); };
+      g.UseProgram(p);
+      bind_at(0, T2D, cells.tex); bind_at(3, T2D, dg.A_.tex); bind_at(4, T2D, dg.D_.tex);
+      g.Uniform1i(U("u_cells"), 0); g.Uniform1i(U("u_b1"), 3); g.Uniform1i(U("u_b2"), 4);
+      g.Uniform4f(U("u_rect"), (float)cx, (float)(win_h - cy), 0, 0); g.Uniform1f(U("u_s"), (float)scale);
+      g.Uniform1f(U("u_gap"), (float)pl.u_gap); g.Uniform1f(U("u_k1"), (float)pl.u_k1); g.Uniform1f(U("u_k2"), (float)pl.u_k2);
+      g.Uniform1f(U("u_vig"), (float)pl.u_vig); g.Uniform1f(U("u_gain"), (float)pl.u_gain);
+    };
+    auto border_strips = [&]() {                 // the frame, only where the screen is not
+      g.BindFramebuffer(FB, out.fbo); g.Viewport(0, 0, win_w, win_h);
+      g.ClearColor(11.0f / 255, 14.0f / 255, 20.0f / 255, 1); g.Clear(0x4000);
+      g.UseProgram(dg.blit_.id);
+      static const float flip[4] = {1, -1, 0, 1};
+      g3.Enable(SCISSOR);
+      const int r[4][4] = {{0, 0, win_w, win_h - cy - ch}, {0, win_h - cy, win_w, cy}, {0, win_h - cy - ch, cx, ch}, {cx + cw, win_h - cy - ch, win_w - cx - cw, ch}};
+      dg.bind_quad();
+      for (const auto& q4 : r) if (q4[2] > 0 && q4[3] > 0) { g3.Scissor(q4[0], q4[1], q4[2], q4[3]); dg.blit(dg.border_tex_, flip); }
+      g.Disable(SCISSOR);
+    };
+    auto look_a = [&]() { look(); dg.present(out.fbo, win_w, win_h, cx, cy, cw, ch, true); };
+    auto look_b = [&]() { bloom(); cell_pass(); border_strips(); look_uniforms(p_straight); g.Viewport(cx, win_h - cy - ch, cw, ch); quad(); };
+    auto look_c = [&]() {
+      bloom(); cell_pass(); into(points); look_uniforms(p_points); quad();
+      border_strips(); g.UseProgram(p_spread); bind_at(0, T2D, points.tex);
+      g.Uniform1i(g.GetUniformLocation(p_spread, "u_points"), 0); g.Uniform4f(g.GetUniformLocation(p_spread, "u_rect"), (float)cx, (float)(win_h - cy), 0, 0); g.Uniform1f(g.GetUniformLocation(p_spread, "u_s"), (float)scale);
+      g.Viewport(cx, win_h - cy - ch, cw, ch); quad();
+    };
+    const std::function<void()> looks[3] = {look_a, look_b, look_c};
+    const char* ln[3] = {"A today", "B once a cell, straight", "C 2x2 points a cell"};
+    // the pictures first: how far B and C are from today's
+    for (int v : {1, 3, 4}) {
+      std::vector<uint8_t> px[3];
+      draw_voxel(vp[1][1], f144, view_at(g_tile, v), 24); upload(0); do_merge(f144);
+      for (int i = 0; i < 3; ++i) {
+        looks[i](); px[i] = read_px(out);
+        if (!ppm.empty()) {
+          char n[80];
+          std::snprintf(n, sizeof n, "%s/look_%c_view%d.ppm", ppm.c_str(), 'A' + i, v);
+          if (FILE* f = std::fopen(n, "wb")) { std::fprintf(f, "P6\n%d %d\n255\n", win_w, win_h); for (int y = win_h - 1; y >= 0; --y) for (int x = 0; x < win_w; ++x) std::fwrite(&px[i][((size_t)y * win_w + x) * 4], 1, 3, f); std::fclose(f); }
+        }
+        if (i == 0) continue;
+        double sum = 0; int mx = 0; int64_t over = 0;
+        for (size_t k = 0; k < px[0].size(); ++k) { if ((k & 3) == 3) continue; const int d = std::abs(px[0][k] - px[i][k]); sum += d; mx = std::max(mx, d); if (d > 2) ++over; }
+        std::printf("LOOK view=%d %s against today: mean difference %.3f of 255, largest %d, channels off by more than 2: %.3f%%\n", v, ln[i], sum / (win_w * win_h * 3.0), mx, over * 100.0 / (win_w * win_h * 3.0));
+      }
+    }
+    for (int i = 0; i < 3; ++i) {
+      steady(std::string("look ") + ln[i], out, [&](int k) { upload(k); do_merge(f144); looks[i](); });
+      steady(std::string("voxel 144 d24 + ") + ln[i], out, [&](int k) { draw_voxel(vp[1][1], f144, path_cam(k), 24); upload(k); do_merge(f144); looks[i](); });
+    }
+    steady("voxel 144 d32 + C", out, [&](int k) { draw_voxel(vp[2][1], f144, path_cam(k), 32); upload(k); do_merge(f144); look_c(); });
+    steady("voxel 288 d24 + C", out, [&](int k) { draw_voxel(vp[1][1], f288, path_cam(k), 24); upload(k); do_merge(f288); look_c(); });
+    dg.clear_border();
+  }
+
+  if (!round2.empty() && want(only, "copies")) {
+    // The world in one texture against three copies taken in turn: a change is written to a copy when its turn comes, two frames after the
+    // GPU last read it. n cells change every frame.
+    std::vector<uint8_t> many(4096 * 64, 0x87);
+    GLuint ring[3] = {t_atlas, 0, 0};
+    for (int i = 1; i < 3; ++i) ring[i] = tex2(R8UI, 4096, 1024, RED_INTEGER, g_world.c.data());
+    struct Way { const char* name; int copies, kind; };
+    const Way ways[] = {{"nothing changes", 1, 0}, {"1 cell, one texture", 1, 1}, {"1 cell, three copies", 3, 1}, {"8 far cells, three copies", 3, 2},
+                        {"a lamp 29^3, three copies", 3, 3}, {"16 rows of 4096, three copies", 3, 4}, {"64 rows of 4096, three copies", 3, 5}};
+    for (const Way& w : ways) {
+      std::vector<double> call;
+      steady(std::string("copies: ") + w.name, f144, [&](int k) {
+        const GLuint t = ring[k % w.copies];
+        const double a = now_ms();
+        g.PixelStorei(0x0CF5, 1);
+        bind_at(1, T2D, t);
+        auto cell_at = [&](int x, int y, int z, int ny) { const int i = (x * 256 + z) * 64 + y; g.TexSubImage2D(T2D, 0, i & 4095, i >> 12, ny, 1, RED_INTEGER, UBYTE, many.data()); };
+        for (int back = 0; back < w.copies; ++back) {       // what this copy missed since its last turn
+          const int c = k - back;
+          if (w.kind == 1) cell_at(100 + (c + 60) % 50, 20, 130, 1);
+          if (w.kind == 2) for (int j = 0; j < 8; ++j) cell_at((c * 31 + j * 37 + 400) % 256, 20, (c * 17 + j * 91 + 400) % 256, 1);
+          if (w.kind == 3) for (int x = 0; x < 29; ++x) for (int z = 0; z < 29; ++z) cell_at(100 + x, 5, 100 + z + (c & 7), 29);
+          if (w.kind == 4) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 16) & 1008, 4096, 16, RED_INTEGER, UBYTE, many.data());
+          if (w.kind == 5) g.TexSubImage2D(T2D, 0, 0, ((c + 64) * 64) & 960, 4096, 64, RED_INTEGER, UBYTE, many.data());
+        }
+        if (k >= 8) call.push_back(now_ms() - a);
+        const GLuint keep = t_atlas;
+        t_atlas = t;
+        draw_voxel(va, f144, path_cam(k), 24);
+        t_atlas = keep;
+      }, 90);
+      const Stat c = stat_of(call);
+      std::printf("COPIES %-30s upload calls mean=%.3f p50=%.3f p95=%.3f max=%.3f ms\n", w.name, c.mean, c.p50, c.p95, c.max);
+    }
+    // the first upload of a grid, in slices of 256 KB
+    std::vector<double> sl;
+    for (int i = 0; i < 16; ++i) { const double a = now_ms(); bind_at(1, T2D, ring[2]); g.TexSubImage2D(T2D, 0, 0, i * 64, 4096, 64, RED_INTEGER, UBYTE, g_world.c.data() + i * 262144); sl.push_back(now_ms() - a); }
+    std::printf("COPIES first upload in 256 KB slices, idle texture: mean=%.2f max=%.2f ms a slice\n", stat_of(sl).mean, stat_of(sl).max);
+    gl_check("copies");
+  }
   dg.destroy();
   SDL_GL_DeleteContext(ctx);
   SDL_DestroyWindow(win);

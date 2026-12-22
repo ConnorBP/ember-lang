@@ -1,10 +1,12 @@
 #!/bin/bash
 # Ember GPU shader test for the Gaminja ANS13. Run it with no arguments:   bash run_gpu.sh
-# It takes under two minutes. It stops the menu (EmulationStation), times shaders on the Mali GPU, shows a few seconds of moving
-# pictures, and starts the menu again if it was running, also after an error, a timeout or a dropped connection.
-# The result is gpu_proof.log beside this script; pictures/ holds twelve pictures as this GPU drew them.
+# It takes under two minutes. It stops the menu (EmulationStation), times shaders on the Mali GPU (the screen stays dark),
+# and starts the menu again if it was running, also after an error, a timeout or a dropped connection.
+# The result is gpu_round2.log beside this script; pictures2/ holds the soft look made in three ways.
 cd "$(dirname "$0")" || exit 1
-LOG="$PWD/gpu_proof.log"
+# Round 1 (the voxel shader, 2026-12-22) was:  WHAT="--window --budget 95 --ref ref --ppm pictures"; LOG gpu_proof.log
+WHAT="--window --budget 95 --round2 --only looks,copies --ppm pictures2"
+LOG="$PWD/gpu_round2.log"
 LIMIT=112      # seconds; the program itself stops measuring at 95
 for p in /proc/[0-9]*; do            # by the program a process runs, not by words in its command line
   n=$(readlink "$p/exe" 2>/dev/null); n=${n##*/}
@@ -27,9 +29,9 @@ trap 'exit 129' HUP INT TERM
   ls -l /dev/mali* /dev/dri/* 2>/dev/null
 } > "$LOG" 2>&1
 [ "$MENU" = 1 ] && { systemctl stop emustation; sleep 1; }
-mkdir -p pictures
+mkdir -p pictures2
 chmod +x ./gpu_proof 2>/dev/null
-./gpu_proof --window --budget 95 --ref ref --ppm pictures >> "$LOG" 2>&1 &
+./gpu_proof $WHAT >> "$LOG" 2>&1 &
 CHILD=$!
 i=0
 while kill -0 "$CHILD" 2>/dev/null; do
