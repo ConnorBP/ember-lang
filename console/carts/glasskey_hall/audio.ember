@@ -5,6 +5,7 @@
 // next note and moves no onset (it replaces a hold step), so the chart is unchanged by it.
 // A gen=1 @tune block round-trips through the Music panel; the songs are kept as plain functions so the panel never rewrites a judged tune.
 
+// @tune candlestep begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
 fn tune_candlestep() {
     music(r"""tune candlestep tps 9 key F mode major lead triangle 8 glide 70
 lead   0...2...4...2...|3...5...7...5...|4...6...4...2..~|0.......--------|0...2...4...7..~|5...4...3...5...|4...4...6...4..~|2.......0.......
@@ -27,7 +28,9 @@ chords 53405344
 order intro:4 main:8 bloom:8 main:8 intro:4
     """);
 }
+// @tune candlestep end
 
+// @tune inkglass begin  gen=1 mood=driving seed=2 rolls=0.0.0.0.0
 fn tune_inkglass() {
     music(r"""tune inkglass tps 8 key D mode dorian lead pulse 7 glide 60
 lead   0.2.4...3.2.0...|2.4.5...4.2.1...|0.2.4.5.7...5.4.|3.......--------|0.2.4...3.2.0...|2.4.5...7.5.4...|5.4.3.2.1.2.3...|0.......--------
@@ -49,7 +52,9 @@ chords 35043504
 order intro:4 main:8 glass:8 main:8 glass:8
     """);
 }
+// @tune inkglass end
 
+// @tune turretreel begin  gen=1 mood=driving seed=3 rolls=0.0.0.0.0
 fn tune_turretreel() {
     music(r"""tune turretreel tps 7 key A mode minor lead square 7 glide 50
 lead   0.2.4.0.2.4.7.4.|5.4.2.5.4.2.0...|3.4.5.3.4.5.7.5.|4...2...4...----|0.2.4.0.2.4.7.9.|a.9.7.5.4.2.0...|2.3.4.2.3.4.5.4.|0.......--------
@@ -71,7 +76,9 @@ chords 0534
 order main:8 reel:8 drop:4 reel:8 main:8 drop:4
     """);
 }
+// @tune turretreel end
 
+// @tune hushnocturne begin  gen=1 mood=driving seed=4 rolls=0.0.0.0.0
 fn tune_hushnocturne() {
     music(r"""tune hushnocturne tps 6 key E mode phrygian lead saw 6 glide 45
 lead   0.1.3.1.0...4.3.|1.3.4.3.1...0...|0.1.3.4.7.4.3.1.|0.......--------|7.6.4.3.4...3.1.|3.4.6.4.3...1...|0.1.0.1.3.4.3.1.|0.......--------
@@ -98,8 +105,10 @@ chords 0130
 order main:8 veil:8 storm:8 main:8 storm:8 coda:4
     """);
 }
+// @tune hushnocturne end
 
 // ---- the menu tune (the song list, the story cards; not judged, so it may slide freely) ----
+// @tune keys_menu begin  gen=1 mood=calm seed=5 rolls=0.0.0.0.0
 fn tune_keys_menu() {
     music(r"""tune keys_menu tps 10 key C mode dorian lead triangle 7 glide 90
 lead   0.......2.....~4|5.......4.......|3.....~2.0......|0...............
@@ -109,8 +118,10 @@ drums  1.......4.......|1.......4.......|1.......4.......|1...............
 chords 0354
     """);
 }
+// @tune keys_menu end
 
 // the title tune: Romi's music-box (the series' title colour), F lydian
+// @tune keys_title begin  gen=1 mood=calm seed=6 rolls=0.0.0.0.0
 fn tune_keys_title() {
     music(r"""tune keys_title tps 9 key F mode lydian lead triangle 7 glide 80
 lead   0...2...4...6..~|7.......6...4...|5...4...2..~3...|0...............
@@ -120,8 +131,10 @@ drums  1.......4.......|1.......4.......|1.......4.......|1...............
 chords 0345
     """);
 }
+// @tune keys_title end
 
 // the results jingle: a short rising figure that ends the song and plays under the result card
+// @tune keys_fanfare begin  gen=1 mood=driving seed=7 rolls=0.0.0.0.0
 fn tune_keys_fanfare() {
     music(r"""tune keys_fanfare tps 7 key F mode major lead pulse 8 glide 40
 lead   0.2.4.7.9...b...|7.......9.......|b...............|----------------
@@ -129,8 +142,10 @@ bass   r.......f.......|r.......f.......|r...............|----------------
 chords 0340
     """);
 }
+// @tune keys_fanfare end
 
 // the sad card: a song that fell silent
+// @tune keys_hush begin  gen=1 mood=calm seed=8 rolls=0.0.0.0.0
 fn tune_keys_hush() {
     music(r"""tune keys_hush tps 12 key A mode minor lead triangle 5 glide 120
 lead   4.......2.....~1|0...............|----------------|----------------
@@ -138,6 +153,7 @@ bass   r...............|r...............|----------------|----------------
 chords 0101
     """);
 }
+// @tune keys_hush end
 
 // ---- sound effects (plan 7.2). A hit makes no sound of its own: the song carries it, and a per-key sound would be a second clock
 // that audio latency would make lie. A crack and a stray are the only gameplay sounds; none of them ducks the music. ----
