@@ -800,6 +800,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     };
     double perf_last_ms = perf_on ? perf_now_ms() : 0.0, f_draw_ms = 0.0, f_present_ms = 0.0;
+    double backlog_peak_ms = 0.0;   // the largest backlog seen this second, measured BEFORE the D7 clamp drops it
     auto perf_frame = [&](int steps) {
         if (!perf_on) return;
         perf.add_frame(steps, f_draw_ms, f_present_ms);
@@ -807,7 +808,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (t - perf_last_ms < 1000.0) return;
         perf_last_ms = t;
         ++perf_sec;
-        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, accum * 1000.0, perf_backend_name(ec_stat(16))).c_str());
+        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16))).c_str());
+        backlog_peak_ms = 0.0;
         if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
     };
     while (running && !g_quit_requested) {
@@ -990,6 +992,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
         // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
+        backlog_peak_ms = std::max(backlog_peak_ms, accum * 1000.0);
         clamp_backlog(accum, tick_sec);
         const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
         f_draw_ms = f_present_ms = 0.0;

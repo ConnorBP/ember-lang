@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -99,21 +100,30 @@ std::string jit_key(const std::string& id, const std::string& src) {
     return ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(src.data()), src.size()) + " " + id;
 }
 
+std::string file_identity(const std::string& path) {
+    // sha256 of the file's bytes: it survives a copy (the packaged launcher copies the binary to a fresh RAM directory on
+    // every launch from a noexec SD card, so size+mtime changed each start and the strikes were dropped).
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "unknown";
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) return "unknown";
+    return ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+}
+
 std::string exe_identity() {
+    static const std::string id = [] {
 #if defined(__linux__)
-    struct stat st;
-    if (::stat("/proc/self/exe", &st) == 0)
-        return std::to_string(static_cast<long long>(st.st_size)) + "-" + std::to_string(static_cast<long long>(st.st_mtime));
+        return file_identity("/proc/self/exe");
 #elif defined(__APPLE__)
-    char buf[4096];
-    uint32_t n = sizeof buf;
-    if (_NSGetExecutablePath(buf, &n) == 0) {
-        struct stat st;
-        if (::stat(buf, &st) == 0)
-            return std::to_string(static_cast<long long>(st.st_size)) + "-" + std::to_string(static_cast<long long>(st.st_mtime));
-    }
+        char buf[4096];
+        uint32_t n = sizeof buf;
+        if (_NSGetExecutablePath(buf, &n) == 0) return file_identity(buf);
+        return std::string("unknown");
+#else
+        return std::string("unknown");
 #endif
-    return "unknown";
+    }();
+    return id;
 }
 
 std::string JitGuard::booting_path() const { return (fs::path(dir_) / "jit.booting").string(); }
@@ -195,7 +205,6 @@ void JitGuard::init(const std::string& saves_dir) {
         const long v = std::strtol(e, nullptr, 10);
         if (v >= 1) clean_ticks_ = int(std::min<long>(v, 2000000000L));
     }
-    // Write the list header so a build change is remembered even when no strike is recorded.
 }
 
 bool JitGuard::quarantined(const std::string& key, std::string* reason) {

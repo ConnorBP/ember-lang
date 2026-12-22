@@ -18,9 +18,13 @@ namespace ember::pocket {
 // The key of a JIT load: sha256(source) + " " + cart id. A changed source is a new key, so an updated cart gets the JIT.
 std::string jit_key(const std::string& id, const std::string& src);
 
-// "<st_size>-<st_mtime>" of the running executable (/proc/self/exe, or the _NSGetExecutablePath file on macOS); "unknown"
-// elsewhere. An entry list written by another build is dropped (an update retries every cart on the JIT).
+// The sha256 of the running executable's bytes (/proc/self/exe, or the _NSGetExecutablePath file on macOS; "unknown" when
+// unreadable or elsewhere), computed once. A copy of the same binary keeps its identity (the packaged launcher copies the
+// binary to a fresh RAM directory per launch); an entry list written by another build is dropped (an update retries every
+// cart on the JIT).
 std::string exe_identity();
+// The same identity for any file (exposed for the tests).
+std::string file_identity(const std::string& path);
 
 class JitGuard {
 public:

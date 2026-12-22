@@ -785,7 +785,8 @@ inline bool is_valid_record_version(const std::string& v) {
 // slug or version is not acceptable, or when the file exists but is not a JSON object whose every entry is an object: such
 // a file is the fail-closed state of market_record_for (every Market cart in the directory on the interpreter) and a
 // rewrite from an empty set would silently drop the other carts' records, handing them the JIT. The user clears that
-// state by deleting the file (the TODO item "Market record file integrity" tracks a signature re-check at load).
+// state by deleting the file, after which every community Market cart already installed in `dir` has no record and runs on the
+// JIT until it is reinstalled (the TODO item "Market record file integrity" tracks a signature re-check at load).
 inline bool update_market_meta_json(const fs::path& dir, const std::string& slug,
                                     const std::string& version, int version_code, bool official = false) {
     if (slug.empty() || !is_valid_record_version(version)) return false;
@@ -1305,6 +1306,12 @@ private:
         cached_entries_.clear();
         ec_market_set_latest_runtime(r.latest_runtime);
         for (const FetchedEntry& fe : r.entries) {
+            // The installer refuses a version the record writer cannot store, so such a cart is not listed (it would show
+            // in the Market and then fail to install with a storage error).
+            if (!is_valid_record_version(fe.version)) {
+                if (!quiet_) std::fprintf(stderr, "MARKET SKIP slug=%s: version '%s' is not [0-9A-Za-z.+-]{1,16}\n", fe.slug.c_str(), fe.version.c_str());
+                continue;
+            }
             const int idx = ec_market_add_entry(
                 fe.kind, fe.slug.c_str(), fe.title.c_str(), fe.author.c_str(),
                 fe.tag.c_str(), fe.version.c_str(), fe.version_code,

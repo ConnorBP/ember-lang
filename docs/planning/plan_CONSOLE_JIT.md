@@ -21,10 +21,10 @@ from this plan, each with the reason:
    community record, then the cart, then the real flag. Every write is a temp file, fsync, rename, directory fsync;
    a failing provisional write aborts the install before the cart is touched; the record writer escapes its strings and
    the install refuses a version outside `[0-9A-Za-z.+-]{1,16}`; a record file that does not parse is never rebuilt
-   from nothing (the install is refused and the directory stays fail-closed until the user deletes the file).
+   from nothing (the install is refused and the directory stays fail-closed until the user deletes the file; after deleting it, every community Market cart already installed there has no record and runs on the JIT until it is reinstalled, so reinstall or delete those carts too).
 5. **Strikes (4.7 vs 13):** a stale marker always costs one interpreter load; a strike needs a crash record written by
-   the handler (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT on an alternate stack); "build id" is the executable's size and
-   mtime. A deterministic JIT hang leaves no record, so it alternates hang, interpreter, hang (open, TODO.md).
+   the handler (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT on an alternate stack); "build id" is the sha256 of the executable's bytes
+   (size and mtime failed: the launcher's RAM copy per launch is a new mtime every start, which dropped the strikes). A deterministic JIT hang leaves no record, so it alternates hang, interpreter, hang (open, TODO.md).
 6. **Stage 5's "p99 under 4 ms"** is stale; section 13's 8 ms (half the budget, three runs) stands.
 7. **Duplicate section numbers 31/32** were in `console_headless_test.cpp`, not this plan: renumbered 47/48. Sections 49
    (native shims) and 50 (stack rule, fallback counters) are new; the duplicate section 5 is left.
@@ -878,8 +878,8 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
     embedded, officially signed Market (`is_official_market`), direct-file and bootloader-override carts get auto;
     community Market carts get the interpreter (until Stage 4 and D1(a)); quarantined carts get the interpreter.
   - **The JIT quarantine marker is required** (4.7): `jit.booting` written before JIT emission, cleared after 300
-    clean ticks, a clean switch or exit (SIGTERM/SIGINT included); a found marker gives one interpreter load and a
-    strike in `jit_quarantine.txt`; two consecutive strikes make it persistent; `--jit-retry`.
+    clean ticks, a clean switch or exit (SIGTERM/SIGINT included); a found marker gives one interpreter load, and a strike
+    in `jit_quarantine.txt` only when a crash record names the same key (deviation 5); two consecutive strikes make it persistent; `--jit-retry`.
   - The PERF and PERF_SUMMARY lines (section 7), the backlog clamp (D7).
 - Tests: `console/linux/test_headless.sh` on both backends; `test_live_run.sh`; PERF and PERF_SUMMARY format test;
   `choose_backend` for each `CartSource` kind (a community cart gets the interpreter, an official one the JIT); the
@@ -887,8 +887,8 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
   interpreter load, two are persistent; a clean run resets; SIGTERM leaves no marker; `--jit-retry`).
 - Done when:
   - **Headless on the ANS13** (`console_run --backend jit --timing`, 1,800 ticks of the 5.1 input, three runs per
-    cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 4 ms
-    (measured today: 0.37 to 3.45 ms), and no run has more than 2 ticks over 16.7 ms (measured: 0 in 20 runs).
+    cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 8 ms
+    (deviation 6; the plan first said 4 ms; measured today: 0.37 to 3.45 ms), and no run has more than 2 ticks over 16.7 ms (measured: 0 in 20 runs).
   - **In play**, the user plays Last Ember, Ridge Run and Cinder Run on the ANS13 for a few minutes each with
     `EMBER_POCKET_PERF=1`: `backend=jit-arm64` on every line, every PERF_SUMMARY has `tick_ms_p99` under 4 ms and
     `slow` at most 0.1% of its ticks, and the user confirms full speed. The maximum is reported, not judged.

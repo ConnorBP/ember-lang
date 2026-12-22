@@ -139,6 +139,18 @@ int main() {
         t.put("scripts/.market_meta.json", "[1,2]");
         check(!choose_backend(disk_cart(scripts, "bad"), p).jit, "a meta file that is not an object -> interpreter");
 
+        // A record file that exists but cannot be opened is unreadable, not absent (skipped as root, which opens anything).
+        if (::geteuid() != 0) {
+            const std::string meta = t.put("scripts/.market_meta.json", "{\"bad\":{\"version\":\"1.0.0\",\"version_code\":1,\"official\":false}}");
+            check(market_record_for(scripts, "bad") == MarketRecord::Community, "a readable community record is Community");
+            ::chmod(meta.c_str(), 0);
+            check(market_record_for(scripts, "bad") == MarketRecord::Unreadable, "a record file that cannot be opened is Unreadable");
+            c = choose_backend(disk_cart(scripts, "bad"), p);
+            check(!c.jit, "an unopenable record file -> interpreter");
+            ::chmod(meta.c_str(), 0644);
+        }
+        check(market_record_for(t.root + "/nonexistent_dir", "bad") == MarketRecord::None, "a missing record file is None");
+
         // A bootloader override with a community launcher record is refused the JIT.
         t.put("scripts/.market_meta.json", "{\"launcher\":{\"version\":\"1.0.0\",\"version_code\":3,\"official\":false}}");
         c = choose_backend(disk_cart(scripts, "launcher"), p);

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <ctime>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -185,6 +186,35 @@ int main() {
         JitGuard g3;
         g3.init(s.dir);
         check(g3.strikes(K1) == 2, "a list written by this build is kept");
+        // the identity survives a copy (the launcher's RAM copy per launch) and a touch, and changes with the bytes
+        {
+            const std::string me = exe_identity();
+#if defined(__linux__)
+            check(!me.empty() && me != "unknown", "the running executable has a real identity");
+            const std::string cp = s.path("exe_copy");
+            {
+                std::ifstream in("/proc/self/exe", std::ios::binary);
+                std::ofstream out(cp, std::ios::binary | std::ios::trunc);
+                out << in.rdbuf();
+            }
+            check(file_identity(cp) == me, "a copy of the executable has the same identity");
+            struct timespec ts[2] = {{1000000000, 0}, {1000000000, 0}};
+            ::utimensat(AT_FDCWD, cp.c_str(), ts, 0);
+            check(file_identity(cp) == me, "a touched copy (new mtime) has the same identity");
+            {
+                std::ofstream out(cp, std::ios::binary | std::ios::app);
+                out << 'x';
+            }
+            check(file_identity(cp) != me, "a changed executable has another identity");
+            std::remove(cp.c_str());
+            check(file_identity(cp) == "unknown", "a missing file is unknown");
+#endif
+            // a list written under this identity keeps its strikes through a launch from another copy
+            s.write("jit_quarantine.txt", "exe " + me + "\n" + K1 + " 1\n");
+            JitGuard gc;
+            gc.init(s.dir);
+            check(gc.strikes(K1) == 1, "a strike survives a restart of the same build");
+        }
         // a clean session resets the count
         ::setenv("EMBER_POCKET_JIT_CLEAN_TICKS", "3", 1);
         JitGuard g4;

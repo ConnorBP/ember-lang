@@ -16,15 +16,23 @@
 // the per-call interpreter fallback; the count is reported on stderr and, with --backend jit, makes the exit code 3.
 //
 // Exit code: 0 ok, 70 trap, 2 compile error or bad usage, 3 --backend jit but part of the run was on the interpreter.
+// Darwin hides the machine-context member of ucontext_t unless _XOPEN_SOURCE is defined at the FIRST system header, so these
+// come before every include (a late define leaves the struct short and getcontext overruns it).
+#if defined(__APPLE__)
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 600
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
+
 #include "ember_console.hpp"
 #include "lit.hpp"
 #include "prof_sampler.hpp"
 
 #if defined(__linux__) || defined(__APPLE__)
 #define CONSOLE_RUN_HAS_UCONTEXT 1
-#if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
-#define _XOPEN_SOURCE 600
-#endif
 #include <ucontext.h>
 #endif
 

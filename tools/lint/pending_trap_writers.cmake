@@ -18,7 +18,7 @@ foreach(_f IN LISTS _srcs)
     math(EXPR _checked "${_checked} + 1")
     file(READ "${_f}" _txt)
     # pending_trap followed by an assignment (not ==, not a member like pending_trap_flag).
-    if(_txt MATCHES "pending_trap[ \t]*=[^=]")
+    if(_txt MATCHES "pending_trap[ \t\r\n]*=[^=]")
         list(APPEND _bad "${_f}")
     endif()
 endforeach()

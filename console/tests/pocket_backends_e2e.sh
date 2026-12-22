@@ -133,6 +133,31 @@ qrun --jit-retry --ticks 400 >/dev/null 2>&1
 e="$(qrun --ticks 5 2>&1 >/dev/null)"
 echo "$e" | grep -qE "$JITRE" && ok "a clean run (300 ticks) cleared the quarantine entry" || bad "after the clean run: $e"
 
+# ---- 4b. the packaged launcher runs a fresh copy of the binary at every launch (noexec SD card): strikes must survive it ----------
+QC="$T/qc_saves"; mkdir -p "$QC"
+CN=0
+cbin() {   # a new copy with a new mtime, like the launcher's /dev/shm copy
+    CN=$((CN + 1)); mkdir -p "$T/qc_bin.$CN"
+    cp "$BIN" "$T/qc_bin.$CN/ember_pocket_native"; touch -d "@$((1700000000 + CN * 100))" "$T/qc_bin.$CN/ember_pocket_native"
+    CBIN="$T/qc_bin.$CN/ember_pocket_native"
+}
+crash_copy() {
+    cbin
+    ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 \
+          --ticks 100000000 >/dev/null 2>&1 ) &
+    QPID=$!
+    local i
+    for i in $(seq 1 200); do [ -e "$QC/jit.booting" ] && break; sleep 0.05; done
+    kill -SEGV "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; true
+}
+crun_copy() { cbin; ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 --ticks 5 2>&1 >/dev/null; }
+crash_copy; e="$(crun_copy)"
+case "$e" in *'crash with the JIT last time'*) ok "copy: one interpreter load after a crash" ;; *) bad "copy, after one crash: $e" ;; esac
+e="$(crun_copy)"; echo "$e" | grep -qE "$JITRE" && ok "copy: then the JIT again" || bad "copy, after the interpreter load: $e"
+crash_copy; e="$(crun_copy)"
+case "$e" in *'quarantined after 2 crashes'*) ok "copy: two crashes across two different copies of the binary quarantine the cart" ;; *) bad "copy, after two crashes: $e" ;; esac
+
 # ---- 5. PERF -------------------------------------------------------------------------------------------------------------------
 new_scripts "$T/p"; cp "$FIX/pocket_e2e_hello.ember" "$T/p/hello.ember"
 e="$(EMBER_POCKET_PERF=1 run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"

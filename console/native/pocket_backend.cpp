@@ -15,7 +15,12 @@ MarketRecord market_record_for(const fs::path& dir, const std::string& slug) {
     if (dir.empty() || slug.empty()) return MarketRecord::None;
     const fs::path meta_path = dir / ".market_meta.json";
     std::ifstream in(meta_path, std::ios::binary);
-    if (!in) return MarketRecord::None;
+    if (!in) {
+        // Only a file that is absent means "no record"; one that exists but cannot be opened (EACCES, EIO) fails closed.
+        std::error_code ec;
+        const bool exists = fs::exists(meta_path, ec);
+        return (!ec && !exists) ? MarketRecord::None : MarketRecord::Unreadable;
+    }
     const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     ember::linux_market::JsonVal root;
     if (!ember::linux_market::JsonParser(raw).parse(root) || root.type != ember::linux_market::JsonVal::Obj)
