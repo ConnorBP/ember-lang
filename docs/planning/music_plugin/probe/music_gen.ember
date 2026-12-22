@@ -1,0 +1,339 @@
+// music_gen.ember - probe of the tune generator (plan_MUSIC_KIT.md 2.9, GEN 1) in Ember, integers only.
+// mg_run(buf, 0): buf[0..12] = mood mode bars seed roll0..roll4 drums arp tps fit; rows out at buf[16], [144], [272], [400] (128
+// steps each, one byte value a step, no '|'), chords at buf[528], ok at buf[13], removed at buf[14].
+global RHY: i64[12] = [257, 321, 1281, 16657, 5393, 4425, 2373, 20817, 21845, 23387, 23901, 30069];
+global BPT: i64[128] = [114, 46, 46, 46, 46, 46, 46, 46, 102, 46, 46, 46, 46, 46, 46, 46, 114, 46, 46, 46, 46, 46, 102, 46, 114, 46, 46, 46, 46, 46, 46, 46, 114, 46, 114, 46, 114, 46, 114, 46, 114, 46, 114, 46, 111, 46, 114, 46, 114, 46, 46, 114, 46, 46, 114, 46, 114, 46, 46, 114, 46, 46, 111, 46, 114, 46, 111, 46, 114, 46, 111, 46, 114, 46, 111, 46, 114, 46, 102, 46, 114, 46, 114, 46, 111, 46, 111, 46, 114, 46, 114, 46, 102, 46, 111, 46, 114, 46, 46, 46, 46, 46, 46, 46, 102, 46, 46, 46, 114, 46, 46, 46, 114, 46, 46, 46, 102, 46, 46, 46, 114, 46, 46, 46, 111, 46, 46, 46];
+global PROG: i64[64] = [0, 5, 3, 4, 0, 3, 0, 4, 0, 5, 2, 6, 0, 3, 6, 2, 0, 2, 5, 4, 5, 4, 3, 4, 0, 5, 6, 4, 0, 6, 5, 4, 0, 4, 5, 3, 0, 3, 4, 0, 0, 6, 2, 3, 0, 2, 6, 5, 5, 3, 0, 4, 0, 2, 3, 0, 0, 3, 5, 6, 0, 2, 5, 6];
+global DB: i64[4] = [0, 4, 8, 2];
+global IVS: i64[7] = [-2, -1, -1, 0, 1, 1, 2];
+global SEARCH: i64[7] = [0, -1, 1, -2, 2, -3, 3];
+global MASK: i64[8] = [127, 127, 127, 127, 127, 127, 55, 93];
+global MINOR: i64[8] = [0, 1, 1, 0, 0, 1, 0, 1];
+global KICKM: i64[4] = [257, 329, 4369, 1025];
+global SNM: i64[4] = [4096, 4112, 4112, 4096];
+global HATK: i64[4] = [4, 7, 8, 5];
+global PLAN: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 1, 0, 2, 0, 1, 4, 3];
+global g_x: i64 = 1;
+global g_mask: i64 = 127;
+global g_wr: i64[160] = [0; 160];
+global g_nw: i64 = 0;
+global g_rh: i64[4] = [0; 4];
+global g_st: i64[4] = [0; 4];
+global g_iv: i64[64] = [0; 64];
+global g_og: i64[160] = [0; 160];
+global g_od: i64[160] = [0; 160];
+global g_v_end: f64[64] = [0.0; 64];
+global g_v_kind: i64[64] = [0; 64];
+global g_v_t: i64[64] = [0; 64];
+global g_vn: i64 = 0;
+global g_over: i64 = 0;
+
+fn clampg(v: i64, a: i64, b: i64) -> i64 { if (v < a) { return a; } if (v > b) { return b; } return v; }
+fn rng_next() -> i64 {
+    let mut x: i64 = g_x;
+    x = x ^ ((x << 13) & 4294967295);
+    x = x ^ (x >> 17);
+    x = x ^ ((x << 5) & 4294967295);
+    g_x = x;
+    return x;
+}
+fn rng_seed(seed: i64, lane: i64, roll: i64) -> void {
+    g_x = (seed * 2654435 + lane * 40503 + roll * 9973 + 7) & 4294967295;
+    if (g_x == 0) { g_x = 1; }
+    let mut i: i64 = 0;
+    while (i < 8) { rng_next(); i = i + 1; }
+}
+fn rnd(n: i64) -> i64 { return (rng_next() >> 8) % n; }
+fn in_mask(d: i64) -> i64 { return (g_mask >> (d % 7)) & 1; }
+fn mask_step(d0: i64, dir: i64) -> i64 {
+    let mut d: i64 = d0;
+    let mut k: i64 = 0;
+    while (k < 3) { if (in_mask(d) == 0) { d = clampg(d + dir, 0, 11); } k = k + 1; }
+    return d;
+}
+fn is_tone(dd: i64, c: i64) -> i64 {
+    let r: i64 = dd % 7;
+    if (r == c % 7 || r == (c + 2) % 7 || r == (c + 4) % 7) { return 1; }
+    return 0;
+}
+fn onset(prev: i64, s: i64, iv: i64, c: i64, last: i64) -> i64 {
+    let mut d: i64 = clampg(prev + iv, 0, 11);
+    let mut dir: i64 = -1;
+    if (iv >= 0) { dir = 1; }
+    d = mask_step(d, dir);
+    let n: i64 = g_nw;
+    if (n >= 3) {
+        if (g_wr[n - 1] == d && g_wr[n - 2] == d && g_wr[n - 3] == d) {
+            dir = -1;
+            if (d < 5) { dir = 1; }
+            d = clampg(d + dir, 0, 11);
+            d = mask_step(d, dir);
+        }
+    }
+    if (s % 4 == 0 || last != 0) {
+        let mut k: i64 = 0;
+        while (k < 7) {
+            let dd: i64 = d + SEARCH[k];
+            if (dd >= 0 && dd <= 11) { if (in_mask(dd) == 1 && is_tone(dd, c) == 1) { d = dd; k = 7; } }
+            k = k + 1;
+        }
+    }
+    return d;
+}
+fn put_note(b: i64, s: i64, d: i64) -> void { g_og[g_nw] = b * 16 + s; g_od[g_nw] = d; g_wr[g_nw] = d; g_nw = g_nw + 1; }
+fn build_chords(buf: i64, mood: i64, mode: i64, bars: i64, seed: i64, roll: i64) -> void {
+    rng_seed(seed, 4, roll);
+    let v: i64 = rnd(2);
+    let q: i64 = mood * 16 + MINOR[mode] * 8;
+    let mut b: i64 = 0;
+    while (b < bars) {
+        let mut j: i64 = b % 4;
+        if (bars == 2 && b == 1) { j = 3; }
+        let mut w: i64 = v;
+        if (b >= 4) { w = 1 - v; }
+        store_i64(buf, 528 + b, PROG[q + w * 4 + j]);
+        b = b + 1;
+    }
+}
+fn build_lead(buf: i64, mood: i64, mode: i64, bars: i64, seed: i64, roll: i64) -> void {
+    rng_seed(seed, 0, roll);
+    g_mask = MASK[mode];
+    g_nw = 0;
+    let ta: i64 = DB[mood] + rnd(4);
+    let mut tb: i64 = DB[mood] + rnd(4);
+    if (tb == ta) { tb = DB[mood] + ((ta - DB[mood] + 1) % 4); }
+    let mut used: i64 = 4;
+    let mut pl: i64 = 24;
+    if (bars == 1) { used = 1; pl = 0; }
+    if (bars == 2) { used = 2; pl = 8; }
+    if (bars == 4) { used = 3; pl = 16; }
+    let mut u: i64 = 0;
+    let mut i: i64 = 0;
+    while (u < used) {
+        g_rh[u] = tb;
+        if (u == 0) { g_rh[u] = ta; }
+        g_st[u] = 4 + rnd(3);
+        i = 0;
+        while (i < 16) { g_iv[u * 16 + i] = IVS[rnd(7)]; i = i + 1; }
+        u = u + 1;
+    }
+    let mut ap0: i64 = 0;
+    let mut ap1: i64 = 0;
+    if (bars == 8) { ap0 = IVS[rnd(7)]; ap1 = IVS[rnd(7)]; }
+    let mut b: i64 = 0;
+    while (b < bars) {
+        let key: i64 = PLAN[pl + b];
+        let mut m: i64 = key;
+        if (key == 4) { m = 0; }
+        let rh: i64 = RHY[g_rh[m]];
+        let c: i64 = load_i64(buf, 528 + b);
+        let first: i64 = g_nw;
+        let mut lastst: i64 = 15;
+        while (((rh >> lastst) & 1) == 0) { lastst = lastst - 1; }
+        let mut d: i64 = g_st[m];
+        let mut s: i64 = 0;
+        while (s < 16) {
+            if (((rh >> s) & 1) == 1) {
+                let mut l: i64 = 0;
+                if (s == lastst) { l = 1; }
+                d = onset(d, s, g_iv[m * 16 + s], c, l);
+                put_note(b, s, d);
+            }
+            s = s + 1;
+        }
+        if (key == 4) {
+            let s1: i64 = g_og[g_nw - 2] - b * 16;
+            let s2: i64 = g_og[g_nw - 1] - b * 16;
+            g_nw = g_nw - 2;
+            let mut p: i64 = g_st[m];
+            if (g_nw > first) { p = g_od[g_nw - 1]; }
+            put_note(b, s1, onset(p, s1, ap0, c, 0));
+            put_note(b, s2, onset(g_od[g_nw - 1], s2, ap1, c, 1));
+        }
+        b = b + 1;
+    }
+    i = 0;
+    while (i < 7) {
+        let dc: i64 = g_od[g_nw - 1] + SEARCH[i];
+        if (dc >= 0 && dc <= 11) {
+            if (in_mask(dc) == 1 && (dc % 7 == 0 || dc % 7 == 2 || dc % 7 == 4)) { g_od[g_nw - 1] = dc; i = 7; }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < g_nw) {
+        let g1: i64 = g_og[i];
+        let mut g2: i64 = bars * 16;
+        if (i + 1 < g_nw) { g2 = g_og[i + 1]; }
+        let mut ch: i64 = 48 + g_od[i];
+        if (g_od[i] >= 10) { ch = 87 + g_od[i]; }
+        store_i64(buf, 16 + g1, ch);
+        let mut j: i64 = 1;
+        while (j < g2 - g1) {
+            if (j == 8) { store_i64(buf, 16 + g1 + j, 45); } else { store_i64(buf, 16 + g1 + j, 46); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+fn build_bass(buf: i64, mood: i64, bars: i64, seed: i64, roll: i64) -> void {
+    rng_seed(seed, 1, roll);
+    let p: i64 = (mood * 2 + rnd(2)) * 16;
+    let mut g: i64 = 0;
+    while (g < bars * 16) {
+        let s: i64 = g % 16;
+        let mut c: i64 = BPT[p + s];
+        if (g / 16 == bars - 1 && mood != 0) { if (s == 12) { c = 102; } if (s == 14) { c = 116; } }
+        store_i64(buf, 144 + g, c);
+        g = g + 1;
+    }
+}
+fn is_deg(c: i64) -> i64 { if ((c >= 48 && c <= 57) || (c >= 97 && c <= 101)) { return 1; } return 0; }
+fn build_arp(buf: i64, mood: i64, bars: i64, on: i64) -> void {
+    let mut b: i64 = 0;
+    while (b < bars) {
+        let mut ch: i64 = 45;
+        let mut n: i64 = 0;
+        let mut s: i64 = 0;
+        while (s < 16) { n = n + is_deg(load_i64(buf, 16 + b * 16 + s)); s = s + 1; }
+        if (on != 0) {
+            if (mood == 0 && n <= 4) { ch = 51; }
+            if (mood == 2) { ch = 50; }
+            if (mood == 3 && b % 2 == 0) { ch = 51; }
+        }
+        store_i64(buf, 272 + b * 16, ch);
+        s = 1;
+        while (s < 16) { store_i64(buf, 272 + b * 16 + s, 46); s = s + 1; }
+        b = b + 1;
+    }
+}
+fn build_drums(buf: i64, mood: i64, bars: i64, seed: i64, roll: i64, on: i64) -> void {
+    rng_seed(seed, 3, roll);
+    let xk: i64 = 3 + rnd(12);
+    let mut g: i64 = 0;
+    while (g < bars * 16) {
+        let b: i64 = g / 16;
+        let s: i64 = g % 16;
+        let mut v: i64 = 0;
+        if (on != 0) {
+            if (((KICKM[mood] >> s) & 1) == 1) { v = v | 1; }
+            if (mood > 0 && b % 2 == 1 && s == xk) { v = v | 1; }
+            if (((SNM[mood] >> s) & 1) == 1) { v = v | 2; }
+            if (mood > 0 && b == bars - 1 && s >= 14) { v = v | 2; }
+            if ((s * HATK[mood]) % 16 < HATK[mood]) { v = v | 4; }
+        }
+        if (v == 0) { store_i64(buf, 400 + g, 46); } else { store_i64(buf, 400 + g, 48 + v); }
+        g = g + 1;
+    }
+}
+// ---- the voice pass ----
+fn run_len(buf: i64, base: i64, p: i64, total: i64) -> i64 {
+    let mut r: i64 = 1;
+    let mut j: i64 = p + 1;
+    while (r < 16 && j < total) { if (load_i64(buf, base + j) == 46) { r = r + 1; j = j + 1; } else { j = total; } }
+    return r;
+}
+fn sound(t: i64, kind: i64, ms: i64) -> void {     // kinds: 0 lead 1 bass 2 arp 3 kick 4 snare 5 hat
+    if (g_over != 0) { return; }
+    let st: f64 = (t as f64) / 60.0 + 0.012;
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < g_vn) {
+        if (g_v_end[i] > st + 0.001) { g_v_end[n] = g_v_end[i]; g_v_kind[n] = g_v_kind[i]; g_v_t[n] = g_v_t[i]; n = n + 1; }
+        i = i + 1;
+    }
+    g_v_end[n] = st + (ms as f64) / 1000.0 + 0.02;
+    g_v_kind[n] = kind;
+    g_v_t[n] = t;
+    g_vn = n + 1;
+    if (g_vn > 5) { g_over = t; }
+}
+fn scan(buf: i64, total: i64, tps: i64) -> void {
+    g_vn = 0;
+    g_over = 0;
+    let mut ar: i64 = 0;
+    let mut t: i64 = 1;
+    while (t <= 2 * total * tps && g_over == 0) {
+        let kk: i64 = (t - 1) % tps;
+        let p: i64 = ((t - 1) / tps) % total;
+        if (kk == 0) {
+            if (is_deg(load_i64(buf, 16 + p)) == 1) { sound(t, 0, clampg(run_len(buf, 16, p, total) * tps * 50 / 3 - 20, 30, 2000)); }
+            let bc: i64 = load_i64(buf, 144 + p);
+            if (bc >= 97) { sound(t, 1, clampg(run_len(buf, 144, p, total) * tps * 50 / 3 - 20, 30, 2000)); }
+            let a: i64 = load_i64(buf, 272 + p);
+            if (a == 45) { ar = 0; }
+            if (a >= 50 && a <= 52) { ar = a - 48; }
+        }
+        if (ar > 0) { if (kk % ar == 0 && (kk == 0 || kk + ar <= tps)) {
+            let mut ms: i64 = ar * 50 / 3 - 20;
+            if (ms < 10) { ms = 10; }
+            sound(t, 2, ms);
+        } }
+        if (kk == 0) {
+            let dr: i64 = load_i64(buf, 400 + p) - 48;
+            if (dr > 0 && dr < 8) {
+                if ((dr & 1) == 1) { sound(t, 3, 80); }
+                if ((dr & 2) == 2) { sound(t, 4, 90); }
+                if ((dr & 4) == 4) { sound(t, 5, 25); }
+            }
+        }
+        t = t + 1;
+    }
+}
+fn find_kind(kind: i64, fill: i64, total: i64, tps: i64) -> i64 {
+    let mut i: i64 = 0;
+    while (i < g_vn) {
+        let s: i64 = ((g_v_t[i] - 1) / tps) % total;
+        if (g_v_kind[i] == kind && (fill == 0 || s >= total - 2)) { return s; }
+        i = i + 1;
+    }
+    return -1;
+}
+fn clear_bit(buf: i64, s: i64, bit: i64) -> void {
+    let mut v: i64 = load_i64(buf, 400 + s) - 48;
+    if (v < 1 || v > 7) { v = 0; }
+    v = v & (7 - bit);
+    if (v == 0) { store_i64(buf, 400 + s, 46); } else { store_i64(buf, 400 + s, 48 + v); }
+}
+fn fit_voices(buf: i64, bars: i64, tps: i64) -> i64 {
+    let total: i64 = bars * 16;
+    let mut removed: i64 = 0;
+    while (removed < 2000) {
+        scan(buf, total, tps);
+        if (g_over == 0) { store_i64(buf, 14, removed); return 1; }
+        let mut s: i64 = find_kind(5, 0, total, tps);
+        let mut bit: i64 = 4;
+        if (s < 0) { s = find_kind(4, 1, total, tps); bit = 2; }
+        if (s < 0) { s = find_kind(2, 0, total, tps); bit = 0; }
+        if (s < 0) { s = find_kind(3, 0, total, tps); bit = 1; }
+        if (s < 0) { s = find_kind(4, 0, total, tps); bit = 2; }
+        if (s < 0) { return 0; }
+        if (bit != 0) { clear_bit(buf, s, bit); } else {
+            let mut i: i64 = 0;
+            let mut hit: i64 = -1;
+            while (i < total && hit < 0) {
+                let sp: i64 = (s - i + total) % total;
+                let c: i64 = load_i64(buf, 272 + sp);
+                if (c == 45 || (c >= 50 && c <= 52)) { hit = sp; }
+                i = i + 1;
+            }
+            if (hit < 0) { return 0; }
+            if (load_i64(buf, 272 + hit) == 45) { return 0; }
+            store_i64(buf, 272 + hit, 45);
+        }
+        removed = removed + 1;
+    }
+    return 0;
+}
+fn process_f32(buf: i64, n: i64) -> void {
+    let mood: i64 = load_i64(buf, 0);
+    let mode: i64 = load_i64(buf, 1);
+    let bars: i64 = load_i64(buf, 2);
+    let seed: i64 = load_i64(buf, 3);
+    build_chords(buf, mood, mode, bars, seed, load_i64(buf, 8));
+    build_lead(buf, mood, mode, bars, seed, load_i64(buf, 4));
+    build_bass(buf, mood, bars, seed, load_i64(buf, 5));
+    build_arp(buf, mood, bars, load_i64(buf, 10));
+    build_drums(buf, mood, bars, seed, load_i64(buf, 7), load_i64(buf, 9));
+    if (load_i64(buf, 12) != 0) { store_i64(buf, 13, fit_voices(buf, bars, load_i64(buf, 11))); }
+}
