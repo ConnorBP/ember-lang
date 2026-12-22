@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render hb_ui_test
 
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64

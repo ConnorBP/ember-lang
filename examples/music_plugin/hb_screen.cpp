@@ -292,7 +292,7 @@ void HbScreen::chrome(Canvas& c) {
     c.hline(0, 256, 320, kSlate);
     std::string h = now_ < toastUntil_ && !toast_.empty() ? toast_ : help_;
     if (h.empty()) {
-        static const char* const dflt[pgCount] = {"PICK A MOOD, THEN NEW SEED UNTIL IT SUITS", "CLICK A PART, THEN SHAPE ITS SOUND",
+        static const char* const dflt[pgCount] = {"PICK A MOOD, THEN NEW SEED", "CLICK A PART, THEN SHAPE ITS SOUND",
                                                   "CLICK THE GRID TO CHANGE THE TUNE", "TYPE OVER A ROW TO EDIT THE TUNE", "SETTINGS FOR THE HOST AND THE OUTPUTS"};
         h = presetsOpen_ ? "CLICK A TUNE. ESC CLOSES" : dflt[page_];
     }
@@ -516,11 +516,10 @@ void HbScreen::drawSetup(Canvas& c) {
     label("SHIFT");   pSlider(c, {80, y, 150, 12}, kTranspose, "SEMITONES", "TRANSPOSE THE WHOLE TUNE"); pCycle(c, {234, y, 78, 12}, kMode, "SCALE", "PLAY THE TUNE IN ANOTHER SCALE"); y += 14;
     label("ARP GRID"); pSegments(c, 80, y, 232, 12, kArpGrid, {kGridEven}, "ARPEGGIO TIMING"); y += 16;
     head("SAFETY AND LEVEL");
-    label("LIMITER"); pToggle(c, {80, y, 60, 12}, kLimOn, params()[paramIndex(kLimOn)].toPlain(port_.get(paramIndex(kLimOn))) >= 0.5 ? "ON" : "OFF", "THE SAFETY LIMITER. LEAVE IT ON"); pSlider(c, {144, y, 90, 12}, kCeiling, "CEILING", "THE LIMITER'S CEILING"); pSlider(c, {238, y, 74, 12}, kRelease, "REL", "HOW FAST THE LIMITER LETS GO"); y += 14;
+    label("LIMITER"); pToggle(c, {80, y, 60, 12}, kLimOn, params()[paramIndex(kLimOn)].toPlain(port_.get(paramIndex(kLimOn))) >= 0.5 ? "ON" : "OFF", "THE SAFETY LIMITER. LEAVE IT ON"); pSlider(c, {144, y, 90, 12}, kCeiling, "CEIL", "THE LIMITER'S CEILING"); pSlider(c, {238, y, 74, 12}, kRelease, "REL", "HOW FAST THE LIMITER LETS GO"); y += 14;
     label("OUTPUT");  pSlider(c, {80, y, 150, 12}, kOutputGain, "LEVEL", "OUTPUT LEVEL OF EVERY OUTPUT"); pCycle(c, {234, y, 78, 12}, kQuality, "QUAL", "SOUND QUALITY AGAINST CPU"); y += 14;
-    label("RUN");     pToggle(c, {80, y, 60, 12}, kRun, params()[paramIndex(kRun)].toPlain(port_.get(paramIndex(kRun))) >= 0.5 ? "RUN" : "HELD", "HOLD THE TUNE WHILE THE PROGRAM PLAYS"); pToggle(c, {144, y, 60, 12}, kBypass, "BYPASS", "PASS NOTHING: SILENCE"); y += 14;
-    c.text7(8, y + 3, "FOLDER", kSteel);
-    c.text7(80, y + 3, ui::fitTail(port_.userFolder().empty() ? "NONE" : port_.userFolder(), 38), kMist);
+    label("RUN");     pToggle(c, {80, y, 60, 12}, kRun, params()[paramIndex(kRun)].toPlain(port_.get(paramIndex(kRun))) >= 0.5 ? "RUN" : "HELD", "HOLD THE TUNE WHILE THE PROGRAM PLAYS"); pToggle(c, {144, y, 60, 12}, kBypass, "BYPASS", "PASS NOTHING: SILENCE");
+    c.text7(210, y + 3, ui::fitTail(port_.userFolder().empty() ? "NO FOLDER" : port_.userFolder(), 17), kSteel);
 }
 
 // ---------------------------------------------------------------------------------------------------------- presets

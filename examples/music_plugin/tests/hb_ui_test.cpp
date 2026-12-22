@@ -270,7 +270,6 @@ int main(int argc, char** argv) {
         const bool vary0 = r.port.recipe().vary;
         r.clickTag(HbScreen::tVary);
         check(r.port.recipe().vary != vary0 && (r.port.tuneText().find("vary lead") != std::string::npos) == r.port.recipe().vary, "make: VARY writes or removes the vary lines");
-        snap(r, "01_make");
     }
     // ------------------------------------------------------------------------------------------------ MAKE: locks, reroll, undo
     {
@@ -318,7 +317,6 @@ int main(int argc, char** argv) {
         r.clickTag(HbScreen::tSaveMidi);
         check(r.port.lastMidi.find("SAVED") == 0, "make: SAVE MIDI asks the plugin to write the file");
         Rig q6; check(q6.port.lastMidi.empty(), "make: control, nothing is written before the click");
-        snap(r, "02_make_locked");
     }
     // ------------------------------------------------------------------------------------------------ PARTS
     {
@@ -380,11 +378,8 @@ int main(int argc, char** argv) {
         r.port.setPlain(partId(kLead, pFilter), kFilterCascade);
         r.port.setPlain(partId(kLead, pCutoff), 1400);
         r.clickHit(r.find(HbScreen::tSelectPart, kBass));
-        snap(r, "04_parts_bass_squelch");
         r.clickHit(r.find(HbScreen::tSelectPart, kLead));
-        snap(r, "03_parts_lead");
         r.clickHit(r.find(HbScreen::tSelectPart, kDrums));
-        snap(r, "05_parts_drums");
     }
     // ------------------------------------------------------------------------------------------------ PATTERN
     {
@@ -471,10 +466,8 @@ int main(int argc, char** argv) {
         r.click(gx + 3, 48 + 14 * 6 + 3);       // lead, step 0 of bar 3
         check(cellAt(r.row(Lane::Lead), 32) == '0' && validTune(r.port.tuneText()) && r.port.tuneText() != t1, "pattern: the next page edits bar 3", r.row(Lane::Lead));
         r.port.playStepV = 33; r.port.playSec = 0; r.frame();
-        snap(r, "07_pattern_playing");
         r.port.playStepV = -1;
         r.clickTag(HbScreen::tBarsPrev);
-        snap(r, "06_pattern");
     }
     // ------------------------------------------------------------------------------------------------ TUNE
     {
@@ -510,7 +503,6 @@ int main(int argc, char** argv) {
         r.key(KEY_END);
         r.type("x");
         check(!r.sc.bufferValid() && r.port.tuneText() == good, "tune: a header the parser refuses shows an error and the last good tune stays", r.sc.errorText());
-        snap(r, "09_tune_error");
         r.key(KEY_BACK);
         check(r.sc.bufferValid() && r.port.tuneText() == good, "tune: deleting the mistake makes it read again");
         r.key(KEY_HOME);
@@ -518,7 +510,6 @@ int main(int argc, char** argv) {
         r.key(KEY_ESCAPE);
         check(!r.sc.editing(), "tune: Escape leaves the text");
         r.click(24 + 20 * 6, 47 + 2 * 9);
-        snap(r, "08_tune");
         const std::string beforeUndo = r.port.tuneText();
         r.key(0, 'z', Screen::kCtrl);
         check(r.port.tuneText() != beforeUndo, "tune: ctrl-z undoes the last change");
@@ -550,7 +541,6 @@ int main(int argc, char** argv) {
         check(r.port.plain(kLimOn) == 0.0, "setup: the limiter can be switched off");
         r.clickHit(r.find(HbScreen::tParamToggle, -999, lim));
         check(r.port.plain(kLimOn) == 1.0, "setup: and on again");
-        snap(r, "10_setup");
     }
     // ------------------------------------------------------------------------------------------------ presets
     {
@@ -630,7 +620,6 @@ int main(int argc, char** argv) {
             check(r.sc.presetsOpen(), "presets: the box opens the browser");
             check(r.find(HbScreen::tPickPreset, 17) != nullptr, "presets: it lists all eighteen");
             check(r.find(HbScreen::tMood) == nullptr, "presets: control, the page behind it is not clickable");
-            snap(r, "11_presets");
             r.key(KEY_ESCAPE);
             check(!r.sc.presetsOpen(), "presets: Escape closes it");
             r.clickTag(HbScreen::tMood, 1);
@@ -684,6 +673,42 @@ int main(int argc, char** argv) {
         u = t;
         check(editCell(u, Lane::Drums, 1, Tool::Note, 2) && rowOf(u, Lane::Drums)[1] == '2' && editCell(u, Lane::Drums, 0, Tool::Note, 2) && rowOf(u, Lane::Drums)[0] == '7', "edit: drum bits add up as the console reads them");
         check(errorLine("music: line 3: x") == 3 && errorLine("nothing") == 0, "edit: the line of an error is read from the message");
+    }
+    // ------------------------------------------------------------------------------------------------ the pictures
+    if (!g_pics.empty()) {
+        {   Rig r; r.port.folder = tmp; r.settle(); r.move(2, 2); snap(r, "01_make_start"); }
+        {   // the three clicks: a mood, a new seed, listen; the tune plays
+            Rig r; r.port.folder = tmp;
+            r.clickTag(HbScreen::tMood, 3); r.clickTag(HbScreen::tNewSeed); r.clickTag(HbScreen::tListen);
+            r.port.playStepV = 21; r.port.playSec = 0; r.port.notes[0] = 3; r.port.notes[1] = 2; r.frame(); r.port.notes[0] = 4; r.frame(0.05);
+            r.move(40, 100);
+            snap(r, "02_make_three_clicks");
+            // locks and a part made again
+            r.clickTag(HbScreen::tLock, kLead); r.clickTag(HbScreen::tLock, kChords); r.clickTag(HbScreen::tReroll, kBass); r.clickTag(HbScreen::tSlides);
+            r.port.playStepV = -1; r.port.listen = false; r.move(176, 160);
+            snap(r, "03_make_locked_rerolled");
+        }
+        {   Rig r; r.port.folder = tmp; r.tab(1); r.move(2, 2); snap(r, "04_parts_console_sound"); }
+        {   Rig r; r.port.folder = tmp;
+            r.clickTag(HbScreen::tPresetOpen); r.clickTag(HbScreen::tPickPreset, 9);       // Iron Veil
+            r.tab(1); r.clickTag(HbScreen::tSelectPart, kLead); r.move(2, 2); snap(r, "05_parts_lead_filter");
+            r.clickTag(HbScreen::tSelectPart, kBass); snap(r, "06_parts_bass_squelch");
+            r.clickTag(HbScreen::tSelectPart, kDrums); snap(r, "07_parts_drums");
+            r.tab(0); r.move(2, 2); snap(r, "08_make_after_preset"); }
+        {   Rig r; r.port.folder = tmp;
+            r.clickTag(HbScreen::tPresetOpen); r.clickTag(HbScreen::tPickPreset, 6);       // Amber Keys: slides
+            r.tab(2); r.move(2, 2); snap(r, "09_pattern_bars_1_2");
+            r.port.playStepV = 13; r.port.playSec = 0; r.clickTag(HbScreen::tTool, 1); r.move(46 + 20 * 8 + 3, 48 + 6 * 6 + 3); snap(r, "10_pattern_playing_slide_tool"); }
+        {   Rig r; r.port.folder = tmp;
+            r.clickTag(HbScreen::tPresetOpen); r.clickTag(HbScreen::tPickPreset, 12);      // Sunrise Loop
+            r.tab(3); r.port.playStepV = 38; r.port.playSec = 0; r.move(2, 2); r.frame(); snap(r, "11_tune_playing");
+            r.click(24 + 12 * 6 + 2, 47 + 9 + 2); r.key(KEY_END); r.type("x"); snap(r, "12_tune_error"); }
+        {   Rig r; r.port.folder = tmp; r.tab(4); r.move(2, 2); snap(r, "13_setup"); }
+        {   Rig r; r.port.folder = tmp;
+            r.clickTag(HbScreen::tPresetOpen); r.clickTag(HbScreen::tPickPreset, 11);
+            const auto* h = r.find(HbScreen::tPickPreset, 9);
+            if (h) r.move(h->r.cx(), h->r.cy());
+            snap(r, "14_presets_browser"); }
     }
     std::printf("hb_ui: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
