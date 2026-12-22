@@ -20,6 +20,8 @@ import "art.ember";
 import "audio.ember";
 import "stages.ember";
 import "flight.ember";
+import "combat.ember";
+import "lifecycle.ember";
 import "bosses.ember";
 import "render.ember";
 import "screens.ember";
