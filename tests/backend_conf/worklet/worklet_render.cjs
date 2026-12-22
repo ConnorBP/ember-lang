@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 'use strict';
 // worklet_render.cjs - renders a filter_ref run through an Ember wasm module inside an AudioWorklet, in headless Chromium
-// (OfflineAudioContext), and compares the f32 output with the native reference bit for bit.
+// (OfflineAudioContext), and compares the f32 output with the native reference (bit for bit, or within --max-abs).
 //
-//   node worklet_render.cjs MODULE.wasm PREFIX [--chrome /usr/bin/chromium] [--port 9633] [--out DIR]
+//   node worklet_render.cjs MODULE.wasm PREFIX [--chrome /usr/bin/chromium] [--port 9633] [--out DIR] [--max-abs N]
 //
 // PREFIX is a filter_ref prefix recorded with --block 128 (Chromium renders 128-frame quanta). Exit 0 when every sample is
-// identical, 1 on a difference or a failed render. The page is worklet_test.html and the processor ember_worklet.js, served
+// identical (or within --max-abs), 1 on a difference or a failed render. The page is worklet_test.html and the processor ember_worklet.js, served
 // from this directory; a fresh browser profile is made under the output directory and left in place.
 const fs = require('fs');
 const http = require('http');
@@ -63,11 +63,20 @@ function finish() {
   const ref = fs.readFileSync(prefix + '.out');
   const a = new Uint32Array(result.buffer, result.byteOffset, result.length >> 2), b = new Uint32Array(ref.buffer, ref.byteOffset, ref.length >> 2);
   const fa = new Float32Array(result.buffer, result.byteOffset, result.length >> 2), fb = new Float32Array(ref.buffer, ref.byteOffset, ref.length >> 2);
-  let diff = 0, maxAbs = 0;
-  for (let i = 0; i < b.length; ++i) if (a[i] !== b[i]) { ++diff; maxAbs = Math.max(maxAbs, Math.abs(fa[i] - fb[i])); }
-  console.log(`worklet: ${a.length} samples rendered (${ms} ms), reference ${b.length}, ${diff} differ, max |diff| ${maxAbs}` + (trap ? ', TRAP ' + trap : ''));
+  // The worklet's three libm functions are Math.tan/exp/log, the reference's are glibc's: they differ in the last bit of a double on
+  // some arguments (docs/planning/plan_WASM_BACKEND.md 10.1), which moves a few f32 output samples by a few steps at small amplitudes. --max-abs N accepts
+  // a difference of up to N in absolute value (default 0: bit for bit); the bit-exact comparison of the module itself is filter_wasm.cjs (replayed libm).
+  const key = (u) => (u & 0x80000000) ? -(u & 0x7fffffff) : (u & 0x7fffffff);
+  let diff = 0, maxAbs = 0, maxUlp = 0;
+  for (let i = 0; i < b.length; ++i) if (a[i] !== b[i]) {
+    ++diff; maxAbs = Math.max(maxAbs, Math.abs(fa[i] - fb[i]));
+    const d = Math.abs(key(a[i]) - key(b[i]));
+    maxUlp = Number.isNaN(fa[i]) || Number.isNaN(fb[i]) ? Infinity : Math.max(maxUlp, d);
+  }
+  const allowed = +opt('--max-abs', 0);
+  console.log(`worklet: ${a.length} samples rendered (${ms} ms), reference ${b.length}, ${diff} differ, max |diff| ${maxAbs}, max ${maxUlp} f32 step(s)` + (trap ? ', TRAP ' + trap : ''));
   fs.writeFileSync(path.join(outDir, path.basename(prefix) + '.worklet.f32'), result);
-  process.exit(diff === 0 && a.length === b.length && !trap ? 0 : 1);
+  process.exit(maxAbs <= allowed && !Number.isNaN(maxAbs) && maxUlp !== Infinity && a.length === b.length && !trap ? 0 : 1);
 }
 srv.listen(port, '127.0.0.1', () => {
   const profile = fs.mkdtempSync(path.join(outDir, 'chrome-profile-'));
