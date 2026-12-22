@@ -19,7 +19,18 @@ function instrument(src, driver) {
   s = once(s, '@on_tick\nfn tick() {', 'fn sm_game_tick() {');
   s = once(s, '    // ---- RENDER FRAME ----\n', '    if (sm_quiet) { return; }\n    // ---- RENDER FRAME ----\n');
   s = once(s, '    if (now_air) {\n        g_air_frames += 1;', '    sm_landing(now_air);\n    if (now_air) {\n        g_air_frames += 1;');
-  return s + '\n' + driver;
+  s = once(s, 'fn terrain_y_stg(stg: i64, wx: i64) -> i64 {\n', 'fn terrain_y_stg(stg: i64, wx: i64) -> i64 {\n    if (sm_ramp != 0) { return sm_ramp_y(wx); }\n');
+  // the cart before the wind-up gyro had its air control inline; the driver asks for it as a function
+  const old = s.indexOf('fn air_turn(') < 0 ? `
+global g_spool: i64 = 0;
+fn air_turn(gas: bool, brake: bool) {
+    let t: i64 = cur_air_torque() + cur_stage_air_add();
+    if (gas) { g_angv -= t; }
+    if (brake) { g_angv += t; }
+    g_angv = clamp_i64((g_angv * 990) / 1000, -MAX_ANGV, MAX_ANGV);
+}
+` : '';
+  return s + '\n' + old + driver;
 }
 
 // o.module: the console module to play in; without it the cart runs as translated JavaScript (ember2js.cjs), 1000x faster
@@ -75,6 +86,14 @@ async function openSim(o) {
       if (ev[0] !== EV.SPIN) throw new Error('no spin answer: ' + ev);
       return (needs[key] = { credit: ev[1], full: ev[2] });
     },
+    // hold the gas along a flat road that turns down at `deg` degrees (roll: climbs at `deg` for 5 m first), in `gear` nitro or
+    // not: the longest time in the air and how far the car turns in it if the gas stays down
+    ramp(stage, lv, deg, roll, nitro, mag) {
+      setup({ stage, lv, mag }); set(42, (nitro ? 1 : 0)); set(43, Math.round(Math.tan(deg * Math.PI / 180) * 1024) * (roll ? -1 : 1)); set(44, 3);
+      const ev = tick(); set(44, 0);
+      if (ev[0] !== 11) throw new Error('no ramp answer: ' + ev);
+      return { air: ev[1], rot: ev[2] / 16384, v: ev[3] };
+    },
     run(c) {
       const need = api.spin(c.stage || 0, c.lv || [1, 1, 1, 1, 1, 1]).full;
       setup(Object.assign({ need }, c)); set(44, 2);
@@ -96,4 +115,4 @@ async function openSim(o) {
   return api;
 }
 
-module.exports = { openSim, EV };
+module.exports = { openSim, instrument, EV };

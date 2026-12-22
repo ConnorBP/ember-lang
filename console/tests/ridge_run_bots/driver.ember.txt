@@ -12,6 +12,10 @@ global sm_q: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 global sm_lapse: i64 = 0;      // frames of not paying attention left
 global sm_flip: bool = false;  // committed to a flip in this jump
 global sm_seen_air: bool = false;
+global sm_err: i64 = 0;
+global sm_notice: bool = false;
+global sm_off: i64 = 0;        // frames until the wheels leave the ground
+global sm_last: i64 = 0;       // the last decision
 global sm_left: i64 = 0;       // predicted frames to the ground
 global sm_tang: i64 = 0;       // ground angle where the car will come down
 global sm_v0: i64 = 0;
@@ -36,6 +40,12 @@ fn sm_ground_ang(wx: i64) -> i64 {
     return (lo + hi) / 2;
 }
 
+// is a car centred at (x, y) more than h px clear of the ground, measured square to the slope?
+fn sm_clear(x: i64, y: i64, h: i64) -> bool {
+    let d: i64 = terrain_dy_scaled(x);
+    return (terrain_y(x) - y) * 256 > h * FP * isqrt(65536 + d * d);
+}
+
 // where and when the car comes down if nothing changes (4 substeps at a time)
 fn sm_predict() {
     let mut x: i64 = g_cx;
@@ -43,54 +53,97 @@ fn sm_predict() {
     let mut vy: i64 = g_vy;
     let g: i64 = cur_stage_grav();
     let mut n: i64 = 0;
+    // still on the ground: does the ground fall away within the next 20 frames? sm_off = when
+    sm_off = 0;
+    if (g_rw_gnd || g_fw_gnd) {
+        while (n < 10 && !sm_clear(x, y, 13)) { vy += 4 * g; x += 4 * g_vx; y += 4 * vy; n += 1; }
+        if (n >= 10) { sm_left = 0; return; }
+        sm_off = n * 2;
+    }
     while (n < 120) {
         vy += 4 * g;
         x += 4 * g_vx;
         y += 4 * vy;
         n += 1;
-        if (y + 9 * FP >= terrain_y(x)) { break; }
+        if (!sm_clear(x, y, 9)) { break; }
     }
     sm_left = n * 2;
     sm_tang = sm_ground_ang(x);
 }
 
-fn sm_decide() -> i64 {
+// The car's angle after the buttons already on their way (the reaction delay), then `m` held for `hold` frames, then hands
+// off, `total` frames from now. Runs the cart's own air_turn(), so a driver knows how his gyro behaves, whatever the rules.
+global sm_sim_ang: i64 = 0;
+global sm_sim_av: i64 = 0;
+fn sm_try(react: i64, m: i64, hold: i64, total: i64) {
+    let av0: i64 = g_angv;
+    let sp0: i64 = g_spool;
+    let mut a: i64 = g_ang;
+    let at: i64 = sm_f % 24;
+    for (let mut i: i64 = 0; i < total; i += 1) {
+        let mut b: i64 = 0;
+        if (i < react) { b = sm_q[(at + 24 - react + i) % 24]; } else if (i < react + hold) { b = m; }
+        for (let mut s: i64 = 0; s < SUBSTEPS && i >= sm_off; s += 1) {
+            air_turn((b & (1 << RIGHT)) != 0, (b & (1 << LEFT)) != 0);
+            a += g_angv;
+        }
+    }
+    sm_sim_ang = a;
+    sm_sim_av = g_angv;
+    g_angv = av0;
+    g_spool = sp0;
+}
+
+fn sm_decide(react: i64) -> i64 {
     if (sm_drv == 0) { return 1 << RIGHT; }
     let air: bool = !g_rw_gnd && !g_fw_gnd;
     let skilled: bool = sm_drv >= 2;
     if (!air) {
+        sm_predict();
+        // he sees the crest coming and is already steering for the jump (the fair driver only sometimes)
+        if (sm_left == 0) { sm_notice = skilled || sm_rand(100) < 55; }
+    }
+    if (!air && !(sm_left - sm_off >= 12 && sm_notice)) {
         sm_flip = false;
         sm_seen_air = false;
         let rel: i64 = wrap_angle(g_ang - sm_ground_ang(g_cx));
-        let nose_up: i64 = -rel - g_angv * 6;
-        let limit: i64 = skilled ? 1300 : 1700;
+        let nose_up: i64 = -rel - g_angv * 2 * react;
+        let limit: i64 = skilled ? 1500 : 1900;
         if (nose_up > limit * 2) { return 1 << LEFT; }
         if (nose_up > limit) { return 0; }
         let mut m: i64 = 1 << RIGHT;
         let climb: bool = terrain_dy_scaled(g_cx + 10 * FP) < -80;
         if (climb && g_vx < 1100 && g_boost > 60) { m |= 1 << UP; }
-        if (skilled && g_boost > (cur_boost_cap() * 3) / 4) { m |= 1 << UP; }
+        if (skilled && g_vx < 1500 && g_boost > (cur_boost_cap() * 3) / 4) { m |= 1 << UP; }
         return m;
     }
     if (!sm_seen_air || sm_f % 4 == 0) { sm_predict(); }
     if (!sm_seen_air) {
         sm_seen_air = true;
-        let margin: i64 = skilled ? 8 : 16;
-        let room: bool = sm_left >= sm_need + margin;
-        sm_flip = room && (sm_drv == 2 || (sm_drv == 1 && sm_rand(100) < 50));
+        sm_flip = false;
+        sm_err = skilled ? sm_rand(700) - 350 : sm_rand(1800) - 900;   // how well he judges the landing
+        let margin: i64 = skilled ? 4 : 12;
+        if (sm_drv == 2 || (sm_drv == 1 && sm_rand(100) < 50)) {
+            // could a full turn be finished before the ground?
+            sm_try(react, 1 << RIGHT, 200, max_i64(1, sm_left - margin));
+            sm_flip = sm_sim_ang <= sm_tang - ANG_CIRCLE + 1200;
+        }
     }
-    let mut err: i64 = 0;
-    if (sm_flip) {
-        // still to turn, nose up (negative): a full circle to the landing angle
-        let goal: i64 = sm_tang - ANG_CIRCLE;
-        err = (g_ang + g_angv * 14) - goal;
-    } else {
-        err = wrap_angle((g_ang + g_angv * 14) - sm_tang);
+    if (sm_f % (skilled ? 3 : 6) != 0) { return sm_last; }
+    let goal: i64 = sm_tang + sm_err - (sm_flip ? ANG_CIRCLE : 0);
+    let total: i64 = max_i64(sm_left, react + 2);
+    let mut best: i64 = 0;
+    let mut cost: i64 = 1000000000;
+    for (let mut k: i64 = 0; k < 11; k += 1) {
+        let m: i64 = (k == 0) ? 0 : ((k % 2 == 1) ? (1 << RIGHT) : (1 << LEFT));
+        let j: i64 = (k + 1) / 2;
+        let hold: i64 = j * j * 2;      // 2, 8, 18, 32, 50 frames
+        sm_try(react, m, hold, total);
+        let off: i64 = sm_sim_ang - goal;
+        let c: i64 = abs_i64(sm_flip ? off : wrap_angle(off)) + abs_i64(sm_sim_av) * 8 + ((k == 0) ? 0 : 60);
+        if (c < cost) { cost = c; best = m; }
     }
-    let dead: i64 = skilled ? 500 : 900;
-    if (err > dead) { return 1 << RIGHT; }
-    if (err < -dead) { return 1 << LEFT; }
-    return 0;
+    return best;
 }
 
 fn sm_event(k: i64, n: i64) { tracen(k); tracen(n); tracen(sm_f); tracen(g_dist_m); }
@@ -106,7 +159,8 @@ fn sm_landing(now_air: bool) {
 
 fn sm_frame() {
     let react: i64 = (sm_drv == 0) ? 0 : ((sm_drv == 1) ? 13 : 7);
-    let want: i64 = sm_decide();
+    let want: i64 = sm_decide(react);
+    sm_last = want;
     if (sm_drv != 0) {
         if (sm_lapse > 0) { sm_lapse -= 1; }
         else if (sm_drv == 1 && sm_rand(700) == 0) { sm_lapse = 20 + sm_rand(25); }
@@ -152,6 +206,31 @@ fn sm_spin() {
     tracen(10); tracen(credit); tracen(full);
 }
 
+// A made-up road for op 3: flat for 1600 px, then down at sm_ramp/1024 (sm_ramp < 0: up at that grade for 40 px first).
+global sm_ramp: i64 = 0;
+fn sm_ramp_y(wx: i64) -> i64 {
+    let x: i64 = wx - 1600 * FP;
+    if (x <= 0) { return 0; }
+    if (sm_ramp > 0) { return (x * sm_ramp) / 1024; }
+    let top: i64 = 40 * FP;
+    return (x < top) ? (x * sm_ramp) / 1024 : ((2 * top - x) * sm_ramp) / 1024;
+}
+fn sm_ramp_run(nitro: bool) {
+    launch_play_run();
+    let mut best: i64 = 0;
+    let mut rot: i64 = 0;
+    let mut v: i64 = 0;
+    for (let mut n: i64 = 0; n < 1500 && g_cx < 2100 * FP && g_mode == M_PLAY; n += 1) {
+        g_fuel = 9000;
+        g_boost = cur_boost_cap();
+        update_vehicle(true, false, nitro);
+        if (g_cx < 1580 * FP) { v = g_vx; }
+        if (g_air_frames > best) { best = g_air_frames; rot = g_air_rot; }
+        if (g_cx < 1580 * FP) { best = 0; }
+    }
+    tracen(11); tracen(best); tracen(rot); tracen(v);
+}
+
 @on_tick
 fn tick() {
     let op: i64 = load(44);
@@ -167,11 +246,14 @@ fn tick() {
         sm_prev = 0;
         for (let mut i: i64 = 0; i < 24; i += 1) { sm_q[i] = 0; }
         sm_lapse = 0;
+        sm_last = 0;
         sm_flip = false;
         sm_seen_air = false;
         sm_was_air = false;
         sm_f = 0;
+        sm_ramp = 0;
         if (op == 1) { sm_on = false; sm_spin(); return; }
+        if (op == 3) { sm_on = false; sm_ramp = load(43); sm_ramp_run(load(42) != 0); sm_ramp = 0; return; }
         g_bank = 0;
         launch_play_run();
         sm_on = true;
