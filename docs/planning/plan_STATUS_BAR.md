@@ -1,6 +1,6 @@
 # plan_STATUS_BAR: a status bar on the handheld screen
 
-**Status:** design, 2026-12-22. Branch `feat/handheld-status-bar` (from `feat/console-jit-default`, 43b5d568). Nothing is implemented yet.
+**Status:** stage 1 implemented 2026-12-22 on branch `feat/handheld-status-bar` (from `feat/console-jit-default`, 43b5d568); stages 2 and 3 and the device look are open. See "Implementation notes" at the end for where the code differs from this design.
 
 **The request** (user, 2026-12-22): "currently on the 720 by 720 screen on our mobile game player, there's a gap bar at the bottom.
 Instead of that, I would like that gap to be at the top and have indicators for battery and Wi-Fi, along with the time if possible, and
@@ -349,3 +349,15 @@ capitals; an unknown character is a space.
 {'%',18,3,{RO(0,0,7,10,3,3,3,3),RO(11,18,18,28,3,3,3,3),LN(15,1,3,27)}},
 {'&',18,3,{RO(2,0,12,12,5,5,5,5),RO(0,12,13,28,7,7,7,7),LN(9,12,18,28)}},
 ```
+
+## Implementation notes (stage 1, 2026-12-22)
+
+Where the code differs from the design above, or settles a point it left open:
+
+- **Constants live in `console/shell/status_bar.hpp`**, not in a `native_only.status_bar` block of `shell_spec.json` (the generator would have needed new output for numbers only one header uses). The layout rule is `status_geometry()` in `shell_layout.hpp`. A JS oracle row set for it (`shell_layout_vectors.json`) is not written: the table of 1.2 is checked in `pocket_shell_test` (every row, plus a sweep of sizes and the thresholds).
+- **`ShellLayout`** gained `bar, corner, cap, stroke, bar_y, bar_h, under, frame` and `row` (the rectangle the row ever paints). The `WINDOW` line's `bar=X,Y,W,H` is that row rectangle.
+- **The worker draws into a private window-sized copy** (2 MB at 720x720) and publishes the union of changed rectangles; `row_dirty()` compares two states and returns the rectangle to redraw (a new minute: the time only; the pulse: the battery and its number; a change that moves other items: the whole row). A test proves the partial redraw equals a full redraw for every pair of states.
+- **The title** is the catalog title of the running cart (its id when the catalog has none); the launcher shows the wordmark. In corner mode there is no name and no LED.
+- **A window dump waits for the worker** (`StatusBar::sync`, at most 1 s) and freezes the LED, so `--dump-window-ppm` is deterministic in the windowed path too; the software SDL readback equals the headless pixels.
+- **`EMBER_POCKET_STATUS_TRACE=1`** prints one `STATUS upload` line per row upload (a test aid for "no redraw when nothing changed" and "a change reaches a still picture").
+- **Open on the device:** the 12-hour key (`ClockMode12` is assumed in `tools/ans13/Ember Pocket.sh`), the heat threshold, the look, and the `PERF` comparison.

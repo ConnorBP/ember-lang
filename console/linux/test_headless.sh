@@ -343,10 +343,27 @@ WINDOW_GOLDENS_f1179="01959b47"
 WINDOW_GOLDENS_f1080_17="cbcc0564"
 WINDOW_GOLDENS_f1080_16="c05d69a7"
 WINDOW_GOLDENS_f1080_late17="cbcc0564"   # pressed after the first frame: exercises the SDL controls-band redraw; same final pixels as f1080_17
-# key|border|W|H|--input|ticks|mode|cells|screen|shell
+# The handheld status bar (plan_STATUS_BAR.md): a fake root stands in for the battery, Wi-Fi and the clock (EMBER_POCKET_STATUS_ROOT).
+# The hh* rows pass --status off and keep their goldens: "off" is today's pixels. The sb* rows have the bar on; headless and the SDL readback must agree.
+SB_ROOT="$TMP_DIR/sb_root"
+mkdir -p "$SB_ROOT/sys/class/power_supply/battery" "$SB_ROOT/sys/class/power_supply/ac" "$SB_ROOT/sys/class/net/wlan0/phy80211"
+printf 'Battery\n' > "$SB_ROOT/sys/class/power_supply/battery/type"
+printf '55\n' > "$SB_ROOT/sys/class/power_supply/battery/capacity"
+printf 'Discharging\n' > "$SB_ROOT/sys/class/power_supply/battery/status"
+printf 'Mains\n' > "$SB_ROOT/sys/class/power_supply/ac/type"
+printf '0\n' > "$SB_ROOT/sys/class/power_supply/ac/online"
+printf 'up\n' > "$SB_ROOT/sys/class/net/wlan0/operstate"
+printf '14:32\n' > "$SB_ROOT/clock"
+WINDOW_GOLDENS_sb640="74ee1036"
+WINDOW_GOLDENS_sb720="fdadc072"
+WINDOW_GOLDENS_sb1280="bda1ea34"
+# key|border|W|H|--input|ticks|mode|cells|screen|shell|extra args (a key starting with sb gets the fake status root)
 WIN_CASES=(
-    "hh640|handheld|640|480||5|mode=handheld|cells=3|screen=80,24,480,432|shell=16,-55,608"
-    "hh720|handheld|720|720||5|mode=handheld|cells=4|screen=40,72,640,576|shell=-45,-34,810"
+    "hh640|handheld|640|480||5|mode=handheld|cells=3|screen=80,24,480,432|shell=16,-55,608|--status off"
+    "hh720|handheld|720|720||5|mode=handheld|cells=4|screen=40,72,640,576|shell=-45,-34,810|--status off"
+    "sb640|handheld|640|480||5|mode=handheld|cells=3|screen=80,35,480,432|shell=0,0,0|bar=80,7,480,20"
+    "sb720|handheld|720|720||5|mode=handheld|cells=4|screen=40,104,640,576|shell=0,0,0|bar=40,40,640,24"
+    "sb1280|handheld|1280|720||5|mode=handheld|cells=5|screen=240,0,800,720|shell=0,0,0|bar=1044,20,236,24"
     "f1080|full|1080|1920||5|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
     "f1179|full|1179|2556||5|mode=full|cells=5|screen=189,741,800,720|shell=83,609,1012"
     "f1080_17|full|1080|1920|0:17|5|mode=full|cells=5|screen=140,423,800,720|shell=34,291,1012"
@@ -360,9 +377,13 @@ win_run() {  # win_run <headless|sdl> <border> <w> <h> <input> <ticks> <ppm> [ex
                 --border "$border" --width "$w" --height "$h" --dump-window-ppm "$ppm")
     if [ -n "$input" ]; then args+=(--input "$input"); fi
     if [ "$kind" = headless ]; then
-        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; run_bin "$BIN" --headless "${args[@]}" "$@" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_CLOCK
+          if [ -n "${WIN_STATUS_ROOT:-}" ]; then export EMBER_POCKET_STATUS_ROOT="$WIN_STATUS_ROOT"; fi
+          run_bin "$BIN" --headless "${args[@]}" "$@" 2>&1 )
     else
-        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM; export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" "$@" 2>&1 )
+        ( unset EMBER_POCKET_BORDER EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_CLOCK
+          if [ -n "${WIN_STATUS_ROOT:-}" ]; then export EMBER_POCKET_STATUS_ROOT="$WIN_STATUS_ROOT"; fi
+          export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy; run_bin "$BIN" "${args[@]}" "$@" 2>&1 )
     fi
 }
 win_field() { echo "$1" | grep '^WINDOW ' | tr ' ' '\n' | grep "^$2=" | head -n 1 | cut -d= -f2-; }
@@ -382,11 +403,19 @@ check_ppm_header() {  # check_ppm_header <file> <w> <h>
 
 WIN_DONE_REF=""
 for c in "${WIN_CASES[@]}"; do
-    IFS='|' read -r key border w h input ticks e_mode e_cells e_screen e_shell <<< "$c"
+    IFS='|' read -r key border w h input ticks e_mode e_cells e_screen e_shell e_extra <<< "$c"
     golden_var="WINDOW_GOLDENS_$key"
     golden="${!golden_var}"
     ppm="$TMP_DIR/win_$key.ppm"
-    out="$(win_run headless "$border" "$w" "$h" "$input" "$ticks" "$ppm")"
+    case "$key" in sb*) WIN_STATUS_ROOT="$SB_ROOT" ;; *) WIN_STATUS_ROOT="" ;; esac
+    case "$e_extra" in bar=*) e_bar="${e_extra#bar=}"; e_extra="" ;; *) e_bar="" ;; esac
+    out="$(win_run headless "$border" "$w" "$h" "$input" "$ticks" "$ppm" $e_extra)"
+    WIN_STATUS_ROOT=""
+    if [ -n "$e_bar" ]; then
+        [ "$(win_field "$out" bar)" = "$e_bar" ] || { echo "error: $key WINDOW bar field $(win_field "$out" bar), want $e_bar" >&2; exit 1; }
+    else
+        [ -z "$(win_field "$out" bar)" ] || { echo "error: $key has a bar field with --status off or a full border" >&2; exit 1; }
+    fi
     echo "$out" | grep '^WINDOW '
     check_ppm_header "$ppm" "$w" "$h"
     got="$(win_field "$out" win_fnv)"
@@ -467,7 +496,7 @@ set -e
 grep -q 'error: --display must be off, crisp, soft or glow' "$TMP_DIR/disp_cli.err" || { echo "error: --display bogus message" >&2; exit 1; }
 # The existing window goldens hold for every look and Calm.
 for dargs in "--display off" "--display glow" "--calm"; do
-    out="$(win_run headless handheld 640 480 "" 5 "$TMP_DIR/win_d.ppm" $dargs)"
+    out="$(win_run headless handheld 640 480 "" 5 "$TMP_DIR/win_d.ppm" $dargs --status off)"
     [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_hh640" ] || { echo "error: '$dargs' hh640 win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_hh640" >&2; exit 1; }
     out="$(win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_d.ppm" $dargs)"
     [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080" ] || { echo "error: '$dargs' f1080 win_fnv $(win_field "$out" win_fnv), want $WINDOW_GOLDENS_f1080" >&2; exit 1; }
@@ -482,6 +511,48 @@ for spec in "off:0" "crisp:1" "soft:2" "glow:3"; do
     [ "$(od -An -tx1 -j8 -N4 "$TMP_DIR/ss_$lk.bin" | tr -d ' \n')" = 0000803f ] || { echo "error: screen state gain must be 1.0f" >&2; exit 1; }
 done
 
+# --status / EMBER_POCKET_STATUS: CLI > env > on (a bad env value warns and is ignored, a bad --status exits 2); off is today's pixels.
+stat_run() {  # stat_run <env value or -> [args...]: handheld 720x720, the section-15 cart, 5 ticks, no fake root
+    local ev="$1"; shift
+    ( unset EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_BORDER EMBER_POCKET_CLOCK
+      if [ "$ev" != "-" ]; then export EMBER_POCKET_STATUS="$ev"; fi
+      run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --seed 42 --ticks 5 --border handheld --width 720 --height 720 --dump-window-ppm "$TMP_DIR/win_st.ppm" "$@" 2>&1 )
+}
+[ -n "$(win_field "$(stat_run -)" bar)" ] || { echo "error: the status bar must be on by default" >&2; exit 1; }
+[ -z "$(win_field "$(stat_run off)" bar)" ] || { echo "error: EMBER_POCKET_STATUS=off must turn the bar off" >&2; exit 1; }
+[ -n "$(win_field "$(stat_run off --status on)" bar)" ] || { echo "error: --status on must beat the env" >&2; exit 1; }
+[ -z "$(win_field "$(stat_run on --status off)" bar)" ] || { echo "error: --status off must beat the env" >&2; exit 1; }
+[ "$(win_field "$(stat_run - --status off)" win_fnv)" = "$WINDOW_GOLDENS_hh720" ] || { echo "error: --status off must give today's hh720 pixels" >&2; exit 1; }
+[ "$(win_field "$(stat_run off)" win_fnv)" = "$WINDOW_GOLDENS_hh720" ] || { echo "error: EMBER_POCKET_STATUS=off must give today's hh720 pixels" >&2; exit 1; }
+[ -n "$(win_field "$(stat_run bogus)" bar)" ] || { echo "error: a bad EMBER_POCKET_STATUS must be ignored (bar stays on)" >&2; exit 1; }
+( export EMBER_POCKET_STATUS=bogus; run_bin "$BIN" --headless --scripts-dir "$WIN_SCRIPTS" --saves-dir "$WIN_SAVES" --cart win_cart --ticks 1 > /dev/null 2> "$TMP_DIR/stat_bogus.err" )
+grep -q "warning: ignoring EMBER_POCKET_STATUS='bogus' (expected on or off)" "$TMP_DIR/stat_bogus.err" || { echo "error: bogus EMBER_POCKET_STATUS must warn" >&2; exit 1; }
+set +e
+run_bin "$BIN" --headless --status bogus --ticks 1 >/dev/null 2> "$TMP_DIR/stat_cli.err"
+STAT_RC=$?
+set -e
+[ "$STAT_RC" = 2 ] || { echo "error: --status bogus exit $STAT_RC, want 2" >&2; exit 1; }
+grep -q 'error: --status must be on or off' "$TMP_DIR/stat_cli.err" || { echo "error: --status bogus message" >&2; exit 1; }
+# Without a root, headless uses no readings: two dumps are identical (a dump never depends on the machine or the hour).
+stat_run - > /dev/null; cp "$TMP_DIR/win_st.ppm" "$TMP_DIR/win_st_a.ppm"
+stat_run - > /dev/null
+cmp -s "$TMP_DIR/win_st.ppm" "$TMP_DIR/win_st_a.ppm" || { echo "error: two headless dumps without a status root differ" >&2; exit 1; }
+# The full border and the bare screen ignore the bar: the status flag changes no pixel.
+for sb in on off; do
+    out="$(win_run headless full 1080 1920 "" 5 "$TMP_DIR/win_st_f.ppm" --status "$sb")"
+    [ "$(win_field "$out" win_fnv)" = "$WINDOW_GOLDENS_f1080" ] || { echo "error: --status $sb changed the full border pixels" >&2; exit 1; }
+    out="$(win_run headless handheld 1080 1920 "" 5 "$TMP_DIR/win_st_b.ppm" --fit --status "$sb")"
+    [ "$(win_field "$out" mode)" = "bare" ] && [ -z "$(win_field "$out" bar)" ] || { echo "error: the bare screen must have no bar (--status $sb)" >&2; exit 1; }
+done
+# A bar with a fake root changes the pixels: the clock, the battery and Wi-Fi come from the root, and a new minute is a new picture.
+out="$(WIN_STATUS_ROOT="$SB_ROOT" win_run headless handheld 720 720 "" 5 "$TMP_DIR/win_st_c.ppm")"
+a="$(win_field "$out" win_fnv)"
+printf '14:33\n' > "$SB_ROOT/clock"
+out="$(WIN_STATUS_ROOT="$SB_ROOT" win_run headless handheld 720 720 "" 5 "$TMP_DIR/win_st_c.ppm")"
+printf '14:32\n' > "$SB_ROOT/clock"
+[ "$a" != "$(win_field "$out" win_fnv)" ] || { echo "error: a new minute must change the bar" >&2; exit 1; }
+[ "$a" = "$WINDOW_GOLDENS_sb720" ] || { echo "error: the fake-root dump must equal the sb720 golden" >&2; exit 1; }
+
 # --dump-ppm is still the 480x432 lit framebuffer, whatever the border.
 for b in handheld full; do
     out="$(win_run headless "$b" 1080 1920 "" 5 "$TMP_DIR/win_x.ppm" --dump-ppm "$TMP_DIR/win_fb.ppm")"
@@ -494,10 +565,13 @@ if echo "$SDL_OUT" | grep -q "built without SDL2"; then
     echo "SDL window goldens skipped (headless-only build)"
 else
     for c in "${WIN_CASES[@]}"; do
-        IFS='|' read -r key border w h input ticks _rest <<< "$c"
+        IFS='|' read -r key border w h input ticks _m _c _s _sh e_extra <<< "$c"
         golden_var="WINDOW_GOLDENS_$key"
         golden="${!golden_var}"
-        out="$(win_run sdl "$border" "$w" "$h" "$input" "$ticks" "$TMP_DIR/win_sdl_$key.ppm")"
+        case "$key" in sb*) WIN_STATUS_ROOT="$SB_ROOT" ;; *) WIN_STATUS_ROOT="" ;; esac
+        case "$e_extra" in bar=*) e_extra="" ;; esac
+        out="$(win_run sdl "$border" "$w" "$h" "$input" "$ticks" "$TMP_DIR/win_sdl_$key.ppm" $e_extra)"
+        WIN_STATUS_ROOT=""
         renderer="$(win_field "$out" renderer)"
         size="$(win_field "$out" size)"
         if [ "$renderer" = software ] && [ "$size" = "${w}x${h}" ]; then

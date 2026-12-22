@@ -2593,7 +2593,9 @@ The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game pla
 - **Cost.** A worker thread reads the system files and draws the row. The main loop does one atomic load per frame and a small upload when something changed. No process is started.
 - **Options.** On by default for `--border handheld`; `--status off` gives today's pixels. The full border and the bare screen do not change. `EMBER_POCKET_STATUS_ROOT` lets tests fake every reading.
 
+**Done 2026-12-22 (stage 1, branch `feat/handheld-status-bar`):** the layout rule (`status_geometry` in `console/shell/shell_layout.hpp`), the flat bezel and the row (`console/shell/status_bar.hpp`), the sampler and the worker thread (`console/native/pocket_status.hpp`), `--status on|off`, `EMBER_POCKET_STATUS`, `EMBER_POCKET_CLOCK`, `EMBER_POCKET_STATUS_ROOT`, the Market's `busy()` for the LED, the launcher variables, docs (`docs/LINUX_HANDHELD.md`, `tools/ans13/README.txt`), and tests: `pocket_shell_test` (layout table and sweep, pixels, partial redraw for every pair of states, goldens in both palettes, the sampler on fake roots, the worker), `test_headless.sh` (sb640, sb720, sb1280 goldens headless and through SDL, `--status` precedence, off is today's pixels), `test_display_gl.sh` (the bar through the shaders and a change while the picture stands still), `test_qemu_oldglibc.sh` (old glibc). Not done: the JS oracle vectors for the status layout, and the `shell_spec.json` block (constants are in the header).
+
 **Stages:**
-1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs.
+1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs. (Done, see above; the device look is still to do.)
 2. Wi-Fi strength through nl80211, only if the ANS13's drop log shows that asking for it does no harm to the USB dongle.
 3. A volume gauge in the stripe, from ALSA mixer events, after the mixer control has been identified on the device.

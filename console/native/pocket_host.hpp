@@ -65,6 +65,8 @@ struct Options {
     bool look_explicit = false;    // --display was given
     bool calm = false;             // --calm / EMBER_POCKET_CALM=1: the Calm flash gain (never changes headless pixels)
     bool calm_explicit = false;    // --calm was given
+    bool status = true;            // --status on|off / EMBER_POCKET_STATUS: the handheld status bar (only with --border handheld); default on
+    bool status_explicit = false;  // --status was given
     std::string dump_screen_state; // --dump-screen-state PATH: the final screen state (see write_screen_state)
 };
 
@@ -107,6 +109,10 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
 void quarantine_bootloader_override(const std::string& override_dir, const std::string& override_path, bool quiet);
 void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed);
 bool save_cart_saves(const std::string& saves_dir, const CartSource& cart);
+// The name the status bar shows for a running cart: its catalog title, else its id; empty for the launcher (the bar shows the wordmark).
+std::string cart_display_title(const CartSource& cart);
+// EMBER_POCKET_STATUS_ROOT (tests): the directory that replaces every status source; empty when unset.
+std::string status_root_from_env();
 void flush_console_log(bool quiet);
 bool write_lit_ppm_3x(const std::string& path);
 uint32_t fnv1a_32(const uint8_t* data, size_t len);

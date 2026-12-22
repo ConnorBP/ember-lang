@@ -11,6 +11,7 @@
 #include "pocket_backend.hpp"
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
+#include "pocket_status.hpp"
 #include "save_format.hpp"
 #include "shell_raster.hpp"
 
@@ -80,6 +81,8 @@ void print_usage(const char* argv0) {
         "  --fullscreen         Start in fullscreen desktop mode\n"
         "  --border MODE        Virtual console border: handheld or full (env EMBER_POCKET_BORDER; default per platform)\n"
         "  --display LOOK       Screen look: off, crisp, soft or glow (env EMBER_POCKET_DISPLAY; default soft). off = the flat picture; F3 (or L1+R1) cycles it\n"
+        "  --status on|off      The handheld status bar above the picture: time, Wi-Fi, battery (env EMBER_POCKET_STATUS; default on).\n"
+        "                       Only with --border handheld. off = the plain handheld border (env EMBER_POCKET_CLOCK=12|24 sets the clock)\n"
         "  --calm               Calm mode: scale the flash gain and bloom (env EMBER_POCKET_CALM=0|1)\n"
         "  --dump-screen-state PATH  Write the final screen state (46,158 bytes: look, calm, gain, indices, light plane, palette)\n"
         "  --pointer-script S   (testing) Scripted mouse in window pixels: \"t:x,y,d|m|u;...\" (d=down, m=move, u=up).\n"
@@ -259,6 +262,26 @@ bool load_cart_saves(const std::string& saves_dir, const CartSource& cart) {
     const bool ok = ember::linux_save::load_save_slots(make_save_target(cart, saves_dir), slots, nslots);
     (void)ec_saves_dirty();  // clear dirty flag after loading from disk
     return ok;
+}
+
+std::string cart_display_title(const CartSource& cart) {
+    if (cart.is_bootloader || cart.id.empty()) return std::string();
+    const int n = ec_catalog_count();
+    for (int i = 0; i < n; ++i) {
+        const char* np = ec_catalog_name_ptr(i);
+        const int nl = ec_catalog_name_len(i);
+        if (!np || nl <= 0 || std::string(np, size_t(nl)) != cart.id) continue;
+        const char* tp = ec_catalog_title_ptr(i);
+        const int tl = ec_catalog_title_len(i);
+        if (tp && tl > 0) return std::string(tp, size_t(tl));
+        break;
+    }
+    return cart.id;
+}
+
+std::string status_root_from_env() {
+    const char* r = std::getenv("EMBER_POCKET_STATUS_ROOT");
+    return (r && *r) ? std::string(r) : std::string();
 }
 
 bool save_cart_saves(const std::string& saves_dir, const CartSource& cart) {
@@ -674,9 +697,11 @@ bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb)
 void print_window_line(const Options& opt, const ember::shell::ShellLayout& L, const char* renderer, uint32_t win_fnv) {
     using ember::shell::Mode;
     const char* mode = L.mode == Mode::Full ? "full" : (L.mode == Mode::Handheld ? "handheld" : "bare");
-    std::printf("WINDOW border=%s mode=%s size=%dx%d cells=%d screen=%d,%d,%d,%d shell=%d,%d,%d renderer=%s display=%s win_fnv=%08x\n",
+    std::printf("WINDOW border=%s mode=%s size=%dx%d cells=%d screen=%d,%d,%d,%d shell=%d,%d,%d renderer=%s display=%s win_fnv=%08x",
                 opt.border == ember::shell::Border::Full ? "full" : "handheld", mode, L.w, L.h, L.cells,
                 L.screen.x, L.screen.y, L.screen.w, L.screen.h, L.shell_x, L.shell_y, L.shell_w, renderer, ember::display::look_name(opt.look), win_fnv);
+    if (L.bar) std::printf(" bar=%d,%d,%d,%d", L.row.x0, L.row.y0, L.row.x1 - L.row.x0, L.row.y1 - L.row.y0);   // the row rect: the only pixels the bar paints over the bezel
+    std::printf("\n");
 }
 
 bool parse_pointer_script(const std::string& spec, std::vector<PointerEvent>& out) {
@@ -724,7 +749,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     }
     // Pointers hit-test the same layout the --dump-window-ppm compositor uses; they act in full mode only.
     const ember::shell::WindowSize ptr_ws = initial_window_size(opt, 3);
-    const ember::shell::ShellLayout ptr_layout = ember::shell::layout_shell(opt.border, ptr_ws.w, ptr_ws.h, opt.fit_scale);
+    const ember::shell::ShellLayout ptr_layout = ember::shell::layout_shell(opt.border, ptr_ws.w, ptr_ws.h, opt.fit_scale, opt.status);
     ember::shell::PointerSet pointers;
     size_t next_pointer_event = 0;
 
@@ -841,12 +866,23 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     uint32_t win_fnv = 0;
     if (!opt.dump_window_ppm.empty()) {
         const ember::shell::WindowSize ws = initial_window_size(opt, 3);
-        win_layout = ember::shell::layout_shell(opt.border, ws.w, ws.h, opt.fit_scale);
+        win_layout = ember::shell::layout_shell(opt.border, ws.w, ws.h, opt.fit_scale, opt.status);
         std::vector<uint32_t> border(size_t(ws.w) * size_t(ws.h), 0u);
         ember::shell::Canvas cv = ember::shell::make_canvas(border.data(), ws.w, ws.h);
         ember::shell::State st;
         st.pressed_bits = tick_buttons;
         ember::shell::draw_border(win_layout, ember::shell::spec::kPaletteDark, st, cv);
+        if (win_layout.bar) {
+            // Headless without EMBER_POCKET_STATUS_ROOT has no readings (LED, name and stripe only), so a dump never depends on the machine or the hour.
+            ember::shell::bar::Readings rd;
+            const std::string sroot = status_root_from_env();
+            if (!sroot.empty()) {
+                StatusSampler sampler(sroot, false);
+                rd = sampler.poll(0, 0, true);
+            }
+            const std::string title = cart_display_title(current);
+            ember::shell::bar::render_row(win_layout, ember::shell::spec::kPaletteDark, rd, title.c_str(), cv, opt.calm);
+        }
         std::vector<uint32_t> screen(size_t(ember::shell::kSrcW) * ember::shell::kSrcH, 0u);
         if (ec_width() == ember::shell::kSrcW && ec_height() == ember::shell::kSrcH) {
             render_fb_rgba(screen.data(), ember::shell::kSrcW, ember::shell::kSrcH);
@@ -945,6 +981,15 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
                 return 2;
             }
             opt.border_explicit = true;
+        } else if (a == "--status") {
+            const std::string v = need("--status");
+            if (v == "on") opt.status = true;
+            else if (v == "off") opt.status = false;
+            else {
+                std::fprintf(stderr, "error: --status must be on or off\n");
+                return 2;
+            }
+            opt.status_explicit = true;
         } else if (a == "--display") {
             if (!ember::display::parse_look(need("--display"), opt.look)) {
                 std::fprintf(stderr, "error: --display must be off, crisp, soft or glow\n");
@@ -1000,6 +1045,16 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             if (v == "handheld") opt.border = ember::shell::Border::Handheld;
             else if (v == "full") opt.border = ember::shell::Border::Full;
             else std::fprintf(stderr, "warning: ignoring EMBER_POCKET_BORDER='%s' (expected handheld or full)\n", env_border);
+        }
+    }
+
+    if (!opt.status_explicit) {
+        const char* env_status = std::getenv("EMBER_POCKET_STATUS");
+        if (env_status && *env_status) {
+            const std::string v = env_status;
+            if (v == "on") opt.status = true;
+            else if (v == "off") opt.status = false;
+            else std::fprintf(stderr, "warning: ignoring EMBER_POCKET_STATUS='%s' (expected on or off)\n", env_status);
         }
     }
 

@@ -945,6 +945,8 @@ public:
     }
 
     bool enabled() const { return enabled_; }
+    // True while a Market refresh or install worker runs (the status bar's LED turns amber).
+    bool busy() const { return busy_.load(); }
     const std::string& install_dir() const { return install_dir_; }
 
     void on_cart_changed() {
@@ -1001,10 +1003,14 @@ public:
             } else {
                 join_worker();
                 MarketUrl u = url_;
+                busy_.store(true);
                 worker_ = std::thread([this, u]() {
                     RefreshResult r = do_refresh_work(u);
-                    std::lock_guard<std::mutex> lk(mtx_);
-                    pending_refresh_ = std::move(r);
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        pending_refresh_ = std::move(r);
+                    }
+                    busy_.store(false);
                 });
             }
         }
@@ -1031,10 +1037,14 @@ public:
                 join_worker();
                 ec_market_set_progress(20);
                 MarketUrl u = url_;
+                busy_.store(true);
                 worker_ = std::thread([this, u, inst_idx, slug, want_icon]() {
                     InstallResult r = do_install_work(u, inst_idx, slug, want_icon);
-                    std::lock_guard<std::mutex> lk(mtx_);
-                    pending_install_ = std::move(r);
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        pending_install_ = std::move(r);
+                    }
+                    busy_.store(false);
                 });
             }
         }
@@ -1055,6 +1065,7 @@ private:
 
     std::mutex mtx_;
     std::thread worker_;
+    std::atomic<bool> busy_{false};
     RefreshResult pending_refresh_;
     InstallResult pending_install_;
 
