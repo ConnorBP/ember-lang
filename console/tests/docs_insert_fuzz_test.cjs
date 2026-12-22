@@ -31,7 +31,7 @@ const SHIPPED_REFUSALS = {
   'tidewatch.ember': { call: 3585, decl: 106378 },
   'sunward.ember': { call: 4220, decl: 115742 },
   'updraft.ember': { call: 3349, decl: 60690 },
-  'glasskey_hall.ember': { call: 4248, decl: 79619 },
+  'glasskey_hall.ember': { call: 4248, decl: 80618 },
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
 };
