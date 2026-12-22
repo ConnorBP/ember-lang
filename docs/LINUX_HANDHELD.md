@@ -233,6 +233,20 @@ A cart that runs over its tick budget (the frame counter advances one tick's sam
 
 **Rate.** The synth renders at the audio device's own rate so nothing between the game and the speaker resamples (ALSA's `plug` layer converts by linear interpolation, which loses highs and adds images). The rate is `EMBER_POCKET_AUDIO_RATE` (32000 to 96000, or `auto`) when set; else the default device's rate when SDL can report it (SDL 2.24+, PulseAudio, CoreAudio, WASAPI; ALSA cannot); else 48000. On ALSA the hardware rate is read right after the device opens (through `plug` and `dmix`, before sound starts): when it differs from the opened rate the device is closed and opened once at the hardware rate (`source=alsa-hw`), so a dmix at 44100 needs no setting. That reading only counts when it is this game's own stream: the host compares `/proc/asound/card*/pcm*p/sub*/hw_params` and `status` before and after the open, and takes the stream that went from closed to open (or whose `owner_pid` is this process). When nothing identifies it (for example a dmix another program already holds), the first running stream stands in for it, which can be another program's, and the game only prints `hw=` and a warning worded "a hardware stream", without changing anything; set `EMBER_POCKET_AUDIO_RATE` then. A rate set in the environment is never changed. At start the `AUDIO` line reports `rate=` (the synth), `requested=`, `have=` (what SDL says), `hw=` (on ALSA, the hardware stream's rate; 0 = unknown) and `buffer=` (the requested callback size). If `hw=` differs from `rate=` the host warns that ALSA is resampling.
 
+## Re-measuring the tick budget
+
+A cart may use 2,000,000 units of work in one `@on_tick` (`kDefaultTickBudget` in `console/core/ember_console.hpp`). The number comes from the ANS13's own speed: about 5.4 ns a unit for ordinary script code on its JIT, and a frame has about 11 ms for the game once showing and drawing the picture and a reserve for sound and the system are taken off (16.7 - 2.6 - 0.4 - 2.7 ms), so 11 ms / 5.4 ns is 2,000,000. It is the same on every backend and platform.
+
+To measure it again on a device, copy `console_run` (built for the device), `tools/perf/calibrate_units.sh`, `tools/perf/input.txt`, `tools/perf/calib/raycast.ember` and the carts to it (keep the repository's layout, or pass `-c CARTDIR`) and run:
+
+```
+bash tools/perf/calibrate_units.sh ./console_run
+```
+
+The shell needs only bash with BusyBox `sed`, `awk` and `cut`. The script runs `console_run --backend jit --timing` on a fixed set of carts, prints the milliseconds a tick takes, the units it uses and the nanoseconds one unit costs, and suggests a budget from the formula above using the raycaster cart as the reference rate. A cart that fell back to the interpreter is reported and not measured. Run it again whenever the JIT gets faster (float registers, better code): a faster unit lets the limit rise further. Carts that draw mostly through natives cost more per unit than the raycaster (the natives charge far less than they cost; TODO.md lists the worst), so they stay slower than their units suggest.
+
+The IDE's meter and `console_run`'s `COST` line estimate the p99 tick in milliseconds from its units at 5.4 ns (handheld) and 22 ns (browser interpreter) a unit; both numbers live beside the budget in `ember_console.hpp` and are mirrored in `web/console/editor.js`.
+
 ## `scripts/` Folder Layout and BMP Icons
 
 On startup, `ember_pocket_native` checks `--scripts-dir` (or auto-detects `./scripts` next to the binary or in the current directory, falling back to the embedded catalog if an auto-detected folder contains no `.ember` carts) and registers it via `ec_set_scripts_dir()`. The Ember bootloader (`launcher`) dynamically enumerates all games in that folder with zero hardcoded game lists.
