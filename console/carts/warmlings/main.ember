@@ -7,6 +7,7 @@
 //
 //   d-pad  move the cursor (hold to repeat)     A  lift a treat, then a direction swaps it     B  put it down
 //   SELECT  lift the hinted treat                START  pause
+//   Online, SELECT on the title opens the Global Scoreboard, and SELECT on a house's results posts its score.
 //
 // This is live code: edit anything and the console recompiles as you type and keeps the game running.
 //   1. Recolour a friend: tint_friend() in draw_board.ember holds one pal(...) line per friend.
@@ -47,5 +48,7 @@ import "draw_results_album.ember";
 import "draw_lane_basket.ember";
 // what each screen updates and draws every tick, and the bot channel hooks
 import "lifecycle.ember";
+// the Global Scoreboard overlay (lb_*): the board screen and the initials entry
+import "scoreboard.ember";
 // the five tunes, the tune of each screen, and the entry points (boot, reload and tick)
 import "tunes_boot.ember";

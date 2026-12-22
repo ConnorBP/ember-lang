@@ -1,0 +1,12 @@
+// pocket_backends_e2e fixture: stands in for a community Market cart; launches the e2e game on its third tick, so one process
+// goes launcher (JIT) -> community cart (interpreter) -> game (JIT again).
+global g_frame: i64 = 0;
+
+@on_tick
+fn tick() {
+    g_frame = g_frame + 1;
+    cls(2);
+    if (g_frame == 3) {
+        cart_launch_name("pocket_e2e_game");
+    }
+}

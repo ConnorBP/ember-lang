@@ -7,6 +7,23 @@ global gb: f32 = 3.3f;
 global gc: f32 = -0.7f;
 fn bits(v: f64) -> i64 { return (v * 1000000000.0) as i64; }
 fn bits32(v: f32) -> i64 { return ((v as f64) * 1000000000.0) as i64; }
+// lerp_f64 / lerp_f32 (ext_math, a + (b - a) * t) against the script's own unfused expression: traces the value
+// (relative to a, so the 1e16 case keeps its low bits) and the difference in ulps-scale units. A fused multiply-add on
+// either side shows up as a non-zero difference or a changed value.
+fn lf(a: f64, b: f64, t: f64) -> i64 {
+    let v: f64 = lerp_f64(a, b, t);
+    let w: f64 = a + (b - a) * t;
+    tracen(bits(v - a));
+    tracen(((v - w) * 1152921504606846976.0) as i64);
+    return 0;
+}
+fn lf32(a: f32, b: f32, t: f32) -> i64 {
+    let v: f32 = lerp_f32(a, b, t);
+    let w: f32 = a + (b - a) * t;
+    tracen(bits32(v - a));
+    tracen((((v as f64) - (w as f64)) * 1000000000000000.0) as i64);
+    return 0;
+}
 @on_tick
 fn tick() {
     n = n + 1;
@@ -53,4 +70,20 @@ fn tick() {
     tracen(((big + n) as f32) as i64);
     tracen(bits32((1.0f / 3.0f) * 3.0f));
     tracen(bits(((1.0f / 3.0f) as f64) * 3.0));
+    lf(0.1, 0.7, 0.0);
+    lf(0.1, 0.7, 0.25);
+    lf(0.1, 0.7, 1.0);
+    lf(0.1, 0.7, -0.5);
+    lf(0.1, 0.7, 1.5);
+    lf(0.1, 0.7, 1.0 / 3.0);
+    lf(1.0e16, 1.0e16 + 2.0, 0.5);
+    lf(-3.3 * k, 7.7, 0.1 * k);
+    lf32(0.1f, 0.7f, 0.0f);
+    lf32(0.1f, 0.7f, 0.25f);
+    lf32(0.1f, 0.7f, 1.0f);
+    lf32(0.1f, 0.7f, -0.5f);
+    lf32(0.1f, 0.7f, 1.5f);
+    lf32(0.1f, 0.7f, 1.0f / 3.0f);
+    lf32(16777216.0f, 16777218.0f, 0.5f);
+    lf32(-3.3f * (k as f32), 7.7f, 0.1f * (k as f32));
 }

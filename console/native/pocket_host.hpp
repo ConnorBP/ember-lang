@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ember_console.hpp"
+#include "input_script.hpp"
 #include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
@@ -50,6 +51,8 @@ struct Options {
     bool quiet = false;
     bool fullscreen = false;
     bool no_audio = false;
+    bool interp = false;        // --interp: every cart on the interpreter
+    bool jit_retry = false;     // --jit-retry: ignore the JIT quarantine
     bool fit_scale = false;     // false = prefer integer scale when >= 75% fill; true = aspect-fit
     int ticks = 120;
     int seed = int(ember::console::kDefaultSeed);
@@ -67,12 +70,16 @@ struct Options {
 };
 
 // ---- Cart lookup & loading ----
+// What a disk directory's .market_meta.json says about a cart (the JIT trust rule, pocket_backend.hpp).
+enum class MarketRecord { None, Official, Community, Unreadable };
+
 struct CartSource {
     std::string id;
     std::string src;
     bool is_bootloader = false;
     bool from_disk_override = false;
     bool is_official_market = false;
+    MarketRecord market_record = MarketRecord::None;   // set by find_scripts_dir_file (offline: no MarketHost needed)
     bool from_embedded = false;
     bool from_direct_file = false;
     std::string market_slug;
@@ -82,7 +89,7 @@ struct CartSource {
     std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
 };
 
-bool parse_input_spec(const std::string& spec, std::map<int, int>& out);
+bool parse_input_spec(const std::string& spec, std::map<int, ember::console::ScriptFrame>& out);
 
 // --pointer-script: "t:x,y,s;..." with s = d (down), m (move) or u (up); window pixels; entries of one tick keep their order.
 struct PointerEvent { int tick = 0; int x = 0; int y = 0; char kind = 'd'; };

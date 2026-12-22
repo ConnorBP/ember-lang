@@ -15,6 +15,35 @@ import subprocess
 import sys
 
 
+def short_name(name):
+    """Drop only the trailing parameter list of a demangled C++ name: from the last ')' (after a trailing ' const', '&' or
+    '&&') back to its balanced '('. Keeps '(anonymous namespace)', 'operator()' and lambda names, which a plain
+    split('(') would cut."""
+    s = name.rstrip()
+    while True:
+        t = s.rstrip()
+        for suffix in (' const', '&&', '&', ' volatile', ' noexcept'):
+            if t.endswith(suffix):
+                t = t[:-len(suffix)].rstrip()
+                break
+        else:
+            s = t
+            break
+        s = t
+    if not s.endswith(')'):
+        return name
+    depth = 0
+    for i in range(len(s) - 1, -1, -1):
+        if s[i] == ')':
+            depth += 1
+        elif s[i] == '(':
+            depth -= 1
+            if depth == 0:
+                head = s[:i].rstrip()
+                return head if head else name
+    return name
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -63,7 +92,7 @@ def main():
         elif m[3].endswith(base_name):
             k = bisect.bisect_right(saddr, pc - base) - 1
             name = syms[k][1] if k >= 0 else '?'
-            cnt[name.split('(')[0]] += 1
+            cnt[short_name(name)] += 1
             if 'interpret' in name or 'InterpCtx' in name or 'thin_interp' in name or 'call_native_typed' in name:
                 cat['interpreter'] += 1
             elif 'console' in name:

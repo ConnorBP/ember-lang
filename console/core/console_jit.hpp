@@ -26,6 +26,10 @@ namespace ember::console {
 int jit_backend_id();
 
 #if defined(EMBER_CONSOLE_HAS_JIT)
+// CodeGenCtx::native_budget_recheck for the modules jit_build emits (default true). Tests only: see
+// debug::set_jit_native_recheck.
+void set_native_recheck(bool on);
+
 // The executable pages of one module, owned by the Module and freed with it (after the hot-swap migration, when
 // no JIT frame is live). Constructed only by jit_build.
 struct JitModule {
@@ -50,7 +54,18 @@ bool jit_call(void* entry, context_t& ctx, int64_t* value);
 // The native-stack rule of 4.6.3: one call tree of `depth` calls of at most `max_stack_bytes` each, plus the host
 // native reserve, must fit the loading thread's remaining stack. Returns true when it fits; otherwise `reason`
 // is "stack: need N KiB, headroom M KiB" or "stack: headroom unknown" (unknown bounds fail closed).
-bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason);
+bool jit_stack_fits(uint32_t max_stack_bytes, int depth, std::string* reason, size_t slack = 0);
+// The slack the most recent jit_stack_fits call was given (tests: the load path really passes kJitLoadStackSlackBytes).
+size_t jit_last_stack_slack();
+
+// The same rule as a pure function of the measured headroom (testable with any number): fits when
+// depth x max_stack_bytes + kHostNativeReserveBytes + slack <= headroom. SIZE_MAX headroom (unknown bounds: a
+// foreign or private stack) fails closed with "stack: headroom unknown". The reported need includes the slack.
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, size_t slack, std::string* reason);
+
+// Margin kept free at LOAD time (not per call): the loading thread's frame sits above the stack it measured, and a
+// module that only just fits would otherwise fall back on the first call from slightly deeper frames.
+inline constexpr size_t kJitLoadStackSlackBytes = size_t(64) << 10;
 #endif
 
 }  // namespace ember::console

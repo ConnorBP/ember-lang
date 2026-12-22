@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# pocket_backends_e2e.sh BIN REPO - the real ember_pocket_native binary, end to end, on both backends
+# (docs/planning/plan_CONSOLE_JIT.md 5.6). This is the coverage the machine-forbidden console/linux/test_headless.sh had for the
+# launch/save/frame path, plus the backend choice (trust rule), the JIT quarantine marker and the PERF lines. Every run is
+# --headless --no-audio with its own saves dir; nothing here touches the checkout. EMBER_RUNNER ("qemu-aarch64 -L ...") prefixes
+# every run for a manual emulated run.
+set -u
+BIN="${1:?usage: $0 BIN REPO}"; REPO="${2:?usage: $0 BIN REPO}"
+RUNNER_ARGS=()
+[ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
+run() { ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio "$@"; }
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+FIX="$REPO/console/tests/fixtures"
+CARTS="$REPO/console/carts"
+JITRE='backend: jit-(x64|arm64)'
+
+T="$(mktemp -d "${TMPDIR:-/tmp}/pocket_e2e.XXXXXX")" || exit 2
+# Cleanup without a recursive delete: the tree is at most three levels deep (dir/sub/file), so remove files, then directories,
+# deepest first.
+cleanup() {
+    local d f
+    for f in "$T"/* "$T"/*/* "$T"/*/*/* "$T"/*/.[!.]* "$T"/*/*/.[!.]*; do
+        [ -e "$f" ] && [ ! -d "$f" ] && rm -f "$f"
+    done
+    for d in "$T"/*/*/ "$T"/*/; do [ -d "$d" ] && rmdir "$d" 2>/dev/null; done
+    rmdir "$T" 2>/dev/null
+    return 0
+}
+trap cleanup EXIT
+
+# A 4x4 24-bit BMP icon (the same bytes console/linux/test_headless.sh wrote).
+make_icon() {
+    printf '\x42\x4d\x66\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00' > "$1"
+    printf '\x28\x00\x00\x00\x04\x00\x00\x00\x04\x00\x00\x00\x01\x00\x18\x00' >> "$1"
+    printf '\x00\x00\x00\x00\x30\x00\x00\x00\x13\x0b\x00\x00\x13\x0b\x00\x00' >> "$1"
+    printf '\x00\x00\x00\x00\x00\x00\x00\x00' >> "$1"
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do printf '\x1b\x7b\xf4' >> "$1"; done
+}
+# new_scripts DIR: a private scripts dir with the e2e launcher, game and icon.
+new_scripts() {
+    mkdir -p "$1"
+    cp "$FIX/pocket_e2e_launcher.ember" "$1/launcher.ember"
+    cp "$FIX/pocket_e2e_game.ember" "$1/pocket_e2e_game.ember"
+    make_icon "$1/pocket_e2e_game.bmp"
+}
+
+# ---- 1. both backends, same results --------------------------------------------------------------------------------------------
+new_scripts "$T/s_jit"; new_scripts "$T/s_int"
+IN="10:16,11:0"
+run --scripts-dir "$T/s_jit" --saves-dir "$T/sv_jit" --seed 42 --ticks 400 --input "$IN" --dump-ppm "$T/jit.ppm" >"$T/jit.out" 2>"$T/jit.err"; rj=$?
+run --interp --scripts-dir "$T/s_int" --saves-dir "$T/sv_int" --seed 42 --ticks 400 --input "$IN" --dump-ppm "$T/int.ppm" >"$T/int.out" 2>"$T/int.err"; ri=$?
+[ "$rj" = 0 ] && [ "$ri" = 0 ] && ok "launcher -> game, 400 ticks: exit 0 on both backends" || { bad "exit codes jit=$rj interp=$ri"; cat "$T/jit.err" "$T/int.err"; }
+for k in 'BOOT launcher' 'CATALOG_OK' 'ICON_OK' 'LAUNCH_REQ' 'LAUNCH t=10 target=pocket_e2e_game' 'BOOT pocket_e2e_game' 'SAVE_WRITTEN' 'DONE cart=pocket_e2e_game'; do
+    grep -q "$k" "$T/jit.out" && grep -q "$k" "$T/int.out" || bad "stdout is missing '$k' ($(grep -c "$k" "$T/jit.out") jit, $(grep -c "$k" "$T/int.out") interp)"
+done
+ok "stdout has the boot, catalog, icon and launch lines on both backends"
+cmp -s "$T/jit.out" "$T/int.out" && ok "stdout (BOOT, LAUNCH, DONE with fb_fnv) is identical on both backends" || { bad "stdout differs between the backends"; diff "$T/jit.out" "$T/int.out" | head; }
+cmp -s "$T/jit.ppm" "$T/int.ppm" && [ -s "$T/jit.ppm" ] && ok "the dumped PPM is byte-identical on both backends" || bad "the dumped PPM differs between the backends"
+sj="$T/s_jit/pocket_e2e_game.epsav"; si="$T/s_int/pocket_e2e_game.epsav"
+if [ -s "$sj" ] && cmp -s "$sj" "$si"; then
+    [ "$(wc -c < "$sj" | tr -d ' ')" = 276 ] && [ "$(head -c 4 "$sj")" = EPSV ] && ok "the save file is identical on both backends (276 bytes, EPSV)" || bad "the save file is not a 276-byte EPSV file"
+else
+    bad "the save files differ or are missing"
+fi
+[ "$(grep -cE "$JITRE" "$T/jit.err")" = 2 ] && ok "the default run logged 'backend: jit-' for both loads (launcher, game)" || { bad "expected two jit lines: $(cat "$T/jit.err")"; }
+[ "$(grep -c 'backend: interpreter (--interp)' "$T/int.err")" = 2 ] && ok "--interp logged 'backend: interpreter (--interp)' for both loads" || bad "--interp lines: $(cat "$T/int.err")"
+
+# ---- 2. the environment switch -------------------------------------------------------------------------------------------------
+new_scripts "$T/s_env"
+e="$(EMBER_POCKET_INTERP=1 run --scripts-dir "$T/s_env" --saves-dir "$T/sv_env" --seed 42 --ticks 5 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (EMBER_POCKET_INTERP=1)'*) ok "EMBER_POCKET_INTERP=1 selects the interpreter and says why" ;; *) bad "EMBER_POCKET_INTERP=1: $e" ;; esac
+e="$(EMBER_POCKET_INTERP=0 run --scripts-dir "$T/s_env" --saves-dir "$T/sv_env" --seed 42 --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE "$JITRE" && ok "EMBER_POCKET_INTERP=0 does not force the interpreter" || bad "EMBER_POCKET_INTERP=0: $e"
+
+# ---- 3. the packaged layout and the trust rule ---------------------------------------------------------------------------------
+mkdir -p "$T/pkg"
+for c in ridge_run cinder_run last_ember launcher; do cp "$CARTS/$c.ember" "$T/pkg/$c.ember"; done
+cp "$FIX/pocket_e2e_comm.ember" "$T/pkg/comm.ember"
+printf '%s' '{"comm":{"version":"1.0.0","version_code":1,"official":false}}' > "$T/pkg/.market_meta.json"
+for c in ridge_run cinder_run last_ember; do
+    e="$(run --scripts-dir "$T/pkg" --saves-dir "$T/sv_pkg" --cart "$c" --seed 42 --ticks 3 2>&1 >/dev/null)"
+    echo "$e" | grep -qE "$JITRE" && ok "packaged scripts/: $c runs on the JIT" || bad "packaged $c: $e"
+done
+e="$(run --scripts-dir "$T/pkg" --saves-dir "$T/sv_pkg" --cart comm --seed 42 --ticks 3 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (community market cart)'*) ok "a community Market cart runs on the interpreter" ;; *) bad "community cart: $e" ;; esac
+# One process: launcher (JIT) -> community cart (interpreter) -> game (JIT again): the sticky preference is reset on every load.
+new_scripts "$T/s_trust"
+cp "$FIX/pocket_e2e_comm.ember" "$T/s_trust/comm.ember"
+printf '%s' '{"comm":{"version":"1.0.0","version_code":1,"official":false}}' > "$T/s_trust/.market_meta.json"
+run --scripts-dir "$T/s_trust" --saves-dir "$T/sv_trust" --seed 42 --ticks 60 --input "10:32,11:0" >"$T/trust.out" 2>"$T/trust.err"
+seq="$(grep '^backend:' "$T/trust.err" | sed -e 's/backend: jit-.*/jit/' -e 's/backend: interpreter (community market cart)/community/' | tr '\n' ' ')"
+[ "$seq" = "jit community jit " ] && ok "launcher (jit) -> community cart (interpreter) -> game (jit) in one process" || bad "backend sequence '$seq': $(cat "$T/trust.err")"
+grep -q 'LAUNCH t=10 target=comm' "$T/trust.out" && grep -q 'BOOT pocket_e2e_game' "$T/trust.out" || bad "the trust run did not launch comm and then the game: $(cat "$T/trust.out")"
+
+# ---- 4. the JIT quarantine marker ----------------------------------------------------------------------------------------------
+new_scripts "$T/q"; cp "$FIX/pocket_e2e_hello.ember" "$T/q/hello.ember"
+QS="$T/q_saves"; mkdir -p "$QS"
+qrun() { run --scripts-dir "$T/q" --saves-dir "$QS" --cart hello --seed 42 "$@"; }
+# start_long: a run that never finishes on its own, until the marker shows up. Sets QPID.
+start_long() {
+    # exec: $QPID must be the binary itself (a function in the background would run in a subshell that the signal hits instead).
+    ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QS" --cart hello --seed 42 \
+          --ticks 100000000 >/dev/null 2>&1 ) &
+    QPID=$!
+    local i
+    for i in $(seq 1 200); do [ -e "$QS/jit.booting" ] && return 0; sleep 0.05; done
+    return 1
+}
+start_long && ok "a JIT run arms jit.booting" || bad "jit.booting never appeared"
+kill -TERM "$QPID" 2>/dev/null; wait "$QPID"; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$QS/jit.booting" ] && [ ! -e "$QS/jit.crashed" ] && ok "SIGTERM: exit 0, marker removed, no crash record" || bad "SIGTERM: rc=$rc, files: $(ls "$QS")"
+start_long || bad "jit.booting never appeared (2)"
+kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"; rc=$?
+[ "$rc" = 139 ] && [ -e "$QS/jit.crashed" ] && ok "SIGSEGV: the process dies of the signal (139) and jit.crashed exists" || bad "SIGSEGV: rc=$rc, files: $(ls "$QS")"
+e="$(qrun --ticks 5 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (crash with the JIT last time; retrying the JIT next time)'*) ok "after one crash: one interpreter load" ;; *) bad "after one crash: $e" ;; esac
+e="$(qrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE "$JITRE" && ok "then the JIT again" || bad "after the interpreter load: $e"
+start_long || bad "jit.booting never appeared (3)"
+kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"
+e="$(qrun --ticks 5 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (quarantined after 2 crashes'*) ok "after two crashes: persistent quarantine" ;; *) bad "after two crashes: $e" ;; esac
+e="$(qrun --ticks 5 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (quarantined after 2 crashes'*) ok "the quarantine persists across starts" ;; *) bad "second start in quarantine: $e" ;; esac
+e="$(qrun --jit-retry --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE "$JITRE" && ok "--jit-retry runs the JIT despite the quarantine" || bad "--jit-retry: $e"
+qrun --jit-retry --ticks 400 >/dev/null 2>&1
+[ ! -e "$QS/jit.booting" ] && ok "a clean 400-tick run leaves no marker" || bad "marker left after a clean run"
+e="$(qrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE "$JITRE" && ok "a clean run (300 ticks) cleared the quarantine entry" || bad "after the clean run: $e"
+
+# ---- 4b. the packaged launcher runs a fresh copy of the binary at every launch (noexec SD card): strikes must survive it ----------
+QC="$T/qc_saves"; mkdir -p "$QC"
+CN=0
+cbin() {   # a new copy with a new mtime, like the launcher's /dev/shm copy
+    CN=$((CN + 1)); mkdir -p "$T/qc_bin.$CN"
+    cp "$BIN" "$T/qc_bin.$CN/ember_pocket_native"; touch -d "@$((1700000000 + CN * 100))" "$T/qc_bin.$CN/ember_pocket_native"
+    CBIN="$T/qc_bin.$CN/ember_pocket_native"
+}
+crash_copy() {
+    cbin
+    ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 \
+          --ticks 100000000 >/dev/null 2>&1 ) &
+    QPID=$!
+    local i
+    for i in $(seq 1 200); do [ -e "$QC/jit.booting" ] && break; sleep 0.05; done
+    kill -SEGV "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null; true
+}
+crun_copy() { cbin; ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$CBIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$QC" --cart hello --seed 42 --ticks 5 2>&1 >/dev/null; }
+crash_copy; e="$(crun_copy)"
+case "$e" in *'crash with the JIT last time'*) ok "copy: one interpreter load after a crash" ;; *) bad "copy, after one crash: $e" ;; esac
+e="$(crun_copy)"; echo "$e" | grep -qE "$JITRE" && ok "copy: then the JIT again" || bad "copy, after the interpreter load: $e"
+crash_copy; e="$(crun_copy)"
+case "$e" in *'quarantined after 2 crashes'*) ok "copy: two crashes across two different copies of the binary quarantine the cart" ;; *) bad "copy, after two crashes: $e" ;; esac
+
+# ---- 5. PERF -------------------------------------------------------------------------------------------------------------------
+new_scripts "$T/p"; cp "$FIX/pocket_e2e_hello.ember" "$T/p/hello.ember"
+e="$(EMBER_POCKET_PERF=1 run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"
+echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 tick_ms_p50=[0-9]+\.[0-9]{2} tick_ms_p99=[0-9]+\.[0-9]{2} tick_ms_p999=[0-9]+\.[0-9] tick_ms_max=[0-9]+\.[0-9] slow=[0-9]+ backend=jit-(x64|arm64)$' \
+    && ok "PERF_SUMMARY has the documented format with a jit backend" || bad "PERF_SUMMARY: $e"
+e="$(EMBER_POCKET_PERF=1 run --interp --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"
+echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 .* backend=interp$' && ok "PERF_SUMMARY says backend=interp under --interp" || bad "PERF_SUMMARY (interp): $e"
+e="$(run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 20 2>&1 >/dev/null)"
+case "$e" in *PERF*) bad "PERF lines without EMBER_POCKET_PERF=1: $e" ;; *) ok "no PERF lines unless EMBER_POCKET_PERF=1" ;; esac
+
+[ "$fail" = 0 ] && echo "pocket_backends_e2e: all ok" || echo "pocket_backends_e2e: FAILED"
+exit "$fail"

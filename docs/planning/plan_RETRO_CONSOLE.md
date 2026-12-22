@@ -197,12 +197,15 @@ bytes (offset basis 2166136261, prime 16777619).
 
 ### 2.4 Input bits
 
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|
-| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT | X | Y | L1 | R1 | L2 | R2 |
 
 `ec_tick(buttons)` latches `buttons & 0xFF` at the start of the tick: `btn_prev = btn_now; btn_now = buttons`.
-`btn(b)` = bit b of `btn_now`. `btnp(b)` = bit b of `btn_now & ~btn_prev`. `b` outside 0..7 gives false. The
+`ec_tick_ex(buttons, lx, ly, rx, ry)` (docs/planning/plan_CONSOLE_STICKS.md) latches `buttons & 0x3FFF` and the four stick
+axes, each clamped to -127..127, per call; `ec_tick(b)` is `ec_tick_ex(b & 0xFF, 0, 0, 0, 0)`. A cold start zeroes the axes and a hot
+swap keeps them. `stick(n, axis)` reads them (2.5).
+`btn(b)` = bit b of `btn_now`. `btnp(b)` = bit b of `btn_now & ~btn_prev`. `b` outside 0..13 gives false. The
 host ORs in "tapped since the last tick" bits (4.B.6), so a tap shorter than one tick still reaches one tick.
 
 ### 2.5 Console natives (pinned)
@@ -297,6 +300,7 @@ of an interpreter call.
 | `camera(x: i64, y: i64)` | `void(int64_t,int64_t)` | subtract (x,y) from later draw coordinates | 0 |
 | `btn(b: i64) -> bool` | `int64_t(int64_t)` | held this tick | 0 |
 | `btnp(b: i64) -> bool` | `int64_t(int64_t)` | pressed this tick and not the previous tick | 0 |
+| `stick(n: i64, axis: i64) -> i64` | `int64_t(int64_t, int64_t)` | native 90: analog stick `n` (0 left, 1 right), axis 0 X, 1 Y (down positive), -127..127 after the frontend deadzone; any other `n` or `axis` gives 0 | 0 |
 | `voice(wave: i64, vol: i64)` | `void(int64_t,int64_t)` | voice for later `tone`/`beep`: wave clamped 0..4, vol 0..15; default (0, 8) | 0 |
 | `tone(f0: i64, f1: i64, ms: i64)` | `void(int64_t x3)` | queue a note sliding f0 to f1 Hz with the current voice (2.8); f clamped 20..20000, ms 1..2000; dropped if 32 already queued | 0 |
 | `beep(f: i64, ms: i64)` | `void(int64_t,int64_t)` | `tone(f, f, ms)` | 0 |
@@ -674,6 +678,7 @@ frees.** JS calls every export directly as `M._ec_name(...)` (no ccall/cwrap).
 | `ec_src_buffer` | `char*(int len)` | core-owned writable buffer with room for `len` bytes, valid until the next `ec_src_buffer` call; returns 0 if `len < 0` or `len > 1048576`, and is **never null for `0 <= len <= 1048576`** (the backing store always holds at least 1 byte, e.g. `std::vector<char>` resized to `max(len, 1)`, so an emptied editor still loads and gets `no functions in the cart`). JS: `M.HEAPU8.set(utf8Bytes, p)` |
 | `ec_load` | `int(int len, int flags)` | compile the first `len` bytes of that buffer. `flags` bit 0 = FORCE_COLD. Returns `0` FRESH, `1` PRESERVED, `-1` COMPILE_ERROR (old program untouched), `-2` SETUP_TRAP or declined. `len` greater than the buffer gives -1 with `load\t0\t0\tbad source length` |
 | `ec_tick` | `int(int buttons)` | one frame (2.12): `0` OK, `1` TRAPPED, `2` IDLE (no module, no `@on_tick`, or declined) |
+| `ec_tick_ex` | `int(int buttons, int lx, int ly, int rx, int ry)` | `ec_tick` with bits 0..13 and the two sticks; the same return values |
 | `ec_resume` | `int(void)` | clear a tick or `@on_reload` trap and its `trap` records; returns the new status (`ec_stat(4)`) |
 | `ec_reset` | `int(void)` | cold restart of the current module (2.13); returns 0 / -2 / 2 |
 | `ec_set_seed` | `void(int seed)` | host seed for the next cold start (2.9) |
@@ -860,7 +865,7 @@ Exit code 0 ok, 70 trap, 2 compile error or bad usage. PPM frames convert for vi
 
 ### 2.20 Scripted inputs (pinned; identical in `console_headless_test`, `console_run` and `console_abi_test.cjs`)
 
-`std` (3,600 ticks), as `t:mask` changes:
+`std` (3,600 ticks), as `t:mask` changes (an entry may also be `t:mask:lx:ly:rx:ry`, mask bits 0..13 and axes -127..127; plan_CONSOLE_STICKS 7):
 
 - `30:64, 31:0` (START tap: TITLE to PLAY);
 - for t = 100, 150, ..., 1450: `t:16, (t+12):0` (A held 12 ticks every 50);
@@ -1531,6 +1536,11 @@ Interface: `EP.Render.create(canvas, overlayEl) -> { setPalette(rgba64), draw(fb
   records `pointerId -> bits`; `pointerup`/`pointercancel` clear them. The d-pad maps the pointer position
   relative to its centre: a direction is on when its component exceeds 25% of the half-size (diagonals
   allowed); `pointermove` updates it. Multi-touch works (d-pad + A).
+- **Sticks, extra buttons, gamepad, mouse look** (plan_CONSOLE_STICKS 4, 6): KeyC/KeyV X/Y, KeyQ/KeyE L1/R1, KeyR/KeyF L2/R2; W A S D is also the
+  left stick and the arrows the right stick (full deflection, opposite keys cancel). The first connected `standard` Gamepad API pad plays
+  (A B X Y L1 R1 L2 R2 as bits 4 5 8 9 10 11 12 13, SELECT 8 and START 9 as bits 7 and 6, buttons 12..15 the D-pad), its four axes go through the
+  4.1 deadzone formula, and the left stick still sets the D-pad bits past 12,000. Optional pointer-lock mouse look (off by default, `ep.mouseLook`)
+  adds `round(movement * 4)` to the right stick, the left button is R2 and the right button L2. The frame loop calls `_ec_tick_ex` when the module has it.
 - **Tap latch:** `held = keyboardBits | OR(pointerBits)`; every press event also does `latched |= bit`;
   each tick sends `held | latched`, then `latched = 0`.
 

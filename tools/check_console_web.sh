@@ -157,6 +157,9 @@ wave1_music_wasm_and_fast() {
   # pad_input_test: virtual controller pointer capture, mobile touch reconciliation and stuck-switch guards; node only
   node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { tail -40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
   grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { tail -20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
+  # stick_input_test: the deadzone vectors, the fake gamepad, the key sticks and mouse look, _ec_tick_ex in the frame loop; node only
+  node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { tail -40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
+  grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { tail -20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
@@ -234,6 +237,16 @@ wave2_updraft() {
   node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { tail -40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
   grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { tail -20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
   echo "== updraft_test: $((SECONDS - t_ud)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_scoreboards() {
+  local sub_rc=0 t_sb=$SECONDS
+  # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
+  # (the overlay is byte-identical in all 11 carts) and one spec per cart with negative controls, on the committed wasm module
+  node "$ROOT/console/tests/scoreboards_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/scoreboards.log" 2>&1 || { tail -40 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test failed"; sub_rc=1; }
+  grep -q '^scoreboards_test: PASS' "$LOGDIR/scoreboards.log" || { tail -20 "$LOGDIR/scoreboards.log"; echo "::error::scoreboards_test printed no PASS line"; sub_rc=1; }
+  echo "== scoreboards_test: $((SECONDS - t_sb)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -315,7 +328,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.

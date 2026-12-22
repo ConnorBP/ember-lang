@@ -26,6 +26,12 @@ const BTN_B: i64 = 5;
 const START: i64 = 6;
 const SELECT: i64 = 7;
 
+// ---- Global Scoreboard hooks (the overlay itself is scoreboard.ember) ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag
+const LB_BOARDS: i64 = 1;      // one board: "main", the run score
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
 // ---- sprite ids ----
 const S_F3A: i64 = 0;
 const S_F3B: i64 = 1;

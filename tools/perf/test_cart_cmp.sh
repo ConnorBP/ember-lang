@@ -8,13 +8,18 @@ mkdir "$T/carts"
 echo "fn main() {}" > "$T/carts/fakecart.ember"
 cat > "$T/fake_run" <<'FAKE'
 #!/usr/bin/env bash
-# FAKE_MODE: match | fallback | diff
+# FAKE_MODE: match | fallback | callfallback | diff
 backend=interp
 while [ $# -gt 0 ]; do [ "$1" = --backend ] && backend="$2"; shift; done
 fnv=0000abcd
 if [ "$backend" = jit ]; then
   case "${FAKE_MODE:-match}" in
     fallback) echo "backend: interpreter (fake refusal)" >&2; exit 3 ;;
+    callfallback)   # the cart loaded on the JIT but 2 calls ran on the interpreter: same summary, exit 3
+      echo "TIMING ticks=3 mean_ms=1.0000 p50_ms=1.0 p99_ms=1.0 max_ms=1.0 over16_7=0"
+      echo "ticks=3 max_units=10 avg_units=9 audio=0 saves0=0 fnv=$fnv"
+      echo "backend: interpreter (2 calls fell back: stack: headroom unknown)" >&2
+      exit 3 ;;
     diff) fnv=0000dead ;;
   esac
 fi
@@ -38,6 +43,11 @@ FAKE_MODE=fallback expect 1 "an unlisted fallback exits non-zero" -l "$T/empty_a
 FAKE_MODE=fallback expect 0 "an allowlisted fallback exits 0"   -l "$T/allow.txt"
 FAKE_MODE=fallback expect 1 "the allowlist is per architecture" -l "$T/allow.txt" -a aarch64
 FAKE_MODE=diff     expect 1 "a DIFF is not excused by the allowlist" -l "$T/allow.txt"
+# A cart whose summaries are equal but whose JIT run had per-call interpreter fallbacks is a FALLBACK, never a MATCH.
+FAKE_MODE=callfallback expect 1 "a per-call fallback exits non-zero even when the summaries are equal" -l "$T/empty_allow.txt"
+if grep -q 'FALLBACK' "$T/out.txt" && grep -q '2 calls fell back: stack: headroom unknown' "$T/out.txt" && ! grep -q ' MATCH ' "$T/out.txt"; then
+  echo "ok:   the per-call fallback is reported as FALLBACK with its reason"
+else echo "FAIL: the per-call fallback was not reported as FALLBACK with its reason"; cat "$T/out.txt"; fail=1; fi
 # The shipped allowlist is empty: only comments and blank lines.
 if grep -Ev '^[[:space:]]*(#.*)?$' "$HERE/jit_fallback_allowlist.txt" | grep -q .; then
   echo "FAIL: tools/perf/jit_fallback_allowlist.txt must be empty (every cart JITs on x86_64 and aarch64)"; fail=1
