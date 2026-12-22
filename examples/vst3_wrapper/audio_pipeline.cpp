@@ -5,7 +5,11 @@
 #include "binding_builder.hpp"
 #include "codegen.hpp"
 #include "engine.hpp"
+#include "ember_pass.hpp"
+#include "ember_pass_pipeline.hpp"
+#include "ember_pass_registry.hpp"
 #include "ext_math.hpp"
+#include "ext_opt.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 
@@ -21,6 +25,35 @@
 #include <sstream>
 
 namespace EmberVst3 {
+
+// The recipe the plugin ships with: the passes that never change a float result (no reassociation, no fusing).
+static const char* kAudioPassRecipe =
+    "constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,sccp,spill_elim,peephole,cse,gvn";
+
+AudioJitOptions& audio_jit_options() {
+    static AudioJitOptions o;   // all off until the speed-ups are proven bit-identical and switched on (see parse "default")
+    return o;
+}
+
+bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err) {
+    out = AudioJitOptions{};
+    if (spec == "none" || spec.empty()) return true;
+    std::string rest = spec;
+    if (spec == "default") rest = "passes,regalloc,inline,samples";
+    std::size_t pos = 0;
+    while (pos <= rest.size()) {
+        std::size_t c = rest.find(',', pos);
+        if (c == std::string::npos) c = rest.size();
+        const std::string w = rest.substr(pos, c - pos);
+        if (w == "passes") out.passes = kAudioPassRecipe;
+        else if (w == "regalloc") out.regalloc = true;
+        else if (w == "inline") out.inline_static = true;
+        else if (w == "samples") out.audio_samples = true;
+        else if (!w.empty()) { err = "unknown audio JIT option '" + w + "'"; return false; }
+        pos = c + 1;
+    }
+    return true;
+}
 
 namespace {
 
@@ -357,6 +390,25 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
     fnAllowlist = ember::build_fn_allowlist(slots, static_cast<int>(slots.size()));
     context.fn_allowlist_base = reinterpret_cast<std::int64_t>(fnAllowlist.data());
     context.fn_slot_count = static_cast<std::int64_t>(slots.size());
+
+    const AudioJitOptions jit = audio_jit_options();
+    ember::EmberPassRegistry passRegistry;
+    ember::EmberPassManager passManager;
+    if (!jit.passes.empty()) {
+        ember::ext_opt::register_passes(passRegistry);
+        std::string passError;
+        if (!ember::build_pipeline_from_string(jit.passes, passRegistry, passManager, &passError)) {
+            error = "audio JIT pass recipe: " + passError;
+            return false;
+        }
+        context.pass_manager = &passManager;
+        context.enable_ir_backend = true;
+        if (jit.inline_static) {
+            context.inline_funcs = &program.funcs;
+            context.inline_assume_static_module = true;
+        }
+    }
+    context.enable_regalloc = jit.regalloc;
 
     functions.reserve(program.funcs.size());
     for (auto& fn : program.funcs) {

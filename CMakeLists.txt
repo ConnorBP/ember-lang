@@ -818,7 +818,7 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
         ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
-    target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+    target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
 endif()
 add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
@@ -834,6 +834,9 @@ if(EMBER_FILTER_LAB)
         tools/filter_lab/main.cpp tools/filter_lab/dsp.cpp tools/filter_lab/checks.cpp
         tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp
         tools/filter_lab/models_circuits.cpp tools/filter_lab/render.cpp tools/filter_lab/ref_ode.cpp)
+    if(EMBER_GLIBC_COMPAT)   # old-glibc aarch64 build: the shims for the static libstdc++ (see the toolchain file)
+        target_sources(filter_lab PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
     target_include_directories(filter_lab PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/filter_lab
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
@@ -845,7 +848,7 @@ if(EMBER_FILTER_LAB)
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
-        target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+        target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
     endif()
     set(FILTER_LAB_TIMEOUT 300)
     if(CMAKE_CROSSCOMPILING_EMULATOR)
@@ -885,7 +888,7 @@ if(EMBER_FILTER_LAB)
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
-        target_link_libraries(filter_bench PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+        target_link_libraries(filter_bench PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
     endif()
 endif()
 

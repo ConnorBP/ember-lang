@@ -41,6 +41,10 @@ struct Opt {
     std::int64_t rate = 48000;
     bool baseline_only = false;
     bool no_baseline = false;
+    int scene = 0;             // 0: fixed working point; 1: parameters automated every block (Cutoff, Mode, the 5th parameter, Quality)
+    bool f64 = false;          // run process_f64 on double buffers
+    std::string opts = "none";   // the audio JIT options under test (parse_audio_jit_options): none | default | passes,regalloc,inline,...
+    std::string dump;          // directory: write each compiled function's bytes there and print a name/address/size map
 };
 
 std::uint64_t fnv(std::uint64_t h, const void* p, std::size_t n) {
@@ -72,6 +76,8 @@ struct Lane {
     std::unique_ptr<EmberVst3::ProcessPlan> plan;
     std::vector<float> params;
     std::vector<float> in, out;
+    std::vector<double> in64, out64;
+    float base_q {1.0f};
 };
 
 bool setup_lanes(const std::string& path, int quality, int lanes, std::int64_t frames, std::int64_t rate,
@@ -95,35 +101,58 @@ bool setup_lanes(const std::string& path, int quality, int lanes, std::int64_t f
             if (t == "Cutoff") v = 1200.0f;
             else if (t == "Resonance") v = 0.5f;
             else if (t == "Drive") v = 0.3f;
-            else if (t == "Quality") v = float(quality);
+            else if (t == "Quality") { v = float(quality); l.base_q = v; }
             l.params[std::size_t(p.id)] = v;
         }
         l.in = make_signal(frames, k, rate);
         l.out.assign(std::size_t(frames), 0.0f);
+        l.in64.assign(l.in.begin(), l.in.end());
+        l.out64.assign(std::size_t(frames), 0.0);
     }
     return true;
 }
 
-bool run_block(Lane& l, std::int64_t off, std::int64_t n, std::int64_t rate, std::int64_t total) {
+bool run_block(Lane& l, std::int64_t off, std::int64_t n, std::int64_t rate, bool f64) {
     float* inp[1] = {l.in.data() + off};
     float* outp[1] = {l.out.data() + off};
+    double* inp64[1] = {l.in64.data() + off};
+    double* outp64[1] = {l.out64.data() + off};
     ember::ext_audio::AudioContext ctx;
     ctx.sample_rate = rate;
     ctx.block_size = n;
     ctx.num_input_channels = 1;
     ctx.num_output_channels = 1;
-    ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
-    ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
-    ctx.sample_precision = 32;
+    ctx.input_buffer_ptr = f64 ? reinterpret_cast<std::int64_t>(inp64) : reinterpret_cast<std::int64_t>(inp);
+    ctx.output_buffer_ptr = f64 ? reinterpret_cast<std::int64_t>(outp64) : reinterpret_cast<std::int64_t>(outp);
+    ctx.sample_precision = f64 ? 64 : 32;
     ctx.parameter_count = static_cast<std::int64_t>(l.params.size());
     ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(l.params.data());
-    (void)total;
-    return l.plan->processF32(ctx, n, l.params.data(), l.params.size());
+    return f64 ? l.plan->processF64(ctx, n, l.params.data(), l.params.size())
+               : l.plan->processF32(ctx, n, l.params.data(), l.params.size());
+}
+
+// Scene 1: the parameters move every block, as automation would move them. Deterministic.
+void automate(Lane& l, std::int64_t block_index, std::int64_t blocks) {
+    static const float cut[8] = {200.f, 350.f, 900.f, 2500.f, 6000.f, 1500.f, 400.f, 12000.f};
+    for (const auto& p : l.plan->params) {
+        float& v = l.params[std::size_t(p.id)];
+        const std::string t = p.title;
+        if (t == "Cutoff") v = cut[block_index % 8];
+        else if (t == "Resonance") v = float(0.2 + 0.8 * double((block_index / 3) % 5) / 4.0) * p.max_value;
+        else if (t == "Drive") v = float(((block_index / 7) % 4)) / 3.0f;
+        else if (t == "Mode") v = float((block_index * 4 / std::max<std::int64_t>(blocks, 1)) % 4) > p.max_value ? p.max_value : float((block_index * 4 / std::max<std::int64_t>(blocks, 1)) % 4);
+        else if (t == "Character" || t == "Comp" || t == "Morph" || t == "Thin") v = float(((block_index / 5) % 3)) / 2.0f;
+        else if (t == "Output") v = -6.0f * float((block_index / 11) % 3);
+        else if (t == "Quality") v = (block_index * 10 / std::max<std::int64_t>(blocks, 1) == 5) ? 1.0f - l.base_q : l.base_q;   // flips for a tenth of the run
+    }
 }
 
 std::uint64_t hash_lanes(const std::vector<Lane>& L) {
     std::uint64_t h = 1469598103934665603ull;
-    for (const auto& l : L) h = fnv(h, l.out.data(), l.out.size() * sizeof(float));
+    for (const auto& l : L) {
+        h = fnv(h, l.out.data(), l.out.size() * sizeof(float));
+        h = fnv(h, l.out64.data(), l.out64.size() * sizeof(double));
+    }
     return h;
 }
 
@@ -148,22 +177,52 @@ int bench_script(const Opt& o, const std::string& path, int quality, int lanes) 
         std::fprintf(stderr, "filter_bench: %s: %s\n", path.c_str(), err.c_str());
         return 3;
     }
+    if (!o.dump.empty()) {
+        // the code of lane 0: a map (name, address in this process, size) and one raw file per function, for objdump -b binary
+        for (const auto& nd : L[0].plan->nodes) {
+            if (!nd.module) continue;
+            for (const auto& f : nd.module->functions) {
+                std::printf("fn %s addr=0x%llx size=%zu\n", f.name.c_str(), (unsigned long long)reinterpret_cast<std::uintptr_t>(f.entry), f.bytes.size());
+                const std::string fp = o.dump + "/" + f.name + ".bin";
+                if (std::FILE* fh = std::fopen(fp.c_str(), "wb")) { std::fwrite(f.bytes.data(), 1, f.bytes.size(), fh); std::fclose(fh); }
+            }
+        }
+    }
     EmberVst3::ScopedDenormalDisabler ftz;
     std::vector<double> per_sample;
+    const std::int64_t blocks = (frames + o.block - 1) / o.block;
+    std::vector<double> lane_ns(L.size(), 0.0);
     for (std::int64_t off = 0; off < frames; off += o.block) {
         const std::int64_t n = std::min(o.block, frames - off);
+        if (o.scene == 1)
+            for (auto& l : L) automate(l, off / o.block, blocks);
         const auto t0 = Clock::now();
-        for (auto& l : L) {
-            if (!run_block(l, off, n, o.rate, frames)) { std::fprintf(stderr, "filter_bench: trap in %s\n", path.c_str()); return 3; }
+        for (std::size_t k = 0; k < L.size(); ++k) {
+            const auto a0 = Clock::now();
+            if (!run_block(L[k], off, n, o.rate, o.f64)) { std::fprintf(stderr, "filter_bench: trap in %s\n", path.c_str()); return 3; }
+            if (n == o.block) lane_ns[k] += std::chrono::duration<double, std::nano>(Clock::now() - a0).count();
         }
         const auto t1 = Clock::now();
         if (o.frames == 0 && n == o.block)
             per_sample.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() / double(n));
     }
     const std::uint64_t h = hash_lanes(L);
+    // per-lane output level and finiteness: a silent or guarded lane would hash the same forever
+    char lv[200] = "";
+    for (std::size_t k = 0; k < L.size(); ++k) {
+        double ss = 0; bool fin = true;
+        for (std::int64_t i = 0; i < frames; ++i) {
+            const double v = o.f64 ? L[k].out64[std::size_t(i)] : double(L[k].out[std::size_t(i)]);
+            if (!std::isfinite(v)) fin = false;
+            ss += v * v;
+        }
+        char b[40];
+        std::snprintf(b, sizeof b, " %.4f%s", std::sqrt(ss / double(std::max<std::int64_t>(frames, 1))), fin ? "" : "(NONFINITE)");
+        std::strncat(lv, b, sizeof lv - std::strlen(lv) - 1);
+    }
     if (o.frames > 0) {
-        std::printf("%-10s q=%d lanes=%d frames=%lld hash %016llx\n", name.c_str(), quality, lanes, (long long)frames,
-                    (unsigned long long)h);
+        std::printf("%-10s q=%d lanes=%d frames=%lld scene=%d%s hash %016llx rms%s\n", name.c_str(), quality, lanes, (long long)frames, o.scene,
+                    o.f64 ? " f64" : "", (unsigned long long)h, lv);
         return 0;
     }
     // skip the first fifth: the code is cold and the parameter smoothers are settling
@@ -171,6 +230,14 @@ int bench_script(const Opt& o, const std::string& path, int quality, int lanes) 
     std::vector<double> v(per_sample.begin() + std::ptrdiff_t(skip), per_sample.end());
     const double med = pct(v, 0.5), p99 = pct(v, 0.99);
     print_row(name.c_str(), quality, lanes, med, p99, o.rate, h);
+    if (lanes > 1) {
+        std::printf("           per lane ns/sample:");
+        const double nb = double(per_sample.size() + 0);
+        (void)nb;
+        for (std::size_t k = 0; k < L.size(); ++k) std::printf(" %.1f", lane_ns[k] / double(per_sample.size()) / double(o.block));
+        std::printf("\n");
+    }
+    std::printf("           output rms per lane:%s\n", lv);
     return 0;
 }
 
@@ -251,9 +318,17 @@ int main(int argc, char** argv) {
         else if (a == "--frames") o.frames = std::atoll(next());
         else if (a == "--block") o.block = std::atoll(next());
         else if (a == "--rate") o.rate = std::atoll(next());
+        else if (a == "--dump") o.dump = next();
+        else if (a == "--opts") o.opts = next();
+        else if (a == "--scene") o.scene = std::atoi(next());
+        else if (a == "--f64") o.f64 = true;
         else if (a == "--baseline") o.baseline_only = true;
         else if (a == "--no-baseline") o.no_baseline = true;
         else { std::fprintf(stderr, "filter_bench: unknown argument %s\n", a.c_str()); return 2; }
+    }
+    {
+        std::string err;
+        if (!EmberVst3::parse_audio_jit_options(o.opts, EmberVst3::audio_jit_options(), err)) { std::fprintf(stderr, "filter_bench: %s\n", err.c_str()); return 2; }
     }
     if (o.scripts.empty() && !o.baseline_only) {
         if (o.dir.empty()) {
@@ -263,6 +338,23 @@ int main(int argc, char** argv) {
         }
         o.scripts = list_scripts(o.dir);
         if (o.scripts.empty()) { std::fprintf(stderr, "filter_bench: no scripts in %s\n", o.dir.c_str()); return 2; }
+    }
+    if (o.frames == 0) {
+        // the clock matters when reading ns per sample off a handheld
+        for (int c = 0; c < 8; ++c) {
+            char path[96];
+            std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", c);
+            char gov[96];
+            std::snprintf(gov, sizeof gov, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_governor", c);
+            std::FILE* f = std::fopen(path, "r");
+            if (!f) break;
+            long khz = 0;
+            if (std::fscanf(f, "%ld", &khz) != 1) khz = 0;
+            std::fclose(f);
+            char g[32] = "?";
+            if (std::FILE* fg = std::fopen(gov, "r")) { if (std::fscanf(fg, "%31s", g) != 1) g[0] = '?'; std::fclose(fg); }
+            std::printf("cpu%d: %ld MHz (%s)\n", c, khz / 1000, g);
+        }
     }
     int rc = 0;
     const int qs[2] = {0, 1};
