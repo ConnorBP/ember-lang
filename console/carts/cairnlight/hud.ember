@@ -38,6 +38,7 @@ fn panel(x: i64, y: i64, w: i64, h: i64) {
 // the light itself (the sky reaching in, lamps and fire, soft corners) is the console's.
 const DAY_TICKS: i64 = 43200;
 fn night_level() -> i64 {
+    if (g_won != 0) { return 0; }
     let t: i64 = g_time % DAY_TICKS;
     if (t < 25200) { return 0; }
     if (t < 28800) { return ((t - 25200) * 15) / 3600; }
@@ -145,6 +146,10 @@ fn goal_line1(y: i64, step: i64) -> i64 {
     if (step == 6) { return text("LIVE UNTIL DAWN"); }
     if (step == 7) { return text("FIND AN EMBERSTONE"); }
     if (step == 8) { return text("SET IT IN THE BOWL"); }
+    if (g_world != 0 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
+    if (step == 10) { return text("CLIMB TO THE GREAT CAIRN"); }
+    if (step == 11) { return text("HOLD THE FLAME UNTIL DAWN"); }
+    if (step == 12) { return text("THE SUN HOLDS"); }
     return text("THE FIRST CAIRN BURNS");
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
@@ -164,6 +169,10 @@ fn goal_line2(y: i64, step: i64) -> i64 {
         if (g_stk == 0) { return text("ON THE RIM: SELECT+DOWN AIMS, B PLACES"); }
         text("STAND ON THE RIM, AIM DOWN: "); return hint_place();
     }
+    if (g_world != 0 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
+    if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
+    if (step == 11) { text("FLAME "); num(g_flame); return text("  LAMPS KEEP RIMERS OFF"); }
+    if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
     return text("THREE ARE STILL COLD. KEEP BUILDING");
 }
 
@@ -175,7 +184,7 @@ fn draw_goal() {
     rect(0, 0, w1 + 3, 9);
     color(C_STEEL);
     rect(0, 9, w1 + 3, 1);
-    color(step == 9 ? C_GOOD : C_TEXT);
+    color((step == 9 && g_world == 0) || step == 12 ? C_GOOD : C_TEXT);
     goal_line1(2, step);
     color(C_DIM);
     let w2: i64 = goal_line2(0 - 30, step);
@@ -227,7 +236,7 @@ fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
 }
 fn draw_marker() {
     let step: i64 = goal_step();
-    if (step == 9) { return; }
+    if ((step == 9 && g_world == 0) || step == 12) { return; }
     marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT);
     // your bundle: a second marker, in frost
     let b: i64 = nearest_bundle();

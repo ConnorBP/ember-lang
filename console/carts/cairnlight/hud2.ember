@@ -170,14 +170,37 @@ fn draw_play_hud() {
     draw_hotbar();
     draw_msg();
     if (g_banner_t > 0) { draw_finale(); }
+    if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }
     draw_save_corner();
 }
 fn draw_finale() {
     panel(10, 40, 140, 44);
-    ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
-    ctext(56, C_TEXT, "THREE ARE STILL COLD");
-    ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
-    ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
+    if (g_banner_k == 0) {
+        ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
+        ctext(56, C_TEXT, g_world == 0 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
+        ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
+        ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
+    } else if (g_banner_k == 4) {
+        ctext(46, C_FLAME, "THE GREAT CAIRN BURNS");
+        ctext(56, C_TEXT, "THE SKY GOES DARK");
+        ctext(66, C_DIM, "HOLD THE FLAME UNTIL DAWN");
+        ctext(75, C_DIM, "LAMPS KEEP THE RIMERS OFF");
+    } else {
+        ctext(46, C_GOOD, g_banner_k == 1 ? "THE FEN CAIRN BURNS" : (g_banner_k == 2 ? "THE TEETH CAIRN BURNS" : "THE RIME CAIRN BURNS"));
+        ctext(56, C_TEXT, cairns_lit_n() >= 4 ? "ALL FOUR BURN" : "THE FROST SHORTENS");
+        ctext(66, C_DIM, cairns_lit_n() >= 4 ? "CLIMB THE PEAK" : "THE COLD KEEPS OFF 24 BLOCKS");
+        ctext(75, C_DIM, "ANY BUTTON");
+    }
+}
+// the ending: the Great flame held until dawn
+fn draw_ending() {
+    panel(8, 30, 144, 76);
+    ctext(36, C_GOOD, "THE SUN HOLDS");
+    ctext(48, C_TEXT, "THE GREAT FLAME BURNT TO DAWN");
+    ctext(58, C_TEXT, "AND THE SKY WILL NOT FAIL NOW");
+    cursor(14, 72); color(C_DIM); text("DAYS "); num(day_index() + 1); text("  DEATHS "); num(g_deaths); text("  KILLS "); num(g_kills);
+    ctext(86, C_DIM, "THE ISLAND IS YOURS. KEEP BUILDING");
+    ctext(96, C_DIM, "ANY BUTTON");
 }
 
 // ---- in the world: your bundle and open doors ----

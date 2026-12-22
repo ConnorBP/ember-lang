@@ -1,0 +1,292 @@
+// CAIRNLIGHT - the five cairns (wide island). The first is the old rule (an emberstone in the bowl). The other three each ask a different thing, and
+// each has more than one answer:
+//   Fen    the bowl will not take a flame from wet hands. Cross the pool by a causeway or by draining it (break the sluice plug on the road
+//          side), or swim and wait to dry.
+//   Teeth  the wind on the Tooth blows a flame out unless the bowl has all four sides closed (two gaps to fill with blocks), or it is the calm
+//          hour of dawn. Climb by building up the neck.
+//   Rime   a spark needs steady hands: warmth above half. The lake is open water (swim it, or lay a causeway) until the Frost freezes it; thin
+//          ice cracks if you stand on it.
+//   Great  all four burning, then one emberstone: the sky goes dark and the flame has to be held until dawn. Rimers come for the flame. Lamps keep
+//          them off; a flame that takes too much goes out.
+// An emberstone placed in a bowl that will not take it waits there and catches the moment its rule holds.
+
+const M_CAIRN_FIRST: i64 = 25;
+const M_CAIRN_WET: i64 = 26;
+const M_CAIRN_WIND: i64 = 27;
+const M_CAIRN_COLD: i64 = 28;
+const M_CAIRN_GREAT: i64 = 29;
+const M_CAIRN_BURNS: i64 = 30;
+const M_NO_SLEEP: i64 = 31;
+const M_DRAIN: i64 = 32;
+const M_ICE: i64 = 33;
+const M_FLAME_OUT: i64 = 34;
+
+global g_cairns: i64 = 0;         // bit k: cairn k burns (0 meadow, 1 Fen, 2 Teeth, 3 Rime, 4 Great)
+global g_last: i64 = 0;           // 1 during the long night
+global g_last_day: i64 = 0;       // the day it began
+global g_flame: i64 = 0;          // the Great flame's strength, in points
+global g_won: i64 = 0;            // 1 once the Great Cairn has held until dawn
+global g_won_t: i64 = 0;          // ticks since the ending began (the screen)
+global g_banner_k: i64 = 0;       // which cairn's banner is up
+global g_drain: i64 = 0;          // 1 while the Fen pool drains
+global g_drain_i: i64 = 0;
+global g_ice_x: i64 = 0 - 1;      // the ice cell under your feet and how long you have stood on it
+global g_ice_z: i64 = 0;
+global g_ice_t: i64 = 0;
+global g_last_fails: i64 = 0;     // how often the Great flame has gone out
+global g_last_hit: i64 = 0;       // the most the flame has lost in one second (the tests read it)
+global g_cn_msg: i64 = 0;         // the last rule message shown, so a waiting stone says it once
+global g_next_last: i64 = 0;      // the next spawn try of the long night
+
+fn cairn_bx(k: i64) -> i64 { return CAIRN_X[k]; }
+fn cairn_by(k: i64) -> i64 { return CAIRN_GY[k] + 4; }
+fn cairn_bz(k: i64) -> i64 { return CAIRN_Z[k]; }
+fn cairn_lit(k: i64) -> bool { return ((g_cairns >> k) & 1) != 0; }
+fn cairns_lit_n() -> i64 { let mut n: i64 = 0; for (let mut k: i64 = 0; k < 4; k += 1) { if (cairn_lit(k)) { n += 1; } } return n; }
+// the bowl at a cell, or -1 (only on the wide island, and the first cairn of the small isle)
+fn cairn_k_at(x: i64, y: i64, z: i64) -> i64 {
+    if (g_world == 0) { return (x == CX && y == BOWL_Y && z == CZ) ? 0 : 0 - 1; }
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
+        if (x == CAIRN_X[k] && y == CAIRN_GY[k] + 4 && z == CAIRN_Z[k]) { return k; }
+    }
+    return 0 - 1;
+}
+fn calm_hour() -> bool { let t: i64 = g_time % DAY_TICKS; return t >= 40000; }
+// 0 when the bowl will take a flame now, else the message that says why not
+fn cairn_rule(k: i64) -> i64 {
+    if (k == 0) { return 0; }
+    if (!cairn_lit(0)) { return M_CAIRN_FIRST; }
+    if (k == 1) { if (g_wet != 0 || g_time < g_wet_until) { return M_CAIRN_WET; } return 0; }
+    if (k == 2) {
+        if (calm_hour()) { return 0; }
+        let bx: i64 = cairn_bx(2); let by: i64 = cairn_by(2); let bz: i64 = cairn_bz(2);
+        let mut closed: i64 = 0;
+        if (vox_get(bx - 1, by, bz) > 0) { closed += 1; }
+        if (vox_get(bx + 1, by, bz) > 0) { closed += 1; }
+        if (vox_get(bx, by, bz - 1) > 0) { closed += 1; }
+        if (vox_get(bx, by, bz + 1) > 0) { closed += 1; }
+        if (closed < 4) { return M_CAIRN_WIND; }
+        return 0;
+    }
+    if (k == 3) { if (g_warm < WARM_MAX / 2) { return M_CAIRN_COLD; } return 0; }
+    if ((g_cairns & 14) != 14) { return M_CAIRN_GREAT; }
+    if (g_last != 0 || g_won != 0) { return M_CAIRN_GREAT; }
+    return 0;
+}
+
+// a cairn catches
+fn cairn_light(k: i64) {
+    let bx: i64 = cairn_bx(k); let by: i64 = cairn_by(k); let bz: i64 = cairn_bz(k);
+    vox_set(bx, by, bz, B_FIRE);
+    g_cairns = g_cairns | (1 << k);
+    g_cn_msg = 0;
+    if (k == 0) { g_lit = 1; g_lit_t = 0; g_done = GOAL_ALL; }
+    g_banner_k = k;
+    g_banner_t = 420;
+    sfx_light();
+    music_lit();
+    save_soon();
+    if (k == 4) { begin_last(); }
+}
+// an emberstone was set in a bowl (or waits in one): light it if its rule holds
+fn cairn_try(k: i64, quiet: bool) -> bool {
+    let r: i64 = cairn_rule(k);
+    if (r == 0) { cairn_light(k); return true; }
+    if (!quiet && r != g_cn_msg) { say(r); g_cn_msg = r; }
+    return false;
+}
+fn cairn_placed(x: i64, y: i64, z: i64) {
+    let k: i64 = cairn_k_at(x, y, z);
+    if (k < 0) { return; }
+    g_cn_msg = 0;
+    if (g_world == 0 || k == 0) { if (cairn_lit(0) == false) { light_cairn(); g_cairns = g_cairns | 1; } return; }
+    cairn_try(k, false);
+}
+
+// the Great Cairn is lit: the sky goes dark and the night has to be held (dusk of the same day, or of the next)
+fn begin_last() {
+    g_last = 1;
+    g_flame = 60;
+    let t: i64 = g_time % DAY_TICKS;
+    let d: i64 = day_index();
+    g_last_day = t >= 28800 ? d + 1 : d;
+    g_time = g_last_day * DAY_TICKS + 27600;
+    g_wnext = g_time + 60;
+    g_next_last = g_time + 120;
+    g_banner_t = 480;
+    creatures_clear(true);
+}
+fn last_fail() {
+    g_last = 0;
+    g_last_fails += 1;
+    g_cairns = g_cairns & ~16;
+    vox_set(cairn_bx(4), cairn_by(4), cairn_bz(4), B_AIR);
+    g_time = (g_last_day + 1) * DAY_TICKS + 2400;
+    g_wnext = g_time + 60;
+    creatures_clear(true);
+    say(M_FLAME_OUT);
+    g_banner_t = 0;
+    save_soon();
+}
+fn last_win() {
+    g_last = 0;
+    g_won = 1;
+    g_won_t = 0;
+    g_banner_t = 0;
+    creatures_clear(true);
+    sfx_light();
+    music_lit();
+    save_soon();
+}
+
+// hostile creatures near the Great bowl (within 10 blocks: the flame's own light holds them off at about 8, so every one that gets that near drains it)
+fn rimers_at_flame() -> i64 {
+    let mut n: i64 = 0;
+    let bx: i64 = cairn_bx(4) * 256 + 128; let bz: i64 = cairn_bz(4) * 256 + 128;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] != 0 && hostile_kind(c_k[i])) {
+            let dx: i64 = c_x(i) - bx; let dz: i64 = c_z(i) - bz;
+            if (dx * dx + dz * dz < 2560 * 2560 && abs_i64(c_y(i) - CAIRN_GY[4] * 256) < 1500) { n += 1; }
+        }
+    }
+    return n;
+}
+// once a second during the long night
+fn last_second() {
+    let n: i64 = rimers_at_flame();
+    let loss: i64 = min_i64(n, 4);
+    g_last_hit = max_i64(g_last_hit, loss);
+    g_flame -= loss;
+    if (g_flame < 60 && loss == 0) { g_flame += 1; }
+    if (g_flame <= 0) { last_fail(); return; }
+    if (g_time % DAY_TICKS >= 40000 || day_index() > g_last_day) { last_win(); }
+}
+// the rimers of the long night come at the flame from every side
+fn last_spawn() {
+    if (g_time < g_next_last) { return; }
+    g_next_last = g_time + 90;
+    if (c_count(true) >= 8) { return; }
+    let elapsed: i64 = g_time - (g_last_day * DAY_TICKS + 27600);
+    let want: i64 = min_i64(8, 2 + elapsed / 1800);
+    if (c_count_kind(K_RIMER) >= want) { return; }
+    let a: i64 = rnd(4096);
+    let r: i64 = 18 + rnd(10);
+    let x: i64 = cairn_bx(4) + (icos(a) * r) / 16384;
+    let z: i64 = cairn_bz(4) + (isin(a) * r) / 16384;
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    let below: i64 = vox_get(x, y, z);
+    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return; }
+    let l: i64 = vox_light(x, y + 1, z);
+    if (l < 0 || (l & 15) >= LIGHT_SHY) { return; }
+    c_add(K_RIMER, x * 256 + 128, (y + 1) * 256, z * 256 + 128);
+}
+
+// ---- the Fen's pool ----
+const DRAIN_X0: i64 = 178;
+const DRAIN_Z0: i64 = 46;
+fn drain_start() { if (g_drain == 0 && g_world != 0) { g_drain = 1; g_drain_i = 0; say(M_DRAIN); } }
+// two columns of the pool's square a tick, water to air from the top down
+fn drain_tick() {
+    if (g_drain == 0) { return; }
+    for (let mut k: i64 = 0; k < 2; k += 1) {
+        let i: i64 = g_drain_i;
+        let x: i64 = DRAIN_X0 + (i % 36);
+        let z: i64 = DRAIN_Z0 + (i / 36);
+        for (let mut y: i64 = 15; y >= 9; y -= 1) { if (vox_get(x, y, z) == B_WATER) { vox_set(x, y, z, B_AIR); } }
+        g_drain_i += 1;
+        if (g_drain_i >= 36 * 36) { g_drain = 2; return; }
+    }
+}
+
+// ---- thin ice: a long stand on it cracks it ----
+fn ice_tick() {
+    let x: i64 = cx(g_px); let y: i64 = cx(g_py) - 1; let z: i64 = cx(g_pz);
+    if (g_ground != 0 && vox_get(x, y, z) == B_ICE) {
+        if (x == g_ice_x && z == g_ice_z) { g_ice_t += 1; } else { g_ice_x = x; g_ice_z = z; g_ice_t = 1; }
+        if (g_ice_t == 20) { say(M_ICE); }
+        if (g_ice_t >= 45) {
+            vox_set(x, y, z, B_WATER);
+            vox_set(x + 1, y, z, vox_get(x + 1, y, z) == B_ICE ? B_WATER : vox_get(x + 1, y, z));
+            vox_set(x, y, z + 1, vox_get(x, y, z + 1) == B_ICE ? B_WATER : vox_get(x, y, z + 1));
+            g_ice_t = 0; g_ice_x = 0 - 1;
+            sfx_hurt();
+        }
+    } else { g_ice_x = 0 - 1; g_ice_t = 0; }
+}
+
+fn cairn_msg_text(m: i64) -> i64 {
+    if (m == M_CAIRN_FIRST) { return text("THE FIRST CAIRN MUST BURN FIRST"); }
+    if (m == M_CAIRN_WET) { return text("WET HANDS: THE SPARK WILL NOT CATCH"); }
+    if (m == M_CAIRN_WIND) { return text("THE WIND TAKES IT. CLOSE ALL FOUR SIDES"); }
+    if (m == M_CAIRN_COLD) { return text("TOO COLD FOR A STEADY HAND. WARM UP"); }
+    if (m == M_CAIRN_GREAT) { return text("THE GREAT CAIRN WANTS ALL FOUR BURNING"); }
+    if (m == M_CAIRN_BURNS) { return text("THE CAIRN BURNS"); }
+    if (m == M_NO_SLEEP) { return text("NO SLEEP TONIGHT"); }
+    if (m == M_DRAIN) { return text("THE POOL DRAINS"); }
+    if (m == M_ICE) { return text("THE ICE IS CRACKING. MOVE"); }
+    if (m == M_FLAME_OUT) { return text("THE GREAT FLAME WENT OUT. TRY AGAIN"); }
+    return text("");
+}
+
+// every tick: the waiting stones, the long night, the drain, the ice
+fn cairns_tick() {
+    if (g_world == 0) { return; }
+    if (g_drain == 1) { drain_tick(); }
+    if (g_world == 1 || g_world == 2) { ice_tick(); }
+    if ((g_time % 20) == 3) {
+        for (let mut k: i64 = 1; k < NCAIRN; k += 1) {
+            if (!cairn_lit(k) && vox_get(cairn_bx(k), cairn_by(k), cairn_bz(k)) == B_STONE) { cairn_try(k, false); }
+        }
+    }
+    if (g_last != 0) {
+        last_spawn();
+        if ((g_time % 60) == 5) { last_second(); }
+    }
+    if (g_won != 0) { g_won_t += 1; }
+}
+
+// ---- the goal line of the wide island, after the first cairn ----
+// 9: light the other three  10: the Great Cairn  11: hold the long night  12: the sun holds
+fn wide_step() -> i64 {
+    if (g_won != 0) { return 12; }
+    if (g_last != 0) { return 11; }
+    if ((g_cairns & 14) != 14) { return 9; }
+    return 10;
+}
+// the nearest cairn still cold (of 1..3), or the Great one
+fn next_cairn() -> i64 {
+    if ((g_cairns & 14) == 14) { return 4; }
+    let mut best: i64 = 0 - 1;
+    let mut bd: i64 = 1000000000;
+    for (let mut k: i64 = 1; k < 4; k += 1) {
+        if (!cairn_lit(k)) {
+            let d: i64 = dist2d(g_px, g_pz, CAIRN_X[k] * 256, CAIRN_Z[k] * 256);
+            if (d < bd) { bd = d; best = k; }
+        }
+    }
+    return best;
+}
+
+fn reset_cairns() {
+    g_cairns = 0; g_last = 0; g_last_day = 0; g_flame = 0; g_won = 0; g_won_t = 0; g_banner_k = 0; g_drain = 0; g_drain_i = 0;
+    g_ice_x = 0 - 1; g_ice_t = 0; g_last_fails = 0; g_last_hit = 0; g_cn_msg = 0; g_next_last = 0;
+}
+// is a lit cairn within four blocks of a cell? it warms like a hearth
+fn cairn_warm_near(x: i64, z: i64) -> bool {
+    if (g_world == 0) { return g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4; }
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
+        if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 4 && abs_i64(z - CAIRN_Z[k]) <= 4) { return true; }
+    }
+    return false;
+}
+// a Rimer of the long night: far from you it goes for the flame, near you it fights you. true when this tick was spent
+fn last_think(i: i64) -> bool {
+    let dxp: i64 = g_px - c_x(i); let dzp: i64 = g_pz - c_z(i);
+    if (dxp * dxp + dzp * dzp < 8 * 256 * 8 * 256 && g_slept == 0) { return false; }
+    if (c_st[i] != 0) { return false; }
+    let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return true; } } else { c_a[i] = 0; }
+    c_walk(i, cairn_bx(4) * 256 + 128, cairn_bz(4) * 256 + 128, c_speed(K_RIMER), true);
+    c_step(i);
+    return true;
+}

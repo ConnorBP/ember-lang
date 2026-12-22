@@ -60,7 +60,7 @@ fn msg_text(m: i64) -> i64 {
     if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
     if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
     if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
-    return text("");
+    return cairn_msg_text(m);
 }
 
 // ---- the lit things ----
@@ -299,6 +299,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN && g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); g_f_a[i] = 0; g_f_k[i] = 0; }
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } }
+    if (id == B_SLUICE) { drain_start(); }
 }
 
 // ---- hearths, kilns, rushlights and lamps: lighting and feeding ----

@@ -31,7 +31,7 @@ fn goal_update() {
 
 // the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
 fn goal_step() -> i64 {
-    if (g_lit != 0) { return 9; }
+    if (g_lit != 0) { if (g_world != 0) { return wide_step(); } return 9; }
     if (day_index() == 0 && night_level() >= 2) {
         if ((g_done & 32) == 0) { return 5; }
         return 6;
@@ -45,16 +45,19 @@ fn goal_step() -> i64 {
 
 // the world position the marker points at (x, z), or -1 for none
 fn goal_tx(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_X[k] * 256 + 128; }
     if (step == 5 || step == 6) { return g_home != 0 ? g_home_x * 256 + 128 : 0 - 1; }
     if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }
     return CX * 256 + 128;
 }
 fn goal_tz(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_Z[k] * 256 + 128; }
     if (step == 5 || step == 6) { return g_home != 0 ? g_home_z * 256 + 128 : 0 - 1; }
     if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
     return CZ * 256 + 128;
 }
 fn goal_ty(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 : (CAIRN_GY[k] + 4) * 256 + 128; }
     if (step == 8) { return BOWL_Y * 256 + 128; }
     return GROUND * 256 + 128;
 }
@@ -81,6 +84,8 @@ fn vein_pick() -> i64 {
 fn light_cairn() {
     vox_set(CX, BOWL_Y, CZ, B_FIRE);
     g_lit = 1;
+    g_cairns = g_cairns | 1;
+    g_banner_k = 0;
     g_lit_t = 0;
     g_banner_t = 600;
     g_done = GOAL_ALL;

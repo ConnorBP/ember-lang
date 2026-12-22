@@ -158,6 +158,8 @@ fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
     return cell(x, y + 1, z);
 }
 fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
+// the other lit cairns keep the cold ones off their ground too
+fn near_lit_cairn(x: i64, z: i64) -> bool { for (let mut k: i64 = 1; k < 4; k += 1) { if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 24 && abs_i64(z - CAIRN_Z[k]) <= 24) { return true; } } return false; }
 fn c_spawn_cell(k: i64, c: i64) -> i64 {
     let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
     g_sp_n += 1;
@@ -191,7 +193,7 @@ fn spawn_tick() {
             if (c >= 0) {
                 let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
                 let l: i64 = vox_light(x, y, z);
-                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z)) {
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
                     c_spawn_cell(K_RIMER, c);
                     g_rim_used += 1;
                 }
@@ -415,6 +417,7 @@ fn think_tuft(i: i64) {
 fn think_rimer(i: i64) {
     // at dawn they crumble; held in light for two seconds they steam away
     if (night_level() < 3) { c_kill(i, false); return; }
+    if (g_last != 0 && last_think(i)) { return; }
     let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
     if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
     c_bite(i);

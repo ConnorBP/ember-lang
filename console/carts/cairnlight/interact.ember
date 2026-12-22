@@ -255,7 +255,7 @@ fn place_block() -> bool {
     g_lp_id = id; g_lp_x = x; g_lp_y = y; g_lp_z = z; g_lp_t = g_time;
     sfx_place();
     on_placed(id, x, y, z);
-    if (id == B_STONE && x == CX && y == BOWL_Y && z == CZ) { light_cairn(); }
+    if (id == B_STONE) { cairn_placed(x, y, z); }
     fall_check(x, y, z);
     return true;
 }

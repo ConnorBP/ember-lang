@@ -46,7 +46,7 @@ fn warmth_rate() -> i64 {
     if (g_wet == 2) { g_where = 3; return night ? 0 - 8 : 0 - 4; }
     let mut r: i64 = 0;
     g_where = 0;
-    let near_fire: bool = hearth_near(x, y, z, 4) || (g_lit != 0 && abs_i64(x - CX) <= 4 && abs_i64(z - CZ) <= 4);
+    let near_fire: bool = hearth_near(x, y, z, 4) || cairn_warm_near(x, z);
     let roof: bool = roof_over(x, y + 1, z);
     let lamp: i64 = vox_light(x, y + 1, z);
     if (near_fire) { g_where = 4; r = 12; }
@@ -249,7 +249,7 @@ fn die(why: i64) {
 }
 // at dawn, at the last hearth (or beside the first cairn), warm but not whole
 fn respawn() {
-    g_time = (day_index() + 1) * DAY_TICKS;
+    if (g_last == 0) { g_time = (day_index() + 1) * DAY_TICKS; }
     g_wnext = g_time + 60;
     g_warm = 8 * EMBER;
     g_bank = 0;
@@ -275,6 +275,7 @@ fn hostile_near(r: i64) -> bool {
     return creature_hostile_within(r * 256);
 }
 fn try_sleep(x: i64, y: i64, z: i64) {
+    if (g_last != 0) { say(M_NO_SLEEP); return; }
     if (night_level() < 8) { say(M_SLEEP_DAY); return; }
     if (!hearth_near(x, y, z, 4)) { say(M_SLEEP_HEARTH); return; }
     if (!roof_over(x, y, z)) { say(M_SLEEP_ROOF); return; }
