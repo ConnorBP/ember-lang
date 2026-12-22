@@ -2345,6 +2345,20 @@ static void sec_palette() {
             ec_tick(0);
             check(gi("g") == 77006, "(h) ... and Foo::stick, Foo::palette and the natives are all called (g = " + num(gi("g")) + ")");
             cold_start_defaults();
+            // a bare call made inside the namespace means the namespace's own function, as before these natives existed; the same bare
+            // call outside it is the native
+            const std::string in_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 7; }\n fn palette(a: i64) -> i64 { return 50; }\n"
+                " fn palette_fade(a: i64) -> i64 { return 300; }\n fn palette_set(a: i64) -> i64 { return 2000; }\n fn palette_ui(a: i64, b: i64, c: i64) -> i64 { return 10000; }\n"
+                " fn use() -> i64 { return stick(0, 0) + palette(1) + palette_fade(1) + palette_set(1) + palette_ui(1, 2, 3); }\n"
+                "}\n"
+                "global g: i64 = 0;\nglobal o: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::use(); o = stick(0, 0) * 100 + palette_ui(5) * 10 + palette(\"default\"); }\n";
+            check(load_raw(in_src, 1) >= 0, "(h) bare calls inside a namespace that defines all five names compile");
+            ec_tick(0);
+            check(gi("g") == 12357, "(h) ... and reach the namespace's own functions (g = " + num(gi("g")) + ")");
+            check(gi("o") == 51, "(h) ... while the same names outside it are the natives (o = " + num(gi("o")) + ")");
+            cold_start_defaults();
         }
         // identifiers of other kinds are untouched
         cold_start_defaults();
