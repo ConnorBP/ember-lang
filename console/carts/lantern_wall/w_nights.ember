@@ -174,10 +174,20 @@ fn w_brief_line(n: i64, l: i64) {
 
 // what the lost night teaches (one line, 36 characters at most), by the kind that leaked most
 fn w_lost_hint(k: i64) {
-    if (k == E_DUST) { text("DUSTLINGS WALKED IN: SLOW AND THIN"); }
-    else if (k == E_POT) { text("POTS HOP TRAPS: USE TOWERS FOR THEM"); }
-    else if (k == E_THIM) { text("THIMBLES SHRUG OFF 1 DAMAGE: UPGRADE"); }
-    else if (k == E_KITE) { text("KITES FLY OVER: ARCHERS AND NESTS"); }
-    else if (k == E_MOP) { text("MOP RAMS BASH HEDGES: BURN THEM FIRST"); }
-    else { text("THE RAM NEEDS BEAMS AND THORNS"); }
+    if (k == E_DUST) { text("DUSTLINGS WALKED IN."); }
+    else if (k == E_POT) { text("POTS HOP OVER TRAPS."); }
+    else if (k == E_THIM) { text("THIMBLES TURN 1 DAMAGE."); }
+    else if (k == E_KITE) { text("KITES FLEW OVER THE WALL."); }
+    else if (k == E_MOP) { text("MOP RAMS BASHED THROUGH."); }
+    else { text("THE RAM GOT THROUGH."); }
+}
+
+// what answers the kind that leaked most
+fn w_lost_tip(k: i64) {
+    if (k == E_DUST) { text("THIN THEM: MORE ARCHERS."); }
+    else if (k == E_POT) { text("TOWERS, NOT TRAPS ALONE."); }
+    else if (k == E_THIM) { text("UPGRADE OR USE BEAMS."); }
+    else if (k == E_KITE) { text("ARCHERS AND NESTS HIT."); }
+    else if (k == E_MOP) { text("BURN THEM BEFORE HEDGES."); }
+    else { text("BEAMS, CHIMES, THORNS."); }
 }
