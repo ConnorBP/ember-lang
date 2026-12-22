@@ -8,7 +8,10 @@
 const vm = require('vm');
 const fs = require('fs');
 
-function makeEnv() {
+// opts.noCancelAndHold: the params lack cancelAndHoldAtTime (Firefox); opts.keepLog: env.log keeps every line (the slide tests)
+function makeEnv(opts) {
+  const o = opts || {};
+  const logLines = [];
   let nid = 0;
   let h = 2166136261 >>> 0;     // FNV-1a 32 of every log line plus its LF
   let lines = 0;
@@ -16,13 +19,16 @@ function makeEnv() {
   const live = [];               // sources not yet ended, in creation order
   function put(line) {
     lines++;
+    if (o.keepLog) logLines.push(line);
     for (let i = 0; i < line.length; i++) { h ^= line.charCodeAt(i) & 255; h = Math.imul(h, 16777619) >>> 0; }
     h ^= 10; h = Math.imul(h, 16777619) >>> 0;
   }
   const r = (x) => typeof x === 'number' ? (Math.round(x * 1e9) / 1e9) : (x && x.__id ? '#' + x.__id : JSON.stringify(x));
   function param(owner, name, v0) {
     const p = { __id: owner.__id + '.' + name, _v: v0 };
-    for (const m of ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime', 'setTargetAtTime', 'cancelScheduledValues']) {
+    const methods = ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime', 'setTargetAtTime', 'cancelScheduledValues'];
+    if (!o.noCancelAndHold) methods.push('cancelAndHoldAtTime');
+    for (const m of methods) {
       p[m] = function () { put(p.__id + '.' + m + '(' + Array.from(arguments).map(r).join(',') + ')'); return p; };
     }
     Object.defineProperty(p, 'value', { get() { return p._v; }, set(v) { p._v = v; put(p.__id + '.value=' + r(v)); } });
@@ -107,6 +113,7 @@ function makeEnv() {
     get lines() { return lines; },
     get hash() { return h >>> 0; },
     get created() { return created; },
+    get log() { return logLines; },
     get liveCount() { return live.length; },
   };
   return env;

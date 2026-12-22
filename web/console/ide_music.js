@@ -167,7 +167,7 @@
       return -1;
     }
     function tuneText(t) {
-      var s = [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv].join('|');
+      var s = [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv, t.glide === undefined ? '' : t.glide].join('|');
       if (t.vary && t.vary.length) s += '|' + JSON.stringify(t.vary);
       if (t.sections && t.sections.length) s += '|' + JSON.stringify(t.sections);
       if (t.order && t.order.length) s += '|' + JSON.stringify(t.order);
@@ -281,6 +281,9 @@
     tonalRow.appendChild(modeGrp);
     ctl.tps = select(tonalRow, 'Tempo', tpsPairs);
     ctl.bars = select(tonalRow, 'Bars', barPairs);
+    ctl.glide = h('input'); ctl.glide.type = 'number'; ctl.glide.min = '0'; ctl.glide.max = '1000'; ctl.glide.step = '10'; ctl.glide.value = '60';
+    ctl.glide.setAttribute('aria-label', 'Glide, milliseconds a slide takes');
+    field(tonalRow, 'Glide ms', ctl.glide);
 
     var secRow = h('div', 'mk-row mk-sec-bar');
     structbar.appendChild(secRow);
@@ -322,7 +325,7 @@
     var toolBox = h('div', 'mk-toolbox'); toolBox.setAttribute('role', 'radiogroup'); toolBox.setAttribute('aria-label', 'Roll tool');
     toolRow.appendChild(h('span', 'mk-fl', 'Roll tool'));
     var toolIn = {};
-    [['note', 'Note'], ['hold', 'Hold'], ['erase', 'Erase']].forEach(function (p) {
+    [['note', 'Note'], ['hold', 'Hold'], ['erase', 'Erase'], ['slide', 'Slide']].forEach(function (p) {
       var l = h('label', 'mk-chk'), r = h('input');
       r.type = 'radio'; r.name = 'mk-tool-' + myId; r.value = p[0]; r.checked = p[0] === 'note';
       l.appendChild(r); l.appendChild(h('span', '', p[1]));
@@ -871,6 +874,7 @@
       ctl.mood.value = t.mood;
       ensureOption(ctl.tps, vt.tps, M.bpm(vt.tps) + ' bpm (' + vt.tps + ' ticks)');
       ctl.tps.value = String(vt.tps);
+      ctl.glide.value = String(vt.glide !== undefined ? vt.glide : (t.glide !== undefined ? t.glide : 60));
       var nb = vt.chords.length;
       ensureOption(ctl.bars, nb, String(nb));
       ctl.bars.value = String(nb);
@@ -1467,7 +1471,7 @@
       for (var s = 0; s < n; s++) {
         var ch = rowChar(rowText, s), v = isNote(ch);
         if (v !== null) { cur = v; run = 1; out.push({ v: v, onset: true }); }
-        else if (ch === '.' && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false }); }
+        else if ((ch === '.' || ch === '~') && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false, slur: ch === '~' }); }
         else { cur = null; run = 0; out.push(null); }
       }
       return out;
@@ -1477,7 +1481,7 @@
       for (var s = 0; s < 16; s++) {
         var ch = s < row16.length ? row16.charAt(s) : '.', v = isNote(ch);
         if (v !== null) { cur = v; run = 1; out.push({ v: v, onset: true }); }
-        else if (ch === '.' && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false }); }
+        else if ((ch === '.' || ch === '~') && cur !== null && run < 16) { run++; out.push({ v: cur, onset: false, slur: ch === '~' }); }
         else { cur = null; run = 0; out.push(null); }
       }
       return out;
@@ -1637,6 +1641,18 @@
         if (lc[s]) {
           if (isVaried(0, s)) drawGhost(s, LEAD_ROWS - 1 - lc[s].v);
           else drawCell(s, LEAD_ROWS - 1 - lc[s].v, 0, '', lc[s].onset, false);
+          if (lc[s].slur) {
+            // the slide connector (plan_MUSIC_SLIDE 6.2): from this '~' step to the centre of the next note, in the lead colour
+            var nx = lc[(s + 1) % n], nxStep = (s + 1) % n;
+            if (nx && nx.onset) {
+              // drawn as short rectangles along the line, the same calls every other cell uses
+              var x0 = LBL_W + s * cw + cw / 2, y0 = HDR_H + (LEAD_ROWS - 1 - lc[s].v) * rh + rh / 2;
+              var x1 = LBL_W + (nxStep * cw) + cw / 2 + (nxStep < s ? n * cw : 0), y1 = HDR_H + (LEAD_ROWS - 1 - nx.v) * rh + rh / 2;
+              var segs = Math.max(2, Math.ceil(Math.abs(x1 - x0) / 2));
+              cx.globalAlpha = 0.9; cx.fillStyle = laneColor(0);
+              for (var q = 0; q <= segs; q++) cx.fillRect(x0 + (x1 - x0) * q / segs - 1, y0 + (y1 - y0) * q / segs - 1, 2, 2);
+            }
+          }
         }
         if (bc[s]) {
           var br = bassRowOf(bc[s].v);
@@ -1697,7 +1713,7 @@
       var nb = bars(), where = 'bar ' + (Math.floor(step / 16) + 1) + ' step ' + (step % 16 + 1) + ', ', info = rowInfo(r), what;
       if (r < LEAD_ROWS) {
         var cc = leadCells()[step];
-        what = 'lead degree ' + info.deg + ' (' + noteName(info.deg) + '), ' + (cc && cc.v === info.deg ? (cc.onset ? 'note' : 'hold') : 'empty');
+        what = 'lead degree ' + info.deg + ' (' + noteName(info.deg) + '), ' + (cc && cc.v === info.deg ? (cc.onset ? 'note' : (cc.slur ? 'slide into the next note' : 'hold')) : 'empty');
       } else if (info.name === 'bass') {
         var bb = bassCells()[step];
         what = 'bass ' + BASS_NAMES[info.val] + ', ' + (bb && bb.v === info.val ? (bb.onset ? BASS_NAMES[bb.v] + ' note' : 'hold') : 'empty');
@@ -1813,6 +1829,7 @@
       else if (k === '1') { tool = 'note'; toolIn.note.checked = true; }
       else if (k === '2') { tool = 'hold'; toolIn.hold.checked = true; }
       else if (k === '3') { tool = 'erase'; toolIn.erase.checked = true; }
+      else if (k === '4') { tool = 'slide'; toolIn.slide.checked = true; }
       else handled = false;
       if (handled) ev.preventDefault();
     });
@@ -2083,6 +2100,12 @@
     ['key', 'mode', 'tps', 'lw'].forEach(function (n) { on(ctl[n], 'change', function () { onRevoice(n); }); });
     on(ctl.lv, 'input', function () { ctl.lvOut.textContent = ctl.lv.value; });
     on(ctl.lv, 'change', function () { onRevoice('lv'); });
+    on(ctl.glide, 'change', function () {
+      var g = Math.max(0, Math.min(1000, Math.round(+ctl.glide.value || 0)));
+      ctl.glide.value = String(g);
+      customPreset();
+      commitSec(M.revoice(curView(), { glide: g }));
+    });
     ['mood', 'bars', 'drums', 'arp'].forEach(function (n) { on(ctl[n], 'change', function () { customPreset(); generate(); }); });
     on(ctl.trDown, 'click', function () { transposeBy(-1); });
     on(ctl.trUp, 'click', function () { transposeBy(1); });

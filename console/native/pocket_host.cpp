@@ -6,13 +6,18 @@
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
 #include "display_core.hpp"
+#include "input_script.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
+#include "pocket_backend.hpp"
+#include "pocket_jit_guard.hpp"
+#include "pocket_perf.hpp"
 #include "save_format.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <cerrno>
 #include <climits>
@@ -51,6 +56,8 @@ void install_signal_handlers() {
     std::signal(SIGINT, handle_termination_signal);
     std::signal(SIGTERM, handle_termination_signal);
 #endif
+    // A fatal signal while a JIT cart is armed leaves a crash record (pocket_jit_guard.hpp).
+    install_crash_handler();
 }
 
 
@@ -66,7 +73,7 @@ void print_usage(const char* argv0) {
         "  --headless           Run without SDL2 display/audio\n"
         "  --ticks N            Number of 60Hz ticks to run (default: 120 in --headless; unlimited in SDL2)\n"
         "  --seed N             Deterministic RNG seed\n"
-        "  --input SPEC         Scripted input schedule: \"t:mask,t:mask,...\"\n"
+        "  --input SPEC         Scripted input schedule: \"t:mask[:lx:ly:rx:ry],...\" (mask bits 0..13, axes -127..127)\n"
         "  --dump-ppm PATH      Write final framebuffer as a P6 PPM image\n"
         "  --width W            Window width in pixels (default: 640)\n"
         "  --height H           Window height in pixels (default: 480)\n"
@@ -81,6 +88,10 @@ void print_usage(const char* argv0) {
         "  --dump-window-ppm PATH  Write the composed window (border + screen) as a P6 PPM and print a WINDOW line\n"
         "  --fit                Use full aspect-preserving letterbox scaling instead of integer scaling\n"
         "  --no-audio           Disable audio output\n"
+        "  --interp             Run every cart on the interpreter (env EMBER_POCKET_INTERP=1). Default: the native JIT, except community\n"
+        "                       Market carts and carts quarantined after JIT crashes (saves dir: jit_quarantine.txt)\n"
+        "  --jit-retry          Ignore the JIT quarantine\n"
+        "  (env)                EMBER_POCKET_PERF=1 prints PERF (per second) and PERF_SUMMARY (per minute and at exit) lines on stderr\n"
         "  (env)                EMBER_POCKET_EVEN_AUDIO=0 starts notes at the next audio callback instead of at their tick time\n"
         "  (env)                EMBER_POCKET_AUDIO_RATE=auto|32000..96000 sets the synth rate (default: the audio device's own rate, else 48000)\n"
         "  --quiet              Suppress non-error log output\n"
@@ -101,26 +112,8 @@ bool parse_int_arg(const char* s, int& out) {
     return true;
 }
 
-bool parse_input_spec(const std::string& spec, std::map<int, int>& out) {
-    out.clear();
-    if (spec.empty() || spec == "none") return true;
-    size_t i = 0;
-    while (i < spec.size()) {
-        size_t comma = spec.find(',', i);
-        if (comma == std::string::npos) comma = spec.size();
-        std::string item = spec.substr(i, comma - i);
-        size_t colon = item.find(':');
-        if (colon == std::string::npos) return false;
-        int tick = 0, mask = 0;
-        if (!parse_int_arg(item.substr(0, colon).c_str(), tick) ||
-            !parse_int_arg(item.substr(colon + 1).c_str(), mask) ||
-            tick < 0) {
-            return false;
-        }
-        out[tick] = mask;
-        i = comma + 1;
-    }
-    return true;
+bool parse_input_spec(const std::string& spec, std::map<int, ember::console::ScriptFrame>& out) {
+    return ember::console::parse_input_list(spec, &out);
 }
 
 bool is_safe_cart_name(const std::string& name) {
@@ -337,6 +330,7 @@ bool find_scripts_dir_file(const std::string& scripts_dir, const std::string& na
                 out.is_bootloader = (name == "launcher" || name == "bootloader");
                 out.from_disk_override = out.is_bootloader;
                 out.is_official_market = ember::linux_market::is_market_cart_official(root, name);
+                out.market_record = market_record_for(root, name);   // offline: the JIT trust rule needs no MarketHost
                 out.override_dir = root.string();
                 out.override_path = canon.string();
                 out.script_path = canon.string();
@@ -379,6 +373,17 @@ bool resolve_bootloader_cart(const std::string& scripts_dir, const std::string& 
             std::error_code ec;
             const fs::path wd = bootloader_watchdog_path(cand.override_dir);
             if (fs::exists(wd, ec) && !ec) {
+                // A crash WITH THE JIT is not proof the override is bad: the JIT guard knows this candidate's last load died
+                // on the JIT, so it loads once on the interpreter and is only quarantined if that crashes too. (Not with
+                // --jit-retry: choose_backend then never consumes interp_once, so the forgiven load would be on the JIT again
+                // and a deterministic JIT crash would loop at every boot instead of reaching the embedded launcher.)
+                JitGuard* g = backend_policy().guard;
+                if (g && !backend_policy().jit_retry && !g->interp_once_key().empty() && g->interp_once_key() == jit_key(cand.id, cand.src)) {
+                    std::error_code rm;
+                    fs::remove(wd, rm);
+                    out = std::move(cand);
+                    return true;
+                }
                 quarantine_bootloader_override(cand.override_dir, cand.override_path, quiet);
                 break;
             }
@@ -490,7 +495,22 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ec_lb_clear_cart();
     }
     load_cart_saves(saves_dir, cart);
+    // The one choke point where the backend is chosen (ec_set_backend is sticky, so a community cart's interpreter choice must
+    // not leak into the next load): every first boot, launch, menu return, bootloader reload and trap fallback comes through here.
+    BackendPolicy& policy = backend_policy();
+    if (policy.guard) policy.guard->disarm();   // a clean switch from the previous cart
+    const BackendChoice choice = choose_backend(cart, policy);
+    ec_set_backend(choice.jit ? 0 : 1);
+    if (choice.jit && policy.guard) policy.guard->arm(jit_key(cart.id, cart.src));
     const int rc = ec_load(len, 1);  // FORCE_COLD
+    // rc == -1 (compile error): ec_stat(16) still describes the OLD module, so it must not be consulted; a fallback to the
+    // interpreter is not a JIT run either.
+    if (policy.guard && (rc == -1 || ec_stat(16) == 0)) policy.guard->disarm();
+    if (rc != -1 && !quiet) {
+        if (ec_stat(16) != 0) std::fprintf(stderr, "backend: jit-%s\n", ec_stat(16) == 2 ? "arm64" : "x64");
+        else std::fprintf(stderr, "backend: interpreter (%s)\n",
+                          !choice.reason.empty() ? choice.reason.c_str() : ec_backend_reason());
+    }
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
                      cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
@@ -674,7 +694,7 @@ bool parse_pointer_script(const std::string& spec, std::vector<PointerEvent>& ou
 }
 
 int run_headless(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input_spec(opt.input_spec, script)) {
         std::fprintf(stderr, "error: invalid --input specification '%s'\n", opt.input_spec.c_str());
         return 2;
@@ -691,14 +711,24 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
     ember::shell::PointerSet pointers;
     size_t next_pointer_event = 0;
 
-    int held_buttons = 0;   // persistent --input state only; pointer bits never go in here
+    ember::console::ScriptFrame held;   // persistent --input state only; pointer bits never go in here
     int tick_buttons = 0;   // what the last tick actually saw (input | pointers)
     int launch_count = 0;
     int completed_ticks = 0;
 
+    // EMBER_POCKET_PERF=1: PERF per wall second of this loop and PERF_SUMMARY per minute and at exit, on stderr (draw/present 0, one step a frame).
+    const char* perf_env = std::getenv("EMBER_POCKET_PERF");
+    const bool perf_on = perf_env && std::strcmp(perf_env, "1") == 0;
+    PerfStats perf;
+    int perf_sec = 0;
+    auto perf_now_ms = []() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    double perf_last_ms = perf_now_ms();
+
     for (int t = 0; t < opt.ticks && !g_quit_requested; ++t) {
         auto it = script.find(t);
-        if (it != script.end()) held_buttons = it->second;
+        if (it != script.end()) held = it->second;
 
         for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= t; ++next_pointer_event) {
             const PointerEvent& pe = pointer_events[next_pointer_event];
@@ -706,9 +736,21 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             else if (pe.kind == 'm') pointers.move(ptr_layout, -1, pe.x, pe.y);
             else pointers.up(-1);
         }
-        tick_buttons = held_buttons | pointers.game_bits() | pointers.take_latched();
+        tick_buttons = held.mask | pointers.game_bits() | pointers.take_latched();
 
-        const int trc = ec_tick(tick_buttons);
+        const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
+        const int trc = ec_tick_ex(tick_buttons, held.axes[0], held.axes[1], held.axes[2], held.axes[3]);
+        if (perf_on) {
+            const double t1 = perf_now_ms();
+            perf.add_tick(t1 - perf_t0, ec_stat(1));
+            perf.add_frame(1, 0.0, 0.0);
+            if (t1 - perf_last_ms >= 1000.0) {
+                perf_last_ms = t1;
+                ++perf_sec;
+                std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, 0.0, perf_backend_name(ec_stat(16))).c_str());
+                if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());   // bounds window_ms
+            }
+        }
         flush_console_log(opt.quiet);
         if (ec_saves_dirty()) {
             save_cart_saves(opt.saves_dir, current);
@@ -729,8 +771,9 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             std::fprintf(stderr, "error: trap at tick %d in cart '%s': %.*s\n",
                          t, current.id.c_str(), ec_diag_len(), ec_diag_ptr());
             return 70;
-        } else if (watchdog_armed) {
-            clear_bootloader_watchdog(current, watchdog_armed);
+        } else {
+            jit_guard().tick_clean();   // only a tick that returned 0 counts toward the 300 clean ticks
+            if (watchdog_armed) clear_bootloader_watchdog(current, watchdog_armed);
         }
 
         market.poll();
@@ -769,6 +812,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         completed_ticks = t + 1;
     }
 
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
     if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
@@ -919,6 +963,10 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.fit_scale = true;
         } else if (a == "--no-audio") {
             opt.no_audio = true;
+        } else if (a == "--interp") {
+            opt.interp = true;
+        } else if (a == "--jit-retry") {
+            opt.jit_retry = true;
         } else if (a == "--quiet") {
             opt.quiet = true;
         } else {
@@ -957,6 +1005,26 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     }
 
     if (opt.saves_dir.empty()) opt.saves_dir = default_saves_dir();
+
+    // The backend policy (pocket_backend.hpp): the JIT by default; --interp or EMBER_POCKET_INTERP=1 forces the interpreter.
+    BackendPolicy& policy = backend_policy();
+    policy = BackendPolicy{};
+    if (opt.interp) {
+        policy.force_interp = true;
+        policy.force_reason = "--interp";
+    } else if (const char* env_interp = std::getenv("EMBER_POCKET_INTERP")) {
+        const std::string v = env_interp;
+        if (v == "1") {
+            policy.force_interp = true;
+            policy.force_reason = "EMBER_POCKET_INTERP=1";
+        } else if (!v.empty() && v != "0") {
+            std::fprintf(stderr, "warning: ignoring EMBER_POCKET_INTERP='%s' (expected 0 or 1)\n", env_interp);
+        }
+    }
+    policy.jit_retry = opt.jit_retry;
+    jit_guard().init(opt.saves_dir);
+    policy.guard = &jit_guard();
+    JitGuard::Scope guard_scope(jit_guard());   // every return of pocket_main clears the marker (a cart trap or a compile error is not a crash)
 
     ec_set_seed(opt.seed);
 
@@ -998,6 +1066,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         }
     }
 
+    policy.scripts_dir = opt.scripts_dir;
+    policy.market_install_dir = market.install_dir();
     CartSource initial;
     if (!resolve_cart_request(opt.cart_id, opt.scripts_dir, market.install_dir(), initial, opt.quiet)) {
         std::fprintf(stderr, "error: could not resolve cart '%s'\n",

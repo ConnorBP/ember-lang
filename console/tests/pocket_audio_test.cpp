@@ -5,6 +5,7 @@
 #include "pocket_audio.hpp"
 #include "audio_dsp_test.hpp"      // unit tests of the web-parity DSP (biquad, noise, band-limiting, envelope, compressor)
 #include "audio_parity_test.hpp"   // native-vs-web A/B against Chromium-derived reference numbers
+#include "slide_audio_test.hpp"    // the legato lead: HOLD and SLIDE records (plan_MUSIC_SLIDE T8)
 
 #include <algorithm>
 #include <cmath>
@@ -486,6 +487,7 @@ int main() {
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);
     g_fail += audioparity::run_parity_tests_all();
+    for (int sr : {44100, 48000, 32000}) g_fail += slidetest::run_slide_tests(sr);
 
     std::printf(g_fail ? "pocket_audio_test: %d FAILED\n" : "pocket_audio_test: ok\n", g_fail);
     return g_fail ? 1 : 0;

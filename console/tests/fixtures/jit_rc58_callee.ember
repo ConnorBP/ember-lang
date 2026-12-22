@@ -1,0 +1,15 @@
+// RC58 through a callee: the trap must name rect at the rect line, not the caller's next budget check. Run with a
+// tick budget of 1000 (a full-screen rect charges more than that).
+fn draw() {
+    rect(0, 0, 160, 144);
+}
+
+@on_tick
+fn tick() {
+    draw();
+    let mut i: i64 = 0;
+    while (i < 10) {
+        pset(i, i, 3);
+        i = i + 1;
+    }
+}
