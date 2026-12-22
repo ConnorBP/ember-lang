@@ -842,3 +842,11 @@ outlives its plugin, live-object counts) and the safety stage with controls.
    macOS frees closed window objects late, so the byte-count check is informational there and the exact object counts (live views and native windows) decide.
 4. Windows: `WM_MOUSELEAVE` arrives at once when a test sends a move without the real pointer there; the key-over-the-window rule is correct, the test sends the move
    last.
+
+**Outside checks, result (CI run 51126626896, merged with the final filters from master).**
+Steinberg's validator (built from the SDK submodule on the runner, it only tests our file): 47 passed, 0 failed on Linux and on Windows. Its first run found two real defects,
+both fixed: `IProcessContextRequirements` was missing (mandatory since VST3 3.7) and the single-file Windows form is reported as "invalid bundle structure", so Windows now
+ships the bundle folder `Cinderbox.vst3\Contents\x86_64-win\Cinderbox.vst3`; it also tried sample rates of 1234 Hz and 1.2 MHz, which were refused, and every rate from 100 Hz to
+100 MHz is now accepted. pluginval at strictness 5 (downloaded on the runner): SUCCESS on Windows and macOS arm64. The IIDs written from memory (IPlugView, IPlugFrame,
+IProcessContextRequirements, content scale) are therefore confirmed by two independent hosts. Output of each filter through the plugin, limiter off, is bit-identical to the
+script on the JIT on each system, and the eight output hashes (four filters, Eco and Good) are the same on Linux x64, Windows x64 and macOS arm64, and under wine for the Windows build.
