@@ -2707,6 +2707,29 @@ The user asked for "a splash screen for the ember cart like the other games have
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
 
+## Faster Web Runtime: Compiled Carts, GPU Drawing, a Worker, Loading and SIMD (user-requested 2026-12-22)
+
+The user, 2026-12-22: "What can we do to optimize our web runtime?", then, to the five steps below: "Hell yes. Add all of those to our todo".
+
+**Measured** (2026-12-22, `tools/perf/web_perf.cjs` under node 22 on the development PC at load average 24, so the absolute times are high; the native column is `console_run --backend jit --timing` on the same PC, mean):
+
+| Cart | Web tick, p50 | Web tick, p99 | Native JIT tick, mean | Load |
+|---|---|---|---|---|
+| Ridge Run | 7.14 ms | 14.51 ms | 0.16 ms | 483 ms |
+| Mosskeep | 2.78 ms | 6.87 ms | 0.34 ms | 376 ms |
+| Cinder Run | 2.58 ms | 4.46 ms | 0.11 ms | 118 ms |
+| Steamworks | 2.45 ms | 10.60 ms | 0.09 ms | 183 ms |
+
+The web runs carts on the ThinIR interpreter. The module is 4.4 MB (1.35 MB gzipped) and starts in 60 ms. A phone is slower than this PC and has not been measured.
+
+1. **W-RUN-1, compiled carts.** Carts on the Ember-to-WebAssembly backend (`docs/planning/plan_WASM_BACKEND.md` section 6, on `feat/wasm-backend` until it merges). A cart starts on the interpreter, compiles in the background, and switches at a tick boundary. Needs the operations carts use beyond the filters' set: the remaining integer operations, `CopyBytes`, `MakeSlice`, `StringDecrypt`, and slices as arguments. Units, traps, frame hashes and saves must equal the interpreter's on every cart (`cart_cmp.sh` gains a wasm backend). Community carts stay on the interpreter until the differential fuzzer has run clean; the wasm2js page keeps the interpreter. Done when: every bundled cart matches, and the table above is re-measured. Starts when `feat/wasm-backend` merges.
+2. **W-RUN-2, drawing on the GPU.** The `@shader` system (WebGL2, `feat/gpu-shaders`) and the cheaper screen look (`feat/cheaper-look`), both shared with the handheld and already in progress. Done when: both are merged and measured in a desktop browser and on a phone.
+3. **W-RUN-3, the console off the main thread.** Run the module in a Web Worker and draw through an `OffscreenCanvas`, so that the IDE and the page cannot make a game hitch. Input, saves, audio records and the IDE's debugger views cross by message. Where `OffscreenCanvas` or WebGL in a worker is missing, today's path stays. Settle first: input latency, and what the audio scheduler needs. Done when: a busy page no longer drops game frames, with no added input lag that a player notices.
+4. **W-RUN-4, faster loading.** Keep compiled carts between visits (keyed by source hash and module version), load the IDE, docs and Music tool only when they are opened, and shrink the module (what the player never uses, compression, streaming compilation, which the single-file build prevents today). Done when: a returning player's cart load and the first visit's download are both measured and clearly smaller.
+5. **W-RUN-5, SIMD drawing.** `cls`, `rect`, `spr`, `text` and the light plane with WebAssembly SIMD, with a scalar build for browsers without it. The frames and unit counts stay identical. Measure first: with W-RUN-1 and W-RUN-2 done, this may matter only to carts that draw a lot.
+
+**Order:** 1 first, because it speeds up every cart. 2 runs alongside. Then 3, 4 and 5, each after a fresh measurement.
+
 ## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
 
 The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
