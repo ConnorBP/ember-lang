@@ -129,7 +129,7 @@ const BASH_CD: i64 = 30;
 const SIEGE_SPAWN_T: i64 = 300;
 
 // per kind of enemy: index 0 unused
-const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 160];
+const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];
 const EN_SPD: i64[7] = [0, 128, 256, 102, 192, 90, 77];
 const EN_GOLD: i64[7] = [0, 3, 4, 8, 4, 12, 50];
 const EN_LEAK: i64[7] = [0, 1, 1, 2, 1, 3, 10];
@@ -2220,15 +2220,15 @@ fn w_night7() {
 
 // night 8: the Siege Ram and its escorts
 fn w_night8() {
-    ws(1, 60, 0, E_DUST, 13, 22);
-    ws(1, 60, 1, E_POT, 10, 25);
-    ws(2, 700, 0, E_KITE, 10, 20);
-    ws(2, 700, 1, E_KITE, 10, 20);
-    ws(3, 1400, 1, E_THIM, 6, 45);
-    ws(3, 1400, 0, E_MOP, 3, 81);
+    ws(1, 60, 0, E_DUST, 10, 26);
+    ws(1, 60, 1, E_POT, 8, 30);
+    ws(2, 700, 0, E_KITE, 8, 24);
+    ws(2, 700, 1, E_KITE, 8, 24);
+    ws(3, 1400, 1, E_THIM, 5, 54);
+    ws(3, 1400, 0, E_MOP, 2, 97);
     ws(4, 2300, 0, E_SIEGE, 1, 45);
-    ws(4, 2300, 1, E_THIM, 5, 68);
-    ws(4, 3000, 0, E_KITE, 10, 18);
+    ws(4, 2300, 1, E_THIM, 4, 82);
+    ws(4, 3000, 0, E_KITE, 8, 22);
 }
 
 // ---- the cards (4 lines of at most 36 characters) ----
@@ -2649,7 +2649,7 @@ fn w_beam_len(c: i64) -> i64 {
 
 fn w_fire_glow(e: i64[], c: i64) {
     let lv: i64 = g_w_lvl[c];
-    g_w_cd[c] = (lv == 3) ? 5 : 8;
+    g_w_cd[c] = (lv == 3) ? 9 : 14;
     let a: i64 = g_w_aim[c];
     let dxs: i64 = (a == 1) ? 1 : ((a == 3) ? -1 : 0);
     let dys: i64 = (a == 2) ? 1 : ((a == 0) ? -1 : 0);

@@ -115,7 +115,7 @@ const BASH_CD: i64 = 30;
 const SIEGE_SPAWN_T: i64 = 300;
 
 // per kind of enemy: index 0 unused
-const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 160];
+const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];
 const EN_SPD: i64[7] = [0, 128, 256, 102, 192, 90, 77];
 const EN_GOLD: i64[7] = [0, 3, 4, 8, 4, 12, 50];
 const EN_LEAK: i64[7] = [0, 1, 1, 2, 1, 3, 10];

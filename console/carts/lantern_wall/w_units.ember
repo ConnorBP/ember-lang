@@ -349,7 +349,7 @@ fn w_beam_len(c: i64) -> i64 {
 
 fn w_fire_glow(e: i64[], c: i64) {
     let lv: i64 = g_w_lvl[c];
-    g_w_cd[c] = (lv == 3) ? 5 : 8;
+    g_w_cd[c] = (lv == 3) ? 9 : 14;
     let a: i64 = g_w_aim[c];
     let dxs: i64 = (a == 1) ? 1 : ((a == 3) ? -1 : 0);
     let dys: i64 = (a == 2) ? 1 : ((a == 0) ? -1 : 0);
