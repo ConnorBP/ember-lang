@@ -285,31 +285,46 @@ jobs:
       - name: Fuzz Docs Insert
         run: node console/tests/docs_insert_fuzz_test.cjs . web/console/ember_console.js
 
-  # ---- Ember Pocket: the ROMI'S CASTLE wing tests ----
-  # romis_castle_test.cjs (the shared core) runs in tools/check_console_web.sh with ROMI_GATE=1 (its long controls left out) and whole here; the five wing tests
-  # (the hub in parts a..o and the sweep cells s0..s5, keys, wall, flight, finale) run here, in parallel and in default mode, so the gate's wall time does not grow with them
-  # (plan_ROMIS_CASTLE 8.9). Node only: the committed web/console/ember_console.js is the module. Each step that
-  # adds a wing test file adds it to the list below.
+  # ---- Ember Pocket: the ROMI'S CASTLE tests ----
+  # romis_castle_test.cjs (the shared core) runs in tools/check_console_web.sh with ROMI_GATE=1 (its long controls left out) and whole here. The Castle's other tests (the hub in
+  # parts a..o and the sweep cells s0..s5, the edge sweep in parts a..d plus its foes and glide modes, the stone test in parts a..d, keys, door, exits) run here in default mode,
+  # in parallel inside a job. The whole list takes about 29 minutes on the 4 cores of a runner (plan_ROMIS_CASTLE 8.9), against the 30-minute limit, so the list is split into
+  # three jobs of about ten minutes (each part is a name of the form <test>:<part>; "core" is romis_castle_test.cjs, the others romis_castle_<test>_test.cjs). Node only: the
+  # committed web/console/ember_console.js is the module. A new Romi test file or part is added to one of the three lists below.
   console-romis-castle:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: one
+            tests: "core hub:a hub:b hub:c hub:d hub:e hub:f"
+          - group: two
+            tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o"
+          - group: three
+            tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys door exits edges:a edges:b edges:c edges:d edges:foes edges:glide stone:a stone:b stone:c stone:d"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: Run the Castle tests in parallel
+        env:
+          ROMI_TESTS: ${{ matrix.tests }}
         run: |
           mkdir -p "$RUNNER_TEMP/romis"
           pids=""
           # core = the whole shared core test (the gate runs it with ROMI_GATE=1, which leaves out three long controls); hub:a..hub:o and hub:s0..hub:s5 are the parts
           # of the hub test (plan 8.9 splits a default run over 90 s): a..k are the model, graph, route, control, guard and walker parts, s0..s5 the first six lag/offset sweep cells (full mode has 80)
-          for t in core hub:a hub:b hub:c hub:d hub:e hub:f hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys wall flight finale; do
+          for t in $ROMI_TESTS; do
             n="${t%%:*}"; part="${t#*:}"
             if [ "$n" = core ]; then f="console/tests/romis_castle_test.cjs"; else f="console/tests/romis_castle_${n}_test.cjs"; fi
             if [ -f "$f" ]; then
               ROMI_HUB_PART="$part" node "$f" . web/console/ember_console.js > "$RUNNER_TEMP/romis/${t/:/_}.log" 2>&1 &
               pids="$pids $!:${t/:/_}"
+            else
+              echo "::error::romis_castle ${t}: $f does not exist"; exit 1
             fi
           done
           rc=0

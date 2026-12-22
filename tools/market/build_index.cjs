@@ -24,7 +24,7 @@ const SHIPPED_CART_META = {
   tidewatch: { title: 'Tidewatch', tag: 'RPG', summary: 'Tend the coastal lighthouse and guide ships through squalls.' },
   sunward: { title: 'Sunward', tag: 'TACTICS', summary: 'Turn-based citadel tactics across sunlit grids and elevation.' },
   updraft: { title: 'Updraft', tag: 'ARCADE', summary: 'Bounce a living cinder up an endless chimney flue.' },
-  romis_castle: { title: 'Romi\'s Castle', tag: 'ADVENTURE', summary: 'Wake a sleeping castle as Romi, a lantern-keeper fairy: a platformer hub with a key-lane rhythm hall, a defence wing and a flight wing.' },
+  romis_castle: { title: 'Romi\'s Castle', tag: 'ADVENTURE', summary: 'Wake a sleeping castle as Romi, a lantern-keeper fairy: explore its rooms, win back the wing gifts, find the starmotes and a key. The first of four Romi tales.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

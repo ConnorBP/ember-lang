@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// romis_castle_exits_user.cjs <REPO> [module.js]
+// romis_castle_exits_test.cjs <REPO> [module.js]
 // The user's case (playtest 3: "the top exit kills me"): boot with the user's own save slots, CONTINUE, then every vertical crossing class of every built
 // room (walk, jump, tap, late steer, run-up, drop and flutter patterns, west, east and straight up, from every foothold), foes in, at ONE heart,
 // with the pattern's buttons held 180 ticks after the flip. Checks:
@@ -8,7 +8,7 @@
 //   3. control: the same H1-up classes on a bundle with ENTRY_AIR set to 30 and the first-landing grace removed lose a heart in at least 20 classes
 //      (42 were measured on the baseline), so the checks above fail on the old behaviour;
 //   4. information: every remaining loss by edge, room, cause (thorns or foe kind), ticks after the flip and ticks since landing.
-// ASCII only. Prints "romis_castle_exits_user: PASS".
+// ASCII only. Prints "romis_castle_exits_test: PASS".
 'use strict';
 // the user's case (playtest 3): boot with the user's own save slots, CONTINUE, then every vertical edge crossed with jump/flutter/glide patterns
 // and held directions, foes in, at 1 heart and at full. Reports deaths, hearts lost after the flip and what hurt.
@@ -172,7 +172,7 @@ async function main() {
   }
   for (const k of Object.keys(info)) { const e = info[k]; console.log('   ' + k + ': ' + e.n + ' cases, ' + e.tmin + '..' + e.tmax + ' ticks after the flip, ' + (e.lmax >= 0 ? e.lmin + '..' + e.lmax : 'in the air') + ' since landing'); }
   console.log(checks + ' checks, ' + failures + ' failed');
-  console.log(failures ? 'romis_castle_exits_user: FAIL' : 'romis_castle_exits_user: PASS');
+  console.log(failures ? 'romis_castle_exits_test: FAIL' : 'romis_castle_exits_test: PASS');
   process.exit(failures ? 1 : 0);
 }
 main().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });
