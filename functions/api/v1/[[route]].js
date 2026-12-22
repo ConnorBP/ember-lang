@@ -40,7 +40,7 @@ const EMBER_KEYWORDS = new Set([
 const EMBER_NATIVES = new Set([
   'cls', 'pix', 'rect', 'rectf', 'line', 'circ', 'circf', 'tri', 'trif',
   'spr', 'sspr', 'text', 'cursor', 'color', 'pal', 'palt', 'clip', 'camera',
-  'btn', 'btnp', 'btnr', 'mouse_x', 'mouse_y', 'mouse_btn',
+  'btn', 'btnp', 'btnr', 'stick', 'mouse_x', 'mouse_y', 'mouse_btn',
   'beep', 'tone', 'voice', 'noise', 'sfx_play',
   'music_play', 'music_stop', 'music_pause', 'music_volume', 'music_lane',
   'music_tempo', 'music_transpose', 'music_vary', 'music_section',

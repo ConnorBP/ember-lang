@@ -85,6 +85,8 @@ EC_API const uint8_t* ec_framebuffer(void);
 EC_API char* ec_src_buffer(int len);
 EC_API int ec_load(int len, int flags);
 EC_API int ec_tick(int buttons);
+// One tick with the full input: buttons bits 0..13, then left and right stick X/Y (each clamped to -127..127).
+EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
 EC_API void ec_set_seed(int seed);

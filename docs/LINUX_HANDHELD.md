@@ -195,7 +195,12 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 
 | Ember Pocket | Handheld / GameController | Keyboard Fallback |
 | --- | --- | --- |
-| D-Pad | D-Pad or Left Analog Stick | Arrow keys or `WASD` |
+| D-Pad | D-Pad or Left Analog Stick (past 12,000 of 32,767) | Arrow keys or `WASD` |
+| Left stick (`stick(0, ..)`) | Left analog stick, -127..127 after a deadzone (default 4096 raw, `EMBER_POCKET_STICK_DEADZONE` overrides) | `W A S D` |
+| Right stick (`stick(1, ..)`) | Right analog stick | Arrow keys |
+| **X** / **Y** (buttons 8, 9) | `X` (west) / `Y` (north) | `C` / `V` |
+| **L1** / **R1** (buttons 10, 11) | Shoulders | `Q` / `E` |
+| **L2** / **R2** (buttons 12, 13) | Triggers (digital on the ANS13; an analog trigger counts past half travel) | `R` / `F` |
 | **A** | South (`A`) | `Z`, `J`, or `Space` |
 | **B** | East (`B`) | `X` or `K` |
 | **Start** | `Start` | `Enter` |
@@ -204,8 +209,10 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 | Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
-| Cycle the screen look (off, crisp, soft, glow) | Hold **L1 + R1** together (one step per press of the pair) | `F3` |
+| Cycle the screen look (off, crisp, soft, glow) | **L1 + R1** pressed together: both down within 6 ticks of each other, one step per press of the pair. A cart can see the first shoulder for up to 6 ticks, and neither shoulder after the chord until both are released | `F3` |
 | Click / touch the drawn controls | -- | `full` border only (see above) |
+
+Pad diagnostics (plan_CONSOLE_STICKS 5.3, 5.6): at start-up and on every hot-plug the app prints `PAD name="..." guid=... path=controller|raw-ans13|raw-generic dz=4096` (not with `--quiet`). The raw-joystick fallback knows the ANS13 ("play_joystick": A b0, B b1, Y b2, X b3, L1 b4, R1 b5, L2 b6, R2 b7, Select b8, Start b9, left stick a0/a3, right stick a2/a1); any other raw pad keeps the old guess (hat 0, A b0, B b1, Select b6, Start b7, left stick a0/a1). `EMBER_POCKET_PAD_LOG=1` prints `PADRAW a0=.. a1=.. min=[..] max=[..]` once a second, which is how to measure a pad's drift at rest. `--input "t:mask[:lx:ly:rx:ry],..."` scripts the sticks too (mask bits 0..13, axes -127..127, used as is).
 
 ## Audio timing
 

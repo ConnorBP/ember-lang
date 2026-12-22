@@ -55,6 +55,7 @@ void device_reset(uint32_t seed) {
     for (int i = 0; i < kPaletteSize; ++i) d.palmap[i] = uint8_t(i);
     for (Sprite& s : d.bank) s.w = s.h = 0;
     d.btn_now = d.btn_prev = 0;
+    for (int8_t& a : d.axes) a = 0;
     d.aq_n = 0;
     d.aq_music = kMaxAudioEvents + kMusicEvents;
     d.mu = Music{};   // stopped, unpaused, music volume 15, no duck, empty bad-text ring
@@ -79,9 +80,10 @@ void device_clear_audio() {
     g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // load and reset windows hold no music records
 }
 
-void device_begin_tick(uint32_t buttons) {
+void device_begin_tick(uint32_t buttons, const int axes[4]) {
     g_dev.btn_prev = g_dev.btn_now;
-    g_dev.btn_now = buttons & 0xFFu;
+    g_dev.btn_now = buttons & 0x3FFFu;
+    for (int i = 0; i < 4; ++i) g_dev.axes[i] = int8_t(axes[i] < -127 ? -127 : (axes[i] > 127 ? 127 : axes[i]));
     g_dev.aq_n = 0;
     g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // no sequencer record yet
     ++g_dev.frame_no;
@@ -568,9 +570,13 @@ void n_camera(int64_t x, int64_t y) {
 }
 
 // ---- input ----
-int64_t n_btn(int64_t b) { return (b >= 0 && b < 8) ? int64_t((g_dev.btn_now >> b) & 1u) : 0; }
+int64_t n_btn(int64_t b) { return (b >= 0 && b < 14) ? int64_t((g_dev.btn_now >> b) & 1u) : 0; }
 int64_t n_btnp(int64_t b) {
-    return (b >= 0 && b < 8) ? int64_t(((g_dev.btn_now & ~g_dev.btn_prev) >> b) & 1u) : 0;
+    return (b >= 0 && b < 14) ? int64_t(((g_dev.btn_now & ~g_dev.btn_prev) >> b) & 1u) : 0;
+}
+
+int64_t n_stick(int64_t n, int64_t axis) {
+    return (n >= 0 && n < 2 && axis >= 0 && axis < 2) ? int64_t(g_dev.axes[n * 2 + axis]) : 0;
 }
 
 // ---- audio ----
@@ -1103,6 +1109,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "lb_draw_name", &n_lb_draw_name, I, {I, I, I});       // 87
     reg(m, "lb_name_char", &n_lb_name_char, I, {I, I});          // 88
     reg(m, "lb_my_rank", &n_lb_my_rank, I, {});                  // 89
+    reg(m, "stick", &n_stick, I, {I, I});                        // 90
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

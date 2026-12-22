@@ -760,13 +760,13 @@ int runtime_reset() {
     return rc;
 }
 
-int runtime_tick(int buttons) {
+int runtime_tick(int buttons, const int axes[4]) {
     Runtime& R = g_rt;
     device_clear_audio();
     if (!R.mod) return 2;
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
-    device_begin_tick(uint32_t(buttons));
+    device_begin_tick(uint32_t(buttons), axes);
     CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget, "@on_tick");
     R.last_tick_units = o.used;
     R.max_tick_units = std::max(R.max_tick_units, o.used);

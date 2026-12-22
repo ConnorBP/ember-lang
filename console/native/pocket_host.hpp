@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ember_console.hpp"
+#include "input_script.hpp"
 #include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
@@ -82,7 +83,7 @@ struct CartSource {
     std::string script_path;  // disk path to .ember file if disk-backed; empty for embedded built-in carts
 };
 
-bool parse_input_spec(const std::string& spec, std::map<int, int>& out);
+bool parse_input_spec(const std::string& spec, std::map<int, ember::console::ScriptFrame>& out);
 
 // --pointer-script: "t:x,y,s;..." with s = d (down), m (move) or u (up); window pixels; entries of one tick keep their order.
 struct PointerEvent { int tick = 0; int x = 0; int y = 0; char kind = 'd'; };
