@@ -2073,6 +2073,32 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         if (!fe.emit(body, locals)) { fn_ok[i] = false; continue; }
         bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
     }
+    if (M.imp) {   // what a host needs to warm each function up (see WasmEmitResult)
+        M.res.fn_param_types.resize(fns.size());
+        M.res.fn_warm_safe.assign(fns.size(), 0);
+        for (uint32_t i = 0; i < fns.size(); ++i) {
+            if (!fn_ok[i]) continue;
+            for (uint8_t t : bodies[i].ft.params) M.res.fn_param_types[i] += t == I64 ? 'I' : (t == F32 ? 'F' : (t == F64 ? 'D' : 'i'));
+            // The entry check comes after the prologue (shadow frame only) unless the first block has its own BudgetCheck: then
+            // only operations that touch no memory but the frame may come before it.
+            bool safe = M.ctx.emit_budget_checks && !fns[i]->blocks.empty();
+            if (safe)
+                for (const auto& in : fns[i]->blocks[0].instrs) {
+                    if (in.op == ThinOp::BudgetCheck) break;
+                    switch (in.op) {
+                    case ThinOp::ConstInt: case ThinOp::ConstFloat: case ThinOp::ConstBool: case ThinOp::ConstStringRef: case ThinOp::Move:
+                    case ThinOp::LoadFrame: case ThinOp::StoreFrame: case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::And:
+                    case ThinOp::Or: case ThinOp::Xor: case ThinOp::Shl: case ThinOp::Shr: case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+                    case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::Cmp: case ThinOp::Cast: case ThinOp::FieldAddr:
+                    case ThinOp::MakeSlice: case ThinOp::StringDecrypt: case ThinOp::DepthCheck:
+                        break;
+                    default: safe = false; break;
+                    }
+                    if (!safe) break;
+                }
+            M.res.fn_warm_safe[i] = safe ? 1 : 0;
+        }
+    }
     // shadow stack size: the configured size, or enough for max_call_depth frames of the largest function when that is more
     // (so a program the native backends run within the call-depth limit does not fail here), capped at 256 MiB; the prologue
     // check turns anything beyond that into a StackOverflow trap.

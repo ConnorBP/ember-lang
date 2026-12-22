@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_wasm.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
 #include "trap_locs.hpp"
 #endif
@@ -30,6 +31,9 @@
 
 #include <algorithm>
 #include <climits>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -71,6 +75,16 @@ struct Module {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     std::unique_ptr<JitModule> jit;       // the executable pages live and die with the Module
     bool stack_event_logged = false;
+#endif
+#if defined(EMBER_CONSOLE_HAS_WASM)
+    // The web build's tier-up (console_wasm.hpp): the cart starts on the interpreter, wasm is built in the background and
+    // used from wstate kReady on. The cart lives and dies with the Module, so a result that arrives after a hot swap or a
+    // load has nowhere to go (its JavaScript side is freed with it).
+    enum WState { kWNone = 0, kWCompiling, kWWarming, kWReady, kWRefused };
+    std::unique_ptr<WasmCart> wasm;
+    WState wstate = kWNone;
+    int64_t ticks_run = 0;                // ticks this module has run (the source "has settled" after kWasmSettleTicks)
+    double t_loaded_ms = 0;
 #endif
 };
 
@@ -159,7 +173,7 @@ bool struct_tree_too_big(const StructLayoutTable& L) {
 // Backend preference for the NEXT load (ec_set_backend): 0 auto (the JIT, whole-module fallback to the
 // interpreter with a logged reason), 1 interpreter. The core's own default is the interpreter.
 int g_backend_pref = 1;
-int current_depth_limit();   // g_rt.depth (the runtime state is defined below)
+[[maybe_unused]] int current_depth_limit();   // g_rt.depth (the runtime state is defined below)
 
 // Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
 // Never throws and never leaves a half-emitted module: any refusal frees what was emitted.
@@ -177,7 +191,11 @@ void select_jit_backend(Module& m) {
     m.backend_reason = why;
     std::fprintf(stderr, "console: native JIT not used, running on the interpreter: %s\n", why.c_str());
 #else
+#if defined(EMBER_CONSOLE_HAS_WASM)
+    m.backend_reason = g_backend_pref == 0 ? "WebAssembly: waiting for the cart to settle" : "interpreter selected";
+#else
     m.backend_reason = "built without a JIT";
+#endif
     (void)m;
 #endif
 }
@@ -610,6 +628,34 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     ectx.catch_depth = 0;
     ectx.has_checkpoint = false;
     bool trapped = false;
+#if defined(EMBER_CONSOLE_HAS_WASM)
+    // The compiled module, when this module has one, the page asks for it (ec_set_backend 0), and the call is one it can run: a
+    // module built without depth checks is right only at limits from min_call_depth up; below that this call runs on the
+    // interpreter (same slots, same globals; a call tree never mixes back ends).
+    if (m.wstate == Module::kWReady && g_backend_pref == 0 && !(m.wasm->depth_elided() && g_rt.depth < m.wasm->min_call_depth())) {
+        context_t& wctx = m.wasm->begin_call(budget, g_rt.depth);
+        ActiveCtxScope scope(&wctx);
+        StoreContextScope store_scope(&wctx);
+        const int fn = int(m.dispatch[slot] - m.thfs.data());
+        const WasmCallResult wr = m.wasm->call(fn, m.thfs);
+        out.used = units_used(wctx, budget);
+        if (wr.trapped) {
+            wctx.last_trap = wr.reason;
+            wctx.last_error = wr.detail;
+            out.trapped = true;
+            out.loc = Loc{wr.line, wr.col};
+            out.message = trap_message(wctx, phase);
+        } else {
+            out.value = wr.value;
+            if (wctx.pending_trap != TrapReason::None) {   // a native raised a pending trap and nothing checked it: the same backstop as the JIT's
+                out.trapped = true;
+                out.loc = Loc{0, 0};
+                out.message = trap_message(wctx, phase);
+            }
+        }
+        return out;
+    }
+#endif
 #if defined(EMBER_CONSOLE_HAS_JIT)
     if (m.jit && m.jit->table[slot]) {
         std::string why;
@@ -791,6 +837,9 @@ int runtime_tick(int buttons, const int axes[4]) {
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
     device_begin_tick(uint32_t(buttons), axes);
+#if defined(EMBER_CONSOLE_HAS_WASM)
+    ++R.mod->ticks_run;
+#endif
     CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget, "@on_tick");
     R.last_tick_units = o.used;
     R.max_tick_units = std::max(R.max_tick_units, o.used);
@@ -836,6 +885,77 @@ void runtime_set_backend(int backend) {
     if (backend == 0 || backend == 1) g_backend_pref = backend;
 }
 const char* runtime_backend_reason() { return g_rt.mod ? g_rt.mod->backend_reason.c_str() : ""; }
+
+#if defined(EMBER_CONSOLE_HAS_WASM)
+namespace {
+constexpr int64_t kWasmSettleTicks = 30;   // plan_WASM_BACKEND.md 12.8: typing in the IDE must not compile every edit
+
+void wasm_refuse(Module& m, const std::string& why) {
+    m.wstate = Module::kWRefused;
+    m.wasm.reset();
+    m.backend_reason = why;
+    std::fprintf(stderr, "console: WebAssembly backend not used, running on the interpreter: %s\n", why.c_str());
+}
+}  // namespace
+
+// One slice of the background build (docs: ec_wasm_step). Returns 0 nothing to do (the interpreter is asked for, no cart, or no
+// @on_tick), 1 working, 2 compiled and in use, 3 refused (ec_backend_reason says why). max_ms < 0 builds to the end at once: tests.
+int runtime_wasm_step(int max_ms) {
+    Runtime& R = g_rt;
+    if (!R.mod || g_backend_pref != 0) return 0;
+    Module& m = *R.mod;
+    if (m.wstate == Module::kWRefused) return 3;
+    if (m.tick_slot < 0) return 0;
+    const bool sync = max_ms < 0;
+    const double t0 = emscripten_get_now();
+    if (m.wstate == Module::kWNone) {
+        if (!sync && m.ticks_run < kWasmSettleTicks) { m.backend_reason = "WebAssembly: waiting for the cart to settle"; return 1; }
+        m.wasm = std::make_unique<WasmCart>();
+        std::string why;
+        if (!m.wasm->emit(m.thfs, m.ctx, m.natives, sync, why)) { wasm_refuse(m, why); return 3; }
+        m.wstate = Module::kWCompiling;
+        m.backend_reason = "WebAssembly: compiling";
+        if (!sync) return 1;
+    }
+    if (m.wstate == Module::kWCompiling) {
+        std::string why;
+        const int st = m.wasm->poll(why);
+        if (st < 0) { wasm_refuse(m, why); return 3; }
+        if (st == 0) return 1;
+        if (!m.wasm->instantiate(m.thfs, m.natives, why)) { wasm_refuse(m, why); return 3; }
+        m.wstate = Module::kWWarming;
+        m.backend_reason = "WebAssembly: warming up";
+    }
+    if (m.wstate == Module::kWWarming) {
+        const double left = sync ? -1.0 : std::max(0.2, double(max_ms) - (emscripten_get_now() - t0));
+        if (!m.wasm->warm(left)) return 1;
+        if (R.status == kTrapped) return 1;   // a trapped cart is not switched until it is resumed
+        m.wstate = Module::kWReady;
+        m.backend_reason.clear();
+    }
+    return m.wstate == Module::kWReady ? 2 : 1;
+}
+
+int runtime_wasm_stat(int which) {
+    const Runtime& R = g_rt;
+    if (which == 7) return wasm_live_carts();
+    if (!R.mod || !R.mod->wasm) return which == 0 ? int(R.mod ? R.mod->wstate : 0) : 0;
+    const Module& m = *R.mod;
+    switch (which) {
+        case 0: return int(m.wstate);
+        case 1: return int(m.wasm->module_bytes());
+        case 2: return int(m.wasm->emit_ms() * 1000.0);
+        case 3: return int(m.wasm->compile_ms() * 1000.0);
+        case 4: return m.wasm->depth_elided() ? 1 : 0;
+        case 5: return m.wasm->min_call_depth();
+        case 6: return int(m.thfs.size());
+        default: return 0;
+    }
+}
+#else
+int runtime_wasm_step(int) { return 0; }
+int runtime_wasm_stat(int) { return 0; }
+#endif
 
 // What the WebAssembly emitter (imported-memory mode, plan_WASM_BACKEND.md 12) makes of the loaded cart: one line, COMPILED with the
 // sizes or REFUSED with every reason. Addresses are placeholders: the report says whether the cart compiles, the module is not run.
@@ -898,6 +1018,8 @@ int runtime_stat(int which) {
         case 16:   // the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64
 #if defined(EMBER_CONSOLE_HAS_JIT)
             return R.mod && R.mod->jit ? jit_backend_id() : 0;
+#elif defined(EMBER_CONSOLE_HAS_WASM)
+            return R.mod && R.mod->wstate == Module::kWReady && g_backend_pref == 0 ? wasm_backend_id() : 0;
 #else
             return 0;
 #endif

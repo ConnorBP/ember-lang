@@ -72,6 +72,11 @@ struct WasmEmitResult {
     uint32_t max_frame = 0;                  // the largest shadow frame, bytes
     uint32_t stack_need = 0;                 // shadow stack bytes the worst call path uses (0: recursion, see the limit)
     std::vector<std::string> native_imports; // ember.<name>, in function index order
+    // Per script function (the index of `fns`), for a host that warms the code up: the wasm parameter types, one letter each
+    // (I i64, F f32, D f64, i i32), and whether a call with the work counter at 0 can only trap at the function's entry check,
+    // touching nothing but the shadow frame. Not part of the module's bytes.
+    std::vector<std::string> fn_param_types;
+    std::vector<uint8_t> fn_warm_safe;
     bool ok() const { return !bytes.empty(); }
 };
 
