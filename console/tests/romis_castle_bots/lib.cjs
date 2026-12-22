@@ -76,7 +76,8 @@ fn tick() {
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
         g_hub_hp = hub_maxhp(); g_hub_dead = false; g_hub_cd = 0; g_hub_flut = 0; g_hub_pips = HOVER_T;
     } else if (op == 12) {
-        tracen(g_hub_safe_x); tracen(g_hub_safe_y); tracen(g_hub_safe_pend ? 1 : 0);
+        if (load(55) == 1) { let tm: u8[] = g_hub_tm[..]; for (let mut i: i64 = 0; i < 320; i += 1) { tracen(tm[i] as i64); } }
+        else { tracen(g_hub_safe_x); tracen(g_hub_safe_y); tracen(g_hub_safe_pend ? 1 : 0); }
     } else if (op == 8) {
         for (let mut i: i64 = 0; i < 6; i += 1) { g_hub_ek[i] = EK_NONE; }
     } else if (op == 7) {
@@ -168,7 +169,7 @@ class Sess {
     this.M._ec_log_clear();
     const nums = [];
     for (const l of text.split('\n')) { if (!l) continue; if (/^-?\d+$/.test(l)) nums.push(+l); else this.other.push(l); }
-    if (nums.length > COMMON_FIELDS.length) {      // an instrumented tick: the dump must stay under its mode's bound
+    if (nums.length > COMMON_FIELDS.length && !this.rawOp) {      // an instrumented tick: the dump must stay under its mode's bound
       const bound = DUMP_BOUND[nums[0]] || 512;
       this.lastDumpBytes = text.length;
       if (text.length > this.dumpMax) this.dumpMax = text.length;
@@ -199,6 +200,8 @@ class Sess {
   clearEnts() { this.setSlot(54, 8); this.tick(0); this.setSlot(54, 0); }
   // harness op 11: a teleport into an empty room with full hearts (the edge sweep's start); op 12: the room's safe point [x, y, pending] (neither runs a tick of the cart)
   tpFresh(room, x, feet) { this.setSlot(54, 11); this.setSlot(55, room); this.setSlot(56, x); this.setSlot(57, feet); this.tick(0); [54, 55, 56, 57].forEach((i) => this.setSlot(i, 0)); }
+  // harness op 12 with slot 55 = 1: the live tile map of the current room, 320 kinds (row * 20 + column), broken chalk included
+  liveMap() { this.setSlot(54, 12); this.setSlot(55, 1); this.rawOp = true; const n = this.tick(0); this.rawOp = false; this.setSlot(54, 0); this.setSlot(55, 0); return n; }
   safePoint() { this.setSlot(54, 12); const n = this.tick(0); this.setSlot(54, 0); return n; }
   cartSum() { this.setSlot(54, 2); const n = this.tick(0); this.setSlot(54, 0); return n[0]; }
   fb() { const p = this.M._ec_framebuffer(); return this.M.HEAPU8.subarray(p, p + 160 * 144); }

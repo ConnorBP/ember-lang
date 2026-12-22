@@ -3895,9 +3895,9 @@ global g_hub_ey: i64[6] = [0, 0, 0, 0, 0, 0];     // y in px (the top edge)
 global g_hub_ev: i64[6] = [0, 0, 0, 0, 0, 0];     // walk direction, or a chalk wall's hit count
 global g_hub_ehp: i64[6] = [0, 0, 0, 0, 0, 0];
 global g_hub_ep: i64[6] = [0, 0, 0, 0, 0, 0];     // parameter (a chalk wall's index, a patrol, a pickup's index ...)
-global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (the Kite's phase, a Guard's state timer, a Rattlepot's hop timer, an Inkspout's drip timer)
-global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (a Guard's state, a Rattlepot's vy, a Kite's base y, an Inkspout's drop y in sub-pixels or -1)
-global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlepots and Mothlings); a Thimble Guard: the ticks left of its alarm (red shield)
+global g_hub_et: i64[6] = [0, 0, 0, 0, 0, 0];     // a timer (Kite phase, Guard state, Rattlepot hop, Inkspout drip)
+global g_hub_ez: i64[6] = [0, 0, 0, 0, 0, 0];     // a second state (Guard state, Rattlepot vy, Kite base y, Inkspout drop y)
+global g_hub_eyf: i64[6] = [0, 0, 0, 0, 0, 0];    // y in sub-pixels (Rattlepots, Mothlings); a Guard: ticks left of its alarm
 global g_hub_ew: i64[6] = [0, 0, 0, 0, 0, 0];     // a Thimble Guard's patrol heading (its facing ev follows Romi)
 global g_hub_bx: i64[3] = [0, 0, 0];
 global g_hub_by: i64[3] = [0, 0, 0];
@@ -3909,7 +3909,7 @@ global g_hub_msg_t: i64 = 0;
 global g_hub_name_t: i64 = 0;
 global g_hub_lit: bool = false;
 global g_hub_chan: i64 = 0;                       // the ticks Romi has knelt at a shrine (UP held, standing still)
-global g_hub_scroll_save: bool = false;                 // a shrine's ability waits to be committed on the first tick of its scroll (the shrine tick itself is a whole play tick)
+global g_hub_scroll_save: bool = false;                 // a shrine's ability is committed on the first tick of its scroll
 global g_hub_scroll: i64 = 0;                     // the ability scroll being shown: the ability + 1 (0 none)
 
 // the size of each entity kind (px), its hit points, and where a kind of foe stands: a foe's tile is the one its feet are in
@@ -3922,8 +3922,7 @@ fn hub_is_foe(k: i64) -> bool {
 }
 
 // load the room's entities from HUB_ENTS; a chalk wall already broken in the save is cleared from the tiles; what is already taken is not there
-// one room's entity table is scanned with a tiny loop body (a function is charged its whole body at every entry, and a loop body at every pass), the
-// few rows of the room go to hub_spawn_one
+// the table is scanned with a tiny loop body (a function is charged its whole body at every entry), the room's few rows go to hub_spawn_one
 fn hub_spawn_entities(r: i64) {
     let ek: i64[] = g_hub_ek[..];
     let tbl: i64[] = HUB_ENTS[..];
@@ -3959,14 +3958,14 @@ fn hub_spawn_one(tbl: i64[], i: i64, n: i64) {
     hub_spawn_extra(n, kind, tx, ty, tbl[i * 5 + 4]);
 }
 
-// what a kind needs beyond the common fields: a chalk wall already broken is cleared, taken pickups are gone, a Kite takes its phase and heading.
-// Each branch is its own small function: the cost of a function is its whole body at every entry, so a dispatch chain of one-line calls is cheap
+// what a kind needs beyond the common fields: a broken chalk wall is cleared, taken pickups are gone, a Kite takes its phase and heading.
+// Each branch is its own small function (a function is charged its whole body at every entry)
 fn hub_spawn_extra(n: i64, kind: i64, tx: i64, ty: i64, par: i64) {
     if (kind == EK_CHALK) { hub_sp_chalk(n, tx, ty, par); }
     else if (kind == EK_HIDE) { hub_sp_hide(n, par); }
     else if (kind == EK_KITE) { hub_sp_kite(n, par); }
-    else if (kind == EK_POT) { g_hub_et[n] = 14 + par; }      // a Rattlepot rests 14 ticks (plus its parameter, so two keys do not hop as one) on entry, then hops (its first landing is at tick ~50, aimed at where Romi stands then)
-    else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par & 255; g_hub_ev[n] = par >> 8; }     // a parameter of 256 and up is wax from a candle: no tap, amber drops
+    else if (kind == EK_POT) { g_hub_et[n] = 14 + par; }      // a Rattlepot rests 14 ticks plus its parameter, then hops
+    else if (kind == EK_SPOUT) { g_hub_ez[n] = -1; g_hub_et[n] = par & 255; g_hub_ev[n] = par >> 8; }     // a parameter of 256 and up is candle wax: no tap, amber drops
     else if (kind == EK_MOTE) { hub_sp_taken(n, 4 + par); }
     else if (kind == EK_HEART) { hub_sp_heart(n, par); }
     else if (kind == EK_DOORKEY) { hub_sp_key(n); }
@@ -4004,7 +4003,7 @@ fn hub_cast_tick() {
     hub_cast_fire();
 }
 
-// a cast: the first free bolt slot takes it (its own function, so the every-tick check above keeps a small frame)
+// a cast: the first free bolt slot takes it
 fn hub_cast_fire() {
     let bl: i64[] = g_hub_bl[..];
     let bx: i64[] = g_hub_bx[..];
@@ -4126,25 +4125,38 @@ fn hub_hazard_tick() {
     hub_hazard_hit();
 }
 
-// the first footing of a vertical entry becomes the safe point (pulled in to x 16..136 when that spot is a footing too, else the landing spot itself).
-// A landing in a thorn strip is a hazard hit instead, and the snap below finds the floor beside it; recorded there, the safe point was inside the
-// thorns and a held RIGHT through H1's ceiling gap killed Romi with no further input (2026-12-21 playtest).
+// the first footing of a vertical entry becomes the safe point (a landing in thorns is a hazard hit instead; the snap below finds the floor beside it)
 fn hub_safe_land(x: i64, y: i64) {
     if ((g_hub_dash_t > 0 || g_hub_grace > 0) && hub_hit_kind(x, y, HB_W, HB_H, T_VEIL)) { return; }
-    let mut sx: i64 = x < 16 ? 16 : (x > 136 ? 136 : x);
-    if (sx != x && !hub_safe_ok(sx, y)) { sx = x; }
+    let sx: i64 = hub_safe_pull(x, y);
     g_hub_safe_pend = false;
     if (g_hub_inv < ENTRY_T) { g_hub_inv = ENTRY_T; }
     g_hub_safe_x = sx;
     g_hub_safe_y = y;
 }
 
-fn hub_safe_ok(x: i64, y: i64) -> bool {
-    return hub_floor_row(x, y + HB_H, HB_W) != 0 && !hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE) && !hub_hit_kind(x, y, HB_W, HB_H, T_VEIL) && !hub_hit_solid(x, y, HB_W, HB_H);
+// the box at (x, y) overlaps no stone, thorns or veil (one pass over its tiles)
+fn hub_box_clear(x: i64, y: i64) -> bool {
+    let t: u8[] = g_hub_tm[..];
+    for (let mut ty: i64 = y >> 3; ty <= (y + HB_H - 1) >> 3; ty += 1) {
+        for (let mut tx: i64 = x >> 3; tx <= (x + HB_W - 1) >> 3; tx += 1) {
+            if (tx < 0 || tx > 19 || ty < 0 || ty > 15) { continue; }
+            let k: i64 = t[ty * 20 + tx] as i64;
+            if (hub_is_solid(k) || k == T_SPIKE || k == T_VEIL) { return false; }
+        }
+    }
+    return true;
 }
 
-// the safe point is still the mid-air entry spot (no floor touched yet): snap it to the nearest clear floor of the room's bottom row, so a hazard hit
-// never bounces Romi back out through the entry gap. The tile rows are read straight from the room (the generic box tests cost over the 28,000 budget).
+// x pulled in to 16..136 when that spot is a clear footing, else x itself
+fn hub_safe_pull(x: i64, y: i64) -> i64 {
+    let sx: i64 = x < 16 ? 16 : (x > 136 ? 136 : x);
+    if (sx != x && !(hub_floor_row(sx, y + HB_H, HB_W) != 0 && hub_box_clear(sx, y))) { return x; }
+    return sx;
+}
+
+// the safe point is still the mid-air entry spot: snap it to the nearest clear floor of the bottom row, so a hazard hit never bounces Romi out through
+// the entry gap (rows read straight from the room: the generic box tests cost over the 28,000 budget)
 fn hub_safe_snap() {
     let t: u8[] = g_hub_tm[..];
     let x0: i64 = hub_px();
@@ -4169,8 +4181,8 @@ fn hub_snap_free(t: u8[], c: i64) -> bool {
     return !hub_is_solid(a) && !hub_is_solid(b) && a != T_SPIKE && b != T_SPIKE && a != T_VEIL && b != T_VEIL;
 }
 
-// a spike or a veil: hurt (unless invulnerable) and back to the last safe footing. A held LEFT or RIGHT is let go there until pressed anew: the safe
-// point can lie a few px from the hazard, and a held direction would walk Romi back in, costing a heart every INV_T ticks (2026-12-21 playtest).
+// a spike or a veil: hurt (unless invulnerable) and back to the last safe footing. A held LEFT or RIGHT is let go there until pressed anew, or it
+// would walk Romi back in, a heart every INV_T ticks
 fn hub_hazard_hit() {
     if (g_hub_inv == 0) { hub_hurt(g_hub_face == 0 ? -1 : 1); }
     if (g_hub_safe_pend) { hub_safe_snap(); }
@@ -4197,7 +4209,7 @@ fn hub_interact_tick() {
     hub_interact_up();
 }
 
-// UP is held at a shrine: Romi kneels. SHRINE_HOLD ticks of it, standing still on the ground, teach the ability; letting go, moving or being hurt starts the count again
+// UP is held at a shrine: Romi kneels; SHRINE_HOLD ticks standing still teach the ability (letting go, moving or a hurt resets)
 fn hub_kneel_tick() {
     let ek: i64[] = g_hub_ek[..];
     let ex: i64[] = g_hub_ex[..];
@@ -4769,10 +4781,8 @@ fn hub_room_ready(r: i64) {
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
     hub_set_zone(r);
     g_hub_name_t = NAME_T;
-    g_hub_safe_x = g_hub_x >> 8;
-    if (g_hub_safe_x < 16) { g_hub_safe_x = 16; }
-    if (g_hub_safe_x > 136) { g_hub_safe_x = 136; }
-    g_hub_safe_y = g_hub_y >> 8;
+    g_hub_safe_x = hub_safe_pull(hub_px(), hub_py());
+    g_hub_safe_y = hub_py();
     g_hub_safe_pend = false;
     g_hub_pact = false;
     g_hub_buf = 0;
@@ -4826,8 +4836,7 @@ fn hub_load_whole(r: i64) {
 }
 
 // Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a flip of HUB_PARTS + 1 frozen
-// ticks (hub_flip_step): the next room is decoded a part per tick (the screen keeps the last frame), then the entities are spawned and the
-// first frame drawn; the sim waits, and Romi is moved across when the room is ready.
+// ticks (hub_flip_step): the next room is decoded a part per tick, then the entities are spawned; Romi is moved across when the room is ready.
 global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
 global g_hub_pend_d: i64 = 0;
 global g_hub_pend_t: i64 = 0;     // how many parts of the room are decoded
@@ -4861,11 +4870,31 @@ fn hub_flip_step() {
     else if (d == 1) { g_hub_x -= 160 * FP; }
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
+    hub_arrive_fix(d);
     hub_room_ready(to);
     g_hub_safe_pend = d >= 2 && !g_hub_ground;
     // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
     let grace: i64 = g_hub_safe_pend ? ENTRY_AIR : ENTRY_T;
     if (g_hub_inv < grace) { g_hub_inv = grace; }
+}
+
+// an arrival inside stone (doorways differ by a few px; past the edge a box touches no tile) slides along the edge to the nearest clear spot
+fn hub_arrive_fix(d: i64) {
+    let x: i64 = hub_px();
+    let y: i64 = hub_py();
+    if (!hub_hit_solid(x, y, HB_W, HB_H)) { return; }
+    for (let mut k: i64 = 1; k <= 8; k += 1) {
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            let o: i64 = s == 0 ? k : -k;
+            let nx: i64 = d < 2 ? x : x + o;
+            let ny: i64 = d < 2 ? y + o : y;
+            if (nx >= -3 && nx <= 157 && ny >= -5 && ny <= 123 && hub_box_clear(nx, ny)) {
+                g_hub_x = nx * FP;
+                g_hub_y = ny * FP;
+                return;
+            }
+        }
+    }
 }
 
 fn hub_edge_tick() {

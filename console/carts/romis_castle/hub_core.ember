@@ -58,10 +58,8 @@ fn hub_room_ready(r: i64) {
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
     hub_set_zone(r);
     g_hub_name_t = NAME_T;
-    g_hub_safe_x = g_hub_x >> 8;
-    if (g_hub_safe_x < 16) { g_hub_safe_x = 16; }
-    if (g_hub_safe_x > 136) { g_hub_safe_x = 136; }
-    g_hub_safe_y = g_hub_y >> 8;
+    g_hub_safe_x = hub_safe_pull(hub_px(), hub_py());
+    g_hub_safe_y = hub_py();
     g_hub_safe_pend = false;
     g_hub_pact = false;
     g_hub_buf = 0;
@@ -115,8 +113,7 @@ fn hub_load_whole(r: i64) {
 }
 
 // Romi crossed an edge: d 0 west, 1 east, 2 up, 3 down; a wall edge holds Romi in. A real exit starts a flip of HUB_PARTS + 1 frozen
-// ticks (hub_flip_step): the next room is decoded a part per tick (the screen keeps the last frame), then the entities are spawned and the
-// first frame drawn; the sim waits, and Romi is moved across when the room is ready.
+// ticks (hub_flip_step): the next room is decoded a part per tick, then the entities are spawned; Romi is moved across when the room is ready.
 global g_hub_pend: i64 = -1;      // the room being loaded, -1 when none
 global g_hub_pend_d: i64 = 0;
 global g_hub_pend_t: i64 = 0;     // how many parts of the room are decoded
@@ -150,11 +147,31 @@ fn hub_flip_step() {
     else if (d == 1) { g_hub_x -= 160 * FP; }
     else if (d == 2) { g_hub_y += 128 * FP; }
     else { g_hub_y -= 128 * FP; }
+    hub_arrive_fix(d);
     hub_room_ready(to);
     g_hub_safe_pend = d >= 2 && !g_hub_ground;
     // a short grace on coming through an edge: whatever stands by the door cannot cost a heart before Romi has had a look
     let grace: i64 = g_hub_safe_pend ? ENTRY_AIR : ENTRY_T;
     if (g_hub_inv < grace) { g_hub_inv = grace; }
+}
+
+// an arrival inside stone (doorways differ by a few px; past the edge a box touches no tile) slides along the edge to the nearest clear spot
+fn hub_arrive_fix(d: i64) {
+    let x: i64 = hub_px();
+    let y: i64 = hub_py();
+    if (!hub_hit_solid(x, y, HB_W, HB_H)) { return; }
+    for (let mut k: i64 = 1; k <= 8; k += 1) {
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            let o: i64 = s == 0 ? k : -k;
+            let nx: i64 = d < 2 ? x : x + o;
+            let ny: i64 = d < 2 ? y + o : y;
+            if (nx >= -3 && nx <= 157 && ny >= -5 && ny <= 123 && hub_box_clear(nx, ny)) {
+                g_hub_x = nx * FP;
+                g_hub_y = ny * FP;
+                return;
+            }
+        }
+    }
 }
 
 fn hub_edge_tick() {
