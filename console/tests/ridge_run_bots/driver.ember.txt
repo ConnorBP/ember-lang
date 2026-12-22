@@ -9,9 +9,11 @@ global sm_f: i64 = 0;          // frames of this run
 global sm_mask: i64 = 0;       // buttons now
 global sm_prev: i64 = 0;
 global sm_q: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];   // reaction delay
+global sm_react: i64 = 0;
 global sm_lapse: i64 = 0;      // frames of not paying attention left
 global sm_flip: bool = false;  // committed to a flip in this jump
 global sm_seen_air: bool = false;
+global sm_dare: bool = false;
 global sm_err: i64 = 0;
 global sm_notice: bool = false;
 global sm_off: i64 = 0;        // frames until the wheels leave the ground
@@ -114,20 +116,20 @@ fn sm_decide(react: i64) -> i64 {
         let mut m: i64 = 1 << RIGHT;
         let climb: bool = terrain_dy_scaled(g_cx + 10 * FP) < -80;
         if (climb && g_vx < 1100 && g_boost > 60) { m |= 1 << UP; }
-        if (skilled && g_vx < 1500 && g_boost > (cur_boost_cap() * 3) / 4) { m |= 1 << UP; }
+        if (skilled && climb && g_vx < 1500 && g_boost > cur_boost_cap() / 2) { m |= 1 << UP; }
         return m;
     }
     if (!sm_seen_air || sm_f % 4 == 0) { sm_predict(); }
     if (!sm_seen_air) {
         sm_seen_air = true;
         sm_flip = false;
+        sm_dare = sm_drv == 2 || (sm_drv == 1 && sm_rand(100) < 50);
         sm_err = skilled ? sm_rand(700) - 350 : sm_rand(1800) - 900;   // how well he judges the landing
-        let margin: i64 = skilled ? 4 : 12;
-        if (sm_drv == 2 || (sm_drv == 1 && sm_rand(100) < 50)) {
-            // could a full turn be finished before the ground?
-            sm_try(react, 1 << RIGHT, 200, max_i64(1, sm_left - margin));
-            sm_flip = sm_sim_ang <= sm_tang - ANG_CIRCLE + 1200;
-        }
+    }
+    // could a full turn be finished before the ground? He makes up his mind in the first moments of the jump
+    if (sm_dare && !sm_flip && g_air_frames < 14 && sm_f % 2 == 0) {
+        sm_try(react, 1 << RIGHT, 200, max_i64(1, sm_left - (skilled ? 4 : 12)));
+        sm_flip = sm_sim_ang <= sm_tang - ANG_CIRCLE + (skilled ? 2000 : 1200);
     }
     if (sm_f % (skilled ? 3 : 6) != 0) { return sm_last; }
     let goal: i64 = sm_tang + sm_err - (sm_flip ? ANG_CIRCLE : 0);
@@ -143,6 +145,8 @@ fn sm_decide(react: i64) -> i64 {
         let c: i64 = abs_i64(sm_flip ? off : wrap_angle(off)) + abs_i64(sm_sim_av) * 8 + ((k == 0) ? 0 : 60);
         if (c < cost) { cost = c; best = m; }
     }
+    // a skilled driver stretches a flip with the nitro, while the nose points up
+    if (skilled && sm_flip && sin_fp(g_ang / 16) < -200) { best |= 1 << UP; }
     return best;
 }
 
@@ -158,7 +162,7 @@ fn sm_landing(now_air: bool) {
 }
 
 fn sm_frame() {
-    let react: i64 = (sm_drv == 0) ? 0 : ((sm_drv == 1) ? 13 : 7);
+    let react: i64 = sm_react;
     let want: i64 = sm_decide(react);
     sm_last = want;
     if (sm_drv != 0) {
@@ -247,6 +251,7 @@ fn tick() {
         for (let mut i: i64 = 0; i < 24; i += 1) { sm_q[i] = 0; }
         sm_lapse = 0;
         sm_last = 0;
+        sm_react = (sm_drv == 0) ? 0 : ((sm_drv == 1) ? 11 + sm_rand(5) : 5 + sm_rand(5));   // frames, different every run
         sm_flip = false;
         sm_seen_air = false;
         sm_was_air = false;

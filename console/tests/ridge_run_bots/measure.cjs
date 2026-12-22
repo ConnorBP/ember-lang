@@ -1,5 +1,5 @@
 'use strict';
-// node console/tests/ridge_run_bots/measure.cjs [--cart ridge_run.ember] [--parity] [air|coins|career ...]
+// node console/tests/ridge_run_bots/measure.cjs [--cart ridge_run.ember] [--parity] [air|coins|mag|career ...]
 // Prints the balance tables of docs/planning/plan_RIDGE_BALANCE.md for a bundled cart (default: the shipped one).
 const path = require('path');
 const { openSim } = require('./sim.cjs');
@@ -31,10 +31,10 @@ function air(S) {
   }
 }
 
-// coins a minute for repeating the start of a run: the best place to stop within the first 25 s, over many runs
+// coins a minute for repeating the start of a run: the best place to stop within the first 12 s, over many runs
 function restartRate(runs) {
   let best = { rate: 0 };
-  for (const cut of Array.from({ length: 48 }, (_, i) => 30 + i * 30)) {
+  for (const cut of Array.from({ length: 24 }, (_, i) => 30 + i * 30)) {
     // everybody stops at `cut` frames (or where the run ended)
     let c = 0, f = 0;
     for (const r of runs) { for (const e of r.line) if (e[0] <= cut) c += e[2]; f += Math.min(cut, r.frames) + RESTART; }
@@ -47,19 +47,40 @@ function restartRate(runs) {
 function coins(S) {
   const N = 24;
   console.log('\n== coins a minute (metres, seconds, coins a run; flips a run); "restart" = the best rate from quitting early, over and over');
-  for (const lv of [1, 3, 5, 8]) for (const stage of [0, 1, 2]) {
+  for (const lv of [1, 3, 5, 6, 7, 8]) for (const stage of [0, 1, 2]) {
     const c = ['L' + lv + ' ' + STAGE[stage]];
-    let quick = { rate: 0 };
+    let quick = { rate: 0 }, split = '';
     for (const d of [0, 1, 2]) {
       const runs = [];
       for (let s = 1; s <= N; s++) runs.push(S.run({ stage, lv: all(lv), driver: d, seed: s * 31 + lv }));
       const rate = runs.reduce((a, r) => a + r.coins, 0) * 3600 / runs.reduce((a, r) => a + r.frames + (d === 0 ? RESTART : BREAK), 0);
       c.push(DRV[d] + ' ' + rate.toFixed(0).padStart(4) + '/min (' + mean(runs.map((r) => r.m)).toFixed(0) + 'm ' + mean(runs.map((r) => r.frames / 60)).toFixed(0) + 's ' + mean(runs.map((r) => r.coins)).toFixed(0) + 'c f' + mean(runs.map((r) => r.flips)).toFixed(1) + ')');
+      if (d === 2) split = ['coin', 'mile', 'flip', 'air'].map((k) => k + ' ' + mean(runs.map((r) => r.by[k])).toFixed(0)).join(' ');
       const q = restartRate(runs);
       if (q.rate > quick.rate) quick = Object.assign(q, { d });
     }
-    c.push('restart ' + quick.rate.toFixed(0) + '/min at ' + (quick.sec || 0).toFixed(1) + 's (' + DRV[quick.d || 0] + ')');
+    c.push('restart ' + quick.rate.toFixed(0) + '/min at ' + (quick.sec || 0).toFixed(1) + 's (' + DRV[quick.d || 0] + ')', split);
     console.log(row(c, [10, 42, 42, 44, 40]));
+  }
+}
+
+// what the magnet wheels change, from the shipped levels of the other six
+function magnets(S) {
+  if (!S.table('MAG_PULL_TBL')) return;
+  console.log('\n== MAGWHEELS: seconds in the air at full speed over a slope (maxed car, no nitro), off and levels 1 to 4');
+  for (const stage of [0, 1, 2]) for (const [deg, roll] of [[20, false], [30, false], [60, false], [10, true], [15, true]]) {
+    console.log(row([STAGE[stage] + (roll ? ' rise and fall ' : ' down ') + deg + ' deg', ...[0, 1, 2, 3, 4].map((m) => (S.ramp(stage, [8, 4, 4, 4, 8, 8], deg, roll, false, m).air / 60).toFixed(2))], [30, 5, 5, 5, 5, 5]));
+  }
+  console.log('\n== MAGWHEELS off and on (coins a minute, metres, share of the time in the air, flips a run, metres a second)');
+  for (const lv of [6, 8]) for (const stage of [0, 1, 2]) for (const d of [1, 2]) {
+    const c = ['L' + lv + ' ' + STAGE[stage] + ' ' + DRV[d]];
+    for (const mag of [0, 1, 2, 4]) {
+      const runs = [];
+      for (let s = 1; s <= 48; s++) runs.push(S.run({ stage, lv: all(lv), mag, driver: d, seed: s * 17 }));
+      const f = runs.reduce((a, r) => a + r.frames, 0);
+      c.push((mag ? 'M' + mag : 'off') + ' ' + (runs.reduce((a, r) => a + r.coins, 0) * 3600 / (f + BREAK * runs.length)).toFixed(0) + '/min ' + mean(runs.map((r) => r.m)).toFixed(0) + 'm air ' + (100 * runs.reduce((a, r) => a + r.land.reduce((x, l) => x + l.f, 0), 0) / f).toFixed(0) + '% f' + mean(runs.map((r) => r.flips)).toFixed(1) + ' v' + (runs.reduce((a, r) => a + r.m, 0) * 60 / f).toFixed(1));
+    }
+    console.log(row(c, [18, 40, 40, 40, 40]));
   }
 }
 
@@ -97,7 +118,8 @@ function career(S, d, seed, maxMin) {
       if (bi >= 0 && lv.filter((l) => l === lo).length === 6 && [2, 4, 6].includes(lo)) marks.push(['all L' + lo, frames]);
     }
   }
-  return { runs, min: frames / 3600, done: lv.every((l) => l >= 8), spent, marks, lv };
+  const mag = S.table('UPG_COST_MAG'), best = Math.max(...rate.map((x) => x || 0)) * 3600;
+  return { runs, magMin: mag ? mag.reduce((a, b) => a + b, 0) / best : 0, min: frames / 3600, done: lv.every((l) => l >= 8), spent, marks, lv };
 }
 
 function careers(S) {
@@ -105,7 +127,7 @@ function careers(S) {
   for (const d of [0, 1, 2]) {
     const cap = d === 0 ? 1200 : 3000;
     const rs = [1, 2, 3].map((s) => career(S, d, s, cap));
-    console.log(row([DRV[d], rs.map((r) => (r.done ? '' : 'NOT DONE ' + r.lv.join('') + ' ') + r.runs + ' runs ' + (r.min / 60).toFixed(1) + ' h').join(' | '), rs[0].marks.map((m) => m[0] + ' ' + (m[1] / 3600).toFixed(0) + ' min').join(', ')], [9, 60]));
+    console.log(row([DRV[d], rs.map((r) => (r.done ? '' : 'NOT DONE ' + r.lv.join('') + ' ') + r.runs + ' runs ' + (r.min / 60).toFixed(1) + ' h' + (r.magMin ? ' (+' + (r.magMin / 60).toFixed(1) + ' h for all MAGWHEELS)' : '')).join(' | '), rs[0].marks.map((m) => m[0] + ' ' + (m[1] / 3600).toFixed(0) + ' min').join(', ')], [9, 110]));
   }
 }
 
@@ -124,5 +146,6 @@ function careers(S) {
   }
   if (want('air')) air(S);
   if (want('coins')) coins(S);
+  if (want('mag')) magnets(S);
   if (want('career')) careers(S);
 })().catch((e) => { console.error(e); process.exit(1); });
