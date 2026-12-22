@@ -2308,27 +2308,27 @@ fn drop_count(id: i64) -> i64 {
 }
 
 // ---- the satchel ----
-fn inv_room(id: i64) -> bool {
+fn inv_room(id: i64) -> bool { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] == 0 || (g_inv_id[i] == id && g_inv_n[i] < STACK)) { return true; }
+        if (iv_n[i] == 0 || (iv_i[i] == id && iv_n[i] < STACK)) { return true; }
     }
     return false;
 }
 // put n of a thing in; returns how many did not fit
-fn inv_add_n(id: i64, n: i64) -> i64 {
+fn inv_add_n(id: i64, n: i64) -> i64 { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
     let mut left: i64 = n;
     for (let mut i: i64 = 0; i < NSLOT && left > 0; i += 1) {
-        if (g_inv_n[i] > 0 && g_inv_id[i] == id && g_inv_n[i] < STACK) {
-            let t: i64 = min_i64(left, STACK - g_inv_n[i]);
-            g_inv_n[i] += t;
+        if (iv_n[i] > 0 && iv_i[i] == id && iv_n[i] < STACK) {
+            let t: i64 = min_i64(left, STACK - iv_n[i]);
+            iv_n[i] += t;
             left -= t;
         }
     }
     for (let mut i: i64 = 0; i < NSLOT && left > 0; i += 1) {
-        if (g_inv_n[i] == 0) {
+        if (iv_n[i] == 0) {
             let t: i64 = min_i64(left, STACK);
-            g_inv_id[i] = id;
-            g_inv_n[i] = t;
+            iv_i[i] = id;
+            iv_n[i] = t;
             left -= t;
         }
     }
@@ -2342,36 +2342,36 @@ fn inv_taken(id: i64, n: i64) {
     if (id == B_WOOD) { g_wood_taken += n; }
     if (id == B_STONE) { g_stone_taken += n; }
 }
-fn inv_count(id: i64) -> i64 {
+fn inv_count(id: i64) -> i64 { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] > 0 && g_inv_id[i] == id) { n += g_inv_n[i]; }
+        if (iv_n[i] > 0 && iv_i[i] == id) { n += iv_n[i]; }
     }
     return n;
 }
 // take n of a thing out (all or nothing)
-fn inv_take(id: i64, n: i64) -> bool {
+fn inv_take(id: i64, n: i64) -> bool { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
     if (inv_count(id) < n) { return false; }
     let mut left: i64 = n;
     for (let mut i: i64 = NSLOT - 1; i >= 0 && left > 0; i -= 1) {
-        if (g_inv_n[i] > 0 && g_inv_id[i] == id) {
-            let t: i64 = min_i64(left, g_inv_n[i]);
-            g_inv_n[i] -= t;
+        if (iv_n[i] > 0 && iv_i[i] == id) {
+            let t: i64 = min_i64(left, iv_n[i]);
+            iv_n[i] -= t;
             left -= t;
-            if (g_inv_n[i] == 0) { g_inv_id[i] = 0; }
+            if (iv_n[i] == 0) { iv_i[i] = 0; }
         }
     }
     g_stat_used += n;
     return true;
 }
-fn inv_total() -> i64 {
+fn inv_total() -> i64 { let iv_n: i64[] = g_inv_n[..];
     let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += iv_n[i]; }
     return n;
 }
-fn inv_stacks() -> i64 {
+fn inv_stacks() -> i64 { let iv_n: i64[] = g_inv_n[..];
     let mut n: i64 = 0;
-    for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0) { n += 1; } }
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (iv_n[i] > 0) { n += 1; } }
     return n;
 }
 fn items_flying() -> i64 {
@@ -2478,14 +2478,16 @@ fn station_name(s: i64) -> i64 {
 global g_stn: i64 = 1;
 // which of a row's wants are missing (0 none)
 fn rec_missing(r: i64) -> i64 {
+    let rc: i64[] = REC[..];
+    let base: i64 = r * RC;
     for (let mut j: i64 = 0; j < 3; j += 1) {
-        let t: i64 = rec(r, 3 + 2 * j);
-        if (t != 0 && inv_count(t) < rec(r, 4 + 2 * j)) { return t; }
+        let t: i64 = rc[base + 3 + 2 * j];
+        if (t != 0 && inv_count(t) < rc[base + 4 + 2 * j]) { return t; }
     }
-    let st: i64 = rec(r, 2);
+    let st: i64 = rc[base + 2];
     if (st != 0 && ((g_stn >> st) & 1) == 0) { return 1000 + st; }
     // a tool you have at that tier or better is not made again
-    let o: i64 = rec(r, 0);
+    let o: i64 = rc[base];
     if (o >= 200 && g_tool[(o - 200) >> 2] >= (o & 3)) { return 2000; }
     return 0;
 }
@@ -4232,11 +4234,12 @@ fn stations_scan() {
 }
 // the list of recipes: the ones you can make first, then the rest
 fn build_order() {
+    let mut ok: i64 = 0;       // a bit a recipe: 34 fit
+    for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            let ok: bool = rec_missing(r) == 0;
-            if ((pass == 0) == ok) { g_order[n] = r; n += 1; }
+            if ((pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
@@ -4344,7 +4347,7 @@ fn bag_tick() {
         if (btnp(9)) { bag_send(); }
         draw_bag_satchel();
     } else {
-        if (g_bag_t % 30 == 0) { stations_scan(); build_order(); }
+        if (g_bag_t % 60 == 0) { stations_scan(); build_order(); }
         if (up) { g_bag_cur = max_i64(0, g_bag_cur - 1); }
         if (dn) { g_bag_cur = min_i64(g_norder - 1, g_bag_cur + 1); }
         let r: i64 = g_order[clamp_i64(g_bag_cur, 0, g_norder - 1)];

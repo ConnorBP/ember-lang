@@ -65,8 +65,19 @@ function warmthSection() {
   s.cmd(21, 300, 120); s.tick(0); setTime(s, 30000); put(s, 70.5, 17, 62.5, 0, 0); s.cmd(33); s.tick(0);
   st = run(s, 130);
   check(st.bank < 120 && st.warm >= 298, 'warmth: the bank is spent before the meter (bank ' + st.bank + ', warm ' + st.warm + ')');
+  // sleeping: by day it is refused; at night with a lit hearth near and a roof it takes you to the morning, warm
+  s.cmd(33); s.tick(0);
+  put(s, 80.5, 17, 50.5, 0, 0); run(s, 5);
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) set(s, 80 + dx, 21, 50 + dz, 3);
+  set(s, 82, 17, 50, 15); s.cmd(45, 1, 82, 17, 50, 99999999); s.tick(0);
+  setTime(s, 6000); s.cmd(34, 80, 17, 50); st = s.tick(0);
+  check(st.mode === 2, 'sleep: by day you cannot sleep');
+  setTime(s, 31000); s.cmd(21, 200, 0); s.tick(0); s.cmd(34, 80, 17, 50); st = s.tick(0);
+  check(st.mode === 8, 'sleep: at night, a lit hearth near and a roof over you, you sleep (mode ' + st.mode + ')');
+  st = run(s, 260);
+  check(st.mode === 2 && st.time >= DAY && st.warm === 600, 'sleep: and wake at the morning, warm (time ' + st.time + ', warm ' + st.warm + ')');
   // an empty meter in the cold is death, and the bundle is where you fell
-  s.cmd(21, 1, 0); s.tick(0); setTime(s, 30000); s.cmd(33); s.tick(0); set(s, 70, 17, 62, 0);
+  put(s, 70.5, 17, 62.5, 0, 0); s.cmd(21, 1, 0); s.tick(0); setTime(s, 30000); s.cmd(33); s.tick(0);
   st = run(s, 400);
   check(st.mode === 7 || st.deaths >= 1, 'warmth: with nothing left the cold takes you (mode ' + st.mode + ')');
   return true;

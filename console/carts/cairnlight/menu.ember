@@ -49,11 +49,12 @@ fn stations_scan() {
 }
 // the list of recipes: the ones you can make first, then the rest
 fn build_order() {
+    let mut ok: i64 = 0;       // a bit a recipe: 34 fit
+    for (let mut r: i64 = 0; r < NREC; r += 1) { if (rec_missing(r) == 0) { ok = ok | (1 << r); } }
     let mut n: i64 = 0;
     for (let mut pass: i64 = 0; pass < 2; pass += 1) {
         for (let mut r: i64 = 0; r < NREC; r += 1) {
-            let ok: bool = rec_missing(r) == 0;
-            if ((pass == 0) == ok) { g_order[n] = r; n += 1; }
+            if ((pass == 0) == (((ok >> r) & 1) != 0)) { g_order[n] = r; n += 1; }
         }
     }
     g_norder = n;
@@ -161,7 +162,7 @@ fn bag_tick() {
         if (btnp(9)) { bag_send(); }
         draw_bag_satchel();
     } else {
-        if (g_bag_t % 30 == 0) { stations_scan(); build_order(); }
+        if (g_bag_t % 60 == 0) { stations_scan(); build_order(); }
         if (up) { g_bag_cur = max_i64(0, g_bag_cur - 1); }
         if (dn) { g_bag_cur = min_i64(g_norder - 1, g_bag_cur + 1); }
         let r: i64 = g_order[clamp_i64(g_bag_cur, 0, g_norder - 1)];
