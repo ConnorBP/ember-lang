@@ -41,7 +41,7 @@ public:
         XMapWindow(dpy_, win_);
         gc_ = XCreateGC(dpy_, win_, 0, nullptr);
         w_ = w; h_ = h;
-        XFlush(dpy_);
+        XSync(dpy_, False);                         // the window exists on the server before we return: another connection (the host's) may use it at once
         registerLoop();
         return true;
     }
@@ -51,7 +51,7 @@ public:
         if (dpy_) {
             if (gc_) XFreeGC(dpy_, gc_);
             if (win_) XDestroyWindow(dpy_, win_);
-            XFlush(dpy_);
+            XSync(dpy_, False);                     // the window is gone for everyone before we return, so the host never sees a stale child
             XCloseDisplay(dpy_);
         }
         dpy_ = nullptr; win_ = 0; gc_ = nullptr; view_ = nullptr;

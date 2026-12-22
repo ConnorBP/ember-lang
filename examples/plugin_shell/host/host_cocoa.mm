@@ -117,6 +117,8 @@ std::size_t heapBytes() {
     return std::size_t(info.phys_footprint);
 }
 std::size_t heapSlack(int) { return 8u << 20; }
+int xErrorCount() { return 0; }
+int droppedEvents() { return 0; }
 bool memoryIsAuthoritative() { return false; }
 std::string describe() { return std::string("Cocoa (parent window ") + (g_map ? "shown" : "never shown") + ")"; }
 

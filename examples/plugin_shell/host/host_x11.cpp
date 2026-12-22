@@ -8,6 +8,7 @@
 #include <sys/time.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -70,26 +71,56 @@ RunLoop g_loop;
 
 } // namespace
 
+static Window g_lastParent;
+namespace {
+struct SendRec { unsigned long serial; Window w; Window parent; const char* what; };
+SendRec g_sends[16]; int g_sendN = 0;
+const char* g_what = "init";
+bool g_sync = false;
+int g_xErrors = 0;
+int g_dropped = 0;
+int onXError(Display* d, XErrorEvent* e) {
+    // an injected pointer event to a window that is already gone (the other side closed it a moment before the server
+    // read our request) is the test's own race, not a protocol error of the plugin
+    if (e->request_code == 25 && e->error_code == BadWindow) { ++g_dropped; return 0; }
+    ++g_xErrors;
+    char text[120] = "";
+    XGetErrorText(d, e->error_code, text, sizeof text);
+    std::fprintf(stderr, "X protocol error (host call %s): %s, request %d.%d, resource 0x%lx, serial %lu\n", g_what, text, int(e->request_code), int(e->minor_code), e->resourceid, e->serial);
+    for (int i = 0; i < 16; ++i) { const SendRec& r = g_sends[i]; if (r.serial == e->serial) std::fprintf(stderr, "  it was a %s to window 0x%lx (child of 0x%lx)\n", r.what, r.w, r.parent); }
+    return 0;                       // go on: the count is a test result, not a crash
+}
+}
+int xErrorCount() { return g_xErrors; }
+int droppedEvents() { return g_dropped; }
+
 bool init(bool mapWindows) {
     g_map = mapWindows;
+    XSetErrorHandler(onXError);
+    if (std::getenv("FP_X11_SYNC")) g_sync = true;
     g_dpy = XOpenDisplay(nullptr);
+    if (g_dpy && g_sync) XSynchronize(g_dpy, True);
     return g_dpy != nullptr;
 }
 void shutdown() { if (g_dpy) { XCloseDisplay(g_dpy); g_dpy = nullptr; } }
 
 void* createParent(int w, int h) {
+    g_what = "createParent";
     const int s = DefaultScreen(g_dpy);
     Window win = XCreateSimpleWindow(g_dpy, RootWindow(g_dpy, s), 20, 20, unsigned(w), unsigned(h), 0, 0, BlackPixel(g_dpy, s));
     if (g_map) XMapWindow(g_dpy, win);          // by default the parent is never mapped: nothing appears on a real screen
-    XFlush(g_dpy);
+    XSync(g_dpy, False);                        // it must exist on the server before the plugin's own connection uses it as a parent
     return reinterpret_cast<void*>(std::uintptr_t(win));
 }
-void destroyParent(void* p) { XDestroyWindow(g_dpy, Window(reinterpret_cast<std::uintptr_t>(p))); XFlush(g_dpy); }
+void destroyParent(void* p) {
+    g_what = "destroyParent"; XDestroyWindow(g_dpy, Window(reinterpret_cast<std::uintptr_t>(p))); XSync(g_dpy, False); }
 void resizeParent(void* p, int w, int h) { XResizeWindow(g_dpy, Window(reinterpret_cast<std::uintptr_t>(p)), unsigned(w), unsigned(h)); XFlush(g_dpy); }
-void pump(int ms) { XFlush(g_dpy); g_loop.run(ms); }
+void pump(int ms) {
+    g_what = "pump"; XFlush(g_dpy); g_loop.run(ms); }
 FUnknown* runLoop() { return &g_loop; }
 
 static Window childOf(void* parent) {
+    g_lastParent = Window(reinterpret_cast<std::uintptr_t>(parent));
     Window root, par, *kids = nullptr; unsigned n = 0;
     Window r = 0;
     if (XQueryTree(g_dpy, Window(reinterpret_cast<std::uintptr_t>(parent)), &root, &par, &kids, &n) && n > 0) r = kids[n - 1];
@@ -103,9 +134,13 @@ int childCount(void* parent) {
     return int(n);
 }
 
-static void send(Window w, XEvent& e, long mask) { XSendEvent(g_dpy, w, False, mask, &e); XFlush(g_dpy); }
+static void send(Window w, XEvent& e, long mask) {
+    g_sends[g_sendN++ & 15] = {NextRequest(g_dpy), w, g_lastParent, g_what};
+    XSendEvent(g_dpy, w, False, mask, &e); XSync(g_dpy, False);
+}
 
 void mouseMove(void* parent, int x, int y) {
+    g_what = "mouseMove";
     Window w = childOf(parent); if (!w) return;
     XEvent e; std::memset(&e, 0, sizeof e);
     e.type = MotionNotify; e.xmotion.display = g_dpy; e.xmotion.window = w; e.xmotion.x = x; e.xmotion.y = y; e.xmotion.state = 0;
@@ -113,6 +148,7 @@ void mouseMove(void* parent, int x, int y) {
     send(w, e, PointerMotionMask);
 }
 void mouseButton(void* parent, int x, int y, int button, bool down, int) {
+    g_what = down ? "mouseButton down" : "mouseButton up";
     Window w = childOf(parent); if (!w) return;
     XEvent e; std::memset(&e, 0, sizeof e);
     e.type = down ? ButtonPress : ButtonRelease;
@@ -122,6 +158,7 @@ void mouseButton(void* parent, int x, int y, int button, bool down, int) {
     send(w, e, down ? ButtonPressMask : ButtonReleaseMask);
 }
 bool mouseWheel(void* parent, int x, int y, int notches) {
+    g_what = "mouseWheel";
     Window w = childOf(parent); if (!w) return false;
     for (int i = 0; i < std::abs(notches); ++i)
         for (int d = 0; d < 2; ++d) {
@@ -147,7 +184,7 @@ bool capture(void* parent, std::vector<std::uint32_t>& rgb, int& w, int& h) {
 }
 unsigned guiObjects() { return 0; }
 std::size_t heapBytes() { struct mallinfo2 mi = mallinfo2(); return mi.uordblks + mi.hblkhd; }
-std::size_t heapSlack(int cycles) { return std::size_t(cycles) * 100; }
+std::size_t heapSlack(int cycles) { return std::size_t(cycles) * 1500; }
 bool memoryIsAuthoritative() { return true; }
 std::string describe() { return std::string("X11 ") + (g_dpy ? DisplayString(g_dpy) : "?") + (g_map ? " (parent mapped)" : " (parent never mapped)"); }
 

@@ -1121,6 +1121,8 @@ static void testView(Ctx& c) {
         }
         check(hh.openEdits() == 0 && hh.unbracketed == 0 && hh.badValues == 0, "view: every edit was bracketed and every value in 0..1", "unbracketed " + std::to_string(hh.unbracketed));
     }
+    if (hostp::droppedEvents()) std::printf("  note: %d injected pointer events found their window already closed\n", hostp::droppedEvents());
+    check(hostp::xErrorCount() == 0, "view: no X protocol errors in the whole view test (X11 only)", std::to_string(hostp::xErrorCount()));
     p.ctrl->setComponentHandler(nullptr);
     p.destroy();
     if (c.hold > 0) { std::printf("holding for %d s (pid %ld)\n", c.hold, long(getpid())); std::fflush(stdout); for (int i = 0; i < c.hold * 10; ++i) hostp::pump(100); }

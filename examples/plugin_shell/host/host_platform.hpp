@@ -26,6 +26,8 @@ bool capture(void* parent, std::vector<std::uint32_t>& rgb, int& w, int& h);    
 unsigned guiObjects();                               // GDI + USER objects of this process (Windows), else 0
 std::size_t heapBytes();                             // bytes in use on the heap (best effort), 0 if unknown
 std::size_t heapSlack(int cycles);                   // how much growth over `cycles` counts as noise
+int droppedEvents();                                // X11: injected events that found their window already closed
+int xErrorCount();                                  // X11: protocol errors seen so far (other systems: 0)
 bool memoryIsAuthoritative();                        // false where the system frees window objects late (the object counts are the check)
 std::string describe();                              // "X11 :0 (parent unmapped)", "Win32", ...
 

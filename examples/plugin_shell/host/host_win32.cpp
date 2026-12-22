@@ -104,6 +104,8 @@ std::size_t heapBytes() {
     return pc.PrivateUsage;
 }
 std::size_t heapSlack(int) { return 6u << 20; }       // private bytes move in pages; a real leak per cycle is far above this
+int xErrorCount() { return 0; }
+int droppedEvents() { return 0; }
 bool memoryIsAuthoritative() { return true; }
 std::string describe() { return std::string("Win32 (parent ") + (g_map ? "shown" : "hidden") + ")"; }
 
