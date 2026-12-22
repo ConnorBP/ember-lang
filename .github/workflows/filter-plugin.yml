@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FP_TARGETS: ember_aot fp_aot_equal fp_unit cinderbox plugin_host
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host
 
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64
@@ -55,7 +55,7 @@ jobs:
         run: |
           mkdir -p pics
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
-            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Imports (nothing but Windows' own DLLs) and names
         shell: msys2 {0}
@@ -92,7 +92,7 @@ jobs:
           mkdir -p pkg
           cp -r build/VST3/Cinderbox.vst3 pkg/
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
-          cp "examples/filter_plugin/package/READ ME.txt" pkg/
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_windows.txt | sed 's/$/\r/' > pkg/README.txt
           cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p pics
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
-            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Hardened runtime, no JIT entitlement (what a music program that did not ask for it gives us)
         if: always()
@@ -182,7 +182,10 @@ jobs:
       - name: Package
         if: always()
         run: |
-          ditto -c -k --keepParent build/VST3/Cinderbox.vst3 Cinderbox-macos-arm64.zip
+          mkdir -p pkgmac
+          cp -R build/VST3/Cinderbox.vst3 pkgmac/
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_macos.txt > pkgmac/README.txt
+          (cd pkgmac && ditto -c -k . ../Cinderbox-macos-arm64.zip)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -241,7 +244,7 @@ jobs:
         run: |
           mkdir -p pics
           xvfb-run -a -s "-screen 0 1600x1200x24" ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so \
-            --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --map 2>&1 | tee pics/host.log
+            --out pics --scripts examples/filters --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
       - name: Steinberg's validator (built from the SDK submodule; it only tests our file)
         continue-on-error: true
@@ -259,7 +262,11 @@ jobs:
           if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Package
-        run: tar -C build/VST3 -czf Cinderbox-linux-x64.tar.gz Cinderbox.vst3
+        run: |
+          mkdir -p pkglin
+          cp -r build/VST3/Cinderbox.vst3 pkglin/
+          cat examples/filter_plugin/package/README_common.txt examples/filter_plugin/package/README_linux.txt > pkglin/README.txt
+          tar -C pkglin -czf Cinderbox-linux-x64.tar.gz .
       - uses: actions/upload-artifact@v4
         if: always()
         with:

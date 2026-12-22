@@ -23,6 +23,7 @@ public:
     explicit FilterScreen(ParamPort& p);
 
     void draw(shell::Canvas& c, double t) override;
+    void clock(double t) override { now_ = t; }
     bool animating() override;
     void mouseMove(int x, int y, int buttons, int mods) override;
     void mouseDown(int x, int y, int button, int mods, bool dbl) override;

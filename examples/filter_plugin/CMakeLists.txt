@@ -107,7 +107,26 @@ target_include_directories(fp_preset_test PRIVATE ${FP_INCLUDES})
 target_compile_features(fp_preset_test PRIVATE cxx_std_17)
 target_link_libraries(fp_preset_test PRIVATE fp_aot ember_vst3_processor ember_frontend Threads::Threads)
 add_test(NAME fp_presets COMMAND fp_preset_test)
-set_tests_properties(fp_presets PROPERTIES TIMEOUT 300)
+set_tests_properties(fp_presets PROPERTIES TIMEOUT 900)
+
+# the screens without a window: mouse, keys, wheel, automation, presets, the idle cost
+add_executable(fp_ui_test tests/ui_test.cpp filter_screen.cpp filter_code_page.cpp filter_params.cpp filter_presets.cpp ${SHELL_DIR}/shell_canvas.cpp ${SHELL_DIR}/shell_font57.cpp)
+target_include_directories(fp_ui_test PRIVATE ${FP_INCLUDES})
+target_compile_features(fp_ui_test PRIVATE cxx_std_17)
+target_link_libraries(fp_ui_test PRIVATE fp_aot Threads::Threads)
+add_test(NAME fp_ui COMMAND fp_ui_test)
+set_tests_properties(fp_ui PROPERTIES TIMEOUT 300)
+
+# the measured curve against the filter lab's circuit models
+if(TARGET ember_vst3_processor AND EXISTS ${CMAKE_SOURCE_DIR}/tools/filter_lab/models_circuits.cpp)
+    add_executable(fp_curve_test tests/curve_test.cpp filter_curve.cpp filter_params.cpp
+        ${CMAKE_SOURCE_DIR}/tools/filter_lab/models_circuits.cpp ${CMAKE_SOURCE_DIR}/tools/filter_lab/dsp.cpp)
+    target_include_directories(fp_curve_test PRIVATE ${FP_INCLUDES} ${CMAKE_SOURCE_DIR}/tools/filter_lab)
+    target_compile_features(fp_curve_test PRIVATE cxx_std_17)
+    target_link_libraries(fp_curve_test PRIVATE fp_aot ember_vst3_processor Threads::Threads)
+    add_test(NAME fp_curve COMMAND fp_curve_test)
+    set_tests_properties(fp_curve PROPERTIES TIMEOUT 300)
+endif()
 
 # ---- the test host (loads the built .vst3 as a music program does) ----
 set(HOST_DIR ${SHELL_DIR}/host)

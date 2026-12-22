@@ -20,6 +20,7 @@ class Screen {
 public:
     virtual ~Screen() = default;
     virtual void draw(Canvas& c, double seconds) = 0;
+    virtual void clock(double seconds) { (void)seconds; }        // the window's time, told before animating() is asked
     virtual bool animating() { return false; }                   // true: redraw on every tick
     enum Button { kLeft = 1, kRight = 2, kMiddle = 4 };
     enum Mods { kShift = 1, kCtrl = 2, kAlt = 4 };               // kCtrl is Command on a Mac

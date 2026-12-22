@@ -213,11 +213,11 @@ void FilterScreen::buildLayout() {
         if (fp_ == kFilterHowl) {
             seg({8, y1, 148, 17}, kHowlMode, "MODE", "MODE: LOW PASS, HIGH PASS OR BOTH", {"LOW", "HIGH", "BOTH"});
             seg({164, y1, 148, 17}, kHowlCharacter, "CHAR", "CHARACTER: CLASSIC OR LATE REVISION", {"CLASSIC", "LATE"});
-            sl({8, y2, 148, 17}, kHowlHpCutoff, "HP CUT", "HP CUT: THE HIGH PASS CORNER (BOTH MODE)");
+            sl({8, y2, 148, 17}, kHowlHpCutoff, "HP CUT", "HP CUT: THE HIGH PASS CORNER (BOTH)");
             sl({164, y2, 148, 17}, kHowlHpPeak, "HP PEAK", "HP PEAK: RESONANCE OF THE HIGH PASS");
         } else if (fp_ == kFilterCascade) {
-            seg({8, y1, 304, 17}, kCascadeMode, "MODE", "MODE: LOW 24, LOW 12, BAND OR HIGH 24 DB", {"LOW 24", "LOW 12", "BAND 12", "HIGH 24"});
-            sl({8, y2, 148, 17}, kCascadeComp, "COMP", "COMP: KEEPS THE BASS WHEN RESONANCE RISES");
+            seg({8, y1, 304, 17}, kCascadeMode, "MODE", "MODE: LOW 24, LOW 12, BAND, HIGH 24", {"LOW 24", "LOW 12", "BAND 12", "HIGH 24"});
+            sl({8, y2, 148, 17}, kCascadeComp, "COMP", "COMP: KEEPS BASS WHEN RESO RISES");
         } else if (fp_ == kFilterPrism) {
             seg({8, y1, 304, 17}, kPrismMode, "MODE", "MODE: MORPH LOW TO HIGH, OR BAND PASS", {"MORPH", "BAND"});
             sl({8, y2, 148, 17}, kPrismMorph, "MORPH", "MORPH: LOW PASS, NOTCH, HIGH PASS");
@@ -238,7 +238,7 @@ void FilterScreen::buildLayout() {
     add(Kind::Slider, {8, 228, 148, 12}, paramIndex(kMix), 0, "MIX", "MIX: DRY AND FILTERED SOUND TOGETHER");
     add(Kind::Slider, {164, 228, 148, 12}, paramIndex(kOutput), 0, "OUT", "OUTPUT: THE FINAL LEVEL");
     add(Kind::Cycle, {8, 243, 96, 12}, paramIndex(kQuality), 0, "QUALITY", "QUALITY: AUTO, ECO (LIGHT) OR GOOD");
-    add(Kind::Toggle, {108, 243, 100, 12}, paramIndex(kLimOn), 0, "LIMITER", "LIMITER: A SAFETY CEILING FOR THE OUTPUT");
+    add(Kind::Toggle, {108, 243, 100, 12}, paramIndex(kLimOn), 0, "LIMITER", "LIMITER: A SAFETY CEILING ON THE OUTPUT");
     add(Kind::Toggle, {212, 243, 100, 12}, paramIndex(kBypass), 0, "BYPASS", "BYPASS: HEAR THE SOUND UNFILTERED");
 }
 
@@ -956,8 +956,8 @@ void FilterScreen::chrome(Canvas& c) {
     std::string h = !toast_.empty() ? toast_ : (!help_.empty() ? help_ : std::string());
     if (h.empty()) {
         const int pos = filterPos(slot_);
-        h = page_ == kCarts ? "CLICK A CART. DOUBLE CLICK OPENS ITS KNOBS" : page_ == kSound ? "DRAG A KNOB. DOUBLE CLICK RESETS IT" :
-            "SCROLL TO READ. EDIT A COPY TO CHANGE IT";
+        h = page_ == kCarts ? "CLICK A CART. DOUBLE CLICK: ITS KNOBS" : page_ == kSound ? "DRAG A KNOB. DOUBLE CLICK RESETS IT" :
+            "SCROLL TO READ. EDIT A COPY TO CHANGE";
         if (pos == kFilterEmpty && page_ == kSound) h = "PICK A FILTER ON THE CARTS PAGE";
     }
     c.text(6, 259, fit(upper(h), 39), !toast_.empty() ? kCream : kGold, 2);

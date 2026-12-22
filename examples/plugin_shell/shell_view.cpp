@@ -163,6 +163,7 @@ void ShellView::render() {
 
 void ShellView::tick() {
     if (!attached_) return;
+    screen_->clock(fixedT_ >= 0 ? fixedT_ : std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count());
     if (dirty_ || screen_->animating()) render();
 }
 
