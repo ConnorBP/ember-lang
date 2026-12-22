@@ -36,6 +36,18 @@ enum : int16 {
 };
 }
 
+// Which parts of ProcessContext the plugin reads (mandatory since VST3 3.7). An effect that needs no time information says 0.
+class IProcessContextRequirements : public FUnknown {
+public:
+    enum Flags : uint32 {
+        kNeedSystemTime = 1 << 0, kNeedContinousTimeSamples = 1 << 1, kNeedProjectTimeMusic = 1 << 2, kNeedBarPositionMusic = 1 << 3,
+        kNeedCycleMusic = 1 << 4, kNeedSamplesToNextClock = 1 << 5, kNeedTempo = 1 << 6, kNeedTimeSignature = 1 << 7,
+        kNeedChord = 1 << 8, kNeedFrameRate = 1 << 9, kNeedTransportState = 1 << 10
+    };
+    virtual uint32 PLUGIN_API getProcessContextRequirements() = 0;
+    static inline constexpr FUID iid {0x2A654303, 0xEF764E3D, 0x95B5FE83, 0x730EF6D0};
+};
+
 class IPlugFrame;
 
 // The 12 methods, in this order.

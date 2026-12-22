@@ -70,9 +70,10 @@ target_link_libraries(cinderbox PRIVATE fp_aot Threads::Threads)
 set_target_properties(cinderbox PROPERTIES PREFIX "" OUTPUT_NAME "Cinderbox" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 set(FP_VST3_ROOT ${CMAKE_BINARY_DIR}/VST3)
 if(WIN32)
+    # the bundle layout the VST3 format asks for on Windows: Cinderbox.vst3\Contents\x86_64-win\Cinderbox.vst3
     set_target_properties(cinderbox PROPERTIES SUFFIX ".vst3"
-        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT} RUNTIME_OUTPUT_DIRECTORY ${FP_VST3_ROOT})
-    # one file, no DLLs beyond what Windows itself has
+        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win RUNTIME_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win)
+    # one binary, no DLLs beyond what Windows itself has
     target_link_options(cinderbox PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_libraries(cinderbox PRIVATE user32 gdi32)
     set(FP_PLUGIN_FILE ${FP_VST3_ROOT}/Cinderbox.vst3)

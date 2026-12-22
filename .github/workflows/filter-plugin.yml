@@ -60,12 +60,12 @@ jobs:
       - name: Imports (nothing but Windows' own DLLs) and names
         shell: msys2 {0}
         run: |
-          objdump -p build/VST3/Cinderbox.vst3 | grep "DLL Name" | sort | uniq | tee imports.txt
+          objdump -p build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep "DLL Name" | sort | uniq | tee imports.txt
           bad=$(grep -viE "^\s*DLL Name: (KERNEL32|USER32|GDI32|msvcrt|ADVAPI32|SHELL32|api-ms-win-[a-z0-9-]+)\.dll" imports.txt || true)
           if [ -n "$bad" ]; then echo "::error::non-system DLL imports:"; echo "$bad"; exit 1; fi
-          if strings -a build/VST3/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
-          if strings -a build/VST3/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
-          ls -l build/VST3/Cinderbox.vst3
+          if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a build/VST3/Cinderbox.vst3/Contents/x86_64-win/Cinderbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
+          ls -l build/VST3/Cinderbox.vst3/Contents/x86_64-win/
       - name: Steinberg's validator (built from the SDK submodule with the runner's own Visual Studio; it only tests our file)
         continue-on-error: true
         timeout-minutes: 25
@@ -90,7 +90,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p pkg
-          cp build/VST3/Cinderbox.vst3 pkg/
+          cp -r build/VST3/Cinderbox.vst3 pkg/
           mkdir -p testtools && cp build/examples/filter_plugin/plugin_host.exe testtools/
           cp "examples/filter_plugin/package/READ ME.txt" pkg/
           cd pkg && 7z a ../Cinderbox-windows-x64.zip . > /dev/null

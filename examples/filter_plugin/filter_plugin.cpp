@@ -31,7 +31,7 @@ void toU16(String128 dst, const std::string& s) { copyAsciiToString128(dst, s.c_
 std::string fromU16(const tchar* s) { std::string r; while (s && *s && r.size() < 127) r.push_back(char(*s++ & 0x7F)); return r; }
 }
 
-class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public ParamPort {
+class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public ParamPort {
 public:
     Plugin() {
         const auto& l = params();
@@ -45,6 +45,7 @@ public:
         if (iidEqual(iid, FUnknown::iid.data) || iidEqual(iid, IPluginBase::iid.data) || iidEqual(iid, IComponent::iid.data)) r = static_cast<IComponent*>(this);
         else if (iidEqual(iid, IAudioProcessor::iid.data)) r = static_cast<IAudioProcessor*>(this);
         else if (iidEqual(iid, IEditController::iid.data)) r = static_cast<IEditController*>(this);
+        else if (iidEqual(iid, IProcessContextRequirements::iid.data)) r = static_cast<IProcessContextRequirements*>(this);
         if (!r) { *obj = nullptr; return kNoInterface; }
         addRef();
         *obj = r;
@@ -123,6 +124,7 @@ public:
     }
     tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
     uint32 PLUGIN_API getTailSamples() override { return kInfiniteTail; }
+    uint32 PLUGIN_API getProcessContextRequirements() override { return 0; }     // an effect that reads no time, tempo or position
 
     tresult PLUGIN_API process(ProcessData& d) override;
 

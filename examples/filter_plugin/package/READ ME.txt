@@ -2,7 +2,7 @@ CINDERBOX  (version 0.1, test build)
 Four filters in one plugin: Howl, Cascade, Prism and Squelch.
 
 INSTALL (Windows)
-  Copy the one file  Cinderbox.vst3  to
+  Copy the folder  Cinderbox.vst3  (the whole folder) to
       C:\Program Files\Common Files\VST3
   and confirm the question Windows asks. Then let your music program scan for new plugins.
 

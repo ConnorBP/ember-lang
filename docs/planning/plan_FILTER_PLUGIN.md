@@ -806,8 +806,8 @@ program's tempo and play position from `ProcessContext` (the header carries the 
 **One package, two plugins: two `.vst3` bundles, not one bundle with two entries.** Reason: an enabled or blocked plugin is a per-file switch in the
 three hosts' plugin managers (Cakewalk's scan results and Cubase's blocklist list files; FL Studio lists files), a crash while loading one file then
 cannot take the other with it, and each plugin has its own state and its own window code. This is a judgement from how the three programs present
-plugins, not something tested: neither host is installed here, and the hand test in 8.4 must confirm that both files show up. On Windows each is a
-single file, `Cinderbox.vst3`; on macOS each is a bundle.
+plugins, not something tested: neither host is installed here, and the hand test in 8.4 must confirm that both files show up. On Windows and macOS each is a bundle folder (`Cinderbox.vst3\Contents\x86_64-win\Cinderbox.vst3`; the single-file form is the legacy one, and Steinberg's
+validator reports it as an invalid bundle structure).
 
 **Header fixes (W1, W2, W8) are in `vst3_abi.hpp`** and nothing else changed: `kIsBypass` is `1 << 16`, `kIsProgramChange` `1 << 15`, `kIsHidden` `1 << 4`; the
 Windows `tresult` values are the HRESULTs; `ProcessContext` has the chord, SMPTE sub-frame offset and frame-rate fields. The values were written from memory

@@ -124,6 +124,14 @@ struct Module {
     bool load(const std::string& path) {
         std::string file = path;
 #if defined(_WIN32)
+        {   // a bundle folder: Name.vst3\Contents\x86_64-win\Name.vst3
+            const DWORD at = GetFileAttributesA(file.c_str());
+            if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) {
+                std::string base = file; while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.pop_back();
+                const std::size_t sl = base.find_last_of("/\\");
+                file = base + "\\Contents\\x86_64-win\\" + (sl == std::string::npos ? base : base.substr(sl + 1));
+            }
+        }
         h = LoadLibraryA(file.c_str());
         if (!h) { error = "LoadLibrary failed, error " + std::to_string(GetLastError()); return false; }
         auto sym = [&](const char* n) { return reinterpret_cast<void*>(GetProcAddress(h, n)); };
@@ -391,6 +399,9 @@ static void testScan(Ctx& c) {
     // a scanner loads the file, reads the factory and may create and drop an instance: it must be quick and start no thread
     Plugin p; std::string err;
     if (found && p.create(c.factory, c.cls.cid, err)) {
+        {   IProcessContextRequirements* pr = nullptr;
+            check(p.comp->queryInterface(IProcessContextRequirements::iid.data, reinterpret_cast<void**>(&pr)) == kResultOk && pr, "scan: IProcessContextRequirements is implemented (mandatory since VST3 3.7)");
+            if (pr) pr->release(); }
         BusInfo bi; check(p.comp->getBusInfo(kAudio, kInput, 0, bi) == kResultOk && bi.channelCount == 2, "scan: input bus is stereo by default");
         check(p.comp->getBusCount(kAudio, kInput) == 1 && p.comp->getBusCount(kAudio, kOutput) == 1, "scan: one audio bus each way");
         check(p.comp->getBusCount(kEvent, kInput) == 0, "scan: no event buses (an effect)");
