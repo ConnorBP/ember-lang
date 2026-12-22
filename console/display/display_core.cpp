@@ -73,6 +73,29 @@ double gap_eff(double gap, int s) {
   return s < 3 ? 0.0 : gap * std::min(1.0, (11.0 / 36) * s * s / (2 * s - 1));
 }
 
+std::vector<float> vertices() {
+  constexpr int T = 8;
+  std::vector<float> v = {-1, -1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1, 1, 0, 0};
+  static const int corner[6][2] = {{0, 0}, {1, 0}, {0, 1}, {0, 1}, {1, 0}, {1, 1}};
+  for (int y = 0; y < ScreenModel::H; y += T)
+    for (int x = 0; x < ScreenModel::W; x += T)
+      for (const auto& c : corner) for (int f : {x + c[0] * T, y + c[1] * T, c[0] * T, c[1] * T}) v.push_back((float)f);
+  return v;
+}
+bool glows(const uint8_t lut[kLutBytes], const uint8_t* fb, int level, const uint8_t* plane) {
+  uint8_t lit[101 * 16];
+  const uint8_t* e = lut + 128 * 16 * 4;
+  for (int k = 0; k < 101 * 16; ++k, e += 4) lit[k] = (uint8_t)(e[0] | e[1] | e[2]);
+  constexpr int N = ScreenModel::W * ScreenModel::H;
+  if (!plane) {
+    const uint8_t* row = lit + level * 16;
+    for (int i = 0; i < N; ++i) if (row[fb[i] & 15]) return true;
+  } else {
+    for (int i = 0; i < N; ++i) if (lit[(plane[i] <= 100 ? plane[i] : level) * 16 + (fb[i] & 15)]) return true;
+  }
+  return false;
+}
+
 void ladder_k(const PresetDef& P, int level, double& k1, double& k2) {
   k1 = level >= 2 ? 0 : P.k1;
   k2 = level >= 1 ? 0 : P.k2;

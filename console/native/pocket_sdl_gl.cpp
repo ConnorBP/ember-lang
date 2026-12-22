@@ -72,8 +72,8 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
   return true;
 }
 
-bool GlPresenter::finish(int s, std::string& stage, std::string& reason) {
-  if (!dg.ensure_composite(s)) {
+bool GlPresenter::finish(int s, bool nearest, std::string& stage, std::string& reason) {
+  if (!nearest && !dg.ensure_composite(s)) {   // an exact rect is drawn straight into the window
     stage = "composite";
     reason = "no framebuffer of " + std::to_string(160 * s) + "x" + std::to_string(144 * s);
     return false;
