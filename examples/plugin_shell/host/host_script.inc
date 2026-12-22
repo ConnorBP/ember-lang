@@ -467,8 +467,7 @@ static void testScriptSafety(Ctx& c) {
             MemoryStream* st = new MemoryStream;
             check(g.r.p.comp->getState(st) == kResultOk, "safety: the project is saved");
             g.close();
-            std::remove(P.c_str());
-            std::remove(sub.c_str());                                      // an empty folder: a plain remove
+            { std::error_code rec; fs::remove(P, rec); fs::remove(sub, rec); }      // one file, then the empty folder: never a recursive remove
             check(!fs::exists(sub), "safety: control, the saved path and its folder are gone");
             Fixture h;
             if (h.open(c, pathIn(dir, "mine2"))) {
