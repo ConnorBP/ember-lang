@@ -8,6 +8,7 @@
 #include "sema.hpp"
 #include "shader_glsl.hpp"
 
+#include <unordered_set>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -42,6 +43,8 @@ struct ShadePrep {
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src);
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);
+// Before sema, for the functions a shader reaches: whole numbers wrap to 32 bits as on a graphics chip (see shader_prep.cpp).
+void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach);
 // Registers the hidden natives (`__lit`, `__shade`, ...) for a cart that has a shader.
 void register_shader_natives(std::unordered_map<std::string, NativeSig>& m);
 // After sema and the globals layout: checks each shader and writes it as GLSL. False with errs when one is refused.

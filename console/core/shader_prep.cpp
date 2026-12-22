@@ -189,7 +189,8 @@ struct Prep {
         case Prim::F32: return "f32";
         case Prim::F64: return "f64";
         case Prim::Void: return "";
-        default: return "i64";
+        case Prim::I64: return "i64";
+        default: return "int";   // the other whole numbers: 32 bits or less on a graphics chip already
         }
     }
     static int dim(const std::string& t) { return t == "vec2" ? 2 : (t == "vec3" ? 3 : 0); }
@@ -745,6 +746,96 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         P.hoist_block(f.body);
     }
     return errs.empty();
+}
+
+// ---- 32-bit whole numbers in shader code (before sema) ----
+// A graphics chip has 32-bit ints, the CPU path has 64. So that a hash, an index or a product gives the same picture on both, the CPU
+// code of a function a shader reaches wraps every i64 `+ - * <<` and negation to 32 bits (as `(e as i32) as i64`, which the GLSL writer
+// passes through unchanged), masks shift counts with 31 (as the GLSL does), and clamps a float before it becomes a whole number.
+namespace {
+std::shared_ptr<Type> int_type(Prim p) { auto t = std::make_shared<Type>(); t->prim = p; return t; }
+ExprPtr wrap32(ExprPtr e) {
+    const Loc l = e->loc;
+    auto inner = std::make_unique<CastExpr>();
+    inner->loc = l; inner->operand = std::move(e); inner->to = int_type(Prim::I32);
+    auto outer = std::make_unique<CastExpr>();
+    outer->loc = l; outer->operand = std::move(inner); outer->to = int_type(Prim::I64);
+    return outer;
+}
+ExprPtr int_lit(int64_t v, Loc l) { auto n = std::make_unique<IntLit>(); n->v = v; n->loc = l; return n; }
+ExprPtr float_lit(double v, Loc l) { auto n = std::make_unique<FloatLit>(); n->v = v; n->is_f32 = true; n->loc = l; return n; }
+ExprPtr mask31(ExprPtr e) {
+    const Loc l = e->loc;
+    if (dynamic_cast<IntLit*>(e.get())) return e;   // a constant count is checked by the shader writer
+    auto b = std::make_unique<BinExpr>();
+    b->op = BinExpr::Op::And; b->loc = l; b->lhs = std::move(e); b->rhs = int_lit(31, l);
+    return b;
+}
+bool is_int_type(const Type* t) {
+    if (!t) return false;
+    switch (t->prim) { case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return true; default: return false; }
+}
+}  // namespace
+
+void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) {
+    std::vector<ShaderDiag> sink;
+    Prep Q{prog, std::string(), sink, {}, {}, {}, {}, false};
+    for (const FuncDecl& f : prog.funcs) Q.user_names.insert(f.name);
+    Q.reindex();
+    std::function<void(ExprPtr&)> slot = [&](ExprPtr& p) {
+        each_child(*p, [&](ExprPtr& c) { slot(c); });
+        if (auto* b = dynamic_cast<BinExpr*>(p.get())) {
+            const bool shift = b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr;
+            const bool arith = b->op == BinExpr::Op::Add || b->op == BinExpr::Op::Sub || b->op == BinExpr::Op::Mul || b->op == BinExpr::Op::Shl;
+            if ((arith || shift) && Q.infer(*b) == "i64") {
+                if (shift) b->rhs = mask31(std::move(b->rhs));
+                if (arith) p = wrap32(std::move(p));
+            }
+            return;
+        }
+        if (auto* u = dynamic_cast<UnaryExpr*>(p.get())) {
+            if (u->op == UnaryExpr::Op::Neg && Q.infer(*u->operand) == "i64") p = wrap32(std::move(p));
+            return;
+        }
+        if (auto* c = dynamic_cast<CastExpr*>(p.get())) {
+            if (is_int_type(c->to.get()) && Q.infer(*c->operand) == "f32") {
+                const Loc l = c->loc;
+                std::vector<ExprPtr> args;
+                args.push_back(std::move(c->operand));
+                args.push_back(float_lit(-2147483648.0, l));
+                args.push_back(float_lit(2147483520.0, l));
+                c->operand = call("__clamp", std::move(args), l);
+            }
+            return;
+        }
+        if (auto* a = dynamic_cast<AssignExpr*>(p.get())) {
+            if (!a->compound || Q.infer(*a->target) != "i64") return;
+            const auto op = *a->compound;
+            if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
+            if (op == BinExpr::Op::Add || op == BinExpr::Op::Sub || op == BinExpr::Op::Mul || op == BinExpr::Op::Shl) {
+                ExprPtr t = clone_simple(*a->target);
+                if (!t) return;
+                auto bin = std::make_unique<BinExpr>();
+                bin->op = op; bin->loc = a->loc; bin->lhs = std::move(t); bin->rhs = std::move(a->value);
+                a->value = wrap32(std::move(bin));
+                a->compound = std::nullopt;
+            }
+        }
+    };
+    std::function<void(Block&)> block = [&](Block& b) {
+        for (StmtPtr& sp : b.stmts) {
+            if (!sp) continue;
+            if (auto* fs = dynamic_cast<ForStmt*>(sp.get())) { block(fs->body); continue; }   // a loop's own counter stays as written
+            each_stmt(*sp, [&](ExprPtr& p) { slot(p); }, [&](Block& nb) { block(nb); });
+        }
+    };
+    for (FuncDecl& f : prog.funcs) {
+        if (!reach.count(f.name)) continue;
+        Q.locals.clear();
+        for (const Param& p : f.params) Q.locals[p.name] = Prep::tag(p.ty.get());
+        Q.note_lets(f.body);
+        block(f.body);
+    }
 }
 
 }  // namespace ember::console

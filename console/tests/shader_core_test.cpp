@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <chrono>
+#include <set>
 #include "ember_console.hpp"
 
 namespace {
@@ -297,6 +298,50 @@ int main() {
     ok(run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { let a: f32 = -1.0; return 5 + a as i64 * -2; }\n@on_tick fn tick() { shade(s); }\n", 1, 1) ==
            run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { return 7; }\n@on_tick fn tick() { shade(s); }\n", 1, 1),
        "bare f32 numbers: -1.0 is -1.0");
+  }
+
+  // ---- whole numbers wrap to 32 bits on the CPU as they do on a graphics chip (they were 64 bits: 50 to 96% of the pixels differed) ----
+  {
+    auto row = [&](const char* body, std::vector<int>* out) {
+      const std::string src = std::string("@shader\nfn s(x: f32, y: f32) -> i64 { ") + body + " }\n@on_tick fn tick() { shade(s); }\n";
+      if (load(src) < 0) { std::fprintf(stderr, "load failed: %s\n", diag().c_str()); return false; }
+      ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      out->assign(fb, fb + 160);
+      return true;
+    };
+    std::vector<int> got;
+    auto w32 = [](int64_t v) { return int64_t(int32_t(uint32_t(uint64_t(v)))); };
+    if (row("let a: i64 = (x as i64 + 1) * 2000000000; return (a / 1000000) & 15;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == int((w32((x + 1) * 2000000000LL) / 1000000) & 15);
+      ok(same, "32-bit wrap: a product past 2^31, then divided");
+    } else ok(false, "32-bit wrap: product cart loads");
+    if (row("let a: i64 = (x as i64 + 1) * 2000000000; return a < 0 ? 3 : 9;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == (w32((x + 1) * 2000000000LL) < 0 ? 3 : 9);
+      ok(same, "32-bit wrap: a product past 2^31, then compared");
+    } else ok(false, "32-bit wrap: compare cart loads");
+    if (row("let mut h: i64 = 7; h += 2000000000; h *= 3; return (h >> 28) & 15;", &got)) {
+      int64_t h = 7; h = w32(h + 2000000000LL); h = w32(h * 3);
+      ok(got[0] == int((h >> 28) & 15), "32-bit wrap: += and *= wrap");
+    } else ok(false, "32-bit wrap: compound cart loads");
+    if (row("let n: i64 = 33; return 1 << n;", &got)) ok(got[0] == (1 << (33 & 31)) % 16 || got[0] == ((1 << 1) & 15), "32-bit wrap: a shift count of 33 is 1");
+    else ok(false, "32-bit wrap: shift cart loads");
+    if (row("let f: f32 = x * 40000000.0 + 3000000000.0; return (f as i64 >> 27) & 15;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) {
+        float f = float(x) * 40000000.0f + 3000000000.0f;
+        if (f > 2147483520.0f) f = 2147483520.0f;
+        same = same && got[x] == int((int64_t(f) >> 27) & 15);
+      }
+      ok(same, "32-bit wrap: a float past 2^31 becomes the largest int");
+    } else ok(false, "32-bit wrap: float cart loads");
+    // sin keeps going past 100,000 (it was one flat colour there)
+    if (row("return 8 + (sin(x * 0.08f + 100000.0f) * 7.0f) as i64;", &got)) {
+      int distinct = 0; std::set<int> seen(got.begin(), got.end()); distinct = int(seen.size());
+      ok(distinct > 4, "sin of a big argument is not one flat colour (" + std::to_string(distinct) + " colours)");
+    } else ok(false, "sin cart loads");
   }
 
   // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----

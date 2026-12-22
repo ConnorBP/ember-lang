@@ -59,6 +59,8 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         });
     }
 
+    shader_wrap32(prog, reach);
+
     struct Ren { const char* to; bool shader_only; };
     static const std::unordered_map<std::string, Ren> ren = {
         {"lit", {"__lit", false}},     {"dither", {"__dither", false}}, {"frame", {"__frame", false}},
@@ -197,7 +199,7 @@ float f_floor(float x) {
     return t > x ? t - 1.0f : t;
 }
 float f_sin(float x) {
-    if (!(x > -100000.0f && x < 100000.0f)) return 0.0f;
+    if (!(x > -500000.0f && x < 500000.0f)) return 0.0f;   // k * 6.28125 stays exact up to here (k below 83,000)
     float k = f_floor(x * (1.0f / kTwoPi) + 0.5f);
     float r = x - k * 6.28125f - k * 0.0019353071795864769f;   // 2 pi in two parts
     if (r > kHalfPi) r = kPi - r;
