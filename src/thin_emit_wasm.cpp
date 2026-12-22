@@ -95,9 +95,15 @@ struct Helper {
     std::function<void(Code&)> body;
 };
 
-constexpr uint32_t kCtxAddr = 1024, kDescAddr = 1216, kScratchAddr = 1232, kScratchCap = 8192, kInPtrs = 9424, kOutPtrs = 9440,
-                   kParamsAddr = 9456, kChangesAddr = 9712, kEventsAddr = 15856, kInBuf = 18432, kOutBuf = 26624, kHostEnd = 34816,
-                   kMaxFrames = 512, kMaxParams = 64, kMaxChanges = 256, kMaxEvents = 64, kChannelStride = 4096;
+// The host block of the audio profile: AudioContext, the state descriptor, the state scratch (a script's save_state writes up to
+// kScratchCap bytes there; the filters need 8,240), the channel pointer tables, the parameter vector, the change and event arrays and
+// the two sample buffers. Every address is exported as a global, so a host never hardcodes one.
+constexpr uint32_t kMaxFrames = 512, kMaxParams = 64, kMaxChanges = 256, kMaxEvents = 64, kChannelStride = 4096;
+constexpr uint32_t kCtxAddr = 1024, kDescAddr = 1216, kScratchAddr = 1232, kScratchCap = 65536,
+                   kInPtrs = kScratchAddr + kScratchCap, kOutPtrs = kInPtrs + 16, kParamsAddr = kOutPtrs + 16,
+                   kChangesAddr = kParamsAddr + kMaxParams * 4, kEventsAddr = kChangesAddr + kMaxChanges * 24,
+                   kInBuf = (kEventsAddr + kMaxEvents * 40 + 15) & ~15u, kOutBuf = kInBuf + 2 * kChannelStride,
+                   kHostEnd = kOutBuf + 2 * kChannelStride;
 
 struct Module {
     const CodeGenCtx& ctx;
@@ -1679,7 +1685,8 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         if (M.audio) consts = {{"ember_ctx", kCtxAddr}, {"ember_in", kInBuf}, {"ember_out", kOutBuf}, {"ember_params", kParamsAddr},
                                {"ember_changes", kChangesAddr}, {"ember_events", kEventsAddr}, {"ember_max_frames", kMaxFrames},
                                {"ember_channel_stride", kChannelStride}, {"ember_max_params", kMaxParams}, {"ember_max_changes", kMaxChanges},
-                               {"ember_max_events", kMaxEvents}, {"ember_desc", kDescAddr}};
+                               {"ember_max_events", kMaxEvents}, {"ember_desc", kDescAddr}, {"ember_scratch", kScratchAddr},
+                               {"ember_scratch_cap", kScratchCap}};
         Bytes s; put_uleb(s, 3 + consts.size());
         put_u8(s, I64); put_u8(s, 0x01); put_u8(s, op::i64_const); put_sleb(s, 0); put_u8(s, op::end);
         put_u8(s, I32); put_u8(s, 0x01); put_u8(s, op::i32_const); put_sleb(s, 0); put_u8(s, op::end);

@@ -57,7 +57,13 @@ filters)
   for f in howl cascade prism squelch; do
     "$build/ember_cli" emit-wasm "$root/examples/filters/${f}_vst.ember" "$tmp/$f.wasm" --profile audio >/dev/null 2>&1 || { echo "FAIL: $f did not compile to wasm"; fail=1; continue; }
     for q in 0 1; do
-      "$build/filter_ref" --script "$root/examples/filters/${f}_vst.ember" --quality $q --frames 96000 --block 128 --scene 1 --ftz 0 --prefix "$tmp/${f}_$q" >/dev/null || { fail=1; continue; }
+      "$build/filter_ref" --script "$root/examples/filters/${f}_vst.ember" --quality $q --frames 96000 --block 128 --scene 1 --ftz 0 --cont 12800 --prefix "$tmp/${f}_$q" >/dev/null || { fail=1; continue; }
+      # ember_save against the native save_state (same bytes), ember_load into a fresh instance and the continuation (same samples)
+      if "$NODE" "$here/filter_wasm.cjs" "$tmp/$f.wasm" "$tmp/${f}_$q" --state >"$tmp/${f}_${q}_st.log" 2>&1; then echo "ok: $f q$q save/load round trip == native"; else echo "FAIL: $f q$q state"; cat "$tmp/${f}_${q}_st.log"; fail=1; fi
+      if [ $q = 1 ]; then
+        "$build/filter_ref" --script "$root/examples/filters/${f}_vst.ember" --quality 1 --frames 48000 --block 128 --scene 1 --f64 --prefix "$tmp/${f}_64" >/dev/null || fail=1
+        if "$NODE" "$here/filter_wasm.cjs" "$tmp/$f.wasm" "$tmp/${f}_64" --f64 >/dev/null 2>&1; then echo "ok: $f ember_block64 == native process_f64"; else echo "FAIL: $f f64"; fail=1; fi
+      fi
       if "$NODE" "$here/filter_wasm.cjs" "$tmp/$f.wasm" "$tmp/${f}_$q" --check >"$tmp/${f}_$q.log" 2>&1; then echo "ok: $f q$q wasm == native JIT (96000 samples)"
       else echo "FAIL: $f q$q"; cat "$tmp/${f}_$q.log"; fail=1; fi
       if [ -x "${CHROMIUM:-/usr/bin/chromium}" ] && [ -z "$NO_WORKLET" ]; then
@@ -65,6 +71,8 @@ filters)
       fi
     done
   done
+  # control: a fresh instance that skips ember_load must differ from the native continuation
+  if "$NODE" "$here/filter_wasm.cjs" "$tmp/howl.wasm" "$tmp/howl_1" --state --skip-load >/dev/null 2>&1; then echo "ok: control: skipping ember_load is reported"; else echo "FAIL: control: skipping ember_load was not reported"; fail=1; fi
   # control: the output of a different filter must not compare equal
   "$build/filter_ref" --script "$root/examples/filters/cascade_vst.ember" --quality 1 --frames 12800 --block 128 --scene 1 --prefix "$tmp/other" >/dev/null
   "$build/filter_ref" --script "$root/examples/filters/howl_vst.ember" --quality 1 --frames 12800 --block 128 --scene 1 --prefix "$tmp/mine" >/dev/null

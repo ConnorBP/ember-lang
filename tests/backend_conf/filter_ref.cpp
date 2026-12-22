@@ -97,11 +97,30 @@ void write_file(const std::string& path, const void* p, std::size_t n) {
     if (std::FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(p, 1, n, f); std::fclose(f); }
     else { std::fprintf(stderr, "filter_ref: cannot write %s\n", path.c_str()); std::exit(3); }
 }
+bool run_block(EmberVst3::ProcessPlan& plan, std::vector<float>& in, std::vector<float>& out, std::vector<double>& in64, std::vector<double>& out64,
+               std::int64_t off, std::int64_t n, std::int64_t rate, bool f64, const std::vector<float>& params) {
+    float* inp[1] = {in.data() + off};
+    float* outp[1] = {out.data() + off};
+    double* inp64[1] = {in64.data() + off};
+    double* outp64[1] = {out64.data() + off};
+    ember::ext_audio::AudioContext ctx;
+    ctx.sample_rate = rate;
+    ctx.block_size = n;
+    ctx.num_input_channels = 1;
+    ctx.num_output_channels = 1;
+    ctx.input_buffer_ptr = f64 ? reinterpret_cast<std::int64_t>(inp64) : reinterpret_cast<std::int64_t>(inp);
+    ctx.output_buffer_ptr = f64 ? reinterpret_cast<std::int64_t>(outp64) : reinterpret_cast<std::int64_t>(outp);
+    ctx.sample_precision = f64 ? 64 : 32;
+    ctx.parameter_count = std::int64_t(params.size());
+    ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(params.data());
+    return f64 ? plan.processF64(ctx, n, params.data(), params.size()) : plan.processF32(ctx, n, params.data(), params.size());
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string script, prefix = "ref", opts;
-    std::int64_t interp_frames = 0;
+    std::int64_t interp_frames = 0, cont = 0;
+    bool f64 = false;
     int quality = 1, scene = 1, ftz = 0;
     std::int64_t frames = 48000, block = 128, rate = 48000;
     for (int i = 1; i < argc; ++i) {
@@ -116,6 +135,8 @@ int main(int argc, char** argv) {
         else if (a == "--prefix") prefix = next();
         else if (a == "--opts") opts = next();
         else if (a == "--interp") interp_frames = std::atoll(next());
+        else if (a == "--cont") cont = std::atoll(next());   // frames to continue after saving the state
+        else if (a == "--f64") f64 = true;                 // run process_f64 on double buffers
         else { std::fprintf(stderr, "filter_ref: unknown argument %s\n", a.c_str()); return 2; }
     }
     if (script.empty()) { std::fprintf(stderr, "usage: filter_ref --script F [--quality Q] [--frames N] [--block B] [--scene 0|1] [--ftz 0|1] --prefix P\n"); return 2; }
@@ -142,9 +163,12 @@ int main(int argc, char** argv) {
         else if (t == "Quality") v = base_q;
         params[std::size_t(p.id)] = v;
     }
-    std::vector<float> in = make_signal(frames, rate), out(std::size_t(frames), 0.0f);
+    const std::int64_t total = frames + cont;
+    std::vector<float> in = make_signal(total, rate), out(std::size_t(total), 0.0f);
+    std::vector<double> in64(in.begin(), in.end()), out64(std::size_t(total), 0.0);
     std::vector<float> all_params;
     const std::int64_t blocks = (frames + block - 1) / block;
+    std::vector<float> state_bytes;   // the saved state, as raw bytes in a float vector (written to <prefix>.state)
     {
         std::unique_ptr<EmberVst3::ScopedDenormalDisabler> guard;
         if (ftz) guard.reset(new EmberVst3::ScopedDenormalDisabler());
@@ -153,19 +177,42 @@ int main(int argc, char** argv) {
             const std::int64_t n = std::min(block, frames - off);
             if (scene == 1) automate(*plan, params, base_q, off / block, blocks);
             all_params.insert(all_params.end(), params.begin(), params.end());
-            float* inp[1] = {in.data() + off};
-            float* outp[1] = {out.data() + off};
-            ember::ext_audio::AudioContext ctx;
-            ctx.sample_rate = rate;
-            ctx.block_size = n;
-            ctx.num_input_channels = 1;
-            ctx.num_output_channels = 1;
-            ctx.input_buffer_ptr = reinterpret_cast<std::int64_t>(inp);
-            ctx.output_buffer_ptr = reinterpret_cast<std::int64_t>(outp);
-            ctx.sample_precision = 32;
-            ctx.parameter_count = std::int64_t(params.size());
-            ctx.parameter_values_ptr = reinterpret_cast<std::int64_t>(params.data());
-            if (!plan->processF32(ctx, n, params.data(), params.size())) { std::fprintf(stderr, "filter_ref: trap in %s\n", script.c_str()); return 3; }
+            if (!run_block(*plan, in, out, in64, out64, off, n, rate, f64, params)) { std::fprintf(stderr, "filter_ref: trap in %s\n", script.c_str()); return 3; }
+        }
+        g_recording = false;
+    }
+    // State: save_state of the plan that just ran, then a fresh plan loads those bytes (load_state) and both go on for `cont` frames.
+    // The continuation of the fresh plan is the reference for ember_save / ember_load under wasm (with its own libm record).
+    std::vector<std::uint8_t> state;
+    std::vector<float> cparams;
+    std::vector<LibmRec> main_rec;
+    if (cont > 0) {
+        main_rec = g_rec;
+        {
+            std::vector<std::uint8_t> scratch(1u << 20);
+            ember::ext_audio::ScopedStateScratch sc(scratch.data(), scratch.size());
+            std::int64_t descAddr = 0;
+            auto& m = *plan->nodes[0].module;
+            if (!m.save_state || !m.callSaveState(m.state_context, descAddr) || !descAddr) { std::fprintf(stderr, "filter_ref: save_state failed\n"); return 3; }
+            const auto* d = reinterpret_cast<const ember::ext_audio::StateBufferDescriptor*>(descAddr);
+            if (!d->data || d->size <= 0) { std::fprintf(stderr, "filter_ref: save_state wrote nothing\n"); return 3; }
+            state.assign(reinterpret_cast<const std::uint8_t*>(d->data), reinterpret_cast<const std::uint8_t*>(d->data) + d->size);
+        }
+        std::string err2;
+        auto plan2 = EmberVst3::ProcessPlan::compileSingleScript(src, script, 8192, 2, err2);
+        if (!plan2) { std::fprintf(stderr, "filter_ref: %s\n", err2.c_str()); return 3; }
+        auto& m2 = *plan2->nodes[0].module;
+        if (!m2.callLoadState(m2.audio_context, reinterpret_cast<std::int64_t>(state.data()), std::int64_t(state.size()))) { std::fprintf(stderr, "filter_ref: load_state trapped\n"); return 3; }
+        g_rec.clear();
+        std::unique_ptr<EmberVst3::ScopedDenormalDisabler> guard;
+        if (ftz) guard.reset(new EmberVst3::ScopedDenormalDisabler());
+        g_recording = true;
+        std::vector<float> p2 = params;
+        for (std::int64_t off = frames, k = 0; off < frames + cont; off += block, ++k) {
+            const std::int64_t n = std::min(block, frames + cont - off);
+            if (scene == 1) automate(*plan2, p2, base_q, blocks + k, blocks);
+            cparams.insert(cparams.end(), p2.begin(), p2.end());
+            if (!run_block(*plan2, in, out, in64, out64, off, n, rate, false, p2)) { std::fprintf(stderr, "filter_ref: trap in the continuation\n"); return 3; }
         }
         g_recording = false;
     }
@@ -215,14 +262,23 @@ int main(int argc, char** argv) {
         std::printf("interp: %lld frames, %lld samples differ from the JIT, %.1f ns/sample (blocks after the first)\n", (long long)interp_frames, (long long)diff,
                     timed ? total_ns / double(timed) : 0.0);
     }
-    write_file(prefix + ".in", in.data(), in.size() * 4);
+    write_file(prefix + ".in", in.data(), std::size_t(frames) * 4);
     write_file(prefix + ".params", all_params.data(), all_params.size() * 4);
-    write_file(prefix + ".out", out.data(), out.size() * 4);
-    write_file(prefix + ".libm", g_rec.data(), g_rec.size() * sizeof(LibmRec));
-    const std::uint64_t h = fnv(1469598103934665603ull, out.data(), out.size() * 4);
-    char js[400];
-    std::snprintf(js, sizeof js, "{\"frames\":%lld,\"block\":%lld,\"rate\":%lld,\"params\":%zu,\"ftz\":%d,\"quality\":%d,\"scene\":%d,\"libm_calls\":%zu,\"hash\":\"%016llx\"}\n",
-                  (long long)frames, (long long)block, (long long)rate, params.size(), ftz, quality, scene, g_rec.size(), (unsigned long long)h);
+    if (f64) write_file(prefix + ".out64", out64.data(), std::size_t(frames) * 8);
+    write_file(prefix + ".out", out.data(), std::size_t(frames) * 4);
+    const std::vector<LibmRec>& mainrec = cont > 0 ? main_rec : g_rec;
+    write_file(prefix + ".libm", mainrec.data(), mainrec.size() * sizeof(LibmRec));
+    if (cont > 0) {
+        write_file(prefix + ".state", state.data(), state.size());
+        write_file(prefix + ".cin", in.data() + frames, std::size_t(cont) * 4);
+        write_file(prefix + ".cparams", cparams.data(), cparams.size() * 4);
+        write_file(prefix + ".cout", out.data() + frames, std::size_t(cont) * 4);
+        write_file(prefix + ".clibm", g_rec.data(), g_rec.size() * sizeof(LibmRec));
+    }
+    const std::uint64_t h = f64 ? fnv(1469598103934665603ull, out64.data(), std::size_t(frames) * 8) : fnv(1469598103934665603ull, out.data(), std::size_t(frames) * 4);
+    char js[500];
+    std::snprintf(js, sizeof js, "{\"frames\":%lld,\"block\":%lld,\"rate\":%lld,\"params\":%zu,\"ftz\":%d,\"quality\":%d,\"scene\":%d,\"libm_calls\":%zu,\"f64\":%d,\"cont\":%lld,\"state_bytes\":%zu,\"hash\":\"%016llx\"}\n",
+                  (long long)frames, (long long)block, (long long)rate, params.size(), ftz, quality, scene, mainrec.size(), f64 ? 1 : 0, (long long)cont, state.size(), (unsigned long long)h);
     write_file(prefix + ".json", js, std::strlen(js));
     std::printf("%s", js);
     return 0;

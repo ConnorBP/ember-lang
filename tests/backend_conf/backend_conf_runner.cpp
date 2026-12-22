@@ -186,6 +186,7 @@ int main(int argc, char** argv) {
         opt.mutant = o.mutant;
         bo.emit = emit_wasm_module(ptrs, st.ctx, opt);
         o.jit = false;   // the JIT compiles the original source, not this hand-built function: interpreter against wasm only
+        std::printf("SKIP jit synthetic-ir\n");
     }
     if (std::getenv("CONF_DUMP_IR")) for (auto& t : bo.thfs) std::fprintf(stderr, "%s\n", dump(t).c_str());
 

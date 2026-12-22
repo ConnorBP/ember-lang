@@ -57,17 +57,20 @@ function parseLines(text) {
   const per = {};   // backend -> case -> line (without the backend prefix)
   const refused = [];
   let compileError = null, other = [], skip = null;
+  const skips = {}, jitFailed = [];
   for (const line of text.split('\n')) {
     if (!line) continue;
     if (line.startsWith('COMPILE-ERROR')) { compileError = line.slice(14); continue; }
     if (line.startsWith('REFUSED ')) { refused.push(line.slice(8).split(' :: ')[0]); continue; }
     if (line === 'wasm-refused') continue;
     if (line.startsWith('NATIVE-SKIP')) { skip = line.slice(12); continue; }
+    if (line.startsWith('SKIP ')) { const m2 = /^SKIP (\S+) (.*)$/.exec(line); skips[m2[1]] = m2[2]; continue; }
+    if (line.startsWith('jit-compile-failed')) { jitFailed.push(line); continue; }
     const m = /^(interp|jit) (\S+) (.*)$/.exec(line);
     if (m) { (per[m[1]] = per[m[1]] || {})[m[2]] = m[3]; continue; }
     other.push(line);
   }
-  return { per, refused, compileError, other, skip };
+  return { per, refused, compileError, other, skip, skips, jitFailed };
 }
 
 async function runFile(o, file, wasmPath) {
@@ -79,14 +82,19 @@ async function runFile(o, file, wasmPath) {
   if (r.killed) { res.status = 'timeout'; return res; }
   const p = parseLines(r.stdout);
   if (p.compileError !== null) { res.status = 'frontend'; res.reason = p.compileError; return res; }
-  if (r.code !== 0 && Object.keys(p.per).length === 0) { res.status = 'runner-failed'; res.reason = (r.stderr || r.stdout).slice(0, 300); return res; }
+  if (r.code !== 0) { res.status = 'runner-failed'; res.reason = `exit ${r.code}: ` + (r.stderr || r.stdout).slice(-300); return res; }
   res.native = p.per;
+  res.skips = p.skips;
+  if (p.jitFailed.length) { res.status = 'runner-failed'; res.reason = p.jitFailed[0]; return res; }
   if (p.skip) { res.status = 'native-skip'; res.reason = p.skip; res.constructs = [...new Set(p.refused)].sort(); return res; }
   if (o.a64) {
     const parts = o.a64.split(' ');
     const ra = await sh(parts[0], [...parts.slice(1), '--passes', o.passes, '--cases', cases.join(','), '--mutant', '0', file], o.timeout * 3);
-    if (ra.killed) res.notes.push('a64 timeout');
-    else res.a64 = parseLines(ra.stdout).per;
+    if (ra.killed) { res.status = 'runner-failed'; res.reason = 'aarch64 runner timed out'; return res; }
+    if (ra.code !== 0) { res.status = 'runner-failed'; res.reason = `aarch64 runner exit ${ra.code}: ` + (ra.stderr || ra.stdout).slice(-300); return res; }
+    const pa = parseLines(ra.stdout);
+    if (pa.jitFailed.length) { res.status = 'runner-failed'; res.reason = 'aarch64: ' + pa.jitFailed[0]; return res; }
+    res.a64 = pa.per; res.a64skips = pa.skips;
   }
   if (p.refused.length) { res.status = 'refused'; res.constructs = [...new Set(p.refused)].sort(); return res; }
   // wasm
@@ -103,15 +111,22 @@ async function runFile(o, file, wasmPath) {
   return res;
 }
 
-function compare(res) {
+// Every backend that should have run must have printed a line for every case; a missing line is a failure, not a skip. The only
+// skips are the ones the runner prints itself (SKIP <backend> <reason>), and each one is counted.
+function compare(res, counts) {
   const diffs = [];
-  const ref = res.native.interp || {};
-  const named = { jit: res.native.jit, wasm: res.wasm };
-  if (res.a64) { named['a64-interp'] = res.a64.interp; named['a64-jit'] = res.a64.jit; }
+  const ref = (res.native || {}).interp || {};
+  const named = { jit: [(res.native || {}).jit, (res.skips || {}).jit], wasm: [res.wasm, undefined] };
+  if (res.a64) { named['a64-interp'] = [res.a64.interp, undefined]; named['a64-jit'] = [res.a64.jit, (res.a64skips || {}).jit]; }
   for (const c of res.cases) {
     const base = ref[c];
-    for (const [name, got] of Object.entries(named)) {
-      if (!got) continue;
+    if (base === undefined) { diffs.push(`${c}: the interpreter printed no line`); continue; }
+    if (counts) counts.interp = (counts.interp || 0) + 1;
+    for (const [name, [got, skipped]] of Object.entries(named)) {
+      if (res.wasm === null && name === 'wasm') continue;   // refused scripts have no module: only the native backends are compared
+      if (skipped !== undefined && !got) { if (counts) counts[name + '-skipped'] = (counts[name + '-skipped'] || 0) + 1; continue; }
+      if (!got || got[c] === undefined) { diffs.push(`${c}: ${name} printed no line`); continue; }
+      if (counts) counts[name] = (counts[name] || 0) + 1;
       if (got[c] !== base) diffs.push(`${c}: interp=[${base}] ${name}=[${got[c]}]`);
     }
   }
@@ -160,7 +175,7 @@ async function main() {
 
   let compared = 0, failures = 0, mismatches = 0, nativeOnly = 0, gcSkipped = 0;
   const newAllow = [];
-  const counts = { frontend: 0, refused: 0, timeout: 0 };
+  const counts = { frontend: 0, refused: 0, timeout: 0 };   // also the per-backend case counts of the compared scripts
   const byConstruct = {};
   const failLines = [];
   for (const r of results) {
@@ -185,7 +200,7 @@ async function main() {
       for (const c of r.constructs) byConstruct[c] = (byConstruct[c] || 0) + 1;
       newAllow.push(`${base}\t${key}`);
       // the native backends must still agree with each other
-      const d = compare({ ...r, wasm: null });
+      const d = compare({ ...r, wasm: null }, null);
       if (d.length) { nativeOnly++; failLines.push(`NOTE ${base}: interpreter and native JIT disagree (wasm refused it, so not a wasm matter): ${d[0]}`); }
       const al = allow.get(base);
       if (o.allowlist && !o.update && al !== key) { failures++; failLines.push(`FAIL ${base}: refused (${r.constructs.join(', ')}) but the allowlist says ${al === undefined ? 'nothing' : al}`); }
@@ -195,7 +210,7 @@ async function main() {
     const al = allow.get(base);
     if (o.allowlist && !o.update && al !== undefined) { failures++; failLines.push(`FAIL ${base}: listed in the allowlist (${al}) but it now compiles to wasm`); }
     compared++;
-    const d = compare(r);
+    const d = compare(r, counts);
     if (d.length) {
       mismatches++; failures++;
       failLines.push(`MISMATCH ${base}:`); for (const x of d.slice(0, 4)) failLines.push('    ' + x);
@@ -208,6 +223,7 @@ async function main() {
   }
   for (const l of failLines) console.log(l);
   console.log(`backend_conf: ${results.length} scripts, ${compared} compared on every backend, ${counts.refused} refused by the wasm emitter (listed), ${counts.frontend} rejected by the front end (listed), ${gcSkipped} on the GC heap (not run), ${nativeOnly} interp/JIT-only disagreements on refused scripts (noted), ${mismatches} mismatched, ${failures} failure(s); passes=${o.passes}`);
+  console.log('cases compared per backend: ' + ['interp', 'jit', 'wasm', 'a64-interp', 'a64-jit'].map((k) => `${k}=${counts[k] || 0}` + (counts[k + '-skipped'] ? ` (+${counts[k + '-skipped']} skipped by the runner)` : '')).join(' '));
   if (Object.keys(byConstruct).length) {
     const top = Object.entries(byConstruct).sort((a, b) => b[1] - a[1]);
     console.log('refusals by construct: ' + top.map(([k, v]) => `${k}=${v}`).join(' '));
