@@ -11,11 +11,11 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { load, runCase } = require('./run_wasm.cjs');
+const { load, runCase, runCaseImported } = require('./run_wasm.cjs');
 
 function parseArgs(argv) {
   const o = { dirs: [], files: [], globs: [], passes: 'default', jobs: 6, floor: 0, timeout: 60000, runner: null, a64: null, allowlist: null,
-              update: false, mutant: 0, verbose: false, tmp: null, expectMismatch: false, wasmOnlyAgainst: 'interp' };
+              update: false, imported: false, depth: 0, mutant: 0, verbose: false, tmp: null, expectMismatch: false, wasmOnlyAgainst: 'interp' };
   for (let i = 2; i < argv.length; ++i) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -29,6 +29,8 @@ function parseArgs(argv) {
     else if (a === '--allowlist') o.allowlist = next();
     else if (a === '--update-allowlist') o.update = true;
     else if (a === '--mutant') o.mutant = +next();
+    else if (a === '--depth') o.depth = +next();           // run every back end at this call-depth limit
+    else if (a === '--imported') o.imported = true;      // the imported-memory module (a host with its own memory and natives), not the self-contained one
     else if (a === '--tmp') o.tmp = next();
     else if (a === '--timeout') o.timeout = +next();
     else if (a === '--verbose') o.verbose = true;
@@ -76,7 +78,7 @@ function parseLines(text) {
 async function runFile(o, file, wasmPath) {
   const src = fs.readFileSync(file, 'utf8');
   const cases = casesOf(src);
-  const args = ['--passes', o.passes, '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
+  const args = ['--passes', o.passes, ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
   const r = await sh(o.runner, args, o.timeout);
   const res = { file, cases, native: null, a64: null, wasm: null, status: 'ok', notes: [] };
   if (r.killed) { res.status = 'timeout'; return res; }
@@ -103,7 +105,9 @@ async function runFile(o, file, wasmPath) {
     const { mod, meta } = load(wasmPath);
     for (const c of cases) {
       const t0 = Date.now();
-      out[c] = runCase(mod, meta, c, {}).replace(/^wasm \S+ /, '');
+      out[c] = (o.imported ? runCaseImported(mod, meta, c, o.depth) : runCase(mod, meta, c, {})).replace(/^wasm \S+ /, '');
+      // control: CONF_PERTURB=wasm flips one bit of a result, to prove the driver reports a difference on this back end too
+      if (process.env.CONF_PERTURB === 'wasm') out[c] = out[c].replace(/RESULT 0x([0-9a-f]+)/, (m0, h) => 'RESULT 0x' + (h.slice(0, -1) + ((parseInt(h.slice(-1), 16) ^ 1).toString(16))));
       if (Date.now() - t0 > o.timeout) break;
     }
   } catch (e) { res.status = 'wasm-error'; res.reason = String(e && e.message || e).slice(0, 400); return res; }
@@ -113,7 +117,7 @@ async function runFile(o, file, wasmPath) {
 
 // Every backend that should have run must have printed a line for every case; a missing line is a failure, not a skip. The only
 // skips are the ones the runner prints itself (SKIP <backend> <reason>), and each one is counted.
-function compare(res, counts) {
+function compare(res, counts, ignoreGhash) {
   const diffs = [];
   const ref = (res.native || {}).interp || {};
   const named = { jit: [(res.native || {}).jit, (res.skips || {}).jit], wasm: [res.wasm, undefined] };
@@ -126,8 +130,10 @@ function compare(res, counts) {
       if (res.wasm === null && name === 'wasm') continue;   // refused scripts have no module: only the native backends are compared
       if (skipped !== undefined && !got) { if (counts) counts[name + '-skipped'] = (counts[name + '-skipped'] || 0) + 1; continue; }
       if (!got || got[c] === undefined) { diffs.push(`${c}: ${name} printed no line`); continue; }
+      if (got[c] === 'SKIPPED') { if (counts) counts[name + '-skipped'] = (counts[name + '-skipped'] || 0) + 1; continue; }   // below the module's smallest safe call-depth limit
       if (counts) counts[name] = (counts[name] || 0) + 1;
-      if (got[c] !== base) diffs.push(`${c}: interp=[${base}] ${name}=[${got[c]}]`);
+      const strip = (x) => (ignoreGhash ? x.replace(/ GHASH [0-9a-f]+/, '') : x);
+      if (strip(got[c]) !== strip(base)) diffs.push(`${c}: interp=[${base}] ${name}=[${got[c]}]`);
     }
   }
   return diffs;
@@ -208,9 +214,13 @@ async function main() {
     }
     // compiled to wasm
     const al = allow.get(base);
-    if (o.allowlist && !o.update && al !== undefined) { failures++; failLines.push(`FAIL ${base}: listed in the allowlist (${al}) but it now compiles to wasm`); }
+    // a script that keeps an address in its globals (a slice inside a global struct is stored absolute): the globals hash holds the
+    // host's address on the native backends and the module's on wasm, so it cannot be compared. Result and units still are.
+    const addrGlobals = al !== undefined && al.startsWith('compiled:globals-hold-addresses');
+    if (addrGlobals) newAllow.push(`${base}\t${al}`);
+    else if (o.allowlist && !o.update && al !== undefined) { failures++; failLines.push(`FAIL ${base}: listed in the allowlist (${al}) but it now compiles to wasm`); }
     compared++;
-    const d = compare(r, counts);
+    const d = compare(r, counts, addrGlobals);
     if (d.length) {
       mismatches++; failures++;
       failLines.push(`MISMATCH ${base}:`); for (const x of d.slice(0, 4)) failLines.push('    ' + x);

@@ -1,0 +1,8 @@
+// synthetic: imp_ops
+// The body of main is replaced by hand-built IR in backend_conf_runner.cpp: StructLitInit, ArrayLitInit, FieldAddr, a load through the
+// address, FMod, ConstStringRef and an index into the literal. Only the array local here matters: it supplies the frame range.
+fn main() -> i64 {
+    let mut a: i64[8];
+    a[0] = 1;
+    return a[0];
+}
