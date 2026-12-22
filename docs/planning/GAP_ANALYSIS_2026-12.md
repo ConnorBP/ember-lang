@@ -1600,7 +1600,7 @@ preprocessor, no method syntax.
 - **Priority / effort / deps:** P1 · M · none · **Compat**
 - **Evidence:**
   - `src/thin_lower.cpp:1002-1005,1035` and `codegen.cpp:5835` charge `a[i]` as `sizeof(a)/8`.
-  - In the console, 1000 reads of a `u8[4096]` cost 535,547 units, which is 54% of the 1M tick
+  - In the console, 1000 reads of a `u8[4096]` cost 535,547 units, which is 54% of the 1M tick (2M since 2026-12-22)
     budget.
   - A sieve costs about 2,540 units per iteration.
   - Carts lean on large global arrays: iron_crater has 61.

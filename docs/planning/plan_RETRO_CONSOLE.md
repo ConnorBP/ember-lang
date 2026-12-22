@@ -125,7 +125,7 @@ not use Nintendo or Game Boy names or logos.
 | C ABI | `extern "C"` exports taking/returning only `int` or pointers; core-owned buffers; tab-separated diagnostics | no BigInt, no malloc/free from JS, trivial parsing |
 | Hot reload | per-global migration keyed by qualified name + type string + size + plain-data + struct-layout fingerprint of the innermost element type (fixed-array levels peeled); `const` globals never copied | adding a global keeps the run; an edited const takes effect; shape changes (including a field reorder inside `Haz[8]`) reset only what changed |
 | Lifecycle | `@entry` on a cold start, `@on_reload` after a hot swap, `@on_tick` every frame | matches `docs/LIFECYCLE.md` section 4 |
-| Limits | 1,000,000 units per `@on_tick`, 10,000,000 per `@entry`/`@on_reload`, call depth 256 | 3.6x over LAST EMBER's peak; a runaway loop traps after about 15 to 30 ms (wasm EH) or about 400 ms (wasm2js, after JIT warm-up; a 10,000,000-unit setup budget about 4 s) on desktop (measured, corrected 2026-12-07), once, after which ticking stops. Both builds use the same budgets, so a cart traps at the same point on either |
+| Limits | 2,000,000 units per `@on_tick` (raised from 1,000,000 on 2026-12-22 from the ANS13 measurements, `ember_console.hpp`), 10,000,000 per `@entry`/`@on_reload`, call depth 256 | 7x over LAST EMBER's peak; a runaway loop trapped after about 15 to 30 ms (wasm EH) or about 400 ms (wasm2js, after JIT warm-up; a 10,000,000-unit setup budget about 4 s) on desktop at the old 1,000,000-unit limit (measured, corrected 2026-12-07); at 2,000,000 expect about twice that (an estimate, not measured), once, after which ticking stops. Both builds use the same budgets, so a cart traps at the same point on either |
 | Native work | natives charge `pixels_written >> 4` plus per-native extras to the same budget | one limit with a clear trap message, and runaway native work stays bounded |
 | Palette, font, sprites | experience prototype palette (VOID..TIDE), 3x5 font (ASCII 32..126), hex-art sprites | validated renders; the cart uses them |
 | Audio | event queue of 5 x int32 records, 32 per call from the cart (+ 8 music slots, 2.8), waves square/pulse25/triangle/saw/noise | fits 4-arg natives (`voice` + `tone`); simple WebAudio synth |
@@ -154,7 +154,7 @@ not use Nintendo or Game Boy names or logos.
 | Source size cap | 1,048,576 bytes (UTF-8) |
 | Compiled size | reported, not capped: `ec_stat(14)` code ops, `ec_stat(15)` literal bytes (2.15) |
 | Globals block cap | 1,048,576 bytes |
-| Tick budget (`@on_tick`) | 1,000,000 units |
+| Tick budget (`@on_tick`) | 2,000,000 units (1,000,000 until 2026-12-22) |
 | Setup budget (`@entry`, `@on_reload`) | 10,000,000 units |
 | Max call depth | 256 |
 | Log buffer | 8,192 bytes; trace lines truncated to 200 bytes |
@@ -1568,7 +1568,7 @@ function frame(now) {
 ```
 
 The 8 ms cut-off is checked after each tick, so every frame that owes a tick runs at least one. A legal cart near
-the 1,000,000-unit budget costs 15 to 30 ms per tick (wasm EH) or about 400 ms (wasm2js); it then runs slower
+the 2,000,000-unit budget costs about 30 to 60 ms per tick (wasm EH) or about 800 ms (wasm2js), twice the figures measured at 1,000,000 units (15 to 30 ms and about 400 ms); it then runs slower
 than 60 Hz instead of stalling the page for 4 ticks per frame. LAST EMBER costs about 0.14 ms per tick (wasm EH,
 max 0.55 ms) and 0.58 ms (wasm2js, max 2.7 ms), so it never reaches the cut-off.
 
@@ -1633,7 +1633,7 @@ jumpTo(line, col), insertAtCaret(text) }`.
   | `cannot be called by the host` | "`@entry`, `@on_tick` and `@on_reload` take no parameters and return nothing, an integer or a bool." |
   | `coroutines are not available` | "`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick." |
   | `same-type operands` | "Cast one side with `as`; integer literals are i64." |
-  | `budget exceeded` (trap) | "This frame ran more than 1,000,000 steps: an endless loop, or too much drawing?" |
+  | `budget exceeded` (trap) | "This frame ran more than 2,000,000 steps: an endless loop, or too much drawing?" |
   | `stack overflow` (trap) | "Recursion deeper than 256 calls." |
   | `bounds` (trap) | "An array index was outside the array." |
   | `division by zero` (trap) | "Divided by zero." |
@@ -2352,7 +2352,7 @@ For script authors, accurate to this spec (copy tables from section 2, do not pa
 6. Input bits and the page's keyboard and touch mapping (4.B.6).
 7. Sound: `voice`/`tone`/`beep`, the five waves.
 8. Random numbers, `frame()`, saves and the slot-0 best-score convention.
-9. Limits: 1,000,000 units per tick, 10,000,000 per setup call, depth 256, natives charging pixel work, what a
+9. Limits: 2,000,000 units per tick, 10,000,000 per setup call, depth 256, natives charging pixel work, what a
    trap looks like and how Resume/Reset work.
 10. Language tips for carts: integer fixed point; no literal suffixes (`5 as u8`); `b ? 1 : 0` instead of
     `bool as i64`; enums (`E::A` of a plain `enum E { A, B }` is an integer constant; `enum E : i64 { ... }`
@@ -2780,7 +2780,7 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
 |---|---|---|---|
 | Native table (32 + 7 depth) | experience `proto_console.cpp` | the prototype's 32 names and signatures, plus the 7 depth natives of 2.5 | A (shape validator, node test) |
 | Native work bound | fill-rate cap 4M px | budget charge `px >> 4` + extras | A (trap fixture); integration re-measures peaks |
-| Budgets | tick 1M, entry 20M, depth 256 | tick 1M, setup 10M, depth 256 | A |
+| Budgets | tick 1M, entry 20M, depth 256 | tick 2M (1M until 2026-12-22), setup 10M, depth 256 | A |
 | Migration | experience (no const skip; struct arrays compared by type string only) | + skip `is_const`; struct fingerprint through fixed arrays; `reset` records at the `global` keyword | A (5.1 section 8, incl. `swap_struct_array`) |
 | Trap location | not in experience; runtime patch | trap-location hunks only (2.17) | A (thin_interp cases, 5.1 section 10) |
 | Audio record | experience 6 ints `[f0,f1,ms,wave,vol,0]` | 5 ints `[wave,f0,f1,ms,vol]` | A + B |
