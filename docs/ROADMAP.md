@@ -2676,3 +2676,18 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
+
+The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
+
+**Measured on the device** (`units_ans13.log`, `cairn_perf.log`; ns per unit on the JIT): a per-pixel raycaster written in Ember 5.4, a column renderer 4.2, Ridge Run 3.7, Mosskeep 4.0, Last Ember 3.1. Games that mostly draw through natives cost more per unit: Iron Crater 6.9, Cinder Run and Blaze Maze 9.4, Steamworks 10.0 and Romi's Castle 77, because its time goes into drawing natives whose charge (pixels >> 4) is far below their real cost. A frame is 16.7 ms. In 172 s of real play showing the picture took 2.6 ms and drawing it 0.4 ms on average. Keeping 2.7 ms free for sound, the system and slow moments leaves 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units.
+
+**Done.**
+1. `kDefaultTickBudget` is 2,000,000 on every backend and platform (it was 1,000,000), with the formula beside it. The setup budget (10,000,000) and the call depth (256) are unchanged. The guide, `plan_RETRO_CONSOLE.md`, the plans that quote the limit, the trap hint in `web/console/editor.js`, the dev mock and every test that restores the default or pins a trap at the limit use the new number. A cart's own stricter checks (for example "under 28,000 units") are design choices and stay.
+2. The limit is a safety net, not a target. The web still runs carts on an interpreter at about 22 ns a unit, so 2,000,000 units there is about 44 ms, well over a frame. The IDE's meter and `console_run`'s `COST` line show the p99 tick in milliseconds on the handheld (5.4 ns) and in the browser (22 ns) and warn when either is over a frame. The two rates are `kHandheldNsPerUnit` and `kBrowserNsPerUnit` beside the budget, mirrored in `editor.js`, and a test keeps them in step.
+3. `tools/perf/calibrate_units.sh` re-measures the rate on any machine (bash and BusyBox tools, so on the handheld too) and suggests a budget with the formula. Run it again when the JIT gets faster (float registers, better code): the limit can then rise further. See `docs/LINUX_HANDHELD.md`, "Re-measuring the tick budget".
+
+**To do.**
+- Run `tools/perf/calibrate_units.sh` on the ANS13 itself and compare its raycast cart's rate with the 5.4 ns of the original raycaster; adjust `kHandheldNsPerUnit` if the reference cart is the better stand-in.
+- Correct the charges of the drawing natives that are far below their real cost (measured on a PC, TODO.md lists them). That would change the unit counts and the golden values of every cart, so it is a separate change that regenerates them all.
