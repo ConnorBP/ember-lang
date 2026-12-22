@@ -15,10 +15,13 @@
 //   1 Resonance 0..1        Q = 0.5 x 50^Resonance.
 //   2 Drive 0..1            Input gain 10^(4 Drive/20), output makeup 10^(-2 Drive/20): +4 dB into the loop at most. This is the level the
 //                           circuit reference (filter_lab nlref) is gated at; the step (see the core) stays clean at higher drives and at input above
-//                           0 dBFS, but Quality 0 follows a loud signal into a Cutoff above fs/8 less closely than Quality 1 (plan section 4.3).
+//                           0 dBFS, but Quality 0 does not follow its circuit at a high Cutoff with a strong signal (see Quality).
 //   3 Mode 0..1             0 Morph (low-pass / notch / high-pass crossfade), 1 band-pass.
 //   4 Morph 0..1            The crossfade position (0 low-pass, 0.5 half notch, 1 high-pass); Mode 0 only.
-//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency).
+//   5 Quality 0..1          0 = 1x (Eco), 1 = 2x oversampling (Good, 35 samples of latency). Quality 0 is exact for small signals at any Cutoff,
+//                           but at a Cutoff above about fs/4 (12000 Hz at 48 kHz) with Resonance up and a strong or high tone it makes junk
+//                           its circuit does not (Cutoff 15000, Resonance 1, Drive 1: a 5 kHz tone at +12 dBFS reads non-harmonic -0.1 dB, the
+//                           circuit -35 dB; a 15 kHz tone at -3 dBFS the same). Use Quality 1 there (plan sections 4.3 and 10).
 //   6 CVDepth               Reserved for the CV input; no effect in this build.
 //   7 Output -24..12 dB     8 Bypass 0/1 (skips the filter, keeps the oversampler and the gains)
 // @shared helpers begin
@@ -179,10 +182,16 @@ global fx_g2: f64 = 0.0;                  // the same for the parameter at id 9 
 // 0 dBFS. Drive is +4 dB at most (FX_DRIVE_DB), the level the circuit reference is gated at.
 //
 // What this does not do: at Quality 0 the step is one per sample and the exact small-signal cutoff comes from the prewarped
-// gain, so in the saturated part of the cycle the integrators slew faster than the circuit's by about tan(t)/t, t = pi Cutoff / fs:
-// a hot signal's peak reads 34 to 70 percent high at Quality 0 with Cutoff 12000 to 15000 (Quality 1: within 15 percent).
-// At 0 dBFS and Cutoff fs/8 to fs/4 the circuit has two stable responses (a jump resonance) and the script sits on the low one;
-// those points are not gated against the reference (plan sections 4.3 and 10).
+// gain, so in the saturated part of the cycle the integrators slew faster than the circuit's by about tan(t)/t, t = pi Cutoff / fs.
+// At a high Cutoff with a strong or high signal Quality 0 then makes junk its circuit does not make: Cutoff 15000, Resonance 1, Drive 1,
+// a 5 kHz tone at +12 dBFS reads non-harmonic -0.1 dB (the circuit -35 dB) and a peak of 13.5 against 3.2, and a 15 kHz tone at -3 dBFS
+// reads -0.1 dB (the circuit -39 dB); a hot signal's peak reads 34 to 70 percent high at Cutoff 12000 to 15000. Running the core twice
+// per sample above a cutoff limit was tried: it cures the 5 kHz point (-33 dB, peak +11%) but not the 15 kHz one, and it moves the
+// small-signal response by 1 to 2 dB near the cutoff, so it is not done. Quality 1 (two steps per sample behind the half-band) is
+// within 11 percent in peak there, with one exception: at 15 kHz it reads -38 dB at -3 dBFS against the circuit's -78 dB.
+// At 0 dBFS and Cutoff fs/8 to fs/4 (and above, up to the clamp) the circuit has two stable responses (a jump resonance, which
+// belongs to the circuit at any cutoff); the script reaches both: the low one by an abrupt start or a level ramping up, the high one
+// by a level ramping down (an abrupt start lands on the low one at Quality 0 and on the high one at Quality 1; plan sections 4.3 and 10).
 const FX_DRIVE_DB: f64 = 4.0;
 const FX_MAKEUP_DB: f64 = 2.0;
 const FX_ID: f64 = 3.0;
@@ -293,10 +302,14 @@ fn fx_tick(ch: i64, x: f64) -> f64 {
         let dl: f64 = g2 * fx_dmean(bp0, bp, d2) * db;
         let df: f64 = 1.0 + r2 * db + dl;
         let mut hn: f64 = h - f / df;
-        if (hn <= lo) { hn = 0.5 * (lo + hi); }
-        if (hn >= hi) { hn = 0.5 * (lo + hi); }
-        // Newton is quadratic: a step under 1e-6 leaves an error near 1e-12
+        // Converged first: a step that rounds to nothing leaves hn == h, which is the bracket end just set above, and the
+        // clamps below would throw it away and bisect from the middle for 18 to 40 iterations. Newton is quadratic: a step
+        // under 1e-10 (relative) leaves an error near 1e-20.
         if (abs_f64(hn - h) < 0.0000000001 * (1.0 + abs_f64(h))) { go = 0; }
+        else {
+            if (hn <= lo) { hn = 0.5 * (lo + hi); }
+            if (hn >= hi) { hn = 0.5 * (lo + hi); }
+        }
         h = hn;
         it = it + 1;
         if (it >= 40) { go = 0; }

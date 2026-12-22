@@ -1,0 +1,13 @@
+# m_bracketfirst_prism: Prism whose Newton loop clamps to the bracket before it tests for convergence. A step that rounds to nothing leaves
+# the new hp equal to the bracket end just set, the clamp throws it away and the loop bisects from the middle for 18 to 40 iterations: 5 to 12
+# times the cost of the shipped loop (2 to 3 iterations on average) and a noise floor of rounding-sized steps that never settles, so silence
+# in no longer gives exact silence out. `silence` must fail; the small-signal response (the solve is the same to 1e-10) and the block invariance still pass.
+filter m_bracketfirst_prism.ember
+rates 48000
+set Drive=0 Quality=0 Output=0 Bypass=0 Mode=0 Morph=0
+model prism
+signal ms multisine spectrum=pink level=-80 period=65536 periods=4 settle=2 lines=48
+expect silence FAIL
+check silence   Quality=0,1 Mode=0 Resonance=0.2 Cutoff=1000 Drive=1
+check response  signal=ms Mode=0 Cutoff=1000,5000 Resonance=0,0.5 tol_db=0.05 tol_deg=0.5
+check blocks

@@ -422,7 +422,8 @@ saturators are within 0.01 dB of linear.
 | `contrast` | The same metric for two parameter sets `a=` and `b=` | As the metric | Named rules pinned in section 4, for example `classic_rises_late_clean`. |
 | `compress` | Resonance peak gain at a high level against a low level | Multisine at the two levels | The peak gain falls by at least `min_db`. |
 | `alias` | Aliasing of a driven sine | Spectrum, alias metric | At most `max_db`, given per `Quality` value. A pin fitted to the script's own output can be vacuous (Prism's -15 was); gate the same point with `nlref`. |
-| `nlref` | Large-signal ground truth | The circuit's differential equations (Howl Classic and Late, Cascade, Prism, Squelch) integrated by RK4 with 32 steps per internal sample (`tools/filter_lab/ref_ode.cpp`; no linearisation, no oversampler, the scripts' saturator shapes), driven by the same coherent sine, sampled at the internal rate and decimated through the same half-band at Quality 1 | Non-harmonic energy at most max(reference + `nh_excess` 12 dB, `nh_floor` -50 dB); peak within `peak_tol` 15%; fundamental within `h1_tol` 1 dB. The reference's own non-harmonic energy is not zero where the circuit clips (Howl Classic's output clip aliases when sampled), so the script is compared with it, not with silence. |
+| `silence` | Exact silence | A 1 s noise burst, then 4 s of zeros | Every output sample after 2 s of silence is exactly 0.0 (a Newton loop that threw away a converged step left a noise floor for ever and ran at 5 to 12 times the cost; mutant `m_bracketfirst_prism`). |
+| `nlref` | Large-signal ground truth | The circuit's differential equations (Howl Classic and Late, Cascade, Prism, Squelch) integrated by RK4 with 32 steps per internal sample (`tools/filter_lab/ref_ode.cpp`; no linearisation, no oversampler, the scripts' saturator shapes), driven by the same coherent sine, sampled at the internal rate and decimated through the same half-band at Quality 1 | Non-harmonic energy at most max(reference + `nh_excess` 12 dB, `nh_floor` -50 dB); peak within `peak_tol` 15%; fundamental within `h1_tol` 1 dB. The reference's own non-harmonic energy is not zero where the circuit clips (Howl Classic's output clip aliases when sampled), so the script is compared with it, not with silence. Options `ramp`/`lv0`/`settle_s` move the drive level in dB on both sides so a jump resonance is compared per branch (ramping up or down); `gate=0` prints a row without gating it. |
 | `nonfinite` | One bad input sample | A 440 Hz sine with one `+inf`, `NaN` or `1e39` sample, f32 and f64 | No non-finite output sample at any time; within 0.1% of the clean run 0.5 s after the kick; the state moved to a fresh plan (hot reload) is finite on silence. |
 | `dc` | Mean output | After excitation: with zero input, and with a zero-mean multisine | `max_dbfs` (default -80) in both cases. |
 | `stability` | The torture test (below) | Raw output | Every sample finite; peak at most max(4.0, 2 P_ref), where P_ref is the input's peak times the filter's net passband gain (Drive in, makeup out, `Output`), because a filter whose passband is linear by design (Howl Late, Prism) passes a driven input through; every f64 in the `save_state` blob finite; after the input stops (at a non-oscillating resonance) the output is below -100 dBFS within 2 s. |
@@ -782,7 +783,12 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
   step (F in closed form, with its logarithm computed by a short series: the core still calls no natives). For small signals D = (f(a) + f(b)) / 2,
   the trapezoid, so every small-signal response is unchanged; and V(new) - V(old) = -2 g r2 D(hp)^2 holds for any g, input history and
   level, so a zero-input Prism decays at every Cutoff the glue allows. The unknown hp is solved exactly (bracketed Newton: the residual is
-  monotone with slope >= 1; started from the small-signal trapezoid solution, at most 40 iterations, typically 1 to 3).
+  monotone with slope >= 1; started from the small-signal trapezoid solution; at most 40 iterations). The loop tests `abs(hn - h) < 1e-10 (1 + abs(h))` before it clamps hn to the
+  bracket: with the clamp first, a step that rounds to zero leaves hn equal to the bracket end just set, the clamp throws it away and the loop bisects from the
+  middle for 18 to 40 iterations. Measured on the same step (a C++ transcription of the core, sine at +4 dB into the loop, Cutoff 3000 and 15000, Resonance 0.2 to 1, 48 to
+  192 kHz internal rate): a mean of 2.0 to 3.0 iterations and a maximum of 3, against means of 2.0 to 3.7 and maxima of 18 to 38 with the clamp first; on silence after a
+  burst exactly 1.0 against 4.35, with the state of the old loop never settling (a noise floor of about 1e-13 for ever, not exact zero). Over a grid of 19,320 points (44.1 to
+  192 kHz, Cutoff 20 to 20000, Resonance 0 to 1, sines, noise and impulses from -160 to +16 dB) the worst point mean was 5.0 iterations, against 23.3. `silence` gates the exact zero and `m_bracketfirst_prism` is its mutant.
 - **Level.** Drive is still bounded to +4 dB (`FX_DRIVE_DB` 4, `FX_MAKEUP_DB` 2; the reference's drive) and the core does not limit the
   level reaching the loop: the cause was the step, not the level, and the new step stays clean at +12 dBFS input (non-harmonic energy
   -27 dB or lower at Quality 0 and -47 dB or lower at Quality 1, against 0 dB for the plain trapezoid). Input above 0 dBFS is therefore
@@ -791,10 +797,20 @@ input. The input stage takes T(x_drive - K y4). Linearised per 3.4: five secant 
   the prewarped gain g = tan(theta), theta = pi Cutoff / fs_int, and in the saturated part of the cycle the integrators slew at
   2 g per sample against the circuit's 2 theta. The output peak of a hot signal is therefore high by about tan(theta)/theta (1.27 at fs/4,
   1.37 at 13500, 1.5 at 15000): measured +34, +41 to +45 and +67 to +70 percent at 6 dB and more into the loop at Quality 0; Quality 1
-  runs at twice the rate and stays within 15%. At 0 dBFS and Cutoff fs_int/8 to fs_int/4 the circuit has two stable responses (a jump
-  resonance): an abrupt start lands on the high branch (peak 3.12), a level ramp on the low branch (2.10), and the script is on the
-  low branch (2.01, within 4% of the ramped circuit; Quality 0 6000, 12000 and Quality 1 12000 at 0 dBFS), so `nlref` there compares two valid
-  branches and is not gated.
+  runs at twice the rate and stays within 15%. At Cutoff 12000 to 15000 with Resonance 0.5 to 1 and a strong or high tone Quality 0 does worse than
+  a bias: it makes non-harmonic junk its circuit does not make. Cutoff 15000, Resonance 1, Drive 1: a 5 kHz tone at +12 dBFS reads -0.1 dB non-harmonic
+  (the circuit -35.5 dB) and a peak of 13.5 (3.2); a 15 kHz tone at -3 dBFS reads -0.1 dB (the circuit -38.7 dB), peak 2.14 (0.71). Quality 1 reads 3.49 (3.17) and -47.7 dB
+  at the first and 0.76 (0.70) at the second, but -38.1 dB non-harmonic against the circuit's -78.3 dB. Fixes tried: running the core twice per sample (a half-angle step, the input
+  linearly interpolated) when the prewarped gain exceeds a limit cures the 5 kHz point (-33.3 dB, peak +10.8%) but not the 15 kHz one (-2.4 dB), and the
+  small-signal response then differs from the model by about 1 to 2 dB near the cutoff (Cutoff 15000, Resonance 0.2 at 15 kHz: +0.78 dB single, -1.46 dB doubled; Resonance 1: peak
+  27.96 against 25.78 dB), which fails the 0.05 dB `response` gates there; bounding the angle changes the cutoff itself. Neither holds up against `tools/filter_lab/ref_ode.cpp`, so the
+  limitation is documented (core, head, Quality's text, `prism.flab`) and printed as `nlref gate=0` rows, not gated. The jump resonance (below) is a separate matter.
+  At 0 dBFS and Cutoff fs_int/8 to fs_int/4 and up the circuit has two stable responses (a jump resonance; it belongs to the circuit at any
+  cutoff, here shown at Cutoff 6000, Resonance 0.7, 2.5 kHz): started abruptly it lands on the high branch (peak 2.476 in the lab's RK4), with the level ramped
+  up it stays on the low one (1.671), ramped down from +12 dB it holds the high one. The script reaches both: Quality 0 gives 1.600 ramping up and 2.640 ramping
+  down (an abrupt start lands low, 1.600), Quality 1 1.651 and 2.515 (abrupt start high, 2.515). `nlref` takes `ramp`, `lv0` and `settle_s`, so the points are gated per branch (ramp up and
+  ramp down at Cutoff 6000, both qualities; Cutoff 12000 ramp up both, ramp down Quality 1); only the abrupt start, which lands on either branch, and Quality 0 ramping down at
+  Cutoff 12000 (-26.3 dB against -39.7, peak +35%, the slew above) stay off the gates.
 
 **Parameters:**
 
@@ -1281,10 +1297,10 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
 
   | Point | Before | After | Reference |
   |---|---|---|---|
-  | Q0 C6000 R0.7 2.5k, 0 dBFS (gated before) | -123.6 dB, peak -35.5%, h1 -3.4 dB | -121.2 dB, -35.4%, -3.4 dB | -84.7 dB, 2.476 (jump-resonance branch: not gated) |
+  | Q0 C6000 R0.7 2.5k, 0 dBFS (gated before) | -123.6 dB, peak -35.5%, h1 -3.4 dB | -121.2 dB, -35.4%, -3.4 dB | -84.7 dB, 2.476 (abrupt start: the high branch of the jump resonance; gated per branch with `ramp`) |
   | Q1 C6000 R0.7 2.5k, 0 dBFS | -93.9 dB, +2.5% | -130.0 dB, +1.6%, +0.1 dB | -151.3 dB |
   | (a) Q1 C15000 R0.5 7k, 0 dBFS | -32.7 dB, +18.1%, +1.3 dB (FAIL) | -50.3 dB, +10.8%, +0.8 dB (PASS) | -92.3 dB |
-  | (b) Q1 C12000 R0.7 5k, 0 dBFS | peak -35.0%, h1 -3.4 dB | peak -34.9%, h1 -3.4 dB | jump resonance, not gated |
+  | (b) Q1 C12000 R0.7 5k, 0 dBFS | peak -35.0%, h1 -3.4 dB | peak -34.9%, h1 -3.4 dB | jump resonance (gated per branch with `ramp`) |
   | (c) Q0 C6000 R1 6k, +2 dBFS | -0.3 dB, peak +230%, h1 -4.2 dB | -311.5 dB, +6.6%, +0.5 dB | -222.6 dB |
   | (d) Q0 C12000 R0.7 5k, +4 dBFS | -4.7 dB, peak 6.84 (+176%) | -29.5 dB, peak 3.33 (+34.6%) | -39.7 dB, 2.477 |
   | (d) Q0 C12000 5k, +12 dBFS | -0.0 dB, peak 16.2 (+552%) | -33.6 dB, peak 3.31 (+34%) | -39.7 dB |
@@ -1296,11 +1312,13 @@ checks match the closed-form `tpt` models to 0.0001 to 0.03 dB and 0.001 to 0.25
   at kicks 0.5 and 30) fails 19 of 112 points on the plain trapezoid and none on the new step. `nlref` now also gates Cutoff 12000 to 15000 at
   Quality 0 (+3 dBFS) and Quality 1 (0 to +12 dBFS). What stays off the gates, with the reason: Quality 0 above 0 dBFS at Cutoff 12000 to
   15000 reads the peak 34 to 70 percent high (the prewarped gain's slew, tan(theta)/theta, 1.27 to 1.5 there; the price of the exact
-  cutoff), Quality 1 at Cutoff 15000 above 0 dBFS reads -49 to -47 dB against the -50 gate, and the 0 dBFS points at fs_int/8 to fs_int/4 are a
-  jump resonance of the circuit itself (peak 3.12 from an abrupt start, 2.10 after a level ramp; the script gives 2.01 either way, within 4% of the
-  ramped circuit). The `alias` pin is `max_db=-60` for both qualities (it was `x,-15`, which gated nothing
+  cutoff), the junk at Cutoff 15000 with a strong or high tone above, Quality 1 at Cutoff 15000 above 0 dBFS reads -49 to -47 dB against the -50 gate, and
+  abrupt starts at the jump resonance (the ramped points are gated). The `alias` pin is `max_db=-60` for both qualities (it was `x,-15`, which gated nothing
   at Quality 0 and passed -18 dB at Quality 1), and `nlref` gates the point against the circuit. Cost: the new core runs a bracketed Newton
-  iteration with two logarithm series per iteration. Measured through the lab's `stability` check (2 s of audio per point, Quality 0 and 1): 2.2 to 2.5 s against 1.9 s for the plain trapezoid, after starting Newton from the linear solution (3.6 s before that); the whole Prism quick tier takes about 4 minutes, so the filter_lab CTest timeout is 900 s. The plan's cpu figures (not done) must be redone for Prism.
+  iteration with two logarithm series per iteration, 2 to 3 per sample on average (section 4.3). The first version tested the bracket before convergence and
+  cost 5 to 12 times that on near-silent input (impulse tail at 96 kHz Quality 1, 192 kHz internal: 12 to 25 microseconds per sample against a 10.4 microsecond real-time budget; 4 to 7 after the fix, on a machine
+  at load average 25 to 37, so the timings are indicative) and put a noise floor on silence; testing convergence first fixed both. The Prism quick tier takes about 4 minutes of CPU (the
+  `filter_lab` CTest timeout is back to 300 s, 900 s under an emulator). The plan's cpu figures (not done) must be redone for Prism.
 - **Large-signal reference (`nlref`).** The `thd`, `compress`, `contrast` and `alias` windows are fitted to the scripts' own output, which is why
   the Prism defect passed. `nlref` (2.8; `tools/filter_lab/ref_ode.cpp`) integrates each circuit's equations with RK4, 32 steps per internal
   sample, and compares non-harmonic energy, peak and the fundamental with the script at Drive 1. The selftest checks the reference against

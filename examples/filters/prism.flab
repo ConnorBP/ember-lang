@@ -34,11 +34,6 @@ check nlref     Quality=0 Mode=0 Cutoff=3000 Resonance=0.7 Drive=1 f=1250 level=
 check nlref     Quality=1 Mode=0 Cutoff=1000 Resonance=0.9 Drive=1 f=250 level=0
 check nlref     Quality=1 Mode=1 Cutoff=2000 Resonance=0.5 Drive=1 f=500 level=0
 # high cutoffs (12000 to 15000) and input above 0 dBFS (a float host can deliver it). Quality 0 is gated at +3 dBFS, Quality 1 up to +12.
-# Not gated, with the reason (plan section 10): at 0 dBFS the circuit itself has two stable responses at Cutoff fs_int/8 to fs_int/4
-# (a jump resonance: an abrupt start lands on the high branch, a level ramp on the low one; the script sits on the low one, as the ramped
-# circuit does), so Quality 0 Cutoff 6000 and 12000 and Quality 1 Cutoff 12000 at 0 dBFS compare two valid branches; and Quality 0 at
-# +6 dBFS and up reads the peak 34 to 70 percent high, which is the bilinear rule's slew (tan(theta)/theta, theta = pi fc / fs_int:
-# 1.27 at fs/4), the price of the exact cutoff; Quality 1 Cutoff 15000 above 0 dBFS reads -49 to -47 dB of non-harmonic energy against a -50 gate.
 [full] check nlref     Quality=0 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=3
 [full] check nlref     Quality=0 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=3
 check nlref     Quality=0 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=3
@@ -47,9 +42,32 @@ check nlref     Quality=1 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level
 check nlref     Quality=1 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=3
 [full] check nlref     Quality=1 Mode=0 Cutoff=13500 Resonance=0.6 Drive=1 f=6000 level=12
 check nlref     Quality=1 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=0
+# Jump resonance (plan section 10): at 0 dBFS from Cutoff fs_int/8 up the circuit itself has two stable responses, the low one reached by an
+# abrupt start or a level ramping up (peak 1.67 at Cutoff 6000, Resonance 0.7, 2.5 kHz), the high one by a level ramping down (2.48), and the
+# effect belongs to the circuit at any cutoff. The script reaches both (1.600 and 2.640 at Quality 0, 1.651 and 2.515 at Quality 1), so the
+# comparison is gated per branch: the level moves in dB over 0.5 s (`ramp`) from -40 dB (up) or +12 dB (down) to 0 dBFS on both sides. An abrupt start
+# is not gated (the script's Quality 0 lands on the low branch where the circuit from rest lands on the high one: 1.600 against 2.476).
+check nlref     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 lv0=-40 ramp=0.5
+check nlref     Quality=0,1 Mode=0 Cutoff=6000 Resonance=0.7 Drive=1 f=2500 level=0 lv0=12 ramp=0.5
+check nlref     Quality=0,1 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=0 lv0=-40 ramp=0.5
+check nlref     Quality=1 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=0 lv0=12 ramp=0.5
+# Printed, not gated (plan sections 4.3 and 10): Quality 0 does not follow its circuit at a high Cutoff with a strong or high signal. The step is one
+# per sample, and in the saturated part of the cycle the integrators slew faster than the circuit's by about tan(t)/t (t = pi Cutoff / fs: 1.27 at
+# Cutoff fs/4); at Cutoff 15000 with Resonance 1 a tone makes non-harmonic junk (-0.1 dB against the circuit's -35 to -39 dB, peak 13.5 against 3.2).
+# Running the core twice per sample above a cutoff limit cures the 5 kHz point (-33.3 dB, +10.8%) but not the 15 kHz one (-2.4 dB), and changes the
+# small-signal response by 1 to 2 dB near the cutoff (the 'tpt' model gates at 0.05 dB), which is why it was not adopted. Quality 1 follows its circuit
+# to within 11 percent in peak but reads -38 dB at the 15 kHz tone at -3 dBFS (the circuit -78 dB) and -48 dB at +6 dBFS (the circuit -92 dB) against a -50 gate.
+check nlref     gate=0 Quality=0 Mode=0 Cutoff=15000 Resonance=1 Drive=1 f=5000 level=12
+check nlref     gate=0 Quality=0 Mode=0 Cutoff=15000 Resonance=1 Drive=1 f=15000 level=-3
+check nlref     gate=0 Quality=0 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=6
+check nlref     gate=0 Quality=0 Mode=0 Cutoff=12000 Resonance=0.7 Drive=1 f=5000 level=0 lv0=12 ramp=0.5
+check nlref     gate=0 Quality=1 Mode=0 Cutoff=15000 Resonance=1 Drive=1 f=15000 level=-3
+check nlref     gate=0 Quality=1 Mode=0 Cutoff=15000 Resonance=0.5 Drive=1 f=7000 level=6
 # a click into silence must die away at every Cutoff up to 20000 (the plain trapezoid latched into a full-level oscillation here)
 check decay     rates=44100,48000 Quality=0,1 Mode=0 Resonance=1 Drive=0,1 Cutoff=1000,6000,12000,14000,16000,18000,20000 kick=1,4 max_db=-100
 [full] check decay     rates=44100,48000 Quality=0,1 Mode=0 Resonance=0.7 Drive=0,1 Cutoff=13000,15000,17000,19000 kick=0.5,30 max_db=-100
+# silence in gives exact silence out (a Newton loop that threw away a converged step left a noise floor for ever and ran at 5 to 12 times the cost)
+check silence   rates=48000 Quality=0,1 Mode=0 Resonance=0.2,1 Cutoff=1000,15000 Drive=0,1
 check nonfinite Quality=0,1
 check dc        max_dbfs=-80
 check stability seconds=2 peak_max=48
