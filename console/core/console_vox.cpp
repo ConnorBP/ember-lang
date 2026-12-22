@@ -2,6 +2,10 @@
 // picture, the depth row and the unit counts are the same on every platform and backend. The natives that call this are
 // in console_device.cpp. See console_vox.hpp for the units and the definition of a cell.
 //
+// Light (plan_BLOCK_GAME_FULL 6.1): an air cell is 0x80 | lamp << 3 | sky; the face a ray hits is lit by the air cell in front of it
+// (blended with its three neighbours in the face's plane for soft corners and smooth light), and the pixel's brightness goes to the
+// console's light plane (0..100). Colours are never darkened by the renderer. See console_vox_light.cpp.
+//
 // How a ray works (the model the tests' plain reference follows):
 //   * Pixel (px, py) of 160x72 has the direction d = F * 228 + R * u2 + U * v2 in Q14 integers, u2 = 2 px - 159,
 //     v2 = 142 - 4 py, with F, R, U the view axes from the sine table.
@@ -11,6 +15,7 @@
 //   * The ray stops before the first crossing whose t is past the view limit, or that would leave the world.
 //   * The view limit is the euclid distance: t <= (dist * 256 * 2^42 / lenq) >> 16, lenq = 256 * sqrt(228^2 + u2^2 + v2^2).
 #include "console_vox.hpp"
+#include "console_vox_internal.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -33,26 +38,32 @@ bool liquid(int id) { return (g.blk[id].flags & kFlagLiquid) != 0; }
 inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // ---- ray tables (built once, from integers only) ----
-uint32_t g_lenq[kRays];   // 256 * sqrt(228^2 + u2^2 + v2^2)
-uint32_t g_inv[kRays];    // 2^42 / lenq
-bool g_tables = false;
-void build_tables() {
-    if (g_tables) return;
+// One set per field of view (kFocals), built the first time it is used.
+uint32_t g_lenq_t[3][kRays];   // 256 * sqrt(focal^2 + u2^2 + v2^2)
+uint32_t g_inv_t[3][kRays];    // 2^42 / lenq
+bool g_tables[3] = {false, false, false};
+int focal_index(int focal) { return focal == kFocals[1] ? 1 : (focal == kFocals[2] ? 2 : 0); }
+void build_tables(int fi) {
+    if (g_tables[fi]) return;
+    const int64_t focal = kFocals[fi];
     for (int py = 0; py < kViewRows; ++py)
         for (int px = 0; px < kViewW; ++px) {
             const int64_t u2 = 2 * px - 159, v2 = 142 - 4 * py;
-            const uint64_t s = uint64_t(int64_t(kFocal) * kFocal + u2 * u2 + v2 * v2);
+            const uint64_t s = uint64_t(focal * focal + u2 * u2 + v2 * v2);
             const uint32_t l = uint32_t(isqrt(s << 16));
-            g_lenq[py * kViewW + px] = l;
-            g_inv[py * kViewW + px] = uint32_t((uint64_t(1) << 42) / l);
+            g_lenq_t[fi][py * kViewW + px] = l;
+            g_inv_t[fi][py * kViewW + px] = uint32_t((uint64_t(1) << 42) / l);
         }
-    g_tables = true;
+    g_tables[fi] = true;
 }
 
 void free_world() {
     std::free(g.cells);
     std::free(g.top);
-    g.cells = g.top = nullptr;
+    std::free(g.cover);
+    g.cells = g.top = g.cover = nullptr;
+    light_free();
+    pack_reset();
     g.sx = g.sy = g.sz = 0;
 }
 
@@ -62,7 +73,7 @@ int rescan(int64_t col, int from, int64_t* scanned) {
     for (int y = from; y >= 0; --y) {
         ++*scanned;
         const int m = c[y];
-        if (m != 0 && !liquid(m)) return y + 1;
+        if (!is_air(m) && !liquid(m)) return y + 1;
     }
     return 0;
 }
@@ -72,11 +83,15 @@ void rescan_all(int64_t* scanned) {
     for (int64_t col = 0; col < int64_t(g.sx) * g.sz; ++col) g.top[col] = uint8_t(rescan(col, g.sy - 1, scanned));
 }
 
-// Fills the box, keeping the column heights. `inside(x, y, z)` is the shape test (always true for a box).
+// Fills the region, keeping the column heights and the covers. `inside(x, y, z)` is the shape test (always true for a box).
+// A small region goes cell by cell through write_cell (the light is repaired); a big one is written raw and the world is lit again.
 template <class Inside>
 int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int over, Inside inside, int64_t* units) {
     int64_t changed = 0, visited = 0, columns = 0, scanned = 0;
     const bool solid_new = id != 0 && !liquid(id);
+    const int64_t volume = int64_t(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    const bool small = volume <= 64;
+    int64_t extra = 0;
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z) {
             const int64_t col = int64_t(x) * g.sz + z;
@@ -85,12 +100,19 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
             for (int y = y0; y <= y1; ++y) {
                 if (!inside(x, y, z)) continue;
                 ++visited;
-                if (over >= 0 && c[y] != over) continue;
-                if (c[y] != id) {
-                    c[y] = uint8_t(id);
-                    ++changed;
+                const int cur = c[y];
+                if (over >= 0 && (over == 0 ? !is_air(cur) : cur != over)) continue;
+                if (id == 0 ? is_air(cur) : cur == id) continue;
+                if (small) {
+                    int64_t u = 0;
+                    write_cell(x, y, z, id, &u);
+                    extra += u;
+                } else {
+                    c[y] = id == 0 ? uint8_t(0x80) : uint8_t(id);
+                    note_change(x, y, z);
                     hi_changed = y;
                 }
+                ++changed;
             }
             ++columns;
             if (hi_changed < 0) continue;
@@ -100,12 +122,23 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
             } else if (h - 1 >= y0 && h - 1 <= y1) {
                 g.top[col] = uint8_t(rescan(col, h - 1 < y1 ? h - 1 : y1, &scanned));
             }
+            light_recover(col);
         }
-    *units = 1 + columns + (visited >> 4) + (scanned >> 3);
+    if (changed > 0 && !small) light_restart();
+    *units = 1 + columns + (visited >> 4) + (scanned >> 3) + extra;
     return changed;
 }
 
 }  // namespace
+
+State& mut() { return g; }
+
+void rebuild_columns(int64_t* units) {
+    int64_t scanned = 0;
+    rescan_all(&scanned);
+    light_rebuild_covers();
+    *units += (scanned >> 3) + (int64_t(g.sx) * g.sz >> 3);
+}
 
 // ------------------------------------------------------------------ helpers
 int64_t fl_shr(int64_t v, int n) {
@@ -158,6 +191,7 @@ const uint8_t kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
 
 // ------------------------------------------------------------------ state
 const State& state() { return g; }
+uint8_t* mut_cells_for_test() { return g.cells; }
 
 void reset() {
     free_world();
@@ -180,7 +214,7 @@ int64_t world_hash() {
     mix(uint8_t(g.sy));
     mix(uint8_t(g.sz - 1));
     const int64_t n = int64_t(g.sx) * g.sy * g.sz;
-    for (int64_t i = 0; i < n; ++i) mix(g.cells[i]);
+    for (int64_t i = 0; i < n; ++i) mix(is_air(g.cells[i]) ? uint8_t(0) : g.cells[i]);
     return int64_t(h & 0x7fffffffu);
 }
 
@@ -189,21 +223,27 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     *units = 1;
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
     const int64_t n = sx * sy * sz;
-    uint8_t* cells = static_cast<uint8_t*>(std::calloc(size_t(n), 1));
+    uint8_t* cells = static_cast<uint8_t*>(std::malloc(size_t(n)));
     uint8_t* top = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
-    if (!cells || !top) {
+    uint8_t* cover = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
+    if (!cells || !top || !cover) {
         std::free(cells);
         std::free(top);
+        std::free(cover);
         return 0;
     }
+    std::memset(cells, 0x87, size_t(n));   // all air, all sky: the light is made when the world is built
     free_world();
     g.cells = cells;
     g.top = top;
+    g.cover = cover;
     g.sx = int(sx);
     g.sy = int(sy);
     g.sz = int(sz);
     g.mark_cell = -1;
     g.drawn = false;
+    light_new_world();
+    pack_reset();
     *units = 1 + (n >> 6);
     return n;
 }
@@ -212,7 +252,28 @@ int64_t get(int64_t x, int64_t y, int64_t z) {
     if (!g.cells) return -1;
     if (x < 0 || x >= g.sx || z < 0 || z >= g.sz || y < 0) return -1;
     if (y >= g.sy) return 0;
-    return g.cells[(x * g.sz + z) * g.sy + y];
+    const int v = g.cells[(x * g.sz + z) * g.sy + y];
+    return is_air(v) ? 0 : v;
+}
+
+int64_t write_cell(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units) {
+    *units = 1;
+    if (!g.cells || x < 0 || x >= g.sx || y < 0 || y >= g.sy || z < 0 || z >= g.sz) return -1;
+    const int64_t col = x * g.sz + z;
+    const int old = g.cells[col * g.sy + y];
+    const int oldid = is_air(old) ? 0 : old;
+    if (oldid == id) return oldid;
+    note_change(int(x), int(y), int(z));
+    *units += 2 * light_change(int(x), int(y), int(z), int(id));
+    const int h = g.top[col];
+    if (id != 0 && !liquid(int(id))) {
+        if (y + 1 > h) g.top[col] = uint8_t(y + 1);
+    } else if (y + 1 == h) {
+        int64_t scanned = 0;
+        g.top[col] = uint8_t(rescan(col, int(y) - 1, &scanned));
+        *units += scanned >> 3;
+    }
+    return oldid;
 }
 
 int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad) {
@@ -223,19 +284,7 @@ int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* b
         *bad = true;
         return -1;
     }
-    const int64_t col = x * g.sz + z;
-    uint8_t* cell = g.cells + col * g.sy + y;
-    const int old = *cell;
-    *cell = uint8_t(id);
-    const int h = g.top[col];
-    if (id != 0 && !liquid(int(id))) {
-        if (y + 1 > h) g.top[col] = uint8_t(y + 1);
-    } else if (y + 1 == h) {
-        int64_t scanned = 0;
-        g.top[col] = uint8_t(rescan(col, int(y) - 1, &scanned));
-        *units = 1 + (scanned >> 3);
-    }
-    return old;
+    return write_cell(x, y, z, id, units);
 }
 
 int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad) {
@@ -304,14 +353,16 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     const bool was_liquid = b.set && (b.flags & kFlagLiquid) != 0;
     b.side = uint8_t(side);
     b.top = uint8_t(top);
-    b.flags = uint8_t(flags & 255);
+    const int old_emit = (b.flags >> kFlagEmitShift) & 15;
+    b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && was_liquid != is_liquid) {
         int64_t scanned = 0;
         rescan_all(&scanned);
-        *units = 1 + (scanned >> 6);
+        *units = 1 + (scanned >> 3);   // every column is read from its top down to its first block
     }
+    if (g.cells && old_emit != int((b.flags >> kFlagEmitShift) & 15)) light_restart();   // a lamp changed what it gives
     return true;
 }
 
@@ -325,11 +376,14 @@ void set_look(int64_t yaw, int64_t pitch, int64_t dist, int64_t flags) {
     g.pitch = clampi(pitch, -1000, 1000);
     g.dist = clampi(dist, 4, 32);
     g.look_flags = flags & 1;
+    const int fv = int((flags >> 4) & 3);
+    g.focal = kFocals[fv > 2 ? 0 : fv];
 }
 void set_sky(int64_t high, int64_t low, int64_t night, int64_t lamp) {
     g.sky_high = int(high & 15);
     g.sky_low = int(low & 15);
-    g.night = int(clampi(night, 0, 3));
+    g.night = int(clampi(night, 0, 15));
+    light_set_night(g.night);
     g.lamp = clampi(lamp, 0, 32 * 256);
 }
 bool set_mark(int64_t cell, int64_t crack, int64_t c) {
@@ -352,15 +406,6 @@ void set_at(int64_t x, int64_t y, int64_t z) {
 // ------------------------------------------------------------------ drawing
 namespace {
 
-// The night shade of a hit `dist256` away: the lamp cancels it inside its radius and lessens it by one up to 1.5 times.
-inline int night_level(int night, int64_t lamp, int64_t dist256) {
-    if (night == 0) return 0;
-    if (lamp > 0) {
-        if (dist256 < lamp) return 0;
-        if (dist256 < lamp + (lamp >> 1)) return night - 1;
-    }
-    return night;
-}
 inline int fog_level(int64_t dist256, int64_t d256) {
     if (dist256 >= d256 - (d256 >> 4)) return 3;   // 15/16
     if (dist256 >= d256 - (d256 >> 3)) return 2;    // 7/8
@@ -368,10 +413,16 @@ inline int fog_level(int64_t dist256, int64_t d256) {
     return 0;
 }
 
+// Light: a face's own darkness in 1/64 steps by the face the ray hit (0 east or west, 2 up-looking is the underside).
+constexpr int kFaceDark[6] = {8, 8, 26, 0, 18, 18};   // x faces, underside, top, z faces
+constexpr int kCorner = 14;                           // an extra darkness for a solid neighbour (soft corners)
+constexpr int64_t kApp = 9 * 256;                     // a texture shows while a texel looks bigger than this by distance over the cosine
+
 // The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56
 // blocks, painted as `high` onto the sky pixels below that line.
 void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups) {
     const State& S = g;
+    const int64_t focal = S.f_focal;
     int hy[kViewW];
     for (int i = 0; i < kViewW; ++i) hy[i] = 1000;
     bool have = false;
@@ -395,8 +446,8 @@ void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups
         if (fw <= 512) { have = false; continue; }
         const int64_t rt = fl_shr(S.f_rx * dx + S.f_rz * dz, 14);
         const int64_t up = fl_shr(S.f_ux * dx + S.f_uy * hv + S.f_uz * dz, 14);
-        const int64_t px = fl_shr((rt * kFocal) / fw + 159, 1);
-        const int64_t py = fl_shr(142 - (up * kFocal) / fw, 2);
+        const int64_t px = fl_shr((rt * focal) / fw + 159, 1);
+        const int64_t py = fl_shr(142 - (up * focal) / fw, 2);
         if (have && px > lpx) {
             for (int64_t q = lpx < 0 ? 0 : lpx; q <= (px > 159 ? 159 : px); ++q) {
                 const int64_t yy = lpy + (py - lpy) * (q - lpx) / (px - lpx);
@@ -416,12 +467,18 @@ void far_layer(uint8_t* cb, int64_t ex, int64_t ey, int64_t ez, int64_t* lookups
 
 }  // namespace
 
-void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
+void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     State& S = g;
     r->ok = false;
     r->steps = r->lookups = r->units = 0;
     if (!S.cells) return;
-    build_tables();
+    int64_t relight_units = 0;
+    if (!light_fresh()) relight(&relight_units);
+    const int fi = focal_index(S.focal);
+    build_tables(fi);
+    const uint32_t* g_lenq = g_lenq_t[fi];
+    const uint32_t* g_inv = g_inv_t[fi];
+    const int64_t focal = kFocals[fi];
     const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
     const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
@@ -431,18 +488,20 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
     const int64_t D256 = S.dist * 256;
     S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = D256;
     S.f_fx = Fx; S.f_fy = Fy; S.f_fz = Fz; S.f_rx = Rx; S.f_rz = Rz; S.f_ux = Ux; S.f_uy = Uy; S.f_uz = Uz;
-    S.f_night = S.night; S.f_high = S.sky_high; S.f_low = S.sky_low; S.f_lamp = S.lamp;
-    const int high = S.sky_high, low = S.sky_low, night = S.night;
-    const int64_t lamp = S.lamp;
+    S.f_night = S.night; S.f_high = S.sky_high; S.f_low = S.sky_low; S.f_lamp = S.lamp; S.f_focal = int(focal);
+    const int high = S.sky_high, low = S.sky_low;
+    light_set_night(S.night);
+    const int sky_level = level_of((kSkyRange * S.night) / 15);
+    const int64_t lant_k = S.lamp > 0 ? (int64_t(kRange) << 16) / (S.lamp + (S.lamp >> 1)) : 0;   // darkness a lantern leaves per 1/256 block, Q16
 
     const int64_t x0 = ex >> 8, y0 = ey >> 8, z0 = ez >> 8;
     const int64_t fx8 = ex & 255, fy8 = ey & 255, fz8 = ez & 255;
     const int64_t strideX = szm * sym, strideZ = sym;
     const int64_t idx0 = x0 * strideX + z0 * strideZ + y0;
     const uint8_t* cells = S.cells;
-    const uint8_t* topmap = S.top;
     const int m0 = cells[idx0];
-    const bool eye_wet = m0 != 0 && liquid(m0);
+    const bool eye_wet = !is_air(m0) && liquid(m0);
+    const int la0 = is_air(m0) ? m0 : 0x87;   // the light seen from the eye while no air cell has been passed (water: sky)
     int64_t mark_idx = -1;
     if (S.mark_cell >= 0) {
         const int64_t mx = S.mark_cell & 255, my = (S.mark_cell >> 8) & 255, mz = (S.mark_cell >> 16) & 255;
@@ -450,11 +509,11 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
     }
     const int64_t crack = S.mark_crack;
     const int mark_col = S.mark_col;
-    int64_t steps = 0;
+    int64_t steps = 0, hits = 0;
 
     for (int py = 0; py < kViewRows; ++py) {
         const int64_t v2 = 142 - 4 * py;
-        const int64_t rx0 = Fx * kFocal + Ux * v2, ry = Fy * kFocal + Uy * v2, rz0 = Fz * kFocal + Uz * v2;
+        const int64_t rx0 = Fx * focal + Ux * v2, ry = Fy * focal + Uy * v2, rz0 = Fz * focal + Uz * v2;
         const int64_t sgny = ry >= 0 ? 1 : -1;
         const int64_t ady = ry >= 0 ? (ry == 0 ? 1 : ry) : -ry;
         const int64_t tdy = kBig / ady;
@@ -482,45 +541,43 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
             if (kz_exit < LK) LK = kz_exit;
             const int64_t stx = tdx << 2, stz = tdz << 2;
             const int64_t idxx = sgnx * strideX, idxz = sgnz * strideZ;
-            int64_t idx = idx0, xx = x0, yy = y0, zz = z0;
-            int c = -1, gl = 0;
+            int64_t idx = idx0, last = 0, xx = x0, yy = y0, zz = z0;
+            int c = -1, level = 100;
+            int la = la0;
             int64_t depth = kSky;
             for (;;) {
                 int64_t kk;
                 int face;
-                int64_t pxc, pyc, pzc;   // the cell we came from
                 if (kx < ky && kx < kz) {
                     kk = kx;
                     if (kk >= LK) break;
                     kx += stx;
-                    pxc = xx; pyc = yy; pzc = zz;
-                    xx += sgnx; idx += idxx;
+                    idx += idxx; last = idxx; xx += sgnx;
                     face = sgnx > 0 ? 0 : 1;
                 } else if (ky < kz) {
                     kk = ky;
                     if (kk >= LK) break;
                     ky += sty;
-                    pxc = xx; pyc = yy; pzc = zz;
-                    yy += idy; idx += idy;
+                    idx += idy; last = idy; yy += idy;
                     face = sgny > 0 ? 2 : 3;
                 } else {
                     kk = kz;
                     if (kk >= LK) break;
                     kz += stz;
-                    pxc = xx; pyc = yy; pzc = zz;
-                    zz += sgnz; idx += idxz;
+                    idx += idxz; last = idxz; zz += sgnz;
                     face = sgnz > 0 ? 4 : 5;
                 }
                 ++steps;
                 const int m = cells[idx];
-                if (m == 0) continue;
+                if (is_air(m)) { la = m; continue; }
                 const Block& B = S.blk[m];
                 if (eye_wet && (B.flags & kFlagLiquid)) continue;
                 const int64_t t = kk >> 2;
                 const int64_t dist256 = (t * int64_t(g_lenq[p])) >> 26;
                 const int ti = face == 3 ? B.top : B.side;
                 const bool textured = B.set && ti != kNoTex && S.texset[ti];
-                const bool near = dist256 < kTexRange;
+                const int64_t dax = face < 2 ? adx : (face < 4 ? ady : adz);
+                const bool near = dist256 * int64_t(g_lenq[p]) * 64 < kApp * dax;   // distance over the cosine of the view angle
                 const bool marked = idx == mark_idx;
                 int tc = 6;
                 int64_t fa = 0, fb = 0;   // the hit's place on the face, 0..255 on its two axes
@@ -547,23 +604,47 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
                 } else if (textured) {
                     tc = S.texmain[ti];
                 }
+                ++hits;
+                // the light of the air cell in front, blended with its three neighbours in the face's plane when the hit is close
+                const int fv = la;
+                const int64_t pi = idx - last;
+                int dk = dark_of(fv);
                 if (B.flags & kFlagGlow) {
                     c = tc;
-                    gl = 1;
+                    level = 100;
                 } else {
-                    int lv = (face == 4 || face == 5) ? 1 : (face == 2 ? 2 : 0);
-                    if (pyc < topmap[pxc * szm + pzc]) ++lv;
-                    lv += night_level(night, lamp, dist256);
-                    if (lv > 4) lv = 4;
-                    c = kShade[lv][tc];
+                    if (textured && near && is_air(cells[pi])) {
+                        const int64_t fx_ = face < 2 ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) ? yy - sgny : yy, fz_ = face >= 4 ? zz - sgnz : zz;
+                        if (fx_ >= 1 && fx_ <= sxm - 2 && fy_ >= 1 && fy_ <= sym - 2 && fz_ >= 1 && fz_ <= szm - 2) {
+                            const int ga = int(fa), gb = int(fb);
+                            const int64_t sa = face < 2 ? strideZ : strideX;
+                            const int64_t sb = face < 2 ? 1 : (face < 4 ? strideZ : 1);
+                            const int64_t da = ga < 128 ? -sa : sa, db = gb < 128 ? -sb : sb;
+                            const int a = cells[pi + da], b = cells[pi + db], d = cells[pi + da + db];
+                            if (a != fv || b != fv || d != fv) {
+                                const int wa = ga < 128 ? 128 - ga : ga - 127, wb = gb < 128 ? 128 - gb : gb - 127;   // 1..128 of 256
+                                auto val = [&](int w) { return is_air(w) ? dark_of(w) : dk + kCorner; };
+                                const int dla = val(a), dlb = val(b), dld = (!is_air(a) && !is_air(b)) ? dla : val(d);
+                                dk = int((int64_t(dk) * (256 - wa) * (256 - wb) + int64_t(dla) * wa * (256 - wb) +
+                                          int64_t(dlb) * (256 - wa) * wb + int64_t(dld) * wa * wb) >> 16);
+                            }
+                        }
+                    }
+                    if (lant_k) {
+                        const int64_t dl = (dist256 * lant_k) >> 16;
+                        if (dl < dk) dk = int(dl);
+                    }
+                    dk += kFaceDark[face];
+                    c = tc;
+                    level = level_of(dk);
                 }
                 if (marked && textured) {
-                    if (fa < kEdge || fa > 255 - kEdge || fb < kEdge || fb > 255 - kEdge) { c = mark_col; gl = 0; }
-                    else if (crack > 0 && kCrackRank[v * 8 + u] < crack * 4) { c = 0; gl = 0; }
+                    if (fa < kEdge || fa > 255 - kEdge || fb < kEdge || fb > 255 - kEdge) { c = mark_col; level = 100; }
+                    else if (crack > 0 && kCrackRank[v * 8 + u] < crack * 4) { c = 0; }
                 }
                 const int fl = fog_level(dist256, D256);
-                if (fl != 0 && kBayer[((py & 3) << 2) | (px & 3)] < fl * 4) { c = low; gl = 0; }
-                depth = (t * kFocal) >> 18;
+                if (fl != 0 && kBayer[((py & 3) << 2) | (px & 3)] < fl * 4) { c = (fv & 7) < 4 ? 0 : low; level = sky_level; }
+                depth = (t * focal) >> 18;
                 if (depth > 65534) depth = 65534;
                 break;
             }
@@ -571,9 +652,10 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
                 const int64_t e = ry * 256;
                 const int64_t l = g_lenq[p];
                 c = e >= kElevHigh * l ? high : (e >= kElevMid * l ? (((px + py) & 1) ? high : low) : low);
+                level = sky_level;
             }
             cb[p] = uint8_t(c);
-            glow[p] = uint8_t(gl);
+            lv[p] = uint8_t(level);
             S.depth[p] = uint16_t(depth);
         }
     }
@@ -582,7 +664,7 @@ void draw(uint8_t* cb, uint8_t* glow, DrawResult* r) {
     S.drawn = true;
     r->steps = steps;
     r->lookups = lookups;
-    r->units = ((160 * 144) >> 4) + kRays + (steps >> 1) + (lookups >> 1);
+    r->units = ((160 * 144) >> 4) + kRays + (steps >> 1) + (lookups >> 1) + (hits >> 3) + relight_units;
     r->ok = true;
 }
 
@@ -591,12 +673,13 @@ int64_t pick(int64_t reach, int64_t* units) {
     *units = 1;
     State& S = g;
     if (!S.cells) return -1;
+    const int64_t focal = S.focal;
     const int64_t sxm = S.sx, sym = S.sy, szm = S.sz;
     const int64_t ex = clampi(S.cx, 0, sxm * 256 - 1), ey = clampi(S.cy, 0, sym * 256 - 1), ez = clampi(S.cz, 0, szm * 256 - 1);
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
-    const int64_t dx = fl_shr(sn_y * cs_p, 14) * kFocal, dy = sn_p * kFocal, dz = fl_shr(cs_y * cs_p, 14) * kFocal;
+    const int64_t dx = fl_shr(sn_y * cs_p, 14) * focal, dy = sn_p * focal, dz = fl_shr(cs_y * cs_p, 14) * focal;
     reach = clampi(reach, 0, 32 * 256);
-    const int64_t lenq = int64_t(kFocal) * 256;
+    const int64_t lenq = focal * 256;
     const int64_t tlim = (reach * ((int64_t(1) << 42) / lenq)) >> 16;
     const int64_t x0 = ex >> 8, y0 = ey >> 8, z0 = ez >> 8;
     const int64_t fx8 = ex & 255, fy8 = ey & 255, fz8 = ez & 255;
@@ -629,7 +712,7 @@ int64_t pick(int64_t reach, int64_t* units) {
         }
         ++steps;
         const int m = S.cells[(x * szm + z) * sym + y];
-        if (m == 0) continue;
+        if (is_air(m)) continue;
         if (S.blk[m].flags & (kFlagLiquid | kFlagNoTarget)) continue;
         *units = 1 + steps;
         return x | (y << 8) | (z << 16) | (int64_t(face) << 24);
@@ -646,6 +729,7 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     w = clampi(w, 0, 8192);
     h = clampi(h, 0, 8192);
     if (w == 0 || h == 0) return 0;
+    const int64_t focal = S.f_focal;
     const int64_t rx = S.at_x - S.f_ex, ry = S.at_y - S.f_ey, rz = S.at_z - S.f_ez;
     const int64_t z = fl_shr(rx * S.f_fx + ry * S.f_fy + rz * S.f_fz, 14);
     if (z < 16) return 0;
@@ -654,9 +738,9 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     if (!sky_only && de > S.f_dist256) return 0;
     const int64_t rr = fl_shr(rx * S.f_rx + rz * S.f_rz, 14);
     const int64_t ru = fl_shr(rx * S.f_ux + ry * S.f_uy + rz * S.f_uz, 14);
-    const int64_t xc = (rr * kFocal) / z, hw = (w * kFocal) / (2 * z);
+    const int64_t xc = (rr * focal) / z, hw = (w * focal) / (2 * z);
     const int64_t xl = xc - hw, xr = xc + hw;
-    const int64_t yf = (ru * kFocal) / z, yh = ((ru + fl_shr(h * S.f_uy, 14)) * kFocal) / z;
+    const int64_t yf = (ru * focal) / z, yh = ((ru + fl_shr(h * S.f_uy, 14)) * focal) / z;
     if (xr <= xl || yh <= yf) return 0;
     int64_t xa = fl_shr(xl + 160, 1), xb = fl_shr(xr + 158, 1);
     int64_t ya = fl_shr(143 - yh, 1) + 1, yb = fl_shr(143 - yf, 1);
@@ -665,17 +749,27 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
     if (ya < 0) ya = 0;
     if (yb > 143) yb = 143;
     if (xa > xb || ya > yb) return 0;
-    *units = 1 + (xb - xa + 1) + (((xb - xa + 1) * (yb - ya + 1)) >> 4);
-    // light on the sprite, like a block standing where it stands
-    int lvl_base = 0;
+    // a division a pixel, the depth read and the put: charged a unit for every second pixel, and one a column
+    *units = 1 + (xb - xa + 1) + (((xb - xa + 1) * (yb - ya + 1)) >> 1);
+    // light on the sprite, like a block standing where it stands: the light of its cell, the lantern, no face
+    int level = 100;
     int fog = 0;
     if (!bright && !sky_only) {
         const int64_t ax = fl_shr(S.at_x, 8), ay = fl_shr(S.at_y, 8), az = fl_shr(S.at_z, 8);
-        if (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz && ay < S.top[ax * S.sz + az]) lvl_base = 1;
-        lvl_base += night_level(S.f_night, S.f_lamp, de);
-        if (lvl_base > 4) lvl_base = 4;
+        int fv = 0x87;
+        if (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz && ay >= 0 && ay < S.sy) {
+            const int v = S.cells[(ax * S.sz + az) * S.sy + ay];
+            if (is_air(v)) fv = v;
+        }
+        int dk = dark_of(fv);
+        if (S.f_lamp > 0) {
+            const int64_t dl = (de * ((int64_t(kRange) << 16) / (S.f_lamp + (S.f_lamp >> 1)))) >> 16;
+            if (dl < dk) dk = int(dl);
+        }
+        level = level_of(dk);
     }
     if (!sky_only) fog = fog_level(de, S.f_dist256);
+    const int sky_level = level_of((kSkyRange * S.f_night) / 15);
     int64_t drawn = 0;
     for (int64_t Y = ya; Y <= yb; ++Y) {
         const int64_t yhalf = 143 - 2 * Y;
@@ -690,10 +784,9 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
             if (col > 15) continue;
             const int dpx = S.depth[(Y >> 1) * kViewW + x];
             if (sky_only ? dpx != kSky : z >= dpx) continue;
-            if (lvl_base) col = kShade[lvl_base][col];
-            bool lit = bright || sky_only;
-            if (fog && kBayer[((Y & 3) << 2) | (x & 3)] < fog * 4) { col = S.f_low; lit = false; }
-            sink.put(sink.ctx, int(x), int(Y), col, lit);
+            int lv = (bright || sky_only) ? 100 : level;
+            if (fog && kBayer[((Y & 3) << 2) | (x & 3)] < fog * 4) { col = S.f_low; lv = sky_level; }
+            sink.put(sink.ctx, int(x), int(Y), col, lv);
             ++drawn;
         }
     }

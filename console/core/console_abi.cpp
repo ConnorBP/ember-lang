@@ -7,6 +7,7 @@
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
+#include "console_blob.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -79,6 +80,18 @@ EC_API int ec_saves_dirty(void) {
 EC_API int ec_save_count(void) { return ember::console::kSaveSlots; }
 EC_API const uint8_t* ec_display(void) { return ember::console::device().disp; }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::device().lp; }
+// ---- big saves, the leaving flag and the pad facts (console_blob.hpp) ----
+EC_API uint8_t* ec_blob_buffer(int slot) { return ember::console::blob::buffer(slot); }
+EC_API void ec_blob_provide(int slot, int len, int state, int counter) { ember::console::blob::provide(slot, len, state, counter); }
+EC_API int ec_blob_pending(int slot) { return ember::console::blob::pending(slot) ? 1 : 0; }
+EC_API const uint8_t* ec_blob_data(int slot) { return ember::console::blob::data(slot); }
+EC_API int ec_blob_len(int slot) { return ember::console::blob::length(slot); }
+EC_API int ec_blob_counter(int slot) { return ember::console::blob::counter(slot); }
+EC_API void ec_blob_taken(int slot) { ember::console::blob::taken(slot); }
+EC_API void ec_blob_done(int slot, int counter, int ok) { ember::console::blob::done(slot, counter, ok != 0); }
+EC_API int ec_blob_used(void) { return ember::console::blob::used() ? 1 : 0; }
+EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0); }
+EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 EC_NATIVE_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
 EC_NATIVE_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }

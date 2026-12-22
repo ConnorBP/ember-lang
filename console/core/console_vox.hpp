@@ -1,7 +1,8 @@
 // console_vox.hpp - the vox_* block renderer of the Ember Pocket console (docs/planning/plan_BLOCK_GAME.md section 1).
 //
-// The core holds a voxel world (one byte a block, ids 0..63, 0 = air), 96 textures of 8x8 pixels, the look of 63 block
-// kinds, a camera, a sky and one marked cell. vox_draw casts one ray a pixel over 160x72 (each ray fills two rows of the
+// The core holds a voxel world (one byte a cell: a block id 1..127, or bit 7 set for air, which then also holds its light:
+// lamp light in bits 3..6, sky light in bits 0..2), 160 textures of 8x8 pixels, the look of 127 block kinds, a camera, a sky and
+// one marked cell. The light (sky and lamps, repaired round every change) shades the picture through the console's light plane. vox_draw casts one ray a pixel over 160x72 (each ray fills two rows of the
 // 160x144 screen) with integer arithmetic only, so every platform draws the same pixels. This header is the pure part:
 // no framebuffer, no budget, no log. console_device.cpp registers the 16 natives (91 to 106) and calls these functions.
 //
@@ -15,20 +16,26 @@ namespace ember::console::vox {
 constexpr int kViewW = 160;                 // rays across
 constexpr int kViewRows = 72;               // rays down (each is two screen rows)
 constexpr int kRays = kViewW * kViewRows;   // 11,520
-constexpr int kTextures = 96;
-constexpr int kBlocks = 64;
+constexpr int kTextures = 160;
+constexpr int kBlocks = 128;
 constexpr int kNoTex = 255;
 constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
-constexpr int64_t kMaxCells = 1048576;
+// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*), bit 14 climbable.
+constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
+constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 constexpr int64_t kSky = 65535;             // depth16 of a pixel that shows sky or the far layer
-constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160
+constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160 (the default)
+constexpr int kFocals[3] = {228, 305, 173};   // field of view 70, 55 and 85 degrees (vox_look flags bits 4..5)
+constexpr int kRange = 128;                 // light: the darkness of an unlit cell, in 1/64 steps (each 16 is a step of x0.78)
+constexpr int kSkyRange = 96;               // the same for the sky at the darkest night
 constexpr int kTexRange = 8 * 256;          // textures within this euclid distance (1/256 block); beyond it the main colour
 
 // Which native misused its arguments first (one log line each, reset with the device).
-enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMCount };
+enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr, kMIcon, kMBody, kMPack, kMPath, kMCount };
 
 struct Block {
-    uint8_t side = kNoTex, top = kNoTex, flags = 0;
+    uint8_t side = kNoTex, top = kNoTex;
+    uint16_t flags = 0;
     bool set = false;
 };
 
@@ -37,6 +44,7 @@ struct State {
     int sx = 0, sy = 0, sz = 0;
     uint8_t* cells = nullptr;   // (x * sz + z) * sy + y
     uint8_t* top = nullptr;     // per column x * sz + z: 1 + the y of its highest block that is not liquid, 0 for none
+    uint8_t* cover = nullptr;   // per column: 1 + the y of its highest block of any kind (what keeps the sky off), 0 for none
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
@@ -45,7 +53,8 @@ struct State {
     // camera, sky, mark
     int64_t cx = 0, cy = 0, cz = 0;
     int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;
-    int sky_high = 6, sky_low = 7, night = 0;
+    int sky_high = 6, sky_low = 7, night = 0;   // night 0 (day) .. 15 (darkest)
+    int focal = kFocal;
     int64_t lamp = 0;
     int64_t mark_cell = -1;
     int mark_crack = 0, mark_col = 7;
@@ -53,7 +62,7 @@ struct State {
     bool drawn = false;                 // a vox_draw ran this tick
     int64_t f_ex = 0, f_ey = 0, f_ez = 0, f_dist256 = 0;
     int64_t f_fx = 0, f_fy = 0, f_fz = 0, f_rx = 0, f_rz = 0, f_ux = 0, f_uy = 0, f_uz = 0;   // Q14 axes
-    int f_night = 0, f_high = 6, f_low = 7;
+    int f_night = 0, f_high = 6, f_low = 7, f_focal = kFocal;
     int64_t f_lamp = 0;
     uint16_t depth[kRays];              // view depth (1/256 block) of what each ray hit, kSky for none
     // the sprite anchor
@@ -62,6 +71,7 @@ struct State {
 };
 
 const State& state();   // read only, for the tests
+uint8_t* mut_cells_for_test();   // the cells, writable: only for the tests that break the light on purpose
 
 void reset();           // frees the world, forgets textures, looks, camera, mark (device_reset)
 void begin_tick();      // clears `drawn` (device_begin_tick)
@@ -76,6 +86,34 @@ int64_t get(int64_t x, int64_t y, int64_t z);                    // block; 0 abo
 int64_t set(int64_t x, int64_t y, int64_t z, int64_t id, int64_t* units, bool* bad);   // old block, or -1 if nothing was written
 int64_t box(int64_t a, int64_t b, int64_t id, int64_t over, int64_t* units, bool* bad);
 int64_t ball(int64_t c, int64_t r, int64_t id, int64_t over, int64_t* units, bool* bad);
+
+// ---- light ----
+// The light at a cell: lamp light in bits 0..3, sky light in bits 4..6; 0 for a block; -1 outside the world.
+int64_t light_at(int64_t x, int64_t y, int64_t z);
+// Advances a full relight by one slice (at most about 100,000 units). Returns true when the world is lit. The world is
+// unlit after vox_new, after a big vox_box / vox_ball and after vox_unpack of many cells; vox_draw also advances it.
+bool relight(int64_t* units);
+bool lit();
+// Light repair counters for the tests.
+int64_t light_hash();                 // FNV-1a over every cell byte including the light
+bool light_check();                   // true when a full relight would change nothing (finishes any pending relight first)
+
+// ---- changes and saves (plan_BLOCK_GAME_FULL 4.2, 4.4) ----
+// base(): from now on changes are recorded in chunks of 16 x 16 columns. tidy(): packs one changed chunk, returns how many
+// are left. pack(): writes the packed changes at dst[at...]; returns the end, or minus the bytes needed, or kPackBusy when
+// more than a few chunks are untidy. unpack(): checks everything, then applies it; returns the cells applied or -1.
+constexpr int64_t kPackBusy = -(int64_t(1) << 40);
+void base();
+int64_t tidy(int64_t* units);
+int64_t pack(uint8_t* dst, int64_t cap, int64_t at, int64_t* units);
+int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units);
+
+// ---- walking for creatures (plan_BLOCK_GAME_FULL 4.5) ----
+// path(): breadth-first from the cell (x | y << 8 | z << 16) over standing places within r columns (r 1..24, bits 8..11 of
+// r: lamp light at or above which a cell is a wall, 0 for none). toward(): the cell to step to from (x, y, z) to come
+// closer, or -1. Returns the places reached and charges its units.
+int64_t path(int64_t cell, int64_t r, int64_t* units);
+int64_t toward(int64_t x, int64_t y, int64_t z, int64_t* units);
 
 // ---- looks ----
 // art8x8: 64 values, 0..15 or 255 for '.'.
@@ -92,8 +130,9 @@ struct DrawResult {
     int64_t steps = 0, lookups = 0, units = 0;
     bool ok = false;
 };
-// Fills the 72 x 160 colour buffer `cb` (palette indices) and `glow` (1 where the pixel is lit at full light).
-void draw(uint8_t* cb, uint8_t* glow, DrawResult* r);
+// Fills the 72 x 160 colour buffer `cb` (palette indices) and `lv` (the light plane level 0..100 of each pixel). Advances an
+// unfinished relight by one slice first.
+void draw(uint8_t* cb, uint8_t* lv, DrawResult* r);
 // The block the centre of the view points at within `reach` (1/256 block): cell | face << 24, or -1.
 int64_t pick(int64_t reach, int64_t* units);
 
@@ -104,7 +143,7 @@ struct Sprite {
 // One call per sprite. `put(x, y, colour)` receives screen pixels (palette index 0..15, `lit` for full light).
 struct SpriteSink {
     void* ctx;
-    void (*put)(void* ctx, int x, int y, int colour, bool lit);
+    void (*put)(void* ctx, int x, int y, int colour, int level);   // level: the light plane level 0..100
 };
 // Returns the screen pixels drawn (0 when hidden or when no vox_draw ran this tick).
 int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units);

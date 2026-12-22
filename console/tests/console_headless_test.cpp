@@ -6949,6 +6949,7 @@ static void sec_jit() {
 #endif
 
 #include "console_vox_checks.inc"
+#include "console_block_checks.inc"
 
 int main(int argc, char** argv) {
     std::string golden_path;
@@ -6982,6 +6983,7 @@ int main(int argc, char** argv) {
     if (golden_path.empty()) golden_path = g_repo + "/console/tests/golden.txt";
     if (vox_only) {
         voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
+        blocktest::sec_block();
         std::printf("%d checks, %d failed\n", g_checks, g_fail);
         std::printf("console_headless_test (vox only): %s\n", g_fail ? "FAIL" : "PASS");
         return g_fail ? 1 : 0;
@@ -7031,6 +7033,7 @@ int main(int argc, char** argv) {
     sec_input();
     sec_sticks();
     voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
+    blocktest::sec_block();
     sec_lambda();
     sec_math();
     sec_abi();

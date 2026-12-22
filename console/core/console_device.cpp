@@ -12,6 +12,8 @@
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_body.hpp"
+#include "console_blob.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -79,6 +81,8 @@ void device_reset(uint32_t seed) {
     d.dl = 255;
     catalog_clear_pending_launch();
     vox::reset();
+    body::reset();
+    blob::reset();
 }
 
 void device_clear_audio() {
@@ -88,7 +92,7 @@ void device_clear_audio() {
 
 void device_begin_tick(uint32_t buttons, const int axes[4]) {
     g_dev.btn_prev = g_dev.btn_now;
-    g_dev.btn_now = buttons & 0x3FFFu;
+    g_dev.btn_now = buttons & 0xFFFFFu;   // 0..13 the original buttons, 14..17 the physical D-pad, 18 and 19 the stick clicks
     for (int i = 0; i < 4; ++i) g_dev.axes[i] = int8_t(axes[i] < -127 ? -127 : (axes[i] > 127 ? 127 : axes[i]));
     g_dev.aq_n = 0;
     g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // no sequencer record yet
@@ -577,9 +581,9 @@ void n_camera(int64_t x, int64_t y) {
 }
 
 // ---- input ----
-int64_t n_btn(int64_t b) { return (b >= 0 && b < 14) ? int64_t((g_dev.btn_now >> b) & 1u) : 0; }
+int64_t n_btn(int64_t b) { return (b >= 0 && b < 20) ? int64_t((g_dev.btn_now >> b) & 1u) : 0; }
 int64_t n_btnp(int64_t b) {
-    return (b >= 0 && b < 14) ? int64_t(((g_dev.btn_now & ~g_dev.btn_prev) >> b) & 1u) : 0;
+    return (b >= 0 && b < 20) ? int64_t(((g_dev.btn_now & ~g_dev.btn_prev) >> b) & 1u) : 0;
 }
 
 int64_t n_stick(int64_t n, int64_t axis) {
@@ -989,7 +993,7 @@ void vox_misuse(vox::Misuse m, const char* msg) {
 int64_t n_vox_new(int64_t sx, int64_t sy, int64_t sz) {
     Work wk;
     const int64_t n = vox::new_world(sx, sy, sz, &wk.extra);
-    if (n == 0) vox_misuse(vox::kMNew, "vox_new: size refused (sx and sz 16..256, sy 16..64, at most 1048576 cells)");
+    if (n == 0) vox_misuse(vox::kMNew, "vox_new: size refused (sx and sz 16..256, sy 16..64, at most 4194304 cells)");
     return n;
 }
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) {
@@ -1001,28 +1005,28 @@ int64_t n_vox_set(int64_t x, int64_t y, int64_t z, int64_t id) {
     Work wk;
     bool bad = false;
     const int64_t old = vox::set(x, y, z, id, &wk.extra, &bad);
-    if (bad) vox_misuse(vox::kMSet, "vox_set: block id 0..63 and a cell inside the world");
+    if (bad) vox_misuse(vox::kMSet, "vox_set: block id 0..127 and a cell inside the world");
     return old;
 }
 int64_t n_vox_box(int64_t a, int64_t b, int64_t id, int64_t over) {
     Work wk;
     bool bad = false;
     const int64_t n = vox::box(a, b, id, over, &wk.extra, &bad);
-    if (bad) vox_misuse(vox::kMBox, "vox_box: block id 0..63, over -1 or 0..63, cells x | y << 8 | z << 16");
+    if (bad) vox_misuse(vox::kMBox, "vox_box: block id 0..127, over -1 or 0..127, cells x | y << 8 | z << 16");
     return n;
 }
 int64_t n_vox_ball(int64_t c, int64_t r, int64_t id, int64_t over) {
     Work wk;
     bool bad = false;
     const int64_t n = vox::ball(c, r, id, over, &wk.extra, &bad);
-    if (bad) vox_misuse(vox::kMBall, "vox_ball: block id 0..63, over -1 or 0..63, a cell x | y << 8 | z << 16, radius 0..64");
+    if (bad) vox_misuse(vox::kMBall, "vox_ball: block id 0..127, over -1 or 0..127, a cell x | y << 8 | z << 16, radius 0..64");
     return n;
 }
 int64_t n_vox_tex(uint8_t* p, int64_t len, int64_t t) {
     Work wk;
     wk.extra = len > 0 ? (len >> 3) : 0;
     if (t < 0 || t >= vox::kTextures) {
-        vox_misuse(vox::kMTex, "vox_tex: texture 0..95");
+        vox_misuse(vox::kMTex, "vox_tex: texture 0..159");
         return 0;
     }
     // Every failure is one log line the first time and silent after, like the other vox natives: parse_art logs
@@ -1055,7 +1059,7 @@ int64_t n_vox_tex(uint8_t* p, int64_t len, int64_t t) {
 void n_vox_block(int64_t id, int64_t side, int64_t top, int64_t flags) {
     Work wk;
     if (!vox::set_block(id, side, top, flags, &wk.extra))
-        vox_misuse(vox::kMBlock, "vox_block: block 1..63, textures 0..95");
+        vox_misuse(vox::kMBlock, "vox_block: block 1..127, textures 0..159");
 }
 void n_vox_cam(int64_t x, int64_t y, int64_t z) {
     Work wk;
@@ -1083,7 +1087,9 @@ int64_t n_vox_draw() {
     vox::DrawResult r;
     vox::draw(cb, gl, &r);
     if (!r.ok) return 0;
-    const bool lit = g_dev.disp[2] != 0;
+    // the picture is shaded by the light plane: the first draw turns the plane on (anything drawn after it at light 255 stays full)
+    if (!g_dev.disp[2]) { std::memset(g_dev.lp, 255, sizeof g_dev.lp); g_dev.disp[2] = 1; }
+    const bool lit = true;
     for (int py = 0; py < vox::kViewRows; ++py) {
         uint8_t* f0 = g_dev.fb + (2 * py) * kScreenW;
         uint8_t* f1 = f0 + kScreenW;
@@ -1094,7 +1100,7 @@ int64_t n_vox_draw() {
         for (int px = 0; px < vox::kViewW; ++px) {
             const uint8_t v = g_dev.palmap[c[px] & 15];
             f0[px] = f1[px] = v;
-            if (lit) l0[px] = l1[px] = gr[px] ? 100 : g_dev.dl;
+            if (lit) l0[px] = l1[px] = gr[px];
         }
     }
     wk.extra = r.units;
@@ -1109,10 +1115,10 @@ void n_vox_at(int64_t x, int64_t y, int64_t z) {
     wk.extra = 1;
     vox::set_at(x, y, z);
 }
-void vox_sprite_put(void*, int x, int y, int colour, bool lit) {
+void vox_sprite_put(void*, int x, int y, int colour, int level) {
     const int i = y * kScreenW + x;
     g_dev.fb[i] = g_dev.palmap[colour & 15];
-    if (g_dev.disp[2]) g_dev.lp[i] = lit ? 100 : g_dev.dl;
+    if (g_dev.disp[2]) g_dev.lp[i] = uint8_t(level);
 }
 int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
     Work wk;
@@ -1127,7 +1133,7 @@ int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
         s.px = vox::state().tex[id - kMaxSprites];
         s.sw = s.sh = s.stride = 8;
     } else {
-        vox_misuse(vox::kMSpr, "vox_spr: id 0..63 is a sprite you made, 64..159 a texture you made");
+        vox_misuse(vox::kMSpr, "vox_spr: id 0..63 is a sprite you made, 64..223 a texture you made");
         return 0;
     }
     const vox::SpriteSink sink{nullptr, &vox_sprite_put};
@@ -1140,7 +1146,7 @@ void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
     y = clampi(y, -4096, 4096);
     const int n = big ? 16 : 8;
     if (id < 1 || id >= vox::kBlocks || !vox::state().blk[id].set) {
-        vox_misuse(vox::kMIcon, "vox_icon: a block 1..63 that vox_block has described");
+        vox_misuse(vox::kMIcon, "vox_icon: a block 1..127 that vox_block has described");
         return;
     }
     for (int j = 0; j < n; ++j)
@@ -1232,6 +1238,91 @@ void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type r
 }
 
 }  // namespace
+
+// ---- the block game's engine (plan_BLOCK_GAME_FULL 4.2): natives 107 to 124 ----
+// 107..111 bodies, 112 vox_light, 113..116 changes and saves of the world, 117 and 118 the walk field, 119 vox_relight,
+// 120..122 blobs, 123 pad_caps, 124 leaving
+void n_body_set(int64_t i, int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    if (!body::set(i, x, y, z)) vox_misuse(vox::kMBody, "body_set: body 0..47");
+}
+void n_body_size(int64_t i, int64_t w, int64_t h, int64_t flags) {
+    Work wk;
+    wk.extra = 1;
+    if (!body::size(i, w, h, flags)) vox_misuse(vox::kMBody, "body_size: body 0..47, width 1..1024, height 1..2048 (1/256 block)");
+}
+void n_body_vel(int64_t i, int64_t vx, int64_t vy, int64_t vz) {
+    Work wk;
+    wk.extra = 1;
+    if (!body::vel(i, vx, vy, vz)) vox_misuse(vox::kMBody, "body_vel: body 0..47");
+}
+int64_t n_body_step(int64_t i) {
+    Work wk;
+    wk.extra = body::kStepUnits;
+    return body::step(i);
+}
+int64_t n_body_get(int64_t i, int64_t what) {
+    Work wk;
+    wk.extra = 1;
+    return body::get(i, what);
+}
+int64_t n_vox_light(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    wk.extra = 1;
+    return vox::light_at(x, y, z);
+}
+void n_vox_base() {
+    Work wk;
+    wk.extra = 1;
+    vox::base();
+}
+int64_t n_vox_tidy() {
+    Work wk;
+    return vox::tidy(&wk.extra);
+}
+int64_t n_vox_pack(uint8_t* p, int64_t len, int64_t at) {
+    Work wk;
+    const int64_t r = vox::pack(p, len, at, &wk.extra);
+    if (r == -1) vox_misuse(vox::kMPack, "vox_pack: call vox_base first, and at is 0 or more");
+    return r;
+}
+int64_t n_vox_unpack(uint8_t* p, int64_t len, int64_t at) {
+    Work wk;
+    return vox::unpack(p, len, at, &wk.extra);
+}
+int64_t n_vox_path(int64_t cell, int64_t r) {
+    Work wk;
+    const int64_t n = vox::path(cell, r, &wk.extra);
+    if (n < 0) vox_misuse(vox::kMPath, "vox_path: a cell x | y << 8 | z << 16 inside the world");
+    return n;
+}
+int64_t n_vox_toward(int64_t x, int64_t y, int64_t z) {
+    Work wk;
+    return vox::toward(x, y, z, &wk.extra);
+}
+int64_t n_vox_relight() {
+    Work wk;
+    int64_t u = 0;
+    const bool done = vox::relight(&u);
+    wk.extra = u;
+    return done ? 1 : 0;
+}
+int64_t n_blob_save(uint8_t* p, int64_t len, int64_t arg) {
+    Work wk;
+    return blob::save(p, len, arg, &wk.extra);
+}
+int64_t n_blob_load(uint8_t* p, int64_t len, int64_t slot) {
+    Work wk;
+    return blob::load(p, len, slot, &wk.extra);
+}
+int64_t n_blob_info(int64_t slot, int64_t what) {
+    Work wk;
+    wk.extra = 1;
+    return blob::info(slot, what);
+}
+int64_t n_pad_caps() { return blob::pad_caps(); }
+int64_t n_leaving() { return blob::leaving() ? 1 : 0; }
 
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     const Type I = type_i64();
@@ -1344,6 +1435,24 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_vox_at>(m, "vox_at", V, {I, I, I});                   // 104
     reg<&n_vox_spr>(m, "vox_spr", I, {I, I, I, I});              // 105
     reg<&n_vox_icon>(m, "vox_icon", V, {I, I, I, I});            // 106
+    reg<&n_body_set>(m, "body_set", V, {I, I, I, I});            // 107
+    reg<&n_body_size>(m, "body_size", V, {I, I, I, I});          // 108
+    reg<&n_body_vel>(m, "body_vel", V, {I, I, I, I});            // 109
+    reg<&n_body_step>(m, "body_step", I, {I});                   // 110
+    reg<&n_body_get>(m, "body_get", I, {I, I});                  // 111
+    reg<&n_vox_light>(m, "vox_light", I, {I, I, I});             // 112
+    reg<&n_vox_base>(m, "vox_base", V, {});                      // 113
+    reg<&n_vox_tidy>(m, "vox_tidy", I, {});                      // 114
+    reg<&n_vox_pack>(m, "vox_pack", I, {U8S, I});                // 115
+    reg<&n_vox_unpack>(m, "vox_unpack", I, {U8S, I});            // 116
+    reg<&n_vox_path>(m, "vox_path", I, {I, I});                  // 117
+    reg<&n_vox_toward>(m, "vox_toward", I, {I, I, I});           // 118
+    reg<&n_vox_relight>(m, "vox_relight", I, {});                // 119
+    reg<&n_blob_save>(m, "blob_save", I, {U8S, I});              // 120
+    reg<&n_blob_load>(m, "blob_load", I, {U8S, I});              // 121
+    reg<&n_blob_info>(m, "blob_info", I, {I, I});                // 122
+    reg<&n_pad_caps>(m, "pad_caps", I, {});                      // 123
+    reg<&n_leaving>(m, "leaving", I, {});                        // 124
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

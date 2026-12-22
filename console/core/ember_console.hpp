@@ -134,6 +134,20 @@ EC_API int ec_audio_music(void);   // cart records at the front of the current w
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);
 EC_API int ec_save_count(void);   // number of int32 slots at ec_saves(): kSaveSlots (64)
+// Big saves (console_blob.hpp): the host puts stored bytes in ec_blob_buffer(slot) and calls ec_blob_provide (state 0 none,
+// 2 stored, 4 damaged); after each tick it takes what ec_blob_pending(slot) reports (ec_blob_data/len/counter), calls
+// ec_blob_taken, and calls ec_blob_done(slot, counter, ok) when the bytes are safe (1) or could not be stored (0).
+EC_API uint8_t* ec_blob_buffer(int slot);
+EC_API void ec_blob_provide(int slot, int len, int state, int counter);
+EC_API int ec_blob_pending(int slot);
+EC_API const uint8_t* ec_blob_data(int slot);
+EC_API int ec_blob_len(int slot);
+EC_API int ec_blob_counter(int slot);
+EC_API void ec_blob_taken(int slot);
+EC_API void ec_blob_done(int slot, int counter, int ok);
+EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
+EC_API void ec_set_leaving(int on);         // 1: the host is waiting to close the cart (the cart's leaving() native)
+EC_API void ec_set_pad_caps(int bits);      // what the player's pad has (the cart's pad_caps() native), see plan_BLOCK_GAME_FULL 3
 EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp
 // Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8). ec_set_backend picks the backend of the NEXT load: 0 = auto
 // (the native JIT; the whole module falls back to the interpreter on any refusal), 1 = interpreter (the core's

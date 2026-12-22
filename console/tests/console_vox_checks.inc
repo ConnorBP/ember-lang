@@ -29,6 +29,7 @@ struct Api {   // the calls a cart makes, without the budget
 };
 
 static void tex_fill(int t, const uint8_t* art) { vx::set_texture(t, art); }
+static void lit_all() { int64_t u = 0; while (!vx::relight(&u)) {} }
 
 // Textures 0..15: 0 plain FROST, 1 two-tone, 2 holes, 3 flat colour 13 (glow), 4 water, 5..: random patterns
 static void looks() {
@@ -55,7 +56,7 @@ static void looks() {
     a.block(7, 5, 10, vx::kFlagHoles);
     a.block(8, 20, 21, vx::kFlagGlow);
     a.block(9, 22, 23, 0);
-    a.block(10, 25, 26, vx::kFlagGlow);
+    a.block(10, 25, 26, vx::kFlagGlow | (13 << vx::kFlagEmitShift));   // a lamp: glows and gives light 13
     a.block(11, 27, 28, vx::kFlagNoTarget | vx::kFlagHoles);
     // 12 has no texture at all (draws MIST); 13 uses unset textures
     a.block(13, 90, 91, 0);
@@ -86,8 +87,8 @@ static void make_world(int which, uint64_t seed) {
 
 static void random_pose(Rng& r, int sx, int sy, int sz) {
     vx::set_cam(r.range(-300, int64_t(sx) * 256 + 300), r.range(-300, int64_t(sy) * 256 + 300), r.range(-300, int64_t(sz) * 256 + 300));
-    vx::set_look(r.range(-5000, 9000), r.range(-1200, 1200), (r.next() % 3 == 0) ? 16 : r.range(3, 40), int64_t(r.next() & 3));
-    vx::set_sky(int64_t(r.next() & 15), int64_t(r.next() & 15), r.range(-1, 4), r.range(0, 12 * 256));
+    vx::set_look(r.range(-5000, 9000), r.range(-1200, 1200), (r.next() % 3 == 0) ? 16 : r.range(3, 40), int64_t(r.next() & 1) | (int64_t(r.next() % 3) << 4));
+    vx::set_sky(int64_t(r.next() & 15), int64_t(r.next() & 15), r.range(-1, 16), r.range(0, 12 * 256));
     if (r.next() % 3 == 0) vx::set_mark(-1, 0, 7);
     else vx::set_mark(cellv(r.range(0, sx - 1), r.range(0, sy - 1), r.range(0, sz - 1)), r.range(0, 9), int64_t(r.next() & 15));
 }
@@ -153,6 +154,7 @@ static void sec_reference() {
     for (int w = 0; w < 3; ++w) {
         looks();
         make_world(w, 100 + uint64_t(w));
+        lit_all();
         Rng r(1000 + uint64_t(w));
         const vx::State& S = vx::state();
         for (int i = 0; i < poses / 3; ++i) {
@@ -279,7 +281,7 @@ static void sec_distance() {
     check(seen_far == 0, "vox: view distance: a block at 17 blocks is invisible at every heading (" + std::to_string(seen_far) + " seen)");
 }
 
-// ---- 4. cover, night, lantern, glow, faces: exact colours ----
+// ---- 4. light, night, lantern, glow, faces: exact levels ----
 static void sec_scenes() {
     looks();
     Api a;
@@ -288,8 +290,9 @@ static void sec_scenes() {
     vx::set_texture(50, art);
     for (int i = 0; i < 64; ++i) art[i] = 13;
     vx::set_texture(51, art);
-    a.block(1, 50, 50, 0);                    // FROST everywhere, shaded
-    a.block(2, 51, 51, vx::kFlagGlow);        // GLOW, never shaded
+    a.block(1, 50, 50, 0);                    // FROST everywhere
+    a.block(2, 51, 51, vx::kFlagGlow);        // GLOW: full light always
+    a.block(3, 50, 50, vx::kFlagGlow | (15 << vx::kFlagEmitShift));   // a fire: glows and gives light 15
     static uint8_t cb[vx::kRays], gl[vx::kRays];
     vx::DrawResult dr;
     const int C = 36 * vx::kViewW + 80;       // a pixel next to the view's centre
@@ -298,44 +301,73 @@ static void sec_scenes() {
         vx::set_sky(6, 7, night, lamp);
         vx::set_mark(-1, 0, 7);
         vx::draw(cb, gl, &dr);
-        return int(cb[C]);
+        return int(gl[C]);
     };
-    // looking straight down at a floor, the eye 2 blocks above it
+    using refvox::level_ref;
+    // looking straight down at a floor in the open, the eye 2 blocks above it
     a.world(32, 32, 32);
     a.box(cellv(0, 0, 0), cellv(31, 9, 31), 1, -1);
+    lit_all();
     vx::set_cam(16 * 256 + 128, 12 * 256, 16 * 256 + 128);
-    check(shot(0, -1000, 0, 0) == 7, "vox: a top face in the open is the texture colour (FROST)");
-    check(shot(0, -1000, 2, 0) == 5, "vox: night 2 darkens a top face by two steps (FROST to 5)");
-    check(shot(0, -1000, 3, 0) == 4, "vox: night 3 darkens a top face by three steps (FROST to 4)");
-    check(shot(0, -1000, 2, 20 * 256) == 7, "vox: a lantern whose radius covers the hit cancels the night");
-    check(shot(0, -1000, 2, 400) == 6, "vox: between one and one and a half radii the night is one step less");
-    check(shot(0, -1000, 2, 300) == 5, "vox: past one and a half radii the whole night shows");
-    a.set(16, 24, 16, 1);   // a roof far above the eye: the air in front of the floor is now below the column's top block
-    a.box(cellv(8, 24, 8), cellv(24, 24, 24), 1, -1);
-    check(shot(0, -1000, 0, 0) == 6, "vox: cover darkens by one step where a block is above the air in front of the face");
-    check(shot(0, -1000, 1, 0) == 5, "vox: cover and night add");
-    a.box(cellv(8, 24, 8), cellv(24, 24, 24), 0, -1);
-    check(shot(0, -1000, 0, 0) == 7, "vox: the cover goes when the roof does (the column heights follow)");
-    // the faces, looking horizontally at a wall 4 blocks away from the eye in the middle of the room
-    a.box(cellv(0, 10, 0), cellv(31, 20, 31), 0, -1);
-    a.box(cellv(20, 10, 10), cellv(24, 14, 22), 1, -1);   // a wall of 5 blocks: x 20..24
-    vx::set_cam(16 * 256 + 128, 12 * 256 + 128, 16 * 256 + 128);
-    check(shot(1024, 0, 0, 0) == 7, "vox: an x side face is not shaded by its face");
-    a.box(cellv(20, 10, 10), cellv(24, 14, 22), 0, -1);
-    a.box(cellv(10, 10, 21), cellv(22, 14, 25), 1, -1);   // a wall in +z
-    check(shot(0, 0, 0, 0) == 6, "vox: a z side face is one step darker");
-    a.box(cellv(10, 10, 21), cellv(22, 14, 25), 0, -1);
-    a.box(cellv(10, 17, 10), cellv(22, 17, 22), 1, -1);   // a ceiling
-    vx::set_cam(16 * 256 + 128, 12 * 256 + 128, 16 * 256 + 128);
-    check(shot(0, 1000, 0, 0) == 5 || shot(0, 1000, 0, 0) == 4, "vox: a bottom face is two steps darker (and cover may add one)");
+    check(shot(0, -1000, 0, 0) == 100 && cb[C] == 7, "vox: a top face under open sky at noon is at full light and in the texture colour");
+    check(shot(0, -1000, 15, 0) == level_ref(vx::kRange), "vox: the darkest night leaves a top face under the open sky at the level of an unlit cell (" + std::to_string(shot(0, -1000, 15, 0)) + ")");
+    check(shot(0, -1000, 8, 0) == level_ref(vx::kRange * 8 / 15), "vox: the night comes in 16 steps (night 8 is half way)");
+    check(shot(0, -1000, 15, 20 * 256) >= 80, "vox: a lantern with a long reach lights the near ground well at night");
+    check(shot(0, -1000, 15, 3 * 256) > level_ref(vx::kRange) && shot(0, -1000, 15, 3 * 256) < shot(0, -1000, 15, 20 * 256), "vox: a short lantern lights the near ground less than a long one, and more than none");
+    // a roof makes a cave: no sky light under it, so it is as dark as the darkest night even at noon
+    a.box(cellv(0, 24, 0), cellv(31, 24, 31), 1, -1);
+    lit_all();
+    vx::set_cam(16 * 256 + 128, 12 * 256, 16 * 256 + 128);
+    check(shot(0, -1000, 0, 0) == level_ref(vx::kRange), "vox: under a roof that closes the sky the light is gone, at noon too");
+    a.box(cellv(0, 24, 0), cellv(31, 24, 31), 0, -1);
+    lit_all();
+    vx::set_cam(16 * 256 + 128, 12 * 256, 16 * 256 + 128);
+    check(shot(0, -1000, 0, 0) == 100, "vox: the light comes back when the roof goes");
+    // a lamp lights the cave round it: place a fire on the floor under the roof
+    a.box(cellv(0, 24, 0), cellv(31, 24, 31), 1, -1);
+    a.set(16, 10, 16, 3);
+    lit_all();
+    vx::set_cam(16 * 256 + 128, 12 * 256, 16 * 256 + 128);
+    vx::set_look(0, -1000, 16, 0);
+    const int lamp_light = int(vx::light_at(16, 11, 16) & 15);
+    check(lamp_light == 14 && int(vx::light_at(16, 12, 19) & 15) == 14 - 4, "vox: a fire gives 14 to the cell above it and loses one a step (" + std::to_string(lamp_light) + ")");
+    check(vx::light_at(16, 11, 16) >> 4 == 0, "vox: no sky light reaches a closed cave");
     // glow: never shaded, in the dark and under a roof
     a.box(cellv(10, 17, 10), cellv(22, 17, 22), 2, -1);
+    lit_all();
     vx::set_cam(16 * 256 + 128, 12 * 256 + 128, 16 * 256 + 128);
-    check(shot(0, 1000, 3, 0) == 13 && gl[C] == 1, "vox: a glowing block keeps its colour at night and lights the plane");
-    // MIST for a block nobody described, FROST at the far edge
+    check(shot(0, 1000, 15, 0) == 100 && cb[C] == 13, "vox: a glowing block keeps its colour and full light at night");
+    // the faces: x side, z side, underside, in the open at noon
+    a.box(cellv(0, 10, 0), cellv(31, 31, 31), 0, -1);
+    a.box(cellv(20, 10, 10), cellv(24, 14, 22), 1, -1);   // a wall of 5 blocks: x 20..24
+    lit_all();
+    vx::set_cam(16 * 256 + 128, 12 * 256 + 128, 16 * 256 + 128);
+    check(shot(1024, 0, 0, 0) == level_ref(8), "vox: an x side face is 8 sixty-fourths darker");
+    a.box(cellv(20, 10, 10), cellv(24, 14, 22), 0, -1);
+    a.box(cellv(10, 10, 21), cellv(22, 14, 25), 1, -1);   // a wall in +z
+    lit_all();
+    check(shot(0, 0, 0, 0) == level_ref(18), "vox: a z side face is 18 darker");
+    a.box(cellv(10, 10, 21), cellv(22, 14, 25), 0, -1);
+    a.box(cellv(10, 17, 10), cellv(22, 17, 22), 1, -1);   // a ceiling in the open sky (its underside is lit by the sky beside it, blended)
+    lit_all();
+    check(shot(0, 1000, 0, 0) <= level_ref(26), "vox: an underside is at least 26 darker");
+    // a block nobody described draws in MIST, so a mistake shows
     a.box(cellv(10, 17, 10), cellv(22, 17, 22), 12, -1);
-    vx::set_cam(16 * 256 + 128, 12 * 256 + 128, 16 * 256 + 128);
-    check(shot(0, 1000, 0, 0) == vx::kShade[3][6], "vox: a block with no texture draws in MIST (shaded: bottom face and cover) so a mistake shows");
+    lit_all();
+    check(shot(0, 1000, 0, 0) <= 100 && cb[C] == 6, "vox: a block with no texture draws in MIST");
+    // 16 field-of-view settings: the three views differ, and 55 shows less than 85
+    vx::set_look(0, 0, 16, 0);
+    vx::draw(cb, gl, &dr);
+    std::vector<uint8_t> v70(cb, cb + vx::kRays);
+    vx::set_look(0, 0, 16, 1 << 4);
+    vx::draw(cb, gl, &dr);
+    std::vector<uint8_t> v55(cb, cb + vx::kRays);
+    vx::set_look(0, 0, 16, 2 << 4);
+    vx::draw(cb, gl, &dr);
+    std::vector<uint8_t> v85(cb, cb + vx::kRays);
+    check(v70 != v55 && v70 != v85 && v55 != v85 && vx::state().focal == vx::kFocals[2], "vox: vox_look flags bits 4 and 5 choose the field of view (70, 55, 85)");
+    vx::set_look(0, 0, 16, 3 << 4);
+    check(vx::state().focal == vx::kFocals[0], "vox: field of view 3 is not one: back to 70");
 }
 
 // ---- 5. vox_pick ----
@@ -406,13 +438,13 @@ static void sec_pick() {
 struct Dots {
     std::vector<std::pair<int, int>> px;
     std::vector<uint8_t> col;
-    std::vector<uint8_t> lit;
+    std::vector<uint8_t> lit;   // the light plane level
 };
-static void dot_put(void* ctx, int x, int y, int c, bool lit) {
+static void dot_put(void* ctx, int x, int y, int c, int level) {
     Dots* d = static_cast<Dots*>(ctx);
     d->px.push_back({x, y});
     d->col.push_back(uint8_t(c));
-    d->lit.push_back(lit);
+    d->lit.push_back(uint8_t(level));
 }
 static void sec_sprites() {
     looks();
@@ -423,6 +455,7 @@ static void sec_sprites() {
     a.block(1, 50, 50, 0);
     a.world(48, 32, 48);
     a.box(cellv(0, 0, 0), cellv(47, 3, 47), 1, -1);
+    lit_all();
     static uint8_t cb[vx::kRays], gl[vx::kRays];
     vx::DrawResult dr;
     uint8_t px[64];
@@ -502,17 +535,17 @@ static void sec_sprites() {
     bool differs = false;
     for (size_t i = 0; mir && i < m1.px.size(); ++i) differs = differs || m1.col[i] != m2.col[i];
     check(mir && differs, "vox: flag 1 mirrors the sprite");
-    vx::set_sky(6, 7, 3, 0);
+    vx::set_sky(6, 7, 15, 0);
     vx::draw(cb, gl, &dr);
     Dots dark, bright;
     spr(24 * 256, 4 * 256, 12 * 256, 256, 256, 0, &dark);
     spr(24 * 256, 4 * 256, 12 * 256, 256, 256, 2, &bright);
     bool shaded = !dark.col.empty() && !bright.col.empty();
-    for (size_t i = 0; shaded && i < dark.col.size(); ++i) shaded = dark.col[i] == vx::kShade[3][12] || dark.col[i] == vx::kShade[3][7];
-    check(shaded, "vox: a sprite is shaded by the night like a block standing there");
+    for (size_t i = 0; shaded && i < dark.col.size(); ++i) shaded = (dark.col[i] == 12 || dark.col[i] == 7) && dark.lit[i] == refvox::level_ref(vx::kRange);
+    check(shaded, "vox: a sprite takes the light of its cell: the darkest night leaves it at the level of an unlit cell, with its own colours");
     bool lit = !bright.lit.empty();
-    for (size_t i = 0; i < bright.lit.size(); ++i) lit = lit && bright.lit[i] && (bright.col[i] == 12 || bright.col[i] == 7);
-    check(lit, "vox: flag 2 draws at full brightness and lights the light plane");
+    for (size_t i = 0; i < bright.lit.size(); ++i) lit = lit && bright.lit[i] == 100 && (bright.col[i] == 12 || bright.col[i] == 7);
+    check(lit, "vox: flag 2 draws at full light");
 }
 
 // ---- 7. box and ball against cell loops; the column heights ----
@@ -574,7 +607,7 @@ static void sec_edits() {
                     for (int y = SY - 1; y >= 0 && h == 0; --y)
                         if (M(x, y, z) != 0 && !liquid(M(x, y, z))) h = y + 1;
                     bad_height += S.top[x * SZ + z] != h;
-                    for (int y = 0; y < SY; ++y) bad_cells += S.cells[(size_t(x) * SZ + z) * SY + y] != M(x, y, z);
+                    for (int y = 0; y < SY; ++y) { const int cv = S.cells[(size_t(x) * SZ + z) * SY + y]; bad_cells += ((cv & 0x80) ? 0 : cv) != M(x, y, z); }
                 }
         }
     }
@@ -630,14 +663,14 @@ static void sec_bad_args() {
     // bad arguments with a world: no change, one log line each
     const std::string body =
         "g_n += 1;\n"
-        "if (g_n == 1) { vox_new(8, 8, 8); vox_new(300, 20, 20); vox_new(256, 64, 65); }\n"         // 3 refusals: one line
-        "if (g_n == 2) { vox_set(0 - 1, 0, 0, 1); vox_set(1, 1, 1, 64); vox_set(1, 1, 1, 0 - 3); vox_set(1000, 1, 1, 2); }\n"
-        "if (g_n == 3) { vox_box(0, 5, 99, 0 - 1); vox_box(0, 5, 1, 70); vox_box(0 - 5, 5, 1, 0 - 1); vox_box(0, 0 - 4, 1, 0 - 1); }\n"
-        "if (g_n == 4) { vox_ball(0, 8, 99, 0 - 1); vox_ball(0 - 1, 8, 1, 0 - 1); vox_ball(0, 8, 1, 70); }\n"
-        "if (g_n == 5) { vox_tex(\"1111\", 0); vox_tex(\"1\", 96); vox_tex(\"1\", 0 - 1); }\n"
-        "if (g_n == 6) { vox_block(0, 1, 1, 0); vox_block(64, 1, 1, 0); vox_block(1, 96, 1, 0); vox_block(1, 1, 0 - 1, 0); }\n"
+        "if (g_n == 1) { vox_new(8, 8, 8); vox_new(300, 20, 20); vox_new(16, 65, 16); }\n"         // 3 refusals: one line
+        "if (g_n == 2) { vox_set(0 - 1, 0, 0, 1); vox_set(1, 1, 1, 128); vox_set(1, 1, 1, 0 - 3); vox_set(1000, 1, 1, 2); }\n"
+        "if (g_n == 3) { vox_box(0, 5, 199, 0 - 1); vox_box(0, 5, 1, 170); vox_box(0 - 5, 5, 1, 0 - 1); vox_box(0, 0 - 4, 1, 0 - 1); }\n"
+        "if (g_n == 4) { vox_ball(0, 8, 199, 0 - 1); vox_ball(0 - 1, 8, 1, 0 - 1); vox_ball(0, 8, 1, 170); }\n"
+        "if (g_n == 5) { vox_tex(\"1111\", 0); vox_tex(\"1\", 160); vox_tex(\"1\", 0 - 1); }\n"
+        "if (g_n == 6) { vox_block(0, 1, 1, 0); vox_block(128, 1, 1, 0); vox_block(1, 160, 1, 0); vox_block(1, 1, 0 - 1, 0); }\n"
         "if (g_n == 7) { vox_mark(0 - 7, 1, 1); vox_mark(1 << 30, 1, 1); }\n"
-        "if (g_n == 8) { vox_spr(500, 100, 100, 0); vox_spr(0 - 1, 100, 100, 0); vox_spr(64 + 95, 1, 1, 0); }\n"
+        "if (g_n == 8) { vox_spr(500, 100, 100, 0); vox_spr(0 - 1, 100, 100, 0); vox_spr(64 + 160, 1, 1, 0); }\n"
         "if (g_n == 9) { vox_icon(0, 1, 1, 0); vox_icon(64, 1, 1, 0); vox_icon(63, 1, 1, 0); }\n"
         "if (g_n == 10) { vox_cam(1 << 60, 0 - (1 << 60), 5); vox_look(1 << 60, 1 << 60, 0 - (1 << 60), 255); vox_sky(0 - 1, 1 << 60, 0 - (1 << 60), 1 << 60); vox_at(1 << 60, 0 - (1 << 60), 5); vox_draw(); vox_pick(1 << 60); vox_pick(0 - 5); vox_spr(1, 1 << 60, 0 - 5, 255); }\n";
     src = vox_cart((looks_src + "vox_new(32, 24, 32); vox_box(0, 31 | (3 << 8) | (31 << 16), 1, 0 - 1);").c_str(), body.c_str());
