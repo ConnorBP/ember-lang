@@ -1571,6 +1571,7 @@ function(ember_passes_case name file expected spec)
     set_tests_properties(ember_passes_fix_${name} PROPERTIES TIMEOUT 60)
 endfunction()
 # x86tw (F71): for-each / match / defer nested in try/catch under --passes.
+ember_passes_case(ssa_dropped_slot_loop_phi valid_fix_ssa_dropped_slot_loop_phi.ember 42 ssa)
 ember_passes_case(x86tw_try_nested valid_fix_x86tw_try_nested_constructs.ember 42 cse)
 ember_passes_case(x86tw_handle_calls valid_fix_x86tw_handle_calls.ember 42 cse)
 # x86ir (F2/F30/F31/F40/F41/F72/F114/F116): emit_x64 + run_regalloc.
