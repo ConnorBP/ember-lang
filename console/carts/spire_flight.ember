@@ -88,7 +88,7 @@ const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
 const LIVES0: i64 = 3;
 const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph
 const ARM_T: i64 = 20;
-const BOSS_TIMEOUT: i64 = 5400;
+const BOSS_TIMEOUT: i64 = 7200;
 const STAGE_LEN: i64 = 3600;     // script ticks before the boss warning
 const STAGE_MID: i64 = 1800;     // the mid-stage checkpoint
 const WARN_T: i64 = 120;
@@ -2872,6 +2872,7 @@ const KB_GAPS: i64[8] = [2, 5, 3, 6, 4, 1, 5, 3];
 
 fn fl_boss_begin(stage: i64) {
     g_bo_on = true;
+    if (g_plvl < 2) { g_plvl = 2; }
     g_bo_id = stage;
     g_bo_x = 190 * FP;
     g_bo_y = 77 * FP;

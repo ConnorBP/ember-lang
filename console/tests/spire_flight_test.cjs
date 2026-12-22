@@ -166,6 +166,17 @@ const INSTR = lib.instrument(SRC);
     check(reach < 3600, 'stage ' + (st + 1) + ': sitting still reached tick ' + reach + ' of 3600 in three credits (it must not reach the boss)');
   }
 
+  // ---- 7b. every boss is winnable from the midway checkpoint (Thistle 1 on the way in): the boss entry gives level 2, and it dies before the timeout ----
+  for (let st = 0; st < 3; st++) {
+    let lvlAtBoss = -1, killT = -1;
+    const r = play.runStage(S, st, { cp: 1, max: 20000, cont: false, onTick: (s) => {
+      if (s.bo_on && s.bo_st === 1 && lvlAtBoss < 0) lvlAtBoss = s.lvl;
+      if (s.bo_on && s.bo_st === 1) killT = s.bo_t;
+    } });
+    check(lvlAtBoss >= 2, 'stage ' + (st + 1) + ': the boss fight starts with a level 2 shot or better (level ' + lvlAtBoss + ')');
+    check(r.cleared && killT < 7200, 'stage ' + (st + 1) + ': the boss dies before the timeout from the midway checkpoint (cleared ' + r.cleared + ', boss clock ' + killT + ')');
+  }
+
   console.log('spire_flight_test: ' + checks + ' checks in ' + Math.round((Date.now() - t0) / 1000) + ' s');
   if (failures) { console.log('spire_flight_test: FAIL (' + failures + ')'); process.exit(1); }
   console.log('spire_flight_test: PASS');
