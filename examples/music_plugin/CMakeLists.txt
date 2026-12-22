@@ -99,3 +99,15 @@ endif()
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/hb_out)
 add_test(NAME hb_host COMMAND music_host ${HB_PLUGIN_FILE} --root ${HB_ROOT} --out ${CMAKE_BINARY_DIR}/hb_out)
 set_tests_properties(hb_host PROPERTIES TIMEOUT 1500)
+
+# ---- a tool that renders generated tunes to WAV and .mid (not a test) ----
+add_executable(hb_render tools/hb_render.cpp)
+target_link_libraries(hb_render PRIVATE hb_core)
+
+# the files the render tool writes are read back by a reader written in Python that shares no code with the writer
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME hb_midi_py
+        COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:hb_render> -DREADER=${HB_DIR}/tests/midi_read.py -DPY=${Python3_EXECUTABLE} -DOUT=${CMAKE_BINARY_DIR}/hb_out -P ${HB_DIR}/tests/midi_py.cmake)
+    set_tests_properties(hb_midi_py PROPERTIES TIMEOUT 300)
+endif()
