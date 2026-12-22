@@ -558,6 +558,133 @@ ok(R.gapEff(0.24, 2) === 0 && R.gapEff(0.24, 6) > 0.06, 'gapEff is off below 3x'
   }
 }
 
+// ---- cart palettes (plan_CART_PALETTES 3.2, 3.3): glow bytes, the old table, Calm, one draw per change ----------------------------------
+{
+  const old = require('./fixtures/display_lut_before_palettes.js');
+  // (1) the console glow gives today's table byte for byte: 3 looks x 101 floors = 303 tables, and passing no glow is the same
+  let same = 0, n = 0;
+  for (const name of pj.order) for (let floor = 0; floor <= 100; floor++) {
+    n++;
+    const a = old(pal, pj.presets[name], floor), b = R.buildLut(pal, pj.presets[name], floor), c = R.buildLut(pal, pj.presets[name], floor, undefined, R.DEFAULT_GLOW);
+    if (Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0 && Buffer.compare(Buffer.from(a), Buffer.from(c)) === 0) same++;
+  }
+  ok(n === 303 && same === 303, 'the console glow builds the old table for all 303 looks x floors (' + same + ' of ' + n + ')');
+  // control: one glow value off (slot 12: 64 -> 65) is a different table, for every look
+  let differs = 0;
+  for (const name of pj.order) {
+    const g = new Uint8Array(R.DEFAULT_GLOW); g[12] = 65;
+    if (Buffer.compare(Buffer.from(old(pal, pj.presets[name], 0)), Buffer.from(R.buildLut(pal, pj.presets[name], 0, undefined, g))) !== 0) differs++;
+  }
+  ok(differs === 3, 'control: one glow value off by one changes the table (' + differs + ' of 3 looks)');
+  // (2) the vectors made by ref.py: marks on other slots, warmth between 0 and 255, glow between two marks, a clamp
+  const GL = V.glowLuts || {};
+  const keys = Object.keys(GL);
+  ok(keys.length >= 40, 'glow vectors present (' + keys.length + ')');
+  for (const k of keys) {
+    const g = GL[k], p = new Uint8Array(64);
+    if (g.pal) g.pal.forEach((c, i) => c.forEach((v, j) => { p[i * 4 + j] = v; })); else p.set(pal);
+    const lut = R.buildLut(p, pj.presets[g.look], g.floor, undefined, new Uint8Array(g.glow));
+    let rows = true;
+    for (const r of V.rows) if (hex(lut, r * 64, 64) !== g.rows[String(r)]) rows = false;
+    ok(fnv1a(lut) === g.fnv && rows, 'glow vector ' + k);
+  }
+  // (3) a mark's weight is the look's weight of that mark; a slot with glow 0 does not bloom (accept 255); warmth 0 has no tint
+  {
+    const P = pj.presets.glow, g = new Uint8Array(32); g[3] = 48; g[16 + 3] = 0;
+    const lut = R.buildLut(pal, P, 0, undefined, g), e = ((128 + 100) * 16 + 3) * 4, shown = lut[(100 * 16 + 3) * 4];
+    const want = Math.floor(256 * Math.sqrt(P.w[11]) + 0.5);
+    ok(lut[e] === Math.min(255, (shown * want + 128) >> 8), 'mark *3 on slot 3 with warmth 0: the weight of the look\'s mark 3, no halo filter');
+    ok(lut[(100 * 16 + 3) * 4 + 3] !== 255 && lut[(100 * 16 + 4) * 4 + 3] === 255, 'a marked slot self-cuts, an unmarked one does not');
+  }
+
+  // (4) the renderer: Calm slews the palette, a change draws once and builds one table, a cold start snaps
+  const calls = [];
+  let builds = 0;
+  const realBuild = window.EPD.buildLut;
+  window.EPD.buildLut = function () { builds++; return realBuild.apply(this, arguments); };
+  window.EPD.create = function () {
+    return { gl: { isContextLost: () => false },
+      setPalette: (p, g) => calls.push(['pal']), setLook: (P, floor, lut) => calls.push(['look', !!lut]),
+      draw: (st) => calls.push(['draw', st.gain]), status: () => ({}) };
+  };
+  const fakeEl = () => ({ parentNode: { insertBefore() {} }, addEventListener() {}, style: { setProperty() {} }, classList: { toggle() {} },
+    getAttribute: () => null, setAttribute() {}, className: '', width: 160, height: 144 });
+  const fb = new Uint8Array(160 * 144).fill(1);
+  const dark = new Uint8Array(64), white = new Uint8Array(64);
+  for (let i = 0; i < 16; i++) { dark.set([10, 10, 20, 255], i * 4); white.set([250, 250, 240, 255], i * 4); }
+  const count = (k) => calls.filter((c) => c[0] === k).length;
+  {  // Calm on: a dark-to-white flash
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.setCalm(true); r.draw(fb, { level: 100, plane: null });
+    calls.length = 0; builds = 0;
+    r.syncPalette(white, R.DEFAULT_GLOW, false);
+    ok(count('draw') === 0, 'syncPalette does not draw');
+    let maxStep = 0, frames = 0, prev = Array.from(r.pal), gains = [];
+    while (frames < 400 && r.draw(fb, { level: 100, plane: null })) {
+      frames++;
+      const cur = Array.from(r.pal);
+      for (let i = 0; i < 64; i++) if ((i & 3) !== 3) maxStep = Math.max(maxStep, Math.abs(cur[i] - prev[i]));
+      prev = cur;
+    }
+    ok(maxStep === 16 && frames >= 15, 'Calm: a dark-to-white palette change moves each channel at most 16 per frame (max ' + maxStep + ', ' + frames + ' frames)');
+    ok(Array.from(r.pal).join() === Array.from(white).join(), 'Calm: the palette arrives at the cart\'s colours');
+    ok(count('draw') === frames && builds === 15, 'one draw per presented frame (the limiter keeps drawing after the colours arrive) and one table build per step of the slew: 15 steps of 16 (' + count('draw') + ' draws, ' + builds + ' builds, ' + frames + ' frames)');
+    ok(calls.filter((c) => c[0] === 'look').every((c) => c[1]), 'the pipeline is handed the table the renderer built');
+    ok(frames < 400 && r.draw(fb, { level: 100, plane: null }) === false, 'once the colours and the limiter settle nothing draws (' + frames + ' frames)');
+  }
+  {  // Calm off: the colours are adopted at once, one draw
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.draw(fb, { level: 100, plane: null });
+    calls.length = 0; builds = 0;
+    r.syncPalette(white, R.DEFAULT_GLOW, false);
+    ok(r.draw(fb, { level: 100, plane: null }) === true && count('draw') === 1 && builds === 1 && Array.from(r.pal).join() === Array.from(white).join(),
+      'Calm off: a palette change shows at once with one draw and one table build');
+  }
+  {  // the double draw: 60 frames with 60 different palettes make 60 draws and 60 table builds, as they would without the palette
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.draw(fb, { level: 100, plane: null });
+    calls.length = 0; builds = 0;
+    for (let f = 0; f < 60; f++) {
+      const p = new Uint8Array(dark); p[4] = 11 + f;
+      r.syncPalette(p, R.DEFAULT_GLOW, false);
+      r.draw(fb, { level: 100, plane: null });
+    }
+    ok(count('draw') === 60 && builds === 60, '60 frames with 60 palettes: 60 draws and 60 table builds (' + count('draw') + ', ' + builds + ')');
+  }
+  {  // a glow change alone is a change; the same bytes again are not
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.draw(fb, { level: 100, plane: null });
+    const g = new Uint8Array(R.DEFAULT_GLOW); g[2] = 48;
+    ok(r.syncPalette(dark, g, false) === true && r.draw(fb, { level: 100, plane: null }) === true, 'a glow change alone draws');
+    ok(r.syncPalette(dark, g, false) === false && r.draw(fb, { level: 100, plane: null }) === false, 'the same colours and glow again draw nothing');
+  }
+  {  // a cold start snaps even with Calm on
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.setCalm(true); r.draw(fb, { level: 100, plane: null });
+    r.syncPalette(white, R.DEFAULT_GLOW, true);
+    ok(Array.from(r.pal).join() === Array.from(white).join(), 'a cold start (launch, Reset, reboot) snaps to the new colours with Calm on');
+    // control: the same call without snap does not
+    const r2 = R.create(fakeEl(), fakeEl());
+    r2.setPalette(dark); r2.setCalm(true); r2.draw(fb, { level: 100, plane: null });
+    r2.syncPalette(white, R.DEFAULT_GLOW, false);
+    ok(Array.from(r2.pal).join() === Array.from(dark).join(), 'control: without snap Calm keeps the old colours until a frame is drawn');
+    // turning Calm off finishes a slew at once
+    r2.setCalm(false);
+    ok(Array.from(r2.pal).join() === Array.from(white).join(), 'turning Calm off ends a slew');
+  }
+  {  // Calm's flash limiter still holds while the colours move: the mean light rises by at most 0.015 per frame
+    const r = R.create(fakeEl(), fakeEl());
+    r.setPalette(dark); r.setCalm(true); r.draw(fb, { level: 100, plane: null });
+    r.syncPalette(white, R.DEFAULT_GLOW, false);
+    const ys = [];
+    const lumOf = () => { const l = r.pal; const o = 1 * 4; const f = (v) => (v / 255) * (v / 255); return 0.2126 * f(l[o]) + 0.7152 * f(l[o + 1]) + 0.0722 * f(l[o + 2]); };
+    let prevY = lumOf(), worst = 0, frames = 0;
+    while (frames < 80 && r.draw(fb, { level: 100, plane: null })) { frames++; const y = lumOf() * r.gain; worst = Math.max(worst, y - prevY); prevY = y; }
+    ok(worst <= 0.015 + 1e-9, 'Calm: the shown light rises at most 0.015 per frame through a palette flash (worst ' + worst.toFixed(4) + ')');
+  }
+  window.EPD.buildLut = realBuild;
+}
+
 // the dev mock's palette is the page palette (the vectors come from the real ec_palette_rgba bytes)
 const mock = rd('web/console/dev/mock_console.js').toString('ascii');
 const m = mock.match(/const PALETTE = \[([^\]]*)\]/);

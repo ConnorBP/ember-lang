@@ -10,24 +10,40 @@
   // ------------------------------------------------------------------ the LUT: 16 x 256 RGBA8, integer maths
   // row r (0..100):       rgb = shown colour at backlight level r = (P * eff(r) + 50) / 100;  a = accept (self-cut)
   // row 128 + r:          rgb = bloom emission (sqrt-coded light) = min(255, (shown * E + 128) >> 8)
-  // E[i][c] = round(256 * sqrt(w[i] * tint[c]))  (tint only on the fire ramp 8..14);  every other row is 0.
+  // E[i][c] = round(256 * sqrt(w * tint[c])): w is the glow of slot i and tint the halo filter at its warmth (below).
+  //
+  // Glow (plan_CART_PALETTES 3.2). The cart marks its lights; the look says how much each mark glows. `glow` is 32 bytes (what
+  // ec_palette_glow returns): [0..15] the glow of each slot, 16 per mark *1..*6 (0..96, a fade mixes in between), [16..31] its
+  // warmth 0..255. A mark *n has the weight the look gives slot 8 + n (the ramp EMBER .. SPARK); no mark has none; between two
+  // marks the weight is interpolated. Warmth 255 takes the look's orange halo filter as it is, 0 gives the halo the slot's own
+  // colour (tint 1), between them mixes. The console palette's glow (DEFAULT_GLOW) gives today's table byte for byte.
+  const DEFAULT_GLOW = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 48, 64, 80, 96, 0,
+                                       0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0]);
+  function rampWeight(P, g) {                      // the bloom weight of glow value g (0..96)
+    g = Math.max(0, Math.min(96, g | 0));
+    const n = g >> 4, frac = g & 15;
+    const w0 = n === 0 ? 0 : P.w[8 + n];
+    if (frac === 0) return w0;
+    const w1 = P.w[8 + n + 1];
+    return w0 + (w1 - w0) * frac / 16;
+  }
+  function tintAt(P, c, warm) { return warm >= 255 ? P.tint[c] : warm <= 0 ? 1.0 : 1.0 + (P.tint[c] - 1.0) * warm / 255; }
   function effLevel(r, floor) {
     r = Math.max(0, Math.min(100, r | 0)); floor = Math.max(0, Math.min(100, floor | 0));
     return floor + (((100 - floor) * r + 50) / 100 | 0);
   }
-  function buildLut(pal, P, floor, out) {
+  function buildLut(pal, P, floor, out, glow) {
     out = out || new Uint8Array(16 * 256 * 4);
+    glow = glow || DEFAULT_GLOW;
     out.fill(0);
     for (let i = 3; i < out.length; i += 4) out[i] = 255;
     const E = [], A = [];
     const acc = Math.floor(255 * (1 - P.self) + 0.5);
     for (let i = 0; i < 16; i++) {
       E[i] = [];
-      for (let c = 0; c < 3; c++) {
-        const t = (i >= 8 && i <= 14) ? P.tint[c] : 1.0;
-        E[i][c] = Math.floor(256 * Math.sqrt(P.w[i] * t) + 0.5);
-      }
-      A[i] = P.w[i] === 0 ? 255 : acc;
+      const w = rampWeight(P, glow[i]);
+      for (let c = 0; c < 3; c++) E[i][c] = Math.floor(256 * Math.sqrt(w * tintAt(P, c, glow[16 + i])) + 0.5);
+      A[i] = w === 0 ? 255 : acc;
     }
     for (let r = 0; r <= 100; r++) {
       const L = effLevel(r, floor || 0);
@@ -54,6 +70,7 @@
   function gapEff(gap, s) { return s < 3 ? 0 : gap * Math.min(1, (11 / 36) * s * s / (2 * s - 1)); }
   EPD.gapEff = gapEff;
   EPD.effLevel = effLevel; EPD.buildLut = buildLut; EPD.gauss9 = gauss9; EPD.AMBIENT = AMBIENT;
+  EPD.DEFAULT_GLOW = DEFAULT_GLOW; EPD.rampWeight = rampWeight;
 
   // ------------------------------------------------------------------ GLSL
   const HEAD = [
@@ -169,7 +186,9 @@
                TODAY_VS: TODAY_VS, TODAY_FS: TODAY_FS };
 
   // ------------------------------------------------------------------ the pipeline
-  // create(canvas, {preserve}) -> { draw(st), setPalette(pal64), setLook(P, floor), status(), gl }
+  // create(canvas, {preserve}) -> { draw(st), setPalette(pal64, glow32), setLook(P, floor, lut), status(), gl }
+  //   setLook(P, floor, lut): `lut` (16 x 256 x 4 bytes, EPD.buildLut of the same palette, glow, look and floor) is uploaded as it is;
+  //   without it the pipeline builds the table itself
   //   st = { fb: Uint8Array(23040), level: 0..100, plane: Uint8Array(23040) | null, s, fx, glow (0..1), gain (0..1, default 1), today }
   EPD.create = function (canvas, opts) {
     opts = opts || {};
@@ -221,19 +240,20 @@
     const A = target(80, 72), B = target(80, 72), C = target(40, 36), D = target(40, 36);
     const bloomOk = A.ok && B.ok && C.ok && D.ok;           // incomplete: composite without bloom
     const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
-    let pal = null, look = null, w1 = null, w2 = null;
+    let pal = null, glow = null, look = null, w1 = null, w2 = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
     function into(tg) { gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null); gl.viewport(0, 0, tg ? tg.w : canvas.width, tg ? tg.h : canvas.height); }
-    function setPalette(p64) {
+    function setPalette(p64, glow32, noRebuild) {             // noRebuild: the caller sends setLook(P, floor, lut) next
       pal = new Uint8Array(p64);
+      glow = glow32 ? new Uint8Array(glow32) : null;
       bind(0, tPal); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA, gl.UNSIGNED_BYTE, pal);
-      if (look) setLook(look.P, look.floor);
+      if (look && !noRebuild) setLook(look.P, look.floor);
     }
-    function setLook(P, floor) {                              // rebuild the LUT (preset, player floor or palette changed)
+    function setLook(P, floor, lut) {                         // the LUT (preset, player floor or palette changed): built here, or the caller's
       look = { P: P, floor: floor | 0 };
-      buildLut(pal, P, look.floor, lutBytes);
+      if (lut) lutBytes.set(lut); else buildLut(pal, P, look.floor, lutBytes, glow);
       bind(0, tLut); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 256, gl.RGBA, gl.UNSIGNED_BYTE, lutBytes);
       w1 = gauss9(P.sig1); w2 = gauss9(P.sig2);
     }

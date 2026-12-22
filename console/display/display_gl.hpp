@@ -45,8 +45,8 @@ class DisplayGl : public Sink {
   const Info& info() const { return info_; }
 
   // ---- Sink (display.js setPalette / setLook / draw) ----
-  void set_palette(const uint8_t pal64[64]) override;
-  void set_look(const PresetDef& P_eff, int floor) override;
+  void set_palette(const uint8_t pal64[64], const uint8_t glow32[32] = nullptr, bool rebuild = true) override;
+  void set_look(const PresetDef& P_eff, int floor, const uint8_t* lut = nullptr) override;
   void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) override;
 
   // Size the composite to 160s x 144s. False when it cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the
@@ -88,7 +88,7 @@ class DisplayGl : public Sink {
   void bind(int unit, unsigned tex);
   void into(unsigned fbo, int w, int h);
   void bind_quad();
-  void upload_lut();
+  void upload_lut(const uint8_t* lut);
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
@@ -108,6 +108,7 @@ class DisplayGl : public Sink {
   std::vector<uint8_t> scratch_;
   // the look (display.js `pal`, `look`)
   uint8_t pal_[64] = {};
+  uint8_t glow_[32] = {};
   bool have_look_ = false;
   PresetDef P_ = kPresets[kDefaultPreset];
   int floor_ = 0;

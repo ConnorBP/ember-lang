@@ -32,7 +32,13 @@ uint32_t fnv1a32(const uint8_t* p, size_t n);
 int eff_level(int r, int floor);
 // EPD.buildLut: the 16 x 256 RGBA8 look-up table (palette index x row), pal64 = 16 RGBA colours. Rows 0..100 hold the shown
 // colour at backlight level r (alpha = the self-cut accept value), rows 128 + r the bloom emission (sqrt-coded light).
-void build_lut(const uint8_t pal64[64], const PresetDef& P, int floor, uint8_t out[kLutBytes]);
+//
+// glow32 = what ec_palette_glow returns: [0..15] the glow of each slot (16 per mark *1..*6, 0..96), [16..31] its warmth
+// (0..255). nullptr = kDefaultGlow, the console palette's, which gives the table as it was before cart palettes, byte for byte.
+// A mark *n has the bloom weight the look gives slot 8 + n (between two marks: interpolated); warmth 255 takes the look's orange
+// halo filter, 0 the slot's own colour, in between a mix.
+void build_lut(const uint8_t pal64[64], const PresetDef& P, int floor, uint8_t out[kLutBytes], const uint8_t glow32[32] = nullptr);
+extern const uint8_t kDefaultGlow[32];
 // EPD.gauss9: [w0..w4] of the 9-tap kernel, normalised over -4..4.
 void gauss9(double sigma, double out[5]);
 // EPD.gapEff: the cell gap scaled so its mean cost is the 6x cost at every scale; off below 3x.
@@ -136,9 +142,11 @@ class Ladder {
 class Sink {
  public:
   virtual ~Sink() = default;
-  virtual void set_palette(const uint8_t pal64[64]) = 0;
-  // P_eff = the look's preset at the ladder's level (k1/k2 trimmed); the sink builds its LUT from the palette, P_eff and floor.
-  virtual void set_look(const PresetDef& P_eff, int floor) = 0;
+  // rebuild = false: a set_look() follows at once, so the sink need not rebuild its table for this palette.
+  virtual void set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild = true) = 0;
+  // P_eff = the look's preset at the ladder's level (k1/k2 trimmed); the sink builds its LUT from the palette, glow, P_eff and
+  // floor, or takes `lut` (kLutBytes, the same table) when the model has built it already.
+  virtual void set_look(const PresetDef& P_eff, int floor, const uint8_t* lut = nullptr) = 0;
   // fb = 160x144 index bytes; plane = the light plane (0..100, 255 ambient) or nullptr when it is not used (st.plane).
   virtual void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) = 0;
 };
@@ -148,8 +156,18 @@ class ScreenModel {
   static constexpr int W = 160, H = 144;
   static constexpr int kSlew = 8;           // Calm: the shown level moves toward the cart's by at most this per presented frame
   static constexpr double kRise = 0.015;    // Calm: the shown mean light may rise by at most this per presented frame
+  static constexpr int kPalStep = 16;       // Calm: each channel of the shown palette (and glow byte) moves by at most this per presented frame
   explicit ScreenModel(Sink& sink);
-  void set_palette(const uint8_t pal64[64]);
+  // Start-up and reboot: adopt the colours at once and draw the frame now when there is one. glow32 nullptr = the console's.
+  void set_palette(const uint8_t pal64[64], const uint8_t glow32[32] = nullptr);
+  // The cart's colours (ec_palette_rgba, ec_palette_glow), read every frame just before draw(). A change marks the next frame; it
+  // does not draw (one draw and one table build per change). snap (a launch, Reset, reboot): no fade even with Calm on. Calm on:
+  // each channel moves at most kPalStep per presented frame. True when the colours differ from the last ones sent.
+  bool sync_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool snap);
+  bool palette_moving() const;
+  const uint8_t* shown_palette() const { return pal_; }
+  const uint8_t* shown_glow() const { return glow_; }
+  int lut_builds() const { return lutBuilds_; }   // tables built by this model (a test counts them)
   void set_screen(int look);                // -1 off, a preset index; anything else the default preset (render.js setScreen)
   void set_floor(int n);
   void set_level(int n);
@@ -197,7 +215,10 @@ class ScreenModel {
   bool lastDrew_ = false;
   int ctxGen_ = 0, s_ = 1;
   double cssW_ = 160, cssH_ = 144;
-  uint8_t pal_[64];
+  uint8_t pal_[64];                         // the colours shown now (a Calm slew moves them toward palT_)
+  uint8_t glow_[32];
+  uint8_t palT_[64], glowT_[32];            // what the cart asked for
+  int lutBuilds_ = 0;
   uint8_t lastFb_[W * H], lastPlane_[W * H];
   bool planeOn_ = false, haveFb_ = false, dirty_ = true;
   uint8_t lut_[kLutBytes];

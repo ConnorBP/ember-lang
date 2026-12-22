@@ -573,6 +573,19 @@
   // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
   // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
   // and page visibility. Returns the ticks run.
+  // The cart's 16 colours (plan_CART_PALETTES 3.1). ec_palette_glow is feature-tested: an old cached module has none and gets the
+  // console palette's glow. A new build id or a frame counter that went back means a cold start (launch, Reset, reboot, return to
+  // the launcher): the colours then snap instead of fading in with Calm on.
+  let palBuild = -1, palReset = -1, palFrame = 0;
+  function glowBytes() { return M && typeof M._ec_palette_glow === 'function' ? M.HEAPU8.slice(M._ec_palette_glow(), M._ec_palette_glow() + 32) : null; }
+  function syncPalette() {
+    if (!M || !renderer || typeof M._ec_palette_rgba !== 'function') return;
+    const p = M._ec_palette_rgba();
+    const bid = M._ec_stat(10), rn = M._ec_stat(9), fr = M._ec_stat(0);
+    const snap = bid !== palBuild || rn !== palReset || fr < palFrame;
+    palBuild = bid; palReset = rn; palFrame = fr;
+    renderer.syncPalette(M.HEAPU8.subarray(p, p + 64), glowBytes(), snap);
+  }
   function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
   function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
     const ax = axes || [0, 0, 0, 0];
@@ -1643,7 +1656,8 @@
     };
     const fresh = async function () {
       M = await factory();
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       writeSaves(cartId);
       noteSavesLoaded();
       M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1);
@@ -2092,6 +2106,7 @@
     if (steps === 4) acc = 0;
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
+      safe(syncPalette);                             // the cart's own 16 colours: marks the frame, the draw below shows them
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }); });
       if (d0 !== ABORT) updateBlChip(d, now);
@@ -3397,7 +3412,8 @@
     }
     if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
     const rv = safe(function () {
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       carts = [];
       const n = M._ec_cart_count();
       for (let i = 0; i < n; i++) {

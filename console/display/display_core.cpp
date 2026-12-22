@@ -34,17 +34,32 @@ int eff_level(int r, int floor) {
   return floor + ((100 - floor) * r + 50) / 100;
 }
 
-void build_lut(const uint8_t pal64[64], const PresetDef& P, int floor, uint8_t out[kLutBytes]) {
+const uint8_t kDefaultGlow[32] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 48, 64, 80, 96, 0,
+                                  0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0};
+
+// display.js rampWeight: the bloom weight of glow value g (0..96)
+static double ramp_weight(const PresetDef& P, int g) {
+  g = std::max(0, std::min(96, g));
+  const int n = g >> 4, frac = g & 15;
+  const double w0 = n == 0 ? 0.0 : P.w[8 + n];
+  if (frac == 0) return w0;
+  const double w1 = P.w[8 + n + 1];
+  return w0 + (w1 - w0) * frac / 16;
+}
+static double tint_at(const PresetDef& P, int c, int warm) {
+  return warm >= 255 ? P.tint[c] : warm <= 0 ? 1.0 : 1.0 + (P.tint[c] - 1.0) * warm / 255;
+}
+
+void build_lut(const uint8_t pal64[64], const PresetDef& P, int floor, uint8_t out[kLutBytes], const uint8_t* glow) {
+  if (!glow) glow = kDefaultGlow;
   std::memset(out, 0, kLutBytes);
   for (int i = 3; i < kLutBytes; i += 4) out[i] = 255;
   int E[16][3], A[16];
   const int acc = (int)std::floor(255 * (1 - P.self) + 0.5);
   for (int i = 0; i < 16; ++i) {
-    for (int c = 0; c < 3; ++c) {
-      const double t = (i >= 8 && i <= 14) ? P.tint[c] : 1.0;
-      E[i][c] = (int)std::floor(256 * std::sqrt(P.w[i] * t) + 0.5);
-    }
-    A[i] = P.w[i] == 0 ? 255 : acc;
+    const double w = ramp_weight(P, glow[i]);
+    for (int c = 0; c < 3; ++c) E[i][c] = (int)std::floor(256 * std::sqrt(w * tint_at(P, c, glow[16 + i])) + 0.5);
+    A[i] = w == 0 ? 255 : acc;
   }
   for (int r = 0; r <= 100; ++r) {
     const int L = eff_level(r, floor);
@@ -255,17 +270,20 @@ LadderStatus Ladder::status() const {
 ScreenModel::ScreenModel(Sink& sink) : sink_(sink), lad_({0}) {
   std::memset(pal_, 0, sizeof pal_);
   for (int i = 0; i < 16; ++i) pal_[i * 4 + 3] = 255;
+  std::memcpy(glow_, kDefaultGlow, 32);
+  std::memcpy(palT_, pal_, 64);
+  std::memcpy(glowT_, glow_, 32);
   std::memset(lastFb_, 0, sizeof lastFb_);
   std::memset(lastPlane_, 0, sizeof lastPlane_);
   sync_ladder();
-  build_lut(pal_, preset_for_look(look_), floor_, lut_);        // render.js: rebuildLut() with no pipe yet, then tryGL():
-  sink_.set_palette(pal_);
-  sink_.set_look(effective_look(), floor_);
+  build_lut(pal_, preset_for_look(look_), floor_, lut_, glow_); ++lutBuilds_;   // render.js: rebuildLut() with no pipe yet, then tryGL():
+  sink_.set_palette(pal_, glow_, false);
+  sink_.set_look(effective_look(), floor_, lut_);
 }
 PresetDef ScreenModel::effective_look() const { return effective_preset(preset_for_look(look_), lad_.level()); }
-void ScreenModel::rebuild_lut() {
-  build_lut(pal_, preset_for_look(look_), floor_, lut_);
-  sink_.set_look(effective_look(), floor_);
+void ScreenModel::rebuild_lut() {                       // one table build per change: the sink takes this one
+  build_lut(pal_, preset_for_look(look_), floor_, lut_, glow_); ++lutBuilds_;
+  sink_.set_look(effective_look(), floor_, lut_);
 }
 // The ladder starts over when the look, the scale, the canvas size or the GL context changes; true when that moved the level.
 bool ScreenModel::sync_ladder() {
@@ -286,11 +304,36 @@ void ScreenModel::invalidate() {
   dirty_ = true;
   if (haveFb_) present(false);
 }
-void ScreenModel::set_palette(const uint8_t pal64[64]) {
+void ScreenModel::set_palette(const uint8_t pal64[64], const uint8_t glow32[32]) {
   std::memcpy(pal_, pal64, 64);
-  sink_.set_palette(pal_);
+  std::memcpy(glow_, glow32 ? glow32 : kDefaultGlow, 32);
+  std::memcpy(palT_, pal_, 64);
+  std::memcpy(glowT_, glow_, 32);
+  sink_.set_palette(pal_, glow_, false);
   rebuild_lut();
   invalidate();
+}
+bool ScreenModel::palette_moving() const { return std::memcmp(pal_, palT_, 64) != 0 || std::memcmp(glow_, glowT_, 32) != 0; }
+bool ScreenModel::sync_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool snap) {
+  const uint8_t* g = glow32 ? glow32 : kDefaultGlow;
+  if (!std::memcmp(palT_, pal64, 64) && !std::memcmp(glowT_, g, 32) && (!snap || !palette_moving())) return false;
+  std::memcpy(palT_, pal64, 64);
+  std::memcpy(glowT_, g, 32);
+  if (!calm_ || snap) {
+    std::memcpy(pal_, palT_, 64);
+    std::memcpy(glow_, glowT_, 32);
+    sink_.set_palette(pal_, glow_, false);
+    rebuild_lut();
+  }
+  dirty_ = true;
+  return true;
+}
+static void slew_bytes(uint8_t* cur, const uint8_t* tgt, int n, bool skip_alpha, int step) {
+  for (int i = 0; i < n; ++i) {
+    if (skip_alpha && (i & 3) == 3) continue;
+    const int d = (int)tgt[i] - (int)cur[i];
+    cur[i] = (uint8_t)(cur[i] + (d > step ? step : d < -step ? -step : d));
+  }
 }
 void ScreenModel::set_screen(int look) {
   look_ = (look == kLookOff || (look >= 0 && look < kPresetCount)) ? look : kDefaultPreset;
@@ -312,15 +355,22 @@ void ScreenModel::set_level(int n) {
 }
 void ScreenModel::set_calm(bool on) {
   calm_ = on;
-  if (!calm_) { shown_ = target_; gain_ = 1; }
+  if (!calm_) {
+    shown_ = target_; gain_ = 1;
+    if (palette_moving()) {
+      std::memcpy(pal_, palT_, 64); std::memcpy(glow_, glowT_, 32);
+      sink_.set_palette(pal_, glow_, false);
+      rebuild_lut();
+    }
+  }
   prevY_ = 0; primed_ = false;
   invalidate();
 }
 void ScreenModel::context_restored() {
   ctxGen_++;
   sync_ladder();
-  sink_.set_palette(pal_);
-  sink_.set_look(effective_look(), floor_);
+  sink_.set_palette(pal_, glow_, false);
+  sink_.set_look(effective_look(), floor_, lut_);
   invalidate();
 }
 
@@ -353,6 +403,11 @@ void ScreenModel::present(bool advance) {               // advance: a draw() fra
   dirty_ = false;
   if (calm_ && advance) {
     if (shown_ != target_) shown_ = shown_ < target_ ? std::min(target_, shown_ + kSlew) : std::max(target_, shown_ - kSlew);
+    if (palette_moving()) {                              // the colours take their step before the limiter reads them
+      slew_bytes(pal_, palT_, 64, true, kPalStep); slew_bytes(glow_, glowT_, 32, false, kPalStep);
+      sink_.set_palette(pal_, glow_, false);
+      rebuild_lut();
+    }
     limiter();
   }
   DrawState st;
@@ -378,7 +433,7 @@ bool ScreenModel::draw(const uint8_t* fb, int level, const uint8_t* plane) {
   }
   const bool first = !haveFb_;
   haveFb_ = true;
-  if (!(changed || first || dirty_ || (calm_ && (shown_ != target_ || gain_ < 1)))) return false;
+  if (!(changed || first || dirty_ || (calm_ && (shown_ != target_ || gain_ < 1 || palette_moving())))) return false;
   present(true);
   return true;
 }
