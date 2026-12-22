@@ -3266,6 +3266,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         if(EMBER_BASH)
             # cart_cmp.sh against a fake runner (a DIFF or an unlisted fallback must exit non-zero; the allowlist is empty).
             add_test(NAME console_cart_cmp_script COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_cart_cmp.sh)
+            # The census of the WebAssembly emitter on every bundled and market cart (plan_WASM_BACKEND.md 12.3): each must compile to an
+            # imported-memory module that node's engine accepts. 77 = no node.
+            add_test(NAME console_cart_wasm_check COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_cart_wasm_check.sh
+                     $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(console_cart_wasm_check PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             if(EMBER_CONSOLE_JIT_HOST AND NOT CMAKE_CROSSCOMPILING)
                 add_test(NAME console_run_backend COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_backend.sh
                          $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})

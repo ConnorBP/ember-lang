@@ -22,6 +22,9 @@
 #include "parser.hpp"
 #include "sema.hpp"
 #include "thin_interp.hpp"
+#if !defined(__EMSCRIPTEN__)
+#include "thin_emit_wasm.hpp"   // the census only; the web module takes the emitter in with J1b
+#endif
 #include "thin_ir.hpp"
 #include "thin_lower.hpp"
 
@@ -833,6 +836,40 @@ void runtime_set_backend(int backend) {
     if (backend == 0 || backend == 1) g_backend_pref = backend;
 }
 const char* runtime_backend_reason() { return g_rt.mod ? g_rt.mod->backend_reason.c_str() : ""; }
+
+// What the WebAssembly emitter (imported-memory mode, plan_WASM_BACKEND.md 12) makes of the loaded cart: one line, COMPILED with the
+// sizes or REFUSED with every reason. Addresses are placeholders: the report says whether the cart compiles, the module is not run.
+// With out_path the module's bytes are written there, so a test can have the browser's engine validate them.
+#if !defined(__EMSCRIPTEN__)
+const std::string& runtime_wasm_check(const char* out_path) {
+    static std::string report;
+    report.clear();
+    if (!g_rt.mod) { report = "REFUSED no cart is loaded\n"; return report; }
+    const Module& m = *g_rt.mod;
+    std::vector<const ThinFunction*> fp;
+    for (const ThinFunction& f : m.thfs) fp.push_back(&f);
+    WasmEmitOptions o;
+    o.memory = WasmEmitOptions::Memory::Imported;
+    o.budget_addr = 64; o.trap_addr = 128; o.depth_limit_addr = 96;
+    o.stack_base = 4096; o.stack_size = 4u << 20;
+    const WasmEmitResult r = emit_wasm_module(fp, m.ctx, o);
+    if (!r.ok()) {
+        report = "REFUSED " + std::to_string(r.refusals.size()) + "\n";
+        for (size_t i = 0; i < r.refusals.size(); ++i) report += "  " + (i < r.refused_ops.size() ? r.refused_ops[i] : std::string("?")) + " :: " + r.refusals[i] + "\n";
+        return report;
+    }
+    report = "COMPILED functions=" + std::to_string(fp.size()) + " bytes=" + std::to_string(r.bytes.size()) + " imports=" + std::to_string(r.native_imports.size()) +
+             " depth_elided=" + (r.depth_elided ? "1" : "0") + " min_call_depth=" + std::to_string(r.min_call_depth) + " literal_copies=" + std::to_string(r.literal_copies) +
+             " max_frame=" + std::to_string(r.max_frame) + "\n";
+    if (out_path && *out_path) {
+        if (FILE* f = std::fopen(out_path, "wb")) { std::fwrite(r.bytes.data(), 1, r.bytes.size(), f); std::fclose(f); }
+        else report += "cannot write " + std::string(out_path) + "\n";
+    }
+    return report;
+}
+#else
+const std::string& runtime_wasm_check(const char*) { static const std::string r = "REFUSED the web module has no emitter yet\n"; return r; }
+#endif
 
 int runtime_stat(int which) {
     const Runtime& R = g_rt;

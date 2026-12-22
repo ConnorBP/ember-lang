@@ -4,7 +4,7 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--test-private-stack]
+//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
 //
 // --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
 // on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
@@ -305,7 +305,8 @@ int main(int argc, char** argv) {
     std::vector<std::string> watch_names;
     long watch_every = 0;
     std::string audio_out, backend_arg, prof_out;
-    bool timing = false, private_stack = false;
+    bool timing = false, private_stack = false, wasm_check = false;
+    std::string wasm_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -326,6 +327,8 @@ int main(int argc, char** argv) {
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
         else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
+        else if (a == "--wasm-check") wasm_check = true;   // after the load: print what the WebAssembly emitter makes of the cart, then stop
+        else if (a == "--wasm-out") { const char* v = need("--wasm-out"); if (!v) return 2; wasm_out = v; wasm_check = true; }
         else if (a == "--timing") timing = true;
         else if (a == "--test-private-stack") {
 #if defined(CONSOLE_RUN_HAS_UCONTEXT)
@@ -400,6 +403,11 @@ int main(int argc, char** argv) {
     std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
     print_log(0, quiet);
     if (rc == -1) return 2;
+    if (wasm_check) {   // exit 0 compiled, 4 refused: the census of the bundled carts (tools/perf/test_cart_wasm_check.sh)
+        const std::string rep = ec_wasm_check(wasm_out.c_str());
+        std::fputs(rep.c_str(), stdout);
+        return rep.rfind("COMPILED", 0) == 0 ? 0 : 4;
+    }
     if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a

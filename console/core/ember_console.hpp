@@ -154,6 +154,9 @@ EC_API int ec_stat(int which);
 // where every module runs on the interpreter (ec_stat(16) is always 0).
 EC_NATIVE_API void ec_set_backend(int backend);
 EC_NATIVE_API const char* ec_backend_reason(void);
+// What the WebAssembly emitter makes of the loaded cart (plan_WASM_BACKEND.md 12, J1a): "COMPILED ..." or "REFUSED n" and one line per reason.
+// With a path the module's bytes are written there. Native only, for tests and the census of the bundled carts.
+EC_NATIVE_API const char* ec_wasm_check(const char* out_path);
 EC_API int ec_cart_count(void);
 EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);
