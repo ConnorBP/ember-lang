@@ -31,10 +31,11 @@ the same sequence of scoring hits again, whatever the exact path.
 There are three separate faults. Pictures: `/home/connor/music_work/pinball/loops_before.png`.
 
 1. **The user's loop.** Right slingshot, left slingshot, right slingshot, up and left into the rune targets, down again to the
-   right slingshot: about 90 ticks (1.5 s) a lap. The longest found flew it 10 times in 15 s (casual, seed 49, ball 3). That
-   game is bit-exact on the web module (16,218 ticks compared).
+   right slingshot: about 90 ticks (1.5 s) a lap. The longest found went round 18 times in 28 s without a flipper touching the
+   ball (casual, seed 511, ball 7). Seed 49 (10 laps) was compared with the web module: bit-exact over all 16,218 ticks.
 2. **An endless one.** In the left lane the ball lands on the end of the first rune target, which kicks it straight up at 140
-   every 35 ticks, for ever, for 100 points times the multiplier (10,300 to 51,400 points a minute). Only a nudge ends it.
+   every 35 ticks, for ever, for 100 points times the multiplier (10,300 to 51,400 points a minute). Flipping does nothing; one or two nudges ended it
+   in 10 of 10 tries.
 3. **Dead balls.** The feed rails end at the flipper pivots, so the ball rolls into a 3 px notch at (43, 228) or (102, 228)
    and lies there: 4.7 % of 2,704 resting starts end that way. Ten flips free 13 of 30 such balls, a nudge the rest; on a
    tilted table nothing does, and the game never ends.
@@ -46,7 +47,7 @@ the same place after 2 s. On the handheld every start of the program also gives 
 
 Two causes, and it needs both. A slingshot tops the ball up to *exactly* 285 along the wall's normal (a rune target to 140), so
 whatever the ball brought in is erased and every lap starts alike. And between kicks nothing is lost: today's "drag" is
-`v / 256` in whole units, which is zero below 256, so in practice there is none. On the new table, with the old kicks *and* no
+`v / 256` in whole units, which is zero below 256, so in practice there is almost none. On the new table, with the old kicks *and* no
 drag or friction put back, 27 to 30 % of balls loop again; with the old kicks but the losses kept, 0.8 %; with the new kicks
 and no drag, 0.8 %.
 
@@ -91,7 +92,8 @@ already turns with it and is not braked. **Spin earns its cost**: friction and s
 once the ball rolls smoothly, that sent nearly every shot to the same target. Now the coil speeds the bat up: 5, 7, 9 ... 16
 angle units a substep (`FLIP_START`, `FLIP_GAIN`, `FLIP_TOP`), 13 substeps for the sweep (it was 14.4), so a resting ball is
 carried and leaves in mid-stroke. `boost` goes 165 to 125, `rest` 172 rising and 96 still, and the `vsx / 5` carry is gone.
-Median shot speed is as today (555 against 554), median angle 19 degrees (today 22), quartiles 6 and 28 (today 2 and 36).
+The top shot speed is as today (555 against 554), the median angle 19 degrees (today 22), quartiles 6 and 28 (today 2 and 36).
+This is the one part that costs something, see section 6.
 
 **Geometry**, so nothing can lie still:
 - Feed rails (20, 214)-(46, 230) and (125, 214)-(99, 230), 4 px higher: flush with the top of the blade, no notch.
@@ -138,8 +140,8 @@ by 9 %. The game's own luck spreads scores 6 to 1 between the 10th and 90th perc
 ## 5. The guard
 
 **The model alone does it.** Every lap must be paid for by a kick that differs each time, and flight, rails and rubber only take.
-Repeats become a rare coincidence instead of an attractor: 0.9 % of casual balls fly a lap twice, 0.1 % three times, none
-four times. With idle flippers, 19,134 balls: median 3.2 s, 99 % under 9 s, longest 21 s, and each further 5 s takes about 97 %
+Repeats become a rare coincidence instead of an attractor: of 15,792 balls of all four players, 109 fly a lap twice, 3 three
+times, none four times. With idle flippers, 19,134 balls: median 3.2 s, 99 % under 9 s, longest 21 s, and each further 5 s takes about 97 %
 of those left. The passive table drains every ball: 10,600 resting starts on a 2 px grid, none stuck, longest 9.3 s.
 
 **One safety net, taken from real machines: ball search.** 7 s without a switch and the game fires its coils, that is both
@@ -147,8 +149,8 @@ slingshots flash and click and the ball gets a small random push (`ball_search`)
 cradled ball, a ball sits on the plunger, or one is in the crucible. It works on a tilted table too, where a dead ball used to
 end the game. It did not fire once in 497 minutes of simulated play (longest silence 4.0 s), so nobody should ever see it.
 
-**Tried and dropped: coils that weaken when they fire often** (up to 47 %, a real effect). Loops with and without: 1.4 and
-0.9 %. It earns nothing.
+**Tried and dropped: coils that weaken when they fire often** (up to 47 %, a real effect). Balls that repeat a lap,
+with and without: 1.4 and 0.9 %. It earns nothing.
 
 ## 6. Scores and the board
 
@@ -159,9 +161,16 @@ end the game. It did not fire once in 497 minutes of simulated play (longest sil
 | casual | 308,100 (106,100 to 861,700) | 147,300 (53,700 to 346,600) |
 | practiced | 413,500 (125,600 to 1,040,400) | 266,700 (94,300 to 612,100) |
 
-Typical scores fall by 35 to 70 %, because loops paid well; median ball time goes from 16 to 12 s (casual) and 21 to 16 s
-(practiced). The left column leaves out the 19 to 46 % of games that were cut, so the real gap is wider. The skill order stays
-and the gap between a casual and a practiced player grows from 1.3 to 1.8 times. The cart has no par constants; the
+Typical scores fall by 35 to 70 %, and median ball time goes from 16 to 12 s (casual) and 21 to 16 s (practiced). The left
+column leaves out the 19 to 46 % of games that were cut. The skill order stays: a practiced player scores 1.8 times a casual
+one (today 1.3).
+
+**Where the drop comes from.** With everything new except the bats (old instant sweep, boost and carry): casual 210,600,
+practiced 482,500, balls of 13.8 and 20.1 s. So for the players who flip, the new bats cost 30 to 45 % of the score and the
+rest of the model 32 % (casual) or nothing (practiced). The simulated players only try to hit the ball, they never aim, so they
+get none of what the new bats offer: the direction of a shot depends on the timing. If the user finds the game too hard, the
+bats are the first thing to turn back: `FLIP_START` = `FLIP_TOP` = 11, `boost` 165 and the `vsx / 5` carry. Loops stay away
+(0.8 and 1.6 % of balls repeat a lap). The cart has no par constants; the
 extra-ball mark (25,000) stays.
 
 **The board needs a decision from the user.** A posted score from the old table may come from the endless lane (up to 3 million
@@ -212,11 +221,11 @@ It goes into a wave of `tools/check_console_web.sh` next to `updraft_test`, with
 ## 9. Order of work
 
 1. Native seed (section 7), its own commit.
-2. The cart: apply the prototype patch (it is reviewed code, not a sketch: keep its comments), bundle, `pinball_test.cjs` and
+2. The cart: apply the prototype patch (measured, but not yet reviewed by anyone), bundle, `pinball_test.cjs` and
    the gate line. Play it on the web page and on the handheld before going on: the user judges the feel.
 3. Rebuild both web modules, check the stamps, re-pin `docs_insert_fuzz_test.cjs` for `ember_pinball.ember`, and the frame hash
    `4a2f580c` in `test_qemu_oldglibc.sh` (tick 55 of the title demo) from a headless x64 build with the same arguments.
 4. The board, once the user has chosen (section 6).
 
-If the feel is off, tune in this order: `SLING_KICK` and `BUMPER_KICK` (225 to 280 and 215 to 260 were tried: loops stay under
-2.4 %), then `DRAG_LIN`, then `boost`. All were swept; none of them brings the loops back on its own.
+If the feel is off, tune in this order: the bats (section 6), `SLING_KICK` and `BUMPER_KICK` (225 to 280 and 215 to 260 were tried: loops stay under
+2.4 %), then `DRAG_LIN`. All were tried; none of them brings the loops back on its own.

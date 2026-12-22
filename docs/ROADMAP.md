@@ -2563,7 +2563,7 @@ forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan
 
 **Found (measured with simulated players, 2026-12-22):**
 1. The loop is real: 29 % of a casual player's balls and 37 % of a practiced player's fly the same lap at least twice (right slingshot, left, right,
-   rune targets, back), up to 10 laps. The cause is a kick that always ends at the same speed together with flight that loses nothing.
+   rune targets, back), up to 18 rounds in 28 s. The cause is a kick that always ends at the same speed together with flight that loses nothing.
 2. Two traps the user did not report: an endless bounce on the end of the first rune target that scores for ever, and dead balls in a
    notch where the feed rails meet the flippers. 19 to 46 % of simulated games never ended because of them (cut at 500 s).
 3. Native builds start every cart from the same random seed.
