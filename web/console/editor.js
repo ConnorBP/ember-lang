@@ -179,7 +179,7 @@
       return '`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick.';
     }
     if (/same-type operands/.test(msg)) return 'Cast one side with `as`; integer literals are i64.';
-    if (/budget exceeded/.test(msg)) return 'This frame ran more than 1,000,000 steps: an endless loop, or too much drawing?';
+    if (/budget exceeded/.test(msg)) return 'This frame ran more than 2,000,000 steps: an endless loop, or too much drawing?';
     if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';
     if (/bounds/.test(msg)) return 'An array index was outside the array.';
     if (/division by zero/.test(msg)) return 'Divided by zero.';
@@ -187,6 +187,30 @@
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
     return null;
+  }
+
+  // ---- what a tick costs in milliseconds (the IDE's unit meter) ---------------------------------------------------
+  // The same constants as console/core/ember_console.hpp (kHandheldNsPerUnit, kBrowserNsPerUnit, kFrameMs); a test keeps
+  // the two in step. The handheld rate is the ANS13's JIT (2026-12-22), the browser rate the interpreter the web runs.
+  const NS_HANDHELD = 5.4, NS_BROWSER = 22, FRAME_MS = 1000 / 60;
+  function p99Of(list) {              // the 99th percentile of a list of numbers (0 for an empty list)
+    if (!list.length) return 0;
+    const v = list.slice().sort(function (a, b) { return a - b; });
+    return v[Math.min(v.length - 1, Math.floor(0.99 * v.length))];
+  }
+  // costOf(units): about how many ms a tick of that many units takes on the handheld and in the browser, and which of the
+  // two is over a frame ('', 'handheld', 'browser' or 'both')
+  function costOf(units) {
+    const hand = units * NS_HANDHELD / 1e6, web = units * NS_BROWSER / 1e6;
+    const h = hand > FRAME_MS, w = web > FRAME_MS;
+    return { handheldMs: hand, browserMs: web, over: h && w ? 'both' : h ? 'handheld' : w ? 'browser' : '' };
+  }
+  function ms1(x) { return x < 10 ? x.toFixed(1) : String(Math.round(x)); }
+  // perfText(unitsList): the meter's second half, e.g. "p99 1.9 ms handheld, 7.4 ms web", with a "!" on a figure over a frame
+  function perfText(unitsList) {
+    const c = costOf(p99Of(unitsList));
+    return { text: 'p99 ' + ms1(c.handheldMs) + ' ms handheld' + (c.handheldMs > FRAME_MS ? '!' : '') + ', ' +
+                   ms1(c.browserMs) + ' ms web' + (c.browserMs > FRAME_MS ? '!' : ''), over: c.over };
   }
 
   function fnNames(src) {
@@ -980,5 +1004,5 @@
   };
   EP.IDE = IDE;
 
-  EP.Editor = { create: create, hintFor: hintFor, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
+  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
 })();

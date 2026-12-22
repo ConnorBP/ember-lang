@@ -1566,6 +1566,37 @@ async function findWorkerChecks() {
   }
 }
 
+// ---- the unit meter: milliseconds of the p99 tick on the handheld and in the browser (editor.js, ember_console.hpp) ----
+(function tickCostChecks() {
+  section('tick cost meter');
+  const TC = Editor.tickCost;
+  check(!!TC, 'EP.Editor.tickCost exists');
+  if (!TC) return;
+  const hpp = fs.readFileSync(path.join(REPO, 'console', 'core', 'ember_console.hpp'), 'utf8');
+  const num = (name) => { const m = new RegExp('constexpr double ' + name + ' = ([0-9.]+)').exec(hpp); return m ? Number(m[1]) : NaN; };
+  eq(TC.NS_HANDHELD, num('kHandheldNsPerUnit'), 'the handheld ns per unit equals kHandheldNsPerUnit in ember_console.hpp');
+  eq(TC.NS_BROWSER, num('kBrowserNsPerUnit'), 'the browser ns per unit equals kBrowserNsPerUnit in ember_console.hpp');
+  check(/constexpr double kFrameMs = 1000\.0 \/ 60\.0;/.test(hpp) && Math.abs(TC.FRAME_MS - 1000 / 60) < 1e-9, 'a frame is 1000/60 ms in both');
+  const budget = Number((/kDefaultTickBudget = ([0-9]+);/.exec(hpp) || [])[1]);
+  eq(budget, 2000000, 'the tick budget is 2,000,000');
+  const full = TC.costOf(budget);
+  check(Math.abs(full.handheldMs - 10.8) < 0.05 && Math.abs(full.browserMs - 44) < 0.05, 'a tick at the whole budget: about 10.8 ms handheld, 44 ms browser (got ' + full.handheldMs + ', ' + full.browserMs + ')');
+  eq(full.over, 'browser', 'at the whole budget only the browser is over a frame');
+  eq(TC.costOf(0).over, '', 'zero units: nothing over');
+  eq(TC.costOf(3200000).over, 'both', '3,200,000 units: over a frame on both');
+  eq(TC.costOf(700000).over, '', '700,000 units: 15.4 ms in the browser is under a frame');
+  eq(TC.costOf(800000).over, 'browser', '800,000 units: 17.6 ms in the browser is over a frame');
+  eq(TC.p99Of([]), 0, 'p99 of nothing is 0');
+  const hundred = []; for (let i = 1; i <= 100; i++) hundred.push(i);
+  eq(TC.p99Of(hundred), 100, 'p99 of 1..100 is 100 (the same index rule as console_run)');
+  const spiky = new Array(200).fill(1000); spiky[5] = 9000000; spiky[6] = 9000000; spiky[7] = 9000000;
+  eq(TC.p99Of(spiky), 9000000, 'a cart with 3 spikes in 200 ticks shows the spike at p99');
+  const pt = TC.perfText(new Array(100).fill(100000));
+  eq(pt.text, 'p99 0.5 ms handheld, 2.2 ms web', 'meter text for 100,000 units');
+  eq(pt.over, '', 'no warning for 100,000 units');
+  eq(TC.perfText(new Array(100).fill(2000000)).text, 'p99 11 ms handheld, 44 ms web!', 'meter text for the whole budget marks the browser figure');
+})();
+
 (async () => {
   try { await findWorkerChecks(); } catch (e) { failures++; console.log('FAIL worker checks: ' + (e && e.stack || e)); }
   for (const m of MODULES) {
