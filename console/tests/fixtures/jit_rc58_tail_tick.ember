@@ -1,0 +1,6 @@
+// RC58, tail position: the native that exhausts the tick budget is the LAST operation before the return, so no
+// budget check follows it. Run with a tick budget of 1000 (cls charges 1440).
+@on_tick
+fn tick() {
+    cls(1);
+}
