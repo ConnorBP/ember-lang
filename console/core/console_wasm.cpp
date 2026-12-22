@@ -85,6 +85,10 @@ EM_JS(int, ecw_warm, (int id, int k), {
     dv.setUint32(e.trap, 0, true);
     return 1;
 });
+#if defined(EMBER_WASM_MUTANTS)
+// Test builds only: the deliberate fault a mutation run asks for in Module.ecwMutant (1 to 22: the emitter's, 101: the host ignores min_call_depth).
+EM_JS(int, ecw_mutant, (), { return Module.ecwMutant | 0; });
+#endif
 // 0 returned (the i64 result, if any, is stored at out), 1 trapped (the site is in the trap record), 2 the engine's stack ran out, 3 any other error.
 EM_JS(int, ecw_call, (int id, int k, int out), {
     var e = Module.ecw[id];
@@ -108,6 +112,9 @@ int g_live = 0;
 constexpr uint32_t kShadowStackBytes = 1u << 20, kShadowStackBigBytes = 4u << 20;
 }  // namespace
 
+#if defined(EMBER_WASM_MUTANTS)
+int wasm_mutant() { return ecw_mutant(); }
+#endif
 int wasm_backend_id() { return 3; }
 int wasm_live_carts() { return g_live; }
 
@@ -138,6 +145,9 @@ bool WasmCart::emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg,
         o.trap_addr = uint32_t(reinterpret_cast<uintptr_t>(trap_));
         o.stack_base = base;
         o.stack_size = stack_bytes;
+#if defined(EMBER_WASM_MUTANTS)
+        o.mutant = ecw_mutant();
+#endif
         r = emit_wasm_module(fp, cg, o);
         if (r.ok()) break;
         bool want_more = false;

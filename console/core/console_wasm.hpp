@@ -87,5 +87,8 @@ private:
 int wasm_backend_id();
 // Compiled carts alive now (a test loads 300 carts in a row and checks that this returns to one).
 int wasm_live_carts();
+#if defined(EMBER_WASM_MUTANTS) && defined(EMBER_CONSOLE_HAS_WASM)
+int wasm_mutant();   // mutation runs only
+#endif
 
 }  // namespace ember::console

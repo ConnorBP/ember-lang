@@ -10,6 +10,7 @@
 //   - the background build (a result that arrives after a hot swap is dropped; a trapped cart is not switched until it resumes),
 //   - the fallbacks (the emitter refuses, the browser's compile fails, the link fails): the cart keeps running and says why,
 //   - 300 loads in a row leave one compiled cart alive.
+// --mutant N (a module built with EMBER_WASM_MUTANTS): asks the module for deliberate fault N in the compiled side; the test is then expected to FAIL.
 // Controls: a one-bit change in a snapshot is reported, and a bundled or Market cart that is not on the compiled back end fails.
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +19,7 @@ const crypto = require('crypto');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
 const quick = process.argv.includes('--quick');
+const mutant = process.argv.includes('--mutant') ? +process.argv[process.argv.indexOf('--mutant') + 1] : 0;
 const draftsDir = process.argv.includes('--drafts') ? process.argv[process.argv.indexOf('--drafts') + 1] : null;
 const failures = [];
 const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } return ok; };
@@ -32,6 +34,11 @@ function carts() {
     if (fs.existsSync(f)) out.push({ name: 'market_' + d, src: fs.readFileSync(f), kind: 'market' });
   }
   if (draftsDir && fs.existsSync(draftsDir)) for (const f of fs.readdirSync(draftsDir).sort()) if (f.endsWith('.ember')) out.push({ name: 'draft_' + f.slice(0, -6), src: fs.readFileSync(path.join(draftsDir, f)), kind: 'draft' });
+  // what no cart does: a recursive function, so the depth checks stay in the module and read the limit at run time
+  out.push({ name: 'fixture_recursion', kind: 'fixture', src: Buffer.from(
+    'global seen: i64 = 0;\n' +
+    'fn dive(n: i64) -> i64 { if (n <= 0) { return 0; } return 1 + dive(n - 1); }\n' +
+    '@on_tick\nfn tick() { cls(1); let n: i64 = 2 + (frame() % 11); seen = dive(n); color(7); cursor(4, 4); num(seen); pset(seen, 40, 9); }\n') });
   return out;
 }
 
@@ -125,6 +132,7 @@ const LIMITS = {
 (async () => {
   const make = require(modulePath);
   const A = await make(), B = await make();
+  if (mutant) B.ecwMutant = mutant;
   const all = carts();
   console.log('cart_wasm_test: ' + all.length + ' carts' + (quick ? ' (quick)' : '') + ', module ' + path.basename(modulePath));
   if (typeof B._ec_wasm_step !== 'function') { console.log('cart_wasm_test: SKIP (this module has no compiled back end)'); process.exit(0); }
@@ -157,6 +165,10 @@ const LIMITS = {
   }
   check(stats.compiled >= all.filter((c) => c.kind !== 'draft').length, 'only ' + stats.compiled + ' carts compiled');
   check(stats.traps > 0, 'the low-limit runs trapped nowhere: they test nothing');
+  {   // the shadow stack and the call-depth counter are put back after a trap (nothing else would notice a slow leak in 1 MiB of stack)
+    const live = Object.values(B.ecw || {}).filter((e) => e && e.inst);
+    check(live.length === 1 && live[0].sp.value === live[0].sp0 && live[0].depth.value === 0, 'ember_sp and ember_depth are back at their start after the traps');
+  }
   console.log('ok limits: ' + stats.runs + ' runs, ' + stats.traps + ' trapped ticks resumed, ' + stats.compiled + ' compiled (' + stats.refused + ' refused), emit ' + stats.emitMs.toFixed(0) + ' ms, browser compile ' + stats.compileMs.toFixed(0) + ' ms, ' + (stats.bytes >> 10) + ' KiB of modules');
 
   // ---- 2. switching ---------------------------------------------------------------------------------------------------------

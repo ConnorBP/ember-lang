@@ -136,7 +136,7 @@
     trapLine: $('trapLine'), trapHint: $('trapHint'), trapResume: $('trapResume'), trapReset: $('trapReset'),
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
-    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
+    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'), interp: $('chkInterp'),
     fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
@@ -182,7 +182,7 @@
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
   let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
-  let prefs = { cart: 'launcher', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
+  let prefs = { cart: 'launcher', keep: true, interp: false, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
@@ -212,6 +212,7 @@
     if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
     M.HEAPU8.set(bytes, p);
     markCompiling(cartId, bytes);
+    applyBackend();
     try {
       const rc = M._ec_load(bytes.length, flags);
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
@@ -234,6 +235,44 @@
   }
   function goToLine(line, col) { openAt(null, line, col); }
   function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
+
+  // ---- the back end (docs/planning/plan_WASM_BACKEND.md 12) ------------------------------------------------------------
+  // A cart starts on the interpreter. Once it has run for a moment the module builds it as WebAssembly in the background (the
+  // browser compiles it off the main thread) and switches at a tick boundary; ec_wasm_step does one slice of that work per frame.
+  // Only code we trust is compiled: bundled and official Market carts, and the visitor's own (a new cart or a copy). A shared
+  // link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has run
+  // clean (J1f); an origin that cannot be read counts as community. The pure-JavaScript module has nothing to compile with, and
+  // ?backend=interp or the Interpreter box turns the compiled back end off.
+  const FORCE_INTERP = QS.get('backend') === 'interp';
+  function compiledOrigin(c) {
+    if (!c || c.preview || c.id === PREVIEW_ID) return false;
+    if (c.user) {
+      const m = myCarts ? myCarts.list().carts.filter(function (x) { return x.id === c.id; })[0] : null;
+      return !!m && (m.from === 'new' || m.from === 'copy');
+    }
+    return !!SF && SF.cartOrigin(c) === 'official';
+  }
+  function wantCompiled() { return !usingJS && !FORCE_INTERP && !prefs.interp && compiledOrigin(cartById(cartId)); }
+  function applyBackend() {                           // before every load; the setting also takes effect at the next tick
+    if (M && typeof M._ec_set_backend === 'function') safe(function () { M._ec_set_backend(wantCompiled() ? 0 : 1); });
+  }
+  let backendLogged = '';
+  function compileStep() {                            // one slice of the background build, after the frame is on screen
+    if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
+    const st = safe(function () { return M._ec_wasm_step(2); });
+    if (st !== 2 && st !== 3) return;
+    const key = cartId + ':' + st;
+    if (key === backendLogged) return;
+    backendLogged = key;
+    if (st === 2) addLog('backend: compiled to WebAssembly ' + MID + ' ' + (M._ec_wasm_stat(1) >> 10) + ' KB ' + MID + ' emitted in ' + (M._ec_wasm_stat(2) / 1000).toFixed(1) + ' ms, browser compile ' + (M._ec_wasm_stat(3) / 1000).toFixed(1) + ' ms', 'ok');
+    else addLog('backend: staying on the interpreter ' + MID + ' ' + M.UTF8ToString(M._ec_backend_reason()), 'warn');
+  }
+  function backendName() {                            // for the meter: what runs the cart now
+    if (!M || typeof M._ec_stat !== 'function') return 'interpreter';
+    if (stat(16) === 3) return 'WebAssembly';
+    const w = typeof M._ec_wasm_stat === 'function' ? M._ec_wasm_stat(0) : 0;
+    return w === 1 || w === 2 ? 'interpreter, compiling' : 'interpreter';
+  }
 
   // The display block (docs/planning/plan_DISPLAY.md 2). null on an older cached module or a mock without it:
   // backlight 100, no plane. HEAPU8 is re-read every call: memory growth can replace the buffer.
@@ -2104,6 +2143,7 @@
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
+    compileStep();
     requestAnimationFrame(frame);
   }
   function updatePerf(now) {
@@ -2112,7 +2152,7 @@
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
     const ms = tickN ? tickMsSum / tickN : 0;
-    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms', over = '';
+    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms ' + MID + ' ' + backendName(), over = '';
     if (unitRing.length >= UNIT_RING_MIN && EP.Editor && EP.Editor.tickCost) {   // the p99 tick on the handheld and in the browser
       const pt = EP.Editor.tickCost.perfText(unitRing);
       txt += ' ' + MID + ' ' + pt.text; over = pt.over;
@@ -2321,7 +2361,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, interp: prefs.interp, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
   }
   function loadPrefs() {
     try {
@@ -2329,6 +2369,7 @@
       if (o && typeof o === 'object') {
         if (typeof o.cart === 'string') prefs.cart = o.cart;
         if (typeof o.keep === 'boolean') prefs.keep = o.keep;
+        if (typeof o.interp === 'boolean') prefs.interp = o.interp;
         if (typeof o.screen === 'string' && SCREENS.indexOf(o.screen) >= 0) prefs.screen = o.screen;
         else if (o.fx === false) prefs.screen = 'off';               // the old fx toggle: off stays off, on becomes the default look
         if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
@@ -2383,6 +2424,7 @@
   el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
+  el.interp.addEventListener('change', function () { prefs.interp = el.interp.checked; applyBackend(); savePrefs(); });
   function closeConfirm() { el.pop.hidden = true; }
   function closeScreenPop(focus) {
     if (el.screenPop.hidden) return;
@@ -3378,6 +3420,7 @@
     loadPrefs();
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
+    el.interp.checked = prefs.interp;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
     applyScreen(); applySoundButton(); applyMusicButton();

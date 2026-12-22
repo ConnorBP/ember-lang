@@ -632,7 +632,11 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     // The compiled module, when this module has one, the page asks for it (ec_set_backend 0), and the call is one it can run: a
     // module built without depth checks is right only at limits from min_call_depth up; below that this call runs on the
     // interpreter (same slots, same globals; a call tree never mixes back ends).
-    if (m.wstate == Module::kWReady && g_backend_pref == 0 && !(m.wasm->depth_elided() && g_rt.depth < m.wasm->min_call_depth())) {
+    if (m.wstate == Module::kWReady && g_backend_pref == 0 && !(m.wasm->depth_elided() && g_rt.depth < m.wasm->min_call_depth()
+#if defined(EMBER_WASM_MUTANTS)
+                                                                                    && wasm_mutant() != 101
+#endif
+                                                                                    )) {
         context_t& wctx = m.wasm->begin_call(budget, g_rt.depth);
         ActiveCtxScope scope(&wctx);
         StoreContextScope store_scope(&wctx);
