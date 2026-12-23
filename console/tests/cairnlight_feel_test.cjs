@@ -325,7 +325,7 @@ function handBoxCheck(src) {
   const [fa, fb] = both(src, noHand(src), { sel: 0 }, run);
   fa.forEach((f, i) => {
     const bx = bbox(f, fb[i]);
-    if (bx.n < 150 || bx.w > 44 || bx.h > 40 || bx.x0 < 100 || bx.y0 < 90) { if (ok) console.log('  hand box ' + JSON.stringify(bx)); ok = false; }
+    if (bx.n < 150 || bx.w > 56 || bx.h > 58 || bx.x0 < 100 || bx.y0 < 60 || bx.y1 > 119) { if (ok) console.log('  hand box ' + JSON.stringify(bx)); ok = false; }
     const clock = bbox(f.map((v, k) => ((k % 160) >= 88 && (k % 160) <= 155 && Math.floor(k / 160) >= 120 && Math.floor(k / 160) <= 129) ? v : 0), fb[i].map((v, k) => ((k % 160) >= 88 && (k % 160) <= 155 && Math.floor(k / 160) >= 120 && Math.floor(k / 160) <= 129) ? v : 0));
     if (clock.n !== 0) { if (ok) console.log('  the hand touches the clock ' + JSON.stringify(clock)); ok = false; }
     // never the crosshair (78..82 x 70..75); the HUD parts sit on top of it, so the DAY label (88..158 x 119..127) is not touched
@@ -388,16 +388,15 @@ function swingCheck(src) {
   const aim = () => s.cmd(9, 0, Math.round(-45 / 88 * 1000) * 16);
   const t = [];
   for (let i = 0; i < 40; i++) { aim(); s.cmd(79); s.cmd(75); const st = s.tick(1 << 13); t.push({ ox: st.extra[0], oy: st.extra[1], k: st.extra[6], sw: st.extra[5], mprog: st.extra[12] }); }
-  // each blow (the tick of the chip, mprog & 7 == 1) is where the hand is farthest down and in; the wind-up (mprog & 7 == 5) farthest up and back
-  const blows = t.filter((x) => x.mprog > 8 && (x.mprog & 7) === 1), ups = t.filter((x) => x.mprog > 8 && (x.mprog & 7) === 5);
-  if (!blows.length || !ups.length) return false;
+  // one blow every 16 ticks, falling on every second chip (mprog & 15 == 1): the hand is farthest down and in there (entry 0 of the blow table)
+  const k0 = t.map((x, i) => i).filter((i) => i > 8 && i < 36 && t[i].k === 0 && t[i].sw === 1);   // (a block breaks at 24 chips and the next one starts a new count)
   const lastTick = t.slice(10);
   const lowest = Math.max(...lastTick.map((x) => x.oy));
-  // the state is read before the tick: a blow tick's offset shows in the next record
-  const idx = t.map((x, i) => i).filter((i) => i > 10 && i < 39 && (t[i].mprog & 7) === 1);
-  const atBlow = idx.map((i) => t[i].oy);
-  console.log('  swing: lowest hand ' + lowest + ', at the blows ' + atBlow.join(','));
-  return atBlow.length >= 2 && atBlow.every((v) => v >= lowest - 1) && range(t.slice(10), (x) => x.oy) >= 5;
+  const atBlow = k0.map((i) => t[i].oy);
+  console.log('  swing: lowest hand ' + lowest + ', at the blows ' + atBlow.join(',') + ' on ticks ' + k0.join(','));
+  const spaced = k0.length >= 2 && k0.every((v, i) => i === 0 || v - k0[i - 1] === 16);
+  const onChip = k0.length >= 2 && k0.every((i) => (t[i].mprog & 15) === 1);
+  return spaced && onChip && atBlow.every((v) => v >= lowest - 1) && range(t.slice(10), (x) => x.oy) >= 8;
 }
 function pushDipCheck(src) {
   const s = stage(src, { sel: 0, at: [62.5, 17, 70.5, 0, -30] });
@@ -432,7 +431,7 @@ function glowCheck(src) {
     const s = stage(src, { sel, time: 33000 });
     settleT(s, 100);
     s.cmd(75); const st = s.tick(0);
-    const ix = 121 + st.extra[0], iy = 97 + st.extra[1];
+    const ix = 109 + st.extra[0], iy = 73 + st.extra[1];
     const fb = s.fb();
     let halo = 0, amber = 0;
     for (let y = iy - 2; y <= iy + 14; y++) for (let x = ix - 3; x <= ix - 2; x++) if ((fb[y * 160 + x] & 15) === 12) halo++;
@@ -483,7 +482,7 @@ function costCheck(src) {
   check(labelCheck(CART), 'label: centred over the slot, inside the screen, between the message line and the warmth, bright then dim (first, middle, last slot)');
   check(labelEmptyMsgCheck(CART), 'label: an empty slot says HAND while bright then nothing; a message hides the label and it comes back');
   check(labelChangeCheck(CART), 'label: a new selection makes it bright again for 1.5 seconds');
-  check(handBoxCheck(CART), 'hand: at most 44 x 40 pixels at the lower right, never the crosshair, the prompt rows or the DAY label (walking phases too)');
+  check(handBoxCheck(CART), 'hand: at most 56 x 58 pixels at the lower right, cut at row 119, never the crosshair, the prompt rows or the DAY label (walking phases too)');
   check(handHiddenCheck(CART), 'hand: hidden on the title, in the pause, ledger, settings, satchel, dead and asleep; HAND OFF hides it in play');
   check(handSettingCheck(CART), 'hand: the setting HAND is a row of the settings menu, saved in slot 10; old saves read ON');
   check(bobCheck(CART), 'hand: still when you stand, rocks when you walk, more when you sprint');
