@@ -43,14 +43,14 @@ fn tick() {
 `;
 // the profiling cart: one walk, the shader's parts switched off one after another, 6 seconds each (gl_off bits, see gpu.ember); the first play second of the
 // log is where the units drop; variant k is the k-th 6 seconds from there
-// [gl_off, gl_half, gl_shadow, gl_sfar, g_set_light, gl_sn, gl_sstep]
-const VARIANTS = [[0, 0, 24, 999, 0, 0, 1.5], [1, 0, 24, 999, 0, 0, 1.5], [512, 0, 24, 999, 0, 0, 1.5], [0, 0, 24, 999, 0, 12, 1.5], [0, 0, 24, 999, 0, 8, 2.0],
-  [2 + 4, 0, 24, 999, 0, 12, 1.5], [0, 0, 24, 999, 1, 0, 1.5], [0, 2, 24, 999, 0, 0, 1.5], [0, 0, 24, 22, 0, 12, 1.5], [1 + 2 + 4, 0, 24, 999, 0, 0, 1.5]];
-const NIGHT_PICK = [0, 3, 5, 6, 9];
+// [gl_off, gl_half, gl_shadow, gl_sfar, g_set_light, gl_sn, gl_sstep, g_set_view]
+const VARIANTS = [[1024, 0, 24, 999, 0, 0, 1.5, 1], [0, 2, 24, 999, 0, 0, 1.5, 1], [512, 0, 24, 999, 0, 0, 1.5, 1], [512, 0, 24, 999, 0, 0, 1.5, 0], [512 + 256 + 128, 0, 24, 999, 0, 0, 1.5, 1],
+  [0, 0, 24, 999, 0, 8, 2.0, 1], [2 + 4, 0, 24, 999, 0, 8, 2.0, 1], [0, 0, 24, 999, 0, 8, 2.0, 0], [0, 0, 24, 999, 1, 8, 2.0, 1], [16 + 32, 0, 24, 999, 0, 8, 2.0, 1]];
+const NIGHT_PICK = [0, 2, 5, 6, 8];
 const profDriver = (night) => driver(night).replace('    cl_inner_bench();', `    cl_inner_bench();
     if (g_mode == M_PLAY) {
         let v: i64 = (bn_play / 300) % ${night ? NIGHT_PICK.length : VARIANTS.length};
-        ${(night ? NIGHT_PICK.map((k) => VARIANTS[k]) : VARIANTS).map((q, i) => `if (v == ${i}) { gl_off = ${q[0]}; gl_half = ${q[1]}; gl_shadow = ${q[2]}.0f; gl_sfar = ${q[3]}.0f; g_set_light = ${q[4]}; gl_sn = ${q[5]}; gl_sstep = ${Number(q[6]).toFixed(1)}f; }`).join('\n        ')}
+        ${(night ? NIGHT_PICK.map((k) => VARIANTS[k]) : VARIANTS).map((q, i) => `if (v == ${i}) { gl_off = ${q[0]}; gl_half = ${q[1]}; gl_shadow = ${q[2]}.0f; gl_sfar = ${q[3]}.0f; g_set_light = ${q[4]}; gl_sn = ${q[5]}; gl_sstep = ${Number(q[6]).toFixed(1)}f; g_set_view = ${q[7]}; }`).join('\n        ')}
     }`);
 fs.mkdirSync(OUT, { recursive: true });
 const made = [];
