@@ -224,6 +224,8 @@ void DisplayGl::upload_lut(const uint8_t* lut) {
   if (!ready_) return;
   if (lut) std::memcpy(lut_.data(), lut, kLutBytes);
   else build_lut(pal_, P_, floor_, lut_.data(), glow_);
+  lut_glow_ = false;
+  for (const uint8_t* e = lut_.data() + 128 * 16 * 4, *end = e + 101 * 16 * 4; e < end && !lut_glow_; e += 4) lut_glow_ = (e[0] | e[1] | e[2]) != 0;
   bind(kTexUnitIdx, t_lut_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
 }
@@ -289,7 +291,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
     // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
     static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
-    draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo);
+    draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo && lut_glow_);
     return;
   }
   if (!ready_ || !fb || st_in.s < 1) return;
@@ -303,7 +305,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     bind(kTexUnitLvl, t_lvl_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
   }
-  passes(st, t_idx_, t_lvl_, st.fx && glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr));
+  passes(st, t_idx_, t_lvl_, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
 }
 
 void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {

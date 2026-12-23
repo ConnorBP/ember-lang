@@ -766,6 +766,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         const double tf0 = draw_trace ? tnow() : 0.0;
+        glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();

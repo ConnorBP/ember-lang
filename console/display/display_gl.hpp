@@ -67,6 +67,10 @@ class DisplayGl : public Sink {
   // The cart's shader picture (ShaderGl::render) as a standing order: while set, draw() (what ScreenModel calls) draws these two textures through
   // draw_gpu() instead of uploading fb and plane. 0, 0 goes back to the uploads.
   void set_override(unsigned idx_tex, unsigned lvl_tex) { ov_idx_ = idx_tex; ov_lvl_ = lvl_tex; }
+  // A cart with a shader always draws the halo while its look has any glow (whether a shader's picture is on the GPU or the core drew it on the
+  // CPU): the GPU cannot tell without a read-back whether a cell glows, and the halo pass with nothing to spread is not bit for bit the plain pass.
+  // Set once the cart is known (ec_shader_count() > 0); a cart without a shader keeps the exact test (glows()).
+  void set_force_bloom(bool on) { force_bloom_ = on; }
 
   // Size the composite to 160s x 144s: only a present() that has to resample the picture needs it, and makes it itself. False when it
   // cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the framebuffer is incomplete); such a present() then leaves the
@@ -127,6 +131,7 @@ class DisplayGl : public Sink {
   int n_verts_ = 0;
   Target A_, B_, C_, D_, halo_, cells_, comp_t_;
   unsigned ov_idx_ = 0, ov_lvl_ = 0;
+  bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int comp_s_ = 0;
   bool comp_ok_ = false;
   PassPlan last_;            // what the last draw() drew, for present()
