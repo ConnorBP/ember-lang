@@ -126,7 +126,7 @@ fn draw_hotbar() {
         rectb(x, 131, 18, 12);
         if (i == g_sel) {
             rectb(x + 1, 132, 16, 10);
-            color(C_AMBER);
+            color(C_TEXT);     // not amber: amber glows, and its bloom would haze the label above
             rect(x + 6, 130, 6, 1);
             rect(x, 131, 2, 1); rect(x + 16, 131, 2, 1); rect(x, 142, 2, 1); rect(x + 16, 142, 2, 1);
         }
