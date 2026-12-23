@@ -286,6 +286,8 @@ const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk h
 const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
 const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
 const C_TIDE: i64 = 15;
+// block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
+const BF_CROSS: i64 = 256;
 // jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
 const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
@@ -2095,14 +2097,14 @@ fn load_textures_c() {
         88888888
     """, B_CRATE);
     tx(r"""
-        .4..e.4.
-        .4.e4.4.
-        4e.e4.4e
-        4e.e4.4e
-        4e.e4.4e
-        .e.e4.4.
-        .e.4e.4.
-        .e.4e.4.
+        ...b....
+        ...b.b..
+        .e.4.b.e
+        .4.4.4.4
+        .4e4.4e4
+        .4.4e4.4
+        e4.4.44.
+        44.4.4e4
     """, B_REEDS);
     tx(r"""
         4.e.4.e.
@@ -2138,24 +2140,24 @@ fn load_textures_c() {
 
 fn load_textures_d() {
     tx(r"""
-        ..b.b...
-        .b.b.b..
-        ..bbb.b.
-        .b.b.b..
+        ..e.e...
+        .e4e4e..
+        ..4e4...
+        ...4....
         ..bbb...
-        ...b....
-        ...b....
-        ..8b8...
+        .bdddb..
+        .bddbb..
+        ..bbb...
     """, B_ASHROOT);
     tx(r"""
-        ..6666..
-        .667666.
-        66666766
-        .666666.
+        ........
+        ...666..
+        ..66766.
+        .6666666
         ...55...
-        ...55...
-        ...55...
-        ..5555..
+        .66.55..
+        6666.5..
+        .55.555.
     """, B_CELLARCAP);
     tx(r"""
         55355355
@@ -2339,7 +2341,7 @@ fn load_textures_d() {
     """, B_SIGN);
 }
 
-// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives
+// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives, 256 a cross (two flat planes from corner to corner: the plants)
 fn blk(id: i64, top: bool, flags: i64) {
     vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
 }
@@ -2351,11 +2353,11 @@ fn load_blocks_b() {
     blk(B_RUSH, true, 2 + 10 * 16);
     blk(B_RUSH_OUT, true, 0);
     blk(B_CRATE, true, 0);
-    blk(B_REEDS, false, 4);
+    blk(B_REEDS, false, BF_CROSS);
     blk(B_CURTAIN, false, 4);
     blk(B_BEDROLL, true, 0);
-    blk(B_ASHROOT, false, 4);
-    blk(B_CELLARCAP, false, 4);
+    blk(B_ASHROOT, false, BF_CROSS);
+    blk(B_CELLARCAP, false, BF_CROSS);
     blk(B_KILN, true, 0);
     blk(B_KILN_LIT, true, 2 + 9 * 16);
     blk(B_BRICKS, false, 0);
@@ -2603,22 +2605,22 @@ fn load_textures_f() {
     tx(r"""
         ........
         ........
-        ...e....
-        ..e.e...
-        ...e....
+        .ee..ee.
+        .e4ee4e.
+        ..4ee4..
+        ...44...
         ...4....
-        ...4....
-        ..141...
+        ..bbbb..
     """, B_SPROUT);
     tx(r"""
         ..7.7...
-        .7.7.7..
-        ..777.e.
-        .e.7.e..
+        .7e7e7..
+        .e7e7e..
         ..e7e...
-        ...e....
-        ...e....
-        ..4e4...
+        ...4....
+        ...4....
+        ..444...
+        .4.4.4..
     """, B_RIMEKALE);
     tx(r"""
         55655555
@@ -2698,8 +2700,8 @@ fn load_blocks_c() {
     blk(B_SNOW, true, 0);
     blk(B_ICE, false, 0);
     blk(B_SKYIRON, false, 0);
-    blk(B_SPROUT, false, 4);
-    blk(B_RIMEKALE, false, 4);
+    blk(B_SPROUT, false, BF_CROSS);
+    blk(B_RIMEKALE, false, BF_CROSS);
     blk(B_WAYSTONE, false, 0);
     blk(B_SLUICE, false, 0);
 }
@@ -7908,10 +7910,12 @@ fn warmed(c: i64) -> i64 {
     return c;
 }
 
-// 1 where a block is in the way of light and air, 0 where it is not (water and air are not)
+// a plant standing free: drawn as a cross of two flat planes (flag BF_CROSS), no shadow, no corner shade
+fn gl_plant(id: i64) -> bool { return id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
+// 1 where a block is in the way of light and air, 0 where it is not (water, air and the plants are not)
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
+    if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
 // the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
@@ -7951,7 +7955,7 @@ fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
 }
-fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT; }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && !gl_plant(id); }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -7974,12 +7978,13 @@ fn land(x: f32, y: f32) -> i64 {
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
     let wet: bool = (kind & 1) != 0;
-    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
+    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);   // a plant (side 4, a cross) is lit by its cell alone: the corner shade of its neighbours does not reach it
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
     let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
     let n: vec3 = h.out;
     let side: i64 = h.side;
+    let cross: bool = side == 4;   // a plant: two flat planes, the light of its cell, no side shade, no corner shade, no shadow walk (the sun is taken as unshaded where the sky is open)
     let t: f32 = frame() as f32 * 0.0167;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
@@ -7991,9 +7996,9 @@ fn land(x: f32, y: f32) -> i64 {
         b = 1.0;
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else {
-        let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
+        let face: f32 = side == 0 || cross ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
-        let corner: f32 = plain ? 0.0 : lt.z;
+        let corner: f32 = plain || cross ? 0.0 : lt.z;
         let ao: f32 = 1.0 - 0.5 * corner;
         let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
         let mut lamp: f32 = 0.0;
@@ -8009,7 +8014,7 @@ fn land(x: f32, y: f32) -> i64 {
         let facing: f32 = max(dot(n, gl_sun), 0.0);
         if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
-            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            if (plain || cross) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) {
                 // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
                 // the day tour held 57.5 frames a second on average (29 of 48 seconds under 59) against 60.4 (1 under 59); the cause was not found
@@ -8123,7 +8128,10 @@ fn land(x: f32, y: f32) -> i64 {
     }
     // the block you point at: an outline, and the cracks as you dig
     if (h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
-        if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+        if (cross) {
+            // a plant is aimed at by the middle of its cell (0.2 to 0.8 across): the outline is the thin box round it, drawn where the planes cut its sides
+            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return deep(C_OUTLINE, 100, dep); }
+        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
             let ty: i64 = min((h.v * 8.0) as i64, 7);

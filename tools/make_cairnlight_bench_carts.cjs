@@ -8,6 +8,7 @@
 //   dusk       the same with the sun low (long shadows, the glow of dusk)       forest  dense trees, a circle of 6 blocks
 //   cave       the small isle's cave with its emberstone, standing, turning      steep   the foot of the highest hill, standing, turning
 //   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
+//   reeds, mixed, reedsnight, tufts   the day (or night) meadow of 'day' with a field of plants over 30 x 30 blocks, half of the cells: all reeds, or the five kinds (the cost of the cross blocks)
 // Views 24, 40 and 56 and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 56).
 // The tour carts walk from place to place over the wide island (14 legs of 5 seconds), at walking height, turning. ASCII only.
 'use strict';
@@ -28,6 +29,11 @@ const SCENES = {
   cave: { world: 0, cx: 106, cz: 84, r: 0, y: 17, time: 9000 },
   steep: { world: 1, cx: 76, cz: 172, r: 0, time: 9000 },
   lake: { world: 1, cx: 19, cz: 46, r: 0, time: 9000, sway: 270, pitch: -12, up: 2 },
+  reeds: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'reeds' },
+  mixed: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'mixed' },
+  reedsfar: { world: 1, cx: 60, cz: 36, r: 0, time: 9000, sway: 0, pitch: -6, plants: 'reeds' },
+  tufts: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'tufts' },
+  reedsnight: { world: 1, cx: 60, cz: 70, r: 11, time: 31000, lamps: true, plants: 'reeds' },
 };
 // the tour: where the legs go (x, z), the whole island by day
 const TOUR = [[60, 70], [66, 60], [75, 76], [100, 100], [132, 84], [172, 64], [172, 110], [192, 172], [150, 190], [100, 188], [76, 172], [62, 128], [70, 72], [60, 70]];
@@ -43,10 +49,22 @@ fn bn_lamps() {
         vox_set(x, y, z, B_LAMP);
     }
 }`;
+// a field of plants: one column of the 30 x 30 a tick, on the ground (not on water), about half of the cells
+const plantCode = (kind) => `
+fn bn_plants(c: i64) {
+    let x: i64 = 46 + c;
+    for (let mut z: i64 = 56; z < 86; z += 1) {
+        let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;
+        let y: i64 = top_cell(x, z, 46) + 1;
+        if (h < ${kind === 'tufts' ? 12 : 50} && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) {
+            vox_set(x, y, z, ${kind === 'mixed' ? '(h % 5 == 0 ? B_REEDS : (h % 5 == 1 ? B_SPROUT : (h % 5 == 2 ? B_ASHROOT : (h % 5 == 3 ? B_CELLARCAP : B_RIMEKALE))))' : 'B_REEDS'});
+        }
+    }
+}`;
 const head = (sp) => `
 global bn_t: i64 = 0;
 global bn_play: i64 = 0;
-${sp.lamps ? lampCode : ''}
+${sp.lamps ? lampCode : ''}${sp.plants ? plantCode(sp.plants) : ''}
 @on_tick
 fn tick() {
     bn_t += 1;
@@ -58,6 +76,7 @@ fn tick() {
     if (g_mode == M_PLAY) {
         bn_play += 1;
         ${sp.lamps ? 'if (bn_play == 2) { bn_lamps(); }' : ''}
+        ${sp.plants ? 'if (bn_play >= 3 && bn_play < 33) { bn_plants(bn_play - 3); }' : ''}
         g_vy = 0; g_lag = 0; g_ground = 0;
 `;
 const place = (sp) => `
@@ -104,6 +123,7 @@ const make = (name, sp, view, light, body) => {
 };
 for (const [name, sp] of Object.entries(SCENES)) {
   const grid = name === 'day' || name === 'night';
+  if (sp.plants) { make(name, sp, 1, 0, place(sp)); continue; }
   for (const view of grid ? [0, 1, 2] : (name === 'forest' || name === 'steep' ? [1, 2] : [1])) {
     for (const light of grid || name === 'lake' ? [0, 1] : [0]) make(name, sp, view, light, place(sp));
   }

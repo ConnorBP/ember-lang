@@ -237,10 +237,12 @@ fn warmed(c: i64) -> i64 {
     return c;
 }
 
-// 1 where a block is in the way of light and air, 0 where it is not (water and air are not)
+// a plant standing free: drawn as a cross of two flat planes (flag BF_CROSS), no shadow, no corner shade
+fn gl_plant(id: i64) -> bool { return id == B_REEDS || id == B_SPROUT || id == B_ASHROOT || id == B_CELLARCAP || id == B_RIMEKALE; }
+// 1 where a block is in the way of light and air, 0 where it is not (water, air and the plants are not)
 fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     let id: i64 = vox[x, y, z] as i64;
-    if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
+    if (id == 0 || id == B_WATER || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
 // the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
@@ -280,7 +282,7 @@ fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
 }
-fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT; }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && !gl_plant(id); }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -303,12 +305,13 @@ fn land(x: f32, y: f32) -> i64 {
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
     let wet: bool = (kind & 1) != 0;
-    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
+    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);   // a plant (side 4, a cross) is lit by its cell alone: the corner shade of its neighbours does not reach it
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
     let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
     let n: vec3 = h.out;
     let side: i64 = h.side;
+    let cross: bool = side == 4;   // a plant: two flat planes, the light of its cell, no side shade, no corner shade, no shadow walk (the sun is taken as unshaded where the sky is open)
     let t: f32 = frame() as f32 * 0.0167;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
@@ -320,9 +323,9 @@ fn land(x: f32, y: f32) -> i64 {
         b = 1.0;
         fogf = fogf * (0.2 + 0.8 * gl_day);
     } else {
-        let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
+        let face: f32 = side == 0 || cross ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
-        let corner: f32 = plain ? 0.0 : lt.z;
+        let corner: f32 = plain || cross ? 0.0 : lt.z;
         let ao: f32 = 1.0 - 0.5 * corner;
         let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
         let mut lamp: f32 = 0.0;
@@ -338,7 +341,7 @@ fn land(x: f32, y: f32) -> i64 {
         let facing: f32 = max(dot(n, gl_sun), 0.0);
         if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
-            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            if (plain || cross) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) {
                 // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
                 // the day tour held 57.5 frames a second on average (29 of 48 seconds under 59) against 60.4 (1 under 59); the cause was not found
@@ -452,7 +455,10 @@ fn land(x: f32, y: f32) -> i64 {
     }
     // the block you point at: an outline, and the cracks as you dig
     if (h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
-        if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+        if (cross) {
+            // a plant is aimed at by the middle of its cell (0.2 to 0.8 across): the outline is the thin box round it, drawn where the planes cut its sides
+            if (abs(h.u - 0.2) < 0.03 || abs(h.u - 0.8) < 0.03 || (h.u >= 0.2 && h.u <= 0.8 && (h.v < 0.06 || h.v > 0.94))) { return deep(C_OUTLINE, 100, dep); }
+        } else if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
         if (gl_crack > 0) {
             let tx: i64 = min((h.u * 8.0) as i64, 7);
             let ty: i64 = min((h.v * 8.0) as i64, 7);

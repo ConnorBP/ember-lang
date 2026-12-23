@@ -22,6 +22,8 @@ const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk h
 const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
 const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
 const C_TIDE: i64 = 15;
+// block flags beyond the console's 1 liquid, 2 glowing, 4 holes, 8 not a target: a plant is drawn as a cross of two flat planes
+const BF_CROSS: i64 = 256;
 // jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
 const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;

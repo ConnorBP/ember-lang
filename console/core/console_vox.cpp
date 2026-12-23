@@ -17,6 +17,7 @@
 #include "console_vox.hpp"
 #include "console_vox_internal.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -367,6 +368,11 @@ bool set_texture(int64_t t, const uint8_t* art) {
     for (int c = 0; c < 16; ++c)
         if (hist[c] > bn) { bn = hist[c]; best = c; }
     g.texmain[t] = uint8_t(best < 0 ? 6 : best);
+    int r0 = 8, r1 = -1, c0 = 8, c1 = -1;
+    for (int i = 0; i < 64; ++i)
+        if (art[i] != 255) { r0 = std::min(r0, i >> 3); r1 = std::max(r1, i >> 3); c0 = std::min(c0, i & 7); c1 = std::max(c1, i & 7); }
+    g.texrows[t] = uint8_t(r1 < 0 ? 0 : (128 | r0 | (r1 << 3)));
+    g.texcols[t] = uint8_t(r1 < 0 ? 0 : (c0 | (c1 << 3)));
     g.texset[t] = true;
     look_changed();
     return true;
@@ -444,6 +450,7 @@ inline int fog_level(int64_t dist256, int64_t d256) {
 // Light: a face's own darkness in 1/64 steps by the face the ray hit (0 east or west, 2 up-looking is the underside).
 constexpr int kFaceDark[6] = {8, 8, 26, 0, 18, 18};   // x faces, underside, top, z faces
 constexpr int kCorner = 14;                           // an extra darkness for a solid neighbour (soft corners)
+constexpr int64_t kCrossFar = 9 * 256;                 // a cross shows its picture within this (the texels about a pixel and a half; 14 blocks, a plant 8 pixels high, cost 0.6 ms more in a field one stands in on the handheld), beyond it its box in the main colour
 constexpr int64_t kApp = 9 * 256;                     // a texture shows while a texel looks bigger than this by distance over the cosine
 
 // The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56
@@ -600,6 +607,70 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 if (is_air(m)) { la = m; continue; }
                 const Block& B = S.blk[m];
                 if (eye_wet && (B.flags & kFlagLiquid)) continue;
+                if (flags_cross(B.flags)) {
+                    // a cross: the ray meets two planes in the cell, x = z and x + z = 1 (in absolute 1/256 block), the nearer first; a clear texel passes it
+                    const int64_t t0 = kk >> 2, kexit = std::min(std::min(kx, ky), std::min(kz, LK));
+                    const int64_t cxn = xx * 256, czn = zz * 256, cyn = yy * 256;
+                    const int64_t den[2] = {dx - dz, dx + dz};
+                    const int64_t num[2] = {cxn - czn - ex + ez, 256 + cxn + czn - ex - ez};
+                    int64_t tq[2];
+                    for (int k = 0; k < 2; ++k) {
+                        tq[k] = -1;
+                        if (den[k] == 0) continue;
+                        const int64_t q = (num[k] * (int64_t(1) << 32)) / den[k];
+                        if (q >= t0 && (q << 2) < kexit) tq[k] = q;
+                    }
+                    const int ti = B.side;
+                    const bool textured = B.set && ti != kNoTex && S.texset[ti];
+                    if (tq[0] < 0 || (tq[1] >= 0 && tq[1] < tq[0])) std::swap(tq[0], tq[1]);   // the nearer plane first, a plane the ray does not reach (-1) last
+                    bool shown = false;
+                    for (int k = 0; k < 2 && !shown; ++k) {
+                        const int64_t q = tq[k];
+                        if (q < 0) break;
+                        auto at = [&](int64_t e, int64_t d, int64_t cell0) {
+                            const int64_t mag = ((d >= 0 ? d : -d) * q) >> 32;
+                            return clampi((d >= 0 ? e + mag : e - mag) - cell0, 0, 255);
+                        };
+                        const int64_t cu = at(ex, dx, cxn), cv = at(ey, ry, cyn);
+                        const int64_t cd = (q * int64_t(g_lenq[p])) >> 26;
+                        int tc = 6;
+                        if (textured) {
+                            const int row = 7 - int(cv >> 5);
+                            if (cd < kCrossFar) {
+                                tc = S.tex[ti][row * 8 + int(cu >> 5)];
+                                if (tc == 255) continue;
+                            } else {   // far: the plant is its picture's box, solid in the main colour
+                                const int rb = S.texrows[ti], cb = S.texcols[ti], col = int(cu >> 5);
+                                if ((rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7)) continue;
+                                tc = S.texmain[ti];
+                            }
+                        }
+                        shown = true;
+                        ++hits;
+                        // lit by the air cell above (the light of its cell: no corner blend, no face shade)
+                        int fv = la;
+                        if (yy + 1 >= sym) fv = 0x87;
+                        else if (is_air(cells[idx + 1])) fv = cells[idx + 1];
+                        int dk = dark_of(fv);
+                        if (lant_k) {
+                            const int64_t dl = (cd * lant_k) >> 16;
+                            if (dl < dk) dk = int(dl);
+                        }
+                        c = tc;
+                        level = level_of(dk);
+                        if (idx == mark_idx && textured) {
+                            const int64_t eu = cu - 51 < 0 ? 51 - cu : cu - 51, ev = cu - 205 < 0 ? 205 - cu : cu - 205;
+                            if (eu < 8 || ev < 8 || (cu >= 51 && cu <= 205 && (cv < kEdge || cv > 255 - kEdge))) { c = mark_col; level = 100; }
+                            else if (crack > 0 && kCrackRank[(7 - int(cv >> 5)) * 8 + int(cu >> 5)] < crack * 4) { c = 0; }
+                        }
+                        const int fl = fog_level(cd, D256);
+                        if (fl != 0 && kBayer[((py & 3) << 2) | (px & 3)] < fl * 4) { c = (fv & 7) < 4 ? 0 : low; level = sky_level; }
+                        depth = (q * focal) >> 18;
+                        if (depth > 65534) depth = 65534;
+                    }
+                    if (!shown) continue;
+                    break;
+                }
                 const int64_t t = kk >> 2;
                 const int64_t dist256 = (t * int64_t(g_lenq[p])) >> 26;
                 const int ti = face == 3 ? B.top : B.side;
@@ -742,6 +813,20 @@ int64_t pick(int64_t reach, int64_t* units) {
         const int m = S.cells[(x * szm + z) * sym + y];
         if (is_air(m)) continue;
         if (S.blk[m].flags & (kFlagLiquid | kFlagNoTarget)) continue;
+        if (flags_cross(S.blk[m].flags)) {
+            // a plant is aimed at by the middle part of its cell (0.2 to 0.8 across, the whole height), not by its two planes and not by its empty corners
+            const int64_t o[3] = {ex, ey, ez}, dd[3] = {dx, dy, dz}, lo[3] = {x * 256 + 51, y * 256, z * 256 + 51}, hi[3] = {x * 256 + 205, y * 256 + 256, z * 256 + 205};
+            int64_t tin = 0, tout = int64_t(1) << 60;
+            bool inside = true;
+            for (int a = 0; a < 3; ++a) {
+                if (dd[a] == 0) { if (o[a] < lo[a] || o[a] > hi[a]) inside = false; continue; }
+                int64_t t1 = ((lo[a] - o[a]) * (int64_t(1) << 32)) / dd[a], t2 = ((hi[a] - o[a]) * (int64_t(1) << 32)) / dd[a];
+                if (t1 > t2) std::swap(t1, t2);
+                if (t1 > tin) tin = t1;
+                if (t2 < tout) tout = t2;
+            }
+            if (!inside || tin > tout || (tin << 2) >= LK) continue;
+        }
         *units = 1 + steps;
         return x | (y << 8) | (z << 16) | (int64_t(face) << 24);
     }

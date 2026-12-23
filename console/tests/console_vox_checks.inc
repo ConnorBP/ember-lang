@@ -434,6 +434,68 @@ static void sec_pick() {
     check(hits > n / 10 && kinds >= 5, "vox: the random pick poses hit blocks on at least 5 of the 6 faces (" + std::to_string(hits) + " hits)");
 }
 
+// ---- 5b. crosses (the shape 1): two planes from corner to corner, drawn and picked ----
+static void sec_cross() {
+    looks();
+    Api a;
+    uint8_t art[64], stem[64];
+    for (int i = 0; i < 64; ++i) { art[i] = 7; stem[i] = ((i % 8) == 3 || (i % 8) == 4) ? 10 : 255; }
+    vx::set_texture(60, art);
+    vx::set_texture(61, stem);
+    a.block(1, 60, 60, 0);
+    a.block(14, 61, 61, vx::kShapeCross << vx::kFlagShapeShift);
+    a.world(16, 16, 16);
+    a.box(cellv(0, 0, 0), cellv(15, 4, 15), 1, -1);
+    a.set(8, 5, 8, 14);
+    lit_all();
+    static uint8_t cb[vx::kRays], gl[vx::kRays];
+    vx::DrawResult dr;
+    const int C = 36 * vx::kViewW + 80;
+    auto draw_from = [&](double x, double y, double z, int64_t yaw, int64_t pitch) {
+        vx::set_cam(int64_t(x * 256), int64_t(y * 256), int64_t(z * 256));
+        vx::set_look(yaw, pitch, 16, 0);
+        vx::set_sky(6, 7, 0, 0);
+        vx::set_mark(-1, 0, 7);
+        vx::draw(cb, gl, &dr);
+    };
+    auto count = [&](int colour) { int n = 0; for (int i = 0; i < vx::kRays; ++i) n += cb[i] == colour; return n; };
+    draw_from(8.5, 5.5, 2.5, 0, 0);
+    check(cb[C] == 10 && std::abs(int(vx::state().depth[C]) - 6 * 256) <= 12, "vox: a cross is seen where the ray meets its plane (stem colour, depth 6 blocks: " + std::to_string(vx::state().depth[C]) + ")");
+    check(cb[C - 14] != 10 && cb[C + 14] != 10 && count(10) > 20 && count(10) < 400, "vox: a clear texel lets the ray through: the plant is a thin picture, not a cube (" + std::to_string(count(10)) + " pixels)");
+    check(gl[C] > 20, "vox: the plant is lit (level " + std::to_string(gl[C]) + ")");
+    draw_from(8.5, 5.5, 14.5, 2048, 0);
+    check(cb[C] == 10, "vox: a cross is seen from its other side too");
+    draw_from(8.5, 12.0, 8.5, 0, -1000);
+    check(cb[C] == 7 && count(10) < 30, "vox: from straight above one sees the ground and the thin cross at most (" + std::to_string(count(10)) + " pixels)");
+    draw_from(2.5, 5.5, 8.5, 1024, 0);
+    check(cb[C] == 10, "vox: a ray along x meets the planes too");
+    // the pointed-at block: the middle part of the cell, not the empty corners
+    int64_t u = 0;
+    a.set(8, 5, 12, 1);
+    vx::set_cam(8 * 256 + 128, 5 * 256 + 128, 2 * 256 + 128);
+    vx::set_look(0, 0, 16, 0);
+    check(vx::pick(10 * 256, &u) == (8 | (5 << 8) | (8 << 16) | (int64_t(4) << 24)), "vox: pick aims at a plant by the middle of its cell");
+    vx::set_cam(8 * 256 + 12, 5 * 256 + 128, 2 * 256 + 128);
+    check(vx::pick(10 * 256, &u) == (8 | (5 << 8) | (12 << 16) | (int64_t(4) << 24)), "vox: pick passes through the empty corner of a plant's cell");
+    vx::set_cam(8 * 256 + 60, 5 * 256 + 128, 2 * 256 + 128);
+    check(vx::pick(10 * 256, &u) == (8 | (5 << 8) | (8 << 16) | (int64_t(4) << 24)), "vox: pick takes the plant from 0.23 across");
+    vx::set_cam(8 * 256 + 128, 12 * 256, 8 * 256 + 128);
+    vx::set_look(0, -1000, 16, 0);
+    check(vx::pick(10 * 256, &u) == (8 | (5 << 8) | (8 << 16) | (int64_t(3) << 24)), "vox: pick from straight above takes the plant by its box (top face 3)");
+    // the marked plant: a thin box round it, not a full cube (a plant with a whole picture: the outline is drawn where a plane is opaque)
+    a.block(15, 60, 60, vx::kShapeCross << vx::kFlagShapeShift);
+    a.set(8, 5, 8, 15);
+    vx::set_cam(int64_t(8.5 * 256), int64_t(5.5 * 256), int64_t(2.5 * 256));
+    vx::set_look(0, 0, 16, 0);
+    vx::set_sky(6, 7, 0, 0);
+    vx::set_mark(cellv(8, 5, 8), 0, 3);
+    vx::draw(cb, gl, &dr);
+    check(count(3) > 20, "vox: the marked plant shows its outline (" + std::to_string(count(3)) + " pixels)");
+    int off = 0;
+    for (int y = 0; y < vx::kViewRows; ++y) for (int x = 0; x < vx::kViewW; ++x) if (cb[y * vx::kViewW + x] == 3 && (x < 60 || x > 100)) ++off;
+    check(off == 0, "vox: the outline of a plant stays within the plant (no pixel more than 20 columns off the middle: " + std::to_string(off) + ")");
+}
+
 // ---- 6. sprites ----
 struct Dots {
     std::vector<std::pair<int, int>> px;
@@ -815,6 +877,7 @@ static void sec_vox(bool write_golden, const std::string& golden_path) {
     sec_distance();
     sec_scenes();
     sec_pick();
+    sec_cross();
     sec_sprites();
     sec_edits();
     sec_bad_args();
