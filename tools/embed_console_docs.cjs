@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const REL_OUT = 'web/console/ide_docs_data.js';
-const MAX_BYTES = 327680;
+const MAX_BYTES = 344064;
 const GATE3 = /alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function/;
 
 // ---- the tables (spec 2.13.8; ASCII only) --------------------------------------------------------------------------
@@ -260,7 +260,7 @@ function build(repo) {
     data.pages.map(aj).join(',\n') + '\n]\n}; })();\n';
   if (/[^\n\x20-\x7e]/.test(out)) throw new Error('embed_console_docs: the output holds a character that is not printable ASCII');
   const bytes = Buffer.byteLength(out);
-  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the 256 KB budget of 2.14');
+  if (bytes > MAX_BYTES) throw new Error('embed_console_docs: output is ' + bytes + ' bytes, over the budget of 2.14 (336 KB, raised from 320 KB when the GPU shader guide page joined the guide)');
   return { out, data, notes };
 }
 
