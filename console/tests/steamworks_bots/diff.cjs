@@ -67,6 +67,13 @@ fn sw_drive() {
         sim_fall(); tracen(sim_hash()); tracen(sim_ihash());
         g_step += 1;
     }
+    if (op == 11) {
+        for (let mut i: i64 = arg * 546; i < arg * 546 + 546 && i < GN; i += 1) { let m: i64 = g_grid[..][i] as i64; tracen(m == 0 ? g_rg[..][i] : -7); tracen(sim_is_liq(m) ? g_bd[..][i] : -7); tracen(g_strain[..][i] as i64); }
+    }
+    if (op == 12) {
+        for (let mut x: i64 = 0; x < GW; x += 1) { tracen(g_hb[..][x]); tracen(g_cd[..][x]); }
+        tracen(g_rn); for (let mut r: i64 = 0; r < g_rn; r += 1) { tracen(r_v[..][r]); tracen(r_a[..][r]); tracen(r_s[..][r]); tracen(r_p[..][r]); tracen(r_vent[..][r]); }
+    }
     if (op == 10) { g_dbg = 1; sim_step_a(); sim_step_b(); g_dbg = 0; }
     if (op == 8) { for (let mut i: i64 = 0; i < GN; i += 1) { tracen((g_grid[i] as i64) + 64 * g_a[i] + 1048576 * g_s[i]); } }
     tracen(g_won ? 1 : 0);
@@ -142,10 +149,15 @@ function cartSource(items) {
       const r2 = refTimeline(c.item, c.seq, bad + 1);
       const dump = tick(8, 0).slice(0, GN);
       // which phase of that step first differs: the reference and the cart both stop before it and run its phases one at a time
+      { const r5 = refTimeline(c.item, c.seq, bad); playCart(bad); const T = [0, 1, 2, 3].flatMap((q) => tick(11, q).slice(0, -1)); const T2 = tick(12, 0); const S = r5.s; const msgs = [];
+        for (let i = 0; i < GN; i++) { const m = S.g[i]; const er = m === 0 ? S.rg[i] : -7; const eb = (m === 10 || m === 11 || m === 12 || m === 14) ? S.bd[i] : -7; if (T[3 * i] !== er) msgs.push('rg ' + (i % GW) + ',' + ((i / GW) | 0) + ' ref ' + er + ' cart ' + T[3 * i]); if (T[3 * i + 1] !== eb) msgs.push('bd ' + (i % GW) + ',' + ((i / GW) | 0) + ' ref ' + eb + ' cart ' + T[3 * i + 1]); if (T[3 * i + 2] !== S.strain[i]) msgs.push('strain ' + i); }
+        for (let x = 0; x < GW; x++) { if (T2[2 * x] !== S.hb[x]) msgs.push('hb ' + x); if (T2[2 * x + 1] !== S.cd[x]) msgs.push('cd ' + x); }
+        const o2 = 2 * GW; if (T2[o2] !== S.rn) msgs.push('rn ref ' + S.rn + ' cart ' + T2[o2]); else for (let r = 0; r < S.rn; r++) { const q = o2 + 1 + 5 * r; if (T2[q] !== S.V[r] || T2[q + 1] !== S.A[r] || T2[q + 2] !== S.S[r] || T2[q + 3] !== S.P[r] || T2[q + 4] !== S.vent[r]) msgs.push('region ' + r + ' ref ' + [S.V[r], S.A[r], S.S[r], S.P[r], S.vent[r]] + ' cart ' + T2.slice(q, q + 5)); }
+        console.log('   table diffs before the step: ' + msgs.length + ' ' + msgs.slice(0, 8).join(' | ')); }
       { const r3 = refTimeline(c.item, c.seq, bad); const s3 = r3.s; playCart(bad);
         const cartAll0 = tick(9, 0); const cartPre = cartAll0[0]; const cartAll = cartAll0.slice(1); const cartPh = [], cartIPh = []; for (let q = 0; q < 9; q++) { cartPh.push(cartAll[2 * q]); cartIPh.push(cartAll[2 * q + 1]); }
         const names = ['heat', 'react', 'gas', 'labelLiq', 'plugs', 'labelIfBurst', 'goals', 'solve', 'fall'];
-        const ihash = (S) => { let h = 2166136261; const f = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619); }; for (let i = 0; i < GN; i++) { f(S.rg[i] + 1); f(S.bd[i] + 1); f(S.strain[i]); } for (let r = 0; r < S.rn; r++) { f(S.V[r]); f(S.A[r]); f(S.S[r]); f(S.P[r]); f(S.vent[r]); } for (let x = 0; x < GW; x++) { f(S.hb[x]); f(S.cd[x]); } return h >>> 0; };
+        const ihash = (S) => { let h = 2166136261; const f = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619); }; for (let i = 0; i < GN; i++) { const mi = S.g[i]; f(mi === 0 ? S.rg[i] + 1 : 0); f(mi === 10 || mi === 11 || mi === 12 || mi === 14 ? S.bd[i] + 1 : 0); f(S.strain[i]); } for (let r = 0; r < S.rn; r++) { f(S.V[r]); f(S.A[r]); f(S.S[r]); f(S.P[r]); f(S.vent[r]); } for (let x = 0; x < GW; x++) { f(S.hb[x]); f(S.cd[x]); } return h >>> 0; };
         const refPh = [], refIPh = []; const push = () => { refPh.push(s3.hash()); refIPh.push(ihash(s3)); };
         console.log('   tables before the step: ' + (ihash(s3) === cartPre ? 'same' : 'DIFFERENT')); s3.events.length = 0; s3.heat(); push(); s3.react(); push(); s3.gas(); push(); s3.labelLiq(); push(); s3.plugs(); push(); s3.labelIfBurst(); push(); s3.goalsUpdate(); push(); s3.solve(); push(); s3.fall(); push();
         const k = refPh.findIndex((h, i) => h !== cartPh[i]); const ki = refIPh.findIndex((h, i) => h !== cartIPh[i]);
