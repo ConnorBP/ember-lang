@@ -117,23 +117,19 @@ fn title_erase_tick() {
 }
 
 fn title_draw() {
-    ui_backdrop();
-    // Romi flies over the castle
-    let fx: i64 = 20 + (g_t / 2) % 150;
-    spr(((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2), fx, 38 + SIN64[(g_t / 3) & 63] / 40, 0);
+    ui_title_backdrop();
     light(100);
-    textscale(2);
-    ui_text_shadow_c("SPIRE FLIGHT", 8, GLOW, EMBER);
-    textscale(1);
-    ui_text_c("A ROMI TALE", 26, MIST);
+    // the hand-lettered logo (title_logo.ember): Romi and her star shot are in it
+    title_logo_draw(5, 3, g_t);
+    ui_text_c("A ROMI TALE", 63, MIST);
     if (g_scr == SC_MENU) {
-        ui_panel(26, 98, 108, 14 + g_nrows * 10, SLATE);
+        ui_panel(26, 78, 108, 14 + g_nrows * 10, SLATE);
         for (let mut i: i64 = 0; i < g_nrows; i += 1) {
             let r: i64 = g_rows[i];
-            if (r == R_NEW) { ui_menu_row("NEW GAME", 104 + i * 10, g_row == i); }
-            else if (r == R_CONT) { ui_menu_row("CONTINUE", 104 + i * 10, g_row == i); }
-            else if (r == R_OPT) { ui_menu_row("OPTIONS", 104 + i * 10, g_row == i); }
-            else { ui_menu_row("SCOREBOARD", 104 + i * 10, g_row == i); }
+            if (r == R_NEW) { ui_menu_row("NEW GAME", 84 + i * 10, g_row == i); }
+            else if (r == R_CONT) { ui_menu_row("CONTINUE", 84 + i * 10, g_row == i); }
+            else if (r == R_OPT) { ui_menu_row("OPTIONS", 84 + i * 10, g_row == i); }
+            else { ui_menu_row("SCOREBOARD", 84 + i * 10, g_row == i); }
         }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
         else { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }

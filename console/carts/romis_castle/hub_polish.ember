@@ -211,10 +211,10 @@ fn pol_time_line() {
 
 // the title once the castle is lit
 fn pol_title_badge() {
-    ui_text_c("THE CASTLE IS LIT", 32, GLOW);
-    spr(S_TWINKLE, 32, 29, 0);
-    spr(S_TWINKLE, 120, 29, 0);
-    gl_small_owl(31, 46);
+    ui_text_c("THE CASTLE IS LIT", 63, GLOW);
+    spr(S_TWINKLE, 32, 60, 0);
+    spr(S_TWINKLE, 120, 60, 0);
+    gl_small_owl(80, 80);
 }
 
 fn pol_best_line() {

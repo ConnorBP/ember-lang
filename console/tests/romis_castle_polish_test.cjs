@@ -211,7 +211,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     S.setSlot(6, 3000); const sl = S.slots();
     boot(sl.map((v, i) => [i, v]).slice(0, 32)); S.tp(3, 40, 120); S.idle(2);
     // 4. the badge on the title: GLOW pixels in the subtitle line for a finished save, FOG for a new one
-    const subtitle = (f, col) => { let n = 0; for (let y = 31; y < 40; y++) for (let x = 40; x < 120; x++) if (f[y * 160 + x] === col) n++; return n; };
+    const subtitle = (f, col) => { let n = 0; for (let y = 62; y < 71; y++) for (let x = 40; x < 120; x++) if (f[y * 160 + x] === col) n++; return n; };
     boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9), 6: 3725 })); S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9), 6: 3725 }) }); S.idle(30);
     const done = subtitle(S.fb(), 13);
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);

@@ -42,3 +42,4 @@ import "part2.ember";
 import "part3.ember";
 import "part4.ember";
 import "part5.ember";
+import "title_logo.ember";

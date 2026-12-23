@@ -101,6 +101,7 @@ fn draw_over_overlay() {
 @entry
 fn boot() -> i64 {
     load_palette();
+    title_logo_load();
     load_saves();
     tune_drift();
     music_volume(g_mu_vol);
@@ -111,6 +112,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_palette();
+    title_logo_load();
     tune_drift();
     music_volume(g_mu_vol);
     sync_music_state();
