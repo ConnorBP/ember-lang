@@ -914,6 +914,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                                            : "display: screen looks need a restart without --display off\n");
         }
     };
+    // EMBER_HALO_AB=1: F4 or the pad's L2 switches the halo between the processor and the GPU passes while the game runs (to look at the two ways side by
+    // side on the device; the look gate, plan_ARM_SPEED.md step 2). It says nothing on the screen, only DISPLAY halo=... on stdout.
+    static const bool halo_ab = std::getenv("EMBER_HALO_AB") != nullptr;
+    int halo_prev_l2 = 0;
+    auto toggle_halo = [&]() {
+        if (!use_gl) return;
+        glp.dg.set_halo_cpu(!glp.dg.halo_cpu());
+        model.invalidate();
+        if (!opt.quiet) { std::printf("DISPLAY halo=%s\n", glp.dg.halo_cpu() ? "cpu" : "gpu"); std::fflush(stdout); }
+    };
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
     // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
     auto cart_loaded = [&]() {
@@ -981,6 +991,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         update_cursor();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_F3) {
                         cycle_look();
+                    } else if (halo_ab && ev.key.keysym.scancode == SDL_SCANCODE_F4) {
+                        toggle_halo();
                     } else if (ev.key.keysym.scancode == SDL_SCANCODE_M) {
                         if (synth.sched) {
                             synth.sched->muted.store(!synth.sched->muted.load(std::memory_order_relaxed),
@@ -1190,6 +1202,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 bool cycle = false;
                 cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
                 if (cycle) cycle_look();
+            }
+            if (halo_ab) {
+                const int l2 = (padf.bits & kPadL2) != 0;
+                if (l2 && !halo_prev_l2) toggle_halo();
+                halo_prev_l2 = l2;
             }
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
