@@ -1105,9 +1105,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (t - perf_last_ms < 1000.0) return;
         perf_last_ms = t;
         ++perf_sec;
-        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16))).c_str());
+        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
         backlog_peak_ms = 0.0;
-        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
@@ -1458,7 +1458,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // From here the dumps and the DONE hash read the core's own (CPU) picture, which is the same picture the GPU drew.
     // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
     if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
-    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     { ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); }); }
                 if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
