@@ -3892,6 +3892,7 @@ struct Checker {
     // the callee's hidden return pointer, not a value to materialize in a
     // register - see the CallExpr check below).
     const Type* check_expr(Expr& e, const Type* expected = nullptr, bool allow_struct_ret_call = false);
+    bool defer_wide_check = false;   // a literal lhs of a BinExpr is typed by its rhs afterwards
 
     // try to adapt an IntLit's type to `target` (a numeric int type) if value fits
     void adapt_int_lit(IntLit& lit, const Type* target) {
@@ -4124,6 +4125,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* lit = dynamic_cast<IntLit*>(&e)) {
         if (expected) adapt_int_lit(*lit, expected);
         if (!lit->ty) lit->ty = intern(make_prim(Prim::I64));
+        if (lit->wide && lit->ty->prim != Prim::U64 && !defer_wide_check)
+            sema_err(std::to_string(uint64_t(lit->v)) + " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)",
+                     lit->loc.line, lit->loc.col);
         e.ty = lit->ty;
         return e.ty;
     }
@@ -5341,7 +5345,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 lt = cached->second;
                 prechecked_lhs.erase(cached);
             } else {
+                // a literal lhs is re-checked with the rhs type below, which is
+                // where a wide (u64-only) literal gets its type
+                const bool lit_lhs = dynamic_cast<IntLit*>(b->lhs.get()) != nullptr;
+                const bool saved = defer_wide_check;
+                if (lit_lhs) defer_wide_check = true;
                 lt = check_expr(*b->lhs);
+                defer_wide_check = saved;
             }
         }
         const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
@@ -5528,6 +5538,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lt; return e.ty;
     }
     if (auto* u = dynamic_cast<UnaryExpr*>(&e)) {
+        // `-9223372036854775808`: the literal is 2^63 (wide) and its negation is
+        // exactly INT64_MIN, a legal i64.
+        if (u->op == UnaryExpr::Op::Neg)
+            if (auto* wl = dynamic_cast<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
         const Type* ot = check_expr(*u->operand);
         if (u->op == UnaryExpr::Op::Not) {
             if (!ot->is_bool()) sema_err("'!' requires bool", u->loc.line, u->loc.col);
@@ -5542,8 +5556,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         return e.ty;
     }
     if (auto* c = dynamic_cast<CastExpr*>(&e)) {
-        const Type* from = check_expr(*c->operand);
+        // `18446744073709551615 as u64`: the cast names the type of a wide literal
         const Type* to = intern(*c->to);
+        const auto* wide_op = dynamic_cast<const IntLit*>(c->operand.get());
+        const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
         // Explicit v1 cast matrix.  No representation reinterpretation is
         // permitted: slices, aggregates, opaque handles, bool, and function
         // handles can only take a same-type no-op cast.

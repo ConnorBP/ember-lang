@@ -158,7 +158,10 @@ struct IntLit   : Expr { int64_t v;
     // true when sema produced this literal (a substituted const, a folded constexpr
     // call or enum variant) rather than the parser reading a source token. The
     // --debug Neg exemption (`-128` as an i8 literal) applies to source tokens only.
-    bool computed = false; };
+    bool computed = false;
+    // decimal source literal above INT64_MAX: legal only where it becomes u64
+    // (or as the operand of a minus that yields INT64_MIN); sema checks it.
+    bool wide = false; };
 struct FloatLit : Expr { double v; bool is_f32 = false; };
 struct BoolLit  : Expr { bool v; };
 struct NullLit  : Expr {};  // typed null GC reference (`null`, adopts `*T`)
