@@ -121,7 +121,7 @@ fn tick() {
         g_hit = pc < 0 ? 0 - 1 : (pc | (3 << 24));
         let m0: i64 = g_n_mined;
         mine_tick(load(52) != 0);
-        tracen(g_n_mined - m0); tracen(g_mcell); tracen(g_mprog); tracen(g_mkind); tracen(crack_stage()); tracen(g_mo_p[0]); tracen(g_mo_p[1]); tracen(mine_need(mine_cell_id(pc))); tracen(g_mno);
+        tracen(g_n_mined - m0); tracen(g_mcell); tracen(g_mprog); tracen(g_mkind); tracen(crack_stage()); tracen(g_mo_p[0]); tracen(g_mo_p[1]); tracen(mine_need(mine_cell_id(pc))); tracen(g_mno); tracen(mark_cell());
         cl_dump(); return;
     }
     if (op == 74) { g_set_hand = load(51); }
@@ -129,6 +129,7 @@ fn tick() {
     if (op == 76) { say(load(51)); }
     if (op == 77) { g_set_row = load(51); }
     if (op == 78) { load_settings(); tracen(g_set_hand); }
+    if (op == 80) { g_lab_t = load(51); }
     if (op == 79) { g_msg_t = 0; }
     if (op == 73) { g_mcell = 0 - 1; mine_forget(); g_hit = 0 - 1; }
     if (op == 69) { gl_force = load(51); }

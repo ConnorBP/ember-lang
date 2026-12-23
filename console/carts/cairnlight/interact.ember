@@ -206,10 +206,19 @@ fn mine_recall(c: i64, id: i64) -> i64 {
     }
     return 0;
 }
-// the cell whose outline and cracks are shown: the one being dug, else the one pointed at
+// the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
-    if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }
-    return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    if (g_hit >= 0) { return g_hit & 0xffffff; }
+    return (g_mprog > 0 && g_mcell >= 0) ? g_mcell : 0 - 1;
+}
+// the digging done on a cell: the block being dug, or one of the two left behind (zero when its kind changed since)
+fn mine_done_on(c: i64, id: i64) -> i64 {
+    if (c < 0) { return 0; }
+    if (c == g_mcell && g_mprog > 0) { return g_mkind == id ? g_mprog : 0; }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0 && g_mo_c[i] == c) { return g_mo_k[i] == id ? g_mo_p[i] : 0; }
+    }
+    return 0;
 }
 fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
 
@@ -253,12 +262,14 @@ fn mine_tick(held: bool) {
     }
 }
 
-// the crack stage for the outline, 0..8
+// the crack stage of the marked cell, 0..8
 fn crack_stage() -> i64 {
-    if (g_mcell < 0 || g_mprog == 0) { return 0; }
-    let need: i64 = mine_need(mine_cell_id(g_mcell));
+    let c: i64 = mark_cell();
+    if (c < 0) { return 0; }
+    let id: i64 = mine_cell_id(c);
+    let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
-    return min_i64(8, (g_mprog * 9) / need);
+    return min_i64(8, (mine_done_on(c, id) * 9) / need);
 }
 
 // ---- placing a block ----

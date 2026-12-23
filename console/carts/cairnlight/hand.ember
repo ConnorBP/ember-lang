@@ -1,6 +1,6 @@
 // CAIRNLIGHT - what you hold: the name of the selected thing above the bar, and the hand at the lower right of the view.
 //
-// The label (row 113, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
+// The label (row 112, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
 // selection changes it is bright, and then it also says what the button does. Priorities on that row: a message (row 112) hides the label
 // while it shows; the label is never drawn in menus, asleep or on the title; the warmth, the day clock and the breath have their own rows
 // (121..129, and 100..108), the prompt is at the crosshair (80..96), the hints are at the top.
@@ -87,7 +87,7 @@ fn hand_tick() {
     let id: i64 = hand_held();
     let key: i64 = g_sel * 256 + id;
     if (key != g_lab_key) {
-        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; }
+        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; g_hd_lv = hand_light_target(); }
         g_lab_key = key;
         g_lab_t = 90;
     }
@@ -285,7 +285,7 @@ fn draw_label() {
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }
-    let y: i64 = 113;
+    let y: i64 = 112;
     // the width: the name, and while bright what the button does
     cursor(0 - 100, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);

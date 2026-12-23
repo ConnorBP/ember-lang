@@ -108,7 +108,7 @@ fn draw_warmth() {
     // what the cold is doing to it right now
     if (g_rate != 0) {
         color(g_rate > 0 ? C_GOOD : C_FLAME);
-        cursor(76, 122);
+        cursor(74, 122);
         if (g_rate > 0) { text("+"); num(g_rate); } else { text("-"); num(0 - g_rate); }
     }
     // breath

@@ -6007,10 +6007,19 @@ fn mine_recall(c: i64, id: i64) -> i64 {
     }
     return 0;
 }
-// the cell whose outline and cracks are shown: the one being dug, else the one pointed at
+// the cell whose outline and cracks are shown: the one pointed at; with nothing pointed at, the one being dug (its cracks stay)
 fn mark_cell() -> i64 {
-    if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }
-    return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+    if (g_hit >= 0) { return g_hit & 0xffffff; }
+    return (g_mprog > 0 && g_mcell >= 0) ? g_mcell : 0 - 1;
+}
+// the digging done on a cell: the block being dug, or one of the two left behind (zero when its kind changed since)
+fn mine_done_on(c: i64, id: i64) -> i64 {
+    if (c < 0) { return 0; }
+    if (c == g_mcell && g_mprog > 0) { return g_mkind == id ? g_mprog : 0; }
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0 && g_mo_c[i] == c) { return g_mo_k[i] == id ? g_mo_p[i] : 0; }
+    }
+    return 0;
 }
 fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
 
@@ -6054,12 +6063,14 @@ fn mine_tick(held: bool) {
     }
 }
 
-// the crack stage for the outline, 0..8
+// the crack stage of the marked cell, 0..8
 fn crack_stage() -> i64 {
-    if (g_mcell < 0 || g_mprog == 0) { return 0; }
-    let need: i64 = mine_need(mine_cell_id(g_mcell));
+    let c: i64 = mark_cell();
+    if (c < 0) { return 0; }
+    let id: i64 = mine_cell_id(c);
+    let need: i64 = mine_need(id);
     if (need == 0) { return 0; }
-    return min_i64(8, (g_mprog * 9) / need);
+    return min_i64(8, (mine_done_on(c, id) * 9) / need);
 }
 
 // ---- placing a block ----
@@ -7095,7 +7106,7 @@ fn draw_warmth() {
     // what the cold is doing to it right now
     if (g_rate != 0) {
         color(g_rate > 0 ? C_GOOD : C_FLAME);
-        cursor(76, 122);
+        cursor(74, 122);
         if (g_rate > 0) { text("+"); num(g_rate); } else { text("-"); num(0 - g_rate); }
     }
     // breath
@@ -7324,7 +7335,7 @@ fn draw_ledger_year() {
 // --- begin import: hand.ember ---
 // CAIRNLIGHT - what you hold: the name of the selected thing above the bar, and the hand at the lower right of the view.
 //
-// The label (row 113, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
+// The label (row 112, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
 // selection changes it is bright, and then it also says what the button does. Priorities on that row: a message (row 112) hides the label
 // while it shows; the label is never drawn in menus, asleep or on the title; the warmth, the day clock and the breath have their own rows
 // (121..129, and 100..108), the prompt is at the crosshair (80..96), the hints are at the top.
@@ -7411,7 +7422,7 @@ fn hand_tick() {
     let id: i64 = hand_held();
     let key: i64 = g_sel * 256 + id;
     if (key != g_lab_key) {
-        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; }
+        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; g_hd_lv = hand_light_target(); }
         g_lab_key = key;
         g_lab_t = 90;
     }
@@ -7609,7 +7620,7 @@ fn draw_label() {
     let id: i64 = hand_held();
     let bright: bool = g_lab_t > 0;
     if (id == 0 && !bright) { return; }
-    let y: i64 = 113;
+    let y: i64 = 112;
     // the width: the name, and while bright what the button does
     cursor(0 - 100, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);

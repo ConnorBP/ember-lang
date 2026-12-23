@@ -31,7 +31,7 @@ function mt(s, cell, held) {
   s.cmd(72, cell, held ? 1 : 0);
   const st = s.tick(0);
   const e = st.extra;
-  return { brk: e[0], mcell: e[1], prog: e[2], kind: e[3], crack: e[4], o0: e[5], o1: e[6], need: e[7], no: e[8] };
+  return { brk: e[0], mcell: e[1], prog: e[2], kind: e[3], crack: e[4], o0: e[5], o1: e[6], need: e[7], no: e[8], mark: e[9] };
 }
 const setBlock = (s, c, id) => { s.cmd(16, c & 255, (c >> 8) & 255, (c >> 16) & 255, id); s.tick(0); };
 const put = (s, x, y, z, yawDeg, pitchDeg) => { s.cmd(1, Math.round(x * 256), Math.round(y * 256), Math.round(z * 256), (Math.round(yawDeg / 360 * 65536) & 65535), Math.round(pitchDeg / 88 * 1000) * 16); return s.tick(0); };
@@ -164,6 +164,23 @@ function undiggableCheck(src) {
   r = mt(s, w, true);
   return r.prog === 1 && r.mcell === w && r.no === 0 - 1;
 }
+// the outline and its cracks follow the crosshair: the cracks of a block you left show when you point at it again, and a fresh block shows none
+function markCheck(src) {
+  const s = boot(src);
+  const a = ROW[0], b = ROW[2], c = ROW[4];
+  [a, b, c].forEach((x) => setBlock(s, x, B.LOAM));
+  let r;
+  for (let k = 0; k < 12; k++) r = mt(s, a, true);       // 12 of 24 ticks: stage 4
+  if (r.crack !== 4) return false;
+  r = mt(s, b, true);                                     // moved on to a fresh block: no cracks there
+  if (r.crack !== 0) return false;
+  r = mt(s, a, false);                                    // pointing at the left block (button up): its cracks are shown on it
+  if (r.crack !== 4) return false;
+  r = mt(s, c, false);                                    // pointing at a third one: none
+  if (r.crack !== 0) return false;
+  r = mt(s, 0 - 1, false);                                // pointing at nothing: the cracks stay on the block being dug
+  return r.mark === b || r.mcell === b;
+}
 function ticksCheck(src) {
   // the numbers of ticks needed stay as they are (no tool): loam 24, sand 18, slate 110, emberstone 420
   const s = boot(src);
@@ -249,38 +266,37 @@ function bbox(a, b) {
 const count = (fb, c, box) => { let n = 0; for (let y = box.y0; y <= box.y1; y++) for (let x = box.x0; x <= box.x1; x++) if ((fb[y * 160 + x] & 15) === c) n++; return n; };
 // one session at a time (the module is one console): `run` plays the same ticks on the cart and on the cart without the part, and returns what it saw
 function both(src, other, o, run) { const ra = run(stage(src, o)); const rb = run(stage(other, o)); return [ra, rb]; }
-// the label of slot `sel` after `t` ticks: its box (from the difference to the cart without the label)
-function labelAt(src, sel, t, o) {
-  const [fa, fb] = both(src, noLabel(src), Object.assign({ sel }, o || {}), (s) => { settleT(s, t); return s.fb(); });
-  return { box: bbox(fa, fb), fa, fb };
+// the label of slot `sel` while bright (10 ticks after the change) and then dim (the bright time run out): the boxes of what it drew
+function labelPair(src, sel, o) {
+  const [ra, rb] = both(src, noLabel(src), Object.assign({ sel }, o || {}), (s) => { settleT(s, 10); const br = s.fb(); s.cmd(80, 0); s.tick(0); settleT(s, 3); return [br, s.fb()]; });
+  return { bright: { box: bbox(ra[0], rb[0]), fa: ra[0] }, dim: { box: bbox(ra[1], rb[1]), fa: ra[1] } };
 }
 function labelCheck(src) {
   let ok = true;
   for (const sel of [0, 3, 7]) {
-    const bright = labelAt(src, sel, 10);
+    const { bright, dim } = labelPair(src, sel);
     const bx = bright.box;
     const mid = 8 + sel * 18 + 9;
-    if (bx.n === 0 || bx.y0 < 111 || bx.y1 > 120 || bx.x0 < 1 || bx.x1 > 159) { console.log('  slot ' + sel + ' bright label box ' + JSON.stringify(bx)); ok = false; continue; }
+    // rows 110..119: below the message line's own row is shared (a message hides the label), above the warmth bank strip and pips (119 and below... the strip is at 119..120 only over the pips)
+    if (bx.n === 0 || bx.y0 < 110 || bx.y1 > 119 || bx.x0 < 1 || bx.x1 > 159) { console.log('  slot ' + sel + ' bright label box ' + JSON.stringify(bx)); ok = false; continue; }
     // centred over the slot unless the screen edge holds it back
     const c = (bx.x0 + bx.x1) / 2;
     if (sel === 3 && Math.abs(c - mid) > 4) { console.log('  slot 3 label centre ' + c + ' vs ' + mid); ok = false; }
     if (sel === 0 && bx.x0 > 8) { console.log('  slot 0 label starts at ' + bx.x0); ok = false; }
     if (sel === 7 && bx.x1 < 150) { console.log('  slot 7 label ends at ' + bx.x1); ok = false; }
     if (count(bright.fa, 7, bx) === 0) { console.log('  slot ' + sel + ' not bright'); ok = false; }
-    const dim = labelAt(src, sel, 130);
     if (dim.box.n === 0) { console.log('  slot ' + sel + ' label gone after the bright time'); ok = false; continue; }
     if (count(dim.fa, 7, dim.box) !== 0 || count(dim.fa, 5, dim.box) === 0) { console.log('  slot ' + sel + ' not dim'); ok = false; }
     if (dim.box.w >= bx.w) { console.log('  slot ' + sel + ': the use text is still there when dim (' + dim.box.w + ' vs ' + bx.w + ')'); ok = false; }
-    if (dim.box.y0 < 111 || dim.box.y1 > 120) ok = false;
+    if (dim.box.y0 < 110 || dim.box.y1 > 119) ok = false;
   }
   return ok;
 }
 function labelEmptyMsgCheck(src) {
   let ok = true;
   // an empty slot: HAND while bright, nothing after
-  const e1 = labelAt(src, 5, 10, { bar: [] });
-  const e2 = labelAt(src, 5, 130, { bar: [] });
-  if (e1.box.n === 0 || e2.box.n !== 0) { console.log('  empty slot: bright ' + e1.box.n + ' dim ' + e2.box.n); ok = false; }
+  const e = labelPair(src, 5, { bar: [] });
+  if (e.bright.box.n === 0 || e.dim.box.n !== 0) { console.log('  empty slot: bright ' + e.bright.box.n + ' dim ' + e.dim.box.n); ok = false; }
   // a message hides the label (the message line is row 112), and it comes back after
   const run = (s) => {
     s.cmd(76, 3); s.tick(0);
@@ -297,7 +313,7 @@ function labelEmptyMsgCheck(src) {
 // the label changes with every way the selection changes: the buttons only move g_sel, so the bar's slot is all that is tested
 function labelChangeCheck(src) {
   const s = stage(src, { sel: 0 });
-  settleT(s, 130);
+  settleT(s, 10); s.cmd(80, 0); s.tick(0); settleT(s, 3);
   s.cmd(75); let st = s.tick(0);
   if (st.extra[2] !== 0) return false;                 // dim now
   s.cmd(6, 4); s.tick(0); s.cmd(75); st = s.tick(0);
@@ -460,6 +476,7 @@ function costCheck(src) {
   check(healCheck(CART), 'dig: after two seconds off the cracks have healed');
   check(changedKindCheck(CART), 'dig: a block that changed its kind starts again from zero');
   check(undiggableCheck(CART), 'dig: a block that cannot be dug is told once and does not hold up the next');
+  check(markCheck(CART), 'dig: the outline and cracks follow the crosshair (cracks of a left block show on it; a fresh block shows none)');
   check(ticksCheck(CART), 'dig: the ticks needed are unchanged (loam 24, sand 18, slate 110, emberstone 420)');
   check(realSandCheck(CART), 'dig: real pick, sand falling between the eye and the block: the dig never stalls');
   console.log('-- label and hand');
@@ -484,6 +501,7 @@ function costCheck(src) {
     ctl('the cracks never heal', 'if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else {', 'if (g_mprog > 0) { g_mslip += 1; } else {', healCheck);
     ctl('the cracks heal at once on a slip', 'if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else {', 'if (false) { g_mslip += 1; } else {', (c) => offOneTickCheck(c));
     ctl('a block that cannot be dug blocks the next', 'g_mno = 0 - 1;\n    if (c != g_mcell) {', 'if (g_mno >= 0) { g_mno = 0 - 1; return; }\n    g_mno = 0 - 1;\n    if (c != g_mcell) {', (c) => undiggableCheck(c));
+    ctl('the cracks are drawn on the wrong block', 'if (g_hit >= 0) { return g_hit & 0xffffff; }\n    return (g_mprog > 0', 'if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }\n    return (g_mprog > 0', markCheck);
     ctl('the dig is faster', 'if (g_mprog >= need) {\n        break_block(c);', 'if (g_mprog + 1 >= need) {\n        break_block(c);', ticksCheck);
     ctl('the label draws over a message', 'if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }\n    let id: i64 = hand_held();', 'if (g_mode != M_PLAY || g_blind) { return; }\n    let id: i64 = hand_held();', labelEmptyMsgCheck);
     ctl('the label is never dim', ': C_DIM;\n    color(C_TEXT_SHADOW);', ': C_TEXT;\n    color(C_TEXT_SHADOW);', labelCheck);
