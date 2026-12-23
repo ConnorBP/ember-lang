@@ -446,6 +446,7 @@ private:
 
     static bool leaves(const Expr* e) {
         if (!e) return false;
+        if (auto* c = dynamic_cast<const CastExpr*>(e)) return leaves(c->operand.get());   // sema wraps `-1` in a cast to the result's type
         if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v < 0;
         if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg && dynamic_cast<const IntLit*>(u->operand.get());
         if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return leaves(t->then_e.get()) || leaves(t->else_e.get());

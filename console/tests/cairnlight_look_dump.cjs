@@ -31,7 +31,7 @@ const WORLD = process.env.WORLD === undefined ? null : +process.env.WORLD;
         for (let i = 0; i < sc.ticks; i++) st = s.tick(0);
       } else {
         s.cmd(2); st = s.tick(0);
-        s.cmd(46, sc.hints ? 1 : 0); s.tick(0); s.cmd(47, sc.view === undefined ? 2 : sc.view); s.tick(0);
+        s.cmd(46, sc.hints ? 1 : 0); s.tick(0); s.cmd(47, sc.view !== undefined ? sc.view : (process.env.VIEW !== undefined ? +process.env.VIEW : 2)); s.tick(0); if (process.env.LIGHT !== undefined) { s.cmd(70, +process.env.LIGHT); s.tick(0); }
         let at = sc.at;
         if (at[1] === 'g') { s.cmd(8, Math.floor(at[0]), 0, Math.floor(at[2])); const q = s.tick(0).extra; at = [at[0], q[1] + 1, at[2]]; }
         s.cmd(1, Math.round(at[0] * 256), Math.round(at[1] * 256), Math.round(at[2] * 256), Math.round(sc.yaw * 4096 / 360) * 16, Math.round(sc.pitch * 1000 / 88) * 16); st = s.tick(0);

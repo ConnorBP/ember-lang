@@ -116,7 +116,8 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
-global g_set_view: i64 = 1;     // 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks
+global g_set_view: i64 = 1;     // CPU renderer: 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks; the shaders (gpu.ember): 0 NEAR 24, 1 FAR 40, 2 FARTHEST 56
+global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;
@@ -5277,8 +5278,9 @@ fn creature_sprite(i: i64) -> i64 {
 fn creatures_draw() {
     // far ones first: sprites do not hide each other
     let mut n: i64 = 0;
+    let lim: i64 = (gl_reach * 256.0) as i64;       // the shaders show the land only so far: nothing beyond it is drawn (it would hang in the sky)
     for (let mut i: i64 = 0; i < NC; i += 1) {
-        if (c_k[i] != 0) {
+        if (c_k[i] != 0 && (gl_on == 0 || d2p(i) < lim * lim)) {
             let d: i64 = d2p(i);
             let mut j: i64 = n;
             while (j > 0 && d2p(g_ord[j - 1]) < d) { g_ord[j] = g_ord[j - 1]; j -= 1; }
@@ -6377,10 +6379,11 @@ fn load_settings() {
     g_set_hints = load(5) != 0 ? 1 : 0;
     g_set_view = load(7) == 0 ? 1 : clamp_i64(load(7) - 1, 0, 2);
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
+    g_set_light = load(9) == 2 ? 1 : 0;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1); save(9, g_set_light + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -6390,13 +6393,17 @@ fn set_value_text(row: i64) -> i64 {
     if (row == 3) { return text(g_set_fov == 0 ? "NORMAL" : (g_set_fov == 1 ? "NARROW" : "WIDE")); }
     if (row == 4) { return text(g_set_hints != 0 ? "ON" : "OFF"); }
     if (row == 5) { return text(g_set_diff == 0 ? "QUIET" : (g_set_diff == 1 ? "NORMAL" : "HARSH")); }
-    return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
+    if (row == 6) {
+        if (gl_on != 0) { return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "FAR" : "FARTHEST")); }
+        return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
+    }
+    return text(g_set_light == 0 ? "FULL" : "PLAIN");
 }
 fn draw_settings() {
     panel(6, 14, 148, 116);
     ctext(19, C_SAND, "SETTINGS");
-    for (let mut r: i64 = 0; r < 7; r += 1) {
-        let y: i64 = 32 + r * 11;
+    for (let mut r: i64 = 0; r < 8; r += 1) {
+        let y: i64 = 31 + r * 10;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
         cursor(14, y);
         if (r == 0) { text("LOOK SPEED"); }
@@ -6405,17 +6412,18 @@ fn draw_settings() {
         else if (r == 3) { text("FIELD OF VIEW"); }
         else if (r == 4) { text("HINTS"); }
         else if (r == 5) { text("NEW WORLDS ARE"); }
-        else { text("VIEW DISTANCE"); }
+        else if (r == 6) { text("VIEW DISTANCE"); }
+        else { text("LIGHT"); }
         cursor(104, y);
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
     }
-    ctext(112, C_DIM, "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
-    ctext(119, C_DIM, "A OR START  BACK");
+    ctext(113, C_DIM, "UP DOWN CHOOSE  LEFT RIGHT CHANGE");
+    ctext(120, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {
-    if (btnp(2)) { g_set_row = (g_set_row + 6) % 7; }
-    if (btnp(3)) { g_set_row = (g_set_row + 1) % 7; }
+    if (btnp(2)) { g_set_row = (g_set_row + 7) % 8; }
+    if (btnp(3)) { g_set_row = (g_set_row + 1) % 8; }
     let d: i64 = btnp(1) ? 1 : (btnp(0) ? 0 - 1 : 0);
     if (d != 0) {
         if (g_set_row == 0) { g_set_look = clamp_i64(g_set_look + d, 1, 5); }
@@ -6424,7 +6432,8 @@ fn settings_tick() {
         else if (g_set_row == 3) { g_set_fov = (g_set_fov + d + 3) % 3; }
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
-        else { g_set_view = (g_set_view + d + 3) % 3; }
+        else if (g_set_row == 6) { g_set_view = (g_set_view + d + 3) % 3; }
+        else { g_set_light = 1 - g_set_light; }
         store_settings();
         sfx_tick();
     }
@@ -6602,16 +6611,19 @@ fn check_under() {
 // the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
 fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
+    gl_decide();
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
     vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
+    if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+    if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
     vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
     set_sky();
-    vox_draw();
+    if (gl_on != 0) { shade(sky); shade(land); } else { vox_draw(); }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
@@ -7201,6 +7213,355 @@ fn draw_ledger_year() {
     otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }
 // --- end import: hud2.ember ---
+// --- begin import: gpu.ember ---
+// CAIRNLIGHT - the world drawn by two Ember shaders (plan_GPU_SHADERS stage 5): `sky` (the sky by the hour: its colours, the sun, the moon, stars, clouds, the glow of dusk
+// and dawn) and `land` (the blocks: smooth light and corner shade, the sun with shadows that move through the day, warm light from lamps and fires with a very slight flicker,
+// water with ripples and glints, caves, fog that fades into the sky's own colour). They draw the whole 160 x 144 screen when the console has a graphics chip
+// (gpu() > 0); without one the CPU renderer (vox_draw, 160 x 72, at most 24 blocks) draws as before, with the same game rules and the same saves.
+// Nothing here changes what the game does: the shaders only read the world, the clock and the settings.
+// The rules of the console's block shaders (docs/guide/40-console/20-gpu-shaders.md 4b): every land pixel returns deep(), fog included; vox_depth() and not h.far is the depth;
+// vox_paint() comes before the next walk(); a missed ray returns -1 so the sky shader's pixel stays.
+
+// the tick tells the shaders (globals are read when `shade` is called)
+global gl_on: i64 = 0;              // this tick draws the world with the shaders
+global gl_force: i64 = 0;           // tests: draw by the shaders even where the console has no graphics chip (the CPU works the pixels out)
+global gl_warm: i64 = 0;            // loading: the shaders draw one pixel of the loading picture's own colour, so the host builds them behind it
+global gl_light: i64 = 0;           // 0 FULL, 1 PLAIN (the setting LIGHT)
+global gl_reach: f32 = 40.0;        // how far you see, in blocks
+global gl_sun: vec3;                // the direction to the sun, one long
+global gl_moon: vec3;
+global gl_day: f32 = 1.0;           // how much daylight there is: 1 noon, 0 night
+global gl_sunk: f32 = 1.0;          // how strongly the sun lights things: 0 at the horizon
+global gl_dusk: f32 = 0.0;          // 1 when the sun stands on the horizon: the glow of dusk and dawn
+global gl_sx: f32 = 1.0;            // the sun's direction on the ground, one long
+global gl_sz: f32 = 0.0;
+global gl_cloud: f32 = 0.4;         // how much of the sky the clouds cover
+global gl_lantern: f32 = 6.0;       // how far the light you carry reaches, in blocks
+global gl_wet: i64 = 0;             // the eye is under water
+global gl_mx: i64 = 0 - 1;          // the block you point at (gl_my < 0: none)
+global gl_my: i64 = 0 - 1;
+global gl_mz: i64 = 0 - 1;
+global gl_crack: i64 = 0;           // 0..8: how far it is dug
+global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
+global gl_fon: f32 = 0.0;
+
+const GL_PI: f32 = 3.14159265;
+
+// ---- the clock ----
+fn gl_clock() -> i64 {
+    let mut t: i64 = g_time % DAY_TICKS;
+    if (g_world == 1 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
+    return t;
+}
+// 0 day .. 1 night, smoothly (night_level() is the same in steps of 1/15)
+fn gl_night() -> f32 {
+    if (g_won != 0) { return 0.0f; }
+    let t: i64 = gl_clock();
+    let mut n: f32 = 0.0f;
+    if (t >= 39600) { n = 1.0f - (t - 39600) as f32 / 3600.0f; }
+    else if (t >= 28800) { n = 1.0f; }
+    else if (t >= 25200) { n = (t - 25200) as f32 / 3600.0f; }
+    if (g_ashfall != 0) { n = max(n, 0.34f); }
+    return n;
+}
+
+// the sun, the moon and the day's light for this tick. The sun rises in the middle of dawn and sets in the middle of dusk, and walks over the island from one side to the other.
+fn gl_sky_setup() {
+    let t: i64 = gl_clock();
+    let tt: i64 = (t + 1800) % DAY_TICKS;
+    let mut th: f32 = 0.0f;
+    if (tt < 28800) { th = GL_PI * tt as f32 / 28800.0f; } else { th = GL_PI + GL_PI * (tt - 28800) as f32 / 14400.0f; }
+    let sx: f32 = cos(th);
+    let sy: f32 = sin(th);
+    gl_sun = normalize(vec3(sx, sy * 1.1f, 0.34f + 0.2f * sx));
+    gl_moon = vec3(0.0f - gl_sun.x, 0.0f - gl_sun.y, 0.0f - gl_sun.z);
+    let hl: f32 = sqrt(gl_sun.x * gl_sun.x + gl_sun.z * gl_sun.z) + 0.0001f;
+    gl_sx = gl_sun.x / hl;
+    gl_sz = gl_sun.z / hl;
+    let n: f32 = gl_night();
+    gl_day = 1.0f - n;
+    gl_sunk = clamp(gl_sun.y * 4.0f, 0.0f, 1.0f) * (1.0f - 0.6f * n);
+    gl_dusk = clamp(1.0f - abs(gl_sun.y) * 4.5f, 0.0f, 1.0f);
+    gl_cloud = clamp(0.3f + 0.22f * sin(day_index() as f32 * 2.1f) + (g_ashfall != 0 ? 0.35f : 0.0f), 0.1f, 0.95f);
+    gl_lantern = 6.0f + 5.0f * n;
+}
+
+// how far you see by the setting VIEW DISTANCE: the shaders 24, 40 or 56 blocks; the CPU renderer 16, 20 or 24
+fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 24.0f : (v == 1 ? 40.0f : 56.0f); }
+
+// the camera, the pointed-at block and the great flame, for this tick
+fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
+    gl_sky_setup();
+    gl_reach = g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view);
+    gl_wet = g_wet >= 2 ? 1 : 0;
+    if (g_hit >= 0) { gl_mx = g_hit & 255; gl_my = (g_hit >> 8) & 255; gl_mz = (g_hit >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    gl_crack = crack_stage();
+    gl_light = g_set_light;
+    // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)
+    gl_fon = 0.0f;
+    let mut fx: i64 = 0; let mut fy: i64 = 0; let mut fz: i64 = 0;
+    if (g_world == 1) {
+        if (cairn_lit(4)) { gl_fon = 1.0f; fx = CAIRN_X[4] * 256 + 128; fy = (CAIRN_GY[4] + 5) * 256; fz = CAIRN_Z[4] * 256 + 128; }
+    } else if (g_lit != 0) { gl_fon = 1.0f; fx = CX * 256 + 128; fy = (BOWL_Y + 2) * 256; fz = CZ * 256 + 128; }
+    if (gl_fon > 0.0f) {
+        let dx: f32 = (fx - ex) as f32;
+        let dy: f32 = (fy - ey) as f32;
+        let dz: f32 = (fz - ez) as f32;
+        let l: f32 = sqrt(dx * dx + dy * dy + dz * dz) + 1.0f;
+        gl_fl = vec3(dx / l, dy / l, dz / l);
+        if (l > 256.0f * 90.0f) { gl_fon = 0.0f; }
+    }
+}
+
+// is this tick drawn by the shaders? (a graphics chip, or a test that asks for it)
+fn gl_decide() {
+    gl_on = (gpu() > 0 || gl_force != 0) ? 1 : 0;
+}
+
+global gl_wait: i64 = 0;
+
+// loading: one pixel of the loading picture is drawn by each shader, so the host builds them (the first build takes up to a second on the handheld) and sends the world
+// while the loading picture shows, never during play. The pixel has the picture's own colour.
+fn gl_loading() {
+    gl_decide();
+    if (gl_on == 0) { return; }
+    gl_wait += 1;
+    vox_view();
+    gl_warm = 1;
+    shade(158, 142, 2, 2, sky);
+    shade(158, 142, 2, 2, land);
+    gl_warm = 0;
+}
+// the world is on the graphics chip (or there is none), so the title may show it; a stuck upload does not hold the game for ever
+fn gl_ready() -> bool {
+    if (gl_on == 0 || gpu() != 2 || gl_wait > 3000) { gl_wait = 0; return true; }
+    return false;
+}
+
+// ---- the sky ----
+// smooth value noise 0..1 (the cart has its own `noise` for the island): small whole numbers only, so a graphics chip and the CPU agree
+fn gl_rnd(a: i64, b: i64) -> f32 {
+    let m: i64 = ((a * 73 + b * 151) * (a * 31 + b * 97 + 13)) & 1023;
+    return m as f32 * 0.0009775;
+}
+fn gl_noise(x: f32, y: f32) -> f32 {
+    let ix: i64 = floor(x) as i64;
+    let iy: i64 = floor(y) as i64;
+    let fx: f32 = fract(x);
+    let fy: f32 = fract(y);
+    let ux: f32 = fx * fx * (3.0 - 2.0 * fx);
+    let uy: f32 = fy * fy * (3.0 - 2.0 * fy);
+    return mix(mix(gl_rnd(ix, iy), gl_rnd(ix + 1, iy), ux), mix(gl_rnd(ix, iy + 1), gl_rnd(ix + 1, iy + 1), ux), uy);
+}
+fn gl_step(a: f32, b: f32, x: f32) -> f32 { return clamp((x - a) / (b - a), 0.0, 1.0); }
+
+// the palette colour of the sky in direction d (the part of the picture that does not move with the hour's light: the blue, the dusk glow, the clouds, the stars)
+fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
+    let e: f32 = clamp(d.y, 0.0, 1.0);
+    let t: f32 = clamp(e * 1.9, 0.0, 1.0);
+    let dk: f32 = dither(x, y);
+    // blue overhead, grey at the horizon
+    let mut c: i64 = (t > 0.22 + dk * 0.34) ? C_TIDE : C_MIST;
+    // the glow of dusk and dawn: pale gold on the sun's side, red, then brown, thinning upwards
+    if (gl_dusk > 0.0) {
+        let hz: f32 = (d.x * gl_sx + d.z * gl_sz) / (sqrt(d.x * d.x + d.z * d.z) + 0.0001);
+        let side: f32 = max(hz, 0.0);
+        let w: f32 = gl_dusk * (0.18 + 0.82 * side * side) * (1.0 - gl_step(0.0, 0.62, e));
+        if (w > 0.1 + dk * 0.5) { c = w > 0.62 ? C_SAND : (w > 0.38 ? C_TIMBER : C_EMBER); }
+    }
+    return c;
+}
+// how bright it is: the day's light, a little brighter at the horizon
+fn sky_lvl(d: vec3) -> f32 {
+    let e: f32 = clamp(d.y, 0.0, 1.0);
+    let mut b: f32 = 15.0 + 72.0 * gl_day + 9.0 * (1.0 - clamp(e * 2.0, 0.0, 1.0)) * (0.4 + 0.6 * gl_day);
+    if (gl_dusk > 0.0) { b = max(b, 34.0 + 38.0 * gl_dusk * (1.0 - gl_step(0.0, 0.5, e))); }
+    return b;
+}
+// the colour and brightness of the horizon in direction d: what the fog turns into
+fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.035, d.z)), x, y); }
+fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.035, d.z))) as i64; }
+
+@shader
+fn sky(x: f32, y: f32) -> i64 {
+    if (gl_warm != 0) { return lit(C_NIGHT, 100); }
+    let d: vec3 = vox_ray(x, y);
+    let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
+    let nt: f32 = 1.0 - gl_day;
+    // the sun
+    if (gl_sun.y > -0.04) {
+        let s: f32 = dot(d, gl_sun);
+        if (s > 0.99965) { return lit(C_FROST, 100); }
+        if (s > 0.996 && gl_day > 0.2) { if ((s - 0.996) * 275.0 > dither(x, y)) { return lit(C_SAND, 100); } }
+    }
+    let mut c: i64 = sky_hue(dd, x, y);
+    let mut b: f32 = sky_lvl(dd);
+    if (d.y > 0.0) {
+        // the moon, with a bite out of it
+        if (nt > 0.4 && gl_moon.y > 0.0) {
+            let m: f32 = dot(d, gl_moon);
+            if (m > 0.9996) {
+                let bite: f32 = dot(d, normalize(gl_moon + vec3(0.03, 0.012, 0.0)));
+                if (bite < 0.9996) { return lit(C_FROST, 88); }
+            }
+        }
+        // stars
+        if (nt > 0.45 && d.y > 0.02) {
+            let hh: i64 = (floor(d.x * 70.0) as i64 * 7919 + floor(d.y * 70.0) as i64 * 104729 + floor(d.z * 70.0) as i64 * 15485863) & 1023;
+            if (hh < 5) { c = C_FROST; b = 36.0 + 40.0 * nt * (hh % 3 == 0 ? 1.0 : 0.6); }
+        }
+        // clouds: drifting, lit from the side of the sun, dark at night
+        if (gl_light == 0 && d.y > 0.05) {
+            let k: f32 = 1.0 / (d.y + 0.3);
+            let wind: f32 = (frame() % 20000) as f32 * 0.0006;
+            let px: f32 = d.x * k * 1.7 + wind;
+            let pz: f32 = d.z * k * 1.7;
+            let n: f32 = gl_noise(px, pz) * 0.62 + gl_noise(px * 2.3 + 7.0, pz * 2.3) * 0.38;
+            let dens: f32 = (n - (1.0 - gl_cloud)) * 4.5 * (1.0 - gl_step(0.4, 1.0, 1.0 / (k * 3.0 + 0.001)) * 0.0);
+            if (dens > dither(x, y) * 0.6) {
+                // the edge facing the sun is the brightest
+                let n2: f32 = gl_noise(px + gl_sx * 0.15, pz + gl_sz * 0.15) * 0.62 + gl_noise((px + gl_sx * 0.15) * 2.3 + 7.0, (pz + gl_sz * 0.15) * 2.3) * 0.38;
+                let rim: f32 = n2 < n ? 1.0 : 0.0;
+                c = (rim > 0.5 && gl_day > 0.3) ? C_FROST : (gl_day > 0.3 ? C_MIST : C_FOG);
+                if (gl_dusk > 0.3 && rim > 0.5 && dens > 0.5) { c = C_SAND; }
+                b = (28.0 + 66.0 * gl_day) * (0.8 + 0.2 * rim);
+                if (gl_dusk > 0.3) { b = max(b, 52.0); }
+            }
+        }
+        // the great flame, seen from afar: a warm haze round it at night
+        if (gl_fon > 0.0) {
+            let f: f32 = dot(d, gl_fl);
+            if (f > 0.9985 && nt > 0.3) { if ((f - 0.9985) * 400.0 * nt > dither(x, y)) { c = C_EMBER; b = 70.0; } }
+        }
+    }
+    return lit(c, clamp(b, 6.0, 100.0) as i64);
+}
+
+// ---- the land ----
+// the warm colour a lamp's light turns a surface into (ordered dither, the more light the more of it)
+fn warmed(c: i64) -> i64 {
+    if (c == C_MOSS || c == C_LICHEN) { return c == C_MOSS ? C_TIMBER : C_SAND; }
+    if (c == C_SLATE || c == C_FOG) { return C_TIMBER; }
+    if (c == C_MIST || c == C_FROST) { return C_SAND; }
+    if (c == C_NIGHT || c == C_DUSK) { return C_CINDER; }
+    return c;
+}
+
+// 1 where a block is in the way of light and air, 0 where it is not (water and air are not)
+fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
+    let id: i64 = vox[x, y, z] as i64;
+    if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
+    return 1.0;
+}
+// the shade in a face's corners and along its creases: how much of the three cells beside the face's own air cell are blocks, blended as the light is
+fn gl_corner(h: Hit) -> f32 {
+    let px: i64 = h.x + h.out.x as i64;
+    let py: i64 = h.y + h.out.y as i64;
+    let pz: i64 = h.z + h.out.z as i64;
+    let mut ax: i64 = 1; let mut ay: i64 = 0; let mut az: i64 = 0;
+    let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 1;
+    let mut fa: f32 = h.u; let mut fb: f32 = h.v;
+    if (h.side == 1) { ax = 0; az = 1; bz = 0; by = 1; fb = 1.0 - h.v; }
+    else if (h.side == 2) { by = 1; bz = 0; fb = 1.0 - h.v; }
+    let da: i64 = fa < 0.5 ? 0 - 1 : 1;
+    let db: i64 = fb < 0.5 ? 0 - 1 : 1;
+    let a: f32 = gl_solid(px + da * ax, py + da * ay, pz + da * az);
+    let b: f32 = gl_solid(px + db * bx, py + db * by, pz + db * bz);
+    let mut c: f32 = gl_solid(px + da * ax + db * bx, py + da * ay + db * by, pz + da * az + db * bz);
+    if (a > 0.5 && b > 0.5) { c = 1.0; }
+    let wa: f32 = abs(fa - 0.5);
+    let wb: f32 = abs(fb - 0.5);
+    return a * wa * (1.0 - wb) + b * (1.0 - wa) * wb + c * wa * wb;
+}
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    if (gl_warm != 0) { return lit(C_NIGHT, 100); }
+    let eye: vec3 = vox_pos();
+    let d: vec3 = vox_ray(x, y);
+    let h: Hit = walk(vox, eye, d, gl_reach);
+    if (h.id == 0) { return -1; }
+    // everything the hit needs, before the next walk
+    let dep: f32 = vox_depth(h);
+    let col0: i64 = vox_paint(h);
+    let kind: i64 = vox_kind(h);
+    let sk: f32 = vox_glow_sky(h);
+    let lp: f32 = vox_glow_lamp(h);
+    let n: vec3 = h.out;
+    let side: i64 = h.side;
+    let t: f32 = frame() as f32 * 0.0167;
+    let wet: bool = (kind & 1) != 0;
+    let plain: bool = gl_light != 0;
+    let mut col: i64 = col0;
+    let mut b: f32 = 0.0;
+    let mut ripple: f32 = 0.0;
+    // the fog, which begins late
+    let fogf: f32 = clamp((h.far - gl_reach * 0.64) / (gl_reach * 0.36), 0.0, 1.0);
+    if ((kind & 2) != 0) {
+        // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
+        b = 1.0;
+        if (fogf * (1.0 - 0.8 * (1.0 - gl_day)) > dither(x, y) + 0.001) { return deep(fog_c(d, x, y), fog_b(d), dep); }
+    } else {
+        let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
+        // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
+        let corner: f32 = plain ? 0.0 : gl_corner(h);
+        let ao: f32 = 1.0 - 0.62 * corner;
+        let amb: f32 = sk * (0.12 + 0.36 * gl_day) * face * ao;
+        let lamp0: f32 = lp * lp * 0.45 + lp * 0.55 * lp * lp;
+        let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
+        let lamp: f32 = lamp0 * 0.95 * flick * (0.78 + 0.22 * ao);
+        // the lantern you carry
+        let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
+        let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
+        // the sun: only where nothing stands between the point and the sun
+        let mut sun: f32 = 0.0;
+        let facing: f32 = max(dot(n, gl_sun), 0.0);
+        if (gl_sunk > 0.01 && facing > 0.02) {
+            let mut seen: f32 = 1.0;
+            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, 30.0); seen = s.id == 0 ? 1.0 : 0.0; }
+            else { seen = 0.0; }
+            sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
+        }
+        b = 0.075 + amb + lamp + carried + sun * 0.66;
+        // lamp light is warm: the colours near a light turn toward gold
+        let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
+        if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dither(x, y)) { col = warmed(col); }
+        if (wet) {
+            // water: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
+            let ax: f32 = h.at.x;
+            let az: f32 = h.at.z;
+            ripple = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+            col = ripple > 0.62 ? C_MIST : C_TIDE;
+            b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
+            let nx: f32 = ripple * 0.05;
+            if (gl_sunk > 0.05 && side == 0) {
+                let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
+                let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
+                if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+            }
+            let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
+            if (low * low * 1.2 > dither(x, y) + 0.2) { return deep(fog_c(d, x, y), fog_b(d), dep); }
+        }
+        b = clamp(b, 0.07, 1.0);
+    }
+    // the block you point at: an outline, and the cracks as you dig
+    if (h.x == gl_mx && h.y == gl_my && h.z == gl_mz) {
+        if (h.u < 0.06 || h.u > 0.94 || h.v < 0.06 || h.v > 0.94) { return deep(C_OUTLINE, 100, dep); }
+        if (gl_crack > 0) {
+            let tx: i64 = min((h.u * 8.0) as i64, 7);
+            let ty: i64 = min((h.v * 8.0) as i64, 7);
+            if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return deep(C_VOID, 100, dep); }
+        }
+    }
+    // fog: far blocks go into the sky's own colour with the ordered dither of an old game
+    if (fogf > 0.0) {
+        if (fogf > dither(x, y) + 0.04) { return deep(fog_c(d, x, y), fog_b(d), dep); }
+        b = b * (1.0 - fogf * 0.35) + fogf * 0.12;
+    }
+    return deep(col, clamp(b * 100.0, 6.0, 100.0) as i64, dep);
+}
+// --- end import: gpu.ember ---
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
 fn reset_run() {
@@ -7436,7 +7797,7 @@ fn tick() {
                 if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
             }
         } else if (g_lt == 2) {
-            if (vox_relight() != 0) {
+            if (vox_relight() != 0 && gl_ready()) {
                 g_smoke_y = (top_cell(110, 86, 44) + 1) * 256;
                 g_mode = M_TITLE;
                 g_mt = 0;
@@ -7445,6 +7806,7 @@ fn tick() {
             }
         }
         draw_loading();
+        gl_loading();
         return;
     }
     if (g_mode == M_TITLE) {

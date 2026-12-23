@@ -70,16 +70,19 @@ fn check_under() {
 // the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
 fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
+    gl_decide();
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
     vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
+    if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+    if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
     vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
     set_sky();
-    vox_draw();
+    if (gl_on != 0) { shade(sky); shade(land); } else { vox_draw(); }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
