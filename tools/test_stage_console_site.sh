@@ -35,7 +35,7 @@ fake_site forms '<link href="c.css" rel="stylesheet">
 <script defer src='"'"'b.js'"'"'></script>
 <link rel="icon" href="a.js">
 <script src="https://example.com/x.js"></script>'
-expect forms pass 'stamped 5 script/style references'
+expect forms pass 'stamped 6 script/style references'   # five of the page and the install offer (tools/pwa/pwa_install.js)
 stamp=$(sed -n 's/.*name="ember-build" content="\([0-9a-f]*\)".*/\1/p' "$work/forms/out/index.html")
 for ref in 'href="c.css?v=' 'href="e.js?v=' 'href="d.css?v=' 'src="a.js?v=' 'src="b.js?v='; do
   grep -q "$ref$stamp\"" "$work/forms/out/index.html" || { echo "FAIL forms: $ref$stamp not in the staged index.html"; failures=$((failures + 1)); }
