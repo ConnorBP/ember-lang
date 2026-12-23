@@ -71,8 +71,24 @@ function snap(M, rc) {
   const sv = M._ec_saves() >> 2;
   const stats = [];
   for (const k of [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]) stats.push(M._ec_stat(k));
+  // what a GPU host reads of the `shade` calls of this tick: each call's rectangle, camera, light, palette, uniform words and picture
+  // snapshots, and the live bytes of every u8 array a shader reads (the globals the cart holds now)
+  let gpu = '-';
+  if (typeof M._ec_shade_count === 'function' && M._ec_shade_count() > 0) {
+    const parts = [];
+    for (let i = 0; i < M._ec_shade_count(); i++) {
+      const info = []; for (let w = 0; w <= 13; w++) info.push(M._ec_shade_info(i, w));
+      const up = M._ec_shade_uniforms(i), un = info[13];
+      const sf = M._ec_shade_snap_fb(i), sl = M._ec_shade_snap_lp(i);
+      parts.push(info.join(',') + ':' + (un ? md5(Buffer.from(M.HEAPU8.buffer, M.HEAPU8.byteOffset + up, un * 4)) : '-') + ':' + (sf ? md5(M.HEAPU8.subarray(sf, sf + 23040)) : '-') + ':' + (sl ? md5(M.HEAPU8.subarray(sl, sl + 23040)) : '-'));
+    }
+    for (let k = 0; k < M._ec_shader_count(); k++) for (let a = 0; a < M._ec_shader_array_count(k); a++) {
+      const d = M._ec_shader_array_data(k, a); parts.push('a' + k + '.' + a + ':' + (d ? md5(M.HEAPU8.subarray(d, d + M._ec_shader_array_len(k, a))) : '-'));
+    }
+    gpu = md5(Buffer.from(parts.join('|')));
+  }
   return {
-    rc, fb: md5(M.HEAPU8.subarray(fb, fb + 23040)), disp: md5(d), lp,
+    gpu, rc, fb: md5(M.HEAPU8.subarray(fb, fb + 23040)), disp: md5(d), lp,
     audio: n + ':' + M._ec_audio_music() + ':' + md5(Buffer.from(M.HEAP32.buffer, M.HEAP32.byteOffset + ap * 4, n * 5 * 4)),
     saves: md5(Buffer.from(M.HEAP32.buffer, M.HEAP32.byteOffset + sv * 4, M._ec_save_count() * 4)) + ':' + M._ec_saves_dirty(),
     log: md5(Buffer.from(M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()))),
@@ -148,7 +164,7 @@ const LIMITS = {
   const make = require(modulePath);
   const A = await make(), B = await make();
   if (mutant) B.ecwMutant = mutant;
-  const all = carts();
+  const all = carts().filter((c) => !process.env.CART_ONLY || new RegExp(process.env.CART_ONLY).test(c.name));   // CART_ONLY=regex: a development filter (the gate sets nothing)
   console.log('cart_wasm_test: ' + all.length + ' carts' + (quick ? ' (quick)' : '') + ', module ' + path.basename(modulePath));
   if (typeof B._ec_wasm_step !== 'function') { console.log('cart_wasm_test: SKIP (this module has no compiled back end)'); process.exit(0); }
   const nTicks = ticksArg || (quick ? 60 : 400), nLow = quick ? 40 : 200;
@@ -176,6 +192,16 @@ const LIMITS = {
       compareRuns(c.name + '/' + lname, ra, rb);
       stats.runs++; stats.traps += ra.filter((r) => r.rc === 1).length;
       if (lname === 'default') base = ra;
+    }
+    if (c.kind === 'example' && typeof A._ec_shade_host === 'function') {   // the GPU host's view: the cart draws no shader pixels itself, the calls are handed over
+      const nG = quick ? 40 : 160;
+      A._ec_shade_host(1); B._ec_shade_host(1);
+      fresh(A, 1, LIMITS.default); load(A, c.src, 1); const ga = run(A, nG);
+      fresh(B, 0, LIMITS.default); load(B, c.src, 1); B._ec_wasm_step(-1); const gb = run(B, nG, null, 0, () => { B._ec_wasm_step(-1); });
+      A._ec_shade_host(0); B._ec_shade_host(0);
+      check(ga.some((r) => r.gpu && r.gpu !== '-'), c.name + ': the cart made no shade calls: the GPU view tests nothing');
+      check(backendOf(B) === 3, c.name + '/gpu: not on WebAssembly');
+      compareRuns(c.name + '/gpu', ga, gb);
     }
     console.log('  ' + c.name.padEnd(24) + (B._ec_wasm_stat(0) === 3 ? 'compiled' : 'interpreter') + '  ' + (Date.now() - t0) + ' ms');
   }
