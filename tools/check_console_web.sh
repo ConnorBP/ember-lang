@@ -191,6 +191,9 @@ wave1_music_wasm_and_fast() {
   # the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
   node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; sub_rc=1; }
   grep -q '^pwa_site_test: PASS' "$LOGDIR/pwa_site.log" || { tail -20 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test printed no PASS line"; sub_rc=1; }
+  # pwa_install_test: the rules of the offer to install the app (which browser can do what, installed already, how long "not now" lasts)
+  node "$ROOT/console/tests/pwa_install_test.cjs" "$ROOT" > "$LOGDIR/pwa_install.log" 2>&1 || { tail -40 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test failed"; sub_rc=1; }
+  grep -q '^pwa_install_test: PASS' "$LOGDIR/pwa_install.log" || { tail -20 "$LOGDIR/pwa_install.log"; echo "::error::pwa_install_test printed no PASS line"; sub_rc=1; }
   # cart_market_test: Market API, Ed25519 signing, static index, Pages Function adapter, server.cjs security, and WASM EP.CartMarket integration
   node "$ROOT/console/tests/cart_market_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_market.log" 2>&1 || { tail -40 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test failed"; sub_rc=1; }
   grep -q '^cart_market_test: PASS$' "$LOGDIR/cart_market.log" || { tail -20 "$LOGDIR/cart_market.log"; echo "::error::cart_market_test printed no PASS line"; sub_rc=1; }
@@ -521,7 +524,7 @@ wave2_mod_wasm2js() {
 # pull request, and together they take longer than Cloudflare gives a build (a build of 2026-12-23 ran into its 20 minutes).
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|leaderboard_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"
