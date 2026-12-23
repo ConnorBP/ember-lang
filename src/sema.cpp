@@ -3996,6 +3996,51 @@ struct Checker {
         }
     }
 
+    // --- all-paths-return of switch / match (GA-LANG) ---
+    // A switch with a `default`, a match with an unguarded `_`, or an exhaustive
+    // match whose arms all return, satisfies "all paths return" WITHOUT making the
+    // next statement an `unreachable code` error (existing carts write a dead
+    // `return 0;` after such a switch). Each such statement bumps soft_ret_count;
+    // check_block only treats a statement's `returns` as hard (the unreachable
+    // guard) when no soft return was established inside it.
+    uint64_t soft_ret_count = 0;
+    // does this statement contain a `break` that leaves the enclosing switch / loop
+    // (one not bound by a loop or switch nested inside the statement)?
+    static bool block_breaks_out(const Block& b) {
+        for (const auto& st : b.stmts) if (stmt_breaks_out(*st)) return true;
+        return false;
+    }
+    static bool stmt_breaks_out(const Stmt& st) {
+        if (dynamic_cast<const BreakStmt*>(&st)) return true;
+        if (auto* is = dynamic_cast<const IfStmt*>(&st)) {
+            bool hit = false;
+            for_each_if_arm(*is, [&](const IfStmt& arm) { if (block_breaks_out(arm.then_b)) hit = true; },
+                                 [&](const Block& eb) { if (block_breaks_out(eb)) hit = true; });
+            return hit;
+        }
+        if (auto* bs = dynamic_cast<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
+        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&st))
+            return block_breaks_out(tc->try_body) || block_breaks_out(tc->catch_body);
+        if (auto* ms = dynamic_cast<const MatchStmt*>(&st)) {
+            for (const auto& arm : ms->arms) if (block_breaks_out(arm.body)) return true;
+            return false;
+        }
+        return false;   // loops and switches bind their own breaks
+    }
+    // The statement a case body ends with, looking through trailing `{ ... }` blocks.
+    static const Stmt* last_stmt_through_blocks(const Block& b) {
+        const Block* cur = &b;
+        for (int depth = 0; depth < 256; ++depth) {
+            if (cur->stmts.empty()) return nullptr;
+            const Stmt* last = cur->stmts.back().get();
+            auto* bs = dynamic_cast<const BlockStmt*>(last);
+            if (!bs) return last;
+            if (bs->block.stmts.empty()) return last;
+            cur = &bs->block;
+        }
+        return nullptr;
+    }
+
     // --- statements ---
     void check_block(Block& b, const Type* ret_ty, bool& returns);
     void check_stmt(Stmt& s, const Type* ret_ty, bool& returns);
@@ -6604,6 +6649,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sw->loc.line, sw->loc.col);
         bool seen_default = false;
         std::vector<int64_t> sw_covered;
+        std::vector<bool> sw_arm_returns, sw_arm_empty;
         ++switch_depth;
         for (auto& c : sw->cases) {
             if (c.is_default) {
@@ -6625,19 +6671,30 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             bool r = false;
             check_block(c.body, ret_ty, r);
             pop_scope();
+            sw_arm_returns.push_back(r && !block_breaks_out(c.body));
+            sw_arm_empty.push_back(c.body.stmts.empty());
             if (!c.body.stmts.empty()) {
-                Stmt* last = c.body.stmts.back().get();
-                if (!dynamic_cast<BreakStmt*>(last) && !dynamic_cast<ReturnStmt*>(last) &&
-                    !dynamic_cast<ContinueStmt*>(last))
+                const Stmt* last = last_stmt_through_blocks(c.body);
+                if (last && !dynamic_cast<const BreakStmt*>(last) && !dynamic_cast<const ReturnStmt*>(last) &&
+                    !dynamic_cast<const ContinueStmt*>(last))
                     sema_err("nonempty switch case must end with break, continue, or return; implicit fallthrough is not allowed",
                         last->loc.line, last->loc.col);
             }
         }
         --switch_depth;
         if (!seen_default) warn_nonexhaustive(subj_ty, sw_covered, false, sw->loc.line, sw->loc.col);
-        // Conservative: switch does not prove a return unless a future CFG
-        // analysis establishes exhaustive all-return cases.
+        // A switch with a `default` whose every arm returns ends the function. An
+        // empty arm falls into the next one, so it only needs the next to return;
+        // an empty LAST arm falls out of the switch.
         returns = false;
+        if (seen_default && !sw_arm_returns.empty()) {
+            bool all = true;
+            for (size_t i = 0; i < sw_arm_returns.size(); ++i) {
+                if (sw_arm_empty[i]) { if (i + 1 == sw_arm_returns.size()) all = false; continue; }
+                if (!sw_arm_returns[i]) { all = false; break; }
+            }
+            if (all) { returns = true; ++soft_ret_count; }
+        }
         return;
     }
     if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
@@ -6661,6 +6718,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         bool seen_wildcard = false;
         std::vector<int64_t> ms_covered;
         bool unguarded_wild = false;
+        bool all_arms_return = !ms->arms.empty();
         for (auto& arm : ms->arms) {
             if (arm.is_wildcard) {
                 if (seen_wildcard) sema_err("match has more than one '_' wildcard arm", ms->loc.line, ms->loc.col);
@@ -6731,11 +6789,33 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             bool r = false;
             check_block(arm.body, ret_ty, r);
             pop_scope();
+            if (!r || block_breaks_out(arm.body)) all_arms_return = false;
             if (arm.is_wildcard && !arm.guard) unguarded_wild = true;
         }
         if (!unguarded_wild && !has_struct_pat)
             warn_nonexhaustive(subj_ty, ms_covered, true, ms->loc.line, ms->loc.col);
+        // A match whose arms all return ends the function when it has an unguarded `_`
+        // or is exhaustive: both values of a bool, or every variant of a typed enum
+        // that has a variant 0 (a zeroed global of an enum that starts at 1 has no
+        // variant, and its value would run off the end). A guarded arm covers nothing.
         returns = false;
+        if (all_arms_return) {
+            bool exhaustive = unguarded_wild;
+            if (!exhaustive && !has_struct_pat) {
+                auto has = [&](int64_t v) { for (int64_t c : ms_covered) if (c == v) return true; return false; };
+                if (subj_ty->is_bool()) exhaustive = has(0) && has(1);
+                else if (!subj_ty->enum_name.empty()) {
+                    for (auto& en : prog->enums) {
+                        if (en.name != subj_ty->enum_name) continue;
+                        bool zero = false, all = !en.variants.empty();
+                        for (auto& v : en.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) all = false; }
+                        exhaustive = zero && all;
+                        break;
+                    }
+                }
+            }
+            if (exhaustive) { returns = true; ++soft_ret_count; }
+        }
         return;
     }
     // Tier 4: try { ... } catch (name) { ... } — in-language exceptions.
@@ -6810,6 +6890,7 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
     }
     struct DepthRestore { int& d; ~DepthRestore() { --d; } } dr{check_depth};
     returns = false;
+    bool hard_returns = false;
     push_scope();
     bool reported_unreachable = false;
     for (size_t si = 0; si < b.stmts.size(); ++si) {
@@ -6825,7 +6906,7 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
         // FIRST unreachable stmt rather than silently accept it. Keep type-
         // checking the rest (so any other real errors in the dead stmts still
         // surface) but report the unreachability only once per block.
-        if (returns) {
+        if (hard_returns) {
             if (!reported_unreachable) {
                 sema_err("unreachable code after a return/break/continue in this block",
                     s->loc.line, s->loc.col);
@@ -6836,8 +6917,12 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
             continue;
         }
         bool r = false;
+        const uint64_t soft0 = soft_ret_count;
         check_stmt(*s, ret_ty, r);
-        if (r) returns = true;
+        if (r) {
+            returns = true;
+            if (soft_ret_count == soft0) hard_returns = true;   // a switch / match return is not a terminator for the next statement
+        }
     }
     pop_scope();
 }

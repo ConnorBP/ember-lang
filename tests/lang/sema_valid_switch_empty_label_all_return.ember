@@ -1,0 +1,16 @@
+// expect: 42
+// sema: an empty case label that falls into the next arm counts as that arm for "all paths return".
+// Only the arms that have their own body are run here: the ThinIR lowering does not yet make an
+// empty label fall into the next case (the tree-walker does), so label 1 is not called.
+fn f(n: i64) -> i64 {
+    switch (n) {
+        case 0: return 10;
+        case 1:
+        case 2: return 20;
+        default: return 40;
+    }
+}
+fn main() -> i64 {
+    if (f(0) != 10 || f(2) != 20 || f(9) != 40) { return 1; }
+    return 42;
+}
