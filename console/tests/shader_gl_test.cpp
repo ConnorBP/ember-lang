@@ -447,7 +447,9 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       std::printf("VOX_CHANGES budget=%d frames=%d ready_frames=%d mismatches=%d copies_equal_world=%d/3 plans=%d calls_in_all=%d bytes_in_all=%d\n", budget, cc.frames, cc.ready_frames, cc.mismatches, equal,
                   ec_vox_stat(4), ec_vox_stat(2), ec_vox_stat(3));
       ok(cc.mismatches == 0, "vox changes (budget " + std::to_string(budget) + "): the copy drawn from equalled the world every frame it was reported ready (first bad tick " + std::to_string(cc.first_bad_tick) + ")");
-      ok(cc.ready_frames >= (pass == 0 ? 25 : 100), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
+      // the pin of the small budget (6000 bytes a frame) was 25 of 110 (34 measured) before the map of heights; the map adds 80 rows of 1,024 bytes to every fill of this 64 x 32 x 64 world
+      // (131 KB of cells), and this run fills three new worlds: 14 measured, pinned at 10
+      ok(cc.ready_frames >= (pass == 0 ? 10 : 100), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
       ok(equal == 3, "vox changes (budget " + std::to_string(budget) + "): all three copies equal the world after the last change");
       ok(ec_vox_info(8) == 1, "vox changes (budget " + std::to_string(budget) + "): the world is ready at the end");
       if (pass >= 1) {

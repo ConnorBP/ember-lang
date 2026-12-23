@@ -419,7 +419,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
-    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
+    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr}, *C = nullptr;
     if (!walk_ctx(C, store, S)) return;
     reach = std::min(reach, 1.0e5f);
     if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach)) return;
@@ -435,7 +435,7 @@ float clear(float fx, float fy, float fz, float dx, float dy, float dz, float re
     reach = std::min(reach, 1.0e5f);
     if (!(numbers_ok(fx, fy, fz, dx, dy, dz, reach) && dy > 0.0f)) return 0.0f;
     const State& S = state();
-    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
+    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr}, *C = nullptr;
     if (!walk_ctx(C, store, S)) return 1.0f;
     const int cx = ifl(fx), cz = ifl(fz);
     if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return 1.0f;
