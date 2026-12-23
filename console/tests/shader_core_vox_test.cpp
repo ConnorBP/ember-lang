@@ -272,6 +272,40 @@ void walk_vs_ref(int n, Counts& c, const char* tag, bool show = true) {
   }
 }
 
+// Cairnlight's own island: the cart is loaded and run until its world is made and lit
+bool load_island(const std::string& repo) {
+  std::string path = repo + "/console/carts/cairnlight.ember", src;
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) { std::fprintf(stderr, "cannot read %s\n", path.c_str()); return false; }
+  char buf[65536]; size_t n;
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) src.append(buf, n);
+  std::fclose(f);
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  if (!ec_load(int(src.size()), 1)) { std::fprintf(stderr, "cairnlight does not load: %.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
+  for (int t = 0; t < 3000; ++t) {
+    ec_tick(0);
+    if (vox::state().cells && vox::lit() && t > 60) return true;
+  }
+  std::fprintf(stderr, "cairnlight made no lit world in 3000 ticks\n");
+  return false;
+}
+
+void island_tests(const std::string& repo) {
+  if (repo.empty()) { std::printf("  (no --repo: the island is skipped)\n"); return; }
+  ok(load_island(repo), "Cairnlight's island is made");
+  const vox::State& S = vox::state();
+  if (!S.cells) return;
+  ok(map_is_live(), "the map of Cairnlight's island");
+  Counts c;
+  walk_vs_ref(400000, c, "island");
+  std::printf("  island %dx%dx%d: %ld rays, %ld hit, %ld differ (and %ld through an edge), %ld climbing rays with %ld clear differences\n", S.sx, S.sy, S.sz, c.rays, c.hits, c.diff, c.ties, c.clear_rays, c.clear_diff);
+  ok(c.diff == 0, "the island: the new walk equals the old one");
+  ok(c.clear_diff == 0, "the island: vox_clear equals walk(...).id == 0");
+  ok(c.hits > c.rays / 20, "the island: the rays hit things");
+}
+
 void walk_tests(const std::string& repo) {
   (void)repo;
   struct W { int sx, sy, sz, variant, rays; };
@@ -506,6 +540,7 @@ int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
   walk_tests(repo);
+  island_tests(repo);
   light_tests();
   map_tests();
   if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }

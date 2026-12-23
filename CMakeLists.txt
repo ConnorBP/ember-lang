@@ -3451,7 +3451,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(shader_core_vox_test console/tests/shader_core_vox_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_vox_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(shader_core_vox_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
-            add_test(NAME shader_core_vox COMMAND shader_core_vox_test)
+            add_test(NAME shader_core_vox COMMAND shader_core_vox_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_core_vox PROPERTIES TIMEOUT 600)
             # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
             add_executable(shader_gl_test console/tests/shader_gl_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
