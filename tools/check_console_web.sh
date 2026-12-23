@@ -181,6 +181,9 @@ wave1_music_wasm_and_fast() {
   # stick_input_test: the deadzone vectors, the fake gamepad, the key sticks and mouse look, _ec_tick_ex in the frame loop; node only
   node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { tail -40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
   grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { tail -20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
+  # web_pad_caps_test: what pad_caps() says on the web (pads, keyboard, mouse, touch); node only
+  node "$ROOT/console/tests/web_pad_caps_test.cjs" "$ROOT" > "$LOGDIR/web_pad_caps.log" 2>&1 || { tail -40 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test failed"; sub_rc=1; }
+  grep -q '^PASS web_pad_caps_test' "$LOGDIR/web_pad_caps.log" || { tail -20 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test printed no PASS line"; sub_rc=1; }
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }

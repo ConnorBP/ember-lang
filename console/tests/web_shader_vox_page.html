@@ -37,6 +37,7 @@
       if (!load(src, ticks)) return null;
       const calls = EPS.frame(M, pipe, state);
       ok(!state.error, 'compiles: ' + state.error);
+      if (!gpuPic.told) { gpuPic.told = 1; const g = M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)); say('INFO the generated shader reads the map: u_vh ' + g.includes('u_vh') + ', u_vt ' + g.includes('u_vt') + ', fused main (u_fuse) ' + g.includes('u_fuse')); }
       const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
       pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
       const r = pipe.readBack();
@@ -104,16 +105,31 @@
       let not4 = 0; for (let i = 0; i < H.length; i++) if (H[i] !== 4) not4++;
       ok(not4 === 0, 'a rectangle drawn after the sprites covers them (' + not4 + ' pixels not colour 4)');
     }
+    // the map of heights and its tops of a copy as the GPU holds them, against the core's live ones (null when the module has no map)
+    // a copy owes only the map rows a walk can read (the core says so): the columns' rows 0 .. sx - 1 and the groups' rows 256 .. 256 + (sx + 3) / 4 - 1
+    const mapEq = (c) => {
+      if (typeof M._ec_vox_heights !== 'function') return null;
+      const h = pipe.readVhCopy(c), t = M._ec_vox_tops ? pipe.readVtCopy(c) : null, hp = M._ec_vox_heights(), tp = M._ec_vox_tops ? M._ec_vox_tops() : 0;
+      if (!h) return false;
+      const sx = M._ec_vox_info(1), gx = (sx + 3) >> 2;
+      for (const [r0, r1] of [[0, sx], [256, 256 + gx]]) {
+        for (let i = r0 * 1024; i < r1 * 1024; i++) if (h[i] !== M.HEAPU8[hp + i]) return false;
+        if (t) for (let i = r0 * 256; i < r1 * 256; i++) if (t[i] !== M.HEAPU8[tp + i]) return false;
+      }
+      return true;
+    };
+    const HAS_MAP = typeof M._ec_vox_heights === 'function';
+    say('INFO the module ' + (HAS_MAP ? 'has' : 'has no') + ' map of heights');
     // 3. every kind of change reaches the GPU: the copy drawn from equals the world, byte for byte
     {
       const src = await get('changes.ember');
       for (let pass = 0; pass < 2; pass++) {
-        EPS.voxBudget = pass === 0 ? 6000 : (1 << 30);
+        EPS.voxBudget = pass === 0 ? 16000 : (1 << 30);   // was 6000 (34 ready frames) before the map, which adds 1,280 bytes for each row the world's width and its groups need
         pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
         M._ec_shade_host(1);
         load(src, 0);
         M._ec_vox_gpu_reset();
-        let mism = 0, ready = 0, first = -1, stale = 0, before = null;
+        let mism = 0, ready = 0, first = -1, stale = 0, before = null, mapMism = 0, mapFirst = -1;
         for (let t = 1; t <= 110; t++) {
           if (t === 20) { const cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048; before = M.HEAPU8.slice(cp, cp + nb); }
           M._ec_tick(0);
@@ -126,6 +142,7 @@
             let bad = !copy || copy.length !== nb;
             for (let i = 0; !bad && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) bad = true;
             if (bad) { mism++; if (first < 0) first = t; }
+            if (HAS_MAP && mapEq(M._ec_vox_info(7)) !== true) { mapMism++; if (mapFirst < 0) mapFirst = t; }
             if (pass === 1 && t >= 20 && t < 28 && before && copy && copy.length === before.length) {
               let d = false; for (let i = 0; i < before.length && !d; i++) if (copy[i] !== before[i]) d = true;
               if (d) stale++;
@@ -134,21 +151,43 @@
         }
         const usedBudget = EPS.voxBudget;
         EPS.voxBudget = 1 << 30;
-        let eq = 0;
+        let eq = 0, eqMap = 0;
         for (let k = 0; k < 6; k++) { const calls = EPS.frame(M, pipe, state); const fp = M._ec_framebuffer(); pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away }); }
         for (let c = 0; c < 3; c++) {
           const copy = pipe.readVoxCopy(c), cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048;
           let same = !!copy && copy.length === nb;
           for (let i = 0; same && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) same = false;
           if (same) eq++;
+          if (mapEq(c) !== false) eqMap++;
         }
-        say('VOX_CHANGES_WEB budget=' + usedBudget + ' pass=' + pass + ' ready_frames=' + ready + ' mismatches=' + mism + ' copies_equal=' + eq + '/3 calls=' + pipe.voxStat().calls + ' bytes=' + pipe.voxStat().bytes);
+        say('VOX_CHANGES_WEB budget=' + usedBudget + ' pass=' + pass + ' ready_frames=' + ready + ' mismatches=' + mism + ' copies_equal=' + eq + '/3 maps_equal=' + (HAS_MAP ? eqMap : 'n/a') + '/3 map_mismatches=' + mapMism + ' calls=' + pipe.voxStat().calls + ' bytes=' + pipe.voxStat().bytes);
         ok(mism === 0, 'pass ' + pass + ': the copy drawn from equalled the world every frame it was ready (first bad tick ' + first + ')');
         ok(ready >= (pass === 0 ? 25 : 100), 'pass ' + pass + ': the world was ready on most frames (' + ready + ')');
         ok(eq === 3, 'pass ' + pass + ': all three copies equal the world at the end');
+        if (HAS_MAP) { ok(mapMism === 0, 'pass ' + pass + ': the map drawn from equalled the core\'s every frame the copy was ready (first bad tick ' + mapFirst + ')'); ok(eqMap === 3, 'pass ' + pass + ': all three maps equal the core\'s at the end'); }
         if (pass === 1) ok(stale > 0, 'control: the readback tells a copy that lacks a change (' + stale + ' frames)');
         M._ec_shade_host(0);
       }
+    }
+    // 3b. control: kind 2 forgotten for one copy. The core calls the copy ready, and the comparison must see that its map is not the core's
+    if (HAS_MAP) {
+      EPS.voxBudget = 1 << 30;
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1);
+      load(await get('changes.ember'), 0);
+      M._ec_vox_gpu_reset();
+      let seen = 0, kept = 0;
+      for (let t = 1; t <= 40; t++) {
+        M._ec_tick(0);
+        const calls = EPS.frame(M, pipe, state);
+        if (state.vox) { const n0 = state.vox.ops.length; state.vox.ops = state.vox.ops.filter((o) => !(o.kind === 2 && o.copy === 1)); kept += n0 - state.vox.ops.length; }
+        const fp = M._ec_framebuffer();
+        pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away });
+        if (t >= 30 && M._ec_vox_info(8) === 1 && mapEq(1) === false) seen++;
+      }
+      say('VOX_MAP_CONTROL web: kind 2 dropped for copy 1 (' + kept + ' ops): the comparison saw ' + seen + ' mismatching frames');
+      ok(kept > 0 && seen > 0, 'control: the comparison sees a map that lacks its upload (' + kept + ' ops dropped, ' + seen + ' frames)');
+      M._ec_shade_host(0);
     }
     // 4. both world sizes
     for (const big of [0, 1]) {
