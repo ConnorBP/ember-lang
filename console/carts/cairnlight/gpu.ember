@@ -294,12 +294,10 @@ fn hazed(c: i64) -> i64 {
     if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
     return C_MIST;
 }
-// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks; PLAIN looks at one:
-// m 1 or 3), packed as m * 64 + the ground's block id. The reads are independent of each other, so the chip issues them together; each costs about 0.45 ms on the handheld in a view of water.
-fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32, plain: bool) -> i64 {
+// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks), packed as m * 64 + the ground's block id. The reads are independent of each other, so the chip issues them together; each costs about 0.45 ms on the handheld in a view of water.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
     if (gl_floor(i1)) { return 64 + i1; }
-    if (plain) { return 192; }
     let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
     let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
     let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
@@ -417,7 +415,8 @@ fn land(x: f32, y: f32) -> i64 {
                     let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
                     let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
-                    let fl: i64 = water_floor(h.at, h.y, sx, sz, plain);
+                    // PLAIN reads nothing more: the half cell next to land is shallow (LICHEN), the rest deep
+                    let fl: i64 = plain ? (e < 0.5 ? 128 : 320) : water_floor(h.at, h.y, sx, sz);
                     let m: i64 = fl / 64;
                     let gc: i64 = ground_colour(fl % 64);
                     // the steps of the depth: the ground lighter and greener where it is shallow, darker and calmer where it is deep
