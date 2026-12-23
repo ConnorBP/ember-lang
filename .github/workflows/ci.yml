@@ -197,7 +197,8 @@ jobs:
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
   wasm:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 60 minutes: the console tests take 6 to 30 minutes depending on the machine; a docs PR was cut off at 30.
+    timeout-minutes: 60
     env:
       # Pinned: the emsdk tool and the SDK are both taken at this tag, and the
       # tag must resolve to EMSDK_COMMIT. Bump both deliberately (the acceptance

@@ -418,7 +418,7 @@ const RAGGED = [
   ['name_caps', 'tune Town\nchords 0\n', 'line 1: the name must be a lowercase letter then up to 23 letters, digits or _'],
   ['name_25', 'tune ' + 'a'.repeat(25) + '\nchords 0\n', 'line 1: the name must be a lowercase letter then up to 23 letters, digits or _'],
   ['no_tune_word', 'song a\nchords 0\n', "line 1: the first line must start with 'tune <name>'"],
-  ['unknown_header', 'tune a speed 5\nchords 0\n', 'line 1: unknown header word (use tps, key, mode, lead, glide)'],
+  ['unknown_header', 'tune a speed 5\nchords 0\n', 'line 1: unknown header word (use tps, key, mode, lead, bass, glide)'],
   ['lane_twice', 'tune a\nchords 0\nchords 1\n', 'line 3: chords is given twice'],
   ['lane_spaces', 'tune a\nlead 4... ....\nchords 0\n', 'line 2: lead needs one row with no spaces'],
   ['chords_9', 'tune a\nchords 012345601\n', 'line 2: chords needs 1 to 8 digits, one per bar'],
@@ -450,7 +450,7 @@ const TEMPLATES = [
   [9, 'line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)', 'tune a mode loud\n'],
   [10, 'line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15', 'tune a lead saw 0\n'],
   [10, 'line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15', 'tune a lead 4 8\n'],
-  [11, 'line 1: unknown header word (use tps, key, mode, lead, glide)', 'tune a bpm 90\n'],
+  [11, 'line 1: unknown header word (use tps, key, mode, lead, bass, glide)', 'tune a bpm 90\n'],
   [12, 'line 2: a line must start with lead, bass, arp, drums or chords', 'tune a\nmelody 1\n'],
   ...['lead', 'bass', 'arp', 'drums', 'chords'].map((l) => [13, 'line 3: ' + l + ' is given twice', 'tune a\n' + l + ' 0\n' + l + ' 0\n']),
   ...['lead', 'bass', 'arp', 'drums', 'chords'].map((l) => [14, 'line 2: ' + l + ' needs one row with no spaces', 'tune a\n' + l + ' 0 0\n']),
@@ -799,7 +799,7 @@ section('insert', () => {
       r = plan(src, 0, T, START);
       assert(r.ok && r.kase === 3 && r.msg === UNSAFE, cart + ': with its own music the insert takes case 3 and says so: ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
       for (const b of M.findBlocks(src).slice().reverse()) src = src.slice(0, b.start) + src.slice(b.end);
-      src = src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+      src = src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck|lane|filter|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
     }
     r = plan(src, 0, T, START);
     assert(r.ok && r.kase === 2, cart + ': ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
@@ -1388,6 +1388,7 @@ function makeRunner(M2) {
       for (let i = 0; i < n; i++) a.push(Array.from(M2.HEAP32.slice(p + i * 5, p + i * 5 + 5)).join(','));
       return { cart: a.slice(0, m), music: a.slice(m), count: n, split: m };
     },
+    filters() { const p = M2._ec_audio_filters() >> 2; return Array.from(M2.HEAP32.slice(p, p + 24)); },
     // the log since the last call, as lines, and then cleared
     takeLog() { const n = M2._ec_log_len(); if (n <= 0) return []; const t = M2.UTF8ToString(M2._ec_log_ptr(), n); M2._ec_log_clear(); return t.split('\n').filter((l) => l.length); },
     diagNow() { return parseDiag(M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len())); },
@@ -1519,6 +1520,68 @@ async function moduleSections(modPath) {
     }
     assert(slides > 20 && holds > 20, 'the run plays slides (' + slides + ') and holds (' + holds + ')');
     return '(760 ticks equal through lane, transpose, pause, tempo, vary, section, cue, queue, stop; ' + slides + ' SLIDE and ' + holds + ' HOLD records)';
+  });
+
+  // ---- plan_FILTER_LAB 6.1: filter lines, the bass wave, lane bits, music_filter: core against the twin and its model ----
+  await asection(tag('filters_dynamic'), async () => {
+    assert(typeof M2._ec_audio_filters === 'function', 'the module has no _ec_audio_filters export');
+    const rows = 'lead   0.2.4.2.0.2.4.7.\nbass   r.r.t.r.r.f.r.o.\narp    2...............\ndrums  5.5.5.5.5.5.5.5.\nchords 0\n';
+    const mainText =
+      'tune fm tps 5 key A mode minor lead saw 7 bass saw 9\nfallback square 6\n' +
+      'filter lead howl cut 1800 res 6 env 8 dec 220 key 6\nfilter bass squelch cut 300 res 11 env 10 dec 160 drive 4\n' + rows +
+      'section b tps 5 bass triangle 10\nfallback pulse 4\nfilter lead off\nfilter bass cascade cut 200 res 3\nfilter arp prism_bp cut 2500 res 5 key 15\n' + rows +
+      'order  main:1 b:1\n';
+    const plain = 'tune fp tps 5 key A mode minor lead saw 7\n' + rows;
+    const cueText = 'tune fc tps 5 key C mode major lead pulse 12\nfilter lead cascade12 cut 900 res 2\nlead   7.~9.c.e~c.~7...\nchords 0\n';
+    const ops = [
+      [30, 'music_filter(1, 600, 12);', (m) => m.filter(1, 600, 12)], [60, 'music_filter(1, 0, 0);', (m) => m.filter(1, 0, 0)],
+      [90, 'music_filter(1, -1, 0);', (m) => m.filter(1, -1, 0)], [110, 'music_filter(-1, 3000, 4);', (m) => m.filter(-1, 3000, 4)],
+      [150, 'music_filter(-1, -1, 0);', (m) => m.filter(-1, -1, 0)], [170, 'music_filter(1, 450, 7);', (m) => m.filter(1, 450, 7)],   // held across the section change at 240
+      [200, 'music_cue(' + rawLit(cueText) + ', 1);', (m) => m.cue(cueText, 1)],
+      [330, 'music_stop();', (m) => m.stop()], [340, callMusic(plain).trim(), (m) => m.music(plain)],
+      [360, 'music_filter(0, 1200, 9);', (m) => m.filter(0, 1200, 9)], [420, 'music_filter(0, 0, 0);', (m) => m.filter(0, 0, 0)]
+    ];
+    let body = '';
+    for (const [t, src] of ops) body += '    if (frame() == ' + t + ') { ' + src + ' }\n';
+    R.fresh();
+    const lr = R.load(entryCart('    ' + callMusic(mainText), body), 1);
+    assert(lr.rc === 0 && lr.diag.length === 0, 'the cart loads: ' + JSON.stringify(lr.diag));
+    assert(R.takeLog().length === 0, 'the core logged a line for the filter texts');
+    const mod = MODEL.createModel(M);
+    assert(mod.music(mainText) === 1, 'the model accepts the tune');
+    let laned = 0, rowsSeen = 0, drybits = 0;
+    for (let t = 1; t <= 480; t++) {
+      for (const [at, , f] of ops) if (at === t) f(mod);
+      tick(M2, R);
+      const a = R.audio().music.join('|'), want = mod.tick(t).map((e) => e.join(',')).join('|');
+      assert(a === want, 'tick ' + t + ': core ' + a + ' != model ' + want);
+      const cf = R.filters().join(','), mf = mod.filters().join(',');
+      assert(cf === mf, 'tick ' + t + ': core filters ' + cf + ' != model ' + mf);
+      for (const e of R.audio().music) if ((+String(e).split(',')[0]) >> 22) laned++;
+      for (const e of R.audio().music) if ((+String(e).split(',')[0]) >> 24) drybits++;
+      if (R.filters().some((x) => x !== 0)) rowsSeen++;
+    }
+    assert(drybits > 20, 'the run carries fallback bits (' + drybits + ')');
+    assert(laned > 40 && rowsSeen > 100, 'the run carries lane bits (' + laned + ') and filter rows (' + rowsSeen + ')');
+    // the texts: the core and the twin accept and print the same, and reject the same
+    const bad = ['filter drums howl', 'filter lead gizmo', 'filter lead howl res 16', 'filter lead howl cut 19', 'filter lead howl cut 20001', 'filter lead howl dec 0',
+      'filter lead howl wobble 3', 'filter lead howl cut', 'filter lead howl\nfilter lead prism', 'filter', 'filter lead', 'filter bass off cut 5000 x 1', 'tune bad bass',
+      'filter lead howl drive 16', 'filter lead howl key 16', 'filter lead howl env 16', 'filter lead howl cut 100000', 'fallback saw 16', 'fallback gizmo', 'fallback', 'fallback saw 6 3', 'fallback saw 6\nfallback saw 7'];
+    for (const b of bad) {
+      const text = b === 'tune bad bass' ? 'tune a bass\n' + rows : 'tune a tps 5 lead saw 7\n' + b + '\n' + rows;
+      const want = M.parseText(text);
+      R.fresh();
+      R.load(bytesJoin('@entry\nfn boot() -> i64 {\n    save(0, music(', rawLit(text), '));\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n'), 1);
+      const lines = R.takeLog().filter((l) => l.startsWith('music: '));
+      assert(want.error !== null && lines.length === 1 && lines[0] === 'music: ' + want.error && R.save0() === 0, JSON.stringify(b) + ': the twin says ' + JSON.stringify(want.error) + ', the core logged ' + JSON.stringify(lines));
+    }
+    // print then parse is the identity, and the printed text is accepted by the core
+    const pr = M.parseText(mainText);
+    assert(pr.error === null, 'the twin parses the tune');
+    const printed = M.printText(pr.tune), again = M.parseText(printed);
+    assert(again.error === null && JSON.stringify(again.tune) === JSON.stringify(pr.tune), 'print then parse gives the same tune');
+    assert(printed.indexOf('fallback square 6') >= 0 && printed.indexOf('fallback pulse 4') >= 0 && printed.indexOf('filter lead off') >= 0 && printed.indexOf('filter bass squelch cut 300 res 11 env 10 dec 160 drive 4') >= 0, 'the printed text carries the bass word and the filter lines');
+    return '(480 ticks of ' + laned + ' lane-bit records and ' + rowsSeen + ' filter rows equal the model through music_filter, sections, a cue, stop and a plain tune; ' + bad.length + ' rejects equal the core)';
   });
 
   // ---- parse_text on the module -------------------------------------------------------------------------------
@@ -1995,8 +2058,8 @@ async function moduleSections(modPath) {
       let bare = music;
       for (const b of M.findBlocks(bare).slice().reverse()) bare = bare.slice(0, b.start) + bare.slice(b.end);
       bare = bare.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '')
-        .replace(/\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
-      assert(!/\btune_[a-z]|\bmusic_(?:stop|pause|volume|duck|lane|tempo|transpose|vary|section|queue|cue)\(|\bmusic\(/.test(bare.replace(/\/\/[^\n]*/g, '')), name + ': the bare copy still holds a tune call or a music native');
+        .replace(/\bmusic_(?:stop|pause|volume|duck|lane|filter|tempo|transpose|vary|section|queue|cue)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+      assert(!/\btune_[a-z]|\bmusic_(?:stop|pause|volume|duck|lane|filter|tempo|transpose|vary|section|queue|cue)\(|\bmusic\(/.test(bare.replace(/\/\/[^\n]*/g, '')), name + ': the bare copy still holds a tune call or a music native');
       // the comparison is valid only if the cart never branches on music() or music_pos(): no music_pos token, and music( only inside a tune block
       const toks = EPX.Sym.index(music).toks || [];
       assert(toks.length > 0, name + ': the symbol index holds no tokens');

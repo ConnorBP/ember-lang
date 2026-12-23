@@ -118,6 +118,7 @@ const TOPICS = {
   "@event": "10-language/20-declarations.md#doc-built-in-annotations",
   "music": "40-console/10-dynamic-audio.md#doc-2-writing-a-tune-music",
   "music_lane": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
+  "music_filter": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
   "music_tempo": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
   "music_transpose": "40-console/10-dynamic-audio.md#doc-5-runtime-game-state-control",
   "music_vary": "40-console/10-dynamic-audio.md#doc-3-procedural-variation-vary",

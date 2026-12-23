@@ -18,7 +18,7 @@
   var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
     'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
-    'music_lane music_tempo music_transpose music_vary music_section music_queue music_cue ' +
+    'music_lane music_filter music_tempo music_transpose music_vary music_section music_queue music_cue ' +
     'runtime_version runtime_draw_version ' +
     'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank ' +
     'vox_new vox_get vox_set vox_box vox_ball vox_tex vox_block vox_cam vox_look vox_sky vox_mark vox_draw vox_pick vox_at vox_spr vox_icon ' +
