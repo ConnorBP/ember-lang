@@ -164,7 +164,7 @@ fn log_only(msg: string) {
 }
 ```
 
-A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;` with no expression, or may omit a final `return` entirely and just fall off the end of the block. A value-returning function must return a value of the declared return type on every possible path through its body, sema checks this exhaustively and rejects any function where a path exists that does not end in a `return expr;`. This is what drives the trailing-return-after-switch requirement described above.
+A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;` with no expression, or may omit a final `return` entirely and just fall off the end of the block. A value-returning function must return a value of the declared return type on every possible path through its body, sema checks this exhaustively and rejects any function where a path exists that does not end in a `return expr;`.
 
 ## match
 
@@ -251,4 +251,4 @@ Function parameters live in a scope that encloses the function body block, so a 
 
 ---
 
-For the consolidated list of statement-related pitfalls (switch fallthrough surprises, the trailing-return-after-switch requirement, `defer` and traps, and more), see [50-gotchas.md](50-gotchas.md).
+For the consolidated list of statement-related pitfalls (switch fallthrough surprises, which switch ends a function, `defer` and traps, and more), see [50-gotchas.md](50-gotchas.md).
