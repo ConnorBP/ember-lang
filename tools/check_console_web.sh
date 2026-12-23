@@ -225,7 +225,7 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/mosskeep_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/mosskeep.log" 2>&1 || { tail -40 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test failed"; sub_rc=1; }
   grep -q '^mosskeep_test: PASS$' "$LOGDIR/mosskeep.log" || { tail -20 "$LOGDIR/mosskeep.log"; echo "::error::mosskeep_test printed no PASS line"; sub_rc=1; }
   echo "mosskeep_test: $((SECONDS - t0)) s"
-  # steamworks_test: STEAMWORKS driven through the console ABI with real button masks: every chamber's idle seal, a scripted win through the level select, saves and the win screen, the level-select pager, and the legacy-save migration; about two minutes, from the committed module (--full adds the 17-run robustness sweep and is run by hand)
+  # steamworks_test: STEAMWORKS (21 chambers): the cart equals the reference step by step, every solution wins and every obvious try loses, the dull players (open everything, dig everything, wait, random) lose, the solution with human hands wins, and the console ABI with real button masks (level select, hints, undo, restart, saves, old-save migration); about a minute from the committed module (--full adds more random players and the spot sweep and is run by hand)
   t0=$SECONDS
   node "$ROOT/console/tests/steamworks_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/steamworks.log" 2>&1 || { tail -40 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test failed"; sub_rc=1; }
   grep -q '^steamworks_test: PASS$' "$LOGDIR/steamworks.log" || { tail -20 "$LOGDIR/steamworks.log"; echo "::error::steamworks_test printed no PASS line"; sub_rc=1; }
