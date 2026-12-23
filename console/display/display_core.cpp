@@ -449,10 +449,10 @@ bool ScreenModel::draw(const uint8_t* fb, int level, const uint8_t* plane) {
     if (!plane) std::memset(lastPlane_, 255, sizeof lastPlane_);
   }
   if (plane && plane != lastPlane_) {
-    for (int i = 0; i < W * H; ++i) if (lastPlane_[i] != plane[i]) { lastPlane_[i] = plane[i]; changed = true; }
+    if (std::memcmp(lastPlane_, plane, W * H) != 0) { std::memcpy(lastPlane_, plane, W * H); changed = true; }   // the C library's compare is far faster than a byte loop
   }
   if (fb != lastFb_) {
-    for (int i = 0; i < W * H; ++i) if (lastFb_[i] != fb[i]) { lastFb_[i] = fb[i]; changed = true; }
+    if (std::memcmp(lastFb_, fb, W * H) != 0) { std::memcpy(lastFb_, fb, W * H); changed = true; }
   }
   const bool first = !haveFb_;
   haveFb_ = true;

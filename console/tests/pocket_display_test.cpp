@@ -309,6 +309,61 @@ static void check_units() {
   }
 }
 
+// "Did the picture change?" (F1a): ScreenModel::draw compares with memcmp; it must present in exactly the turns the old byte loop did and keep the same
+// stored picture. A reference model runs the old loop beside it over random frames, one changed byte at the first and last place, and the light plane
+// switched on, off and on again.
+struct KeepSink : Sink {
+  int draws = 0;
+  std::vector<uint8_t> fb, plane;
+  bool had_plane = false;
+  void set_palette(const uint8_t*, const uint8_t*, bool) override {}
+  void set_look(const PresetDef&, int, const uint8_t*) override {}
+  void draw(const DrawState&, const uint8_t* f, const uint8_t* p) override {
+    ++draws;
+    fb.assign(f, f + 160 * 144);
+    had_plane = p != nullptr;
+    if (p) plane.assign(p, p + 160 * 144); else plane.clear();
+  }
+};
+static void check_change_detect() {
+  const int N = 160 * 144;
+  KeepSink ks;
+  ScreenModel m(ks);
+  m.set_screen(kLookOff);
+  std::vector<uint8_t> rfb(N, 0), rpl(N, 0);           // the old loop's stored picture
+  bool rplane = false, rhave = false;
+  uint32_t seed = 12345;
+  auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+  std::vector<uint8_t> fb(N), pl(N);
+  int bad = 0, turns = 0, drawn = 0;
+  for (int t = 0; t < 400; ++t) {
+    // what the frame is, as a function of the turn
+    const int kind = t % 8;
+    if (kind == 0 || kind == 5) for (int i = 0; i < N; ++i) fb[i] = (uint8_t)rnd();
+    else if (kind == 1) fb[0] ^= 1;
+    else if (kind == 2) fb[N - 1] ^= 0x80;
+    else if (kind == 3) fb[rnd() % N] ^= 4;
+    // kinds 4, 6, 7: the same bytes again
+    const bool plane_on = (t / 24) % 3 != 1;           // on, off, on
+    if (plane_on && (kind == 0 || kind == 2 || kind == 6)) for (int i = 0; i < N; ++i) pl[i] = (uint8_t)(rnd() % 3 == 0 ? rnd() : 255);
+    else if (plane_on && kind == 3) pl[N - 1] ^= 1;
+    else if (plane_on && kind == 4) pl[0] ^= 1;
+    // the reference: the old byte loops
+    bool changed = false;
+    if (plane_on != rplane) { rplane = plane_on; changed = true; if (!plane_on) std::fill(rpl.begin(), rpl.end(), 255); }
+    if (plane_on) for (int i = 0; i < N; ++i) if (rpl[i] != pl[i]) { rpl[i] = pl[i]; changed = true; }
+    for (int i = 0; i < N; ++i) if (rfb[i] != fb[i]) { rfb[i] = fb[i]; changed = true; }
+    const bool want = changed || !rhave;
+    rhave = true;
+    const int before = ks.draws;
+    const bool got = m.draw(fb.data(), 100, plane_on ? pl.data() : nullptr);
+    ++turns;
+    if (got != want || (ks.draws != before) != want) ++bad;
+    if (got) { ++drawn; if (ks.fb != rfb || ks.had_plane != plane_on || (plane_on && ks.plane != rpl)) ++bad; }
+  }
+  ok(bad == 0 && drawn > 100 && drawn < turns, "draw(): memcmp check presents in the same turns, with the same stored picture, as the byte loop (" + std::to_string(drawn) + "/" + std::to_string(turns) + ")");
+}
+
 // ---- DisplayGl on a recording GLES2 table ---------------------------------------------------------------------------------------
 static uint32_t fbits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
 static bool float_match(const std::string& name, float got, float want) {
@@ -963,6 +1018,7 @@ int main(int argc, char** argv) {
     check_ladder_vectors(N);
     check_screen_vectors(N);
     check_units();
+    check_change_detect();
     check_gl_passes(N);
     check_gl_programs();
     check_gl_present();
