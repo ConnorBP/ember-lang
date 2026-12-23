@@ -685,7 +685,7 @@ bool too_deep_block(Block& b, int d) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
     bool used = false;
@@ -855,8 +855,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    __vox_cdir(d.x, d.y, d.z);\n"
              "    return __vox_clear(reach);\n"
              "}\n";
-    if (has_out && !have("vox_light"))
-        t += "fn vox_light(h: Hit, soft1: i64, soft2: i64) -> vec3 {\n"
+    if (has_out && !have("vox_light3"))
+        t += "fn vox_light3(h: Hit, soft1: i64, soft2: i64) -> vec3 {\n"
              "    __vox_uv(h.u, h.v);\n"
              "    __vox_l3(ember_voxcs(h), soft1, soft2);\n"
              "    return vec3(__vox_l(0), __vox_l(1), __vox_l(2));\n"
