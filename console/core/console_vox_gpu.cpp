@@ -215,6 +215,7 @@ void look_pack(uint8_t* out) {
 // only through ifl(), which clamps (the GLSL's conversion of a huge number is undefined there).
 namespace {
 int g_oob_reads = 0;   // cell reads outside their column (a bug if ever not 0); see walk_oob_reads()
+int64_t g_map_oob = 0;   // reads of the map outside its texture (no harm: zeros; the walk steps at most one column beyond its group)
 int64_t g_turns = 0;   // turns of the three loops of the walks, see walk_turns()
 
 inline int ifl(float v) {
@@ -233,8 +234,13 @@ struct WalkCtx {
     int vdx, vdy, vdz, vdt;
     const uint8_t* vh;   // u_vh: 4 bytes a texel
     const uint8_t* vt;   // u_vt
-    inline const uint8_t* texh(int row, int col) const { return vh + (size_t(row) * kMapW + size_t(col)) * 4; }
-    inline float top(int row, int col) const { return float(vt[size_t(row) * kMapW + size_t(col)]); }
+    // A read outside the map (the walk may step one column beyond its group, and so beyond the map at the world's edge) gives zeros, as a GL texture read outside does
+    inline const uint8_t* texh(int row, int col) const {
+        static const uint8_t zero[4] = {0, 0, 0, 0};
+        if (unsigned(row) >= unsigned(kMapH) || unsigned(col) >= unsigned(kMapW)) { ++g_map_oob; return zero; }
+        return vh + (size_t(row) * kMapW + size_t(col)) * 4;
+    }
+    inline float top(int row, int col) const { return float(texh(row, col)[0]); }
 };
 
 // is the cell a block the ray stops at?
@@ -247,7 +253,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
     const float qx = fx + dx * t - float(cx), qy = fy + dy * t - float(cy), qz = fz + dz * t - float(cz);
     h.u = std::min(std::max(side == 1 ? qz : qx, 0.0f), 0.999f);
     h.v = std::min(std::max((side == 1 || side == 2) ? 0.999f - qy : qz, 0.0f), 0.999f);
-    if ((kind & 4) != 0 && near_face(t, dx, dy, dz, side)) {
+    if ((kind & 4) != 0 && t < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule for a unit direction (the GLSL's e_vox_nearf)
         const int ti = tex_of(id, side);
         if (ti < 160 && C.S.tex[ti][int(h.v * 8.0f) * 8 + int(h.u * 8.0f)] == 255) return false;
     }
@@ -293,7 +299,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
             const float ddx = std::fabs(ix), ddz = std::fabs(iz);
             for (int j = 0; j < 8; j++) {
                 ++g_turns;
-                const float tn = std::max(std::min(txx, txz), tc);
+                const float tn = std::min(txx, txz);
                 const float hc = C.top(px, pz);
                 const float th = (hc - fy) * iy;
                 bool in1 = up ? th > tc : th < tn;
@@ -310,17 +316,16 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                     const int base = (px * C.vdz + pz) * C.vdy;
                     for (int k = 0; k < 64; k++) {   // cell by cell up or down the column
                         ++g_turns;
-                        if (tt > far || y < 0) break;
+                        if (tt > far || y < 0) break;   // y < 0: a column without a block (or one beyond the world) with a ray going down: nothing to read
                         if (s >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
                         if (up) { y++; tt = (float(y) - fy) * iy; s = 3; if (float(y) >= hc) break; }
-                        else { tt = (float(y) - fy) * iy; y--; s = 0; }
+                        else { tt = (float(y) - fy) * iy; y--; s = 0; if (y < 0) break; }
                         if (tt >= tn) break;
                     }
                 }
                 if (tn >= te || tn > far) break;
                 tc = tn;
                 if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
-                if (uint32_t((px ^ lox) | (pz ^ loz)) > 3u) break;   // rounding may say one more column: never look outside the group
             }
         }
         if (te > far) break;
@@ -385,7 +390,6 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                 if (tn >= te || tn > far) break;
                 tc = tn;
                 if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
-                if (uint32_t((px ^ lox) | (pz ^ loz)) > 3u) break;
             }
         }
         if (te > far) break;
@@ -405,12 +409,16 @@ bool walk_ctx(WalkCtx*& out, WalkCtx& store, const State& S) {
     out = &store;
     return true;
 }
-// the inputs a stranger's cart may give: anything that is not a number below 1e6 becomes 0
-inline float tame(float v) { return std::fabs(v) < 1.0e6f ? v : 0.0f; }
+// a ray with broken numbers (the sum of all |from|, |dir| and |reach| not below 1e6: infinity, NaN, huge) finds nothing; the numbers are not repaired
+inline bool numbers_ok(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    const float gx = std::fabs(fx) + std::fabs(dx), gy = std::fabs(fy) + std::fabs(dy), gz = std::fabs(fz) + std::fabs(dz);
+    return gx + gy + gz + std::fabs(reach) < 1.0e6f;
+}
 }  // namespace
 
 int64_t walk_oob_reads() { return g_oob_reads; }
 int64_t walk_turns() { return g_turns; }
+int64_t walk_map_oob_reads() { return g_map_oob; }
 
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h) {
     *h = WalkHit();
@@ -418,8 +426,8 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     const State& S = state();
     WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
     if (!walk_ctx(C, store, S)) return;
-    fx = tame(fx); fy = tame(fy); fz = tame(fz); dx = tame(dx); dy = tame(dy); dz = tame(dz);
-    if (!(std::fabs(reach) < 1.0e6f)) reach = reach > 0.0f ? 1.0e6f : 0.0f;   // NaN: 0
+    reach = std::min(reach, 1.0e5f);
+    if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach)) return;
     const int cx = ifl(fx), cz = ifl(fz);
     if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
@@ -429,8 +437,8 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
 }
 
 float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
-    if (!(std::fabs(fx) < 1.0e6f && std::fabs(fy) < 1.0e6f && std::fabs(fz) < 1.0e6f && std::fabs(dx) < 1.0e6f && dy > 0.0f && dy < 1.0e6f && std::fabs(dz) < 1.0e6f)) return 0.0f;
-    if (!(std::fabs(reach) < 1.0e6f)) reach = reach > 0.0f ? 1.0e6f : 0.0f;
+    reach = std::min(reach, 1.0e5f);
+    if (!(numbers_ok(fx, fy, fz, dx, dy, dz, reach) && dy > 0.0f)) return 0.0f;
     const State& S = state();
     WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
     if (!walk_ctx(C, store, S)) return 1.0f;

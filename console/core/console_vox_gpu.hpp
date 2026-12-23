@@ -44,6 +44,7 @@ float clear(float fx, float fy, float fz, float dx, float dy, float dz, float re
 // A ray whose start is outside the world's columns or under its floor finds nothing (the GLSL as well; the old cell walk let it come in).
 // Reads of a cell outside its column the walks made since the start (a bug if not 0; the fuzz tests it).
 int64_t walk_oob_reads();
+int64_t walk_map_oob_reads();   // reads of the map texture outside its 256 x 320 (they give zeros; at the edge of a 256 wide world a walk may step one column past its group)
 int64_t walk_turns();   // all turns of the group, column and cell loops of every walk and clear since the start (a test takes the difference round one call)
 // The light of the four cells in front of a face (sky, lamps, corner shade), as the GLSL e_vox_light3. cs = light_cs(air cell, side); soft1 and soft2: blocks
 // (0: none) that cast no corner shade, liquid casts none either. out[0] is exactly light(.., which 0), out[1] light(.., which 1).
