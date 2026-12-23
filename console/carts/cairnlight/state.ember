@@ -21,6 +21,8 @@ global g_nb: i64[400];
 // or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
 global g_caps: i64 = 0;         // pad_caps() of this tick
+// the player has a keyboard and no stick pad: the hints name keys (W A S D walk, arrows look, Space jump, F mine, R place, Q E choose, C X, V Y, G sprint, H level, Shift SELECT, Enter START)
+fn kb() -> bool { return g_stk != 0 && (g_caps & 3) == 0 && (g_caps & 128) != 0; }
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;

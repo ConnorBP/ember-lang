@@ -40,6 +40,8 @@ global g_nb: i64[400];
 // or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
 global g_caps: i64 = 0;         // pad_caps() of this tick
+// the player has a keyboard and no stick pad: the hints name keys (W A S D walk, arrows look, Space jump, F mine, R place, Q E choose, C X, V Y, G sprint, H level, Shift SELECT, Enter START)
+fn kb() -> bool { return g_stk != 0 && (g_caps & 3) == 0 && (g_caps & 128) != 0; }
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;
@@ -5687,7 +5689,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text("L1 R1 PAGE");
+    cursor(88, 5); text(kb() ? "Q E PAGE" : "L1 R1 PAGE");
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -5731,7 +5733,7 @@ fn draw_bag_satchel() {
     if (n > 0) { color(C_TEXT); cursor(6, iy); item_name(id); color(C_DIM); cursor(6, iy + 8); item_use(id); }
     color(C_DIM);
     cursor(6, 118);
-    if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
+    if (kb()) { text("Z LIFT PUT  C SPLIT  V SEND  X BACK"); } else if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
 }
 // what a recipe needs, with what you have
 fn draw_need(r: i64, x: i64, y: i64) {
@@ -6369,6 +6371,24 @@ fn apply_save() {
 fn save_world_pick() { save(8, g_world + 1); }
 
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
+// VIEW DISTANCE is saved as a distance (slot 7 = 10 + blocks), so a save that moves between a console with a graphics chip and one without keeps what the player
+// chose: the shaders see 24, 40 or 56 blocks, the CPU renderer 16, 20 or 24. Saves of the CPU era hold 1 to 3 (NEAR, NORMAL, FAR by the CPU's index): NEAR and FAR (24 blocks)
+// become NEAR (24) on the shaders, NORMAL, the default, stays the default (FAR, 40), never FARTHEST.
+fn view_blocks(v: i64) -> i64 {
+    if (gpu() > 0 || gl_force != 0) { return v == 0 ? 24 : (v == 1 ? 40 : 56); }
+    return 16 + 4 * v;
+}
+fn view_from_save(code: i64) -> i64 {
+    let gpu_on: bool = gpu() > 0 || gl_force != 0;
+    if (code == 0) { return 1; }
+    if (code < 10) {
+        if (!gpu_on) { return clamp_i64(code - 1, 0, 2); }
+        return code == 2 ? 1 : 0;
+    }
+    let b: i64 = code - 10;
+    if (gpu_on) { return b <= 24 ? 0 : (b <= 40 ? 1 : 2); }
+    return b <= 16 ? 0 : (b <= 20 ? 1 : 2);
+}
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
     if (load(0) != 24017) { return; }
@@ -6377,13 +6397,13 @@ fn load_settings() {
     g_set_dz = clamp_i64(load(3), 0, 3);
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
-    g_set_view = load(7) == 0 ? 1 : clamp_i64(load(7) - 1, 0, 2);
+    g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1); save(9, g_set_light + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -6684,8 +6704,8 @@ fn draw_crosshair() {
 }
 
 // ---- the goal line, its hint and the marker ----
-fn hint_mine() -> i64 { if (g_stk != 0) { return text("R2"); } return text("A"); }
-fn hint_place() -> i64 { if (g_stk != 0) { return text("L2"); } return text("B"); }
+fn hint_mine() -> i64 { if (kb()) { return text("F"); } if (g_stk != 0) { return text("R2"); } return text("A"); }
+fn hint_place() -> i64 { if (kb()) { return text("R"); } if (g_stk != 0) { return text("L2"); } return text("B"); }
 
 // each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
 fn goal_line1(y: i64, step: i64) -> i64 {
@@ -6707,7 +6727,7 @@ fn goal_line1(y: i64, step: i64) -> i64 {
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 0) { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
     if (step == 1) {
         if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
         text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
@@ -6803,19 +6823,24 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 83, 148, 34);
-    if (g_stk != 0) {
-        ctext(86, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(94, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
-        if ((g_caps & 64) != 0) { ctext(102, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
-        else if ((g_caps & 128) != 0) { ctext(102, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
-        else { ctext(102, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+    panel(6, 75, 148, 34);
+    if (kb()) {
+        ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
+        ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
+        ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW");
+        ctext(102, C_DIM, "SHIFT LEDGER  ENTER PAUSE");
+    } else if (g_stk != 0) {
+        ctext(78, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(86, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(94, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(94, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(86, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(94, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
-        ctext(102, C_TEXT, "TAP UP TWICE TO SPRINT");
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+        ctext(78, C_TEXT, (g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(86, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(94, C_TEXT, "TAP UP TWICE TO SPRINT");
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
 
@@ -6857,21 +6882,27 @@ fn draw_title() {
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
-    if (g_stk != 0) {
+    if (kb()) {
+        cursor(12, 84); text("KEYS: W A S D WALK, ARROWS LOOK");
+        cursor(12, 91); text("F MINE   R PLACE   SPACE JUMP");
+        cursor(12, 98); text("Q E CHOOSE BLOCK");
+        cursor(12, 105); text("G SPRINT");
+        cursor(12, 112); text("H LEVEL THE VIEW");
+    } else if (g_stk != 0) {
         cursor(12, 84); text("STICKS: LEFT WALK, RIGHT LOOK");
         cursor(12, 91); text("R2 MINE   L2 PLACE   A JUMP");
         cursor(12, 98); text("L1 R1 CHOOSE BLOCK");
         cursor(12, 105); text("CLICK LEFT STICK: SPRINT");
         cursor(12, 112); text("CLICK RIGHT STICK: LEVEL VIEW");
     } else {
-        cursor(12, 84); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 84); text((g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "D-PAD: UP DOWN WALK, L R TURN");
         cursor(12, 91); text("A MINE  B PLACE  SELECT+A JUMP");
         cursor(12, 98); text("SELECT+UP DOWN TILT");
         cursor(12, 105); text("SELECT+LEFT RIGHT CHOOSE BLOCK");
         cursor(12, 112); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text("SELECT SETTINGS");
+    cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
 }
 
@@ -6957,19 +6988,19 @@ fn draw_prompt() {
         let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
         if (usable(id)) {
             oname(id, 80, C_TEXT);
-            ctext(89, C_ACCENT, g_stk != 0 ? "L2 OR X: USE" : "B: USE");
+            ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
-            if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
+            if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
         }
         if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
-        if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+        if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
     } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
-        if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
+        if (kb()) { ctext(88, C_DIM, "EMPTY SLOT: Q E CHOOSE"); } else if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
 
@@ -7023,6 +7054,7 @@ fn draw_clock() {
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
+    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
@@ -7123,9 +7155,9 @@ fn draw_pause() {
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
     ctext(67, C_TEXT, "A  SATCHEL AND MAKING");
-    ctext(76, C_TEXT, "SELECT  SETTINGS");
+    ctext(76, C_TEXT, kb() ? "SHIFT  SETTINGS" : "SELECT  SETTINGS");
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
-    ctext(94, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
+    ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
@@ -7251,11 +7283,7 @@ global gl_mz: i64 = 0 - 1;
 global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
-global gl_off: i64 = 0;             // profiling switches (bits: 1 no sun ray, 2 no corner shade, 4 no lamp light, 8 no light reads, 16 no water, 32 no clouds, 128 no fog, 256 no depth, 512 bare); 0 in the game
-global gl_sn: i64 = 8;              // sun shadow by this many sample points along the sun's direction (0: the exact walk)
-global gl_sstep: f32 = 2.0;         // the distance between the sample points
-global gl_sfar: f32 = 999.0;       // pixels farther than this many blocks take the sky-light estimate instead of a shadow ray
-global gl_shadow: f32 = 24.0;       // how far a shadow ray looks for the sun, in blocks
+const GL_SHADOW: f32 = 24.0;        // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
 
@@ -7355,7 +7383,6 @@ fn gl_ready() -> bool {
 global gl_half: i64 = 0;             // profiling: only the top half of the screen is drawn
 // the world, now
 fn gl_draw() {
-    if ((gl_off & 1024) != 0) { return; }
     if (gl_half == 2) { shade(0, 0, 1, 1, land); } else if (gl_half != 0) { shade(0, 0, 160, 72, land); } else { shade(land); }
 }
 
@@ -7394,18 +7421,21 @@ fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
 }
 // how bright it is: the day's light, a little paler toward the horizon
 fn sky_lvl(d: vec3) -> f32 {
+    if (gl_wet != 0) { return wet_lvl() as f32; }
     let e: f32 = clamp(d.y, 0.0, 1.0);
     let mut b: f32 = 15.0 + 72.0 * gl_day + 9.0 * (1.0 - clamp(e * 2.0, 0.0, 1.0)) * (0.4 + 0.6 * gl_day);
     if (gl_dusk > 0.0) { b = max(b, 34.0 + 38.0 * gl_dusk * (1.0 - gl_step(0.0, 0.5, e))); }
     return b;
 }
+// how bright the water is, seen from under it
+fn wet_lvl() -> i64 { return 52 + (46.0 * gl_day) as i64; }
 // the colour and brightness of the horizon in direction d: what the far land turns into
 fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
 fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
 // the sky seen along d (where the ray found no land)
 fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
-    if (gl_wet != 0) { return lit(C_SLATE, 40 + (50.0 * gl_day) as i64); }
+    if (gl_wet != 0) { return lit(C_SLATE, wet_lvl()); }
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
     if (gl_sun.y > -0.04) {
@@ -7428,7 +7458,7 @@ fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
             if (hh < 5) { c = C_FROST; b = 36.0 + 40.0 * nt * (hh % 3 == 0 ? 1.0 : 0.6); }
         }
         // clouds: drifting, in two tones, with calm edges
-        if (gl_light == 0 && (gl_off & 32) == 0 && d.y > 0.05) {
+        if (gl_light == 0 && d.y > 0.05) {
             let k: f32 = 1.0 / (d.y + 0.3);
             let wind: f32 = (frame() % 20000) as f32 * 0.0006;
             let px: f32 = d.x * k * 1.7 + wind;
@@ -7453,7 +7483,7 @@ fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
 // ---- the land ----
 // the warm colour a lamp's light turns a surface into (ordered dither, the more light the more of it)
 fn warmed(c: i64) -> i64 {
-    if (c == C_MOSS || c == C_LICHEN) { return c == C_MOSS ? C_TIMBER : C_SAND; }
+    if (c == C_MOSS || c == C_LICHEN) { return c; }   // turf only brightens (its two greens swapped for brown and sand showed as coarse stripes)
     if (c == C_SLATE || c == C_FOG) { return C_TIMBER; }
     if (c == C_MIST || c == C_FROST) { return C_SAND; }
     if (c == C_NIGHT || c == C_DUSK) { return C_CINDER; }
@@ -7466,14 +7496,12 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
     return 1.0;
 }
-// the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block; cheaper than the exact walk
-fn gl_sun_ray(p: vec3, d: vec3, o: f32, n: i64, step: f32) -> f32 {
-    for (let mut i: i64 = 0; i < 16; i += 1) {
-        if (i >= n) { return 1.0; }
-        let q: vec3 = p + d * (o + i as f32 * step);
-        if (gl_solid(floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64) > 0.5) { return 0.0; }
-    }
-    return 1.0;
+// 1.0 when nothing stands between p and the sun along the climbing ray d (the contract's vox_clear: walk(vox, p, d, reach).id == 0; 0.0 when d does not climb).
+// Stand-in until the core's native is in; it clobbers the last walk's hit, so everything the hit needs is read before it.
+fn gl_clear(p: vec3, d: vec3, reach: f32) -> f32 {
+    if (d.y <= 0.0) { return 0.0; }
+    let s: Hit = walk(vox, p, d, reach);
+    return s.id == 0 ? 1.0 : 0.0;
 }
 // the shade in a face's corners and along its creases: how much of the three cells beside the face's own air cell are blocks, blended as the light is
 fn gl_corner(h: Hit) -> f32 {
@@ -7496,6 +7524,18 @@ fn gl_corner(h: Hit) -> f32 {
     return a * wa * (1.0 - wb) + b * (1.0 - wa) * wb + c * wa * wb;
 }
 
+// the light and corner shade of a face in one: x the sky's light, y the lamps' light, z the corner shade 0..1 (the contract's vox_light(h, B_REEDS, B_SPROUT);
+// gl_solid already leaves out liquid, reeds and sprout). Stand-in until the core's native is in.
+
+fn gl_lit3(h: Hit) -> vec3 { return vec3(vox_glow_sky(h), vox_glow_lamp(h), gl_corner(h)); }
+// at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
+fn far_c(c: i64) -> i64 {
+    if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
+    if (c == C_MIST || c == C_TIDE) { return C_MIST; }
+    if (gl_dusk < 0.5) { return c; }
+    return c == C_SAND ? C_TIMBER : (c == C_TIMBER ? C_CINDER : (c == C_EMBER ? C_CINDER : c));
+}
+fn far_b(fb: i64) -> i64 { return fb * (gl_wet != 0 ? 9 : 9 - (3.0 * gl_dusk) as i64) / 10; }
 // one step toward the fog: every colour has a paler, greyer neighbour
 fn hazed(c: i64) -> i64 {
     if (c == C_VOID || c == C_NIGHT || c == C_DUSK) { return C_SLATE; }
@@ -7503,6 +7543,27 @@ fn hazed(c: i64) -> i64 {
     if (c == C_TIMBER || c == C_FLAME) { return C_FOG; }
     if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
     return C_MIST;
+}
+// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks),
+// packed as m * 64 + the ground's block id. Reads of the map are nearly free on the handheld's chip.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
+    let mut m: i64 = 5;
+    let mut gid: i64 = 0;
+    for (let mut k: i64 = 1; k <= 4; k += 1) {
+        let kf: f32 = k as f32 - 0.5;
+        let id: i64 = vox[floor(at.x + sx * kf) as i64, hy + 1 - k, floor(at.z + sz * kf) as i64] as i64;
+        if (id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT) { m = k; gid = id; break; }
+    }
+    return m * 64 + gid;
+}
+// the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
+fn ground_colour(id: i64) -> i64 {
+    if (id == B_SAND) { return C_SAND; }
+    if (id == B_TURF) { return C_LICHEN; }
+    if (id == B_LOAM) { return C_MOSS; }
+    if (id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
+    if (id == B_LEAF) { return C_MOSS; }
+    return C_FOG;
 }
 @shader
 fn land(x: f32, y: f32) -> i64 {
@@ -7516,33 +7577,30 @@ fn land(x: f32, y: f32) -> i64 {
     let dep: f32 = vox_depth(h);
     let col0: i64 = vox_paint(h);
     let kind: i64 = vox_kind(h);
-    let bare: bool = (gl_off & 512) != 0;
-    let mut sk: f32 = 1.0;
-    let mut lp: f32 = 0.0;
-    if ((gl_off & 8) == 0 && !bare) {
-        sk = vox_glow_sky(h);
-        if ((gl_off & 4) == 0) { lp = vox_glow_lamp(h); }
-    }
+    // the sky's light, the lamps' light and the corner shade, from the same few reads
+    let lt: vec3 = gl_lit3(h);
+    let sk: f32 = lt.x;
+    let lp: f32 = lt.y;
+    let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
     let n: vec3 = h.out;
     let side: i64 = h.side;
     let t: f32 = frame() as f32 * 0.0167;
-    let wet: bool = (kind & 1) != 0 && (gl_off & 16) == 0;
+    let wet: bool = (kind & 1) != 0;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
     let mut b: f32 = 0.6;
     // the fog, which begins late: whole steps toward the horizon's colour, the last a solid pale silhouette
     let mut fogf: f32 = clamp((h.far - gl_reach * 0.62) / (gl_reach * 0.38), 0.0, 1.0);
-    if ((gl_off & 128) != 0) { fogf = 0.0; }
     if ((kind & 2) != 0) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = 1.0;
         fogf = fogf * (0.2 + 0.8 * gl_day);
-    } else if (!bare) {
+    } else {
         let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
-        let corner: f32 = (plain || (gl_off & 2) != 0) ? 0.0 : gl_corner(h);
-        let ao: f32 = 1.0 - 0.62 * corner;
-        let amb: f32 = sk * (0.23 + 0.33 * gl_day) * face * ao;
+        let corner: f32 = plain ? 0.0 : lt.z;
+        let ao: f32 = 1.0 - 0.5 * corner;
+        let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
         let mut lamp: f32 = 0.0;
         if (lp > 0.0) {
             let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
@@ -7554,33 +7612,106 @@ fn land(x: f32, y: f32) -> i64 {
         // the sun: only where nothing stands between the point and the sun
         let mut sun: f32 = 0.0;
         let facing: f32 = max(dot(n, gl_sun), 0.0);
-        if (gl_sunk > 0.01 && facing > 0.02) {
-            let mut seen: f32 = 1.0;
-            if (plain || (gl_off & 1) != 0 || h.far >= gl_sfar) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
-            else if (sk > 0.12 && gl_sn > 0) { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dither(x, y) * gl_sstep / 1.5, gl_sn, gl_sstep); }
-            else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, gl_shadow); seen = s.id == 0 ? 1.0 : 0.0; }
-            else { seen = 0.0; }
+        if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
+            let mut seen: f32 = 0.0;
+            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            else if (sk > 0.12) { seen = gl_clear(h.at, gl_sun, GL_SHADOW); }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
         }
-        b = 0.075 + amb + lamp + carried + sun * 0.66;
+        // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)
+        let moon: f32 = max(dot(n, gl_moon), 0.0) * (1.0 - gl_day) * clamp((sk - 0.3) * 2.0, 0.0, 1.0) * 0.14 * (0.55 + 0.45 * ao);
+        let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
+        b = 0.075 + amb + lamp + carried + sun * 0.66 + moon + fill;
         // lamp light is warm: the colours near a light turn toward gold
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
-        if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dither(x, y)) { col = warmed(col); }
+        if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (wet) {
-            // water: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
-            let ax: f32 = h.at.x;
-            let az: f32 = h.at.z;
-            let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
-            col = ripple > 0.62 ? C_MIST : C_TIDE;
-            b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
-            let nx: f32 = ripple * 0.05;
-            if (gl_sunk > 0.05 && side == 0) {
-                let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
-                let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
-                if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+            if (side == 0 && gl_wet == 0) {
+                // the water seen from above: depth decides the colour, foam at the shore, waves with glints on their crests
+                let ax: f32 = h.at.x;
+                let az: f32 = h.at.z;
+                let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: every thresholded detail fades to flat with distance, so a walk does not make it blink
+                // two waves that bend each other and drift the same way: crests up, troughs down
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + sin(az * 1.1 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                let crest: f32 = ripple * near;
+                // the light on the water: the sky's, the lamps'
+                let bw: f32 = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5;
+                // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
+                let dy: f32 = 0.0 - d.y;
+                let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
+                let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
+                let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
+                let fl: i64 = water_floor(h.at, h.y, sx, sz);
+                let m: i64 = fl / 64;
+                let gc: i64 = ground_colour(fl % 64);
+                // the foam: the nearest land of the three cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count
+                let fu: f32 = h.u;
+                let fv: f32 = h.v;
+                let eu: f32 = fu < 0.5 ? fu : 1.0 - fu;
+                let ev: f32 = fv < 0.5 ? fv : 1.0 - fv;
+                let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
+                let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
+                let mut e: f32 = 9.0;
+                if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
+                if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                if (e > 0.5 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                let mut foam: f32 = 0.0;
+                if (e < 0.75) {
+                    // its width breathes slowly; a soft noise cuts it into two flat steps
+                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9 + az * 0.7);
+                    let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.4 - t * 0.3), near);
+                    foam = (1.0 - e / 0.75) * 1.3 - cut * 0.75 + breath;
+                }
+                if (foam > 0.24) {
+                    col = foam > 0.45 ? C_FROST : C_MIST;
+                    b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
+                } else {
+                    // the steps of the depth, the ordered dither only mixing two neighbours: the ground lighter and greener where it is shallow, darker and calmer where it is deep
+                    if (m <= 1) { col = gc; b = bw * 1.3; }
+                    else if (m == 2) { col = C_LICHEN; b = bw * 1.2; }
+                    else if (m == 3) { col = C_TIDE; b = bw * 1.05; }
+                    else if (m == 4) { col = C_TIDE; b = bw * 0.85; }
+                    else { col = C_TIDE; b = bw * 0.78; }
+                    // the light that dances on the ground under shallow water, by day only
+                    if (m <= 3 && !plain && gl_day > 0.5 && sk > 0.5) {
+                        let gx: f32 = ax + sx * (m as f32 - 0.5);
+                        let gz: f32 = az + sz * (m as f32 - 0.5);
+                        let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
+                        if (ln < 0.5 * near) { b = b * 1.3; }
+                    }
+                    // crests: lighter and rough (a dithered edge), troughs smooth
+                    if (crest > 0.55 && m >= 3) { if (dth > 0.4) { col = C_MIST; b = bw * 0.9; } }
+                    else { b = b + crest * 0.05; }
+                    // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
+                    if (gl_sunk > 0.05 && crest > 0.3 && m >= 3) {
+                        let sp: f32 = dot(normalize(vec3(d.x + crest * 0.05, dy, d.z + crest * 0.035)), gl_sun);
+                        if (sp > 0.9935) {
+                            let gap: i64 = h.far > 18.0 ? 1 : (h.far > 11.0 ? 3 : 4);
+                            let pa: i64 = x as i64 + y as i64;
+                            let pb: i64 = x as i64 - y as i64 + 160;
+                            if (pa % gap == 0 || pb % gap == 0) { col = C_FROST; b = 1.0; }
+                        }
+                    }
+                    // at a low angle the water takes the sky's colour
+                    let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
+                    if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
+                }
+            } else {
+                // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
+                let ax: f32 = h.at.x;
+                let az: f32 = h.at.z;
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                col = ripple > 0.62 ? C_MIST : C_TIDE;
+                b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
+                let nx: f32 = ripple * 0.05;
+                if (gl_sunk > 0.05 && side == 0) {
+                    let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
+                    let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
+                    if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+                }
+                let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
+                if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
             }
-            let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-            if (low * low > dither(x, y) + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
         }
         b = clamp(b, 0.07, 1.0);
     }
@@ -7597,12 +7728,15 @@ fn land(x: f32, y: f32) -> i64 {
     // mixes two neighbouring steps, so the silhouette of a hill is never speckled with sky
     if (fogf > 0.0) {
         let u: f32 = fogf * 3.0;
-        let step: i64 = (floor(u) as i64) + (fract(u) > dither(x, y) * 0.8 + 0.1 ? 1 : 0);
-        if (step >= 3) { return deep(fog_c(d, x, y) == C_MIST || fog_c(d, x, y) == C_TIDE || gl_dusk < 0.2 ? C_MIST : fog_c(d, x, y), fog_b(d) * 9 / 10, dep); }
-        if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fog_b(d) as f32 * 0.01); }
-        else if (step == 1) { b = b * 0.75 + 0.2 * (fog_b(d) as f32 * 0.01); }
+        let step: i64 = (floor(u) as i64) + (fract(u) > dth * 0.8 + 0.1 ? 1 : 0);
+        // the horizon's colour and brightness in this direction, worked out once
+        let fd: vec3 = normalize(vec3(d.x, 0.14, d.z));
+        let fc: i64 = sky_hue(fd, x, y);
+        let fb: i64 = sky_lvl(fd) as i64;
+        if (step >= 3) { return deep(far_c(fc), far_b(fb), dep); }
+        if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fb as f32 * 0.01); }
+        else if (step == 1) { b = b * 0.75 + 0.2 * (fb as f32 * 0.01); }
     }
-    if ((gl_off & 256) != 0) { return lit(col, clamp(b * 100.0, 6.0, 100.0) as i64); }
     return deep(col, clamp(b * 100.0, 6.0, 100.0) as i64, dep);
 }
 // --- end import: gpu.ember ---
