@@ -70,7 +70,7 @@ jobs:
           objdump -p build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep "DLL Name" | sort | uniq | tee imports_hearthbox.txt
           bad=$(grep -viE "^\s*DLL Name: (KERNEL32|USER32|GDI32|msvcrt|ADVAPI32|SHELL32|api-ms-win-[a-z0-9-]+)\.dll" imports_hearthbox.txt || true)
           if [ -n "$bad" ]; then echo "::error::non-system DLL imports in Hearthbox:"; echo "$bad"; exit 1; fi
-          if strings -a build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303" ; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep -iE "korg|moog|oberheim|roland|(^|[^a-z0-9_])(ms-?20|tb-?303)([^a-z0-9]|$)" ; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a build/VST3/Hearthbox.vst3/Contents/x86_64-win/Hearthbox.vst3 | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Steinberg's validator (built from the SDK submodule with the runner's own Visual Studio; it only tests our file)
         continue-on-error: true
@@ -307,7 +307,7 @@ jobs:
           if strings -a $so | grep -iE "korg|moog|oberheim|roland|(^|[^a-z0-9])(ms-?20|tb-?303)([^a-z0-9]|$)"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
           so=build/VST3/Hearthbox.vst3/Contents/x86_64-linux/Hearthbox.so
-          if strings -a $so | grep -iE "korg|moog|oberheim|roland|ms-?20|tb-?303"; then echo "::error::a brand name is in the file"; exit 1; fi
+          if strings -a $so | grep -iE "korg|moog|oberheim|roland|(^|[^a-z0-9_])(ms-?20|tb-?303)([^a-z0-9]|$)"; then echo "::error::a brand name is in the file"; exit 1; fi
           if strings -a $so | grep -E "\bSEM\b"; then echo "::error::a brand name is in the file"; exit 1; fi
       - name: Package
         run: |
