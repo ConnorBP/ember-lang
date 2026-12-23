@@ -10,6 +10,7 @@ fn get_dlg_page_count(id: i64) -> i64 {
         6 => { return 2; },   // Halvorsen dynamic follow-up
         7 => { return 2; },   // Host opening
         9 => { return 2; },   // Frozen Clock
+        10 => { return 2; },  // Locked 404: what it needs
         16 => { return 2; },  // Pipe Rhythm clue
         19 => { return 2; },  // Host softened via Show Note
         20 => { return 2; },  // Alter Ego 404 arrival / reaction
@@ -263,7 +264,7 @@ fn do_interact(pid: i64) {
         12 => { queue_room_swap(2, 128, 26); }, // -> 402
         13 => { queue_room_swap(3, 128, 26); }, // -> 403
         14 => {
-            if (g_door404_open || g_party_masked_wins >= 1 || g_shutdown) {
+            if (g_door404_open || g_pipe_seen || g_party_masked_wins >= 1 || g_shutdown) {
                 queue_room_swap(5, 80, 74);     // -> 404 Walkable Landing!
             } else {
                 open_dialog(10, 0, 0);          // Locked hum

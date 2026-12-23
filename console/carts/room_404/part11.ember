@@ -245,7 +245,11 @@ fn draw_dialog_box() {
             if (p == 0) { text("CLUE: Frozen Clock.\nHands locked at 9:14."); }
             else { text("The guests keep looping\nas if time moved on."); }
         },
-        10 => { text("Door 404 hums warm.\nIts plate sits inverted."); },
+        10 => {   // the closed door names the next step: the neighbour first, then the pipe
+            if (p == 0) { text("Door 404 hums warm.\nIts plate sits inverted."); }
+            else if (!g_halv_revealed) { text("Closed for now. 402 may\nknow more: ask plainly."); }
+            else { text("A knock in the pipes.\nIt comes from room 405."); }
+        },
         11 => { text("A quiet bench. Drop your\nshoulders and exhale."); },
         12 => { text("Did I smile too late?\nMasking debt hits late."); },
         13 => { text("Ah... yes. Nice weather.\n(Her face stays blank.)"); },

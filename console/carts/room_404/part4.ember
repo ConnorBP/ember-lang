@@ -330,7 +330,7 @@ fn project_pt(wx: i64, wz: i64) -> Room404::ScreenPt {
 }
 
 fn check_door404_unlock() {
-    if (g_clues.len >= 3 || (g_halv_revealed && g_clues.len >= 2)) {
+    if (g_pipe_seen || g_clues.len >= 3 || (g_halv_revealed && g_clues.len >= 2)) {   // the answered pipe lifts the latch on its own, as its text says
         g_door404_open = true;
     }
 }
