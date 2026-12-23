@@ -103,9 +103,9 @@ const HUB_ENTS_D: i64[65] = [
     17, EK_LANTERN, 15, 13, 0,          // save lantern 4, under the east planks
     17, EK_MOTE, 14, 3, 10,             // mote 10 in the bell turret, behind the veil
     17, EK_MOTH, 4, 4, 0,               // two Mothlings drift over the stair
-    17, EK_MOTH, 6, 7, 0,               // west face of the spire, over 64 px from the lantern
+    17, EK_MOTH, 6, 5, 0,               // west face of the spire, over 64 px from the lantern and from both doorways (a Romi who arrives and stands still is not drifted onto)
     18, EK_SHRINE, 2, 4, 3,             // the HOVER shrine, on the high run's west end
-    18, EK_MOTH, 15, 8, 0,
+    18, EK_MOTH, 15, 4, 0,              // over 64 px from the east doorway (a Romi who arrives and stands still is not drifted onto)
     18, EK_SPOUT, 7, 3, 0,              // gutter spouts: over the high run, the middle run, the low run
     18, EK_SPOUT, 9, 7, 45,
     18, EK_SPOUT, 6, 10, 20,

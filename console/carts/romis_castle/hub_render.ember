@@ -263,7 +263,7 @@ fn hub_draw_scroll() {
         ui_text_c("THROUGH HUSH VEILS", 72, FROST);
     } else {
         ui_text_c("HOVER", 44, GLOW);
-        ui_text_c("HOLD UP IN THE AIR", 54, FROST);
+        ui_text_c("HOLD UP ONCE FALLING", 54, FROST);
         ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
         ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
     }

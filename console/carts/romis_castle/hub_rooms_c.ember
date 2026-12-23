@@ -293,7 +293,7 @@ const HUB_ENTS_C: i64[90] = [
     12, EK_HIDE, 16, 12, 103,           // the hatch door behind it (door 103: 100 + the chalk index)
     12, EK_SNAIL, 4, 8, 0,              // a Candlesnail on the west stair's second plank
     12, EK_SNAIL, 5, 2, 0,              // and one on its top plank
-    12, EK_DUST, 4, 14, 0,              // a Dustling on the floor
+    12, EK_DUST, 4, 14, 88,             // a Dustling on the floor: it turns back at x 88, 26 px short of the lantern (a Romi who stands at the lantern was walked into after 147 ticks)
     13, EK_SPOUT, 8, 1, 0,              // the two Inkspouts over the pool, a half period apart
     13, EK_SPOUT, 13, 1, 45,
     13, EK_KITE, 3, 7, 128,             // a Paper Kite sweeps the vault west (it crosses the glide: shoot it, or time the leap)

@@ -75,8 +75,8 @@ const HUB_ENTS: i64[190] = [
     5, EK_CHALK, 2, 13, 1,
     5, EK_ARCH, 15, 7, 2,
     5, EK_MOTE, 18, 9, 6,               // starmote 6 on the Gallery balcony, east of the Glasskey door (Flutter)
-    6, EK_POT, 5, 14, 4096,             // asleep while Romi stands in the west doorway (x < 16)
-    6, EK_POT, 18, 14, 4120,            // east of the arch, behind a walker to it; asleep in the doorway too
+    6, EK_POT, 5, 14, 9703424,          // asleep while Romi stands in the west doorway (x < 16) or the east one (x >= 148: 9703424 = 148 * 65536 + 4096)
+    6, EK_POT, 18, 14, 9703448,         // east of the arch, behind a walker to it; asleep in the west doorway (x < 16) and in the east one (x >= 148: 9703448 = 148 * 65536 + 4120)
     6, EK_ARCH, 16, 12, 1,              // the Banner Hall door, locked until the key
     6, EK_MOTE, 3, 1, 3,
     6, EK_HEART, 16, 14, 2,             // dew heart 2, the door's reward (hidden until the door opens)

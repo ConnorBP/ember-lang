@@ -47,7 +47,7 @@ function loadCart(repo) {
   if (order.length !== nrooms || order.some((n) => !n || !rooms[n])) throw new Error('the cart has ' + nrooms + ' rooms but ' + JSON.stringify(order) + ' have names and literals');
   const exits = rsrc.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
   if (exits.length !== nrooms * 4) throw new Error('HUB_EXITS has ' + exits.length + ' entries for ' + nrooms + ' rooms');
-  return { C, rooms, kindOf, order, nrooms, exits };
+  return { C, rooms, kindOf, order, nrooms, exits, src_rooms: rsrc };
 }
 
 // a deterministic LCG (cosmetic scripts for the equality test)

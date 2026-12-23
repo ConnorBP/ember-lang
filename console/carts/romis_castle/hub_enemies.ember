@@ -247,13 +247,20 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
+// a Rattlepot sleeps while Romi's left edge is west of the wake column (bits 8..15 of its parameter: the west doorway) or at or past the sleep column (bits 16 and up, 0 for none: the east
+// doorway); a sleeping pot on the ground neither hops nor hurts (a Romi who arrives inside its box is not hit; walking out of the doorway wakes it)
+fn hub_pot_asleep(par: i64) -> bool {
+    let x: i64 = hub_px();
+    return x < ((par >> 8) & 255) || ((par >> 16) > 0 && x >= (par >> 16));
+}
+
 // the Rattlepot: after POT_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stood at the takeoff; ev is the px it covers). ez is its vy, et the ticks to the next hop; it sleeps while Romi's left edge is west of ep >> 8 px (the doorway).
 fn hub_pot_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[], ep: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
-        if (hub_px() < (ep[i] >> 8)) { return; }
+        if (hub_pot_asleep(ep[i])) { return; }
         ez[i] = -POT_HOP_VY;
         let aim: i64 = hub_px() + 3 - (px + 5);      // aimed at where Romi stands now: a caster who stands still is landed on, one who moves is not
         ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
@@ -369,7 +376,7 @@ fn hub_enemies_tick() {
         else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf, ep); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if ((k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) && !(k == EK_POT && ez[i] == 0 && hub_pot_asleep(ep[i]))) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }

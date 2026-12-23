@@ -3287,8 +3287,8 @@ const HUB_ENTS: i64[190] = [
     5, EK_CHALK, 2, 13, 1,
     5, EK_ARCH, 15, 7, 2,
     5, EK_MOTE, 18, 9, 6,               // starmote 6 on the Gallery balcony, east of the Glasskey door (Flutter)
-    6, EK_POT, 5, 14, 4096,             // asleep while Romi stands in the west doorway (x < 16)
-    6, EK_POT, 18, 14, 4120,            // east of the arch, behind a walker to it; asleep in the doorway too
+    6, EK_POT, 5, 14, 9703424,          // asleep while Romi stands in the west doorway (x < 16) or the east one (x >= 148: 9703424 = 148 * 65536 + 4096)
+    6, EK_POT, 18, 14, 9703448,         // east of the arch, behind a walker to it; asleep in the west doorway (x < 16) and in the east one (x >= 148: 9703448 = 148 * 65536 + 4120)
     6, EK_ARCH, 16, 12, 1,              // the Banner Hall door, locked until the key
     6, EK_MOTE, 3, 1, 3,
     6, EK_HEART, 16, 14, 2,             // dew heart 2, the door's reward (hidden until the door opens)
@@ -3994,7 +3994,7 @@ const HUB_ENTS_C: i64[90] = [
     12, EK_HIDE, 16, 12, 103,           // the hatch door behind it (door 103: 100 + the chalk index)
     12, EK_SNAIL, 4, 8, 0,              // a Candlesnail on the west stair's second plank
     12, EK_SNAIL, 5, 2, 0,              // and one on its top plank
-    12, EK_DUST, 4, 14, 0,              // a Dustling on the floor
+    12, EK_DUST, 4, 14, 88,             // a Dustling on the floor: it turns back at x 88, 26 px short of the lantern (a Romi who stands at the lantern was walked into after 147 ticks)
     13, EK_SPOUT, 8, 1, 0,              // the two Inkspouts over the pool, a half period apart
     13, EK_SPOUT, 13, 1, 45,
     13, EK_KITE, 3, 7, 128,             // a Paper Kite sweeps the vault west (it crosses the glide: shoot it, or time the leap)
@@ -4345,9 +4345,9 @@ const HUB_ENTS_D: i64[65] = [
     17, EK_LANTERN, 15, 13, 0,          // save lantern 4, under the east planks
     17, EK_MOTE, 14, 3, 10,             // mote 10 in the bell turret, behind the veil
     17, EK_MOTH, 4, 4, 0,               // two Mothlings drift over the stair
-    17, EK_MOTH, 6, 7, 0,               // west face of the spire, over 64 px from the lantern
+    17, EK_MOTH, 6, 5, 0,               // west face of the spire, over 64 px from the lantern and from both doorways (a Romi who arrives and stands still is not drifted onto)
     18, EK_SHRINE, 2, 4, 3,             // the HOVER shrine, on the high run's west end
-    18, EK_MOTH, 15, 8, 0,
+    18, EK_MOTH, 15, 4, 0,              // over 64 px from the east doorway (a Romi who arrives and stands still is not drifted onto)
     18, EK_SPOUT, 7, 3, 0,              // gutter spouts: over the high run, the middle run, the low run
     18, EK_SPOUT, 9, 7, 45,
     18, EK_SPOUT, 6, 10, 20,
@@ -7318,13 +7318,20 @@ fn hub_box_support(x: i64, feet: i64, w: i64) -> bool {
     return false;
 }
 
+// a Rattlepot sleeps while Romi's left edge is west of the wake column (bits 8..15 of its parameter: the west doorway) or at or past the sleep column (bits 16 and up, 0 for none: the east
+// doorway); a sleeping pot on the ground neither hops nor hurts (a Romi who arrives inside its box is not hit; walking out of the doorway wakes it)
+fn hub_pot_asleep(par: i64) -> bool {
+    let x: i64 = hub_px();
+    return x < ((par >> 8) & 255) || ((par >> 16) > 0 && x >= (par >> 16));
+}
+
 // the Rattlepot: after POT_HOP_T ticks on the ground it hops at Romi (3 tiles up, up to 4 across, aimed at where Romi stood at the takeoff; ev is the px it covers). ez is its vy, et the ticks to the next hop; it sleeps while Romi's left edge is west of ep >> 8 px (the doorway).
 fn hub_pot_step(i: i64, ex: i64[], ey: i64[], ev: i64[], et: i64[], ez: i64[], eyf: i64[], ep: i64[]) {
     let px: i64 = ex[i] >> 8;
     let py: i64 = eyf[i] >> 8;
     if (ez[i] == 0 && hub_box_support(px, py + 10, 10)) {
         if (et[i] > 0) { et[i] -= 1; return; }
-        if (hub_px() < (ep[i] >> 8)) { return; }
+        if (hub_pot_asleep(ep[i])) { return; }
         ez[i] = -POT_HOP_VY;
         let aim: i64 = hub_px() + 3 - (px + 5);      // aimed at where Romi stands now: a caster who stands still is landed on, one who moves is not
         ev[i] = aim < -32 ? -32 : (aim > 32 ? 32 : aim);
@@ -7440,7 +7447,7 @@ fn hub_enemies_tick() {
         else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf, ep); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if ((k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) && !(k == EK_POT && ez[i] == 0 && hub_pot_asleep(ep[i]))) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }
@@ -8020,7 +8027,7 @@ fn hub_draw_scroll() {
         ui_text_c("THROUGH HUSH VEILS", 72, FROST);
     } else {
         ui_text_c("HOVER", 44, GLOW);
-        ui_text_c("HOLD UP IN THE AIR", 54, FROST);
+        ui_text_c("HOLD UP ONCE FALLING", 54, FROST);
         ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
         ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
     }

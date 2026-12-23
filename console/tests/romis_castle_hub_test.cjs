@@ -725,24 +725,32 @@ async function main() {
     let sj = S.st(R | A); for (let i = 0; i < 6; i++) sj = S.st(R | A);
     const dx0 = sj.x / 256; let dashT = 0; sj = S.st(R | B); dashT = sj.dash; for (let i = 0; i < 11; i++) sj = S.st(R);
     check(dashT > 0 && sj.x / 256 - dx0 >= 30, 'Dash: a streak of at least 30 px in 12 ticks (' + (sj.x / 256 - dx0).toFixed(1) + ' px, dash ticks ' + dashT + ')');
+    // Hover starts only once Romi has stopped rising (plan 2026-12, the Dash and Hover note: a jump with UP held is a jump): UP held through the rise changes nothing, UP at the peak or
+    // in the fall holds the height and spends pips. The scroll says "HOLD UP ONCE FALLING".
     start(8); toHub(); S.tpClear(3, 40, 120); S.st(0);
-    sj = S.st(A); for (let i = 0; i < 10; i++) sj = S.st(A);
+    sj = S.st(A | U); let riseTicks = 0, riseHeld = 0; const ry0 = sj.y;
+    while (sj.vy < 0 && riseTicks < 60) { riseTicks++; if (sj.pips >= 90) riseHeld++; sj = S.st(A | U); }
+    check(riseTicks >= 8 && riseHeld === riseTicks && sj.y < ry0, 'Hover: UP held through the rise of a jump is a plain jump, no pip is spent (' + riseTicks + ' rising ticks, ' + riseHeld + ' with all pips, risen ' + ((ry0 - sj.y) / 256).toFixed(1) + ' px)');
     const hy0 = sj.y; let holdN = 0; for (let i = 0; i < 20; i++) { sj = S.st(U); if (sj.y === hy0 || Math.abs(sj.y - hy0) < 40) holdN++; }
-    check(holdN >= 12 && sj.pips <= 72, 'Hover: UP in the air holds the height and spends pips (held ' + holdN + ' of 20 ticks, pips ' + sj.pips + ')');
+    check(holdN >= 18 && sj.pips <= 72 && sj.pips >= 60, 'Hover: UP at the peak holds the height and spends pips (held ' + holdN + ' of 20 ticks, pips ' + sj.pips + ')');
 
-    // the veil: without a dash it is a wall that costs nothing; with a dash it is crossed with no heart lost
+    // the veil (B2's corridor; its tiles are read from the room): without Dash it is a wall that costs nothing and says HUSH VEIL; with Dash owned an undashed touch hurts and bounces back
+    const vk = cart.rooms.B2.kinds, vcols = [], vrows = [];
+    for (let i = 0; i < 320; i++) if (vk[i] === cart.C.T_VEIL) { vcols.push(i % 20); vrows.push((i / 20) | 0); }
+    const vc0 = Math.min(...vcols), vc1 = Math.max(...vcols), vfeet = (Math.max(...vrows) + 1) * 8, vx0 = vc0 * 8 - 24;
+    check(vcols.length > 0 && vc1 - vc0 === 1, 'B2 holds a Hush veil exactly two tiles wide (columns ' + vc0 + '-' + vc1 + ')');
     start(0); toHub();
-    S.tpClear(7, 137, 32);
+    S.tpClear(7, vx0, vfeet);
     let vmax = 0; s = S.st(0); lastHp = s.hp; let vhits = 0;
     let vmsg = 0;
     for (let t = 0; t < 300; t++) { s = S.st(R); vmax = Math.max(vmax, s.x / 256); if (s.hp < lastHp) vhits++; lastHp = s.hp; if (s.hmsgid === 13 && s.hmsg > 0) vmsg++; }
-    check(Math.floor(vmax) <= 138 && vhits === 0 && vmsg > 0, 'the veil is a wall without a dash: never past x 138, no heart lost, "HUSH VEIL" shown (furthest x ' + vmax.toFixed(1) + ', ' + vhits + ' hearts lost, ' + vmsg + ' ticks of the toast)');
-    console.log('   veil: without a dash furthest x ' + vmax.toFixed(1) + ' (veil from 144; ' + vhits + ' hearts lost)');
-    // control: with Dash owned the veil hurts again (the 2b rule)
-    start(4); toHub(); S.tpClear(7, 137, 32);
+    check(Math.floor(vmax) <= vc0 * 8 - 6 && vhits === 0 && vmsg > 0, 'the veil is a wall without a dash: never past x ' + (vc0 * 8 - 6) + ', no heart lost, "HUSH VEIL" shown (furthest x ' + vmax.toFixed(1) + ', ' + vhits + ' hearts lost, ' + vmsg + ' ticks of the toast)');
+    console.log('   veil: without a dash furthest x ' + vmax.toFixed(1) + ' (veil from ' + vc0 * 8 + '; ' + vhits + ' hearts lost)');
+    // control: with Dash owned the veil hurts (and bounces to the safe point) and is never crossed without a dash
+    start(4); toHub(); S.tpClear(7, vx0, vfeet);
     let cmax = 0; s = S.st(0); lastHp = s.hp; let chits = 0;
     for (let t = 0; t < 300; t++) { s = S.st(R); cmax = Math.max(cmax, s.x / 256); if (s.hp < lastHp) chits++; lastHp = s.hp; }
-    check(cmax < 146 && chits >= 1, 'veil control: with Dash owned an undashed touch still hurts and never crosses (furthest x ' + cmax.toFixed(1) + ', ' + chits + ' hearts lost)');
+    check(cmax < (vc1 + 1) * 8 && chits >= 1, 'veil control: with Dash owned an undashed touch still hurts and never crosses (furthest x ' + cmax.toFixed(1) + ', ' + chits + ' hearts lost)');
 
     // stand-and-cast: a caster who never moves must not win the foes that ask for a decision. H3: the Rattlepots glance bolts off in the air and hop onto a standing caster,
     // from both doorways (the west door and, with the east door open in 2b, the far end)
