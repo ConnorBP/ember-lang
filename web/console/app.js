@@ -214,6 +214,7 @@
     markCompiling(cartId, bytes);
     applyBackend();
     try {
+      if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
       if (rc === 0 && (flags & 1)) blobBind(cartId);   // a cold load clears the console's big-save slots: hand them over again
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
@@ -495,17 +496,32 @@
     });
   }
   // What the player has in hand (pad_caps): bits 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 D-pad,
-  // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch.
+  // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch. Worked out afresh for every tick (a controller may come or go at any time) and once before a
+  // cart is loaded, so the cart's first frame already knows. A pad counts only when it has the standard mapping (the one the sticks are read
+  // from, makeStickInput); a keyboard, a mouse or a touch screen counts when the page is built for one or one was seen at work.
+  const seenIn = { key: false, mouse: false, touch: false };
+  (function watchInput() {
+    const on = function (t, f) { try { document.addEventListener(t, f, { capture: true, passive: true }); } catch (e) { /* no document */ } };
+    on('keydown', function (e) { if (e.isTrusted !== false) seenIn.key = true; });
+    on('pointerdown', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; else if (e.pointerType === 'touch') seenIn.touch = true; });
+    on('pointermove', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; });
+    on('touchstart', function () { seenIn.touch = true; });
+  })();
+  function mq(q) { return !!(window.matchMedia && window.matchMedia(q).matches); }
   function webPadCaps() {
     let c = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (let i = 0; i < pads.length; i++) {
       const g = pads[i];
-      if (g && g.connected) { c |= 3 | (g.buttons && g.buttons.length >= 4 ? 4 : 0) | (g.buttons && g.buttons.length >= 8 ? 24 : 0) | (g.buttons && g.buttons.length >= 16 ? 32 : 0) | (g.buttons && g.buttons.length >= 12 ? 64 : 0); break; }
+      if (!g || !g.connected || g.mapping !== 'standard') continue;
+      const nb = g.buttons ? g.buttons.length : 0, na = g.axes ? g.axes.length : 0;
+      c |= 1 | (na >= 4 ? 2 : 0) | (nb >= 4 ? 4 : 0) | (nb >= 8 ? 24 : 0) | (nb >= 16 ? 32 : 0) | (nb >= 12 ? 64 : 0);
+      break;
     }
-    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    if (coarse || navigator.maxTouchPoints > 0 && !c) c |= 512;
-    if (!coarse) c |= 128 | 256;
+    const coarse = mq('(pointer: coarse)'), fine = mq('(any-pointer: fine)'), noMq = !window.matchMedia;
+    if (seenIn.key || !coarse) c |= 128;                           // a phone or tablet has none until a key is pressed
+    if (seenIn.mouse || fine || noMq) c |= 256;     // any-pointer: fine also covers a mouse beside a touch screen
+    if (seenIn.touch || coarse || mq('(any-pointer: coarse)') || (navigator.maxTouchPoints || 0) > 0) c |= 512;
     return c;
   }
 
