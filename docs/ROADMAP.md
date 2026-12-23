@@ -3167,4 +3167,5 @@ The player's wish: "a bit more view distance and better lighting". Cairnlight (`
 4. **Cost.** A tick of the game: 355,000 units and 1.15 ms before (`vox_draw`), 248,000 units and 0.2 to 0.45 ms after (x64 host, rough). The ANS13 decides the frame time: `romi_work/block_game/gpu_device/RUN.sh`.
 5. **Engine fix.** `return -1` in a shader was not seen as leaving the pixel, so a full-screen shader over another dropped the one under it; fixed in `shader_glsl.cpp`, tested in `shader_core_test`.
 6. **Tests.** `cairnlight_test`, `cairnlight_survive_test` and `cairnlight_wide_test` run on both renderers (`GPU_PATH=1` takes the shader code path in every tick; headless modules work no pixels). Pictures: `romi_work/block_game/gpu_pictures/sheet.png`.
-7. **Not done.** Handheld timings, a mirrored land in the water, lamp shadows, a moon that lights the land.
+7. **Handheld (2026-12-23).** About 40 fps by day and 52 by night at view 40, light FULL; the table and the causes are in `plan_GPU_SHADERS.md` 7.2. Steady 60 needs engine work (halo, coarse map, half-resolution shading).
+8. **Not done.** a mirrored land in the water, lamp shadows, a moon that lights the land.

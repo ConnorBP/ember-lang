@@ -687,6 +687,40 @@ texture colour, a world without its ground); every kind of change (a block, a bo
 every frame it is reported ready, and all three copies equal at the end (control: a copy that lacks a change differs); sprites in front of and behind a hill, the same numbers on the CPU and the GPU and as `vox_draw`'s depth row
 (controls: a shader without `deep` shows the far sprite over the hill; a rectangle after the sprites leaves none of them); the 128 x 48 x 128 and 256 x 64 x 256 worlds, GPU against CPU.
 
+### 7.2 Stage 5, the game, and where the 60 frames went (ANS13, 2026-12-23)
+
+CAIRNLIGHT draws its world with one `@shader` (`land`; where a ray finds nothing it returns the sky's own colour, so there is no second full-screen shader). Measured on the ANS13 (Mali-G31, chip cooled, menu stopped,
+`ans13_bench.sh`), walking a circle in the wide island, 160 x 144, view 40 (FAR), light FULL unless said. `EMBER_DRAW_TRACE=1` prints where the CPU time of a frame goes; the profile carts
+(`tools/make_cairnlight_bench_carts.cjs`, `gl_off` bits in `gpu.ember`) switch one part of the shader off per 5 seconds. Frames are **GPU-bound** at every setting below 60: `draw_ms + present_ms` stays the same when
+the CPU part shrinks, so the cost of a part is the change of the frame time, `1000 / fps`.
+
+| Day, FAR, what is on | fps | frame ms | what the part costs |
+|---|---|---|---|
+| first build: exact sun walk (24 blocks), corner shade, lamps, two shaders | 27 to 31 | 32 to 37 | |
+| one shader, exact sun walk | 31.8 | 31.4 | the sun walk: **8.0 ms** |
+| the same without the sun | 42.8 | 23.4 | corner shade, lamps, flicker, fog, water, clouds: 3.8 ms over bare |
+| bare (the walk and the paint, nothing else) | 51.0 | 19.6 | |
+| sun by 12 sample points, 1.5 blocks apart | 38.0 | 26.3 | 2.9 ms |
+| sun by 8 sample points, 2 blocks apart (**the default now**) | 39.0 | 25.6 | 2.2 ms |
+| the same, light PLAIN (no corner shade, no flicker, sky-light estimate for the sun) | 45.5 | 22.0 | |
+| the same, view 24 (NEAR) | 46.2 | 21.6 | the walk's reach: 4 ms |
+| bare, view 24 | 58.5 | 17.1 | |
+
+| Night, FAR, 48 lamps | fps | frame ms |
+|---|---|---|
+| no shader at all (the HUD and the display only) | 61.0 | 16.4 |
+| bare | 56.8 | 17.6 |
+| FULL, sun by samples | 52.5 | 19.0 |
+| FULL without corner shade and lamp light | 53.8 | 18.6 |
+| PLAIN | 55.5 | 18.0 |
+
+Two engine findings came out of it. (1) A shader frame drew the display's passes twice: `ScreenModel::invalidate()` presents at once and `draw()` presents again; the pocket host now calls `mark_dirty()`
+(`display_core.hpp`, `pocket_sdl.cpp`): the CPU part of a frame fell from 8.8 to 6.0 ms. It did not change the frame rate, which the GPU decides. (2) `ec_framebuffer()` was innocent; `model.draw` and `render`
+(the uniforms, `TexSubImage2D` of the two planes, the merge passes) are 3.3 and 2.6 ms of CPU on this driver. What stands between this and a steady 60 is not tuning but the cost of a pixel: a no-shader frame is already
+16.4 ms, and a ray walk through open air costs a fetch a cell. The next steps, in order of what they would give: a coarse occupancy map (bricks of 4 x 4 x 4 cells, kept and uploaded by the core like the cells) so
+the sky rays and the sun rays skip empty space; a way to shade at half resolution (80 x 144 or 160 x 72) and let the merge pass double the pixels; a cheaper display (the ladder's passes). Each needs the core.
+**The display's halo costs about 3 ms of GPU** (the bloom of glowing cells; `EMBER_SHADER_NOHALO=1`, same carts): day FULL with sample sun 42 instead of 39, day bare at view 24 60, night FULL 58 instead of 52.5, night no-shader 61. So night FULL holds nearly 60 with no halo; the halo is a look the display owns, so the choice (a cheaper halo on shader frames, e.g. at half size) is the display's. Until then FULL by day holds about 40 and by night about 52, PLAIN a few more; the setting LIGHT stays, and NEAR is the cheap view.
+
 ---
 
 ## 8. What the first version leaves out
