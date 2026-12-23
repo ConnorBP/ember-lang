@@ -3,11 +3,11 @@ last_ember 386 1fd38232 80 363d8931
 hello 0 811c9dc5 18 38cde741
 homefire 619 9d8b49cc 54 51928ed6
 warmlings 1145 cbc8d94f 22 20ebbe77
-ridge_run 751 8e79ddc8 230 94f3441b
+ridge_run 751 301441b0 230 94f3441b
 mosskeep 462 29497ac2 46 2a501166
 iron_crater 277 2ad66f71 170 f4cd3387
 ember_pong 995 aba245f5 79 79b0ba88
-cinder_run 864 f279a245 143 71f443be
+cinder_run 864 241dc289 143 71f443be
 ember_pinball 1165 5c6a2bdf 85 540755ae
 blaze_maze 515 2cb53825 32 6eb81a13
 steamworks 529 3ab27b6d 29 736776d5

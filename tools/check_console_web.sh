@@ -95,6 +95,8 @@ wave1_music_js() {
   grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit_js.log" || { tail -20 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) printed no PASS line"; sub_rc=1; }
   grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit_js.log" || true
   echo "== music_kit_test (wasm2js): $((SECONDS - t_music)) s (time is information only)"
+  node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { tail -20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
+  grep -q '^music_balance_test: PASS$' "$LOGDIR/music_balance.log" || { echo "::error::music_balance_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
