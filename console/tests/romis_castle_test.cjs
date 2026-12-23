@@ -329,7 +329,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     o[19] &= 0x3f; cap(20, 999999); cap(21, 999999); o[22] = 0;
     if (((o[23] >> 4) & 7) > 4) o[23] &= 15;
     o[23] &= 0x7f;
-    for (let i = 24; i <= 26; i++) o[i] &= 0x7fffffff;      // the wing words C, D and E keep their 31 bits
+    o[24] &= 7; o[25] &= 3; if (o[25] === 3 && ((o[1] >> 18) & 1) === 0) o[25] = 2; o[26] &= 0x7fffffff;      // the wing words: C keeps the three toast bits, D the two crack bits (three cracks are a win: progress bit 18), E its 31 bits
     for (let i = 27; i < 31; i++) o[i] = 0;
     return o.slice(0, 31);
   };
