@@ -15,14 +15,24 @@
 // and assume nothing left behind by the other. All calls must be made on the thread that owns the GL context.
 #pragma once
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "display_core.hpp"
 #include "gles2_lite.hpp"
+#include "halo_cpu.hpp"
 
 namespace ember::display {
+
+// EMBER_HALO=gpu in the environment: the halo in GPU passes (the default is the processor)
+inline bool halo_cpu_default() {
+  const char* e = std::getenv("EMBER_HALO");
+  return !(e && std::strcmp(e, "gpu") == 0);
+}
 
 class DisplayGl : public Sink {
  public:
@@ -72,6 +82,12 @@ class DisplayGl : public Sink {
   // CPU): the GPU cannot tell without a read-back whether a cell glows, and the halo pass with nothing to spread is not bit for bit the plain pass.
   // Set once the cart is known (ec_shader_count() > 0); a cart without a shader keeps the exact test (glows()).
   void set_force_bloom(bool on) { force_bloom_ = on; }
+  // Where the cells and the halo of a picture in memory (draw() with an fb) are worked out. true (the default, unless EMBER_HALO=gpu is in the environment
+  // when the display is made): on the processor, plain C++ in halo_cpu.hpp, two small uploads and no small pass. false: the GPU passes P0..P6. A picture that
+  // only exists on the GPU (draw_gpu, a cart with a shader: set_force_bloom) always takes the passes. The two ways make the same picture to within the limits
+  // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
+  void set_halo_cpu(bool on) { halo_cpu_ = on; }
+  bool halo_cpu() const { return halo_cpu_; }
   // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
   // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
   // the palette of this frame are in; it returns the texture it drew the cells into (what P0 writes: the shown colour in RGB, the glow in A), or 0 when it
@@ -126,6 +142,7 @@ class DisplayGl : public Sink {
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
+  void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
   void draw_border(int W, int H, int x, int y, int w, int h);
   void free_all();
@@ -139,7 +156,13 @@ class DisplayGl : public Sink {
   Target A_, B_, C_, D_, halo_, cells_, comp_t_;
   unsigned ov_idx_ = 0, ov_lvl_ = 0;
   std::function<unsigned(unsigned, double)> p0_hook_;
-  unsigned cells_src_ = 0;   // the texture P7 reads: the cells target, or what the hook drew
+  unsigned cells_src_ = 0;   // the texture P7 reads: the cells target, or what the hook drew, or the processor's cells
+  unsigned halo_src_ = 0;    // the halo texture P7 reads: the halo target, or the processor's
+  bool halo_cpu_ = halo_cpu_default();
+  std::unique_ptr<HaloCpu> hc_;   // made at the first picture of the processor's halo (about 200 KB)
+  unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
+  int cpu_at_ = 0;
+  std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int comp_s_ = 0;
   bool comp_ok_ = false;
