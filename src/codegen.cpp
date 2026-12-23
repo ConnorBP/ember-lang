@@ -4430,10 +4430,14 @@ void CG::eval(const Expr& ex) {
             } else {
                 // neg rax: REX.W F7 /3 -> 48 F7 D8
                 e.byte(0x48); e.byte(0xF7); e.byte(0xD8);
+                // the 64-bit result must be cut back to the operand's type
+                // (-5 as u8 is 251, -(-128) as i8 is -128)
+                normalize_rax(u->operand->ty);
             }
         } else { // BitNot
             // not rax: REX.W F7 /2 -> 48 F7 D0
             e.byte(0x48); e.byte(0xF7); e.byte(0xD0);
+            normalize_rax(u->operand->ty);   // ~(63 as u8) is 192, not 0xFF..C0
         }
         return;
     }
