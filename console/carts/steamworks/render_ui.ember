@@ -66,9 +66,14 @@ fn draw_fixtures() {
 
                 if (g_mode == MODE_PLAY) {
                     color(done ? GLOW : FROST);
-                    cursor(cx - 6, py + ph + 2);
-                    num(pct);
-                    text("%");
+                    if (done) {
+                        cursor(cx - 8, py + ph + 2);
+                        text("done");
+                    } else {
+                        cursor(cx - 6, py + ph + 2);
+                        num(pct);
+                        text("%");
+                    }
                 }
             } else {
                 let is_w: bool = kind == GOAL_WATER;
@@ -279,13 +284,20 @@ fn draw_hud() {
 
         color(tcol);
         cursor(gx + 2, 5);
-        if (g_goal_n <= 2) {
-            if (kind == GOAL_WATER) { text("W:"); }
-            else if (kind == GOAL_STEAM) { text("S:"); }
-            else { text("L:"); }
-        }
+        if (kind == GOAL_WATER) { text("W"); }
+        else if (kind == GOAL_STEAM) { text("S"); }
+        else if (kind == GOAL_OIL) { text("O"); }
+        else if (kind == GOAL_GAUGE) { text("G"); }
+        else { text("L"); }
+        if (g_goal_n <= 2) { text(":"); }
         num(pct);
         if (g_goal_n == 1) { text("%"); }
+
+        // the hold: once every goal is met the meter underline fills over g_hold steps
+        if (g_win > 0 && g_hold > 0) {
+            color(GLOW);
+            rect(gx + 1, 11, ((gw - 2) * g_win) / g_hold, 1);
+        }
     }
 
     // Right side context prompt

@@ -232,7 +232,9 @@ fn build_lv9() {
     lv_air(36, 12, 8, 4);
     lv_fill(36, 9, 8, 1, M_GRATE);
     lv_fill(44, 10, 1, 2, M_GRATE);
+    lv_gate(33, 10, 2, 2, M_GATE_A, 1);
     lv_goal(GOAL_OIL, 36, 12, 8, 4, 28, 0);
+    lv_goal(GOAL_GAUGE, 20, 19, 1, 1, 30, 20);
     lv_done();
 }
 
@@ -287,8 +289,8 @@ fn build_lv11() {
     lv_air(12, 33, 7, 1);
     lv_air(12, 16, 1, 18);
     lv_air(10, 16, 2, 1);
-    lv_fill(9, 16, 1, 1, M_GRATE);
-    lv_fill(12, 33, 7, 1, M_WATER);
+    lv_air(9, 10, 1, 7);
+    lv_fill(9, 9, 1, 1, M_GRATE);
     lv_fill(8, 3, 10, 1, M_GRATE);
     lv_air(8, 4, 10, 4);
     lv_fill(8, 5, 10, 3, M_WATER);

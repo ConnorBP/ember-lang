@@ -1455,6 +1455,9 @@ fn sim_goals_update(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[])
             let want: i64 = kind == GOAL_WATER ? M_WATER : (kind == GOAL_LAVA ? M_LAVA : M_OIL);
             gl_cur[k] = sim_count(W_g, W_a, W_s, W_rg, W_bd, want, gl_x[k], gl_y[k], gl_w[k], gl_h[k]);
         }
+        // progress for the bars and labels: current / target in percent, 100 when met
+        let tg: i64 = gl_tgt[k] > 0 ? gl_tgt[k] : 1;
+        gl_pct[k] = gl_cur[k] >= gl_tgt[k] ? 100 : (gl_cur[k] > 0 ? (gl_cur[k] * 100) / tg : 0);
         if (gl_cur[k] < gl_tgt[k]) { all = false; }
     }
     if (all) {
@@ -2751,6 +2754,10 @@ fn undo_pop() -> bool {
     // only need the gas regions and the bodies to exist: label them now (this does not touch air or steam)
     sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
     sim_label_liq(W_g, W_a, W_s, W_rg, W_bd);
+    // a sign of trouble belongs to the moves that are taken back: drop it and start counting losses from here
+    g_sign_t = 0; g_sign_kind = 0; g_sign_cell = -1;
+    g_seen_lost = g_lost_w + g_lost_l + g_lost_o;
+    g_seen_steam = g_lost_s;
     return true;
 }
 // --- end import: undo.ember ---
@@ -3211,7 +3218,9 @@ fn build_lv9() {
     lv_air(36, 12, 8, 4);
     lv_fill(36, 9, 8, 1, M_GRATE);
     lv_fill(44, 10, 1, 2, M_GRATE);
+    lv_gate(33, 10, 2, 2, M_GATE_A, 1);
     lv_goal(GOAL_OIL, 36, 12, 8, 4, 28, 0);
+    lv_goal(GOAL_GAUGE, 20, 19, 1, 1, 30, 20);
     lv_done();
 }
 
@@ -3266,8 +3275,8 @@ fn build_lv11() {
     lv_air(12, 33, 7, 1);
     lv_air(12, 16, 1, 18);
     lv_air(10, 16, 2, 1);
-    lv_fill(9, 16, 1, 1, M_GRATE);
-    lv_fill(12, 33, 7, 1, M_WATER);
+    lv_air(9, 10, 1, 7);
+    lv_fill(9, 9, 1, 1, M_GRATE);
     lv_fill(8, 3, 10, 1, M_GRATE);
     lv_air(8, 4, 10, 4);
     lv_fill(8, 5, 10, 3, M_WATER);
@@ -3298,7 +3307,7 @@ fn build_lv12() {
     lv_fill(12, 29, 8, 1, M_COPPER);
     lv_fill(22, 2, 14, 1, M_GRATE);
     lv_air(22, 3, 14, 5);
-    lv_fill(22, 4, 14, 4, M_LAVA);
+    lv_fill(30, 7, 6, 1, M_LAVA);
     lv_gate(22, 8, 2, 2, M_GATE_B, 0);
     lv_air(8, 10, 16, 2);
     lv_air(8, 12, 4, 17);
@@ -3490,6 +3499,8 @@ fn build_lv17() {
     lv_fill(37, 24, 14, 10, M_WATER);
     lv_air(37, 20, 14, 4);
     lv_fill(37, 19, 14, 1, M_GRATE);
+    lv_fill(27, 24, 1, 1, M_STONE);
+    lv_fill(30, 24, 4, 1, M_STONE);
     lv_goal(GOAL_WATER, 1, 11, 6, 6, 14, 0);
     lv_done();
 }
@@ -3732,7 +3743,7 @@ fn lv_par_moves(lv: i64) -> i64 {
     else if (lv == 5) { return 4; }
     else if (lv == 6) { return 3; }
     else if (lv == 7) { return 4; }
-    else if (lv == 8) { return 2; }
+    else if (lv == 8) { return 3; }
     else if (lv == 9) { return 3; }
     else if (lv == 10) { return 2; }
     else if (lv == 11) { return 3; }
@@ -3757,15 +3768,15 @@ fn lv_par_ticks(lv: i64) -> i64 {
     else if (lv == 5) { return 573; }
     else if (lv == 6) { return 545; }
     else if (lv == 7) { return 695; }
-    else if (lv == 8) { return 518; }
+    else if (lv == 8) { return 903; }
     else if (lv == 9) { return 640; }
-    else if (lv == 10) { return 800; }
-    else if (lv == 11) { return 478; }
+    else if (lv == 10) { return 778; }
+    else if (lv == 11) { return 528; }
     else if (lv == 12) { return 308; }
     else if (lv == 13) { return 508; }
     else if (lv == 14) { return 885; }
     else if (lv == 15) { return 843; }
-    else if (lv == 16) { return 708; }
+    else if (lv == 16) { return 813; }
     else if (lv == 17) { return 998; }
     else if (lv == 18) { return 430; }
     else if (lv == 19) { return 483; }
@@ -3784,8 +3795,8 @@ fn lv_clean_lost(lv: i64) -> i64 {
     else if (lv == 7) { return 2; }
     else if (lv == 8) { return 2; }
     else if (lv == 9) { return 2; }
-    else if (lv == 10) { return 13; }
-    else if (lv == 11) { return 28; }
+    else if (lv == 10) { return 2; }
+    else if (lv == 11) { return 2; }
     else if (lv == 12) { return 2; }
     else if (lv == 13) { return 2; }
     else if (lv == 14) { return 4; }
@@ -3807,7 +3818,7 @@ fn draw_level_hint1(lv: i64) {
     else if (lv == 5) { text("WHICH PLUG MUST HOLD MORE?"); }
     else if (lv == 6) { text("IS THERE ENOUGH WATER TO BOIL?"); }
     else if (lv == 7) { text("WHAT DOES THE GAUGE STOP AT?"); }
-    else if (lv == 8) { text("WHAT STANDS AT EACH PLUG?"); }
+    else if (lv == 8) { text("THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?"); }
     else if (lv == 9) { text("IS THAT ENOUGH OIL FOR THREE BRICKS?"); }
     else if (lv == 10) { text("WHAT CAN THE BEND HOLD?"); }
     else if (lv == 11) { text("WHAT ELSE CAN CLOSE A HOLE?"); }
@@ -3831,10 +3842,10 @@ fn draw_level_hint2(lv: i64) {
     else if (lv == 5) { text("ONE LUMP HOLDS 10. WHAT DOES IT BEAR?"); }
     else if (lv == 6) { text("THE FEED PIPE IS ALSO A WAY OUT"); }
     else if (lv == 7) { text("THE WHEEL IS A HOLE FROM 8 UP"); }
-    else if (lv == 8) { text("STEAM PUSHES FROM ABOVE"); }
+    else if (lv == 8) { text("SHUT A ONCE THE CUP HAS ITS OIL"); }
     else if (lv == 9) { text("A BANG NEEDS A CLOSED ROOM"); }
     else if (lv == 10) { text("A COLUMN OF WATER IS A PLUG"); }
-    else if (lv == 11) { text("LAVA ON WATER IS STONE"); }
+    else if (lv == 11) { text("ONE SMALL TANK OF LAVA, TWO JOBS: WHICH FIRST?"); }
     else if (lv == 12) { text("LAVA IS TWICE AS HEAVY"); }
     else if (lv == 13) { text("COLD STEAM TAKES NO ROOM"); }
     else if (lv == 14) { text("THE TANK SINKS. WHO RUNS DRY FIRST?"); }
@@ -3855,7 +3866,7 @@ fn draw_level_goal(lv: i64) {
     else if (lv == 5) { text("GOAL WATER 20"); }
     else if (lv == 6) { text("GOAL WATER 16"); }
     else if (lv == 7) { text("GOAL WHEEL 30 + WATER 18"); }
-    else if (lv == 8) { text("GOAL OIL 28"); }
+    else if (lv == 8) { text("GOAL OIL 28 + P 30"); }
     else if (lv == 9) { text("GOAL WATER 20 + OIL 30"); }
     else if (lv == 10) { text("GOAL WATER 31"); }
     else if (lv == 11) { text("GOAL WATER 23"); }
@@ -4210,9 +4221,14 @@ fn draw_fixtures() {
 
                 if (g_mode == MODE_PLAY) {
                     color(done ? GLOW : FROST);
-                    cursor(cx - 6, py + ph + 2);
-                    num(pct);
-                    text("%");
+                    if (done) {
+                        cursor(cx - 8, py + ph + 2);
+                        text("done");
+                    } else {
+                        cursor(cx - 6, py + ph + 2);
+                        num(pct);
+                        text("%");
+                    }
                 }
             } else {
                 let is_w: bool = kind == GOAL_WATER;
@@ -4423,13 +4439,20 @@ fn draw_hud() {
 
         color(tcol);
         cursor(gx + 2, 5);
-        if (g_goal_n <= 2) {
-            if (kind == GOAL_WATER) { text("W:"); }
-            else if (kind == GOAL_STEAM) { text("S:"); }
-            else { text("L:"); }
-        }
+        if (kind == GOAL_WATER) { text("W"); }
+        else if (kind == GOAL_STEAM) { text("S"); }
+        else if (kind == GOAL_OIL) { text("O"); }
+        else if (kind == GOAL_GAUGE) { text("G"); }
+        else { text("L"); }
+        if (g_goal_n <= 2) { text(":"); }
         num(pct);
         if (g_goal_n == 1) { text("%"); }
+
+        // the hold: once every goal is met the meter underline fills over g_hold steps
+        if (g_win > 0 && g_hold > 0) {
+            color(GLOW);
+            rect(gx + 1, 11, ((gw - 2) * g_win) / g_hold, 1);
+        }
     }
 
     // Right side context prompt

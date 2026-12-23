@@ -416,6 +416,9 @@ fn sim_goals_update(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[])
             let want: i64 = kind == GOAL_WATER ? M_WATER : (kind == GOAL_LAVA ? M_LAVA : M_OIL);
             gl_cur[k] = sim_count(W_g, W_a, W_s, W_rg, W_bd, want, gl_x[k], gl_y[k], gl_w[k], gl_h[k]);
         }
+        // progress for the bars and labels: current / target in percent, 100 when met
+        let tg: i64 = gl_tgt[k] > 0 ? gl_tgt[k] : 1;
+        gl_pct[k] = gl_cur[k] >= gl_tgt[k] ? 100 : (gl_cur[k] > 0 ? (gl_cur[k] * 100) / tg : 0);
         if (gl_cur[k] < gl_tgt[k]) { all = false; }
     }
     if (all) {

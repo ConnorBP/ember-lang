@@ -38,6 +38,8 @@ module.exports = [
     hearth(m, 11, 13, 23, 19, 4, 1, 4, GB, 26); m.fill(16, 19, 2, 5, CU);
     m.fill(28, 24, 2, 4, W).fill(8, 26, 20, 2, W).fill(8, 23, 1, 3, W).gate0(8, 20, 1, 2, GA, 0).air(8, 22, 1, 1).air(8, 9, 1, 11).air(1, 9, 7, 2).air(1, 11, 6, 6).fill(1, 8, 6, 1, G); // riser with valve A
     m.air(30, 22, 2, 2).gate0(32, 22, 2, 2, GA, 1).steam(34, 22, 2, 2).fill(34, 24, 2, 10, W).fill(36, 32, 1, 2, W).fill(37, 24, 14, 10, W).air(37, 20, 14, 4).fill(37, 19, 14, 1, G);       // foot valve (also A, open), pipe and well
+    m.fill(27, 24, 1, 1, S).fill(30, 24, 4, 1, S);                                                                           // no water touches copper that touches gas at rest: nothing condenses until the player cools the vessel
     m.goal('W', 1, 11, 6, 6, 14); },
-  act: {}, solution: ['C', 'rest', 'A', 'B'], tries: { pushOnly: ['B'], noFoot: ['C', 'rest', 'B'], early: ['A', 'C', 'B'], heatFirst: ['B', 60, 'A', 'C'] } },
+  act: {}, solution: ['C', 'rest', 'A', 'B'], tries: { pushOnly: ['B'], noFoot: ['C', 'rest', 'B'], early: ['A', 'C', 'B'], heatFirst: ['B', 60, 'A', 'C'], skipC: ['A', 150, 'B'], skipCslow: [165, 'A', 150, 'B'], skipCwait: [330, 'A', 150, 'B'], mashCAB: ['C', 'A', 'B'], mashBCA: ['B', 'C', 'A'] },
+  mash6: { mashCBA: ['C', 'B', 'A'], mashCAB: ['C', 'A', 'B'] } }   // mash6: pressed 0.2 s apart (the test's smallest gap) these lose; with 0.5 s or more C, B, A can still win, which is fine: C comes first,
 ];

@@ -146,5 +146,9 @@ fn undo_pop() -> bool {
     // only need the gas regions and the bodies to exist: label them now (this does not touch air or steam)
     sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
     sim_label_liq(W_g, W_a, W_s, W_rg, W_bd);
+    // a sign of trouble belongs to the moves that are taken back: drop it and start counting losses from here
+    g_sign_t = 0; g_sign_kind = 0; g_sign_cell = -1;
+    g_seen_lost = g_lost_w + g_lost_l + g_lost_o;
+    g_seen_steam = g_lost_s;
     return true;
 }

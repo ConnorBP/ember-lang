@@ -14,7 +14,7 @@ fn build_lv12() {
     lv_fill(12, 29, 8, 1, M_COPPER);
     lv_fill(22, 2, 14, 1, M_GRATE);
     lv_air(22, 3, 14, 5);
-    lv_fill(22, 4, 14, 4, M_LAVA);
+    lv_fill(30, 7, 6, 1, M_LAVA);
     lv_gate(22, 8, 2, 2, M_GATE_B, 0);
     lv_air(8, 10, 16, 2);
     lv_air(8, 12, 4, 17);
@@ -206,6 +206,8 @@ fn build_lv17() {
     lv_fill(37, 24, 14, 10, M_WATER);
     lv_air(37, 20, 14, 4);
     lv_fill(37, 19, 14, 1, M_GRATE);
+    lv_fill(27, 24, 1, 1, M_STONE);
+    lv_fill(30, 24, 4, 1, M_STONE);
     lv_goal(GOAL_WATER, 1, 11, 6, 6, 14, 0);
     lv_done();
 }

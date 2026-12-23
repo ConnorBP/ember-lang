@@ -139,6 +139,8 @@ function playChamber(h, n, seq, withDraw, gap, hook) {
     }
   };
   wait(20);
+  const matHash = () => { h.tick(7, 0); return Mod_log(h); };
+  const hash0 = matHash();      // the material grid after the 20 settling steps, before the first action
   for (const q of seq) {
     if (h.report().won) break;
     if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
@@ -153,7 +155,7 @@ function playChamber(h, n, seq, withDraw, gap, hook) {
   const r = h.report();
   units.sort((a, b) => a - b);
   const pick = (p) => units[Math.min(units.length - 1, Math.floor(units.length * p))];
-  return Object.assign(r, { acts, worst: rec.map((x) => [Math.max(x[0], x[1]), x[0], x[1], x[2], x[3]]).sort((a, b) => b[0] - a[0]).slice(0, 4), ticks, units: { max: units[units.length - 1], p99: pick(0.99), p50: pick(0.5), mean: Math.round(units.reduce((a, b) => a + b, 0) / units.length) } });
+  return Object.assign(r, { hash0, hash1: matHash(), acts, worst: rec.map((x) => [Math.max(x[0], x[1]), x[0], x[1], x[2], x[3]]).sort((a, b) => b[0] - a[0]).slice(0, 4), ticks, units: { max: units[units.length - 1], p99: pick(0.99), p50: pick(0.5), mean: Math.round(units.reduce((a, b) => a + b, 0) / units.length) } });
 }
 // undo test: the state after "one action back" is the state before the action, and playing the action again gives the very same steps
 function undoTest(h, n) {

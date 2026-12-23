@@ -10,14 +10,15 @@ module.exports = [
     m.goal('W', 38, 12, 8, 4, 18); },
   act: { neck1: ['clay', 20, 20], neck2: ['clay', 20, 18], digNeck: ['dig', 20, 20], digNeck2: ['dig', 20, 18] }, depth: 5,
   solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
-{ id: 'skim', hint1: 'WHAT STANDS AT EACH PLUG?', hint2: 'STEAM PUSHES FROM ABOVE', open: 'one dig of three is a guess and fire before or after wins; two goals and a spout valve are to be built', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['B'],
+{ id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
   build(m) {
     m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
     m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
     m.air(30, 10, 2, 20).air(32, 10, 12, 2).air(36, 12, 8, 4).fill(36, 9, 8, 1, G).fill(44, 10, 1, 2, G);
-    m.goal('O', 36, 12, 8, 4, 28); },
-  act: { top: ['dig', 29, 19], mid: ['dig', 29, 24], low: ['dig', 29, 29] }, solution: ['mid', 'B'],
-  tries: { top: ['top', 'B'], low: ['low', 'B'] } },
+    m.gate0(33, 10, 2, 2, GA, 1);                                                                  // spout valve: open, the cup vents the tank
+    m.goal('O', 36, 12, 8, 4, 28).goal('P', 20, 19, 1, 1, 30, 20); },
+  act: { top: ['dig', 29, 20], mid: ['dig', 29, 24], low: ['dig', 29, 29] }, solution: ['mid', 'B', 'g0', 'A'],
+  tries: { top: ['top', 'B', 'g0', 'A'], low: ['low', 'B', 'g0', 'A'], oneValve: ['mid', 'B'], early: ['mid', 'A', 'B'], mash: ['mid', 'B', 'A'] } },
 { id: 'one_bang', hint1: 'IS THAT ENOUGH OIL FOR THREE BRICKS?', hint2: 'A BANG NEEDS A CLOSED ROOM', open: 'the sill doses the oil, so any wait wins (review of 2026-12-23); a valve at the foot of the tank with a slow flow is to be built', mirror: true, name: 'ONE BANG', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {
     m.fill(10, 3, 12, 1, G).air(10, 4, 12, 9).fill(10, 6, 12, 7, O);                                // oil tank; its sill is half way up
@@ -34,17 +35,17 @@ module.exports = [
     m.air(13, 20, 12, 9).fill(13, 23, 12, 6, W).fill(15, 20, 1, 7, S);                                  // boiler; its left end is a dip tube
     m.air(13, 12, 2, 8).air(2, 12, 11, 2).air(2, 14, 9, 5).fill(2, 11, 6, 1, G);                        // the tube goes up through the roof to the basin
     pan(m, 17, 8, 29, 28); m.air(11, 30, 6, 1).air(11, 22, 1, 8).fill(11, 21, 1, 1, G); m.fill(26, 20, 4, 1, G).air(26, 21, 4, 4).fill(26, 22, 4, 3, L).gate0(27, 25, 2, 2, GB, 0).air(27, 27, 2, 4); // lava runs under the floor
-    m.air(23, 17, 1, 3).air(23, 17, 10, 1).air(33, 17, 1, 16).air(33, 33, 7, 1).air(39, 16, 1, 18).air(40, 16, 2, 1).fill(42, 16, 1, 1, G); // the leak: a deep bend
-    m.fill(33, 33, 7, 1, W);
+    m.air(23, 17, 1, 3).air(23, 17, 10, 1).air(33, 17, 1, 16).air(33, 33, 7, 1).air(39, 16, 1, 18).air(40, 16, 2, 1).air(42, 10, 1, 7).fill(42, 9, 1, 1, G); // the leak: a deep bend; its end is a standpipe, so the water that is shoved up it stays
+    // the bend starts dry: steam blows straight through it until the spare water has filled it
     m.fill(34, 3, 10, 1, G).air(34, 4, 10, 4).fill(34, 5, 10, 3, W);                                    // 30 spare water, two ways to use it
     m.fill(39, 8, 1, 2, D).air(39, 10, 1, 6);                                                          // plug over the bend
     m.fill(32, 6, 2, 2, D).air(9, 6, 23, 2).air(9, 8, 2, 4);                                            // plug to the basin
     m.goal('W', 2, 14, 9, 5, 31); },
-  act: { bend: ['dig', 39, 9], basin: ['dig', 32, 7] }, solution: ['bend', 'rest', 'B'], tries: { heat: ['B'], straight: ['basin', 'rest', 'B'], late: ['B', 240, 'bend'] } },
-{ id: 'stone_seal', hint1: 'WHAT ELSE CAN CLOSE A HOLE?', hint2: 'LAVA ON WATER IS STONE', name: 'STONE SEAL', digs: 0, clay: 4, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
+  act: { bend: ['dig', 39, 9], basin: ['dig', 32, 7] }, solution: ['bend', 'rest', 'B'], tries: { heat: ['B'], straight: ['basin', 'rest', 'B'], late: ['B', 240, 'bend'], tooSlow: ['B', 90, 'bend'] } },
+{ id: 'stone_seal', hint1: 'WHAT ELSE CAN CLOSE A HOLE?', hint2: 'ONE SMALL TANK OF LAVA, TWO JOBS: WHICH FIRST?', name: 'STONE SEAL', digs: 0, clay: 4, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {
     boiler(m, 13, 14, 20, 28, 22, 42, 12); m.fill(12, 23, 1, 6, CU).fill(12, 29, 8, 1, CU);
-    m.fill(22, 2, 14, 1, G).air(22, 3, 14, 5).fill(22, 4, 14, 4, L);                                  // one lava tank, two valves
+    m.fill(22, 2, 14, 1, G).air(22, 3, 14, 5).fill(30, 7, 6, 1, L);                                   // one small lava tank, two valves: there is lava for one job at a time
     m.gate0(22, 8, 2, 2, GB, 0).air(8, 10, 16, 2).air(8, 12, 4, 17);                                  // B: to the hearth
     m.gate0(34, 8, 2, 2, GA, 0).air(34, 10, 2, 14).air(28, 20, 2, 7).air(27, 20, 1, 2).air(28, 25, 8, 2); // A: into the outer leg of the water trap
     m.fill(28, 24, 2, 3, W).fill(30, 25, 4, 2, W).fill(34, 24, 2, 3, W).air(36, 17, 2, 2).fill(38, 17, 1, 2, G);
@@ -52,8 +53,8 @@ module.exports = [
     m.air(40, 12, 2, 2).air(40, 9, 1, 3).fill(40, 8, 1, 1, G);                                          // an open end above the lip: harmless
     m.air(44, 12, 6, 2).air(45, 14, 5, 5).fill(45, 11, 5, 1, G);
     m.goal('W', 45, 14, 5, 5, 23); },
-  act: { clayTrap: ['clay', 34, 22], claySide: ['clay', 45, 20], clayTop: ['clay', 40, 12] }, solution: ['claySide', 'A', 'B'],
-  tries: { heat: ['B'], clayTrap: ['clayTrap', 'B'], stoneOnly: ['A', 'B'] } },
+  act: { clayTrap: ['clay', 34, 22], claySide: ['clay', 45, 20], clayTop: ['clay', 40, 12] }, solution: ['claySide', 'B', 'A'],
+  tries: { heat: ['B'], clayTrap: ['clayTrap', 'B'], stoneOnly: ['A', 'B'], sealFirst: ['claySide', 'A', 'B'], sealFirstSlow: ['claySide', 'A', 60, 'B'], bothAtOnce: ['claySide', 'A', 'B', 'rest'], tooLate: ['claySide', 'B', 90, 'A'], noClay: ['B', 'A'] } },
 { id: 'heavy_first', hint1: 'HOW MUCH DOES EACH JOB NEED?', hint2: 'LAVA IS TWICE AS HEAVY', name: 'HEAVY FIRST', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 3,
   build(m) {
     m.steam(20, 11, 12, 7, 320);                                                                    // the bottle

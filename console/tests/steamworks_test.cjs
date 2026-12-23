@@ -46,7 +46,8 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
     const sol = CH.playChamber(h, n, L.solution, false, 6);
     check(sol.won, tag + ': solution wins in ' + sol.steps + ' steps');
     for (const t in L.tries || {}) { const r = CH.playChamber(h, n, L.tries[t], false, 6); check(!r.won, tag + ': try "' + t + '" loses (' + r.goals.map((g) => g[0] + '/' + g[1]).join(' ') + ')'); }
-    const idle = CH.playChamber(h, n, [900], false, 6); check(!idle.won && idle.goals.every((g, i) => g[0] === 0 || true), tag + ': nothing wins before the first action');
+    for (const t in L.mash6 || {}) { const r = CH.playChamber(h, n, L.mash6[t], false, 6); check(!r.won, tag + ': mashed 0.2 s apart "' + t + '" loses (' + r.goals.map((g) => g[0] + '/' + g[1]).join(' ') + ')'); }
+    const idle = CH.playChamber(h, n, [900], false, 6); check(!idle.won && idle.hash0 === idle.hash1, tag + ': nothing moves and nothing wins before the first action (the grid after 20 steps equals the grid after ' + idle.steps + ')');
     let hands = 0; const runs = FULL ? 40 : 8;
     for (let k = 0; k < runs; k++) {
       const seq = []; L.solution.forEach((q) => { if (typeof q === 'number') seq.push(q + rnd(1 + (q >> 1)) - (q >> 3)); else if (q === 'rest' || /^g\d/.test(q)) seq.push(q); else { seq.push(rnd(45)); seq.push(q); } });
