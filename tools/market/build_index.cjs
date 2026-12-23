@@ -34,6 +34,7 @@ const SHIPPED_CART_META = {
   kiln_stack: { title: 'Kiln Stack', tag: 'PUZZLE', summary: 'Falling-block puzzler in a glowing kiln: hold, hard drop and wall kicks, with levels that speed up.' },
   drift_rock: { title: 'Drift Rock', tag: 'ARCADE', summary: 'Vector space shooter: steer with the stick, dash through rock fields and outfly the saucer.' },
   prism_break: { title: 'Prism Break', tag: 'ARCADE', summary: 'Brick breaker with power-ups, six stages and a moving prism boss.' },
+  room_404: { title: 'Room 404', tag: 'ADVENTURE', summary: 'Navigate a moody 2.5D apartment floor, read sensory clues, and unlock four endings.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 

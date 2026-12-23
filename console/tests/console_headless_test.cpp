@@ -2007,7 +2007,7 @@ static bool pal_is_cairnlight(const std::string& src, int ticks) {
     }
     return !pal_is_console_now();
 }
-// The five showcase games draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
+// The five showcase games and room_404 draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
 // ticks of no input, pinned from a real run (the same pins as console_abi_test.cjs, which reads them through the web module)
 struct OwnPal { const char* name; const char* hex; int glow[16]; };
 static const OwnPal kOwnPal[] = {
@@ -2016,6 +2016,7 @@ static const OwnPal kOwnPal[] = {
         {"kiln_stack", "0d0a0c1b14182e22284d3b3f7c625ebfa496fff1dc46a6a8e8b438a8599e60a856d941363f73bfe6732cffcf5cfff7d6", {0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 16, 0, 48, 80, 96}},
         {"drift_rock", "04060d080e1c111b321d2e4e3550705b7d9e9bc0d9eef7ff184e5e28a5bd7ef3ff992820ef4e35f59e24ffe56efffbe6", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 80, 32, 64, 64, 80, 96}},
         {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
+        {"room_404", "0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 80, 0, 0}},
 };
 static const OwnPal* own_pal_of(const std::string& name) {
     for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
@@ -7802,7 +7803,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "launcher"
     };
     sec_nomodule();
     sec_shapes();
