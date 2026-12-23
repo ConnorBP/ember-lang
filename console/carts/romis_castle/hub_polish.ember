@@ -1,9 +1,10 @@
 // ROMI'S CASTLE - the polish layer: the way home from a used shrine, the one-time toasts, the next-goal room and the pause screen's small map, the finish (score, time).
-// Save: SAV_WING_C bits 0-2 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
+// Save: SAV_WING_C bits 0-3 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
 
 const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
+const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
 
 fn pol_seen(b: i64) -> bool {
@@ -13,6 +14,11 @@ fn pol_seen(b: i64) -> bool {
 fn pol_mark(b: i64) {
     g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
     sv_commit();
+}
+
+// the Moat Garden, before the first gift: once, the line that says the goal is kept in the pause screen (START)
+fn pol_goal_hint() {
+    if (g_hub_msg_t == 0 && g_hub_ground && !pol_seen(POL_GOAL) && hub_gifts_got() == 0) { pol_mark(POL_GOAL); hub_msg2(17); }
 }
 
 // Romi kneels (UP held, still) at the shrine of ability a: the lesson (SHRINE_HOLD ticks), or, when the gift is already Romi's, the way home. Kept out of hub_kneel_tick so that

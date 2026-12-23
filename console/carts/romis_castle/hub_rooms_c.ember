@@ -285,7 +285,7 @@ fn hub_art_under() {
 const HUB_ENT0_C: i64[6] = [0, 4, 10, 14, 17, 18];
 const HUB_ENTS_C: i64[90] = [
     11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
-    11, EK_POT, 7, 14, 0,               // the Rattlepot between the pool and the gap (awake from the start: from the west it jumps at Romi and sinks)
+    11, EK_POT, 7, 14, 7864320,         // the Rattlepot between the pool and the gap: it sleeps while Romi stands at the arch (x >= 120; 7864320 = 120 * 65536), so a Romi who waits after the cellar door is not hit; from the west it jumps at Romi and sinks
     11, EK_SPOUT, 4, 1, 0,              // an Inkspout over the mote's shelf (the drop falls through the planks and into the pool)
     11, EK_MOTE, 2, 2, 7,               // mote 7 on the top shelf, under the drip
     12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)

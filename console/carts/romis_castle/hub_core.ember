@@ -217,7 +217,7 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
-    if (g_hub_room >= 11) { hub_wing_tick(); }
+    if (g_hub_room >= 11) { hub_wing_tick(); } else if (g_hub_room == 0) { pol_goal_hint(); }
     hub_pickup_tick();
     hub_prune_step();
     hub_interact_tick();

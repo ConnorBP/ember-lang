@@ -89,6 +89,25 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check((S.slot(24) & 2) === 2, 'toast: and the veil bit is saved');
     S.idle(300); let again = 0; for (let i = 0; i < 80; i++) { s = S.st(R); if (s.hmsgid === 16) again++; }
     check(again === 0, 'toast: the veil line is not repeated (the plain HUSH VEIL remains)');
+    // the goal line: the first time Romi is in the Moat Garden with no gift, one line says where the goal is kept (START); once; never with a gift or for a save that has seen it
+    boot(lib.validBlock({ 1: 1 << 10, 24: 0 }));
+    s = S.tp(0, 40, 120); s = S.idle(3);
+    check(s.hmsgid === 17 && s.hmsg > 0, 'toast: in the Moat Garden, before any gift, the first line is START: GOAL (id 17, msgt ' + s.hmsg + ')');
+    check((S.slot(24) & 8) === 8, 'toast: and the goal bit is saved (SAV_WING_C ' + S.slot(24) + ')');
+    s = S.idle(300); check(s.hmsg === 0, 'toast: the goal line fades');
+    s = S.tp(3, 40, 120); S.idle(10); s = S.tp(0, 40, 120); s = S.idle(30);
+    check(s.hmsg === 0 || s.hmsgid !== 17, 'toast: the goal line is not repeated');
+    boot(lib.validBlock({ 1: (1 << 10) | 1, 24: 0 }));
+    s = S.tp(0, 40, 120); s = S.idle(30);
+    check(s.hmsgid !== 17 && (S.slot(24) & 8) === 0, 'toast: a Romi with a gift is not told (their goal is in the pause screen they know)');
+    boot(lib.validBlock({ 1: 1 << 10, 24: 8 }));
+    s = S.tp(0, 40, 120); s = S.idle(30);
+    check(s.hmsgid !== 17, 'toast: a save that has seen the goal line is not told again');
+    // a real NEW GAME: the intro, then the first minutes in the Moat Garden show the line within 300 ticks
+    S.start(INSTR, { seed: 1, real: false, saves: [] }); S.idle(4);
+    let seen17 = false; for (let i = 0; i < 6; i++) { S.st(A); for (let j = 0; j < 40; j++) { s = S.st(0); if (s.hmsgid === 17 && s.hmsg > 0) seen17 = true; } }
+    for (let i = 0; i < 300; i++) { s = S.st(0); if (s.hmsgid === 17 && s.hmsg > 0) seen17 = true; }
+    check(seen17 && s.mode === 1, 'toast: after NEW GAME the line shows in the Moat Garden (mode ' + s.mode + ', room ' + s.room + ')');
     // a save that has seen them: nothing
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | 3, 2: 3 | (3 << 3), 24: 7 }));
     s = S.tp(13, 140, 120); s = S.idle(3);
@@ -204,7 +223,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     // the new fields of the save are clamped on load: WING_C to its three bits, WING_D to two bits, and three cracks without the Bellmaw bit are two
     const g = () => { S.setSlot(54, 1); S.rawOp = true; const n = S.tick(0); S.rawOp = false; S.setSlot(54, 0); return n; };
     S.start(INSTR, { seed: 1, saves: SAVE({ 24: 0x7fffff7f, 25: 0x7ffffffb }) }); S.idle(2);
-    let n = g(); check(n[24] === 7 && n[25] === 3 - 1 + 0 && n[25] === 2, 'save: WING_C is masked to 7 and three cracks without bit 18 read as two (' + n[24] + ', ' + n[25] + ')');
+    let n = g(); check(n[24] === 15 && n[25] === 3 - 1 + 0 && n[25] === 2, 'save: WING_C is masked to 15 (four toast bits) and three cracks without bit 18 read as two (' + n[24] + ', ' + n[25] + ')');
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 18) | (1 << 21), 25: 0x7fffffff }) }); S.idle(2);
     n = g(); check(n[25] === 3, 'save: with the Bellmaw bit three cracks stay (' + n[25] + ')');
     S.start(INSTR, { seed: 1, saves: [] }); S.idle(2); n = g(); check(n[24] === 0 && n[25] === 0, 'save: a new game has no toasts seen and no cracks');

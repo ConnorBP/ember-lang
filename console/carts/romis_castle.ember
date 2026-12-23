@@ -394,7 +394,7 @@ fn sv_clamp() {
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;
     v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
     v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
-    v[SAV_WING_C] = v[SAV_WING_C] & 7;      // the toasts seen (POL_*)
+    v[SAV_WING_C] = v[SAV_WING_C] & 15;      // the toasts seen (POL_*)
     let cr: i64 = v[SAV_WING_D] & 3;      // Bellmaw's cracks; three cracks are a win, which is bit 18 of the progress
     v[SAV_WING_D] = (cr == 3 && ((v[SAV_PROGRESS] >> 18) & 1) == 0) ? 2 : cr;
     v[SAV_WING_E] = v[SAV_WING_E] & 0x7FFFFFFF;
@@ -740,6 +740,7 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 10) { ui_text_band("GLASSKEY HALL", 5, FROST); }
     else if (m == 11) { ui_text_band("WINE CELLAR", 5, FROST); }
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
+    else if (m == 17) { ui_text_band("START: GOAL", 5, GLOW); }
     else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
     else if (m == 15) { ui_text_band("HOLE: WEST", 5, GLOW); }
     else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
@@ -5227,7 +5228,7 @@ fn hub_art_under() {
 const HUB_ENT0_C: i64[6] = [0, 4, 10, 14, 17, 18];
 const HUB_ENTS_C: i64[90] = [
     11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
-    11, EK_POT, 7, 14, 0,               // the Rattlepot between the pool and the gap (awake from the start: from the west it jumps at Romi and sinks)
+    11, EK_POT, 7, 14, 7864320,         // the Rattlepot between the pool and the gap: it sleeps while Romi stands at the arch (x >= 120; 7864320 = 120 * 65536), so a Romi who waits after the cellar door is not hit; from the west it jumps at Romi and sinks
     11, EK_SPOUT, 4, 1, 0,              // an Inkspout over the mote's shelf (the drop falls through the planks and into the pool)
     11, EK_MOTE, 2, 2, 7,               // mote 7 on the top shelf, under the drip
     12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)
@@ -9092,7 +9093,7 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
-    if (g_hub_room >= 11) { hub_wing_tick(); }
+    if (g_hub_room >= 11) { hub_wing_tick(); } else if (g_hub_room == 0) { pol_goal_hint(); }
     hub_pickup_tick();
     hub_prune_step();
     hub_interact_tick();
@@ -9724,11 +9725,12 @@ fn hub_draw_goal() {
 // --- end import: hub_keys.ember ---
 // --- begin import: hub_polish.ember ---
 // ROMI'S CASTLE - the polish layer: the way home from a used shrine, the one-time toasts, the next-goal room and the pause screen's small map, the finish (score, time).
-// Save: SAV_WING_C bits 0-2 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
+// Save: SAV_WING_C bits 0-3 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
 
 const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
+const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
 
 fn pol_seen(b: i64) -> bool {
@@ -9738,6 +9740,11 @@ fn pol_seen(b: i64) -> bool {
 fn pol_mark(b: i64) {
     g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
     sv_commit();
+}
+
+// the Moat Garden, before the first gift: once, the line that says the goal is kept in the pause screen (START)
+fn pol_goal_hint() {
+    if (g_hub_msg_t == 0 && g_hub_ground && !pol_seen(POL_GOAL) && hub_gifts_got() == 0) { pol_mark(POL_GOAL); hub_msg2(17); }
 }
 
 // Romi kneels (UP held, still) at the shrine of ability a: the lesson (SHRINE_HOLD ticks), or, when the gift is already Romi's, the way home. Kept out of hub_kneel_tick so that
