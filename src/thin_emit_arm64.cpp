@@ -4153,9 +4153,62 @@ struct EmitCtx {
     // ─── integer div/mod (with guards) ───
     // x9 = dividend (src1), x10 = divisor (src2 or imm). Preserve dividend
     // across the divide for Mod (msub needs it).
+    // audio.divc: x9 = dividend (already loaded and normalised for the type). The divisor is the constant in.imm.i > 0, which
+    // fits the type's positive range. Powers of two by a shift or a mask; other values for a signed type by the multiply of
+    // Hacker's Delight 10-1 (64 bit). An unsigned divisor that is not a power of two is left to the general path (false,
+    // nothing emitted). The result is the one sdiv/udiv and msub give; a constant above 0 cannot divide by zero, and -1 is not it.
+    bool emit_divmod_const(const ThinInstr& in, bool want_mod, bool is_unsigned) {
+        const int64_t d = in.imm.i;
+        const int cb = (in.meta.type && in.meta.type->is_int()) ? int_bits(in.meta.type) : 64;
+        if (!(d > 0) || (cb < 64 && d >= (int64_t(1) << (cb - 1)))) return false;
+        const bool p2 = (d & (d - 1)) == 0;
+        if (is_unsigned && !p2) return false;
+        // D3: a signed value is taken at the operand width, as the general path does
+        if (!is_unsigned && cb < 64) e.insn(0x93400000u | (uint32_t(cb - 1) << 10) | (9u << 5) | 9u);       // sxtb / sxth / sxtw x9
+        const uint32_t k = uint32_t(__builtin_ctzll(uint64_t(d)));
+        if (p2 && k == 0) {
+            if (want_mod) e.mov_reg_imm64(XReg::x9, 0);
+        } else if (p2 && is_unsigned) {
+            if (!want_mod) e.lsr_imm(XReg::x9, XReg::x9, uint8_t(k));
+            else e.insn(0x92400000u | ((k - 1) << 10) | (9u << 5) | 9u);                                  // and x9, x9, #(d - 1)
+        } else if (p2) {
+            // round toward zero: add (d - 1) to a negative dividend before the shift
+            e.asr_imm(XReg::x12, XReg::x9, 63);
+            e.insn(0x8B400000u | (12u << 16) | ((64u - k) << 10) | (9u << 5) | 12u);                      // add x12, x9, x12, lsr #(64 - k)
+            if (!want_mod) e.asr_imm(XReg::x9, XReg::x12, uint8_t(k));
+            else {
+                e.insn(0x92400000u | ((64u - k) << 16) | ((63u - k) << 10) | (12u << 5) | 12u);          // and x12, x12, #~(d - 1)
+                e.sub_reg(XReg::x9, XReg::x9, XReg::x12);
+            }
+        } else {
+            const uint64_t two63 = uint64_t(1) << 63, ad = uint64_t(d), anc = two63 - 1 - two63 % ad;
+            int pp = 63;
+            uint64_t q1 = two63 / anc, r1 = two63 - q1 * anc, q2 = two63 / ad, r2 = two63 - q2 * ad, delta;
+            do {
+                ++pp; q1 *= 2; r1 *= 2; if (r1 >= anc) { ++q1; r1 -= anc; }
+                q2 *= 2; r2 *= 2; if (r2 >= ad) { ++q2; r2 -= ad; }
+                delta = ad - r2;
+            } while (q1 < delta || (q1 == delta && r1 == 0));
+            const int64_t M = int64_t(q2 + 1);
+            const int sft = pp - 64;
+            e.mov_reg_imm64(XReg::x10, M);
+            e.smulh_reg(XReg::x12, XReg::x9, XReg::x10);
+            if (M < 0) e.add_reg(XReg::x12, XReg::x12, XReg::x9);
+            if (sft > 0) e.asr_imm(XReg::x12, XReg::x12, uint8_t(sft));
+            e.insn(0x8B400000u | (12u << 16) | (63u << 10) | (12u << 5) | 12u);                            // add x12, x12, x12, lsr #63
+            if (!want_mod) e.mov_reg(XReg::x9, XReg::x12);
+            else { e.mov_reg_imm64(XReg::x10, d); e.msub_reg(XReg::x9, XReg::x10, XReg::x12, XReg::x9); }
+        }
+        normalize_x9(in.meta.type);
+        record_dst_x9(in.dst, in.meta.type);
+        pin_int_dst(in.dst, in.meta, in.meta.type);
+        return true;
+    }
     void emit_int_divmod_instr(const ThinInstr& in, bool want_mod) {
         bool is_unsigned = in.meta.is_unsigned != 0;
-        load_int_vreg(in.src1);                 // x9 = dividend
+        if (ctx.audio.divc && in.src2 == 0 && in.imm.i > 0) load_int_vreg_first(in.src1, true);
+        else load_int_vreg(in.src1);            // x9 = dividend
+        if (ctx.audio.divc && in.src2 == 0 && in.imm.i > 0 && emit_divmod_const(in, want_mod, is_unsigned)) return;
         if (in.src2 == 0) {
             e.mov_reg_imm64(XReg::x10, in.imm.i);
         } else {
