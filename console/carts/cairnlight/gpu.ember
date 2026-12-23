@@ -439,11 +439,12 @@ fn land(x: f32, y: f32) -> i64 {
                     // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
                     if (gl_sunk > 0.05 && ripple > 0.3 && m >= 3) {
                         let sp: f32 = dot(normalize(vec3(d.x + ripple * 0.05, dy, d.z + ripple * 0.035)), gl_sun);
-                        if (sp > 0.9935) {
-                            let gap: i64 = h.far > 18.0 ? 1 : (h.far > 11.0 ? 3 : 4);
+                        // the spot of sun shrinks with distance (a dot far away)
+                        if (sp > 0.9935 + 0.0035 * clamp((h.far - 10.0) / 20.0, 0.0, 1.0)) {
                             let pa: i64 = x as i64 + y as i64;
                             let pb: i64 = x as i64 - y as i64 + 160;
-                            if (pa % gap == 0 || pb % gap == 0) { col = C_FROST; b = 1.0; }
+                            let gap: i64 = h.far > 11.0 ? 3 : 4;
+                            if (h.far > 18.0 ? ((x as i64) % 2 == 0 && (y as i64) % 2 == 0) : (pa % gap == 0 || pb % gap == 0)) { col = C_FROST; b = 1.0; }
                         }
                     }
                     // a lamp's light on the crests near it (by night this is the only glitter)

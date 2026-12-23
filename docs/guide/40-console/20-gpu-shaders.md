@@ -105,6 +105,15 @@ Remember: the two pictures are not the same size. `vox_draw` makes 160 x 72 rays
 
 The world goes up to the graphics chip by itself, only what changed: a block costs one 2 KB row of a texture (three copies are kept, used in turn), a lamp at night the rows its light touches (about 180 KB in a 128 x 48 x 128 world, spread over a few frames), a new 4 MB world 4 MB for the first copy and the same again for the others. After a big change the world is dark until `vox_relight()` returns 1, exactly as it is for `vox_draw`: keep the loading picture until then.
 
+### Water in CAIRNLIGHT's `land` shader
+
+`console/carts/cairnlight/gpu.ember` draws the water seen from above in clear steps, with the palette's one blue and its neighbours (TIDE, LICHEN, SLATE, MIST, FROST and the ground's own colour), and every edge is worked out from the exact cell and the exact hit position, never from a count of steps of a search (a search's steps move when the camera does, and the shore then blinks):
+
+- **Depth decides the colour.** From the surface hit the shader reads up to four cells of `vox[x, y - k, z]` along the ray bent downward (water bends it toward the vertical), counts the water above the first block it meets, and picks a step: the ground's colour where it is shallow, LICHEN, then TIDE, then a darker TIDE where it is deep. The ground's colour comes from a small table by block id (`vox_paint` only knows the block that was hit). The reads are independent of one another; PLAIN reads two.
+- **Foam at the shore.** Three reads of the cells beside the hit (the two on the near edges and the diagonal) give the exact distance to the nearest land, along an edge or round a corner, so two shores meet without a gap. The width breathes slowly and a soft noise cuts it into two flat steps (FROST, MIST); PLAIN has no breathing and no noise.
+- **Waves and glints.** Two sines bend each other and drift one way; crests are lighter and rough, troughs smooth. A glint shows only on a crest, as a dot far away and as a crosshatch that opens the nearer it is. Everything thresholded fades to flat with distance, so a walk does not make the water blink. By night there is no glitter except near a lamp.
+- **Cost.** A water pixel never walks to the sun (a shadow of a wave has no use) and reads no corner shade, so a view full of water costs less than the flat water it replaces.
+
 A shader that returns `-1` leaves the pixel as it was, so a second full-screen shader can lay land over a sky shader (CAIRNLIGHT does: `console/carts/cairnlight/gpu.ember`).
 
 ## 5. Limits
