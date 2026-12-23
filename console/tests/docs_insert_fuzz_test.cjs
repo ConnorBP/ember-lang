@@ -20,11 +20,11 @@ const SHIPPED_REFUSALS = {
   'last_ember.ember': { call: 3350, decl: 50754 },
   'warmlings.ember': { call: 17823, decl: 123452, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20612, decl: 162399, call3: 6846, decl3: 54141, callRefusal: 'move the caret into a case block or out of the switch' },
-  'ridge_run.ember': { call: 8817, decl: 124416 },
+  'ridge_run.ember': { call: 8870, decl: 126183 },
   'mosskeep.ember': { call: 11641, decl: 154927, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 3384, decl: 64266 },
   'ember_pong.ember': { call: 2704, decl: 56722 },
-  'cinder_run.ember': { call: 6381, decl: 91571, callRefusal: 'put the caret inside a function to insert code' },
+  'cinder_run.ember': { call: 6405, decl: 92912, callRefusal: 'put the caret inside a function to insert code' },
   'ember_pinball.ember': { call: 5564, decl: 89687, callRefusal: 'put the caret inside a function to insert code' },
   'blaze_maze.ember': { call: 2428, decl: 67648 },
   'steamworks.ember': { call: 6424, decl: 113245 },
@@ -34,7 +34,12 @@ const SHIPPED_REFUSALS = {
   'glasskey_hall.ember': { call: 4248, decl: 80618 },
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
-  'romis_castle.ember': { call: 13643, decl: 179090 },
+  'romis_castle.ember': { call: 15114, decl: 216711 },
+  'wyrm_grid.ember': { call: 7806, decl: 62795, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'lantern_cross.ember': { call: 4137, decl: 57746, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'kiln_stack.ember': { call: 17388, decl: 70264, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'drift_rock.ember': { call: 6953, decl: 62701, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'prism_break.ember': { call: 6900, decl: 69952, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
@@ -152,12 +157,12 @@ if (!isMainThread) {
       Object.keys(s).forEach((k) => { if (s[k].misplaced) fail(c.name + ' ' + k + ': ' + s[k].misplaced + ' misplaced'); });
       const pin = SHIPPED_REFUSALS[c.name];
       if (pin) {
-        const callRefusal = pin.callRefusal ? 'call: ' + pin.callRefusal : null;
+        const callRefusals = [].concat(pin.callRefusal || []).map((r) => 'call: ' + r);   // one reason, or a list of them
         if (s.call.refused !== pin.call) fail(c.name + ': ' + s.call.refused + ' refused calls, the pin is ' + pin.call);
         if (s.declaration.refused !== pin.decl) fail(c.name + ': ' + s.declaration.refused + ' refused declarations, the pin is ' + pin.decl);
         if (pin.call3 !== undefined && s.call.refused3 !== pin.call3) fail(c.name + ': ' + s.call.refused3 + ' refused calls at stride 3, the pin is ' + pin.call3);
         if (pin.decl3 !== undefined && s.declaration.refused3 !== pin.decl3) fail(c.name + ': ' + s.declaration.refused3 + ' refused declarations at stride 3, the pin is ' + pin.decl3);
-        Object.keys(c.refusals).forEach((k) => { if (k !== callRefusal && k !== 'call: ' + NOT_IN_BODY_REFUSAL && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
+        Object.keys(c.refusals).forEach((k) => { if (callRefusals.indexOf(k) < 0 && k !== 'call: ' + NOT_IN_BODY_REFUSAL && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
       }
     });
     console.log('wall ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s, load ' + require('os').loadavg()[0].toFixed(1));

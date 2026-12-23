@@ -247,6 +247,9 @@ global g_seq_t: i64 = 0;
 global g_music_tier: i64 = -1;
 global g_music_sec: i64 = 0;
 global g_arp_vol: i64 = 10;
+global g_bass_cut: i64 = 0;    // the bass filter's cutoff now, x16 (it glides)
+global g_bass_q: i64 = -1;     // the last cutoff and resonance sent; -1 = none yet
+global g_bass_t: i64 = 0;      // ticks of the title tune, for its breath
 
 // ---- 64-slot depth-sorted draw list (always slice-bound before loops!) ----
 global dl_z: i64[64] = [
@@ -433,7 +436,8 @@ fn sfx_pause() {
 // Ancient volcanic sanctuary title theme (D phrygian, 100 bpm, pulse lead): the chase hook stated slowly, long tones
 // joined by slides (~), a breath in every two bars, the climb to a high C in bar 7 and the phrygian Eb-D sigh home.
 fn tune_title() {
-    music(r"""tune title tps 9 key D mode phrygian lead pulse 6 glide 140
+    music(r"""tune title tps 9 key D mode phrygian lead pulse 6 bass saw 9 glide 140
+filter bass cascade cut 170 res 5 env 3 dec 900 drive 9
 lead   0......~4.....7.|8......~5...----|9......~7...4...|3.......6...--0~|3......~7.....a.|c......~a..--6..|d.......a...8..~|7...4..~0.....--
 bass   r...r.f.r...o.--|r...r.t.r...----|r...r.f.o...f.--|r...f.t.r...----|r...o.f.r...t.--|r...f.r.t...----|r...f.o.r...f.--|r...t.f.r...----
 arp    --------3...----|--------3...----|3...----3...----|----4...--------|3...----3...----|--------3...----|3...----4...----|----3...--------
@@ -450,7 +454,8 @@ vary arp every 8 for 2 mode drift seed 7129
 // hook (E held, a slide up a fifth to B, then E-F), call and response, the hook again over Am, the octave climb to a
 // high C over F and a slid F-E cadence; slides (~) only where a singer would glide, and a breath in every two bars.
 fn tune_chase() {
-    music(r"""tune chase tps 6 key E mode phrygian lead square 6 glide 90
+    music(r"""tune chase tps 6 key E mode phrygian lead square 6 bass saw 6 glide 90
+filter bass howl cut 200 res 9 env 5 dec 80 drive 7
 lead   0....~4.....7.8.|......5.3...----|9..7..4.6....~3.|....1.....----0~|3....~7.....a.b.|..--8.-6..4...5.|c....~a...8....~|7...4..~0...----
 bass   r.r.o.r.f.r.o.r.|r.r.t.r.f.r.t.r.|r.r.o.r.f.r.o.f.|r.f.r.t.r.f.t.r.|r.o.r.f.r.o.f.r.|r.t.r.f.o.f.t.r.|r.r.o.r.f.r.t.r.|r.f.o.f.t.f.r.--
 arp    2.......2.......|2.......2.......|3.......2.......|2.......3.......|2.......2.......|3.......2.......|2.......3.......|2.......--------
@@ -458,7 +463,8 @@ drums  5.4.2.4.5.1.2.4.|5.4.2.1.5.4.2.4.|5.4.2.4.5.1.2.6.|5.1.2.4.5.2.624.|5.4.2
 chords 01063410
 vary drums every 4 for 1 mode fill seed 7219
 vary arp every 8 for 2 mode drift seed 7237
-section vault tps 5 key A mode phrygian lead saw 6 glide 70
+section vault tps 5 key A mode phrygian lead saw 6 bass saw 7 glide 70
+filter bass squelch cut 300 res 10 env 4 dec 100 drive 6
 lead   7....~b.....e.c.|....a.8...--3..~|a...7.a.5....~4.|....6.8.b...--0~|7....~b.....e.d.|..--a.-8..6...5.|c....~a...8....~|7...4..~0.....--
 bass   r.o.r.f.r.o.f.r.|r.o.r.t.r.f.t.r.|r.o.f.o.r.f.o.f.|r.t.f.t.r.f.o.r.|r.o.r.f.r.o.f.t.|r.t.r.f.r.o.f.r.|r.o.r.f.r.t.f.r.|r.f.o.f.r.t.r.--
 arp    2...............|2...............|2...............|2.......3.......|2...............|2...............|2.......3.......|2.......--------
@@ -482,6 +488,44 @@ fn sync_slow_audio() {
     } else if (g_slow_tps != 0) {
         g_slow_tps = 0;
         music_tempo(0);
+    }
+}
+
+// The bass filter (only the bass is filtered, so the lead stays clear and a handheld can afford it). music_filter moves the
+// cutoff and resonance; each section keeps its own filter type, envelope and drive.
+//   title: a slow breath, open in the middle of the tune's 8 bars and dark at the seam
+//   chase: a growl that opens as the run speeds up, and wider and sharper when the Sentinel is close
+//   vault: an acid bite that starts more open and reacts the same way
+// Time Slow closes it like a head under water. The cutoff glides (1/16 per tick); a note takes the value it finds.
+fn tick_bass_filter() {
+    if (g_paused) { return; }
+    let mut cut: i64 = 0;
+    let mut res: i64 = 5;
+    if (g_music_tier != 1) {
+        let t: i64 = g_bass_t % 1152;   // 8 bars at 9 ticks a step
+        g_bass_t += 1;
+        let x: i64 = ((t < 576) ? t : (1152 - t)) / 4;
+        cut = 170 + (x * x) / 122;
+    } else {
+        let danger: i64 = clamp_i64(g_threat, 0, 100);
+        if (g_music_sec == 1) {
+            cut = clamp_i64(300 + (clamp_i64(g_speed - 685, 0, 290) * 2) / 5 + (danger * 4) / 5, 300, 440);
+            res = 10;
+        } else {
+            cut = clamp_i64(200 + (clamp_i64(g_speed - 490, 0, 370) * 7) / 10 + (danger * 13) / 10, 200, 480);
+            res = 9;
+        }
+        if (danger > 36) { res += 1; }
+        if (g_slow_t > 0) {
+            cut = (cut * slow_scale_cr(g_slow_t)) / 24;
+            res = 6;
+        }
+    }
+    if (g_bass_q < 0) { g_bass_cut = cut * 16; } else { g_bass_cut += cut - g_bass_cut / 16; }
+    let q: i64 = (g_bass_cut / 160) * 16 + res;
+    if (q != g_bass_q) {
+        g_bass_q = q;
+        music_filter(1, (q / 16) * 10, res);
     }
 }
 
@@ -524,6 +568,8 @@ fn sync_music() {
     g_music_sec = 0;
     g_slow_tps = 0;
     g_arp_vol = 10;
+    g_bass_q = -1;
+    g_bass_t = 0;
     if (want == 0) {
         tune_title();
     } else {
@@ -3061,6 +3107,7 @@ fn reloaded() {
 fn tick() {
     if (g_mode == M_PLAY && btnp(SELECT)) { g_debug = !g_debug; }
     tick_jingle();
+    tick_bass_filter();
     g_t += 1;
 
     if (g_lb_open) {

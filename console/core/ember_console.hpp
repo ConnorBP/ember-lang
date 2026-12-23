@@ -46,6 +46,21 @@ constexpr int kAudioHold = 8;                       // slurred onward: hold the 
 constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
 constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
 constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
+// Lane bits (plan_FILTER_LAB 6.1): bits 22-23 of a MUSIC record's field 0 hold lane + 1 (1 lead, 2 bass, 3 arpeggio) when that
+// lane has a filter this tick, else 0; a cart record and every record of a tune without a filter keeps them 0, so those
+// streams are byte for byte what they were. ec_audio_filters() carries the settings of the three lanes.
+constexpr int kAudioLaneShift = 22;
+constexpr int kAudioLaneMask = 3 << kAudioLaneShift;
+// The sound a filtered bass has while its filter is not running (not ready, cut for the safety of the audio, no AudioWorklet): bits 24-26
+// hold the wave + 1 (1..4; 0 = none), bits 27-30 the volume 0..15, scaled like the record's own (field 4). Only a filtered bass record whose
+// tune says another wave or volume than the filtered one carries them (the tune's `fallback`, default triangle 10: the sound the bass
+// had before filters existed). A voice that does not join a lane plays this instead of the filtered wave, from its first sample.
+constexpr int kAudioDryShift = 24;
+constexpr int kAudioDryVolShift = 27;
+constexpr int kAudioDryMask = 0x7F << kAudioDryShift;
+constexpr int kFilterLanes = 3;                     // lead, bass, arpeggio (drums take no filter)
+constexpr int kFilterFields = 8;                    // type (0 off, 1..8), cut Hz, res, env, dec ms, drive, key, 0
+constexpr int kFilterTypes = 8;                     // howl howl_hp howl_late cascade cascade12 prism prism_bp squelch
 constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
@@ -158,6 +173,7 @@ EC_API int ec_log_len(void);
 EC_API void ec_log_clear(void);
 EC_API const int32_t* ec_audio_ptr(void);
 EC_API int ec_audio_count(void);
+EC_API const int32_t* ec_audio_filters(void);   // kFilterLanes rows of kFilterFields int32: the music's filter settings this tick (all 0 when none)
 EC_API int ec_audio_music(void);   // cart records at the front of the current window; [ec_audio_music(), ec_audio_count()) are the music's
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);

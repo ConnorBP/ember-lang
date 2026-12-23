@@ -411,7 +411,8 @@ int main(int argc, char** argv) {
     if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
-    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
+    // --swap load at tick T); a tick whose music records carry lane bits (bits 22-23) is preceded by an "F,t,24 ints" line, the
+    // ec_audio_filters() table. The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
     // queued: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5).
     std::string a_file, a_music, a_cart;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
@@ -423,6 +424,16 @@ int main(int argc, char** argv) {
             a_max = std::max(a_max, n);
             a_mmax = std::max(a_mmax, n - mf);
             a_cmax = std::max(a_cmax, mf);
+        }
+        {   // the music's filter settings of this tick, only when a record carries lane bits: "F,t,<3 rows of 8>"
+            bool lane = false;
+            for (int r = mf; r < n; ++r) if ((q[r * 5] >> 22) & 3) lane = true;
+            if (lane && t >= 1) {
+                const int32_t* f = ec_audio_filters();
+                a_file += "F," + std::to_string(t);
+                for (int k = 0; k < 24; ++k) a_file += "," + std::to_string(f[k]);
+                a_file += "\n";
+            }
         }
         for (int r = 0; r < n; ++r) {
             char line[96];

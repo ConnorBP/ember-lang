@@ -117,6 +117,11 @@ halos; Warm glow makes the whole fire ramp glow. They never change a stored colo
 the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
+The Screen popover also holds the **Console shell** choice for the web page: Auto (the cart's `// @cart.shell:` header, see
+Cart Headers on the Cart Market page, decides), Pocket (the classic EP-16) or Plus (the EP-16+ with two analog sticks, X Y,
+L1 L2 R1 R2 and L3 R3 on screen). `?console=plus` or `?console=pocket` in the page address does the same and wins. On a
+phone held sideways the Plus shell becomes a wide handheld that fills the screen; upright it is as wide as the classic one,
+so its game screen is never smaller.
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
 shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
@@ -416,6 +421,7 @@ fn tick() {
 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
 | `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
 | `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..3` (`lead`/`bass`/`arp`/`drums`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
+| `music_filter(lane: i64, cut: i64, res: i64)` | move the filter of lane `0..2` (`lead`/`bass`/`arp`, `-1` for all) to cutoff `20..20000` Hz and resonance `0..15`; `(lane, 0, 0)` turns it off and a negative `cut` gives the lane back to the tune's own `filter` line. See [Dynamic Audio & Music](10-dynamic-audio.md) |
 | `music_tempo(tps: i64)` | override ticks per step (`2..30`) dynamically at runtime; `0` restores the active section's default tempo |
 | `music_transpose(semi: i64, mode: i64)` | shift key signature live by `-24..24` semitones and optionally remap scale degrees to `mode` `0..7` (`-1` keeps the tune's mode) |
 | `music_vary(lane: i64, every: i64, for_bars: i64, mode_seed: i64)` | override variation on lane `0..3` at runtime (`every` `0` turns off, `-1` clears override; `mode_seed` `0..4` or `((seed+1)<<3)\|mode`) |
@@ -743,7 +749,10 @@ readability.
 | right stick | arrow keys (full deflection) | a gamepad's right stick |
 
 Any standard gamepad works in the browser. The sticks and buttons 8..13 exist only where the device has them: the
-touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13.
+classic touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13. The Plus shell's on-screen sticks
+and buttons count in `pad_caps()` only for a player who can only touch (a coarse pointer and no key pressed yet) or who has used
+one of them since the page opened; a desktop player with a keyboard and a mouse gets no stick hints just because a cart
+switched the shell on.
 
 **Rules for carts that read the sticks.**
 
@@ -846,7 +855,7 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
 - The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
   sounds can cut each other this way. Ducking, below, makes room.
 - Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`,
-  `music_pos`, `music_lane`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
+  `music_pos`, `music_lane`, `music_filter`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
   `music_cue`. The console's own functions are found first, so yours would be shadowed or the cart would
   fail to compile.
 - A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The

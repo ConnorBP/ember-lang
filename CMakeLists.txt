@@ -3240,13 +3240,29 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_wall.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/spire_flight.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/romis_castle.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/wyrm_grid.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_cross.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/kiln_stack.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/drift_rock.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/prism_break.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
+    # the icons are embedded too (console/embed_carts.cmake): a changed icon.bmp must rebuild the table
+    set(EMBER_CONSOLE_CART_ICONS "")
+    foreach(_cart ${EMBER_CONSOLE_CARTS})
+        get_filename_component(_cart_dir "${_cart}" DIRECTORY)
+        get_filename_component(_cart_stem "${_cart}" NAME_WE)
+        if(EXISTS "${_cart_dir}/${_cart_stem}/icon.bmp")
+            list(APPEND EMBER_CONSOLE_CART_ICONS "${_cart_dir}/${_cart_stem}/icon.bmp")
+        elseif(EXISTS "${_cart_dir}/${_cart_stem}.bmp")
+            list(APPEND EMBER_CONSOLE_CART_ICONS "${_cart_dir}/${_cart_stem}.bmp")
+        endif()
+    endforeach()
     add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}
         COMMAND ${CMAKE_COMMAND} -DCARTS=${EMBER_CONSOLE_CARTS_ARG} -DOUT=${EMBER_CONSOLE_CARTS_CPP}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
-        DEPENDS ${EMBER_CONSOLE_CARTS} ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
+        DEPENDS ${EMBER_CONSOLE_CARTS} ${EMBER_CONSOLE_CART_ICONS} ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
         VERBATIM)
     add_library(ember_console_carts STATIC ${EMBER_CONSOLE_CARTS_CPP})
     target_include_directories(ember_console_carts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -3331,10 +3347,51 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         set_tests_properties(cart_seed PROPERTIES TIMEOUT 30)
 
         if(EMBER_POCKET_NATIVE_ON)
+            # The console music's lane filters: the Ember filter scripts (examples/filters) made into machine code at build time by
+            # ember_aot (examples/filter_plugin/aot), so nothing is compiled when the console starts (console/native/pocket_filters.hpp).
+            if(NOT TARGET fp_aot)
+                add_subdirectory(examples/filter_plugin/aot)
+            endif()
+            add_library(ember_pocket_filters STATIC console/native/pocket_filters.cpp)
+            target_include_directories(ember_pocket_filters PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            target_include_directories(ember_pocket_filters PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+            target_link_libraries(ember_pocket_filters PUBLIC fp_aot ember ember_ext_audio ember_ext_math)
+
+            # Lane filters under the scheduler: the Ember scripts through the real scheduler (console/tests/pocket_filters_test.cpp).
+            add_executable(pocket_filters_test console/tests/pocket_filters_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(pocket_filters_test PRIVATE ember_pocket_filters Threads::Threads)
+            # The audio callback's cost with the lane filters, headless (the handheld run: console/tools/pocket_filter_timing.cpp).
+            add_executable(pocket_filter_timing console/tools/pocket_filter_timing.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(pocket_filter_timing PRIVATE ember_pocket_filters Threads::Threads)
+            # The offline renderer of the audio parity tools, with the lane filters (docs/planning/plan_NATIVE_AUDIO_PARITY.md).
+            add_executable(pocket_audio_render console/tools/pocket_audio_render.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_compile_definitions(pocket_audio_render PRIVATE POCKET_RENDER_FILTERS)
+            target_include_directories(pocket_audio_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests
+                ${CMAKE_CURRENT_SOURCE_DIR}/console/tools/audio_parity)
+            target_link_libraries(pocket_audio_render PRIVATE ember_pocket_filters Threads::Threads)
+            add_executable(pocket_filter_ref console/tests/pocket_filter_ref.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(pocket_filter_ref PRIVATE ember_pocket_filters Threads::Threads)
+            add_test(NAME pocket_filters COMMAND pocket_filters_test)
+            find_program(EMBER_NODE_FILTERS node)
+            find_program(EMBER_BASH_FILTERS bash)
+            if(EMBER_NODE_FILTERS AND EMBER_BASH_FILTERS)
+                # The web lane filter (filter_worklet.js on the committed filter_modules.js) against the native one, same input and settings.
+                add_test(NAME filter_lane COMMAND ${EMBER_BASH_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/filter_lane_test.sh
+                         $<TARGET_FILE:pocket_filter_ref> ${EMBER_NODE_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(filter_lane PROPERTIES TIMEOUT 300)
+                # filter_modules.js is the four scripts as wasm: regenerate and compare.
+                add_test(NAME filter_modules_current COMMAND ${EMBER_BASH_FILTERS} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_filter_modules.sh --check $<TARGET_FILE:ember_cli>)
+                set_tests_properties(filter_modules_current PROPERTIES TIMEOUT 120 ENVIRONMENT "PATH=${CMAKE_CURRENT_BINARY_DIR}:$ENV{PATH}")
+            endif()
+            set_tests_properties(pocket_filters PROPERTIES TIMEOUT 300)
+
+        endif()
+
+        if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
                 console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
-            target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
+            target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
@@ -3501,7 +3558,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

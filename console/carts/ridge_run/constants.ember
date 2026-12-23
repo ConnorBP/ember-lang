@@ -381,6 +381,9 @@ global g_mus_drm: i64 = -1;
 global g_mus_tps: i64 = 0;
 global g_mus_tps_cd: i64 = 0;
 global g_mus_title_stg: i64 = -1;
+global g_mus_bcut: i64 = 0;    // the bass filter's cutoff now, x16 (it glides)
+global g_mus_bq: i64 = -1;     // the last cutoff sent, in tens of Hz; -1 = none yet
+global g_mus_sweep: i64 = 0;   // the crater sweep's place in its 16 bars, 840 units a step
 
 // ---- entity pools ----
 global pk: Pickup[28] = [

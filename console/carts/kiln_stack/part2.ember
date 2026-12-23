@@ -1,0 +1,477 @@
+fn piece_cell_raw(p: Kiln::Piece, rot: i64, idx: i64) -> Cell {
+    // Returns (row, col) inside 4x4 piece box
+    match (p) {
+        Kiln::Piece::I => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 1, c: 3 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 2 }; },
+                        2 => { return Cell { r: 2, c: 2 }; },
+                        _ => { return Cell { r: 3, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 2, c: 0 }; },
+                        1 => { return Cell { r: 2, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 3 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 3, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::O => {
+            match (idx) {
+                0 => { return Cell { r: 0, c: 1 }; },
+                1 => { return Cell { r: 0, c: 2 }; },
+                2 => { return Cell { r: 1, c: 1 }; },
+                _ => { return Cell { r: 1, c: 2 }; }
+            }
+        },
+        Kiln::Piece::T => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::S => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 0, c: 2 }; },
+                        2 => { return Cell { r: 1, c: 0 }; },
+                        _ => { return Cell { r: 1, c: 1 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 2 }; },
+                        2 => { return Cell { r: 2, c: 0 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::Z => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 0, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 0 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::J => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 0, c: 2 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 0 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::L => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 0 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 0, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        }
+    }
+    return Cell { r: 0, c: 0 };
+}
+
+// Wall kick table (positive dr = downward on screen, so negated from the usual +Y-up table)
+fn wall_kick(is_i: bool, from_r: i64, to_r: i64, test_idx: i64) -> Kick {
+    if (test_idx == 0) { return Kick { dc: 0, dr: 0 }; }
+    let key: i64 = (from_r & 3) * 4 + (to_r & 3);
+    if (is_i) {
+        match (key) {
+            1 => { // 0->1
+                match (test_idx) {
+                    1 => { return Kick { dc: -2, dr: 0 }; },
+                    2 => { return Kick { dc: 1, dr: 0 }; },
+                    3 => { return Kick { dc: -2, dr: 1 }; },
+                    _ => { return Kick { dc: 1, dr: -2 }; }
+                }
+            },
+            4 => { // 1->0
+                match (test_idx) {
+                    1 => { return Kick { dc: 2, dr: 0 }; },
+                    2 => { return Kick { dc: -1, dr: 0 }; },
+                    3 => { return Kick { dc: 2, dr: -1 }; },
+                    _ => { return Kick { dc: -1, dr: 2 }; }
+                }
+            },
+            6 => { // 1->2
+                match (test_idx) {
+                    1 => { return Kick { dc: -1, dr: 0 }; },
+                    2 => { return Kick { dc: 2, dr: 0 }; },
+                    3 => { return Kick { dc: -1, dr: -2 }; },
+                    _ => { return Kick { dc: 2, dr: 1 }; }
+                }
+            },
+            9 => { // 2->1
+                match (test_idx) {
+                    1 => { return Kick { dc: 1, dr: 0 }; },
+                    2 => { return Kick { dc: -2, dr: 0 }; },
+                    3 => { return Kick { dc: 1, dr: 2 }; },
+                    _ => { return Kick { dc: -2, dr: -1 }; }
+                }
+            },
+            11 => { // 2->3
+                match (test_idx) {
+                    1 => { return Kick { dc: 2, dr: 0 }; },
+                    2 => { return Kick { dc: -1, dr: 0 }; },
+                    3 => { return Kick { dc: 2, dr: -1 }; },
+                    _ => { return Kick { dc: -1, dr: 2 }; }
+                }
+            },
+            14 => { // 3->2
+                match (test_idx) {
+                    1 => { return Kick { dc: -2, dr: 0 }; },
+                    2 => { return Kick { dc: 1, dr: 0 }; },
+                    3 => { return Kick { dc: -2, dr: 1 }; },
+                    _ => { return Kick { dc: 1, dr: -2 }; }
+                }
+            },
+            12 => { // 3->0
+                match (test_idx) {
+                    1 => { return Kick { dc: 1, dr: 0 }; },
+                    2 => { return Kick { dc: -2, dr: 0 }; },
+                    3 => { return Kick { dc: 1, dr: 2 }; },
+                    _ => { return Kick { dc: -2, dr: -1 }; }
+                }
+            },
+            _ => { // 0->3 (key == 3)
+                match (test_idx) {
+                    1 => { return Kick { dc: -1, dr: 0 }; },
+                    2 => { return Kick { dc: 2, dr: 0 }; },
+                    3 => { return Kick { dc: -1, dr: -2 }; },
+                    _ => { return Kick { dc: 2, dr: 1 }; }
+                }
+            }
+        }
+    }
+    // JLSTZ kicks
+    match (key) {
+        1 => { // 0->1
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: -1, dr: 2 }; }
+            }
+        },
+        4 => { // 1->0
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: 1, dr: -2 }; }
+            }
+        },
+        6 => { // 1->2
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: 1, dr: -2 }; }
+            }
+        },
+        9 => { // 2->1
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: -1, dr: 2 }; }
+            }
+        },
+        11 => { // 2->3
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: 1, dr: 2 }; }
+            }
+        },
+        14 => { // 3->2
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: -1, dr: -2 }; }
+            }
+        },
+        12 => { // 3->0
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: -1, dr: -2 }; }
+            }
+        },
+        _ => { // 0->3 (key == 3)
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: 1, dr: 2 }; }
+            }
+        }
+    }
+    return Kick { dc: 0, dr: 0 };
+}
+
+fn gravity_ticks(lvl: i64) -> i64 {
+    match (lvl) {
+        1 => { return 46; },
+        2 => { return 39; },
+        3 => { return 33; },
+        4 => { return 27; },
+        5 => { return 22; },
+        6 => { return 18; },
+        7 => { return 14; },
+        8 => { return 11; },
+        9 => { return 8; },
+        10 => { return 6; },
+        11 => { return 5; },
+        12 => { return 4; },
+        13 => { return 3; },
+        _ => { return 2; }
+    }
+    return 2;
+}
+
+fn clear_score_base(lines: i64, b2b: bool) -> i64 {
+    match (lines) {
+        4 if b2b => { return 1200; },
+        4 => { return 800; },
+        3 => { return 500; },
+        2 => { return 300; },
+        1 => { return 100; },
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+// ---- Sound effects ----
+fn sfx_move() { voice(0, 4); tone(260, 290, 22); }
+fn sfx_rotate() { voice(1, 5); tone(380, 560, 38); }
+fn sfx_soft() { voice(2, 3); beep(160, 18); }
+fn sfx_lock() { voice(2, 7); tone(210, 120, 55); }
+fn sfx_hold() { voice(2, 7); tone(440, 660, 65); }
+fn sfx_pause() { voice(1, 6); tone(520, 390, 55); }
+fn sfx_start() { voice(1, 8); tone(330, 660, 120); }
+fn sfx_tick_ui() { voice(0, 5); beep(520, 30); }
+
+fn sfx_hard_drop() {
+    voice(4, 9); tone(950, 160, 95);
+    voice(3, 8); tone(160, 72, 110);
+}
+
+fn sfx_line_clear(count: i64, combo: i64) {
+    let pitch_add: i64 = min_i64(combo * 55, 330);
+    match (count) {
+        4 => {
+            voice(4, 10); tone(1800, 320, 180);
+            voice(1, 10); tone(440 + pitch_add, 1040 + pitch_add, 210);
+        },
+        3 => {
+            voice(4, 8); tone(1500, 420, 120);
+            voice(1, 9); tone(420 + pitch_add, 880 + pitch_add, 160);
+        },
+        2 => {
+            voice(4, 6); tone(1200, 460, 85);
+            voice(0, 8); tone(380 + pitch_add, 700 + pitch_add, 120);
+        },
+        _ => {
+            voice(4, 5); tone(1000, 500, 65);
+            voice(0, 7); tone(340 + pitch_add, 560 + pitch_add, 95);
+        }
+    }
+}
+
+fn sfx_game_over() {
+    music_duck(700);
+    voice(3, 9); tone(260, 80, 380);
+    voice(4, 7); tone(600, 140, 280);
+}
+
+// ---- Persistent saves ----
+fn load_saves() {
+    if (load(SAVE_MAGIC_SLOT) == SAVE_MAGIC) {
+        g_best_score = max_i64(0, load(SAVE_BEST_SCORE));
+        g_best_lines = max_i64(0, load(SAVE_BEST_LINES));
+    } else {
+        g_best_score = 0;
+        g_best_lines = 0;
+    }
+}
+
+fn commit_saves() {
+    let mut dirty: bool = false;
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+        dirty = true;
+    }
+    if (g_lines > g_best_lines) {
+        g_best_lines = g_lines;
+        dirty = true;
+    }
+    if (dirty) {
+        save(SAVE_MAGIC_SLOT, SAVE_MAGIC);
+        save(SAVE_BEST_SCORE, g_best_score);
+        save(SAVE_BEST_LINES, g_best_lines);
+    }
+}
+

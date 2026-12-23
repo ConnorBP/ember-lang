@@ -52,9 +52,13 @@
   function cloneVaryList(arr) {
     return arr.map(function (v) { return { lane: v.lane, every: v.every, forBars: v.forBars, mode: v.mode, seed: v.seed, hasSeed: !!v.hasSeed }; });
   }
+  function cloneFlt(f) { return f.map(function (x) { if (!x) return null; var o = {}; for (var k in x) o[k] = x[k]; return o; }); }
   function cloneSection(s) {
     var sc = { name: s.name, tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv, lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
     if (s.glide !== undefined) sc.glide = s.glide;
+    if (s.bw !== undefined) { sc.bw = s.bw; sc.bv = s.bv; }
+    if (s.dw !== undefined) { sc.dw = s.dw; sc.dv = s.dv; }
+    if (s.flt) sc.flt = cloneFlt(s.flt);
     if (s.vary && s.vary.length) sc.vary = cloneVaryList(s.vary);
     return sc;
   }
@@ -63,6 +67,7 @@
     for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) {
       if (k === 'rolls') o[k] = t.rolls.slice();
       else if (k === 'vary' && Array.isArray(t.vary)) o[k] = cloneVaryList(t.vary);
+      else if (k === 'flt' && Array.isArray(t.flt)) o[k] = cloneFlt(t.flt);
       else if (k === 'sections' && Array.isArray(t.sections)) o[k] = t.sections.map(cloneSection);
       else if (k === 'order' && Array.isArray(t.order)) o[k] = t.order.map(function (e) { return { sec: e.sec, bars: e.bars }; });
       else o[k] = t[k];
@@ -320,7 +325,7 @@
     for (var i = 0; i < 15; i++) if (a[i] === '~' && varyLeadDeg(a[i + 1]) < 0) a[i] = '.';
     return a.join('');
   }
-  var GLIDE_DEFAULT = 60, AUDIO_HOLD = 8, AUDIO_SLIDE = 16, AUDIO_GLIDE_SHIFT = 12, AUDIO_FLAG_MASK = ~7 & ((1 << 22) - 1);
+  var GLIDE_DEFAULT = 60, AUDIO_HOLD = 8, AUDIO_SLIDE = 16, AUDIO_GLIDE_SHIFT = 12, AUDIO_FLAG_MASK = ~7 & ((1 << 22) - 1), AUDIO_LANE_SHIFT = 22, AUDIO_DRY_SHIFT = 24, AUDIO_DRY_VOL_SHIFT = 27;
   function varyRuleFor(tune, lane) {
     if (!tune || !tune.vary) return null;
     for (var i = 0; i < tune.vary.length; i++) if (tune.vary[i].lane === lane) return tune.vary[i];
@@ -644,12 +649,14 @@
     function resetLead() { ls.f = 0; ls.tie = false; ls.slur = false; }
     var dyn = {
       laneVol: [15, 15, 15, 15], tpsOvr: 0, keyShift: 0, modeOvr: -1, varyOvr: [null, null, null, null],
+      fo: [null, null, null], foSet: [false, false, false], cur: [null, null, null],
       curSec: 0, pendingSec: -1, manualSec: false, orderIdx: 0, secBarsDone: 0,
       queuedTune: null, swappedTune: null, cueActive: false, cuePending: false, cueHadMain: false, cueDone: false,
       cueTune: null, cueS: 0, cueK: 0, cueAr: 0, cueA0: 0, cueA1: 0, cueA2: 0
     };
     function resetDyn() {
       dyn.laneVol = [15, 15, 15, 15];
+      dyn.fo = [null, null, null]; dyn.foSet = [false, false, false];
       dyn.tpsOvr = 0; dyn.keyShift = 0; dyn.modeOvr = -1; dyn.varyOvr = [null, null, null, null];
       dyn.curSec = 0; dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0;
       dyn.queuedTune = null; dyn.swappedTune = null; dyn.cueActive = false; dyn.cuePending = false; dyn.cueHadMain = false; dyn.cueDone = false;
@@ -677,15 +684,39 @@
       for (var l = 0; l < 4; l++) { var vr = effVary(sv, l); if (vr && vr.every > 0) return true; }
       return false;
     }
-    function emit(w, f0, f1, m, v, lane) {
-      out.push([clamp(w & 7, 0, 4) | (w & AUDIO_FLAG_MASK), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
+    // the bass wave and the filter of a section view: a section that does not carry its own takes the tune's
+    function bassW(sv, T) { return sv.bw !== undefined ? sv.bw : (T && T.bw !== undefined ? T.bw : 2); }
+    function bassV(sv, T) { return sv.bw !== undefined ? sv.bv : (T && T.bw !== undefined ? T.bv : 10); }
+    function dryW(sv, T) { return sv.dw !== undefined ? sv.dw : (T && T.dw !== undefined ? T.dw : 2); }   // the fallback sound of a filtered bass
+    function dryV(sv, T) { return sv.dw !== undefined ? sv.dv : (T && T.dw !== undefined ? T.dv : 10); }
+    function fltOf(sv, T, l) { var f = sv.flt ? sv.flt[l] : (T && T.flt ? T.flt[l] : null); return f || null; }
+    function refreshFilters(sv, T) {
+      for (var l = 0; l < 3; l++) {
+        var f = fltOf(sv, T, l), o = dyn.fo[l];
+        if (dyn.foSet[l]) {   // music_filter: off, or its cutoff and resonance on the section's own filter (a plain howl when it has none)
+          f = !o ? null : f ? { type: f.type, cut: o.cut, res: o.res, env: f.env, dec: f.dec, drive: f.drive, key: f.key }
+            : { type: 1, cut: o.cut, res: o.res, env: 0, dec: FILTER_DEFAULT.dec, drive: 0, key: 0 };
+        }
+        dyn.cur[l] = f;
+      }
     }
-    function toneLane(lane, w, v, f0, f1, m) {
+    var curT = null;
+    function curView() { return dyn.cueActive && dyn.cueTune ? [dyn.cueTune, dyn.cueTune] : (curT ? [secViewOf(curT, dyn.curSec), curT] : [{}, null]); }
+    function emit(w, f0, f1, m, v, lane, dry) {
+      out.push([clamp(w & 7, 0, 4) | (w & AUDIO_FLAG_MASK) | ((lane >= 0 && lane < 3 && dyn.cur[lane]) ? ((lane + 1) << AUDIO_LANE_SHIFT) | (dry || 0) : 0), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
+    }
+    // dw, dv: the fallback sound of a filtered bass (field 0 bits 24-30), only when it differs from the record's own wave and volume
+    function toneLane(lane, w, v, f0, f1, m, dw, dv) {
       var lv = (lane >= 0 && lane < 4) ? dyn.laneVol[lane] : 15;
       var vLane = lv === 15 ? v : idiv(v * lv, 15);
       var vv = idiv(vLane * st.mv, 15);
       if (vv <= 0) return;
-      emit(w, f0, f1, m, vv, lane);
+      var dry = 0;
+      if (dw !== undefined && (dw !== (w & 7) || dv !== v)) {
+        var dl = lv === 15 ? dv : idiv(dv * lv, 15), dd = idiv(dl * st.mv, 15);
+        dry = ((dw + 1) << AUDIO_DRY_SHIFT) | ((dd < 0 ? 0 : dd > 15 ? 15 : dd) << AUDIO_DRY_VOL_SHIFT);
+      }
+      emit(w, f0, f1, m, vv, lane, dry);
     }
     function ms(r) { var x = idiv(r * st.tps * 50, 3) - 20; return x < 30 ? 30 : (x > 2000 ? 2000 : x); }
     function arpNote(j) {
@@ -702,7 +733,7 @@
     }
     function tuneSig(T) {
       return [T.lead, T.bass, T.arp, T.drums, T.chords, T.tps, T.key, T.mode, T.lw, T.lv,
-        T.glide === undefined ? 60 : T.glide, JSON.stringify(T.vary || []), JSON.stringify(T.sections || []), JSON.stringify(T.order || [])].join('\n');
+        T.glide === undefined ? 60 : T.glide, T.bw === undefined ? '' : T.bw + ':' + T.bv, T.dw === undefined ? '' : T.dw + ':' + T.dv, JSON.stringify(T.flt || []), JSON.stringify(T.vary || []), JSON.stringify(T.sections || []), JSON.stringify(T.order || [])].join('\n');
     }
     function rowAt(row, i) { return (i >= 0 && i < row.length) ? row.charAt(i) : '-'; }
     var runLast = '-';   // the byte of the final step of the note rowRun / activeRun just measured
@@ -781,6 +812,7 @@
       if (s + 1 >= nb * 16) dyn.cueDone = true;
       dyn.cueS = (s + 1) % (nb * 16);
       var b = idiv(s, 16), i = s + b;
+      refreshFilters(ct, ct);
       var md = effMode(ct.mode), k = clamp(ct.key, 0, 11);
       var c = clamp((ct.chords.charCodeAt(b) || 48) - 48, 0, 6);
       var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
@@ -788,7 +820,7 @@
       var lch = rowAt(ct.lead || '', i), lrun = rowRun(ct.lead || '', i);
       leadStep(ct, ct, lch, md, tm, lrun, runLast);
       var bch = rowAt(ct.bass || '', i), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
-      if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(rowRun(ct.bass || '', i))); }
+      if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, bassW(ct, ct), bassV(ct, ct), bf, bf, ms(rowRun(ct.bass || '', i)), dryW(ct, ct), dryV(ct, ct)); }
       var ach = rowAt(ct.arp || '', i);
       if (ach === '-') dyn.cueAr = 0;
       if (ach >= '2' && ach <= '4') dyn.cueAr = +ach;
@@ -810,6 +842,7 @@
       dyn: dyn,
       call: function (frame, T) {
         if (!T) return [];
+        curT = T;
         if (frame === st.f) return [];
         var sig = tuneSig(T);
         if (!st.id) {
@@ -888,6 +921,7 @@
           st.tps = effTps(T);
         }
         var sv = secViewOf(T, dyn.curSec);
+        refreshFilters(sv, T);
         var nb = clamp(sv.chords.length, 1, 8), s = st.s;
         if (s >= nb * 16) s = 0;
         st.s = (s + 1) % (nb * 16);
@@ -903,7 +937,7 @@
         var lch = activeAt(sv, 0, i, stepInBar, hv), lrun = activeRun(sv, 0, i, stepInBar, hv);
         leadStep(T, sv, lch, md, tm, lrun, runLast);
         var bch = activeAt(sv, 1, i, stepInBar, hv), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
-        if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(activeRun(sv, 1, i, stepInBar, hv))); }
+        if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, bassW(sv, T), bassV(sv, T), bf, bf, ms(activeRun(sv, 1, i, stepInBar, hv)), dryW(sv, T), dryV(sv, T)); }
         var ach = activeAt(sv, 2, i, stepInBar, hv);
         if (ach === '-') st.ar = 0;
         if (ach >= '2' && ach <= '4') st.ar = +ach;
@@ -946,6 +980,27 @@
         var vv = vol < 0 ? 15 : clamp(Math.trunc(vol), 0, 15);
         if (lane === -1) { for (var l = 0; l < 4; l++) dyn.laneVol[l] = vv; }
         else if (lane >= 0 && lane < 4) dyn.laneVol[lane] = vv;
+      },
+      // music_filter(lane, cut, res) (console_music.inc n_music_filter): lane -1 is all three, (lane, 0, 0) off, a negative cut
+      // gives the lane back to the tune's line, else that cut and res on each section's own filter (a howl when it has none)
+      filter: function (lane, cut, res) {
+        for (var l = 0; l < 3; l++) {
+          if (lane !== -1 && lane !== l) continue;
+          if (cut < 0) { dyn.foSet[l] = false; dyn.fo[l] = null; }
+          else if (cut === 0 && res === 0) { dyn.foSet[l] = true; dyn.fo[l] = null; }
+          else { dyn.foSet[l] = true; dyn.fo[l] = { cut: clamp(Math.trunc(cut), 20, 20000), res: clamp(Math.trunc(res), 0, 15) }; }
+        }
+        var v2 = curView();
+        if (curT || dyn.cueActive) refreshFilters(v2[0], v2[1]);
+      },
+      // ec_audio_filters(): 3 rows of 8 ints (type, cut, res, env, dec, drive, key, 0); zero for a lane with no filter
+      filters: function (on) {
+        var t = [];
+        for (var l = 0; l < 3; l++) {
+          var f = (on === false) ? null : dyn.cur[l];
+          t.push(f ? f.type : 0, f ? f.cut : 0, f ? f.res : 0, f ? f.env : 0, f ? f.dec : 0, f ? f.drive : 0, f ? f.key : 0, 0);
+        }
+        return t;
       },
       tempo: function (tps) { dyn.tpsOvr = tps <= 0 ? 0 : clamp(Math.trunc(tps), 2, 30); },
       transpose: function (semi, mode) {
@@ -1003,7 +1058,7 @@
   // simulate(tune, ticks) -> [{t, ev}] for the ticks that queue something; a fresh player calls the tune on frames 1..ticks
   function simulate(tune, ticks) {
     var needsVary = !!(tune && ((tune.vary && tune.vary.length) || (tune.sections && tune.sections.length) || (tune.order && tune.order.length) ||
-      tune.glide !== undefined || (typeof tune.lead === 'string' && tune.lead.indexOf('~') >= 0)));
+      tune.glide !== undefined || tune.bw !== undefined || tune.dw !== undefined || !!tune.flt || (typeof tune.lead === 'string' && tune.lead.indexOf('~') >= 0)));
     var P = needsVary ? createVaryPlayer() : createPlayer(), out = [];
     for (var t = 1; t <= ticks; t++) {
       var ev = P.call(t, tune);
@@ -1108,6 +1163,25 @@
     num('lw', tune.lw, 0, 3, 'Lead wave');
     num('lv', tune.lv, 1, 15, 'Lead volume');
     if (tune.glide !== undefined) num('glide', tune.glide, 0, 1000, 'Glide');
+    if (tune.bw !== undefined) { num('bw', tune.bw, 0, 3, 'Bass wave'); num('bv', tune.bv, 1, 15, 'Bass volume'); }
+    if (tune.dw !== undefined) { num('dw', tune.dw, 0, 3, 'Fallback wave'); num('dv', tune.dv, 1, 15, 'Fallback volume'); }
+    function validateFlt(flt, prefix) {
+      if (flt === undefined) return;
+      if (!Array.isArray(flt) || flt.length !== 3) { errs.push({ lane: 'filter', col: -1, msg: prefix + 'Filters must be a list of 3 (lead, bass, arp)' }); return; }
+      for (var fi = 0; fi < 3; fi++) {
+        var f = flt[fi];
+        if (f === null || f === undefined) continue;
+        var fp = prefix + 'Filter ' + FILTER_LANES[fi] + ': ';
+        if (!isInt(f.type) || f.type < 1 || f.type > 8) errs.push({ lane: 'filter', col: -1, msg: fp + 'type must be 1..8' });
+        if (!isInt(f.cut) || f.cut < 20 || f.cut > 20000) errs.push({ lane: 'filter', col: -1, msg: fp + 'cut must be 20..20000' });
+        if (!isInt(f.res) || f.res < 0 || f.res > 15) errs.push({ lane: 'filter', col: -1, msg: fp + 'res must be 0..15' });
+        if (!isInt(f.env) || f.env < 0 || f.env > 15) errs.push({ lane: 'filter', col: -1, msg: fp + 'env must be 0..15' });
+        if (!isInt(f.dec) || f.dec < 1 || f.dec > 5000) errs.push({ lane: 'filter', col: -1, msg: fp + 'dec must be 1..5000' });
+        if (!isInt(f.drive) || f.drive < 0 || f.drive > 15) errs.push({ lane: 'filter', col: -1, msg: fp + 'drive must be 0..15' });
+        if (!isInt(f.key) || f.key < 0 || f.key > 15) errs.push({ lane: 'filter', col: -1, msg: fp + 'key must be 0..15' });
+      }
+    }
+    validateFlt(tune.flt, '');
     // header fields (they never change playback, but print writes them)
     if (!isInt(tune.seed) || tune.seed < 0 || tune.seed > 999999) errs.push({ lane: 'seed', col: -1, msg: 'Seed must be a whole number from 0 to 999999' });
     var rl = tune.rolls, rok = Array.isArray(rl) && rl.length === 5;
@@ -1182,6 +1256,9 @@
           num('sections', sc.lw, 0, 3, pfx + 'Lead wave');
           num('sections', sc.lv, 1, 15, pfx + 'Lead volume');
           if (sc.glide !== undefined) num('sections', sc.glide, 0, 1000, pfx + 'Glide');
+          if (sc.bw !== undefined) { num('sections', sc.bw, 0, 3, pfx + 'Bass wave'); num('sections', sc.bv, 1, 15, pfx + 'Bass volume'); }
+          if (sc.dw !== undefined) { num('sections', sc.dw, 0, 3, pfx + 'Fallback wave'); num('sections', sc.dv, 1, 15, pfx + 'Fallback volume'); }
+          validateFlt(sc.flt, pfx);
           var sb = (typeof sc.chords === 'string') ? sc.chords.length : 0;
           if (sb < 1 || sb > 8) errs.push({ lane: 'sections', col: -1, msg: pfx + 'Chords need 1 to 8 chords' });
           for (var sl = 0; sl < 5; sl++) {
@@ -1242,7 +1319,23 @@
     }
     return b;
   }
-  var HDR_WORDS = ['tps', 'key', 'mode', 'lead', 'glide'];
+  var HDR_WORDS = ['tps', 'key', 'mode', 'lead', 'bass', 'glide'];
+  // the filter line (plan_FILTER_LAB 6.1): types in the core's order (type = index + 1), the words and their ranges
+  var FILTER_TYPES = ['howl', 'howl_hp', 'howl_late', 'cascade', 'cascade12', 'prism', 'prism_bp', 'squelch'];
+  var FILTER_LANES = ['lead', 'bass', 'arp'];
+  // Starting points for the Music tool's filter row (plan_FILTER_LAB 6.1, plan_MUSIC_SLIDE 18.6); the bass ones want a saw or square bass
+  var FILTER_PRESETS = [
+    { label: 'Bass pluck', lane: 1, type: 1, cut: 250, res: 6, env: 7, dec: 170, drive: 5, key: 3, bass: 3 },
+    { label: 'Bass growl', lane: 1, type: 8, cut: 230, res: 12, env: 9, dec: 140, drive: 8, key: 0, bass: 3 },
+    { label: 'Bass dark', lane: 1, type: 1, cut: 200, res: 3, env: 0, dec: 200, drive: 2, key: 0, bass: 3 },
+    { label: 'Lead soft', lane: 0, type: 1, cut: 2500, res: 2, env: 0, dec: 200, drive: 0, key: 0 },
+    { label: 'Lead muffled', lane: 0, type: 1, cut: 700, res: 3, env: 0, dec: 200, drive: 0, key: 4 },
+    { label: 'Lead moan', lane: 0, type: 1, cut: 900, res: 8, env: 12, dec: 420, drive: 0, key: 2 },
+    { label: 'Lead wah', lane: 0, type: 4, cut: 800, res: 9, env: 10, dec: 260, drive: 2, key: 0 },
+    { label: 'Arp shimmer', lane: 2, type: 6, cut: 1500, res: 5, env: 0, dec: 200, drive: 0, key: 6 },
+    { label: 'Arp pluck', lane: 2, type: 1, cut: 1800, res: 5, env: 8, dec: 120, drive: 0, key: 8 }
+  ];
+  var FILTER_DEFAULT = { cut: 1000, res: 0, env: 0, dec: 200, drive: 0, key: 0 };
   var LANE_SETS = ['0123456789abcde.~-', 'rtfo.-', '234.-', '01234567.'];
   var BAD_NAME = 'the name must be a lowercase letter then up to 23 letters, digits or _';
   function hex2(v) { return (v < 16 ? '0' : '') + v.toString(16); }
@@ -1281,6 +1374,13 @@
       }
       return true;
     }
+    function num5(t) {   // a plain decimal of 1 to 5 digits, or -1 (the filter's cut goes to 20000)
+      var n = t.b - t.a;
+      if (n < 1 || n > 5) return -1;
+      var v = 0;
+      for (var i = 0; i < n; i++) { var c = p[t.a + i]; if (c < 48 || c > 57) return -1; v = v * 10 + (c - 48); }
+      return v;
+    }
     function strOf(t) { return String.fromCharCode.apply(null, p.slice(t.a, t.b)); }
     function parseHeadOpts(tk, from, kind, obj, lineNum) {
       for (var kk = from; kk < tk.length;) {
@@ -1302,6 +1402,12 @@
           var vol = kk + 2 < tk.length ? num(tk[kk + 2]) : -1;
           if (v < 0 || vol < 1 || vol > 15) return failAt(lineNum, 'lead needs a wave (square pulse triangle saw) and a volume 1..15');
           obj.lw = v; obj.lv = vol; kk += 3;
+        } else if (word(tk[kk], 'bass')) {
+          v = pick(tk[kk + 1], WAVES, 4);
+          var bvol = 10, used = 2;
+          if (kk + 2 < tk.length && num(tk[kk + 2]) >= 0) { bvol = num(tk[kk + 2]); used = 3; }
+          if (v < 0 || bvol < 1 || bvol > 15) return failAt(lineNum, 'bass needs a wave (square pulse triangle saw) and optionally a volume 1..15');
+          obj.bw = v; obj.bv = bvol; kk += used;
         } else if (word(tk[kk], 'glide')) {
           v = num(tk[kk + 1]);
           if (v < 0 || v > 1000) return failAt(lineNum, 'glide must be 0..1000 (milliseconds a slide takes)');
@@ -1338,6 +1444,7 @@
       lead: '', bass: '', arp: '', drums: '', chords: '' };
     var head = false, seen = [false, false, false, false, false], seenVary = [false, false, false, false], varyList = [];
     var rows = [null, null, null, null, null], laneLine = [0, 0, 0, 0, 0], bars = 0;
+    var seenFlt = [false, false, false], fltMain = null, seenDry = false;
     var altList = [], curAlt = null, seenOrder = false, orderLine = 0, rawOrder = [];
     var line = 0, i = 0, k, v, hErr;
     while (i < len) {
@@ -1375,7 +1482,7 @@
         var scObj = { name: sname, tps: tune.tps, key: tune.key, mode: tune.mode, lw: tune.lw, lv: tune.lv,
           lead: '', bass: '', arp: '', drums: '', chords: '' };
         if ((hErr = parseHeadOpts(tk, 2, 'section', scObj, line))) return hErr;
-        curAlt = { sec: scObj, seen: [false, false, false, false, false], seenVary: [false, false, false, false],
+        curAlt = { sec: scObj, seenFlt: [false, false, false], seenDry: false, flt: null, seen: [false, false, false, false, false], seenVary: [false, false, false, false],
           vary: [], rows: [null, null, null, null, null], laneLine: [0, 0, 0, 0, 0], bars: 1 };
         altList.push(curAlt);
         continue;
@@ -1405,6 +1512,46 @@
       var tRows = curAlt ? curAlt.rows : rows;
       var tLines = curAlt ? curAlt.laneLine : laneLine;
 
+      if (word(tk[0], 'fallback')) {   // fallback <wave> [vol]: the bass while its filter is not running (default triangle 10)
+        var dwv = nt >= 2 ? pick(tk[1], WAVES, 4) : -1, dvv = nt >= 3 ? num(tk[2]) : 10;
+        if (dwv < 0 || nt > 3 || dvv < 1 || dvv > 15) return failAt(line, 'fallback needs a wave (square pulse triangle saw) and optionally a volume 1..15');
+        if (curAlt ? curAlt.seenDry : seenDry) return failAt(line, 'fallback is given twice');
+        if (curAlt) { curAlt.seenDry = true; curAlt.sec.dw = dwv; curAlt.sec.dv = dvv; } else { seenDry = true; tune.dw = dwv; tune.dv = dvv; }
+        continue;
+      }
+      if (word(tk[0], 'filter')) {
+        var fl = -1;
+        for (k = 0; k < 3; k++) if (nt >= 2 && word(tk[1], FILTER_LANES[k])) fl = k;
+        if (fl < 0) return failAt(line, 'filter lane must be lead, bass or arp (drums take no filter)');
+        var fSeen = curAlt ? curAlt.seenFlt : seenFlt;
+        if (fSeen[fl]) return failAt(line, 'filter ' + FILTER_LANES[fl] + ' is given twice');
+        if (nt < 3) return failAt(line, 'filter needs a type: ' + FILTER_TYPES.join(' ') + ' or off');
+        var fs = null;
+        if (!word(tk[2], 'off')) {
+          var ty = -1;
+          for (k = 0; k < 8; k++) if (word(tk[2], FILTER_TYPES[k])) ty = k;
+          if (ty < 0) return failAt(line, 'filter type must be ' + FILTER_TYPES.join(' ') + ' or off');
+          fs = { type: ty + 1, cut: 1000, res: 0, env: 0, dec: 200, drive: 0, key: 0 };
+        }
+        for (k = 3; k < nt;) {
+          if (k + 1 >= nt) return failAt(line, 'a filter word needs a value');
+          v = num5(tk[k + 1]);
+          var fw = word(tk[k], 'cut') ? 'cut' : word(tk[k], 'res') ? 'res' : word(tk[k], 'env') ? 'env' : word(tk[k], 'dec') ? 'dec' : word(tk[k], 'drive') ? 'drive' : word(tk[k], 'key') ? 'key' : '';
+          if (fw === 'cut') { if (v < 20 || v > 20000) return failAt(line, 'filter cut must be 20..20000 (Hz)'); }
+          else if (fw === 'res') { if (v < 0 || v > 15) return failAt(line, 'filter res must be 0..15'); }
+          else if (fw === 'env') { if (v < 0 || v > 15) return failAt(line, 'filter env must be 0..15 (0 to 6 octaves above cut)'); }
+          else if (fw === 'dec') { if (v < 1 || v > 5000) return failAt(line, 'filter dec must be 1..5000 (ms)'); }
+          else if (fw === 'drive') { if (v < 0 || v > 15) return failAt(line, 'filter drive must be 0..15'); }
+          else if (fw === 'key') { if (v < 0 || v > 15) return failAt(line, 'filter key must be 0..15 (key tracking, 0 to 100%)'); }
+          else return failAt(line, 'unknown filter word (use cut, res, env, dec, drive, key)');
+          if (fs) fs[fw] = v;
+          k += 2;
+        }
+        fSeen[fl] = true;
+        if (curAlt) { if (!curAlt.flt) curAlt.flt = [null, null, null]; curAlt.flt[fl] = fs; }
+        else { if (!fltMain) fltMain = [null, null, null]; fltMain[fl] = fs; }
+        continue;
+      }
       if (word(tk[0], 'vary')) {
         if (nt < 2) return failAt(line, 'vary lane must be lead, bass, arp or drums');
         var vl = -1;
@@ -1464,6 +1611,7 @@
     for (k = 0; k < 4; k++) if (seen[k]) tune[LANES[k]] = String.fromCharCode.apply(null, rows[k]);
     tune.chords = String.fromCharCode.apply(null, rows[4]);
     if (varyList.length) tune.vary = varyList;
+    if (fltMain) tune.flt = fltMain;
     if (altList.length) {
       var outSections = [];
       for (var ai = 0; ai < altList.length; ai++) {
@@ -1482,6 +1630,11 @@
           }
         }
         if (ao.vary.length) asc.vary = ao.vary;
+        if (ao.flt) {   // a section copies the tune's filters when it is made and its own lines replace them
+          var eff = fltMain ? cloneFlt(fltMain) : [null, null, null];
+          for (k = 0; k < 3; k++) if (ao.seenFlt[k]) eff[k] = ao.flt[k];
+          asc.flt = eff;
+        }
         outSections.push(asc);
       }
       tune.sections = outSections;
@@ -1516,11 +1669,36 @@
     }
     return out;
   }
+  function printBass(o, base) {   // ' bass <wave> <vol>' when it differs from what the line inherits (the tune's, or triangle 10)
+    var bw = o.bw === undefined ? 2 : o.bw, bv = o.bw === undefined ? 10 : o.bv;
+    var cw = base && base.bw !== undefined ? base.bw : 2, cv = base && base.bw !== undefined ? base.bv : 10;
+    return (bw !== cw || bv !== cv) ? ' bass ' + WAVES[bw] + ' ' + bv : '';
+  }
+  function printFallback(o, base) {   // the line 'fallback <wave> <vol>' when it differs from what the section inherits (the tune's, or triangle 10)
+    var dw = o.dw === undefined ? 2 : o.dw, dv = o.dw === undefined ? 10 : o.dv;
+    var cw = base && base.dw !== undefined ? base.dw : 2, cv = base && base.dw !== undefined ? base.dv : 10;
+    return (dw !== cw || dv !== cv) ? 'fallback ' + WAVES[dw] + ' ' + dv + '\n' : '';
+  }
+  function printFilterLine(l, f) {
+    if (!f) return 'filter ' + FILTER_LANES[l] + ' off\n';
+    var o = 'filter ' + FILTER_LANES[l] + ' ' + FILTER_TYPES[f.type - 1];
+    ['cut', 'res', 'env', 'dec', 'drive', 'key'].forEach(function (w) { if (f[w] !== FILTER_DEFAULT[w]) o += ' ' + w + ' ' + f[w]; });
+    return o + '\n';
+  }
+  function printFilters(flt, base) {   // the lines of the lanes that differ from base (the tune's, or none)
+    var out = '';
+    for (var l = 0; l < 3; l++) {
+      var f = flt ? flt[l] || null : null, b = base && base[l] ? base[l] : null;
+      if (JSON.stringify(f) !== JSON.stringify(b)) out += printFilterLine(l, f);
+    }
+    return out;
+  }
   // printText(tune) -> the tune text lines (plus any sections and order), each ending in LF
   function printText(tune) {
     checked(tune);
     var out = 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
-      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + (tune.glide !== undefined && tune.glide !== 60 ? ' glide ' + tune.glide : '') + '\n' +
+      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + printBass(tune, null) + (tune.glide !== undefined && tune.glide !== 60 ? ' glide ' + tune.glide : '') + '\n' +
+      printFilters(tune.flt, null) + printFallback(tune, null) +
       'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
       'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n' +
       printVaryLines(tune.vary);
@@ -1528,7 +1706,8 @@
       for (var si = 0; si < tune.sections.length; si++) {
         var sc = tune.sections[si];
         out += 'section ' + sc.name + ' tps ' + sc.tps + ' key ' + KEYS[sc.key] + ' mode ' + MODES[sc.mode].word +
-          ' lead ' + WAVES[sc.lw] + ' ' + sc.lv + (sc.glide !== undefined && sc.glide !== (tune.glide === undefined ? 60 : tune.glide) ? ' glide ' + sc.glide : '') + '\n';
+          ' lead ' + WAVES[sc.lw] + ' ' + sc.lv + printBass(sc, tune) + (sc.glide !== undefined && sc.glide !== (tune.glide === undefined ? 60 : tune.glide) ? ' glide ' + sc.glide : '') + '\n' +
+          (sc.flt ? printFilters(sc.flt, tune.flt) : '') + printFallback(sc, tune);
         if (sc.lead) out += 'lead   ' + sc.lead + '\n';
         if (sc.bass) out += 'bass   ' + sc.bass + '\n';
         if (sc.arp) out += 'arp    ' + sc.arp + '\n';
@@ -2143,6 +2322,8 @@
     var t = clone(tune);
     if (o) for (var k in o) if (k === 'key' || k === 'mode' || k === 'tps' || k === 'lw' || k === 'lv') t[k] = o[k];
       else if (k === 'glide') t.glide = clamp(Math.trunc(o[k]), 0, 1000);
+      else if (k === 'bw') { t.bw = clamp(Math.trunc(o[k]), 0, 3); if (t.bv === undefined) t.bv = 10; }
+      else if (k === 'bv') { t.bv = clamp(Math.trunc(o[k]), 1, 15); if (t.bw === undefined) t.bw = 2; }
     return t;
   }
 
@@ -2236,6 +2417,9 @@
             tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv,
             lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
           if (s.glide !== undefined) view.glide = s.glide;
+          if (s.bw !== undefined) { view.bw = s.bw; view.bv = s.bv; } else if (t.bw !== undefined) { view.bw = t.bw; view.bv = t.bv; }
+          if (s.dw !== undefined) { view.dw = s.dw; view.dv = s.dv; } else if (t.dw !== undefined) { view.dw = t.dw; view.dv = t.dv; }
+          if (s.flt) view.flt = cloneFlt(s.flt); else if (t.flt) view.flt = cloneFlt(t.flt);
           if (s.vary && s.vary.length) view.vary = cloneVaryList(s.vary);
           return view;
         }
@@ -2244,12 +2428,28 @@
     delete t.sections; delete t.order;
     return t;
   }
+  // o.flt = a copy of flt, or none when every lane is off (so a tune without filters stays exactly as it was)
+  function setFltOn(o, flt) {
+    if (flt && flt.some(function (f) { return !!f; })) o.flt = cloneFlt(flt); else delete o.flt;
+  }
+  // setFilter(view, lane, spec|null) -> a copy of the section view with that lane's filter set (lane 0 lead, 1 bass, 2 arp)
+  function setFilter(view, lane, spec) {
+    var t = clone(view);
+    var flt = t.flt ? cloneFlt(t.flt) : [null, null, null];
+    flt[lane] = spec ? { type: clamp(Math.trunc(spec.type), 1, 8), cut: clamp(Math.trunc(spec.cut), 20, 20000), res: clamp(Math.trunc(spec.res), 0, 15),
+      env: clamp(Math.trunc(spec.env), 0, 15), dec: clamp(Math.trunc(spec.dec), 1, 5000), drive: clamp(Math.trunc(spec.drive), 0, 15), key: clamp(Math.trunc(spec.key), 0, 15) } : null;
+    setFltOn(t, flt);
+    return t;
+  }
   function setSectionTune(tune, name, secTune) {
     var t = clone(tune);
     if (!name || name === 'main') {
       t.tps = secTune.tps; t.key = secTune.key; t.mode = secTune.mode; t.lw = secTune.lw; t.lv = secTune.lv;
       t.lead = secTune.lead; t.bass = secTune.bass; t.arp = secTune.arp; t.drums = secTune.drums; t.chords = secTune.chords;
       if (secTune.glide !== undefined) t.glide = secTune.glide;
+      if (secTune.bw !== undefined) { t.bw = secTune.bw; t.bv = secTune.bv; } else { delete t.bw; delete t.bv; }
+      if (secTune.dw !== undefined) { t.dw = secTune.dw; t.dv = secTune.dv; } else { delete t.dw; delete t.dv; }
+      setFltOn(t, secTune.flt);
       if (secTune.vary && secTune.vary.length) t.vary = cloneVaryList(secTune.vary); else delete t.vary;
       return t;
     }
@@ -2260,6 +2460,10 @@
     var entry = { name: name, tps: secTune.tps, key: secTune.key, mode: secTune.mode, lw: secTune.lw, lv: secTune.lv,
       lead: secTune.lead, bass: secTune.bass, arp: secTune.arp, drums: secTune.drums, chords: secTune.chords };
     if (secTune.glide !== undefined) entry.glide = secTune.glide;
+    if (secTune.bw !== undefined) { entry.bw = secTune.bw; entry.bv = secTune.bv; }
+    if (secTune.dw !== undefined) { entry.dw = secTune.dw; entry.dv = secTune.dv; }
+    setFltOn(entry, secTune.flt);
+    if (!entry.flt && t.flt) entry.flt = [null, null, null];   // the section turned every filter off: it must not inherit the tune's
     if (secTune.vary && secTune.vary.length) entry.vary = cloneVaryList(secTune.vary);
     t.sections[idx] = entry;
     return t;
@@ -2276,6 +2480,11 @@
       mode: opts.mode !== undefined ? opts.mode : src.mode, lw: opts.lw !== undefined ? opts.lw : src.lw, lv: opts.lv !== undefined ? opts.lv : src.lv,
       lead: src.lead, bass: src.bass, arp: src.arp, drums: src.drums, chords: src.chords };
     if (src.vary && src.vary.length) entry.vary = cloneVaryList(src.vary);
+    if (opts.from && opts.from !== 'main') {
+      if (src.bw !== undefined) { entry.bw = src.bw; entry.bv = src.bv; }
+      if (src.dw !== undefined) { entry.dw = src.dw; entry.dv = src.dv; }
+      if (src.flt) entry.flt = cloneFlt(src.flt);
+    }
     t.sections.push(entry);
     if (!t.order || !t.order.length) t.order = [{ sec: 'main', bars: t.chords.length }, { sec: name, bars: entry.chords.length }];
     return t;
@@ -2683,7 +2892,8 @@
 
   EP.Music = {
     GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, VARY_MODES: VARY_MODES, VARY_DOCS: VARY_DOCS, PRESETS: PRESETS,
-    generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, fitVoices: fitVoices, validate: validate,
+    generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, setFilter: setFilter,
+    FILTER_TYPES: FILTER_TYPES, FILTER_LANES: FILTER_LANES, FILTER_PRESETS: FILTER_PRESETS, fitVoices: fitVoices, validate: validate,
     transposeTune: transposeTune, remapMode: remapMode, retargetTune: retargetTune,
     sectionNames: sectionNames, getSectionTune: getSectionTune, setSectionTune: setSectionTune,
     addSection: addSection, removeSection: removeSection, renameSection: renameSection, sectionDiff: sectionDiff, resetSectionField: resetSectionField,

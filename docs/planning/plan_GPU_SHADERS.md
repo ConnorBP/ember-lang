@@ -654,7 +654,7 @@ The game part (`land`, `sky`, the sun and lamps) is the next job; this is what t
 | `deep(colour, brightness, d)` | `lit` with a distance, in blocks of view depth, kept to 1/128 block |
 
 `Hit` and `View` are the console's own unless the cart defines its own (as the voxel example does): then the console's functions use the cart's field list (`id x y z far side u v at out`) and refuse another name with a message.
-These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Three new natives for the game: `gpu()` 129, `away(d)` 130, `vox_view()` 131; all three are in `native_is_overridable`
+These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Three new natives for the game: `gpu()` 130, `away(d)` 131, `vox_view()` 132; all three are in `native_is_overridable`
 (console_headless_test counts 42).
 
 **Sprites hide behind land by distance, and the CPU never reads the GPU's depth.** The cheapest correct way: a shader hands back its depth in the two spare bytes of the colour target it already writes

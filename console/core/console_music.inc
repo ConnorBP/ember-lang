@@ -20,7 +20,8 @@ int mhz(int m) {
 int mdeg(int mode, int d) { return kSC[mode * 7 + d % 7] + 12 * (d / 7); }
 
 struct SecView {
-    int tps, key, mode, lw, lv, bars, glide;
+    int tps, key, mode, lw, lv, bars, glide, bw, bv, dw, dv;
+    const FilterSpec* flt;
     const uint8_t* row[4];
     const int* len;
     const uint8_t* chords;
@@ -31,11 +32,11 @@ struct SecView {
 SecView sec_view(const Tune& t, int idx) {
     if (idx > 0 && idx <= t.alt_n) {
         const TuneSection& sc = t.alt[idx - 1];
-        return SecView{sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.bars, sc.glide,
+        return SecView{sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.bars, sc.glide, sc.bw, sc.bv, sc.dw, sc.dv, sc.flt,
                        {sc.row[0], sc.row[1], sc.row[2], sc.row[3]},
                        sc.len, sc.chords, sc.vary, sc.has_vary};
     }
-    return SecView{t.tps, t.key, t.mode, t.lw, t.lv, t.bars, t.glide,
+    return SecView{t.tps, t.key, t.mode, t.lw, t.lv, t.bars, t.glide, t.bw, t.bv, t.dw, t.dv, t.flt,
                    {t.row[0], t.row[1], t.row[2], t.row[3]},
                    t.len, t.chords, t.vary, t.has_vary};
 }
@@ -583,6 +584,11 @@ void mu_reset_dyn(Music& m) {
         m.vary_ovr[l] = VaryRule{};
         m.vary_ovr_set[l] = false;
     }
+    for (int l = 0; l < kFilterLanes; ++l) {
+        m.fo_set[l] = false;
+        m.fo[l] = FilterSpec{};
+        m.cur[l] = FilterSpec{};
+    }
     m.tps_ovr = 0;
     m.key_shift = 0;
     m.mode_ovr = -1;
@@ -652,7 +658,10 @@ int active_run(const Music& m, const SecView& sv, int lane, int i, int st, bool 
 
 bool sec_same_content(const SecView& a, const SecView& b) {
     if (a.bars != b.bars || a.tps != b.tps || a.key != b.key || a.mode != b.mode || a.lw != b.lw ||
-        a.lv != b.lv || a.glide != b.glide || a.has_vary != b.has_vary) return false;
+        a.lv != b.lv || a.glide != b.glide || a.has_vary != b.has_vary || a.bw != b.bw || a.bv != b.bv ||
+        a.dw != b.dw || a.dv != b.dv) return false;
+    for (int l = 0; l < 3; ++l)
+        if (!(a.flt[l] == b.flt[l])) return false;
     if (std::memcmp(a.chords, b.chords, size_t(a.bars)) != 0) return false;
     for (int l = 0; l < 4; ++l) {
         if (a.len[l] != b.len[l]) return false;
@@ -677,8 +686,23 @@ bool tune_same_content(const Tune& a, const Tune& b) {
     return true;
 }
 
+// The filter each lane has now: the sequenced section's line, with music_filter's cutoff and resonance on top when one is
+// in force (so a section change brings its own type, envelope, drive and key tracking), or off when it turned the lane off.
+void mu_refresh_filters(const SecView& sv) {
+    Music& m = g_dev.mu;
+    for (int l = 0; l < kFilterLanes; ++l) {
+        m.cur[l] = sv.flt[l];
+        if (!m.fo_set[l]) continue;
+        if (m.fo[l].type == 0) { m.cur[l] = FilterSpec{}; continue; }
+        if (m.cur[l].type == 0) { m.cur[l] = FilterSpec{}; m.cur[l].type = 1; }   // no line: a plain howl
+        m.cur[l].cut = m.fo[l].cut;
+        m.cur[l].res = m.fo[l].res;
+    }
+}
+
 // One record: voice(w, v_lane * mv / 15) then tone(f0, f1, ms). Nothing at volume 0 or when the queue is full.
-void mu_emit_lane(int lane, int w, int v, int f0, int f1, int ms) {
+// dw, dv: the fallback sound of a filtered bass (kAudioDryShift); given only for the bass lane.
+void mu_emit_lane(int lane, int w, int v, int f0, int f1, int ms, int dw = -1, int dv = 0) {
     Device& d = g_dev;
     const int lv = (lane >= 0 && lane < 4) ? d.mu.lane_vol[lane] : 15;
     const int v_lane = (lv == 15) ? v : (v * lv / 15);
@@ -686,6 +710,14 @@ void mu_emit_lane(int lane, int w, int v, int f0, int f1, int ms) {
     if (vv <= 0 || d.aq_n >= kMusicQueue) return;
     int32_t* e = d.aq + d.aq_n * kAudioFields;
     e[0] = int32_t(clampi(w & kAudioWaveMask, 0, 4) | (w & kAudioFlagMask));
+    if (lane >= 0 && lane < kFilterLanes && d.mu.cur[lane].type != 0) {
+        e[0] |= int32_t((lane + 1) << kAudioLaneShift);
+        if (dw >= 0 && dw <= 3 && (dw != (w & kAudioWaveMask) || dv != v)) {   // the fallback, volume scaled as the record's own
+            const int dv_lane = (lv == 15) ? dv : (dv * lv / 15);
+            const int dvv = clampi(dv_lane * d.mu.mv / 15, 0, 15);
+            e[0] |= int32_t(((dw + 1) << kAudioDryShift) | (dvv << kAudioDryVolShift));
+        }
+    }
     e[1] = int32_t(clampi(f0, 20, 20000));
     e[2] = int32_t(clampi(f1, 20, 20000));
     e[3] = int32_t(clampi(ms, 1, 2000));
@@ -735,6 +767,7 @@ void mu_cue_arp(int j) {
 void mu_cue_step() {
     Music& m = g_dev.mu;
     const SecView sv = sec_view(m.cue_tune, 0);
+    mu_refresh_filters(sv);
     const int nb = sv.bars;
     int s = m.cue_s;
     if (s >= nb * 16) s = 0;
@@ -758,7 +791,7 @@ void mu_cue_step() {
     const int off = bs == 'r' ? 0 : bs == 't' ? 2 : bs == 'f' ? 4 : bs == 'o' ? 7 : -1;
     if (off >= 0) {
         const int f = mhz(bm + mdeg(md, c + off));
-        mu_emit_lane(1, 2, 10, f, f, mu_ms(sv_run(sv, 1, i)));
+        mu_emit_lane(1, sv.bw, sv.bv, f, f, mu_ms(sv_run(sv, 1, i)), sv.dw, sv.dv);
     }
     const int a = sv_at(sv, 2, i);
     if (a == '-') m.cue_ar = 0;
@@ -831,6 +864,7 @@ void mu_step() {
         }
     }
     const SecView sv = sec_view(m.t, m.cur_sec);
+    mu_refresh_filters(sv);
     const int nb = sv.bars;
     int s = m.s;
     if (s >= nb * 16) s = 0;
@@ -860,7 +894,7 @@ void mu_step() {
     const int off = bs == 'r' ? 0 : bs == 't' ? 2 : bs == 'f' ? 4 : bs == 'o' ? 7 : -1;
     if (off >= 0) {
         const int f = mhz(bm + mdeg(md, c + off));
-        mu_emit_lane(1, 2, 10, f, f, mu_ms(active_run(m, sv, 1, i, st, hv)));
+        mu_emit_lane(1, sv.bw, sv.bv, f, f, mu_ms(active_run(m, sv, 1, i, st, hv)), sv.dw, sv.dv);
     }
     const int a = active_at(m, sv, 2, i, st, hv);
     if (a == '-') m.ar = 0;
@@ -886,6 +920,7 @@ const char* const kKeyNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G
 const char* const kModeNames[8] = {"major", "dorian", "phrygian", "lydian", "mixolydian", "minor", "pentatonic",
                                    "minor_pentatonic"};
 const char* const kWaveNames[4] = {"square", "pulse", "triangle", "saw"};
+const char* const kFilterNames[8] = {"howl", "howl_hp", "howl_late", "cascade", "cascade12", "prism", "prism_bp", "squelch"};
 const char* const kLaneNames[5] = {"lead", "bass", "arp", "drums", "chords"};
 const char* const kVaryModeNames[5] = {"scramble", "motif", "ornament", "fill", "drift"};
 struct Tok {
@@ -925,8 +960,18 @@ bool is_lower_name(const Tok& t, int max_len) {
     return true;
 }
 
+int tok_num5(const Tok& t) {   // a plain decimal of 1 to 5 digits, or -1 (the filter's cut goes to 20000)
+    if (t.n < 1 || t.n > 5) return -1;
+    int v = 0;
+    for (int i = 0; i < t.n; ++i) {
+        if (t.p[i] < '0' || t.p[i] > '9') return -1;
+        v = v * 10 + (t.p[i] - '0');
+    }
+    return v;
+}
+
 bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& tps, int& key, int& mode, int& lw,
-                     int& lv, int& glide, std::string& err_out) {
+                     int& lv, int& glide, int& bw, int& bv, std::string& err_out) {
     for (int k = from; k < nt;) {
         if (k + 1 >= nt) {
             err_out = std::string("a ") + kind + " word needs a value";
@@ -967,6 +1012,20 @@ bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& 
             lw = v;
             lv = vol;
             k += 3;
+        } else if (tok_is(tk[k], "bass")) {
+            const int v = tok_pick(tk[k + 1], kWaveNames, 4);
+            int vol = 10, used = 2;
+            if (k + 2 < nt && tok_num(tk[k + 2]) >= 0) {
+                vol = tok_num(tk[k + 2]);
+                used = 3;
+            }
+            if (v < 0 || vol < 1 || vol > 15) {
+                err_out = "bass needs a wave (square pulse triangle saw) and optionally a volume 1..15";
+                return false;
+            }
+            bw = v;
+            bv = vol;
+            k += used;
         } else if (tok_is(tk[k], "glide")) {
             const int v = tok_num(tk[k + 1]);
             if (v < 0 || v > 1000) {
@@ -976,7 +1035,7 @@ bool parse_head_opts(const Tok tk[16], int nt, int from, const char* kind, int& 
             glide = v;
             k += 2;
         } else {
-            err_out = std::string("unknown ") + kind + " word (use tps, key, mode, lead, glide)";
+            err_out = std::string("unknown ") + kind + " word (use tps, key, mode, lead, bass, glide)";
             return false;
         }
     }
@@ -1063,6 +1122,9 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
     bool alt_seen[kMaxAltSections][5] = {};
     bool alt_seen_vary[kMaxAltSections][4] = {};
     int cur_sec_idx = -1;   // -1 = main tune; 0..kMaxAltSections-1 = alt section
+    bool seen_flt[3] = {false, false, false};
+    bool alt_seen_flt[kMaxAltSections][3] = {};
+    bool seen_dry = false, alt_seen_dry[kMaxAltSections] = {};
     bool seen_order = false;
     int order_line = 0, order_n = 0;
     char order_names[kMaxTuneOrder][17] = {};
@@ -1095,7 +1157,7 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
             if (nt < 2 || !is_lower_name(tk[1], 24)) return fail(line, kNameMsg);
             std::memcpy(t.name, tk[1].p, size_t(tk[1].n));
             t.name_len = tk[1].n;
-            if (!parse_head_opts(tk, nt, 2, "header", t.tps, t.key, t.mode, t.lw, t.lv, t.glide, w)) return fail(line, w.c_str());
+            if (!parse_head_opts(tk, nt, 2, "header", t.tps, t.key, t.mode, t.lw, t.lv, t.glide, t.bw, t.bv, w)) return fail(line, w.c_str());
             head = true;
             continue;
         }
@@ -1121,7 +1183,12 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
             sc.lw = t.lw;
             sc.lv = t.lv;
             sc.glide = t.glide;
-            if (!parse_head_opts(tk, nt, 2, "section", sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.glide, w))
+            sc.bw = t.bw;
+            sc.bv = t.bv;
+            sc.dw = t.dw;
+            sc.dv = t.dv;
+            for (int l = 0; l < 3; ++l) sc.flt[l] = t.flt[l];
+            if (!parse_head_opts(tk, nt, 2, "section", sc.tps, sc.key, sc.mode, sc.lw, sc.lv, sc.glide, sc.bw, sc.bv, w))
                 return fail(line, w.c_str());
             cur_sec_idx = t.alt_n;
             ++t.alt_n;
@@ -1163,6 +1230,66 @@ bool parse_tune(const uint8_t* p, int64_t len, Tune& t, std::string& err) {
         uint8_t* cur_chords = (cur_sec_idx < 0) ? t.chords : t.alt[cur_sec_idx].chords;
         int& cur_bars = (cur_sec_idx < 0) ? t.bars : t.alt[cur_sec_idx].bars;
 
+        if (tok_is(tk[0], "filter")) {
+            // filter <lead|bass|arp> <type|off> [cut 20..20000] [res 0..15] [env 0..15] [dec 1..5000] [drive 0..15] [key 0..15]
+            int fl = -1;
+            for (int k = 0; k < 3; ++k)
+                if (nt >= 2 && tok_is(tk[1], kLaneNames[k])) fl = k;
+            if (fl < 0) return fail(line, "filter lane must be lead, bass or arp (drums take no filter)");
+            bool& fseen = (cur_sec_idx < 0) ? seen_flt[fl] : alt_seen_flt[cur_sec_idx][fl];
+            if (fseen) return fail(line, (std::string("filter ") + kLaneNames[fl] + " is given twice").c_str());
+            if (nt < 3) return fail(line, "filter needs a type: howl howl_hp howl_late cascade cascade12 prism prism_bp squelch or off");
+            FilterSpec fs;
+            if (tok_is(tk[2], "off")) {
+                fs.type = 0;
+            } else {
+                int ty = -1;
+                for (int k = 0; k < 8; ++k)
+                    if (tok_is(tk[2], kFilterNames[k])) ty = k;
+                if (ty < 0) return fail(line, "filter type must be howl howl_hp howl_late cascade cascade12 prism prism_bp squelch or off");
+                fs.type = uint8_t(ty + 1);
+            }
+            for (int k = 3; k < nt;) {
+                if (k + 1 >= nt) return fail(line, "a filter word needs a value");
+                const int v = tok_num5(tk[k + 1]);
+                if (tok_is(tk[k], "cut")) {
+                    if (v < 20 || v > 20000) return fail(line, "filter cut must be 20..20000 (Hz)");
+                    fs.cut = uint16_t(v);
+                } else if (tok_is(tk[k], "res")) {
+                    if (v < 0 || v > 15) return fail(line, "filter res must be 0..15");
+                    fs.res = uint8_t(v);
+                } else if (tok_is(tk[k], "env")) {
+                    if (v < 0 || v > 15) return fail(line, "filter env must be 0..15 (0 to 6 octaves above cut)");
+                    fs.env = uint8_t(v);
+                } else if (tok_is(tk[k], "dec")) {
+                    if (v < 1 || v > 5000) return fail(line, "filter dec must be 1..5000 (ms)");
+                    fs.dec = uint16_t(v);
+                } else if (tok_is(tk[k], "drive")) {
+                    if (v < 0 || v > 15) return fail(line, "filter drive must be 0..15");
+                    fs.drive = uint8_t(v);
+                } else if (tok_is(tk[k], "key")) {
+                    if (v < 0 || v > 15) return fail(line, "filter key must be 0..15 (key tracking, 0 to 100%)");
+                    fs.key = uint8_t(v);
+                } else {
+                    return fail(line, "unknown filter word (use cut, res, env, dec, drive, key)");
+                }
+                k += 2;
+            }
+            fseen = true;
+            ((cur_sec_idx < 0) ? t.flt : t.alt[cur_sec_idx].flt)[fl] = fs;
+            continue;
+        }
+        if (tok_is(tk[0], "fallback")) {
+            // fallback <wave> [vol]: the bass while its filter is not running (default triangle 10, the bass before filters existed)
+            const int v = nt >= 2 ? tok_pick(tk[1], kWaveNames, 4) : -1;
+            const int vol = nt >= 3 ? tok_num(tk[2]) : 10;
+            if (v < 0 || nt > 3 || vol < 1 || vol > 15) return fail(line, "fallback needs a wave (square pulse triangle saw) and optionally a volume 1..15");
+            bool& dseen = (cur_sec_idx < 0) ? seen_dry : alt_seen_dry[cur_sec_idx];
+            if (dseen) return fail(line, "fallback is given twice");
+            dseen = true;
+            if (cur_sec_idx < 0) { t.dw = v; t.dv = vol; } else { t.alt[cur_sec_idx].dw = v; t.alt[cur_sec_idx].dv = vol; }
+            continue;
+        }
         if (tok_is(tk[0], "vary")) {
             if (nt < 2) return fail(line, "vary lane must be lead, bass, arp or drums");
             int vl = -1;
@@ -1366,6 +1493,30 @@ void n_music_lane(int64_t lane, int64_t vol) {
         m.lane_vol[lane] = vv;
     }
 }
+// music_filter(lane, cut, res): game-driven filter on lane 0..2 (lead, bass, arp). cut 20..20000 Hz and res 0..15 set the
+// cutoff and resonance of the lane's filter (the tune's own type, envelope, drive and key tracking stay; a tune without a
+// filter on the lane gets a plain howl) and stay in force across sections, each with its own type and envelope;
+// (lane, 0, 0) turns the lane's filter off; a negative cut gives the lane back to the tune's own filter line. lane -1 is all three. Reset by a new tune, as music_lane is.
+void n_music_filter(int64_t lane, int64_t cut, int64_t res) {
+    Music& m = g_dev.mu;
+    for (int l = 0; l < kFilterLanes; ++l) {
+        if (lane != -1 && lane != l) continue;
+        if (cut < 0) {
+            m.fo_set[l] = false;
+            m.fo[l] = FilterSpec{};
+        } else if (cut == 0 && res == 0) {
+            m.fo_set[l] = true;
+            m.fo[l] = FilterSpec{};
+        } else {
+            m.fo_set[l] = true;
+            m.fo[l] = FilterSpec{};
+            m.fo[l].type = 1;   // on; mu_refresh_filters takes the type and the rest from the section's own line
+            m.fo[l].cut = uint16_t(clampi(cut, 20, 20000));
+            m.fo[l].res = uint8_t(clampi(res, 0, 15));
+        }
+    }
+    if (m.on) mu_refresh_filters(sec_view(m.cue_active ? m.cue_tune : m.t, m.cue_active ? 0 : m.cur_sec));
+}
 void n_music_tempo(int64_t tps) {
     g_dev.mu.tps_ovr = (tps <= 0) ? 0 : int(clampi(tps, 2, 30));
 }
@@ -1504,7 +1655,29 @@ bool source_names_tune(const char* src, size_t len, const Tune& t) {
 
 }  // namespace
 
+namespace {
+void music_tick_body();
+}
 void device_music_tick() {
+    music_tick_body();
+    Device& d = g_dev;
+    const Music& m = d.mu;
+    for (int l = 0; l < kFilterLanes; ++l) {
+        int32_t* row = d.fltab + l * kFilterFields;
+        const FilterSpec& f = m.cur[l];
+        const bool live = m.on && f.type != 0;
+        row[0] = live ? f.type : 0;
+        row[1] = live ? f.cut : 0;
+        row[2] = live ? f.res : 0;
+        row[3] = live ? f.env : 0;
+        row[4] = live ? f.dec : 0;
+        row[5] = live ? f.drive : 0;
+        row[6] = live ? f.key : 0;
+        row[7] = 0;
+    }
+}
+namespace {
+void music_tick_body() {
     Device& d = g_dev;
     d.aq_music = d.aq_n;
     Music& m = d.mu;
@@ -1536,6 +1709,8 @@ void device_music_tick() {
     if (kk == 0) mu_step();
     else if (m.ar > 0 && m.q == 0 && kk % m.ar == 0 && kk + m.ar <= tps) mu_arp(kk / m.ar);
 }
+
+}  // namespace
 
 void device_music_hot_swap(const char* src, size_t len) {
     Music& m = g_dev.mu;

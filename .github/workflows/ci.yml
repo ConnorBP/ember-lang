@@ -197,7 +197,8 @@ jobs:
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
   wasm:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 60 minutes: the console tests take 6 to 30 minutes depending on the machine; a docs PR was cut off at 30.
+    timeout-minutes: 60
     env:
       # Pinned: the emsdk tool and the SDK are both taken at this tag, and the
       # tag must resolve to EMSDK_COMMIT. Bump both deliberately (the acceptance
@@ -345,7 +346,7 @@ jobs:
           - group: one
             tests: "core hub:a hub:b hub:c hub:d hub:e hub:f"
           - group: two
-            tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o"
+            tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o polish music"
           - group: three
             tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5"
           - group: four
@@ -737,7 +738,7 @@ jobs:
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45      # the tests need about 20; a slow package mirror alone has taken 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)

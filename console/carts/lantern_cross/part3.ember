@@ -1,0 +1,477 @@
+fn build_stage_lanes() {
+    clear(g_entities);
+    let sp_pct: i64 = 100 + clamp_i64(g_stage - 1, 0, 8) * 14;
+
+    // Row 1 (River top): Fast cedar logs moving RIGHT (3 logs)
+    let r1_v: i64 = (150 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 68 + 6) * FP, y: row_y(1) + 1, w: 36,
+            vx: r1_v, kind: K_LOG, phase: i * 17, row: 1
+        });
+    }
+
+    // Row 2 (River): Diving lotus-turtles moving LEFT (3 groups; 1 dives!)
+    let r2_v: i64 = -(118 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 64 + 14) * FP, y: row_y(2) + 1, w: 24,
+            vx: r2_v, kind: K_TURTLE, phase: (i == 1) ? 10 : -1, row: 2
+        });
+    }
+
+    // Row 3 (River): Long lotus rafts / cedar logs moving RIGHT (2 wide logs + koi)
+    let r3_v: i64 = (100 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 94 + 8) * FP, y: row_y(3) + 1, w: 48,
+            vx: r3_v, kind: K_LOG, phase: i * 29, row: 3
+        });
+    }
+    // Decorative swimming koi below the water surface
+    g_entities.push(Marsh::Entity {
+        x: 30 * FP, y: row_y(3) + 3, w: 12,
+        vx: -90, kind: K_KOI, phase: 0, row: 3
+    });
+
+    // Row 4 (River bottom): Diving lotus-turtles moving LEFT (4 pairs; 2 dive out of phase!)
+    let r4_v: i64 = -(96 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let ph: i64 = (i == 0) ? 0 : ((i == 2) ? 120 : -1);
+        g_entities.push(Marsh::Entity {
+            x: (i * 48 + 4) * FP, y: row_y(4) + 1, w: 24,
+            vx: r4_v, kind: K_TURTLE, phase: ph, row: 4
+        });
+    }
+
+    // Row 6 (Road top): Fast lantern-beetle carts moving RIGHT
+    let r6_v: i64 = (210 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 64 + 8) * FP, y: row_y(6) + 1, w: 16,
+            vx: r6_v, kind: K_CART, phase: i, row: 6
+        });
+    }
+
+    // Row 7 (Road): Heavy cedar ox-wagons moving LEFT
+    let r7_v: i64 = -(108 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 88 + 20) * FP, y: row_y(7) + 1, w: 22,
+            vx: r7_v, kind: K_WAGON, phase: i, row: 7
+        });
+    }
+
+    // Row 8 (Road): Brisk spirit rickshaws moving LEFT
+    let r8_v: i64 = -(178 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 62 + 10) * FP, y: row_y(8) + 1, w: 14,
+            vx: r8_v, kind: K_RICKSHAW, phase: i, row: 8
+        });
+    }
+
+    // Row 9 (Road bottom): Steady lantern-beetle carts moving RIGHT
+    let r9_v: i64 = (132 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 60 + 2) * FP, y: row_y(9) + 1, w: 16,
+            vx: r9_v, kind: K_CART, phase: i, row: 9
+        });
+    }
+}
+
+fn turtle_state(phase: i64) -> i64 {
+    // Returns: 0 = surface (safe), 1 = warning dip (safe), 2 = submerged (hazard)
+    if (phase < 0) { return 0; }
+    let cyc: i64 = (g_tick_count + phase) % 240;
+    if (cyc < 145) { return 0; }
+    if (cyc < 175) { return 1; }
+    if (cyc < 215) { return 2; }
+    return 1;
+}
+
+fn reset_frog() {
+    g_row = 10;
+    g_fx = 80 * FP;
+    g_dir = Marsh::Dir::Up as i64;
+    g_hop_t = 0;
+    g_hop_from_x = g_fx;
+    g_hop_from_y = row_y(10) * FP;
+    g_hop_to_x = g_fx;
+    g_hop_to_y = row_y(10) * FP;
+    g_max_row = 10;
+    g_riding = 0;
+    g_die_t = 0;
+    clear(g_buf_dir);
+}
+
+fn start_new_game() {
+    g_scene = Marsh::Scene::Play as i64;
+    g_score = 0;
+    g_stage = 1;
+    g_lives = START_LIVES;
+    g_time = MAX_STAGE_TIME;
+    g_hurry = 0;
+    g_new_best = 0;
+    lb_ui_run_begin();
+    g_df_slot = -1;
+    g_df_timer = 140;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        g_shrines[i] = 0;
+    }
+    g_sh_lit_mask = 0;
+    clear(g_particles);
+    clear(g_popups);
+    build_stage_lanes();
+    reset_frog();
+    music_pause(0);
+    sync_music_state();
+}
+
+fn advance_stage() {
+    g_stage += 1;
+    if (g_stage > g_hi_stage) {
+        g_hi_stage = g_stage;
+        save(1, g_hi_stage);
+    }
+    g_time = MAX_STAGE_TIME;
+    g_hurry = 0;
+    g_df_slot = -1;
+    g_df_timer = 110;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        g_shrines[i] = 0;
+    }
+    g_sh_lit_mask = 0;
+    build_stage_lanes();
+    reset_frog();
+    g_scene = Marsh::Scene::Play as i64;
+    sync_music_state();
+}
+
+// ---- Gameplay updates ------------------------------------------------------
+
+fn queue_hop(dir: i64) {
+    if (g_buf_dir.len < cap(g_buf_dir)) {
+        g_buf_dir.push(dir);
+    }
+}
+
+fn buffer_inputs() {
+    if (btnp(BTN_UP)) { queue_hop(Marsh::Dir::Up as i64); }
+    if (btnp(BTN_RIGHT)) { queue_hop(Marsh::Dir::Right as i64); }
+    if (btnp(BTN_DOWN)) { queue_hop(Marsh::Dir::Down as i64); }
+    if (btnp(BTN_LEFT)) { queue_hop(Marsh::Dir::Left as i64); }
+}
+
+fn try_launch_hop() {
+    if (g_hop_t != 0 || g_die_t != 0 || g_buf_dir.len == 0) { return; }
+    let d: i64 = g_buf_dir[0];
+    remove(g_buf_dir, 0);
+
+    let mut target_row: i64 = g_row;
+    let mut target_fx: i64 = g_fx;
+    if (d == (Marsh::Dir::Up as i64)) {
+        target_row = g_row - 1;
+    } else if (d == (Marsh::Dir::Down as i64)) {
+        target_row = g_row + 1;
+    } else if (d == (Marsh::Dir::Left as i64)) {
+        target_fx = g_fx - CELL_X * FP;
+    } else if (d == (Marsh::Dir::Right as i64)) {
+        target_fx = g_fx + CELL_X * FP;
+    }
+
+    // Clamp cleanly to screen bounds
+    if (target_row > 10) { target_row = 10; sfx_bump(); return; }
+    if (target_row < 0) { return; }
+    if (target_fx < 10 * FP) { target_fx = 10 * FP; }
+    if (target_fx > (SCREEN_W - 10) * FP) { target_fx = (SCREEN_W - 10) * FP; }
+
+    g_dir = d;
+    g_hop_from_x = g_fx;
+    g_hop_from_y = row_y(g_row) * FP;
+    g_hop_to_x = target_fx;
+    g_hop_to_y = row_y(target_row) * FP;
+    g_row = target_row;
+    g_fx = target_fx;
+    g_hop_t = HOP_TICKS;
+    sfx_hop();
+}
+
+fn kill_frog(splash: bool) {
+    if (g_die_t != 0) { return; }
+    g_die_t = DIE_TICKS;
+    g_lives -= 1;
+    g_shake = 8;
+    g_flash = 6;
+    clear(g_buf_dir);
+    let cx: i64 = frog_cx();
+    let cy: i64 = row_y(g_row) + 6;
+    if (splash) {
+        sfx_splash();
+        trigger_ripple(cx, cy);
+        spawn_burst(cx, cy, 16, 11, 4, P_SPLASH);
+    } else {
+        sfx_bonk();
+        spawn_burst(cx, cy, 14, 14, 12, P_SPARK);
+    }
+}
+
+fn handle_shrine_landing() {
+    let cx: i64 = frog_cx();
+    let mut hit_idx: i64 = -1;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        if (abs_i64(cx - alcove_cx(i)) <= 13) {
+            hit_idx = i;
+        }
+    }
+
+    if (hit_idx < 0) {
+        // Missed the alcove between pillars -> splash into marsh bank!
+        kill_frog(true);
+        return;
+    }
+
+    if (g_shrines[hit_idx] != 0) {
+        // Already lit -> gentle bounce back to river row 1
+        g_row = 1;
+        g_fx = alcove_cx(hit_idx) * FP;
+        g_dir = Marsh::Dir::Down as i64;
+        sfx_bump();
+        spawn_popup(alcove_cx(hit_idx) - 6, row_y(0) + 12, 0, 11);
+        return;
+    }
+
+    // Light the shrine!
+    g_shrines[hit_idx] = 1;
+    g_sh_lit_mask = build_lit_mask();
+    let time_bonus: i64 = (g_time / 60) * 10;
+    let mut pts: i64 = 100 + time_bonus;
+    if (g_df_slot == hit_idx) {
+        pts += 200;
+        g_df_slot = -1;
+        sfx_dragonfly();
+        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 18, 15, 14, P_SPARK);
+    } else {
+        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 14, 14, 13, P_SPARK);
+    }
+    add_score(pts);
+    spawn_popup(alcove_cx(hit_idx) - 8, row_y(1) + 4, pts, 14);
+    trigger_ripple(alcove_cx(hit_idx), row_y(1) + 4);
+    sfx_shrine_bell();
+    g_flash = 4;
+
+    if (count_lit(g_shrines[..]) >= SHRINE_COUNT) {
+        let stage_bonus: i64 = 500 + (g_time / 60) * 15;
+        g_last_clear_bonus = stage_bonus;
+        add_score(stage_bonus);
+        g_clear_t = CLEAR_TICKS;
+        g_scene = Marsh::Scene::StageClear as i64;
+        cue_stage_clear();
+        for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+            spawn_burst(alcove_cx(i), row_y(0) + 6, 8, 15, 14, P_SPARK);
+        }
+    } else {
+        cue_shrine_lit();
+        g_time = MAX_STAGE_TIME;
+        g_hurry = 0;
+        sync_music_state();
+        reset_frog();
+    }
+}
+
+fn update_entities() {
+    let wrap_pad: i64 = 52;
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let mut e: Marsh::Entity = g_entities[i];
+        e.x += e.vx;
+        let px: i64 = e.x / FP;
+        if (e.vx > 0 && px > SCREEN_W + 12) {
+            e.x = -(e.w + wrap_pad - 24) * FP;
+        } else if (e.vx < 0 && px + e.w < -12) {
+            e.x = (SCREEN_W + wrap_pad - 24) * FP;
+        }
+        g_entities[i] = e;
+    }
+}
+
+fn update_collisions() {
+    if (g_die_t != 0) { return; }
+    let cx: i64 = frog_cx();
+    let lane_k: i64 = Marsh::lane_kind(g_row);
+
+    if (lane_k == (Marsh::LaneKind::Road as i64)) {
+        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+            let ent: Marsh::Entity = g_entities[i];
+            if (ent.row == g_row && ent.kind <= K_WAGON) {
+                let ex: i64 = ent.x / FP;
+                if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
+                    kill_frog(false);
+                    return;
+                }
+            }
+        }
+    } else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
+        let mut on_platform: i64 = 0;
+        let mut ride_vx: i64 = 0;
+        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+            let ent: Marsh::Entity = g_entities[i];
+            let ex: i64 = ent.x / FP;
+            if (ent.row == g_row && ent.kind == K_LOG) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
+            } else if (ent.row == g_row && ent.kind == K_TURTLE) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2 && turtle_state(ent.phase) < 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
+            }
+        }
+        if (on_platform == 0) {
+            kill_frog(true);
+            return;
+        }
+        g_riding = 1;
+        g_fx += ride_vx;
+        if (frog_cx() < 3 || frog_cx() > SCREEN_W - 3) {
+            kill_frog(true);
+        }
+    } else {
+        g_riding = 0;
+    }
+}
+
+fn update_dragonfly() {
+    g_df_timer -= 1;
+    if (g_df_timer <= 0) {
+        if (g_df_slot >= 0) {
+            g_df_slot = -1;
+            g_df_timer = 150 + rnd(150);
+        } else {
+            // Pick a random unlit shrine alcove
+            let start: i64 = rnd(SHRINE_COUNT);
+            let mut chosen: i64 = -1;
+            for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+                let idx: i64 = (start + i) % SHRINE_COUNT;
+                if (g_shrines[idx] == 0 && chosen < 0) {
+                    chosen = idx;
+                }
+            }
+            if (chosen >= 0) {
+                g_df_slot = chosen;
+                g_df_timer = 260;
+            } else {
+                g_df_timer = 90;
+            }
+        }
+    }
+}
+
+fn update_particles_and_popups() {
+    // Ambient monsoon rain streaks on Stage 2 / 5 / ...
+    if (g_sh_stage_tint == 1.0 && (g_tick_count & 1) == 0 && g_particles.len < 42) {
+        spawn_particle(rnd(SCREEN_W), HUD_H, -120, 760, 26, 4, P_RAIN);
+    }
+
+    let mut i: i64 = 0;
+    while (i < g_particles.len) {
+        let mut p: Marsh::Particle = g_particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.kind != P_RAIN) {
+            p.vy += 12;
+        }
+        p.life -= 1;
+        if (p.life <= 0) {
+            remove_swap(g_particles, i);
+        } else {
+            g_particles[i] = p;
+            i += 1;
+        }
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_popups.len) {
+        let mut pop: Marsh::Popup = g_popups[j];
+        if ((g_tick_count & 1) == 0) {
+            pop.y += pop.vy;
+        }
+        pop.life -= 1;
+        if (pop.life <= 0) {
+            remove_swap(g_popups, j);
+        } else {
+            g_popups[j] = pop;
+            j += 1;
+        }
+    }
+}
+
+fn update_play() {
+    if (btnp(BTN_START)) {
+        g_scene = Marsh::Scene::Pause as i64;
+        music_pause(1);
+        return;
+    }
+
+    update_entities();
+    update_dragonfly();
+
+    if (g_die_t > 0) {
+        g_die_t -= 1;
+        if (g_die_t == 0) {
+            if (g_lives <= 0) {
+                g_scene = Marsh::Scene::GameOver as i64;
+                lb_ui_run_end(g_score, 0);
+                music_pause(0);
+                music_section("main", 0);
+                music_tempo(12);
+            } else {
+                g_time = MAX_STAGE_TIME;
+                g_hurry = 0;
+                sync_music_state();
+                reset_frog();
+            }
+        }
+        return;
+    }
+
+    // Stage timer & dynamic hurry music transition
+    g_time -= 1;
+    if (g_time <= HURRY_TIME && g_hurry == 0) {
+        g_hurry = 1;
+        sync_music_state();
+    }
+    if (g_time > 0 && g_time <= 300 && (g_time % 60) == 0) {
+        sfx_hurry_tick();
+    }
+    if (g_time <= 0) {
+        kill_frog(false);
+        return;
+    }
+
+    // Buffered hopping & tween
+    buffer_inputs();
+    if (g_hop_t > 0) {
+        g_hop_t -= 1;
+        if (g_hop_t == 0) {
+            // Landed!
+            if (g_row < g_max_row && g_row >= 1) {
+                g_max_row = g_row;
+                add_score(10);
+                sfx_progress();
+            }
+            if (g_row == 0) {
+                handle_shrine_landing();
+                return;
+            } else if (Marsh::is_river(g_row)) {
+                trigger_ripple(frog_cx(), row_y(g_row) + 6);
+                spawn_burst(frog_cx(), row_y(g_row) + 7, 4, 11, 4, P_RIPPLE);
+            }
+        }
+    }
+    try_launch_hop();
+    update_collisions();
+}
+

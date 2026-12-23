@@ -1,0 +1,473 @@
+fn spawn_ufo() {
+    let from_left: bool = rnd(2) == 0;
+    let is_small: bool = (g_wave >= 2) && (rnd(100) < min_i64(30 + g_wave * 10, 75));
+    let spd: i64 = is_small ? 270 : 185;
+    g_ufo = sim::Ufo {
+        active: true,
+        x: from_left ? (-8 * FP) : ((SCR_W + 8) * FP),
+        y: (24 + rnd(SCR_H - 48)) * FP,
+        vx: from_left ? spd : -spd,
+        bob_t: rnd(64),
+        fire_cd: 65,
+        small: is_small,
+        spawn_t: 0
+    };
+    sync_music_state();
+}
+
+fn destroy_rock(idx: i64) {
+    let r: rock::Asteroid = g_rocks[idx];
+    let sz: rock::Size = rock::size_from_i64(r.sz);
+    let pts: i64 = rock::points_for(sz);
+    let col: i64 = (sz == rock::Size::Large) ? C_AMBER : ((sz == rock::Size::Medium) ? C_MIST : C_PLASMA);
+
+    add_score(pts, r.x, r.y, (sz == rock::Size::Small) ? C_GOLD : C_FROST);
+    sfx_rock_hit(sz);
+    burst_sparks(r.x, r.y, (sz == rock::Size::Large) ? 14 : 9, 320, col, C_AMBER);
+    burst_shards(r.x, r.y, (sz == rock::Size::Large) ? 5 : 3, (sz == rock::Size::Large) ? 4 : 2, C_MIST);
+    add_ring(r.x, r.y, 2 * FP, (sz == rock::Size::Large) ? 260 : 210, 14, col);
+
+    g_shake = max_i64(g_shake, (sz == rock::Size::Large) ? 4 : 2);
+    g_hitstop = max_i64(g_hitstop, (sz == rock::Size::Large) ? 3 : 1);
+
+    g_rocks.remove_swap(idx);
+
+    match (sz) {
+        rock::Size::Large => {
+            let mut k: i64 = 0;
+            while (k < 2) {
+                let a: i64 = rnd(TRIG_N);
+                let spd: i64 = rock::split_speed(rock::Size::Medium, g_wave) + rnd(60);
+                add_rock(r.x, r.y, (COS_LUT[a] * spd) / FP, (SIN_LUT[a] * spd) / FP, rock::Size::Medium);
+                k += 1;
+            }
+        },
+        rock::Size::Medium => {
+            let mut k: i64 = 0;
+            while (k < 2) {
+                let a: i64 = rnd(TRIG_N);
+                let spd: i64 = rock::split_speed(rock::Size::Small, g_wave) + rnd(80);
+                add_rock(r.x, r.y, (COS_LUT[a] * spd) / FP, (SIN_LUT[a] * spd) / FP, rock::Size::Small);
+                k += 1;
+            }
+        },
+        rock::Size::Small => {}
+    }
+
+    sync_music_state();
+}
+
+fn kill_ship() {
+    if (!g_ship.alive || g_ship.invuln > 0) { return; }
+    g_ship.alive = false;
+    g_ship.respawn_t = 90;
+    g_lives -= 1;
+    g_shake = 8;
+    g_flash = 7;
+    g_hitstop = 6;
+    sfx_player_die();
+    burst_sparks(g_ship.x, g_ship.y, 26, 460, C_FLARE, C_AMBER);
+    burst_shards(g_ship.x, g_ship.y, 7, 5, C_CYAN);
+    add_ring(g_ship.x, g_ship.y, 3 * FP, 420, 22, C_FLARE);
+    add_ring(g_ship.x, g_ship.y, 2 * FP, 260, 26, C_GOLD);
+
+    if (g_lives <= 0) {
+        g_phase = sim::Phase::Over as i64;
+        g_ufo.active = false;
+        persist_best();
+        lb_ui_run_end(g_score, 0);
+        sync_music_state();
+    }
+}
+
+// -- Update Logic -------------------------------------------------------------
+fn update_ship() {
+    if (!g_ship.alive) {
+        g_ship.respawn_t -= 1;
+        if (g_ship.respawn_t <= 0 && g_lives > 0) {
+            g_ship.alive = true;
+            g_ship.x = 80 * FP;
+            g_ship.y = 72 * FP;
+            g_ship.vx = 0;
+            g_ship.vy = 0;
+            g_ship.ang = 48;
+            g_ship.invuln = SPAWN_INVULN;
+            g_ship.fire_cd = 0;
+            g_ship.dash_t = 0;
+            add_ring(g_ship.x, g_ship.y, 2 * FP, 300, 18, C_CYAN);
+        }
+        return;
+    }
+
+    if (g_ship.invuln > 0) { g_ship.invuln -= 1; }
+    if (g_ship.fire_cd > 0) { g_ship.fire_cd -= 1; }
+    if (g_ship.dash_cd > 0) { g_ship.dash_cd -= 1; }
+    if (g_ship.dash_t > 0) { g_ship.dash_t -= 1; }
+
+    // -- Input: Analog stick 360-degree steering/thrust, D-pad fallback ONLY when stick == 0 --
+    let sx: i64 = stick(0, 0);
+    let sy: i64 = stick(0, 1);
+    let mut thrust_mag: i64 = 0;
+
+    if (sx != 0 || sy != 0) {
+        g_ship.stick_on = true;
+        let target_ang: i64 = geo::vec_to_ang(sx, sy);
+        let d: i64 = geo::ang_delta(g_ship.ang, target_ang);
+        let step: i64 = clamp_i64(d, -SHIP_TURN_STICK, SHIP_TURN_STICK);
+        g_ship.ang = (g_ship.ang + step + TRIG_N) & TRIG_MASK;
+
+        let raw_mag: i64 = sqrt_f64((sx * sx + sy * sy) as f64) as i64;
+        thrust_mag = clamp_i64(raw_mag, 0, 127);
+    } else {
+        g_ship.stick_on = false;
+        if (btn(BTN_LEFT)) {
+            g_ship.ang = (g_ship.ang - SHIP_TURN_DPAD + TRIG_N) & TRIG_MASK;
+        }
+        if (btn(BTN_RIGHT)) {
+            g_ship.ang = (g_ship.ang + SHIP_TURN_DPAD) & TRIG_MASK;
+        }
+        if (btn(BTN_UP)) {
+            thrust_mag = 127;
+        }
+    }
+
+    g_ship.thrust = thrust_mag;
+    if (thrust_mag > 0) {
+        let ax: i64 = (COS_LUT[g_ship.ang] * SHIP_THRUST * thrust_mag) / (FP * 127);
+        let ay: i64 = (SIN_LUT[g_ship.ang] * SHIP_THRUST * thrust_mag) / (FP * 127);
+        g_ship.vx += ax;
+        g_ship.vy += ay;
+
+        // Thruster sparks & subtle hum
+        if (g_tick_n % 2 == 0) {
+            let tail_x: i64 = g_ship.x - (COS_LUT[g_ship.ang] * 6);
+            let tail_y: i64 = g_ship.y - (SIN_LUT[g_ship.ang] * 6);
+            let spread: i64 = (g_ship.ang + 32 + rnd(9) - 4) & TRIG_MASK;
+            let spd: i64 = 160 + rnd(180);
+            add_spark(
+                tail_x, tail_y,
+                g_ship.vx / 2 + (COS_LUT[spread] * spd) / FP,
+                g_ship.vy / 2 + (SIN_LUT[spread] * spd) / FP,
+                8 + rnd(8),
+                (rnd(3) == 0) ? C_GOLD : C_AMBER
+            );
+        }
+        if (g_tick_n % 5 == 0) {
+            voice(4, 2);
+            tone(110, 75, 45);
+        }
+    }
+
+    // Shield / Hyper-Dash (B button, or DOWN when stick reads 0)
+    let dash_pressed: bool = btnp(BTN_B) || (!g_ship.stick_on && btnp(BTN_DOWN));
+    if (dash_pressed && g_ship.dash_cd <= 0) {
+        g_ship.dash_cd = DASH_COOLDOWN;
+        g_ship.dash_t = DASH_FRAMES;
+        g_ship.invuln = max_i64(g_ship.invuln, DASH_INVULN);
+        g_ship.vx = (COS_LUT[g_ship.ang] * DASH_IMPULSE) / FP;
+        g_ship.vy = (SIN_LUT[g_ship.ang] * DASH_IMPULSE) / FP;
+        g_sh_warp = 0.72;
+        g_shake = max_i64(g_shake, 3);
+        add_ring(g_ship.x, g_ship.y, 4 * FP, 360, 14, C_PLASMA);
+        burst_sparks(g_ship.x, g_ship.y, 12, 340, C_PLASMA, C_CYAN);
+        sfx_dash();
+    }
+
+    // Rapid fire (A button)
+    if (btn(BTN_A) && g_ship.fire_cd <= 0) {
+        g_ship.fire_cd = SHOT_COOLDOWN;
+        if (g_shots.len < cap(g_shots)) {
+            let nx: i64 = g_ship.x + COS_LUT[g_ship.ang] * 7;
+            let ny: i64 = g_ship.y + SIN_LUT[g_ship.ang] * 7;
+            let bvx: i64 = (COS_LUT[g_ship.ang] * SHOT_SPD) / FP + g_ship.vx / 4;
+            let bvy: i64 = (SIN_LUT[g_ship.ang] * SHOT_SPD) / FP + g_ship.vy / 4;
+            g_shots.push(sim::Bolt { x: nx, y: ny, vx: bvx, vy: bvy, life: SHOT_LIFE });
+            // Tiny recoil + muzzle spark
+            g_ship.vx -= (COS_LUT[g_ship.ang] * 8) / FP;
+            g_ship.vy -= (SIN_LUT[g_ship.ang] * 8) / FP;
+            add_spark(nx, ny, bvx / 3, bvy / 3, 5, C_WHITE);
+            sfx_fire();
+        }
+    }
+
+    // Inertia & wrap-around motion
+    if (g_ship.dash_t <= 0) {
+        let v: geo::Vec = geo::clamp_speed(
+            geo::Vec { x: (g_ship.vx * SHIP_DRAG_NUM) / 256, y: (g_ship.vy * SHIP_DRAG_NUM) / 256 },
+            SHIP_MAX_SPD
+        );
+        g_ship.vx = v.x;
+        g_ship.vy = v.y;
+    }
+
+    let np: geo::Vec = geo::vwrap(geo::Vec { x: g_ship.x + g_ship.vx, y: g_ship.y + g_ship.vy });
+    g_ship.x = np.x;
+    g_ship.y = np.y;
+
+    // Gentle speed spark when flying fast (exercises match destructuring + guard!)
+    if (g_ship.dash_t > 0 || (g_tick_n % 4 == 0 && geo::vec_is_fast(geo::Vec { x: g_ship.vx, y: g_ship.vy }, 600))) {
+        add_spark(g_ship.x, g_ship.y, -g_ship.vx / 8, -g_ship.vy / 8, 9, C_CYAN);
+    }
+}
+
+fn update_bolts() {
+    let mut i: i64 = 0;
+    while (i < g_shots.len) {
+        g_shots[i].life -= 1;
+        if (g_shots[i].life <= 0) {
+            g_shots.remove_swap(i);
+        } else {
+            let p: geo::Vec = geo::vwrap(geo::Vec {
+                x: g_shots[i].x + g_shots[i].vx,
+                y: g_shots[i].y + g_shots[i].vy
+            });
+            g_shots[i].x = p.x;
+            g_shots[i].y = p.y;
+            i += 1;
+        }
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_ufo_shots.len) {
+        g_ufo_shots[j].life -= 1;
+        if (g_ufo_shots[j].life <= 0) {
+            g_ufo_shots.remove_swap(j);
+        } else {
+            let p: geo::Vec = geo::vwrap(geo::Vec {
+                x: g_ufo_shots[j].x + g_ufo_shots[j].vx,
+                y: g_ufo_shots[j].y + g_ufo_shots[j].vy
+            });
+            g_ufo_shots[j].x = p.x;
+            g_ufo_shots[j].y = p.y;
+            j += 1;
+        }
+    }
+}
+
+fn update_rocks() {
+    let mut i: i64 = 0;
+    while (i < g_rocks.len) {
+        let p: geo::Vec = geo::vwrap(geo::Vec {
+            x: g_rocks[i].x + g_rocks[i].vx,
+            y: g_rocks[i].y + g_rocks[i].vy
+        });
+        g_rocks[i].x = p.x;
+        g_rocks[i].y = p.y;
+        g_rocks[i].ang = (g_rocks[i].ang + g_rocks[i].spin + 1024) & 1023;
+        if (g_rocks[i].flash > 0) { g_rocks[i].flash -= 1; }
+        i += 1;
+    }
+}
+
+fn update_ufo() {
+    if (!g_ufo.active) {
+        if (g_phase == 1 && g_rocks.len > 0) {
+            g_ufo.spawn_t -= 1;
+            if (g_ufo.spawn_t <= 0) {
+                spawn_ufo();
+            }
+        }
+        return;
+    }
+
+    g_ufo.x += g_ufo.vx;
+    g_ufo.bob_t = (g_ufo.bob_t + 1) & TRIG_MASK;
+    g_ufo.y += (SIN_LUT[g_ufo.bob_t] * 70) / FP;
+    if (g_ufo.y < 16 * FP) { g_ufo.y = 16 * FP; }
+    if (g_ufo.y > (SCR_H - 16) * FP) { g_ufo.y = (SCR_H - 16) * FP; }
+
+    // Alien beacon chirp
+    if (g_tick_n % 14 == 0) {
+        voice(2, 4);
+        tone(g_ufo.small ? 960 : 620, g_ufo.small ? 720 : 480, 95);
+    }
+
+    // Fire aimed bolts at player
+    g_ufo.fire_cd -= 1;
+    if (g_ufo.fire_cd <= 0 && g_ship.alive) {
+        g_ufo.fire_cd = g_ufo.small ? max_i64(42, 72 - g_wave * 4) : 82;
+        if (g_ufo_shots.len < cap(g_ufo_shots)) {
+            let dx: i64 = geo::wrap_delta(g_ufo.x, g_ship.x, SCR_W * FP) / FP;
+            let dy: i64 = geo::wrap_delta(g_ufo.y, g_ship.y, SCR_H * FP) / FP;
+            let spread: i64 = g_ufo.small ? (rnd(5) - 2) : (rnd(13) - 6);
+            let aim: i64 = (geo::vec_to_ang(dx, dy) + spread + TRIG_N) & TRIG_MASK;
+            let spd: i64 = g_ufo.small ? 540 : 440;
+            g_ufo_shots.push(sim::Bolt {
+                x: g_ufo.x, y: g_ufo.y,
+                vx: (COS_LUT[aim] * spd) / FP,
+                vy: (SIN_LUT[aim] * spd) / FP,
+                life: 52
+            });
+            sfx_ufo_fire();
+        }
+    }
+
+    // Exit off edge
+    if (g_ufo.x < -16 * FP || g_ufo.x > (SCR_W + 16) * FP) {
+        g_ufo.active = false;
+        g_ufo.spawn_t = max_i64(320, 640 - g_wave * 35);
+        sync_music_state();
+    }
+}
+
+fn check_collisions() {
+    // 1. Player bolts vs asteroids & UFO
+    let mut bi: i64 = 0;
+    while (bi < g_shots.len) {
+        let bx: i64 = g_shots[bi].x;
+        let by: i64 = g_shots[bi].y;
+        let mut hit: bool = false;
+
+        // UFO check
+        if (g_ufo.active) {
+            let ux: i64 = geo::wrap_delta(bx, g_ufo.x, SCR_W * FP);
+            let uy: i64 = geo::wrap_delta(by, g_ufo.y, SCR_H * FP);
+            let ur: i64 = (g_ufo.small ? 6 : 8) * FP;
+            if (ux * ux + uy * uy <= ur * ur) {
+                let pts: i64 = g_ufo.small ? 1000 : 250;
+                add_score(pts, g_ufo.x, g_ufo.y, C_GOLD);
+                sfx_ufo_kill();
+                burst_sparks(g_ufo.x, g_ufo.y, 24, 420, C_FLARE, C_PLASMA);
+                burst_shards(g_ufo.x, g_ufo.y, 6, 4, C_CRIMSON);
+                add_ring(g_ufo.x, g_ufo.y, 3 * FP, 380, 20, C_FLARE);
+                g_shake = 6;
+                g_hitstop = 5;
+                g_ufo.active = false;
+                g_ufo.spawn_t = max_i64(380, 720 - g_wave * 40);
+                sync_music_state();
+                hit = true;
+            }
+        }
+
+        // Asteroids check
+        if (!hit) {
+            let mut ri: i64 = 0;
+            while (ri < g_rocks.len) {
+                let dx: i64 = geo::wrap_delta(bx, g_rocks[ri].x, SCR_W * FP);
+                let dy: i64 = geo::wrap_delta(by, g_rocks[ri].y, SCR_H * FP);
+                let hr: i64 = rock::hit_radius_fp(rock::size_from_i64(g_rocks[ri].sz)) + 2 * FP;
+                if (dx * dx + dy * dy <= hr * hr) {
+                    destroy_rock(ri);
+                    hit = true;
+                    break;
+                }
+                ri += 1;
+            }
+        }
+
+        if (hit) {
+            g_shots.remove_swap(bi);
+        } else {
+            bi += 1;
+        }
+    }
+
+    // 2. Ship vs asteroids, UFO & UFO bolts
+    if (g_ship.alive && g_ship.invuln <= 0) {
+        let mut ri: i64 = 0;
+        while (ri < g_rocks.len) {
+            let dx: i64 = geo::wrap_delta(g_ship.x, g_rocks[ri].x, SCR_W * FP);
+            let dy: i64 = geo::wrap_delta(g_ship.y, g_rocks[ri].y, SCR_H * FP);
+            let hr: i64 = rock::hit_radius_fp(rock::size_from_i64(g_rocks[ri].sz)) + 3 * FP;
+            if (dx * dx + dy * dy <= hr * hr) {
+                destroy_rock(ri);
+                kill_ship();
+                return;
+            }
+            ri += 1;
+        }
+
+        if (g_ufo.active) {
+            let dx: i64 = geo::wrap_delta(g_ship.x, g_ufo.x, SCR_W * FP);
+            let dy: i64 = geo::wrap_delta(g_ship.y, g_ufo.y, SCR_H * FP);
+            let hr: i64 = (g_ufo.small ? 8 : 10) * FP;
+            if (dx * dx + dy * dy <= hr * hr) {
+                kill_ship();
+                return;
+            }
+        }
+
+        let mut ei: i64 = 0;
+        while (ei < g_ufo_shots.len) {
+            let dx: i64 = geo::wrap_delta(g_ship.x, g_ufo_shots[ei].x, SCR_W * FP);
+            let dy: i64 = geo::wrap_delta(g_ship.y, g_ufo_shots[ei].y, SCR_H * FP);
+            if (dx * dx + dy * dy <= (5 * FP) * (5 * FP)) {
+                g_ufo_shots.remove_swap(ei);
+                kill_ship();
+                return;
+            }
+            ei += 1;
+        }
+    }
+}
+
+fn update_fx() {
+    let mut i: i64 = 0;
+    while (i < g_sparks.len) {
+        g_sparks[i].life -= 1;
+        if (g_sparks[i].life <= 0) {
+            g_sparks.remove_swap(i);
+        } else {
+            g_sparks[i].x += g_sparks[i].vx;
+            g_sparks[i].y += g_sparks[i].vy;
+            g_sparks[i].vx = (g_sparks[i].vx * 244) / 256;
+            g_sparks[i].vy = (g_sparks[i].vy * 244) / 256;
+            i += 1;
+        }
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_shards.len) {
+        g_shards[j].life -= 1;
+        if (g_shards[j].life <= 0) {
+            g_shards.remove_swap(j);
+        } else {
+            g_shards[j].x += g_shards[j].vx;
+            g_shards[j].y += g_shards[j].vy;
+            g_shards[j].ang = (g_shards[j].ang + g_shards[j].spin + 1024) & 1023;
+            j += 1;
+        }
+    }
+
+    let mut k: i64 = 0;
+    while (k < g_waves.len) {
+        g_waves[k].life -= 1;
+        if (g_waves[k].life <= 0) {
+            g_waves.remove_swap(k);
+        } else {
+            g_waves[k].r += g_waves[k].dr;
+            k += 1;
+        }
+    }
+
+    let mut p: i64 = 0;
+    while (p < g_pops.len) {
+        g_pops[p].life -= 1;
+        if (g_pops[p].life <= 0) {
+            g_pops.remove_swap(p);
+        } else {
+            g_pops[p].y -= 72;
+            p += 1;
+        }
+    }
+}
+
+fn update_title() {
+    // Gentle autopilot ship drifting & circling on title backdrop
+    g_ship.ang = (g_ship.ang + ((g_tick_n % 6 == 0) ? 1 : 0)) & TRIG_MASK;
+    g_ship.x = (80 * FP) + (COS_LUT[(g_tick_n / 3) & TRIG_MASK] * 48);
+    g_ship.y = (108 * FP) + (SIN_LUT[(g_tick_n / 3) & TRIG_MASK] * 14);
+    g_ship.thrust = 60 + ((g_tick_n * 7) % 40);
+    if (g_tick_n % 3 == 0) {
+        let tail_x: i64 = g_ship.x - COS_LUT[g_ship.ang] * 6;
+        let tail_y: i64 = g_ship.y - SIN_LUT[g_ship.ang] * 6;
+        add_spark(tail_x, tail_y, -COS_LUT[g_ship.ang] / 2, -SIN_LUT[g_ship.ang] / 2, 10, C_AMBER);
+    }
+    update_rocks();
+    update_fx();
+
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        start_game();
+    }
+}
+

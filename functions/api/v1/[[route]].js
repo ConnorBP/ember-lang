@@ -43,7 +43,7 @@ const EMBER_NATIVES = new Set([
   'btn', 'btnp', 'btnr', 'stick', 'mouse_x', 'mouse_y', 'mouse_btn',
   'beep', 'tone', 'voice', 'noise', 'sfx_play',
   'music_play', 'music_stop', 'music_pause', 'music_volume', 'music_lane',
-  'music_tempo', 'music_transpose', 'music_vary', 'music_section',
+  'music_filter', 'music_tempo', 'music_transpose', 'music_vary', 'music_section',
   'music_queue', 'music_cue', 'music_duck',
   'save_get', 'save_set', 'save_flush', 'save_clear',
   'lb_submit', 'lb_fetch', 'lb_count', 'lb_name', 'lb_score',
@@ -714,6 +714,28 @@ function isValidTag(tag) {
   return typeof tag === 'string' && /^[A-Z0-9_-]{1,10}$/.test(tag);
 }
 
+function parseCartShellHeader(sourceText) {
+  if (typeof sourceText !== 'string') return '';
+  const lines = sourceText.split(/\r?\n/, 32);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const val = m[1].trim().toLowerCase();
+    if (val === 'pocket' || val === 'plus') return val;
+  }
+  return '';
+}
+
+function resolveCartShell(rawShell, sourceText) {
+  if (rawShell !== undefined && rawShell !== null && rawShell !== '') {
+    if (rawShell === 'pocket' || rawShell === 'plus') {
+      return { ok: true, shell: rawShell };
+    }
+    return { ok: false, status: 400, error: 'shell must be "pocket" or "plus"' };
+  }
+  return { ok: true, shell: parseCartShellHeader(sourceText) || 'pocket' };
+}
+
 function sanitizeHandle(raw, fallback) {
   const s = String(raw || '')
     .trim()
@@ -1053,6 +1075,7 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses) {
       }
     }
     list.push(Object.assign({}, raw, {
+      shell: raw.shell === 'plus' ? 'plus' : 'pocket',
       status,
       featured: !!ovr.featured,
       installs: (stats.cart_installs && stats.cart_installs[raw.slug]) || 0,
@@ -1578,6 +1601,9 @@ async function handlePostCart(request, env) {
   if (!isValidSemver(version)) return jsonResp(400, { ok: false, error: 'invalid version' }, request, env);
   if (!isPositiveInt(versionCode)) return jsonResp(400, { ok: false, error: 'invalid version_code' }, request, env);
   if (!isPositiveInt(minRuntime)) return jsonResp(400, { ok: false, error: 'invalid min_runtime_version' }, request, env);
+  const shellCheck = resolveCartShell(payload.shell, payload.source);
+  if (!shellCheck.ok) return jsonResp(400, { ok: false, error: shellCheck.error }, request, env);
+  const shell = shellCheck.shell;
 
   const sourceU8 = enc.encode(payload.source);
   if (sourceU8.length === 0) return jsonResp(400, { ok: false, error: 'empty cart source' }, request, env);
@@ -1618,6 +1644,7 @@ async function handlePostCart(request, env) {
     version,
     version_code: versionCode,
     min_runtime_version: minRuntime,
+    shell,
     size_bytes: sourceU8.length,
     sha256: srcSha,
     has_icon: !!iconU8,

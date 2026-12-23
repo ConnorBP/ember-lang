@@ -29,8 +29,35 @@ const SHIPPED_CART_META = {
   lantern_wall: { title: 'Lantern Wall', tag: 'STRATEGY', summary: 'Build and light the castle by day; hold the Great Lantern against the Gloam by night, with Romi flying among the creatures. A Romi tale.' },
   spire_flight: { title: 'Spire Flight', tag: 'ACTION', summary: 'A Romi tale: fly the fairy through three storm-lit stages and three bosses to light the last spire.' },
   romis_castle: { title: 'Romi\'s Castle', tag: 'ADVENTURE', summary: 'Wake a sleeping castle as Romi, a lantern-keeper fairy: explore its rooms, win back the wing gifts, find the starmotes and a key. The first of four Romi tales.' },
+  wyrm_grid: { title: 'Wyrm Grid', tag: 'ARCADE', summary: 'Temple serpent arena in three modes: classic, portals and a rival duel, with boosts and combos.' },
+  lantern_cross: { title: 'Lantern Cross', tag: 'ARCADE', summary: 'Hop lantern-lit bridge lanes and drifting logs, and light all five shrines before dusk.' },
+  kiln_stack: { title: 'Kiln Stack', tag: 'PUZZLE', summary: 'Falling-block puzzler in a glowing kiln: hold, hard drop and wall kicks, with levels that speed up.' },
+  drift_rock: { title: 'Drift Rock', tag: 'ARCADE', summary: 'Vector space shooter: steer with the stick, dash through rock fields and outfly the saucer.' },
+  prism_break: { title: 'Prism Break', tag: 'ARCADE', summary: 'Brick breaker with power-ups, six stages and a moving prism boss.' },
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
+
+function parseCartShellHeader(sourceText) {
+  if (typeof sourceText !== 'string') return '';
+  const lines = sourceText.split(/\r?\n/, 32);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const val = m[1].trim().toLowerCase();
+    if (val === 'pocket' || val === 'plus') return val;
+  }
+  return '';
+}
+
+function resolveCartShell(rawShell, sourceText) {
+  if (rawShell !== undefined && rawShell !== null && rawShell !== '') {
+    if (rawShell === 'pocket' || rawShell === 'plus') {
+      return { ok: true, shell: rawShell };
+    }
+    return { ok: false, status: 400, error: 'shell must be "pocket" or "plus"' };
+  }
+  return { ok: true, shell: parseCartShellHeader(sourceText) || 'pocket' };
+}
 
 function sortMarketItems(entries) {
   // Deterministic order: bootloader first, then official (non-preloaded updates before preloaded), then alphabetical by slug.
@@ -58,6 +85,7 @@ function loadShippedCartsFromDir(shippedDir) {
       throw new Error('invalid shipped cart "' + slug + '": ' + srcCheck.error);
     }
     const headers = M.parseCartHeaders(sourceBuf.toString('utf8'));
+    const shell = parseCartShellHeader(sourceBuf.toString('utf8')) || 'pocket';
     const dirIcon = path.join(rootCanon, slug, 'icon.bmp');
     const flatIcon = path.join(rootCanon, slug + '.bmp');
     const iconPath = fs.existsSync(dirIcon) ? dirIcon : (fs.existsSync(flatIcon) ? flatIcon : null);
@@ -87,6 +115,7 @@ function loadShippedCartsFromDir(shippedDir) {
         version,
         version_code: versionCode,
         min_runtime_version: minRuntime,
+        shell,
         size_bytes: srcCheck.buf.length,
         sha256: srcCheck.sha256,
         has_icon: !!iconBuf,
@@ -138,6 +167,11 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
     if (!check.ok) {
       throw new Error('invalid market cart "' + slug + '": ' + check.error);
     }
+    const shellCheck = resolveCartShell(raw.shell, sourceBuf.toString('utf8'));
+    if (!shellCheck.ok) {
+      throw new Error('invalid market cart "' + slug + '": ' + shellCheck.error);
+    }
+    check.entry.shell = shellCheck.shell;
     entries.push({ entry: check.entry, sourceBuf, iconBuf });
   }
 
@@ -267,6 +301,8 @@ if (require.main === module) {
 
 module.exports = {
   SHIPPED_CART_META,
+  parseCartShellHeader,
+  resolveCartShell,
   loadShippedCartsFromDir,
   loadCatalogFromDir,
   mergeCatalogEntries,
