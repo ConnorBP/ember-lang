@@ -131,8 +131,8 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
     float te = min(tg.x, tg.y);
     uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float hh = float(m4.r);
     float tH = (hh - f.y) * inv.y;
-    bool in4 = up ? tH > t : tH < te;
-    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * inv.y; in4 = up ? !(k.x <= t && k.y >= te) : !(k.y <= t && k.x >= te); }
+    bool in4 = up ? (tH > t || (tH == t && t > 0.0)) : tH <= te;
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * inv.y; in4 = up ? !(k.x < t && k.y > te) : !(k.y < t && k.x > te); }
     if (in4) {
       float tc = up ? t : max(t, tH);
       ivec2 lo = g << 2;
@@ -142,8 +142,8 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
         float tn = min(tx.x, tx.y);
         uvec4 m1 = texelFetch(u_vh, p.yx, 0); float hc = float(m1.r);
         float th = (hc - f.y) * inv.y;
-        bool in1 = up ? th > tc : th < tn;
-        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * inv.y; in1 = up ? !(k.x <= tc && k.y >= tn) : !(k.y <= tc && k.x >= tn); }
+        bool in1 = up ? (th > tc || (th == tc && tc > 0.0)) : th <= tn;
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * inv.y; in1 = up ? !(k.x < tc && k.y > tn) : !(k.y < tc && k.x > tn); }
         if (in1) {
           int y = min(int(floor(f.y + d.y * tc)), int(hc) - 1), s = side; float tt = tc;
           if (!up && th >= tc && c.y >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
@@ -183,16 +183,16 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
   VHit h; int oy = int(floor(f.y));
   for (int i = 0; i < 48; i++) {
     float te = min(tg.x, tg.y);
-    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); bool in4 = (float(m4.r) - f.y) * ivy > t;
-    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * ivy; in4 = !(k.x <= t && k.y >= te); }
+    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float tH = (float(m4.r) - f.y) * ivy; bool in4 = tH > t || (tH == t && t > 0.0);
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * ivy; in4 = !(k.x < t && k.y > te); }
     if (in4) {
       float tc = t;
       ivec2 lo = g << 2; p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
       vec2 tx = (vec2(p) + q - f.xz) * inv;
       for (int j = 0; j < 8; j++) {
         uvec4 m1 = texelFetch(u_vh, p.yx, 0); float tn = max(min(tx.x, tx.y), tc), hc = float(m1.r);
-        bool in1 = (hc - f.y) * ivy > tc;
-        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * ivy; in1 = !(k.x <= tc && k.y >= tn); }
+        float th = (hc - f.y) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0);
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * ivy; in1 = !(k.x < tc && k.y > tn); }
         if (in1) {
           int y = side < 0 ? oy : int(floor(f.y + d.y * tc)), base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
           for (int k = 0; k < 64; k++) {

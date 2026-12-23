@@ -280,11 +280,11 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
         const float te = std::min(tgx, tgz);
         const float hh = C.top(256 + gx, gz);
         const float tH = (hh - fy) * iy;
-        bool in4 = up ? tH > t : tH < te;
+        bool in4 = up ? (tH > t || (tH == t && t > 0.0f)) : tH <= te;
         if (in4) {
             const uint8_t* m = C.texh(256 + gx, gz);
             const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
-            in4 = up ? !(k0 <= t && k1 >= te) : !(k1 <= t && k0 >= te);
+            in4 = up ? !(k0 < t && k1 > te) : !(k1 < t && k0 > te);
         }
         if (in4) {
             float tc = up ? t : std::max(t, tH);
@@ -297,11 +297,11 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                 const float tn = std::min(txx, txz);
                 const float hc = C.top(px, pz);
                 const float th = (hc - fy) * iy;
-                bool in1 = up ? th > tc : th < tn;
+                bool in1 = up ? (th > tc || (th == tc && tc > 0.0f)) : th <= tn;
                 if (in1) {
                     const uint8_t* m = C.texh(px, pz);
                     const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
-                    in1 = up ? !(k0 <= tc && k1 >= tn) : !(k1 <= tc && k0 >= tn);
+                    in1 = up ? !(k0 < tc && k1 > tn) : !(k1 < tc && k0 > tn);
                 }
                 if (in1) {
                     int y = std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
@@ -348,11 +348,11 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     for (int i = 0; i < 48; i++) {
         ++g_turns;
         const float te = std::min(tgx, tgz);
-        bool in4 = (C.top(256 + gx, gz) - fy) * ivy > t;
+        const float tH = (C.top(256 + gx, gz) - fy) * ivy; bool in4 = tH > t || (tH == t && t > 0.0f);
         if (in4) {
             const uint8_t* m = C.texh(256 + gx, gz);
             const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
-            in4 = !(k0 <= t && k1 >= te);
+            in4 = !(k0 < t && k1 > te);
         }
         if (in4) {
             float tc = t;
@@ -362,11 +362,11 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
             for (int j = 0; j < 8; j++) {
                 ++g_turns;
                 const float tn = std::max(std::min(txx, txz), tc), hc = C.top(px, pz);
-                bool in1 = (hc - fy) * ivy > tc;
+                const float th = (hc - fy) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0f);
                 if (in1) {
                     const uint8_t* m = C.texh(px, pz);
                     const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
-                    in1 = !(k0 <= tc && k1 >= tn);
+                    in1 = !(k0 < tc && k1 > tn);
                 }
                 if (in1) {
                     int y = side < 0 ? cy0 : std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
