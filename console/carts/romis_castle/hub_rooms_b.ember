@@ -62,20 +62,20 @@ fn hub_room_l3() {
 
 // L4 Reading Nook: two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The shaft is two tiles wide (columns 7-8). The west stack (columns 2-6) holds its guard at x 16..18, so the guard's thrust reaches x 52 at most: the stack's east end (x 52..59) is a safe spot to cast from, and dew heart 3 lies past the guard. The east stack's guard stands 44 to 48 px from every landing (its reach is 30 px). From the east stack a Flutter climb through the alcove plank reaches the shrine.
 fn hub_room_l4() {
-    hub_load(r"""####################
-##.6.7.4#...76.....#
-##......#..........#
-##......#..........#
-##......#..........#
-##......#---.......#
-##....1............#
-##.................#
-##...........5.....#
-##.................#
-#######..###########
-#######..###########
-#######..###########
-#######.............
+    hub_load(r"""%###################
+%#.6.7.4#...76.....#
+%#......#..........#
+%#......#..........#
+%#......#..........#
+%#......#---.......#
+%#....1............#
+%#.................#
+%#...........5.....#
+%#.................#
+%######..###########
+%%%%%%#..#%%%%%%%%%%
+%%%%%%#..###########
+%%%%%%#.............
 #######.............
 ====================""");
 }

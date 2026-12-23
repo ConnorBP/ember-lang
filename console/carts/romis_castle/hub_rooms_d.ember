@@ -60,7 +60,7 @@ fn hub_room_r2() {
 // R1 Gutter Walk: three gutter runs west along the roofline over a trough of thorns, and the Hover shrine on the top run's west end. Low run: planks over the thorns, two spouts drip on it. Middle run: a two-tile gap and a Mothling. High run: the ridge, past a spout; the shrine stands at its end. Porch (east) at the door.
 fn hub_room_r1() {
     hub_load(r"""#.*.............*..#
-#......2...3.......#
+#...........3.2....#
 #.....###..........#
 #...............7..#
 #..................#

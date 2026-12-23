@@ -20,7 +20,7 @@ fn hub_look_layers(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i6
 
 fn hub_look_art(a: i64) {
     if (a == 11) {
-        g_hub_icol = 0;
+        g_hub_icol = 8;      // the deep core of a thick brick mass: cinder, not black
         hub_art_old();
         hub_art_library_decor();
         hub_look_layers(1, 1, 1, 2, 1, 2, 1, 2);

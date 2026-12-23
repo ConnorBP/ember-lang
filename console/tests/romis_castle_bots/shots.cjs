@@ -39,11 +39,15 @@ function spot(name) {
   for (const r of sel) {
     const name = cart.order[r], [tx, ty] = spot(name);
     S.tp(r, tx * 8 + 1, ty * 8 + 8 + 0);
-    for (let i = 0; i < TICKS; i++) S.tick(0);
+    const FILM = (process.env.SHOT_FILM || '').split(',').map(Number);     // SHOT_FILM=n,step: n pictures of one room, one every step ticks (the boss states)
+    const shots = FILM.length === 2 ? FILM[0] : 1, step = FILM.length === 2 ? FILM[1] : TICKS;
+    for (let k = 0; k < shots; k++) {
+    for (let i = 0; i < step; i++) S.tick(0);
     const p = M._ec_palette_rgba();
     const d = M._ec_display(), b = M.HEAPU8.subarray(d, d + 16), g = M._ec_palette_glow();       // the display block the page reads: the backlight level and the light plane
     const plane = b[2] && typeof M._ec_light_plane === 'function' ? Buffer.from(M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040)).toString('base64') : null;
-    frames.push({ name: String(r).padStart(2, '0') + '_' + name, pal: Array.from(M.HEAPU8.slice(p, p + 64)), glow: Array.from(M.HEAPU8.slice(g, g + 32)), level: b[1], plane, fb: Buffer.from(S.fb()).toString('base64') });
+    frames.push({ name: String(r).padStart(2, '0') + '_' + name + (shots > 1 ? '_f' + String(k).padStart(2, '0') : ''), pal: Array.from(M.HEAPU8.slice(p, p + 64)), glow: Array.from(M.HEAPU8.slice(g, g + 32)), level: b[1], plane, fb: Buffer.from(S.fb()).toString('base64') });
+    }
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shots.'));
   const html = path.join(dir, 'p.html');

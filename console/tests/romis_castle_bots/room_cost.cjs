@@ -26,6 +26,8 @@ function spot(name) {
   cart.order.forEach((name, r) => {
     const [tx, ty] = spot(name); S.tp(r, tx * 8 + 1, ty * 8 + 8);
     S.units.length = 0;
+    const OV = process.env.ROOM_OVERLAY;     // ROOM_OVERLAY=start|select: the units of the pause menu or the map on top of each room
+    if (OV) { S.tick(OV === 'select' ? lib.SE : lib.ST); S.tick(0); }
     for (let i = 0; i < 60; i++) S.tick(0);
     const u = S.units.slice(10), mx = Math.max(...u), mean = u.reduce((a, b) => a + b, 0) / u.length;
     console.log(String(r).padStart(2) + ' ' + name.padEnd(3) + ' max ' + mx + ' mean ' + mean.toFixed(0));
