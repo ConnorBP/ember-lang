@@ -67,7 +67,7 @@ template <class T> T* raw_slot(int64_t ptr, int64_t index) {
     const std::size_t cap = g_state_scratch_ptr ? g_state_scratch_cap : sizeof(g_fallback_state_scratch);
     if (reinterpret_cast<std::uintptr_t>(base) != static_cast<std::uintptr_t>(ptr)) return nullptr;
     if (index < 0 || static_cast<std::uint64_t>(index) >= cap / sizeof(T)) return nullptr;
-    return reinterpret_cast<T*>(const_cast<std::uint8_t*>(base)) + index;
+    return reinterpret_cast<T*>(ptr) + index;   // ptr is the buffer (checked above), which is aligned for every T
 }
 
 int64_t n_audio_get_sample_rate(int64_t ptr) {
