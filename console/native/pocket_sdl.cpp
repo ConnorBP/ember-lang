@@ -743,10 +743,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
     int vox_budget = 512 * 1024;           // bytes of the block world a frame may send to the GPU (the planner in the core spreads a big change over frames)
     if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
+    // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
+    static const bool draw_trace = std::getenv("EMBER_DRAW_TRACE") != nullptr;
+    struct DrawTrace { double vox = 0, render = 0, shade = 0, model = 0, calls = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
+    auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
     // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
+        const double tv0 = draw_trace ? tnow() : 0.0;
         const int nops = ec_vox_plan(vox_budget);
+        if (draw_trace) { dtr.up_calls += ec_vox_stat(0); dtr.up_bytes += ec_vox_stat(1); }
         std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
         for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
         ember::display::ShaderGl::VoxFrame vf;
@@ -755,6 +761,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);
         glp.sg.vox_frame(vf);
+        if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
@@ -809,7 +816,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (uses_vox) vox_gpu_frame();
         for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
+        const double tr0 = draw_trace ? tnow() : 0.0;
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
+        if (draw_trace) dtr.render += tnow() - tr0;
         if (!err.empty()) {
             std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());
             shade_off = true;
@@ -1321,9 +1330,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         sync_palette();
         {
             const uint8_t* d = ec_display();
-            if (!(use_gl && shade_gpu_frame(d))) {
+            const double ts0 = draw_trace ? tnow() : 0.0;
+            const bool shaded = use_gl && shade_gpu_frame(d);
+            const double ts1 = draw_trace ? tnow() : 0.0;
+            if (!shaded) {
                 const uint8_t* fbp = ec_framebuffer();
                 if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+            }
+            if (draw_trace) {
+                dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
+                if (dtr.frames >= 120) {
+                    const double n = double(dtr.frames);
+                    std::fprintf(stderr, "DRAWTRACE shade_frame=%.2f (vox_frame=%.2f render=%.2f) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame\n", dtr.shade / n, dtr.vox / n, dtr.render / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n);
+                    dtr = DrawTrace();
+                }
             }
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;

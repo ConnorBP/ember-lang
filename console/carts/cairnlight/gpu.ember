@@ -29,6 +29,7 @@ global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
 global gl_off: i64 = 0;             // profiling switches (bits: 1 no sun ray, 2 no corner shade, 4 no lamp light, 8 no light reads, 16 no water, 32 no clouds, 128 no fog, 256 no depth, 512 bare); 0 in the game
+global gl_sfar: f32 = 999.0;       // pixels farther than this many blocks take the sky-light estimate instead of a shadow ray
 global gl_shadow: f32 = 24.0;       // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
@@ -127,7 +128,7 @@ global gl_half: i64 = 0;             // profiling: only the top half of the scre
 // the world, now
 fn gl_draw() {
     if ((gl_off & 1024) != 0) { return; }
-    if (gl_half != 0) { shade(0, 0, 160, 72, land); } else { shade(land); }
+    if (gl_half == 2) { shade(0, 0, 1, 1, land); } else if (gl_half != 0) { shade(0, 0, 160, 72, land); } else { shade(land); }
 }
 
 // ---- the sky ----
@@ -315,7 +316,7 @@ fn land(x: f32, y: f32) -> i64 {
         let facing: f32 = max(dot(n, gl_sun), 0.0);
         if (gl_sunk > 0.01 && facing > 0.02) {
             let mut seen: f32 = 1.0;
-            if (plain || (gl_off & 1) != 0) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            if (plain || (gl_off & 1) != 0 || h.far >= gl_sfar) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, gl_shadow); seen = s.id == 0 ? 1.0 : 0.0; }
             else { seen = 0.0; }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);

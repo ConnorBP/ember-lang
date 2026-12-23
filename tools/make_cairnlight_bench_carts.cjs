@@ -43,11 +43,13 @@ fn tick() {
 `;
 // the profiling cart: one walk, the shader's parts switched off one after another, 6 seconds each (gl_off bits, see gpu.ember); the first play second of the
 // log is where the units drop; variant k is the k-th 6 seconds from there
-const VARIANTS = [[0, 0, 24], [1, 0, 24], [2, 0, 24], [4, 0, 24], [8, 0, 24], [16, 0, 24], [32, 0, 24], [128, 0, 24], [256, 0, 24], [512, 0, 24], [0, 1, 24], [1024, 0, 24], [0, 0, 10], [512 + 256 + 128, 0, 24]];
-const profDriver = (night, nv) => driver(night).replace('    cl_inner_bench();', `    cl_inner_bench();
+const VARIANTS = [[0, 0, 24, 999, 0], [1, 0, 24, 999, 0], [512, 0, 24, 999, 0], [1024, 0, 24, 999, 0], [0, 2, 24, 999, 0], [0, 1, 24, 999, 0], [0, 0, 12, 999, 0], [0, 0, 24, 24, 0],
+  [0, 0, 12, 24, 0], [2 + 4, 0, 24, 999, 0], [1 + 2 + 4, 0, 24, 999, 0], [0, 0, 24, 999, 1]];
+const NIGHT_PICK = [0, 1, 8, 9, 10, 11];
+const profDriver = (night) => driver(night).replace('    cl_inner_bench();', `    cl_inner_bench();
     if (g_mode == M_PLAY) {
-        let v: i64 = (bn_play / 360) % ${nv};
-        ${VARIANTS.slice(0, nv).map((q, i) => `if (v == ${i}) { gl_off = ${q[0]}; gl_half = ${q[1]}; gl_shadow = ${q[2]}.0f; }`).join('\n        ')}
+        let v: i64 = (bn_play / 360) % ${night ? NIGHT_PICK.length : VARIANTS.length};
+        ${(night ? NIGHT_PICK.map((k) => VARIANTS[k]) : VARIANTS).map((q, i) => `if (v == ${i}) { gl_off = ${q[0]}; gl_half = ${q[1]}; gl_shadow = ${q[2]}.0f; gl_sfar = ${q[3]}.0f; g_set_light = ${q[4]}; }`).join('\n        ')}
     }`);
 fs.mkdirSync(OUT, { recursive: true });
 const made = [];
@@ -67,9 +69,9 @@ for (const night of [false, true]) {
     }
   }
 }
-for (const [night, nv] of [[false, VARIANTS.length], [true, 6]]) {
+for (const night of [false, true]) {
   let s = src;
-  s = s.replace('global g_set_hints: i64 = 1;', 'global g_set_hints: i64 = 0;').replace(HEAD, 'fn cl_inner_bench() {') + profDriver(night, nv);
+  s = s.replace('global g_set_hints: i64 = 1;', 'global g_set_hints: i64 = 0;').replace(HEAD, 'fn cl_inner_bench() {') + profDriver(night);
   const name = 'prof_' + (night ? 'night' : 'day') + '.ember';
   fs.writeFileSync(path.join(OUT, name), s);
   made.push(name);
