@@ -6623,7 +6623,7 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
 fn view_draw() {
     vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
     set_sky();
-    if (gl_on != 0) { shade(sky); shade(land); }
+    if (gl_on != 0) { gl_draw(); }
     else {
     vox_draw();
     }
@@ -7247,6 +7247,8 @@ global gl_mz: i64 = 0 - 1;
 global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
+global gl_off: i64 = 0;             // profiling switches (bits: 1 no sun ray, 2 no corner shade, 4 no lamp light, 8 no light reads, 16 no water, 32 no clouds, 128 no fog, 256 no depth, 512 bare); 0 in the game
+global gl_shadow: f32 = 24.0;       // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
 
@@ -7331,7 +7333,6 @@ fn gl_loading() {
     gl_wait += 1;
     vox_view();
     gl_warm = 1;
-    shade(158, 142, 2, 2, sky);
     shade(158, 142, 2, 2, land);
     gl_warm = 0;
 }
@@ -7339,6 +7340,13 @@ fn gl_loading() {
 fn gl_ready() -> bool {
     if (gl_on == 0 || gpu() != 2 || gl_wait > 3000) { gl_wait = 0; return true; }
     return false;
+}
+
+global gl_half: i64 = 0;             // profiling: only the top half of the screen is drawn
+// the world, now
+fn gl_draw() {
+    if ((gl_off & 1024) != 0) { return; }
+    if (gl_half != 0) { shade(0, 0, 160, 72, land); } else { shade(land); }
 }
 
 // ---- the sky ----
@@ -7358,49 +7366,36 @@ fn gl_noise(x: f32, y: f32) -> f32 {
 }
 fn gl_step(a: f32, b: f32, x: f32) -> f32 { return clamp((x - a) / (b - a), 0.0, 1.0); }
 
-// the palette colour of the sky in direction d (the part that does not move with the hour's light: the blue, the glow of dusk and dawn). Colours change along a ramp, only
-// ever between two neighbours of it, with the ordered dither of an old game.
+// the palette colour of the sky in direction d: clean bands, blue overhead and grey at the horizon, the glow of dusk and dawn in gold, brown and red bands that thin
+// upwards. The ordered dither only softens the edge between two neighbouring bands, over a wide zone.
 fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
     let e: f32 = clamp(d.y, 0.0, 1.0);
-    let dk: f32 = dither(x, y);
-    // blue overhead, grey at the horizon
-    let t: f32 = clamp(e * 1.9, 0.0, 1.0);
-    let mut c: i64 = (t > 0.22 + dk * 0.34) ? C_TIDE : C_MIST;
-    // the glow of dusk and dawn: gold at the horizon on the sun's side, then brown, then red, then the sky
+    let dk: f32 = dither(x, y) - 0.5;
+    let mut c: i64 = (e + dk * 0.05 < 0.1) ? C_MIST : C_TIDE;
     if (gl_dusk > 0.0) {
         let hz: f32 = (d.x * gl_sx + d.z * gl_sz) / (sqrt(d.x * d.x + d.z * d.z) + 0.0001);
         let side: f32 = max(hz, 0.0);
         let w: f32 = gl_dusk * (0.12 + 0.88 * side * side);
-        let u: f32 = e / (0.04 + 0.5 * w) * 3.0;         // 0 at the horizon, 3 where the glow has ended
-        if (u < 3.0) {
-            let i: i64 = floor(u) as i64;
-            let up: bool = fract(u) + (dk - 0.5) * 0.5 > 0.5;
-            let k: i64 = up ? i + 1 : i;
-            if (k == 0) { c = C_SAND; }
-            else if (k == 1) { c = C_TIMBER; }
-            else if (k == 2) { c = C_EMBER; }
-        }
+        let u: f32 = e / (0.04 + 0.5 * w) * 3.0 + dk * 0.45;   // 0 at the horizon, 3 where the glow has ended
+        if (u < 3.0) { c = u < 1.0 ? C_SAND : (u < 2.0 ? C_TIMBER : C_EMBER); }
     }
     return c;
 }
-// how bright it is: the day's light, a little brighter at the horizon
+// how bright it is: the day's light, a little paler toward the horizon
 fn sky_lvl(d: vec3) -> f32 {
     let e: f32 = clamp(d.y, 0.0, 1.0);
     let mut b: f32 = 15.0 + 72.0 * gl_day + 9.0 * (1.0 - clamp(e * 2.0, 0.0, 1.0)) * (0.4 + 0.6 * gl_day);
     if (gl_dusk > 0.0) { b = max(b, 34.0 + 38.0 * gl_dusk * (1.0 - gl_step(0.0, 0.5, e))); }
     return b;
 }
-// the colour and brightness of the horizon in direction d: what the fog turns into
+// the colour and brightness of the horizon in direction d: what the far land turns into
 fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
 fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
-@shader
-fn sky(x: f32, y: f32) -> i64 {
-    if (gl_warm != 0) { return lit(C_NIGHT, 100); }
-    let d: vec3 = vox_ray(x, y);
+// the sky seen along d (where the ray found no land)
+fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
-    // the sun
     if (gl_sun.y > -0.04) {
         let s: f32 = dot(d, gl_sun);
         if (s > 0.99965) { return lit(C_FROST, 100); }
@@ -7409,7 +7404,6 @@ fn sky(x: f32, y: f32) -> i64 {
     let mut c: i64 = sky_hue(dd, x, y);
     let mut b: f32 = sky_lvl(dd);
     if (d.y > 0.0) {
-        // the moon, with a bite out of it
         if (nt > 0.4 && gl_moon.y > 0.0) {
             let m: f32 = dot(d, gl_moon);
             if (m > 0.9996) {
@@ -7417,30 +7411,25 @@ fn sky(x: f32, y: f32) -> i64 {
                 if (bite < 0.9996) { return lit(C_FROST, 88); }
             }
         }
-        // stars
         if (nt > 0.45 && d.y > 0.02) {
             let hh: i64 = (floor(d.x * 70.0) as i64 * 7919 + floor(d.y * 70.0) as i64 * 104729 + floor(d.z * 70.0) as i64 * 15485863) & 1023;
             if (hh < 5) { c = C_FROST; b = 36.0 + 40.0 * nt * (hh % 3 == 0 ? 1.0 : 0.6); }
         }
-        // clouds: drifting, lit from the side of the sun, dark at night
-        if (gl_light == 0 && d.y > 0.05) {
+        // clouds: drifting, in two tones, with calm edges
+        if (gl_light == 0 && (gl_off & 32) == 0 && d.y > 0.05) {
             let k: f32 = 1.0 / (d.y + 0.3);
             let wind: f32 = (frame() % 20000) as f32 * 0.0006;
             let px: f32 = d.x * k * 1.7 + wind;
             let pz: f32 = d.z * k * 1.7;
             let n: f32 = gl_noise(px, pz) * 0.62 + gl_noise(px * 2.3 + 7.0, pz * 2.3) * 0.38;
-            let dens: f32 = (n - (1.0 - gl_cloud)) * 4.5 * (1.0 - gl_step(0.4, 1.0, 1.0 / (k * 3.0 + 0.001)) * 0.0);
-            if (dens > dither(x, y) * 0.6) {
-                // the edge facing the sun is the brightest
-                let n2: f32 = gl_noise(px + gl_sx * 0.15, pz + gl_sz * 0.15) * 0.62 + gl_noise((px + gl_sx * 0.15) * 2.3 + 7.0, (pz + gl_sz * 0.15) * 2.3) * 0.38;
-                let rim: f32 = n2 < n ? 1.0 : 0.0;
-                c = (rim > 0.5 && gl_day > 0.3) ? C_FROST : (gl_day > 0.3 ? C_MIST : C_FOG);
-                if (gl_dusk > 0.3 && rim > 0.5 && dens > 0.5) { c = C_SAND; }
-                b = (28.0 + 66.0 * gl_day) * (0.8 + 0.2 * rim);
+            let dens: f32 = (n - (1.0 - gl_cloud)) * 4.5;
+            if (dens > 0.12 + (dither(x, y) - 0.5) * 0.1) {
+                c = gl_day > 0.3 ? (dens > 0.5 ? C_FROST : C_MIST) : C_FOG;
+                if (gl_dusk > 0.3 && dens > 0.5) { c = C_SAND; }
+                b = (28.0 + 66.0 * gl_day) * (dens > 0.5 ? 1.0 : 0.88);
                 if (gl_dusk > 0.3) { b = max(b, 52.0); }
             }
         }
-        // the great flame, seen from afar: a warm haze round it at night
         if (gl_fon > 0.0) {
             let f: f32 = dot(d, gl_fl);
             if (f > 0.9985 && nt > 0.3) { if ((f - 0.9985) * 400.0 * nt > dither(x, y)) { c = C_EMBER; b = 70.0; } }
@@ -7486,42 +7475,57 @@ fn gl_corner(h: Hit) -> f32 {
     return a * wa * (1.0 - wb) + b * (1.0 - wa) * wb + c * wa * wb;
 }
 
+// one step toward the fog: every colour has a paler, greyer neighbour
+fn hazed(c: i64) -> i64 {
+    if (c == C_VOID || c == C_NIGHT || c == C_DUSK) { return C_SLATE; }
+    if (c == C_SLATE || c == C_MOSS || c == C_CINDER || c == C_EMBER) { return C_FOG; }
+    if (c == C_TIMBER || c == C_FLAME) { return C_FOG; }
+    if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
+    return C_MIST;
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
     let eye: vec3 = vox_pos();
     let d: vec3 = vox_ray(x, y);
     let h: Hit = walk(vox, eye, d, gl_reach);
-    if (h.id == 0) { return -1; }
+    if (h.id == 0) { return sky_px(d, x, y); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);
     let col0: i64 = vox_paint(h);
     let kind: i64 = vox_kind(h);
-    let sk: f32 = vox_glow_sky(h);
-    let lp: f32 = vox_glow_lamp(h);
+    let bare: bool = (gl_off & 512) != 0;
+    let mut sk: f32 = 1.0;
+    let mut lp: f32 = 0.0;
+    if ((gl_off & 8) == 0 && !bare) {
+        sk = vox_glow_sky(h);
+        if ((gl_off & 4) == 0) { lp = vox_glow_lamp(h); }
+    }
     let n: vec3 = h.out;
     let side: i64 = h.side;
     let t: f32 = frame() as f32 * 0.0167;
-    let wet: bool = (kind & 1) != 0;
+    let wet: bool = (kind & 1) != 0 && (gl_off & 16) == 0;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
-    let mut b: f32 = 0.0;
-    let mut ripple: f32 = 0.0;
-    // the fog, which begins late
-    let fogf: f32 = clamp((h.far - gl_reach * 0.64) / (gl_reach * 0.36), 0.0, 1.0);
+    let mut b: f32 = 0.6;
+    // the fog, which begins late: whole steps toward the horizon's colour, the last a solid pale silhouette
+    let mut fogf: f32 = clamp((h.far - gl_reach * 0.62) / (gl_reach * 0.38), 0.0, 1.0);
+    if ((gl_off & 128) != 0) { fogf = 0.0; }
     if ((kind & 2) != 0) {
         // a light itself (fire, emberstone, a lamp, a lit hearth): its own colour at full strength, and it shows through the fog of the night
         b = 1.0;
-        if (fogf * (1.0 - 0.8 * (1.0 - gl_day)) > dither(x, y) + 0.001) { return deep(fog_c(d, x, y), fog_b(d), dep); }
-    } else {
+        fogf = fogf * (0.2 + 0.8 * gl_day);
+    } else if (!bare) {
         let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
-        let corner: f32 = plain ? 0.0 : gl_corner(h);
+        let corner: f32 = (plain || (gl_off & 2) != 0) ? 0.0 : gl_corner(h);
         let ao: f32 = 1.0 - 0.62 * corner;
         let amb: f32 = sk * (0.23 + 0.33 * gl_day) * face * ao;
-        let lamp0: f32 = lp * lp * 0.45 + lp * 0.55 * lp * lp;
-        let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
-        let lamp: f32 = lamp0 * 0.95 * flick * (0.78 + 0.22 * ao);
+        let mut lamp: f32 = 0.0;
+        if (lp > 0.0) {
+            let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
+            lamp = (lp * lp * 0.45 + lp * 0.55 * lp * lp) * 0.95 * flick * (0.78 + 0.22 * ao);
+        }
         // the lantern you carry
         let lan: f32 = max(1.0 - h.far / gl_lantern, 0.0);
         let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
@@ -7530,8 +7534,8 @@ fn land(x: f32, y: f32) -> i64 {
         let facing: f32 = max(dot(n, gl_sun), 0.0);
         if (gl_sunk > 0.01 && facing > 0.02) {
             let mut seen: f32 = 1.0;
-            if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
-            else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, 30.0); seen = s.id == 0 ? 1.0 : 0.0; }
+            if (plain || (gl_off & 1) != 0) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, gl_shadow); seen = s.id == 0 ? 1.0 : 0.0; }
             else { seen = 0.0; }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
         }
@@ -7543,7 +7547,7 @@ fn land(x: f32, y: f32) -> i64 {
             // water: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
             let ax: f32 = h.at.x;
             let az: f32 = h.at.z;
-            ripple = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+            let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
             col = ripple > 0.62 ? C_MIST : C_TIDE;
             b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
             let nx: f32 = ripple * 0.05;
@@ -7566,11 +7570,16 @@ fn land(x: f32, y: f32) -> i64 {
             if (((tx * 29 + ty * 37 + (tx ^ ty) * 11) & 63) < gl_crack * 4) { return deep(C_VOID, 100, dep); }
         }
     }
-    // fog: far blocks go into the sky's own colour with the ordered dither of an old game
+    // fog in whole steps: 0 the land as it is, 1 lighter, 2 one paler colour, 3 the solid pale colour of the horizon; the ordered dither only
+    // mixes two neighbouring steps, so the silhouette of a hill is never speckled with sky
     if (fogf > 0.0) {
-        if (fogf > dither(x, y) + 0.04) { return deep(fog_c(d, x, y), fog_b(d), dep); }
-        b = b * (1.0 - fogf * 0.35) + fogf * 0.12;
+        let u: f32 = fogf * 3.0;
+        let step: i64 = (floor(u) as i64) + (fract(u) > dither(x, y) * 0.8 + 0.1 ? 1 : 0);
+        if (step >= 3) { return deep(fog_c(d, x, y) == C_MIST || fog_c(d, x, y) == C_TIDE || gl_dusk < 0.2 ? C_MIST : fog_c(d, x, y), fog_b(d) * 9 / 10, dep); }
+        if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fog_b(d) as f32 * 0.01); }
+        else if (step == 1) { b = b * 0.75 + 0.2 * (fog_b(d) as f32 * 0.01); }
     }
+    if ((gl_off & 256) != 0) { return lit(col, clamp(b * 100.0, 6.0, 100.0) as i64); }
     return deep(col, clamp(b * 100.0, 6.0, 100.0) as i64, dep);
 }
 // --- end import: gpu.ember ---
