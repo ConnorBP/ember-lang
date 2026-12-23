@@ -17,6 +17,7 @@
 //                    --no-quirks (plan section 3.7; noise then follows section 3.2), --noise-subsample.
 // Modes:
 //   render:        --stream S.json --out O.wav [--from T] [--to T] [--rate 44100] [--pad 0.1] [--tail 2.0] [--starts F.json]
+//                  [--fq 0|1] [--dry] [--raw]   (native: the lane filters' quality, no filters, no compressor)
 //                  writes 32-bit float, 2 channels: 0 = output, 1 = pre-master-stage tap (port; native: = output)
 //   --verify-comp IN.wav   IN = a web_render.cjs "comp" render (ch0 Chromium's compressor output, ch1 its input):
 //                  runs ch1 through the shipped dsp::Compressor and prints the residual against ch0
@@ -24,6 +25,9 @@
 //                  shipped dsp::Compressor and prints the residual against ch0 (the compressor on real game audio)
 //   --bench S.json [--engine native|port] [--seconds N]   CPU time per output frame, no output file
 #include "pocket_audio.hpp"
+#ifdef POCKET_RENDER_FILTERS
+#include "pocket_filters.hpp"   // the lane filters (the CMake target pocket_audio_render defines this and links them)
+#endif
 #include "json_lite.hpp"
 #include "web_port.hpp"
 
@@ -42,6 +46,7 @@ struct Tick {
     int frame = 0;
     int music_from = 0;
     std::vector<int32_t> recs;
+    std::vector<int32_t> filt;   // the 3 x 8 ec_audio_filters() table of this tick, when the stream has one
 };
 
 bool load_stream(const std::string& path, std::vector<Tick>& out, int& total_ticks) {
@@ -52,6 +57,7 @@ bool load_stream(const std::string& path, std::vector<Tick>& out, int& total_tic
     jl::Value doc;
     if (!jl::parse(ss.str(), doc)) return false;
     total_ticks = doc.at("ticks").i();
+    const jl::Value& fl = doc.at("filters");
     const jl::Value& ev = doc.at("events");
     for (size_t i = 0; i < ev.size(); ++i) {
         const jl::Value& row = ev.at(i);
@@ -60,6 +66,8 @@ bool load_stream(const std::string& path, std::vector<Tick>& out, int& total_tic
         t.frame = row.at(size_t(1)).i();
         t.music_from = row.at(size_t(2)).i();
         for (size_t k = 3; k < row.size(); ++k) t.recs.push_back(int32_t(row.at(k).n));
+        const std::string key = std::to_string(t.tick);
+        if (fl.has(key)) for (size_t k = 0; k < fl.at(key).size(); ++k) t.filt.push_back(int32_t(fl.at(key).at(k).n));
         out.push_back(std::move(t));
     }
     return true;
@@ -102,6 +110,9 @@ struct Args {
     std::string engine = "native";
     std::string starts;     // --starts F.json: native, the start sample of every queued tick ([[tick, sample], ...], web-aligned)
     int from = 0, to = -1, rate = 44100;
+    int fquality = 1;       // --fq 0|1: the lane filters' quality (the web uses 1; the handheld 0)
+    bool dry = false;       // --dry: ignore the stream's filter table (every lane plays dry)
+    bool raw = false;       // --raw: the master gain only, no compressor, so separately rendered lanes add up to the whole (mix measurements)
     double pad = 0.1, tail = 2.0, seconds = 0;
     webport::Options po;
 };
@@ -139,6 +150,19 @@ void render_port(const Args& a, const std::vector<Tick>& ticks, size_t len, std:
 void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, std::vector<float>& out, int64_t* anchor_out) {
     ember::pocket::AudioScheduler sch(a.rate);   // the synth at the rendered rate, as the SDL frontend opens it
     sch.set_buffer_samples(512);
+    if (a.raw) sch.set_master_stage(false);
+#ifdef POCKET_RENDER_FILTERS
+    ember::pocket::EmberLaneFilters lanes;
+    bool any_filters = false;
+    for (const Tick& t : ticks) if (!t.filt.empty()) any_filters = true;
+    if (any_filters && !a.dry) {
+        std::string err;
+        lanes.init(a.rate, a.fquality, err);
+        if (!lanes.wait_ready()) { std::fprintf(stderr, "the filter scripts did not compile: %s\n", lanes.errors().c_str()); std::exit(3); }
+        sch.set_lane_hook(&lanes, 3);
+        sch.set_clock_for_test([](void*) -> int64_t { static int64_t t = 0; return ++t; }, nullptr);   // never trips the safety cut: offline
+    }
+#endif
     std::vector<float> raw;
     raw.reserve(len + 4096);
     const double cb_s = 512.0 / a.rate;
@@ -164,7 +188,7 @@ void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, st
             for (int r = 0; r < n; ++r) if (t.recs[size_t(r) * 5 + 4] > 0) audible = true;
             if (audible) { anchor = sch.position() + sch.lead_samples(); anchor_tick = t.tick; }
         }
-        sch.queue(t.recs.data(), n, std::min(t.music_from, n), t.tick, 0);
+        sch.queue(t.recs.data(), n, std::min(t.music_from, n), t.tick, 0, t.filt.size() >= 24 && !a.dry ? t.filt.data() : nullptr);
         if (n > 0) tstarts.push_back({t.tick, sch.last_target_for_test() < 0 ? sch.position() : sch.last_target_for_test()});
     }
     render_until(double(len + 2048) / a.rate + 1.0);
@@ -230,6 +254,9 @@ int main(int argc, char** argv) {
         else if (s == "--pad") a.pad = std::atof(need().c_str());
         else if (s == "--tail") a.tail = std::atof(need().c_str());
         else if (s == "--starts") a.starts = need();
+        else if (s == "--fq") a.fquality = std::atoi(need().c_str()) != 0;
+        else if (s == "--dry") a.dry = true;
+        else if (s == "--raw") a.raw = true;
         else if (s == "--seconds") a.seconds = std::atof(need().c_str());
         else if (s == "--verify-comp") a.verify_comp = need();
         else if (s == "--verify-tap") a.verify_tap = need();

@@ -26,6 +26,9 @@
 # symlinks made relative. Default location below; override with -DEMBER_AARCH64_SYSROOT=/path or the same-named env var.
 # The recipe for building it is in docs/ROADMAP.md (Ember Pocket on the Gaminja ANS13) and in the sysroot's README.txt.
 #
+# Build needs: qemu-aarch64 (qemu-user). The console's music filters are made at build time by ember_aot (examples/filter_plugin/aot), an
+# arm64 program that the build runs under `qemu-aarch64 -cpu cortex-a35 -L <sysroot>`; with no qemu the configure step stops and says so.
+#
 # Usage:
 #   cmake -G Ninja \
 #     -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326-oldglibc.cmake \

@@ -421,6 +421,7 @@ fn tick() {
 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
 | `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
 | `music_lane(lane: i64, vol: i64)` | scale or mute lane `0..3` (`lead`/`bass`/`arp`/`drums`, `-1` for all) to volume `0..15` (`-1` resets to 15) without touching your effects |
+| `music_filter(lane: i64, cut: i64, res: i64)` | move the filter of lane `0..2` (`lead`/`bass`/`arp`, `-1` for all) to cutoff `20..20000` Hz and resonance `0..15`; `(lane, 0, 0)` turns it off and a negative `cut` gives the lane back to the tune's own `filter` line. See [Dynamic Audio & Music](10-dynamic-audio.md) |
 | `music_tempo(tps: i64)` | override ticks per step (`2..30`) dynamically at runtime; `0` restores the active section's default tempo |
 | `music_transpose(semi: i64, mode: i64)` | shift key signature live by `-24..24` semitones and optionally remap scale degrees to `mode` `0..7` (`-1` keeps the tune's mode) |
 | `music_vary(lane: i64, every: i64, for_bars: i64, mode_seed: i64)` | override variation on lane `0..3` at runtime (`every` `0` turns off, `-1` clears override; `mode_seed` `0..4` or `((seed+1)<<3)\|mode`) |
@@ -851,7 +852,7 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
 - The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
   sounds can cut each other this way. Ducking, below, makes room.
 - Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`,
-  `music_pos`, `music_lane`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
+  `music_pos`, `music_lane`, `music_filter`, `music_tempo`, `music_transpose`, `music_vary`, `music_section`, `music_queue` or
   `music_cue`. The console's own functions are found first, so yours would be shadowed or the cart would
   fail to compile.
 - A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The

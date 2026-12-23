@@ -169,6 +169,8 @@
     function tuneText(t) {
       var s = [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv, t.glide === undefined ? '' : t.glide].join('|');
       if (t.vary && t.vary.length) s += '|' + JSON.stringify(t.vary);
+      if (t.bw !== undefined) s += '|bass' + t.bw + ':' + t.bv;
+      if (t.flt) s += '|' + JSON.stringify(t.flt);
       if (t.sections && t.sections.length) s += '|' + JSON.stringify(t.sections);
       if (t.order && t.order.length) s += '|' + JSON.stringify(t.order);
       return s;
@@ -284,6 +286,40 @@
     ctl.glide = h('input'); ctl.glide.type = 'number'; ctl.glide.min = '0'; ctl.glide.max = '1000'; ctl.glide.step = '10'; ctl.glide.value = '60';
     ctl.glide.setAttribute('aria-label', 'Glide, milliseconds a slide takes');
     field(tonalRow, 'Glide ms', ctl.glide);
+
+    // the bass wave and a filter row per lane (plan_FILTER_LAB 6.1): a filter is one of the lab's eight sounds with its cutoff,
+    // resonance, an envelope that opens it on every note, drive and key tracking. The bass is a triangle unless a wave is picked,
+    // and a triangle leaves a low-pass nothing to remove: the bass presets pick a saw.
+    var FLT_LANES = ['Lead', 'Bass', 'Arp'];
+    var FLT_FIELDS = [['cut', 'Cut Hz', 20, 20000, 50, 1000], ['res', 'Res', 0, 15, 1, 0], ['env', 'Env', 0, 15, 1, 0],
+      ['dec', 'Dec ms', 1, 5000, 10, 200], ['drive', 'Drive', 0, 15, 1, 0], ['key', 'Key', 0, 15, 1, 0]];
+    var filtRow = h('div', 'mk-row mk-filters');
+    structbar.appendChild(filtRow);
+    filtRow.appendChild(h('span', 'mk-fl', 'Bass'));
+    ctl.bw = select(filtRow, 'Bass wave', wavePairs, 'mk-f-compact');
+    ctl.bv = h('input'); ctl.bv.type = 'number'; ctl.bv.min = '1'; ctl.bv.max = '15'; ctl.bv.step = '1'; ctl.bv.value = '10';
+    ctl.bv.setAttribute('aria-label', 'Bass volume');
+    field(filtRow, 'Bass vol', ctl.bv);
+    ctl.flt = [];
+    FLT_LANES.forEach(function (ln, l) {
+      var grp = h('div', 'mk-row mk-filter-lane');
+      structbar.appendChild(grp);
+      grp.appendChild(h('span', 'mk-fl', ln + ' filter'));
+      var f = { num: {} };
+      var typePairs = [['0', 'Off']];
+      for (var ti = 0; ti < M.FILTER_TYPES.length; ti++) typePairs.push([String(ti + 1), M.FILTER_TYPES[ti]]);
+      f.type = select(grp, ln + ' filter type', typePairs, 'mk-f-compact');
+      FLT_FIELDS.forEach(function (d) {
+        var inp = h('input'); inp.type = 'number'; inp.min = String(d[2]); inp.max = String(d[3]); inp.step = String(d[4]); inp.value = String(d[5]);
+        inp.setAttribute('aria-label', ln + ' filter ' + d[1]);
+        field(grp, d[1], inp, 'mk-f-compact');
+        f.num[d[0]] = inp;
+      });
+      var pp = [['', 'Preset...']];
+      for (var pi = 0; pi < M.FILTER_PRESETS.length; pi++) if (M.FILTER_PRESETS[pi].lane === l) pp.push([String(pi), M.FILTER_PRESETS[pi].label]);
+      f.preset = select(grp, ln + ' filter preset', pp, 'mk-f-compact');
+      ctl.flt.push(f);
+    });
 
     var secRow = h('div', 'mk-row mk-sec-bar');
     structbar.appendChild(secRow);
@@ -875,6 +911,13 @@
       ensureOption(ctl.tps, vt.tps, M.bpm(vt.tps) + ' bpm (' + vt.tps + ' ticks)');
       ctl.tps.value = String(vt.tps);
       ctl.glide.value = String(vt.glide !== undefined ? vt.glide : (t.glide !== undefined ? t.glide : 60));
+      ctl.bw.value = String(vt.bw !== undefined ? vt.bw : 2);
+      ctl.bv.value = String(vt.bw !== undefined ? vt.bv : 10);
+      for (var fl = 0; fl < 3; fl++) {
+        var fs = vt.flt && vt.flt[fl] ? vt.flt[fl] : null;
+        ctl.flt[fl].type.value = String(fs ? fs.type : 0);
+        if (fs) FLT_FIELDS.forEach(function (d) { ctl.flt[fl].num[d[0]].value = String(fs[d[0]]); });   // an off lane keeps what was typed
+      }
       var nb = vt.chords.length;
       ensureOption(ctl.bars, nb, String(nb));
       ctl.bars.value = String(nb);
@@ -1860,7 +1903,7 @@
         if (e[5] >= 0 && e[5] < 4 && !laneAudible(e[5])) continue;
         out.push(e[0], e[1], e[2], e[3], e[4]);
       }
-      if (out.length) host.audio.play(new Int32Array(out));
+      if (out.length) host.audio.play(new Int32Array(out), undefined, undefined, P.filters ? P.filters(true) : undefined);
       var pSec = playingSecName();
       if (followPlay && auditionMode === 'song' && pSec !== activeSection) {
         activeSection = pSec;
@@ -2100,6 +2143,41 @@
     ['key', 'mode', 'tps', 'lw'].forEach(function (n) { on(ctl[n], 'change', function () { onRevoice(n); }); });
     on(ctl.lv, 'input', function () { ctl.lvOut.textContent = ctl.lv.value; });
     on(ctl.lv, 'change', function () { onRevoice('lv'); });
+    on(ctl.bw, 'change', function () { commitSec(M.revoice(curView(), { bw: +ctl.bw.value, bv: +ctl.bv.value || 10 })); setControlsFromTune(tune); });
+    on(ctl.bv, 'change', function () {
+      var v = Math.max(1, Math.min(15, Math.round(+ctl.bv.value || 10)));
+      ctl.bv.value = String(v);
+      commitSec(M.revoice(curView(), { bw: +ctl.bw.value, bv: v }));
+      setControlsFromTune(tune);
+    });
+    function readFilterRow(l) {
+      var f = ctl.flt[l], ty = +f.type.value;
+      if (!ty) return null;
+      var o = { type: ty };
+      FLT_FIELDS.forEach(function (d) {
+        var v = Math.round(+f.num[d[0]].value);
+        o[d[0]] = isFinite(v) ? Math.max(d[2], Math.min(d[3], v)) : d[5];
+      });
+      return o;
+    }
+    ctl.flt.forEach(function (f, l) {
+      var apply = function () {
+        var spec = readFilterRow(l), vw = curView();
+        if (!spec && !(vw.flt && vw.flt[l])) return;   // an off lane has no state in the tune: typing its numbers changes nothing
+        commitSec(M.setFilter(vw, l, spec));
+        setControlsFromTune(tune);
+      };
+      on(f.type, 'change', apply);
+      FLT_FIELDS.forEach(function (d) { on(f.num[d[0]], 'change', apply); });
+      on(f.preset, 'change', function () {
+        if (f.preset.value === '') return;
+        var pr = M.FILTER_PRESETS[+f.preset.value], view = M.setFilter(curView(), l, pr);
+        if (pr.bass !== undefined && (view.bw === undefined || view.bw === 2)) view = M.revoice(view, { bw: pr.bass, bv: 10 });
+        f.preset.value = '';
+        commitSec(view);
+        setControlsFromTune(tune);
+      });
+    });
     on(ctl.glide, 'change', function () {
       var g = Math.max(0, Math.min(1000, Math.round(+ctl.glide.value || 0)));
       ctl.glide.value = String(g);

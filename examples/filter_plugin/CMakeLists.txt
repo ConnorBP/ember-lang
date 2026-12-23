@@ -8,36 +8,12 @@ if(NOT EMBER_BUILD_FILTER_PLUGIN)
 endif()
 
 set(FP_DIR ${CMAKE_CURRENT_SOURCE_DIR})
-set(FP_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen)
-file(MAKE_DIRECTORY ${FP_GEN_DIR})
 set(FP_FILTER_DIR ${CMAKE_SOURCE_DIR}/examples/filters)
-set(FP_FILTERS howl cascade prism squelch)
 
-# ---- the generator ----
-add_executable(ember_aot aot/ember_aot.cpp)
-target_include_directories(ember_aot PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extensions/audio ${CMAKE_SOURCE_DIR}/extensions/math)
-target_link_libraries(ember_aot PRIVATE ember_frontend ember ember_ext_audio ember_ext_math ember_frontend ember)
-if(WIN32)
-    # a build tool: no DLLs beyond the system's
-    target_link_options(ember_aot PRIVATE -static)
+# ---- the generator and the generated filters (the console's music uses them too: examples/filter_plugin/aot/CMakeLists.txt) ----
+if(NOT TARGET fp_aot)
+    add_subdirectory(aot)
 endif()
-
-set(FP_GEN_SOURCES)
-foreach(_f ${FP_FILTERS})
-    set(_out ${FP_GEN_DIR}/${_f}.gen.cpp)
-    add_custom_command(OUTPUT ${_out}
-        COMMAND ember_aot ${FP_FILTER_DIR}/${_f}_vst.ember ${_f} ${_out}
-        DEPENDS ember_aot ${FP_FILTER_DIR}/${_f}_vst.ember
-        COMMENT "ember_aot ${_f}_vst.ember"
-        VERBATIM)
-    list(APPEND FP_GEN_SOURCES ${_out})
-endforeach()
-
-add_library(fp_aot STATIC aot/aot_instance.cpp aot/builtin.cpp ${FP_GEN_SOURCES})
-set_target_properties(fp_aot PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(fp_aot PUBLIC ${FP_DIR}/aot
-    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/extensions/audio ${CMAKE_SOURCE_DIR}/extensions/math)
-target_link_libraries(fp_aot PUBLIC ember_ext_audio ember_ext_math ember)
 
 # ---- tests ----
 if(TARGET ember_vst3_processor)

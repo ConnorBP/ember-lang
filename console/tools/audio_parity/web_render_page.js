@@ -80,6 +80,7 @@
       get currentTime() { return off.currentTime; },
       get sampleRate() { return off.sampleRate; },
       get state() { return 'running'; },
+      get audioWorklet() { return off.audioWorklet; },
       destination: merger,
       addEventListener() {}, removeEventListener() {},
       resume() { return Promise.resolve(); }, suspend() { return Promise.resolve(); }, close() { return Promise.resolve(); },
@@ -113,10 +114,14 @@
     const F = makeFacade(off, r, log);
     Math.random = mulberry32(r.seed != null ? r.seed : 0x45424d52);
     window.AudioContext = function () { return F; };
+    if (!window.RealAudioWorkletNode) window.RealAudioWorkletNode = window.AudioWorkletNode;
+    window.AudioWorkletNode = function (c, name, o) { return new window.RealAudioWorkletNode(off, name, o); };   // the lane filters' nodes belong to the offline context
     window.webkitAudioContext = undefined;
-    const audio = EP.Audio.create({ evenTicks: !!r.evenTicks, musicFirst: !!r.musicFirst });
+    const audio = EP.Audio.create({ evenTicks: !!r.evenTicks, musicFirst: !!r.musicFirst, filterQuality: r.fq !== undefined ? r.fq : 1,
+      onLog: function (l) { say(l); } });
     audio.setVolume(r.volume != null ? r.volume : 0.7);
     if (!audio.unlock(false)) throw new Error('audio.js unlock failed');
+    if (stream.filters && !r.dry) await audio.prepareFilters();   // the lane nodes exist before the first note (a live page makes them as the tune loads)
     let i = 0;
     const next = () => {
       if (i >= rows.length) return;
@@ -126,7 +131,9 @@
         const recs = new Int32Array(row.slice(3));
         log.plays.push([row[0], Math.round(off.currentTime * 1e7) / 1e7, log.starts.length]);
         log.inPlay = true;
+        const flt = stream.filters && stream.filters[row[0]] && !r.dry ? new Int32Array(stream.filters[row[0]]) : undefined;
         if (row[0] === 0) audio.play(recs);
+        else if (flt) audio.play(recs, row[1], row[2], flt);
         else audio.play(recs, row[1], row[2]);
         log.inPlay = false;
         if (log.comp) log.reduction.push([row[0], Math.round(log.comp.reduction * 1000) / 1000]);
