@@ -38,6 +38,23 @@
     return typeof board === 'string' && /^[a-z0-9_-]{1,16}$/.test(board);
   }
 
+  function parseShellHeader(src) {
+    if (typeof src !== 'string') return '';
+    var lines = src.split(/\r?\n/, 32);
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
+      if (!m) continue;
+      var val = m[1].trim().toLowerCase();
+      if (val === 'pocket' || val === 'plus') return val;
+    }
+    return '';
+  }
+
+  function normalizeShell(raw, src) {
+    if (raw === 'plus' || raw === 'pocket') return raw;
+    return parseShellHeader(src) || 'pocket';
+  }
+
   // The board a cart's scoreboard is shown on when the viewer opens it without a board name. Most carts use "main";
   // Ember Pinball moved to "table2" with its real table model (the old "main" board stays in the data, unused).
   var DEFAULT_BOARDS = { ember_pinball: 'table2' };
@@ -399,6 +416,7 @@
         var rec = map[slugs[i]];
         if (!rec || !isValidSlug(rec.slug) || typeof rec.src !== 'string' || !rec.src.length) continue;
         var iconU8 = rec.icon_b64 ? base64ToBytes(rec.icon_b64) : null;
+        rec.shell = normalizeShell(rec.shell, rec.src);
         upsertCartInCore(M, rec.slug, rec.title || rec.slug, rec.src, rec.version_code || 1, iconU8);
         restored.push(rec);
         if (onInstallCart) onInstallCart(rec, true);
@@ -455,7 +473,7 @@
             (c.size_bytes | 0), ptrs[5], ptrs[6], ptrs[7], ptrs[8]
           );
           if (idx >= 0) {
-            var item = Object.assign({}, c, { _idx: idx, _iconBytes: null });
+            var item = Object.assign({}, c, { _idx: idx, _iconBytes: null, shell: c.shell === 'plus' ? 'plus' : 'pocket' });
             if (c.has_icon) {
               try {
                 var ib = await fetchBounded(fetchFn, baseUrl + '/carts/' + c.slug + '/icon.bmp', MAX_ICON_BYTES, null);
@@ -542,6 +560,7 @@
           version: entry.version || '1.0.0',
           version_code: vc,
           official: isOfficial,
+          shell: normalizeShell(entry.shell, srcText),
           sha256: entry.sha256 || '',
           src: srcText,
           icon_b64: entry._iconBytes ? bytesToBase64(entry._iconBytes) : '',
@@ -827,6 +846,8 @@
     isValidLeaderboardSlug: isValidLeaderboardSlug,
     normalizePlayerTag: normalizePlayerTag,
     isValidBoard: isValidBoard,
+    parseShellHeader: parseShellHeader,
+    normalizeShell: normalizeShell,
     defaultBoardFor: defaultBoardFor,
     sanitizeCartId: sanitizeCartId,
     isAllowedMarketUrl: isAllowedMarketUrl,

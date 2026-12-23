@@ -10,7 +10,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const M = require('./crypto.cjs');
-const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
+const { loadCatalogFromDir, buildEnvelope, resolveCartShell } = require('./build_index.cjs');
 const { createAuthAdmin, constantTimeEqual } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
 const aiReviewer = require('./ai_reviewer.cjs');
@@ -265,6 +265,7 @@ function createMarketServer(opts) {
     const ownerHandle = ovr.owner_handle || authMeta.owner_handle || '';
     const installs = (aa.state.stats.cart_installs && aa.state.stats.cart_installs[entry.slug]) || 0;
     return Object.assign({}, entry, {
+      shell: entry.shell === 'plus' ? 'plus' : 'pocket',
       status,
       featured,
       installs,
@@ -447,8 +448,13 @@ function createMarketServer(opts) {
     if (!check.ok) {
       return sendJson(req, res, check.status || 400, { ok: false, error: check.error });
     }
+    const shellCheck = resolveCartShell(payload.shell, payload.source);
+    if (!shellCheck.ok) {
+      return sendJson(req, res, shellCheck.status || 400, { ok: false, error: shellCheck.error });
+    }
 
     const entry = check.entry;
+    entry.shell = shellCheck.shell;
     // Enforce admin role for official flag or bootloader releases when submitted via session
     if (payload.official === true) {
       if (!entry.official || (auth.authenticated && auth.user.role !== 'admin')) {

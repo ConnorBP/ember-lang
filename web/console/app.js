@@ -8,6 +8,10 @@
   const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing), ?mfirst=1 (music gives up voices first)
   const EVEN = QS.get('even') === '1', MFIRST = QS.get('mfirst') === '1';
   const EMBED = EP.Embed ? EP.Embed.parse(location.search) : null;   // ?embed=1: framed in another site (embed.js); nothing is read or kept in browser storage
+  const CONSOLE_PARAM = (function () {
+    const raw = (QS.get('console') || (EMBED && EMBED.console) || '').trim().toLowerCase();
+    return raw === 'plus' || raw === 'pocket' ? raw : '';
+  })();
   const MID = '\u00b7';
   const $ = function (id) { return document.getElementById(id); };
   const TICK_MS = 1000 / 60;
@@ -151,6 +155,9 @@
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
+  let plusShell = null;                 // EP.PlusShell instance (Ember Pocket Plus / EP-16+ shell controller)
+  let activeShell = 'pocket';           // resolved active shell: 'pocket' | 'plus'
+  let shellOverride = 'auto';           // 'auto' | 'pocket' | 'plus' (URL ?console= or Screen popover radio)
   let cartMarket = null;
   let authUi = null;                    // EP.AuthPublishUi instance (Market Browser, login, publish)
   let marketBootRefresh = null;         // the first catalog refresh, so a deep link can wait for it
@@ -182,7 +189,7 @@
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
   let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
-  let prefs = { cart: 'launcher', keep: true, interp: false, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
+  let prefs = { cart: 'launcher', keep: true, interp: false, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true, shellModel: 'auto' };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
@@ -506,6 +513,7 @@
     const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     if (coarse || navigator.maxTouchPoints > 0 && !c) c |= 512;
     if (!coarse) c |= 128 | 256;
+    if (activeShell === 'plus') c |= 1 | 2 | 4 | 8 | 16 | 64;   // left/right sticks, X/Y, shoulders, triggers, stick clicks
     return c;
   }
 
@@ -1416,6 +1424,7 @@
 
   function showTrap() {
     trapped = true;
+    if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
     const phase = stat(12);
     let at = seam.whereLive(stat(11)), msg = 'runtime trap';
     const raw = safe(function () { return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()); });
@@ -1549,6 +1558,7 @@
     const proj = currentProject();
     const src = proj.files[session.entry];
     lastCompiledSrc = editor.getValue();
+    applyShell(cartById(cartId), src);
     syncLeaderboardCart(cartById(cartId), false);
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
     const r = ecLoad(proj, flags);
@@ -1594,9 +1604,11 @@
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
     refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
+    if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();
     const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
+    applyShell(c);
     if (musicHook) musicHook.onCartSwitch();
     if (tilemapHook) tilemapHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
@@ -1628,6 +1640,7 @@
       r = ecLoad(origProject(c), 1);
       if (!r) return;
       loaded = true;
+      applyShell(c, c.orig);
       handleLoad(r, 'boot');
       errCount = bad.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
       setDiag(bad.diag);
@@ -1927,7 +1940,10 @@
   let latchedKeys = [];   // key codes pressed since the last tick (a tap shorter than a tick still moves a key stick once)
   const padBtns = document.querySelectorAll('[data-bit]');
   let padInput = null;
-  function held() { return keyBits | (padInput ? padInput.ptrBits() : 0); }
+  function held() {
+    const plusBits = plusShell && typeof plusShell.poll === 'function' ? (plusShell.poll().bits | 0) : 0;
+    return keyBits | (padInput ? padInput.ptrBits() : 0) | plusBits;
+  }
   function updateDown() {
     const h = held();
     padBtns.forEach(function (b) { b.classList.toggle('down', ((h >> (+b.dataset.bit)) & 1) === 1); });
@@ -2131,7 +2147,10 @@
       target.addEventListener('touchmove', function (ev) { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
     }
     wirePointer(dpad);
-    btns.forEach(wirePointer);
+    btns.forEach(function (b) {
+      if (b.classList && b.classList.contains('plus-only')) return;   // EP.PlusShell binds multi-touch pointer capture on Plus buttons
+      wirePointer(b);
+    });
     // Listen on window (capture) so releases and drags outside a control still settle even when mobile pointer
     // capture fails or drops near screen edges (left back-swipe / bottom home-indicator zones).
     win.addEventListener('pointermove', onMove, true);
@@ -2186,6 +2205,7 @@
 
   function clearAllInput() {
     stickInput.clear();
+    if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
     latchedKeys = [];
     keysDown.clear();
     recomputeKeys();
@@ -2273,6 +2293,17 @@
     while (acc >= TICK_MS && steps < 4) {
       if (canTick()) {
         const sf = stickInput.poll();
+        const ps = plusShell && typeof plusShell.poll === 'function' ? plusShell.poll() : null;
+        if (ps) {
+          sf.bits |= (ps.bits | 0);
+          if (ps.axes) {
+            for (let ai = 0; ai < 4; ai++) {
+              const pv = ps.axes[ai] | 0;
+              const sv = sf.axes[ai] | 0;
+              sf.axes[ai] = Math.abs(pv) >= Math.abs(sv) ? pv : sv;
+            }
+          }
+        }
         const rawB = held() | latched | sf.bits;
         const chordHeld = (rawB & MENU_CHORD) === MENU_CHORD;
         if (waitChordRelease) {
@@ -2563,7 +2594,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, interp: prefs.interp, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, interp: prefs.interp, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music, shellModel: prefs.shellModel }));
   }
   function loadPrefs() {
     try {
@@ -2579,8 +2610,51 @@
         if (typeof o.muted === 'boolean') prefs.muted = o.muted;
         if (typeof o.music === 'boolean') prefs.music = o.music;
         if (typeof o.vol === 'number' && o.vol >= 0 && o.vol <= 1) prefs.vol = o.vol;
+        if (o.shellModel === 'auto' || o.shellModel === 'pocket' || o.shellModel === 'plus') prefs.shellModel = o.shellModel;
       }
     } catch (e) { /* defaults */ }
+  }
+  function hasPlusShell() { return !!(window.EP && EP.PlusShell); }
+  function currentShellSource(c) {
+    if (cartReady && session && session.entry && session.order && session.order.length) {
+      return textOf(session.entry) || '';
+    }
+    if (c && typeof c.orig === 'string') return c.orig;
+    return '';
+  }
+  function computeShell(c, srcOverride) {
+    const cart = c || (cartReady ? cartById(cartId) : null);
+    const src = typeof srcOverride === 'string' ? srcOverride : currentShellSource(cart);
+    const unmodified = !cart || !cartReady || isOriginalNow();
+    const rawMarket = unmodified && cart && typeof cart.shell === 'string' ? cart.shell.trim().toLowerCase() : '';
+    const marketShell = rawMarket === 'plus' || rawMarket === 'pocket' ? rawMarket : '';
+    const override = shellOverride === 'plus' || shellOverride === 'pocket' ? shellOverride : '';
+    if (hasPlusShell() && typeof EP.PlusShell.resolveShell === 'function') {
+      return EP.PlusShell.resolveShell({
+        override: override,
+        marketShell: marketShell,
+        sourceText: src,
+        cartId: cart ? cart.id : cartId
+      });
+    }
+    return override || marketShell || 'pocket';
+  }
+  function syncShellRadios() {
+    if (!el.screenPop) return;
+    Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name="shellModel"]'), function (r) {
+      r.checked = r.value === shellOverride;
+    });
+  }
+  function applyShell(c, srcOverride) {
+    const prev = activeShell;
+    const next = computeShell(c, srcOverride);
+    activeShell = next === 'plus' ? 'plus' : 'pocket';
+    if (plusShell && typeof plusShell.setShell === 'function') {
+      plusShell.setShell(activeShell, true);
+    }
+    syncShellRadios();
+    if (prev !== activeShell && renderer) relayout();
+    return activeShell;
   }
   let holdSeen = false, lastCompiledSrc = null;   // snippet hold bookkeeping (see onHold / onChange)
   let draftDirty = false;              // an edit not yet written: only such a tab may write or delete the draft
@@ -2600,6 +2674,7 @@
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
     el.calmChk.checked = prefs.calm;
+    syncShellRadios();
     renderer.setCalm(prefs.calm);
     renderer.setFloor(prefs.floor);
     if (prefs.screen !== shownScreen) { shownScreen = prefs.screen; renderer.setScreen(prefs.screen); }   // a preset change resets the quality ladder; Calm and floor do not
@@ -2623,7 +2698,7 @@
 
   // a pointer click hands focus back to the shell so Space (the A key) reaches the game; keyboard activation keeps focus
   function handBack(ev) { if (ev && ev.detail > 0) { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
-  el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });
+  el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; if (paused && plusShell && typeof plusShell.clear === 'function') plusShell.clear(); refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
   el.interp.addEventListener('change', function () { prefs.interp = el.interp.checked; applyBackend(); savePrefs(); });
@@ -2644,6 +2719,14 @@
     if (t.name === 'scr') prefs.screen = t.value;
     else if (t.name === 'flr') prefs.floor = +t.value;
     else if (t === el.calmChk) { prefs.calm = t.checked; calmTouched = true; }
+    else if (t.name === 'shellModel') {
+      const v = t.value === 'plus' || t.value === 'pocket' ? t.value : 'auto';
+      shellOverride = v;
+      prefs.shellModel = v;
+      applyShell();
+      savePrefs();
+      return;
+    }
     applyScreen(); savePrefs();
   });
   el.screenPop.parentNode.addEventListener('focusout', function (ev) {     // keyboard focus left the picker: close it
@@ -3457,7 +3540,7 @@
 
   // ---- boot -----------------------------------------------------------------------------------------------------------
   // Installs (when needed) and runs a Market cart by slug; used by the Market Browser and by ?cart=<slug> deep links.
-  async function playMarketCart(slug) {
+  async function playMarketCart(slug, meta) {
     if (cartMarket && cartMarket.enabled()) {
       let entries = cartMarket.entries ? cartMarket.entries() : [];
       if (!entries.length && cartMarket.refresh) {
@@ -3477,6 +3560,7 @@
       (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
       carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
     if (!hit) return { ok: false, error: 'Cart not available locally.' };
+    if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) hit.shell = meta.shell;
     coldLoadCart(hit.id);
     rebuildPicker();
     return { ok: true, id: hit.id };
@@ -3622,11 +3706,30 @@
       });
     }
     loadPrefs();
+    shellOverride = CONSOLE_PARAM || prefs.shellModel || 'auto';
+    activeShell = computeShell(null, '');
+    if (hasPlusShell() && typeof EP.PlusShell.create === 'function') {
+      plusShell = EP.PlusShell.create({
+        shellEl: el.shell,
+        initialShell: activeShell,
+        onButtonChange: function (_bits, bit, pressed) {
+          if (pressed && typeof bit === 'number' && bit >= 0) latched |= (1 << bit);
+          updateDown();
+        },
+        onShellChange: function (mode) {
+          const next = mode === 'plus' ? 'plus' : 'pocket';
+          const changed = next !== activeShell;
+          activeShell = next;
+          if (changed && renderer) relayout();
+        }
+      });
+    }
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
     el.interp.checked = prefs.interp;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
+    applyShell(null, '');
     applyScreen(); applySoundButton(); applyMusicButton();
     refreshChip();
     if (window.ResizeObserver) new ResizeObserver(relayout).observe(el.well);
@@ -3697,6 +3800,10 @@
           targetCart.marketSlug = rec.slug || targetCart.slug || targetCart.id;
           targetCart.marketSha256 = rec.sha256 || '';
           targetCart.marketVersionCode = rec.version_code || 0;
+          const rawShell = typeof rec.shell === 'string' ? rec.shell.trim().toLowerCase() : '';
+          if (rawShell === 'plus' || rawShell === 'pocket') targetCart.shell = rawShell;
+          else delete targetCart.shell;
+          if (cartReady && targetCart.id === cartId) applyShell(targetCart);
         }
         if (!silent) rebuildPicker();
       };
@@ -3762,7 +3869,8 @@
   EP.App = {
     get M() { return M; },
     get phone() { return phone; },
-    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
+    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL, shell: activeShell }; },
+    get plusShell() { return plusShell; },
     savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
     session: function () {
       const texts = Object.assign({}, session.texts);

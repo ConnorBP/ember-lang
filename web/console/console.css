@@ -1583,6 +1583,15 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-pub-status-active { background: color-mix(in srgb, #2a9d5c 24%, transparent); color: #6ee7b7; }
 .ep-pub-status-pending { background: color-mix(in srgb, #f59e0b 24%, transparent); color: #fcd34d; }
 .ep-pub-status-rejected, .ep-pub-status-delisted { background: color-mix(in srgb, var(--accent) 24%, transparent); color: #fca5a5; }
+.ep-pub-status-plus {
+  background: color-mix(in srgb, var(--stripe-1) 18%, transparent);
+  color: var(--stripe-1);
+  border: 1px solid color-mix(in srgb, var(--stripe-1) 45%, transparent);
+}
+:root[data-theme=dark] .ep-pub-status-plus { color: var(--stripe-2); border-color: color-mix(in srgb, var(--stripe-2) 50%, transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .ep-pub-status-plus { color: var(--stripe-2); border-color: color-mix(in srgb, var(--stripe-2) 50%, transparent); }
+}
 .ep-pub-note { margin-top: 3px; font: 400 11px/1.3 var(--sans); color: var(--muted); max-width: 200px; }
 .auth-market-btn { border-color: color-mix(in srgb, #ffb53d 55%, transparent); }
 .ep-mkt-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
@@ -1610,3 +1619,449 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .mono { font-family: var(--mono); }
 .keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
 .keymap .km-mouse[hidden] { display: none; }
+
+/* ---- Ember Pocket Plus (EP-16+) shell: only active when #shell has .shell-plus ---- */
+/* Classic .shell:not(.shell-plus) stays pixel-identical: all .plus-only elements are hidden. */
+.plus-only { display: none; }
+
+.shell.shell-plus {
+  --wing-w: clamp(32px, calc(var(--plus-w) * 0.088), 46px);
+  --plus-w: clamp(390px, min(46vw, calc((100vh - 110px) / 1.52)), 580px);
+  --body-w: calc(var(--plus-w) - 2 * var(--wing-w));
+  --u: calc(var(--body-w) / 100);
+  width: var(--plus-w);
+  border-radius: calc(var(--u) * 6) calc(var(--u) * 6) calc(var(--u) * 18) calc(var(--u) * 18);
+}
+.shell.shell-plus:focus,
+.shell.shell-plus:focus-within { outline: none; }
+.shell.shell-plus:focus > .shell-body,
+.shell.shell-plus:focus-within > .shell-body { outline: 2px solid var(--accent); outline-offset: 4px; }
+html.embed .shell.shell-plus:focus > .shell-body,
+html.embed .shell.shell-plus:focus-within > .shell-body,
+html.ph .shell.shell-plus:focus:not(:focus-visible) > .shell-body,
+html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body { outline: none; }
+@media (max-width: 599px) {
+  .shell.shell-plus {
+    --plus-w: calc(100vw - 12px);
+    --wing-w: clamp(28px, calc(var(--plus-w) * 0.088), 38px);
+  }
+}
+@media (min-width: 600px) and (max-width: 979px) {
+  .shell.shell-plus {
+    --plus-w: min(calc(100vw - 12px), 510px, 56vh);
+    --wing-w: clamp(32px, calc(var(--plus-w) * 0.086), 44px);
+  }
+}
+html.ph .shell.shell-plus {
+  --plus-w: var(--ph-sw, calc(100vw - 12px));
+  --wing-w: clamp(28px, calc(var(--plus-w) * 0.088), 40px);
+}
+html.embed-shell .shell.shell-plus {
+  --plus-w: var(--sw);
+  --wing-w: clamp(24px, calc(var(--plus-w) * 0.085), 40px);
+}
+
+.shell.shell-plus .plus-only { display: block; }
+.shell.shell-plus .plus-wing { display: flex; }
+.shell.shell-plus .analog-stick { display: block; }
+.shell.shell-plus .abtn.plus-only,
+.shell.shell-plus .stick-click.plus-only { display: flex; }
+
+/* Chassis silhouette: slightly wider balanced handheld with molded side grip wings */
+.shell.shell-plus .shell-body {
+  position: relative;
+  z-index: 2;
+  margin: 0 var(--wing-w);
+  padding: calc(var(--u) * 5.2) calc(var(--u) * 5.5) calc(var(--u) * 5.5);
+  border-radius: calc(var(--u) * 5) calc(var(--u) * 5) calc(var(--u) * 16) calc(var(--u) * 16);
+  background: linear-gradient(180deg, var(--body-hi), var(--body));
+  box-shadow:
+    inset 0 2px 0 rgba(255,255,255,.52),
+    inset 0 -3px 0 rgba(0,0,0,.18),
+    inset 1px 0 0 rgba(255,255,255,.16),
+    inset -1px 0 0 rgba(0,0,0,.16),
+    0 2px 0 rgba(0,0,0,.22),
+    0 18px 40px rgba(0,0,0,.38);
+}
+
+.shell.shell-plus .bezel {
+  padding: calc(var(--u) * 2.2) calc(var(--u) * 3.8) calc(var(--u) * 3.8);
+  border-radius: calc(var(--u) * 2.6) calc(var(--u) * 2.6) calc(var(--u) * 6.5) calc(var(--u) * 2.6);
+}
+
+.shell.shell-plus .brand {
+  padding: calc(var(--u) * 2.6) calc(var(--u) * 0.6) 0;
+}
+.shell.shell-plus .wm-model {
+  border-color: color-mix(in srgb, var(--stripe-1) 65%, currentColor);
+  background: color-mix(in srgb, var(--stripe-1) 14%, transparent);
+  color: var(--ink);
+}
+.shell.shell-plus .wm-pocket {
+  color: var(--stripe-1);
+}
+:root[data-theme=dark] .shell.shell-plus .wm-pocket { color: var(--stripe-2); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .shell.shell-plus .wm-pocket { color: var(--stripe-2); }
+}
+
+/* ---- Flanking shoulder/trigger wings (L2/L1 left, R2/R1 right) ---- */
+.shell.shell-plus .plus-wing {
+  position: absolute;
+  top: calc(var(--u) * 9.5);
+  height: calc(var(--u) * 74);
+  width: calc(var(--wing-w) + 5px);
+  z-index: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 2.2);
+  padding: calc(var(--u) * 2) 0;
+  pointer-events: none;
+}
+.shell.shell-plus .plus-wing-l { left: 0; align-items: stretch; }
+.shell.shell-plus .plus-wing-r { right: 0; align-items: stretch; }
+
+.shell.shell-plus .wing-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 1.1);
+  border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  color: #dde5ee;
+  background: linear-gradient(180deg, #3c4352, #252a35 55%, #1c2029);
+  transition: transform 70ms ease, filter 90ms ease, box-shadow 90ms ease, border-color 90ms ease;
+}
+.shell.shell-plus .wing-trig { flex: 1.12; }
+.shell.shell-plus .wing-shld { flex: 0.92; }
+
+/* Molded outer edge rounding + grip accent bar */
+.shell.shell-plus .plus-wing-l .wing-btn {
+  border-right: 0;
+  padding-right: 5px;
+  border-radius: calc(var(--u) * 4.2) 0 0 calc(var(--u) * 2.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset -3px 0 6px rgba(0,0,0,.45),
+    -2px 3px 8px rgba(0,0,0,.35);
+}
+.shell.shell-plus .plus-wing-l .wing-shld {
+  border-radius: calc(var(--u) * 2.6) 0 0 calc(var(--u) * 4.4);
+}
+.shell.shell-plus .plus-wing-r .wing-btn {
+  border-left: 0;
+  padding-left: 5px;
+  border-radius: 0 calc(var(--u) * 4.2) calc(var(--u) * 2.8) 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset 3px 0 6px rgba(0,0,0,.45),
+    2px 3px 8px rgba(0,0,0,.35);
+}
+.shell.shell-plus .plus-wing-r .wing-shld {
+  border-radius: 0 calc(var(--u) * 2.6) calc(var(--u) * 4.4) 0;
+}
+
+/* Tactile outer bumper ridge indicator */
+.shell.shell-plus .wing-btn::before {
+  content: '';
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--label) 42%, transparent);
+  transition: background 90ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus .plus-wing-l .wing-btn::before { left: 4px; }
+.shell.shell-plus .plus-wing-r .wing-btn::before { right: 4px; }
+
+.shell.shell-plus .wing-trig::before {
+  background: color-mix(in srgb, var(--stripe-1) 52%, var(--label));
+}
+.shell.shell-plus .wing-lbl {
+  font: 800 max(10px, calc(var(--u) * 3.1))/1 var(--sans);
+  letter-spacing: .06em;
+  color: #edf1f7;
+  pointer-events: none;
+}
+.shell.shell-plus .wing-key {
+  font: 600 max(8px, calc(var(--u) * 2.1))/1 var(--mono);
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: #a5b2c4;
+  background: rgba(0,0,0,.35);
+  border: 1px solid rgba(255,255,255,.14);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .shell.shell-plus .wing-key { display: none; }
+}
+
+@media (hover: hover) {
+  .shell.shell-plus .wing-btn:hover {
+    filter: brightness(1.16);
+    border-color: color-mix(in srgb, var(--stripe-2) 65%, transparent);
+  }
+  .shell.shell-plus .wing-btn:hover::before {
+    background: var(--stripe-2);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--stripe-2) 65%, transparent);
+  }
+}
+
+.shell.shell-plus .wing-btn.down,
+.shell.shell-plus .wing-btn.is-active,
+.shell.shell-plus .wing-btn:active {
+  background: linear-gradient(180deg, #272d39, #1b1f28);
+  border-color: var(--stripe-1);
+  filter: brightness(1.06);
+}
+.shell.shell-plus .plus-wing-l .wing-btn.down,
+.shell.shell-plus .plus-wing-l .wing-btn.is-active,
+.shell.shell-plus .plus-wing-l .wing-btn:active {
+  transform: translateX(2px) translateY(1px);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,.65), inset -2px 0 4px rgba(0,0,0,.5);
+}
+.shell.shell-plus .plus-wing-r .wing-btn.down,
+.shell.shell-plus .plus-wing-r .wing-btn.is-active,
+.shell.shell-plus .plus-wing-r .wing-btn:active {
+  transform: translateX(-2px) translateY(1px);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,.65), inset 2px 0 4px rgba(0,0,0,.5);
+}
+.shell.shell-plus .wing-btn.down::before,
+.shell.shell-plus .wing-btn.is-active::before,
+.shell.shell-plus .wing-btn:active::before {
+  background: var(--stripe-2);
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--stripe-1) 85%, transparent);
+}
+.shell.shell-plus .wing-btn.down .wing-lbl,
+.shell.shell-plus .wing-btn.is-active .wing-lbl {
+  color: var(--stripe-2);
+}
+
+/* ---- ANS13-inspired Dual-Stick Control Deck (spacious 76u height) ---- */
+.shell.shell-plus .controls {
+  height: calc(var(--u) * 76);
+  margin-top: calc(var(--u) * 2.2);
+}
+
+/* Left Analog Stick (top-left) & Right Analog Stick (bottom-right) */
+.shell.shell-plus .analog-stick {
+  position: absolute;
+  width: calc(var(--u) * 25);
+  height: calc(var(--u) * 25);
+  border-radius: 50%;
+  padding: calc(var(--u) * 1.2);
+  background: linear-gradient(145deg, rgba(0,0,0,.22), rgba(255,255,255,.16));
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.2);
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  z-index: 2;
+}
+.shell.shell-plus .analog-stick.is-active { cursor: grabbing; }
+.shell.shell-plus .stick-l { left: calc(var(--u) * 3.5); top: calc(var(--u) * 4.5); }
+.shell.shell-plus .stick-r { left: calc(var(--u) * 59); top: calc(var(--u) * 43); }
+
+.shell.shell-plus .stick-well {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 44%, #1a1e26, #0d1016 74%, #080a0f);
+  box-shadow:
+    inset 0 3px 8px rgba(0,0,0,.78),
+    inset 0 0 0 1px rgba(255,255,255,.07);
+  overflow: visible;
+}
+
+/* Subtle cardinal gate ring */
+.shell.shell-plus .stick-ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(165,178,196,.18);
+  pointer-events: none;
+  transition: border-color 110ms ease;
+}
+.shell.shell-plus .analog-stick.is-active .stick-ring {
+  border-color: color-mix(in srgb, var(--stripe-2) 48%, transparent);
+}
+
+/* Sculpted concave thumbstick puck */
+.shell.shell-plus .stick-puck {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  transform: translate(calc(-50% + var(--px, 0px)), calc(-50% + var(--py, 0px)));
+  background:
+    radial-gradient(circle at 50% 50%, #242934 0%, #1d212b 42%, #313746 46%, #1c2028 66%, #11141a 100%);
+  border: 1.5px solid rgba(165,178,196,.24);
+  box-shadow:
+    0 3px 7px rgba(0,0,0,.68),
+    inset 0 2px 3px rgba(255,255,255,.18),
+    inset 0 -2px 4px rgba(0,0,0,.55);
+  pointer-events: none;
+  will-change: transform;
+  transition: border-color 90ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus .stick-puck::after {
+  content: '';
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.09);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.65);
+}
+.shell.shell-plus .analog-stick.is-active .stick-puck {
+  border-color: var(--stripe-2);
+  box-shadow:
+    0 4px 10px rgba(0,0,0,.78),
+    0 0 0 2px color-mix(in srgb, var(--stripe-1) 42%, transparent),
+    inset 0 2px 3px rgba(255,255,255,.22);
+}
+
+/* L3 / R3 compact tactile nubs */
+.shell.shell-plus .stick-click {
+  position: absolute;
+  width: calc(var(--u) * 9);
+  height: calc(var(--u) * 5.2);
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  background: var(--dpad);
+  color: var(--label);
+  border: 1px solid rgba(255,255,255,.14);
+  font: 800 max(8px, calc(var(--u) * 2.2))/1 var(--sans);
+  letter-spacing: .06em;
+  box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+  z-index: 2;
+}
+.shell.shell-plus .btn-l3 { left: calc(var(--u) * 30.5); top: calc(var(--u) * 7); }
+.shell.shell-plus .btn-r3 { left: calc(var(--u) * 48); top: calc(var(--u) * 46.5); }
+.shell.shell-plus .stick-click span { pointer-events: none; }
+.shell.shell-plus .stick-click.down,
+.shell.shell-plus .stick-click.is-active {
+  transform: translateY(1px);
+  color: var(--stripe-2);
+  border-color: var(--stripe-1);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.6);
+}
+
+/* D-pad tucked cleanly beneath Left Stick */
+.shell.shell-plus .dpad {
+  left: calc(var(--u) * 3.5);
+  top: calc(var(--u) * 43);
+  width: calc(var(--u) * 25);
+  height: calc(var(--u) * 25);
+}
+
+/* 4-button Face Diamond (X top, Y left, A right, B bottom) */
+.shell.shell-plus .abtn {
+  display: flex;
+  width: calc(var(--u) * 11.2);
+  height: calc(var(--u) * 11.2);
+  align-items: center;
+  justify-content: center;
+  font: 800 max(10px, calc(var(--u) * 4))/1 var(--sans);
+  z-index: 2;
+}
+.shell.shell-plus .btn-x {
+  left: calc(var(--u) * 65.9);
+  top: calc(var(--u) * 3.3);
+  background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
+  color: rgba(245,239,227,.9);
+  border: 1px solid rgba(255,255,255,.16);
+}
+.shell.shell-plus .btn-y {
+  left: calc(var(--u) * 55.7);
+  top: calc(var(--u) * 12.9);
+  background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
+  color: rgba(245,239,227,.9);
+  border: 1px solid rgba(255,255,255,.16);
+}
+.shell.shell-plus .btn-a {
+  left: calc(var(--u) * 76.1);
+  top: calc(var(--u) * 12.9);
+}
+.shell.shell-plus .btn-b {
+  left: calc(var(--u) * 65.9);
+  top: calc(var(--u) * 22.5);
+}
+.shell.shell-plus .abtn.is-active {
+  transform: translateY(1px);
+  filter: brightness(.88);
+  box-shadow: inset 0 2px 5px rgba(0,0,0,.45);
+}
+.shell.shell-plus .btn-x.down,
+.shell.shell-plus .btn-x.is-active,
+.shell.shell-plus .btn-y.down,
+.shell.shell-plus .btn-y.is-active {
+  color: var(--stripe-2);
+  border-color: var(--stripe-1);
+}
+
+/* Center corridor: SELECT, START, Speaker Grille */
+.shell.shell-plus .pill {
+  width: calc(var(--u) * 12.2);
+  height: calc(var(--u) * 4.4);
+}
+.shell.shell-plus .pill::after {
+  inset: -6px -4px;
+}
+.shell.shell-plus .pill span {
+  font: 800 max(7px, calc(var(--u) * 2))/1 var(--sans);
+  top: 132%;
+}
+.shell.shell-plus .pill-select {
+  left: calc(var(--u) * 31);
+  top: calc(var(--u) * 34.5);
+}
+.shell.shell-plus .pill-start {
+  left: calc(var(--u) * 45.8);
+  top: calc(var(--u) * 34.5);
+}
+.shell.shell-plus .grille {
+  left: 50%;
+  right: auto;
+  bottom: calc(var(--u) * 2.2);
+  gap: calc(var(--u) * 1.15);
+  transform: translateX(-50%) rotate(-28deg);
+}
+.shell.shell-plus .grille i {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 8);
+}
+.shell.shell-plus .info-btn {
+  right: calc(var(--u) * -0.5);
+  top: calc(var(--u) * 0.5);
+  width: max(20px, calc(var(--u) * 6));
+  height: max(20px, calc(var(--u) * 6));
+}
+.shell.shell-plus .keymap {
+  right: calc(var(--u) * -3);
+  width: calc(var(--u) * 98);
+}
+
+/* Adjust embed-shell Plus button positioning */
+html.embed-shell .shell.shell-plus .controls {
+  height: calc(var(--u) * 76);
+}
+html.embed-shell .shell.shell-plus .dpad { top: calc(var(--u) * 43); }
+html.embed-shell .shell.shell-plus .btn-a { top: calc(var(--u) * 12.9); }
+html.embed-shell .shell.shell-plus .btn-b { top: calc(var(--u) * 22.5); }
+html.embed-shell .shell.shell-plus .pill-select { left: calc(var(--u) * 31); top: calc(var(--u) * 34.5); }
+html.embed-shell .shell.shell-plus .pill-start { left: calc(var(--u) * 45.8); top: calc(var(--u) * 34.5); }
+html.embed-shell .shell.shell-plus .grille { left: 50%; right: auto; bottom: calc(var(--u) * 2.2); }
+html.embed-shell .shell.shell-plus .grille i { height: calc(var(--u) * 8); }
+

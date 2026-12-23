@@ -9,6 +9,18 @@
 const fs = require('fs');
 const M = require('./crypto.cjs');
 
+function parseCartShellHeader(sourceText) {
+  if (typeof sourceText !== 'string') return '';
+  const lines = sourceText.split(/\r?\n/, 32);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const val = m[1].trim().toLowerCase();
+    if (val === 'pocket' || val === 'plus') return val;
+  }
+  return '';
+}
+
 function readSeed(arg) {
   if (!arg) throw new Error('--seed is required');
   if (arg.startsWith('@')) {
@@ -80,6 +92,14 @@ function main() {
     meta.icon_sha256 = iconSha;
     if (meta.min_runtime_version === undefined) meta.min_runtime_version = 10000;
     if (meta.kind === undefined) meta.kind = 'game';
+    if (meta.shell !== undefined && meta.shell !== null && meta.shell !== '') {
+      if (meta.shell !== 'pocket' && meta.shell !== 'plus') {
+        throw new Error('shell must be "pocket" or "plus"');
+      }
+    } else {
+      const hdrShell = parseCartShellHeader(cartBuf.toString('utf8'));
+      if (hdrShell) meta.shell = hdrShell;
+    }
     const signed = M.signCartMeta(meta, seed);
     meta.pubkey = signed.pubkey;
     meta.signature = signed.signature;

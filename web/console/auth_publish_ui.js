@@ -143,6 +143,9 @@
       var k = m[1], v = m[2].trim();
       if (k === 'version_code' || k === 'min_runtime_version') {
         if (/^\d+$/.test(v)) out[k] = parseInt(v, 10);
+      } else if (k === 'shell') {
+        var sh = v.toLowerCase();
+        if (sh === 'pocket' || sh === 'plus') out.shell = sh;
       } else if (['title', 'author', 'tag', 'summary', 'changelog', 'version', 'slug'].indexOf(k) >= 0) {
         out[k] = v;
       }
@@ -427,6 +430,9 @@
     }
     if (!isPrintableAscii(fields.summary, 0, 140)) return 'Summary must be 0..140 printable ASCII characters.';
     if (!isPrintableAscii(fields.changelog, 0, 140)) return 'Changelog must be 0..140 printable ASCII characters.';
+    if (fields.shell !== undefined && fields.shell !== '' && fields.shell !== 'pocket' && fields.shell !== 'plus') {
+      return 'Shell must be "pocket" or "plus".';
+    }
     if (!sourceBytes || sourceBytes <= 0) return 'Cart source is empty.';
     if (sourceBytes > MAX_SOURCE_BYTES) return 'Cart source exceeds 1 MiB limit (' + sourceBytes + ' bytes).';
     return null;
@@ -898,6 +904,7 @@
             var badges = h('div', 'ep-mkt-badges');
             badges.appendChild(h('span', 'ep-pub-status ' + (c.official ? 'ep-pub-status-active' : ''), c.official ? 'OFFICIAL' : 'COMMUNITY'));
             if (c.tag) badges.appendChild(h('span', 'ep-pub-status', c.tag));
+            if (c.shell === 'plus') badges.appendChild(h('span', 'ep-pub-status ep-pub-status-plus', 'PLUS'));
             top.appendChild(badges);
             card.appendChild(top);
 
@@ -914,7 +921,7 @@
                 playBtn.disabled = true;
                 playBtn.textContent = 'Loading...';
                 try {
-                  var res = await onPlayMarketCart(c.slug);
+                  var res = await onPlayMarketCart(c.slug, { shell: c.shell === 'plus' ? 'plus' : 'pocket', cart: c });
                   if (res && res.ok) {
                     onLog('Loaded market cart: ' + (c.title || c.slug), 'ok');
                     close();
@@ -969,7 +976,8 @@
                   var text = CM() ? CM().buildRemixSource(src.text, { slug: c.slug, version: c.version, author: c.author }) : null;
                   if (!text) { note('This cart cannot be remixed.', false); return; }
                   var res = await onRemixCart({
-                    slug: c.slug, version: c.version || '1.0.0', author: c.author || '', title: c.title || c.slug, source: text,
+                    slug: c.slug, version: c.version || '1.0.0', author: c.author || '', title: c.title || c.slug,
+                    shell: c.shell === 'plus' ? 'plus' : 'pocket', source: text,
                   });
                   if (res && res.ok) {
                     onLog('Remixed ' + (c.title || c.slug) + ' into your carts.', 'ok');
@@ -1259,6 +1267,19 @@
         var initTag = ((prefill && prefill.tag) || hdrs.tag || '').toUpperCase();
         if (initTag && TAGS.indexOf(initTag) >= 0) inTag.value = initTag;
 
+        var inShell = h('select', 'ep-modal-input');
+        [['', 'Auto (from @cart.shell)'], ['pocket', 'Ember Pocket'], ['plus', 'Ember Pocket Plus']].forEach(function (pair) {
+          var o = h('option', '', pair[1]);
+          o.value = pair[0];
+          inShell.appendChild(o);
+        });
+        if (!hdrs.shell && prefill && (prefill.shell === 'pocket' || prefill.shell === 'plus')) {
+          inShell.value = prefill.shell;
+        }
+        var shellHint = hdrs.shell
+          ? ('Detected @cart.shell: ' + hdrs.shell)
+          : 'Defaults to Ember Pocket (pocket)';
+
         var initVer = isValidSemver(hdrs.version) ? hdrs.version : '1.0.0';
         var initVCode = hdrs.version_code || parseVersionCode(initVer) || 10000;
         if (owned && owned.version_code >= initVCode) {
@@ -1327,6 +1348,7 @@
         row3.appendChild(mkField('Version Code', inVCode, 'Must increase per release'));
         form.appendChild(row3);
 
+        form.appendChild(mkField('Console shell', inShell, shellHint));
         form.appendChild(mkField('Summary', inSummary));
         form.appendChild(mkField('Changelog', inChangelog));
 
@@ -1403,6 +1425,12 @@
             source: srcText,
             sha256: srcSha,
           };
+          var chosenShell = inShell.value;
+          if (chosenShell === 'pocket' || chosenShell === 'plus') {
+            fields.shell = chosenShell;
+          } else if (hdrs.shell === 'pocket' || hdrs.shell === 'plus') {
+            fields.shell = hdrs.shell;
+          }
           if (iconState.b64) {
             fields.icon_bmp_base64 = iconState.b64;
             fields.icon_sha256 = iconState.sha;
