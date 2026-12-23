@@ -2558,7 +2558,7 @@ fn tick_engine_audio(gas: bool) {
 // the whole tune to lydian or phrygian, so the chords keep to the degrees that work in all three modes.
 fn tune_title() {
     music(r"""tune title tps 8 key D mode mixolydian lead pulse 9 bass saw 9 glide 140
-filter bass cascade12 cut 280 res 4 env 3 dec 240 drive 6 key 6
+filter bass cascade12 cut 310 res 4 env 4 dec 220 drive 8 key 4
 lead   7..6..4~7.......|....a.8.....----|5..4..2~5.......|....3.8.....----|7..6..4~9.....8.|a.......8...----|8...7.5.....4..~|6.........------
 bass   r.....r.f...o...|r.....r.t...r.--|r.....r.f...t...|r.....f.o...f.--|r.....r.f...o...|r.....r.t...f...|r...f...o...f.t.|r.....t.f...----
 arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...--------
@@ -2567,7 +2567,7 @@ chords 06510616
 vary bass every 16 for 16 mode ornament seed 5107
 vary drums every 15 for 1 mode fill seed 5113
 section view tps 8 key D mode mixolydian lead triangle 6
-filter bass cascade12 cut 220 res 3 env 2 dec 500 drive 6 key 6
+filter bass cascade12 cut 230 res 4 env 4 dec 320 drive 6 key 4
 lead   2.......5.....4.|6......~8...----|9.....8.7.......|4..~7.......----|2.......5...--4.|6......~a...8...|....5...--3.5..~|6.......3...----
 bass   r.......f.....t.|r.......t.......|r.....f.o.......|r...f...o...f...|r.......f.....t.|r.......t.....r.|r...f...o...f...|r.......f...----
 arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
@@ -2584,8 +2584,8 @@ order  main:8 view:8
 // tumble down the far side), open (the same rhythm twice as slow, a soaring line over rolling octaves), main again, and
 // coast (the bass takes over and the lead rests).
 fn tune_drive() {
-    music(r"""tune drive tps 6 key G mode mixolydian lead pulse 10 bass square 6 glide 90
-filter bass howl cut 280 res 9 env 5 dec 100 key 6
+    music(r"""tune drive tps 6 key G mode mixolydian lead pulse 9 bass saw 7 glide 90
+filter bass howl cut 310 res 7 env 5 dec 120 drive 5 key 4
 lead   7..6..4~7.......|..8.a..~d.....--|c..b..9~c.......|..b.9...4...----|7..6..4~9.......|..b.9..~e.....--|e...c.a...--8..~|a...8.6...------
 bass   r..r..f.o...f.t.|r..r..r.t...r...|r..r..f.o...f.t.|r...o.r.f...r.t.|r..r..f.o...f.t.|r..r..f.r...t...|r...f.o...f.t.r.|r...t.r...------
 arp    --2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--------
@@ -2594,7 +2594,7 @@ chords 06300536
 vary bass every 16 for 16 mode ornament seed 6229
 vary drums every 7 for 1 mode fill seed 6217
 section open tps 6 key G mode mixolydian lead square 4 glide 120
-filter bass howl cut 280 res 9 env 4 dec 150 key 6
+filter bass howl cut 310 res 7 env 5 dec 150 drive 5 key 4
 lead   9.....b.....c..~|e.......c...--a.|b.....9.....4..~|8.......a...----|9.....b.....c..~|e.....d.c...--a.|d.....c.a...8..~|b.......4...----
 bass   r...r.f.r.r.t.f.|r.f.o.f.r.f.t.r.|r.f.o.f.r.f.o.t.|r...r.t.r.r.t.r.|r...r.f.r.r.t.f.|r.f.o.f.r.f.t.f.|r...r.t.r.r.t.r.|r.f.r.t.f...r.t.
 arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
@@ -2602,8 +2602,8 @@ drums  5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.26|5.4.6
 chords 53065364
 vary bass every 32 for 32 mode ornament seed 6247
 vary drums every 7 for 1 mode fill seed 6263
-section coast tps 6 key G mode mixolydian lead triangle 6 bass square 5 glide 140
-filter bass howl cut 280 res 9 env 6 dec 150 drive 2 key 6
+section coast tps 6 key G mode mixolydian lead triangle 6 bass saw 6 glide 140
+filter bass howl cut 320 res 7 env 6 dec 150 drive 5 key 4
 lead   ----------------|----------4.7.9.|a......~c.......|....a...--------|----------------|----------9.7.4.|6......~8.......|b.....a.8.6.----
 bass   r..r..--f..o..f.|r..r..--t...r...|r..r..--f..o..f.|r..r..--t...f...|r..r..--f..o..f.|r..r..--t...f.r.|r.....r.t.....r.|r...f...o...f.t.
 arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|2...............|2...............
@@ -2619,8 +2619,8 @@ order  main:8 open:8 main:8 coast:8
 // Low-Grav Crater (D lydian, 129 bpm), 16 bars: main floats the drive hook at half speed, climbs to the raised fourth and
 // makes one slow octave jump; hover plays the hook at its own speed, up where the air is thin.
 fn tune_crater() {
-    music(r"""tune crater tps 7 key D mode lydian lead triangle 6 bass saw 8 glide 200
-filter bass howl_late cut 150 res 9 env 1 dec 1200 drive 2
+    music(r"""tune crater tps 7 key D mode lydian lead triangle 6 bass saw 7 glide 200
+filter bass howl_late cut 220 res 7 env 3 dec 480 drive 5
 lead   7.....6.....4..~|8...........----|9.....8.....6..~|a...........----|b.......9...--4.|5......~c.......|....9...7...5..~|3.......1...----
 bass   r.....o.....f...|r.....o...f.....|r.....o.....f...|r.....o...t...--|r.....f...o.....|r.......o.......|r.....f.....t...|r.....o...f...--
 arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
@@ -2644,7 +2644,7 @@ order  main:8 hover:8
 // second and a tritone drop, answered by growls an octave down; surge puts long moaning slides over a galloping bass.
 fn tune_basalt() {
     music(r"""tune basalt tps 5 key F# mode phrygian lead saw 6 bass saw 4 glide 70
-filter bass howl cut 160 res 7 env 5 dec 110 drive 14
+filter bass howl cut 220 res 6 env 5 dec 130 drive 14
 lead   7..8..4~7.......|..--0.0.1...0...|8..9..5~8.......|..7...4.....----|7..8..4~7.......|..--a..~c.......|c..b..8~a.......|--0.0.1.0...----
 bass   r..r..r.o...--r.|r...r.r.f...r...|r..r..r.o...--r.|r.r.--r.f...r.t.|r..r..r.o...--r.|r.r.--r.o...f.t.|r..r..r.t...f...|r.r.r.f.r...----
 arp    2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|----------------
@@ -2653,7 +2653,7 @@ chords 00100310
 vary bass every 16 for 16 mode drift seed 6469
 vary drums every 7 for 1 mode fill seed 6449
 section surge tps 5 key F# mode phrygian lead saw 6 glide 110
-filter bass howl cut 160 res 7 env 6 dec 60 drive 14
+filter bass howl cut 230 res 6 env 6 dec 90 drive 14
 lead   b..........~c...|....b...8...----|9......~b......~|c.......8...----|a..........~c...|....b...9...----|8......~c......~|d...c.8.....----
 bass   r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rrf.rro.rrf.rr|r.rrf.rrt...f...|r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rro.rrf.rro.rr|r.rro.rrf.t.f...
 arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
@@ -2684,10 +2684,10 @@ fn sync_title_music() {
     g_mus_title_stg = want;
     if (want == STG_CRATER) {
         music_transpose(2, 3);
-        music_filter(1, 190, 3);
+        music_filter(1, 250, 4);
     } else if (want == STG_BASALT) {
         music_transpose(-2, 2);
-        music_filter(1, 340, 8);
+        music_filter(1, 380, 7);
     } else {
         music_transpose(0, -1);
         music_filter(1, -1, 0);
@@ -2704,22 +2704,22 @@ fn sync_bass_filter(stg: i64, spd: i64, now: bool) {
     let go: i64 = clamp_i64(spd, 0, 1600);
     let air: i64 = clamp_i64(g_air_frames, 0, 30);
     let push: i64 = (g_boosting || g_turbo_t > 0) ? 1 : 0;
-    let mut cut: i64 = 180 + go / 8 + air * 2 + push * 40;
-    let mut res: i64 = 9;
+    let mut cut: i64 = 230 + go / 8 + air * 2 + push * 40;
+    let mut res: i64 = 7;
     if (stg == STG_CRATER) {
         // one step of the tune is 840 units; 256 steps are the 16 bars of main and hover
         let tps: i64 = (g_mus_tps > 0) ? g_mus_tps : 7;
         g_mus_sweep = (g_mus_sweep + 840 / tps) % 215040;
         let half: i64 = (g_mus_sweep < 107520) ? g_mus_sweep : (215040 - g_mus_sweep);
         let x: i64 = half / 420;
-        cut = 150 + (x * x) / 290 + air * 2 + go / 40;
-        res = 9;
-    } else if (stg == STG_BASALT) {
-        cut = 140 + go / 14 + push * 30;
+        cut = 200 + (x * x) / 270 + air * 2 + go / 35;
         res = 7;
+    } else if (stg == STG_BASALT) {
+        cut = 200 + go / 12 + push * 35;
+        res = 6;
     }
     if (g_fuel <= 0) {
-        cut = 130;
+        cut = 140;
         res = 5;
     }
     if (now) { g_mus_bcut = cut * 16; } else { g_mus_bcut += cut - g_mus_bcut / 16; }
@@ -2750,7 +2750,7 @@ fn sync_dynamic_music() {
     let high_act: bool = g_boosting || g_turbo_t > 0 || spd >= 1100 || g_air_frames >= 22;
     let mid_act: bool = spd >= 480 || g_air_frames >= 8;
 
-    let want_arp: i64 = high_act ? 15 : (mid_act ? 10 : 5);
+    let want_arp: i64 = high_act ? 13 : (mid_act ? 8 : 4);
     if (want_arp != g_mus_arp) {
         g_mus_arp = want_arp;
         music_lane(2, want_arp);

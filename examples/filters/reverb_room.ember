@@ -1,0 +1,407 @@
+// reverb_room.ember -- "Room": a compact, @realtime-safe shared 4-line Hadamard FDN room reverb written in Ember
+// for Ember Pocket's music mix (docs/planning/plan_MUSIC_MIX.md, PR #108 S4).
+//
+// Conventions match examples/filters/*.ember:
+//   - f64 arithmetic for loop/filter math, only abs_f64 / exp_f64 / log_f64 (no extra WASM imports needed)
+//   - Fixed global delay rings (zero heap allocations, ember_aot-safe with zero rodata)
+//   - NaN/Inf/overflow sanitization on input and output, per-sample denormal flush (fl_flush)
+//   - 5 ms one-pole parameter smoothing to prevent zippering
+//   - Quality 0 (Eco / handheld RK3326): 4-line Hadamard FDN without allpass diffusers, mono wet sum
+//   - Quality 1 (Good / desktop & web): 4-line FDN + 2 series Schroeder allpass diffusers + stereo width
+//
+// Parameters (fixed IDs):
+//   0 Size         0.0..1.0     Room scale & decay feedback (default 0.45)
+//   1 Damp         0.0..1.0     HF damping lowpass inside the feedback loop (default 0.45)
+//   2 Mix          0.0..1.0     Dry/wet mix (default 0.25; use 1.0 on a parallel send bus)
+//   3 PreDelay     0.0..60.0 ms Pre-delay before wet onset (default 12.0 ms)
+//   4 LowCut       20..500 Hz   Input high-pass cutoff to keep sub-bass clean (default 120.0 Hz)
+//   5 Quality      0..1         0 = Eco (handheld), 1 = Good (with diffusers + stereo spread)
+//   6 Width        0.0..1.0     Stereo decorrelation width when channels >= 2 (default 0.7)
+//   7 Output       -24..12 dB   Output trim (default 0.0 dB)
+//   8 Bypass       0/1          Skips wet processing (dry pass-through)
+//
+// Stability: H_4 * 0.5 is orthogonal (unit norm); feedback gain g <= 0.88; per-line damping lowpass and input HPF
+// have gain <= 1.0 everywhere. Therefore the FDN spectral radius is strictly < 0.89 for every parameter setting.
+
+// ---- Fixed power-of-two delay buffers (f32 storage halves cache pressure on RK3326 A35; arithmetic runs in f64) ----
+// Total delay RAM: (4096*4 + 1024*2 + 4096) * 4 bytes = 90,112 bytes (~88 KiB).
+// At 48 kHz base delays are 1487, 1861, 2237, 2677 samples (mutually prime, ~31..56 ms) + allpasses 227, 347.
+global rv_d0: f32[4096] = [0.0; 4096];
+global rv_d1: f32[4096] = [0.0; 4096];
+global rv_d2: f32[4096] = [0.0; 4096];
+global rv_d3: f32[4096] = [0.0; 4096];
+global rv_ap0: f32[1024] = [0.0; 1024];
+global rv_ap1: f32[1024] = [0.0; 1024];
+global rv_pre: f32[4096] = [0.0; 4096];
+
+// Write pointers (integer indices kept as f64 for uniform state layout with examples/filters).
+global rv_wp: f64[7] = [0.0; 7];       // 0..3 FDN lines, 4..5 allpasses, 6 pre-delay
+// Filter states: 0..3 damping LP states, 4..5 input HPF (x1, y1), 6..7 wet DC blocker (L/R)
+global rv_st: f64[8] = [0.0; 8];
+// Smoothed parameters (0..8)
+global rv_sm: f64[9] = [0.0; 9];
+global rv_tgt: f64[9] = [0.0; 9];
+global rv_init: f64 = 0.0;
+global rv_tail: f64 = 48000.0;
+
+@realtime
+fn rv_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+@realtime
+fn rv_flush(x: f64) -> f64 {
+    if (abs_f64(x) < 1e-24) { return 0.0; }
+    return x;
+}
+
+@realtime
+fn rv_tanh(x: f64) -> f64 {
+    let ax: f64 = abs_f64(x);
+    if (ax >= 3.0) {
+        if (x > 0.0) { return 1.0; }
+        return -1.0;
+    }
+    let x2: f64 = x * x;
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+// Gentle feedback safety limiter: transparent below |x| = 2.0, softly capped at +/-4.0.
+@realtime
+fn rv_guard(x: f64) -> f64 {
+    if (!(abs_f64(x) < 1.0e18)) { return 0.0; }
+    if (abs_f64(x) <= 2.0) { return x; }
+    return 4.0 * rv_tanh(x * 0.25);
+}
+
+@realtime
+fn rv_reset_all() -> void {
+    let mut i: i64 = 0;
+    while (i < 4096) {
+        rv_d0[i] = 0.0f;
+        rv_d1[i] = 0.0f;
+        rv_d2[i] = 0.0f;
+        rv_d3[i] = 0.0f;
+        rv_pre[i] = 0.0f;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 1024) {
+        rv_ap0[i] = 0.0f;
+        rv_ap1[i] = 0.0f;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 7) { rv_wp[i] = 0.0; i = i + 1; }
+    i = 0;
+    while (i < 8) { rv_st[i] = 0.0; i = i + 1; }
+}
+
+@realtime
+fn rv_run(ctx: i64, frames: i64, wide: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut fs: f64 = audio_get_sample_rate(ctx) as f64;
+    if (fs < 8000.0) { fs = 48000.0; }
+    if (fs > 192000.0) { fs = 192000.0; }
+
+    let np: i64 = 9;
+    let mut k: i64 = 0;
+    while (k < np) {
+        rv_tgt[k] = audio_get_parameter(ctx, k) as f64;
+        k = k + 1;
+    }
+    if (rv_init == 0.0) {
+        k = 0;
+        while (k < np) { rv_sm[k] = rv_tgt[k]; k = k + 1; }
+        rv_reset_all();
+        rv_init = 1.0;
+    }
+
+    // 5 ms one-pole parameter smoother coefficient (computed once per block)
+    let sm_a: f64 = 1.0 - exp_f64(-1.0 / (0.005 * fs));
+    let scale: f64 = fs / 48000.0;
+
+    // Control-rate coefficients refreshed every 32 samples (and on frame 0 / param changes).
+    // Keeps per-sample inner loop free of libm exp_f64/log_f64 calls for RK3326 Cortex-A35 headroom.
+    let mut hp_c: f64 = 0.98;
+    let mut gout: f64 = 1.0;
+    let mut fb: f64 = 0.5;
+    let mut lp_a: f64 = 0.35;
+    let mut lp_b: f64 = 0.65;
+    let mut l0: i64 = 1487;
+    let mut l1: i64 = 1861;
+    let mut l2: i64 = 2237;
+    let mut l3: i64 = 2677;
+    let mut d_pre: i64 = 0;
+    let mut da0: i64 = 227;
+    let mut da1: i64 = 347;
+    let mut ctrl_left: i64 = 0;
+
+    let changes: i64 = audio_get_param_change_count(ctx);
+    let mut ci: i64 = 0;
+
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut need_ctrl: i64 = 0;
+        while (ci < changes && audio_get_param_change_offset(ctx, ci) <= i) {
+            let pid: i64 = audio_get_param_change_id(ctx, ci);
+            if (pid >= 0 && pid < np) {
+                rv_tgt[pid] = audio_get_param_change_value(ctx, ci) as f64;
+                need_ctrl = 1;
+            }
+            ci = ci + 1;
+        }
+
+        // Smooth continuous controls per sample (zero zippering)
+        rv_sm[0] = rv_flush(rv_sm[0] + (rv_clamp(rv_tgt[0], 0.0, 1.0) - rv_sm[0]) * sm_a);
+        rv_sm[1] = rv_flush(rv_sm[1] + (rv_clamp(rv_tgt[1], 0.0, 1.0) - rv_sm[1]) * sm_a);
+        rv_sm[2] = rv_flush(rv_sm[2] + (rv_clamp(rv_tgt[2], 0.0, 1.0) - rv_sm[2]) * sm_a);
+        rv_sm[3] = rv_flush(rv_sm[3] + (rv_clamp(rv_tgt[3], 0.0, 60.0) - rv_sm[3]) * sm_a);
+        rv_sm[4] = rv_flush(rv_sm[4] + (rv_clamp(rv_tgt[4], 20.0, 500.0) - rv_sm[4]) * sm_a);
+        rv_sm[6] = rv_flush(rv_sm[6] + (rv_clamp(rv_tgt[6], 0.0, 1.0) - rv_sm[6]) * sm_a);
+        rv_sm[7] = rv_flush(rv_sm[7] + (rv_clamp(rv_tgt[7], -24.0, 12.0) - rv_sm[7]) * sm_a);
+
+        let size: f64 = rv_sm[0];
+        let damp: f64 = rv_sm[1];
+        let mix: f64 = rv_sm[2];
+        let qual: i64 = (rv_clamp(rv_tgt[5], 0.0, 1.0) + 0.5) as i64;
+        let width: f64 = rv_sm[6];
+        let bypass: i64 = (rv_clamp(rv_tgt[8], 0.0, 1.0) + 0.5) as i64;
+
+        if (ctrl_left <= 0 || need_ctrl == 1) {
+            ctrl_left = 32;
+            hp_c = exp_f64(-6.283185307179586 * rv_sm[4] / fs);
+            gout = exp_f64(rv_sm[7] * 0.11512925464970229);
+            d_pre = (rv_sm[3] * 0.001 * fs + 0.5) as i64;
+            if (d_pre < 0) { d_pre = 0; }
+            if (d_pre > 4094) { d_pre = 4094; }
+            da0 = (227.0 * scale + 0.5) as i64;
+            da1 = (347.0 * scale + 0.5) as i64;
+            if (da0 < 8) { da0 = 8; }
+            if (da0 > 1022) { da0 = 1022; }
+            if (da1 < 8) { da1 = 8; }
+            if (da1 > 1022) { da1 = 1022; }
+            let sz_len: f64 = (0.55 + 0.45 * size) * scale;
+            l0 = (1487.0 * sz_len + 0.5) as i64;
+            l1 = (1861.0 * sz_len + 0.5) as i64;
+            l2 = (2237.0 * sz_len + 0.5) as i64;
+            l3 = (2677.0 * sz_len + 0.5) as i64;
+            if (l0 < 32) { l0 = 32; }
+            if (l0 > 4094) { l0 = 4094; }
+            if (l1 < 32) { l1 = 32; }
+            if (l1 > 4094) { l1 = 4094; }
+            if (l2 < 32) { l2 = 32; }
+            if (l2 > 4094) { l2 = 4094; }
+            if (l3 < 32) { l3 = 32; }
+            if (l3 > 4094) { l3 = 4094; }
+            fb = 0.25 + 0.63 * size;
+            lp_a = 0.05 + 0.73 * damp;
+            lp_b = 1.0 - lp_a;
+            let ln_fb: f64 = log_f64(fb);
+            if (ln_fb < -0.001) {
+                rv_tail = (-6.907755278982137 / ln_fb) * (l2 as f64);
+            }
+        }
+        ctrl_left = ctrl_left - 1;
+
+        // Read input (mono or stereo) and sanitize
+        let mut x0: f64 = 0.0;
+        let mut x1: f64 = 0.0;
+        if (channels >= 1) {
+            if (wide == 1) { x0 = audio_load_sample_f64(ctx, 0, i); } else { x0 = audio_load_sample(ctx, 0, i) as f64; }
+            if (!(abs_f64(x0) < 1.0e18)) { x0 = 0.0; }
+        }
+        if (channels >= 2) {
+            if (wide == 1) { x1 = audio_load_sample_f64(ctx, 1, i); } else { x1 = audio_load_sample(ctx, 1, i) as f64; }
+            if (!(abs_f64(x1) < 1.0e18)) { x1 = 0.0; }
+        } else {
+            x1 = x0;
+        }
+
+        if (bypass == 1) {
+            if (channels >= 1) {
+                let y0: f64 = rv_flush(x0) * gout;
+                if (wide == 1) { audio_store_sample_f64(ctx, 0, i, y0); } else { audio_store_sample(ctx, 0, i, y0 as f32); }
+            }
+            if (channels >= 2) {
+                let y1: f64 = rv_flush(x1) * gout;
+                if (wide == 1) { audio_store_sample_f64(ctx, 1, i, y1); } else { audio_store_sample(ctx, 1, i, y1 as f32); }
+            }
+            let mut ch_bp: i64 = 2;
+            while (ch_bp < channels && ch_bp < 8) {
+                let mut xb: f64 = 0.0;
+                if (wide == 1) { xb = audio_load_sample_f64(ctx, ch_bp, i); } else { xb = audio_load_sample(ctx, ch_bp, i) as f64; }
+                if (!(abs_f64(xb) < 1.0e18)) { xb = 0.0; }
+                let yb: f64 = rv_flush(xb) * gout;
+                if (wide == 1) { audio_store_sample_f64(ctx, ch_bp, i, yb); } else { audio_store_sample(ctx, ch_bp, i, yb as f32); }
+                ch_bp = ch_bp + 1;
+            }
+            i = i + 1;
+            continue;
+        }
+
+        // Input mono sum into shared reverb tank
+        let mono_in: f64 = 0.5 * (x0 + x1);
+
+        // One-pole input high-pass to prevent sub-bass mud (hp_c refreshed at control rate)
+        let hp_y: f64 = rv_flush(hp_c * (rv_st[5] + mono_in - rv_st[4]));
+        rv_st[4] = mono_in;
+        rv_st[5] = hp_y;
+
+        // Pre-delay ring (mask 4095)
+        let mut wp_pre: i64 = rv_wp[6] as i64;
+        rv_pre[wp_pre] = hp_y as f32;
+        let mut tap: f64 = rv_pre[(wp_pre - d_pre) & 4095] as f64;
+        wp_pre = (wp_pre + 1) & 4095;
+        rv_wp[6] = wp_pre as f64;
+
+        // Optional series Schroeder allpass diffusers (Quality 1 only)
+        if (qual == 1) {
+            let ap_g: f64 = 0.5;
+
+            let wp4: i64 = rv_wp[4] as i64;
+            let buf0: f64 = rv_ap0[(wp4 - da0) & 1023] as f64;
+            let v0: f64 = rv_flush(tap + ap_g * buf0);
+            tap = rv_flush(buf0 - ap_g * v0);
+            rv_ap0[wp4] = v0 as f32;
+            rv_wp[4] = ((wp4 + 1) & 1023) as f64;
+
+            let wp5: i64 = rv_wp[5] as i64;
+            let buf1: f64 = rv_ap1[(wp5 - da1) & 1023] as f64;
+            let v1: f64 = rv_flush(tap + ap_g * buf1);
+            tap = rv_flush(buf1 - ap_g * v1);
+            rv_ap1[wp5] = v1 as f32;
+            rv_wp[5] = ((wp5 + 1) & 1023) as f64;
+        }
+
+        let w0: i64 = rv_wp[0] as i64;
+        let w1: i64 = rv_wp[1] as i64;
+        let w2: i64 = rv_wp[2] as i64;
+        let w3: i64 = rv_wp[3] as i64;
+
+        let r0: f64 = rv_d0[(w0 - l0) & 4095] as f64;
+        let r1: f64 = rv_d1[(w1 - l1) & 4095] as f64;
+        let r2: f64 = rv_d2[(w2 - l2) & 4095] as f64;
+        let r3: f64 = rv_d3[(w3 - l3) & 4095] as f64;
+
+        // Per-line one-pole HF damping lowpass
+        let f0: f64 = rv_flush(lp_b * r0 + lp_a * rv_st[0]);
+        let f1: f64 = rv_flush(lp_b * r1 + lp_a * rv_st[1]);
+        let f2: f64 = rv_flush(lp_b * r2 + lp_a * rv_st[2]);
+        let f3: f64 = rv_flush(lp_b * r3 + lp_a * rv_st[3]);
+        rv_st[0] = f0;
+        rv_st[1] = f1;
+        rv_st[2] = f2;
+        rv_st[3] = f3;
+
+        // Orthogonal 4x4 Hadamard matrix H_4 / 2 (unit norm, zero energy blowup)
+        let s01: f64 = f0 + f1;
+        let d01: f64 = f0 - f1;
+        let s23: f64 = f2 + f3;
+        let d23: f64 = f2 - f3;
+        let h0: f64 = 0.5 * (s01 + s23);
+        let h1: f64 = 0.5 * (d01 + d23);
+        let h2: f64 = 0.5 * (s01 - s23);
+        let h3: f64 = 0.5 * (d01 - d23);
+
+        // Scaled input injection (+0.35 keeps peak wet gain near unity across typical signals)
+        let inj: f64 = tap * 0.35;
+        rv_d0[w0] = rv_guard(inj + fb * h0) as f32;
+        rv_d1[w1] = rv_guard(inj + fb * h1) as f32;
+        rv_d2[w2] = rv_guard(inj - fb * h2) as f32;
+        rv_d3[w3] = rv_guard(inj - fb * h3) as f32;
+
+        rv_wp[0] = ((w0 + 1) & 4095) as f64;
+        rv_wp[1] = ((w1 + 1) & 4095) as f64;
+        rv_wp[2] = ((w2 + 1) & 4095) as f64;
+        rv_wp[3] = ((w3 + 1) & 4095) as f64;
+
+        // Decorrelated wet taps
+        let wet_m: f64 = 0.25 * (r0 + r1 + r2 + r3);
+        let mut wet_l: f64 = wet_m;
+        let mut wet_r: f64 = wet_m;
+        if (qual == 1 && channels >= 2) {
+            let side: f64 = 0.25 * (r0 - r1 + r2 - r3) * width;
+            wet_l = wet_m + side;
+            wet_r = wet_m - side;
+        }
+
+        // One-pole safety check: if anything turned non-finite, reset entire tank
+        if (!(abs_f64(wet_l) < 1.0e18) || !(abs_f64(wet_r) < 1.0e18)) {
+            rv_reset_all();
+            wet_l = 0.0;
+            wet_r = 0.0;
+        }
+
+        let dry_g: f64 = 1.0 - mix;
+        if (channels >= 1) {
+            let out0: f64 = rv_flush(x0 * dry_g + wet_l * mix) * gout;
+            if (wide == 1) { audio_store_sample_f64(ctx, 0, i, out0); } else { audio_store_sample(ctx, 0, i, out0 as f32); }
+        }
+        if (channels >= 2) {
+            let out1: f64 = rv_flush(x1 * dry_g + wet_r * mix) * gout;
+            if (wide == 1) { audio_store_sample_f64(ctx, 1, i, out1); } else { audio_store_sample(ctx, 1, i, out1 as f32); }
+        }
+        let mut ch_ex: i64 = 2;
+        while (ch_ex < channels && ch_ex < 8) {
+            let mut xe: f64 = 0.0;
+            if (wide == 1) { xe = audio_load_sample_f64(ctx, ch_ex, i); } else { xe = audio_load_sample(ctx, ch_ex, i) as f64; }
+            if (!(abs_f64(xe) < 1.0e18)) { xe = 0.0; }
+            let ye: f64 = rv_flush(xe * dry_g + wet_m * mix) * gout;
+            if (wide == 1) { audio_store_sample_f64(ctx, ch_ex, i, ye); } else { audio_store_sample(ctx, ch_ex, i, ye as f32); }
+            ch_ex = ch_ex + 1;
+        }
+
+        i = i + 1;
+    }
+}
+
+@plugin("Room", "Ember", "1.0.0", "Fx|Reverb")
+@param(0, "Size", 0.0, 1.0, 0.45, "")
+@param(1, "Damp", 0.0, 1.0, 0.45, "")
+@param(2, "Mix", 0.0, 1.0, 0.25, "")
+@param(3, "PreDelay", 0.0, 60.0, 12.0, "ms")
+@param(4, "LowCut", 20.0, 500.0, 120.0, "Hz")
+@param(5, "Quality", 0.0, 1.0, 1.0, "")
+@param(6, "Width", 0.0, 1.0, 0.7, "")
+@param(7, "Output", -24.0, 12.0, 0.0, "dB")
+@param(8, "Bypass", 0.0, 1.0, 0.0, "")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void { rv_run(ctx, frames, 0); }
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void { rv_run(ctx, frames, 1); }
+
+fn get_latency() -> i64 { return 0; }
+fn get_tail() -> i64 { return rv_tail as i64; }
+
+// Compact state blob: metadata + smoothers + filter states (delay rings clear cleanly on load to keep presets small).
+fn save_state() -> i64 {
+    let n: i64 = 22;
+    let buf: i64 = audio_state_buffer(n * 8);
+    if (buf == 0) { return 0; }
+    store_f64(buf, 0, 1381384274.0);   // "RVBR" magic
+    store_f64(buf, 1, 1.0);            // layout version
+    store_f64(buf, 2, rv_init);
+    store_f64(buf, 3, rv_tail);
+    let mut i: i64 = 0;
+    while (i < 9) { store_f64(buf, 4 + i, rv_sm[i]); i = i + 1; }
+    i = 0;
+    while (i < 8) { store_f64(buf, 13 + i, rv_st[i]); i = i + 1; }
+    store_f64(buf, 21, 0.0);
+    return audio_state_commit();
+}
+
+fn load_state(ptr: i64, len: i64) -> void {
+    if (ptr == 0 || len != 176) { return; }
+    if (load_f64(ptr, 0) != 1381384274.0 || load_f64(ptr, 1) != 1.0) { return; }
+    rv_init = load_f64(ptr, 2);
+    rv_tail = load_f64(ptr, 3);
+    let mut i: i64 = 0;
+    while (i < 9) { rv_sm[i] = load_f64(ptr, 4 + i); i = i + 1; }
+    i = 0;
+    while (i < 8) { rv_st[i] = load_f64(ptr, 13 + i); i = i + 1; }
+    rv_reset_all();
+}
