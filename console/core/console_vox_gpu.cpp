@@ -315,7 +315,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                         if (s >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
                         if (up) { y++; tt = (float(y) - fy) * iy; s = 3; if (float(y) >= hc) break; }
                         else { tt = (float(y) - fy) * iy; y--; s = 0; if (y < 0) break; }
-                        if (tt >= tn) break;
+                        if (tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
                     }
                 }
                 if (tn >= te || tn > far) break;

@@ -359,6 +359,56 @@ void room_tests() {
   std::printf("  rooms: %ld rays from inside sealed rooms, %ld left\n", rays, leaks);
 }
 
+// ---- the roofed corridor of the game's start place: eye at a half block, looking along z; rays within a few ulps of every wall/roof edge tie ----
+void corridor_tests() {
+  long rays = 0, leaks = 0, shown = 0;
+  auto B3 = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+  ok(vox::new_world(128, 40, 128, &U) > 0, "a corridor world");
+  block_setup();
+  vox::box(B3(0, 0, 0), B3(127, 16, 127), 2, -1, &U, &B);
+  vox::box(B3(58, 17, 69), B3(58, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(63, 17, 69), B3(63, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(59, 20, 69), B3(62, 20, 79), 4, -1, &U, &B);
+  vox::box(B3(58, 17, 79), B3(63, 20, 79), 1, -1, &U, &B);   // the far end is shut
+  relight_all();
+  for (int ey = 0; ey < 3; ++ey) {
+    const float fx = 60.5f, fy = 18.5f - 0.5f * float(ey), fz = 68.5f + float(ey);
+    for (int a = 1; a <= 24; ++a)
+      for (int b = 1; b <= 24; ++b)
+        for (int sx = -1; sx <= 1; sx += 2)
+          for (int ulps = -3; ulps <= 3; ++ulps) {
+            float dx = sx * float(a) * 0.05f, dy = float(b) * 0.05f - 0.4f, dz = 1.0f;
+            for (int u = 0; u < std::abs(ulps); ++u) dx = std::nextafter(dx, ulps < 0 ? -1e9f : 1e9f);
+            const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+            dx /= l; dy /= l; dz /= l;
+            vox::WalkHit h;
+            vox::walk(fx, fy, fz, dx, dy, dz, 90.0f, &h);
+            ++rays;
+            if (h.id == 0) { ++leaks; if (++shown <= 4) std::fprintf(stderr, "corridor: ray (%g %g %g) dir (%.9g %.9g %.9g) left\n", fx, fy, fz, dx, dy, dz); }
+          }
+  }
+  {   // the game's own pixel rays: the start pose, yaw 0 pitch 0, every pixel of the 160 x 144 picture, over a few focal lengths
+    const float focals[] = {60, 64, 70, 72, 80, 90, 96, 100, 110, 120, 128};
+    for (float eyey : {17.5f, 18.0f, 18.5f, 19.0f, 19.5f})
+    for (float foc : focals) {
+      long fl = 0;
+      const float z = 2.0f / foc;
+      for (int py = 0; py < 144; ++py)
+        for (int px = 0; px < 160; ++px) {
+          float dx = (float(px) + 0.5f - 80.0f) * z, dy = (71.5f - float(py)) * z, dz = 1.0f;
+          const float l = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l;
+          vox::WalkHit h;
+          vox::walk(60.5f, eyey, 68.5f, dx, dy, dz, 90.0f, &h);
+          ++rays;
+          if (h.id == 0 && !(dz < 0.5f)) { ++fl; if (shown++ < 4) std::fprintf(stderr, "pixel %d %d focal %g leaves\n", px, py, foc); }
+        }
+      std::fprintf(stderr, "eye %g focal %g: %ld pixels leave\n", eyey, foc, fl);
+      leaks += fl;
+    }
+  }
+  ok(leaks == 0, "no ray into the roofed corridor leaves it (" + std::to_string(leaks) + " of " + std::to_string(rays) + ")");
+}
+
 void island_tests(const std::string& repo) {
   if (repo.empty()) { std::printf("  (no --repo: the island is skipped)\n"); return; }
   ok(load_island(repo), "Cairnlight's island is made");
@@ -733,6 +783,7 @@ int main(int argc, char** argv) {
   packing_test();
   walk_tests(repo);
   room_tests();
+  corridor_tests();
   island_tests(repo);
   light_tests();
   map_tests();
