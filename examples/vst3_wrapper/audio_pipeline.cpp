@@ -5,7 +5,13 @@
 #include "binding_builder.hpp"
 #include "codegen.hpp"
 #include "engine.hpp"
+#include "ember_pass.hpp"
+#include "ember_pass_pipeline.hpp"
+#include "ember_pass_registry.hpp"
 #include "ext_math.hpp"
+#include "ext_opt.hpp"
+#include "thin_ir.hpp"
+#include "thin_lower.hpp"
 #include "lexer.hpp"
 #include "lifecycle.hpp"
 
@@ -21,6 +27,53 @@
 #include <sstream>
 
 namespace EmberVst3 {
+
+// The recipe the plugin ships with: passes that never change a float result (no reassociation, no fusing, no reordering of
+// float operations). The audio ABI is one module compiled at once, so `inline` may take any function of it.
+static const char* kAudioPassRecipe =
+    "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole";
+
+bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
+
+AudioJitOptions& audio_jit_options() {
+    // The built-in default is the full audio recipe. The environment variable EMBER_AUDIO_JIT (same words as filter_bench --opts; "none" turns it all off) overrides it, so any
+    // tool built on the wrapper (filter_lab, the VST plugin) can be run with or without the audio-path work.
+    static AudioJitOptions o = [] {
+        AudioJitOptions v;
+        std::string err;
+        const char* env = std::getenv("EMBER_AUDIO_JIT");
+        if (!parse_audio_jit_options(env && *env ? env : "default", v, err)) v = AudioJitOptions{};
+        return v;
+    }();
+    return o;
+}
+
+bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err) {
+    out = AudioJitOptions{};
+    if (spec == "none" || spec.empty()) return true;
+    std::string rest = spec;
+    if (spec == "default") rest = "passes,regalloc,inline,samples,forward,operands,cmpbr,index,layout,framesp";
+    std::size_t pos = 0;
+    while (pos <= rest.size()) {
+        std::size_t c = rest.find(',', pos);
+        if (c == std::string::npos) c = rest.size();
+        const std::string w = rest.substr(pos, c - pos);
+        if (w == "passes") out.passes = kAudioPassRecipe;
+        else if (w.rfind("p:", 0) == 0) out.passes += (out.passes.empty() ? "" : ",") + w.substr(2);   // an explicit pass, in order
+        else if (w == "regalloc") out.regalloc = true;
+        else if (w == "inline") out.inline_static = true;
+        else if (w == "samples") out.codegen.inline_samples = true;
+        else if (w == "forward") out.codegen.forward = true;
+        else if (w == "operands") out.codegen.operands = true;
+        else if (w == "cmpbr") out.codegen.cmp_branch = true;
+        else if (w == "index") out.codegen.index = true;
+        else if (w == "layout") out.codegen.layout = true;
+        else if (w == "framesp") out.codegen.frame_sp = true;
+        else if (!w.empty()) { err = "unknown audio JIT option '" + w + "'"; return false; }
+        pos = c + 1;
+    }
+    return true;
+}
 
 namespace {
 
@@ -357,6 +410,39 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
     fnAllowlist = ember::build_fn_allowlist(slots, static_cast<int>(slots.size()));
     context.fn_allowlist_base = reinterpret_cast<std::int64_t>(fnAllowlist.data());
     context.fn_slot_count = static_cast<std::int64_t>(slots.size());
+
+    const AudioJitOptions jit = audio_jit_options();
+    ember::EmberPassRegistry passRegistry;
+    ember::EmberPassManager passManager;
+    if (!jit.passes.empty()) {
+        ember::ext_opt::register_passes(passRegistry);
+        std::string passError;
+        if (!ember::build_pipeline_from_string(jit.passes, passRegistry, passManager, &passError)) {
+            error = "audio JIT pass recipe: " + passError;
+            return false;
+        }
+        context.pass_manager = &passManager;
+        context.enable_ir_backend = true;
+        if (jit.inline_static) {
+            context.inline_funcs = &program.funcs;
+            context.inline_assume_static_module = true;
+        }
+    }
+    context.enable_regalloc = jit.regalloc;
+    context.audio = jit.codegen;
+
+    if (!jit.dump_ir_dir.empty()) {
+        for (auto& fn : program.funcs) {
+            ember::ThinFunction thf = ember::lower_function(fn, context);
+            ember::EmberAnalysisManager am;
+            if (context.pass_manager) context.pass_manager->run(thf, am);
+            if (std::FILE* fh = std::fopen((jit.dump_ir_dir + "/" + fn.name + ".ir").c_str(), "w")) {
+                const std::string text = ember::dump(thf);
+                std::fwrite(text.data(), 1, text.size(), fh);
+                std::fclose(fh);
+            }
+        }
+    }
 
     functions.reserve(program.funcs.size());
     for (auto& fn : program.funcs) {

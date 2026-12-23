@@ -188,7 +188,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
 
   ready_ = true;
   lut_.assign(kLutBytes, 0);
-  if (have_look_) upload_lut();
+  if (have_look_) upload_lut(nullptr);
   info_.init_gl_error = g_.GetError();
   return true;
 }
@@ -220,23 +220,25 @@ void DisplayGl::destroy() {
   ready_ = false;
 }
 
-void DisplayGl::upload_lut() {
+void DisplayGl::upload_lut(const uint8_t* lut) {
   if (!ready_) return;
-  build_lut(pal_, P_, floor_, lut_.data());
+  if (lut) std::memcpy(lut_.data(), lut, kLutBytes);
+  else build_lut(pal_, P_, floor_, lut_.data(), glow_);
   bind(kTexUnitIdx, t_lut_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
 }
 
-void DisplayGl::set_palette(const uint8_t pal64[64]) {
+void DisplayGl::set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild) {
   std::memcpy(pal_, pal64, 64);
-  if (have_look_) upload_lut();
+  std::memcpy(glow_, glow32 ? glow32 : kDefaultGlow, 32);
+  if (have_look_ && rebuild) upload_lut(nullptr);
 }
 
-void DisplayGl::set_look(const PresetDef& P_eff, int floor) {
+void DisplayGl::set_look(const PresetDef& P_eff, int floor, const uint8_t* lut) {
   P_ = P_eff;
   floor_ = floor;
   have_look_ = true;
-  upload_lut();
+  upload_lut(lut);
 }
 
 bool DisplayGl::ensure_composite(int s) {

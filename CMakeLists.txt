@@ -368,6 +368,7 @@ set(EMBER_FRONTEND_SOURCES
 list(APPEND EMBER_FRONTEND_SOURCES
     src/thin_emit.cpp
     src/thin_emit_arm64.cpp
+    src/thin_emit_wasm.cpp
     src/module_build.cpp
     src/keyed_hot_reload.cpp
     src/aapcs64_classify.cpp
@@ -413,6 +414,11 @@ ember_add_extension(mat       extensions/mat/ext_mat.cpp)
 ember_add_extension(string   extensions/string/ext_string.cpp)
 ember_add_extension(array    extensions/array/ext_array.cpp)
 ember_add_extension(math     extensions/math/ext_math.cpp)
+# lerp_f64/lerp_f32 are `a + (b - a) * t`: no backend fuses it, so the host build must not either (GCC on AArch64
+# contracts to fmadd by default). The conformance suite (tests/backend_conf) compares the results bit for bit.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/thin_interp.cpp
+    PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>")
 ember_add_extension(map      extensions/map/ext_map.cpp)
 # c1 GC trace-callback integration: the array / map / vec / string host-store
 # extensions register idempotent trace callbacks + invoke the write-barrier
@@ -513,7 +519,7 @@ option(EMBER_BUILD_VST3 "Build the Ember VST3 audio plugin wrapper" ON)
 set(EMBER_VST3_SDK_DIR "" CACHE PATH "Optional path to external Steinberg VST3 SDK")
 if(EMBER_BUILD_VST3)
     # Static libs linked into the .vst3 shared library module must be PIC on POSIX.
-    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math
+    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
         PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(EMBER_VST3_SDK_DIR AND EXISTS "${EMBER_VST3_SDK_DIR}/CMakeLists.txt")
         set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -818,7 +824,7 @@ else()
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
         ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
-    target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+    target_link_libraries(vst_dsp_harness PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
 endif()
 add_test(NAME vst_dsp_harness COMMAND vst_dsp_harness
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/gain_plugin.ember
@@ -834,6 +840,9 @@ if(EMBER_FILTER_LAB)
         tools/filter_lab/main.cpp tools/filter_lab/dsp.cpp tools/filter_lab/checks.cpp
         tools/filter_lab/spec.cpp tools/filter_lab/report.cpp tools/filter_lab/selftest.cpp
         tools/filter_lab/models_circuits.cpp tools/filter_lab/render.cpp tools/filter_lab/ref_ode.cpp)
+    if(EMBER_GLIBC_COMPAT)   # old-glibc aarch64 build: the shims for the static libstdc++ (see the toolchain file)
+        target_sources(filter_lab PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
     target_include_directories(filter_lab PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/filter_lab
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
@@ -845,7 +854,7 @@ if(EMBER_FILTER_LAB)
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
-        target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math)
+        target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
     endif()
     set(FILTER_LAB_TIMEOUT 300)
     if(CMAKE_CROSSCOMPILING_EMULATOR)
@@ -867,6 +876,39 @@ if(EMBER_FILTER_LAB)
     endforeach()
     if(UNIX)
         add_test(NAME filter_scripts_assembled COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/examples/filters/assemble.sh check)
+    endif()
+endif()
+
+# filter_ref: the native reference of the wasm filter comparison (tests/backend_conf/filter_ref.cpp; docs/planning/plan_WASM_BACKEND.md section 8.2).
+if(EMBER_FILTER_LAB AND UNIX AND NOT APPLE)
+    add_executable(filter_ref tests/backend_conf/filter_ref.cpp)
+    target_include_directories(filter_ref PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    if(TARGET ember_vst3_processor)
+        target_link_libraries(filter_ref PRIVATE ember_vst3_processor ember_wasm_build ${CMAKE_DL_LIBS})
+    else()
+        target_sources(filter_ref PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+        target_include_directories(filter_ref PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+        target_link_libraries(filter_ref PRIVATE ember_wasm_build ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt ${CMAKE_DL_LIBS})
+    endif()
+endif()
+
+# filter_bench: CPU cost of the Ember filters, measured through the wrapper's own compile path (tools/filter_bench/main.cpp).
+if(EMBER_FILTER_LAB)
+    add_executable(filter_bench tools/filter_bench/main.cpp)
+    if(EMBER_GLIBC_COMPAT)   # old-glibc aarch64 build: the shims for the static libstdc++ (see the toolchain file)
+        target_sources(filter_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
+    target_include_directories(filter_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/vst3_wrapper)
+    if(TARGET ember_vst3_processor)
+        target_link_libraries(filter_bench PRIVATE ember_vst3_processor)
+    else()
+        target_sources(filter_bench PRIVATE examples/vst3_wrapper/audio_pipeline.cpp)
+        target_include_directories(filter_bench PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+            ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
+        target_link_libraries(filter_bench PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
     endif()
 endif()
 
@@ -1305,8 +1347,38 @@ set_tests_properties(lang_suite PROPERTIES TIMEOUT 1500)
 # resolves `import "path";` inlining, compiles, calls the entry fn (default
 # main), and exits with the i64 return code (or 0 for void). No prism linkage:
 # no VFS, no backends, no proc/shader api, no pak/assets, no print natives.
+# Script source to WebAssembly (docs/planning/plan_WASM_BACKEND.md): the emitter itself is in ember_frontend
+# (src/thin_emit_wasm.cpp); this library adds the source-to-module recipe, which needs the audio, math and opt extensions.
+add_library(ember_wasm_build STATIC src/wasm_build.cpp)
+target_link_libraries(ember_wasm_build PUBLIC ember_frontend ember_import ember_ext_audio ember_ext_math ember_ext_opt)
+
+# The backend conformance suite (tests/backend_conf, docs/planning/plan_WASM_BACKEND.md section 8): one runner that executes a
+# script on the interpreter and the host's JIT and writes the wasm module for the same IR; a node driver compares everything.
+# The runners and their tests are POSIX only (the suite is a shell script over node), so the Windows job does not build them.
+if(UNIX)
+    add_executable(backend_conf_runner tests/backend_conf/backend_conf_runner.cpp)
+    target_link_libraries(backend_conf_runner PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+    # The same runner built against a copy of the emitter with deliberate faults (the 12 mutants of the plan, section 8.3).
+    # The mutated objects come first on the link line, so they replace the emitter archived in ember_frontend.
+    add_library(ember_wasm_mutant_objs OBJECT src/thin_emit_wasm.cpp src/wasm_build.cpp)
+    target_compile_definitions(ember_wasm_mutant_objs PRIVATE EMBER_WASM_MUTANTS=1)
+    target_include_directories(ember_wasm_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio
+        ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math ${CMAKE_CURRENT_SOURCE_DIR}/extensions/opt)
+    add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
+    target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+    # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
+    foreach(mode corpus controls mutants filters)
+        add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "backend_conf")
+    endforeach()
+endif()
+
 add_executable(ember_cli examples/ember_cli.cpp)
-target_link_libraries(ember_cli PRIVATE
+target_link_libraries(ember_cli PRIVATE ember_wasm_build
     ember ember_frontend ember_import
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math
@@ -1500,6 +1572,7 @@ function(ember_passes_case name file expected spec)
     set_tests_properties(ember_passes_fix_${name} PROPERTIES TIMEOUT 60)
 endfunction()
 # x86tw (F71): for-each / match / defer nested in try/catch under --passes.
+ember_passes_case(ssa_dropped_slot_loop_phi valid_fix_ssa_dropped_slot_loop_phi.ember 42 ssa)
 ember_passes_case(x86tw_try_nested valid_fix_x86tw_try_nested_constructs.ember 42 cse)
 ember_passes_case(x86tw_handle_calls valid_fix_x86tw_handle_calls.ember 42 cse)
 # x86ir (F2/F30/F31/F40/F41/F72/F114/F116): emit_x64 + run_regalloc.
@@ -3383,7 +3456,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

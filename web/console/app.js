@@ -573,6 +573,49 @@
   // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
   // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
   // and page visibility. Returns the ticks run.
+  // The cart's 16 colours (plan_CART_PALETTES 3.1). ec_palette_glow is feature-tested: an old cached module has none and gets the
+  // console palette's glow. A new build id or a frame counter that went back means a cold start (launch, Reset, reboot, return to
+  // the launcher): the colours then snap instead of fading in with Calm on.
+  let palBuild = -1, palReset = -1, palFrame = 0;
+  function glowBytes() { return M && typeof M._ec_palette_glow === 'function' ? M.HEAPU8.slice(M._ec_palette_glow(), M._ec_palette_glow() + 32) : null; }
+  // The console's 16 colours (RGB), and what the page does while a game shows others: the swatches of the sprite and tilemap editors, the
+  // docs' palette widget and the colour chips use .pal-N / .sw-N, which read --pal-N (and --palfg-N, the text on it) from the page root.
+  const CONSOLE_RGB = [0x0b0e14, 0x151b27, 0x212a3a, 0x323e53, 0x4b5a70, 0x71819a, 0xa5b2c4, 0xdde5ee, 0x3e1316, 0x8e1d19, 0xd4401c, 0xf47b1b,
+    0xffb53d, 0xffe38b, 0xfff8e7, 0x4b9bc9];
+  let palShownKey = '', palIsConsole = true;
+  function shownRgb() {
+    if (!M || typeof M._ec_palette_rgba !== 'function') return null;
+    const p = M._ec_palette_rgba(), o = [];
+    for (let i = 0; i < 16; i++) o.push((M.HEAPU8[p + i * 4] << 16) | (M.HEAPU8[p + i * 4 + 1] << 8) | M.HEAPU8[p + i * 4 + 2]);
+    return o;
+  }
+  function paletteIsConsole() { const c = shownRgb(); return !c || c.every(function (v, i) { return v === CONSOLE_RGB[i]; }); }
+  function applyPaletteVars() {
+    const c = shownRgb();
+    if (!c) return;
+    const key = c.join(',');
+    if (key === palShownKey) return;
+    palShownKey = key; palIsConsole = c.every(function (v, i) { return v === CONSOLE_RGB[i]; });
+    const st = document.documentElement.style;
+    for (let i = 0; i < 16; i++) {
+      if (palIsConsole) { st.removeProperty('--pal-' + i); st.removeProperty('--palfg-' + i); continue; }
+      const r = c[i] >> 16, g = (c[i] >> 8) & 255, b = c[i] & 255;
+      st.setProperty('--pal-' + i, 'rgb(' + r + ',' + g + ',' + b + ')');
+      st.setProperty('--palfg-' + i, (r * 299 + g * 587 + b * 114) / 1000 > 140 ? 'rgba(0,0,0,.8)' : 'rgba(255,255,255,.85)');
+    }
+    try { if (window.EP && EP.SpriteUI && EP.SpriteUI.refreshPalette) EP.SpriteUI.refreshPalette(); } catch (e) { /* the panel is not built */ }
+    try { const tm = tilemapHook && tilemapHook.ui(); if (tm && tm.refreshPalette) tm.refreshPalette(); } catch (e) { /* the panel is not built */ }
+    try { if (docsUi && docsUi.refreshPalette) docsUi.refreshPalette(); } catch (e) { /* the panel is not built */ }
+  }
+  function syncPalette() {
+    if (!M || !renderer || typeof M._ec_palette_rgba !== 'function') return;
+    applyPaletteVars();
+    const p = M._ec_palette_rgba();
+    const bid = M._ec_stat(10), rn = M._ec_stat(9), fr = M._ec_stat(0);
+    const snap = bid !== palBuild || rn !== palReset || fr < palFrame;
+    palBuild = bid; palReset = rn; palFrame = fr;
+    renderer.syncPalette(M.HEAPU8.subarray(p, p + 64), glowBytes(), snap);
+  }
   function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
   function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
     const ax = axes || [0, 0, 0, 0];
@@ -1643,7 +1686,8 @@
     };
     const fresh = async function () {
       M = await factory();
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       writeSaves(cartId);
       noteSavesLoaded();
       M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1);
@@ -2097,6 +2141,7 @@
     if (steps === 4) acc = 0;
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
+      safe(syncPalette);                             // the cart's own 16 colours: marks the frame, the draw below shows them
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }, M); });
       if (d0 !== ABORT) updateBlChip(d, now);
@@ -2165,7 +2210,18 @@
   function palette() {                               // the raw 16 colours (RGBA bytes) once a module is loaded, else rgba is null
     let rgba = null;
     try { if (M && M._ec_palette_rgba) { const p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } } catch (e) { rgba = null; }
-    return { rgba: rgba, names: PALETTE_NAMES.slice() };
+    let names = PALETTE_NAMES.slice();
+    const own = !!rgba && !paletteIsConsole();
+    if (own) {               // the game shows colours of its own: its names for them (from its palette text), else the hex
+      const text = Object.keys(session.texts).map(function (k) { return k === session.active && editor ? editor.getValue() : session.texts[k]; }).join('\n');
+      const given = EP.Lex && EP.Lex.paletteNames ? EP.Lex.paletteNames(text) : {};
+      names = [];
+      for (let i = 0; i < 16; i++) {
+        const hex = [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]].map(function (v) { return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+        names.push(given[hex] || hex);
+      }
+    }
+    return { rgba: rgba, names: names, own: own };
   }
   // ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----
   function installMusicHook(env) {
@@ -3356,6 +3412,7 @@
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
         getProject: function () { return currentProject(); },
         getScreenCanvas: function () { return $('screen'); },
+        paletteIsConsole: function () { return paletteIsConsole(); },
         getCartMeta: function () {
           const c = cartById(cartId);
           return { id: cartId, title: c ? c.title : cartId };
@@ -3411,7 +3468,8 @@
     }
     if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
     const rv = safe(function () {
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       carts = [];
       const n = M._ec_cart_count();
       for (let i = 0; i < n; i++) {

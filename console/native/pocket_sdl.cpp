@@ -406,8 +406,8 @@ class ModelSink : public ember::display::Sink {
 public:
     ember::display::DisplayGl* dg = nullptr;
     bool drew = false;
-    void set_palette(const uint8_t pal64[64]) override { if (dg) dg->set_palette(pal64); }
-    void set_look(const ember::display::PresetDef& p, int floor) override { if (dg) dg->set_look(p, floor); }
+    void set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild) override { if (dg) dg->set_palette(pal64, glow32, rebuild); }
+    void set_look(const ember::display::PresetDef& p, int floor, const uint8_t* lut) override { if (dg) dg->set_look(p, floor, lut); }
     void draw(const ember::display::DrawState& st, const uint8_t* fb, const uint8_t* plane) override {
         if (dg) dg->draw(st, fb, plane);
         drew = true;
@@ -529,14 +529,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::display::ScreenModel model(msink);
     model.set_screen(opt.look);
     model.set_calm(opt.calm);
-    uint8_t last_pal[64] = {};
-    bool pal_valid = false;
-    auto sync_palette = [&]() {
+    // The cart's own 16 colours and their glow (ec_palette_rgba / ec_palette_glow), read each frame just before the model's
+    // draw(). The model only marks the frame; the draw that follows shows it (no second draw). A new build, a Reset or a frame
+    // counter that went back is a cold start (launch, return to the launcher): the colours snap instead of fading with Calm.
+    int pal_build = -1, pal_reset = -1, pal_frame = 0;
+    auto sync_palette = [&](bool force_snap = false) {
         const uint8_t* p = ec_palette_rgba();
-        if (!p || (pal_valid && std::memcmp(last_pal, p, 64) == 0)) return;
-        std::memcpy(last_pal, p, 64);
-        pal_valid = true;
-        model.set_palette(p);
+        if (!p) return;
+        const int bid = ec_stat(10), rn = ec_stat(9), fr = ec_stat(0);
+        const bool snap = force_snap || bid != pal_build || rn != pal_reset || fr < pal_frame;
+        pal_build = bid; pal_reset = rn; pal_frame = fr;
+        model.sync_palette(p, ec_palette_glow(), snap);
     };
     sync_palette();
     if (use_gl && !opt.quiet) {
@@ -1343,7 +1346,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const char* renderer_name = "unknown";
             if (use_gl) {
                 // The final state through the real shaders: draw it again, present without a swap, read the back buffer.
-                sync_palette();
+                sync_palette(true);
                 if (const uint8_t* fbp = ec_framebuffer()) {
                     const uint8_t* d = ec_display();
                     model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);

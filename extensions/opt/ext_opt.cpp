@@ -5029,6 +5029,52 @@ EmberPreserved PeepholePass::run(ThinFunction& f, EmberAnalysisManager&) {
 // BranchFoldingPass: identical conditional targets become an unconditional Jmp
 // ═══════════════════════════════════════════════════════════════════════════
 
+EmberPreserved BoolBranchPass::run(ThinFunction& f, EmberAnalysisManager&) {
+    // reads of each VReg anywhere (operands, call arguments, terminators; CopyBytes reads its dst)
+    std::unordered_map<VReg, int> reads;
+    for (const auto& blk : f.blocks) {
+        for (const auto& in : blk.instrs) {
+            if (in.src1) ++reads[in.src1];
+            if (in.src2) ++reads[in.src2];
+            for (VReg a : in.args) if (a) ++reads[a];
+            if (in.op == ThinOp::CopyBytes && in.dst) ++reads[in.dst];
+        }
+        if (blk.term.cond) ++reads[blk.term.cond];
+        if (blk.term.ret) ++reads[blk.term.ret];
+    }
+    // VRegs with exactly one definition in the function, that definition being the integer/bool constant 0
+    std::unordered_map<VReg, int> defs;
+    std::unordered_map<VReg, bool> is_zero;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (in.dst == 0) continue;
+            ++defs[in.dst];
+            is_zero[in.dst] = (in.op == ThinOp::ConstInt || in.op == ThinOp::ConstBool) && in.imm.i == 0;
+            if (defines_pair(in)) defs[in.dst + 1] += 2;     // a pair's second word: never a constant
+        }
+    auto zero_vreg = [&](VReg v) { return v != 0 && defs[v] == 1 && is_zero[v]; };
+    bool changed = false;
+    for (auto& blk : f.blocks) {
+        if (blk.term.kind != TermKind::Branch || blk.instrs.empty()) continue;
+        ThinInstr& cmp = blk.instrs.back();
+        if (cmp.op != ThinOp::Cmp || cmp.dst == 0 || cmp.dst != blk.term.cond || reads[cmp.dst] != 1) continue;
+        if (cmp.meta.cmp != 0 && cmp.meta.cmp != 1) continue;                 // == or !=
+        if (cmp.meta.is_f32 != 0 || (cmp.meta.type && cmp.meta.type->is_float())) continue;
+        const bool rhs_zero = cmp.src2 == 0 ? cmp.imm.i == 0 : zero_vreg(cmp.src2);
+        if (!rhs_zero || cmp.src1 == 0 || cmp.src1 == cmp.dst) continue;
+        if (defines_pair(cmp)) continue;
+        // x must not be a float or a pair, and its defining type must be a scalar int/bool: use the operand's own width
+        // (the emitter normalizes a narrow value when it loads it, for the branch exactly as for the compare)
+        if (defs[cmp.src1] == 0) { /* a parameter or an undefined name: still a plain read */ }
+        const VReg x = cmp.src1;
+        blk.term.cond = x;
+        if (cmp.meta.cmp == 0) std::swap(blk.term.target, blk.term.false_target);   // n = (x == 0): true when x is zero
+        blk.instrs.pop_back();                                                      // the compare is dead
+        changed = true;
+    }
+    return changed ? EmberPreserved::none() : EmberPreserved::all();
+}
+
 EmberPreserved BranchFoldingPass::run(ThinFunction& f,
                                        EmberAnalysisManager&) {
     bool changed = false;
@@ -5215,6 +5261,7 @@ void register_passes(EmberPassRegistry& reg) {
     reg.add<DeadSpillElimPass>("spill_elim");
     reg.add<PeepholePass>("peephole");
     reg.add<BranchFoldingPass>("branch_folding");
+    reg.add<BoolBranchPass>("boolbranch");
     reg.add<TailCallPass>("tailcall");
     reg.add<TailCallOptPass>("tco");
     reg.add<SSAPromotePass>("ssa");

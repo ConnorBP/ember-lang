@@ -15,6 +15,7 @@
 import "constants.ember";
 import "cosmetics.ember";
 import "stages.ember";
+import "upgrades.ember";
 import "garage.ember";
 import "hud.ember";
 import "terrain.ember";
@@ -30,6 +31,10 @@ fn reset_run(consume_gear: bool) {
     g_dist_m = 0;
     g_last_mile_m = 0;
     g_coins = 0;
+    g_pay_tenths = 0;
+    g_spool = 0;
+    g_mult_prev = 10;
+    g_mult_flash = 0;
     g_flips = 0;
     g_score = 0;
     g_new_best = false;

@@ -35,6 +35,21 @@ function check(ok, msg) {
   }
 }
 
+// The publish page's launcher preview (plan_CART_PALETTES 2.3): the nearest console colour, as console_catalog.cpp decodes an icon.
+// icon_quant_vectors.json is checked against the real decoder by console_headless_test (section 48).
+function runIconPreviewTests() {
+  const v = JSON.parse(fs.readFileSync(path.join(ROOT, 'console', 'tests', 'icon_quant_vectors.json'), 'utf8'));
+  let bad = 0;
+  for (const [r, g, b, idx] of v.colours) if (AuthPublishUi.nearestConsoleColour(r, g, b).idx !== idx) bad++;
+  check(v.colours.length > 200 && bad === 0, 'icon preview: nearestConsoleColour equals the decoder\'s index for all ' + v.colours.length + ' vectors (' + bad + ' differ)');
+  const green = AuthPublishUi.nearestConsoleColour(0x83, 0x99, 0x5e), purple = AuthPublishUi.nearestConsoleColour(0x5b, 0x3b, 0x8c);
+  check(green.dist > 0 && purple.dist > 0 && green.idx !== 255 && purple.idx !== 255, 'icon preview: a green and a purple are not console colours (they turn to ' + green.idx + ' and ' + purple.idx + ')');
+  const px = new Uint8ClampedArray([0xd4, 0x40, 0x1c, 255, 0x83, 0x99, 0x5e, 255, 255, 0, 255, 255]);
+  const off = AuthPublishUi.launcherIconInPlace(px);
+  check(off === 1 && px[0] === 0xd4 && px[4] !== 0x83 && px[11] === 0, 'icon preview: an exact colour stays, an off-palette one is replaced and counted, magenta becomes transparent');
+  check(AuthPublishUi.iconNote(0, true) === null && /own colours/.test(AuthPublishUi.iconNote(0, false)) && /3 of 576/.test(AuthPublishUi.iconNote(3, true)), 'icon preview: the note names off-palette pixels and a screen in the game\'s own colours, and is empty for a clean icon');
+}
+
 function makeBmp24(w, h) {
   const rowBytes = Math.floor((w * 24 + 31) / 32) * 4;
   const pixBytes = rowBytes * h;
@@ -720,6 +735,7 @@ async function main() {
 
   await runNodeServerTests(scratch);
   await runCfPagesParityTests();
+  runIconPreviewTests();
 
   console.log(checks + ' checks, ' + failures + ' failed');
   console.log('market_auth_admin_test: ' + (failures ? 'FAIL' : 'PASS'));

@@ -512,6 +512,13 @@ int main(int argc, char** argv) {
                     t, disp, plane ? fnv(plane, size_t(ec_width()) * size_t(ec_height())) : 0u);
                 if (!line.empty()) std::printf("%s\n", line.c_str());
             }
+            // The 16 colours, printed only when they are not the console's, so every existing dump is unchanged.
+            if (!ember::console::debug::palette_is_console()) {
+                uint8_t both[96];
+                std::memcpy(both, ec_palette_rgba(), 64);
+                std::memcpy(both + 64, ec_palette_glow(), 32);
+                std::printf("palette t=%d fnv=%08x\n", t, fnv(both, sizeof both));
+            }
             if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1], plane))
                 std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());
             ++next_dump;

@@ -17,7 +17,7 @@
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
   var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp stick voice tone beep rnd seed frame save load trace tracen ' +
-    'zmode zclear zdepth ztent zsprite zget zhidden backlight light music music_stop music_pause music_volume music_duck music_pos ' +
+    'zmode zclear zdepth ztent zsprite zget zhidden backlight light palette palette_fade palette_set palette_ui music music_stop music_pause music_volume music_duck music_pos ' +
     'music_lane music_tempo music_transpose music_vary music_section music_queue music_cue ' +
     'runtime_version runtime_draw_version ' +
     'lb_available lb_status lb_board lb_fetch lb_submit lb_count lb_rank lb_score lb_draw_name lb_name_char lb_my_rank').split(' '));
@@ -355,8 +355,16 @@
     return out;
   }
 
+  // The names a cart gives its own colours in palette text ("34503a:MOSS ..."): { hex -> NAME } from every `[#]RRGGBB[*n]:NAME` token in
+  // the cart's text (the first name wins). The editors label a swatch with it while the cart shows colours of its own.
+  function paletteNames(src) {
+    var out = {}, re = /(?:^|[\s"'`])#?([0-9a-fA-F]{6})(?:\*[0-6])?:([A-Za-z0-9_]{1,12})(?![A-Za-z0-9_])/g, m;
+    while ((m = re.exec(String(src || '')))) { var k = m[1].toLowerCase(); if (!(k in out)) out[k] = m[2].toUpperCase(); }
+    return out;
+  }
+
   EP.Lex = {
-    lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
+    paletteNames: paletteNames, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
     KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES)
   };

@@ -40,12 +40,14 @@ target_include_directories(ember_vst3_processor PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/extensions/audio
-    ${CMAKE_SOURCE_DIR}/extensions/math)
+    ${CMAKE_SOURCE_DIR}/extensions/math
+    ${CMAKE_SOURCE_DIR}/extensions/opt)
 target_link_libraries(ember_vst3_processor PUBLIC
     ember
     ember_frontend
     ember_ext_audio
-    ember_ext_math)
+    ember_ext_math
+    ember_ext_opt)
 
 if(EMBER_VST3_USE_EXTERNAL)
     target_compile_definitions(ember_vst3_processor PUBLIC EMBER_USE_EXTERNAL_VST3_SDK=1)
