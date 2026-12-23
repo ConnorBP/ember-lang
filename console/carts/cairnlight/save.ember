@@ -274,6 +274,24 @@ fn apply_save() {
 fn save_world_pick() { save(8, g_world + 1); }
 
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
+// VIEW DISTANCE is saved as a distance (slot 7 = 10 + blocks), so a save that moves between a console with a graphics chip and one without keeps what the player
+// chose: the shaders see 24, 40 or 56 blocks, the CPU renderer 16, 20 or 24. Saves of the CPU era hold 1 to 3 (NEAR, NORMAL, FAR by the CPU's index): NEAR and FAR (24 blocks)
+// become NEAR (24) on the shaders, NORMAL, the default, stays the default (FAR, 40), never FARTHEST.
+fn view_blocks(v: i64) -> i64 {
+    if (gpu() > 0 || gl_force != 0) { return v == 0 ? 24 : (v == 1 ? 40 : 56); }
+    return 16 + 4 * v;
+}
+fn view_from_save(code: i64) -> i64 {
+    let gpu_on: bool = gpu() > 0 || gl_force != 0;
+    if (code == 0) { return 1; }
+    if (code < 10) {
+        if (!gpu_on) { return clamp_i64(code - 1, 0, 2); }
+        return code == 2 ? 1 : 0;
+    }
+    let b: i64 = code - 10;
+    if (gpu_on) { return b <= 24 ? 0 : (b <= 40 ? 1 : 2); }
+    return b <= 16 ? 0 : (b <= 20 ? 1 : 2);
+}
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
     if (load(0) != 24017) { return; }
@@ -282,13 +300,13 @@ fn load_settings() {
     g_set_dz = clamp_i64(load(3), 0, 3);
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
-    g_set_view = load(7) == 0 ? 1 : clamp_i64(load(7) - 1, 0, 2);
+    g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1); save(9, g_set_light + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {

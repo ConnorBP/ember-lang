@@ -33,7 +33,7 @@ const WORLD = process.env.WORLD === undefined ? null : +process.env.WORLD;
         s.cmd(2); st = s.tick(0);
         s.cmd(46, sc.hints ? 1 : 0); s.tick(0); s.cmd(47, sc.view !== undefined ? sc.view : (process.env.VIEW !== undefined ? +process.env.VIEW : 2)); s.tick(0); if (process.env.LIGHT !== undefined) { s.cmd(70, +process.env.LIGHT); s.tick(0); }
         let at = sc.at;
-        if (at[1] === 'g') { s.cmd(8, Math.floor(at[0]), 0, Math.floor(at[2])); const q = s.tick(0).extra; at = [at[0], q[1] + 1, at[2]]; }
+        if (at[1] === 'g') { s.cmd(8, Math.floor(at[0]), 0, Math.floor(at[2])); const q = s.tick(0).extra; at = [at[0], q[1] + 1 + (sc.dy || 0), at[2]]; }   // dy: a height above (or, negative, below) the ground, for the eye under water
         s.cmd(1, Math.round(at[0] * 256), Math.round(at[1] * 256), Math.round(at[2] * 256), Math.round(sc.yaw * 4096 / 360) * 16, Math.round(sc.pitch * 1000 / 88) * 16); st = s.tick(0);
         if (sc.time !== undefined) { s.cmd(3, sc.time); s.tick(0); }
         (sc.crit || []).forEach((c) => { s.cmd(22, c[0], c[1], c[2], c[3]); s.tick(0); });

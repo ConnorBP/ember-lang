@@ -134,6 +134,7 @@ fn draw_clock() {
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
+    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);

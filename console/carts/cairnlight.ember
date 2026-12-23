@@ -6369,6 +6369,24 @@ fn apply_save() {
 fn save_world_pick() { save(8, g_world + 1); }
 
 // ---- settings: slots 1..6 of the ordinary save, 0 holds a mark ----
+// VIEW DISTANCE is saved as a distance (slot 7 = 10 + blocks), so a save that moves between a console with a graphics chip and one without keeps what the player
+// chose: the shaders see 24, 40 or 56 blocks, the CPU renderer 16, 20 or 24. Saves of the CPU era hold 1 to 3 (NEAR, NORMAL, FAR by the CPU's index): NEAR and FAR (24 blocks)
+// become NEAR (24) on the shaders, NORMAL, the default, stays the default (FAR, 40), never FARTHEST.
+fn view_blocks(v: i64) -> i64 {
+    if (gpu() > 0 || gl_force != 0) { return v == 0 ? 24 : (v == 1 ? 40 : 56); }
+    return 16 + 4 * v;
+}
+fn view_from_save(code: i64) -> i64 {
+    let gpu_on: bool = gpu() > 0 || gl_force != 0;
+    if (code == 0) { return 1; }
+    if (code < 10) {
+        if (!gpu_on) { return clamp_i64(code - 1, 0, 2); }
+        return code == 2 ? 1 : 0;
+    }
+    let b: i64 = code - 10;
+    if (gpu_on) { return b <= 24 ? 0 : (b <= 40 ? 1 : 2); }
+    return b <= 16 ? 0 : (b <= 20 ? 1 : 2);
+}
 fn load_settings() {
     if (load(8) >= 1 && load(8) <= 3) { g_world = load(8) - 1; }
     if (load(0) != 24017) { return; }
@@ -6377,13 +6395,13 @@ fn load_settings() {
     g_set_dz = clamp_i64(load(3), 0, 3);
     g_set_fov = clamp_i64(load(4), 0, 2);
     g_set_hints = load(5) != 0 ? 1 : 0;
-    g_set_view = load(7) == 0 ? 1 : clamp_i64(load(7) - 1, 0, 2);
+    g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, g_set_view + 1); save(9, g_set_light + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -7023,6 +7041,7 @@ fn draw_clock() {
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
+    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
@@ -7389,18 +7408,21 @@ fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
 }
 // how bright it is: the day's light, a little paler toward the horizon
 fn sky_lvl(d: vec3) -> f32 {
+    if (gl_wet != 0) { return wet_lvl() as f32; }
     let e: f32 = clamp(d.y, 0.0, 1.0);
     let mut b: f32 = 15.0 + 72.0 * gl_day + 9.0 * (1.0 - clamp(e * 2.0, 0.0, 1.0)) * (0.4 + 0.6 * gl_day);
     if (gl_dusk > 0.0) { b = max(b, 34.0 + 38.0 * gl_dusk * (1.0 - gl_step(0.0, 0.5, e))); }
     return b;
 }
+// how bright the water is, seen from under it
+fn wet_lvl() -> i64 { return 52 + (46.0 * gl_day) as i64; }
 // the colour and brightness of the horizon in direction d: what the far land turns into
 fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
 fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
 // the sky seen along d (where the ray found no land)
 fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
-    if (gl_wet != 0) { return lit(C_SLATE, 40 + (50.0 * gl_day) as i64); }
+    if (gl_wet != 0) { return lit(C_SLATE, wet_lvl()); }
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
     if (gl_sun.y > -0.04) {
@@ -7448,7 +7470,7 @@ fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
 // ---- the land ----
 // the warm colour a lamp's light turns a surface into (ordered dither, the more light the more of it)
 fn warmed(c: i64) -> i64 {
-    if (c == C_MOSS || c == C_LICHEN) { return c == C_MOSS ? C_TIMBER : C_SAND; }
+    if (c == C_MOSS || c == C_LICHEN) { return c; }   // turf only brightens (its two greens swapped for brown and sand showed as coarse stripes)
     if (c == C_SLATE || c == C_FOG) { return C_TIMBER; }
     if (c == C_MIST || c == C_FROST) { return C_SAND; }
     if (c == C_NIGHT || c == C_DUSK) { return C_CINDER; }
@@ -7493,6 +7515,15 @@ fn gl_corner(h: Hit) -> f32 {
 // gl_solid already leaves out liquid, reeds and sprout). Stand-in until the core's native is in.
 
 fn gl_lit3(h: Hit) -> vec3 { return vec3(vox_glow_sky(h), vox_glow_lamp(h), gl_corner(h)); }
+// at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
+fn far_c(d: vec3, x: f32, y: f32) -> i64 {
+    let c: i64 = fog_c(d, x, y);
+    if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
+    if (c == C_MIST || c == C_TIDE) { return C_MIST; }
+    if (gl_dusk < 0.5) { return c; }
+    return c == C_SAND ? C_TIMBER : (c == C_TIMBER ? C_CINDER : (c == C_EMBER ? C_CINDER : c));
+}
+fn far_b(d: vec3) -> i64 { return fog_b(d) * (gl_wet != 0 ? 9 : 9 - (3.0 * gl_dusk) as i64) / 10; }
 // one step toward the fog: every colour has a paler, greyer neighbour
 fn hazed(c: i64) -> i64 {
     if (c == C_VOID || c == C_NIGHT || c == C_DUSK) { return C_SLATE; }
@@ -7534,8 +7565,8 @@ fn land(x: f32, y: f32) -> i64 {
         let face: f32 = side == 0 ? 1.0 : (side == 3 ? 0.55 : (side == 1 ? 0.84 : 0.72));
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
         let corner: f32 = plain ? 0.0 : lt.z;
-        let ao: f32 = 1.0 - 0.62 * corner;
-        let amb: f32 = sk * (0.23 + 0.33 * gl_day) * face * ao;
+        let ao: f32 = 1.0 - 0.5 * corner;
+        let amb: f32 = sk * (0.29 + 0.27 * gl_day) * face * ao;
         let mut lamp: f32 = 0.0;
         if (lp > 0.0) {
             let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
@@ -7553,7 +7584,10 @@ fn land(x: f32, y: f32) -> i64 {
             else if (sk > 0.12) { seen = gl_clear(h.at, gl_sun, GL_SHADOW); }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
         }
-        b = 0.075 + amb + lamp + carried + sun * 0.66;
+        // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)
+        let moon: f32 = max(dot(n, gl_moon), 0.0) * (1.0 - gl_day) * clamp((sk - 0.3) * 2.0, 0.0, 1.0) * 0.14 * (0.55 + 0.45 * ao);
+        let fill: f32 = 0.07 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
+        b = 0.075 + amb + lamp + carried + sun * 0.66 + moon + fill;
         // lamp light is warm: the colours near a light turn toward gold
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dither(x, y)) { col = warmed(col); }
@@ -7589,7 +7623,7 @@ fn land(x: f32, y: f32) -> i64 {
     if (fogf > 0.0) {
         let u: f32 = fogf * 3.0;
         let step: i64 = (floor(u) as i64) + (fract(u) > dither(x, y) * 0.8 + 0.1 ? 1 : 0);
-        if (step >= 3) { return deep(fog_c(d, x, y) == C_MIST || fog_c(d, x, y) == C_TIDE || gl_dusk < 0.2 ? C_MIST : fog_c(d, x, y), fog_b(d) * 9 / 10, dep); }
+        if (step >= 3) { return deep(far_c(d, x, y), far_b(d), dep); }
         if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fog_b(d) as f32 * 0.01); }
         else if (step == 1) { b = b * 0.75 + 0.2 * (fog_b(d) as f32 * 0.01); }
     }
