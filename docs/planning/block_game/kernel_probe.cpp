@@ -2,6 +2,7 @@
 // It holds the spike's kernel, a plain and a fast version of the planned kernel (compared pixel by pixel), the far
 // silhouettes, a rough island and the renders of look_prototype.png. Build and run:
 //   g++ -O2 -std=c++17 -pthread -o probe kernel_probe.cpp && taskset -c 2-7 ./probe OUT_DIR
+#include <iterator>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -99,7 +100,7 @@ I rowsfast(const P&p,int r0,int r1){I yaw=p.yaw&4095,pitch=p.pitch&4095;const I 
     const int fc=face==1?int(fyf):face;const int k=fc==1?1:(fc==3?2:0);int tc;
     if(tt<t1*8){if(p.texon||(f&4)){const I hx=(ox+((dx*tt)>>24)),hy=(oy+((ry*tt)>>24)),hz=(oz+((dz*tt)>>24));int u,v;if(face==0){u=(hz>>13)&7;v=7-((hy>>13)&7);}else if(face==2){u=(hx>>13)&7;v=7-((hy>>13)&7);}else{u=(hx>>13)&7;v=(hz>>13)&7;}tc=tex[m][k][v*8+u];if(tc==255)continue;}else tc=farc[m][k];}else tc=farc[m][k];
     if(f&2){c=tc;break;}
-    int lv=fc==2?1:(fc==3?2:0);if(p.cover){const I o=(q-world)-(face==0?idx:face==1?idy:idz);const I col=o/sym;if(o-col*sym<top[col])lv+=1;}
+    int lv=fc==2?1:(fc==3?2:0);if(p.cover){const I o=I(std::distance<const uint8_t*>(world,q))-(face==0?idx:face==1?idy:idz);const I col=o/sym;if(o-col*sym<top[col])lv+=1;}
     if(p.night){lv+=p.night;const I tl=p.lamp*t1>>8;if(tt<tl)lv=max(0,lv-p.night);else if(tt<tl*3/2)lv=max(0,lv-1);}if(lv>4)lv=4;c=SH[lv][tc];
     if(tt>(tmax*3>>2)){if(tt>(tmax*7>>3)||ck)c=ck||tt>(tmax*15>>4)?p.lo:c;}break;}
    sky:steps+=n;if(c<0){I e=ry*16/len;c=e>5200?p.hi:(e>3600?(ck?p.hi:p.lo):p.lo);}

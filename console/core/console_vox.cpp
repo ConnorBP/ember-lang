@@ -181,6 +181,25 @@ const uint8_t kShade[5][16] = {
     {0, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0, 8, 9, 10, 11, 2},
     {0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0, 0, 8, 9, 10, 1},
 };
+// The icon shade table of the current palette (set_base_palette): the console's ramp until a cart sets its own colours.
+static uint8_t g_icon_shade[16] = {0, 0, 1, 2, 3, 4, 5, 6, 0, 8, 9, 10, 11, 12, 13, 4};
+void set_base_palette(const uint8_t* rgb, const uint8_t* glow) {
+    if (!rgb) { std::memcpy(g_icon_shade, kShade[1], 16); return; }
+    auto luma = [&](int i) { return 3 * rgb[i * 3] + 6 * rgb[i * 3 + 1] + rgb[i * 3 + 2]; };   // /10
+    for (int c = 0; c < 16; ++c) {
+        int best = c, bd = 1 << 30;
+        const int tr = rgb[c * 3] * 159 >> 8, tg = rgb[c * 3 + 1] * 159 >> 8, tb = rgb[c * 3 + 2] * 159 >> 8;
+        for (int j = 0; j < 16; ++j) {
+            if (j == c || luma(j) >= luma(c)) continue;
+            if (glow && glow[j] && !glow[c]) continue;
+            const int dr = rgb[j * 3] - tr, dg = rgb[j * 3 + 1] - tg, db = rgb[j * 3 + 2] - tb;
+            const int d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+            if (d < bd) { bd = d; best = j; }
+        }
+        g_icon_shade[c] = uint8_t(best);
+    }
+}
+int icon_shade(int c) { return g_icon_shade[c & 15]; }
 // A fixed order of the 64 texels for the cracks: a stage s breaks the texels with rank < 4 * s.
 const uint8_t kCrackRank[64] = {
     34, 9, 57, 20, 1, 44, 28, 62, 15, 50, 3, 38, 23, 59, 11, 47,
@@ -817,7 +836,7 @@ int icon_pixel(int64_t id, int x, int y, bool big) {
     if (ti == kNoTex || !g.texset[ti]) return 6;
     int c = g.tex[ti][(top_part ? y + 2 : y) * 8 + x];
     if (c == 255) c = g.texmain[ti];
-    if (!top_part && !(B.flags & kFlagGlow)) c = kShade[1][c];
+    if (!top_part && !(B.flags & kFlagGlow)) c = g_icon_shade[c & 15];
     return c;
 }
 

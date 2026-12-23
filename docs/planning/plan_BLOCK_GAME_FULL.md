@@ -5,7 +5,7 @@ It continues `plan_BLOCK_GAME.md` and replaces that plan's Stages 3 to 8 (3 and 
 setting and the tone there stay. Stage A starts from `feat/block-game` once its review fixes are in.
 
 **The user, 2026-12-22,** after trying the renderer trial on their handheld: "We need physics. Also you are not using both the left
-and right joystick when it is available! Please spec out all of the things that normal minecraft has that you are missing such as
+and right joystick when it is available! Please spec out all of the things that normal [block games have] that you are missing such as
 chunking, saving, breaking, optimizations, mobs, building, physics, etc and add them to the roadmap. We aim for a playable game."
 They like the look and chose the CAIRNLIGHT palette.
 

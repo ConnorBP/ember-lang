@@ -182,7 +182,7 @@ fn bag_tabs() {
     cursor(54, 5); text("MAKE");
     color(C_DIM);
     cursor(88, 5); text("L1 R1 PAGE");
-    color(C_STEEL);
+    color(C_LINE);
     rect(2, 13, 156, 1);
 }
 fn draw_slot(x: i64, y: i64, id: i64, n: i64, sel: bool, lifted: bool) {
@@ -270,7 +270,7 @@ fn draw_bag_make() {
     }
     let r: i64 = g_order[cur];
     let miss: i64 = rec_missing(r);
-    color(C_STEEL);
+    color(C_LINE);
     rect(2, 99, 156, 1);
     draw_need(r, 6, 102);
     color(C_DIM);

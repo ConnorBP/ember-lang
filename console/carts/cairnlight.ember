@@ -254,40 +254,43 @@ global g_fly_t: i64 = 0;
 // --- begin import: looks.ember ---
 // CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
 // block is drawn (which texture on the sides and on top, glowing, holes, and the lamp light it gives: flags bits 4..7), and the two world sprites (smoke and the fire column).
-// Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
-// the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
+// Changing the palette later means changing this file only (colours, textures, sky), not the game: the rest of the cart uses
+// the names below and never a bare colour number for the world.
 
-// ---- the console palette of today, by job ----
+// ---- CAIRNLIGHT, the game's own 16 colours (plan_CART_PALETTES 7.1), by job ----
+// Set by load_looks() with palette(); the console's own colours are never used. The glow marks (*n) say which colours are lights: only FLAME,
+// AMBER (fire, lamps, emberstone, a lit hearth or kiln) glow; the greens, the browns, the sand and every grey never do.
 const C_VOID: i64 = 0;
 const C_NIGHT: i64 = 1;
 const C_DUSK: i64 = 2;
 const C_SLATE: i64 = 3;
-const C_STEEL: i64 = 4;
+const C_MOSS: i64 = 4;      // dark muted green: grass, leaves, reeds, the shade of the green things
 const C_FOG: i64 = 5;
 const C_MIST: i64 = 6;
 const C_FROST: i64 = 7;
-const C_CINDER: i64 = 8;
-const C_EMBER: i64 = 9;
-const C_FLAME: i64 = 10;
-const C_BLAZE: i64 = 11;
-const C_AMBER: i64 = 12;
-const C_GLOW: i64 = 13;
-const C_SPARK: i64 = 14;
+const C_CINDER: i64 = 8;    // dark red-brown: loam, board seams, the shade of wood
+const C_EMBER: i64 = 9;     // deep red: bricks, the warmth meter's low half (no glow)
+const C_FLAME: i64 = 10;    // *2 fire
+const C_TIMBER: i64 = 11;   // brown: wood, tools, the shade of sand
+const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk horizon
+const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
+const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
 const C_TIDE: i64 = 15;
-// jobs: the cairnfire's hottest colour (it moves with the palette), text, outline, the pointed-at block
-const C_CAIRNFIRE: i64 = 14;
+// jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
+const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
 const C_TEXT_SHADOW: i64 = 0;
 const C_DIM: i64 = 5;
 const C_OUTLINE: i64 = 7;
-const C_ACCENT: i64 = 12;
-const C_GOOD: i64 = 13;
+const C_LINE: i64 = 5;      // rules and panel borders
+const C_ACCENT: i64 = 13;   // the selected thing, headings, hints (sand: a light, but not a glowing one)
+const C_GOOD: i64 = 14;     // done, saved, burning, enough
 const C_PANEL: i64 = 1;
 
 // ---- sky: [day, dusk, night] colours overhead and at the horizon ----
 // the sky by phase of the day: day, the first gold, sunset, afterglow, night (dusk and dawn are the same run of phases)
 const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];
-const SKY_LOW: i64[5] = [7, 12, 10, 9, 2];
+const SKY_LOW: i64[5] = [7, 13, 10, 9, 2];
 
 // ---- block ids ----
 const B_AIR: i64 = 0;
@@ -397,54 +400,54 @@ fn side_tex(id: i64) -> i64 {
 
 fn load_textures_a() {
     vox_tex(r"""
-        55655555
-        55555455
-        45555565
-        55655555
-        55555545
-        65555555
-        55545655
-        55555555
+        44e44444
+        44444144
+        144444e4
+        44e44444
+        44444414
+        e4444444
+        44414e44
+        44444444
     """, T_TURF_TOP);
     vox_tex(r"""
-        56545655
-        45554545
-        99a99899
-        98999a99
-        99899989
-        a9999989
-        99899a99
-        89999899
+        4e414e44
+        14441414
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18888188
     """, T_TURF_SIDE);
     vox_tex(r"""
-        99a99899
-        98999a99
-        99899989
-        a9999989
-        99899a99
-        89a99899
-        99989999
-        98999a98
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18b88188
+        88818888
+        81888b81
     """, T_LOAM);
     vox_tex(r"""
-        33334333
+        33335333
         33333332
-        44333343
+        55333353
         33233333
-        33333433
+        33333533
         23333333
-        33343333
-        34333332
+        33353333
+        35333332
     """, T_SLATE);
     vox_tex(r"""
-        ddddcddd
-        dcddddcd
+        ddddbddd
+        dbddddbd
         dddddddd
-        ddcddddd
-        dddddcdd
-        cddddddd
-        dddcdddd
-        dddddddc
+        ddbddddd
+        dddddbdd
+        bddddddd
+        dddbdddd
+        dddddddb
     """, T_SAND);
     vox_tex(r"""
         ffff6fff
@@ -457,46 +460,46 @@ fn load_textures_a() {
         ffffff6f
     """, T_WATER);
     vox_tex(r"""
-        43443449
-        43443439
-        44434449
-        34443448
-        43443449
-        43343439
-        44443449
-        43444438
+        b8bb8bb8
+        b8bb8b88
+        bbb8bbb8
+        8bbb8bb8
+        b8bb8bb8
+        b88b8b88
+        bbbb8bb8
+        b8bbbb88
     """, T_WOOD_SIDE);
     vox_tex(r"""
-        44444444
-        4cccccc4
-        4c4444c4
-        4c4cc4c4
-        4c4cc4c4
-        4c4444c4
-        4cccccc4
-        44444444
+        bbbbbbbb
+        bddddddb
+        bdbbbbdb
+        bdbddbdb
+        bdbddbdb
+        bdbbbbdb
+        bddddddb
+        bbbbbbbb
     """, T_WOOD_TOP);
 }
 
 fn load_textures_b() {
     vox_tex(r"""
-        ab.aabab
-        aa9ba.aa
-        .aabaa9a
-        aba.aaab
-        ab.aab.a
-        9aabaaab
-        aa.9aaba
-        ba.aab.a
+        4e.44e4e
+        441e4.44
+        .44e4414
+        4e4.444e
+        4e.44e.4
+        144e444e
+        44.144e4
+        e4.44e.4
     """, T_LEAF);
     vox_tex(r"""
-        33343333
-        33cc3334
-        4cedc333
+        33353333
+        33cc3335
+        5c7cc333
         33cc3333
-        2233ce3c
-        333cdc33
-        3343c3c3
+        2233c73c
+        333ccc33
+        3353c3c3
         33333233
     """, T_STONE);
     vox_tex(r"""
@@ -520,14 +523,14 @@ fn load_textures_b() {
         55555555
     """, T_CAIRN_TOP);
     vox_tex(r"""
-        cdeeeedc
-        deeeeeed
-        eeedeeee
-        eeeeeeee
-        eedeeeee
-        eeeeeede
-        deeeeeee
-        cdeeeedc
+        a7cccc7a
+        7cccccc7
+        ccc7cccc
+        cccccccc
+        cc7ccccc
+        cccccc7c
+        7ccccccc
+        a7cccc7a
     """, T_FIRE);
     vox_tex(r"""
         22212222
@@ -560,72 +563,79 @@ fn load_sprites() {
     // sprite 1: smoke, drawn by vox_spr flag 4 (only where the view shows sky, so it is seen from across the island)
     sprite(r"""
         ..5.........
-        ...4.5......
+        ...3.5......
         ....5.5.....
         .......5.5.5
-        ......4.5...
-        .....5.4.5..
+        ......3.5...
+        .....5.3.5..
         ..5.5.5.5.5.
-        ...4.5.5.4..
+        ...3.5.5.3..
         ....5.5.5...
-        ...5.5.4....
-        ..5.4.4.4...
+        ...5.5.3....
+        ..5.3.3.3...
         ...5.5.5....
         ..5.5.5.5...
-        ...5.4.5.5..
-        ....4...5...
-        ...5.5.5.4..
+        ...5.3.5.5..
+        ....3...5...
+        ...5.5.5.3..
         ......5.5...
-        .....4.4.5..
-        ......4.4...
-        .....5.4.4..
-        ....4.5.5...
-        .....5.4....
-        ......4.....
+        .....3.3.5..
+        ......3.3...
+        .....5.3.3..
+        ....3.5.5...
+        .....5.3....
+        ......3.....
         .....5.5....
-        ....4.......
+        ....3.......
         .....5......
-        ....4.4.....
-        .......4....
+        ....3.3.....
+        .......3....
     """, 1);
     // sprite 2: the cairnfire's column of flame
     sprite(r"""
         ......c.c.....
-        .....a.d.a....
-        ......c.d.c...
-        .....a.d.d.a..
-        ......c.d.c...
-        ...aacdddcaa..
-        ...aacdddcaa..
-        .aaccdddccaa..
-        .aaccdddccaa..
-        .aaccdddccaa..
-        .bbccdddddccbb
-        .bbcceeeeeccbb
-        ..bbcceeeeeccb
-        ..bbcceeeeeccb
-        ..bbcceeeeeccb
-        .bbcceeeeeccbb
-        .bbddeeeeeddbb
-        bbddeeeeeddbb.
-        bbddeeeeeddbb.
-        bbddeeeeeddbb.
-        .bbddeeeeeddbb
-        .bbddeeeeeddbb
-        ..bbddeeeddbb.
-        ...bbddeeeddbb
-        ...bbddeeeddbb
-        ...bbdeeedbb..
-        ...bbdeeedbb..
-        bbbddeeeeeddbb
-        bbddeeeeeddbb.
-        .bbddeeeddbb..
-        ..bbdeeedbb...
-        ....bdeeedb...
+        .....a.c.a....
+        ......c.c.c...
+        .....a.c.c.a..
+        ......c.c.c...
+        ...aacccccaa..
+        ...aacccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccccaa
+        .aacc77777ccaa
+        ..aacc77777cca
+        ..aacc77777cca
+        ..aacc77777cca
+        .aacc77777ccaa
+        .aacc77777ccaa
+        aacc77777ccaa.
+        aacc77777ccaa.
+        aacc77777ccaa.
+        .aacc77777ccaa
+        .aacc77777ccaa
+        ..aacc777ccaa.
+        ...aacc777ccaa
+        ...aacc777ccaa
+        ...aac777caa..
+        ...aac777caa..
+        aaacc77777ccaa
+        aacc77777ccaa.
+        .aacc777ccaa..
+        ..aac777caa...
+        ....ac777ca...
     """, 2);
 }
 
 fn load_looks() {
+    // the 16 colours, a glow mark (*n) after the colour, a name after the mark
+    palette(r"""
+        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE
+        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST
+        40261c:CINDER 8e1d19:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE
+    """);
     load_textures_a();
     load_textures_b();
     load_textures_c();
@@ -1945,187 +1955,187 @@ fn tt(art: u8[], id: i64) { vox_tex(art, T_TOP0 + id); }
 
 fn load_textures_c() {
     tx(r"""
-        99a99999
+        bbdbbbbb
         88888888
-        a9999a99
-        99999999
+        dbbbbdbb
+        bbbbbbbb
         88888888
-        99a99999
-        9999a999
+        bbdbbbbb
+        bbbbdbbb
         88888888
     """, B_BOARDS);
     tx(r"""
-        44444444
-        43333334
-        43533534
-        43333334
-        43533534
-        43333334
-        43333334
-        44444444
+        55555555
+        53333335
+        53533535
+        53333335
+        53533535
+        53333335
+        53333335
+        55555555
     """, B_WORKSTONE);
     tt(r"""
         66666666
-        64444446
-        64666646
-        64644646
-        64666646
-        64444446
-        64444446
+        65555556
+        65666656
+        65655656
+        65666656
+        65555556
+        65555556
         66666666
     """, B_WORKSTONE);
     tx(r"""
-        43434344
-        34343433
-        43434344
+        53535355
+        35353533
+        53535355
         33333333
-        43434344
-        34343433
-        43434344
+        53535355
+        35353533
+        53535355
         33333333
     """, B_HEARTH);
     tt(r"""
-        44444444
-        43333334
-        43222234
-        43222234
-        43222234
-        43222234
-        43333334
-        44444444
+        55555555
+        53333335
+        53222235
+        53222235
+        53222235
+        53222235
+        53333335
+        55555555
     """, B_HEARTH);
     tx(r"""
-        43434344
-        34343433
-        43a3a344
+        53535355
+        35353533
+        53a3a355
         3a3a3a33
-        43434344
-        34343433
-        43434344
+        53535355
+        35353533
+        53535355
         33333333
     """, B_HEARTH_LIT);
     tt(r"""
-        44444444
-        43333334
-        43cdec34
-        43eeee34
-        43cdec34
-        43eeee34
-        43333334
-        44444444
+        55555555
+        53333335
+        53ccdc35
+        53dddd35
+        53ccdc35
+        53dddd35
+        53333335
+        55555555
     """, B_HEARTH_LIT);
     tx(r"""
-        c9c9c9c9
-        9c9c9c9c
-        c9c9c9c9
-        9c9c9c9c
-        c9c9c9c9
-        9c9c9c9c
-        c9c9c9c9
-        9c9c9c9c
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
     """, B_RUSH);
     tt(r"""
-        deeeeeed
-        eeddddee
-        eeeddeee
-        eedddeee
-        eeeddeee
-        eedddeee
-        deeeeeed
-        ccdeeedc
+        dccccccd
+        ccddddcc
+        cccddccc
+        ccdddccc
+        cccddccc
+        ccdddccc
+        dccccccd
+        aadcccda
     """, B_RUSH);
     tx(r"""
-        89898989
-        98989898
-        89898989
-        98989898
-        89898989
-        98989898
-        89898989
-        98989898
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
     """, B_RUSH_OUT);
     tt(r"""
-        43434343
-        34343434
-        43434343
-        34343434
-        43434343
-        34343434
-        43434343
-        34343434
+        53535353
+        35353535
+        53535353
+        35353535
+        53535353
+        35353535
+        53535353
+        35353535
     """, B_RUSH_OUT);
     tx(r"""
         88888888
-        8a9999a8
-        89a99a98
-        899aa998
-        899aa998
-        89a99a98
-        8a9999a8
+        8dbbbbd8
+        8bdbbdb8
+        8bbddbb8
+        8bbddbb8
+        8bdbbdb8
+        8dbbbbd8
         88888888
     """, B_CRATE);
     tt(r"""
         88888888
-        89999998
-        89a99a98
-        89999998
-        89999998
-        89a99a98
-        89999998
+        8bbbbbb8
+        8bdbbdb8
+        8bbbbbb8
+        8bbbbbb8
+        8bdbbdb8
+        8bbbbbb8
         88888888
     """, B_CRATE);
     tx(r"""
-        .5..6.5.
-        .5.65.5.
-        56.65.56
-        56.65.56
-        56.65.56
-        .6.65.5.
-        .6.56.5.
-        .6.56.5.
+        .4..e.4.
+        .4.e4.4.
+        4e.e4.4e
+        4e.e4.4e
+        4e.e4.4e
+        .e.e4.4.
+        .e.4e.4.
+        .e.4e.4.
     """, B_REEDS);
     tx(r"""
-        5.6.5.6.
-        6.5.6.5.
-        5.6.5.6.
-        6.5.6.5.
-        5.6.5.6.
-        6.5.6.5.
-        5.6.5.6.
-        6.5.6.5.
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
     """, B_CURTAIN);
     tx(r"""
-        99999999
-        9a9a9a9a
-        99999999
-        a9a9a9a9
-        99999999
-        9a9a9a9a
-        99999999
-        a9a9a9a9
+        bbbbbbbb
+        bdbdbdbd
+        bbbbbbbb
+        dbdbdbdb
+        bbbbbbbb
+        bdbdbdbd
+        bbbbbbbb
+        dbdbdbdb
     """, B_BEDROLL);
     tt(r"""
-        8aaaaaa8
-        8a9999a8
-        8a9aa9a8
-        8a9aa9a8
-        8a9999a8
-        8a9aa9a8
-        8a9999a8
-        8aaaaaa8
+        8dddddd8
+        8dbbbbd8
+        8dbddbd8
+        8dbddbd8
+        8dbbbbd8
+        8dbddbd8
+        8dbbbbd8
+        8dddddd8
     """, B_BEDROLL);
 }
 
 fn load_textures_d() {
     tx(r"""
-        ..a.a...
-        .a.a.a..
-        ..aaa.9.
-        .9.a.9..
-        ..9a9...
-        ...9....
-        ...9....
-        ..898...
+        ..b.b...
+        .b.b.b..
+        ..bbb.b.
+        .b.b.b..
+        ..bbb...
+        ...b....
+        ...b....
+        ..8b8...
     """, B_ASHROOT);
     tx(r"""
         ..6666..
@@ -2138,44 +2148,44 @@ fn load_textures_d() {
         ..5555..
     """, B_CELLARCAP);
     tx(r"""
-        44344344
-        43434434
+        55355355
+        53535535
         33333333
         32222223
         32222223
         32222223
         33333333
-        43444434
+        53555535
     """, B_KILN);
     tt(r"""
-        44444444
-        43333334
-        43444434
-        43422434
-        43422434
-        43444434
-        43333334
-        44444444
+        55555555
+        53333335
+        53555535
+        53522535
+        53522535
+        53555535
+        53333335
+        55555555
     """, B_KILN);
     tx(r"""
-        44344344
-        43434434
+        55355355
+        53535535
         33aaaa33
-        3aeeeea3
-        3aeddea3
-        3aeeeea3
+        3acccca3
+        3acddca3
+        3acccca3
         33aaaa33
-        43444434
+        53555535
     """, B_KILN_LIT);
     tt(r"""
-        44444444
-        43333334
-        43bbbb34
-        43bddb34
-        43bddb34
-        43bbbb34
-        43333334
-        44444444
+        55555555
+        53333335
+        53aaaa35
+        53adda35
+        53adda35
+        53aaaa35
+        53333335
+        55555555
     """, B_KILN_LIT);
     tx(r"""
         88888888
@@ -2198,124 +2208,124 @@ fn load_textures_d() {
         66666666
     """, B_GLASS);
     tx(r"""
-        33343333
-        3ff3334f
+        33353333
+        3ff3335f
         33f33333
-        43333f33
+        53333f33
         33f3ff33
         333333f3
-        3f343333
+        3f353333
         33333233
     """, B_TINSTONE);
     tx(r"""
-        33343333
-        3aa3339a
-        33a33333
-        43333a33
-        33a3aa33
-        333333a3
-        3a943333
+        33353333
+        3bb333bb
+        33b33333
+        53333b33
+        33b3bb33
+        333333b3
+        3bb53333
         33333233
     """, B_COPPERSTONE);
     tx(r"""
-        44444444
-        4cccccc4
-        4cddddc4
-        4cddddc4
-        4cddddc4
-        4cddddc4
-        4cccccc4
-        44444444
+        33333333
+        3cccccc3
+        3cccccc3
+        3ccddcc3
+        3ccddcc3
+        3cccccc3
+        3cccccc3
+        33333333
     """, B_LAMP);
     tx(r"""
-        44444444
-        45555554
-        45222254
-        45222254
-        45222254
-        45222254
-        45555554
-        44444444
+        55555555
+        55555555
+        55222255
+        55222255
+        55222255
+        55222255
+        55555555
+        55555555
     """, B_LAMP_OUT);
     tx(r"""
         66666666
-        6cddddc6
-        6dddddd6
+        6cccccc6
+        6cccccc6
         66666666
-        6dddddd6
-        6dddddd6
-        6cddddc6
+        6cccccc6
+        6cccccc6
+        6cccccc6
         66666666
     """, B_GLAZED);
     tx(r"""
-        99a99a99
-        99a99a99
-        99a99a99
-        99a99a99
-        99a99ac9
-        99a99a99
-        99a99a99
-        99a99a99
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbddb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
     """, B_DOOR);
     tx(r"""
-        99999999
+        bbbbbbbb
         ........
-        99999999
+        bbbbbbbb
         ........
-        99999999
+        bbbbbbbb
         ........
-        99999999
+        bbbbbbbb
         ........
     """, B_SHUTTER);
     tx(r"""
-        9aaaaaa9
-        9......9
-        9......9
-        9aaaaaa9
-        9......9
-        9......9
-        9aaaaaa9
-        9......9
+        bddddddb
+        b......b
+        b......b
+        bddddddb
+        b......b
+        b......b
+        bddddddb
+        b......b
     """, B_LADDER);
     tx(r"""
         33333333
         33333333
-        44444444
-        44444444
+        55555555
+        55555555
         33333333
         33333333
-        44444444
-        44444444
+        55555555
+        55555555
     """, B_STAIRS);
     tx(r"""
-        44444444
-        43333334
-        43333334
-        44444444
+        55555555
+        53333335
+        53333335
+        55555555
         33333333
         33333333
         33333333
         33333333
     """, B_HALF);
     tx(r"""
-        44344434
+        55355535
         33333333
-        34443444
+        35553555
         33333333
-        44344434
+        55355535
         33333333
-        34443444
+        35553555
         33333333
     """, B_SLATEBRICK);
     tx(r"""
-        99999999
-        9cc9cc99
-        99999999
-        9ccc9c99
-        99999999
-        99899899
-        99899899
-        99899899
+        bbbbbbbb
+        bddbddbb
+        bbbbbbbb
+        bdddbdbb
+        bbbbbbbb
+        bb8bb8bb
+        bb8bb8bb
+        bb8bb8bb
     """, B_SIGN);
 }
 
@@ -2444,9 +2454,9 @@ fn load_sprites_b() {
         .55551555.
         .55555155.
         5555555555
-        5444444445
-        ....44....
-        ....44....
+        5333333335
+        ....33....
+        ....33....
     """, 8);
     sprite(r"""
         .7...7..7...
@@ -2491,38 +2501,38 @@ fn load_sprites_b() {
         .55.55..
     """, 11);
     sprite(r"""
-        .....6..7.6.....
-        ....666.676.6...
-        ...66666666666..
-        ..6677777777766.
-        .667777777777766
-        .677777777777776
-        .666666666666666
-        ..55..55..55..55
+        .....4..e.4.....
+        ....444.4e4.4...
+        ...44444444444..
+        ..44eeeeeeeee44.
+        .44eeeeeeeeeee44
+        .4eeeeeeeeeeeee4
+        .444444444444444
+        ..33..33..33..33
     """, 12);
     sprite(r"""
-        ..4444..
-        .466664.
-        46666664
-        46a66a64
-        46666664
-        46666664
-        .466664.
-        ..4444..
+        ..bbbb..
+        .bddddb.
+        bddddddb
+        bd8dd8db
+        bddddddb
+        bddddddb
+        .bddddb.
+        ..bbbb..
     """, 13);
     sprite(r"""
-        99a9
-        99a9
-        99a9
-        99a9
-        99a9
-        9ca9
-        99a9
-        99a9
-        99a9
-        99a9
-        99a9
-        99a9
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bddb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
     """, 14);
 }
 // --- end import: looks2.ember ---
@@ -2531,14 +2541,14 @@ fn load_sprites_b() {
 
 fn load_textures_f() {
     tx(r"""
-        88988898
-        89888988
-        98898889
-        88889888
-        98888898
-        88988988
-        89888889
-        88898898
+        88b888b8
+        8b888b88
+        b88b888b
+        8888b888
+        b88888b8
+        88b88b88
+        8b88888b
+        888b88b8
     """, B_MUD);
     tx(r"""
         67666766
@@ -2571,34 +2581,34 @@ fn load_textures_f() {
         6666f666
     """, B_ICE);
     tx(r"""
-        43347334
-        33434433
-        74333343
-        33433733
-        43373343
-        33344334
-        34334743
-        43333343
+        53357335
+        33535533
+        75333353
+        33533733
+        53373353
+        33355335
+        35335753
+        53333353
     """, B_SKYIRON);
     tx(r"""
         ........
         ........
-        ...a....
-        ..a.a...
-        ...a....
-        ...9....
-        ...9....
-        ..898...
+        ...e....
+        ..e.e...
+        ...e....
+        ...4....
+        ...4....
+        ..141...
     """, B_SPROUT);
     tx(r"""
         ..7.7...
         .7.7.7..
-        ..777.f.
-        .f.7.f..
-        ..f7f...
-        ...f....
-        ...f....
-        ..8f8...
+        ..777.e.
+        .e.7.e..
+        ..e7e...
+        ...e....
+        ...e....
+        ..4e4...
     """, B_RIMEKALE);
     tx(r"""
         55655555
@@ -2612,21 +2622,21 @@ fn load_textures_f() {
     """, B_WAYSTONE);
     tx(r"""
         33333333
-        34444443
+        35555553
         33333333
-        34444443
+        35555553
         33333333
-        34444443
+        35555553
         33333333
-        34444443
+        35555553
     """, B_SLUICE);
     // items
     tx(r"""
         ........
         ........
-        ...c.c..
-        ..c9c9..
-        ...9c9..
+        ...d.d..
+        ..dbdb..
+        ...bdb..
         ........
         ........
         ........
@@ -2645,30 +2655,30 @@ fn load_textures_f() {
         ........
         ........
         ...7.7..
-        ..7f7f..
-        ...f7f..
+        ..7e7e..
+        ...e7e..
         ........
         ........
         ........
     """, I_SEED_K);
     tx(r"""
         ........
-        ..4444..
-        .437734.
-        .474474.
-        .433374.
-        ..4444..
+        ..5555..
+        .537735.
+        .575575.
+        .533375.
+        ..5555..
         ........
         ........
     """, I_SKYIRON);
     tx(r"""
         ........
-        ...f....
-        ..f7f...
-        ..7f7...
-        .f7f7f..
-        ..f7f...
-        ...f....
+        ...e....
+        ..e7e...
+        ..7e7...
+        .e7e7e..
+        ..e7e...
+        ...e....
         ........
     """, I_KALE);
 }
@@ -2702,21 +2712,21 @@ fn load_textures_e() {
     tx(r"""
         ........
         ...bb...
-        ..bccb..
-        ..bccb..
-        ..bccb..
+        ..bddb..
+        ..bddb..
+        ..bddb..
         ...bb...
         ........
         ........
     """, I_RESIN);
     tx(r"""
-        ....a...
-        ..a.a.a.
-        ...aca..
-        .a.cac..
-        ..acaa.a
-        .a.a.c..
-        ....a...
+        ....b...
+        ..b.b.b.
+        ...bdb..
+        .b.dbd..
+        ..bdbb.b
+        .b.b.d..
+        ....b...
         ........
     """, I_KINDLING);
     tx(r"""
@@ -2730,30 +2740,30 @@ fn load_textures_e() {
         ........
     """, I_SHARD);
     tx(r"""
-        ..9999..
-        .9a99a9.
-        9a9999a9
-        9999a999
-        9a9999a9
-        .9a99a9.
-        ..9999..
+        ..bbbb..
+        .bdbbdb.
+        bdbbbbdb
+        bbbbdbbb
+        bdbbbbdb
+        .bdbbdb.
+        ..bbbb..
         ........
     """, I_ROAST);
     tx(r"""
         ........
         .bbbbbb.
-        .bcbbcb.
-        44444444
-        .444444.
-        ..4444..
+        .bdbbdb.
+        55555555
+        .555555.
+        ..5555..
         ........
         ........
     """, I_BROTH);
     tx(r"""
         ........
         ..bbbb..
-        .baaaab.
-        baaaaaab
+        .bddddb.
+        bddddddb
         bbbbbbbb
         ........
         ........
@@ -2771,10 +2781,10 @@ fn load_textures_e() {
     """, I_TIN);
     tx(r"""
         ........
-        ..a9a...
-        .a99aa..
-        ..aa9a..
-        ...a9...
+        ..b8b...
+        .b88bb..
+        ..bb8b..
+        ...b8...
         ........
         ........
         ........
@@ -2790,13 +2800,13 @@ fn load_textures_e() {
         .7.6.7.6
     """, I_SILK);
     tx(r"""
-        ..4444..
-        .455554.
-        45544554
-        45444454
-        45544554
-        .455554.
-        ..4444..
+        ..5555..
+        .555555.
+        55555555
+        55555555
+        55555555
+        .555555.
+        ..5555..
         ........
     """, I_CHITIN);
     tx(r"""
@@ -2810,22 +2820,22 @@ fn load_textures_e() {
         ........
     """, I_WHET);
     tx(r"""
-        ..4444..
-        .4....4.
-        .4....4.
-        44444444
-        46666664
-        .466664.
-        .444444.
+        ..5555..
+        .5....5.
+        .5....5.
+        55555555
+        56666665
+        .566665.
+        .555555.
         ........
     """, I_BUCKET);
     tx(r"""
         ........
-        .899998.
-        89999998
-        89a99998
-        8999a998
-        .899998.
+        .8bbbb8.
+        8bbbbbb8
+        8bdbbbb8
+        8bbbdbb8
+        .8bbbb8.
         ........
         ........
     """, I_CLAY);
@@ -5445,6 +5455,7 @@ fn hint_show(h: i64) {
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
+    if (g_mode != M_PLAY) { return; }     // a page (ledger, satchel, pause, settings) is open: the hint waits, and is not drawn over it
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -5469,7 +5480,7 @@ fn hint_watch() {
     if (g_world == 1 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
-    if (g_hint_now < 0 || g_set_hints == 0) { return; }
+    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
     panel(4, 21, 152, 19);
     color(C_TEXT);
     cursor(7, 23); hint_l1(g_hint_now);
@@ -5675,7 +5686,7 @@ fn bag_tabs() {
     cursor(54, 5); text("MAKE");
     color(C_DIM);
     cursor(88, 5); text("L1 R1 PAGE");
-    color(C_STEEL);
+    color(C_LINE);
     rect(2, 13, 156, 1);
 }
 fn draw_slot(x: i64, y: i64, id: i64, n: i64, sel: bool, lifted: bool) {
@@ -5763,7 +5774,7 @@ fn draw_bag_make() {
     }
     let r: i64 = g_order[cur];
     let miss: i64 = rec_missing(r);
-    color(C_STEEL);
+    color(C_LINE);
     rect(2, 99, 156, 1);
     draw_need(r, 6, 102);
     color(C_DIM);
@@ -6383,7 +6394,7 @@ fn set_value_text(row: i64) -> i64 {
 }
 fn draw_settings() {
     panel(6, 14, 148, 116);
-    ctext(19, C_AMBER, "SETTINGS");
+    ctext(19, C_SAND, "SETTINGS");
     for (let mut r: i64 = 0; r < 7; r += 1) {
         let y: i64 = 32 + r * 11;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
@@ -6550,7 +6561,7 @@ fn onum(x: i64, y: i64, c: i64, v: i64) {
 fn panel(x: i64, y: i64, w: i64, h: i64) {
     color(C_PANEL);
     rect(x, y, w, h);
-    color(C_STEEL);
+    color(C_LINE);
     rectb(x, y, w, h);
 }
 
@@ -6709,7 +6720,7 @@ fn draw_goal() {
     let w1: i64 = goal_line1(0 - 30, step);
     color(C_PANEL);
     rect(0, 0, w1 + 3, 9);
-    color(C_STEEL);
+    color(C_LINE);
     rect(0, 9, w1 + 3, 1);
     color((step == 9 && g_world != 1) || step == 12 ? C_GOOD : C_TEXT);
     goal_line1(2, step);
@@ -6797,11 +6808,11 @@ fn draw_move_hint() {
 // ---- screens ----
 fn draw_loading() {
     cls(C_NIGHT);
-    ctext(52, C_AMBER, "CAIRNLIGHT");
+    ctext(52, C_SAND, "CAIRNLIGHT");
     ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
-    color(C_STEEL);
+    color(C_LINE);
     rectb(40, 82, 80, 8);
-    color(C_AMBER);
+    color(C_SAND);
     rect(42, 84, (min_i64(g_gen, gen_total()) * 76) / gen_total(), 4);
 }
 
@@ -6819,10 +6830,10 @@ fn draw_title() {
     textscale(2);
     color(C_TEXT_SHADOW);
     cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
-    color(C_AMBER);
+    color(C_SAND);
     cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
     textscale(1);
-    ctext(38, C_BLAZE, "SURVIVE THE NIGHT");
+    ctext(38, C_SAND, "SURVIVE THE NIGHT");
     ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
     // the three worlds: left and right choose
     color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
@@ -6920,7 +6931,7 @@ fn draw_prompt() {
         let k: i64 = c_k[g_aimc];
         cname(k, 80, hostile_kind(k) ? C_FLAME : C_TEXT);
         // its health in pips
-        color(hostile_kind(k) ? C_EMBER : C_STEEL);
+        color(hostile_kind(k) ? C_EMBER : C_LINE);
         for (let mut q: i64 = 0; q < min_i64(c_hp[g_aimc], 8); q += 1) { rect(80 - 2 * min_i64(c_hp[g_aimc], 8) + q * 4, 89, 3, 2); }
         if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
         return;
@@ -6954,7 +6965,7 @@ fn draw_warmth() {
         let x: i64 = 3 + i * 7;
         // the bank, in amber, behind: a strip above each ember it covers
         let b: i64 = clamp_i64(g_bank - i * EMBER, 0, EMBER);
-        if (b > 0) { color(C_AMBER); rect(x, 119, (b * 6) / EMBER + 1, 2); }
+        if (b > 0) { color(C_SAND); rect(x, 119, (b * 6) / EMBER + 1, 2); }
         color(C_CINDER);
         rect(x - 1, 121, 7, 8);
         color(C_VOID);
@@ -6964,7 +6975,7 @@ fn draw_warmth() {
         if (h > 0) {
             color(blink ? C_CINDER : (g_warm < 5 * EMBER ? C_EMBER : C_FLAME));
             rect(x, 128 - h, 5, h);
-            if (h >= 4 && !blink) { color(C_BLAZE); rect(x + 1, 128 - h, 3, 1); }
+            if (h >= 4 && !blink) { color(C_SAND); rect(x + 1, 128 - h, 3, 1); }
         }
     }
     // what the cold is doing to it right now
@@ -6988,9 +6999,9 @@ fn draw_clock() {
     let dusk_w: i64 = (w * 3600) / DAY_TICKS;
     let night_w: i64 = (w * 10800) / DAY_TICKS;
     color(C_FOG); rect(x0, 123, day_w, 4);
-    color(C_BLAZE); rect(x0 + day_w, 123, dusk_w, 4);
+    color(C_SAND); rect(x0 + day_w, 123, dusk_w, 4);
     color(C_DUSK); rect(x0 + day_w + dusk_w, 123, night_w, 4);
-    color(C_BLAZE); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
+    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
     color(C_DIM);
@@ -7041,7 +7052,7 @@ fn draw_play_hud() {
 fn draw_finale() {
     panel(10, 40, 140, 44);
     if (g_banner_k == 0) {
-        ctext(46, C_GOOD, "THE FIRST CAIRN BURNS");
+        ctext(46, C_ACCENT, "THE FIRST CAIRN BURNS");
         ctext(56, C_TEXT, g_world != 1 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
         ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
         ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
@@ -7051,7 +7062,7 @@ fn draw_finale() {
         ctext(66, C_DIM, "HOLD THE FLAME UNTIL DAWN");
         ctext(75, C_DIM, "LAMPS KEEP THE RIMERS OFF");
     } else {
-        ctext(46, C_GOOD, g_banner_k == 1 ? "THE FEN CAIRN BURNS" : (g_banner_k == 2 ? "THE TEETH CAIRN BURNS" : "THE RIME CAIRN BURNS"));
+        ctext(46, C_ACCENT, g_banner_k == 1 ? "THE FEN CAIRN BURNS" : (g_banner_k == 2 ? "THE TEETH CAIRN BURNS" : "THE RIME CAIRN BURNS"));
         ctext(56, C_TEXT, cairns_lit_n() >= 4 ? "ALL FOUR BURN" : "THE FROST SHORTENS");
         ctext(66, C_DIM, cairns_lit_n() >= 4 ? "CLIMB THE PEAK" : "THE COLD KEEPS OFF 24 BLOCKS");
         ctext(75, C_DIM, "ANY BUTTON");
@@ -7060,7 +7071,7 @@ fn draw_finale() {
 // the ending: the Great flame held until dawn
 fn draw_ending() {
     panel(8, 30, 144, 76);
-    ctext(36, C_GOOD, "THE SUN HOLDS");
+    ctext(36, C_ACCENT, "THE SUN HOLDS");
     ctext(48, C_TEXT, "THE GREAT FLAME BURNT TO DAWN");
     ctext(58, C_TEXT, "AND THE SKY WILL NOT FAIL NOW");
     cursor(14, 72); color(C_DIM); text("DAYS "); num(day_index() + 1); text("  DEATHS "); num(g_deaths); text("  KILLS "); num(g_kills);
@@ -7089,7 +7100,7 @@ fn doors_draw() {
 // ---- the pause screen and the ledger ----
 fn draw_pause() {
     panel(14, 30, 132, 84);
-    ctext(36, C_AMBER, "PAUSED");
+    ctext(36, C_SAND, "PAUSED");
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
     ctext(67, C_TEXT, "A  SATCHEL AND MAKING");
@@ -7114,12 +7125,13 @@ fn ledger_line(y: i64, i: i64, step: i64) {
     else { otext(20, y, c, "SET IT IN THE BOWL"); }
 }
 global g_led_hint: i64 = 0;
+global g_led_show: i64 = 0;     // 1 while the re-read hint popup is up (up and down open it)
 fn draw_ledger() {
     panel(4, 14, 152, 112);
-    ctext(18, C_AMBER, "THE LEDGER");
+    ctext(18, C_SAND, "THE LEDGER");
     let step: i64 = goal_step();
     for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(28 + i * 8, i, step); }
-    color(C_STEEL); rect(6, 101, 148, 1);
+    color(C_LINE); rect(6, 101, 148, 1);
     // the day and your things
     color(C_DIM);
     cursor(8, 104); text("DAY "); num(day_index() + 1); text("  NIGHTS "); num(day_index()); text("  DEATHS "); num(g_deaths);
@@ -7134,7 +7146,7 @@ fn draw_ledger() {
     for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }
     cursor(8, 120);
     color(C_ACCENT);
-    text("HINTS "); num(n);
+    text("HINTS "); num(n); if (n > 0) { color(C_DIM); text("  UP DOWN: READ"); }
 }
 // the ledger's second page: a hint to read again
 fn draw_ledger_hint() {
@@ -7166,14 +7178,14 @@ fn led_cairn_row(y: i64, k: i64, name_c: i64) {
 }
 fn draw_ledger_cairns() {
     panel(4, 14, 152, 112);
-    ctext(18, C_AMBER, "THE CAIRNS");
+    ctext(18, C_SAND, "THE CAIRNS");
     for (let mut k: i64 = 0; k < NCAIRN; k += 1) { led_cairn_row(27 + k * 18, k, 0); }
-    color(C_STEEL); rect(6, 116, 148, 1);
+    color(C_LINE); rect(6, 116, 148, 1);
     otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }
 fn draw_ledger_year() {
     panel(4, 14, 152, 112);
-    ctext(18, C_AMBER, "THE YEAR");
+    ctext(18, C_SAND, "THE YEAR");
     let s: i64 = season();
     cursor(8, 28); color(C_TEXT); text("YEAR "); num(year_no()); text("  DAY "); num((day_index() % 12) + 1); text(" OF 12  "); color(C_ACCENT); season_name(s);
     cursor(8, 37); color(s == 0 ? C_GOOD : C_DIM); text("THAW: CROPS GROW TWICE AS FAST");
@@ -7185,7 +7197,7 @@ fn draw_ledger_year() {
     cursor(8, 85); text("CELLARCAP: SOW IN THE DARK");
     cursor(8, 93); text("RIMEKALE: SOW IN THE COLD");
     cursor(8, 101); text("A PICKED CROP GIVES A SEED");
-    color(C_STEEL); rect(6, 116, 148, 1);
+    color(C_LINE); rect(6, 116, 148, 1);
     otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
 }
 // --- end import: hud2.ember ---
@@ -7444,7 +7456,7 @@ fn tick() {
         if (wd != 0) { g_world = (g_world + wd) % 3; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
-        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_AMBER); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
+        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
@@ -7471,15 +7483,16 @@ fn tick() {
         if (btnp(1) || btnp(17)) { g_led_page = (g_led_page + 1) % 3; }
         if (btnp(0) || btnp(16)) { g_led_page = (g_led_page + 2) % 3; }
     } else { g_led_page = 0; }
+    if (g_led_page != 0) { g_led_show = 0; }
     if (g_led_page == 1) { draw_ledger_cairns(); }
     else if (g_led_page == 2) { draw_ledger_year(); }
     else {
         draw_ledger();
-        if (btnp(2) || btnp(14)) { g_led_hint += 1; }
-        if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); }
-        draw_ledger_hint();
+        if (btnp(2) || btnp(14)) { g_led_hint += 1; g_led_show = 1; }
+        if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); g_led_show = 1; }
+        if (g_led_show != 0) { draw_ledger_hint(); }   // a popup the player asked for, not a box over the list
     }
-    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
+    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_led_show = 0; g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
 }
 
 // your ember has gone out: a still moment, then dawn at the last hearth

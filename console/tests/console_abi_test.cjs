@@ -437,9 +437,16 @@ async function main() {
     let allConsole = true;
     for (let i = 0; i < M._ec_cart_count(); i++) {
       load(cartSource(i), 1);
+      if (cartName(i) === 'cairnlight') {   // the one shipped cart with its own colours: exactly CAIRNLIGHT, glowing only in FLAME (*2) and AMBER (*5)
+        for (let t = 0; t < 300; t++) { if (M._ec_tick(0) === 1) break; }
+        const want = '0b0e14151b27212a3a35425a34503a687891a5b2c4dde5ee40261c8e1d19d4401c85552fffb53defd08c83995e4b9bc9';
+        const g = glowNow();
+        check(shown().hex === want && g.slice(0, 16).join() === [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 80, 0, 0, 0].join(), 'cairnlight shows its own CAIRNLIGHT colours and glows only in FLAME and AMBER');
+        continue;
+      }
       for (let t = 0; t < 300; t++) { if (M._ec_tick((t * 37) & 0x3FFF) === 1) break; if (!isConsole()) { allConsole = false; check(false, 'cart ' + cartName(i) + ' left the console palette'); break; } }
     }
-    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts keep the console palette and glow for 300 ticks');
+    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts but cairnlight keep the console palette and glow for 300 ticks');
     clearSaves(); M._ec_log_clear();
   }
 

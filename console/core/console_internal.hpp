@@ -204,5 +204,8 @@ const std::string& runtime_diag();
 int runtime_stat(int which);
 void runtime_set_backend(int backend);
 const char* runtime_backend_reason();
+int runtime_wasm_step(int max_ms);
+int runtime_wasm_stat(int which);
+const std::string& runtime_wasm_check(const char* out_path);
 
 }  // namespace ember::console

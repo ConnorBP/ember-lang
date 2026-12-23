@@ -74,7 +74,7 @@ test('hostile registry entries are dropped or cleaned', () => {
   const f = fresh();
   f.m.set(NS + 'mycarts', JSON.stringify({ v: 1, carts: [{ id: 'hello', title: 'x' }, { id: 'my_ok', title: ' <b>t</b> ', from: 'zzz', at: 'x' }, { id: 'my_ok', title: 'dup' }, { id: 'my_a:b', title: 'colon' }, null, 5] }));
   const l = f.mc.list().carts;
-  eq(l.map((c) => [c.id, c.title, c.from, c.at]), [['my_ok', '<b>t</b>', 'new', 0]], 'only one clean entry');
+  eq(l.map((c) => [c.id, c.title, c.from, c.at]), [['my_ok', '<b>t</b>', 'import', 0]], 'only one clean entry');
 });
 test('the files are written before the entry, and the entry goes before the files', () => {
   const f = fresh();
@@ -100,6 +100,14 @@ test('a registry write that does not stick registers nothing', () => {
   f.store.writeEntry(id, 'x', '');
   assert(!f.mc.add({ id, title: 'x', from: 'new', at: 0 }), 'refused');
   assert(!f.m.has(NS + 'mycarts'), 'nothing left in the registry');
+});
+test('setFrom changes where a cart is from (Replace with foreign code)', () => {
+  const f = fresh();
+  const a = addCart(f, 'Alpha');
+  assert(f.mc.setFrom(a, 'import'), 'changed');
+  eq(f.mc.list().carts.map((c) => c.from), ['import'], 'now an import');
+  assert(!f.mc.setFrom(a, 'bogus') && !f.mc.setFrom('my_nope', 'import'), 'an unknown origin or cart is refused');
+  eq(f.mc.list().carts.map((c) => c.from), ['import'], 'unchanged');
 });
 test('rename keeps the id; delete, trash and put back', () => {
   const f = fresh();

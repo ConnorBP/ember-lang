@@ -689,7 +689,7 @@ The build goes ahead on the defaults.
 ## 9. Evidence
 
 - **Spike:** branch `feat/block-game-spike`, `docs/planning/block_spike/RESULTS.md`. Device log:
-  `/home/connor/ANS13_tools/blockspike_r2c.log` (medians of three runs, hashes equal to the host's).
+  a work folder outside the repository (medians of three runs, hashes equal to the host's).
 - **Planning probe** (2026-12-22, `docs/planning/block_game/`): `kernel_probe.cpp`, `look_prototype.png`,
   `worldgen_units_probe.ember`. Host: Ryzen 7 7700X, g++ 12.2 -O2, 720 poses walking round a 128 x 48 x 128 island, five
   passes.
@@ -710,7 +710,7 @@ The build goes ahead on the defaults.
 ## Addendum from the main session (2026-12-22): the game gets its own palette. Binding for the renderer and the slice
 
 The user approved the look sheet ("Block game looks awesome!") and wants the ember look kept, with the hardly used colours replaced so there is more range,
-above all "some green, maybe a darker muted green". The palette is specified in /home/connor/ember-lang-palette/docs/planning/cart_palettes/
+above all "some green, maybe a darker muted green". The palette is specified in docs/planning/cart_palettes/
 (block_game_palette.json, block_game_compare.png; plan_CART_PALETTES.md). The user picked CAIRNLIGHT on 2026-12-22 ("yes use Cairnlight"); it has two
 muted greens (slots 4 and 14) and a wood brown (slot 11).
 
@@ -724,7 +724,7 @@ muted greens (slots 4 and 14) and a wood brown (slot 11).
 
 ## Addendum 2 from the main session (2026-12-22): real light, measured on the ANS13
 
-/home/connor/ember-lang-blocks/docs/planning/block_spike/TEXTURES_AND_LIGHT.md (branch feat/block-game-spike; section 6 is the list for this game's builder)
+docs/planning/block_spike/TEXTURES_AND_LIGHT.md (branch feat/block-game-spike; section 6 is the list for this game's builder)
 prototyped sky light, lamps and soft corners. On the ANS13, everything together draws in 6.40 ms at the median and 7.43 ms at p99, against 6.03 and 9.44 for
 flat colours. Changing a block or a lamp costs about 0.35 ms. Light is kept in unused bits of the air cells and shown through the console's light plane.
 1. **Now, before the vox_* API is final:** widen `night` in `vox_sky` from 0-3 to 0-15, and keep room in the block flags for lamp brightness.

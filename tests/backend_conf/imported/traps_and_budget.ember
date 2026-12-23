@@ -1,0 +1,23 @@
+// Traps and the budget with natives and frames in play: a native that spends the budget, a trap inside a callee with a shadow frame,
+// a bounds failure on a local array, the call-depth limit with frames, and a budget that runs out inside a loop that calls natives.
+// conf-case: charge_ok
+// conf-case: charge_all
+// conf-case: pending
+// conf-case: oob_local
+// conf-case: oob_slice
+// conf-case: deep_frames
+// conf-case: budget_in_native_loop
+// conf-case: div_in_callee
+global z: i64 = 0;
+fn arr(n: i64) -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; return a[n]; }
+fn rec(n: i64) -> i64 { let mut a: i64[8]; a[n & 7] = n; return rec(n + 1) + a[n & 7]; }
+fn div(a: i64, b: i64) -> i64 { let mut t: i64[2]; t[0] = a; return t[0] / b; }
+fn charge_ok() -> i64 { return t_charge(1000) + t_charge(20); }
+fn charge_all() -> i64 { let a: i64 = t_charge(100000000); return a + 1; }
+fn pending() -> i64 { t_pend(); return 5; }
+fn oob_local() -> i64 { return arr(3) + arr(4 + z); }
+fn oob_slice() -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; let s: i64[] = a[..]; return s[2] + s[4 + z]; }
+fn deep_frames() -> i64 { return rec(0); }
+fn budget_in_native_loop() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i >= 0) { s = s + t_add2(i, s); i = i + 1; } return s; }
+fn div_in_callee() -> i64 { return div(7, 7) + div(1, z); }
+fn main() -> i64 { return charge_ok(); }

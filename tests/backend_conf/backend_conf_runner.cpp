@@ -9,6 +9,7 @@
 // A script the wasm emitter refuses prints `REFUSED <construct>` lines (one per reason) and `wasm-refused` and writes no module.
 #include "../../src/codegen.hpp"
 #include "../../src/context.hpp"
+#include "../../src/binding_builder.hpp"
 #include "../../src/dispatch_table.hpp"
 #include "../../src/engine.hpp"
 #include "../../src/thin_interp.hpp"
@@ -44,6 +45,8 @@ struct Opts {
     std::string file, passes = "default", wasm_out, cases_arg;
     int mutant = 0;
     bool interp = true, jit = true;
+    int depth = 0;           // --depth N: run every back end at this call-depth limit (the module was emitted for the default)
+    bool imported = false;   // --wasm-out gets the imported-memory module (a host with its own memory and natives), not the self-contained one
 };
 
 constexpr int64_t kBudget = 50000000;   // keep in step with BUDGET in run_wasm.cjs
@@ -106,6 +109,84 @@ void fill_trap(CaseResult& r, const context_t& ectx) {
     }
 }
 
+// ----- the test natives of the imported-memory mode (plan_WASM_BACKEND.md 12.12): one per native shape of the carts, a native that
+// charges the budget, one that writes its byte slice and several that only read it. run_wasm.cjs holds the same functions in
+// JavaScript, so a script that calls them runs on every backend with the same result. I is i64, P a slice, F f32, D f64, V nothing.
+context_t* g_cur_ctx = nullptr;      // the context of the case being run (t_charge spends its budget)
+int64_t g_tab[16];
+extern "C" {
+static int64_t t_k0() { return 41; }                                                  // () -> I
+static void t_clear() { std::memset(g_tab, 0, sizeof g_tab); }                        // () -> V
+static int64_t t_get(int64_t k) { return g_tab[k & 15]; }                             // I -> I
+static void t_set1(int64_t v) { g_tab[0] = v; }                                       // I -> V
+static int64_t t_add2(int64_t a, int64_t b) { return int64_t(uint64_t(a) + uint64_t(b) * 3u); }   // II -> I
+static void t_set(int64_t k, int64_t v) { g_tab[k & 15] = v; }                        // II -> V
+static int64_t t_add3(int64_t a, int64_t b, int64_t c) { return int64_t(uint64_t(a) * 7u + uint64_t(b) * 5u + uint64_t(c)); }   // III -> I
+static void t_set3(int64_t k, int64_t a, int64_t b) { g_tab[k & 15] = int64_t(uint64_t(a) * 1000u + uint64_t(b)); }   // III -> V
+static int64_t t_mix4(int64_t a, int64_t b, int64_t c, int64_t d) { return int64_t((uint64_t(a) * 1000003u) ^ (uint64_t(b) * 8191u) ^ (uint64_t(c) * 131u) ^ uint64_t(d)); }   // IIII -> I
+static void t_note4(int64_t k, int64_t a, int64_t b, int64_t c) { g_tab[k & 15] += int64_t(uint64_t(a) + uint64_t(b) * 2u + uint64_t(c) * 3u); }   // IIII -> V
+static int64_t t_sum(const uint8_t* p, int64_t n) { int64_t s = 0; for (int64_t i = 0; i < n; ++i) s += p[i]; return s; }   // PI -> I, reads
+static void t_note_slice(const uint8_t* p, int64_t n) { g_tab[1] += n ? p[0] : -1; }  // PI -> V, reads
+static int64_t t_at(const uint8_t* p, int64_t n, int64_t i) { return i >= 0 && i < n ? p[i] : -1; }   // PII -> I, reads
+static int64_t t_fill(uint8_t* p, int64_t n, int64_t v) { for (int64_t i = 0; i < n; ++i) p[i] = uint8_t(v); return n; }   // PII -> I, WRITES its slice
+static int64_t t_charge(int64_t n) {                                                  // I -> I: work charged to the budget
+    int64_t b = g_cur_ctx->budget_remaining - n; g_cur_ctx->budget_remaining = b < 0 ? 0 : b; return b;
+}
+static void t_pend() { raise_pending_trap(g_cur_ctx, TrapReason::OutOfMemory, "t_pend: refused"); }   // () -> V: a pending trap
+static float t_fz() { return 1.5f; }                                                  // () -> F
+static float t_f1(float x) { return x * 2.0f + 0.25f; }                               // F -> F
+static float t_f2(float x, float y) { return x - y * 0.5f; }                          // FF -> F
+static float t_f3(float x, float y, float z) { return x * y + z; }                    // FFF -> F
+static double t_d1(double x) { return x * 3.0 - 1.0; }                                // D -> D
+}
+void conf_reset() { std::memset(g_tab, 0, sizeof g_tab); }
+std::vector<std::string> g_test_native_names;
+void register_test_natives(std::unordered_map<std::string, NativeSig>& m) {
+    auto U8S = []() { return make_slice(std::make_shared<Type>(make_prim(Prim::U8))); };
+    const Type I = type_i64(), F = type_f32(), D = type_f64(), V = type_void();
+    BindingBuilder b;
+    b.add("t_k0", I, {}, (void*)&t_k0);               b.add("t_clear", V, {}, (void*)&t_clear);
+    b.add("t_get", I, {I}, (void*)&t_get);            b.add("t_set1", V, {I}, (void*)&t_set1);
+    b.add("t_add2", I, {I, I}, (void*)&t_add2);       b.add("t_set", V, {I, I}, (void*)&t_set);
+    b.add("t_add3", I, {I, I, I}, (void*)&t_add3);    b.add("t_set3", V, {I, I, I}, (void*)&t_set3);
+    b.add("t_mix4", I, {I, I, I, I}, (void*)&t_mix4); b.add("t_note4", V, {I, I, I, I}, (void*)&t_note4);
+    b.add("t_sum", I, {U8S()}, (void*)&t_sum);        b.add("t_note_slice", V, {U8S()}, (void*)&t_note_slice);
+    b.add("t_at", I, {U8S(), I}, (void*)&t_at);       b.add("t_fill", I, {U8S(), I}, (void*)&t_fill);
+    b.add("t_charge", I, {I}, (void*)&t_charge);      b.add("t_pend", V, {}, (void*)&t_pend);
+    b.add("t_fz", F, {}, (void*)&t_fz);               b.add("t_f1", F, {F}, (void*)&t_f1);
+    b.add("t_f2", F, {F, F}, (void*)&t_f2);           b.add("t_f3", F, {F, F, F}, (void*)&t_f3);
+    b.add("t_d1", D, {D}, (void*)&t_d1);
+    NativeTable t = b.build();
+    for (auto& kv : t.natives) {
+        m[kv.first] = kv.second;
+        g_test_native_names.push_back(kv.first);
+    }
+    // the natives that only read their slice say so; t_fill does not, and keeps the default
+    for (const char* n : {"t_sum", "t_note_slice", "t_at"}) m[n].slice_readonly = true;
+}
+
+// The module for the host of run_wasm.cjs: its own memory, the test natives as imports, the globals and the literals as data.
+WasmEmitResult emit_imported(const std::vector<const ThinFunction*>& fns, WasmBuildState& st, const std::vector<uint8_t>& image, int mutant) {
+    WasmEmitOptions o;
+    o.profile = WasmEmitOptions::Profile::Script;
+    o.globals_image = &image;
+    o.mutant = mutant;
+    o.allow_imports = false;
+    o.memory = WasmEmitOptions::Memory::Imported;
+    o.trap_addr = 64; o.budget_addr = 128; o.depth_limit_addr = 136;
+    o.globals_addr = 4096; o.embed_data = true;
+    o.import_all_natives = false; o.importable_natives = g_test_native_names;
+    uint32_t at = (o.globals_addr + uint32_t(image.size()) + 4095u) & ~4095u;
+    o.rodata_base = at;
+    for (const ThinFunction* f : fns) at += (uint32_t(f->rodata.size()) + 15u) & ~15u;
+    o.stack_base = (at + 4095u) & ~4095u;
+    int64_t frame = 64;
+    for (const ThinFunction* f : fns) frame = std::max<int64_t>(frame, f->frame.frame_size);
+    int64_t need = frame * (int64_t(st.ctx.max_call_depth) + 8);
+    o.stack_size = uint32_t(std::min<int64_t>(std::max<int64_t>(need, 1 << 20), int64_t(64) << 20));
+    return emit_wasm_module(fns, st.ctx, o);
+}
+
 context_t* g_trap_ctx = nullptr;
 extern "C" void conf_trap(context_t* ctx, int reason, const char* detail) {
     ctx->last_trap = TrapReason(reason);
@@ -131,10 +212,12 @@ static int runner_main(int argc, char** argv) {
         else if (a == "--mutant" && i + 1 < argc) o.mutant = std::atoi(argv[++i]);
         else if (a == "--wasm-out" && i + 1 < argc) o.wasm_out = argv[++i];
         else if (a == "--cases" && i + 1 < argc) o.cases_arg = argv[++i];
+        else if (a == "--imported") o.imported = true;
+        else if (a == "--depth" && i + 1 < argc) o.depth = std::atoi(argv[++i]);
         else if (a == "--no-interp") o.interp = false;
         else if (a == "--no-jit") o.jit = false;
         else if (!a.empty() && a[0] != '-' && o.file.empty()) o.file = a;
-        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--cases a,b] [--no-interp] [--no-jit] FILE\n"); return 2; }
+        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--imported] [--cases a,b] [--no-interp] [--no-jit] FILE\n"); return 2; }
     }
     if (o.file.empty()) { std::fprintf(stderr, "backend_conf_runner: no file\n"); return 2; }
 
@@ -163,6 +246,7 @@ static int runner_main(int argc, char** argv) {
         if (on("map")) ext_map::register_natives(natives);
     }
     ext_math::register_natives(natives); ext_audio::register_natives(natives);
+    register_test_natives(natives);
     bi.natives = &natives;
     bi.profile = WasmEmitOptions::Profile::Script;
 
@@ -170,6 +254,11 @@ static int runner_main(int argc, char** argv) {
     build_wasm_module(bi, bo);
     if (!bo.error.empty()) { { std::string e = bo.error; for (auto& ch : e) if (ch == '\n') ch = ';'; std::printf("COMPILE-ERROR %s\n", e.substr(0, 300).c_str()); } return 4; }
     WasmBuildState& st = *bo.state;
+    if (o.imported) {
+        std::vector<const ThinFunction*> ptrs;
+        for (auto& t : bo.thfs) ptrs.push_back(&t);
+        bo.emit = emit_imported(ptrs, st, bo.globals_image, o.mutant);
+    }
     // Hand-built IR for the cases the front end never produces (the plan, section 8.3). The script only supplies a function named
     // main; its body is replaced here so that every backend runs the same synthetic function.
     if (bo.thfs.size() >= 1 && bi.source.find("// synthetic: home_alias") != std::string::npos) {
@@ -187,8 +276,64 @@ static int runner_main(int argc, char** argv) {
         opt.profile = WasmEmitOptions::Profile::Script;
         opt.globals_image = &bo.globals_image;
         opt.mutant = o.mutant;
-        bo.emit = emit_wasm_module(ptrs, st.ctx, opt);
+        bo.emit = o.imported ? emit_imported(ptrs, st, bo.globals_image, o.mutant) : emit_wasm_module(ptrs, st.ctx, opt);
         o.jit = false;   // the JIT compiles the original source, not this hand-built function: interpreter against wasm only
+        std::printf("SKIP jit synthetic-ir\n");
+    }
+    if (o.depth > 0) st.ctx.max_call_depth = o.depth;   // after the emit: a module that baked the default limit is the mutant this catches
+    // Hand-built IR for the operations the front end never produces for a cart (plan_WASM_BACKEND.md 12.3, "also added"): StructLitInit and
+    // ArrayLitInit into an aggregate local (integers of three widths and a float), FieldAddr and a load through it, ConstStringRef and an
+    // index into the literal. The function keeps its source's frame: the script declares one array local, and the IR uses that range.
+    if (bo.thfs.size() >= 1 && bi.source.find("// synthetic: imp_ops") != std::string::npos) {
+        ThinFunction& f = bo.thfs[0];
+        if (f.frame.agg_exts.empty() || f.frame.agg_exts[0].size < 40) { std::printf("COMPILE-ERROR imp_ops needs an array local of at least 40 bytes\n"); return 4; }
+        const int32_t base = f.frame.agg_exts[0].off;
+        static const Type t_u8 = make_prim(Prim::U8), t_i16 = make_prim(Prim::I16), t_i32 = make_prim(Prim::I32);
+        static const Type t_u8s = make_slice(std::make_shared<Type>(make_prim(Prim::U8)));
+        f.rodata = {'a', 'b', 'c'};
+        f.blocks.clear();
+        ThinBlock b0; b0.id = 0;
+        auto add = [&](ThinOp op, VReg dst, VReg s1, VReg s2, const Type* ty, int32_t width = 8) -> ThinInstr& {
+            ThinInstr x; x.op = op; x.dst = dst; x.src1 = s1; x.src2 = s2; x.meta.type = ty; x.meta.width = width; b0.instrs.push_back(x); return b0.instrs.back();
+        };
+        add(ThinOp::ConstInt, 1, 0, 0, &type_i64()).imm.i = 5;
+        add(ThinOp::ConstInt, 2, 0, 0, &type_i64()).imm.i = 7;
+        add(ThinOp::ConstInt, 3, 0, 0, &t_i32, 4).imm.i = 300;
+        add(ThinOp::ConstInt, 4, 0, 0, &t_i16, 2).imm.i = -2;
+        add(ThinOp::ConstFloat, 5, 0, 0, &type_f64()).imm.f = 2.5;
+        { ThinInstr& x = add(ThinOp::StructLitInit, 0, 1, 0, &type_i64()); x.meta.frame_off = base; x.meta.field_off = 0; }
+        { ThinInstr& x = add(ThinOp::StructLitInit, 0, 2, 0, &type_i64()); x.meta.frame_off = base; x.meta.field_off = 8; }
+        { ThinInstr& x = add(ThinOp::ArrayLitInit, 0, 3, 0, &t_i32, 4); x.meta.frame_off = base; x.meta.field_off = 16; }
+        { ThinInstr& x = add(ThinOp::ArrayLitInit, 0, 4, 0, &t_i16, 2); x.meta.frame_off = base; x.meta.field_off = 20; }
+        { ThinInstr& x = add(ThinOp::StructLitInit, 0, 5, 0, &type_f64()); x.meta.frame_off = base; x.meta.field_off = 24; }
+        { ThinInstr& x = add(ThinOp::FieldAddr, 6, 0, 0, &type_i64()); x.meta.frame_off = 0; x.meta.field_off = base + 8; }
+        { ThinInstr& x = add(ThinOp::LoadFrame, 7, 6, 0, &type_i64()); x.meta.field_off = 0; }                 // 7, through the field's address
+        { ThinInstr& x = add(ThinOp::LoadFrame, 8, 0, 0, &type_i64()); x.meta.frame_off = base; }              // 5
+        { ThinInstr& x = add(ThinOp::LoadFrame, 9, 0, 0, &t_i32, 4); x.meta.frame_off = base + 16; }           // 300
+        { ThinInstr& x = add(ThinOp::LoadFrame, 10, 0, 0, &type_f64()); x.meta.frame_off = base + 24; }        // 2.5
+        add(ThinOp::ConstFloat, 11, 0, 0, &type_f64()).imm.f = 2.0;
+        add(ThinOp::FMod, 12, 10, 11, &type_f64());                                                                 // 0.5
+        add(ThinOp::ConstFloat, 13, 0, 0, &type_f64()).imm.f = 1000.0;
+        add(ThinOp::FMul, 14, 12, 13, &type_f64());                                                                 // 500.0
+        add(ThinOp::Cast, 15, 14, 0, &type_i64());                                                                  // 500
+        { ThinInstr& x = add(ThinOp::ConstStringRef, 16, 0, 0, &t_u8s); x.meta.addend = 0; x.meta.len = 3; x.meta.base_kind = AbsFixup::FunctionRodataBase; }
+        { ThinInstr& x = add(ThinOp::IndexAddr, 18, 16, 0, &type_i64()); x.imm.i = 1; x.meta.width = 1; }
+        { ThinInstr& x = add(ThinOp::LoadFrame, 19, 18, 0, &t_u8, 1); x.meta.field_off = 0; }                    // 'b' = 98
+        add(ThinOp::Mul, 20, 8, 0, &type_i64()).imm.i = 1000000;
+        add(ThinOp::Mul, 21, 7, 0, &type_i64()).imm.i = 10000;
+        add(ThinOp::Add, 22, 20, 21, &type_i64());
+        add(ThinOp::Add, 23, 22, 9, &type_i64());
+        add(ThinOp::Add, 24, 23, 15, &type_i64());
+        add(ThinOp::Add, 25, 24, 19, &type_i64());
+        b0.term.kind = TermKind::Return; b0.term.ret = 25;
+        f.blocks.push_back(b0);
+        std::vector<const ThinFunction*> ptrs{&f};
+        WasmEmitOptions opt;
+        opt.profile = WasmEmitOptions::Profile::Script;
+        opt.globals_image = &bo.globals_image;
+        opt.mutant = o.mutant;
+        bo.emit = o.imported ? emit_imported(ptrs, st, bo.globals_image, o.mutant) : emit_wasm_module(ptrs, st.ctx, opt);
+        o.jit = false;   // the JIT compiles the original source: interpreter against wasm only
         std::printf("SKIP jit synthetic-ir\n");
     }
     if (std::getenv("CONF_DUMP_IR")) for (auto& t : bo.thfs) std::fprintf(stderr, "%s\n", dump(t).c_str());
@@ -239,8 +384,9 @@ static int runner_main(int argc, char** argv) {
             CaseResult r;
             const int slot = fn_slot(name);
             if (slot < 0 || !dispatch[size_t(slot)]) { r.trapped = true; r.reason = TrapReason::IllegalInstruction; print_case("interp", name, r); continue; }
-            reset_globals(bo);
+            reset_globals(bo); conf_reset();
             auto ectx = std::make_unique<context_t>();
+            g_cur_ctx = ectx.get();
             ectx->budget_remaining = kBudget;
             ectx->max_call_depth = st.ctx.max_call_depth;
             CodeGenCtx ctx = st.ctx;
@@ -262,6 +408,7 @@ static int runner_main(int argc, char** argv) {
         ctx.dispatch_base = int64_t(table.base());
         ctx.trap_stub = reinterpret_cast<void*>(&conf_trap);
         ctx.debug_trap_locs = true;
+        if (o.imported) ctx.native_budget_recheck = true;   // as the console's JIT does: a native that spent the budget traps right after it
         std::vector<CompiledFn> fns;
         fns.reserve(st.program.funcs.size());
         bool compiled = true;
@@ -278,8 +425,9 @@ static int runner_main(int argc, char** argv) {
                 CaseResult r;
                 const int slot = fn_slot(name);
                 if (slot < 0) { r.trapped = true; r.reason = TrapReason::IllegalInstruction; print_case("jit", name, r); continue; }
-                reset_globals(bo);
+                reset_globals(bo); conf_reset();
                 auto ectx = std::make_unique<context_t>();
+                g_cur_ctx = ectx.get();
                 ectx->budget_remaining = kBudget;
                 ectx->max_call_depth = st.ctx.max_call_depth;
                 ectx->has_checkpoint = true;

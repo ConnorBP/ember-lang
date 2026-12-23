@@ -1,6 +1,6 @@
 # plan_GPU_SHADERS: real GPU shaders, written in Ember
 
-**Status:** plan, 2026-12-22. Branch `feat/gpu-shaders` (worktree `/home/connor/ember-lang-gpu`, from `origin/master` `4fdf13db`).
+**Status:** plan, 2026-12-22. Branch `feat/gpu-shaders` (a separate worktree, from `origin/master` `4fdf13db`).
 Stage 0, the proof, is done and measured. A first build of stages 1 to 3 is on the branch (2026-12-22): `@shader`, `shade`, `lit`, `pget`, the maths names, the plan's messages, the GLSL writer, the CPU version, the native and web hosts; see `docs/ROADMAP.md` ("GPU Shaders, First Build") for what it covers and what is left (`vec2`/`vec3`, `@grid`, `view`/`ray`/`walk`, `soft`, `deep`/`away`, `vox`, `sget`, `noise`, bands, caches).
 
 **What the user asked for** (2026-12-22): "What kind of simplified user friendly shader type api can we expose to our retro game engine to
@@ -48,7 +48,7 @@ pixel. The test world is 256 x 64 x 256 cells (4 MB). The top row of the picture
 
 Against the spike's C++ renderer 0.3 to 6.6% of pixels differ, because the fog here goes by distance and there by steps.
 
-**Speed on the ANS13** (Mali-G31, 520 MHz; one picture drawn and waited for; milliseconds; `/home/connor/romi_work/gpu/ANS13.md`):
+**Speed on the ANS13** (Mali-G31, 520 MHz; one picture drawn and waited for; milliseconds; a work folder outside the repository):
 
 | Picture and view distance | p50 | p95 | worst |
 |---|---|---|---|
@@ -495,7 +495,7 @@ The soft look works out 368,640 pixels with five texture reads each, keeps them 
 
 ![today's look and C, twice](gpu_shaders/look_today_and_cheap.png)
 
-Left of each pair is today's look, right is C. **The look itself is now a job of its own**, on `feat/cheaper-look` (`/home/connor/ember-lang-look`), which starts from these two. This plan only needs its result, and
+Left of each pair is today's look, right is C. **The look itself is now a job of its own**, on `feat/cheaper-look` (a work folder outside the repository), which starts from these two. This plan only needs its result, and
 one thing from it: the look must be able to start from two textures (colour, brightness) that are already on the GPU.
 
 Their times on the ANS13 are part of round 2, for that branch to use.

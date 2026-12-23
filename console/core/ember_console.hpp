@@ -62,6 +62,10 @@ constexpr int64_t kDefaultTickBudget = 2000000;
 // the ANS13's JIT; the browser figure is the interpreter the web builds still run (about 22 ns a unit).
 constexpr double kHandheldNsPerUnit = 5.4;
 constexpr double kBrowserNsPerUnit = 22.0;
+// The same in the browser when the cart runs as WebAssembly (plan_WASM_BACKEND.md 12, J1e): 0.2 to 0.9 ns a unit on the bundled
+// carts (tools: web_perf.cjs), 1.3 on Cairnlight, because drawing is undercharged. This is the worst of them, so the meter's
+// p99 stays a safe estimate; a cart still on the interpreter keeps kBrowserNsPerUnit.
+constexpr double kBrowserCompiledNsPerUnit = 1.3;
 constexpr double kFrameMs = 1000.0 / 60.0;
 constexpr int64_t kDefaultSetupBudget = 10000000;
 constexpr int kDefaultMaxDepth = 256;
@@ -173,13 +177,26 @@ EC_API int ec_blob_used(void);              // 1 once the cart has called blob_s
 EC_API void ec_set_leaving(int on);         // 1: the host is waiting to close the cart (the cart's leaving() native)
 EC_API void ec_set_pad_caps(int bits);      // what the player's pad has (the cart's pad_caps() native), see plan_BLOCK_GAME_FULL 3
 EC_API int ec_stat(int which);   // 17: the block world's hash (0 without a world), see console_vox.hpp
-// Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8). ec_set_backend picks the backend of the NEXT load: 0 = auto
-// (the native JIT; the whole module falls back to the interpreter on any refusal), 1 = interpreter (the core's
-// default). ec_stat(16) is the backend of the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64);
-// ec_backend_reason() is why it is on the interpreter ("" on the JIT). Native only: not in the web export list,
-// where every module runs on the interpreter (ec_stat(16) is always 0).
-EC_NATIVE_API void ec_set_backend(int backend);
-EC_NATIVE_API const char* ec_backend_reason(void);
+// Backend selection (docs/planning/plan_CONSOLE_JIT.md 4.8, plan_WASM_BACKEND.md 12). ec_set_backend: 0 = auto (the native
+// JIT, whole module falling back to the interpreter on any refusal; on the web, the cart compiled to WebAssembly in the
+// background once ec_wasm_step has built it), 1 = interpreter (the core's default). Native: picks the backend of the NEXT load.
+// Web: read at every call, so 1 takes effect at the next tick and 0 uses a module that is already built. ec_stat(16) is the
+// backend in use for the current module (0 interpreter, 1 JIT x86-64, 2 JIT AArch64, 3 WebAssembly);
+// ec_backend_reason() is why it is not on a compiled backend ("" when it is).
+EC_API void ec_set_backend(int backend);
+EC_API const char* ec_backend_reason(void);
+// Web only (a no-op returning 0 elsewhere and on the pure-JavaScript build): one slice of the background WebAssembly build of the
+// loaded cart, to be called between ticks. It starts after the cart has run 30 ticks, emits, hands the module to the browser's
+// compiler, links it, warms it up (about max_ms of work per call) and switches the cart over at the tick boundary. Returns the
+// state: 0 nothing to do, 1 working, 2 compiled and in use, 3 refused (ec_backend_reason says why). max_ms < 0 builds all at
+// once, without the settling wait (tests). ec_wasm_stat(which): 0 state (0 none, 1 compiling, 2 warming, 3 ready, 4 refused),
+// 1 module bytes, 2 emit microseconds, 3 compile microseconds, 4 depth checks left out, 5 smallest call-depth limit it runs at,
+// 6 functions, 7 live compiled carts.
+EC_API int ec_wasm_step(int max_ms);
+EC_API int ec_wasm_stat(int which);
+// What the WebAssembly emitter makes of the loaded cart (plan_WASM_BACKEND.md 12, J1a): "COMPILED ..." or "REFUSED n" and one line per reason.
+// With a path the module's bytes are written there. Native only, for tests and the census of the bundled carts.
+EC_NATIVE_API const char* ec_wasm_check(const char* out_path);
 EC_API int ec_cart_count(void);
 EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);

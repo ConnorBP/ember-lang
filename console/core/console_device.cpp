@@ -76,6 +76,7 @@ static void palette_install_console() {
         d.pal_base_glow[i] = kPaletteGlow[i];
         d.pal_base_warm[i] = kPaletteGlow[16 + i];
     }
+    vox::set_base_palette(nullptr, nullptr);
 }
 
 void device_reset(uint32_t seed) {
@@ -818,6 +819,7 @@ int64_t n_palette(uint8_t* p, int64_t len) {
         d.pal_glow[i] = pp.glow[i];
         d.pal_glow[16 + i] = pp.warm[i];
     }
+    vox::set_base_palette(pp.rgb, pp.glow);
     return 1;
 }
 // palette_fade(data, t): shows the mix of the base (t = 0) and `data` (t = 256), t clamped. The base does not move, so a
@@ -1596,12 +1598,26 @@ void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name
     m[name] = std::move(s);
 }
 
+// The natives that write into the u8[] they are given: packing the block world, and reading a big save back.
+bool writes_its_slice(const std::string& name) { return name == "vox_pack" || name == "blob_load"; }
+
+// The part of `reg` that does not depend on the native's type (out of line: reg is instantiated for every native).
+// Every console native only READS its u8[] argument (a name, a text or the pixels of a sprite): none writes through it, so the
+// WebAssembly emitter may pass a string literal where it lies instead of copying it (plan_WASM_BACKEND.md 12.4). A native that
+// writes through a slice must clear this flag: see writes_its_slice.
+void finish_reg(std::unordered_map<std::string, NativeSig>& m, const char* name, void* shim) {
+    NativeSig& s = m[name];
+    s.fn_ptr = shim;
+    for (const Type& t : s.params)
+        if (t.is_slice) s.slice_readonly = !writes_its_slice(name);
+    shim_registry().insert(shim);
+}
+
 template <auto Fn>
 void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type ret, std::vector<Type> params) {
     reg_checked(m, name, Fn, std::move(ret), std::move(params));
     void* const shim = reinterpret_cast<void*>(&NativeShim<Fn>::call);
-    m[name].fn_ptr = shim;
-    shim_registry().insert(shim);
+    finish_reg(m, name, shim);
 }
 
 }  // namespace
