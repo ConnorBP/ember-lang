@@ -1,0 +1,19 @@
+// DRIFT ROCK - Vector-line arcade space shooter for Ember Pocket (160x144).
+//
+// Showcase cart highlighting:
+//   Engine:  analog stick 360-degree steering/thrust (D-pad fallback only when stick == 0),
+//            custom 16-color deep-space phosphor palette with *0..*6 glow, loop-free @shader
+//            starfield + nebula + warp pulse, vector line() ship/asteroids/UFO, light()/backlight(),
+//            dynamic multi-section music() (vary, saucer section, lane/tempo tension, warp cue),
+//            punchy voice()/tone()/beep() SFX, persistent save()/load() best score & wave.
+//   Ember:   namespaces with nested structs & typed enums, constexpr fn + static_assert LUT,
+//            match with '_' & guards + struct destructuring, bounded lists T[..N]
+//            (push/pop/remove_swap/clear/.len/cap), slices & sub-slicing s[a..b] & for-each,
+//            explicit `as` casts, sandbox-pure code (no string allocs, no file I/O).
+
+import "scoreboard.ember";
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";

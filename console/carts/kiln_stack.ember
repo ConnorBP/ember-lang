@@ -1,0 +1,2614 @@
+// KILN STACK - Falling-Block Ceramic Block Puzzler for Ember Pocket (160x144)
+// Controls (buttons 0..7):
+//   LEFT / RIGHT (0, 1) : Move (DAS/ARR) | Title: starting level
+//   DOWN (3)            : Soft drop (+1/cell)
+//   UP (2)              : Hard drop (+2/cell, slam sparks)
+//   A (4)               : Rotate CW (wall kicks) | Title/Over: Start
+//   B (5)               : Hold piece (1x per drop)
+//   SELECT (7)          : Rotate CCW (wall kicks)
+//   START (6)           : Start / Pause / Resume / Restart
+//
+// Persistent save slots: 0 = best score, 1 = best lines, 2 = magic sentinel.
+
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v3 (palette_ui colours) and 3-6 char arcade initials submitter.
+// One canonical file (console/shared/scoreboard_v3.ember). A cart that calls palette() carries a byte-identical copy as
+// its scoreboard.ember; a cart that does not keeps overlay v2 (console/carts/last_ember/scoreboard.ember). Tests check both.
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// v3: every colour goes through palette_ui(), so the overlay reads in whatever 16 colours the game set. On the console
+// palette palette_ui is the identity, and the frame is the v2 frame except the selected initial (dark on light).
+fn lb_c(slot: i64) { color(palette_ui(slot)); }
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    lb_c(0); rect(6, 6, 148, 132);
+    lb_c(1); rect(7, 7, 146, 14);
+    lb_c(12); rectb(6, 6, 148, 132);
+
+    lb_c(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        lb_c(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        lb_c(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        lb_c(10); cursor(124, 11); text("ERROR");
+    } else {
+        lb_c(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        lb_c(2); rect(11, 24, 138, 28);
+        lb_c(11); rectb(11, 24, 138, 28);
+        lb_c(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            lb_c(active ? 14 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                lb_c(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            lb_c(active ? 0 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        lb_c(7); cursor(15, 41); text("PTS ");
+        lb_c(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            lb_c(10); cursor(76, 41); text("FAILED");
+            lb_c(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            lb_c(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        lb_c(2); rect(11, 24, 138, 12);
+        lb_c(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            lb_c(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            lb_c(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        lb_c(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                lb_c(2); rect(11, ry - 1, 138, 9);
+                lb_c(15); rectb(11, ry - 1, 138, 9);
+            }
+            lb_c(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            lb_c(14);
+            lb_draw_name(i, 36, ry);
+            lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    lb_c(1); rect(7, 125, 146, 12);
+    lb_c(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    lb_c(0); rect(24, y, 112, 9);
+    lb_c(15); rectb(24, y, 112, 9);
+    lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
+
+// ---- Language showcase: constexpr geometry + static_assert validation ----
+const SCREEN_W: i64 = 160;
+const SCREEN_H: i64 = 144;
+const WELL_COLS: i64 = 10;
+const WELL_ROWS: i64 = 20;
+const CELL_PX: i64 = 6;
+const BOARD_LEN: i64 = 200;
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0..2)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+constexpr fn well_px_w(cols: i64, cell: i64) -> i64 { return cols * cell; }
+constexpr fn well_px_h(rows: i64, cell: i64) -> i64 { return rows * cell; }
+constexpr fn center_x(outer: i64, inner: i64) -> i64 { return (outer - inner) / 2; }
+constexpr fn panel_gap(well_x: i64, panel_w: i64, frame: i64) -> i64 {
+    return well_x - frame - panel_w;
+}
+
+const WELL_W: i64 = well_px_w(WELL_COLS, CELL_PX);
+const WELL_H: i64 = well_px_h(WELL_ROWS, CELL_PX);
+const WELL_X: i64 = center_x(SCREEN_W, WELL_W);
+const WELL_Y: i64 = 12;
+const FRAME_W: i64 = 2;
+const PANEL_W: i64 = 40;
+const LEFT_PX: i64 = 4;
+const RIGHT_PX: i64 = WELL_X + WELL_W + FRAME_W + 4;
+
+static_assert(well_px_w(10, 6) == 60, "well width must be 60px");
+static_assert(well_px_h(20, 6) == 120, "well height must be 120px");
+static_assert(center_x(160, 60) == 50, "well must be centered horizontally");
+static_assert(panel_gap(50, 40, 2) == 8, "left panel gap check");
+static_assert(116 + 40 + 4 == 160, "right panel symmetry check");
+static_assert(12 + 120 <= 144 - 12, "leave 12px kiln hearth footer");
+static_assert(10 * 20 == 200, "board length must match 10x20 well");
+
+// ---- Buttons ----
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// ---- Tuning constants (hot-swap friendly) ----
+const DAS_TICKS: i64 = 10;
+const ARR_TICKS: i64 = 2;
+const LOCK_DELAY_TICKS: i64 = 30;
+const MAX_LOCK_RESETS: i64 = 12;
+const CLEAR_ANIM_TICKS: i64 = 14;
+const ARE_TICKS: i64 = 3;
+const SOFT_DROP_TICKS: i64 = 2;
+const SAVE_MAGIC: i64 = 1263094862; // "KILN"
+const SAVE_BEST_SCORE: i64 = 0;
+const SAVE_BEST_LINES: i64 = 1;
+const SAVE_MAGIC_SLOT: i64 = 2;
+
+// ---- Palette slot names (GLAZED KILN) ----
+const C_SOOT: i64 = 0;
+const C_ASH: i64 = 1;
+const C_CLAY: i64 = 2;
+const C_STONE: i64 = 3;
+const C_LOAM: i64 = 4;
+const C_BISQUE: i64 = 5;
+const C_PORCEL: i64 = 6;
+const C_CELADN: i64 = 7;
+const C_OCHRE: i64 = 8;
+const C_PLUM: i64 = 9;
+const C_MOSS: i64 = 10;
+const C_VERMLN: i64 = 11;
+const C_COBALT: i64 = 12;
+const C_TERRAC: i64 = 13;
+const C_EMBER: i64 = 14;
+const C_WHITEH: i64 = 15;
+
+// ---- Sprite IDs ----
+const SPR_TILE_BASE: i64 = 0;   // 0..6: 6x6 glazed ceramic tiles
+const SPR_GHOST: i64 = 7;       // 6x6 hollow ghost rim
+const SPR_FLAME_A: i64 = 8;     // 6x6 kiln flame A
+const SPR_FLAME_B: i64 = 9;     // 6x6 kiln flame B
+const SPR_MINI_BASE: i64 = 10;  // 10..16: 5x5 glazed mini tiles (NEXT 3)
+
+// Top-level structs used with match destructuring
+struct Cell { r: i64; c: i64; }
+struct Kick { dc: i64; dr: i64; }
+
+// ---- Namespace with nested structs & typed enums ----
+namespace Kiln {
+    enum Piece : i32 { I = 0, O = 1, T = 2, S = 3, Z = 4, J = 5, L = 6 }
+    enum Scene : i32 { Title = 0, Play = 1, Pause = 2, Over = 3 }
+
+    struct Active { piece: i64; rot: i64; row: i64; col: i64; }
+    struct Particle { x: i64; y: i64; vx: i64; vy: i64; life: i64; max_life: i64; col: i64; }
+    struct Popup { x: i64; y: i64; vy: i64; life: i64; kind: i64; val: i64; col: i64; }
+}
+
+// Popup kinds
+const POP_SCORE: i64 = 0;
+const POP_SINGLE: i64 = 1;
+const POP_DOUBLE: i64 = 2;
+const POP_TRIPLE: i64 = 3;
+const POP_KILN: i64 = 4;
+const POP_B2B: i64 = 5;
+const POP_LEVEL: i64 = 6;
+const POP_PERFECT: i64 = 7;
+const POP_HOLD: i64 = 8;
+
+// ---- Shader uniform globals (read-only inside @shader) ----
+global g_sh_time: f32 = 0.0;
+global g_sh_danger: f32 = 0.0;
+global g_sh_heat: f32 = 0.0;
+
+// ---- Game state globals ----
+global g_scene: i64 = 0;            // Kiln::Scene as i64
+global g_board: u8[200] = [0; 200]; // 0 = empty, 1..7 = piece id + 1
+global g_bag: i64[..14] = [];
+global g_parts: Kiln::Particle[..48] = [];
+global g_pops: Kiln::Popup[..8] = [];
+global g_clear_rows: i64[..4] = [];
+
+global g_active: Kiln::Active = Kiln::Active { piece: 2, rot: 0, row: 0, col: 3 };
+global g_hold_piece: i64 = -1;
+global g_hold_used: bool = false;
+
+global g_score: i64 = 0;
+global g_best_score: i64 = 0;
+global g_lines: i64 = 0;
+global g_best_lines: i64 = 0;
+global g_level: i64 = 1;
+global g_start_level: i64 = 1;
+global g_combo: i64 = -1;
+global g_b2b: bool = false;
+
+global g_grav_timer: i64 = 0;
+global g_lock_timer: i64 = 0;
+global g_lock_resets: i64 = 0;
+global g_clear_timer: i64 = 0;
+global g_are_timer: i64 = 0;
+global g_das_dir: i64 = 0;
+global g_das_timer: i64 = 0;
+global g_arr_timer: i64 = 0;
+global g_soft_timer: i64 = 0;
+global g_soft_active: bool = false;
+
+global g_shake: i64 = 0;
+global g_flash_timer: i64 = 0;
+global g_slam_col: i64 = 5;
+global g_slam_row: i64 = 19;
+global g_slam_top: i64 = 0;
+global g_slam_piece: i64 = 0;
+global g_slam_rot: i64 = 0;
+global g_slam_timer: i64 = 0;
+global g_hold_flash: i64 = 0;
+global g_stack_top: i64 = 20;       // highest occupied row index (20 = empty)
+global g_danger_mode: bool = false;
+global g_last_tempo: i64 = 0;
+global g_last_transpose: i64 = 0;
+global g_last_arp_vol: i64 = 9;
+global g_level_flash: i64 = 0;
+global g_new_best: bool = false;
+global g_music_started: bool = false;
+global g_pause_blink: i64 = 0;
+global g_title_tick: i64 = 0;
+
+// ---- Palette: GLAZED KILN (warm ceramic hues + glowing ember slots) ----
+fn load_palette() {
+    palette(r"""
+        0d0a0c:SOOT    1b1418:ASH     2e2228:CLAY    4d3b3f:STONE
+        7c625e:LOAM    bfa496:BISQUE  fff1dc:PORCEL  46a6a8:CELADN
+        e8b438*2:OCHRE a8599e:PLUM    60a856:MOSS    d94136*1:VERMLN
+        3f73bf:COBALT  e6732c*3:TERRAC ffcf5c*5:EMBER fff7d6*6:WHITEH
+    """);
+}
+
+// ---- Glazed ceramic tile sprites (6x6 active/locked + 5x5 mini NEXT + ghost + flame) ----
+fn load_sprites_tiles() {
+    // 0: I - Celadon (fluted sea-jade horizontal band)
+    sprite(r"""
+677772
+767770
+776670
+777770
+777770
+200000
+""", 0);
+    // 1: O - Ochre Gold (coined square boss)
+    sprite(r"""
+688882
+8f8880
+88e880
+888e80
+888880
+200000
+""", 1);
+    // 2: T - Plum (royal diamond crest)
+    sprite(r"""
+699992
+996990
+969690
+996990
+999990
+200000
+""", 2);
+    // 3: S - Moss (diagonal bamboo leaf sheen)
+    sprite(r"""
+6aaaa2
+aa6a20
+a6a6a0
+a2a6a0
+aaaaa0
+200000
+""", 3);
+    // 4: Z - Vermilion (iron crackle glaze)
+    sprite(r"""
+6bbbb2
+b6bbb0
+bb6bb0
+b2b6b0
+bbbbb0
+200000
+""", 4);
+    // 5: J - Cobalt (porcelain ring motif)
+    sprite(r"""
+6cccc2
+c6cc60
+cc6cc0
+c6cc20
+ccccc0
+200000
+""", 5);
+    // 6: L - Terracotta (kiln chevron ridge)
+    sprite(r"""
+6dddd2
+deedd0
+ddedd0
+dde6d0
+ddddd0
+200000
+""", 6);
+    // 7: Ghost piece outline (hollow ceramic rim)
+    sprite(r"""
+54..45
+4....4
+......
+......
+4....4
+54..45
+""", 7);
+}
+
+fn load_sprites_fx() {
+    // 8: Kiln flame A (6x6)
+    sprite(r"""
+..e...
+..fe..
+.effe.
+beffeb
+bfeedb
+.bbdb.
+""", 8);
+    // 9: Kiln flame B (6x6)
+    sprite(r"""
+...e..
+..ef..
+.effe.
+deffeb
+beffeb
+.bebb.
+""", 9);
+    // 10..16: 5x5 glazed mini ceramic tiles for NEXT 3 preview
+    sprite(r"""
+67772
+76670
+77770
+77770
+20000
+""", 10);
+    sprite(r"""
+68882
+8f880
+88e80
+88880
+20000
+""", 11);
+    sprite(r"""
+69992
+99690
+96990
+99990
+20000
+""", 12);
+    sprite(r"""
+6aaa2
+aa6a0
+a6aa0
+aaaa0
+20000
+""", 13);
+    sprite(r"""
+6bbb2
+b6bb0
+bb6b0
+bbbb0
+20000
+""", 14);
+    sprite(r"""
+6ccc2
+c6c60
+cc6c0
+cccc0
+20000
+""", 15);
+    sprite(r"""
+6ddd2
+deed0
+dded0
+dddd0
+20000
+""", 16);
+}
+
+// ---- Dynamic multi-section music ----
+// @tune kiln_theme begin
+fn tune_kiln_theme() {
+    music(r"""tune kiln_theme tps 9 key D mode dorian lead pulse 7 glide 55
+lead   0...2.4.6..~7...|.5..4.2.3...----|4...6.7.9..~a...|.9..7.4.2...----
+bass   r...o...f...t.--|r...f...o...t.--|r...o...f...o.--|f...t...r...----
+arp    3...----3...----|2...----3...----|3...----4...----|2...------------
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.624.
+chords 0354
+vary lead every 4 for 2 mode motif seed 1701
+vary drums every 4 for 1 mode fill seed 1709
+section danger tps 6 key D mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|4.3.1.0.1.3.4.--|0.3.4.7.8.7.4.3.|7.4.3.1.0...----
+bass   r.r.f.r.o.f.r.--|r.r.t.r.f.t.r.--|r.r.o.f.r.f.o.--|o.f.t.r.r...----
+arp    2.2.2.2.2.2.2.2.|2.2.2.2.2.2.----|2.2.2.2.2.2.2.2.|2.2.2.2.2.2.----
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.3.2.624.|5.4.2.4.5.1.2.4.|5.1.2.4.7.2.624.
+chords 0104
+order main:8
+    """);
+}
+// @tune kiln_theme end
+
+fn cue_kiln_clear() {
+    music_cue(r"""tune kiln_fanfare tps 5 key D mode major lead pulse 9
+lead   0.2.4.7.9.a.c...
+bass   r...f...o...o...
+drums  5...4.2.7...5...
+chords 0
+    """, 0);
+}
+
+fn cue_level_up() {
+    music_cue(r"""tune lvl_chime tps 5 key D mode lydian lead triangle 9
+lead   0.2.4.7.9...----
+bass   r...f...o...----
+chords 0
+    """, 1);
+}
+
+// ---- Lightweight @shader backdrop inside the kiln well (zero loops, silky warm glow) ----
+@shader
+fn kiln_glow(x: f32, y: f32) -> i64 {
+    let lx: f32 = x - 50.0;
+    let ly: f32 = y - 12.0;
+    let ix: i64 = lx as i64;
+    let iy: i64 = ly as i64;
+    let ny: f32 = ly / 120.0;
+
+    // Subtle 6x6 well guide grid (uniform & calm across whole well)
+    let is_grid: bool = ((ix % 6) == 0) || ((iy % 6) == 0);
+
+    // Gentle rising furnace warmth centered from bottom hearth vents
+    let cx_norm: f32 = (lx - 30.0) / 30.0;
+    let hearth_falloff: f32 = 1.0 - (cx_norm * cx_norm) * 0.35;
+    let wave: f32 = sin(lx * 0.11 + g_sh_time * 1.2 + ny * 3.2) * 0.06;
+    let rise: f32 = ny * ny * hearth_falloff;
+    let heat: f32 = rise * (0.30 + g_sh_danger * 0.45 + g_sh_heat * 0.55) + wave * ny;
+
+    // Classic smooth 2x2 ordered dither using pixel parity
+    let p_even: i64 = (ix + iy) & 1;
+    let dither: f32 = (p_even as f32) * 0.14;
+
+    let base_bright: i64 = 52 + (heat * 48.0) as i64;
+    let bright: i64 = base_bright > 100 ? 100 : (base_bright < 42 ? 42 : base_bright);
+
+    if (is_grid) {
+        if (heat > 0.46) { return lit(2, bright); }
+        return lit(0, bright - 4);
+    }
+    if (ny > 0.86 && heat + dither > 0.56) {
+        return lit(13, bright);
+    }
+    if (ny > 0.72 && heat + dither > 0.42) {
+        return lit(11, bright - 4);
+    }
+    if (heat + dither > 0.30) {
+        return lit(2, bright - 6);
+    }
+    return lit(1, bright);
+}
+
+// ---- Piece helpers using typed enum, match & struct returns ----
+fn int_to_piece(id: i64) -> Kiln::Piece {
+    match (id) {
+        0 => { return Kiln::Piece::I; },
+        1 => { return Kiln::Piece::O; },
+        2 => { return Kiln::Piece::T; },
+        3 => { return Kiln::Piece::S; },
+        4 => { return Kiln::Piece::Z; },
+        5 => { return Kiln::Piece::J; },
+        _ => { return Kiln::Piece::L; }
+    }
+    return Kiln::Piece::L;
+}
+
+fn piece_color(p: Kiln::Piece) -> i64 {
+    match (p) {
+        Kiln::Piece::I => { return C_CELADN; },
+        Kiln::Piece::O => { return C_OCHRE; },
+        Kiln::Piece::T => { return C_PLUM; },
+        Kiln::Piece::S => { return C_MOSS; },
+        Kiln::Piece::Z => { return C_VERMLN; },
+        Kiln::Piece::J => { return C_COBALT; },
+        Kiln::Piece::L => { return C_TERRAC; }
+    }
+    return C_TERRAC;
+}
+
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
+fn piece_cell_raw(p: Kiln::Piece, rot: i64, idx: i64) -> Cell {
+    // Returns (row, col) inside 4x4 piece box
+    match (p) {
+        Kiln::Piece::I => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 1, c: 3 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 2 }; },
+                        2 => { return Cell { r: 2, c: 2 }; },
+                        _ => { return Cell { r: 3, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 2, c: 0 }; },
+                        1 => { return Cell { r: 2, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 3 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 3, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::O => {
+            match (idx) {
+                0 => { return Cell { r: 0, c: 1 }; },
+                1 => { return Cell { r: 0, c: 2 }; },
+                2 => { return Cell { r: 1, c: 1 }; },
+                _ => { return Cell { r: 1, c: 2 }; }
+            }
+        },
+        Kiln::Piece::T => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::S => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 0, c: 2 }; },
+                        2 => { return Cell { r: 1, c: 0 }; },
+                        _ => { return Cell { r: 1, c: 1 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 2 }; },
+                        2 => { return Cell { r: 2, c: 0 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::Z => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 0, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 0 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::J => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 0, c: 2 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 0 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        },
+        Kiln::Piece::L => {
+            match (rot & 3) {
+                0 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 2 }; },
+                        1 => { return Cell { r: 1, c: 0 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 1, c: 2 }; }
+                    }
+                },
+                1 => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 1 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 2, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 2 }; }
+                    }
+                },
+                2 => {
+                    match (idx) {
+                        0 => { return Cell { r: 1, c: 0 }; },
+                        1 => { return Cell { r: 1, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 2 }; },
+                        _ => { return Cell { r: 2, c: 0 }; }
+                    }
+                },
+                _ => {
+                    match (idx) {
+                        0 => { return Cell { r: 0, c: 0 }; },
+                        1 => { return Cell { r: 0, c: 1 }; },
+                        2 => { return Cell { r: 1, c: 1 }; },
+                        _ => { return Cell { r: 2, c: 1 }; }
+                    }
+                }
+            }
+        }
+    }
+    return Cell { r: 0, c: 0 };
+}
+
+// Wall kick table (positive dr = downward on screen, so negated from the usual +Y-up table)
+fn wall_kick(is_i: bool, from_r: i64, to_r: i64, test_idx: i64) -> Kick {
+    if (test_idx == 0) { return Kick { dc: 0, dr: 0 }; }
+    let key: i64 = (from_r & 3) * 4 + (to_r & 3);
+    if (is_i) {
+        match (key) {
+            1 => { // 0->1
+                match (test_idx) {
+                    1 => { return Kick { dc: -2, dr: 0 }; },
+                    2 => { return Kick { dc: 1, dr: 0 }; },
+                    3 => { return Kick { dc: -2, dr: 1 }; },
+                    _ => { return Kick { dc: 1, dr: -2 }; }
+                }
+            },
+            4 => { // 1->0
+                match (test_idx) {
+                    1 => { return Kick { dc: 2, dr: 0 }; },
+                    2 => { return Kick { dc: -1, dr: 0 }; },
+                    3 => { return Kick { dc: 2, dr: -1 }; },
+                    _ => { return Kick { dc: -1, dr: 2 }; }
+                }
+            },
+            6 => { // 1->2
+                match (test_idx) {
+                    1 => { return Kick { dc: -1, dr: 0 }; },
+                    2 => { return Kick { dc: 2, dr: 0 }; },
+                    3 => { return Kick { dc: -1, dr: -2 }; },
+                    _ => { return Kick { dc: 2, dr: 1 }; }
+                }
+            },
+            9 => { // 2->1
+                match (test_idx) {
+                    1 => { return Kick { dc: 1, dr: 0 }; },
+                    2 => { return Kick { dc: -2, dr: 0 }; },
+                    3 => { return Kick { dc: 1, dr: 2 }; },
+                    _ => { return Kick { dc: -2, dr: -1 }; }
+                }
+            },
+            11 => { // 2->3
+                match (test_idx) {
+                    1 => { return Kick { dc: 2, dr: 0 }; },
+                    2 => { return Kick { dc: -1, dr: 0 }; },
+                    3 => { return Kick { dc: 2, dr: -1 }; },
+                    _ => { return Kick { dc: -1, dr: 2 }; }
+                }
+            },
+            14 => { // 3->2
+                match (test_idx) {
+                    1 => { return Kick { dc: -2, dr: 0 }; },
+                    2 => { return Kick { dc: 1, dr: 0 }; },
+                    3 => { return Kick { dc: -2, dr: 1 }; },
+                    _ => { return Kick { dc: 1, dr: -2 }; }
+                }
+            },
+            12 => { // 3->0
+                match (test_idx) {
+                    1 => { return Kick { dc: 1, dr: 0 }; },
+                    2 => { return Kick { dc: -2, dr: 0 }; },
+                    3 => { return Kick { dc: 1, dr: 2 }; },
+                    _ => { return Kick { dc: -2, dr: -1 }; }
+                }
+            },
+            _ => { // 0->3 (key == 3)
+                match (test_idx) {
+                    1 => { return Kick { dc: -1, dr: 0 }; },
+                    2 => { return Kick { dc: 2, dr: 0 }; },
+                    3 => { return Kick { dc: -1, dr: -2 }; },
+                    _ => { return Kick { dc: 2, dr: 1 }; }
+                }
+            }
+        }
+    }
+    // JLSTZ kicks
+    match (key) {
+        1 => { // 0->1
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: -1, dr: 2 }; }
+            }
+        },
+        4 => { // 1->0
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: 1, dr: -2 }; }
+            }
+        },
+        6 => { // 1->2
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: 1, dr: -2 }; }
+            }
+        },
+        9 => { // 2->1
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: -1, dr: 2 }; }
+            }
+        },
+        11 => { // 2->3
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: 1, dr: 2 }; }
+            }
+        },
+        14 => { // 3->2
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: -1, dr: -2 }; }
+            }
+        },
+        12 => { // 3->0
+            match (test_idx) {
+                1 => { return Kick { dc: -1, dr: 0 }; },
+                2 => { return Kick { dc: -1, dr: 1 }; },
+                3 => { return Kick { dc: 0, dr: -2 }; },
+                _ => { return Kick { dc: -1, dr: -2 }; }
+            }
+        },
+        _ => { // 0->3 (key == 3)
+            match (test_idx) {
+                1 => { return Kick { dc: 1, dr: 0 }; },
+                2 => { return Kick { dc: 1, dr: -1 }; },
+                3 => { return Kick { dc: 0, dr: 2 }; },
+                _ => { return Kick { dc: 1, dr: 2 }; }
+            }
+        }
+    }
+    return Kick { dc: 0, dr: 0 };
+}
+
+fn gravity_ticks(lvl: i64) -> i64 {
+    match (lvl) {
+        1 => { return 46; },
+        2 => { return 39; },
+        3 => { return 33; },
+        4 => { return 27; },
+        5 => { return 22; },
+        6 => { return 18; },
+        7 => { return 14; },
+        8 => { return 11; },
+        9 => { return 8; },
+        10 => { return 6; },
+        11 => { return 5; },
+        12 => { return 4; },
+        13 => { return 3; },
+        _ => { return 2; }
+    }
+    return 2;
+}
+
+fn clear_score_base(lines: i64, b2b: bool) -> i64 {
+    match (lines) {
+        4 if b2b => { return 1200; },
+        4 => { return 800; },
+        3 => { return 500; },
+        2 => { return 300; },
+        1 => { return 100; },
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+// ---- Sound effects ----
+fn sfx_move() { voice(0, 4); tone(260, 290, 22); }
+fn sfx_rotate() { voice(1, 5); tone(380, 560, 38); }
+fn sfx_soft() { voice(2, 3); beep(160, 18); }
+fn sfx_lock() { voice(2, 7); tone(210, 120, 55); }
+fn sfx_hold() { voice(2, 7); tone(440, 660, 65); }
+fn sfx_pause() { voice(1, 6); tone(520, 390, 55); }
+fn sfx_start() { voice(1, 8); tone(330, 660, 120); }
+fn sfx_tick_ui() { voice(0, 5); beep(520, 30); }
+
+fn sfx_hard_drop() {
+    voice(4, 9); tone(950, 160, 95);
+    voice(3, 8); tone(160, 72, 110);
+}
+
+fn sfx_line_clear(count: i64, combo: i64) {
+    let pitch_add: i64 = min_i64(combo * 55, 330);
+    match (count) {
+        4 => {
+            voice(4, 10); tone(1800, 320, 180);
+            voice(1, 10); tone(440 + pitch_add, 1040 + pitch_add, 210);
+        },
+        3 => {
+            voice(4, 8); tone(1500, 420, 120);
+            voice(1, 9); tone(420 + pitch_add, 880 + pitch_add, 160);
+        },
+        2 => {
+            voice(4, 6); tone(1200, 460, 85);
+            voice(0, 8); tone(380 + pitch_add, 700 + pitch_add, 120);
+        },
+        _ => {
+            voice(4, 5); tone(1000, 500, 65);
+            voice(0, 7); tone(340 + pitch_add, 560 + pitch_add, 95);
+        }
+    }
+}
+
+fn sfx_game_over() {
+    music_duck(700);
+    voice(3, 9); tone(260, 80, 380);
+    voice(4, 7); tone(600, 140, 280);
+}
+
+// ---- Persistent saves ----
+fn load_saves() {
+    if (load(SAVE_MAGIC_SLOT) == SAVE_MAGIC) {
+        g_best_score = max_i64(0, load(SAVE_BEST_SCORE));
+        g_best_lines = max_i64(0, load(SAVE_BEST_LINES));
+    } else {
+        g_best_score = 0;
+        g_best_lines = 0;
+    }
+}
+
+fn commit_saves() {
+    let mut dirty: bool = false;
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+        dirty = true;
+    }
+    if (g_lines > g_best_lines) {
+        g_best_lines = g_lines;
+        dirty = true;
+    }
+    if (dirty) {
+        save(SAVE_MAGIC_SLOT, SAVE_MAGIC);
+        save(SAVE_BEST_SCORE, g_best_score);
+        save(SAVE_BEST_LINES, g_best_lines);
+    }
+}
+
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
+// ---- Particle & Popup pools (bounded lists with push / remove_swap / clear) ----
+fn spawn_particle(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    if (g_parts.len < cap(g_parts)) {
+        push(g_parts, Kiln::Particle { x: x, y: y, vx: vx, vy: vy, life: life, max_life: life, col: col });
+    }
+}
+
+fn burst_row_shards(row: i64, is_kiln: bool) {
+    let py: i64 = WELL_Y + row * CELL_PX + 3;
+    let mut c: i64 = 0;
+    while (c < WELL_COLS) {
+        let px: i64 = WELL_X + c * CELL_PX + 3;
+        let idx: i64 = row * WELL_COLS + c;
+        let v: i64 = g_board[idx] as i64;
+        let col: i64 = v > 0 ? piece_color(int_to_piece(v - 1)) : C_EMBER;
+        let vx: i64 = (rnd(5) - 2) * 32;
+        let vy: i64 = -(45 + rnd(95));
+        spawn_particle(px * 64, py * 64, vx, vy, 16 + rnd(12), col);
+        if (is_kiln || (c & 1) == 0) {
+            spawn_particle(px * 64, py * 64, (rnd(7) - 3) * 28, -(70 + rnd(110)), 18 + rnd(12), C_WHITEH);
+        }
+        c += 1;
+    }
+}
+
+fn burst_slam_sparks(piece_id: i64, row: i64, col: i64, rot: i64) {
+    let p: Kiln::Piece = int_to_piece(piece_id);
+    let pcol: i64 = piece_color(p);
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, rot, i);
+        let px: i64 = WELL_X + (col + cell.c) * CELL_PX + 3;
+        let py: i64 = WELL_Y + (row + cell.r) * CELL_PX + 5;
+        spawn_particle(px * 64, py * 64, -40 - rnd(45), -35 - rnd(55), 10 + rnd(8), C_EMBER);
+        spawn_particle(px * 64, py * 64, 40 + rnd(45), -35 - rnd(55), 10 + rnd(8), pcol);
+        i += 1;
+    }
+}
+
+fn spawn_popup(x: i64, y: i64, kind: i64, val: i64, col: i64) {
+    if (g_pops.len >= cap(g_pops)) {
+        remove_swap(g_pops, 0);
+    }
+    push(g_pops, Kiln::Popup { x: x, y: y * 64, vy: -22, life: 42, kind: kind, val: val, col: col });
+}
+
+fn update_fx() {
+    let mut i: i64 = 0;
+    while (i < g_parts.len) {
+        let mut p: Kiln::Particle = g_parts[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 12;
+        p.life -= 1;
+        g_parts[i] = p;
+        if (p.life <= 0) {
+            remove_swap(g_parts, i);
+        } else {
+            i += 1;
+        }
+    }
+    let mut j: i64 = 0;
+    while (j < g_pops.len) {
+        let mut pop: Kiln::Popup = g_pops[j];
+        pop.y += pop.vy;
+        pop.life -= 1;
+        g_pops[j] = pop;
+        if (pop.life <= 0) {
+            remove_swap(g_pops, j);
+        } else {
+            j += 1;
+        }
+    }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash_timer > 0) { g_flash_timer -= 1; }
+    if (g_slam_timer > 0) { g_slam_timer -= 1; }
+    if (g_level_flash > 0) { g_level_flash -= 1; }
+    if (g_hold_flash > 0) { g_hold_flash -= 1; }
+}
+
+// ---- 7-bag randomizer (uses bounded list push, remove_swap, clear, len, cap) ----
+fn bag_refill() {
+    let mut tmp: i64[7] = [0, 1, 2, 3, 4, 5, 6];
+    let mut i: i64 = 6;
+    while (i > 0) {
+        let j: i64 = rnd(i + 1);
+        let t: i64 = tmp[i];
+        tmp[i] = tmp[j];
+        tmp[j] = t;
+        i -= 1;
+    }
+    // Push in reverse? No, push sequentially - pop from front via shift
+    for (piece in tmp[..]) {
+        if (g_bag.len < cap(g_bag)) {
+            push(g_bag, piece);
+        }
+    }
+}
+
+fn bag_take_next() -> i64 {
+    if (g_bag.len <= 7) {
+        bag_refill();
+    }
+    let next_p: i64 = g_bag[0];
+    // Shift left keeping queue order (at most 14 ints - instant!)
+    let mut i: i64 = 0;
+    let last: i64 = g_bag.len - 1;
+    while (i < last) {
+        g_bag[i] = g_bag[i + 1];
+        i += 1;
+    }
+    let _discard: i64 = pop(g_bag);
+    if (g_bag.len <= 7) {
+        bag_refill();
+    }
+    return next_p;
+}
+
+// ---- Board collision & slice helpers ----
+fn can_place(piece_id: i64, rot: i64, row: i64, col: i64) -> bool {
+    let p: Kiln::Piece = int_to_piece(piece_id);
+    let b: u8[] = g_board[..];
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, rot, i);
+        let nr: i64 = row + cell.r;
+        let nc: i64 = col + cell.c;
+        if (nc < 0 || nc >= WELL_COLS || nr >= WELL_ROWS) {
+            return false;
+        }
+        if (nr >= 0) {
+            if ((b[nr * WELL_COLS + nc] as i64) != 0) {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn ghost_row() -> i64 {
+    let mut r: i64 = g_active.row;
+    while (can_place(g_active.piece, g_active.rot, r + 1, g_active.col)) {
+        r += 1;
+    }
+    return r;
+}
+
+fn row_is_full(row_slice: u8[]) -> bool {
+    for (cell in row_slice) {
+        if ((cell as i64) == 0) { return false; }
+    }
+    return row_slice.len == WELL_COLS;
+}
+
+fn row_is_empty(row_slice: u8[]) -> bool {
+    for (cell in row_slice) {
+        if ((cell as i64) != 0) { return false; }
+    }
+    return true;
+}
+
+fn refresh_stack_top() {
+    let b: u8[] = g_board[..];
+    let mut r: i64 = 0;
+    g_stack_top = WELL_ROWS;
+    while (r < WELL_ROWS) {
+        let start: i64 = r * WELL_COLS;
+        if (!row_is_empty(b[start .. start + WELL_COLS])) {
+            g_stack_top = r;
+            return;
+        }
+        r += 1;
+    }
+}
+
+fn sync_dynamic_music() {
+    if (!g_music_started) { return; }
+    let want_danger: bool = (g_scene == (Kiln::Scene::Play as i64)) && (g_stack_top <= 6);
+    if (want_danger != g_danger_mode) {
+        g_danger_mode = want_danger;
+        if (g_danger_mode) {
+            music_section("danger", 1);
+        } else {
+            music_section("main", 1);
+        }
+    }
+    let base_tps: i64 = g_danger_mode ? 6 : 9;
+    let spd_step: i64 = (g_level - 1) / 2;
+    let target_tps: i64 = clamp_i64(base_tps - spd_step, 4, 10);
+    if (target_tps != g_last_tempo) {
+        g_last_tempo = target_tps;
+        music_tempo(target_tps);
+    }
+    let target_semi: i64 = g_combo > 0 ? min_i64(g_combo, 5) : 0;
+    if (target_semi != g_last_transpose) {
+        g_last_transpose = target_semi;
+        music_transpose(target_semi, -1);
+    }
+    let target_arp: i64 = (g_danger_mode || g_combo >= 2 || g_level >= 5) ? 15 : 9;
+    if (target_arp != g_last_arp_vol) {
+        g_last_arp_vol = target_arp;
+        music_lane(2, target_arp);
+    }
+}
+
+fn clear_board() {
+    let mut i: i64 = 0;
+    while (i < BOARD_LEN) {
+        g_board[i] = 0 as u8;
+        i += 1;
+    }
+    g_stack_top = WELL_ROWS;
+}
+
+fn spawn_piece(piece_id: i64) {
+    let start_col: i64 = 3;
+    let start_row: i64 = piece_id == 0 ? 0 : 0;
+    g_active = Kiln::Active { piece: piece_id, rot: 0, row: start_row, col: start_col };
+    g_grav_timer = 0;
+    g_lock_timer = 0;
+    g_lock_resets = 0;
+    g_soft_timer = 0;
+    if (!can_place(piece_id, 0, start_row, start_col)) {
+        // Trigger game over
+        g_scene = Kiln::Scene::Over as i64;
+        g_shake = 12;
+        g_flash_timer = 10;
+        commit_saves();
+        lb_ui_run_end(g_score, 0);
+        sfx_game_over();
+        g_danger_mode = false;
+        music_section("main", 0);
+        music_tempo(12);
+        music_transpose(-2, -1);
+        g_last_tempo = 12;
+        g_last_transpose = -2;
+    }
+}
+
+fn start_new_game() {
+    clear_board();
+    clear(g_bag);
+    clear(g_parts);
+    clear(g_pops);
+    clear(g_clear_rows);
+    bag_refill();
+    bag_refill();
+    g_hold_piece = -1;
+    g_hold_used = false;
+    g_score = 0;
+    g_lines = 0;
+    g_level = g_start_level;
+    g_combo = -1;
+    g_b2b = false;
+    g_clear_timer = 0;
+    g_are_timer = 0;
+    g_das_dir = 0;
+    g_das_timer = 0;
+    g_arr_timer = 0;
+    g_soft_active = false;
+    g_shake = 0;
+    g_flash_timer = 0;
+    g_slam_timer = 0;
+    g_hold_flash = 0;
+    g_level_flash = 0;
+    g_new_best = false;
+    g_danger_mode = false;
+    lb_ui_run_begin();
+    g_scene = Kiln::Scene::Play as i64;
+    if (!g_music_started) {
+        tune_kiln_theme();
+        g_music_started = true;
+    } else {
+        music_pause(0);
+        music_section("main", 0);
+    }
+    music_volume(13);
+    music_tempo(0);
+    music_transpose(0, -1);
+    music_lane(2, 9);
+    g_last_tempo = 0;
+    g_last_transpose = 0;
+    g_last_arp_vol = 9;
+    sfx_start();
+    spawn_piece(bag_take_next());
+}
+
+fn try_move(dr: i64, dc: i64) -> bool {
+    let nr: i64 = g_active.row + dr;
+    let nc: i64 = g_active.col + dc;
+    if (can_place(g_active.piece, g_active.rot, nr, nc)) {
+        g_active.row = nr;
+        g_active.col = nc;
+        if (dr == 0 && !can_place(g_active.piece, g_active.rot, nr + 1, nc)) {
+            if (g_lock_resets < MAX_LOCK_RESETS) {
+                g_lock_timer = 0;
+                g_lock_resets += 1;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+fn try_rotate(dir: i64) -> bool {
+    if (g_active.piece == (Kiln::Piece::O as i64)) { return false; }
+    let from_r: i64 = g_active.rot;
+    let to_r: i64 = (from_r + dir + 4) & 3;
+    let is_i: bool = g_active.piece == (Kiln::Piece::I as i64);
+    let mut t: i64 = 0;
+    while (t < 5) {
+        let k: Kick = wall_kick(is_i, from_r, to_r, t);
+        if (can_place(g_active.piece, to_r, g_active.row + k.dr, g_active.col + k.dc)) {
+            g_active.rot = to_r;
+            g_active.row += k.dr;
+            g_active.col += k.dc;
+            if (g_lock_resets < MAX_LOCK_RESETS) {
+                g_lock_timer = 0;
+                g_lock_resets += 1;
+            }
+            sfx_rotate();
+            return true;
+        }
+        t += 1;
+    }
+    return false;
+}
+
+fn do_hold() {
+    if (g_hold_used) { return; }
+    let cur: i64 = g_active.piece;
+    g_hold_used = true;
+    g_hold_flash = 10;
+    sfx_hold();
+    if (g_hold_piece < 0) {
+        g_hold_piece = cur;
+        spawn_piece(bag_take_next());
+    } else {
+        let swap_p: i64 = g_hold_piece;
+        g_hold_piece = cur;
+        spawn_piece(swap_p);
+    }
+}
+
+fn lock_active_piece(was_hard_drop: bool) {
+    let p: Kiln::Piece = int_to_piece(g_active.piece);
+    let val: u8 = (g_active.piece + 1) as u8;
+    let mut topped: bool = false;
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, g_active.rot, i);
+        let nr: i64 = g_active.row + cell.r;
+        let nc: i64 = g_active.col + cell.c;
+        if (nr < 0) {
+            topped = true;
+        } else if (nr < WELL_ROWS && nc >= 0 && nc < WELL_COLS) {
+            g_board[nr * WELL_COLS + nc] = val;
+        }
+        i += 1;
+    }
+    if (topped) {
+        g_scene = Kiln::Scene::Over as i64;
+        commit_saves();
+        lb_ui_run_end(g_score, 0);
+        sfx_game_over();
+        return;
+    }
+    if (!was_hard_drop) {
+        sfx_lock();
+    }
+    g_hold_used = false;
+    clear(g_clear_rows);
+    let b: u8[] = g_board[..];
+    let mut r: i64 = 0;
+    while (r < WELL_ROWS) {
+        let start: i64 = r * WELL_COLS;
+        if (row_is_full(b[start .. start + WELL_COLS])) {
+            push(g_clear_rows, r);
+        }
+        r += 1;
+    }
+
+    if (g_clear_rows.len > 0) {
+        g_clear_timer = CLEAR_ANIM_TICKS;
+        g_combo += 1;
+        let cnt: i64 = g_clear_rows.len;
+        let is_kiln: bool = cnt == 4;
+        let was_b2b: bool = is_kiln && g_b2b;
+        g_b2b = is_kiln;
+
+        let base_pts: i64 = clear_score_base(cnt, was_b2b);
+        let combo_pts: i64 = g_combo > 0 ? 50 * g_combo * g_level : 0;
+        let total_pts: i64 = base_pts * g_level + combo_pts;
+        g_score += total_pts;
+        commit_saves();
+
+        sfx_line_clear(cnt, g_combo);
+        let mid_row: i64 = g_clear_rows[cnt / 2];
+        let pop_y: i64 = WELL_Y + mid_row * CELL_PX;
+        if (is_kiln) {
+            g_shake = 8;
+            g_flash_timer = 12;
+            g_sh_heat = 1.0;
+            music_duck(280);
+            cue_kiln_clear();
+            spawn_popup(WELL_X + 30, pop_y - 6, was_b2b ? POP_B2B : POP_KILN, total_pts, C_WHITEH);
+        } else {
+            g_shake = cnt >= 2 ? 3 : 1;
+            g_flash_timer = cnt >= 2 ? 5 : 2;
+            g_sh_heat = 0.55;
+            let pkind: i64 = cnt == 3 ? POP_TRIPLE : (cnt == 2 ? POP_DOUBLE : POP_SINGLE);
+            spawn_popup(WELL_X + 30, pop_y - 4, pkind, total_pts, C_EMBER);
+        }
+        spawn_popup(WELL_X + 30, pop_y + 4, POP_SCORE, total_pts, C_PORCEL);
+
+        for (cr in g_clear_rows[..]) {
+            burst_row_shards(cr, is_kiln);
+        }
+    } else {
+        g_combo = -1;
+        g_are_timer = ARE_TICKS;
+        refresh_stack_top();
+        sync_dynamic_music();
+    }
+}
+
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
+fn finish_line_clear() {
+    let cnt: i64 = g_clear_rows.len;
+    // Compact rows downward from bottom
+    let mut dst: i64 = WELL_ROWS - 1;
+    let mut src: i64 = WELL_ROWS - 1;
+    while (src >= 0) {
+        let mut is_cleared: bool = false;
+        for (cr in g_clear_rows[..]) {
+            if (cr == src) { is_cleared = true; }
+        }
+        if (!is_cleared) {
+            if (dst != src) {
+                let mut c: i64 = 0;
+                while (c < WELL_COLS) {
+                    g_board[dst * WELL_COLS + c] = g_board[src * WELL_COLS + c];
+                    c += 1;
+                }
+            }
+            dst -= 1;
+        }
+        src -= 1;
+    }
+    while (dst >= 0) {
+        let mut c: i64 = 0;
+        while (c < WELL_COLS) {
+            g_board[dst * WELL_COLS + c] = 0 as u8;
+            c += 1;
+        }
+        dst -= 1;
+    }
+    clear(g_clear_rows);
+
+    g_lines += cnt;
+    let new_level: i64 = g_start_level + (g_lines / 10);
+    if (new_level > g_level) {
+        g_level = new_level;
+        g_level_flash = 48;
+        cue_level_up();
+        spawn_popup(WELL_X + 30, WELL_Y + 34, POP_LEVEL, g_level, C_EMBER);
+    }
+
+    refresh_stack_top();
+    if (g_stack_top == WELL_ROWS) {
+        // Perfect Clear bonus!
+        let pc_bonus: i64 = 1000 * g_level;
+        g_score += pc_bonus;
+        g_flash_timer = 14;
+        g_sh_heat = 1.0;
+        spawn_popup(WELL_X + 30, WELL_Y + 52, POP_PERFECT, pc_bonus, C_WHITEH);
+    }
+    commit_saves();
+    sync_dynamic_music();
+    g_are_timer = ARE_TICKS;
+}
+
+fn do_hard_drop() {
+    let start_row: i64 = g_active.row;
+    let target: i64 = ghost_row();
+    let dist: i64 = target - start_row;
+    if (dist > 0) {
+        g_score += dist * 2;
+        g_active.row = target;
+    }
+    g_slam_col = g_active.col;
+    g_slam_row = g_active.row;
+    g_slam_top = max_i64(start_row, g_active.row - 7);
+    g_slam_piece = g_active.piece;
+    g_slam_rot = g_active.rot;
+    g_slam_timer = 6;
+    g_shake = dist >= 8 ? 4 : 2;
+    g_sh_heat = g_sh_heat > 0.4 ? g_sh_heat : 0.4;
+    burst_slam_sparks(g_active.piece, g_active.row, g_active.col, g_active.rot);
+    sfx_hard_drop();
+    lock_active_piece(true);
+}
+
+// ---- Update logic ----
+fn update_title() {
+    g_title_tick += 1;
+    g_sh_time += 0.035;
+    g_sh_danger = 0.25 + 0.15 * sin(g_sh_time * 0.9);
+    g_sh_heat = 0.2 + 0.12 * sin(g_sh_time * 1.4);
+    if (rnd(10) == 0) {
+        let px: i64 = WELL_X + 4 + rnd(WELL_W - 8);
+        spawn_particle(px * 64, (WELL_Y + WELL_H - 2) * 64, (rnd(3) - 1) * 8, -(24 + rnd(26)), 38 + rnd(24), rnd(2) == 0 ? C_EMBER : C_TERRAC);
+    }
+    update_fx();
+    if (btnp(BTN_LEFT) && g_start_level > 1) {
+        g_start_level -= 1;
+        g_level = g_start_level;
+        sfx_tick_ui();
+    }
+    if (btnp(BTN_RIGHT) && g_start_level < 9) {
+        g_start_level += 1;
+        g_level = g_start_level;
+        sfx_tick_ui();
+    }
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        start_new_game();
+    }
+}
+
+fn update_play() {
+    // Pause toggle
+    if (btnp(BTN_START)) {
+        g_scene = Kiln::Scene::Pause as i64;
+        g_pause_blink = 0;
+        music_pause(1);
+        sfx_pause();
+        return;
+    }
+
+    // Shader uniform decay
+    if (g_danger_mode) { g_sh_time += 0.085; } else { g_sh_time += 0.04; }
+    let stack_h: i64 = WELL_ROWS - g_stack_top;
+    let target_danger: f32 = stack_h > 6 ? ((stack_h - 6) as f32) / 14.0 : 0.0;
+    g_sh_danger = g_sh_danger * 0.92 + target_danger * 0.08;
+    g_sh_heat = g_sh_heat * 0.91;
+
+    update_fx();
+
+    // Line-clear animation delay
+    if (g_clear_timer > 0) {
+        g_clear_timer -= 1;
+        if (g_clear_timer == 0) {
+            finish_line_clear();
+        }
+        return;
+    }
+
+    // Brief spawn delay (ARE)
+    if (g_are_timer > 0) {
+        g_are_timer -= 1;
+        if (g_are_timer == 0) {
+            spawn_piece(bag_take_next());
+        }
+        return;
+    }
+
+    // Hold
+    if (btnp(BTN_B)) {
+        do_hold();
+        return;
+    }
+
+    // Rotate CW (A) / CCW (SELECT)
+    if (btnp(BTN_A)) {
+        let _ok: bool = try_rotate(1);
+    } else if (btnp(BTN_SELECT)) {
+        let _ok: bool = try_rotate(-1);
+    }
+
+    // Hard drop (UP)
+    if (btnp(BTN_UP)) {
+        do_hard_drop();
+        return;
+    }
+
+    // Horizontal DAS / ARR
+    let l_held: bool = btn(BTN_LEFT);
+    let r_held: bool = btn(BTN_RIGHT);
+    let l_tap: bool = btnp(BTN_LEFT);
+    let r_tap: bool = btnp(BTN_RIGHT);
+
+    if (l_tap) {
+        g_das_dir = -1;
+        g_das_timer = DAS_TICKS;
+        g_arr_timer = 0;
+        if (try_move(0, -1)) { sfx_move(); }
+    } else if (r_tap) {
+        g_das_dir = 1;
+        g_das_timer = DAS_TICKS;
+        g_arr_timer = 0;
+        if (try_move(0, 1)) { sfx_move(); }
+    } else if (g_das_dir == -1 && l_held) {
+        if (g_das_timer > 0) {
+            g_das_timer -= 1;
+        } else {
+            if (g_arr_timer > 0) {
+                g_arr_timer -= 1;
+            } else {
+                g_arr_timer = ARR_TICKS;
+                if (try_move(0, -1)) { sfx_move(); }
+            }
+        }
+    } else if (g_das_dir == 1 && r_held) {
+        if (g_das_timer > 0) {
+            g_das_timer -= 1;
+        } else {
+            if (g_arr_timer > 0) {
+                g_arr_timer -= 1;
+            } else {
+                g_arr_timer = ARR_TICKS;
+                if (try_move(0, 1)) { sfx_move(); }
+            }
+        }
+    } else {
+        if (l_held && !r_held) { g_das_dir = -1; g_das_timer = DAS_TICKS; }
+        else if (r_held && !l_held) { g_das_dir = 1; g_das_timer = DAS_TICKS; }
+        else { g_das_dir = 0; g_das_timer = 0; }
+    }
+
+    // Soft drop & gravity
+    g_soft_active = btn(BTN_DOWN);
+    let grounded: bool = !can_place(g_active.piece, g_active.rot, g_active.row + 1, g_active.col);
+    if (grounded) {
+        g_lock_timer += g_soft_active ? 2 : 1;
+        if (g_lock_timer >= LOCK_DELAY_TICKS) {
+            lock_active_piece(false);
+        }
+    } else {
+        g_lock_timer = 0;
+        let step_ticks: i64 = g_soft_active ? min_i64(SOFT_DROP_TICKS, gravity_ticks(g_level)) : gravity_ticks(g_level);
+        g_grav_timer += 1;
+        if (g_grav_timer >= step_ticks) {
+            g_grav_timer = 0;
+            if (try_move(1, 0)) {
+                if (g_soft_active) {
+                    g_score += 1;
+                    g_soft_timer += 1;
+                    if ((g_soft_timer & 1) == 0) { sfx_soft(); }
+                }
+            }
+        }
+    }
+}
+
+fn update_pause() {
+    g_pause_blink += 1;
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        g_scene = Kiln::Scene::Play as i64;
+        music_pause(0);
+        sfx_pause();
+    } else if (btnp(BTN_SELECT)) {
+        g_scene = Kiln::Scene::Title as i64;
+        music_pause(0);
+        music_tempo(0);
+        music_transpose(0, -1);
+        g_last_tempo = 0;
+        g_last_transpose = 0;
+        sfx_tick_ui();
+    }
+}
+
+fn update_over() {
+    g_sh_time += 0.02;
+    g_sh_danger = g_sh_danger * 0.96;
+    g_sh_heat = g_sh_heat * 0.95;
+    update_fx();
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        start_new_game();
+    } else if (btnp(BTN_SELECT) || (lb_available() != 0 && btnp(BTN_B))) {
+        g_scene = Kiln::Scene::Title as i64;
+        sfx_tick_ui();
+    }
+}
+
+// ---- Drawing helpers ----
+// The board hint, in the game's own colours (online only; offline the screens are unchanged)
+fn draw_board_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    let wb: i64 = textw("SEL:BOARD");
+    let xb: i64 = (SCREEN_W - wb) / 2;
+    color(C_SOOT);
+    rect(xb - 3, y - 1, wb + 6, 9);
+    draw_text_shadow("SEL:BOARD", xb, y, C_BISQUE);
+}
+
+fn draw_bevel_panel(x: i64, y: i64, w: i64, h: i64) {
+    color(C_SOOT);
+    rect(x, y, w, h);
+    color(C_STONE);
+    rectb(x, y, w, h);
+    color(C_BISQUE);
+    line(x + 1, y, x + w - 2, y);
+    color(C_ASH);
+    rect(x + 1, y + 1, w - 2, h - 2);
+}
+
+fn draw_piece_preview(piece_id: i64, cx: i64, cy: i64, use_mini: bool) {
+    if (piece_id < 0) { return; }
+    let p: Kiln::Piece = int_to_piece(piece_id);
+    let cell_sz: i64 = use_mini ? 5 : 6;
+    let spr_id: i64 = use_mini ? (SPR_MINI_BASE + piece_id) : (SPR_TILE_BASE + piece_id);
+
+    // Tight bounding-box center so every piece sits balanced inside HOLD / NEXT
+    let mut min_c: i64 = 4;
+    let mut max_c: i64 = -1;
+    let mut min_r: i64 = 4;
+    let mut max_r: i64 = -1;
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, 0, i);
+        if (cell.c < min_c) { min_c = cell.c; }
+        if (cell.c > max_c) { max_c = cell.c; }
+        if (cell.r < min_r) { min_r = cell.r; }
+        if (cell.r > max_r) { max_r = cell.r; }
+        i += 1;
+    }
+    let pw: i64 = (max_c - min_c + 1) * cell_sz;
+    let ph: i64 = (max_r - min_r + 1) * cell_sz;
+    let ox: i64 = cx - pw / 2;
+    let oy: i64 = cy - ph / 2;
+
+    let mut k: i64 = 0;
+    while (k < 4) {
+        let cell: Cell = piece_cell_raw(p, 0, k);
+        spr(spr_id, ox + (cell.c - min_c) * cell_sz, oy + (cell.r - min_r) * cell_sz, 0);
+        k += 1;
+    }
+}
+
+fn draw_text_shadow(s: u8[], x: i64, y: i64, col: i64) {
+    color(C_SOOT);
+    cursor(x + 1, y + 1);
+    let _a: i64 = text(s);
+    color(col);
+    cursor(x, y);
+    let _b: i64 = text(s);
+}
+
+fn draw_num_shadow(v: i64, x: i64, y: i64, col: i64) {
+    color(C_SOOT);
+    cursor(x + 1, y + 1);
+    let _a: i64 = num(v);
+    color(col);
+    cursor(x, y);
+    let _b: i64 = num(v);
+}
+
+fn draw_well_frame() {
+    let fx: i64 = WELL_X - FRAME_W;
+    let fy: i64 = WELL_Y - 1;
+    let fw: i64 = WELL_W + FRAME_W * 2;
+    let fh: i64 = WELL_H + 3;
+
+    // Outer carved kiln brick walls
+    color(C_STONE);
+    rect(fx, fy, FRAME_W, fh);
+    rect(WELL_X + WELL_W, fy, FRAME_W, fh);
+    rect(fx, WELL_Y + WELL_H, fw, 2);
+
+    // Inner dark mortar bevel & warm brick joints
+    color(C_CLAY);
+    let mut r: i64 = 0;
+    while (r < WELL_ROWS) {
+        let ry: i64 = WELL_Y + r * CELL_PX;
+        pset(fx + 1, ry, C_CLAY);
+        pset(WELL_X + WELL_W, ry, C_CLAY);
+        if ((r & 1) == 0) {
+            pset(fx, ry + 3, C_BISQUE);
+            pset(WELL_X + WELL_W + 1, ry + 3, C_BISQUE);
+        }
+        r += 1;
+    }
+    // Danger rim pulse near top of kiln
+    if (g_danger_mode && (frame() & 8) == 0) {
+        light(100);
+        color(C_VERMLN);
+        rectb(fx, fy, fw, fh);
+        light(-1);
+    } else {
+        color(C_LOAM);
+        line(fx, fy, fx, WELL_Y + WELL_H + 1);
+        line(WELL_X + WELL_W + 1, fy, WELL_X + WELL_W + 1, WELL_Y + WELL_H + 1);
+    }
+}
+
+fn draw_hearth_footer() {
+    let hy: i64 = WELL_Y + WELL_H + 2;
+    color(C_SOOT);
+    rect(0, hy, SCREEN_W, SCREEN_H - hy);
+    color(C_STONE);
+    line(0, hy, SCREEN_W - 1, hy);
+
+    // Glowing kiln furnace vents below the well
+    let hot: bool = g_danger_mode || g_flash_timer > 0 || g_slam_timer > 0 || g_clear_timer > 0;
+    let vent_col: i64 = hot ? C_EMBER : C_VERMLN;
+    let mut i: i64 = 0;
+    light(hot ? 100 : 88);
+    while (i < 5) {
+        let vx: i64 = WELL_X + 4 + i * 12;
+        color(C_CLAY);
+        rect(vx - 1, hy + 2, 8, 5);
+        color(vent_col);
+        rect(vx, hy + 3, 6, 3);
+        if (((frame() / 6 + i) & 1) == 0) {
+            color(C_EMBER);
+            rect(vx + 1, hy + 4, 4, 1);
+        }
+        i += 1;
+    }
+    light(100);
+    // Compact control legend on left & right footers (cleanly fits 40px each!)
+    color(C_LOAM);
+    cursor(3, hy + 3);
+    let _a: i64 = text("A:ROT B:HLD");
+    cursor(114, hy + 3);
+    let _b: i64 = text("U:DRP S:CCW");
+}
+
+fn draw_header_bar() {
+    color(C_SOOT);
+    rect(0, 0, SCREEN_W, WELL_Y - 1);
+    color(C_STONE);
+    line(0, WELL_Y - 2, SCREEN_W - 1, WELL_Y - 2);
+    color(C_CLAY);
+    line(0, WELL_Y - 1, SCREEN_W - 1, WELL_Y - 1);
+
+    // Mini animated flames flanking the title badge
+    let fl_id: i64 = ((frame() / 8) & 1) == 0 ? SPR_FLAME_A : SPR_FLAME_B;
+    light(100);
+    spr(fl_id, WELL_X - 8, 2, 0);
+    spr(fl_id, WELL_X + WELL_W + 2, 2, 1);
+
+    color(C_PORCEL);
+    let tw: i64 = textw("KILN STACK");
+    draw_text_shadow("KILN STACK", (SCREEN_W - tw) / 2, 3, g_level_flash > 0 && ((frame() & 4) == 0) ? C_EMBER : C_PORCEL);
+}
+
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
+fn draw_side_panels() {
+    light(-1);
+    // ---- Left panel: HOLD + SCORE + BEST + LVL + LINES ----
+    draw_bevel_panel(LEFT_PX, WELL_Y, PANEL_W, 34);
+    if (g_hold_flash > 0) {
+        light(100);
+        color(g_hold_flash > 5 ? C_WHITEH : C_EMBER);
+        rectb(LEFT_PX, WELL_Y, PANEL_W, 34);
+    }
+    light(100);
+    draw_text_shadow("HOLD", LEFT_PX + 12, WELL_Y + 3, g_hold_flash > 0 ? C_WHITEH : C_BISQUE);
+    if (g_hold_piece >= 0) {
+        if (g_hold_used) {
+            pal(C_CELADN, C_LOAM); pal(C_OCHRE, C_LOAM); pal(C_PLUM, C_LOAM);
+            pal(C_MOSS, C_LOAM); pal(C_VERMLN, C_LOAM); pal(C_COBALT, C_LOAM);
+            pal(C_TERRAC, C_LOAM); pal(C_PORCEL, C_BISQUE);
+        }
+        draw_piece_preview(g_hold_piece, LEFT_PX + PANEL_W / 2, WELL_Y + 21, false);
+        if (g_hold_used) { palreset(); }
+    } else {
+        color(C_CLAY);
+        rectb(LEFT_PX + 11, WELL_Y + 13, 18, 13);
+    }
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 37, PANEL_W, 21);
+    light(100);
+    draw_text_shadow("SCORE", LEFT_PX + 4, WELL_Y + 40, C_LOAM);
+    draw_num_shadow(g_score, LEFT_PX + 4, WELL_Y + 48, C_PORCEL);
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 61, PANEL_W, 21);
+    light(100);
+    draw_text_shadow("BEST", LEFT_PX + 4, WELL_Y + 64, C_LOAM);
+    draw_num_shadow(g_best_score, LEFT_PX + 4, WELL_Y + 72, g_new_best ? C_EMBER : C_BISQUE);
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 85, PANEL_W, 35);
+    light(100);
+    draw_text_shadow("LVL", LEFT_PX + 4, WELL_Y + 88, C_LOAM);
+    draw_num_shadow(g_level, LEFT_PX + 24, WELL_Y + 88, g_level_flash > 0 ? C_WHITEH : C_EMBER);
+    draw_text_shadow("LINES", LEFT_PX + 4, WELL_Y + 98, C_LOAM);
+    draw_num_shadow(g_lines, LEFT_PX + 4, WELL_Y + 106, C_PORCEL);
+    // Tiny level progress bar (lines % 10)
+    let prog: i64 = (g_lines % 10) * 32 / 10;
+    color(C_CLAY);
+    rect(LEFT_PX + 4, WELL_Y + 114, 32, 3);
+    if (prog > 0) {
+        color(C_TERRAC);
+        rect(LEFT_PX + 4, WELL_Y + 114, prog, 3);
+        color(C_EMBER);
+        pset(LEFT_PX + 3 + prog, WELL_Y + 114, C_EMBER);
+    }
+
+    // ---- Right panel: NEXT 3 + COMBO / B2B furnace gauge ----
+    light(-1);
+    draw_bevel_panel(RIGHT_PX, WELL_Y, PANEL_W, 82);
+    light(100);
+    draw_text_shadow("NEXT", RIGHT_PX + 12, WELL_Y + 3, C_BISQUE);
+
+    let mut slot: i64 = 0;
+    while (slot < 3) {
+        let slot_cy: i64 = WELL_Y + 21 + slot * 23;
+        if (slot > 0) {
+            color(C_CLAY);
+            line(RIGHT_PX + 5, slot_cy - 12, RIGHT_PX + PANEL_W - 6, slot_cy - 12);
+        }
+        if (slot < g_bag.len) {
+            draw_piece_preview(g_bag[slot], RIGHT_PX + PANEL_W / 2, slot_cy, true);
+        }
+        slot += 1;
+    }
+
+    light(-1);
+    draw_bevel_panel(RIGHT_PX, WELL_Y + 85, PANEL_W, 35);
+    light(100);
+    draw_text_shadow("HEAT", RIGHT_PX + 4, WELL_Y + 88, C_LOAM);
+    // Furnace heat meter bar reflecting stack danger + combo
+    let stack_h: i64 = WELL_ROWS - g_stack_top;
+    let meter_w: i64 = clamp_i64((stack_h * 32) / WELL_ROWS, 0, 32);
+    color(C_CLAY);
+    rect(RIGHT_PX + 4, WELL_Y + 96, 32, 4);
+    if (meter_w > 0) {
+        let mc: i64 = g_danger_mode ? C_VERMLN : (meter_w > 18 ? C_TERRAC : C_OCHRE);
+        color(mc);
+        rect(RIGHT_PX + 4, WELL_Y + 96, meter_w, 4);
+    }
+
+    if (g_combo > 0) {
+        draw_text_shadow("COMBO", RIGHT_PX + 4, WELL_Y + 104, C_EMBER);
+        cursor(RIGHT_PX + 28, WELL_Y + 104);
+        color(C_WHITEH);
+        let _x: i64 = text("X");
+        let _n: i64 = num(g_combo);
+    } else if (g_b2b) {
+        draw_text_shadow("B2B ON", RIGHT_PX + 4, WELL_Y + 104, C_EMBER);
+    } else {
+        draw_text_shadow("READY", RIGHT_PX + 4, WELL_Y + 104, C_LOAM);
+    }
+
+    if (g_b2b) {
+        draw_text_shadow("B2B!", RIGHT_PX + 4, WELL_Y + 112, C_WHITEH);
+    } else if (g_danger_mode && (frame() & 16) == 0) {
+        draw_text_shadow("HOT!", RIGHT_PX + 4, WELL_Y + 112, C_VERMLN);
+    }
+}
+
+fn draw_board_and_active() {
+    let b: u8[] = g_board[..];
+    // Locked ceramic blocks
+    light(100);
+    let mut r: i64 = 0;
+    while (r < WELL_ROWS) {
+        let mut is_clearing: bool = false;
+        if (g_clear_timer > 0) {
+            for (cr in g_clear_rows[..]) {
+                if (cr == r) { is_clearing = true; }
+            }
+        }
+        let ry: i64 = WELL_Y + r * CELL_PX;
+        if (is_clearing) {
+            let phase: i64 = g_clear_timer;
+            let flash_col: i64 = (phase > 9 || (phase & 2) == 0) ? C_WHITEH : C_EMBER;
+            color(flash_col);
+            rect(WELL_X, ry, WELL_W, CELL_PX);
+            if (phase < 8) {
+                color(C_TERRAC);
+                rect(WELL_X, ry + 5, WELL_W, 1);
+            }
+        } else {
+            let base: i64 = r * WELL_COLS;
+            let mut c: i64 = 0;
+            while (c < WELL_COLS) {
+                let v: i64 = b[base + c] as i64;
+                if (v > 0) {
+                    spr(SPR_TILE_BASE + (v - 1), WELL_X + c * CELL_PX, ry, 0);
+                }
+                c += 1;
+            }
+        }
+        r += 1;
+    }
+
+    // Hard drop slam streak flash (uses saved dropped piece & origin row!)
+    if (g_slam_timer > 0) {
+        let p: Kiln::Piece = int_to_piece(g_slam_piece);
+        let frac: i64 = g_slam_timer;
+        let streak_col: i64 = frac > 3 ? C_WHITEH : (frac > 1 ? C_EMBER : C_TERRAC);
+        let sy_end: i64 = min_i64(WELL_Y + WELL_H - 1, WELL_Y + (g_slam_row + 2) * CELL_PX);
+        let mut sy_start: i64 = max_i64(WELL_Y, WELL_Y + g_slam_top * CELL_PX);
+        // Shrink streak downward as it fades out
+        sy_start = sy_end - ((sy_end - sy_start) * frac) / 6;
+        if (sy_end > sy_start) {
+            color(streak_col);
+            let mut k: i64 = 0;
+            while (k < 4) {
+                let cell: Cell = piece_cell_raw(p, g_slam_rot, k);
+                let sx: i64 = WELL_X + (g_slam_col + cell.c) * CELL_PX + 2;
+                if ((k & 1) == 0 || frac > 2) {
+                    line(sx, sy_start, sx, sy_end);
+                }
+                k += 1;
+            }
+        }
+    }
+
+    // Ghost piece & active falling piece
+    if (g_scene == (Kiln::Scene::Play as i64) && g_clear_timer == 0 && g_are_timer == 0) {
+        let p: Kiln::Piece = int_to_piece(g_active.piece);
+        let gr: i64 = ghost_row();
+        if (gr > g_active.row) {
+            let mut g_i: i64 = 0;
+            while (g_i < 4) {
+                let gcell: Cell = piece_cell_raw(p, g_active.rot, g_i);
+                if (gr + gcell.r >= 0 && gr + gcell.r < WELL_ROWS) {
+                    spr(SPR_GHOST, WELL_X + (g_active.col + gcell.c) * CELL_PX, WELL_Y + (gr + gcell.r) * CELL_PX, 0);
+                }
+                g_i += 1;
+            }
+        }
+
+        // Active piece (subtle white-hot flash when about to lock)
+        let lock_blink: bool = g_lock_timer > 16 && ((frame() & 4) == 0);
+        if (lock_blink) {
+            pal(piece_color(p), C_EMBER);
+        }
+        let mut a_i: i64 = 0;
+        while (a_i < 4) {
+            let acell: Cell = piece_cell_raw(p, g_active.rot, a_i);
+            if (g_active.row + acell.r >= 0 && g_active.row + acell.r < WELL_ROWS) {
+                let px: i64 = WELL_X + (g_active.col + acell.c) * CELL_PX;
+                let py: i64 = WELL_Y + (g_active.row + acell.r) * CELL_PX;
+                spr(SPR_TILE_BASE + g_active.piece, px, py, 0);
+            }
+            a_i += 1;
+        }
+        if (lock_blink) {
+            palreset();
+        }
+    }
+}
+
+fn draw_particles_and_popups() {
+    light(100);
+    for (p in g_parts[..]) {
+        let sx: i64 = p.x / 64;
+        let sy: i64 = p.y / 64;
+        if (sx >= WELL_X && sx < WELL_X + WELL_W && sy >= WELL_Y && sy < WELL_Y + WELL_H) {
+            let c: i64 = p.life < 5 ? C_TERRAC : p.col;
+            if (p.life > 10) {
+                color(c);
+                rect(sx, sy, min_i64(2, WELL_X + WELL_W - sx), min_i64(2, WELL_Y + WELL_H - sy));
+            } else {
+                pset(sx, sy, c);
+            }
+        }
+    }
+
+    for (pop in g_pops[..]) {
+        let sy: i64 = pop.y / 64;
+        let sx: i64 = pop.x;
+        let col: i64 = pop.life < 8 && ((pop.life & 2) == 0) ? C_TERRAC : pop.col;
+        match (pop.kind) {
+            0 => { // POP_SCORE
+                color(C_SOOT);
+                cursor(sx - 9, sy + 1);
+                let _p1: i64 = text("+"); let _n1: i64 = num(pop.val);
+                color(col);
+                cursor(sx - 10, sy);
+                let _p2: i64 = text("+"); let _n2: i64 = num(pop.val);
+            },
+            1 => { // POP_SINGLE
+                draw_text_shadow("CLEAN", sx - 10, sy, col);
+            },
+            2 => { // POP_DOUBLE
+                draw_text_shadow("DOUBLE", sx - 12, sy, col);
+            },
+            3 => { // POP_TRIPLE
+                draw_text_shadow("TRIPLE!", sx - 14, sy, col);
+            },
+            4 => { // POP_KILN
+                draw_text_shadow("KILN 4!", sx - 14, sy, col);
+            },
+            5 => { // POP_B2B
+                draw_text_shadow("B2B KILN!", sx - 18, sy, col);
+            },
+            6 => { // POP_LEVEL
+                draw_text_shadow("LVL UP!", sx - 14, sy, col);
+            },
+            7 => { // POP_PERFECT
+                draw_text_shadow("PERFECT!", sx - 16, sy, col);
+            },
+            _ => { // POP_HOLD
+                draw_text_shadow("HOLD", sx - 8, sy, col);
+            }
+        }
+    }
+}
+
+fn draw_title_overlay() {
+    // Decorative ceramic showcase pattern inside lower well on Title
+    let demo_row: i64 = 16;
+    spr(SPR_TILE_BASE + 0, WELL_X + 0 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 1 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 3 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 4 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 5 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 4 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 5 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 6 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 7 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 8 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 8 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 1 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 3 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 1) * CELL_PX, 0);
+
+    // Floating falling showcase piece bobbing gently above title
+    let bob: i64 = (sin(g_sh_time * 1.8) * 3.0) as i64;
+    let demo_p: i64 = (g_title_tick / 120) % 7;
+    draw_piece_preview(demo_p, WELL_X + WELL_W / 2, WELL_Y + 26 + bob, false);
+
+    // Title card banner
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
+    color(C_EMBER);
+    rectb(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
+
+    textscale(2);
+    let w1: i64 = textw("KILN");
+    draw_text_shadow("KILN", (SCREEN_W - w1) / 2, WELL_Y + 42, C_EMBER);
+    textscale(1);
+    let w2: i64 = textw("STACK");
+    draw_text_shadow("STACK", (SCREEN_W - w2) / 2, WELL_Y + 56, C_PORCEL);
+
+    // Starting level selector
+    color(C_BISQUE);
+    cursor(WELL_X + 4, WELL_Y + 67);
+    let _l1: i64 = text("< LVL ");
+    color(C_WHITEH);
+    let _l2: i64 = num(g_start_level);
+    color(C_BISQUE);
+    let _l3: i64 = text(" >");
+
+    // Blinking Start prompt on subtle dark pill
+    if ((g_title_tick % 40) < 26) {
+        let wp: i64 = textw("PRESS START");
+        let px_p: i64 = (SCREEN_W - wp) / 2;
+        color(C_SOOT);
+        rect(px_p - 3, WELL_Y + 86, wp + 6, 9);
+        draw_text_shadow("PRESS START", px_p, WELL_Y + 88, C_WHITEH);
+    }
+    draw_board_hint(WELL_Y + 99);
+
+    // Subtle best readout in left panel already visible; add mini glaze swatch strip in right panel!
+    let mut s: i64 = 0;
+    while (s < 7) {
+        spr(SPR_MINI_BASE + s, RIGHT_PX + 2 + s * 5, WELL_Y + 114, 0);
+        s += 1;
+    }
+}
+
+fn draw_pause_overlay() {
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X + 4, WELL_Y + 44, WELL_W - 8, 36);
+    color(C_PORCEL);
+    rectb(WELL_X + 4, WELL_Y + 44, WELL_W - 8, 36);
+    let wp: i64 = textw("PAUSED");
+    draw_text_shadow("PAUSED", (SCREEN_W - wp) / 2, WELL_Y + 50, C_EMBER);
+    if ((g_pause_blink % 40) < 28) {
+        let wr: i64 = textw("START:PLAY");
+        draw_text_shadow("START:PLAY", (SCREEN_W - wr) / 2, WELL_Y + 60, C_PORCEL);
+    }
+    let wq: i64 = textw("SEL:TITLE");
+    draw_text_shadow("SEL:TITLE", (SCREEN_W - wq) / 2, WELL_Y + 69, C_BISQUE);
+}
+
+fn draw_over_overlay() {
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X + 2, WELL_Y + 34, WELL_W - 4, 56);
+    color(C_VERMLN);
+    rectb(WELL_X + 2, WELL_Y + 34, WELL_W - 4, 56);
+
+    let wt: i64 = textw("KILN FULL");
+    draw_text_shadow("KILN FULL", (SCREEN_W - wt) / 2, WELL_Y + 40, C_VERMLN);
+
+    color(C_BISQUE);
+    cursor(WELL_X + 8, WELL_Y + 51);
+    let _s1: i64 = text("SCR ");
+    color(C_PORCEL);
+    let _s2: i64 = num(g_score);
+
+    color(C_BISQUE);
+    cursor(WELL_X + 8, WELL_Y + 59);
+    let _l1: i64 = text("LNS ");
+    color(C_PORCEL);
+    let _l2: i64 = num(g_lines);
+
+    if (g_new_best) {
+        let wb: i64 = textw("NEW BEST!");
+        draw_text_shadow("NEW BEST!", (SCREEN_W - wb) / 2, WELL_Y + 69, C_EMBER);
+    }
+    if ((frame() % 40) < 26) {
+        let wr: i64 = textw("START:RETRY");
+        draw_text_shadow("START:RETRY", (SCREEN_W - wr) / 2, WELL_Y + 79, C_WHITEH);
+    }
+    draw_board_hint(WELL_Y + 93);
+}
+
+fn draw_frame() {
+    // Backlight pulse on line clears / danger (ambient dims gently; lit pixels stay 100%)
+    let bl: i64 = g_flash_timer > 0 ? 100 : (g_danger_mode ? 84 : 90);
+    backlight(bl);
+    light(-1);
+    cls(C_SOOT);
+    zmode(0);
+    zclear(0);
+
+    let sx: i64 = g_shake > 0 ? (rnd(3) - 1) * (g_shake > 4 ? 2 : 1) : 0;
+    let sy: i64 = g_shake > 0 ? (rnd(3) - 1) : 0;
+    camera(sx, sy);
+
+    // Lightweight @shader animated kiln interior behind the well
+    shade(WELL_X, WELL_Y, WELL_W, WELL_H, kiln_glow);
+
+    draw_header_bar();
+    draw_well_frame();
+    draw_side_panels();
+    draw_hearth_footer();
+
+    if (g_scene == (Kiln::Scene::Title as i64)) {
+        draw_title_overlay();
+        draw_particles_and_popups();
+    } else {
+        draw_board_and_active();
+        draw_particles_and_popups();
+        if (g_scene == (Kiln::Scene::Pause as i64)) {
+            draw_pause_overlay();
+        } else if (g_scene == (Kiln::Scene::Over as i64)) {
+            draw_over_overlay();
+        }
+    }
+
+    camera(0, 0);
+    light(-1);
+}
+
+// ---- Host lifecycle ----
+fn load_assets() {
+    load_palette();
+    load_sprites_tiles();
+    load_sprites_fx();
+}
+
+@entry
+fn boot() -> i64 {
+    load_assets();
+    load_saves();
+    clear(g_bag);
+    bag_refill();
+    bag_refill();
+    g_music_started = false;
+    g_scene = Kiln::Scene::Title as i64;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_assets();
+    if (g_music_started) {
+        tune_kiln_theme();
+        if (g_scene == (Kiln::Scene::Pause as i64)) {
+            music_pause(1);
+        }
+    }
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    match (g_scene) {
+        0 => { update_title(); },
+        1 => { update_play(); },
+        2 => { update_pause(); },
+        _ => { update_over(); }
+    }
+    if (g_lb_open) {
+        lb_ui_draw();
+        return;
+    }
+    draw_frame();
+}
+// --- end import: part5.ember ---

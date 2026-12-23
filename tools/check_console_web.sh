@@ -60,7 +60,7 @@ case "$PART" in ''|1/4|2/4|3/4|4/4) ;; *) echo "::error::CONSOLE_WEB_PART: expec
 wave_part() {
   case "$1" in
     wave1_*) echo 1/4 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_scoreboards) echo 2/4 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_showcase_carts|wave2_scoreboards) echo 2/4 ;;
     wave2_cart_*|wave3_glasskey_hall|wave3_romis_castle|wave4_romis_sweeps) echo 3/4 ;;
     wave2_cairnlight_*|wave3_vox_wall) echo 4/4 ;;
     *) echo none ;;
@@ -175,6 +175,9 @@ wave1_music_wasm_and_fast() {
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
+  # plus_shell_test: the Plus shell's pure rules (the sideways layout, the upright wings, the pad caps) and its controller with a mock DOM, the release on rotation; node only
+  node "$ROOT/console/tests/plus_shell_test.cjs" "$ROOT" > "$LOGDIR/plus_shell.log" 2>&1 || { tail -40 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test failed"; sub_rc=1; }
+  grep -q '^plus_shell_test: PASS' "$LOGDIR/plus_shell.log" || { tail -20 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test printed no PASS line"; sub_rc=1; }
   # pad_input_test: virtual controller pointer capture, mobile touch reconciliation and stuck-switch guards; node only
   node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { tail -40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
   grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { tail -20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
@@ -314,6 +317,19 @@ wave2_spire_flight() {
   node "$ROOT/console/tests/spire_flight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/spire_flight.log" 2>&1 || { tail -40 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test failed"; sub_rc=1; }
   grep -q '^spire_flight_test: PASS' "$LOGDIR/spire_flight.log" || { tail -20 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test printed no PASS line"; sub_rc=1; }
   echo "== spire_flight_test: $((SECONDS - t_sf)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_showcase_carts() {
+  local sub_rc=0 t_sc=$SECONDS id
+  # the five showcase carts (wyrm_grid, lantern_cross, kiln_stack, drift_rock, prism_break): each test plays its game as a player does
+  # (start, play, lose, retry, pause and the music, the saved bests across a restart, damaged saves, buttons-only and sticks-only controls,
+  # a long random-input run on the real limits); about a minute for all five
+  for id in wyrm_grid lantern_cross kiln_stack drift_rock prism_break; do
+    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { tail -40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
+    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { tail -20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
+  done
+  echo "== showcase cart tests: $((SECONDS - t_sc)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -545,7 +561,7 @@ if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
 fi
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side

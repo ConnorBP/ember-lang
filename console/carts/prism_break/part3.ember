@@ -1,0 +1,423 @@
+fn load_stage(st: i64) {
+    g_stage = clamp_i64(st, 1, STAGE_COUNT);
+    clear_stage_data();
+    g_combo = 0;
+    g_combo_timer = 0;
+    g_stage_timer = 0;
+    g_pw_wide = 0;
+    g_pw_laser = 0;
+    g_pw_slow = 0;
+    g_pw_magnet = 0;
+    g_pw_fire = 0;
+    g_pad_w = PADDLE_W_NORM;
+    g_pad_w_target = PADDLE_W_NORM;
+    g_pad_x = 80 * FP;
+
+    match (g_stage) {
+        1 => {
+            // Stage 1: PRISM GATE - inviting rainbow arch + prism center
+            for (let mut c: i64 = 0; c < prism::COLS; c += 1) {
+                set_brick(c, 1, prism::BrickKind::Violet as i32, 1);
+                set_brick(c, 2, prism::BrickKind::Cyan as i32, 1);
+                set_brick(c, 3, prism::BrickKind::Emerald as i32, 1);
+                set_brick(c, 4, prism::BrickKind::Gold as i32, 1);
+                set_brick(c, 5, prism::BrickKind::Rose as i32, 1);
+            }
+            set_brick(0, 5, prism::BrickKind::Empty as i32, 0);
+            set_brick(11, 5, prism::BrickKind::Empty as i32, 0);
+            set_brick(5, 3, prism::BrickKind::Prism as i32, 1);
+            set_brick(6, 3, prism::BrickKind::Prism as i32, 1);
+            set_brick(3, 1, prism::BrickKind::Prism as i32, 1);
+            set_brick(8, 1, prism::BrickKind::Prism as i32, 1);
+        },
+        2 => {
+            // Stage 2: DIAMOND VAULT - faceted diamond + armored corners + 2 pillars
+            for (let mut r: i64 = 0; r < 7; r += 1) {
+                let dist: i64 = abs_i64(r - 3);
+                for (let mut c: i64 = dist + 1; c < prism::COLS - dist - 1; c += 1) {
+                    let mut k: i32 = (prism::BrickKind::Cyan as i32);
+                    let mut hp: i32 = 1;
+                    if (r == 0 || r == 6) { k = prism::BrickKind::Gold as i32; }
+                    else if (r == 1 || r == 5) { k = prism::BrickKind::Violet as i32; }
+                    else if (r == 2 || r == 4) { k = prism::BrickKind::Emerald as i32; }
+                    else { k = prism::BrickKind::Rose as i32; }
+                    if (c == dist + 1 || c == prism::COLS - dist - 2) {
+                        k = prism::BrickKind::Armor as i32;
+                        hp = 2;
+                    }
+                    set_brick(c, r, k, hp);
+                }
+            }
+            set_brick(5, 3, prism::BrickKind::Prism as i32, 1);
+            set_brick(6, 3, prism::BrickKind::Prism as i32, 1);
+            set_brick(1, 6, prism::BrickKind::Pillar as i32, 99);
+            set_brick(10, 6, prism::BrickKind::Pillar as i32, 99);
+        },
+        3 => {
+            // Stage 3: STEP PYRAMID - armored ribs & buried prism core
+            for (let mut r: i64 = 0; r < 7; r += 1) {
+                let half: i64 = r + 1;
+                let c0: i64 = max_i64(0, 6 - half);
+                let c1: i64 = min_i64(prism::COLS - 1, 5 + half);
+                for (let mut c: i64 = c0; c <= c1; c += 1) {
+                    let mut k: i32 = (1 + ((r + c) % 5)) as i32;
+                    let mut hp: i32 = 1;
+                    if (r == 6) {
+                        k = prism::BrickKind::Armor as i32;
+                        hp = 2;
+                    } else if (r == 2 && (c == 5 || c == 6)) {
+                        k = prism::BrickKind::Prism as i32;
+                    } else if (r == 4 && (c == 3 || c == 8)) {
+                        k = prism::BrickKind::Prism as i32;
+                    }
+                    set_brick(c, r, k, hp);
+                }
+            }
+            set_brick(5, 6, prism::BrickKind::Empty as i32, 0);
+            set_brick(6, 6, prism::BrickKind::Empty as i32, 0);
+        },
+        4 => {
+            // Stage 4: PILLAR HALL - vertical ricochet alleys
+            for (let mut r: i64 = 1; r < 7; r += 1) {
+                set_brick(0, r, prism::BrickKind::Cyan as i32, 1);
+                set_brick(1, r, prism::BrickKind::Violet as i32, 1);
+                set_brick(4, r, prism::BrickKind::Gold as i32, 1);
+                set_brick(5, r, prism::BrickKind::Emerald as i32, 1);
+                set_brick(6, r, prism::BrickKind::Emerald as i32, 1);
+                set_brick(7, r, prism::BrickKind::Gold as i32, 1);
+                set_brick(10, r, prism::BrickKind::Violet as i32, 1);
+                set_brick(11, r, prism::BrickKind::Cyan as i32, 1);
+            }
+            set_brick(2, 5, prism::BrickKind::Pillar as i32, 99);
+            set_brick(9, 5, prism::BrickKind::Pillar as i32, 99);
+            set_brick(5, 1, prism::BrickKind::Prism as i32, 1);
+            set_brick(6, 1, prism::BrickKind::Prism as i32, 1);
+            set_brick(4, 6, prism::BrickKind::Armor as i32, 2);
+            set_brick(7, 6, prism::BrickKind::Armor as i32, 2);
+            set_brick(1, 3, prism::BrickKind::Prism as i32, 1);
+            set_brick(10, 3, prism::BrickKind::Prism as i32, 1);
+        },
+        5 => {
+            // Stage 5: TWIN SPIRALS - interlocking synth helices
+            for (let mut r: i64 = 0; r < 8; r += 1) {
+                for (let mut c: i64 = 0; c < prism::COLS; c += 1) {
+                    let s: i64 = (c + r) % 4;
+                    if (s == 0) {
+                        set_brick(c, r, prism::BrickKind::Rose as i32, 1);
+                    } else if (s == 2) {
+                        set_brick(c, r, prism::BrickKind::Cyan as i32, 1);
+                    }
+                    if ((r == 2 || r == 5) && (c == 2 || c == 5 || c == 6 || c == 9)) {
+                        set_brick(c, r, prism::BrickKind::Armor as i32, 3);
+                    }
+                }
+            }
+            set_brick(0, 0, prism::BrickKind::Prism as i32, 1);
+            set_brick(11, 0, prism::BrickKind::Prism as i32, 1);
+            set_brick(5, 4, prism::BrickKind::Prism as i32, 1);
+            set_brick(6, 4, prism::BrickKind::Prism as i32, 1);
+            set_brick(3, 7, prism::BrickKind::Pillar as i32, 99);
+            set_brick(8, 7, prism::BrickKind::Pillar as i32, 99);
+        },
+        _ => {
+            // Stage 6: PRISM NEXUS - Boss Core + flanking guards & shields
+            for (let mut c: i64 = 0; c < prism::COLS; c += 1) {
+                if (c < 2 || c > 9) {
+                    set_brick(c, 0, prism::BrickKind::Prism as i32, 1);
+                    set_brick(c, 1, prism::BrickKind::Violet as i32, 1);
+                    set_brick(c, 2, prism::BrickKind::Cyan as i32, 1);
+                    set_brick(c, 3, prism::BrickKind::Emerald as i32, 1);
+                }
+                if (c >= 1 && c <= 10) {
+                    set_brick(c, 5, prism::BrickKind::Armor as i32, 2);
+                }
+                if (c >= 2 && c <= 9 && (c % 2 == 0)) {
+                    set_brick(c, 6, prism::BrickKind::Gold as i32, 1);
+                } else if (c >= 2 && c <= 9) {
+                    set_brick(c, 6, prism::BrickKind::Rose as i32, 1);
+                }
+            }
+            set_brick(5, 5, prism::BrickKind::Prism as i32, 1);
+            set_brick(6, 5, prism::BrickKind::Prism as i32, 1);
+            set_brick(0, 6, prism::BrickKind::Pillar as i32, 99);
+            set_brick(11, 6, prism::BrickKind::Pillar as i32, 99);
+
+            g_boss = prism::BossCore {
+                active: 1,
+                x: 65 * FP,
+                y: 26 * FP,
+                w: 30,
+                h: 12,
+                vx: 165,
+                hp: 12,
+                max_hp: 12,
+                flash: 0,
+                phase: 1,
+                pulse_cd: 120
+            };
+        }
+    }
+
+    g_bricks_left = count_remaining_bricks();
+    spawn_ball_on_paddle();
+    update_save();
+}
+
+// Demonstrates slice view, sub-slicing s[a..b], and for-each iteration
+fn count_remaining_bricks() -> i64 {
+    let mut left: i64 = 0;
+    for (let mut r: i64 = 0; r < prism::ROWS; r += 1) {
+        let r0: i64 = r * prism::COLS;
+        let r1: i64 = r0 + prism::COLS;
+        let row_slice: prism::Brick[] = g_bricks[r0..r1];
+        for (b in row_slice) {
+            if (b.kind != 0 && b.kind != (prism::BrickKind::Pillar as i32)) {
+                left += 1;
+            }
+        }
+    }
+    return left;
+}
+
+fn brick_center(col: i64, row: i64) -> HitVec {
+    return HitVec {
+        x: prism::GRID_X + col * prism::BRICK_W + prism::BRICK_W / 2,
+        y: prism::GRID_Y + row * prism::BRICK_H + prism::BRICK_H / 2
+    };
+}
+
+fn damage_brick(idx: i64, dmg: i32) {
+    let kind: i32 = g_bricks[idx].kind;
+    if (kind == 0) { return; }
+    if (kind == (prism::BrickKind::Pillar as i32)) {
+        g_bricks[idx].flash = 6;
+        g_has_flash = true;
+        sfx_pillar();
+        let row: i64 = idx / prism::COLS;
+        let col: i64 = idx % prism::COLS;
+        let p_ctr: HitVec = brick_center(col, row);
+        spawn_parts(p_ctr.x, p_ctr.y, C_SILVER, 3, 220);
+        return;
+    }
+
+    let row: i64 = idx / prism::COLS;
+    let col: i64 = idx % prism::COLS;
+    let center: HitVec = brick_center(col, row);
+    let mut cx: i64 = 0;
+    let mut cy: i64 = 0;
+    cx = center.x;
+    cy = center.y;
+    let base_col: i64 = brick_color(kind, g_bricks[idx].hp);
+
+    g_bricks[idx].hp -= dmg;
+    g_bricks[idx].flash = 5;
+    g_has_flash = true;
+
+    if (g_bricks[idx].hp <= 0) {
+        g_bricks[idx].kind = 0;
+        g_bricks[idx].hp = 0;
+        g_combo += 1;
+        g_combo_timer = 150;
+        if (g_combo > g_max_combo) { g_max_combo = g_combo; }
+        let pts: i64 = prism::brick_score_base(kind);
+        add_score(pts, cx, cy, (kind == 7) ? C_NOVA : base_col);
+        if (kind == (prism::BrickKind::Prism as i32)) {
+            sfx_prism();
+            g_hitstop = 3;
+            g_shake = max_i64(g_shake, 3);
+            g_flash_bg = 6;
+            spawn_parts(cx, cy, C_NOVA, 12, 420);
+            maybe_drop_power(cx, cy, true);
+        } else {
+            sfx_brick(g_combo, false);
+            g_hitstop = (g_combo >= 6) ? 2 : 1;
+            g_shake = max_i64(g_shake, 1);
+            spawn_parts(cx, cy, base_col, 7, 300);
+            maybe_drop_power(cx, cy, false);
+        }
+        g_bricks_left = count_remaining_bricks();
+    } else {
+        sfx_brick(g_combo, true);
+        spawn_parts(cx, cy, C_ICE, 4, 210);
+    }
+}
+
+fn damage_boss(dmg: i32, hx: i64, hy: i64) {
+    if (g_boss.active == 0) { return; }
+    g_boss.hp -= dmg;
+    g_boss.flash = 6;
+    g_combo += 1;
+    g_combo_timer = 180;
+    if (g_combo > g_max_combo) { g_max_combo = g_combo; }
+
+    if (g_boss.hp <= 0) {
+        g_boss.hp = 0;
+        g_boss.active = 0;
+        add_score(2500, g_boss.x / FP + g_boss.w / 2, g_boss.y / FP + g_boss.h / 2, C_NOVA);
+        sfx_boss_die();
+        g_hitstop = 6;
+        g_shake = 6;
+        g_flash_bg = 12;
+        spawn_parts(g_boss.x / FP + g_boss.w / 2, g_boss.y / FP + g_boss.h / 2, C_ROSE, 18, 480);
+        spawn_parts(g_boss.x / FP + g_boss.w / 2, g_boss.y / FP + g_boss.h / 2, C_GOLD, 16, 400);
+    } else {
+        sfx_boss_hit();
+        g_hitstop = 2;
+        g_shake = max_i64(g_shake, 3);
+        add_score(120, hx, hy, C_ROSE);
+        spawn_parts(hx, hy, C_GOLD, 7, 320);
+        if (g_boss.hp <= 6) {
+            g_boss.phase = 2;
+        }
+        if (g_boss.hp % 3 == 0) {
+            maybe_drop_power(g_boss.x / FP + g_boss.w / 2, g_boss.y / FP + g_boss.h, true);
+        }
+    }
+}
+
+fn check_stage_clear() {
+    if (g_bricks_left == 0 && g_boss.active == 0) {
+        g_score += 500 * g_stage;
+        update_save();
+        if (g_stage >= STAGE_COUNT) {
+            g_mode = prism::GameMode::Victory as i64;
+            lb_ui_run_end(g_score, 0);
+            cue_victory();
+        } else {
+            g_mode = prism::GameMode::StageClear as i64;
+            g_stage_timer = 110;
+            cue_stage_clear();
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Game lifecycle helpers
+// ----------------------------------------------------------------------------
+fn start_new_game() {
+    g_score = 0;
+    g_lives = 3;
+    g_combo = 0;
+    g_max_combo = 0;
+    g_next_life_score = 10000;
+    g_drop_counter = 0;
+    lb_ui_run_begin();
+    g_mode = prism::GameMode::Play as i64;
+    load_stage(1);
+    sfx_select();
+    sync_music();
+}
+
+fn apply_powerup(kind: i32, px: i64, py: i64) {
+    sfx_power();
+    add_score(150, px, py, power_color(kind));
+    spawn_parts(px, py, power_color(kind), 10, 310);
+
+    match (kind) {
+        1 => { split_multiball(); },
+        2 => { g_pw_wide = 600; g_pad_w_target = PADDLE_W_WIDE; },
+        3 => { g_pw_laser = 540; },
+        4 => { g_pw_slow = 480; },
+        5 => { g_pw_magnet = 600; },
+        6 => { g_pw_fire = 420; },
+        _ => {}
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Update routines
+// ----------------------------------------------------------------------------
+fn update_paddle() {
+    // Smooth wide/normal morph
+    if (g_pad_w < g_pad_w_target) { g_pad_w = min_i64(g_pad_w_target, g_pad_w + 2); }
+    else if (g_pad_w > g_pad_w_target) { g_pad_w = max_i64(g_pad_w_target, g_pad_w - 2); }
+
+    let sx: i64 = stick(0, 0);
+    let sy: i64 = stick(0, 1);
+    let mut move_fp: i64 = 0;
+    if (sx != 0 || sy != 0) {
+        // Smooth analog stick movement (max ~3.4 px/tick)
+        move_fp = (sx * 860) / 127;
+    } else {
+        // D-pad fallback strictly while both stick axes read 0
+        if (btn(BTN_LEFT)) { move_fp -= 700; }
+        if (btn(BTN_RIGHT)) { move_fp += 700; }
+    }
+
+    g_pad_x += move_fp;
+    let half_fp: i64 = (g_pad_w / 2) * FP;
+    let min_x: i64 = WALL_L * FP + half_fp + FP;
+    let max_x: i64 = WALL_R * FP - half_fp - FP;
+    g_pad_x = clamp_i64(g_pad_x, min_x, max_x);
+
+    if (g_pad_recoil > 0) { g_pad_recoil -= 1; }
+    if (g_laser_cd > 0) { g_laser_cd -= 1; }
+
+    // Launch stuck balls or fire lasers
+    let fire_pressed: bool = btnp(BTN_A) || btnp(BTN_B);
+    let mut released: bool = false;
+    for (let mut i: i64 = 0; i < g_balls.len; i += 1) {
+        if (g_balls[i].stuck != 0) {
+            if (fire_pressed) {
+                g_balls[i].stuck = 0;
+                g_balls[i].stuck_timer = 0;
+                let spd: i64 = ball_target_speed();
+                let dx_bias: i64 = g_balls[i].stick_dx * 16;
+                g_balls[i].vx = clamp_i64(dx_bias + move_fp / 3, -spd / 2, spd / 2);
+                if (abs_i64(g_balls[i].vx) < 70) {
+                    g_balls[i].vx = (g_pad_x < 80 * FP) ? 140 : -140;
+                }
+                g_balls[i].vy = -spd;
+                normalize_ball(i);
+                sfx_paddle();
+                released = true;
+            } else {
+                let bx_fp: i64 = g_pad_x + g_balls[i].stick_dx * FP;
+                let by_fp: i64 = (PADDLE_Y - BALL_R - 1) * FP;
+                g_balls[i].x = bx_fp;
+                g_balls[i].y = by_fp;
+                g_balls[i].tx0 = bx_fp;
+                g_balls[i].ty0 = by_fp;
+                g_balls[i].tx1 = bx_fp;
+                g_balls[i].ty1 = by_fp;
+                g_balls[i].tx2 = bx_fp;
+                g_balls[i].ty2 = by_fp;
+            }
+        }
+    }
+
+    if (!released && g_pw_laser > 0 && btn(BTN_A) && g_laser_cd == 0) {
+        g_laser_cd = 14;
+        let lx1: i64 = g_pad_x / FP - g_pad_w / 2 + 2;
+        let lx2: i64 = g_pad_x / FP + g_pad_w / 2 - 2;
+        if (g_lasers.len < cap(g_lasers)) {
+            g_lasers.push(prism::Laser { x: lx1 * FP, y: (PADDLE_Y - 3) * FP, vy: -820 });
+        }
+        if (g_lasers.len < cap(g_lasers)) {
+            g_lasers.push(prism::Laser { x: lx2 * FP, y: (PADDLE_Y - 3) * FP, vy: -820 });
+        }
+        sfx_laser();
+    }
+}
+
+fn update_boss() {
+    if (g_boss.active == 0) { return; }
+    if (g_boss.flash > 0) { g_boss.flash -= 1; }
+    let spd_mult: i64 = (g_boss.phase == 2) ? 3 : 2;
+    g_boss.x += (g_boss.vx * spd_mult) / 2;
+    let min_x: i64 = (prism::GRID_X + 24) * FP;
+    let max_x: i64 = (prism::GRID_X + prism::GRID_W - 24 - g_boss.w) * FP;
+    if (g_boss.x <= min_x) {
+        g_boss.x = min_x;
+        g_boss.vx = abs_i64(g_boss.vx);
+    } else if (g_boss.x >= max_x) {
+        g_boss.x = max_x;
+        g_boss.vx = -abs_i64(g_boss.vx);
+    }
+    g_boss.pulse_cd -= 1;
+    if (g_boss.pulse_cd <= 0) {
+        g_boss.pulse_cd = (g_boss.phase == 2) ? (75 as i32) : (130 as i32);
+        spawn_parts(g_boss.x / FP + g_boss.w / 2, g_boss.y / FP + g_boss.h / 2, C_ROSE, 6, 260);
+    }
+}
+

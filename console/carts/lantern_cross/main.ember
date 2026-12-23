@@ -1,0 +1,44 @@
+// ============================================================================
+// LANTERN CROSS - Twilight Marsh Lane-Crossing Arcade for Ember Pocket (160x144)
+// ----------------------------------------------------------------------------
+// Cross four lantern-lit bridge lanes, leap across drifting cedar logs and
+// diving lotus-turtles over caustic marsh water, catch the golden dragonfly,
+// and light all five riverside shrine alcoves before dusk runs out!
+//
+// Controls:
+//   D-Pad / WASD / Arrows : Hop one cell (input buffered for rapid taps!)
+//   A / Z / J / Space     : Start game / Confirm / Hop up quick-restart
+//   START / Enter         : Pause / Resume (music pauses cleanly)
+//   SELECT / Shift        : Mute/unmute music toggle
+//
+// Engine features showcased:
+//   - Custom 16-color twilight marsh & glowing lantern palette() with *2..*6
+//     glow (called from @entry and @on_reload) + stage-based palette_fade()
+//   - Lightweight @shader river_water with animated caustics, expanding frog
+//     landing ripples, and live lit-shrine lantern reflections (no loops!)
+//   - Per-pixel light() pools for lanterns, fireflies, shrine flames, dragonfly
+//     and HUD over a gently dimmed backlight() atmosphere
+//   - Hand-crafted sprite() pixel art (4-dir frog idle/hop, lantern carts,
+//     rickshaw, ox-wagon, cedar logs, diving lotus-turtles, koi, dragonfly,
+//     lit/unlit shrines, stone lanterns, HUD icons)
+//   - Dynamic multi-section music() with vary, main/hurry sections, live
+//     music_tempo(), music_transpose(), music_cue() fanfares, music_pause()
+//   - Persistent save()/load() best score & highest stage (slots 0 & 1)
+//
+// Language features showcased:
+//   - namespace Marsh with nested structs and typed enums
+//   - constexpr fn + static_assert verifying exact 160x144 pixel geometry
+//   - Bounded lists T[..N] (push, remove, remove_swap, clear, .len, cap)
+//   - match with wildcards, guards (if), and struct destructuring patterns
+//   - Slices, .len, sub-slicing s[a..b], and for (x in slice)
+//   - Explicit `as` casts and strict cart sandbox compliance
+// ============================================================================
+
+// ---- Constants & exact grid geometry ---------------------------------------
+
+import "scoreboard.ember";
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";

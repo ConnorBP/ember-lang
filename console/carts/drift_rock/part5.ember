@@ -1,0 +1,202 @@
+fn draw_panel(x: i64, y: i64, w: i64, h: i64, rim: i64) {
+    color(C_VOID);
+    rect(x, y, w, h);
+    color(rim);
+    rectb(x, y, w, h);
+    color(C_INDIGO);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+}
+
+fn draw_wave_clear_overlay() {
+    camera(0, 0);
+    light(100);
+    textscale(2);
+    let tw: i64 = textw("CLEAR!");
+    color(C_VOID);
+    cursor((SCR_W - tw) / 2 + 1, 56);
+    text("CLEAR!");
+    color((g_tick_n % 10 < 5) ? C_PLASMA : C_GOLD);
+    cursor((SCR_W - tw) / 2, 55);
+    text("CLEAR!");
+
+    textscale(1);
+    color(C_FROST);
+    let sw: i64 = textw("WAVE 1  +250");
+    cursor((SCR_W - sw) / 2, 74);
+    text("WAVE ");
+    num(g_wave);
+    text("  +");
+    color(C_GOLD);
+    num(g_bonus);
+}
+
+fn draw_pause_overlay() {
+    camera(0, 0);
+    light(100);
+    draw_panel(30, 44, 100, 56, C_CYAN);
+
+    textscale(2);
+    let pw: i64 = textw("PAUSED");
+    color(C_FROST);
+    cursor((SCR_W - pw) / 2, 52);
+    text("PAUSED");
+
+    textscale(1);
+    let s1w: i64 = textw("START: RESUME");
+    color(C_PLASMA);
+    cursor((SCR_W - s1w) / 2, 72);
+    text("START: RESUME");
+    let s2w: i64 = textw("SELECT: VOL 12");
+    color(C_MIST);
+    cursor((SCR_W - s2w) / 2, 82);
+    text("SELECT: VOL ");
+    color(C_GOLD);
+    num(g_mu_vol);
+}
+
+fn draw_over_overlay() {
+    camera(0, 0);
+    light(100);
+    draw_panel(22, 34, 116, 76, C_FLARE);
+
+    textscale(2);
+    let gw: i64 = textw("GAME OVER");
+    color(C_FLARE);
+    cursor((SCR_W - gw) / 2, 42);
+    text("GAME OVER");
+
+    textscale(1);
+    color(C_MIST);
+    cursor(38, 62);
+    text("SCORE  ");
+    color(C_FROST);
+    numz(g_score, 6);
+
+    color(C_MIST);
+    cursor(38, 72);
+    text("BEST   ");
+    color(C_GOLD);
+    numz(g_best_score, 6);
+    if (g_new_best) {
+        color(C_PLASMA);
+        text(" NEW!");
+    }
+
+    color(C_MIST);
+    cursor(38, 82);
+    text("WAVE   ");
+    color(C_AMBER);
+    num(g_wave);
+
+    if (g_tick_n % 36 < 24) {
+        let rw: i64 = textw("A / START: RETRY");
+        color(C_PLASMA);
+        cursor((SCR_W - rw) / 2, 96);
+        text("A / START: RETRY");
+    }
+    draw_board_hints(114);
+}
+
+// -- Lifecycle Entry Points ---------------------------------------------------
+@entry
+fn boot() -> i64 {
+    load_palette();
+    load_saves();
+    tune_drift();
+    music_volume(g_mu_vol);
+    spawn_title_scene();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_palette();
+    tune_drift();
+    music_volume(g_mu_vol);
+    sync_music_state();
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    g_tick_n += 1;
+
+    // SELECT cycles music volume (12 -> 6 -> 0 -> 12); B does on the title and game-over screens while the Global Scoreboard is online
+    let lbs: bool = lb_screen();
+    if (lbs && btnp(BTN_SELECT)) {
+        if (g_phase == (sim::Phase::Title as i64)) { lb_ui_open_browse(0); } else { lb_ui_open_run(); }
+        lb_ui_draw();
+        return;
+    }
+    if (btnp(lbs ? BTN_B : BTN_SELECT)) {
+        g_mu_vol = (g_mu_vol == 12) ? 6 : ((g_mu_vol == 6) ? 0 : 12);
+        music_volume(g_mu_vol);
+    }
+
+    // Update phase
+    match (g_phase) {
+        0 => { update_title(); },
+        1 => { update_play(); },
+        2 => { update_wave_clear(); },
+        3 => { update_pause(); },
+        _ => { update_over(); }
+    }
+
+    // Smooth camera shake & warp pulse decay
+    let mut sx: i64 = 0;
+    let mut sy: i64 = 0;
+    if (g_shake > 0) {
+        sx = rnd(g_shake * 2 + 1) - g_shake;
+        sy = rnd(g_shake * 2 + 1) - g_shake;
+        if (g_tick_n % 2 == 0) { g_shake -= 1; }
+    }
+    if (g_flash > 0) { g_flash -= 1; }
+
+    // Update shader uniforms
+    g_sh_t += 0.035;
+    let target_cx: f32 = ((g_ship.x / FP) - 80) as f32;
+    let target_cy: f32 = ((g_ship.y / FP) - 72) as f32;
+    g_sh_cx = g_sh_cx + (target_cx - g_sh_cx) * 0.05;
+    g_sh_cy = g_sh_cy + (target_cy - g_sh_cy) * 0.05;
+    if (g_phase != 2 && g_sh_warp > 0.0) {
+        g_sh_warp = max_f64(0.0, (g_sh_warp as f64) - 0.032) as f32;
+    }
+    let want_danger: f32 = g_ufo.active ? 1.0f : 0.0f;
+    g_sh_danger = g_sh_danger + (want_danger - g_sh_danger) * 0.08;
+
+    // Backlight dimming on pause / game over (keeps lit overlays crisp!)
+    let target_dim: i64 = (g_phase == 3) ? 62 : ((g_phase == 4) ? 68 : 100);
+    if (g_dim > target_dim) { g_dim = max_i64(target_dim, g_dim - 4); }
+    else if (g_dim < target_dim) { g_dim = min_i64(target_dim, g_dim + 6); }
+    backlight(g_dim);
+
+    // -- Render Frame ---------------------------------------------------------
+    camera(0, 0);
+    light(-1);
+    if (g_flash > 4) {
+        cls(C_FLARE);
+    } else {
+        cls(C_SPACE);
+        shade(space_backdrop);
+    }
+
+    camera(sx, sy);
+    draw_rocks();
+    draw_bolts();
+    draw_ufo();
+    draw_ship();
+    draw_fx();
+
+    match (g_phase) {
+        0 => { draw_title_overlay(); },
+        1 => { draw_hud(); },
+        2 => { draw_hud(); draw_wave_clear_overlay(); },
+        3 => { draw_hud(); draw_pause_overlay(); },
+        _ => { draw_hud(); draw_over_overlay(); }
+    }
+    light(-1);
+}

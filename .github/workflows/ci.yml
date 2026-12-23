@@ -737,7 +737,7 @@ jobs:
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45      # the tests need about 20; a slow package mirror alone has taken 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
