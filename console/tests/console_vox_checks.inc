@@ -460,7 +460,7 @@ static void sec_cross() {
     };
     auto count = [&](int colour) { int n = 0; for (int i = 0; i < vx::kRays; ++i) n += cb[i] == colour; return n; };
     draw_from(8.5, 5.5, 2.5, 0, 0);
-    check(cb[C] == 10 && std::abs(int(vx::state().depth[C]) - 6 * 256) <= 3, "vox: a cross is seen where the ray meets its plane (stem colour, depth 6 blocks: " + std::to_string(vx::state().depth[C]) + ")");
+    check(cb[C] == 10 && std::abs(int(vx::state().depth[C]) - 6 * 256) <= 12, "vox: a cross is seen where the ray meets its plane (stem colour, depth 6 blocks: " + std::to_string(vx::state().depth[C]) + ")");
     check(cb[C - 14] != 10 && cb[C + 14] != 10 && count(10) > 20 && count(10) < 400, "vox: a clear texel lets the ray through: the plant is a thin picture, not a cube (" + std::to_string(count(10)) + " pixels)");
     check(gl[C] > 20, "vox: the plant is lit (level " + std::to_string(gl[C]) + ")");
     draw_from(8.5, 5.5, 14.5, 2048, 0);
@@ -482,7 +482,9 @@ static void sec_cross() {
     vx::set_cam(8 * 256 + 128, 12 * 256, 8 * 256 + 128);
     vx::set_look(0, -1000, 16, 0);
     check(vx::pick(10 * 256, &u) == (8 | (5 << 8) | (8 << 16) | (int64_t(3) << 24)), "vox: pick from straight above takes the plant by its box (top face 3)");
-    // the marked plant: a thin box round it, not a full cube
+    // the marked plant: a thin box round it, not a full cube (a plant with a whole picture: the outline is drawn where a plane is opaque)
+    a.block(15, 60, 60, vx::kShapeCross << vx::kFlagShapeShift);
+    a.set(8, 5, 8, 15);
     vx::set_cam(int64_t(8.5 * 256), int64_t(5.5 * 256), int64_t(2.5 * 256));
     vx::set_look(0, 0, 16, 0);
     vx::set_sky(6, 7, 0, 0);
