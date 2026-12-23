@@ -28,7 +28,9 @@ fn draw_title_overlay() {
     color(STEEL); rectb(19, 36, 11, 7);
     color(owned ? FROST : MIST); cursor(33, 37); draw_stage_name(stg);
     let mcol: i64 = (mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST);
-    color(mcol); cursor(129, 37); num(mult); text("X");
+    color(mcol);
+    if (mult > 1) { cursor(109, 37); text("UP TO "); num(mult); text("X"); }
+    else { cursor(129, 37); num(mult); text("X"); }
 
     // Row 2: stage physics descriptor + best distance OR unlock cost
     color(FOG); cursor(20, 46); draw_stage_desc(stg);
@@ -98,7 +100,8 @@ fn draw_over_overlay() {
     let mult: i64 = cur_stage_mult();
     color(STAGE_C0[g_stage]); cursor(22, 36); draw_stage_name(g_stage);
     color((mult == 3) ? GLOW : ((mult == 2) ? TIDE : MIST));
-    cursor(128, 36); num(mult); text("X");
+    if (mult > 1) { cursor(110, 36); text_mult10(cur_mult10()); }
+    else { cursor(128, 36); num(mult); text("X"); }
 
     center_label_num("DIST  ", g_dist_m, "M", 46, FROST);
     center_label_num("SCORE ", g_score, "", 54, GLOW);
@@ -139,7 +142,8 @@ fn draw_popup() {
         else if (g_pop_kind == 7) { text("OVERDRIVE!"); }
         else if (g_pop_kind == 8) { text("SHIELD ON!"); }
         else if (g_pop_kind == 9) { text("SHIELD SAVE!"); }
-        else { num(g_pop_val); text("M +"); num(cur_mile_coins(g_pop_val)); text("C"); }
+        else if (g_pop_aux == 0) { num(g_pop_val); text("M"); }
+        else { num(g_pop_val); text("M +"); num(g_pop_aux); text("C"); }
     }
 }
 
@@ -202,11 +206,15 @@ fn draw_hud() {
     let mut px: i64 = 3;
     let mult: i64 = cur_stage_mult();
     if (mult > 1) {
-        let mc: i64 = (mult == 3) ? AMBER : TIDE;
-        color(VOID); rect(px, 16, 15, 9);
-        color(mc);   rectb(px, 16, 15, 9);
-        color(GLOW); cursor(px + 3, 18); num(mult); text("X");
-        px += 17;
+        let m10: i64 = cur_mult10();
+        if (m10 > g_mult_prev) { g_mult_flash = 20; }
+        g_mult_prev = m10;
+        if (g_mult_flash > 0) { g_mult_flash -= 1; }
+        let mc: i64 = (g_mult_flash > 0 && (g_mult_flash / 3) % 2 == 0) ? SPARK : ((mult == 3) ? AMBER : TIDE);
+        color(VOID); rect(px, 16, 25, 9);
+        color(mc);   rectb(px, 16, 25, 9);
+        color(GLOW); cursor(px + 3, 18); text_mult10(m10);
+        px += 27;
     }
     if (g_mag_t > 0) {
         color(VOID); rect(px, 16, 31, 9);

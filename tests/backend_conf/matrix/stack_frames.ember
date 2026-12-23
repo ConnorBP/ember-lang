@@ -1,0 +1,18 @@
+// conf-case: d60
+// conf-case: d100
+// conf-case: d400
+// conf-case: deep
+// conf-case: budget
+global t: i64[6] = [1, 60, 100, 400, 300, -7];
+fn big(n: i64) -> i64 {
+    let mut a: i64[2000] = [0; 2000];
+    a[n % 2000] = n;
+    if (n == 0) { return 0; }
+    return big(n - 1) + a[n % 2000];
+}
+fn d60() -> i64 { return big(t[1]); }
+fn d100() -> i64 { return big(t[2]); }
+fn d400() -> i64 { return big(t[3]); }
+fn deep() -> i64 { return big(1000000); }
+fn budget() -> i64 { let mut h: i64 = 0; let mut i: i64 = 0; while (i >= 0) { h = h * 31 + i; i += t[0]; } return h; }
+fn main() -> i64 { return d60(); }

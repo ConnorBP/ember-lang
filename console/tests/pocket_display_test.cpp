@@ -135,13 +135,17 @@ struct Call {
 struct RecSink : Sink {
   std::vector<Call> calls;
   uint8_t pal[64] = {};
-  void set_palette(const uint8_t p[64]) override {
+  uint8_t glow[32];
+  RecSink() { std::memcpy(glow, kDefaultGlow, 32); }
+  void set_palette(const uint8_t p[64], const uint8_t g[32], bool) override {
     std::memcpy(pal, p, 64);
+    std::memcpy(glow, g ? g : kDefaultGlow, 32);
     Call c; c.kind = "pal"; c.pal_fnv = fnv1a32(p, 64); calls.push_back(c);
   }
-  void set_look(const PresetDef& P, int floor) override {
+  void set_look(const PresetDef& P, int floor, const uint8_t* model_lut) override {
     static uint8_t lut[kLutBytes];
-    build_lut(pal, P, floor, lut);
+    build_lut(pal, P, floor, lut, glow);
+    if (model_lut) ok(std::memcmp(lut, model_lut, kLutBytes) == 0, "the table the model hands the sink equals the sink's own build");
     Call c; c.kind = "look"; c.label = P.label; c.k1 = P.k1; c.k2 = P.k2; c.floor = floor; c.lut_fnv = fnv1a32(lut, kLutBytes); calls.push_back(c);
   }
   void draw(const DrawState& st, const uint8_t* fb, const uint8_t* plane) override {
@@ -194,6 +198,12 @@ static void check_screen_vectors(const jl::Value& V) {
       sink.calls.clear();
       bool have_ret = false, ret = false;
       if (k == "palette") m.set_palette(pals.at(op.at("pal").s).data());
+      else if (k == "sync") {
+        const std::vector<uint8_t> p = unhex(op.at("hex").s), g = unhex(op.at("glow").s);
+        ok(p.size() == 64 && g.size() == 32, cx + ": sync bytes");
+        ret = m.sync_palette(p.data(), g.data(), op.at("snap").b);
+        have_ret = true;
+      }
       else if (k == "screen") { int l = 99; if (!parse_look(op.at("name").s, l)) l = 99; m.set_screen(l); }
       else if (k == "floor") m.set_floor(op.at("n").i());
       else if (k == "calm") m.set_calm(op.at("on").b);
@@ -208,7 +218,7 @@ static void check_screen_vectors(const jl::Value& V) {
       } else if (k == "frame") m.frame(op.at("now").n, op.at("drew").b);
       else if (k == "forgive") m.forgive(op.at("why").s.c_str());
       else { ok(false, cx + ": unknown op"); continue; }
-      if (have_ret) ok(ret == op.at("ret").b, cx + ": draw() returned " + (ret ? "true" : "false"));
+      if (have_ret) ok(ret == op.at("ret").b, cx + ": " + k + "() returned " + (ret ? "true" : "false"));
       check_calls(sink.calls, op.at("calls"), cx);
       const jl::Value& a = op.at("after");
       ok(m.shown() == a.at(0).i() && rel(m.gain(), a.at(1).n) && m.ladder_level() == a.at(2).i() && (int)m.plane() == a.at(3).i() && std::string(look_name(m.look())) == a.at(4).s,
@@ -222,8 +232,8 @@ static void check_screen_vectors(const jl::Value& V) {
 // Unit cases that need no recording: forgive / reset, stalls and NaN, the context restore, cpu_lut.
 struct NullSink : Sink {
   int pal = 0, look = 0, draws = 0;
-  void set_palette(const uint8_t*) override { ++pal; }
-  void set_look(const PresetDef&, int) override { ++look; }
+  void set_palette(const uint8_t*, const uint8_t*, bool) override { ++pal; }
+  void set_look(const PresetDef&, int, const uint8_t*) override { ++look; }
   void draw(const DrawState&, const uint8_t*, const uint8_t*) override { ++draws; }
 };
 static void check_units() {
@@ -687,6 +697,126 @@ static void check_gl_edges() {
   rec::g = nullptr;
 }
 
+
+// Cart palettes (plan_CART_PALETTES 3.2, 3.3): glow bytes in the table, and the model's Calm slew, one draw and one table per change.
+struct CountSink : Sink {
+  int draws = 0, looks = 0, pals = 0, lut_given = 0;
+  void set_palette(const uint8_t*, const uint8_t*, bool) override { ++pals; }
+  void set_look(const PresetDef&, int, const uint8_t* lut) override { ++looks; if (lut) ++lut_given; }
+  void draw(const DrawState&, const uint8_t*, const uint8_t*) override { ++draws; }
+};
+static void check_palettes(const jl::Value& V) {
+  static uint8_t lut[kLutBytes];
+  uint8_t pal0[64];
+  for (int i = 0; i < 16; ++i)
+    for (int k = 0; k < 4; ++k) pal0[i * 4 + k] = (uint8_t)V.at("palette").at(i).at(k).i();
+  const jl::Value& G = V.at("glowLuts");
+  ok(G.o.size() >= 40, "glow vectors present (" + std::to_string(G.o.size()) + ")");
+  for (const auto& e : G.o) {
+    const jl::Value& g = e.second;
+    uint8_t glow[32], pal[64];
+    for (int i = 0; i < 32; ++i) glow[i] = (uint8_t)g.at("glow").at(i).i();
+    if (g.at("pal").kind == jl::Value::Null) std::memcpy(pal, pal0, 64);
+    else for (int i = 0; i < 16; ++i) for (int k = 0; k < 4; ++k) pal[i * 4 + k] = (uint8_t)g.at("pal").at(i).at(k).i();
+    int look = 0;
+    ok(parse_look(g.at("look").s, look), "glow vector look " + e.first);
+    build_lut(pal, kPresets[look], g.at("floor").i(), lut, glow);
+    bool rows = true;
+    for (const jl::Value& r : V.at("rows").a) if (hex(lut + r.i() * 64, 64) != g.at("rows").at(std::to_string(r.i())).s) rows = false;
+    ok(fnv1a32(lut, kLutBytes) == (uint32_t)g.at("fnv").n && rows, "glow vector " + e.first);
+  }
+  {  // the default glow is what a null glow means, and one value off is a different table
+    static uint8_t a[kLutBytes], b[kLutBytes];
+    int same = 0;
+    for (int p = 0; p < kPresetCount; ++p) for (int f = 0; f <= 100; ++f) {
+      build_lut(pal0, kPresets[p], f, a);
+      build_lut(pal0, kPresets[p], f, b, kDefaultGlow);
+      same += std::memcmp(a, b, kLutBytes) == 0;
+    }
+    ok(same == 303, "the default glow is the null glow for all 303 looks x floors");
+    uint8_t g[32];
+    std::memcpy(g, kDefaultGlow, 32);
+    g[12] = 65;
+    build_lut(pal0, kPresets[2], 0, a);
+    build_lut(pal0, kPresets[2], 0, b, g);
+    ok(std::memcmp(a, b, kLutBytes) != 0, "control: one glow value off by one changes the table");
+  }
+  uint8_t dark[64], white[64], fb[160 * 144];
+  for (int i = 0; i < 16; ++i) { const uint8_t d[4] = {10, 10, 20, 255}, w[4] = {250, 250, 240, 255}; std::memcpy(dark + i * 4, d, 4); std::memcpy(white + i * 4, w, 4); }
+  std::memset(fb, 1, sizeof fb);
+  {  // Calm: each channel moves by at most 16 per frame, one table per step, the model hands its table to the sink
+    CountSink s;
+    ScreenModel m(s);
+    m.set_palette(dark);
+    m.set_calm(true);
+    m.draw(fb, 100, nullptr);
+    s.draws = 0;
+    const int b0 = m.lut_builds();
+    ok(m.sync_palette(white, kDefaultGlow, false) && s.draws == 0, "sync_palette marks the frame and does not draw");
+    int frames = 0, step = 0;
+    uint8_t prev[64];
+    std::memcpy(prev, m.shown_palette(), 64);
+    while (frames < 400 && m.draw(fb, 100, nullptr)) {
+      ++frames;
+      for (int i = 0; i < 64; ++i) if ((i & 3) != 3) step = std::max(step, std::abs((int)m.shown_palette()[i] - (int)prev[i]));
+      std::memcpy(prev, m.shown_palette(), 64);
+    }
+    ok(step == 16 && frames >= 15 && frames < 400, "Calm: a dark-to-white change moves each channel at most 16 per frame (max " + std::to_string(step) + ", " + std::to_string(frames) + " frames)");
+    ok(std::memcmp(m.shown_palette(), white, 64) == 0, "Calm: the palette arrives");
+    ok(s.draws == frames && m.lut_builds() - b0 == 15, "one draw per presented frame and 15 table builds (" + std::to_string(s.draws) + ", " + std::to_string(m.lut_builds() - b0) + ")");
+    ok(s.lut_given == s.looks, "the sink is always handed the model's table");
+    ok(!m.draw(fb, 100, nullptr), "settled: nothing draws");
+  }
+  {  // Calm off, and a cold start with Calm on, adopt at once; the same without snap does not
+    CountSink s;
+    ScreenModel m(s);
+    m.set_palette(dark);
+    m.draw(fb, 100, nullptr);
+    s.draws = 0;
+    const int b0 = m.lut_builds();
+    m.sync_palette(white, kDefaultGlow, false);
+    ok(m.draw(fb, 100, nullptr) && s.draws == 1 && m.lut_builds() - b0 == 1 && !std::memcmp(m.shown_palette(), white, 64), "Calm off: one draw and one table for a palette change");
+    CountSink s2;
+    ScreenModel m2(s2);
+    m2.set_palette(dark);
+    m2.set_calm(true);
+    m2.draw(fb, 100, nullptr);
+    m2.sync_palette(white, kDefaultGlow, false);
+    ok(!std::memcmp(m2.shown_palette(), dark, 64), "control: Calm without snap keeps the old colours until a frame is drawn");
+    m2.sync_palette(white, kDefaultGlow, true);
+    ok(!std::memcmp(m2.shown_palette(), white, 64), "a cold start snaps with Calm on");
+    CountSink s3;
+    ScreenModel m3(s3);
+    m3.set_palette(dark);
+    m3.set_calm(true);
+    m3.draw(fb, 100, nullptr);
+    m3.sync_palette(white, kDefaultGlow, false);
+    m3.set_calm(false);
+    ok(!std::memcmp(m3.shown_palette(), white, 64), "turning Calm off ends a slew");
+  }
+  {  // 60 frames, 60 palettes: 60 draws and 60 tables
+    CountSink s;
+    ScreenModel m(s);
+    m.set_palette(dark);
+    m.draw(fb, 100, nullptr);
+    s.draws = 0;
+    const int b0 = m.lut_builds();
+    for (int f = 0; f < 60; ++f) {
+      uint8_t p[64];
+      std::memcpy(p, dark, 64);
+      p[4] = (uint8_t)(11 + f);
+      m.sync_palette(p, kDefaultGlow, false);
+      m.draw(fb, 100, nullptr);
+    }
+    ok(s.draws == 60 && m.lut_builds() - b0 == 60, "60 frames with 60 palettes: 60 draws and 60 tables (" + std::to_string(s.draws) + ", " + std::to_string(m.lut_builds() - b0) + ")");
+    uint8_t g[32];
+    std::memcpy(g, kDefaultGlow, 32);
+    g[2] = 48;
+    ok(m.sync_palette(m.shown_palette(), g, false) && m.draw(fb, 100, nullptr), "a glow change alone draws");
+    ok(!m.sync_palette(m.shown_palette(), g, false) && !m.draw(fb, 100, nullptr), "the same colours and glow again draw nothing");
+  }
+}
+
 int main(int argc, char** argv) {
   std::string repo = ".";
   for (int i = 1; i + 1 < argc; ++i)
@@ -698,6 +828,7 @@ int main(int argc, char** argv) {
   if (!in || !jl::parse(ss.str(), V)) { std::fprintf(stderr, "cannot read display_lut_vectors.json under %s\n", repo.c_str()); return 2; }
 
   check_glsl();
+  check_palettes(V);
 
   ok(kPresetCount == 3 && kDefaultPreset == 1 && std::string(kPresets[kDefaultPreset].name) == "soft", "preset table order and default");
 
