@@ -3160,6 +3160,11 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 # every target and runs every ctest not on its exclude list. The WASM build
 # always has it; console_run is native-only.
 option(EMBER_BUILD_POCKET_NATIVE "Build the native Ember Pocket runtime (ember_pocket_native)" OFF)
+# console/kern/kern.hpp: the byte-row routines have a NEON version on AArch64. ON builds the plain C++ twin there as well (comparison, fallback).
+option(EMBER_KERN_PLAIN "Build console/kern/kern.hpp without NEON (the plain twins) on AArch64" OFF)
+if(EMBER_KERN_PLAIN)
+    add_compile_definitions(EMBER_KERN_PLAIN=1)
+endif()
 option(EMBER_POCKET_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
 option(EMBER_BUILD_LINUX_CONSOLE "Deprecated alias of EMBER_BUILD_POCKET_NATIVE" OFF)
 option(EMBER_LINUX_HEADLESS_ONLY "Deprecated alias of EMBER_POCKET_HEADLESS_ONLY" OFF)
@@ -3321,8 +3326,23 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
         add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
         target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        # The sound code is part of the "no fused operation" rule (plan_ARM_SPEED.md rule 3): GCC's GNU-mode default fuses a*b+c on AArch64.
+        target_compile_options(pocket_audio_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
+
+        # The byte-row routines (console/kern/kern.hpp): the NEON versions against their plain twins and an independent reference.
+        add_executable(kern_test console/tests/kern_test.cpp)
+        target_include_directories(kern_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern)
+        target_compile_options(kern_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+        add_test(NAME kern COMMAND kern_test)
+        set_tests_properties(kern PROPERTIES TIMEOUT 120)
+        if(EMBER_BASH)
+            # The check that finds a fused multiply-add in an AArch64 object file (tools/check_no_fma.sh): proves itself on a function built
+            # with and without -ffp-contract=off. 77 = no AArch64 compiler here.
+            add_test(NAME kern_no_fma_selftest COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_no_fma.sh --selftest)
+            set_tests_properties(kern_no_fma_selftest PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+        endif()
 
         # The fresh-seed policy of the windowed native host (console/native/cart_seed.hpp).
         add_executable(cart_seed_test console/tests/cart_seed_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3335,7 +3355,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
                 console/native/pocket_jit_guard.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
-            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
+            # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
+            target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
             target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
