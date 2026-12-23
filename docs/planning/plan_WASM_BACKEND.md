@@ -1288,27 +1288,27 @@ lowest p99 of 3).* The load average was 17 to 23 on 16 threads, so the p99 of th
 module built from 70c4ecf8 (before J1a); "interpreter now" is the new module with the back end forced to the interpreter (the two agree
 within noise, so the new code costs nothing when it is off). Every bundled cart and the three Market carts:
 
-| Cart | Before p50/p99 | Interpreter now p50/p99 | Compiled p50/p99 | p50 speedup | Units a tick | Emit / compile ms | Module KB |
-|---|---|---|---|---|---|---|---|
-| blaze_maze | 0.796/1.347 | 0.752/1.420 | 0.082/0.106 | 10x | 98770 | 19.5/31.8 | 151 |
-| cinder_run | 2.581/2.906 | 2.695/3.036 | 0.055/0.099 | 47x | 112901 | 8.4/11.8 | 228 |
-| ember_pinball | 0.637/0.900 | 0.664/1.312 | 0.050/1.349 | 13x | 142836 | 9.1/5.7 | 244 |
-| ember_pong | 0.221/0.341 | 0.215/0.418 | 0.030/0.038 | 7x | 33918 | 6.6/4.5 | 174 |
-| hello | 0.009/0.013 | 0.009/0.017 | 0.006/0.008 | 1x | 1879 | 0.2/0.2 | 4 |
-| homefire | 0.289/0.602 | 0.289/0.511 | 0.047/0.074 | 6x | 18960 | 12.8/3.9 | 542 |
-| iron_crater | 1.115/1.416 | 0.692/1.166 | 0.067/0.077 | 17x | 81163 | 4.5/4.9 | 204 |
-| last_ember | 0.267/0.347 | 0.170/0.297 | 0.019/0.027 | 14x | 52228 | 3.3/2.3 | 150 |
-| launcher | 0.157/0.249 | 0.158/0.224 | 0.045/0.050 | 3x | 13932 | 2.0/2.3 | 87 |
-| mosskeep | 2.635/3.250 | 2.481/3.127 | 0.170/0.200 | 15x | 389037 | 16.6/1.8 | 386 |
-| ridge_run | 3.162/4.259 | 3.275/4.423 | 0.073/0.102 | 43x | 286172 | 7.7/18.3 | 318 |
-| steamworks | 2.104/2.388 | 1.366/2.434 | 0.047/0.430 | 45x | 63667 | 14.5/22.0 | 255 |
-| sunward | 0.794/0.843 | 0.815/0.846 | 0.104/0.119 | 8x | 54658 | 6.4/3.3 | 296 |
-| tidewatch | 1.186/1.788 | 1.191/1.824 | 0.045/0.057 | 26x | 78847 | 14.5/27.7 | 273 |
-| updraft | 0.554/0.835 | 0.563/0.947 | 0.137/0.184 | 4x | 43575 | 4.9/3.7 | 183 |
-| warmlings | 0.799/0.863 | 0.768/0.936 | 0.047/0.059 | 17x | 33841 | 9.7/10.4 | 378 |
-| market_ember_spark | 0.203/0.240 | 0.197/0.243 | 0.012/0.018 | 17x | 17713 | 1.6/1.3 | 71 |
-| market_glacier_slide | 0.695/0.722 | 0.684/0.709 | 0.041/0.046 | 17x | 117379 | 2.4/5.8 | 110 |
-| market_star_hopper | 0.086/0.167 | 0.111/0.175 | 0.007/0.015 | 12x | 12115 | 1.6/2.6 | 78 |
+| Cart | Before p50/p99 | Interpreter now p50/p99 | Compiled p50/p99 | p50 speedup | Units a tick | Emit / compile ms | Module KB | ns a unit compiled |
+|---|---|---|---|---|---|---|---|---|
+| blaze_maze | 0.700/0.836 | 0.716/0.851 | 0.087/0.093 | 8x | 98736 | 6.7/8.9 | 151 | 0.9 |
+| cinder_run | 1.652/1.891 | 1.645/2.003 | 0.037/0.058 | 45x | 112940 | 3.5/6.7 | 228 | 0.3 |
+| ember_pinball | 0.561/0.766 | 0.565/0.796 | 0.036/0.042 | 16x | 113662 | 3.3/3.2 | 252 | 0.3 |
+| ember_pong | 0.203/0.295 | 0.203/0.329 | 0.021/0.023 | 10x | 33918 | 2.4/1.1 | 174 | 0.6 |
+| glasskey_hall | 0.195/0.275 | 0.196/0.249 | 0.029/0.051 | 7x | 18464 | 2.6/1.1 | 163 | 1.6 |
+| hello | 0.008/0.010 | 0.008/0.010 | 0.003/0.004 | 3x | 1879 | 0.1/0.1 | 4 | 1.6 |
+| homefire | 0.269/0.453 | 0.269/0.469 | 0.039/0.047 | 7x | 18953 | 7.9/1.8 | 542 | 2.1 |
+| iron_crater | 0.651/0.878 | 0.650/0.782 | 0.045/0.049 | 14x | 81161 | 2.7/2.9 | 204 | 0.6 |
+| lantern_wall | 1.048/1.207 | 1.033/1.188 | 0.154/0.179 | 7x | 88551 | 4.3/1.1 | 283 | 1.7 |
+| last_ember | 0.159/0.205 | 0.159/0.203 | 0.014/0.018 | 11x | 52230 | 2.0/0.9 | 150 | 0.3 |
+| launcher | 0.149/0.158 | 0.148/0.155 | 0.036/0.040 | 4x | 14086 | 1.2/0.7 | 87 | 2.6 |
+| mosskeep | 1.661/1.993 | 1.658/1.958 | 0.175/0.186 | 9x | 388687 | 5.0/0.6 | 386 | 0.5 |
+| ridge_run | 1.850/2.453 | 1.852/2.503 | 0.047/0.060 | 39x | 286094 | 4.4/9.8 | 336 | 0.2 |
+| spire_flight | 0.441/0.505 | 0.439/0.501 | 0.021/0.030 | 21x | 64742 | 3.6/1.1 | 261 | 0.3 |
+| steamworks | 1.245/1.389 | 1.249/1.391 | 0.031/0.039 | 40x | 63614 | 3.5/5.6 | 255 | 0.5 |
+| sunward | 0.502/0.523 | 0.504/0.524 | 0.123/0.134 | 4x | 54659 | 3.8/1.4 | 296 | 2.3 |
+| tidewatch | 0.714/1.055 | 0.698/1.018 | 0.046/0.051 | 16x | 78983 | 3.5/0.6 | 273 | 0.6 |
+| updraft | 0.404/0.595 | 0.405/0.582 | 0.168/0.179 | 2x | 43549 | 2.5/2.4 | 183 | 3.9 |
+| warmlings | 0.447/0.480 | 0.449/0.582 | 0.040/0.048 | 11x | 33836 | 5.7/3.6 | 378 | 1.2 |
 
 The first run (load 26 to 30) gave the same p50s within 30 percent and p99s of 2 to 4 ms on the compiled column for some carts (Cinder Run
 4.1, Blaze Maze 4.1, Tidewatch 3.8): those are the host's other jobs, not the carts; the tick of the same carts in the quieter run is 0.1 or less.
@@ -1387,12 +1387,14 @@ re-proved. Conflicts were in `CMakeLists.txt` (the union of both `EC_EXPORTS` li
   Shared, imported, remixed and community carts stay on the interpreter.
 - **My carts of unknown origin.** A registry entry with no or an unknown `from`, a recovered cart and a trash entry without its
   registry line were read as `new` (own, so compiled); they are now `import` (interpreter). `my_carts_test.cjs` follows.
-- **The meter's rate.** Measured on the full set, compiled: 0.3 to 3.6 ns a unit (large carts 0.3 to 1.1, the small ones up to 3.6 where
-  the per-tick fixed cost dominates a few thousand units). The 1.3 ns of `kBrowserCompiledNsPerUnit` stays: it is the worst of the large
-  carts and over-reports the small ones by at most 0.07 ms a tick. Not changed.
+- **The meter's rate.** Measured on the full set, compiled, p50 over units: 0.2 to 3.9 ns a unit. The large carts are 0.2 to 1.0; the small ones are higher
+  (Updraft 3.9, Launcher 2.6, Sunward 2.3, Homefire 2.1, Lantern Wall 1.7, Glasskey Hall 1.6, Hello 1.6, Warmlings 1.2), where the fixed cost of a tick
+  dominates a few thousand units. The 1.3 ns of `kBrowserCompiledNsPerUnit` is a fair figure for the large carts and under-reports
+  the small ones, by at most 0.15 ms a tick. Not changed: the constant is in `ember_console.hpp` (a module input), so a change waits for the next
+  rebuild; a TODO item records it.
 
-**Before and after** (milliseconds a tick, node 22, `tools/perf/web_perf.cjs` with `CARTS=all`, 900 ticks measured, three runs in a row
-at a load average of 4 to 17 on 16 threads, `MODULE_FILE` for the first). "Before" is the module of `train/2026-12-23` (interpreter
+**Before and after** (milliseconds a tick, node 22, `tools/perf/web_perf.cjs` with `CARTS=all` (the 19 bundled carts), 900 ticks measured, three runs in a row
+at a load average of 5 on 16 threads, `MODULE_FILE` for the first; an earlier set of runs at load 4 to 17 gave the same p50s, with 3 to 5 ms p99s on three interpreter rows from the machine's other jobs, so it was repeated). "Before" is the module of `train/2026-12-23` (interpreter
 only); "interpreter now" is this module with `BACKEND=interp` (equal within noise: the compiled path costs nothing when off);
 "compiled" lets the cart switch as the page does. Units differ a little between the columns because the compiled run is measured
 later in the cart's life (the carts are not periodic), not because the code differs: `cart_wasm_test.cjs` compares them tick by tick.
@@ -1420,15 +1422,17 @@ later in the cart's life (the carts are not periodic), not because the code diff
 | warmlings | 0.450/0.521 | 0.713/4.835 | 0.046/0.057 | 10x | 33841 | 16.9/9.8 | 378 |
 
 **Results of the tests** (this branch, after the merge of the train's head 70a6dd40)
-- `cart_wasm_test.cjs --drafts ANS13_tools/drafts`, full: PASS, 223 runs, 25,399 trapped ticks resumed, 34 compiled and 3 refused
-  (the recursive fixtures), the background build, the random switching and the GPU view of the examples included.
+- `cart_wasm_test.cjs --drafts ANS13_tools/drafts`, full: PASS, 244 runs, 25,999 trapped ticks resumed, 37 compiled and 3 refused
+  (the recursive fixtures), the background build, the random switching and the GPU view of the examples included, and three new fixtures for the weak
+  natives (a cart's own global `stick` and `palette*`, a namespaced `Foo::stick` next to the native, bare calls inside a namespace): all compile and match.
+  (The first full run of this list, before the fixtures, passed too: 223 runs, 34 compiled.)
 - `cart_wasm_browser.cjs . chromium`: PASS.
 - `console_abi_test.cjs` with the golden file on `ember_console.js` and `ember_console_js.js`: PASS, 183 checks, 0 failed each.
 - Native Release build with `-DEMBER_BUILD_LINUX_CONSOLE=ON`, `ctest -j6`: 535 of 539 passed. The four: `filter_lab_howl`, `filter_lab_cascade` and
-  `filter_lab_prism` timed out at 300 s on a host at load 30 (the console job of CI excludes the three); `backend_conf_corpus` failed on 3 scripts timing out under that load
-  and passes alone (48 s). `ctest -L backend_conf` on its own: 4 of 4 passed (corpus, controls, mutants, filters), 645 s of CPU.
+  `filter_lab_prism` timed out at 300 s on a host at load 30 (the console job of CI excludes the three) and passed alone after the build was brought up to the train's head (90, 87 and 179 s);
+  `backend_conf_corpus` failed on 3 scripts timing out under that load and passes alone (48 s). `ctest -L backend_conf` on its own: 4 of 4 passed (corpus, controls, mutants, filters), 645 s of CPU.
 - `console_cart_wasm_check` (the census, native): passed; `web_shader`, `pocket_shader_e2e`, `console_headless` and `console_headless_jit`: passed.
-- The web gate (`tools/check_console_web.sh` as a scratch copy, once, on 53f304d4 after the merge of the train's head): rc 0, no `::error` line. Waves of `cart_wasm_test` 193 s,
+- The web gate (`tools/check_console_web.sh` as a scratch copy, once, on 53f304d4 after the merge of the train's head): rc 0, no `::error` line. The gate ran before the three weak-native fixtures were added to `cart_wasm_test.cjs` (a test-only change, run in full on its own, above); the native ctest ran before the merge of the train's head (one cast in `ext_audio.cpp`), and its three `filter_lab` tests were rerun after. Waves of `cart_wasm_test` 193 s,
   `docs_insert_fuzz_test` 1177 s, `ide_logic_test` 391 s, `scoreboards_test` 317 s; about 60 minutes in all at a load of 20 to 30.
 
 

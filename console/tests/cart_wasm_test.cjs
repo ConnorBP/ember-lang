@@ -54,6 +54,18 @@ function carts() {
     'global seen: i64 = 0;\n' +
     'fn dive(n: i64) -> i64 { if (n <= 0) { return 0; } return 1 + dive(n - 1); }\n' +
     '@on_tick\nfn tick() { cls(1); let n: i64 = 2 + (frame() % 11); seen = dive(n); color(7); cursor(4, 4); num(seen); pset(seen, 40, 9); }\n') });
+  // names the console later made natives (stick, palette, ...): a cart's own function of that name must win, in the global scope and in a
+  // namespace (NativeSig::weak), and the native stays reachable next to it; the number on the screen says which function ran
+  out.push({ name: 'fixture_palette_clash', kind: 'fixture', src: fs.readFileSync(path.join(root, 'console/tests/fixtures/palette_clash.ember')) });
+  out.push({ name: 'fixture_ns_next_to_native', kind: 'fixture', src: Buffer.from(
+    'namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 77; }\n fn palette(a: i64) -> i64 { return 5; }\n}\nglobal g: i64 = 0;\n' +
+    '@on_tick fn tick() { g = Foo::stick(0, 0) * 1000 + Foo::palette(1) + stick(0, 0) + palette("default"); cls(0); color(7); cursor(4, 4); num(g); palette_set(3, 0x112233 + (frame() & 255)); pset(g & 127, 30, 5); }\n') });
+  out.push({ name: 'fixture_ns_bare_calls', kind: 'fixture', src: Buffer.from(
+    'namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 7; }\n fn palette(a: i64) -> i64 { return 50; }\n fn palette_fade(a: i64) -> i64 { return 300; }\n' +
+    ' fn palette_set(a: i64) -> i64 { return 2000; }\n fn palette_ui(a: i64, b: i64, c: i64) -> i64 { return 10000; }\n' +
+    ' fn use() -> i64 { return stick(0, 0) + palette(1) + palette_fade(1) + palette_set(1) + palette_ui(1, 2, 3); }\n}\n' +
+    'global g: i64 = 0;\nglobal o: i64 = 0;\n' +
+    '@on_tick fn tick() { g = Foo::use(); o = stick(0, 0) * 100 + palette_ui(5) * 10 + palette("default"); cls(0); color(7); cursor(4, 4); num(g); cursor(4, 20); num(o); }\n') });
   return out.filter((c) => c.kind === 'refused').concat(out.filter((c) => c.kind !== 'refused'));   // the last cart run is a compiled one (the stack check below reads it)
 }
 
