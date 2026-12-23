@@ -392,11 +392,8 @@ fn land(x: f32, y: f32) -> i64 {
                 let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
                 let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
                 let mut e: f32 = 9.0;
-                // PLAIN looks for the shore only out to 28 blocks (beyond, a foam line is a pixel)
-                if (!plain || h.far < 28.0) {
-                    if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
-                    if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
-                }
+                if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
+                if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
                 if (e > 0.5 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
