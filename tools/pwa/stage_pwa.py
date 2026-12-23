@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Adds the Progressive Web App parts to a staged Ember Pocket site (called by tools/stage_console_site.sh).
 
-  stage_pwa.py before SITE   after the files are copied and before the content hash is taken: copies the manifest, the icons and the service
-                             worker template into SITE and adds the manifest, theme colour and home-screen tags and the registration script
-                             to SITE/index.html, so the hash covers all of it
+  stage_pwa.py before SITE   after the files are copied and before the content hash is taken: copies the manifest, the icons, the service
+                             worker template and the install offer (pwa_install.js) into SITE and adds the manifest, theme colour and
+                             home-screen tags, the offer and the registration script to SITE/index.html, so the hash covers all of it
   stage_pwa.py after SITE    after index.html is stamped: fills the two constants of SITE/sw.js (the version, which is the stamp, and the
                              precache list)
 
@@ -30,18 +30,22 @@ HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 '''
 
 
+INSTALL_TAG = '<script src="pwa_install.js"></script>\n'   # the offer to install the app; a file of its own, stamped like the others
+
+
 def fail(message):
     print('::error::' + message)
     sys.exit(1)
 
 
 def before(site):
-    for name in ('sw.js', 'manifest.webmanifest', 'icons'):
+    for name in ('sw.js', 'manifest.webmanifest', 'icons', 'pwa_install.js'):
         if os.path.exists(os.path.join(site, name)):
             fail('web/console/ holds ' + name + ', which the staging adds (tools/pwa/)')
     shutil.copy(os.path.join(HERE, 'manifest.webmanifest'), site)
     shutil.copy(os.path.join(HERE, 'sw_template.js'), os.path.join(site, 'sw.js'))
     shutil.copytree(os.path.join(HERE, 'icons'), os.path.join(site, 'icons'))
+    shutil.copy(os.path.join(HERE, 'pwa_install.js'), site)
     register = open(os.path.join(HERE, 'pwa_register.js'), encoding='utf-8').read()
     if '</script' in register.lower():
         fail('pwa_register.js holds a closing script tag')
@@ -52,7 +56,7 @@ def before(site):
     if not head or not body:
         fail('the staged index.html has no </head> or no </body> to add the PWA parts to')
     at = body[-1].start()
-    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + '<script>\n' + register + '</script>\n' + html[at:]
+    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + INSTALL_TAG + '<script>\n' + register + '</script>\n' + html[at:]
     open(path, 'w', encoding='utf-8').write(html)
 
 
