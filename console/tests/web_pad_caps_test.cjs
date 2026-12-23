@@ -15,7 +15,7 @@ function world(o) {
   const win = { matchMedia: o.noMq ? undefined : function (q) { return { matches: !!(o.mq && o.mq[q]) }; } };
   const nav = { maxTouchPoints: o.touch || 0, getGamepads: function () { return o.pads || []; } };
   const doc = { addEventListener: function (t, f) { (listeners[t] = listeners[t] || []).push(f); } };
-  const ctx = vm.createContext({ window: win, navigator: nav, document: doc });
+  const ctx = vm.createContext({ window: win, navigator: nav, document: doc, EP: {} });   // EP.PlusShell is not loaded here: plusCaps() adds nothing
   const caps = vm.runInContext(code + '\nwebPadCaps', ctx);
   return { caps: caps, fire: function (t, e) { (listeners[t] || []).forEach(function (f) { f(e); }); } };
 }
