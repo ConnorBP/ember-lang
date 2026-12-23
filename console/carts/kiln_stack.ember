@@ -375,6 +375,7 @@ fn lb_ui_draw_hint(y: i64) {
     lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
 
 // ---- Language showcase: constexpr geometry + static_assert validation ----
 const SCREEN_W: i64 = 160;
@@ -809,6 +810,8 @@ fn piece_color(p: Kiln::Piece) -> i64 {
     return C_TERRAC;
 }
 
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
 fn piece_cell_raw(p: Kiln::Piece, rot: i64, idx: i64) -> Cell {
     // Returns (row, col) inside 4x4 piece box
     match (p) {
@@ -1286,6 +1289,8 @@ fn commit_saves() {
     }
 }
 
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
 // ---- Particle & Popup pools (bounded lists with push / remove_swap / clear) ----
 fn spawn_particle(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
     if (g_parts.len < cap(g_parts)) {
@@ -1713,6 +1718,8 @@ fn lock_active_piece(was_hard_drop: bool) {
     }
 }
 
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
 fn finish_line_clear() {
     let cnt: i64 = g_clear_rows.len;
     // Compact rows downward from bottom
@@ -2141,6 +2148,8 @@ fn draw_header_bar() {
     draw_text_shadow("KILN STACK", (SCREEN_W - tw) / 2, 3, g_level_flash > 0 && ((frame() & 4) == 0) ? C_EMBER : C_PORCEL);
 }
 
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
 fn draw_side_panels() {
     light(-1);
     // ---- Left panel: HOLD + SCORE + BEST + LVL + LINES ----
@@ -2602,3 +2611,4 @@ fn tick() {
     }
     draw_frame();
 }
+// --- end import: part5.ember ---

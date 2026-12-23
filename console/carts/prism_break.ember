@@ -388,6 +388,7 @@ fn lb_ui_draw_hint(y: i64) {
     lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
 
 const SCREEN_W: i64 = 160;
 
@@ -849,6 +850,8 @@ fn load_assets() {
     """, SPR_LASER);
 }
 
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
 // ----------------------------------------------------------------------------
 // Dynamic multi-section music & cues
 // ----------------------------------------------------------------------------
@@ -1323,6 +1326,8 @@ fn clear_stage_data() {
     };
 }
 
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
 fn load_stage(st: i64) {
     g_stage = clamp_i64(st, 1, STAGE_COUNT);
     clear_stage_data();
@@ -1746,6 +1751,8 @@ fn update_boss() {
     }
 }
 
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
 fn update_balls() {
     let fire_on: bool = g_pw_fire > 0;
     let mut i: i64 = 0;
@@ -2225,6 +2232,8 @@ fn draw_paddle() {
     light(-1);
 }
 
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
 fn draw_balls() {
     let fire_on: bool = g_pw_fire > 0;
     light(100);
@@ -2672,3 +2681,4 @@ fn tick() {
     light(-1);
     palreset();
 }
+// --- end import: part5.ember ---

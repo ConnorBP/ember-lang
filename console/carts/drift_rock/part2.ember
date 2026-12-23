@@ -1,0 +1,465 @@
+// -- Lightweight Loop-Free @shader Space Backdrop -----------------------------
+@shader
+fn space_backdrop(x: f32, y: f32) -> i64 {
+    // True 2x2 Bayer checkerboard ordered dither threshold (zero striping!)
+    let bx: i64 = (floor(x) as i64) & 1;
+    let by: i64 = (floor(y) as i64) & 1;
+    let dth: f32 = ((by * 2 + (bx ^ by)) as f32) * 0.25;
+
+    // Soft parallax nebula bands (zero loops, fast on CPU & GPU)
+    let sx: f32 = x + g_sh_cx * 0.30;
+    let sy: f32 = y + g_sh_cy * 0.30;
+    let neb: f32 = sin(sx * 0.028 + sy * 0.019 + g_sh_t * 0.12) * cos(sx * 0.017 - sy * 0.031 - g_sh_t * 0.08);
+
+    let mut col: i64 = 0;
+    let mut bri: i64 = 100;
+    let nv: f32 = neb * 0.5 + 0.5;
+    if (nv > 0.62 + dth * 0.22) {
+        col = 2;
+        bri = 82;
+    } else if (nv > 0.42 + dth * 0.22) {
+        col = 1;
+        bri = 92;
+    }
+
+    // Thin pulsing crimson alert hairline along viewport rim while UFO saucer is active
+    if (g_sh_danger > 0.25) {
+        let ex: f32 = abs(x - 79.5) * 0.01258;
+        let ey: f32 = abs(y - 71.5) * 0.01399;
+        let edge: f32 = max(ex, ey);
+        let pulse: f32 = 0.65 + 0.35 * sin(g_sh_t * 8.0);
+        if (edge > 0.968 && dth < 0.55) {
+            col = 11;
+            bri = (70.0 * pulse * g_sh_danger) as i64;
+        }
+    }
+
+    // Distant crisp 1x1 starfield (8x8 grid cells, integer-snapped scroll)
+    let px1: f32 = floor(x + g_sh_cx * 0.16 + g_sh_t * 0.7);
+    let py1: f32 = floor(y + g_sh_cy * 0.16);
+    let cx1: f32 = floor(px1 * 0.125);
+    let cy1: f32 = floor(py1 * 0.125);
+    let h1: f32 = fract(sin(cx1 * 12.9898 + cy1 * 78.233) * 437.5453);
+    if (h1 > 0.86) {
+        let ox1: f32 = floor(fract(h1 * 13.7) * 7.0);
+        let oy1: f32 = floor(fract(h1 * 29.3) * 7.0);
+        if ((px1 - cx1 * 8.0) == ox1 && (py1 - cy1 * 8.0) == oy1) {
+            col = 3;
+            bri = 100;
+        }
+    }
+
+    // Mid twinkling crisp 1x1 starfield (16x16 grid cells)
+    let px2: f32 = floor(x + g_sh_cx * 0.42 + g_sh_t * 1.9);
+    let py2: f32 = floor(y + g_sh_cy * 0.42);
+    let cx2: f32 = floor(px2 * 0.0625);
+    let cy2: f32 = floor(py2 * 0.0625);
+    let h2: f32 = fract(sin(cx2 * 39.3468 + cy2 * 11.135) * 297.1234);
+    if (h2 > 0.78) {
+        let ox2: f32 = floor(fract(h2 * 17.3) * 14.0) + 1.0;
+        let oy2: f32 = floor(fract(h2 * 41.9) * 14.0) + 1.0;
+        if ((px2 - cx2 * 16.0) == ox2 && (py2 - cy2 * 16.0) == oy2) {
+            let tw: f32 = 0.60 + 0.40 * sin(g_sh_t * 3.0 + h2 * 40.0);
+            col = (h2 > 0.92) ? 6 : 5;
+            bri = (tw * 100.0) as i64;
+        }
+    }
+
+    // Sleek radial warp star-streaks on wave clear / hyperspace dash
+    if (g_sh_warp > 0.05) {
+        let dx: f32 = x - 80.0;
+        let dy: f32 = y - 72.0;
+        let r: f32 = sqrt(dx * dx + dy * dy);
+        if (r > 14.0) {
+            let a: f32 = atan2(dy, dx);
+            let ray: f32 = sin(a * 18.0 + floor(g_sh_t * 1.4));
+            let ring: f32 = sin(r * 0.24 - g_sh_t * 16.0);
+            if (ray > 0.962 && ring > 0.25 && r < 96.0 * g_sh_warp + 26.0) {
+                col = (r > 52.0) ? 10 : 9;
+                bri = (55.0 + g_sh_warp * 45.0) as i64;
+            }
+        }
+    }
+
+    return lit(col, bri);
+}
+
+// -- Dynamic Multi-Section Music & SFX ----------------------------------------
+// @tune drift begin  gen=0
+fn tune_drift() {
+    music(r"""tune drift tps 7 key D mode minor lead pulse 6 glide 50
+lead   0...2.4.7...4.2.|3...2.0.----0.2.|4...7.9.7...4.2.|3...2...0...----|7...6.4.3...2.0.|2...4.6.4...----|4.6.7...9.7.6.4.|2...1...0...----
+bass   r...r...f...o.--|r...r...t...f.--|r...r...f...o.--|r...f...r...----|r...r...f...o.--|r...r...t...f.--|r...f...o...f.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|2...------------|3...----3...----|3...----2...----|4...----3...----|2...------------
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5...4.2.1...4.2.|5...4.2.1.2.62..|5.4.4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1.1.4.2.|5...4.2.1.2.624.
+chords 05340624
+vary lead every 4 for 2 mode motif seed 4401
+vary bass every 4 for 2 mode drift seed 4417
+vary drums every 4 for 1 mode fill seed 4429
+section saucer tps 5 key D mode phrygian lead saw 7 glide 35
+lead   0.1.3.4.7.4.3.1.|4.6.7.9.7.6.4.--|7.9.a.c.a.9.7.6.|4.3.1.0.1...----|a.c.d.c.a.9.7.6.|7.6.4.3.4...----|1.3.4.7.9.7.4.3.|1.0.1.0.0...----
+bass   r.o.r.o.f.o.r.o.|r.o.t.o.f.o.r.o.|r.o.r.o.f.o.t.o.|r.f.o.f.r.o.r.--|r.o.r.o.f.o.r.o.|r.o.f.o.t.o.r.o.|r.o.r.o.f.o.r.o.|r.f.o.f.r.o.r.--
+arp    2.......3.......|2.......4.......|2.......3.......|4.......2.......|2.......3.......|2.......4.......|2.......3.......|4.......--------
+drums  5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.6.2.6.5.2.6262|5.4.2.6.5.4.2.6.|5.4.2.6.5.5.2.6.|5.4.2.6.5.4.2.6.|5.2.6.2.5.2.6262
+chords 01450164
+vary lead every 2 for 1 mode scramble seed 4507
+vary drums every 4 for 1 mode fill seed 4523
+    """);
+}
+// @tune drift end
+
+fn cue_wave_clear() {
+    music_cue(r"""tune clear tps 5 key D mode lydian lead pulse 9
+lead   0.2.4.7.9.b.e...
+bass   r...f...o...o...
+chords 0
+    """, 1);
+}
+
+fn cue_hyperspace() {
+    music_cue(r"""tune warp tps 4 key D mode mixolydian lead triangle 8
+lead   0.4.7.a.7...----
+chords 0
+    """, 0);
+}
+
+fn sync_music_state() {
+    let want_sec: i64 = (g_phase == 1 && g_ufo.active) ? 1 : 0;
+    if (want_sec != g_mu_sec) {
+        if (want_sec == 1) {
+            music_section("saucer", 1);
+        } else {
+            music_section("main", 1);
+        }
+        g_mu_sec = want_sec;
+    }
+
+    // Lane intensity rises as rocks split down or saucer enters
+    let mut want_lane: i64 = 0;
+    if (g_phase == 0) {
+        want_lane = 0; // chill intro: quieter arp/drums
+    } else if (g_ufo.active) {
+        want_lane = 2; // full blast
+    } else if (g_rocks.len <= 4 || g_wave >= 3) {
+        want_lane = 1; // tension
+    }
+    if (want_lane != g_mu_lane) {
+        if (want_lane == 0) {
+            music_lane(0, 12);
+            music_lane(1, 13);
+            music_lane(2, 6);
+            music_lane(3, 7);
+        } else if (want_lane == 1) {
+            music_lane(0, 15);
+            music_lane(1, 15);
+            music_lane(2, 12);
+            music_lane(3, 13);
+        } else {
+            music_lane(-1, -1);
+        }
+        g_mu_lane = want_lane;
+    }
+
+    // Subtle tempo escalation per wave
+    let mut want_tempo: i64 = 0;
+    if (g_phase == 1 && !g_ufo.active) {
+        want_tempo = clamp_i64(7 - (g_wave - 1) / 2, 5, 7);
+    }
+    if (want_tempo != g_mu_tempo) {
+        music_tempo(want_tempo);
+        g_mu_tempo = want_tempo;
+    }
+}
+
+fn sfx_fire() {
+    voice(1, 6);
+    tone(1120, 290, 75);
+}
+
+fn sfx_ufo_fire() {
+    voice(3, 5);
+    tone(680, 260, 110);
+}
+
+fn sfx_dash() {
+    voice(2, 9);
+    tone(220, 880, 130);
+    voice(4, 5);
+    tone(1800, 420, 120);
+}
+
+fn sfx_rock_hit(sz: rock::Size) {
+    match (sz) {
+        rock::Size::Large => {
+            voice(4, 10);
+            tone(240, 68, 220);
+            voice(2, 7);
+            tone(110, 55, 160);
+        },
+        rock::Size::Medium => {
+            voice(4, 9);
+            tone(420, 110, 150);
+        },
+        rock::Size::Small => {
+            voice(4, 8);
+            tone(760, 180, 95);
+        }
+    }
+}
+
+fn sfx_ufo_kill() {
+    music_duck(280);
+    voice(4, 12);
+    tone(620, 80, 320);
+    voice(0, 8);
+    tone(880, 110, 260);
+}
+
+fn sfx_player_die() {
+    music_duck(400);
+    voice(4, 13);
+    tone(380, 48, 420);
+    voice(3, 8);
+    tone(220, 40, 380);
+}
+
+fn sfx_extra_life() {
+    voice(1, 9);
+    tone(523, 784, 110);
+    voice(0, 8);
+    tone(784, 1046, 150);
+}
+
+fn sfx_pause() {
+    voice(2, 7);
+    beep(440, 65);
+}
+
+// -- Saves --------------------------------------------------------------------
+fn load_saves() {
+    if (load(SLOT_MAGIC) == SAVE_MAGIC) {
+        g_best_score = max_i64(0, load(SLOT_BEST_SCORE));
+        g_best_wave = max_i64(1, load(SLOT_BEST_WAVE));
+    } else {
+        g_best_score = 0;
+        g_best_wave = 1;
+    }
+    g_saved_best_score = g_best_score;
+    g_saved_best_wave = g_best_wave;
+}
+
+fn persist_best() {
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+    }
+    if (g_wave > g_best_wave) {
+        g_best_wave = g_wave;
+    }
+    let mut changed: bool = false;
+    if (g_best_score > g_saved_best_score) {
+        g_saved_best_score = g_best_score;
+        changed = true;
+    }
+    if (g_best_wave > g_saved_best_wave) {
+        g_saved_best_wave = g_best_wave;
+        changed = true;
+    }
+    if (changed) {
+        save(SLOT_MAGIC, SAVE_MAGIC);
+        save(SLOT_BEST_SCORE, g_saved_best_score);
+        save(SLOT_BEST_WAVE, g_saved_best_wave);
+    }
+}
+
+// -- FX Spawners (bounded lists with graceful cap checks) ---------------------
+fn add_spark(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    if (g_sparks.len >= cap(g_sparks)) {
+        g_sparks.remove_swap(0);
+    }
+    g_sparks.push(fx::Spark {
+        x: x, y: y, vx: vx, vy: vy, life: life, max_life: max_i64(1, life), col: col
+    });
+}
+
+fn add_shard(x: i64, y: i64, vx: i64, vy: i64, len: i64, life: i64, col: i64) {
+    if (g_shards.len >= cap(g_shards)) {
+        g_shards.remove_swap(0);
+    }
+    g_shards.push(fx::Shard {
+        x: x, y: y, vx: vx, vy: vy, ang: rnd(64) * 16,
+        spin: (rnd(9) - 4) * 5, len: len, life: life, col: col
+    });
+}
+
+fn add_ring(x: i64, y: i64, r0: i64, dr: i64, life: i64, col: i64) {
+    if (g_waves.len >= cap(g_waves)) {
+        g_waves.remove_swap(0);
+    }
+    g_waves.push(fx::Ring { x: x, y: y, r: r0, dr: dr, life: life, col: col });
+}
+
+fn add_popup(x: i64, y: i64, val: i64, col: i64) {
+    let mut py: i64 = y;
+    let mut k: i64 = 0;
+    while (k < g_pops.len) {
+        let dx: i64 = abs_i64(g_pops[k].x - x);
+        let dy: i64 = abs_i64(g_pops[k].y - py);
+        if (dx < 16 * FP && dy < 9 * FP) {
+            py -= 9 * FP;
+        }
+        k += 1;
+    }
+    if (g_pops.len >= cap(g_pops)) {
+        g_pops.remove_swap(0);
+    }
+    g_pops.push(fx::Popup { x: x, y: py, val: val, life: 44, col: col });
+}
+
+fn burst_sparks(x: i64, y: i64, count: i64, spd: i64, col_a: i64, col_b: i64) {
+    let mut i: i64 = 0;
+    while (i < count) {
+        let a: i64 = rnd(TRIG_N);
+        let s: i64 = (spd / 2) + rnd(spd);
+        let c: i64 = (i % 3 == 0) ? C_WHITE : ((i % 2 == 0) ? col_a : col_b);
+        add_spark(
+            x, y,
+            (COS_LUT[a] * s) / FP,
+            (SIN_LUT[a] * s) / FP,
+            14 + rnd(20),
+            c
+        );
+        i += 1;
+    }
+}
+
+fn burst_shards(x: i64, y: i64, count: i64, len: i64, col: i64) {
+    let mut i: i64 = 0;
+    while (i < count) {
+        let a: i64 = (i * TRIG_N) / max_i64(1, count) + rnd(6) - 3;
+        let ai: i64 = ((a % TRIG_N) + TRIG_N) % TRIG_N;
+        let s: i64 = 120 + rnd(260);
+        add_shard(x, y, (COS_LUT[ai] * s) / FP, (SIN_LUT[ai] * s) / FP, len + rnd(3), 24 + rnd(22), col);
+        i += 1;
+    }
+}
+
+// -- Entity Spawning & Wave Setup ---------------------------------------------
+fn add_rock(x: i64, y: i64, vx: i64, vy: i64, sz: rock::Size) {
+    if (g_rocks.len >= cap(g_rocks)) { return; }
+    let mut sp: i64 = (rnd(5) + 1) * ((rnd(2) == 0) ? 1 : -1);
+    if (sz == rock::Size::Small) { sp *= 2; }
+    g_rocks.push(rock::Asteroid {
+        x: x, y: y, vx: vx, vy: vy,
+        ang: rnd(TRIG_N) * 16,
+        spin: sp,
+        sz: sz as i64,
+        shape: rnd(4),
+        flash: 0
+    });
+}
+
+fn spawn_wave(wave: i64) {
+    g_rocks.clear();
+    g_ufo_shots.clear();
+    g_ufo.active = false;
+    g_ufo.spawn_t = max_i64(260, 540 - wave * 35);
+
+    let cfg: i64[] = WAVE_ROCKS[..];
+    let idx: i64 = min_i64(wave - 1, cfg.len - 1);
+    let count: i64 = cfg[idx];
+
+    let mut i: i64 = 0;
+    while (i < count) {
+        // Place away from center ship
+        let mut rx: i64 = 0;
+        let mut ry: i64 = 0;
+        let mut tries: i64 = 0;
+        while (tries < 12) {
+            rx = rnd(SCR_W) * FP;
+            ry = rnd(SCR_H) * FP;
+            let dx: i64 = geo::wrap_delta(g_ship.x, rx, SCR_W * FP) / FP;
+            let dy: i64 = geo::wrap_delta(g_ship.y, ry, SCR_H * FP) / FP;
+            if (dx * dx + dy * dy > 36 * 36) { break; }
+            tries += 1;
+        }
+        let a: i64 = rnd(TRIG_N);
+        let spd: i64 = rock::split_speed(rock::Size::Large, wave) + rnd(65);
+        add_rock(rx, ry, (COS_LUT[a] * spd) / FP, (SIN_LUT[a] * spd) / FP, rock::Size::Large);
+        i += 1;
+    }
+}
+
+fn spawn_title_scene() {
+    g_phase = sim::Phase::Title as i64;
+    g_rocks.clear();
+    g_shots.clear();
+    g_ufo_shots.clear();
+    g_sparks.clear();
+    g_shards.clear();
+    g_waves.clear();
+    g_pops.clear();
+    g_ufo.active = false;
+    g_ship = sim::Ship {
+        x: 80 * FP, y: 108 * FP, vx: 110, vy: -20, ang: 52,
+        thrust: 40, fire_cd: 0, dash_cd: 0, dash_t: 0, invuln: 0,
+        alive: true, respawn_t: 0, stick_on: false
+    };
+    let mut i: i64 = 0;
+    while (i < 6) {
+        let sz: rock::Size = (i % 3 == 0) ? rock::Size::Large : ((i % 3 == 1) ? rock::Size::Medium : rock::Size::Small);
+        let rx: i64 = ((i * 29 + 14) % SCR_W) * FP;
+        let ry: i64 = ((i * 23 + 18) % SCR_H) * FP;
+        let a: i64 = (i * 11 + 5) & TRIG_MASK;
+        let spd: i64 = 70 + (i % 3) * 45;
+        add_rock(rx, ry, (COS_LUT[a] * spd) / FP, (SIN_LUT[a] * spd) / FP, sz);
+        i += 1;
+    }
+    sync_music_state();
+}
+
+fn start_game() {
+    g_phase = sim::Phase::Play as i64;
+    lb_ui_run_begin();
+    g_score = 0;
+    g_wave = 1;
+    g_lives = START_LIVES;
+    g_next_life = EXTRA_LIFE_SCORE;
+    g_new_best = false;
+    g_hitstop = 0;
+    g_shake = 0;
+    g_flash = 0;
+    g_bonus = 0;
+    g_sh_warp = 0.65;
+    g_shots.clear();
+    g_ufo_shots.clear();
+    g_sparks.clear();
+    g_shards.clear();
+    g_waves.clear();
+    g_pops.clear();
+    g_ship = sim::Ship {
+        x: 80 * FP, y: 72 * FP, vx: 0, vy: 0, ang: 48,
+        thrust: 0, fire_cd: 0, dash_cd: 0, dash_t: 0, invuln: SPAWN_INVULN,
+        alive: true, respawn_t: 0, stick_on: false
+    };
+    spawn_wave(g_wave);
+    add_ring(g_ship.x, g_ship.y, 4 * FP, 320, 20, C_PLASMA);
+    cue_hyperspace();
+    sync_music_state();
+}
+
+fn add_score(pts: i64, x: i64, y: i64, col: i64) {
+    g_score += pts;
+    add_popup(x, y, pts, col);
+    if (g_score >= g_next_life) {
+        g_lives = min_i64(g_lives + 1, 5);
+        g_next_life += EXTRA_LIFE_SCORE;
+        sfx_extra_life();
+        add_ring(g_ship.x, g_ship.y, 2 * FP, 260, 24, C_GOLD);
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+    }
+}
+

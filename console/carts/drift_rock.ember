@@ -376,6 +376,7 @@ fn lb_ui_draw_hint(y: i64) {
     lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
 
 // -- Screen, Fixed-Point & Control Constants ----------------------------------
 const SCR_W: i64 = 160;
@@ -810,6 +811,8 @@ fn load_palette() {
     """);
 }
 
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
 // -- Lightweight Loop-Free @shader Space Backdrop -----------------------------
 @shader
 fn space_backdrop(x: f32, y: f32) -> i64 {
@@ -1275,6 +1278,8 @@ fn add_score(pts: i64, x: i64, y: i64, col: i64) {
     }
 }
 
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
 fn spawn_ufo() {
     let from_left: bool = rnd(2) == 0;
     let is_small: bool = (g_wave >= 2) && (rnd(100) < min_i64(30 + g_wave * 10, 75));
@@ -1748,6 +1753,8 @@ fn update_title() {
     }
 }
 
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
 fn update_play() {
     if (btnp(BTN_START)) {
         g_phase = sim::Phase::Pause as i64;
@@ -2221,6 +2228,8 @@ fn draw_title_overlay() {
     draw_board_hints(104);
 }
 
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
 fn draw_panel(x: i64, y: i64, w: i64, h: i64, rim: i64) {
     color(C_VOID);
     rect(x, y, w, h);
@@ -2423,3 +2432,4 @@ fn tick() {
     }
     light(-1);
 }
+// --- end import: part5.ember ---

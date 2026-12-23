@@ -401,6 +401,7 @@ fn lb_ui_draw_hint(y: i64) {
     lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
 
 const SCREEN_W: i64 = 160;
 const SCREEN_H: i64 = 144;
@@ -849,6 +850,8 @@ fn load_sprites_actors() {
     """, S_WAGON);
 }
 
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
 fn load_sprites_world() {
     // 11: Log left cap (12x10)
     sprite(r"""
@@ -1270,6 +1273,8 @@ fn init_fireflies() {
     }
 }
 
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
 fn build_stage_lanes() {
     clear(g_entities);
     let sp_pct: i64 = 100 + clamp_i64(g_stage - 1, 0, 8) * 14;
@@ -1747,6 +1752,8 @@ fn update_play() {
     update_collisions();
 }
 
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
 // ---- Drawing ---------------------------------------------------------------
 
 fn draw_river_background() {
@@ -2218,6 +2225,8 @@ fn draw_stage_clear_overlay() {
     light(-1);
 }
 
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
 fn draw_game_over_overlay() {
     light(100);
     color(0); rect(22, 42, 116, 58);
@@ -2383,3 +2392,4 @@ fn tick() {
         _ => {}
     }
 }
+// --- end import: part5.ember ---

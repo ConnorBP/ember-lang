@@ -1,0 +1,471 @@
+// ---- Drawing ---------------------------------------------------------------
+
+fn draw_river_background() {
+    // River shader draws strictly over rows 1..4 (y = 24..71) - ultra fast!
+    shade(0, RIVER_Y, SCREEN_W, RIVER_H, river_water);
+    // Crisp dark shoreline edges & foam shimmer
+    color(0);
+    rect(0, RIVER_Y, SCREEN_W, 1);
+    rect(0, RIVER_Y + RIVER_H - 1, SCREEN_W, 1);
+    color(4);
+    let foam_off: i64 = (g_tick_count / 12) % 8;
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 8) {
+        pset(x + foam_off, RIVER_Y + 1, 4);
+        pset((x + 8 - foam_off) % SCREEN_W, RIVER_Y + RIVER_H - 2, 4);
+    }
+}
+
+fn draw_banks_and_road() {
+    // Shrine alcove top bank (row 0, y=12..23)
+    color(5);
+    rect(0, row_y(0), SCREEN_W, CELL_Y);
+    // Mossy stone pillars dividing the 5 shrine alcoves
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let px: i64 = i * 32;
+        if (i == 0) {
+            color(0); rect(0, row_y(0), 5, CELL_Y);
+            color(6); rect(0, row_y(0), 4, 3);
+        } else if (i == 5) {
+            color(0); rect(SCREEN_W - 5, row_y(0), 5, CELL_Y);
+            color(6); rect(SCREEN_W - 4, row_y(0), 4, 3);
+        } else {
+            color(0); rect(px - 6, row_y(0), 12, CELL_Y);
+            color(5); rect(px - 5, row_y(0) + 1, 10, CELL_Y - 1);
+            color(6); rect(px - 4, row_y(0) + 1, 8, 3);
+            color(10); pset(px - 2, row_y(0) + 6, 10); pset(px + 1, row_y(0) + 6, 10);
+        }
+    }
+    // Alcove dark recessed pools & glowing shrine lanterns
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        let cx: i64 = alcove_cx(i);
+        color(2);
+        rect(cx - 10, row_y(0) + 1, 20, CELL_Y - 1);
+        color(0);
+        rect(cx - 10, row_y(0), 20, 1);
+        if (g_shrines[i] != 0) {
+            // Organic soft amber halo behind lit shrine (no harsh box)
+            light(64);
+            color(13);
+            rect(cx - 7, row_y(0) + 3, 14, 6);
+            rect(cx - 6, row_y(0) + 2, 12, 8);
+            light(84);
+            color(14);
+            pset(cx - 8, row_y(0) + 5, 13);
+            pset(cx + 7, row_y(0) + 5, 13);
+            pset(cx - 5, row_y(0) + 10, 13);
+            pset(cx + 4, row_y(0) + 10, 13);
+            light(100);
+            spr(S_SHRINE_LIT, cx - 6, row_y(0), 0);
+            // Tiny flickering flame pixel
+            if (((g_tick_count / 6) + i) % 2 == 0) {
+                pset(cx, row_y(0) + 4, 15);
+            }
+            light(-1);
+        } else {
+            spr(S_SHRINE_OFF, cx - 6, row_y(0), 0);
+        }
+        // Bonus golden dragonfly perched on an unlit alcove
+        if (g_df_slot == i) {
+            let bob: i64 = ((g_tick_count / 8) & 1);
+            light(100);
+            spr(S_DRAGONFLY, cx - 6, row_y(0) + 1 + bob, 0);
+            light(-1);
+        }
+    }
+
+    // Safe median stone causeway (row 5, y=72..83)
+    color(5);
+    rect(0, MEDIAN_Y, SCREEN_W, CELL_Y);
+    color(10);
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 16) {
+        rect(x + 1, MEDIAN_Y + 2, 14, CELL_Y - 4);
+        color(11);
+        rect(x + 2, MEDIAN_Y + 2, 12, 1);
+        color(8);
+        rect(x + 1, MEDIAN_Y + CELL_Y - 3, 14, 1);
+        color(10);
+    }
+    color(0);
+    rect(0, MEDIAN_Y, SCREEN_W, 1);
+    rect(0, MEDIAN_Y + CELL_Y - 1, SCREEN_W, 1);
+
+    // Bridge road lanes (rows 6..9, y=84..131) - dark timber plank bridge!
+    color(1);
+    rect(0, ROAD_Y, SCREEN_W, ROAD_H);
+    for (let mut r: i64 = 6; r <= 9; r += 1) {
+        let ry: i64 = row_y(r);
+        color(8);
+        for (let mut x: i64 = (r % 2) * 6; x < SCREEN_W; x += 14) {
+            rect(x, ry + 2, 1, CELL_Y - 4);
+        }
+        // Dashed lane divider
+        if (r < 9) {
+            color(9);
+            for (let mut x: i64 = 4; x < SCREEN_W; x += 16) {
+                rect(x, ry + CELL_Y - 1, 6, 1);
+            }
+        }
+    }
+    // Bridge edge timber rails
+    color(9);
+    rect(0, ROAD_Y, SCREEN_W, 1);
+    rect(0, ROAD_Y + ROAD_H - 1, SCREEN_W, 1);
+
+    // Start marsh bank (row 10, y=132..143)
+    color(5);
+    rect(0, START_Y, SCREEN_W, CELL_Y);
+    color(6);
+    for (let mut x: i64 = 4; x < SCREEN_W; x += 14) {
+        rect(x, START_Y + 2, 8, 2);
+        pset(x + 3, START_Y + 8, 7);
+    }
+    // Stone entry steps centered at x=80
+    color(10);
+    rect(72, START_Y + 1, 16, CELL_Y - 2);
+    color(11);
+    rect(73, START_Y + 1, 14, 1);
+    color(0);
+    rect(0, START_Y, SCREEN_W, 1);
+
+    // Carved glowing stone lanterns on median and start bank edges
+    draw_stone_lantern(6, MEDIAN_Y + 1);
+    draw_stone_lantern(SCREEN_W - 14, MEDIAN_Y + 1);
+    draw_stone_lantern(76, MEDIAN_Y + 1);
+    draw_stone_lantern(10, START_Y + 1);
+    draw_stone_lantern(SCREEN_W - 18, START_Y + 1);
+}
+
+fn draw_stone_lantern(x: i64, y: i64) {
+    // Soft rounded lantern pool
+    light(58);
+    pset(x, y + 3, 13);
+    pset(x + 7, y + 3, 13);
+    pset(x, y + 5, 13);
+    pset(x + 7, y + 5, 13);
+    light(78);
+    color(13);
+    rect(x + 1, y + 3, 6, 3);
+    light(100);
+    spr(S_STONE_LANTERN, x, y, 0);
+    if (((g_tick_count / 7) + x) % 2 == 0) {
+        pset(x + 4, y + 4, 15);
+    }
+    light(-1);
+}
+
+fn draw_beam_right(x: i64, y: i64) {
+    // Tapered soft lantern headlight cone facing right
+    light(76);
+    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
+    pset(x + 1, y, 13); pset(x + 1, y + 1, 14); pset(x + 1, y + 2, 13);
+    light(52);
+    pset(x + 2, y - 1, 13); pset(x + 2, y + 1, 13); pset(x + 2, y + 3, 10);
+    pset(x + 3, y, 10); pset(x + 3, y + 2, 10);
+    pset(x + 4, y + 1, 10);
+    light(-1);
+}
+
+fn draw_beam_left(x: i64, y: i64) {
+    // Tapered soft lantern headlight cone facing left
+    light(76);
+    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
+    pset(x - 1, y, 13); pset(x - 1, y + 1, 14); pset(x - 1, y + 2, 13);
+    light(52);
+    pset(x - 2, y - 1, 13); pset(x - 2, y + 1, 13); pset(x - 2, y + 3, 10);
+    pset(x - 3, y, 10); pset(x - 3, y + 2, 10);
+    pset(x - 4, y + 1, 10);
+    light(-1);
+}
+
+fn draw_log(px: i64, py: i64, w: i64) {
+    let segs: i64 = w / 12;
+    for (let mut s: i64 = 0; s < segs; s += 1) {
+        let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
+        spr(sid, px + s * 12, py, 0);
+    }
+}
+
+fn draw_entities() {
+    // Pass 1: underwater koi swim BELOW logs and lotus-turtles!
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) {
+            let px: i64 = e.x / FP;
+            if (px + e.w >= -16 && px <= SCREEN_W + 16) {
+                let sway: i64 = ((g_tick_count / 10) & 1);
+                light(72);
+                spr(S_KOI, px, e.y + sway, 0);
+                light(-1);
+            }
+        }
+    }
+
+    // Pass 2: surface rafts, lotus-turtles, and bridge lantern traffic
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) { continue; }
+        let px: i64 = e.x / FP;
+        if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
+
+        if (e.kind == K_LOG) {
+            draw_log(px, e.y, e.w);
+        } else if (e.kind == K_TURTLE) {
+            let st: i64 = turtle_state(e.phase);
+            if (st == 0) {
+                spr(S_TURTLE_UP, px, e.y, 0);
+                spr(S_TURTLE_UP, px + 12, e.y, 0);
+            } else if (st == 1) {
+                spr(S_TURTLE_MID, px, e.y, 0);
+                spr(S_TURTLE_MID, px + 12, e.y, 0);
+            } else {
+                spr(S_TURTLE_WARN, px, e.y, 0);
+                spr(S_TURTLE_WARN, px + 12, e.y, 0);
+            }
+        } else if (e.kind == K_CART) {
+            draw_beam_right(px + 15, e.y + 3);
+            light(100);
+            spr(S_CART, px, e.y, 0);
+            light(-1);
+        } else if (e.kind == K_RICKSHAW) {
+            draw_beam_left(px - 1, e.y + 3);
+            light(100);
+            spr(S_RICKSHAW, px, e.y, 0);
+            light(-1);
+        } else if (e.kind == K_WAGON) {
+            // Flip wagon horizontally so twin glowing lamps face LEFT (travel dir)
+            draw_beam_left(px - 1, e.y + 3);
+            light(100);
+            spr(S_WAGON, px, e.y, 1);
+            light(-1);
+        }
+    }
+}
+
+fn draw_frog() {
+    if (g_die_t > 0) {
+        // Quick fade-out spiral ring
+        let cx: i64 = frog_cx();
+        let cy: i64 = row_y(g_row) + 6;
+        let r: i64 = (DIE_TICKS - g_die_t) / 4;
+        light(100);
+        color(14);
+        circb(cx, cy, r);
+        if ((g_die_t & 3) < 2) {
+            color(15);
+            pset(cx - 2, cy - 2, 15);
+            pset(cx + 2, cy + 2, 15);
+        }
+        light(-1);
+        return;
+    }
+
+    let mut draw_x: i64 = frog_cx();
+    let mut draw_y: i64 = row_y(g_row);
+    let mut hopping: bool = false;
+    let mut arc_lift: i64 = 0;
+
+    if (g_hop_t > 0) {
+        hopping = true;
+        let p: i64 = HOP_TICKS - g_hop_t;
+        draw_x = (g_hop_from_x + ((g_hop_to_x - g_hop_from_x) * p) / HOP_TICKS) / FP;
+        draw_y = (g_hop_from_y + ((g_hop_to_y - g_hop_from_y) * p) / HOP_TICKS) / FP;
+        arc_lift = (p * (HOP_TICKS - p)) / 2;
+    }
+
+    // Drop shadow grounded under the hopping arc
+    color(0);
+    rect(draw_x - 3, draw_y + 9, 6, 2);
+
+    // Subtle soft spirit-lantern glow flecks (keeps frog silhouette crisp!)
+    let shimmer: i64 = ((g_tick_count / 8) & 1);
+    light(70);
+    pset(draw_x - 6, draw_y + 3 - arc_lift + shimmer, 13);
+    pset(draw_x + 6, draw_y + 3 - arc_lift + (1 - shimmer), 13);
+    pset(draw_x - 5, draw_y + 8 - arc_lift, 14);
+    pset(draw_x + 5, draw_y + 8 - arc_lift, 14);
+    light(100);
+
+    let mut sid: i64 = S_FROG_U;
+    match (g_dir) {
+        0 => { sid = hopping ? S_FROG_UH : S_FROG_U; },
+        1 => { sid = hopping ? S_FROG_RH : S_FROG_R; },
+        2 => { sid = hopping ? S_FROG_DH : S_FROG_D; },
+        3 => { sid = hopping ? S_FROG_LH : S_FROG_L; },
+        _ => { sid = S_FROG_U; }
+    }
+    spr(sid, draw_x - 6, draw_y + 1 - arc_lift, 0);
+    light(-1);
+}
+
+fn draw_fireflies_and_particles() {
+    light(100);
+    for (let mut i: i64 = 0; i < g_fireflies.len; i += 1) {
+        let ff: Marsh::Firefly = g_fireflies[i];
+        let fx: i64 = ff.x + ((sin(g_sh_time * 1.1 + (ff.phase as f32)) * 6.0) as i64);
+        let fy: i64 = ff.y + ((cos(g_sh_time * 0.9 + (ff.phase as f32)) * 4.0) as i64);
+        let blink: i64 = (g_tick_count + ff.phase) % 90;
+        if (blink < 50) {
+            spr(S_FIREFLY, fx - 2, fy - 2, 0);
+        } else {
+            pset(fx, fy, 14);
+        }
+    }
+
+    for (let mut i: i64 = 0; i < g_particles.len; i += 1) {
+        let p: Marsh::Particle = g_particles[i];
+        let px: i64 = p.x / FP;
+        let py: i64 = p.y / FP;
+        if (p.kind == P_RAIN) {
+            light(55);
+            color(4);
+            line(px, py, px - 1, py + 4);
+        } else {
+            light(100);
+            pset(px, py, p.col);
+        }
+    }
+
+    light(100);
+    textscale(1);
+    for (let mut i: i64 = 0; i < g_popups.len; i += 1) {
+        let pop: Marsh::Popup = g_popups[i];
+        if (pop.val > 0) {
+            color(0); cursor(pop.x + 1, pop.y + 1); text("+"); num(pop.val);
+            color(pop.col); cursor(pop.x, pop.y); text("+"); num(pop.val);
+        } else {
+            color(0); cursor(pop.x + 1, pop.y + 1); text("LIT");
+            color(pop.col); cursor(pop.x, pop.y); text("LIT");
+        }
+    }
+    light(-1);
+}
+
+fn draw_hud() {
+    light(100);
+    color(0);
+    rect(0, 0, SCREEN_W, HUD_H);
+    color(9);
+    rect(0, HUD_H - 1, SCREEN_W, 1);
+
+    textscale(1);
+    // Score (left)
+    color(11); cursor(2, 2); text("SC");
+    color(15); cursor(12, 2); numz(g_score, 5);
+
+    // Stage badge
+    color(13); cursor(36, 2); text("S"); num(g_stage);
+
+    // Lives as glowing mini-frog icons
+    for (let mut i: i64 = 0; i < g_lives; i += 1) {
+        spr(S_LIFE, 50 + i * 8, 2, 0);
+    }
+
+    // Timer bar (right-center)
+    let bar_x: i64 = 78;
+    let bar_w: i64 = 46;
+    let fill_w: i64 = clamp_i64((g_time * bar_w) / MAX_STAGE_TIME, 0, bar_w);
+    color(2);
+    rect(bar_x, 3, bar_w, 5);
+    color(g_hurry != 0 ? (((g_tick_count & 8) == 0) ? 12 : 14) : 7);
+    if (fill_w > 0) {
+        rect(bar_x, 3, fill_w, 5);
+    }
+    color(11);
+    rectb(bar_x - 1, 2, bar_w + 2, 7);
+
+    // Hi-score (far right)
+    color(14); cursor(128, 2); text("HI");
+    color(15); cursor(138, 2); numz(g_hi_score, 5);
+    light(-1);
+}
+
+// Online, SELECT opens the Global Scoreboard on the title and the game-over screen, so the mute toggle moves to B there
+// (during play and on pause SELECT still mutes). Offline nothing changes.
+fn lb_screen() -> bool {
+    return lb_available() != 0 && (g_scene == (Marsh::Scene::Title as i64) || g_scene == (Marsh::Scene::GameOver as i64));
+}
+
+fn draw_board_hints(y: i64) {
+    if (!lb_screen()) { return; }
+    light(100);
+    lb_ui_draw_hint(y);
+    color(11);
+    let mw: i64 = textw("B: UNMUTE");
+    cursor((SCREEN_W - mw) / 2, y + 12);
+    text(g_muted != 0 ? "B: UNMUTE" : "B: MUTE");
+    light(-1);
+}
+
+fn draw_title_overlay() {
+    // Showcase dimmed framed banner over live animated twilight marsh!
+    light(100);
+    color(0);
+    rect(12, 28, 136, 62);
+    color(10);
+    rectb(12, 28, 136, 62);
+    color(14);
+    rectb(14, 30, 132, 58);
+
+    // Little flanking glowing lanterns
+    spr(S_SHRINE_LIT, 18, 36, 0);
+    spr(S_SHRINE_LIT, 130, 36, 0);
+
+    textscale(2);
+    let tw1: i64 = textw("LANTERN");
+    color(0); cursor((SCREEN_W - tw1) / 2 + 1, 37); text("LANTERN");
+    color(14); cursor((SCREEN_W - tw1) / 2, 36); text("LANTERN");
+
+    let tw2: i64 = textw("CROSS");
+    color(0); cursor((SCREEN_W - tw2) / 2 + 1, 53); text("CROSS");
+    color(15); cursor((SCREEN_W - tw2) / 2, 52); text("CROSS");
+
+    textscale(1);
+    let sub: i64 = textw("LIGHT ALL 5 SHRINES");
+    color(11); cursor((SCREEN_W - sub) / 2, 70); text("LIGHT ALL 5 SHRINES");
+
+    if ((g_tick_count % 40) < 26) {
+        let pr: i64 = textw("PRESS A OR START");
+        color(14); cursor((SCREEN_W - pr) / 2, 79); text("PRESS A OR START");
+    }
+
+    // Bottom badge: Best score & stage
+    color(0);
+    rect(24, 102, 112, 13);
+    color(9);
+    rectb(24, 102, 112, 13);
+    color(11); cursor(31, 106); text("BEST ");
+    color(15); num(g_hi_score);
+    color(13); text("  STG ");
+    color(15); num(g_hi_stage);
+    light(-1);
+    draw_board_hints(118);
+}
+
+fn draw_pause_overlay() {
+    light(100);
+    color(0); rect(38, 52, 84, 38);
+    color(14); rectb(38, 52, 84, 38);
+    textscale(2);
+    let pw: i64 = textw("PAUSED");
+    color(15); cursor((SCREEN_W - pw) / 2, 59); text("PAUSED");
+    textscale(1);
+    let hw: i64 = textw("START TO RESUME");
+    color(11); cursor((SCREEN_W - hw) / 2, 78); text("START TO RESUME");
+    light(-1);
+}
+
+fn draw_stage_clear_overlay() {
+    light(100);
+    color(0); rect(20, 48, 120, 46);
+    color(14); rectb(20, 48, 120, 46);
+    color(13); rectb(22, 50, 116, 42);
+    textscale(2);
+    let cw: i64 = textw("STAGE ");
+    color(14); cursor((SCREEN_W - cw - 12) / 2, 56); text("STAGE "); num(g_stage);
+    textscale(1);
+    let bw: i64 = textw("ALL SHRINES LIT!");
+    color(15); cursor((SCREEN_W - bw) / 2, 73); text("ALL SHRINES LIT!");
+    color(14); cursor(52, 83); text("BONUS +"); num(g_last_clear_bonus);
+    light(-1);
+}
+

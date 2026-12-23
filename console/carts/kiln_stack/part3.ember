@@ -1,0 +1,427 @@
+// ---- Particle & Popup pools (bounded lists with push / remove_swap / clear) ----
+fn spawn_particle(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    if (g_parts.len < cap(g_parts)) {
+        push(g_parts, Kiln::Particle { x: x, y: y, vx: vx, vy: vy, life: life, max_life: life, col: col });
+    }
+}
+
+fn burst_row_shards(row: i64, is_kiln: bool) {
+    let py: i64 = WELL_Y + row * CELL_PX + 3;
+    let mut c: i64 = 0;
+    while (c < WELL_COLS) {
+        let px: i64 = WELL_X + c * CELL_PX + 3;
+        let idx: i64 = row * WELL_COLS + c;
+        let v: i64 = g_board[idx] as i64;
+        let col: i64 = v > 0 ? piece_color(int_to_piece(v - 1)) : C_EMBER;
+        let vx: i64 = (rnd(5) - 2) * 32;
+        let vy: i64 = -(45 + rnd(95));
+        spawn_particle(px * 64, py * 64, vx, vy, 16 + rnd(12), col);
+        if (is_kiln || (c & 1) == 0) {
+            spawn_particle(px * 64, py * 64, (rnd(7) - 3) * 28, -(70 + rnd(110)), 18 + rnd(12), C_WHITEH);
+        }
+        c += 1;
+    }
+}
+
+fn burst_slam_sparks(piece_id: i64, row: i64, col: i64, rot: i64) {
+    let p: Kiln::Piece = int_to_piece(piece_id);
+    let pcol: i64 = piece_color(p);
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, rot, i);
+        let px: i64 = WELL_X + (col + cell.c) * CELL_PX + 3;
+        let py: i64 = WELL_Y + (row + cell.r) * CELL_PX + 5;
+        spawn_particle(px * 64, py * 64, -40 - rnd(45), -35 - rnd(55), 10 + rnd(8), C_EMBER);
+        spawn_particle(px * 64, py * 64, 40 + rnd(45), -35 - rnd(55), 10 + rnd(8), pcol);
+        i += 1;
+    }
+}
+
+fn spawn_popup(x: i64, y: i64, kind: i64, val: i64, col: i64) {
+    if (g_pops.len >= cap(g_pops)) {
+        remove_swap(g_pops, 0);
+    }
+    push(g_pops, Kiln::Popup { x: x, y: y * 64, vy: -22, life: 42, kind: kind, val: val, col: col });
+}
+
+fn update_fx() {
+    let mut i: i64 = 0;
+    while (i < g_parts.len) {
+        let mut p: Kiln::Particle = g_parts[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 12;
+        p.life -= 1;
+        g_parts[i] = p;
+        if (p.life <= 0) {
+            remove_swap(g_parts, i);
+        } else {
+            i += 1;
+        }
+    }
+    let mut j: i64 = 0;
+    while (j < g_pops.len) {
+        let mut pop: Kiln::Popup = g_pops[j];
+        pop.y += pop.vy;
+        pop.life -= 1;
+        g_pops[j] = pop;
+        if (pop.life <= 0) {
+            remove_swap(g_pops, j);
+        } else {
+            j += 1;
+        }
+    }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash_timer > 0) { g_flash_timer -= 1; }
+    if (g_slam_timer > 0) { g_slam_timer -= 1; }
+    if (g_level_flash > 0) { g_level_flash -= 1; }
+    if (g_hold_flash > 0) { g_hold_flash -= 1; }
+}
+
+// ---- 7-bag randomizer (uses bounded list push, remove_swap, clear, len, cap) ----
+fn bag_refill() {
+    let mut tmp: i64[7] = [0, 1, 2, 3, 4, 5, 6];
+    let mut i: i64 = 6;
+    while (i > 0) {
+        let j: i64 = rnd(i + 1);
+        let t: i64 = tmp[i];
+        tmp[i] = tmp[j];
+        tmp[j] = t;
+        i -= 1;
+    }
+    // Push in reverse? No, push sequentially - pop from front via shift
+    for (piece in tmp[..]) {
+        if (g_bag.len < cap(g_bag)) {
+            push(g_bag, piece);
+        }
+    }
+}
+
+fn bag_take_next() -> i64 {
+    if (g_bag.len <= 7) {
+        bag_refill();
+    }
+    let next_p: i64 = g_bag[0];
+    // Shift left keeping queue order (at most 14 ints - instant!)
+    let mut i: i64 = 0;
+    let last: i64 = g_bag.len - 1;
+    while (i < last) {
+        g_bag[i] = g_bag[i + 1];
+        i += 1;
+    }
+    let _discard: i64 = pop(g_bag);
+    if (g_bag.len <= 7) {
+        bag_refill();
+    }
+    return next_p;
+}
+
+// ---- Board collision & slice helpers ----
+fn can_place(piece_id: i64, rot: i64, row: i64, col: i64) -> bool {
+    let p: Kiln::Piece = int_to_piece(piece_id);
+    let b: u8[] = g_board[..];
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, rot, i);
+        let nr: i64 = row + cell.r;
+        let nc: i64 = col + cell.c;
+        if (nc < 0 || nc >= WELL_COLS || nr >= WELL_ROWS) {
+            return false;
+        }
+        if (nr >= 0) {
+            if ((b[nr * WELL_COLS + nc] as i64) != 0) {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn ghost_row() -> i64 {
+    let mut r: i64 = g_active.row;
+    while (can_place(g_active.piece, g_active.rot, r + 1, g_active.col)) {
+        r += 1;
+    }
+    return r;
+}
+
+fn row_is_full(row_slice: u8[]) -> bool {
+    for (cell in row_slice) {
+        if ((cell as i64) == 0) { return false; }
+    }
+    return row_slice.len == WELL_COLS;
+}
+
+fn row_is_empty(row_slice: u8[]) -> bool {
+    for (cell in row_slice) {
+        if ((cell as i64) != 0) { return false; }
+    }
+    return true;
+}
+
+fn refresh_stack_top() {
+    let b: u8[] = g_board[..];
+    let mut r: i64 = 0;
+    g_stack_top = WELL_ROWS;
+    while (r < WELL_ROWS) {
+        let start: i64 = r * WELL_COLS;
+        if (!row_is_empty(b[start .. start + WELL_COLS])) {
+            g_stack_top = r;
+            return;
+        }
+        r += 1;
+    }
+}
+
+fn sync_dynamic_music() {
+    if (!g_music_started) { return; }
+    let want_danger: bool = (g_scene == (Kiln::Scene::Play as i64)) && (g_stack_top <= 6);
+    if (want_danger != g_danger_mode) {
+        g_danger_mode = want_danger;
+        if (g_danger_mode) {
+            let _ok: i64 = music_section("danger", 1);
+        } else {
+            let _ok: i64 = music_section("main", 1);
+        }
+    }
+    let base_tps: i64 = g_danger_mode ? 6 : 9;
+    let spd_step: i64 = (g_level - 1) / 2;
+    let target_tps: i64 = clamp_i64(base_tps - spd_step, 4, 10);
+    if (target_tps != g_last_tempo) {
+        g_last_tempo = target_tps;
+        music_tempo(target_tps);
+    }
+    let target_semi: i64 = g_combo > 0 ? min_i64(g_combo, 5) : 0;
+    if (target_semi != g_last_transpose) {
+        g_last_transpose = target_semi;
+        music_transpose(target_semi, -1);
+    }
+    let target_arp: i64 = (g_danger_mode || g_combo >= 2 || g_level >= 5) ? 15 : 9;
+    if (target_arp != g_last_arp_vol) {
+        g_last_arp_vol = target_arp;
+        music_lane(2, target_arp);
+    }
+}
+
+fn clear_board() {
+    let mut i: i64 = 0;
+    while (i < BOARD_LEN) {
+        g_board[i] = 0 as u8;
+        i += 1;
+    }
+    g_stack_top = WELL_ROWS;
+}
+
+fn spawn_piece(piece_id: i64) {
+    let start_col: i64 = 3;
+    let start_row: i64 = piece_id == 0 ? 0 : 0;
+    g_active = Kiln::Active { piece: piece_id, rot: 0, row: start_row, col: start_col };
+    g_grav_timer = 0;
+    g_lock_timer = 0;
+    g_lock_resets = 0;
+    g_soft_timer = 0;
+    if (!can_place(piece_id, 0, start_row, start_col)) {
+        // Trigger game over
+        g_scene = Kiln::Scene::Over as i64;
+        g_shake = 12;
+        g_flash_timer = 10;
+        commit_saves();
+        lb_ui_run_end(g_score, 0);
+        sfx_game_over();
+        g_danger_mode = false;
+        let _ok: i64 = music_section("main", 0);
+        music_tempo(12);
+        music_transpose(-2, -1);
+        g_last_tempo = 12;
+        g_last_transpose = -2;
+    }
+}
+
+fn start_new_game() {
+    clear_board();
+    clear(g_bag);
+    clear(g_parts);
+    clear(g_pops);
+    clear(g_clear_rows);
+    bag_refill();
+    bag_refill();
+    g_hold_piece = -1;
+    g_hold_used = false;
+    g_score = 0;
+    g_lines = 0;
+    g_level = g_start_level;
+    g_combo = -1;
+    g_b2b = false;
+    g_clear_timer = 0;
+    g_are_timer = 0;
+    g_das_dir = 0;
+    g_das_timer = 0;
+    g_arr_timer = 0;
+    g_soft_active = false;
+    g_shake = 0;
+    g_flash_timer = 0;
+    g_slam_timer = 0;
+    g_hold_flash = 0;
+    g_level_flash = 0;
+    g_new_best = false;
+    g_danger_mode = false;
+    lb_ui_run_begin();
+    g_scene = Kiln::Scene::Play as i64;
+    if (!g_music_started) {
+        tune_kiln_theme();
+        g_music_started = true;
+    } else {
+        music_pause(0);
+        let _ok: i64 = music_section("main", 0);
+    }
+    music_volume(13);
+    music_tempo(0);
+    music_transpose(0, -1);
+    music_lane(2, 9);
+    g_last_tempo = 0;
+    g_last_transpose = 0;
+    g_last_arp_vol = 9;
+    sfx_start();
+    spawn_piece(bag_take_next());
+}
+
+fn try_move(dr: i64, dc: i64) -> bool {
+    let nr: i64 = g_active.row + dr;
+    let nc: i64 = g_active.col + dc;
+    if (can_place(g_active.piece, g_active.rot, nr, nc)) {
+        g_active.row = nr;
+        g_active.col = nc;
+        if (dr == 0 && !can_place(g_active.piece, g_active.rot, nr + 1, nc)) {
+            if (g_lock_resets < MAX_LOCK_RESETS) {
+                g_lock_timer = 0;
+                g_lock_resets += 1;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+fn try_rotate(dir: i64) -> bool {
+    if (g_active.piece == (Kiln::Piece::O as i64)) { return false; }
+    let from_r: i64 = g_active.rot;
+    let to_r: i64 = (from_r + dir + 4) & 3;
+    let is_i: bool = g_active.piece == (Kiln::Piece::I as i64);
+    let mut t: i64 = 0;
+    while (t < 5) {
+        let k: Kick = wall_kick(is_i, from_r, to_r, t);
+        if (can_place(g_active.piece, to_r, g_active.row + k.dr, g_active.col + k.dc)) {
+            g_active.rot = to_r;
+            g_active.row += k.dr;
+            g_active.col += k.dc;
+            if (g_lock_resets < MAX_LOCK_RESETS) {
+                g_lock_timer = 0;
+                g_lock_resets += 1;
+            }
+            sfx_rotate();
+            return true;
+        }
+        t += 1;
+    }
+    return false;
+}
+
+fn do_hold() {
+    if (g_hold_used) { return; }
+    let cur: i64 = g_active.piece;
+    g_hold_used = true;
+    g_hold_flash = 10;
+    sfx_hold();
+    if (g_hold_piece < 0) {
+        g_hold_piece = cur;
+        spawn_piece(bag_take_next());
+    } else {
+        let swap_p: i64 = g_hold_piece;
+        g_hold_piece = cur;
+        spawn_piece(swap_p);
+    }
+}
+
+fn lock_active_piece(was_hard_drop: bool) {
+    let p: Kiln::Piece = int_to_piece(g_active.piece);
+    let val: u8 = (g_active.piece + 1) as u8;
+    let mut topped: bool = false;
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let cell: Cell = piece_cell_raw(p, g_active.rot, i);
+        let nr: i64 = g_active.row + cell.r;
+        let nc: i64 = g_active.col + cell.c;
+        if (nr < 0) {
+            topped = true;
+        } else if (nr < WELL_ROWS && nc >= 0 && nc < WELL_COLS) {
+            g_board[nr * WELL_COLS + nc] = val;
+        }
+        i += 1;
+    }
+    if (topped) {
+        g_scene = Kiln::Scene::Over as i64;
+        commit_saves();
+        lb_ui_run_end(g_score, 0);
+        sfx_game_over();
+        return;
+    }
+    if (!was_hard_drop) {
+        sfx_lock();
+    }
+    g_hold_used = false;
+    clear(g_clear_rows);
+    let b: u8[] = g_board[..];
+    let mut r: i64 = 0;
+    while (r < WELL_ROWS) {
+        let start: i64 = r * WELL_COLS;
+        if (row_is_full(b[start .. start + WELL_COLS])) {
+            push(g_clear_rows, r);
+        }
+        r += 1;
+    }
+
+    if (g_clear_rows.len > 0) {
+        g_clear_timer = CLEAR_ANIM_TICKS;
+        g_combo += 1;
+        let cnt: i64 = g_clear_rows.len;
+        let is_kiln: bool = cnt == 4;
+        let was_b2b: bool = is_kiln && g_b2b;
+        g_b2b = is_kiln;
+
+        let base_pts: i64 = clear_score_base(cnt, was_b2b);
+        let combo_pts: i64 = g_combo > 0 ? 50 * g_combo * g_level : 0;
+        let total_pts: i64 = base_pts * g_level + combo_pts;
+        g_score += total_pts;
+        commit_saves();
+
+        sfx_line_clear(cnt, g_combo);
+        let mid_row: i64 = g_clear_rows[cnt / 2];
+        let pop_y: i64 = WELL_Y + mid_row * CELL_PX;
+        if (is_kiln) {
+            g_shake = 8;
+            g_flash_timer = 12;
+            g_sh_heat = 1.0;
+            music_duck(280);
+            cue_kiln_clear();
+            spawn_popup(WELL_X + 30, pop_y - 6, was_b2b ? POP_B2B : POP_KILN, total_pts, C_WHITEH);
+        } else {
+            g_shake = cnt >= 2 ? 3 : 1;
+            g_flash_timer = cnt >= 2 ? 5 : 2;
+            g_sh_heat = 0.55;
+            let pkind: i64 = cnt == 3 ? POP_TRIPLE : (cnt == 2 ? POP_DOUBLE : POP_SINGLE);
+            spawn_popup(WELL_X + 30, pop_y - 4, pkind, total_pts, C_EMBER);
+        }
+        spawn_popup(WELL_X + 30, pop_y + 4, POP_SCORE, total_pts, C_PORCEL);
+
+        for (cr in g_clear_rows[..]) {
+            burst_row_shards(cr, is_kiln);
+        }
+    } else {
+        g_combo = -1;
+        g_are_timer = ARE_TICKS;
+        refresh_stack_top();
+        sync_dynamic_music();
+    }
+}
+

@@ -1956,6 +1956,7 @@ async function moduleSections(modPath) {
     const WARM_TAPS = [[30, 64], [60, 16], [95, 16], [400, 16], [430, 2], [460, 16], [490, 4], [520, 16], [550, 64], [610, 64], [640, 8], [670, 16], [700, 1], [730, 16]];   // the pinned `warm` script of plan_CART3 6.5: title, lane, goal card, the board, a pause
     const GAME_SCRIPT = { last_ember: '30:64,31:0,200:64,201:0,320:64,321:0,700:16,701:0', homefire: HOME_TAPS.map(([t, m]) => t + ':' + m + ',' + (t + 1) + ':0').join(','), warmlings: WARM_TAPS.map(([t, m]) => t + ':' + m + ',' + (t + 1) + ':0').join(',') };
     const TICKS = 1300;
+    const SHOWCASE_PLAIN_MUSIC = new Set(['wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break']);
     const FALLBACK_CARTS = new Set(['hello', 'last_ember', 'cinder_run', 'launcher']);
     for (let i = 0; i < n; i++) {
       const name = R.cartName(i), src = R.cartSrc(i);
@@ -1965,6 +1966,13 @@ async function moduleSections(modPath) {
       // A cart that carries its own music (LAST EMBER from G1, HOMEFIRE from G2) takes case 3 (the block only, the cart already starts its
       // own music) and is its own music copy.
       const hasOwn = M.findBlocks(src).length > 0;
+      // the five showcase games start their music with a plain music(r"""tune ...""") call in their own functions, with no tune block markers:
+      // planInsert must see that (case 3, the cart already starts its own music); the block-based copies and parity runs below do not apply
+      if (!hasOwn && SHOWCASE_PLAIN_MUSIC.has(name)) {
+        assert(plan.kase === 3 && /^This cart already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
+        notes.push(name + ' (own music() calls, no tune block: plan checked)');
+        continue;
+      }
       if (hasOwn) {
         assert(plan.kase === 3 && /^This cart already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
         assert(!/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 3 inserted a tune_town(); call');

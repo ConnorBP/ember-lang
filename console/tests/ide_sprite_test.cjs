@@ -113,7 +113,9 @@ async function pureChecks() {
   let nBlocks = 0;
   for (const name of Object.keys(CART)) {
     const text = CART[name], blocks = S.scanAll(text);
-    check(blocks.length > 0, name + ' has at least one sprite block');
+    // DRIFT ROCK draws its rocks, ship and saucer as vector lines: it has no sprite block
+    if (name !== 'drift_rock') check(blocks.length > 0, name + ' has at least one sprite block');
+    else check(blocks.length === 0, name + ' has no sprite block (vector lines)');
     let canon = 0, rt = 0, wb = 0;
     for (const b of blocks) {
       const body = bodyOf(text, b), p = S.parse(body);
