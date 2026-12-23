@@ -27,6 +27,7 @@ const WORLD = process.env.WORLD === undefined ? null : +process.env.WORLD;
     let st = s.tick(0);
     while (st.mode === 0) st = s.tick(0);
     for (const sc of list) {
+      if (sc.caps !== undefined) s.M._ec_set_pad_caps(sc.caps);   // what the player holds (pad_caps bits), for the hint pictures
       if (sc.title) {
         for (let i = 0; i < sc.ticks; i++) st = s.tick(0);
       } else {

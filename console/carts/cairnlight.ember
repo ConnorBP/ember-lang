@@ -40,6 +40,8 @@ global g_nb: i64[400];
 // or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
 global g_caps: i64 = 0;         // pad_caps() of this tick
+// the player has a keyboard and no stick pad: the hints name keys (W A S D walk, arrows look, Space jump, F mine, R place, Q E choose, C X, V Y, G sprint, H level, Shift SELECT, Enter START)
+fn kb() -> bool { return g_stk != 0 && (g_caps & 3) == 0 && (g_caps & 128) != 0; }
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;
@@ -5687,7 +5689,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text("L1 R1 PAGE");
+    cursor(88, 5); text(kb() ? "Q E PAGE" : "L1 R1 PAGE");
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -5731,7 +5733,7 @@ fn draw_bag_satchel() {
     if (n > 0) { color(C_TEXT); cursor(6, iy); item_name(id); color(C_DIM); cursor(6, iy + 8); item_use(id); }
     color(C_DIM);
     cursor(6, 118);
-    if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
+    if (kb()) { text("Z LIFT PUT  C SPLIT  V SEND  X BACK"); } else if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
 }
 // what a recipe needs, with what you have
 fn draw_need(r: i64, x: i64, y: i64) {
@@ -6702,8 +6704,8 @@ fn draw_crosshair() {
 }
 
 // ---- the goal line, its hint and the marker ----
-fn hint_mine() -> i64 { if (g_stk != 0) { return text("R2"); } return text("A"); }
-fn hint_place() -> i64 { if (g_stk != 0) { return text("L2"); } return text("B"); }
+fn hint_mine() -> i64 { if (kb()) { return text("F"); } if (g_stk != 0) { return text("R2"); } return text("A"); }
+fn hint_place() -> i64 { if (kb()) { return text("R"); } if (g_stk != 0) { return text("L2"); } return text("B"); }
 
 // each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
 fn goal_line1(y: i64, step: i64) -> i64 {
@@ -6725,7 +6727,7 @@ fn goal_line1(y: i64, step: i64) -> i64 {
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 0) { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
     if (step == 1) {
         if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
         text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
@@ -6821,19 +6823,24 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 83, 148, 34);
-    if (g_stk != 0) {
-        ctext(86, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(94, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
-        if ((g_caps & 64) != 0) { ctext(102, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
-        else if ((g_caps & 128) != 0) { ctext(102, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
-        else { ctext(102, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+    panel(6, 75, 148, 34);
+    if (kb()) {
+        ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
+        ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
+        ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW");
+        ctext(102, C_DIM, "SHIFT LEDGER  ENTER PAUSE");
+    } else if (g_stk != 0) {
+        ctext(78, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(86, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(94, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(94, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(86, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(94, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
-        ctext(102, C_TEXT, "TAP UP TWICE TO SPRINT");
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+        ctext(78, C_TEXT, (g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(86, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(94, C_TEXT, "TAP UP TWICE TO SPRINT");
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
 
@@ -6875,21 +6882,27 @@ fn draw_title() {
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
-    if (g_stk != 0) {
+    if (kb()) {
+        cursor(12, 84); text("KEYS: W A S D WALK, ARROWS LOOK");
+        cursor(12, 91); text("F MINE   R PLACE   SPACE JUMP");
+        cursor(12, 98); text("Q E CHOOSE BLOCK");
+        cursor(12, 105); text("G SPRINT");
+        cursor(12, 112); text("H LEVEL THE VIEW");
+    } else if (g_stk != 0) {
         cursor(12, 84); text("STICKS: LEFT WALK, RIGHT LOOK");
         cursor(12, 91); text("R2 MINE   L2 PLACE   A JUMP");
         cursor(12, 98); text("L1 R1 CHOOSE BLOCK");
         cursor(12, 105); text("CLICK LEFT STICK: SPRINT");
         cursor(12, 112); text("CLICK RIGHT STICK: LEVEL VIEW");
     } else {
-        cursor(12, 84); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 84); text((g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "D-PAD: UP DOWN WALK, L R TURN");
         cursor(12, 91); text("A MINE  B PLACE  SELECT+A JUMP");
         cursor(12, 98); text("SELECT+UP DOWN TILT");
         cursor(12, 105); text("SELECT+LEFT RIGHT CHOOSE BLOCK");
         cursor(12, 112); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text("SELECT SETTINGS");
+    cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
 }
 
@@ -6975,19 +6988,19 @@ fn draw_prompt() {
         let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
         if (usable(id)) {
             oname(id, 80, C_TEXT);
-            ctext(89, C_ACCENT, g_stk != 0 ? "L2 OR X: USE" : "B: USE");
+            ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
-            if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
+            if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
         }
         if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
-        if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+        if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
     } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
-        if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
+        if (kb()) { ctext(88, C_DIM, "EMPTY SLOT: Q E CHOOSE"); } else if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
 
@@ -7142,9 +7155,9 @@ fn draw_pause() {
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
     ctext(67, C_TEXT, "A  SATCHEL AND MAKING");
-    ctext(76, C_TEXT, "SELECT  SETTINGS");
+    ctext(76, C_TEXT, kb() ? "SHIFT  SETTINGS" : "SELECT  SETTINGS");
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
-    ctext(94, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
+    ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
