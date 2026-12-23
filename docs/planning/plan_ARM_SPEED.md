@@ -377,26 +377,27 @@ On the build machine, outside the repository:
 
 Three parts were built side by side from the same commit and joined: kern (steps 1, 3, 4 sprites, 6, questions 2 and 3), halo (step 2, F1b, F4, the halo's NEON routines) and the generator (5a, 5b). Level 0 of the generator is today's machine code byte for byte (golden file, `jit_level_test`). The default level stays 0.
 
-**Measured on the ANS13 with the finished program** (processor time of all threads per frame in ms, perf stat over 6 s from the 3rd second, median of three runs, run in alternating order; "Before" is the tree without the three parts, "Level 2" one run with `EMBER_JIT_LEVEL=2`, ticks a second 60 to 61 in every second of every run but one, `slow=0` throughout; in one Ridge Run "after" run one second held 23 ticks and the next 61, cause not found):
+**Measured on the ANS13 with the finished program** (processor time of all threads per frame in ms, perf stat over 6 s from the 3rd second, median of three runs in alternating order; "Before" is `feat/cairnlight-fast`, the tree the three parts started from, "Level 2" one run with `EMBER_JIT_LEVEL=2`; every second of every run held 60 to 61 ticks, `slow=0`; an earlier set of runs on the tree before the last merge had one Ridge Run second with 23 ticks, cause not found):
 
 | Game | Before | After (level 0) | After, level 2 | Tick ms before, level 0, level 2 |
 |---|---|---|---|---|
-| Ridge Run, in play | 11.49 | 6.34 | 5.81 | 1.41, 1.43, 0.88 |
-| Cinder Run | 11.67 | 6.73 | 6.21 | 1.19, 1.16, 0.71 |
-| Steamworks | 11.11 | 5.79 | 5.50 | 0.84, 0.85, 0.55 |
-| Romi's Castle | 11.61 | 5.47 | 5.35 | 1.36, 0.48, 0.37 |
-| Mosskeep | 6.26 | 3.06 | 2.75 | 1.93, 1.16, 0.87 |
-| Homefire | 6.67 | 3.64 | 3.47 | 0.78, 0.60, 0.45 |
-| Launcher | 9.15 | 4.22 | 4.16 | 0.23, 0.23, 0.19 |
-| Cairnlight (making its world) | 15.08 | 14.81 | 14.07 | 2.83, 2.86, 2.00 |
-| Prism Break (shader) | 13.78 | 13.32 | 13.19 | 1.13, 1.10, 0.91 |
-| Wyrm Grid (shader) | 13.53 | 13.15 | 13.13 | 0.93, 0.92, 0.83 |
+| Ridge Run, in play | 15.00 | 10.21 | 9.69 | 1.46, 1.45, 0.83 |
+| Cinder Run | 15.81 | 10.85 | 10.40 | 1.24, 1.22, 0.69 |
+| Steamworks | 11.20 | 5.83 | 5.55 | 0.84, 0.84, 0.60 |
+| Romi's Castle | 11.74 | 5.52 | 5.43 | 1.36, 0.50, 0.39 |
+| Mosskeep | 6.22 | 3.08 | 2.72 | 1.93, 1.15, 0.84 |
+| Homefire | 6.74 | 3.68 | 3.59 | 0.78, 0.59, 0.46 |
+| Launcher | 8.97 | 4.23 | 4.20 | 0.24, 0.23, 0.20 |
+| Cairnlight (making its world) | 15.04 | 14.82 | 13.75 | 2.85, 2.83, 2.01 |
+| Prism Break (shader) | 13.71 | 13.36 | 13.17 | 1.12, 1.11, 0.91 |
+| Wyrm Grid (shader) | 13.51 | 13.20 | 13.15 | 0.93, 0.93, 0.82 |
 
+- **Ridge Run and Cinder Run cost 4 ms more than in the first set of runs, in the "before" build as well** (11.5 and 11.7 before; 6.3 and 6.7 after, on the tree before the last merge). The sound thread of Ridge Run went from 1.4 to 5.5 ms a frame with master's new Ridge Run music (`console/carts/ridge_run/audio.ember`, the music filters); it is not from these parts, and it is the largest cost left in those two games. To look at: the cost of the filters on the handheld.
 - Cairnlight and the two shader carts are not slower. They are limited by the GPU, so the processor time hardly moves; only the tick shortens at level 2.
-- Loading is not slower: the time from start to the third second of play is within 2 % in every game (Ridge Run 5583 and 5612 ms, Cairnlight 10148 and 10063 ms, which includes making its world).
-- Chip temperature at the end of a run was 44 to 55 degrees after and 46 to 58 before (all runs, alternating order); that is a spot value, not a heat measurement. Battery and heat were not measured (M, below).
-- The tick time at level 0 is the same as before except where the sprite rows help (the Castle, Mosskeep, Homefire); the rest of the saving is the halo, the picture check, the sleep and the idle-frame skip.
-- Per part: F1a 0.8 (Mosskeep) and 0.5 (Castle) ms; the halo on the processor 4.5 ms in Ridge Run, of which NEON 0.44; sprites 0.76 and 0.82 ms (Mosskeep, Castle); F4 0.38 ms with Calm on; F3 7.9 % of the synthesiser; sleeping to the deadline 0.07 to 0.22 ms.
+- Loading is not slower: the time from start to the third second of play is within 2 % in every game (Ridge Run 5694 and 5594 ms, Cairnlight 10299 and 10219 ms, which includes making its world).
+- Chip temperature at the end of a run was 42 to 58 degrees in all runs of both builds; that is a spot value, not a heat measurement. Battery and heat were not measured (M, below).
+- The tick time at level 0 is the same as before except where the sprite rows help (the Castle, Mosskeep, Homefire); the rest of the saving is the halo, the picture check, the sleep and the idle-frame skip. The "after" numbers rest on the processor halo being the default, which still waits for the user's yes (step 2).
+- Per part, measured by its own part: F1a 0.8 (Mosskeep) and 0.5 (Castle) ms; the halo on the processor 4.5 ms in Ridge Run, of which NEON 0.44; sprites 0.76 and 0.82 ms (Mosskeep, Castle); F4 0.38 ms with Calm on; F3 7.9 % of the synthesiser; sleeping to the deadline 0.07 to 0.22 ms.
 
 **Checks that ran on the joined tree:** the native tests of every part and `backend_conf` (the three new generator test programs are on the wasm allowlists), `jit_level_test` (the golden file re-recorded for the carts master added; Cairnlight's machine code is unchanged by its new source), under QEMU (Cortex-A35) `emit_arm64_test`, the language suite (1745 of 1745) and `cart_cmp` (all 26 carts MATCH, 300 ticks, none falls back) at levels 0, 1 and 2, `kern_test` (46266 checks), `halo_cpu_test`, `pocket_shell_test`, and the console headless test's JIT run at level 2 (every hash and unit equal; one wall-clock check, "6000-global type-change swap", fails under QEMU; it is one of the two limits `test_qemu_oldglibc.sh` pins as known), and the old-glibc script `test_qemu_oldglibc.sh`. `pocket_jit_guard_test` has 3 failures under QEMU (the running-owner marker checks); the generator part found the same 3 on the build before the parts, and it was not run on the handheld.
 
