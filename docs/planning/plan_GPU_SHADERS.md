@@ -781,7 +781,7 @@ Hosts: `ShaderGl::vox_frame`, `EPS` in `shader.js`: `TexSubImage2D(0, row, 256, 
 
 #### A, B, E. The GLSL of the prelude
 
-This text has been compiled and compared as it stands (`v_p73.frag`): 61 views, 2 under water. In place of today's `e_vhit`, `e_vox_walk` and `e_vox_h` in `kVoxGlsl`; `e_vox_light3` after `e_vchan`. Everything it uses besides (`u_vox`, `u_vdx` to `u_vdt`, `e_vlook`, `e_vox_kind`, `e_vox_get`, `e_vox_raw`, `e_vox_near`, `e_vuv`) stays as it is.
+This text has been compiled and compared as it stands (`v_p73.frag`): 63 views, one with the eye under water, one with the eye inside a block. In place of today's `e_vhit`, `e_vox_walk` and `e_vox_h` in `kVoxGlsl`; `e_vox_light3` after `e_vchan`. Everything it uses besides (`u_vox`, `u_vdx` to `u_vdt`, `e_vlook`, `e_vox_kind`, `e_vox_get`, `e_vox_raw`, `e_vox_near`, `e_vuv`) stays as it is.
 
 ```glsl
 // ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp walk/clear/light3; keep them equal operation for operation) ----
@@ -969,9 +969,9 @@ The old cell walk stays in the test as the reference, not in the core.
 
 #### C. The writer and the cart
 
-- `Writer::ident` (`shader_glsl.cpp`): a global with `is_const` and a literal value (after folding) is written as the number, `f32` with a point, and is **not** a uniform. Cairnlight has 21 of them; its profiling switches (`gl_off`, `gl_half`, `gl_sn`, `gl_sstep`, `gl_sfar`) go away or become `const`.
+- `Writer::ident` (`shader_glsl.cpp`): a global with `is_const` and a literal value (after folding) is written as the number, `f32` with a point, and is **not** a uniform. Cairnlight has 19 of them; its profiling switches (`gl_off`, `gl_half`, `gl_sn`, `gl_sstep`, `gl_sfar`) go away or become `const`.
 - `gpu.ember`: `land` calls `vox_light` once, in place of `vox_glow_sky`, `vox_glow_lamp` and `gl_corner`; the sun is `vox_clear(h.at, gl_sun, gl_shadow)` for FULL, the sky-light estimate stays for PLAIN; the fog's direction, colour and brightness are worked out once, and only where `fogf > 0`.
-- FULL with the exact sun and FAR (40) stay the defaults. FARTHEST (56) costs about 0.5 ms more.
+- FULL with the exact sun and FAR (40) stay the defaults. FARTHEST (56) costs about 0.6 ms more.
 - The reach is not cut for steep rays. A climbing ray ends early only above the world's highest block, so a tall cairn shows to its top.
 
 #### D. The fused pass
@@ -984,7 +984,7 @@ The old cell walk stays in the test as the reference, not in the core.
 | 1 | today's `o_idx_` (RGBA8) | colour index in red | the halo's first pass (P1), Calm's read-back, tests |
 | 2 | today's `o_lvl_` (RGBA8) | light 0..100 or 255 in red | the same |
 
-P1 to P7 run unchanged. The generated `main` (the shader's result goes into plain globals instead of one packed number, 0.15 ms):
+P1 to P7 run unchanged. The generated `main` (the shader's result stays the one packed number of `lit` and `deep`: a cart may keep it in a variable and choose between two, so it must not become globals; that would save only 0.15 ms):
 
 ```glsl
 layout(location = 0) out vec4 o_col;
@@ -994,20 +994,22 @@ uniform sampler2D u_fb, u_lp, u_hu, u_dz;      // the core's picture, its light 
 uniform mediump sampler2D u_lut;               // the display's 16 x 256 table
 uniform int u_fuse, u_plane, u_away;
 uniform float u_level;                         // the backlight level P0 would get
-int e_oc, e_ob; float e_od;                    // colour, light 0..100 (-1: the draw light u_view.w), distance (0: none), set by lit / deep / a bare return
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   int fb = 16, hu = 0;
   if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }
   bool over = fb < 16;                         // the cart drew over the shader here: HUD, text, a sprite
-  int idx = fb, d16 = 65535; float lvl = 255.0;
+  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;
   if (!over || hu >= 16) {                     // under an opaque HUD pixel the shader is not worked out at all
-    e_NAME(floor(gl_FragCoord.x) + u_view.x, floor(gl_FragCoord.y) + u_view.y);
-    if (e_od > 0.0) d16 = int(min(e_od * 128.0 + 0.5, 32766.0));
+    int v = e_NAME(floor(gl_FragCoord.x) + u_view.x, floor(gl_FragCoord.y) + u_view.y);
+    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: never in a fused call
+    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;
+    d16 = dp == 0 ? 65535 : dp - 1;
+    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;
     if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }   // the sprite stands behind the land
   }
   if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }
-  else { int c = e_oc & 15; idx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; lvl = e_ob >= 0 ? float(e_ob) : u_view.w; }
+  else { idx = sidx; lvl = slvl; }
   if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // today's output
   o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);
   o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);
@@ -1015,7 +1017,7 @@ void main() {
 }
 ```
 
-- `u_fuse` keeps it **one program**: a compile takes 1.3 to 2.2 s on the handheld, so there must not be a second one. With 0 it draws a call as today (`o_idx` and `o_lvl` have no attachment then), so a second `shade` in a frame, a rectangle (the loading pixel) or a call with a picture under it takes today's way without a stall. A shader that may leave a pixel keeps the red 16 of today and is never fused.
+- `u_fuse` keeps it **one program**: a compile takes 1.3 to 2.2 s on the handheld, so there must not be a second one. With 0 it draws a call as today (`o_idx` and `o_lvl` have no attachment then), so a second `shade` in a frame, a rectangle (the loading pixel) or a shader that may leave a pixel takes today's way without a stall.
 - **Order.** The pass needs the display's table and level of *this* frame. Draw it from where the display draws P0 (a hook in `DisplayGl::passes`, `pipe.draw` on the web), not before the model has taken over the palette, or a palette change shows a frame late. Prepare the uploads (cells, map, the four planes) before.
 - With Calm on, which reads the merged picture back before it knows the level, use today's way.
 - **Carts without a shader, and every other frame: call for call as today.** Other shader carts with one full-screen `shade` gain the same 1.0 ms and 1.5 ms of CPU. The clear before the pass stays (the chip then does not load the old picture).
