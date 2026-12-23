@@ -27,7 +27,7 @@ const SPECS = [
   { name: 'H2west', prog: 1, from: 8, fx: 140, fy: 80, dir: R, room: 5, pick: () => true, win: 4 },        // the same guard from the west door: walked in from L1's east door, onto the shelf, then down the shaft
   { name: 'L4unsafeDoor', prog: 1, from: 9, fx: 6, room: 10, pick: (e) => e.x < 60, glide: true, doorOnly: true },      // the same walk-in, the unsafe (west) stack's guard
   { name: 'L4safe', prog: 1, start: [10, 84, 80], room: 10, pick: (e) => e.x > 80 },      // Romi on the safe stack's top at the landing band (x 68..92)
-  { name: 'L4unsafe', prog: 1, start: [10, 34, 80], room: 10, pick: (e) => e.x < 60, leave: true },      // the unsafe stack: Romi on its top at the landing band (x 27..39), 8..15 px from its guard
+  { name: 'L4unsafe', prog: 1, start: [10, 50, 80], room: 10, pick: (e) => e.x < 60, leave: true },      // the unsafe stack: Romi on its top at the landing band (x 27..39), 8..15 px from its guard
 ];
 // walk LEFT from (from, fx) until the room is `room`
 function enter(X, spec) {
@@ -120,7 +120,7 @@ function runOne(X, spec, gen, ticks) {
     if (spec.glide && (S.slot(1) & 15) !== ab0) won = true;
     if (s.mode !== 1 || s.room !== spec.room) break;
     if (s.hp < prev.hp) hurt++;
-    if (S.slot(4) !== sec0 && hurt === 0 && !secretUnhurt) secretUnhurt = 1;      // the room's secret taken with no heart lost
+    if ((S.slot(4) & ~8) !== (sec0 & ~8) && hurt === 0 && !secretUnhurt) secretUnhurt = 1;      // heart 3 (bit 3) is not counted: it is the L4 west stack's prize past its guard (user option A, 2026-12), taken at a risk by design; motes, chalk and the other hearts still are      // the room's secret taken with no heart lost
     if (s['e' + gi + 'k'] === 7 && s['e' + gi + 'z'] === 2 && prev['e' + gi + 'z'] !== 2) {      // a thrust starts: it must be aimed at Romi (a hop over it is met by a turn)
       thrusts++;
       const dxr = (s.x / 256 + 3) - (s['e' + gi + 'x'] + 5);

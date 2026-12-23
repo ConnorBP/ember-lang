@@ -76,7 +76,7 @@ const HUB_ENTS: i64[190] = [
     5, EK_ARCH, 15, 7, 2,
     5, EK_MOTE, 18, 9, 6,               // starmote 6 on the Gallery balcony, east of the Glasskey door (Flutter)
     6, EK_POT, 5, 14, 9703424,          // asleep while Romi stands in the west doorway (x < 16) or the east one (x >= 148: 9703424 = 148 * 65536 + 4096)
-    6, EK_POT, 18, 14, 9703448,         // east of the arch, behind a walker to it; asleep in the west doorway (x < 16) and in the east one (x >= 148: 9703448 = 148 * 65536 + 4120)
+    6, EK_POT, 18, 14, 4198464,         // east of the arch: rests 78 ticks, then hops only at a Romi who is still west of x 64 (it sleeps from x 64 on, and west of x 16); 4198464 = 64 * 65536 + 16 * 256 + 64. Since the kit opened the east doorway it is free to hop (the east wall used to box it in), and it must not meet the walk to the arch or the door reward
     6, EK_ARCH, 16, 12, 1,              // the Banner Hall door, locked until the key
     6, EK_MOTE, 3, 1, 3,
     6, EK_HEART, 16, 14, 2,             // dew heart 2, the door's reward (hidden until the door opens)

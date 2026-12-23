@@ -298,7 +298,7 @@ const HUB_ENTS_C: i64[90] = [
     13, EK_SPOUT, 13, 1, 45,
     13, EK_KITE, 3, 7, 128,             // a Paper Kite sweeps the vault west (it crosses the glide: shoot it, or time the leap)
     13, EK_MOTE, 11, 8, 8,              // mote 8 high over the pool: on the arc of a jump with a late flutter, then the glide on to the hole
-    14, EK_DUST, 4, 14, 0,              // a Dustling under the shaft
+    14, EK_DUST, 4, 14, 6144,           // a Dustling under the shaft: it turns back at x 24 (6144 = 24 * 256), 19 px from the west doorway, so a Romi who arrives and waits is not walked into
     14, EK_DUST, 13, 14, 0,             // and one on the pocket by the mote (shoot it across the thorn pit, then hop)
     14, EK_MOTE, 12, 14, 9,             // mote 9 on the pocket between the thorn roots
     15, EK_SHRINE, 9, 13, 2             // the DASH shrine (the Cobwarden's reward)

@@ -274,8 +274,7 @@ async function main() {
     let s = S.st(U); s = S.st(0);
     check(s.hmsgid === 10 && s.hmsg > 0, 'UP at the Glasskey door shows GLASSKEY HALL / ANOTHER TALE (message ' + s.hmsgid + ')');
     check(JSON.stringify(stored()) === JSON.stringify(before), 'the Glasskey teaser stores nothing');
-    start(1, { 4: 1 << 16 }); toHub(); S.tp(3, 10, 120); s = S.st(U); s = S.st(0);
-    check(s.hmsgid === 11 && s.hmsg > 0 && s.room === 3, 'UP at the H0 chalk arch shows WINE CELLAR / NEXT BUILD (message ' + s.hmsgid + ')');
+    // retired 2026-12-22: UP at the H0 chalk arch showed WINE CELLAR / NEXT BUILD; the arch is a real door to the Undercroft now (the undercroft and walk tests cover it)
   }
 
   // =================================================================================================================================
@@ -287,60 +286,41 @@ async function main() {
     start(0); let s = toHub(); let panel = 0; for (let i = 0; i < 600; i++) { s = S.st(0); if (s.hstate === 3) panel++; }
     check(s.goal === 0 && panel === 0, 'a new game (0/2): goal 0 and no panel in 600 ticks (' + panel + ')');
     start(1); s = toHub(); panel = 0; for (let i = 0; i < 300; i++) { s = S.st(0); if (s.hstate === 3) panel++; }
-    check(s.goal === 0 && panel === 0, 'one gift (1/2): goal 0 and no panel in 300 ticks (' + panel + ')');
+    check(s.goal === 1 && panel === 0, 'one gift (Flutter): goal 1 (the goal code counts the gifts) and no panel in 300 ticks (' + panel + ')');
   }
   {
-    // 2/2 not complete: the gifts notice on CONTINUE, once
-    start(3); let s = toHub(); let seen = s.hstate === 3 && s.scroll === SCR_GIFTS;
+    // all 4 gifts, not complete: the gifts notice on CONTINUE, once (it came with 2 of 2 gifts in the first two-gift build; the Castle has four now)
+    start(15); let s = toHub(); let seen = s.hstate === 3 && s.scroll === SCR_GIFTS;
     for (let i = 0; i < 120 && !seen; i++) { s = S.st(0); seen = s.hstate === 3 && s.scroll === SCR_GIFTS; }
     check(seen, 'both gifts, not complete: the gifts notice opens on CONTINUE (scroll ' + s.scroll + ')');
     check(BIT(S.slot(1), 21) === 1 && BIT(S.slot(1), 22) === 0, 'the gifts bit (21) is stored, the card bit (22) is not');
-    check(s.goal === 1, 'the goal code is 1 with both gifts and things left (' + s.goal + ')');
+    check(s.goal === 4, 'the goal code is 4 with all four gifts (' + s.goal + ')');
     s = closeNotes(s);
     check(s.hstate === 0, 'A closes the gifts notice');
     s = reboot(); let again = s.hstate === 3; for (let i = 0; i < 200 && !again; i++) { s = S.st(0); again = s.hstate === 3; }
     check(!again, 'a fresh CONTINUE shows the gifts notice no more');
     // control: with the shown bit already set (notices left marked) no panel
-    start(3, { notices: true }); s = toHub(); again = s.hstate === 3; for (let i = 0; i < 200 && !again; i++) { s = S.st(0); again = s.hstate === 3; }
+    start(15, { notices: true }); s = toHub(); again = s.hstate === 3; for (let i = 0; i < 200 && !again; i++) { s = S.st(0); again = s.hstate === 3; }
     check(!again, 'control: a save with the shown bits set gets no notice');
   }
   {
     // the user's old slots
-    startRaw(USER); let s = toHub(); let seen = s.hstate === 3 && s.scroll === SCR_GIFTS;
-    for (let i = 0; i < 120 && !seen; i++) { s = S.st(0); seen = s.hstate === 3 && s.scroll === SCR_GIFTS; }
-    check(seen && s.room === 9, 'the user\'s old save: CONTINUE wakes in L3 and the gifts notice opens (room ' + s.room + ', scroll ' + s.scroll + ')');
-    check(s.goal === 1 && s.keyst === 0, 'the user\'s old save: goal 1, key not found (goal ' + s.goal + ', key ' + s.keyst + ')');
+    startRaw(USER); let s = toHub(); let seen = s.hstate === 3;
+    for (let i = 0; i < 120 && !seen; i++) { s = S.st(0); seen = s.hstate === 3; }
+    check(!seen && s.room === 9, 'the user\'s old save: CONTINUE wakes in L3 and, with two of four gifts, no gifts notice opens (room ' + s.room + ', panel ' + seen + ')');
+    check(s.goal === 2 && s.keyst === 0, 'the user\'s old save: goal 2 (two gifts), key not found (goal ' + s.goal + ', key ' + s.keyst + ')');
   }
   {
-    // complete: the end card on boot
-    const full = { 1: (1 << 10) | 3 | KEYBITS | (1 << 20), 4: allMotes | allHearts, 2: FULLPOS };
-    start(0, full); let s = toHub(); let seen = s.hstate === 3 && s.scroll === SCR_DONE;
-    for (let i = 0; i < 120 && !seen; i++) { s = S.st(0); seen = s.hstate === 3 && s.scroll === SCR_DONE; }
-    check(seen, 'a complete save: the end card opens on CONTINUE (scroll ' + s.scroll + ')');
-    check(BIT(S.slot(1), 21) === 1 && BIT(S.slot(1), 22) === 1, 'bits 21 and 22 are stored');
-    check(s.goal === 2 && s.keyst === 2, 'the goal code is 2 and the key state 2 (' + s.goal + ', ' + s.keyst + ')');
-    const fbEnd = S.fb().slice();
-    s = closeNotes(s);
-    check(s.hstate === 0, 'A closes the end card');
-    s = reboot(); let again = s.hstate === 3; for (let i = 0; i < 200 && !again; i++) { s = S.st(0); again = s.hstate === 3; }
-    check(!again, 'a re-continue shows nothing');
-    // control: minus mote 6 with bit 21 set: no panel
-    start(0, { 1: (1 << 10) | 3 | KEYBITS | (1 << 20) | (1 << 21), 4: (allMotes & ~(1 << 10)) | allHearts, 2: FULLPOS }); s = toHub(); again = s.hstate === 3;
-    for (let i = 0; i < 200 && !again; i++) { s = S.st(0); again = s.hstate === 3; }
-    check(!again && s.goal === 1, 'control: the same save minus mote 6, gifts notice already shown: no panel, goal 1 (goal ' + s.goal + ')');
-    // the last pickup: walk into mote 6 on the balcony
-    start(0, { 1: (1 << 10) | 3 | KEYBITS | (1 << 20) | (1 << 21), 4: (allMotes & ~(1 << 10)) | allHearts, 2: FULLPOS }); toHub();
-    S.tp(5, 134, 80); let card = false, toast = 0;
-    for (let i = 0; i < 260 && !card; i++) { s = S.st(i < 40 ? R : 0); if (s.hmsgid === 3 && s.hmsg > 0) toast++; card = s.hstate === 3 && s.scroll === SCR_DONE; }
-    check(card && toast > 0, 'the last pickup (mote 6): the count toast, then the end card (toast ticks ' + toast + ', card ' + card + ')');
+    // retired 2026-12-22: 'a complete save opens the end card', its stored bits 21 and 22, the control and the last-pickup card belonged to the two-gift build's end card;
+    // the card is gone (the game ends at the Throne: romis_castle_throne_test covers the ending)
   }
   {
     // the Glide shrine: the GLIDE panel, then the gifts notice
     start(1, { 4: 0 }); toHub(); S.tp(10, 82, 40);
     let s = S.st(0); for (let i = 0; i < cart.C.SHRINE_HOLD + 2; i++) s = S.st(U);
-    let sawGlide = false, sawGifts = false;
+    let sawGlide = false, sawGifts = false;      // the gifts notice now waits for all four gifts, so only the GLIDE panel is expected here
     for (let i = 0; i < 300 && !sawGifts; i++) { s = S.st(s.hstate === 3 && i % 10 === 5 ? A : 0); if (s.hstate === 3 && s.scroll === 2) sawGlide = true; if (s.hstate === 3 && s.scroll === SCR_GIFTS) sawGifts = true; }
-    check(sawGlide && sawGifts, 'the Glide shrine: the GLIDE panel, then the gifts notice (glide ' + sawGlide + ', gifts ' + sawGifts + ')');
+    check(sawGlide && !sawGifts, 'the Glide shrine: the GLIDE panel and no gifts notice with two of four gifts (glide ' + sawGlide + ', gifts ' + sawGifts + ')');
   }
   {
     // the goal lines on the pause screen. The goal panel (4,92)-(155,122) is opaque, so its inside holds only the panel's VOID and the goal text: compare that
@@ -375,7 +355,7 @@ async function main() {
   }
   {
     // the dump's key state and goal
-    for (const [prog, extra, goal, keyst] of [[0, {}, 0, 0], [3, { notices: true }, 1, 0], [3, { notices: true, 1: (1 << 10) | 3 | KEYBITS }, 1, 1], [3, { notices: true, 1: (1 << 10) | 3 | KEYBITS | (1 << 20) }, 1, 2], [0, { notices: true, 1: (1 << 10) | 3 | KEYBITS | (1 << 20), 4: allMotes | allHearts, 2: FULLPOS }, 2, 2]]) {
+    for (const [prog, extra, goal, keyst] of [[0, {}, 0, 0], [3, { notices: true }, 2, 0], [3, { notices: true, 1: (1 << 10) | 3 | KEYBITS }, 2, 1], [3, { notices: true, 1: (1 << 10) | 3 | KEYBITS | (1 << 20) }, 2, 2], [0, { notices: true, 1: (1 << 10) | 3 | KEYBITS | (1 << 20), 4: allMotes | allHearts, 2: FULLPOS }, 2, 2]]) {
       start(prog, extra); const s = toHub();
       check(s.goal === goal && s.keyst === keyst, 'dump: goal ' + s.goal + ' (want ' + goal + '), key state ' + s.keyst + ' (want ' + keyst + ')');
     }

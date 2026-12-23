@@ -7,8 +7,9 @@ const { Model, L, R, U, A, B, D } = require('./hub_model.cjs');
 
 const HOLDS = [-2, -1, 0, 3, 6, 9, 12, 16, 22, 30, 999];
 const RUNUPS = [1, 6, 12, 20];   // the tick of the jump press: the run-up before it (a run along the floor line keeps its speed into the leap)
-const ROOM_NAMES = ['G0', 'G1', 'G2', 'H0', 'H1', 'H2', 'H3', 'B2', 'L1', 'L3', 'L4'];
-const ALL_ROOMS = ROOM_NAMES.concat(['U2', 'U1', 'U3', 'U6', 'U5', 'R3', 'R2', 'R1', 'D2', 'F1', 'F2']);      // the whole castle (opts.all): the walk test
+// the rooms of the cart, in room-table order, read from its source (hub_model.loadCart): the world is the whole castle, so no exit leads out of it
+const ROOM_NAMES = require('./hub_model.cjs').loadCart(require('path').resolve(__dirname, '..', '..', '..')).order;
+const ALL_ROOMS = ROOM_NAMES;
 
 class World {
   // cart: loadCart result; exits: HUB_EXITS parsed (room*4+d -> room or -1)
@@ -168,13 +169,13 @@ class World {
   }
   // the rooms on a shortest exit path (or within two hops of one) from room r0 to any room holding a node that satisfies goal: a plan searches only these first
   corridor(r0, goal, slack) {
-    const ex = this.exits, dist = (src) => { const d = new Array(11).fill(99); d[src] = 0; const q = [src]; for (let i = 0; i < q.length; i++) for (let k = 0; k < 4; k++) { const t = ex[q[i] * 4 + k]; if (t >= 0 && d[t] === 99) { d[t] = d[q[i]] + 1; q.push(t); } } return d; };
-    const goalRooms = []; for (let r = 0; r < 11; r++) if (this.nodes(r).some(goal)) goalRooms.push(r);
+    const ex = this.exits, dist = (src) => { const d = new Array(ex.length / 4).fill(99); d[src] = 0; const q = [src]; for (let i = 0; i < q.length; i++) for (let k = 0; k < 4; k++) { const t = ex[q[i] * 4 + k]; if (t >= 0 && d[t] === 99) { d[t] = d[q[i]] + 1; q.push(t); } } return d; };
+    const goalRooms = []; for (let r = 0; r < ex.length / 4; r++) if (this.nodes(r).some(goal)) goalRooms.push(r);
     if (!goalRooms.length) return null;
     const dS = dist(r0), best = Math.min(...goalRooms.map((g) => dS[g]));
     const dGs = goalRooms.map((g) => dist(g));
     const out = new Set();
-    for (let r = 0; r < 11; r++) if (dGs.some((dg) => dS[r] + dg[r] <= best + (slack || 0))) out.add(r);
+    for (let r = 0; r < ex.length / 4; r++) if (dGs.some((dg) => dS[r] + dg[r] <= best + (slack || 0))) out.add(r);
     return out;
   }
   pathTo(seen, goalKey) {

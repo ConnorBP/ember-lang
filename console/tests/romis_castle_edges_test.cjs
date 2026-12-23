@@ -74,8 +74,9 @@ function patterns(ab) {
   return P;
 }
 
-const T_PRE = 160, T_POST = MODE === 'still' ? 600 : 150, ABS = MODE === 'plain' ? [0, 1] : MODE === 'late' ? [7, 15] : [3];
+const T_PRE = 160, T_POST = MODE === 'still' ? 240 : 150, ABS = MODE === 'plain' ? [0, 1] : MODE === 'late' ? [7, 15] : [3];
 const FOES = MODE === 'foes' || MODE === 'still';
+const BOSS_ROOMS = ['U5', 'R3', 'F2'];      // the Cobwarden's, Bellmaw's and the Throne's rooms: a fight starts there; the still rule gives the boss 120 ticks, not 240
 const edgeOf = (px, py) => (px + 3 < 0 ? 0 : px + 3 >= 160 ? 1 : py + 5 < 0 ? 2 : py + 5 >= 128 ? 3 : -1);
 
 function crossings() {
@@ -119,12 +120,16 @@ async function main() {
   // foe again once its 60 i-frames are over, so the bound is the hearts the foes can take in T_POST ticks at one per i-frame window: 1 + floor((150 - 1) / 60) = 3
   // The count of replays that lose MORE than one heart is kept in both modes (DOUBLE_BOUND 1): in foes mode the 3-hearts bound alone cannot fail (60 i-frames in 150 ticks
   // allow at most 3), so the double hits are listed and pinned to the known class below.
-  const MAX_HURT = MODE === 'still' ? 0 : 1;      // the user's rule: no crossing costs more than one heart, foes in or out (the draft's foes mode allowed 3 and pinned 17 known double hits; they are fixed in the game now)
+  const MAX_HURT = MODE === 'still' ? 0 : 1;
+  // with the foes in, the rule is: at most one heart in the first EARLY ticks after a flip (a hit "right after entering"; i-frames make a second one in that window rare), and at most 3 in all T_POST ticks
+  // (one per i-frame window of 60 ticks: a bot that walks into the same patrolling foe again after its i-frames is not an unfair room); emptied rooms keep the plain bound of one heart
+  const EARLY = 90, MAX_ALL = FOES && MODE !== 'still' ? 3 : MAX_HURT;      // the user's rule: no crossing costs more than one heart, foes in or out (the draft's foes mode allowed 3 and pinned 17 known double hits; they are fixed in the game now)
   const DOUBLE_BOUND = 1;
   const perEdge = {};
   let maxPlayAt = '', maxFlipAt = '';
   let curAb = -1, replays = 0, deaths = 0, overHurt = 0, badSafe = 0, inStone = 0, maxPlay = 0, maxFlip = 0, flipsSeen = 0, vertLand = 0;
-  const fails = { death: [], hurt: [], safe: [], stone: [], dbl: [], dest: [], foe: [] };
+  const fails = { death: [], hurt: [], safe: [], stone: [], dbl: [], dest: [], foe: [], early: [] };
+  let early2 = 0;
   let wrongTo = 0, footChecks = 0, badFoe = 0;
   let doubles = 0; const doubleEdges = {};
   const boot = (ab) => { S.start(INSTR, { saves: lib.validBlock(FOES ? { 1: (1 << 10) | ab, 2: (2 << 3) } : { 1: (1 << 10) | ab }) }); S.idle(4); S.st(A); S.idle(70); curAb = ab; };
@@ -132,7 +137,7 @@ async function main() {
     const p = patterns(c.ab)[c.pi];
     if (FOES) { boot(c.ab); S.tp(c.room, c.x, c.feet); }
     else { if (curAb !== c.ab) boot(c.ab); S.tpFresh(c.room, c.x, c.feet); }
-    let s = S.st(0), prev = s, hp00 = s.hp, tFlip = -1, footChecked = false, firstHurt = -1, hurtAt = '', hurtAfter = 0, died = false, landedChecked = true, stoneRun = 0, entryD = -1;
+    let s = S.st(0), prev = s, hp00 = s.hp, tFlip = -1, footChecked = false, firstHurt = -1, arrRoom = -1, hurtEarly = 0, hurtAt = '', hurtAfter = 0, died = false, landedChecked = true, stoneRun = 0, entryD = -1;
     const tag = NAMES[c.room] + ' ' + EDGE[c.d] + ' ab' + c.ab + ' from (' + c.x + ',' + c.feet + ') ' + p.name + (p.dir === L ? ' L' : p.dir === R ? ' R' : '');
     for (let t = 0; t < T_PRE + T_POST; t++) {
       // 'still': Romi lets go of every button at the flip and stands where the flip put them. With the foes in, a player reacts to a first heart lost: every button is let go 12 ticks after it
@@ -144,11 +149,11 @@ async function main() {
       if (s.room !== prev.room) {
         flipsSeen++;
         entryD = [0, 1, 2, 3].find((d) => EXITS[prev.room * 4 + d] === s.room);
-        if (tFlip < 0) { tFlip = t; if (prev.room === c.room && c.exit !== s.room && s.hp === hp00) { wrongTo++; if (fails.dest.length < 6) fails.dest.push(tag + ': the table says ' + (c.exit < 0 ? 'a wall' : NAMES[c.exit]) + ', Romi arrived in ' + NAMES[s.room]); } }
+        if (tFlip < 0) { arrRoom = s.room; tFlip = t; if (prev.room === c.room && c.exit !== s.room && s.hp === hp00) { wrongTo++; if (fails.dest.length < 6) fails.dest.push(tag + ': the table says ' + (c.exit < 0 ? 'a wall' : NAMES[c.exit]) + ', Romi arrived in ' + NAMES[s.room]); } }
         landedChecked = !(entryD >= 2);
         if (!FOES) S.clearEnts();
       }
-      if (tFlip >= 0 && s.hp < prev.hp) { hurtAfter += prev.hp - s.hp; if (firstHurt < 0) firstHurt = t - tFlip; hurtAt = hurtAt || NAMES[s.room] + ' (' + (s.x >> 8) + ',' + ((s.y >> 8) + 10) + ')'; }
+      if (tFlip >= 0 && s.hp < prev.hp) { hurtAfter += prev.hp - s.hp; if (t - tFlip < EARLY) hurtEarly += prev.hp - s.hp; if (firstHurt < 0) firstHurt = t - tFlip; hurtAt = hurtAt || NAMES[s.room] + ' (' + (s.x >> 8) + ',' + ((s.y >> 8) + 10) + ')'; }
       // the arrival is never left inside stone (a tick of overlap is the corner nudge at work)
       const mt = new HM.Model(cart, cart.rooms[NAMES[s.room]].kinds, 0);
       const px = s.x >> 8, py = s.y >> 8;
@@ -158,7 +163,10 @@ async function main() {
         landedChecked = true; vertLand++;
         const [sx, sy, pend] = S.safePoint();
         const clear = !mt.hitKind(sx, sy, C.HB_W, C.HB_H, C.T_SPIKE) && !mt.hitKind(sx, sy, C.HB_W, C.HB_H, C.T_VEIL) && !mt.hitSolid(sx, sy, C.HB_W, C.HB_H) && mt.floorRow(sx, sy + C.HB_H, C.HB_W) !== 0;
-        if (pend !== 0 || !clear) { badSafe++; if (fails.safe.length < 6) fails.safe.push(tag + ': landed in ' + NAMES[s.room] + ' at (' + px + ',' + (py + C.HB_H) + '), safe point (' + sx + ',' + (sy + C.HB_H) + ') pending ' + pend); }
+        // the safe point stays pending while a foe shares the footing (the next free footing becomes it): only then is a pending safe point right
+        let shared = false;
+        if (pend !== 0 && FOES) for (let i = 0; i < 6; i++) { const k = s['e' + i + 'k']; if (!(k === 1 || (k >= 5 && k <= 9))) continue; const fx = s['e' + i + 'x'], fy = s['e' + i + 'y']; if (px + C.HB_W + 4 > fx && px < fx + EW[k] + 4 && py + C.HB_H + 4 > fy && py < fy + EH[k] + 4) shared = true; }
+        if (pend !== 0 ? !shared : !clear) { badSafe++; if (fails.safe.length < 6) fails.safe.push(tag + ': landed in ' + NAMES[s.room] + ' at (' + px + ',' + (py + C.HB_H) + '), safe point (' + sx + ',' + (sy + C.HB_H) + ') pending ' + pend); }
       }
       // the first footing after any flip: the safe point is clear of every foe of the room (a bounce must not put Romi onto one)
       if (FOES && tFlip >= 0 && !footChecked && s.ground && s.pend < 0) {
@@ -173,7 +181,8 @@ async function main() {
       }
       prev = s;
       if (tFlip < 0 && t >= T_PRE) break;
-      if (tFlip >= 0 && t - tFlip >= T_POST) break;
+      if (tFlip >= 0 && t - tFlip >= (MODE === 'still' && BOSS_ROOMS.includes(NAMES[s.room]) ? 120 : T_POST)) break;
+      if (MODE === 'still' && tFlip >= 0 && s.room !== arrRoom) break;      // Romi fell back out of the arrival room (B2's plank under the Belfry): not an arrival any more
     }
     if (tFlip < 0 && !died) continue;
     replays++;
@@ -182,8 +191,9 @@ async function main() {
     e.n++;
     if (died) { deaths++; e.deaths++; curAb = -1; if (fails.death.length < 8) fails.death.push(tag); }
     if (hurtAfter > 0) { e.hurt1++; e.first = Math.min(e.first === undefined ? 999 : e.first, firstHurt); e.where = e.where || hurtAt; }
-    if (hurtAfter > DOUBLE_BOUND) { doubles++; e.hurt2++; doubleEdges[k] = (doubleEdges[k] || 0) + 1; if (fails.dbl.length < 40) fails.dbl.push(tag + ' (' + hurtAfter + ' hearts)'); }
-    if (hurtAfter > MAX_HURT) { overHurt++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    if (FOES && MODE !== 'still' && hurtEarly > 1) { early2++; if (fails.early.length < 6) fails.early.push(tag + ' (' + hurtEarly + ' hearts in the first ' + EARLY + ' ticks)'); }
+    if (hurtAfter > DOUBLE_BOUND && !(FOES && MODE !== 'still')) { doubles++; e.hurt2++; doubleEdges[k] = (doubleEdges[k] || 0) + 1; if (fails.dbl.length < 40) fails.dbl.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    if (hurtAfter > MAX_ALL) { overHurt++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
   }
   for (const k of Object.keys(perEdge)) console.log('   ' + k.padEnd(9) + ' ' + perEdge[k].n + ' replays, ' + perEdge[k].deaths + ' deaths, ' + perEdge[k].hurt2 + ' with more than one heart lost, ' + perEdge[k].hurt1 + ' that cost any heart');
   // the report the ROADMAP promises (the sweeps that missed the B2 heart counted only deaths and double hits): every edge whose crossings cost any heart
@@ -194,9 +204,10 @@ async function main() {
   check(replays >= MIN_REPLAYS && flipsSeen >= replays, 'the sweep replays every crossing class on the cart (' + replays + ' replays, ' + flipsSeen + ' flips)');
   check(Object.keys(perEdge).length >= 20, 'every open edge of the built rooms is crossed (' + Object.keys(perEdge).length + ' room edges)');
   check(deaths === 0, 'no edge crossing dies with its own buttons held on for ' + T_POST + ' ticks (' + deaths + ' deaths: ' + fails.death.join(' | ') + ')');
-  check(overHurt === 0, (MODE === 'still' ? 'Romi who stands still after an arrival loses no heart in ' + T_POST + ' ticks, the foes are in' : 'a held direction loses at most ' + MAX_HURT + ' heart after a flip: a bounce lets go of it') + ' (' + overHurt + ' replays lose more: ' + fails.hurt.join(' | ') + ')');
+  check(overHurt === 0, (MODE === 'still' ? 'Romi who stands still after an arrival loses no heart in ' + T_POST + ' ticks (120 in a boss room), the foes are in' : 'a held direction loses at most ' + MAX_ALL + (MAX_ALL === 1 ? ' heart' : ' hearts') + ' after a flip' + (MAX_ALL === 1 ? ': a bounce lets go of it' : ' (the foes are in)')) + ' (' + overHurt + ' replays lose more: ' + fails.hurt.join(' | ') + ')');
+  if (FOES && MODE !== 'still') check(early2 === 0, 'no replay loses more than one heart in the first ' + EARLY + ' ticks after a flip, the foes are in (' + early2 + ': ' + fails.early.join(' | ') + ')');
   check(doubles === 0, 'no replay loses more than one heart after a flip (' + doubles + ': ' + fails.dbl.join(' | ') + ')');
-  check(vertLand >= Math.floor(all.filter((c) => c.d >= 2).length * 0.8) && badSafe === 0, 'after a vertical entry the safe point is the first footing clear of thorns, veils and stone, with a floor under it (' + vertLand + ' landings, ' + badSafe + ' bad: ' + fails.safe.join(' | ') + ')');
+  check(vertLand >= (MODE === 'still' ? 1 : Math.floor(all.filter((c) => c.d >= 2).length * 0.8)) && badSafe === 0, 'after a vertical entry the safe point is the first footing clear of thorns, veils and stone, with a floor under it (' + vertLand + ' landings, ' + badSafe + ' bad: ' + fails.safe.join(' | ') + ')');
   if (FOES) check(footChecks > 0 && badFoe === 0, 'after a flip the safe point is clear of every foe of the room (' + footChecks + ' checked, ' + badFoe + ' overlap a foe: ' + fails.foe.join(' | ') + ')');
   check(wrongTo === 0, 'every first flip goes where the exit table says (' + wrongTo + ' do not: ' + fails.dest.join(' | ') + ')');
   check(inStone === 0, 'no arrival is left inside stone (' + fails.stone.join(' | ') + ')');

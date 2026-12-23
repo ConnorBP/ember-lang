@@ -25,7 +25,7 @@ const lib = require(path.join(BOTS, 'lib.cjs'));
 const { R, U } = lib;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
 const withOp13 = (src) => lib.instrument(src).replace('    } else if (op == 12) {', '    } else if (op == 13) {\n        g_hub_hp = load(55);\n        tracen(g_hub_hp);\n    } else if (op == 12) {');
-const POT1 = '    6, EK_POT, 5, 14, 4096,', POT2 = '    6, EK_POT, 18, 14, 4120,';
+const POT1 = '    6, EK_POT, 5, 14, 9703424,', POT2 = '    6, EK_POT, 18, 14, 4198464,';      // pot 1: 148 * 65536 + 4096 (asleep west of x 16 and from x 148); pot 2: 64 * 65536 + 4096 + 64 (rests 78 ticks, asleep west of x 16 and from x 64 on)
 if (!bundle.includes(POT1) || !bundle.includes(POT2)) throw new Error('the Rattlepot lines are not in the bundle');
 const OLD = bundle.replace(POT2, '    6, EK_POT, 14, 14, 24,');          // draft 3: the second pot at column 14
 const NOLIM = bundle.replace(POT1, '    6, EK_POT, 5, 14, 0,').replace(POT2, '    6, EK_POT, 18, 14, 24,');          // commit 14f4bfb: no limits
