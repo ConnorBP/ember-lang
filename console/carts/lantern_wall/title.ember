@@ -68,21 +68,19 @@ fn title_draw() {
     backlight(100);
     light(-1);
     camera(0, 0);
-    ui_backdrop();
+    // the night sky: the logo brings the lantern and the wall
+    cls(NIGHT);
+    ui_stars();
     light(100);
-    // Romi on the wing
-    let f: i64 = (g_t / 6) % 4;
-    spr(f == 3 ? 2 : (f == 1 ? 2 : f), 20 + (g_t / 3) % 120, 46 - ((g_t / 12) % 2) * 2, 0);
     if (g_scr == SC_HOW) { how_draw(); return; }
-    textscale(2);
-    ui_text_shadow_c("LANTERN WALL", 14, GLOW, EMBER);
-    textscale(1);
-    ui_text_c("A ROMI TALE", 34, AMBER);
+    // the hand-lettered logo (title_logo.ember)
+    title_logo_draw(2, 2, g_t);
+    if (g_sv_notice > 0) { ui_text_c("NEW SAVE", 63, FLAME); }
+    else { ui_text_c("A ROMI TALE", 63, AMBER); }
     if (g_scr == SC_OPTIONS) { options_draw(); }
     else if (g_scr == SC_ERASE) { erase_draw(); }
     else { menu_draw(); }
-    if (g_sv_notice > 0) { ui_text_c("NEW SAVE", 134, FLAME); }
-    lb_ui_draw_hint(1);
+    lb_ui_draw_hint(133);
 }
 
 fn menu_row_text(id: i64, y: i64, sel: bool) {
@@ -94,35 +92,35 @@ fn menu_row_text(id: i64, y: i64, sel: bool) {
 }
 
 fn menu_draw() {
-    ui_panel(34, 48, 92, 5 + title_rows() * 11, SLATE);
+    ui_panel(34, 72, 92, 5 + title_rows() * 11, SLATE);
     for (let mut i: i64 = 0; i < title_rows(); i += 1) {
-        menu_row_text(title_row_id(i), 53 + i * 11, i == g_title_row);
+        menu_row_text(title_row_id(i), 77 + i * 11, i == g_title_row);
     }
 }
 
 fn options_draw() {
-    ui_panel(24, 52, 112, 46, SLATE);
-    ui_text_c("OPTIONS", 56, GLOW);
+    ui_panel(24, 72, 112, 46, SLATE);
+    ui_text_c("OPTIONS", 76, GLOW);
     let sel0: bool = g_opt_row == 0;
     color(sel0 ? GLOW : FOG);
-    cursor(34, 70);
+    cursor(34, 90);
     text("MUSIC");
     for (let mut i: i64 = 0; i < 15; i += 1) {
         color(i < sv_volume() ? (sel0 ? AMBER : FOG) : DUSK);
-        rect(68 + i * 4, 70, 3, 5);
+        rect(68 + i * 4, 90, 3, 5);
     }
-    ui_menu_row("BACK", 84, g_opt_row == 1);
+    ui_menu_row("BACK", 104, g_opt_row == 1);
 }
 
 fn erase_draw() {
-    ui_panel(18, 52, 124, 50, FLAME);
-    ui_text_c("START A NEW GAME?", 57, FLAME);
-    ui_text_c("YOUR SAVED GAME IS ERASED.", 68, FROST);
+    ui_panel(18, 72, 124, 50, FLAME);
+    ui_text_c("START A NEW GAME?", 77, FLAME);
+    ui_text_c("YOUR SAVED GAME IS ERASED.", 88, FROST);
     color(g_erase_yes ? FLAME : FOG);
-    cursor(40, 84);
+    cursor(40, 104);
     if (g_erase_yes) { text(">YES"); } else { text(" YES"); }
     color(g_erase_yes ? FOG : GLOW);
-    cursor(90, 84);
+    cursor(90, 104);
     if (g_erase_yes) { text(" NO"); } else { text(">NO"); }
 }
 

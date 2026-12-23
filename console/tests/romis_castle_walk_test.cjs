@@ -120,6 +120,12 @@ const NAMES = RT.ALL_ROOMS;
     ok = T.stage('the cellar door leads to the Wine Cellar', ok && T.room() === 11);
     // the cellar: west, down the Cistern's floor gap, west to the Cobweb Hall and its Dash shrine
     Rn.noHunt = true;      // the Undercroft is walked, not hunted: the bot's hunt of the Wine Cellar's Rattlepot walks it into the floor gap
+    if (ok) {      // what a player does: the Rattlepot sleeps while Romi waits at the arch, so step west, face it and throw sparkles until it is gone (walking past it means a knock into the gap)
+      Rn.settle(40); Rn.walkTo(112);
+      for (let i = 0; i < 4; i++) Rn.step(L); Rn.step(0);
+      for (let k = 0; k < 10 && Rn.s.e1k !== 0; k++) { Rn.step(B); Rn.idle(24); }
+      ok = T.stage('the Rattlepot of the Wine Cellar breaks (hearts ' + Rn.s.hp + ')', Rn.s.e1k === 0 && Rn.s.hp > 0);
+    }
     ok = ok && T.go(node(15, 120, 120, 154), 120);
     if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls (' + fr.kinds.join(', ') + '; ' + fr.ticks + ' ticks, ' + fr.casts + ' casts, hearts ' + fr.hp + ', lost ' + fr.hurts + (fr.why ? ', ' + fr.why : '') + ')', fr.ok); Rn.idle(60); }
     ok = ok && T.go(node(15, 120, 60, 90), 120);

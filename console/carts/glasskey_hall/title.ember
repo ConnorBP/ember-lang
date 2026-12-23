@@ -76,19 +76,17 @@ fn title_menu_tick() {
 }
 
 fn title_menu_draw() {
-    ui_hall_backdrop(sv_has_progress() ? sv_ncleared() * 3 : 0);
-    textscale(2);
-    ui_text_shadow_c("GLASSKEY HALL", 12, GLOW, EMBER);
-    textscale(1);
+    // the sky and the floor pipes (the hall's window and moon are behind the logo's place, so they stay out of the title)
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    ui_floor_pipes(sv_has_progress() ? sv_ncleared() * 3 : 0);
+    // the hand-lettered logo (title_logo.ember)
+    title_logo_draw(2, 6, g_t);
     if (g_sv_notice > 0) {
-        ui_text_c("NEW SAVE", 30, AMBER);
+        ui_text_c("NEW SAVE", 68, AMBER);
     } else {
-        ui_text_c("A ROMI TALE", 30, FOG);
+        ui_text_c("A ROMI TALE", 68, FOG);
     }
-    spr(17, 14, 12, 0);
-    spr(17, 138, 12, 0);
-    ui_drift_keys();
-    spr((g_t / 14) % 2, 14, 56 + (g_t / 30) % 2 * 2, 0);
     let n: i64 = title_rows();
     ui_panel(40, 80, 80, 9 * n + 9, STEEL);
     for (let mut k: i64 = 0; k < n; k += 1) {

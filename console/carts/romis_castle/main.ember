@@ -27,6 +27,7 @@ import "romi_art.ember";
 import "audio.ember";
 // the title, wing select, options and the intro
 import "title.ember";
+import "title_logo.ember";
 // the Castle: tiles, rooms, physics, entities, drawing, the pause menu and the map
 import "hub_tiles.ember";
 // the layered style: zone banks, character tables, the layered draw

@@ -39,7 +39,7 @@ const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 350000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-23: 345,000 became 350,000 for the polish fixes (a wake column, the goal line); 330,000 became 345,000 for the look pass, which added 26 KB of art: seven decor banks, three mid walls, the Cobwarden's two steps; the bundle is about 336 KB, the 450 KB fuzz ceiling is unchanged) (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
+const CHECKPOINT_BYTES = 360000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-23: 350,000 became 360,000 for the title logo, 11.4 KB of generated sprite text in title_logo.ember; the bundle is about 357 KB) (2026-12-23: 345,000 became 350,000 for the polish fixes (a wake column, the goal line); 330,000 became 345,000 for the look pass, which added 26 KB of art: seven decor banks, three mid walls, the Cobwarden's two steps; the bundle is about 336 KB, the 450 KB fuzz ceiling is unchanged) (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 // the neighbours of each room (HUB_EXITS: room * 4 + d), to tell an edge flip from a hub entry in the room-change logs
 const FLIP_EXITS = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
@@ -161,10 +161,10 @@ section('2. lints');
   planted.forEach((src) => check(lintCode('x.ember', stripCode(src)).length > 0, 'the lints catch a planted violation: ' + JSON.stringify(src)));
   check(lintCode('k_x.ember', stripCode('fn f() {\n music_cue("a");\n}')).length > 0, 'the Glasskey lint catches a planted music_cue');
   check(lintCode('x.ember', stripCode('// a switch in a comment and "match" in a string\nfn f() {\n let s: u8[] = "frame()";\n save(SAV_BASE + 3, 1);\n}')).length === 0, 'comments and strings are stripped before the construct lints read the code');
-  // TIDE is Romi's: no sprite text outside romi_art.ember holds palette index f, and the constant stays in romi_art and the Romi helpers of ui
+  // TIDE is Romi's: no sprite text outside romi_art.ember (and the generated title_logo.ember, which draws Romi) holds palette index f, and the constant stays in romi_art and the Romi helpers of ui
   partNames.forEach((n) => {
     for (const m of parts[n].matchAll(/sprite\s*\(\s*r"""([\s\S]*?)"""/g)) {
-      if (n !== 'romi_art.ember') check(!/f/i.test(m[1].replace(/\s/g, '')), n + ': sprite text holds the TIDE index f');
+      if (n !== 'romi_art.ember' && n !== 'title_logo.ember') check(!/f/i.test(m[1].replace(/\s/g, '')), n + ': sprite text holds the TIDE index f');
     }
     if (n !== 'romi_art.ember' && n !== 'ui.ember' && n !== 'constants.ember') check(!/\bTIDE\b/.test(code[n]) && !/\bcolor\(\s*15\s*\)/.test(code[n]), n + ': no TIDE colour outside romi_art and the Romi helpers of ui');
   });
@@ -570,7 +570,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     // 1. NEW SAVE takes the subtitle's line: with the notice up the subtitle (FOG) is gone from its rows and AMBER glyphs are there
     S.start(INSTR, { saves: [[0, 0x524D4301], [1, 5], [31, 12345]] });
     S.st(0);
-    const band = [40, 30, 80, 9];
+    const band = [40, 61, 80, 9];
     const withNotice = { amber: px(band, [C.AMBER]), fog: px(band, [C.FOG]) };
     S.start(INSTR);
     S.st(0);
