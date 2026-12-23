@@ -745,7 +745,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
     // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
     static const bool draw_trace = std::getenv("EMBER_DRAW_TRACE") != nullptr;
-    struct DrawTrace { double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
+    struct DrawTrace { double tick = 0, tick_max = 0, frame_max = 0, vox_max = 0, render_max = 0; int ticks = 0; double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
     auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
     // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
     auto vox_gpu_frame = [&]() {
@@ -1194,7 +1194,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
             ec_set_pad_caps(input.pad_caps());
+            const double tk0 = draw_trace ? tnow() : 0.0;
             const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            if (draw_trace) { const double tk = tnow() - tk0; dtr.tick += tk; dtr.tick_max = std::max(dtr.tick_max, tk); ++dtr.ticks; }
             ember::linux_save::blob_host().poll();
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
             flush_console_log(opt.quiet);
@@ -1349,9 +1351,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
             if (draw_trace) {
                 dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
+                static double last_frame_t = 0; const double nowt = tnow();
+                if (last_frame_t > 0) dtr.frame_max = std::max(dtr.frame_max, nowt - last_frame_t);
+                last_frame_t = nowt;
+                // EMBER_DRAW_TRACE=2: a line every 15 frames, for the first 1500 frames of a cart (the dip after loading); the cart's tick, the picture's parts, the frame gap
+                static const bool fine = std::getenv("EMBER_DRAW_TRACE") && std::getenv("EMBER_DRAW_TRACE")[0] == '2';
+                static int fine_frames = 0;
+                if (fine && fine_frames < 1500 && dtr.frames >= 15) {
+                    const double n = double(dtr.frames);
+                    std::fprintf(stderr, "DRAWFINE f=%d tick=%.2f/%.2f vox_frame=%.2f render=%.2f model_draw=%.2f post=%.2f gap_max=%.1f upload_calls=%.1f upload_bytes=%.0f copy_ready=%d fused=%lld\n", fine_frames + dtr.frames,
+                                 dtr.ticks ? dtr.tick / dtr.ticks : 0.0, dtr.tick_max, dtr.vox / n, dtr.render / n, dtr.model / n, dtr.post / n, dtr.frame_max, double(dtr.up_calls) / n, double(dtr.up_bytes) / n, ec_vox_info(0) ? ec_vox_info(8) : -1, glp.sg.fused_frames());
+                    fine_frames += dtr.frames;
+                    dtr = DrawTrace();
+                }
                 if (dtr.frames >= 120) {
                     const double n = double(dtr.frames);
-                    std::fprintf(stderr, "DRAWTRACE shade_frame=%.2f (pre=%.2f vox_frame=%.2f render=%.2f post=%.2f [ec_framebuffer=%.2f model.draw=%.2f]) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame\n", dtr.shade / n, dtr.pre / n, dtr.vox / n, dtr.render / n, dtr.post / n, dtr.fbp / n, dtr.mdraw / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n);
+                    std::fprintf(stderr, "DRAWTRACE tick=%.2f/%.2f gap_max=%.1f shade_frame=%.2f (pre=%.2f vox_frame=%.2f render=%.2f post=%.2f [ec_framebuffer=%.2f model.draw=%.2f]) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame fused=%lld\n", dtr.ticks ? dtr.tick / dtr.ticks : 0.0, dtr.tick_max, dtr.frame_max, dtr.shade / n, dtr.pre / n, dtr.vox / n, dtr.render / n, dtr.post / n, dtr.fbp / n, dtr.mdraw / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n, glp.sg.fused_frames());
                     dtr = DrawTrace();
                 }
             }
