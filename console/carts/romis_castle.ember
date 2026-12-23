@@ -394,10 +394,10 @@ fn sv_clamp() {
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;
     v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
     v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
-    for (let mut i: i64 = SAV_WING_C; i <= SAV_WING_E; i += 1) { v[i] = v[i] & 0x7FFFFFFF; }
     v[SAV_WING_C] = v[SAV_WING_C] & 7;      // the toasts seen (POL_*)
-    v[SAV_WING_D] = v[SAV_WING_D] & 3;      // Bellmaw's cracks; three cracks are a win, which is bit 18 of the progress
-    if (v[SAV_WING_D] == 3 && ((v[SAV_PROGRESS] >> 18) & 1) == 0) { v[SAV_WING_D] = 2; }
+    let cr: i64 = v[SAV_WING_D] & 3;      // Bellmaw's cracks; three cracks are a win, which is bit 18 of the progress
+    v[SAV_WING_D] = (cr == 3 && ((v[SAV_PROGRESS] >> 18) & 1) == 0) ? 2 : cr;
+    v[SAV_WING_E] = v[SAV_WING_E] & 0x7FFFFFFF;
     sv_cap(v, SAV_TIME, TIME_CAP);
     sv_cap(v, SAV_FIN_BEST, TIME_CAP);
     for (let mut i: i64 = 0; i < 4; i += 1) {
@@ -6962,7 +6962,7 @@ fn hub_hazard_tick() {
     let y: i64 = hub_py();
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
     if (!bad && !g_hub_veil_wall && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
-    if (g_hub_veil_wall) { hub_veil_hint(x, y); }      // a veil that is still a wall says so (the first time: what opens it)
+    if (g_hub_veil_wall && (g_hub_room == 7 || g_hub_room == 14)) { hub_veil_hint(x, y); }      // a veil that is still a wall says so (the first time: what opens it); the Spire Stair's turret does it in its own hook
     if (g_hub_safe_pend && g_hub_ground && !bad) { hub_safe_land(x, y); }
     if (!bad) { return; }
     hub_hazard_hit();
@@ -7060,9 +7060,7 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
-    // the home kneel starts only from a fresh press of UP made on the ground, after UP was let go since a lesson (hub_polish.ember)
-    if (!in_held(UP)) { g_hub_home_arm = false; g_hub_home_lock = false; } else if (in_press(UP) && g_hub_ground && !g_hub_home_lock) { g_hub_home_arm = true; }
-    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; g_hub_home_lock = false; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
 }
@@ -7079,10 +7077,7 @@ fn hub_kneel_tick() {
         if (ek[i] != EK_SHRINE) { continue; }
         let enx: i64 = ex[i] >> 8;
         if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18) {
-            if (!hub_ability(ep[i])) {
-                g_hub_chan += 1;
-                if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
-            } else if (g_hub_home_arm) { hub_home_kneel(); }      // the gift is Romi's: the shrine is a way home (hub_polish.ember)
+            hub_kneel_at(ep[i]);      // teaches the gift, or (the gift is Romi's) the way home: hub_polish.ember
             return;
         }
     }
@@ -7144,8 +7139,7 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    g_hub_home_arm = false;      // the lesson's own UP must not carry Romi home, held on after the scroll or pressed again by the curtain
-    g_hub_home_lock = true;
+    g_hub_home_lock = true;      // the lesson's own UP, held on after the scroll or pressed again by the curtain, must not carry Romi home: UP must be let go first
     hub_sync();
     g_hub_chk = true;
     g_hub_scroll_save = true;
@@ -8478,7 +8472,6 @@ const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
-global g_hub_home_arm: bool = false;     // UP was pressed on the ground and is still held (a UP held through a lesson, a jump or a landing does not carry Romi home)
 
 fn pol_seen(b: i64) -> bool {
     return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
@@ -8487,6 +8480,15 @@ fn pol_seen(b: i64) -> bool {
 fn pol_mark(b: i64) {
     g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
     sv_commit();
+}
+
+// Romi kneels (UP held, still) at the shrine of ability a: the lesson (SHRINE_HOLD ticks), or, when the gift is already Romi's, the way home. Kept out of hub_kneel_tick so that
+// function's frame, which every kneeling tick pays, stays as small as it was.
+fn hub_kneel_at(a: i64) {
+    if (!hub_ability(a)) {
+        g_hub_chan += 1;
+        if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(a); }
+    } else if (g_hub_chan > 0 || (!g_hub_home_lock && in_press(UP))) { hub_home_kneel(); }
 }
 
 // Romi kneels (UP held, still) at a shrine whose gift is Romi's: SHRINE_HOLD ticks carry Romi to the Foyer lantern, hearts full

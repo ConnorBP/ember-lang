@@ -5,7 +5,6 @@ const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
 global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
-global g_hub_home_arm: bool = false;     // UP was pressed on the ground and is still held (a UP held through a lesson, a jump or a landing does not carry Romi home)
 
 fn pol_seen(b: i64) -> bool {
     return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
@@ -14,6 +13,15 @@ fn pol_seen(b: i64) -> bool {
 fn pol_mark(b: i64) {
     g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
     sv_commit();
+}
+
+// Romi kneels (UP held, still) at the shrine of ability a: the lesson (SHRINE_HOLD ticks), or, when the gift is already Romi's, the way home. Kept out of hub_kneel_tick so that
+// function's frame, which every kneeling tick pays, stays as small as it was.
+fn hub_kneel_at(a: i64) {
+    if (!hub_ability(a)) {
+        g_hub_chan += 1;
+        if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(a); }
+    } else if (g_hub_chan > 0 || (!g_hub_home_lock && in_press(UP))) { hub_home_kneel(); }
 }
 
 // Romi kneels (UP held, still) at a shrine whose gift is Romi's: SHRINE_HOLD ticks carry Romi to the Foyer lantern, hearts full

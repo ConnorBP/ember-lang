@@ -244,7 +244,7 @@ fn hub_hazard_tick() {
     let y: i64 = hub_py();
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
     if (!bad && !g_hub_veil_wall && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
-    if (g_hub_veil_wall) { hub_veil_hint(x, y); }      // a veil that is still a wall says so (the first time: what opens it)
+    if (g_hub_veil_wall && (g_hub_room == 7 || g_hub_room == 14)) { hub_veil_hint(x, y); }      // a veil that is still a wall says so (the first time: what opens it); the Spire Stair's turret does it in its own hook
     if (g_hub_safe_pend && g_hub_ground && !bad) { hub_safe_land(x, y); }
     if (!bad) { return; }
     hub_hazard_hit();
@@ -342,9 +342,7 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
-    // the home kneel starts only from a fresh press of UP made on the ground, after UP was let go since a lesson (hub_polish.ember)
-    if (!in_held(UP)) { g_hub_home_arm = false; g_hub_home_lock = false; } else if (in_press(UP) && g_hub_ground && !g_hub_home_lock) { g_hub_home_arm = true; }
-    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; g_hub_home_lock = false; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
 }
@@ -361,10 +359,7 @@ fn hub_kneel_tick() {
         if (ek[i] != EK_SHRINE) { continue; }
         let enx: i64 = ex[i] >> 8;
         if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18) {
-            if (!hub_ability(ep[i])) {
-                g_hub_chan += 1;
-                if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
-            } else if (g_hub_home_arm) { hub_home_kneel(); }      // the gift is Romi's: the shrine is a way home (hub_polish.ember)
+            hub_kneel_at(ep[i]);      // teaches the gift, or (the gift is Romi's) the way home: hub_polish.ember
             return;
         }
     }
@@ -426,8 +421,7 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    g_hub_home_arm = false;      // the lesson's own UP must not carry Romi home, held on after the scroll or pressed again by the curtain
-    g_hub_home_lock = true;
+    g_hub_home_lock = true;      // the lesson's own UP, held on after the scroll or pressed again by the curtain, must not carry Romi home: UP must be let go first
     hub_sync();
     g_hub_chk = true;
     g_hub_scroll_save = true;
