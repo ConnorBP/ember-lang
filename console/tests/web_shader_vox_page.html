@@ -37,6 +37,7 @@
       if (!load(src, ticks)) return null;
       const calls = EPS.frame(M, pipe, state);
       ok(!state.error, 'compiles: ' + state.error);
+      if (!gpuPic.told) { gpuPic.told = 1; const g = M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)); say('INFO the generated shader reads the map: u_vh ' + g.includes('u_vh') + ', u_vt ' + g.includes('u_vt') + ', fused main (u_fuse) ' + g.includes('u_fuse')); }
       const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
       pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
       const r = pipe.readBack();

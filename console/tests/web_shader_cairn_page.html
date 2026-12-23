@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_cairn_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// CAIRNLIGHT on the web host: the game's own land shader (day and night carts from tools/make_cairnlight_bench_carts.cjs, served as /gen/) drawn by
+// WebGL2 (web/console/shader.js) and by the core on the CPU after the same number of ticks, the pictures compared; then the page renderer's window,
+// the fused pass against the separate passes (R.setFuse), byte for byte. The window comparison is skipped (INFO) while the module has no fused main.
+(async function () {
+  const log = [];
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const cvs = document.createElement('canvas'); cvs.width = 160; cvs.height = 144; document.body.appendChild(cvs);
+    const gl = cvs.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const pipe = EPS.create(gl);
+    ok(!!pipe, 'EPS.create');
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    R.resize && R.resize(3, 1);
+    const wpx = 480, hpx = 432;
+    const grab = () => { const px = new Uint8Array(wpx * hpx * 4); R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null); R.gl.readPixels(0, 0, wpx, hpx, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px); return px; };
+    const diffw = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+    for (const name of ['cl_day_v40_full', 'cl_night_v40_full']) {
+      const src = await (await fetch('/gen/' + name + '.ember')).text();
+      const run = async (host) => {
+        const M = await createEmberConsole();
+        const bytes = new TextEncoder().encode(src), p = M._ec_src_buffer(bytes.length);
+        M.HEAPU8.set(bytes, p);
+        M._ec_shade_host(host);
+        const rc = M._ec_load(bytes.length, 1);
+        if (rc < 0) { say('FAIL load ' + name + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())); return null; }
+        for (let t = 0; t < 900; t++) M._ec_tick(0);
+        return M;
+      };
+      say('INFO ' + name + ': loading');
+      const Mc = await run(0), Mg = await run(1);
+      say('INFO ' + name + ': ran');
+      if (!Mc || !Mg) continue;
+      const fbOf = (M) => { const fp = M._ec_framebuffer(); return M.HEAPU8.slice(fp, fp + 23040); };
+      const cpu = fbOf(Mc);
+      const state = EPS.newState();
+      EPS.voxBudget = 1 << 30;
+      let r = null;
+      for (let k = 0; k < 8; k++) {                       // until a copy of the world is complete (the first frames only send it)
+        const calls = EPS.frame(Mg, pipe, state);
+        ok(!state.error, name + ' compiles: ' + state.error);
+        const lp = Mg._ec_light_plane();
+        pipe.render({ fb: fbOf(Mg), lp: Mg.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
+        if (Mg._ec_vox_info(8) === 1 && k >= 2) break;
+      }
+      r = pipe.readBack();
+      let n = 0; for (let i = 0; i < 23040; i++) if (r.idx[i] !== cpu[i] && cpu[i] < 16) n++;
+      let holes = 0; for (let i = 0; i < 23040; i++) if (cpu[i] >= 16) holes++;
+      const cols = new Set(r.idx);
+      say('CAIRN_WEB ' + name + ': gpu vs cpu picture ' + n + ' of 23040 pixels differ (cpu shader holes ' + holes + ', colours ' + cols.size + ', ready ' + Mg._ec_vox_info(8) + ')');
+      ok(Mg._ec_vox_info(8) === 1, name + ': a copy of the world became complete');
+      ok(cols.size >= 6, name + ': the picture shows land (' + cols.size + ' colours)');
+      ok(n * 1000 <= 23040 * 5, name + ': the GPU picture is the CPU picture (<= 0.5%, ' + n + ' differ)');
+      // the window, fused or not (the page renderer sets ec_shade_host itself)
+      const glsl = Mg.UTF8ToString(Mg._ec_shader_glsl(0), Mg._ec_shader_glsl_len(0));
+      const hasFuse = glsl.includes('u_fuse');
+      const dp = () => ({ level: Mg.HEAPU8[Mg._ec_display() + 1], plane: Mg.HEAPU8[Mg._ec_display() + 2] ? Mg.HEAPU8.subarray(Mg._ec_light_plane(), Mg._ec_light_plane() + 23040) : null });
+      const fbv = () => Mg.HEAPU8.subarray(Mg._ec_framebuffer(), Mg._ec_framebuffer() + 23040);
+      const pal = Mg.HEAPU8.slice(Mg._ec_palette_rgba(), Mg._ec_palette_rgba() + 64);
+      R.setPalette(pal);
+      const win = (fuse) => { R.setFuse(fuse); let w; for (let k = 0; k < 6; k++) { R.invalidate(); R.draw(fbv(), dp(), Mg); w = grab(); if (Mg._ec_vox_info(8) === 1 && k >= 2) break; } return w; };
+      const a = win(true), fa = R.shadeInfo().fused, ea = R.gl.getError();
+      const b = win(false), fb = R.shadeInfo().fused, eb = R.gl.getError();
+      const d = diffw(a, b);
+      say('CAIRN_WEB_WINDOW ' + name + ': fused=' + fa + ' separate_fused=' + fb + ' window_pixels_differing=' + d + ' of ' + wpx * hpx + ' glerr=' + ea + '/' + eb + ' has_fused_main=' + hasFuse);
+      ok(fb === false && ea === 0 && eb === 0, name + ': flags and GL errors');
+      if (hasFuse) { ok(fa === true, name + ': the frame was fused'); ok(d === 0, name + ': the fused window differs from the separate passes in ' + d + ' pixels'); }
+      else say('INFO ' + name + ': the module has no fused main yet');
+    }
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_cairn_page');
+  document.getElementById('log').textContent = log.join('\n');
+})();
+</script></body></html>
