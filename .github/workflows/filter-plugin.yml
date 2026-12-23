@@ -58,6 +58,11 @@ jobs:
           ./build/examples/filter_plugin/plugin_host build/VST3/Cinderbox.vst3 --out pics --scripts examples/filters \
             --golden examples/filter_plugin/params.golden --hash-file pics/hashes.txt --shots pics/tour --map 2>&1 | tee pics/host.log
           grep -E "^plugin_host:" pics/host.log
+      - name: Hearthbox's window pictures (its screen test draws every page and saves them)
+        shell: msys2 {0}
+        run: |
+          mkdir -p pics/hb_tour
+          ./build/examples/music_plugin/hb_ui_test.exe --root . --pics pics/hb_tour 2>&1 | tee pics/hb_ui.log | tail -3
       - name: Imports (nothing but Windows' own DLLs) and names
         shell: msys2 {0}
         run: |
