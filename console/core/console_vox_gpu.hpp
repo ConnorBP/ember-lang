@@ -12,6 +12,7 @@ constexpr int kLookW = 256, kLookH = 176;   // rows 0..159 a texture's 64 pixels
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
+constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of heights: 256 texels of 4 bytes a row, 320 rows (heights_sync)
 
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
@@ -22,7 +23,7 @@ struct WalkHit {
 int cell_id(int64_t x, int64_t y, int64_t z);
 // What the shader sees of the cell: its raw byte (air carries its light), 0 beside and below the world, 0x87 above it.
 int cell_raw(int64_t x, int64_t y, int64_t z);
-// The highest block of any kind in the world, as y + 1 (the world's height while the light is not made yet).
+// The highest block of any kind in the world, as y + 1 (worked out from the cells, whether or not the light is made).
 int world_top();
 // Walks from `from` along `dir` (one long) for at most `reach` blocks through the world; liquid is passed from inside liquid and a cut-out
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
@@ -45,8 +46,20 @@ void latch_frame();
 void look_pack(uint8_t* out);
 uint32_t look_version();
 
+// ---- the map of heights (plan_GPU_SHADERS 7.3 A) ----
+// Texel (z, x), x and z 0..255: the column (x, z). Texel (gz, 256 + gx), 0..63: the group of 4 x 4 columns gx = x >> 2, gz = z >> 2. Bytes r g b a (a is 0):
+//   column: r h = 1 + the y of its highest block of any kind, 0 for none; g the top of the ground (y + 1 of a block, 0 for the floor) under the largest run of free cells
+//           below h (the lowest of equal runs), h when there is none; b k = the y of the block over that run, 255 when there is none.
+//   group:  r the largest h, g the largest g, b the smallest k of its columns. Outside the world every column is 0, 0, 255.
+// A cell is free when its byte is 0 or has bit 7 (air). The core keeps it by itself on every change of a cell: this brings it up to date from the cell rows whose stamp
+// is newer than the last sync. A host never calls it: ec_vox_heights() and the planner (kind 2) do, and so does the CPU walk.
+void heights_sync();
+void heights_reset();                  // a new world, a load: every row is owed to every copy
+const uint8_t* heights_data();         // kMapRow * kMapH bytes, after a sync
+uint32_t heights_row_stamp(int row);   // the sync stamp at which a map row last changed
+
 // ---- the planner (3 copies of the world in GPU textures, used in turn) ----
-struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data), 1: upload rows
+struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows
 // Decides what a GPU host must do this frame, at most `budget` bytes of rows. The result stays until the next call.
 int gpu_plan(int budget);
 int gpu_op_count();
