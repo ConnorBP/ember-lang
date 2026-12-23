@@ -145,7 +145,8 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
         bool in1 = up ? (th > tc || (th == tc && tc > 0.0)) : th <= tn;
         if (in1) { vec2 k = (vec2(m1.gb) - f.y) * inv.y; in1 = up ? !(k.x < tc && k.y > tn) : !(k.y < tc && k.x > tn); }
         if (in1) {
-          int y = min(int(floor(f.y + d.y * tc)), int(hc) - 1), s = side; float tt = tc;
+          float yv = f.y + d.y * tc; int yi = int(floor(yv)); if (tc > 0.0 && (float(yi) - f.y) * inv.y == tc && (up ? side == 2 : side == 1)) yi--;   // exactly on a y plane: after a z step the cell before the y step, after an x step the one after it (the old order z, y, x)
+          int y = min(yi, int(hc) - 1), s = side; float tt = tc;
           if (!up && th >= tc && c.y >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
           if (s < 0) y = c.y;
           int base = (p.x * u_vdz + p.y) * u_vdy;
@@ -194,12 +195,13 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
         float th = (hc - f.y) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0);
         if (in1) { vec2 k = (vec2(m1.gb) - f.y) * ivy; in1 = !(k.x < tc && k.y > tn); }
         if (in1) {
-          int y = side < 0 ? oy : int(floor(f.y + d.y * tc)), base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
+          int yi = int(floor(f.y + d.y * tc)); if (tc > 0.0 && (float(yi) - f.y) * ivy == tc && side == 2) yi--;   // as in e_vox_go
+          int y = side < 0 ? oy : yi, base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
           for (int k = 0; k < 64; k++) {
             if (tt > far) break;
             if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) { if (((h.id >> 8) & 1) == 0 || (e_vox_kind(e_vox_get(sx, oy, sz)) & 1) == 0) return 0.0; }   // from inside liquid, liquid does not stand in the way (as in the walk): asked only when liquid is hit
             y++; tt = (float(y) - f.y) * ivy; s = 3;
-            if (float(y) >= hc || tt >= tn) break;
+            if (float(y) >= hc || tt > tn || (tt == tn && !(tx.x == tn && tx.y > tn))) break;
           }
         }
         if (tn >= te || tn > far) break;

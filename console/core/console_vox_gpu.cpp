@@ -304,7 +304,9 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                     in1 = up ? !(k0 < tc && k1 > tn) : !(k1 < tc && k0 > tn);
                 }
                 if (in1) {
-                    int y = std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    const float yv = fy + dy * tc; int yi = ifl(yv);
+                    if (tc > 0.0f && (float(yi) - fy) * iy == tc && (up ? side == 2 : side == 1)) yi--;   // exactly on a y plane: after a z step the cell before the y step, after an x step the one after it (the old order z, y, x)
+                    int y = std::min(yi, int(hc) - 1), s = side;
                     float tt = tc;
                     if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
                     if (s < 0) y = cy0;
@@ -369,7 +371,9 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                     in1 = !(k0 < tc && k1 > tn);
                 }
                 if (in1) {
-                    int y = side < 0 ? cy0 : std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    int yi = ifl(fy + dy * tc);
+                    if (tc > 0.0f && (float(yi) - fy) * ivy == tc && side == 2) yi--;   // as in the walk
+                    int y = side < 0 ? cy0 : std::min(yi, int(hc) - 1), s = side;
                     const int base = (px * C.vdz + pz) * C.vdy;
                     float tt = tc;
                     for (int k = 0; k < 64; k++) {
@@ -379,7 +383,7 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                             if (((h.id >> 8) & 1) == 0 || (block_flags(cell_id(cx0, cy0, cz0)) & 1) == 0) return 0.0f;
                         }
                         y++; tt = (float(y) - fy) * ivy; s = 3;
-                        if (float(y) >= hc || tt >= tn) break;
+                        if (float(y) >= hc || tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;
                     }
                 }
                 if (tn >= te || tn > far) break;
