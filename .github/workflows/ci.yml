@@ -635,10 +635,12 @@ jobs:
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
       - name: Build
         run: cmake --build build_arm64 -j "$(nproc)"
+      # The three heaviest filter suites run on real ARM64 in macos-arm64 (2 to 4 minutes each). Emulated they took 20 to 45 minutes each and
+      # hit their limit on a slow runner (2026-12-22). filter_lab_selftest, _controls and _squelch stay here.
       - name: ctest under qemu-aarch64
         run: |
           ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
-            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf'
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism))$' -LE 'soak|backend_conf'
 
   # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
   # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the
