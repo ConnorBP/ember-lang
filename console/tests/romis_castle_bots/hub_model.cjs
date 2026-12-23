@@ -24,6 +24,9 @@ function loadCart(repo) {
   for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {
     for (const m of read(n).matchAll(/kt\[(\d+)\]\s*=\s*\d+ as u8;\s*\/\/\s*model:\s*([a-z]+)/g)) kindOf[String.fromCharCode(+m[1])] = C['T_' + m[2].toUpperCase()];
   }
+  for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {
+    for (const m of read(n).matchAll(/kt\[(\d+)\]\s*=\s*(\d+) as u8;(?!\s*\/\/\s*model:)/g)) kindOf[String.fromCharCode(+m[1])] = +m[2];
+  }
   // the room literals, by function name
   const rooms = {};
   for (const n of fs.readdirSync(dir).filter((f) => /^hub_rooms_[a-z]\.ember$/.test(f))) {      // every wing file: a, b (finished), c, d, e (the Undercroft, the Roof, the Crown)
@@ -33,7 +36,18 @@ function loadCart(repo) {
       rooms[m[1].toUpperCase()] = { text: m[2], kinds: Array.from(chars, (c) => (c === '.' ? 0 : (kindOf[c] || 0))), chars };
     }
   }
-  return { C, rooms, kindOf };
+  // the room table of the running cart's source: the room index -> its name (the order of hub_load_room and hub_load_wing), HUB_EXITS and HUB_NROOMS. A room that has no literal, or an
+  // index without a name, throws: a test built on this can never silently skip a room of the cart
+  const rsrc = read('hub_rooms.ember');
+  const order = [];
+  for (const m of rsrc.matchAll(/(?:if|else if) \(r == (\d+)\) \{ hub_room_([a-z0-9]+)\(\); \}/g)) order[+m[1]] = m[2].toUpperCase();
+  const nrooms = C.HUB_NROOMS || +rsrc.match(/const HUB_NROOMS: i64 = (\d+);/)[1];
+  const lastElse = rsrc.match(/else \{ hub_room_([a-z0-9]+)\(\); \}/g);
+  if (lastElse) order[nrooms - 1] = order[nrooms - 1] || lastElse[lastElse.length - 1].match(/hub_room_([a-z0-9]+)/)[1].toUpperCase();
+  if (order.length !== nrooms || order.some((n) => !n || !rooms[n])) throw new Error('the cart has ' + nrooms + ' rooms but ' + JSON.stringify(order) + ' have names and literals');
+  const exits = rsrc.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
+  if (exits.length !== nrooms * 4) throw new Error('HUB_EXITS has ' + exits.length + ' entries for ' + nrooms + ' rooms');
+  return { C, rooms, kindOf, order, nrooms, exits };
 }
 
 // a deterministic LCG (cosmetic scripts for the equality test)
@@ -46,14 +60,14 @@ class Model {
   constructor(cart, tiles, abilities) {
     this.C = cart.C; this.t = tiles.slice(); this.ab = abilities | 0;
     Object.assign(this, { x: 0, y: 0, vx: 0, vy: 0, face: 0, ground: false, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: cart.C.HOVER_T, hovering: false, gliding: false,
-      flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, hp: 3, inv: 0, bUsed: false });
+      flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, hp: 3, inv: 0, bUsed: false, dash_end: false, crest: false });
   }
   // the pixel position of the hitbox's left and top edge
   get px() { return this.x >> 8; }
   get py() { return this.y >> 8; }
   place(px, feet) { this.x = px * 256; this.y = (feet - this.C.HB_H) * 256; this.vx = 0; this.vy = 0; }
   has(a) { return ((this.ab >> a) & 1) === 1; }
-  isSolid(k) { return k === this.C.T_STONE || k === this.C.T_LIP || k === this.C.T_BRICK || k === this.C.T_CHALK || (k === this.C.T_VEIL && !this.has(this.C.AB_DASH)); }   // a Hush veil is a wall until Dash is owned
+  isSolid(k) { if (k === 20) return !this.crest; return k === this.C.T_STONE || k === this.C.T_LIP || k === this.C.T_BRICK || k === this.C.T_CHALK || (k === this.C.T_VEIL && !this.has(this.C.AB_DASH)); }   // a Hush veil is a wall until Dash is owned
   hitSolid(x, y, w, h) {
     const tx1 = (x + w - 1) >> 3, ty1 = (y + h - 1) >> 3;
     for (let ty = y >> 3; ty <= ty1; ty++) for (let tx = x >> 3; tx <= tx1; tx++) {
@@ -98,6 +112,7 @@ class Model {
     const C = this.C;
     if (this.kb_t > 0) { this.vx = this.kb_dir * C.KB_V; this.kb_t--; return; }
     if (this.dash_t > 0) { this.vx = (this.face === 0 ? 1 : -1) * C.DASH_V; return; }
+    if (this.dash_end) { this.dash_end = false; if (this.vx > C.VX_MAX) this.vx = C.VX_MAX; if (this.vx < -C.VX_MAX) this.vx = -C.VX_MAX; }
     if (dx !== 0) this.face = dx > 0 ? 0 : 1;
     let cap = this.hovering ? C.HOVER_VX : C.VX_MAX;
     if (this.web) cap = Math.trunc(cap / 2);
@@ -106,7 +121,7 @@ class Model {
   }
   vyStep(sup, heldA) {
     const C = this.C;
-    if (this.dash_t > 0) { this.vy = 0; this.dash_t--; if (this.dash_t === 0) this.grace = C.DASH_GRACE; return; }
+    if (this.dash_t > 0) { this.vy = 0; this.dash_t--; if (this.dash_t === 0) { this.grace = C.DASH_GRACE; this.dash_end = true; } return; }
     if (this.hovering) { this.vy = 0; this.pips--; return; }
     if (sup && this.vy >= 0) { this.vy = 0; return; }
     let g = C.G_FALL;
@@ -135,6 +150,7 @@ class Model {
     if (!pA && this.buf > 0) this.buf--;
     if (!sup && this.coyote > 0 && this.vy >= 0) this.coyote--;
     if (pB && !sup && this.dashed === 0 && this.has(C.AB_DASH)) {
+      const ddx = ((m & R) ? 1 : 0) - ((m & L) ? 1 : 0); if (ddx !== 0) this.face = ddx > 0 ? 0 : 1;
       this.dash_t = C.DASH_T; this.dashed = 1; dashed = true;
     }
     return dashed;
@@ -147,12 +163,13 @@ class Model {
     if (this.vx > 0) { const col = (left + C.HB_W - 1) >> 3; this.x = (col * 8 - C.HB_W) * 256; }
     else { const col = left >> 3; this.x = (col + 1) * 8 * 256; }
     this.vx = 0;
+    if (this.dash_t > 1) this.dash_t = 1;
   }
   nudge(top) {
     const C = this.C, left = this.px;
     for (let d = 1; d <= C.NUDGE_PX; d++) {
-      if (!this.hitSolid(left - d, top, C.HB_W, C.HB_H)) { this.x = (left - d) * 256; return true; }
-      if (!this.hitSolid(left + d, top, C.HB_W, C.HB_H)) { this.x = (left + d) * 256; return true; }
+      if (left - d >= -3 && !this.hitSolid(left - d, top, C.HB_W, C.HB_H)) { this.x = (left - d) * 256; return true; }
+      if (left + d <= 156 && !this.hitSolid(left + d, top, C.HB_W, C.HB_H)) { this.x = (left + d) * 256; return true; }
     }
     return false;
   }
@@ -197,7 +214,7 @@ class Model {
     const dashed = this.actions(sup, m, pressed);
     this.web = this.hitKind(this.px, this.py, C.HB_W, C.HB_H, C.T_WEB);
     this.hovering = false;
-    if (!sup && this.dash_t === 0 && (m & U) && this.has(C.AB_HOVER) && this.pips > 0) this.hovering = true;
+    if (!sup && this.dash_t === 0 && this.vy >= 0 && (m & U) && this.has(C.AB_HOVER) && this.pips > 0) this.hovering = true;
     const air = sup && this.vy >= 0;
     this.vxStep(air, dx);
     this.vyStep(air, (m & A) !== 0);

@@ -32,7 +32,6 @@ const { L, R, D, A } = lib;
 const PARTS = ['a', 'b', 'c', 'd'];
 const PART = PARTS.indexOf(process.env.ROMI_HUB_PART || '');
 const MODE = ['foes', 'glide'].indexOf(process.env.ROMI_HUB_PART || '') >= 0 ? process.env.ROMI_HUB_PART : 'plain';
-const NAMES = ['G0', 'G1', 'G2', 'H0', 'H1', 'H2', 'H3', 'B2', 'L1', 'L3', 'L4'];
 const EDGE = ['west', 'east', 'up', 'down'];
 
 let failures = 0, checks = 0;
@@ -41,8 +40,7 @@ const t0 = Date.now();
 
 const cart = HM.loadCart(REPO);
 const C = cart.C;
-const roomsSrc = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
-const EXITS = roomsSrc.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
+const NAMES = cart.order, EXITS = cart.exits, NR = cart.nrooms;      // every room of the cart, from its source (loadCart throws on a room without a name or a literal)
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
 const INSTR = lib.instrument(bundle);
 
@@ -78,14 +76,14 @@ const edgeOf = (px, py) => (px + 3 < 0 ? 0 : px + 3 >= 160 ? 1 : py + 5 < 0 ? 2 
 
 function crossings() {
   const out = [];
-  for (let ri = 0; ri < NAMES.length; ri++) {
+  for (let ri = 0; ri < NR; ri++) {
     const fh = footholds(ri);
     for (const ab of ABS) {
       const pats = patterns(ab), seen = new Set(), m = new HM.Model(cart, cart.rooms[NAMES[ri]].kinds, ab);
       for (const f of fh) for (let pi = 0; pi < pats.length; pi++) {
         const p = pats[pi];
         if (p.plank && !f.plank) continue;
-        Object.assign(m, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
+        Object.assign(m, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, dash_end: false, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
         m.place(f.x, f.feet); m.step(0);
         for (let t = 0; t < T_PRE; t++) {
           m.step(p.f(t));
@@ -94,6 +92,7 @@ function crossings() {
           if (d < 0) continue;
           const along = d < 2 ? m.py : m.px;
           const key = [d, along >> 2, m.vy >> 9, Math.sign(m.vx), p.name, p.dir].join(',');
+          if (EXITS[ri * 4 + d] < 0) break;      // a wall edge holds Romi in (the cart clamps there; the model does not): not a crossing
           if (!seen.has(key)) { seen.add(key); out.push({ room: ri, ab, x: f.x, feet: f.feet, pi, d, exit: EXITS[ri * 4 + d] }); }
           break;
         }
@@ -117,7 +116,8 @@ async function main() {
   const perEdge = {};
   let maxPlayAt = '', maxFlipAt = '';
   let curAb = -1, replays = 0, deaths = 0, overHurt = 0, badSafe = 0, inStone = 0, maxPlay = 0, maxFlip = 0, flipsSeen = 0, vertLand = 0;
-  const fails = { death: [], hurt: [], safe: [], stone: [], dbl: [] };
+  const fails = { death: [], hurt: [], safe: [], stone: [], dbl: [], dest: [] };
+  let wrongTo = 0;
   let doubles = 0; const doubleEdges = {};
   const boot = (ab) => { S.start(INSTR, { saves: lib.validBlock(MODE === 'foes' ? { 1: (1 << 10) | ab, 2: (2 << 3) } : { 1: (1 << 10) | ab }) }); S.idle(4); S.st(A); S.idle(70); curAb = ab; };
   for (const c of all) {
@@ -134,7 +134,7 @@ async function main() {
       if (s.room !== prev.room) {
         flipsSeen++;
         entryD = [0, 1, 2, 3].find((d) => EXITS[prev.room * 4 + d] === s.room);
-        if (tFlip < 0) tFlip = t;
+        if (tFlip < 0) { tFlip = t; if (prev.room === c.room && c.exit !== s.room) { wrongTo++; if (fails.dest.length < 6) fails.dest.push(tag + ': the table says ' + (c.exit < 0 ? 'a wall' : NAMES[c.exit]) + ', Romi arrived in ' + NAMES[s.room]); } }
         landedChecked = !(entryD >= 2);
         if (MODE !== 'foes') S.clearEnts();
       }
@@ -181,6 +181,7 @@ async function main() {
     'replays that lose more than one heart after a flip are the known ones and no others: ' + doubles + ' (pinned 17: G0 west ' + (doubleEdges['G0 west'] || 0) + ' of 16, H1 east ' + (doubleEdges['H1 east'] || 0) + ' of 1; all edges ' + JSON.stringify(doubleEdges) + '; first: ' + fails.dbl.slice(0, 4).join(' | ') + ')');
   else check(doubles === 0, 'no replay loses more than one heart after a flip (' + doubles + ': ' + fails.dbl.join(' | ') + ')');
   check(vertLand >= (MODE === 'plain' ? MIN_REPLAYS : 600) && badSafe === 0, 'after a vertical entry the safe point is the first footing clear of thorns, veils and stone, with a floor under it (' + vertLand + ' landings, ' + badSafe + ' bad: ' + fails.safe.join(' | ') + ')');
+  check(wrongTo === 0, 'every first flip goes where the exit table says (' + wrongTo + ' do not: ' + fails.dest.join(' | ') + ')');
   check(inStone === 0, 'no arrival is left inside stone (' + fails.stone.join(' | ') + ')');
   check(maxPlay <= 28000 && maxFlip <= 28000, 'no play or flip tick of the sweep costs more than 28,000 instrumented units (play max ' + maxPlay + ', flip max ' + maxFlip + ')');
   if (MODE === 'plain' && PART <= 0) {

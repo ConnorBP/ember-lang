@@ -70,7 +70,7 @@ function crossings() {
     for (const f of fh) for (let pi = 0; pi < pats.length; pi++) {
       const p = pats[pi];
       if (p.plank && !f.plank) continue;
-      Object.assign(m, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
+      Object.assign(m, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, dash_end: false, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
       m.place(f.x, f.feet); m.step(0);
       for (let t = 0; t < T_PRE; t++) {
         m.step(p.f(t));

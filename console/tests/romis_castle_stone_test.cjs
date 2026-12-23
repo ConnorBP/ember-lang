@@ -26,27 +26,38 @@ const HM = require(path.join(BOTS, 'hub_model.cjs'));
 const { L, R, U, D, A, B } = lib;
 const PART = ['a', 'b', 'c', 'd'].indexOf(process.env.ROMI_HUB_PART || '');
 const mine = (i) => PART < 0 || i % 4 === PART;
-const NAMES = ['G0', 'G1', 'G2', 'H0', 'H1', 'H2', 'H3', 'B2', 'L1', 'L3', 'L4'];
 const DIRN = ['west', 'east', 'up', 'down'];
 const COVER = 3;
 const TICKS = 500, CLIMB_TICKS = 300;
 // edges no run can reach: G0's ceiling gap lies 68 px above its highest footing; a jump (31 px) and a flutter (18 px) fall short (the arrival sweep still covers it)
 const UNREACHED = ['G0 up'];
 const W = 6, H = 10;
-const T_SPIKE = 7, T_VEIL = 11;
+const T_SPIKE = 7, T_INK = 12, T_VEIL = 11, T_GATE = 20;      // ink bounces like a thorn (the model maps it to 7); the Crown Gate is a wall until the crest is held (no save here has it)
 
 const cart = HM.loadCart(REPO);
-const roomsSrc = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
-const EXITS = roomsSrc.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
+const NAMES = cart.order, EXITS = cart.exits, NR = cart.nrooms;      // every room of the cart, from its source: a room added later is swept at once (loadCart throws on a room without a name or a literal)
+const VEIL_ROOMS = new Set(NAMES.map((n, i) => (cart.rooms[n].kinds.includes(11) ? i : -1)).filter((i) => i >= 0));
 const bundlePath = process.env.ROMI_STONE_BUNDLE ? path.resolve(process.env.ROMI_STONE_BUNDLE) : path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const INSTR = lib.instrument(fs.readFileSync(bundlePath, 'utf8'));
 
 let failures = 0, checks = 0;
-const check = (c, msg) => { checks++; if (!c) { failures++; if (failures <= 40) console.log('FAIL ' + msg); } return !!c; };
+// a failure is printed once per kind (the message with its numbers taken out), with how many there were: a sweep that fails at hundreds of spots stays readable
+const failKinds = new Map();
+const check = (c, msg) => {
+  checks++;
+  if (!c) {
+    failures++;
+    const key = msg.replace(/\([^)]*\)/g, '()').replace(/(?<![A-Z])-?\d+/g, '#');
+    const e = failKinds.get(key);
+    if (e) e.n++; else { failKinds.set(key, { n: 1, first: msg }); if (failKinds.size <= 60) console.log('FAIL ' + msg); }
+  }
+  return !!c;
+};
+const failSummary = () => { for (const [, e] of failKinds) if (e.n > 1) console.log('   ... ' + e.n + ' of: ' + e.first); };
 const t0 = Date.now();
 
 // ---- the live map and its tests: stone, lip, brick and chalk are solid, a veil too until Dash is owned (the cart's own solid mask) ----
-const solidKind = (k, dash) => k === 1 || k === 2 || k === 3 || k === 8 || (k === 11 && !dash);
+const solidKind = (k, dash) => k === 1 || k === 2 || k === 3 || k === 8 || k === T_GATE || (k === 11 && !dash);
 function boxAny(map, x, y, pred) {
   for (let ty = y >> 3; ty <= (y + H - 1) >> 3; ty++) for (let tx = x >> 3; tx <= (x + W - 1) >> 3; tx++) {
     if (tx < 0 || tx > 19 || ty < 0 || ty > 15) continue;
@@ -55,13 +66,13 @@ function boxAny(map, x, y, pred) {
   return false;
 }
 const inStone = (map, dash, x, y) => boxAny(map, x, y, (k) => solidKind(k, dash));
-const clearBox = (map, dash, x, y) => !boxAny(map, x, y, (k) => solidKind(k, dash) || k === T_SPIKE || k === T_VEIL);
+const clearBox = (map, dash, x, y) => !boxAny(map, x, y, (k) => solidKind(k, dash) || k === T_SPIKE || k === T_INK || k === T_VEIL);
 
 // ---- sessions ----
 let M = null;
-function boot(S, ab) {
+function boot(S, ab, chalk) {
   // saves: Flutter + Glide (+ Dash), every room visited; a fresh start through the title (as the playtest tools do)
-  S.start(INSTR, { saves: lib.validBlock({ 1: (1 << 10) | ab, 2: (3 << 3), 3: 2047 }) });
+  S.start(INSTR, { saves: lib.validBlock({ 1: (1 << 10) | ab, 2: (3 << 3), 3: 2047, 4: (chalk || 0) << 16 }) });
   for (let i = 0; i < 4; i++) S.tick(0);
   S.tick(A);
   for (let i = 0; i < 70; i++) S.tick(0);
@@ -72,13 +83,13 @@ function thornPatches() {
   const out = NAMES.map((n) => {
     const kinds = cart.rooms[n].kinds, id = new Array(320).fill(-1); let cnt = 0;
     for (let i = 0; i < 320; i++) {
-      if (kinds[i] !== T_SPIKE || id[i] >= 0) continue;
+      if (!(kinds[i] === T_SPIKE || kinds[i] === T_INK) || id[i] >= 0) continue;
       const st = [i]; id[i] = cnt;
       while (st.length) {
         const c = st.pop(), cx = c % 20, cy = (c / 20) | 0;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const nx = cx + dx, ny = cy + dy; if (nx < 0 || nx > 19 || ny < 0 || ny > 15) continue;
-          const j = ny * 20 + nx; if (kinds[j] === T_SPIKE && id[j] < 0) { id[j] = cnt; st.push(j); }
+          const j = ny * 20 + nx; if ((kinds[j] === T_SPIKE || kinds[j] === T_INK) && id[j] < 0) { id[j] = cnt; st.push(j); }
         }
       }
       cnt++;
@@ -119,7 +130,7 @@ function crossingSpots(r, d, dash) {
   const m = new HM.Model(cart, cart.rooms[NAMES[r]].kinds, dash ? 7 : 3), seen = new Map(), MV = 5;
   for (let px = -3; px <= 157; px++) for (let py = -5; py <= 123; py++) {
     const cx = px + 3, cy = py + 5;
-    if (cx < 0 || cx >= 160 || cy < 0 || cy >= 128 || m.hitSolid(px, py, W, H)) continue;
+    if (cx < 0 || cx >= 160 || cy < 0 || cy >= 128 || m.hitSolid(px, py, W, H) || m.hitKind(px, py, W, H, T_SPIKE)) continue;      // a box on thorns or ink never gets as far as the edge: it has been bounced
     for (let mx = -MV; mx <= MV; mx++) for (let my = -MV; my <= MV; my++) {
       const nx = px + mx, ny = py + my, ncx = nx + 3, ncy = ny + 5;
       const dd = ncx < 0 ? 0 : ncx >= 160 ? 1 : ncy < 0 ? 2 : ncy >= 128 ? 3 : -1;
@@ -130,13 +141,13 @@ function crossingSpots(r, d, dash) {
 }
 function sweep(S) {
   const edges = [];
-  for (let r = 0; r < 11; r++) for (let d = 0; d < 4; d++) if (EXITS[r * 4 + d] >= 0) edges.push([r, d, EXITS[r * 4 + d]]);
+  for (let r = 0; r < NR; r++) for (let d = 0; d < 4; d++) if (EXITS[r * 4 + d] >= 0) edges.push([r, d, EXITS[r * 4 + d]]);
   let spots = 0, overlapped = 0, moved = 0, maxShift = 0, ambiguous = 0, badArr = 0;
   for (const dash of [false, true]) {
     boot(S, dash ? 7 : 3);
     edges.forEach(([r, d, to], ei) => {
       if (!mine(ei)) return;
-      if (dash && r !== 7 && to !== 7) return;           // the veil's room is the only place Dash changes what is solid
+      if (dash && !VEIL_ROOMS.has(r) && !VEIL_ROOMS.has(to)) return;           // a veil's room is the only place Dash changes what is solid
       const all = crossingSpots(r, d, dash);
       // the live map of the destination, once (a fresh cart: no chalk is broken)
       S.tpFresh(to, 80, 120); const dmap = S.liveMap();
@@ -189,27 +200,44 @@ function sweep(S) {
 // ---- 3. random play ----
 function randomPlay(S) {
   const patches = thornPatches();
-  const rooms = []; for (let r = 0; r < 11; r++) if (mine(r)) rooms.push(r);
+  const rooms = []; for (let r = 0; r < NR; r++) if (mine(r)) rooms.push(r);
   const crossed = new Map(), thorn = new Map();
   let ticks = 0, inside = 0, incidents = 0, safeChecks = 0, safeBad = 0, runs = 0; const ex = [];
   for (const seed of [1, 2]) {
     const dash = seed === 2;
-    boot(S, dash ? 15 : 3);
     for (const r of rooms) {
+      boot(S, dash ? 15 : 3, r >= 11 ? 1 : 0);      // the Undercroft is entered through the Foyer's cellar door, so its chalk 0 is broken in every state a player can be in there
       const m = new HM.Model(cart, cart.rooms[NAMES[r]].kinds, dash ? 15 : 3), feet = [];
-      for (let x = 0; x <= 152; x += 8) for (let f = 16; f <= 120; f += 8) if (!m.hitSolid(x, f - H, W, H) && m.floorRow(x, f, W) !== 0 && !m.hitKind(x, f - H, W, H, T_SPIKE)) feet.push([x, f]);      // stone floors and planks
+      for (let x = 0; x <= 152; x += 8) for (let f = 16; f <= 120; f += 8) if (!m.hitSolid(x, f - H, W, H) && m.floorRow(x, f, W) !== 0 && !m.hitKind(x, f - H, W, H, T_SPIKE) && !m.hitKind(x, f - H, W, H, T_VEIL)) feet.push([x, f]);      // stone floors and planks
       // the room's ceiling gap (the middle of the air tiles of its top row), for the climbing runs of a room with an up exit
       const topAir = []; for (let c = 0; c < 20; c++) if (cart.rooms[NAMES[r]].kinds[c] === 0) topAir.push(c);
       const gapX = topAir.length && EXITS[r * 4 + 2] >= 0 ? topAir[topAir.length >> 1] : -1;
-      for (let k = 0; k < feet.length * (gapX >= 0 ? 2 : 1); k++) {
-        const climb = k >= feet.length;
+      // the room's floor gap (air or planks in its bottom row), for the dropping runs of a room with a down exit: a plank gap needs DOWN and a fresh A, the way random play rarely does it
+      const botAir = []; for (let c = 0; c < 20; c++) if ([0, 6].includes(cart.rooms[NAMES[r]].kinds[300 + c])) botAir.push(c);
+      const dropX = botAir.length && EXITS[r * 4 + 3] >= 0 ? botAir[0] + (botAir[botAir.length - 1] - botAir[0] + 1) / 2 - 0.5 : -1;      // the middle of the gap
+      // the thorn patches of the room (their centre columns), for the seeking runs: a patch in a floor line is reached only by walking at it
+      const pcols = []; { const { id, cnt } = patches[r]; for (let p = 0; p < cnt; p++) { let a = 99, b = -1; for (let i = 0; i < 320; i++) if (id[i] === p) { a = Math.min(a, i % 20); b = Math.max(b, i % 20); } pcols.push((a + b + 1) * 4); } }
+      const plankGap = botAir.some((c) => cart.rooms[NAMES[r]].kinds[300 + c] === 6);
+      const modes = [0]; if (gapX >= 0) modes.push(1); if (dropX >= 0) modes.push(2); pcols.forEach((_, p) => modes.push(3 + p));      // 0 random, 1 climb, 2 drop, 3.. seek patch 0, 1, ...
+      for (let k = 0; k < feet.length * modes.length; k++) {
+        const kind = modes[(k / feet.length) | 0];
+        const climb = kind === 1, drop = kind === 2, seek = kind >= 3;
         const fk = feet[k % feet.length];
         S.tpFresh(r, fk[0], fk[1]); runs++;
+        const hist = [];
         let s = (r + 1) * 7919 + (k % feet.length) * 131 + seed * 17, mask = 0, hold = 0, run = 0, px0 = fk[0], py0 = fk[1] - H, room0 = r;
         let map = S.liveMap(), mapRoom = r;
         const rnd = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s >>> 16; };
-        for (let t = 0; t < (climb ? CLIMB_TICKS : TICKS); t++) {
-          if (climb) {
+        let hpPrev = -1, vxPrev = 0;
+        for (let t = 0; t < (climb || drop || seek ? CLIMB_TICKS : TICKS); t++) {
+          if (seek) {
+            const cx = px0 + 3, gx = pcols[kind - 3];
+            mask = (cx < gx - 2 ? R : cx > gx + 2 ? L : 0) | ((t % 40) < 1 ? A : 0);      // walks at it (a patch in a floor line is crossed on foot), one hop in forty ticks
+          } else if (drop) {
+            // steers by where Romi will be in 6 ticks (the speed carries it past a 16-px gap otherwise); a plank gap needs a fresh A with DOWN held, an air gap none (A on stone is a jump)
+            const cx = px0 + 3 + (vxPrev / 256) * 6, gx = Math.round(dropX * 8 + 4);
+            mask = (cx < gx - 1 ? R : cx > gx + 1 ? L : 0) | D | (plankGap && (t % 24) < 2 ? A : 0);
+          } else if (climb) {
             // a climber: steer under the room's ceiling gap and jump (A pressed anew every 24 ticks), the way the random steer rarely reaches
             const cx = px0 + 3, gx = gapX * 8 + 4;
             mask = (cx < gx - 3 ? R : cx > gx + 3 ? L : 0) | ((t % 24) < 20 ? A : 0) | (dash ? U : 0);
@@ -219,10 +247,11 @@ function randomPlay(S) {
           if (d.pend >= 0) continue;
           ticks++;
           const px = d.x >> 8, py = d.y >> 8;
+          hist.push(NAMES[d.room] + ' m' + mask + ' (' + px + ',' + (py + H) + ') v' + (d.vx >> 4) + ',' + (d.vy >> 4)); if (hist.length > 6) hist.shift();
           let wantSafe = false;
           if (d.room !== mapRoom) { map = S.liveMap(); mapRoom = d.room; wantSafe = true; if (d.room !== room0) { const key = NAMES[room0] + '>' + NAMES[d.room]; crossed.set(key, (crossed.get(key) || 0) + 1); } }
-          else if (Math.abs(px - px0) > 7 || Math.abs(py - py0) > 7) {
-            // a bounce back to the safe point: count the thorn patch it came from
+          else if (Math.abs(px - px0) > 7 || Math.abs(py - py0) > 7 || (hpPrev >= 0 && d.hp < hpPrev)) {
+            // a bounce back to the safe point (or a heart lost beside thorns): count the thorn patch it came from
             wantSafe = true;
             const { id } = patches[d.room];
             for (let ty = Math.max(0, (py0 - 4) >> 3); ty <= Math.min(15, (py0 + H + 3) >> 3); ty++) for (let tx = Math.max(0, (px0 - 4) >> 3); tx <= Math.min(19, (px0 + W + 3) >> 3); tx++) {
@@ -233,7 +262,7 @@ function randomPlay(S) {
             map = S.liveMap();
             if (inStone(map, dash, px, py)) {
               inside++;
-              if (++run === 1) { incidents++; if (ex.length < 8) ex.push(NAMES[d.room] + ' (' + px + ',' + (py + H) + ') from ' + NAMES[r] + '[' + fk + '] seed ' + seed + ' t' + t); }
+              if (++run === 1) { incidents++; if (ex.length < 8) ex.push('[' + hist.join(' | ') + '] ' + NAMES[d.room] + ' (' + px + ',' + (py + H) + ') from ' + NAMES[r] + '[' + fk + '] seed ' + seed + ' t' + t); }
             } else run = 0;
           } else run = 0;
           if (wantSafe || (t & 31) === 31) {
@@ -242,7 +271,7 @@ function randomPlay(S) {
               safeBad++; if (ex.length < 8) ex.push('safe point (' + sp[0] + ',' + (sp[1] + H) + ') in ' + NAMES[d.room] + ' from ' + NAMES[r] + '[' + fk + '] seed ' + seed + ' t' + t);
             }
           }
-          px0 = px; py0 = py; room0 = d.room;
+          px0 = px; py0 = py; room0 = d.room; hpPrev = d.hp; vxPrev = d.vx;
         }
       }
     }
@@ -266,10 +295,12 @@ function randomPlay(S) {
   M = await require(MODULE)();
   const S = new lib.Sess(M);
   console.log('romis_castle_stone_test: ' + path.basename(bundlePath) + (PART >= 0 ? ' part ' + 'abcd'[PART] : ''));
-  replays(S);
-  sweep(S);
-  randomPlay(S);
+  const ONLY = process.env.ROMI_STONE_ONLY || '';      // replay | sweep | play: one layer only (a debugging aid; the gate runs all three)
+  if (!ONLY || ONLY === 'replay') replays(S);
+  if (!ONLY || ONLY === 'sweep') sweep(S);
+  if (!ONLY || ONLY === 'play') randomPlay(S);
   console.log('   ' + checks + ' checks in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+  failSummary();
   if (failures) { console.log('romis_castle_stone_test: FAIL (' + failures + ' failed checks)'); process.exit(1); }
   console.log('romis_castle_stone_test: PASS');
 })().catch((e) => { console.error(e.stack || e); process.exit(1); });

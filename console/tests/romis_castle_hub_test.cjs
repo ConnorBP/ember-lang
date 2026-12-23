@@ -262,7 +262,7 @@ async function main() {
       const dirsOf = nd.x1 < target.x0 ? [false] : nd.x0 > target.x1 ? [true] : [true, false];      // a node east of the target runs its arcs west, one west of it east, one under it both ways
       const xs = []; for (let x = nd.x0; x <= nd.x1; x += (coarse && nd.feet >= 120 ? 4 : 2)) xs.push(x);
       for (const west of dirsOf) for (const x of xs) for (let jt = 0; jt <= 30; jt += 3) for (const h of [6, 30, 999]) for (const f of [0, 8, 16, 26, 40]) for (const kb of [-1, 0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60]) for (const kd of (kb < 0 ? [0] : [-1, 1])) {
-        Object.assign(mdl, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
+        Object.assign(mdl, { vx: 0, vy: 0, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, dash_end: false, grace: 0, pips: C.HOVER_T, hovering: false, gliding: false, flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, inv: 0, face: 0 });
         mdl.t = tiles; mdl.ab = 1; mdl.place(x, nd.feet); mdl.step(0);
         for (let t = 0; t < 160; t++) {
           let mask = west ? L : R;

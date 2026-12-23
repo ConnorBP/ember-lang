@@ -213,9 +213,10 @@ fn hub_move_x() {
 // slide around a ceiling corner: try 1..NUDGE_PX px either way
 fn hub_nudge(top: i64) -> bool {
     let left: i64 = hub_px();
+    // only to a spot inside the room (-3..156): a nudge past the edge is air to the tile test, and at a wall edge the clamp would put Romi back inside the stone it slid around
     for (let mut d: i64 = 1; d <= NUDGE_PX; d += 1) {
-        if (!hub_hit_solid(left - d, top, HB_W, HB_H)) { g_hub_x = (left - d) * FP; return true; }
-        if (!hub_hit_solid(left + d, top, HB_W, HB_H)) { g_hub_x = (left + d) * FP; return true; }
+        if (left - d >= -3 && !hub_hit_solid(left - d, top, HB_W, HB_H)) { g_hub_x = (left - d) * FP; return true; }
+        if (left + d <= 156 && !hub_hit_solid(left + d, top, HB_W, HB_H)) { g_hub_x = (left + d) * FP; return true; }
     }
     return false;
 }
