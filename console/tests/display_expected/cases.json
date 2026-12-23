@@ -8,7 +8,7 @@
  "inputs": {
   "tools/display/presets.json": "b742d404",
   "tools/display/frames/palette.json": "3f0b2f53",
-  "tools/display/ref.py": "fb570b5e",
+  "tools/display/ref.py": "1a06b4b0",
   "tools/display/frames/home_night.idx": "fb163d7e",
   "tools/display/frames/home_night_raw.idx": "c0daec41",
   "tools/display/frames/last_ember_a.idx": "60470e3c",

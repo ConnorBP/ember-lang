@@ -81,6 +81,7 @@ struct NativeSig {
     uint32_t permission = 0;
     bool retains = false;  // C3: may this native retain a slice ptr past the call?
     NativeIntrinsic intrinsic = NativeIntrinsic::None;   // see NativeIntrinsic
+    bool weak = false;     // yields to a script fn of the same name in the caller's namespace (a native added after scripts were published)
 };
 
 // Operator-overload registry: (type_name, operator) -> native fn ptr + sig.

@@ -49,29 +49,56 @@ def eff_level(r, floor=0):
     return floor + ((100 - floor) * r + 50) // 100
 
 
-def e256(P):
-    """Per index and channel: round(256 * sqrt(w * tint)); tint applies to the fire ramp 8..14."""
+DEFAULT_GLOW = [0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 48, 64, 80, 96, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0]
+
+
+def ramp_weight(P, g):
+    """The bloom weight of glow value g (0..96): mark n (16 per mark) has the look's weight of slot 8 + n; between marks it is
+    interpolated piecewise-linearly (a palette_fade mixes glow bytes)."""
+    g = max(0, min(96, int(g)))
+    n, frac = g >> 4, g & 15
+    w0 = 0.0 if n == 0 else P['w'][8 + n]
+    if frac == 0:
+        return w0
+    return w0 + (P['w'][8 + n + 1] - w0) * frac / 16.0
+
+
+def tint_at(P, c, warm):
+    """warmth 255: the look's halo filter, 0: none (the slot's own colour), between: mixed."""
+    if warm >= 255:
+        return P['tint'][c]
+    if warm <= 0:
+        return 1.0
+    return 1.0 + (P['tint'][c] - 1.0) * warm / 255.0
+
+
+def e256(P, glow=None):
+    """Per index and channel: round(256 * sqrt(w * tint)); w from the slot's glow mark, tint from its warmth."""
+    glow = glow or DEFAULT_GLOW
     out = np.zeros((16, 3), np.int64)
     for i in range(16):
+        w = ramp_weight(P, glow[i])
         for c in range(3):
-            t = P['tint'][c] if 8 <= i <= 14 else 1.0
-            out[i, c] = int(math.floor(256.0 * math.sqrt(P['w'][i] * t) + 0.5))
+            out[i, c] = int(math.floor(256.0 * math.sqrt(w * tint_at(P, c, glow[16 + i])) + 0.5))
     return out
 
 
-def accept(P):
+def accept(P, glow=None):
+    glow = glow or DEFAULT_GLOW
     a = int(math.floor(255.0 * (1.0 - P['self']) + 0.5))
-    return np.array([255 if P['w'][i] == 0 else a for i in range(16)], np.int64)
+    return np.array([255 if ramp_weight(P, glow[i]) == 0 else a for i in range(16)], np.int64)
 
 
-def build_lut(P, floor=0):
+def build_lut(P, floor=0, glow=None, pal=None):
     """(256, 16, 4) uint8: row r = shown colour at level r (alpha accept); row 128 + r = emission."""
+    pal = PAL if pal is None else np.array(pal, np.int64)[:, :3]
     lut = np.zeros((256, 16, 4), np.int64)
     lut[:, :, 3] = 255
-    E, A = e256(P), accept(P)
+    E, A = e256(P, glow), accept(P, glow)
     for r in range(101):
         L = eff_level(r, floor)
-        shown = (PAL * L + 50) // 100
+        shown = (pal * L + 50) // 100
         lut[r, :, :3] = shown
         lut[r, :, 3] = A
         lut[128 + r, :, :3] = np.minimum(255, (shown * E + 128) >> 8)

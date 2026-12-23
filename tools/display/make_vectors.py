@@ -36,6 +36,27 @@ def build():
             d['luts'][name + ':' + str(floor)] = {
                 'fnv': fnv1a(flat),
                 'rows': {str(r): ''.join('%02x' % int(v) for v in lut[r].reshape(-1)) for r in ROWS}}
+    # glow (plan_CART_PALETTES 3.2): tables for a palette that is not the console's, with its glow and warmth bytes. 'glow' is the 32
+    # bytes ec_palette_glow returns (16 glow values 0..96, 16 warmth values 0..255). 'default' is the console glow, which is today's table.
+    alt = [[(i * 53 + 7) % 256, (i * 29 + 90) % 256, (i * 71 + 200) % 256, 255] for i in range(16)]
+    gcases = {
+        'default': (ref.DEFAULT_GLOW, None),
+        'marks_on_dark': ([16, 32, 48, 64, 80, 96, 0, 16] + [0] * 8 + [255] * 16, alt),             # glow on slots the console never lights
+        'warmth_mix': ([0] * 9 + [96, 96, 96, 96, 96, 96, 0] + [0] * 9 + [0, 64, 128, 200, 254, 255, 1], alt),
+        'between_marks': ([0, 8, 24, 40, 56, 72, 88, 95, 1, 5, 17, 31, 47, 63, 79, 90] + [255] * 16, None),   # a fade lands between marks
+        'cold_glow': ([0] * 9 + [16, 32, 48, 64, 80, 96, 0] + [0] * 16, None),                       # the console's lights without the orange filter
+        'one_mark': ([0] * 3 + [48] + [0] * 12 + [0] * 3 + [255] + [0] * 12, alt),
+        'over_96_clamps': ([200] * 16 + [255] * 16, None),
+    }
+    d['glowLuts'] = {}
+    for name, (g, gpal) in gcases.items():
+        for lk in ('crisp', 'soft', 'glow'):
+            for floor in (0, 55):
+                lut = ref.build_lut(ref.PRESETS[lk], floor, g, gpal)
+                flat = lut.reshape(-1)
+                d['glowLuts'][name + ':' + lk + ':' + str(floor)] = {
+                    'glow': list(g), 'pal': gpal, 'look': lk, 'floor': floor, 'fnv': fnv1a(flat),
+                    'rows': {str(r): ''.join('%02x' % int(v) for v in lut[r].reshape(-1)) for r in ROWS}}
     # the light plane (plan_DISPLAY.md 3): a fixed strip of cells, the plane values and the backlight; the level a cell
     # shows at is its plane value when that is 0..100, else the backlight (255 and anything above 100 are ambient). The
     # expected RGB is the soft:0 row at that level (the rows are in the file, so the test needs only the table).
