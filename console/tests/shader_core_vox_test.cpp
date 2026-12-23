@@ -283,7 +283,7 @@ bool load_island(const std::string& repo) {
   ec_set_backend(1);
   char* sb = ec_src_buffer(int(src.size()));
   std::memcpy(sb, src.data(), src.size());
-  if (!ec_load(int(src.size()), 1)) { std::fprintf(stderr, "cairnlight does not load: %.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
+  if (ec_load(int(src.size()), 1) < 0) { std::fprintf(stderr, "cairnlight does not load: %.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
   for (int t = 0; t < 3000; ++t) {
     ec_tick(0);
     if (vox::state().cells && vox::lit() && t > 60) return true;
@@ -439,6 +439,120 @@ void light_tests() {
   std::printf("  light: %ld faces compared, %ld with corner shade, %ld at a wall\n", n, nonzero, wall);
 }
 
+// ---- the packing of the face's cell in ember_voxcs: the last row and column of a 256 wide world (x + 1 was 8 bits and wrapped to 0) ----
+void packing_test() {
+  const char* src = R"EMB(
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let z: i64 = (x as i64) + 96;
+    let h: Hit = Hit { id: 2, x: 255, y: 3, z: z, far: 1.0, side: 0, u: 0.5, v: 0.5, at: vec3(255.5, 4.0, z as f32 + 0.5), out: vec3(0.0, 1.0, 0.0) };
+    let g: Hit = Hit { id: 2, x: z, y: 3, z: 255, far: 1.0, side: 0, u: 0.5, v: 0.5, at: vec3(z as f32 + 0.5, 4.0, 255.5), out: vec3(0.0, 1.0, 0.0) };
+    if (y < 36.0) { return lit(1, (100.0 * vox_glow_sky(h)) as i64); }
+    if (y < 72.0) { return lit(1, (100.0 * vox_light3(h, 0, 0).x) as i64); }
+    if (y < 108.0) { return lit(1, (100.0 * vox_glow_sky(g)) as i64); }
+    return lit(1, (100.0 * vox_light3(g, 0, 0).x) as i64);
+}
+@entry
+fn boot() -> i64 {
+    vox_new(256, 16, 256);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 255 | (3 << 8) | (255 << 16), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+@on_tick
+fn tick() {
+    vox_relight();
+    vox_cam(128 * 256, 8 * 256, 128 * 256);
+    vox_look(0, 0, 16, 0);
+    vox_view();
+    shade(land);
+}
+)EMB";
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(std::strlen(src)));
+  std::memcpy(sb, src, std::strlen(src));
+  const bool loaded = ec_load(int(std::strlen(src)), 1) >= 0;
+  ok(loaded, "the packing cart loads");
+  if (!loaded) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+  ec_shade_host(0);
+  for (int t = 0; t < 40; ++t) ec_tick(0);
+  const uint8_t* lp = ec_light_plane();
+  long full = 0, total = 0;
+  if (lp) for (int y = 0; y < 144; ++y) for (int x = 0; x < 160; ++x) { ++total; if (lp[y * 160 + x] == 100) ++full; }
+  ok(total > 0 && full == total, "light on the last row and the last column of a 256 wide world is full sky by day (" + std::to_string(full) + " of " + std::to_string(total) + " pixels at 100)");
+  // control: the 8-bit packing the old text had reads the wrong cell for x = 255
+  const int old_cs = int((255 + 1) | ((3 + 1) << 8) | ((100 + 1) << 16));   // (255 + 1) does not fit in 8 bits: its bit 8 is y's bit 0
+  ok(((old_cs & 255) - 1) == -1 && (((old_cs >> 8) & 255) - 1) == 4, "control: with 8 bits the cell x = 255 reads as x = -1 and y = 3 as y = 4");
+  ok(((vox::light_cs(255, 4, 100, 0) & 511) - 1) == 255 && ((vox::light_cs(255, 4, 100, 0) >> 9) & 511) - 1 == 4, "the 9 bit packing keeps x = 255");
+}
+
+// ---- the writer's savings: a const is a number, the dither has no loop ----
+bool load_src(const std::string& src) {
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  return ec_load(int(src.size()), 1) >= 0;
+}
+std::string glsl_of(int k) { return std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))); }
+int uniform_count(int k) { int n = 0; while (ec_shader_uniform_name(k, n) && ec_shader_uniform_name(k, n)[0]) ++n; return n; }
+
+void prelude_tests(const std::string& repo) {
+  const std::string src = R"EMB(
+const K_HALF: f32 = 0.5f;
+const K_NEG: f32 = -2.25f;
+const K_INT: f32 = 3.0f;
+const K_N: i64 = 7;
+const K_NN: i64 = -4;
+global g_live: f32 = 0.25f;
+@shader
+fn f(x: f32, y: f32) -> i64 {
+    let a: f32 = K_HALF * x + K_NEG * y + K_INT + g_live;
+    let b: i64 = K_N + K_NN + (x as i64);
+    return lit((b + (a as i64)) & 15, 100);
+}
+@on_tick
+fn tick() { shade(f); }
+)EMB";
+  const bool cl = load_src(src);
+  ok(cl, "the const cart loads");
+  if (!cl) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+  const std::string g = glsl_of(0);
+  ok(g.find("e_K_HALF") == std::string::npos && g.find("e_K_NEG") == std::string::npos && g.find("e_K_INT") == std::string::npos && g.find("e_K_N") == std::string::npos,
+     "a const with a number is not a uniform in the GLSL");
+  ok(g.find("0.5") != std::string::npos && g.find("(-2.25)") != std::string::npos && g.find("3.0") != std::string::npos && g.find("(-4)") != std::string::npos, "a const is its number in the text");
+  ok(g.find("e_g_live") != std::string::npos, "a global that changes stays a uniform");
+  ok(uniform_count(0) == 1, "one uniform is left for the one global (got " + std::to_string(uniform_count(0)) + ")");
+  ok(g.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "the dither has no loop in the prelude");
+  // the dither's number: the closed form is the console's loop, for every pixel position and a few outside the screen
+  long bad = 0;
+  for (int y = -40; y < 300; ++y) for (int x = -40; x < 400; ++x) {
+    const int xi = x & 7, yi = y & 7, xx = xi ^ yi;
+    int v = 0;
+    for (int i = 2; i >= 0; --i) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);
+    const int yi2 = y, xx2 = x ^ yi2;
+    const int w = ((yi2 & 4) << 3) | ((xx2 & 4) << 2) | ((yi2 & 2) << 2) | ((xx2 & 2) << 1) | ((yi2 & 1) << 1) | (xx2 & 1);
+    if (v != w) ++bad;
+  }
+  ok(bad == 0, "the dither without a loop gives the loop's number at every position");
+  if (!repo.empty()) {
+    std::string path = repo + "/console/carts/cairnlight.ember", cart;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f) {
+      char buf[65536]; size_t n;
+      while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) cart.append(buf, n);
+      std::fclose(f);
+      ok(load_src(cart), "Cairnlight loads");
+      for (int k = 0; k < ec_shader_count(); ++k) {
+        const std::string gl = glsl_of(k);
+        ok(gl.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "Cairnlight: no dither loop");
+        std::printf("  Cairnlight shader %d: %d uniforms, %zu bytes of GLSL\n", k, uniform_count(k), gl.size());
+      }
+    }
+  }
+}
+
 void map_tests() {
   const int sizes[][3] = {{256, 64, 256}, {256, 48, 256}, {64, 64, 64}, {100, 37, 33}, {16, 16, 16}, {250, 64, 250}, {200, 20, 256}, {33, 61, 17}};
   Copies cp;
@@ -539,6 +653,8 @@ void map_tests() {
 int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
+  prelude_tests(repo);
+  packing_test();
   walk_tests(repo);
   island_tests(repo);
   light_tests();

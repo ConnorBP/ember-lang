@@ -32,9 +32,9 @@ const char kPrelude[] =
     "int e_imod(int a, int b) { return b == 0 ? 0 : a - b * e_idiv(a, b); }\n"
     "int e_f2i(float x) { return int(clamp(x, -2147483648.0, 2147483520.0)); }\n"
     "int e_lit(int c, int b) { return (c & 15) | ((clamp(b, 0, 100) + 1) << 8); }\n"
-    "float e_dither(float x, float y) {\n"
-    "  int xi = int(x) & 7, yi = int(y) & 7, xx = xi ^ yi, v = 0;\n"
-    "  for (int i = 2; i >= 0; i--) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);\n"
+    "float e_dither(float x, float y) {      // the ordered dither's number: the bits of y and of x ^ y, interleaved (the console's dither_value)\n"
+    "  int yi = int(y), xx = int(x) ^ yi;\n"
+    "  int v = ((yi & 4) << 3) | ((xx & 4) << 2) | ((yi & 2) << 2) | ((xx & 2) << 1) | ((yi & 1) << 1) | (xx & 1);\n"
     "  return (float(v) + 0.5) / 64.0;\n"
     "}\n"
     "int e_pget(int x, int y) {\n"
@@ -84,7 +84,7 @@ const char kVoxGlsl[] =
     "}\n"
     "int e_vox_main(int id, int side) { int ti = e_vox_tex(id, side); return ti >= 160 ? 6 : e_vlook(160, ti); }\n"
     R"GLSL(// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp; keep them equal operation for operation) ----
-// u_vt: the tops (byte r of the map) alone, read every turn; u_vh: the whole map, read only where the top does not free the way. Texel (z, x): column (x, z);
+// u_vh: the map, one read a turn: r the top, g and b the gap. (u_vt, the tops alone, is declared for the hosts and no longer read: one RGBA read measured faster.) Texel (z, x): column (x, z);
 // texel (gz, 256 + gx): the group of 4 x 4 columns. r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it.
 struct VHit { ivec3 c; int side, id; float t, u, v; };   // id: the block | its flags << 8
 VHit e_vh;                                        // the last walk's hit (__vox_hi, __vox_h)
@@ -118,10 +118,10 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
   int side = -1;                                  // -1: still in the cell the ray starts in, which is never a hit
   for (int i = 0; i < 48; i++) {                  // group by group, then column by column, then cell by cell
     float te = min(tg.x, tg.y);
-    float hh = float(texelFetch(u_vt, ivec2(g.y, 256 + g.x), 0).r);
+    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float hh = float(m4.r);
     float tH = (hh - f.y) * inv.y;
     bool in4 = up ? tH > t : tH < te;
-    if (in4) { vec2 k = (vec2(texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0).gb) - f.y) * inv.y; in4 = up ? !(k.x <= t && k.y >= te) : !(k.y <= t && k.x >= te); }
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * inv.y; in4 = up ? !(k.x <= t && k.y >= te) : !(k.y <= t && k.x >= te); }
     if (in4) {
       float tc = up ? t : max(t, tH);
       ivec2 lo = g << 2;
@@ -129,10 +129,10 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
       vec2 tx = (vec2(p) + q.xz - f.xz) * inv.xz, dx = abs(inv.xz);
       for (int j = 0; j < 8; j++) {
         float tn = max(min(tx.x, tx.y), tc);
-        float hc = float(texelFetch(u_vt, p.yx, 0).r);
+        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float hc = float(m1.r);
         float th = (hc - f.y) * inv.y;
         bool in1 = up ? th > tc : th < tn;
-        if (in1) { vec2 k = (vec2(texelFetch(u_vh, p.yx, 0).gb) - f.y) * inv.y; in1 = up ? !(k.x <= tc && k.y >= tn) : !(k.y <= tc && k.x >= tn); }
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * inv.y; in1 = up ? !(k.x <= tc && k.y >= tn) : !(k.y <= tc && k.x >= tn); }
         if (in1) {
           int y = min(int(floor(f.y + d.y * tc)), int(hc) - 1), s = side; float tt = tc;
           if (!up && th >= tc && c.y >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
@@ -167,24 +167,24 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
   vec2 tg = (vec2(g << 2) + 4.0 * q - f.xz) * inv;
   int side = -1;
   VHit h; int oy = int(floor(f.y));
-  bool wet = (e_vox_kind(e_vox_get(p.x, oy, p.y)) & 1) != 0;   // from inside liquid the liquid does not stand in the way, as in the walk
+  int sx = p.x, sz = p.y;
   for (int i = 0; i < 48; i++) {
     float te = min(tg.x, tg.y);
-    bool in4 = (float(texelFetch(u_vt, ivec2(g.y, 256 + g.x), 0).r) - f.y) * ivy > t;
-    if (in4) { vec2 k = (vec2(texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0).gb) - f.y) * ivy; in4 = !(k.x <= t && k.y >= te); }
+    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); bool in4 = (float(m4.r) - f.y) * ivy > t;
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * ivy; in4 = !(k.x <= t && k.y >= te); }
     if (in4) {
       float tc = t;
       ivec2 lo = g << 2; p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
       vec2 tx = (vec2(p) + q - f.xz) * inv;
       for (int j = 0; j < 8; j++) {
-        float tn = max(min(tx.x, tx.y), tc), hc = float(texelFetch(u_vt, p.yx, 0).r);
+        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float tn = max(min(tx.x, tx.y), tc), hc = float(m1.r);
         bool in1 = (hc - f.y) * ivy > tc;
-        if (in1) { vec2 k = (vec2(texelFetch(u_vh, p.yx, 0).gb) - f.y) * ivy; in1 = !(k.x <= tc && k.y >= tn); }
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * ivy; in1 = !(k.x <= tc && k.y >= tn); }
         if (in1) {
           int y = side < 0 ? oy : int(floor(f.y + d.y * tc)), base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
           for (int k = 0; k < 64; k++) {
             if (tt > far) break;
-            if (s >= 0 && y >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) return 0.0;
+            if (s >= 0 && y >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) { if (((h.id >> 8) & 1) == 0 || (e_vox_kind(e_vox_get(sx, oy, sz)) & 1) == 0) return 0.0; }   // from inside liquid, liquid does not stand in the way (as in the walk): asked only when liquid is hit
             y++; tt = (float(y) - f.y) * ivy; s = 3;
             if (float(y) >= hc || tt >= tn) break;
           }
@@ -212,10 +212,11 @@ int e_vox_walk(float reach) {
   if (!(abs(d.z) < 1.0e6)) d.z = 0.0;
   if (!(abs(reach) < 1.0e6)) reach = reach > 0.0 ? 1.0e6 : 0.0;
   ivec2 p = ivec2(floor(f.xz));
-  e_vh.id = 0; e_vh.c = ivec3(0); e_vh.side = 0; e_vh.t = reach; e_vh.u = 0.0; e_vh.v = 0.0;
-  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) return 0;   // a ray that starts beside the world's columns or under its floor finds nothing
-  e_vox_go(f, d, reach, e_vh);
-  return e_vh.id & 255;
+  VHit h; h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;   // the hit is made in a local and copied once (writing the global in the loops cost 2 ms)
+  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) { e_vh = h; return 0; }   // a ray that starts beside the world's columns or under its floor finds nothing
+  e_vox_go(f, d, reach, h);
+  e_vh = h;
+  return h.id & 255;
 }
 vec3 e_cfrom = vec3(0.0), e_cdir = vec3(0.0, 1.0, 0.0);   // what vox_clear stages: apart from e_vfrom and e_vdir, which belong to the last walk's hit
 float e_vox_cfrom(float x, float y, float z) { e_cfrom = vec3(x, y, z); return 0.0; }
@@ -933,6 +934,25 @@ private:
         }
         if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
             fail(x.loc, "`" + x.name + "` is an array: read it with `" + x.name + "[i]` (an array of `u8`) or mark it @grid and read `" + x.name + "[x, y]`");
+        // a `const` with a number for its value is that number in the text, not a uniform: the compiler of the GPU folds it, and a cart's tuning values
+        // cost nothing to read (the chip's registers were what the uniforms cost)
+        if (g->is_const && g->init) {
+            const Expr* e = g->init.get();
+            bool neg = false;
+            if (auto* u = dynamic_cast<const UnaryExpr*>(e)) if (u->op == UnaryExpr::Op::Neg) { neg = true; e = u->operand.get(); }
+            if (g->ty->prim == Prim::F32) {
+                double v;
+                bool have_v = false;
+                if (auto* f = dynamic_cast<const FloatLit*>(e)) { v = f->v; have_v = true; }
+                else if (auto* i = dynamic_cast<const IntLit*>(e)) { v = double(i->v); have_v = true; }
+                if (have_v) { v = neg ? -v : v; const std::string t = fmt_float(v); return neg || v < 0 ? "(" + t + ")" : t; }
+            } else if (g->ty->is_int() && !g->ty->is_uint()) {
+                if (auto* i = dynamic_cast<const IntLit*>(e)) {
+                    const int64_t v = neg ? -i->v : i->v;
+                    if (v >= INT32_MIN && v <= INT32_MAX) return v < 0 ? "(" + std::to_string(v) + ")" : std::to_string(v);
+                }
+            }
+        }
         ShaderUniform u;
         u.key = key;
         u.glsl_name = "e_" + sanitize(key);

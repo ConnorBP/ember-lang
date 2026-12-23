@@ -340,7 +340,6 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
     int gx = cx0 >> 2, gz = cz0 >> 2;
     const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
-    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
     const float ivy = 1.0f / std::max(dy, 0.000001f), far = std::min(reach, (float(C.vdt) - fy) * ivy);
     float t = 0.0f;
     float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
@@ -376,7 +375,9 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                     for (int k = 0; k < 64; k++) {
                         ++g_turns;
                         if (tt > far) break;
-                        if (s >= 0 && y >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return 0.0f;
+                        if (s >= 0 && y >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, false, h)) {   // from inside liquid, liquid is not in the way (as in the walk): asked only when liquid is hit
+                            if (((h.id >> 8) & 1) == 0 || (block_flags(cell_id(cx0, cy0, cz0)) & 1) == 0) return 0.0f;
+                        }
                         y++; tt = (float(y) - fy) * ivy; s = 3;
                         if (float(y) >= hc || tt >= tn) break;
                     }
