@@ -286,7 +286,7 @@ function labelCheck(src) {
     if (sel === 7 && bx.x1 < 150) { console.log('  slot 7 label ends at ' + bx.x1); ok = false; }
     if (count(bright.fa, 7, bx) === 0) { console.log('  slot ' + sel + ' not bright'); ok = false; }
     if (dim.box.n === 0) { console.log('  slot ' + sel + ' label gone after the bright time'); ok = false; continue; }
-    if (count(dim.fa, 7, dim.box) !== 0 || count(dim.fa, 5, dim.box) === 0) { console.log('  slot ' + sel + ' not dim'); ok = false; }
+    if (count(dim.fa, 7, dim.box) !== 0 || count(dim.fa, 6, dim.box) === 0 || count(dim.fa, 1, dim.box) < dim.box.w * 4) { console.log('  slot ' + sel + ' not dim'); ok = false; }
     if (dim.box.w >= bx.w) { console.log('  slot ' + sel + ': the use text is still there when dim (' + dim.box.w + ' vs ' + bx.w + ')'); ok = false; }
     if (dim.box.y0 < 110 || dim.box.y1 > 119) ok = false;
   }
@@ -504,7 +504,8 @@ function costCheck(src) {
     ctl('the cracks are drawn on the wrong block', 'if (g_hit >= 0) { return g_hit & 0xffffff; }\n    return (g_mprog > 0', 'if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }\n    return (g_mprog > 0', markCheck);
     ctl('the dig is faster', 'if (g_mprog >= need) {\n        break_block(c);', 'if (g_mprog + 1 >= need) {\n        break_block(c);', ticksCheck);
     ctl('the label draws over a message', 'if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }\n    let id: i64 = hand_held();', 'if (g_mode != M_PLAY || g_blind) { return; }\n    let id: i64 = hand_held();', labelEmptyMsgCheck);
-    ctl('the label is never dim', ': C_DIM;\n    color(C_TEXT_SHADOW);', ': C_TEXT;\n    color(C_TEXT_SHADOW);', labelCheck);
+    ctl('the label is never dim', 'C_MIST) : C_MIST;', 'C_MIST) : C_TEXT;', labelCheck);
+    ctl('the dim label has no dark plate', 'color(C_NIGHT); rect(x - 1, y - 2, w + 2, 10);', 'color(C_NIGHT);', labelCheck);
     ctl('the label is not kept inside the screen', 'clamp_i64(mid - w / 2, 2, 158 - w)', 'mid - w / 2', labelCheck);
     ctl('the label never says anything for an empty slot', 'if (id == 0 && !bright) { return; }', 'if (id == 0) { return; }', labelEmptyMsgCheck);
     ctl('a new selection does not make the label bright', 'g_lab_key = key;\n        g_lab_t = 90;', 'g_lab_key = key;', labelChangeCheck);

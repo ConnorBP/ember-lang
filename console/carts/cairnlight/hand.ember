@@ -322,12 +322,13 @@ fn draw_label() {
     let w: i64 = e + 100;
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
-    if (g_set_hand != 0 && x + w > 112) { color(C_NIGHT); rect(x - 2, y - 2, w + 3, 10); }
-    let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : (g_lab_t > 12 ? 6 : C_DIM)) : C_DIM;
+    // always on a dark plate: the name must read on sand, snow, water and beside a lamp (the plate is small and flat, rows 110 to 119)
+    color(C_NIGHT); rect(x - 1, y - 2, w + 2, 10);
+    let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : C_MIST) : C_MIST;
     color(C_TEXT_SHADOW);
     lab_draw(x + 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
     lab_draw(x - 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
     lab_draw(x, y + 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
     lab_draw(x, y - 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
-    lab_draw(x, y, id, bright, id == 0 ? C_DIM : c1, C_ACCENT);
+    lab_draw(x, y, id, bright, c1, C_ACCENT);
 }
