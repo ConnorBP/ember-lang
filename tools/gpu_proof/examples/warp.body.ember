@@ -1,0 +1,9 @@
+const Y0: i64 = 0; const Y1: i64 = 144;
+global t: f32 = 0.0;
+global dizzy: f32 = 5.0;
+fn px(x: f32, y: f32) -> i64 {
+    return under((x + sin(y * 0.12 + t) * dizzy) as i64, (y + cos(x * 0.1 + t) * dizzy) as i64);
+}
+fn update() { t += 0.05; }
+fn draw() { cls(1); for (let mut i: i64 = 0; i < 10; i += 1) { color(2 + (i & 3)); rect(i * 16, 0, 8, 144); } color(11); circ(80, 72, 30); color(13); circ(80, 72, 18); color(7); textscale(3); cursor(50, 100); text("DIZZY"); textscale(1); }
+fn after() { }

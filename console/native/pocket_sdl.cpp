@@ -692,6 +692,87 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
         if (swap) SDL_GL_SwapWindow(win);
     };
+    // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
+    // false when the CPU picture is to be used: no shader on the screen, an ES 2.0 context, a program that did not compile.
+    // Once a shader fails the core is told to draw it itself again (ec_shade_host(0)) for the rest of the run.
+    bool shade_off = false, shade_active = false, shade_on_logged = false;
+    std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
+    std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
+    std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
+    auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
+        if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
+        ec_shade_host(1);
+        const int n = ec_shade_count();
+        if (n <= 0) {
+            if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); model.invalidate(); }
+            return false;
+        }
+        const int ns = ec_shader_count();
+        if (int(shade_prog.size()) != ns) { shade_prog.assign(size_t(ns), -1); shade_hash.assign(size_t(ns), 0); }
+        for (int k = 0; k < ns; ++k) {
+            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+            if (shade_hash[size_t(k)] != h) { shade_hash[size_t(k)] = h; shade_prog[size_t(k)] = -1; }
+        }
+        std::vector<ember::display::ShaderGl::CallDesc> calls(static_cast<size_t>(n));
+        std::string err;
+        for (int i = 0; i < n; ++i) {
+            const int k = ec_shade_info(i, 0);
+            if (k < 0 || k >= ns) { err = "bad shader number"; break; }
+            if (shade_prog[size_t(k)] == -1) {
+                std::vector<std::string> names;
+                std::vector<int> kinds;
+                std::vector<std::string> anames;
+                for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
+                const int nu = ec_shader_info(k, 0);
+                for (int u = 0; u < nu; ++u) {
+                    names.push_back(ec_shader_uniform_name(k, u));
+                    kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1);
+                }
+                const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+                const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
+                shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+                if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
+                if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
+            }
+            if (shade_prog[size_t(k)] < 0) { err = "shader did not compile"; break; }
+            auto& c = calls[size_t(i)];
+            c.prog = shade_prog[size_t(k)];
+            c.x0 = ec_shade_info(i, 1); c.y0 = ec_shade_info(i, 2); c.x1 = ec_shade_info(i, 3); c.y1 = ec_shade_info(i, 4);
+            c.cam_x = ec_shade_info(i, 5); c.cam_y = ec_shade_info(i, 6); c.frame = ec_shade_info(i, 7); c.dl = ec_shade_info(i, 8);
+            c.plane = ec_shade_info(i, 9) != 0; c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
+            c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
+            c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+            c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
+            for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
+        }
+        const bool plane = d && d[2];
+        if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
+        if (!err.empty()) {
+            std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());
+            shade_off = true;
+            ec_shade_host(0);
+            if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); }
+            model.invalidate();
+            return false;
+        }
+        if (!shade_on_logged && !opt.quiet) { shade_on_logged = true; std::printf("SHADER gpu on (%s)\n", glp.sg.version().c_str()); }
+        glp.dg.set_override(glp.sg.idx_tex(), glp.sg.lvl_tex());
+        shade_active = true;
+        // A shader frame always draws. Only Calm reads the picture's bytes (its limiter and slew), so only then is the merged picture
+        // read back: a synchronous glReadPixels makes the CPU wait for the GPU to finish the shaders, which on the Mali cost
+        // a third of the frame (plasma 39 fps with it, 2026-12-22). Without Calm the model gets the core's raw picture, which it only
+        // compares to see that something changed; the display draws the shader textures set above.
+        static const bool readback = std::getenv("EMBER_SHADER_READBACK") != nullptr;   // the old behaviour, to measure against
+        if (opt.calm || readback) {
+            glp.sg.read_back(shade_idx.data(), shade_lvl.data());
+            model.invalidate();
+            model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
+        } else {
+            model.invalidate();
+            model.draw(ec_framebuffer(), d ? int(d[1]) : 100, plane ? ec_light_plane() : nullptr);
+        }
+        return true;
+    };
     // The flat presenter's pixels. Calm off: today's bytes. Calm on: the model's shown level and flash gain through its LUT
     // (render.js draw2d).
     auto fill_flat = [&](uint32_t* dst) {
@@ -1171,8 +1252,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         sync_palette();
         {
             const uint8_t* d = ec_display();
-            const uint8_t* fbp = ec_framebuffer();
-            if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+            if (!(use_gl && shade_gpu_frame(d))) {
+                const uint8_t* fbp = ec_framebuffer();
+                if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+            }
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
@@ -1202,6 +1285,29 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
+    // What the GPU drew in the last frame (the dumps below are the core's CPU picture, which for a shader the CPU cannot draw is not it): its
+    // colour and light plane are read back once and summarised on one line; EMBER_DUMP_SHADER_PPM=file also writes the colours as a PPM (160x144).
+    if (use_gl && shade_active && !opt.quiet) {
+        std::vector<uint8_t> gi(160 * 144), gl(160 * 144);
+        if (glp.sg.read_back(gi.data(), gl.data())) {
+            uint32_t h = 2166136261u; double ls = 0; int hist[16] = {0};
+            for (size_t i = 0; i < gi.size(); ++i) { h = (h ^ gi[i]) * 16777619u; ls += std::min<int>(100, gl[i]); ++hist[gi[i] & 15]; }
+            std::printf("SHADER_FRAME colour_fnv=%08x light_mean=%.1f hist=", h, ls / double(gi.size()));
+            for (int c = 0; c < 16; ++c) std::printf("%s%d", c ? "," : "", hist[c]);
+            std::printf("\n");
+            if (const char* dp = std::getenv("EMBER_DUMP_SHADER_PPM")) {
+                if (std::FILE* f = std::fopen(dp, "wb")) {
+                    const uint8_t* pal = ec_palette_rgba();
+                    std::fprintf(f, "P6\n160 144\n255\n");
+                    for (size_t i = 0; i < gi.size(); ++i) { const int c = gi[i] & 15; std::fputc(pal[c * 4], f); std::fputc(pal[c * 4 + 1], f); std::fputc(pal[c * 4 + 2], f); }
+                    std::fclose(f);
+                }
+            }
+        }
+    }
+    // From here the dumps and the DONE hash read the core's own (CPU) picture, which is the same picture the GPU drew.
+    // EMBER_DUMP_WINDOW_GPU=1 keeps the GPU's shader pictures for --dump-window-ppm (a cart the CPU cannot draw, the block world, is then seen).
+    if (use_gl && shade_active && !std::getenv("EMBER_DUMP_WINDOW_GPU")) { ec_shade_host(0); glp.dg.set_override(0, 0); shade_active = false; model.invalidate(); }
     if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
     if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {

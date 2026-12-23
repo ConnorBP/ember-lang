@@ -1,0 +1,14 @@
+INSTALL (macOS, Apple Silicon)
+  1. Copy  Cinderbox.vst3  and  Hearthbox.vst3  to  /Library/Audio/Plug-Ins/VST3
+     (or to ~/Library/Audio/Plug-Ins/VST3 for just your own user).
+  2. These builds are signed only on the computer that made them, not by Apple. If the Mac says a file cannot
+     be checked, open Terminal once and run:
+         xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/Cinderbox.vst3
+         xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/Hearthbox.vst3
+     If one still will not load, run (once, for that one):
+         codesign --force --deep -s - /Library/Audio/Plug-Ins/VST3/Hearthbox.vst3
+  3. Start your music program and let it scan for new plugins.
+  Intel Macs are not covered by this download yet. Your own files go to  ~/Music/Cinderbox  and
+  ~/Documents/Hearthbox, made the first time something is saved.
+  Scripts you write yourself in Cinderbox are turned into machine code while it runs, and a Mac only allows
+  that when the music program says so. The built-in filters and everything in Hearthbox always work.

@@ -10,6 +10,7 @@ Steinberg::ModuleTerminator emberVst3ModuleExit([] {});
 #else
 
 #include <atomic>
+#include "safety.hpp"
 
 namespace {
 std::atomic<int> g_module_init_count {0};
@@ -17,6 +18,7 @@ std::atomic<int> g_module_init_count {0};
 
 #if defined(_WIN32)
 SMTG_EXPORT_SYMBOL bool InitDll() {
+    ember::safety::disable_memory_failsafe();   // never judge or abort the host process
     g_module_init_count.fetch_add(1, std::memory_order_acq_rel);
     return true;
 }
@@ -27,6 +29,7 @@ SMTG_EXPORT_SYMBOL bool ExitDll() {
 }
 #elif defined(__APPLE__)
 SMTG_EXPORT_SYMBOL bool bundleEntry(void*) {
+    ember::safety::disable_memory_failsafe();   // never judge or abort the host process
     g_module_init_count.fetch_add(1, std::memory_order_acq_rel);
     return true;
 }
@@ -37,6 +40,7 @@ SMTG_EXPORT_SYMBOL bool bundleExit() {
 }
 #else
 SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) {
+    ember::safety::disable_memory_failsafe();   // never judge or abort the host process
     g_module_init_count.fetch_add(1, std::memory_order_acq_rel);
     return true;
 }

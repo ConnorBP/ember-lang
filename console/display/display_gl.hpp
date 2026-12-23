@@ -64,6 +64,9 @@ class DisplayGl : public Sink {
   //     pixel buffer object bound. Everything else draw() and present() set themselves.
   // ScreenModel does not know such a picture: whoever feeds one also decides when a frame is new, and works out the Calm gain.
   void draw_gpu(const DrawState& st, unsigned idx, unsigned lvl, bool glows);
+  // The cart's shader picture (ShaderGl::render) as a standing order: while set, draw() (what ScreenModel calls) draws these two textures through
+  // draw_gpu() instead of uploading fb and plane. 0, 0 goes back to the uploads.
+  void set_override(unsigned idx_tex, unsigned lvl_tex) { ov_idx_ = idx_tex; ov_lvl_ = lvl_tex; }
 
   // Size the composite to 160s x 144s: only a present() that has to resample the picture needs it, and makes it itself. False when it
   // cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the framebuffer is incomplete); such a present() then leaves the
@@ -123,6 +126,7 @@ class DisplayGl : public Sink {
   unsigned verts_ = 0, t_idx_ = 0, t_lvl_ = 0, t_lut_ = 0, t_black_ = 0;
   int n_verts_ = 0;
   Target A_, B_, C_, D_, halo_, cells_, comp_t_;
+  unsigned ov_idx_ = 0, ov_lvl_ = 0;
   int comp_s_ = 0;
   bool comp_ok_ = false;
   PassPlan last_;            // what the last draw() drew, for present()

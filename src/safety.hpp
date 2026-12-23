@@ -65,6 +65,24 @@ size_t memory_baseline_kb();
 // if the limit is breached.
 void   check_memory_limit();
 
+// ---- Host opt-in: turn the RSS failsafe off, or replace what it does ----
+// A program that embeds the library inside someone else's process (a plugin in a
+// music host, a game engine) must not have its memory judged or its process
+// aborted. Both calls are opt-in; the default (abort on > limit growth) is
+// unchanged for command-line tools and the console.
+//
+// disable_memory_failsafe(): permanent for this process. check_memory_limit()
+// returns at once without even reading RSS, and set_memory_limit_kb() can no
+// longer turn it back on. Safe to call from any thread, any number of times.
+void   disable_memory_failsafe();
+bool   memory_failsafe_disabled();
+// Replace the abort. If a handler is set and the limit is breached,
+// check_memory_limit() calls it (growth_kb, baseline_kb, rss_kb, limit_kb) and
+// returns normally instead of printing and aborting. Pass nullptr to restore
+// the default. Not called when the failsafe is disabled.
+using MemoryFailsafeHandler = void (*)(size_t growth_kb, size_t baseline_kb, size_t rss_kb, size_t limit_kb);
+void   set_memory_failsafe_handler(MemoryFailsafeHandler h);
+
 // ---- Recursion depth failsafe (compiler) -------------------------------
 
 // Thrown by DepthGuard when a compile-time recursion depth limit is exceeded.

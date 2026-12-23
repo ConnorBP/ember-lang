@@ -1,0 +1,870 @@
+// shader_glsl.cpp - see shader_glsl.hpp. The checker and the writer are one pass over the checked AST: every construct a
+// shader may use has a GLSL spelling here, every other one stops with a message in the cart's own words and line.
+#include "shader_glsl.hpp"
+#include "shader_ast.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <set>
+#include <unordered_set>
+
+namespace ember::console {
+namespace {
+
+struct Stop {};   // thrown after the first error of a construct is recorded
+
+// Cost is kept in tenths of a nanosecond (1.1 ns a step = 11).
+constexpr int64_t kCostStep = 11, kCostSin = 22, kCostRead = 19, kCostFar = 200, kCostArray = 60;
+
+const char kPrelude[] =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "uniform vec4 u_view;\n"                // x, y of the camera, frame number, draw light
+    "uniform int u_pal0, u_pal1;\n"         // the `pal` table: 16 entries of 4 bits
+    "precision highp usampler2D;\n"
+    "uniform sampler2D u_pic;\n"            // the picture as it was at `shade` (r colour, g light)
+    "out vec4 o_col;\n"
+    "int e_idiv(int a, int b) { return b == 0 ? 0 : (b == -1 ? -a : a / b); }\n"
+    "int e_imod(int a, int b) { return b == 0 ? 0 : a - b * e_idiv(a, b); }\n"
+    "int e_f2i(float x) { return int(clamp(x, -2147483648.0, 2147483520.0)); }\n"
+    "int e_lit(int c, int b) { return (c & 15) | ((clamp(b, 0, 100) + 1) << 8); }\n"
+    "float e_dither(float x, float y) {\n"
+    "  int xi = int(x) & 7, yi = int(y) & 7, xx = xi ^ yi, v = 0;\n"
+    "  for (int i = 2; i >= 0; i--) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);\n"
+    "  return (float(v) + 0.5) / 64.0;\n"
+    "}\n"
+    "int e_pget(int x, int y) {\n"
+    "  x -= int(u_view.x); y -= int(u_view.y);\n"
+    "  if (x < 0 || y < 0 || x >= 160 || y >= 144) return 0;\n"
+    "  return int(texelFetch(u_pic, ivec2(x, y), 0).r * 255.0 + 0.5);\n"
+    "}\n";
+
+std::string fmt_float(double v) {
+    std::string s(64, '\0');
+    s.resize(size_t(std::snprintf(&s[0], s.size(), "%.9g", double(float(v)))));   // at most 16 characters
+    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find("inf") == std::string::npos &&
+        s.find("nan") == std::string::npos)
+        s += ".0";
+    return s;
+}
+
+// What the native table's binding names become in GLSL: {glsl spelling, cost in tenths of ns}.
+struct NativeMap { const char* glsl; int64_t cost; int args; };
+const std::map<std::string, NativeMap>& native_map() {
+    static const std::map<std::string, NativeMap> m = {
+        {"sqrt", {"sqrt", 30, 1}},        {"floor", {"floor", kCostStep, 1}}, {"ceil", {"ceil", kCostStep, 1}},
+        {"abs", {"abs", kCostStep, 1}},   {"abs_i64", {"abs", kCostStep, 1}}, {"round", {"floor(0.5 + ", kCostStep, 1}},
+        {"min_f32", {"min", kCostStep, 2}}, {"max_f32", {"max", kCostStep, 2}}, {"clamp_f32", {"clamp", kCostStep, 3}},
+        {"min_i64", {"min", kCostStep, 2}}, {"max_i64", {"max", kCostStep, 2}}, {"clamp_i64", {"clamp", kCostStep, 3}},
+        {"lerp_f32", {"mix", kCostStep, 3}},
+        {"__sin", {"sin", kCostSin, 1}},   {"__cos", {"cos", kCostSin, 1}},   {"__tan", {"tan", 40, 1}},
+        {"__atan2", {"atan", 60, 2}},      {"__exp", {"exp", kCostSin, 1}},   {"__log", {"log", kCostSin, 1}},
+        {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
+        {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
+    };
+    return m;
+}
+
+bool is_draw_native(const std::string& n) {
+    static const std::unordered_set<std::string> s = {
+        "cls", "pset", "rect", "rectb", "line", "circ", "circb", "spr", "sprite", "text", "num", "cursor", "color", "pal",
+        "palr", "tscale", "cam", "camera", "zsprite", "light", "backlight", "tile", "map", "shade", "__shade"};
+    return s.count(n) != 0;
+}
+
+struct FnState {
+    const FuncDecl* fn = nullptr;
+    std::string glsl;      // the function's own text
+    int64_t cost = 0;
+    bool done = false;
+};
+
+class Writer {
+public:
+    Writer(const Program& p, const GlobalsBlock& gb, const StructLayoutTable& lay, GlslOut& o) : prog_(p), gb_(gb), lay_(lay), out_(o) {}
+
+    bool run(const FuncDecl& root) {
+        root_ = &root;
+        try {
+            const std::string name = emit_fn(root);
+            (void)name;
+        } catch (Stop&) {
+            return false;
+        }
+        if (!out_.errs.empty()) return false;
+        // work limit (plan 6.2): the worst case of one pixel
+        const int64_t ns = fns_[root.slot].cost / 10;
+        out_.cost = ns;
+        if (ns > kShaderPixelCostLimit) {
+            too_much(ns);
+            return false;
+        }
+        if (ns > kShaderPixelCostHint)
+            out_.warns.push_back({root.loc.line, root.loc.col,
+                                  "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
+        std::string g = kPrelude;
+        for (const ShaderArray& a : out_.arrays) {
+            g += "uniform usampler2D " + a.glsl_name + ";\n";
+            g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
+                 ", ivec2(i & " + std::to_string(kArrayRow - 1) + ", i >> 11), 0).r : 0u; }\n";
+        }
+        for (const ShaderUniform& u : out_.uniforms)
+            g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
+        g += struct_text_;
+        for (const int slot : order_) g += fns_[slot].glsl;
+        g += "void main() {\n";
+        g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+        g += "  if (v < 0) { o_col = vec4(0.0, 1.0, 1.0, 1.0); return; }\n";   // leave the pixel (blue = 1)
+        g += "  int c = v & 15;\n";
+        g += "  int idx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n";
+        g += "  int lb = (v >> 8) & 127;\n";
+        g += "  float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+        g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, 0.0, 1.0);\n";
+        g += "}\n";
+        out_.glsl = std::move(g);
+        return true;
+    }
+
+private:
+    const Program& prog_;
+    const GlobalsBlock& gb_;
+    const StructLayoutTable& lay_;
+    GlslOut& out_;
+    std::string struct_text_;                     // the GLSL structs, dependencies first
+    std::set<std::string> struct_done_;
+    const FuncDecl* root_ = nullptr;
+    std::map<int, FnState> fns_;
+    std::vector<int> order_;
+    std::vector<int> stack_;                      // slots being written (recursion check)
+    std::vector<std::set<std::string>> scopes_;
+    std::set<std::string> uniform_seen_;
+    const FuncDecl* cur_ = nullptr;
+    int64_t cost_ = 0;                            // tenths of ns of the function being written
+    std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
+
+    static std::string sanitize(const std::string& s) {
+        std::string r;
+        for (char c : s) r += (std::isalnum((unsigned char)c) || c == '_') ? c : '_';
+        for (size_t i; (i = r.find("__")) != std::string::npos;) r.replace(i, 2, "_u");   // GLSL reserves names with two underscores
+        return r;
+    }
+
+    [[noreturn]] void fail(const Loc& l, const std::string& m) {
+        out_.errs.push_back({l.line, l.col, m});
+        throw Stop{};
+    }
+    // the running cost is a lower bound of the worst case, so a shader is refused as soon as it passes the limit
+    static constexpr int64_t kCostCap = int64_t(1) << 60;
+    static int64_t sat_add(int64_t a, int64_t b) { return a > kCostCap - b ? kCostCap : a + b; }
+    static int64_t sat_mul(int64_t a, int64_t b) {
+        if (a <= 0 || b <= 0) return 0;
+        return a > kCostCap / b ? kCostCap : a * b;
+    }
+    void add_cost(int64_t v) {
+        cost_ = sat_add(cost_, v);
+        check_cost();
+    }
+    void check_cost() {
+        if (cost_ / 10 > kShaderPixelCostLimit) {
+            too_much(cost_ / 10);
+            throw Stop{};
+        }
+    }
+    void too_much(int64_t ns) {
+        auto commas = [](int64_t v) {   // 91000 -> "91,000"
+            std::string d = std::to_string(v), r;
+            for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+            return r;
+        };
+        // the model counts one step as one nanosecond of a pixel (plan 6.2)
+        std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
+        if (loop_lines_.size() >= 2) {
+            m += " The loops in lines ";
+            for (size_t i = 0; i < loop_lines_.size(); ++i)
+                m += (i ? (i + 1 == loop_lines_.size() ? " and " : ", ") : "") + std::to_string(loop_lines_[i]);
+            m += " multiply: lower one of them";
+        } else if (loop_lines_.size() == 1) {
+            m += " The loop in line " + std::to_string(loop_lines_[0]) + " is most of it: lower it";
+        }
+        refuse(loop_lines_.empty() ? root_->loc : Loc{loop_lines_[0], 1}, m);
+    }
+
+    void refuse(const Loc& l, const std::string& m) { out_.errs.push_back({l.line, l.col, m}); }
+
+    const FuncDecl* find_slot(int slot) const {
+        for (const FuncDecl& f : prog_.funcs)
+            if (f.slot == slot) return &f;
+        return nullptr;
+    }
+    const GlobalDecl* find_global(const std::string& n) const {
+        for (const GlobalDecl& g : prog_.globals)
+            if (g.key() == n || g.name == n) return &g;
+        return nullptr;
+    }
+    bool is_local(const std::string& n) const {
+        for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
+            if (it->count(n)) return true;
+        return false;
+    }
+
+    std::string gl_type(const Type* t, const Loc& l) {
+        if (!t) fail(l, "this value has no type the shader can use");
+        if (t->is_slice || t->array_len > 0 || t->is_lambda || t->is_fn_handle || t->is_gc_ref)
+            fail(l, "a shader can use numbers, bools, vec2, vec3 and structs of them, not " + t->to_string());
+        if (!t->struct_name.empty()) return glsl_struct(t->struct_name, l);
+        switch (t->prim) {
+        case Prim::Bool: return "bool";
+        case Prim::F32: return "float";
+        case Prim::F64: fail(l, "a shader works in f32, not f64: write numbers like 0.5 or -1.0f (an f64 value cannot be used here)");
+        case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: return "int";
+        case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return "uint";
+        case Prim::Void: return "void";
+        }
+        return "int";
+    }
+
+    // a struct as a GLSL type: vec2 and vec3 are GLSL's own, every other struct is declared once, before the functions
+    static std::string sfield(const std::string& st, const std::string& f) { return (st == "vec2" || st == "vec3") ? f : "f_" + sanitize(f); }
+    std::string glsl_struct(const std::string& name, const Loc& l) {
+        if (name == "vec2" || name == "vec3") return name;
+        const std::string gn = "S_" + sanitize(name);
+        if (struct_done_.count(gn)) return gn;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == name) sd = &d;
+        if (!sd) fail(l, "unknown struct `" + name + "`");
+        std::string body;
+        for (const FieldDecl& f : sd->fields) {
+            const std::string ft = gl_type(f.ty.get(), l);
+            body += "  " + ft + " " + sfield(name, f.name) + ";\n";
+        }
+        struct_done_.insert(gn);
+        struct_text_ += "struct " + gn + " {\n" + body + "};\n";
+        return gn;
+    }
+
+    static bool is_uns(const Type* t) { return t && (t->prim == Prim::U8 || t->prim == Prim::U16 || t->prim == Prim::U32 || t->prim == Prim::U64); }
+    static bool is_flt(const Type* t) { return t && t->prim == Prim::F32 && t->struct_name.empty() && !t->is_slice && t->array_len == 0; }
+    static bool is_vecty(const Type* t) { return t && (t->struct_name == "vec2" || t->struct_name == "vec3"); }
+    static bool is_bl(const Type* t) { return t && t->prim == Prim::Bool; }
+
+    // ---- functions ----
+    std::string emit_fn(const FuncDecl& fn) {
+        const std::string nm = "e_" + sanitize(fn.name);
+        auto it = fns_.find(fn.slot);
+        if (it != fns_.end() && it->second.done) return nm;
+        for (size_t i = 0; i < stack_.size(); ++i)
+            if (stack_[i] == fn.slot) {
+                std::string chain;
+                for (size_t k = i; k < stack_.size(); ++k) chain += "`" + find_slot(stack_[k])->name + "`, ";
+                chain += "`" + fn.name + "`";
+                fail(fn.loc, "`" + fn.name + "` ends up calling itself (" + chain + "), which a graphics chip cannot do");
+            }
+        if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
+        stack_.push_back(fn.slot);
+        const FuncDecl* saved_cur = cur_;
+        const int64_t saved_cost = cost_;
+        auto saved_scopes = std::move(scopes_);
+        scopes_.clear();
+        cur_ = &fn;
+        cost_ = 0;
+        scopes_.emplace_back();
+        std::string s;
+        const Type rt = fn.ret ? *fn.ret : type_void();
+        s += "#line " + std::to_string(fn.loc.line) + "\n";
+        s += gl_type(&rt, fn.loc) + " " + nm + "(";
+        for (size_t i = 0; i < fn.params.size(); ++i) {
+            const Param& p = fn.params[i];
+            if (i) s += ", ";
+            s += gl_type(p.ty.get(), p.loc) + " e_" + sanitize(p.name);
+            scopes_.back().insert(p.name);
+        }
+        s += ") {\n";
+        const bool is_root = &fn == root_;
+        if (is_root) {
+            if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
+                fn.params[1].ty->prim != Prim::F32 || !fn.ret || fn.ret->prim != Prim::I64)
+                fail(fn.loc, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`");
+        }
+        s += block(fn.body, 1, is_root);
+        if (!rt.is_void()) {
+            if (!rt.struct_name.empty()) s += "  " + gl_type(&rt, fn.loc) + " e_nothing; return e_nothing;\n";
+            else s += "  return " + std::string(rt.prim == Prim::F32 ? "0.0" : (rt.prim == Prim::Bool ? "false" : (is_uns(&rt) ? "0u" : "0"))) + ";\n";
+        }
+        s += "}\n";
+        FnState st;
+        st.fn = &fn;
+        st.glsl = std::move(s);
+        st.cost = cost_;
+        st.done = true;
+        fns_[fn.slot] = std::move(st);
+        order_.push_back(fn.slot);
+        stack_.pop_back();
+        cur_ = saved_cur;
+        cost_ = saved_cost;
+        scopes_ = std::move(saved_scopes);
+        return nm;
+    }
+
+    // ---- statements ----
+    std::string ind(int n) { return std::string(size_t(n) * 2, ' '); }
+
+    std::string block(const Block& b, int depth, bool is_root = false) {
+        std::string s;
+        for (const StmtPtr& sp : b.stmts) s += stmt(*sp, depth, is_root);
+        return s;
+    }
+    std::string scoped_block(const Block& b, int depth, bool is_root) {
+        scopes_.emplace_back();
+        std::string s = block(b, depth, is_root);
+        scopes_.pop_back();
+        return s;
+    }
+
+    static bool leaves(const Expr* e) {
+        if (!e) return false;
+        if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v < 0;
+        if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg && dynamic_cast<const IntLit*>(u->operand.get());
+        if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return leaves(t->then_e.get()) || leaves(t->else_e.get());
+        return false;
+    }
+
+    std::string stmt(Stmt& st, int d, bool is_root) {
+        const std::string line = ind(d) + "#line " + std::to_string(st.loc.line) + "\n";
+        if (auto* x = dynamic_cast<LetStmt*>(&st)) {
+            const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
+            if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
+            const std::string gt = gl_type(t, x->loc);
+            const std::string nm = "e_" + sanitize(x->name);
+            const bool is_struct = t && !t->struct_name.empty();
+            std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
+            scopes_.back().insert(x->name);
+            add_cost(kCostStep);
+            if (init.empty()) return line + ind(d) + gt + " " + nm + ";\n";
+            return line + ind(d) + gt + " " + nm + " = " + init + ";\n";
+        }
+        if (auto* x = dynamic_cast<ExprStmt*>(&st)) return line + ind(d) + effect(*x->expr) + ";\n";
+        if (auto* x = dynamic_cast<ReturnStmt*>(&st)) {
+            if (!x->value) return line + ind(d) + "return;\n";
+            if (is_root) {
+                if (reads_leaves(*x->value)) out_.can_leave = true;
+            }
+            add_cost(kCostStep);
+            return line + ind(d) + "return " + expr(*x->value) + ";\n";
+        }
+        if (auto* x = dynamic_cast<IfStmt*>(&st)) {
+            std::string s = line + ind(d) + "if (" + expr(*x->cond) + ") {\n";
+            add_cost(kCostStep);
+            const int64_t c0 = cost_;
+            s += scoped_block(x->then_b, d + 1, is_root);
+            const int64_t c_then = cost_ - c0;
+            cost_ = c0;
+            s += ind(d) + "}";
+            int64_t c_else = 0;
+            if (x->has_else) {
+                s += " else {\n";
+                s += scoped_block(x->else_b, d + 1, is_root);
+                c_else = cost_ - c0;
+                s += ind(d) + "}";
+            }
+            cost_ = c0 + std::max(c_then, c_else);
+            return s + "\n";
+        }
+        if (auto* x = dynamic_cast<ForStmt*>(&st)) return line + for_stmt(*x, d, is_root);
+        if (dynamic_cast<BreakStmt*>(&st)) return line + ind(d) + "break;\n";
+        if (dynamic_cast<ContinueStmt*>(&st)) return line + ind(d) + "continue;\n";
+        if (auto* x = dynamic_cast<BlockStmt*>(&st)) return ind(d) + "{\n" + scoped_block(x->block, d + 1, is_root) + ind(d) + "}\n";
+        if (dynamic_cast<WhileStmt*>(&st) || dynamic_cast<DoWhileStmt*>(&st))
+            fail(st.loc, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)` and `break` when you are done");
+        if (dynamic_cast<ForEachStmt*>(&st)) fail(st.loc, "a shader's loops need a fixed number of turns: use `for (let mut i: i64 = 0; i < 8; i += 1)`");
+        if (dynamic_cast<SwitchStmt*>(&st) || dynamic_cast<MatchStmt*>(&st))
+            fail(st.loc, "switch and match are not in a shader yet: use if and else");
+        if (dynamic_cast<TryCatchStmt*>(&st) || dynamic_cast<ThrowStmt*>(&st)) fail(st.loc, "try and throw are not available in a shader");
+        if (dynamic_cast<DeferStmt*>(&st)) fail(st.loc, "defer is not available in a shader");
+        if (dynamic_cast<DeleteStmt*>(&st)) fail(st.loc, "delete is not available in a shader");
+        if (dynamic_cast<YieldStmt*>(&st)) fail(st.loc, "yield is not available in a shader");
+        if (dynamic_cast<StaticAssertStmt*>(&st)) return "";
+        fail(st.loc, "this statement is not available in a shader");
+    }
+
+    bool reads_leaves(const Expr& e) { return leaves(&e); }
+
+    // `for (let mut i: i64 = A; i < B; i += C)` with constants.
+    std::string for_stmt(ForStmt& f, int d, bool is_root) {
+        const Loc l = f.loc;
+        auto cint = [&](const Expr* e, int64_t* v) -> bool {
+            if (!e) return false;
+            if (auto* i = dynamic_cast<const IntLit*>(e)) { *v = i->v; return true; }
+            if (auto* u = dynamic_cast<const UnaryExpr*>(e))
+                if (u->op == UnaryExpr::Op::Neg)
+                    if (auto* i = dynamic_cast<const IntLit*>(u->operand.get())) { *v = -i->v; return true; }
+            return false;
+        };
+        auto not_fixed = [&](const Expr* e) {
+            if (auto* id = dynamic_cast<const Ident*>(e)) {
+                if (is_local(id->name) || find_global(id->name))
+                    fail(l, "`" + id->name + "` can change, so the loop has no fixed limit. Use a number or a `const`");
+            }
+            fail(l, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)`");
+        };
+        if (!f.init || !f.init->init || !f.cond || !f.step) fail(l, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)`");
+        int64_t a = 0, b = 0, c = 0;
+        if (!cint(f.init->init.get(), &a)) not_fixed(f.init->init.get());
+        auto* cb = dynamic_cast<BinExpr*>(f.cond.get());
+        auto* lhs = cb ? dynamic_cast<Ident*>(cb->lhs.get()) : nullptr;
+        if (!cb || !lhs || lhs->name != f.init->name) fail(l, "a shader's loop must test its own counter against a number: `i < 64`");
+        if (!cint(cb->rhs.get(), &b)) not_fixed(cb->rhs.get());
+        auto* as = dynamic_cast<AssignExpr*>(f.step.get());
+        auto* tgt = as ? dynamic_cast<Ident*>(as->target.get()) : nullptr;
+        if (!as || !tgt || tgt->name != f.init->name || !as->compound || !cint(as->value.get(), &c) ||
+            (*as->compound != BinExpr::Op::Add && *as->compound != BinExpr::Op::Sub))
+            fail(l, "a shader's loop must step its counter by a number: `i += 1`");
+        if (*as->compound == BinExpr::Op::Sub) c = -c;
+        if (c == 0) fail(l, "a shader's loop step cannot be 0");
+        int64_t trips = 0;
+        const auto op = cb->op;
+        if (c > 0 && (op == BinExpr::Op::Lt || op == BinExpr::Op::Le)) {
+            const int64_t hi = op == BinExpr::Op::Lt ? b : b + 1;
+            trips = hi > a ? (hi - a + c - 1) / c : 0;
+        } else if (c < 0 && (op == BinExpr::Op::Gt || op == BinExpr::Op::Ge)) {
+            const int64_t lo = op == BinExpr::Op::Gt ? b : b - 1;
+            trips = a > lo ? (a - lo + (-c) - 1) / (-c) : 0;
+        } else {
+            fail(l, "a shader's loop must count towards its limit: `i < 64` with `i += 1`");
+        }
+        if (a < INT32_MIN || a > INT32_MAX || b < INT32_MIN || b > INT32_MAX)
+            fail(l, "a number beyond 32 bits cannot be used in a shader");
+        // the counter may not be changed in the body
+        bool changed = false;
+        shaderkit::visit_block(f.body, [&](Expr& e) {
+            if (auto* ae = dynamic_cast<AssignExpr*>(&e))
+                if (auto* id = dynamic_cast<Ident*>(ae->target.get()))
+                    if (id->name == f.init->name) changed = true;
+        });
+        if (changed) fail(l, "`" + f.init->name + "` is the loop's counter and may not be changed in the body");
+        const std::string gt = gl_type(f.init->ty ? f.init->ty.get() : cb->lhs->ty, l);
+        scopes_.emplace_back();
+        scopes_.back().insert(f.init->name);
+        const std::string v = "e_" + sanitize(f.init->name);
+        const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
+        std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
+                        std::to_string(b) + (gt == "uint" ? "u" : "") + "; " + v + " += " + std::to_string(c) + (gt == "uint" ? "u" : "") + ") {\n";
+        if (trips > 1) loop_lines_.push_back(l.line);
+        const int64_t c0 = cost_;
+        s += block(f.body, d + 1, is_root);
+        const int64_t body = cost_ - c0 + kCostStep;
+        cost_ = sat_add(c0, sat_mul(body, trips));
+        check_cost();
+        s += ind(d) + "}\n";
+        scopes_.pop_back();
+        return s;
+    }
+
+    // ---- expressions used as statements ----
+    std::string effect(Expr& e) {
+        if (auto* a = dynamic_cast<AssignExpr*>(&e)) return assign(*a);
+        if (auto* c = dynamic_cast<CallExpr*>(&e)) return call(*c);
+        fail(e.loc, "this statement does nothing in a shader");
+    }
+
+    std::string assign(AssignExpr& a) {
+        auto* id = dynamic_cast<Ident*>(a.target.get());
+        if (!id) {
+            if (auto* fe = dynamic_cast<FieldExpr*>(a.target.get())) {   // h.x = ..., p.pos.y += ... on a local struct
+                const Expr* root = fe;
+                while (auto* f2 = dynamic_cast<const FieldExpr*>(root)) root = f2->base.get();
+                auto* rid = dynamic_cast<const Ident*>(root);
+                if (!rid || !is_local(rid->name)) fail(a.loc, "a shader can only change its own variables, not a global: change it in tick, before `shade`");
+                const std::string lhs = expr(*a.target);
+                add_cost(kCostStep);
+                const std::string rhs = expr(*a.value);
+                if (!a.compound) return lhs + " = " + rhs;
+                switch (*a.compound) {
+                case BinExpr::Op::Add: return lhs + " += " + rhs;
+                case BinExpr::Op::Sub: return lhs + " -= " + rhs;
+                case BinExpr::Op::Mul: return lhs + " *= " + rhs;
+                case BinExpr::Op::Div: return lhs + " /= " + rhs;
+                default: fail(a.loc, "this assignment is not available in a shader");
+                }
+            }
+            if (dynamic_cast<IndexExpr*>(a.target.get()))
+                fail(a.loc, "a shader cannot write to an array or grid; it only reads them");
+            fail(a.loc, "this cannot be assigned in a shader");
+        }
+        if (!is_local(id->name)) {
+            if (find_global(id->name))
+                fail(a.loc, "a shader can only work out a colour, it cannot change `" + id->name + "`. Change it in tick, before `shade`");
+            fail(a.loc, "unknown name `" + id->name + "`");
+        }
+        const std::string nm = "e_" + sanitize(id->name);
+        add_cost(kCostStep);
+        const std::string rhs = expr(*a.value);
+        if (!a.compound) return nm + " = " + rhs;
+        const Type* t = a.target->ty;
+        const bool fl = is_flt(t);
+        switch (*a.compound) {
+        case BinExpr::Op::Add: return nm + " += " + rhs;
+        case BinExpr::Op::Sub: return nm + " -= " + rhs;
+        case BinExpr::Op::Mul: return nm + " *= " + rhs;
+        case BinExpr::Op::Div: return fl ? nm + " /= " + rhs : nm + " = e_idiv(" + nm + ", " + rhs + ")";
+        case BinExpr::Op::Mod:
+            if (fl) fail(a.loc, "% is for whole numbers in a shader");
+            return nm + " = e_imod(" + nm + ", " + rhs + ")";
+        case BinExpr::Op::And: return nm + " &= " + rhs;
+        case BinExpr::Op::Or: return nm + " |= " + rhs;
+        case BinExpr::Op::Xor: return nm + " ^= " + rhs;
+        case BinExpr::Op::Shl: return nm + " = " + nm + " << (" + rhs + " & 31)";
+        case BinExpr::Op::Shr: return nm + " = " + nm + " >> (" + rhs + " & 31)";
+        default: break;
+        }
+        fail(a.loc, "this assignment is not available in a shader");
+    }
+
+    // ---- expressions ----
+    std::string expr(Expr& e) {
+        if (auto* x = dynamic_cast<IntLit*>(&e)) {
+            if (x->v > INT32_MAX || x->v < INT32_MIN) {
+                if (!(x->ty && is_uns(x->ty) && x->v >= 0 && x->v <= int64_t(UINT32_MAX)))
+                    fail(e.loc, "the number " + std::to_string(x->v) + " does not fit in 32 bits, which is all a shader has");
+            }
+            if (x->ty && is_flt(x->ty)) return fmt_float(double(x->v));
+            if (x->ty && is_uns(x->ty)) return std::to_string(x->v) + "u";
+            return x->v < 0 ? "(" + std::to_string(x->v) + ")" : std::to_string(x->v);
+        }
+        if (auto* x = dynamic_cast<FloatLit*>(&e)) {
+            if (x->ty && x->ty->prim == Prim::F64) fail(e.loc, "a shader works in f32: this number is an f64. Write it like -1.0f");
+            const std::string s = fmt_float(x->v);
+            return x->v < 0 ? "(" + s + ")" : s;
+        }
+        if (auto* x = dynamic_cast<BoolLit*>(&e)) return x->v ? "true" : "false";
+        if (auto* x = dynamic_cast<Ident*>(&e)) return ident(*x);
+        if (auto* x = dynamic_cast<UnaryExpr*>(&e)) {
+            add_cost(kCostStep);
+            const std::string o = expr(*x->operand);
+            switch (x->op) {
+            case UnaryExpr::Op::Neg: return "(-" + o + ")";
+            case UnaryExpr::Op::Not: return "(!" + o + ")";
+            case UnaryExpr::Op::BitNot: return "(~" + o + ")";
+            }
+        }
+        if (auto* x = dynamic_cast<BinExpr*>(&e)) return binary(*x);
+        if (auto* x = dynamic_cast<CastExpr*>(&e)) return cast(*x);
+        if (auto* x = dynamic_cast<CallExpr*>(&e)) return call(*x);
+        if (auto* x = dynamic_cast<TernaryExpr*>(&e)) {
+            add_cost(kCostStep);
+            const std::string c = expr(*x->cond);
+            const int64_t c0 = cost_;
+            const std::string a = expr(*x->then_e);
+            const int64_t ca = cost_ - c0;
+            cost_ = c0;
+            const std::string b = expr(*x->else_e);
+            const int64_t cb = cost_ - c0;
+            cost_ = c0 + std::max(ca, cb);
+            return "(" + c + " ? " + a + " : " + b + ")";
+        }
+        if (dynamic_cast<AssignExpr*>(&e)) fail(e.loc, "an assignment is a statement in a shader, not a value");
+        if (auto* x = dynamic_cast<IndexExpr*>(&e)) return array_read(*x);
+        if (auto* x = dynamic_cast<StructLit*>(&e)) return struct_lit(*x);
+        if (auto* x = dynamic_cast<FieldExpr*>(&e)) {
+            if (x->is_len) fail(e.loc, "`.len` is not available in a shader");
+            const Type* bt = x->base->ty;
+            if (!bt || bt->struct_name.empty()) fail(e.loc, "only the fields of a struct are available in a shader");
+            return expr(*x->base) + "." + sfield(bt->struct_name, x->field);
+        }
+        if (dynamic_cast<FieldExpr*>(&e) || dynamic_cast<StructLit*>(&e) || dynamic_cast<ArrayLit*>(&e))
+            fail(e.loc, "structs and arrays are not in a shader yet");
+        if (dynamic_cast<StringLit*>(&e)) fail(e.loc, "strings are not available in a shader");
+        fail(e.loc, "this expression is not available in a shader");
+    }
+
+    std::string struct_lit(StructLit& x) {
+        const std::string name = x.type_name;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == name) sd = &d;
+        if (!sd) fail(x.loc, "unknown struct `" + name + "`");
+        const Type* st = x.ty;
+        std::string gt = name == "vec2" || name == "vec3" ? name : glsl_struct(name, x.loc);
+        (void)st;
+        std::string s = gt + "(";
+        for (size_t i = 0; i < sd->fields.size(); ++i) {
+            const ExprPtr* fe = nullptr;
+            for (auto& p : x.fields) if (p.first == sd->fields[i].name) fe = &p.second;
+            if (!fe) fail(x.loc, "`" + name + "` needs a value for every field: `" + sd->fields[i].name + "` is missing");
+            if (i) s += ", ";
+            s += expr(**fe);
+        }
+        add_cost(kCostStep);
+        return s + ")";
+    }
+
+    // `world[i]` on a global `u8[N]`: a texture read. Outside the array it reads 0.
+    std::string array_read(IndexExpr& x) {
+        auto* id = dynamic_cast<Ident*>(x.base.get());
+        const GlobalDecl* g = (id && !is_local(id->name)) ? find_global(id->name) : nullptr;
+        if (!g || !g->ty || g->ty->array_len == 0 || !g->ty->struct_name.empty() || g->ty->is_slice)
+            fail(x.loc, "a shader can read a global array (`global cells: u8[1000];`) with `cells[i]`; other indexing is not available");
+        if (!g->ty->elem || g->ty->elem->prim != Prim::U8 || !g->ty->elem->struct_name.empty() || g->ty->elem->array_len || g->ty->elem->is_slice) fail(x.loc, "`" + id->name + "` is not a `u8` array: a shader reads arrays of `u8` only for now");
+        const std::string key = g->key();
+        auto oi = gb_.offsets.find(key);
+        if (oi == gb_.offsets.end()) fail(x.loc, "`" + id->name + "` has no place in the globals");
+        bool seen = false;
+        for (const ShaderArray& a : out_.arrays) seen = seen || a.key == key;
+        if (!seen) {
+            if (int(out_.arrays.size()) >= kMaxShaderArrays)
+                fail(x.loc, "a shader can read " + std::to_string(kMaxShaderArrays) + " arrays; `" + id->name + "` is one more");
+            if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(x.loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
+            ShaderArray a;
+            a.key = key;
+            a.glsl_name = "u_a_" + sanitize(key);
+            a.off = oi->second;
+            a.len = g->ty->array_len;
+            out_.arrays.push_back(a);
+        }
+        add_cost(kCostArray);
+        return "e_a_" + sanitize(key) + "(" + expr(*x.index) + ")";
+    }
+
+    // a global struct, sent as one uniform for each number in it, built back into the struct where it is read
+    std::string leaf_uniform(const Type* t, const std::string& key, uint32_t off, const Loc& l) {
+        ShaderUniform u;
+        u.key = key;
+        u.glsl_name = "e_" + sanitize(key);
+        if (t->prim == Prim::F32) u.kind = 0;
+        else if (t->prim == Prim::Bool) u.kind = 2;
+        else if (t->is_int()) u.kind = 1;
+        else if (t->prim == Prim::F64) fail(l, "`" + key + "` is an f64; a shader works in f32");
+        else fail(l, "`" + key + "` cannot be used in a shader");
+        u.is_signed = !t->is_uint();
+        u.off = off;
+        u.size = uint32_t(t->prim == Prim::Bool ? 1 : t->byte_size());
+        if (!uniform_seen_.count(key)) { uniform_seen_.insert(key); out_.uniforms.push_back(u); }
+        const std::string nm = u.glsl_name;
+        if (u.kind == 2) return "(" + nm + " != 0)";
+        if (u.kind == 1 && is_uns(t)) return "uint(" + nm + ")";
+        return nm;
+    }
+    std::string struct_uniform(const Type* t, const std::string& key, uint32_t off, const Loc& l) {
+        if (t->struct_name.empty()) return leaf_uniform(t, key, off, l);
+        if (t->is_slice || t->array_len > 0) fail(l, "`" + key + "` is an array inside a struct: a shader cannot read that yet");
+        auto it = lay_.find(t->struct_name);
+        if (it == lay_.end()) fail(l, "unknown struct `" + t->struct_name + "`");
+        const std::string gt = glsl_struct(t->struct_name, l);
+        std::string s = gt + "(";
+        bool first = true;
+        for (const std::string& fn : it->second.field_names) {
+            const auto& fl = it->second.fields.at(fn);
+            if (!first) s += ", ";
+            first = false;
+            s += struct_uniform(fl.ty, key + "." + fn, off + uint32_t(fl.offset), l);
+        }
+        return s + ")";
+    }
+
+    std::string ident(Ident& x) {
+        if (is_local(x.name)) return "e_" + sanitize(x.name);
+        const GlobalDecl* g = find_global(x.name);
+        if (!g) fail(x.loc, "unknown name `" + x.name + "`");
+        const std::string key = g->key();
+        if (g->ty && !g->ty->struct_name.empty() && !g->ty->is_slice && g->ty->array_len == 0) {
+            auto oi0 = gb_.offsets.find(key);
+            if (oi0 == gb_.offsets.end()) fail(x.loc, "`" + x.name + "` has no place in the globals");
+            add_cost(kCostRead);
+            return struct_uniform(g->ty.get(), key, oi0->second, x.loc);
+        }
+        if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
+            fail(x.loc, "`" + x.name + "` is an array: read it with `" + x.name + "[i]` (an array of `u8`) or mark it @grid and read `" + x.name + "[x, y]`");
+        ShaderUniform u;
+        u.key = key;
+        u.glsl_name = "e_" + sanitize(key);
+        if (g->ty->prim == Prim::F32) u.kind = 0;
+        else if (g->ty->prim == Prim::Bool) u.kind = 2;
+        else if (g->ty->is_int()) u.kind = 1;
+        else if (g->ty->prim == Prim::F64) fail(x.loc, "`" + x.name + "` is an f64; a shader works in f32");
+        else fail(x.loc, "`" + x.name + "` cannot be used in a shader");
+        u.is_signed = !g->ty->is_uint();
+        auto oi = gb_.offsets.find(key);
+        auto si = gb_.sizes.find(key);
+        if (oi == gb_.offsets.end() || si == gb_.sizes.end()) fail(x.loc, "`" + x.name + "` has no place in the globals");
+        u.off = oi->second;
+        u.size = si->second;
+        if (!uniform_seen_.count(key)) {
+            uniform_seen_.insert(key);
+            out_.uniforms.push_back(u);
+        }
+        add_cost(kCostRead);
+        const std::string nm = "e_" + sanitize(key);
+        if (u.kind == 2) return "(" + nm + " != 0)";
+        return nm;
+    }
+
+    std::string binary(BinExpr& b) {
+        add_cost(kCostStep);
+        if (b.is_overload) fail(b.loc, "this operator is not available in a shader");
+        const std::string l = expr(*b.lhs), r = expr(*b.rhs);
+        const Type* t = b.lhs->ty;
+        const bool fl = is_flt(t);
+        auto op = [&](const char* o) { return "(" + l + " " + o + " " + r + ")"; };
+        switch (b.op) {
+        case BinExpr::Op::Add: return op("+");
+        case BinExpr::Op::Sub: return op("-");
+        case BinExpr::Op::Mul: return op("*");
+        case BinExpr::Op::Div:
+            if (fl) return op("/");
+            if (is_uns(t)) return "(" + r + " == 0u ? 0u : " + l + " / " + r + ")";
+            return "e_idiv(" + l + ", " + r + ")";
+        case BinExpr::Op::Mod:
+            if (fl) fail(b.loc, "% is for whole numbers in a shader");
+            if (is_uns(t)) return "(" + r + " == 0u ? 0u : " + l + " % " + r + ")";
+            return "e_imod(" + l + ", " + r + ")";
+        case BinExpr::Op::And: return op("&");
+        case BinExpr::Op::Or: return op("|");
+        case BinExpr::Op::Xor: return op("^");
+        case BinExpr::Op::Shl:
+        case BinExpr::Op::Shr: {
+            if (auto* i = dynamic_cast<IntLit*>(b.rhs.get()))
+                if (i->v < 0 || i->v >= 32) fail(b.loc, "a shift of " + std::to_string(i->v) + " is more than a shader's 32 bits");
+            const char* o = b.op == BinExpr::Op::Shl ? "<<" : ">>";
+            return "(" + l + " " + o + " (" + r + " & " + (is_uns(b.rhs->ty) ? "31u" : "31") + "))";
+        }
+        case BinExpr::Op::Eq: return op("==");
+        case BinExpr::Op::Neq: return op("!=");
+        case BinExpr::Op::Lt: return op("<");
+        case BinExpr::Op::Le: return op("<=");
+        case BinExpr::Op::Gt: return op(">");
+        case BinExpr::Op::Ge: return op(">=");
+        case BinExpr::Op::LAnd: return op("&&");
+        case BinExpr::Op::LOr: return op("||");
+        }
+        fail(b.loc, "this operator is not available in a shader");
+    }
+
+    std::string cast(CastExpr& c) {
+        // `(e as i32) as i64` is how the CPU path is told to wrap to 32 bits (shader_prep.cpp): a no-op here, and free
+        const bool wide = c.to && c.operand->ty && (c.to->prim == Prim::I32 || c.to->prim == Prim::I64) &&
+                          (c.operand->ty->prim == Prim::I32 || c.operand->ty->prim == Prim::I64);
+        if (!wide) add_cost(kCostStep);
+        const std::string o = expr(*c.operand);
+        const Type* from = c.operand->ty;
+        const Type* to = c.to.get();
+        if (!to) fail(c.loc, "this cast is not available in a shader");
+        const std::string gt = gl_type(to, c.loc);
+        gl_type(from, c.loc);
+        const bool ff = is_flt(from), tf = is_flt(to);
+        if (ff && tf) return o;
+        if (ff) {
+            if (to->prim == Prim::Bool) fail(c.loc, "a float cannot be cast to a bool");
+            const std::string i = "e_f2i(" + o + ")";
+            return mask_to(to, gt == "uint" ? "uint(" + i + ")" : i);
+        }
+        if (tf) return "float(" + o + ")";
+        if (is_bl(to)) return "(" + o + " != 0)";
+        if (is_bl(from)) return gt == "uint" ? "(" + o + " ? 1u : 0u)" : "(" + o + " ? 1 : 0)";
+        std::string v = o;
+        if (gt == "uint" && !is_uns(from)) v = "uint(" + o + ")";
+        else if (gt == "int" && is_uns(from)) v = "int(" + o + ")";
+        return mask_to(to, v);
+    }
+    std::string mask_to(const Type* to, const std::string& v) {
+        switch (to->prim) {
+        case Prim::U8: return "(" + v + " & 255u)";
+        case Prim::U16: return "(" + v + " & 65535u)";
+        case Prim::I8: return "((" + v + " << 24) >> 24)";
+        case Prim::I16: return "((" + v + " << 16) >> 16)";
+        default: return v;
+        }
+    }
+
+    // the calls the pre-pass made from vec2 and vec3 (shader_prep.cpp) go back to GLSL's own operators and functions
+    bool vec_call(CallExpr& c, std::string& out) {
+        const std::string& n = c.name;
+        auto arg = [&](size_t i) { return expr(*c.args[i]); };
+        const int dm = n.size() > 7 ? n[7] - '0' : 0;
+        if ((n == "ember_vec2" && c.args.size() == 2) || (n == "ember_vec3" && c.args.size() == 3)) {
+            out = n.substr(6) + "(";
+            for (size_t i = 0; i < c.args.size(); ++i) out += (i ? ", " : "") + arg(i);
+            out += ")";
+            add_cost(kCostStep);
+            return true;
+        }
+        if (n.compare(0, 7, "ember_v") == 0 && (dm == 2 || dm == 3)) {
+            const std::string op = n.substr(8);
+            const char* sym = op == "add" ? "+" : op == "sub" ? "-" : (op == "mul" || op == "muls" || op == "smul") ? "*" : (op == "div" || op == "divs") ? "/" : nullptr;
+            if (op == "neg" && c.args.size() == 1) { out = "(-" + arg(0) + ")"; add_cost(kCostStep * dm); return true; }
+            if (sym && c.args.size() == 2) { const std::string a = arg(0), b = arg(1); out = "(" + a + " " + sym + " " + b + ")"; add_cost(kCostStep * dm); return true; }
+        }
+        struct F { const char* name; const char* glsl; int args; int64_t cost; };
+        static const F fs[] = {{"ember_dot2", "dot", 2, 20}, {"ember_dot3", "dot", 2, 30}, {"ember_len2", "length", 1, 40}, {"ember_len3", "length", 1, 50},
+                               {"ember_norm2", "normalize", 1, 60}, {"ember_norm3", "normalize", 1, 70}, {"ember_cross3", "cross", 2, 40}};
+        for (const F& f : fs)
+            if (n == f.name && int(c.args.size()) == f.args) {
+                out = std::string(f.glsl) + "(" + arg(0) + (f.args == 2 ? ", " + arg(1) : std::string()) + ")";
+                add_cost(f.cost);
+                return true;
+            }
+        return false;
+    }
+
+    std::string call(CallExpr& c) {
+        if (c.is_lambda_call || c.is_indirect || c.receiver || !c.module_alias.empty())
+            fail(c.loc, "a shader can only call plain functions");
+        if (!c.is_native && c.name.compare(0, 6, "ember_") == 0) {
+            std::string r;
+            if (vec_call(c, r)) return r;
+        }
+        if (!c.is_native) {
+            const FuncDecl* f = find_slot(c.script_slot);
+            if (!f) fail(c.loc, "`" + c.name + "` is not a function a shader can call");
+            // a helper is shader code too: its own checks apply
+            const std::string nm = emit_fn(*f);
+            std::string s = nm + "(";
+            int64_t args_cost = 0;
+            for (size_t i = 0; i < c.args.size(); ++i) {
+                if (i) s += ", ";
+                s += expr(*c.args[i]);
+            }
+            s += ")";
+            add_cost(fns_[f->slot].cost + kCostStep + args_cost);
+            return s;
+        }
+        const std::string& bn = c.native_binding_name.empty() ? c.name : c.native_binding_name;
+        std::string shown = c.name;
+        if (shown.rfind("__", 0) == 0) shown = shown.substr(2);
+        if (bn == "__spget") {
+            out_.reads_pict = true;
+            add_cost(kCostRead);
+            return "e_pget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
+        }
+        if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
+        if (bn == "__lit") out_.uses_lit = true;
+        auto it = native_map().find(bn);
+        if (it == native_map().end()) {
+            if (is_draw_native(shown))
+                fail(c.loc, "`" + shown + "` draws, and a shader cannot draw. Return the colour of this pixel instead");
+            fail(c.loc, "`" + shown + "` is not available in a shader");
+        }
+        const NativeMap& nm = it->second;
+        add_cost(nm.cost);
+        std::string s = nm.glsl;
+        const bool is_round = bn == "round";
+        s += "(";
+        for (size_t i = 0; i < c.args.size(); ++i) {
+            if (i) s += ", ";
+            s += expr(*c.args[i]);
+        }
+        s += is_round ? "))" : ")";
+        return s;
+    }
+};
+
+}  // namespace
+
+bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {
+    Writer w(prog, gb, layouts, out);
+    return w.run(root) && out.errs.empty();
+}
+
+}  // namespace ember::console

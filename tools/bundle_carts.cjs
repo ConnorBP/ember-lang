@@ -13,9 +13,15 @@ const Bundle = require('../web/console/cart_bundle.js');
 const ENTRY = 'main.ember';
 
 // the cart directories under console/carts: [{ id, dir }]
+// Also console/examples/<id>/ (a cart that is not in the launcher or the embedded list, like the voxel cart): its bundle is console/examples/<id>.ember.
 function cartDirs(repo) {
-  const carts = path.join(repo, 'console', 'carts');
-  return fs.readdirSync(carts, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ id: e.name, dir: path.join(carts, e.name) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const out = [];
+  for (const sub of ['carts', 'examples']) {
+    const carts = path.join(repo, 'console', sub);
+    if (!fs.existsSync(carts)) continue;
+    fs.readdirSync(carts, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== 'shaders').forEach((e) => out.push({ id: e.name, dir: path.join(carts, e.name), sub }));
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
 // the files of one cart directory as { name: text }; throws a message when the directory is not a cart
@@ -46,12 +52,12 @@ function bundleCart(cart) {
   if (!back.split || Object.keys(back.files).length !== names.length || names.some((n) => back.files[n] !== files[n])) {
     throw new Error('the bundle does not split back into the files of the directory (an import line must read exactly import "name.ember";)');
   }
-  return { id: cart.id, text: b.text, files };
+  return { id: cart.id, text: b.text, files, sub: cart.sub || 'carts' };
 }
 
 function bundleAll(repo) {
   return cartDirs(repo).map((c) => {
-    try { return bundleCart(c); } catch (e) { throw new Error('console/carts/' + c.id + ': ' + e.message); }
+    try { return bundleCart(c); } catch (e) { throw new Error('console/' + (c.sub || 'carts') + '/' + c.id + ': ' + e.message); }
   });
 }
 
@@ -71,15 +77,15 @@ if (require.main === module) {
   try { built = bundleAll(repo); } catch (e) { console.error(String((e && e.message) || e)); process.exit(2); }
   let stale = 0;
   for (const c of built) {
-    const out = path.join(repo, 'console', 'carts', c.id + '.ember');
+    const out = path.join(repo, 'console', c.sub, c.id + '.ember');
     let cur = null;
     try { cur = fs.readFileSync(out, 'utf8'); } catch (e) { cur = null; }
     const n = Object.keys(c.files).length;
     if (check) {
-      if (cur !== c.text) { console.error('console/carts/' + c.id + '.ember is stale: run node tools/bundle_carts.cjs'); stale++; }
-      else console.log('console/carts/' + c.id + '.ember is current (' + n + ' files)');
-    } else if (cur === c.text) console.log('console/carts/' + c.id + '.ember is current (' + n + ' files)');
-    else { fs.writeFileSync(out, c.text); console.log('wrote console/carts/' + c.id + '.ember (' + n + ' files, ' + Buffer.byteLength(c.text) + ' bytes)'); }
+      if (cur !== c.text) { console.error('console/' + c.sub + '/' + c.id + '.ember is stale: run node tools/bundle_carts.cjs'); stale++; }
+      else console.log('console/' + c.sub + '/' + c.id + '.ember is current (' + n + ' files)');
+    } else if (cur === c.text) console.log('console/' + c.sub + '/' + c.id + '.ember is current (' + n + ' files)');
+    else { fs.writeFileSync(out, c.text); console.log('wrote console/' + c.sub + '/' + c.id + '.ember (' + n + ' files, ' + Buffer.byteLength(c.text) + ' bytes)'); }
   }
   process.exit(stale ? 1 : 0);
 }

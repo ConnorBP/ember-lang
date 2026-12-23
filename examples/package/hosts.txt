@@ -1,0 +1,24 @@
+WHERE TO FIND THEM IN YOUR MUSIC PROGRAM (all from the makers' pages and users' reports; none of it tried here)
+  Cakewalk by BandLab / Sonar
+      Preferences, VST Settings, Scan. Cinderbox is under Audio FX. Hearthbox is an instrument: Insert, Soft
+      Synth, and choose Hearthbox. For its notes as MIDI: in the plugin window's VST3 menu, "Enable MIDI Output"
+      (on for instruments by default); then pick Hearthbox as the input of another MIDI track.
+      Several outputs: when you insert it, tick "Instrument Track Per Output", and set Outputs to Separate in
+      the plugin.
+  Cubase
+      After a restart: Cinderbox is under Filter in the insert list; Hearthbox is in the VST Instruments rack.
+      If one is missing, open Studio, VST Plug-in Manager, and check that it is not on the blocklist.
+      Its notes as MIDI: Hearthbox's event output appears as an input for a MIDI track (works with some
+      instruments and not with others; use SAVE MIDI if it does not).
+      Several outputs: Studio, VST Instruments, "Activate Outputs" in the rack; set Outputs to Separate in
+      the plugin.
+  FL Studio
+      Options, Manage plugins, Find more plugins. Cinderbox goes on a mixer track. Hearthbox is a generator:
+      Add (the + button) in the channel rack and choose it. If the window looks blurry, turn on "DPI aware" in
+      the plugin's wrapper settings.
+      FL Studio probably does not pass a VST3 instrument's live MIDI out to other channels. Use SAVE MIDI in
+      Hearthbox, then drag the .mid file from its folder into the channel rack or the piano roll. Several
+      outputs: "Auto map outputs" in the wrapper, set Outputs to Separate in the plugin (reports say this is
+      not reliable in all versions).
+  Any program: put Hearthbox on an instrument track and press play. It follows the program's tempo, loops and
+  jumps, so a tune made at 120 beats a minute also plays at 90 without changing anything.

@@ -1,0 +1,720 @@
+// console_shader.cpp - see console_shader.hpp. Four parts: the compile-time pre-pass, the hidden natives, the frame list of
+// `shade` calls with the CPU version that resolves them, and the ec_shade_* ABI hosts that draw shaders themselves use.
+#include "console_shader.hpp"
+
+#include "binding_builder.hpp"
+#include "console_internal.hpp"
+#include "ember_console.hpp"
+#include "lexer.hpp"
+#include "parser.hpp"
+#include "shader_ast.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace ember::console {
+
+// =========================================================================================== compile time
+namespace {
+
+ExprPtr make_int(int64_t v, Loc l) {
+    auto e = std::make_unique<IntLit>();
+    e->v = v;
+    e->loc = l;
+    return e;
+}
+
+}  // namespace
+
+bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
+    prep = ShadePrep{};
+    std::unordered_set<std::string> user;
+    for (const FuncDecl& f : prog.funcs) user.insert(f.name);
+    for (const FuncDecl& f : prog.funcs)
+        for (const Annotation& a : f.annotations)
+            if (a.name == "shader") prep.names.push_back(f.name);
+    if (prep.names.empty()) return false;
+    prep.active = true;
+    if (!shader_language_prepass(prog, src, errs)) return true;
+
+    // the functions a shader can reach are shader code: `pget` and the maths there are the shader's
+    std::unordered_map<std::string, FuncDecl*> by_name;
+    for (FuncDecl& f : prog.funcs) by_name[f.name] = &f;
+    std::unordered_set<std::string> reach;
+    std::vector<std::string> work = prep.names;
+    while (!work.empty()) {
+        const std::string n = work.back();
+        work.pop_back();
+        if (!reach.insert(n).second) continue;
+        auto it = by_name.find(n);
+        if (it == by_name.end()) continue;
+        shaderkit::visit_block(it->second->body, [&](Expr& e) {
+            if (auto* c = dynamic_cast<CallExpr*>(&e))
+                if (by_name.count(c->name) && !reach.count(c->name)) work.push_back(c->name);
+        });
+    }
+
+    shader_wrap32(prog, reach);
+
+    struct Ren { const char* to; bool shader_only; };
+    static const std::unordered_map<std::string, Ren> ren = {
+        {"lit", {"__lit", false}},     {"dither", {"__dither", false}}, {"frame", {"__frame", false}},
+        {"fract", {"__fract", false}}, {"mix", {"lerp_f32", false}},    {"min", {"__min", false}},
+        {"max", {"__max", false}},     {"clamp", {"__clamp", false}},   {"abs", {"__abs", false}},
+        {"sin", {"__sin", true}},      {"cos", {"__cos", true}},        {"tan", {"__tan", true}},
+        {"atan2", {"__atan2", true}},  {"exp", {"__exp", true}},        {"log", {"__log", true}},
+        {"pow", {"__pow", true}},      {"pget", {"__spget", true}},
+    };
+    std::unordered_map<std::string, int> shader_index;
+    for (size_t i = 0; i < prep.names.size(); ++i) shader_index[prep.names[i]] = int(i);
+    std::unordered_set<std::string> global_names;
+    for (const GlobalDecl& g : prog.globals) global_names.insert(g.name);
+
+    for (FuncDecl& f : prog.funcs) {
+        const bool in_shader_code = reach.count(f.name) != 0;
+        shaderkit::visit_block(f.body, [&](Expr& e) {
+            // a shader works in f32: a bare number there is an f32, so `-1.0`, `2.0 * 3.0` and `c ? 1.0 : 0.0` just work
+            if (in_shader_code)
+                if (auto* fl = dynamic_cast<FloatLit*>(&e)) fl->is_f32 = true;
+            auto* c = dynamic_cast<CallExpr*>(&e);
+            if (!c || !c->module_alias.empty() || c->receiver) return;
+            if (c->name == "shade" && !user.count("shade")) {
+                if (c->args.size() != 1 && c->args.size() != 5) {
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` takes a shader, or x, y, w, h and a shader: shade(name) or shade(0, 96, 160, 48, name)"});
+                    return;
+                }
+                auto* id = dynamic_cast<Ident*>(c->args.back().get());
+                if (!id) {
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`"});
+                    return;
+                }
+                auto si = shader_index.find(id->name);
+                if (si == shader_index.end()) {
+                    const std::string what = user.count(id->name) ? "a function, but it is not marked `@shader`"
+                                                                  : (global_names.count(id->name) ? "a number" : "not a function marked `@shader`");
+                    errs.push_back({c->loc.line, c->loc.col, "`shade` needs the name of a function marked `@shader`; `" + id->name + "` is " + what});
+                    return;
+                }
+                const Loc l = c->loc;
+                auto rect = std::make_unique<CallExpr>();
+                rect->loc = l;
+                rect->name = "__shade_rect";
+                if (c->args.size() == 1) {
+                    rect->args.push_back(make_int(0, l));
+                    rect->args.push_back(make_int(0, l));
+                    rect->args.push_back(make_int(kScreenW, l));
+                    rect->args.push_back(make_int(kScreenH, l));
+                } else {
+                    for (size_t i = 0; i < 4; ++i) rect->args.push_back(std::move(c->args[i]));
+                }
+                c->args.clear();
+                c->name = "__shade";
+                c->args.push_back(std::move(rect));
+                c->args.push_back(make_int(si->second, l));
+                return;
+            }
+            auto it = ren.find(c->name);
+            if (it == ren.end() || user.count(c->name)) return;
+            if (it->second.shader_only && !in_shader_code) return;
+            c->name = it->second.to;
+        });
+    }
+
+    // a shader takes the pixel and returns a colour
+    for (size_t i = 0; i < prep.names.size(); ++i) {
+        const FuncDecl* f = by_name[prep.names[i]];
+        const bool ok = f->params.size() == 2 && f->params[0].ty && f->params[1].ty && f->params[0].ty->prim == Prim::F32 &&
+                        f->params[1].ty->prim == Prim::F32 && f->params[0].ty->struct_name.empty() && f->params[1].ty->struct_name.empty() &&
+                        f->ret && f->ret->prim == Prim::I64 && f->ret->struct_name.empty();
+        if (!ok) errs.push_back({f->loc.line, f->loc.col, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"});
+    }
+    if (!errs.empty()) return true;
+
+    // the CPU drivers, appended as parsed declarations (never as prepended text: line numbers stay the cart's)
+    std::string drv;
+    for (size_t i = 0; i < prep.names.size(); ++i)
+        drv += "fn ember_shader_driver_" + std::to_string(i) + "() -> i64 { return " + prep.names[i] + "(__px_x(), __px_y()); }\n";
+    LexResult lr = tokenize(drv, "<shader-drivers>");
+    if (!lr.ok) {
+        errs.push_back({0, 0, "internal: shader driver text did not lex: " + lr.error});
+        return true;
+    }
+    ParseResult pr = parse(std::move(lr.toks));
+    if (!pr.ok) {
+        errs.push_back({0, 0, "internal: shader driver text did not parse"});
+        return true;
+    }
+    for (FuncDecl& f : pr.program.funcs) prog.funcs.push_back(std::move(f));
+    return true;
+}
+
+bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb, const StructLayoutTable& layouts,
+                  const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns) {
+    out.list.clear();
+    for (size_t i = 0; i < prep.names.size(); ++i) {
+        ShaderEntry e;
+        e.name = prep.names[i];
+        const auto si = slots.find(e.name);
+        const auto di = slots.find("ember_shader_driver_" + std::to_string(i));
+        if (si == slots.end() || di == slots.end()) {
+            errs.push_back({0, 0, "internal: shader '" + e.name + "' has no slot"});
+            continue;
+        }
+        e.fn_slot = si->second;
+        e.drv_slot = di->second;
+        const FuncDecl* fd = nullptr;
+        for (const FuncDecl& f : prog.funcs)
+            if (f.slot == e.fn_slot) fd = &f;
+        if (!fd) continue;
+        e.loc = fd->loc;
+        if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
+            for (const ShaderDiag& d : e.g.errs) errs.push_back(d);
+            if (e.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do"});
+            continue;
+        }
+        for (const ShaderDiag& d : e.g.warns) warns.push_back(d);
+        uint64_t h = 1469598103934665603ull;
+        for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
+        e.hash = h;
+        e.needs_pic = e.g.reads_pict || e.g.can_leave;
+        out.list.push_back(std::move(e));
+    }
+    return errs.empty();
+}
+
+// =========================================================================================== deterministic maths (5.3)
+// Only + - * / and bit casts: the same bits on x64, ARM64 and both web modules (the core is built without contraction).
+namespace {
+
+constexpr float kPi = 3.14159265358979f, kHalfPi = 1.57079632679490f, kTwoPi = 6.28318530717959f;
+
+float f_floor(float x) {
+    if (!(x > -8388608.0f && x < 8388608.0f)) return x;
+    const float t = float(int32_t(x));
+    return t > x ? t - 1.0f : t;
+}
+float f_sin(float x) {
+    if (!(x > -500000.0f && x < 500000.0f)) return 0.0f;   // k * 6.28125 stays exact up to here (k below 83,000)
+    float k = f_floor(x * (1.0f / kTwoPi) + 0.5f);
+    float r = x - k * 6.28125f - k * 0.0019353071795864769f;   // 2 pi in two parts
+    if (r > kHalfPi) r = kPi - r;
+    else if (r < -kHalfPi) r = -kPi - r;
+    const float r2 = r * r;
+    return r * (1.0f + r2 * (-1.6666667e-1f + r2 * (8.3333337e-3f + r2 * (-1.9841270e-4f + r2 * 2.7557319e-6f))));
+}
+float f_cos(float x) { return f_sin(x + kHalfPi); }
+float f_tan(float x) { return f_sin(x) / f_cos(x); }
+float f_atan_unit(float z) {   // |z| <= 1
+    const float z2 = z * z;
+    return z * (0.99997726f + z2 * (-0.33262347f + z2 * (0.19354346f + z2 * (-0.11643287f + z2 * (0.05265332f + z2 * -0.01172120f)))));
+}
+float f_atan2(float y, float x) {
+    if (x == 0.0f && y == 0.0f) return 0.0f;
+    const float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    float a = ay > ax ? kHalfPi - f_atan_unit(ax / ay) : f_atan_unit(ay / ax);
+    if (x < 0) a = kPi - a;
+    return y < 0 ? -a : a;
+}
+float f_exp(float x) {
+    if (!(x > -87.0f)) return 0.0f;
+    if (x > 88.0f) x = 88.0f;
+    const float t = x * 1.44269504f;
+    const float k = f_floor(t);
+    const float f = (t - k) * 0.693147181f;   // e^f for f in [0, ln 2)
+    const float p = 1.0f + f * (1.0f + f * (0.5f + f * (1.6666667e-1f + f * (4.1666668e-2f + f * (8.3333337e-3f + f * 1.3888889e-3f)))));
+    const int32_t bits = (int32_t(k) + 127) << 23;
+    float s;
+    std::memcpy(&s, &bits, 4);
+    return p * s;
+}
+float f_log(float x) {
+    if (!(x > 0.0f)) return -87.3365f;
+    int32_t b;
+    std::memcpy(&b, &x, 4);
+    const int32_t e = ((b >> 23) & 255) - 127;
+    b = (b & 0x7fffff) | 0x3f800000;
+    float m;
+    std::memcpy(&m, &b, 4);
+    if (m > 1.41421356f) { m *= 0.5f; }
+    const int32_t ee = e + (m < 1.0f ? 1 : 0);
+    const float s = (m - 1.0f) / (m + 1.0f), s2 = s * s;
+    const float l = 2.0f * s * (1.0f + s2 * (0.33333334f + s2 * (0.2f + s2 * (0.14285715f + s2 * 0.11111111f))));
+    return l + float(ee) * 0.693147181f;
+}
+float f_pow(float b, float e) {
+    if (e == 0.0f) return 1.0f;
+    if (b == 0.0f) return 0.0f;
+    if (b < 0.0f) {
+        const float ie = f_floor(e);
+        if (ie != e) return 0.0f;
+        const float r = f_exp(e * f_log(-b));
+        return (int32_t(ie) & 1) ? -r : r;
+    }
+    return f_exp(e * f_log(b));
+}
+
+// ---- the natives. Plain functions over int64 / f32 like ext_math's: no throw, no allocation ----
+extern "C" {
+float n_sin(float x) { return f_sin(x); }
+float n_cos(float x) { return f_cos(x); }
+float n_tan(float x) { return f_tan(x); }
+float n_atan2(float y, float x) { return f_atan2(y, x); }
+float n_exp(float x) { return f_exp(x); }
+float n_log(float x) { return f_log(x); }
+float n_pow(float b, float e) { return f_pow(b, e); }
+float n_fract(float x) { return x - f_floor(x); }
+}
+
+int64_t dither_value(int64_t x, int64_t y) {
+    const int xi = int(x & 7), yi = int(y & 7), xx = xi ^ yi;
+    int v = 0;
+    for (int i = 2; i >= 0; --i) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);
+    return v;
+}
+
+// ---- state of the CPU version: what the running pixel sees ----
+float g_px_x = 0, g_px_y = 0;
+int64_t g_frame = 0;
+const uint8_t* g_pic = nullptr;      // the picture as it was at `shade`: palette index per pixel, or null
+int g_pic_cam_x = 0, g_pic_cam_y = 0;
+
+extern "C" {
+float n_px_x() { return g_px_x; }
+float n_px_y() { return g_px_y; }
+float n_dither(float x, float y) {
+    const float fx = x < -1e9f ? -1e9f : (x > 1e9f ? 1e9f : x), fy = y < -1e9f ? -1e9f : (y > 1e9f ? 1e9f : y);
+    return (float(dither_value(int64_t(fx), int64_t(fy))) + 0.5f) / 64.0f;
+}
+int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
+int64_t n_frame() { return g_frame; }
+int64_t n_spget(int64_t x, int64_t y) {
+    if (!g_pic) return 0;
+    x -= g_pic_cam_x;
+    y -= g_pic_cam_y;
+    if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
+    return g_pic[y * kScreenW + x];
+}
+}
+
+}  // namespace
+
+// =========================================================================================== the frame list
+namespace {
+
+struct ShadeCall {
+    int shader = 0;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;      // clipped, in screen pixels
+    int cam_x = 0, cam_y = 0;
+    int64_t frame = 0;
+    int dl = 255;
+    uint8_t pal[16] = {};
+    bool plane = false;
+    std::vector<uint8_t> raw;                // the exact bytes of every uniform
+    std::vector<uint32_t> u32;               // the same as one 32-bit value each (what a GPU gets)
+    std::vector<uint8_t> snap_fb, snap_lp;   // the picture at the call, for a shader that reads it
+};
+
+const ShaderSet* g_set = nullptr;
+uint8_t* g_globals = nullptr;
+ShaderDriverRunner g_runner = nullptr;
+std::vector<ShadeCall> g_calls;
+bool g_ready = false;   // g_calls is constructed (device_reset also runs during static initialisation, in another TU)
+struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
+bool g_host_draws = false;
+bool g_over_logged = false;
+bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
+
+// the CPU version's results, valid until the next call or compaction
+struct Resolved {
+    bool valid = false;
+    uint8_t fb[kFbBytes];
+    uint8_t lp[kFbBytes];
+};
+Resolved g_res;
+struct Effective {   // what call j drew: colour and light per pixel, for the pixels in its rectangle
+    std::vector<uint8_t> idx, lvl;
+};
+std::vector<Effective> g_eff;
+
+void invalidate() { g_res.valid = false; g_eff.clear(); }
+
+int64_t read_int(const uint8_t* p, uint32_t size, bool sgn) {
+    switch (size) {
+    case 1: { return sgn ? int64_t(int8_t(*p)) : int64_t(*p); }
+    case 2: { uint16_t v; std::memcpy(&v, p, 2); return sgn ? int64_t(int16_t(v)) : int64_t(v); }
+    case 4: { uint32_t v; std::memcpy(&v, p, 4); return sgn ? int64_t(int32_t(v)) : int64_t(v); }
+    default: { int64_t v; std::memcpy(&v, p, 8); return v; }
+    }
+}
+
+uint32_t gpu_view(const ShaderUniform& u, const uint8_t* p) {
+    if (u.kind == 0) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+    if (u.kind == 2) return *p != 0 ? 1u : 0u;
+    int64_t v = read_int(p, u.size, u.is_signed);
+    if (v > INT32_MAX) v = u.is_signed ? INT32_MAX : int64_t(int32_t(uint32_t(std::min<int64_t>(v, UINT32_MAX))));
+    if (v < INT32_MIN) v = INT32_MIN;
+    return uint32_t(int32_t(v));
+}
+
+void resolve_pixels(const uint8_t* fb, const uint8_t* lp, bool plane, size_t upto, uint8_t* o_idx, uint8_t* o_lvl) {
+    for (int i = 0; i < kFbBytes; ++i) {
+        const int f = fb[i];
+        if (f < kHoleBase) {
+            o_idx[i] = uint8_t(f);
+            o_lvl[i] = plane ? lp[i] : 255;
+            continue;
+        }
+        const size_t j = size_t(f - kHoleBase);
+        if (j < upto && j < g_eff.size() && !g_eff[j].idx.empty()) {
+            const ShadeCall& c = g_calls[j];
+            const int x = i % kScreenW, y = i / kScreenW;
+            const size_t k = size_t(y - c.y0) * size_t(c.x1 - c.x0) + size_t(x - c.x0);
+            o_idx[i] = g_eff[j].idx[k];
+            o_lvl[i] = g_eff[j].lvl[k];
+        } else {
+            o_idx[i] = 0;
+            o_lvl[i] = 255;
+        }
+    }
+}
+
+// Runs the driver of call j for each of its pixels. The globals it reads are put back as they were at the call and restored.
+void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
+    const ShadeCall& c = g_calls[j];
+    const ShaderEntry& se = g_set->list[size_t(c.shader)];
+    Effective& e = g_eff[j];
+    const int w = c.x1 - c.x0, h = c.y1 - c.y0;
+    e.idx.assign(size_t(w) * size_t(h), 0);
+    e.lvl.assign(size_t(w) * size_t(h), 255);
+    // swap the call's globals in
+    std::vector<uint8_t> saved;
+    size_t off = 0;
+    for (const ShaderUniform& u : se.g.uniforms) {
+        saved.insert(saved.end(), g_globals + u.off, g_globals + u.off + u.size);
+        std::memcpy(g_globals + u.off, c.raw.data() + off, u.size);
+        off += u.size;
+    }
+    const uint8_t* save_pic = g_pic;
+    const int save_cx = g_pic_cam_x, save_cy = g_pic_cam_y;
+    const int64_t save_frame = g_frame;
+    g_pic = pic_idx;
+    g_pic_cam_x = c.cam_x;
+    g_pic_cam_y = c.cam_y;
+    g_frame = c.frame;
+    bool reported = false;
+    int fails_in_a_row = 0;
+    for (int y = c.y0; y < c.y1 && fails_in_a_row < 8; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
+        for (int x = c.x0; x < c.x1 && fails_in_a_row < 8; ++x) {
+            g_px_x = float(x + c.cam_x);
+            g_px_y = float(y + c.cam_y);
+            int64_t v = 0;
+            const bool ok = g_runner && g_runner(se.drv_slot, &v);
+            const size_t k = size_t(y - c.y0) * size_t(w) + size_t(x - c.x0);
+            fails_in_a_row = ok ? 0 : fails_in_a_row + 1;
+            if (!ok) {
+                v = 0;
+                g_cpu_stopped = true;
+                if (!reported) {
+                    reported = true;
+                    std::fprintf(stderr, "console: shader '%s' stopped on the CPU at pixel %d,%d: its pixel is colour 0\n", se.name.c_str(), x, y);
+                }
+            }
+            if (v < 0) {
+                if (pic_idx) { e.idx[k] = pic_idx[y * kScreenW + x]; e.lvl[k] = pic_lvl[y * kScreenW + x]; }
+                continue;
+            }
+            e.idx[k] = c.pal[v & 15];
+            const int lb = int((v >> 8) & 127);
+            e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
+        }
+    g_pic = save_pic;
+    g_pic_cam_x = save_cx;
+    g_pic_cam_y = save_cy;
+    g_frame = save_frame;
+    off = 0;
+    size_t so = 0;
+    for (const ShaderUniform& u : se.g.uniforms) {
+        std::memcpy(g_globals + u.off, saved.data() + so, u.size);
+        so += u.size;
+        off += u.size;
+    }
+}
+
+void resolve_cpu() {
+    if (g_res.valid) return;
+    Device& d = device();
+    g_eff.assign(g_calls.size(), Effective{});
+    g_cpu_stopped = false;
+    std::vector<uint8_t> pic_idx(kFbBytes), pic_lvl(kFbBytes);
+    for (size_t j = 0; j < g_calls.size(); ++j) {
+        const ShadeCall& c = g_calls[j];
+        const ShaderEntry& se = g_set->list[size_t(c.shader)];
+        if (se.needs_pic && !c.snap_fb.empty()) {
+            resolve_pixels(c.snap_fb.data(), c.snap_lp.empty() ? nullptr : c.snap_lp.data(), c.plane, j, pic_idx.data(), pic_lvl.data());
+            render_call(j, pic_idx.data(), pic_lvl.data());
+        } else {
+            render_call(j, nullptr, nullptr);
+        }
+    }
+    std::vector<uint8_t> idx(kFbBytes), lvl(kFbBytes);
+    resolve_pixels(d.fb, d.lp, d.disp[2] != 0, g_calls.size(), idx.data(), lvl.data());
+    std::memcpy(g_res.fb, idx.data(), kFbBytes);
+    std::memcpy(g_res.lp, lvl.data(), kFbBytes);
+    // a shader too heavy for the CPU leaves colour 0 where it should be: say why, on the screen
+    if (g_cpu_stopped) device_label(g_res.fb, g_res.lp, "THIS CART NEEDS A GRAPHICS CHIP", 4, 4);
+    g_res.valid = true;
+}
+
+extern "C" {
+int64_t n_shade_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
+    x = std::min<int64_t>(std::max<int64_t>(x, -4096), 4096);
+    y = std::min<int64_t>(std::max<int64_t>(y, -4096), 4096);
+    w = std::min<int64_t>(std::max<int64_t>(w, 0), 4096);
+    h = std::min<int64_t>(std::max<int64_t>(h, 0), 4096);
+    return int64_t((uint64_t(x + 32768) & 0xffff) | ((uint64_t(y + 32768) & 0xffff) << 16) | ((uint64_t(w) & 0xffff) << 32) |
+                   ((uint64_t(h) & 0xffff) << 48));
+}
+
+void n_shade(int64_t rect, int64_t idx) {
+    Device& d = device();
+    if (!g_set || idx < 0 || size_t(idx) >= g_set->list.size()) return;
+    const int rx = int((uint64_t(rect) & 0xffff)) - 32768, ry = int((uint64_t(rect) >> 16) & 0xffff) - 32768;
+    const int rw = int((uint64_t(rect) >> 32) & 0xffff), rh = int((uint64_t(rect) >> 48) & 0xffff);
+    const int64_t x0 = std::max<int64_t>(int64_t(rx) - d.cam_x, 0), y0 = std::max<int64_t>(int64_t(ry) - d.cam_y, 0);
+    const int64_t x1 = std::min<int64_t>(int64_t(rx) + rw - d.cam_x, kScreenW), y1 = std::min<int64_t>(int64_t(ry) + rh - d.cam_y, kScreenH);
+    device_charge((int64_t(rw) * rh) / 16 + 64);   // the same on every machine (2.7)
+    if (x1 <= x0 || y1 <= y0) return;
+    if (g_calls.size() >= size_t(kMaxShadeCalls)) {
+        shade_compact();
+        if (g_calls.size() >= size_t(kMaxShadeCalls)) {
+            if (!g_over_logged) {
+                g_over_logged = true;
+                std::fprintf(stderr, "console: more than %d shade calls in one picture: the later ones draw nothing\n", kMaxShadeCalls);
+            }
+            return;
+        }
+    }
+    const ShaderEntry& se = g_set->list[size_t(idx)];
+    if (se.g.uses_lit && !d.disp[2]) {   // like the first light(): the plane starts all ambient
+        std::memset(d.lp, 255, sizeof d.lp);
+        d.disp[2] = 1;
+    }
+    ShadeCall c;
+    c.shader = int(idx);
+    c.x0 = int(x0); c.y0 = int(y0); c.x1 = int(x1); c.y1 = int(y1);
+    c.cam_x = int(d.cam_x); c.cam_y = int(d.cam_y);
+    c.frame = d.frame_no;
+    c.plane = d.disp[2] != 0;
+    c.dl = c.plane ? d.dl : 255;
+    std::memcpy(c.pal, d.palmap, 16);
+    for (const ShaderUniform& u : se.g.uniforms) {
+        const uint8_t* p = g_globals + u.off;
+        c.raw.insert(c.raw.end(), p, p + u.size);
+        c.u32.push_back(gpu_view(u, p));
+    }
+    if (se.needs_pic) {
+        c.snap_fb.assign(d.fb, d.fb + kFbBytes);
+        if (c.plane) c.snap_lp.assign(d.lp, d.lp + kFbBytes);
+    }
+    const uint8_t hole = uint8_t(kHoleBase + int(g_calls.size()));
+    for (int y = c.y0; y < c.y1; ++y) {
+        std::memset(d.fb + y * kScreenW + c.x0, hole, size_t(c.x1 - c.x0));
+        if (c.plane) std::memset(d.lp + y * kScreenW + c.x0, 255, size_t(c.x1 - c.x0));
+    }
+    g_calls.push_back(std::move(c));
+    invalidate();
+}
+}
+
+}  // namespace
+
+void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner runner) {
+    Device& d = device();
+    if (!g_calls.empty())   // a hot swap: the old module's pictures are gone with it
+        for (int i = 0; i < kFbBytes; ++i)
+            if (d.fb[i] >= kHoleBase) d.fb[i] = 0;
+    g_calls.clear();
+    invalidate();
+    g_set = (set && !set->list.empty()) ? set : nullptr;
+    g_globals = globals;
+    g_runner = runner;
+    g_over_logged = false;
+}
+
+void shade_clear() {
+    if (!g_ready) return;
+    g_calls.clear();
+    invalidate();
+    g_over_logged = false;
+}
+
+void shade_compact() {
+    if (g_calls.empty()) return;
+    Device& d = device();
+    // a call is alive when a pixel shows it, or when a living call's snapshot of the picture has its pixels in it
+    std::vector<char> live(g_calls.size(), 0);
+    for (int i = 0; i < kFbBytes; ++i)
+        if (d.fb[i] >= kHoleBase && size_t(d.fb[i] - kHoleBase) < live.size()) live[size_t(d.fb[i] - kHoleBase)] = 1;
+    for (size_t j = g_calls.size(); j-- > 0;)
+        if (live[j] && !g_calls[j].snap_fb.empty())
+            for (int i = 0; i < kFbBytes; ++i) {
+                const int f = g_calls[j].snap_fb[size_t(i)];
+                if (f >= kHoleBase && size_t(f - kHoleBase) < j) live[size_t(f - kHoleBase)] = 1;
+            }
+    int remap[256];
+    for (int& r : remap) r = 0;
+    std::vector<ShadeCall> keep;
+    for (size_t j = 0; j < g_calls.size(); ++j)
+        if (live[j]) {
+            remap[kHoleBase + int(j)] = kHoleBase + int(keep.size());
+            keep.push_back(std::move(g_calls[j]));
+        }
+    const bool changed = keep.size() != g_calls.size();   // the calls were moved into `keep` above: they go back either way
+    if (changed) {
+        for (int i = 0; i < kFbBytes; ++i)
+            if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]]);
+        for (ShadeCall& c : keep)
+            for (uint8_t& f : c.snap_fb)
+                if (f >= kHoleBase) f = uint8_t(remap[f]);
+    }
+    g_calls = std::move(keep);
+    if (changed) invalidate();
+    g_over_logged = false;
+}
+
+bool shade_host_draws() { return g_host_draws; }
+
+const uint8_t* shade_visible_fb() {
+    if (g_calls.empty() || g_host_draws || !g_set) return device().fb;
+    resolve_cpu();
+    return g_res.fb;
+}
+const uint8_t* shade_visible_lp() {
+    if (g_calls.empty() || g_host_draws || !g_set) return device().lp;
+    resolve_cpu();
+    return g_res.lp;
+}
+
+// =========================================================================================== natives
+void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
+    BindingBuilder b;
+    const Type I = type_i64(), F = type_f32(), V = type_void();
+    b.add("__shade_rect", I, {I, I, I, I}, (void*)&n_shade_rect);
+    b.add("__shade", V, {I, I}, (void*)&n_shade);
+    b.add("__lit", I, {I, I}, (void*)&n_lit);
+    b.add("__frame", I, {}, (void*)&n_frame);
+    b.add("__dither", F, {F, F}, (void*)&n_dither);
+    b.add("__spget", I, {I, I}, (void*)&n_spget);
+    b.add("__px_x", F, {}, (void*)&n_px_x);
+    b.add("__px_y", F, {}, (void*)&n_px_y);
+    b.add("__sin", F, {F}, (void*)&n_sin);
+    b.add("__cos", F, {F}, (void*)&n_cos);
+    b.add("__tan", F, {F}, (void*)&n_tan);
+    b.add("__atan2", F, {F, F}, (void*)&n_atan2);
+    b.add("__exp", F, {F}, (void*)&n_exp);
+    b.add("__log", F, {F}, (void*)&n_log);
+    b.add("__pow", F, {F, F}, (void*)&n_pow);
+    b.add("__fract", F, {F}, (void*)&n_fract);
+    // the type-dispatched ones: sema picks min_f32 / min_i64 by the arguments (see the `__min` hook in sema.cpp); these
+    // entries make the names exist
+    b.add("__min", I, {I, I}, (void*)&n_lit);
+    b.add("__max", I, {I, I}, (void*)&n_lit);
+    b.add("__clamp", I, {I, I, I}, (void*)&n_lit);
+    b.add("__abs", I, {I}, (void*)&n_frame);
+    NativeTable t = b.build();
+    for (auto& kv : t.natives) m[kv.first] = std::move(kv.second);
+}
+
+
+// =========================================================================================== the ABI for hosts that draw shaders
+namespace {
+int g_serial = 0;
+const ShaderEntry* shader_at(int k) {
+    return (g_set && k >= 0 && size_t(k) < g_set->list.size()) ? &g_set->list[size_t(k)] : nullptr;
+}
+const ShadeCall* call_at(int i) { return (i >= 0 && size_t(i) < g_calls.size()) ? &g_calls[size_t(i)] : nullptr; }
+}  // namespace
+
+}  // namespace ember::console
+
+using namespace ember::console;
+
+EC_API void ec_shade_host(int on) { g_host_draws = on != 0; }
+EC_API int ec_shader_count(void) { return g_set ? int(g_set->list.size()) : 0; }
+EC_API const char* ec_shader_glsl(int k) { const ShaderEntry* s = shader_at(k); return s ? s->g.glsl.c_str() : ""; }
+EC_API int ec_shader_glsl_len(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.glsl.size()) : 0; }
+// 0 uniform count, 1 flags (1 reads the picture, 2 can leave a pixel, 4 uses lit, 8 uses frame), 2 and 3 the hash (low, high 32 bits), 4 cost ns
+EC_API int ec_shader_info(int k, int which) {
+    const ShaderEntry* s = shader_at(k);
+    if (!s) return 0;
+    switch (which) {
+    case 0: return int(s->g.uniforms.size());
+    case 1: return (s->g.reads_pict ? 1 : 0) | (s->g.can_leave ? 2 : 0) | (s->g.uses_lit ? 4 : 0) | (s->g.uses_frame ? 8 : 0);
+    case 2: return int(uint32_t(s->hash));
+    case 3: return int(uint32_t(s->hash >> 32));
+    case 4: return int(s->g.cost);
+    default: return 0;
+    }
+}
+EC_API const char* ec_shader_uniform_name(int k, int u) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";
+}
+EC_API int ec_shader_uniform_kind(int k, int u) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].kind : 0;
+}
+// The u8 arrays shader k reads with `name[i]` (each is a texture on a GPU host): its sampler's name, its length, an id that is the same
+// in every shader that reads that array, and its bytes (the live globals: what the cart holds now, not at the `shade` call).
+EC_API int ec_shader_array_count(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.arrays.size()) : 0; }
+EC_API const char* ec_shader_array_name(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? s->g.arrays[size_t(a)].glsl_name.c_str() : "";
+}
+EC_API int ec_shader_array_len(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? int(s->g.arrays[size_t(a)].len) : 0;
+}
+EC_API int ec_shader_array_id(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && a >= 0 && size_t(a) < s->g.arrays.size()) ? int(s->g.arrays[size_t(a)].off) : -1;
+}
+EC_API const uint8_t* ec_shader_array_data(int k, int a) {
+    const ShaderEntry* s = shader_at(k);
+    return (s && g_globals && a >= 0 && size_t(a) < s->g.arrays.size()) ? g_globals + s->g.arrays[size_t(a)].off : nullptr;
+}
+EC_API int ec_shade_count(void) { return int(g_calls.size()); }
+// 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
+// 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
+EC_API int ec_shade_info(int i, int which) {
+    const ShadeCall* c = call_at(i);
+    if (!c) return 0;
+    switch (which) {
+    case 0: return c->shader;
+    case 1: return c->x0;
+    case 2: return c->y0;
+    case 3: return c->x1;
+    case 4: return c->y1;
+    case 5: return c->cam_x;
+    case 6: return c->cam_y;
+    case 7: return int(c->frame & 0x7fffffff);
+    case 8: return c->dl;
+    case 9: return c->plane ? 1 : 0;
+    case 10: return c->snap_fb.empty() ? 0 : 1;
+    case 11: case 12: {
+        uint32_t v = 0;
+        for (int e = 0; e < 8; ++e) v |= uint32_t(c->pal[(which - 11) * 8 + e] & 15) << (4 * e);
+        return int(v);
+    }
+    case 13: return int(c->u32.size());
+    default: return 0;
+    }
+}
+EC_API const uint32_t* ec_shade_uniforms(int i) { const ShadeCall* c = call_at(i); return c ? c->u32.data() : nullptr; }
+EC_API const uint8_t* ec_shade_snap_fb(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_fb.empty() ? c->snap_fb.data() : nullptr; }
+EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }
