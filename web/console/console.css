@@ -2086,6 +2086,9 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 8px 4px 5px; margin: 0;
   border-radius: 8px 8px 14px 8px;
 }
+/* in an embed frame the page's own two buttons stand in the free corner at the lower right (no Code button there), not on L2 and R2 */
+html.embed-shell .shell.shell-plus.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
+html.embed-shell .shell.shell-plus.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
 .shell.shell-plus.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
 .shell.shell-plus.pw .stripe-name, .shell.shell-plus.pw .stripe-lines, .shell.shell-plus.pw .stripe-label { display: none; }
 .shell.shell-plus.pw .well { width: auto; aspect-ratio: auto; }

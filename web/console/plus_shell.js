@@ -170,8 +170,8 @@
       const cx = gx + dia / 2, cy = y1 + dia / 2;
       put('btnX', cx - fc / 2, cy - off - fc / 2, fc, fc);
       put('btnB', cx - fc / 2, cy + off - fc / 2, fc, fc);
-      put('btnY', cx - off - fc / 2, cy - fc / 2, fc, fc);
-      put('btnA', cx + off - fc / 2, cy - fc / 2, fc, fc);
+      put('btnA', cx - off - fc / 2, cy - fc / 2, fc, fc);        // x runs from the outer edge inwards: on the right hand the outer side is the right one, where A sits upright too
+      put('btnY', cx + off - fc / 2, cy - fc / 2, fc, fc);
       put('btnStart', gx + dia + W.GAP, cy - W.ZH / 2, W.ZW, W.ZH, 38, 13);
       const sx = x0(rowW[1]);
       put('stickR', sx, y2, st, st);

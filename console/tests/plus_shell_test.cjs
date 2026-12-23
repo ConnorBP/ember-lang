@@ -292,6 +292,11 @@ function wideProblems(L, v) {
   const d = v.dpr;
   if (Math.floor(L.screen.w * d / 160 + 1e-9) !== L.screen.cells || Math.floor(L.screen.h * d / 144 + 1e-9) !== L.screen.cells) bad.push('screen is not whole device pixels per cell');
   if (L.bezel.y < L.body.y || L.bezel.y + L.bezel.h > L.body.y + L.body.h) bad.push('screen outside the body');
+  // the diamond is the upright one: X on top, Y left, A right, B below; L2 and R2 on the outside
+  const c = (id) => ({ x: L.rects[id].x + L.rects[id].w / 2, y: L.rects[id].y + L.rects[id].h / 2 });
+  if (!(c('btnY').x < c('btnX').x && c('btnX').x < c('btnA').x)) bad.push('Y is not left of A');
+  if (!(c('btnX').y < c('btnA').y && c('btnA').y < c('btnB').y)) bad.push('X is not above B');
+  if (!(c('btnL2').x < c('btnL1').x && c('btnR1').x < c('btnR2').x)) bad.push('L2 or R2 is not on the outside');
   return bad;
 }
 const SIDE_VIEWS = [
@@ -325,6 +330,8 @@ test('wideLayout: every size has all controls, zones of 44 / 96 / 40 px, no over
   // the same checks catch a wrong layout: two buttons moved onto each other, a stick that is too small, a control under the Code button
   const good = PlusShell.wideLayout({ w: 844, h: 390, dpr: 2, fab: true });
   const clone = () => JSON.parse(JSON.stringify(good));
+  const swapped = clone(); [swapped.rects.btnA, swapped.rects.btnY] = [swapped.rects.btnY, swapped.rects.btnA];
+  assert.ok(wideProblems(swapped, { dpr: 2 }).includes('Y is not left of A'), 'the check must see A and Y swapped');
   const bad1 = clone(); bad1.rects.btnA.x = bad1.rects.btnB.x; bad1.rects.btnA.y = bad1.rects.btnB.y;
   assert.ok(wideProblems(bad1, { dpr: 2 }).some((m) => /overlaps/.test(m)));
   const bad2 = clone(); bad2.rects.stickL.w = bad2.rects.stickL.h = 80;

@@ -2268,11 +2268,15 @@
     clearTimeout(kmTimer);
     kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 220);
   }
-  el.info.addEventListener('mouseenter', function () { kmOpen('hover'); });
+  // A finger does not hover and does not open the card by focus: the card may come up over the button (a phone held sideways), the rest of the tap
+  // would land on the card, and it would close again at once. A tap opens it by its click alone.
+  let kmTouch = false;
+  el.info.addEventListener('pointerdown', function (ev) { kmTouch = ev.pointerType !== 'mouse'; });
+  el.info.addEventListener('pointerenter', function (ev) { if (ev.pointerType === 'mouse') kmOpen('hover'); });
   el.info.addEventListener('mouseleave', kmLeave);
   el.keymap.addEventListener('mouseenter', function () { clearTimeout(kmTimer); });
   el.keymap.addEventListener('mouseleave', kmLeave);
-  el.info.addEventListener('focus', function () { kmOpen('focus'); });
+  el.info.addEventListener('focus', function () { if (!kmTouch) kmOpen('focus'); });
   el.info.addEventListener('blur', function (ev) { if (kmMode === 'focus' && !(ev.relatedTarget && el.keymap.contains(ev.relatedTarget))) kmClose(); });
   el.keymap.addEventListener('focusout', function (ev) {   // keyboard users can tab from the ? button into the card; leaving it closes a focus-opened card
     if (kmMode === 'focus' && ev.relatedTarget !== el.info && !(ev.relatedTarget && el.keymap.contains(ev.relatedTarget))) kmClose();
@@ -2282,6 +2286,7 @@
     openDocs('#docsKeys').then(function () { const t = $('dxTab-keys'); if (t) t.focus({ preventScroll: true }); });   // openDocs brings the panel into view
   });
   el.info.addEventListener('click', function () {
+    kmTouch = false;
     // a tap or click first opens through the hover or focus it just caused: that click pins it, the next one closes it
     if (kmMode === 'pinned') kmClose(); else { clearTimeout(kmTimer); kmSet('pinned'); }
   });

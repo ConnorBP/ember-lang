@@ -155,6 +155,9 @@ async function embedSection() {
     check(out.length === 0 && g.sw <= w + 0.5 && g.sh <= h + 0.5, `${tag}: nothing outside the frame` + (out.length ? ' (' + out.join(', ') + ')' : ''));
     const hit = []; for (let a = 0; a < k.length; a++) for (let c = a + 1; c < k.length; c++) if (zonesOverlap(k[a], g.z[k[a]], k[c], g.z[k[c]])) hit.push(k[a] + '+' + k[c]);
     check(hit.length === 0, `${tag}: no tap zones overlap` + (hit.length ? ' (' + hit.join(', ') + ')' : ''));
+    const own = await ev(`['#btnSound', '.embed-open'].map((q) => { const e = document.querySelector(q), r = e && e.getBoundingClientRect(); return r && r.width ? [q, r.left, r.top, r.right, r.bottom] : null; }).filter(Boolean)`);
+    const covered = []; own.forEach(([q, l, t, r, bt]) => k.forEach((i) => { const z = g.z[i]; if (Math.min(r, z[2]) - Math.max(l, z[0]) > 1 && Math.min(bt, z[3]) - Math.max(t, z[1]) > 1) covered.push(q + ' over ' + i); }));
+    if (/plus-wide/.test(g.cls)) check(covered.length === 0, `${tag}: the frame's own buttons cover no control` + (covered.length ? ' (' + covered.join(', ') + ')' : ''));
     check(g.screen[2] >= 160 - 0.5, `${tag}: game screen ${g.screen[2].toFixed(0)}x${g.screen[3].toFixed(0)}`);
     info(`${tag}: ${g.cls}; screen ${g.screen[2].toFixed(0)}x${g.screen[3].toFixed(0)}; shell ${g.shell.map((x) => x.toFixed(0)).join('x')}`);
   }
