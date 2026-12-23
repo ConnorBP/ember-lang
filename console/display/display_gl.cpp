@@ -1,5 +1,6 @@
 // DisplayGl: see display_gl.hpp. A call-for-call port of EPD.create / draw in tools/display/display.js over the Gles2 table.
 #include "display_gl.hpp"
+#include <cstdlib>
 
 #include <algorithm>
 #include <cmath>
@@ -284,6 +285,13 @@ void DisplayGl::blur(const Target& src, const Target& dst, const BlurPass& b) {
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
+  if (ov_idx_) {
+    // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
+    // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
+    static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
+    draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo);
+    return;
+  }
   if (!ready_ || !fb || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;

@@ -11,6 +11,7 @@
 #include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
+#include "console_shader.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -101,6 +102,7 @@ void device_reset(uint32_t seed) {
     std::memset(d.lp, 255, sizeof d.lp);
     d.dl = 255;
     catalog_clear_pending_launch();
+    shade_clear();
 }
 
 void device_palette_hot_swap(const char* src, size_t len) {
@@ -136,6 +138,12 @@ void device_begin_tick(uint32_t buttons, const int axes[4]) {
 }
 
 void device_set_active_ctx(context_t* ctx) { g_active_ctx = ctx; }
+
+void device_charge(int64_t units) {
+    if (!g_active_ctx || units <= 0) return;
+    int64_t& b = g_active_ctx->budget_remaining;
+    b = b > units ? b - units : 0;
+}
 
 // Static initialisation: the palette map starts as the identity before any cold start.
 namespace {
@@ -291,7 +299,8 @@ int64_t n_pget(int64_t x, int64_t y) {
     x = clampi(x, -4096, 4096) - g_dev.cam_x;
     y = clampi(y, -4096, 4096) - g_dev.cam_y;
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
-    return g_dev.fb[y * kScreenW + x];
+    const uint8_t v = g_dev.fb[y * kScreenW + x];
+    return v >= 16 ? 0 : v;   // 16 and up: a pixel a shader draws; the game never sees what a shader drew (plan_GPU_SHADERS 5.2)
 }
 void n_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
     Work wk;
@@ -550,6 +559,26 @@ void glyph(int ch, int64_t x, int64_t y) {
         for (int c = 0; c < 3; ++c)
             if ((g >> (3 * (4 - r) + (2 - c))) & 1) fill_cam(x + c * s, y + r * s, s, s, g_dev.pen);
 }
+}  // namespace
+void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y) {
+    const int n = int(std::strlen(text));
+    for (int yy = y - 1; yy < y + 6; ++yy)
+        for (int xx = x - 1; xx < x + 4 * n; ++xx)
+            if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[0]; lvl[yy * kScreenW + xx] = 255; }
+    for (int i = 0; i < n; ++i) {
+        int ch = uint8_t(text[i]);
+        if (ch >= 'a' && ch <= 'z') ch -= 32;
+        if (ch < 32 || ch > 126) ch = '?';
+        const uint16_t g = kFont3x5[ch - 32];
+        for (int r = 0; r < 5; ++r)
+            for (int c = 0; c < 3; ++c)
+                if ((g >> (3 * (4 - r) + (2 - c))) & 1) {
+                    const int xx = x + 4 * i + c, yy = y + r;
+                    if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[7]; lvl[yy * kScreenW + xx] = 255; }
+                }
+    }
+}
+namespace {
 constexpr int64_t kTextMax = 4096;        // glyphs drawn per text call (the cursor still advances for every byte)
 constexpr int64_t kCursorLimit = int64_t(1) << 30;
 inline void keep_cursor() {

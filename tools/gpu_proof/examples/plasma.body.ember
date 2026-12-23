@@ -1,0 +1,6 @@
+const Y0: i64 = 0; const Y1: i64 = 144;
+global t: f32 = 0.0;
+fn px(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 + t) + sin((x + y) * 0.05 - t)) as i64; }
+fn update() { t += 0.05; }
+fn draw() { cls(1); }
+fn after() { color(7); cursor(4, 4); text("PLASMA"); }

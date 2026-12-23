@@ -1,0 +1,23 @@
+# The GPU shader proof (docs/planning/plan_GPU_SHADERS.md). Not part of the product build:
+#   cmake -S tools/gpu_proof -B build_gpu_proof -G Ninja && cmake --build build_gpu_proof
+#   the ANS13 build adds -DCMAKE_TOOLCHAIN_FILE=$PWD/console/linux/toolchain-aarch64-rk3326-oldglibc.cmake
+cmake_minimum_required(VERSION 3.16)
+project(gpu_proof C CXX)
+set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+find_package(SDL2 REQUIRED)
+add_executable(gpu_proof gpu_proof.cpp ${REPO}/console/display/display_gl.cpp ${REPO}/console/display/display_core.cpp)
+target_include_directories(gpu_proof PRIVATE ${REPO}/console/display ${CMAKE_CURRENT_LIST_DIR})
+target_compile_options(gpu_proof PRIVATE -ffp-contract=off -Wall)
+if(EMBER_GLIBC_COMPAT)
+  target_sources(gpu_proof PRIVATE ${REPO}/console/linux/glibc_compat.c)
+endif()
+if(TARGET SDL2::SDL2)
+  target_link_libraries(gpu_proof PRIVATE SDL2::SDL2)
+else()
+  target_include_directories(gpu_proof PRIVATE ${SDL2_INCLUDE_DIRS})
+  target_link_libraries(gpu_proof PRIVATE ${SDL2_LIBRARIES})
+endif()

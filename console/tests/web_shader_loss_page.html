@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_loss_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// A WebGL context lost and restored (a phone switching tabs): the shader programs and textures of the dead context must not be reused.
+// After the restore the shader frame must be drawn again with no GL error. Prints PASS web_shader_loss_page; NO WEBGL2 when the browser has none.
+(async function () {
+  let fails = 0; const ck = (c, m) => { if (!c) { fails++; log.push('FAIL ' + m); } };
+  const log = []; const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const M = await createEmberConsole();
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    say('isGL ' + R.isGL);
+    if (!R.isGL) { say('NO WEBGL2'); return; }
+    const load = async (path) => { const src = await (await fetch(path)).text(); const b = new TextEncoder().encode(src); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, 1); };
+    const wpx = 480, hpx = 432;
+    const grab = () => { const rg = R.gl; const px = new Uint8Array(wpx * hpx * 4); rg.bindFramebuffer(rg.FRAMEBUFFER, null); rg.readPixels(0, 0, wpx, hpx, rg.RGBA, rg.UNSIGNED_BYTE, px); return px; };
+    const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) d++; return d; };
+    const cols = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 4) s.add(a[i] << 16 | a[i + 1] << 8 | a[i + 2]); return s.size; };
+    const PAT = new URLSearchParams(location.search).get('cart') || '../../console/tests/shaders/water.ember';
+    say('load ' + await load(PAT));
+    const pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64); R.setPalette(pal); R.resize && R.resize(3, 1);
+    for (let t = 0; t < 30; t++) M._ec_tick(0);
+    R.draw(fbv(), dp(), M); const g0 = grab();
+    say('before loss: colours=' + cols(g0));
+    // CPU reference of the same frame
+    M._ec_shade_host(0); 
+    const ext = R.gl.getExtension('WEBGL_lose_context');
+    say('ext ' + !!ext);
+    const lost = new Promise(r => cv.addEventListener('webglcontextlost', () => r(), { once: true }));
+    ext.loseContext(); await lost; await new Promise(r => setTimeout(r, 50));
+    say('lost; isGL=' + R.isGL);
+    M._ec_tick(0);
+    let threw = '';
+    try { R.draw(fbv(), dp(), M); } catch (e) { threw = String(e); }
+    say('draw while lost: threw=' + threw);
+    const restored = new Promise(r => cv.addEventListener('webglcontextrestored', () => r(), { once: true }));
+    ext.restoreContext(); await restored; await new Promise(r => setTimeout(r, 50));
+    say('restored; isGL=' + R.isGL + ' ctxlost=' + (R.gl && R.gl.isContextLost()));
+    for (let k = 0; k < 3; k++) {
+      M._ec_tick(0);
+      threw = '';
+      let drew;
+      try { drew = R.draw(fbv(), dp(), M); } catch (e) { threw = String(e && e.stack || e); }
+      const g1 = grab();
+      // the CPU window of the same tick
+      const hostWas = 1;
+      ck(!threw && drew && cols(g1) > 100 && R.gl.getError() === 0, 'after the restore, frame ' + k + ' is drawn on the GPU again (drew=' + drew + ' colours=' + cols(g1) + ')');
+      say('after restore frame ' + k + ': drew=' + drew + ' threw=' + threw + ' colours=' + cols(g1) + ' glerr=' + R.gl.getError());
+    }
+    // now the CPU picture of the current tick for comparison
+    R.draw(fbv(), dp(), M); const ga = grab();
+    M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); const gb = grab();
+    say('final: gpu-path window vs cpu window differ in ' + diff(ga, gb) + ' px; colours gpu=' + cols(ga) + ' cpu=' + cols(gb));
+  } catch (e) { say('EXC ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_loss_page');
+})();
+</script></body></html>

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The web host's WebGL2 shader path (web/console/shader.js) in headless Chromium on SwiftShader: console/tests/web_shader_page.html loads the real
+# wasm module, draws the example shaders on WebGL2 and compares the pictures with the core's CPU ones. Exit 77 (ctest SKIP) without chromium.
+# Usage: test_web_shader.sh <repo>
+set -euo pipefail
+REPO="${1:-}"
+[ -d "$REPO/web/console" ] || { echo "usage: $0 <repo>" >&2; exit 2; }
+CHROME="$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)"
+if [ -z "$CHROME" ] || ! command -v python3 >/dev/null; then echo "SKIP: no chromium"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
+T="$(mktemp -d "${TMPDIR:-/tmp}/ember_web_shader.XXXXXX")"
+PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$REPO" >"$T/http.log" 2>&1 &
+SRV=$!
+cleanup() { kill "$SRV" 2>/dev/null || true; rm -f "$T/http.log" "$T/out.html"; rmdir "$T/profile" "$T" 2>/dev/null || true; }
+trap cleanup EXIT
+sleep 1
+mkdir "$T/profile"
+for PAGE in web_shader_page web_shader_loss_page; do   # the second loses and restores the WebGL context (a phone switching tabs)
+    timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
+        --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
+    rm -f "$T/err.log"
+    sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g; s/^web_shader_page//' > "$T/log.txt"
+    cat "$T/log.txt"
+    rm -f "$T/log.txt"
+    if sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | grep -q '^NO WEBGL2'; then echo "SKIP: this Chromium has no WebGL2"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
+    grep -q "^PASS $PAGE" <(sed -n '/<pre id="log">/,/<\/pre>/p' "$T/out.html" | sed 's/<[^>]*>//g') || { echo "FAIL: $PAGE did not pass"; exit 1; }
+done
+echo "test_web_shader: PASS"

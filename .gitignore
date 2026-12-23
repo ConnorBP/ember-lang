@@ -32,3 +32,7 @@ editors/vscode/*.vsix
 /build_wasm_console_js
 .wrangler/
 tools/display/__pycache__/
+
+# the GPU shader proof (tools/gpu_proof)
+build_gpu_proof/
+build_gpu_proof_ans13/
