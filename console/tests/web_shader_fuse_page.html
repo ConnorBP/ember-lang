@@ -78,7 +78,8 @@ void main() {
     const same = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
     let seed = 12345; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
     const pal = (k) => { const a = new Uint8Array(64); for (let i = 0; i < 16; i++) { a[i * 4] = (i * 16 + k * 40) & 255; a[i * 4 + 1] = (255 - i * 12 + k * 17) & 255; a[i * 4 + 2] = (i * 5 * (k + 1)) & 255; a[i * 4 + 3] = 255; } return a; };
-    const fill = (o) => {                                  // the cart's drawing: holes (16) with HUD boxes, the light plane, the away planes
+    const fill = (o) => {                                  // the cart's drawing: holes (16) with HUD boxes, the light plane, the away planes (the same pictures for the same options)
+      seed = 777;
       heap.fill(16, FB, FB + 23040); heap.fill(255, LP, LP + 23040); heap.fill(0, HU, HU + 23040); heap.fill(0, DZ, DZ + 46080);
       if (o.hud) for (let b = 0; b < 40; b++) { const x0 = rnd(150), y0 = rnd(134), w = 1 + rnd(14), h = 1 + rnd(10), c = rnd(16);
         for (let y = y0; y < y0 + h && y < 144; y++) for (let x = x0; x < x0 + w && x < 160; x++) { heap[FB + y * 160 + x] = c; heap[LP + y * 160 + x] = rnd(4) === 0 ? 255 : rnd(101); } }
