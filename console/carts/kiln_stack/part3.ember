@@ -180,9 +180,9 @@ fn sync_dynamic_music() {
     if (want_danger != g_danger_mode) {
         g_danger_mode = want_danger;
         if (g_danger_mode) {
-            let _ok: i64 = music_section("danger", 1);
+            music_section("danger", 1);
         } else {
-            let _ok: i64 = music_section("main", 1);
+            music_section("main", 1);
         }
     }
     let base_tps: i64 = g_danger_mode ? 6 : 9;
@@ -230,7 +230,7 @@ fn spawn_piece(piece_id: i64) {
         lb_ui_run_end(g_score, 0);
         sfx_game_over();
         g_danger_mode = false;
-        let _ok: i64 = music_section("main", 0);
+        music_section("main", 0);
         music_tempo(12);
         music_transpose(-2, -1);
         g_last_tempo = 12;
@@ -273,7 +273,7 @@ fn start_new_game() {
         g_music_started = true;
     } else {
         music_pause(0);
-        let _ok: i64 = music_section("main", 0);
+        music_section("main", 0);
     }
     music_volume(13);
     music_tempo(0);
