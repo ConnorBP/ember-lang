@@ -1,5 +1,6 @@
-// The cells and the halo worked out by the CPU: display.js P0..P6 step for step, in floats, so that a picture the CPU has made needs
-// two small uploads and one pass. cells = 160x144 RGBA (the look-up table's entries), halo = 80x72 RGBA.
+// The reference of console/display/halo_cpu.hpp: the first, plain version of the halo on the processor (display.js P0..P6 step for step, in floats, the
+// light added texel by texel in floats). HaloCpu is this made faster; console/tests/halo_cpu_test.cpp compares the two (the cells byte for byte, the halo to
+// within 1 of 255). Not part of the product.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,7 @@
 
 namespace ember::display {
 
-class HaloCpu {
+class HaloReference {
  public:
   // The table's colours for every cell, and the light each 80x72 texel gives off. False: nothing glows.
   bool cells(const uint8_t* lut, const uint8_t* fb, int level, const uint8_t* plane, uint32_t* out, bool want_light) {

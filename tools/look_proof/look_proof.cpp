@@ -2,7 +2,7 @@
 //   look_proof --scenes FILE [--window] [--budget SECONDS] [--frames N] [--size WxH] [--ppm DIR] [--only a,b,...]
 //   look_proof --scenes FILE --compare WxH[,WxH...] [--looks soft,glow,...] [--ppm DIR] [--variant built|five|cpu] [--against today]     (a PC job)
 // How to build and run it: CMakeLists.txt. today/ is the display as it was before the cheaper look, kept so the two can always be
-// compared; merged.inc (five passes) and halo_cpu.hpp (the halo on the processor) are two ways that were measured and not taken.
+// compared; merged.inc (five passes) and halo_cpu.hpp in console/display (the halo on the processor, now the way the console draws) are two ways that were measured.
 #include <SDL.h>
 
 #include <algorithm>

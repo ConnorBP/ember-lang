@@ -408,7 +408,12 @@ void ScreenModel::limiter() {
     return 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
   };
   if (planeOn_) {                                       // each pixel at its own level
-    for (int i = 0; i < W * H; ++i) { const int l = lastPlane_[i]; y += lum_at(l > 100 ? shown_ : l, lastFb_[i] & 15); }
+    // F4: lum_at() for the 101 levels and 16 colours once (1,616 calls) instead of once for each of 23,040 pixels. The same values, added in the same
+    // order, so the sum is the same double.
+    static_assert(W * H > 101 * 16, "the table is cheaper than the pixels");
+    double tab[101][16];
+    for (int l = 0; l <= 100; ++l) for (int i = 0; i < 16; ++i) tab[l][i] = lum_at(l, i);
+    for (int i = 0; i < W * H; ++i) { const int l = lastPlane_[i]; y += tab[l > 100 ? shown_ : l][lastFb_[i] & 15]; }
   } else {
     int hist[16] = {};
     double lum[16];
