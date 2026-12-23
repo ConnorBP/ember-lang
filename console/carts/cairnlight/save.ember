@@ -303,10 +303,11 @@ fn load_settings() {
     g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
+    g_set_hand = load(10) == 2 ? 0 : 1;
 }
 fn store_settings() {
     save(0, 24017);
-    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1);
+    save(1, g_set_look); save(2, g_set_inv); save(3, g_set_dz); save(4, g_set_fov); save(5, g_set_hints); save(6, g_set_diff + 1); save(7, 10 + view_blocks(g_set_view)); save(9, g_set_light + 1); save(10, g_set_hand + 1);
 }
 
 fn set_value_text(row: i64) -> i64 {
@@ -320,13 +321,14 @@ fn set_value_text(row: i64) -> i64 {
         if (gl_on != 0) { return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "FAR" : "FARTHEST")); }
         return text(g_set_view == 0 ? "NEAR" : (g_set_view == 1 ? "NORMAL" : "FAR"));
     }
-    return text(g_set_light == 0 ? "FULL" : "PLAIN");
+    if (row == 7) { return text(g_set_light == 0 ? "FULL" : "PLAIN"); }
+    return text(g_set_hand != 0 ? "ON" : "OFF");
 }
 fn draw_settings() {
     panel(6, 14, 148, 116);
     ctext(19, C_SAND, "SETTINGS");
-    for (let mut r: i64 = 0; r < 8; r += 1) {
-        let y: i64 = 31 + r * 10;
+    for (let mut r: i64 = 0; r < 9; r += 1) {
+        let y: i64 = 29 + r * 9;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
         cursor(14, y);
         if (r == 0) { text("LOOK SPEED"); }
@@ -336,7 +338,8 @@ fn draw_settings() {
         else if (r == 4) { text("HINTS"); }
         else if (r == 5) { text("NEW WORLDS ARE"); }
         else if (r == 6) { text("VIEW DISTANCE"); }
-        else { text("LIGHT"); }
+        else if (r == 7) { text("LIGHT"); }
+        else { text("HAND"); }
         cursor(104, y);
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }
@@ -345,8 +348,8 @@ fn draw_settings() {
     ctext(120, C_DIM, "A OR START  BACK");
 }
 fn settings_tick() {
-    if (btnp(2)) { g_set_row = (g_set_row + 7) % 8; }
-    if (btnp(3)) { g_set_row = (g_set_row + 1) % 8; }
+    if (btnp(2)) { g_set_row = (g_set_row + 8) % 9; }
+    if (btnp(3)) { g_set_row = (g_set_row + 1) % 9; }
     let d: i64 = btnp(1) ? 1 : (btnp(0) ? 0 - 1 : 0);
     if (d != 0) {
         if (g_set_row == 0) { g_set_look = clamp_i64(g_set_look + d, 1, 5); }
@@ -356,7 +359,8 @@ fn settings_tick() {
         else if (g_set_row == 4) { g_set_hints = 1 - g_set_hints; }
         else if (g_set_row == 5) { g_set_diff = (g_set_diff + d + 3) % 3; }
         else if (g_set_row == 6) { g_set_view = (g_set_view + d + 3) % 3; }
-        else { g_set_light = 1 - g_set_light; }
+        else if (g_set_row == 7) { g_set_light = 1 - g_set_light; }
+        else { g_set_hand = 1 - g_set_hand; }
         store_settings();
         sfx_tick();
     }

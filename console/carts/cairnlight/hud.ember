@@ -121,9 +121,15 @@ fn draw_hotbar() {
     rect(0, 130, 160, 1);
     for (let mut i: i64 = 0; i < HOTBAR; i += 1) {
         let x: i64 = 8 + i * 18;
+        if (i == g_sel) { color(C_DUSK); rect(x + 1, 132, 16, 10); }
         color(i == g_sel ? C_ACCENT : C_SLATE);
         rectb(x, 131, 18, 12);
-        if (i == g_sel) { rectb(x + 1, 132, 16, 10); }
+        if (i == g_sel) {
+            rectb(x + 1, 132, 16, 10);
+            color(C_AMBER);
+            rect(x + 6, 130, 6, 1);
+            rect(x, 131, 2, 1); rect(x + 16, 131, 2, 1); rect(x, 142, 2, 1); rect(x + 16, 142, 2, 1);
+        }
         if (g_inv_n[i] > 0) {
             vox_icon(g_inv_id[i], x + 2, 133, 0);
             color(C_TEXT);
@@ -262,7 +268,7 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 75, 148, 34);
+    panel(6, 74, 148, 34);
     if (kb()) {
         ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
         ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");

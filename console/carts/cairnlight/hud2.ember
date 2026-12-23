@@ -115,12 +115,12 @@ fn draw_warmth() {
     if (g_breath < 600) {
         // on a dark backing: the view under water and the rings are both blue
         color(C_NIGHT);
-        rect(2, 108, ((g_breath + 59) / 60) * 8 + 1, 9);
+        rect(2, 100, ((g_breath + 59) / 60) * 8 + 1, 9);
         color(C_TIDE);
-        for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
+        for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 104, 2); }
     }
 }
-// the day: day, dusk, night, dawn on a bar, with the hour marked
+// the day: day, dusk, night, dawn on a bar, with the hour marked; the words above the bar (rows 121..126), so the row above is the label's
 fn draw_clock() {
     let t: i64 = g_time % DAY_TICKS;
     let x0: i64 = 90;
@@ -128,15 +128,15 @@ fn draw_clock() {
     let day_w: i64 = (w * 25200) / DAY_TICKS;
     let dusk_w: i64 = (w * 3600) / DAY_TICKS;
     let night_w: i64 = (w * 10800) / DAY_TICKS;
-    color(C_FOG); rect(x0, 123, day_w, 4);
-    color(C_SAND); rect(x0 + day_w, 123, dusk_w, 4);
-    color(C_DUSK); rect(x0 + day_w + dusk_w, 123, night_w, 4);
-    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
-    color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
-    color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
-    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
+    color(C_FOG); rect(x0, 127, day_w, 3);
+    color(C_SAND); rect(x0 + day_w, 127, dusk_w, 3);
+    color(C_DUSK); rect(x0 + day_w + dusk_w, 127, night_w, 3);
+    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 127, w - day_w - dusk_w - night_w, 3);
+    color(C_NIGHT); rect(x0 - 2, 120, w + 4, 7);   // a backing: the label reads on the sky and on snow
+    color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 125, 4, 5);
+    color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 125, 2, 5);
     color(C_DIM);
-    cursor(x0, 114);
+    cursor(x0, 121);
     text("DAY "); num(day_index() + 1);
     if (g_world == 1) { color(C_DIM); text(" "); season_name(season()); }
     if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
@@ -164,6 +164,7 @@ fn draw_frost() {
 }
 
 fn draw_play_hud() {
+    draw_hand();
     draw_crosshair();
     draw_goal();
     draw_marker();
@@ -175,6 +176,7 @@ fn draw_play_hud() {
     draw_warmth();
     draw_clock();
     draw_hotbar();
+    draw_label();
     draw_msg();
     if (g_banner_t > 0) { draw_finale(); }
     if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }

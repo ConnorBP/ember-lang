@@ -1,0 +1,302 @@
+// CAIRNLIGHT - what you hold: the name of the selected thing above the bar, and the hand at the lower right of the view.
+//
+// The label (row 113, centred over the selected slot, kept inside the screen) is quiet and dim all the time; for 1.5 seconds after the
+// selection changes it is bright, and then it also says what the button does. Priorities on that row: a message (row 112) hides the label
+// while it shows; the label is never drawn in menus, asleep or on the title; the warmth, the day clock and the breath have their own rows
+// (121..129, and 100..108), the prompt is at the crosshair (80..96), the hints are at the top.
+//
+// The hand is drawn after the land (both renderers) and before the HUD, so every HUD part stays on top of it. It holds the selected block
+// as a small cube made of that block's own top and side colours, an item as its own picture, a tool (while you dig with one) as a tool,
+// or nothing (the mitten alone). It rocks with your steps, swings in time with the chip of the dig, pushes forward when a block is
+// placed, dips when the selection changes, drifts when you swim, and is lit by where you stand. HAND OFF in the settings hides it.
+
+global g_set_hand: i64 = 1;      // 1 = the hand is shown (the settings screen, saved in slot 10)
+global g_lab_key: i64 = 0 - 1;   // slot * 256 + thing of the last tick; a change starts the bright label and the dip
+global g_lab_t: i64 = 0;         // ticks the label stays bright
+global g_hd_dip: i64 = 0;
+global g_hd_show: i64 = 0;       // the thing in the hand (changes in the middle of a dip)
+global g_hd_push: i64 = 0;
+global g_hd_pa: i64 = 0 - 1;
+global g_hd_ph: i64 = 0;         // the rock of the steps (4096 to a turn)
+global g_hd_amp: i64 = 0;        // how much of it, in eighths of a pixel
+global g_hd_k: i64 = 0;          // the swing's phase, 0 is the blow (the chip of the dig)
+global g_hd_sw: i64 = 0;         // how much of the swing, 0..8
+global g_hd_pm: i64 = 0;
+global g_hd_nm: i64 = 0;
+global g_hd_lv: i64 = 15;        // the light the hand stands in, 0..15, eased
+global g_hd_ox: i64 = 0;
+global g_hd_oy: i64 = 0;
+global g_hd_st: i64 = 0;         // darker steps this frame
+global g_hd_tool: i64 = 0 - 1;   // the tool in the hand this tick (0 pick, 1 spade, 2 hatchet, 3 blade), or -1
+global g_hd_cid: i64 = 0 - 1;    // the block whose colours are sampled
+global g_hd_cc: i64[8];
+
+// one step darker, for each of the game's 16 colours (the greys down to the void, the fires through the cinder, the greens through the moss)
+const HD_STEP: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
+// the swing: the blow at 0 (down and in), the wind-up at 5
+const HD_SWX: i64[8] = [0 - 6, 0 - 4, 0 - 2, 0, 1, 2, 1, 0 - 2];
+const HD_SWY: i64[8] = [4, 2, 0, 0 - 2, 0 - 3, 0 - 4, 0 - 3, 0];
+fn hd_dim(c: i64, k: i64) -> i64 {
+    let mut r: i64 = c & 15;
+    for (let mut i: i64 = 0; i < k; i += 1) { r = HD_STEP[r]; }
+    return r;
+}
+// the colour a part of the hand shows now: darker with the light, bluer under water
+fn hd_c(c: i64) -> i64 {
+    let r: i64 = hd_dim(c, g_hd_st);
+    if (g_wet >= 2) {
+        if (r == 7 || r == 6 || r == 13 || r == 12) { return C_TIDE; }
+        if (r == 11 || r == 9 || r == 10) { return C_SLATE; }
+    }
+    return r;
+}
+fn hd_col(c: i64) { color(hd_c(c)); }
+
+fn hand_held() -> i64 { return g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; }
+fn hand_glows(id: i64) -> bool { return id == B_RUSH || id == B_LAMP || id == B_GLAZED || id == B_STONE || id == B_HEARTH_LIT; }
+
+// where the player stands: the sky's share (less at night), a lamp or fire near, and the lantern carried (never quite dark)
+fn hand_light_target() -> i64 {
+    let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+    let n: i64 = night_level();
+    let mut sky: i64 = 0;
+    let mut lamp: i64 = 0;
+    if (l >= 0) { sky = (((l >> 4) & 7) * (15 - n)) / 7; lamp = l & 15; }
+    let mut t: i64 = max_i64(max_i64(sky, lamp), 4);
+    if (hand_glows(g_hd_show)) { t = max_i64(t, 11); }
+    if (g_wet >= 2) { t = min_i64(t, 9); }
+    return min_i64(15, t);
+}
+
+// the tool the dig uses, if one is in the belt
+fn hand_tool_now() -> i64 {
+    if (g_swing_t > 12 && g_tool[3] > 0) { return 3; }
+    if (g_hd_sw > 0 && g_mcell >= 0) {
+        let k: i64 = tool_for(g_mcell < 0 ? 0 : mine_cell_id(g_mcell));
+        if (k < 4 && g_tool[k] > 0) { return k; }
+        let k2: i64 = tool_for(g_mkind);
+        if (k2 < 4 && g_tool[k2] > 0) { return k2; }
+    }
+    return 0 - 1;
+}
+
+// once a tick, before the drawing
+fn hand_tick() {
+    let id: i64 = hand_held();
+    let key: i64 = g_sel * 256 + id;
+    if (key != g_lab_key) {
+        if (g_lab_key >= 0) { g_hd_dip = 14; } else { g_hd_show = id; }
+        g_lab_key = key;
+        g_lab_t = 90;
+    }
+    if (g_lab_t > 0) { g_lab_t -= 1; }
+    if (g_hd_dip > 0) { g_hd_dip -= 1; if (g_hd_dip <= 7) { g_hd_show = id; } } else { g_hd_show = id; }
+    // placing: a short push forward
+    if (g_hd_pa < 0) { g_hd_pa = g_place_acts; }
+    if (g_place_acts > g_hd_pa) { g_hd_push = 8; }
+    g_hd_pa = g_place_acts;
+    if (g_hd_push > 0) { g_hd_push -= 1; }
+    // digging: the swing follows the dig's own count, so the blow falls on the chip; a strike at a creature swings from its start
+    let dug: bool = g_mprog != g_hd_pm || g_n_mined != g_hd_nm;
+    g_hd_pm = g_mprog; g_hd_nm = g_n_mined;
+    if (g_swing_t >= 13) { g_hd_k = 20 - g_swing_t; g_hd_sw = 8; }
+    else if (dug && g_mslip == 0) { g_hd_k = (g_mprog + 7) & 7; g_hd_sw = 8; }
+    else { g_hd_k = (g_hd_k + 1) & 7; if (g_hd_sw > 0) { g_hd_sw -= 1; } }
+    g_hd_tool = hand_tool_now();
+    // the steps: rock with the stride, more at a sprint, none when still
+    let spd: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+    let moving: bool = (g_ground != 0 || g_wet > 0) && spd > 24;
+    let want: i64 = moving ? (g_run != 0 ? 22 : 12) : 0;
+    g_hd_amp += clamp_i64(want - g_hd_amp, 0 - 1, 1);
+    if (moving) { g_hd_ph = (g_hd_ph + (g_run != 0 ? 292 : 146)) & 4095; }
+    let mut ox: i64 = (isin(g_hd_ph) * g_hd_amp) / (16384 * 4);
+    let mut oy: i64 = (abs_i64(isin(g_hd_ph)) * g_hd_amp) / (16384 * 8);
+    oy += (isin((g_play_t * 40) & 4095) + 16384) / 20000;     // breathing: one pixel, slowly
+    if (g_wet >= 2) { ox = (isin((g_play_t * 28) & 4095) * 3) / 16384; oy = 3 + (isin((g_play_t * 20) & 4095) * 2) / 16384; }
+    if (g_hd_sw > 0) {
+        let k: i64 = g_hd_k & 7;
+        ox += (HD_SWX[k] * g_hd_sw) / 8;
+        oy += (HD_SWY[k] * g_hd_sw) / 8;
+    }
+    if (g_hd_push > 0) { let v: i64 = min_i64(g_hd_push, 9 - g_hd_push); ox -= v; oy -= v; }
+    if (g_hd_dip > 0) { oy += (g_hd_dip > 7 ? 14 - g_hd_dip : g_hd_dip) * 2; }
+    g_hd_ox = ox; g_hd_oy = oy;
+    // the light eases one step in six ticks (a sudden change would flash)
+    if ((g_play_t % 6) == 0) { let t: i64 = hand_light_target(); if (g_hd_lv < t) { g_hd_lv += 1; } else if (g_hd_lv > t) { g_hd_lv -= 1; } }
+}
+
+// ---- the parts ----
+// the mitten: x, y its top left (12 wide, 8 tall, a thumb on the left)
+fn hd_mitten(x: i64, y: i64) {
+    color(C_VOID);
+    rect(x + 1, y - 1, 10, 1);
+    rect(x - 1, y, 14, 7);
+    rect(x + 1, y + 7, 10, 2);
+    rect(x - 5, y + 2, 5, 6);
+    hd_col(C_SAND);
+    rect(x + 2, y, 8, 1);
+    rect(x + 1, y + 1, 10, 1);
+    rect(x, y + 2, 12, 4);
+    rect(x + 1, y + 6, 10, 1);
+    rect(x + 2, y + 7, 8, 1);
+    rect(x - 4, y + 3, 4, 4);
+    hd_col(C_TIMBER);
+    rect(x + 9, y + 2, 3, 4);
+    rect(x + 3, y + 6, 8, 1);
+    rect(x + 2, y + 7, 8, 1);
+    rect(x - 4, y + 6, 4, 1);
+    pset(x + 4, y + 3, hd_c(C_TIMBER)); pset(x + 6, y + 4, hd_c(C_TIMBER)); pset(x + 3, y + 5, hd_c(C_TIMBER));
+    hd_col(C_FROST);
+    rect(x + 3, y + 1, 4, 1);
+}
+// the sleeve: from the wrist down to the right, a thick wool cuff with a pale rib
+fn hd_sleeve(x: i64, y: i64) {
+    for (let mut r: i64 = 0; r < 24; r += 1) {
+        let sx: i64 = x + 1 + r;
+        let sy: i64 = y + 8 + r;
+        color(C_VOID);
+        pset(sx - 1, sy, C_VOID); pset(sx + 10, sy, C_VOID);
+        hd_col(r < 2 ? C_FROST : (r < 4 ? C_SAND : C_EMBER));
+        rect(sx, sy, 10, 1);
+        if (r >= 4) { hd_col(C_CINDER); rect(sx + 7, sy, 3, 1); hd_col(C_FLAME); pset(sx + 2, sy, hd_c(C_FLAME)); }
+    }
+}
+// a tool: handle and head, bigger tiers in paler metal
+fn hd_tool(k: i64, x: i64, y: i64) {
+    // x, y: the top left of the 16 x 16 box the item would fill; the handle runs from its lower right corner to the upper left
+    let t: i64 = max_i64(1, g_tool[k]);
+    let head: i64 = t == 1 ? C_SLATE : (t == 2 ? C_MIST : C_FROST);
+    color(C_VOID);
+    line(x + 14, y + 16, x + 3, y + 3);
+    line(x + 15, y + 15, x + 4, y + 2);
+    line(x + 13, y + 16, x + 2, y + 3);
+    hd_col(C_TIMBER);
+    line(x + 14, y + 15, x + 4, y + 3);
+    line(x + 13, y + 15, x + 3, y + 3);
+    hd_col(head);
+    if (k == 0) { line(x, y + 4, x + 5, y); line(x + 1, y + 5, x + 7, y + 1); line(x + 4, y + 7, x + 9, y + 3); line(x + 2, y + 6, x + 8, y + 2); }
+    else if (k == 1) { rect(x + 1, y, 5, 3); rect(x, y + 3, 7, 3); rect(x + 2, y + 6, 3, 1); }
+    else if (k == 2) { rect(x, y + 1, 4, 6); rect(x + 4, y + 2, 3, 4); line(x, y + 7, x + 4, y + 8); }
+    else { line(x + 1, y, x + 8, y + 7); line(x + 2, y, x + 9, y + 7); line(x, y + 1, x + 7, y + 8); }
+    hd_col(C_VOID);
+    pset(x + 4, y + 3, hd_c(C_TIMBER));
+}
+// colours the block has on its top and its side: the block's own icon is drawn under the bar (the bar covers it) and read back
+fn hd_sample(id: i64) {
+    if (g_hd_cid == id) { return; }
+    vox_icon(id, 0, 130, 1);
+    g_hd_cc[0] = pget(2, 131); g_hd_cc[1] = pget(9, 133); g_hd_cc[2] = pget(5, 134);
+    g_hd_cc[3] = pget(2, 139); g_hd_cc[4] = pget(9, 141); g_hd_cc[5] = pget(13, 138);
+    g_hd_cid = id;
+}
+// a block seen from the corner, 16 x 16 at x, y: its top, and its two sides (the right one in shade)
+fn hd_cube(id: i64, x: i64, y: i64) {
+    hd_sample(id);
+    let cxp: i64 = x + 8;
+    let top: i64 = g_hd_cc[0];
+    let side: i64 = g_hd_cc[3];
+    let shade: i64 = HD_STEP[side & 15];
+    // the outline first: the whole hexagon a pixel larger
+    color(C_VOID);
+    rect(cxp - 2, y - 1, 4, 1);
+    rect(cxp - 4, y, 8, 1);
+    rect(cxp - 6, y + 1, 12, 1);
+    rect(cxp - 8, y + 2, 16, 1);
+    rect(cxp - 9, y + 3, 18, 14);
+    // sides
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        hd_col(side); rect(x + 2 * i, y + 4 + i, 2, 9);
+        hd_col(shade); rect(cxp + 2 * i, y + 7 - i, 2, 9);
+    }
+    // the top
+    hd_col(top);
+    rect(cxp - 2, y, 4, 1);
+    rect(cxp - 4, y + 1, 8, 1);
+    rect(cxp - 6, y + 2, 12, 1);
+    rect(cxp - 8, y + 3, 16, 1);
+    rect(cxp - 8, y + 4, 16, 1);
+    rect(cxp - 6, y + 5, 12, 1);
+    rect(cxp - 4, y + 6, 8, 1);
+    rect(cxp - 2, y + 7, 4, 1);
+    // the texture: a few of the block's own other colours
+    pset(cxp - 3, y + 3, hd_c(g_hd_cc[1])); pset(cxp + 2, y + 4, hd_c(g_hd_cc[2])); pset(cxp, y + 2, hd_c(g_hd_cc[2]));
+    pset(x + 1, y + 9, hd_c(g_hd_cc[4])); pset(x + 4, y + 12, hd_c(g_hd_cc[5])); pset(x + 5, y + 8, hd_c(g_hd_cc[4]));
+    hd_col(HD_STEP[shade & 15]);
+    pset(cxp + 2, y + 10, hd_c(HD_STEP[shade & 15])); pset(cxp + 5, y + 8, hd_c(HD_STEP[shade & 15])); pset(cxp + 6, y + 13, hd_c(HD_STEP[shade & 15]));
+    // the edges between the faces
+    color(C_VOID);
+    line(x, y + 4, x, y + 13);
+    line(cxp + 8, y + 4, cxp + 8, y + 13);
+    line(x, y + 13, cxp, y + 16); line(cxp, y + 16, cxp + 8, y + 13);
+}
+// an item or a plain thing as its own flat picture, darkened with the light by the colour map
+fn hd_flat(id: i64, x: i64, y: i64) {
+    if (g_hd_st > 0 || g_wet >= 2) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, hd_c(c)); } }
+    vox_icon(id, x, y, 1);
+    palreset();
+}
+
+fn draw_hand() {
+    if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
+    // the light this frame: from the eased level, in steps of the dark ramp
+    g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
+    let mx: i64 = 138 + g_hd_ox;
+    let my: i64 = 108 + g_hd_oy;
+    let id: i64 = g_hd_show;
+    hd_sleeve(mx, my);
+    let ix: i64 = mx - 11;
+    let iy: i64 = my - 11;
+    if (g_hd_tool >= 0) { hd_tool(g_hd_tool, ix, iy); }
+    else if (id != 0) {
+        // a light you hold: a halo of warm dots round it
+        if (hand_glows(id)) {
+            color(C_AMBER);
+            pset(ix - 2, iy + 5, C_AMBER); pset(ix + 17, iy + 2, C_AMBER); pset(ix + 7, iy - 3, C_AMBER); pset(ix + 1, iy - 1, C_AMBER); pset(ix + 15, iy - 2, C_AMBER);
+            color(C_SAND);
+            pset(ix - 3, iy + 9, C_SAND); pset(ix + 18, iy + 6, C_SAND); pset(ix + 11, iy - 4, C_SAND);
+        }
+        if (id < I_FIRST) { hd_cube(id, ix, iy); } else { hd_flat(id, ix, iy); }
+    }
+    hd_mitten(mx, my);
+}
+
+// ---- the label ----
+// what the button does with this thing, drawn at the cursor in the colour set; returns the x after it, or -1 when nothing is to be said
+fn lab_use(id: i64) -> i64 {
+    if (placeable(id)) { hint_place(); return text(" PLACE"); }
+    if (g_world == 1 && (id == I_SEED_A || id == I_SEED_C || id == I_SEED_K)) { hint_place(); return text(" SOW"); }
+    if (is_food(id) || id == I_KALE) { if (g_stk == 0) { return 0 - 1; } text(kb() ? "C" : "X"); return text(" EAT"); }
+    if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 1; } text(kb() ? "C" : "X"); return text(" USE"); }
+    return 0 - 1;
+}
+fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
+    cursor(x, y);
+    color(c1);
+    let e: i64 = id == 0 ? text("HAND") : item_name(id);
+    if (bright && id != 0) {
+        cursor(e + 6, y);
+        color(c2);
+        lab_use(id);
+    }
+}
+fn draw_label() {
+    if (g_mode != M_PLAY || g_blind || g_msg_t > 0) { return; }
+    let id: i64 = hand_held();
+    let bright: bool = g_lab_t > 0;
+    if (id == 0 && !bright) { return; }
+    let y: i64 = 113;
+    // the width: the name, and while bright what the button does
+    cursor(0 - 200, y);
+    let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
+    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u >= 0) { e = u; } }
+    let w: i64 = e + 200;
+    let mid: i64 = 8 + g_sel * 18 + 9;
+    let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
+    let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : (g_lab_t > 12 ? 6 : C_DIM)) : C_DIM;
+    color(C_TEXT_SHADOW);
+    lab_draw(x + 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x - 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y + 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y - 1, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
+    lab_draw(x, y, id, bright, id == 0 ? C_DIM : c1, C_ACCENT);
+}

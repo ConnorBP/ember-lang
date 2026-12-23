@@ -42,6 +42,7 @@ import "save.ember";
 import "goals.ember";
 import "hud.ember";
 import "hud2.ember";
+import "hand.ember";
 import "gpu.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
@@ -72,6 +73,7 @@ fn reset_run() {
     for (let mut i: i64 = 0; i < 8; i += 1) { g_fl_id[i] = 0; }
     g_fl_n = 0;
     g_sel = 0;
+    g_lab_key = 0 - 1; g_hd_pa = 0 - 1; g_hd_dip = 0; g_hd_push = 0; g_hd_sw = 0; g_hd_lv = 15;
     g_mcell = 0 - 1;
     g_mprog = 0;
     g_hit = 0 - 1;
@@ -228,6 +230,7 @@ fn world_tick(control: bool) {
     if ((g_play_t % 30) == 3) { hint_watch(); }
     sow_tick();
     regrow_tick();
+    hand_tick();
     view_draw();
     draw_play_hud();
     music_sync();
