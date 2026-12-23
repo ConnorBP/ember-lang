@@ -3207,7 +3207,7 @@ The goal: every wing and every room is recognised at one glance, in the same 16 
 
 The goal: every wing is known by ear, the wings belong together, and nothing sounds like scales played up and down. All of it is in `audio.ember`: eight tunes, 16 bars each (the bosses' two halves 8 bars each), as `@tune` blocks that the Music panel opens.
 
-- **One theme.** The title melody is `0...2.4.....6..~|7.......6.4.----`: up the chord, a lean from the seventh into the octave, and an answer that falls. The title plays it in F lydian. The Undercroft climbs it and sinks instead of arriving; the Roof takes it an octave up and arrives; the Crown is the same melody in F minor and stops on the fifth; the bosses cut it short; a wing gift's sting is its head; the ending plays it whole with a full band and takes it home.
+- **One theme.** The title melody is `0...2.4.....6..~|7.......6.4.----`: up the chord, a lean from the seventh into the octave, and an answer that falls. The title plays it in F lydian. The Undercroft climbs it and sinks instead of arriving; the Roof takes it an octave up and arrives; the Crown is the same melody in F minor and stops on the fifth (once the castle is lit, the Crown plays `castle` instead); the bosses cut it short; a wing gift's sting is its head; the ending plays it whole with a full band and takes it home.
 
 | tune | where | key, tempo, lead | form | the bass filter to try later (the engine's filter lines are not merged yet) |
 |---|---|---|---|---|
@@ -3228,4 +3228,4 @@ The goal: every wing is known by ear, the wings belong together, and nothing sou
 - **Cost.** A still tick is 6 units cheaper than before (`room_cost.cjs`, every room); a bar line costs about 150 units more than the ticks around it, and the call of a tune its length divided by eight (under 170 units) on top, on the bar line where it starts.
 - **Saves:** nothing changed.
 - **Tests:** `romis_castle_music_test.cjs` (all 22 rooms, bar lines with a control, bosses, a fall, stings, modes; about 20 s) runs in the gate's fourth wave and in CI.
-- **Open.** Nobody has judged the tunes by ear yet; the balance is measured on the console's synth at full band, not on the handheld's small speaker. The Crown keeps its dark tune after the ending, when the castle is lit.
+- **Open.** Nobody has judged the tunes by ear yet; the balance is measured on the console's synth at full band, not on the handheld's small speaker.

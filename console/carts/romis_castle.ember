@@ -1586,6 +1586,7 @@ fn audio_want() -> i64 {
         if (g_gl_st != GS_IDLE && g_gl_st != GS_DONE) { b = g_gl_lamps & 7; }
     }
     if (b >= 0) { return b > 0 ? 7 : 6; }
+    if (sv_field(SAV_PROGRESS, 9, 1) == 1 && g_hub_zone == 7) { return 1; }      // the castle is lit
     return MUS_ZONE[g_hub_zone];
 }
 
@@ -6254,7 +6255,8 @@ fn hub_art_roof() {
 888888888888888888888888
 8c99c99c99c99c99c99c99c8
 899999999999999999999998
-888888888888888888888888""", 35);
+888888888888888888888888
+""", 35);
     sprite(r"""
 ..3...3.
 .343.343

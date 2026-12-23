@@ -116,6 +116,12 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     boss(2, 12, 7); S.idle(20); check(mus().tune === 7, 'bosses: the Gloam\'s last breath keeps the tune (the cart hushes its lead and drums)');
   }
 
+  {
+    boot(INSTR, SAVE({ 1: 15 | (1 << 4) | (1 << 9) | (1 << 10) | (1 << 15) | (1 << 17) | (1 << 18) | (1 << 21), 2: 4 | (3 << 3) }));
+    const s = S.idle(200), m = mus();
+    check(s.room === 20 && m.tune === 1, 'bosses: once the castle is lit its own tune plays in the Crown too (room ' + s.room + ', ' + TUNES[m.tune] + ')');
+  }
+
   // ---- a fall and the walk home ----
   {
     const HB = once(INSTR, 'fn hub_play_tick() {', 'fn hub_play_tick() {\n    if (load(58) == 77) { save(58, 0); g_hub_dead = true; }');

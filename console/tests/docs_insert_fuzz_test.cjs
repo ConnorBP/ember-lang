@@ -34,7 +34,7 @@ const SHIPPED_REFUSALS = {
   'glasskey_hall.ember': { call: 4248, decl: 80618 },
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
-  'romis_castle.ember': { call: 15093, decl: 216369 },
+  'romis_castle.ember': { call: 15093, decl: 216472 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
