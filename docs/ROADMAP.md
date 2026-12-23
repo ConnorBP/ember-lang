@@ -2755,6 +2755,20 @@ The soft look took 11 of the 16.7 ms a frame has on the ANS13, more than any gam
 1. The halo on the processor for pictures the processor made: 2.5 to 3 ms less processor time a frame, 0.2 to 0.9 ms less in all.
 2. The cells and the emission in one target, and index and light plane in one upload: the same bytes with one pass and one upload less. By the pass times about 0.35 ms, and about 0.4 more with a light plane; not measured as a frame.
 
+## Ridge Run Balance: a Wind-up Gyro, MAGWHEELS, Tripling Prices and Hard Stages That Pay for Distance (user-requested 2026-12-22)
+
+The user: with the engine and gyro upgraded a lot, "it becomes VERY easy to do a backflip any time you go down the slightest incline"; add "more wind up time to the gyro effect" and "an extra expensive upgrade for magnet wheels or MAGWHEELS that gives us more pull towards the terrain"; upgrades "should get exponentially more expensive as we max out too fast"; and the double and triple bonus stages "should not give us too many coins up front" so that you "need to actually use some skill to start getting coins instead of dying at the first hill and restarting to get rich".
+
+Plan: `docs/planning/plan_RIDGE_BALANCE.md` (numbers tried in the simulator `console/tests/ridge_run_bots/`). Built on `feat/ridge-run-balance`:
+- **Gyro:** the turning force is nothing for the first 5/8 of the wind-up (`GYRO_DEAD`), then ramps to a peak of 20 (`GYRO_BASE` 0, `GYRO_WIND_TBL` 170 to 340); a 12 px bar over the car shows the wind-up (blue while it fills, gold when full); pressing against a spin works at once; nose-up spin into a jump is capped. A flip needs 0.83 to 1.18 s of air on Alpine (was 0.42 to 0.55), 1.1 to 1.7 s on the Crater (gyro 70%, wind-up 60% there). Real-course rule (review of 0ff223af): gas held for the first 0.4 s of every jump clears the first hill at all level 8 and at engine 6 / gyro 8 on Alpine and Basalt (it was on the roof at 40 m); the balance test has a driver for it (driver 4) and a no-dead-zone negative control.
+- **MAGWHEELS:** a seventh TUNE row, four levels at 10,000 / 20,000 / 40,000 / 80,000, pull of 50 / 75 / 100 / 125% of gravity within 16 px of the ground, +3% climbing grip a level, 5 extra fuel a frame and a slower wind-up. SELECT on the row switches them on or off. Rings on the wheels show them.
+- **Prices:** each level costs three times the last (25 to 18,000; nitro a little more): 165,590 for all six instead of 21,215.
+- **Hard stages:** the multiplier is 1.0 to 150 m, then grows 0.1 every 35 m (Crater, 2.0 at 500 m) or every 7 m (Basalt, 3.0 at about 290 m); the HUD pill shows it (`1.4X`). One coin at a time up to 250 m, nothing at the milestones up to 200 m, no air or flip coins before 150 m; milestones are 5 / 8 / 12 / 16 everywhere. A flip is worth 800 points. The milestone popup prints the coins `pay_coins` paid (it printed the unmultiplied value).
+- **Saves:** slot 23 is the MAGWHEELS level, 24 the switch. Old saves keep levels, coins and stages.
+- **Test:** `console/tests/ridge_run_balance_test.cjs` (in `tools/check_console_web.sh`), with negative controls.
+
+**To do.** The user's play on the handheld decides the numbers; the knobs are `GYRO_WIND_TBL`, `GYRO_DEAD`, `STAGE_MULT_STEP` and the last two prices. Not done: a sound for the wind-up, a MAGWHEELS switch in the pause menu.
+
 ## Faster Web Runtime: Compiled Carts, GPU Drawing, a Worker, Loading and SIMD (user-requested 2026-12-22)
 
 The user, 2026-12-22: "What can we do to optimize our web runtime?", then, to the five steps below: "Hell yes. Add all of those to our todo".
