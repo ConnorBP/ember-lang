@@ -6855,8 +6855,11 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     cg.exec_block(f.body);
 
     // Implicit void return. exec_block already emitted the function body's
-    // normal-fallthrough lexical cleanup before returning to us.
-    cg.emit_epilogue();
+    // normal-fallthrough lexical cleanup before returning to us. A non-void
+    // body that runs off its end (an enum value outside its variants reaching
+    // the end of an exhaustive match) has no value to return: trap, as ThinIR does.
+    if (f.ret && !f.ret->is_void()) cg.emit_trap(int(TrapReason::None), "missing return");
+    else cg.emit_epilogue();
     if (gc_zero && cg.gc_map->offs.empty()) {
         cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call
     } else if (gc_zero) {
