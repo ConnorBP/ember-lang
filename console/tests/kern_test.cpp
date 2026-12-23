@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(KERN_TEST_NO_PAGES)   // KERN_TEST_NO_PAGES: use the guard-byte fallback (what a non-POSIX build gets)
 #include <sys/mman.h>
 #include <unistd.h>
 #define KERN_TEST_PAGES 1
@@ -38,6 +38,7 @@ struct Buf {
     uint8_t* raw = nullptr;
     size_t span = 0;
     std::vector<uint8_t> heap;
+    size_t pre = 0;
     Buf(size_t bytes, int align, bool flush_end) : n(bytes), flush(flush_end) {
 #ifdef KERN_TEST_PAGES
         const size_t pg = size_t(sysconf(_SC_PAGESIZE));
@@ -51,9 +52,10 @@ struct Buf {
         if (flush) { data = raw + pg + body - bytes; }
         else { data = raw + pg + align; std::memset(raw + pg, 0xA5, size_t(align)); std::memset(data + bytes, 0xA5, 32); }
 #else
-        heap.assign(bytes + 128, 0xA5);
-        data = heap.data() + 64 + (flush ? 0 : align);
-        (void)align;
+        (void)flush;
+        pre = 64 + size_t(align);
+        heap.assign(pre + bytes + 64, 0xA5);
+        data = heap.data() + pre;
 #endif
     }
     ~Buf() {
@@ -68,7 +70,8 @@ struct Buf {
         for (const uint8_t* p = data - (data - (raw + size_t(sysconf(_SC_PAGESIZE)))); p < data; ++p) if (*p != 0xA5) return false;
         return true;
 #else
-        for (int i = 0; i < 64; ++i) if (heap[size_t(i)] != 0xA5 || heap[64 + n + size_t(i)] != 0xA5) return false;
+        for (size_t i = 0; i < pre; ++i) if (heap[i] != 0xA5) return false;
+        for (size_t i = pre + n; i < heap.size(); ++i) if (heap[i] != 0xA5) return false;
         return true;
 #endif
     }
@@ -115,9 +118,11 @@ static void check_spr(const char* name, SprFn fn, int dbl) {
     const int mul = dbl ? 2 : 1;
     int rounds = 0;
     for (int n : kLens) {
-        for (int round = 0; round < 24; ++round) {
+        // rows of up to 40 pixels: every alignment 0..15 with every combination of flip, light plane and flush edge; longer rows: random alignments
+        const int rounds_n = n <= 40 ? 16 * 8 : 24;
+        for (int round = 0; round < rounds_n; ++round) {
             const bool rev = (round & 1) != 0, lit = (round & 2) != 0, flush = (round & 4) != 0;
-            const int align = int(rnd() % 16), kind = (round >> 3) % kFills == 0 ? int(rnd() % kFills) : int(rnd() % kFills);
+            const int align = n <= 40 ? (round >> 3) : int(rnd() % 16), kind = int(rnd() % kFills);
             std::vector<uint8_t> row(static_cast<size_t>(n));
             fill_row(row, kind);
             uint8_t pal[16];
@@ -137,7 +142,7 @@ static void check_spr(const char* name, SprFn fn, int dbl) {
             ++rounds;
         }
     }
-    ok(rounds > 1000, std::string(name) + ": rounds run");
+    ok(rounds > 5000, std::string(name) + ": rounds run");
 }
 
 // ---- palette rows ----
@@ -146,8 +151,8 @@ using PlaneFn = void (*)(const uint8_t*, const uint8_t*, uint32_t*, int, int, co
 
 static void check_pal(const char* name, PalFn fn) {
     for (int n : kLens) {
-        for (int round = 0; round < 12; ++round) {
-            const int align = int(rnd() % 16);
+        for (int round = 0; round < (n <= 40 ? 32 : 12); ++round) {
+            const int align = n <= 40 ? (round >> 1) : int(rnd() % 16);
             const bool flush = (round & 1) != 0;
             std::vector<uint8_t> row(static_cast<size_t>(n));
             fill_row(row, round % kFills);
@@ -171,8 +176,8 @@ static void check_plane(const char* name, PlaneFn fn) {
     static uint32_t rows[101][16];
     for (auto& r : rows) for (auto& c : r) c = rnd() * 2654435761u ^ rnd();
     for (int n : kLens) {
-        for (int round = 0; round < 16; ++round) {
-            const int align = int(rnd() % 16);
+        for (int round = 0; round < (n <= 40 ? 64 : 16); ++round) {
+            const int align = n <= 40 ? (round >> 2) : int(rnd() % 16);
             const bool flush = (round & 1) != 0;
             const int shown = int(rnd() % 101);
             std::vector<uint8_t> row(static_cast<size_t>(n)), pl(static_cast<size_t>(n));
