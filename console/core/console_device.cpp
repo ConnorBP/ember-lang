@@ -12,6 +12,7 @@
 #include "console_market.hpp"
 #include "console_internal.hpp"
 #include "console_vox.hpp"
+#include "console_vox_gpu.hpp"
 #include "console_body.hpp"
 #include "console_blob.hpp"
 #include "console_shader.hpp"
@@ -82,6 +83,10 @@ void device_reset(uint32_t seed) {
     Device& d = g_dev;
     palette_install_console();
     std::memset(d.fb, 0, sizeof d.fb);
+    std::memset(d.hu, 0, sizeof d.hu);
+    std::memset(d.dz, 0xFF, sizeof d.dz);
+    d.away = -1;
+    d.away_used = false;
     d.pen = 7;
     d.cam_x = d.cam_y = 0;
     d.cur_x = d.cur_y = d.cur_x0 = 0;
@@ -120,6 +125,22 @@ void device_palette_hot_swap(const char* src, size_t len) {
         palette_install_console();
 }
 
+// What a draw leaves in the away planes (see Device::hu). `old` is the framebuffer value the draw would replace. Returns true when the draw is to be dropped:
+// among the draws that carry a distance (away, vox_spr over a shader) the nearer one stays, whatever the order they were made in, so a far sprite that
+// the land hides cannot wipe out a near one that was drawn before it.
+static inline bool away_skip(int i, int old) {
+    Device& d = g_dev;
+    if (d.away >= 0) {
+        const uint16_t z = uint16_t(std::min(d.away >> 1, 0xFFFE));
+        if (old < 16 && d.hu[i] >= 16 && d.dz[i] <= z) return true;
+        if (old >= 16) d.hu[i] = uint8_t(old);
+        d.dz[i] = z;
+    } else {
+        d.hu[i] = 0;
+    }
+    return false;
+}
+
 static bool g_name_rule = true;
 bool native_is_overridable(const std::string& name) {
     if (!g_name_rule) return false;
@@ -130,7 +151,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark", "vox_draw", "vox_pick",
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
-        "blob_load", "blob_info", "pad_caps", "leaving", "music_filter"};
+        "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -224,7 +245,17 @@ static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t 
     x1 = std::min<int64_t>(x1, kScreenW);
     y1 = std::min<int64_t>(y1, kScreenH);
     if (x1 <= x0 || y1 <= y0) return;
-    if (!g_dev.zm) {
+    if (g_dev.away_used) {
+        const bool lit = g_dev.disp[2] != 0;
+        for (int y = int(y0); y < int(y1); ++y)
+            for (int x = int(x0); x < int(x1); ++x)
+                if (!g_dev.zm || zpass(x, y, off)) {
+                    const int i = y * kScreenW + x;
+                    if (away_skip(i, g_dev.fb[i])) continue;
+                    g_dev.fb[i] = v;
+                    if (lit) g_dev.lp[i] = g_dev.dl;
+                }
+    } else if (!g_dev.zm) {
         for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.fb + y * kScreenW + x0, v, size_t(x1 - x0));
         if (g_dev.disp[2])
             for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.lp + y * kScreenW + x0, g_dev.dl, size_t(x1 - x0));
@@ -256,6 +287,7 @@ static inline void plot_cam(int64_t x, int64_t y, int col, int off = 0) {
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return;
     ++g_px;
     if (g_dev.zm && !zpass(int(x), int(y), off)) return;
+    if (g_dev.away_used && away_skip(int(y * kScreenW + x), g_dev.fb[y * kScreenW + x])) return;
     g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
     if (g_dev.disp[2]) g_dev.lp[y * kScreenW + x] = g_dev.dl;
 }
@@ -300,6 +332,15 @@ namespace {
 // ---- drawing ----
 void n_cls(int64_t c) {
     Work w;
+    if (g_dev.away_used) {
+        for (int i = 0; i < kFbBytes; ++i) {
+            if (away_skip(i, g_dev.fb[i])) continue;
+            g_dev.fb[i] = g_dev.palmap[c & 15];
+            if (g_dev.disp[2]) g_dev.lp[i] = g_dev.dl;
+        }
+        g_px = kFbBytes;
+        return;
+    }
     std::memset(g_dev.fb, g_dev.palmap[c & 15], sizeof g_dev.fb);
     if (g_dev.disp[2]) std::memset(g_dev.lp, g_dev.dl, sizeof g_dev.lp);
     g_px = kFbBytes;
@@ -1385,6 +1426,7 @@ int64_t n_vox_draw() {
     // the picture is shaded by the light plane: the first draw turns the plane on (anything drawn after it at light 255 stays full)
     if (!g_dev.disp[2]) { std::memset(g_dev.lp, 255, sizeof g_dev.lp); g_dev.disp[2] = 1; }
     const bool lit = true;
+    if (g_dev.away_used) { std::memset(g_dev.hu, 0, sizeof g_dev.hu); }   // the CPU's own picture over everything: no sprite waits on a shader
     for (int py = 0; py < vox::kViewRows; ++py) {
         uint8_t* f0 = g_dev.fb + (2 * py) * kScreenW;
         uint8_t* f1 = f0 + kScreenW;
@@ -1413,8 +1455,39 @@ void n_vox_at(int64_t x, int64_t y, int64_t z) {
 }
 void vox_sprite_put(void*, int x, int y, int colour, int level) {
     const int i = y * kScreenW + x;
+    if (g_dev.away_used && away_skip(i, g_dev.fb[i])) return;
     g_dev.fb[i] = g_dev.palmap[colour & 15];
     if (g_dev.disp[2]) g_dev.lp[i] = uint8_t(level);
+}
+// A sprite of a world a shader draws (vox_view, no vox_draw): its pixels carry the sprite's own distance and are decided where the picture is made.
+void vox_sprite_put_z(void*, int x, int y, int colour, int level, int z) {
+    const int i = y * kScreenW + x;
+    Device& d = g_dev;
+    d.away_used = true;
+    const int old = d.fb[i];
+    const uint16_t dz = uint16_t(std::min((z + 1) >> 1, 0xFFFE));
+    if (old < 16 && d.hu[i] >= 16 && d.dz[i] <= dz) return;   // a nearer sprite waits here: it stays
+    if (old >= 16) d.hu[i] = uint8_t(old);
+    d.dz[i] = dz;
+    d.fb[i] = d.palmap[colour & 15];
+    if (d.disp[2]) d.lp[i] = uint8_t(level);
+}
+int64_t n_gpu() {
+    Work wk;
+    if (!shade_host_draws()) return 0;
+    return (!vox::has_world() || vox::gpu_ready()) ? 1 : 2;
+}
+void n_away(int64_t d) {
+    Work wk;
+    if (d < 0) { g_dev.away = -1; return; }
+    g_dev.away = int(std::min<int64_t>(d, 65534 * 2));
+    g_dev.away_used = true;
+}
+int64_t n_vox_view() {
+    Work wk;
+    if (!vox::has_world()) return 0;
+    vox::latch_frame();
+    return 1;
 }
 int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
     Work wk;
@@ -1432,7 +1505,7 @@ int64_t n_vox_spr(int64_t id, int64_t w, int64_t h, int64_t flags) {
         vox_misuse(vox::kMSpr, "vox_spr: id 0..63 is a sprite you made, 64..223 a texture you made");
         return 0;
     }
-    const vox::SpriteSink sink{nullptr, &vox_sprite_put};
+    const vox::SpriteSink sink{nullptr, &vox_sprite_put, &vox_sprite_put_z};
     return vox::draw_sprite(s, w, h, flags, sink, &wk.extra);
 }
 void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
@@ -1768,6 +1841,9 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_pad_caps>(m, "pad_caps", I, {});                      // 127
     reg<&n_leaving>(m, "leaving", I, {});                        // 128
     reg<&n_music_filter>(m, "music_filter", V, {I, I, I});       // 129 (after the block natives; the four palette natives are 91..94)
+    reg<&n_gpu>(m, "gpu", I, {});                                // 130
+    reg<&n_away>(m, "away", V, {I});                             // 131
+    reg<&n_vox_view>(m, "vox_view", I, {});                      // 132
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

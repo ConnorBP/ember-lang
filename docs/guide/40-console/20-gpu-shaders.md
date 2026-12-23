@@ -58,6 +58,68 @@ let h: Hit = walk(world, eye.pos, d, 34.0);
 
 A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The others there are `plasma`, `water`, `warp` and `cave`.
 
+## 4b. The console's own block world in a shader
+
+A game built on the console's block world (`vox_new`, `vox_set`, `vox_draw`) can draw it with a shader instead of `vox_draw`: further, and with its own light. The shader sees the world as a ready-made grid called `vox`; nothing has to be copied or declared.
+
+```shader
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);                                // this pixel's ray, from the camera of vox_cam and vox_look
+    let h: Hit = walk(vox, vox_pos(), d, vox_dist());           // the first block it meets
+    if (h.id == 0) { return lit(6, 100); }                      // sky
+    let b: f32 = 0.25 + 0.75 * vox_glow(h);                     // the world's own light, with soft corners
+    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h));
+}
+
+@on_tick
+fn tick() {
+    // ... move the camera with vox_cam / vox_look, change blocks with vox_set ...
+    if (gpu() > 0) { vox_view(); shade(land); }                 // a graphics chip draws the world
+    else { vox_draw(); }                                        // the CPU draws it, 160 x 72
+    vox_at(x, y, z); vox_spr(64, 256, 256, 0);                  // sprites are hidden behind land by their distance, in both cases
+}
+```
+
+What a shader may use:
+
+| Write | Meaning |
+|---|---|
+| `vox[x, y, z]` | the block id there, 0 for air and for outside the world |
+| `walk(vox, from, dir, reach)` | the first block along `dir` (one long), as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 x faces, 2 z faces, 3 underside), `u v`, `at`, `out`. At most 192 cells, and it stops at the world's edge and above its highest block. Water is passed from inside water; a block with holes lets the ray through its clear texels |
+| `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
+| `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
+| `vox_clear(p, d, reach)` | 1.0 when nothing stands between `p` and `reach` blocks away along the climbing ray `d` (the sun), 0.0 when a block does or `d` does not climb. It is exact: a pillar throws its whole shadow. From inside liquid, liquid does not block. Call it after the pixel's `walk` has been read (it costs about as much as a second walk; its declared cost is 12,000) |
+| `vox_light3(h, soft1, soft2)` | light and corner shade of the hit's face from four reads, as a `vec3`: `x` the sky's light, `y` the lamps' light (as `vox_glow_sky` and `vox_glow_lamp`), `z` the corner shade 0 to 1 (how much of the cells beside the face are blocks). Liquid and the two block ids `soft1` and `soft2` (0 for none) cast no shade. Declared cost 2,500. |
+| `vox_ray(x, y)`, `vox_pos()`, `vox_dist()`, `vox_eye()` | the camera of `vox_cam`, `vox_look` and `vox_sky`: the pixel's ray, the eye, the view distance and a `View` |
+| `vox_depth(h)` | how far the hit is along the look axis (what `vox_spr` measures), of the last `walk`. Give every land pixel a `deep` (fog and all), or sprites show through |
+| `deep(colour, brightness, d)` | `lit` with a distance `d`, so sprites drawn after the shader are hidden where the land is nearer |
+
+In the game:
+
+| Write | Meaning |
+|---|---|
+| `gpu()` | 0: nothing draws shaders but the console itself (headless, a browser without WebGL2, a shader that did not build, a lost context): use `vox_draw`. 1: a graphics chip draws. 2: it does, but the world is still being sent: show a loading picture. Ask every tick; the answer can change |
+| `vox_view()` | the camera of this tick is known, so `vox_spr` and `vox_pick` work without a `vox_draw`. Returns 1 when there is a world |
+| `away(d)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): land nearer than that covers it. `away(-1)` ends it. After `vox_view()`, `vox_spr` does this by itself. Among draws that carry a distance the nearer one stays, whatever the order they were drawn in |
+
+Remember: the two pictures are not the same size. `vox_draw` makes 160 x 72 rays, each two screen rows high; a shader works out every pixel of the 160 x 144 screen (for the same look, ask `vox_ray(x, 2 * (y / 2) + 0.5)`). The world may be 128 x 48 x 128 or 256 x 64 x 256 (4 MB); rays end at the highest block, so a low world is quick.
+
+The world goes up to the graphics chip by itself, only what changed: a block costs one 2 KB row of a texture (three copies are kept, used in turn), a lamp at night the rows its light touches (about 180 KB in a 128 x 48 x 128 world, spread over a few frames), a new 4 MB world 4 MB for the first copy and the same again for the others. After a big change the world is dark until `vox_relight()` returns 1, exactly as it is for `vox_draw`: keep the loading picture until then.
+
+The walk goes by columns: besides the cells the console keeps a map of heights (the highest block of every column and of every 4 x 4 group, and the free gap under the largest overhang), always 256 x 320 texels whatever the world's size, and sends only the rows a walk can read, three copies like the cells (1 KB a row; a 128-wide world owes 160 rows). A ray whose numbers are broken (infinity, NaN, a start outside the world's columns or under its floor) finds nothing. When a frame has one full-screen `shade` call that reads no picture and may leave no pixel, the console draws it in the same pass as the screen's first display pass (the colour table, the light and the colour index come out of one run); the picture is the same to the bit, and `EMBER_NO_FUSE=1` turns it off for a comparison.
+
+### Water in CAIRNLIGHT's `land` shader
+
+`console/carts/cairnlight/gpu.ember` draws the water seen from above in clear steps, with the palette's one blue and its neighbours (TIDE, LICHEN, SLATE, MIST, FROST and the ground's own colour), and every edge is worked out from the exact cell and the exact hit position, never from a count of steps of a search (a search's steps move when the camera does, and the shore then blinks):
+
+- **Depth decides the colour.** From the surface hit the shader reads up to four cells of `vox[x, y - k, z]` along the ray bent downward (water bends it toward the vertical) and counts the water above the first block it meets. The water stays water at every depth: TIDE in three steps of brightness (by day about 78, 62 and 46 of 100), light and clear where it is shallow, with the ground's own colour showing through as a sparse ordered pattern (one pixel in four next to the shore, one in eight a block further out). The ground's colour comes from a small table by block id (`vox_paint` only knows the block that was hit). The reads are independent of one another; PLAIN reads no depth at all and only brightens the half cell beside the land.
+- **Foam at the shore.** Three reads of the cells beside the hit (the two on the near edges and the diagonal) give the exact distance to the nearest land, along an edge or round a corner, so two shores meet without a gap. The width breathes slowly and a soft noise cuts it into two flat steps (FROST, MIST); PLAIN has no breathing and no noise.
+- **Waves and glints.** Two sines bend each other and drift one way; crests are lighter and rough, troughs smooth. A glint shows only on a crest, as a dot far away and as a crosshatch that opens the nearer it is. Everything thresholded fades to flat with distance, so a walk does not make the water blink. By night there is no glitter except near a lamp.
+- **Cost.** A water pixel never walks to the sun (a shadow of a wave has no use) and reads no corner shade, so a view full of water costs less than the flat water it replaces.
+
+A shader that returns `-1` leaves the pixel as it was, so a second full-screen shader can lay land over a sky shader (CAIRNLIGHT does: `console/carts/cairnlight/gpu.ember`).
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.

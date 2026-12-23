@@ -56,3 +56,5 @@ python3 tools/display/proto/build.py        # rebuild the tuning page after chan
 python3 tools/display/sheets.py soft compare # re-render the Soft LCD sheet and the comparison sheet into out/
 bash tools/display/frames/make_frames.sh     # re-dump the frames after a cart change
 ```
+
+The fused shader pass (plan_GPU_SHADERS 7.3 D, web side): `pipe.setOverride(idx, lvl, fuse)` takes an optional `fuse(level)` which `draw()` calls in place of P0 (after the palette and the table of the frame are settled); it must draw the cart's shader, the merge and P0's `cells` together and return `true`. `pipe.fuseTargets()` gives `{ cells, lut }` (the textures it needs). For a shader's picture the halo is drawn whenever the look has a glowing table entry, as the native display does. Tests: `console/tests/web_shader_fuse_page.html` (a stand-in module) and `web_shader_cairn_page.html` (the real core), both run by `console/tests/test_web_shader.sh`.

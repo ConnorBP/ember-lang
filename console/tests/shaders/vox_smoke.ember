@@ -1,0 +1,51 @@
+// the console's block world in a shader: vox, walk(vox, ...), vox_paint, vox_glow, vox_depth, deep
+global seen: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);
+    let h: Hit = walk(vox, vox_pos(), d, 24.0);
+    if (h.id == 0) { return lit(6, 100); }
+    let b: f32 = 0.3 + 0.7 * vox_glow(h);
+    return lit(vox_paint(h), (b * 100.0) as i64);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 0);
+    vox_tex(r"""
+        88888888
+        89999998
+        89888898
+        89899898
+        89899898
+        89888898
+        89999998
+        88888888
+    """, 1);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 1, 1, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_cam(16 * 256, 6 * 256, 4 * 256);
+    vox_look(0, 0 - 200, 24, 0);
+    seen = vox_get(15, 5, 15);
+    let c: i64 = vox[15, 5, 15] as i64;
+    if (c != seen) { seen = 0 - 1; }
+    shade(land);
+}

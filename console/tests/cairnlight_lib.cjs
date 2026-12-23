@@ -115,6 +115,8 @@ fn tick() {
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
     if (op == 46) { g_set_hints = load(51); }
     if (op == 47) { g_set_view = load(51); }
+    if (op == 69) { gl_force = load(51); }
+    if (op == 70) { g_set_light = load(51); }
     if (op == 62) { tracen(g_cairns); tracen(g_last); tracen(g_flame); tracen(g_won); tracen(g_drain); tracen(g_world); tracen(g_msg); tracen(g_last_hit); tracen(g_last_fails); tracen(g_banner_t); tracen(g_wet); tracen(g_wet_until); tracen(g_warm); tracen(g_sp_bad); tracen(g_light_viol); }
     if (op == 63) { g_cairns = load(51); if ((g_cairns & 1) != 0) { g_lit = 1; g_done = GOAL_ALL; } }
     if (op == 64) { g_world = load(51); }
@@ -135,7 +137,13 @@ function instrument(src, world) {
   if (i < 0 || i !== src.lastIndexOf(HEAD)) throw new Error('cannot find a single "@on_tick fn tick() {" in the cart');
   const w = world === undefined ? 0 : world;
   if (!src.includes('global g_world: i64 = 1;')) throw new Error('cannot find g_world');
-  return src.replace('global g_world: i64 = 1;', 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
+  // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
+  let out = src.replace('global g_world: i64 = 1;', 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER;
+  if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
+    if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
+    out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');
+  }
+  return out;
 }
 const NDUMP = 37 + 28;
 const DUMP_KEYS = ['viol', 'mode', 'px', 'py', 'pz', 'vy', 'ground', 'yaw16', 'pitch16', 'done', 'lit', 'loam', 'mined', 'placed', 'picked', 'flying', 'inv', 'sel', 'wet', 'gen', 'step', 'walked', 'jumps', 'banner', 'macts', 'pacts', 'mprog', 'time', 'svstate', 'havesave', 'svok', 'fln', 'lag', 'fall', 'vx', 'vz', 'sprint', 'warm', 'bank', 'where', 'rate', 'hostile', 'peace', 'deaths', 'bundles', 'crated', 'spbad', 'lightviol', 'blows', 'blowmin', 'sow', 'kills', 'made', 'found', 'used', 'bundled', 'day', 'hintseen', 'diff', 'stn', 'aimc', 'spn', 'heaps', 'wood', 'mprog2'];

@@ -250,7 +250,8 @@
   //   place of fb and plane. idx and lvl are 160x144 textures of this context, NEAREST and CLAMP_TO_EDGE, row 0 the top row, a byte
   //   in red: the palette index 0..15, and the light plane 0..100 (255 = ambient; lvl null: no plane). glows: false when the caller
   //   knows that nothing on it gives off light (the halo passes are left out); the display cannot look by itself. BLEND, SCISSOR_TEST,
-  //   DEPTH_TEST, CULL_FACE must be off, and in WebGL2 no vertex array, sampler or pixel buffer object bound.
+  //   DEPTH_TEST, CULL_FACE must be off, and in WebGL2 no vertex array, sampler or pixel buffer object bound. st.tex.fuse(level), when given,
+//   draws P0 itself (it writes this pipeline's `cells` target and idx and lvl together; pipe.fuseTargets() gives { cells, lut }) and must return true.
   EPD.create = function (canvas, opts) {
     opts = opts || {};
     // WebGL2 first (plan_GPU_SHADERS 4.6): the pipeline below is GLSL ES 1.00 and runs in it unchanged, and the cart's @shader
@@ -312,6 +313,7 @@
     const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
     let pal = null, glow = null, look = null, w1 = null, w2 = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);
+    let anyLit = false;
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
     // every pass covers its whole target: the clear changes no output, it tells a tile-based GPU not to load the old contents
@@ -328,6 +330,8 @@
     function setLook(P, floor, lut) {                         // the LUT (preset, player floor or palette changed): built here, or the caller's
       look = { P: P, floor: floor | 0 };
       if (lut) lutBytes.set(lut); else buildLut(pal, P, look.floor, lutBytes, glow);
+      anyLit = false;                                          // does any table entry give off light? (a shader's picture cannot be looked at per cell)
+      for (let k = 0, o = 128 * 16 * 4; k < 101 * 16 && !anyLit; k++, o += 4) anyLit = (lutBytes[o] | lutBytes[o + 1] | lutBytes[o + 2]) !== 0;
       bind(0, tLut); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 256, gl.RGBA, gl.UNSIGNED_BYTE, lutBytes);
       w1 = gauss9(P.sig1); w2 = gauss9(P.sig2);
     }
@@ -347,6 +351,10 @@
       bindVertices();
       const own = !st.tex, inIdx = own ? tIdx : st.tex.idx, inLvl = own ? tLvl : st.tex.lvl || st.tex.idx, plane = own ? !!st.plane : !!st.tex.lvl;
       if (own) { bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb); }
+      // A fused picture (st.tex.fuse, plan_GPU_SHADERS 7.3 D): the cart's shader, the merge and this pipeline's P0 in one pass, drawn here, now that the
+      // palette and the table of this frame are settled. It leaves idx and lvl as the merge would, and `cells` as P0 would.
+      let fused = false;
+      if (!own && st.tex.fuse) { fused = st.tex.fuse(level) === true; bindVertices(); }
       if (st.today) {                                         // today's shader: palette only, no backlight
         into(null); gl.useProgram(pT.p);
         bind(0, inIdx); bind(1, tPal);
@@ -359,10 +367,12 @@
       const P = look.P, glow = st.glow === undefined ? 1 : st.glow, gain = st.gain === undefined ? 1 : st.gain;
       const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
       const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) &&
-            (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false), wide = bloom && k2 > 0;
+            (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false && anyLit), wide = bloom && k2 > 0;
       bind(0, inIdx); bind(1, tLut); bind(2, inLvl);
-      into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, plane);      // P0
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (!fused) {
+        into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, plane);      // P0
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
       if (bloom) {
         into(A); gl.useProgram(pE.p); cellUniforms(pE, level, plane);       // P1
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -396,8 +406,10 @@
     // The cart's shader picture (EPS.create(...).render): two textures, the colour index and the light in the red channel. While set,
     // draw() reads them through st.tex instead of uploading st.fb and st.plane. setOverride(null, null) goes back to the uploads.
     let ov = null;
-    function setOverride(idx, lvl) { ov = idx ? { idx: idx, lvl: lvl || null, glows: true } : null; }
+    // fuse(level) (optional): draws the picture and P0's cells together, see draw(); fuseTargets() are what it needs to know first.
+    function setOverride(idx, lvl, fuse) { ov = idx ? { idx: idx, lvl: lvl || null, glows: true, fuse: fuse || null } : null; }
+    function fuseTargets() { return { cells: cells.t, lut: tLut }; }
     function drawOv(st) { return draw(ov ? Object.assign({}, st, { tex: ov }) : st); }
-    return { gl: gl, gl2: !!gl2, draw: drawOv, setPalette: setPalette, setLook: setLook, setOverride: setOverride, status: status, lut: lutBytes };
+    return { gl: gl, gl2: !!gl2, draw: drawOv, setPalette: setPalette, setLook: setLook, setOverride: setOverride, fuseTargets: fuseTargets, status: status, lut: lutBytes };
   };
 })();
