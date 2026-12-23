@@ -2198,6 +2198,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             result.i = normalize_int(ic.read_int_vreg(term.ret), thf.ret_type);
             return result;
         case TermKind::Trap:
+            if (term.loc.line != 0) {
+                InterpTrap tt(TrapReason(term.trap_reason), "trap terminator");
+                tt.loc = term.loc; tt.fn = &thf;
+                throw tt;
+            }
             EMBER_INTERP_TRAP_THROW(TrapReason(term.trap_reason), "trap terminator");
             break;
         }

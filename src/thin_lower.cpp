@@ -559,8 +559,8 @@ struct ThinLowerer {
         ThinTerm t; t.kind = TermKind::Return; t.ret = ret;
         cur_block().term = t;
     }
-    void set_term_trap(uint8_t reason) {
-        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason;
+    void set_term_trap(uint8_t reason, Loc loc = Loc{}) {
+        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc;
         cur_block().term = t;
     }
 
@@ -2413,11 +2413,20 @@ struct ThinLowerer {
 
         // Implicit void return if the current block falls through.
         if (cur_block().term.kind == TermKind::None) {
+            if (f.ret && !f.ret->is_void()) {
+                // A non-void body that runs off its end (sema's exhaustive-match rule
+                // trusts an enum value to be one of its variants, which arithmetic can
+                // break) has no value to return: trap instead of returning an unset one. The
+                // trap carries the function's location so every backend reports the same site.
+                // TODO: a dedicated missing-return TrapReason.
+                set_term_trap(uint8_t(TrapReason::None), f.loc);
+            } else {
             // run remaining cleanups through depth 0, unwind any active try
             // handlers, then return void
             emit_cleanups_to(0, f.loc);
             emit_catch_unwind(0, f.loc);
             set_term_return(0);
+            }
         }
 
         // GA-LANG-01: unwind-pad landing blocks, emitted after the body so every
@@ -6174,10 +6183,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             lower_block(sw->cases[i].body);
             loops.pop_back();
             if (cur_block().term.kind == TermKind::None) {
-                // sema requires each nonempty body to end in break/return/continue, so a
-                // fallthrough here is unreachable in a sema-clean program. Jmp to end as a
-                // safe default (the tree-walker falls through; both are unreachable).
-                set_term_jmp(end_label);
+                // An EMPTY body falls into the next case (sema counts it as returning when
+                // the next arm does); the last case falls out of the switch. A nonempty
+                // body always ends in break/return/continue (sema), so this is unreachable.
+                set_term_jmp(i + 1 < sw->cases.size() ? case_labels[i + 1] : end_label);
             }
         }
         enter_block(end_label);
