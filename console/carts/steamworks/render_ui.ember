@@ -3,22 +3,6 @@
 // ============================================================================
 
 fn draw_fixtures() {
-    // 1) Riveted brass/iron pipe nozzle spouts
-    if (g_spout_n > 0) {
-        let sx_a: i64[] = sp_x[..];
-        let sy_a: i64[] = sp_y[..];
-        let sm_a: i64[] = sp_mat[..];
-        for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
-            let px: i64 = PLAY_X + sx_a[i] * CS - 3;
-            let py: i64 = PLAY_Y + sy_a[i] * CS - 5;
-            let mat: i64 = sm_a[i];
-            let sid: i64 = mat == M_WATER ? S_SPOUT_W : (mat == M_LAVA ? S_SPOUT_L : S_SPOUT_O);
-            if (mat == M_LAVA) { light(100); }
-            spr(sid, px, py, 0);
-            if (mat == M_LAVA) { light(-1); }
-        }
-    }
-
     // 2) Mechanical Sluice Gates + valve wheel sprites
     if (g_gate_n > 0) {
         let gx_a: i64[] = gt_x[..];

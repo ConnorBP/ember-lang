@@ -1,126 +1,16 @@
 // ============================================================================
-// levels_meta.ember - Chamber dispatcher, star rating and banner labels (every chamber explicit)
+// levels_meta.ember - star rating (the chambers, titles and hints are in levels_gen.ember)
 // ============================================================================
 
-fn level_load(idx: i64) {
-    g_lv = iclamp(idx, 0, NUM_LEVELS - 1);
-    if (g_lv == 0) { build_lv1(); }
-    else if (g_lv == 1) { build_lv2(); }
-    else if (g_lv == 2) { build_lv3(); }
-    else if (g_lv == 3) { build_lv4(); }
-    else if (g_lv == 4) { build_lv5(); }
-    else if (g_lv == 5) { build_lv6(); }
-    else if (g_lv == 6) { build_lv7(); }
-    else if (g_lv == 7) { build_lv8(); }
-    else if (g_lv == 8) { build_lv9(); }
-    else if (g_lv == 9) { build_lv10(); }
-    else if (g_lv == 10) { build_lv11(); }
-    else if (g_lv == 11) { build_lv12(); }
-    else if (g_lv == 12) { build_lv13(); }
-    else if (g_lv == 13) { build_lv14(); }
-    else if (g_lv == 14) { build_lv15(); }
-    else if (g_lv == 15) { build_lv16(); }
-    else if (g_lv == 16) { build_lv17(); }
-    else if (g_lv == 17) { build_lv18(); }
-    else if (g_lv == 18) { build_lv19(); }
-    else if (g_lv == 19) { build_lv20(); }
-    else if (g_lv == 20) { build_lv21(); }
-    else if (g_lv == 21) { build_lv22(); }
-    else if (g_lv == 22) { build_lv23(); }
-    else if (g_lv == 23) { build_lv24(); }
-    else if (g_lv == 24) { build_lv25(); }
-    else if (g_lv == 25) { build_lv26(); }
-    else if (g_lv == 26) { build_lv27(); }
-    else if (g_lv == 27) { build_lv28(); }
-    else if (g_lv == 28) { build_lv29(); }
-    else if (g_lv == 29) { build_lv30(); }
-    g_toast_kind = 0;
-    g_toast_t = 90;
-}
-
-// 3-star mastery combines time par + sparing Clay Plug usage.
-// Chambers 1-10 keep the original formula (existing saves stay meaningful); 11+ use thresholds
-// derived from the worst verified scripted solution (see console/tests/steamworks_test.cjs --full).
+// 3-star mastery combines time par + sparing Clay Plug usage (the thresholds are placeholders until the designer sets them)
 fn calc_stars() -> i64 {
-    let mut par3: i64 = 900 + g_lv * 90;
-    let mut par2: i64 = 1800 + g_lv * 150;
+    let par3: i64 = 1500 + g_lv * 90;
+    let par2: i64 = 3000 + g_lv * 150;
     let budget: i64 = g_clay_max - 16;
-    let mut clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
-    let mut clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
-    if (g_lv >= 10) {
-        par3 = g_par3[g_lv];
-        par2 = g_par2[g_lv];
-        clay_ok3 = g_clay_used <= g_cpar3[g_lv];
-        clay_ok2 = g_clay_used <= g_cpar2[g_lv];
-    }
+    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
+    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
     let mut stars: i64 = 1;
     if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
     if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
     return stars;
-}
-
-fn draw_level_title(lv: i64) {
-    if (lv == 0) { text("1: FIRST FLOW"); }
-    else if (lv == 1) { text("2: PRESSURE RISING"); }
-    else if (lv == 2) { text("3: OBSIDIAN BRIDGE"); }
-    else if (lv == 3) { text("4: TWIN VALVES"); }
-    else if (lv == 4) { text("5: LAVA SIPHON"); }
-    else if (lv == 5) { text("6: ALCHEMIST FLUE"); }
-    else if (lv == 6) { text("7: OBSIDIAN DAM"); }
-    else if (lv == 7) { text("8: OIL AND FIRE"); }
-    else if (lv == 8) { text("9: TRIPLE FORGE"); }
-    else if (lv == 9) { text("10: GRAND ALCHEMY"); }
-    else if (lv == 10) { text("11: SLUICE METER"); }
-    else if (lv == 11) { text("12: CINDER FUSE"); }
-    else if (lv == 12) { text("13: UNDERCROFT"); }
-    else if (lv == 13) { text("14: SPLIT CRUCIBLE"); }
-    else if (lv == 14) { text("15: CLAY RATION"); }
-    else if (lv == 15) { text("16: SPARK GAP"); }
-    else if (lv == 16) { text("17: CISTERN STEPS"); }
-    else if (lv == 17) { text("18: OIL PUMP"); }
-    else if (lv == 18) { text("19: STEAM LADDER"); }
-    else if (lv == 19) { text("20: MOLTEN TIDE"); }
-    else if (lv == 20) { text("21: COOLING MOAT"); }
-    else if (lv == 21) { text("22: TWIN TURBINES"); }
-    else if (lv == 22) { text("23: RECLAIMED CLAY"); }
-    else if (lv == 23) { text("24: CURTAIN WALL"); }
-    else if (lv == 24) { text("25: LAVA AIRLOCK"); }
-    else if (lv == 25) { text("26: DOUBLE BOILER"); }
-    else if (lv == 26) { text("27: STILL WATERS"); }
-    else if (lv == 27) { text("28: PRESSURE CHAIN"); }
-    else if (lv == 28) { text("29: LAST LIGHT"); }
-    else if (lv == 29) { text("30: MASTER FORGE"); }
-}
-
-fn draw_level_hint(lv: i64) {
-    if (lv == 0) { text("HOLD A TO DIG DIRT TO BASIN"); }
-    else if (lv == 1) { text("DRIP WATER ON LAVA FOR STEAM"); }
-    else if (lv == 2) { text("DROP LAVA FIRST THEN WATER"); }
-    else if (lv == 3) { text("TAP A ON GATES TO SPLIT FLOW"); }
-    else if (lv == 4) { text("HOLD B FOR CLAY BRIDGE"); }
-    else if (lv == 5) { text("PLUG LEAK WITH B & DIG FLUE"); }
-    else if (lv == 6) { text("FREEZE LAVA THROAT WITH H2O"); }
-    else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
-    else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
-    else if (lv == 9) { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
-    else if (lv == 10) { text("OPEN A, WAIT, THEN DROP B"); }
-    else if (lv == 11) { text("DIG PLUGS THEN LIGHT FUSE"); }
-    else if (lv == 12) { text("DIG LOW: LAVA SITS ABOVE"); }
-    else if (lv == 13) { text("SWAP GATE B TO SPLIT LAVA"); }
-    else if (lv == 14) { text("CLAY ONLY THE COSTLY GAPS"); }
-    else if (lv == 15) { text("SEAL THE STRAY FLUE FIRST"); }
-    else if (lv == 16) { text("DIG THE WATER SILLS ONLY"); }
-    else if (lv == 17) { text("SINK WATER TO LIFT THE OIL"); }
-    else if (lv == 18) { text("OPEN THE FLUE STEP BY STEP"); }
-    else if (lv == 19) { text("B OFF AT RIM, THEN POUR A"); }
-    else if (lv == 20) { text("GLAZE THE MOAT, THEN DRAIN"); }
-    else if (lv == 21) { text("OPEN BOTH FLUES, FREE FLOOD"); }
-    else if (lv == 22) { text("DIG CLAY BACK TO REUSE IT"); }
-    else if (lv == 23) { text("METER A, THEN DROP THE FALL"); }
-    else if (lv == 24) { text("CYCLE A THEN B FOR DOSES"); }
-    else if (lv == 25) { text("BRIDGE THE GAP, RUN BOTH"); }
-    else if (lv == 26) { text("A CALM POUR, TWO CHANNELS"); }
-    else if (lv == 27) { text("SPARK FIRST, DRAIN LAST"); }
-    else if (lv == 28) { text("ALL THREE, ONE LAST TIME"); }
-    else if (lv == 29) { text("EVERY TRICK YOU KNOW"); }
 }

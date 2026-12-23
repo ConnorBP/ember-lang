@@ -1,0 +1,54 @@
+'use strict';
+const { M } = require('./sim.js'); const { hearth, boiler } = require('./parts.js');
+const { WATER: W, LAVA: L, OIL: O, DIRT: D, CLAY: C, COPPER: CU, GRATE: G, BRICK: X, GA, GB, GC, STONE: S, OBS, TURB } = M;
+module.exports = [
+{ id: 'whistle', name: 'WHISTLE STOP', actName: 'FIRE AND STONE', digs: -1, clay: 8, gatesUsed: ['B'],
+  build(m) {
+    boiler(m, 14, 12, 22, 29, 24, 32, 12); hearth(m, 9, 16, 29, 25, 4, 1);
+    m.air(20, 17, 2, 5).air(16, 12, 10, 5).goal('T', 17, 10, 8, 2, 30, 8);                       // the turbine room on a neck
+    m.air(34, 12, 12, 2).air(38, 14, 8, 4).fill(38, 11, 8, 1, G);
+    m.goal('W', 38, 14, 8, 4, 20); },
+  act: { neck1: ['clay', 20, 20], neck2: ['clay', 20, 18], digNeck: ['dig', 20, 20], digNeck2: ['dig', 20, 18] }, depth: 5,
+  solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck', 'digNeck2'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
+{ id: 'skim', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['B'],
+  build(m) {
+    m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
+    m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 27, 2, 2, D);                           // three plugs: surface, border, bottom
+    m.air(30, 10, 2, 19).air(32, 10, 12, 2).air(36, 12, 8, 4).fill(36, 9, 8, 1, G).fill(44, 10, 1, 2, G);
+    m.goal('O', 36, 12, 8, 4, 16); },
+  act: { top: ['dig', 29, 19], mid: ['dig', 29, 24], low: ['dig', 29, 28] }, solution: ['mid', 'B'],
+  tries: { top: ['top', 'B'], low: ['low', 'B'] } },
+{ id: 'one_bang', name: 'ONE BANG', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
+  build(m) {
+    m.fill(10, 3, 12, 1, G).air(10, 4, 12, 9).fill(10, 6, 12, 7, O);                                // oil tank; its sill is half way up
+    m.gate0(22, 8, 2, 2, GA, 0).air(24, 8, 2, 10);                                                  // valve A at the sill, pipe into the blast room
+    m.air(22, 18, 10, 6).fill(22, 23, 10, 1, O);                                                    // blast room with one row of oil
+    m.fill(19, 9, 1, 1, O);
+    m.air(28, 13, 3, 5).fill(28, 14, 3, 1, L).gate0(28, 15, 3, 2, GB, 0);                             // spark: three drops of lava behind valve B, closed above
+    m.fill(32, 20, 3, 2, X);                                                                        // three bricks: hold 15
+    m.air(35, 14, 10, 8).fill(35, 16, 10, 6, W).fill(35, 13, 10, 1, G);                              // the water behind them
+    m.goal('W', 22, 18, 10, 6, 20).goal('O', 10, 10, 12, 3, 30); },
+  act: {}, solution: ['A', 60, 'A', 'B'], tries: { spark: ['B'], leaveOpen: ['A', 60, 'B'] } },
+{ id: 'stone_seal', name: 'STONE SEAL', digs: 0, clay: 4, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
+  build(m) {
+    boiler(m, 13, 14, 20, 28, 22, 42, 12); m.fill(12, 23, 1, 6, CU).fill(12, 29, 8, 1, CU);
+    m.fill(22, 2, 14, 1, G).air(22, 3, 14, 5).fill(22, 4, 14, 4, L);                                  // one lava tank, two valves
+    m.gate0(22, 8, 2, 2, GB, 0).air(8, 10, 16, 2).air(8, 12, 4, 17);                                  // B: to the hearth
+    m.gate0(34, 8, 2, 2, GA, 0).air(34, 10, 2, 14).air(28, 20, 2, 7).air(27, 20, 1, 2).air(28, 25, 8, 2); // A: into the outer leg of the water trap
+    m.fill(28, 24, 2, 3, W).fill(30, 25, 4, 2, W).fill(34, 24, 2, 3, W).air(36, 17, 2, 2).fill(38, 17, 1, 2, G);
+    m.air(44, 20, 4, 2).fill(48, 20, 1, 2, G);                                                          // side pipe of the riser
+    m.air(44, 12, 6, 2).air(45, 14, 5, 5).fill(45, 11, 5, 1, G);
+    m.goal('W', 45, 14, 5, 5, 22); },
+  act: { clayTrap: ['clay', 34, 22], claySide: ['clay', 45, 20] }, solution: ['claySide', 'A', 'B'],
+  tries: { heat: ['B'], clayTrap: ['clayTrap', 'B'], stoneOnly: ['A', 'B'], late: ['claySide', 'B', 150, 'A'] } },
+{ id: 'heavy_first', name: 'HEAVY FIRST', digs: 0, clay: 0, gatesUsed: ['A', 'B'],
+  build(m) {
+    m.steam(20, 12, 12, 6, 64 * 4);                                                                    // the bottle: 72 cells of steam at pressure 30
+    m.gate0(18, 16, 2, 2, GA, 0).gate0(32, 16, 2, 2, GB, 0);
+    m.air(6, 16, 12, 10).fill(6, 18, 12, 8, W).fill(5, 25, 1, 1, W).air(4, 11, 1, 15).fill(4, 18, 1, 8, W);  // left: the water vessel and its riser
+    m.air(5, 11, 11, 1).air(6, 12, 10, 3).fill(5, 10, 11, 1, G);
+    m.air(34, 16, 10, 9).fill(34, 18, 10, 7, L).fill(44, 24, 1, 1, L).air(45, 14, 1, 11).fill(45, 18, 1, 7, L); // right: the lava vessel and its riser
+    m.air(46, 14, 5, 1).air(47, 15, 4, 5).fill(46, 13, 5, 1, G);
+    m.goal('W', 6, 12, 10, 3, 12).goal('L', 47, 15, 4, 5, 10); },
+  act: {}, solution: ['B', 'g1', 'A'], tries: { waterFirst: ['A', 'g0', 'B'], both: ['A', 'B'] } },
+];

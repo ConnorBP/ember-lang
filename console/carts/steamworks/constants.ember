@@ -48,11 +48,15 @@ const M_CLAY: i64 = 3;
 const M_OBSIDIAN: i64 = 4;
 const M_GATE_A: i64 = 5;
 const M_GATE_B: i64 = 6;
+const M_COPPER: i64 = 7;
+const M_GRATE: i64 = 8;
+const M_BRICK: i64 = 9;
 const M_WATER: i64 = 10;
 const M_LAVA: i64 = 11;
 const M_OIL: i64 = 12;
-const M_STEAM: i64 = 13;
+const M_TURB: i64 = 13;
 const M_FIRE: i64 = 14;
+const M_GATE_C: i64 = 15;
 
 // ---- game modes ----
 const MODE_TITLE: i64 = 0;
@@ -65,13 +69,14 @@ const MODE_ALL_DONE: i64 = 5;
 // ---- goal types ----
 const GOAL_NONE: i64 = 0;
 const GOAL_WATER: i64 = 1;
-const GOAL_STEAM: i64 = 2;
+const GOAL_STEAM: i64 = 2;          // turbine work
 const GOAL_LAVA: i64 = 3;
+const GOAL_OIL: i64 = 4;
+const GOAL_GAUGE: i64 = 5;          // the pressure at a gauge cell stays at or above its limit
 
 // ---- capacities & save layout ----
-const NUM_LEVELS: i64 = 30;
 const MAX_SPOUTS: i64 = 4;
-const MAX_GATES: i64 = 4;
+const MAX_GATES: i64 = 6;
 const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const MAX_SPANS: i64 = 1024;
@@ -138,24 +143,6 @@ global g_grid: u8[2184] = [
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-];
-
-// ---- active sim row flags & occupied dynamic fluid bounds per row ----
-global g_row_l: u8[42] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-];
-global g_row_g: u8[42] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-];
-global g_fx0: u8[42] = [
-    52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,
-    52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52,52
-];
-global g_fx1: u8[42] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 
 // ---- static terrain span cache (rebuilt only when g_terrain_dirty != 0) ----
@@ -270,22 +257,14 @@ global sr_h: u8[1024] = [
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 
-// ---- spouts (pipes emitting fluid) ----
-global g_spout_n: i64 = 0;
-global sp_x: i64[4] = [0, 0, 0, 0];
-global sp_y: i64[4] = [0, 0, 0, 0];
-global sp_mat: i64[4] = [0, 0, 0, 0];
-global sp_rate: i64[4] = [4, 4, 4, 4];
-global sp_rem: i64[4] = [0, 0, 0, 0];    // 0 = infinite, >0 = remaining drops
-
 // ---- mechanical sluice gates ----
 global g_gate_n: i64 = 0;
-global gt_x: i64[4] = [0, 0, 0, 0];
-global gt_y: i64[4] = [0, 0, 0, 0];
-global gt_w: i64[4] = [0, 0, 0, 0];
-global gt_h: i64[4] = [0, 0, 0, 0];
-global gt_mat: i64[4] = [5, 5, 5, 5];    // M_GATE_A or M_GATE_B
-global gt_open: i64[4] = [0, 0, 0, 0];   // 0 = closed, 1 = open
+global gt_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global gt_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global gt_w: i64[6] = [0, 0, 0, 0, 0, 0];
+global gt_h: i64[6] = [0, 0, 0, 0, 0, 0];
+global gt_mat: i64[6] = [5, 5, 5, 5, 5, 5];    // M_GATE_A or M_GATE_B
+global gt_open: i64[6] = [0, 0, 0, 0, 0, 0];   // 0 = closed, 1 = open
 
 // ---- puzzle goal zones (Water Basin, Steam Turbine, Lava Crucible) ----
 global g_goal_n: i64 = 0;
@@ -300,6 +279,9 @@ global gl_pct: i64[3] = [0, 0, 0];
 global gl_mile: i64[3] = [0, 0, 0];      // milestone 0..4 for meter tick SFX
 global gl_spin: i64[3] = [0, 0, 0];      // turbine blade rotation angle
 global gl_vel: i64[3] = [0, 0, 0];       // turbine spin speed
+global gl_work: i64[3] = [0, 0, 0];      // turbine work (units of gas used)
+global gl_thr: i64[3] = [0, 0, 0];       // turbine / gauge pressure limit in cells of water
+global gl_p: i64[3] = [0, 0, 0];         // gauge: pressure now (1/16 cell)
 
 // ---- lightweight spark/splash particles ----
 global pt_x: i64[16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
@@ -318,15 +300,12 @@ global g_lv: i64 = 0;
 global g_lv_t: i64 = 0;
 global g_unlocked: i64 = 1;
 global g_stars: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-// verified star thresholds for chambers 11..30 (index = level - 1; 0..9 unused, those use the original formula)
-global g_par3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 840, 780, 1080, 960, 840, 840, 1080, 960, 1620, 960, 900, 1140, 840, 1140, 1200, 1080, 1320, 1020, 1380];
-global g_par2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1740, 1620, 1560, 2160, 1860, 1680, 1680, 2100, 1920, 3240, 1920, 1740, 2220, 1680, 2220, 2340, 2160, 2580, 2040, 2700];
-global g_cpar3: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 4, 0, 4, 0, 16, 0, 0, 4, 0, 8, 4, 12];
-global g_cpar2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 12, 8, 4, 4, 8, 4, 8, 4, 20, 4, 4, 8, 4, 12, 8, 16];
 global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
 global g_clay_used: i64 = 0;
+global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
+global g_dig_used: i64 = 0;
 global g_paused: bool = false;
 global g_pause_sel: i64 = 0;
 global g_title_sel: i64 = 0;
@@ -336,7 +315,9 @@ global g_toast_t: i64 = 0;
 global g_toast_kind: i64 = 0;            // 0=level banner 1=valve 2=reset 3=no clay 4=sandbox brush
 global g_arm_a: bool = false;            // button-release latch for BTN_A
 global g_arm_b: bool = false;            // button-release latch for BTN_B
-global g_win_delay: i64 = 0;             // 35-frame victory celebration timer
+global g_win_delay: i64 = 0;
+global g_pend_a: bool = false;           // an A press waiting for the first tick of the next step
+global g_pend_b: bool = false;             // 35-frame victory celebration timer
 
 // ---- tactile cursor (grid coordinates) ----
 global g_cx: i64 = 26;

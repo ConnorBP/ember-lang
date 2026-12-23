@@ -17,9 +17,7 @@ import "audio.ember";
 import "sim.ember";
 import "sim_tools.ember";
 import "levels_a.ember";
-import "levels_b.ember";
-import "levels_c.ember";
-import "levels_d.ember";
+import "levels_gen.ember";
 import "levels_meta.ember";
 import "sprites.ember";
 import "render_ui.ember";
@@ -165,8 +163,7 @@ fn tick_title() {
     }
 
     maintain_title_diorama();
-    sim_step();
-    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    sim_tick();
     render_world(false, false);
 
     // Ornate top header banner so the live cauldron reaction stays visible!
@@ -248,7 +245,7 @@ fn tick_select() {
     }
 
     maintain_title_diorama();
-    sim_step();
+    sim_tick();
     render_world(false, false);
 
     draw_panel(10, 8, 140, 128, STEEL, AMBER);
@@ -451,18 +448,21 @@ fn tick_play() {
     if (g_win_delay == 0) {
         g_lv_t += 1;
         update_cursor_input();
+        // a press during the second tick of a step waits for the first tick of the next one (labels are never stale)
+        if (btnp(BTN_A)) { g_pend_a = true; }
+        if (btnp(BTN_B)) { g_pend_b = true; }
 
         if (g_mode == MODE_SANDBOX) {
             if (g_arm_b && btnp(BTN_B)) {
-                g_sb_brush = (g_sb_brush + 1) % 7;
+                g_sb_brush = (g_sb_brush + 1) % 11;
                 sfx_cursor();
             }
-            if (g_arm_a && btn(BTN_A)) {
+            if (g_arm_a && btn(BTN_A) && g_ph == 0) {
                 tool_sandbox_paint(g_cx, g_cy);
             }
-        } else {
+        } else if (g_ph == 0) {
             // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
-            if (g_arm_a && btnp(BTN_A) && g_hover_gate >= 0) {
+            if (g_arm_a && g_pend_a && g_hover_gate >= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
@@ -470,21 +470,23 @@ fn tick_play() {
                 tool_dig(g_cx, g_cy);
             }
             // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
-            if (g_arm_b && btnp(BTN_B) && g_hover_gate >= 0 && g_clay <= 0) {
+            if (g_arm_b && g_pend_b && g_hover_gate >= 0 && g_clay <= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_b && btn(BTN_B)) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 tool_clay(g_cx, g_cy);
             }
+            g_pend_a = false;
+            g_pend_b = false;
         }
     } else {
         g_win_delay -= 1;
         if ((g_win_delay % 5) == 0) { emit_goal_celebration(); }
     }
 
-    sim_step();
-    let solved: bool = goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    sim_tick();
+    let solved: bool = g_won;
     render_world(g_win_delay == 0, true);
 
     if (g_mode == MODE_PLAY) {
@@ -514,8 +516,7 @@ fn tick_win(grand_finale: bool) {
         }
     }
 
-    sim_step();
-    goals_update(g_grid[..], g_row_l[..], g_row_g[..]);
+    sim_tick();
     render_world(false, true);
 
     draw_panel(20, 30, 120, 88, AMBER, GLOW);
