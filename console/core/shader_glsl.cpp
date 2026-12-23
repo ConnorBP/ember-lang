@@ -32,9 +32,9 @@ const char kPrelude[] =
     "int e_imod(int a, int b) { return b == 0 ? 0 : a - b * e_idiv(a, b); }\n"
     "int e_f2i(float x) { return int(clamp(x, -2147483648.0, 2147483520.0)); }\n"
     "int e_lit(int c, int b) { return (c & 15) | ((clamp(b, 0, 100) + 1) << 8); }\n"
-    "float e_dither(float x, float y) {\n"
-    "  int xi = int(x) & 7, yi = int(y) & 7, xx = xi ^ yi, v = 0;\n"
-    "  for (int i = 2; i >= 0; i--) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);\n"
+    "float e_dither(float x, float y) {      // the ordered dither's number: the bits of y and of x ^ y, interleaved (the console's dither_value)\n"
+    "  int yi = int(y), xx = int(x) ^ yi;\n"
+    "  int v = ((yi & 4) << 3) | ((xx & 4) << 2) | ((yi & 2) << 2) | ((xx & 2) << 1) | ((yi & 1) << 1) | (xx & 1);\n"
     "  return (float(v) + 0.5) / 64.0;\n"
     "}\n"
     "int e_pget(int x, int y) {\n"
@@ -933,6 +933,25 @@ private:
         }
         if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
             fail(x.loc, "`" + x.name + "` is an array: read it with `" + x.name + "[i]` (an array of `u8`) or mark it @grid and read `" + x.name + "[x, y]`");
+        // a `const` with a number for its value is that number in the text, not a uniform: the compiler of the GPU folds it, and a cart's tuning values
+        // cost nothing to read (the chip's registers were what the uniforms cost)
+        if (g->is_const && g->init) {
+            const Expr* e = g->init.get();
+            bool neg = false;
+            if (auto* u = dynamic_cast<const UnaryExpr*>(e)) if (u->op == UnaryExpr::Op::Neg) { neg = true; e = u->operand.get(); }
+            if (g->ty->prim == Prim::F32) {
+                double v;
+                bool have_v = false;
+                if (auto* f = dynamic_cast<const FloatLit*>(e)) { v = f->v; have_v = true; }
+                else if (auto* i = dynamic_cast<const IntLit*>(e)) { v = double(i->v); have_v = true; }
+                if (have_v) { v = neg ? -v : v; const std::string t = fmt_float(v); return neg || v < 0 ? "(" + t + ")" : t; }
+            } else if (g->ty->is_int() && !g->ty->is_uint()) {
+                if (auto* i = dynamic_cast<const IntLit*>(e)) {
+                    const int64_t v = neg ? -i->v : i->v;
+                    if (v >= INT32_MIN && v <= INT32_MAX) return v < 0 ? "(" + std::to_string(v) + ")" : std::to_string(v);
+                }
+            }
+        }
         ShaderUniform u;
         u.key = key;
         u.glsl_name = "e_" + sanitize(key);

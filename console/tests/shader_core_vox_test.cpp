@@ -488,6 +488,71 @@ fn tick() {
   ok(((vox::light_cs(255, 4, 100, 0) & 511) - 1) == 255 && ((vox::light_cs(255, 4, 100, 0) >> 9) & 511) - 1 == 4, "the 9 bit packing keeps x = 255");
 }
 
+// ---- the writer's savings: a const is a number, the dither has no loop ----
+bool load_src(const std::string& src) {
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  return ec_load(int(src.size()), 1) >= 0;
+}
+std::string glsl_of(int k) { return std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))); }
+int uniform_count(int k) { int n = 0; while (ec_shader_uniform_name(k, n) && ec_shader_uniform_name(k, n)[0]) ++n; return n; }
+
+void prelude_tests(const std::string& repo) {
+  const std::string src = R"EMB(
+const K_HALF: f32 = 0.5f;
+const K_NEG: f32 = -2.25f;
+const K_INT: f32 = 3.0f;
+const K_N: i64 = 7;
+const K_NN: i64 = -4;
+global g_live: f32 = 0.25f;
+@shader
+fn f(x: f32, y: f32) -> i64 {
+    let a: f32 = K_HALF * x + K_NEG * y + K_INT + g_live;
+    let b: i64 = K_N + K_NN + (x as i64);
+    return lit((b + (a as i64)) & 15, 100);
+}
+@on_tick
+fn tick() { shade(f); }
+)EMB";
+  const bool cl = load_src(src);
+  ok(cl, "the const cart loads");
+  if (!cl) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+  const std::string g = glsl_of(0);
+  ok(g.find("e_K_HALF") == std::string::npos && g.find("e_K_NEG") == std::string::npos && g.find("e_K_INT") == std::string::npos && g.find("e_K_N") == std::string::npos,
+     "a const with a number is not a uniform in the GLSL");
+  ok(g.find("0.5") != std::string::npos && g.find("(-2.25)") != std::string::npos && g.find("3.0") != std::string::npos && g.find("(-4)") != std::string::npos, "a const is its number in the text");
+  ok(g.find("e_g_live") != std::string::npos, "a global that changes stays a uniform");
+  ok(uniform_count(0) == 1, "one uniform is left for the one global (got " + std::to_string(uniform_count(0)) + ")");
+  ok(g.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "the dither has no loop in the prelude");
+  // the dither's number: the closed form is the console's loop, for every pixel position and a few outside the screen
+  long bad = 0;
+  for (int y = -40; y < 300; ++y) for (int x = -40; x < 400; ++x) {
+    const int xi = x & 7, yi = y & 7, xx = xi ^ yi;
+    int v = 0;
+    for (int i = 2; i >= 0; --i) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);
+    const int yi2 = y, xx2 = x ^ yi2;
+    const int w = ((yi2 & 4) << 3) | ((xx2 & 4) << 2) | ((yi2 & 2) << 2) | ((xx2 & 2) << 1) | ((yi2 & 1) << 1) | (xx2 & 1);
+    if (v != w) ++bad;
+  }
+  ok(bad == 0, "the dither without a loop gives the loop's number at every position");
+  if (!repo.empty()) {
+    std::string path = repo + "/console/carts/cairnlight.ember", cart;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f) {
+      char buf[65536]; size_t n;
+      while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) cart.append(buf, n);
+      std::fclose(f);
+      ok(load_src(cart), "Cairnlight loads");
+      for (int k = 0; k < ec_shader_count(); ++k) {
+        const std::string gl = glsl_of(k);
+        ok(gl.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "Cairnlight: no dither loop");
+        std::printf("  Cairnlight shader %d: %d uniforms, %zu bytes of GLSL\n", k, uniform_count(k), gl.size());
+      }
+    }
+  }
+}
+
 void map_tests() {
   const int sizes[][3] = {{256, 64, 256}, {256, 48, 256}, {64, 64, 64}, {100, 37, 33}, {16, 16, 16}, {250, 64, 250}, {200, 20, 256}, {33, 61, 17}};
   Copies cp;
@@ -588,6 +653,7 @@ void map_tests() {
 int main(int argc, char** argv) {
   std::string repo;
   for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
+  prelude_tests(repo);
   packing_test();
   walk_tests(repo);
   island_tests(repo);
