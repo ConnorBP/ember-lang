@@ -107,12 +107,12 @@ int listCount(std::size_t idx) {
 std::string fmtValue(const shell::ParamDef& d, double plain) {
     char b[40];
     if (d.curve == Curve::List || d.curve == Curve::Toggle) return d.toString(plain);
-    if (d.units == "ms") { std::snprintf(b, sizeof b, "%.0f ms", plain); return b; }
+    if (d.units == "ms") { std::snprintf(b, sizeof b, "%.0f ms", plain); return std::string(b); }
     if (d.units.empty()) {
         if (d.steps > 0) std::snprintf(b, sizeof b, "%+d", int(std::lround(plain)));
         else std::snprintf(b, sizeof b, "%.1f", plain);
         if (d.steps > 0 && d.lo > 0) std::snprintf(b, sizeof b, "%d", int(std::lround(plain)));
-        return b;
+        return std::string(b);
     }
     return d.toString(plain);
 }

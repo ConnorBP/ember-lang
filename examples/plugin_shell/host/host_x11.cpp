@@ -1,6 +1,7 @@
 #if defined(__linux__)
 #include "host_platform.hpp"
 
+#include <memory>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <malloc.h>
@@ -117,18 +118,18 @@ void destroyParent(void* p) {
 void resizeParent(void* p, int w, int h) { XResizeWindow(g_dpy, Window(reinterpret_cast<std::uintptr_t>(p)), unsigned(w), unsigned(h)); XFlush(g_dpy); }
 void pump(int ms) {
     g_what = "pump"; XFlush(g_dpy); g_loop.run(ms); }
-FUnknown* runLoop() { return &g_loop; }
+FUnknown* runLoop() { return std::addressof(g_loop); }
 
 static Window childOf(void* parent) {
     g_lastParent = Window(reinterpret_cast<std::uintptr_t>(parent));
-    Window root, par, *kids = nullptr; unsigned n = 0;
+    Window root {}, par {}; Window* kids {}; unsigned n = 0;
     Window r = 0;
     if (XQueryTree(g_dpy, Window(reinterpret_cast<std::uintptr_t>(parent)), &root, &par, &kids, &n) && n > 0) r = kids[n - 1];
     if (kids) XFree(kids);
     return r;
 }
 int childCount(void* parent) {
-    Window root, par, *kids = nullptr; unsigned n = 0;
+    Window root {}, par {}; Window* kids {}; unsigned n = 0;
     XQueryTree(g_dpy, Window(reinterpret_cast<std::uintptr_t>(parent)), &root, &par, &kids, &n);
     if (kids) XFree(kids);
     return int(n);

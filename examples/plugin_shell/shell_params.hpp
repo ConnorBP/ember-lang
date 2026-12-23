@@ -71,7 +71,7 @@ struct ParamDef {
         } else {
             std::snprintf(b, sizeof b, "%.3f", plain);
         }
-        return b;
+        return std::string(b);
     }
     // Parses what a player might type: "440", "1.5k", "1.5 kHz", "-6", "35%", a list name, "on".
     bool fromString(const std::string& text, double& plain) const {

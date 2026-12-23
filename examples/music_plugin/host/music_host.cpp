@@ -339,7 +339,7 @@ static void testScan(Ctx& c, const std::string& path) {
     bool aux = true, names = true;
     for (int b = 0; b < kBuses; ++b) { BusInfo bi; if (s->comp->getBusInfo(kAudio, Steinberg::Vst::kOutput, b, bi) != kResultOk || bi.channelCount != 2) aux = false; if (b > 0 && ((bi.flags & BusInfo::kDefaultActive) || bi.busType != kAux)) names = false; if (b == 0 && !(bi.flags & BusInfo::kDefaultActive)) names = false; }
     check(aux && names, "scan: outputs are stereo, only the main one is on by default");
-    IProcessContextRequirements* pr = nullptr;
+    IProcessContextRequirements* pr {};
     check(s->comp->queryInterface(IProcessContextRequirements::iid.data, reinterpret_cast<void**>(&pr)) == kResultOk && pr, "scan: IProcessContextRequirements");
     if (pr) { const std::uint32_t f = pr->getProcessContextRequirements(); check((f & IProcessContextRequirements::kNeedProjectTimeMusic) && (f & IProcessContextRequirements::kNeedTempo) && (f & IProcessContextRequirements::kNeedTransportState), "scan: it asks for position, tempo and transport state"); pr->release(); }
     BusInfo bi; check(s->comp->getBusInfo(kAudio, kInput, 0, bi) != kResultOk, "scan: no input bus to ask for");

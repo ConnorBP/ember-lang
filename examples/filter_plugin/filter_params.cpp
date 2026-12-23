@@ -1,5 +1,6 @@
 #include "filter_params.hpp"
 
+#include <iterator>
 #include <cstring>
 
 namespace fp {
@@ -103,7 +104,7 @@ const shell::ParamList& params() {
 
 std::size_t paramIndex(std::uint32_t id) { return params().find(id); }
 
-const ScriptLink* scriptLinks(std::size_t* count) { *count = sizeof kLinks / sizeof kLinks[0]; return kLinks; }
+const ScriptLink* scriptLinks(std::size_t* count) { *count = sizeof kLinks / sizeof kLinks[0]; return std::begin(kLinks); }
 
 const aot::FilterInfo* filterInfo(int position) {
     if (position < kFilterHowl || position > kFilterSquelch) return nullptr;

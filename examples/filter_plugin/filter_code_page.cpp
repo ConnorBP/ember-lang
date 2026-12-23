@@ -40,7 +40,7 @@ std::string timeText(long t) {
     localtime_r(&tt, &tmv);
 #endif
     char b[16]; std::snprintf(b, sizeof b, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-    return b;
+    return std::string(b);
 }
 
 } // namespace
@@ -151,7 +151,7 @@ std::string FilterScreen::paramValueText(const std::string& line) {
             if (u == "Hz") { if (v[i] >= 1000) std::snprintf(b, sizeof b, "%.2f kHz", v[i] / 1000.0); else std::snprintf(b, sizeof b, "%.1f Hz", v[i]); }
             else if (u == "dB") std::snprintf(b, sizeof b, "%+.1f dB", v[i]);
             else std::snprintf(b, sizeof b, "%.2f", v[i]);
-            return b;
+            return std::string(b);
         }
     }
     return {};

@@ -85,7 +85,7 @@ public:
 private:
     void registerLoop() {
         if (registered_ || !frame_ || !dpy_) return;
-        Linux::IRunLoop* rl = nullptr;
+        Linux::IRunLoop* rl {};
         if (frame_->queryInterface(Linux::IRunLoop::iid.data, reinterpret_cast<void**>(&rl)) != kResultOk || !rl) return;
         rl->registerEventHandler(static_cast<Linux::IEventHandler*>(this), ConnectionNumber(dpy_));
         rl->registerTimer(static_cast<Linux::ITimerHandler*>(this), 16);

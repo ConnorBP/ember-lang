@@ -199,6 +199,7 @@ std::unique_ptr<ScriptRunner> ScriptRunner::compile(const std::string& source, c
     std::unique_ptr<ScriptRunner> r(new ScriptRunner);
     std::string e;
     bool ok = false;
+    r->m_->mod.untrusted = true;
     try { ok = r->m_->mod.compileSource(source, path, e); }
     catch (const std::exception& x) { e = std::string("compiler error: ") + x.what(); }
     catch (...) { e = "compiler error"; }
