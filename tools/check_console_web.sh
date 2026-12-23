@@ -400,6 +400,9 @@ wave2_cairnlight_wide() {
   node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
   grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_wide_test: $((SECONDS - t_cl)) s (time is information only)"
+  # a touch screen with a mouse beside it (pad_caps 768) keeps the D-pad layout: it walks and A does not jump
+  node "$ROOT/console/tests/cairnlight_caps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caps.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_caps_test: PASS' "$LOGDIR/cairnlight_caps.log" || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
