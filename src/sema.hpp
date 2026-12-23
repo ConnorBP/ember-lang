@@ -81,6 +81,9 @@ struct NativeSig {
     uint32_t permission = 0;
     bool retains = false;  // C3: may this native retain a slice ptr past the call?
     NativeIntrinsic intrinsic = NativeIntrinsic::None;   // see NativeIntrinsic
+    // True when the native only READS through its slice parameters. A false (the default) means it may write, so a string
+    // literal passed to it must be a private copy (the WebAssembly emitter's rule, plan_WASM_BACKEND.md 12.4).
+    bool slice_readonly = false;
     bool weak = false;     // yields to a script fn of the same name in the caller's namespace (a native added after scripts were published)
 };
 

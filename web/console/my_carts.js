@@ -28,7 +28,7 @@
       o.carts.forEach(function (c) {
         if (!c || typeof c !== 'object' || !isText(c.id) || !Share.ID_RE.test(c.id) || c.id.indexOf(PREFIX) !== 0 || seen[c.id]) return;
         seen[c.id] = true;
-        out.push({ id: c.id, title: Share.cleanTitle(c.title), from: FROM.indexOf(c.from) >= 0 ? c.from : 'new', at: typeof c.at === 'number' ? c.at : 0 });
+        out.push({ id: c.id, title: Share.cleanTitle(c.title), from: FROM.indexOf(c.from) >= 0 ? c.from : 'import', at: typeof c.at === 'number' ? c.at : 0 });
       });
       return out.slice(0, MAX_CARTS);
     }
@@ -58,7 +58,7 @@
       var known = {};
       entries.forEach(function (c) { known[c.id] = true; });
       storedIds().forEach(function (id) {
-        if (!known[id] && id.indexOf(PREFIX) === 0 && entries.length < MAX_CARTS) entries.push({ id: id, title: 'Recovered ' + id, from: 'new', at: 0, recovered: true });
+        if (!known[id] && id.indexOf(PREFIX) === 0 && entries.length < MAX_CARTS) entries.push({ id: id, title: 'Recovered ' + id, from: 'import', at: 0, recovered: true });
       });
       return { carts: entries, movedBad: movedBad };
     }
@@ -91,6 +91,17 @@
       if (all.length) write(all); else kv.del(regKey);
       return false;
     }
+    // the cart's code came from somewhere else now (Replace with an import or a shared cart): change where it is from, so a cart that ran compiled stops
+    function setFrom(id, from) {
+      if (FROM.indexOf(from) < 0) return false;
+      var all = registered(), c = all.filter(function (x) { return x.id === id; })[0];
+      if (!c) return false;
+      var old = c.from;
+      c.from = from;
+      if (write(all)) return true;
+      c.from = old; write(all);
+      return false;
+    }
     function rename(id, title) {
       var all = registered(), c = all.filter(function (x) { return x.id === id; })[0];
       if (!c) return false;
@@ -109,7 +120,7 @@
     function remove(id) {
       var all = registered(), c = all.filter(function (x) { return x.id === id; })[0], keys = keysOf(id), values = {};
       keys.forEach(function (key) { values[key.slice(ns.length)] = kv.get(key); });
-      if (!stored(trashKey, JSON.stringify({ v: 1, entry: c || { id: id, title: id, from: 'new', at: 0 }, keys: values }))) return false;
+      if (!stored(trashKey, JSON.stringify({ v: 1, entry: c || { id: id, title: id, from: 'import', at: 0 }, keys: values }))) return false;
       if (c) write(all.filter(function (x) { return x.id !== id; }));
       keys.forEach(function (key) { kv.del(key); });
       return true;
@@ -134,12 +145,12 @@
         done.push(ns + k);
         return stored(ns + k, o.keys[k]);
       });
-      if (ok && add({ id: o.entry.id, title: o.entry.title, from: FROM.indexOf(o.entry.from) >= 0 ? o.entry.from : 'new', at: o.entry.at })) { kv.del(trashKey); return true; }
+      if (ok && add({ id: o.entry.id, title: o.entry.title, from: FROM.indexOf(o.entry.from) >= 0 ? o.entry.from : 'import', at: o.entry.at })) { kv.del(trashKey); return true; }
       done.forEach(function (key) { kv.del(key); });
       return false;
     }
 
-    return { list: list, freeId: freeId, add: add, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
+    return { list: list, freeId: freeId, add: add, setFrom: setFrom, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
   }
 
   EP.MyCarts = { create: create, PREFIX: PREFIX, MAX_CARTS: MAX_CARTS };

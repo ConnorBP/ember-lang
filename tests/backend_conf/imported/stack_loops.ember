@@ -1,0 +1,8 @@
+// Many calls with a frame each: the shadow stack must be given back on every return (a leak runs out of stack long before 100,000 calls).
+// conf-case: many_calls
+// conf-case: nested_calls
+fn leaf(n: i64) -> i64 { let mut a: i64[6]; a[n % 6] = n; return a[n % 6] + a[(n + 1) % 6]; }
+fn mid(n: i64) -> i64 { let mut b: i64[3] = [n, n + 1, n + 2]; return leaf(b[1]) + leaf(b[2]) + b[0]; }
+fn many_calls() -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 60000; i = i + 1) { s = s + leaf(i); } return s; }
+fn nested_calls() -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 20000; i = i + 1) { s = s + mid(i); } return s; }
+fn main() -> i64 { return many_calls(); }

@@ -397,6 +397,13 @@ struct ThinFramePlan {
     int32_t gc_rec_off = 0;       // record's `prev` field (record base addr)
     int32_t gc_rec_base_off = 0;  // record's `frame_base` field
     int32_t gc_rec_map_off = 0;   // record's `map` field
+    // Extents of the aggregate locals (fixed arrays, structs, string-literal buffers): the byte ranges of this frame
+    // that hold more than one scalar slot. The WebAssembly emitter's imported-memory mode puts exactly these in
+    // memory and every other slot in a wasm local (docs/planning/plan_WASM_BACKEND.md 12.4). Filled by thin_lower's
+    // alloc_local. NOT serialised, and empty (so the emitter refuses an aggregate access) when a pass grew the frame
+    // without describing the new bytes.
+    struct Ext { int32_t off = 0, size = 0; };
+    std::vector<Ext> agg_exts;
 };
 
 // Stage 3: the result of linear-scan register allocation over the

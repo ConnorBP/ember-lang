@@ -1332,12 +1332,23 @@ void reg_checked(std::unordered_map<std::string, NativeSig>& m, const char* name
     m[name] = std::move(s);
 }
 
+// The part of `reg` that does not depend on the native's type (out of line: reg is instantiated for every native).
+// Every console native only READS its u8[] argument (a name, a text or the pixels of a sprite): none writes through it, so the
+// WebAssembly emitter may pass a string literal where it lies instead of copying it (plan_WASM_BACKEND.md 12.4). A native that
+// writes through a slice (the voxel natives of other branches) must clear this flag where it is registered.
+void finish_reg(std::unordered_map<std::string, NativeSig>& m, const char* name, void* shim) {
+    NativeSig& s = m[name];
+    s.fn_ptr = shim;
+    for (const Type& t : s.params)
+        if (t.is_slice) s.slice_readonly = true;
+    shim_registry().insert(shim);
+}
+
 template <auto Fn>
 void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, Type ret, std::vector<Type> params) {
     reg_checked(m, name, Fn, std::move(ret), std::move(params));
     void* const shim = reinterpret_cast<void*>(&NativeShim<Fn>::call);
-    m[name].fn_ptr = shim;
-    shim_registry().insert(shim);
+    finish_reg(m, name, shim);
 }
 
 }  // namespace

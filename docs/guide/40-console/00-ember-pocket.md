@@ -879,8 +879,11 @@ figure small.
 The 2,000,000-unit limit is a safety net, not a target. It was measured on the ANS13 handheld (Cortex-A35, native
 JIT) on 2026-12-22: a unit costs about 5 ns there for script code (more for carts that spend their time in the
 drawing natives), a frame is 16.7 ms, and about 11 ms of it is the game's, which is 2,000,000 units. The browser
-still runs carts on an interpreter at about 22 ns a unit, so a tick near the limit takes about 44 ms there: far more
-than a frame. A cart that is smooth on the handheld at 1,500,000 units a tick will stutter in the browser. The
+starts a cart on an interpreter at about 22 ns a unit, then compiles it to WebAssembly in the background (after about
+half a second of play; the readout names the back end) and from then on a unit costs about 1 ns or less. Your own carts
+and the bundled and official ones are compiled; a cart from a shared link, an imported file or a community Market
+cart stays on the interpreter, and so does anything while the Interpreter box in the toolbar is ticked (or the address
+has `?backend=interp`). A tick near the limit takes about 44 ms on the interpreter and about 2.6 ms compiled. The
 readout at the right of the status bar shows the units of the last tick and, once 30 ticks have run, the
 estimated milliseconds of the p99 tick on the handheld and in the browser; it turns to a warning when either is over
 a frame. `console_run` prints the same on its `COST` line. The same limit applies on every backend, so a cart never
