@@ -1806,6 +1806,7 @@ async function moduleSections(modPath) {
     traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
     traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
     traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
+    traced = traced.replace(/\bmusic_volume\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M volume"); tracen(' + a + '); ' + m0);
     traced = traced.replace(/\bmusic_tempo\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M tempo"); tracen(' + a + '); ' + m0);
     traced = traced.replace(/\bmusic_lane\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M lane"); tracen(' + a + '); tracen(' + b + '); ' + m0);
     traced = traced.replace(/\bmusic_transpose\(((?:[^(),]|\([^()]*\))*),((?:[^()]|\([^()]*\))*)\);/g, (m0, a, b) => 'trace("M trans"); tracen(' + a + '); tracen(' + b + '); ' + m0);
@@ -1839,6 +1840,7 @@ async function moduleSections(modPath) {
         else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
         else if (l === 'M duck') { assert(/^-?\d+$/.test(lines[i + 1] || ''), label + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
         else if (l === 'M tempo') { model.tempo(+lines[++i]); }
+        else if (l === 'M volume') { model.volume(+lines[++i]); }
         else if (l === 'M lane') { model.lane(+lines[i + 1], +lines[i + 2]); i += 2; }
         else if (l === 'M trans') { model.transpose(+lines[i + 1], +lines[i + 2]); i += 2; }
         else if (l === 'M vary') { model.vary(+lines[i + 1], +lines[i + 2], +lines[i + 3], +lines[i + 4]); i += 4; }
@@ -2030,7 +2032,7 @@ async function moduleSections(modPath) {
           wantStream = modelStream(tr);
           for (let t = 0; t < TICKS; t++) if (tr.cartRecs[t].join('|') !== mu.cartRecs[t].join('|') || tr.musicRecs[t].join('|') !== mu.musicRecs[t].join('|')) throw new Error(name + ' (' + pn + '): the traced copy differs from the cart at tick ' + (t + 1));
           for (const l of tr.logs) {
-            const m1 = /^M (tune|stop|pause|duck|tempo|lane|trans|vary|sec|queue|cue)\b/.exec(l);
+            const m1 = /^M (tune|stop|pause|duck|tempo|volume|lane|trans|vary|sec|queue|cue)\b/.exec(l);
             if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1;
             const m2 = /^M tune (\S+)$/.exec(l);
             if (m2) called.add(traceTables.tuneText[m2[1]] !== undefined ? traceTables.tuneText[m2[1]] : m2[1]);

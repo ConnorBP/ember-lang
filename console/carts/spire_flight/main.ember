@@ -1,0 +1,121 @@
+// SPIRE FLIGHT (cart id spire_flight): a Romi tale, game 4 of the Romi series. Plan: docs/planning/plan_ROMIS_CASTLE.md section 5.
+// The Gloam's heralds have snuffed the lanterns on the castle's spires. Romi flies out over the towers at night: three stages
+// (MOONRISE BATTLEMENTS, LANTERN SPIRES, STORM CROWN), a boss at the end of each, and the Grey Lamplighter last.
+//
+//   Fly:     D-pad, or the left stick when it is moved   A (hold) fairy bolts   B STARBLOOM (clears bullets, hurts small foes)
+//            START pause (restart from the checkpoint, or leave)
+//   Menus:   UP / DOWN move, LEFT / RIGHT change a setting, A or START confirm, B back, SELECT the global scoreboard
+//
+// Save slots (64 int32): 0..30 the cart's block (magic "SFL" v1), 31 its checksum, 54..57 the test harness's op channel (never touched
+// by the cart), 58..63 the scoreboard player tag.
+
+import "constants.ember";
+import "pools.ember";
+import "input.ember";
+import "save.ember";
+import "ui.ember";
+import "scoreboard.ember";
+import "romi_art.ember";
+import "art.ember";
+import "audio.ember";
+import "stages.ember";
+import "flight.ember";
+import "combat.ember";
+import "lifecycle.ember";
+import "bosses.ember";
+import "render.ember";
+import "screens.ember";
+
+// mode_enter is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, sets the new mode up on the dark
+// frame (state, then its tune: music_stop() clears every dynamic setting), and opens the curtain over 12 more.
+fn mode_enter(m: i64, arg: i64) {
+    if (g_fade_t > 0) { return; }
+    in_disarm();
+    g_next_mode = m;
+    g_next_arg = arg;
+    g_fade_t = 1;
+}
+
+fn mode_apply() {
+    g_mode = g_next_mode;
+    g_scene_t = 0;
+    g_msg_t = 0;
+    music_stop();
+    if (g_mode == M_TITLE) { title_enter(); }
+    else if (g_mode == M_STORY) { g_story_n = 0; }
+    else if (g_mode == M_SELECT) { if (g_sel < 0 || g_sel >= NSTAGES) { g_sel = 0; } }
+    else if (g_mode == M_BOON) { g_boon_sel = 0; }
+    else if (g_mode == M_FLY) { fl_begin(g_stage, 0); }
+    else if (g_mode == M_RESULT) { result_begin(); }
+    else { ending_begin(); }
+    audio_start_mode_tune();
+}
+
+fn fade_step() {
+    g_fade_t += 1;
+    if (g_fade_t == FADE_LEN + 1) { mode_apply(); }
+    if (g_fade_t > 2 * FADE_LEN) {
+        g_fade_t = 0;
+        g_in_prev = g_in_prev & ~(g_in_arm & g_in_now);
+    }
+}
+
+fn draw_current() {
+    if (g_mode == M_FLY) { rd_frame(); }
+    else {
+        backlight(100);
+        if (g_mode == M_TITLE) { title_draw(); }
+        else if (g_mode == M_STORY) { story_draw(); }
+        else if (g_mode == M_SELECT) { select_draw(); }
+        else if (g_mode == M_BOON) { boon_draw(); }
+        else if (g_mode == M_RESULT) { result_draw(); }
+        else { ending_draw(); }
+    }
+}
+
+@entry
+fn boot() -> i64 {
+    sv_load();
+    romi_art();
+    art_all();
+    g_mode = M_TITLE;
+    title_enter();
+    g_t = 0;
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    romi_art();
+    art_all();
+    music_volume(sv_volume());
+    audio_start_mode_tune();
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    in_begin();
+    if (g_lb_open) {
+        let open_now: bool = lb_ui_tick();
+        camera(0, 0);
+        draw_current();
+        if (open_now) { lb_ui_draw(); }
+        return;
+    }
+    if (g_fade_t > 0) { fade_step(); }
+    if (g_mode == M_FLY) {
+        if (g_fade_t == 0 || g_fade_t > FADE_LEN) { fl_tick(); }
+    }
+    else if (g_mode == M_TITLE) { title_tick(); }
+    else if (g_mode == M_STORY) { story_tick(); }
+    else if (g_mode == M_SELECT) { select_tick(); }
+    else if (g_mode == M_BOON) { boon_tick(); }
+    else if (g_mode == M_RESULT) { result_tick(); }
+    else { ending_tick(); }
+    camera(0, 0);
+    draw_current();
+    ui_fade_draw();
+}

@@ -1,0 +1,431 @@
+// SPIRE FLIGHT - the screens around the flight: the title, its options and the erase check, the story, the stage select, the gift
+// choice before a stage, the stage result and the ending. Each has a tick (input and state) and a draw.
+
+// title rows: what the menu holds is built per draw from the save (no row that does nothing)
+const R_NEW: i64 = 0;
+const R_CONT: i64 = 1;
+const R_OPT: i64 = 2;
+const R_SCORE: i64 = 3;
+
+global g_rows: i64[4] = [0, 0, 0, 0];
+global g_nrows: i64 = 0;
+global g_opt_row: i64 = 0;
+global g_story_n: i64 = 0;
+
+fn title_build_rows() {
+    g_nrows = 0;
+    g_rows[g_nrows] = R_NEW;
+    g_nrows += 1;
+    if (sv_has_progress()) { g_rows[g_nrows] = R_CONT; g_nrows += 1; }
+    g_rows[g_nrows] = R_OPT;
+    g_nrows += 1;
+    if (lb_available() != 0) { g_rows[g_nrows] = R_SCORE; g_nrows += 1; }
+}
+
+fn title_enter() {
+    g_scr = SC_MENU;
+    title_build_rows();
+    g_row = sv_has_progress() ? 1 : 0;
+    g_erase_yes = false;
+    g_erase_hold = 0;
+}
+
+fn title_new_game() {
+    sv_new_game();
+    sv_commit();
+    g_run_score = 0;
+    g_run_cont = 0;
+    g_stage = 0;
+    mode_enter(M_STORY, 0);
+}
+
+fn title_tick() {
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_scr == SC_OPTIONS) { title_options_tick(); return; }
+    if (g_scr == SC_ERASE) { title_erase_tick(); return; }
+    title_build_rows();
+    if (in_press(SELECT) && lb_available() != 0) { lb_ui_open_browse(0); return; }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_row = (g_row + dy + g_nrows) % g_nrows; ui_sfx_move(); }
+    if (g_row >= g_nrows) { g_row = 0; }
+    if (in_ok()) {
+        let r: i64 = g_rows[g_row];
+        ui_sfx_ok();
+        if (r == R_NEW) {
+            if (sv_has_progress()) { g_scr = SC_ERASE; g_erase_hold = 0; g_erase_yes = false; } else { title_new_game(); }
+        } else if (r == R_CONT) {
+            g_sel = sv_cleared();
+            if (g_sel >= NSTAGES) { g_sel = NSTAGES - 1; }
+            g_run_score = 0;
+            g_run_cont = 0;
+            mode_enter(M_SELECT, 0);
+        } else if (r == R_OPT) {
+            g_scr = SC_OPTIONS;
+            g_opt_row = 0;
+        } else {
+            lb_ui_open_browse(0);
+        }
+    }
+}
+
+fn title_options_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_opt_row = (g_opt_row + dy + 3) % 3; ui_sfx_move(); }
+    let dx: i64 = in_menu_dx();
+    if (g_opt_row == 0 && dx != 0) {
+        let mut v: i64 = sv_volume() + dx;
+        if (v < 0) { v = 0; }
+        if (v > 15) { v = 15; }
+        sv_set_field(SAV_OPTIONS, 0, 15, v);
+        music_volume(v);
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (g_opt_row == 1 && (dx != 0 || in_press(BTN_A))) {
+        sv_set_field(SAV_OPTIONS, 5, 1, 1 - sv_field(SAV_OPTIONS, 5, 1));
+        sv_commit();
+        ui_sfx_move();
+    }
+    if (g_opt_row == 2 && in_press(BTN_A)) {
+        g_scr = SC_ERASE;
+        g_erase_hold = 0;
+        g_erase_yes = true;
+        ui_sfx_ok();
+    }
+    if (in_cancel()) { g_scr = SC_MENU; ui_sfx_back(); }
+}
+
+// ERASE: hold A for a second to clear the whole save (B or letting go cancels); from NEW GAME it then starts the story
+fn title_erase_tick() {
+    if (in_cancel()) { g_scr = g_erase_yes ? SC_OPTIONS : SC_MENU; g_erase_hold = 0; ui_sfx_back(); return; }
+    if (in_held(BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold >= 60) {
+            g_erase_hold = 0;
+            if (g_erase_yes) {
+                sv_clear();
+                sv_commit();
+                g_scr = SC_MENU;
+                title_build_rows();
+                g_row = 0;
+                ui_sfx_back();
+            } else {
+                title_new_game();
+            }
+        }
+    } else { g_erase_hold = 0; }
+}
+
+fn title_draw() {
+    ui_backdrop();
+    // Romi flies over the castle
+    let fx: i64 = 20 + (g_t / 2) % 150;
+    spr(((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2), fx, 38 + SIN64[(g_t / 3) & 63] / 40, 0);
+    light(100);
+    textscale(2);
+    ui_text_shadow_c("SPIRE FLIGHT", 8, GLOW, EMBER);
+    textscale(1);
+    ui_text_c("A ROMI TALE", 26, MIST);
+    if (g_scr == SC_MENU) {
+        ui_panel(26, 98, 108, 14 + g_nrows * 10, SLATE);
+        for (let mut i: i64 = 0; i < g_nrows; i += 1) {
+            let r: i64 = g_rows[i];
+            if (r == R_NEW) { ui_menu_row("NEW GAME", 104 + i * 10, g_row == i); }
+            else if (r == R_CONT) { ui_menu_row("CONTINUE", 104 + i * 10, g_row == i); }
+            else if (r == R_OPT) { ui_menu_row("OPTIONS", 104 + i * 10, g_row == i); }
+            else { ui_menu_row("SCOREBOARD", 104 + i * 10, g_row == i); }
+        }
+        if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
+        else { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
+    } else if (g_scr == SC_OPTIONS) {
+        ui_panel(20, 80, 120, 52, SLATE);
+        ui_text_c("OPTIONS", 84, GLOW);
+        ui_menu_row("MUSIC", 96, g_opt_row == 0);
+        color(FROST);
+        cursor(112, 96);
+        num(sv_volume());
+        ui_menu_row(sv_field(SAV_OPTIONS, 5, 1) == 1 ? "SHAKE: OFF" : "SHAKE: ON", 106, g_opt_row == 1);
+        ui_menu_row("ERASE SAVE", 116, g_opt_row == 2);
+        ui_text_c("B: BACK", 126, FOG);
+    } else {
+        ui_panel(14, 80, 132, 50, FLAME);
+        ui_text_c(g_erase_yes ? "ERASE THE SAVE?" : "START OVER?", 84, FLAME);
+        ui_text_c("ALL PROGRESS IS LOST", 96, FROST);
+        ui_text_c("HOLD A TO CONFIRM   B: BACK", 108, FOG);
+        color(SLATE);
+        rect(40, 120, 80, 4);
+        color(FLAME);
+        rect(40, 120, g_erase_hold * 80 / 60, 4);
+    }
+}
+
+// ---- the story: typed out, START skips, A advances ----
+fn story_tick() {
+    g_scene_t += 1;
+    g_story_n = g_scene_t / 2;
+    if ((g_scene_t & 3) == 0 && g_story_n < 200) { ui_sfx_type(); }
+    if (in_press(START)) { mode_enter(M_BOON, 0); return; }
+    if (in_ok() && g_scene_t > 30) {
+        if (g_scene_t < 260) { g_scene_t = 300; } else { mode_enter(M_BOON, 0); }
+    }
+}
+
+fn story_draw() {
+    ui_backdrop();
+    light(100);
+    ui_panel(6, 6, 148, 82, SLATE);
+    let mut n: i64 = g_story_n;
+    n = ui_typed_line("THE GLOAM HAS HUSHED THE CASTLE.", n, 12, 12);
+    n = ui_typed_line("ITS HERALDS SNUFF THE LANTERNS ON", n, 12, 22);
+    n = ui_typed_line("THE SPIRES, ONE BY ONE, AND EVERY", n, 12, 32);
+    n = ui_typed_line("DARK SPIRE LETS MORE GREY IN.", n, 12, 42);
+    n = ui_typed_line("ROMI TAKES TO THE NIGHT AIR:", n, 12, 56);
+    n = ui_typed_line("THREE SPIRES, THREE HERALDS,", n, 12, 66);
+    n = ui_typed_line("THEN THE GREY LAMPLIGHTER.", n, 12, 76);
+    spr(((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2), 74, 92 + SIN64[(g_t / 3) & 63] / 40, 0);
+    ui_text_c("A: ON   START: SKIP", 134, FOG);
+}
+
+// ---- the stage select ----
+fn select_unlocked(st: i64) -> bool {
+    return st <= sv_cleared();
+}
+
+fn select_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        let mut s: i64 = (g_sel + dy + NSTAGES) % NSTAGES;
+        g_sel = s;
+        ui_sfx_move();
+    }
+    if (in_cancel()) { mode_enter(M_TITLE, 0); return; }
+    if (in_ok()) {
+        if (select_unlocked(g_sel)) { g_stage = g_sel; g_boon_sel = 0; mode_enter(M_BOON, 0); ui_sfx_ok(); }
+        else { ui_sfx_deny(); }
+    }
+}
+
+fn select_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("CHOOSE A SPIRE", 6, GLOW, VOID);
+    for (let mut i: i64 = 0; i < NSTAGES; i += 1) {
+        let y: i64 = 22 + i * 26;
+        let open: bool = select_unlocked(i);
+        ui_panel(8, y, 144, 23, g_sel == i ? AMBER : SLATE);
+        color(open ? FROST : FOG);
+        cursor(14, y + 4);
+        text("STAGE ");
+        num(i + 1);
+        if (open) {
+            color(GLOW);
+            cursor(14, y + 12);
+        } else {
+            color(SLATE);
+            cursor(14, y + 12);
+        }
+        if (open) {
+            if (i == 0) { text("MOONRISE BATTLEMENTS"); } else if (i == 1) { text("LANTERN SPIRES"); } else { text("STORM CROWN"); }
+        } else { text("LOCKED: CLEAR STAGE "); num(i); }
+        // stars and the best score
+        for (let mut s: i64 = 0; s < 3; s += 1) {
+            if (open && sv_stars(i) > s) { spr(S_PK + 4, 112 + s * 9, y + 3, 0); }
+            else { color(SLATE); rect(115 + s * 9, y + 6, 3, 3); }
+        }
+        if (open && g_sv[SAV_BEST + i] > 0) {
+            color(FOG);
+            cursor(112, y + 13);
+            numz(g_sv[SAV_BEST + i], 6);
+        }
+    }
+    if (sv_cleared() >= NSTAGES) { ui_text_c("ALL SPIRES LIT. FLY ANY AGAIN.", 104, GLOW); }
+    else { ui_text_c("NEXT: STAGE ", 104, AMBER); color(AMBER); cursor(ui_cx(textw("NEXT: STAGE 1")) + 48, 104); num(sv_cleared() + 1); }
+    ui_text_c("TOTAL BEST", 116, FOG);
+    color(FROST);
+    cursor(ui_cx(24), 124);
+    numz(sv_total(), 6);
+    ui_text_c("A: FLY   B: TITLE", 136, FOG);
+}
+
+// ---- the gift: one pick before every stage ----
+fn boon_tick() {
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) { g_boon_sel = (g_boon_sel + dy + 3) % 3; ui_sfx_move(); }
+    if (in_cancel()) { mode_enter(M_SELECT, 0); return; }
+    if (in_ok()) {
+        g_boon = g_boon_sel + 1;
+        ui_sfx_ok();
+        mode_enter(M_FLY, 0);
+    }
+}
+
+fn boon_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("A GIFT FOR THE NIGHT", 6, GLOW, VOID);
+    rd_stage_name(g_stage, 18, FOG);
+    ui_panel(8, 30, 144, 22, g_boon_sel == 0 ? AMBER : SLATE);
+    spr(14, 14, 34, 0);
+    ui_text_c("A DEWDROP HEART", 34, FROST);
+    ui_text_c("START WITH 4 LIVES", 43, FOG);
+    ui_panel(8, 56, 144, 22, g_boon_sel == 1 ? AMBER : SLATE);
+    spr(S_PK + 4, 13, 60, 0);
+    ui_text_c("A POCKET OF STARS", 60, FROST);
+    ui_text_c("START WITH 5 BLOOMS", 69, FOG);
+    ui_panel(8, 82, 144, 22, g_boon_sel == 2 ? AMBER : SLATE);
+    spr(S_PK, 13, 86, 0);
+    ui_text_c("STRONGER WINGS", 86, FROST);
+    ui_text_c("START WITH A LEVEL 2 SHOT", 95, FOG);
+    rd_stage_goal(g_stage, 110);
+    ui_text_c("A: TAKE IT   B: BACK", 134, FOG);
+}
+
+// ---- the result of a stage ----
+fn result_begin() {
+    let bonus: i64 = g_pbloom * 2000;
+    let total: i64 = g_score + bonus;
+    g_res_stars = 1;
+    if (g_conts == 0) { g_res_stars = 2; }
+    if (g_conts == 0 && g_lost_life == 0) { g_res_stars = 3; }
+    g_new_best = total > g_sv[SAV_BEST + g_stage];
+    if (g_new_best) { g_sv[SAV_BEST + g_stage] = total > SCORE_CAP ? SCORE_CAP : total; }
+    if (g_res_stars > sv_stars(g_stage)) { sv_set_field(SAV_STARS, g_stage * 2, 3, g_res_stars); }
+    if (sv_cleared() < g_stage + 1) { sv_set_field(SAV_PROGRESS, 0, 3, g_stage + 1); }
+    sv_set_field(SAV_PROGRESS, 4, 7, g_stage + 1 < NSTAGES ? g_stage + 1 : 0);
+    g_run_score += total;
+    g_res_t = 0;
+    g_score = total;
+    sv_commit();
+}
+
+fn result_tick() {
+    g_res_t += 1;
+    if (g_res_t > 40 && in_ok()) {
+        if (g_stage + 1 < NSTAGES) { g_stage += 1; g_boon_sel = 0; mode_enter(M_BOON, 0); }
+        else { mode_enter(M_ENDING, 0); }
+        ui_sfx_ok();
+    }
+    if (g_res_t > 40 && in_cancel()) { mode_enter(M_SELECT, 0); }
+}
+
+fn result_draw() {
+    ui_backdrop();
+    light(100);
+    ui_text_shadow_c("STAGE CLEAR", 8, GLOW, VOID);
+    rd_stage_name(g_stage, 20, AMBER);
+    ui_panel(14, 32, 132, 68, SLATE);
+    let st: i64 = g_res_t;
+    color(FOG);
+    cursor(22, 38);
+    text("SCORE");
+    color(FROST);
+    cursor(100, 38);
+    numz(g_score - g_pbloom * 2000, 6);
+    color(FOG);
+    cursor(22, 48);
+    text("BLOOMS LEFT x2000");
+    color(FROST);
+    cursor(100, 48);
+    numz(g_pbloom * 2000, 6);
+    color(FOG);
+    cursor(22, 58);
+    text("TOTAL");
+    color(GLOW);
+    cursor(100, 58);
+    numz(g_score, 6);
+    if (g_new_best) { color(FLAME); cursor(22, 68); text("NEW BEST"); }
+    ui_text_c(g_res_stars == 3 ? "NOT ONE LIFE LOST" : (g_res_stars == 2 ? "NO CONTINUE USED" : "CLEARED"), 78, FROST);
+    for (let mut s: i64 = 0; s < 3; s += 1) {
+        if (st > 12 + s * 14 && s < g_res_stars) { spr(S_PK + 4, 62 + s * 14, 88, 0); }
+        else { color(SLATE); rect(65 + s * 14, 91, 3, 3); }
+    }
+    if (g_stage + 1 < NSTAGES) { ui_text_c("NEXT: THE NEXT SPIRE", 112, AMBER); }
+    else { ui_text_c("THE LAST SPIRE AWAITS ITS LIGHT", 112, AMBER); }
+    ui_text_c(g_stage + 1 < NSTAGES ? "A: ON   B: STAGE SELECT" : "A: ON", 134, FOG);
+}
+
+// ---- the ending ----
+fn ending_begin() {
+    g_end_page = 0;
+    g_scene_t = 0;
+    sv_set_field(SAV_PROGRESS, 3, 1, 1);
+    g_sv[SAV_CLEARS] += 1;
+    if (g_run_score > g_sv[SAV_RUNBEST]) { g_sv[SAV_RUNBEST] = g_run_score > SCORE_CAP ? SCORE_CAP : g_run_score; }
+    sv_commit();
+    lb_ui_run_end(g_run_score, 0);
+}
+
+fn ending_tick() {
+    g_scene_t += 1;
+    if (g_end_page == 2 && in_press(SELECT) && lb_available() != 0) { lb_ui_open_run(); return; }
+    if (in_ok() && g_scene_t > 40) {
+        if (g_end_page < 2) { g_end_page += 1; g_scene_t = 0; ui_sfx_ok(); }
+        else { mode_enter(M_TITLE, 0); }
+    }
+}
+
+fn ending_draw() {
+    ui_backdrop();
+    light(100);
+    let n: i64 = g_scene_t / 2;
+    if (g_end_page == 0) {
+        // the last spire catches
+        color(GLOW);
+        rect(78, 36, 4, 4);
+        color(AMBER);
+        circb(80, 38, 4 + (g_t / 8) % 5);
+        spr(((g_t / 4) & 3) == 0 ? 0 : 2, 74, 54, 0);
+        let mut m: i64 = n;
+        ui_panel(6, 100, 148, 36, SLATE);
+        m = ui_typed_line("THE GREY LAMPLIGHTER FADES LIKE", m, 10, 104);
+        m = ui_typed_line("BREATH ON GLASS. ITS SNUFFER FALLS,", m, 10, 114);
+        m = ui_typed_line("AND THE LAST SPIRE CATCHES LIGHT.", m, 10, 124);
+    } else if (g_end_page == 1) {
+        // the windows wake one by one
+        for (let mut i: i64 = 0; i < 5; i += 1) {
+            color(g_scene_t / 12 > i ? GLOW : VOID);
+            rect(46 + i * 14 + (i > 2 ? 14 : 0), 86, 3, 4);
+        }
+        spr(((g_t / 4) & 3) == 0 ? 1 : 2, 20 + g_scene_t / 2, 60 + SIN64[(g_t / 3) & 63] / 30, 0);
+        let mut m2: i64 = n;
+        ui_panel(6, 100, 148, 36, SLATE);
+        m2 = ui_typed_line("LANTERN BY LANTERN THE SPIRES WAKE.", m2, 10, 104);
+        m2 = ui_typed_line("THE CASTLE HUMS AGAIN, AND ROMI", m2, 10, 114);
+        m2 = ui_typed_line("RIDES THE WARM AIR HOME.", m2, 10, 124);
+    } else {
+        ui_panel(10, 14, 140, 100, GLOW);
+        ui_text_shadow_c("THE END", 20, GLOW, EMBER);
+        ui_text_c("SPIRE FLIGHT: ALL SPIRES LIT", 36, FROST);
+        color(FOG);
+        cursor(22, 52);
+        text("RUN SCORE");
+        color(GLOW);
+        cursor(94, 52);
+        numz(g_run_score, 6);
+        color(FOG);
+        cursor(22, 62);
+        text("BEST RUN");
+        color(FROST);
+        cursor(94, 62);
+        numz(g_sv[SAV_RUNBEST], 6);
+        color(FOG);
+        cursor(22, 72);
+        text("CONTINUES");
+        color(FROST);
+        cursor(94, 72);
+        num(g_run_cont);
+        let mut stars: i64 = 0;
+        for (let mut i: i64 = 0; i < NSTAGES; i += 1) { stars += sv_stars(i); }
+        color(FOG);
+        cursor(22, 82);
+        text("STARS");
+        color(FROST);
+        cursor(94, 82);
+        num(stars);
+        text(" OF 9");
+        ui_text_c("ANOTHER ROMI TALE AWAITS", 98, AMBER);
+        if (lb_available() != 0) { ui_text_c("SELECT: POST THE SCORE   A: TITLE", 120, FOG); lb_ui_draw_hint(130); }
+        else { ui_text_c("A: TITLE", 120, FOG); }
+    }
+    if (g_end_page < 2) { ui_text_c("A: ON", 138, FOG); }
+}

@@ -1,0 +1,154 @@
+// LANTERN WALL - the night list: eight nights on three maps, the next one marked, replay of any cleared night, and the Wall perks
+// the stars buy. Nights open in order. A locked night says what to clear first.
+
+global g_list_row: i64 = 0;
+global g_list_perks: bool = false;
+global g_list_msg: i64 = 0;       // 0 none, 1 locked, 2 perk bought, 3 not enough stars, 4 owned
+global g_list_msg_t: i64 = 0;
+
+// the next night to play: the first not cleared, or the last once the Wall has held
+fn list_next() -> i64 {
+    return min_i64(sv_cleared(), NIGHTS - 1);
+}
+
+fn list_enter() {
+    g_list_row = list_next();
+    g_list_perks = false;
+    g_list_msg_t = 0;
+}
+
+fn list_draw_stars(x: i64, y: i64, n: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) { spr(i < n ? 47 : 48, x + i * 8, y, 0); }
+}
+
+fn list_map_name(m: i64) {
+    if (m == 0) { text("EAST RAMPART"); }
+    else if (m == 1) { text("TWIN STAIRS"); }
+    else { text("MOAT COURT"); }
+}
+
+fn list_draw() {
+    backlight(100);
+    light(100);
+    camera(0, 0);
+    cls(NIGHT);
+    ui_stars();
+    palreset();
+    ui_text_c("THE LANTERN WALL", 3, GLOW);
+    if (sv_field(SAV_PROGRESS, 1, 1) == 1) { ui_text_c("THE WALL HAS HELD. REPLAY ANY NIGHT.", 12, AMBER); }
+    else { ui_text_c("GOAL: HOLD THE GREAT LANTERN 8 NIGHTS", 12, FROST); }
+    if (g_list_perks) { perks_draw(); return; }
+    for (let mut i: i64 = 0; i < NIGHTS + 1; i += 1) {
+        let y: i64 = 22 + i * 9;
+        let sel: bool = i == g_list_row;
+        if (sel) {
+            color(DUSK);
+            rect(4, y - 1, 152, 9);
+            ui_arrow(6, y, AMBER);
+        }
+        if (i == NIGHTS) {
+            color(sel ? GLOW : FOG);
+            cursor(14, y); text("WALL PERKS");
+            color(FOG);
+            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS");
+            continue;
+        }
+        let open: bool = i <= sv_cleared();
+        color(open ? (sel ? GLOW : FROST) : STEEL);
+        cursor(14, y); num(i + 1);
+        cursor(24, y); w_night_name(i);
+        if (!open) { color(STEEL); cursor(130, y); text("LOCKED"); }
+        else if (i == list_next() && sv_cleared() < NIGHTS) { color(AMBER); cursor(124, y); text("NEXT"); }
+        if (i < sv_cleared()) { list_draw_stars(132, y, sv_stars_of(i)); }
+    }
+    list_detail_draw();
+    ui_text_c("A PLAY    B TITLE", 137, FOG);
+}
+
+fn list_detail_draw() {
+    ui_panel(4, 106, 152, 30, SLATE);
+    let r: i64 = g_list_row;
+    if (g_list_msg_t > 0) {
+        color(AMBER);
+        cursor(9, 118);
+        if (g_list_msg == 1) { text("CLEAR NIGHT "); num(r); text(" FIRST"); }
+        return;
+    }
+    if (r == NIGHTS) {
+        color(FROST);
+        cursor(9, 110); text("EARN STARS ON THE NIGHTS: 3 FOR A");
+        cursor(9, 118); text("FULL LANTERN. SPEND THEM ON PERKS.");
+        cursor(9, 126); text("PERKS HELP A LITTLE; NONE ARE NEEDED.");
+        return;
+    }
+    color(AMBER);
+    cursor(9, 109);
+    list_map_name(NIGHT_MAP[r]);
+    text(" - ");
+    text("BEST ");
+    num(g_sv[SAV_BEST + r]);
+    color(FROST);
+    cursor(9, 118); w_brief_line(r, 0);
+    cursor(9, 126); w_brief_line(r, 1);
+}
+
+fn perk_row(p: i64, y: i64, sel: bool) {
+    color(sel ? DUSK : VOID);
+    rect(4, y - 1, 152, 11);
+    if (sel) { ui_arrow(6, y + 1, AMBER); }
+    color(sv_perk(p) ? GLOW : (sel ? FROST : FOG));
+    cursor(14, y + 1);
+    if (p == 0) { text("ARCHERS SEE 1 CELL FARTHER"); }
+    else if (p == 1) { text("BRAMBLES HOLD 2 MORE USES"); }
+    else if (p == 2) { text("+20 GLIMMERS EVERY NIGHT"); }
+    else { text("CHIME SLOW LASTS LONGER"); }
+    cursor(128, y + 1);
+    if (sv_perk(p)) { color(GLOW); text("OWNED"); }
+    else { color(AMBER); num(PERK_COST[p]); text(" STARS"); }
+}
+
+fn perks_draw() {
+    ui_text_c("WALL PERKS", 24, GLOW);
+    color(FROST);
+    cursor(14, 36); text("STARS TO SPEND "); color(GLOW); num(sv_stars_total() - sv_stars_spent());
+    for (let mut p: i64 = 0; p < 4; p += 1) { perk_row(p, 50 + p * 14, p == g_list_row); }
+    color(FOG);
+    cursor(9, 112); text("NO NIGHT NEEDS A PERK.");
+    cursor(9, 120); text("THEY MAKE ROOM FOR A MISTAKE.");
+    if (g_list_msg_t > 0) {
+        color(AMBER);
+        cursor(9, 100);
+        if (g_list_msg == 2) { text("PERK BOUGHT"); }
+        else if (g_list_msg == 3) { text("NOT ENOUGH STARS YET"); }
+        else { text("YOU HAVE THAT ONE"); }
+    }
+    ui_text_c("A BUY    B BACK", 137, FOG);
+}
+
+fn list_tick() {
+    if (g_list_msg_t > 0) { g_list_msg_t -= 1; }
+    if (g_list_perks) { perks_tick(); return; }
+    if (in_cancel()) { sfx_back(); mode_enter(M_TITLE, 0); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) { g_list_row = (g_list_row + d + NIGHTS + 1) % (NIGHTS + 1); sfx_move(); }
+    if (!in_ok()) { return; }
+    if (g_list_row == NIGHTS) { g_list_perks = true; g_list_row = 0; sfx_ok(); return; }
+    if (g_list_row > sv_cleared()) { g_list_msg = 1; g_list_msg_t = 90; sfx_deny(); return; }
+    sfx_ok();
+    mode_enter(M_WALL, g_list_row);
+}
+
+fn perks_tick() {
+    if (in_cancel()) { g_list_perks = false; g_list_row = NIGHTS; sfx_back(); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) { g_list_row = (g_list_row + d + 4) % 4; sfx_move(); }
+    if (!in_ok()) { return; }
+    let p: i64 = g_list_row;
+    g_list_msg_t = 90;
+    if (sv_perk(p)) { g_list_msg = 4; sfx_deny(); return; }
+    if (sv_stars_total() - sv_stars_spent() < PERK_COST[p]) { g_list_msg = 3; sfx_deny(); return; }
+    sv_set_field(SAV_NIGHTS, 4 + p, 1, 1);
+    sv_commit();
+    g_list_msg = 2;
+    sfx_up();
+}
