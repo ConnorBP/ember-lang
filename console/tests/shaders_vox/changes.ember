@@ -1,0 +1,56 @@
+// Every kind of change to the world, one a few ticks apart (g_t is the tick). console/tests/shader_gl_test.cpp reads the three GPU copies back after each.
+global g_t: i64 = 0;
+global g_pk: u8[300000];
+global g_pk_end: i64 = 0;
+global g_marks: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);
+    let h: Hit = walk(vox, vox_pos(), d, 40.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_paint(h), (100.0 * vox_glow(h)) as i64);
+}
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 1) {
+        vox_new(64, 32, 64);
+        vox_tex(r"""
+            99999999
+            99AAAA99
+            9A9999A9
+            9A9AA9A9
+            9A9AA9A9
+            9A9999A9
+            99AAAA99
+            99999999
+        """, 0);
+        vox_block(1, 0, 0, 0);
+        vox_block(2, 0, 0, 0 + 16 * 14);   // a lamp
+        vox_box(0 | (0 << 8) | (0 << 16), 63 | (3 << 8) | (63 << 16), 1, 0 - 1);
+        vox_sky(1, 2, 0, 0);
+    }
+    if (g_t == 20) { g_marks = vox_set(10, 4, 10, 1); }                                    // one block
+    if (g_t == 30) { vox_box(20 | (4 << 8) | (20 << 16), 24 | (7 << 8) | (23 << 16), 1, 0 - 1); }   // a small box
+    if (g_t == 40) { vox_ball(40 | (8 << 8) | (40 << 16), 7, 1, 0 - 1); }                  // a ball
+    if (g_t == 50) { vox_sky(1, 2, 15, 0); }                                               // night
+    if (g_t == 52) { g_marks = vox_set(30, 4, 30, 2); }                                    // a lamp at night: light spreads
+    if (g_t == 60) { let a: u8[] = g_pk[..]; g_pk_end = vox_pack(a, 0); }                                       // keep this world
+    if (g_t == 62) { vox_box(2 | (4 << 8) | (2 << 16), 6 | (9 << 8) | (6 << 16), 1, 0 - 1); }
+    if (g_t == 64) { let b: u8[] = g_pk[..]; g_marks = vox_unpack(b, 0); }                                      // and read it back: the cells return
+    if (g_t == 70) { vox_set(30, 4, 30, 0); }                                              // the lamp out: the light withdraws
+    if (g_t == 80) { vox_new(64, 32, 64); vox_box(0 | (0 << 8) | (0 << 16), 63 | (1 << 8) | (63 << 16), 1, 0 - 1); }  // a new world of the same size
+    if (g_t == 90) { vox_new(32, 16, 32); vox_box(0 | (0 << 8) | (0 << 16), 31 | (1 << 8) | (31 << 16), 1, 0 - 1); } // and of another
+    if (g_t >= 2) { vox_relight(); }
+    vox_cam(32 * 256, 12 * 256, 4 * 256);
+    vox_look(0, 0 - 100, 40, 0);
+    vox_view();
+    shade(land);
+}

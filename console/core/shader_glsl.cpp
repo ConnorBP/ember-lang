@@ -27,14 +27,22 @@ const char kPrelude[] =
     "uniform int u_pal0, u_pal1;\n"         // the `pal` table: 16 entries of 4 bits
     "precision highp usampler2D;\n"
     "uniform sampler2D u_pic;\n"            // the picture as it was at `shade` (r colour, g light)
-    "out vec4 o_col;\n"
+    // the fused pass (plan_GPU_SHADERS 7.3 D): the shader's pass, the merge with the cart's picture and the display's first pass in one pass with three
+    // attachments; with u_fuse 0 it draws today's one number (o_idx and o_lvl then have no attachment)
+    "layout(location = 0) out vec4 o_col;\n"
+    "layout(location = 1) out mediump vec4 o_idx;\n"
+    "layout(location = 2) out mediump vec4 o_lvl;\n"
+    "uniform sampler2D u_fb, u_lp, u_hu, u_dz;      // the core's picture, its light plane, and the two away planes, as the merge pass has them\n"
+    "uniform mediump sampler2D u_lut;               // the display's 16 x 256 table\n"
+    "uniform int u_fuse, u_plane, u_away;\n"
+    "uniform float u_level;                         // the backlight level the display's first pass would get\n"
     "int e_idiv(int a, int b) { return b == 0 ? 0 : (b == -1 ? -a : a / b); }\n"
     "int e_imod(int a, int b) { return b == 0 ? 0 : a - b * e_idiv(a, b); }\n"
     "int e_f2i(float x) { return int(clamp(x, -2147483648.0, 2147483520.0)); }\n"
     "int e_lit(int c, int b) { return (c & 15) | ((clamp(b, 0, 100) + 1) << 8); }\n"
-    "float e_dither(float x, float y) {\n"
-    "  int xi = int(x) & 7, yi = int(y) & 7, xx = xi ^ yi, v = 0;\n"
-    "  for (int i = 2; i >= 0; i--) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);\n"
+    "float e_dither(float x, float y) {      // the ordered dither's number: the bits of y and of x ^ y, interleaved (the console's dither_value)\n"
+    "  int yi = int(y), xx = int(x) ^ yi;\n"
+    "  int v = ((yi & 4) << 3) | ((xx & 4) << 2) | ((yi & 2) << 2) | ((xx & 2) << 1) | ((yi & 1) << 1) | (xx & 1);\n"
     "  return (float(v) + 0.5) / 64.0;\n"
     "}\n"
     "int e_pget(int x, int y) {\n"
@@ -42,6 +50,245 @@ const char kPrelude[] =
     "  if (x < 0 || y < 0 || x >= 160 || y >= 144) return 0;\n"
     "  return int(texelFetch(u_pic, ivec2(x, y), 0).r * 255.0 + 0.5);\n"
     "}\n";
+
+
+// The console's block world. u_vox holds the cells (R8UI, 2048 to a row, index (x * sz + z) * sy + y, an air cell carries its light), u_vlook the
+// textures and blocks (256 x 176), u_vdim = (sx, sy, sz, highest block). The C++ twin of every function is in console_vox_gpu.cpp: keep them equal.
+const char kVoxGlsl[] =
+    "uniform highp usampler2D u_vox;\n"
+    "uniform highp usampler2D u_vlook;\n"
+    "uniform highp usampler2D u_vh;\n"
+    "uniform int u_vdx, u_vdy, u_vdz, u_vdt;\n"
+    "#define u_vdim ivec4(u_vdx, u_vdy, u_vdz, u_vdt)\n"
+    "uniform float u_vcam[24];\n"
+    "vec3 e_vdir = vec3(0.0, 0.0, 1.0), e_vfrom = vec3(0.0);\n"
+    "vec2 e_vuv = vec2(0.0);\n"
+    "float e_vfar = 0.0;\n"
+    "int e_vox_raw(int x, int y, int z) {\n"
+    "  if (x < 0 || z < 0 || x >= u_vdim.x || z >= u_vdim.z || y < 0) return 0;\n"
+    "  if (y >= u_vdim.y) return 135;\n"
+    "  int i = (x * u_vdim.z + z) * u_vdim.y + y;\n"
+    "  return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);\n"
+    "}\n"
+    "int e_vox_get(int x, int y, int z) { int r = e_vox_raw(x, y, z); return (r & 128) != 0 ? 0 : r; }\n"
+    "int e_vox_dim(int i) { return i == 0 ? u_vdim.x : (i == 1 ? u_vdim.y : (i == 2 ? u_vdim.z : u_vdim.w)); }\n"
+    "float e_vox_cam(int i) { return (i >= 0 && i < 24) ? u_vcam[i] : 0.0; }\n"
+    "float e_vox_dir(float x, float y, float z) { e_vdir = vec3(x, y, z); return 0.0; }\n"
+    "float e_vox_from(float x, float y, float z) { e_vfrom = vec3(x, y, z); return 0.0; }\n"
+    "float e_vox_uv(float u, float v) { e_vuv = vec2(u, v); return 0.0; }\n"
+    "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
+    "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
+    "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
+    "bool e_vox_near(float t, vec3 d, int side) { return t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
+    "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
+    "float e_vox_dirc(int i) { return i == 0 ? e_vdir.x : (i == 1 ? e_vdir.y : (i == 2 ? e_vdir.z : 0.0)); }\n"
+    "int e_vox_paint(int id, int side) {\n"
+    "  float u = e_vuv.x, v = e_vuv.y;\n"
+    "  int ti = e_vox_tex(id, side);\n"
+    "  if (ti >= 160) return 6;\n"
+    "  if (!e_vox_near(e_vfar, e_vdir, side)) return e_vlook(160, ti);\n"
+    "  int t = e_vlook(ti, clamp(int(v * 8.0), 0, 7) * 8 + clamp(int(u * 8.0), 0, 7));\n"
+    "  return t == 255 ? e_vlook(160, ti) : t;\n"
+    "}\n"
+    "int e_vox_main(int id, int side) { int ti = e_vox_tex(id, side); return ti >= 160 ? 6 : e_vlook(160, ti); }\n"
+    R"GLSL(// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp; keep them equal operation for operation) ----
+// u_vh: the map, one read a turn: r the top, g and b the gap. Texel (z, x): column (x, z); texel (gz, 256 + gx): the group of 4 x 4 columns.
+// r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it. (one RGBA read a turn measured
+// faster.) The text follows the measured one (v_n4) and is not to be tidied without measuring on the handheld.
+struct VHit { ivec3 c; int side, id; float t, u, v; };   // id: the block | its flags << 8
+VHit e_vh;                                        // the last walk's hit for the natives (__vox_hi, __vox_h); the cart's own walk does not write it
+int e_vox_cell(int i) { return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r); }
+bool e_vox_nearf(float t, vec3 d, int side) { return t < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }   // for a unit direction
+bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {
+  int id = int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);
+  if (id == 0 || id >= 128) return false;
+  int kind = e_vlook(163, id);
+  if (wet && (kind & 1) != 0) return false;
+  vec3 q = f + d * t - vec3(c);
+  h.u = clamp(side == 1 ? q.z : q.x, 0.0, 0.999);
+  h.v = clamp((side == 1 || side == 2) ? 0.999 - q.y : q.z, 0.0, 0.999);
+  if ((kind & 4) != 0 && e_vox_nearf(t, d, side)) {
+    int ti = e_vlook(side == 0 ? 162 : 161, id);
+    if (ti < 160 && e_vlook(ti, int(h.v * 8.0) * 8 + int(h.u * 8.0)) == 255) return false;
+  }
+  h.c = c; h.side = side; h.id = id | (kind << 8); h.t = t;
+  return true;
+}
+// the first block of a ray: f and d finite, f.x f.z inside the world's columns, f.y >= 0, reach < 1e5 (the callers test that)
+void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
+  h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
+  ivec3 c = ivec3(floor(f));
+  vec3 q = step(0.0, d), inv = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
+  ivec2 st = ivec2(q.xz) * 2 - 1;
+  bool up = d.y >= 0.0;
+  float far = up ? min(reach, (float(u_vdt) - f.y) * inv.y) : reach;
+  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+  ivec2 g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
+  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);
+  float t = 0.0;
+  int side = -1;                                  // -1: still in the cell the ray starts in, which is never a hit
+  for (int i = 0; i < 48; i++) {                  // group by group, then column by column, then cell by cell
+    float te = min(tg.x, tg.y);
+    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float hh = float(m4.r);
+    float tH = (hh - f.y) * inv.y;
+    bool in4 = up ? (tH > t || (tH == t && t > 0.0)) : tH <= te;
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * inv.y; in4 = up ? !(k.x < t && k.y > te) : !(k.y < t && k.x > te); }
+    if (in4) {
+      float tc = up ? t : max(t, tH);
+      ivec2 lo = g << 2;
+      ivec2 p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
+      vec2 tx = (vec2(p) + q.xz - f.xz) * inv.xz, dx = abs(inv.xz);
+      for (int j = 0; j < 8; j++) {
+        float tn = min(tx.x, tx.y);
+        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float hc = float(m1.r);
+        float th = (hc - f.y) * inv.y;
+        bool in1 = up ? (th > tc || (th == tc && tc > 0.0)) : th <= tn;
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * inv.y; in1 = up ? !(k.x < tc && k.y > tn) : !(k.y < tc && k.x > tn); }
+        if (in1) {
+          float yv = f.y + d.y * tc; int yi = int(floor(yv)); if (tc > 0.0 && (float(yi) - f.y) * inv.y == tc && (up ? side == 2 : side == 1)) yi--;   // exactly on a y plane: after a z step the cell before the y step, after an x step the one after it (the old order z, y, x)
+          int y = min(yi, int(hc) - 1), s = side; float tt = tc;
+          if (!up && th >= tc && c.y >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
+          if (s < 0) y = c.y;
+          int base = (p.x * u_vdz + p.y) * u_vdy;
+          for (int k = 0; k < 64; k++) {
+            if (tt > far || y < 0) break;                 // y < 0: a column without a block, or beyond the world, with a ray going down: nothing to read
+            if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) return;
+            if (up) { y++; tt = (float(y) - f.y) * inv.y; s = 3; if (float(y) >= hc) break; }
+            else { tt = (float(y) - f.y) * inv.y; y--; s = 0; if (y < 0) break; }
+            if (tt > tn || (tt == tn && !(tx.x == tn && tx.y > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
+          }
+        }
+        if (tn >= te || tn > far) break;
+        tc = tn;
+        if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
+      }
+    }
+    if (te > far) break;
+    t = te;
+    if (tg.x < tg.y) { g.x += st.x; tg.x += dg.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += dg.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
+  }
+}
+// 1.0 when nothing stands in the way of a climbing ray: walk(...).id == 0. Tests its numbers once; a ray with broken numbers (not below 1e6 in all), one that
+// does not climb or starts under the floor finds nothing to hide it from: 0.0 (no light from below), 1.0 beside the world
+float e_vox_clear(vec3 f, vec3 d, float reach) {
+  ivec2 p = ivec2(floor(f.xz));
+  reach = min(reach, 1.0e5);
+  vec3 e_g = abs(f) + abs(d); if (!(e_g.x + e_g.y + e_g.z + abs(reach) < 1.0e6 && d.y > 0.0)) return 0.0;
+  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) return 1.0;
+  int sx = p.x, sz = p.y;
+  vec2 q = step(vec2(0.0), d.xz), inv = 1.0 / (max(abs(d.xz), vec2(0.000001)) * (q * 2.0 - 1.0)), dx = abs(inv);
+  ivec2 st = ivec2(q) * 2 - 1, g = p >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
+  float ivy = 1.0 / max(d.y, 0.000001), far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;
+  vec2 tg = (vec2(g << 2) + 4.0 * q - f.xz) * inv;
+  int side = -1;
+  VHit h; int oy = int(floor(f.y));
+  for (int i = 0; i < 48; i++) {
+    float te = min(tg.x, tg.y);
+    uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float tH = (float(m4.r) - f.y) * ivy; bool in4 = tH > t || (tH == t && t > 0.0);
+    if (in4) { vec2 k = (vec2(m4.gb) - f.y) * ivy; in4 = !(k.x < t && k.y > te); }
+    if (in4) {
+      float tc = t;
+      ivec2 lo = g << 2; p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
+      vec2 tx = (vec2(p) + q - f.xz) * inv;
+      for (int j = 0; j < 8; j++) {
+        uvec4 m1 = texelFetch(u_vh, p.yx, 0); float tn = max(min(tx.x, tx.y), tc), hc = float(m1.r);
+        float th = (hc - f.y) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0);
+        if (in1) { vec2 k = (vec2(m1.gb) - f.y) * ivy; in1 = !(k.x < tc && k.y > tn); }
+        if (in1) {
+          int yi = int(floor(f.y + d.y * tc)); if (tc > 0.0 && (float(yi) - f.y) * ivy == tc && side == 2) yi--;   // as in e_vox_go
+          int y = side < 0 ? oy : yi, base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
+          for (int k = 0; k < 64; k++) {
+            if (tt > far) break;
+            if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) { if (((h.id >> 8) & 1) == 0 || (e_vox_kind(e_vox_get(sx, oy, sz)) & 1) == 0) return 0.0; }   // from inside liquid, liquid does not stand in the way (as in the walk): asked only when liquid is hit
+            y++; tt = (float(y) - f.y) * ivy; s = 3;
+            if (float(y) >= hc || tt > tn || (tt == tn && !(tx.x == tn && tx.y > tn))) break;
+          }
+        }
+        if (tn >= te || tn > far) break;
+        tc = tn;
+        if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
+      }
+    }
+    if (te > far) break;
+    t = te;
+    if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
+  }
+  return 1.0;
+}
+// the natives' side of it (the CPU's staged way; the writer's own vox_walk and vox_clear call e_vox_go and e_vox_clear directly)
+int e_vox_walk(float reach) {
+  vec3 f = e_vfrom, d = e_vdir;
+  vec3 e_g = abs(f) + abs(d); reach = min(reach, 1.0e5); ivec2 p = ivec2(floor(f.xz));
+  VHit h; h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
+  if (!(e_g.x + e_g.y + e_g.z + abs(reach) < 1.0e6) || p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) { e_vh = h; return 0; }   // broken numbers, a start beside the world's columns or under its floor: nothing
+  e_vox_go(f, d, reach, h);
+  e_vh = h;
+  return h.id & 255;
+}
+vec3 e_cfrom = vec3(0.0), e_cdir = vec3(0.0, 1.0, 0.0);   // what vox_clear stages: apart from e_vfrom and e_vdir, which belong to the last walk's hit
+float e_vox_cfrom(float x, float y, float z) { e_cfrom = vec3(x, y, z); return 0.0; }
+float e_vox_cdir(float x, float y, float z) { e_cdir = vec3(x, y, z); return 0.0; }
+float e_vox_clearr(float reach) { return e_vox_clear(e_cfrom, e_cdir, reach); }
+int e_vox_hi(int i) { return i == 0 ? e_vh.c.x : (i == 1 ? e_vh.c.y : (i == 2 ? e_vh.c.z : (i == 3 ? e_vh.side : (i == 4 ? (e_vh.id & 255) : (e_vh.id >> 8))))); }
+float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_vh.v : 0.0)); }
+)GLSL"
+    "float e_vchan(int raw, int which) {\n"
+    "  if ((raw & 128) == 0) return 0.0;\n"
+    "  return which != 0 ? float((raw >> 3) & 15) * (1.0 / 15.0) : float(raw & 7) * (1.0 / 7.0);\n"
+    "}\n"
+    "float e_vox_light(int cs, int which) {\n"
+    "  float u = e_vuv.x, v = e_vuv.y;\n"
+    "  int ax = (cs & 511) - 1, ay = ((cs >> 9) & 511) - 1, az = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;\n"
+    "  float own = e_vchan(e_vox_raw(ax, ay, az), which);\n"
+    "  ivec3 sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);\n"
+    "  float fa = u, fb = v;\n"
+    "  if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }\n"
+    "  else if (side == 2) { sa = ivec3(1, 0, 0); sb = ivec3(0, 1, 0); fb = 1.0 - v; }\n"
+    "  int da = fa < 0.5 ? -1 : 1, db = fb < 0.5 ? -1 : 1;\n"
+    "  ivec3 p = ivec3(ax, ay, az);\n"
+    "  ivec3 pa = p + da * sa, pb = p + db * sb, pd = p + da * sa + db * sb;\n"
+    "  int ra = e_vox_raw(pa.x, pa.y, pa.z), rb = e_vox_raw(pb.x, pb.y, pb.z), rd = e_vox_raw(pd.x, pd.y, pd.z);\n"
+    "  float la = (ra & 128) != 0 ? e_vchan(ra, which) : own * 0.8;\n"
+    "  float lb = (rb & 128) != 0 ? e_vchan(rb, which) : own * 0.8;\n"
+    "  float ld = ((ra & 128) == 0 && (rb & 128) == 0) ? la : ((rd & 128) != 0 ? e_vchan(rd, which) : own * 0.8);\n"
+    "  float wa = fa < 0.5 ? 0.5 - fa : fa - 0.5, wb = fb < 0.5 ? 0.5 - fb : fb - 0.5;\n"
+    "  return own * (1.0 - wa) * (1.0 - wb) + la * wa * (1.0 - wb) + lb * (1.0 - wa) * wb + ld * wa * wb;\n"
+    "}\n"
+    R"GLSL(// the light in front of a face from four cells: x the sky's, y the lamps' (as e_vox_light), z the corner shade 0..1. cs: x + 1, y + 1, z + 1 of the air cell in 9 bits each, its side from bit 27.
+// Two blocks (0: none) and liquid cast no shade.
+vec3 e_vox_light3(int cs, int soft1, int soft2) {
+  float u = e_vuv.x, v = e_vuv.y;
+  ivec3 p = ivec3((cs & 511) - 1, ((cs >> 9) & 511) - 1, ((cs >> 18) & 511) - 1), sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);
+  int side = (cs >> 27) & 7;
+  float fa = u, fb = v;
+  if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }
+  else if (side == 2) { sb = ivec3(0, 1, 0); fb = 1.0 - v; }
+  if (fa < 0.5) sa = -sa;
+  if (fb < 0.5) sb = -sb;
+  int r0, ra, rb, rd;
+  if (p.x > 0 && p.z > 0 && p.y > 0 && p.x < u_vdx - 1 && p.z < u_vdz - 1 && p.y < u_vdy - 1) {   // away from the world's walls: neighbours by offsets
+    int i = (p.x * u_vdz + p.z) * u_vdy + p.y, oa = (sa.x * u_vdz + sa.z) * u_vdy + sa.y, ob = (sb.x * u_vdz + sb.z) * u_vdy + sb.y;
+    r0 = e_vox_cell(i); ra = e_vox_cell(i + oa); rb = e_vox_cell(i + ob); rd = e_vox_cell(i + oa + ob);
+  } else {
+    ivec3 a = p + sa, b = p + sb, e = a + sb;
+    r0 = e_vox_raw(p.x, p.y, p.z); ra = e_vox_raw(a.x, a.y, a.z); rb = e_vox_raw(b.x, b.y, b.z); rd = e_vox_raw(e.x, e.y, e.z);
+  }
+  bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
+  vec2 own = r0 >= 128 ? vec2(e_vchan(r0, 0), e_vchan(r0, 1)) : vec2(0.0), dim = own * 0.8;
+  vec2 la = aa ? vec2(e_vchan(ra, 0), e_vchan(ra, 1)) : dim, lb = ab ? vec2(e_vchan(rb, 0), e_vchan(rb, 1)) : dim;
+  vec2 ld = (!aa && !ab) ? la : (ad ? vec2(e_vchan(rd, 0), e_vchan(rd, 1)) : dim);
+  float wa = abs(fa - 0.5), wb = abs(fb - 0.5);
+  vec2 l = own * (1.0 - wa) * (1.0 - wb) + la * wa * (1.0 - wb) + lb * (1.0 - wa) * wb + ld * wa * wb;
+  bool ba = !aa && ra != 0 && ra != soft1 && ra != soft2 && (e_vox_kind(ra) & 1) == 0, bb = !ab && rb != 0 && rb != soft1 && rb != soft2 && (e_vox_kind(rb) & 1) == 0;
+  bool bd = (ba && bb) || (!ad && rd != 0 && rd != soft1 && rd != soft2 && (e_vox_kind(rd) & 1) == 0);
+  return vec3(l, (ba ? wa * (1.0 - wb) : 0.0) + (bb ? (1.0 - wa) * wb : 0.0) + (bd ? wa * wb : 0.0));
+}
+vec3 e_vl = vec3(0.0);
+int e_vox_l3(int cs, int soft1, int soft2) { e_vl = e_vox_light3(cs, soft1, soft2); return 0; }
+float e_vox_l(int i) { return i == 0 ? e_vl.x : (i == 1 ? e_vl.y : e_vl.z); }
+)GLSL"
+    "float e_vox_sky(int cs) { return e_vox_light(cs, 0); }\n"
+    "float e_vox_lamp(int cs) { return e_vox_light(cs, 1); }\n";
 
 std::string fmt_float(double v) {
     std::string s(64, '\0');
@@ -65,6 +312,13 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__atan2", {"atan", 60, 2}},      {"__exp", {"exp", kCostSin, 1}},   {"__log", {"log", kCostSin, 1}},
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
+        // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
+        {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
+        {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
+        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
+        {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
+        {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
+        {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
     };
     return m;
 }
@@ -103,10 +357,11 @@ public:
             too_much(ns);
             return false;
         }
-        if (ns > kShaderPixelCostHint)
+        if (ns > kShaderPixelCostHint && !out_.uses_vox)   // a block-world shader is a ray walk (1,200 ns before anything else): the hint would fire for every one
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
+        if (out_.uses_vox) g += kVoxGlsl;
         for (const ShaderArray& a : out_.arrays) {
             g += "uniform usampler2D " + a.glsl_name + ";\n";
             g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
@@ -117,14 +372,27 @@ public:
         g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
         g += "void main() {\n";
-        g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
-        g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
-        g += "  if (v < 0) { o_col = vec4(0.0, 1.0, 1.0, 1.0); return; }\n";   // leave the pixel (blue = 1)
-        g += "  int c = v & 15;\n";
-        g += "  int idx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n";
-        g += "  int lb = (v >> 8) & 127;\n";
-        g += "  float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
-        g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, 0.0, 1.0);\n";
+        g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
+        g += "  int fb = 16, hu = 0;\n";
+        g += "  if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }\n";
+        g += "  bool over = fb < 16;                         // the cart drew over the shader here: HUD, text, a sprite\n";
+        g += "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n";
+        g += "  if (!over || hu >= 16) {                     // under an opaque HUD pixel the shader is not worked out at all\n";
+        g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+        g += "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: red 16 (colours are 0..15), no distance; never in a fused call\n";
+        // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
+        g += "    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
+        g += "    d16 = dp == 0 ? 65535 : dp - 1;\n";
+        g += "    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+        g += "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }   // the sprite stands behind the land\n";
+        g += "  }\n";
+        g += "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n";
+        g += "  else { idx = sidx; lvl = slvl; }\n";
+        g += "  if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // today's output\n";
+        g += "  o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);\n";
+        g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
+        g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
         out_.glsl = std::move(g);
         return true;
@@ -252,6 +520,64 @@ private:
     static bool is_vecty(const Type* t) { return t && (t->struct_name == "vec2" || t->struct_name == "vec3"); }
     static bool is_bl(const Type* t) { return t && t->prim == Prim::Bool; }
 
+    // The library's `vox_walk(from, dir, reach) -> Hit` and `vox_clear(p, d, reach) -> f32` are Ember text made by shader_prep.cpp over the staged natives; the CPU runs
+    // that text. The GPU gets the same functions written straight in GLSL (the cart's Hit built from the walk's local hit, no global in between: that was 2 to
+    // 3 ms on the handheld). Returns false when the function is not the library's, or the cart's Hit has fields the walk does not fill by name and type.
+    bool special_vox(const FuncDecl& fn, const Type& rt, std::string& body) {
+        if (fn.params.size() != 3 || fn.body.stmts.empty()) return false;
+        auto* first = dynamic_cast<ExprStmt*>(fn.body.stmts[0].get());
+        auto* call = first ? dynamic_cast<CallExpr*>(first->expr.get()) : nullptr;
+        if (!call) return false;
+        if (fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
+        if (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty()) return false;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
+        if (!sd) return false;
+        std::string hit, miss;
+        for (const FieldDecl& f : sd->fields) {
+            const Type* ty = f.ty.get();
+            if (!ty) return false;
+            std::string h, m;
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side";
+            const bool real = f.name == "far" || f.name == "u" || f.name == "v";
+            const bool vec = f.name == "at" || f.name == "out";
+            if (!whole && !real && !vec) return false;
+            if (vec) {
+                if (ty->struct_name != "vec3") return false;
+                h = f.name == "at" ? "e_from + e_dir * h.t + n * 0.002" : "n";
+                m = f.name == "at" ? "e_from" : "vec3(0.0, 1.0, 0.0)";
+            } else {
+                if (!ty->struct_name.empty() || ty->is_slice || ty->array_len > 0) return false;
+                const bool isf = ty->prim == Prim::F32;
+                const bool isi = ty->is_int() && !is_uns(ty), isu = is_uns(ty);
+                if (real != isf || (whole && !isi && !isu)) return false;
+                const std::string cast = isu ? "uint" : "";
+                std::string he, me;
+                if (f.name == "id") { he = "h.id & 255"; me = "0"; }
+                else if (f.name == "x") { he = "h.c.x"; me = "0"; }
+                else if (f.name == "y") { he = "h.c.y"; me = "0"; }
+                else if (f.name == "z") { he = "h.c.z"; me = "0"; }
+                else if (f.name == "side") { he = "h.side"; me = "0"; }
+                else if (f.name == "far") { he = "h.t"; me = "e_reach"; }
+                else if (f.name == "u") { he = "h.u"; me = "0.0"; }
+                else { he = "h.v"; me = "0.0"; }
+                h = isu ? "uint(" + he + ")" : he;
+                m = isu ? "uint(" + me + ")" : me;
+            }
+            hit += std::string(hit.empty() ? "" : ", ") + h;
+            miss += std::string(miss.empty() ? "" : ", ") + m;
+        }
+        const std::string st = glsl_struct(rt.struct_name, fn.loc);
+        body = "  e_vdir = e_dir;                                     // the paint and the depth of this hit read the direction of the last walk\n"
+               "  vec3 e_g = abs(e_from) + abs(e_dir); float e_rc = min(e_reach, 1.0e5); ivec2 e_p = ivec2(floor(e_from.xz));\n"
+               "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
+               "  VHit h; e_vox_go(e_from, e_dir, e_rc, h);\n"
+               "  if (h.id == 0) return " + st + "(" + miss + ");\n"
+               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else n.z = e_dir.z >= 0.0 ? -1.0 : 1.0;\n"
+               "  return " + st + "(" + hit + ");\n";
+        return true;
+    }
+
     // ---- functions ----
     std::string emit_fn(const FuncDecl& fn) {
         const std::string nm = "e_" + sanitize(fn.name);
@@ -284,6 +610,25 @@ private:
             scopes_.back().insert(p.name);
         }
         s += ") {\n";
+        std::string special;
+        if (special_vox(fn, rt, special)) {   // the library's walk and clear, written straight in GLSL (see special_vox)
+            add_cost(12000);
+            out_.uses_vox = true;
+            if (fn.name == "vox_clear") s = "";   // the prelude's e_vox_clear(vec3, vec3, float) is the function
+            else s += special + "}\n";
+            FnState st;
+            st.fn = &fn;
+            st.glsl = std::move(s);
+            st.cost = cost_;
+            st.done = true;
+            fns_[fn.slot] = std::move(st);
+            order_.push_back(fn.slot);
+            stack_.pop_back();
+            cur_ = saved_cur;
+            cost_ = saved_cost;
+            scopes_ = std::move(saved_scopes);
+            return nm;
+        }
         const bool is_root = &fn == root_;
         if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
@@ -327,6 +672,7 @@ private:
 
     static bool leaves(const Expr* e) {
         if (!e) return false;
+        if (auto* c = dynamic_cast<const CastExpr*>(e)) return leaves(c->operand.get());   // sema wraps `-1` in a cast to the result's type
         if (auto* i = dynamic_cast<const IntLit*>(e)) return i->v < 0;
         if (auto* u = dynamic_cast<const UnaryExpr*>(e)) return u->op == UnaryExpr::Op::Neg && dynamic_cast<const IntLit*>(u->operand.get());
         if (auto* t = dynamic_cast<const TernaryExpr*>(e)) return leaves(t->then_e.get()) || leaves(t->else_e.get());
@@ -677,6 +1023,25 @@ private:
         }
         if (!g->ty || g->ty->is_slice || g->ty->array_len > 0)
             fail(x.loc, "`" + x.name + "` is an array: read it with `" + x.name + "[i]` (an array of `u8`) or mark it @grid and read `" + x.name + "[x, y]`");
+        // a `const` with a number for its value is that number in the text, not a uniform: the compiler of the GPU folds it, and a cart's tuning values
+        // cost nothing to read (the chip's registers were what the uniforms cost)
+        if (g->is_const && g->init) {
+            const Expr* e = g->init.get();
+            bool neg = false;
+            if (auto* u = dynamic_cast<const UnaryExpr*>(e)) if (u->op == UnaryExpr::Op::Neg) { neg = true; e = u->operand.get(); }
+            if (g->ty->prim == Prim::F32) {
+                double v;
+                bool have_v = false;
+                if (auto* f = dynamic_cast<const FloatLit*>(e)) { v = f->v; have_v = true; }
+                else if (auto* i = dynamic_cast<const IntLit*>(e)) { v = double(i->v); have_v = true; }
+                if (have_v) { v = neg ? -v : v; const std::string t = fmt_float(v); return neg || v < 0 ? "(" + t + ")" : t; }
+            } else if (g->ty->is_int() && !g->ty->is_uint()) {
+                if (auto* i = dynamic_cast<const IntLit*>(e)) {
+                    const int64_t v = neg ? -i->v : i->v;
+                    if (v >= INT32_MIN && v <= INT32_MAX) return v < 0 ? "(" + std::to_string(v) + ")" : std::to_string(v);
+                }
+            }
+        }
         ShaderUniform u;
         u.key = key;
         u.glsl_name = "e_" + sanitize(key);
@@ -819,6 +1184,7 @@ private:
             const FuncDecl* f = find_slot(c.script_slot);
             if (!f) fail(c.loc, "`" + c.name + "` is not a function a shader can call");
             // a helper is shader code too: its own checks apply
+            if (f->name == "deep") { out_.uses_deep = true; out_.uses_lit = true; }
             const std::string nm = emit_fn(*f);
             std::string s = nm + "(";
             int64_t args_cost = 0;
@@ -840,6 +1206,7 @@ private:
         }
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;
+        if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         auto it = native_map().find(bn);
         if (it == native_map().end()) {
             if (is_draw_native(shown))

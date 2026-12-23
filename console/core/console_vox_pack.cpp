@@ -234,6 +234,7 @@ int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units) {
                     *units += u;
                 } else {
                     S.cells[(int64_t(x) * S.sz + z) * S.sy + y] = blk == 0 ? uint8_t(0x80) : uint8_t(blk);
+                    touch_idx((int64_t(x) * S.sz + z) * S.sy + y);
                     note_change(x, y, z);
                 }
             }

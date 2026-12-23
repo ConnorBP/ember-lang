@@ -11,6 +11,19 @@ inline int emit_of(int id) { return (mut().blk[id].flags >> kFlagEmitShift) & 15
 inline bool liquid_id(int id) { return (mut().blk[id].flags & kFlagLiquid) != 0; }
 inline int64_t cell_index(int64_t x, int64_t y, int64_t z) { return (x * mut().sz + z) * mut().sy + y; }
 
+// ---- changes for the GPU (console_vox_gpu.cpp) ----
+// Every writer of a cell calls touch_*: a 2,048 byte row of the cell array (one texture row) gets the current stamp. The stamp of a
+// sync point is handed out by gpu_plan() and then raised, so a row is "changed since" a copy when its stamp is above that copy's.
+extern uint32_t g_row_stamp[2048];
+extern uint32_t g_stamp;
+extern bool g_world_moved;   // some cell changed since the last look at the highest block
+extern bool g_heights_dirty;   // some cell changed since heights_sync() (the map of heights, console_vox_gpu.cpp)
+inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 2047] = g_stamp; g_world_moved = true; g_heights_dirty = true; }
+inline void touch_ptr(const uint8_t* p) { touch_idx(p - mut().cells); }
+void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
+void touch_all();                         // a new world, a load: every row
+void look_changed();                      // a texture or a block look changed
+
 // ---- light (console_vox_light.cpp) ----
 void light_new_world();                        // everything is sky, the world needs a relight
 void light_restart();                          // cells were written without repair: relight everything

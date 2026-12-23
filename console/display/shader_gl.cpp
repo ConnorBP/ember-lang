@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; }
 namespace ember::display {
 
 using namespace gl;
@@ -19,27 +20,40 @@ const char kVS[] =
 const char kResolveFS[] =
     "#version 300 es\n"
     "precision highp float;\nprecision highp int;\n"
-    "uniform sampler2D u_fb, u_lp, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
-    "uniform int u_plane, u_chan;\n"
+    "uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
+    "uniform int u_plane, u_chan, u_away;\n"
     "out vec4 o;\n"
+    "vec4 fetch_e(int j, ivec2 c) {\n"
+    "  vec4 e = vec4(0.0, 1.0, 1.0, 1.0);\n"
+    "  if (j == 0) e = texelFetch(u_e0, c, 0);\n"
+    "  else if (j == 1) e = texelFetch(u_e1, c, 0);\n"
+    "  else if (j == 2) e = texelFetch(u_e2, c, 0);\n"
+    "  else if (j == 3) e = texelFetch(u_e3, c, 0);\n"
+    "  else if (j == 4) e = texelFetch(u_e4, c, 0);\n"
+    "  else if (j == 5) e = texelFetch(u_e5, c, 0);\n"
+    "  else if (j == 6) e = texelFetch(u_e6, c, 0);\n"
+    "  else if (j == 7) e = texelFetch(u_e7, c, 0);\n"
+    "  return e;\n"
+    "}\n"
     "void main() {\n"
     "  ivec2 c = ivec2(gl_FragCoord.xy);\n"
     "  int f = int(texelFetch(u_fb, c, 0).r * 255.0 + 0.5);\n"
     "  float idx = 0.0, lvl = 255.0;\n"
+    "  if (f < 16 && u_away != 0) {\n"   // a sprite over a shader's land: it shows where it is nearer than the land (deep())
+    "    int h = int(texelFetch(u_hu, c, 0).r * 255.0 + 0.5);\n"
+    "    if (h >= 16) {\n"
+    "      vec4 e = fetch_e(h - 16, c);\n"
+    "      vec4 z = texelFetch(u_dz, c, 0);\n"
+    "      int sd = int(e.b * 255.0 + 0.5) + 256 * int(e.a * 255.0 + 0.5);\n"
+    "      int sp = int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5);\n"
+    "      if (sp >= sd) f = h;\n"
+    "    }\n"
+    "  }\n"
     "  if (f < 16) {\n"
     "    idx = float(f);\n"
     "    if (u_plane != 0) lvl = floor(texelFetch(u_lp, c, 0).r * 255.0 + 0.5);\n"
     "  } else {\n"
-    "    int j = f - 16;\n"
-    "    vec4 e = vec4(0.0, 1.0, 0.0, 1.0);\n"
-    "    if (j == 0) e = texelFetch(u_e0, c, 0);\n"
-    "    else if (j == 1) e = texelFetch(u_e1, c, 0);\n"
-    "    else if (j == 2) e = texelFetch(u_e2, c, 0);\n"
-    "    else if (j == 3) e = texelFetch(u_e3, c, 0);\n"
-    "    else if (j == 4) e = texelFetch(u_e4, c, 0);\n"
-    "    else if (j == 5) e = texelFetch(u_e5, c, 0);\n"
-    "    else if (j == 6) e = texelFetch(u_e6, c, 0);\n"
-    "    else if (j == 7) e = texelFetch(u_e7, c, 0);\n"
+    "    vec4 e = fetch_e(f - 16, c);\n"
     "    idx = floor(e.r * 255.0 + 0.5);\n"
     "    lvl = floor(e.g * 255.0 + 0.5);\n"
     "  }\n"
@@ -57,7 +71,7 @@ const char kFixupFS[] =
     "void main() {\n"
     "  ivec2 c = ivec2(gl_FragCoord.xy);\n"
     "  vec4 p = texelFetch(u_p, c, 0), s = texelFetch(u_s, c, 0);\n"
-    "  o = p.b > 0.5 ? vec4(s.r, s.g, 0.0, 1.0) : vec4(p.r, p.g, 0.0, 1.0);\n"
+    "  o = p.r * 255.0 > 15.5 ? vec4(s.r, s.g, 1.0, 1.0) : p;\n"
     "}\n";
 }  // namespace
 
@@ -162,6 +176,9 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   resolve_.u_lp = U(resolve_.id, "u_lp");
   resolve_.u_plane = U(resolve_.id, "u_plane");
   resolve_.u_chan = U(resolve_.id, "u_chan");
+  resolve_.u_hu = U(resolve_.id, "u_hu");
+  resolve_.u_dz = U(resolve_.id, "u_dz");
+  resolve_.u_away = U(resolve_.id, "u_away");
   for (int i = 0; i < kMaxCalls; ++i) resolve_.u_e[i] = U(resolve_.id, (std::string("u_e") + std::to_string(i)).c_str());
   fixup_.u_p = U(fixup_.id, "u_p");
   fixup_.u_s = U(fixup_.id, "u_s");
@@ -173,6 +190,8 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   t_lp_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_sfb_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_hu_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_dz_ = make_tex(kW, kH, kLumAlpha, nullptr);
   bool ok = true;
   for (Target& t : e_) ok = make_target(t) && ok;
   ok = make_target(p_tmp_) && ok;
@@ -189,7 +208,6 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
 }
 
 // GL ES 3.0 enums the lite table does not name.
-namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94; constexpr int kRow = 2048; }
 
 void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   ArrTex& a = arrays_[id];
@@ -240,6 +258,142 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   }
 }
 
+// The map of heights of one copy: every texel 0, 0, 255, 0 (outside the world: no block, nothing hangs), until its rows arrive.
+void ShaderGl::make_map(int copy) {
+  static const std::vector<uint8_t> blank = [] { std::vector<uint8_t> v(size_t(kMapW) * kMapH * 4, 0); for (size_t i = 2; i < v.size(); i += 4) v[i] = 255; return v; }();
+  for (int k = 0; k < 1; ++k) {
+    unsigned& t = map_tex_[copy];
+    if (t) g_.DeleteTextures(1, &t);
+    t = 0;
+    g_.ActiveTexture(TEXTURE0 + 10);
+    g_.GenTextures(1, &t);
+    g_.BindTexture(TEXTURE_2D, t);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, blank.data());
+  }
+}
+
+void ShaderGl::vox_frame(const VoxFrame& f) {
+  if (!ready_) return;
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  auto set_params = [&]() {
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+  };
+  for (int i = 0; i < f.n_ops; ++i) {
+    const VoxOp& o = f.ops[i];
+    if (o.copy < 0 || o.copy > 2) continue;
+    if (o.kind == 0) {
+      if (vox_tex_[o.copy]) g_.DeleteTextures(1, &vox_tex_[o.copy]);
+      vox_tex_[o.copy] = 0;
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &vox_tex_[o.copy]);
+      g_.BindTexture(TEXTURE_2D, vox_tex_[o.copy]);
+      set_params();
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, o.rows, 0, kRedInteger, UNSIGNED_BYTE, nullptr);
+      vox_rows_[o.copy] = o.rows;
+      make_map(o.copy);
+    } else if (o.kind == 2) {
+      if (f.heights && map_tex_[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= kMapH) {
+        const uint8_t* src = f.heights + size_t(o.row) * kMapW * 4;
+        g_.ActiveTexture(TEXTURE0 + 10);
+        g_.BindTexture(TEXTURE_2D, map_tex_[o.copy]);
+        g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRGBAInteger, UNSIGNED_BYTE, src);
+        ++vox_calls_;
+        vox_bytes_ += (long long)o.rows * kMapW * 4;
+      }
+    } else if (o.kind == 1 && f.cells && vox_tex_[o.copy] && o.row >= 0 && o.row + o.rows <= vox_rows_[o.copy]) {
+      bind(10, vox_tex_[o.copy]);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kRow, o.rows, kRedInteger, UNSIGNED_BYTE, f.cells + size_t(o.row) * kRow);
+      ++vox_calls_;
+      vox_bytes_ += (long long)o.rows * kRow;
+    }
+  }
+  if (f.look && f.look_ver != look_ver_) {
+    if (!look_tex_) {
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &look_tex_);
+      g_.BindTexture(TEXTURE_2D, look_tex_);
+      set_params();
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, 176, 0, kRedInteger, UNSIGNED_BYTE, f.look);
+    } else {
+      bind(10, look_tex_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, 176, kRedInteger, UNSIGNED_BYTE, f.look);
+    }
+    look_ver_ = f.look_ver;
+  }
+  if (!blank_tex_) {   // what a shader sees while no copy of the world is complete: no blocks
+    static const uint8_t zero[2048] = {};
+    g_.ActiveTexture(TEXTURE0 + 10);
+    g_.GenTextures(1, &blank_tex_);
+    g_.BindTexture(TEXTURE_2D, blank_tex_);
+    set_params();
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, 1, 0, kRedInteger, UNSIGNED_BYTE, zero);
+  }
+  if (!blank_map_) {   // what a shader sees of the map while no copy is complete
+    for (int k = 0; k < 1; ++k) {
+      unsigned& t = blank_map_;
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &t);
+      g_.BindTexture(TEXTURE_2D, t);
+      set_params();
+      static const std::vector<uint8_t> bm = [] { std::vector<uint8_t> v(size_t(kMapW) * kMapH * 4, 0); for (size_t i = 2; i < v.size(); i += 4) v[i] = 255; return v; }();
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, bm.data());
+    }
+  }
+  vox_display_ = (f.display >= 0 && f.display <= 2 && vox_tex_[f.display] && map_tex_[f.display]) ? f.display : -1;
+  for (int i = 0; i < 4; ++i) vox_dims_[i] = vox_display_ >= 0 ? f.dims[i] : 0;
+}
+
+bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
+  out.clear();
+  if (!ready_ || copy < 0 || copy > 2 || !vox_tex_[copy] || vox_rows_[copy] <= 0) return false;
+  // an integer colour buffer is read as RGBA_INTEGER / UNSIGNED_INT, a few rows at a time
+  unsigned fbo = 0;
+  g_.GenFramebuffers(1, &fbo);
+  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, vox_tex_[copy], 0);
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  out.resize(size_t(kRow) * size_t(vox_rows_[copy]));
+  std::vector<uint32_t> px(size_t(kRow) * 16 * 4);
+  bool ok = true;
+  for (int r = 0; r < vox_rows_[copy] && ok; r += 16) {
+    const int n = std::min(16, vox_rows_[copy] - r);
+    g_.ReadPixels(0, r, kRow, n, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
+    ok = g_.GetError() == NO_ERROR_;
+    for (int i = 0; ok && i < kRow * n; ++i) out[size_t(r) * kRow + size_t(i)] = uint8_t(px[size_t(i) * 4]);
+  }
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.DeleteFramebuffers(1, &fbo);
+  if (!ok) { out.clear(); return false; }
+  return true;
+}
+
+bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
+  out.clear();
+  const unsigned tex = copy >= 0 && copy <= 2 ? map_tex_[copy] : 0;
+  if (!ready_ || !tex) return false;
+  unsigned fbo = 0;
+  g_.GenFramebuffers(1, &fbo);
+  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  std::vector<uint32_t> px(size_t(kMapW) * kMapH * 4);
+  g_.ReadPixels(0, 0, kMapW, kMapH, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
+  const bool ok = g_.GetError() == NO_ERROR_;
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.DeleteFramebuffers(1, &fbo);
+  if (!ok) return false;
+  out.resize(px.size());
+  for (size_t i = 0; i < px.size(); ++i) out[i] = uint8_t(px[i]);
+  return true;
+}
+
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
@@ -255,9 +409,17 @@ void ShaderGl::free_all() {
   };
   for (auto& kv : arrays_) for (unsigned& t : kv.second.tex) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   arrays_.clear();
+  for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (int& r : vox_rows_) r = 0;
+  look_ver_ = -1; vox_display_ = -1;
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
-  for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  if (f_fbo_) { g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0; }
+  if (f_cells_.tex) { g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0; }
+  fuse_failed_ = false; pend_valid_ = false;
+  for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_, &t_hu_, &t_dz_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   if (quad_) { g_.DeleteBuffers(1, &quad_); quad_ = 0; }
   if (resolve_.id) g_.DeleteProgram(resolve_.id);
   if (fixup_.id) g_.DeleteProgram(fixup_.id);
@@ -287,6 +449,14 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   for (const std::string& n : names) p.locs.push_back(U(n.c_str()));
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
+  p.u_vox = U("u_vox");
+  p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
+  p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
+  p.u_vh = U("u_vh");
+  p.u_vlook = U("u_vlook");
+  p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
+  if (p.u_vox >= 0)
+    for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
   progs_.push_back(std::move(p));
   const int id = int(progs_.size()) - 1;
   by_hash_[hash] = id;
@@ -295,7 +465,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
 
 // One merge: the cart's framebuffer (or a snapshot of it) with the effective pictures of the first n_valid calls, into dst.
 // chan 0 writes the colour index in red, 1 the light in red, 2 both in red and green.
-void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst) {
+void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away) {
   (void)n_valid;
   g_.UseProgram(resolve_.id);
   bind(0, fb == nullptr ? t_fb_ : t_fb_);
@@ -308,9 +478,45 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   }
   g_.Uniform1i(resolve_.u_plane, plane ? 1 : 0);
   g_.Uniform1i(resolve_.u_chan, chan);
+  const bool use_away = away && away_hu_ && away_dz_;
+  g_.Uniform1i(resolve_.u_away, use_away ? 1 : 0);
+  bind(10, t_hu_);
+  g_.Uniform1i(resolve_.u_hu, 10);
+  bind(11, t_dz_);
+  g_.Uniform1i(resolve_.u_dz, 11);
   into(dst, 0, 0, kW, kH);
   g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
   (void)lp;
+}
+
+// The program, its uniforms and the textures of the world, the arrays and the camera for one call (the arrays are uploaded before).
+void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
+  g_.UseProgram(pr.id);
+  g_.Uniform4f(pr.u_view, (float)c.cam_x, (float)c.cam_y, (float)c.frame, (float)c.dl);
+  g_.Uniform1i(pr.u_pal0, c.pal0);
+  g_.Uniform1i(pr.u_pal1, c.pal1);
+  for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a) {
+    if (pr.aloc[size_t(a)] < 0 || !c.arr_data[a]) continue;
+    { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
+    g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
+  }
+  if (pr.u_vox >= 0) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
+    bind(8, vox_display_ >= 0 ? vox_tex_[vox_display_] : blank_tex_);
+    g_.Uniform1i(pr.u_vox, 8);
+    bind(9, look_tex_);
+    if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
+    if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
+    for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
+    if (c.vcam)
+      for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
+  }
+  const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
+  for (int i = 0; i < n; ++i) {
+    if (pr.locs[size_t(i)] < 0) continue;
+    uint32_t v = c.uniforms[i];
+    if (pr.kinds[size_t(i)] == 0) { float f; std::memcpy(&f, &v, 4); g_.Uniform1f(pr.locs[size_t(i)], f); }
+    else g_.Uniform1i(pr.locs[size_t(i)], (GLint)(int32_t)v);
+  }
 }
 
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
@@ -324,6 +530,35 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   g_.EnableVertexAttribArray(0);
   g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
   g_.ClearColor(0, 0, 0, 1);
+
+  pend_valid_ = false;
+  if (n_calls == 1 && draw_buffers_ && calls[0].fuse_ok && !calls[0].snap_fb && calls[0].prog >= 0 && size_t(calls[0].prog) < progs_.size() &&
+      progs_[size_t(calls[0].prog)].u_fuse >= 0 && calls[0].x0 == 0 && calls[0].y0 == 0 && calls[0].x1 == kW && calls[0].y1 == kH && make_fused_target()) {
+    // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
+    const CallDesc& c = calls[0];
+    const Prog& pr = progs_[size_t(c.prog)];
+    for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
+      if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
+    bind(0, t_fb_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
+    pend_plane_ = plane && lp;
+    if (pend_plane_) {
+      bind(1, t_lp_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
+    }
+    pend_away_ = away_hu_ && away_dz_;
+    if (pend_away_) {
+      bind(2, t_hu_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
+      bind(3, t_dz_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+    }
+    pend_ = c;
+    pend_valid_ = true;
+    const unsigned e = g_.GetError();
+    if (e != NO_ERROR_) { char b[64]; std::snprintf(b, sizeof b, "GL error 0x%x while preparing the fused pass", e); err = b; pend_valid_ = false; return false; }
+    return true;
+  }
 
   for (int j = 0; j < n_calls; ++j) {
     const CallDesc& c = calls[j];
@@ -340,26 +575,13 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
       }
       resolve(c.snap_fb, c.snap_lp, c.plane && c.snap_lp, j, 2, s_);
     }
-    g_.UseProgram(pr.id);
-    g_.Uniform4f(pr.u_view, (float)c.cam_x, (float)c.cam_y, (float)c.frame, (float)c.dl);
-    g_.Uniform1i(pr.u_pal0, c.pal0);
-    g_.Uniform1i(pr.u_pal1, c.pal1);
+    for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
+      if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
+    set_call_state(pr, c);
+    if (pr.u_fuse >= 0) g_.Uniform1i(pr.u_fuse, 0);   // today's output (a program of the fused main draws like the old one with this)
     if (pr.u_pic >= 0) {
       bind(0, s_.tex);
       g_.Uniform1i(pr.u_pic, 0);
-    }
-    for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a) {
-      if (pr.aloc[size_t(a)] < 0 || !c.arr_data[a]) continue;
-      upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
-      { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
-      g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
-    }
-    const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
-    for (int i = 0; i < n; ++i) {
-      if (pr.locs[size_t(i)] < 0) continue;
-      uint32_t v = c.uniforms[i];
-      if (pr.kinds[size_t(i)] == 0) { float f; std::memcpy(&f, &v, 4); g_.Uniform1f(pr.locs[size_t(i)], f); }
-      else g_.Uniform1i(pr.locs[size_t(i)], (GLint)(int32_t)v);
     }
     const int w = c.x1 - c.x0, h = c.y1 - c.y0;
     if (w <= 0 || h <= 0) continue;
@@ -382,8 +604,14 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     bind(1, t_lp_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
   }
-  resolve(fb, lp, plane && lp, n_calls, 0, o_idx_);
-  resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_);
+  if (away_hu_ && away_dz_) {
+    bind(10, t_hu_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
+    bind(11, t_dz_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+  }
+  resolve(fb, lp, plane && lp, n_calls, 0, o_idx_, true);
+  resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_, true);
   g_.BindFramebuffer(FRAMEBUFFER, 0);
   const unsigned e = g_.GetError();
   if (e != NO_ERROR_) {
@@ -393,6 +621,59 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     return false;
   }
   return true;
+}
+
+// The fused pass's target: three attachments, made once (false: the context cannot, the frame is drawn as before).
+bool ShaderGl::make_fused_target() {
+  if (f_fbo_) return true;
+  if (fuse_failed_) return false;
+  f_cells_.tex = make_tex(kW, kH, RGBA, nullptr);
+  g_.GenFramebuffers(1, &f_fbo_);
+  g_.BindFramebuffer(FRAMEBUFFER, f_fbo_);
+  g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE0 /* COLOR_ATTACHMENT0 */, TEXTURE_2D, f_cells_.tex, 0);
+  g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE1, TEXTURE_2D, o_idx_.tex, 0);
+  g_.FramebufferTexture2D(FRAMEBUFFER, 0x8CE2, TEXTURE_2D, o_lvl_.tex, 0);
+  const unsigned bufs[3] = {0x8CE0, 0x8CE1, 0x8CE2};
+  draw_buffers_(3, bufs);
+  const bool ok = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE && g_.GetError() == NO_ERROR_;
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  if (!ok) {
+    fuse_failed_ = true;
+    g_.DeleteFramebuffers(1, &f_fbo_); f_fbo_ = 0;
+    g_.DeleteTextures(1, &f_cells_.tex); f_cells_.tex = 0;
+  }
+  return ok;
+}
+
+unsigned ShaderGl::draw_fused(unsigned lut_tex, double level) {
+  if (!pend_valid_ || !ready_ || !f_fbo_ || !lut_tex) { pend_valid_ = false; return 0; }
+  pend_valid_ = false;
+  const CallDesc& c = pend_;
+  const Prog& pr = progs_[size_t(c.prog)];
+  g_.GetError();
+  for (unsigned cap : {DITHER, BLEND, DEPTH_TEST, SCISSOR_TEST, CULL_FACE}) g_.Disable(cap);
+  g_.BindBuffer(ARRAY_BUFFER, quad_);
+  g_.EnableVertexAttribArray(0);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 0, nullptr);
+  g_.ClearColor(0, 0, 0, 1);
+  set_call_state(pr, c);
+  bind(0, t_fb_);  g_.Uniform1i(pr.u_fb, 0);
+  bind(1, t_lp_);  if (pr.u_lp >= 0) g_.Uniform1i(pr.u_lp, 1);
+  bind(2, t_hu_);  if (pr.u_hu >= 0) g_.Uniform1i(pr.u_hu, 2);
+  bind(3, t_dz_);  if (pr.u_dz >= 0) g_.Uniform1i(pr.u_dz, 3);
+  bind(4, lut_tex); if (pr.u_lut >= 0) g_.Uniform1i(pr.u_lut, 4);
+  g_.Uniform1i(pr.u_fuse, 1);
+  if (pr.u_plane >= 0) g_.Uniform1i(pr.u_plane, pend_plane_ ? 1 : 0);
+  if (pr.u_away >= 0) g_.Uniform1i(pr.u_away, pend_away_ ? 1 : 0);
+  if (pr.u_level >= 0) g_.Uniform1f(pr.u_level, (float)level);
+  g_.BindFramebuffer(FRAMEBUFFER, f_fbo_);
+  g_.Viewport(0, 0, kW, kH);
+  g_.Clear(COLOR_BUFFER_BIT);
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  if (g_.GetError() != NO_ERROR_) return 0;
+  ++fused_frames_;
+  return f_cells_.tex;
 }
 
 bool ShaderGl::read_back(uint8_t* idx, uint8_t* lvl) {

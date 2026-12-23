@@ -181,7 +181,7 @@ fn bag_tabs() {
     color(g_bag == 1 ? C_ACCENT : C_DIM);
     cursor(54, 5); text("MAKE");
     color(C_DIM);
-    cursor(88, 5); text("L1 R1 PAGE");
+    cursor(88, 5); text(kb() ? "Q E PAGE" : "L1 R1 PAGE");
     color(C_LINE);
     rect(2, 13, 156, 1);
 }
@@ -225,7 +225,7 @@ fn draw_bag_satchel() {
     if (n > 0) { color(C_TEXT); cursor(6, iy); item_name(id); color(C_DIM); cursor(6, iy + 8); item_use(id); }
     color(C_DIM);
     cursor(6, 118);
-    if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
+    if (kb()) { text("Z LIFT PUT  C SPLIT  V SEND  X BACK"); } else if (g_stk != 0) { text("A LIFT PUT  X SPLIT  Y SEND  B BACK"); } else { text("A LIFT PUT  SELECT+A SPLIT  B BACK"); }
 }
 // what a recipe needs, with what you have
 fn draw_need(r: i64, x: i64, y: i64) {

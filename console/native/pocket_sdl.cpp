@@ -776,7 +776,32 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
+    int vox_budget = 512 * 1024;           // bytes of the block world a frame may send to the GPU (the planner in the core spreads a big change over frames)
+    if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
+    // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
+    static const bool draw_trace = std::getenv("EMBER_DRAW_TRACE") != nullptr;
+    struct DrawTrace { double tick = 0, tick_max = 0, frame_max = 0, vox_max = 0, render_max = 0; int ticks = 0; double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
+    auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
+    // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
+    auto vox_gpu_frame = [&]() {
+        if (!ec_vox_info(0)) return;
+        const double tv0 = draw_trace ? tnow() : 0.0;
+        const int nops = ec_vox_plan(vox_budget);
+        if (draw_trace) { dtr.up_calls += ec_vox_stat(0); dtr.up_bytes += ec_vox_stat(1); }
+        std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+        for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+        ember::display::ShaderGl::VoxFrame vf;
+        vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
+        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+        for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
+        vf.dims[3] = ec_vox_info(4);
+        glp.sg.vox_frame(vf);
+        if (draw_trace) dtr.vox += tnow() - tv0;
+    };
+    if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
+        const double tf0 = draw_trace ? tnow() : 0.0;
+        glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
@@ -819,11 +844,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.plane = ec_shade_info(i, 9) != 0; c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+            c.fuse_ok = (ec_shader_info(k, 1) & 3) == 0 && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
             c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }
         const bool plane = d && d[2];
+        bool uses_vox = false;
+        for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
+        if (uses_vox) vox_gpu_frame();
+        for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
+        glp.sg.set_away(ec_away_hu(), ec_away_dist());
+        const double tr0 = draw_trace ? tnow() : 0.0;
+        if (draw_trace) dtr.pre += tr0 - tf0;
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
+        if (draw_trace) dtr.render += tnow() - tr0;
         if (!err.empty()) {
             std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());
             shade_off = true;
@@ -840,14 +874,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // a third of the frame (plasma 39 fps with it, 2026-12-22). Without Calm the model gets the core's raw picture, which it only
         // compares to see that something changed; the display draws the shader textures set above.
         static const bool readback = std::getenv("EMBER_SHADER_READBACK") != nullptr;   // the old behaviour, to measure against
+        const double tp0 = draw_trace ? tnow() : 0.0;
         if (opt.calm || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
-            model.invalidate();
+            model.mark_dirty();
             model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
         } else {
-            model.invalidate();
-            model.draw(ec_framebuffer(), d ? int(d[1]) : 100, plane ? ec_light_plane() : nullptr);
+            model.mark_dirty();   // not invalidate(): that draws the display's passes at once, and draw() below draws them again
+            const uint8_t* fbq = ec_framebuffer();
+            const uint8_t* lpq = plane ? ec_light_plane() : nullptr;
+            const double tp1 = draw_trace ? tnow() : 0.0;
+            model.draw(fbq, d ? int(d[1]) : 100, lpq);
+            if (draw_trace) { dtr.fbp += tp1 - tp0; dtr.mdraw += tnow() - tp1; }
         }
+        if (draw_trace) dtr.post += tnow() - tp0;
         return true;
     };
     // The flat presenter's pixels. Calm off: today's bytes. Calm on: the model's shown level and flash gain through its LUT
@@ -1189,7 +1229,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
             const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
             ec_set_pad_caps(input.pad_caps());
+            const double tk0 = draw_trace ? tnow() : 0.0;
             const int trc = ec_tick_ex(cart_buttons & 0xFFFFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            if (draw_trace) { const double tk = tnow() - tk0; dtr.tick += tk; dtr.tick_max = std::max(dtr.tick_max, tk); ++dtr.ticks; }
             ember::linux_save::blob_host().poll();
             if (perf_on) { perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1)); perf.add_vox(ec_stat(18) / 1000.0); }
             flush_console_log(opt.quiet);
@@ -1335,9 +1377,33 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         sync_palette();
         {
             const uint8_t* d = ec_display();
-            if (!(use_gl && shade_gpu_frame(d))) {
+            const double ts0 = draw_trace ? tnow() : 0.0;
+            const bool shaded = use_gl && shade_gpu_frame(d);
+            const double ts1 = draw_trace ? tnow() : 0.0;
+            if (!shaded) {
                 const uint8_t* fbp = ec_framebuffer();
                 if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+            }
+            if (draw_trace) {
+                dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
+                static double last_frame_t = 0; const double nowt = tnow();
+                if (last_frame_t > 0) dtr.frame_max = std::max(dtr.frame_max, nowt - last_frame_t);
+                last_frame_t = nowt;
+                // EMBER_DRAW_TRACE=2: a line every 15 frames, for the first 1500 frames of a cart (the dip after loading); the cart's tick, the picture's parts, the frame gap
+                static const bool fine = std::getenv("EMBER_DRAW_TRACE") && std::getenv("EMBER_DRAW_TRACE")[0] == '2';
+                static int fine_frames = 0;
+                if (fine && fine_frames < 1500 && dtr.frames >= 15) {
+                    const double n = double(dtr.frames);
+                    std::fprintf(stderr, "DRAWFINE f=%d tick=%.2f/%.2f vox_frame=%.2f render=%.2f model_draw=%.2f post=%.2f gap_max=%.1f upload_calls=%.1f upload_bytes=%.0f copy_ready=%d fused=%lld\n", fine_frames + dtr.frames,
+                                 dtr.ticks ? dtr.tick / dtr.ticks : 0.0, dtr.tick_max, dtr.vox / n, dtr.render / n, dtr.model / n, dtr.post / n, dtr.frame_max, double(dtr.up_calls) / n, double(dtr.up_bytes) / n, ec_vox_info(0) ? ec_vox_info(8) : -1, glp.sg.fused_frames());
+                    fine_frames += dtr.frames;
+                    dtr = DrawTrace();
+                }
+                if (dtr.frames >= 120) {
+                    const double n = double(dtr.frames);
+                    std::fprintf(stderr, "DRAWTRACE tick=%.2f/%.2f gap_max=%.1f shade_frame=%.2f (pre=%.2f vox_frame=%.2f render=%.2f post=%.2f [ec_framebuffer=%.2f model.draw=%.2f]) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame fused=%lld\n", dtr.ticks ? dtr.tick / dtr.ticks : 0.0, dtr.tick_max, dtr.frame_max, dtr.shade / n, dtr.pre / n, dtr.vox / n, dtr.render / n, dtr.post / n, dtr.fbp / n, dtr.mdraw / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n, glp.sg.fused_frames());
+                    dtr = DrawTrace();
+                }
             }
         }
         bool present_now = msink.drew || border_changed || relaid || exposed;

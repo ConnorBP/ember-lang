@@ -21,6 +21,8 @@ global g_nb: i64[400];
 // or one of the buttons 8..13 has been seen; otherwise D-PAD. Known from the first frame. ----
 global g_stk: i64 = 0;
 global g_caps: i64 = 0;         // pad_caps() of this tick
+// the player has a keyboard and no stick pad: the hints name keys (W A S D walk, arrows look, Space jump, F mine, R place, Q E choose, C X, V Y, G sprint, H level, Shift SELECT, Enter START)
+fn kb() -> bool { return g_stk != 0 && (g_caps & 3) == 0 && (g_caps & 128) != 0; }
 global g_sel_down: i64 = 0;     // SELECT is held
 global g_sel_used: i64 = 0;     // another button was used while SELECT was held
 global g_prev_sel: i64 = 0;
@@ -97,7 +99,8 @@ global g_set_look: i64 = 3;     // 1..5 look speed
 global g_set_inv: i64 = 0;      // 1 = up looks down
 global g_set_dz: i64 = 0;       // 0..3 extra dead zone
 global g_set_fov: i64 = 0;      // 0 normal (70), 1 narrow (55), 2 wide (85)
-global g_set_view: i64 = 1;     // 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks
+global g_set_view: i64 = 1;     // CPU renderer: 0 NEAR 16, 1 NORMAL 20, 2 FAR 24 blocks; the shaders (gpu.ember): 0 NEAR 24, 1 FAR 40, 2 FARTHEST 56
+global g_set_light: i64 = 0;    // 0 FULL, 1 PLAIN: the light of the shader renderer (gpu.ember)
 global g_set_diff: i64 = 1;     // 0 QUIET, 1 NORMAL, 2 HARSH: what a new world starts with
 global g_set_hints: i64 = 1;    // 1 = help text on
 global g_set_row: i64 = 0;

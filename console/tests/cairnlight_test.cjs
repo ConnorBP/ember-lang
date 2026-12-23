@@ -875,10 +875,10 @@ function textFitCheck(src) {
     const u = rr.units;
     console.log('ok random run: ' + rr.ticks + ' ticks, no trap, pauses ' + rr.pauses + ', units a tick p50 ' + pct(u, 0.5) + ' p99 ' + pct(u, 0.99) + ' max ' + Math.max(...u));
     section('units without the view (what the cart itself costs)');
-    const noDraw = mutate(CART, '    vox_draw();\n', '    0;\n');
+    const noDraw = mutate(mutate(CART, '    vox_draw();\n', '    0;\n'), '    if (gl_on != 0) { gl_draw(); }\n', '    if (gl_on != 0) { 0; }\n');   // neither renderer
     const nd = randomRun(noDraw, Math.min(RANDOM_TICKS, 4000), 4242);
     const un = nd.units;
-    console.log('ok cart only (vox_draw stubbed): ' + nd.ticks + ' ticks, units a tick p50 ' + pct(un, 0.5) + ' p99 ' + pct(un, 0.99) + ' max ' + Math.max(...un));
+    console.log('ok cart only (vox_draw and the shaders stubbed): ' + nd.ticks + ' ticks, units a tick p50 ' + pct(un, 0.5) + ' p99 ' + pct(un, 0.99) + ' max ' + Math.max(...un));
     check(pct(un, 0.99) < 180000, 'budget: the cart without the view stays under 180,000 units at p99 (' + pct(un, 0.99) + ')');
   }
 

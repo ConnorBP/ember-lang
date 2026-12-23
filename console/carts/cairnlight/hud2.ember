@@ -68,19 +68,19 @@ fn draw_prompt() {
         let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
         if (usable(id)) {
             oname(id, 80, C_TEXT);
-            ctext(89, C_ACCENT, g_stk != 0 ? "L2 OR X: USE" : "B: USE");
+            ctext(89, C_ACCENT, kb() ? "R OR C: USE" : (g_stk != 0 ? "L2 OR X: USE" : "B: USE"));
             return;
         }
         if (mine_need(id) > 0 && g_mine_acts < 3) {
-            if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
+            if (kb()) { otext(70, 80, C_ACCENT, "F MINE"); } else if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
             return;
         }
         if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
     }
     if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
-        if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+        if (kb()) { otext(68, 80, C_ACCENT, "R PLACE"); } else if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
     } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
-        if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
+        if (kb()) { ctext(88, C_DIM, "EMPTY SLOT: Q E CHOOSE"); } else if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
     }
 }
 
@@ -113,6 +113,9 @@ fn draw_warmth() {
     }
     // breath
     if (g_breath < 600) {
+        // on a dark backing: the view under water and the rings are both blue
+        color(C_NIGHT);
+        rect(2, 108, ((g_breath + 59) / 60) * 8 + 1, 9);
         color(C_TIDE);
         for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
     }
@@ -131,6 +134,7 @@ fn draw_clock() {
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
+    color(C_NIGHT); rect(x0 - 2, 112, w + 4, 9);   // a backing: the label reads on the sky and on snow
     color(C_DIM);
     cursor(x0, 114);
     text("DAY "); num(day_index() + 1);
@@ -231,9 +235,9 @@ fn draw_pause() {
     ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
     ctext(58, C_TEXT, "START  KEEP PLAYING");
     ctext(67, C_TEXT, "A  SATCHEL AND MAKING");
-    ctext(76, C_TEXT, "SELECT  SETTINGS");
+    ctext(76, C_TEXT, kb() ? "SHIFT  SETTINGS" : "SELECT  SETTINGS");
     ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
-    ctext(94, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
+    ctext(94, C_DIM, kb() ? "G SPRINT  H LEVEL THE VIEW" : (g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT"));
     ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
 }
 fn ledger_line(y: i64, i: i64, step: i64) {
