@@ -274,14 +274,13 @@ fn gl_corner(h: Hit) -> f32 {
 
 fn gl_lit3(h: Hit) -> vec3 { return vec3(vox_glow_sky(h), vox_glow_lamp(h), gl_corner(h)); }
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
-fn far_c(d: vec3, x: f32, y: f32) -> i64 {
-    let c: i64 = fog_c(d, x, y);
+fn far_c(c: i64) -> i64 {
     if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
     if (c == C_MIST || c == C_TIDE) { return C_MIST; }
     if (gl_dusk < 0.5) { return c; }
     return c == C_SAND ? C_TIMBER : (c == C_TIMBER ? C_CINDER : (c == C_EMBER ? C_CINDER : c));
 }
-fn far_b(d: vec3) -> i64 { return fog_b(d) * (gl_wet != 0 ? 9 : 9 - (3.0 * gl_dusk) as i64) / 10; }
+fn far_b(fb: i64) -> i64 { return fb * (gl_wet != 0 ? 9 : 9 - (3.0 * gl_dusk) as i64) / 10; }
 // one step toward the fog: every colour has a paler, greyer neighbour
 fn hazed(c: i64) -> i64 {
     if (c == C_VOID || c == C_NIGHT || c == C_DUSK) { return C_SLATE; }
@@ -306,6 +305,7 @@ fn land(x: f32, y: f32) -> i64 {
     let lt: vec3 = gl_lit3(h);
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
+    let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
     let n: vec3 = h.out;
     let side: i64 = h.side;
     let t: f32 = frame() as f32 * 0.0167;
@@ -348,7 +348,7 @@ fn land(x: f32, y: f32) -> i64 {
         b = 0.075 + amb + lamp + carried + sun * 0.66 + moon + fill;
         // lamp light is warm: the colours near a light turn toward gold
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
-        if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dither(x, y)) { col = warmed(col); }
+        if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (wet) {
             // water: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
             let ax: f32 = h.at.x;
@@ -363,7 +363,7 @@ fn land(x: f32, y: f32) -> i64 {
                 if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
             }
             let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-            if (low * low > dither(x, y) + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
+            if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
         }
         b = clamp(b, 0.07, 1.0);
     }
@@ -380,10 +380,14 @@ fn land(x: f32, y: f32) -> i64 {
     // mixes two neighbouring steps, so the silhouette of a hill is never speckled with sky
     if (fogf > 0.0) {
         let u: f32 = fogf * 3.0;
-        let step: i64 = (floor(u) as i64) + (fract(u) > dither(x, y) * 0.8 + 0.1 ? 1 : 0);
-        if (step >= 3) { return deep(far_c(d, x, y), far_b(d), dep); }
-        if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fog_b(d) as f32 * 0.01); }
-        else if (step == 1) { b = b * 0.75 + 0.2 * (fog_b(d) as f32 * 0.01); }
+        let step: i64 = (floor(u) as i64) + (fract(u) > dth * 0.8 + 0.1 ? 1 : 0);
+        // the horizon's colour and brightness in this direction, worked out once
+        let fd: vec3 = normalize(vec3(d.x, 0.14, d.z));
+        let fc: i64 = sky_hue(fd, x, y);
+        let fb: i64 = sky_lvl(fd) as i64;
+        if (step >= 3) { return deep(far_c(fc), far_b(fb), dep); }
+        if (step == 2) { col = hazed(col); b = b * 0.45 + 0.45 * (fb as f32 * 0.01); }
+        else if (step == 1) { b = b * 0.75 + 0.2 * (fb as f32 * 0.01); }
     }
     return deep(col, clamp(b * 100.0, 6.0, 100.0) as i64, dep);
 }
