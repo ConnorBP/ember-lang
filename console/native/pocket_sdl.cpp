@@ -745,7 +745,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
     // EMBER_DRAW_TRACE=1: where the CPU time of a frame goes (printed once per 120 frames to stderr as DRAWTRACE, mean ms per frame)
     static const bool draw_trace = std::getenv("EMBER_DRAW_TRACE") != nullptr;
-    struct DrawTrace { double vox = 0, render = 0, shade = 0, model = 0, calls = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
+    struct DrawTrace { double vox = 0, render = 0, shade = 0, model = 0, calls = 0, pre = 0, post = 0, mdraw = 0, fbp = 0; long up_calls = 0, up_bytes = 0; int frames = 0; } dtr;
     auto tnow = []() { return double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()); };
     // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
     auto vox_gpu_frame = [&]() {
@@ -765,6 +765,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
+        const double tf0 = draw_trace ? tnow() : 0.0;
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
@@ -817,6 +818,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
+        if (draw_trace) dtr.pre += tr0 - tf0;
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
         if (draw_trace) dtr.render += tnow() - tr0;
         if (!err.empty()) {
@@ -835,14 +837,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // a third of the frame (plasma 39 fps with it, 2026-12-22). Without Calm the model gets the core's raw picture, which it only
         // compares to see that something changed; the display draws the shader textures set above.
         static const bool readback = std::getenv("EMBER_SHADER_READBACK") != nullptr;   // the old behaviour, to measure against
+        const double tp0 = draw_trace ? tnow() : 0.0;
         if (opt.calm || readback) {
             glp.sg.read_back(shade_idx.data(), shade_lvl.data());
             model.invalidate();
             model.draw(shade_idx.data(), d ? int(d[1]) : 100, plane ? shade_lvl.data() : nullptr);
         } else {
             model.invalidate();
-            model.draw(ec_framebuffer(), d ? int(d[1]) : 100, plane ? ec_light_plane() : nullptr);
+            const uint8_t* fbq = ec_framebuffer();
+            const uint8_t* lpq = plane ? ec_light_plane() : nullptr;
+            const double tp1 = draw_trace ? tnow() : 0.0;
+            model.draw(fbq, d ? int(d[1]) : 100, lpq);
+            if (draw_trace) { dtr.fbp += tp1 - tp0; dtr.mdraw += tnow() - tp1; }
         }
+        if (draw_trace) dtr.post += tnow() - tp0;
         return true;
     };
     // The flat presenter's pixels. Calm off: today's bytes. Calm on: the model's shown level and flash gain through its LUT
@@ -1341,7 +1349,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;
                 if (dtr.frames >= 120) {
                     const double n = double(dtr.frames);
-                    std::fprintf(stderr, "DRAWTRACE shade_frame=%.2f (vox_frame=%.2f render=%.2f) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame\n", dtr.shade / n, dtr.vox / n, dtr.render / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n);
+                    std::fprintf(stderr, "DRAWTRACE shade_frame=%.2f (pre=%.2f vox_frame=%.2f render=%.2f post=%.2f [ec_framebuffer=%.2f model.draw=%.2f]) model_draw=%.2f upload_calls=%.2f upload_bytes=%.0f per frame\n", dtr.shade / n, dtr.pre / n, dtr.vox / n, dtr.render / n, dtr.post / n, dtr.fbp / n, dtr.mdraw / n, dtr.model / n, double(dtr.up_calls) / n, double(dtr.up_bytes) / n);
                     dtr = DrawTrace();
                 }
             }

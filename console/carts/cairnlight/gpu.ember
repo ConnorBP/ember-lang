@@ -29,6 +29,8 @@ global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
 global gl_off: i64 = 0;             // profiling switches (bits: 1 no sun ray, 2 no corner shade, 4 no lamp light, 8 no light reads, 16 no water, 32 no clouds, 128 no fog, 256 no depth, 512 bare); 0 in the game
+global gl_sn: i64 = 0;              // sun shadow by this many sample points along the sun's direction (0: the exact walk)
+global gl_sstep: f32 = 1.5;         // the distance between the sample points
 global gl_sfar: f32 = 999.0;       // pixels farther than this many blocks take the sky-light estimate instead of a shadow ray
 global gl_shadow: f32 = 24.0;       // how far a shadow ray looks for the sun, in blocks
 
@@ -236,6 +238,15 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
     return 1.0;
 }
+// the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block; cheaper than the exact walk
+fn gl_sun_ray(p: vec3, d: vec3, o: f32, n: i64, step: f32) -> f32 {
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (i >= n) { return 1.0; }
+        let q: vec3 = p + d * (o + i as f32 * step);
+        if (gl_solid(floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64) > 0.5) { return 0.0; }
+    }
+    return 1.0;
+}
 // the shade in a face's corners and along its creases: how much of the three cells beside the face's own air cell are blocks, blended as the light is
 fn gl_corner(h: Hit) -> f32 {
     let px: i64 = h.x + h.out.x as i64;
@@ -317,6 +328,7 @@ fn land(x: f32, y: f32) -> i64 {
         if (gl_sunk > 0.01 && facing > 0.02) {
             let mut seen: f32 = 1.0;
             if (plain || (gl_off & 1) != 0 || h.far >= gl_sfar) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
+            else if (sk > 0.12 && gl_sn > 0) { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dither(x, y) * gl_sstep / 1.5, gl_sn, gl_sstep); }
             else if (sk > 0.12) { let s: Hit = walk(vox, h.at, gl_sun, gl_shadow); seen = s.id == 0 ? 1.0 : 0.0; }
             else { seen = 0.0; }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
