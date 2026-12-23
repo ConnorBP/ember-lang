@@ -257,18 +257,21 @@ fn hazed(c: i64) -> i64 {
     if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
     return C_MIST;
 }
-// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks),
-// packed as m * 64 + the ground's block id. Reads of the map are nearly free on the handheld's chip.
-fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
-    let mut m: i64 = 5;
-    let mut gid: i64 = 0;
-    for (let mut k: i64 = 1; k <= 4; k += 1) {
-        let kf: f32 = k as f32 - 0.5;
-        let id: i64 = vox[floor(at.x + sx * kf) as i64, hy + 1 - k, floor(at.z + sz * kf) as i64] as i64;
-        if (id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT) { m = k; gid = id; break; }
-    }
-    return m * 64 + gid;
+// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks; PLAIN looks at two:
+// m 1, 2 or 3), packed as m * 64 + the ground's block id. The reads are independent of each other (no early exit), so the chip issues them together.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32, plain: bool) -> i64 {
+    let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
+    let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
+    if (gl_floor(i1)) { return 64 + i1; }
+    if (gl_floor(i2)) { return 128 + i2; }
+    if (plain) { return 192; }
+    let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
+    let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
+    if (gl_floor(i3)) { return 192 + i3; }
+    if (gl_floor(i4)) { return 256 + i4; }
+    return 320;
 }
+fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT; }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
@@ -291,6 +294,7 @@ fn land(x: f32, y: f32) -> i64 {
     let col0: i64 = vox_paint(h);
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
+    let wet: bool = (kind & 1) != 0;
     let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
@@ -298,7 +302,6 @@ fn land(x: f32, y: f32) -> i64 {
     let n: vec3 = h.out;
     let side: i64 = h.side;
     let t: f32 = frame() as f32 * 0.0167;
-    let wet: bool = (kind & 1) != 0;
     let plain: bool = gl_light != 0;
     let mut col: i64 = col0;
     let mut b: f32 = 0.6;
@@ -340,24 +343,13 @@ fn land(x: f32, y: f32) -> i64 {
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (wet) {
             if (side == 0 && gl_wet == 0) {
-                // the water seen from above: depth decides the colour, foam at the shore, waves with glints on their crests
+                // the water seen from above: foam at the shore, depth decides the colour, waves with glints on their crests
                 let ax: f32 = h.at.x;
                 let az: f32 = h.at.z;
                 let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: every thresholded detail fades to flat with distance, so a walk does not make it blink
-                // two waves that bend each other and drift the same way: crests up, troughs down
-                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + sin(az * 1.1 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
-                let crest: f32 = ripple * near;
                 // the light on the water: the sky's, the lamps'
-                let bw: f32 = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5;
-                // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
-                let dy: f32 = 0.0 - d.y;
-                let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
-                let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
-                let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
-                let fl: i64 = water_floor(h.at, h.y, sx, sz);
-                let m: i64 = fl / 64;
-                let gc: i64 = ground_colour(fl % 64);
-                // the foam: the nearest land of the three cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count
+                let bw: f32 = 0.26 + 0.08 * gl_day + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5;
+                // the foam: the nearest land of the cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count
                 let fu: f32 = h.u;
                 let fv: f32 = h.v;
                 let eu: f32 = fu < 0.5 ? fu : 1.0 - fu;
@@ -367,19 +359,30 @@ fn land(x: f32, y: f32) -> i64 {
                 let mut e: f32 = 9.0;
                 if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
                 if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
-                if (e > 0.5 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                if (e > 0.5 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
-                if (e < 0.75) {
+                if (e < 0.6) {
                     // its width breathes slowly; a soft noise cuts it into two flat steps
                     let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9 + az * 0.7);
                     let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.4 - t * 0.3), near);
-                    foam = (1.0 - e / 0.75) * 1.3 - cut * 0.75 + breath;
+                    foam = (1.0 - e / 0.6) * 1.3 - cut * 0.75 + breath;
                 }
                 if (foam > 0.24) {
                     col = foam > 0.45 ? C_FROST : C_MIST;
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
-                    // the steps of the depth, the ordered dither only mixing two neighbours: the ground lighter and greener where it is shallow, darker and calmer where it is deep
+                    // two waves that bend each other and drift the same way: crests up, troughs down
+                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + sin(az * 1.1 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                    let crest: f32 = ripple * near;
+                    // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
+                    let dy: f32 = 0.0 - d.y;
+                    let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
+                    let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
+                    let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
+                    let fl: i64 = water_floor(h.at, h.y, sx, sz, plain);
+                    let m: i64 = fl / 64;
+                    let gc: i64 = ground_colour(fl % 64);
+                    // the steps of the depth: the ground lighter and greener where it is shallow, darker and calmer where it is deep
                     if (m <= 1) { col = gc; b = bw * 1.3; }
                     else if (m == 2) { col = C_LICHEN; b = bw * 1.2; }
                     else if (m == 3) { col = C_TIDE; b = bw * 1.05; }
@@ -393,18 +396,21 @@ fn land(x: f32, y: f32) -> i64 {
                         if (ln < 0.5 * near) { b = b * 1.3; }
                     }
                     // crests: lighter and rough (a dithered edge), troughs smooth
-                    if (crest > 0.55 && m >= 3) { if (dth > 0.4) { col = C_MIST; b = bw * 0.9; } }
+                    if (crest > 0.45 && m >= 3) { b = b * 1.32; if (crest > 0.8 && dth > 0.5) { col = C_MIST; b = bw * 0.9; } }
                     else { b = b + crest * 0.05; }
                     // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
-                    if (gl_sunk > 0.05 && crest > 0.3 && m >= 3) {
-                        let sp: f32 = dot(normalize(vec3(d.x + crest * 0.05, dy, d.z + crest * 0.035)), gl_sun);
-                        if (sp > 0.9935) {
-                            let gap: i64 = h.far > 18.0 ? 1 : (h.far > 11.0 ? 3 : 4);
+                    if (gl_sunk > 0.05 && ripple > 0.3 && m >= 3) {
+                        let sp: f32 = dot(normalize(vec3(d.x + ripple * 0.05, dy, d.z + ripple * 0.035)), gl_sun);
+                        // the spot of sun shrinks with distance (a dot far away)
+                        if (sp > 0.9935 + 0.0035 * clamp((h.far - 10.0) / 20.0, 0.0, 1.0)) {
                             let pa: i64 = x as i64 + y as i64;
                             let pb: i64 = x as i64 - y as i64 + 160;
-                            if (pa % gap == 0 || pb % gap == 0) { col = C_FROST; b = 1.0; }
+                            let gap: i64 = h.far > 11.0 ? 3 : 4;
+                            if (h.far > 18.0 ? ((x as i64) % 2 == 0 && (y as i64) % 2 == 0) : (pa % gap == 0 || pb % gap == 0)) { col = C_FROST; b = 1.0; }
                         }
                     }
+                    // a lamp's light on the crests near it (by night this is the only glitter)
+                    if (lamp > 0.2 && gl_day < 0.7 && ripple > 0.5 && dth > 0.55) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
                     // at a low angle the water takes the sky's colour
                     let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
                     if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
