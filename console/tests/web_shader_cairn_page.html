@@ -74,7 +74,6 @@
       let holes = 0; for (let i = 0; i < 23040; i++) if (cpu[i] >= 16) holes++;
       if (location.search.indexOf('dump') >= 0) { say('DUMP_CPU ' + name + ' ' + btoa(String.fromCharCode.apply(null, cpu))); say('DUMP_GPU ' + name + ' ' + btoa(String.fromCharCode.apply(null, r.idx))); }
       const cols = new Set(r.idx);
-      say('INFO ' + name + ': cpu colours ' + new Set(cpu).size + ', gpu colour counts ' + [...cols].map((c) => c + ':' + r.idx.filter((v) => v === c).length).join(' ') + '; first row cpu ' + Array.from(cpu.slice(0, 8)).join(',') + ' gpu ' + Array.from(r.idx.slice(0, 8)).join(',') + '; middle cpu ' + Array.from(cpu.slice(72 * 160 + 80, 72 * 160 + 88)).join(',') + ' gpu ' + Array.from(r.idx.slice(72 * 160 + 80, 72 * 160 + 88)).join(','));
       say('CAIRN_WEB ' + name + ': gpu vs cpu picture ' + n + ' of 23040 pixels differ (cpu shader holes ' + holes + ', colours ' + cols.size + ', ready ' + Mg._ec_vox_info(8) + ')');
       ok(Mg._ec_vox_info(8) === 1, name + ': a copy of the world became complete');
       ok(cols.size >= 6, name + ': the picture shows land (' + cols.size + ' colours)');
