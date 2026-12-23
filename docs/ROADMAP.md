@@ -2115,7 +2115,8 @@ x86) remain documented above rather than queued here.
      open everything, dig everything, plug everything, wait, known exploits, random players; console ABI with real masks and saves),
      `console/tests/steamworks_bots/` (`chamber.cjs`, `dull.cjs`, `sweep.cjs`, `diff.cjs`, `pics.cjs`), pins in `steamworks_pins.json`.
    - Open design problems, kept as `open` marks in the reference and printed as OPEN by the test: chamber 10 (one_bang)
-     is still solved by too many dull plans (chambers 9, 11, 12 and 17 were reworked in the fix round below). The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
+     is still solved by too many dull plans; chamber 17 (savery) is marked open for the quick C, A, B line; chambers 9, 11 and 12 were
+     reworked in the fix round below and keep smaller open points (see TODO.md). The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
      near). Missing: the whistle and rumble sounds, the quiet-frame render skip, the handheld run of the final build.
    - Fix round 2026-12-23 (after a blind play-through of all 21 chambers; user wish: steam pressure pushing other fluids, which the
      pressure simulation already does and chambers 4, 8, 9, 13, 16, 17, 19 teach). DONE: the goal meter works in every chamber (`gl_pct`

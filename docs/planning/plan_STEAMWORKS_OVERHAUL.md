@@ -1424,3 +1424,14 @@ Chamber 15 loses its point if the tank stays full for 2 seconds by itself (it is
 - **Chamber 15** asks for a moment, which goes against the rest of the game. If players dislike it, a slower cold plate and a
   higher target make it easier.
 - **Balance hangs on constants.** The maps were tuned with these numbers; a faster boiler changes several chambers at once.
+
+## Changes after the blind play-through (2026-12-23)
+
+The maps in the chamber sections above are the first drafts; the shipped chambers are `console/tests/steamworks_ref/lv*.js`. Changed since:
+- Chamber 13 is called WHEEL FIRST (the wheel goes first).
+- Chamber 10 (SKIM THE OIL) has a spout valve A, a brick lid in the tank roof and a pressure goal: dig the middle plug, B, wait for the oil meter, shut A so the tank holds pressure 14.
+- Chamber 12 (WATER LOCK) starts with a dry bend and its leak ends in a standpipe, so nothing is spilled on the winning line.
+- Chamber 13 of the plan numbering (STONE SEAL) has one small tank of lava; the fire needs its lava first: claySide, B, A.
+- Chamber 18 (PULL, THEN PUSH) starts at rest: no copper that touches gas is cold at the start.
+- ONE BANG is unchanged and still open: any wait wins (see TODO.md, Steamworks Overhaul).
+
