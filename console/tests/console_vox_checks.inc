@@ -508,6 +508,122 @@ static void dot_put(void* ctx, int x, int y, int c, int level) {
     d->col.push_back(uint8_t(c));
     d->lit.push_back(uint8_t(level));
 }
+// A cross block (a plant) is air to the light, and its cell holds the light that is there. Random edits (stone, lamps, plants; single cells and boxes) on a lit world:
+// the light kept up to date equals the light made again from nothing (light_check), and equals the light of the same world with every plant air (cell by cell,
+// the plants' cells included); and a world whose block 14 is a cross but holds none has the light of the same world where 14 is no cross (old worlds: the same).
+static void sec_plant_light() {
+    looks();
+    const int SX = 24, SY = 20, SZ = 24;
+    struct Op { int kind, x, y, z, x1, y1, z1, id; };
+    std::vector<Op> ops;
+    Rng r(9091);
+    for (int i = 0; i < 700; ++i) {
+        Op o{};
+        o.kind = int(r.next() % 6) == 0 ? 1 : 0;
+        const int pick = int(r.next() % 10);
+        o.id = pick < 3 ? 0 : (pick < 5 ? 1 : (pick < 6 ? 9 : 14));   // air, stone, a lamp, a plant
+        o.x = int(r.range(0, SX - 1)); o.y = int(r.range(0, SY - 1)); o.z = int(r.range(0, SZ - 1));
+        o.x1 = std::min(SX - 1, o.x + int(r.range(0, 4))); o.y1 = std::min(SY - 1, o.y + int(r.range(0, 2))); o.z1 = std::min(SZ - 1, o.z + int(r.range(0, 4)));
+        ops.push_back(o);
+    }
+    auto build = [&](bool plants_are_cross, bool plants_are_air, std::vector<int>* light, bool* consistent, int64_t* hash) {
+        Api a;
+        a.block(1, 60, 60, 0);
+        a.block(9, 60, 60, 15 << vx::kFlagEmitShift);
+        uint8_t stem[64];
+        for (int i = 0; i < 64; ++i) stem[i] = (i % 8) == 3 ? 10 : 255;
+        vx::set_texture(61, stem);
+        a.block(14, 61, 61, plants_are_cross ? (vx::kShapeCross << vx::kFlagShapeShift) : 0);
+        a.world(SX, SY, SZ);
+        a.box(cellv(0, 0, 0), cellv(SX - 1, 2, SZ - 1), 1, -1);
+        lit_all();
+        bool ok = true;
+        for (size_t i = 0; i < ops.size(); ++i) {
+            const Op& o = ops[i];
+            const int id = (plants_are_air && o.id == 14) ? 0 : o.id;
+            if (o.kind == 0) a.set(o.x, o.y, o.z, id);
+            else a.box(cellv(o.x, o.y, o.z), cellv(o.x1, o.y1, o.z1), id, -1);
+            if (i % 100 == 99) { lit_all(); ok = ok && vx::light_check(); }
+        }
+        lit_all();
+        ok = ok && vx::light_check();
+        if (light) {
+            light->clear();
+            for (int x = 0; x < SX; ++x) for (int y = 0; y < SY; ++y) for (int z = 0; z < SZ; ++z) light->push_back(int(vx::light_at(x, y, z)));
+        }
+        if (consistent) *consistent = ok;
+        if (hash) *hash = vx::light_hash();
+    };
+    std::vector<int> la, lb;
+    bool ca = false, cb2 = false;
+    int64_t ha = 0, hb = 0;
+    build(true, false, &la, &ca, &ha);
+    build(true, true, &lb, &cb2, &hb);
+    // cells that hold a plant in world A: A's light there is what an air cell has in B
+    long diff = 0, plants = 0;
+    {
+        Api a;
+        // rebuild A once more to know where the plants are (the model of the edits)
+        std::vector<uint8_t> m(size_t(SX) * SY * SZ, 0);
+        auto M = [&](int x, int y, int z) -> uint8_t& { return m[(size_t(x) * SZ + z) * SY + y]; };
+        for (int x = 0; x < SX; ++x) for (int z = 0; z < SZ; ++z) for (int y = 0; y <= 2; ++y) M(x, y, z) = 1;
+        for (const Op& o : ops) {
+            if (o.kind == 0) M(o.x, o.y, o.z) = uint8_t(o.id);
+            else for (int x = o.x; x <= o.x1; ++x) for (int y = o.y; y <= o.y1; ++y) for (int z = o.z; z <= o.z1; ++z) M(x, y, z) = uint8_t(o.id);
+        }
+        for (size_t i = 0; i < la.size(); ++i) {
+            const int y = int(i % SY), z = int((i / SY) % SZ), x = int(i / (size_t(SY) * SZ));
+            if (M(x, y, z) == 14) ++plants;
+            diff += la[i] != lb[i];
+        }
+    }
+    check(ca && cb2, "vox: the light kept up to date equals the light made again from nothing, with plants (700 random edits, a check every 100)");
+    check(plants > 40 && diff == 0, "vox: a plant lets light through like air: every cell has the light it has when the plants are air (" + std::to_string(plants) + " plant cells, " + std::to_string(diff) + " differ)");
+    {   // control: the same edits with a block 14 that is no cross (solid) give another light
+        std::vector<int> lsolid;
+        bool cs = false;
+        int64_t hs = 0;
+        build(false, false, &lsolid, &cs, &hs);
+        long d2 = 0;
+        for (size_t i = 0; i < la.size(); ++i) d2 += la[i] != lsolid[i];
+        check(d2 > 100, "vox: CONTROL a plant that is solid gives another light than air does (" + std::to_string(d2) + " cells differ)");
+    }
+    // a cross defined but none placed: the light of the same world where 14 is no cross, hash included; and a plant stack under open sky takes the sky
+    std::vector<int> lc, ld;
+    bool ce = false, cf = false;
+    int64_t hc = 0, hd = 0;
+    build(true, true, &lc, &ce, &hc);   // 14 is a cross, none placed (14 became air)
+    build(false, true, &ld, &cf, &hd);  // 14 is no cross, none placed
+    check(lc == ld && hc == hd, "vox: a world with no plant in it has the same light bytes whether a block is defined as a cross or not");
+    {
+        Api a;
+        a.block(1, 60, 60, 0);
+        uint8_t stem[64];
+        for (int i = 0; i < 64; ++i) stem[i] = 10;
+        vx::set_texture(61, stem);
+        a.block(14, 61, 61, vx::kShapeCross << vx::kFlagShapeShift);
+        a.world(16, 16, 16);
+        a.box(cellv(0, 0, 0), cellv(15, 4, 15), 1, -1);
+        a.set(8, 5, 8, 14);
+        a.set(8, 6, 8, 14);
+        a.box(cellv(3, 12, 3), cellv(13, 12, 13), 1, -1);   // a roof over the middle
+        a.set(8, 5, 9, 14);
+        lit_all();
+        a.box(cellv(3, 12, 3), cellv(13, 12, 13), 0, -1);   // the roof goes: the sky comes down through the stack
+        lit_all();
+        check(int(vx::light_at(8, 5, 8) >> 4) == 7 && int(vx::light_at(8, 6, 8) >> 4) == 7 && int(vx::light_at(8, 5, 9) >> 4) == 7,
+              "vox: sky light falls through a stack of plants without loss");
+        // a lamp beside a plant: the light goes through the plant to the cell behind it
+        a.set(5, 5, 5, 14);
+        a.block(9, 60, 60, 15 << vx::kFlagEmitShift);
+        a.set(4, 5, 5, 9);
+        lit_all();
+        check(int(vx::light_at(5, 5, 5) & 15) == 14 && int(vx::light_at(6, 5, 5) & 15) == 13, "vox: lamp light goes through a plant (14 in its cell, 13 behind it)");
+        a.set(5, 5, 5, 0);   // the plant goes: nothing changes for the light of that cell
+        check(int(vx::light_at(5, 5, 5) & 15) == 14 && vx::light_check(), "vox: taking a plant away leaves its light and the light stays consistent");
+    }
+}
+
 static void sec_sprites() {
     looks();
     Api a;
@@ -878,6 +994,7 @@ static void sec_vox(bool write_golden, const std::string& golden_path) {
     sec_scenes();
     sec_pick();
     sec_cross();
+    sec_plant_light();
     sec_sprites();
     sec_edits();
     sec_bad_args();

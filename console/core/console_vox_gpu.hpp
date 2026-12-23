@@ -35,7 +35,7 @@ bool near_face(float t, float dx, float dy, float dz, int side);
 int paint(int id, int side, float u, float v, bool near = true);
 int paint_main(int id, int side);
 constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
-constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of the cell above
+constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of its own cell
 int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).
@@ -75,6 +75,7 @@ uint32_t heights_row_stamp(int row);   // the sync stamp at which a map row last
 // ---- the planner (3 copies of the world in GPU textures, used in turn) ----
 struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make copy `copy` with `rows` rows (no data) and its map, 1: upload cell rows, 2: upload map rows
 // Decides what a GPU host must do this frame, at most `budget` bytes of rows. The result stays until the next call.
+int gpu_rows();   // rows of 2,048 bytes of the texture: the cells, and after them the light of the cross blocks when a block is defined as one (State::xl)
 int gpu_plan(int budget);
 int gpu_op_count();
 VoxOp gpu_op(int i);

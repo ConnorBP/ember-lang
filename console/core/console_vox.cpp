@@ -62,7 +62,8 @@ void free_world() {
     std::free(g.cells);
     std::free(g.top);
     std::free(g.cover);
-    g.cells = g.top = g.cover = nullptr;
+    g.cells = g.top = g.cover = g.xl = nullptr;
+    g.xl_off = 0;
     light_free();
     pack_reset();
     g.sx = g.sy = g.sz = 0;
@@ -247,7 +248,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
     const int64_t n = sx * sy * sz;
     const size_t padded = (size_t(n) + 2047) & ~size_t(2047);   // whole rows of 2,048 for a GPU host (console_vox_gpu.cpp)
-    uint8_t* cells = static_cast<uint8_t*>(std::malloc(padded));
+    uint8_t* cells = static_cast<uint8_t*>(std::malloc(2 * padded));   // the cells, then xl (the light of the cross blocks) in whole rows
     uint8_t* top = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
     uint8_t* cover = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
     if (!cells || !top || !cover) {
@@ -257,9 +258,11 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
         return 0;
     }
     std::memset(cells, 0x87, size_t(n));   // all air, all sky: the light is made when the world is built
-    std::memset(cells + n, 0, padded - size_t(n));
+    std::memset(cells + n, 0, 2 * padded - size_t(n));
     free_world();
     g.cells = cells;
+    g.xl = cells + padded;
+    g.xl_off = int64_t(padded);
     g.top = top;
     g.cover = cover;
     g.sx = int(sx);
@@ -386,16 +389,18 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     b.side = uint8_t(side);
     b.top = uint8_t(top);
     const int old_emit = (b.flags >> kFlagEmitShift) & 15;
+    const bool was_cross = flags_cross(b.flags);
     b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
     look_changed();
+    if (flags_cross(b.flags)) g.xl_on = true;   // the texture holds the light of the crosses from here on; stays on until a new world
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && was_liquid != is_liquid) {
         int64_t scanned = 0;
         rescan_all(&scanned);
         *units = 1 + (scanned >> 3);   // every column is read from its top down to its first block
     }
-    if (g.cells && old_emit != int((b.flags >> kFlagEmitShift) & 15)) light_restart();   // a lamp changed what it gives
+    if (g.cells && (old_emit != int((b.flags >> kFlagEmitShift) & 15) || was_cross != flags_cross(b.flags))) light_restart();   // a lamp changed what it gives, or a block became a cross or stopped being one
     return true;
 }
 
@@ -536,7 +541,8 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
     const uint8_t* cells = S.cells;
     const int m0 = cells[idx0];
     const bool eye_wet = !is_air(m0) && liquid(m0);
-    const int la0 = is_air(m0) ? m0 : 0x87;   // the light seen from the eye while no air cell has been passed (water: sky)
+    const int m0l = cell_lb(idx0);   // a plant's cell has its light as an air cell has
+    const int la0 = is_air(m0l) ? m0l : 0x87;   // the light seen from the eye while no air cell has been passed (water: sky)
     int64_t mark_idx = -1;
     if (S.mark_cell >= 0) {
         const int64_t mx = S.mark_cell & 255, my = (S.mark_cell >> 8) & 255, mz = (S.mark_cell >> 16) & 255;
@@ -608,6 +614,7 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                 const Block& B = S.blk[m];
                 if (eye_wet && (B.flags & kFlagLiquid)) continue;
                 if (flags_cross(B.flags)) {
+                    la = cell_lb(idx);   // light passes a plant: the cell is air to the light, and the picture is lit by its own cell
                     // a cross: the ray meets two planes in the cell, x = z and x + z = 1 (in absolute 1/256 block), the nearer first; a clear texel passes it
                     const int64_t t0 = kk >> 2, kexit = std::min(std::min(kx, ky), std::min(kz, LK));
                     const int64_t cxn = xx * 256, czn = zz * 256, cyn = yy * 256;
@@ -647,10 +654,8 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                         }
                         shown = true;
                         ++hits;
-                        // lit by the air cell above (the light of its cell: no corner blend, no face shade)
+                        // lit by its own cell (no corner blend, no face shade)
                         int fv = la;
-                        if (yy + 1 >= sym) fv = 0x87;
-                        else if (is_air(cells[idx + 1])) fv = cells[idx + 1];
                         int dk = dark_of(fv);
                         if (lant_k) {
                             const int64_t dl = (cd * lant_k) >> 16;
@@ -712,14 +717,14 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                     c = tc;
                     level = 100;
                 } else {
-                    if (textured && near && is_air(cells[pi])) {
+                    if (textured && near && is_air(cell_lb(pi))) {
                         const int64_t fx_ = face < 2 ? xx - sgnx : xx, fy_ = (face == 2 || face == 3) ? yy - sgny : yy, fz_ = face >= 4 ? zz - sgnz : zz;
                         if (fx_ >= 1 && fx_ <= sxm - 2 && fy_ >= 1 && fy_ <= sym - 2 && fz_ >= 1 && fz_ <= szm - 2) {
                             const int ga = int(fa), gb = int(fb);
                             const int64_t sa = face < 2 ? strideZ : strideX;
                             const int64_t sb = face < 2 ? 1 : (face < 4 ? strideZ : 1);
                             const int64_t da = ga < 128 ? -sa : sa, db = gb < 128 ? -sb : sb;
-                            const int a = cells[pi + da], b = cells[pi + db], d = cells[pi + da + db];
+                            const int a = cell_lb(pi + da), b = cell_lb(pi + db), d = cell_lb(pi + da + db);   // a plant is air to the light
                             if (a != fv || b != fv || d != fv) {
                                 const int wa = ga < 128 ? 128 - ga : ga - 127, wb = gb < 128 ? 128 - gb : gb - 127;   // 1..128 of 256
                                 auto val = [&](int w) { return is_air(w) ? dark_of(w) : dk + kCorner; };
@@ -872,7 +877,7 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
         const int64_t ax = fl_shr(S.at_x, 8), ay = fl_shr(S.at_y, 8), az = fl_shr(S.at_z, 8);
         int fv = 0x87;
         if (ax >= 0 && ax < S.sx && az >= 0 && az < S.sz && ay >= 0 && ay < S.sy) {
-            const int v = S.cells[(ax * S.sz + az) * S.sy + ay];
+            const int v = cell_lb((ax * S.sz + az) * S.sy + ay);
             if (is_air(v)) fv = v;
         }
         int dk = dark_of(fv);

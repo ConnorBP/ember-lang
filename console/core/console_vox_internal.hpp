@@ -7,18 +7,26 @@ namespace ember::console::vox {
 
 State& mut();                                  // the one State
 inline bool is_air(int v) { return (v & 0x80) != 0; }
-inline int emit_of(int id) { return (mut().blk[id].flags >> kFlagEmitShift) & 15; }
+inline bool cross_id(int id) { return id > 0 && id < kBlocks && flags_cross(mut().blk[id].flags); }
+inline int emit_of(int id) { const uint16_t f = mut().blk[id].flags; return flags_cross(f) ? 0 : (f >> kFlagEmitShift) & 15; }   // a plant gives no light
+// The byte that says what light is in a cell: an air cell's own byte, a cross cell's xl byte (always with bit 7: it is air to the light), a block's own byte.
+inline int cell_lb(int64_t i) {
+    const State& S = mut();
+    const int v = S.cells[i];
+    if ((v & 0x80) || v == 0 || !S.xl_on || !flags_cross(S.blk[v].flags)) return v;
+    return S.xl[i] | 0x80;
+}
 inline bool liquid_id(int id) { return (mut().blk[id].flags & kFlagLiquid) != 0; }
 inline int64_t cell_index(int64_t x, int64_t y, int64_t z) { return (x * mut().sz + z) * mut().sy + y; }
 
 // ---- changes for the GPU (console_vox_gpu.cpp) ----
 // Every writer of a cell calls touch_*: a 2,048 byte row of the cell array (one texture row) gets the current stamp. The stamp of a
 // sync point is handed out by gpu_plan() and then raised, so a row is "changed since" a copy when its stamp is above that copy's.
-extern uint32_t g_row_stamp[2048];
+extern uint32_t g_row_stamp[4096];
 extern uint32_t g_stamp;
 extern bool g_world_moved;   // some cell changed since the last look at the highest block
 extern bool g_heights_dirty;   // some cell changed since heights_sync() (the map of heights, console_vox_gpu.cpp)
-inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 2047] = g_stamp; g_world_moved = true; g_heights_dirty = true; }
+inline void touch_idx(int64_t i) { g_row_stamp[(i >> 11) & 4095] = g_stamp; g_world_moved = true; g_heights_dirty = true; }
 inline void touch_ptr(const uint8_t* p) { touch_idx(p - mut().cells); }
 void touch_range(int64_t i, int64_t n);   // cells i .. i + n - 1
 void touch_all();                         // a new world, a load: every row
