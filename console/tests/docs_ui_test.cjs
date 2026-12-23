@@ -53,7 +53,7 @@ section('lexer tokens');
 section('reference model');
 {
   const counts = {}; M.groups.forEach((g) => { counts[g.name] = g.items.length; });
-  eq(counts, { Screen: 18, Sprites: 2, Depth: 7, Text: 6, Input: 3, Sound: 16, Scoreboard: 11, Blocks: 34, Other: 9, Math: 47 }, 'natives per group');
+  eq(counts, { Screen: 18, Sprites: 2, Depth: 7, Text: 6, Input: 3, Sound: 16, Scoreboard: 11, Blocks: 37, Other: 9, Math: 47 }, 'natives per group');
   eq(M.nat.length, EP.Editor.NATIVES.length + EP.Editor.MATH.length, 'every native is in the model');
   const seen = {}; M.groups.forEach((g) => g.items.forEach((n) => { seen[n.name] = (seen[n.name] || 0) + 1; }));
   check(M.nat.every((n) => seen[n.name] === 1), 'each native is in exactly one group');
