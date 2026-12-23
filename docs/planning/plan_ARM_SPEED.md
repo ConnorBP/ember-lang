@@ -12,20 +12,20 @@ or a bench program on the user's handheld unless it says otherwise.
 - **The chip has no matrix instructions, and our games do no matrix maths.** Section 1.
 - **There is still a lot to win.** One program with all the changes below used about half the processor time of today's in the games where the picture moves:
 
-  | Processor time a frame, all threads, ms | Today | With steps 1 to 5 | Saved |
-  |---|---|---|---|
-  | Ridge Run, in play | 11.4 | 5.8 | 5.6 |
-  | Cinder Run | 11.8 | 6.2 | 5.6 |
-  | Steamworks | 11.3 | 5.5 | 5.8 |
-  | Romi's Castle | 11.7 | 5.5 | 6.2 |
-  | The launcher | 9.0 | 4.2 | 4.8 |
-  | Homefire | 6.7 | 3.6 | 3.1 |
-  | Mosskeep, a still room | 6.1 | 2.8 | 3.3 |
-  | Cairnlight, making its world | 5.2 | 3.5 | 1.7 |
+  | Processor time a frame, all threads, ms | Today | After steps 1 and 2 (plain C++) | With steps 1 to 5 | Saved in all |
+  |---|---|---|---|---|
+  | Ridge Run, in play | 11.4 | 7.3 | 5.8 | 5.6 |
+  | Cinder Run | 11.8 | 7.6 | 6.2 | 5.6 |
+  | Steamworks | 11.3 | 6.5 | 5.5 | 5.8 |
+  | Romi's Castle | 11.7 | 7.1 | 5.5 | 6.2 |
+  | The launcher | 9.0 | 4.8 | 4.2 | 4.8 |
+  | Homefire | 6.7 | 4.3 | 3.6 | 3.1 |
+  | Mosskeep, a still room | 6.1 | 4.2 | 2.8 | 3.3 |
+  | Cairnlight, making its world | 5.2 | not run | 3.5 | 1.7 |
 
-- **The largest part needs no NEON.** The glow of the screen look, worked out on the processor instead of in six tiny GPU passes, saves about 4 ms a frame in Ridge Run with the plain C++ we already have (11.3 or 11.4 to 7.2). NEON adds 0.7.
+- **The largest part needs no NEON.** The glow of the screen look, worked out on the processor instead of in six tiny GPU passes, saves about 4 ms a frame in the moving games with the plain C++ we already have. NEON on top adds about 0.5.
 - **Then** better machine code from our own generator (0.1 to 0.8 ms in play, 0.95 while Cairnlight makes its world), and faster sprites and screen checks (0.1 to 1.6 ms).
-- **The first step is ten lines:** compare the picture with `memcmp` instead of byte by byte. Most of the 1.0 ms that Mosskeep's drawing gets shorter.
+- **The first step is ten lines:** compare the picture with `memcmp` instead of byte by byte. 0.75 ms a frame in Mosskeep and in Romi's Castle.
 - **Hand-written assembly is not what wins.** NEON through the compiler's intrinsics is as good to within 2 %. The wins come from work left out.
 - **What it buys.** All games but Cairnlight hold 60 frames already, so this is headroom for heavy moments and less work for a hot chip. Battery and heat themselves were not measured; that comes before the large part of the generator work (section 7).
 - **Trade-offs:** section 4.2. The generator gets a switch (`--jit-level`), so today's code stays one word away. It also runs code of strangers, so its safety checks come first (4.2, 4.3).
@@ -96,8 +96,8 @@ Processor time for each 60 Hz frame in ms, all threads. Taken with `perf record`
 
 Gains are processor time a frame. Rules for all of them are in section 5.
 
-"Work" is the size of the change, counted in the prototypes, without tests. **How the new runs were made.** One console program with every change behind a switch (section 9), shipped flags, sound on, scripted input, six seconds counted from the fourth second on, all threads (`perf stat`). Today's Ridge Run was measured in two separate runs: 11.27 and 11.43 ms.
-**How far to trust them:** every other cell is one run of six seconds. The one repeat differs by 0.16 ms, so a gain of 0.2 ms or less is inside the noise: the sprites and checks in Ridge Run (0.1), the generator in the launcher (0.06) and in Romi's Castle (0.14).
+"Work" is the size of the change, counted in the prototypes, without tests. **How the new runs were made.** One console program with every change behind a switch (section 9), shipped flags, sound on, scripted input, six seconds counted from the fourth second on, all threads (`perf stat`). Today's Ridge Run was measured in three separate runs: 11.27, 11.43 and 11.64 ms.
+**How far to trust them:** most cells are one run of six seconds. Five repeated cells differ by 0 to 0.05 ms, but today's Ridge Run by 0.37. So a gain of 0.2 ms or less proves nothing (the sprites and checks in Ridge Run, 0.1; the generator in the launcher, 0.06, and in Romi's Castle, 0.14), and one below 0.4 needs more runs.
 
 | Game | Today | + sprites and checks | + better generator | + halo on the processor, with NEON | Tick alone: today, then all |
 |---|---|---|---|---|---|
@@ -112,23 +112,37 @@ Gains are processor time a frame. Rules for all of them are in section 5.
 
 An empty cell was not run. "Tick" is the game's own part (JIT code and natives). The generator in these runs still had G7 (3.3), which is worth about 1 % of a tick. Cairnlight's last two cells also hold the faster block-view copy that section 6 declines (at most about 0.1 ms).
 
-**The halo taken apart**, Ridge Run, with today's generator:
+**Steps 1 and 2 alone** (runs after the review; today's generator, today's sprites, no NEON anywhere):
 
-| | ms a frame | Saved by this line |
-|---|---|---|
-| Today | 11.27 and 11.43 | |
-| Faster sprites and checks, halo still in GPU passes | 11.16 | 0.1 to 0.3 |
-| and the halo in plain C++ (`tools/look_proof/halo_cpu.hpp`, in the repository since the display plan) | **7.21** | **3.95** |
-| and the halo with NEON (`halo_fast.hpp`) | **6.53** | **0.68** |
-Only Ridge Run was run with the plain halo.
+| ms a frame | Today | + `memcmp` (step 1) | + halo in plain C++ (step 2) | Saved by both |
+|---|---|---|---|---|
+| Ridge Run | 11.27, 11.43, 11.64 | 11.25 | **7.28** | 4.0 to 4.4 |
+| Cinder Run | 11.83 | | **7.58** | 4.3 |
+| Steamworks | 11.31 | | **6.53** | 4.8 |
+| Romi's Castle | 11.66 | 10.89 | **7.06** | 4.6 |
+| Launcher | 9.02 | 8.77 | **4.82** | 4.2 |
+| Homefire | 6.68 | | **4.32** | 2.4 |
+| Mosskeep, a still room | 6.07, 6.12 | 5.32 | **4.18** | 1.9 |
+
+**What NEON adds to the halo.** The same program twice, once with the NEON look-up and once with its plain twin (both with the new blur loops, the faster sprites and checks):
+
+| ms a frame | Plain twin | NEON | NEON saves |
+|---|---|---|---|
+| Ridge Run | 7.10 | 6.57 | 0.53 |
+| Romi's Castle | 6.19 | 5.65 | 0.54 |
+| Launcher | 4.85 | 4.27 | 0.58 |
+| Cinder Run | 7.34 | 6.90 | 0.44 |
+| Mosskeep, a still room | 3.37 | 3.25 | 0.12 |
+
+An earlier pair in Ridge Run, `halo_cpu.hpp` against the new routine with NEON, gave 7.21 and 6.53: 0.68, of which about 0.15 come from the new routine's plain blur loops.
 In QEMU, 31 games (21 shipped, 10 examples) gave the same picture hash, units, sound count and save word over 300 ticks with the sprite and generator changes as without. Screen check and halo are not in that test: they only read a game's picture.
 
 ### 3.1 Free ones: flags and layout
 
 | | What | Gain | Work | Risk |
 |---|---|---|---|---|
-| **F1a** | **"Did the picture change?" with `memcmp` and `memcpy`** from the C library. The loop turns 180 to 260 times a second and compares 23,040 bytes (46,080 with a light plane) one by one each time | the check itself 127 to 12 µs a picture (bench loop). Mosskeep's drawing went from 2.12 to 1.12 ms a tick with F1a, F1b and F2 together. By calculation most of that is F1a (3.8 checks a frame, each over two planes: 0.97 to 0.09 ms). In Ridge Run in play, 0.1 to 0.3 | 10 lines in `display_core.cpp` | low |
-| **F1b** | **No check at all in loop turns without a tick** | what is left of the check: about 0.1 ms a frame by calculation, not measured alone | 2 lines in `pocket_sdl.cpp`, 1 in `display_core.hpp` | low, but see below |
+| **F1a** | **"Did the picture change?" with `memcmp` and `memcpy`** from the C library. The loop turns 180 to 260 times a second and compares 23,040 bytes (46,080 with a light plane) one by one each time | **0.75 ms a frame in Mosskeep, 0.77 in Romi's Castle**, 0.25 in the launcher; in Ridge Run in play lost in the noise (0 to 0.4). The check itself: 127 to 12 µs a plane (bench loop) | 10 lines in `display_core.cpp` | low |
+| **F1b** | **No check at all in loop turns without a tick** | 0.25 ms a frame in Mosskeep (5.32 to 5.07, one run each) | 2 lines in `pocket_sdl.cpp`, 1 in `display_core.hpp` | low, but see below |
 | **F2** | **"Does anything glow?" 16 pixels at a time** (`glows()`), only until P1 is in, which does this on the way | up to 0.18 ms a picture when nothing glows | 15 lines | low |
 | **F3** | **Sound: no division in the phase wrap.** The phase is always under 1.5 turns, so "subtract one turn if it is over" gives the same number | 9 % of the synthesiser, 0.06 ms a frame in a dense piece of music | 1 line | low: the rendered file is the same byte for byte |
 | **F4** | **Calm's flash limiter with a small table** of brightness values, same sum in the same order | **bench loop only:** 1,684 to 342 µs a call. No whole program was run with Calm on, so no gain a frame is claimed yet (rule 5) | 10 lines | low |
@@ -142,13 +156,14 @@ F5's rest of 625 is unexplained; the guess is the C library's `powf` and `sinf`.
 
 | | What | Gain | Work | Risk |
 |---|---|---|---|---|
-| **P1** | **The halo on the processor, in plain C++.** For a picture the processor made (every shipped game except shader worlds), work out cells and halo in memory, send two small textures, draw one pass. The code exists: `halo_cpu.hpp`, from `plan_DISPLAY.md` 17.5 | **about 4 ms in Ridge Run** (3.95 against the same program with the passes). The other games were run only with NEON; without its 0.7 that leaves 3.6 to 4.0 in the moving ones (**a guess**) | medium: 130 lines that exist, the hook-in, and the choice between two ways | medium: a second way to make the same picture |
-| **P1n** | **NEON on top of P1:** the colour look-up 16 pixels at a time, and the loops rewritten so that the compiler vectorises them. A picture takes 0.91 ms instead of 1.42 (look-up 0.53 to 0.15, halo 0.89 to 0.76; Ridge Run) | **0.68 ms** a frame in Ridge Run | small once step 3 is there: 150 lines | low: compared with its plain twin byte by byte |
+| **P1** | **The halo on the processor, in plain C++.** For a picture the processor made (every shipped game except shader worlds), work out cells and halo in memory, send two small textures, draw one pass. The code exists: `halo_cpu.hpp`, from `plan_DISPLAY.md` 17.5 | **4.0 ms in Ridge Run, 3.8 in Romi's Castle, 4.0 in the launcher, 1.1 in a still room of Mosskeep**, each against the same program with step 1. With step 1: 4.3 in Cinder Run, 4.8 in Steamworks, 2.4 in Homefire | medium: 130 lines that exist, the hook-in, and the choice between two ways | medium: a second way to make the same picture |
+| **P1n** | **NEON on top of P1:** the colour look-up 16 pixels at a time (0.75 to 0.15 ms a picture in Ridge Run) | **0.44 to 0.58 ms** a frame in the moving games, 0.1 in a still room of Mosskeep | small once step 3 is there: 150 lines | low: compared with its plain twin byte by byte |
 | **P1b** | The same in whole numbers, 8 at a time, light-plane look-ups included | 0.5 to 0.8 ms more (**a guess** from the cycle table) | medium: the same lines again | low, once P1 has its tests |
 | **P2** | **Sprite rows** (`n_spr`): clear pixels, both flips, palette map, light plane, doubled sprites, and the exact pixel count for the budget | 0.65 ms in Mosskeep, 0.75 in the Castle; about 3 µs a 16x16 sprite | small: 120 lines | low: whole numbers |
 
-**P1 and P1n together** save 4.3 to 4.7 ms in games whose picture changes every tick (Ridge Run, Cinder Run, Steamworks, Castle, launcher), 2.1 in Homefire and 1.2 in a still room of Mosskeep.
+**P1 and P1n together**, against the same program with sprites, checks and the better generator: 4.3 to 4.7 ms in the games whose picture changes every tick, 2.1 in Homefire and 1.2 in a still room of Mosskeep.
 **Where the gain comes from:** seven of the eight passes go away, and with them the GL driver's work for each. That needs no NEON, so P1 does not wait for the NEON header.
+**The best plain version is a mix:** the look-up of `halo_cpu.hpp` (0.53 to 0.56 ms a picture in Ridge Run, against 0.75 in the new routine's twin) and the new routine's blur loops, which the compiler vectorises (0.75 against 0.89 to 0.92; the file needs `-fno-math-errno`). Together about 1.3 ms a picture instead of 1.4; the mix itself was not run.
 **Is the picture right?** On the PC (Mesa) `pocket_display_gl_test` passes, all 108 checks. Six of its seven halo scenes come closer to the reference than with today's GPU passes; **one gets worse:** `home_night_crisp_L100_s5`, mean error of the glowing pixels 0.171 to 0.205 of 255 (the limit is 0.75). The two routines give the same figures in all seven. Against each other, over 900 random pictures in the three looks: the cells are equal, and 40 of 20 million halo bytes differ, by 1. The new routine's NEON version and its own plain twin are equal byte for byte (400 random rounds in QEMU, one look). **Nobody has compared pictures on the handheld yet:** that is a gate for step 2.
 The halo is worked out in ordinary floats. No game can see it, so the "same bits" rule does not depend on it; the twin test keeps both versions equal all the same.
 The plan of the renderer team found that a halo in three GPU passes saves no GPU time; this one has none.
@@ -273,7 +288,7 @@ Measured on this PC (Ryzen 7 7700X, best of 7, a busy machine). A tick takes 0.0
 2. **Every NEON routine has a plain C++ twin** in the same header, used on every other target, and one test that compares both on random and nasty input: lengths 0 to 40, every alignment, both flips, all-clear and all-solid rows, full-range bytes, guard bytes on both sides. The halo test takes every look and every strength (the prototype's has one look). Routines with floats also get NaN, infinities, denormals and -0. The test runs under QEMU in CI and once on the handheld.
 3. **Build every file with NEON with `-ffp-contract=off`.** gcc fuses intrinsics too. The cross-build job checks our own object files of the console core, the display and the sound code: no `fmla`, `fmls`, `fmadd`, `fmsub`. Not the finished program: the C library in it holds some.
 4. **Intrinsics, not assembly text,** unless a measurement on the device says more than 5 %.
-5. **A step is done when its gain shows in the whole program on the handheld,** in ms a frame, not in a bench loop. Three runs each way; a gain below 0.2 ms counts only if all three agree.
+5. **A step is done when its gain shows in the whole program on the handheld,** in ms a frame, not in a bench loop. Three runs each way; a gain counts when it is larger than the spread of the runs.
 6. **No reads or writes outside the row.** Untrusted games choose sizes and positions.
 7. **No game may see the bits of a NaN.** Compilers and platforms make different ones (2,893 of 80,000 results in one matrix test). As far as we know nothing shows them today; it has to stay so when M1 or anything else with floats is built.
 
@@ -323,10 +338,10 @@ In the order in which players get them. The first version of this plan had the g
 
 | Step | Equality | Fallback | Done when |
 |---|---|---|---|
-| 1 | the pictures drawn, and the turns in which one is drawn, are the same as with the old loop: random frames, one changed byte at the first and last place, light plane on, off and switched | none needed: the same answer | Mosskeep needs at least 0.7 ms less a frame on the handheld |
-| 2 | `pocket_display_gl_test` with its limits unchanged (at most 4 of 255), run with the passes and with the processor's halo; F4: the same double; F1b: a frozen menu still redraws after every change | the GPU passes stay for shader pictures, so an option `EMBER_HALO=gpu` costs nothing | Ridge Run saves about 4 ms a frame on the handheld, **and the look gate below is passed** |
+| 1 | the pictures drawn, and the turns in which one is drawn, are the same as with the old loop: random frames, one changed byte at the first and last place, light plane on, off and switched | none needed: the same answer | Mosskeep and Romi's Castle need about 0.75 ms less a frame on the handheld |
+| 2 | `pocket_display_gl_test` with its limits unchanged (at most 4 of 255), run with the passes and with the processor's halo; F4: the same double; F1b: a frozen menu still redraws after every change | the GPU passes stay for shader pictures, so an option `EMBER_HALO=gpu` costs nothing | Ridge Run, Cinder Run, Steamworks, the Castle and the launcher save about 4 ms a frame on the handheld, **and the look gate below is passed** |
 | 3 | the check finds a fused operation put in on purpose | - | all of it runs in CI |
-| 4 | twin against NEON; `golden.txt` hashes and units of all games; the look gate again for P1n if any byte changes | the twin (`EMBER_KERN_PLAIN=ON` builds it on ARM as well) | the Castle saves about 0.7 ms a tick, the halo about 0.7 ms a frame |
+| 4 | twin against NEON; `golden.txt` hashes and units of all games; the look gate again for P1n if any byte changes | the twin (`EMBER_KERN_PLAIN=ON` builds it on ARM as well) | the Castle saves about 0.7 ms a tick, the halo about 0.5 ms a frame in the moving games |
 | 5a, 5b | `cart_cmp.sh`, language suite, `emit_arm64_test`, error cases (message, line, column; depth limits 0 and 1), hostile games, all at levels 0 and 2 | `--jit-level 0`; after a crash by itself | 5a: level 0 is byte for byte today's code. 5b: Ridge Run's tick about 0.51 ms, loading not slower, no check of `emit_arm64_test` fails |
 | 6 | the rendered probe file byte for byte, `pocket_audio` | none needed: one code path | the synthesiser needs about 9 % less |
 
@@ -354,6 +369,6 @@ On the build machine, outside the repository:
 
 - Notes, in `work_logs/arm/`: `where.md` (profile), `chip.md` (instructions, with the address of every document), `codegen.md`, `cpp_loops.md`.
 - Raw data and programs, in `romi_work/arm_speed/`: `where`, `chip`, `codegen` (the first generator patches), `cpp_loops` (`kern.hpp` with ten routines and twins, `test_kern.cpp`) and `plan`.
-- `plan/src` is the one program with everything. `EMBER_KERN` adds up: 1 check with `memcmp`, 2 no check without a tick, 4 sprites, 8 glow, 16 block view, 32 halo on the processor, 64 no halo, 128 texture ring. `EMBER_EXP` and `EMBER_XP` are the generator's words. The halo is `console/display/halo_fast.hpp`, the generator with plain arrays `src/thin_emit_arm64.cpp`. Runs: `plan/run1` to `run4`; tables by `python3 tab.py runN/results/01`.
-- `plan2` (after the review): `gl_0.txt`, `gl_32.txt`, `gl_544.txt`, the display test on the PC with the passes, the new routine and `halo_cpu.hpp`; `cmp/cmp.cpp`, the two routines against each other.
+- `plan/src` is the one program with everything. `EMBER_KERN` adds up: 1 check with `memcmp`, 2 no check without a tick, 4 sprites, 8 glow, 16 block view, 32 halo on the processor, 64 no halo, 128 texture ring, 512 (with 32) the plain halo of `halo_cpu.hpp`. `EMBER_EXP` and `EMBER_XP` are the generator's words. The halo is `console/display/halo_fast.hpp`, the generator with plain arrays `src/thin_emit_arm64.cpp`. Runs: `plan/run1` to `run4`; tables by `python3 tab.py runN/results/01`.
+- `plan2` (after the review): `gl_0.txt`, `gl_32.txt`, `gl_544.txt`, the display test on the PC with the passes, the new routine and `halo_cpu.hpp`; `cmp/cmp.cpp`, the two routines against each other. `run5`: the prototype with `EMBER_KERN` 1, 3 and 545 (`memcmp`, no check without a tick, `memcmp` with the plain halo). `run6`: `native_neon` against `native_plain`, one program with the NEON of the halo on and off. Tables as above.
 - No public optimisation guide for the Cortex-A35 was found, so every cycle number is our own measurement.
