@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_fuse_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// The fused pass (plan_GPU_SHADERS 7.3 D) on the web host, without the core: a stand-in module (a fake M with the ec_shade_* functions) hands the
+// page renderer one hand-made shader that has the generated main of the contract (u_fuse, o_col / o_idx / o_lvl). Each scene is drawn twice, the fused
+// pass and the separate passes (R.setFuse), and the window's bytes must be equal: HUD, the light plane, sprites in front of and behind the land, a
+// dimmed backlight, a palette change in the same frame, a program without u_fuse. Controls: a wrong level and a stale table must differ.
+(async function () {
+  const log = [];
+  const say = (s) => log.push(s);
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  const done = () => { say(fails ? 'FAILED ' + fails : 'PASS web_shader_fuse_page'); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const probe = document.createElement('canvas').getContext('webgl2');
+    if (!probe) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const PRE = '#version 300 es\nprecision highp float;\nprecision highp int;\nuniform vec4 u_view;\nuniform int u_pal0, u_pal1;\n';
+    const LAND = 'int e_land(float x, float y) {\n  int xi = int(x), yi = int(y);\n  int c = ((xi >> 3) + (yi >> 3)) & 15;\n  int lb = (xi % 5 == 0) ? 0 : 1 + ((xi * 3 + yi * 7) % 101);\n  int dp = 1 + (xi * 37 + 100) % 4000;\n  return (dp << 16) | (lb << 8) | c;\n}\n';
+    const FUSED = PRE + 'layout(location = 0) out vec4 o_col;\nlayout(location = 1) out mediump vec4 o_idx;\nlayout(location = 2) out mediump vec4 o_lvl;\n' +
+      'uniform sampler2D u_fb, u_lp, u_hu, u_dz;\nuniform mediump sampler2D u_lut;\nuniform int u_fuse, u_plane, u_away;\nuniform float u_level;\n' + LAND + `
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  int fb = 16, hu = 0;
+  if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }
+  bool over = fb < 16;
+  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;
+  if (!over || hu >= 16) {
+    int v = e_land(floor(gl_FragCoord.x) + u_view.x, floor(gl_FragCoord.y) + u_view.y);
+    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;
+    d16 = dp == 0 ? 65535 : dp - 1;
+    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;
+    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }
+  }
+  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }
+  else { idx = sidx; lvl = slvl; }
+  if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }
+  o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);
+  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);
+  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));
+}
+`;
+    const LEGACY = PRE + 'out vec4 o;\n' + LAND + 'void main() {\n  int v = e_land(floor(gl_FragCoord.x) + u_view.x, floor(gl_FragCoord.y) + u_view.y);\n  int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n' +
+      '  int d16 = dp == 0 ? 65535 : dp - 1;\n  int idx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n' +
+      '  o = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0);\n}\n';
+    // the stand-in module
+    const heap = new Uint8Array(1 << 20), enc = new TextEncoder();
+    const FB = 0x1000, LP = 0x8000, HU = 0xE000, DZ = 0x14000, GL = 0x30000;
+    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0 };
+    const M = {
+      HEAPU8: heap, UTF8ToString: (p, n) => new TextDecoder().decode(heap.subarray(p, p + (n === undefined ? heap.indexOf(0, p) - p : n))),
+      _ec_shade_host: (on) => { st.hostOn = on; }, _ec_shade_count: () => 1,
+      _ec_shade_info: (i, w) => [0, 0, 0, 160, 144, st.camX, st.camY, 0, 50, st.plane, 0, 0x76543210 | 0, 0xFEDCBA98 | 0, 0][w],
+      _ec_shader_info: (k, w) => w === 0 ? 0 : w === 1 ? st.flags : w === 2 ? st.hash : 0,
+      _ec_shader_uniform_name: () => 0, _ec_shader_uniform_kind: () => 0, _ec_shader_array_count: () => 0,
+      _ec_shader_glsl: () => { const b = enc.encode(st.glsl); heap.set(b, GL); heap[GL + b.length] = 0; st.glslLen = b.length; return GL; }, _ec_shader_glsl_len: () => enc.encode(st.glsl).length,
+      _ec_shade_uniforms: () => 0, _ec_shade_snap_fb: () => 0, _ec_shade_snap_lp: () => 0,
+      _ec_framebuffer: () => FB, _ec_light_plane: () => LP, _ec_away_hu: () => st.away ? HU : 0, _ec_away_dist: () => st.away ? DZ : 0
+    };
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    // the controls reach into the pipeline through EPS.create, which render.js calls on the first shader frame
+    const realCreate = EPS.create; let level_shift = 0;
+    EPS.create = function (gl) {
+      const p = realCreate(gl);
+      if (!p) return p;
+      const r = p.render;
+      p.render = function (f) { const t = r(f); if (t.fuse) { const g = t.fuse; t.fuse = function (l) { return g(l + level_shift); }; } return t; };
+      return p;
+    };
+    const R = EP.Render.create(cv, null);
+    ok(R.isGL && R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') === 0, 'the page renderer is on WebGL2');
+    R.resize && R.resize(3, 1);
+    const wpx = 480, hpx = 432;
+    const grab = () => { const px = new Uint8Array(wpx * hpx * 4); R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null); R.gl.readPixels(0, 0, wpx, hpx, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px); return px; };
+    const same = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+    let seed = 12345; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+    const pal = (k) => { const a = new Uint8Array(64); for (let i = 0; i < 16; i++) { a[i * 4] = (i * 16 + k * 40) & 255; a[i * 4 + 1] = (255 - i * 12 + k * 17) & 255; a[i * 4 + 2] = (i * 5 * (k + 1)) & 255; a[i * 4 + 3] = 255; } return a; };
+    const fill = (o) => {                                  // the cart's drawing: holes (16) with HUD boxes, the light plane, the away planes
+      heap.fill(16, FB, FB + 23040); heap.fill(255, LP, LP + 23040); heap.fill(0, HU, HU + 23040); heap.fill(0, DZ, DZ + 46080);
+      if (o.hud) for (let b = 0; b < 40; b++) { const x0 = rnd(150), y0 = rnd(134), w = 1 + rnd(14), h = 1 + rnd(10), c = rnd(16);
+        for (let y = y0; y < y0 + h && y < 144; y++) for (let x = x0; x < x0 + w && x < 160; x++) { heap[FB + y * 160 + x] = c; heap[LP + y * 160 + x] = rnd(4) === 0 ? 255 : rnd(101); } }
+      if (o.sprites) for (let b = 0; b < 30; b++) { const x0 = rnd(150), y0 = rnd(134), w = 2 + rnd(12), h = 2 + rnd(10), c = rnd(16), d = rnd(2) ? 20 : 3900 + rnd(100);
+        for (let y = y0; y < y0 + h && y < 144; y++) for (let x = x0; x < x0 + w && x < 160; x++) {
+          const i = y * 160 + x; heap[FB + i] = c; heap[LP + i] = rnd(101);
+          heap[HU + i] = rnd(3) ? 16 : 0; heap[DZ + i * 2] = d & 255; heap[DZ + i * 2 + 1] = d >> 8; } }
+    };
+    const disp = (o) => ({ level: o.level, plane: o.plane ? heap.subarray(LP, LP + 23040) : null });
+    const frame = (o) => { st.plane = o.plane ? 1 : 0; st.away = o.sprites ? 1 : 0; R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp(o), M); return grab(); };
+    const scene = (name, o, expectFused) => {
+      fill(o); seed = 777;
+      R.setFuse(true); const a = frame(o); const fa = R.shadeInfo().fused, ea = R.gl.getError();
+      R.setFuse(false); const b = frame(o); const fb = R.shadeInfo().fused, eb = R.gl.getError();
+      const d = same(a, b);
+      say('FUSE_WEB scene=' + name + ' fused=' + fa + '/' + fb + ' window_bytes_differing=' + d + ' glerr=' + ea + '/' + eb);
+      ok(fa === expectFused && fb === false, name + ': fused flag ' + fa + ' / ' + fb);
+      ok(d === 0, name + ': the fused window differs from the separate passes in ' + d + ' pixels');
+      ok(ea === 0 && eb === 0, name + ': GL errors ' + ea + ' ' + eb);
+      return a;
+    };
+    R.setPalette(pal(0));
+    const s1 = scene('plain', { level: 100 }, true);
+    const s2 = scene('dim', { level: 37 }, true);
+    const s3 = scene('hud_plane', { level: 80, hud: true, plane: true }, true);
+    const s4 = scene('hud_no_plane', { level: 64, hud: true }, true);
+    const s5 = scene('sprites', { level: 90, hud: true, plane: true, sprites: true }, true);
+    { fill({ level: 20, hud: true }); seed = 777; const lo = frame({ level: 20, hud: true }); ok(same(s4, lo) > 100, 'control: the comparison sees the backlight level (' + same(s4, lo) + ' pixels)'); }
+    ok(same(s3, s5) > 100, 'control: the comparison sees sprites');
+    // a palette change in the same frame: the table of this frame is the one the fused pass reads
+    R.setPalette(pal(1));
+    const s6 = scene('palette_change', { level: 80, hud: true, plane: true, sprites: true }, true);
+    ok(same(s5, s6) > 1000, 'control: the palette change shows');
+    // controls: the pass given a wrong level, and one that reads the table before the palette is taken over, must not be equal
+    fill({ level: 80, hud: true, plane: true }); seed = 777;
+    R.setFuse(false); const ref = frame({ level: 80, hud: true, plane: true });
+    R.setFuse(true); level_shift = 9; const bad = frame({ level: 80, hud: true, plane: true }); level_shift = 0;
+    ok(same(ref, bad) > 100, 'control: a fused pass with the wrong level differs from the separate passes (' + same(ref, bad) + ' pixels)');
+    // a program without u_fuse (an older module) is never fused, and its window is the same
+    st.glsl = LEGACY; st.hash = 2;
+    R.setFuse(true);
+    const leg = frame({ level: 80, hud: true, plane: true });
+    ok(R.shadeInfo().fused === false, 'a program without u_fuse is drawn by the separate passes');
+    ok(same(leg, ref) === 0, 'the legacy program\'s window equals the fused program\'s separate passes (' + same(leg, ref) + ' pixels differ)');
+    st.glsl = FUSED; st.hash = 1;
+    // a shader that may leave a pixel, or reads the picture, is not fused
+    st.flags = 2; const lv = frame({ level: 80, hud: true, plane: true });
+    ok(R.shadeInfo().fused === false && same(lv, ref) === 0, 'a call that may leave a pixel takes the separate passes');
+    st.flags = 1; frame({ level: 80, hud: true, plane: true });
+    ok(R.shadeInfo().fused === false, 'a call that reads the picture takes the separate passes');
+    st.flags = 0;
+    // Calm reads the merged picture back before it knows the level: today's way
+    R.setCalm(true); frame({ level: 80, hud: true, plane: true });
+    ok(R.shadeInfo().fused === false, 'Calm takes the separate passes');
+    R.setCalm(false);
+    // the fused frame back after all that, then a lost and restored context: no hook into the dead pipeline, and it fuses again
+    const again = frame({ level: 80, hud: true, plane: true });
+    ok(R.shadeInfo().fused === true && same(again, ref) === 0, 'fused again after the fallbacks, same window');
+    const lose = R.gl.getExtension('WEBGL_lose_context'), glc = R.canvas;   // the renderer swaps in a 2D canvas while the context is lost: listen on the GL one
+    if (lose) {
+      const ev = (n) => new Promise((res) => glc.addEventListener(n, (e) => { e.preventDefault(); res(); }, { once: true }));
+      const lost = ev('webglcontextlost'); lose.loseContext(); await lost; await new Promise((r) => setTimeout(r, 50));
+      let threw = ''; try { R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp({ level: 80, plane: true }), M); } catch (e) { threw = String(e); }
+      ok(threw === '', 'drawing while the context is lost does not throw: ' + threw);
+      const back = ev('webglcontextrestored'); lose.restoreContext(); await back; await new Promise((r) => setTimeout(r, 50));
+      R.setPalette(pal(1));
+      fill({ level: 80, hud: true, plane: true }); seed = 777;
+      const after = frame({ level: 80, hud: true, plane: true });
+      say('FUSE_WEB after a lost context: fused=' + R.shadeInfo().fused + ' glerr=' + R.gl.getError());
+      ok(R.shadeInfo().fused === true, 'the fused pass comes back after a lost and restored context');
+      R.setFuse(false); const after2 = frame({ level: 80, hud: true, plane: true }); R.setFuse(true);
+      ok(same(after, after2) === 0, 'after the restore the fused window equals the separate one (' + same(after, after2) + ' pixels differ)');
+    } else say('INFO no WEBGL_lose_context');
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  done();
+})();
+</script></body></html>
