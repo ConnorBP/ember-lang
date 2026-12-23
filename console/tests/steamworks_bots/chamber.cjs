@@ -120,7 +120,7 @@ function playChamber(h, n, seq, withDraw) {
   if (withDraw) h.tick(30, n - 1); else h.tick(1, n - 1);
   const units = [];
   let ticks = 0;
-  let last = 'start'; const rec = [];
+  let last = 'start'; const rec = []; const acts = [];
   if (has('--render') && !renderDone) { renderDone = true; }
   const phases = has('--phases'); const probe = opt('--probe') ? +opt('--probe') : -1;
   const step = () => { if (ticks / 2 === probe) { h.tick(11, 0); h.tick(12, 0); const u = h.tick(14, 0); const t = h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); const cnt = (lo, hi) => t.filter((v) => v <= -lo && v > -hi).length; console.log('   probe at step ' + probe + ': fall ' + u + ' units, liquid cells ' + t[t.length - 1] + ', drop/swap/hold events: down-attempts ' + cnt(300000000, 400000000) + ' side-attempts ' + cnt(400000000, 500000000) + ' drops ' + t.filter((v) => v < 0 && v > -100000000).length + ' swaps ' + cnt(100000000, 200000000)); h.tick(13, 0); ticks += 2; return; } if (phases && has('--a')) { const p = [20, 21, 22, 23, 24, 25].map((o) => h.tick(o, 0)); const so = h.tick(12, 0), fa = h.tick(13, 0); const a = p.reduce((x, y) => x + y, 0); units.push(a); units.push(so + fa); rec.push([a, so + fa, ticks / 2, last + ' heat ' + p[0] + ' react ' + p[1] + ' gas ' + p[2] + ' liq ' + p[3] + ' plugs ' + p[4] + ' goals ' + p[5] + ' | solve ' + so + ' fall ' + fa]); ticks += 2; return; } if (phases) { const a = h.tick(11, 0), so = h.tick(12, 0), fa = h.tick(13, 0); units.push(a); units.push(so + fa); rec.push([a, so + fa, ticks / 2, last + ' solve ' + so + ' fall ' + fa]); ticks += 2; return; } const sop = withDraw ? 31 : 5; const a = h.tick(sop, 0), b = h.tick(sop, 0); units.push(a); units.push(b); rec.push([a, b, ticks / 2, last]); ticks += 2; };
@@ -138,8 +138,8 @@ function playChamber(h, n, seq, withDraw) {
     if (h.report().won) break;
     if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
     last = String(q);
-    if (NAMES[q]) h.tick(2, NAMES[q]);
-    else { const a = L.act && L.act[q]; if (!a) throw new Error(L.id + ': no action ' + q); h.tick(a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]); }
+    if (NAMES[q]) { acts.push([ticks, 2, NAMES[q]]); h.tick(2, NAMES[q]); }
+    else { const a = L.act && L.act[q]; if (!a) throw new Error(L.id + ': no action ' + q); acts.push([ticks, a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]]); h.tick(a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]); }
     wait(6);
   }
   if (has('--render')) { h.tick(30, n - 1); for (let k = 0; k < 40; k++) { h.tick(31, 0); } const names = ['backdrop', 'terrain', 'fluid rows', 'trembling', 'fixtures', 'particles', 'cursor', 'hud+toast']; console.log('   draw cost at step 20 of L' + n + ': ' + names.map((nm, i) => nm + ' ' + h.tick(40 + i, 0)).join(', ') + ', render_world total ' + h.tick(49, 0) + ', rebuild terrain ' + h.tick(48, 0) + ' (the driver itself costs about 28000)'); }
@@ -147,7 +147,7 @@ function playChamber(h, n, seq, withDraw) {
   const r = h.report();
   units.sort((a, b) => a - b);
   const pick = (p) => units[Math.min(units.length - 1, Math.floor(units.length * p))];
-  return Object.assign(r, { worst: rec.map((x) => [Math.max(x[0], x[1]), x[0], x[1], x[2], x[3]]).sort((a, b) => b[0] - a[0]).slice(0, 4), ticks, units: { max: units[units.length - 1], p99: pick(0.99), p50: pick(0.5), mean: Math.round(units.reduce((a, b) => a + b, 0) / units.length) } });
+  return Object.assign(r, { acts, worst: rec.map((x) => [Math.max(x[0], x[1]), x[0], x[1], x[2], x[3]]).sort((a, b) => b[0] - a[0]).slice(0, 4), ticks, units: { max: units[units.length - 1], p99: pick(0.99), p50: pick(0.5), mean: Math.round(units.reduce((a, b) => a + b, 0) / units.length) } });
 }
 // undo test: the state after "one action back" is the state before the action, and playing the action again gives the very same steps
 function undoTest(h, n) {
