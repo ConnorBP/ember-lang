@@ -1,9 +1,11 @@
 #include "filter_engine.hpp"
+#include "cpu_clock.hpp"
 
 #include "denormal_guard.hpp"
 #include "ext_audio.hpp"
 #include "script_host.hpp"
 
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -51,7 +53,10 @@ struct Engine::Impl {
         int type {0};
         bool eco {false};
         bool broken {false};
-        int slow {0};                        // script calls in a row that cost more than a slot may spend
+        int slow {0};                        // windows of sound in a row that cost more than a slot may spend
+        double debt {0};                     // seconds the script has run beyond the length of its sound (leaky bucket, never below 0)
+        double accDur {0}, accUnits {0};     // the units window being added up: seconds of sound, units
+        std::uint64_t stoppedVer {0};        // the script version that was stopped: it stays stopped when the slot is switched back to
         std::uint64_t runnerVer {0};
         int pad {kSlotLatency};
         Ring<float> ring32;
@@ -320,7 +325,8 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
                         }
                     }
                     if (go) {
-                        bk.broken = false; bk.slow = 0; bk.clearRings(); bk.eco = m.desiredEco[s];
+                        bk.broken = nt == 5 && bk.runner && bk.stoppedVer != 0 && bk.runnerVer == bk.stoppedVer;   // a stopped script stays stopped
+                        bk.slow = 0; bk.debt = bk.accDur = bk.accUnits = 0; bk.clearRings(); bk.eco = m.desiredEco[s];
                         if (nt != 5) bk.pad = nt == 0 ? kSlotLatency : (bk.eco ? kSlotLatency : 0);
                         else if (!bk.runner) bk.pad = kSlotLatency;
                         if (bk.inst) bk.inst->reset();
@@ -342,21 +348,32 @@ void Engine::runChunk(const T* const* in, T* const* out, int n) noexcept {
                     ScriptRunner& r = *bk.runner;
                     r.values(sl.plain.data(), bk.eco, bk.pv.data());
                     T* fo[2] = {tc[0], tc[1]};
-                    if (!runScript<T>(r, sl.plain.data(), ip, fo, len, nch, std::int64_t(sr_), bk.pv.data())) {
-                        bk.broken = true; traps_.fetch_add(1, std::memory_order_relaxed);
+                    const double tc0 = workSeconds();
+                    const bool ran = runScript<T>(r, sl.plain.data(), ip, fo, len, nch, std::int64_t(sr_), bk.pv.data());
+                    const double spent = workSeconds() - tc0;
+                    if (!ran) {
+                        bk.broken = true; bk.stoppedVer = bk.runnerVer; traps_.fetch_add(1, std::memory_order_relaxed);
                         if (host_) host_->reportStopped(s, r.lastTrapText());
                         delayThrough<T>(bankRing<T>(bk), kPadRing, kSlotLatency, nch, ip, op, len);
                         return;
                     }
-                    // What the script really cost, against the trial's limit (scaled to this sample rate). A script that was cheap
-                    // in the trial and is dear now (its cost depends on the input or on a setting) is stopped after a few calls.
-                    if (len >= 16) {
-                        if (double(r.lastUnits()) / double(len) > maxUnitsPerSample(sr_)) {
-                            if (++bk.slow >= kSlowBlocksToStop) {
-                                bk.broken = true; traps_.fetch_add(1, std::memory_order_relaxed);
-                                if (host_) host_->reportStopped(s, "TOO SLOW: IT COSTS MORE THAN A SLOT MAY SPEND");
-                            }
-                        } else bk.slow = 0;
+                    // What the script really costs. TIME is a leaky bucket, like the host's own buffer: each call adds the time it took beyond the
+                    // length of its sound and gives back what it saved, never below zero. When the bucket holds more than a few blocks of sound
+                    // (at least kMaxOverrunSeconds), the host would have run dry: the script is stopped. So the audio thread overruns for a few
+                    // blocks at most, at any block size, however dear the script has become; a steady load under real time never fills it.
+                    // UNITS are judged over windows of kLoadWindowSeconds, kSlowBlocksToStop windows in a row.
+                    const double dur = double(len) / sr_;
+                    bk.debt = std::max(0.0, bk.debt + (spent - dur));
+                    bk.accDur += dur; bk.accUnits += double(r.lastUnits());
+                    bool tooSlow = bk.debt > std::max(kMaxOverrunSeconds, kOverrunBlocks * dur);
+                    if (bk.accDur >= kLoadWindowSeconds) {
+                        const bool over = bk.accUnits > kMaxUnitsPerSample * bk.accDur * sr_;
+                        bk.accDur = bk.accUnits = 0;
+                        if (over) { if (++bk.slow >= kSlowBlocksToStop) tooSlow = true; } else bk.slow = 0;
+                    }
+                    if (tooSlow) {
+                        bk.broken = true; bk.stoppedVer = bk.runnerVer; traps_.fetch_add(1, std::memory_order_relaxed);
+                        if (host_) host_->reportStopped(s, "TOO SLOW: IT TAKES LONGER THAN THE SOUND IT MAKES");
                     }
                     const T* fo2[2] = {fo[0], fo[1]};
                     delayThrough<T>(bankRing<T>(bk), kPadRing, bk.pad, nch, fo2, op, len);

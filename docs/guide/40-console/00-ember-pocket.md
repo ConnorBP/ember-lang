@@ -775,7 +775,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 
 | Limit | Value |
 |---|---|
-| Work per `@on_tick` | 1,000,000 units |
+| Work per `@on_tick` | 2,000,000 units |
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
 | Source size | 1,048,576 bytes |
@@ -787,6 +787,17 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a
 cart's size. Spaces inside a sprite's raw string are string bytes, so start sprite rows at column 0 to keep the
 figure small.
+
+The 2,000,000-unit limit is a safety net, not a target. It was measured on the ANS13 handheld (Cortex-A35, native
+JIT) on 2026-12-22: a unit costs about 5 ns there for script code (more for carts that spend their time in the
+drawing natives), a frame is 16.7 ms, and about 11 ms of it is the game's, which is 2,000,000 units. The browser
+still runs carts on an interpreter at about 22 ns a unit, so a tick near the limit takes about 44 ms there: far more
+than a frame. A cart that is smooth on the handheld at 1,500,000 units a tick will stutter in the browser. The
+readout at the right of the status bar shows the units of the last tick and, once 30 ticks have run, the
+estimated milliseconds of the p99 tick on the handheld and in the browser; it turns to a warning when either is over
+a frame. `console_run` prints the same on its `COST` line. The same limit applies on every backend, so a cart never
+traps in one place and runs in another. When the JIT gets faster the limit will rise
+(`tools/perf/calibrate_units.sh` re-measures it).
 
 A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
 (about one unit per 16 pixels, whether or not a depth test lets them through), and `text`, `textw`, `line`,
@@ -832,7 +843,7 @@ compiles hot-swaps it in and clears the trap.
   - A function may hold at most 32 KB of string literals: split big sprite definitions across several
     functions (HOMEFIRE has `load_sprites_room()`, `load_sprites_items()` and more).
   - Rebuild derived data only when its inputs change, not every tick.
-  - Measure with `ec_stat` units in the perf readout.
+  - Measure with the units and the p99 milliseconds in the perf readout (and `console_run`'s `COST` line).
 - **Keep an update phase and a draw phase.** Change state first, then `cls(...)` and draw. Anything drawn
   before `cls` is erased.
 - **Make tuning numbers `const`.** A hot swap applies a new `const` right away; a changed `global`

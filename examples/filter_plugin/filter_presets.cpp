@@ -1,4 +1,5 @@
 #include "filter_presets.hpp"
+#include "fp_fs.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -144,7 +145,7 @@ std::string safeFile(const std::string& name) {
     for (char c : name) s.push_back(std::isalnum(static_cast<unsigned char>(c)) ? c : '_');
     return s.empty() ? "preset" : s;
 }
-bool fileExists(const std::string& p) { std::ifstream f(p); return bool(f); }
+bool fileExists(const std::string& p) { std::ifstream f(pathOf(p)); return bool(f); }
 }
 
 std::vector<Preset> loadUserPresets(const std::string& folder) {
@@ -152,7 +153,7 @@ std::vector<Preset> loadUserPresets(const std::string& folder) {
     if (folder.empty()) return out;
     std::error_code ec;
     std::vector<std::filesystem::path> files;
-    for (std::filesystem::directory_iterator it(std::filesystem::path(presetDir(folder)), ec), end; !ec && it != end; it.increment(ec))
+    for (std::filesystem::directory_iterator it(pathOf(presetDir(folder)), ec), end; !ec && it != end; it.increment(ec))
         if (it->path().extension() == ".txt") files.push_back(it->path());
     std::sort(files.begin(), files.end());
     if (files.size() > 500) files.resize(500);
@@ -171,7 +172,7 @@ std::vector<Preset> loadUserPresets(const std::string& folder) {
 std::string saveUserPreset(const std::string& folder, const std::vector<double>& plain, const std::string& wanted) {
     if (folder.empty()) return {};
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(presetDir(folder)), ec);
+    std::filesystem::create_directories(pathOf(presetDir(folder)), ec);
     if (ec) return {};
     std::string name = trim(wanted);
     if (name.empty()) {
@@ -182,7 +183,7 @@ std::string saveUserPreset(const std::string& folder, const std::vector<double>&
         if (name.empty()) return {};
     }
     name = name.substr(0, 40);
-    std::ofstream f(presetDir(folder) + "/" + safeFile(name) + ".txt", std::ios::binary | std::ios::trunc);
+    std::ofstream f(pathOf(presetDir(folder) + "/" + safeFile(name) + ".txt"), std::ios::binary | std::ios::trunc);
     if (!f) return {};
     f << presetToText(plain, name);
     f.flush();

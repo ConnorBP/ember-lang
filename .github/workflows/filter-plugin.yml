@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render hb_ui_test
+  FP_TARGETS: ember_aot fp_aot_equal fp_unit fp_preset_test fp_ui_test fp_curve_test cinderbox plugin_host hearthbox music_host hb_seq hb_gen hb_engine hb_render hb_ui_test safety_failsafe_test
 
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64
@@ -50,7 +50,7 @@ jobs:
         shell: msys2 {0}
         run: |
           cd build
-          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_windows.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#" 
+          ctest -R '^(fp|hb)_|^safety_failsafe' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_windows.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#" 
       - name: The test host with the window shown, pictures saved
         shell: msys2 {0}
         run: |
@@ -131,7 +131,7 @@ jobs:
       - name: Tests (ctest, with output)
         run: |
           cd build
-          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+          ctest -R '^(fp|hb)_|^safety_failsafe' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_arm64.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
       - name: The built file must load on macOS 11 (minos 11.0, as Info.plist says)
         run: |
           f=build/VST3/Cinderbox.vst3/Contents/MacOS/Cinderbox
@@ -246,7 +246,7 @@ jobs:
       - name: Tests
         run: |
           cd build
-          ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
+          ctest -R '^(fp|hb)_|^safety_failsafe' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_macos_intel.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|Test +#"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -270,7 +270,7 @@ jobs:
       - name: Tests (ctest, with output)
         run: |
           cd build
-          xvfb-run -a ctest -R '^(fp|hb)_' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_linux.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
+          xvfb-run -a ctest -R '^(fp|hb)_|^safety_failsafe' --timeout 600 --output-on-failure -V 2>&1 | tee ../ctest_linux.log | grep -E "PASS|FAIL|SKIP|plugin_host:|fp_|aot==jit|overall|hash|cycles|Test +#"
       - name: The test host on a virtual display with the window mapped
         run: |
           mkdir -p pics

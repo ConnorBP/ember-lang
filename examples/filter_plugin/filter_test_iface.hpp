@@ -32,6 +32,7 @@ public:
     virtual int64 PLUGIN_API engineTraps() = 0;
     virtual tresult PLUGIN_API scriptSource(int32 slot, char* out, int32 cap) = 0;   // what plays (the project's copy)
     virtual int32 PLUGIN_API ownScriptWorkerRunning() = 0;                           // 1 once a worker thread exists
+    virtual double PLUGIN_API scriptLoad(int32 slot) = 0;                            // time of the best trial block / the time it lasts
     static inline constexpr FUID iid {0x43494E44, 0x45524258, 0x54455354, 0x53435250};   // "CINDERBX TESTSCRP"
 };
 

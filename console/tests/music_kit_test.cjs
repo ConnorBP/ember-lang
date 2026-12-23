@@ -1380,7 +1380,7 @@ function makeRunner(M2) {
       const rc = M2._ec_load(bytes.length, flags);
       return { rc, diag: parseDiag(M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len())) };
     },
-    fresh() { const p = M2._ec_saves() >> 2, n = M2._ec_save_count(); for (let i = 0; i < n; i++) M2.HEAP32[p + i] = 0; M2._ec_saves_dirty(); M2._ec_set_limits(1000000, 10000000, 256); M2._ec_set_seed(0xC0FFEE); M2._ec_log_clear(); },
+    fresh() { const p = M2._ec_saves() >> 2, n = M2._ec_save_count(); for (let i = 0; i < n; i++) M2.HEAP32[p + i] = 0; M2._ec_saves_dirty(); M2._ec_set_limits(2000000, 10000000, 256); M2._ec_set_seed(0xC0FFEE); M2._ec_log_clear(); },
     save0() { return M2.HEAP32[M2._ec_saves() >> 2]; },
     // the records of the last window: [cart records, music records], each as 'wave,f0,f1,ms,vol' strings
     audio() {

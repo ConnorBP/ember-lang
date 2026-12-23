@@ -33,6 +33,10 @@ HOW TO USE IT
 CODE PAGE: THE FILTERS ARE PROGRAMS
   Each filter is a short program in the Ember language. The CODE page shows the real source,
   coloured. EDIT A COPY writes a copy into your Cinderbox folder and opens it in your text
-  editor (Notepad on Windows unless you have chosen a program for .ember files; TextEdit on a Mac). Save the file and you hear the change within a quarter of a second, while the sound
-  keeps playing. If you make a mistake, the line is marked and the last good version keeps
-  playing. + NEW starts a small script of your own. Your Cinderbox folder is:
+  editor (Notepad on Windows unless you have chosen a program for .ember files; TextEdit on a Mac).
+  Save the file and you hear the change within a quarter of a second, while the sound keeps playing. If you make a mistake, the line is marked and the last good version keeps
+  playing. + NEW starts a small script of your own. The OPEN FOLDER button on the CODE page shows
+  your Cinderbox folder in your file browser. A script that cannot keep up with the sound at your sample
+  rate is refused or switched off, and the page says TOO SLOW. The four filters that come with the plugin run
+  as scripts at every sample rate from 44.1 to 192 kHz; Prism in its Good quality at 192 kHz needs a fast
+  computer, and Quality Eco is the setting for a slower one.

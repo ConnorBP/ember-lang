@@ -63,7 +63,7 @@ set(FP_INCLUDES ${SHELL_DIR} ${CMAKE_SOURCE_DIR}/examples/vst3_wrapper ${CMAKE_S
 
 # ---- the plugin: Cinderbox.vst3 ----
 add_library(cinderbox MODULE
-    filter_plugin.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp script_host.cpp ${FP_SHELL_SOURCES})
+    filter_plugin.cpp fp_fs.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp script_host.cpp ${FP_SHELL_SOURCES})
 target_include_directories(cinderbox PRIVATE ${FP_INCLUDES})
 target_compile_features(cinderbox PRIVATE cxx_std_17)
 target_link_libraries(cinderbox PRIVATE fp_aot ember_vst3_processor ember_frontend Threads::Threads)
@@ -156,4 +156,4 @@ set(HOST_ARGS ${FP_PLUGIN_FILE} --out ${CMAKE_BINARY_DIR}/fp_pictures --scripts 
     --golden ${FP_DIR}/params.golden --hash-file ${CMAKE_BINARY_DIR}/fp_pictures/hashes.txt)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/fp_pictures)
 add_test(NAME fp_host COMMAND plugin_host ${HOST_ARGS})
-set_tests_properties(fp_host PROPERTIES TIMEOUT 600)
+set_tests_properties(fp_host PROPERTIES TIMEOUT 1800)

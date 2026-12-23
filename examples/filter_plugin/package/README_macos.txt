@@ -1,5 +1,3 @@
-      ~/Music/Cinderbox          (made the first time you save something)
-
 INSTALL (macOS, Apple Silicon)
   1. Copy  Cinderbox.vst3  to  /Library/Audio/Plug-Ins/VST3
      (or to ~/Library/Audio/Plug-Ins/VST3 for just your own user).
@@ -16,6 +14,12 @@ YOUR OWN SCRIPTS ON A MAC
   does not, the CODE page says "THIS HOST DOES NOT ALLOW NEW CODE", the sound passes through
   untouched and nothing else is affected.
 
+YOUR FILES
+  Your own presets and scripts go in the Cinderbox folder:
+      ~/Music/Cinderbox
+  It is made the first time you save something. The OPEN FOLDER button on the CODE page opens it.
+
+=====TAIL=====
 NOT IN THIS BUILD YET
   Intel Macs (this is an Apple Silicon build), right-click menus, a scope display. Not yet tried in
   a music program; it passes the automatic tests of its own test host.

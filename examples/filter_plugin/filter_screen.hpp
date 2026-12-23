@@ -34,6 +34,7 @@ struct ScriptInfo {
     std::string errorSource;      // the file text that did not compile (so the page can show the line)
     long savedAt {0};             // time_t of the version that plays
     double compileMs {0};
+    double load {0};              // the best block of the trial: its time / the time it lasts, at the rate of the trial
     double costUnits {0};         // budget units per sample in the trial (a measure of the cost, not of the clock)
     std::uint64_t version {0};
     std::vector<ScriptParamInfo> params;
@@ -64,6 +65,7 @@ public:
     virtual std::string presetName() { return {}; }
     virtual void setPresetName(const std::string&) {}
     virtual std::string userFolder() { return {}; }
+    virtual bool openUserFolder() { return false; }      // shows the player's folder in the system's file browser; false when there is none
     virtual ScriptInfo scriptInfo(int slot) { (void)slot; return ScriptInfo(); }
     virtual void scriptAction(ScriptAction a, int slot) { (void)a; (void)slot; }
     virtual UiSettings& ui() { static UiSettings u; return u; }

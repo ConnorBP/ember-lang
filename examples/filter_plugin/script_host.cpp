@@ -1,4 +1,6 @@
 #include "script_host.hpp"
+#include "cpu_clock.hpp"
+#include "fp_fs.hpp"
 
 #include "audio_pipeline.hpp"
 #include "context.hpp"
@@ -95,7 +97,7 @@ std::string plainMessage(const std::string& e) {
 
 // Reads at most `limit` + 1 bytes: a file that is longer reads as longer than the limit, however long it really is.
 std::string slurp(const std::string& path, bool& ok, std::size_t limit = 256 * 1024) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pathOf(path), std::ios::binary);
     ok = bool(f);
     if (!ok) return {};
     std::string out;
@@ -135,7 +137,7 @@ bool nameAllowed(const std::string& path) {
 PathKind checkPath(const std::string& path) {
     if (!nameAllowed(path)) return PathKind::Refused;
     std::error_code ec;
-    const auto st = std::filesystem::status(path, ec);
+    const auto st = std::filesystem::status(pathOf(path), ec);
     if (ec || st.type() == std::filesystem::file_type::not_found) return PathKind::Missing;
     return st.type() == std::filesystem::file_type::regular ? PathKind::Ok : PathKind::Refused;
 }
@@ -264,15 +266,16 @@ void ScriptRunner::values(const double* sp, bool eco, float* out) const noexcept
     }
 }
 
-bool ScriptRunner::trial(double rate, std::string& why, double& unitsPerSample) {
+bool ScriptRunner::trial(double rate, std::string& why, double& unitsPerSample, double& loadOut) {
     using ember::ext_audio::AudioContext;
     constexpr int kBlock = 480;
     std::vector<float> in(2 * kBlock), out(2 * kBlock);
     float* ip[2] = {in.data(), in.data() + kBlock};
     float* op[2] = {out.data(), out.data() + kBlock};
     float pv[kMaxIds] = {};
-    double worst = 0;
+    double worst = 0, worstLoad = 0;
     std::uint32_t rng = 12345;
+    const double blockSeconds = double(kBlock) / rate;
     auto fill = [&](int kind) {
         for (int i = 0; i < 2 * kBlock; ++i) {
             rng = rng * 1664525u + 1013904223u;
@@ -280,22 +283,27 @@ bool ScriptRunner::trial(double rate, std::string& why, double& unitsPerSample) 
             in[std::size_t(i)] = kind == 0 ? noise * 0.5f : kind == 1 ? 0.0f : ((i % kBlock) / 24 % 2 ? 0.99f : -0.99f);
         }
     };
-    auto runBlocks = [&](int kind, int blocks, const char* what) -> bool {
+    // countLoad: the time of this run counts toward the trial's load. The trial judges a script at its CHEAPEST quality (a script with a quality
+    // knob must at least keep up at the low end: a filter that is twice as dear at its high quality is held to time only while it plays at it).
+    auto runBlocks = [&](int kind, int blocks, const char* what, bool countLoad = true) -> bool {
+        double best = 1e9;                      // the best block of this run: a busy machine makes blocks slower, never faster
         for (int b = 0; b < blocks; ++b) {
             fill(kind);
             AudioContext c;
             c.sample_rate = std::int64_t(rate); c.block_size = kBlock; c.num_input_channels = 2; c.num_output_channels = 2;
             c.input_buffer_ptr = reinterpret_cast<std::int64_t>(ip); c.output_buffer_ptr = reinterpret_cast<std::int64_t>(op);
             c.sample_precision = 32; c.parameter_count = std::int64_t(params_.size()); c.parameter_values_ptr = reinterpret_cast<std::int64_t>(pv);
-            const auto tb0 = std::chrono::steady_clock::now();
+            const double tb0 = workSeconds();
             const bool okb = process32(c, kBlock);
-                    if (!okb) { why = std::string(lastTrapText()) + " (" + what + ")"; return false; }
+            best = std::min(best, (workSeconds() - tb0) / blockSeconds);
+            if (!okb) { why = std::string(lastTrapText()) + " (" + what + ")"; return false; }
             worst = std::max(worst, double(used_) / kBlock);
             for (int i = 0; i < 2 * kBlock; ++i) {
                 const float y = out[std::size_t(i)];
                 if (!std::isfinite(y) || std::fabs(y) > 1000.0f) { why = std::string("THE OUTPUT BLEW UP (") + what + ")"; return false; }
             }
         }
+        if (countLoad) worstLoad = std::max(worstLoad, best);
         return true;
     };
     const int lat = latency();
@@ -312,15 +320,21 @@ bool ScriptRunner::trial(double rate, std::string& why, double& unitsPerSample) 
         const float save = pv[i];
         for (int end = 0; end < 2; ++end) {
             pv[i] = end ? params_[i].hi : params_[i].lo;
-            if (!runBlocks(0, 2, "a knob at its end")) return false;
+            if (!runBlocks(0, 2, "a knob at its end", !(end && params_[i].named == 5))) return false;
         }
         pv[i] = save;
     }
+    for (std::size_t i = 0; i < params_.size() && i < std::size_t(kMaxIds); ++i) pv[i] = params_[i].named == 5 ? params_[i].lo : params_[i].hi;
+    if (!runBlocks(2, 6, "a loud square at full settings")) return false;
     for (std::size_t i = 0; i < params_.size() && i < std::size_t(kMaxIds); ++i) pv[i] = params_[i].hi;
-    if (!runBlocks(2, 3, "a loud square at full settings")) return false;
+    if (!runBlocks(2, 3, "a loud square at full settings and the high quality", false)) return false;
     unitsPerSample = worst;
-    const double limit = maxUnitsPerSample(rate);
-    if (worst > limit) { why = "TOO SLOW: " + std::to_string(int(worst)) + " UNITS A SAMPLE, THE LIMIT IS " + std::to_string(int(limit)); return false; }
+    loadOut = worstLoad;
+    if (worst > kMaxUnitsPerSample) { why = "TOO SLOW: " + std::to_string(int(worst)) + " UNITS A SAMPLE, THE LIMIT IS " + std::to_string(int(kMaxUnitsPerSample)); return false; }
+    if (worstLoad > kTrialMaxLoad) {
+        why = "TOO SLOW: A BLOCK TAKES " + std::to_string(int(worstLoad * 100 + 0.5)) + " PERCENT OF THE TIME IT LASTS AT " + std::to_string(int(rate)) + " HZ, THE LIMIT IS " + std::to_string(int(kTrialMaxLoad * 100)) + " PERCENT";
+        return false;
+    }
     reset();
     return true;
 }
@@ -359,7 +373,8 @@ void ScriptHost::workerMain() {
             kick_.store(false);
         }
         if (quit_.load()) break;
-        pass();
+        // nothing a file, a path or a low memory can throw may end the host program: the pass is skipped, the next one tries again
+        try { pass(); } catch (...) {}
         passes_.fetch_add(1);
     }
 }
@@ -429,10 +444,10 @@ bool ScriptHost::compileAndPublish(int slot, const std::string& source, bool fro
         reject(err, line);
         return false;
     }
-    double units = 0;
+    double units = 0, load = 0;
     std::string why;
     { std::lock_guard<std::mutex> g(mu_); ++counters_.trialsRun; }
-    if (!r1->trial(rate_.load(), why, units)) { reject(why, 0); return false; }
+    if (!r1->trial(rate_.load(), why, units, load)) { reject(why, 0); return false; }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::string err2; int line2 = 0;
     auto r2 = ScriptRunner::compile(source, path, err2, line2);       // the copy the audio thread gets
@@ -454,7 +469,7 @@ bool ScriptHost::compileAndPublish(int slot, const std::string& source, bool fro
         s.live = source;
         s.rejected.clear(); s.errorSource.clear();
         s.savedAt = long(std::time(nullptr));
-        s.compileMs = ms; s.cost = units; s.params = pinfo;
+        s.compileMs = ms; s.cost = units; s.load = load; s.params = pinfo;
         ++s.verSeq;
         ++counters_.published;
         s.stoppedFlag.store(false); stopWhy_[std::size_t(slot)].store(nullptr);
@@ -571,7 +586,7 @@ ScriptInfo ScriptHost::info(int slot) const {
     i.state = s.state; i.path = s.path; i.source = s.live; i.message = s.message; i.errorLine = s.errorLine; i.errorSource = s.errorSource;
     const std::size_t sl = s.path.find_last_of("/\\");
     i.name = s.path.empty() ? std::string() : s.path.substr(sl == std::string::npos ? 0 : sl + 1);
-    i.savedAt = s.savedAt; i.compileMs = s.compileMs; i.costUnits = s.cost; i.version = s.verSeq; i.params = s.params;
+    i.savedAt = s.savedAt; i.compileMs = s.compileMs; i.costUnits = s.cost; i.load = s.load; i.version = s.verSeq; i.params = s.params;
     if (s.stoppedFlag.load(std::memory_order_acquire)) {
         const char* why = stopWhy_[std::size_t(slot)].load(std::memory_order_acquire);
         i.state = ScriptInfo::Stopped; i.message = why ? why : "THE SCRIPT STOPPED";
@@ -695,7 +710,7 @@ std::string uniquePath(const std::string& folder, const std::string& stem) {
     namespace fs = std::filesystem;
     for (int n = 1; n < 1000; ++n) {
         const std::string name = n == 1 ? stem + ".ember" : stem + "_" + std::to_string(n) + ".ember";
-        if (!fs::exists(fs::path(folder) / name)) return (fs::path(folder) / name).string();
+        if (!fs::exists(pathOf(folder) / name)) return utf8Of(pathOf(folder) / name);
     }
     return {};
 }
@@ -705,9 +720,17 @@ void ScriptHost::launch(const std::string& path, const std::string& logFile) {
     // Only a plain *.ember file is ever handed to an editor, and always to a text editor: never "open" on a path, which on
     // Windows would run an .exe or .bat that a saved project had named.
     if (checkPath(path) != PathKind::Ok) return;
-    if (!logFile.empty()) { std::ofstream f(logFile, std::ios::app); f << path << "\n"; return; }
+    if (!logFile.empty()) { std::ofstream f(pathOf(logFile), std::ios::app); f << path << "\n"; return; }
 #if defined(_WIN32)
-    ShellExecuteA(nullptr, "open", "notepad.exe", ("\"" + path + "\"").c_str(), nullptr, SW_SHOWNORMAL);
+    // Notepad by its full path from the Windows folder (never found by a search that could include the host's own folder), and the wide
+    // call, so a user name with letters outside the ANSI page still opens.
+    auto wide = [](const std::string& u) { std::wstring w(u.size() + 1, L'\0'); const int n = MultiByteToWideChar(CP_UTF8, 0, u.c_str(), -1, &w[0], int(w.size())); w.resize(n > 0 ? std::size_t(n - 1) : 0); return w; };
+    wchar_t winDir[MAX_PATH] = {};
+    const UINT wl = GetWindowsDirectoryW(winDir, MAX_PATH);
+    if (wl == 0 || wl >= MAX_PATH) return;
+    const std::wstring notepad = std::wstring(winDir) + L"\\notepad.exe";
+    const std::wstring arg = L"\"" + wide(path) + L"\"";
+    ShellExecuteW(nullptr, L"open", notepad.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
 #else
     std::string q = "'";
     for (char c : path) { if (c == '\'') q += "'\\''"; else q += c; }
@@ -732,19 +755,19 @@ std::string ScriptHost::editCopy(int slot, const std::string& folder, const std:
         { std::lock_guard<std::mutex> g(mu_); p = slots_[std::size_t(slot)].path; live = slots_[std::size_t(slot)].live; st = slots_[std::size_t(slot)].state; chosen = slots_[std::size_t(slot)].pathChosen; }
         // only a path the player made or picked in this session is written to; one that came out of a saved project is not
         if (st == ScriptInfo::Missing && chosen && nameAllowed(p) && !live.empty()) {
-            std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
-            std::ofstream(p, std::ios::binary | std::ios::trunc) << live;
+            std::filesystem::create_directories(pathOf(p).parent_path(), ec);
+            std::ofstream(pathOf(p), std::ios::binary | std::ios::trunc) << live;
             launch(p, log);
             wake();
             return p;
         }
     }
     if (folder.empty()) return {};
-    std::filesystem::create_directories(folder, ec);
+    std::filesystem::create_directories(pathOf(folder), ec);
     if (ec) return {};
     const std::string p = uniquePath(folder, "my_" + lowerOf(baseName));
     if (p.empty()) return {};
-    { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << source; if (!f) return {}; }
+    { std::ofstream f(pathOf(p), std::ios::binary | std::ios::trunc); f << source; if (!f) return {}; }
     attach(slot, p, "", true);
     launch(p, log);
     return p;
@@ -755,11 +778,11 @@ std::string ScriptHost::newFromTemplate(int slot, const std::string& folder) {
     std::string log;
     { std::lock_guard<std::mutex> g(mu_); log = launcherLog_; }
     std::error_code ec;
-    std::filesystem::create_directories(folder, ec);
+    std::filesystem::create_directories(pathOf(folder), ec);
     if (ec) return {};
     const std::string p = uniquePath(folder, "my_script");
     if (p.empty()) return {};
-    { std::ofstream f(p, std::ios::binary | std::ios::trunc); f << templateSource(); if (!f) return {}; }
+    { std::ofstream f(pathOf(p), std::ios::binary | std::ios::trunc); f << templateSource(); if (!f) return {}; }
     attach(slot, p, "", true);
     launch(p, log);
     return p;
