@@ -116,7 +116,8 @@ int main() {
         if (got == 0) got = last_done;   // killed before its first save finished
         const ls::BlobRead r = ls::blob_read_best(kb, 0);
         // the stored save is the last one reported, or the one being written when the kill came: never older than the one before
-        const bool ok = r.state == 2 && r.counter >= got - (got > 0 ? 0 : 0) && r.counter <= got + 1 && r.data == payload(r.counter);
+        const bool nothing_yet = r.state == 0 && got == 0 && last_done == 0;   // killed before the very first save was whole: there is nothing to load, and nothing damaged (a slow disk does this)
+        const bool ok = nothing_yet || (r.state == 2 && r.counter >= got && r.counter <= got + 1 && r.data == payload(r.counter));
         killed_bad += !ok;
         loaded_newer += r.counter > got;
         last_done = r.counter;

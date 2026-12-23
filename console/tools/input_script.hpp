@@ -1,5 +1,5 @@
 // One parser for the scripted input of console_run and ember_pocket_native (plan_CONSOLE_STICKS 7).
-// An entry is `t:mask` or `t:mask:lx:ly:rx:ry`: mask bits 0..13, each axis -127..127, used as is (post-deadzone).
+// An entry is `t:mask` or `t:mask:lx:ly:rx:ry`: mask bits 0..19, each axis -127..127, used as is (post-deadzone).
 #pragma once
 #include <cerrno>
 #include <cstdlib>
