@@ -1,0 +1,2395 @@
+// ============================================================================
+// LANTERN CROSS - Twilight Marsh Lane-Crossing Arcade for Ember Pocket (160x144)
+// ----------------------------------------------------------------------------
+// Cross four lantern-lit bridge lanes, leap across drifting cedar logs and
+// diving lotus-turtles over caustic marsh water, catch the golden dragonfly,
+// and light all five riverside shrine alcoves before dusk runs out!
+//
+// Controls:
+//   D-Pad / WASD / Arrows : Hop one cell (input buffered for rapid taps!)
+//   A / Z / J / Space     : Start game / Confirm / Hop up quick-restart
+//   START / Enter         : Pause / Resume (music pauses cleanly)
+//   SELECT / Shift        : Mute/unmute music toggle
+//
+// Engine features showcased:
+//   - Custom 16-color twilight marsh & glowing lantern palette() with *2..*6
+//     glow (called from @entry and @on_reload) + stage-based palette_fade()
+//   - Lightweight @shader river_water with animated caustics, expanding frog
+//     landing ripples, and live lit-shrine lantern reflections (no loops!)
+//   - Per-pixel light() pools for lanterns, fireflies, shrine flames, dragonfly
+//     and HUD over a gently dimmed backlight() atmosphere
+//   - Hand-crafted sprite() pixel art (4-dir frog idle/hop, lantern carts,
+//     rickshaw, ox-wagon, cedar logs, diving lotus-turtles, koi, dragonfly,
+//     lit/unlit shrines, stone lanterns, HUD icons)
+//   - Dynamic multi-section music() with vary, main/hurry sections, live
+//     music_tempo(), music_transpose(), music_cue() fanfares, music_pause()
+//   - Persistent save()/load() best score & highest stage (slots 0 & 1)
+//
+// Language features showcased:
+//   - namespace Marsh with nested structs and typed enums
+//   - constexpr fn + static_assert verifying exact 160x144 pixel geometry
+//   - Bounded lists T[..N] (push, remove, remove_swap, clear, .len, cap)
+//   - match with wildcards, guards (if), and struct destructuring patterns
+//   - Slices, .len, sub-slicing s[a..b], and for (x in slice)
+//   - Explicit `as` casts and strict cart sandbox compliance
+// ============================================================================
+
+// ---- Constants & exact grid geometry ---------------------------------------
+
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v3 (palette_ui colours) and 3-6 char arcade initials submitter.
+// One canonical file (console/shared/scoreboard_v3.ember). A cart that calls palette() carries a byte-identical copy as
+// its scoreboard.ember; a cart that does not keeps overlay v2 (console/carts/last_ember/scoreboard.ember). Tests check both.
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
+
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// v3: every colour goes through palette_ui(), so the overlay reads in whatever 16 colours the game set. On the console
+// palette palette_ui is the identity, and the frame is the v2 frame except the selected initial (dark on light).
+fn lb_c(slot: i64) { color(palette_ui(slot)); }
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    lb_c(0); rect(6, 6, 148, 132);
+    lb_c(1); rect(7, 7, 146, 14);
+    lb_c(12); rectb(6, 6, 148, 132);
+
+    lb_c(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        lb_c(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        lb_c(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        lb_c(10); cursor(124, 11); text("ERROR");
+    } else {
+        lb_c(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        lb_c(2); rect(11, 24, 138, 28);
+        lb_c(11); rectb(11, 24, 138, 28);
+        lb_c(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            lb_c(active ? 14 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                lb_c(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            lb_c(active ? 0 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        lb_c(7); cursor(15, 41); text("PTS ");
+        lb_c(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            lb_c(10); cursor(76, 41); text("FAILED");
+            lb_c(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            lb_c(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        lb_c(2); rect(11, 24, 138, 12);
+        lb_c(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            lb_c(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            lb_c(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        lb_c(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                lb_c(2); rect(11, ry - 1, 138, 9);
+                lb_c(15); rectb(11, ry - 1, 138, 9);
+            }
+            lb_c(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            lb_c(14);
+            lb_draw_name(i, 36, ry);
+            lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    lb_c(1); rect(7, 125, 146, 12);
+    lb_c(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    lb_c(0); rect(24, y, 112, 9);
+    lb_c(15); rectb(24, y, 112, 9);
+    lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+// --- begin import: part1.ember ---
+
+const SCREEN_W: i64 = 160;
+const SCREEN_H: i64 = 144;
+const HUD_H: i64 = 12;
+const CELL_X: i64 = 16;
+const CELL_Y: i64 = 12;
+const TOTAL_ROWS: i64 = 11;
+const FP: i64 = 256;
+
+const SHRINE_COUNT: i64 = 5;
+const MAX_STAGE_TIME: i64 = 2100;  // 35 seconds at 60 Hz
+const HURRY_TIME: i64 = 720;       // last 12 seconds -> hurry music!
+const HOP_TICKS: i64 = 6;          // crisp 100ms hop tween
+const DIE_TICKS: i64 = 42;
+const CLEAR_TICKS: i64 = 108;
+const START_LIVES: i64 = 3;
+
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// Entity kind IDs
+const K_CART: i64 = 0;
+const K_RICKSHAW: i64 = 1;
+const K_WAGON: i64 = 2;
+const K_LOG: i64 = 3;
+const K_TURTLE: i64 = 4;
+const K_KOI: i64 = 5;
+
+// Particle kind IDs
+const P_SPARK: i64 = 0;
+const P_RIPPLE: i64 = 1;
+const P_SPLASH: i64 = 2;
+const P_RAIN: i64 = 3;
+
+// Sprite IDs
+const S_FROG_U: i64 = 0;
+const S_FROG_UH: i64 = 1;
+const S_FROG_D: i64 = 2;
+const S_FROG_DH: i64 = 3;
+const S_FROG_L: i64 = 4;
+const S_FROG_LH: i64 = 5;
+const S_FROG_R: i64 = 6;
+const S_FROG_RH: i64 = 7;
+const S_CART: i64 = 8;
+const S_RICKSHAW: i64 = 9;
+const S_WAGON: i64 = 10;
+const S_LOG_L: i64 = 11;
+const S_LOG_M: i64 = 12;
+const S_LOG_R: i64 = 13;
+const S_TURTLE_UP: i64 = 14;
+const S_TURTLE_MID: i64 = 15;
+const S_TURTLE_WARN: i64 = 16;
+const S_KOI: i64 = 17;
+const S_DRAGONFLY: i64 = 18;
+const S_SHRINE_LIT: i64 = 19;
+const S_SHRINE_OFF: i64 = 20;
+const S_STONE_LANTERN: i64 = 21;
+const S_LIFE: i64 = 22;
+const S_FIREFLY: i64 = 23;
+
+constexpr fn row_y(r: i64) -> i64 {
+    return 12 + r * 12;
+}
+
+constexpr fn alcove_cx(idx: i64) -> i64 {
+    return 16 + idx * 32;
+}
+
+const RIVER_Y: i64 = row_y(1);
+const RIVER_H: i64 = 4 * CELL_Y;
+const MEDIAN_Y: i64 = row_y(5);
+const ROAD_Y: i64 = row_y(6);
+const ROAD_H: i64 = 4 * CELL_Y;
+const START_Y: i64 = row_y(10);
+
+static_assert(row_y(0) == 12 && row_y(1) == 24 && row_y(5) == 72, "row_y layout");
+static_assert(row_y(6) == 84 && row_y(10) + 12 == 144, "11 rows fit 144px exactly");
+static_assert(alcove_cx(0) == 16 && alcove_cx(2) == 80 && alcove_cx(4) == 144, "shrines centered");
+static_assert(12 + 11 * 12 == 144, "HUD + 11 rows == 144px");
+static_assert(4 * 12 == 48, "river band covers 4 rows");
+
+constexpr fn lane_kind_id(r: i64) -> i64 {
+    if (r == 0) { return 3; }
+    if (r >= 1 && r <= 4) { return 2; }
+    if (r >= 6 && r <= 9) { return 1; }
+    return 0;
+}
+
+static_assert(lane_kind_id(0) == 3, "row 0 is shrine");
+static_assert(lane_kind_id(2) == 2, "row 2 is river");
+static_assert(lane_kind_id(5) == 0, "row 5 is median");
+static_assert(lane_kind_id(7) == 1, "row 7 is road");
+static_assert(lane_kind_id(10) == 0, "row 10 is start bank");
+
+// ---- Namespace with types & typed enums ------------------------------------
+
+namespace Marsh {
+    enum LaneKind : i32 {
+        Safe = 0,
+        Road = 1,
+        River = 2,
+        Shrine = 3
+    }
+
+    enum Scene : i32 {
+        Title = 0,
+        Play = 1,
+        Pause = 2,
+        StageClear = 3,
+        GameOver = 4
+    }
+
+    enum Dir : i32 {
+        Up = 0,
+        Right = 1,
+        Down = 2,
+        Left = 3
+    }
+
+    struct Entity {
+        x: i64;      // fixed-point pixels * FP
+        y: i64;      // screen row top in pixels
+        w: i64;      // pixel width
+        vx: i64;     // fixed-point velocity per tick
+        kind: i64;   // K_*
+        phase: i64;  // dive / anim offset
+        row: i64;    // grid row 0..10
+    }
+
+    struct Particle {
+        x: i64;      // fixed-point
+        y: i64;      // fixed-point
+        vx: i64;
+        vy: i64;
+        life: i64;
+        max_life: i64;
+        col: i64;
+        kind: i64;
+    }
+
+    struct Popup {
+        x: i64;
+        y: i64;
+        vy: i64;
+        life: i64;
+        val: i64;
+        col: i64;
+    }
+
+    struct Firefly {
+        x: i64;
+        y: i64;
+        phase: i64;
+    }
+
+    fn lane_kind(r: i64) -> i64 {
+        return lane_kind_id(r);
+    }
+
+    fn is_river(r: i64) -> bool {
+        return lane_kind(r) == (LaneKind::River as i64);
+    }
+
+    fn is_road(r: i64) -> bool {
+        return lane_kind(r) == (LaneKind::Road as i64);
+    }
+}
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0 and 1)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- Globals ---------------------------------------------------------------
+
+global g_scene: i64 = 0;
+global g_score: i64 = 0;
+global g_hi_score: i64 = 0;
+global g_hi_stage: i64 = 1;
+global g_stage: i64 = 1;
+global g_lives: i64 = 3;
+global g_time: i64 = 2100;
+global g_hurry: i64 = 0;
+global g_muted: i64 = 0;
+
+// Frog state
+global g_row: i64 = 10;
+global g_fx: i64 = 80 * FP;     // frog center X in fixed point
+global g_dir: i64 = 0;          // Marsh::Dir
+global g_hop_t: i64 = 0;        // 0 = idle, 1..HOP_TICKS = leaping
+global g_hop_from_x: i64 = 80 * FP;
+global g_hop_from_y: i64 = 132 * FP;
+global g_hop_to_x: i64 = 80 * FP;
+global g_hop_to_y: i64 = 132 * FP;
+global g_max_row: i64 = 10;     // furthest row reached this life (for +10 progress)
+global g_riding: i64 = 0;
+
+// Timers & juice
+global g_die_t: i64 = 0;
+global g_clear_t: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;
+global g_tick_count: i64 = 0;
+global g_df_slot: i64 = -1;     // active golden dragonfly alcove (-1 = none)
+global g_df_timer: i64 = 0;
+global g_last_clear_bonus: i64 = 0;
+global g_new_best: i64 = 0;
+
+// Shader uniforms (read by @shader river_water)
+global g_sh_time: f32 = 0.0;
+global g_sh_ripple_x: f32 = 80.0;
+global g_sh_ripple_y: f32 = 48.0;
+global g_sh_ripple_t: f32 = 99.0;
+global g_sh_lit_mask: i64 = 0;
+global g_sh_stage_tint: f32 = 0.0;
+
+// Bounded lists
+global g_entities: Marsh::Entity[..44];
+global g_particles: Marsh::Particle[..48];
+global g_popups: Marsh::Popup[..8];
+global g_buf_dir: i64[..4];
+global g_shrines: i64[5] = [0, 0, 0, 0, 0];
+global g_fireflies: Marsh::Firefly[..8];
+
+static_assert(cap(g_entities) == 44, "entity pool cap");
+static_assert(cap(g_buf_dir) == 4, "input buffer cap");
+static_assert(cap(g_particles) == 48, "particle pool cap");
+
+// ---- Palette (Twilight Marsh & Glowing Paper Lanterns) ---------------------
+
+fn load_palette() {
+    palette(r"""
+        060a10:ABYSS  0c1522:MARSH  142638:DEEP   1d3b4c:POOL
+        2c5d6b:STREAM 253629:MOSS   42663c:REED   78a852:FERN
+        3a281e:BARK   6b462e:CEDAR  9e724b:SAND   b8c8d4:MIST
+        c93a2b*2:LACQR f27b1d*4:EMBER ffc842*5:AMBER fff6cf*6:SPARK
+    """);
+}
+
+fn apply_stage_atmosphere() {
+    // Cycle dusk -> monsoon storm dusk -> crimson lantern dawn across stages.
+    let cycle: i64 = (g_stage - 1) % 3;
+    let pulse: i64 = ((sin(g_sh_time * 0.4) * 16.0) as i64);
+    if (cycle == 0) {
+        palette_fade(r"""
+            040810 0a1220 122234 1b3648 2a5666 233326 3d6038 72a24e
+            38261c 66422a 986e48 b4c4d2 c93a2b*2 f27b1d*4 ffc842*5 fff6cf*6
+        """, clamp_i64(40 + pulse, 0, 256));
+        g_sh_stage_tint = 0.0;
+        backlight(76);
+    } else if (cycle == 1) {
+        // Monsoon dusk: deeper indigo water & mist, brighter glow contrast
+        palette_fade(r"""
+            04060d 090e20 0f1b38 182b52 2d4d7c 1c2b2c 315046 5e8f66
+            2e2022 54362c 7e6252 9eb4cc d24034*3 ff8622*5 ffd24e*5 fffae0*6
+        """, clamp_i64(195 + pulse, 0, 256));
+        g_sh_stage_tint = 1.0;
+        // Occasional soft lightning shimmer during monsoon
+        let bolt: i64 = (g_tick_count % 290);
+        if (bolt == 0 || bolt == 1 || bolt == 4) {
+            backlight(96);
+        } else {
+            backlight(66);
+        }
+    } else {
+        // Crimson lantern dawn: warm plum sky & golden-lit marsh water
+        palette_fade(r"""
+            0c0710 1d1224 231c36 33284a 4e3e60 2f3428 4f623c 8ab058
+            422820 754830 b07a52 d6c6bc e04832*3 ff8c28*5 ffd54f*6 fff8dc*6
+        """, clamp_i64(210 + pulse, 0, 256));
+        g_sh_stage_tint = 2.0;
+        backlight(80);
+    }
+}
+
+// ---- Sprites ---------------------------------------------------------------
+
+fn load_sprites_actors() {
+    // 0: Frog idle UP (12x11)
+    sprite(r"""
+        ..0..00..0..
+        .0f0.67.0f0.
+        .0766e76670.
+        .067eefe760.
+        06767ee76760
+        076766667670
+        07.067760.70
+        00.067760.00
+        ...056650...
+        ..056..650..
+        ..00....00..
+    """, S_FROG_U);
+
+    // 1: Frog hop UP (12x11)
+    sprite(r"""
+        ..0f.67.f0..
+        ..076e7670..
+        .067eefe760.
+        06767ee76760
+        00.067760.00
+        ...067760...
+        ...056650...
+        ..065..560..
+        .0760..0670.
+        .070....070.
+        .00......00.
+    """, S_FROG_UH);
+
+    // 2: Frog idle DOWN (12x11)
+    sprite(r"""
+        ..00....00..
+        ..056..650..
+        ...056650...
+        00.067760.00
+        07.067760.70
+        076766667670
+        06767ee76760
+        .067eefe760.
+        .0766e76670.
+        .0f0.67.0f0.
+        ..0..00..0..
+    """, S_FROG_D);
+
+    // 3: Frog hop DOWN (12x11)
+    sprite(r"""
+        .00......00.
+        .070....070.
+        .0760..0670.
+        ..065..560..
+        ...056650...
+        ...067760...
+        00.067760.00
+        06767ee76760
+        .067eefe760.
+        ..076e7670..
+        ..0f.67.f0..
+    """, S_FROG_DH);
+
+    // 4: Frog idle LEFT (12x11)
+    sprite(r"""
+        ...000000...
+        ..07766570..
+        .0f06766760.
+        07766ee76570
+        0676eefe660.
+        0676eefe660.
+        07766ee76570
+        .0f06766760.
+        ..07766570..
+        ...000000...
+        ............
+    """, S_FROG_L);
+
+    // 5: Frog hop LEFT (12x11)
+    sprite(r"""
+        ...000......
+        ..07660000..
+        .0f06766760.
+        07766ee76770
+        0676eefe6600
+        0676eefe6600
+        07766ee76770
+        .0f06766760.
+        ..07660000..
+        ...000......
+        ............
+    """, S_FROG_LH);
+
+    // 6: Frog idle RIGHT (12x11)
+    sprite(r"""
+        ...000000...
+        ..07566770..
+        .06766760f0.
+        07567ee66770
+        .066efee6760
+        .066efee6760
+        07567ee66770
+        .06766760f0.
+        ..07566770..
+        ...000000...
+        ............
+    """, S_FROG_R);
+
+    // 7: Frog hop RIGHT (12x11)
+    sprite(r"""
+        ......000...
+        ..00006670..
+        .06766760f0.
+        07767ee66770
+        0066efee6760
+        0066efee6760
+        07767ee66770
+        .06766760f0.
+        ..00006670..
+        ......000...
+        ............
+    """, S_FROG_RH);
+
+    // 8: Lantern-Beetle Cart facing RIGHT (16x10)
+    sprite(r"""
+        ..00000000000...
+        .09c9ccc9c9c00..
+        0ccceeccceecf0..
+        0cdefdcdefddef0.
+        089999999999ee0.
+        08888888888880..
+        008008000080080.
+        .0a00a0..0a00a0.
+        ..0000....0000..
+        ................
+    """, S_CART);
+
+    // 9: Fast Spirit Rickshaw facing LEFT (14x10)
+    sprite(r"""
+        ..000000000...
+        .0fe9cccc9d0..
+        0feeccddcccd0.
+        0fddcdefdccd0.
+        088998999980..
+        088888888880..
+        .0a800000a80..
+        .0000...0000..
+        ..............
+        ..............
+    """, S_RICKSHAW);
+
+    // 10: Heavy Cedar Lantern Wagon facing RIGHT (22x10)
+    sprite(r"""
+        .0000000000000000000..
+        0a989a989a989a989a9d0.
+        0de89999999999999def0.
+        0ef89a9a9a9a9a9a9eff0.
+        0888888888888888889e0.
+        08999999999999999980..
+        .0a008000000000800a0..
+        .000000........00000..
+        ......................
+        ......................
+    """, S_WAGON);
+}
+
+// --- end import: part1.ember ---
+// --- begin import: part2.ember ---
+fn load_sprites_world() {
+    // 11: Log left cap (12x10)
+    sprite(r"""
+        ..0000000000
+        .0a999989999
+        0a9a9a9999a9
+        09a899998999
+        099998999989
+        089989998999
+        089676888988
+        .08568888888
+        ..0000000000
+        ....34343...
+    """, S_LOG_L);
+
+    // 12: Log middle (12x10)
+    sprite(r"""
+        000000000000
+        99999a999999
+        a999999989a9
+        99899a999999
+        99998999a998
+        899899989999
+        888889888888
+        888888888888
+        000000000000
+        .343..343..4
+    """, S_LOG_M);
+
+    // 13: Log right cap (12x10)
+    sprite(r"""
+        0000000000..
+        99999a999a0.
+        99a99999a990
+        9998999a89a0
+        8999989998a0
+        998999989980
+        88889888880.
+        8888888880..
+        0000000000..
+        ..34343.....
+    """, S_LOG_R);
+
+    // 14: Diving Lotus-Turtle surface (12x10)
+    sprite(r"""
+        ...000000...
+        ..05766750..
+        .067ccdc760.
+        057cdefec750
+        066cdefec660
+        057cdefec750
+        .067ccdc760.
+        ..05666650..
+        ...000000...
+        ..4.3443.4..
+    """, S_TURTLE_UP);
+
+    // 15: Diving Lotus-Turtle half-submerged (12x10)
+    sprite(r"""
+        ............
+        ...400004...
+        ..40566504..
+        .4067cc7604.
+        .406cddc604.
+        ..40566504..
+        ...400004...
+        ..b.4444.b..
+        ............
+        ............
+    """, S_TURTLE_MID);
+
+    // 16: Diving warning bubbles (12x10)
+    sprite(r"""
+        ............
+        ....4..4....
+        ..4..bb..4..
+        ...b3..3b...
+        ..4.3443.4..
+        ...b3..3b...
+        ..4..bb..4..
+        ....4..4....
+        ............
+        ............
+    """, S_TURTLE_WARN);
+
+    // 17: Koi fish beneath water (12x7)
+    sprite(r"""
+        .4..0c00....
+        4..cdefc0.0.
+        ..cffffffc0c
+        ..cdefefec0c
+        ...cdccdc0.0
+        ....0000....
+        ............
+    """, S_KOI);
+
+    // 18: Golden Dragonfly bonus (12x9)
+    sprite(r"""
+        .b..000..b..
+        bff0efe0ffb.
+        .0f0fef0f0..
+        ..00efe00...
+        .bff0e0ffb..
+        ..0.0d0.0...
+        ....0e0.....
+        ....0f0.....
+        .....0......
+    """, S_DRAGONFLY);
+
+    // 19: Lit Shrine Lantern (12x12)
+    sprite(r"""
+        .0000000000.
+        0c9c9c9c9c90
+        000898988000
+        ..0deffed0..
+        .0deffffed0.
+        .0deffffed0.
+        .0ddefedd0..
+        ..089de980..
+        ..09999990..
+        .0aabbbaa0..
+        0aaabbbbaaa0
+        000000000000
+    """, S_SHRINE_LIT);
+
+    // 20: Unlit Shrine Lantern (12x12)
+    sprite(r"""
+        .0000000000.
+        089898989890
+        000888888000
+        ..02344320..
+        .0234554320.
+        .0234554320.
+        .022344320..
+        ..08822880..
+        ..08999980..
+        .09aaabaa90.
+        0a99bbbb99a0
+        000000000000
+    """, S_SHRINE_OFF);
+
+    // 21: Stone Path Lantern (8x10)
+    sprite(r"""
+        ..0000..
+        .0abbaa0
+        00b88b00
+        .0deed0.
+        .0effee0
+        .09de90.
+        ..0ab0..
+        ..0ab0..
+        .0abba0.
+        00000000
+    """, S_STONE_LANTERN);
+
+    // 22: Mini Frog Life icon (7x6)
+    sprite(r"""
+        .0f.f0.
+        0766670
+        067e760
+        .06760.
+        07.0.70
+        00...00
+    """, S_LIFE);
+
+    // 23: Firefly core (5x5)
+    sprite(r"""
+        ..e..
+        .efe.
+        efcfe
+        .efe.
+        ..e..
+    """, S_FIREFLY);
+}
+
+// ---- Dynamic Multi-Section Music -------------------------------------------
+
+fn tune_marsh_main() {
+    music(r"""tune marsh_cross tps 10 key D mode minor_pentatonic lead triangle 8 glide 75
+vary lead every 2 for 1 mode ornament seed 3
+vary drums every 4 for 1 mode fill seed 7
+lead   0...2..~4...7..~|5...4...2...0---|2...4..~5...7..~|9...7...5...4.--
+bass   r.......f...r.--|r.......t...f.--|r.......f...o.--|r...t...f...r.--
+arp    3...----3...----|3...----2...----|4...----3...----|3...----4...----
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..
+chords 0354
+section hurry tps 7 key D mode minor_pentatonic lead pulse 8
+lead   4.5.7.9.7.5.4.2.|0.2.4.5.4.2.0---|5.7.9.a.9.7.5.4.|7.5.4.2.0.2.0.--
+bass   r...r...f...o...|r...r...t...f...|r...r...f...o...|r...f...t...r.--
+arp    2...3...2...----|2...3...2...----|2...3...2...----|2...2...2...----
+drums  5.4.6.4.5.4.6.2.|5.4.6.4.5.1.6.2.|5.4.6.4.5.4.6.2.|5.1.6.2.5.3.7.2.
+chords 0435
+order main:4
+    """);
+}
+
+fn cue_shrine_lit() {
+    music_cue(r"""tune cue_shrine tps 5 key D mode pentatonic lead pulse 9
+lead   0.2.4.7.9...----
+bass   r...f...o...----
+arp    2...2...--------
+drums  1...4...5.......
+chords 0
+    """, 0);
+}
+
+fn cue_stage_clear() {
+    music_cue(r"""tune cue_clear tps 5 key D mode major lead pulse 9
+lead   0.2.4.7.9.b.e...|e...------------
+bass   r...f...o...----|r...------------
+arp    2...2...2...----|----------------
+drums  5...4.2.5...4.2.|7...............
+chords 04
+    """, 0);
+}
+
+fn sync_music_state() {
+    if (g_muted != 0) {
+        music_volume(0);
+    } else {
+        music_volume(11);
+    }
+    let trans: i64 = clamp_i64(g_stage - 1, 0, 7);
+    music_transpose(trans, -1);
+    if (g_hurry != 0) {
+        music_section("hurry", 1);
+        music_tempo(clamp_i64(7 - (g_stage - 1) / 2, 5, 7));
+    } else {
+        music_section("main", 1);
+        music_tempo(clamp_i64(10 - (g_stage - 1) / 2, 7, 10));
+    }
+}
+
+// ---- Sound Effects ---------------------------------------------------------
+
+fn sfx_hop() {
+    voice(2, 8);
+    tone(290, 560, 55);
+}
+
+fn sfx_progress() {
+    voice(1, 5);
+    beep(660, 28);
+}
+
+fn sfx_bump() {
+    voice(0, 7);
+    tone(200, 120, 65);
+}
+
+fn sfx_bonk() {
+    voice(3, 10);
+    tone(260, 75, 190);
+    voice(4, 9);
+    tone(900, 180, 140);
+}
+
+fn sfx_splash() {
+    voice(4, 11);
+    tone(2200, 320, 260);
+    voice(2, 7);
+    tone(320, 140, 160);
+}
+
+fn sfx_dragonfly() {
+    voice(1, 9);
+    tone(880, 1540, 95);
+}
+
+fn sfx_shrine_bell() {
+    voice(2, 10);
+    tone(587, 1175, 180);
+}
+
+fn sfx_hurry_tick() {
+    voice(0, 6);
+    beep(920, 30);
+}
+
+// ---- @shader: Animated Water Caustics, Ripples & Lantern Reflections -------
+
+@shader
+fn river_water(x: f32, y: f32) -> i64 {
+    let t: f32 = g_sh_time;
+    let wy: f32 = y - 24.0;
+
+    // Gentle scrolling diagonal caustic waves (zero loops!)
+    let w1: f32 = sin(x * 0.14 + wy * 0.24 + t * 2.1);
+    let w2: f32 = sin(x * 0.21 - wy * 0.18 - t * 1.65);
+    let w3: f32 = sin(x * 0.08 + t * 0.95 + sin(wy * 0.28 + t * 1.3));
+    let caustic: f32 = w1 + w2 + w3 * 0.7;
+
+    // Expanding ripple ring centered where the frog last landed/splashed
+    let dx: f32 = x - g_sh_ripple_x;
+    let dy: f32 = (y - g_sh_ripple_y) * 1.45;
+    let dist_r: f32 = sqrt(dx * dx + dy * dy);
+    let rip_rad: f32 = g_sh_ripple_t * 1.35;
+    let rip_diff: f32 = abs(dist_r - rip_rad);
+    if (g_sh_ripple_t < 20.0 && rip_diff < 1.05) {
+        return lit(11, clamp((88.0 - g_sh_ripple_t * 2.6) as i64, 42, 90));
+    }
+
+    // Warm vertical lantern reflections below any lit shrine alcoves (bitmask)
+    if (wy < 15.0) {
+        let sway: f32 = sin(wy * 0.8 + t * 4.5) * 1.6;
+        let rx: f32 = x + sway;
+        let mut lit_ref: i64 = 0;
+        if (((g_sh_lit_mask & 1) != 0) && abs(rx - 16.0) < 5.0) { lit_ref = 1; }
+        else if (((g_sh_lit_mask & 2) != 0) && abs(rx - 48.0) < 5.0) { lit_ref = 1; }
+        else if (((g_sh_lit_mask & 4) != 0) && abs(rx - 80.0) < 5.0) { lit_ref = 1; }
+        else if (((g_sh_lit_mask & 8) != 0) && abs(rx - 112.0) < 5.0) { lit_ref = 1; }
+        else if (((g_sh_lit_mask & 16) != 0) && abs(rx - 144.0) < 5.0) { lit_ref = 1; }
+        if (lit_ref != 0) {
+            let shimmer: f32 = sin(wy * 1.4 - t * 6.0 + x * 0.4);
+            if (shimmer > 0.35 && wy < 9.0) { return lit(14, 92); }
+            if (shimmer > -0.15) { return lit(13, 76); }
+        }
+    }
+
+    // Subtle moonbeam glint flecks on caustic crests
+    if (caustic > 2.22 && sin(x * 0.55 - t * 2.8) * sin(y * 0.65 + t * 1.9) > 0.52) {
+        return lit(11, 88);
+    }
+
+    // Stratified water depth tone
+    if (caustic > 1.05) { return 4; }
+    if (caustic > -0.35) { return 3; }
+    return 2;
+}
+
+// ---- Slice & helper utilities ----------------------------------------------
+
+fn count_lit(shrines: i64[]) -> i64 {
+    let mut n: i64 = 0;
+    for (s in shrines) {
+        if (s != 0) { n += 1; }
+    }
+    return n;
+}
+
+fn build_lit_mask() -> i64 {
+    let view: i64[] = g_shrines[..];
+    let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < view.len; i += 1) {
+        if (view[i] != 0) {
+            m = m | (1 << i);
+        }
+    }
+    return m;
+}
+
+fn any_first_three_lit() -> bool {
+    let first_three: i64[] = g_shrines[0..3];
+    return count_lit(first_three) > 0;
+}
+
+fn frog_cx() -> i64 {
+    return g_fx / FP;
+}
+
+fn trigger_ripple(px: i64, py: i64) {
+    g_sh_ripple_x = px as f32;
+    g_sh_ripple_y = py as f32;
+    g_sh_ripple_t = 0.0;
+}
+
+fn spawn_particle(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64, kind: i64) {
+    if (g_particles.len >= cap(g_particles)) {
+        remove_swap(g_particles, 0);
+    }
+    g_particles.push(Marsh::Particle {
+        x: px * FP, y: py * FP, vx: vx, vy: vy,
+        life: life, max_life: life, col: col, kind: kind
+    });
+}
+
+fn spawn_burst(px: i64, py: i64, count: i64, col1: i64, col2: i64, kind: i64) {
+    for (let mut i: i64 = 0; i < count; i += 1) {
+        let vx: i64 = (rnd(180) - 90) * 2;
+        let vy: i64 = (rnd(160) - 95) * 2;
+        let c: i64 = ((i & 1) == 0) ? col1 : col2;
+        spawn_particle(px, py, vx, vy, 16 + rnd(16), c, kind);
+    }
+}
+
+fn spawn_popup(px: i64, py: i64, val: i64, col: i64) {
+    if (g_popups.len >= cap(g_popups)) {
+        remove_swap(g_popups, 0);
+    }
+    g_popups.push(Marsh::Popup {
+        x: clamp_i64(px, 10, SCREEN_W - 18),
+        y: clamp_i64(py, HUD_H + 2, SCREEN_H - 12),
+        vy: -1,
+        life: 40,
+        val: val,
+        col: col
+    });
+}
+
+fn add_score(pts: i64) {
+    g_score += pts;
+    if (g_score > g_hi_score) {
+        g_hi_score = g_score;
+        g_new_best = 1;
+        save(0, g_hi_score);
+    }
+}
+
+// ---- Level generation ------------------------------------------------------
+
+fn init_fireflies() {
+    clear(g_fireflies);
+    for (let mut i: i64 = 0; i < 7; i += 1) {
+        g_fireflies.push(Marsh::Firefly {
+            x: 12 + rnd(SCREEN_W - 24),
+            y: 16 + rnd(SCREEN_H - 28),
+            phase: rnd(120)
+        });
+    }
+}
+
+// --- end import: part2.ember ---
+// --- begin import: part3.ember ---
+fn build_stage_lanes() {
+    clear(g_entities);
+    let sp_pct: i64 = 100 + clamp_i64(g_stage - 1, 0, 8) * 14;
+
+    // Row 1 (River top): Fast cedar logs moving RIGHT (3 logs)
+    let r1_v: i64 = (150 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 68 + 6) * FP, y: row_y(1) + 1, w: 36,
+            vx: r1_v, kind: K_LOG, phase: i * 17, row: 1
+        });
+    }
+
+    // Row 2 (River): Diving lotus-turtles moving LEFT (3 groups; 1 dives!)
+    let r2_v: i64 = -(118 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 64 + 14) * FP, y: row_y(2) + 1, w: 24,
+            vx: r2_v, kind: K_TURTLE, phase: (i == 1) ? 10 : -1, row: 2
+        });
+    }
+
+    // Row 3 (River): Long lotus rafts / cedar logs moving RIGHT (2 wide logs + koi)
+    let r3_v: i64 = (100 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 94 + 8) * FP, y: row_y(3) + 1, w: 48,
+            vx: r3_v, kind: K_LOG, phase: i * 29, row: 3
+        });
+    }
+    // Decorative swimming koi below the water surface
+    g_entities.push(Marsh::Entity {
+        x: 30 * FP, y: row_y(3) + 3, w: 12,
+        vx: -90, kind: K_KOI, phase: 0, row: 3
+    });
+
+    // Row 4 (River bottom): Diving lotus-turtles moving LEFT (4 pairs; 2 dive out of phase!)
+    let r4_v: i64 = -(96 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let ph: i64 = (i == 0) ? 0 : ((i == 2) ? 120 : -1);
+        g_entities.push(Marsh::Entity {
+            x: (i * 48 + 4) * FP, y: row_y(4) + 1, w: 24,
+            vx: r4_v, kind: K_TURTLE, phase: ph, row: 4
+        });
+    }
+
+    // Row 6 (Road top): Fast lantern-beetle carts moving RIGHT
+    let r6_v: i64 = (210 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 64 + 8) * FP, y: row_y(6) + 1, w: 16,
+            vx: r6_v, kind: K_CART, phase: i, row: 6
+        });
+    }
+
+    // Row 7 (Road): Heavy cedar ox-wagons moving LEFT
+    let r7_v: i64 = -(108 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 88 + 20) * FP, y: row_y(7) + 1, w: 22,
+            vx: r7_v, kind: K_WAGON, phase: i, row: 7
+        });
+    }
+
+    // Row 8 (Road): Brisk spirit rickshaws moving LEFT
+    let r8_v: i64 = -(178 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 62 + 10) * FP, y: row_y(8) + 1, w: 14,
+            vx: r8_v, kind: K_RICKSHAW, phase: i, row: 8
+        });
+    }
+
+    // Row 9 (Road bottom): Steady lantern-beetle carts moving RIGHT
+    let r9_v: i64 = (132 * sp_pct) / 100;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        g_entities.push(Marsh::Entity {
+            x: (i * 60 + 2) * FP, y: row_y(9) + 1, w: 16,
+            vx: r9_v, kind: K_CART, phase: i, row: 9
+        });
+    }
+}
+
+fn turtle_state(phase: i64) -> i64 {
+    // Returns: 0 = surface (safe), 1 = warning dip (safe), 2 = submerged (hazard)
+    if (phase < 0) { return 0; }
+    let cyc: i64 = (g_tick_count + phase) % 240;
+    if (cyc < 145) { return 0; }
+    if (cyc < 175) { return 1; }
+    if (cyc < 215) { return 2; }
+    return 1;
+}
+
+fn reset_frog() {
+    g_row = 10;
+    g_fx = 80 * FP;
+    g_dir = Marsh::Dir::Up as i64;
+    g_hop_t = 0;
+    g_hop_from_x = g_fx;
+    g_hop_from_y = row_y(10) * FP;
+    g_hop_to_x = g_fx;
+    g_hop_to_y = row_y(10) * FP;
+    g_max_row = 10;
+    g_riding = 0;
+    g_die_t = 0;
+    clear(g_buf_dir);
+}
+
+fn start_new_game() {
+    g_scene = Marsh::Scene::Play as i64;
+    g_score = 0;
+    g_stage = 1;
+    g_lives = START_LIVES;
+    g_time = MAX_STAGE_TIME;
+    g_hurry = 0;
+    g_new_best = 0;
+    lb_ui_run_begin();
+    g_df_slot = -1;
+    g_df_timer = 140;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        g_shrines[i] = 0;
+    }
+    g_sh_lit_mask = 0;
+    clear(g_particles);
+    clear(g_popups);
+    build_stage_lanes();
+    reset_frog();
+    music_pause(0);
+    sync_music_state();
+}
+
+fn advance_stage() {
+    g_stage += 1;
+    if (g_stage > g_hi_stage) {
+        g_hi_stage = g_stage;
+        save(1, g_hi_stage);
+    }
+    g_time = MAX_STAGE_TIME;
+    g_hurry = 0;
+    g_df_slot = -1;
+    g_df_timer = 110;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        g_shrines[i] = 0;
+    }
+    g_sh_lit_mask = 0;
+    build_stage_lanes();
+    reset_frog();
+    g_scene = Marsh::Scene::Play as i64;
+    sync_music_state();
+}
+
+// ---- Gameplay updates ------------------------------------------------------
+
+fn queue_hop(dir: i64) {
+    if (g_buf_dir.len < cap(g_buf_dir)) {
+        g_buf_dir.push(dir);
+    }
+}
+
+fn buffer_inputs() {
+    if (btnp(BTN_UP)) { queue_hop(Marsh::Dir::Up as i64); }
+    if (btnp(BTN_RIGHT)) { queue_hop(Marsh::Dir::Right as i64); }
+    if (btnp(BTN_DOWN)) { queue_hop(Marsh::Dir::Down as i64); }
+    if (btnp(BTN_LEFT)) { queue_hop(Marsh::Dir::Left as i64); }
+}
+
+fn try_launch_hop() {
+    if (g_hop_t != 0 || g_die_t != 0 || g_buf_dir.len == 0) { return; }
+    let d: i64 = g_buf_dir[0];
+    remove(g_buf_dir, 0);
+
+    let mut target_row: i64 = g_row;
+    let mut target_fx: i64 = g_fx;
+    if (d == (Marsh::Dir::Up as i64)) {
+        target_row = g_row - 1;
+    } else if (d == (Marsh::Dir::Down as i64)) {
+        target_row = g_row + 1;
+    } else if (d == (Marsh::Dir::Left as i64)) {
+        target_fx = g_fx - CELL_X * FP;
+    } else if (d == (Marsh::Dir::Right as i64)) {
+        target_fx = g_fx + CELL_X * FP;
+    }
+
+    // Clamp cleanly to screen bounds
+    if (target_row > 10) { target_row = 10; sfx_bump(); return; }
+    if (target_row < 0) { return; }
+    if (target_fx < 10 * FP) { target_fx = 10 * FP; }
+    if (target_fx > (SCREEN_W - 10) * FP) { target_fx = (SCREEN_W - 10) * FP; }
+
+    g_dir = d;
+    g_hop_from_x = g_fx;
+    g_hop_from_y = row_y(g_row) * FP;
+    g_hop_to_x = target_fx;
+    g_hop_to_y = row_y(target_row) * FP;
+    g_row = target_row;
+    g_fx = target_fx;
+    g_hop_t = HOP_TICKS;
+    sfx_hop();
+}
+
+fn kill_frog(splash: bool) {
+    if (g_die_t != 0) { return; }
+    g_die_t = DIE_TICKS;
+    g_lives -= 1;
+    g_shake = 8;
+    g_flash = 6;
+    clear(g_buf_dir);
+    let cx: i64 = frog_cx();
+    let cy: i64 = row_y(g_row) + 6;
+    if (splash) {
+        sfx_splash();
+        trigger_ripple(cx, cy);
+        spawn_burst(cx, cy, 16, 11, 4, P_SPLASH);
+    } else {
+        sfx_bonk();
+        spawn_burst(cx, cy, 14, 14, 12, P_SPARK);
+    }
+}
+
+fn handle_shrine_landing() {
+    let cx: i64 = frog_cx();
+    let mut hit_idx: i64 = -1;
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        if (abs_i64(cx - alcove_cx(i)) <= 13) {
+            hit_idx = i;
+        }
+    }
+
+    if (hit_idx < 0) {
+        // Missed the alcove between pillars -> splash into marsh bank!
+        kill_frog(true);
+        return;
+    }
+
+    if (g_shrines[hit_idx] != 0) {
+        // Already lit -> gentle bounce back to river row 1
+        g_row = 1;
+        g_fx = alcove_cx(hit_idx) * FP;
+        g_dir = Marsh::Dir::Down as i64;
+        sfx_bump();
+        spawn_popup(alcove_cx(hit_idx) - 6, row_y(0) + 12, 0, 11);
+        return;
+    }
+
+    // Light the shrine!
+    g_shrines[hit_idx] = 1;
+    g_sh_lit_mask = build_lit_mask();
+    let time_bonus: i64 = (g_time / 60) * 10;
+    let mut pts: i64 = 100 + time_bonus;
+    if (g_df_slot == hit_idx) {
+        pts += 200;
+        g_df_slot = -1;
+        sfx_dragonfly();
+        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 18, 15, 14, P_SPARK);
+    } else {
+        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 14, 14, 13, P_SPARK);
+    }
+    add_score(pts);
+    spawn_popup(alcove_cx(hit_idx) - 8, row_y(1) + 4, pts, 14);
+    trigger_ripple(alcove_cx(hit_idx), row_y(1) + 4);
+    sfx_shrine_bell();
+    g_flash = 4;
+
+    if (count_lit(g_shrines[..]) >= SHRINE_COUNT) {
+        let stage_bonus: i64 = 500 + (g_time / 60) * 15;
+        g_last_clear_bonus = stage_bonus;
+        add_score(stage_bonus);
+        g_clear_t = CLEAR_TICKS;
+        g_scene = Marsh::Scene::StageClear as i64;
+        cue_stage_clear();
+        for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+            spawn_burst(alcove_cx(i), row_y(0) + 6, 8, 15, 14, P_SPARK);
+        }
+    } else {
+        cue_shrine_lit();
+        g_time = MAX_STAGE_TIME;
+        g_hurry = 0;
+        sync_music_state();
+        reset_frog();
+    }
+}
+
+fn update_entities() {
+    let wrap_pad: i64 = 52;
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let mut e: Marsh::Entity = g_entities[i];
+        e.x += e.vx;
+        let px: i64 = e.x / FP;
+        if (e.vx > 0 && px > SCREEN_W + 12) {
+            e.x = -(e.w + wrap_pad - 24) * FP;
+        } else if (e.vx < 0 && px + e.w < -12) {
+            e.x = (SCREEN_W + wrap_pad - 24) * FP;
+        }
+        g_entities[i] = e;
+    }
+}
+
+fn update_collisions() {
+    if (g_die_t != 0) { return; }
+    let cx: i64 = frog_cx();
+    let lane_k: i64 = Marsh::lane_kind(g_row);
+
+    if (lane_k == (Marsh::LaneKind::Road as i64)) {
+        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+            let ent: Marsh::Entity = g_entities[i];
+            if (ent.row == g_row && ent.kind <= K_WAGON) {
+                let ex: i64 = ent.x / FP;
+                if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
+                    kill_frog(false);
+                    return;
+                }
+            }
+        }
+    } else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
+        let mut on_platform: i64 = 0;
+        let mut ride_vx: i64 = 0;
+        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+            let ent: Marsh::Entity = g_entities[i];
+            let ex: i64 = ent.x / FP;
+            if (ent.row == g_row && ent.kind == K_LOG) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
+            } else if (ent.row == g_row && ent.kind == K_TURTLE) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2 && turtle_state(ent.phase) < 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
+            }
+        }
+        if (on_platform == 0) {
+            kill_frog(true);
+            return;
+        }
+        g_riding = 1;
+        g_fx += ride_vx;
+        if (frog_cx() < 3 || frog_cx() > SCREEN_W - 3) {
+            kill_frog(true);
+        }
+    } else {
+        g_riding = 0;
+    }
+}
+
+fn update_dragonfly() {
+    g_df_timer -= 1;
+    if (g_df_timer <= 0) {
+        if (g_df_slot >= 0) {
+            g_df_slot = -1;
+            g_df_timer = 150 + rnd(150);
+        } else {
+            // Pick a random unlit shrine alcove
+            let start: i64 = rnd(SHRINE_COUNT);
+            let mut chosen: i64 = -1;
+            for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+                let idx: i64 = (start + i) % SHRINE_COUNT;
+                if (g_shrines[idx] == 0 && chosen < 0) {
+                    chosen = idx;
+                }
+            }
+            if (chosen >= 0) {
+                g_df_slot = chosen;
+                g_df_timer = 260;
+            } else {
+                g_df_timer = 90;
+            }
+        }
+    }
+}
+
+fn update_particles_and_popups() {
+    // Ambient monsoon rain streaks on Stage 2 / 5 / ...
+    if (g_sh_stage_tint == 1.0 && (g_tick_count & 1) == 0 && g_particles.len < 42) {
+        spawn_particle(rnd(SCREEN_W), HUD_H, -120, 760, 26, 4, P_RAIN);
+    }
+
+    let mut i: i64 = 0;
+    while (i < g_particles.len) {
+        let mut p: Marsh::Particle = g_particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.kind != P_RAIN) {
+            p.vy += 12;
+        }
+        p.life -= 1;
+        if (p.life <= 0) {
+            remove_swap(g_particles, i);
+        } else {
+            g_particles[i] = p;
+            i += 1;
+        }
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_popups.len) {
+        let mut pop: Marsh::Popup = g_popups[j];
+        if ((g_tick_count & 1) == 0) {
+            pop.y += pop.vy;
+        }
+        pop.life -= 1;
+        if (pop.life <= 0) {
+            remove_swap(g_popups, j);
+        } else {
+            g_popups[j] = pop;
+            j += 1;
+        }
+    }
+}
+
+fn update_play() {
+    if (btnp(BTN_START)) {
+        g_scene = Marsh::Scene::Pause as i64;
+        music_pause(1);
+        return;
+    }
+
+    update_entities();
+    update_dragonfly();
+
+    if (g_die_t > 0) {
+        g_die_t -= 1;
+        if (g_die_t == 0) {
+            if (g_lives <= 0) {
+                g_scene = Marsh::Scene::GameOver as i64;
+                lb_ui_run_end(g_score, 0);
+                music_pause(0);
+                music_section("main", 0);
+                music_tempo(12);
+            } else {
+                g_time = MAX_STAGE_TIME;
+                g_hurry = 0;
+                sync_music_state();
+                reset_frog();
+            }
+        }
+        return;
+    }
+
+    // Stage timer & dynamic hurry music transition
+    g_time -= 1;
+    if (g_time <= HURRY_TIME && g_hurry == 0) {
+        g_hurry = 1;
+        sync_music_state();
+    }
+    if (g_time > 0 && g_time <= 300 && (g_time % 60) == 0) {
+        sfx_hurry_tick();
+    }
+    if (g_time <= 0) {
+        kill_frog(false);
+        return;
+    }
+
+    // Buffered hopping & tween
+    buffer_inputs();
+    if (g_hop_t > 0) {
+        g_hop_t -= 1;
+        if (g_hop_t == 0) {
+            // Landed!
+            if (g_row < g_max_row && g_row >= 1) {
+                g_max_row = g_row;
+                add_score(10);
+                sfx_progress();
+            }
+            if (g_row == 0) {
+                handle_shrine_landing();
+                return;
+            } else if (Marsh::is_river(g_row)) {
+                trigger_ripple(frog_cx(), row_y(g_row) + 6);
+                spawn_burst(frog_cx(), row_y(g_row) + 7, 4, 11, 4, P_RIPPLE);
+            }
+        }
+    }
+    try_launch_hop();
+    update_collisions();
+}
+
+// --- end import: part3.ember ---
+// --- begin import: part4.ember ---
+// ---- Drawing ---------------------------------------------------------------
+
+fn draw_river_background() {
+    // River shader draws strictly over rows 1..4 (y = 24..71) - ultra fast!
+    shade(0, RIVER_Y, SCREEN_W, RIVER_H, river_water);
+    // Crisp dark shoreline edges & foam shimmer
+    color(0);
+    rect(0, RIVER_Y, SCREEN_W, 1);
+    rect(0, RIVER_Y + RIVER_H - 1, SCREEN_W, 1);
+    color(4);
+    let foam_off: i64 = (g_tick_count / 12) % 8;
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 8) {
+        pset(x + foam_off, RIVER_Y + 1, 4);
+        pset((x + 8 - foam_off) % SCREEN_W, RIVER_Y + RIVER_H - 2, 4);
+    }
+}
+
+fn draw_banks_and_road() {
+    // Shrine alcove top bank (row 0, y=12..23)
+    color(5);
+    rect(0, row_y(0), SCREEN_W, CELL_Y);
+    // Mossy stone pillars dividing the 5 shrine alcoves
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let px: i64 = i * 32;
+        if (i == 0) {
+            color(0); rect(0, row_y(0), 5, CELL_Y);
+            color(6); rect(0, row_y(0), 4, 3);
+        } else if (i == 5) {
+            color(0); rect(SCREEN_W - 5, row_y(0), 5, CELL_Y);
+            color(6); rect(SCREEN_W - 4, row_y(0), 4, 3);
+        } else {
+            color(0); rect(px - 6, row_y(0), 12, CELL_Y);
+            color(5); rect(px - 5, row_y(0) + 1, 10, CELL_Y - 1);
+            color(6); rect(px - 4, row_y(0) + 1, 8, 3);
+            color(10); pset(px - 2, row_y(0) + 6, 10); pset(px + 1, row_y(0) + 6, 10);
+        }
+    }
+    // Alcove dark recessed pools & glowing shrine lanterns
+    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+        let cx: i64 = alcove_cx(i);
+        color(2);
+        rect(cx - 10, row_y(0) + 1, 20, CELL_Y - 1);
+        color(0);
+        rect(cx - 10, row_y(0), 20, 1);
+        if (g_shrines[i] != 0) {
+            // Organic soft amber halo behind lit shrine (no harsh box)
+            light(64);
+            color(13);
+            rect(cx - 7, row_y(0) + 3, 14, 6);
+            rect(cx - 6, row_y(0) + 2, 12, 8);
+            light(84);
+            color(14);
+            pset(cx - 8, row_y(0) + 5, 13);
+            pset(cx + 7, row_y(0) + 5, 13);
+            pset(cx - 5, row_y(0) + 10, 13);
+            pset(cx + 4, row_y(0) + 10, 13);
+            light(100);
+            spr(S_SHRINE_LIT, cx - 6, row_y(0), 0);
+            // Tiny flickering flame pixel
+            if (((g_tick_count / 6) + i) % 2 == 0) {
+                pset(cx, row_y(0) + 4, 15);
+            }
+            light(-1);
+        } else {
+            spr(S_SHRINE_OFF, cx - 6, row_y(0), 0);
+        }
+        // Bonus golden dragonfly perched on an unlit alcove
+        if (g_df_slot == i) {
+            let bob: i64 = ((g_tick_count / 8) & 1);
+            light(100);
+            spr(S_DRAGONFLY, cx - 6, row_y(0) + 1 + bob, 0);
+            light(-1);
+        }
+    }
+
+    // Safe median stone causeway (row 5, y=72..83)
+    color(5);
+    rect(0, MEDIAN_Y, SCREEN_W, CELL_Y);
+    color(10);
+    for (let mut x: i64 = 0; x < SCREEN_W; x += 16) {
+        rect(x + 1, MEDIAN_Y + 2, 14, CELL_Y - 4);
+        color(11);
+        rect(x + 2, MEDIAN_Y + 2, 12, 1);
+        color(8);
+        rect(x + 1, MEDIAN_Y + CELL_Y - 3, 14, 1);
+        color(10);
+    }
+    color(0);
+    rect(0, MEDIAN_Y, SCREEN_W, 1);
+    rect(0, MEDIAN_Y + CELL_Y - 1, SCREEN_W, 1);
+
+    // Bridge road lanes (rows 6..9, y=84..131) - dark timber plank bridge!
+    color(1);
+    rect(0, ROAD_Y, SCREEN_W, ROAD_H);
+    for (let mut r: i64 = 6; r <= 9; r += 1) {
+        let ry: i64 = row_y(r);
+        color(8);
+        for (let mut x: i64 = (r % 2) * 6; x < SCREEN_W; x += 14) {
+            rect(x, ry + 2, 1, CELL_Y - 4);
+        }
+        // Dashed lane divider
+        if (r < 9) {
+            color(9);
+            for (let mut x: i64 = 4; x < SCREEN_W; x += 16) {
+                rect(x, ry + CELL_Y - 1, 6, 1);
+            }
+        }
+    }
+    // Bridge edge timber rails
+    color(9);
+    rect(0, ROAD_Y, SCREEN_W, 1);
+    rect(0, ROAD_Y + ROAD_H - 1, SCREEN_W, 1);
+
+    // Start marsh bank (row 10, y=132..143)
+    color(5);
+    rect(0, START_Y, SCREEN_W, CELL_Y);
+    color(6);
+    for (let mut x: i64 = 4; x < SCREEN_W; x += 14) {
+        rect(x, START_Y + 2, 8, 2);
+        pset(x + 3, START_Y + 8, 7);
+    }
+    // Stone entry steps centered at x=80
+    color(10);
+    rect(72, START_Y + 1, 16, CELL_Y - 2);
+    color(11);
+    rect(73, START_Y + 1, 14, 1);
+    color(0);
+    rect(0, START_Y, SCREEN_W, 1);
+
+    // Carved glowing stone lanterns on median and start bank edges
+    draw_stone_lantern(6, MEDIAN_Y + 1);
+    draw_stone_lantern(SCREEN_W - 14, MEDIAN_Y + 1);
+    draw_stone_lantern(76, MEDIAN_Y + 1);
+    draw_stone_lantern(10, START_Y + 1);
+    draw_stone_lantern(SCREEN_W - 18, START_Y + 1);
+}
+
+fn draw_stone_lantern(x: i64, y: i64) {
+    // Soft rounded lantern pool
+    light(58);
+    pset(x, y + 3, 13);
+    pset(x + 7, y + 3, 13);
+    pset(x, y + 5, 13);
+    pset(x + 7, y + 5, 13);
+    light(78);
+    color(13);
+    rect(x + 1, y + 3, 6, 3);
+    light(100);
+    spr(S_STONE_LANTERN, x, y, 0);
+    if (((g_tick_count / 7) + x) % 2 == 0) {
+        pset(x + 4, y + 4, 15);
+    }
+    light(-1);
+}
+
+fn draw_beam_right(x: i64, y: i64) {
+    // Tapered soft lantern headlight cone facing right
+    light(76);
+    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
+    pset(x + 1, y, 13); pset(x + 1, y + 1, 14); pset(x + 1, y + 2, 13);
+    light(52);
+    pset(x + 2, y - 1, 13); pset(x + 2, y + 1, 13); pset(x + 2, y + 3, 10);
+    pset(x + 3, y, 10); pset(x + 3, y + 2, 10);
+    pset(x + 4, y + 1, 10);
+    light(-1);
+}
+
+fn draw_beam_left(x: i64, y: i64) {
+    // Tapered soft lantern headlight cone facing left
+    light(76);
+    pset(x, y, 14); pset(x, y + 1, 14); pset(x, y + 2, 13);
+    pset(x - 1, y, 13); pset(x - 1, y + 1, 14); pset(x - 1, y + 2, 13);
+    light(52);
+    pset(x - 2, y - 1, 13); pset(x - 2, y + 1, 13); pset(x - 2, y + 3, 10);
+    pset(x - 3, y, 10); pset(x - 3, y + 2, 10);
+    pset(x - 4, y + 1, 10);
+    light(-1);
+}
+
+fn draw_log(px: i64, py: i64, w: i64) {
+    let segs: i64 = w / 12;
+    for (let mut s: i64 = 0; s < segs; s += 1) {
+        let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
+        spr(sid, px + s * 12, py, 0);
+    }
+}
+
+fn draw_entities() {
+    // Pass 1: underwater koi swim BELOW logs and lotus-turtles!
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) {
+            let px: i64 = e.x / FP;
+            if (px + e.w >= -16 && px <= SCREEN_W + 16) {
+                let sway: i64 = ((g_tick_count / 10) & 1);
+                light(72);
+                spr(S_KOI, px, e.y + sway, 0);
+                light(-1);
+            }
+        }
+    }
+
+    // Pass 2: surface rafts, lotus-turtles, and bridge lantern traffic
+    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+        let e: Marsh::Entity = g_entities[i];
+        if (e.kind == K_KOI) { continue; }
+        let px: i64 = e.x / FP;
+        if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
+
+        if (e.kind == K_LOG) {
+            draw_log(px, e.y, e.w);
+        } else if (e.kind == K_TURTLE) {
+            let st: i64 = turtle_state(e.phase);
+            if (st == 0) {
+                spr(S_TURTLE_UP, px, e.y, 0);
+                spr(S_TURTLE_UP, px + 12, e.y, 0);
+            } else if (st == 1) {
+                spr(S_TURTLE_MID, px, e.y, 0);
+                spr(S_TURTLE_MID, px + 12, e.y, 0);
+            } else {
+                spr(S_TURTLE_WARN, px, e.y, 0);
+                spr(S_TURTLE_WARN, px + 12, e.y, 0);
+            }
+        } else if (e.kind == K_CART) {
+            draw_beam_right(px + 15, e.y + 3);
+            light(100);
+            spr(S_CART, px, e.y, 0);
+            light(-1);
+        } else if (e.kind == K_RICKSHAW) {
+            draw_beam_left(px - 1, e.y + 3);
+            light(100);
+            spr(S_RICKSHAW, px, e.y, 0);
+            light(-1);
+        } else if (e.kind == K_WAGON) {
+            // Flip wagon horizontally so twin glowing lamps face LEFT (travel dir)
+            draw_beam_left(px - 1, e.y + 3);
+            light(100);
+            spr(S_WAGON, px, e.y, 1);
+            light(-1);
+        }
+    }
+}
+
+fn draw_frog() {
+    if (g_die_t > 0) {
+        // Quick fade-out spiral ring
+        let cx: i64 = frog_cx();
+        let cy: i64 = row_y(g_row) + 6;
+        let r: i64 = (DIE_TICKS - g_die_t) / 4;
+        light(100);
+        color(14);
+        circb(cx, cy, r);
+        if ((g_die_t & 3) < 2) {
+            color(15);
+            pset(cx - 2, cy - 2, 15);
+            pset(cx + 2, cy + 2, 15);
+        }
+        light(-1);
+        return;
+    }
+
+    let mut draw_x: i64 = frog_cx();
+    let mut draw_y: i64 = row_y(g_row);
+    let mut hopping: bool = false;
+    let mut arc_lift: i64 = 0;
+
+    if (g_hop_t > 0) {
+        hopping = true;
+        let p: i64 = HOP_TICKS - g_hop_t;
+        draw_x = (g_hop_from_x + ((g_hop_to_x - g_hop_from_x) * p) / HOP_TICKS) / FP;
+        draw_y = (g_hop_from_y + ((g_hop_to_y - g_hop_from_y) * p) / HOP_TICKS) / FP;
+        arc_lift = (p * (HOP_TICKS - p)) / 2;
+    }
+
+    // Drop shadow grounded under the hopping arc
+    color(0);
+    rect(draw_x - 3, draw_y + 9, 6, 2);
+
+    // Subtle soft spirit-lantern glow flecks (keeps frog silhouette crisp!)
+    let shimmer: i64 = ((g_tick_count / 8) & 1);
+    light(70);
+    pset(draw_x - 6, draw_y + 3 - arc_lift + shimmer, 13);
+    pset(draw_x + 6, draw_y + 3 - arc_lift + (1 - shimmer), 13);
+    pset(draw_x - 5, draw_y + 8 - arc_lift, 14);
+    pset(draw_x + 5, draw_y + 8 - arc_lift, 14);
+    light(100);
+
+    let mut sid: i64 = S_FROG_U;
+    match (g_dir) {
+        0 => { sid = hopping ? S_FROG_UH : S_FROG_U; },
+        1 => { sid = hopping ? S_FROG_RH : S_FROG_R; },
+        2 => { sid = hopping ? S_FROG_DH : S_FROG_D; },
+        3 => { sid = hopping ? S_FROG_LH : S_FROG_L; },
+        _ => { sid = S_FROG_U; }
+    }
+    spr(sid, draw_x - 6, draw_y + 1 - arc_lift, 0);
+    light(-1);
+}
+
+fn draw_fireflies_and_particles() {
+    light(100);
+    for (let mut i: i64 = 0; i < g_fireflies.len; i += 1) {
+        let ff: Marsh::Firefly = g_fireflies[i];
+        let fx: i64 = ff.x + ((sin(g_sh_time * 1.1 + (ff.phase as f32)) * 6.0) as i64);
+        let fy: i64 = ff.y + ((cos(g_sh_time * 0.9 + (ff.phase as f32)) * 4.0) as i64);
+        let blink: i64 = (g_tick_count + ff.phase) % 90;
+        if (blink < 50) {
+            spr(S_FIREFLY, fx - 2, fy - 2, 0);
+        } else {
+            pset(fx, fy, 14);
+        }
+    }
+
+    for (let mut i: i64 = 0; i < g_particles.len; i += 1) {
+        let p: Marsh::Particle = g_particles[i];
+        let px: i64 = p.x / FP;
+        let py: i64 = p.y / FP;
+        if (p.kind == P_RAIN) {
+            light(55);
+            color(4);
+            line(px, py, px - 1, py + 4);
+        } else {
+            light(100);
+            pset(px, py, p.col);
+        }
+    }
+
+    light(100);
+    textscale(1);
+    for (let mut i: i64 = 0; i < g_popups.len; i += 1) {
+        let pop: Marsh::Popup = g_popups[i];
+        if (pop.val > 0) {
+            color(0); cursor(pop.x + 1, pop.y + 1); text("+"); num(pop.val);
+            color(pop.col); cursor(pop.x, pop.y); text("+"); num(pop.val);
+        } else {
+            color(0); cursor(pop.x + 1, pop.y + 1); text("LIT");
+            color(pop.col); cursor(pop.x, pop.y); text("LIT");
+        }
+    }
+    light(-1);
+}
+
+fn draw_hud() {
+    light(100);
+    color(0);
+    rect(0, 0, SCREEN_W, HUD_H);
+    color(9);
+    rect(0, HUD_H - 1, SCREEN_W, 1);
+
+    textscale(1);
+    // Score (left)
+    color(11); cursor(2, 2); text("SC");
+    color(15); cursor(12, 2); numz(g_score, 5);
+
+    // Stage badge
+    color(13); cursor(36, 2); text("S"); num(g_stage);
+
+    // Lives as glowing mini-frog icons
+    for (let mut i: i64 = 0; i < g_lives; i += 1) {
+        spr(S_LIFE, 50 + i * 8, 2, 0);
+    }
+
+    // Timer bar (right-center)
+    let bar_x: i64 = 78;
+    let bar_w: i64 = 46;
+    let fill_w: i64 = clamp_i64((g_time * bar_w) / MAX_STAGE_TIME, 0, bar_w);
+    color(2);
+    rect(bar_x, 3, bar_w, 5);
+    color(g_hurry != 0 ? (((g_tick_count & 8) == 0) ? 12 : 14) : 7);
+    if (fill_w > 0) {
+        rect(bar_x, 3, fill_w, 5);
+    }
+    color(11);
+    rectb(bar_x - 1, 2, bar_w + 2, 7);
+
+    // Hi-score (far right)
+    color(14); cursor(128, 2); text("HI");
+    color(15); cursor(138, 2); numz(g_hi_score, 5);
+    light(-1);
+}
+
+// Online, SELECT opens the Global Scoreboard on the title and the game-over screen, so the mute toggle moves to B there
+// (during play and on pause SELECT still mutes). Offline nothing changes.
+fn lb_screen() -> bool {
+    return lb_available() != 0 && (g_scene == (Marsh::Scene::Title as i64) || g_scene == (Marsh::Scene::GameOver as i64));
+}
+
+fn draw_board_hints(y: i64) {
+    if (!lb_screen()) { return; }
+    light(100);
+    lb_ui_draw_hint(y);
+    color(11);
+    let mw: i64 = textw("B: UNMUTE");
+    cursor((SCREEN_W - mw) / 2, y + 12);
+    text(g_muted != 0 ? "B: UNMUTE" : "B: MUTE");
+    light(-1);
+}
+
+fn draw_title_overlay() {
+    // Showcase dimmed framed banner over live animated twilight marsh!
+    light(100);
+    color(0);
+    rect(12, 28, 136, 62);
+    color(10);
+    rectb(12, 28, 136, 62);
+    color(14);
+    rectb(14, 30, 132, 58);
+
+    // Little flanking glowing lanterns
+    spr(S_SHRINE_LIT, 18, 36, 0);
+    spr(S_SHRINE_LIT, 130, 36, 0);
+
+    textscale(2);
+    let tw1: i64 = textw("LANTERN");
+    color(0); cursor((SCREEN_W - tw1) / 2 + 1, 37); text("LANTERN");
+    color(14); cursor((SCREEN_W - tw1) / 2, 36); text("LANTERN");
+
+    let tw2: i64 = textw("CROSS");
+    color(0); cursor((SCREEN_W - tw2) / 2 + 1, 53); text("CROSS");
+    color(15); cursor((SCREEN_W - tw2) / 2, 52); text("CROSS");
+
+    textscale(1);
+    let sub: i64 = textw("LIGHT ALL 5 SHRINES");
+    color(11); cursor((SCREEN_W - sub) / 2, 70); text("LIGHT ALL 5 SHRINES");
+
+    if ((g_tick_count % 40) < 26) {
+        let pr: i64 = textw("PRESS A OR START");
+        color(14); cursor((SCREEN_W - pr) / 2, 79); text("PRESS A OR START");
+    }
+
+    // Bottom badge: Best score & stage
+    color(0);
+    rect(24, 102, 112, 13);
+    color(9);
+    rectb(24, 102, 112, 13);
+    color(11); cursor(31, 106); text("BEST ");
+    color(15); num(g_hi_score);
+    color(13); text("  STG ");
+    color(15); num(g_hi_stage);
+    light(-1);
+    draw_board_hints(118);
+}
+
+fn draw_pause_overlay() {
+    light(100);
+    color(0); rect(38, 52, 84, 38);
+    color(14); rectb(38, 52, 84, 38);
+    textscale(2);
+    let pw: i64 = textw("PAUSED");
+    color(15); cursor((SCREEN_W - pw) / 2, 59); text("PAUSED");
+    textscale(1);
+    let hw: i64 = textw("START TO RESUME");
+    color(11); cursor((SCREEN_W - hw) / 2, 78); text("START TO RESUME");
+    light(-1);
+}
+
+fn draw_stage_clear_overlay() {
+    light(100);
+    color(0); rect(20, 48, 120, 46);
+    color(14); rectb(20, 48, 120, 46);
+    color(13); rectb(22, 50, 116, 42);
+    textscale(2);
+    let cw: i64 = textw("STAGE ");
+    color(14); cursor((SCREEN_W - cw - 12) / 2, 56); text("STAGE "); num(g_stage);
+    textscale(1);
+    let bw: i64 = textw("ALL SHRINES LIT!");
+    color(15); cursor((SCREEN_W - bw) / 2, 73); text("ALL SHRINES LIT!");
+    color(14); cursor(52, 83); text("BONUS +"); num(g_last_clear_bonus);
+    light(-1);
+}
+
+// --- end import: part4.ember ---
+// --- begin import: part5.ember ---
+fn draw_game_over_overlay() {
+    light(100);
+    color(0); rect(22, 42, 116, 58);
+    color(12); rectb(22, 42, 116, 58);
+    color(14); rectb(24, 44, 112, 54);
+    textscale(2);
+    let gw: i64 = textw("DUSK FALLS");
+    color(12); cursor((SCREEN_W - gw) / 2, 51); text("DUSK FALLS");
+    textscale(1);
+    color(11); cursor(42, 68); text("SCORE ");
+    color(15); num(g_score);
+    color(14); cursor(42, 77); text("BEST  ");
+    color(15); num(g_hi_score);
+    if (g_new_best != 0) {
+        color(14); cursor(106, 77); text("NEW!");
+    }
+    if ((g_tick_count % 36) < 24) {
+        let rw: i64 = textw("A / START RETRY");
+        color(14); cursor((SCREEN_W - rw) / 2, 89); text("A / START RETRY");
+    }
+    light(-1);
+    draw_board_hints(104);
+}
+
+// ---- Lifecycle entry points ------------------------------------------------
+
+fn load_assets() {
+    load_palette();
+    load_sprites_actors();
+    load_sprites_world();
+}
+
+@entry
+fn boot() -> i64 {
+    load_assets();
+    g_hi_score = max_i64(0, load(0));
+    let saved_stage: i64 = load(1);
+    g_hi_stage = (saved_stage >= 1) ? saved_stage : 1;
+    init_fireflies();
+    build_stage_lanes();
+    // Light two shrines on the live title backdrop for warm visual allure!
+    g_shrines[1] = 1;
+    g_shrines[3] = 1;
+    g_sh_lit_mask = build_lit_mask();
+    reset_frog();
+    tune_marsh_main();
+    sync_music_state();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_assets();
+    sync_music_state();
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    g_tick_count += 1;
+    g_sh_time += 0.016;
+    g_sh_ripple_t += 1.0;
+
+    // Global mute shortcut (SELECT; B on the title and game-over screens while the Global Scoreboard is online)
+    if (lb_screen()) {
+        if (btnp(BTN_SELECT)) {
+            if (g_scene == (Marsh::Scene::GameOver as i64)) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
+            lb_ui_draw();
+            return;
+        }
+        if (btnp(BTN_B)) {
+            g_muted = 1 - g_muted;
+            music_volume(g_muted != 0 ? 0 : 11);
+        }
+    } else if (btnp(BTN_SELECT)) {
+        g_muted = 1 - g_muted;
+        music_volume(g_muted != 0 ? 0 : 11);
+    }
+
+    if (g_scene == (Marsh::Scene::Title as i64)) {
+        update_entities();
+        if (btnp(BTN_A) || btnp(BTN_START)) {
+            start_new_game();
+        }
+    } else if (g_scene == (Marsh::Scene::Play as i64)) {
+        update_play();
+    } else if (g_scene == (Marsh::Scene::Pause as i64)) {
+        if (btnp(BTN_START) || btnp(BTN_A)) {
+            g_scene = Marsh::Scene::Play as i64;
+            music_pause(0);
+        }
+    } else if (g_scene == (Marsh::Scene::StageClear as i64)) {
+        update_entities();
+        g_clear_t -= 1;
+        if (g_clear_t <= 0) {
+            advance_stage();
+        }
+    } else if (g_scene == (Marsh::Scene::GameOver as i64)) {
+        update_entities();
+        if (btnp(BTN_A) || btnp(BTN_START)) {
+            start_new_game();
+        }
+    }
+
+    update_particles_and_popups();
+
+    // Update screen shake & stage atmosphere
+    let mut cam_x: i64 = 0;
+    let mut cam_y: i64 = 0;
+    if (g_shake > 0) {
+        g_shake -= 1;
+        cam_x = rnd(5) - 2;
+        cam_y = rnd(3) - 1;
+    }
+    if (g_flash > 0) { g_flash -= 1; }
+
+    apply_stage_atmosphere();
+
+    // ---- Draw pass ---------------------------------------------------------
+    camera(cam_x, cam_y);
+    light(-1);
+    cls(1);
+    zmode(0);
+
+    draw_river_background();
+    draw_banks_and_road();
+    draw_entities();
+    if (g_scene != (Marsh::Scene::Title as i64)) {
+        draw_frog();
+    } else {
+        // Live demo frog sitting calmly on the stone start steps
+        light(70);
+        pset(73, START_Y + 4, 13);
+        pset(86, START_Y + 4, 13);
+        pset(74, START_Y + 9, 14);
+        pset(85, START_Y + 9, 14);
+        light(100);
+        spr(S_FROG_U, 74, START_Y + 1, 0);
+        light(-1);
+    }
+    draw_fireflies_and_particles();
+
+    // Subtle flash tint on shrine-lit or collision hit
+    if (g_flash > 0 && (g_flash & 1) == 0 && any_first_three_lit()) {
+        light(100);
+        color(14);
+        rectb(0, HUD_H, SCREEN_W, SCREEN_H - HUD_H);
+        light(-1);
+    }
+
+    camera(0, 0);
+    draw_hud();
+
+    match (g_scene) {
+        0 => { draw_title_overlay(); },
+        2 => { draw_pause_overlay(); },
+        3 => { draw_stage_clear_overlay(); },
+        4 => { draw_game_over_overlay(); },
+        _ => {}
+    }
+}
+// --- end import: part5.ember ---

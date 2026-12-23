@@ -150,21 +150,21 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=f4fcc4ed [homefire]=e56361d9 [sunward]=d5d7c51c [tidewatch]=51e5a2c3 [updraft]=160bc352
-                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=afd36af4 [spire_flight]=a610ff3f [steamworks]=7d37c228)
+declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=267b1536 [homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=ddb88c6c [updraft]=242642da
+                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=342d3305 [spire_flight]=bbe55b49 [steamworks]=768ada11)
 specs=(
  "cairnlight|10:2,11:0,16:16,17:0"
- "glasskey_hall|10:8,11:0,14:2,15:0,20:16,21:0"
- "homefire|10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0"
- "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,28:16,29:0"
- "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0"
- "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
- "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,34:2,35:0,40:16,41:0"
+ "glasskey_hall|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
+ "homefire|10:8,11:0,14:8,15:0,20:16,21:0"
+ "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,32:16,33:0"
+ "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,36:16,37:0"
+ "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,40:16,41:0"
+ "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:8,27:0,30:2,31:0,34:2,35:0,38:2,39:0,44:16,45:0"
  "cinder_run|10:2,11:0,14:2,15:0,20:16,21:0"
- "lantern_wall|10:8,11:0,14:8,15:0,18:2,19:0,24:16,25:0"
- "ember_pinball|10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
- "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0"
- "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0")
+ "lantern_wall|10:8,11:0,14:8,15:0,18:8,19:0,24:16,25:0"
+ "ember_pinball|10:8,11:0,16:16,17:0"
+ "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
+ "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,34:2,35:0,40:16,41:0")
 for sp in "${specs[@]}"; do
     cart="${sp%%|*}"; inp="${sp#*|}"
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
@@ -185,13 +185,13 @@ echo "== [4/6] real SDL2 2.0.9 (dummy video/audio) on the 720x720 ANS13 window"
 win="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sdl_sv" --width 720 --height 720 --border handheld --seed 42 --ticks 5 --dump-window-ppm "$TMP/sdl720.ppm" 2>&1)" || { echo "$win" >&2; echo "FAIL: SDL run" >&2; exit 1; }
 echo "$win" | grep -E 'WINDOW|warning' || true
 echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,104,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
-hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0")"
-sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0")"
+hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
+sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
 hf="$(echo "$hl" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"; sf="$(echo "$sd" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 [ -n "$hf" ] && [ "$hf" = "$sf" ] || { echo "FAIL: SDL vs headless hash ($sf vs $hf)" >&2; exit 1; }
 echo "  [ok] SDL2 window run == headless (fb_fnv=$sf)"
-chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/ch_sv" --width 720 --height 720 --seed 42 --ticks 140 --input "10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0,40:192,66:0,70:192")"
-[ "$(echo "$chord" | grep -c 'BOOT launcher')" = 2 ] && echo "$chord" | grep -q 'LAUNCH t=28 target=homefire' || { echo "$chord" >&2; echo "FAIL: chord lifecycle" >&2; exit 1; }
+chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/ch_sv" --width 720 --height 720 --seed 42 --ticks 140 --input "10:8,11:0,14:8,15:0,20:16,21:0,40:192,66:0,70:192")"
+[ "$(echo "$chord" | grep -c 'BOOT launcher')" = 2 ] && echo "$chord" | grep -q 'LAUNCH t=20 target=homefire' || { echo "$chord" >&2; echo "FAIL: chord lifecycle" >&2; exit 1; }
 ft="$(echo "$chord" | sed -n 's/.*ticks=\([0-9]*\).*/\1/p' | tail -1)"
 [ -n "$ft" ] && [ "$ft" -lt 140 ] || { echo "FAIL: Select+Start did not quit (ticks=$ft)" >&2; exit 1; }
 echo "  [ok] Select+Start chord: launcher -> homefire -> menu -> quit at tick $ft"

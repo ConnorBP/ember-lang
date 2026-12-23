@@ -60,7 +60,7 @@ case "$PART" in ''|1/4|2/4|3/4|4/4) ;; *) echo "::error::CONSOLE_WEB_PART: expec
 wave_part() {
   case "$1" in
     wave1_*) echo 1/4 ;;
-    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_scoreboards) echo 2/4 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_showcase_carts|wave2_scoreboards) echo 2/4 ;;
     wave2_cart_*|wave3_glasskey_hall|wave3_romis_castle|wave4_romis_sweeps) echo 3/4 ;;
     wave2_cairnlight_*|wave3_vox_wall) echo 4/4 ;;
     *) echo none ;;
@@ -317,6 +317,19 @@ wave2_spire_flight() {
   return "$sub_rc"
 }
 
+wave2_showcase_carts() {
+  local sub_rc=0 t_sc=$SECONDS id
+  # the five showcase carts (wyrm_grid, lantern_cross, kiln_stack, drift_rock, prism_break): each test plays its game as a player does
+  # (start, play, lose, retry, pause and the music, the saved bests across a restart, damaged saves, buttons-only and sticks-only controls,
+  # a long random-input run on the real limits); about a minute for all five
+  for id in wyrm_grid lantern_cross kiln_stack drift_rock prism_break; do
+    node "$ROOT/console/tests/${id}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/showcase_$id.log" 2>&1 || { tail -40 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test failed"; sub_rc=1; }
+    grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { tail -20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
+  done
+  echo "== showcase cart tests: $((SECONDS - t_sc)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave3_romis_castle() {
   local sub_rc=0 t_rc=$SECONDS
   # romis_castle_test: the shared core of ROMI'S CASTLE (bundle and files, the construct, pronoun and forbidden-word lints, the save
@@ -542,7 +555,7 @@ if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
 fi
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # CAIRNLIGHT's long scenarios, side by side

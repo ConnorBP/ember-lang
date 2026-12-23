@@ -3239,13 +3239,29 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_wall.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/spire_flight.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/romis_castle.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/wyrm_grid.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_cross.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/kiln_stack.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/drift_rock.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/prism_break.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
+    # the icons are embedded too (console/embed_carts.cmake): a changed icon.bmp must rebuild the table
+    set(EMBER_CONSOLE_CART_ICONS "")
+    foreach(_cart ${EMBER_CONSOLE_CARTS})
+        get_filename_component(_cart_dir "${_cart}" DIRECTORY)
+        get_filename_component(_cart_stem "${_cart}" NAME_WE)
+        if(EXISTS "${_cart_dir}/${_cart_stem}/icon.bmp")
+            list(APPEND EMBER_CONSOLE_CART_ICONS "${_cart_dir}/${_cart_stem}/icon.bmp")
+        elseif(EXISTS "${_cart_dir}/${_cart_stem}.bmp")
+            list(APPEND EMBER_CONSOLE_CART_ICONS "${_cart_dir}/${_cart_stem}.bmp")
+        endif()
+    endforeach()
     add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}
         COMMAND ${CMAKE_COMMAND} -DCARTS=${EMBER_CONSOLE_CARTS_ARG} -DOUT=${EMBER_CONSOLE_CARTS_CPP}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
-        DEPENDS ${EMBER_CONSOLE_CARTS} ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
+        DEPENDS ${EMBER_CONSOLE_CARTS} ${EMBER_CONSOLE_CART_ICONS} ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
         VERBATIM)
     add_library(ember_console_carts STATIC ${EMBER_CONSOLE_CARTS_CPP})
     target_include_directories(ember_console_carts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)

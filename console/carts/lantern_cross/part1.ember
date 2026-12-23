@@ -1,0 +1,448 @@
+
+const SCREEN_W: i64 = 160;
+const SCREEN_H: i64 = 144;
+const HUD_H: i64 = 12;
+const CELL_X: i64 = 16;
+const CELL_Y: i64 = 12;
+const TOTAL_ROWS: i64 = 11;
+const FP: i64 = 256;
+
+const SHRINE_COUNT: i64 = 5;
+const MAX_STAGE_TIME: i64 = 2100;  // 35 seconds at 60 Hz
+const HURRY_TIME: i64 = 720;       // last 12 seconds -> hurry music!
+const HOP_TICKS: i64 = 6;          // crisp 100ms hop tween
+const DIE_TICKS: i64 = 42;
+const CLEAR_TICKS: i64 = 108;
+const START_LIVES: i64 = 3;
+
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// Entity kind IDs
+const K_CART: i64 = 0;
+const K_RICKSHAW: i64 = 1;
+const K_WAGON: i64 = 2;
+const K_LOG: i64 = 3;
+const K_TURTLE: i64 = 4;
+const K_KOI: i64 = 5;
+
+// Particle kind IDs
+const P_SPARK: i64 = 0;
+const P_RIPPLE: i64 = 1;
+const P_SPLASH: i64 = 2;
+const P_RAIN: i64 = 3;
+
+// Sprite IDs
+const S_FROG_U: i64 = 0;
+const S_FROG_UH: i64 = 1;
+const S_FROG_D: i64 = 2;
+const S_FROG_DH: i64 = 3;
+const S_FROG_L: i64 = 4;
+const S_FROG_LH: i64 = 5;
+const S_FROG_R: i64 = 6;
+const S_FROG_RH: i64 = 7;
+const S_CART: i64 = 8;
+const S_RICKSHAW: i64 = 9;
+const S_WAGON: i64 = 10;
+const S_LOG_L: i64 = 11;
+const S_LOG_M: i64 = 12;
+const S_LOG_R: i64 = 13;
+const S_TURTLE_UP: i64 = 14;
+const S_TURTLE_MID: i64 = 15;
+const S_TURTLE_WARN: i64 = 16;
+const S_KOI: i64 = 17;
+const S_DRAGONFLY: i64 = 18;
+const S_SHRINE_LIT: i64 = 19;
+const S_SHRINE_OFF: i64 = 20;
+const S_STONE_LANTERN: i64 = 21;
+const S_LIFE: i64 = 22;
+const S_FIREFLY: i64 = 23;
+
+constexpr fn row_y(r: i64) -> i64 {
+    return 12 + r * 12;
+}
+
+constexpr fn alcove_cx(idx: i64) -> i64 {
+    return 16 + idx * 32;
+}
+
+const RIVER_Y: i64 = row_y(1);
+const RIVER_H: i64 = 4 * CELL_Y;
+const MEDIAN_Y: i64 = row_y(5);
+const ROAD_Y: i64 = row_y(6);
+const ROAD_H: i64 = 4 * CELL_Y;
+const START_Y: i64 = row_y(10);
+
+static_assert(row_y(0) == 12 && row_y(1) == 24 && row_y(5) == 72, "row_y layout");
+static_assert(row_y(6) == 84 && row_y(10) + 12 == 144, "11 rows fit 144px exactly");
+static_assert(alcove_cx(0) == 16 && alcove_cx(2) == 80 && alcove_cx(4) == 144, "shrines centered");
+static_assert(12 + 11 * 12 == 144, "HUD + 11 rows == 144px");
+static_assert(4 * 12 == 48, "river band covers 4 rows");
+
+constexpr fn lane_kind_id(r: i64) -> i64 {
+    if (r == 0) { return 3; }
+    if (r >= 1 && r <= 4) { return 2; }
+    if (r >= 6 && r <= 9) { return 1; }
+    return 0;
+}
+
+static_assert(lane_kind_id(0) == 3, "row 0 is shrine");
+static_assert(lane_kind_id(2) == 2, "row 2 is river");
+static_assert(lane_kind_id(5) == 0, "row 5 is median");
+static_assert(lane_kind_id(7) == 1, "row 7 is road");
+static_assert(lane_kind_id(10) == 0, "row 10 is start bank");
+
+// ---- Namespace with types & typed enums ------------------------------------
+
+namespace Marsh {
+    enum LaneKind : i32 {
+        Safe = 0,
+        Road = 1,
+        River = 2,
+        Shrine = 3
+    }
+
+    enum Scene : i32 {
+        Title = 0,
+        Play = 1,
+        Pause = 2,
+        StageClear = 3,
+        GameOver = 4
+    }
+
+    enum Dir : i32 {
+        Up = 0,
+        Right = 1,
+        Down = 2,
+        Left = 3
+    }
+
+    struct Entity {
+        x: i64;      // fixed-point pixels * FP
+        y: i64;      // screen row top in pixels
+        w: i64;      // pixel width
+        vx: i64;     // fixed-point velocity per tick
+        kind: i64;   // K_*
+        phase: i64;  // dive / anim offset
+        row: i64;    // grid row 0..10
+    }
+
+    struct Particle {
+        x: i64;      // fixed-point
+        y: i64;      // fixed-point
+        vx: i64;
+        vy: i64;
+        life: i64;
+        max_life: i64;
+        col: i64;
+        kind: i64;
+    }
+
+    struct Popup {
+        x: i64;
+        y: i64;
+        vy: i64;
+        life: i64;
+        val: i64;
+        col: i64;
+    }
+
+    struct Firefly {
+        x: i64;
+        y: i64;
+        phase: i64;
+    }
+
+    fn lane_kind(r: i64) -> i64 {
+        return lane_kind_id(r);
+    }
+
+    fn is_river(r: i64) -> bool {
+        return lane_kind(r) == (LaneKind::River as i64);
+    }
+
+    fn is_road(r: i64) -> bool {
+        return lane_kind(r) == (LaneKind::Road as i64);
+    }
+}
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0 and 1)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- Globals ---------------------------------------------------------------
+
+global g_scene: i64 = 0;
+global g_score: i64 = 0;
+global g_hi_score: i64 = 0;
+global g_hi_stage: i64 = 1;
+global g_stage: i64 = 1;
+global g_lives: i64 = 3;
+global g_time: i64 = 2100;
+global g_hurry: i64 = 0;
+global g_muted: i64 = 0;
+
+// Frog state
+global g_row: i64 = 10;
+global g_fx: i64 = 80 * FP;     // frog center X in fixed point
+global g_dir: i64 = 0;          // Marsh::Dir
+global g_hop_t: i64 = 0;        // 0 = idle, 1..HOP_TICKS = leaping
+global g_hop_from_x: i64 = 80 * FP;
+global g_hop_from_y: i64 = 132 * FP;
+global g_hop_to_x: i64 = 80 * FP;
+global g_hop_to_y: i64 = 132 * FP;
+global g_max_row: i64 = 10;     // furthest row reached this life (for +10 progress)
+global g_riding: i64 = 0;
+
+// Timers & juice
+global g_die_t: i64 = 0;
+global g_clear_t: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;
+global g_tick_count: i64 = 0;
+global g_df_slot: i64 = -1;     // active golden dragonfly alcove (-1 = none)
+global g_df_timer: i64 = 0;
+global g_last_clear_bonus: i64 = 0;
+global g_new_best: i64 = 0;
+
+// Shader uniforms (read by @shader river_water)
+global g_sh_time: f32 = 0.0;
+global g_sh_ripple_x: f32 = 80.0;
+global g_sh_ripple_y: f32 = 48.0;
+global g_sh_ripple_t: f32 = 99.0;
+global g_sh_lit_mask: i64 = 0;
+global g_sh_stage_tint: f32 = 0.0;
+
+// Bounded lists
+global g_entities: Marsh::Entity[..44];
+global g_particles: Marsh::Particle[..48];
+global g_popups: Marsh::Popup[..8];
+global g_buf_dir: i64[..4];
+global g_shrines: i64[5] = [0, 0, 0, 0, 0];
+global g_fireflies: Marsh::Firefly[..8];
+
+static_assert(cap(g_entities) == 44, "entity pool cap");
+static_assert(cap(g_buf_dir) == 4, "input buffer cap");
+static_assert(cap(g_particles) == 48, "particle pool cap");
+
+// ---- Palette (Twilight Marsh & Glowing Paper Lanterns) ---------------------
+
+fn load_palette() {
+    palette(r"""
+        060a10:ABYSS  0c1522:MARSH  142638:DEEP   1d3b4c:POOL
+        2c5d6b:STREAM 253629:MOSS   42663c:REED   78a852:FERN
+        3a281e:BARK   6b462e:CEDAR  9e724b:SAND   b8c8d4:MIST
+        c93a2b*2:LACQR f27b1d*4:EMBER ffc842*5:AMBER fff6cf*6:SPARK
+    """);
+}
+
+fn apply_stage_atmosphere() {
+    // Cycle dusk -> monsoon storm dusk -> crimson lantern dawn across stages.
+    let cycle: i64 = (g_stage - 1) % 3;
+    let pulse: i64 = ((sin(g_sh_time * 0.4) * 16.0) as i64);
+    if (cycle == 0) {
+        palette_fade(r"""
+            040810 0a1220 122234 1b3648 2a5666 233326 3d6038 72a24e
+            38261c 66422a 986e48 b4c4d2 c93a2b*2 f27b1d*4 ffc842*5 fff6cf*6
+        """, clamp_i64(40 + pulse, 0, 256));
+        g_sh_stage_tint = 0.0;
+        backlight(76);
+    } else if (cycle == 1) {
+        // Monsoon dusk: deeper indigo water & mist, brighter glow contrast
+        palette_fade(r"""
+            04060d 090e20 0f1b38 182b52 2d4d7c 1c2b2c 315046 5e8f66
+            2e2022 54362c 7e6252 9eb4cc d24034*3 ff8622*5 ffd24e*5 fffae0*6
+        """, clamp_i64(195 + pulse, 0, 256));
+        g_sh_stage_tint = 1.0;
+        // Occasional soft lightning shimmer during monsoon
+        let bolt: i64 = (g_tick_count % 290);
+        if (bolt == 0 || bolt == 1 || bolt == 4) {
+            backlight(96);
+        } else {
+            backlight(66);
+        }
+    } else {
+        // Crimson lantern dawn: warm plum sky & golden-lit marsh water
+        palette_fade(r"""
+            0c0710 1d1224 231c36 33284a 4e3e60 2f3428 4f623c 8ab058
+            422820 754830 b07a52 d6c6bc e04832*3 ff8c28*5 ffd54f*6 fff8dc*6
+        """, clamp_i64(210 + pulse, 0, 256));
+        g_sh_stage_tint = 2.0;
+        backlight(80);
+    }
+}
+
+// ---- Sprites ---------------------------------------------------------------
+
+fn load_sprites_actors() {
+    // 0: Frog idle UP (12x11)
+    sprite(r"""
+        ..0..00..0..
+        .0f0.67.0f0.
+        .0766e76670.
+        .067eefe760.
+        06767ee76760
+        076766667670
+        07.067760.70
+        00.067760.00
+        ...056650...
+        ..056..650..
+        ..00....00..
+    """, S_FROG_U);
+
+    // 1: Frog hop UP (12x11)
+    sprite(r"""
+        ..0f.67.f0..
+        ..076e7670..
+        .067eefe760.
+        06767ee76760
+        00.067760.00
+        ...067760...
+        ...056650...
+        ..065..560..
+        .0760..0670.
+        .070....070.
+        .00......00.
+    """, S_FROG_UH);
+
+    // 2: Frog idle DOWN (12x11)
+    sprite(r"""
+        ..00....00..
+        ..056..650..
+        ...056650...
+        00.067760.00
+        07.067760.70
+        076766667670
+        06767ee76760
+        .067eefe760.
+        .0766e76670.
+        .0f0.67.0f0.
+        ..0..00..0..
+    """, S_FROG_D);
+
+    // 3: Frog hop DOWN (12x11)
+    sprite(r"""
+        .00......00.
+        .070....070.
+        .0760..0670.
+        ..065..560..
+        ...056650...
+        ...067760...
+        00.067760.00
+        06767ee76760
+        .067eefe760.
+        ..076e7670..
+        ..0f.67.f0..
+    """, S_FROG_DH);
+
+    // 4: Frog idle LEFT (12x11)
+    sprite(r"""
+        ...000000...
+        ..07766570..
+        .0f06766760.
+        07766ee76570
+        0676eefe660.
+        0676eefe660.
+        07766ee76570
+        .0f06766760.
+        ..07766570..
+        ...000000...
+        ............
+    """, S_FROG_L);
+
+    // 5: Frog hop LEFT (12x11)
+    sprite(r"""
+        ...000......
+        ..07660000..
+        .0f06766760.
+        07766ee76770
+        0676eefe6600
+        0676eefe6600
+        07766ee76770
+        .0f06766760.
+        ..07660000..
+        ...000......
+        ............
+    """, S_FROG_LH);
+
+    // 6: Frog idle RIGHT (12x11)
+    sprite(r"""
+        ...000000...
+        ..07566770..
+        .06766760f0.
+        07567ee66770
+        .066efee6760
+        .066efee6760
+        07567ee66770
+        .06766760f0.
+        ..07566770..
+        ...000000...
+        ............
+    """, S_FROG_R);
+
+    // 7: Frog hop RIGHT (12x11)
+    sprite(r"""
+        ......000...
+        ..00006670..
+        .06766760f0.
+        07767ee66770
+        0066efee6760
+        0066efee6760
+        07767ee66770
+        .06766760f0.
+        ..00006670..
+        ......000...
+        ............
+    """, S_FROG_RH);
+
+    // 8: Lantern-Beetle Cart facing RIGHT (16x10)
+    sprite(r"""
+        ..00000000000...
+        .09c9ccc9c9c00..
+        0ccceeccceecf0..
+        0cdefdcdefddef0.
+        089999999999ee0.
+        08888888888880..
+        008008000080080.
+        .0a00a0..0a00a0.
+        ..0000....0000..
+        ................
+    """, S_CART);
+
+    // 9: Fast Spirit Rickshaw facing LEFT (14x10)
+    sprite(r"""
+        ..000000000...
+        .0fe9cccc9d0..
+        0feeccddcccd0.
+        0fddcdefdccd0.
+        088998999980..
+        088888888880..
+        .0a800000a80..
+        .0000...0000..
+        ..............
+        ..............
+    """, S_RICKSHAW);
+
+    // 10: Heavy Cedar Lantern Wagon facing RIGHT (22x10)
+    sprite(r"""
+        .0000000000000000000..
+        0a989a989a989a989a9d0.
+        0de89999999999999def0.
+        0ef89a9a9a9a9a9a9eff0.
+        0888888888888888889e0.
+        08999999999999999980..
+        .0a008000000000800a0..
+        .000000........00000..
+        ......................
+        ......................
+    """, S_WAGON);
+}
+

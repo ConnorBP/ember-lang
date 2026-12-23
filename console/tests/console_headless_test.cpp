@@ -1981,6 +1981,34 @@ static bool pal_is_cairnlight(const std::string& src, int ticks) {
     }
     return !pal_is_console_now();
 }
+// The five showcase games draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
+// ticks of no input, pinned from a real run (the same pins as console_abi_test.cjs, which reads them through the web module)
+struct OwnPal { const char* name; const char* hex; int glow[16]; };
+static const OwnPal kOwnPal[] = {
+        {"wyrm_grid", "090d100e18191425261e393a3458566c8c84b5ccc0f2f5e90f664221c7707effb4c48118ffd44730d5fff2433ad16bff", {0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 32, 80, 64, 64, 64}},
+        {"lantern_cross", "060a100c14221425371d3a4b2c5b6a25352841653b77a7513a281e6a452d9d714ab7c7d4c93a2bf27b1dffc842fff6cf", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 64, 80, 96}},
+        {"kiln_stack", "0d0a0c1b14182e22284d3b3f7c625ebfa496fff1dc46a6a8e8b438a8599e60a856d941363f73bfe6732cffcf5cfff7d6", {0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 16, 0, 48, 80, 96}},
+        {"drift_rock", "04060d080e1c111b321d2e4e3550705b7d9e9bc0d9eef7ff184e5e28a5bd7ef3ff992820ef4e35f59e24ffe56efffbe6", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 80, 32, 64, 64, 80, 96}},
+        {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
+};
+static const OwnPal* own_pal_of(const std::string& name) {
+    for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
+    return nullptr;
+}
+static bool pal_is_pinned(const std::string& src, int ticks, const OwnPal& p) {
+    cold_start_defaults();
+    if (load(src, 1) < 0) return false;
+    for (int t = 0; t < ticks; ++t) if (ec_tick_ex(0, 0, 0, 0, 0) == 1) break;
+    const ember::console::Device& d = ember::console::device();
+    for (int i = 0; i < 16; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            const unsigned v = unsigned(std::stoi(std::string(p.hex).substr(size_t(i * 6 + c * 2), 2), nullptr, 16));
+            if (d.pal_rgba[i * 4 + c] != v) return false;
+        }
+        if (d.pal_glow[i] != p.glow[i]) return false;
+    }
+    return !pal_is_console_now();
+}
 // a cart whose entry makes one palette-family call with `text` and leaves the result in r
 static std::string pal_entry_cart(const char* call, const std::string& text) {
     return std::string("global r: i64 = 7;\n@entry fn boot() -> i64 { r = ") + call + "(r\"\"\"" + text + "\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
@@ -2413,8 +2441,9 @@ static void sec_palette() {
         for (int i = 0; i < ec_cart_count(); ++i) {
             const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
             const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
-            const bool ok = name == "cairnlight" ? pal_is_cairnlight(s, 300) : pal_stays_console(s, 600);
-            if (!ok) check(false, "(i) cart " + name + (name == "cairnlight" ? " does not show its own CAIRNLIGHT palette and glow marks" : " left the console palette"));
+            const OwnPal* own = own_pal_of(name);
+            const bool ok = name == "cairnlight" ? pal_is_cairnlight(s, 300) : own ? pal_is_pinned(s, 300, *own) : pal_stays_console(s, 600);
+            if (!ok) check(false, "(i) cart " + name + (name == "cairnlight" ? " does not show its own CAIRNLIGHT palette and glow marks" : own ? " does not show its own pinned palette and glow marks" : " left the console palette"));
             all = all && ok;
             ++n;
         }
@@ -7532,7 +7561,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "launcher"
     };
     sec_nomodule();
     sec_shapes();

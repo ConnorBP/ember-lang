@@ -1,0 +1,470 @@
+
+// ---- Buttons ----
+const BTN_LEFT: i64   = 0;
+const BTN_RIGHT: i64  = 1;
+const BTN_UP: i64     = 2;
+const BTN_DOWN: i64   = 3;
+const BTN_A: i64      = 4;
+const BTN_B: i64      = 5;
+const BTN_START: i64  = 6;
+const BTN_SELECT: i64 = 7;
+
+// ---- Palette slot aliases ----
+const C_VOID: i64     = 0;
+const C_SLATE: i64    = 1;
+const C_MOSS: i64     = 2;
+const C_TEAL: i64     = 3;
+const C_BASALT: i64   = 4;
+const C_SAGE: i64     = 5;
+const C_CELADON: i64  = 6;
+const C_IVORY: i64    = 7;
+const C_JADE: i64     = 8;
+const C_EMERALD: i64  = 9;
+const C_MINT: i64     = 10;
+const C_BRONZE: i64   = 11;
+const C_GOLD: i64     = 12;
+const C_CYAN: i64     = 13;
+const C_RUBY: i64     = 14;
+const C_AMETHYST: i64 = 15;
+
+// ---- Sprite IDs ----
+const SPR_APPLE: i64      = 0;
+const SPR_RELIC: i64      = 1;
+const SPR_BERRY: i64      = 2;
+const SPR_STONE: i64      = 3;
+const SPR_PORTAL_A0: i64  = 4;
+const SPR_PORTAL_A1: i64  = 5;
+const SPR_PORTAL_B0: i64  = 6;
+const SPR_PORTAL_B1: i64  = 7;
+const SPR_P_HEAD_H: i64   = 8;
+const SPR_P_HEAD_V: i64   = 9;
+const SPR_R_HEAD_H: i64   = 10;
+const SPR_R_HEAD_V: i64   = 11;
+const SPR_CROWN: i64      = 12;
+const SPR_BOLT: i64       = 13;
+
+// ---- Save slots ----
+const SAVE_MAGIC: i64    = 1465471537; // 0x57595231 "WYR1"
+const SLOT_MAGIC: i64    = 0;
+const SLOT_BEST_CLS: i64 = 1;
+const SLOT_BEST_PRT: i64 = 2;
+const SLOT_BEST_DUL: i64 = 3;
+const SLOT_BEST_RND: i64 = 4;
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): three boards, one per mode ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0..4)
+const LB_BOARDS: i64 = 3;
+fn lb_cart_board(i: i64) -> i64 {
+    if (i == 1) { return lb_board("portals"); }
+    if (i == 2) { return lb_board("duel"); }
+    return lb_board("main");
+}
+fn lb_cart_board_label(i: i64) {
+    if (i == 1) { text("PORTALS"); }
+    else if (i == 2) { text("DUEL"); }
+    else { text("CLASSIC"); }
+}
+
+// ---- Tuning ----
+const BOOST_MAX: i64       = 100;
+const BOOST_MIN_START: i64 = 20;
+const COMBO_TICKS: i64     = 220;
+const RELIC_LIFE: i64      = 420;
+const BERRY_LIFE: i64      = 480;
+const MAGNET_TICKS: i64    = 240;
+const APPLES_PER_STAGE: i64 = 6;
+const END_LOCK_TICKS: i64  = 24;
+const WIN_SHOW_TICKS: i64  = 96;
+
+// ---- Namespace with types, geometry constexprs, and pure helpers ----
+namespace Wyrm {
+    enum Mode : i32 { Classic, Portals, Duel }
+    enum Dir : i32 { Up, Right, Down, Left }
+    enum State : i32 { Title, Play, Pause, RoundWin, GameOver }
+    enum ItemKind : i32 { Apple, Relic, Berry }
+
+    struct Pt { x: i64; y: i64; }
+    struct Pickup { x: i64; y: i64; kind: i64; timer: i64; max_timer: i64; }
+    struct Portal { ax: i64; ay: i64; bx: i64; by: i64; pair: i64; }
+    struct Particle { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+    struct Popup { x: i64; y: i64; val: i64; life: i64; col: i64; }
+
+    const CELL: i64    = 7;
+    const GRID_W: i64  = 20;
+    const GRID_H: i64  = 16;
+    const HUD_TOP: i64 = 19;
+    const SCREEN_W: i64 = 160;
+    const SCREEN_H: i64 = 144;
+
+    constexpr fn arena_px_w(cols: i64, cell: i64) -> i64 { return cols * cell; }
+    constexpr fn arena_px_h(rows: i64, cell: i64) -> i64 { return rows * cell; }
+    constexpr fn center_x(screen_w: i64, aw: i64) -> i64 { return (screen_w - aw) / 2; }
+
+    const ARENA_W: i64 = arena_px_w(GRID_W, CELL);
+    const ARENA_H: i64 = arena_px_h(GRID_H, CELL);
+    const ARENA_X: i64 = center_x(SCREEN_W, ARENA_W);
+    const ARENA_Y: i64 = HUD_TOP;
+
+    constexpr fn is_opposite(a: i64, b: i64) -> bool {
+        return (a == 0 && b == 2) || (a == 2 && b == 0) ||
+               (a == 1 && b == 3) || (a == 3 && b == 1);
+    }
+
+    constexpr fn cell_to_px_x(gx: i64) -> i64 { return ARENA_X + gx * CELL; }
+    constexpr fn cell_to_px_y(gy: i64) -> i64 { return ARENA_Y + gy * CELL; }
+
+    fn step_pt(p: Pt, d: Dir) -> Pt {
+        match (d) {
+            Dir::Up    => { return Pt { x: p.x, y: p.y - 1 }; },
+            Dir::Right => { return Pt { x: p.x + 1, y: p.y }; },
+            Dir::Down  => { return Pt { x: p.x, y: p.y + 1 }; },
+            Dir::Left  => { return Pt { x: p.x - 1, y: p.y }; }
+        }
+        return p;
+    }
+
+    fn dir_from_i64(d: i64) -> Dir {
+        match (d) {
+            0 => { return Dir::Up; },
+            1 => { return Dir::Right; },
+            2 => { return Dir::Down; },
+            _ => { return Dir::Left; }
+        }
+        return Dir::Right;
+    }
+
+    fn mode_from_i64(m: i64) -> Mode {
+        match (m) {
+            0 => { return Mode::Classic; },
+            1 => { return Mode::Portals; },
+            _ => { return Mode::Duel; }
+        }
+        return Mode::Classic;
+    }
+
+    fn in_bounds(p: Pt) -> bool {
+        return p.x >= 0 && p.x < GRID_W && p.y >= 0 && p.y < GRID_H;
+    }
+
+    fn manhattan(a: Pt, b: Pt) -> i64 {
+        return abs_i64(a.x - b.x) + abs_i64(a.y - b.y);
+    }
+
+    fn combo_mult(combo: i64) -> i64 {
+        match (combo) {
+            0 => { return 1; },
+            1 => { return 1; },
+            2 => { return 2; },
+            3 => { return 2; },
+            4 => { return 3; },
+            5 => { return 3; },
+            6 => { return 4; },
+            _ => { return 5; }
+        }
+        return 1;
+    }
+
+    fn mode_slot(m: Mode) -> i64 {
+        match (m) {
+            Mode::Classic => { return SLOT_BEST_CLS; },
+            Mode::Portals => { return SLOT_BEST_PRT; },
+            Mode::Duel    => { return SLOT_BEST_DUL; }
+        }
+        return SLOT_BEST_CLS;
+    }
+}
+
+// Compile-time layout validation
+constexpr fn wyrm_grid_px(n: i64) -> i64 { return n * 7; }
+constexpr fn wyrm_margin(sw: i64, aw: i64) -> i64 { return (sw - aw) / 2; }
+constexpr fn wyrm_is_opp(a: i64, b: i64) -> i64 {
+    return ((a == 0 && b == 2) || (a == 2 && b == 0) ||
+            (a == 1 && b == 3) || (a == 3 && b == 1)) ? 1 : 0;
+}
+static_assert(wyrm_grid_px(20) == 140, "arena width must be 140 px");
+static_assert(wyrm_grid_px(16) == 112, "arena height must be 112 px");
+static_assert(wyrm_margin(160, wyrm_grid_px(20)) == 10, "arena left pillar must be 10 px");
+static_assert(19 + wyrm_grid_px(16) == 131, "arena bottom must leave bevel + bar");
+static_assert(wyrm_margin(160, wyrm_grid_px(20)) * 2 + wyrm_grid_px(20) == 160, "arena centered");
+static_assert(wyrm_is_opp(0, 2) == 1 && wyrm_is_opp(1, 3) == 1, "opposite dirs must match");
+
+// ---- Shader globals (read as uniforms by @shader) ----
+global g_sh_t: f32      = 0.0;
+global g_sh_combo: f32  = 0.0;
+global g_sh_boost: f32  = 0.0;
+global g_sh_danger: f32 = 0.0;
+global g_sh_mode: i64   = 0;
+
+// ---- Game state globals ----
+global g_state: Wyrm::State = Wyrm::State::Title;
+global g_mode: Wyrm::Mode   = Wyrm::Mode::Classic;
+global g_menu_sel: i64      = 0;
+
+global g_best_cls: i64  = 0;
+global g_best_prt: i64  = 0;
+global g_best_dul: i64  = 0;
+global g_best_rnd: i64  = 0;
+global g_new_best: bool = false;
+
+global g_score: i64      = 0;
+global g_rival_score: i64 = 0;
+global g_stage: i64      = 1;
+global g_apples_eaten: i64 = 0;
+global g_stage_apples: i64 = 0;
+global g_combo: i64      = 0;
+global g_max_combo: i64  = 0;
+global g_combo_t: i64    = 0;
+
+global g_boost_meter: i64 = 100;
+global g_boosting: bool   = false;
+global g_boost_lock: bool = false;
+global g_magnet_t: i64    = 0;
+global g_magnet_step: i64 = 0;
+
+global g_dir: i64       = 1;
+global g_grow: i64      = 0;
+global g_step_acc: i64  = 0;
+global g_warp_cd: bool  = false;
+global g_tongue_t: i64  = 0;
+
+global g_r_dir: i64     = 3;
+global g_r_grow: i64    = 0;
+global g_r_alive: bool  = false;
+global g_r_step_acc: i64 = 0;
+global g_r_warp_cd: bool = false;
+global g_duel_wins: i64 = 0;
+
+global g_apple: Wyrm::Pt = Wyrm::Pt { x: 14, y: 8 };
+global g_shake: i64      = 0;
+global g_flash: i64      = 0;
+global g_end_timer: i64  = 0;
+global g_win_timer: i64  = 0;
+global g_death_kind: i64 = 0; // 0=wall, 1=self, 2=stone, 3=rival
+global g_demo_t: i64     = 0;
+
+// Music cache so we only call music_* when state actually changes
+global g_music_sec: i64   = -1;
+global g_music_tps: i64   = -1;
+global g_music_semi: i64  = -99;
+global g_music_arp: i64   = -1;
+global g_music_drm: i64   = -1;
+global g_music_paused: i64 = 0;
+
+// Bounded lists T[..N]
+global g_body: Wyrm::Pt[..80];
+global g_rival: Wyrm::Pt[..40];
+global g_turn_q: i64[..2];
+global g_walls: Wyrm::Pt[..28];
+global g_portals: Wyrm::Portal[..2];
+global g_pickups: Wyrm::Pickup[..3];
+global g_parts: Wyrm::Particle[..28];
+global g_popups: Wyrm::Popup[..6];
+
+// Stage wall color hint slice
+const STAGE_LABELS: i64[5] = [1, 2, 3, 4, 5];
+
+// ---- Custom Palette: Jade-Obsidian-Gold Temple Mosaic ----
+fn load_palette() {
+    palette(r"""
+        090d10:VOID     0e1819:SLATE    142526:MOSS     1e393a:TEAL
+        345856:BASALT   6c8c84:SAGE     b5ccc0:CELADON  f2f5e9:IVORY
+        0f6642*1:JADE   21c770*2:EMERAL 7effb4*4:MINT   c48118*2:BRONZE
+        ffd447*5:GOLD   30d5ff*4:CYAN   f2433a*4:RUBY   d16bff*4:AMETHY
+    """);
+}
+
+// ---- Crisp 7x7 & 5x5 Pixel-Art Sprites ----
+fn load_sprites() {
+    // 0: Ruby Apple (7x7)
+    sprite(r"""
+        ...9a..
+        ..090..
+        .0eee0.
+        0e7eee0
+        0eeeee0
+        0e4eee0
+        .00000.
+    """, SPR_APPLE);
+
+    // 1: Golden Relic Chalice/Fruit (7x7)
+    sprite(r"""
+        ...c...
+        ..070..
+        .0cbc0.
+        0c7cc70
+        0cbcbc0
+        .0cbc0.
+        ..0b0..
+    """, SPR_RELIC);
+
+    // 2: Cyan Spirit Berry (7x7)
+    sprite(r"""
+        ...d...
+        ..0a0..
+        .0d7d0.
+        0d7dd70
+        0ddddd0
+        .0d3d0.
+        ..000..
+    """, SPR_BERRY);
+
+    // 3: Carved Temple Stone Barrier (7x7)
+    sprite(r"""
+        0555550
+        5444443
+        54b4403
+        5440443
+        5404443
+        5333332
+        0222220
+    """, SPR_STONE);
+
+    // 4: Portal A Cyan frame 0 (7x7)
+    sprite(r"""
+        .0ddd0.
+        0d773d0
+        d71117d
+        d31d13d
+        d71117d
+        0d377d0
+        .0ddd0.
+    """, SPR_PORTAL_A0);
+
+    // 5: Portal A Cyan frame 1 (7x7)
+    sprite(r"""
+        .0d7d0.
+        0d33dd0
+        d71d13d
+        d71717d
+        d31d17d
+        0dd33d0
+        .0d7d0.
+    """, SPR_PORTAL_A1);
+
+    // 6: Portal B Gold/Amethyst frame 0 (7x7)
+    sprite(r"""
+        .0fcf0.
+        0fc7cf0
+        f71117f
+        fc1c1cf
+        f71117f
+        0fc7cf0
+        .0fcf0.
+    """, SPR_PORTAL_B0);
+
+    // 7: Portal B Gold/Amethyst frame 1 (7x7)
+    sprite(r"""
+        .0c7c0.
+        0f7c7f0
+        fc1c1cf
+        f71717f
+        fc1c1cf
+        0f7c7f0
+        .0c7c0.
+    """, SPR_PORTAL_B1);
+
+    // 8: Player Wyrm Head facing RIGHT (7x7)
+    sprite(r"""
+        .08880.
+        089a9c0
+        899a070
+        89aaa90
+        899a070
+        089a9c0
+        .08880.
+    """, SPR_P_HEAD_H);
+
+    // 9: Player Wyrm Head facing DOWN (7x7)
+    sprite(r"""
+        .08880.
+        0899980
+        89aaa98
+        89aaa98
+        0c0a0c0
+        0079700
+        ..000..
+    """, SPR_P_HEAD_V);
+
+    // 10: Rival AI Wyrm Head facing RIGHT (7x7)
+    sprite(r"""
+        .03f30.
+        0ffeff0
+        fffc0c0
+        ffeefe0
+        fffc0c0
+        0ffeff0
+        .03f30.
+    """, SPR_R_HEAD_H);
+
+    // 11: Rival AI Wyrm Head facing DOWN (7x7)
+    sprite(r"""
+        .03f30.
+        0fffff0
+        ffefeff
+        f0cfcf0
+        0c0f0c0
+        00f7f00
+        ..000..
+    """, SPR_R_HEAD_V);
+
+    // 12: Mini Crown icon (5x5)
+    sprite(r"""
+        c.c.c
+        cc7cc
+        cbcbc
+        cbbbc
+        .000.
+    """, SPR_CROWN);
+
+    // 13: Mini Turbo Bolt icon (5x5)
+    sprite(r"""
+        ..cc.
+        .c7c.
+        d7dd.
+        ..d..
+        .d...
+    """, SPR_BOLT);
+}
+
+// ---- Dynamic Multi-Section Music ----
+fn tune_wyrm_start() {
+    music(r"""tune wyrm_temple tps 9 key D mode minor_pentatonic lead pulse 7 glide 50
+lead   0...2.4.7...4.2.|3...4.7.9...7.4.|7...4.3.2...4.3.|2.0.2.3.4...----
+bass   r.......f...o.--|r.......t...f.--|r.......o...f.--|r...f...r...----
+arp    3...----3...----|3...----2...----|4...----3...----|3...--------2...
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.62..
+chords 0354
+vary lead every 4 for 2 mode motif seed 1337
+vary drums every 4 for 1 mode fill seed 4209
+section duel tps 6 key D mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|4.3.1.0.1.3.7.--
+bass   r.r.f.r.o.f.r.f.|r.r.t.r.f.o.f.t.
+arp    2...2...2...2...|2...2...2...----
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.3.2.624.
+chords 01
+    """);
+    g_music_sec = -1;
+    g_music_tps = -1;
+    g_music_semi = -99;
+    g_music_arp = -1;
+    g_music_drm = -1;
+    g_music_paused = 0;
+}
+
+fn cue_relic() {
+    music_cue(r"""tune relic_cue tps 5 key D mode lydian lead pulse 10
+lead   0.2.4.7.9...----
+bass   r...f...o...----
+chords 0
+    """, 0);
+}
+
+fn cue_win() {
+    music_cue(r"""tune win_cue tps 5 key D mode major lead pulse 10
+lead   0.4.7.9.b.9.c.--
+bass   r...f...o...o.--
+drums  5...1.2.5.2.7...
+chords 0
+    """, 0);
+}
+

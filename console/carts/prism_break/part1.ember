@@ -1,0 +1,461 @@
+
+const SCREEN_W: i64 = 160;
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0..2)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+const SCREEN_H: i64 = 144;
+const FP: i64 = 256;
+
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// Palette indices
+const C_VOID: i64 = 0;
+const C_INDIGO: i64 = 1;
+const C_SLATE: i64 = 2;
+const C_DUSK: i64 = 3;
+const C_STEEL: i64 = 4;
+const C_MIST: i64 = 5;
+const C_SILVER: i64 = 6;
+const C_ICE: i64 = 7;
+const C_PLUM: i64 = 8;
+const C_ROSE: i64 = 9;
+const C_FLARE: i64 = 10;
+const C_GOLD: i64 = 11;
+const C_EMERALD: i64 = 12;
+const C_CYAN: i64 = 13;
+const C_VIOLET: i64 = 14;
+const C_NOVA: i64 = 15;
+
+// Sprite slots
+const SPR_POW_MULTI: i64 = 0;
+const SPR_POW_WIDE: i64 = 1;
+const SPR_POW_LASER: i64 = 2;
+const SPR_POW_SLOW: i64 = 3;
+const SPR_POW_MAGNET: i64 = 4;
+const SPR_POW_FIRE: i64 = 5;
+const SPR_PAD_L: i64 = 6;
+const SPR_PAD_R: i64 = 7;
+const SPR_GEM: i64 = 8;
+const SPR_BOSS: i64 = 9;
+const SPR_BALL: i64 = 10;
+const SPR_LASER: i64 = 11;
+
+// Save slots
+const SAVE_BEST: i64 = 0;
+const SAVE_STAGE: i64 = 1;
+const SAVE_MAGIC: i64 = 2;
+const SAVE_TAG: i64 = 0x5052534D;
+
+// Playfield constants
+const WALL_L: i64 = 4;
+const WALL_R: i64 = 156;
+const WALL_T: i64 = 14;
+const FIELD_W: i64 = 152;
+const FIELD_H: i64 = 130;
+
+const STAGE_COUNT: i64 = 6;
+const PADDLE_Y: i64 = 128;
+const PADDLE_H: i64 = 6;
+const PADDLE_W_NORM: i64 = 26;
+const PADDLE_W_WIDE: i64 = 40;
+const BALL_R: i64 = 2;
+
+const MAX_BALLS: i64 = 6;
+const MAX_CAPS: i64 = 8;
+const MAX_LASERS: i64 = 12;
+const MAX_PARTS: i64 = 48;
+const MAX_POPUPS: i64 = 12;
+const TRAIL_LEN: i64 = 4;
+
+// ----------------------------------------------------------------------------
+// Compile-time layout math & namespace types
+// ----------------------------------------------------------------------------
+constexpr fn calc_grid_width(cols: i64, bw: i64) -> i64 {
+    return cols * bw;
+}
+
+constexpr fn calc_grid_left(wall_l: i64, wall_r: i64, cols: i64, bw: i64) -> i64 {
+    return wall_l + ((wall_r - wall_l) - (cols * bw)) / 2;
+}
+
+constexpr fn calc_grid_top(wall_t: i64, pad_top: i64) -> i64 {
+    return wall_t + pad_top;
+}
+
+constexpr fn calc_grid_bottom(top: i64, rows: i64, bh: i64) -> i64 {
+    return top + rows * bh;
+}
+
+constexpr fn calc_grid_cells(cols: i64, rows: i64) -> i64 {
+    return cols * rows;
+}
+
+namespace prism {
+    const COLS: i64 = 12;
+    const ROWS: i64 = 8;
+    const BRICK_W: i64 = 12;
+    const BRICK_H: i64 = 6;
+    const TOTAL_BRICKS: i64 = COLS * ROWS;
+
+    const GRID_X: i64 = 8;
+    const GRID_Y: i64 = 21;
+    const GRID_W: i64 = 144;
+    const GRID_BOT: i64 = 69;
+
+    enum BrickKind : i32 {
+        Empty = 0,
+        Cyan = 1,
+        Emerald = 2,
+        Rose = 3,
+        Gold = 4,
+        Violet = 5,
+        Armor = 6,
+        Prism = 7,
+        Pillar = 8
+    }
+
+    enum PowerKind : i32 {
+        None = 0,
+        Multi = 1,
+        Wide = 2,
+        Laser = 3,
+        Slow = 4,
+        Magnet = 5,
+        Fire = 6
+    }
+
+    enum GameMode : i32 {
+        Title = 0,
+        Play = 1,
+        StageClear = 2,
+        Pause = 3,
+        GameOver = 4,
+        Victory = 5
+    }
+
+    struct Pt {
+        x: i64;
+        y: i64;
+    }
+
+    struct Brick {
+        kind: i32;
+        hp: i32;
+        flash: i32;
+    }
+
+    struct Ball {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        stuck: i32;
+        stick_dx: i64;
+        stuck_timer: i32;
+        tx0: i64;
+        ty0: i64;
+        tx1: i64;
+        ty1: i64;
+        tx2: i64;
+        ty2: i64;
+    }
+
+    struct Capsule {
+        x: i64;
+        y: i64;
+        vy: i64;
+        kind: i32;
+    }
+
+    struct Laser {
+        x: i64;
+        y: i64;
+        vy: i64;
+    }
+
+    struct Particle {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        life: i32;
+        max_life: i32;
+        col: i32;
+    }
+
+    struct Popup {
+        x: i64;
+        y: i64;
+        val: i64;
+        life: i32;
+        col: i32;
+    }
+
+    struct BossCore {
+        active: i32;
+        x: i64;
+        y: i64;
+        w: i64;
+        h: i64;
+        vx: i64;
+        hp: i32;
+        max_hp: i32;
+        flash: i32;
+        phase: i32;
+        pulse_cd: i32;
+    }
+
+    constexpr fn brick_score_base(kind: i32) -> i64 {
+        return (kind == 7) ? 250 :
+               (kind == 6) ? 150 :
+               (kind == 5) ? 100 :
+               (kind == 4) ? 80 :
+               (kind == 3) ? 70 :
+               (kind == 2) ? 60 : 50;
+    }
+}
+
+struct HitVec {
+    x: i64;
+    y: i64;
+}
+
+static_assert(calc_grid_width(12, 12) == 144, "grid width must be 144px");
+static_assert(calc_grid_left(4, 156, 12, 12) == 8, "grid must be centered with 4px side gutters");
+static_assert(calc_grid_left(4, 156, 12, 12) + calc_grid_width(12, 12) <= 156, "grid overflows right wall");
+static_assert(calc_grid_bottom(calc_grid_top(14, 7), 8, 6) <= 72, "grid leaves generous play space above paddle");
+static_assert(calc_grid_cells(12, 8) == 96, "brick grid must have 96 slots");
+
+// ----------------------------------------------------------------------------
+// Shader globals & lightweight @shader backdrop (no loops!)
+// ----------------------------------------------------------------------------
+global sh_time: f32 = 0.0;
+global sh_energy: f32 = 0.0;
+
+@shader
+fn prism_bg(x: f32, y: f32) -> i64 {
+    let fx: f32 = x - 80.0;
+    let fy: f32 = y - 72.0;
+    let w1: f32 = sin((fx * 0.055 + fy * 0.038) - sh_time);
+    let w2: f32 = cos((fx * 0.032 - fy * 0.062) + sh_time * 0.72);
+    let wave: f32 = w1 + w2;
+    let ix: i64 = x as i64;
+    let iy: i64 = y as i64;
+    let grid: bool = ((ix & 15) == 0) || ((iy & 15) == 0);
+    let band: f32 = wave + sh_energy * 0.55;
+    if (band > 1.65) {
+        return grid ? 3 : 2;
+    }
+    if (band > 0.35) {
+        return grid ? 2 : 1;
+    }
+    if (grid && sh_energy > 0.35) {
+        return 1;
+    }
+    return 0;
+}
+
+// ----------------------------------------------------------------------------
+// Persistent & runtime game globals
+// ----------------------------------------------------------------------------
+global g_mode: i64 = 0;         // prism::GameMode as i64
+global g_ticks: i64 = 0;
+global g_score: i64 = 0;
+global g_best: i64 = 0;
+global g_best_stage: i64 = 1;
+global g_saved_best: i64 = 0;
+global g_saved_stage: i64 = 1;
+global g_stage: i64 = 1;
+global g_lives: i64 = 3;
+global g_combo: i64 = 0;
+global g_combo_timer: i64 = 0;
+global g_max_combo: i64 = 0;
+global g_bricks_left: i64 = 0;
+global g_stage_timer: i64 = 0;
+global g_pause_return_mode: i64 = 1;
+
+// Juice
+global g_hitstop: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash_bg: i64 = 0;
+global g_backlight: i64 = 100;
+global g_has_flash: bool = false;
+
+// Paddle
+global g_pad_x: i64 = 80 * 256; // center X in FP
+global g_pad_w: i64 = 26;
+global g_pad_w_target: i64 = 26;
+global g_pad_recoil: i64 = 0;
+global g_laser_cd: i64 = 0;
+
+// Power-up timers (in ticks, 60 = 1s)
+global g_pw_wide: i64 = 0;
+global g_pw_laser: i64 = 0;
+global g_pw_slow: i64 = 0;
+global g_pw_magnet: i64 = 0;
+global g_pw_fire: i64 = 0;
+global g_drop_counter: i64 = 0;
+global g_next_life_score: i64 = 10000;
+
+// Audio state tracking (avoid redundant music_* calls)
+global g_music_muted: i64 = 0;
+global g_mus_sec: i64 = -1;     // 0=main, 1=fever
+global g_mus_tempo: i64 = -1;
+global g_mus_trans: i64 = -99;
+global g_mus_scene: i64 = -1;   // 0=title, 1=play, 2=quiet
+
+// Pools (fixed arrays & bounded lists)
+global g_bricks: prism::Brick[96];
+global g_balls: prism::Ball[..MAX_BALLS];
+global g_caps: prism::Capsule[..MAX_CAPS];
+global g_lasers: prism::Laser[..MAX_LASERS];
+global g_parts: prism::Particle[..MAX_PARTS];
+global g_popups: prism::Popup[..MAX_POPUPS];
+global g_boss: prism::BossCore;
+
+// ----------------------------------------------------------------------------
+// Assets: custom 16-color synth-prism palette + pixel art sprites
+// ----------------------------------------------------------------------------
+fn load_assets() {
+    palette(r"""
+        070914:VOID    11162c:INDIGO  1c2444:SLATE   2f3b66:DUSK
+        56658f:STEEL   98a8cf:MIST    c8d4f0:SILVER  f2f6ff:ICE
+        441236:PLUM    d92662*2:ROSE  ff6b2b*3:FLARE ffce29*4:GOLD
+        2ee86c*3:EMRLD 19d8ff*4:CYAN  8d5cff*3:VIOL  ffffff*6:NOVA
+    """);
+
+    // 0: MULTI capsule (10x6)
+    sprite(r"""
+        .56666665.
+        5d0f0d0f0d
+        5d0d0f0d0d
+        5d0f0d0f0d
+        5d0d0d0d0d
+        .33333333.
+    """, SPR_POW_MULTI);
+
+    // 1: WIDE capsule (10x6)
+    sprite(r"""
+        .56666665.
+        5c00f0f00c
+        5c0f777f0c
+        5c00f0f00c
+        5c0000000c
+        .33333333.
+    """, SPR_POW_WIDE);
+
+    // 2: LASER capsule (10x6) - rose/nova twin beam pill
+    sprite(r"""
+        .56666665.
+        590f00f009
+        590f00f009
+        590a00a009
+        5909009009
+        .33333333.
+    """, SPR_POW_LASER);
+
+    // 3: SLOW capsule (10x6)
+    sprite(r"""
+        .56666665.
+        5b0fffff0b
+        5b00f7f00b
+        5b000b000b
+        5b0fbbbf0b
+        .33333333.
+    """, SPR_POW_SLOW);
+
+    // 4: MAGNET capsule (10x6)
+    sprite(r"""
+        .56666665.
+        5e0f707f0e
+        5e0ee0ee0e
+        5e0ee0ee0e
+        5e00eee00e
+        .33333333.
+    """, SPR_POW_MAGNET);
+
+    // 5: FIRE capsule (10x6)
+    sprite(r"""
+        .56666665.
+        5a000f000a
+        5a00bfb00a
+        5a0abeba0a
+        5a09aaa90a
+        .33333333.
+    """, SPR_POW_FIRE);
+
+    // 6: Paddle left cap (4x6)
+    sprite(r"""
+        .6ff
+        6ddd
+        6dd7
+        5d33
+        4332
+        .222
+    """, SPR_PAD_L);
+
+    // 7: Paddle right cap (4x6)
+    sprite(r"""
+        ff6.
+        ddd6
+        7dd6
+        33d5
+        2334
+        222.
+    """, SPR_PAD_R);
+
+    // 8: Prism gem icon (8x8)
+    sprite(r"""
+        ...ff...
+        ..f7df..
+        .fd7edf.
+        fd7ee7bf
+        fe9bb9ef
+        .f9b9ef.
+        ..f99f..
+        ...ff...
+    """, SPR_GEM);
+
+    // 9: Boss Nexus core (12x8)
+    sprite(r"""
+        ..99ffff99..
+        .9b9f77f9b9.
+        9bb7f77f7bb9
+        f77f7ff7f77f
+        f77f7ff7f77f
+        9bb7f77f7bb9
+        .9b9f77f9b9.
+        ..99ffff99..
+    """, SPR_BOSS);
+
+    // 10: Ball (5x5)
+    sprite(r"""
+        .dfd.
+        df7fd
+        f7ff7
+        df7fd
+        .dbd.
+    """, SPR_BALL);
+
+    // 11: Laser bolt (3x7)
+    sprite(r"""
+        .f.
+        dfd
+        dfd
+        d7d
+        d7d
+        .d.
+        .3.
+    """, SPR_LASER);
+}
+

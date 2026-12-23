@@ -1,0 +1,268 @@
+fn draw_title() {
+    // Rich animated mosaic arena background behind title
+    shade(0, 0, Wyrm::SCREEN_W, Wyrm::SCREEN_H, arena_floor);
+
+    light(100);
+    // Decorative obsidian title plaque with bronze/gold border
+    color(C_VOID);
+    rect(14, 12, 132, 38);
+    color(C_BRONZE);
+    rectb(14, 12, 132, 38);
+    color(C_GOLD);
+    rectb(16, 14, 128, 34);
+
+    // Big crisp logo
+    textscale(2);
+    let tw: i64 = textw("WYRM GRID");
+    color(C_JADE);
+    cursor((Wyrm::SCREEN_W - tw) / 2 + 1, 21);
+    text("WYRM GRID");
+    color(C_MINT);
+    cursor((Wyrm::SCREEN_W - tw) / 2, 20);
+    text("WYRM GRID");
+
+    textscale(1);
+    draw_centered_text(38, "TEMPLE SERPENT ARENA", C_GOLD);
+
+    // Animated serpentine preview strip with ruby apple & portals
+    let base_x: i64 = 38;
+    let wave_y: i64 = 58;
+    let mut i: i64 = 0;
+    while (i < 6) {
+        let wy: i64 = wave_y + ((g_demo_t / 8 + i) & 1);
+        let seg_x: i64 = base_x + i * 7;
+        color(C_VOID);
+        rect(seg_x, wy, 7, 7);
+        color((i & 1) == 0 ? C_EMERALD : C_JADE);
+        rect(seg_x + 1, wy + 1, 5, 5);
+        rect(seg_x + 5, wy + 2, 3, 3);
+        color(C_MINT);
+        rect(seg_x + 2, wy + 2, 2, 2);
+        i += 1;
+    }
+    spr(SPR_P_HEAD_H, base_x + 42, wave_y, 0);
+    spr(SPR_APPLE, base_x + 60, wave_y, 0);
+    spr(SPR_PORTAL_A0 + ((g_demo_t >> 3) & 1), 16, wave_y, 0);
+    spr(SPR_PORTAL_B0 + ((g_demo_t >> 3) & 1), 137, wave_y, 0);
+
+    // Mode Selector Card
+    color(C_VOID);
+    rect(18, 72, 124, 48);
+    color(C_TEAL);
+    rectb(18, 72, 124, 48);
+
+    let mut m: i64 = 0;
+    while (m < 3) {
+        let my: i64 = 78 + m * 14;
+        let sel: bool = (m == g_menu_sel);
+        if (sel) {
+            color(C_MOSS);
+            rect(22, my - 2, 116, 11);
+            color(C_GOLD);
+            rectb(22, my - 2, 116, 11);
+            cursor(26, my + 1);
+            text(">");
+        }
+        color(sel ? C_IVORY : C_CELADON);
+        cursor(34, my + 1);
+        match (m) {
+            0 => {
+                text("CLASSIC");
+                color(C_GOLD);
+                cursor(96, my + 1);
+                numz(g_best_cls, 5);
+            },
+            1 => {
+                text("PORTALS");
+                color(C_CYAN);
+                cursor(96, my + 1);
+                numz(g_best_prt, 5);
+            },
+            _ => {
+                text("RIVAL DUEL");
+                color(C_AMETHYST);
+                cursor(96, my + 1);
+                numz(g_best_dul, 5);
+            }
+        }
+        m += 1;
+    }
+
+    // Bottom start prompt
+    if ((frame() % 40) < 28) {
+        draw_centered_text(127, "A / START TO PLAY", C_MINT);
+    }
+    if (lb_available() != 0 && ((frame() / 100) & 1) == 1) {
+        lb_ui_draw_hint(134);
+    } else {
+        draw_centered_text(136, "DPAD: MODE   A: BOOST", C_SAGE);
+    }
+    light(-1);
+}
+
+fn draw_overlay_pause() {
+    light(100);
+    color(C_VOID);
+    rect(34, 48, 92, 48);
+    color(C_GOLD);
+    rectb(34, 48, 92, 48);
+    color(C_BRONZE);
+    rectb(36, 50, 88, 44);
+    textscale(2);
+    let pw: i64 = textw("PAUSED");
+    color(C_GOLD);
+    cursor((Wyrm::SCREEN_W - pw) / 2, 56);
+    text("PAUSED");
+    textscale(1);
+    draw_centered_text(74, "START/A: RESUME", C_IVORY);
+    draw_centered_text(84, "SELECT:  TITLE", C_CELADON);
+    light(-1);
+}
+
+fn draw_overlay_round_win() {
+    light(100);
+    color(C_VOID);
+    rect(26, 50, 108, 40);
+    color(C_GOLD);
+    rectb(26, 50, 108, 40);
+    textscale(2);
+    let ww: i64 = textw("VICTORY");
+    color(C_MINT);
+    cursor((Wyrm::SCREEN_W - ww) / 2, 57);
+    text("VICTORY");
+    textscale(1);
+    draw_centered_text(76, "VEX DEFEATED! NEXT ROUND", C_GOLD);
+    light(-1);
+}
+
+fn draw_overlay_game_over() {
+    light(100);
+    color(C_VOID);
+    rect(22, 34, 116, 78);
+    color(C_RUBY);
+    rectb(22, 34, 116, 78);
+    color(C_BRONZE);
+    rectb(24, 36, 112, 74);
+
+    textscale(2);
+    let gw: i64 = textw("GAME OVER");
+    color(C_RUBY);
+    cursor((Wyrm::SCREEN_W - gw) / 2, 42);
+    text("GAME OVER");
+    textscale(1);
+
+    // Cause subtitle
+    match (g_death_kind) {
+        0 => { draw_centered_text(57, "HIT TEMPLE WALL", C_CELADON); },
+        1 => { draw_centered_text(57, "BIT OWN TAIL", C_CELADON); },
+        2 => { draw_centered_text(57, "STRUCK STONE BARRIER", C_CELADON); },
+        _ => { draw_centered_text(57, "VEX CLAIMED ARENA", C_AMETHYST); }
+    }
+
+    color(C_IVORY);
+    cursor(36, 68);
+    text("SCORE ");
+    color(C_GOLD);
+    numz(g_score, 5);
+
+    cursor(36, 77);
+    color(C_IVORY);
+    text("BEST  ");
+    color(g_new_best ? C_MINT : C_GOLD);
+    numz(current_best(), 5);
+
+    cursor(36, 86);
+    color(C_CELADON);
+    if (g_mode == Wyrm::Mode::Duel) {
+        text("WINS  "); color(C_MINT); num(g_duel_wins);
+        color(C_CELADON); text("  MAX X"); color(C_GOLD); num(Wyrm::combo_mult(g_max_combo));
+    } else {
+        text("LEN   "); color(C_MINT); num(g_body.len);
+        color(C_CELADON); text("  MAX X"); color(C_GOLD); num(Wyrm::combo_mult(g_max_combo));
+    }
+
+    if (g_new_best && (frame() % 24) < 16) {
+        draw_centered_text(95, "NEW BEST!", C_GOLD);
+    }
+
+    draw_centered_text(102, lb_available() != 0 ? "A:RETRY  B:TITLE" : "A:RETRY  SEL:TITLE", C_MINT);
+    light(-1);
+    light(100);
+    lb_ui_draw_hint(115);
+    light(-1);
+}
+
+// ---- Lifecycle Entry Points ----
+@entry
+fn boot() -> i64 {
+    load_palette();
+    load_sprites();
+    load_saves();
+    tune_wyrm_start();
+    sync_music();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_palette();
+    load_sprites();
+    tune_wyrm_start();
+    sync_music();
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    // Update phase
+    match (g_state) {
+        Wyrm::State::Title    => { update_title(); },
+        Wyrm::State::Play     => { update_play(); },
+        Wyrm::State::Pause    => { update_pause(); },
+        Wyrm::State::RoundWin => { update_round_win(); },
+        Wyrm::State::GameOver => { update_game_over(); }
+    }
+    if (g_lb_open) {
+        lb_ui_draw();
+        return;
+    }
+    update_fx();
+    update_shader_uniforms();
+
+    // Draw phase (always reset light & camera cleanly!)
+    let mut sx: i64 = 0;
+    let mut sy: i64 = 0;
+    if (g_shake > 0) {
+        sx = rnd(5) - 2;
+        sy = rnd(5) - 2;
+    }
+
+    let dim_bg: i64 = (g_state == Wyrm::State::Pause) ? 55 :
+                      ((g_state == Wyrm::State::GameOver) ? 65 : 100);
+    backlight(dim_bg);
+    light(-1);
+    camera(0, 0);
+    cls(C_VOID);
+
+    if (g_state == Wyrm::State::Title) {
+        draw_title();
+        return;
+    }
+
+    camera(sx, sy);
+    draw_temple_frame();
+    draw_arena_world();
+    camera(0, 0);
+    draw_hud();
+
+    match (g_state) {
+        Wyrm::State::Pause    => { draw_overlay_pause(); },
+        Wyrm::State::RoundWin => { draw_overlay_round_win(); },
+        Wyrm::State::GameOver => { draw_overlay_game_over(); },
+        _ => {}
+    }
+}
