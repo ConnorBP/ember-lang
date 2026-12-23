@@ -1,4 +1,5 @@
 // expect: 1
+// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 // GA-LANG-14 phase 1: f(c[0]) with a struct element of a bounded list is a struct value argument.
 struct P { a: i64; b: i64; }
 fn g(p: P) -> i64 { return p.a; }
