@@ -224,6 +224,8 @@ void DisplayGl::upload_lut(const uint8_t* lut) {
   if (!ready_) return;
   if (lut) std::memcpy(lut_.data(), lut, kLutBytes);
   else build_lut(pal_, P_, floor_, lut_.data(), glow_);
+  lut_glow_ = false;
+  for (const uint8_t* e = lut_.data() + 128 * 16 * 4, *end = e + 101 * 16 * 4; e < end && !lut_glow_; e += 4) lut_glow_ = (e[0] | e[1] | e[2]) != 0;
   bind(kTexUnitIdx, t_lut_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
 }
@@ -289,7 +291,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
     // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
     static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
-    draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo);
+    draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo && lut_glow_);
     return;
   }
   if (!ready_ || !fb || st_in.s < 1) return;
@@ -303,30 +305,34 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     bind(kTexUnitLvl, t_lvl_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
   }
-  passes(st, t_idx_, t_lvl_, st.fx && glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr));
+  passes(st, t_idx_, t_lvl_, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
 }
 
 void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, bool glows) {
   if (!ready_ || !idx || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = lvl != 0;
-  passes(st, idx, lvl ? lvl : idx, glows);
+  passes(st, idx, lvl ? lvl : idx, glows, lvl != 0);
 }
 
 // P0..P6 from the index and level textures; present() draws P7 from what they leave
-void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows) {
+void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook) {
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
   last_ = pl;
   drawn_ = true;
+  const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
+  cells_src_ = fused ? fused : cells_.tex;
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
   bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
-  into(cells_.fbo, cells_.w, cells_.h);                                     // P0
-  g_.UseProgram(cells_p_.id);
-  cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  if (!fused) {
+    into(cells_.fbo, cells_.w, cells_.h);                                   // P0
+    g_.UseProgram(cells_p_.id);
+    cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
+    g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  }
   if (!pl.bloom) return;
   into(A_.fbo, A_.w, A_.h);                                                 // P1
   g_.UseProgram(emit_.id);
@@ -355,7 +361,7 @@ void DisplayGl::draw_window() {
   const Prog& p = pl.bloom ? win_ : flat_;
   const bool fx = pl.u_fx > 0;
   g_.UseProgram(p.id);
-  bind(0, cells_.tex);
+  bind(0, cells_src_ ? cells_src_ : cells_.tex);
   g_.Uniform1i(p.u_cells, 0);
   if (pl.bloom) {
     bind(1, halo_.tex);

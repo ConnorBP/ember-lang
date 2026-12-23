@@ -414,6 +414,20 @@ int main() {
   ok(ca == cb, "globals as they were at the call: changing one after `shade` changes nothing");
   ok(ca != cc, "globals as they were at the call, control: a different value at the call does change the picture");
 
+  // ---- a shader that returns -1 leaves the pixel as it was, and the call under it stays alive (the `-1` is a cast of a literal after sema: it was not seen,
+  //      so a full-screen shader over another dropped the one under it, and the sky of a block world was gone) ----
+  {
+    const std::string two =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { if (x < 80.0) { return -1; } return 9; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(two) >= 0, "a shader over a shader loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_shade_count() == 2, "returning -1: both calls stay alive (" + std::to_string(ec_shade_count()) + ")");
+    ok((ec_shader_info(1, 1) & 2) != 0, "returning -1 is seen as 'can leave a pixel'");
+    ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
+  }
+
   // ---- names ----
   const std::string own_names =
       "global lit: i64 = 5;\n"

@@ -237,6 +237,8 @@
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
+      shadeInfo: function () { return { fused: fusedLast, on: fuseOn, error: shadeErr }; },   // the last shader frame: was it one fused pass (tests, the bench)
+      setFuse: function (on) { fuseOn = !!on; },            // tests: off draws the separate passes, for the comparison
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
         st.ladder = lad.status();
@@ -504,7 +506,7 @@
     // ---- the cart's @shader functions on the GPU (web/console/shader.js, plan_GPU_SHADERS 4.6) ----------
     // With a WebGL2 context the core is told to leave the shader pixels as holes (ec_shade_host) and this draws them. Any
     // other state (WebGL1, 2D, a shader that does not compile, a lost context) takes the core's own CPU picture.
-    let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '';
+    let eps = null, epsState = null, epsTried = false, hostOn = false, shadeM = null, shadeErr = '', fuseOn = true, fusedLast = false;
     function setHost(M, on) {
       if (!M || typeof M._ec_shade_host !== 'function') return;
       if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
@@ -526,8 +528,12 @@
       if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; eps = null; setHost(M, false); pipe.setOverride(null, null); return false; }
       const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
       const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
-      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls });
-      pipe.setOverride(t.idx, t.lvl);
+      // The fused pass (plan_GPU_SHADERS 7.3 D): the display draws it where it would draw its first pass, so the palette and the table of this
+      // frame are settled. Calm reads the merged picture back before the level is known, so it takes the separate passes.
+      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away,
+                             defer: fuseOn && !calm && typeof pipe.fuseTargets === 'function' ? pipe.fuseTargets() : null });
+      fusedLast = typeof t.fuse === 'function';
+      pipe.setOverride(t.idx, t.lvl, t.fuse);
       shadeActive = true;
       if (calm) {                                           // the limiter and the slew read the picture on the CPU
         const r = eps.readBack();
@@ -584,6 +590,7 @@
     function resetShade() {
       eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
       if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
+      if (shadeM && typeof shadeM._ec_vox_gpu_reset === 'function') shadeM._ec_vox_gpu_reset();   // the copies of the block world died with the context: send them again
       hostOn = false;
     }
 

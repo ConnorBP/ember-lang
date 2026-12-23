@@ -82,6 +82,10 @@ bool GlPresenter::open(const char* title, int x, int y, int w, int h, Uint32 fla
   if (es_major >= 3) {
     std::string e2;
     if (!sg.init(gl, e2)) sg_note = e2;
+    else if (!std::getenv("EMBER_NO_FUSE")) {   // the fused pass: draws the shader, merges the picture and does the display's first pass in one (plan_GPU_SHADERS 7.3 D)
+      if (void* f = get_proc("glDrawBuffers", nullptr)) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));
+      dg.set_p0_hook([this](unsigned lut, double level) { return sg.draw_fused(lut, level); });
+    }
   } else {
     sg_note = "the context is OpenGL ES 2.0";
   }

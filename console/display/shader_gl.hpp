@@ -37,7 +37,32 @@ class ShaderGl {
     int arr_id[kMaxArrays] = {};
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
+    const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
+    bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
+
+  // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
+  // a frame before render(), and the shaders that read `vox` draw from copy `display`.
+  // kind 0 make the copy's textures (the cells: 2,048 x rows R8UI, no data; the map of heights, 256 x 320 RGBA8UI, blank) and, 1 upload cell rows,
+  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights())
+  struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };
+  struct VoxFrame {
+    const VoxOp* ops = nullptr;
+    int n_ops = 0;
+    const uint8_t* cells = nullptr;   // ec_vox_cells (whole rows)
+    const uint8_t* heights = nullptr; // ec_vox_heights (256 x 320 RGBA8UI texels), taken after ec_vox_plan
+    int display = -1;                 // ec_vox_info(7)
+    const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
+    int look_ver = 0;
+    int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
+  };
+  void vox_frame(const VoxFrame& f);
+  long long vox_calls() const { return vox_calls_; }    // TexSubImage2D calls made for the world so far (the ops of the plans)
+  long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
+  // The bytes of a world copy as the GPU holds them (a synchronous read, for tests): rows x 2048, empty when there is no such copy.
+  bool read_vox_copy(int copy, std::vector<uint8_t>& out);
+  // The map of heights of a copy as the GPU holds it: 256 x 320 x 4 bytes (u_vh).
+  bool read_vox_map(int copy, std::vector<uint8_t>& out);
 
   ShaderGl() = default;
   ShaderGl(const ShaderGl&) = delete;
@@ -59,6 +84,17 @@ class ShaderGl {
   // Draw the calls and merge them into the cart's picture. fb is the core's framebuffer with 16 + n in the pixels shader n draws;
   // lp its light plane (only read when `plane`). False when something failed: the caller then asks the core for the CPU picture.
   bool render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err);
+  // The sprites that wait on the shaders' depth (ec_away_hu / ec_away_dist): set before render(), null for none.
+  void set_away(const uint8_t* hu, const uint16_t* dz) { away_hu_ = hu; away_dz_ = dz; }
+  // The fused pass (plan_GPU_SHADERS 7.3 D): one pass of 160 x 144 with three attachments (the display's cells, the colour index, the light) draws the one
+  // full-screen shader, merges the cart's picture and does the display's first pass. It is used for a frame of exactly one `shade` call with fuse_ok,
+  // whose program has `u_fuse` (a generated shader with the new main), when set_draw_buffers() was given the function; every other frame is drawn as
+  // before. render() then only prepares (the uploads); the display draws the pass from where it draws its P0 (DisplayGl::set_p0_hook), because the pass
+  // needs the table and the level of this frame: draw_fused() does and returns the cells texture, 0 when this frame is not fused.
+  void set_draw_buffers(void (*fn)(int, const unsigned*)) { draw_buffers_ = fn; }
+  unsigned draw_fused(unsigned lut_tex, double level);
+  bool fused_pending() const { return pend_valid_; }
+  long long fused_frames() const { return fused_frames_; }
   unsigned idx_tex() const { return o_idx_.tex; }
   unsigned lvl_tex() const { return o_lvl_.tex; }
   // The merged picture, 160x144 each, for the Calm model and tests (a synchronous read of the GPU's result).
@@ -72,6 +108,9 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
+    int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
+    int u_vh = -1;   // the map of heights (-1: the shader does not read it)
+    int u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
     // Three copies, used in turn: a frame draws from one and sub-uploads into the next one, which the GPU finished drawing from two frames ago.
@@ -86,7 +125,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1;
+    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err);
@@ -94,20 +133,39 @@ class ShaderGl {
   bool make_target(Target& t);
   void bind(int unit, unsigned tex);
   void into(const Target& t, int x, int y, int w, int h);
-  void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst);
+  void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away = false);
   void free_all();
+  void make_map(int copy);
+  bool make_fused_target();
+  void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;
-  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0;
+  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0, t_hu_ = 0, t_dz_ = 0;
+  const uint8_t* away_hu_ = nullptr;
+  const uint16_t* away_dz_ = nullptr;
   Fixed resolve_, fixup_;
   Target e_[kMaxCalls], p_tmp_, s_, o_idx_, o_lvl_;
   std::vector<Prog> progs_;
   std::unordered_map<uint64_t, int> by_hash_;
   std::vector<uint8_t> rb_;
   std::unordered_map<int, ArrTex> arrays_;
+  // the block world: three copies (R8UI, 2,048 wide), the look table, and what the last frame said
+  unsigned vox_tex_[3] = {0, 0, 0}, look_tex_ = 0, blank_tex_ = 0;
+  unsigned map_tex_[3] = {0, 0, 0}, blank_map_ = 0;   // the map of heights, one for each copy
+
+  void (*draw_buffers_)(int, const unsigned*) = nullptr;
+  Target f_cells_;                 // the fused pass's first attachment (the display's cells); its framebuffer carries o_idx_ and o_lvl_ too
+  unsigned f_fbo_ = 0;
+  bool pend_valid_ = false, pend_plane_ = false, pend_away_ = false;
+  CallDesc pend_;
+  long long fused_frames_ = 0;
+  bool fuse_failed_ = false;
+  int vox_rows_[3] = {0, 0, 0};
+  int look_ver_ = -1, vox_display_ = -1, vox_dims_[4] = {0, 0, 0, 0};
+  long long vox_calls_ = 0, vox_bytes_ = 0;
 };
 
 }  // namespace ember::display

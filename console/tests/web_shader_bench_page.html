@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_bench_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// Frame times of the whole web draw (core tick, the cart's shader on WebGL2, the display's passes, a finished GPU) for carts given in the query:
+//   ?carts=url,url,...&frames=N&warm=N&post=1   Real time: run through tools/page_check/web_shader_bench.sh, which collects the page's POST.
+// A line BENCH cart=... tick_ms=... draw_ms=... frame_ms=... shader=... is printed for each cart. The numbers are the machine's own (headless
+// Chromium on SwiftShader, a CPU rasteriser): they compare one build with another, they are not the handheld's.
+(async function () {
+  const q = new URLSearchParams(location.search);
+  const carts = (q.get('carts') || '').split(',').filter(Boolean), frames = +(q.get('frames') || 20), warm = +(q.get('warm') || 150);
+  const log = [];
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    if (!R.isGL || !R.gl || R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') !== 0) { say('NO WEBGL2'); }
+    else {
+      const dbg = R.gl.getExtension('WEBGL_debug_renderer_info');
+      say('INFO renderer=' + (dbg ? R.gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '?'));
+      R.resize && R.resize(3, 1);
+      if (q.get('fuse') === '0') R.setFuse && R.setFuse(false);   // the separate passes, for the comparison
+      const px = new Uint8Array(4);
+      for (const url of carts) {
+        const M = await createEmberConsole();
+        const src = await (await fetch(url)).text();
+        const bytes = new TextEncoder().encode(src), p = M._ec_src_buffer(bytes.length);
+        M.HEAPU8.set(bytes, p);
+        const rc = M._ec_load(bytes.length, 1);
+        if (rc < 0) { say('FAIL load ' + url + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())); continue; }
+        const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+        const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+        const draw = () => { R.draw(fbv(), dp(), M); R.gl.readPixels(0, 0, 1, 1, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px); };   // the read waits for the GPU
+        const pal = () => { const a = M._ec_palette_rgba(); R.setPalette(M.HEAPU8.slice(a, a + 64)); };
+        for (let t = 0; t < warm; t++) { M._ec_tick(0); if (t % 10 === 0) { pal(); draw(); } }
+        pal(); draw(); draw();
+        let tk = 0, dr = 0;
+        for (let f = 0; f < frames; f++) {
+          const t0 = performance.now(); M._ec_tick(0);
+          const t1 = performance.now(); R.invalidate && R.invalidate(); draw();
+          const t2 = performance.now(); tk += t1 - t0; dr += t2 - t1;
+        }
+        const win = new Uint8Array(480 * 432 * 4); R.gl.readPixels(0, 0, 480, 432, R.gl.RGBA, R.gl.UNSIGNED_BYTE, win);
+        const cols = new Set(); for (let i = 0; i < win.length; i += 4) cols.add(win[i] << 16 | win[i + 1] << 8 | win[i + 2]);
+        let hash = 0; for (let i = 0; i < win.length; i++) hash = (hash * 31 + win[i]) >>> 0;
+        const info = R.shadeInfo ? R.shadeInfo() : { fused: 'n/a' };
+        say('BENCH cart=' + url.split('/').pop() + ' frames=' + frames + ' tick_ms=' + (tk / frames).toFixed(1) + ' draw_ms=' + (dr / frames).toFixed(1) + ' frame_ms=' + ((tk + dr) / frames).toFixed(1) +
+            ' colours=' + cols.size + ' window_hash=' + hash.toString(16) + ' shaders=' + M._ec_shade_count() + ' fused=' + info.fused + ' glerr=' + R.gl.getError());
+      }
+    }
+  } catch (e) { say('FAIL exception ' + (e && e.stack || e)); }
+  say('DONE web_shader_bench_page');
+  if (q.get('post')) { try { await fetch('/__result', { method: 'POST', body: log.join('\n') }); } catch (e) { /* the runner is gone */ } }
+})();
+</script></body></html>

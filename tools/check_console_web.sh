@@ -190,6 +190,9 @@ wave1_music_wasm_and_fast() {
   # stick_input_test: the deadzone vectors, the fake gamepad, the key sticks and mouse look, _ec_tick_ex in the frame loop; node only
   node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { tail -40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
   grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { tail -20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
+  # web_pad_caps_test: what pad_caps() says on the web (pads, keyboard, mouse, touch); node only
+  node "$ROOT/console/tests/web_pad_caps_test.cjs" "$ROOT" > "$LOGDIR/web_pad_caps.log" 2>&1 || { tail -40 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test failed"; sub_rc=1; }
+  grep -q '^PASS web_pad_caps_test' "$LOGDIR/web_pad_caps.log" || { tail -20 "$LOGDIR/web_pad_caps.log"; echo "::error::web_pad_caps_test printed no PASS line"; sub_rc=1; }
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
@@ -404,6 +407,9 @@ wave2_cairnlight_play() {
 wave2_cairnlight_survive() {
   local sub_rc=0 t_cl=$SECONDS
   # the survival game: warmth, sleep, death and bundles, a night, light keeps them off, saves (and a version 1 save), the sowing, a scripted player, 16 creatures, a long random run
+  # cairnlight_gpu_fix_test: the shader renderer's reach (steep rays too), creatures out to that reach, the air meter readable under water
+  node "$ROOT/console/tests/cairnlight_gpu_fix_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_gpu_fix.log" 2>&1 || { tail -30 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_gpu_fix_test: PASS' "$LOGDIR/cairnlight_gpu_fix.log" || { tail -20 "$LOGDIR/cairnlight_gpu_fix.log"; echo "::error::cairnlight_gpu_fix_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
   grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_survive_test: $((SECONDS - t_cl)) s (time is information only)"
@@ -416,6 +422,9 @@ wave2_cairnlight_wide() {
   node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
   grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
   echo "== cairnlight_wide_test: $((SECONDS - t_cl)) s (time is information only)"
+  # a touch screen with a mouse beside it (pad_caps 768) keeps the D-pad layout: it walks and A does not jump
+  node "$ROOT/console/tests/cairnlight_caps_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_caps.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_caps_test: PASS' "$LOGDIR/cairnlight_caps.log" || { tail -20 "$LOGDIR/cairnlight_caps.log"; echo "::error::cairnlight_caps_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 

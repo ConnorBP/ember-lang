@@ -116,7 +116,10 @@
     ['blob_load', 'blob_load(dst: u8[], slot: i64) -> i64', 'stored length, 0 none, minus the length if dst is too small'],
     ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none 1 writing 2 stored 3 failed 4 damaged), 1 length, 2 save number'],
     ['pad_caps', 'pad_caps() -> i64', 'what the player holds: 1 left stick, 2 right stick, 4 X Y, 8 shoulders, 16 triggers, 32 D-pad, 64 clicks, 128 keyboard, 256 mouse, 512 touch'],
-    ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it']
+    ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it'],
+    ['gpu', 'gpu() -> i64', '0 the console draws shaders itself (use vox_draw), 1 a graphics chip draws them, 2 it does but the world is still being sent'],
+    ['away', 'away(d: i64)', 'what is drawn next stands d away (1/256 block): land a shader drew nearer covers it; away(-1) ends it'],
+    ['vox_view', 'vox_view() -> i64', 'the camera of this tick is known without vox_draw (a shader draws the world), so vox_spr and vox_pick work; 1 when there is a world']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

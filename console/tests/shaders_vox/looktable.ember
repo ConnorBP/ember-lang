@@ -1,0 +1,65 @@
+// The look table (what each block looks like) changes after the world was sent: console/tests/shader_gl_test.cpp draws a few frames, and the picture must follow
+// the new texture and the new block settings. g_t is the tick. Save slot 40 holds what gpu() answered, plus 100.
+global g_t: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 40.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_paint(h), 100);
+}
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 1) {
+        vox_new(64, 32, 64);
+        vox_tex(r"""
+            99999999
+            99999999
+            99999999
+            99999999
+            99999999
+            99999999
+            99999999
+            99999999
+        """, 0);
+        vox_tex(r"""
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+        """, 1);
+        vox_block(1, 0, 0, 0);
+        vox_box(0 | (0 << 8) | (0 << 16), 63 | (3 << 8) | (63 << 16), 1, 0 - 1);
+        vox_sky(1, 2, 0, 0);
+    }
+    if (g_t == 8) {
+        vox_tex(r"""
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+            DDDDDDDD
+        """, 0);   // the same texture number, new pixels
+    }
+    if (g_t == 12) { vox_block(1, 1, 1, 0); }   // the block now uses texture 1 (colour A) on its top and sides
+    cls(0);
+    save(40, gpu() + 100);
+    vox_cam(32 * 256, 6 * 256, 4 * 256);
+    vox_look(0, 0 - 100, 40, 0);
+    vox_view();
+    shade(land);
+}

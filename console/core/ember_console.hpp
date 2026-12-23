@@ -242,6 +242,21 @@ EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 
 EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader
 EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the call (holes of earlier calls inside), or null
 EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
+// The block world in a shader (plan_GPU_SHADERS stage 5; console_vox_gpu.cpp). A host calls ec_vox_plan once a frame before it draws a shader that
+// uses `vox` (ec_shader_info flag 16), carries out the ops it returns on three textures of its own, and draws from copy ec_vox_info(7).
+EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current
+EC_API const uint8_t* ec_vox_cells(void);               // the cells, whole rows of 2,048 bytes: (x * sz + z) * sy + y, an air cell carries its light
+EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 256 x 320 RGBA8UI texels = 327,680 bytes (console_vox_gpu.hpp); upload with the plan's kind 2 ops
+EC_API const uint8_t* ec_vox_look(void);                // 256 x 176 bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
+EC_API int ec_vox_plan(int budget);                     // what to upload this frame, at most `budget` bytes; returns the number of ops
+EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row), 1 copy 0..2, 2 first row, 3 rows
+EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again
+EC_API int ec_vox_stat(int which);                      // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
+EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
+EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
+EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
+EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
+EC_API const float* ec_shade_vcam(int i);               // the camera of shade call i (24 floats: eye, axes, focal, view distance, mark, sky), null when it does not use vox
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----
 EC_API int ec_set_scripts_dir(const char* path);
