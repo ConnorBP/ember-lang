@@ -2100,6 +2100,7 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
 .shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
 .shell.shell-plus.pw .brand .wm-model { font-size: 8px; }
 .shell.shell-plus.pw .brand .tagline { display: none; }
+@container (max-width: 230px) { .shell.shell-plus.pw .brand .wm-ember { font-size: 15px; } .shell.shell-plus.pw .brand .wm-pocket { font-size: 7px; } .shell.shell-plus.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.shell-plus.pw .brand .flame { width: 11px; } }
 @container (max-width: 150px) { .shell.shell-plus.pw .brand .wm-model { display: none; } }
 .shell.shell-plus.pw .grille { display: none; }
 
