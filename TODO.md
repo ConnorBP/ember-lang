@@ -780,7 +780,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [ ] **Hardening Leftovers: RV18, M1, B-R7 & Threads Guide (`GA-SAFE-08`)** (`docs/ROADMAP.md#L1198-L1204`): clear `xmm0..xmm3` in all six Win64 raw/keyed/re-entry thunks (`src/engine.cpp:332-340`, RV18); reject source-level calls/addresses of `__ember_*` internal natives (M1, e.g. `__ember_gc_alloc_env`); add `thread_quiesce()` and join instead of `detach()` in `thread_reset()` (`extensions/thread/ext_thread.cpp:724-727`, B-R7); add a `docs/guide/` threads page covering legacy-worker serialization.
 - [ ] **Run `console/linux/test_qemu_oldglibc.sh` in CI** (`TODO.md#L481`, `docs/ROADMAP.md#L2681`): `.github/` currently has no workflow running `console/linux/test_qemu_oldglibc.sh` (previously noted only inline inside `TODO.md` line 481); wire steps 1–5 into CI with the pinned glibc 2.28 sysroot.
 
-## Urgent fixes (2026-12-23, `feat/urgent-fixes`, not pushed)
+## Urgent fixes (2026-12-23, #112)
 
 Done and merged here from `feat/urgent-a`, `-b`, `-c`:
 
@@ -813,3 +813,6 @@ Open, found on the way:
 - [ ] Metering: `thin_lower`'s CallExpr cost has no `lambda_target` term, while `codegen.cpp`'s has; check whether it matters. The CopyBytes-versus-entry-charge test in `x86tw_repair_test.cpp` [9d] is weak (no per-budget-region check, no bundled carts).
 - [ ] Not run: the new fixtures on arm64 (they are emitted by `a64-emit`, not run); QEMU aarch64 for package B and C changes.
 - [ ] `docs_insert_fuzz_test.cjs` counts need re-taking after the web module rebuild.
+- [ ] `pocket_shader_e2e` (the window drawn on the GPU against the CPU one) runs in no CI job, and `vox_smoke` fails it since the block world's new renderer (#106): 1,267 of 307,200 pixels differ, by at most 3 of 255 (rounding, not visible). Give the block world a small tolerance (4 of 255, 1% of the pixels), keep the others exact, and run it in `linux-console` beside `pocket_display_e2e`.
+- [x] The tree-walker's trap at the end of a non-void body stands only where the end can be reached (a dead trap added code to every function and host pointers that kept it out of an `.em` file; found by `v0_4_hardening` on Windows).
+- [x] Merged 2026-12-23: #108 (a fuller mix, the plan), #109 (title logos; the whole of Romi's Castle is played in CI). Joined into #112: #111 (louder basslines for Cinder Run and Ridge Run, the balance tool; steps S1 and S2 of the mix plan) and #107 (ROOM 404).
