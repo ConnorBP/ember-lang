@@ -1,0 +1,276 @@
+// LANTERN WALL - the board's flow: entering a night, Dusk (planning, the clock is stopped), Night (real time), Dawn (the result).
+// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on its CANCEL slot.
+
+fn w_clear_board() {
+    let a: i64[] = g_w_bld[..];
+    let b: i64[] = g_w_lvl[..];
+    let c: i64[] = g_w_aim[..];
+    let d: i64[] = g_w_cd[..];
+    let e: i64[] = g_w_hp[..];
+    let f: i64[] = g_w_inv[..];
+    let g: i64[] = g_w_fx[..];
+    for (let mut i: i64 = 0; i < NCELL; i += 1) { a[i] = 0; b[i] = 0; c[i] = 0; d[i] = 0; e[i] = 0; f[i] = 0; g[i] = 0; }
+    let en: i64[] = g_w_en[..];
+    for (let mut i: i64 = 0; i < NEN; i += 1) { en[i * ES + EF_K] = 0; }
+    let fk: i64[] = g_w_xfk[..];
+    for (let mut i: i64 = 0; i < 24; i += 1) { fk[i] = 0; }
+    let lb: i64[] = g_w_leak_by[..];
+    for (let mut i: i64 = 0; i < 7; i += 1) { lb[i] = 0; }
+}
+
+// set a night up at Dusk (arg bit 8: the night's card is not shown again)
+fn w_enter(arg: i64) {
+    let n: i64 = arg & 255;
+    g_w_night = n;
+    g_w_mapid = NIGHT_MAP[n];
+    w_map_text(g_w_mapid);
+    w_clear_board();
+    w_load_night(n);
+    w_fields();
+    g_w_gold = w_start_gold();
+    g_w_glow = GLOW_MAX;
+    g_w_ph = PH_DUSK;
+    g_w_ui = UI_FREE;
+    g_w_t = 0;
+    g_w_wave = 0;
+    g_w_kills = 0;
+    g_w_spd = 1;
+    g_w_win = 0;
+    g_w_msgt = 0;
+    g_w_leak_t = 0;
+    g_w_spark_cd = 0;
+    g_w_spark_t = 0;
+    g_w_dusk_t = 0;
+    g_w_brief = (arg & 256) == 0;
+    g_w_cx = (g_w_lamp % GW) + 2;
+    g_w_cy = g_w_lamp / GW;
+    g_w_rx = g_w_cx * CELL + 8;
+    g_w_ry = HUD_H + g_w_cy * CELL + 8;
+    audio_tune(TU_DUSK);
+}
+
+fn w_leave_tune() {
+    audio_tune(TU_TITLE);
+}
+
+fn w_romi_glide() {
+    let tx: i64 = g_w_cx * CELL + 8;
+    let ty: i64 = HUD_H + g_w_cy * CELL + 8;
+    let dx: i64 = tx - g_w_rx;
+    let dy: i64 = ty - g_w_ry;
+    if (abs_i64(dx) <= 2) { g_w_rx = tx; } else { g_w_rx += dx / 3 + (dx > 0 ? 1 : -1); }
+    if (abs_i64(dy) <= 2) { g_w_ry = ty; } else { g_w_ry += dy / 3 + (dy > 0 ? 1 : -1); }
+}
+
+fn w_begin_night() {
+    g_w_ph = PH_NIGHT;
+    g_w_ui = UI_FREE;
+    g_w_t = 0;
+    g_w_wave = 0;
+    sfx_horn();
+    audio_tune(g_w_night == NIGHTS - 1 ? TU_SIEGE : TU_NIGHT);
+}
+
+// the night is over: score it, save it, show the dawn card
+fn w_finish(win: bool) {
+    w_remember();
+    g_w_ph = PH_DAWN;
+    g_w_ui = UI_FREE;
+    g_w_win = win ? 1 : 2;
+    g_w_dawn_t = 0;
+    if (!win) {
+        g_w_lost_hint = 1;
+        g_sv[SAV_LOST] = min_i64(g_sv[SAV_LOST] + 1, 9999);
+        sv_commit();
+        play_jingle(1);
+        return;
+    }
+    let n: i64 = g_w_night;
+    g_w_stars = 1 + (g_w_glow >= 7 ? 1 : 0) + (g_w_glow >= GLOW_MAX ? 1 : 0);
+    g_w_score = g_w_glow * 1000 + min_i64(g_w_gold, 999);
+    g_w_best = g_sv[SAV_BEST + n];
+    g_w_newbest = g_w_score > g_w_best;
+    if (g_w_newbest) { g_sv[SAV_BEST + n] = g_w_score; }
+    if (g_w_stars > sv_stars_of(n)) { sv_set_field(SAV_STARS, n * 2, 3, g_w_stars); }
+    if (sv_cleared() < n + 1) { sv_set_field(SAV_NIGHTS, 0, 15, n + 1); }
+    if (n == NIGHTS - 1) { sv_set_field(SAV_PROGRESS, 1, 1, 1); }
+    sv_commit();
+    play_jingle(n == NIGHTS - 1 ? 2 : 0);
+}
+
+fn w_check_end() {
+    if (g_w_glow <= 0) { w_finish(false); return; }
+    if (w_script_left() == 0 && w_alive() == 0) { w_finish(true); }
+}
+
+// ---- Dusk and Night input ----
+fn w_move_cursor() {
+    let dx: i64 = in_menu_dx();
+    let dy: i64 = in_menu_dy();
+    if (dx != 0) { g_w_cx = clamp_i64(g_w_cx + dx, 0, GW - 1); sfx_move(); }
+    else if (dy != 0) { g_w_cy = clamp_i64(g_w_cy + dy, 0, GH - 1); sfx_move(); }
+}
+
+fn w_open_cell() {
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    g_w_sel = 0;
+    if (g_w_bld[c] != 0) { g_w_ui = UI_CARD; sfx_ok(); return; }
+    w_wheel_fill(c);
+    if (g_w_wn <= 1) { w_say(4); sfx_deny(); return; }
+    g_w_ui = UI_WHEEL;
+    sfx_ok();
+}
+
+fn w_open_start() {
+    let wl: i64[] = g_w_wl[..];
+    let mut n: i64 = 0;
+    wl[n] = 1; n += 1;
+    if (w_can_rebuild()) { wl[n] = 2; n += 1; }
+    if (w_any_built()) { wl[n] = 3; n += 1; }
+    wl[n] = 4; n += 1;
+    wl[n] = 5; n += 1;
+    g_w_wn = n;
+    g_w_sel = 0;
+    g_w_ui = UI_START;
+    sfx_ok();
+}
+
+fn w_any_built() -> bool {
+    let bl: i64[] = g_w_bld[..];
+    for (let mut c: i64 = 0; c < NCELL; c += 1) { if (bl[c] != 0) { return true; } }
+    return false;
+}
+
+fn w_free_input() {
+    w_move_cursor();
+    if (in_press(BTN_A)) { w_open_cell(); return; }
+    if (in_press(START)) {
+        if (g_w_ph == PH_DUSK) { w_open_start(); } else { g_w_ui = UI_PAUSE; g_w_sel = 0; music_pause(1); sfx_ok(); }
+        return;
+    }
+    if (in_press(SELECT)) {
+        if (g_w_ph == PH_NIGHT) { g_w_spd = 3 - g_w_spd; sfx_ok(); }
+        else if (w_can_rebuild()) { w_rebuild(); w_say(6); sfx_build(); }
+        else { w_say(5); sfx_deny(); }
+    }
+}
+
+fn w_wheel_input() {
+    if (in_press(BTN_B)) { g_w_ui = UI_FREE; sfx_back(); return; }
+    let d: i64 = in_menu_dx();
+    if (d != 0) { g_w_sel = (g_w_sel + d + g_w_wn) % g_w_wn; sfx_move(); }
+    if (!in_press(BTN_A)) { return; }
+    let k: i64 = g_w_wl[g_w_sel];
+    if (k == 0) { g_w_ui = UI_FREE; sfx_back(); return; }
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    let r: i64 = w_build(c, k);
+    if (r != 0) { w_say(r); sfx_deny(); return; }
+    sfx_build();
+    g_w_ui = (k == B_GLOW) ? UI_AIM : UI_FREE;
+    if (g_w_ph == PH_NIGHT && g_w_ui == UI_FREE) { w_say(7); }
+}
+
+fn w_card_input() {
+    if (in_press(BTN_B)) { g_w_ui = UI_FREE; sfx_back(); return; }
+    let rows: i64 = w_card_rows();
+    let d: i64 = in_menu_dx();
+    if (d != 0) { g_w_sel = (g_w_sel + d + rows) % rows; sfx_move(); }
+    if (!in_press(BTN_A)) { return; }
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    if (g_w_sel == 0) { g_w_ui = UI_FREE; sfx_back(); }
+    else if (g_w_sel == 1) {
+        let r: i64 = w_upgrade(c);
+        if (r == 0) { sfx_up(); } else { w_say(r); sfx_deny(); }
+    } else if (g_w_sel == 2) { w_sell(c); sfx_sell(); g_w_ui = UI_FREE; }
+    else { g_w_aim[c] = (g_w_aim[c] + 1) % 4; sfx_move(); }
+}
+
+fn w_aim_input() {
+    let c: i64 = g_w_cy * GW + g_w_cx;
+    if (in_press(UP)) { g_w_aim[c] = 0; sfx_move(); }
+    else if (in_press(RIGHT)) { g_w_aim[c] = 1; sfx_move(); }
+    else if (in_press(DOWN)) { g_w_aim[c] = 2; sfx_move(); }
+    else if (in_press(LEFT)) { g_w_aim[c] = 3; sfx_move(); }
+    if (in_press(BTN_A) || in_press(BTN_B)) { g_w_ui = UI_FREE; sfx_ok(); }
+}
+
+fn w_start_input() {
+    if (in_press(BTN_B)) { g_w_ui = UI_FREE; sfx_back(); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) { g_w_sel = (g_w_sel + d + g_w_wn) % g_w_wn; sfx_move(); }
+    if (!in_press(BTN_A) && !in_press(START)) { return; }
+    let id: i64 = g_w_wl[g_w_sel];
+    g_w_ui = UI_FREE;
+    if (id == 1) { w_begin_night(); }
+    else if (id == 2) { w_rebuild(); w_say(6); sfx_build(); }
+    else if (id == 3) {
+        w_sell_all();
+        sfx_sell();
+    } else if (id == 4) { g_w_brief = true; sfx_ok(); }
+    else { w_to_list(); }
+}
+
+fn w_to_list() {
+    audio_tune(TU_TITLE);
+    mode_enter(M_LIST, 0);
+}
+
+fn w_pause_input() {
+    if (in_press(BTN_B) || in_press(START)) { g_w_ui = UI_FREE; music_pause(0); sfx_back(); return; }
+    let d: i64 = in_menu_dy();
+    if (d != 0) { g_w_sel = (g_w_sel + d + 3) % 3; sfx_move(); }
+    if (!in_press(BTN_A)) { return; }
+    music_pause(0);
+    g_w_ui = UI_FREE;
+    if (g_w_sel == 1) { mode_enter(M_WALL, g_w_night | 256); }
+    else if (g_w_sel == 2) { w_to_list(); }
+}
+
+fn w_ui_input() {
+    let u: i64 = g_w_ui;
+    if (u == UI_FREE) { w_free_input(); }
+    else if (u == UI_WHEEL) { w_wheel_input(); }
+    else if (u == UI_CARD) { w_card_input(); }
+    else if (u == UI_AIM) { w_aim_input(); }
+    else if (u == UI_START) { w_start_input(); }
+    else { w_pause_input(); }
+}
+
+fn w_dawn_input() {
+    g_w_dawn_t += 1;
+    if (g_w_dawn_t < 30) { return; }
+    if (in_press(BTN_B)) { w_to_list(); return; }
+    if (!in_press(BTN_A) && !in_press(START)) { return; }
+    if (g_w_win == 1) {
+        if (g_w_night == NIGHTS - 1) {
+            mode_enter(M_SCENE, SCENE_END);
+        } else {
+            mode_enter(M_WALL, g_w_night + 1);
+        }
+    } else {
+        mode_enter(M_WALL, g_w_night | 256);
+    }
+}
+
+fn w_brief_input() {
+    if (in_press(BTN_A) || in_press(BTN_B) || in_press(START)) { g_w_brief = false; sfx_ok(); }
+}
+
+fn w_night_steps() {
+    let held: bool = g_w_ui == UI_FREE && in_held(BTN_B);
+    for (let mut s: i64 = 0; s < g_w_spd; s += 1) {
+        if (g_w_ph != PH_NIGHT) { return; }
+        w_sim_step(held);
+        w_check_end();
+    }
+}
+
+fn w_tick() {
+    if (g_w_msgt > 0) { g_w_msgt -= 1; }
+    w_romi_glide();
+    if (g_w_brief) { w_brief_input(); return; }
+    if (g_w_ph == PH_DAWN) { w_dawn_input(); w_fx_step(); return; }
+    w_ui_input();
+    if (g_w_ph == PH_NIGHT && g_w_ui != UI_PAUSE) { w_night_steps(); }
+    else if (g_w_ph == PH_DUSK) { g_w_dusk_t += 1; }
+}

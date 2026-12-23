@@ -1,0 +1,444 @@
+// LANTERN WALL - enemies and builds in motion (plan 4.3, 4.4): spawning from the night's script, walking the field, traps, the
+// five towers' shots and Romi's spark. No rnd anywhere: the same board and the same plan always play out the same night.
+//
+// Speed rule (plan 9.7): every array is taken through a view once and passed down; the enemy pool is one packed array, so the hot
+// loops carry one view. A function is charged its whole body at entry, so the per-enemy functions are small.
+
+global g_w_fxi: i64 = 0;
+
+fn w_fx_add(kind: i64, x: i64, y: i64, x2: i64, y2: i64, t: i64) {
+    g_w_fxi = (g_w_fxi + 1) % 24;
+    let i: i64 = g_w_fxi;
+    g_w_xfk[i] = kind;
+    g_w_xfx[i] = x;
+    g_w_xfy[i] = y;
+    g_w_xfx2[i] = x2;
+    g_w_xfy2[i] = y2;
+    g_w_xft[i] = t;
+}
+
+// ---- the enemy pool ----
+fn w_free_slot(e: i64[]) -> i64 {
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        if (e[i * ES + EF_K] == 0) { return i; }
+    }
+    return -1;
+}
+
+// a new enemy at (x, y) in 1/256 px, walking to cell c
+fn w_spawn(e: i64[], kind: i64, x: i64, y: i64, c: i64) -> bool {
+    let i: i64 = w_free_slot(e);
+    if (i < 0) { return false; }
+    let b: i64 = i * ES;
+    e[b + EF_K] = kind;
+    e[b + EF_X] = x;
+    e[b + EF_Y] = y;
+    e[b + EF_HP] = EN_HP[kind];
+    e[b + EF_SL] = 0;
+    e[b + EF_CELL] = c;
+    e[b + EF_P1] = -1;
+    e[b + EF_P2] = -1;
+    e[b + EF_BASH] = 0;
+    e[b + EF_ST] = SIEGE_SPAWN_T;
+    e[b + EF_FL] = 0;
+    e[b + EF_AGE] = 0;
+    return true;
+}
+
+fn w_spawn_at(e: i64[], kind: i64, ent: i64) -> bool {
+    let c: i64 = g_w_ent[ent];
+    return w_spawn(e, kind, (w_x(c) * CELL + 8) * 256, (w_y(c) * CELL + 8) * 256, c);
+}
+
+fn w_alive() -> i64 {
+    let e: i64[] = g_w_en[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NEN; i += 1) { if (e[i * ES + EF_K] != 0) { n += 1; } }
+    return n;
+}
+
+fn w_kill(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    let k: i64 = e[b + EF_K];
+    let x: i64 = e[b + EF_X] >> 8;
+    let y: i64 = e[b + EF_Y] >> 8;
+    g_w_gold += EN_GOLD[k];
+    g_w_kills += 1;
+    e[b + EF_K] = 0;
+    w_fx_add(2, x, y, 0, 0, 14);
+    w_fx_add(4, x, y - 6, EN_GOLD[k], 0, 28);
+    sfx_kill(k);
+}
+
+// damage through armour unless it pierces; a blocked hit makes a visible tink
+fn w_hurt(e: i64[], i: i64, dmg: i64, pierce: bool) {
+    let b: i64 = i * ES;
+    let k: i64 = e[b + EF_K];
+    if (k == 0) { return; }
+    let mut d: i64 = dmg;
+    if (!pierce) { d -= EN_ARMOR[k]; }
+    if (d <= 0) {
+        w_fx_add(5, e[b + EF_X] >> 8, e[b + EF_Y] >> 8, 0, 0, 8);
+        sfx_clink();
+        return;
+    }
+    e[b + EF_HP] -= d;
+    e[b + EF_FL] = 5;
+    if (e[b + EF_HP] <= 0) { w_kill(e, i); }
+}
+
+fn w_leak(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    let k: i64 = e[b + EF_K];
+    g_w_glow = max_i64(0, g_w_glow - EN_LEAK[k]);
+    g_w_leak_by[k] += 1;
+    g_w_leak_t = 16;
+    e[b + EF_K] = 0;
+    w_fx_add(2, w_x(g_w_lamp) * CELL + 8, w_y(g_w_lamp) * CELL + 8, 0, 0, 14);
+    sfx_leak();
+}
+
+fn w_is_ram(k: i64) -> bool { return k == E_MOP || k == E_SIEGE; }
+
+// the enemy's cell right now
+fn w_cell_of(e: i64[], i: i64) -> i64 {
+    return ((e[i * ES + EF_Y] >> 8) / CELL) * GW + ((e[i * ES + EF_X] >> 8) / CELL);
+}
+
+// a ground enemy reached the centre of its cell: the lantern, a bramble, a spring
+fn w_arrive(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    let c: i64 = e[b + EF_CELL];
+    if (c == g_w_lamp) { w_leak(e, i); return; }
+    if (e[b + EF_K] == E_POT) { return; }
+    let t: i64 = g_w_bld[c];
+    if (t == B_BRAM) {
+        g_w_hp[c] -= 1;
+        g_w_fx[c] = 8;
+        sfx_thorn();
+        w_hurt(e, i, 2, true);
+        if (g_w_hp[c] <= 0) { w_clear_cell(c); }
+    } else if (t == B_SPRING && g_w_hp[c] > 0 && e[b + EF_K] != 0) {
+        let back: i64 = e[b + EF_P2] >= 0 ? e[b + EF_P2] : e[b + EF_P1];
+        if (back >= 0) {
+            g_w_hp[c] -= 1;
+            g_w_fx[c] = 10;
+            e[b + EF_X] = (w_x(back) * CELL + 8) * 256;
+            e[b + EF_Y] = (w_y(back) * CELL + 8) * 256;
+            e[b + EF_CELL] = back;
+            e[b + EF_P1] = -1;
+            e[b + EF_P2] = -1;
+            w_fx_add(3, w_x(c) * CELL + 8, w_y(c) * CELL + 8, 12, 0, 10);
+            sfx_spring();
+        }
+    }
+}
+
+// at a cell's centre: pick the next cell, or bash the hedge in the way
+fn w_choose(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    let c: i64 = e[b + EF_CELL];
+    let k: i64 = e[b + EF_K];
+    let ram: bool = w_is_ram(k);
+    let n: i64 = ram ? w_next(g_w_dist2[..], c) : w_next(g_w_dist[..], c);
+    if (n < 0) { return; }
+    if (ram && g_w_bld[n] == B_HEDGE) {
+        if (e[b + EF_BASH] <= 0) {
+            e[b + EF_BASH] = BASH_CD;
+            g_w_hp[n] -= (k == E_SIEGE) ? 99 : 4;
+            g_w_fx[n] = 8;
+            sfx_bash();
+            if (g_w_hp[n] <= 0) { w_clear_cell(n); w_fx_add(2, w_x(n) * CELL + 8, w_y(n) * CELL + 8, 0, 0, 14); }
+        }
+        return;
+    }
+    e[b + EF_P2] = e[b + EF_P1];
+    e[b + EF_P1] = c;
+    e[b + EF_CELL] = n;
+}
+
+fn w_walk(e: i64[], i: i64, s: i64) {
+    let b: i64 = i * ES;
+    let c: i64 = e[b + EF_CELL];
+    let tx: i64 = (w_x(c) * CELL + 8) * 256;
+    let ty: i64 = (w_y(c) * CELL + 8) * 256;
+    let dx: i64 = tx - e[b + EF_X];
+    let dy: i64 = ty - e[b + EF_Y];
+    if (dx == 0 && dy == 0) { w_choose(e, i); return; }
+    if (dx != 0) {
+        let mv: i64 = min_i64(s, abs_i64(dx));
+        e[b + EF_X] += (dx > 0) ? mv : -mv;
+    } else {
+        let mv: i64 = min_i64(s, abs_i64(dy));
+        e[b + EF_Y] += (dy > 0) ? mv : -mv;
+    }
+    if (e[b + EF_X] == tx && e[b + EF_Y] == ty) {
+        w_arrive(e, i);
+        if (e[b + EF_K] != 0 && e[b + EF_CELL] == c) { w_choose(e, i); }
+    }
+}
+
+fn w_fly(e: i64[], i: i64, s: i64) {
+    let b: i64 = i * ES;
+    let tx: i64 = (w_x(g_w_lamp) * CELL + 8) * 256;
+    let ty: i64 = (w_y(g_w_lamp) * CELL + 8) * 256;
+    let dx: i64 = tx - e[b + EF_X];
+    let dy: i64 = ty - e[b + EF_Y];
+    let ax: i64 = abs_i64(dx);
+    let ay: i64 = abs_i64(dy);
+    let len: i64 = max_i64(ax, ay) + (min_i64(ax, ay) * 3) / 8;
+    if (len <= s) { e[b + EF_X] = tx; e[b + EF_Y] = ty; w_leak(e, i); return; }
+    e[b + EF_X] += (dx * s) / len;
+    e[b + EF_Y] += (dy * s) / len;
+}
+
+fn w_siege_escort(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    e[b + EF_ST] = SIEGE_SPAWN_T;
+    let c: i64 = e[b + EF_CELL];
+    w_spawn(e, E_DUST, e[b + EF_X], e[b + EF_Y], c);
+    w_spawn(e, E_DUST, e[b + EF_X], e[b + EF_Y], c);
+    w_fx_add(3, e[b + EF_X] >> 8, e[b + EF_Y] >> 8, 14, 0, 12);
+}
+
+fn w_enemy_step(e: i64[], i: i64) {
+    let b: i64 = i * ES;
+    let k: i64 = e[b + EF_K];
+    e[b + EF_AGE] += 1;
+    if (e[b + EF_FL] > 0) { e[b + EF_FL] -= 1; }
+    if (e[b + EF_BASH] > 0) { e[b + EF_BASH] -= 1; }
+    let mut pct: i64 = 0;
+    if (e[b + EF_SL] > 0) { e[b + EF_SL] -= 1; pct = CHIME_PCT; }
+    if (k != E_KITE && k != E_POT && g_w_bld[w_cell_of(e, i)] == B_SAP) { pct = max_i64(pct, SAP_PCT); }
+    let s: i64 = (EN_SPD[k] * (100 - pct)) / 100;
+    if (k == E_KITE) { w_fly(e, i, s); } else { w_walk(e, i, s); }
+    if (k == E_SIEGE && e[b + EF_K] == E_SIEGE) {
+        e[b + EF_ST] -= 1;
+        if (e[b + EF_ST] <= 0) { w_siege_escort(e, i); }
+    }
+}
+
+fn w_enemies_step(e: i64[]) {
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        if (e[i * ES + EF_K] != 0) { w_enemy_step(e, i); }
+    }
+}
+
+// an enemy walking to or standing in the cell (placement refuses a blocking build there)
+fn w_foe_in(c: i64) -> bool {
+    let e: i64[] = g_w_en[..];
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        let b: i64 = i * ES;
+        let k: i64 = e[b + EF_K];
+        if (k == 0 || k == E_KITE) { continue; }
+        if (e[b + EF_CELL] == c) { return true; }
+        if (w_cell_of(e, i) == c) { return true; }
+    }
+    return false;
+}
+
+// ---- the night's script: (wave, tick, entrance, kind, count, spacing) rows ----
+fn w_script_step(e: i64[]) {
+    let sl: i64[] = g_w_sleft[..];
+    let nx: i64[] = g_w_snx[..];
+    let sk: i64[] = g_w_sk[..];
+    let se: i64[] = g_w_se[..];
+    let sg: i64[] = g_w_sg[..];
+    let sw: i64[] = g_w_sw[..];
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
+        if (sl[r] <= 0 || g_w_t < nx[r]) { continue; }
+        if (w_spawn_at(e, sk[r], se[r])) {
+            sl[r] -= 1;
+            nx[r] = g_w_t + sg[r];
+            if (sw[r] > g_w_wave) { g_w_wave = sw[r]; }
+        }
+    }
+}
+
+fn w_script_left() -> i64 {
+    let sl: i64[] = g_w_sleft[..];
+    let mut n: i64 = 0;
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) { n += sl[r]; }
+    return n;
+}
+
+// ---- towers ----
+// the enemy within r px of the point (px, py) that is nearest the lantern; air: 0 any, 1 fliers only; skip an index already chosen
+fn w_pick(e: i64[], px: i64, py: i64, r: i64, air: i64, skip: i64) -> i64 {
+    let lx: i64 = w_x(g_w_lamp) * CELL + 8;
+    let ly: i64 = w_y(g_w_lamp) * CELL + 8;
+    let r2: i64 = r * r;
+    let mut best: i64 = -1;
+    let mut bd: i64 = 99999999;
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        let b: i64 = i * ES;
+        let k: i64 = e[b + EF_K];
+        if (k == 0 || i == skip) { continue; }
+        if (air == 1 && k != E_KITE) { continue; }
+        let ex: i64 = e[b + EF_X] >> 8;
+        let ey: i64 = e[b + EF_Y] >> 8;
+        let dx: i64 = ex - px;
+        let dy: i64 = ey - py;
+        if (dx * dx + dy * dy > r2) { continue; }
+        let m: i64 = (ex - lx) * (ex - lx) + (ey - ly) * (ey - ly);
+        if (m < bd) { bd = m; best = i; }
+    }
+    return best;
+}
+
+fn w_fire_arch(e: i64[], c: i64) {
+    let lv: i64 = g_w_lvl[c];
+    let r: i64 = 54 + (w_perk(0) ? 16 : 0);
+    let px: i64 = w_x(c) * CELL + 8;
+    let py: i64 = w_y(c) * CELL + 8;
+    let t: i64 = w_pick(e, px, py, r, 0, -1);
+    if (t < 0) { return; }
+    w_fx_add(1, px, py - 2, e[t * ES + EF_X] >> 8, e[t * ES + EF_Y] >> 8, 4);
+    sfx_shot();
+    g_w_cd[c] = (lv == 3) ? 12 : 24;
+    w_hurt(e, t, (lv == 1) ? 1 : 2, false);
+}
+
+fn w_fire_nest(e: i64[], c: i64) {
+    let lv: i64 = g_w_lvl[c];
+    let px: i64 = w_x(c) * CELL + 8;
+    let py: i64 = w_y(c) * CELL + 8;
+    let t: i64 = w_pick(e, px, py, 70, 1, -1);
+    if (t < 0) { return; }
+    let dmg: i64 = (lv == 1) ? 2 : 3;
+    w_fx_add(1, px, py - 2, e[t * ES + EF_X] >> 8, e[t * ES + EF_Y] >> 8, 5);
+    g_w_cd[c] = 30;
+    sfx_pixie();
+    w_hurt(e, t, dmg, false);
+    if (lv == 3) {
+        let t2: i64 = w_pick(e, px, py, 70, 1, t);
+        if (t2 >= 0) {
+            w_fx_add(1, px, py + 2, e[t2 * ES + EF_X] >> 8, e[t2 * ES + EF_Y] >> 8, 5);
+            w_hurt(e, t2, dmg, false);
+        }
+    }
+}
+
+fn w_fire_chime(e: i64[], c: i64) {
+    let lv: i64 = g_w_lvl[c];
+    let r: i64 = (lv == 3) ? 56 : 40;
+    let px: i64 = w_x(c) * CELL + 8;
+    let py: i64 = w_y(c) * CELL + 8;
+    let slow: i64 = CHIME_SLOW_T + (w_perk(3) ? 30 : 0);
+    let mut hit: bool = false;
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        let b: i64 = i * ES;
+        if (e[b + EF_K] == 0) { continue; }
+        let dx: i64 = (e[b + EF_X] >> 8) - px;
+        let dy: i64 = (e[b + EF_Y] >> 8) - py;
+        if (dx * dx + dy * dy > r * r) { continue; }
+        hit = true;
+        e[b + EF_SL] = slow;
+        if (lv >= 2 && e[b + EF_K] != E_KITE) { w_hurt(e, i, 1, true); }
+    }
+    if (!hit) { return; }
+    g_w_cd[c] = CHIME_CD;
+    w_fx_add(3, px, py, r, 0, 14);
+    sfx_chime();
+}
+
+// the beam: cells 1..len from the lantern along its aim (0 N, 1 E, 2 S, 3 W); every ground enemy in one takes a point
+fn w_beam_len(c: i64) -> i64 {
+    return (g_w_lvl[c] >= 2) ? 5 : 4;
+}
+
+fn w_fire_glow(e: i64[], c: i64) {
+    let lv: i64 = g_w_lvl[c];
+    g_w_cd[c] = (lv == 3) ? 9 : 14;
+    let a: i64 = g_w_aim[c];
+    let dxs: i64 = (a == 1) ? 1 : ((a == 3) ? -1 : 0);
+    let dys: i64 = (a == 2) ? 1 : ((a == 0) ? -1 : 0);
+    let len: i64 = w_beam_len(c);
+    let bx: i64 = w_x(c);
+    let by: i64 = w_y(c);
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        let b: i64 = i * ES;
+        let k: i64 = e[b + EF_K];
+        if (k == 0 || k == E_KITE) { continue; }
+        let ex: i64 = (e[b + EF_X] >> 8) / CELL;
+        let ey: i64 = (e[b + EF_Y] >> 8) / CELL;
+        let steps: i64 = (ex - bx) * dxs + (ey - by) * dys;
+        if (steps < 1 || steps > len) { continue; }
+        if (dxs != 0 && ey != by) { continue; }
+        if (dys != 0 && ex != bx) { continue; }
+        w_hurt(e, i, 1, true);
+    }
+}
+
+fn w_towers_step(e: i64[]) {
+    let bl: i64[] = g_w_bld[..];
+    let cd: i64[] = g_w_cd[..];
+    for (let mut c: i64 = 0; c < NCELL; c += 1) {
+        let b: i64 = bl[c];
+        if (b < B_ARCH || b > B_NEST) { continue; }
+        if (cd[c] > 0) { cd[c] -= 1; continue; }
+        if (b == B_ARCH) { w_fire_arch(e, c); }
+        else if (b == B_CHIME) { w_fire_chime(e, c); }
+        else if (b == B_GLOW) { w_fire_glow(e, c); }
+        else { w_fire_nest(e, c); }
+    }
+}
+
+// springs gain a charge back every SPRING_RECHARGE ticks; flash timers run down
+fn w_cells_step() {
+    let bl: i64[] = g_w_bld[..];
+    let hp: i64[] = g_w_hp[..];
+    let fx: i64[] = g_w_fx[..];
+    let rch: bool = (g_w_t % SPRING_RECHARGE) == 0;
+    for (let mut c: i64 = 0; c < NCELL; c += 1) {
+        if (fx[c] > 0) { fx[c] -= 1; }
+        if (rch && bl[c] == B_SPRING && hp[c] < SPRING_CHARGES) { hp[c] += 1; }
+    }
+}
+
+// Romi's spark: held B zaps the nearest enemy within SPARK_RANGE of Romi for 1 damage every SPARK_CD ticks (armour applies)
+fn w_spark_step(e: i64[], held: bool) {
+    if (g_w_spark_cd > 0) { g_w_spark_cd -= 1; }
+    if (g_w_spark_t > 0) { g_w_spark_t -= 1; }
+    if (!held || g_w_spark_cd > 0) { return; }
+    let px: i64 = g_w_rx;
+    let py: i64 = g_w_ry - HUD_H;
+    let mut best: i64 = -1;
+    let mut bd: i64 = SPARK_RANGE * SPARK_RANGE + 1;
+    for (let mut i: i64 = 0; i < NEN; i += 1) {
+        let b: i64 = i * ES;
+        if (e[b + EF_K] == 0) { continue; }
+        let dx: i64 = (e[b + EF_X] >> 8) - px;
+        let dy: i64 = (e[b + EF_Y] >> 8) - py;
+        let m: i64 = dx * dx + dy * dy;
+        if (m < bd) { bd = m; best = i; }
+    }
+    if (best < 0) { return; }
+    g_w_spark_cd = SPARK_CD;
+    g_w_spark_t = 6;
+    g_w_spark_x = e[best * ES + EF_X] >> 8;
+    g_w_spark_y = e[best * ES + EF_Y] >> 8;
+    sfx_spark();
+    w_hurt(e, best, 1, false);
+}
+
+fn w_fx_step() {
+    let ft: i64[] = g_w_xft[..];
+    let fk: i64[] = g_w_xfk[..];
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        if (ft[i] > 0) { ft[i] -= 1; if (ft[i] == 0) { fk[i] = 0; } }
+    }
+}
+
+// one step of the night
+fn w_sim_step(held: bool) {
+    let e: i64[] = g_w_en[..];
+    g_w_t += 1;
+    w_script_step(e);
+    w_enemies_step(e);
+    w_towers_step(e);
+    w_spark_step(e, held);
+    w_cells_step();
+    w_fx_step();
+    if (g_w_leak_t > 0) { g_w_leak_t -= 1; }
+}

@@ -1,0 +1,131 @@
+// GLASSKEY HALL - the chart timeline and its parser (plan 3.6). A chart is one byte a step: two bits a lane, 0 empty, 1 ink, 2 glass,
+// 3 a hold's continuation. charts_data.ember holds the text; chart_row() reads one lane of one order entry into the timeline at `base`.
+// Loading is spread over the song card's first ticks (one row a tick), so no tick pays for a whole song.
+
+global g_k_tl: u8[768];          // the timeline
+global g_k_dn: u8[768];          // per step: bits 0-3 a lane's key was hit (or cracked), bits 4-7 a lane's key was missed
+global g_k_hd_l: i64[24];        // the holds: lane, head step and the steps its tail follows the head by
+global g_k_hd_s: i64[24];
+global g_k_hd_n: i64[24];
+global g_k_hh: i64[4];           // the head step of the hold being parsed in each lane
+global g_k_nh: i64 = 0;
+global g_k_ink: i64 = 0;         // ink keys (hold heads count), glass keys, hold tails
+global g_k_glass: i64 = 0;
+global g_k_tails: i64 = 0;
+global g_k_base: i64 = 0;        // steps parsed so far
+global g_k_last: i64 = 0;        // the step of the last ink key
+global g_k_first: i64 = 0;       // the step of the first ink key
+global g_k_hint_ink: i64 = 0;    // the step of the first ink key, glass key, hold head and chord (for the first-song hints), -1 none
+global g_k_hint_glass: i64 = -1;
+global g_k_hint_hold: i64 = -1;
+global g_k_hint_chord: i64 = -1;
+global g_k_hint_lane: i64 = 0;   // the lane of the first ink key
+
+fn chart_reset() {
+    let tl: u8[] = g_k_tl[..];
+    let dn: u8[] = g_k_dn[..];
+    for (let mut i: i64 = 0; i < 768; i += 1) {
+        tl[i] = 0;
+        dn[i] = 0;
+    }
+    let hh: i64[] = g_k_hh[..];
+    for (let mut l: i64 = 0; l < 4; l += 1) { hh[l] = 0; }
+    g_k_nh = 0;
+    g_k_ink = 0;
+    g_k_glass = 0;
+    g_k_tails = 0;
+    g_k_base = 0;
+    g_k_first = 99999;
+    g_k_last = -1;
+    g_k_hint_ink = -1;
+    g_k_hint_glass = -1;
+    g_k_hint_hold = -1;
+    g_k_hint_chord = -1;
+    g_k_hint_lane = 0;
+}
+
+// one row (one lane) of an order entry's block: its steps, bars joined by |. Returns the steps of the row. A row is parsed a tick, so no
+// tick pays for a whole song (the chars cost about 150 units each).
+fn chart_row(lane: i64, base: i64, s: u8[]) -> i64 {
+    let tl: u8[] = g_k_tl[..];
+    let hd_l: i64[] = g_k_hd_l[..];
+    let hd_s: i64[] = g_k_hd_s[..];
+    let hd_n: i64[] = g_k_hd_n[..];
+    let hh: i64[] = g_k_hh[..];
+    let n: i64 = len(s);
+    let sh: i64 = 2 * lane;
+    let mut st: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let c: i64 = s[i] as i64;
+        if (c == 46) {            // an empty step: by far the commonest character
+            st += 1;
+            continue;
+        }
+        if (c == 124) { continue; }
+        let at: i64 = base + st;
+        if (at < 768) {
+            let v: i64 = tl[at] as i64;
+            if (c == 120 || c == 104) {
+                tl[at] = (v | (1 << sh)) as u8;
+                g_k_ink += 1;
+                if (at > g_k_last) { g_k_last = at; }
+                if (at < g_k_first) { g_k_first = at; g_k_hint_lane = lane; }
+                if (c == 104 && g_k_nh < 24) {
+                    hh[lane] = g_k_nh;
+                    hd_l[g_k_nh] = lane;
+                    hd_s[g_k_nh] = at;
+                    hd_n[g_k_nh] = 0;
+                    g_k_nh += 1;
+                    g_k_tails += 1;
+                    if (g_k_hint_hold < 0 || at < g_k_hint_hold) { g_k_hint_hold = at; }
+                }
+            } else if (c == 61) {
+                tl[at] = (v | (3 << sh)) as u8;
+                hd_n[hh[lane]] += 1;
+            } else if (c == 111) {
+                tl[at] = (v | (2 << sh)) as u8;
+                g_k_glass += 1;
+                if (g_k_hint_glass < 0 || at < g_k_hint_glass) { g_k_hint_glass = at; }
+            }
+        }
+        st += 1;
+    }
+    return st;
+}
+
+// after the last block: the first ink key and the first chord, for the first-song hints
+fn chart_finish() {
+    let tl: u8[] = g_k_tl[..];
+    g_k_hint_ink = g_k_first;
+    for (let mut s: i64 = 0; s < g_k_base && s < 768; s += 1) {
+        let v: i64 = tl[s] as i64;
+        if (v != 0) {
+            let mut k: i64 = 0;
+            for (let mut l: i64 = 0; l < 4; l += 1) {
+                if (((v >> (2 * l)) & 3) == 1) { k += 1; }
+            }
+            if (k >= 2) { g_k_hint_chord = s; break; }
+        }
+    }
+}
+
+// the row `lane` of the order entry `pos` of `song` (0..3) into the timeline; the last row of an entry moves the base on
+fn chart_load_row(song: i64, pos: i64, lane: i64) {
+    let mut n: i64 = 0;
+    if (song == 0) { n = chart_s1(pos, lane, g_k_base); }
+    else if (song == 1) { n = chart_s2(pos, lane, g_k_base); }
+    else if (song == 2) { n = chart_s3(pos, lane, g_k_base); }
+    else { n = chart_s4(pos, lane, g_k_base); }
+    if (lane == 3) { g_k_base += n; }
+}
+
+// the hold that starts at (lane, step): the steps its tail follows the head by, or 0 for a tap
+fn chart_hold_n(lane: i64, step: i64) -> i64 {
+    let hd_l: i64[] = g_k_hd_l[..];
+    let hd_s: i64[] = g_k_hd_s[..];
+    let hd_n: i64[] = g_k_hd_n[..];
+    for (let mut i: i64 = 0; i < g_k_nh; i += 1) {
+        if (hd_l[i] == lane && hd_s[i] == step) { return hd_n[i]; }
+    }
+    return 0;
+}

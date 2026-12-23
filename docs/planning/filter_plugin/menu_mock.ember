@@ -1,0 +1,415 @@
+// menu_mock.ember: the filter plugin's screens drawn with the Ember Pocket console's own natives (a mock for
+// plan_FILTER_PLUGIN.md section 5; the numbers are made up, nothing here touches audio). Run it with
+//   console_run docs/planning/filter_plugin/menu_mock.ember --ticks 400 --dump "40,100,200,300" --out DIR
+// Ticks 0..79 boot, 80..179 the filter picker, 180..279 a filter's page, 280.. the scope page.
+
+fn sprites() {
+    sprite(r"""
+        ....c.....
+        ...cd.....
+        ...bcd....
+        ..bcedc...
+        ..bcdeca..
+        .abdeedba.
+        .abdeedba.
+        .9bcddcb9.
+        ..9bccb9..
+        ...9aa9...
+        ....88....
+        ..........
+    """, 0);
+    // Howl: a head thrown back, and the sound coming out
+    sprite(r"""
+        ........................
+        ................4.......
+        ...............44...c...
+        ..............454..c....
+        ............44554.....c.
+        ..........4455564...cc..
+        ........44555566........
+        .......4555ee566..ccc...
+        ......45555e556.........
+        .....455555566....c.....
+        ....4555555564.....cc...
+        ....455555566...........
+        ...4555555564...........
+        ...455555555544.........
+        ..45555555555554........
+        ..455555655555554.......
+        ..455556655555555.......
+        .4555566.4555555554.....
+        .455566...455555555.....
+        .45566....4555555554....
+        .4556......455555554....
+        .444.......444444444....
+        ........................
+        ........................
+    """, 1);
+    // Cascade: four falls, one per pole
+    sprite(r"""
+        ........................
+        .7ff....................
+        .7fff...................
+        .44444..................
+        .3333ff.................
+        .33337ff................
+        .33337ff................
+        .3333444444.............
+        .33333333ff.............
+        .333333337ff............
+        .333333337ff............
+        .3333333344444..........
+        .3333333333333ff........
+        .33333333333337ff.......
+        .33333333333337ff.......
+        .333333333333344444.....
+        .3333333333333333ff.....
+        .33333333333333337ff....
+        .33333333333333337ff....
+        .3333333333333333444444.
+        .fffffffffffffffffffff7.
+        .f7fffff7ffffff7ffffff..
+        ........................
+        ........................
+    """, 2);
+    // Prism: one ray in, a fan out
+    sprite(r"""
+        ........................
+        ...........77...........
+        ..........7667..........
+        ..........7337..........
+        .........733337.........
+        .........733337.........
+        ........73333337.......a
+        ........73333337.....aaa
+        .......7333333337..aaabb
+        .......733333333aaaabbbb
+        ......7333333333bbbbbccc
+        ......73333333cccccccccc
+        .....7333333dddddddddddd
+        eeeeee333333ffffffffffff
+        ....733333333333fffff444
+        ....73333333333337..4444
+        ...7333333333333337.....
+        ...7333333333333337.....
+        ..733333333333333337....
+        ..777777777777777777....
+        ........................
+        ........................
+        ........................
+        ........................
+    """, 3);
+    // Squelch: a drop hitting the floor
+    sprite(r"""
+        ........................
+        ...........c............
+        ...........d............
+        ..........cdc...........
+        ..........ddc...........
+        .........cddcb..........
+        ........cdeddcb.........
+        ........cedddcb.........
+        ........cdddccb.........
+        .........cdccb..........
+        ..........bbb...........
+        ........................
+        ...c...............c....
+        ....c.....c..c.....c....
+        ..c..b....b..b....b..c..
+        ...b.bb..bb..bb..bb.b...
+        ....b.bbbb....bbbb.b....
+        .....bb..........bb.....
+        ..aabbbbbbccccbbbbbbaa..
+        .abbbbccccddddccccbbbba.
+        ..aabbbbbbccccbbbbbbaa..
+        .....aaaaaaaaaaaaaa.....
+        ........................
+        ........................
+    """, 4);
+    // an empty cart for a new script
+    sprite(r"""
+        ..44444444444444444444..
+        .4222222222222222222224.
+        42.3.3.3.3.3.3.3.3.3.324
+        423..................324
+        42...................324
+        423.........c........324
+        42..........c........324
+        423.........c........324
+        42..........c........324
+        423.........c........324
+        42.....ccccccccccc...324
+        423.........c........324
+        42..........c........324
+        423.........c........324
+        42..........c........324
+        423.........c........324
+        42...................324
+        423..................324
+        42.3.3.3.3.3.3.3.3.3.324
+        422222222222222222222224
+        422232323232323232322224
+        422222222222222222222224
+        .4222222222222222222224.
+        ..44444444444444444444..
+    """, 5);
+}
+
+fn center(s: u8[], y: i64, c: i64) {
+    let mut w: i64 = textw(s);
+    color(0); cursor(80 - w / 2 + 1, y + 1); text(s);
+    color(c); cursor(80 - w / 2, y); text(s);
+}
+
+fn sparks(t: i64) {
+    let mut i: i64 = 0;
+    while (i < 14) {
+        let mut x: i64 = (i * 37 + (t / 9) * (i % 3)) % 158;
+        let mut y: i64 = 140 - ((t * (1 + i % 2) + i * 23) % 130);
+        pset(x, y, (i % 3 == 0) ? 10 : ((i % 3 == 1) ? 11 : 12));
+        i += 1;
+    }
+}
+
+fn big_flame(cx: i64, base: i64, h: i64, t: i64) {
+    let mut y: i64 = 0;
+    while (y < h) {
+        let mut w: i64 = ((h - y) * 13) / h;
+        if (y < h / 5) { w = 8 + (y * 5 * 5) / h; }
+        let mut sway: i64 = ((t / 4 + y / 5) % 4) - 1;
+        if (y < h / 3) { sway = 0; }
+        color(9);  line(cx - w + sway, base - y, cx + w + sway, base - y);
+        if (w > 3) { color(10); line(cx - w + 2 + sway, base - y, cx + w - 2 + sway, base - y); }
+        if (w > 5) { color(11); line(cx - w + 4 + sway, base - y, cx + w - 4 + sway, base - y); }
+        if (w > 7 && y < (h * 2) / 3) { color(12); line(cx - w + 6 + sway, base - y, cx + w - 6 + sway, base - y); }
+        if (w > 9 && y < h / 2) { color(14); line(cx - w + 9 + sway, base - y, cx + w - 9 + sway, base - y); }
+        y += 1;
+    }
+}
+
+fn boot(t: i64) {
+    cls(0);
+    sparks(t);
+    big_flame(80, 78, 46, t);
+    color(8); rect(62, 80, 36, 3);
+    color(9); rect(66, 80, 28, 1);
+    textscale(2);
+    center("CINDERBOX", 92, 14);
+    textscale(1);
+    center("FOUR FILTERS, WRITTEN IN EMBER", 108, 12);
+    center("CLICK TO SKIP", 132, 4);
+}
+
+fn header(title: u8[], preset: u8[]) {
+    color(1); rect(0, 0, 160, 15);
+    spr(0, 3, 1, 0);
+    textscale(2);
+    color(0); cursor(18, 4); text(title);
+    color(14); cursor(17, 3); text(title);
+    textscale(1);
+    if (textw(preset) > 0) {
+        color(2); rect(88, 3, 69, 9);
+        color(12); cursor(90, 5); text("<");
+        cursor(152, 5); text(">");
+        color(7); cursor(123 - textw(preset) / 2, 5); text(preset);
+    } else { color(4); cursor(132, 5); text("1/5"); }
+    color(10); rect(0, 15, 160, 1);
+    color(9); rect(0, 16, 160, 1);
+}
+
+fn footer(sel: i64) {
+    color(1); rect(0, 133, 160, 11);
+    color(3); rect(0, 133, 160, 1);
+    let mut i: i64 = 0;
+    while (i < 4) {
+        let mut x: i64 = 3 + i * 30;
+        if (i == sel) { color(12); rect(x, 135, 28, 8); color(0); } else { color(6); }
+        cursor(x + 4, 136);
+        if (i == 0) { text("CARTS"); }
+        if (i == 1) { text("KNOBS"); }
+        if (i == 2) { text("SCOPE"); }
+        if (i == 3) { text("CODE"); }
+        i += 1;
+    }
+    color(4); cursor(126, 136); text("CPU 3%");
+}
+
+fn help(s: u8[]) {
+    color(2); rect(0, 124, 160, 9);
+    color(13); cursor(4, 126); text(s);
+}
+
+fn card(i: i64, x: i64, y: i64, sel: bool, t: i64) {
+    color(0); rect(x + 1, y + 1, 32, 32);
+    color(sel ? 2 : 1); rect(x, y, 32, 32);
+    if (sel) {
+        color(((t / 8) % 2 == 1) ? 13 : 12); rectb(x - 1, y - 1, 34, 34);
+        color(11); rectb(x, y, 32, 32);
+    } else { color(3); rectb(x, y, 32, 32); }
+    spr(i, x + 4, y + 4, 0);
+}
+
+fn picker(t: i64) {
+    cls(0);
+    sparks(t);
+    header("CINDERBOX", "");
+    card(1, 10, 24, true, t);
+    card(2, 46, 24, false, t);
+    card(3, 82, 24, false, t);
+    card(4, 118, 24, false, t);
+    card(5, 10, 62, false, t);
+    color(4); cursor(48, 70); text("MY SCRIPTS LAND HERE");
+    color(3); cursor(48, 78); text("DROP A .EMBER FILE IN THE");
+    cursor(48, 85); text("FOLDER, OR PRESS +");
+    color(1); rect(6, 100, 148, 21);
+    color(3); rectb(6, 100, 148, 21);
+    color(11); rect(7, 101, 2, 19);
+    center("HOWL", 104, 14);
+    center("SCREAMS WHEN YOU PUSH IT", 112, 12);
+    help("CLICK TO PLAY THROUGH IT, IT FADES IN");
+    footer(0);
+}
+
+fn knob(cx: i64, cy: i64, pos: i64, hot: bool) {   // pos 0..100
+    color(0); circ(cx + 1, cy + 1, 9);
+    color(3); circ(cx, cy, 9);
+    color(hot ? 12 : 5); circb(cx, cy, 9);
+    color(2); circ(cx, cy, 6);
+    // the pointer: eleven positions are enough for a mock
+    let mut dx: i64[11] = [-5, -7, -7, -6, -4, 0, 4, 6, 7, 7, 5];
+    let mut dy: i64[11] = [5, 3, -1, -4, -6, -7, -6, -4, -1, 3, 5];
+    let mut k: i64 = pos / 10;
+    color(hot ? 13 : 7); line(cx, cy, cx + dx[k], cy + dy[k]);
+    let mut i: i64 = 0;
+    while (i <= k) { pset(cx + (dx[i] * 11) / 7, cy + (dy[i] * 11) / 7, 11); i += 1; }
+}
+
+fn label(cx: i64, y: i64, name: u8[], val: u8[], hot: bool) {
+    color(hot ? 12 : 6); cursor(cx - textw(name) / 2, y); text(name);
+    color(14); cursor(cx - textw(val) / 2, y + 7); text(val);
+}
+
+fn curve(x0: i64, y0: i64, w: i64, h: i64, filled: bool) {
+    color(1); rect(x0, y0, w, h);
+    color(2);
+    line(x0, y0 + h / 3, x0 + w - 1, y0 + h / 3);
+    line(x0 + w / 4, y0, x0 + w / 4, y0 + h - 1);
+    line(x0 + w / 2, y0, x0 + w / 2, y0 + h - 1);
+    line(x0 + (w * 3) / 4, y0, x0 + (w * 3) / 4, y0 + h - 1);
+    let mut x: i64 = 0;
+    let mut py: i64 = y0 + h / 3;
+    let mut fc: i64 = (w * 5) / 9;
+    while (x < w) {
+        let mut d: i64 = x - fc;
+        let mut y: i64 = y0 + h / 3;
+        if (d < 0) { y -= 260 / (d * d / 2 + 20); } else { y += (d * 9) / 10 - 260 / (d * d + 20); }
+        if (y > y0 + h - 1) { y = y0 + h - 1; }
+        if (y < y0) { y = y0; }
+        if (filled) { color(8); line(x0 + x, y, x0 + x, y0 + h - 1); }
+        color(12); if (x > 0) { line(x0 + x - 1, py, x0 + x, y); }
+        py = y;
+        x += 1;
+    }
+    color(4); rectb(x0 - 1, y0 - 1, w + 2, h + 2);
+}
+
+fn meter(x: i64, y: i64, h: i64, lv: i64, s: u8[]) {
+    color(1); rect(x, y, 7, h);
+    let mut i: i64 = 0;
+    while (i < h / 3) {
+        let mut on: bool = i * 3 < lv;
+        let mut c: i64 = 11;
+        if (i * 3 > (h * 3) / 5) { c = 12; }
+        if (i * 3 > (h * 9) / 10) { c = 10; }
+        color(on ? c : 2); rect(x + 1, y + h - 3 - i * 3, 5, 2);
+        i += 1;
+    }
+    color(5); cursor(x + 4 - textw(s) / 2, y + h + 2); text(s);
+}
+
+fn seg(x: i64, y: i64, s: u8[], on: bool) -> i64 {
+    let mut w: i64 = textw(s) + 5;
+    color(on ? 11 : 2); rect(x, y, w, 9);
+    color(on ? 0 : 6); cursor(x + 3, y + 2); text(s);
+    return x + w + 1;
+}
+
+fn slider(x: i64, y: i64, w: i64, pos: i64, name: u8[], val: u8[]) {
+    color(6); cursor(x, y); text(name);
+    color(14); cursor(x + w - textw(val), y); text(val);
+    color(2); rect(x, y + 7, w, 3);
+    color(11); rect(x, y + 7, (w * pos) / 100, 3);
+    color(7); rect(x + (w * pos) / 100 - 1, y + 6, 3, 5);
+}
+
+fn page(t: i64) {
+    cls(0);
+    header("HOWL", "VOWEL BASS");
+    curve(4, 20, 128, 38, true);
+    meter(137, 19, 36, 24, "IN");
+    meter(150, 19, 36, 31, "OUT");
+    knob(20, 73, 60, true);   label(20, 85, "CUTOFF", "1.24 KHZ", true);
+    knob(60, 73, 80, false);  label(60, 85, "RESO", "88 %", false);
+    knob(100, 73, 40, false); label(100, 85, "DRIVE", "40 %", false);
+    knob(140, 73, 70, false); label(140, 85, "LEVEL", "0.0 DB", false);
+    let mut x: i64 = 4;
+    x = seg(x, 101, "LOW", true);
+    x = seg(x, 101, "HIGH", false);
+    x = seg(x, 101, "BOTH", false);
+    x = 4;
+    x = seg(x, 112, "CLASSIC", true);
+    x = seg(x, 112, "LATE", false);
+    slider(68, 101, 40, 30, "HP CUT", "80");
+    slider(114, 101, 40, 10, "HP PEAK", "0");
+    color(4); cursor(68, 115); text("THEN");
+    color(2); rect(88, 112, 66, 10); color(4); rectb(88, 112, 66, 10);
+    color(5); cursor(94, 115); text("+ SECOND CART");
+    help("CUTOFF: WHERE THE SOUND GOES DARK");
+    footer(1);
+}
+
+fn scope(t: i64) {
+    cls(0);
+    header("HOWL", "VOWEL BASS");
+    color(1); rect(4, 21, 152, 42);
+    color(2); line(4, 42, 155, 42); line(80, 21, 80, 62);
+    let mut x: i64 = 1;
+    let mut py: i64 = 42;
+    while (x < 152) {
+        let mut p: i64 = (x + t) % 38;
+        let mut y: i64 = 42 - 15 + (p * 30) / 38;
+        if (p < 12) { y -= ((p % 6) - 3) * 3 * (12 - p) / 12; }
+        color(13); line(4 + x - 1, py, 4 + x, y);
+        py = y;
+        x += 1;
+    }
+    color(4); rectb(3, 20, 154, 44);
+    color(6); cursor(7, 23); text("WAVE OUT");
+    curve(4, 71, 152, 34, false);
+    let mut b: i64 = 0;
+    while (b < 38) {
+        let mut h: i64 = 24 - b / 2 + ((b * 7 + t / 3) % 5);
+        if (b > 21) { h -= (b - 21) * 2; }
+        if (h > 0) { color(9); rect(5 + b * 4, 104 - h, 3, h); }
+        b += 1;
+    }
+    color(6); cursor(7, 73); text("SPECTRUM AND CURVE");
+    color(5); cursor(4, 110); text("100");
+    cursor(74, 110); text("1K");
+    cursor(140, 110); text("10K");
+    color(6); cursor(4, 117); text("3% OF REAL TIME AT 48 KHZ");
+    help("THE CURVE IS MEASURED, NOT DRAWN");
+    footer(2);
+}
+
+@entry
+fn init() -> i64 { sprites(); return 1; }
+
+@on_tick
+fn tick() {
+    let mut t: i64 = frame();
+    if (t < 80) { boot(t); }
+    else if (t < 180) { picker(t); }
+    else if (t < 280) { page(t); }
+    else { scope(t); }
+}

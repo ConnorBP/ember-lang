@@ -318,7 +318,8 @@ struct CodeGenCtx {
     // them off the emitted bytes are exactly what they were before. The VST wrapper sets them (AudioJitOptions); they change
     // how code is made, never what it computes: float results stay bit-identical.
     struct AudioCodegen {
-        bool inline_samples = false;  // audio_load_sample / audio_store_sample (+_f64) as inline code instead of a native call
+        bool inline_samples = false;  // audio_load_sample / audio_store_sample (+_f64) as inline code instead of a native call.
+                                     // The inline code trusts the context pointer: leave it off for scripts that run under a ScopedContextGuard
         bool forward = false;         // use the value an instruction just left in x9/v0 (rax/xmm0) instead of reloading its home
         bool operands = false;        // integer operands go straight to the operation: no shuffle through scratch registers
         bool cmp_branch = false;      // a compare that only feeds the block's branch becomes compare + conditional jump

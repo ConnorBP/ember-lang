@@ -1,0 +1,78 @@
+// SPIRE FLIGHT - the input layer. Menus read buttons through here; the left stick also steps menus (past a threshold).
+// Arm-on-release latch: a button counts only after the cart has seen it up (in_disarm() on every mode change), so a press
+// carried over from a menu never fires in the next screen. B (cancel) wins over A on the same tick.
+// Flight reads the D-pad and the left stick through fl_move (flight.ember): the D-pad always, the stick when it is moved.
+
+global g_in_now: i64 = 0;        // bit b set = button b is down (the stick adds LEFT/RIGHT/UP/DOWN bits past 70 of 127)
+global g_in_prev: i64 = 0;
+global g_in_arm: i64 = 0;
+global g_in_pad: i64 = 0;        // the D-pad bits alone (bits 0..3)
+global g_in_hold: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global g_in_sx: i64 = 0;
+global g_in_sy: i64 = 0;
+
+fn in_begin() {
+    let hold: i64[] = g_in_hold[..];
+    let mut now: i64 = 0;
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if (btn(b)) { now |= 1 << b; }
+    }
+    g_in_pad = now & 15;
+    g_in_sx = stick(0, 0);
+    g_in_sy = stick(0, 1);
+    if (g_in_sx < -70) { now |= 1; }
+    if (g_in_sx > 70) { now |= 2; }
+    if (g_in_sy < -70) { now |= 4; }
+    if (g_in_sy > 70) { now |= 8; }
+    for (let mut b: i64 = 0; b < 8; b += 1) {
+        if ((now & (1 << b)) != 0) { hold[b] += 1; } else { hold[b] = 0; }
+    }
+    g_in_prev = g_in_now;
+    g_in_now = now;
+    g_in_arm |= (~now) & 255;
+}
+
+fn in_disarm() {
+    g_in_arm = 0;
+}
+
+fn in_armed(b: i64) -> bool {
+    if (g_fade_t > 0) { return false; }
+    return (g_in_arm & (1 << b)) != 0;
+}
+
+fn in_held(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0;
+}
+
+fn in_press(b: i64) -> bool {
+    return in_armed(b) && (g_in_now & (1 << b)) != 0 && (g_in_prev & (1 << b)) == 0;
+}
+
+fn in_rep(b: i64) -> bool {
+    if (in_press(b)) { return true; }
+    if (!in_held(b)) { return false; }
+    let h: i64 = g_in_hold[b];
+    return h >= REPEAT_FIRST && (h - REPEAT_FIRST) % REPEAT_EVERY == 0;
+}
+
+fn in_cancel() -> bool {
+    return in_press(BTN_B);
+}
+
+fn in_ok() -> bool {
+    if (in_press(BTN_B)) { return false; }
+    return in_press(BTN_A) || in_press(START);
+}
+
+fn in_menu_dy() -> i64 {
+    let u: i64 = in_rep(UP) ? 1 : 0;
+    let d: i64 = in_rep(DOWN) ? 1 : 0;
+    return d - u;
+}
+
+fn in_menu_dx() -> i64 {
+    let l: i64 = in_rep(LEFT) ? 1 : 0;
+    let r: i64 = in_rep(RIGHT) ? 1 : 0;
+    return r - l;
+}

@@ -430,6 +430,7 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
     }
     context.enable_regalloc = jit.regalloc;
     context.audio = jit.codegen;
+    if (untrusted) context.audio.inline_samples = false;
 
     if (!jit.dump_ir_dir.empty()) {
         for (auto& fn : program.funcs) {

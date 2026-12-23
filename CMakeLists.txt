@@ -8,6 +8,11 @@
 # ship here; prism wires the host-side natives (__str_decrypt etc.).
 
 cmake_minimum_required(VERSION 3.16)
+# macOS: the oldest system the filter plugin promises to load on (its Info.plist says 11.0). Must come before project() so every
+# target, including the libraries linked into the plugin, is built for it, not for the SDK of the machine that built it.
+if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
 project(ember VERSION 1.0.0 LANGUAGES CXX)
 # The vendored ed25519 (thirdparty/ed25519) is C99; enable the C language so
 # CMake links it correctly (F2 .em content authentication). ember itself stays C++17.
@@ -1023,6 +1028,15 @@ if(WIN32)
     target_link_libraries(gc_test PRIVATE kernel32)
 endif()
 add_test(NAME gc_core COMMAND gc_test)
+
+# safety_failsafe_test: the RSS failsafe aborts by default; a host of the library can turn it off for good or replace the abort.
+add_executable(safety_failsafe_test examples/safety_failsafe_test.cpp)
+target_include_directories(safety_failsafe_test PRIVATE src)
+target_link_libraries(safety_failsafe_test PRIVATE ember)
+if(WIN32)
+    target_link_libraries(safety_failsafe_test PRIVATE kernel32)
+endif()
+add_test(NAME safety_failsafe COMMAND safety_failsafe_test)
 
 # gc_integration_test - the tracing GC WIRED INTO THE ENGINE: ext_gc host API
 # (alloc/pin/unroot/collect, heap-stays-bounded loop, auto-collect threshold)
@@ -3209,6 +3223,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/tidewatch.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/sunward.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/updraft.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/glasskey_hall.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_wall.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/spire_flight.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
@@ -3539,4 +3556,11 @@ if(EMBER_TEST_EMULATOR)
         # 146 s against a 120 s bound on the CI runner) multiply it by this.
         set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
     endforeach()
+endif()
+
+# ---- the filters as one VST3 plugin (docs/planning/plan_FILTER_PLUGIN.md) ----
+if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
+    add_subdirectory(examples/filter_plugin)
+    # ---- the music generator as a VST3 instrument (docs/planning/plan_MUSIC_PLUGIN.md) ----
+    add_subdirectory(examples/music_plugin)
 endif()

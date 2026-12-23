@@ -1,0 +1,584 @@
+// SPIRE FLIGHT - drawing: the three skies (each with its own parallax layers), the spires and chains, the enemies, the bosses, Romi,
+// the bullets, the HUD and the flight screens. Backgrounds draw with light(-1) so a storm can dim them; everything that can hurt
+// or help, and the HUD, draws at light(100) so nothing goes dark (plan 5.2).
+
+fn rd_hash(i: i64) -> i64 {
+    return ((i * 7919 + 13) * 31337 >> 3) & 255;
+}
+
+// a layer of towers: width tw, scrolled sc pixels, base at y=base, heights hmin..hmin+hvar
+fn rd_towers(sc: i64, tw: i64, base: i64, hmin: i64, hvar: i64, col: i64, edge: i64, win: i64) {
+    let first: i64 = sc / tw;
+    for (let mut k: i64 = 0; k < 160 / tw + 2; k += 1) {
+        let idx: i64 = first + k;
+        let x: i64 = idx * tw - sc;
+        let h: i64 = hmin + (rd_hash(idx) % (hvar + 1));
+        color(col);
+        rect(x, base - h, tw - 1, h);
+        color(edge);
+        rect(x, base - h, 1, h);
+        rect(x + tw - 2, base - h, 1, 1);
+        // a peaked cap on every other tower
+        if ((rd_hash(idx + 5) & 1) == 0) {
+            color(col);
+            rect(x + 2, base - h - 3, tw - 5, 3);
+            rect(x + 4, base - h - 6, tw - 9, 3);
+        }
+        if (win != 0 && (rd_hash(idx + 9) & 3) != 0) {
+            color(win);
+            rect(x + tw / 2 - 1, base - h + 5, 2, 3);
+        }
+    }
+}
+
+fn rd_cloud(x: i64, y: i64, w: i64, col: i64) {
+    color(col);
+    rect(x, y, w, 3);
+    rect(x + 3, y - 2, w - 7, 2);
+    rect(x + 6, y + 3, w - 12, 2);
+}
+
+fn rd_sky(stage: i64) {
+    let sc: i64 = g_scroll;
+    light(-1);
+    if (stage == 0) {
+        backlight(100);
+        cls(NIGHT);
+        for (let mut i: i64 = 0; i < 28; i += 1) {
+            let x: i64 = ((i * 53 + 17) % 200 - sc / 4) % 200;
+            let xx: i64 = x < 0 ? x + 200 : x;
+            if (xx < 160) {
+                color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+                rect(xx, AREA_TOP + (i * 29 + 5) % 70, 1, 1);
+            }
+        }
+        // the moon: a crescent
+        color(FROST);
+        circ(124, 30, 11);
+        color(MIST);
+        circ(121, 27, 3);
+        circ(128, 34, 2);
+        color(NIGHT);
+        circ(131, 25, 8);
+        // clouds at a quarter speed
+        for (let mut i: i64 = 0; i < 4; i += 1) {
+            let cx: i64 = ((i * 71 + 20) - sc / 4) % 280;
+            rd_cloud((cx < -50 ? cx + 280 : cx) - 20, 40 + (i * 23) % 50, 38, DUSK);
+        }
+        rd_towers(sc / 2, 18, 144, 40, 34, DUSK, SLATE, 0);
+        rd_towers(sc * 3 / 4, 24, 150, 22, 24, SLATE, STEEL, GLOW);
+    } else if (stage == 1) {
+        backlight(100);
+        cls(DUSK);
+        color(CINDER);
+        rect(0, 36, 160, 100);
+        color(EMBER);
+        rect(0, 62, 160, 74);
+        color(FLAME);
+        rect(0, 92, 160, 44);
+        color(BLAZE);
+        rect(0, 112, 160, 24);
+        // a low sun behind the spires
+        color(AMBER);
+        circ(100, 112, 22);
+        color(GLOW);
+        circ(100, 112, 14);
+        // lanterns drifting up (cosmetic)
+        for (let mut i: i64 = 0; i < 14; i += 1) {
+            let lx: i64 = ((i * 37 + 11) - sc / 3) % 180;
+            let lxx: i64 = lx < 0 ? lx + 180 : lx;
+            let ly: i64 = AREA_TOP + 120 - ((i * 53 + sc / 5) % 110);
+            color(CINDER);
+            rect(lxx - 1, ly - 2, 4, 5);
+            color(GLOW);
+            rect(lxx, ly - 1, 2, 3);
+        }
+        rd_towers(sc / 2, 22, 144, 36, 40, CINDER, EMBER, 0);
+        rd_towers(sc * 3 / 4, 26, 150, 20, 26, VOID, CINDER, GLOW);
+    } else {
+        backlight(g_bl < 100 ? g_bl : 100);
+        cls(g_flash > 2 ? MIST : NIGHT);
+        if (g_flash <= 2) {
+            for (let mut i: i64 = 0; i < 5; i += 1) {
+                let cx: i64 = ((i * 67 + 10) - sc / 3) % 260;
+                rd_cloud((cx < -50 ? cx + 260 : cx) - 20, AREA_TOP + 4 + (i * 17) % 30, 54, DUSK);
+            }
+            rd_towers(sc / 2, 20, 144, 44, 36, DUSK, SLATE, 0);
+            rd_towers(sc * 3 / 4, 24, 150, 24, 26, SLATE, STEEL, AMBER);
+        }
+    }
+}
+
+// rain, drawn over everything but the HUD in the storm
+fn rd_rain() {
+    light(100);
+    color(FOG);
+    for (let mut i: i64 = 0; i < 36; i += 1) {
+        let x: i64 = (i * 37 + g_scroll * 3) % 175 - 5;
+        let y: i64 = AREA_TOP + (i * 29 + g_scroll * 6) % 134;
+        line(x, y, x - 2, y + 4);
+    }
+}
+
+fn rd_hazards() {
+    light(100);
+    for (let mut i: i64 = 0; i < NH; i += 1) {
+        let k: i64 = g_hk[i];
+        if (k == 0) { continue; }
+        let x: i64 = g_hx[i] / FP;
+        let y: i64 = g_hy[i];
+        let w: i64 = g_hw[i];
+        let h: i64 = g_hh[i];
+        if (k == HZ_WALL) {
+            if (y == AREA_TOP) {
+                // a chain: links down from the top
+                for (let mut r: i64 = 0; r < h; r += 3) {
+                    color(((r / 3) & 1) == 0 ? STEEL : MIST);
+                    rect(x, y + r, w, 2);
+                    color(VOID);
+                    rect(x, y + r + 2, w, 1);
+                }
+            } else {
+                color(VOID);
+                rect(x - 1, y - 1, w + 2, h + 2);
+                color(STEEL);
+                rect(x, y, w, h);
+                color(MIST);
+                rect(x, y, 1, h);
+                rect(x, y, w, 2);
+                color(SLATE);
+                rect(x + w - 3, y + 2, 3, h - 2);
+                color(VOID);
+                for (let mut r: i64 = 8; r < h - 4; r += 9) { rect(x + w / 2 - 1, y + r, 2, 4); }
+            }
+        } else if (k == HZ_BEAM) {
+            let t: i64 = g_ht[i];
+            if (t < 60) {
+                // the warning: a thin line, a blinking frame closing in
+                color(((t / 4) & 1) == 0 ? FLAME : MIST);
+                rect(x + w / 2, y, 1, h);
+                if (t > 20) { rectb(x, y, w, h); }
+                color(AMBER);
+                rect(x + w / 2 - 1, y + 2, 3, 3);
+            } else {
+                color(SPARK);
+                rect(x, y, w, h);
+                color(GLOW);
+                rect(x - 1, y, 1, h);
+                rect(x + w, y, 1, h);
+                color(FROST);
+                rect(x + w / 2 - 1, y, 2, h);
+            }
+        } else {
+            // a gust lane: streaks sliding left, in the lane's band only
+            color(MIST);
+            for (let mut s: i64 = 0; s < 7; s += 1) {
+                let sx: i64 = 160 - (g_scroll * 3 + s * 31 + i * 17) % 190;
+                let sy: i64 = y + (s * 13 + i * 7) % h;
+                rect(sx, sy, 8 + (s & 3) * 2, 1);
+            }
+        }
+    }
+}
+
+fn rd_enemy(i: i64) {
+    let k: i64 = g_ek[i];
+    let x: i64 = g_ex[i] / FP;
+    let y: i64 = g_ey[i] / FP;
+    let fr: i64 = (g_et[i] / 8) & 1;
+    let mut id: i64 = 0;
+    let mut w: i64 = 10;
+    let mut h: i64 = 8;
+    if (k == EK_KITE) { id = S_KITE + fr; w = 10; h = 8; }
+    else if (k == EK_DUST) { id = S_DUST + fr; w = 10; h = 8; }
+    else if (k == EK_SPOUT) { id = S_SPOUT; w = 11; h = 10; }
+    else if (k == EK_POD) { id = S_POD + fr; w = 10; h = 10; }
+    else if (k == EK_BELL) { id = S_BELL + fr; w = 8; h = 7; }
+    else if (k == EK_CHAIN) { id = S_CHAIN + fr; w = 8; h = 8; }
+    else if (k == EK_CLOUD) { id = S_CLOUD + fr; w = 16; h = 8; }
+    else if (k == EK_THIM) { id = S_THIM + fr; w = 9; h = 8; }
+    else if (k == EK_LAMP) { id = S_LAMP; w = 8; h = 10; }
+    else { id = S_GILT + fr; w = 9; h = 8; }
+    if (k == EK_CHAIN) {
+        // the lamp's chain is drawn by the hazard; a lit core pulses
+        color(((g_et[i] / 6) & 1) == 0 ? GLOW : AMBER);
+    }
+    if (g_ef[i] > 0) {
+        for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); }
+    }
+    spr(id, x - w / 2, y - h / 2, 0);
+    palreset();
+}
+
+fn rd_enemies() {
+    light(100);
+    for (let mut i: i64 = 0; i < NE; i += 1) {
+        if (g_ek[i] != 0) { rd_enemy(i); }
+    }
+}
+
+fn rd_pickups() {
+    light(100);
+    for (let mut i: i64 = 0; i < NK; i += 1) {
+        if (g_kt[i] <= 0) { continue; }
+        let x: i64 = g_kx[i] / FP;
+        let y: i64 = g_ky[i] / FP;
+        color(VOID);
+        circ(x, y, 7);
+        color(((g_kt[i] / 8) & 1) == 0 ? GLOW : AMBER);
+        circb(x, y, 7);
+        spr(S_PK + g_kk[i] - 1, x - 4, y - 4, 0);
+    }
+}
+
+fn rd_bullets() {
+    light(100);
+    let bs: i64[] = g_bs[..];
+    let bx: i64[] = g_bx[..];
+    let by: i64[] = g_by[..];
+    let bk: i64[] = g_bk[..];
+    let bt: i64[] = g_bt[..];
+    let n: i64 = g_bn;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let s: i64 = bs[i];
+        let x: i64 = bx[i] / FP;
+        let y: i64 = by[i] / FP;
+        if (s == 1) {
+            // a telegraph: an outline, harmless
+            color(((bt[i] / 3) & 1) == 0 ? MIST : FLAME);
+            rectb(x - 2, y - 2, 5, 5);
+        } else if (bk[i] == 2) {
+            color(VOID);
+            circ(x, y, 4);
+            color(BLAZE);
+            circ(x, y, 3);
+            color(GLOW);
+            circ(x, y, 1);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        } else {
+            color(VOID);
+            rect(x - 2, y - 2, 5, 5);
+            color(FLAME);
+            rect(x - 1, y - 1, 3, 3);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        }
+    }
+}
+
+fn rd_bolts() {
+    light(100);
+    let rl: i64[] = g_rl[..];
+    let rx: i64[] = g_rx[..];
+    let ry: i64[] = g_ry[..];
+    let rk: i64[] = g_rk[..];
+    for (let mut i: i64 = 0; i < NR; i += 1) {
+        if (rl[i] == 0) { continue; }
+        let x: i64 = rx[i] / FP;
+        let y: i64 = ry[i] / FP;
+        if (rk[i] == 2) {
+            color(MIST);
+            rect(x - 9, y - 1, 18, 3);
+            color(SPARK);
+            rect(x - 7, y, 14, 1);
+        } else {
+            color(AMBER);
+            rect(x - 2, y, 5, 1);
+            color(GLOW);
+            rect(x - 1, y - 1, 3, 3);
+            color(SPARK);
+            rect(x, y, 1, 1);
+        }
+    }
+}
+
+fn rd_particles() {
+    light(100);
+    let ql: i64[] = g_ql[..];
+    let qx: i64[] = g_qx[..];
+    let qy: i64[] = g_qy[..];
+    let qc: i64[] = g_qc[..];
+    for (let mut i: i64 = 0; i < NQ; i += 1) {
+        if (ql[i] <= 0) { continue; }
+        color(qc[i]);
+        rect(qx[i] / FP, qy[i] / FP, ql[i] > 6 ? 2 : 1, ql[i] > 6 ? 2 : 1);
+    }
+}
+
+fn rd_romi() {
+    light(100);
+    let x: i64 = g_px / FP;
+    let y: i64 = g_py / FP;
+    // fireflies trail behind
+    for (let mut f: i64 = 0; f < g_pfly; f += 1) {
+        let n: i64 = (g_trn - 10 - f * 10) & 31;
+        spr(S_FIRE + ((g_t / 6) & 1), g_trx[n] / FP + 2 - 3, g_try[n] / FP - 3 + (f == 0 ? -4 : 5), 0);
+    }
+    let blink: bool = g_pinv > 0 && g_pbt == 0 && ((g_pinv / 3) & 1) == 0;
+    if (g_fs == FS_LOST) { return; }
+    if (!blink) {
+        let fr: i64 = g_pface == 1 ? 7 : (((g_t / 4) & 3) == 0 ? 0 : (((g_t / 4) & 3) == 2 ? 1 : 2));
+        spr(g_pinv > 60 && g_pbt == 0 ? 11 : fr, x - 6, y - 6, 0);
+    }
+    if (g_pbt > 0) {
+        let r: i64 = (BLOOM_T - g_pbt) * 3;
+        color(GLOW);
+        circb(x, y, r);
+        color(SPARK);
+        circb(x, y, r > 6 ? r - 6 : 0);
+    }
+    // the hitbox is always shown: a pulsing pixel pair at the heart
+    color(((g_t / 8) & 1) == 0 ? SPARK : GLOW);
+    rect(x - 1, y - 1, 2, 2);
+}
+
+// ---- bosses (drawn from primitives; hp bar and flash) ----
+fn rd_boss_flash() {
+    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+}
+
+fn rd_weathercock(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    // the pole and the crossed arms of the vane (they spin)
+    color(VOID); rect(x - 2, y - 17, 5, 36);
+    color(STEEL); rect(x - 1, y - 16, 3, 34);
+    let a: i64 = (t / 3) & 31;
+    color(MIST);
+    line(x + DIRX[a] / 12, y + 14 + DIRY[a] / 40, x - DIRX[a] / 12, y + 14 - DIRY[a] / 40);
+    line(x + DIRX[(a + 8) & 31] / 12, y + 14 + DIRY[(a + 8) & 31] / 40, x - DIRX[(a + 8) & 31] / 12, y + 14 - DIRY[(a + 8) & 31] / 40);
+    // the bird: tail fan, body, wing, head, comb, beak
+    rd_boss_flash();
+    color(VOID); circ(x - 1, y + 1, 11);
+    color(EMBER); circ(x - 1, y + 1, 10);
+    color(FLAME); circ(x - 2, y, 7);
+    color(BLAZE); circ(x - 3, y - 1, 3);
+    let wf: i64 = ((t / 6) & 1) == 0 ? -3 : 3;
+    color(AMBER); line(x + 4, y - 3, x + 14, y - 7 + wf); line(x + 4, y, x + 16, y - 2 + wf); line(x + 4, y + 3, x + 15, y + 3 + wf);
+    color(GLOW); line(x + 6, y - 2, x + 15, y - 5 + wf);
+    color(VOID); circ(x - 11, y - 8, 6);
+    color(FLAME); circ(x - 11, y - 8, 5);
+    color(AMBER); rect(x - 16, y - 9, 5, 2); rect(x - 17, y - 8, 2, 2);
+    color(SPARK); rect(x - 12, y - 10, 2, 2);
+    color(VOID); rect(x - 12, y - 10, 1, 1);
+    color(EMBER); rect(x - 13, y - 15, 2, 3); rect(x - 10, y - 16, 2, 4); rect(x - 7, y - 15, 2, 3);
+    palreset();
+}
+
+fn rd_kitebinder(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a hooded figure with a cloak of folded paper
+    color(VOID); rect(x - 10, y - 6, 22, 24);
+    color(CINDER); rect(x - 9, y - 5, 20, 22);
+    color(EMBER); rect(x - 7, y + 2, 16, 14);
+    color(FLAME); rect(x - 5, y + 7, 12, 8);
+    color(VOID); circ(x, y - 11, 8);
+    color(CINDER); circ(x, y - 11, 7);
+    color(AMBER); rect(x - 4, y - 12, 9, 4);
+    color(VOID); rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    color(SPARK); rect(x - 2, y - 11, 1, 1); rect(x + 2, y - 11, 1, 1);
+    // three kites on strings, circling
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let a: i64 = (t / 4 + k * 11) & 31;
+        let kx: i64 = x + DIRX[a] / 7;
+        let ky: i64 = y - 6 + DIRY[a] / 9;
+        color(MIST);
+        line(x, y - 2, kx, ky);
+        color(VOID); rect(kx - 5, ky - 5, 11, 11);
+        color(k == 1 ? GLOW : (k == 2 ? BLAZE : AMBER));
+        line(kx, ky - 5, kx + 5, ky); line(kx + 5, ky, kx, ky + 5); line(kx, ky + 5, kx - 5, ky); line(kx - 5, ky, kx, ky - 5);
+        rect(kx - 2, ky - 2, 5, 5);
+        color(EMBER);
+        rect(kx, ky - 1, 1, 3);
+        rect(kx - 1, ky, 3, 1);
+    }
+    palreset();
+}
+
+fn rd_lamplighter(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a tall grey figure: robe, hood, a snuffer on a long pole
+    color(VOID); rect(x - 9, y - 4, 20, 26);
+    color(STEEL); rect(x - 8, y - 3, 18, 24);
+    color(SLATE); rect(x - 6, y + 4, 14, 17);
+    color(DUSK); rect(x - 6, y + 17, 14, 4);
+    color(VOID); circ(x + 1, y - 10, 8);
+    color(FOG); circ(x + 1, y - 10, 7);
+    color(STEEL); circ(x + 1, y - 10, 5);
+    color(VOID); rect(x - 3, y - 12, 7, 5);
+    color(g_bo_ph == 1 ? AMBER : MIST);
+    rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    let sw: i64 = SIN64[(t / 2) & 63] / 40;
+    color(VOID); line(x - 6, y + 4, x - 32, y - 14 + sw); line(x - 6, y + 5, x - 32, y - 13 + sw);
+    color(MIST); line(x - 6, y + 3, x - 32, y - 15 + sw);
+    // the snuffer: a cone at the pole's tip
+    color(VOID); rect(x - 38, y - 22 + sw, 9, 9);
+    color(FOG); rect(x - 37, y - 21 + sw, 7, 7);
+    color(MIST); rect(x - 37, y - 21 + sw, 7, 2);
+    palreset();
+}
+
+fn rd_boss() {
+    if (!g_bo_on) { return; }
+    light(100);
+    let x: i64 = g_bo_x / FP;
+    let y: i64 = g_bo_y / FP;
+    if (g_bo_st == 2 && ((g_bo_dead_t / 2) & 1) == 0) { return; }
+    if (g_bo_id == 0) { rd_weathercock(x, y); }
+    else if (g_bo_id == 1) { rd_kitebinder(x, y); }
+    else { rd_lamplighter(x, y); }
+}
+
+// ---- the HUD ----
+fn rd_text_score(x: i64, y: i64, v: i64) {
+    color(FROST);
+    cursor(x, y);
+    numz(v, 6);
+}
+
+fn rd_hud() {
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, AREA_TOP);
+    color(DUSK);
+    rect(0, AREA_TOP - 1, 160, 1);
+    rd_text_score(2, 2, g_score);
+    // lives: Romi's hearts; blooms: stars
+    for (let mut i: i64 = 0; i < g_plives; i += 1) { spr(14, 34 + i * 8, 1, 0); }
+    for (let mut i: i64 = 0; i < g_pbloom; i += 1) { spr(S_PK + 4, 76 + i * 8, 1, 0); }
+    // the weapon: its pictograph and level pips; fireflies
+    spr(S_PK + g_pwep, 120, 1, 0);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(i < g_plvl ? GLOW : SLATE);
+        rect(130 + i * 3, 3, 2, 4);
+    }
+    for (let mut i: i64 = 0; i < g_pfly; i += 1) { color(GLOW); rect(142 + i * 4, 4, 2, 2); color(AMBER); rect(142 + i * 4, 6, 2, 1); }
+    // the goal bar: the stage's progress to its boss, then the boss's strength
+    if (g_bo_on) {
+        color(SLATE);
+        rect(0, AREA_TOP - 3, 160, 2);
+        color(g_bo_fl > 0 ? SPARK : FLAME);
+        rect(0, AREA_TOP - 3, g_bo_hp * 160 / g_bo_max, 2);
+    } else {
+        color(SLATE);
+        rect(0, AREA_TOP - 2, 160, 1);
+        color(g_cp >= 1 ? AMBER : GLOW);
+        let mut w: i64 = g_st_t * 160 / STAGE_LEN;
+        if (w > 160) { w = 160; }
+        rect(0, AREA_TOP - 2, w, 1);
+        color(FROST);
+        rect(79, AREA_TOP - 3, 1, 3);
+    }
+}
+
+fn rd_banner(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    color(VOID);
+    rect(ui_cx(w) - 3, y - 2, w + 6, 9);
+    ui_text_c(s, y, col);
+}
+
+fn rd_note() {
+    if (g_note_t <= 0 || g_fs != FS_PLAY) { return; }
+    light(100);
+    if (g_note == 1) { rd_banner("CHECKPOINT", 24, GLOW); }
+    else if (g_note == 10) {
+        if (g_bo_id == 0) { rd_banner("THE WEATHERCOCK", 24, FLAME); }
+        else if (g_bo_id == 1) { rd_banner("THE KITEBINDER", 24, FLAME); }
+        else { rd_banner("THE GREY LAMPLIGHTER", 24, FLAME); }
+    } else if (g_note == 11) {
+        if (g_bo_id == 0) { rd_banner("THE VANE SPINS FASTER", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE KITES RISE", 24, AMBER); }
+        else { rd_banner("THE LAMPS GO OUT", 24, AMBER); }
+    } else if (g_note == 12) {
+        if (g_bo_id == 0) { rd_banner("THE WIND TURNS", 24, AMBER); }
+        else if (g_bo_id == 1) { rd_banner("THE STRINGS TIGHTEN", 24, AMBER); }
+        else { rd_banner("THE LAST STAND", 24, AMBER); }
+    }
+}
+
+fn rd_stage_name(stage: i64, y: i64, col: i64) {
+    if (stage == 0) { ui_text_c("MOONRISE BATTLEMENTS", y, col); }
+    else if (stage == 1) { ui_text_c("LANTERN SPIRES", y, col); }
+    else { ui_text_c("STORM CROWN", y, col); }
+}
+
+fn rd_stage_goal(stage: i64, y: i64) {
+    if (stage == 0) { ui_text_c("GOAL: BREAK THE WEATHERCOCK", y, FROST); ui_text_c("ON THE TALLEST SPIRE", y + 8, FOG); }
+    else if (stage == 1) { ui_text_c("GOAL: CATCH THE KITEBINDER", y, FROST); ui_text_c("BEFORE ITS STRINGS CATCH YOU", y + 8, FOG); }
+    else { ui_text_c("GOAL: SNUFF THE GREY LAMPLIGHTER", y, FROST); ui_text_c("AND LIGHT THE LAST SPIRE", y + 8, FOG); }
+}
+
+fn rd_cp_name(cp: i64, y: i64, col: i64) {
+    if (cp == 0) { ui_text_c("THE START", y, col); }
+    else if (cp == 1) { ui_text_c("THE MIDWAY CHECKPOINT", y, col); }
+    else { ui_text_c("THE BOSS DOOR", y, col); }
+}
+
+fn rd_overlay() {
+    light(100);
+    if (g_fs == FS_CARD) {
+        ui_panel(10, 40, 140, 62, SLATE);
+        ui_text_shadow_c("STAGE", 46, AMBER, VOID);
+        color(GLOW);
+        cursor(ui_cx(4) + 22, 46);
+        num(g_stage + 1);
+        rd_stage_name(g_stage, 58, GLOW);
+        rd_stage_goal(g_stage, 72);
+        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
+    } else if (g_fs == FS_WARN) {
+        if (((g_fs_t / 10) & 1) == 0) {
+            color(VOID);
+            rect(30, 56, 100, 28);
+            color(FLAME);
+            rectb(30, 56, 100, 28);
+            ui_text_c("WARNING", 60, FLAME);
+        }
+        if (g_stage == 0) { ui_text_c("THE WEATHERCOCK TURNS", 72, AMBER); }
+        else if (g_stage == 1) { ui_text_c("THE KITEBINDER DRAWS NEAR", 72, AMBER); }
+        else { ui_text_c("THE GREY LAMPLIGHTER", 72, AMBER); }
+    } else if (g_fs == FS_PAUSE) {
+        ui_panel(30, 44, 100, 56, SLATE);
+        ui_text_c("PAUSED", 48, GLOW);
+        ui_menu_row("RESUME", 62, g_row == 0);
+        ui_menu_row("RESTART CHECKPOINT", 72, g_row == 1);
+        ui_menu_row("LEAVE THE STAGE", 82, g_row == 2);
+    } else if (g_fs == FS_LOST) {
+        if (g_fs_t > 20) {
+            ui_panel(14, 38, 132, 70, EMBER);
+            ui_text_c(g_over_reason == 1 ? "THE BOSS FLEW OFF" : "OUT OF LIVES", 44, FLAME);
+            ui_text_c("TRY AGAIN FROM", 56, FOG);
+            rd_cp_name(g_cp, 64, GLOW);
+            if (g_fs_t > 50) {
+                ui_text_c("A: CONTINUE", 82, FROST);
+                ui_text_c("B: STAGE SELECT", 92, FOG);
+            }
+        }
+    } else if (g_fs == FS_CLEAR) {
+        if (g_fs_t > 20) {
+            ui_text_shadow_c("STAGE CLEAR", 62, GLOW, VOID);
+        }
+    }
+}
+
+fn rd_frame() {
+    let sx: i64 = 0;
+    let sy: i64 = 0;
+    rd_sky(g_stage);
+    if (g_shake > 0 && sv_field(SAV_OPTIONS, 5, 1) == 0) { camera((g_t & 1) == 0 ? 1 : -1, (g_t & 2) == 0 ? 1 : -1); } else { camera(0, 0); }
+    rd_hazards();
+    rd_pickups();
+    rd_enemies();
+    rd_boss();
+    rd_bolts();
+    rd_romi();
+    rd_bullets();
+    rd_particles();
+    camera(0, 0);
+    if (g_stage == 2) { rd_rain(); }
+    rd_hud();
+    rd_note();
+    rd_overlay();
+}
