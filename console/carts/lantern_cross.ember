@@ -2145,8 +2145,8 @@ fn lb_screen() -> bool {
 
 fn draw_board_hints(y: i64) {
     if (!lb_screen()) { return; }
-    lb_ui_draw_hint(y);
     light(100);
+    lb_ui_draw_hint(y);
     color(11);
     let mw: i64 = textw("B: UNMUTE");
     cursor((SCREEN_W - mw) / 2, y + 12);

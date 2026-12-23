@@ -2430,7 +2430,9 @@ fn draw_overlay_game_over() {
 
     draw_centered_text(102, lb_available() != 0 ? "A:RETRY  B:TITLE" : "A:RETRY  SEL:TITLE", C_MINT);
     light(-1);
+    light(100);
     lb_ui_draw_hint(115);
+    light(-1);
 }
 
 // ---- Lifecycle Entry Points ----

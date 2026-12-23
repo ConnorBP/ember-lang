@@ -2517,8 +2517,8 @@ fn draw_overlay_end(win: bool) {
     }
     light(-1);
     if (lb_available() != 0) {
-        lb_ui_draw_hint(108);
         light(100);
+        lb_ui_draw_hint(108);
         color(C_MIST);
         cursor((SCREEN_W - textw("B: MUSIC")) / 2, 121);
         text(g_music_muted != 0 ? "B: MUSIC OFF" : "B: MUSIC ON");
