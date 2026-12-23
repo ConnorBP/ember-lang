@@ -3113,4 +3113,4 @@ Romi's Castle (`feat/romis-castle-2b`, cart `romis_castle`, 19th pre-loaded cart
 - [ ] Bridge remnants in D2.
 - [ ] The Crown Gate's upper area.
 - [ ] The R1 moon over the corbel.
-- [ ] Repair `console/tests/romis_castle_keys_test.cjs` (it traps on `hub_draw_note_done` and has a stale message expectation) and add it to the gate and the CI lists; several hub test parts (a, b, c, f, h, i) were found failing on the branch head itself, see the integration note below.
+- [ ] Repair `console/tests/romis_castle_keys_test.cjs` (it traps on `hub_draw_note_done` and has a stale message expectation) and add it to the gate and the CI lists; these Castle test parts fail on the branch head 22fc0f74 itself (found when joining; not caused by the merge): hub a, b, c, f, h, i, m, n; edges a, b, c, d, foes, glide; stone c, d; door; keys. They are not in the gate; mend them or retire them, and add the keys test to the gate and CI lists.
