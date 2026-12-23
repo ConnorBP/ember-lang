@@ -150,7 +150,7 @@ section('the build-input hash sees the committed bundles, not the part files', (
   const root = path.join(scratch, 'hashrepo');
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
   put('src/a.cpp', 'int a;\n'); put('thirdparty/ed25519/e.c', 'int e;\n'); put('extensions/math/m.cpp', 'int m;\n'); put('CMakeLists.txt', '# cmake\n');
-  put('console/core/x.cpp', 'int x;\n'); put('console/embed_carts.cmake', '# embed\n');
+  put('console/core/x.cpp', 'int x;\n'); put('console/kern/k.hpp', '// kern\n'); put('console/embed_carts.cmake', '# embed\n');
   put('tools/build_console_web.sh', '#\n'); put('tools/console_inputs_hash.sh', fs.readFileSync(HASH, 'utf8'));
   put('console/carts/hello.ember', 'fn h() {}\n'); put('console/carts/game.ember', BUNDLE);
   for (const f of Object.keys(CART)) put('console/carts/game/' + f, CART[f]);

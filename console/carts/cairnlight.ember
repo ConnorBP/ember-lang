@@ -7597,7 +7597,7 @@ fn land(x: f32, y: f32) -> i64 {
             if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) {
                 // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
-                // the day tour held 58 frames a second on average (29 of 55 seconds under 59) against 60.4 (1 under 59); the cause was not found
+                // the day tour held 57.5 frames a second on average (29 of 48 seconds under 59) against 60.4 (1 under 59); the cause was not found
                 if (GL_SUN_EXACT == 1) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
                 else { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dth * 2.0 / 1.5, 8, 2.0); }
             }
