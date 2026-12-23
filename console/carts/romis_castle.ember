@@ -4345,7 +4345,7 @@ const HUB_ENTS_D: i64[65] = [
     17, EK_LANTERN, 15, 13, 0,          // save lantern 4, under the east planks
     17, EK_MOTE, 14, 3, 10,             // mote 10 in the bell turret, behind the veil
     17, EK_MOTH, 4, 4, 0,               // two Mothlings drift over the stair
-    17, EK_MOTH, 14, 6, 0,
+    17, EK_MOTH, 6, 7, 0,               // west face of the spire, over 64 px from the lantern
     18, EK_SHRINE, 2, 4, 3,             // the HOVER shrine, on the high run's west end
     18, EK_MOTH, 15, 8, 0,
     18, EK_SPOUT, 7, 3, 0,              // gutter spouts: over the high run, the middle run, the low run
@@ -4388,6 +4388,7 @@ global g_hd_rx: i64[2] = [0, 0];
 global g_hd_ry: i64[2] = [0, 0];
 global g_hd_rg: i64[2] = [0, 0];
 global g_hd_vent: i64 = 0;       // D2: 1 riding the vent, 2 the vent's hint was shown
+global g_hd_lamp: i64 = 0;       // the 'hover in a lamp' toast was shown since the bell woke
 global g_hd_hint: i64 = 0;       // the room's hint was shown (a rope hint in the Belfry, the glide hint on the bridgehead)
 
 fn hd_abs(v: i64) -> i64 { return v < 0 ? -v : v; }
@@ -4415,7 +4416,7 @@ fn hd_bell_x() -> i64 {
 }
 
 fn hub_d_enter(r: i64) {
-    g_hd_t = 0; g_hd_stun = 0; g_hd_hits = 0; g_hd_cracks = 0; g_hd_dh = 0; g_hd_flash = 0; g_hd_vent = 0; g_hd_hint = 0;
+    g_hd_t = 0; g_hd_stun = 0; g_hd_hits = 0; g_hd_cracks = 0; g_hd_dh = 0; g_hd_flash = 0; g_hd_vent = 0; g_hd_hint = 0; g_hd_lamp = 0;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
     g_hd_st = 0;
@@ -4452,6 +4453,7 @@ fn hd_vent_tick() {
 // ---- R3: Bellmaw ----
 fn hd_belfry_tick() {
     g_hd_t += 1;
+    if (g_hd_st == 1 && g_hd_lamp == 0 && g_hub_msg_t == 0) { g_hd_lamp = 1; hub_msg(34); }
     if (g_hd_st == 0 && g_hd_hint == 0 && g_hub_ground && g_hub_msg_t == 0 && hub_ability(AB_HOVER) && hd_abs(hub_px() + 3 - BM_ROPE) <= 12) { g_hd_hint = 1; hub_msg(32); }
     if (g_hd_flash > 0) { g_hd_flash -= 1; }
     if (g_hd_st == 1) { hd_awake_tick(); }
@@ -4619,6 +4621,7 @@ fn hub_d_toast(m: i64) {
     else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
     else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
     else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
+    else if (m == 34) { ui_text_band("HOVER IN A LAMP", 5, GLOW); }
     else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
     else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
     else if (m == 36) { ui_text_band("HOLD A: RIDE", 5, GLOW); }
@@ -4700,8 +4703,10 @@ fn hd_draw_sockets() {
         color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
         rect(sx - 3, sy - 4, 6, 7);
         if (g_hd_st == 1) {
-            color(p > 0 ? GLOW : DUSK);
-            pset(sx - 8, sy - 8, FOG); pset(sx + 7, sy - 8, FOG); pset(sx - 8, sy + 7, FOG); pset(sx + 7, sy + 7, FOG);
+            // the 16x16 zone as a pulsing frame: a target to hover in
+            color(p > 0 ? SPARK : ((g_hd_t >> 3) & 1) == 0 ? GLOW : FLAME);
+            rect(sx - 8, sy - 8, 5, 1); rect(sx + 3, sy - 8, 5, 1); rect(sx - 8, sy + 7, 5, 1); rect(sx + 3, sy + 7, 5, 1);
+            rect(sx - 8, sy - 8, 1, 5); rect(sx + 7, sy - 8, 1, 5); rect(sx - 8, sy + 3, 1, 5); rect(sx + 7, sy + 3, 1, 5);
             rect(sx - 6, sy + 6, p * 12 / SOCK_T, 1);
         }
     }
