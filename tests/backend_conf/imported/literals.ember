@@ -1,0 +1,48 @@
+// String literals (plan_WASM_BACKEND.md 12.4): used where they lie, and copied to the frame in a function that may write through a byte
+// slice. A write into one must not show in the next use.
+// conf-case: read_only
+// conf-case: write_then_read
+// conf-case: write_twice
+// conf-case: write_by_callee
+// conf-case: to_native_that_writes
+// conf-case: two_literals
+fn first(s: u8[]) -> i64 { return (s[0] as i64) * 256 + (s[s.len - 1] as i64); }
+fn clobber(s: u8[]) -> i64 { s[0] = 90; return s[0] as i64; }
+fn read_only() -> i64 { return first("abc") * 1000 + first("xyzzy") + t_sum("sum these bytes"); }
+fn write_then_read() -> i64 {
+    let mut s: u8[] = "hello";
+    let before: i64 = s[0] as i64;
+    s[0] = 72;
+    return before * 1000 + (s[0] as i64) + s.len;
+}
+fn write_twice() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i = i + 1) {
+        let mut s: u8[] = "abcdef";
+        t = t * 131 + (s[1] as i64);
+        s[1] = (33 + i) as u8;
+        t = t * 131 + (s[1] as i64);
+    }
+    return t;
+}
+fn write_by_callee() -> i64 {
+    let a: i64 = clobber("lit");
+    let b: i64 = first("lit");
+    return a * 1000 + b;
+}
+fn to_native_that_writes() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let s: u8[] = "0123456789";
+        t = t * 1009 + t_sum(s);
+        t_fill(s, 65 + i);
+        t = t * 1009 + t_sum(s);
+    }
+    return t;
+}
+fn two_literals() -> i64 {
+    let a: u8[] = "first";
+    let b: u8[] = "second one";
+    return t_sum(a) * 100 + t_sum(b) + a.len * 7 + b.len;
+}
+fn main() -> i64 { return read_only(); }

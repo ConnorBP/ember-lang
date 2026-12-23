@@ -362,6 +362,8 @@ struct ThinLowerer {
         int32_t off = -next_local_off;
         locals[n] = off;
         local_types[n] = t;
+        if (t && !t->is_slice && !t->is_lambda && (t->array_len > 0 || (t->prim == Prim::Void && !t->struct_name.empty())))
+            out.frame.agg_exts.push_back({off, width});
         // Precise GC: record every GC-pointer byte offset inside this local
         // (`*T`, `lambda` env_ptr, and recursively through structs/arrays).
         if (ctx.use_gc_env && t) {

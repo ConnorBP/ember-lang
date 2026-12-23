@@ -401,6 +401,18 @@ check_module() {
   return "$sub_rc"
 }
 
+wave2_cart_wasm() {
+  local sub_rc=0 t_cw=$SECONDS
+  # cart_wasm_test: every bundled and Market cart on the compiled back end against the interpreter, tick by tick (frame, audio, saves, log,
+  # traps, units) under the default and low budgets and call-depth limits, the switches, the fallbacks and the loads (plan_WASM_BACKEND.md 12);
+  # needs a module with ec_wasm_step and skips itself on an older one; the wasm2js module has no compiled back end
+  node "$ROOT/console/tests/cart_wasm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cart_wasm.log" 2>&1 || { tail -40 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test failed"; sub_rc=1; }
+  grep -q '^cart_wasm_test: PASS$' "$LOGDIR/cart_wasm.log" || { tail -20 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test printed no PASS line"; sub_rc=1; }
+  grep -q 'ok limits: .* compiled' "$LOGDIR/cart_wasm.log" || { echo "::error::cart_wasm_test compiled no cart (every check passes when everything falls back to the interpreter)"; sub_rc=1; }
+  echo "== cart_wasm_test: $((SECONDS - t_cw)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_mod_wasm() {
   check_module ember_console "tools/build_console_web.sh" createEmberConsole wasm
 }
@@ -410,7 +422,7 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 # a fourth, so CAIRNLIGHT's long scenario runs alone

@@ -1,0 +1,72 @@
+// Slices in frame slots, parameters, arguments, results and globals; a slice of a local array and of a global; MakeSlice with
+// a length that is not the array's; slices passed to natives.
+// conf-case: local_array
+// conf-case: global_array
+// conf-case: pass_down
+// conf-case: slice_result
+// conf-case: slice_in_loop
+// conf-case: native_read
+// conf-case: native_write
+// conf-case: store_slice
+global g: i64[8] = [5, 6, 7, 8, 9, 10, 11, 12];
+global gb: u8[16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+global sl: i64[] = [1, 2, 3];
+fn sum(s: i64[]) -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < s.len; i = i + 1) { t = t + s[i] * (i + 1); }
+    return t;
+}
+fn tail(s: i64[]) -> i64[] { return s[2..]; }
+fn pick(a: i64[], b: i64[], which: i64) -> i64[] { if (which == 0) { return a; } return b; }
+fn local_array() -> i64 {
+    let mut a: i64[6];
+    for (let mut i: i64 = 0; i < 6; i = i + 1) { a[i] = i * i + 1; }
+    let s: i64[] = a[..];
+    let u: i64[] = a[1..4];
+    return sum(s) * 1000 + sum(u);
+}
+fn global_array() -> i64 {
+    let s: i64[] = g[..];
+    g[2] = 70;
+    return sum(s) + sum(g[3..6]) * 100 + sum(sl);
+}
+fn pass_down() -> i64 {
+    let mut a: i64[5] = [1, 2, 3, 4, 5];
+    let s: i64[] = a[..];
+    a[0] = 10;
+    return sum(s) + sum(tail(s)) * 31 + sum(tail(tail(a[..]))) * 997;
+}
+fn slice_result() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let mut b: i64[3] = [10, 20, 30];
+    let p: i64[] = pick(a[..], b[..], 0);
+    let q: i64[] = pick(a[..], b[..], 1);
+    return sum(p) * 100000 + sum(q) + p.len * 7 + q.len;
+}
+fn slice_in_loop() -> i64 {
+    let mut a: i64[10] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 10; i = i + 1) {
+        let v: i64[] = a[i..];
+        s = s * 7 + sum(v) + v.len;
+    }
+    return s;
+}
+fn native_read() -> i64 {
+    t_clear();
+    let mut buf: u8[8] = [9, 8, 7, 6, 5, 4, 3, 2];
+    let v: u8[] = buf[1..6];
+    t_note_slice(v);
+    return t_sum(v) * 1000 + t_at(v, 2) * 10 + t_at(v, 9) + t_get(1) + t_sum(gb[..]) + t_sum("hello, wasm");
+}
+fn native_write() -> i64 {
+    let mut buf: u8[8] = [9, 8, 7, 6, 5, 4, 3, 2];
+    let n: i64 = t_fill(buf[2..], 77);
+    return t_sum(buf[..]) * 100 + n;
+}
+fn store_slice() -> i64 {
+    sl = g[1..];
+    g[2] = 40;
+    return sum(sl) + sl.len * 100;
+}
+fn main() -> i64 { return local_array(); }

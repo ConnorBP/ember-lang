@@ -95,8 +95,11 @@ EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0);
 EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
-EC_NATIVE_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
-EC_NATIVE_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
+EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
+EC_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
+EC_API int ec_wasm_step(int max_ms) { return ember::console::runtime_wasm_step(max_ms); }
+EC_API int ec_wasm_stat(int which) { return ember::console::runtime_wasm_stat(which); }
+EC_NATIVE_API const char* ec_wasm_check(const char* out_path) { return ember::console::runtime_wasm_check(out_path).c_str(); }
 
 EC_API int ec_cart_count(void) { return ember::console::kEmbeddedCartCount; }
 EC_API const char* ec_cart_name_ptr(int i) {
