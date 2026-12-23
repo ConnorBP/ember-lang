@@ -23,7 +23,7 @@ echo "$out" > "$TMP/o1"
 flatn() { awk '/^S$/ { if (rec != "") print rec; rec = "S"; next } /^-?[0-9]+$/ && rec != "" { rec = rec " " $1; next } END { if (rec != "") print rec }'; }
 
 # every bad script is usage error 2
-for bad_in in "1:0:0:0:128:0" "1:0:-128:0:0:0" "1:16384" "1:0:1:2" "1:0:1:2:3:4:5" "1:0:a:0:0:0" "x:0" "1:-1"; do
+for bad_in in "1:0:0:0:128:0" "1:0:-128:0:0:0" "1:1048576" "1:0:1:2" "1:0:1:2:3:4:5" "1:0:a:0:0:0" "x:0" "1:-1"; do
   run "$PROBE" --ticks 2 --input "$bad_in" >/dev/null 2>&1; [ $? = 2 ] && ok "--input '$bad_in' exits 2" || bad "--input '$bad_in' did not exit 2"
 done
 

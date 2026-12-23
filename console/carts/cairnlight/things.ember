@@ -1,0 +1,404 @@
+// CAIRNLIGHT - things: the names, how long each block takes to break and with which tool, what it leaves, the satchel of 24 slots, the belt
+// of four tools, and the list of everything you can make. A "thing" is an id: blocks (1..47) can be placed, items (48..) cannot. Nothing you own
+// is ever deleted: a stack that does not fit stays where it is, a dying player's things go into a bundle, a full satchel keeps the block unbroken.
+
+const NSLOT: i64 = 24;
+const HOTBAR: i64 = 8;
+const STACK: i64 = 50;
+const NITEM: i64 = 8;
+
+fn placeable(id: i64) -> bool { return id >= 1 && id < I_FIRST && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE; }
+fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
+fn bank_of(id: i64) -> i64 { if (id == I_ROAST) { return 60; } if (id == I_BROTH) { return 300; } if (id == I_KALE) { return 90; } return 0; }
+// ticks a thing burns in a hearth or a kiln: a board 40 seconds, an emberstone a day and a half
+fn fuel_of(id: i64) -> i64 {
+    if (id == B_BOARDS) { return 2400; }
+    if (id == B_WOOD) { return 1500; }
+    if (id == B_STONE) { return 64800; }
+    return 0;
+}
+
+// the name of a thing, drawn at the cursor (returns the x after it)
+fn item_name(id: i64) -> i64 {
+    if (id == B_TURF) { return text("TURF"); }
+    if (id == B_LOAM) { return text("LOAM"); }
+    if (id == B_SLATE) { return text("SLATE"); }
+    if (id == B_SAND) { return text("SAND"); }
+    if (id == B_WATER) { return text("WATER"); }
+    if (id == B_WOOD) { return text("CINDERWOOD"); }
+    if (id == B_LEAF) { return text("EMBERLEAF"); }
+    if (id == B_STONE) { return text("EMBERSTONE"); }
+    if (id == B_CAIRN) { return text("CAIRNSTONE"); }
+    if (id == B_FIRE) { return text("CAIRNFIRE"); }
+    if (id == B_BOARDS) { return text("BOARDS"); }
+    if (id == B_WORKSTONE) { return text("WORKSTONE"); }
+    if (id == B_HEARTH || id == B_HEARTH_LIT) { return text("HEARTH"); }
+    if (id == B_RUSH || id == B_RUSH_OUT) { return text("RUSHLIGHT"); }
+    if (id == B_CRATE) { return text("CRATE"); }
+    if (id == B_REEDS) { return text("REEDS"); }
+    if (id == B_CURTAIN) { return text("REED CURTAIN"); }
+    if (id == B_BEDROLL) { return text("BEDROLL"); }
+    if (id == B_ASHROOT) { return text("ASHROOT"); }
+    if (id == B_CELLARCAP) { return text("CELLARCAP"); }
+    if (id == B_KILN || id == B_KILN_LIT) { return text("KILN"); }
+    if (id == B_BRICKS) { return text("BRICKS"); }
+    if (id == B_GLASS) { return text("GLASS"); }
+    if (id == B_TINSTONE) { return text("TINSTONE"); }
+    if (id == B_COPPERSTONE) { return text("COPPERSTONE"); }
+    if (id == B_LAMP || id == B_LAMP_OUT) { return text("LAMP"); }
+    if (id == B_GLAZED) { return text("GLAZED LAMP"); }
+    if (id == B_DOOR) { return text("DOOR"); }
+    if (id == B_SHUTTER) { return text("SHUTTER"); }
+    if (id == B_LADDER) { return text("LADDER"); }
+    if (id == B_STAIRS) { return text("STAIRS"); }
+    if (id == B_HALF) { return text("HALF BLOCK"); }
+    if (id == B_SLATEBRICK) { return text("SLATE BRICK"); }
+    if (id == B_SIGN) { return text("SIGNPOST"); }
+    if (id == I_DOWN) { return text("DOWN"); }
+    if (id == I_RESIN) { return text("RESIN"); }
+    if (id == I_KINDLING) { return text("KINDLING"); }
+    if (id == I_SHARD) { return text("RIME SHARD"); }
+    if (id == I_ROAST) { return text("ROAST ASHROOT"); }
+    if (id == I_BROTH) { return text("BROTH"); }
+    if (id == I_BRONZE) { return text("BRONZE"); }
+    if (id == I_TIN) { return text("TIN"); }
+    if (id == I_COPPER) { return text("COPPER"); }
+    if (id == I_SILK) { return text("WING SILK"); }
+    if (id == I_CHITIN) { return text("GRUB HUSK"); }
+    if (id == I_WHET) { return text("WHETSTONE"); }
+    if (id == I_BUCKET) { return text("BUCKET"); }
+    if (id == I_CLAY) { return text("CLAY"); }
+    if (id == B_MUD) { return text("FEN MUD"); }
+    if (id == B_SNOW) { return text("PACKED SNOW"); }
+    if (id == B_ICE) { return text("ICE"); }
+    if (id == B_SKYIRON) { return text("SKY-IRON ORE"); }
+    if (id == B_SPROUT) { return text("SEEDLING"); }
+    if (id == B_RIMEKALE) { return text("RIMEKALE"); }
+    if (id == B_WAYSTONE) { return text("WAYSTONE"); }
+    if (id == B_SLUICE) { return text("SLUICE PLUG"); }
+    if (id == I_SEED_A) { return text("ASHROOT SEED"); }
+    if (id == I_SEED_C) { return text("CELLARCAP SPORE"); }
+    if (id == I_SEED_K) { return text("RIMEKALE SEED"); }
+    if (id == I_SKYIRON) { return text("SKY-IRON"); }
+    if (id == I_KALE) { return text("RIMEKALE LEAF"); }
+    return text("?");
+}
+// what a thing is for, in a few words
+fn item_use(id: i64) -> i64 {
+    if (id == B_TURF || id == B_LOAM) { return text("BUILD, FILL, BRICKS"); }
+    if (id == B_SLATE) { return text("TOOLS AND WALLS"); }
+    if (id == B_WOOD) { return text("BOARDS, TOOLS, FUEL"); }
+    if (id == B_LEAF) { return text("KINDLING"); }
+    if (id == B_STONE) { return text("HEARTH, LAMP, FUEL"); }
+    if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
+    if (id == B_HEARTH) { return text("WARMTH AND FOOD"); }
+    if (id == B_RUSH) { return text("LIGHT FOR ONE NIGHT"); }
+    if (id == B_CRATE) { return text("KEEPS 16 THINGS"); }
+    if (id == B_REEDS) { return text("RUSHLIGHTS, BEDROLL"); }
+    if (id == B_BEDROLL) { return text("SKIPS THE NIGHT"); }
+    if (id == B_ASHROOT) { return text("ROAST IT"); }
+    if (id == I_ROAST) { return text("EAT: BANKS 1 EMBER"); }
+    if (id == I_BROTH) { return text("EAT: BANKS 5, DRIES"); }
+    if (id == I_KINDLING) { return text("LIGHTS FIRES"); }
+    if (id == I_DOWN) { return text("BEDROLL, STUFFING"); }
+    if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
+    if (id == I_SHARD) { return text("FOR GLASS"); }
+    if (id == I_WHET) { return text("USE: SHARPENS TOOLS"); }
+    if (id == I_BUCKET) { return text("USE: SCOOP WATER"); }
+    if (id == B_MUD || id == B_SNOW) { return text("BUILD, FILL"); }
+    if (id == B_ICE) { return text("CRACKS UNDER A LONG STAND"); }
+    if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }
+    if (id == I_SEED_C) { return text("SOW IN THE DARK"); }
+    if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
+    if (id == I_SKYIRON) { return text("THE BEST PICK"); }
+    if (id == I_KALE) { return text("EAT: BANKS 1.5 EMBERS"); }
+    return text("");
+}
+
+// ---- breaking ----
+// ticks of holding to break a block by hand; 0 = cannot be broken
+fn hardness(id: i64) -> i64 {
+    if (id == B_TURF) { return 36; }
+    if (id == B_LOAM) { return 24; }
+    if (id == B_SAND) { return 18; }
+    if (id == B_SLATE) { return 110; }
+    if (id == B_WOOD) { return 80; }
+    if (id == B_LEAF) { return 12; }
+    if (id == B_STONE || id == B_TINSTONE || id == B_COPPERSTONE) { return 420; }
+    if (id == B_SKYIRON) { return 600; }
+    if (id == B_MUD || id == B_SNOW) { return 20; }
+    if (id == B_ICE) { return 30; }
+    if (id == B_SPROUT || id == B_RIMEKALE) { return 6; }
+    if (id == B_SLUICE) { return 60; }
+    if (id == B_BOARDS || id == B_STAIRS || id == B_DOOR) { return 40; }
+    if (id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_BRICKS || id == B_SLATEBRICK) { return 100; }
+    if (id == B_KILN || id == B_KILN_LIT) { return 120; }
+    if (id == B_CRATE || id == B_HALF) { return 60; }
+    if (id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN) { return 8; }
+    if (id == B_BEDROLL || id == B_GLASS || id == B_LADDER || id == B_SIGN) { return 20; }
+    if (id == B_LAMP || id == B_LAMP_OUT || id == B_GLAZED || id == B_SHUTTER) { return 30; }
+    return 0;
+}
+// which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
+fn tool_for(id: i64) -> i64 {
+    if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
+    if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
+    if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
+    return 0;
+}
+// the edge of a new tool, in blocks
+fn edge_of(tier: i64) -> i64 { if (tier >= 3) { return 700; } if (tier >= 2) { return 360; } return 120; }
+// ticks to break it now, with the right tool from the belt (a dull one works at half speed)
+fn mine_need(id: i64) -> i64 {
+    let h: i64 = hardness(id);
+    if (h == 0) { return 0; }
+    let k: i64 = tool_for(id);
+    if (k >= 4) { return max_i64(3, h); }
+    let tier: i64 = g_tool[k];
+    let mut need: i64 = h;
+    if (tier == 1) { need = h / 2; }
+    if (tier == 2) { need = h / 3; }
+    if (tier >= 3) { need = h / 4; }
+    if (tier > 0 && g_edge[k] <= 0) { need = need * 2; }
+    return max_i64(3, need);
+}
+// what a broken block leaves (the lit and open ones leave the plain one; a burnt-out lamp or rushlight can be lit again)
+fn drop_of(id: i64) -> i64 {
+    if (id == B_TURF) { return B_LOAM; }
+    if (id == B_HEARTH_LIT) { return B_HEARTH; }
+    if (id == B_KILN_LIT) { return B_KILN; }
+    if (id == B_LAMP_OUT) { return B_LAMP; }
+    if (id == B_TINSTONE) { return I_TIN; }
+    if (id == B_COPPERSTONE) { return I_COPPER; }
+    if (id == B_SKYIRON) { return I_SKYIRON; }
+    if (id == B_SPROUT) { return 0; }
+    if (id == B_RIMEKALE) { return I_KALE; }
+    if (id == B_RUSH_OUT || id == B_SLUICE) { return 0; }
+    return id;
+}
+fn drop_count(id: i64) -> i64 {
+    if (id == B_TINSTONE || id == B_COPPERSTONE) { return 2 + g_tool[0]; }
+    return 1;
+}
+
+// ---- the satchel ----
+fn inv_room(id: i64) -> bool { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (iv_n[i] == 0 || (iv_i[i] == id && iv_n[i] < STACK)) { return true; }
+    }
+    return false;
+}
+// put n of a thing in; returns how many did not fit
+fn inv_add_n(id: i64, n: i64) -> i64 { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
+    let mut left: i64 = n;
+    for (let mut i: i64 = 0; i < NSLOT && left > 0; i += 1) {
+        if (iv_n[i] > 0 && iv_i[i] == id && iv_n[i] < STACK) {
+            let t: i64 = min_i64(left, STACK - iv_n[i]);
+            iv_n[i] += t;
+            left -= t;
+        }
+    }
+    for (let mut i: i64 = 0; i < NSLOT && left > 0; i += 1) {
+        if (iv_n[i] == 0) {
+            let t: i64 = min_i64(left, STACK);
+            iv_i[i] = id;
+            iv_n[i] = t;
+            left -= t;
+        }
+    }
+    if (left < n) { inv_taken(id, n - left); }
+    return left;
+}
+fn inv_add(id: i64) -> bool { return inv_add_n(id, 1) == 0; }
+fn inv_taken(id: i64, n: i64) {
+    g_n_picked += n;
+    if (id == B_LOAM) { g_loam_taken += n; }
+    if (id == B_WOOD) { g_wood_taken += n; }
+    if (id == B_STONE) { g_stone_taken += n; }
+}
+fn inv_count(id: i64) -> i64 { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) {
+        if (iv_n[i] > 0 && iv_i[i] == id) { n += iv_n[i]; }
+    }
+    return n;
+}
+// take n of a thing out (all or nothing)
+fn inv_take(id: i64, n: i64) -> bool { let iv_n: i64[] = g_inv_n[..]; let iv_i: i64[] = g_inv_id[..];
+    if (inv_count(id) < n) { return false; }
+    let mut left: i64 = n;
+    for (let mut i: i64 = NSLOT - 1; i >= 0 && left > 0; i -= 1) {
+        if (iv_n[i] > 0 && iv_i[i] == id) {
+            let t: i64 = min_i64(left, iv_n[i]);
+            iv_n[i] -= t;
+            left -= t;
+            if (iv_n[i] == 0) { iv_i[i] = 0; }
+        }
+    }
+    g_stat_used += n;
+    return true;
+}
+fn inv_total() -> i64 { let iv_n: i64[] = g_inv_n[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += iv_n[i]; }
+    return n;
+}
+fn inv_stacks() -> i64 { let iv_n: i64[] = g_inv_n[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (iv_n[i] > 0) { n += 1; } }
+    return n;
+}
+fn items_flying() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += g_it_n[i]; } }
+    return n;
+}
+fn heaps() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { n += 1; } }
+    return n;
+}
+
+// ---- the belt ----
+fn tool_name(k: i64) -> i64 {
+    if (k == 0) { return text("PICK"); }
+    if (k == 1) { return text("SPADE"); }
+    if (k == 2) { return text("HATCHET"); }
+    return text("BLADE");
+}
+fn tier_name(t: i64) -> i64 {
+    if (t == 0) { return text("HANDS"); }
+    if (t == 1) { return text("SLATE"); }
+    if (t == 2) { return text("BRONZE"); }
+    return text("SKY-IRON");
+}
+// the blade's damage: hands 1, slate 2, bronze 3 (a Rimer has 5)
+fn blade_dmg() -> i64 {
+    let t: i64 = g_tool[3];
+    if (t == 0) { return 1; }
+    if (t == 1) { return g_edge[3] > 0 ? 2 : 1; }
+    return g_edge[3] > 0 ? 3 : 2;
+}
+fn tool_use(k: i64) {
+    if (g_tool[k] > 0 && g_edge[k] > 0) {
+        g_edge[k] -= 1;
+        if (g_edge[k] == 0) { hint_show(H_DULL); }
+    }
+}
+fn sharpen_all() {
+    for (let mut k: i64 = 0; k < 4; k += 1) { if (g_tool[k] > 0) { g_edge[k] = edge_of(g_tool[k]); } }
+}
+fn tools_dull() -> bool {
+    for (let mut k: i64 = 0; k < 4; k += 1) { if (g_tool[k] > 0 && g_edge[k] <= 0) { return true; } }
+    return false;
+}
+
+// ---- what you can make ----
+// a row is: out, how many, where (0 hands, 1 workstone, 2 hearth, 3 kiln), then three (thing, count) pairs. An out of 200 + 4 * tool + tier is a tool.
+const NREC: i64 = 35;
+const RC: i64 = 9;
+const REC: i64[315] = [
+    B_BOARDS, 3, 0,   B_WOOD, 1, 0, 0, 0, 0,
+    I_KINDLING, 2, 0,   B_LEAF, 3, 0, 0, 0, 0,
+    B_RUSH, 3, 0,   B_REEDS, 2, I_RESIN, 1, 0, 0,
+    B_WORKSTONE, 1, 0,   B_SLATE, 6, B_WOOD, 2, 0, 0,
+    201, 1, 1,   B_SLATE, 4, B_WOOD, 1, 0, 0,
+    205, 1, 1,   B_SLATE, 2, B_WOOD, 1, 0, 0,
+    209, 1, 1,   B_SLATE, 3, B_WOOD, 1, 0, 0,
+    213, 1, 1,   B_SLATE, 3, B_WOOD, 1, I_RESIN, 1,
+    B_HEARTH, 1, 1,   B_SLATE, 8, B_STONE, 1, 0, 0,
+    B_CRATE, 1, 1,   B_BOARDS, 7, I_RESIN, 1, 0, 0,
+    B_CURTAIN, 1, 1,   B_REEDS, 4, 0, 0, 0, 0,
+    B_BEDROLL, 1, 1,   I_DOWN, 3, B_REEDS, 4, 0, 0,
+    I_ROAST, 1, 2,   B_ASHROOT, 1, 0, 0, 0, 0,
+    I_BROTH, 1, 2,   B_ASHROOT, 3, B_CELLARCAP, 1, 0, 0,
+    B_KILN, 1, 1,   B_SLATE, 10, B_BOARDS, 2, 0, 0,
+    B_BRICKS, 2, 3,   I_CLAY, 2, 0, 0, 0, 0,
+    B_GLASS, 2, 3,   B_SAND, 2, I_SHARD, 1, 0, 0,
+    I_BRONZE, 2, 3,   I_COPPER, 3, I_TIN, 1, 0, 0,
+    202, 1, 1,   I_BRONZE, 3, B_WOOD, 1, 0, 0,
+    206, 1, 1,   I_BRONZE, 2, B_WOOD, 1, 0, 0,
+    210, 1, 1,   I_BRONZE, 3, B_WOOD, 1, 0, 0,
+    214, 1, 1,   I_BRONZE, 3, B_WOOD, 1, I_RESIN, 1,
+    I_WHET, 1, 0,   B_SLATE, 1, I_CHITIN, 1, 0, 0,
+    B_LAMP, 1, 1,   I_BRONZE, 2, B_STONE, 1, I_SILK, 1,
+    B_GLAZED, 1, 1,   B_LAMP, 1, B_GLASS, 2, 0, 0,
+    B_DOOR, 1, 1,   B_BOARDS, 4, 0, 0, 0, 0,
+    B_SHUTTER, 1, 1,   B_BOARDS, 2, I_RESIN, 1, 0, 0,
+    B_LADDER, 2, 1,   B_BOARDS, 3, 0, 0, 0, 0,
+    B_STAIRS, 2, 1,   B_BOARDS, 2, 0, 0, 0, 0,
+    B_HALF, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
+    B_SLATEBRICK, 2, 1,   B_SLATE, 2, 0, 0, 0, 0,
+    B_SIGN, 1, 1,   B_BOARDS, 2, 0, 0, 0, 0,
+    I_BUCKET, 1, 1,   I_BRONZE, 3, 0, 0, 0, 0,
+    B_SLATE, 1, 1,   B_HALF, 2, 0, 0, 0, 0,
+    203, 1, 1,   I_SKYIRON, 3, B_WOOD, 1, 0, 0
+];
+fn rec(r: i64, k: i64) -> i64 { return REC[r * RC + k]; }
+fn rec_name(r: i64) -> i64 {
+    let o: i64 = rec(r, 0);
+    if (o >= 200) {
+        let t: i64 = o & 3;
+        if (t == 1) { text("SLATE "); } else if (t == 2) { text("BRONZE "); } else { text("SKY-IRON "); }
+        return tool_name((o - 200) >> 2);
+    }
+    return item_name(o);
+}
+fn station_name(s: i64) -> i64 {
+    if (s == 0) { return text("HANDS"); }
+    if (s == 1) { return text("WORKSTONE"); }
+    if (s == 2) { return text("HEARTH"); }
+    return text("KILN");
+}
+// is this station within reach? hands always; the others within 4 blocks (set by stations_scan); the hearth and kiln must be lit
+global g_stn: i64 = 1;
+// which of a row's wants are missing (0 none)
+fn rec_missing(r: i64) -> i64 {
+    let rc: i64[] = REC[..];
+    let base: i64 = r * RC;
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let t: i64 = rc[base + 3 + 2 * j];
+        if (t != 0 && inv_count(t) < rc[base + 4 + 2 * j]) { return t; }
+    }
+    let st: i64 = rc[base + 2];
+    if (st != 0 && ((g_stn >> st) & 1) == 0) { return 1000 + st; }
+    // a tool you have at that tier or better is not made again
+    let o: i64 = rc[base];
+    if (o >= 200 && g_tool[(o - 200) >> 2] >= (o & 3)) { return 2000; }
+    return 0;
+}
+fn make_one(r: i64) -> bool {
+    if (rec_missing(r) != 0) { return false; }
+    let o: i64 = rec(r, 0);
+    // a kiln recipe is a job: it is ready after KILN_TICKS on the clock, in the lit kiln beside you
+    if (rec(r, 2) == 3) { if (!kiln_start(o, rec(r, 1))) { return false; } }
+    for (let mut j: i64 = 0; j < 3; j += 1) {
+        let t: i64 = rec(r, 3 + 2 * j);
+        if (t != 0) { inv_take(t, rec(r, 4 + 2 * j)); }
+    }
+    if (rec(r, 2) == 3) {
+        say(M_KILN_START);
+    } else if (o >= 200) {
+        let k: i64 = (o - 200) >> 2;
+        g_tool[k] = o & 3;
+        g_edge[k] = edge_of(o & 3);
+        hint_show(H_TOOL);
+    } else {
+        let left: i64 = inv_add_n(o, rec(r, 1));
+        if (left > 0) { spill(o, left); }
+        g_stat_made += rec(r, 1);
+    }
+    sfx_make();
+    return true;
+}
+// what does not fit is dropped at the player's feet as a heap
+fn spill(id: i64, n: i64) {
+    for (let mut i: i64 = 0; i < NITEM; i += 1) {
+        if (g_it_id[i] == id && g_it_n[i] + n <= STACK) { g_it_n[i] += n; return; }
+    }
+    let slot: i64 = item_free();
+    if (slot >= 0) {
+        g_it_id[slot] = id; g_it_n[slot] = n;
+        g_it_x[slot] = g_px; g_it_y[slot] = g_py + 100; g_it_z[slot] = g_pz; g_it_t[slot] = 0;
+    }
+}

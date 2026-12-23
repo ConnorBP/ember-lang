@@ -1,0 +1,536 @@
+// CAIRNLIGHT - using things: the lit things (hearth, rushlight, lamp, kiln) and when they go out, crates, doors, reed curtains, eating, and the one
+// button that places a block or uses what you point at. Every timer here is a deadline on the one clock g_time, so time that is skipped (sleep, a
+// test) or a save and a load change nothing.
+
+const FK_HEARTH: i64 = 1;
+const FK_RUSH: i64 = 2;
+const FK_LAMP: i64 = 3;
+const FK_KILN: i64 = 4;
+const KILN_TICKS: i64 = 1800;
+const DAY_LEN: i64 = 43200;
+
+// messages (one line above the hotbar)
+const M_CRATE_FULL: i64 = 1;
+const M_NEED_KINDLING: i64 = 2;
+const M_NEED_FUEL: i64 = 3;
+const M_LIT: i64 = 4;
+const M_FUELED: i64 = 5;
+const M_TOO_MANY: i64 = 6;
+const M_SLEEP_DAY: i64 = 7;
+const M_SLEEP_HEARTH: i64 = 8;
+const M_SLEEP_ROOF: i64 = 9;
+const M_SLEEP_NEAR: i64 = 10;
+const M_SHARP: i64 = 11;
+const M_ATE: i64 = 12;
+const M_NOT_SHARP: i64 = 13;
+const M_NEED_SLATE: i64 = 14;
+const M_KILN_BUSY: i64 = 15;
+const M_KILN_COLD: i64 = 16;
+const M_BUNDLE: i64 = 17;
+const M_FULL: i64 = 18;
+const M_NOTHING: i64 = 19;
+const M_LIGHT_NONE: i64 = 20;
+const M_KILN_DONE: i64 = 21;
+const M_CLOSE: i64 = 22;
+const M_SAVED_HOME: i64 = 23;
+const M_KILN_START: i64 = 24;
+fn say(m: i64) { g_msg = m; g_msg_t = 150; }
+fn msg_text(m: i64) -> i64 {
+    if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
+    if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
+    if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
+    if (m == M_LIT) { return text("LIT"); }
+    if (m == M_FUELED) { return text("FUEL ADDED"); }
+    if (m == M_TOO_MANY) { return text("TOO MANY LIGHTS ABOUT"); }
+    if (m == M_SLEEP_DAY) { return text("YOU CANNOT SLEEP YET"); }
+    if (m == M_SLEEP_HEARTH) { return text("NEEDS A LIT HEARTH NEAR"); }
+    if (m == M_SLEEP_ROOF) { return text("NEEDS A ROOF"); }
+    if (m == M_SLEEP_NEAR) { return text("SOMETHING IS NEAR"); }
+    if (m == M_SHARP) { return text("TOOLS SHARPENED"); }
+    if (m == M_ATE) { return text("YOU FEEL WARMER"); }
+    if (m == M_NOT_SHARP) { return text("NOTHING IS DULL"); }
+    if (m == M_NEED_SLATE) { return text("NEEDS ONE SLATE"); }
+    if (m == M_KILN_BUSY) { return text("THE KILN IS BUSY"); }
+    if (m == M_KILN_COLD) { return text("LIGHT THE KILN FIRST"); }
+    if (m == M_BUNDLE) { return text("YOUR THINGS ARE BACK"); }
+    if (m == M_FULL) { return text("THE SATCHEL IS FULL"); }
+    if (m == M_NOTHING) { return text("NOTHING TO USE"); }
+    if (m == M_LIGHT_NONE) { return text("NO LIGHT IN THE SATCHEL"); }
+    if (m == M_KILN_DONE) { return text("THE KILN HAS FINISHED"); }
+    if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
+    if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
+    if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
+    return cairn_msg_text(m);
+}
+
+// ---- the lit things ----
+fn f_find(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if (g_f_k[i] != 0 && g_f_x[i] == x && g_f_y[i] == y && g_f_z[i] == z) { return i; }
+    }
+    return 0 - 1;
+}
+fn f_free() -> i64 {
+    for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] == 0) { return i; } }
+    return 0 - 1;
+}
+fn f_add(k: i64, x: i64, y: i64, z: i64, t: i64) -> i64 {
+    let i: i64 = f_free();
+    if (i < 0) { return i; }
+    g_f_k[i] = k; g_f_x[i] = x; g_f_y[i] = y; g_f_z[i] = z; g_f_t[i] = t; g_f_a[i] = 0; g_f_b[i] = 0; g_f_c[i] = 0;
+    return i;
+}
+fn f_del(i: i64) { g_f_k[i] = 0; }
+// a rushlight burns until the next dawn
+fn rush_expiry(t: i64) -> i64 {
+    let day: i64 = t / DAY_LEN;
+    if (t % DAY_LEN < 39600) { return day * DAY_LEN + 39600; }
+    return (day + 1) * DAY_LEN + 39600;
+}
+// is a lit hearth within r blocks (sideways) and 3 up or down of a cell?
+fn hearth_near(x: i64, y: i64, z: i64, r: i64) -> bool {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= 3) { return true; }
+    }
+    return false;
+}
+fn kiln_lit_near(x: i64, y: i64, z: i64, r: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if (g_f_k[i] == FK_KILN && g_f_t[i] > g_time && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= 3) { return i; }
+    }
+    return 0 - 1;
+}
+fn expect_block(k: i64) -> i64 { if (k == FK_HEARTH) { return B_HEARTH_LIT; } if (k == FK_RUSH) { return B_RUSH; } if (k == FK_KILN) { return B_KILN_LIT; } return B_LAMP; }
+fn put_out(i: i64) {
+    let k: i64 = g_f_k[i];
+    let x: i64 = g_f_x[i]; let y: i64 = g_f_y[i]; let z: i64 = g_f_z[i];
+    let v: i64 = vox_get(x, y, z);
+    if (k == FK_HEARTH && v == B_HEARTH_LIT) { vox_set(x, y, z, B_HEARTH); }
+    if (k == FK_RUSH && v == B_RUSH) { vox_set(x, y, z, B_RUSH_OUT); }
+    if (k == FK_KILN && v == B_KILN_LIT) { vox_set(x, y, z, B_KILN); }
+    if (k == FK_LAMP && (v == B_LAMP)) { vox_set(x, y, z, B_LAMP_OUT); }
+}
+fn kiln_step(i: i64, x: i64, y: i64, z: i64, vin: i64) {
+    let mut v: i64 = vin;
+            if (v == B_KILN_LIT && g_f_t[i] <= g_time) { vox_set(x, y, z, B_KILN); v = B_KILN; }
+            if (v != B_KILN && v != B_KILN_LIT) { if (g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); } f_del(i); return; }
+            if (g_f_a[i] != 0 && g_time >= g_f_c[i]) {
+                if (abs_i64(cx(g_px) - x) < 7 && abs_i64(cx(g_pz) - z) < 7 && abs_i64(cx(g_py) - y) < 5) {
+                    let left: i64 = inv_add_n(g_f_a[i], g_f_b[i]);
+                    g_stat_made += g_f_b[i] - left;
+                    g_f_b[i] = left;
+                    if (left == 0) { g_f_a[i] = 0; say(M_KILN_DONE); sfx_make(); }
+                    if (g_f_a[i] == 0 && v == B_KILN) { f_del(i); }
+                }
+            } else if (g_f_a[i] == 0 && v == B_KILN) { f_del(i); }
+            return;
+}
+// every 20 ticks: things whose time has come go out, things that were broken leave the list, a finished kiln hands its work over
+fn fires_tick() {
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        let k: i64 = g_f_k[i];
+        if (k == 0) { continue; }
+        let x: i64 = g_f_x[i]; let y: i64 = g_f_y[i]; let z: i64 = g_f_z[i];
+        let mut v: i64 = vox_get(x, y, z);
+        if (k == FK_LAMP) {
+            if (v != B_LAMP && v != B_GLAZED) { f_del(i); }
+            continue;
+        }
+        if (k == FK_KILN) { kiln_step(i, x, y, z, v); continue; }
+        if (v != expect_block(k)) { f_del(i); continue; }
+        if (g_f_t[i] <= g_time) { put_out(i); f_del(i); }
+    }
+}
+
+// ---- crates ----
+fn crate_find(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0 && g_cr_x[i] == x && g_cr_y[i] == y && g_cr_z[i] == z) { return i; } }
+    return 0 - 1;
+}
+fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
+    let i: i64 = crate_find(x, y, z);
+    if (i < 0) { return 0; }
+    let mut n: i64 = 0;
+    for (let mut s: i64 = 0; s < 16; s += 1) { if (cr_n[i * 16 + s] > 0) { n += 1; } }
+    return n;
+}
+fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) {
+        if (g_cr_on[i] == 0) {
+            g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
+            for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
+            return true;
+        }
+    }
+    return false;
+}
+fn crate_has_room() -> bool {
+    for (let mut i: i64 = 0; i < NCR - 1; i += 1) { if (g_cr_on[i] == 0) { return true; } }
+    return false;
+}
+// things stored: the total of every crate
+fn crates_total() -> i64 { let cr_n: i64[] = g_cr_n[..];
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NCR; i += 1) {
+        if (g_cr_on[i] != 0) { for (let mut s: i64 = 0; s < 16; s += 1) { n += cr_n[i * 16 + s]; } }
+    }
+    return n;
+}
+// move a whole stack between the satchel (slot) and the open crate; returns true if anything moved
+fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
+    if (from_bag) {
+        let id: i64 = g_inv_id[slot];
+        let n: i64 = g_inv_n[slot];
+        if (n <= 0) { return false; }
+        let mut left: i64 = n;
+        for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
+            if (cr_n[c * 16 + s] > 0 && cr_i[c * 16 + s] == id && cr_n[c * 16 + s] < STACK) {
+                let t: i64 = min_i64(left, STACK - cr_n[c * 16 + s]); cr_n[c * 16 + s] += t; left -= t;
+            }
+        }
+        for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
+            if (cr_n[c * 16 + s] == 0) { cr_i[c * 16 + s] = id; cr_n[c * 16 + s] = left; left = 0; }
+        }
+        g_inv_n[slot] = left;
+        if (left == 0) { g_inv_id[slot] = 0; }
+        return left < n;
+    }
+    let id: i64 = cr_i[c * 16 + slot];
+    let n: i64 = cr_n[c * 16 + slot];
+    if (n <= 0) { return false; }
+    let left: i64 = inv_add_n(id, n);
+    cr_n[c * 16 + slot] = left;
+    if (left == 0) { cr_i[c * 16 + slot] = 0; }
+    return left < n;
+}
+
+// ---- doors and curtains ----
+fn door_find(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 16; i += 1) { if (g_dr_on[i] != 0 && g_dr_x[i] == x && g_dr_y[i] == y && g_dr_z[i] == z) { return i; } }
+    return 0 - 1;
+}
+fn door_open(x: i64, y: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (g_dr_on[i] == 0) {
+            g_dr_on[i] = 1; g_dr_x[i] = x; g_dr_y[i] = y; g_dr_z[i] = z;
+            vox_set(x, y, z, B_AIR);
+            return true;
+        }
+    }
+    return false;
+}
+fn door_close(i: i64) -> bool {
+    let x: i64 = g_dr_x[i]; let y: i64 = g_dr_y[i]; let z: i64 = g_dr_z[i];
+    if (vox_get(x, y, z) != B_AIR) { g_dr_on[i] = 0; return true; }       // something was built there: the door is gone
+    if (cell_hits_body(x, y, z) || creature_in_cell(x, y, z)) { say(M_CLOSE); return false; }
+    vox_set(x, y, z, B_DOOR);
+    g_dr_on[i] = 0;
+    return true;
+}
+// the open door nearest the crosshair within 4 blocks, or -1
+fn door_aimed() -> i64 {
+    let yaw: i64 = g_yaw16 >> 4;
+    let pit: i64 = g_pitch16 >> 4;
+    let fx: i64 = (isin(yaw) * icos(pit)) >> 14;
+    let fy: i64 = isin(pit);
+    let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
+    let mut best: i64 = 0 - 1;
+    let mut bd: i64 = 1000000000;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (g_dr_on[i] == 0) { continue; }
+        let dx: i64 = g_dr_x[i] * 256 + 128 - g_px;
+        let dy: i64 = g_dr_y[i] * 256 + 128 - eye_y();
+        let dz: i64 = g_dr_z[i] * 256 + 128 - g_pz;
+        let along: i64 = (dx * fx + dy * fy + dz * fz) >> 14;
+        if (along < 0 || along > 4 * 256) { continue; }
+        let d2: i64 = dx * dx + dy * dy + dz * dz - along * along;
+        if (d2 < 150 * 150 && along < bd) { bd = along; best = i; }
+    }
+    return best;
+}
+// the curtains the player is passing through are air while they are near (the console has no passable blocks, so the cart opens them)
+fn curtains_open() {
+    let x0: i64 = cx(g_px) - 1; let z0: i64 = cx(g_pz) - 1; let y0: i64 = cx(g_py);
+    for (let mut x: i64 = x0; x <= x0 + 2; x += 1) {
+        for (let mut z: i64 = z0; z <= z0 + 2; z += 1) {
+            for (let mut y: i64 = y0; y <= y0 + 2; y += 1) {
+                if (vox_get(x, y, z) == B_CURTAIN) {
+                    for (let mut i: i64 = 0; i < 8; i += 1) {
+                        if (g_gh_on[i] == 0) { g_gh_on[i] = 1; g_gh_x[i] = x; g_gh_y[i] = y; g_gh_z[i] = z; vox_set(x, y, z, B_AIR); break; }
+                    }
+                }
+            }
+        }
+    }
+}
+// close them again once the player is two blocks away; before a save every one that can be closed is
+fn curtains_close(force: bool) {
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (g_gh_on[i] == 0) { continue; }
+        let x: i64 = g_gh_x[i]; let y: i64 = g_gh_y[i]; let z: i64 = g_gh_z[i];
+        let dx: i64 = x * 256 + 128 - g_px;
+        let dz: i64 = z * 256 + 128 - g_pz;
+        if (vox_get(x, y, z) != B_AIR) { g_gh_on[i] = 0; continue; }
+        if (cell_hits_body(x, y, z)) { continue; }
+        if (force || dx * dx + dz * dz > 2 * 256 * 2 * 256) { vox_set(x, y, z, B_CURTAIN); g_gh_on[i] = 0; }
+    }
+}
+fn ghosts_on() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 8; i += 1) { if (g_gh_on[i] != 0) { n += 1; } }
+    return n;
+}
+
+// ---- placing: the hooks ----
+fn place_ok(id: i64) -> bool {
+    if ((id == B_RUSH || id == B_LAMP || id == B_GLAZED) && f_free() < 0) { say(M_TOO_MANY); return false; }
+    if (id == B_CRATE && !crate_has_room()) { say(M_TOO_MANY); return false; }
+    return true;
+}
+fn on_placed(id: i64, x: i64, y: i64, z: i64) {
+    if (id == B_RUSH) { f_add(FK_RUSH, x, y, z, rush_expiry(g_time)); hint_show(H_RUSH); }
+    if (id == B_LAMP || id == B_GLAZED) { f_add(FK_LAMP, x, y, z, 0); }
+    if (id == B_CRATE) { crate_new(x, y, z); hint_show(H_CRATE); }
+    if (id == B_WORKSTONE && (g_done & 8) == 0) { g_done = g_done | 8; sfx_goal(); }
+}
+fn on_broken(id: i64, x: i64, y: i64, z: i64) {
+    let i: i64 = f_find(x, y, z);
+    if (i >= 0 && g_f_k[i] != FK_KILN) { f_del(i); }
+    if (i >= 0 && g_f_k[i] == FK_KILN && g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); g_f_a[i] = 0; g_f_k[i] = 0; }
+    if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
+    if (id == B_CRATE) { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } }
+    if (id == B_SLUICE) { drain_start(); }
+    if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
+}
+
+// ---- hearths, kilns, rushlights and lamps: lighting and feeding ----
+// a fuel from the satchel: the selected slot first, then boards, then wood. Returns the thing, or 0
+fn pick_fuel() -> i64 {
+    if (g_inv_n[g_sel] > 0 && fuel_of(g_inv_id[g_sel]) > 0) { return g_inv_id[g_sel]; }
+    if (inv_count(B_BOARDS) > 0) { return B_BOARDS; }
+    if (inv_count(B_WOOD) > 0) { return B_WOOD; }
+    return 0;
+}
+fn light_fire(x: i64, y: i64, z: i64, id: i64) {
+    let kind: i64 = (id == B_HEARTH) ? FK_HEARTH : FK_KILN;
+    let mut i: i64 = f_find(x, y, z);
+    if (i < 0) { i = f_add(kind, x, y, z, 0); }
+    if (i < 0) { say(M_TOO_MANY); return; }
+    if (g_f_t[i] <= g_time) {
+        // cold: kindling and one fuel
+        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && id == B_HEARTH) { f_del(i); } return; }
+        let fu: i64 = pick_fuel();
+        if (fu == 0) { say(M_NEED_FUEL); if (g_f_a[i] == 0) { f_del(i); } return; }
+        inv_take(I_KINDLING, 1);
+        inv_take(fu, 1);
+        g_f_t[i] = g_time + fuel_of(fu);
+        vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
+        if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; hint_show(H_HEARTH); }
+        else { hint_show(H_KILN); }
+        sfx_fire();
+        say(M_LIT);
+        save_soon();
+        return;
+    }
+    // lit: add fuel from the selected slot
+    let fu: i64 = (g_inv_n[g_sel] > 0 && fuel_of(g_inv_id[g_sel]) > 0) ? g_inv_id[g_sel] : 0;
+    if (fu == 0) { open_bag(1); return; }
+    inv_take(fu, 1);
+    g_f_t[i] = max_i64(g_f_t[i], g_time) + fuel_of(fu);
+    sfx_fire();
+    say(M_FUELED);
+}
+fn relight(x: i64, y: i64, z: i64, id: i64) {
+    if (f_free() < 0) { say(M_TOO_MANY); return; }
+    if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); return; }
+    inv_take(I_KINDLING, 1);
+    if (id == B_RUSH_OUT) { vox_set(x, y, z, B_RUSH); f_add(FK_RUSH, x, y, z, rush_expiry(g_time)); }
+    else { vox_set(x, y, z, B_LAMP); f_add(FK_LAMP, x, y, z, 0); }
+    sfx_fire();
+    say(M_LIT);
+}
+
+// start a job in the lit kiln beside you: it is ready at a clock tick, whether you stay or go
+fn kiln_start(out: i64, n: i64) -> bool {
+    let i: i64 = kiln_lit_near(cx(g_px), cx(g_py), cx(g_pz), 4);
+    if (i < 0) { say(M_KILN_COLD); return false; }
+    if (g_f_a[i] != 0) { say(M_KILN_BUSY); return false; }
+    g_f_a[i] = out; g_f_b[i] = n; g_f_c[i] = g_time + KILN_TICKS;
+    return true;
+}
+
+// ---- eating, sharpening ----
+fn eat_selected() -> bool {
+    let id: i64 = g_inv_id[g_sel];
+    if (g_inv_n[g_sel] <= 0) { return false; }
+    if (is_food(id)) {
+        inv_take(id, 1);
+        g_bank = min_i64(300, g_bank + bank_of(id));
+        if (id == I_BROTH) { g_wet_until = 0; }
+        sfx_eat();
+        say(M_ATE);
+        hint_show(H_FOOD);
+        return true;
+    }
+    if (id == I_WHET) {
+        if (!tools_dull()) { say(M_NOT_SHARP); return true; }
+        sharpen_all(); sfx_make(); say(M_SHARP);
+        return true;
+    }
+    return false;
+}
+
+// ---- the use button ----
+fn usable(id: i64) -> bool {
+    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || id == B_DOOR || id == B_RUSH_OUT || id == B_LAMP_OUT;
+}
+fn aimed_cell() -> i64 { return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff); }
+fn aimed_id() -> i64 {
+    let c: i64 = aimed_cell();
+    if (c < 0) { return 0; }
+    return vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+}
+// use what is pointed at; returns true if there was something to use
+fn do_use_target() -> bool {
+    if (creature_use()) { return true; }
+    let di: i64 = door_aimed();
+    let c: i64 = aimed_cell();
+    let id: i64 = aimed_id();
+    // an open door in front of the block you point at (closer than it) is the one to close
+    if (di >= 0) { door_close(di); sfx_place(); return true; }
+    if (c < 0 || !usable(id)) { return false; }
+    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    if (id == B_DOOR) { if (door_open(x, y, z)) { sfx_place(); } else { say(M_TOO_MANY); } return true; }
+    if (id == B_WORKSTONE) {
+        if (tools_dull() && inv_count(B_SLATE) > 0) { inv_take(B_SLATE, 1); sharpen_all(); sfx_make(); say(M_SHARP); return true; }
+        open_bag(1);
+        return true;
+    }
+    if (id == B_HEARTH || id == B_KILN) { light_fire(x, y, z, id); return true; }
+    if (id == B_HEARTH_LIT || id == B_KILN_LIT) { light_fire(x, y, z, id == B_HEARTH_LIT ? B_HEARTH : B_KILN); return true; }
+    if (id == B_CRATE) { let ci: i64 = crate_find(x, y, z); if (ci >= 0) { g_bag_crate = ci; open_bag(0); } return true; }
+    if (id == B_BEDROLL) { try_sleep(x, y, z); return true; }
+    if (id == B_RUSH_OUT || id == B_LAMP_OUT) { relight(x, y, z, id); return true; }
+    return false;
+}
+// X: use what you point at; with nothing, eat the selected thing, else open the satchel
+fn use_press() {
+    if (do_use_target()) { return; }
+    if (eat_selected()) { return; }
+    open_bag(0);
+}
+// L2 (or B on the D-pad): use what is pointed at, else place the block
+fn place_or_use() -> bool {
+    if (!g_force_place && do_use_target()) { return true; }
+    if (g_world == 1 && sow_selected()) { return true; }
+    return place_block();
+}
+global g_force_place: bool = false;
+
+// put down a light: the first rushlight, lamp or glazed lamp in the satchel, where the crosshair points
+fn put_light() {
+    let mut id: i64 = 0;
+    if (inv_count(B_RUSH) > 0) { id = B_RUSH; } else if (inv_count(B_LAMP) > 0) { id = B_LAMP; } else if (inv_count(B_GLAZED) > 0) { id = B_GLAZED; }
+    if (id == 0) { say(M_LIGHT_NONE); return; }
+    let keep: i64 = g_sel;
+    for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0 && g_inv_id[i] == id) { g_sel = i; break; } }
+    place_block();
+    g_sel = keep;
+}
+
+// ---- sowing by the clock: reeds at the water, ashroot on loam and turf, cellarcap in the dark ----
+fn sow_at(x: i64, z: i64) {
+    let y: i64 = top_cell(x, z, 40);
+    if (y < 2) { return; }
+    let t: i64 = vox_get(x, y, z);
+    if (vox_get(x, y + 1, z) != B_AIR) { return; }
+    let h: i64 = hash2(x * 131 + z, 77);
+    if (t == B_SAND && y >= SEA - 1 && y <= SEA + 1 && (vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER || vox_get(x, y + 1, z) == B_WATER)) {
+        if ((h % 3) == 0) { vox_set(x, y + 1, z, B_REEDS); }
+        return;
+    }
+    if ((t == B_LOAM || t == B_TURF) && y >= GROUND - 2 && !too_close(x, z, 4)) {
+        if ((h % 90) == 0) { vox_set(x, y + 1, z, B_ASHROOT); }
+        return;
+    }
+}
+// the dark places: cave floors out of the sky's light
+fn sow_cave(x: i64, z: i64) {
+    for (let mut y: i64 = GROUND; y <= GROUND + 6; y += 1) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+            let l: i64 = vox_light(x, y, z);
+            if (l >= 0 && ((l >> 4) & 7) == 0 && (hash2(x * 17 + z, y) % 9) == 0) { vox_set(x, y, z, B_CELLARCAP); }
+            return;
+        }
+    }
+}
+// buried ores: copperstone, tinstone and a little emberstone in the slate
+fn sow_ore(x: i64, z: i64) {
+    let h: i64 = hash2(x * 7 + z * 3, 91);
+    let r: i64 = h % 400;
+    if (r > 9) { return; }
+    let top: i64 = top_cell(x, z, 40);
+    if (top < 12) { return; }
+    let y: i64 = 6 + (hash2(x, z + 5) % max_i64(1, min_i64(top - 5, 12) - 5));
+    if (vox_get(x, y, z) != B_SLATE) { return; }
+    vox_set(x, y, z, r < 5 ? B_COPPERSTONE : (r < 8 ? B_TINSTONE : B_STONE));
+}
+// the wide island: reeds on the fen's mud, rimekale on the Rime's snow, cellarcap in the dark of the tunnels, and ore by depth
+fn sow_wide(x: i64, z: i64) {
+    let reg: i64 = region_of(x, z);
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    if (y < 2) { return; }
+    let t: i64 = vox_get(x, y, z);
+    let h: i64 = hash2(x * 131 + z, 77);
+    if (vox_get(x, y + 1, z) == B_AIR) {
+        if ((t == B_SAND || t == B_MUD) && y >= SEA - 1 && y <= 17 && (vox_get(x + 1, y, z) == B_WATER || vox_get(x - 1, y, z) == B_WATER || vox_get(x, y, z + 1) == B_WATER || vox_get(x, y, z - 1) == B_WATER)) {
+            if ((h % 3) == 0) { vox_set(x, y + 1, z, B_REEDS); }
+        } else if ((t == B_LOAM || t == B_TURF || t == B_MUD) && y >= GROUND - 2 && y <= GROUND + 3 && !(x < 126 && z < 126 && too_close(x, z, 4)) && !too_close_w(x, z)) {
+            if ((h % 90) == 0) { vox_set(x, y + 1, z, B_ASHROOT); }
+        } else if (t == B_SNOW && reg == 3 && (h % 110) == 0 && !too_close_w(x, z)) { vox_set(x, y + 1, z, B_RIMEKALE); }
+    }
+    // the tunnels: cellarcap on the floors out of the sky's light
+    for (let mut yy: i64 = 8; yy <= 13; yy += 1) {
+        if (vox_get(x, yy, z) == B_AIR && vox_get(x, yy - 1, z) > 0 && vox_get(x, yy - 1, z) != B_WATER) {
+            if ((hash2(x * 17 + z, yy) % 8) == 0) { vox_set(x, yy, z, B_CELLARCAP); }
+            break;
+        }
+    }
+    // ore by depth: deep (6..8) emberstone and sky-iron (under the Teeth and on the Peak), middle (9..11) tin and emberstone, upper (12..14) copper
+    let r: i64 = hash2(x * 7 + z * 3, 91) % 400;
+    if (r > 12) { return; }
+    let yo: i64 = 6 + (hash2(x, z + 5) % 9);
+    if (yo > y - 5) { return; }
+    if (vox_get(x, yo, z) != B_SLATE) { return; }
+    let mut b: i64 = B_COPPERSTONE;
+    if (yo <= 8) { b = (r < 4 && (reg == 2 || reg == 4)) ? B_SKYIRON : (r < 8 ? B_STONE : B_TINSTONE); }
+    else if (yo <= 11) { b = r < 5 ? B_TINSTONE : (r < 7 ? B_STONE : B_COPPERSTONE); }
+    vox_set(x, yo, z, b);
+}
+// the whole island over about 130 ticks (the small isle) or 512 (the wide one), 128 columns a tick, once per world
+fn sow_tick() {
+    let total: i64 = g_wx * g_wz;
+    if (g_sow >= total) { return; }
+    let per: i64 = g_world == 1 ? 64 : 128;
+    for (let mut k: i64 = 0; k < per; k += 1) {
+        let i: i64 = g_sow + k;
+        let x: i64 = i / g_wz;
+        let z: i64 = i % g_wz;
+        if (g_world != 1) {
+            sow_at(x, z);
+            sow_ore(x, z);
+            if (x >= 100 && x <= 116 && z >= 78 && z <= 90) { sow_cave(x, z); }
+        } else { sow_wide(x, z); }
+    }
+    g_sow += per;
+}
+// afterwards, a few tries a minute near you keep the island growing
+fn regrow_tick() {
+    if (g_time < g_sow_t) { return; }
+    g_sow_t = g_time + 240;
+    for (let mut k: i64 = 0; k < 6; k += 1) {
+        let x: i64 = clamp_i64(cx(g_px) + rnd(41) - 20, 2, g_wx - 3);
+        let z: i64 = clamp_i64(cx(g_pz) + rnd(41) - 20, 2, g_wz - 3);
+        sow_at(x, z);
+    }
+}

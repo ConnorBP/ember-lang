@@ -2,7 +2,9 @@
 // (docs/planning/plan_CONSOLE_JIT.md section 7 and D7). SDL-free and header-only so the formats and the clamp are unit tested.
 //
 //   PERF t=<s> ticks=N tick_ms=mean/max slow=N units=mean/max steps_frame=mean/max draw_ms=mean/max present_ms=mean/max
-//        frames=N backlog_ms=N backend=jit-x64|jit-arm64|interp      (once per wall second)
+//        frames=N backlog_ms=N backend=jit-x64|jit-arm64|interp show_ms=mean/max vox_ms=mean/max      (once per wall second)
+//   show_ms is the cost of showing the picture apart from the tick (shell compose + present, per frame); vox_ms is the time the
+//   cart spent inside vox_draw per tick (it is part of tick_ms).
 //   PERF_SUMMARY t=<s> ticks=N tick_ms_p50 tick_ms_p99 tick_ms_p999 tick_ms_max slow=N backend=...   (every 60 s and at exit)
 //
 // "slow" counts ticks over 16.7 ms (a 60 Hz frame). tick_ms is the wall time of ec_tick alone.
@@ -26,6 +28,8 @@ inline const char* perf_backend_name(int ec_stat_16) {
 struct PerfStats {
     // ---- per-second counters ----
     int ticks = 0, slow = 0, frames = 0, steps_max = 0, units_max = 0;
+    // The picture, apart from the tick: show_ms = the shell's compose + present per frame; vox_ms = the block world's draw inside ticks.
+    double show_sum = 0, show_max = 0, vox_sum = 0, vox_max = 0;
     double tick_sum = 0, tick_max = 0, draw_sum = 0, draw_max = 0, present_sum = 0, present_max = 0;
     long long units_sum = 0, steps_sum = 0;
     // ---- the summary window: every tick since the last summary ----
@@ -41,6 +45,7 @@ struct PerfStats {
         units_max = std::max(units_max, units);
         window_ms.push_back(ms);
     }
+    void add_vox(double ms) { vox_sum += ms; vox_max = std::max(vox_max, ms); }
     void add_frame(int steps, double draw_ms, double present_ms) {
         ++frames;
         steps_sum += steps;
@@ -49,20 +54,23 @@ struct PerfStats {
         draw_max = std::max(draw_max, draw_ms);
         present_sum += present_ms;
         present_max = std::max(present_max, present_ms);
+        show_sum += draw_ms + present_ms;
+        show_max = std::max(show_max, draw_ms + present_ms);
     }
     // Formats the second's counters (and resets them; the summary window keeps accumulating).
     std::string take_second(int t_sec, double backlog_ms, const char* backend) {
         const double tn = ticks > 0 ? double(ticks) : 1.0, fn = frames > 0 ? double(frames) : 1.0;
-        char buf[512];
+        char buf[640];
         std::snprintf(buf, sizeof buf,
                       "PERF t=%d ticks=%d tick_ms=%.2f/%.2f slow=%d units=%d/%d steps_frame=%.2f/%d draw_ms=%.2f/%.2f "
-                      "present_ms=%.1f/%.1f frames=%d backlog_ms=%d backend=%s",
+                      "present_ms=%.1f/%.1f frames=%d backlog_ms=%d backend=%s show_ms=%.2f/%.2f vox_ms=%.2f/%.2f",
                       t_sec, ticks, ticks > 0 ? tick_sum / tn : 0.0, tick_max, slow,
                       ticks > 0 ? int(units_sum / ticks) : 0, units_max, frames > 0 ? double(steps_sum) / fn : 0.0, steps_max,
                       frames > 0 ? draw_sum / fn : 0.0, draw_max, frames > 0 ? present_sum / fn : 0.0, present_max, frames,
-                      int(backlog_ms), backend);
+                      int(backlog_ms), backend, frames > 0 ? show_sum / fn : 0.0, show_max, ticks > 0 ? vox_sum / tn : 0.0, vox_max);
         ticks = slow = frames = steps_max = units_max = 0;
         tick_sum = tick_max = draw_sum = draw_max = present_sum = present_max = 0;
+        show_sum = show_max = vox_sum = vox_max = 0;
         units_sum = steps_sum = 0;
         return std::string(buf);
     }

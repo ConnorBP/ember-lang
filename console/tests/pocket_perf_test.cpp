@@ -31,12 +31,12 @@ int main() {
         s.add_frame(2, 1.5, 3.0);
         check_eq(s.take_second(3, 12.9, "jit-x64"),
                  "PERF t=3 ticks=4 tick_ms=9.85/16.71 slow=1 units=250/400 steps_frame=1.50/2 draw_ms=1.00/1.50 present_ms=2.0/3.0 "
-                 "frames=2 backlog_ms=12 backend=jit-x64",
+                 "frames=2 backlog_ms=12 backend=jit-x64 show_ms=3.00/4.50 vox_ms=0.00/0.00",
                  "PERF line");
         // The second's counters reset; the summary window does not.
         check_eq(s.take_second(4, 0.0, "interp"),
                  "PERF t=4 ticks=0 tick_ms=0.00/0.00 slow=0 units=0/0 steps_frame=0.00/0 draw_ms=0.00/0.00 present_ms=0.0/0.0 "
-                 "frames=0 backlog_ms=0 backend=interp",
+                 "frames=0 backlog_ms=0 backend=interp show_ms=0.00/0.00 vox_ms=0.00/0.00",
                  "PERF line after the counters reset");
         check_eq(s.take_summary(4, "jit-arm64"),
                  "PERF_SUMMARY t=4 ticks=4 tick_ms_p50=16.70 tick_ms_p99=16.71 tick_ms_p999=16.7 tick_ms_max=16.7 slow=1 backend=jit-arm64",

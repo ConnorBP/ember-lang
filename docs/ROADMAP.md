@@ -2558,9 +2558,9 @@ x86) remain documented above rather than queued here.
 
 ## New Game: 3D First-Person Block-Building Survival Sandbox (user-requested 2026-12-21)
 
-The user, 2026-12-21: "Let's add another game to our to-do list. Let's make Minecraft". Asked which view, the user chose **3D first person** over the recommended 2D side view and over top-down/isometric.
+The user, 2026-12-21: "Let's add another game to our to-do list. Let's make [a block game]". Asked which view, the user chose **3D first person** over the recommended 2D side view and over top-down/isometric.
 
-**An original game in the genre, not a copy.** It is our own game: mine blocks, gather, craft tools, build, and survive the nights. It gets its own name, its own block set and art, its own creatures, its own music and its own world. It must not use Minecraft's name, characters or mobs, block textures, sounds, UI or look. The working title is chosen with the user later.
+**An original game in the genre, not a copy.** It is our own game: mine blocks, gather, craft tools, build, and survive the nights. It gets its own name, its own block set and art, its own creatures, its own music and its own world. It must not use another game's name, characters or creatures, block textures, sounds, UI or look. The working title is chosen with the user later.
 
 **The constraint that decides the design:** Ember Pocket draws a 160 x 144 screen in 16 fixed colours at 60 Hz. Native builds run carts on the JIT (PR #70; the default flips in Stages 2 and 5 of plan_CONSOLE_JIT.md). The web stays on the ThinIR interpreter, where the wasm2js fallback cuts off at 8 ms a tick (about 28,000 instrumented units). A per-pixel voxel raycaster at full resolution is far over that budget on the web. The existing pseudo-3D carts (Cinder Run, Blaze Maze) show what fits today.
 
@@ -2583,6 +2583,139 @@ Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turn
 **Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
 
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## CAIRNLIGHT (Working Name): the Block-Building Survival Game's Build Plan (2026-12-22)
+
+The full plan is `docs/planning/plan_BLOCK_GAME.md`, on branch `feat/block-game`. It follows the section "New Game: 3D First-Person Block-Building Survival Sandbox" above and the renderer spike on `feat/block-game-spike`.
+
+1. **The user's renderer decision.** "B: 160x72 at 60 fps", from measurements on their ANS13 (medians of three JIT runs, hashes equal to the host's):
+
+   | View | p50 ms | p99 ms |
+   |---|---|---|
+   | **160x72, distance 16 (chosen)** | 6.06 | 9.41 |
+   | 80x72, distance 16 | 3.20 | 4.75 |
+   | 80x72, distance 24 | 3.44 | 6.29 |
+   | 160x144, distance 16 | 11.07 | 17.68 |
+
+   The chosen view had no tick over 16.7 ms. It was measured at distance 16 only.
+2. **The renderer** becomes a permanent console API: 16 natives, `vox_*`, 91 to 106. The spike's code is not merged.
+   - The console core owns the world (one byte a block, at most 1,048,576 cells), so no cart pays to slice it.
+   - New against the spike: 8x8 block textures, shading by face, cover, night and lantern, a round view distance, a far layer of hill silhouettes, and world sprites with depth.
+   - A planning probe on the host puts this at 1.14 to 1.2 times the spike's cost. The ANS13 cost is not measured yet.
+3. **The game.** An original one: relight four cold fire-towers on an ash-grey island, with one WARMTH meter and nights to prepare for. One finite island of 128 x 48 x 128 blocks, made from a seed. The next goal, a marker to it and the usable buttons are always on screen.
+4. **The first playable slice** comes before everything else, and work on the game stops there until the user has played it. It has no saving, enemies or crafting.
+5. **The save system must grow.** 64 slots (256 bytes) cannot hold a built world. The plan adds one 128 KB block of bytes per cart, on native and web, storing the seed and the changed blocks.
+6. **Stages:** base merge, renderer and ANS13 run A, slice, saving, second pass, survive, the island, the end, ship. Tests with controls and the budgets are in plan sections 5 and 6 (ANS13 tick p50 at most 8.0 ms, p99 at most 12.0 ms).
+
+## CAIRNLIGHT Stage 1: the Block Renderer Is Built (2026-12-22)
+
+Stage 1 of `docs/planning/plan_BLOCK_GAME.md` is in `console/core/console_vox.cpp` on branch `feat/block-game`: the 16 `vox_*` natives, 91 to 106, with the guide section "Blocks", the Docs and editor pins and both web modules rebuilt.
+
+1. **What it is.** The core owns the world (one byte a cell, at most 1,048,576 cells, column heights kept up to date) and draws 160 x 72 rays that each fill two screen rows. Everything is integer maths with a pinned quarter-wave sine table (`tools/gen_vox_sin.cjs --check` is in the web gate). The same frame hashes come out on the x64 interpreter, the x64 JIT, wasm, wasm2js and the AArch64 JIT under QEMU. `ec_stat(17)` is the world's hash and `console_run` prints `vox world=` for a cart that has one, so a device run can be compared.
+2. **Charges.** `vox_draw` costs `(pixels >> 4) + rays + (steps >> 1)` plus the far-layer lookups `>> 1` (about 40,000 to 145,000 a frame in the bench cart, mean about 100,000). The step term stays shifted: the web interpreter measured 5.6 ns a unit in wasm, well under the plan's 15 ns line.
+3. **Deviation from the plan, fog.** The plan said a checker pattern and then fully fogged at the view distance. The build uses a four-level Bayer dither in the last quarter (25, 50 and 75 percent at 3/4, 7/8 and 15/16 of the distance), so a block 15.5 blocks away at distance 16 is still seen, and a block past 16 is never seen. The tests pin both.
+4. **Tests.** Section 60 of `console_headless_test` (`--vox-only`): a plain reference renderer over 510 random poses in three worlds, view distance at 64 headings and in rings, hand-built scenes with exact colours, `vox_pick` against the reference over 1000 poses, sprites, 10,000 random edits against a cell model, bad arguments, the budget trap, the hot swap and a golden for the bench cart (`console/tests/vox_golden.txt`). The controls were applied and reverted once each; the commit message lists the results.
+5. **Not done yet.** The ANS13 device run A (the main session), the sprites and block-light flags 16 to 128 (reserved), the save block (Stage 3) and the first playable slice (Stage 2).
+
+## CAIRNLIGHT Stage 2: the First Playable Slice Is Built (2026-12-22)
+
+Stage 2 of `docs/planning/plan_BLOCK_GAME.md` is the cart `console/carts/cairnlight/` (bundled to `console/carts/cairnlight.ember`, with a 24 x 24 icon, a catalog entry and a market-index entry), marked "EARLY BUILD" on its title screen and in the pause panel. It has no saving, enemies or crafting. The work stops here until the user has played it.
+
+1. **What is in it.** One island of 128 x 48 x 128 blocks, made at start in 41 ticks (a loading bar) from fixed places and a hash noise, the same every time. Eleven blocks: turf, loam (red earth), slate, sand, water, wood, leaf, emberstone, cairnstone, cairnfire and the unbreakable keel. Nine places on land: the cold cairn, a giant tree, a hut, a lake with a jetty and an islet, standing stones, a lookout knoll, the cave mouth, the cave tunnel and the cave hall with three emberstone veins. Sand paths run between the places. Three routes to the cave: round the lake on land, across the lake by swimming (shorter), and by a bridge the player builds.
+2. **The goal** is six steps, always on screen (a line at the top and a marker arrow at the screen edge that points at the next place): reach the cold cairn, take eight loam, build up to the bowl, follow the smoke to the cave, dig out an emberstone, set it in the bowl. The Ledger (SELECT) lists the six with done, now and next. Lighting the cairn turns the bowl into cairnfire, plays a banner and a new tune, and puts a flame column and sparks on the cairn.
+3. **Controls.** Both layouts are on screen at the start. Sticks: left stick walks, right stick looks, R2 mines (hold), L2 places, A jumps, B steps carefully (no walking off an edge), L1 and R1 pick the hotbar slot, SELECT opens the Ledger, START pauses. D-pad only (used while both sticks read 0): up and down walk, left and right turn, SELECT with up and down tilts, A mines, B places, SELECT with A jumps. In the pause panel B goes back to the title (the world is built again). Hints for the controls stop after three uses.
+4. **Look.** All colours, textures, shades and glow are in one file, `console/carts/cairnlight/looks.ember`, with a named constant for the cairnfire colour (slot 14); green marks something and never replaces the grey turf; the console's palette of today. A 28,800-tick day with a dusk and a night tint; the cave is dark with glowing veins.
+5. **Budget.** The world build costs at most 622,661 units a tick (the cap is 1,000,000). In play, the bot run has p50 about 83,000 and p99 about 141,000 units a tick with the view, and p50 about 15,000 and p99 about 17,000 without it (the cart itself). At about 22 ns a unit in the web interpreter that is about 1.8 ms at p50 and 3.1 ms at p99. On the x64 host JIT the whole 900-tick bench run has p50 0.48 ms and p99 13 ms (the p99 is the 41 build ticks).
+6. **Tests.** `console/tests/cairnlight_test.cjs` (in `tools/check_console_web.sh` as `wave2_cairnlight`): the build is inside budget and the same twice; the island has a dry spawn, a land way and a shorter swimming way to the cave (breadth-first search over the real world), a place within 14 blocks all along both ways, and all three veins reachable; walk, mine, place and goal ticking with real masks and stick axes; the marker against independently computed bearings from 100 places; a bot that finishes the whole goal with real input (it digs sixteen loam, pillars up, walks round the lake to the cave, digs a vein, swims back, pillars again and sets the emberstone in the bowl); a long random-input run of 30,000 ticks on wasm (3,000 on wasm2js) with an independent body check (never inside a block or outside the world) and block conservation; ten controls, each a deliberately broken cart that must fail its named check; and the world and frame hashes equal on wasm and wasm2js.
+7. **Registered everywhere an updraft-style cart is**: `CMakeLists.txt`, the shipped-cart lists and counts in the console tests, `tools/market/build_index.cjs`, the market guide, and the Linux scripts. The launcher lists carts alphabetically, so cairnlight is launcher index 1 and every later cart moved up one; `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` have the new indices, the catalog count 16, and the 9 pinned frame hashes re-taken from the host build (the launch tick moved).
+8. **Not done.** Bots for all three layouts and the bridge route (the bot walks the land way out and swims back); dusk and night sheets for all places; the web page's offer of mouse look; saving (Stage 3); the ANS13 device run (the main session); `test_live_run.sh` and `test_qemu_aarch64.sh` were edited but not run by the builder. The 9th place (standing stones) is beyond the plan's eight. The runtime stays 1.2.0 (the vox natives are already in it; whether a Market cart that uses them needs a bump is open).
+
+## CAIRNLIGHT, the Full Game: Stages A to I (2026-12-22)
+
+The full plan is `docs/planning/plan_BLOCK_GAME_FULL.md` (branch `spec/block-game-full`). It replaces Stages 3 to 8 of `docs/planning/plan_BLOCK_GAME.md`. The user, after trying the renderer trial on their ANS13: "We need physics. Also you are not using both the left and right joystick when it is available! ... We aim for a playable game." Status of every stage: TODO unless it says otherwise. Each stage ends with something the user plays.
+
+1. **What it adds up to.** A world that stays, that feels solid, a night worth fearing, and things to make that change what you can do. Then a bigger island, living things, four cairns and an ending.
+2. **The order, and why it is not quite the expected one** (saving, night, crafting, bigger world). Physics, real light and controls go in with saving: they change the same engine, and a dark night needs the light first. The first tools and recipes go in with the night. The save format is ready for chunks and a new generator from the first day.
+3. **Originality.** Another game is only the yardstick for how complete ours should be. Two old working names were too close to that game's creatures: the Drowned Flats are now the Low Fens, and the Snuffer is the Gutterwing.
+4. **Numbers behind it** (QEMU instruction counts at the spike's 1.07 ns each, and unit counts under `console_run`):
+
+   | Job | Cost |
+   |---|---|
+   | `vox_draw` today, distance 16 / 20 / 24, slowest 1% | 9.5 / 11.4 / 13.0 ms on the ANS13 (counted); the light prototype measured 7.4 at 16 |
+   | One body moved in the core, against 2,150 units in the cart | 0.8 us |
+   | Walk field of 48 x 48 columns for all creatures; in the cart it traps | 0.31 ms |
+   | Shapes beyond the cube, none placed to very many | 0.3 to 0.9 ms |
+   | One 16 x 16 chunk of land, made in the cart | 298,000 units |
+   | A changed block in a save, mixed play | 1.66 bytes, so about 74,000 blocks in a world's 128 KB |
+   | Whole tick of the finished game, typical / slowest 1% | 7.7 / 11.6 ms (estimate) |
+
+5. **Not known:** what showing the picture costs on the ANS13. It is the first job of Stage A.
+
+### CAIRNLIGHT Stage A: It Stays, and It Feels Solid (built 2026-12-22 on `spec/block-game-full`; see the TODO entry for what was left out)
+
+Plan section 6.
+
+1. **Light in the core:** the prototype of `TEXTURES_AND_LIGHT.md`, block numbers to 127, `night` 0 to 15, field of view, `vox_light`.
+2. **Bodies in the core** (`body_*`, 48 of them): one collision rule for the player, creatures, items and falling blocks.
+3. **Physics in the game:** speeding up and slowing down, air control, late and early jumps, running, landing, falling sand, items with weight and piles.
+4. **Saving:** `blob_*`, `vox_base`, `vox_tidy`, `vox_pack`, `vox_unpack`, `leaving`; two copies with checksums; its own thread natively, IndexedDB on the web; every 30 seconds and at every pause; three worlds; a generator number.
+5. **Both sticks from the first frame:** `pad_caps`, the physical D-pad as buttons 14 to 17, stick clicks 18 and 19, the mouse wheel, the page's offer of mouse look.
+6. **Settings, WORLDS screen, placing outline, taking the last block back,** and three building aims after the first cairn.
+7. **Done when** 200 random kills during a save never lose more than the last one, a save causes no tick over 16.7 ms on the ANS13, and the user says it feels solid after coming back another day.
+
+### CAIRNLIGHT Stage B: The First Night
+
+Plan section 7.
+
+1. **Survival:** one WARMTH meter of ten embers, food that banks warmth, hearths, a bedroll, a 12-minute day with a 3-minute night, dying and finding your bundle, three difficulties.
+2. **The Rimer and the Tuft,** the shared walk field (`vox_path`, `vox_toward`), spawning by light, a wind-up before every blow, knockback, `body_pick`.
+3. **Making and keeping:** 14 recipes, a tool belt that picks the right tool, tools that dull instead of breaking, a 24-slot satchel, crates.
+4. **Shapes,** first part: posts, plants, low half blocks.
+5. **Done when** three bots survive in three different ways, one that ignores the warning dies, and the user has played three nights.
+
+### CAIRNLIGHT Survival Built: Stage B and the First Half of C (built 2026-12-22 on `spec/block-game-full`)
+
+Built breadth first, as the user asked ("work breadth wise first and make the full game and then go back to hone in detail afterwards"). Every item below is in the game and has a test; the polish list says what is rough. The cart is `console/carts/cairnlight/` (20 files; new: `looks2`, `things`, `use`, `survive`, `creatures`, `hints`, `menu`, `hud2`), the tests are `console/tests/cairnlight_survive_test.cjs` and the older `cairnlight_test.cjs`.
+
+1. **The clock:** a day is 43,200 ticks (12 minutes): day 0 to 25,200, dusk to 28,800, night 28,800 to 39,600 (3 minutes), dawn to 43,200. A world starts at tick 1,500. A gale blows on some days from day 1 (14,400 to 19,200, warned from 13,200).
+2. **WARMTH:** 600 points (ten embers of 60), a bank of up to 300 from food. Per second: day 0; night in the open -2; night walled in -1; in water -4 by day and -8 at night; wet for 30 seconds -1; a roof and a lamp of 6 or more +3; a lit hearth within 4 blocks +12. While a bank lasts the loss is halved and comes from the bank first. QUIET counts the cold every other second; HARSH adds 1 on alternate seconds and 30 per blow. Falls: nothing up to 4 blocks, then one ember per block. Breath lasts 600 ticks, then half an ember a second.
+3. **Dying:** at 0 warmth, in a blow, a fall or the water. Everything you carried is in a bundle where you fell (four bundles of 48 stacks; a full bundle leaves the stack with you: nothing is deleted); tools stay on the belt. You wake at the next morning (`(day+1) * 43,200`) at the last hearth or the spawn with 480 of 600. Walk into the bundle and it empties into the satchel.
+4. **Sleeping:** a bedroll, night 8 or more, a lit hearth within 4, a roof, no hostile within 24: about 190 ticks of fast clock to the morning, then full warmth. Something coming within 8 wakes you.
+5. **Nine creatures,** each with its own thinking, spawning, fight and drops: Tuft (shy, peaceful, down), Rimer (night, avoids lamp light of 8 or more, steams away in light, crumbles at dawn, rime shards), Gutterwing (snuffs unglazed lamps and rushlights), Gnawl (eats loam, sand, turf and boards, chitin), Toll (rings an alarm that wakes everything for 900 ticks; stuffing it with down silences it), Drift (gale only, smothers rushlights and unroofed hearths), Slagling (lives in the hall, turns to an emberstone crust when wet), Stilt (digs clay on shore sand), Mossback (tame after being fed ashroot or roast on three days; follows you and carries a pannier). Blows: Rimer 2 embers with a wind-up of at least 24 ticks, Gnawl 1 (20), Drift 1 (24), Slagling 2 (28); recover 60. Limits 8 hostile and 8 peaceful. Rimer: speed 232 (3.4 blocks a second), 5 hp, blade damage 1, 2 or 3 (hands, slate, bronze); spawns 20 to 40 blocks away where the sky is 7 or more and the lamp under 4, never within 12 of a lit hearth or 24 of the lit cairn; at once 1 plus the night number (at most 6), 5 + 2 per day in all (at most 15).
+6. **Things:** a 24-slot satchel (8 on the belt), stacks of 50, an item for every block (ids 1 to 47 place, 48 to 61 are not blocks), crates of 16 slots, a tool belt (pick, spade, hatchet, blade at hands, slate or bronze, edge 120 or 360, dull tools work at half speed; a whetstone sharpens), the hardness of every block, 34 recipes at four stations (hands, workstone, hearth, kiln), a kiln that takes 1,800 ticks and finishes while you are away, fires and lights that burn on the clock (hearth fuel, rushlights until dawn, lamps), food (roast 60, broth 300), doors, curtains, ladders, shutters, stairs, half blocks, signs.
+7. **The goal line:** nine steps: cairn, eight loam, four cinderwood, a workstone, a pick, the first night sheltered, alive at dawn, an emberstone, the bowl. Hints teach each thing when it first matters (27 of them, the ledger rereads them).
+8. **Saving:** version 2 (an 8 KB header: the player, the satchel, warmth, the belt, fires, crates and their contents, bundles, doors, hints, tame and stuffed creatures; then the changed blocks). A version 1 save from the first slice still loads (fixture `console/tests/fixtures/cairnlight_v1_save.bin`) and is written back as version 2.
+
+**View and light (user 2026-12-22, "a bit more view distance and better lighting"):** the VIEW setting (NEAR 16, NORMAL 20, FAR 24 blocks, default NORMAL. There is no automatic step down: the cart has no way to read the wall time of a tick, so view 20 has no safety net on the ANS13 until a native gives one), a five-phase sky (day, first gold, sunset, afterglow, night) and a night lantern that reaches 11 blocks (6 by day). The big jump waits for the GPU renderer: lit faces by side, smooth light across a block, darker caves with a wider lamp pool and a fogged last quarter are core changes. Before and after at six places: a work folder outside the repository (top row before, bottom after).
+
+**Polish list (left rough on purpose, in order of what the user will feel):**
+
+1. Creature art is 16 to 32 pixel sprites with one pose each: walking and windup frames, shadows, hurt flashes.
+2. Creature sounds are generic tones; a Toll bell, a Rimer creak and the wind need real mixing and distance.
+3. Stairs, half blocks, shutters and signs are whole cubes (shapes are not in the engine yet, flag bits 8 to 13 are reserved). Doors, curtains and ladders are cart-side tricks and cost a few units each.
+4. The walk field is one `vox_path` every 16 ticks for all creatures: crowds bunch at a door; no climbing.
+5. The make page lists all 34 recipes in one scroll; it wants groups, icons for ingredients and a count of what you could make.
+6. Balance: the numbers above are first guesses; nobody has played three nights on the ANS13 yet.
+7. Hints are text only; a few teach by showing (pointing at the thing).
+8. Spawn rules for peaceful creatures are by region only; the wide island (Stage D) decides the real map.
+9. Sleep skips creatures and weather instead of simulating them quickly.
+10. The kiln and hearth fuel use fixed times; fuel types should burn at their own rate in the UI (a bar).
+11. Frame cost (units of the 1,000,000 budget; about 13.5 ms of wall time per million on this machine): a typical tick with the view is 187,000 at view 16 (the renderer is 108,000 of it; the spec guessed 75,000 typical); with 16 creatures in view at night (8 Rimers, 8 Tufts, a fresh world per view) the median is 258,000 to 273,000 and the p99 374,000 at view 16, 383,000 at view 20 (the default) and 391,000 at view 24: the spec's p99 of 300,000 is NOT met with 16 creatures (the test limit is 400,000; the likely cause is the walk field `vox_path` recomputed every 16 ticks and eight Rimers thinking); the worst tick in 20,000 random ticks was 444,000 (the satchel's making page); sowing the island is at most 397,000 a tick for 128 ticks; a save tick is 299,000. The Rimer thinking and the `fires_tick` loop could be spread over more ticks, and big global arrays are only touched through slices (GA-PERF-07 is still open in the compiler: a function that names a 2,048-word array pays 2,048 units a touch).
+
+### CAIRNLIGHT Stages C to I
+
+1. **C. The workshop:** kiln, tinstone, copperstone and bronze, glass, lamps; doors, shutters, stairs, half blocks, ladders; flowing water and buckets (`vox_flow`); seeds; the Builder world.
+2. **D. The wide island:** 512 x 64 x 512 in 16 x 16 chunks through a moving window (`vox_shift`, `vox_restore`) with fixed memory of about 1.5 MB; four regions and a peak, three depth bands, slag, 24 landmark kinds, old roads, drawings that teach recipes, sky-iron, a map. Today's island stays as SMALL ISLE.
+3. **E. Living things:** Gutterwing, Gnawl, Toll, Drift, Slagling, Stilt, Mossback; taming; three crops; sleet, ashfall and gales; the year of Thaw, Ash and Frost, with lakes that freeze.
+4. **F. The four cairns:** Fen, Teeth and Rime beside the first, each with two or more answers of like cost; Deeds.
+5. **G. The long night:** the Great Cairn, the ending, Long Night with a global scoreboard.
+6. **H. Ship:** worlds as files between web and handheld, a virtual stick for phones, icon, bootloader, guide, name checks, Market.
+7. **I. Later, only if the user asks:** endless outer isles; two players. Live play is not promised: carts have no network, and the plan says what it would take.
+
+### CAIRNLIGHT Full Game: Risks and Questions
+
+1. **Risks with numbers** (plan section 8): showing the picture on the ANS13 is unmeasured, with 5.1 ms left for it in the slowest 1%; the finished cart is estimated at 44,000 of our 45,000 code operations; reading one byte of a 128 KB global array is charged 16,384 units until GA-PERF-07 is fixed.
+2. **Questions for the user** (plan section 9), with the defaults the work goes ahead on: a large island with an ending (yes); one WARMTH meter (yes); things never lost on dying, and a QUIET choice without hostile creatures (yes); sending worlds as files instead of live play (yes).
 
 ## Ember Pinball: Real Table Physics and No More Loops (user-requested 2026-12-22)
 
@@ -2613,7 +2746,6 @@ units on the module (was 285,000; worst 286,000, was 454,000). `pinball_test.cjs
 frame-hash run was not done here (the pin `e122175c` comes from the x64 build).
 
 **Review fix 2026-12-22 (a ball resting on a wall tip):** a ball laid at rest on the top of ten wall ends (the lane dividers, the slingshot tops, the inlane wall tops, two arch ends) could stay for up to 370 ticks (6 s): `bounce` rounds its impulse to whole units, and a settling contact within about 14.5 degrees of vertical lost the sideways part of gravity entirely. `bounce` now puts what the rounding drops into the ball's carried fractions (`fx`, `fy`), so the lean of the normal always moves the ball. Result: 1,336 tip starts (seeds 1 to 8), none held 2 s (was 90), slowest 93 ticks (was 370); slowest grid start 257 ticks (was 531); balls still for 3 s or more 0.0 % for all four simulated players (240 games each), longest still 0.7 s; the lap figures stay at 0.0 to 0.1 %. `pinball_test.cjs` now limits the slowest start (400 ticks) and the tip starts (none held 2 s, slowest under 150 ticks), with the control `noCarry` (the old rounding) that must fail both; the `noPosts` control now needs seeds 1 and 2 at a step of 3 to show its trap. The frame-hash pin `e122175c` is unchanged (55 ticks, before any contact). Also: the unused `Options.fresh_seed` was removed; the single ball-search timer is still shared by all balls (a cradled ball keeps it quiet), harmless now that nothing rests.
-
 ## Filter Lab and Classic Filter Models (user-requested 2026-12-21)
 
 The user, 2026-12-21: "You know what else we need, I think, is filter emulation like the famous Korg filter. And if it's not too crazy, maybe we should use our live audio VST system as the basis for designing our filters. Set up a test harness where you can enter in spectrums and analyze the results to see if your filters are behaving correctly and create the code in an Ember script for each filter. Then you can just drop them in place for use in our music system." Plan: `docs/planning/plan_FILTER_LAB.md`.
@@ -2774,6 +2906,31 @@ The user asked for "a splash screen for the ember cart like the other games have
 - the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
 
 **To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13_media/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## CAIRNLIGHT Review Fixes: Two Charges, D-pad Clarity, the Open vox_* API Changes (2026-12-22)
+
+Fixes to branch `feat/block-game` after the review of the first slice.
+
+1. **`vox_spr` charge.** A full-screen call cost `(pixels >> 4)` units but about 0.2 to 0.27 ms on wasm (two divides, a depth test and a callback a pixel), so a tick of them took 167 to 178 ms against 22 ms for an interpreter-only tick. The pixel term is now `pixels >> 1` (the column term stays). `console/tests/vox_wall_test.cjs` (in `tools/check_console_web.sh`) runs full-screen sprites and liquid flips for ticks of about 800,000 units and fails when a tick costs more than 45 ms per 1,000,000 units on wasm; with the old charges it measured 79 and 48 to 50 ms and failed all three checks, with the new ones about 13 and 11 to 14.
+2. **`vox_block` charge.** Flipping the liquid flag rescans every column and was charged `scanned >> 6` (61 to 99 ms per 1,000,000 units on wasm); it is now `scanned >> 4`. The guide's cost paragraph is updated.
+3. **D-pad layout.** The title now lists both layouts in full (SELECT+A jump, SELECT+up and down tilt, SELECT+left and right choose a block, L1 R1 choose a block) and no line is cut off. The hints for steps 1, 2, 3 and 5 name the chords (SELECT+down aims down, SELECT+A jumps). In water, A swims up on the D-pad layout while the walk keys keep walking, mining is off while the eyes are under water, and "HOLD A TO SWIM UP" shows. An empty selected slot with other blocks in the satchel shows how to choose another slot.
+4. **Open vox_* API changes, so the API is marked provisional** (guide section "Blocks"): (a) a cart-settable 5 x 16 shade table (plan_BLOCK_GAME addendum 1 of 2026-12-22: a native that sets it, bad input rejected, reset on launch and reload, in the frame-hash tests, a control that fails when the table is ignored); (b) `vox_sky` night widened from 0..3 to 0..15 with room in the block flags for lamp brightness (addendum 2). Neither is built; both are decided before the API is final and before a Market cart may depend on `vox_*`. The runtime version also stays 1.2.0 (`min_runtime_version` cannot yet keep a `vox_*` cart off an older runtime).
+5. **Tests.** `cairnlight_test.cjs` now drives the D-pad layout (walk, turn, tilt, mine, place, SELECT+A jump, SELECT+left and right slot, swimming up in the lake), the right stick's look and L1 and R1 with real masks and axes only (no driver yaw, pitch or slot, no teleport during the checks), and the fit of the title and goal lines on the 160 pixel screen; each has a control that breaks the cart and must fail.
+
+## CAIRNLIGHT Wide Island, Cairns, Year (2026-12-22, `spec/block-game-full`)
+
+Built in breadth, first quality (stages C to G of `docs/planning/plan_BLOCK_GAME_FULL.md`). The cart files `wide.ember`, `cairns.ember`, `year.ember` and `looks3.ember` are new; `console/tests/cairnlight_wide_test.cjs` is the test.
+
+1. **Worlds.** 0 small isle (128 x 48 x 128, the old island, blob slot 0, the old tests), 1 wide island (256 x 64 x 256, slot 1, the default), 2 builder (the small isle's land, slot 2). Left and right on the title choose; the choice is kept in the settings slot 8. The save header got an extension block at word 1899 (magic `WDE1`, world, cairns, long night, lakes, drain, crops); old version 1 and 2 saves still load.
+2. **The wide island.** The old island sits unchanged in the north west; the Fen (east, a pool with a rim and a shallow ramp to the islet), the Teeth (south, the Tooth with a neck and a bowl at y 50), the Rime (south east, a lake with an islet) and the Peak (centre, a plaza at y 45) are joined by bridges and sand roads with a waystone every 12 blocks. Worm tunnels, landmarks, trees and scatter; the island is laid in 536 ticks (worst 530k units a tick).
+3. **Cairns.** Meadow: an emberstone. Fen: dry hands (causeway, swim then wait 30 s, or break the sluice grate at 179,16,64 and walk the drained bed). Teeth: all four sides of the bowl shut, or the calm hour (clock 40000 on). Rime: warm hands (warmth 300), reached over a causeway or the Frost ice (ice cracks after 45 ticks standing). Great: the other four, one emberstone. A waiting stone in a bowl is re-checked every 20 ticks.
+4. **The Long Night and the ending.** Lighting the Great Cairn jumps the clock to dusk and starts the flame at 60; each cold creature within 10 blocks of the cairn costs a point a second; flame 0 fails the night (the cairn goes out, a new morning). Dawn is the win: day for good, the ending screen, play goes on. An idle player loses at about tick 7260; a player with 28 lamps in two rings wins with the flame untouched (12,240 ticks).
+5. **The year (world 1).** 12 days: Thaw 1 to 4 (crops twice as fast), Ash 5 to 8 (dim days), Frost 9 to 12 (longer nights, the Fen and Rime lakes freeze, then thaw). Sleet and ashfall. Crops: ashroot near fire, cellarcap in the dark, rimekale on cold open ground; seeds come back from picking.
+6. **Ledger.** Three pages (goal, cairns with their clues once seen, the year); left and right turn the page.
+7. **Music.** Six new tunes (Fen, Teeth, Rime, Peak, Long Night, the ending) picked by region and state in `music_want`.
+8. **Builder.** Every block in the 24 slots and never used up, L1/R1 change the block in a slot, double-tap A flies (A up, B down), no cold, no creatures, no death.
+9. **Numbers.** Frame cost on the wide island: long night p50 146k, p99 164k, max 254k units; random input p99 359k, max 383k; sowing 512 ticks worst 452k; freeze and thaw at most 275k a tick.
+10. **What the test driver sets** (the scripted run in `cairnlight_wide_test.cjs`): the first cairn's bit (hand-lighting is proved in `cairnlight_test`), the causeway blocks, the ladders and the windbreak blocks, the emberstones in the bowls (the cart lights them when the rule holds), the lamp rings, the warmth for the Rime, and the clock (20000 for the Teeth step; time is also skipped to dry off, to the Frost and to the calm hour). The bot walks every road with real stick input.
 
 ## Filter plugin Cinderbox: the window, 26 sounds and the player's own scripts (2026-12-22)
 
@@ -2963,6 +3120,18 @@ The three finished Romi games (a rhythm game, a castle defence with a scoreboard
 - **Pins taken again, from real runs.** The audio pins by `console_headless_test --write-music-pins` (the three games' lines came out equal; only the launcher's cart record hash moved because its menu now has 18 entries); the eight `PIN_FNV` frame hashes by x64 `ember_pocket_native` (only tidewatch moved, to `ddb88c6c`, because it launches later; run to the same cart age it gives the old hash); then `test_qemu_oldglibc.sh` under QEMU matched all eight. The docs-insert fuzz pins of the three games are checked by the gate.
 - **Gate.** `tools/check_console_web.sh` runs the three games' tests (`wave2_lantern_wall`, `wave2_spire_flight`, `wave3_glasskey_hall`).
 - **Polish lists** stay with each game's section above and its open `TODO.md` item.
+
+## CAIRNLIGHT Joins the Main Line and Gets Its Own 16 Colours (2026-12-22)
+
+CAIRNLIGHT (`spec/block-game-full`) was joined with `train/2026-12-23` (origin/master plus the three Romi games and the two audio plugins) and now sets the CAIRNLIGHT palette of `docs/planning/plan_CART_PALETTES.md` 7.1 (Stage 5).
+
+- **The join.** Natives are renumbered: the palette natives are 91 to 94, the block game's `vox_*`, `body_*`, `blob_*`, `pad_caps` and `leaving` are 95 to 128 (128 console natives). All 39 natives added after runtime 1.2.0 are in `native_is_overridable`, so a cart of somebody else with its own function of that name keeps it (`console_headless_test` section 48 (h) lists them). One path for `btn` 14 to 19 and the sticks: master's code is the base and the block game's (L3 sprints, R3 levels the view) was already in it; the tick mask is 0xFFFFF everywhere. `ec_light_plane` reads the shader layer's visible plane. 19 carts in the launcher (cairnlight is the second); the launcher inputs, QEMU specs and pins were taken again for that grid.
+- **The colours.** `VOID NIGHT DUSK SLATE MOSS FOG MIST FROST CINDER EMBER FLAME*2 TIMBER AMBER*5 SAND LICHEN TIDE` (see `console/carts/cairnlight/looks.ember`). Slot 4 is the dark muted green (MOSS), 14 the light one (LICHEN), 11 brown (TIMBER), 13 pale sand. Only FLAME and AMBER glow (fire, lamps, emberstone, a lit hearth or kiln, the sunset sky); no green, brown, grey or EMBER does, and EMBER is only a deep red (bricks, the warmth meter's low half). CINDER is a warm dark brown here (`40261c`), not the console's maroon. Grass is MOSS with LICHEN flecks, leaves MOSS with LICHEN lights, reeds, sprouts, kale and the Mossback green; wood is TIMBER with CINDER seams and SAND rings; loam is CINDER with TIMBER specks. HUD and menus use SAND for headings and what is selected (a light that does not glow), LICHEN for "done", FOG for rules.
+- **Renderer.** The one place the renderer shades a colour itself is the lower part of a block icon: for any palette but the console's it is now the nearest colour to 0.62 of the slot among darker slots that do not glow (`vox::set_base_palette`, `icon_shade`), so wood icons stay brown. The block game's light is the light plane and needs nothing else.
+- **Ledger.** The re-read hint is a popup (up or down opens it), not a box over the goal list; hints wait while a page is open.
+- **Pictures** through `tools/display/cairnlight_look.py` (the display's own look, bloom of the glow marks and the light plane), frames from `console/tests/cairnlight_look_dump.cjs` and `cairnlight_look_scenes.cjs`: a work folder outside the repository (`contact_sheet.png`, `before/`, `after/`).
+- **Not done** (the review's polish list stays): moss patches near water and stone (the plan's green rule: no moss block exists), a darker green for the leaf shade at night, the hearth and kiln windows could use a FROST heart, the Mossback sprite is only recoloured, no ANS13 device look yet.
+
 
 ## Records and Queue Additions (2026-12-23)
 

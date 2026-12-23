@@ -82,7 +82,7 @@ function snap(M, rc) {
   const n = M._ec_audio_count(), ap = M._ec_audio_ptr() >> 2;
   const sv = M._ec_saves() >> 2;
   const stats = [];
-  for (const k of [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15]) stats.push(M._ec_stat(k));
+  for (const k of [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 17]) stats.push(M._ec_stat(k));
   // what a GPU host reads of the `shade` calls of this tick: each call's rectangle, camera, light, palette, uniform words and picture
   // snapshots, and the live bytes of every u8 array a shader reads (the globals the cart holds now)
   let gpu = '-';

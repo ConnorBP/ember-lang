@@ -1,0 +1,292 @@
+// VOX BENCH - a fixed flight over a real-sized (128 x 48 x 128) island with the vox_* block renderer (plan_BLOCK_GAME 1, 4.1).
+// It is the parity cart (the same frame hashes on every backend and platform) and the timing cart (console_run --timing).
+// The island is made in @entry from a hash noise with vox_box, vox_ball and vox_set; @on_tick flies a closed path, looks
+// around, marks the block the crosshair points at, draws a creature and a dropped block with vox_spr and a hotbar with vox_icon.
+// Variants for the device runs change the next three globals: view distance, the far layer (0 or 1) and the world height.
+global g_dist: i64 = 16;
+global g_far: i64 = 1;
+global g_height: i64 = 48;
+global g_a: i64[400];
+global g_b: i64[400];
+global g_t: i64 = 0;
+global g_hit: i64 = 0 - 1;
+global g_sum: i64 = 0;
+
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+fn noise(a: i64[], w: i64, s: i64, x: i64, z: i64) -> i64 {
+    let m: i64 = (1 << s) - 1;
+    let i: i64 = (z >> s) * w + (x >> s);
+    let fx: i64 = x & m;
+    let fz: i64 = z & m;
+    let t: i64 = a[i] * (m + 1 - fx) + a[i + 1] * fx;
+    let b: i64 = a[i + w] * (m + 1 - fx) + a[i + w + 1] * fx;
+    return (t * (m + 1 - fz) + b * fz) >> (2 * s);
+}
+fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+fn load_looks() {
+    vox_tex(r"""
+        55556555
+        54555555
+        55555546
+        55655555
+        55555555
+        45555655
+        55545555
+        56555554
+    """, 0);
+    vox_tex(r"""
+        55655556
+        55455555
+        95559559
+        99599995
+        99999989
+        99899999
+        9999999a
+        98999999
+    """, 1);
+    vox_tex(r"""
+        99989999
+        99999998
+        99a99999
+        89999989
+        99999999
+        99899a99
+        99999999
+        98999989
+    """, 2);
+    vox_tex(r"""
+        33334333
+        33333334
+        43333333
+        33323333
+        22333332
+        33333333
+        33433333
+        33333233
+    """, 3);
+    vox_tex(r"""
+        dddddddd
+        ddcddddd
+        dddddddd
+        ddddddcd
+        dddddddd
+        cddddddd
+        dddddddd
+        ddddcddd
+    """, 4);
+    vox_tex(r"""
+        ffffffff
+        fff66fff
+        ffffffff
+        ffffffff
+        f6ffffff
+        ffffff66
+        ffffffff
+        ffffffff
+    """, 5);
+    vox_tex(r"""
+        44344494
+        44344394
+        43344994
+        44344934
+        44394434
+        44994344
+        44934344
+        44344344
+    """, 6);
+    vox_tex(r"""
+        bccccccb
+        cbbbbbbc
+        cbccccbc
+        cbcbbcbc
+        cbcbbcbc
+        cbccccbc
+        cbbbbbbc
+        bccccccb
+    """, 7);
+    vox_tex(r"""
+        abaa.aba
+        aaabaaa9
+        .aa9aaba
+        aba.aaaa
+        aaaabaa.
+        9aaaa9ab
+        aab.aaaa
+        a9aaabaa
+    """, 8);
+    vox_tex(r"""
+        33334333
+        33cc3334
+        4cedc333
+        33cc3333
+        2233333c
+        3333cdc3
+        334333c3
+        33333233
+    """, 9);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 10);
+    vox_tex(r"""
+        ceeeeeec
+        eeeeeeee
+        eeeeeeee
+        eeeeeeee
+        eeeeeeee
+        eeeeeeee
+        eeeeeeee
+        ceeeeeec
+    """, 11);
+    vox_tex(r"""
+        00010000
+        00000000
+        10000001
+        00000000
+        00100000
+        00000010
+        00000000
+        01000000
+    """, 12);
+    vox_block(1, 1, 0, 0);     // turf
+    vox_block(2, 2, 2, 0);     // loam
+    vox_block(3, 3, 3, 0);     // slate
+    vox_block(4, 4, 4, 0);     // sand
+    vox_block(5, 5, 5, 1);     // water
+    vox_block(6, 6, 7, 0);     // wood
+    vox_block(7, 8, 8, 4);     // leaves, with holes
+    vox_block(8, 9, 9, 2);     // glowing vein
+    vox_block(9, 10, 10, 0);   // cairn stone
+    vox_block(10, 11, 11, 2);  // fire
+    vox_block(11, 12, 12, 0);  // keel
+    sprite(r"""
+        ..cc..
+        .cddc.
+        cddddc
+        .cddc.
+        .c..c.
+        .c..c.
+    """, 1);
+}
+
+fn gen_col(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
+    let dx: i64 = x - 64;
+    let dz: i64 = z - 64;
+    let r2: i64 = dx * dx + dz * dz;
+    let mut h: i64 = 6 + ((noise(ga, 10, 4, x, z) + (noise(gb, 18, 3, x, z) >> 2)) * max_i64(0, 3700 - r2)) / 40000;
+    h = clamp_i64(h, 3, g_height - 8);
+    vox_box(cell(x, 0, z), cell(x, 0, z), 11, 0 - 1);
+    vox_box(cell(x, 1, z), cell(x, h - 4, z), 3, 0 - 1);
+    vox_box(cell(x, h - 3, z), cell(x, h - 2, z), 2, 0 - 1);
+    if (h <= 15) { vox_set(x, h - 1, z, 4); } else { vox_set(x, h - 1, z, 1); }
+    if (h < 14) { vox_box(cell(x, h, z), cell(x, 13, z), 5, 0 - 1); }
+    if ((hash2(x, z) & 127) == 0) { vox_ball(cell(x, h - 6, z), 6, 8, 3); }
+    return h;
+}
+
+@entry
+fn boot() -> i64 {
+    for (let mut i: i64 = 0; i < 400; i += 1) { g_a[i] = hash2(i, 1) & 255; g_b[i] = hash2(i, 2) & 255; }
+    load_looks();
+    vox_new(128, g_height, 128);
+    g_t = 0;
+    return 1;
+}
+
+// Ticks 0..15 make the island, 8 rows of columns a tick (the entry budget is too small for all of it); tick 16 adds the
+// trees and the cairn. The flight starts at tick 17.
+fn finish_island() {
+    // trees: a trunk and a ball of leaves on turf
+    for (let mut i: i64 = 0; i < 160; i += 1) {
+        let x: i64 = 6 + hash2(i, 3) % 116;
+        let z: i64 = 6 + hash2(i, 4) % 116;
+        let mut y: i64 = g_height - 1;
+        while (y > 0 && vox_get(x, y, z) == 0) { y -= 1; }
+        if (vox_get(x, y, z) == 1) {
+            let th: i64 = 4 + hash2(i, 5) % 3;
+            vox_box(cell(x, y + 1, z), cell(x, y + th, z), 6, 0 - 1);
+            vox_ball(cell(x, y + th, z), 10, 7, 0);
+        }
+    }
+    // a cairn with a fire on top, near the middle of the island
+    let mut cy: i64 = g_height - 1;
+    while (cy > 0 && vox_get(64, cy, 78) == 0) { cy -= 1; }
+    vox_box(cell(63, cy - 1, 77), cell(65, cy + 5, 79), 9, 0 - 1);
+    vox_set(64, cy + 6, 78, 10);
+}
+
+@on_reload
+fn reloaded() { load_looks(); }
+
+// The closed flight: four legs of 120 ticks round the cairn, then again. The eye follows the ground.
+fn path_x(t: i64) -> i64 {
+    let leg: i64 = (t / 120) % 4;
+    let f: i64 = t % 120;
+    if (leg == 0) { return 40 + f / 2; }
+    if (leg == 1) { return 100; }
+    if (leg == 2) { return 100 - f / 2; }
+    return 40;
+}
+fn path_z(t: i64) -> i64 {
+    let leg: i64 = (t / 120) % 4;
+    let f: i64 = t % 120;
+    if (leg == 0) { return 40; }
+    if (leg == 1) { return 40 + f / 2; }
+    if (leg == 2) { return 100; }
+    return 100 - f / 2;
+}
+
+@on_tick
+fn tick() {
+    let tk: i64 = g_t;
+    g_t += 1;
+    if (tk < 16) {
+        for (let mut x: i64 = tk * 8; x < tk * 8 + 8; x += 1) {
+            let ga: i64[] = g_a[..]; let gb: i64[] = g_b[..]; for (let mut z: i64 = 0; z < 128; z += 1) { g_sum += gen_col(x, z, ga, gb); }
+        }
+        cls(1);
+        color(7);
+        cursor(2, 2);
+        text("BUILDING");
+        return;
+    }
+    if (tk == 16) { finish_island(); return; }
+    let t: i64 = tk - 17;
+    let px: i64 = path_x(t);
+    let pz: i64 = path_z(t);
+    let mut y: i64 = g_height - 1;
+    while (y > 0 && vox_get(px, y, pz) <= 0) { y -= 1; }
+    while (y < g_height - 1 && vox_get(px, y, pz) == 5) { y += 1; }
+    let eye: i64 = (y + 1) * 256 + 410;
+    vox_cam(px * 256 + 128, eye, pz * 256 + 128);
+    let tri: i64 = (t * 9) % 480;
+    let pitch: i64 = (tri < 240 ? tri : 480 - tri) - 240;
+    vox_look((t * 23) & 4095, pitch, g_dist, g_far);
+    let hit: i64 = vox_pick(5 * 256);
+    g_hit = hit;
+    vox_mark(hit < 0 ? 0 - 1 : hit & 0xffffff, (t / 6) % 9, 7);
+    vox_sky(6, 7, (t / 240) % 4, 6 * 256);
+    vox_draw();
+    vox_at(px * 256 + 128 + 700, (y + 1) * 256, pz * 256 + 128 + 1200);
+    vox_spr(1, 128, 128, 0);
+    vox_at(px * 256 + 128 - 600, (y + 1) * 256 + 64, pz * 256 + 128 + 900);
+    vox_spr(64 + 7, 96, 96, 0);
+    vox_icon(1, 4, 132, 0);
+    vox_icon(3, 14, 132, 0);
+    vox_icon(6, 24, 132, 1);
+    color(7);
+    cursor(2, 2);
+    text("T ");
+    num(t);
+}

@@ -105,6 +105,7 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { tail -20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
+  node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { tail -20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }
   t0=$SECONDS
   node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
   grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; sub_rc=1; }
@@ -290,6 +291,37 @@ wave2_spire_flight() {
   return "$sub_rc"
 }
 
+wave2_cairnlight() {
+  local sub_rc=0 t_cl=$SECONDS
+  # cairnlight_test: the first playable slice of the block game: the island builds inside the unit budget and is the same world every time,
+  # a land way and a shorter swimming way to the cave, walk / mine / place, the goal marker, and a bot that finishes the whole goal with real
+  # button masks and stick axes, a long random-input run (body never in a block or outside the world, blocks conserved, no trap), and ten
+  # controls (a deliberately broken cart per check) that must fail; then the quick part again on the wasm2js module, whose world hash and frame
+  # hashes must equal the wasm module's
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { tail -20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
+  # the survival game: warmth, sleep, death and bundles, a night, light keeps them off, saves (and a version 1 save), the sowing, a scripted player, 16 creatures, a long random run
+  node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
+  # the wide island (world 1) and the builder: regions, the five cairns with their answers, the long night and the ending, the year, crops, ice, saves per world, a scripted player from a new world to the ending, a random run (6,000 ticks)
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_wh_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_wasm.log"; echo "::error::cairnlight_wide_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_wh_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_js.log"; echo "::error::cairnlight_wide_test --hashes (wasm2js) failed"; sub_rc=1; }
+  local whw whj
+  whw=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_wasm.log" || true); whj=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_js.log" || true)
+  if [ -z "$whw" ] || [ "$whw" != "$whj" ]; then echo "::error::cairnlight wide hashes differ between wasm and wasm2js ($whw / $whj)"; sub_rc=1; fi
+  # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
+  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
+  local hw hj
+  hw=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_wasm.log" || true); hj=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_js.log" || true)
+  if [ -z "$hw" ] || [ "$hw" != "$hj" ]; then echo "::error::cairnlight frame hashes differ between wasm and wasm2js ($hw / $hj)"; sub_rc=1; fi
+  echo "== cairnlight_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -393,6 +425,8 @@ run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fa
 run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
+# a fourth, so CAIRNLIGHT's long scenario runs alone
+run_wave wave2_cairnlight
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.

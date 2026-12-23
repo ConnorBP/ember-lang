@@ -1,0 +1,589 @@
+// CAIRNLIGHT - the pictures of the survival layer: the textures of the new blocks and items and how each block is drawn. A block of id N (from 12)
+// uses texture 2 + N on its sides and 80 + N on its top (so the table below is one line a texture). Items that are not blocks (down, resin,
+// bronze...) are registered as blocks too, only for their picture: the hotbar icon and the dropped sprite. Only fire, lamps and emberstone glow.
+
+fn tx(art: u8[], id: i64) { vox_tex(art, 2 + id); }
+fn tt(art: u8[], id: i64) { vox_tex(art, T_TOP0 + id); }
+
+fn load_textures_c() {
+    tx(r"""
+        bbdbbbbb
+        88888888
+        dbbbbdbb
+        bbbbbbbb
+        88888888
+        bbdbbbbb
+        bbbbdbbb
+        88888888
+    """, B_BOARDS);
+    tx(r"""
+        55555555
+        53333335
+        53533535
+        53333335
+        53533535
+        53333335
+        53333335
+        55555555
+    """, B_WORKSTONE);
+    tt(r"""
+        66666666
+        65555556
+        65666656
+        65655656
+        65666656
+        65555556
+        65555556
+        66666666
+    """, B_WORKSTONE);
+    tx(r"""
+        53535355
+        35353533
+        53535355
+        33333333
+        53535355
+        35353533
+        53535355
+        33333333
+    """, B_HEARTH);
+    tt(r"""
+        55555555
+        53333335
+        53222235
+        53222235
+        53222235
+        53222235
+        53333335
+        55555555
+    """, B_HEARTH);
+    tx(r"""
+        53535355
+        35353533
+        53a3a355
+        3a3a3a33
+        53535355
+        35353533
+        53535355
+        33333333
+    """, B_HEARTH_LIT);
+    tt(r"""
+        55555555
+        53333335
+        53ccdc35
+        53dddd35
+        53ccdc35
+        53dddd35
+        53333335
+        55555555
+    """, B_HEARTH_LIT);
+    tx(r"""
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
+        cbcbcbcb
+        bcbcbcbc
+    """, B_RUSH);
+    tt(r"""
+        dccccccd
+        ccddddcc
+        cccddccc
+        ccdddccc
+        cccddccc
+        ccdddccc
+        dccccccd
+        aadcccda
+    """, B_RUSH);
+    tx(r"""
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
+        8b8b8b8b
+        b8b8b8b8
+    """, B_RUSH_OUT);
+    tt(r"""
+        53535353
+        35353535
+        53535353
+        35353535
+        53535353
+        35353535
+        53535353
+        35353535
+    """, B_RUSH_OUT);
+    tx(r"""
+        88888888
+        8dbbbbd8
+        8bdbbdb8
+        8bbddbb8
+        8bbddbb8
+        8bdbbdb8
+        8dbbbbd8
+        88888888
+    """, B_CRATE);
+    tt(r"""
+        88888888
+        8bbbbbb8
+        8bdbbdb8
+        8bbbbbb8
+        8bbbbbb8
+        8bdbbdb8
+        8bbbbbb8
+        88888888
+    """, B_CRATE);
+    tx(r"""
+        .4..e.4.
+        .4.e4.4.
+        4e.e4.4e
+        4e.e4.4e
+        4e.e4.4e
+        .e.e4.4.
+        .e.4e.4.
+        .e.4e.4.
+    """, B_REEDS);
+    tx(r"""
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
+        4.e.4.e.
+        e.4.e.4.
+    """, B_CURTAIN);
+    tx(r"""
+        bbbbbbbb
+        bdbdbdbd
+        bbbbbbbb
+        dbdbdbdb
+        bbbbbbbb
+        bdbdbdbd
+        bbbbbbbb
+        dbdbdbdb
+    """, B_BEDROLL);
+    tt(r"""
+        8dddddd8
+        8dbbbbd8
+        8dbddbd8
+        8dbddbd8
+        8dbbbbd8
+        8dbddbd8
+        8dbbbbd8
+        8dddddd8
+    """, B_BEDROLL);
+}
+
+fn load_textures_d() {
+    tx(r"""
+        ..b.b...
+        .b.b.b..
+        ..bbb.b.
+        .b.b.b..
+        ..bbb...
+        ...b....
+        ...b....
+        ..8b8...
+    """, B_ASHROOT);
+    tx(r"""
+        ..6666..
+        .667666.
+        66666766
+        .666666.
+        ...55...
+        ...55...
+        ...55...
+        ..5555..
+    """, B_CELLARCAP);
+    tx(r"""
+        55355355
+        53535535
+        33333333
+        32222223
+        32222223
+        32222223
+        33333333
+        53555535
+    """, B_KILN);
+    tt(r"""
+        55555555
+        53333335
+        53555535
+        53522535
+        53522535
+        53555535
+        53333335
+        55555555
+    """, B_KILN);
+    tx(r"""
+        55355355
+        53535535
+        33aaaa33
+        3acccca3
+        3acddca3
+        3acccca3
+        33aaaa33
+        53555535
+    """, B_KILN_LIT);
+    tt(r"""
+        55555555
+        53333335
+        53aaaa35
+        53adda35
+        53adda35
+        53aaaa35
+        53333335
+        55555555
+    """, B_KILN_LIT);
+    tx(r"""
+        88888888
+        99989999
+        99989999
+        88888888
+        99999989
+        99999989
+        88888888
+        99989999
+    """, B_BRICKS);
+    tx(r"""
+        66666666
+        6......6
+        6.7....6
+        6......6
+        6....7.6
+        6......6
+        6......6
+        66666666
+    """, B_GLASS);
+    tx(r"""
+        33353333
+        3ff3335f
+        33f33333
+        53333f33
+        33f3ff33
+        333333f3
+        3f353333
+        33333233
+    """, B_TINSTONE);
+    tx(r"""
+        33353333
+        3bb333bb
+        33b33333
+        53333b33
+        33b3bb33
+        333333b3
+        3bb53333
+        33333233
+    """, B_COPPERSTONE);
+    tx(r"""
+        33333333
+        3cccccc3
+        3cccccc3
+        3ccddcc3
+        3ccddcc3
+        3cccccc3
+        3cccccc3
+        33333333
+    """, B_LAMP);
+    tx(r"""
+        55555555
+        55555555
+        55222255
+        55222255
+        55222255
+        55222255
+        55555555
+        55555555
+    """, B_LAMP_OUT);
+    tx(r"""
+        66666666
+        6cccccc6
+        6cccccc6
+        66666666
+        6cccccc6
+        6cccccc6
+        6cccccc6
+        66666666
+    """, B_GLAZED);
+    tx(r"""
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbddb
+        bbdbbdbb
+        bbdbbdbb
+        bbdbbdbb
+    """, B_DOOR);
+    tx(r"""
+        bbbbbbbb
+        ........
+        bbbbbbbb
+        ........
+        bbbbbbbb
+        ........
+        bbbbbbbb
+        ........
+    """, B_SHUTTER);
+    tx(r"""
+        bddddddb
+        b......b
+        b......b
+        bddddddb
+        b......b
+        b......b
+        bddddddb
+        b......b
+    """, B_LADDER);
+    tx(r"""
+        33333333
+        33333333
+        55555555
+        55555555
+        33333333
+        33333333
+        55555555
+        55555555
+    """, B_STAIRS);
+    tx(r"""
+        55555555
+        53333335
+        53333335
+        55555555
+        33333333
+        33333333
+        33333333
+        33333333
+    """, B_HALF);
+    tx(r"""
+        55355535
+        33333333
+        35553555
+        33333333
+        55355535
+        33333333
+        35553555
+        33333333
+    """, B_SLATEBRICK);
+    tx(r"""
+        bbbbbbbb
+        bddbddbb
+        bbbbbbbb
+        bdddbdbb
+        bbbbbbbb
+        bb8bb8bb
+        bb8bb8bb
+        bb8bb8bb
+    """, B_SIGN);
+}
+
+// how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives
+fn blk(id: i64, top: bool, flags: i64) {
+    vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
+}
+fn load_blocks_b() {
+    blk(B_BOARDS, false, 0);
+    blk(B_WORKSTONE, true, 0);
+    blk(B_HEARTH, true, 0);
+    blk(B_HEARTH_LIT, true, 2 + 13 * 16);
+    blk(B_RUSH, true, 2 + 10 * 16);
+    blk(B_RUSH_OUT, true, 0);
+    blk(B_CRATE, true, 0);
+    blk(B_REEDS, false, 4);
+    blk(B_CURTAIN, false, 4);
+    blk(B_BEDROLL, true, 0);
+    blk(B_ASHROOT, false, 4);
+    blk(B_CELLARCAP, false, 4);
+    blk(B_KILN, true, 0);
+    blk(B_KILN_LIT, true, 2 + 9 * 16);
+    blk(B_BRICKS, false, 0);
+    blk(B_GLASS, false, 4);
+    blk(B_TINSTONE, false, 0);
+    blk(B_COPPERSTONE, false, 0);
+    blk(B_LAMP, false, 2 + 14 * 16);
+    blk(B_LAMP_OUT, false, 0);
+    blk(B_GLAZED, false, 2 + 14 * 16);
+    blk(B_DOOR, false, 0);
+    blk(B_SHUTTER, false, 4);
+    blk(B_LADDER, false, 4);
+    blk(B_STAIRS, false, 0);
+    blk(B_HALF, false, 0);
+    blk(B_SLATEBRICK, false, 0);
+    blk(B_SIGN, false, 0);
+    for (let mut i: i64 = I_FIRST; i <= I_LAST; i += 1) { blk(i, false, 4 + 8); }
+}
+
+// the pictures of the creatures, the bundle and an open door (sprites 3..14)
+fn load_sprites_b() {
+    sprite(r"""
+        ....6666....
+        ..66777766..
+        .6677777766.
+        .6771777176.
+        .6777777776.
+        .6777777776.
+        ..66666666..
+        ...55..55...
+    """, 3);
+    sprite(r"""
+        ....7777....
+        ...777777...
+        ...7f77f7...
+        ...777777...
+        ....7667....
+        ..77777777..
+        .7767777677.
+        .7677777767.
+        .7677777767.
+        .7677777767.
+        .7667777667.
+        ..66777766..
+        ..66777766..
+        ..66777766..
+        ..65677656..
+        ..65577556..
+        ...655556...
+        ...655556...
+        ...56..65...
+        ...56..65...
+        ...56..65...
+        ...56..65...
+        ..556..655..
+        ..55....55..
+    """, 4);
+    sprite(r"""
+        7..........7
+        77..7777..77
+        77.777777.77
+        .7.7f77f7.7.
+        .7.777777.7.
+        ..77777777..
+        .7767777677.
+        .7677777767.
+        .7677777767.
+        .7677777767.
+        .7667777667.
+        ..66777766..
+        ..66777766..
+        ..66777766..
+        ..65677656..
+        ..65577556..
+        ...655556...
+        ...655556...
+        ...56..65...
+        ...56..65...
+        ...56..65...
+        ...56..65...
+        ..556..655..
+        ..55....55..
+    """, 5);
+    sprite(r"""
+        .66....66.
+        6776..6776
+        .67766776.
+        ..675576..
+        ...5..5...
+    """, 6);
+    sprite(r"""
+        ....6666....
+        ..66777766..
+        .6677777766.
+        667771777766
+        .6666666666.
+        ..5.5..5.5..
+    """, 7);
+    sprite(r"""
+        ....55....
+        ...5555...
+        ..555555..
+        ..555155..
+        .55555155.
+        .55515555.
+        .55551555.
+        .55555155.
+        5555555555
+        5333333335
+        ....33....
+        ....33....
+    """, 8);
+    sprite(r"""
+        .7...7..7...
+        ...7..7...7.
+        7..6.7..7...
+        ..7...7.6..7
+        .7.6..7..7..
+        ...7.7...6.7
+        7....7.7....
+        ..6.7...7.6.
+        .7..6..7....
+        ...7...6..7.
+    """, 9);
+    sprite(r"""
+        ..333333..
+        .33a33a33.
+        3333333333
+        33a3aa3a33
+        3333333333
+        .33a33a33.
+        ..333333..
+        ..3.33.3..
+        ..3.33.3..
+        ..2.22.2..
+    """, 10);
+    sprite(r"""
+        ..666...
+        .67776..
+        ..666...
+        ...6....
+        ...6....
+        ...6....
+        .66666..
+        66777766
+        .66666..
+        ..5.5...
+        ..5.5...
+        ..5.5...
+        ..5.5...
+        ..5.5...
+        .55.55..
+        .55.55..
+    """, 11);
+    sprite(r"""
+        .....4..e.4.....
+        ....444.4e4.4...
+        ...44444444444..
+        ..44eeeeeeeee44.
+        .44eeeeeeeeeee44
+        .4eeeeeeeeeeeee4
+        .444444444444444
+        ..33..33..33..33
+    """, 12);
+    sprite(r"""
+        ..bbbb..
+        .bddddb.
+        bddddddb
+        bd8dd8db
+        bddddddb
+        bddddddb
+        .bddddb.
+        ..bbbb..
+    """, 13);
+    sprite(r"""
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bddb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+        bbdb
+    """, 14);
+}

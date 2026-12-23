@@ -8,6 +8,7 @@
 #include <cstring>
 #include "console_internal.hpp"
 #include "console_jit.hpp"
+#include "console_vox.hpp"
 #include "console_wasm.hpp"
 #include "console_shader.hpp"
 #if defined(EMBER_CONSOLE_HAS_JIT)
@@ -1060,6 +1061,12 @@ int runtime_stat(int which) {
         case 13: return sat(R.last_setup_units);
         case 14: return R.mod ? sat(R.mod->code_ops) : 0;
         case 15: return R.mod ? sat(R.mod->literal_bytes) : 0;
+        case 18: {   // microseconds spent in vox_draw since the last read (read and clear): the picture's cost apart from the tick
+            const int64_t v = device().draw_us;
+            device().draw_us = 0;
+            return sat(v);
+        }
+        case 17: return int(vox::world_hash());   // the block world: FNV-1a over its size and cells, 0 without one
         case 16:   // the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64
 #if defined(EMBER_CONSOLE_HAS_JIT)
             return R.mod && R.mod->jit ? jit_backend_id() : 0;
