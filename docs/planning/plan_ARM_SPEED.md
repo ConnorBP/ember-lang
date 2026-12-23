@@ -1,6 +1,6 @@
 # plan_ARM_SPEED: faster Ember Pocket on the ARM handhelds
 
-**Status:** plan, 2026-12-23, changed the same day after its review. Branch `docs/arm-speed-plan`. Nothing here is product code yet; every number is from a prototype
+**Status:** plan, 2026-12-23, changed the same day after its review. Built the same day on `feat/arm-speed` (section 10): steps 1, 3, 4, 5a, 6, the halo of step 2 and 5b without G4. Not merged. Open: the user's yes on the picture pairs (step 2), the battery run (M), G4, and section 4.3 before level 2 becomes the default. In the sections above, every number is from a prototype
 or a bench program on the user's handheld unless it says otherwise.
 
 **Why:** the user, 2026-12-23: "I bet that the arm chips that these game consoles use have modern instructions for matrix multiplication and other such optimizations we can use", and after the first results: "Shaving off 1ms is HUGE! and a 5% win is not nothing. Are there any tradeoffs? Maybe we can make it an optional compiler flag?"
@@ -372,3 +372,32 @@ On the build machine, outside the repository:
 - `plan/src` is the one program with everything. `EMBER_KERN` adds up: 1 check with `memcmp`, 2 no check without a tick, 4 sprites, 8 glow, 16 block view, 32 halo on the processor, 64 no halo, 128 texture ring, 512 (with 32) the plain halo of `halo_cpu.hpp`. `EMBER_EXP` and `EMBER_XP` are the generator's words. The halo is `console/display/halo_fast.hpp`, the generator with plain arrays `src/thin_emit_arm64.cpp`. Runs: `plan/run1` to `run4`; tables by `python3 tab.py runN/results/01`.
 - `plan2` (after the review): `gl_0.txt`, `gl_32.txt`, `gl_544.txt`, the display test on the PC with the passes, the new routine and `halo_cpu.hpp`; `cmp/cmp.cpp`, the two routines against each other. `run5`: the prototype with `EMBER_KERN` 1, 3 and 545 (`memcmp`, no check without a tick, `memcmp` with the plain halo). `run6`: `native_neon` against `native_plain`, one program with the NEON of the halo on and off. Tables as above.
 - No public optimisation guide for the Cortex-A35 was found, so every cycle number is our own measurement.
+
+## 10. What was built (2026-12-23, branch `feat/arm-speed`)
+
+Three parts were built side by side from the same commit and joined: kern (steps 1, 3, 4 sprites, 6, questions 2 and 3), halo (step 2, F1b, F4, the halo's NEON routines) and the generator (5a, 5b). Level 0 of the generator is today's machine code byte for byte (golden file, `jit_level_test`). The default level stays 0.
+
+**Measured on the ANS13 with the finished program** (processor time of all threads per frame in ms, perf stat over 6 s from the 3rd second, median of three runs, run in alternating order; "Before" is the tree without the three parts, "Level 2" one run with `EMBER_JIT_LEVEL=2`, ticks a second 60 to 61 in every run, `slow=0`):
+
+| Game | Before | After (level 0) | After, level 2 | Tick ms before, level 0, level 2 |
+|---|---|---|---|---|
+| Ridge Run, in play | 11.49 | 6.34 | 5.81 | 1.41, 1.43, 0.88 |
+| Cinder Run | 11.67 | 6.73 | 6.21 | 1.19, 1.16, 0.71 |
+| Steamworks | 11.11 | 5.79 | 5.50 | 0.84, 0.85, 0.55 |
+| Romi's Castle | 11.61 | 5.47 | 5.35 | 1.36, 0.48, 0.37 |
+| Mosskeep | 6.26 | 3.06 | 2.75 | 1.93, 1.16, 0.87 |
+| Homefire | 6.67 | 3.64 | 3.47 | 0.78, 0.60, 0.45 |
+| Launcher | 9.15 | 4.22 | 4.16 | 0.23, 0.23, 0.19 |
+| Cairnlight (making its world) | 15.08 | 14.81 | 14.07 | 2.83, 2.86, 2.00 |
+| Prism Break (shader) | 13.78 | 13.32 | 13.19 | 1.13, 1.10, 0.91 |
+| Wyrm Grid (shader) | 13.53 | 13.15 | 13.13 | 0.93, 0.92, 0.83 |
+
+- Cairnlight and the two shader carts are not slower. They are limited by the GPU, so the processor time hardly moves; only the tick shortens at level 2.
+- Loading is not slower: the time from start to the third second of play is within 2 % in every game (Ridge Run 5583 and 5612 ms, Cairnlight 10148 and 10063 ms, which includes making its world).
+- Chip temperature at the end of a run was 46 to 52 degrees after, 47 to 58 before in the same order of runs; that is a spot value, not a heat measurement. Battery and heat were not measured (M, below).
+- The tick time at level 0 is the same as before except where the sprite rows help (the Castle, Mosskeep, Homefire); the rest of the saving is the halo, the picture check, the sleep and the idle-frame skip.
+- Per part: F1a 0.8 (Mosskeep) and 0.5 (Castle) ms; the halo on the processor 4.5 ms in Ridge Run, of which NEON 0.44; sprites 0.76 and 0.82 ms (Mosskeep, Castle); F4 0.38 ms with Calm on; F3 7.9 % of the synthesiser; sleeping to the deadline 0.07 to 0.22 ms.
+
+**Checks that ran on the joined tree:** the native tests of every part and `backend_conf` (the three new generator test programs are on the wasm allowlists), `jit_level_test` (the golden file re-recorded for the carts master added; Cairnlight's machine code is unchanged by its new source), under QEMU (Cortex-A35) `emit_arm64_test`, the language suite (1745 of 1745) and `cart_cmp` (all carts MATCH, 300 ticks) at levels 0, 1 and 2, `kern_test` (46266 checks), `halo_cpu_test`, `pocket_shell_test`, and the console headless test's JIT run at level 2 (every hash and unit equal; one wall-clock limit, "6000-global type-change swap", fails under QEMU), and the old-glibc script `test_qemu_oldglibc.sh`. `pocket_jit_guard_test` has the same 3 failures under QEMU as the build before the parts (the running-owner marker needs real processes).
+
+**Not done:** G4 (constants at their use; const globals as numbers); level 2 on x64 beyond level 1; skipping the depth count around natives (it would change the result at depth limit 0); P1b; the user's yes on the pairs; M (battery and heat: both programs and a start script are ready, outside the repository); the ArkOS devices; section 4.3 items 1 (1,800 ticks on a Mac and the handheld), 4, 5 on every game, 6. The look gate's part 2 (the pairs) is built and waits for the user. Level 2 is therefore not the default.
