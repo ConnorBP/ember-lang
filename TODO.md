@@ -585,7 +585,13 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Ember Pocket: GPU Shaders Written in Ember (`@shader` and `shade`)**: merged 2026-12-22 (PR #89, `c2947b8e`).
 - [x] **Three New Romi Games: Glasskey Hall, the Lantern Wall, Spire Flight**: merged 2026-12-22 (PR #90, `072d4dac`); landed on master through PR #93.
 - [x] **Cinderbox and Hearthbox: a Filter Plugin and a Music Generator Plugin (VST3)**: merged 2026-12-22 (PR #91, `098206d1`); landed on master through PR #93.
-- [x] **Merge Train: Three Romi Games, Cinderbox and Hearthbox**: merged 2026-12-22 (PR #93, `21269185`; carries PRs #90 and #91). PR #92 is not a merged pull request.
+- [x] **Merge Train: Three Romi Games, Cinderbox and Hearthbox**: merged 2026-12-22 (PR #93, `21269185`; carries PRs #90 and #91).
+- [x] **Smaller Images (ImgBot)**: merged 2026-12-23 (PR #92, `55c4e2e5`); `.imgbotconfig` keeps it away from the generated app icons.
+- [x] **Records of 2026-12-22, and the Docs Insert Fuzz in Four Parts**: merged 2026-12-23 (PR #94, `0ecf7809`).
+- [x] **Web: Games Compiled to WebAssembly in the Browser (W-RUN-1)**: merged 2026-12-23 (PR #95, `8d0cbeaf`). Open: the differential fuzzer (community carts stay on the interpreter until then), timings on phones and in Safari.
+- [x] **CAIRNLIGHT, the Block Game: Complete First Version**: merged 2026-12-23 (PR #96, `d54ea4e2`). Open besides its polish list: on the web without a controller the title explains the sticks; it should show the keyboard or the touch controls.
+- [x] **Site Build: Only the Checks a Deploy Needs**: merged 2026-12-23 (PR #97, `5682997e`): the full gate had outgrown the 20 minutes of a site build.
+- [x] **Romi's Castle: the Complete Game**: merged 2026-12-23 (PR #98, `13fdd4d1`), with the web gate in four parts and the Castle's tests in six groups.
 
 ## Manual Production Ops (User-Gated)
 
@@ -636,6 +642,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 ## Queue additions (2026-12-23)
 
 - [ ] **ArkOS packaging tool (`tools/package_arkos.sh`)** (`docs/ROADMAP.md#L3287-L3300`; user-requested 2026-12-22 for two ArkOS handhelds, RK3326, 640x480): the card builds were made by hand. The tool writes the package with its own launch script (no PortMaster), a `gamelist.xml` entry and 640x480 set. **Done when** one command writes an installable folder, a test checks the launch script and the gamelist entry, and a fresh card plays a cart.
+- [ ] **Export a game for Linux handhelds from the web app** (`docs/ROADMAP.md#L3301-L3313`; user-requested 2026-12-23): the site carries a ready-built handheld runtime (aarch64, 3 MB compressed) and Share gets "Export for handheld", a zip with the runtime, the game and a Ports entry. After the packaging tool, with the same layout. **Done when** an exported game plays from the Ports menu of an ArkOS and an EmuELEC card with no other step, CI starts an export under emulation, and a damaged runtime file is refused.
 - [ ] **A plain Release build has no console tests** (`docs/ROADMAP.md#L3287-L3300`): `EMBER_BUILD_LINUX_CONSOLE` is OFF by default (497 tests instead of 514 or more). **Done when** CMake prints a configure-time message, or the developer docs say in one line, that the console tests need `-DEMBER_BUILD_LINUX_CONSOLE=ON`.
 - [ ] **The emulated ARM CI job is too long** (`docs/ROADMAP.md#L3287-L3300`): `linux-arm64-qemu` took 86 minutes on a slow runner (the filter-lab tests already moved to `macos-arm64`). **Done when** it finishes in under 45 minutes on a slow runner.
 - [ ] **Cinderbox and Hearthbox release readiness** (`docs/ROADMAP.md#L3287-L3300`): sign the plugins (Windows code signing, macOS signing and notarization), try them in Cakewalk, Cubase and FL Studio and fix the host menu names written from memory, decide on Intel Macs (see the Intel macOS item above). **Done when** signed packages are published, each host has loaded both plugins, and Intel Macs have a build or a written decline.
