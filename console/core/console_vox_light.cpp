@@ -31,7 +31,7 @@ Light L;
 
 inline int64_t idx(int x, int y, int z) { return (int64_t(x) * mut().sz + z) * mut().sy + y; }
 inline int get(uint8_t v, int ch) { return !(v & 0x80) ? 0 : (ch ? (v >> 3) & 15 : v & 7); }
-inline void put(uint8_t& v, int ch, int l) { v = uint8_t(ch ? (v & 0x87) | (l << 3) : (v & 0xF8) | l); }
+inline void put(uint8_t& v, int ch, int l) { v = uint8_t(ch ? (v & 0x87) | (l << 3) : (v & 0xF8) | l); touch_ptr(&v); }
 inline uint32_t pack(int x, int y, int z, int l) { return uint32_t(x) | uint32_t(y) << 8 | uint32_t(z) << 16 | uint32_t(l) << 24; }
 
 template <class F>
@@ -175,6 +175,7 @@ uint8_t level_of(int darkness) {
 int64_t light_change(int x, int y, int z, int id) {
     State& S = mut();
     uint8_t& v = S.cells[idx(x, y, z)];
+    touch_ptr(&v);
     const uint8_t old = v;
     const bool was_air = (old & 0x80) != 0;
     if (id == 0 ? was_air : old == id) return 0;
@@ -231,6 +232,7 @@ bool relight(int64_t* units) {
         while (L.cursor < ncol && budget > 0) {
             const int64_t col = L.cursor++;
             uint8_t* c = S.cells + col * sy;
+            touch_range(col * sy, sy);
             const int x = int(col / sz), z = int(col % sz);
             int h = sy - 1;
             while (h >= 0 && (c[h] & 0x80)) { c[h] = uint8_t(0x80 | 7); --h; }

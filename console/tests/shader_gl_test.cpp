@@ -128,6 +128,19 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   r.shades = n;
   std::vector<ShaderGl::CallDesc> calls(static_cast<size_t>(n));
   const uint8_t* disp = ec_display();
+  bool any_vox = false;
+  for (int i = 0; i < n; ++i) any_vox = any_vox || (ec_shader_info(ec_shade_info(i, 0), 1) & 16) != 0;
+  if (any_vox) {   // the block world: the core plans, the host carries out
+    const int nops = ec_vox_plan(1 << 30);
+    std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+    for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+    ShaderGl::VoxFrame vf;
+    vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.display = ec_vox_info(7);
+    vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+    for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
+    vf.dims[3] = ec_vox_info(4);
+    sg.vox_frame(vf);
+  }
   for (int i = 0; i < n; ++i) {
     ShaderGl::CallDesc& c = calls[size_t(i)];
     const int k = ec_shade_info(i, 0);
@@ -152,6 +165,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+    c.vcam = ec_shade_vcam(i);
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
   }

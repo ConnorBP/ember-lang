@@ -1,0 +1,376 @@
+// console_vox_gpu.cpp - see console_vox_gpu.hpp. Float arithmetic here is written to match the GLSL in shader_glsl.cpp operation for operation.
+#include "console_vox_gpu.hpp"
+
+#include "console_vox.hpp"
+#include "console_vox_internal.hpp"
+#include "ember_console.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace ember::console::vox {
+
+uint32_t g_row_stamp[2048];
+uint32_t g_stamp = 1;
+bool g_world_moved = true;
+static uint32_t g_look_ver = 1;
+
+void touch_range(int64_t i, int64_t n) {
+    if (n <= 0) return;
+    for (int64_t r = (i >> 11) & 2047, e = ((i + n - 1) >> 11) & 2047; r <= e; ++r) g_row_stamp[r] = g_stamp;
+    g_world_moved = true;
+}
+void touch_all() {
+    for (uint32_t& s : g_row_stamp) s = g_stamp;
+    g_world_moved = true;
+}
+void look_changed() { ++g_look_ver; }
+uint32_t look_version() { return g_look_ver; }
+
+// ------------------------------------------------------------------ the cells
+int cell_raw(int64_t x, int64_t y, int64_t z) {
+    const State& S = state();
+    if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz || y < 0) return 0;
+    if (y >= S.sy) return 0x87;
+    return S.cells[(x * S.sz + z) * S.sy + y];
+}
+int cell_id(int64_t x, int64_t y, int64_t z) {
+    const int r = cell_raw(x, y, z);
+    return (r & 0x80) ? 0 : r;
+}
+
+int world_top() {
+    static int top = 0;
+    static const uint8_t* for_cells = nullptr;
+    State& S = mut();
+    if (!S.cells) return 0;
+    if (!light_fresh()) return S.sy;   // the covers are not made yet
+    if (g_world_moved || for_cells != S.cells) {
+        int t = 0;
+        const int64_t n = int64_t(S.sx) * S.sz;
+        for (int64_t i = 0; i < n; ++i) t = std::max<int>(t, S.cover[i]);
+        top = t;
+        for_cells = S.cells;
+        g_world_moved = false;
+    }
+    return top;
+}
+
+// ------------------------------------------------------------------ looks
+namespace {
+// the texture a face of block `id` shows, or 255 (a block that was never set up, a face without a texture or one that was never made)
+int tex_of(int id, int side) {
+    const State& S = state();
+    if (id < 1 || id >= kBlocks) return 255;
+    const Block& B = S.blk[id];
+    const int ti = side == 0 ? B.top : B.side;
+    return (B.set && ti != kNoTex && ti < kTextures && S.texset[ti]) ? ti : 255;
+}
+inline float fract_f(float v) { return v - std::floor(v); }
+}  // namespace
+
+int block_flags(int id) {
+    const State& S = state();
+    if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
+    return S.blk[id].flags & 255;
+}
+int paint(int id, int side, float u, float v) {
+    const int ti = tex_of(id, side);
+    if (ti >= kTextures) return 6;
+    const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    const int t = state().tex[ti][vv * 8 + uu];
+    return t == 255 ? state().texmain[ti] : t;
+}
+int paint_main(int id, int side) {
+    const int ti = tex_of(id, side);
+    return ti >= kTextures ? 6 : state().texmain[ti];
+}
+
+void look_pack(uint8_t* out) {
+    const State& S = state();
+    std::memset(out, 0, size_t(kLookW) * kLookH);
+    for (int t = 0; t < kTextures; ++t) {
+        std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
+        out[size_t(160) * kLookW + t] = S.texmain[t];
+        out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
+    }
+    for (int id = 0; id < kBlocks; ++id) {
+        out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
+        out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
+        out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+    }
+}
+
+// ------------------------------------------------------------------ the walk
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h) {
+    *h = WalkHit();
+    h->far = reach;
+    const State& S = state();
+    if (!S.cells) return;
+    if (!(std::fabs(fx) < 1.0e6f)) fx = 0.0f;
+    if (!(std::fabs(fy) < 1.0e6f)) fy = 0.0f;
+    if (!(std::fabs(fz) < 1.0e6f)) fz = 0.0f;
+    if (!(std::fabs(dx) < 1.0e6f)) dx = 0.0f;
+    if (!(std::fabs(dy) < 1.0e6f)) dy = 0.0f;
+    if (!(std::fabs(dz) < 1.0e6f)) dz = 0.0f;
+    int x = int(std::floor(fx)), y = int(std::floor(fy)), z = int(std::floor(fz));
+    const float ix = 1.0f / std::max(std::fabs(dx), 0.000001f), iy = 1.0f / std::max(std::fabs(dy), 0.000001f), iz = 1.0f / std::max(std::fabs(dz), 0.000001f);
+    float tx = (dx >= 0.0f ? 1.0f - fract_f(fx) : fract_f(fx)) * ix;
+    float ty = (dy >= 0.0f ? 1.0f - fract_f(fy) : fract_f(fy)) * iy;
+    float tz = (dz >= 0.0f ? 1.0f - fract_f(fz) : fract_f(fz)) * iz;
+    const int sxm = S.sx, szm = S.sz, top = world_top();
+    const bool wet = (block_flags(cell_id(x, y, z)) & kFlagLiquid) != 0;
+    float far = 0.0f;
+    int side = 0, id = 0;
+    for (int i = 0; i < kWalkSteps; ++i) {
+        if (tx < ty && tx < tz) { far = tx; tx += ix; x += dx >= 0.0f ? 1 : -1; side = 1; }
+        else if (ty < tz) { far = ty; ty += iy; y += dy >= 0.0f ? 1 : -1; side = dy >= 0.0f ? 3 : 0; }
+        else { far = tz; tz += iz; z += dz >= 0.0f ? 1 : -1; side = 2; }
+        if (far > reach) break;
+        if ((dx >= 0.0f ? x >= sxm : x < 0) || (dz >= 0.0f ? z >= szm : z < 0) || (dy >= 0.0f ? y >= top : y < 0)) break;
+        id = cell_id(x, y, z);
+        if (id == 0) continue;
+        const int kind = block_flags(id);
+        if (wet && (kind & kFlagLiquid)) { id = 0; continue; }
+        const float hx = fx + dx * far - float(x), hy = fy + dy * far - float(y), hz = fz + dz * far - float(z);
+        const float u = std::min(std::max(side == 1 ? hz : hx, 0.0f), 0.999f);
+        const float v = std::min(std::max((side == 1 || side == 2) ? 0.999f - hy : hz, 0.0f), 0.999f);
+        if (kind & kFlagHoles) {
+            const int ti = tex_of(id, side);
+            if (ti < kTextures) {
+                const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+                if (S.tex[ti][vv * 8 + uu] == 255) { id = 0; continue; }
+            }
+        }
+        h->id = id; h->x = x; h->y = y; h->z = z; h->side = side; h->far = far; h->u = u; h->v = v;
+        return;
+    }
+}
+
+// ------------------------------------------------------------------ light
+namespace {
+// one channel of an air cell's byte, 0..1; a block gives 0
+inline float chan(int raw, int which) {
+    if (!(raw & 0x80)) return 0.0f;
+    return which ? float((raw >> 3) & 15) * (1.0f / 15.0f) : float(raw & 7) * (1.0f / 7.0f);
+}
+}  // namespace
+
+float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which) {
+    const int own_raw = cell_raw(ax, ay, az);
+    const float own = chan(own_raw, which);
+    // the face's two axes: a runs along u, b along the other
+    int64_t sa[3] = {0, 0, 0}, sb[3] = {0, 0, 0};
+    float fa = u, fb = v;
+    if (side == 1) { sa[2] = 1; sb[1] = 1; fb = 1.0f - v; }        // faces towards x: u runs along z, v down y
+    else if (side == 2) { sa[0] = 1; sb[1] = 1; fb = 1.0f - v; }   // faces towards z: u along x, v down y
+    else { sa[0] = 1; sb[2] = 1; }                                 // top and underside: u along x, v along z
+    const int da = fa < 0.5f ? -1 : 1, db = fb < 0.5f ? -1 : 1;
+    const int ra = cell_raw(ax + da * sa[0], ay + da * sa[1], az + da * sa[2]);
+    const int rb = cell_raw(ax + db * sb[0], ay + db * sb[1], az + db * sb[2]);
+    const int rd = cell_raw(ax + da * sa[0] + db * sb[0], ay + da * sa[1] + db * sb[1], az + da * sa[2] + db * sb[2]);
+    auto val = [&](int r) { return (r & 0x80) ? chan(r, which) : own * 0.8f; };
+    const float la = val(ra), lb = val(rb), ld = (!(ra & 0x80) && !(rb & 0x80)) ? la : val(rd);
+    const float wa = fa < 0.5f ? 0.5f - fa : fa - 0.5f, wb = fb < 0.5f ? 0.5f - fb : fb - 0.5f;
+    return own * (1.0f - wa) * (1.0f - wb) + la * wa * (1.0f - wb) + lb * (1.0f - wa) * wb + ld * wa * wb;
+}
+
+// ------------------------------------------------------------------ the camera
+void camera(float* c) {
+    const State& S = state();
+    for (int i = 0; i < kCamValues; ++i) c[i] = 0.0f;
+    const int64_t ex = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1) : S.cx;
+    const int64_t ey = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1) : S.cy;
+    const int64_t ez = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1) : S.cz;
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    const int64_t Fx = fl_shr(sn_y * cs_p, 14), Fy = sn_p, Fz = fl_shr(cs_y * cs_p, 14);
+    const int64_t Rx = cs_y, Rz = -sn_y;
+    const int64_t Ux = -fl_shr(sn_y * sn_p, 14), Uy = cs_p, Uz = -fl_shr(cs_y * sn_p, 14);
+    const float k = 1.0f / 16384.0f;
+    c[0] = float(ex) * (1.0f / 256.0f); c[1] = float(ey) * (1.0f / 256.0f); c[2] = float(ez) * (1.0f / 256.0f);
+    c[3] = float(Fx) * k; c[4] = float(Fy) * k; c[5] = float(Fz) * k;
+    c[6] = float(Rx) * k; c[7] = 0.0f; c[8] = float(Rz) * k;
+    c[9] = float(Ux) * k; c[10] = float(Uy) * k; c[11] = float(Uz) * k;
+    c[12] = float(S.focal);
+    c[13] = float(S.dist);
+    if (S.mark_cell >= 0) {
+        c[14] = float(S.mark_cell & 255); c[15] = float((S.mark_cell >> 8) & 255); c[16] = float((S.mark_cell >> 16) & 255);
+    } else {
+        c[14] = c[15] = c[16] = -1.0f;
+    }
+    c[17] = float(S.mark_crack);
+    c[18] = float(S.mark_col);
+    c[19] = float(S.sky_high); c[20] = float(S.sky_low); c[21] = float(S.night);
+    c[22] = float(S.lamp) * (1.0f / 256.0f);
+}
+
+void latch_frame() {
+    State& S = mut();
+    if (!S.cells) return;
+    const int64_t ex = std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1);
+    const int64_t ey = std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1);
+    const int64_t ez = std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1);
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = S.dist * 256;
+    S.f_fx = fl_shr(sn_y * cs_p, 14); S.f_fy = sn_p; S.f_fz = fl_shr(cs_y * cs_p, 14);
+    S.f_rx = cs_y; S.f_rz = -sn_y;
+    S.f_ux = -fl_shr(sn_y * sn_p, 14); S.f_uy = cs_p; S.f_uz = -fl_shr(cs_y * sn_p, 14);
+    S.f_night = S.night; S.f_high = S.sky_high; S.f_low = S.sky_low; S.f_lamp = S.lamp; S.f_focal = S.focal;
+    S.shaded = true;
+}
+
+// ------------------------------------------------------------------ the planner
+namespace {
+struct Planner {
+    int rows = 0;
+    bool made[3] = {false, false, false};
+    uint32_t gen[3] = {0, 0, 0};
+    std::vector<uint8_t> need[3];
+    int need_n[3] = {0, 0, 0};
+    int disp = -1, prev = -1, fill = -1;
+    bool ready = false;
+    std::vector<VoxOp> ops;
+    int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
+    void forget() {
+        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(2048, 0); need_n[c] = 0; }
+        disp = prev = fill = -1;
+        ready = false;
+    }
+};
+Planner P;
+
+bool behind(int c) {
+    if (!P.made[c] || P.need_n[c] > 0) return true;
+    for (int r = 0; r < P.rows; ++r)
+        if (g_row_stamp[r] > P.gen[c]) return true;
+    return false;
+}
+}  // namespace
+
+int gpu_plan(int budget) {
+    P.ops.clear();
+    P.last_calls = P.last_bytes = 0;
+    const State& S = state();
+    if (!S.cells) { P.forget(); P.rows = 0; return 0; }
+    const int64_t n = int64_t(S.sx) * S.sy * S.sz;
+    const int rows = int((n + kVoxRow - 1) / kVoxRow);
+    if (P.need[0].empty()) P.forget();
+    if (rows != P.rows) { P.forget(); P.rows = rows; }
+    const uint32_t V = g_stamp++;
+    ++P.plans;
+    if (P.fill < 0) {   // start on the copy that is behind and that no frame in flight can still be reading
+        int cand = -1;
+        for (int c = 0; c < 3; ++c) {
+            if (c == P.disp || c == P.prev) continue;
+            if (behind(c) && (cand < 0 || P.gen[c] < P.gen[cand])) cand = c;
+        }
+        P.fill = cand;
+    }
+    if (P.fill >= 0) {
+        const int c = P.fill;
+        if (!P.made[c]) {
+            P.ops.push_back({0, c, 0, rows});
+            P.made[c] = true;
+            P.gen[c] = 0;
+            std::fill(P.need[c].begin(), P.need[c].end(), uint8_t(0));
+            for (int r = 0; r < rows; ++r) P.need[c][size_t(r)] = 1;
+            P.need_n[c] = rows;
+        }
+        for (int r = 0; r < rows; ++r)
+            if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
+        P.gen[c] = V;
+        int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
+        int r = 0;
+        while (r < rows && P.need_n[c] > 0 && room > 0) {
+            if (!P.need[c][size_t(r)]) { ++r; continue; }
+            int e = r;   // the run: needed rows, joined over a gap of one row (fewer calls)
+            for (int k = r + 1; k < rows && k <= e + 2; ++k)
+                if (P.need[c][size_t(k)]) e = k;
+            int len = e - r + 1;
+            if (int64_t(len) * kVoxRow > room) len = int(std::max<int64_t>(1, room / kVoxRow));
+            P.ops.push_back({1, c, r, len});
+            for (int k = r; k < r + len; ++k)
+                if (P.need[c][size_t(k)]) { P.need[c][size_t(k)] = 0; --P.need_n[c]; }
+            room -= int64_t(len) * kVoxRow;
+            P.last_bytes += int64_t(len) * kVoxRow;
+            r += len;
+        }
+        if (P.need_n[c] == 0) {
+            if (P.disp != c) P.prev = P.disp;
+            P.disp = c;
+            P.fill = -1;
+        }
+    }
+    P.last_calls = int64_t(P.ops.size());
+    P.calls += P.last_calls;
+    P.bytes += P.last_bytes;
+    P.ready = P.disp >= 0 && !behind(P.disp);
+    return int(P.ops.size());
+}
+int gpu_op_count() { return int(P.ops.size()); }
+VoxOp gpu_op(int i) { return (i >= 0 && size_t(i) < P.ops.size()) ? P.ops[size_t(i)] : VoxOp(); }
+int gpu_display() { return P.disp; }
+bool gpu_ready() { return P.ready; }
+void gpu_reset() { P.forget(); P.rows = 0; }
+int64_t gpu_stat(int which) {
+    switch (which) {
+    case 0: return P.last_calls;
+    case 1: return P.last_bytes;
+    case 2: return P.calls;
+    case 3: return P.bytes;
+    case 4: return P.plans;
+    case 5: return P.rows;
+    default: return 0;
+    }
+}
+
+}  // namespace ember::console::vox
+
+// ------------------------------------------------------------------ the ABI
+using namespace ember::console;
+
+// 0 a world exists, 1 2 3 its sides, 4 the highest block (y + 1), 5 rows of 2,048 bytes, 6 the version of the look table, 7 the copy to draw from
+// (-1: none yet), 8 the drawn copy holds every change made before the last plan (1/0)
+EC_API int ec_vox_info(int which) {
+    const vox::State& S = vox::state();
+    switch (which) {
+    case 0: return S.cells ? 1 : 0;
+    case 1: return S.sx;
+    case 2: return S.sy;
+    case 3: return S.sz;
+    case 4: return vox::world_top();
+    case 5: return S.cells ? int((int64_t(S.sx) * S.sy * S.sz + vox::kVoxRow - 1) / vox::kVoxRow) : 0;
+    case 6: return int(vox::look_version());
+    case 7: return vox::gpu_display();
+    case 8: return vox::gpu_ready() ? 1 : 0;
+    default: return 0;
+    }
+}
+EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
+EC_API const uint8_t* ec_vox_look(void) {
+    static std::vector<uint8_t> buf;
+    static uint32_t ver = 0;
+    if (buf.empty() || ver != vox::look_version()) {
+        buf.assign(size_t(vox::kLookW) * vox::kLookH, 0);
+        vox::look_pack(buf.data());
+        ver = vox::look_version();
+    }
+    return buf.data();
+}
+EC_API int ec_vox_plan(int budget) { return vox::gpu_plan(budget); }
+// 0 kind (0 make the copy's texture, 2,048 wide and `rows` high, R8UI, no data; 1 upload rows), 1 copy, 2 first row, 3 rows
+EC_API int ec_vox_op(int i, int which) {
+    const vox::VoxOp o = vox::gpu_op(i);
+    switch (which) {
+    case 0: return o.kind;
+    case 1: return o.copy;
+    case 2: return o.row;
+    case 3: return o.rows;
+    default: return 0;
+    }
+}
+EC_API void ec_vox_gpu_reset(void) { vox::gpu_reset(); }
+// 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows of the world
+EC_API int ec_vox_stat(int which) { return int(std::min<int64_t>(vox::gpu_stat(which), 2147483647)); }

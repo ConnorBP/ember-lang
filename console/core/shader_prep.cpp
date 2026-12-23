@@ -169,12 +169,15 @@ struct Prep {
     std::unordered_map<std::string, const FuncDecl*> funcs;
     std::unordered_set<std::string> user_names;   // functions and structs the cart itself defines
     bool vec_on = false;
+    bool vox_on = false;      // the cart reads the console's block world: `vox` is a grid with no array behind it (the cells are the core's)
+    GlobalDecl vox_decl;
 
     void refuse(const Loc& l, const std::string& m) { errs.push_back({l.line, l.col, m}); }
 
     void reindex() {
         globals.clear(); structs.clear(); funcs.clear();
         for (const GlobalDecl& g : prog.globals) globals[g.name] = &g;
+        if (vox_on) globals["vox"] = &vox_decl;
         for (const StructDecl& s : prog.structs) structs[s.name] = &s;
         for (const FuncDecl& f : prog.funcs) funcs[f.name] = &f;
     }
@@ -677,6 +680,175 @@ bool too_deep_block(Block& b, int d) {
     return false;
 }
 
+
+// ---- the console's block world in a shader ----
+// `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
+// number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
+// `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
+const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
+
+bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
+    bool used = false;
+    for (const GlobalDecl& g : prog.globals) if (g.name == "vox") return false;   // the cart has its own `vox`
+    for (FuncDecl& f : prog.funcs)
+        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+            if (auto* id = dynamic_cast<Ident*>(p.get())) { if (id->name == "vox") used = true; }
+            else if (auto* c = dynamic_cast<CallExpr*>(p.get())) {
+                if (c->receiver || !c->module_alias.empty()) return;
+                for (const char* n : kVoxCalls) if (c->name == n && !user_names.count(n)) used = true;
+            }
+        });
+    return used;
+}
+
+const char* int_name(Prim p) {
+    switch (p) {
+    case Prim::I8: return "i8"; case Prim::I16: return "i16"; case Prim::I32: return "i32"; case Prim::I64: return "i64";
+    case Prim::U8: return "u8"; case Prim::U16: return "u16"; case Prim::U32: return "u32"; case Prim::U64: return "u64";
+    default: return nullptr;
+    }
+}
+
+// The text of the block-world helpers. Fills `errs` when the cart's own Hit or View cannot be used.
+std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& user_names, bool vec_on, std::vector<ShaderDiag>& errs, Loc where) {
+    std::string t;
+    auto have = [&](const char* n) { return user_names.count(n) != 0; };
+    auto find_struct = [&](const char* n) -> const StructDecl* {
+        for (const StructDecl& s : prog.structs) if (s.name == n) return &s;
+        return nullptr;
+    };
+    if (!vec_on) {
+        errs.push_back({where.line, where.col, "`vox` needs the console's `vec3`, but this cart defines its own `vec3` or `vec2`"});
+        return t;
+    }
+    const StructDecl* hit = find_struct("Hit");
+    const StructDecl* view = find_struct("View");
+    if (!hit) t += "struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; at: vec3; out: vec3; }\n";
+    const bool own_view = view != nullptr;
+    if (!view) {
+        t += "struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }\n";
+        if (!have("view"))
+            t += "fn view(pos: vec3, turn: f32, tilt: f32, wide: f32, w: f32, h: f32) -> View {\n"
+                 "    let s: f32 = sin(turn); let c: f32 = cos(turn); let p: f32 = sin(tilt); let q: f32 = cos(tilt);\n"
+                 "    let f: vec3 = vec3(s * q, p, c * q); let r: vec3 = vec3(c, 0.0, 0.0 - s); let u: vec3 = vec3(0.0 - s * p, q, 0.0 - c * p);\n"
+                 "    return View { pos: pos, front: f, right: r, up: u, zoom: tan(wide * 0.00872665) / (w * 0.5), mid_x: w * 0.5, mid_y: h * 0.5 };\n"
+                 "}\n";
+        if (!have("ray"))
+            t += "fn ray(e: View, x: f32, y: f32) -> vec3 {\n"
+                 "    return normalize(e.front + e.right * ((x + 0.5 - e.mid_x) * e.zoom) + e.up * ((e.mid_y - y - 0.5) * e.zoom));\n"
+                 "}\n";
+    }
+    // the cart's Hit: which fields it has decides what a hit carries
+    std::vector<FieldDecl> hf;
+    bool has_out = false;
+    if (hit) {
+        static const std::set<std::string> known = {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out"};
+        for (const FieldDecl& f : hit->fields) {
+            if (!known.count(f.name)) {
+                errs.push_back({hit->loc.line, hit->loc.col, "`Hit` has a field `" + f.name + "`, which the console's walk does not fill: its fields are id, x, y, z, far, side, u, v, at and out"});
+                return t;
+            }
+            hf.push_back(f);
+            if (f.name == "out") has_out = true;
+        }
+    } else {
+        for (const char* n : {"id", "x", "y", "z", "far", "side", "u", "v", "at", "out"}) {
+            FieldDecl f; f.name = n; hf.push_back(f);
+        }
+        has_out = true;
+    }
+    auto fty = [&](const FieldDecl& f) -> std::string {
+        if (!f.ty) return "i64";
+        if (!f.ty->struct_name.empty()) return f.ty->struct_name;
+        if (f.ty->prim == Prim::F32) return "f32";
+        const char* n = int_name(f.ty->prim);
+        return n ? n : "i64";
+    };
+    auto lit = [&](bool hitcase) {
+        std::string s = "Hit { ";
+        bool first = true;
+        for (const FieldDecl& f : hf) {
+            std::string v;
+            const std::string ty = hit ? fty(f) : (f.name == "far" || f.name == "u" || f.name == "v" ? "f32" : (f.name == "at" || f.name == "out" ? "vec3" : "i64"));
+            auto asint = [&](const std::string& e) { return e + " as " + ty; };
+            if (f.name == "id") v = hitcase ? asint("id") : "0 as " + ty;
+            else if (f.name == "x") v = hitcase ? asint("__vox_h(0)") : "0 as " + ty;
+            else if (f.name == "y") v = hitcase ? asint("__vox_h(1)") : "0 as " + ty;
+            else if (f.name == "z") v = hitcase ? asint("__vox_h(2)") : "0 as " + ty;
+            else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
+            else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
+            else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";
+            else if (f.name == "v") v = hitcase ? "__vox_h(6)" : "0.0";
+            else if (f.name == "at") v = hitcase ? "at" : "from";
+            else v = hitcase ? "nrm" : "up";
+            s += std::string(first ? "" : ", ") + f.name + ": " + v;
+            first = false;
+        }
+        return s + " }";
+    };
+    if (!have("vox_walk"))
+        t += "fn vox_walk(from: vec3, dir: vec3, reach: f32) -> Hit {\n"
+             "    __vox_dir(dir.x, dir.y, dir.z);\n"
+             "    __vox_from(from.x, from.y, from.z);\n"
+             "    let up: vec3 = vec3(0.0, 1.0, 0.0);\n"
+             "    let id: i64 = __vox_walk(reach);\n"
+             "    if (id == 0) { return " + lit(false) + "; }\n"
+             "    let side: i64 = __vox_h(4) as i64;\n"
+             "    let tf: f32 = __vox_h(3);\n"
+             "    let mut nrm: vec3 = up;\n"
+             "    if (side == 3) { nrm = vec3(0.0, -1.0, 0.0); }\n"
+             "    else if (side == 1) { nrm = vec3(dir.x >= 0.0 ? -1.0 : 1.0, 0.0, 0.0); }\n"
+             "    else if (side == 2) { nrm = vec3(0.0, 0.0, dir.z >= 0.0 ? -1.0 : 1.0); }\n"
+             "    let at: vec3 = from + dir * tf + nrm * 0.002;\n"
+             "    return " + lit(true) + ";\n"
+             "}\n";
+    if (!have("vox_paint"))
+        t += "fn vox_paint(h: Hit) -> i64 {\n"
+             "    if (h.id == 0) { return 0; }\n"
+             "    if (h.far > 8.0) { return __vox_main(h.id as i64, h.side as i64); }\n"
+             "    __vox_uv(h.u, h.v);\n"
+             "    return __vox_paint(h.id as i64, h.side as i64);\n"
+             "}\n";
+    if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";
+    if (!have("vox_depth"))
+        t += "fn vox_depth(h: Hit, d: vec3) -> f32 { return h.far * (d.x * __vox_cam(3) + d.y * __vox_cam(4) + d.z * __vox_cam(5)); }\n";
+    if (has_out) {
+        t += "fn ember_voxcs(h: Hit) -> i64 {\n"
+             "    return (h.x as i64 + h.out.x as i64 + 1) | ((h.y as i64 + h.out.y as i64 + 1) << 8) | ((h.z as i64 + h.out.z as i64 + 1) << 16) | ((h.side as i64) << 24);\n"
+             "}\n";
+        if (!have("vox_glow_sky")) t += "fn vox_glow_sky(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_sky(ember_voxcs(h)); }\n";
+        if (!have("vox_glow_lamp")) t += "fn vox_glow_lamp(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_lamp(ember_voxcs(h)); }\n";
+        if (!have("vox_glow")) t += "fn vox_glow(h: Hit) -> f32 { __vox_uv(h.u, h.v); return max(__vox_sky(ember_voxcs(h)), __vox_lamp(ember_voxcs(h))); }\n";
+    }
+    if (!have("vox_pos")) t += "fn vox_pos() -> vec3 { return vec3(__vox_cam(0), __vox_cam(1), __vox_cam(2)); }\n";
+    if (!have("vox_dist")) t += "fn vox_dist() -> f32 { return __vox_cam(13); }\n";
+    if (!have("vox_ray"))
+        t += "fn vox_ray(x: f32, y: f32) -> vec3 {\n"
+             "    let z: f32 = 2.0 / __vox_cam(12);\n"
+             "    let a: f32 = (x + 0.5 - 80.0) * z;\n"
+             "    let b: f32 = (71.5 - y) * z;\n"
+             "    return normalize(vec3(__vox_cam(3) + __vox_cam(6) * a + __vox_cam(9) * b, __vox_cam(4) + __vox_cam(7) * a + __vox_cam(10) * b, __vox_cam(5) + __vox_cam(8) * a + __vox_cam(11) * b));\n"
+             "}\n";
+    bool view_ok = true;
+    if (own_view) {
+        static const std::set<std::string> want = {"pos", "front", "right", "up", "zoom", "mid_x", "mid_y"};
+        std::set<std::string> got;
+        for (const FieldDecl& f : view->fields) got.insert(f.name);
+        view_ok = got == want;
+    }
+    if (view_ok && !have("vox_eye"))
+        t += "fn vox_eye() -> View {\n"
+             "    let p: vec3 = vox_pos();\n"
+             "    let f: vec3 = vec3(__vox_cam(3), __vox_cam(4), __vox_cam(5));\n"
+             "    let r: vec3 = vec3(__vox_cam(6), __vox_cam(7), __vox_cam(8));\n"
+             "    let u: vec3 = vec3(__vox_cam(9), __vox_cam(10), __vox_cam(11));\n"
+             "    return View { pos: p, front: f, right: r, up: u, zoom: 2.0 / __vox_cam(12), mid_x: 80.0, mid_y: 72.0 };\n"
+             "}\n";
+    t += "fn ember_grid_get_vox(x: i64, y: i64, z: i64) -> u8 { return __vox_get(x, y, z) as u8; }\n"
+         "fn ember_grid_set_vox(x: i64, y: i64, z: i64, v: u8) { vox_set(x, y, z, v as i64); }\n";
+    return t;
+}
+
 }  // namespace
 
 // Returns false (with errs) when the cart cannot be prepared. `active` = the cart has an @shader.
@@ -690,6 +862,26 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
     for (const FuncDecl& f : prog.funcs) P.user_names.insert(f.name);
     for (const StructDecl& s : prog.structs) P.user_names.insert(s.name);
     P.vec_on = !P.user_names.count("vec2") && !P.user_names.count("vec3");
+    P.vox_on = vox_used(prog, P.user_names);
+    if (P.vox_on) {
+        P.vox_decl.name = "vox";
+        P.vox_decl.grid = {1, 1, 1};
+        auto u8 = std::make_shared<Type>();
+        u8->prim = Prim::U8;
+        P.vox_decl.ty = std::make_shared<Type>();
+        P.vox_decl.ty->array_len = 1;
+        P.vox_decl.ty->elem = u8;
+        // walk(vox, from, dir, reach) is the console's own walk
+        for (FuncDecl& f : prog.funcs)
+            walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& slot) {
+                auto* c = dynamic_cast<CallExpr*>(slot.get());
+                if (!c || c->receiver || !c->module_alias.empty() || c->name != "walk" || c->args.size() != 4) return;
+                auto* id = dynamic_cast<Ident*>(c->args[0].get());
+                if (!id || id->name != "vox") return;
+                c->name = "vox_walk";
+                c->args.erase(c->args.begin());
+            });
+    }
 
     // generated text: the vector prelude and one pair of grid functions for each @grid global
     std::string gen;
@@ -724,6 +916,22 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
         gen += "fn ember_grid_sets_" + g.name + "(s: " + el + "[], " + params + ", v: " + el + ") { if (" + test + ") { return; } s[" + idx + "] = v; }\n";
         gen += "fn ember_grid_set_" + g.name + "(" + params + ", v: " + el + ") { if (" + test + ") { return; } " + g.name + "[" + idx + "] = v; }\n";
     }
+    {   // deep(colour, brightness, distance): lit() with a distance in bits 16..30, 1/128 block, stored +1 (0 means none)
+        bool uses_deep = false;
+        if (!P.user_names.count("deep"))
+            for (FuncDecl& f : prog.funcs)
+                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+                    if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "deep") uses_deep = true;
+                });
+        if (uses_deep)
+            gen += "fn deep(c: i64, b: i64, d: f32) -> i64 {\n"
+                   "    let mut q: f32 = 0.0;\n"
+                   "    if (d > 0.0) { q = d * 128.0 + 0.5; }\n"
+                   "    q = min(q, 32766.0);\n"
+                   "    return lit(c, b) | ((q as i64 + 1) << 16);\n"
+                   "}\n";
+    }
+    if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
     if (!errs.empty()) return false;
     if (!gen.empty()) {
         LexResult lr = tokenize(gen, "<shader-prelude>");

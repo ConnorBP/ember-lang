@@ -60,6 +60,7 @@ struct State {
     int mark_crack = 0, mark_col = 7;
     // the last vox_draw (vox_spr and vox_pick read it)
     bool drawn = false;                 // a vox_draw ran this tick
+    bool shaded = false;                // vox_view ran this tick: the frame's camera is known, a shader draws the world (no depth row; sprites carry their distance)
     int64_t f_ex = 0, f_ey = 0, f_ez = 0, f_dist256 = 0;
     int64_t f_fx = 0, f_fy = 0, f_fz = 0, f_rx = 0, f_rz = 0, f_ux = 0, f_uy = 0, f_uz = 0;   // Q14 axes
     int f_night = 0, f_high = 6, f_low = 7, f_focal = kFocal;

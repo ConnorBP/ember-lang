@@ -240,6 +240,83 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   }
 }
 
+void ShaderGl::vox_frame(const VoxFrame& f) {
+  if (!ready_) return;
+  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  auto set_params = [&]() {
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+  };
+  for (int i = 0; i < f.n_ops; ++i) {
+    const VoxOp& o = f.ops[i];
+    if (o.copy < 0 || o.copy > 2) continue;
+    if (o.kind == 0) {
+      if (vox_tex_[o.copy]) g_.DeleteTextures(1, &vox_tex_[o.copy]);
+      vox_tex_[o.copy] = 0;
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &vox_tex_[o.copy]);
+      g_.BindTexture(TEXTURE_2D, vox_tex_[o.copy]);
+      set_params();
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, o.rows, 0, kRedInteger, UNSIGNED_BYTE, nullptr);
+      vox_rows_[o.copy] = o.rows;
+    } else if (f.cells && vox_tex_[o.copy] && o.row >= 0 && o.row + o.rows <= vox_rows_[o.copy]) {
+      bind(10, vox_tex_[o.copy]);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kRow, o.rows, kRedInteger, UNSIGNED_BYTE, f.cells + size_t(o.row) * kRow);
+      ++vox_calls_;
+      vox_bytes_ += (long long)o.rows * kRow;
+    }
+  }
+  if (f.look && f.look_ver != look_ver_) {
+    if (!look_tex_) {
+      g_.ActiveTexture(TEXTURE0 + 10);
+      g_.GenTextures(1, &look_tex_);
+      g_.BindTexture(TEXTURE_2D, look_tex_);
+      set_params();
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, 256, 176, 0, kRedInteger, UNSIGNED_BYTE, f.look);
+    } else {
+      bind(10, look_tex_);
+      g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 256, 176, kRedInteger, UNSIGNED_BYTE, f.look);
+    }
+    look_ver_ = f.look_ver;
+  }
+  if (!blank_tex_) {   // what a shader sees while no copy of the world is complete: no blocks
+    static const uint8_t zero[2048] = {};
+    g_.ActiveTexture(TEXTURE0 + 10);
+    g_.GenTextures(1, &blank_tex_);
+    g_.BindTexture(TEXTURE_2D, blank_tex_);
+    set_params();
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, 1, 0, kRedInteger, UNSIGNED_BYTE, zero);
+  }
+  vox_display_ = (f.display >= 0 && f.display <= 2 && vox_tex_[f.display]) ? f.display : -1;
+  for (int i = 0; i < 4; ++i) vox_dims_[i] = vox_display_ >= 0 ? f.dims[i] : 0;
+}
+
+bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
+  out.clear();
+  if (!ready_ || copy < 0 || copy > 2 || !vox_tex_[copy] || vox_rows_[copy] <= 0) return false;
+  // an integer colour buffer is read as RGBA_INTEGER / UNSIGNED_INT, a few rows at a time
+  unsigned fbo = 0;
+  g_.GenFramebuffers(1, &fbo);
+  g_.BindFramebuffer(FRAMEBUFFER, fbo);
+  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, vox_tex_[copy], 0);
+  g_.PixelStorei(PACK_ALIGNMENT, 1);
+  out.resize(size_t(kRow) * size_t(vox_rows_[copy]));
+  std::vector<uint32_t> px(size_t(kRow) * 16 * 4);
+  bool ok = true;
+  for (int r = 0; r < vox_rows_[copy] && ok; r += 16) {
+    const int n = std::min(16, vox_rows_[copy] - r);
+    g_.ReadPixels(0, r, kRow, n, 0x8D99 /* RGBA_INTEGER */, 0x1405 /* UNSIGNED_INT */, px.data());
+    ok = g_.GetError() == NO_ERROR_;
+    for (int i = 0; ok && i < kRow * n; ++i) out[size_t(r) * kRow + size_t(i)] = uint8_t(px[size_t(i) * 4]);
+  }
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  g_.DeleteFramebuffers(1, &fbo);
+  if (!ok) { out.clear(); return false; }
+  return true;
+}
+
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
@@ -255,6 +332,10 @@ void ShaderGl::free_all() {
   };
   for (auto& kv : arrays_) for (unsigned& t : kv.second.tex) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   arrays_.clear();
+  for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (unsigned* t : {&look_tex_, &blank_tex_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (int& r : vox_rows_) r = 0;
+  look_ver_ = -1; vox_display_ = -1;
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
   for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
@@ -287,6 +368,11 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   for (const std::string& n : names) p.locs.push_back(U(n.c_str()));
   p.kinds = kinds;
   for (const std::string& n : array_names) p.aloc.push_back(U(n.c_str()));
+  p.u_vox = U("u_vox");
+  p.u_vlook = U("u_vlook");
+  p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
+  if (p.u_vox >= 0)
+    for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
   progs_.push_back(std::move(p));
   const int id = int(progs_.size()) - 1;
   by_hash_[hash] = id;
@@ -353,6 +439,15 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
       upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
       { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
       g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
+    }
+    if (pr.u_vox >= 0) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
+      bind(8, vox_display_ >= 0 ? vox_tex_[vox_display_] : blank_tex_);
+      g_.Uniform1i(pr.u_vox, 8);
+      bind(9, look_tex_);
+      if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
+      for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
+      if (c.vcam)
+        for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
     }
     const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
     for (int i = 0; i < n; ++i) {

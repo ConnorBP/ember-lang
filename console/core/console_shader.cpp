@@ -4,6 +4,8 @@
 
 #include "binding_builder.hpp"
 #include "console_internal.hpp"
+#include "console_vox.hpp"
+#include "console_vox_gpu.hpp"
 #include "ember_console.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
@@ -292,6 +294,43 @@ float n_dither(float x, float y) {
 }
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 int64_t n_frame() { return g_frame; }
+// ---- the block world in a shader (console_vox_gpu.cpp; the GLSL twin is in shader_glsl.cpp) ----
+// The interpreter calls only some shapes of native (all ints, all floats up to 3, a few mixed): so a walk is staged. dir, from and uv store
+// their numbers and return 0.0, walk(reach) runs, h(i) reads the hit, paint(id, side) and sky(cell) use the stored uv.
+float g_vcam_live[vox::kCamValues];
+const float* g_vcam = nullptr;       // the camera of the call being worked out on the CPU, else the live one
+float g_vdir[3] = {0, 0, 1}, g_vfrom[3] = {0, 0, 0}, g_vuv[2] = {0, 0};
+float g_vhit[8] = {};
+const float* vcam_now() {
+    if (g_vcam) return g_vcam;
+    vox::camera(g_vcam_live);
+    return g_vcam_live;
+}
+int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
+int64_t n_vox_dim(int64_t i) {
+    const vox::State& S = vox::state();
+    return i == 0 ? S.sx : (i == 1 ? S.sy : (i == 2 ? S.sz : vox::world_top()));
+}
+float n_vox_cam(int64_t i) { return (i >= 0 && i < vox::kCamValues) ? vcam_now()[i] : 0.0f; }
+float n_vox_dir(float x, float y, float z) { g_vdir[0] = x; g_vdir[1] = y; g_vdir[2] = z; return 0.0f; }
+float n_vox_from(float x, float y, float z) { g_vfrom[0] = x; g_vfrom[1] = y; g_vfrom[2] = z; return 0.0f; }
+float n_vox_uv(float u, float v) { g_vuv[0] = u; g_vuv[1] = v; return 0.0f; }
+int64_t n_vox_walk(float reach) {
+    vox::WalkHit h;
+    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &h);
+    g_vhit[0] = float(h.x); g_vhit[1] = float(h.y); g_vhit[2] = float(h.z); g_vhit[3] = h.far;
+    g_vhit[4] = float(h.side); g_vhit[5] = h.u; g_vhit[6] = h.v; g_vhit[7] = float(h.id);
+    return h.id;
+}
+float n_vox_h(int64_t i) { return (i >= 0 && i < 8) ? g_vhit[i] : 0.0f; }
+int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
+int64_t n_vox_paint(int64_t id, int64_t side) { return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1]); }
+int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
+float vox_light_cs(int64_t cs, int which) {
+    return vox::light((cs & 255) - 1, ((cs >> 8) & 255) - 1, ((cs >> 16) & 255) - 1, int((cs >> 24) & 255), g_vuv[0], g_vuv[1], which);
+}
+float n_vox_sky(int64_t cs) { return vox_light_cs(cs, 0); }
+float n_vox_lamp(int64_t cs) { return vox_light_cs(cs, 1); }
 int64_t n_spget(int64_t x, int64_t y) {
     if (!g_pic) return 0;
     x -= g_pic_cam_x;
@@ -317,6 +356,8 @@ struct ShadeCall {
     std::vector<uint8_t> raw;                // the exact bytes of every uniform
     std::vector<uint32_t> u32;               // the same as one 32-bit value each (what a GPU gets)
     std::vector<uint8_t> snap_fb, snap_lp;   // the picture at the call, for a shader that reads it
+    bool has_vcam = false;                   // the shader reads `vox`: the camera at the call (console_vox_gpu.hpp camera())
+    float vcam[vox::kCamValues] = {};
 };
 
 const ShaderSet* g_set = nullptr;
@@ -402,6 +443,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     const uint8_t* save_pic = g_pic;
     const int save_cx = g_pic_cam_x, save_cy = g_pic_cam_y;
     const int64_t save_frame = g_frame;
+    g_vcam = c.has_vcam ? c.vcam : nullptr;
     g_pic = pic_idx;
     g_pic_cam_x = c.cam_x;
     g_pic_cam_y = c.cam_y;
@@ -432,6 +474,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             const int lb = int((v >> 8) & 127);
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
+    g_vcam = nullptr;
     g_pic = save_pic;
     g_pic_cam_x = save_cx;
     g_pic_cam_y = save_cy;
@@ -516,6 +559,10 @@ void n_shade(int64_t rect, int64_t idx) {
         const uint8_t* p = g_globals + u.off;
         c.raw.insert(c.raw.end(), p, p + u.size);
         c.u32.push_back(gpu_view(u, p));
+    }
+    if (se.g.uses_vox) {
+        c.has_vcam = true;
+        vox::camera(c.vcam);
     }
     if (se.needs_pic) {
         c.snap_fb.assign(d.fb, d.fb + kFbBytes);
@@ -607,6 +654,19 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__shade_rect", I, {I, I, I, I}, (void*)&n_shade_rect);
     b.add("__shade", V, {I, I}, (void*)&n_shade);
     b.add("__lit", I, {I, I}, (void*)&n_lit);
+    b.add("__vox_get", I, {I, I, I}, (void*)&n_vox_get);
+    b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
+    b.add("__vox_cam", F, {I}, (void*)&n_vox_cam);
+    b.add("__vox_dir", F, {F, F, F}, (void*)&n_vox_dir);
+    b.add("__vox_from", F, {F, F, F}, (void*)&n_vox_from);
+    b.add("__vox_uv", F, {F, F}, (void*)&n_vox_uv);
+    b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
+    b.add("__vox_h", F, {I}, (void*)&n_vox_h);
+    b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
+    b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
+    b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
+    b.add("__vox_sky", F, {I}, (void*)&n_vox_sky);
+    b.add("__vox_lamp", F, {I}, (void*)&n_vox_lamp);
     b.add("__frame", I, {}, (void*)&n_frame);
     b.add("__dither", F, {F, F}, (void*)&n_dither);
     b.add("__spget", I, {I, I}, (void*)&n_spget);
@@ -654,7 +714,7 @@ EC_API int ec_shader_info(int k, int which) {
     if (!s) return 0;
     switch (which) {
     case 0: return int(s->g.uniforms.size());
-    case 1: return (s->g.reads_pict ? 1 : 0) | (s->g.can_leave ? 2 : 0) | (s->g.uses_lit ? 4 : 0) | (s->g.uses_frame ? 8 : 0);
+    case 1: return (s->g.reads_pict ? 1 : 0) | (s->g.can_leave ? 2 : 0) | (s->g.uses_lit ? 4 : 0) | (s->g.uses_frame ? 8 : 0) | (s->g.uses_vox ? 16 : 0) | (s->g.uses_deep ? 32 : 0);
     case 2: return int(uint32_t(s->hash));
     case 3: return int(uint32_t(s->hash >> 32));
     case 4: return int(s->g.cost);
@@ -717,4 +777,5 @@ EC_API int ec_shade_info(int i, int which) {
 }
 EC_API const uint32_t* ec_shade_uniforms(int i) { const ShadeCall* c = call_at(i); return c ? c->u32.data() : nullptr; }
 EC_API const uint8_t* ec_shade_snap_fb(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_fb.empty() ? c->snap_fb.data() : nullptr; }
+EC_API const float* ec_shade_vcam(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->vcam : nullptr; }
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }

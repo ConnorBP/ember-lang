@@ -109,6 +109,7 @@ int64_t fill_region(int x0, int x1, int y0, int y1, int z0, int z1, int id, int 
                     extra += u;
                 } else {
                     c[y] = id == 0 ? uint8_t(0x80) : uint8_t(id);
+                    touch_ptr(&c[y]);
                     note_change(x, y, z);
                     hi_changed = y;
                 }
@@ -191,14 +192,16 @@ const uint8_t kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
 
 // ------------------------------------------------------------------ state
 const State& state() { return g; }
-uint8_t* mut_cells_for_test() { return g.cells; }
+uint8_t* mut_cells_for_test() { touch_all(); return g.cells; }
 
 void reset() {
     free_world();
     g = State();
     for (int t = 0; t < kTextures; ++t) g.texmain[t] = 6;
+    touch_all();
+    look_changed();
 }
-void begin_tick() { g.drawn = false; }
+void begin_tick() { g.drawn = false; g.shaded = false; }
 bool has_world() { return g.cells != nullptr; }
 bool take_misuse(Misuse m) {
     if (g.misused[m]) return false;
@@ -223,7 +226,8 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     *units = 1;
     if (sx < 16 || sx > 256 || sz < 16 || sz > 256 || sy < 16 || sy > 64 || sx * sy * sz > kMaxCells) return 0;
     const int64_t n = sx * sy * sz;
-    uint8_t* cells = static_cast<uint8_t*>(std::malloc(size_t(n)));
+    const size_t padded = (size_t(n) + 2047) & ~size_t(2047);   // whole rows of 2,048 for a GPU host (console_vox_gpu.cpp)
+    uint8_t* cells = static_cast<uint8_t*>(std::malloc(padded));
     uint8_t* top = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
     uint8_t* cover = static_cast<uint8_t*>(std::calloc(size_t(sx * sz), 1));
     if (!cells || !top || !cover) {
@@ -233,6 +237,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
         return 0;
     }
     std::memset(cells, 0x87, size_t(n));   // all air, all sky: the light is made when the world is built
+    std::memset(cells + n, 0, padded - size_t(n));
     free_world();
     g.cells = cells;
     g.top = top;
@@ -244,6 +249,7 @@ int64_t new_world(int64_t sx, int64_t sy, int64_t sz, int64_t* units) {
     g.drawn = false;
     light_new_world();
     pack_reset();
+    touch_all();
     *units = 1 + (n >> 6);
     return n;
 }
@@ -343,6 +349,7 @@ bool set_texture(int64_t t, const uint8_t* art) {
         if (hist[c] > bn) { bn = hist[c]; best = c; }
     g.texmain[t] = uint8_t(best < 0 ? 6 : best);
     g.texset[t] = true;
+    look_changed();
     return true;
 }
 
@@ -356,6 +363,7 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     const int old_emit = (b.flags >> kFlagEmitShift) & 15;
     b.flags = uint16_t(flags & kFlagMask);
     b.set = true;
+    look_changed();
     const bool is_liquid = (b.flags & kFlagLiquid) != 0;
     if (g.cells && was_liquid != is_liquid) {
         int64_t scanned = 0;
