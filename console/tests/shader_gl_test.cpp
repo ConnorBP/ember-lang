@@ -127,51 +127,7 @@ struct Compared {
 };
 
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
-int g_fuse_mode = 0;          // 0 as the host draws today; 1 the fused main's text, drawn unfused (u_fuse 0); 2 the fused main's text, fused when the frame allows
-
-// The generated shader with the main of plan 7.3 D (the fused pass), made here from the packed result of today's main until the core writes it;
-// a text that has `u_fuse` already is left as it is.
-std::string fused_text(const std::string& g) {
-  if (g.find("u_fuse") != std::string::npos) return g;
-  const size_t m = g.rfind("void main() {");
-  const size_t r0 = g.find("int v = e_", m);
-  if (m == std::string::npos || r0 == std::string::npos) return g;
-  const size_t r1 = g.find('(', r0);
-  const std::string root = g.substr(r0 + 8, r1 - (r0 + 8));
-  std::string head = g.substr(0, m);
-  const size_t o = head.find("out vec4 o_col;");
-  if (o == std::string::npos) return g;
-  head.replace(o, 15,
-      "layout(location = 0) out vec4 o_col;\nlayout(location = 1) out mediump vec4 o_idx;\nlayout(location = 2) out mediump vec4 o_lvl;\n"
-      "uniform sampler2D u_fb, u_lp, u_hu, u_dz;\nuniform mediump sampler2D u_lut;\nuniform int u_fuse, u_plane, u_away;\nuniform float u_level;\n");
-  const std::string main_text =
-      "void main() {\n"
-      "  ivec2 p = ivec2(gl_FragCoord.xy);\n"
-      "  int fb = 16, hu = 0;\n"
-      "  if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }\n"
-      "  bool over = fb < 16;\n"
-      "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n"
-      "  if (!over || hu >= 16) {\n"
-      "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n"
-      "    int v = " + root + "(e_px, e_py);\n"
-      "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n"
-      "    int c = v & 15;\n"
-      "    sidx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n"
-      "    int lb = (v >> 8) & 127;\n"
-      "    slvl = lb > 0 ? float(lb - 1) : u_view.w;\n"
-      "    int dp = (v >> 16) & 32767;\n"
-      "    d16 = dp == 0 ? 65535 : dp - 1;\n"
-      "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }\n"
-      "  }\n"
-      "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n"
-      "  else { idx = sidx; lvl = slvl; }\n"
-      "  if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n"
-      "  o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);\n"
-      "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n"
-      "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n"
-      "}\n";
-  return head + main_text;
-}
+int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_fuse 0), window from the display; 2 fused when the frame allows
 
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
@@ -205,7 +161,6 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
         const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
       const double t0 = now_ms();
       std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
-      if (g_fuse_mode) text = fused_text(text);
       prog_of[size_t(k)] = sg.add_program(h, text, names, kinds, err, anames);
       if (compile_ms) *compile_ms += now_ms() - t0;
       if (prog_of[size_t(k)] < 0) return false;
@@ -454,7 +409,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     sg.clear_programs();
     std::vector<int> prog_of;
     for (int pass = 0; pass < 3; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game
-      const int budget = pass == 0 ? 30000 : (1 << 30);   // small: the map of heights is sent over the first frames too
+      const int budget = pass == 0 ? 6000 : (1 << 30);   // small
       std::string src = src0;
       if (pass == 2) src = repl_all(repl_all(repl_all(src, "vox_new(64, 32, 64)", "vox_new(128, 48, 128)"), "63 | (3 << 8) | (63 << 16)", "127 | (3 << 8) | (127 << 16)"), "63 | (1 << 8) | (63 << 16)", "127 | (1 << 8) | (127 << 16)");
       g_vox_budget = budget;
