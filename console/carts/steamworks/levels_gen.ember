@@ -367,7 +367,7 @@ fn build_lv13() {
 fn build_lv14() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_steam(20, 12, 12, 6);
+    lv_steam(20, 12, 12, 6, 256);
     lv_gate(18, 16, 2, 2, M_GATE_A, 0);
     lv_gate(32, 16, 2, 2, M_GATE_B, 0);
     lv_air(6, 16, 12, 10);
@@ -491,7 +491,7 @@ fn build_lv17() {
 fn build_lv18() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_steam(18, 16, 12, 8);
+    lv_steam(18, 16, 12, 8, 64);
     lv_fill(18, 15, 12, 1, M_COPPER);
     lv_air(16, 13, 14, 2);
     lv_gate(16, 15, 1, 1, M_GATE_A, 0);
@@ -519,7 +519,7 @@ fn build_lv18() {
     lv_fill(1, 8, 6, 1, M_GRATE);
     lv_air(30, 22, 2, 2);
     lv_gate(32, 22, 2, 2, M_GATE_A, 1);
-    lv_steam(34, 22, 2, 2);
+    lv_steam(34, 22, 2, 2, 64);
     lv_fill(34, 24, 2, 10, M_WATER);
     lv_fill(36, 32, 1, 2, M_WATER);
     lv_fill(37, 24, 14, 10, M_WATER);
@@ -637,7 +637,7 @@ fn build_lv21() {
 fn build_lv22() {
     lv_reset_base(4);
     lv_limits(4, -1);
-    lv_steam(18, 16, 12, 8);
+    lv_steam(18, 16, 12, 8, 64);
     lv_fill(18, 15, 12, 1, M_COPPER);
     lv_air(16, 13, 14, 2);
     lv_gate(16, 15, 1, 1, M_GATE_A, 0);
@@ -666,7 +666,7 @@ fn build_lv22() {
     lv_fill(1, 8, 6, 1, M_GRATE);
     lv_air(30, 22, 2, 2);
     lv_gate(32, 22, 2, 2, M_GATE_A, 1);
-    lv_steam(34, 22, 2, 2);
+    lv_steam(34, 22, 2, 2, 64);
     lv_fill(34, 24, 2, 10, M_WATER);
     lv_fill(36, 32, 1, 2, M_WATER);
     lv_fill(37, 24, 14, 10, M_WATER);

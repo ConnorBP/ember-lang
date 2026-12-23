@@ -94,12 +94,12 @@ fn lv_air(x0: i64, y0: i64, w: i64, h: i64) {
 }
 
 // empty cells holding steam (64 units a cell)
-fn lv_steam(x0: i64, y0: i64, w: i64, h: i64) {
+fn lv_steam(x0: i64, y0: i64, w: i64, h: i64, u: i64) {
     let w_g_s: i64[] = g_s[..];
     lv_fill(x0, y0, w, h, M_EMPTY);
     for (let mut y: i64 = y0; y < y0 + h; y += 1) {
         for (let mut x: i64 = x0; x < x0 + w; x += 1) {
-            if (x >= 0 && x < GW && y >= 0 && y < GH) { w_g_s[y * GW + x] = 64; }
+            if (x >= 0 && x < GW && y >= 0 && y < GH) { w_g_s[y * GW + x] = u; }
         }
     }
 }
@@ -179,7 +179,7 @@ fn build_sandbox() {
     lv_fill(24, 7, 2, 1, M_GRATE);
     lv_air(24, 8, 2, 1);
     lv_fill(30, 14, 4, 4, M_DIRT);
-    lv_steam(36, 10, 10, 8);
+    lv_steam(36, 10, 10, 8, 64);
     lv_fill(36, 18, 10, 1, M_COPPER);
     lv_fill(36, 19, 10, 6, M_WATER);
     lv_fill(36, 8, 10, 1, M_STONE);

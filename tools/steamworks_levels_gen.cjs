@@ -17,7 +17,7 @@ function recorder(repo) {
     wrap(name, args, line) { if (this.depth === 0) this.code.push(line); this.depth++; try { return super[name](...args); } finally { this.depth--; } }
     fill(x, y, w, h, m) { return this.wrap('fill', [x, y, w, h, m], `lv_fill(${x}, ${y}, ${w}, ${h}, ${matName[m]});`); }
     air(x, y, w, h) { return this.wrap('air', [x, y, w, h], `lv_air(${x}, ${y}, ${w}, ${h});`); }
-    steam(x, y, w, h) { return this.wrap('steam', [x, y, w, h], `lv_steam(${x}, ${y}, ${w}, ${h});`); }
+    steam(x, y, w, h, u) { return this.wrap('steam', [x, y, w, h, u], `lv_steam(${x}, ${y}, ${w}, ${h}, ${u || 64});`); }
     gate0(x, y, w, h, mat, open) { return this.wrap('gate0', [x, y, w, h, mat, open], `lv_gate(${x}, ${y}, ${w}, ${h}, ${matName[mat]}, ${open ? 1 : 0});`); }
     // test scenes: one cell, and gas of every empty cell in a box (the reference reads the same arrays)
     setcell(x, y, m) { this.code.push(`lv_set(${x}, ${y}, ${matName[m]});`); this.g[y * 52 + x] = m; return this; }

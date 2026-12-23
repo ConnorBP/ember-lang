@@ -40,6 +40,7 @@ fn pl_drive() {
     if (op == 4) { tool_clay(arg % 100, arg / 100); }
     if (op == 5) { sim_tick(); }
     if (op == 6) { pl_report(); }
+    if (op == 7) { tracen(sim_mat_hash()); }
 }
 @on_tick
 fn tick() { pl_drive(); }
@@ -73,6 +74,7 @@ async function open(o = {}) {
 }
 
 // play a sequence: returns { won, steps, clay, digs, ticks, units: {max, p99, mean}, stepsUntilWin }
+const Mod_log = (h) => h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x))[0];
 function playChamber(h, n, seq) {
   const L = levels[n - 1];
   h.tick(1, n - 1);
@@ -85,7 +87,7 @@ function playChamber(h, n, seq) {
     const max = w === 'rest' ? 500 : w; let quiet = 0, c = 0, last = null;
     while (c < max && !h.report().won) {
       step(); c++;
-      if (w === 'rest') { const r = h.report(); const key = JSON.stringify([r.goals]) ; /* a rest is judged by the cart's own count of unchanged steps */ if (key === last) { if (++quiet >= 45) break; } else { quiet = 0; last = key; } }
+      if (w === 'rest') { h.tick(7, 0); const key = Mod_log(h); if (key === last) { if (++quiet >= 45) break; } else { quiet = 0; last = key; } }
     }
   };
   wait(20);
