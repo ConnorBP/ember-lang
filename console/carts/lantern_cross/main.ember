@@ -1211,16 +1211,12 @@ fn update_collisions() {
     if (lane_k == (Marsh::LaneKind::Road as i64)) {
         for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
             let ent: Marsh::Entity = g_entities[i];
-            // Showcase struct destructuring + match guard!
-            match (ent) {
-                Marsh::Entity { x, w, row, kind } if row == g_row && kind <= K_WAGON => {
-                    let ex: i64 = x / FP;
-                    if (cx + 3 >= ex + 1 && cx - 3 <= ex + w - 1) {
-                        kill_frog(false);
-                        return;
-                    }
-                },
-                _ => {}
+            if (ent.row == g_row && ent.kind <= K_WAGON) {
+                let ex: i64 = ent.x / FP;
+                if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
+                    kill_frog(false);
+                    return;
+                }
             }
         }
     } else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
@@ -1228,22 +1224,17 @@ fn update_collisions() {
         let mut ride_vx: i64 = 0;
         for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
             let ent: Marsh::Entity = g_entities[i];
-            match (ent) {
-                Marsh::Entity { x, w, vx, kind, phase, row } if row == g_row && kind == K_LOG => {
-                    let ex: i64 = x / FP;
-                    if (cx >= ex - 2 && cx <= ex + w + 2) {
-                        on_platform = 1;
-                        ride_vx = vx;
-                    }
-                },
-                Marsh::Entity { x, w, vx, kind, phase, row } if row == g_row && kind == K_TURTLE => {
-                    let ex: i64 = x / FP;
-                    if (cx >= ex - 2 && cx <= ex + w + 2 && turtle_state(phase) < 2) {
-                        on_platform = 1;
-                        ride_vx = vx;
-                    }
-                },
-                _ => {}
+            let ex: i64 = ent.x / FP;
+            if (ent.row == g_row && ent.kind == K_LOG) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
+            } else if (ent.row == g_row && ent.kind == K_TURTLE) {
+                if (cx >= ex - 2 && cx <= ex + ent.w + 2 && turtle_state(ent.phase) < 2) {
+                    on_platform = 1;
+                    ride_vx = ent.vx;
+                }
             }
         }
         if (on_platform == 0) {

@@ -520,13 +520,9 @@ namespace geo {
         return ((scaled % TRIG_N) + TRIG_N) % TRIG_N;
     }
 
-    // Classify a velocity vector quadrant using match struct destructuring + guards
+    // Is a velocity vector at least `threshold` long?
     fn vec_is_fast(v: Vec, threshold: i64) -> bool {
-        match (v) {
-            Vec { x, y } if (x * x + y * y) >= threshold * threshold => { return true; },
-            _ => { return false; }
-        }
-        return false;
+        return (v.x * v.x + v.y * v.y) >= threshold * threshold;
     }
 }
 

@@ -35,11 +35,11 @@ const SHIPPED_REFUSALS = {
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
   'romis_castle.ember': { call: 13643, decl: 179090 },
-  'wyrm_grid.ember': { call: 7954, decl: 62906, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'lantern_cross.ember': { call: 4294, decl: 58141, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'kiln_stack.ember': { call: 17653, decl: 70788, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'drift_rock.ember': { call: 7128, decl: 62843, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'prism_break.ember': { call: 7102, decl: 70075, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'wyrm_grid.ember': { call: 7806, decl: 62795, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'lantern_cross.ember': { call: 4137, decl: 57746, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'kiln_stack.ember': { call: 17388, decl: 70324, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'drift_rock.ember': { call: 6953, decl: 62701, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'prism_break.ember': { call: 6900, decl: 69952, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

@@ -154,11 +154,7 @@ namespace Wyrm {
     }
 
     fn in_bounds(p: Pt) -> bool {
-        match (p) {
-            Pt { x, y } if x >= 0 && x < GRID_W && y >= 0 && y < GRID_H => { return true; },
-            _ => { return false; }
-        }
-        return false;
+        return p.x >= 0 && p.x < GRID_W && p.y >= 0 && p.y < GRID_H;
     }
 
     fn manhattan(a: Pt, b: Pt) -> i64 {

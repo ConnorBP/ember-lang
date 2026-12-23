@@ -1157,10 +1157,7 @@ fn damage_brick(idx: i64, dmg: i32) {
         let row: i64 = idx / prism::COLS;
         let col: i64 = idx % prism::COLS;
         let p_ctr: HitVec = brick_center(col, row);
-        match (p_ctr) {
-            HitVec { x, y } => { spawn_parts(x, y, C_SILVER, 3, 220); },
-            _ => {}
-        }
+        spawn_parts(p_ctr.x, p_ctr.y, C_SILVER, 3, 220);
         return;
     }
 
@@ -1169,10 +1166,8 @@ fn damage_brick(idx: i64, dmg: i32) {
     let center: HitVec = brick_center(col, row);
     let mut cx: i64 = 0;
     let mut cy: i64 = 0;
-    match (center) {
-        HitVec { x, y } => { cx = x; cy = y; },
-        _ => {}
-    }
+    cx = center.x;
+    cy = center.y;
     let base_col: i64 = brick_color(kind, g_bricks[idx].hp);
 
     g_bricks[idx].hp -= dmg;

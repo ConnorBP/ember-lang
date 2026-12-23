@@ -953,14 +953,10 @@ fn burst_slam_sparks(piece_id: i64, row: i64, col: i64, rot: i64) {
     let mut i: i64 = 0;
     while (i < 4) {
         let cell: Cell = piece_cell_raw(p, rot, i);
-        match (cell) {
-            Cell { r, c } => {
-                let px: i64 = WELL_X + (col + c) * CELL_PX + 3;
-                let py: i64 = WELL_Y + (row + r) * CELL_PX + 5;
-                spawn_particle(px * 64, py * 64, -40 - rnd(45), -35 - rnd(55), 10 + rnd(8), C_EMBER);
-                spawn_particle(px * 64, py * 64, 40 + rnd(45), -35 - rnd(55), 10 + rnd(8), pcol);
-            }
-        }
+        let px: i64 = WELL_X + (col + cell.c) * CELL_PX + 3;
+        let py: i64 = WELL_Y + (row + cell.r) * CELL_PX + 5;
+        spawn_particle(px * 64, py * 64, -40 - rnd(45), -35 - rnd(55), 10 + rnd(8), C_EMBER);
+        spawn_particle(px * 64, py * 64, 40 + rnd(45), -35 - rnd(55), 10 + rnd(8), pcol);
         i += 1;
     }
 }
@@ -1278,16 +1274,12 @@ fn lock_active_piece(was_hard_drop: bool) {
     let mut i: i64 = 0;
     while (i < 4) {
         let cell: Cell = piece_cell_raw(p, g_active.rot, i);
-        match (cell) {
-            Cell { r, c } => {
-                let nr: i64 = g_active.row + r;
-                let nc: i64 = g_active.col + c;
-                if (nr < 0) {
-                    topped = true;
-                } else if (nr < WELL_ROWS && nc >= 0 && nc < WELL_COLS) {
-                    g_board[nr * WELL_COLS + nc] = val;
-                }
-            }
+        let nr: i64 = g_active.row + cell.r;
+        let nc: i64 = g_active.col + cell.c;
+        if (nr < 0) {
+            topped = true;
+        } else if (nr < WELL_ROWS && nc >= 0 && nc < WELL_COLS) {
+            g_board[nr * WELL_COLS + nc] = val;
         }
         i += 1;
     }
@@ -1672,11 +1664,7 @@ fn draw_piece_preview(piece_id: i64, cx: i64, cy: i64, use_mini: bool) {
     let mut k: i64 = 0;
     while (k < 4) {
         let cell: Cell = piece_cell_raw(p, 0, k);
-        match (cell) {
-            Cell { r, c } => {
-                spr(spr_id, ox + (c - min_c) * cell_sz, oy + (r - min_r) * cell_sz, 0);
-            }
-        }
+        spr(spr_id, ox + (cell.c - min_c) * cell_sz, oy + (cell.r - min_r) * cell_sz, 0);
         k += 1;
     }
 }
@@ -1963,11 +1951,8 @@ fn draw_board_and_active() {
             let mut g_i: i64 = 0;
             while (g_i < 4) {
                 let gcell: Cell = piece_cell_raw(p, g_active.rot, g_i);
-                match (gcell) {
-                    Cell { r, c } if (gr + r >= 0 && gr + r < WELL_ROWS) => {
-                        spr(SPR_GHOST, WELL_X + (g_active.col + c) * CELL_PX, WELL_Y + (gr + r) * CELL_PX, 0);
-                    },
-                    _ => {}
+                if (gr + gcell.r >= 0 && gr + gcell.r < WELL_ROWS) {
+                    spr(SPR_GHOST, WELL_X + (g_active.col + gcell.c) * CELL_PX, WELL_Y + (gr + gcell.r) * CELL_PX, 0);
                 }
                 g_i += 1;
             }
@@ -1981,13 +1966,10 @@ fn draw_board_and_active() {
         let mut a_i: i64 = 0;
         while (a_i < 4) {
             let acell: Cell = piece_cell_raw(p, g_active.rot, a_i);
-            match (acell) {
-                Cell { r, c } if (g_active.row + r >= 0 && g_active.row + r < WELL_ROWS) => {
-                    let px: i64 = WELL_X + (g_active.col + c) * CELL_PX;
-                    let py: i64 = WELL_Y + (g_active.row + r) * CELL_PX;
-                    spr(SPR_TILE_BASE + g_active.piece, px, py, 0);
-                },
-                _ => {}
+            if (g_active.row + acell.r >= 0 && g_active.row + acell.r < WELL_ROWS) {
+                let px: i64 = WELL_X + (g_active.col + acell.c) * CELL_PX;
+                let py: i64 = WELL_Y + (g_active.row + acell.r) * CELL_PX;
+                spr(SPR_TILE_BASE + g_active.piece, px, py, 0);
             }
             a_i += 1;
         }

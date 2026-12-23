@@ -434,6 +434,12 @@ async function main() {
     { const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040); let h = 2166136261; for (let i = 0; i < fb.length; i++) { h ^= fb[i]; h = Math.imul(h, 16777619) >>> 0; } check(h === 0x56bb83da, 'palette_idents draws what the starting commit drew (' + h.toString(16) + ')'); }
     check(load('fn light(a: i64, b: i64) { }\n@on_tick fn tick() { light(1, 2); }\n', 1).rc === -1, 'a function named like a released native (light) still fails to compile');
     // every shipped cart keeps the console palette for 300 ticks
+    const OWN_PALETTE = {
+      wyrm_grid:['090d100e18191425261e393a3458566c8c84b5ccc0f2f5e90f664221c7707effb4c48118ffd44730d5fff2433ad16bff', '0,0,0,0,0,0,0,0,16,32,64,32,80,64,64,64,0,0,0,0,0,0,0,0,0,0,0,255,255,0,255,0'],
+      lantern_cross:['060a100c14221425371d3a4b2c5b6a25352841653b77a7513a281e6a452d9d714ab7c7d4c93a2bf27b1dffc842fff6cf', '0,0,0,0,0,0,0,0,0,0,0,0,32,64,80,96,0,0,0,0,0,0,0,0,255,255,255,0,255,255,255,255'],
+      kiln_stack:['0d0a0c1b14182e22284d3b3f7c625ebfa496fff1dc46a6a8e8b438a8599e60a856d941363f73bfe6732cffcf5cfff7d6', '0,0,0,0,0,0,0,0,32,0,0,16,0,48,80,96,0,0,0,0,255,255,255,0,255,0,0,255,0,255,255,255'],
+      drift_rock:['04060d080e1c111b321d2e4e3550705b7d9e9bc0d9eef7ff184e5e28a5bd7ef3ff992820ef4e35f59e24ffe56efffbe6', '0,0,0,0,0,0,0,0,0,32,80,32,64,64,80,96,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255,255'],
+      prism_break:['07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff', '0,0,0,0,0,0,0,0,0,32,48,64,48,64,48,96,0,0,0,0,0,0,0,0,0,0,255,255,0,0,0,255']};   // name -> [16 colours as hex, 32 glow bytes]
     let allConsole = true;
     for (let i = 0; i < M._ec_cart_count(); i++) {
       load(cartSource(i), 1);
@@ -444,9 +450,15 @@ async function main() {
         check(shown().hex === want && g.slice(0, 16).join() === [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 80, 0, 0, 0].join(), 'cairnlight shows its own CAIRNLIGHT colours and glows only in FLAME and AMBER');
         continue;
       }
+      if (OWN_PALETTE[cartName(i)] !== undefined) {   // the five showcase games: each draws with its own palette from boot, pinned from a real run
+        for (let t = 0; t < 300; t++) { if (M._ec_tick(0) === 1) break; }
+        const g = glowNow();
+        check(shown().hex === OWN_PALETTE[cartName(i)][0] && g.join() === OWN_PALETTE[cartName(i)][1], cartName(i) + ' shows its own palette and glow (' + shown().hex + ' / ' + g.join() + ')');
+        continue;
+      }
       for (let t = 0; t < 300; t++) { if (M._ec_tick((t * 37) & 0x3FFF) === 1) break; if (!isConsole()) { allConsole = false; check(false, 'cart ' + cartName(i) + ' left the console palette'); break; } }
     }
-    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts but cairnlight keep the console palette and glow for 300 ticks');
+    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts but cairnlight and the five showcase games keep the console palette and glow for 300 ticks');
     clearSaves(); M._ec_log_clear();
   }
 
