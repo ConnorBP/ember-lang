@@ -14,6 +14,7 @@
 #include "console_vox.hpp"
 #include "console_body.hpp"
 #include "console_blob.hpp"
+#include "console_shader.hpp"
 #include "ember_console.hpp"
 
 #include "ast.hpp"
@@ -29,6 +30,7 @@
 #include <exception>
 #include <new>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <unordered_set>
@@ -45,6 +47,14 @@ const uint8_t kPaletteRGBA[64] = {
     0xff, 0xb5, 0x3d, 255, 0xff, 0xe3, 0x8b, 255, 0xff, 0xf8, 0xe7, 255, 0x4b, 0x9b, 0xc9, 255,
 };
 
+// The console palette's glow, in the Device::pal_glow layout: sixteen values per mark (0..96) for slots 9..14 (the fire
+// ramp EMBER .. SPARK, *1 .. *6: the weights the looks have always given those slots), then the warmth of each slot (255 when
+// R >= G >= B: the fire colours the look's orange halo filter has always applied to, else 0).
+const uint8_t kPaletteGlow[32] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 48, 64, 80, 96, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0,
+};
+
 // ------------------------------------------------------------------ device state
 static Device g_dev;
 static context_t* g_active_ctx = nullptr;
@@ -53,8 +63,23 @@ static int g_zax = 0;      // the depth anchor in screen columns (zax - camera),
 
 Device& device() { return g_dev; }
 
+static inline uint8_t warmth_of(int r, int g, int b) { return (r >= g && g >= b) ? 255 : 0; }
+
+// The console palette: shown, base and glow all back to the table above.
+static void palette_install_console() {
+    Device& d = g_dev;
+    std::memcpy(d.pal_rgba, kPaletteRGBA, sizeof d.pal_rgba);
+    std::memcpy(d.pal_glow, kPaletteGlow, sizeof d.pal_glow);
+    for (int i = 0; i < kPaletteSize; ++i) {
+        for (int c = 0; c < 3; ++c) d.pal_base_rgb[i * 3 + c] = kPaletteRGBA[i * 4 + c];
+        d.pal_base_glow[i] = kPaletteGlow[i];
+        d.pal_base_warm[i] = kPaletteGlow[16 + i];
+    }
+}
+
 void device_reset(uint32_t seed) {
     Device& d = g_dev;
+    palette_install_console();
     std::memset(d.fb, 0, sizeof d.fb);
     d.pen = 7;
     d.cam_x = d.cam_y = 0;
@@ -84,6 +109,30 @@ void device_reset(uint32_t seed) {
     vox::reset();
     body::reset();
     blob::reset();
+    shade_clear();
+}
+
+void device_palette_hot_swap(const char* src, size_t len) {
+    const std::string_view v(src ? src : "", src ? len : 0);
+    if (v.find("palette(") == std::string_view::npos && v.find("palette_fade(") == std::string_view::npos &&
+        v.find("palette_set(") == std::string_view::npos)
+        palette_install_console();
+}
+
+static bool g_name_rule = true;
+bool native_is_overridable(const std::string& name) {
+    if (!g_name_rule) return false;
+    // The natives added after the published runtime 1.2.0 (natives 0..89). A cart written before they existed may have a
+    // function of the same name; it keeps it. Add each new native here, which console_headless_test checks.
+    static const char* const kNames[] = {
+        "stick", "palette", "palette_fade", "palette_set", "palette_ui", "vox_new", "vox_get", "vox_set", "vox_box",
+        "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark", "vox_draw", "vox_pick",
+        "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
+        "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
+        "blob_load", "blob_info", "pad_caps", "leaving"};
+    for (const char* n : kNames)
+        if (name == n) return true;
+    return false;
 }
 
 void device_clear_audio() {
@@ -102,6 +151,12 @@ void device_begin_tick(uint32_t buttons, const int axes[4]) {
 }
 
 void device_set_active_ctx(context_t* ctx) { g_active_ctx = ctx; }
+
+void device_charge(int64_t units) {
+    if (!g_active_ctx || units <= 0) return;
+    int64_t& b = g_active_ctx->budget_remaining;
+    b = b > units ? b - units : 0;
+}
 
 // Static initialisation: the palette map starts as the identity before any cold start.
 namespace {
@@ -257,7 +312,8 @@ int64_t n_pget(int64_t x, int64_t y) {
     x = clampi(x, -4096, 4096) - g_dev.cam_x;
     y = clampi(y, -4096, 4096) - g_dev.cam_y;
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
-    return g_dev.fb[y * kScreenW + x];
+    const uint8_t v = g_dev.fb[y * kScreenW + x];
+    return v >= 16 ? 0 : v;   // 16 and up: a pixel a shader draws; the game never sees what a shader drew (plan_GPU_SHADERS 5.2)
 }
 void n_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
     Work wk;
@@ -516,6 +572,26 @@ void glyph(int ch, int64_t x, int64_t y) {
         for (int c = 0; c < 3; ++c)
             if ((g >> (3 * (4 - r) + (2 - c))) & 1) fill_cam(x + c * s, y + r * s, s, s, g_dev.pen);
 }
+}  // namespace
+void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y) {
+    const int n = int(std::strlen(text));
+    for (int yy = y - 1; yy < y + 6; ++yy)
+        for (int xx = x - 1; xx < x + 4 * n; ++xx)
+            if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[0]; lvl[yy * kScreenW + xx] = 255; }
+    for (int i = 0; i < n; ++i) {
+        int ch = uint8_t(text[i]);
+        if (ch >= 'a' && ch <= 'z') ch -= 32;
+        if (ch < 32 || ch > 126) ch = '?';
+        const uint16_t g = kFont3x5[ch - 32];
+        for (int r = 0; r < 5; ++r)
+            for (int c = 0; c < 3; ++c)
+                if ((g >> (3 * (4 - r) + (2 - c))) & 1) {
+                    const int xx = x + 4 * i + c, yy = y + r;
+                    if (xx >= 0 && xx < kScreenW && yy >= 0 && yy < kScreenH) { idx[yy * kScreenW + xx] = g_dev.palmap[7]; lvl[yy * kScreenW + xx] = 255; }
+                }
+    }
+}
+namespace {
 constexpr int64_t kTextMax = 4096;        // glyphs drawn per text call (the cursor still advances for every byte)
 constexpr int64_t kCursorLimit = int64_t(1) << 30;
 inline void keep_cursor() {
@@ -576,6 +652,221 @@ int64_t n_numz(int64_t v, int64_t digits) { return draw_digits(v, clampi(digits,
 // ---- palette map and camera ----
 void n_pal(int64_t c, int64_t to) { g_dev.palmap[c & 15] = uint8_t(to & 15); }
 void n_palreset() { for (int i = 0; i < kPaletteSize; ++i) g_dev.palmap[i] = uint8_t(i); }
+
+// ---- the 16 colours (plan_CART_PALETTES 1) ----
+namespace {
+// One parsed palette text: 16 colours, their glow marks (0..6) and warmth.
+struct ParsedPalette {
+    uint8_t rgb[48];
+    uint8_t glow[16];   // 16 * mark: 0..96
+    uint8_t warm[16];
+};
+constexpr int64_t kPaletteTextMax = 1024;
+
+bool is_space(unsigned char ch) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'; }
+
+// Reads the text of palette() and palette_fade(). All or nothing: false after exactly one log line, with `out` unusable.
+// `who` names the native in the log line. Slot numbers in a message count from 0.
+bool parse_palette(const uint8_t* p, int64_t len, const char* who, ParsedPalette& out) {
+    char msg[200];
+    if (len > kPaletteTextMax) {
+        std::snprintf(msg, sizeof msg, "%s: text too large (max %lld bytes)", who, (long long)kPaletteTextMax);
+        log_str(msg);
+        return false;
+    }
+    if (!p || len < 0) len = 0;
+    int64_t i = 0;
+    auto skip = [&]() { while (i < len && is_space(p[i])) ++i; };
+    skip();
+    if (i >= len) {
+        std::snprintf(msg, sizeof msg, "%s: empty", who);
+        log_str(msg);
+        return false;
+    }
+    if (len - i >= 7) {   // "default" alone (surrounding white space allowed) is the console palette
+        int64_t e = len;
+        while (e > i && is_space(p[e - 1])) --e;
+        if (e - i == 7 && std::memcmp(p + i, "default", 7) == 0) {
+            for (int c = 0; c < 16; ++c) {
+                for (int k = 0; k < 3; ++k) out.rgb[c * 3 + k] = kPaletteRGBA[c * 4 + k];
+                out.glow[c] = kPaletteGlow[c];
+                out.warm[c] = kPaletteGlow[16 + c];
+            }
+            return true;
+        }
+    }
+    int n = 0;
+    while (i < len) {
+        const int64_t t0 = i;
+        while (i < len && !is_space(p[i])) ++i;
+        const int64_t tn = i - t0;   // the token, p[t0 .. i)
+        // the token as the log shows it: at most 24 bytes, quoted
+        char tok[32];
+        const int64_t shown = tn < 24 ? tn : 24;
+        std::memcpy(tok, p + t0, size_t(shown));
+        tok[shown] = 0;
+        for (int64_t k = 0; k < shown; ++k) if (static_cast<unsigned char>(tok[k]) < 32 || static_cast<unsigned char>(tok[k]) > 126) tok[k] = '?';
+        int64_t q = t0;
+        if (q < i && p[q] == '#') ++q;
+        int64_t hx = 0;
+        int v[6] = {0, 0, 0, 0, 0, 0};
+        while (q + hx < i && p[q + hx] != '*' && p[q + hx] != ':') {
+            const int h = hexval(p[q + hx]);
+            if (h < 0 || h == 255 || hx >= 6) { hx = 7; break; }
+            v[hx++] = h;
+        }
+        if (hx != 6) {
+            std::snprintf(msg, sizeof msg, "%s: colour %d '%s': want 6 hex digits", who, n, tok);
+            log_str(msg);
+            return false;
+        }
+        q += 6;
+        int mark = 0;
+        if (q < i && p[q] == '*') {
+            if (!(q + 1 < i && p[q + 1] >= '0' && p[q + 1] <= '6' && (q + 2 == i || p[q + 2] == ':'))) {
+                std::snprintf(msg, sizeof msg, "%s: colour %d '%s': glow is *0 to *6", who, n, tok);
+                log_str(msg);
+                return false;
+            }
+            mark = p[q + 1] - '0';
+            q += 2;
+        }
+        if (q < i) {
+            bool ok = p[q] == ':' && i - q >= 2 && i - q <= 11 && p[q + 1] >= 'A' && p[q + 1] <= 'Z';
+            for (int64_t k = q + 2; ok && k < i; ++k)
+                ok = (p[k] >= 'A' && p[k] <= 'Z') || (p[k] >= '0' && p[k] <= '9') || p[k] == '_';
+            if (!ok) {
+                std::snprintf(msg, sizeof msg, "%s: colour %d: name is up to 10 of A-Z 0-9 _", who, n);
+                log_str(msg);
+                return false;
+            }
+        }
+        if (n < 16) {
+            const int r = v[0] * 16 + v[1], g = v[2] * 16 + v[3], b = v[4] * 16 + v[5];
+            out.rgb[n * 3] = uint8_t(r);
+            out.rgb[n * 3 + 1] = uint8_t(g);
+            out.rgb[n * 3 + 2] = uint8_t(b);
+            out.glow[n] = uint8_t(mark * 16);
+            out.warm[n] = warmth_of(r, g, b);
+        }
+        ++n;
+        skip();
+    }
+    if (n != 16) {
+        std::snprintf(msg, sizeof msg, "%s: %d colours, want 16", who, n);
+        log_str(msg);
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+// palette(data): sets all 16 colours with their glow, and makes them the base. 1, or 0 and a log line for bad text.
+int64_t n_palette(uint8_t* p, int64_t len) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    ParsedPalette pp;
+    if (!parse_palette(p, len, "palette", pp)) return 0;
+    Device& d = g_dev;
+    std::memcpy(d.pal_base_rgb, pp.rgb, sizeof d.pal_base_rgb);
+    std::memcpy(d.pal_base_glow, pp.glow, sizeof pp.glow);
+    std::memcpy(d.pal_base_warm, pp.warm, sizeof pp.warm);
+    for (int i = 0; i < kPaletteSize; ++i) {
+        for (int c = 0; c < 3; ++c) d.pal_rgba[i * 4 + c] = pp.rgb[i * 3 + c];
+        d.pal_rgba[i * 4 + 3] = 255;
+        d.pal_glow[i] = pp.glow[i];
+        d.pal_glow[16 + i] = pp.warm[i];
+    }
+    return 1;
+}
+// palette_fade(data, t): shows the mix of the base (t = 0) and `data` (t = 256), t clamped. The base does not move, so a
+// fade never drifts: every call mixes from the base, never from what is shown.
+int64_t n_palette_fade(uint8_t* p, int64_t len, int64_t t) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    ParsedPalette pp;
+    if (!parse_palette(p, len, "palette_fade", pp)) return 0;
+    const int64_t k = clampi(t, 0, 256);
+    Device& d = g_dev;
+    auto mix = [k](int a, int b) { return uint8_t((int64_t(a) * (256 - k) + int64_t(b) * k + 128) >> 8); };
+    for (int i = 0; i < kPaletteSize; ++i) {
+        for (int c = 0; c < 3; ++c) d.pal_rgba[i * 4 + c] = mix(d.pal_base_rgb[i * 3 + c], pp.rgb[i * 3 + c]);
+        d.pal_rgba[i * 4 + 3] = 255;
+        d.pal_glow[i] = mix(d.pal_base_glow[i], pp.glow[i]);
+        d.pal_glow[16 + i] = mix(d.pal_base_warm[i], pp.warm[i]);
+    }
+    return 1;
+}
+// palette_set(i, rgb): shows rgb (0xRRGGBB) in slot i & 15 until the next palette() or palette_fade(). Its glow stays.
+void n_palette_set(int64_t i, int64_t rgb) {
+    Device& d = g_dev;
+    const int s = int(i & 15);
+    const int r = int((rgb >> 16) & 255), g = int((rgb >> 8) & 255), b = int(rgb & 255);
+    d.pal_rgba[s * 4] = uint8_t(r);
+    d.pal_rgba[s * 4 + 1] = uint8_t(g);
+    d.pal_rgba[s * 4 + 2] = uint8_t(b);
+    d.pal_rgba[s * 4 + 3] = 255;
+    d.pal_glow[16 + s] = warmth_of(r, g, b);
+}
+
+namespace {
+// Relative luminance of a colour from its squared channels (the integer stand-in for gamma 2), scaled by 10^4 * 255^2;
+// kLumK is the 0.05 of the contrast formula at the same scale. contrast(a, b) >= n is (hi + K) >= n * (lo + K).
+int64_t lum_of(const uint8_t* c) {
+    const int64_t r = c[0], g = c[1], b = c[2];
+    return 2126 * r * r + 7152 * g * g + 722 * b * b;
+}
+constexpr int64_t kLumK = 500 * 255 * 255;   // 0.05 * 10^4 * 255^2
+bool contrast_ge(int64_t ya, int64_t yb, int64_t n) {
+    const int64_t hi = ya > yb ? ya : yb, lo = ya > yb ? yb : ya;
+    return hi + kLumK >= n * (lo + kLumK);
+}
+}  // namespace
+
+// palette_ui(slot): the slot of this game's palette to use where a console screen would use `slot` (shared overlays).
+int64_t n_palette_ui(int64_t slot) {
+    const int sl = int(slot & 15);
+    const Device& d = g_dev;
+    bool console = true;
+    for (int i = 0; i < kPaletteSize && console; ++i)
+        for (int c = 0; c < 3; ++c)
+            if (d.pal_rgba[i * 4 + c] != kPaletteRGBA[i * 4 + c]) { console = false; break; }
+    if (console) return sl;
+    int64_t y[16];
+    int dark = 0, light = 0;
+    for (int i = 0; i < kPaletteSize; ++i) {
+        y[i] = lum_of(d.pal_rgba + i * 4);
+        if (y[i] < y[dark]) dark = i;
+        if (y[i] > y[light]) light = i;
+    }
+    // "Nearest" to the console's colour for the slot, in the icon decoder's distance.
+    auto nearest = [&](int want, const bool* ok, int fallback) {
+        int best = fallback;
+        int64_t bd = INT64_MAX;
+        for (int i = 0; i < kPaletteSize; ++i) {
+            if (!ok[i]) continue;
+            const int64_t dr = int(d.pal_rgba[i * 4]) - int(kPaletteRGBA[want * 4]);
+            const int64_t dg = int(d.pal_rgba[i * 4 + 1]) - int(kPaletteRGBA[want * 4 + 1]);
+            const int64_t db = int(d.pal_rgba[i * 4 + 2]) - int(kPaletteRGBA[want * 4 + 2]);
+            const int64_t dist = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+            if (dist < bd) { bd = dist; best = i; }
+        }
+        return best;
+    };
+    if (sl == 0) return dark;
+    bool ok[16];
+    int pick[3];
+    pick[0] = dark;
+    for (int s = 1; s <= 2; ++s) {
+        for (int i = 0; i < kPaletteSize; ++i) ok[i] = contrast_ge(y[i], y[light], 7);
+        pick[s] = nearest(s, ok, dark);
+    }
+    if (sl <= 2) return pick[sl];
+    for (int i = 0; i < kPaletteSize; ++i)
+        ok[i] = contrast_ge(y[i], y[pick[0]], 5) && contrast_ge(y[i], y[pick[1]], 5) && contrast_ge(y[i], y[pick[2]], 5);
+    return nearest(sl, ok, light);
+}
+
 void n_camera(int64_t x, int64_t y) {
     g_dev.cam_x = clampi(x, -4096, 4096);
     g_dev.cam_y = clampi(y, -4096, 4096);
@@ -1422,40 +1713,44 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_lb_name_char>(m, "lb_name_char", I, {I, I});          // 88
     reg<&n_lb_my_rank>(m, "lb_my_rank", I, {});                  // 89
     reg<&n_stick>(m, "stick", I, {I, I});                        // 90
-    reg<&n_vox_new>(m, "vox_new", I, {I, I, I});                 // 91
-    reg<&n_vox_get>(m, "vox_get", I, {I, I, I});                 // 92
-    reg<&n_vox_set>(m, "vox_set", I, {I, I, I, I});              // 93
-    reg<&n_vox_box>(m, "vox_box", I, {I, I, I, I});              // 94
-    reg<&n_vox_ball>(m, "vox_ball", I, {I, I, I, I});            // 95
-    reg<&n_vox_tex>(m, "vox_tex", I, {U8S, I});                  // 96
-    reg<&n_vox_block>(m, "vox_block", V, {I, I, I, I});          // 97
-    reg<&n_vox_cam>(m, "vox_cam", V, {I, I, I});                 // 98
-    reg<&n_vox_look>(m, "vox_look", V, {I, I, I, I});            // 99
-    reg<&n_vox_sky>(m, "vox_sky", V, {I, I, I, I});              // 100
-    reg<&n_vox_mark>(m, "vox_mark", V, {I, I, I});               // 101
-    reg<&n_vox_draw>(m, "vox_draw", I, {});                      // 102
-    reg<&n_vox_pick>(m, "vox_pick", I, {I});                     // 103
-    reg<&n_vox_at>(m, "vox_at", V, {I, I, I});                   // 104
-    reg<&n_vox_spr>(m, "vox_spr", I, {I, I, I, I});              // 105
-    reg<&n_vox_icon>(m, "vox_icon", V, {I, I, I, I});            // 106
-    reg<&n_body_set>(m, "body_set", V, {I, I, I, I});            // 107
-    reg<&n_body_size>(m, "body_size", V, {I, I, I, I});          // 108
-    reg<&n_body_vel>(m, "body_vel", V, {I, I, I, I});            // 109
-    reg<&n_body_step>(m, "body_step", I, {I});                   // 110
-    reg<&n_body_get>(m, "body_get", I, {I, I});                  // 111
-    reg<&n_vox_light>(m, "vox_light", I, {I, I, I});             // 112
-    reg<&n_vox_base>(m, "vox_base", V, {});                      // 113
-    reg<&n_vox_tidy>(m, "vox_tidy", I, {});                      // 114
-    reg<&n_vox_pack>(m, "vox_pack", I, {U8S, I});                // 115
-    reg<&n_vox_unpack>(m, "vox_unpack", I, {U8S, I});            // 116
-    reg<&n_vox_path>(m, "vox_path", I, {I, I});                  // 117
-    reg<&n_vox_toward>(m, "vox_toward", I, {I, I, I});           // 118
-    reg<&n_vox_relight>(m, "vox_relight", I, {});                // 119
-    reg<&n_blob_save>(m, "blob_save", I, {U8S, I});              // 120
-    reg<&n_blob_load>(m, "blob_load", I, {U8S, I});              // 121
-    reg<&n_blob_info>(m, "blob_info", I, {I, I});                // 122
-    reg<&n_pad_caps>(m, "pad_caps", I, {});                      // 123
-    reg<&n_leaving>(m, "leaving", I, {});                        // 124
+    reg<&n_palette>(m, "palette", I, {U8S});                     // 91
+    reg<&n_palette_fade>(m, "palette_fade", I, {U8S, I});        // 92
+    reg<&n_palette_set>(m, "palette_set", V, {I, I});            // 93
+    reg<&n_palette_ui>(m, "palette_ui", I, {I});                 // 94
+    reg<&n_vox_new>(m, "vox_new", I, {I, I, I});                 // 95
+    reg<&n_vox_get>(m, "vox_get", I, {I, I, I});                 // 96
+    reg<&n_vox_set>(m, "vox_set", I, {I, I, I, I});              // 97
+    reg<&n_vox_box>(m, "vox_box", I, {I, I, I, I});              // 98
+    reg<&n_vox_ball>(m, "vox_ball", I, {I, I, I, I});            // 99
+    reg<&n_vox_tex>(m, "vox_tex", I, {U8S, I});                  // 100
+    reg<&n_vox_block>(m, "vox_block", V, {I, I, I, I});          // 101
+    reg<&n_vox_cam>(m, "vox_cam", V, {I, I, I});                 // 102
+    reg<&n_vox_look>(m, "vox_look", V, {I, I, I, I});            // 103
+    reg<&n_vox_sky>(m, "vox_sky", V, {I, I, I, I});              // 104
+    reg<&n_vox_mark>(m, "vox_mark", V, {I, I, I});               // 105
+    reg<&n_vox_draw>(m, "vox_draw", I, {});                      // 106
+    reg<&n_vox_pick>(m, "vox_pick", I, {I});                     // 107
+    reg<&n_vox_at>(m, "vox_at", V, {I, I, I});                   // 108
+    reg<&n_vox_spr>(m, "vox_spr", I, {I, I, I, I});              // 109
+    reg<&n_vox_icon>(m, "vox_icon", V, {I, I, I, I});            // 110
+    reg<&n_body_set>(m, "body_set", V, {I, I, I, I});            // 111
+    reg<&n_body_size>(m, "body_size", V, {I, I, I, I});          // 112
+    reg<&n_body_vel>(m, "body_vel", V, {I, I, I, I});            // 113
+    reg<&n_body_step>(m, "body_step", I, {I});                   // 114
+    reg<&n_body_get>(m, "body_get", I, {I, I});                  // 115
+    reg<&n_vox_light>(m, "vox_light", I, {I, I, I});             // 116
+    reg<&n_vox_base>(m, "vox_base", V, {});                      // 117
+    reg<&n_vox_tidy>(m, "vox_tidy", I, {});                      // 118
+    reg<&n_vox_pack>(m, "vox_pack", I, {U8S, I});                // 119
+    reg<&n_vox_unpack>(m, "vox_unpack", I, {U8S, I});            // 120
+    reg<&n_vox_path>(m, "vox_path", I, {I, I});                  // 121
+    reg<&n_vox_toward>(m, "vox_toward", I, {I, I, I});           // 122
+    reg<&n_vox_relight>(m, "vox_relight", I, {});                // 123
+    reg<&n_blob_save>(m, "blob_save", I, {U8S, I});              // 124
+    reg<&n_blob_load>(m, "blob_load", I, {U8S, I});              // 125
+    reg<&n_blob_info>(m, "blob_info", I, {I, I});                // 126
+    reg<&n_pad_caps>(m, "pad_caps", I, {});                      // 127
+    reg<&n_leaving>(m, "leaving", I, {});                        // 128
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it
@@ -1559,6 +1854,22 @@ std::vector<std::string> unshimmed_native_names() {
     return out;
 }
 void set_test_natives(bool on) { g_test_natives = on; }
+void set_name_rule(bool on) { g_name_rule = on; }
+int palette_ui(int slot) { return int(n_palette_ui(slot)); }
+std::vector<std::string> overridable_native_names() {
+    std::vector<std::string> out;
+    for (const std::string& n : console_native_names()) {
+        const bool was = g_name_rule;
+        g_name_rule = true;
+        if (native_is_overridable(n)) out.push_back(n);
+        g_name_rule = was;
+    }
+    return out;
+}
+bool palette_is_console() {
+    return std::memcmp(g_dev.pal_rgba, kPaletteRGBA, sizeof g_dev.pal_rgba) == 0 &&
+           std::memcmp(g_dev.pal_glow, kPaletteGlow, sizeof g_dev.pal_glow) == 0;
+}
 std::vector<std::string> console_native_names() {
     std::unordered_map<std::string, NativeSig> m;
     register_console_natives(m);

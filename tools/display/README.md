@@ -15,10 +15,24 @@ bloom). The design is docs/planning/plan_DISPLAY.md. The page ships byte copies 
 | `frames/dump.py` | Dumps one frame: runs `console_run`, maps the PPM back to indices and checks the hash. |
 | `data/home_night_raw.groups.npy` | HOMEFIRE light groups for the `light()` demo on the tuning page. |
 | `gl/` | WebGL checks in a headless Chrome (`HS=/path/to/chrome-headless-shell`): `run_gl.mjs` compares readPixels with `ref.py` (`compare.py`), `interact.mjs` drives the tuning page, `time_gl.mjs` times the passes. Use ports outside 8700-8799. |
+| `../look_proof/` | The look before 2026-12-22 against the look in this tree: picture differences on the PC, pass times on the handheld (`run_look.sh`), and `web_compare.cjs` for headless Chromium. Not in any product build; its `CMakeLists.txt` starts with the one line that builds and runs it. |
 | `embed_web.cjs` | Copies `display.js` byte for byte to `web/console/display.js` and writes `web/console/display_presets.js` from `presets.json`. `--check` fails when a copy is stale (`console/tests/display_lut_test.cjs` checks it too). Run it after editing either source. |
 | `make_vectors.py` | Writes `console/tests/display_lut_vectors.json` from `ref.py`, the independent LUT the web table is tested against. |
 | `gl/page_check.mjs`, `gl/compare_page.py` | The real console page in headless Chrome: presets, FX-off exactness, Calm, the ladder (driven frame by frame on a page renderer, its resets including a context loss, then the real app loop with a rAF hook that hands it a virtual time: a 30 Hz display, slow GPUs with a flat and a level-1 bloom cost, 60 Hz), no-webgl, the cell grid read back from screenshots (`png.mjs`) in browsers started at dpr 1, 2, 2.625 and 3; then readPixels against `ref.py`. `PORT` and `DBG` pick the ports. |
 | `pjson.py`, `view.py` | Small helpers: edit a preset from the command line; crop renders side by side. |
+
+## Cart palettes and glow
+
+A cart can set its own 16 colours (`palette`, `palette_fade`, `palette_set`; `docs/guide/40-console/00-ember-pocket.md`). The display reads them
+every frame: `ec_palette_rgba` (16 RGBA colours) and `ec_palette_glow` (32 bytes: the glow of each slot, 16 per mark `*1..*6`, then its warmth
+0 or 255 from R>=G>=B, mixed by a fade). `EPD.buildLut(pal, P, floor, out, glow)` and `build_lut(pal, P, floor, out, glow)` take them: mark `*n` has the
+bloom weight the look gives slot `8 + n` (between two marks the weight is interpolated), and warmth 255 takes the look's orange halo filter, 0 gives the slot's own
+colour. With no `glow` argument the console's glow is used and the table is the old one byte for byte (checked for all 303 looks x floors against
+`console/tests/fixtures/display_lut_before_palettes.js`). `ref.py` is the independent version; `make_vectors.py` writes the `glowLuts` entries both sides check.
+
+The renderer (`render.js syncPalette(rgba, glow, snap)`, `ScreenModel::sync_palette`) only marks the next frame: the draw that follows shows the new colours, so a change
+costs one draw and one table build. Calm on moves each channel (glow and warmth too) at most 16 per presented frame, and the flash limiter then reads the shown colours.
+A cold start (a new build id, a Reset, a frame counter that went back) snaps. `setPalette` is the start-up call and still adopts and draws at once.
 
 ## Native consumers (`ember_pocket_native`)
 

@@ -744,147 +744,138 @@ EmberPreserved SSAPromotePass::run(ThinFunction& f, EmberAnalysisManager&) {
     // (block_idx, slot_off) -> index in block_phis[block_idx]
     std::vector<std::unordered_map<int32_t, size_t>> phi_lookup(cfg.n);
 
-    // Reserve a virtual ID space for temporary SSA phi VRegs during analysis;
-    // real VRegs/frame homes are allocated via ThinIRMutation only for phis
-    // that survive simplification!
-    uint32_t next_temp_vreg = compute_central_max_vreg(f) + 1;
-    std::unordered_map<int32_t, VReg> param_seed_vreg;
-    for (const auto& [off, info] : slots) {
-        if (info.is_param) {
-            param_seed_vreg[off] = next_temp_vreg++;
-        }
-    }
-
-    // Iterated dominance frontier phi placement per slot.
-    for (const auto& [off, info] : slots) {
-        std::set<uint32_t> has_phi;
-        std::vector<uint32_t> worklist(def_blocks[off].begin(), def_blocks[off].end());
-        std::set<uint32_t> in_worklist(def_blocks[off].begin(), def_blocks[off].end());
-
-        while (!worklist.empty()) {
-            uint32_t b = worklist.back();
-            worklist.pop_back();
-            for (uint32_t y : cfg.df[b]) {
-                if (!has_phi.insert(y).second) continue;
-                SsaPhi phi;
-                phi.slot_off = off;
-                phi.ty = info.ty;
-                phi.width = info.width;
-                phi.dst = next_temp_vreg++;
-                phi_lookup[y][off] = block_phis[y].size();
-                block_phis[y].push_back(std::move(phi));
-                if (in_worklist.insert(y).second)
-                    worklist.push_back(y);
-            }
-        }
-    }
-
-    // Step 4: Dominator-tree preorder renaming (Cytron et al. 1991).
-    // For each slot `off`, maintain a stack of current reaching VRegs.
-    // Record:
-    //   - load_repl[load_dst_vreg] = reaching_vreg
-    //   - phi incoming operands for every reachable predecessor edge
-    // If any LoadFrame or phi predecessor sees an empty stack (slot not
-    // definitely assigned on all paths from entry), mark `off` as
-    // `uninitialized_slots` and exclude it from promotion!
     std::unordered_set<int32_t> uninitialized_slots;
     std::unordered_map<int32_t, std::vector<VReg>> def_stacks;
     std::unordered_map<VReg, VReg> load_repl;  // original LoadFrame dst -> reaching SSA VReg
+    uint32_t next_temp_vreg = 0;
+    std::unordered_map<int32_t, VReg> param_seed_vreg;
 
-    for (const auto& [off, info] : slots) {
-        if (info.is_param) {
-            def_stacks[off].push_back(param_seed_vreg[off]);
-        }
-    }
-
-    // Recursive preorder walk of the dominator tree.
-    auto rename_block = [&](auto&& self, uint32_t b) -> void {
-        std::vector<int32_t> pushed_slots;
-
-        // 1. Push phi definitions at entry of block `b`.
-        for (auto& phi : block_phis[b]) {
-            def_stacks[phi.slot_off].push_back(phi.dst);
-            pushed_slots.push_back(phi.slot_off);
-        }
-
-        // 2. Walk instructions in block `b`.
-        for (const auto& in : f.blocks[b].instrs) {
-            if (in.op == ThinOp::LoadFrame && in.src1 == 0 &&
-                slots.count(in.meta.frame_off)) {
-                int32_t off = in.meta.frame_off;
-                auto& stk = def_stacks[off];
-                if (stk.empty()) {
-                    uninitialized_slots.insert(off);
-                } else {
-                    load_repl[in.dst] = stk.back();
-                }
-            } else if (in.op == ThinOp::StoreFrame && in.src2 == 0 &&
-                       slots.count(in.meta.frame_off)) {
-                int32_t off = in.meta.frame_off;
-                // Resolve src1 if it was itself a promoted LoadFrame!
-                VReg val = in.src1;
-                for (int hops = 0; hops < 64; ++hops) {
-                    auto it = load_repl.find(val);
-                    if (it == load_repl.end() || it->second == val) break;
-                    val = it->second;
-                }
-                def_stacks[off].push_back(val);
-                pushed_slots.push_back(off);
+    // A slot with no reaching definition on some path (an uninitialized read, or a phi edge from a block where the
+    // slot is not yet assigned, e.g. a variable first assigned inside a loop) cannot be promoted. Dropping it is not
+    // enough on its own: the renaming of the OTHER slots has already resolved stores and phi operands through that
+    // slot's loads, so those values would point at a phi that no longer exists (a wrong value on the back edge).
+    // So place the phis and rename again from scratch without the dropped slots, until nothing more is dropped.
+    for (;;) {
+        for (auto& phis : block_phis) phis.clear();
+        for (auto& m : phi_lookup) m.clear();
+        // Reserve a virtual ID space for temporary SSA phi VRegs during analysis;
+        // real VRegs/frame homes are allocated via ThinIRMutation only for phis
+        // that survive simplification!
+        next_temp_vreg = compute_central_max_vreg(f) + 1;
+        param_seed_vreg.clear();
+        for (const auto& [off, info] : slots) {
+            if (info.is_param) {
+                param_seed_vreg[off] = next_temp_vreg++;
             }
         }
 
-        // 3. Populate phi incoming operands for each CFG successor `s`.
-        for (uint32_t s : cfg.succs[b]) {
-            for (auto& phi : block_phis[s]) {
-                int32_t off = phi.slot_off;
-                auto& stk = def_stacks[off];
-                if (stk.empty()) {
-                    uninitialized_slots.insert(off);
-                    phi.incoming.push_back({b, 0});
-                } else {
-                    phi.incoming.push_back({b, stk.back()});
+        // Iterated dominance frontier phi placement per slot.
+        for (const auto& [off, info] : slots) {
+            std::set<uint32_t> has_phi;
+            std::vector<uint32_t> worklist(def_blocks[off].begin(), def_blocks[off].end());
+            std::set<uint32_t> in_worklist(def_blocks[off].begin(), def_blocks[off].end());
+
+            while (!worklist.empty()) {
+                uint32_t b = worklist.back();
+                worklist.pop_back();
+                for (uint32_t y : cfg.df[b]) {
+                    if (!has_phi.insert(y).second) continue;
+                    SsaPhi phi;
+                    phi.slot_off = off;
+                    phi.ty = info.ty;
+                    phi.width = info.width;
+                    phi.dst = next_temp_vreg++;
+                    phi_lookup[y][off] = block_phis[y].size();
+                    block_phis[y].push_back(std::move(phi));
+                    if (in_worklist.insert(y).second)
+                        worklist.push_back(y);
                 }
             }
         }
 
-        // 4. Recurse into dominator-tree children.
-        for (uint32_t child : cfg.dom_children[b]) {
-            self(self, child);
+        // Step 4: Dominator-tree preorder renaming (Cytron et al. 1991).
+        // For each slot `off`, maintain a stack of current reaching VRegs.
+        // Record:
+        //   - load_repl[load_dst_vreg] = reaching_vreg
+        //   - phi incoming operands for every reachable predecessor edge
+        // If any LoadFrame or phi predecessor sees an empty stack (slot not
+        // definitely assigned on all paths from entry), mark `off` as
+        // `uninitialized_slots` and exclude it from promotion!
+        uninitialized_slots.clear();
+        def_stacks.clear();
+        load_repl.clear();
+
+        for (const auto& [off, info] : slots) {
+            if (info.is_param) {
+                def_stacks[off].push_back(param_seed_vreg[off]);
+            }
         }
 
-        // 5. Pop definitions pushed in block `b`.
-        for (auto it = pushed_slots.rbegin(); it != pushed_slots.rend(); ++it) {
-            def_stacks[*it].pop_back();
-        }
-    };
-    rename_block(rename_block, 0);
+        // Recursive preorder walk of the dominator tree.
+        auto rename_block = [&](auto&& self, uint32_t b) -> void {
+            std::vector<int32_t> pushed_slots;
 
-    // Drop any slot that had an uninitialized read or uninitialized phi edge.
-    if (!uninitialized_slots.empty()) {
-        for (int32_t off : uninitialized_slots) {
-            slots.erase(off);
-            param_seed_vreg.erase(off);
-        }
-        if (slots.empty()) return EmberPreserved::all();
-        // Rebuild load_repl and block_phis cleanly without the dropped slots.
-        for (auto& phis : block_phis) {
-            phis.erase(std::remove_if(phis.begin(), phis.end(), [&](const SsaPhi& p) {
-                return !slots.count(p.slot_off);
-            }), phis.end());
-        }
-        // Re-run load_repl filter: remove entries belonging to dropped slots.
-        std::unordered_set<VReg> dropped_loads;
-        for (const auto& blk : f.blocks) {
-            for (const auto& in : blk.instrs) {
+            // 1. Push phi definitions at entry of block `b`.
+            for (auto& phi : block_phis[b]) {
+                def_stacks[phi.slot_off].push_back(phi.dst);
+                pushed_slots.push_back(phi.slot_off);
+            }
+
+            // 2. Walk instructions in block `b`.
+            for (const auto& in : f.blocks[b].instrs) {
                 if (in.op == ThinOp::LoadFrame && in.src1 == 0 &&
-                    uninitialized_slots.count(in.meta.frame_off)) {
-                    dropped_loads.insert(in.dst);
+                    slots.count(in.meta.frame_off)) {
+                    int32_t off = in.meta.frame_off;
+                    auto& stk = def_stacks[off];
+                    if (stk.empty()) {
+                        uninitialized_slots.insert(off);
+                    } else {
+                        load_repl[in.dst] = stk.back();
+                    }
+                } else if (in.op == ThinOp::StoreFrame && in.src2 == 0 &&
+                           slots.count(in.meta.frame_off)) {
+                    int32_t off = in.meta.frame_off;
+                    // Resolve src1 if it was itself a promoted LoadFrame!
+                    VReg val = in.src1;
+                    for (int hops = 0; hops < 64; ++hops) {
+                        auto it = load_repl.find(val);
+                        if (it == load_repl.end() || it->second == val) break;
+                        val = it->second;
+                    }
+                    def_stacks[off].push_back(val);
+                    pushed_slots.push_back(off);
                 }
             }
-        }
-        for (VReg dl : dropped_loads) load_repl.erase(dl);
-        // Any remaining slot whose StoreFrame consumed a dropped load is fine:
-        // that load stays in the IR, so its dst VReg remains defined!
+
+            // 3. Populate phi incoming operands for each CFG successor `s`.
+            for (uint32_t s : cfg.succs[b]) {
+                for (auto& phi : block_phis[s]) {
+                    int32_t off = phi.slot_off;
+                    auto& stk = def_stacks[off];
+                    if (stk.empty()) {
+                        uninitialized_slots.insert(off);
+                        phi.incoming.push_back({b, 0});
+                    } else {
+                        phi.incoming.push_back({b, stk.back()});
+                    }
+                }
+            }
+
+            // 4. Recurse into dominator-tree children.
+            for (uint32_t child : cfg.dom_children[b]) {
+                self(self, child);
+            }
+
+            // 5. Pop definitions pushed in block `b`.
+            for (auto it = pushed_slots.rbegin(); it != pushed_slots.rend(); ++it) {
+                def_stacks[*it].pop_back();
+            }
+        };
+        rename_block(rename_block, 0);
+
+        if (uninitialized_slots.empty()) break;
+        for (int32_t off : uninitialized_slots) slots.erase(off);
+        if (slots.empty()) return EmberPreserved::all();
     }
 
     // Step 5: Phi-driven optimization on SSA form!

@@ -1,0 +1,245 @@
+// GLASSKEY HALL - Romi's bank, sprite ids 0..15 (copied from ROMI'S CASTLE, plan 1). Defined in @entry and @on_reload.
+//
+// TIDE (palette index f) is Romi's wings and nothing else in the cart: no sprite text outside this file holds an f
+// (a lint in glasskey_hall_test checks it), and the TIDE constant is named only here and in the Romi helpers of ui.ember.
+// The legs are FOG (not SLATE): SLATE vanished on the dark hub zones, Glasskey's lanes and the Wall's ramparts (rendered in step 1b).
+// Hitbox: 6x10, frame columns 5..10 and rows 2..11; the feet are on row 11. The wings never hurt and are never hurt.
+//
+// 0 idle A (wings up)  1 idle B (wings down)  2 wings level  3 run 1  4 run 2  5 rise  6 fall  7 glide  8 flutter burst
+// 9 hover  10 dash streak (16x8)  11 hurt  12 cast  13 rest  14 dew heart (7x7)  15 crest socket (9x9, recoloured with pal)
+
+const S_ROMI: i64 = 0;
+const S_ROMI_DASH: i64 = 10;
+const S_HEART: i64 = 14;
+const S_SOCKET: i64 = 15;
+
+fn romi_art() {
+    // 0: idle A, wings up
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 0);
+    // 1: idle B, wings down
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .fff.0cce0e0
+        f7776fceeee0
+        .ff77f0ee0..
+        ...ff60aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        f776f.0aaa0.
+        .ff...5..5..
+        .....00..00.
+    """, 1);
+    // 2: wings level
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .......5.5..
+        ............
+    """, 2);
+    // 3: run 1, legs apart
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        fff..0cce0e0
+        f7776fceeee0
+        .f6777fee0..
+        ..fff60aa0..
+        .f777f0aae0.
+        f7766f0a99a0
+        .ffff.0aaa0.
+        .....5....5.
+        ....00....00
+    """, 3);
+    // 4: run 2, legs together, wings a pixel higher
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        .......55...
+        ......0000..
+    """, 4);
+    // 5: rise, arms up, wings up
+    sprite(r"""
+        .ff....000.e
+        f77f..0cce0e
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aa0..
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5.5...
+        .....00.00..
+    """, 5);
+    // 6: fall, wings flared, legs dangling
+    sprite(r"""
+        f.f....000..
+        f7f...0cce0.
+        f76f.0cccee0
+        f776f0cce0e0
+        .f76f0ceeee0
+        ..ff..0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        ..f76f0a99a0
+        ...ff.0aaa0.
+        ......5...5.
+        ......0...0.
+    """, 6);
+    // 7: glide, body tilted forward, wings spread
+    sprite(r"""
+        ffff..000...
+        f7776f0cce0.
+        .f666f0cceee
+        ..fffe0cce0e
+        ...f.60eeee0
+        ..ff77f0ee0.
+        .f777f60aa0.
+        ff77f..0aae0
+        .ff....0a99a
+        .......0aa0.
+        ......5..5..
+        .....00..00.
+    """, 7);
+    // 8: flutter burst, wings slammed down, dust
+    sprite(r"""
+        .......000..
+        ......0cce0.
+        .....0cccee0
+        .....0cce0e0
+        ....f0ceeee0
+        ..fff60ee0..
+        .f777f0aa0..
+        f7776f0aae0.
+        f776f.0a99a0
+        .ff..e0aaa0.
+        e...e.5..5e.
+        ......00.00.
+    """, 8);
+    // 9: hover, idle A plus a dust trail
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0..
+        ...ff.0aa0..
+        ..f76f0aae0.
+        .f776f0a99a0
+        .fff..0aaa0.
+        ..e..5.5.e..
+        .d.e.00.0.d.
+    """, 9);
+    // 10: dash streak (16x8): body level, wings swept back, a FROST trail
+    sprite(r"""
+        .........0000...
+        .........0cce0..
+        ....ff..0cccee0.
+        .7776ff0cce0e0..
+        77766ff0aaaeee0.
+        .6777f.0aaaa0...
+        ..666...0..0....
+        ...7....00.00...
+    """, 10);
+    // 11: hurt, FOG wings, eyes shut
+    sprite(r"""
+        .55....000..
+        5445..0cce0.
+        545450cccee0
+        .54450cce000
+        ..5450ceeee0
+        ...55.0ee0..
+        ...55.0aa0..
+        ..54550aae0.
+        .544550a99a0
+        .555..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 11);
+    // 12: cast, an arm out with a GLOW star at the hand
+    sprite(r"""
+        .ff....000..
+        f77f..0cce0.
+        f767f0cccee0
+        .f7760cce0e0
+        ..f760ceeee0
+        ...ff.0ee0.d
+        ...ff.0aa0.d
+        ..f76f0aaeed
+        .f776f0a99a0
+        .fff..0aaa0.
+        ......5..5..
+        .....00..00.
+    """, 12);
+    // 13: rest, sitting with the wings folded
+    sprite(r"""
+        ............
+        ............
+        .......000..
+        ......0cce0.
+        .ff..0cccee0
+        f77f.0cce0e0
+        f76f.0ceeee0
+        .ff77f0aaa0.
+        ..f76f0aaa0.
+        ...ff0a99a0.
+        ....0055555.
+        ....000000..
+    """, 13);
+    // 14: dew heart (7x7)
+    sprite(r"""
+        .00.00.
+        0aeaaa0
+        0aaaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, 14);
+    // 15: crest socket (9x9), recoloured per crest with pal(6, ...)
+    sprite(r"""
+        ..00000..
+        .0666660.
+        066000660
+        060000060
+        060000060
+        060000060
+        066000660
+        .0666660.
+        ..00000..
+    """, 15);
+}

@@ -1,0 +1,188 @@
+// LANTERN WALL - constants, palette, mode ids, save-slot numbers and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Slots 54..57 belong to the
+// test harness and are never read or written by the cart.
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's wings and nothing else: only the Romi art names it) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_SCENE: i64 = 1;      // the intro and the ending (typed story screens)
+const M_LIST: i64 = 2;       // the night list
+const M_WALL: i64 = 3;       // the board
+
+const SC_MENU: i64 = 0;      // title screens
+const SC_OPTIONS: i64 = 1;
+const SC_ERASE: i64 = 2;
+const SC_HOW: i64 = 3;
+const SCENE_INTRO: i64 = 0;
+const SCENE_END: i64 = 1;
+
+// ---- timing ----
+const FADE_LEN: i64 = 12;
+const REPEAT_FIRST: i64 = 16;
+const REPEAT_EVERY: i64 = 8;
+const NEW_SAVE_T: i64 = 150;
+
+// ---- the board (plan 4.1): 10 x 8 cells of 16 px under a 16 px HUD ----
+const GW: i64 = 10;
+const GH: i64 = 8;
+const CELL: i64 = 16;
+const HUD_H: i64 = 16;
+const NCELL: i64 = 80;
+const NEN: i64 = 32;          // enemy pool
+const NROW: i64 = 20;         // script rows of a night
+const NIGHTS: i64 = 8;
+const GLOW_MAX: i64 = 10;
+const RUSH_PCT: i64 = 125;    // a build made at night costs this percent
+
+// terrain
+const T_FLOOR: i64 = 0;
+const T_WALL: i64 = 1;
+const T_PAD: i64 = 2;
+const T_ENT: i64 = 3;
+const T_LAMP: i64 = 4;
+const T_MOAT: i64 = 5;
+
+// builds
+const B_NONE: i64 = 0;
+const B_ARCH: i64 = 1;
+const B_CHIME: i64 = 2;
+const B_GLOW: i64 = 3;
+const B_NEST: i64 = 4;
+const B_HEDGE: i64 = 5;
+const B_BRAM: i64 = 6;
+const B_SAP: i64 = 7;
+const B_SPRING: i64 = 8;
+
+// enemies
+const E_DUST: i64 = 1;
+const E_POT: i64 = 2;
+const E_THIM: i64 = 3;
+const E_KITE: i64 = 4;
+const E_MOP: i64 = 5;
+const E_SIEGE: i64 = 6;
+
+// phases and UI states of the board
+const PH_DUSK: i64 = 0;
+const PH_NIGHT: i64 = 1;
+const PH_DAWN: i64 = 2;
+const UI_FREE: i64 = 0;
+const UI_WHEEL: i64 = 1;
+const UI_CARD: i64 = 2;
+const UI_AIM: i64 = 3;
+const UI_START: i64 = 4;      // the "begin the night" menu
+const UI_PAUSE: i64 = 5;
+
+// ---- tuning (px, ticks; enemy speeds in 1/256 px a tick) ----
+const SPARK_RANGE: i64 = 24;
+const SPARK_CD: i64 = 30;
+const CHIME_CD: i64 = 60;
+const CHIME_SLOW_T: i64 = 90;
+const SAP_PCT: i64 = 60;
+const CHIME_PCT: i64 = 50;
+const SPRING_RECHARGE: i64 = 300;
+const HEDGE_HP: i64 = 12;
+const BRAM_CHARGES: i64 = 6;
+const SPRING_CHARGES: i64 = 4;
+const BASH_CD: i64 = 30;
+const SIEGE_SPAWN_T: i64 = 300;
+
+// per kind of enemy: index 0 unused
+const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];
+const EN_SPD: i64[7] = [0, 128, 256, 102, 192, 90, 77];
+const EN_GOLD: i64[7] = [0, 3, 4, 8, 4, 12, 50];
+const EN_LEAK: i64[7] = [0, 1, 1, 2, 1, 3, 10];
+const EN_ARMOR: i64[7] = [0, 0, 0, 1, 0, 0, 2];
+
+// per build: index 0 unused; costs of the base, then the two upgrades
+const BD_COST: i64[9] = [0, 30, 40, 50, 45, 8, 15, 12, 20];
+const BD_UP1: i64[9] = [0, 25, 30, 35, 30, 0, 0, 0, 0];
+const BD_UP2: i64[9] = [0, 40, 40, 50, 40, 0, 0, 0, 0];
+// the night each build is taught on
+const BD_NIGHT: i64[9] = [0, 1, 3, 3, 4, 6, 1, 2, 2];
+const NIGHT_BUDGET: i64[8] = [90, 110, 130, 150, 175, 190, 215, 240];
+const NIGHT_MAP: i64[8] = [0, 0, 0, 1, 1, 2, 2, 2];
+const PERK_COST: i64[4] = [4, 3, 5, 4];
+
+// ---- save layout, version 1: 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_MAGIC: i64 = 0;
+const SAV_PROGRESS: i64 = 1;     // bit 0 intro seen; bit 1 the Wall has held (night 8 cleared); bit 2 the ending has been shown
+const SAV_NIGHTS: i64 = 2;       // bits 0-3 nights cleared (0..8); bits 4-7 perks bought
+const SAV_STARS: i64 = 3;        // 2 bits a night, night 1 in bits 0-1
+const SAV_BEST: i64 = 4;         // 4..11 the best score of each night
+const SAV_OPTIONS: i64 = 12;     // bits 0-3 music volume
+const SAV_TIME: i64 = 13;        // play time in seconds
+const SAV_LOST: i64 = 14;        // nights lost, ever (capped)
+const SAV_SUM: i64 = 31;
+const SAV_FREE0: i64 = 32;       // 32..53 free for remixers
+const SAV_HARNESS0: i64 = 54;    // 54..57 test-harness op channel
+const SAV_LEN: i64 = 32;
+const SAV_MAGIC_VALUE: i64 = 0x4C574101;
+const SAV_VOL_DEFAULT: i64 = 15;
+const SV_FRESH: i64 = 0;
+const SV_VALID: i64 = 1;
+const SV_BAD: i64 = 2;
+const TIME_CAP: i64 = 99999999;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; no outcome reads it)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds state
+global g_sv: i64[32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_sv_status: i64 = 0;
+global g_sv_notice: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_msg: i64 = 0;
+global g_title_row: i64 = 0;
+global g_opt_row: i64 = 0;
+global g_erase_yes: bool = false;
+global g_intro_skip: bool = false;
+global g_tune: i64 = -1;         // the tune the cart last started (a hot swap restarts it)
+
+// ---- the enemy pool: 32 slots of ES fields in one array (a field is e[slot * ES + EF_x]) ----
+const ES: i64 = 16;
+const EF_K: i64 = 0;        // kind, 0 = a free slot
+const EF_X: i64 = 1;        // x in 1/256 px
+const EF_Y: i64 = 2;
+const EF_HP: i64 = 3;
+const EF_SL: i64 = 4;       // slow ticks left
+const EF_CELL: i64 = 5;     // the cell it walks to
+const EF_P1: i64 = 6;       // the cell it left
+const EF_P2: i64 = 7;       // and the one before
+const EF_BASH: i64 = 8;
+const EF_ST: i64 = 9;       // siege: ticks to the next escort
+const EF_FL: i64 = 10;      // hit flash
+const EF_AGE: i64 = 11;

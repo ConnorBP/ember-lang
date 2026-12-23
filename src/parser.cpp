@@ -1019,8 +1019,11 @@ struct P {
                     v->lo = std::move(lo); v->hi = std::move(hi);
                     e = std::move(v);
                 } else {
+                    std::vector<ExprPtr> more;
+                    while (accept(Tk::Comma)) more.push_back(parse_expr());   // grid[x, y, z]
                     expect(Tk::RBracket, "']'");
                     auto x = std::make_unique<IndexExpr>(); x->loc = e->loc; x->base = std::move(e); x->index = std::move(lo);
+                    x->more = std::move(more);
                     e = std::move(x);
                 }
             } else if (k==Tk::Dot) {
@@ -1704,10 +1707,22 @@ struct P {
                     if (!anns.empty()) throw ParseError("annotations on structs not supported v1", peek().line, peek().col);
                     prog.structs.push_back(std::move(*parse_struct()));
                 } else if (at(Tk::Kw_global) || at(Tk::Kw_const)) {
-                    if (!anns.empty()) throw ParseError("annotations on globals not supported v1", peek().line, peek().col);
+                    std::vector<int64_t> grid;
+                    for (const Annotation& a : anns) {
+                        if (a.name != "grid") throw ParseError("annotations on globals not supported v1 (only @grid(w, h, d))", peek().line, peek().col);
+                        for (const std::string& v : a.args) {
+                            char* endp = nullptr;
+                            const long long n = std::strtoll(v.c_str(), &endp, 10);
+                            if (!endp || *endp || n < 1 || n > 65536 || grid.size() >= 3)
+                                throw ParseError("@grid takes one to three sizes, each a whole number from 1 to 65536: @grid(20, 18)", peek().line, peek().col);
+                            grid.push_back(n);
+                        }
+                        if (grid.empty()) throw ParseError("@grid takes one to three sizes: @grid(20, 18)", peek().line, peek().col);
+                    }
                     bool is_const = accept(Tk::Kw_const);
                     if (!is_const) accept(Tk::Kw_global);
                     auto g = std::make_unique<GlobalDecl>();
+                    g->grid = std::move(grid);
                     g->name = expect(Tk::Ident, "global name").text;
                     expect(Tk::Colon, "':'");
                     g->ty = parse_type();

@@ -25,6 +25,7 @@ const TAG0 = { homefire: 57, warmlings: 57 };   // slot 63 is their checksum
 const BEGIN = '// ---- BEGIN scoreboard.ember (copy of console/carts/last_ember/scoreboard.ember) ----\n';
 const END = '// ---- END scoreboard.ember ----\n';
 const canonicalPath = path.join(root, 'console/carts/last_ember/scoreboard.ember');
+const canonicalV3Path = path.join(root, 'console/shared/scoreboard_v3.ember');   // overlay v3: the carts that set their own palette
 
 const failures = [];
 const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } else console.log('  ok   ' + what); };
@@ -48,11 +49,17 @@ function loadSources(id) {
   return { id, overlay: src.slice(b + BEGIN.length, e), rest: src.slice(0, b) + src.slice(e + END.length) };
 }
 
-function copiesProblems(canonical, sources) {
+// A cart takes overlay v3 exactly when its own text calls palette(, palette_fade( or palette_set( (the calls that make the
+// device drop a palette on a hot swap, console_device.cpp), and keeps v2 otherwise, so a cart that does not set colours keeps its
+// text, its hash and its scoreboard entries.
+function usesV3(s) { return /\bpalette(_fade|_set)?\(/.test(s.rest); }
+function copiesProblems(canonical, sources, canonicalV3) {
   const problems = [];
   for (const s of sources) {
     if (s.overlay === null) { problems.push(s.id + ': no overlay copy'); continue; }
-    if (s.overlay !== canonical) problems.push(s.id + ': the overlay is not byte-identical to the canonical copy');
+    if (canonicalV3 !== undefined && usesV3(s)) {
+      if (s.overlay !== canonicalV3) problems.push(s.id + ': the cart sets its own palette and must carry overlay v3 byte for byte');
+    } else if (s.overlay !== canonical) problems.push(s.id + ': the overlay is not byte-identical to the canonical copy' + (canonicalV3 !== undefined && s.overlay === canonicalV3 ? ' (it carries v3 but does not call palette()' + ')' : ''));
     const want = TAG0[s.id] || 58;
     const m = /^const LB_SAV_TAG0: i64 = (\d+);/m.exec(s.rest);
     if (!m) problems.push(s.id + ': LB_SAV_TAG0 is not defined by the cart');
@@ -76,14 +83,25 @@ for (const id of CONSOLE_CARTS.concat(MARKET_CARTS)) {
   if (s.overlay === null && PARTIAL) { console.log('  skip ' + id + ' (no overlay yet; SCOREBOARDS_PARTIAL=1)'); continue; }
   present.push(s);
 }
-const problems = copiesProblems(canonical, present);
+if (!fs.existsSync(canonicalV3Path)) throw new Error('missing ' + canonicalV3Path);
+const canonicalV3 = fs.readFileSync(canonicalV3Path, 'utf8');
+const problems = copiesProblems(canonical, present, canonicalV3);
 check(problems.length === 0, 'every in-scope cart carries the canonical overlay and its own settings (' + present.length + ' carts)');
 for (const p of problems) console.log('       ' + p);
 
 // the copies check has teeth: one flipped byte in one copy, a wrong tag slot for homefire, a stray lb_submit(, a missing setting
 {
   const good = { id: 'homefire', overlay: canonical, rest: 'const LB_SAV_TAG0: i64 = 57;\nconst LB_BOARDS: i64 = 4;\n' };
-  check(copiesProblems(canonical, [good]).length === 0, 'control: a synthetic good copy passes the copies check');
+  check(copiesProblems(canonical, [good], canonicalV3).length === 0, 'control: a synthetic good copy passes the copies check');
+  // v3 is v2 with the colours routed through palette_ui: everything before the draw function is the same text
+  const body = (t) => t.slice(t.indexOf('const LB_ALPHA_COUNT'), t.indexOf(t.includes('// v3: every colour') ? '// v3: every colour' : 'fn lb_ui_draw'));
+  check(body(canonical).length > 5000 && body(canonical) === body(canonicalV3), 'overlay v3 equals v2 up to its draw function (' + body(canonical).length + ' bytes)');
+  check(/fn lb_c\(slot: i64\) \{ color\(palette_ui\(slot\)\); \}/.test(canonicalV3) && !/^\s*color\(/m.test(canonicalV3.slice(canonicalV3.indexOf('fn lb_ui_draw'))), 'overlay v3 draws only through lb_c (palette_ui), never color( directly');
+  const pal = { id: 'blockish', overlay: canonicalV3, rest: 'const LB_SAV_TAG0: i64 = 58;\nconst LB_BOARDS: i64 = 1;\nfn boot() { palette("default"); }\n' };
+  check(copiesProblems(canonical, [pal], canonicalV3).length === 0, 'control: a cart that calls palette( with overlay v3 passes the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, pal, { overlay: canonical })], canonicalV3).length > 0, 'mutation: a cart that calls palette( with overlay v2 fails the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, pal, { rest: pal.rest.replace('palette("default")', 'light(3)') })], canonicalV3).length > 0, 'mutation: a cart that does not call palette( with overlay v3 fails the copies check');
+  check(copiesProblems(canonical, [Object.assign({}, pal, { rest: pal.rest.replace('palette("default")', 'palette_fade(x, 3)') })], canonicalV3).length === 0, 'control: palette_fade( counts as setting a palette');
   const flipped = canonical.slice(0, 100) + String.fromCharCode(canonical.charCodeAt(100) ^ 1) + canonical.slice(101);
   check(copiesProblems(canonical, [Object.assign({}, good, { overlay: flipped })]).length > 0, 'mutation: one flipped byte in a copy fails the copies check');
   check(copiesProblems(canonical, [Object.assign({}, good, { rest: good.rest.replace('= 57', '= 58') })]).length > 0, 'mutation: homefire with LB_SAV_TAG0 = 58 fails the copies check');

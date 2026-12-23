@@ -1,0 +1,57 @@
+// VOXEL - where things are on Cairnlight's small island (copied from Cairnlight's places.ember). One table of authored places, used by the world builder, the goal marker and the tests.
+// Positions are block cells (x east, z south, y up). The island is 128 x 48 x 128; the sea level is 14 (water fills cells 0..13).
+
+global g_wx: i64 = 128;
+global g_wy: i64 = 48;
+global g_wz: i64 = 128;
+const SEA: i64 = 14;        // the sea fills cells up to SEA - 1
+const GROUND: i64 = 17;     // the meadow: its top face is at y = 17, so a body stands at y = 17
+const LAKE_TOP: i64 = 16;   // the lake fills cells up to LAKE_TOP - 1; its shore is level with the water
+
+const SPAWN_X: i64 = 60;
+const SPAWN_Z: i64 = 68;
+
+// the cold cairn: a 3 x 3 tower of cairnstone, four layers, a rim layer with the bowl in its middle (five blocks up)
+const CX: i64 = 60;
+const CZ: i64 = 78;
+const BOWL_Y: i64 = 21;
+
+// the lake and its islet
+const LKX: i64 = 86;
+const LKZ: i64 = 84;
+
+// the cave: its mouth in the cliff, a tunnel, the glowing hall, and its three veins (anchor cells)
+const MX: i64 = 97;         // the place "cave mouth": the shore in front of it
+const MZ: i64 = 83;
+const TUN_X0: i64 = 102;    // the tunnel: x 102..104, z 82..84, y 17..19
+const TUN_X1: i64 = 104;
+const HALL_X0: i64 = 105;   // the hall: x 105..113, z 80..88, y 17..21
+const HALL_X1: i64 = 113;
+const HALL_Z0: i64 = 80;
+const HALL_Z1: i64 = 88;
+const GX: i64 = 109;
+const GZ: i64 = 84;
+const VEIN_NEAR_X: i64 = 103;   // in the tunnel's north wall, seen from the mouth
+const VEIN_NEAR_Z: i64 = 81;
+const VEIN_MID_X: i64 = 107;    // in the hall's north wall
+const VEIN_MID_Z: i64 = 79;
+const VEIN_DEEP_X: i64 = 114;   // the richest, in the back wall
+const VEIN_DEEP_Z: i64 = 84;
+
+// the authored places, centres (x, z). A route from the cairn to the cave never goes more than 14 blocks without one in range.
+//  0 cairn and its fallen wall   1 hollow giant cinderwood   2 beach with the broken jetty   3 lake with its islet
+//  4 smoking cave mouth          5 glowing hall              6 roofless hut with a slate cache   7 lookout hill
+//  8 standing stones
+const NPLACES: i64 = 9;
+const PLACE_X: i64[9] = [60, 70, 73, 86, 97, 109, 76, 89, 93];
+const PLACE_Z: i64[9] = [78, 72, 82, 84, 83, 84, 62, 59, 70];
+const HUT_X: i64 = 76;
+const HUT_Z: i64 = 62;
+const GIANT_X: i64 = 70;
+const GIANT_Z: i64 = 72;
+const STONES_X: i64 = 93;
+const STONES_Z: i64 = 70;
+const KNOLL_X: i64 = 89;
+const KNOLL_Z: i64 = 59;
+const JETTY_X: i64 = 73;
+const JETTY_Z: i64 = 82;

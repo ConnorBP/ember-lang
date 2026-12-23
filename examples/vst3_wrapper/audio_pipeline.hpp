@@ -28,6 +28,21 @@
 
 namespace EmberVst3 {
 
+// How the wrapper's JIT compiles a script. The defaults are what the plugin ships with; filter_bench sets them from
+// `--opts` to measure each speed-up alone. "none" is the compiler as it was before the audio-path work (no IR passes, no
+// register allocation, no audio-specific code generation).
+struct AudioJitOptions {
+    std::string passes;                 // IR pass recipe ("" = none); needs the pass manager, register allocation is separate
+    bool regalloc {false};              // CodeGenCtx::enable_regalloc
+    bool inline_static {false};         // the `inline` pass may inline any module function (one compile = one module)
+    ember::CodeGenCtx::AudioCodegen codegen;   // CodeGenCtx::audio: samples, forward, operands, cmpbr, index, layout, framesp
+    std::string dump_ir_dir;            // debugging: write the ThinIR of every function (after the passes) to <dir>/<fn>.ir
+};
+// The process-wide options used by EmberModule::compileSource. Set before compiling; not thread-safe to change while compiling.
+AudioJitOptions& audio_jit_options();
+// "none" | "default" | a comma list of: passes, regalloc, inline, samples, forward, operands, cmpbr, index, layout, framesp (and p:<pass>). Returns false and fills `err` on a bad word.
+bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
+
 inline constexpr std::size_t kMaxPipelineNodes = 16;
 inline constexpr std::size_t kMaxPipelineEdges = 32;
 inline constexpr std::size_t kMaxPipelineChannels = 8;
@@ -81,6 +96,10 @@ public:
     bool callSaveState(ember::context_t& ctx, std::int64_t& result) noexcept;
     bool callLoadState(ember::context_t& ctx, std::int64_t data, std::int64_t size) noexcept;
     bool callReport(ember::context_t& ctx, ReportSamplesFn fn, std::int64_t& result) noexcept;
+
+    // Set before compiling a script that somebody else may have written. The JIT then keeps the sample natives as calls, because only
+    // the calls honour ext_audio::ScopedContextGuard; the inline code reads through whatever pointer the script hands it.
+    bool untrusted {false};
 
     ember::Program program;
     std::unordered_map<std::string, int> slots;

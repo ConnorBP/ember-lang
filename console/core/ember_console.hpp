@@ -50,7 +50,19 @@ constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;
-constexpr int64_t kDefaultTickBudget = 1000000;
+// The work limit of one @on_tick: a safety net against runaway loops, not a target. It is the same on every backend and
+// platform, so a cart never traps in one place and runs in another. Measured 2026-12-22 on the ANS13 (RK3326, Cortex-A35,
+// native JIT): a per-pixel raycaster written in Ember costs 5.4 ns a unit; a frame is 16.7 ms, of which showing the picture
+// and drawing it took about 3 ms in 172 s of real play; keeping 2.7 ms free for sound, the system and slow moments leaves
+// 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units (it was 1,000,000). Re-measure with tools/perf/calibrate_units.sh
+// whenever the JIT gets faster (float registers, better code) and raise it then.
+constexpr int64_t kDefaultTickBudget = 2000000;
+// What a unit costs, for the "about N ms" the IDE's meter and console_run's summary print (kept beside the budget; the web
+// IDE mirrors them in web/console/editor.js, a test keeps the two in step). The handheld figure is the raycaster's rate on
+// the ANS13's JIT; the browser figure is the interpreter the web builds still run (about 22 ns a unit).
+constexpr double kHandheldNsPerUnit = 5.4;
+constexpr double kBrowserNsPerUnit = 22.0;
+constexpr double kFrameMs = 1000.0 / 60.0;
 constexpr int64_t kDefaultSetupBudget = 10000000;
 constexpr int kDefaultMaxDepth = 256;
 constexpr int kLogCapacity = 8192;
@@ -60,6 +72,14 @@ constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
 
 // ---- test / tool helpers (ember::console::debug) ----
 namespace debug {
+// True while the 16 colours shown and their glow are the console palette's.
+bool palette_is_console();
+// Test hooks. The name rule (a cart's own function replaces a native added after runtime 1.2.0) is on; a test turns it off to
+// show what it prevents. palette_ui runs the native on the colours the device shows now, with no cart.
+void set_name_rule(bool on);
+int palette_ui(int slot);
+// The natives a cart's own function of the same name replaces (the ones added after the published runtime 1.2.0).
+std::vector<std::string> overridable_native_names();
 // Reads an integer/bool scalar global of the current module (qualified name). false if absent or not scalar.
 bool read_global_i64(const char* qualified_name, int64_t* out);
 // Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
@@ -112,7 +132,11 @@ size_t jit_last_stack_slack();
 EC_API int ec_abi_version(void);
 EC_API int ec_width(void);
 EC_API int ec_height(void);
+// The 16 colours the screen shows now (RGBA, 64 bytes): the console palette until the cart sets its own (palette(),
+// palette_fade(), palette_set()); read it every frame.
 EC_API const uint8_t* ec_palette_rgba(void);
+// 32 bytes: 16 glow values (0 none .. 96, sixteen per mark *1..*6) then 16 warmth values (0..255) of the shown colours.
+EC_API const uint8_t* ec_palette_glow(void);
 EC_API const uint8_t* ec_framebuffer(void);
 EC_API char* ec_src_buffer(int len);
 EC_API int ec_load(int len, int flags);
@@ -163,6 +187,28 @@ EC_API const char* ec_cart_src_ptr(int i);
 EC_API int ec_cart_src_len(int i);
 EC_API const uint8_t* ec_display(void);   // 16-byte block owned by the core: [0] layout 1, [1] backlight 0..100, [2] light plane on, rest 0
 EC_API const uint8_t* ec_light_plane(void);   // 23,040 bytes, 0..100 or 255 = ambient; read only while ec_display()[2] == 1
+
+// ---- shaders (docs/planning/plan_GPU_SHADERS.md 4.1) ----
+// A host that draws shaders on a GPU itself calls ec_shade_host(1) once. Then ec_framebuffer() and ec_light_plane() are the raw
+// pictures: a pixel a shader draws holds 16 + the number of its `shade` call (0..7) in the framebuffer, and the host works the
+// pixel out from the list below. Without that call the core runs the shaders itself and the pictures are complete.
+EC_API void ec_shade_host(int on);
+EC_API int ec_shader_count(void);                       // the @shader functions of the current module
+EC_API const char* ec_shader_glsl(int k);               // GLSL ES 3.00 fragment shader of shader k (NUL ended)
+EC_API int ec_shader_glsl_len(int k);
+EC_API int ec_shader_info(int k, int which);            // 0 uniform count, 1 flags (1 reads the picture, 2 may leave a pixel, 4 lit, 8 frame), 2 3 hash low high, 4 worst case ns a pixel
+EC_API const char* ec_shader_uniform_name(int k, int u);
+EC_API int ec_shader_uniform_kind(int k, int u);        // 0 float, 1 int, 2 bool (sent as int 0 or 1)
+EC_API int ec_shader_array_count(int k);                // the u8 global arrays shader k reads with name[i]: each is a texture, 2048 cells to a row
+EC_API const char* ec_shader_array_name(int k, int a);  // the sampler's name in the GLSL
+EC_API int ec_shader_array_len(int k, int a);           // cells
+EC_API int ec_shader_array_id(int k, int a);            // the same number for the same array in every shader
+EC_API const uint8_t* ec_shader_array_data(int k, int a);   // the cells now (the live globals), valid until the cart's next tick
+EC_API int ec_shade_count(void);                        // the `shade` calls whose pixels show in the picture
+EC_API int ec_shade_info(int i, int which);             // 0 shader, 1..4 x0 y0 x1 y1, 5 6 camera, 7 tick, 8 draw light, 9 light plane on, 10 has snapshot, 11 12 pal, 13 uniform count
+EC_API const uint32_t* ec_shade_uniforms(int i);        // one 32-bit value (float bits or int) for each uniform of the call's shader
+EC_API const uint8_t* ec_shade_snap_fb(int i);          // the picture at the call (holes of earlier calls inside), or null
+EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or null
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----
 EC_API int ec_set_scripts_dir(const char* path);

@@ -1,0 +1,31 @@
+// The ssa pass must not leave a loop-carried value pointing at the phi of a slot it gave up promoting. `hn` is first assigned inside
+// the loop, so it has no value on the entry edge and stays in memory; `h = hn` stores a load of it into the promoted `h`. The pass used
+// to resolve that store through the dropped slot's phi, so `h` took the wrong value on the back edge (the audio filter Prism came out
+// silent under the audio recipe). Expected: the same result with and without --passes ssa.
+fn step(h: f64) -> f64 { return h * 0.5 + 0.25; }
+fn f(x: f64) -> f64 {
+    let mut lo: f64 = 0.0 - 1.0;
+    let mut hi: f64 = 3.0;
+    let mut h: f64 = x;
+    let mut it: i64 = 0;
+    let mut go: i64 = 1;
+    while (go == 1) {
+        let fr: f64 = step(h) - x;
+        if (fr > 0.0) { hi = h; } else { lo = h; }
+        let mut hn: f64 = h - fr * 0.7;
+        if (hn - h < 0.0000001) { go = 0; }
+        else {
+            if (hn <= lo) { hn = 0.5 * (lo + hi); }
+            if (hn >= hi) { hn = 0.5 * (lo + hi); }
+        }
+        h = hn;
+        it = it + 1;
+        if (it >= 40) { go = 0; }
+    }
+    return h * 1000.0 + lo + hi;
+}
+fn main() -> i64 {
+    let r: f64 = f(1.7);
+    if ((r * 1000.0) as i64 == 2905899) { return 42; }
+    return 1;
+}

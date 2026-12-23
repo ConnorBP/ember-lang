@@ -87,6 +87,12 @@ static std::atomic<size_t> g_memory_limit_kb{ 2ull * 1024 * 1024 };  // 2 GiB de
 // SIZE_MAX = no baseline taken yet.
 static std::atomic<size_t> g_rss_baseline_kb{ SIZE_MAX };
 
+static std::atomic<bool> g_failsafe_disabled{ false };
+static std::atomic<MemoryFailsafeHandler> g_failsafe_handler{ nullptr };
+void disable_memory_failsafe() { g_failsafe_disabled.store(true, std::memory_order_relaxed); }
+bool memory_failsafe_disabled() { return g_failsafe_disabled.load(std::memory_order_relaxed); }
+void set_memory_failsafe_handler(MemoryFailsafeHandler h) { g_failsafe_handler.store(h, std::memory_order_relaxed); }
+
 void set_memory_limit_kb(size_t kb) {
     g_memory_limit_kb.store(kb, std::memory_order_relaxed);
     g_rss_baseline_kb.store(process_rss_kb(), std::memory_order_relaxed);
@@ -99,6 +105,7 @@ size_t memory_baseline_kb() {
 }
 
 void check_memory_limit() {
+    if (g_failsafe_disabled.load(std::memory_order_relaxed)) return;  // a host opted out: never judge its memory
     size_t limit = g_memory_limit_kb.load(std::memory_order_relaxed);
     if (limit == 0) return;  // disabled
     size_t rss = process_rss_kb();
@@ -114,6 +121,10 @@ void check_memory_limit() {
     }
     const size_t growth = rss > base ? rss - base : 0;
     if (growth > limit) {
+        if (MemoryFailsafeHandler h = g_failsafe_handler.load(std::memory_order_relaxed)) {
+            h(growth, base, rss, limit);
+            return;
+        }
         std::fprintf(stderr,
             "\n*** SAFETY FAILSAFE: process RSS grew %zu KB since baseline %zu KB "
             "(now %zu KB), exceeding the limit %zu KB. "

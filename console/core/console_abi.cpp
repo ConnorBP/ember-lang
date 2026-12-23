@@ -6,6 +6,7 @@
 #include "console_leaderboard.hpp"
 #include "console_market.hpp"
 #include "console_internal.hpp"
+#include "console_shader.hpp"
 #include "ember_console.hpp"
 #include "console_blob.hpp"
 
@@ -31,8 +32,9 @@ const ember::console::EmbeddedCart* cart_at(int i) {
 EC_API int ec_abi_version(void) { return 1; }
 EC_API int ec_width(void) { return ember::console::kScreenW; }
 EC_API int ec_height(void) { return ember::console::kScreenH; }
-EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::kPaletteRGBA; }
-EC_API const uint8_t* ec_framebuffer(void) { return ember::console::device().fb; }
+EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::device().pal_rgba; }
+EC_API const uint8_t* ec_palette_glow(void) { return ember::console::device().pal_glow; }
+EC_API const uint8_t* ec_framebuffer(void) { return ember::console::shade_visible_fb(); }
 
 EC_API char* ec_src_buffer(int len) {
     if (len < 0 || len > ember::console::kMaxSourceBytes) return nullptr;
@@ -79,7 +81,6 @@ EC_API int ec_saves_dirty(void) {
 }
 EC_API int ec_save_count(void) { return ember::console::kSaveSlots; }
 EC_API const uint8_t* ec_display(void) { return ember::console::device().disp; }
-EC_API const uint8_t* ec_light_plane(void) { return ember::console::device().lp; }
 // ---- big saves, the leaving flag and the pad facts (console_blob.hpp) ----
 EC_API uint8_t* ec_blob_buffer(int slot) { return ember::console::blob::buffer(slot); }
 EC_API void ec_blob_provide(int slot, int len, int state, int counter) { ember::console::blob::provide(slot, len, state, counter); }
@@ -92,6 +93,7 @@ EC_API void ec_blob_done(int slot, int counter, int ok) { ember::console::blob::
 EC_API int ec_blob_used(void) { return ember::console::blob::used() ? 1 : 0; }
 EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0); }
 EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
+EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 EC_NATIVE_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
 EC_NATIVE_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }

@@ -1,3 +1,4 @@
+#include "safety.hpp"
 #include "vst3_ember_processor.h"
 
 #ifdef EMBER_USE_EXTERNAL_VST3_SDK
@@ -38,6 +39,7 @@ void copyTrunc(char* dst, std::size_t cap, const char* src) noexcept {
 } // namespace
 
 SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
+    ember::safety::disable_memory_failsafe();   // never judge or abort the host process
     Steinberg::PFactoryInfo factoryInfo {};
     copyTrunc(factoryInfo.vendor, sizeof(factoryInfo.vendor), "Ember");
     copyTrunc(factoryInfo.url, sizeof(factoryInfo.url), "https://github.com/");

@@ -1,0 +1,32 @@
+// GLASSKEY HALL (cart id glasskey_hall), game 2 of the Romi series: a rhythm game. Plan: docs/planning/plan_ROMIS_CASTLE.md section 3.
+// Romi, the castle's lantern-keeper fairy, plays the great organ awake. Its keys came down the four lanes as INK and GLASS: strike the
+// ink on the line, spare the glass. Four songs, a score and up to three stars each, a small story, and an ending after the last.
+//
+//   Menus:  UP / DOWN choose, A or START confirm, B back, LEFT / RIGHT change an option, SELECT on the song list swaps lanes 3 and 4
+//   Songs:  LEFT, DOWN, B, A are the four lanes (their glyphs sit under the hit line); START pauses; RIGHT, UP and SELECT do nothing
+//
+// Save slots (64 int32): 0..30 the cart's block (magic "GKH" v1, progress, best scores, stars, options, accuracy), 31 its checksum
+// (a bad magic or checksum starts a new save), 32..53 free, 54..57 the test harness's op channel (never touched by the cart).
+
+// the palette, buttons, modes, the song tables, save-slot numbers and the shared globals
+import "constants.ember";
+// the input layer: cancel rule, arm-on-release latch, B over A
+import "input.ember";
+// the save: block layout, checksum, clamp on load, event writes
+import "save.ember";
+// shared UI helpers
+import "ui.ember";
+// Romi's sprite bank (ids 0..15)
+import "romi_art.ember";
+// the tunes and the sound effects
+import "audio.ember";
+// the chart timeline and its parser, and the four charts
+import "charts.ember";
+import "charts_data.ember";
+// one song: the clock, the judge, harmony, the results
+import "play.ember";
+import "play_draw.ember";
+// the title, options, story cards, song list and ending
+import "title.ember";
+// mode dispatch, the curtain fade, the boot and the tick
+import "modes.ember";

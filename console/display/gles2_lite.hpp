@@ -29,6 +29,7 @@ typedef std::ptrdiff_t GLsizeiptr;
 enum : GLenum {
   NO_ERROR_ = 0,
   FALSE_ = 0,
+  TRIANGLES = 0x0004,
   TRIANGLE_STRIP = 0x0005,
   TEXTURE_2D = 0x0DE1,
   TEXTURE_MAG_FILTER = 0x2800,

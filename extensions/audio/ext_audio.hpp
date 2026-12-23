@@ -82,6 +82,20 @@ private:
     std::size_t prev_capacity_ {0};
 };
 
+// Opt-in guard for hosts that run scripts they did not write. While one is alive on this thread, every native that takes an
+// AudioContext pointer refuses (reads 0, writes nothing) any pointer other than `ctx`, and the raw load_*/store_* natives touch
+// nothing but the state scratch buffer, bounds checked. Without a guard the natives trust the pointer (the legacy behaviour).
+class ScopedContextGuard {
+public:
+    explicit ScopedContextGuard(const AudioContext* ctx) noexcept;
+    ~ScopedContextGuard() noexcept;
+    ScopedContextGuard(const ScopedContextGuard&) = delete;
+    ScopedContextGuard& operator=(const ScopedContextGuard&) = delete;
+private:
+    const AudioContext* prev_ {nullptr};
+    bool prevOn_ {false};
+};
+
 // Register typed AudioContext accessors and the legacy raw f32/f64/i32/i64
 // buffer helpers. All bindings are PERM_FFI-gated because Ember i64 values
 // carry raw host pointers. Typed accessors bounds-check indices.

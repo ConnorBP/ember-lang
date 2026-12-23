@@ -1,6 +1,7 @@
 // ext_audio.cpp - allocation-free access to host-owned DSP buffers.
 #include "ext_audio.hpp"
 #include "ast.hpp"
+#include "audio_abi.hpp"
 #include "binding_builder.hpp"
 
 #include <cstddef>
@@ -10,17 +11,63 @@
 namespace ember::ext_audio {
 namespace {
 
+// The JIT emitters read these offsets (src/audio_abi.hpp) when they inline the sample load/store natives.
+static_assert(offsetof(AudioContext, block_size) == audio_abi::kBlockSize, "audio_abi: block_size");
+static_assert(offsetof(AudioContext, num_input_channels) == audio_abi::kNumInputChannels, "audio_abi: num_input_channels");
+static_assert(offsetof(AudioContext, num_output_channels) == audio_abi::kNumOutputChannels, "audio_abi: num_output_channels");
+static_assert(offsetof(AudioContext, input_buffer_ptr) == audio_abi::kInputBufferPtr, "audio_abi: input_buffer_ptr");
+static_assert(offsetof(AudioContext, output_buffer_ptr) == audio_abi::kOutputBufferPtr, "audio_abi: output_buffer_ptr");
+static_assert(offsetof(AudioContext, sample_precision) == audio_abi::kSamplePrecision, "audio_abi: sample_precision");
+static_assert(offsetof(AudioContext, sample_rate) == audio_abi::kSampleRate, "audio_abi: sample_rate");
+static_assert(offsetof(AudioContext, transport_playing) == audio_abi::kTransportPlaying, "audio_abi: transport_playing");
+static_assert(offsetof(AudioContext, transport_bpm) == audio_abi::kTransportBpm, "audio_abi: transport_bpm");
+static_assert(offsetof(AudioContext, transport_ppq) == audio_abi::kTransportPpq, "audio_abi: transport_ppq");
+static_assert(offsetof(AudioContext, parameter_count) == audio_abi::kParameterCount, "audio_abi: parameter_count");
+static_assert(offsetof(AudioContext, parameter_values_ptr) == audio_abi::kParameterValuesPtr, "audio_abi: parameter_values_ptr");
+static_assert(offsetof(AudioContext, parameter_change_count) == audio_abi::kParameterChangeCount, "audio_abi: parameter_change_count");
+static_assert(offsetof(AudioContext, parameter_changes_ptr) == audio_abi::kParameterChangesPtr, "audio_abi: parameter_changes_ptr");
+static_assert(offsetof(AudioContext, event_count) == audio_abi::kEventCount, "audio_abi: event_count");
+static_assert(offsetof(AudioContext, events_ptr) == audio_abi::kEventsPtr, "audio_abi: events_ptr");
+static_assert(offsetof(AudioContext, output_event_count) == audio_abi::kOutputEventCount, "audio_abi: output_event_count");
+static_assert(offsetof(AudioContext, output_event_capacity) == audio_abi::kOutputEventCapacity, "audio_abi: output_event_capacity");
+static_assert(offsetof(AudioContext, output_events_ptr) == audio_abi::kOutputEventsPtr, "audio_abi: output_events_ptr");
+static_assert(offsetof(AudioContext, num_sidechain_channels) == audio_abi::kNumSidechainChannels, "audio_abi: num_sidechain_channels");
+static_assert(offsetof(AudioContext, sidechain_buffer_ptr) == audio_abi::kSidechainBufferPtr, "audio_abi: sidechain_buffer_ptr");
+static_assert(sizeof(AudioContext) == audio_abi::kContextSize, "audio_abi: AudioContext size");
+static_assert(sizeof(ParameterChange) == audio_abi::kChangeSize && offsetof(ParameterChange, sample_offset) == audio_abi::kChangeOffset &&
+              offsetof(ParameterChange, value) == audio_abi::kChangeValue, "audio_abi: ParameterChange");
+static_assert(sizeof(AudioEvent) == audio_abi::kEventSize && offsetof(AudioEvent, channel) == audio_abi::kEventChannel &&
+              offsetof(AudioEvent, note) == audio_abi::kEventNote && offsetof(AudioEvent, velocity) == audio_abi::kEventVelocity &&
+              offsetof(AudioEvent, sample_offset) == audio_abi::kEventOffset, "audio_abi: AudioEvent");
+
 thread_local void* g_state_scratch_ptr = nullptr;
 thread_local std::size_t g_state_scratch_cap = 0;
 thread_local StateBufferDescriptor g_state_desc {0, 0};
 alignas(8) thread_local std::uint8_t g_fallback_state_scratch[8192];
 
+thread_local const AudioContext* g_guard_ctx = nullptr;
+thread_local bool g_guard_on = false;
+
 const AudioContext* audio_context(int64_t ptr) {
-    return reinterpret_cast<const AudioContext*>(ptr);
+    const auto* c = reinterpret_cast<const AudioContext*>(ptr);
+    if (g_guard_on && c != g_guard_ctx) return nullptr;
+    return c;
 }
 
 AudioContext* audio_context_mut(int64_t ptr) {
-    return reinterpret_cast<AudioContext*>(ptr);
+    auto* c = reinterpret_cast<AudioContext*>(ptr);
+    if (g_guard_on && c != g_guard_ctx) return nullptr;
+    return c;
+}
+
+// The only memory the raw natives may touch under a guard: the state scratch buffer. Returns the element address or null.
+template <class T> T* raw_slot(int64_t ptr, int64_t index) {
+    if (!g_guard_on) return reinterpret_cast<T*>(ptr) + index;
+    const std::uint8_t* base = g_state_scratch_ptr ? static_cast<const std::uint8_t*>(g_state_scratch_ptr) : g_fallback_state_scratch;
+    const std::size_t cap = g_state_scratch_ptr ? g_state_scratch_cap : sizeof(g_fallback_state_scratch);
+    if (reinterpret_cast<std::uintptr_t>(base) != static_cast<std::uintptr_t>(ptr)) return nullptr;
+    if (index < 0 || static_cast<std::uint64_t>(index) >= cap / sizeof(T)) return nullptr;
+    return reinterpret_cast<T*>(ptr) + index;   // ptr is the buffer (checked above), which is aligned for every T
 }
 
 int64_t n_audio_get_sample_rate(int64_t ptr) {
@@ -210,37 +257,38 @@ void n_audio_add_event(int64_t ptr, int64_t type, int64_t channel,
 }
 
 float n_load_f32(int64_t ptr, int64_t index) {
-    return reinterpret_cast<float*>(ptr)[index];
+    auto* p = raw_slot<float>(ptr, index); return p ? *p : 0.0f;
 }
 
 void n_store_f32(int64_t ptr, int64_t index, float value) {
-    reinterpret_cast<float*>(ptr)[index] = value;
+    if (auto* p = raw_slot<float>(ptr, index)) *p = value;
 }
 
 double n_load_f64(int64_t ptr, int64_t index) {
-    return reinterpret_cast<double*>(ptr)[index];
+    auto* p = raw_slot<double>(ptr, index); return p ? *p : 0.0;
 }
 
 void n_store_f64(int64_t ptr, int64_t index, double value) {
-    reinterpret_cast<double*>(ptr)[index] = value;
+    if (auto* p = raw_slot<double>(ptr, index)) *p = value;
 }
 
 int32_t n_load_i32(int64_t ptr, int64_t index) {
-    return reinterpret_cast<int32_t*>(ptr)[index];
+    auto* p = raw_slot<int32_t>(ptr, index); return p ? *p : 0;
 }
 
 void n_store_i32(int64_t ptr, int64_t index, int32_t value) {
-    reinterpret_cast<int32_t*>(ptr)[index] = value;
+    if (auto* p = raw_slot<int32_t>(ptr, index)) *p = value;
 }
 
 int64_t n_load_i64(int64_t ptr, int64_t index) {
     int64_t val = 0;
-    std::memcpy(&val, reinterpret_cast<const uint8_t*>(ptr) + index * 8, sizeof(val));
+    const auto* p = raw_slot<int64_t>(ptr, index);
+    if (p) std::memcpy(&val, p, sizeof(val));
     return val;
 }
 
 void n_store_i64(int64_t ptr, int64_t index, int64_t value) {
-    std::memcpy(reinterpret_cast<uint8_t*>(ptr) + index * 8, &value, sizeof(value));
+    if (auto* p = raw_slot<int64_t>(ptr, index)) std::memcpy(p, &value, sizeof(value));
 }
 
 int64_t n_audio_state_buffer(int64_t byte_len) {
@@ -273,6 +321,16 @@ ScopedStateScratch::~ScopedStateScratch() noexcept {
     g_state_scratch_ptr = prev_buffer_;
     g_state_scratch_cap = prev_capacity_;
     g_state_desc = {0, 0};
+}
+
+ScopedContextGuard::ScopedContextGuard(const AudioContext* ctx) noexcept : prev_(g_guard_ctx), prevOn_(g_guard_on) {
+    g_guard_ctx = ctx;
+    g_guard_on = true;
+}
+
+ScopedContextGuard::~ScopedContextGuard() noexcept {
+    g_guard_ctx = prev_;
+    g_guard_on = prevOn_;
 }
 
 void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
@@ -360,6 +418,12 @@ void register_natives(std::unordered_map<std::string, NativeSig>& natives) {
     for (auto& item : table.natives) {
         natives[item.first] = std::move(item.second);
     }
+    // The four sample accessors may be inlined by the JIT (CodeGenCtx::audio.inline_samples). The inline code in
+    // thin_emit*.cpp repeats these functions' guards exactly (precision, channel and index range, null channel).
+    natives["audio_load_sample"].intrinsic = NativeIntrinsic::AudioLoadF32;
+    natives["audio_store_sample"].intrinsic = NativeIntrinsic::AudioStoreF32;
+    natives["audio_load_sample_f64"].intrinsic = NativeIntrinsic::AudioLoadF64;
+    natives["audio_store_sample_f64"].intrinsic = NativeIntrinsic::AudioStoreF64;
 }
 
 } // namespace ember::ext_audio

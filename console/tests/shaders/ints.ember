@@ -1,0 +1,23 @@
+// Integer corners: negative operands of / and %, shifts, a ternary, `break` in a loop, a bool global. The CPU and the GPU must agree.
+global k: i64 = 3;
+global on: bool = true;
+
+@shader
+fn ints(x: f32, y: f32) -> i64 {
+    let a: i64 = (x as i64) - 80;
+    let b: i64 = (y as i64) - 72;
+    let q: i64 = a / 7;
+    let r: i64 = b % 5;
+    let m: i64 = a % -6;
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        if (i > (a & 7) + 4) { break; }
+        n += i;
+    }
+    let s: i64 = (a >> 2) + (b << 1);
+    let c: i64 = q + r + m + n + s + k;
+    return on ? ((a > 0) ? (c & 15) : ((c & 7) + 8)) : 1;
+}
+
+@on_tick
+fn tick() { k = (k + 1) % 9; on = (k != 4); shade(ints); color(7); cursor(4, 4); text("INTS"); }

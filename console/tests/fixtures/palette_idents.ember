@@ -1,0 +1,19 @@
+// PALETTE IDENTS - globals, parameters, locals and struct fields that carry the names of the newer natives (stick,
+// palette, palette_set, palette_ui, light) compile and behave as they did before those natives existed. Frame FNV after
+// two ticks on the starting commit: 56bb83da.
+struct S { stick: i64; light: i64; }
+global stick: i64 = 3;
+global palette: i64 = 9;
+
+fn f(stick: i64, palette_set: i64) -> i64 {
+    let mut light: i64 = stick + 1;
+    let palette_ui: i64 = 2;
+    return light + palette_ui + palette_set;
+}
+
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    let s: S = S { stick: 2, light: 1 };
+    num(f(stick, palette) + s.stick + s.light);
+}

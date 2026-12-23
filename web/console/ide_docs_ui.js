@@ -1310,11 +1310,18 @@
       });
     }
     function hex2(v) { return (v < 16 ? '0' : '') + v.toString(16); }
+    // The palette widget shows the 16 colours the game shows now: its own when it called palette(), with the names it gave them,
+    // and no console-only ramp labels then (plan_CART_PALETTES 4).
     function paletteWidget() {
       var s = el('section', 'dx-group dx-widget', ui.view); s.id = 'dx-palette';
+      fillPalette(s);
+    }
+    function fillPalette(s) {
+      clear(s);
       var h = el('header', 'dx-ghead', s); el('i', 'dx-gbar sw-12', h); el('h3', '', h, 'Palette'); el('span', 'dx-gcount', h, 'click a colour to insert its hex digit');
       var pal = o.palette ? o.palette() : { rgba: null, names: [] };
-      [['Blue-grey ramp', 0, 8], ['Fire ramp', 8, 15], ['Accent', 15, 16]].forEach(function (r) {
+      var own = !!pal.rgba && !!pal.own;
+      (own ? [['This game\'s colours', 0, 16]] : [['Blue-grey ramp', 0, 8], ['Fire ramp', 8, 15], ['Accent', 15, 16]]).forEach(function (r) {
         var row = el('div', 'dx-ramp', s); el('span', 'dx-ramp-l', row, r[0]);
         var sws = el('div', 'dx-ramp-s', row);
         for (var i = r[1]; i < r[2]; i++) {
@@ -1327,6 +1334,7 @@
         }
       });
     }
+    function refreshPalette() { var s = ui.view && ui.view.querySelector ? ui.view.querySelector('#dx-palette') : null; if (s) fillPalette(s); }
 
     // ---- Guide
     var spyTimer = 0, spyOn = null;
@@ -1672,7 +1680,7 @@
       if (start.page && pageBy[start.page]) state.page = start.page;
       show(start.tab && TABS.some(function (t) { return t[0] === start.tab; }) ? start.tab : 'start');
     } catch (e) { destroy(); throw e; }
-    return { open: open, show: show, root: ui.root, model: m, codeChanged: closeToast,
+    return { open: open, show: show, root: ui.root, model: m, codeChanged: closeToast, refreshPalette: refreshPalette,
       state: function () { return { tab: state.tab, group: state.group, page: state.page }; },
       search: function (q) { ui.root.classList.add('dx-searching'); ui.q.value = q; renderResults(); },
       focusSearch: function () { ui.root.classList.add('dx-searching'); ui.q.focus(); } };

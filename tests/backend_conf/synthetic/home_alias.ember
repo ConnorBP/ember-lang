@@ -1,0 +1,4 @@
+// synthetic: home_alias
+// The runner replaces main's body with hand-built IR: ConstInt v1 = 7 with its frame home at -16, then LoadFrame v2 = [-16].
+// A vreg whose home is also a variable slot must write through, or the load reads a stale slot (mutant 11).
+fn main() -> i64 { return 0; }

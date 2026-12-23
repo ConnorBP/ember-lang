@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// The @shader carts of console/tests/shaders drawn by the web host's WebGL2 path (web/console/shader.js) and by the core on the CPU, the
+// pictures compared. The page prints lines starting PASS/FAIL/SHADER_WEB/INFO into #log; tools read it with chromium --dump-dom.
+(async function () {
+  const log = [];
+  const say = (s) => log.push(s);
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    say('INFO renderer=' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) + ' version=' + gl.getParameter(gl.VERSION));
+    const pipe = EPS.create(gl);
+    ok(!!pipe, 'EPS.create');
+    const M = await createEmberConsole();
+    // The renderer of the page (web/console/render.js) with the shader hook: the window drawn through the GPU path and through the core's CPU
+    // picture must be the same pixels (read straight after the draw, in the same task).
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    ok(R.isGL, 'the page renderer is on WebGL');
+    ok(R.gl && R.gl.getParameter(R.gl.VERSION).indexOf('WebGL 2') === 0, 'the page renderer got a WebGL2 context');
+    const names = ['plasma', 'water', 'warp', 'layers', 'ints', 'arrays', 'vectors'];
+    for (const n of names) {
+      const src = await (await fetch('../tests/shaders/' + n + '.ember')).text();
+      const bytes = new TextEncoder().encode(src);
+      const p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      const rc = M._ec_load(bytes.length, 1);
+      ok(rc >= 0, n + ' loads (rc ' + rc + ') ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      if (rc < 0) continue;
+      M._ec_shade_host(1);
+      for (let t = 0; t < 30; t++) M._ec_tick(0);
+      const state = EPS.newState();
+      const calls = EPS.frame(M, pipe, state);
+      ok(!state.error, n + ' compiles: ' + state.error);
+      ok(calls.length > 0, n + ' has shade calls');
+      const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+      const plane = M.HEAPU8[M._ec_display() + 2] !== 0;
+      const fb = M.HEAPU8.slice(fp, fp + 23040), lpb = M.HEAPU8.slice(lp, lp + 23040);
+      const t0 = performance.now();
+      pipe.render({ fb: fb, lp: plane ? lpb : null, plane: plane, calls: calls });
+      const rb = pipe.readBack();
+      const gpuMs = performance.now() - t0;
+      {
+        const pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64);
+        R.setPalette(pal);
+        const rg = R.gl, wpx = 480, hpx = 432;
+        const grab = () => { const px = new Uint8Array(wpx * hpx * 4); rg.bindFramebuffer(rg.FRAMEBUFFER, null); rg.readPixels(0, 0, wpx, hpx, rg.RGBA, rg.UNSIGNED_BYTE, px); return px; };
+        const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+        R.resize && R.resize(3, 1);
+        const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+        R.draw(fbv(), dp(), M);                         // the GPU path: ec_shade_host(1) is set by the renderer
+        const a = grab();
+        const hostOn = M._ec_shader_count() > 0;
+        M._ec_shade_host(0);                            // the core draws the shaders itself again: the resolved CPU picture
+        R.draw(fbv(), dp());                            // no module given: the renderer goes back to the override-free pipeline
+        R.invalidate();
+        const b = grab();
+        let dpx = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) dpx++;
+        say('SHADER_WEB_WINDOW cart=' + n + ' window_pixels_differing=' + dpx + ' of ' + (wpx * hpx));
+        ok(hostOn, n + ': the core knows its shader');
+        ok(dpx <= wpx * hpx * 0.01, n + ': the window through the GPU path differs from the CPU one in ' + dpx + ' pixels');
+      }
+      M._ec_shade_host(1);
+      M._ec_shade_host(0);
+      const cfp = M._ec_framebuffer(), clp = M._ec_light_plane();
+      const cfb = M.HEAPU8.slice(cfp, cfp + 23040), clb = M.HEAPU8.slice(clp, clp + 23040);
+      let di = 0, dl = 0;
+      for (let i = 0; i < 23040; i++) { if (cfb[i] !== rb.idx[i]) di++; if (plane && clb[i] !== rb.lvl[i]) dl++; }
+      say('SHADER_WEB cart=' + n + ' calls=' + calls.length + ' colour_diff=' + di + ' light_diff=' + dl + ' gpu_ms=' + gpuMs.toFixed(1));
+      // plan 5.4: a GPU rounds its float maths its own way, so a few pixels at a colour edge may differ: at most 0.5% of the picture
+      ok(di <= 115, n + ': colour pixels differ from the core\'s CPU picture: ' + di);
+      ok(dl <= 115, n + ': light pixels differ from the core\'s CPU picture: ' + dl);
+    }
+    {   // the block world: only the GPU can draw it (a CPU pixel costs more than the core allows), so it is compiled by WebGL2, rendered over the first ticks
+        // (the island is not built yet: sky) and the picture must not be blank. The window is not compared with a CPU picture.
+      const src = await (await fetch('../examples/voxel.ember')).text();
+      const bytes = new TextEncoder().encode(src);
+      const p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      const rc = M._ec_load(bytes.length, 1);
+      ok(rc >= 0, 'the voxel cart loads (rc ' + rc + ') ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      if (rc >= 0) {
+        M._ec_shade_host(1);
+        for (let t = 0; t < 3; t++) M._ec_tick(0);
+        const state = EPS.newState();
+        const calls = EPS.frame(M, pipe, state);
+        ok(!state.error, 'the voxel shader compiles in WebGL2: ' + state.error);
+        ok(calls.length > 0, 'the voxel cart has a shade call');
+        const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+        pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: true, calls: calls });
+        const rb = pipe.readBack();
+        const seen = new Set(); for (let i = 0; i < 23040; i++) seen.add(rb.idx[i] & 15);
+        say('SHADER_WEB cart=voxel colours=' + seen.size);
+        ok(seen.size >= 2, 'the voxel picture is not blank (' + seen.size + ' colours)');
+        M._ec_shade_host(0);
+      }
+    }
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_page');
+  document.getElementById('log').textContent = log.join('\n');
+})();
+</script></body></html>

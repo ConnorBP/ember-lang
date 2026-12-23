@@ -10,6 +10,8 @@
 // on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
 // fell back: the gates use it). EMBER_CONSOLE_BACKEND supplies the default. stdout is the same on every backend. --timing prints a TIMING line with the per-tick wall
 // time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
+// A COST line (and COST-WARN lines) follows: the p99 tick's units as milliseconds on the handheld and in the browser (rates in
+// ember_console.hpp), a warning when either is over a frame.
 // --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
 // --test-private-stack (Linux, macOS; tests only): every tick runs on a private 1 MiB stack, so each call of a JIT module takes
@@ -454,7 +456,9 @@ int main(int argc, char** argv) {
     int last_tick = 0, last_watch = -1;
     std::sort(dumps.begin(), dumps.end());
     std::vector<double> tick_ms;
+    std::vector<long long> tick_units;     // per tick, for the COST line (the p99 tick's estimated milliseconds)
     if (timing) tick_ms.reserve(size_t(ticks));
+    if (ticks > 0) tick_units.reserve(size_t(ticks));
     if (!prof_out.empty()) prof::start();
     for (int t = 1; t <= ticks; ++t) {
         auto it = script.find(t);
@@ -486,6 +490,7 @@ int main(int argc, char** argv) {
         const int u = ec_stat(1);
         for (int b = 0; b < 4; ++b) { units_fnv ^= uint32_t(u >> (8 * b)) & 255u; units_fnv *= 16777619u; }
         sum_units += u;
+        tick_units.push_back(u);
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
         if (!audio_out.empty()) audio_window(t);
@@ -509,6 +514,13 @@ int main(int argc, char** argv) {
                 const std::string line = ember::console::lit::display_line(
                     t, disp, plane ? fnv(plane, size_t(ec_width()) * size_t(ec_height())) : 0u);
                 if (!line.empty()) std::printf("%s\n", line.c_str());
+            }
+            // The 16 colours, printed only when they are not the console's, so every existing dump is unchanged.
+            if (!ember::console::debug::palette_is_console()) {
+                uint8_t both[96];
+                std::memcpy(both, ec_palette_rgba(), 64);
+                std::memcpy(both + 64, ec_palette_glow(), 32);
+                std::printf("palette t=%d fnv=%08x\n", t, fnv(both, sizeof both));
             }
             if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1], plane))
                 std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());
@@ -535,6 +547,20 @@ int main(int argc, char** argv) {
         std::printf("TIMING ticks=%d mean_ms=%.4f p50_ms=%.4f p99_ms=%.4f max_ms=%.4f over16_7=%d\n", ran,
                     v.empty() ? 0.0 : sum / double(v.size()), pct(0.5), pct(0.99), v.empty() ? 0.0 : v.back(), over16);
         std::printf("TIMING2 p999_ms=%.4f over4=%d\n", pct(0.999), over4);
+    }
+    if (!tick_units.empty()) {
+        // COST: what the p99 tick costs at the measured rates (ember_console.hpp: kHandheldNsPerUnit, kBrowserNsPerUnit),
+        // from units only, so it is the same on every backend. A frame is kFrameMs; a tick over it drops frames.
+        std::sort(tick_units.begin(), tick_units.end());
+        const long long p99u = tick_units[std::min(tick_units.size() - 1, size_t(0.99 * double(tick_units.size())))];
+        const double hand_ms = double(p99u) * ember::console::kHandheldNsPerUnit / 1e6;
+        const double web_ms = double(p99u) * ember::console::kBrowserNsPerUnit / 1e6;
+        std::printf("COST p99_units=%lld handheld_ms=%.2f browser_ms=%.2f frame_ms=%.1f budget=%lld\n", p99u, hand_ms, web_ms,
+                    ember::console::kFrameMs, (long long)ember::console::kDefaultTickBudget);
+        if (hand_ms > ember::console::kFrameMs)
+            std::printf("COST-WARN the p99 tick takes about %.1f ms on the handheld: over a frame (%.1f ms)\n", hand_ms, ember::console::kFrameMs);
+        if (web_ms > ember::console::kFrameMs)
+            std::printf("COST-WARN the p99 tick takes about %.1f ms in the browser: over a frame (%.1f ms)\n", web_ms, ember::console::kFrameMs);
     }
     std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
                 ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
