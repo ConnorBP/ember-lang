@@ -4,7 +4,8 @@
 const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
-global g_hub_home_arm: bool = true;      // UP was let go since the shrine taught (a held UP does not carry Romi home)
+global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
+global g_hub_home_arm: bool = false;     // UP was pressed on the ground and is still held (a UP held through a lesson, a jump or a landing does not carry Romi home)
 
 fn pol_seen(b: i64) -> bool {
     return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
@@ -129,24 +130,24 @@ fn pol_minimap() {
     cursor(4, 43);
     text("MAP");
     let gr: i64 = pol_goal_room();
-    let blink: bool = (g_t / 10) % 2 == 0;
+    let seen: i64 = g_sv[SAV_ROOMS];
+    let mx: i64[] = HUB_MAPX[..];
+    let my: i64[] = HUB_MAPY[..];
+    color(SLATE);
     for (let mut r: i64 = 0; r < HUB_NROOMS; r += 1) {
-        let x: i64 = 3 + HUB_MAPX[r] * 5;
-        let y: i64 = 52 + HUB_MAPY[r] * 5;
-        let seen: bool = ((g_sv[SAV_ROOMS] >> r) & 1) == 1;
-        if (seen) {
-            color(SLATE);
-            rect(x, y, 4, 4);
-            if (hub_has_lantern(r)) { pset(x + 1, y + 1, GLOW); }
-        }
-        if (r == g_hub_room) {
-            color(FLAME);
-            rect(x + 1, y + 1, 2, 2);
-        }
-        if (r == gr && blink) {
-            color(AMBER);
-            rectb(x - 1, y - 1, 6, 6);
-        }
+        if (((seen >> r) & 1) == 1) { rect(3 + mx[r] * 5, 52 + my[r] * 5, 4, 4); }
+    }
+    let lr: i64[] = HUB_LANT_ROOM[..];
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let r: i64 = lr[i];
+        if (((seen >> r) & 1) == 1) { pset(4 + mx[r] * 5, 53 + my[r] * 5, GLOW); }
+    }
+    let cr: i64 = g_hub_room;
+    color(FLAME);
+    rect(4 + mx[cr] * 5, 53 + my[cr] * 5, 2, 2);
+    if (gr >= 0 && (g_t / 10) % 2 == 0) {
+        color(AMBER);
+        rectb(2 + mx[gr] * 5, 51 + my[gr] * 5, 6, 6);
     }
     color(AMBER);
     cursor(4, 79);
@@ -189,7 +190,7 @@ fn pol_record_finish() {
 // the pause screen: the play time, under the menu rows
 fn pol_time_line() {
     color(FOG);
-    cursor(ui_cx(textw("TIME 0:00:00")), 80);
+    cursor(ui_cx(textw("TIME 0:00:00")), 81);
     text("TIME ");
     ui_hms(g_sv[SAV_TIME]);
 }

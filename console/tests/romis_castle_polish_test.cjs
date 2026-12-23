@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// romis_castle_polish_test.cjs <REPO> [module.js]   (the play-and-clarity pass; ROMI_POL=home|toast|next|map|finish|all, default all)
+// romis_castle_polish_test.cjs <REPO> [module.js]   (the play-and-clarity pass; ROMI_POL=home|toast|next|map|finish|save|all, default all)
 //   home    a used shrine is the way home: kneeling again (UP held, still, 40 ticks) at the Flutter, Glide, Dash and Hover shrines carries Romi to the Foyer lantern in under 20 seconds,
 //           hearts full, the lantern saved; a tap of UP, a UP held through the lesson, or a kneel without the gift does not
 //   toast   the Cistern hole, the first Hush veil and the home kneel each say one short line, once (SAV_WING_C bits 0-2), and never for a save that has seen them
@@ -50,6 +50,15 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
       check(t + 24 + 30 < 1200, 'home: ' + nm + ': well under 20 seconds (' + ((t + 54) / 60).toFixed(1) + ' s)');
       check(s.hp === s.maxhp && (S.slot(2) & 7) === 0, 'home: ' + nm + ': hearts are full and the Foyer lantern is the wake point (hp ' + s.hp + '/' + s.maxhp + ', lantern ' + (S.slot(2) & 7) + ')');
     }
+    // UP held through a hover landing: Romi falls on the Hover shrine holding UP (hovering all the way) and stays; a long hold from a jump never counts
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 2: 4 | (3 << 3) }));
+    let sh = S.tp(18, 21, 24); sh = S.idle(2);
+    for (let i = 0; i < 300; i++) sh = S.st(U);
+    check(sh.room === 18 && sh.mode === 1 && sh.fade === 0, 'home: landing on the Hover shrine with UP held for 300 ticks does not carry Romi home (room ' + sh.room + ', y ' + (sh.y / 256).toFixed(0) + ')');
+    // the lesson's own scroll says how to go home (an amber line under the lesson)
+    boot(SAVE({ 1: (1 << 10) | (1 << 15) | (1 << 21), 2: 3 | (3 << 3) }));
+    sh = S.tp(7, 133, 72); sh = S.idle(5); for (let i = 0; i < 45; i++) sh = S.st(U); sh = S.idle(3);
+    { const f = S.fb(); let n = 0; for (let y = 82; y < 90; y++) for (let x = 30; x < 130; x++) if (f[y * 160 + x] === 12) n++; check(sh.hstate === 3 && n >= 40, 'home: the scroll of a lesson has the line KNEEL HERE AGAIN: HOME in amber (' + n + ' px)'); }
     // without the gift the same kneel teaches it (it does not carry Romi home), and a UP held through the lesson does not either
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | (1 << 21) | 0, 2: 3 | (3 << 3) }));
     let s = S.tp(7, 133, 72); s = S.idle(10);
@@ -65,10 +74,12 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
   if (want('toast')) {
     // the Cistern hole: the first time Romi is on the west side of the Cistern
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | 3, 2: 3 | (3 << 3), 24: 0 }));
-    let s = S.tp(13, 4, 120); s = S.idle(3);
-    check(s.hmsgid === 15 && s.hmsg > 0, 'toast: the Cistern hole says its line the first time (msgt ' + s.hmsg + ')');
+    let s = S.tp(13, 4, 120); s = S.idle(30);
+    check(s.hmsg === 0 && (S.slot(24) & 1) === 0, 'toast: on the west ledge (past the pool) nothing is said');
+    s = S.tp(13, 140, 120); s = S.idle(3);
+    check(s.hmsgid === 15 && s.hmsg > 0, 'toast: standing on the east ledge, before the pool, the Cistern says HOLE: WEST (msgt ' + s.hmsg + ')');
     check((S.slot(24) & 1) === 1, 'toast: and the Cistern bit is saved (SAV_WING_C ' + S.slot(24) + ')');
-    s = S.tp(13, 140, 120); S.idle(200); s = S.tp(13, 4, 120); s = S.idle(3);
+    s = S.tp(3, 40, 120); S.idle(200); s = S.tp(13, 140, 120); s = S.idle(3);
     check(s.hmsg === 0, 'toast: not again (msgt ' + s.hmsg + ')');
     // the first Hush veil (the Root Tunnel's, with no Dash): a walk into it
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | 3, 2: 3 | (3 << 3) }));
@@ -80,7 +91,7 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     check(again === 0, 'toast: the veil line is not repeated (the plain HUSH VEIL remains)');
     // a save that has seen them: nothing
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | 3, 2: 3 | (3 << 3), 24: 7 }));
-    s = S.tp(13, 4, 120); s = S.idle(3);
+    s = S.tp(13, 140, 120); s = S.idle(3);
     check(s.hmsg === 0, 'toast: a save that has seen the hole sees nothing');
   }
 
@@ -136,7 +147,8 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     // the pause screen is only the pause: the tick under it costs little
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | (1 << 21), 3: ALL_ROOMS, 2: 0 }), true);
     S.tp(3, 40, 120); S.idle(4); S.st(64); let worst = 0; for (let i = 0; i < 60; i++) { S.st(0); worst = Math.max(worst, S.units[S.units.length - 1]); }
-    check(worst < 28000, 'map: the pause screen with the whole map costs ' + worst + ' units a tick (limit 28000)');
+    for (let r = 0; r < 22; r++) { S.tp(r, 40, 120); S.idle(2); S.st(64); for (let i = 0; i < 6; i++) { S.st(0); worst = Math.max(worst, S.units[S.units.length - 1]); } S.st(64); }
+    check(worst < 28000, 'map: the pause screen with the whole map costs at most ' + worst + ' units a tick over all 22 rooms (limit 28000)');
   }
 
   if (want('finish')) {
@@ -186,6 +198,16 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);
     const open = subtitle(S.fb(), 13), fog = subtitle(S.fb(), 5);
     check(done >= 30 && open === 0 && fog >= 30, 'finish: the finished badge: the title of a lit castle says so in glow (' + done + ' px against ' + open + '), an unfinished one keeps its grey subtitle (' + fog + ' px)');
+  }
+
+  if (want('save')) {
+    // the new fields of the save are clamped on load: WING_C to its three bits, WING_D to two bits, and three cracks without the Bellmaw bit are two
+    const g = () => { S.setSlot(54, 1); S.rawOp = true; const n = S.tick(0); S.rawOp = false; S.setSlot(54, 0); return n; };
+    S.start(INSTR, { seed: 1, saves: SAVE({ 24: 0x7fffff7f, 25: 0x7ffffffb }) }); S.idle(2);
+    let n = g(); check(n[24] === 7 && n[25] === 3 - 1 + 0 && n[25] === 2, 'save: WING_C is masked to 7 and three cracks without bit 18 read as two (' + n[24] + ', ' + n[25] + ')');
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 18) | (1 << 21), 25: 0x7fffffff }) }); S.idle(2);
+    n = g(); check(n[25] === 3, 'save: with the Bellmaw bit three cracks stay (' + n[25] + ')');
+    S.start(INSTR, { seed: 1, saves: [] }); S.idle(2); n = g(); check(n[24] === 0 && n[25] === 0, 'save: a new game has no toasts seen and no cracks');
   }
 
   console.log(fails ? 'romis_castle_polish_test: FAIL (' + fails + ')' : 'romis_castle_polish_test: PASS');

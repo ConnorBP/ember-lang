@@ -231,6 +231,7 @@ const NAMES = RT.ALL_ROOMS;
       }
     }
     S.rawOp = false;
+    check(((S.slot(1) >> 9) & 1) === 1 && (S.slot(1) & 15) === 15 && S.slot(6) > 0, 'budget: the same masks on the plain bundle at the real limits reach the same end (all four gifts, the finale bit, a best time ' + S.slot(6) + ' s; ' + ((S.slot(2) >> 6) & 1023) + ' deaths on the way)');
     check(worst <= BUDGET, 'budget: the e2e masks on the plain bundle (' + n + ' ticks): every tick after each part\'s first 90 stays at or under ' + BUDGET + ' units (largest ' + worst + ' at tick ' + worstAt + ')');
   }
 

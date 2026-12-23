@@ -342,7 +342,9 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
-    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; g_hub_home_arm = true; }
+    // the home kneel starts only from a fresh press of UP made on the ground, after UP was let go since a lesson (hub_polish.ember)
+    if (!in_held(UP)) { g_hub_home_arm = false; g_hub_home_lock = false; } else if (in_press(UP) && g_hub_ground && !g_hub_home_lock) { g_hub_home_arm = true; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
 }
@@ -424,7 +426,8 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    g_hub_home_arm = false;      // UP still held when the scroll closes must not carry Romi home
+    g_hub_home_arm = false;      // the lesson's own UP must not carry Romi home, held on after the scroll or pressed again by the curtain
+    g_hub_home_lock = true;
     hub_sync();
     g_hub_chk = true;
     g_hub_scroll_save = true;

@@ -21,7 +21,7 @@ const WANT = process.env.ROMI_ROOF || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
 // the harness gets two ops of its own (30: Bellmaw's state, 31: the wind vent's) beside the common ones
-const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 30) {\n        tracen(g_hd_st); tracen(g_hd_cracks); tracen(g_hd_hits); tracen(g_hd_sp[0]); tracen(g_hd_sp[1]); tracen(g_hd_sp[2]); tracen(g_hd_stun); tracen(hd_bell_x());\n    } else {\n        rc_inner();');
+const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 31) {\n        g_hub_hp = 1; g_hub_inv = 0; hub_hurt(1);\n    } else if (op == 30) {\n        tracen(g_hd_st); tracen(g_hd_cracks); tracen(g_hd_hits); tracen(g_hd_sp[0]); tracen(g_hd_sp[1]); tracen(g_hd_sp[2]); tracen(g_hd_stun); tracen(hd_bell_x());\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 30') < 0) throw new Error('the harness op did not insert');
 const rooms_src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
 const EXITS = rooms_src.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
@@ -151,6 +151,15 @@ const POS_R2 = 3 | (2 << 3);                              // last lantern 4 (the
       check(!r1.died && bs().cr === 1 && (S.slot(25) & 3) === 1, 'boss3: one crack is cracked and saved (SAV_WING_D bits 0-1 = ' + (S.slot(25) & 3) + ')');
       Rn.s = S.tp(17, 40, 120); Rn.idle(5); Rn.s = S.tp(16, 100, 120); Rn.idle(3);
       check(bs().st === 0 && bs().cr === 1, 'boss3: leaving and coming back: the bell sleeps with its crack (' + JSON.stringify(bs()) + ')');
+      // a real fall with the crack saved: the bell awake, Romi at one heart is hit (harness op 31), wakes at the Spire Stair lantern, walks back to the Belfry
+      Rn.s = S.tp(16, 105, 120); Rn.settle(60); Rn.step(U); Rn.idle(2);
+      check(bs().st === 1, 'boss3: the bell is awake before the fall');
+      S.setSlot(54, 31); Rn.step(0); S.setSlot(54, 0);
+      let w = 0; while (w++ < 200 && !(Rn.s.mode === 1 && Rn.s.room === 17 && Rn.s.fade === 0)) Rn.step(0);
+      check(Rn.s.mode === 1 && Rn.s.room === 17 && (S.slot(2) >> 6 & 1023) >= 1, 'boss3: a real fall wakes Romi at the Spire Stair lantern (room ' + Rn.s.room + ', deaths ' + (S.slot(2) >> 6 & 1023) + ')');
+      Rn.idle(30);
+      const back = Rn.goto(node(16, 120, 100, 150), 80);
+      check(back && Rn.s.room === 16 && bs().st === 0 && bs().cr === 1, 'boss3: walking back into the Belfry after the fall: the bell sleeps with its crack (' + JSON.stringify(bs()) + ')');
       const slots = S.slots();
       S.start(INSTR, { seed: 1, saves: slots.map((v, i) => [i, v]) }); S.idle(4); S.st(A); S.idle(70);
       S.tp(16, 100, 120); S.idle(3);

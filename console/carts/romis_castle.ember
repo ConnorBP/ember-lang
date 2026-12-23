@@ -395,6 +395,9 @@ fn sv_clamp() {
     v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
     v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
     for (let mut i: i64 = SAV_WING_C; i <= SAV_WING_E; i += 1) { v[i] = v[i] & 0x7FFFFFFF; }
+    v[SAV_WING_C] = v[SAV_WING_C] & 7;      // the toasts seen (POL_*)
+    v[SAV_WING_D] = v[SAV_WING_D] & 3;      // Bellmaw's cracks; three cracks are a win, which is bit 18 of the progress
+    if (v[SAV_WING_D] == 3 && ((v[SAV_PROGRESS] >> 18) & 1) == 0) { v[SAV_WING_D] = 2; }
     sv_cap(v, SAV_TIME, TIME_CAP);
     sv_cap(v, SAV_FIN_BEST, TIME_CAP);
     for (let mut i: i64 = 0; i < 4; i += 1) {
@@ -738,7 +741,7 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 11) { ui_text_band("WINE CELLAR", 5, FROST); }
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
     else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
-    else if (m == 15) { ui_text_band("HOLE: DROP IN", 5, GLOW); }
+    else if (m == 15) { ui_text_band("HOLE: WEST", 5, GLOW); }
     else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }
@@ -4020,7 +4023,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
-    if (g_hub_room == 13 && hub_px() < 40 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg(15); }      // the Cistern's floor hole is the way on
+    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the way on is the hole across the pool
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }
@@ -7057,7 +7060,9 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
-    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; g_hub_home_arm = true; }
+    // the home kneel starts only from a fresh press of UP made on the ground, after UP was let go since a lesson (hub_polish.ember)
+    if (!in_held(UP)) { g_hub_home_arm = false; g_hub_home_lock = false; } else if (in_press(UP) && g_hub_ground && !g_hub_home_lock) { g_hub_home_arm = true; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
 }
@@ -7139,7 +7144,8 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
-    g_hub_home_arm = false;      // UP still held when the scroll closes must not carry Romi home
+    g_hub_home_arm = false;      // the lesson's own UP must not carry Romi home, held on after the scroll or pressed again by the curtain
+    g_hub_home_lock = true;
     hub_sync();
     g_hub_chk = true;
     g_hub_scroll_save = true;
@@ -8152,7 +8158,7 @@ fn hub_draw_toast() {
 // the ability scroll after a shrine: what was learned and how to use it
 fn hub_draw_scroll() {
     if (g_hub_scroll >= SCR_KEY) { hub_draw_note(); return; }
-    ui_panel(20, 38, 120, 58, STEEL);
+    ui_panel(20, 38, 120, 66, STEEL);
     let a: i64 = g_hub_scroll - 1;
     if (a == AB_FLUTTER) {
         ui_text_c("FLUTTER", 44, GLOW);
@@ -8173,15 +8179,16 @@ fn hub_draw_scroll() {
         ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
         ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
     }
-    ui_text_c("A: OK", 84, STEEL);
+    ui_text_c("KNEEL HERE AGAIN: HOME", 84, AMBER);
+    ui_text_c("A: OK", 94, STEEL);
 }
 
 fn hub_draw_menu() {
     ui_panel(40, 40, 80, 50, STEEL);
-    ui_text_c("PAUSED", 46, GLOW);
-    ui_menu_row("RESUME", 58, g_hub_menu == 0);
-    ui_menu_row("MAP", 67, g_hub_menu == 1);
-    ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
+    ui_text_c("PAUSED", 43, GLOW);
+    ui_menu_row("RESUME", 53, g_hub_menu == 0);
+    ui_menu_row("MAP", 62, g_hub_menu == 1);
+    ui_menu_row("QUIT TO TITLE", 71, g_hub_menu == 2);
     pol_minimap();
     pol_time_line();
     hub_draw_goal();
@@ -8470,7 +8477,8 @@ fn hub_draw_goal() {
 const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
 const POL_VEIL: i64 = 1;         // the first Hush veil toast
 const POL_HOME: i64 = 2;         // the kneel-for-home toast
-global g_hub_home_arm: bool = true;      // UP was let go since the shrine taught (a held UP does not carry Romi home)
+global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
+global g_hub_home_arm: bool = false;     // UP was pressed on the ground and is still held (a UP held through a lesson, a jump or a landing does not carry Romi home)
 
 fn pol_seen(b: i64) -> bool {
     return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
@@ -8595,24 +8603,24 @@ fn pol_minimap() {
     cursor(4, 43);
     text("MAP");
     let gr: i64 = pol_goal_room();
-    let blink: bool = (g_t / 10) % 2 == 0;
+    let seen: i64 = g_sv[SAV_ROOMS];
+    let mx: i64[] = HUB_MAPX[..];
+    let my: i64[] = HUB_MAPY[..];
+    color(SLATE);
     for (let mut r: i64 = 0; r < HUB_NROOMS; r += 1) {
-        let x: i64 = 3 + HUB_MAPX[r] * 5;
-        let y: i64 = 52 + HUB_MAPY[r] * 5;
-        let seen: bool = ((g_sv[SAV_ROOMS] >> r) & 1) == 1;
-        if (seen) {
-            color(SLATE);
-            rect(x, y, 4, 4);
-            if (hub_has_lantern(r)) { pset(x + 1, y + 1, GLOW); }
-        }
-        if (r == g_hub_room) {
-            color(FLAME);
-            rect(x + 1, y + 1, 2, 2);
-        }
-        if (r == gr && blink) {
-            color(AMBER);
-            rectb(x - 1, y - 1, 6, 6);
-        }
+        if (((seen >> r) & 1) == 1) { rect(3 + mx[r] * 5, 52 + my[r] * 5, 4, 4); }
+    }
+    let lr: i64[] = HUB_LANT_ROOM[..];
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let r: i64 = lr[i];
+        if (((seen >> r) & 1) == 1) { pset(4 + mx[r] * 5, 53 + my[r] * 5, GLOW); }
+    }
+    let cr: i64 = g_hub_room;
+    color(FLAME);
+    rect(4 + mx[cr] * 5, 53 + my[cr] * 5, 2, 2);
+    if (gr >= 0 && (g_t / 10) % 2 == 0) {
+        color(AMBER);
+        rectb(2 + mx[gr] * 5, 51 + my[gr] * 5, 6, 6);
     }
     color(AMBER);
     cursor(4, 79);
@@ -8655,7 +8663,7 @@ fn pol_record_finish() {
 // the pause screen: the play time, under the menu rows
 fn pol_time_line() {
     color(FOG);
-    cursor(ui_cx(textw("TIME 0:00:00")), 80);
+    cursor(ui_cx(textw("TIME 0:00:00")), 81);
     text("TIME ");
     ui_hms(g_sv[SAV_TIME]);
 }
