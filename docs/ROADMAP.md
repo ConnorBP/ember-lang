@@ -3090,18 +3090,6 @@ Why: the player said Cairnlight "needs a bit more view distance though and bette
 4. **Tests.** `shader_gl_test` (Mesa) and `web_shader_vox_page.html` (Chromium, SwiftShader): the view of `vox_draw` against the shader (84 of 23,040 pixels differ, all at texel and block edges), every kind of world change read back byte for byte from all three copies, sprites in front of and behind a hill, both world sizes, each with a control that fails.
 5. **Not done.** The game's own shaders (`land`, `sky`, sun, lamps, water), the timings on the ANS13, see TODO.md.
 
-## Ember Pocket: Cairnlight on the GPU, the Game (2026-12-23, branch `feat/cairnlight-gpu`)
-
-The player's wish: "a bit more view distance and better lighting". Cairnlight (`console/carts/cairnlight/gpu.ember`) draws its world with two Ember shaders, `sky` and `land`, over the console's block world when the console has a graphics chip (`gpu() > 0`); the CPU renderer (`vox_draw`, 160 x 72, 16 to 24 blocks) stays for everything else, with the same rules and saves.
-
-1. **View.** NEAR / FAR / FARTHEST = 24 / 40 / 56 blocks (default FAR 40); the fog begins at 64 percent and goes into the sky's own colour; creatures and cold do not depend on it. Creatures beyond the view are not drawn.
-2. **Light.** Corner shade and smooth light, the sun with real shadows that move through the day (rises mid-dawn, sets mid-dusk), warm lamp light from the world's own light with a 3 percent flicker, a carried lantern, water ripples, glints and sky at low angles, caves dark but readable, dusk and dawn glow, clouds, stars, a moon, the great flame's haze. Only blocks with a glow flag shine in the bloom. Setting LIGHT: FULL / PLAIN (no shadow ray, no corner shade, no clouds).
-3. **Loading.** One pixel of the loading picture is drawn by each shader so the host builds them behind it, and the title waits until `gpu() != 2`.
-4. **Cost.** A tick of the game: 355,000 units and 1.15 ms before (`vox_draw`), 248,000 units and 0.2 to 0.45 ms after (x64 host, rough). The ANS13 decides the frame time: `romi_work/block_game/gpu_device/RUN.sh`.
-5. **Engine fix.** `return -1` in a shader was not seen as leaving the pixel, so a full-screen shader over another dropped the one under it; fixed in `shader_glsl.cpp`, tested in `shader_core_test`.
-6. **Tests.** `cairnlight_test`, `cairnlight_survive_test` and `cairnlight_wide_test` run on both renderers (`GPU_PATH=1` takes the shader code path in every tick; headless modules work no pixels). Pictures: `romi_work/block_game/gpu_pictures/sheet.png`.
-7. **Not done.** Handheld timings, a mirrored land in the water, lamp shadows, a moon that lights the land.
-
 ## GLASSKEY HALL: Romi Tale 2, a Rhythm Game (user-requested 2026-12-22, built breadth first)
 
 The user asked for the Romi games to start in parallel and for the whole game first, detail later. GLASSKEY HALL (`console/carts/glasskey_hall/`, plan `plan_ROMIS_CASTLE.md` section 3) is complete from the title to the ending: four songs (Candlestep 100 BPM, Ink and Glass 112, Turret Reel 128, Hush Nocturne 150) that unlock in order, a story card before the first song and after each of the first three, and an ending scene after song 4.
@@ -3168,3 +3156,15 @@ Merge records for PRs #72 to #93 are in `TODO.md` ("In review"). The items below
 - **Cairnlight's picture as an Ember shader (decided 2026-12-22).** The user asked for more view distance and better lighting, and whether the voxel renderer could be Ember. The voxel shader cart holds 60 fps at 160x144 with view distance 34 on the ANS13 (round 3 on the device: 61 fps, draw 6.3 ms, present 9.6 ms; compile 827 ms once, then cached). Cairnlight moves its picture to a `@shader` (`docs/planning/plan_GPU_SHADERS.md` stage 5); the CPU renderer stays as the fallback. Done when Cairnlight plays on the shader at 60 fps on the handheld with sun, shadows, lamps and water, and the CPU path still draws the same world where no GPU exists.
 - **Cairnlight, the full game.** The block game is a playable slice (CAIRNLIGHT, one WARMTH meter, a large finite island with an ending): saving, physics, light and both sticks are built (stage A, on the spec branch), the first night is stage B. The user asked for what an ordinary block game has and this one lacks: chunking, saving, breaking, optimizations, mobs, building and physics, and sprinting on the stick click. Done when the whole list is in, saved worlds survive a restart, and it runs at 60 fps on the handheld. When it merges, the `vox_*` natives need `native_is_overridable` entries or new numbers.
 - **Developer note (audio).** `docs/VST3_PLUGIN_GUIDE.md` now says that `CodeGenCtx::audio.inline_samples` skips `ScopedContextGuard`, so scripts written by a user must be compiled with `EmberModule::untrusted`.
+
+## Ember Pocket: Cairnlight on the GPU, the Game (2026-12-23, branch `feat/cairnlight-gpu`)
+
+The player's wish: "a bit more view distance and better lighting". Cairnlight (`console/carts/cairnlight/gpu.ember`) draws its world with two Ember shaders, `sky` and `land`, over the console's block world when the console has a graphics chip (`gpu() > 0`); the CPU renderer (`vox_draw`, 160 x 72, 16 to 24 blocks) stays for everything else, with the same rules and saves.
+
+1. **View.** NEAR / FAR / FARTHEST = 24 / 40 / 56 blocks (default FAR 40); the fog begins at 64 percent and goes into the sky's own colour; creatures and cold do not depend on it. Creatures beyond the view are not drawn.
+2. **Light.** Corner shade and smooth light, the sun with real shadows that move through the day (rises mid-dawn, sets mid-dusk), warm lamp light from the world's own light with a 3 percent flicker, a carried lantern, water ripples, glints and sky at low angles, caves dark but readable, dusk and dawn glow, clouds, stars, a moon, the great flame's haze. Only blocks with a glow flag shine in the bloom. Setting LIGHT: FULL / PLAIN (no shadow ray, no corner shade, no clouds).
+3. **Loading.** One pixel of the loading picture is drawn by each shader so the host builds them behind it, and the title waits until `gpu() != 2`.
+4. **Cost.** A tick of the game: 355,000 units and 1.15 ms before (`vox_draw`), 248,000 units and 0.2 to 0.45 ms after (x64 host, rough). The ANS13 decides the frame time: `romi_work/block_game/gpu_device/RUN.sh`.
+5. **Engine fix.** `return -1` in a shader was not seen as leaving the pixel, so a full-screen shader over another dropped the one under it; fixed in `shader_glsl.cpp`, tested in `shader_core_test`.
+6. **Tests.** `cairnlight_test`, `cairnlight_survive_test` and `cairnlight_wide_test` run on both renderers (`GPU_PATH=1` takes the shader code path in every tick; headless modules work no pixels). Pictures: `romi_work/block_game/gpu_pictures/sheet.png`.
+7. **Not done.** Handheld timings, a mirrored land in the water, lamp shadows, a moon that lights the land.
