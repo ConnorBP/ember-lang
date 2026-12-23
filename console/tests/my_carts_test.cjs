@@ -74,7 +74,7 @@ test('hostile registry entries are dropped or cleaned', () => {
   const f = fresh();
   f.m.set(NS + 'mycarts', JSON.stringify({ v: 1, carts: [{ id: 'hello', title: 'x' }, { id: 'my_ok', title: ' <b>t</b> ', from: 'zzz', at: 'x' }, { id: 'my_ok', title: 'dup' }, { id: 'my_a:b', title: 'colon' }, null, 5] }));
   const l = f.mc.list().carts;
-  eq(l.map((c) => [c.id, c.title, c.from, c.at]), [['my_ok', '<b>t</b>', 'new', 0]], 'only one clean entry');
+  eq(l.map((c) => [c.id, c.title, c.from, c.at]), [['my_ok', '<b>t</b>', 'import', 0]], 'only one clean entry');
 });
 test('the files are written before the entry, and the entry goes before the files', () => {
   const f = fresh();

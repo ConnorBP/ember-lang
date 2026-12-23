@@ -34,6 +34,9 @@ function carts() {
     const f = path.join(md, d, 'cart.ember');
     if (fs.existsSync(f)) out.push({ name: 'market_' + d, src: fs.readFileSync(f), kind: 'market' });
   }
+  // the shader examples and the voxel cart: a cart with @shader functions, whose picture is resolved on the CPU through the cart's own back end
+  const ed = path.join(root, 'console/examples');
+  for (const d of ['', 'shaders']) if (fs.existsSync(path.join(ed, d))) for (const f of fs.readdirSync(path.join(ed, d)).sort()) if (f.endsWith('.ember')) out.push({ name: 'example_' + (d ? d + '_' : '') + f.slice(0, -6), src: fs.readFileSync(path.join(ed, d, f)), kind: 'example' });
   if (draftsDir && fs.existsSync(draftsDir)) for (const f of fs.readdirSync(draftsDir).sort()) if (f.endsWith('.ember')) out.push({ name: 'draft_' + f.slice(0, -6), src: fs.readFileSync(path.join(draftsDir, f)), kind: 'draft' });
   // what no cart does: a recursive function. The compiled back end refuses a recursive cart (it stays on the interpreter) until a
   // measured stack rule exists; these must run on the interpreter, deep and wide, where the compiled code trapped.
@@ -157,7 +160,8 @@ const LIMITS = {
     let base = null;
     for (const [lname, lim] of Object.entries(LIMITS)) {
       if (quick && !['default', 'b1500', 'd3'].includes(lname)) continue;
-      const n = lname === 'default' ? nTicks : nLow;
+      if (c.kind === 'example' && lname !== 'default') continue;   // a shader cart resolves 23,040 pixels a tick on the CPU: one limit, few ticks
+      const n = c.kind === 'example' ? (quick ? 6 : 24) : lname === 'default' ? nTicks : nLow;
       fresh(A, 1, lim); const rcA = load(A, c.src, 1); const ra = run(A, n);
       fresh(B, 0, lim); const rcB = load(B, c.src, 1); const st = B._ec_wasm_step(-1); const rb = run(B, n, null, 0, () => { B._ec_wasm_step(-1); });
       if (lname === 'default') {
