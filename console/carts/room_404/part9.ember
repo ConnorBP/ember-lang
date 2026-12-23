@@ -57,6 +57,7 @@ fn draw_prop_item(item: Room404::DrawItem) {
             light(-1);
             // Draw Nora grounded onto shadow
             spr(spr_id, sx - 6, sy - 19 + bob - step_in, flip);
+            g_nora_spr[0] = spr_id; g_nora_spr[1] = sx - 6; g_nora_spr[2] = sy - 19 + bob - step_in; g_nora_spr[3] = flip;
             // Crisp scarf knot glint
             light(95);
             pset(sx + (g_facing == 0 ? 1 : -1), sy - 11 + bob - step_in, C_EMBER);
@@ -398,15 +399,27 @@ fn render_sorted_props(items: Room404::DrawItem[], count: i64) {
     while (i < count) {
         let key: Room404::DrawItem = items[i];
         let mut j: i64 = i - 1;
-        while (j >= 0 && items[j].z > key.z) {
+        while (j >= 0 && (items[j].z > key.z || (items[j].z == key.z && items[j].kind == 0))) {   // at the same depth Nora stands in front
             items[j + 1] = items[j];
             j -= 1;
         }
         items[j + 1] = key;
         i += 1;
     }
+    // Furniture is as tall as Nora: when it covers her face or her scarf, she shines through it, so that one always sees where she is
+    let mut face: i64 = 0;
+    let mut scarf: i64 = 0;
     for (let mut k: i64 = 0; k < count; k += 1) {
         draw_prop_item(items[k]);
+        if (items[k].kind == 0) {
+            face = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6);
+            scarf = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9);
+        }
+    }
+    if (g_scene == 1 && (pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6) != face || pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9) != scarf)) {
+        light(60);
+        spr(g_nora_spr[0], g_nora_spr[1], g_nora_spr[2], g_nora_spr[3]);
+        light(-1);
     }
 }
 

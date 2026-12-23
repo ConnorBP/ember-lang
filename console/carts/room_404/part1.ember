@@ -361,6 +361,7 @@ global g_party_visited: bool = false;
 global g_party_softened: bool = false;
 global g_clock_seen: bool = false;
 global g_pipe_seen: bool = false;
+global g_nora_spr: i64[4];        // how she was drawn this frame: sprite, x, y, flip
 global g_debt_total: i64 = 0;
 global g_door404_open: bool = false;
 global g_ending: i64 = 0;

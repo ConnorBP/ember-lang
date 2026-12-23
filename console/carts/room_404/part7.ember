@@ -131,6 +131,9 @@ fn update_tick() {
                     _ => {
                         g_scene = 0;
                         g_title_sel = 0;
+                        g_shutdown = false;
+                        g_shutdown_t = 0;
+                        load_palette();
                         g_music_state = -1;
                         update_music();
                         sfx_ui();

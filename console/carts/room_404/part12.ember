@@ -355,7 +355,7 @@ fn draw_ending_screen() {
     if ((g_stamps & 1) != 0) { spr(SPR_STAMP_MOTH, 68, 114, 0); }
     if ((g_stamps & 2) != 0) { spr(SPR_STAMP_BOOK, 82, 114, 0); }
     cursor(102, 116);
-    text("RUN "); num(load(SAVE_COUNT));
+    text("RUN "); num(clamp_i64(load(SAVE_COUNT), 0, 9999));
     if (g_calm) { color(C_MOTH); cursor(134, 116); text("C"); }
 
     color(C_FOG);
@@ -431,14 +431,12 @@ fn tick() {
 
     // Crisp un-dithered UI layer under full light(100)
     draw_hud();
-    draw_world_badges();
-
     // Alter Ego whisper bubble (drawn AFTER shade so grounding halo never dithers it!)
     if (g_ego_msg_t > 0 && g_scene == 1 && g_room != 0 && g_room != 5) {
         light(100);
         let ept: Room404::ScreenPt = project_pt(g_ego_x / 16, g_ego_z / 16);
         let bx: i64 = clamp_i64(ept.sx - 28, 4, 96);
-        let by: i64 = max_i64(16, ept.sy - 30);
+        let by: i64 = max_i64(16, ept.sy - 43);   // above the [A] prompt
         color(C_INK);
         rect(bx, by, 56, 9);
         color(C_DRIFT);
@@ -453,6 +451,7 @@ fn tick() {
         }
         light(-1);
     }
+    draw_world_badges();
 
     match (g_scene) {
         2 => { draw_dialog_box(); },

@@ -329,6 +329,9 @@ fn project_pt(wx: i64, wz: i64) -> Room404::ScreenPt {
     return Room404::ScreenPt { sx: sx, sy: sy };
 }
 
+// 404 can be entered: its latch is up, or a polite smile or a shutdown leads there
+fn door404_ready() -> bool { return g_door404_open || g_pipe_seen || g_party_masked_wins >= 1 || g_shutdown; }
+
 fn check_door404_unlock() {
     if (g_pipe_seen || g_clues.len >= 3 || (g_halv_revealed && g_clues.len >= 2)) {   // the answered pipe lifts the latch on its own, as its text says
         g_door404_open = true;

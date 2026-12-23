@@ -397,6 +397,7 @@ global g_party_visited: bool = false;
 global g_party_softened: bool = false;
 global g_clock_seen: bool = false;
 global g_pipe_seen: bool = false;
+global g_nora_spr: i64[4];        // how she was drawn this frame: sprite, x, y, flip
 global g_debt_total: i64 = 0;
 global g_door404_open: bool = false;
 global g_ending: i64 = 0;
@@ -1516,6 +1517,9 @@ fn project_pt(wx: i64, wz: i64) -> Room404::ScreenPt {
     return Room404::ScreenPt { sx: sx, sy: sy };
 }
 
+// 404 can be entered: its latch is up, or a polite smile or a shutdown leads there
+fn door404_ready() -> bool { return g_door404_open || g_pipe_seen || g_party_masked_wins >= 1 || g_shutdown; }
+
 fn check_door404_unlock() {
     if (g_pipe_seen || g_clues.len >= 3 || (g_halv_revealed && g_clues.len >= 2)) {   // the answered pipe lifts the latch on its own, as its text says
         g_door404_open = true;
@@ -1895,7 +1899,7 @@ fn do_interact(pid: i64) {
         12 => { queue_room_swap(2, 128, 26); }, // -> 402
         13 => { queue_room_swap(3, 128, 26); }, // -> 403
         14 => {
-            if (g_door404_open || g_pipe_seen || g_party_masked_wins >= 1 || g_shutdown) {
+            if (door404_ready()) {
                 queue_room_swap(5, 80, 74);     // -> 404 Walkable Landing!
             } else {
                 open_dialog(10, 0, 0);          // Locked hum
@@ -2511,6 +2515,9 @@ fn update_tick() {
                     _ => {
                         g_scene = 0;
                         g_title_sel = 0;
+                        g_shutdown = false;
+                        g_shutdown_t = 0;
+                        load_palette();
                         g_music_state = -1;
                         update_music();
                         sfx_ui();
@@ -3047,6 +3054,24 @@ fn draw_actor_shadow(sx: i64, sy: i64, rx: i64) {
     rect(sx - rx + 1, sy - 2, (rx - 1) * 2, 1);
 }
 
+
+// The next step, always at the bottom while walking (the owner's rule: it must be clear what is next)
+fn draw_next_line() {
+    if (g_scene != 1 || (g_room == 1 && g_debt_whisper_t > 0)) { return; }
+    if (!g_ground_hint_retired && (g_load >= 35 || g_shutdown)) { return; }   // the [HOLD B] badge says it
+    light(100);
+    color(C_AMBER);
+    cursor(4, 132);
+    text("NEXT ");
+    color(C_MIST);
+    if (g_shutdown) { text("Hold B to breathe, or rest in 401."); }
+    else if (g_room == 5) { text("Talk to the one by the window."); }
+    else if (door404_ready()) { text("Door 404 is open. Go in."); }
+    else if (g_room == 0) { text("A knock at night. Ask on floor 4."); }
+    else if (!g_halv_revealed) { text("Ask 402 plainly about door 404."); }
+    else { text("The knock comes from 405."); }
+    light(-1);
+}
 // --- end import: part8.ember ---
 // --- begin import: part9.ember ---
 fn draw_prop_item(item: Room404::DrawItem) {
@@ -3108,6 +3133,7 @@ fn draw_prop_item(item: Room404::DrawItem) {
             light(-1);
             // Draw Nora grounded onto shadow
             spr(spr_id, sx - 6, sy - 19 + bob - step_in, flip);
+            g_nora_spr[0] = spr_id; g_nora_spr[1] = sx - 6; g_nora_spr[2] = sy - 19 + bob - step_in; g_nora_spr[3] = flip;
             // Crisp scarf knot glint
             light(95);
             pset(sx + (g_facing == 0 ? 1 : -1), sy - 11 + bob - step_in, C_EMBER);
@@ -3449,15 +3475,27 @@ fn render_sorted_props(items: Room404::DrawItem[], count: i64) {
     while (i < count) {
         let key: Room404::DrawItem = items[i];
         let mut j: i64 = i - 1;
-        while (j >= 0 && items[j].z > key.z) {
+        while (j >= 0 && (items[j].z > key.z || (items[j].z == key.z && items[j].kind == 0))) {   // at the same depth Nora stands in front
             items[j + 1] = items[j];
             j -= 1;
         }
         items[j + 1] = key;
         i += 1;
     }
+    // Furniture is as tall as Nora: when it covers her face or her scarf, she shines through it, so that one always sees where she is
+    let mut face: i64 = 0;
+    let mut scarf: i64 = 0;
     for (let mut k: i64 = 0; k < count; k += 1) {
         draw_prop_item(items[k]);
+        if (items[k].kind == 0) {
+            face = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6);
+            scarf = pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9);
+        }
+    }
+    if (g_scene == 1 && (pget(g_nora_spr[1] + 6, g_nora_spr[2] + 6) != face || pget(g_nora_spr[1] + 6, g_nora_spr[2] + 9) != scarf)) {
+        light(60);
+        spr(g_nora_spr[0], g_nora_spr[1], g_nora_spr[2], g_nora_spr[3]);
+        light(-1);
     }
 }
 
@@ -3859,7 +3897,7 @@ fn draw_room_scene() {
     // Floating crisp status popups (tight pill background!)
     light(100);
     for (p in g_popups) {
-        let py: i64 = max_i64(16, p.y);
+        let py: i64 = max_i64(16, p.y - 24);   // above the [A] prompt
         let pw: i64 = (p.kind == 0) ? 24 : ((p.kind == 3 || p.kind == 4 || p.kind == 7) ? 30 : 34);
         let px: i64 = clamp_i64(p.x - pw / 2, 4, 156 - pw);
         color(C_INK);
@@ -3929,7 +3967,7 @@ fn draw_world_badges() {
     }
 
     // Retiring [HOLD B] badge (appears ONLY when Load >= 35 or Shutdown, retires forever once grounded!)
-    if (g_scene == 1 && !g_grounding && !g_ground_hint_retired && (g_load >= 35 || g_shutdown)) {
+    if (g_scene == 1 && !g_grounding && !g_ground_hint_retired && (g_load >= 35 || g_shutdown) && !(g_room == 1 && g_debt_whisper_t > 0)) {
         let blink_on: bool = g_calm || ((g_ticks / 20) & 1) == 0;
         color(C_INK);
         rect(4, 129, 48, 11);
@@ -3955,6 +3993,7 @@ fn draw_world_badges() {
         }
     }
     light(-1);
+    draw_next_line();
 }
 
 // ----------------------------------------------------------------------------
@@ -4098,7 +4137,7 @@ fn draw_dialog_box() {
         },
         2 => {
             if (p == 0) { text("Night 4. Every face\nblurs flat and grey."); }
-            else { text("D-pad: Walk X/Z depth.\nSEL: Notebook. B: Calm."); }
+            else { text("SELECT: my notebook.\nHold B: breathe calmly."); }
         },
         4 => {
             if (p == 0) { text("Oh, hello. Quite a storm\nwe're having, isn't it?"); }
@@ -4177,7 +4216,10 @@ fn draw_dialog_box() {
         25 => { text("Yeah... nice weather.\n(Both of us tire fast.)"); },
         26 => { text("Cool glass feels safe.\nRest now, or keep on?"); },
         27 => {
-            if (get_hall_stage() >= 2) {
+            if (g_pipe_seen) {
+                if (p == 0) { text("One soft ring. A hush:\nYou answered the pipe."); }
+                else { text("404 is open now. Come\nwhen you are ready."); }
+            } else if (get_hall_stage() >= 2) {
                 if (p == 0) { text("One soft ring. Static.\nThen a familiar hush:"); }
                 else { text("Check the pipe in 405.\nIt's waiting for 4-0-4."); }
             } else {
@@ -4694,7 +4736,7 @@ fn draw_ending_screen() {
     if ((g_stamps & 1) != 0) { spr(SPR_STAMP_MOTH, 68, 114, 0); }
     if ((g_stamps & 2) != 0) { spr(SPR_STAMP_BOOK, 82, 114, 0); }
     cursor(102, 116);
-    text("RUN "); num(load(SAVE_COUNT));
+    text("RUN "); num(clamp_i64(load(SAVE_COUNT), 0, 9999));
     if (g_calm) { color(C_MOTH); cursor(134, 116); text("C"); }
 
     color(C_FOG);
@@ -4770,14 +4812,12 @@ fn tick() {
 
     // Crisp un-dithered UI layer under full light(100)
     draw_hud();
-    draw_world_badges();
-
     // Alter Ego whisper bubble (drawn AFTER shade so grounding halo never dithers it!)
     if (g_ego_msg_t > 0 && g_scene == 1 && g_room != 0 && g_room != 5) {
         light(100);
         let ept: Room404::ScreenPt = project_pt(g_ego_x / 16, g_ego_z / 16);
         let bx: i64 = clamp_i64(ept.sx - 28, 4, 96);
-        let by: i64 = max_i64(16, ept.sy - 30);
+        let by: i64 = max_i64(16, ept.sy - 43);   // above the [A] prompt
         color(C_INK);
         rect(bx, by, 56, 9);
         color(C_DRIFT);
@@ -4792,6 +4832,7 @@ fn tick() {
         }
         light(-1);
     }
+    draw_world_badges();
 
     match (g_scene) {
         2 => { draw_dialog_box(); },

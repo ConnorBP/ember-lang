@@ -241,3 +241,21 @@ fn draw_actor_shadow(sx: i64, sy: i64, rx: i64) {
     rect(sx - rx + 1, sy - 2, (rx - 1) * 2, 1);
 }
 
+
+// The next step, always at the bottom while walking (the owner's rule: it must be clear what is next)
+fn draw_next_line() {
+    if (g_scene != 1 || (g_room == 1 && g_debt_whisper_t > 0)) { return; }
+    if (!g_ground_hint_retired && (g_load >= 35 || g_shutdown)) { return; }   // the [HOLD B] badge says it
+    light(100);
+    color(C_AMBER);
+    cursor(4, 132);
+    text("NEXT ");
+    color(C_MIST);
+    if (g_shutdown) { text("Hold B to breathe, or rest in 401."); }
+    else if (g_room == 5) { text("Talk to the one by the window."); }
+    else if (door404_ready()) { text("Door 404 is open. Go in."); }
+    else if (g_room == 0) { text("A knock at night. Ask on floor 4."); }
+    else if (!g_halv_revealed) { text("Ask 402 plainly about door 404."); }
+    else { text("The knock comes from 405."); }
+    light(-1);
+}

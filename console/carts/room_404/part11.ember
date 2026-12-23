@@ -44,7 +44,7 @@ fn draw_world_badges() {
     }
 
     // Retiring [HOLD B] badge (appears ONLY when Load >= 35 or Shutdown, retires forever once grounded!)
-    if (g_scene == 1 && !g_grounding && !g_ground_hint_retired && (g_load >= 35 || g_shutdown)) {
+    if (g_scene == 1 && !g_grounding && !g_ground_hint_retired && (g_load >= 35 || g_shutdown) && !(g_room == 1 && g_debt_whisper_t > 0)) {
         let blink_on: bool = g_calm || ((g_ticks / 20) & 1) == 0;
         color(C_INK);
         rect(4, 129, 48, 11);
@@ -70,6 +70,7 @@ fn draw_world_badges() {
         }
     }
     light(-1);
+    draw_next_line();
 }
 
 // ----------------------------------------------------------------------------
@@ -213,7 +214,7 @@ fn draw_dialog_box() {
         },
         2 => {
             if (p == 0) { text("Night 4. Every face\nblurs flat and grey."); }
-            else { text("D-pad: Walk X/Z depth.\nSEL: Notebook. B: Calm."); }
+            else { text("SELECT: my notebook.\nHold B: breathe calmly."); }
         },
         4 => {
             if (p == 0) { text("Oh, hello. Quite a storm\nwe're having, isn't it?"); }
@@ -292,7 +293,10 @@ fn draw_dialog_box() {
         25 => { text("Yeah... nice weather.\n(Both of us tire fast.)"); },
         26 => { text("Cool glass feels safe.\nRest now, or keep on?"); },
         27 => {
-            if (get_hall_stage() >= 2) {
+            if (g_pipe_seen) {
+                if (p == 0) { text("One soft ring. A hush:\nYou answered the pipe."); }
+                else { text("404 is open now. Come\nwhen you are ready."); }
+            } else if (get_hall_stage() >= 2) {
                 if (p == 0) { text("One soft ring. Static.\nThen a familiar hush:"); }
                 else { text("Check the pipe in 405.\nIt's waiting for 4-0-4."); }
             } else {

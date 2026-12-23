@@ -394,7 +394,7 @@ fn draw_room_scene() {
     // Floating crisp status popups (tight pill background!)
     light(100);
     for (p in g_popups) {
-        let py: i64 = max_i64(16, p.y);
+        let py: i64 = max_i64(16, p.y - 24);   // above the [A] prompt
         let pw: i64 = (p.kind == 0) ? 24 : ((p.kind == 3 || p.kind == 4 || p.kind == 7) ? 30 : 34);
         let px: i64 = clamp_i64(p.x - pw / 2, 4, 156 - pw);
         color(C_INK);
