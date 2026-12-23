@@ -150,21 +150,21 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=f4fcc4ed [homefire]=e56361d9 [sunward]=f55ac0ac [tidewatch]=21a883bd [updraft]=935a74c6
-                    [warmlings]=4a6d1f56 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=afd36af4 [spire_flight]=b75c3cce [steamworks]=ae1a00f3)
+declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=f4fcc4ed [homefire]=e56361d9 [sunward]=d5d7c51c [tidewatch]=51e5a2c3 [updraft]=160bc352
+                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=afd36af4 [spire_flight]=a610ff3f [steamworks]=7d37c228)
 specs=(
  "cairnlight|10:2,11:0,16:16,17:0"
  "glasskey_hall|10:8,11:0,14:2,15:0,20:16,21:0"
  "homefire|10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0"
- "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
- "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,28:16,29:0"
- "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0"
- "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
+ "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,28:16,29:0"
+ "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0"
+ "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0"
+ "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,34:2,35:0,40:16,41:0"
  "cinder_run|10:2,11:0,14:2,15:0,20:16,21:0"
  "lantern_wall|10:8,11:0,14:8,15:0,18:2,19:0,24:16,25:0"
  "ember_pinball|10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
- "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0"
- "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0")
+ "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0"
+ "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0")
 for sp in "${specs[@]}"; do
     cart="${sp%%|*}"; inp="${sp#*|}"
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks 55 --input "$inp")"

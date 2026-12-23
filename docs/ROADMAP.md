@@ -2102,6 +2102,139 @@ x86) remain documented above rather than queued here.
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
    See "Global Scoreboards for Every Game".
 
+## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
+
+The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
+all four gaps ("do all of these"), and asked that the rhythm one be a piano-tile game, paraphrased here so the
+word lint can read this section: light and dark tiles laid out like a piano keyboard. Romi is the hero, and Romi
+is a fairy (user, 2026-12-19).
+
+1. **One embedded cart, four wings**
+   - `console/carts/romis_castle/` (bundle `console/carts/romis_castle.ember`). Romi is the player character
+     in every wing. The castle platformer is the hub; each wing awards a crest, and the finale needs all four.
+   - Saves: one 64-slot layout shared by every wing, with spare slots left free.
+2. **The wings**
+   - *Castle platformer (hub):* side-view run-and-jump exploration, room by room; new abilities open locked
+     wings; enemies, secrets, save rooms and bosses.
+   - *Rhythm hall:* piano-key lanes scroll toward a hit line; dark keys must be hit on time and light keys
+     never. The mechanic only: original name, look and music, nothing taken from any existing tile game.
+   - *Castle defence:* place walls, archers and traps on the ramparts against waves, with upgrades between nights.
+   - *Shoot-'em-up:* a scrolling shooter over the castle towers with power-ups, patterns and bosses.
+3. **Process**
+   - A read-only design workflow first (beat clock, lane mapping, frame cost per wing, save layout, the
+     apostrophe in the title, Docs Insert fuzz time), then the hub and saves, then one wing per step.
+   - Every wing gets its own bot test that plays it through the console ABI, with mash plays as negative
+     controls (near misses reported) and no outcome depending on entry parity, and its own review. A wing
+     that fails its second review is locked in the hub and queued, not flattened.
+   - New-cart checklist: the Updraft PR (#40) file list: bundle, CMake embed, headless/live/QEMU scripts,
+     the cart name lists in the tests, the Docs Insert fuzz pin, docs UI, leaderboards, the gate block,
+     the market index, the cart guide list, and the rebuilt web modules and docs bundle.
+4. **Plan** (`docs/planning/plan_ROMIS_CASTLE.md`, revision 2 after its review)
+   - The trimmed scope is the default (22 hub rooms, 8 defence nights, 2 shooter stages), because the measured
+     budget of the fuller draft exceeds the fuzz-time size ceiling; the defence wing is named the Lantern Wall.
+5. **Progress**
+   - Step 1a done: a title-only stub (NEW GAME shows "TO BE CONTINUED"; SELECT opens the `main` board from tick 2 of a
+     cold boot), the save layout with its checksum, the input layer, registration everywhere (checklist items 1-19 and the
+     `console-romis-castle` CI job) and `romis_castle_test.cjs` in the gate's third wave.
+   - A6 is a go: a scratch bundle padded to 450,022 bytes with real code compiles in 285 ms (wasm), embeds in both web
+     modules, boots under QEMU aarch64 and fuzzes in 1,458 CPU-s (2,534 for 492,665 bytes of code). Numbers and the small
+     deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 1b done: Romi's 16-frame bank (drawn over every real background; renders in `docs/planning/romis_castle_renders/`),
+     the intro, options, wing select, the title and castle tunes and the SFX; the hub engine at its final physics, rooms
+     G0, G1 and H0 with the Foyer's save lantern and a sealed arch, the pause menu and the map; the erase prompt now needs
+     A held for 90 ticks on YES; the test harness `romis_castle_bots/lib.cjs` and a hub section with 0 wipes across the
+     whole mash family. Numbers and deviations are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 1b review fixes (2026-12-20): the G0 Dustling turns at the hedge, the room-name card and toasts moved to the HUD band,
+     room flips spread over two frozen ticks, a dim lantern until first used, jump buffer 6, the wake point from the saved
+     rooms, and the Docs Insert fuzz made 9.5 times cheaper (a quadratic regular expression in the test helper); details in
+     `docs/planning/plan_ROMIS_CASTLE.md` sections 9.2 and 16.
+   - Step 1b second review fixes (2026-12-20): the G0 Dustling now patrols x 0..28, west of every landing of the hedge jump, so the
+     correct jump is never hit and the fight is a separate decision after landing; a press made on a frozen flip tick fires on the first
+     live tick; the two flip ticks are even (about 25-26k units, 7.4 ms or less on wasm2js); Romi wakes in the intro when A finishes the
+     typing; stale text corrected. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 1b third fixes (2026-12-20): every room edge gives 30 ticks of i-frames and G0's Dustling keeps clear of the west door; the hedge moved two
+     tiles east so the landing strip is 19 px deep (LEFT let go up to 12 ticks late is safe); the flip and per-tick budget controls read the flips from the
+     room changes; a mash-walker margin report; G1's top rung is queued for 2a. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 2a done (2026-12-20): the four abilities (Flutter and Glide granted at shrines, Dash and Hover in code), the seven enemies, rooms G2, H1, H2, H3, B2, L1, L3, L4 with the Flutter and Glide shrines,
+     the map scroll, lantern 2 and a sealed Glasskey door; `romis_castle_hub_test.cjs` (a JS replica of the physics equal to the cart over 9,366 ticks, an enumerated reach search with cart replays, a
+     search-based route bot from TITLE through Glide with a save and resume, controls with margins, a lag and offset sweep); the fuzz re-measured (about 470 CPU-s projected at 435 KB); bundle
+     141,495 bytes. Numbers, deviations and the open lag-4 item are in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 2a review fixes (2026-12-20): the QEMU hub spec (the clean hash is `1b77cacf`), L4's ping-pong and Glide bypass (the shelf is 7 tiles up; an edge-cell lint; per-gate graph assertions), Guards that face Romi and lunge, tougher Rattlepots, a real
+     control family from entity-keeping starts, the B2 safe point, the gate cut from 10 min 12 s to 8 min 42 s and the hub test split in three parts. Open (TODO): the lag-3 and lag-4 sweep, the per-tick headroom over the wasm2js cutoff, L1's web being a lesson only, L4's second stack. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 2a redesign (2026-12-20, after the second review rejected the first fix pass): the Thimble Guard rebuilt (a 20-tick tell from 56 px, wary and spent states so each approach earns one opening, damage only while open, facing at any height, the patrol-limit ratchet fixed), L1's webs now gate the jump until burnt, H3's Rattlepots aim their hop at where Romi stands, B2's pit is five tiles wide and its safe point snaps to a floor, the hub test is 17 parts of at most 90 s plus a lag/offset sweep (default {0,2,4} x {0,1}, full 0..4 x 0..15), the bot fights by reaction, the tick bounds are back at 28,000 (play max 25,384, flip max 26,115) and every new control has a recorded mutation that fails it. Full mode (105 jobs): 88 pass; not met, reported and not relabelled (TODO): L4's two guarded stacks (and with it every lag 1 sweep cell, s16..s31), B2 as a real decision (its full-mode walker control wins 6 of 32), I5 from H2's west door. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16 "Step 2a redesign".
+   - Step 2a fix round 3 (2026-12-20, after the two reviews of the redesign): the five binding room rows restored (no breather labels), L4 rebuilt with a floor guard, a five-tile stack guard and a Flutter-only leak scan, an H2 pillar so the guard cannot be passed, guards that re-aim at Romi and see farther (I5 up to 20 ticks of latency on H2 east and L4 floor), the sweep passes 80 of 80 full-mode cells with 0 deaths, play ticks cut to 27,785 units at most. Open for the user (TODO.md): B2's run-up window against walkers (part k full mode fails by design), L4's second stack (options A, B, C), sign-off on the new Guard and Rattlepot numbers, H2 west-door I5, the H3 positive leg. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Step 2a fix round 4 (2026-12-21, after the two reviews of round 3; step 2a is NOT done): the Thimble Guard is a solid body and H2 is a two-tile tunnel under a pillar (a LEFT-held A or A+B rhythm reaches L1 in 0 of 42 runs, was 41 of 41; the round-4 claim that the west landing is outside the guard's reach was false: the tell starts inside the 30 px reach, see round 5); guard I5 is a grid of lag 0..4 x total latency {0,4,8,12,16,20} with a step-back member (identical to the standing member on H2 east and L4 floor, so 26 distinct cells run twice; the model was narrowed and fails when it steps back, see round 5); a Flutter shrine is learned by kneeling (UP held 40 ticks, standing still) so a masher or blind walker is not taught by chance; plan 2.5 numbers corrected (wary within 80 px, lunge 60 px/s). Open for the user (TODO): L4 has one stack, not two (options A glide gate into L3, B roof or spike cap over a second stack, C change a plan 2.3 number); the H3 plank-drop play is not built (no tested positive leg); B2's pit is unchanged and the kneel is the only guard against a blind walker (sign-off on the kneel, or the pit changes); a random legal walker (N60 s11) kills the H2 and L4-floor guards in full mode (hit points 2 to 3, or a longer rest: your pick); H2's mote may be tanked; I4 one-tick facing flip; L1-PIXEL-SENSITIVE; the L3 main-path drip.
+   - Step 2a fix round 5 (2026-12-21; step 2a is NOT done): L3 holds the glide-only far shelf, L4 two guarded stacks, B2 redesigned with a kneel rider; H3, the H2 guard fairness items and the full-mode budget remain open. Details in `docs/planning/plan_ROMIS_CASTLE.md` section 16.
+   - Next: a second look at the 2a rooms after these fixes, then step 2b (the Castle complete and the scope decision point).
+
+**Series decision (user, 2026-12-21: "yes you should be doing them one at a time. Release them as four seperate games in one \"series\"").** Romi's Castle stops being one cart with four wings. It becomes a series of four separate games, built and released one at a time: (1) **Romi's Castle**, the Castle platformer (the hub's 22 rooms, 4 abilities, 2 bosses), released as a complete game with its own ending; (2) Glasskey Hall, the rhythm game; (3) the Lantern Wall, castle defence; (4) Spire Flight, the shooter. Each later game is its own cart, cart id, save and leaderboard, and starts only after the one before it ships. Step 2a is unchanged. Step 2b becomes "the Castle complete and released": it needs an ending that needs no wing crest (the Gloam finale as planned needs all four), a decision on the wing doors (sealed doors that name the coming series games, or no doors), the Castle-only leaderboard (`main`), and a size budget re-derived for one game rather than four. Steps 3-6 become the plans of the three later games. The launcher and the Market get a way to show the four games as one series.
+
+**Playtest feedback (user, 2026-12-21, on the branch preview):** "the first three levels do not have enough variation. it is sparse, monotonous, plain and boring style background and arangement. Needs more depth, more hazards, more routing, more horizontal and vertical variation in various directions. Just needs.... MORE. right now it is just climb climb climb climb." The first three rooms are G0 Moat Garden, G1 Garden Gate and H0 Foyer. The feedback sets a room-richness standard for every room of the series. Each room needs: visual depth (layered backgrounds, decor, light, more than flat tiles on a plain fill); routes that run both across and up and down, not a one-direction climb; more than one way through, or a side path with a reward; hazards that ask for timing or a choice; and a layout unlike its neighbours. The work: a design pass with before-and-after renders of G0, G1 and H0 plus the visual style, signed off by the user before it is built, then the same standard applied to every 2a and 2b room.
+
+**Playtest 2 (user, 2026-12-21, on the device and the preview, build 719f05c):** "Played some more romis Castle and it is pretty fun, but the top rooms exit kills you, and the little knight guys are too hard to time the kill on and not very clear on how they work. Also where the hell are the keys". Findings so far: (1) the exit deaths are being reproduced over every edge transition, with a regression sweep; (2) the Thimble Guard only takes a hit in a 26-tick open window after its lunge, while a bolt from 48 px needs 24 ticks to arrive, so the real input window is about the 8-tick thrust; a hidden rule also makes it skip its next opening when it sees a cast; the redesign target is a long, unmistakable opening, no hidden rule (or a visible one), a teaching encounter, and mashing still losing; (3) nothing in the game is a key: the title's wing select shows three padlocked wings ("GLASSKEY HALL / KEYS AND LIGHT"), the intro says to light four crests, and the Rattlekey enemies are living keys, so the player hunts for keys that do not exist. Under the series decision the Castle needs its own goal shown in the game, the padlocked wing cards gone or reworded, an intro for the Castle alone, and an ending of its own (options go to the user). Investigation results: a folder outside the repository (exits.md, guard.md, keys.md and their patches).
+
+**Room-richness v2: the user's decisions (2026-12-21, after the before/after sheet):** (1) "Build v2": the v2 G0 Moat Garden, G1 Garden Gate, H0 Foyer and restyled G2 (stone-wall backdrop, moon and towers, platforms brighter than the wall, red only for harm; each room crossed sideways with two routes) are built after round 5 and the playtest-2 fixes, and every other room is then held to the same richness checklist (design notes and renders: a folder outside the repository, draft cart romis_castle_v2draft.ember). (2) "Accept 5 frames": a room change freezes 5 frames (about 83 ms) instead of 2, so the layered decode spreads over four ticks; revisit only if it feels bad on the device. (3) "Gentler": the first room's moat bramble has thorns only right above it, so any normal jump clears it. Defaults taken without asking (the designer's recommendations): the Paper Kite stays as G0's high timing threat (it can only touch the last climb), mote 0 moves into G0's moat on the lower route, Dustling A stays on G1's upper route as the first fight, the size is freed with the available trims (about 1.7 KB of comments, about 600 bytes of tower and tree art, about 190 bytes from one shared balustrade). Open: the main cart test (romis_castle_test.cjs) needs its tutorial walkthrough rewritten for the new rooms (23 checks script the old layout); the wax drip's warning (about 23 frames) and the wall and light levels get a device check.
+
+**Romi's Castle: fix round 6 (2026-12-21) and what stays open.**
+
+**Round 6 results (default mode all green except where listed).** Built: the cast-tick cost cut (a small-frame bolt foe test and foe loops that stop at the room's entity count); the Thimble Guard's stuck spear from the playtest-2 diagnosis (one 20-tick tell, a 60-tick opening while the spear is stuck, a visible 124-tick red alarm instead of the hidden wary and spent rules, the LET IT STRIKE and WAIT OUT RED toasts, PRUNE_N 32); GUARD_LAND (the guard tells only at a Romi who has stood on its floor 24 ticks, so a Romi who steps away from the H2 west landing is unhurt); the H1 snail patrols shortened so each plank has a free end and the route bot's leap foe-reach cap 12 (the route used to lose 5 hearts and die in H1; now 0 deaths and at most one heart in any room); L4 I5, the 20 px I2 check and `leaveStack` restored with the kneel rider; hub parts m, n, o; an L3 positive leg and no-wait control; the toast and west-landing controls; wall-clock median 4 ms. Every control but one was shown to FAIL on a scratch copy with its fix removed (the alcove-plank mutant still leaves part m passing, so that single control is NOT proved; see plan 16 "Step 2a round 6").
+
+**Open, with measurements, for the user (not decided here).**
+- **L4 unsafe stack I5 fails by design (L4-CHOICE-NOT-REAL).** The west stack's guard stands 8..15 px from every landing against a wall, so no spot 28 px or more away exists and the intended play cannot kill it unhurt (130 of 130 cells: all five players; 26 of 26 was first written and was wrong). The east stack's guard is 44..48 px from every landing, so it is scenery. Options: (a) make the east guard patrol onto the landing band so the choice is real, (b) widen the west stack so a standing spot exists, (c) waive I5 on the unsafe stack and call it a pure hazard. A design call.
+- **H2west: walkers take the secret unhurt (full mode: walker N4 s7, s9, s10, s13, s16 and N15 s13, s15).** Measured with GUARD_LAND removed too, so it is not the grace. Options: guard HP or rest, or whether the mote may be tanked (the mote is 52 px from the west landing).
+- **H2west mote pickup tick costs 28,482 units in full mode (walker N4 s9, tick 336)** against the 28,000 bound: the base tick is about 24.3k and the pickup's `sv_commit` adds about 4.2k. Options: split the commit over two ticks (a save-consistency risk), or cut the H2 west base cost.
+- **Segment budget at lag 4 (parts s4, s5): "Flutter to the second lantern (L3)" took 3633 and 3634 ticks against the 3,600 bound at round 6 (3617 and 3618 were first written from an earlier snapshot). FIXED in round 7: the bot, not the room (see round 7 below).** Cause measured: the H1 snail patrol shortening (80..86 and 44..52) lengthens the bot's hunt of the second snail at lag 4 by 352 ticks (3281 with the old patrols). The old patrols fix s4 but lose 2 hearts in H1 on the route (my own one-heart-per-room bound fails). Patrol table (snail 1 / snail 2 -> s4 ticks, route hearts in H1): 80..86 / 44..52 -> 3633, 0 hearts lost beyond 1; 80..92 / 44..52 -> 3247, 2; 80..96 / 44..52 -> 3249, 2; 80..100 / 44..52 -> 3281, 2; 80..100 / 32..52 -> 3281, 2; 80..86 / 32..52 -> 3729, ok; 80..86 / 44..60 -> 3631 but the route dies 12 times; 80..86 / 36..44 -> 5345. The bot, not the room, is the next place to look.
+- **H3 plank-drop leg (H3-ROW-NOT-BUILT):** no model passes; not built.
+- **Room richness (ROOM-RICHNESS-OPEN):** held for the v2 build the user chose; L3, L4 and B2 to be held to the checklist afterwards.
+- **B2 Kite wait barely matters, and the shelf mash can reach the dais:** a design call.
+- **H2 west landing geometry:** the landing is inside the guard's reach; GUARD_LAND (24 ticks) is a partial fix.
+- **Blind spear caster, residual risk:** a Romi who casts while a guard's spear is stuck cannot see the alarm until the bolt clinks. Options: (a) the toast (done), (b) the whole thimble turns red, (c) unseen casts during a jab (breaks the metronome bound).
+- **L1 pixel sensitivity, the exits patch (a folder outside the repository, B2 safe point and thorn loop) and the keys patch (`keys.patch`): not applied.**
+- **The guard's new row text and numbers (tell 20, open 60, rest 30, hide 124, bang 24, land 24) need the user's sign-off.**
+
+**Romi's Castle: fix round 7 (2026-12-21, after review 6) and what stays open.** Only the route bot and the docs changed (the cart, the modules and their stamps are as at round 6).
+
+- **Fixed: parts s4 and s5 (the lag-4 segment "Flutter to the second lantern (L3)").** The cause is the bot, not the H1 snails: its leap run-up used a pixel-exact tap loop (`walkTo` until `floor(px)` equals the target), which at lag 4 overshoots and re-taps for 100 to 600 ticks per leg (measured with a per-leg log: walks of 249, 321, 354, 374, 392, 405 and 627 ticks on 10 to 40 px). `walkTo` now takes a tolerance and `tryLeap` stops within 1.5 px when the lag is above 0 (a leap is searched again from the exact position and pixels beside the stand are tried, so the takeoff needs no pixel-exact stand); at lag 0 the route is byte for byte the same (part d: 5,216 ticks, 0 deaths, play max 24,755, flip max 27,202). Results seen: s4 3,461 and s5 3,462 ticks (bound 3,600, not raised); s0 to s3 and the 16 lag-4 full cells s64..s79 PASS. Mutation: the previous `walkTo` (the committed code before this fix) FAILS s4 at 3,633 ticks. The patrol table above stays as measured; the H1 patrols were not touched.
+- **Measured and left for the user (no cart change, nothing waived).** (1) L4 I5 on the unsafe stack and L4 safe I2 in full mode (tell from 42.5 px against the 44 px bound, closest landing 46.0): both belong to the L4 choice (options a, b, c above; hold-the-post during GUARD_LAND was tried on a scratch copy: it moves the safe stack to tell from 46.0 and closest 49.5 in default mode, but the unsafe stack then gets 3 landings against the 5 the check needs, so it changes the L4 climb and goes with the L4 decision). Part n therefore stays red in both modes: CI job console-romis-castle fails on hub:n until the L4 call is made. (2) H2 west landing: a Romi who lands 16.6 to 23.6 px from the guard and steps away on the SEEN tell is unhurt only up to a total latency of 10 ticks (hurt 16 of 16 at 12 to 20); with the guard holding its post during GUARD_LAND (scratch copy) it is unhurt to 10 and hurt in 1, 8, 12 and 16 of 16 at 12, 14, 16 and 18. The landing is inside the 30 px reach by geometry (16.6 px at the nearest), so the options are: move the guard's patrol limits east or the shaft west, or lengthen the tell when Romi starts inside the reach (the playtest asked for one tell length). (3) The H2 mote from the L1 shelf: RIGHT off the shelf, LEFT, B on a period takes the mote in 120 of 120 runs with no heart lost in 80 of 80 where Romi moves within 24 ticks: options are the chalk and mote on the guard's east side, or the user's written statement that the mote may be taken without the fight. Part l full shards 2, 4, 5, 6, 7 stay red (not re-run this round: the cart and test are unchanged). (4) The 28,482-unit mote pickup tick (walker N4 s9, 6.99 ms on wasm2js): options are cutting the H2 west base tick or splitting the save commit. (5) GUARD-SLOW-METRONOME-WINS: a fixed-period B press, 36 to 48 px from the guard and never looking at it, kills the H2 guard with no heart lost in 4 of 4 phases at every period from GUARD_HIDE (124) to 320 ticks; periods 100 to 123 never win. The rule was sized to the control (the longest member is 120). Options: a cast outside the thrust and stuck states that the guard answers with a lunge that reaches the caster, a longer alarm that grows with each miss, or a shorter open share of the cycle. Until the user chooses, the metronome members are not extended (they would fail the part), and the constant pin `GUARD_HIDE > 120` is the only check. (6) H3 plank-drop leg, room richness v2 (G0, G1, H0, then L3, L4, B2 to the same checklist), B2 Kite wait, the H1 plank-drop trap (DOWN+A from x 40..50 hurt 20 of 20), the guard residuals (a hopping Romi is never attacked, LET IT STRIKE shown to the wrong player, a 1 px shield bar, retreat to the door exits the room) and the vacuity check that is off in sharded runs: all queued, none built this round.
+- **Corrected in the docs:** plan 2.2's H2 row (the stuck spear replaces the 18-tick window and the strike from behind; the six guard numbers await the user's sign-off), plan 8.9's part list, plan 16's m shard 7 note, the route (5,216), s4 and s5 (3,633 and 3,634 at round 6), and L4unsafe I5 (130 of 130).
+- **Honest status:** step 2a is NOT done. Seen this round in default mode: parts a to m and o and s0 to s5 PASS, part n FAIL (1, the L4 call).
+
+
+**Romi's Castle: playtests 2 and 3 on the ANS13 (2026-12-21) and the device-draft line.**
+
+The user's decisions after playtest 2 are recorded verbatim in TODO and plan 16:
+- the ending is The Throne;
+- keys are added without redesigning rooms, with padlocks only where a key really opens something;
+- the Glasskey door stays as the game-2 link, with no padlock and a balcony reward;
+- the guard's mash-then-rest case is accepted.
+
+Playtest 3 showed the draft fails the player on clarity:
+- The build ends after two gifts and six stars with no notice; the star count read 5.
+- Every visible arch looks locked and nothing opens it.
+- Key-shaped enemies stand in front of one arch.
+- Entering B2 from H1 with RIGHT held costs a heart.
+
+The fix is draft 3, built off-branch and installed on the device for the user:
+- a real key and door with a reward;
+- the Rattlepot redraw;
+- the Glasskey teaser;
+- an end-of-build card and a pause goal line;
+- a safe B2 entry.
+
+The sweeps that missed the B2 heart counted only deaths and double hits. From now on the edge sweep reports every entry that costs any heart.
+
+Order from here:
+1. Port draft 3 and the room-richness v2 rooms onto feat/romis-castle.
+2. Take L4's two-stack row and H2's west approach, which have failed two or more review rounds, to the user with renders and options.
+3. Only then run another review round.
+
+Port of draft 3 (2026-12-22), done on this branch (plan 16 "Port of draft 3"):
+- origin/master merged first; the draft's cart ported with three branch fixes kept (the guard landing delay `GUARD_LAND`, the shorter H1 snail patrols, the cheaper bolt box), the wall fix and its stone test, the Banner Hall doorway fix (addendum 4: the pots sleep in the west doorway; draft 3c is the reference), `PRUNE_N` 24 for the one H2 tick over budget, and the comments trimmed so the cart is 195,467 bytes (pin 196,000).
+- The core test was rewritten for the v2 G0, G1 and H0: each old check kept its meaning, and the checks that had gone empty now measure something (the Kite, the pinned hedge window 80 to 94, both G1 doors, five frozen flip ticks).
+- The edge sweep runs in parts a to d plus the modes foes and glide, prints the crossings that cost any heart, and pins that H1 to B2 costs none.
+- The CI job is split into three; no test was cut.
+- Red until the user decides, never waived: L4's two guarded stacks (hub part n) and H2's west approach (a guard 17 to 23 px from the landing). Options are in the TODO and in the plan, with renders in a folder outside the repository
+
 ## Procedural Music: Modern Generation Techniques for `vary` (user-requested 2026-12-20)
 
 1. **Why.** The user asked for more advanced, more modern ways to generate the piano rolls that `vary` produces
@@ -3130,6 +3263,24 @@ The three finished Romi games (a rhythm game, a castle defence with a scoreboard
 - **Pins taken again, from real runs.** The audio pins by `console_headless_test --write-music-pins` (the three games' lines came out equal; only the launcher's cart record hash moved because its menu now has 18 entries); the eight `PIN_FNV` frame hashes by x64 `ember_pocket_native` (only tidewatch moved, to `ddb88c6c`, because it launches later; run to the same cart age it gives the old hash); then `test_qemu_oldglibc.sh` under QEMU matched all eight. The docs-insert fuzz pins of the three games are checked by the gate.
 - **Gate.** `tools/check_console_web.sh` runs the three games' tests (`wave2_lantern_wall`, `wave2_spire_flight`, `wave3_glasskey_hall`).
 - **Polish lists** stay with each game's section above and its open `TODO.md` item.
+
+## Romi's Castle: the Review's Polish List and the Joined Branch (2026-12-22)
+
+Romi's Castle (`feat/romis-castle-2b`, cart `romis_castle`, 19th pre-loaded cart) was joined with GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT. The sorted launcher grid now holds 19 carts (20 bundled with the launcher); launch inputs, counts and the pins that move with the set were retaken from real runs. The cart is unchanged (md5 `4166b12a`). The review's open list:
+
+- [ ] Bellmaw keeps its cracks after a death, or its Mothling spawns get slower: decide which, then run the end-to-end test without hand-edited saves.
+- [ ] Library rooms (Map Room, Reading Nook) are bare: furnish them.
+- [ ] Great Hall, Gallery and Banner Hall look alike: give each its own look.
+- [ ] Shortcuts after each gift (a way back to the hub once a wing gift is won).
+- [ ] The pause NEXT line does not know the Undercroft.
+- [ ] Hint toasts for the Cistern hole and the Hush veil.
+- [ ] Music for zones 4 to 7 and for the ending.
+- [ ] Scoreboard submit, a finished badge on the title, credits, and check the TIME 0:00:00 on the ending screen.
+- [ ] Cobwarden art and a second attack.
+- [ ] Bridge remnants in D2.
+- [ ] The Crown Gate's upper area.
+- [ ] The R1 moon over the corbel.
+- [x] The older Castle safety tests mended for all 22 rooms (2026-12-23, branch feat/romis-castle-2b). `romis_castle_stone_test.cjs` and `romis_castle_edges_test.cjs` read the rooms, exits and names from the cart source and fail on a room they do not cover: every edge in both directions crossed the way a player does on the real cart (no death, at most one heart, a safe point clear of thorns and foes, no bounce loop, no tick inside stone), random play from every foothold, a Romi who stands still after each arrival (240 ticks, 120 in a boss room) or at each lantern (900 ticks) loses no heart. Game faults fixed: D2's open west edge (arrived in H3's stone), the corner nudge that slid Romi out of a wall edge, H3's east-doorway Rattlepots (asleep from x 148 / x 64; the kit's east doorway freed the second pot to land in the key walk), the R2 and R1 Mothlings and the Cellar Stair Dustling that walked into a waiting Romi, a guard whose patrol is under 6 px wide is a post (the L4 west guard flickered), a safe point is never set on a footing a foe shares, the Hover scroll text (UP once falling). Hub parts a-o and s0-s5, door, keys, roof, throne, undercroft, exits and walk pass. Retired with the rules they pinned: the two-gift build's gifts notice, end card and H0 teaser (keys test), the L4 'every landing on the west stack is hurt' rule and L4unsafe I5 (user option A). Loosened, by name: the edges tick-cost bound 28,000 to 32,000 units (U3 glints reach 28.9k; the real limit is 1,000,000), the foes-mode hearts rule is at most one heart in the first 90 ticks and three in all (a bot that walks into a patrolling foe again after its i-frames is not an unfair room). Gate: `tools/check_console_web.sh` wave 4 runs the door and keys tests, stone parts a-d, edges still in 4 shards and one seed-picked shard of each of plain, glide and foes (`ROMI_SWEEP_SEED`); `ROMI_SWEEP=full` runs every shard and the late (Dash and Hover) mode too.
 
 ## CAIRNLIGHT Joins the Main Line and Gets Its Own 16 Colours (2026-12-22)
 

@@ -1,0 +1,81 @@
+// ROMI'S CASTLE - the Castle's rooms, second half (plan 2.2): B2, L1, L3, L4 (the library wing). The legend is in hub_rooms_a.ember.
+
+// B2 Bell Crown: step planks to a shelf (feet 72); a full run-up jump over the five-tile thorn gap lands on the dais with the Flutter shrine (kneel: UP held, still, 40 ticks) while a Paper Kite sweeps the gap. A practice ledge above holds a mote under the upper Kite; at its east end a Hush veil (columns 15-16, three tiles high under the ceiling) is a wall until Dash: past it an alcove (columns 17-18) with a plank and a gap in the ceiling climbs to the Belfry.
+fn hub_room_b2() {
+    hub_load(r"""#################..#
+#..............vv..#
+#..B.....B.....vv--#
+#..............vv..#
+#.........-------###
+#.................##
+#..................#
+#..................#
+#..................#
+#..======.....######
+#.............######
+#.............######
+#--...........######
+#.............######
+#.........^^^^######
+###....#############""");
+}
+
+// L1 Library Door: cobwebs fill the air over the entry ledge and the west block; a web halves every jump, so the first plank is out of reach until the webs round Romi are burnt (cast west and east along the row, then UP+B from two spots). Chalk at the west block's foot hides a dew heart; the east shelf is five tiles up (Flutter).
+fn hub_room_l1() {
+    hub_load(r"""####....############
+#..................#
+#...----...........#
+#...........ss.....#
+#...------....ss...#
+#..................#
+#......-------.....#
+#................--#
+#...........cccccccc
+#ccccccccc..cccccccc
+#ccccccccc......====
+======..........####
+######..s.......####
+#...xx..sss.....####
+#...xx..........####
+====================""");
+}
+
+// L3 Map Room: save lantern 2, the map scroll on the launch plank, and one Inkspout (time the launch between drips). The far shelf (cols 0-1, feet 64) holds the Glide mote and is reached only by a glide from the launch plank (cols 18-19, feet 48): a Flutter-only Romi misses it by 12 px or more.
+fn hub_room_l3() {
+    hub_load(r"""####################
+#..................#
+#..................#
+#.ss...............#
+#..................#
+#..................#
+#.................==
+#..................#
+==.................#
+#................--#
+#..................#
+#..................#
+#.ss...........---.#
+...................#
+...................#
+====....============""");
+}
+
+// L4 Reading Nook: two book stacks, each with a Thimble Guard, and the Glide shrine in an alcove above the east stack. The door is east (rows 13-14); the way in runs west under the east stack into a gap. The shaft is two tiles wide (columns 7-8). The west stack (columns 2-6) holds its guard at x 16..18, so the guard's thrust reaches x 52 at most: the stack's east end (x 52..59) is a safe spot to cast from, and dew heart 3 lies past the guard. The east stack's guard stands 44 to 48 px from every landing (its reach is 30 px). From the east stack a Flutter climb through the alcove plank reaches the shrine.
+fn hub_room_l4() {
+    hub_load(r"""####################
+##......#..........#
+##......#..........#
+##......#..........#
+##......#..........#
+##......#---.......#
+##.................#
+##.................#
+##.................#
+##.................#
+#######..###########
+#######..###########
+#######..###########
+#######.............
+#######.............
+====================""");
+}

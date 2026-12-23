@@ -1,0 +1,137 @@
+// ROMI'S CASTLE - the save (plan 9.6): version 1, slots 0..30 plus the checksum in slot 31. The cart keeps a mirror of
+// the block in g_sv, loads and validates it at boot, and writes it only on events (never every tick, never at boot).
+// Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are the scoreboard tag.
+
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits. Every step is a
+// bijection on 31 bits, so changing any one of bits 0..30 of a slot always changes the result. Bit 31 is not hashed:
+// sv_load rejects any negative slot in 0..31 instead (the cart only ever writes 0..2^31-1), so a flip of bit 31 is bad too.
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+global g_sv_rooms_c: i64 = 0;     // the rooms word as last loaded or written (the wake point reads this, never the mirror)
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = 0;
+    }
+    v[SAV_KEYS_META] = 12 << 12;
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT;
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 0x7FFFFFFF;
+    if (((v[SAV_PROGRESS] >> 20) & 1) == 1) { v[SAV_PROGRESS] = v[SAV_PROGRESS] | (1 << 19); }     // an open door implies the key was taken
+    if ((v[SAV_POS] & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~7; }
+    if (((v[SAV_POS] >> 3) & 7) > 4) { v[SAV_POS] = v[SAV_POS] & ~56; }
+    v[SAV_POS] = v[SAV_POS] & 0xFFFF;
+    v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
+    v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
+    for (let mut i: i64 = SAV_WING_C; i <= SAV_WING_E; i += 1) { v[i] = v[i] & 0x7FFFFFFF; }
+    sv_cap(v, SAV_TIME, TIME_CAP);
+    sv_cap(v, SAV_FIN_BEST, TIME_CAP);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        sv_cap(v, SAV_KEYS_BEST + i, SCORE_CAP);
+    }
+    v[SAV_KEYS_META] = v[SAV_KEYS_META] & 0x1FFFF;
+    if (((v[SAV_KEYS_META] >> 12) & 31) > 24) { v[SAV_KEYS_META] = (v[SAV_KEYS_META] & 0xFFF) | (12 << 12); }
+    if ((v[SAV_WALL_META] & 15) > 8) { v[SAV_WALL_META] = (v[SAV_WALL_META] & ~15) | 8; }
+    v[SAV_WALL_META] = v[SAV_WALL_META] & 0xFF;
+    v[SAV_WALL_STARS] = v[SAV_WALL_STARS] & 0xFFFF;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        v[SAV_WALL_BEST + i] = v[SAV_WALL_BEST + i] & 0x3FFFFFFF;
+    }
+    v[SAV_WALL_SPARE] = 0;
+    if ((v[SAV_FLIGHT_META] & 3) > 2) { v[SAV_FLIGHT_META] = (v[SAV_FLIGHT_META] & ~3) | 2; }
+    v[SAV_FLIGHT_META] = v[SAV_FLIGHT_META] & 0x3F;
+    sv_cap(v, SAV_FLIGHT_BEST, SCORE_CAP);
+    sv_cap(v, SAV_FLIGHT_BEST + 1, SCORE_CAP);
+    v[SAV_FLIGHT_SPARE] = 0;
+    if (((v[SAV_OPTIONS] >> 4) & 7) > 4) { v[SAV_OPTIONS] = v[SAV_OPTIONS] & 15; }
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x7F;
+    for (let mut i: i64 = SAV_WING_E + 1; i < SAV_SUM; i += 1) {
+        v[i] = 0;
+    }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    let mut neg: bool = false;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(SAV_BASE + i);
+        any |= v[i];
+        if (v[i] < 0) { neg = true; }
+    }
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        g_sv_rooms_c = v[SAV_ROOMS];
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    g_sv_rooms_c = 0;
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+// the one place the block is written: every event (a lantern, an ability, a crest, a result, an option) calls this
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        save(SAV_BASE + i, v[i]);
+    }
+    g_sv_status = SV_VALID;
+    g_sv_rooms_c = v[SAV_ROOMS];
+}
+
+fn sv_get(i: i64) -> i64 {
+    return g_sv[i];
+}
+
+fn sv_set(i: i64, val: i64) {
+    g_sv[i] = val;
+}
+
+// a bit field: (value >> lo) & mask
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 10, 1) == 1;
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+    g_sv_rooms_c = 0;
+}
+
+fn sv_volume() -> i64 {
+    return sv_field(SAV_OPTIONS, 0, 15);
+}

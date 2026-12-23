@@ -1,0 +1,219 @@
+// ROMI'S CASTLE - the keys layer: the Banner Hall key and door, arch toasts, end-of-build notices and the pause goal. State: SAV_PROGRESS bits 19-22.
+
+const SCR_KEY: i64 = 8;          // g_hub_scroll 8 up: key panel, gifts notice, build-end card
+const SCR_GIFTS: i64 = 9;
+const SCR_DONE: i64 = 10;
+const NOTE_HOLD: i64 = 30;       // a note ignores A, B and START this long
+const KEY_HEART: i64 = 2;        // the dew heart behind the Banner Hall door
+
+global g_hub_wait: i64 = -1;     // slot of the door's reward heart while the door is shut
+global g_hub_note_t: i64 = 0;
+global g_hub_tsec: i64 = 0;      // ticks of play within the current second (SAV_TIME)
+global g_hub_veil_wall: bool = true;     // a Hush veil is a wall until Dash is owned
+global g_hub_solid: i64 = 2318;          // a bit per blocking tile kind: stone, lip, brick, chalk (270), plus the veil (2048) while it is a wall
+global g_hub_keyh: bool = false;          // the Banner Hall key is held
+global g_hub_chk: bool = true;           // the end-of-build check may be due (boot, a gift, a pickup)
+
+// refresh the cached flags: the veil is a wall until Dash is owned; the key is held
+fn hub_sync() {
+    g_hub_veil_wall = !hub_ability(AB_DASH);
+    g_hub_solid = (g_hub_veil_wall ? 2318 : 270) | hub_wing_solid();
+    g_hub_keyh = hub_key_state() == 1;
+}
+
+fn hub_time_add() {
+    g_hub_tsec = 0;
+    if (g_sv[SAV_TIME] < TIME_CAP) { g_sv[SAV_TIME] += 1; }
+}
+
+fn hub_veil_hint(x: i64, y: i64) {
+    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) { hub_msg2(13); }
+}
+
+fn hub_chk_tick() {
+    if (g_hub_state == HS_PLAY && g_hub_ground && g_hub_msg_t == 0 && g_hub_pend < 0) { g_hub_chk = false; hub_end_check(); }
+}
+
+// 0 not found, 1 held, 2 used on the door
+fn hub_key_state() -> i64 {
+    let p: i64 = g_sv[SAV_PROGRESS];
+    if (((p >> 20) & 1) == 1) { return 2; }
+    return (p >> 19) & 1;
+}
+
+// the next step: 0 no gift yet (Flutter), 1 Glide, 2 Dash, 3 Hover, 4 all four (the Throne), 5 the Gloam is beaten
+fn hub_goal_code() -> i64 {
+    let p: i64 = g_sv[SAV_PROGRESS];
+    if (((p >> 9) & 1) == 1) { return 5; }
+    return hub_gifts_got();
+}
+
+fn hub_msg2(m: i64) {
+    hub_msg(m);
+    g_hub_msg_t = 2 * MSG_T;
+}
+
+fn hub_sp_key(n: i64) {
+    if (hub_key_state() != 0) { g_hub_ek[n] = EK_NONE; }
+}
+
+// the Gallery's guard (room 5) is gone for good once it is beaten (SAV_PROGRESS bit 23)
+fn hub_sp_guard(n: i64) {
+    g_hub_eyf[n] = 0;
+    if (g_hub_room == 5 && ((g_sv[SAV_PROGRESS] >> 23) & 1) == 1) { g_hub_ek[n] = EK_NONE; }
+}
+
+fn hub_sp_arch(n: i64, par: i64) {
+    if (par == 1 && hub_key_state() == 2) { g_hub_ep[n] = 3; }
+}
+
+// the door's reward heart: gone if taken, hidden behind the shut door
+fn hub_sp_heart(n: i64, par: i64) {
+    if (((g_sv[SAV_SECRETS] >> par) & 1) == 1) { g_hub_ek[n] = EK_NONE; return; }
+    if (par != KEY_HEART) { return; }
+    g_hub_ex[n] = g_hub_ex[n] + 4 * FP;
+    if (hub_key_state() != 2) { g_hub_ek[n] = EK_NONE; g_hub_wait = n; }
+}
+
+// UP at an arch: the Banner Hall door opens with the key, or else a toast says what it is
+fn hub_arch_up(i: i64) {
+    let p: i64 = g_hub_ep[i];
+    if (p == 1 && hub_key_state() == 1) { hub_door_open(i); }
+    else if (p == 1) { sfx_hit(); ui_sfx_deny(); hub_msg(1); }
+    else if (p >= 20) { ui_sfx_ok(); hub_door_go(p); }
+    else { ui_sfx_ok(); hub_msg2(p == 3 ? 12 : (p == 2 ? 10 : 11)); }
+}
+
+fn hub_door_open(i: i64) {
+    sv_set_field(SAV_PROGRESS, 20, 1, 1);
+    g_hub_ep[i] = 3;
+    g_hub_keyh = false;
+    if (g_hub_wait >= 0) { g_hub_ek[g_hub_wait] = EK_HEART; g_hub_wait = -1; }
+    sv_commit();
+    play_jingle(0);
+    hub_msg(9);
+}
+
+fn hub_note_open(id: i64) {
+    g_hub_scroll = id;
+    g_hub_state = HS_SCROLL;
+    g_hub_note_t = 0;
+}
+
+// the all-gifts notice, once (a stored "shown" bit, so a continued save gets it too)
+fn hub_end_check() {
+    let p: i64 = g_sv[SAV_PROGRESS];
+    let all: i64 = (1 << HUB_GIFTS) - 1;
+    if ((p & all) != all || ((p >> 21) & 1) == 1) { return; }
+    g_sv[SAV_PROGRESS] = p | (1 << 21);
+    sv_commit();
+    play_jingle(0);
+    hub_note_open(SCR_GIFTS);
+}
+
+fn hub_draw_key(x: i64, y: i64) {
+    spr(62, x, y + ((g_hub_anim / 12) % 2), 0);
+    if ((g_hub_anim / 6) % 4 == 0) {
+        color(SPARK);
+        rect(x + 6, y, 1, 3);
+        rect(x + 5, y + 1, 3, 1);
+    }
+}
+
+// "STARS m/7   HEARTS h/3" from x, or centred when x is negative
+fn hub_draw_counts(x: i64, y: i64, col: i64) {
+    let m: i64 = hub_motes_got();
+    let h: i64 = hub_hearts_got();
+    let w: i64 = textw("STARS /   HEARTS /") + ui_numw(m) + ui_numw(HUB_NMOTES) + ui_numw(h) + ui_numw(HUB_NHEARTS);
+    color(col);
+    cursor(x < 0 ? ui_cx(w) : x, y);
+    text("STARS ");
+    num(m);
+    text("/");
+    num(HUB_NMOTES);
+    text("   HEARTS ");
+    num(h);
+    text("/");
+    num(HUB_NHEARTS);
+}
+
+// h:mm:ss
+fn ui_hms(s: i64) {
+    num(s / 3600);
+    text(":");
+    ui_two(s / 60 % 60);
+    text(":");
+    ui_two(s % 60);
+}
+
+fn ui_two(v: i64) {
+    if (v < 10) { text("0"); }
+    num(v);
+}
+
+fn hub_draw_note() {
+    if (g_hub_scroll >= 20) { hub_wing_note(g_hub_scroll); }
+    else if (g_hub_scroll == SCR_KEY) { hub_draw_note_key(); }
+    else { hub_draw_note_gifts(); }
+}
+
+fn hub_draw_note_key() {
+    ui_panel(20, 38, 120, 58, STEEL);
+    ui_text_c("A KEY!", 44, GLOW);
+    spr(62, 76, 52, 0);
+    ui_text_c("IT OPENS THE LOCKED DOOR", 64, FROST);
+    ui_text_c("IN THE BANNER HALL", 73, FROST);
+    ui_text_c("A: OK", 85, STEEL);
+}
+
+fn hub_draw_note_gifts() {
+    ui_panel(6, 30, 148, 80, STEEL);
+    ui_text_c("ALL FOUR GIFTS ARE ROMI'S!", 35, GLOW);
+    if (gl_crest()) {
+        ui_text_c("THE CROWN GATE IS OPEN", 47, FROST);
+        ui_text_c("GO UP FROM THE BANNER HALL", 56, FROST);
+        ui_text_c("TO THE THRONE", 65, FROST);
+    } else {
+        ui_text_c("THE BELL IN THE BELFRY", 47, FROST);
+        ui_text_c("KEEPS THE CASTLE CREST.", 56, FROST);
+        ui_text_c("THE CROWN GATE WAITS FOR IT", 65, FROST);
+    }
+    ui_text_c("STILL TO FIND:", 77, FOG);
+    hub_draw_counts(-1, 86, FROST);
+    ui_text_c("A: OK", 100, STEEL);
+}
+
+fn hub_text_at(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(10, y);
+    text(s);
+}
+
+// the pause screen's goal, three lines: the goal, the next step, and what is held
+fn hub_draw_goal() {
+    ui_panel(4, 92, 152, 31, STEEL);
+    let g: i64 = hub_goal_code();
+    if (g == 4) { hub_text_at("GOAL: THE THRONE. CREST ", 96, FROST); num(gl_crest() ? 1 : 0); text("/1"); }
+    else if (g == 5) { hub_text_at("GOAL: THE THRONE. DONE!", 96, FROST); }
+    else { hub_text_at("GOAL: THE THRONE. GIFTS ", 96, FROST); num(hub_gifts_got()); text("/"); num(HUB_GIFTS); }
+    hub_draw_next(g);
+    let k: i64 = hub_key_state();
+    if (k == 1) { hub_text_at("KEY: OPENS THE BANNER HALL DOOR", 114, AMBER); }
+    else { hub_draw_counts(10, 114, FOG); }
+}
+
+fn hub_draw_next(g: i64) {
+    if (g == 0) { hub_text_at("NEXT: FLUTTER, ABOVE THE GREAT HALL", 105, GLOW); }
+    else if (g == 1) { hub_text_at("NEXT: GLIDE IN THE LIBRARY (WEST)", 105, GLOW); }
+    else if (g == 2) { hub_text_at("NEXT: DASH. SPARKLE THE FOYER CHALK", 105, GLOW); }
+    else if (g == 3) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
+    else if (g == 4) { hub_draw_next4(); }
+    else { hub_text_at("THE CASTLE IS LIT. FIND EVERY STAR", 105, GLOW); }
+}
+
+// all four gifts: the Castle Crest from the Belfry, then the Crown Gate, then the lamps
+fn hub_draw_next4() {
+    if (!gl_crest()) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
+    else if (g_hub_room == 21) { hub_text_at("NEXT: LIGHT A LAMP, STRIKE IT", 105, GLOW); }
+    else { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
+}

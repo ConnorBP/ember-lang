@@ -1805,6 +1805,7 @@ async function moduleSections(modPath) {
     traced = traced.replace(/\btune_([a-z][a-z0-9_]*)\(\);/g, (m0, n1) => m0 + ' trace("M tune ' + n1 + '");');
     traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
     traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
+    traced = traced.replace(/\bmusic_volume\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M vol"); tracen(' + a + '); ' + m0);
     traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
     traced = traced.replace(/\bmusic_volume\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M volume"); tracen(' + a + '); ' + m0);
     traced = traced.replace(/\bmusic_tempo\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M tempo"); tracen(' + a + '); ' + m0);
@@ -1839,6 +1840,7 @@ async function moduleSections(modPath) {
         else if (l === 'M stop') model.stop();
         else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
         else if (l === 'M duck') { assert(/^-?\d+$/.test(lines[i + 1] || ''), label + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
+        else if (l === 'M vol') { model.volume(+lines[++i]); }
         else if (l === 'M tempo') { model.tempo(+lines[++i]); }
         else if (l === 'M volume') { model.volume(+lines[++i]); }
         else if (l === 'M lane') { model.lane(+lines[i + 1], +lines[i + 2]); i += 2; }

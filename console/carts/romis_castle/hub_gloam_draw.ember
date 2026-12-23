@@ -1,0 +1,215 @@
+// ROMI'S CASTLE - drawing the Throne room's actors: the throne, the lamps and their beam, the dust, the great grey owl and the small one it becomes (rects only: the sprite slots are full).
+
+// ---- drawing: F2 ----
+fn gl_draw() {
+    gl_throne();
+    gl_lamps_draw();
+    gl_dust_draw();
+    gl_boss_draw();
+}
+
+fn gl_throne() {
+    let y0: i64 = 120;
+    color(CINDER);
+    rect(126, y0 - 36, 20, 36);
+    color(EMBER);
+    rect(128, y0 - 34, 16, 30);
+    color(FLAME);
+    rect(131, y0 - 30, 10, 20);
+    color(AMBER);
+    rect(125, y0 - 38, 22, 3);
+    rect(125, y0 - 4, 22, 4);
+    color(GLOW);
+    rect(133, y0 - 41, 6, 3);
+    rect(125, y0 - 41, 3, 3);
+    rect(144, y0 - 41, 3, 3);
+    color(CINDER);
+    rect(122, y0 - 10, 4, 10);
+    rect(146, y0 - 10, 4, 10);
+    color(AMBER);
+    rect(121, y0 - 12, 6, 2);
+    rect(145, y0 - 12, 6, 2);
+}
+
+fn gl_lamps_draw() {
+    for (let mut i: i64 = 0; i < 3; i += 1) { gl_lamp(i); }
+    if (g_gl_st == GS_STUN || g_gl_st == GS_FALL) { gl_beam(); }
+}
+
+fn gl_lamp(i: i64) {
+    let lit: bool = gl_lamp_lit(i);
+    let x: i64 = GL_LX[i] - 4;
+    let y: i64 = 16 + GL_LY[i];
+    if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
+    spr(54, x, y, 0);
+    palreset();
+    if (lit) {
+        color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
+        rect(x + 3, y + 5, 2, 2);
+    }
+}
+
+// the lit lamp's light reaches the stunned Gloam in dots
+fn gl_beam() {
+    let i: i64 = g_gl_cur;
+    if (i < 0) { return; }
+    let x0: i64 = GL_LX[i];
+    let y0: i64 = 16 + GL_LY[i] + 6;
+    let x1: i64 = g_gl_x;
+    let y1: i64 = 16 + g_gl_y;
+    color(((g_hub_anim / 4) % 2) == 0 ? SPARK : GLOW);
+    for (let mut k: i64 = 1; k < 12; k += 1) {
+        rect(x0 + (x1 - x0) * k / 12, y0 + (y1 - y0) * k / 12, 2, 2);
+    }
+}
+
+fn gl_dust_draw() {
+    let on: i64[] = g_gd_on[..];
+    // the marks of the rain: a dotted line down each column
+    if (g_gl_st == GS_RAINT) {
+        let n: i64 = 2 + gl_phase();
+        color(((g_hub_anim / 4) % 2) == 0 ? GLOW : MIST);
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            for (let mut y: i64 = 20; y < 136; y += 10) { rect(g_gl_mk[i] + 2, y, 2, 3); }
+        }
+    }
+    if (g_gl_st == GS_SWT) { gl_lane_draw(); }
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        if (on[i] == 0) { continue; }
+        let px: i64 = g_gd_x[i] >> 8;
+        let py: i64 = 16 + (g_gd_y[i] >> 8);
+        color(FOG);
+        rect(px, py, 6, 6);
+        color(MIST);
+        rect(px + 1, py + 1, 4, 4);
+        color(GLOW);
+        rect(px + 2, py + 2, 2, 2);
+    }
+}
+
+// the swoop's lane, shown while it waits
+fn gl_lane_draw() {
+    color(((g_hub_anim / 4) % 2) == 0 ? FLAME : EMBER);
+    let y: i64 = 16 + g_gl_lane - 10;
+    for (let mut x: i64 = 0; x < 160; x += 8) { rect(x, y, 4, 1); rect(x, y + 19, 4, 1); }
+}
+
+fn gl_boss_draw() {
+    let st: i64 = g_gl_st;
+    if (st == GS_DONE) { gl_small_owl(136, 16 + 84); return; }
+    let x: i64 = g_gl_x;
+    let y: i64 = 16 + g_gl_y;
+    if (st == GS_DEAD) { gl_dead_draw(x, y); return; }
+    let hot: bool = g_gl_flash > 0 && (g_gl_flash / 2) % 2 == 0;
+    let pose: i64 = (st == GS_STUN || st == GS_FALL) ? 3 : ((g_hub_anim / 10) % 2);
+    gl_owl(x, y, pose, hot, st == GS_STUN);
+    if (st == GS_STUN) { gl_pips(x, y); }
+    if (st == GS_RAINT || st == GS_RINGT || st == GS_SWT) {
+        if ((g_hub_anim / 4) % 2 == 0) { color(FLAME); rect(x - 5, y - 12, 4, 2); rect(x + 1, y - 12, 4, 2); }
+    }
+}
+
+// three pips over the stunned Gloam: the strikes left
+fn gl_pips(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < GL_HITS; i += 1) {
+        color(i < g_gl_hits ? DUSK : GLOW);
+        rect(x - 8 + i * 6, y - 17, 4, 3);
+    }
+}
+
+// the great grey owl, 28 px across: pose 0 wings up, 1 wings down, 3 folded (stunned); hot = flashing; dazed = the eyes shut
+fn gl_owl(cx: i64, cy: i64, pose: i64, hot: bool, dazed: bool) {
+    let body: i64 = hot ? FROST : STEEL;
+    let shade: i64 = hot ? MIST : SLATE;
+    let belly: i64 = hot ? SPARK : FOG;
+    if (pose != 3) { gl_wings(cx, cy, pose, shade, body); }
+    else { color(shade); rect(cx - 10, cy - 4, 5, 12); rect(cx + 5, cy - 4, 5, 12); color(body); rect(cx - 9, cy - 3, 3, 8); rect(cx + 6, cy - 3, 3, 8); }
+    color(shade);
+    rect(cx - 7, cy - 6, 14, 17);
+    color(body);
+    rect(cx - 6, cy - 7, 12, 17);
+    color(belly);
+    rect(cx - 4, cy - 1, 8, 10);
+    color(shade);
+    rect(cx - 3, cy + 1, 6, 1);
+    rect(cx - 3, cy + 4, 6, 1);
+    rect(cx - 3, cy + 7, 6, 1);
+    gl_head(cx, cy, hot, dazed);
+}
+
+fn gl_wings(cx: i64, cy: i64, pose: i64, shade: i64, body: i64) {
+    let dy: i64 = pose == 0 ? -5 : 2;
+    color(shade);
+    rect(cx - 14, cy - 3 + dy, 8, 9);
+    rect(cx - 12, cy - 6 + dy, 6, 4);
+    rect(cx + 6, cy - 3 + dy, 8, 9);
+    rect(cx + 6, cy - 6 + dy, 6, 4);
+    color(body);
+    rect(cx - 13, cy - 2 + dy, 6, 6);
+    rect(cx + 7, cy - 2 + dy, 6, 6);
+    color(AMBER);
+    rect(cx - 12, cy + 1 + dy, 1, 1);
+    rect(cx - 10, cy + 3 + dy, 1, 1);
+    rect(cx + 11, cy + 1 + dy, 1, 1);
+    rect(cx + 9, cy + 3 + dy, 1, 1);
+}
+
+fn gl_head(cx: i64, cy: i64, hot: bool, dazed: bool) {
+    let body: i64 = hot ? FROST : STEEL;
+    color(body);
+    rect(cx - 6, cy - 11, 3, 4);
+    rect(cx + 3, cy - 11, 3, 4);
+    rect(cx - 6, cy - 9, 12, 5);
+    color(MIST);
+    rect(cx - 5, cy - 7, 4, 4);
+    rect(cx + 1, cy - 7, 4, 4);
+    if (dazed) {
+        color(VOID);
+        rect(cx - 5, cy - 5, 4, 1);
+        rect(cx + 1, cy - 5, 4, 1);
+    } else {
+        color(AMBER);
+        rect(cx - 4, cy - 6, 2, 2);
+        rect(cx + 2, cy - 6, 2, 2);
+        color(VOID);
+        rect(cx - 3, cy - 5, 1, 1);
+        rect(cx + 3, cy - 5, 1, 1);
+    }
+    color(AMBER);
+    rect(cx - 1, cy - 4, 2, 2);
+}
+
+// the last strike: it flashes, then shrinks to a small owl while the three lamps shine on it
+fn gl_dead_draw(x: i64, y: i64) {
+    let t: i64 = g_gl_t;
+    if (t < 90) {
+        gl_owl(x, y, 3, (t / 3) % 2 == 0, true);
+    } else {
+        gl_small_owl(x, y + 4);
+    }
+    color(GLOW);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let x0: i64 = GL_LX[i];
+        let y0: i64 = 16 + GL_LY[i] + 6;
+        if (t % 6 < 3) { for (let mut k: i64 = 1; k < 10; k += 1) { rect(x0 + (x - x0) * k / 10, y0 + (y - y0) * k / 10, 2, 2); } }
+    }
+}
+
+// the small grey night owl it becomes
+fn gl_small_owl(cx: i64, cy: i64) {
+    color(SLATE);
+    rect(cx - 4, cy - 4, 8, 9);
+    color(STEEL);
+    rect(cx - 3, cy - 5, 6, 9);
+    color(FOG);
+    rect(cx - 2, cy, 4, 4);
+    color(STEEL);
+    rect(cx - 4, cy - 7, 2, 3);
+    rect(cx + 2, cy - 7, 2, 3);
+    color(AMBER);
+    rect(cx - 3, cy - 4, 2, 2);
+    rect(cx + 1, cy - 4, 2, 2);
+    color(FLAME);
+    rect(cx - 1, cy - 2, 2, 1);
+}
+

@@ -34,6 +34,7 @@ const SHIPPED_REFUSALS = {
   'glasskey_hall.ember': { call: 4248, decl: 80618 },
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
+  'romis_castle.ember': { call: 13643, decl: 179090 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
@@ -100,12 +101,14 @@ if (!isMainThread) {
   const shipped = fs.readdirSync(path.join(REPO, 'console', 'carts')).filter((f) => f.endsWith('.ember')).sort().map((f) => ({ file: path.join(REPO, 'console', 'carts', f), withBlock: false }));
   const fixtureDir = path.join(REPO, 'console', 'tests', 'fixtures', 'docs_insert');
   const fixtures = fs.readdirSync(fixtureDir).filter((f) => f.endsWith('.ember')).sort().map((f) => ({ file: path.join(fixtureDir, f), withBlock: true }));
-  const HOMEFIRE_WORKERS = 4;
+  // carts too big for one worker are split into byte ranges, one worker per range: the stats merge by cart name below
+  const WORKERS = { 'homefire.ember': 4, 'romis_castle.ember': 8 };
   const split = [];
   shipped.forEach((c) => {
-    if (!/homefire/.test(c.file)) { split.push([c]); return; }
+    const parts = WORKERS[path.basename(c.file)];
+    if (!parts) { split.push([c]); return; }
     const n = fs.readFileSync(c.file, 'utf8').length;
-    for (let k = 0; k < HOMEFIRE_WORKERS; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / HOMEFIRE_WORKERS) + (k ? 1 : 0), Math.floor(n * (k + 1) / HOMEFIRE_WORKERS)] }]);
+    for (let k = 0; k < parts; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / parts) + (k ? 1 : 0), Math.floor(n * (k + 1) / parts)] }]);
   });
   // DOCS_FUZZ_SHARD=2/4 runs the second of four parts. The work on a file grows with the square of its length, so the files are dealt
   // out from the largest, each to the part with the least work so far; every file is in exactly one part (CI runs them all).

@@ -1,0 +1,158 @@
+// ROMI'S CASTLE - the tunes (title and castle), the hub's sound effects and the lantern chime (plan 7).
+// Music calls are plain statements and gameplay never reads them back, so a muted copy plays the same game (the Music Kit's
+// insert test checks it). Each tune is called once at a scene change and in @on_reload, never every tick.
+
+// ---- jingles (Hz), each ended by -1: 0 = the save lantern's three-note chime ----
+const RC_SEQ: i64[4] = [660, 880, 1320, -1];
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+}
+
+fn tick_jingle() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = RC_SEQ[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(2, 7);
+    tone(hz, hz, 90);
+    g_seq_i += 1;
+    g_seq_t = 7;
+}
+
+// ---- sound effects (7.2); none ducks the music ----
+fn sfx_jump() {
+    voice(0, 6);
+    tone(330, 520, 60);
+}
+
+fn sfx_flutter() {
+    voice(1, 6);
+    tone(520, 880, 50);
+    voice(2, 4);
+    tone(1040, 1040, 30);
+}
+
+fn sfx_glide() {
+    voice(2, 6);
+    tone(700, 600, 120);
+}
+
+fn sfx_dash() {
+    voice(4, 6);
+    tone(2400, 600, 90);
+}
+
+fn sfx_pip() {
+    voice(2, 4);
+    tone(880, 880, 20);
+}
+
+fn sfx_cast() {
+    voice(1, 6);
+    tone(990, 1320, 40);
+}
+
+fn sfx_hit() {
+    voice(0, 6);
+    tone(220, 110, 50);
+}
+
+fn sfx_hurt() {
+    voice(3, 7);
+    tone(300, 120, 150);
+}
+
+// a Thimble Guard's spear sticks in the floor: its opening
+fn sfx_thunk() {
+    voice(0, 7);
+    tone(180, 70, 70);
+}
+
+// a sparkle blocked by a Thimble Guard's shield
+fn sfx_clink() {
+    voice(4, 5);
+    tone(1500, 1100, 40);
+}
+
+fn sfx_chalk() {
+    voice(4, 5);
+    tone(900, 300, 60);
+}
+
+// ---- the title tune: lydian, a triangle lead, a music-box feel ----
+// @tune romi_title begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// The title tune: F lydian, a music box over a slow bass.
+fn tune_romi_title() {
+    music(r"""tune romi_title tps 9 key F mode lydian lead triangle 7
+lead   0...2...4...6...|7.......6...4...|5...4...2...3...|0...............
+bass   r.......f.......|r.......f.......|t.......f.......|r.......--------
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1...............
+chords 0345
+    """);
+}
+// @tune romi_title end
+
+// ---- the castle tune: one tune, five sections (main, library, cellar, heights, crown; plan 2.2) ----
+// @tune castle begin  gen=1 mood=calm seed=2 rolls=0.0.0.0.0
+// The hub tune. main is D dorian (Garden, Halls, Ramparts); the other four sections colour a zone each.
+fn tune_castle() {
+    music(r"""tune castle tps 8 key D mode dorian lead triangle 6
+lead   0...2...4...2...|3...4...6...4...|7...6...4...3...|2...0.......----
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...
+chords 0354
+vary lead every 4 for 1 mode motif seed 2401
+vary drums every 4 for 1 mode fill seed 2411
+section library tps 10 key A mode minor lead pulse 5
+lead   0.......2.......|3.......4...2...|0.......4.......|2...1...0...----
+bass   r...............|f...............|r...............|t.......r.......
+arp    4...............|4...............|4...............|4.......--------
+drums  1...............|1.......4.......|1...............|1.......4.......
+chords 0305
+section cellar tps 9 key E mode phrygian lead saw 4
+lead   0.1...0.....3...|4...3.1.....0...|0.1...3.....4...|3...1.0.....----
+bass   r.......r.......|r.......t.......|r.......f.......|r.......r.......
+arp    --------3.......|--------3.......|--------3.......|3.......--------
+drums  1.......1...4...|1.......1...4...|1.......1...4...|1.......1...2...
+chords 0101
+section heights tps 7 key G mode lydian lead triangle 7
+lead   0.2.4.7.9.7.4.2.|3.4.6.9.b.9.6.4.|7.6.4.2.4.6.7.9.|7.4.2.0...------
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    2...............|2...............|2...............|2.......--------
+drums  5...4...5...4...|5...4...5...4...|5...4...5...4...|5...4...5.1.2...
+chords 0345
+section crown tps 8 key F mode mixolydian lead pulse 7
+lead   0.......4.......|7...6...4...2...|0.......2...4...|5...4...2...0...
+bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...1...4...|1...4...1...4...|1...4...1...4...|1...4...1.2.4.6.
+chords 0436
+    """);
+}
+// @tune castle end
+
+// the section of each zone of the castle: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown
+fn audio_zone_section(zone: i64) {
+    if (zone == 3) { music_section("library", 1); }
+    else if (zone == 4) { music_section("cellar", 1); }
+    else if (zone == 2 || zone == 5) { music_section("heights", 1); }
+    else if (zone == 7) { music_section("crown", 1); }
+    else { music_section("main", 1); }
+}
+
+// the tune of the current mode: the title, the intro and the ending scenes share the title tune, the hub has the castle
+fn audio_start_mode_tune() {
+    if (g_mode == M_HUB) {
+        tune_castle();
+        g_hub_tune = true;
+        hub_music_room();
+    } else {
+        tune_romi_title();
+    }
+}

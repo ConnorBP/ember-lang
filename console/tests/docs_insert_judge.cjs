@@ -407,8 +407,10 @@ function judgeBlocks(m, caret, plan) {
 function judgeDeclarationBlocks(m, caret, plan) {
   const q = plan.from;
   if (m.innermost(q)) return 'declaration inside braces';
-  const before = m.masked.slice(0, q).replace(/\s+$/, '');
-  if (/@\w+(?:\([^)]*\))?$/.test(before)) return 'between an annotation and its declaration';
+  // trimEnd and a bounded tail: a regex anchored at the end of the whole text (/\s+$/, /@\w+(?:\([^)]*\))?$/) rescans the text before the caret for every
+  // caret, which made the fuzz quadratic in the size of the cart; an annotation never runs to 2,000 characters
+  const before = m.masked.slice(0, q).trimEnd();
+  if (/@\w+(?:\([^)]*\))?$/.test(before.slice(-2000))) return 'between an annotation and its declaration';
   return null;
 }
 

@@ -1,0 +1,235 @@
+// ROMI'S CASTLE - constants, palette, switches, mode ids, save-slot constants and the shared globals.
+//
+// Everything a remixer is likely to tune is a `const`, so a hot swap applies it at once. Every slot number the cart
+// touches is named here; slots 54..57 belong to the test harness and are never read or written (plan 9.6).
+
+// ---- 16-colour Ember Pocket palette (TIDE is Romi's: it is used only by the Romi art and the Romi helpers of ui) ----
+const VOID: i64 = 0;     // outlines, panels
+const NIGHT: i64 = 1;    // sky
+const DUSK: i64 = 2;     // far stone
+const SLATE: i64 = 3;    // stone
+const STEEL: i64 = 4;    // metal, mid tone
+const FOG: i64 = 5;      // secondary text
+const MIST: i64 = 6;     // pale line
+const FROST: i64 = 7;    // main text
+const CINDER: i64 = 8;   // deep red-brown
+const EMBER: i64 = 9;    // deep red
+const FLAME: i64 = 10;   // red-orange
+const BLAZE: i64 = 11;   // orange
+const AMBER: i64 = 12;   // amber
+const GLOW: i64 = 13;    // yellow glow
+const SPARK: i64 = 14;   // hottest white
+const TIDE: i64 = 15;    // Romi's wings
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- the build switches (pinned; each step sets them, 12.1) ----
+const WINGS_ON: i64 = 0;
+const FINALE_ON: i64 = 0;
+
+// ---- modes: g_mode is changed only by mode_enter() ----
+const M_TITLE: i64 = 0;
+const M_HUB: i64 = 1;
+const M_KEYS: i64 = 2;
+const M_WALL: i64 = 3;
+const M_FLIGHT: i64 = 4;
+const M_FINALE: i64 = 5;
+const M_SCENE: i64 = 6;
+
+// ---- title screens (g_scr) and scenes (g_scene) ----
+const SC_MENU: i64 = 0;
+const SC_OPTIONS: i64 = 1;
+const SC_SELECT: i64 = 2;       // retired: the wing select screen (game 1 of the series has none; the number stays reserved)
+const SC_ERASE: i64 = 3;
+const SCENE_INTRO: i64 = 0;
+const SCENE_TBC: i64 = 1;
+
+// ---- the hub's states (g_hub_state) ----
+const HS_PLAY: i64 = 0;
+const HS_PAUSE: i64 = 1;
+const HS_MAP: i64 = 2;
+const HS_SCROLL: i64 = 3;        // the ability scroll after a shrine
+
+// ---- title menu rows ----
+const ROW_NEW: i64 = 0;
+const ROW_CONT: i64 = 1;
+const ROW_WING: i64 = 2;         // retired: the WING SELECT row (no row maps to it now)
+const ROW_OPT: i64 = 3;
+const ROW_SCORE: i64 = 4;
+
+// ---- the hub's physics (plan 2.3): FP = 256 sub-pixels a pixel, 60 ticks a second, y down; all const, so a hot swap applies them ----
+const FP: i64 = 256;
+const VX_MAX: i64 = 320;         // 1.25 px/t
+const ACC_G: i64 = 40;           // ground acceleration
+const FRIC_G: i64 = 48;
+const ACC_A: i64 = 28;           // air acceleration
+const FRIC_A: i64 = 12;
+const JUMP_V: i64 = 672;
+const G_RISE: i64 = 28;          // gravity rising with A held
+const G_CUT: i64 = 64;           // gravity rising after A is released (variable jump height)
+const G_FALL: i64 = 40;
+const VY_MAX: i64 = 768;         // terminal fall, 3 px/t
+const COYOTE_T: i64 = 6;
+const BUFFER_T: i64 = 6;
+const NUDGE_PX: i64 = 2;         // a head bump within 2 px of a ceiling corner slides around it
+const FLUTTER_V: i64 = 512;
+const GLIDE_VY: i64 = 128;       // fall speed cap while gliding, 0.5 px/t
+const DASH_V: i64 = 768;
+const DASH_T: i64 = 12;
+const DASH_GRACE: i64 = 4;       // afterglow ticks harmless in a veil
+const HOVER_T: i64 = 90;         // three 30-tick pips
+const HOVER_VX: i64 = 192;
+const KB_V: i64 = 384;           // knock-back 1.5 px/t for KB_T ticks
+const KB_T: i64 = 8;
+const INV_T: i64 = 60;           // i-frames after a hit
+const ENTRY_T: i64 = 30;         // i-frames on coming through a room edge
+const ENTRY_AIR: i64 = 90;       // i-frames on an edge entry through a floor or ceiling, in the air (ENTRY_T more at the first landing)
+const BOLT_SPEED: i64 = 2;       // sparkle bolt, px/t
+const BOLT_LIFE: i64 = 24;       // 48 px of range
+const CAST_CD: i64 = 18;
+const HB_W: i64 = 6;             // Romi's hitbox, px
+const HB_H: i64 = 10;
+const DUST_V: i64 = 128;         // a Dustling walks 0.5 px/t
+const CHALK_HITS: i64 = 2;
+const MSG_T: i64 = 70;
+const SHRINE_HOLD: i64 = 40;     // a shrine teaches only after Romi kneels at it: UP held, standing still, for this many ticks (a hurt breaks it); a tap of UP does nothing there
+const NAME_T: i64 = 90;
+const HP_START: i64 = 3;
+const SNAIL_V: i64 = 64;         // a Candlesnail crawls 0.25 px/t
+const GUARD_V: i64 = 128;        // a Thimble Guard patrols at 0.5 px/t
+const GUARD_SEE: i64 = 72;       // it raises its shield when Romi stands on its floor on its row within this many px (a walking Romi covers 25 px in a 20-tick latency; the lunge reaches 38)
+const GUARD_LOOK: i64 = 80;      // it faces Romi within this many px, at any height (and keeps facing Romi out to 8 px more)
+const GUARD_SIGHT: i64 = 80;     // it sees a sparkle cast within this many px, at any height (except while its spear is out or stuck)
+const GUARD_FACE: i64 = 72;      // on patrol it turns to face Romi when Romi is on its row within this many px (a frontal bolt is blocked)
+const GUARD_LAND: i64 = 24;      // a guard raises its shield only at a Romi who has stood on its floor this many ticks (a Romi who lands beside it, as from H2's west shaft, has the time to step away)
+const GUARD_TELL: i64 = 20;      // the tell: the shield is up and nothing else happens
+const GUARD_LUNGE: i64 = 256;    // the Guard steps 1 px/t toward its facing during the thrust
+const GUARD_THRUST: i64 = 8;     // the spear reaches 16 px for this many ticks
+const GUARD_OPEN: i64 = 60;      // after the thrust its spear sticks in the floor and its shield is down for this many ticks: the window to strike (a player who sees it stick, reacts in 24 ticks and casts from 52 px still lands the bolt)
+const GUARD_REST: i64 = 30;       // after an opening (or a jab) it recovers this many ticks, stepping back its lunge, before its next tell
+const GUARD_HIDE: i64 = 124;     // a guard that sees a sparkle cast or is hit is alarmed (red shield, its spear does not stick) this many ticks: longer than any cast rhythm of the controls (120 ticks)
+const GUARD_BANG: i64 = 24;      // its red shield flashes white this many ticks after it sees a cast
+const GUARD_REACH_OUT: i64 = 12; // a lunge carries it at most this many px past its patrol limits
+const KITE_V: i64 = 128;         // a Paper Kite flies 0.5 px/t across the room on a sine (amplitude 12 px, period 120 ticks)
+const KITE_PERIOD: i64 = 120;
+const POT_HOP_T: i64 = 40;       // a Rattlepot rests 40 ticks on the ground between hops (3 tiles up and 4 across); a bolt glances off it while it is in the air
+const POT_HOP_VY: i64 = 704;
+const POT_HOP_VX: i64 = 232;
+const POT_G: i64 = 40;
+const MOTH_V: i64 = 102;         // a Mothling drifts 0.4 px/t toward Romi within 64 px
+const MOTH_SEE: i64 = 64;
+const SPOUT_T: i64 = 90;         // an Inkspout drips a drop every 90 ticks (a bead shows for the last 20)
+const DROP_V: i64 = 384;
+const WEB_VY: i64 = 336;         // the fastest rise in a cobweb (half a jump)
+
+// ---- the abilities (SAV_PROGRESS bits 0..3), tile kinds and entity kinds of the hub ----
+const AB_FLUTTER: i64 = 0;
+const AB_GLIDE: i64 = 1;
+const AB_DASH: i64 = 2;
+const AB_HOVER: i64 = 3;
+const T_AIR: i64 = 0;
+const T_STONE: i64 = 1;
+const T_LIP: i64 = 2;
+const T_BRICK: i64 = 3;
+const T_BANNER: i64 = 4;
+const T_WINDOW: i64 = 5;
+const T_PLANK: i64 = 6;
+const T_SPIKE: i64 = 7;
+const T_CHALK: i64 = 8;
+const T_SHELF: i64 = 9;          // a bookshelf (deco)
+const T_WEB: i64 = 10;           // cobweb: halves speed and jump; a sparkle burns it away
+const T_VEIL: i64 = 11;          // a Hush veil: bounces Romi back unless dashing
+const EK_NONE: i64 = 0;
+const EK_DUST: i64 = 1;
+const EK_LANTERN: i64 = 2;
+const EK_ARCH: i64 = 3;
+const EK_CHALK: i64 = 4;
+const EK_SNAIL: i64 = 5;         // Candlesnail
+const EK_KITE: i64 = 6;          // Paper Kite
+const EK_GUARD: i64 = 7;         // Thimble Guard
+const EK_POT: i64 = 8;           // Rattlepot, a hopping iron pot
+const EK_MOTH: i64 = 9;          // Mothling
+const EK_SPOUT: i64 = 10;        // Inkspout
+const EK_MOTE: i64 = 11;         // a starmote (parameter: its index 0..11)
+const EK_HEART: i64 = 12;        // a dew heart (parameter: 0..3)
+const EK_SHRINE: i64 = 13;       // an ability shrine (parameter: the ability)
+const EK_SCROLL: i64 = 14;       // the map scroll
+const EK_DOORKEY: i64 = 16;      // the Banner Hall key, a pickup (one in the castle)
+const EK_HIDE: i64 = 15;         // a sealed arch hidden behind a chalk wall (parameter 100 + the chalk index)
+
+// ---- timing ----
+const FADE_LEN: i64 = 12;        // ticks to close, and again to open
+const REPEAT_FIRST: i64 = 16;    // a held direction repeats after this many ticks ...
+const REPEAT_EVERY: i64 = 8;     // ... and then every this many
+const NEW_SAVE_T: i64 = 150;     // ticks the "NEW SAVE" notice stays up
+
+// ---- save layout, version 1 (plan 9.6): 64 int32 slots, every value written is in 0..2^31-1 ----
+const SAV_BASE: i64 = 0;
+const SAV_MAGIC: i64 = 0;        // 0x524D4301, "RMC", v1
+const SAV_PROGRESS: i64 = 1;     // bits 0-3 abilities; 4-7 crests (game 1 uses bit 4, the Castle Crest); 8 map scroll; 9 finale (the Gloam is beaten); 10 intro seen; 11-13 reserved (the series' doors); 14 hatch; 15 first lantern lit; 16 veil; 17-18 bosses (Cobwarden, Bellmaw); 19 key taken; 20 Banner Hall door open; 21 gifts notice shown; 22 reserved (was the build-end card); 23 the Gallery's Thimble Guard is beaten (kit); 24-25 the Undercroft's own bits (wing C); 26-27 the Roof's and the Ramparts' (wing D); 28-29 the Crown's (wing E); 30 spare
+const SAV_POS: i64 = 2;          // bits 0-2 last lantern; 3-5 max HP - 3; 6-15 deaths
+const SAV_ROOMS: i64 = 3;        // 22 bits of rooms visited
+const SAV_SECRETS: i64 = 4;      // bits 0-3 hearts; 4-15 motes; 16-23 chalk; 24-27 sockets
+const SAV_TIME: i64 = 5;         // play time in seconds
+const SAV_FIN_BEST: i64 = 6;     // finale best time in seconds
+const SAV_KEYS_BEST: i64 = 7;    // 7..10: Glasskey best score per song
+const SAV_KEYS_META: i64 = 11;   // stars, songs unlocked, SWAP, OFFSET + 12
+const SAV_WALL_META: i64 = 12;   // nights cleared, perks
+const SAV_WALL_STARS: i64 = 13;
+const SAV_WALL_BEST: i64 = 14;   // 14..17
+const SAV_WALL_SPARE: i64 = 18;  // reserved
+const SAV_FLIGHT_META: i64 = 19; // stages cleared, stars
+const SAV_FLIGHT_BEST: i64 = 20; // 20..21
+const SAV_FLIGHT_SPARE: i64 = 22;
+const SAV_OPTIONS: i64 = 23;     // bits 0-3 music volume; 4-6 last wing played
+const SAV_WING_C: i64 = 24;      // a free 31-bit word for the Undercroft builder (boss, shortcuts); zero in a fresh save
+const SAV_WING_D: i64 = 25;      // the same for the Roof and the Ramparts
+const SAV_WING_E: i64 = 26;      // the same for the Crown and the ending
+const SAV_LAST: i64 = 30;        // 27..30 reserved, zero
+const SAV_SUM: i64 = 31;         // checksum of slots 0..30
+const SAV_FREE0: i64 = 32;       // 32..53 free for remixers
+const SAV_HARNESS0: i64 = 54;    // 54..57 test-harness op channel: never read or written by the cart
+const SAV_MAGIC_VALUE: i64 = 0x524D4301;
+const SAV_LEN: i64 = 32;
+const SAV_VOL_DEFAULT: i64 = 12;
+const SCORE_CAP: i64 = 999999;
+const TIME_CAP: i64 = 359999;
+
+// ---- the save status after boot ----
+const SV_VALID: i64 = 0;         // a good save was loaded
+const SV_FRESH: i64 = 1;         // nothing was ever saved here
+const SV_BAD: i64 = 2;           // a save was found but its magic or checksum failed: "NEW SAVE"
+
+// ---- the leaderboards (plan 9.9) ----
+const LB_MAIN: i64 = 0;
+const LB_KEYS: i64 = 1;
+const LB_WALL: i64 = 2;
+const LB_FLIGHT: i64 = 3;
+
+// ---- shared globals ----
+global g_mode: i64 = 0;
+global g_next_mode: i64 = 0;
+global g_next_arg: i64 = 0;
+global g_fade_t: i64 = 0;        // 0 = no fade; 1..2*FADE_LEN = a fade in progress
+global g_scr: i64 = 0;
+global g_scene: i64 = 0;
+global g_scene_t: i64 = 0;
+global g_menu: i64 = 0;          // the highlighted row of the current menu
+global g_t: i64 = 0;             // ticks since boot (cosmetic clocks only; no outcome reads it)
+global g_lcg: i64 = 12345;       // cosmetic randomness: it never feeds state
+global g_sv: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+global g_sv_status: i64 = 1;
+global g_sv_notice: i64 = 0;     // ticks left of the "NEW SAVE" notice
+global g_msg_t: i64 = 0;         // ticks left of a one-line message on the title (SEALED FOR NOW ...)
+global g_msg: i64 = 0;
