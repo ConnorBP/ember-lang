@@ -2,7 +2,7 @@
 
 Status: built, 2026-12-22, branch `feat/pinball-physics` (the seed fix and the physics are two commits; the board is not
 decided, the feel not yet judged). The cart holds the prototype below unchanged (its 600-game runs reproduce exactly on the committed cart:
-`/home/connor/music_work/pinball/after_final.txt`; the tests of section 8 are in `console/tests/pinball_test.cjs`). The prototype is a patch on the cart's part files, `/home/connor/music_work/pinball/prototype.patch` (it applies to
+a work folder outside the repository; the tests of section 8 are in `console/tests/pinball_test.cjs`). The prototype is a patch on the cart's part files, a work folder outside the repository (it applies to
 2c27980a with `git apply`), and every number here comes from it or from today's cart. The measuring harness is committed:
 `console/tests/pinball_bots/`.
 
@@ -29,7 +29,7 @@ the same sequence of scoring hits again, whatever the exact path.
 | share of all ball time spent in laps | 10 % | 18 % | 17 % | 14 % |
 | games that were cut at 500 s | 19 % | 22 % | 40 % | 46 % |
 
-There are three separate faults. Pictures: `/home/connor/music_work/pinball/loops_before.png`.
+There are three separate faults. Pictures: a work folder outside the repository.
 
 1. **The user's loop.** Right slingshot, left slingshot, right slingshot, up and left into the rune targets, down again to the
    right slingshot: about 90 ticks (1.5 s) a lap. The longest found went round 18 times in 28 s without a flipper touching the

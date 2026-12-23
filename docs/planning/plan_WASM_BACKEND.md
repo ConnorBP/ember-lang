@@ -1,7 +1,7 @@
 # plan_WASM_BACKEND: Ember to WebAssembly, and the Ember filters in the audio path on every platform
 
 **Status:** plan, 2026-12-22. Branch `feat/wasm-backend` (from `feat/filter-lab` 5171658), worktree
-`/home/connor/ember-lang-wasm`. Line references are to that commit. Nothing here is built. The measurements were made
+a work folder outside the repository. Line references are to that commit. Nothing here is built. The measurements were made
 with throwaway probes (Appendix A).
 
 **The user's decision, 2026-12-22, verbatim, final:** "for the filter usage, I want you to use the filters directly in
@@ -654,7 +654,7 @@ Each stage is one or more commits and is reviewed before the next. W and N can r
 
 **The tool.** `tools/filter_bench/main.cpp` (target `filter_bench`, built with `EMBER_FILTER_LAB`). It compiles a filter script the way the VST wrapper does (`EmberVst3::ProcessPlan`), runs it over 512-frame blocks and prints ns a sample, percent of one core at 48 kHz, median and p99 per block, the output hash, the level per lane and a C++ biquad baseline. Options: `--scene 0|1` (scene 1 automates the knobs and flips Quality for a tenth of the run), `--quality`, `--lanes`, `--f64`, `--opts`, `--frames N` (fixed length, for counting), `--dir`, `--script`, `--seconds`, `--dump DIR`, `--ir DIR`. It prints the cpufreq governor and clocks, because a figure without a clock is not a figure. `tools/filter_bench/count_insns.sh` counts aarch64 instructions a sample under QEMU (the difference of two runs of different length). `tools/filter_bench/ref_hashes.sh` prints the bench hashes and the `filter_lab render` WAV hashes that every change here is compared against.
 
-**The deliverable.** `/home/connor/music_work/filter_bench/{before,after}/` holds an aarch64 binary built with the old-glibc recipe (needs GLIBC 2.27 or older), an x64 binary, the four scripts and `RUN.txt`. The command on the device is `taskset -c N ./filter_bench --dir scripts --seconds 5`; the `after` binary uses the new audio path by default and `--opts none` gives the old code.
+**The deliverable.** a work folder outside the repository holds an aarch64 binary built with the old-glibc recipe (needs GLIBC 2.27 or older), an x64 binary, the four scripts and `RUN.txt`. The command on the device is `taskset -c N ./filter_bench --dir scripts --seconds 5`; the `after` binary uses the new audio path by default and `--opts none` gives the old code.
 
 **What changed.** All of it is switched by `CodeGenCtx::audio` (set only by the wrapper's compile, `audio_pipeline.cpp`), so carts and every other compile are unchanged. The words of `--opts` (and the environment variable `EMBER_AUDIO_JIT`; `default` is all of them):
 
@@ -796,7 +796,7 @@ The largest sample difference against the x64 JIT is 0 for every filter (also wi
 
 The interpreter column is the mean over 3,584 frames after the first block. The wasm is 2.8 to 4.2 times faster than the x64 JIT (V8 keeps the floats in registers, which the ThinIR emitters do not), and the interpreter is 57 to 122 times slower than the JIT, which is why filters on the interpreter are not an option. In a worklet at 48 kHz a lane costs about 2.5 to 3.5 percent of one core at Quality 1 on this host, against the 25 percent target on the device; the device is the A35 and is still not measured here.
 
-**Measured on the ANS13 (Cortex-A35, 1.296 GHz, performance governor, 2026-12-22; `/home/connor/music_work/filter_bench/ANS13_RESULTS.md`).** Percent of one core at 48 kHz, `filter_bench --dir scripts`, before the audio-path speed-ups and after. The audio path is 1.8 times faster at Quality 0 and 2.0 to 2.2 times at Quality 1. The C++ biquad baseline is 0.11 percent. The target of three lanes under 25 percent of a core is not reached: three lanes at Quality 1 are still 165 to 270 percent (before the speed-ups the figures were 3 to 5 times above the plan's 40 to 115 percent estimate for three lanes).
+**Measured on the ANS13 (Cortex-A35, 1.296 GHz, performance governor, 2026-12-22; a work folder outside the repository).** Percent of one core at 48 kHz, `filter_bench --dir scripts`, before the audio-path speed-ups and after. The audio path is 1.8 times faster at Quality 0 and 2.0 to 2.2 times at Quality 1. The C++ biquad baseline is 0.11 percent. The target of three lanes under 25 percent of a core is not reached: three lanes at Quality 1 are still 165 to 270 percent (before the speed-ups the figures were 3 to 5 times above the plan's 40 to 115 percent estimate for three lanes).
 
 | Filter | Q0 1 lane before / after | Q0 3 lanes before / after | Q1 1 lane before / after | Q1 3 lanes before / after |
 |---|---|---|---|---|

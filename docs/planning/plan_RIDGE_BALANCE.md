@@ -130,7 +130,7 @@ The best tenth of skilled runs with a maxed car then starts at these scores (bef
 
 ## 7. For whoever builds it
 
-- `/home/connor/work_logs/ridge_balance_prototype.patch` has the physics, prices and pay as measured here (`git apply` in the worktree). It has
+- a work folder outside the repository has the physics, prices and pay as measured here (`git apply` in the worktree). It has
   **no garage row, switch, bars or texts**. `upg_level`, `upg_cost`, `draw_tune_label` and the buying code still treat every index past 4 as the
   gyro, so index 6 needs its own branch before the cart is playable.
 - The label is 45 px wide: start the MAGWHEELS pips at x = 63 with a pitch of 7, and put ON/OFF at x = 95. A five-digit price then still fits.

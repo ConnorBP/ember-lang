@@ -1843,7 +1843,7 @@ adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (b
   in the source no longer keeps the music alive.
 - **Music state in saves**.
 - **Swing, 3/4 time, tempo or key changes inside a song; song form beyond 8 bars; a counter-melody lane; slides
-  and vibrato.** (Slides and vibrato: planned in `docs/planning/plan_MUSIC_SLIDE.md`, 2026-12-21.)
+  and vibrato.** (Slides: merged 2026-12-22, PR #77; vibrato is still open. See `docs/planning/plan_MUSIC_SLIDE.md`.)
 - **An SFX maker** in the same panel family, writing `tone` calls with a `music_duck` (1.5).
 - **More moods and presets** (v1 decision 4).
 - **An editor lint part** that marks a broken tune text while typing (it can call `parseText`).
