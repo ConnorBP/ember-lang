@@ -264,7 +264,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
   - [ ] Device facts for the main session: the 12-hour clock key in EmulationStation's `es_settings.cfg`, the temperature after 30 minutes of play, `amixer controls` before and after a volume key; then the look and the `PERF` check on the ANS13.
   - [ ] Stage 2: Wi-Fi strength (nl80211), only if the dongle's drop log does not change.
   - [ ] Stage 3: the volume gauge in the stripe (ALSA mixer events).
-- [ ] **Music: a Fuller Mix** (`docs/ROADMAP.md#L3378-L3391`; user-requested 2026-12-23: "I fricken love the baselines. I think they might be a bit too quiette", balance "from high to mid to low", "some pad sounds here and there", "a reverb and compression affect using the system we made our filters in"):
+- [ ] **Music: a Fuller Mix** (`docs/ROADMAP.md#L3392-L3408`; user-requested 2026-12-23: "I fricken love the baselines. I think they might be a bit too quiette", balance "from high to mid to low", "some pad sounds here and there", "a reverb and compression affect using the system we made our filters in"):
   - [ ] S1 Louder basslines in Cinder Run and Ridge Run, then wherever the bass is masked; more overtones, not only more volume; clips for the user. **First, on its own.**
   - [ ] S2 A balance report over every tune (low, middle, high, loudness, masking), then remixes, then a test with wide limits.
   - [ ] S3 A pad lane in the tune text: held chords, slow attack and release, its own voices or one summed voice.
