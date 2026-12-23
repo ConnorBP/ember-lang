@@ -216,11 +216,13 @@ cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_test
 $QEMU_CMD "$BUILD_DIR/pocket_display_test" --repo "$REPO_ROOT"
 
 echo "== [kern] Running kern_test (the NEON row routines against their plain twins) under QEMU ($QEMU_CPU), and the no-fused-operation check on our own objects"
-cmake --build "$BUILD_DIR" -j "$(nproc)" --target kern_test
+# pocket_audio_test is built here too: a headless-only cross build has no pocket_sdl.cpp, so the sound code (pocket_audio.hpp) is checked through it.
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target kern_test pocket_audio_test
 $QEMU_CMD "$BUILD_DIR/kern_test"
+$QEMU_CMD "$BUILD_DIR/pocket_audio_test"
 bash "$REPO_ROOT/tools/check_no_fma.sh" --selftest
 NOFMA_DIRS=()
-for d in ember_console_core ember_pocket_display ember_pocket_native; do
+for d in ember_console_core ember_pocket_display ember_pocket_native pocket_audio_test; do
     [ -d "$BUILD_DIR/CMakeFiles/$d.dir" ] && NOFMA_DIRS+=("$BUILD_DIR/CMakeFiles/$d.dir")
 done
 bash "$REPO_ROOT/tools/check_no_fma.sh" "${NOFMA_DIRS[@]}"
