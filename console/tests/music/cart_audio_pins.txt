@@ -14,7 +14,7 @@ steamworks 529 3ab27b6d 29 736776d5
 tidewatch 434 951de9d7 18 b8647533
 sunward 494 3d80b603 17 d4397da2
 updraft 925 b0354ff5 63 a50fdc99
-cairnlight 483 2eca43ae 1 fb87a074
+cairnlight 359 83b38be0 1 306aa2b5
 glasskey_hall 448 66a97deb 23 b4cdf0cc
 lantern_wall 673 2c0590c6 57 8472f58a
 spire_flight 847 e698a8ae 91 6fb883b5

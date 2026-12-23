@@ -1964,6 +1964,23 @@ static bool pal_stays_console(const std::string& src, int ticks) {
     }
     return pal_is_console_now();
 }
+// CAIRNLIGHT is the one shipped cart with its own colours (plan_CART_PALETTES 7.1): after 300 ticks it shows exactly these 16 and
+// glows only in FLAME (*2) and AMBER (*5), never in a green, a brown, the sand or a grey
+static bool pal_is_cairnlight(const std::string& src, int ticks) {
+    cold_start_defaults();
+    if (load(src, 1) < 0) return false;
+    for (int t = 0; t < ticks; ++t) if (ec_tick_ex(0, 0, 0, 0, 0) == 1) break;
+    static const uint8_t want[16][3] = {{0x0b, 0x0e, 0x14}, {0x15, 0x1b, 0x27}, {0x21, 0x2a, 0x3a}, {0x35, 0x42, 0x5a}, {0x34, 0x50, 0x3a}, {0x68, 0x78, 0x91},
+        {0xa5, 0xb2, 0xc4}, {0xdd, 0xe5, 0xee}, {0x40, 0x26, 0x1c}, {0x8e, 0x1d, 0x19}, {0xd4, 0x40, 0x1c}, {0x85, 0x55, 0x2f}, {0xff, 0xb5, 0x3d},
+        {0xef, 0xd0, 0x8c}, {0x83, 0x99, 0x5e}, {0x4b, 0x9b, 0xc9}};
+    const ember::console::Device& d = ember::console::device();
+    for (int i = 0; i < 16; ++i) {
+        for (int c = 0; c < 3; ++c) if (d.pal_rgba[i * 4 + c] != want[i][c]) return false;
+        const int g = (i == 10) ? 32 : (i == 12 ? 80 : 0);
+        if (d.pal_glow[i] != g) return false;
+    }
+    return !pal_is_console_now();
+}
 // a cart whose entry makes one palette-family call with `text` and leaves the result in r
 static std::string pal_entry_cart(const char* call, const std::string& text) {
     return std::string("global r: i64 = 7;\n@entry fn boot() -> i64 { r = ") + call + "(r\"\"\"" + text + "\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
@@ -2396,8 +2413,8 @@ static void sec_palette() {
         for (int i = 0; i < ec_cart_count(); ++i) {
             const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
             const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
-            const bool ok = pal_stays_console(s, 600);
-            if (!ok) check(false, "(i) cart " + name + " left the console palette");
+            const bool ok = name == "cairnlight" ? pal_is_cairnlight(s, 300) : pal_stays_console(s, 600);
+            if (!ok) check(false, "(i) cart " + name + (name == "cairnlight" ? " does not show its own CAIRNLIGHT palette and glow marks" : " left the console palette"));
             all = all && ok;
             ++n;
         }
