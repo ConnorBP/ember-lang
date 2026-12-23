@@ -172,8 +172,8 @@ fn sky_lvl(d: vec3) -> f32 {
     return b;
 }
 // the colour and brightness of the horizon in direction d: what the fog turns into
-fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.035, d.z)), x, y); }
-fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.035, d.z))) as i64; }
+fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.09, d.z)), x, y); }
+fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.09, d.z))) as i64; }
 
 @shader
 fn sky(x: f32, y: f32) -> i64 {

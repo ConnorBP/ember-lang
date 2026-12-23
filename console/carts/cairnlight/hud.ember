@@ -82,7 +82,10 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
 fn view_draw() {
     vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
     set_sky();
-    if (gl_on != 0) { shade(sky); shade(land); } else { vox_draw(); }
+    if (gl_on != 0) { shade(sky); shade(land); }
+    else {
+    vox_draw();
+    }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
