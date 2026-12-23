@@ -7098,6 +7098,40 @@ static void sec_float_pin() {
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
 }
 
+// ------------------------------------------------------------------ libm parity pin (GA-POCKET-08)
+// libm_parity.ember folds an exact fingerprint of the result of every transcendental native (21 functions, over 100,000
+// inputs each, specials included) into one integer per function and traces them on tick 302. They are pinned in
+// libm_parity.golden: the interpreter, the JIT (x86-64 and AArch64, QEMU too) and both web modules must print the same
+// 21 lines. They differ on glibc, macOS and MinGW libm, which is why the natives are musl's (thirdparty/musl_libm).
+static void sec_libm_pin() {
+    section(48, "libm parity pin");
+    cold_start_defaults();
+    std::string want;
+    if (!read_file(g_repo + "/console/tests/fixtures/libm_parity.golden", &want)) {
+        check(false, "libm_parity.golden is readable");
+        return;
+    }
+    check(load(fixture("libm_parity.ember"), 1) == 0, "libm_parity loads");
+    std::string got;
+    int trapped = 0;
+    for (int t = 1; t <= 302; ++t) {
+        if (ec_tick(0) != 0) ++trapped;
+        const std::string log(ec_log_ptr(), size_t(ec_log_len()));
+        size_t i = 0;
+        while (i < log.size()) {
+            size_t e = log.find('\n', i);
+            if (e == std::string::npos) e = log.size();
+            got += "t" + std::to_string(t) + " " + log.substr(i, e - i) + "\n";
+            i = e + 1;
+        }
+        ec_log_clear();
+    }
+    check(trapped == 0, "libm_parity: 302 ticks run without a trap");
+    check(got == want, "libm_parity: the 21 traced hashes equal libm_parity.golden" +
+                           (got == want ? std::string() : " (first difference near byte " + std::to_string(
+                                std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
+}
+
 // ------------------------------------------------------------------ native shims and host exceptions (all builds)
 // Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
 // delivered at the call site (line, column) on every backend, the web included.
@@ -7649,6 +7683,7 @@ int main(int argc, char** argv) {
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_libm_pin();
     sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();
