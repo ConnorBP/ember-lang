@@ -378,6 +378,14 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .screen-pop input { width: 18px; height: 18px; accent-color: var(--accent); }
 .screen-pop small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
 .screen-pop .scr-calm { margin-top: 4px; }
+/* the Console shell choice: on a phone with little height the three radios share one row and lose their hints, so the Screen row still fits */
+@media (max-height: 600px) {
+  html.ph .screen-pop .shell-pick { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; margin-bottom: 2px; }
+  html.ph .screen-pop .shell-pick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }
+  html.ph .screen-pop .shell-pick label { min-height: 22px; }
+  html.ph .screen-pop .shell-pick small { display: none; }
+  html.ph .screen-pop .scr-calm { margin-top: 0; }
+}
 .pop {
   position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(300px, 86vw); padding: 12px;
   background: var(--page); color: var(--text); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.4);
