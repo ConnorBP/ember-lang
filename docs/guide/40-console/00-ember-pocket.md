@@ -551,6 +551,9 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
 | `pad_caps() -> i64` | what the player holds, from the first frame: bit 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 a D-pad of its own, 6 stick clicks, 7 keyboard, 8 mouse, 9 touch |
 | `leaving() -> i64` | 1 while the console waits for the cart to save before closing it (the menu chord, a closed window or a hidden tab): save at once. The host runs up to 30 more ticks and stops when a save has gone through; only carts that used `blob_save` are asked |
+| `gpu() -> i64` | 0 when the console itself draws `@shader` functions (headless, no WebGL2, a shader that did not build, a lost context), 1 when a graphics chip does, 2 when it does but the block world is still being sent. A game with its own CPU picture (`vox_draw`) asks this every tick; see the GPU shaders page |
+| `away(d: i64)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): where a shader drew land nearer (it said so with `deep`), the new pixels are hidden. `away(-1)` ends it. Draws that follow with no `away` clear it again |
+| `vox_view() -> i64` | for a world a shader draws: the camera of this tick is known, so `vox_spr` and `vox_pick` work without `vox_draw`. 1 when there is a world |
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 

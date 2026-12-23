@@ -1,0 +1,16 @@
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    vox[3, 3, 3] = 5;
+    return 1;
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    shade(land);
+}

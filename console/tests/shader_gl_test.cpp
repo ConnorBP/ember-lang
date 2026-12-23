@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -341,13 +342,44 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     for (uint8_t v : H0) not4c += v != 4;
     ok(H1.size() == 23040 && not4 == 0 && not4c == 0, "vox sprites: a rectangle drawn after the sprites covers them (no stale distance): gpu " + std::to_string(not4) + " cpu " + std::to_string(not4c) + " pixels not colour 4");
   }
+  // ---- 2b. a stranger's shader: walks from nowhere, reads far outside the world, writes the world ----
+  {
+    const std::string src = rd("hostile.ember");
+    const auto G = picture(sg, 1, src, 3, err), C = picture(sg, 0, src, 3, err);
+    ok(G.size() == 23040 && C.size() == 23040, "vox hostile: drawn on the GPU and the CPU without a stop (" + err + ")");
+    const Diff d = compare_pics(G, C);
+    std::printf("VOX_HOSTILE gpu vs cpu: %d px differ; colours on the GPU: %d\n", d.total, int(std::set<int>(G.begin(), G.end()).size()));
+    ok(d.total * 1000 <= 23040 * 5, "vox hostile: the GPU picture is the CPU picture (<= 0.5%)");
+    ok(sg.version().size() > 0, "vox hostile: the context is still there");
+    const std::string w = rd("writes.ember");
+    ec_shade_host(0);
+    char* buf = ec_src_buffer(int(w.size()));
+    std::memcpy(buf, w.data(), w.size());
+    const int rc = ec_load(int(w.size()), 1);
+    ok(rc < 0 && std::string(ec_diag_ptr()).find("vox_set") != std::string::npos, "vox hostile: a shader that writes vox[x, y, z] is refused");
+  }
+  // ---- 2c. the voxel example, with its own Hit, View and walk, compiles and builds on the GPU as it was ----
+  {
+    std::string vsrc;
+    ok(read_file(repo + "/console/examples/voxel.ember", vsrc), "vox example: read");
+    sg.clear_programs();
+    ec_shade_host(1);
+    ok(load_src(vsrc, 3), "vox example: the voxel cart (its own Hit, View, ray and walk) loads");
+    std::vector<int> prog_of;
+    Compared r;
+    std::string e2;
+    ok(draw_gpu(sg, prog_of, r, e2, nullptr), "vox example: its shader builds and draws on the GPU (" + e2 + ")");
+    ec_shade_host(0);
+  }
   // ---- 3. every kind of change reaches the GPU: the copy drawn from equals the world, byte for byte ----
   {
-    const std::string src = rd("changes.ember");
+    const std::string src0 = rd("changes.ember");
     sg.clear_programs();
     std::vector<int> prog_of;
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < 3; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game
       const int budget = pass == 0 ? 6000 : (1 << 30);
+      std::string src = src0;
+      if (pass == 2) src = repl_all(repl_all(repl_all(src, "vox_new(64, 32, 64)", "vox_new(128, 48, 128)"), "63 | (3 << 8) | (63 << 16)", "127 | (3 << 8) | (127 << 16)"), "63 | (1 << 8) | (63 << 16)", "127 | (1 << 8) | (127 << 16)");
       g_vox_budget = budget;
       ec_shade_host(1);
       ok(load_src(src), "vox changes: the cart loads");
@@ -357,7 +389,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       std::vector<uint8_t> before;
       long long c0 = sg.vox_calls(), b0 = sg.vox_bytes();
       struct Step { int t; const char* what; long long calls = 0, bytes = 0; };
-      Step steps[] = {{1, "new world 64x32x64 (131,072 bytes)"}, {20, "one block"}, {30, "small box"}, {40, "ball"}, {52, "lamp at night"}, {62, "box"}, {64, "unpack"}, {70, "lamp out"}, {80, "new world same size"}, {90, "new world, other size"}};
+      Step steps[] = {{1, "new world"}, {20, "one block"}, {30, "small box"}, {40, "ball"}, {52, "lamp at night"}, {62, "box"}, {64, "unpack"}, {70, "lamp out"}, {80, "new world same size"}, {90, "new world, other size"}};
       for (int t = 1; t <= 110; ++t) {
         if (t == 20) before.assign(ec_vox_cells(), ec_vox_cells() + size_t(ec_vox_info(5)) * 2048);
         ec_tick(0);
@@ -367,7 +399,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
         if (ec_vox_info(8) == 1) {
           ++cc.ready_frames;
           if (!copy_equals_world(sg, ec_vox_info(7))) { ++cc.mismatches; if (cc.first_bad_tick < 0) cc.first_bad_tick = t; }
-          if (t >= 20 && t < 28 && before.size() && pass == 1) {   // control: against the world as it was before tick 20's block, the copy must differ
+          if (t >= 20 && t < 28 && before.size() && pass >= 1) {   // control: against the world as it was before tick 20's block, the copy must differ
             std::vector<uint8_t> gpu;
             if (sg.read_vox_copy(ec_vox_info(7), gpu) && gpu.size() == before.size() && std::memcmp(gpu.data(), before.data(), before.size()) != 0) ++stale_snapshot_diffs;
           }
@@ -386,9 +418,9 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       ok(cc.ready_frames >= (pass == 0 ? 25 : 100), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
       ok(equal == 3, "vox changes (budget " + std::to_string(budget) + "): all three copies equal the world after the last change");
       ok(ec_vox_info(8) == 1, "vox changes (budget " + std::to_string(budget) + "): the world is ready at the end");
-      if (pass == 1) {
+      if (pass >= 1) {
         ok(stale_snapshot_diffs > 0, "vox changes control: the readback can tell a copy that lacks a change (" + std::to_string(stale_snapshot_diffs) + " frames)");
-        for (const Step& s : steps) std::printf("VOX_COST %-28s calls=%lld bytes=%lld (over 8 frames, all three copies)\n", s.what, s.calls, s.bytes);
+        for (const Step& s : steps) std::printf("VOX_COST %s %-28s calls=%lld bytes=%lld (over 8 frames, all three copies)\n", pass == 2 ? "128x48x128" : "64x32x64", s.what, s.calls, s.bytes);
       }
     }
     g_vox_budget = 1 << 30;

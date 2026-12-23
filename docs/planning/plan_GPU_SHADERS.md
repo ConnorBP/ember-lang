@@ -129,9 +129,11 @@ The CPU gains too: `vox_draw` is most of the game's 6.6 ms a tick on the ANS13.
 | `shade(x, y, w, h, name)` | draw it in a rectangle. The camera moves it like any `rect` |
 | `return 9;` | the pixel's palette colour, 0 to 15 |
 | `return lit(9, 40);` | the colour with a brightness from 0 to 100, as `light(40)` would give it |
-| `return deep(9, 40, far);` | the same with a distance, so that sprites can be hidden behind it |
+| `return deep(9, 40, d);` | the same with a distance `d` (blocks of view depth, `vox_depth(h, eye.front)`), so that sprites can be hidden behind it |
 | `return -1;` | leave the pixel as it was |
-| `away(12.5);` in the game | what is drawn next stands 12.5 away: a shader's nearer pixels cover it. `away(-1.0)` ends that |
+| `away(3200);` in the game | what is drawn next stands 12.5 blocks away (the number is 1/256 blocks, like `vox_at`): a shader's nearer pixels cover it. `away(-1)` ends that. `vox_spr` does it by itself after `vox_view()` |
+| `gpu()` in the game | 0 no GPU path (headless, a browser without WebGL2, a shader that did not compile, a lost context), 1 the GPU draws, 2 the GPU draws but the world is still on its way up |
+| `vox_view()` in the game | the camera of this tick is known without a `vox_draw`, so `vox_spr` and `vox_pick` work while a shader draws the world |
 
 **What a shader can read**
 
@@ -320,10 +322,10 @@ fn land(x: f32, y: f32) -> i64 {
         let near: f32 = max(1.0 - dot(to, to) / 100.0, 0.0);            // soft, and gone 10 blocks away
         b += near * near * max(dot(h.out, normalize(to)), 0.3);
     }
-    return deep(vox_paint(h), (b * 100.0) as i64, h.far);
+    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h, vox_eye().front));
 }
 
-// in tick, in place of vox_draw():   shade(land);      vox_spr and vox_at then work as before, hidden behind the land by their distance
+// in tick, in place of vox_draw():   vox_view(); shade(land);      vox_spr and vox_at then work as before, hidden behind the land by their distance
 ```
 
 `sky(d, x, y)` is a helper of the game's own: colours by height and hour, the sun's disc, clouds from `noise`, stars. The pictures of 1.1 come from a hand-written version of this shader, not from this text.
@@ -537,7 +539,9 @@ Headless runs, tests, screenshots, share pictures, old devices and browsers with
 
 GPUs round differently, so nothing a shader draws may reach the game. That holds by construction:
 
-- `shade` returns nothing, and there is no question to ask about the GPU, its speed or its absence.
+- `shade` returns nothing. The one question a cart may ask is `gpu()` (stage 5): 0 when the core draws the shaders itself, 1 or 2 when a graphics chip does. It exists so that a game with a
+  CPU renderer of its own (`vox_draw`) can pick it when there is no GPU path. The answer is a fact about the machine, not about a picture, so a save, a score or a replay must not depend on it;
+  the units a draw costs are the same either way. It may change during a run (a context lost, a shader that fails): ask every tick.
 - `pget` in the game gives 0 where a shader's pixel shows. Only a shader's own `pget` sees it.
 - `shade` costs the same units everywhere. The depth buffer and `zhidden` ignore it.
 - A mistake inside a shader on the CPU (an index outside an array, a division by zero) never stops the game. The pixel is colour 0, and the log names the line once.
@@ -633,6 +637,55 @@ a cart's shader runs twice in one session, that cart's shaders run on the CPU, a
 | The ANS13: `run_gpu.sh` with one script and no arguments, as in stage 0 | |
 
 Continuous integration uses Mesa's software renderer (`EMBER_REQUIRE_GL=1`, as the display tests do) and headless Chromium with SwiftShader.
+
+### 7.1 Stage 5, the engine, as built
+
+The game part (`land`, `sky`, the sun and lamps) is the next job; this is what the console gives it. All of it lives in `console/core/console_vox_gpu.cpp` (the C++ twins and the upload planner),
+`shader_prep.cpp` (the names), `shader_glsl.cpp` (the GLSL twins), `console_shader.cpp` (the CPU version) and, for the picture, `console/display/shader_gl.cpp` and `web/console/shader.js`.
+
+| Write in a shader | Meaning |
+|---|---|
+| `vox[x, y, z]` | the block id (0 for air and for outside the world). Writing is for the game, not a shader |
+| `walk(vox, from, dir, reach)` | the first block along `dir`, a `Hit`. At most 192 cells, ending at the world's walls and at its highest block. Liquid is passed from inside liquid, a cut-out block lets the ray through its clear texels (as `vox_draw` does, near enough to see the texels) |
+| `vox_paint(h)` | the block's own drawing at the hit: the texture of that face, 0 to 15. A texel is drawn while it looks big enough (the hit is nearer than 9 blocks times the cosine to the face); beyond that the texture's main colour, as `vox_draw` draws it. It uses the direction of the last `walk`: paint before the next walk |
+| `vox_glow(h)`, `vox_glow_sky(h)`, `vox_glow_lamp(h)` | the light in front of the face, 0 to 1, blended with the neighbours in the face's plane (soft corners). Sky light and lamp light apart |
+| `vox_ray(x, y)`, `vox_eye()`, `vox_pos()`, `vox_dist()` | the engine's own camera (`vox_cam`, `vox_look`, `vox_sky`): the ray of a pixel, the `View`, where the eye is, the view distance. For the same pixel as `vox_draw`'s ray `vox_ray(x, 2 * (y / 2) + 0.5)` |
+| `vox_depth(h, front)` | the view depth of a hit (distance along the look axis), the metric `vox_spr` uses, for `deep` |
+| `deep(colour, brightness, d)` | `lit` with a distance, in blocks of view depth, kept to 1/128 block |
+
+`Hit` and `View` are the console's own unless the cart defines its own (as the voxel example does): then the console's functions use the cart's field list (`id x y z far side u v at out`) and refuse another name with a message.
+These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Four new natives for the game: `gpu()` 129, `away(d)` 130, `vox_view()` 131; all three are in `native_is_overridable`
+(console_headless_test counts 42).
+
+**Sprites hide behind land by distance, and the CPU never reads the GPU's depth.** The cheapest correct way: a shader hands back its depth in the two spare bytes of the colour target it already writes
+(16 bits, 1/128 block, all ones for none). The core keeps, for every pixel a sprite drew over a shader's pixel, which `shade` call it covered (`hu`) and the sprite's own distance (`dz`, the same unit): two small planes,
+written only once a cart used `away` or `vox_spr` over a shader, at every place that writes the picture (a later draw without a distance clears them, so a HUD over a hidden sprite is whole).
+The merge pass the GPU already runs for `shade` then shows the sprite pixel where `dz < depth` and the land where `dz >= depth`. The CPU version of the same rule is in `resolve_pixels`. Nothing comes back from the GPU; the
+planes cost 69 KB a frame, sent only when they exist. `vox_spr` after `vox_view()` skips the depth row of `vox_draw` (there is none) and writes its own distance; a sky-only sprite writes the largest one.
+
+**The world on the GPU.** `vox` is the core's own cell array (a column's `sy` cells in a row of the world), in three R8UI textures 2,048 wide, used in turn. The core, not the host, plans the upload (`ec_vox_plan`):
+every writer of a cell stamps its 2,048-byte row, and only when a byte really changes (the relight rewrites a column with the same values and stamps nothing). A copy that is behind is filled; the picture switches to it
+only when it is complete, so there is no tearing, and a frame never draws from a copy that is being written. The host carries the plan out (`ShaderGl::vox_frame`, `EPS` in `shader.js`) and may give a byte budget
+(at least one row a frame, so a big change always ends); `ec_vox_info(8)` says whether the copy drawn from holds every change made before this frame, and `gpu()` answers 2 until it does.
+A cart shows its loading picture while `gpu() == 2` (the shader draws an empty world meanwhile).
+
+| Change | Sent (measured, Mesa, bytes and `TexSubImage2D` calls, over three copies) |
+|---|---|
+| one block | one row a copy: 2,048 bytes, 1 call each: 6,144 bytes, 3 calls |
+| a lamp placed at night, light spreading over thousands of cells (emit 14) | the rows its light touches, once for each copy: 165,888 bytes in 3 calls in the 64 x 32 x 64 test world; **178,176 bytes in 78 calls in the 128 x 48 x 128 world** (26 runs of rows a copy, 58 KB a copy, spread over the frames by the budget). Taking the lamp away costs the same |
+| a small box, a ball (radius 7) | 30,720 bytes in 15 calls; 24,576 bytes in 12 calls (128 x 48 x 128) |
+| a box large enough to need a relight (5 x 6 x 5 in the test, one slice of light work) | 268,288 bytes in 119 calls (128 x 48 x 128), as the light of its surroundings is rewritten |
+| `vox_unpack` of a saved world | 247,808 bytes in 109 calls for the test world's changes |
+| a new 4 MB world (256 x 64 x 256) | 4,194,304 bytes in 1 call for the first copy; the other two follow in the background: 12 MB in all |
+| a new 128 x 48 x 128 world | 786,432 bytes, 1 call, first copy (2,359,296 bytes, 3 calls for all three) |
+
+(Sending the same bytes by a different route costs the same; nothing here is an estimate of the handheld. The ANS13 decides the budget: `EMBER_VOX_BUDGET` sets it on the native host, 512 KB a frame by default.)
+
+**What was tested** (`shader_gl_test`, Mesa; `web_shader_vox_page.html`, Chromium on SwiftShader; each with a control that fails when the thing it checks is wrong):
+the view of `vox_draw` against the shader for the same camera on flat light and flat colours (the CPU shader, the GPU shader and `vox_draw` agree except at edges, none inside a face; controls: a camera moved by a block, a changed
+texture colour, a world without its ground); every kind of change (a block, a box, a ball, a lamp at night, a pack and unpack, a new world of the same and of another size) with the copy drawn from read back byte for byte on
+every frame it is reported ready, and all three copies equal at the end (control: a copy that lacks a change differs); sprites in front of and behind a hill, the same numbers on the CPU and the GPU and as `vox_draw`'s depth row
+(controls: a shader without `deep` shows the far sprite over the hill; a rectangle after the sprites leaves none of them); the 128 x 48 x 128 and 256 x 64 x 256 worlds, GPU against CPU.
 
 ---
 

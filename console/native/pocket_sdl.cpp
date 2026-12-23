@@ -741,6 +741,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::vector<int> shade_prog;           // shader k -> program number in glp.sg, -1 not yet, -2 failed
     std::vector<uint64_t> shade_hash;      // the hash of the shader k the number above belongs to (a new cart reuses 0, 1, ...)
     std::vector<uint8_t> shade_idx(160 * 144), shade_lvl(160 * 144);
+    int vox_budget = 512 * 1024;           // bytes of the block world a frame may send to the GPU (the planner in the core spreads a big change over frames)
+    if (const char* vb = std::getenv("EMBER_VOX_BUDGET")) vox_budget = std::max(2048, std::atoi(vb));
+    // The block world for @shader functions that read `vox`: the core plans which rows go to which copy, this carries the plan out (ShaderGl::vox_frame).
+    auto vox_gpu_frame = [&]() {
+        if (!ec_vox_info(0)) return;
+        const int nops = ec_vox_plan(vox_budget);
+        std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+        for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+        ember::display::ShaderGl::VoxFrame vf;
+        vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.display = ec_vox_info(7);
+        vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+        for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
+        vf.dims[3] = ec_vox_info(4);
+        glp.sg.vox_frame(vf);
+    };
+    if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
@@ -788,6 +804,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }
         const bool plane = d && d[2];
+        bool uses_vox = false;
+        for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
+        if (uses_vox) vox_gpu_frame();
+        for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
+        glp.sg.set_away(ec_away_hu(), ec_away_dist());
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
         if (!err.empty()) {
             std::fprintf(stderr, "shader: the GPU path is off (%s); the CPU draws the shaders\n", err.c_str());

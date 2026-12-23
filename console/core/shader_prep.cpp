@@ -710,6 +710,31 @@ const char* int_name(Prim p) {
 }
 
 // The text of the block-world helpers. Fills `errs` when the cart's own Hit or View cannot be used.
+// A float literal of the prelude, written so that it is an f32 wherever the text is checked: the console's own helpers are type-checked even in a cart whose shaders never reach
+// them, and there a bare `0.5` would be an f64. `71.5` becomes `(715 as f32 / 10 as f32)`.
+std::string f32_literals(const std::string& in) {
+    std::string out;
+    size_t i = 0;
+    while (i < in.size()) {
+        const char c = in[i];
+        const bool start = std::isdigit(static_cast<unsigned char>(c)) && (i == 0 || !(std::isalnum(static_cast<unsigned char>(in[i - 1])) || in[i - 1] == '_' || in[i - 1] == '.'));
+        if (!start) { out += c; ++i; continue; }
+        size_t j = i;
+        while (j < in.size() && std::isdigit(static_cast<unsigned char>(in[j]))) ++j;
+        if (j + 1 < in.size() && in[j] == '.' && std::isdigit(static_cast<unsigned char>(in[j + 1]))) {
+            size_t k = j + 1;
+            while (k < in.size() && std::isdigit(static_cast<unsigned char>(in[k]))) ++k;
+            const std::string whole = in.substr(i, j - i), frac = in.substr(j + 1, k - j - 1);
+            out += "(" + whole + frac + " as f32 / 1" + std::string(frac.size(), '0') + " as f32)";
+            i = k;
+        } else {
+            out += in.substr(i, j - i);
+            i = j;
+        }
+    }
+    return out;
+}
+
 std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& user_names, bool vec_on, std::vector<ShaderDiag>& errs, Loc where) {
     std::string t;
     auto have = [&](const char* n) { return user_names.count(n) != 0; };
@@ -790,16 +815,20 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
         t += "fn vox_walk(from: vec3, dir: vec3, reach: f32) -> Hit {\n"
              "    __vox_dir(dir.x, dir.y, dir.z);\n"
              "    __vox_from(from.x, from.y, from.z);\n"
-             "    let up: vec3 = vec3(0.0, 1.0, 0.0);\n"
+             "    let z: f32 = 0.0;\n"
+             "    let o: f32 = 1.0;\n"
+             "    let m: f32 = -1.0;\n"
+             "    let up: vec3 = vec3(z, o, z);\n"
              "    let id: i64 = __vox_walk(reach);\n"
              "    if (id == 0) { return " + lit(false) + "; }\n"
              "    let side: i64 = __vox_h(4) as i64;\n"
              "    let tf: f32 = __vox_h(3);\n"
              "    let mut nrm: vec3 = up;\n"
-             "    if (side == 3) { nrm = vec3(0.0, -1.0, 0.0); }\n"
-             "    else if (side == 1) { nrm = vec3(dir.x >= 0.0 ? -1.0 : 1.0, 0.0, 0.0); }\n"
-             "    else if (side == 2) { nrm = vec3(0.0, 0.0, dir.z >= 0.0 ? -1.0 : 1.0); }\n"
-             "    let at: vec3 = from + dir * tf + nrm * 0.002;\n"
+             "    if (side == 3) { nrm = vec3(z, m, z); }\n"
+             "    else if (side == 1) { nrm = vec3(dir.x >= z ? m : o, z, z); }\n"
+             "    else if (side == 2) { nrm = vec3(z, z, dir.z >= z ? m : o); }\n"
+             "    let eps: f32 = 0.002;\n"
+             "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
              "}\n";
     if (!have("vox_paint"))
@@ -845,8 +874,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    return View { pos: p, front: f, right: r, up: u, zoom: 2.0 / __vox_cam(12), mid_x: 80.0, mid_y: 72.0 };\n"
              "}\n";
     t += "fn ember_grid_get_vox(x: i64, y: i64, z: i64) -> u8 { return __vox_get(x, y, z) as u8; }\n"
-         "fn ember_grid_set_vox(x: i64, y: i64, z: i64, v: u8) { vox_set(x, y, z, v as i64); }\n";
-    return t;
+         "fn ember_grid_set_vox(x: i64, y: i64, z: i64, v: u8) { vox_set(x, y, z, v as i64); }\n";   // a write in a shader is refused: vox_set is not available there
+    return f32_literals(t);
 }
 
 }  // namespace
@@ -924,12 +953,12 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                     if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "deep") uses_deep = true;
                 });
         if (uses_deep)
-            gen += "fn deep(c: i64, b: i64, d: f32) -> i64 {\n"
-                   "    let mut q: f32 = 0.0;\n"
-                   "    if (d > 0.0) { q = d * 128.0 + 0.5; }\n"
-                   "    q = min(q, 32766.0);\n"
-                   "    return lit(c, b) | ((q as i64 + 1) << 16);\n"
-                   "}\n";
+            gen += f32_literals("fn deep(c: i64, b: i64, d: f32) -> i64 {\n"
+                                "    let mut q: f32 = 0.0;\n"
+                                "    if (d > 0.0) { q = d * 128.0 + 0.5; }\n"
+                                "    q = min(q, 32766.0);\n"
+                                "    return lit(c, b) | ((q as i64 + 1) << 16);\n"
+                                "}\n");
     }
     if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
     if (!errs.empty()) return false;

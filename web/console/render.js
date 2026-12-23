@@ -526,7 +526,7 @@
       if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; eps = null; setHost(M, false); pipe.setOverride(null, null); return false; }
       const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
       const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
-      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls });
+      const t = eps.render({ fb: fb, lp: pl, plane: !!pl, calls: calls, vox: epsState.vox, away: epsState.away });
       pipe.setOverride(t.idx, t.lvl);
       shadeActive = true;
       if (calm) {                                           // the limiter and the slew read the picture on the CPU
@@ -584,6 +584,7 @@
     function resetShade() {
       eps = null; epsState = null; epsTried = false; shadeErr = ''; shadeActive = false;
       if (shadeM && typeof shadeM._ec_shade_host === 'function') shadeM._ec_shade_host(0);
+      if (shadeM && typeof shadeM._ec_vox_gpu_reset === 'function') shadeM._ec_vox_gpu_reset();   // the copies of the block world died with the context: send them again
       hostOn = false;
     }
 

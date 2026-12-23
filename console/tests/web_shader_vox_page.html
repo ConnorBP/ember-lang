@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_vox_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script>
+// The block world in a shader (plan_GPU_SHADERS stage 5) on the web host: console/tests/shaders_vox drawn by WebGL2 (web/console/shader.js) and by
+// the core on the CPU, the pictures compared; the three GPU copies of the world read back after each kind of change; sprites in front of and behind a hill.
+(async function () {
+  const log = [];
+  const say = (s) => log.push(s);
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const cvs = document.createElement('canvas'); cvs.width = 160; cvs.height = 144; document.body.appendChild(cvs);
+    const gl = cvs.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const pipe = EPS.create(gl);
+    ok(!!pipe, 'EPS.create');
+    const M = await createEmberConsole();
+    const get = async (n) => await (await fetch('../tests/shaders_vox/' + n)).text();
+    const load = (src, ticks) => {
+      const bytes = new TextEncoder().encode(src);
+      const p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      const rc = M._ec_load(bytes.length, 1);
+      if (rc < 0) say('FAIL load: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      for (let t = 0; rc >= 0 && t < ticks; t++) M._ec_tick(0);
+      return rc >= 0;
+    };
+    const repl = (t, a, b) => { const i = t.indexOf(a); ok(i >= 0, 'text to change is there: ' + a.slice(0, 30)); return i < 0 ? t : t.slice(0, i) + b + t.slice(i + a.length); };
+    const replAll = (t, a, b) => t.split(a).join(b);
+    const cpuPic = (src, ticks) => { pipe.clearPrograms(); M._ec_shade_host(0); if (!load(src, ticks)) return null; const fp = M._ec_framebuffer(); return M.HEAPU8.slice(fp, fp + 23040); };
+    const state = EPS.newState();
+    const gpuPic = (src, ticks) => {
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1);
+      if (!load(src, ticks)) return null;
+      const calls = EPS.frame(M, pipe, state);
+      ok(!state.error, 'compiles: ' + state.error);
+      const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+      pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
+      const r = pipe.readBack();
+      M._ec_shade_host(0);
+      return r.idx;
+    };
+    const diff = (a, b, norm) => {
+      let n = 0, inner = 0;
+      const f = (v) => (norm && v === 2 ? 1 : v);
+      for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) {
+        const i = y * 160 + x;
+        if (f(a[i]) === f(b[i])) continue;
+        n++;
+        let edge = false;
+        for (let dy = -2; dy <= 2 && !edge; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= 160 || yy >= 144) continue;
+          if (f(a[yy * 160 + xx]) !== f(a[i]) || f(b[yy * 160 + xx]) !== f(b[i])) { edge = true; break; }
+        }
+        if (!edge) inner++;
+      }
+      return { n: n, inner: inner };
+    };
+    const count = (a, c) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] === c) n++; return n; };
+
+    // 1. the view: vox_draw against the shader
+    {
+      const src = await get('view.ember');
+      const A = cpuPic(repl(src, 'global g_cpu: i64 = 0;', 'global g_cpu: i64 = 1;'), 3), B = cpuPic(src, 3), C = gpuPic(src, 3);
+      const ac = diff(A, C, true), bc = diff(B, C, false);
+      say('VOX_VIEW_WEB vox_draw vs gpu shader: ' + ac.n + ' px differ (' + ac.inner + ' inside a face); cpu shader vs gpu shader: ' + bc.n);
+      ok(ac.inner === 0 && ac.n * 1000 <= 23040 * 15, 'the GPU shader matches vox_draw (<= 1.5% of pixels, none inside a face)');
+      ok(bc.n * 1000 <= 23040 * 5, 'the GPU shader matches the CPU shader (<= 0.5%)');
+      const M2 = gpuPic(repl(src, 'vox_cam(16 * 256', 'vox_cam(17 * 256'), 3);
+      ok(diff(A, M2, true).n > 23040 / 20, 'control: a camera moved by one block is seen by the comparison');
+    }
+    // 2. sprites in front of and behind a hill
+    {
+      const src = await get('sprites.ember');
+      const G = gpuPic(src, 3), C = cpuPic(src, 3);
+      const N = gpuPic(repl(src, 'return deep(vox_paint(h), 100, vox_depth(h, e.front));', 'return lit(vox_paint(h), 100);'), 3);
+      const H = gpuPic(repl(src, 'global g_hud: i64 = 0;', 'global g_hud: i64 = 1;'), 3);
+      const ng = count(G, 15), nc = count(C, 15), fg = count(G, 14), fc = count(C, 14), fn = count(N, 14);
+      say('VOX_SPRITES_WEB near gpu ' + ng + ' cpu ' + nc + '; far gpu ' + fg + ' cpu ' + fc + ' without deep ' + fn);
+      ok(ng > 100 && Math.abs(ng - nc) * 50 <= nc, 'the near sprite shows in front of the hill, GPU like CPU');
+      ok(fg > 20 && Math.abs(fg - fc) * 25 <= fc + 25, 'the far sprite shows only beside the hill, GPU like CPU');
+      ok(fn > fg + fg / 4, 'control: without deep() the far sprite also shows over the hill (' + fn + ' against ' + fg + ')');
+      let not4 = 0; for (let i = 0; i < H.length; i++) if (H[i] !== 4) not4++;
+      ok(not4 === 0, 'a rectangle drawn after the sprites covers them (' + not4 + ' pixels not colour 4)');
+    }
+    // 3. every kind of change reaches the GPU: the copy drawn from equals the world, byte for byte
+    {
+      const src = await get('changes.ember');
+      for (let pass = 0; pass < 2; pass++) {
+        EPS.voxBudget = pass === 0 ? 6000 : (1 << 30);
+        pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+        M._ec_shade_host(1);
+        load(src, 0);
+        M._ec_vox_gpu_reset();
+        let mism = 0, ready = 0, first = -1, stale = 0, before = null;
+        for (let t = 1; t <= 110; t++) {
+          if (t === 20) { const cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048; before = M.HEAPU8.slice(cp, cp + nb); }
+          M._ec_tick(0);
+          const calls = EPS.frame(M, pipe, state);
+          const fp = M._ec_framebuffer();
+          pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away });
+          if (M._ec_vox_info(8) === 1) {
+            ready++;
+            const copy = pipe.readVoxCopy(M._ec_vox_info(7)), cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048;
+            let bad = !copy || copy.length !== nb;
+            for (let i = 0; !bad && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) bad = true;
+            if (bad) { mism++; if (first < 0) first = t; }
+            if (pass === 1 && t >= 20 && t < 28 && before && copy && copy.length === before.length) {
+              let d = false; for (let i = 0; i < before.length && !d; i++) if (copy[i] !== before[i]) d = true;
+              if (d) stale++;
+            }
+          }
+        }
+        const usedBudget = EPS.voxBudget;
+        EPS.voxBudget = 1 << 30;
+        let eq = 0;
+        for (let k = 0; k < 6; k++) { const calls = EPS.frame(M, pipe, state); const fp = M._ec_framebuffer(); pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away }); }
+        for (let c = 0; c < 3; c++) {
+          const copy = pipe.readVoxCopy(c), cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048;
+          let same = !!copy && copy.length === nb;
+          for (let i = 0; same && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) same = false;
+          if (same) eq++;
+        }
+        say('VOX_CHANGES_WEB budget=' + usedBudget + ' pass=' + pass + ' ready_frames=' + ready + ' mismatches=' + mism + ' copies_equal=' + eq + '/3 calls=' + pipe.voxStat().calls + ' bytes=' + pipe.voxStat().bytes);
+        ok(mism === 0, 'pass ' + pass + ': the copy drawn from equalled the world every frame it was ready (first bad tick ' + first + ')');
+        ok(ready >= (pass === 0 ? 25 : 100), 'pass ' + pass + ': the world was ready on most frames (' + ready + ')');
+        ok(eq === 3, 'pass ' + pass + ': all three copies equal the world at the end');
+        if (pass === 1) ok(stale > 0, 'control: the readback tells a copy that lacks a change (' + stale + ' frames)');
+        M._ec_shade_host(0);
+      }
+    }
+    // 4. both world sizes
+    for (const big of [0, 1]) {
+      const SX = big ? 256 : 128, SY = big ? 64 : 48;
+      let src = await get('big.ember');
+      src = replAll(replAll(replAll(src, 'SX', String(SX)), 'SY', String(SY)), 'SZ', String(SX));
+      EPS.voxBudget = 1 << 30;
+      const G = gpuPic(src, 3), C = cpuPic(src, 3);
+      const d = diff(G, C, false);
+      say('VOX_BIG_WEB ' + SX + 'x' + SY + 'x' + SX + ': gpu vs cpu ' + d.n + ' px differ');
+      ok(d.n * 1000 <= 23040 * 5, SX + ': the GPU picture is the CPU picture (<= 0.5%)');
+      ok(count(G, 11) + count(G, 10) > 500, SX + ': the picture shows ground and hills');
+    }
+    // 5. a lost and restored context: the world is sent again (the core is told with ec_vox_gpu_reset, as render.js does)
+    {
+      const src = await get('view.ember');
+      const before = gpuPic(src, 3);
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) {
+        const ev = (n) => new Promise((res) => gl.canvas.addEventListener(n, (e) => { e.preventDefault(); res(); }, { once: true }));   // preventDefault: the context may be restored
+        const lost = ev('webglcontextlost');
+        lose.loseContext(); await lost; await new Promise((r) => setTimeout(r, 50));
+        const back = ev('webglcontextrestored');
+        lose.restoreContext(); await back; await new Promise((r) => setTimeout(r, 50));
+        const pipe2 = EPS.create(gl);
+        ok(!!pipe2, 'EPS.create after the restore');
+        M._ec_vox_gpu_reset();
+        const st2 = EPS.newState();
+        M._ec_shade_host(1);
+        const calls = EPS.frame(M, pipe2, st2);
+        const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+        pipe2.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: st2.vox, away: st2.away });
+        const after = pipe2.readBack().idx;
+        M._ec_shade_host(0);
+        const d = diff(before, after, false);
+        say('VOX_LOSS_WEB after a lost context: ' + d.n + ' px differ');
+        ok(d.n === 0, 'the picture returns after a lost context (' + d.n + ' px differ)');
+      } else say('INFO no WEBGL_lose_context');
+    }
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_vox_page');
+  document.getElementById('log').textContent = log.join('\n');
+})();
+</script></body></html>

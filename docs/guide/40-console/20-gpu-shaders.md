@@ -58,6 +58,53 @@ let h: Hit = walk(world, eye.pos, d, 34.0);
 
 A smaller version, in one page, is `console/examples/shaders/voxel.ember`. The others there are `plasma`, `water`, `warp` and `cave`.
 
+## 4b. The console's own block world in a shader
+
+A game built on the console's block world (`vox_new`, `vox_set`, `vox_draw`) can draw it with a shader instead of `vox_draw`: further, and with its own light. The shader sees the world as a ready-made grid called `vox`; nothing has to be copied or declared.
+
+```shader
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);                                // this pixel's ray, from the camera of vox_cam and vox_look
+    let h: Hit = walk(vox, vox_pos(), d, vox_dist());           // the first block it meets
+    if (h.id == 0) { return lit(6, 100); }                      // sky
+    let b: f32 = 0.25 + 0.75 * vox_glow(h);                     // the world's own light, with soft corners
+    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h, vox_eye().front));
+}
+
+@on_tick
+fn tick() {
+    // ... move the camera with vox_cam / vox_look, change blocks with vox_set ...
+    if (gpu() > 0) { vox_view(); shade(land); }                 // a graphics chip draws the world
+    else { vox_draw(); }                                        // the CPU draws it, 160 x 72
+    vox_at(x, y, z); vox_spr(64, 256, 256, 0);                  // sprites are hidden behind land by their distance, in both cases
+}
+```
+
+What a shader may use:
+
+| Write | Meaning |
+|---|---|
+| `vox[x, y, z]` | the block id there, 0 for air and for outside the world |
+| `walk(vox, from, dir, reach)` | the first block along `dir` (one long), as a `Hit`: `id` (0 for none), `x y z`, `far`, `side` (0 top, 1 x faces, 2 z faces, 3 underside), `u v`, `at`, `out`. At most 192 cells, and it stops at the world's edge and above its highest block. Water is passed from inside water; a block with holes lets the ray through its clear texels |
+| `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
+| `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
+| `vox_ray(x, y)`, `vox_pos()`, `vox_dist()`, `vox_eye()` | the camera of `vox_cam`, `vox_look` and `vox_sky`: the pixel's ray, the eye, the view distance and a `View` |
+| `vox_depth(h, front)` | how far the hit is along the look axis (what `vox_spr` measures) |
+| `deep(colour, brightness, d)` | `lit` with a distance `d`, so sprites drawn after the shader are hidden where the land is nearer |
+
+In the game:
+
+| Write | Meaning |
+|---|---|
+| `gpu()` | 0: nothing draws shaders but the console itself (headless, a browser without WebGL2, a shader that did not build, a lost context): use `vox_draw`. 1: a graphics chip draws. 2: it does, but the world is still being sent: show a loading picture. Ask every tick; the answer can change |
+| `vox_view()` | the camera of this tick is known, so `vox_spr` and `vox_pick` work without a `vox_draw`. Returns 1 when there is a world |
+| `away(d)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): land nearer than that covers it. `away(-1)` ends it. After `vox_view()`, `vox_spr` does this by itself |
+
+Remember: the two pictures are not the same size. `vox_draw` makes 160 x 72 rays, each two screen rows high; a shader works out every pixel of the 160 x 144 screen (for the same look, ask `vox_ray(x, 2 * (y / 2) + 0.5)`). The world may be 128 x 48 x 128 or 256 x 64 x 256 (4 MB); rays end at the highest block, so a low world is quick.
+
+The world goes up to the graphics chip by itself, only what changed: a block costs one 2 KB row of a texture (three copies are kept, used in turn), a lamp at night the rows its light touches (about 180 KB in a 128 x 48 x 128 world, spread over a few frames), a new 4 MB world 4 MB for the first copy and the same again for the others. After a big change the world is dark until `vox_relight()` returns 1, exactly as it is for `vox_draw`: keep the loading picture until then.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
