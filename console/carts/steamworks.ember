@@ -5479,6 +5479,7 @@ fn disarm_inputs() {
 }
 
 fn start_puzzle(lv: i64) {
+    lb_ui_run_begin();
     level_load(lv);
     g_mode = MODE_PLAY;
     g_mode_t = 0;
@@ -5559,7 +5560,7 @@ fn tick_title() {
             start_puzzle(first_unsolved());
             return;
         } else if (g_title_sel == 1) {
-            g_sel_lv = g_unlocked - 1;
+            g_sel_lv = first_unsolved();
             g_mode = MODE_SELECT;
             g_mode_t = 0;
             sfx_confirm();
@@ -5782,7 +5783,7 @@ fn tick_pause_menu() {
             return;
         } else if (g_pause_sel == 3) {
             if (g_mode == MODE_SANDBOX) {
-                g_sel_lv = g_unlocked - 1;
+                g_sel_lv = first_unsolved();
                 g_mode = MODE_SELECT;
                 sync_music();
                 sfx_confirm();
@@ -5980,6 +5981,10 @@ fn tick_play() {
 
 fn tick_win(grand_finale: bool) {
     if (g_mode_t > 20) {
+        if (btnp(START) && lb_available() != 0 && !grand_finale) {
+            start_puzzle(g_lv);      // online, SELECT is the board: START plays the chamber again
+            return;
+        }
         if (btnp(BTN_A) || btnp(START)) {
             if (grand_finale) { start_sandbox(); }
             else { start_puzzle(g_lv + 1); }
@@ -5988,8 +5993,8 @@ fn tick_win(grand_finale: bool) {
             enter_title();
             return;
         } else if (btnp(SELECT)) {
-            if (lb_available() != 0 && g_lb_run_open) {
-                lb_ui_open_run();
+            if (lb_available() != 0) {
+                if (g_lb_run_open) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
                 return;
             }
             start_puzzle(g_lv);
@@ -6042,7 +6047,7 @@ fn tick_win(grand_finale: bool) {
             center_text("A:SANDBOX   B:TITLE", 99, SPARK, -1);
         } else {
             center_text("PRESS A NEXT LEVEL", 99, SPARK, -1);
-            if (lb_available() != 0 && g_lb_run_open) { lb_ui_draw_hint(108); }
+            if (lb_available() != 0) { lb_ui_draw_hint(108); }
         }
     }
 }
