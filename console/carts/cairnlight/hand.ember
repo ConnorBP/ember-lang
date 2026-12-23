@@ -32,6 +32,7 @@ global g_hd_cid: i64 = 0 - 1;    // the block whose colours are sampled
 global g_hd_cc: i64[8];
 
 // one step darker, for each of the game's 16 colours (the greys down to the void, the fires through the cinder, the greens through the moss)
+const HD_UP: i64[16] = [8, 2, 3, 5, 14, 6, 7, 7, 11, 10, 12, 13, 13, 13, 14, 15];
 const HD_STEP: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
 // the swing: the blow at 0 (down and in), the wind-up at 5
 const HD_SWX: i64[8] = [0 - 6, 0 - 4, 0 - 2, 0, 1, 2, 1, 0 - 2];
@@ -45,8 +46,9 @@ fn hd_dim(c: i64, k: i64) -> i64 {
 fn hd_c(c: i64) -> i64 {
     let r: i64 = hd_dim(c, g_hd_st);
     if (g_wet >= 2) {
-        if (r == 7 || r == 6 || r == 13 || r == 12) { return C_TIDE; }
-        if (r == 11 || r == 9 || r == 10) { return C_SLATE; }
+        if (r == 7 || r == 13) { return 6; }
+        if (r == 12) { return C_TIDE; }
+        if (r == 8 || r == 0) { return 2; }
     }
     return r;
 }
@@ -64,7 +66,7 @@ fn hand_light_target() -> i64 {
     if (l >= 0) { sky = (((l >> 4) & 7) * (15 - n)) / 7; lamp = l & 15; }
     let mut t: i64 = max_i64(max_i64(sky, lamp), 4);
     if (hand_glows(g_hd_show)) { t = max_i64(t, 11); }
-    if (g_wet >= 2) { t = min_i64(t, 9); }
+    if (g_wet >= 2) { t = max_i64(min_i64(t, 11), 8); }
     return min_i64(15, t);
 }
 
@@ -149,16 +151,17 @@ fn hd_mitten(x: i64, y: i64) {
     hd_col(C_FROST);
     rect(x + 3, y + 1, 4, 1);
 }
-// the sleeve: from the wrist down to the right, a thick wool cuff with a pale rib
+// the sleeve: a thick wool arm from the right edge to the wrist (x, y is the mitten's top left), a pale rib at the cuff
 fn hd_sleeve(x: i64, y: i64) {
-    for (let mut r: i64 = 0; r < 24; r += 1) {
-        let sx: i64 = x + 1 + r;
-        let sy: i64 = y + 8 + r;
+    for (let mut i: i64 = 0; i < 9; i += 1) {
+        let sx: i64 = x + 11 + i * 2;
+        let sy: i64 = y + 2 + (i * 3) / 4;
         color(C_VOID);
-        pset(sx - 1, sy, C_VOID); pset(sx + 10, sy, C_VOID);
-        hd_col(r < 2 ? C_FROST : (r < 4 ? C_SAND : C_EMBER));
-        rect(sx, sy, 10, 1);
-        if (r >= 4) { hd_col(C_CINDER); rect(sx + 7, sy, 3, 1); hd_col(C_FLAME); pset(sx + 2, sy, hd_c(C_FLAME)); }
+        rect(sx, sy - 1, 2, 1); rect(sx, sy + 10, 2, 1);
+        hd_col(i < 1 ? C_FROST : (i < 2 ? C_SAND : C_EMBER));
+        rect(sx, sy, 2, 7);
+        if (i >= 2) { hd_col(C_CINDER); rect(sx, sy + 6, 2, 4); hd_col(C_FLAME); rect(sx, sy + 1, 2, 1); }
+        else { hd_col(i == 0 ? C_MIST : C_TIMBER); rect(sx, sy + 6, 2, 4); }
     }
 }
 // a tool: handle and head, bigger tiers in paler metal
@@ -196,17 +199,10 @@ fn hd_cube(id: i64, x: i64, y: i64) {
     let top: i64 = g_hd_cc[0];
     let side: i64 = g_hd_cc[3];
     let shade: i64 = HD_STEP[side & 15];
-    // the outline first: the whole hexagon a pixel larger
-    color(C_VOID);
-    rect(cxp - 2, y - 1, 4, 1);
-    rect(cxp - 4, y, 8, 1);
-    rect(cxp - 6, y + 1, 12, 1);
-    rect(cxp - 8, y + 2, 16, 1);
-    rect(cxp - 9, y + 3, 18, 14);
-    // sides
+    // sides: the left one in the light (a step brighter than the icon's shaded side), the right one as the icon shows it
     for (let mut i: i64 = 0; i < 4; i += 1) {
-        hd_col(side); rect(x + 2 * i, y + 4 + i, 2, 9);
-        hd_col(shade); rect(cxp + 2 * i, y + 7 - i, 2, 9);
+        hd_col(HD_UP[side & 15]); rect(x + 2 * i, y + 4 + i, 2, 9);
+        hd_col(side); rect(cxp + 2 * i, y + 7 - i, 2, 9);
     }
     // the top
     hd_col(top);
@@ -220,14 +216,16 @@ fn hd_cube(id: i64, x: i64, y: i64) {
     rect(cxp - 2, y + 7, 4, 1);
     // the texture: a few of the block's own other colours
     pset(cxp - 3, y + 3, hd_c(g_hd_cc[1])); pset(cxp + 2, y + 4, hd_c(g_hd_cc[2])); pset(cxp, y + 2, hd_c(g_hd_cc[2]));
-    pset(x + 1, y + 9, hd_c(g_hd_cc[4])); pset(x + 4, y + 12, hd_c(g_hd_cc[5])); pset(x + 5, y + 8, hd_c(g_hd_cc[4]));
-    hd_col(HD_STEP[shade & 15]);
+    pset(x + 1, y + 9, hd_c(HD_UP[g_hd_cc[4] & 15])); pset(x + 4, y + 12, hd_c(g_hd_cc[5])); pset(x + 5, y + 8, hd_c(g_hd_cc[4]));
     pset(cxp + 2, y + 10, hd_c(HD_STEP[shade & 15])); pset(cxp + 5, y + 8, hd_c(HD_STEP[shade & 15])); pset(cxp + 6, y + 13, hd_c(HD_STEP[shade & 15]));
-    // the edges between the faces
+    // the outline: the top's stair edges, the two outer sides, the lower edges
     color(C_VOID);
-    line(x, y + 4, x, y + 13);
-    line(cxp + 8, y + 4, cxp + 8, y + 13);
-    line(x, y + 13, cxp, y + 16); line(cxp, y + 16, cxp + 8, y + 13);
+    rect(cxp - 2, y - 1, 4, 1);
+    for (let mut r: i64 = 0; r < 4; r += 1) { pset(cxp - 2 * r - 3, y + r, C_VOID); pset(cxp + 2 * r + 2, y + r, C_VOID); }
+    rect(x - 1, y + 4, 1, 9);
+    rect(x + 16, y + 4, 1, 9);
+    for (let mut i: i64 = 0; i < 4; i += 1) { rect(x + 2 * i, y + 13 + i, 2, 1); rect(cxp + 2 * i, y + 16 - i, 2, 1); }
+    pset(x - 1, y + 3, C_VOID); pset(x + 16, y + 3, C_VOID);
 }
 // an item or a plain thing as its own flat picture, darkened with the light by the colour map
 fn hd_flat(id: i64, x: i64, y: i64) {
@@ -240,7 +238,7 @@ fn draw_hand() {
     if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
     // the light this frame: from the eased level, in steps of the dark ramp
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
-    let mx: i64 = 138 + g_hd_ox;
+    let mx: i64 = 132 + g_hd_ox;
     let my: i64 = 108 + g_hd_oy;
     let id: i64 = g_hd_show;
     hd_sleeve(mx, my);
@@ -255,7 +253,10 @@ fn draw_hand() {
             color(C_SAND);
             pset(ix - 3, iy + 9, C_SAND); pset(ix + 18, iy + 6, C_SAND); pset(ix + 11, iy - 4, C_SAND);
         }
+        let keep: i64 = g_hd_st;
+        if (hand_glows(id)) { g_hd_st = 0; }     // a light is never shaded
         if (id < I_FIRST) { hd_cube(id, ix, iy); } else { hd_flat(id, ix, iy); }
+        g_hd_st = keep;
     }
     hd_mitten(mx, my);
 }
@@ -265,9 +266,9 @@ fn draw_hand() {
 fn lab_use(id: i64) -> i64 {
     if (placeable(id)) { hint_place(); return text(" PLACE"); }
     if (g_world == 1 && (id == I_SEED_A || id == I_SEED_C || id == I_SEED_K)) { hint_place(); return text(" SOW"); }
-    if (is_food(id) || id == I_KALE) { if (g_stk == 0) { return 0 - 1; } text(kb() ? "C" : "X"); return text(" EAT"); }
-    if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 1; } text(kb() ? "C" : "X"); return text(" USE"); }
-    return 0 - 1;
+    if (is_food(id) || id == I_KALE) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" EAT"); }
+    if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" USE"); }
+    return 0 - 5000;
 }
 fn lab_draw(x: i64, y: i64, id: i64, bright: bool, c1: i64, c2: i64) {
     cursor(x, y);
@@ -286,12 +287,13 @@ fn draw_label() {
     if (id == 0 && !bright) { return; }
     let y: i64 = 113;
     // the width: the name, and while bright what the button does
-    cursor(0 - 200, y);
+    cursor(0 - 100, y);
     let mut e: i64 = id == 0 ? text("HAND") : item_name(id);
-    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u >= 0) { e = u; } }
-    let w: i64 = e + 200;
+    if (bright && id != 0) { cursor(e + 6, y); let u: i64 = lab_use(id); if (u > 0 - 1000) { e = u; } }
+    let w: i64 = e + 100;
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
+    if (g_set_hand != 0 && x + w > 112) { color(C_NIGHT); rect(x - 2, y - 2, w + 3, 10); }
     let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : (g_lab_t > 12 ? 6 : C_DIM)) : C_DIM;
     color(C_TEXT_SHADOW);
     lab_draw(x + 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);

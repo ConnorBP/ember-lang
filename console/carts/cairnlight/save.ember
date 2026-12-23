@@ -303,7 +303,7 @@ fn load_settings() {
     g_set_view = view_from_save(load(7));
     g_set_diff = load(6) == 0 ? 1 : clamp_i64(load(6) - 1, 0, 2);
     g_set_light = load(9) == 2 ? 1 : 0;
-    g_set_hand = load(10) == 2 ? 0 : 1;
+    g_set_hand = load(10) == 1 ? 0 : 1;
 }
 fn store_settings() {
     save(0, 24017);

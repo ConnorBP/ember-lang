@@ -25,11 +25,14 @@ const out = [
   sc('h16_label_dim_middle', { cmds: [[6, 3]], settle: 130 }),
   sc('h17_label_dim_last', { cmds: [[6, 7]], settle: 130 }),
   sc('h18_label_food_bright', { cmds: [[6, 4]], settle: 20 }),
-  sc('h19_label_message', { cmds: [[6, 2]], settle: 20, hint: 1 }),
+  sc('h19_label_message', { cmds: [[6, 2], [76, 3]], settle: 6 }),
   sc('h20_walk', { cmds: [[6, 0]], settle: 130, hold: 24, stick: [0, -127, 0, 0], seq: 0, yaw: 0 }),
   sc('h21_sprint', { cmds: [[6, 0]], settle: 130, hold: 24, stick: [0, -127, 0, 0], mask: 1 << 18, seq: 0 }),
   sc('h22_tool_dig', { cmds: [[6, 0], [24, 1, 2, 999]], settle: 130, at: [62.5, 'g', 70.5], pitch: -45, hold: 24, mask: 1 << 13, aim: [0, -511 * 16], seq: 0 }),
   sc('h23_place', { cmds: [[6, 0]], settle: 130, at: [62.5, 'g', 70.5], pitch: -30, hold: 12, mask: 1 << 12, aim: [0, -341 * 16], seq: 0 }),
   sc('h24_hands_only_dig', { give: [], cmds: [[6, 0]], settle: 130, at: [62.5, 'g', 70.5], pitch: -45, hold: 24, mask: 1 << 13, aim: [0, -511 * 16], seq: 0 }),
+  sc('h25_dig_sweep', { cmds: [[6, 0], [24, 1, 2, 999]], settle: 130, at: [62.5, 'g', 70.5], pitch: -45, hold: 110, mask: 1 << 13, stick: [0, 0, 22, 0], seq: 0 }),
+  sc('h26_dip_seq', { cmds: [[6, 0], [6, 1]], settle: 0, hold: 18, seq: 0 }),
+  sc('h27_swap_dim_night', { cmds: [[6, 0]], time: 33000, settle: 130 }),
 ];
 module.exports = out;
