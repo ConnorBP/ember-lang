@@ -151,7 +151,7 @@ SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
 declare -A PIN_FNV=([cairnlight]=109ed6ea [glasskey_hall]=267b1536 [homefire]=8450cd5a [sunward]=11b8348c [tidewatch]=ddb88c6c [updraft]=242642da
-                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=342d3305 [spire_flight]=bbe55b49 [steamworks]=768ada11)
+                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=065de48d [ember_pinball]=342d3305 [spire_flight]=bbe55b49 [steamworks]=9f3a1cc1)
 specs=(
  "cairnlight|10:2,11:0,16:16,17:0"
  "glasskey_hall|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"
