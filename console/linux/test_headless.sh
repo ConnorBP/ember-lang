@@ -292,6 +292,37 @@ else
     wait "$SDL_PID"
     test -s "$TMP_DIR/sdl_sigterm.ppm"
     head -n 2 "$TMP_DIR/sdl_sigterm.ppm" | grep -q "^480 432$"
+
+    # Fresh seed per cart load (console/native/cart_seed.hpp): two windowed runs with no --seed/--ticks/--input print two
+    # different "SEED n" lines; --seed 42 (a repeatable run) prints none. Each run is ended by SIGTERM.
+    seed_run() {
+        local out="$1"; shift
+        (
+            export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+            if [ "${#RUNNER_ARGS[@]}" -gt 0 ]; then
+                exec "${RUNNER_ARGS[@]}" "$BIN" --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" "$@"
+            else
+                exec "$BIN" --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" "$@"
+            fi
+        ) >"$out" 2>&1 &
+        local pid=$!
+        sleep 1
+        kill -TERM "$pid"
+        wait "$pid" || true
+    }
+    seed_run "$TMP_DIR/seed_a.txt"
+    seed_run "$TMP_DIR/seed_b.txt"
+    seed_run "$TMP_DIR/seed_fixed.txt" --seed 42
+    SEED_A="$(sed -n 's/^SEED \([0-9]*\)$/\1/p' "$TMP_DIR/seed_a.txt" | head -n 1)"
+    SEED_B="$(sed -n 's/^SEED \([0-9]*\)$/\1/p' "$TMP_DIR/seed_b.txt" | head -n 1)"
+    if [ -z "$SEED_A" ] || [ -z "$SEED_B" ] || [ "$SEED_A" = "$SEED_B" ]; then
+        echo "error: windowed runs without --seed must print two different SEED lines (got '$SEED_A' and '$SEED_B')" >&2
+        exit 1
+    fi
+    if grep -q "^SEED " "$TMP_DIR/seed_fixed.txt"; then
+        echo "error: a run with --seed 42 must not draw a fresh seed" >&2
+        exit 1
+    fi
 fi
 
 # 14. Verify PortMaster staging script produces a valid package layout.
@@ -316,7 +347,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=15"
+    echo "$OUT_PM" | grep -q "catalog=18"
 fi
 
 # SDL-free gate: the host layer and the shell library must never name SDL.

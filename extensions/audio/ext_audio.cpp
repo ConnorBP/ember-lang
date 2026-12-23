@@ -45,12 +45,29 @@ thread_local std::size_t g_state_scratch_cap = 0;
 thread_local StateBufferDescriptor g_state_desc {0, 0};
 alignas(8) thread_local std::uint8_t g_fallback_state_scratch[8192];
 
+thread_local const AudioContext* g_guard_ctx = nullptr;
+thread_local bool g_guard_on = false;
+
 const AudioContext* audio_context(int64_t ptr) {
-    return reinterpret_cast<const AudioContext*>(ptr);
+    const auto* c = reinterpret_cast<const AudioContext*>(ptr);
+    if (g_guard_on && c != g_guard_ctx) return nullptr;
+    return c;
 }
 
 AudioContext* audio_context_mut(int64_t ptr) {
-    return reinterpret_cast<AudioContext*>(ptr);
+    auto* c = reinterpret_cast<AudioContext*>(ptr);
+    if (g_guard_on && c != g_guard_ctx) return nullptr;
+    return c;
+}
+
+// The only memory the raw natives may touch under a guard: the state scratch buffer. Returns the element address or null.
+template <class T> T* raw_slot(int64_t ptr, int64_t index) {
+    if (!g_guard_on) return reinterpret_cast<T*>(ptr) + index;
+    const std::uint8_t* base = g_state_scratch_ptr ? static_cast<const std::uint8_t*>(g_state_scratch_ptr) : g_fallback_state_scratch;
+    const std::size_t cap = g_state_scratch_ptr ? g_state_scratch_cap : sizeof(g_fallback_state_scratch);
+    if (reinterpret_cast<std::uintptr_t>(base) != static_cast<std::uintptr_t>(ptr)) return nullptr;
+    if (index < 0 || static_cast<std::uint64_t>(index) >= cap / sizeof(T)) return nullptr;
+    return reinterpret_cast<T*>(const_cast<std::uint8_t*>(base)) + index;
 }
 
 int64_t n_audio_get_sample_rate(int64_t ptr) {
@@ -240,37 +257,38 @@ void n_audio_add_event(int64_t ptr, int64_t type, int64_t channel,
 }
 
 float n_load_f32(int64_t ptr, int64_t index) {
-    return reinterpret_cast<float*>(ptr)[index];
+    auto* p = raw_slot<float>(ptr, index); return p ? *p : 0.0f;
 }
 
 void n_store_f32(int64_t ptr, int64_t index, float value) {
-    reinterpret_cast<float*>(ptr)[index] = value;
+    if (auto* p = raw_slot<float>(ptr, index)) *p = value;
 }
 
 double n_load_f64(int64_t ptr, int64_t index) {
-    return reinterpret_cast<double*>(ptr)[index];
+    auto* p = raw_slot<double>(ptr, index); return p ? *p : 0.0;
 }
 
 void n_store_f64(int64_t ptr, int64_t index, double value) {
-    reinterpret_cast<double*>(ptr)[index] = value;
+    if (auto* p = raw_slot<double>(ptr, index)) *p = value;
 }
 
 int32_t n_load_i32(int64_t ptr, int64_t index) {
-    return reinterpret_cast<int32_t*>(ptr)[index];
+    auto* p = raw_slot<int32_t>(ptr, index); return p ? *p : 0;
 }
 
 void n_store_i32(int64_t ptr, int64_t index, int32_t value) {
-    reinterpret_cast<int32_t*>(ptr)[index] = value;
+    if (auto* p = raw_slot<int32_t>(ptr, index)) *p = value;
 }
 
 int64_t n_load_i64(int64_t ptr, int64_t index) {
     int64_t val = 0;
-    std::memcpy(&val, reinterpret_cast<const uint8_t*>(ptr) + index * 8, sizeof(val));
+    const auto* p = raw_slot<int64_t>(ptr, index);
+    if (p) std::memcpy(&val, p, sizeof(val));
     return val;
 }
 
 void n_store_i64(int64_t ptr, int64_t index, int64_t value) {
-    std::memcpy(reinterpret_cast<uint8_t*>(ptr) + index * 8, &value, sizeof(value));
+    if (auto* p = raw_slot<int64_t>(ptr, index)) std::memcpy(p, &value, sizeof(value));
 }
 
 int64_t n_audio_state_buffer(int64_t byte_len) {
@@ -303,6 +321,16 @@ ScopedStateScratch::~ScopedStateScratch() noexcept {
     g_state_scratch_ptr = prev_buffer_;
     g_state_scratch_cap = prev_capacity_;
     g_state_desc = {0, 0};
+}
+
+ScopedContextGuard::ScopedContextGuard(const AudioContext* ctx) noexcept : prev_(g_guard_ctx), prevOn_(g_guard_on) {
+    g_guard_ctx = ctx;
+    g_guard_on = true;
+}
+
+ScopedContextGuard::~ScopedContextGuard() noexcept {
+    g_guard_ctx = prev_;
+    g_guard_on = prevOn_;
 }
 
 void register_natives(std::unordered_map<std::string, NativeSig>& natives) {

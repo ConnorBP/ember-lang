@@ -145,7 +145,7 @@ fn clear_pickups() {
         pk[i].kind = PK_NONE;
     }
     g_next_fuel_x = 350 * FP;
-    g_next_coin_x = 110 * FP;
+    g_next_coin_x = ((view_stage() == STG_ALPINE) ? 110 : 320) * FP;     // the hard stages start bare (40 m)
     g_next_pwr_x = 460 * FP;
     g_pwr_seq = 0;
 }
@@ -212,7 +212,8 @@ fn spawn_ahead() {
             }
         }
         if (!near_special) {
-            let arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
+            let mut arc_n: i64 = (dm < 200) ? 3 : ((dm >= 1000) ? 5 : 4);
+            if (view_stage() != STG_ALPINE && dm < 250) { arc_n = 1; }
             let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
             for (let mut k: i64 = 0; k < arc_n; k += 1) {
                 let xk: i64 = cx0 + k * 14 * FP;
@@ -278,7 +279,7 @@ fn check_pickups() {
                 sfx_fuel();
             } else if (k == PK_COIN) {
                 let mult: i64 = cur_stage_mult();
-                add_bank_coins(mult);
+                pay_coins(1);
                 g_score += COIN_PTS * mult;
                 burst_parts(px, py, 6, AMBER, 420, 400);
                 trigger_pop(1, COIN_PTS * mult, px, py - 6 * FP);

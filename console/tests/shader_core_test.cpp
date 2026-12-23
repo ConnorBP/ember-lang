@@ -1,0 +1,430 @@
+// shader_core_test: @shader and shade() in the console core, no GL (docs/planning/plan_GPU_SHADERS.md 3.5, 5, 7).
+//   - every rule broken once, with its message and line checked
+//   - the CPU pictures are the same on the interpreter and on the JIT, and pinned (the maths are the console's own)
+//   - the game sees nothing of a shader: pget reads 0 where one draws, and the units do not depend on what the shader does
+//   - globals are those of the `shade` call, not of the end of the tick
+//   - a cart without a shader sees none of the new names; a cart with one keeps its own functions of the same names
+// Prints "shader_core_test: PASS" on success.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <chrono>
+#include <set>
+#include "ember_console.hpp"
+
+namespace {
+
+int g_checks = 0, g_fails = 0;
+void ok(bool c, const std::string& what) {
+  ++g_checks;
+  if (!c) { ++g_fails; std::fprintf(stderr, "FAIL %s\n", what.c_str()); }
+}
+
+uint32_t fnv(const uint8_t* p, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 16777619u; }
+  return h;
+}
+
+int load(const std::string& src, int backend = 1) {
+  ec_set_backend(backend);
+  char* buf = ec_src_buffer(int(src.size()));
+  std::memcpy(buf, src.data(), src.size());
+  return ec_load(int(src.size()), 1);
+}
+std::string diag() { return std::string(ec_diag_ptr(), size_t(ec_diag_len())); }
+
+// the first blocking record: "kind\tline\tcol\tmessage"
+bool diag_is(int line, const std::string& msg_part, std::string* got = nullptr) {
+  const std::string d = diag();
+  size_t i = 0;
+  while (i < d.size()) {
+    size_t e = d.find('\n', i);
+    if (e == std::string::npos) e = d.size();
+    const std::string rec = d.substr(i, e - i);
+    i = e + 1;
+    if (rec.compare(0, 5, "sema\t") != 0 && rec.compare(0, 5, "load\t") != 0) continue;
+    const size_t t1 = rec.find('\t'), t2 = rec.find('\t', t1 + 1), t3 = rec.find('\t', t2 + 1);
+    const int ln = std::atoi(rec.substr(t1 + 1, t2 - t1 - 1).c_str());
+    const std::string msg = rec.substr(t3 + 1);
+    if (got) *got = rec;
+    return ln == line && msg.find(msg_part) != std::string::npos;
+  }
+  return false;
+}
+
+struct Bad { const char* name; const char* src; int line; const char* msg; };
+
+// Line numbers count from 1; every source starts with the cart's own text.
+const Bad kBad[] = {
+    {"changing a global",
+     "global score: i64 = 0;\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    score += 1;\n"
+     "    return 3;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "a shader can only work out a colour, it cannot change `score`. Change it in tick, before `shade`"},
+    {"drawing",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    rect(0, 0, 4, 4);\n"
+     "    return 3;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`rect` draws, and a shader cannot draw. Return the colour of this pixel instead"},
+    {"while",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut far: f32 = 0.0;\n"
+     "    while (far < 40.0) { far += 1.0; }\n"
+     "    return 3;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "a shader's loops need a fixed number of turns. Write `for (let mut i: i64 = 0; i < 64; i += 1)` and `break` when you are done"},
+    {"a loop limit that can change",
+     "global steps: i64 = 9;\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: i64 = 0;\n"
+     "    for (let mut i: i64 = 0; i < steps; i += 1) { n += 1; }\n"
+     "    return n;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     5, "`steps` can change, so the loop has no fixed limit. Use a number or a `const`"},
+    {"recursion through a helper",
+     "fn a(v: i64) -> i64 { return b(v) + 1; }\n"
+     "fn b(v: i64) -> i64 { return a(v) + 1; }\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a(1); }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     1, "`a` ends up calling itself (`a`, `b`, `a`), which a graphics chip cannot do"},
+    {"too much work",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0;\n"
+     "    for (let mut i: i64 = 0; i < 100; i += 1) {\n"
+     "        for (let mut j: i64 = 0; j < 100; j += 1) { n += sin(x * (i as f32) + y * (j as f32)); }\n"
+     "    }\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000. The loops in lines 4 and 5 multiply: lower one of them"},
+    {"2 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) {  n += 1.0f; }}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"3 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) {  n += 1.0f; }}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"4 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) {  n += 1.0f; }}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"5 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) { for (let mut i4: i64 = 0; i4 < 2000000000; i4 += 1) {  n += 1.0f; }}}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"6 nested loops of 2,000,000,000 turns (the cost must not wrap)",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: f32 = 0.0f;\n"
+     "    for (let mut i0: i64 = 0; i0 < 2000000000; i0 += 1) { for (let mut i1: i64 = 0; i1 < 2000000000; i1 += 1) { for (let mut i2: i64 = 0; i2 < 2000000000; i2 += 1) { for (let mut i3: i64 = 0; i3 < 2000000000; i3 += 1) { for (let mut i4: i64 = 0; i4 < 2000000000; i4 += 1) { for (let mut i5: i64 = 0; i5 < 2000000000; i5 += 1) {  n += 1.0f; }}}}}}\n"
+     "    return n as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "steps for one pixel; the limit is 8,000."},
+    {"a comma index on an array that is not a grid",
+     "global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "an index with commas is for an array marked with `@grid(w, h)`; this one is not"},
+    {"a grid index with the wrong number of sides",
+     "@grid(4, 4) global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2, 3] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`a` is marked @grid(4, 4): it has 2 sides, but this index has 3"},
+    {"a grid with too few cells",
+     "@grid(8, 8) global a: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return a[1, 2] as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     1, "@grid(8, 8) needs 64 cells, but `a` has 16"},
+    {"a vector operator that is not defined",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { let a: vec3 = vec3(x, y, 1.0); let b: vec3 = a + 2.0; return b.x as i64; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "this operator is not defined for vec3 and"},
+    {"shade of a number",
+     "global speed: i64 = 3;\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return 3; }\n"
+     "@on_tick fn tick() { shade(speed); }\n",
+     4, "`shade` needs the name of a function marked `@shader`; `speed` is a number"},
+    {"shade of a plain function",
+     "fn plain(x: f32, y: f32) -> i64 { return 3; }\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return 3; }\n"
+     "@on_tick fn tick() { shade(plain); }\n",
+     4, "`shade` needs the name of a function marked `@shader`; `plain` is a function, but it is not marked `@shader`"},
+    {"a wrong signature",
+     "@shader\n"
+     "fn s(x: i64, y: i64) -> i64 { return 3; }\n"
+     "@on_tick fn tick() { }\n",
+     2, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"},
+    {"a wrong result",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> f32 { return 3.0; }\n"
+     "@on_tick fn tick() { }\n",
+     2, "a shader takes the pixel as `(x: f32, y: f32)` and returns `i64`"},
+    {"a number beyond 32 bits",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { return 5000000000; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "does not fit in 32 bits"},
+    {"a shift beyond 32",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { let k: i64 = 3; return k << 40; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "more than a shader's 32 bits"},
+    {"a native that is not for shaders",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 { if (btn(1)) { return 1; } return 2; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "`btn` is not available in a shader"},
+    {"a counter changed in the loop",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: i64 = 0;\n"
+     "    for (let mut i: i64 = 0; i < 8; i += 1) { i += 1; n += 1; }\n"
+     "    return n;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "is the loop's counter and may not be changed in the body"},
+    {"a do loop",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let mut n: i64 = 0;\n"
+     "    do { n += 1; } while (n < 4);\n"
+     "    return n;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "a shader's loops need a fixed number of turns"},
+};
+
+const char kPlasma[] =
+    "global t: f32 = 0.0;\n"
+    "@shader\n"
+    "fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 + t) + sin((x + y) * 0.05 - t)) as i64; }\n"
+    "@on_tick\n"
+    "fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text(\"PLASMA\"); }\n";
+
+uint32_t run_ticks(const std::string& src, int ticks, int backend, int* max_units = nullptr) {
+  const int rc = load(src, backend);
+  if (rc < 0) { std::fprintf(stderr, "load failed: %s\n", diag().c_str()); return 0; }
+  for (int i = 0; i < ticks; ++i) ec_tick(0);
+  if (max_units) *max_units = ec_stat(0) >= 0 ? ec_stat(2) : 0;
+  return fnv(ec_framebuffer(), 23040);
+}
+
+}  // namespace
+
+int main() {
+  // ---- the rules, each broken once ----
+  for (const Bad& b : kBad) {
+    const int rc = load(b.src);
+    std::string got;
+    ok(rc < 0, std::string(b.name) + ": the cart is refused");
+    ok(diag_is(b.line, b.msg, &got), std::string(b.name) + ": line " + std::to_string(b.line) + " says '" + b.msg + "' (got: " + got + ")");
+  }
+
+  // ---- a stranger's cart with one huge expression is refused at once (the shader pass was quadratic: 8,000 terms took 11 s) ----
+  {
+    std::string e = "x";
+    for (int i = 0; i < 20000; ++i) e += " + x * 0.5f";
+    const std::string longsrc = "@shader\nfn s(x: f32, y: f32) -> i64 { return (" + e + ") as i64; }\n@on_tick fn tick() { shade(s); }\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    const int rc = load(longsrc);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ok(rc < 0, "a 20,000 term expression is refused");
+    ok(diag().find("too deep") != std::string::npos, "a 20,000 term expression says it is too deep (got: " + diag().substr(0, 120) + ")");
+    ok(secs < 5.0, "a 20,000 term expression is refused quickly (" + std::to_string(secs) + " s)");
+  }
+
+  // ---- bare, negative and computed numbers in a shader are f32 (they were f64 and refused: `-1.0`, `2.0 * 3.0`, `c ? 1.0 : 0.0`) ----
+  {
+    const char* bodies[] = {
+        "let a: f32 = -1.0; return 3 + (a + x * 0.0) as i64 + 1;",
+        "return 3 + (x * -0.5 + 40.0) as i64 % 4;",
+        "let c: bool = x < -1.0; return c ? 4 : 5;",
+        "return 3 + (clamp(x, -5.0, 5.0) + 6.0) as i64 % 4;",
+        "let v: vec3 = vec3(-1.0, 0.0, 1.0); return 3 + (v.x + 2.0) as i64;",
+        "let k: f32 = x < 50.0 ? 1.0 : 0.0; return 3 + k as i64;",
+        "return 3 + (2.0 * 3.0) as i64 % 5;",
+    };
+    for (const char* b : bodies) {
+      const std::string src = std::string("@shader\nfn s(x: f32, y: f32) -> i64 { ") + b + " }\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(src) >= 0, std::string("bare f32 numbers: ") + b + " (got: " + diag().substr(0, 160) + ")");
+    }
+    // the CPU result is what the number says
+    ok(run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { let a: f32 = -1.0; return 5 + a as i64 * -2; }\n@on_tick fn tick() { shade(s); }\n", 1, 1) ==
+           run_ticks("@shader\nfn s(x: f32, y: f32) -> i64 { return 7; }\n@on_tick fn tick() { shade(s); }\n", 1, 1),
+       "bare f32 numbers: -1.0 is -1.0");
+  }
+
+  // ---- whole numbers wrap to 32 bits on the CPU as they do on a graphics chip (they were 64 bits: 50 to 96% of the pixels differed) ----
+  {
+    auto row = [&](const char* body, std::vector<int>* out) {
+      const std::string src = std::string("@shader\nfn s(x: f32, y: f32) -> i64 { ") + body + " }\n@on_tick fn tick() { shade(s); }\n";
+      if (load(src) < 0) { std::fprintf(stderr, "load failed: %s\n", diag().c_str()); return false; }
+      ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      out->assign(fb, fb + 160);
+      return true;
+    };
+    std::vector<int> got;
+    auto w32 = [](int64_t v) { return int64_t(int32_t(uint32_t(uint64_t(v)))); };
+    if (row("let a: i64 = (x as i64 + 1) * 2000000000; return (a / 1000000) & 15;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == int((w32((x + 1) * 2000000000LL) / 1000000) & 15);
+      ok(same, "32-bit wrap: a product past 2^31, then divided");
+    } else ok(false, "32-bit wrap: product cart loads");
+    if (row("let a: i64 = (x as i64 + 1) * 2000000000; return a < 0 ? 3 : 9;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == (w32((x + 1) * 2000000000LL) < 0 ? 3 : 9);
+      ok(same, "32-bit wrap: a product past 2^31, then compared");
+    } else ok(false, "32-bit wrap: compare cart loads");
+    if (row("let mut h: i64 = 7; h += 2000000000; h *= 3; return (h >> 28) & 15;", &got)) {
+      int64_t h = 7; h = w32(h + 2000000000LL); h = w32(h * 3);
+      ok(got[0] == int((h >> 28) & 15), "32-bit wrap: += and *= wrap");
+    } else ok(false, "32-bit wrap: compound cart loads");
+    if (row("let n: i64 = 33; return 1 << n;", &got)) ok(got[0] == (1 << (33 & 31)) % 16 || got[0] == ((1 << 1) & 15), "32-bit wrap: a shift count of 33 is 1");
+    else ok(false, "32-bit wrap: shift cart loads");
+    if (row("let f: f32 = x * 40000000.0 + 3000000000.0; return (f as i64 >> 27) & 15;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) {
+        float f = float(x) * 40000000.0f + 3000000000.0f;
+        if (f > 2147483520.0f) f = 2147483520.0f;
+        same = same && got[x] == int((int64_t(f) >> 27) & 15);
+      }
+      ok(same, "32-bit wrap: a float past 2^31 becomes the largest int");
+    } else ok(false, "32-bit wrap: float cart loads");
+    // sin keeps going past 100,000 (it was one flat colour there)
+    if (row("return 8 + (sin(x * 0.08f + 100000.0f) * 7.0f) as i64;", &got)) {
+      int distinct = 0; std::set<int> seen(got.begin(), got.end()); distinct = int(seen.size());
+      ok(distinct > 4, "sin of a big argument is not one flat colour (" + std::to_string(distinct) + " colours)");
+    } else ok(false, "sin cart loads");
+  }
+
+  // ---- a shader the CPU cannot finish says so on the screen (the voxel cart was a black picture with only the HUD) ----
+  {
+    const std::string heavy =
+        "@grid(64, 64, 64) global w: u8[262144];\n"
+        "@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 70; i += 1) { n += w[i, 2, 3] as i64; } return 5 + n; }\n"
+        "@on_tick fn tick() { cls(2); shade(s); }\n";
+    ok(load(heavy) >= 0, "a shader too heavy for the CPU still loads (got: " + diag().substr(0, 160) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int white = 0, dark = 0;
+    for (int yy = 3; yy < 10; ++yy) for (int xx = 3; xx < 40; ++xx) { white += fb[yy * 160 + xx] == 7; dark += fb[yy * 160 + xx] == 0; }
+    ok(white > 10 && dark > 10, "a shader that stops on the CPU puts a line on the screen (" + std::to_string(white) + " text pixels, " + std::to_string(dark) + " strip pixels)");
+    ok(fb[100 * 160 + 80] == 0, "and the rest of its pixels stay colour 0");
+  }
+
+  // ---- the CPU picture: the same on the interpreter and the JIT, and pinned ----
+  const uint32_t p_interp = run_ticks(kPlasma, 5, 1), p_jit = run_ticks(kPlasma, 5, 0);
+  ok(p_interp != 0 && p_interp == p_jit, "plasma: the interpreter and the JIT draw the same picture");
+  std::printf("plasma CPU picture after 5 ticks: %08x\n", p_interp);
+  ok(p_interp == 0x5e99f2bau || std::getenv("SHADER_CORE_PRINT"), "plasma: the CPU picture is the pinned one (the console's own maths)");
+
+  // ---- reading the picture every tick (a host does) gives the same pictures as reading it once, on both backends ----
+  for (int be = 0; be < 2; ++be) {
+    ok(load(kPlasma, be) >= 0, "plasma loads");
+    std::vector<uint32_t> each;
+    for (int i = 0; i < 6; ++i) { ec_tick(0); each.push_back(fnv(ec_framebuffer(), 23040)); }
+    ok(each[0] != each[1] && each[1] != each[2], "plasma moves from tick to tick");
+    ok(each[5] == run_ticks(kPlasma, 6, be), "reading the picture after every tick changes nothing (backend " + std::to_string(be) + ")");
+  }
+
+  // ---- the game sees nothing of a shader ----
+  const std::string base =
+      "global seen: i64 = 0;\n"
+      "@shader\nfn f(x: f32, y: f32) -> i64 { BODY }\n"
+      "@on_tick fn tick() {\n"
+      "    cls(1);\n"
+      "    shade(20, 20, 40, 40, f);\n"
+      "    seen = 0;\n"
+      "    for (let mut i: i64 = 0; i < 40; i += 1) { seen += pget(30 + i % 20, 30); }\n"
+      "    pset(5, 5, seen);\n"
+      "    pset(6, 5, zhidden());\n"
+      "}\n";
+  auto with_body = [&](const char* body) { std::string s = base; s.replace(s.find("BODY"), 4, body); return s; };
+  int u_plain = 0, u_busy = 0;
+  const uint32_t h1 = run_ticks(with_body("return 9;"), 2, 1, &u_plain);
+  const uint32_t h2 = run_ticks(with_body("let mut n: f32 = 0.0; for (let mut i: i64 = 0; i < 50; i += 1) { n += sin(x * (i as f32)); } return 3 + (n as i64) % 4;"), 2, 1, &u_busy);
+  ok(h1 != 0 && h2 != 0, "game-sees-nothing: both carts load");
+  ok(u_plain == u_busy, "game-sees-nothing: the tick costs the same units whatever the shader does (" + std::to_string(u_plain) + " and " + std::to_string(u_busy) + ")");
+  ec_shade_host(1);
+  const uint32_t raw1 = run_ticks(with_body("return 9;"), 2, 1), raw2 = run_ticks(with_body("return 4;"), 2, 1);
+  ec_shade_host(0);
+  ok(raw1 == raw2, "game-sees-nothing: the raw framebuffer (shader pixels are holes) does not depend on the shader's colours");
+  ok(h1 != h2, "game-sees-nothing control: the resolved pictures do differ");
+
+  // ---- globals are those of the call ----
+  const std::string at_call_a =
+      "global t: f32 = 0.0;\n@shader fn f(x: f32, y: f32) -> i64 { return 4 + (t as i64); }\n"
+      "@on_tick fn tick() { cls(1); t = 3.0; shade(f); t = 7.0; }\n";
+  const std::string at_call_b =
+      "global t: f32 = 0.0;\n@shader fn f(x: f32, y: f32) -> i64 { return 4 + (t as i64); }\n"
+      "@on_tick fn tick() { cls(1); t = 3.0; shade(f); }\n";
+  const std::string at_call_c =
+      "global t: f32 = 0.0;\n@shader fn f(x: f32, y: f32) -> i64 { return 4 + (t as i64); }\n"
+      "@on_tick fn tick() { cls(1); t = 7.0; shade(f); }\n";
+  const uint32_t ca = run_ticks(at_call_a, 2, 1), cb = run_ticks(at_call_b, 2, 1), cc = run_ticks(at_call_c, 2, 1);
+  ok(ca == cb, "globals as they were at the call: changing one after `shade` changes nothing");
+  ok(ca != cc, "globals as they were at the call, control: a different value at the call does change the picture");
+
+  // ---- names ----
+  const std::string own_names =
+      "global lit: i64 = 5;\n"
+      "fn noise(a: i64) -> i64 { return a * 2; }\n"
+      "fn shade(a: i64) -> i64 { return a + 1; }\n"
+      "@on_tick fn tick() { cls(1); pset(1, 1, noise(shade(lit))); }\n";
+  ok(load(own_names) >= 0, "a cart without a shader keeps its own `lit`, `noise` and `shade`");
+  const std::string own_names2 =
+      "fn noise(a: i64) -> i64 { return a * 2; }\n"
+      "@shader fn f(x: f32, y: f32) -> i64 { return noise(2); }\n"
+      "@on_tick fn tick() { cls(1); shade(f); }\n";
+  ok(load(own_names2) >= 0, "a cart with a shader keeps its own function `noise`");
+
+  std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
+  return g_fails ? 1 : 0;
+}

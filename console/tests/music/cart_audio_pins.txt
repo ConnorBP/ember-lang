@@ -8,10 +8,13 @@ mosskeep 462 29497ac2 46 2a501166
 iron_crater 277 2ad66f71 170 f4cd3387
 ember_pong 995 aba245f5 79 79b0ba88
 cinder_run 864 cfe8c413 143 71f443be
-ember_pinball 1165 5c6a2bdf 80 3d62ab9d
+ember_pinball 1165 5c6a2bdf 85 540755ae
 blaze_maze 515 2cb53825 32 6eb81a13
 steamworks 529 3ab27b6d 29 736776d5
 tidewatch 434 951de9d7 18 b8647533
 sunward 494 3d80b603 17 d4397da2
 updraft 925 b0354ff5 63 a50fdc99
-launcher 0 811c9dc5 29 cf882804
+glasskey_hall 448 66a97deb 23 b4cdf0cc
+lantern_wall 673 2c0590c6 57 8472f58a
+spire_flight 847 e698a8ae 91 6fb883b5
+launcher 0 811c9dc5 29 0fd6ad65

@@ -343,6 +343,18 @@ async function main() {
           sp2.json.entries[0].tag === 'CONNOR' && sp2.json.entries[1].tag === 'ACE_99',
       'speedrun board with higher_is_better=false sorts ascending');
 
+    // Ember Pinball's fresh board: "table2" is a valid board, and posting to it leaves "main" untouched
+    check(CartMarket.defaultBoardFor('ember_pinball') === 'table2' && CartMarket.defaultBoardFor('ember_spark') === 'main'
+          && CartMarket.isValidBoard('table2') && LB.normalizeBoard('table2') === 'table2',
+      'pinball default board is table2 (valid), other carts main');
+    const t2a = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+      JSON.stringify({ tag: 'NEWTBL', score: 111, board: 'table2' }), { 'Content-Type': 'application/json' });
+    const t2b = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=table2');
+    const t2m = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=main&limit=20');
+    check(t2a.status === 200 && t2b.status === 200 && t2b.json.entries.length === 1 && t2b.json.entries[0].tag === 'NEWTBL'
+          && !t2m.json.entries.some((e) => e.tag === 'NEWTBL'),
+      'a post to board table2 appears there only, main is untouched');
+
     // GET limit parameter
     const gLim = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=main&limit=1');
     check(gLim.status === 200 && gLim.json.entries.length === 1 && gLim.json.entries[0].tag === 'CONNOR',
@@ -447,9 +459,10 @@ async function main() {
 
         // 3e. Verify every shipped cart with a Global Scoreboard opens, fetches board "main", renders, and closes it cleanly
         // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
-        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft',
+        const arcadeCarts = ['ember_pinball', 'cinder_run', 'blaze_maze', 'ridge_run', 'updraft', 'spire_flight',
           'last_ember', 'ember_pong', 'iron_crater', 'tidewatch', 'sunward', 'mosskeep', 'homefire', 'warmlings',
-          'glacier_slide', 'star_hopper', 'ember_spark'];
+          'glacier_slide', 'star_hopper', 'ember_spark', 'lantern_wall'];
+        const shippedBoard = (slug) => (slug === 'ember_pinball' ? 'table2' : 'main');   // pinball moved to a fresh board with its real table model
         const darkBoards = ['ember_pong', 'tidewatch', 'mosskeep'];   // set to 1 and removed from this list when a board goes live
         for (const slug of arcadeCarts) {
           const marketPath = path.join(ROOT, 'market', 'carts', slug, 'cart.ember');
@@ -465,8 +478,8 @@ async function main() {
             // the shipped board is dark (its *_PAR_MEASURED is 0): the title SELECT opens nothing and queues nothing
             check(req === 0, slug + ' is dark: SELECT queues nothing');
           } else {
-            check(req === 1, slug + ' SELECT queues lb_fetch("main")');
-            check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === 'main', slug + ' the fetch is for board main');
+            check(req === 1, slug + ' SELECT queues lb_fetch("' + shippedBoard(slug) + '")');
+            check(M.UTF8ToString(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()) === shippedBoard(slug), slug + ' the fetch is for board ' + shippedBoard(slug));
           }
           if (darkBoards.includes(slug)) {
             // no board is open on a dark title, so there is nothing to render or close (the gated specs in

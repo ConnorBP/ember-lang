@@ -318,6 +318,9 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
         ast_detail::take(o, tc_lowered);
     } };
 struct IndexExpr: Expr { ExprPtr base, index;
+                         // `grid[x, y, z]` (console @grid): the indexes after the first. The console's pre-pass turns the whole expression into
+                         // a plain call before sema; elsewhere sema refuses it.
+                         std::vector<ExprPtr> more;
                          // compile-time bounds folding (sema.cpp's IndexExpr
                          // check): set when `index` folded to a compile-time
                          // constant. Codegen uses this + the base's type (fixed
@@ -703,6 +706,7 @@ struct GlobalDecl {
     ExprPtr init;
     Loc loc;
     bool is_const = false;
+    std::vector<int64_t> grid;    // `@grid(w, h, d)` (console shaders): the sides of the array, 1 to 3 numbers; empty = none
     std::string ns;               // namespace prefix ("" = top-level)
     // Canonical key of this global everywhere (sema globals map, host globals
     // layout / GlobalsBlock maps, load-time initializer, .em/IR lowering):

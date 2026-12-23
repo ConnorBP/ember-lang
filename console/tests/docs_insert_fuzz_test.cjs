@@ -20,17 +20,20 @@ const SHIPPED_REFUSALS = {
   'last_ember.ember': { call: 3350, decl: 50754 },
   'warmlings.ember': { call: 17823, decl: 123452, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20612, decl: 162399, call3: 6846, decl3: 54141, callRefusal: 'move the caret into a case block or out of the switch' },
-  'ridge_run.ember': { call: 8546, decl: 118520 },
+  'ridge_run.ember': { call: 8817, decl: 124416 },
   'mosskeep.ember': { call: 11641, decl: 154927, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 3384, decl: 64266 },
   'ember_pong.ember': { call: 2704, decl: 56722 },
   'cinder_run.ember': { call: 6381, decl: 91571, callRefusal: 'put the caret inside a function to insert code' },
-  'ember_pinball.ember': { call: 5053, decl: 85360, callRefusal: 'put the caret inside a function to insert code' },
+  'ember_pinball.ember': { call: 5564, decl: 89687, callRefusal: 'put the caret inside a function to insert code' },
   'blaze_maze.ember': { call: 2428, decl: 67648 },
   'steamworks.ember': { call: 6424, decl: 113245 },
   'tidewatch.ember': { call: 3585, decl: 106378 },
   'sunward.ember': { call: 4220, decl: 115742 },
   'updraft.ember': { call: 3349, decl: 60690 },
+  'glasskey_hall.ember': { call: 4248, decl: 80618 },
+  'lantern_wall.ember': { call: 6984, decl: 101737 },
+  'spire_flight.ember': { call: 5812, decl: 95824 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

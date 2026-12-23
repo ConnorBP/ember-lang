@@ -52,6 +52,10 @@
     ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear'],
     ['backlight', 'backlight(level: i64)', 'screen backlight 0..100 (100 = normal); dims every colour; kept on hot swap, Reset restores 100'],
     ['light', 'light(level: i64)', 'light level 0..100 for what you draw next, whatever the backlight (-1 = follow the backlight); call light(-1) before cls'],
+    ['palette', 'palette(data: u8[]) -> i64', 'set all 16 colours and their glow from a text of 16 RRGGBB[*0-6][:NAME]; 1 ok, 0 bad text (one Log line, nothing changes)'],
+    ['palette_fade', 'palette_fade(data: u8[], t: i64) -> i64', 'show the mix of the palette() colours (t 0) and data (t 256), t clamped; the base never moves'],
+    ['palette_set', 'palette_set(i: i64, rgb: i64)', 'show 0xRRGGBB in slot i & 15 until the next palette() or palette_fade()'],
+    ['palette_ui', 'palette_ui(slot: i64) -> i64', 'the slot of this game\'s colours to use where a console screen uses slot (a readable colour in any palette)'],
     ['music', 'music(tune: u8[]) -> i64', 'play a tune text (a ~ in the lead row slides into the next note); 1 = playing, 0 = rejected (one Log line; the old music plays on)'],
     ['music_stop', 'music_stop()', 'stop and forget the tune'],
     ['music_pause', 'music_pause(on: i64)', 'freeze (1) or resume (0) the music'],
@@ -129,6 +133,23 @@
     ['sign_i64', 'sign_i64(x: i64) -> i64', 'sign of an integer (-1, 0, or 1)']
   ];
 
+  // The functions of a cart that has an @shader (docs/guide/40-console/20-gpu-shaders.md). Not in NATIVES: they need a shader function to mean anything.
+  const SHADER_FNS = [
+    ['shade', 'shade(shader) or shade(x, y, w, h, shader)', 'run a function marked @shader for every pixel of the screen or of a rectangle, on the GPU'],
+    ['lit', 'lit(colour: i64, brightness: i64) -> i64', 'what a shader returns: a palette colour with a brightness 0..100 (a negative return leaves the pixel as it was)'],
+    ['dither', 'dither(x: f32, y: f32) -> f32', 'an ordered-dither threshold 0..1 for the pixel, for fog and fades'],
+    ['fract', 'fract(x: f32) -> f32', 'the part of x after the point'],
+    ['mix', 'mix(a: f32, b: f32, t: f32) -> f32', 'a + (b - a) * t'],
+    ['normalize', 'normalize(v: vec3) -> vec3', 'the same direction, one long (also for vec2)'],
+    ['cross', 'cross(a: vec3, b: vec3) -> vec3', 'the vector at right angles to both'],
+    ['dot', 'dot(a: vec3, b: vec3) -> f32', 'how far two vectors point the same way (also for vec2)'],
+    ['length', 'length(v: vec3) -> f32', 'the length of a vector (also for vec2)']
+  ];
+  const SHADER_ANNS = [
+    ['@shader', 'fn name(x: f32, y: f32) -> i64', 'the function runs for every pixel of a shade() call; return lit(colour, brightness)'],
+    ['@grid', '@grid(w, h, d) global name: u8[w * h * d];', 'a global array read as name[x, y, z] (a shader reads it from a GPU texture; outside the grid reads give 0)']
+  ];
+
   const NATIVE_BY_NAME = {};
   NATIVES.forEach(function (n) { NATIVE_BY_NAME[n[0]] = n; });
 
@@ -156,7 +177,7 @@
     }
     if ((m = /unknown function '(\w+)'/.exec(msg))) {
       const want = m[1].toLowerCase();
-      const names = NATIVES.map(function (n) { return n[0]; }).concat(cartFnNames || []);
+      const names = NATIVES.map(function (n) { return n[0]; }).concat(SHADER_FNS.map(function (n) { return n[0]; }), cartFnNames || []);
       let best = null, bestD = 3;
       for (let i = 0; i < names.length; i++) {
         const d = lev(want, names[i].toLowerCase());
@@ -164,6 +185,9 @@
       }
       return best ? 'Did you mean `' + best + '`?' : 'See Console API.';
     }
+    if (/this shader may take/.test(msg)) return 'Fewer loop turns or fewer texture reads in the shader: the cost adds up for every pixel. Use fewer steps in a ray walk.';
+    if (/`shade` needs the name/.test(msg)) return 'Mark the function `@shader` and give shade() its name: `shade(plasma);`.';
+    if (/an index with commas/.test(msg)) return 'Mark the array `@grid(w, h, d)` and give the cart an `@shader`: `a[x, y, z]` reads a grid.';
     if (/expects (\d+) arg/.test(msg)) {
       const q = /'(\w+)'/.exec(msg);
       if (q && NATIVE_BY_NAME[q[1]]) return NATIVE_BY_NAME[q[1]][1] + ': ' + NATIVE_BY_NAME[q[1]][2];
@@ -1004,5 +1028,5 @@
   };
   EP.IDE = IDE;
 
-  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, NS_BROWSER_WASM: NS_BROWSER_WASM, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
+  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, NS_BROWSER_WASM: NS_BROWSER_WASM, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, SHADER_FNS: SHADER_FNS, SHADER_ANNS: SHADER_ANNS, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
 })();

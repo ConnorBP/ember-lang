@@ -1,0 +1,1054 @@
+// VOXEL - a block world drawn by the GPU, in Ember. Fly over Cairnlight's island: dig with A, place with B, X and Y pick the block.
+//   left stick   fly            right stick   look            L1 / R1   down / up       SELECT + L1 / R1   time of day
+//   A dig   B place   X / Y block to place   START   a shorter, faster picture (72 rows) and back
+// With no sticks, the D-pad flies and A+D-pad looks. The picture is made by `blocks` in look.ember, which uses walk.ember.
+// --- begin import: mathx.ember ---
+// CAIRNLIGHT - small integer helpers: a quarter-wave sine table, sin and cos of a 4096-step turn (Q14), an integer square root,
+// and the cell packing the vox_* natives use. Integers only, so every backend agrees.
+
+const SIN_Q: i64[65] = [0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423, 8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379, 16384];
+
+fn cell(x: i64, y: i64, z: i64) -> i64 { return x | (y << 8) | (z << 16); }
+
+// sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
+fn sin_quarter(f: i64) -> i64 {
+    let i: i64 = f >> 4;
+    let r: i64 = f & 15;
+    if (i >= 64) { return 16384; }
+    return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
+}
+// yaw 0..4095 (4096 to a turn), Q14
+fn isin(a: i64) -> i64 {
+    let m: i64 = a & 4095;
+    let q: i64 = m >> 10;
+    let f: i64 = m & 1023;
+    if (q == 0) { return sin_quarter(f); }
+    if (q == 1) { return sin_quarter(1024 - f); }
+    if (q == 2) { return 0 - sin_quarter(f); }
+    return 0 - sin_quarter(1024 - f);
+}
+fn icos(a: i64) -> i64 { return isin(a + 1024); }
+
+// floor of the square root
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 4194304) { x = 4194304; }
+    let mut g: i64 = 1;
+    while (g * g <= n && g < 4194304) { g = g << 1; }
+    // g is a power of two above the root: Newton from there, which only decreases
+    let mut r: i64 = g;
+    let mut k: i64 = 0;
+    while (k < 24) {
+        let nr: i64 = (r + n / r) >> 1;
+        if (nr >= r) { return r; }
+        r = nr;
+        k += 1;
+    }
+    return r;
+}
+
+// floor division and modulo for a positive divisor (the language's / and % round toward zero)
+fn fdiv(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    return 0 - ((0 - a + b - 1) / b);
+}
+// --- end import: mathx.ember ---
+// --- begin import: art.ember ---
+// VOXEL - the block art, made by tools/voxel_art.py from Cairnlight's looks.ember (do not edit by hand).
+// art[t * 64 + y * 8 + x] is the palette colour of texel (x, y) of texture t; art[1024 + id * 4 ..] is a block's side texture, top texture, flags (1 liquid, 4 holes)
+// and the light it gives off; art[2048 + t] is a texture's commonest colour, which far blocks show.
+
+const B_TURF: i64 = 1;
+const B_LOAM: i64 = 2;
+const B_SLATE: i64 = 3;
+const B_SAND: i64 = 4;
+const B_WATER: i64 = 5;
+const B_WOOD: i64 = 6;
+const B_LEAF: i64 = 7;
+const B_STONE: i64 = 8;
+const B_CAIRN: i64 = 9;
+const B_FIRE: i64 = 10;
+const B_KEEL: i64 = 11;
+
+global art: u8[4096] = [
+    5, 5, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 5, 5, 4, 5, 5, 5, 5, 5, 6, 5, 5, 5, 6, 5, 5, 5, 5, 5,
+    5, 5, 5, 5, 5, 5, 4, 5, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 5, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+    5, 6, 5, 4, 5, 6, 5, 5, 4, 5, 5, 5, 4, 5, 4, 5, 9, 9, 10, 9, 9, 8, 9, 9, 9, 8, 9, 9, 9, 10, 9, 9,
+    9, 9, 8, 9, 9, 9, 8, 9, 10, 9, 9, 9, 9, 9, 8, 9, 9, 9, 8, 9, 9, 10, 9, 9, 8, 9, 9, 9, 9, 8, 9, 9,
+    9, 9, 10, 9, 9, 8, 9, 9, 9, 8, 9, 9, 9, 10, 9, 9, 9, 9, 8, 9, 9, 9, 8, 9, 10, 9, 9, 9, 9, 9, 8, 9,
+    9, 9, 8, 9, 9, 10, 9, 9, 8, 9, 10, 9, 9, 8, 9, 9, 9, 9, 9, 8, 9, 9, 9, 9, 9, 8, 9, 9, 9, 10, 9, 8,
+    3, 3, 3, 3, 4, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 4, 4, 3, 3, 3, 3, 4, 3, 3, 3, 2, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 4, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 3, 3, 3, 3, 3, 4, 3, 3, 3, 3, 3, 2,
+    13, 13, 13, 13, 12, 13, 13, 13, 13, 12, 13, 13, 13, 13, 12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 12, 13, 13, 13, 13, 13,
+    13, 13, 13, 13, 13, 12, 13, 13, 12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 12,
+    15, 15, 15, 15, 6, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 6, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 6,
+    15, 15, 15, 15, 6, 6, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 6, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 6, 15,
+    4, 3, 4, 4, 3, 4, 4, 9, 4, 3, 4, 4, 3, 4, 3, 9, 4, 4, 4, 3, 4, 4, 4, 9, 3, 4, 4, 4, 3, 4, 4, 8,
+    4, 3, 4, 4, 3, 4, 4, 9, 4, 3, 3, 4, 3, 4, 3, 9, 4, 4, 4, 4, 3, 4, 4, 9, 4, 3, 4, 4, 4, 4, 3, 8,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 12, 12, 12, 12, 12, 12, 4, 4, 12, 4, 4, 4, 4, 12, 4, 4, 12, 4, 12, 12, 4, 12, 4,
+    4, 12, 4, 12, 12, 4, 12, 4, 4, 12, 4, 4, 4, 4, 12, 4, 4, 12, 12, 12, 12, 12, 12, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    10, 11, 1, 10, 10, 11, 10, 11, 10, 10, 9, 11, 10, 1, 10, 10, 1, 10, 10, 11, 10, 10, 9, 10, 10, 11, 10, 1, 10, 10, 10, 11,
+    10, 11, 1, 10, 10, 11, 1, 10, 9, 10, 10, 11, 10, 10, 10, 11, 10, 10, 1, 9, 10, 10, 11, 10, 11, 10, 1, 10, 10, 11, 1, 10,
+    3, 3, 3, 4, 3, 3, 3, 3, 3, 3, 12, 12, 3, 3, 3, 4, 4, 12, 14, 13, 12, 3, 3, 3, 3, 3, 12, 12, 3, 3, 3, 3,
+    2, 2, 3, 3, 12, 14, 3, 12, 3, 3, 3, 12, 13, 12, 3, 3, 3, 3, 4, 3, 12, 3, 12, 3, 3, 3, 3, 3, 3, 2, 3, 3,
+    6, 6, 6, 6, 6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+    6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 6, 5, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5,
+    5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 5, 5, 6, 6, 6, 6, 6, 6, 5, 5, 6, 6, 6, 6, 6, 6, 5,
+    5, 6, 6, 6, 6, 6, 6, 5, 5, 6, 6, 6, 6, 6, 6, 5, 5, 6, 6, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+    12, 13, 14, 14, 14, 14, 13, 12, 13, 14, 14, 14, 14, 14, 14, 13, 14, 14, 14, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    14, 14, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 13, 14, 13, 14, 14, 14, 14, 14, 14, 14, 12, 13, 14, 14, 14, 14, 13, 12,
+    2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 2, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 1, 0, 0, 0, 2, 2, 0, 0, 3, 3, 0, 0, 4, 4, 0, 0, 5, 5, 1, 0, 6, 7, 0, 0, 8, 8, 4, 0,
+    9, 9, 2, 12, 10, 11, 0, 0, 12, 12, 2, 15, 13, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    5, 9, 9, 3, 13, 15, 4, 4, 10, 3, 6, 6, 14, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+// --- end import: art.ember ---
+// --- begin import: places.ember ---
+// VOXEL - where things are on Cairnlight's small island (copied from Cairnlight's places.ember). One table of authored places, used by the world builder, the goal marker and the tests.
+// Positions are block cells (x east, z south, y up). The island is 128 x 48 x 128; the sea level is 14 (water fills cells 0..13).
+
+global g_wx: i64 = 128;
+global g_wy: i64 = 48;
+global g_wz: i64 = 128;
+const SEA: i64 = 14;        // the sea fills cells up to SEA - 1
+const GROUND: i64 = 17;     // the meadow: its top face is at y = 17, so a body stands at y = 17
+const LAKE_TOP: i64 = 16;   // the lake fills cells up to LAKE_TOP - 1; its shore is level with the water
+
+const SPAWN_X: i64 = 60;
+const SPAWN_Z: i64 = 68;
+
+// the cold cairn: a 3 x 3 tower of cairnstone, four layers, a rim layer with the bowl in its middle (five blocks up)
+const CX: i64 = 60;
+const CZ: i64 = 78;
+const BOWL_Y: i64 = 21;
+
+// the lake and its islet
+const LKX: i64 = 86;
+const LKZ: i64 = 84;
+
+// the cave: its mouth in the cliff, a tunnel, the glowing hall, and its three veins (anchor cells)
+const MX: i64 = 97;         // the place "cave mouth": the shore in front of it
+const MZ: i64 = 83;
+const TUN_X0: i64 = 102;    // the tunnel: x 102..104, z 82..84, y 17..19
+const TUN_X1: i64 = 104;
+const HALL_X0: i64 = 105;   // the hall: x 105..113, z 80..88, y 17..21
+const HALL_X1: i64 = 113;
+const HALL_Z0: i64 = 80;
+const HALL_Z1: i64 = 88;
+const GX: i64 = 109;
+const GZ: i64 = 84;
+const VEIN_NEAR_X: i64 = 103;   // in the tunnel's north wall, seen from the mouth
+const VEIN_NEAR_Z: i64 = 81;
+const VEIN_MID_X: i64 = 107;    // in the hall's north wall
+const VEIN_MID_Z: i64 = 79;
+const VEIN_DEEP_X: i64 = 114;   // the richest, in the back wall
+const VEIN_DEEP_Z: i64 = 84;
+
+// the authored places, centres (x, z). A route from the cairn to the cave never goes more than 14 blocks without one in range.
+//  0 cairn and its fallen wall   1 hollow giant cinderwood   2 beach with the broken jetty   3 lake with its islet
+//  4 smoking cave mouth          5 glowing hall              6 roofless hut with a slate cache   7 lookout hill
+//  8 standing stones
+const NPLACES: i64 = 9;
+const PLACE_X: i64[9] = [60, 70, 73, 86, 97, 109, 76, 89, 93];
+const PLACE_Z: i64[9] = [78, 72, 82, 84, 83, 84, 62, 59, 70];
+const HUT_X: i64 = 76;
+const HUT_Z: i64 = 62;
+const GIANT_X: i64 = 70;
+const GIANT_Z: i64 = 72;
+const STONES_X: i64 = 93;
+const STONES_Z: i64 = 70;
+const KNOLL_X: i64 = 89;
+const KNOLL_Z: i64 = 59;
+const JETTY_X: i64 = 73;
+const JETTY_Z: i64 = 82;
+// --- end import: places.ember ---
+// --- begin import: world.ember ---
+// VOXEL - the block world. One grid of block ids (0 is air), one height for every column (what keeps the sun out) and a short list of the
+// blocks that give light. The shader reads the grids by itself (they are `@grid` arrays); this file is the ordinary game code that writes them.
+// The calls are the ones Cairnlight's world builder uses with the console's own world (vox_set, vox_box, vox_ball, vox_get), under shorter names.
+
+const WX: i64 = 128;
+const WY: i64 = 48;
+const WZ: i64 = 128;
+
+@grid(128, 48, 128) global world: u8[786432];     // world[x, y, z]: x east, y up, z south
+@grid(128, 128) global tops: u8[16384];           // tops[x, z]: 1 + the y of the highest block that is not water, 0 for none
+
+// the blocks that give light (an emberstone, a fire): their cells, at most 32
+global lamp_n: i64 = 0;
+global lamp_at: i64[96];
+global lamp_p: i64[32];                  // how much light each gives
+
+// how much light a block gives (0 for none): a short table made at the start, because every index of the big `art` array is charged its whole size
+global emit: u8[16];
+fn glow_of(id: i64) -> i64 { return emit[id & 15] as i64; }
+fn emit_init() { let a: u8[] = art[..]; for (let mut i: i64 = 0; i < 16; i += 1) { emit[i] = a[1024 + i * 4 + 3]; } }
+
+fn lamp_add(x: i64, y: i64, z: i64, p: i64) {
+    if (lamp_n >= 32) { return; }
+    lamp_at[lamp_n * 3] = x; lamp_at[lamp_n * 3 + 1] = y; lamp_at[lamp_n * 3 + 2] = z;
+    lamp_p[lamp_n] = p;
+    lamp_n += 1;
+}
+fn lamp_remove(x: i64, y: i64, z: i64) {
+    for (let mut i: i64 = 0; i < lamp_n; i += 1) {
+        if (lamp_at[i * 3] == x && lamp_at[i * 3 + 1] == y && lamp_at[i * 3 + 2] == z) {
+            lamp_n -= 1;
+            lamp_p[i] = lamp_p[lamp_n]; lamp_at[i * 3] = lamp_at[lamp_n * 3]; lamp_at[i * 3 + 1] = lamp_at[lamp_n * 3 + 1]; lamp_at[i * 3 + 2] = lamp_at[lamp_n * 3 + 2];
+            return;
+        }
+    }
+}
+
+// Every index of a big global array is charged its whole size (about 1,000 units for the world), so game code that touches many cells takes a
+// slice first, once: `let wd: u8[] = world[..];` and passes it on. A slice cell costs about 60 units. The slices are plain `u8[]`, so the layout
+// of the grids is written out here: world cell (x, y, z) is at (z * 48 + y) * 128 + x, and column (x, z) of `tops` at z * 128 + x.
+fn wi(x: i64, y: i64, z: i64) -> i64 { return (z * WY + y) * WX + x; }
+fn wget(wd: u8[], tp: u8[], x: i64, y: i64, z: i64) -> i64 {
+    if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) { return 0; }
+    return wd[wi(x, y, z)] as i64;
+}
+
+// the column's height again, from y downwards
+fn rescan(wd: u8[], tp: u8[], x: i64, z: i64, y: i64) {
+    let mut yy: i64 = y;
+    while (yy >= 0 && (wd[wi(x, yy, z)] == 0 || wd[wi(x, yy, z)] as i64 == B_WATER)) { yy -= 1; }
+    tp[z * WX + x] = (yy + 1) as u8;
+}
+
+// one block; returns the block that was there, -1 outside the world
+fn wset(wd: u8[], tp: u8[], x: i64, y: i64, z: i64, id: i64) -> i64 {
+    if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) { return 0 - 1; }
+    let i: i64 = wi(x, y, z);
+    let old: i64 = wd[i] as i64;
+    if (old == id) { return old; }
+    wd[i] = id as u8;
+    let top: i64 = tp[z * WX + x] as i64;
+    if (id != 0 && id != B_WATER) { if (y + 1 > top) { tp[z * WX + x] = (y + 1) as u8; } }
+    else if (y + 1 == top) { rescan(wd, tp, x, z, y - 1); }
+    if (glow_of(old) > 0) { lamp_remove(x, y, z); }
+    if (glow_of(id) > 0) { lamp_add(x, y, z, glow_of(id)); }
+    return old;
+}
+
+// a box of blocks between two cells (x | y << 8 | z << 16); `over` is -1 to replace anything, else only blocks of that kind (0 is air)
+fn wbox(wd: u8[], tp: u8[], a: i64, b: i64, id: i64, over: i64) {
+    let x0: i64 = min(a & 255, b & 255);  let x1: i64 = min(max(a & 255, b & 255), WX - 1);
+    let y0: i64 = min((a >> 8) & 255, (b >> 8) & 255);  let y1: i64 = min(max((a >> 8) & 255, (b >> 8) & 255), WY - 1);
+    let z0: i64 = min((a >> 16) & 255, (b >> 16) & 255);  let z1: i64 = min(max((a >> 16) & 255, (b >> 16) & 255), WZ - 1);
+    let lamp: bool = glow_of(id) > 0;
+    for (let mut x: i64 = x0; x <= x1; x += 1) {
+        for (let mut z: i64 = z0; z <= z1; z += 1) {
+            let mut top: i64 = tp[z * WX + x] as i64;
+            let mut dirty: bool = false;
+            for (let mut y: i64 = y0; y <= y1; y += 1) {
+                let i: i64 = wi(x, y, z);
+                let old: i64 = wd[i] as i64;
+                if (old == id || (over >= 0 && old != over)) { continue; }
+                wd[i] = id as u8;
+                if (lamp) { lamp_add(x, y, z, glow_of(id)); }
+                else if (old != 0 && glow_of(old) > 0) { lamp_remove(x, y, z); }
+                if (id != 0 && id != B_WATER) { if (y + 1 > top) { tp[z * WX + x] = (y + 1) as u8; top = y + 1; } }
+                else if (y + 1 == tp[z * WX + x] as i64) { dirty = true; }
+            }
+            if (dirty) { rescan(wd, tp, x, z, y1); }
+        }
+    }
+}
+
+// a ball of blocks; r is in quarter blocks (a radius of 20 is 5 blocks)
+fn wball(wd: u8[], tp: u8[], c: i64, r: i64, id: i64, over: i64) {
+    let cx: i64 = c & 255;  let cy: i64 = (c >> 8) & 255;  let cz: i64 = (c >> 16) & 255;
+    let rb: i64 = (r + 3) >> 2;
+    for (let mut x: i64 = max(cx - rb, 0); x <= min(cx + rb, WX - 1); x += 1) {
+        for (let mut y: i64 = max(cy - rb, 0); y <= min(cy + rb, WY - 1); y += 1) {
+            for (let mut z: i64 = max(cz - rb, 0); z <= min(cz + rb, WZ - 1); z += 1) {
+                let dx: i64 = x - cx;  let dy: i64 = y - cy;  let dz: i64 = z - cz;
+                if (16 * (dx * dx + dy * dy + dz * dz) <= r * r) {
+                    let old: i64 = wd[wi(x, y, z)] as i64;
+                    if ((over < 0 || old == over) && old != id) { wset(wd, tp, x, y, z, id); }
+                }
+            }
+        }
+    }
+}
+
+const B_AIR: i64 = 0;
+const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];     // the sky by phase of the day (day, the first gold, sunset, afterglow, night): overhead...
+const SKY_LOW: i64[5] = [7, 12, 10, 9, 2];    // ...and at the horizon
+// --- end import: world.ember ---
+// --- begin import: island.ember ---
+// VOXEL - the island, ported from Cairnlight's gen.ember (its small island only; vox_* became wget, wset, wbox and wball in world.ember).
+// Cairnlight's first lines follow.
+// CAIRNLIGHT - the island. One fixed hand-checked island, the same for everyone, built in stages so no tick goes past its budget
+// (the web runs the cart on an interpreter): the world first (vox_new, the keel and the slate below), then rows of columns
+// (a height from value noise plus authored shapes, then soil, turf or sand, water), then the authored places, the cave, the trees.
+// Only integers are used. The world lives in the console (vox_*), never in the cart.
+
+global g_cur_m: i64 = 0;                // the second noise of the column being built (the bare-earth patches use it)
+global g_rows_per: i64 = 1;
+const GEN_FILL: i64 = 128;              // the keel and the slate, a column of x a tick
+const GEN_ROWS: i64 = 128;              // a column of x a tick
+const TREE_CHUNKS: i64 = 14;            // 330 trees tried, 24 a tick
+const SCATTER_CHUNKS: i64 = 10;         // 220 stones and bushes tried, 24 a tick
+const GEN_FEATURES: i64 = 3 + TREE_CHUNKS + SCATTER_CHUNKS + 8;
+fn gen_total() -> i64 { return GEN_FILL + GEN_ROWS + GEN_FEATURES; }
+
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+
+// value noise on a lattice of 2^s blocks, bilinear; the table is w points wide; the result is 0..255
+fn noise(a: i64[], w: i64, s: i64, x: i64, z: i64) -> i64 {
+    let m: i64 = (1 << s) - 1;
+    let i: i64 = (z >> s) * w + (x >> s);
+    let fx: i64 = x & m;
+    let fz: i64 = z & m;
+    let t: i64 = a[i] * (m + 1 - fx) + a[i + 1] * fx;
+    let b: i64 = a[i + w] * (m + 1 - fx) + a[i + w + 1] * fx;
+    return (t * (m + 1 - fz) + b * fz) >> (2 * s);
+}
+
+fn near2(x: i64, z: i64, cx: i64, cz: i64, r: i64) -> bool {
+    let dx: i64 = x - cx;
+    let dz: i64 = z - cz;
+    return dx * dx + dz * dz < r * r;
+}
+
+// a smooth hill: height * (r^2 - d^2) / r^2 inside radius r
+fn dome(dx: i64, dz: i64, r: i64, hgt: i64) -> i64 {
+    let d2: i64 = dx * dx + dz * dz;
+    let r2: i64 = r * r;
+    if (d2 >= r2) { return 0; }
+    return (hgt * (r2 - d2)) / r2;
+}
+
+// ground that is GROUND inside radius r and fades into h over w blocks outside it (by the square of the distance)
+fn flat(h: i64, x: i64, z: i64, cx0: i64, cz0: i64, r: i64, w: i64) -> i64 {
+    let dx: i64 = x - cx0;
+    let dz: i64 = z - cz0;
+    let d2: i64 = dx * dx + dz * dz;
+    if (d2 <= r * r) { return GROUND; }
+    if (d2 >= (r + w) * (r + w)) { return h; }
+    return GROUND + ((h - GROUND) * (d2 - r * r)) / ((r + w) * (r + w) - r * r);
+}
+
+// the lake ellipse (8 blocks across to either side, 24 to the north and south): below 36864 inside, below 47500 on the shore ring
+fn lake_e(x: i64, z: i64) -> i64 {
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    return lx * lx * 576 + lz * lz * 64;
+}
+
+// the height of the column at (x, z): the top solid cell is h - 1 and a body stands at y = h
+fn height_at(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
+    let dx: i64 = x - 64;
+    let dz: i64 = z - 64;
+    let r2: i64 = dx * dx + dz * dz;
+    let mut h: i64 = GROUND;
+    if (r2 > 1600) { h = GROUND - (r2 - 1600) / 400; }
+    g_cur_m = noise(gb, g_nwb, 3, x, z);
+    h += (noise(ga, g_nwa, 4, x, z) - 128) / 50 + (g_cur_m - 128) / 100;
+    if (x >= KNOLL_X - 10 && x <= KNOLL_X + 10 && z >= KNOLL_Z - 10 && z <= KNOLL_Z + 10) { h += dome(x - KNOLL_X, z - KNOLL_Z, 10, 12); }
+    if (x >= 92 && x <= 122 && z >= 69 && z <= 99) { h += dome(x - 107, z - 84, 15, 16); }
+    if (x >= 36 && x <= 80 && z <= 48) { h += dome(x - 58, z - 26, 22, 20); }
+    if (x <= 36 && z >= 62 && z <= 86) { h += dome(x - 24, z - 74, 12, 7); }
+    if (x <= 31 && z >= 31 && z <= 49) { h += dome(x - 22, z - 40, 9, 5); }
+    // the authored flat ground, blended into the land around it: the cairn, the giant tree, the hut, the standing stones, and
+    // the shore in front of the cave (which ends in a cliff on purpose)
+    if (x >= 41 && x <= 111 && z >= 53 && z <= 93) {
+        h = flat(h, x, z, CX, CZ, 9, 8);
+        h = flat(h, x, z, GIANT_X, GIANT_Z, 5, 4);
+        h = flat(h, x, z, HUT_X, HUT_Z, 5, 4);
+        h = flat(h, x, z, STONES_X, STONES_Z, 4, 3);
+        if (near2(x, z, MX - 1, MZ, 6)) { h = GROUND; }
+    }
+    let e: i64 = lake_e(x, z);
+    if (e < 36864) { h = 12 - ((36864 - e) * 3) / 36864; }
+    else if (e < 47500) { h = min_i64(h, LAKE_TOP); }
+    let lx: i64 = x - LKX;
+    let lz: i64 = z - LKZ;
+    if (lx * lx + lz * lz < 6) { h = GROUND; }     // the islet
+    return clamp_i64(h, 7, 44);
+}
+
+// soil, turf or sand and water for one column of height h
+fn gen_column(wd: u8[], tp: u8[], x: i64, z: i64, h: i64) {
+    let top: i64 = h - 1;
+    if (top - 3 >= 6) { wbox(wd, tp, cell(x, 6, z), cell(x, top - 3, z), B_SLATE, 0 - 1); }
+    let lo: i64 = max_i64(6, top - 2);
+    if (top - 1 >= lo) { wbox(wd, tp, cell(x, lo, z), cell(x, top - 1, z), B_LOAM, 0 - 1); }
+    if (h <= LAKE_TOP) { wset(wd, tp, x, top, z, B_SAND); }
+    else if (g_cur_m > 172) { wset(wd, tp, x, top, z, B_LOAM); }
+    else { wset(wd, tp, x, top, z, B_TURF); }
+    if (lake_e(x, z) < 36864 && h < LAKE_TOP) { wbox(wd, tp, cell(x, h, z), cell(x, LAKE_TOP - 1, z), B_WATER, 0 - 1); }
+    else if (h < SEA) { wbox(wd, tp, cell(x, h, z), cell(x, SEA - 1, z), B_WATER, 0 - 1); }
+}
+
+// the highest solid (not air) cell of a column below the sky, searching down from y0; -1 when none
+fn top_cell(wd: u8[], tp: u8[], x: i64, z: i64, y0: i64) -> i64 {
+    let mut y: i64 = y0;
+    while (y > 0 && wget(wd, tp, x, y, z) == 0) { y -= 1; }
+    return y;
+}
+
+fn gen_rows(wd: u8[], tp: u8[], row0: i64) {
+    let ga: i64[] = g_na[..];
+    let gb: i64[] = g_nb[..];
+    let mut x: i64 = row0;
+    while (x < row0 + g_rows_per && x < g_wx) {
+        for (let mut z: i64 = 0; z < g_wz; z += 1) { gen_column(wd, tp, x, z, height_at(x, z, ga, gb)); }
+        x += 1;
+    }
+}
+
+fn build_cairn(wd: u8[], tp: u8[]) {
+    wbox(wd, tp, cell(CX - 1, GROUND, CZ - 1), cell(CX + 1, GROUND + 3, CZ + 1), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(CX - 1, BOWL_Y, CZ - 1), cell(CX + 1, BOWL_Y, CZ + 1), B_CAIRN, 0 - 1);
+    wset(wd, tp, CX, BOWL_Y, CZ, B_AIR);
+    // a fallen wall beside it
+    wbox(wd, tp, cell(CX + 5, GROUND, CZ + 4), cell(CX + 8, GROUND, CZ + 4), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(CX + 5, GROUND + 1, CZ + 4), cell(CX + 6, GROUND + 1, CZ + 4), B_CAIRN, 0 - 1);
+    wset(wd, tp, CX + 5, GROUND + 2, CZ + 4, B_CAIRN);
+    wbox(wd, tp, cell(CX + 8, GROUND, CZ + 5), cell(CX + 9, GROUND, CZ + 6), B_SLATE, 0 - 1);
+    wbox(wd, tp, cell(CX - 6, GROUND, CZ + 3), cell(CX - 5, GROUND, CZ + 3), B_CAIRN, 0 - 1);
+    wset(wd, tp, CX - 6, GROUND + 1, CZ + 3, B_CAIRN);
+}
+
+fn build_hut(wd: u8[], tp: u8[]) {
+    wbox(wd, tp, cell(HUT_X - 2, GROUND, HUT_Z - 2), cell(HUT_X + 2, GROUND + 2, HUT_Z + 2), B_SLATE, 0 - 1);
+    wbox(wd, tp, cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X + 1, GROUND + 2, HUT_Z + 1), B_AIR, 0 - 1);
+    wbox(wd, tp, cell(HUT_X + 1, GROUND, HUT_Z + 2), cell(HUT_X + 1, GROUND + 1, HUT_Z + 2), B_AIR, 0 - 1);   // the doorway
+    // the roofless walls are broken: knock out some of the top layer
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let hx: i64 = HUT_X - 2 + i;
+        if ((hash2(hx, 11) & 3) == 0) { wset(wd, tp, hx, GROUND + 2, HUT_Z - 2, B_AIR); }
+        if ((hash2(hx, 12) & 3) == 0) { wset(wd, tp, hx, GROUND + 2, HUT_Z + 2, B_AIR); }
+        if ((hash2(hx, 13) & 3) == 0 && i != 1) { wset(wd, tp, HUT_X - 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+        if ((hash2(hx, 14) & 3) == 0) { wset(wd, tp, HUT_X + 2, GROUND + 2, HUT_Z - 2 + i, B_AIR); }
+    }
+    // the cache: twelve slate blocks stacked in the far corner
+    wbox(wd, tp, cell(HUT_X - 1, GROUND, HUT_Z - 1), cell(HUT_X, GROUND + 1, HUT_Z + 1), B_SLATE, 0 - 1);
+}
+
+fn build_giant(wd: u8[], tp: u8[]) {
+    wbox(wd, tp, cell(GIANT_X - 1, GROUND, GIANT_Z - 1), cell(GIANT_X + 1, GROUND + 8, GIANT_Z + 1), B_WOOD, 0 - 1);
+    wbox(wd, tp, cell(GIANT_X, GROUND, GIANT_Z), cell(GIANT_X, GROUND + 7, GIANT_Z), B_AIR, 0 - 1);
+    wbox(wd, tp, cell(GIANT_X, GROUND, GIANT_Z + 1), cell(GIANT_X, GROUND + 1, GIANT_Z + 1), B_AIR, 0 - 1);   // the opening
+    wball(wd, tp, cell(GIANT_X, GROUND + 10, GIANT_Z), 20, B_LEAF, 0);
+    // roots
+    wset(wd, tp, GIANT_X - 2, GROUND, GIANT_Z, B_WOOD);
+    wset(wd, tp, GIANT_X + 2, GROUND, GIANT_Z - 1, B_WOOD);
+    wset(wd, tp, GIANT_X + 2, GROUND, GIANT_Z + 1, B_WOOD);
+}
+
+fn build_stones(wd: u8[], tp: u8[]) {
+    wbox(wd, tp, cell(STONES_X - 1, GROUND, STONES_Z), cell(STONES_X - 1, GROUND + 2, STONES_Z), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(STONES_X + 1, GROUND, STONES_Z), cell(STONES_X + 1, GROUND + 3, STONES_Z), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(STONES_X, GROUND, STONES_Z + 2), cell(STONES_X, GROUND + 1, STONES_Z + 2), B_CAIRN, 0 - 1);
+    wset(wd, tp, STONES_X, GROUND + 3, STONES_Z, B_CAIRN);
+}
+
+fn build_jetty(wd: u8[], tp: u8[]) {
+    // planks level with the water, broken: two gaps, and a few posts standing in the lake
+    wbox(wd, tp, cell(JETTY_X + 4, LAKE_TOP - 1, JETTY_Z), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z), B_WOOD, 0 - 1);
+    wset(wd, tp, JETTY_X + 8, LAKE_TOP - 1, JETTY_Z, B_WOOD);
+    wset(wd, tp, JETTY_X + 4, LAKE_TOP - 1, JETTY_Z + 1, B_WOOD);
+    wbox(wd, tp, cell(JETTY_X + 6, 12, JETTY_Z - 1), cell(JETTY_X + 6, LAKE_TOP - 1, JETTY_Z - 1), B_WOOD, 0 - 1);
+    wbox(wd, tp, cell(JETTY_X + 9, 12, JETTY_Z + 1), cell(JETTY_X + 9, LAKE_TOP, JETTY_Z + 1), B_WOOD, 0 - 1);
+}
+
+fn build_seat(wd: u8[], tp: u8[]) {
+    let ty: i64 = top_cell(wd, tp, KNOLL_X, KNOLL_Z, 40);
+    wbox(wd, tp, cell(KNOLL_X - 1, ty + 1, KNOLL_Z), cell(KNOLL_X + 1, ty + 1, KNOLL_Z), B_SLATE, 0 - 1);
+    wbox(wd, tp, cell(KNOLL_X - 1, ty + 1, KNOLL_Z - 1), cell(KNOLL_X + 1, ty + 2, KNOLL_Z - 1), B_SLATE, 0 - 1);
+}
+
+fn carve_cave(wd: u8[], tp: u8[]) {
+    // the mouth is flanked by two posts of cairnstone
+    wbox(wd, tp, cell(TUN_X0 - 1, GROUND, MZ - 2), cell(TUN_X0 - 1, GROUND + 2, MZ - 2), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(TUN_X0 - 1, GROUND, MZ + 2), cell(TUN_X0 - 1, GROUND + 2, MZ + 2), B_CAIRN, 0 - 1);
+    wbox(wd, tp, cell(TUN_X0, GROUND, MZ - 1), cell(TUN_X1, GROUND + 2, MZ + 1), B_AIR, 0 - 1);
+    wbox(wd, tp, cell(HALL_X0, GROUND, HALL_Z0), cell(HALL_X1, GROUND + 4, HALL_Z1), B_AIR, 0 - 1);
+    // two slate pillars and some low rubble make the hall less bare
+    wbox(wd, tp, cell(GX - 1, GROUND, GZ - 2), cell(GX - 1, GROUND + 4, GZ - 2), B_SLATE, 0 - 1);
+    wbox(wd, tp, cell(GX - 1, GROUND, GZ + 2), cell(GX - 1, GROUND + 4, GZ + 2), B_SLATE, 0 - 1);
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let bx: i64 = HALL_X0 + 1 + (hash2(i, 31) % 8);
+        let bz: i64 = HALL_Z0 + (hash2(i, 32) % 9);
+        if (!(bx == GX - 1 && (bz == GZ - 2 || bz == GZ + 2)) && !(bx >= HALL_X0 && bx <= HALL_X0 + 1 && bz >= MZ - 1 && bz <= MZ + 1)) { wset(wd, tp, bx, GROUND, bz, B_SLATE); }
+    }
+    // the shaft of daylight, in the north-east corner
+    wbox(wd, tp, cell(HALL_X1 - 2, GROUND + 5, HALL_Z1 - 2), cell(HALL_X1 - 1, 46, HALL_Z1 - 1), B_AIR, 0 - 1);
+    // the veins of emberstone: near the mouth, in the hall, and the richest at the back
+    wbox(wd, tp, cell(VEIN_NEAR_X, GROUND + 1, VEIN_NEAR_Z), cell(VEIN_NEAR_X + 1, GROUND + 2, VEIN_NEAR_Z), B_STONE, 0 - 1);
+    wbox(wd, tp, cell(VEIN_MID_X, GROUND + 1, VEIN_MID_Z), cell(VEIN_MID_X + 1, GROUND + 2, VEIN_MID_Z), B_STONE, 0 - 1);
+    wbox(wd, tp, cell(VEIN_DEEP_X, GROUND, VEIN_DEEP_Z - 1), cell(VEIN_DEEP_X, GROUND + 2, VEIN_DEEP_Z + 1), B_STONE, 0 - 1);
+    wset(wd, tp, HALL_X0 + 3, GROUND + 4, HALL_Z0 - 1, B_STONE);
+    wset(wd, tp, HALL_X1 + 1, GROUND + 3, HALL_Z0 + 2, B_STONE);
+}
+
+// a two-wide ribbon of sand laid over the turf from (x0, z0) to (x1, z1): the worn ways between the places
+fn path_seg(wd: u8[], tp: u8[], x0: i64, z0: i64, x1: i64, z1: i64) {
+    let dx: i64 = x1 - x0;
+    let dz: i64 = z1 - z0;
+    let n: i64 = max_i64(abs_i64(dx), abs_i64(dz));
+    for (let mut i: i64 = 0; i <= n; i += 1) {
+        let x: i64 = x0 + (dx * i) / n;
+        let z: i64 = z0 + (dz * i) / n;
+        for (let mut k: i64 = 0; k < 2; k += 1) {
+            let y: i64 = top_cell(wd, tp, x + k, z, 36);
+            let b: i64 = wget(wd, tp, x + k, y, z);
+            if (b == B_TURF || b == B_LOAM) { wset(wd, tp, x + k, y, z, B_SAND); }
+        }
+    }
+}
+fn lay_path(wd: u8[], tp: u8[], k: i64) {
+    if (k == 0) { path_seg(wd, tp, SPAWN_X, SPAWN_Z, CX, CZ - 3); return; }
+    if (k == 1) { path_seg(wd, tp, CX + 2, CZ + 1, JETTY_X + 3, JETTY_Z); return; }
+    if (k == 2) { path_seg(wd, tp, CX + 2, CZ - 2, GIANT_X - 2, GIANT_Z + 2); return; }
+    if (k == 3) { path_seg(wd, tp, GIANT_X + 2, GIANT_Z - 1, HUT_X, HUT_Z + 4); return; }
+    if (k == 4) { path_seg(wd, tp, HUT_X + 3, HUT_Z - 2, KNOLL_X - 4, KNOLL_Z + 1); return; }
+    if (k == 5) { path_seg(wd, tp, KNOLL_X + 3, KNOLL_Z + 6, STONES_X, STONES_Z - 2); return; }
+    if (k == 6) { path_seg(wd, tp, STONES_X + 1, STONES_Z + 3, MX, MZ - 4); return; }
+    if (k == 7) { path_seg(wd, tp, MX - 1, MZ, TUN_X0 - 1, MZ); return; }
+}
+
+
+fn too_close(x: i64, z: i64, r: i64) -> bool {
+    for (let mut i: i64 = 0; i < NPLACES; i += 1) {
+        if (near2(x, z, PLACE_X[i], PLACE_Z[i], r)) { return true; }
+    }
+    return near2(x, z, SPAWN_X, SPAWN_Z, r);
+}
+
+fn plant_trees(wd: u8[], tp: u8[], k0: i64, k1: i64) {
+    let gb: i64[] = g_nb[..];
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 3) % 120;
+        let z: i64 = 4 + hash2(i, 4) % 120;
+        let forest: i64 = noise(gb, 18, 3, x, z);
+        if (forest > 130 || (hash2(i, 6) & 3) == 0) {
+            if (!too_close(x, z, 6) && lake_e(x, z) > 55000) {
+                let y: i64 = top_cell(wd, tp, x, z, 36);
+                if (wget(wd, tp, x, y, z) == B_TURF && wget(wd, tp, x, y + 1, z) == 0) {
+                    let th: i64 = 3 + hash2(i, 5) % 3;
+                    wbox(wd, tp, cell(x, y + 1, z), cell(x, y + th, z), B_WOOD, 0 - 1);
+                    wball(wd, tp, cell(x, y + th + 1, z), 10, B_LEAF, 0);
+                }
+            }
+        }
+    }
+}
+
+fn scatter(wd: u8[], tp: u8[], k0: i64, k1: i64) {
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 41) % 120;
+        let z: i64 = 4 + hash2(i, 42) % 120;
+        if (!too_close(x, z, 7) && lake_e(x, z) > 55000) {
+            let y: i64 = top_cell(wd, tp, x, z, 36);
+            let t: i64 = wget(wd, tp, x, y, z);
+            if ((t == B_TURF || t == B_SAND) && wget(wd, tp, x, y + 1, z) == 0) {
+                if ((i & 1) == 0) { wball(wd, tp, cell(x, y + 1, z), 8 + (hash2(i, 43) & 3), B_SLATE, 0); }
+                else { wball(wd, tp, cell(x, y + 1, z), 6, B_LEAF, 0); }
+            }
+        }
+    }
+}
+
+// one stage a tick; returns 1 when the island is finished
+fn gen_step() -> i64 {
+    let wd: u8[] = world[..];
+    let tp: u8[] = tops[..];
+    let s: i64 = g_gen;
+    g_gen += 1;
+    if (s < GEN_FILL) {   // the keel and five layers of slate under everything, 2 columns of x a stage
+        let x0: i64 = s;
+        wbox(wd, tp, cell(x0, 0, 0), cell(x0, 0, g_wz - 1), B_KEEL, 0 - 1);
+        wbox(wd, tp, cell(x0, 1, 0), cell(x0, 5, g_wz - 1), B_SLATE, 0 - 1);
+        return 0;
+    }
+    if (s < GEN_FILL + GEN_ROWS) { gen_rows(wd, tp, (s - GEN_FILL) * g_rows_per); return 0; }
+    let f: i64 = s - GEN_FILL - GEN_ROWS;
+    if (f == 0) { build_cairn(wd, tp); build_hut(wd, tp); return 0; }
+    if (f == 1) { build_giant(wd, tp); build_stones(wd, tp); build_jetty(wd, tp); return 0; }
+    if (f == 2) { carve_cave(wd, tp); build_seat(wd, tp); return 0; }
+    if (f >= 3 && f < 3 + TREE_CHUNKS) { plant_trees(wd, tp, (f - 3) * 24, (f - 3) * 24 + 24); return 0; }
+    if (f >= 3 + TREE_CHUNKS && f < 3 + TREE_CHUNKS + SCATTER_CHUNKS) { let k: i64 = (f - 3 - TREE_CHUNKS) * 24; scatter(wd, tp, k, k + 24); return 0; }
+    let k: i64 = f - 3 - TREE_CHUNKS - SCATTER_CHUNKS;
+    lay_path(wd, tp, k);
+    return k + 1 >= 8 ? 1 : 0;
+}
+
+fn gen_init_noise() {
+    for (let mut i: i64 = 0; i < 100; i += 1) { g_na[i] = hash2(i, 1) & 255; }
+    for (let mut i: i64 = 0; i < 400; i += 1) { g_nb[i] = hash2(i, 2) & 255; }
+}
+// --- end import: island.ember ---
+// --- begin import: walk.ember ---
+// WALK - a camera and a ray walk through a grid of blocks, in plain Ember. Nothing here is built into the console: it is written with vec3,
+// structs and @grid, runs in a shader on every pixel, and the game calls the same functions to find the block you point at.
+//
+//     let eye: View = view(position, turn, tilt, 70.0, 160.0, 144.0);      // where you stand, where you look (radians), how wide you see
+//     let d: vec3 = ray(eye, x, y);                                       // the direction pixel (x, y) looks in, one long
+//     let h: Hit = walk(world, eye.pos, d, 32.0);                         // the first block that is not 0 on the way, up to 32 blocks
+//
+// A grid is `@grid(w, h, d) global world: u8[w * h * d];` and `world[x, y, z]` is the block in cell (x, y, z): 0 is air. Cell (x, y, z) fills
+// the space from (x, y, z) to (x + 1, y + 1, z + 1). Outside the grid a read gives 0.
+
+struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; mid_x: f32; mid_y: f32; }
+
+// What walk found. id is 0 when nothing was hit (and then nothing else is meant). side says which face the ray came through:
+// 0 the top, 1 a face towards x, 2 a face towards z, 3 the underside. u and v run 0 to 1 across that face (v is 0 at the top of a side).
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; }
+
+// turn is the direction you look in, in radians: 0 looks along +z, a quarter turn along +x. tilt looks up (positive) or down. wide is the field of view
+// across the screen in degrees, and w and h are the size of the picture, in pixels, that the rays go through.
+fn view(pos: vec3, turn: f32, tilt: f32, wide: f32, w: f32, h: f32) -> View {
+    let s: f32 = sin(turn);
+    let c: f32 = cos(turn);
+    let p: f32 = sin(tilt);
+    let q: f32 = cos(tilt);
+    let f: vec3 = vec3(s * q, p, c * q);
+    let r: vec3 = vec3(c, 0.0, 0.0 - s);
+    let u: vec3 = vec3(0.0 - s * p, q, 0.0 - c * p);
+    return View { pos: pos, front: f, right: r, up: u, zoom: tan(wide * 0.00872665) / (w * 0.5), mid_x: w * 0.5, mid_y: h * 0.5 };
+}
+
+// the direction pixel (x, y) looks in (of length 1)
+fn ray(e: View, x: f32, y: f32) -> vec3 {
+    let d: vec3 = e.front + e.right * ((x + 0.5 - e.mid_x) * e.zoom) + e.up * ((e.mid_y - y - 0.5) * e.zoom);
+    return normalize(d);
+}
+
+// Walks from `from` along `dir` (one long) through the grid and stops at the first block that is not 0, or after `reach` blocks.
+// The walk steps from cell to cell: at each step it crosses the nearest of the next x, y or z plane, which is the one with the smallest t.
+fn walk(w: u8[], from: vec3, dir: vec3, reach: f32) -> Hit {
+    let mut x: i64 = floor(from.x) as i64;
+    let mut y: i64 = floor(from.y) as i64;
+    let mut z: i64 = floor(from.z) as i64;
+    let ix: f32 = 1.0 / max(abs(dir.x), 0.000001);                      // how far along the ray one whole cell in x is, in y and in z
+    let iy: f32 = 1.0 / max(abs(dir.y), 0.000001);
+    let iz: f32 = 1.0 / max(abs(dir.z), 0.000001);
+    let mut tx: f32 = (dir.x >= 0.0 ? 1.0 - fract(from.x) : fract(from.x)) * ix;    // how far to the next plane in each direction
+    let mut ty: f32 = (dir.y >= 0.0 ? 1.0 - fract(from.y) : fract(from.y)) * iy;
+    let mut tz: f32 = (dir.z >= 0.0 ? 1.0 - fract(from.z) : fract(from.z)) * iz;
+    let mut far: f32 = 0.0;
+    let mut side: i64 = 0;
+    let mut id: i64 = 0;
+    for (let mut i: i64 = 0; i < 64; i += 1) {
+        if (tx < ty && tx < tz) { far = tx; tx += ix; x += dir.x >= 0.0 ? 1 : -1; side = 1; }
+        else if (ty < tz) { far = ty; ty += iy; y += dir.y >= 0.0 ? 1 : -1; side = dir.y >= 0.0 ? 3 : 0; }
+        else { far = tz; tz += iz; z += dir.z >= 0.0 ? 1 : -1; side = 2; }
+        if (far > reach) { break; }
+        id = w[x, y, z] as i64;
+        if (id != 0) { break; }
+    }
+    if (far > reach || id == 0) { return Hit { id: 0, x: x, y: y, z: z, far: reach, side: side, u: 0.0, v: 0.0 }; }
+    let hx: f32 = from.x + dir.x * far - x as f32;                      // where the ray met the cell, inside it
+    let hy: f32 = from.y + dir.y * far - y as f32;
+    let hz: f32 = from.z + dir.z * far - z as f32;
+    let u: f32 = clamp((side == 1) ? hz : hx, 0.0, 0.999);
+    let v: f32 = clamp((side == 1 || side == 2) ? 0.999 - hy : hz, 0.0, 0.999);
+    return Hit { id: id, x: x, y: y, z: z, far: far, side: side, u: u, v: v };
+}
+// --- end import: walk.ember ---
+// --- begin import: look.ember ---
+// LOOK - how the blocks look: the shader that works out one pixel. It walks a ray into the world (walk.ember), then colours what it hits:
+// the block's own picture (art.ember), the sun with shadows, the sky's light, up to four lamps, water that glints and mirrors the sky,
+// fog that fades far blocks into the sky, and the sky itself with its sun and its stars. It returns a palette colour and a brightness.
+
+const REACH: f32 = 34.0;                 // how far you see, in blocks
+
+struct Lamp { at: vec3; power: f32; }
+
+global eye: View;                        // the camera (set every tick by the game)
+global sun: vec3;                        // the direction to the sun, one long
+global day: f32 = 1.0;                   // how much daylight there is, 0 night, 1 noon
+global sky_hi: i64 = 6;                  // the sky's colours overhead and at the horizon, by the hour
+global sky_lo: i64 = 7;
+global lamp0: Lamp;                      // the four lamps nearest to you (power 0 is none)
+global lamp1: Lamp;
+global lamp2: Lamp;
+global lamp3: Lamp;
+global mark: vec3;                       // the block you point at (power in mark_on)
+global mark_on: bool = false;
+global clock: f32 = 0.0;                 // seconds, for the water
+
+// sun light reaches a point when nothing stands over it on the way to the sun. `tops` holds the height of every column.
+fn sun_light(p: vec3) -> f32 {
+    for (let mut i: i64 = 1; i < 14; i += 1) {
+        let q: vec3 = p + sun * (i as f32 * 1.6);
+        if (q.y > 47.0 || q.x < 0.0 || q.z < 0.0 || q.x > 127.0 || q.z > 127.0) { return 1.0; }
+        if (q.y < tops[floor(q.x) as i64, floor(q.z) as i64] as f32) { return 0.0; }
+    }
+    return 1.0;
+}
+
+// 1 when a is not above b, else 0
+fn step(a: f32, b: f32) -> f32 { if (a <= b) { return 1.0; } return 0.0; }
+
+// how much sky a point sees: the share of the four columns around it that have nothing above the point
+fn open_sky(p: vec3) -> f32 {
+    let a: i64 = floor(p.x - 0.5) as i64;
+    let b: i64 = floor(p.z - 0.5) as i64;
+    let fx: f32 = fract(p.x - 0.5);
+    let fz: f32 = fract(p.z - 0.5);
+    let y: f32 = p.y;
+    let c00: f32 = step(tops[a, b] as f32, y);
+    let c10: f32 = step(tops[a + 1, b] as f32, y);
+    let c01: f32 = step(tops[a, b + 1] as f32, y);
+    let c11: f32 = step(tops[a + 1, b + 1] as f32, y);
+    return mix(mix(c00, c10, fx), mix(c01, c11, fx), fz);
+}
+
+// the light of one lamp at a point: it fades with the square of the distance, and a block in the way (three looks along the line) stops it
+fn lamp_light(p: vec3, l: Lamp) -> f32 {
+    if (l.power <= 0.0) { return 0.0; }
+    let d: vec3 = l.at - p;
+    let dd: f32 = dot(d, d);
+    if (dd > 150.0) { return 0.0; }
+    for (let mut i: i64 = 1; i < 3; i += 1) {
+        let q: vec3 = p + d * (i as f32 * 0.33);
+        let id: i64 = world[floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64] as i64;
+        if (id != 0 && id != B_WATER && id != B_LEAF && dd > 2.5) { return 0.0; }
+    }
+    return l.power / (1.0 + dd * 0.12);
+}
+
+// the sky in direction d: colours by height, the sun, and stars when it is dark
+fn sky(d: vec3, x: f32, y: f32) -> i64 {
+    if (dot(d, sun) > 0.9985 && sun.y > -0.05) { return lit(14, 100); }
+    if (day < 0.35 && d.y > 0.0) {
+        let h: i64 = (floor(d.x * 61.0) as i64 * 7919 + floor(d.y * 61.0) as i64 * 104729 + floor(d.z * 61.0) as i64 * 15485863) & 1023;
+        if (h < 6) { return lit(7, 80); }
+    }
+    let c: i64 = d.y > 0.07 + dither(x, y) * 0.16 ? sky_hi : sky_lo;
+    return lit(c, 100);
+}
+
+// the colour of one texel of a block's face; far blocks show the block's commonest colour
+fn texel(id: i64, side: i64, u: f32, v: f32, far: f32) -> i64 {
+    let tex: i64 = side == 0 ? art[1024 + id * 4 + 1] as i64 : art[1024 + id * 4] as i64;
+    if (far > 12.0) { return art[2048 + tex] as i64; }
+    let tx: i64 = min((u * 8.0) as i64, 7);
+    let ty: i64 = min((v * 8.0) as i64, 7);
+    return art[tex * 64 + ty * 8 + tx] as i64;
+}
+
+@shader
+fn blocks(x: f32, y: f32) -> i64 {
+    let d: vec3 = ray(eye, x, y);                                       // where this pixel looks
+    let h: Hit = walk(world, eye.pos, d, REACH);                        // the first block on the way
+    if (h.id == 0) { return sky(d, x, y); }
+    // where the ray met the block, and a point just outside the face
+    let at: vec3 = eye.pos + d * h.far;
+    let ox: f32 = (h.side == 1 ? (d.x > 0.0 ? -1.0 : 1.0) : 0.0);
+    let oy: f32 = (h.side == 0 ? 1.0 : (h.side == 3 ? -1.0 : 0.0));
+    let oz: f32 = (h.side == 2 ? (d.z > 0.0 ? -1.0 : 1.0) : 0.0);
+    let out: vec3 = at + vec3(ox, oy, oz) * 0.05;
+    // the face shade: tops are brightest
+    let face: f32 = (h.side == 0 ? 1.0 : (h.side == 3 ? 0.45 : (h.side == 1 ? 0.8 : 0.65)));
+    let facing: f32 = max(ox * sun.x + oy * sun.y + oz * sun.z, 0.0);
+    let lit_sun: f32 = facing > 0.0 ? sun_light(out) * facing * day : 0.0;
+    let skylight: f32 = open_sky(out) * (0.18 + 0.4 * day) * face;
+    let lamps: f32 = lamp_light(out, lamp0) + lamp_light(out, lamp1) + lamp_light(out, lamp2) + lamp_light(out, lamp3);
+    let glow: f32 = art[1024 + h.id * 4 + 3] as f32 / 15.0;
+    let mut light: f32 = 0.1 + lit_sun * 0.62 + skylight * 0.6 + lamps * 0.7 + glow;
+    let mut col: i64 = texel(h.id, h.side, h.u, h.v, h.far);
+    if (h.id == B_WATER) {
+        // ripples from two sines, a glint where the sun mirrors, and the sky's colour at a low angle
+        let rip: f32 = sin(at.x * 2.3 + clock * 1.7) * sin(at.z * 2.9 - clock * 1.3);
+        col = rip > 0.55 ? 6 : 15;
+        if (rip > 0.93 && lit_sun > 0.3) { return lit(14, 100); }
+        if (1.0 - abs(d.y) * 2.2 > dither(x, y) + 0.25) { col = sky_lo; }
+        light = light * 0.9 + 0.1;
+    }
+    if (mark_on && h.x == mark.x as i64 && h.y == mark.y as i64 && h.z == mark.z as i64) {
+        if (h.u < 0.07 || h.u > 0.93 || h.v < 0.07 || h.v > 0.93) { return lit(7, 100); }
+        light += 0.12;
+    }
+    // fog: far blocks turn into the sky's horizon colour, with the ordered dither of an old game
+    let fog: f32 = clamp((h.far - REACH * 0.55) / (REACH * 0.45), 0.0, 1.0);
+    if (fog > dither(x, y)) { return lit(sky_lo, 100); }
+    return lit(col, clamp(light * 100.0 * (1.0 - fog * 0.3), 6.0, 100.0) as i64);
+}
+// --- end import: look.ember ---
+
+global g_gen: i64 = 0;
+global g_na: i64[100];
+global g_nb: i64[400];
+global g_nwa: i64 = 10;
+global g_nwb: i64 = 18;
+global ready: bool = false;
+
+global rows: i64 = 144;                  // 144 rows, or 72 (START): the shader only works on these
+global px: f32 = 60.5;                   // where you are, in blocks (the start is Cairnlight's spawn, facing the cairn)
+global py: f32 = 18.7;
+global pz: f32 = 68.5;
+global turn: f32 = 0.0;                  // radians; 0 looks along +z
+global tilt: f32 = 0.0;
+global hour: f32 = 10.0;
+global pick: i64 = 1;                    // the block B places
+global dig_wait: i64 = 0;
+global tgt_ok: bool = false;             // the block you point at, and the cell in front of its face
+global tgt: i64 = 0;
+global tgt_x: i64 = 0;
+global tgt_y: i64 = 0;
+global tgt_z: i64 = 0;
+global new_x: i64 = 0;
+global new_y: i64 = 0;
+global new_z: i64 = 0;
+
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+const BTN_X: i64 = 8;
+const BTN_Y: i64 = 9;
+const BTN_L1: i64 = 10;
+const BTN_R1: i64 = 11;
+
+fn sgn(v: f32) -> i64 { return v >= 0.0 ? 1 : -1; }
+
+fn sun_and_sky() {
+    let a: f32 = (hour - 6.0) * 0.261799;
+    sun = normalize(vec3(cos(a) * 0.8, sin(a), 0.3 + cos(a) * 0.3));
+    day = clamp(sun.y * 2.4 + 0.25, 0.0, 1.0);
+    let mut ph: i64 = 4;
+    if (sun.y > 0.4) { ph = 0; } else if (sun.y > 0.15) { ph = 1; } else if (sun.y > -0.05f) { ph = 2; } else if (sun.y > -0.2f) { ph = 3; }
+    sky_hi = SKY_HIGH[ph];
+    sky_lo = SKY_LOW[ph];
+}
+
+// the four lamps that light you: your own lantern when it is dark, then the nearest glowing blocks
+fn pick_lamps() {
+    lamp0 = Lamp { at: vec3(px, py, pz), power: (1.0 - day) * 1.4 };
+    let mut b1: f32 = 100000.0;  let mut b2: f32 = 100000.0;  let mut b3: f32 = 100000.0;
+    let mut i1: i64 = -1;  let mut i2: i64 = -1;  let mut i3: i64 = -1;
+    for (let mut i: i64 = 0; i < lamp_n; i += 1) {
+        let dx: f32 = lamp_at[i * 3] as f32 + 0.5 - px;
+        let dy: f32 = lamp_at[i * 3 + 1] as f32 + 0.5 - py;
+        let dz: f32 = lamp_at[i * 3 + 2] as f32 + 0.5 - pz;
+        let d: f32 = dx * dx + dy * dy + dz * dz;
+        if (d < b1) { b3 = b2; i3 = i2; b2 = b1; i2 = i1; b1 = d; i1 = i; }
+        else if (d < b2) { b3 = b2; i3 = i2; b2 = d; i2 = i; }
+        else if (d < b3) { b3 = d; i3 = i; }
+    }
+    lamp1 = lamp_at_index(i1);
+    lamp2 = lamp_at_index(i2);
+    lamp3 = lamp_at_index(i3);
+}
+fn lamp_at_index(i: i64) -> Lamp {
+    if (i < 0) { return Lamp { at: vec3(0.0, 0.0, 0.0), power: 0.0 }; }
+    return Lamp { at: vec3(lamp_at[i * 3] as f32 + 0.5, lamp_at[i * 3 + 1] as f32 + 0.5, lamp_at[i * 3 + 2] as f32 + 0.5), power: lamp_p[i] as f32 / 8.0 };
+}
+
+fn controls() {
+    let mut mx: f32 = stick(0, 0) as f32 / 127.0;
+    let mut mz: f32 = 0.0 - stick(0, 1) as f32 / 127.0;
+    let mut lx: f32 = stick(1, 0) as f32 / 127.0;
+    let mut ly: f32 = 0.0 - stick(1, 1) as f32 / 127.0;
+    let mut up: f32 = 0.0;
+    if (btn(BTN_R1)) { up += 1.0; }
+    if (btn(BTN_L1)) { up -= 1.0; }
+    if (stick(0, 0) == 0 && stick(0, 1) == 0 && stick(1, 0) == 0 && stick(1, 1) == 0) {     // no sticks: the D-pad
+        let sx: f32 = (btn(1) ? 1.0f : 0.0f) - (btn(0) ? 1.0f : 0.0f);
+        let sy: f32 = (btn(2) ? 1.0f : 0.0f) - (btn(3) ? 1.0f : 0.0f);
+        if (btn(BTN_A)) { lx = sx * 0.6; ly = sy * 0.6; } else { mx = sx; mz = sy; }
+    }
+    if (btn(BTN_SELECT)) { hour += (up) * 0.05; up = 0.0; }
+    turn += lx * 0.045;
+    tilt = clamp(tilt + ly * 0.03, -1.4f, 1.4);
+    let s: f32 = sin(turn);  let c: f32 = cos(turn);
+    let sp: f32 = 0.1;
+    px += (s * mz + c * mx) * sp;
+    pz += (c * mz - s * mx) * sp;
+    py += up * sp;
+    px = clamp(px, 1.0, 126.0);  py = clamp(py, 2.0, 46.0);  pz = clamp(pz, 1.0, 126.0);
+    if (btnp(BTN_START)) { rows = rows == 144 ? 72 : 144; }
+    if (btnp(BTN_X)) { pick = pick <= 1 ? B_KEEL : pick - 1; }
+    if (btnp(BTN_Y)) { pick = pick >= B_KEEL ? 1 : pick + 1; }
+}
+
+// the block you point at: the same walk the shader does, from the same camera, through the middle of the picture
+fn aim() {
+    let e: View = view(vec3(px, py, pz), turn, tilt, 70.0, 160.0, 144.0);
+    let d: vec3 = ray(e, 80.0, 72.0);
+    let wd: u8[] = world[..];                 // one slice, then every cell the walk looks at costs little (a global index costs the whole array's size)
+    let h: Hit = walk(wd, e.pos, d, 7.0);
+    tgt_ok = h.id != 0;
+    tgt = h.id;
+    tgt_x = h.x;  tgt_y = h.y;  tgt_z = h.z;
+    new_x = h.x;  new_y = h.y;  new_z = h.z;
+    if (h.side == 1) { new_x -= sgn(d.x); }
+    else if (h.side == 2) { new_z -= sgn(d.z); }
+    else if (h.side == 0) { new_y += 1; }
+    else { new_y -= 1; }
+    mark = vec3(h.x as f32, h.y as f32, h.z as f32);
+    mark_on = tgt_ok;
+}
+
+fn edit() {
+    if (dig_wait > 0) { dig_wait -= 1; }
+    if (!tgt_ok) { return; }
+    if (btn(BTN_A) && !btn(0) && !btn(1) && !btn(2) && !btn(3) && dig_wait == 0 && tgt != B_KEEL) { { let wd: u8[] = world[..]; let tp: u8[] = tops[..]; wset(wd, tp, tgt_x, tgt_y, tgt_z, 0); } dig_wait = 8; }
+    if (btnp(BTN_B) || (btn(BTN_B) && dig_wait == 0)) {
+        let wd: u8[] = world[..];
+        let tp: u8[] = tops[..];
+        let at: i64 = wget(wd, tp, new_x, new_y, new_z);
+        let inside: bool = floor(px) as i64 == new_x && floor(pz) as i64 == new_z && (floor(py) as i64 == new_y || floor(py) as i64 - 1 == new_y);
+        if (!inside && (at == 0 || at == B_WATER) && new_y >= 0 && new_y < WY) { wset(wd, tp, new_x, new_y, new_z, pick); dig_wait = 8; }
+    }
+}
+
+fn hud() {
+    light(100);
+    let top: i64 = rows == 144 ? 0 : 36;
+    // cross hair
+    color(7);  rect(79, 72 - 0, 2, 1);  rect(79, 71, 2, 1);  rect(78, 72, 1, 1);  rect(81, 72, 1, 1);  rect(80, 70, 1, 1);  rect(80, 73, 1, 1);
+    // the block you would place, a small picture of it
+    let x0: i64 = 3;  let y0: i64 = top + rows - 14;
+    color(0);  rect(x0 - 1, y0 - 1, 10, 10);
+    for (let mut j: i64 = 0; j < 8; j += 1) { for (let mut i: i64 = 0; i < 8; i += 1) {
+        let t: i64 = art[1024 + pick * 4] as i64;
+        pset(x0 + i, y0 + j, art[t * 64 + j * 8 + i] as i64);
+    } }
+    color(7);  cursor(x0 + 12, y0 + 1);  text("A dig  B put");
+    // time of day, as a bar
+    color(5);  rect(3, top + 3, 40, 2);
+    color(14);  rect(3 + (hour * 40.0 / 24.0) as i64, top + 2, 1, 4);
+    if (!ready) {
+        color(0);  rect(30, 66, 100, 12);
+        color(12); rect(32, 70, (96 * g_gen) / gen_total(), 4);
+        color(7);  cursor(52, 58);  text("building the island");
+    }
+}
+
+@entry
+fn start() {
+    tilt = 0.0;
+    emit_init();
+    gen_init_noise();
+}
+
+@on_tick
+fn tick() {
+    if (!ready) {
+        if (gen_step() == 1) { ready = true; }
+        sun_and_sky();
+    } else {
+        controls();
+        hour += 0.0012;
+        if (hour >= 24.0) { hour -= 24.0; }
+        sun_and_sky();
+        aim();
+        edit();
+        pick_lamps();
+    }
+    eye = view(vec3(px, py, pz), turn, tilt, 70.0, 160.0, 144.0);
+    clock += 0.0166;
+    if (rows == 144) { shade(blocks); } else { shade(0, 36, 160, 72, blocks); }
+    hud();
+}

@@ -1,0 +1,24 @@
+// CAVE - a tunnel you fly down, drawn by the GPU. For each pixel the shader works out how far the ray goes before it
+// meets a wall, then colours the wall by distance. No world is stored: the tunnel is a formula.
+global t: f32 = 0.0;
+
+// how far from the middle of the tunnel the wall is at depth z (it wanders, and has bumps)
+fn width(z: f32) -> f32 { return 3.0 + sin(z * 0.7) * 0.8 + sin(z * 1.9) * 0.3; }
+
+@shader
+fn cave(x: f32, y: f32) -> i64 {
+    let dx: f32 = (x - 80.0) / 80.0;
+    let dy: f32 = (y - 72.0) / 80.0;
+    let r: f32 = sqrt(dx * dx + dy * dy);               // how far this pixel is from the middle of the screen
+    // look down the tunnel: march until the ray is outside the wall
+    let mut z: f32 = 0.0;
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        z += 0.5;
+        if (r * z > width(z + t)) { break; }
+    }
+    let stripe: i64 = ((z + t) * 2.0) as i64 % 2;       // rings along the tunnel
+    return lit(3 + stripe, 100 - (z * 7.0) as i64);     // and darker with depth
+}
+
+@on_tick
+fn tick() { t += 0.12; shade(cave); color(7); cursor(4, 4); text("CAVE"); }

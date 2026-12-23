@@ -20,9 +20,14 @@ fn cur_stage_grav() -> i64      { return STAGE_GRAV[view_stage()]; }
 fn cur_stage_grip_pct() -> i64  { return STAGE_GRIP[view_stage()]; }
 fn cur_stage_top_add() -> i64   { return STAGE_TOP_ADD[view_stage()]; }
 fn cur_stage_drive_pct() -> i64 { return STAGE_DRIVE_PCT[view_stage()]; }
-fn cur_stage_air_add() -> i64   { return STAGE_AIR_ADD[view_stage()]; }
 fn cur_stage_part_grav() -> i64 { return STAGE_PART_GRAV[view_stage()]; }
 fn cur_stage_mult() -> i64      { return STAGE_MULT[clamp_i64(g_stage, 0, NUM_STAGES - 1)]; }
+// The coin multiplier now, in tenths: it grows with the distance of this run.
+fn cur_mult10() -> i64 {
+    let s: i64 = clamp_i64(g_stage, 0, NUM_STAGES - 1);
+    if (s == STG_ALPINE) { return 10; }
+    return clamp_i64(10 + (g_dist_m - STAGE_MULT_FROM[s]) / STAGE_MULT_STEP[s], 10, STAGE_MULT[s] * 10);
+}
 
 fn stage_best_m(idx: i64) -> i64 {
     return g_stage_best[clamp_i64(idx, 0, NUM_STAGES - 1)];
@@ -67,8 +72,8 @@ fn draw_stage_desc(idx: i64) {
 
 fn draw_stage_stats(idx: i64) {
     if (idx == STG_ALPINE) { text("1X COINS  STD GRV"); }
-    else if (idx == STG_CRATER) { text("2X COINS  LOW GRV"); }
-    else { text("3X COINS  HI GRIP"); }
+    else if (idx == STG_CRATER) { text("UP TO 2X  LOW GRV"); }
+    else { text("UP TO 3X  HI GRIP"); }
 }
 
 // ---- stage-specific procedural terrain heightfield (returns FP y <= 0 = higher) ----

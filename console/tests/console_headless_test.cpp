@@ -20,7 +20,9 @@
 
 #include "../../extensions/math/ext_math.hpp"
 #include "../core/console_internal.hpp"
+#include "../core/console_catalog.hpp"
 #include "lit.hpp"
+#include "json_lite.hpp"
 
 // The private-stack cases (a fiber on a 1 MiB malloc'ed stack, where the stack headroom is unknown) need ucontext. ASan does not
 // follow a plain swapcontext fiber switch, so they are compiled out under it.
@@ -449,7 +451,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[90] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[94] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -462,16 +464,17 @@ static void sec_shapes() {
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
-        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick"};
-    std::set<std::string> want(kConsole, kConsole + 90);
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick",
+        "palette", "palette_fade", "palette_set", "palette_ui"};
+    std::set<std::string> want(kConsole, kConsole + 94);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 90 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 90 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
+    check(cn.size() == 94 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 94 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, stick and the palette natives");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 90 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 94 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1903,6 +1906,502 @@ static void sec_sticks() {
         for (int t = 0; t < 60; ++t) ec_tick_ex(0x3FFF & (t * 977), 127 - t * 4, t * 4 - 127, -127 + t, 127 - t);
         check(ec_saves_dirty() == 0 && std::memcmp(before, ec_saves(), sizeof before) == 0, "(j) full-range input leaves the saves untouched and clean");
     }
+}
+
+// ------------------------------------------------------------------ per-game palettes (plan_CART_PALETTES 1, 8.2)
+// Expected values come from console/tests/palette_vectors.json, written by tools/palette_vectors.py (an independent
+// pure-Python reading of the rules), so the core is not checked against itself.
+static jl::Value g_palvec;
+static bool pal_vectors() {
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        std::string text;
+        if (!read_file(g_repo + "/console/tests/palette_vectors.json", &text) || !jl::parse(text, g_palvec)) g_palvec = jl::Value();
+    }
+    return g_palvec.kind == jl::Value::Obj;
+}
+static std::string pal_hex(const uint8_t* rgba) {
+    std::string s;
+    char b[8];
+    for (int i = 0; i < 16; ++i) { std::snprintf(b, sizeof b, "%02x%02x%02x", rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]); s += b; }
+    return s;
+}
+static std::string pal_log() { return std::string(ec_log_ptr(), size_t(ec_log_len())); }
+static bool pal_alpha_ok() {
+    const uint8_t* p = ec_palette_rgba();
+    for (int i = 0; i < 16; ++i) if (p[i * 4 + 3] != 255) return false;
+    return true;
+}
+static std::vector<int> pal_ints(const jl::Value& a) {
+    std::vector<int> v;
+    for (size_t i = 0; i < a.size(); ++i) v.push_back(a.at(i).i());
+    return v;
+}
+// the shown glow (16 values then 16 warmth) as the vectors list them
+static bool pal_glow_is(const std::vector<int>& glow, const std::vector<int>& warm) {
+    const uint8_t* g = ec_palette_glow();
+    for (int i = 0; i < 16; ++i) if (g[i] != glow[size_t(i)] || g[16 + i] != warm[size_t(i)]) return false;
+    return true;
+}
+static bool pal_is_console_now() { return dbg::palette_is_console(); }
+// 600 ticks of varied input, then: are the colours and the glow still the console's?
+static bool pal_stays_console(const std::string& src, int ticks) {
+    cold_start_defaults();
+    if (load(src, 1) < 0) return false;
+    uint32_t x = 0x9e3779b9u;
+    for (int t = 0; t < ticks; ++t) {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        if (ec_tick_ex(int((x >> 3) & 0x3FFF) & ((t & 7) < 3 ? 0x3FFF : 0), int(x & 255) - 127, int((x >> 8) & 255) - 127, 0, 0) == 1) break;
+        if (!pal_is_console_now()) return false;
+    }
+    return pal_is_console_now();
+}
+// a cart whose entry makes one palette-family call with `text` and leaves the result in r
+static std::string pal_entry_cart(const char* call, const std::string& text) {
+    return std::string("global r: i64 = 7;\n@entry fn boot() -> i64 { r = ") + call + "(r\"\"\"" + text + "\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
+}
+
+// The launcher decodes an icon to the nearest console colour (console_catalog.cpp), whatever palette a game shows: the publish
+// page's preview does the same in JS. console/tests/icon_quant_vectors.json lists colour -> index; the real decoder must agree.
+static void icon_quant_vectors() {
+    std::string text;
+    jl::Value v;
+    check(read_file(g_repo + "/console/tests/icon_quant_vectors.json", &text) && jl::parse(text, v), "icon_quant_vectors.json loads");
+    if (v.kind != jl::Value::Obj) return;
+    const jl::Value& cols = v.at("colours");
+    const int n = int(cols.size());
+    // one 24-bit bottom-up BMP, 48 wide (the decoder's limit), the colours in reading order
+    const int W = 48, H = (n + W - 1) / W, row = W * 3;
+    std::vector<uint8_t> bmp(size_t(54 + row * H), 0);
+    auto put32 = [&](size_t at, uint32_t x) { for (int k = 0; k < 4; ++k) bmp[at + size_t(k)] = uint8_t(x >> (8 * k)); };
+    bmp[0] = 'B'; bmp[1] = 'M';
+    put32(2, uint32_t(bmp.size())); put32(10, 54); put32(14, 40); put32(18, uint32_t(W)); put32(22, uint32_t(H));
+    bmp[26] = 1; bmp[28] = 24;
+    for (int i = 0; i < n; ++i) {
+        const size_t at = size_t(54 + (H - 1 - i / W) * row + (i % W) * 3);
+        bmp[at + 0] = uint8_t(cols.at(size_t(i)).at(size_t(2)).i());
+        bmp[at + 1] = uint8_t(cols.at(size_t(i)).at(size_t(1)).i());
+        bmp[at + 2] = uint8_t(cols.at(size_t(i)).at(size_t(0)).i());
+    }
+    ember::console::DecodedIcon icon;
+    const bool ok = ember::console::decode_bmp_to_palette(bmp.data(), bmp.size(), icon, 48);
+    check(ok && icon.w == W && icon.h == H, "icon quantisation vectors: the decoder reads the " + std::to_string(n) + "-colour strip");
+    if (!ok || icon.w != W) return;
+    int bad = 0;
+    for (int i = 0; i < n; ++i) if (int(icon.px[size_t(i)]) != cols.at(size_t(i)).at(size_t(3)).i()) ++bad;
+    check(bad == 0, "icon quantisation vectors: the real decoder gives the listed console colour for every one (" + std::to_string(bad) + " differ)");
+}
+
+static void sec_palette() {
+    section(48, "per-game palettes");
+    icon_quant_vectors();
+    check(pal_vectors(), "palette_vectors.json loads");
+    if (!pal_vectors()) return;
+    const jl::Value& con = g_palvec.at("console");
+    const std::vector<int> con_glow = pal_ints(con.at("glow")), con_warm = pal_ints(con.at("warm"));
+
+    // ---- the console palette at the start, and its glow marks ----
+    cold_start_defaults();
+    check(load(fixture("palette_probe.ember"), 1) == 0, "palette_probe loads");
+    {
+        std::string want;
+        for (size_t i = 0; i < 16; ++i) want += con.at("rgb").at(i).s;
+        check(pal_hex(ec_palette_rgba()) == want && pal_alpha_ok(), "(a) a fresh cart shows the console palette (ec_palette_rgba)");
+        check(pal_glow_is(con_glow, con_warm), "(a) its glow is *1..*6 on slots 9..14 and warmth on R >= G >= B (ec_palette_glow)");
+        check(ec_palette_glow() != nullptr && ec_palette_glow() == ec_palette_glow() && static_cast<const void*>(ec_palette_glow()) != static_cast<const void*>(ec_palette_rgba()),
+              "(a) ec_palette_glow is a stable pointer apart from ec_palette_rgba");
+        check(ember::console::kPaletteRGBA[0] == 0x0b && std::memcmp(ember::console::kPaletteGlow, ec_palette_glow(), 32) == 0, "(a) the console tables are untouched");
+    }
+
+    // ---- palette(): every text in the vectors, with the exact log line, all or nothing ----
+    {
+        const jl::Value& cases = g_palvec.at("parse");
+        int ok_n = 0, bad_n = 0;
+        bool all_ok = true;
+        for (size_t k = 0; k < cases.size(); ++k) {
+            const jl::Value& c = cases.at(k);
+            const std::string name = "(b) palette() " + c.at("name").s;
+            cold_start_defaults();
+            ec_log_clear();
+            check(load(pal_entry_cart("palette", c.at("text").s), 1) == 0, name + ": loads");
+            const bool want_ok = c.at("ok").i() == 1;
+            check(gi("r") == (want_ok ? 1 : 0), name + ": returns " + (want_ok ? "1" : "0") + " (got " + num(gi("r")) + ")");
+            const std::string want_log = c.at("log").s.empty() ? "" : c.at("log").s + "\n";
+            const bool log_ok = pal_log() == want_log;
+            check(log_ok, name + ": log is '" + want_log + "' (got '" + pal_log() + "')");
+            if (want_ok) {
+                ++ok_n;
+                check(pal_hex(ec_palette_rgba()) == c.at("rgb").s && pal_alpha_ok() && pal_glow_is(pal_ints(c.at("glow")), pal_ints(c.at("warm"))),
+                      name + ": the 16 colours, glow and warmth are as the vectors say");
+            } else {
+                ++bad_n;
+                // all or nothing: all 64 colour bytes and the 32 glow bytes are as before (the console palette at a cold start)
+                check(pal_is_console_now(), name + ": a bad text leaves the 64 bytes and the glow as they were");
+            }
+            all_ok = all_ok && log_ok;
+        }
+        check(ok_n >= 10 && bad_n >= 25, "(b) the vectors hold enough good (" + num(ok_n) + ") and bad (" + num(bad_n) + ") texts");
+        // a bad text after a good one keeps the good one
+        cold_start_defaults();
+        ec_log_clear();
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        const std::string two = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); r = palette(r\"\"\"nonsense\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
+        check(load(two, 1) == 0 && gi("r") == 0, "(b) a bad text after a good one returns 0");
+        const std::string kept = pal_hex(ec_palette_rgba());
+        check(kept != pal_hex(ember::console::kPaletteRGBA) && kept.substr(0, 6) == "0b0e14" && kept.substr(24, 6) == "34503a",
+              "(b) ... and the good colours stay on screen (CAIRNLIGHT slot 4 is MOSS)");
+        check(pal_log() == "palette: colour 0 'nonsense': want 6 hex digits\n", "(b) ... with its one log line");
+    }
+
+    // ---- the base, palette_fade(): exact at 0 and 256, clamped, no drift ----
+    {
+        const jl::Value& fades = g_palvec.at("fade");
+        for (size_t f = 0; f < fades.size(); ++f) {
+            const jl::Value& fe = fades.at(f);
+            const std::string base = fe.at("base").s, target = fe.at("target").s;
+            const std::string nm = "(c) fade " + fe.at("base_name").s + " -> " + fe.at("target_name").s;
+            const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); return 1; }\n"
+                                    "@on_tick fn tick() { r = palette_fade(r\"\"\"" + target + "\"\"\", load(0)); }\n";
+            cold_start_defaults();
+            check(load(src, 1) == 0, nm + ": loads");
+            bool exact = true;
+            for (size_t k = 0; k < fe.at("cases").size(); ++k) {
+                const jl::Value& c = fe.at("cases").at(k);
+                ec_saves()[0] = c.at("t").i();
+                ec_tick(0);
+                const bool ok = gi("r") == 1 && pal_hex(ec_palette_rgba()) == c.at("rgb").s && pal_alpha_ok() &&
+                                pal_glow_is(pal_ints(c.at("glow")), pal_ints(c.at("warm")));
+                if (!ok) check(false, nm + ": t=" + num(c.at("t").i()) + " differs from the vectors");
+                exact = exact && ok;
+            }
+            check(exact, nm + ": all " + num(int64_t(fe.at("cases").size())) + " values of t match the vectors (0, 256 and the clamps among them)");
+        }
+        // no drift: 1,000 calls at a middle t leave exactly what one call gives; t = 0 then returns to the base byte for byte
+        const std::string base = fades.at(0).at("base").s, target = fades.at(0).at("target").s;
+        const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); return 1; }\n"
+                                "@on_tick fn tick() { r = palette_fade(r\"\"\"" + target + "\"\"\", load(0)); }\n";
+        cold_start_defaults();
+        load(src, 1);
+        ec_saves()[0] = 77;
+        ec_tick(0);
+        const std::string once = pal_hex(ec_palette_rgba());
+        const std::string once_glow(reinterpret_cast<const char*>(ec_palette_glow()), 32);
+        for (int i = 0; i < 1000; ++i) { ec_saves()[0] = (i & 1) ? 77 : 200; ec_tick(0); }
+        ec_saves()[0] = 77;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) == once && std::string(reinterpret_cast<const char*>(ec_palette_glow()), 32) == once_glow,
+              "(c) after 1,000 calls (alternating t) a fade to t = 77 is what the first call gave (the base does not move)");
+        ec_saves()[0] = 0;
+        ec_tick(0);
+        std::string base_hex;
+        for (size_t i = 0; i < 16; ++i) base_hex += con.at("rgb").at(i).s;
+        check(pal_hex(ec_palette_rgba()) == base_hex && pal_glow_is(con_glow, con_warm), "(c) t = 0 is the base byte for byte");
+        // a failed fade changes nothing
+        ec_saves()[0] = 100;
+        ec_tick(0);
+        const std::string before = pal_hex(ec_palette_rgba());
+        const std::string bad = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); palette_fade(r\"\"\"" + target + "\"\"\", 100); r = palette_fade(r\"\"\"1 2 3\"\"\", 256); return 1; }\n@on_tick fn tick() { }\n";
+        ec_log_clear();
+        load(bad, 1);
+        check(gi("r") == 0 && pal_hex(ec_palette_rgba()) == before && pal_log() == "palette_fade: colour 0 '1': want 6 hex digits\n",
+              "(c) a bad fade text returns 0, changes nothing and logs once, with its own name");
+    }
+
+    // ---- palette_set(): one slot, until the next palette() or palette_fade() ----
+    {
+        const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\"); return 1; }\n"
+                                "@on_tick fn tick() { palette_set(load(0), load(1)); }\n";
+        cold_start_defaults();
+        load(src, 1);
+        const std::string before = pal_hex(ec_palette_rgba());
+        const std::string glow_before(reinterpret_cast<const char*>(ec_palette_glow()), 16);
+        ec_saves()[0] = 12;           // AMBER, marked *5
+        ec_saves()[1] = 0x1a2b3c;
+        ec_tick(0);
+        const uint8_t* p = ec_palette_rgba();
+        check(p[48] == 0x1a && p[49] == 0x2b && p[50] == 0x3c && p[51] == 255, "(d) palette_set(12, 0x1a2b3c) shows 1a2b3c in slot 12");
+        std::string after = pal_hex(p);
+        check(before.substr(0, 72) == after.substr(0, 72) && before.substr(78) == after.substr(78), "(d) ... and moves no other slot");
+        check(std::string(reinterpret_cast<const char*>(ec_palette_glow()), 16) == glow_before, "(d) ... and keeps the slot's glow mark (*5 stays)");
+        check(ec_palette_glow()[16 + 12] == 0, "(d) ... while its warmth follows the new colour (1a2b3c has R < G: 0)");
+        ec_saves()[0] = 12 + 16 * 5;     // & 15
+        ec_saves()[1] = 0xff7000 | 0x1000000;   // the top byte is ignored
+        ec_tick(0);
+        check(p[48] == 0xff && p[49] == 0x70 && p[50] == 0x00 && ec_palette_glow()[16 + 12] == 255, "(d) the slot is i & 15 and rgb is 0xRRGGBB (a warm colour makes the slot warm)");
+        ec_saves()[0] = -4;   // -4 & 15 = 12
+        ec_saves()[1] = 0xabcdef;
+        ec_tick(0);
+        check(p[48] == 0xab && p[49] == 0xcd && p[50] == 0xef, "(d) a negative slot wraps like the other natives");
+        // palette_set then the cart's next palette() or palette_fade goes back to the base
+        const std::string src2 = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\"); return 1; }\n"
+                                 "@on_tick fn tick() { if (load(2) == 1) { palette_set(3, 0x123456); } if (load(2) == 2) { palette_fade(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\", 0); } }\n";
+        cold_start_defaults();
+        load(src2, 1);
+        const std::string base_now = pal_hex(ec_palette_rgba());
+        ec_saves()[2] = 1;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) != base_now, "(d) palette_set changed the shown colour");
+        ec_saves()[2] = 2;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) == base_now, "(d) palette_fade(base, 0) puts the base back exactly (the pulse is over)");
+    }
+
+    // ---- reset, launch, return, hot swap, trap, compile error, saves (1.4) ----
+    {
+        const std::string probe = fixture("palette_probe.ember");
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        const std::string setter = "global g: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { g += 1; if (g == 3) { palette(r\"\"\"" + cairn + "\"\"\"); } }\n";
+        cold_start_defaults();
+        load(setter, 1);
+        for (int i = 0; i < 5; ++i) ec_tick(0);
+        check(!pal_is_console_now(), "(e) the cart's own colours are on screen after its palette() call");
+        check(ec_reset() == 0 && pal_is_console_now(), "(e) Reset: the console palette comes back before @entry runs (no frame in between)");
+        for (int i = 0; i < 5; ++i) ec_tick(0);
+        check(!pal_is_console_now(), "(e) ... and the cart sets its own again");
+        check(load(fixture("device_probe.ember"), 1) >= 0 && pal_is_console_now(), "(e) a cold load of another cart (launch, cart switch, return to the launcher) starts in the console palette");
+        // the cold load path also covers a recovery after a crash (it is the same load with flag 1)
+        // hot swap: kept, then @on_reload
+        const std::string entry_pal = "global n: i64 = 0;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); return 1; }\n@on_reload fn reloaded() { n += 1; }\n@on_tick fn tick() { }\n";
+        cold_start_defaults();
+        load(entry_pal, 1);
+        const std::string mine = pal_hex(ec_palette_rgba());
+        check(load(entry_pal + "// edited\n", 0) == 1 && pal_hex(ec_palette_rgba()) == mine && gi("n") == 1,
+              "(e) a hot swap keeps the colours, then @on_reload runs");
+        std::string no_call = entry_pal;
+        const size_t at = no_call.find("palette(");
+        no_call.replace(at, 8, "plette(");
+        no_call = "fn plette(s: u8[]) -> i64 { return 1; }\n" + no_call;
+        check(load(no_call, 0) == 1 && pal_is_console_now(), "(e) a hot swap to a source that no longer calls palette( brings the console palette back");
+        // compile error: unchanged
+        cold_start_defaults();
+        load(entry_pal, 1);
+        check(load("this is not a cart", 0) == -1 && pal_hex(ec_palette_rgba()) == mine, "(e) a compile error changes nothing, the old program keeps running");
+        // trap: frozen with the picture
+        const std::string trapper = "global g: i64 = 0;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); return 1; }\n@on_tick fn tick() { g += 1; if (g == 3) { let z: i64 = 0; g = 10 / z; } }\n";
+        cold_start_defaults();
+        load(trapper, 1);
+        int trc = 0;
+        for (int i = 0; i < 6 && trc == 0; ++i) trc = ec_tick(0);
+        check(trc == 1 && ec_stat(4) == 1 && pal_hex(ec_palette_rgba()) == mine, "(e) a trap leaves the colours as they were (frozen with the picture)");
+        // saves are never touched by the palette natives
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        (void)ec_saves_dirty();
+        int32_t sv[ember::console::kSaveSlots];
+        std::memcpy(sv, ec_saves(), sizeof sv);
+        for (int i = 0; i < 480; ++i) ec_tick(0);
+        check(ec_saves_dirty() == 0 && std::memcmp(sv, ec_saves(), sizeof sv) == 0, "(e) the palette natives never touch the saves");
+        (void)probe;
+    }
+
+    // ---- the test cart: sets, fades and resets ----
+    {
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        auto step = [&](int to) { while (gi("g_t") < to) ec_tick(0); };
+        step(59);
+        check(pal_is_console_now() && gi("g_step") == 0, "(f) palette_probe: console palette until tick 59");
+        step(60);
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        check(!pal_is_console_now() && gi("g_ok") == 1 && ec_palette_rgba()[4 * 4] == 0x34 && ec_palette_glow()[12] == 80, "(f) tick 60: CAIRNLIGHT (MOSS in slot 4, AMBER glow *5 = 80)");
+        step(120);
+        check(gi("g_step") == 2 && ec_palette_rgba()[0] == 0x0b, "(f) tick 120: fade t = 0 is still the base");
+        step(248);   // t = 128: half way between CAIRNLIGHT and HEATHLAND
+        check(ec_palette_rgba()[0] == ((0x0b * 128 + 0x18 * 128 + 128) >> 8) && ec_palette_rgba()[4 * 4 + 1] == ((0x50 * 128 + 0x3f * 128 + 128) >> 8), "(f) tick 248: the mix at t = 128");
+        step(376);
+        check(pal_hex(ec_palette_rgba()).substr(0, 6) == "18112b" && ec_palette_glow()[11] == 64, "(f) tick 376: t = 256 is HEATHLAND (slot 11 marked *4)");
+        step(400);
+        check(ec_palette_rgba()[60] == 0xff && ec_palette_rgba()[61] == 0x4f && ec_palette_rgba()[62] == 0xd8, "(f) tick 400: palette_set(15, 0xff4fd8)");
+        step(440);
+        check(gi("g_ok") == 1 && pal_is_console_now(), "(f) tick 440: palette(\"default\") is the console palette again");
+        // a source with and without the calls: the same frame, tick by tick (the colours never reach the framebuffer)
+        std::string plain = fixture("palette_probe.ember");
+        for (const char* needle : {"g_ok = cairnlight();", "g_ok = dusk(g_t - 120);", "palette_set(15, 0xff4fd8);", "g_ok = palette(\"default\");"}) {
+            const size_t at = plain.find(needle);
+            if (at != std::string::npos) plain.replace(at, std::strlen(needle), "g_ok = 1;");
+        }
+        check(plain.find("palette_set(15, 0xff4fd8);") == std::string::npos && plain.find("dusk(g_t - 120);") == std::string::npos && plain.find("cairnlight();") == std::string::npos, "(f) the plain variant has no palette call left in its tick");
+        // (the cairnlight()/dusk() helpers stay defined but are never called)
+        uint32_t a[500], b[500];
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        for (int t = 0; t < 500; ++t) { ec_tick(0); a[t] = fnv_fb(); }
+        cold_start_defaults();
+        load(plain, 1);
+        for (int t = 0; t < 500; ++t) { ec_tick(0); b[t] = fnv_fb(); }
+        int diff = 0;
+        for (int t = 0; t < 500; ++t) diff += a[t] != b[t];
+        check(diff == 0 && pal_is_console_now(), "(f) one cart with and without palette() calls gives equal frames on all 500 ticks (the framebuffer holds slots)");
+        // palette() does not write the palette map, and pal() does not touch the 16 colours
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        for (int t = 0; t < 130; ++t) ec_tick(0);
+        bool ident = true;
+        for (int i = 0; i < 16; ++i) ident = ident && ember::console::device().palmap[i] == i;
+        check(ident, "(f) palette() and palette_fade() leave the pal() map as the identity");
+        const std::string pm = "@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { pal(1, 9); pal(7, 14); }\n";
+        load(pm, 1);
+        ec_tick(0);
+        check(pal_is_console_now() && ember::console::device().palmap[1] == 9, "(f) pal(a, b) does not touch the 16 colours");
+        // the checker has teeth: the probe is not the console palette partway through
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        check(!pal_stays_console(fixture("palette_probe.ember"), 100), "(f) control: pal_stays_console fails for a cart that calls palette()");
+    }
+
+    // ---- palette_ui ----
+    {
+        // identity on the console palette
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        bool ident = true;
+        for (int s = 0; s < 16; ++s) ident = ident && dbg::palette_ui(s) == s;
+        check(ident && dbg::palette_ui(16) == 0 && dbg::palette_ui(-1) == 15, "(g) palette_ui is the identity on the console palette (slots wrap & 15)");
+        const jl::Value& uis = g_palvec.at("ui");
+        ember::console::Device& dev = ember::console::device();
+        bool all_ok = true;
+        for (size_t k = 0; k < uis.size(); ++k) {
+            // set the shown colours directly (the vectors' palettes) and ask
+            const std::string t = uis.at(k).at("text").s;
+            cold_start_defaults();
+            load(pal_entry_cart("palette", t), 1);
+            bool ok = true;
+            for (int s = 0; s < 16; ++s) ok = ok && dbg::palette_ui(s) == uis.at(k).at("map").at(size_t(s)).i();
+            if (!ok) check(false, "(g) palette_ui map of " + uis.at(k).at("name").s + " differs from the vectors");
+            all_ok = all_ok && ok;
+        }
+        check(all_ok, "(g) palette_ui matches the vectors for the 6 named palettes and 40 random ones");
+        // through a cart, both backends: the native's shim returns the same
+        {
+            cold_start_defaults();
+            const std::string src = "global r: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\n@entry fn boot() -> i64 { palette(r\"\"\"" + uis.at(0).at("text").s +
+                                    "\"\"\"); return 1; }\n@on_tick fn tick() { let mut i: i64 = 0; while (i < 16) { r[i] = palette_ui(i); i += 1; } }\n";
+            load(src, 1);
+            ec_tick(0);
+            bool ok = true;
+            for (int s = 0; s < 16; ++s) ok = ok && ga("r", s) == uis.at(0).at("map").at(size_t(s)).i();
+            check(ok, "(g) palette_ui called from a cart (CAIRNLIGHT) gives the same 16 slots");
+        }
+        // the property: 10,000 random palettes that have a light and a dark colour (7:1) keep every overlay colour readable
+        uint32_t x = 0xC0FFEE11u;
+        auto rnd = [&]() { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; };
+        auto lum = [](const uint8_t* c) { return 2126LL * c[0] * c[0] + 7152LL * c[1] * c[1] + 722LL * c[2] * c[2]; };
+        const long long K = 500LL * 255 * 255;
+        auto ratio_ge = [&](const uint8_t* a, const uint8_t* b, long long n) {
+            const long long ya = lum(a), yb = lum(b);
+            return std::max(ya, yb) + K >= n * (std::min(ya, yb) + K);
+        };
+        int tested = 0, worst_fail = 0;
+        for (int iter = 0; iter < 30000 && tested < 10000; ++iter) {
+            for (int i = 0; i < 16; ++i) { dev.pal_rgba[i * 4] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 1] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 2] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 3] = 255; }
+            int lo = 0, hi = 0;
+            for (int i = 0; i < 16; ++i) { if (lum(dev.pal_rgba + i * 4) < lum(dev.pal_rgba + lo * 4)) lo = i; if (lum(dev.pal_rgba + i * 4) > lum(dev.pal_rgba + hi * 4)) hi = i; }
+            if (!ratio_ge(dev.pal_rgba + lo * 4, dev.pal_rgba + hi * 4, 7)) continue;
+            ++tested;
+            const int m0 = dbg::palette_ui(0), m1 = dbg::palette_ui(1), m2 = dbg::palette_ui(2);
+            bool ok = m0 == lo && ratio_ge(dev.pal_rgba + m1 * 4, dev.pal_rgba + hi * 4, 7) && ratio_ge(dev.pal_rgba + m2 * 4, dev.pal_rgba + hi * 4, 7);
+            for (int s = 3; s < 16 && ok; ++s) {
+                const int m = dbg::palette_ui(s);
+                ok = ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m0 * 4, 5) && ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m1 * 4, 5) && ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m2 * 4, 5);
+            }
+            worst_fail += ok ? 0 : 1;
+        }
+        check(tested == 10000 && worst_fail == 0, "(g) 10,000 random palettes with a 7:1 pair: slot 0 darkest, slots 1 and 2 at 7:1 with the lightest, every other slot at 5:1 on all three (" + num(worst_fail) + " failures)");
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);   // restore the device
+    }
+
+    // ---- the name rule (1.5) ----
+    {
+        // the list of natives a cart's own function replaces is exactly the five added after runtime 1.2.0
+        const auto ov = dbg::overridable_native_names();
+        check(std::set<std::string>(ov.begin(), ov.end()) == std::set<std::string>({"stick", "palette", "palette_fade", "palette_set", "palette_ui"}),
+              "(h) the overridable natives are exactly stick and the four palette natives");
+        // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
+        // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
+        check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
+        cold_start_defaults();
+        check(load(fixture("palette_clash.ember"), 1) >= 0, "(h) a cart with its own palette, palette_fade, palette_set, palette_ui and stick compiles");
+        ec_tick(0);
+        check(ga("r", 0) == 105 && ga("r", 1) == 10203 && ga("r", 2) == -3 && ga("r", 3) == 43 && ga("r", 5) == 16,
+              "(h) ... and its own functions are the ones called (" + num(ga("r", 0)) + "," + num(ga("r", 1)) + "," + num(ga("r", 2)) + "," + num(ga("r", 3)) + "," + num(ga("r", 5)) + ")");
+        check(pal_is_console_now(), "(h) ... and the console palette is untouched");
+        // control: without the rule the same cart does not compile (seen on the starting commit for fn light)
+        dbg::set_name_rule(false);
+        const int rc = load_raw(fixture("palette_clash.ember"), 1);
+        dbg::set_name_rule(true);
+        check(rc == -1, "(h) control: with the rule off the clashing cart fails to compile");
+        // a native that was already in runtime 1.2.0 is NOT replaced: the cart still fails to compile, as before
+        check(load_raw("fn light(a: i64, b: i64) { }\n@on_tick fn tick() { light(1, 2); }\n", 1) == -1, "(h) a function named like a released native (light) still fails to compile, as on the starting commit");
+        // a function inside a namespace is not the bare name: the native stays, and both are callable
+        {
+            const std::string ns_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 77; }\n fn palette(a: i64) -> i64 { return 5; }\n}\n"
+                "global g: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::stick(0, 0) * 1000 + Foo::palette(1) + stick(0, 0) + palette(\"default\"); }\n";
+            cold_start_defaults();
+            check(load_raw(ns_src, 1) >= 0, "(h) namespaced Foo::stick and Foo::palette next to the native stick and palette compile");
+            ec_tick(0);
+            check(gi("g") == 77006, "(h) ... and Foo::stick, Foo::palette and the natives are all called (g = " + num(gi("g")) + ")");
+            cold_start_defaults();
+            // a bare call made inside the namespace means the namespace's own function, as before these natives existed; the same bare
+            // call outside it is the native
+            const std::string in_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 7; }\n fn palette(a: i64) -> i64 { return 50; }\n"
+                " fn palette_fade(a: i64) -> i64 { return 300; }\n fn palette_set(a: i64) -> i64 { return 2000; }\n fn palette_ui(a: i64, b: i64, c: i64) -> i64 { return 10000; }\n"
+                " fn use() -> i64 { return stick(0, 0) + palette(1) + palette_fade(1) + palette_set(1) + palette_ui(1, 2, 3); }\n"
+                "}\n"
+                "global g: i64 = 0;\nglobal o: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::use(); o = stick(0, 0) * 100 + palette_ui(5) * 10 + palette(\"default\"); }\n";
+            check(load_raw(in_src, 1) >= 0, "(h) bare calls inside a namespace that defines all five names compile");
+            ec_tick(0);
+            check(gi("g") == 12357, "(h) ... and reach the namespace's own functions (g = " + num(gi("g")) + ")");
+            check(gi("o") == 51, "(h) ... while the same names outside it are the natives (o = " + num(gi("o")) + ")");
+            cold_start_defaults();
+        }
+        // identifiers of other kinds are untouched
+        cold_start_defaults();
+        check(load(fixture("palette_idents.ember"), 1) == 0, "(h) globals, parameters, locals and struct fields named stick, palette, palette_set, palette_ui and light compile");
+        ec_tick(0);
+        ec_tick(0);
+        check(fnv_fb() == 0x56bb83dau, "(h) ... and draw what the starting commit drew (56bb83da, got " + hx(fnv_fb()) + ")");
+        // no cart is affected unless it defines one of the five: every embedded cart's functions miss all five names
+        bool clash = false;
+        for (int i = 0; i < ec_cart_count(); ++i) {
+            const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+            for (const char* n : {"fn stick(", "fn palette(", "fn palette_fade(", "fn palette_set(", "fn palette_ui("})
+                clash = clash || s.find(n) != std::string::npos;
+        }
+        check(!clash, "(h) no embedded cart defines a function with one of the five names");
+    }
+
+    // ---- every shipped cart keeps the console palette and its glow (6) ----
+    {
+        int n = 0;
+        bool all = true;
+        for (int i = 0; i < ec_cart_count(); ++i) {
+            const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+            const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+            const bool ok = pal_stays_console(s, 600);
+            if (!ok) check(false, "(i) cart " + name + " left the console palette");
+            all = all && ok;
+            ++n;
+        }
+        for (const char* m : {"ember_spark", "glacier_slide", "star_hopper"}) {
+            std::string s;
+            if (!read_file(g_repo + "/market/carts/" + m + "/cart.ember", &s)) { check(false, std::string("(i) cannot read market cart ") + m); continue; }
+            const bool ok = pal_stays_console(s, 600);
+            if (!ok) check(false, std::string("(i) market cart ") + m + " left the console palette");
+            all = all && ok;
+            check(s.find("palette(") == std::string::npos && s.find("palette_fade(") == std::string::npos && s.find("palette_set(") == std::string::npos &&
+                      s.find("fn palette") == std::string::npos && s.find("fn stick") == std::string::npos,
+                  std::string("(i) market cart ") + m + " calls and defines none of the palette natives or stick");
+            ++n;
+        }
+        check(all && n == ec_cart_count() + 3, "(i) all " + num(n) + " shipped carts (embedded and Market) show the console palette and glow for 600 ticks of varied input");
+    }
+    cold_start_defaults();
 }
 
 static std::vector<int64_t> save_words() {
@@ -5475,6 +5974,7 @@ static MuTape mu_run(const std::string& src, int n, const std::function<void(int
 // pin (cinder_run, in S8). `--write-music-pins` rewrites the file.
 static bool g_write_music_pins = false;
 static bool g_music_only = false;
+static bool g_palette_only = false;   // --palette-only: sections 1 (native lists) and 48 (per-game palettes)
 using ember::console::kAudioFlagMask;
 using ember::console::kAudioGlideShift;
 using ember::console::kAudioHold;
@@ -6955,6 +7455,7 @@ int main(int argc, char** argv) {
         else if (a == "--write-golden") write_golden = true;
         else if (a == "--write-music-pins") g_write_music_pins = true;
         else if (a == "--music-only") g_music_only = true;
+        else if (a == "--palette-only") g_palette_only = true;
         else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "interp") g_backend_mode = 1;
@@ -6987,11 +7488,16 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "glasskey_hall", "lantern_wall", "spire_flight", "launcher"
     };
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);
+    if (g_palette_only) {
+        sec_palette();
+        std::printf("%d checks, %d failed\nconsole_headless_test (palette only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
     if (g_music_only) {
         const std::string e0(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0))), e2(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2))), e3(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
         sec_music(e0, e2, e3);
@@ -7015,6 +7521,7 @@ int main(int argc, char** argv) {
     sec_display();
     sec_input();
     sec_sticks();
+    sec_palette();
     sec_lambda();
     sec_math();
     sec_abi();

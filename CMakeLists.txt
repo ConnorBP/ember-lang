@@ -8,6 +8,11 @@
 # ship here; prism wires the host-side natives (__str_decrypt etc.).
 
 cmake_minimum_required(VERSION 3.16)
+# macOS: the oldest system the filter plugin promises to load on (its Info.plist says 11.0). Must come before project() so every
+# target, including the libraries linked into the plugin, is built for it, not for the SDK of the machine that built it.
+if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
 project(ember VERSION 1.0.0 LANGUAGES CXX)
 # The vendored ed25519 (thirdparty/ed25519) is C99; enable the C language so
 # CMake links it correctly (F2 .em content authentication). ember itself stays C++17.
@@ -1023,6 +1028,15 @@ if(WIN32)
     target_link_libraries(gc_test PRIVATE kernel32)
 endif()
 add_test(NAME gc_core COMMAND gc_test)
+
+# safety_failsafe_test: the RSS failsafe aborts by default; a host of the library can turn it off for good or replace the abort.
+add_executable(safety_failsafe_test examples/safety_failsafe_test.cpp)
+target_include_directories(safety_failsafe_test PRIVATE src)
+target_link_libraries(safety_failsafe_test PRIVATE ember)
+if(WIN32)
+    target_link_libraries(safety_failsafe_test PRIVATE kernel32)
+endif()
+add_test(NAME safety_failsafe COMMAND safety_failsafe_test)
 
 # gc_integration_test - the tracing GC WIRED INTO THE ENGINE: ext_gc host API
 # (alloc/pin/unroot/collect, heap-stays-bounded loop, auto-collect threshold)
@@ -3176,7 +3190,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_device.cpp
         console/core/console_jit.cpp
         console/core/console_wasm.cpp
-        console/core/console_runtime.cpp)
+        console/core/console_runtime.cpp
+        console/core/console_shader.cpp
+        console/core/shader_glsl.cpp
+        console/core/shader_prep.cpp)
     # Console JIT (docs/planning/plan_CONSOLE_JIT.md 4.4): the interpreter and the emitters must agree bit for bit on
     # floats. Neither emitter contains a fused multiply-add, and GCC's GNU-mode default (-ffp-contract=fast) could
     # fuse a*b+c inside the console core or the interpreter on AArch64, so contraction is off for both.
@@ -3211,6 +3228,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/tidewatch.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/sunward.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/updraft.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/glasskey_hall.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/lantern_wall.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/spire_flight.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
@@ -3295,6 +3315,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
+        # The fresh-seed policy of the windowed native host (console/native/cart_seed.hpp).
+        add_executable(cart_seed_test console/tests/cart_seed_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(cart_seed_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+        add_test(NAME cart_seed COMMAND cart_seed_test)
+        set_tests_properties(cart_seed PROPERTIES TIMEOUT 30)
+
         if(EMBER_POCKET_NATIVE_ON)
             add_executable(ember_pocket_native
                 console/linux/main.cpp console/native/pocket_host.cpp console/native/pocket_backend.cpp
@@ -3364,7 +3390,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
             # The GL-free display core (looks, the integer LUT, blur weights, cell gap, ladder levels, pass plan). The shader
             # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
-            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp)
+            add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp console/display/shader_gl.cpp)
             target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
             target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
@@ -3403,6 +3429,23 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
+            # @shader and shade() in the core, no GL: every rule broken once, CPU pictures, the game seeing nothing (plan_GPU_SHADERS 3.5, 5, 7).
+            add_executable(shader_core_test console/tests/shader_core_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(shader_core_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(shader_core_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME shader_core COMMAND shader_core_test)
+            set_tests_properties(shader_core PROPERTIES TIMEOUT 300)
+            # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
+            add_executable(shader_gl_test console/tests/shader_gl_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(shader_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            target_link_libraries(shader_gl_test PRIVATE ember_console_core ember_console_carts ember_pocket_display ${CMAKE_DL_LIBS})
+            target_compile_options(shader_gl_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            # The web host's WebGL2 path (web/console/shader.js) in headless Chromium on SwiftShader against the core's CPU pictures; SKIP 77 without chromium.
+            add_test(NAME web_shader COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(web_shader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            add_test(NAME shader_gl COMMAND shader_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(shader_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
             if(SDL2_FOUND AND NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 # The real binary under SDL's offscreen driver on a software EGL device, its window compared with DisplayGl on the
                 # dumped state; exit 77 (SKIP) without a software EGL device or an offscreen OpenGL ES 2.0 context.
@@ -3410,6 +3453,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_display_gl.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
                 set_tests_properties(pocket_display_e2e PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+                add_test(NAME pocket_shader_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             endif()
             if(NOT CMAKE_CROSSCOMPILING)
                 # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and
@@ -3436,7 +3483,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")
@@ -3526,4 +3573,11 @@ if(EMBER_TEST_EMULATOR)
         # 146 s against a 120 s bound on the CI runner) multiply it by this.
         set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "EMBER_TEST_TIME_SCALE=10")
     endforeach()
+endif()
+
+# ---- the filters as one VST3 plugin (docs/planning/plan_FILTER_PLUGIN.md) ----
+if(NOT EMBER_WASM_INTERP AND EMBER_BUILD_VST3)
+    add_subdirectory(examples/filter_plugin)
+    # ---- the music generator as a VST3 instrument (docs/planning/plan_MUSIC_PLUGIN.md) ----
+    add_subdirectory(examples/music_plugin)
 endif()

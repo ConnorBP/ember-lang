@@ -208,8 +208,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build
       - name: Install emsdk (pinned)
         run: |
           git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
@@ -262,8 +262,8 @@ jobs:
           node-version: 22
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Configure + build the runners
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
@@ -283,7 +283,7 @@ jobs:
   # tools/ scripts that build and hash the modules). pages.yml runs the same script.
   console-web-modules:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75   # the gate plays each game from NEW GAME to its ending; three more games took it past 30 minutes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -392,8 +392,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Configure sanitizer build
         run: |
           cmake -G Ninja \
@@ -444,7 +444,7 @@ jobs:
         with:
           submodules: true
       - name: Install cppcheck
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cppcheck
       - name: Run cppcheck
         run: |
           # Raw output to a file first: under bash -eo pipefail a grep that
@@ -480,8 +480,8 @@ jobs:
           submodules: true
       - name: Install clang + cmake + ninja
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang clang-tidy cmake ninja-build
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y clang clang-tidy cmake ninja-build
       - name: Configure (export compile commands, skip VST3)
         run: |
           cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ \
@@ -514,8 +514,8 @@ jobs:
           submodules: true
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
@@ -548,8 +548,8 @@ jobs:
           submodules: true
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build clang
       - name: Configure + build fuzzers (skip VST3)
         run: |
           # BOTH compilers must be clang: ENABLE_FUZZERS instruments every C
@@ -625,8 +625,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
       - name: Configure (coherent -L/-E runtime; never plain -L)
         run: |
           cmake -G Ninja -S . -B build_arm64 \
@@ -635,10 +635,12 @@ jobs:
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
       - name: Build
         run: cmake --build build_arm64 -j "$(nproc)"
+      # The three heaviest filter suites run on real ARM64 in macos-arm64 (2 to 4 minutes each). Emulated they took 20 to 45 minutes each and
+      # hit their limit on a slow runner (2026-12-22). filter_lab_selftest, _controls and _squelch stay here.
       - name: ctest under qemu-aarch64
         run: |
           ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
-            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf'
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism))$' -LE 'soak|backend_conf'
 
   # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
   # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the
@@ -655,8 +657,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
       - name: Build with branch protection and run under -cpu max
         run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
@@ -668,8 +670,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip \
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev zip unzip \
             g++-aarch64-linux-gnu qemu-user libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri
       - name: Configure + build ember_pocket_native
         run: |

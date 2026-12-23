@@ -1067,6 +1067,13 @@ struct Checker {
         return nullptr;
     }
 
+    // Does a bare call `name(...)` made inside namespace `ns` reach the native of that name? A weak native yields to `ns::name`.
+    // Every place that resolves a bare call asks here, so that they all agree.
+    bool bare_call_is_native(const std::string& name, const std::string& ns) const {
+        const auto it = natives->find(name);
+        if (it == natives->end()) return false;
+        return !(it->second.weak && !ns.empty() && script_slots->count(ns + "::" + name));
+    }
     // Security repair (K1-NS-HANDLE / lambda decoy / XK-NS-RETAIN /
     // K1-NS-UPGRADE): script fns are keyed by QUALIFIED name everywhere that
     // matters at runtime (script_slots, script_sigs, dispatch). Every lookup of
@@ -1147,7 +1154,7 @@ struct Checker {
             std::string q = c.module_alias + "::" + c.name;
             return script_slots->count(q) ? q : "";
         }
-        if (natives->count(c.name)) return "";
+        if (bare_call_is_native(c.name, ns)) return "";
         if (script_slots->count(c.name)) return c.name;
         if (!ns.empty()) {
             std::string q = ns + "::" + c.name;
@@ -3138,7 +3145,7 @@ struct Checker {
             auto it = natives->find(n);
             return it != natives->end() && it->second.retains;
         };
-        if (natives->count(c.name)) return native_retains(c.name);
+        if (bare_call_is_native(c.name, ns)) return native_retains(c.name);
         if (script_slots->count(c.name)) return false;
         if (!ns.empty()) {
             const std::string q = ns + "::" + c.name;
@@ -4769,8 +4776,19 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             return e.ty;
         }
         namespace_resolved:
+        // plan_GPU_SHADERS 3.3: in a cart with a shader, min, max, clamp and abs (renamed `__min` ... before sema, console_shader.cpp)
+        // are the f32 or the whole-number native, by what their arguments are.
+        if (c->name == "__min" || c->name == "__max" || c->name == "__clamp" || c->name == "__abs") {
+            bool flt = false;
+            for (auto& a : c->args) {
+                const Type* at = check_expr(*a);
+                if (at && at->is_float()) flt = true;
+            }
+            const std::string base = c->name.substr(2);
+            c->name = flt ? (base == "abs" ? std::string("abs") : base + "_f32") : base + "_i64";
+        }
         // resolve: native first, then script function
-        auto nit = natives->find(c->name);
+        auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
         auto sit = script_slots->find(c->name);
         if (nit == natives->end() && sit == script_slots->end()) {
             // Tier 1 namespaces: if we're inside a namespace, try the qualified
@@ -5771,6 +5789,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
     if (auto* ix = dynamic_cast<IndexExpr*>(&e)) {
+        if (!ix->more.empty()) sema_err("an index with commas, `a[x, y]`, is for an array marked `@grid(w, h)` in a cart with a `@shader`", e.loc.line, e.loc.col);
         // base[index]: base must be a fixed array T[N] or a slice T[]
         // (codegen Section index-expr - CG::eval's IndexExpr case).
         // GA-LANG-14: keep a pristine copy of a pure base path; a bounded list base is rewritten to
