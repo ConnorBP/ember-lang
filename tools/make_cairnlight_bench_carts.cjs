@@ -7,6 +7,7 @@
 //   day        the cairn's meadow at noon, a circle of 11 blocks               night   the same at night with 48 lamps set in a ring
 //   dusk       the same with the sun low (long shadows, the glow of dusk)       forest  dense trees, a circle of 6 blocks
 //   cave       the small isle's cave with its emberstone, standing, turning      steep   the foot of the highest hill, standing, turning
+//   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
 // Views 24, 40 and 56 and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 56).
 // The tour carts walk from place to place over the wide island (14 legs of 5 seconds), at walking height, turning. ASCII only.
 'use strict';
@@ -26,6 +27,7 @@ const SCENES = {
   forest: { world: 1, cx: 108, cz: 92, r: 6, time: 9000 },
   cave: { world: 0, cx: 106, cz: 84, r: 0, y: 17, time: 9000 },
   steep: { world: 1, cx: 76, cz: 172, r: 0, time: 9000 },
+  lake: { world: 1, cx: 19, cz: 46, r: 0, time: 9000, sway: 270, pitch: -12, up: 2 },
 };
 // the tour: where the legs go (x, z), the whole island by day
 const TOUR = [[60, 70], [66, 60], [75, 76], [100, 100], [132, 84], [172, 64], [172, 110], [192, 172], [150, 190], [100, 188], [76, 172], [62, 128], [70, 72], [60, 70]];
@@ -63,8 +65,8 @@ const place = (sp) => `
         let a: i64 = (bn_play * 100) & 4095;
         let x: i64 = ${sp.cx} + (isin(a) * ${sp.r}) / 16384;
         let z: i64 = ${sp.cz} + (icos(a) * ${sp.r}) / 16384;
-        g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = ${sp.y !== undefined ? sp.y * 256 : '(top_cell(x, z, 46) + 1) * 256'};
-        g_yaw16 = ((a + 1024 + isin(bn_play * 7) / 40) & 4095) * 16; g_pitch16 = 0;
+        g_px = x * 256 + 128; g_pz = z * 256 + 128; g_py = ${sp.y !== undefined ? sp.y * 256 : '(top_cell(x, z, 46) + 1' + (sp.up ? ' + ' + sp.up : '') + ') * 256'};
+        ${sp.sway ? 'g_yaw16 = (((' + Math.round(sp.sway * 4096 / 360) + ' + (isin(bn_play * 9) * 560) / 16384) & 4095) * 16); g_pitch16 = ' + Math.round(sp.pitch * 1000 / 88) * 16 + ';' : 'g_yaw16 = ((a + 1024 + isin(bn_play * 7) / 40) & 4095) * 16; g_pitch16 = 0;'}
     }
 }
 `;
@@ -103,7 +105,7 @@ const make = (name, sp, view, light, body) => {
 for (const [name, sp] of Object.entries(SCENES)) {
   const grid = name === 'day' || name === 'night';
   for (const view of grid ? [0, 1, 2] : (name === 'forest' || name === 'steep' ? [1, 2] : [1])) {
-    for (const light of grid ? [0, 1] : [0]) make(name, sp, view, light, place(sp));
+    for (const light of grid || name === 'lake' ? [0, 1] : [0]) make(name, sp, view, light, place(sp));
   }
 }
 for (const [name, time, lamps] of [['day', 9000, false], ['dusk', 26500, false], ['night', 31000, true]]) {

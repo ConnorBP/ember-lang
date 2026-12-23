@@ -425,11 +425,11 @@ fn land(x: f32, y: f32) -> i64 {
                         if (ln < 0.5 * near) { b = b * 1.3; }
                     }
                     // crests: lighter and rough (a dithered edge), troughs smooth
-                    if (crest > 0.55 && m >= 3) { if (dth > 0.4) { col = C_MIST; b = bw * 0.9; } }
+                    if (crest > 0.45 && m >= 3) { b = b * 1.32; if (crest > 0.8 && dth > 0.5) { col = C_MIST; b = bw * 0.9; } }
                     else { b = b + crest * 0.05; }
                     // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
-                    if (gl_sunk > 0.05 && crest > 0.3 && m >= 3) {
-                        let sp: f32 = dot(normalize(vec3(d.x + crest * 0.05, dy, d.z + crest * 0.035)), gl_sun);
+                    if (gl_sunk > 0.05 && ripple > 0.3 && m >= 3) {
+                        let sp: f32 = dot(normalize(vec3(d.x + ripple * 0.05, dy, d.z + ripple * 0.035)), gl_sun);
                         if (sp > 0.9935) {
                             let gap: i64 = h.far > 18.0 ? 1 : (h.far > 11.0 ? 3 : 4);
                             let pa: i64 = x as i64 + y as i64;
@@ -437,6 +437,8 @@ fn land(x: f32, y: f32) -> i64 {
                             if (pa % gap == 0 || pb % gap == 0) { col = C_FROST; b = 1.0; }
                         }
                     }
+                    // a lamp's light on the crests near it (by night this is the only glitter)
+                    if (lamp > 0.2 && gl_day < 0.7 && ripple > 0.5 && dth > 0.55) { col = C_AMBER; b = clamp(0.4 + lamp, 0.0, 1.0); }
                     // at a low angle the water takes the sky's colour
                     let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
                     if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }

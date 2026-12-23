@@ -2,7 +2,8 @@
 """cairnlight_water_seq.py - moving pictures of CAIRNLIGHT's water through the display's own pipeline.
 
   python3 tools/display/cairnlight_water_seq.py gif FRAME_DIR OUT.gif [scale]            one gif of the f*.frame files (20 ms a frame)
-  python3 tools/display/cairnlight_water_seq.py flicker FRAME_DIR [rows]                 count pixels that change back and forth within three frames
+  python3 tools/display/cairnlight_water_seq.py flicker FRAME_DIR [rows [MASK_DIR]]      count pixels that change back and forth within three frames
+                                                                                      (MASK_DIR: frames of a cart that paints every water pixel colour 10: only water pixels count)
   python3 tools/display/cairnlight_water_seq.py pair BEFORE_DIR AFTER_DIR OUT.png NAME.. contact sheet (before | after) of the named scenes (.frame files)
   python3 tools/display/cairnlight_water_seq.py strip FRAME_DIR OUT.png I,J,K..          some frames side by side
 
@@ -32,12 +33,16 @@ def main():
         rows = int(sys.argv[3]) if len(sys.argv) > 3 else 108
         fs = [cl.read_frame(f) for f in frames(sys.argv[2])]
         key = [(a[0][:rows] * 256 + a[1][:rows]) for a in fs]
+        mk = None
+        if len(sys.argv) > 4:
+            mk = [(cl.read_frame(f)[0][:rows] == 10) for f in frames(sys.argv[4])]
         tot = 0; changed = 0
         for k in range(len(key) - 2):
             a, b, c = key[k], key[k + 1], key[k + 2]
-            tot += int(((a == c) & (a != b)).sum())
-            changed += int((a != b).sum())
-        print('frames', len(key), 'blinks (k == k+2 != k+1):', tot, ' pixels changed between neighbours:', changed)
+            w = np.ones(a.shape, bool) if mk is None else (mk[k] & mk[k + 1] & mk[k + 2])
+            tot += int(((a == c) & (a != b) & w).sum())
+            changed += int(((a != b) & w).sum())
+        print('frames', len(key), 'water pixels per frame', (0 if mk is None else int(sum(m.sum() for m in mk) / len(mk))), 'blinks (k == k+2 != k+1):', tot, ' pixels changed between neighbours:', changed)
     elif cmd == 'pair':
         a, b, out = sys.argv[2], sys.argv[3], sys.argv[4]
         names = sys.argv[5:] or sorted(f[:-6] for f in os.listdir(b) if f.endswith('.frame') and os.path.exists(os.path.join(a, f)))
