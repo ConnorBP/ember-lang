@@ -368,10 +368,11 @@ bool set_texture(int64_t t, const uint8_t* art) {
     for (int c = 0; c < 16; ++c)
         if (hist[c] > bn) { bn = hist[c]; best = c; }
     g.texmain[t] = uint8_t(best < 0 ? 6 : best);
-    int rows = 0;
+    int r0 = 8, r1 = -1, c0 = 8, c1 = -1;
     for (int i = 0; i < 64; ++i)
-        if (art[i] != 255) rows |= 1 << (i >> 3);
-    g.texrows[t] = uint8_t(rows);
+        if (art[i] != 255) { r0 = std::min(r0, i >> 3); r1 = std::max(r1, i >> 3); c0 = std::min(c0, i & 7); c1 = std::max(c1, i & 7); }
+    g.texrows[t] = uint8_t(r1 < 0 ? 0 : (128 | r0 | (r1 << 3)));
+    g.texcols[t] = uint8_t(r1 < 0 ? 0 : (c0 | (c1 << 3)));
     g.texset[t] = true;
     look_changed();
     return true;
@@ -449,6 +450,7 @@ inline int fog_level(int64_t dist256, int64_t d256) {
 // Light: a face's own darkness in 1/64 steps by the face the ray hit (0 east or west, 2 up-looking is the underside).
 constexpr int kFaceDark[6] = {8, 8, 26, 0, 18, 18};   // x faces, underside, top, z faces
 constexpr int kCorner = 14;                           // an extra darkness for a solid neighbour (soft corners)
+constexpr int64_t kCrossFar = 14 * 256;                // a cross shows its picture within this (a plant about 8 pixels high), beyond it its box in the main colour
 constexpr int64_t kApp = 9 * 256;                     // a texture shows while a texel looks bigger than this by distance over the cosine
 
 // The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56
@@ -634,11 +636,12 @@ void draw(uint8_t* cb, uint8_t* lv, DrawResult* r) {
                         int tc = 6;
                         if (textured) {
                             const int row = 7 - int(cv >> 5);
-                            if (cd < kApp) {
+                            if (cd < kCrossFar) {
                                 tc = S.tex[ti][row * 8 + int(cu >> 5)];
                                 if (tc == 255) continue;
-                            } else {
-                                if (((S.texrows[ti] >> row) & 1) == 0) continue;
+                            } else {   // far: the plant is its picture's box, solid in the main colour
+                                const int rb = S.texrows[ti], cb = S.texcols[ti], col = int(cu >> 5);
+                                if ((rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7)) continue;
                                 tc = S.texmain[ti];
                             }
                         }

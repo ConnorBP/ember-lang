@@ -173,7 +173,7 @@ int block_flags(int id) {
     return (f & 15) | (flags_cross(f) ? kKindCross : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
-    if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
+    if (side == kSideCross) return t < 14.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 14 blocks
     const float l2 = dx * dx + dy * dy + dz * dz;
     const float ax = std::fabs(side == 1 ? dx : (side == 2 ? dz : dy));
     return t * l2 < 9.0f * ax;
@@ -199,6 +199,7 @@ void look_pack(uint8_t* out) {
         out[size_t(160) * kLookW + t] = S.texmain[t];
         out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
         out[size_t(164) * kLookW + t] = S.texrows[t];
+        out[size_t(166) * kLookW + t] = S.texcols[t];
     }
     for (int id = 0; id < kBlocks; ++id) {
         out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
@@ -241,8 +242,11 @@ struct WalkCtx {
     inline float top(int row, int col) const { return float(texh(row, col)[0]); }
 };
 
-// the rows (bit r: row r) of texture ti that hold a texel: what a cross shows beyond 9 blocks, where its texels would shimmer
-inline int cross_rows(int ti) { return state().texrows[ti]; }
+// beyond 14 blocks a cross is its picture's box (the first and last row and column that hold a texel), solid: true when (row, col) is outside it
+inline bool cross_far_clear(int ti, int row, int col) {
+    const int rb = state().texrows[ti], cb = state().texcols[ti];
+    return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
+}
 
 // is the cell a block the ray stops at?
 bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
@@ -263,7 +267,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
             if (!(px >= 0.0f && px < 1.0f && py >= 0.0f && py < 1.0f)) continue;
             const float u = std::min(std::max(px, 0.0f), 0.999f), v = std::min(std::max(0.999f - py, 0.0f), 0.999f);
             if (ti < 160) {
-                if (tp < 9.0f ? C.S.tex[ti][int(v * 8.0f) * 8 + int(u * 8.0f)] == 255 : ((cross_rows(ti) >> int(v * 8.0f)) & 1) == 0) continue;
+                if (tp < 14.0f ? C.S.tex[ti][int(v * 8.0f) * 8 + int(u * 8.0f)] == 255 : cross_far_clear(ti, int(v * 8.0f), int(u * 8.0f))) continue;
             }
             h.cx = cx; h.cy = cy; h.cz = cz; h.side = kSideCross; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
             return true;

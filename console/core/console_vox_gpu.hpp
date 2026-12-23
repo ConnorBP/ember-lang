@@ -8,7 +8,7 @@
 namespace ember::console::vox {
 
 constexpr int kLookW = 256, kLookH = 176;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
-                                            // 163 its kind (block_flags), 164 the rows of a texture (bit r: row r) that hold a texel, 165 1 for a texture that was made (see look_pack)
+                                            // 163 its kind (block_flags), 164 and 166 the box of a texture's texels that are not clear (rows, columns: see State::texrows), 165 1 for a texture that was made (see look_pack)
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row

@@ -79,7 +79,7 @@ const char kVoxGlsl[] =
     "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
     "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
-    "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 9.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
+    "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 14.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
     "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
     "float e_vox_dirc(int i) { return i == 0 ? e_vdir.x : (i == 1 ? e_vdir.y : (i == 2 ? e_vdir.z : 0.0)); }\n"
     "int e_vox_paint(int id, int side) {\n"
@@ -115,7 +115,11 @@ bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inou
       float px = o.x + d.x * tp, py = o.y + d.y * tp;
       if (!(px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0)) continue;
       float u = clamp(px, 0.0, 0.999), v = clamp(0.999 - py, 0.0, 0.999);
-      if (ti < 160 && (tp < 9.0 ? e_vlook(ti, int(v * 8.0) * 8 + int(u * 8.0)) == 255 : ((e_vlook(164, ti) >> int(v * 8.0)) & 1) == 0)) continue;
+      if (ti < 160) {
+        int vr = int(v * 8.0), uc = int(u * 8.0);
+        if (tp < 14.0) { if (e_vlook(ti, vr * 8 + uc) == 255) continue; }
+        else { int rb = e_vlook(164, ti), cb = e_vlook(166, ti); if ((rb & 128) == 0 || vr < (rb & 7) || vr > ((rb >> 3) & 7) || uc < (cb & 7) || uc > ((cb >> 3) & 7)) continue; }
+      }
       h.c = c; h.side = 4; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
       return true;
     }
