@@ -3002,3 +3002,21 @@ The three finished Romi games (a rhythm game, a castle defence with a scoreboard
 - **Pins taken again, from real runs.** The audio pins by `console_headless_test --write-music-pins` (the three games' lines came out equal; only the launcher's cart record hash moved because its menu now has 18 entries); the eight `PIN_FNV` frame hashes by x64 `ember_pocket_native` (only tidewatch moved, to `ddb88c6c`, because it launches later; run to the same cart age it gives the old hash); then `test_qemu_oldglibc.sh` under QEMU matched all eight. The docs-insert fuzz pins of the three games are checked by the gate.
 - **Gate.** `tools/check_console_web.sh` runs the three games' tests (`wave2_lantern_wall`, `wave2_spire_flight`, `wave3_glasskey_hall`).
 - **Polish lists** stay with each game's section above and its open `TODO.md` item.
+
+## Romi's Castle: the Review's Polish List and the Joined Branch (2026-12-22)
+
+Romi's Castle (`feat/romis-castle-2b`, cart `romis_castle`, 19th pre-loaded cart) was joined with GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT. The sorted launcher grid now holds 19 carts (20 bundled with the launcher); launch inputs, counts and the pins that move with the set were retaken from real runs. The cart is unchanged (md5 `4166b12a`). The review's open list:
+
+- [ ] Bellmaw keeps its cracks after a death, or its Mothling spawns get slower: decide which, then run the end-to-end test without hand-edited saves.
+- [ ] Library rooms (Map Room, Reading Nook) are bare: furnish them.
+- [ ] Great Hall, Gallery and Banner Hall look alike: give each its own look.
+- [ ] Shortcuts after each gift (a way back to the hub once a wing gift is won).
+- [ ] The pause NEXT line does not know the Undercroft.
+- [ ] Hint toasts for the Cistern hole and the Hush veil.
+- [ ] Music for zones 4 to 7 and for the ending.
+- [ ] Scoreboard submit, a finished badge on the title, credits, and check the TIME 0:00:00 on the ending screen.
+- [ ] Cobwarden art and a second attack.
+- [ ] Bridge remnants in D2.
+- [ ] The Crown Gate's upper area.
+- [ ] The R1 moon over the corbel.
+- [ ] Repair `console/tests/romis_castle_keys_test.cjs` (it traps on `hub_draw_note_done` and has a stale message expectation) and add it to the gate and the CI lists; several hub test parts (a, b, c, f, h, i) were found failing on the branch head itself, see the integration note below.

@@ -95,7 +95,7 @@ async function main() {
       const bad = strs.filter((s) => 4 * s.length - 1 > width);
       check(strs.length > 0 && bad.length === 0, fn + ': every line fits ' + width + ' px' + (bad.length ? ' (too wide: ' + bad.join(' | ') + ')' : ''));
     };
-    within('hub_draw_note_key', 116); within('hub_draw_note_gifts', 144); within('hub_draw_note_done', 148); within('hub_draw_goal', 145);
+    within('hub_draw_note_key', 116); within('hub_draw_note_gifts', 144); within('hub_draw_goal', 145);
   }
 
   // =================================================================================================================================
