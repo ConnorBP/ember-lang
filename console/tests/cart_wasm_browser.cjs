@@ -25,6 +25,7 @@ setTimeout(function () {
     out.perf = document.getElementById('perf').textContent;
     out.chip = document.getElementById('statusChip').textContent;
     out.log = Array.prototype.map.call(document.querySelectorAll('#logList li, #logList > *'), function (e) { return e.textContent; }).filter(function (t) { return /backend:/.test(t); });
+    out.preview = !document.getElementById('previewBar').hidden;
     out.interpBox = document.getElementById('chkInterp').checked;
   } catch (e) { out.err = String(e); }
   fetch('/report', { method: 'POST', body: JSON.stringify(out) }).then(function () { fetch('/done', { method: 'POST', body: '' }); });
@@ -62,6 +63,9 @@ function runOnce(browser, query, waitMs, prefs) {
 (async () => {
   const browsers = wanted.filter(have);
   if (!browsers.length) { console.log('cart_wasm_browser: SKIP (no ' + wanted.join(' or ') + ' installed)'); process.exit(77); }
+  const Share = require(path.join(site, 'cart_share.js'));
+  const shareHash = (await Share.encode({ title: 'Linked', files: { 'main.ember': fs.readFileSync(path.join(root, 'console/carts/ember_pong.ember'), 'utf8') } }, (u8) => Promise.resolve(new Uint8Array(require('zlib').deflateRawSync(Buffer.from(u8)))))).fragment;
+  check(shareHash.indexOf('#share=') === 0, 'the test link was made');
   for (const b of browsers) {
     let r = await runOnce(b, '?cart=steamworks', 9000);
     check(r && /WebAssembly/.test(r.perf) && r.log.some((l) => /compiled to WebAssembly/.test(l)), b + ': the cart runs compiled (meter "' + (r && r.perf) + '", log ' + JSON.stringify(r && r.log) + ')');
@@ -69,6 +73,12 @@ function runOnce(browser, query, waitMs, prefs) {
     check(r && /interpreter/.test(r.perf) && !/WebAssembly/.test(r.perf) && !r.log.some((l) => /compiled to WebAssembly/.test(l)), b + ': ?backend=interp keeps the interpreter (meter "' + (r && r.perf) + '")');
     r = await runOnce(b, '?cart=steamworks', 5000, { interp: true });
     check(r && r.interpBox === true && /interpreter/.test(r.perf) && !/WebAssembly/.test(r.perf), b + ': the stored Interpreter setting keeps the interpreter (meter "' + (r && r.perf) + '")');
+    // the pure-JS module never compiles (the glue is built out of it)
+    r = await runOnce(b, '?cart=steamworks#js', 12000);
+    check(r && /interpreter/.test(r.perf) && !/WebAssembly/.test(r.perf) && !r.log.some((l) => /compiled to WebAssembly/.test(l)) && !r.err, b + ': the #js module stays on the interpreter (meter "' + (r && r.perf) + '")');
+    // a shared link opens a preview of foreign code: it must stay on the interpreter (the origin rule)
+    r = await runOnce(b, shareHash, 9000);
+    check(r && r.preview === true && /interpreter/.test(r.perf) && !/WebAssembly/.test(r.perf) && !r.log.some((l) => /compiled to WebAssembly/.test(l)), b + ': a #share= preview stays on the interpreter (meter "' + (r && r.perf) + '", log ' + JSON.stringify(r && r.log) + ')');
     console.log('ok ' + b);
   }
   if (failures.length) { console.log('cart_wasm_browser: FAIL (' + failures.length + ')'); process.exit(1); }

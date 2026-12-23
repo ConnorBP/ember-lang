@@ -101,6 +101,14 @@ test('a registry write that does not stick registers nothing', () => {
   assert(!f.mc.add({ id, title: 'x', from: 'new', at: 0 }), 'refused');
   assert(!f.m.has(NS + 'mycarts'), 'nothing left in the registry');
 });
+test('setFrom changes where a cart is from (Replace with foreign code)', () => {
+  const f = fresh();
+  const a = addCart(f, 'Alpha');
+  assert(f.mc.setFrom(a, 'import'), 'changed');
+  eq(f.mc.list().carts.map((c) => c.from), ['import'], 'now an import');
+  assert(!f.mc.setFrom(a, 'bogus') && !f.mc.setFrom('my_nope', 'import'), 'an unknown origin or cart is refused');
+  eq(f.mc.list().carts.map((c) => c.from), ['import'], 'unchanged');
+});
 test('rename keeps the id; delete, trash and put back', () => {
   const f = fresh();
   const a = addCart(f, 'Alpha'), b = addCart(f, 'Beta');

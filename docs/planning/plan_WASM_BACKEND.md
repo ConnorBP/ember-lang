@@ -1209,7 +1209,7 @@ emits the cart as WebAssembly (one slice of 3 to 16 ms, after a frame is on scre
 main thread), links it, warms it up in slices of at most 2 ms, and switches at the next tick. The meter next to the status shows
 `interpreter`, `interpreter, compiling` or `WebAssembly`, and the log has one line, `backend: compiled to WebAssembly`, with the
 sizes and times (or `staying on the interpreter` and the reason). The Interpreter box in the toolbar, or `?backend=interp`, turns
-it off at once (the next tick). Ridge Run: 7.1 ms p50 and 14.5 p99 a tick before, 4.5 p50 and 15.5 p99 before, 0.07 and 0.10 ms after now.
+it off at once (the next tick). Ridge Run: 4.5 ms p50 and 15.5 p99 a tick before (7.1 and 14.5 in the baseline of 12.15), 0.07 and 0.10 ms after.
 
 **Where the code is**
 - `console/core/console_wasm.{hpp,cpp}`: `WasmCart` and the JavaScript glue (`EM_JS`: compile, poll, instantiate, warm, call,
@@ -1272,6 +1272,14 @@ it off at once (the next tick). Ridge Run: 7.1 ms p50 and 14.5 p99 a tick before
   shows `WebAssembly` in the meter and the log line for a bundled cart, the interpreter with `?backend=interp`, and the
   interpreter with the stored setting. By hand: it is not in CMake, because editing `CMakeLists.txt` moves the module stamps.
 
+**Origin rule (what the browser test and a review found).** `compiledOrigin` in `app.js` is the only gate. Two holes were closed during J1e:
+a cart made with New from "a copy of the cart on screen" was recorded as `copy` even when the cart on screen was a shared preview or a
+community cart (now `remix` unless the cart on screen itself compiles), and Replace (with an import or a shared cart) kept the old registry
+entry's `new` (now `import`, through `my_carts.js setFrom`). What is still compiled that did not come from us: a New cart the visitor pastes code into
+by hand (it is theirs; the code is the same as typing it) and an entry the registry could not read (a missing or odd `from` is read as `new`
+for a recovered cart). `cart_wasm_browser.cjs` has the `#share=` preview case (a control run with the rule off fails it) and the `#js` case;
+the Copy and Replace paths have no UI test beyond `my_carts_test.cjs` for `setFrom`.
+
 **Results**
 
 *Before and after (milliseconds a tick, node 22, `web_perf.cjs`, 900 ticks after the switch, interleaved, best p50 of 3 runs and the
@@ -1308,13 +1316,17 @@ Iron Crater 1.2 and 9.2, Mosskeep 3.1 and 12.9. The compiled cost is 0.2 to 0.7 
 meter assumes 1.3 (Cairnlight's, the worst measured), so it over-reports.
 
 *Switch.* A cart switches at tick 35 to 65 (30 ticks of settling, then the build); with a 2 ms slice and a yield between steps the
-switch lands within a second of load. Emit (one slice) is 2 to 29 ms for the bundled carts, with Homefire (542 KB of module) the largest at
-12 to 28 ms; browser compile is 1 to 49 ms off the main thread. The first compiled tick is 0.02 to 0.25 ms in the warm runs (V8 compiled
-every warm-safe function during the warm-up). The first tick of the compiled module was never above 4.2 ms (Mosskeep once, under load).
-In Chromium 135 headless, on the real page (`cart_wasm_browser.cjs` and an ad hoc page that posts its timings), the compiled median is
-0.078 ms for Ridge Run, 0.096 Mosskeep, 0.048 Steamworks, 0.066 Iron Crater and 0.058 Cinder Run, against 3.38, 2.43, 1.87, 0.97 and 2.37 on
-the interpreter, with the switch at tick 36 to 61. The largest emit slice in the browser was 115 ms for Ridge Run on its first build in a
-cold profile (the browser's own JIT warming), 4 to 9 ms for the others; Firefox 128 ran Mosskeep at 0.19 ms.
+switch lands within a second of load. Emit (one slice) is 0.1 to 31 ms for the bundled carts across the runs (Blaze Maze 19 to 31, Homefire 12 to 28, Mosskeep 10 to 17; most are
+3 to 15) and browser compile is 0.2 to 49 ms off the main thread. The first compiled tick is 0.01 to 0.25 ms in the quieter run (V8 compiled
+every warm-safe function during the warm-up); in the loaded run two carts had a first tick of 4.1 and 4.2 ms (Cinder Run, Mosskeep), the only ones above 0.3.
+In Chromium 135 headless, on an ad hoc page that loads the committed module and posts its timings (five carts only: Ridge Run, Mosskeep,
+Steamworks, Iron Crater, Cinder Run), the compiled median is 0.072, 0.096, 0.052, 0.060 and 0.054 ms against 3.07, 2.33, 3.61 (loaded), 1.90 and
+4.33 on the interpreter, with the switch at tick 35 to 46, and the compiled run's frames, units and saves equal the interpreter's tick by tick
+in all five (the page compares `ec_stat(1)` and `ec_stat(3)` after every 50 ticks: a coarse check; the exact one is `cart_wasm_test.cjs` in node). The worst main-thread stall was the first
+build in a fresh page: 115 ms (Ridge Run, in an earlier run where it came first) and 23 ms (Mosskeep, first, in the rerun); the builds
+after the first in a page were 7 to 14 ms. The page's own log line for Ridge Run in another run said 22.2 ms. So the emit costs one
+dropped frame to a few at the switch, once per load, in Chromium; this is the first thing to slice if it shows on a phone. Firefox 128 ran Mosskeep at 0.19 ms (real page,
+`cart_wasm_browser.cjs` checks the meter and log only).
 
 *Parity.* `cart_wasm_test.cjs` on the final committed module: every one of the 16 bundled, 3 Market and (with `--drafts`) 6 draft carts
 and the recursive fixture, in each limit set, equal tick by tick (frames, units, traps, saves, audio, log, diagnostics), 20,197 trapped ticks
@@ -1325,13 +1337,14 @@ resumed in the full run, 25 of 25 compiled and none refused. The long run (`--dr
 glue). The wasm2js module went from 6,408,897 to 6,339,054 (minus 69,843): the glue is compiled out and `console_device.cpp` registers
 its natives out of line. A first build that inlined that registration per native had been 105,891 bytes larger.
 
-*Gate.* The full web gate (`tools/check_console_web.sh` as a scratch copy, on the committed modules) exited 0 with no `::error` line.
+*Gate.* The full web gate (`tools/check_console_web.sh` as a scratch copy) exited 0 with no `::error` line on abcb39fb, the commit that rebuilt the modules. After it: the docs, the README and the guide page (with `ide_docs_data.js`), `cart_wasm_test.cjs --ticks`, and the origin fix in `app.js`, `my_carts.js` and the browser test. The tests that read those files were rerun by hand and pass (the static page checks, `my_carts_test`, `ide_logic_test`, the docs, saves, audio, market, pad, stick, embed and shell tests); the full gate was not run a second time.
 
 **Not done**
 - The Cairnlight and `voxel.ember` natives (on other branches) are not run or registered. `vox_pack` and `vox_unpack` write through their
   slices: when those branches land, register them without `slice_readonly` and add their carts to `cart_wasm_test.cjs`.
 - The emitter is not sliced (a hitch of up to 30 ms once per cart load, 115 ms seen once in a cold browser profile).
 - J1f, the differential fuzzer, and with it any community cart on the compiled path.
+- The Chromium page run covers five carts (the others only in node); the compile of a Cairnlight-sized cart in a browser was not timed.
 - Safari, a phone and the ANS13's browser were not tested; the 1.3 ns a unit in the meter is the Cairnlight probe's, not remeasured.
 - `cart_wasm_browser.cjs` is not a ctest (editing `CMakeLists.txt` moves the stamps; add it with the next rebuild).
 - The timings above are from a loaded host; a phone's p99 and the warm-up cost there are unmeasured.

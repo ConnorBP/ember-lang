@@ -91,6 +91,17 @@
       if (all.length) write(all); else kv.del(regKey);
       return false;
     }
+    // the cart's code came from somewhere else now (Replace with an import or a shared cart): change where it is from, so a cart that ran compiled stops
+    function setFrom(id, from) {
+      if (FROM.indexOf(from) < 0) return false;
+      var all = registered(), c = all.filter(function (x) { return x.id === id; })[0];
+      if (!c) return false;
+      var old = c.from;
+      c.from = from;
+      if (write(all)) return true;
+      c.from = old; write(all);
+      return false;
+    }
     function rename(id, title) {
       var all = registered(), c = all.filter(function (x) { return x.id === id; })[0];
       if (!c) return false;
@@ -139,7 +150,7 @@
       return false;
     }
 
-    return { list: list, freeId: freeId, add: add, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
+    return { list: list, freeId: freeId, add: add, setFrom: setFrom, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
   }
 
   EP.MyCarts = { create: create, PREFIX: PREFIX, MAX_CARTS: MAX_CARTS };

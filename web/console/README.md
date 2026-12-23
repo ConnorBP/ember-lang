@@ -271,8 +271,8 @@ A cart starts on the interpreter. After it has run 30 ticks the module turns it 
 a frame, called by `app.js` after the frame is drawn), the browser compiles it in the background, and the page switches to it at
 a tick boundary: typically 0.06 to 0.2 ms a tick instead of 2 to 7 ms. The meter beside the status names the back end
 (`interpreter`, `interpreter, compiling`, `WebAssembly`) and the log has one `backend:` line, with the reason when a cart stays on the
-interpreter. Only code we trust is compiled: the bundled carts, official Market carts, and the visitor's own carts made with New or
-Copy. A shared link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has
+interpreter. Only code we trust is compiled: the bundled carts, official Market carts, and the visitor's own carts made with New (or with a copy of a cart that is itself compiled; a copy of a shared or community cart, and any cart
+replaced by an import, is marked as foreign). A shared link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has
 run clean. The pure-JS fallback never compiles. To turn it off: the **Interpreter** box in the toolbar (kept in the browser), or
 `?backend=interp` in the address.
 
