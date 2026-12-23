@@ -192,7 +192,7 @@ fn hub_cw_draw() {
     rect(f == 0 ? x + 20 : x + 10, y + 3 + bob, 2, 2);
     color(3);
     let ax: i64 = f == 0 ? x + 26 : x - 2;
-    if (st == 1 && g_cw_k == 1) { rect(x - 2, y - 10, 6, 18); rect(x + 28, y - 10, 6, 18); }
+    if (st == 1 && g_cw_k == 1) { color(6); rect(x - 2, y - 12, 6, 20); rect(x + 28, y - 12, 6, 20); color(14); rect(x - 1, y - 14, 4, 2); rect(x + 29, y - 14, 4, 2); }
     else if (st == 1) { rect(ax, y - 10, 6, 18); }
     else if (st == 2) { rect(f == 0 ? x + 28 : x - 4, y + 20, 8, 12); }
     else { rect(ax, y + 12, 6, 16); }
@@ -226,15 +226,17 @@ fn hub_cw_draw_rubble() {
             rect(mx - 4, 16 + 118, 9, 2);
             rect(mx - 2, 16 + 116, 5, 2);
             rect(mx - 1, 16 + 114, 3, 2);
+            color((g_cw_t / 4) % 2 == 0 ? 10 : 12);
+            rect(mx - 4, 16 + 8, 8, 3);
             color(6);
             for (let mut k: i64 = 0; k < 4; k += 1) { pset(mx - 3 + (k * 5 + g_cw_t / 3) % 7, 16 + 9 + (g_cw_t * 2 + k * 9) % 14, 6); }
         } else {
-            color(5);
+            color(10);
             rect(mx - 4, 16 + y, 8, 8);
-            color(3);
-            rect(mx - 2, 16 + y + 2, 4, 4);
             color(6);
-            pset(mx - 3, 16 + y + 1, 6);
+            rect(mx - 3, 16 + y + 1, 6, 6);
+            color(4);
+            rect(mx - 1, 16 + y + 3, 3, 3);
         }
     }
 }
