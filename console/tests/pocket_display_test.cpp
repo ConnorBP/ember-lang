@@ -274,6 +274,50 @@ static void check_units() {
   ok(ns.pal == 1 && ns.look == 1 && ns.draws == 0, "ScreenModel construction sets the palette and the look once");
   ok(m.look() == kDefaultPreset && m.shown() == 100 && m.gain() == 1 && m.ladder_level() == 0, "ScreenModel starts at the default preset");
 
+  // F4: Calm's flash limiter with a table of brightness values gives the very same gain as the per-pixel sum (a light plane, random pictures)
+  {
+    NullSink s;
+    ScreenModel cm(s);
+    uint8_t cpal[64];
+    for (int i = 0; i < 16; ++i) { cpal[i * 4] = uint8_t(i * 16); cpal[i * 4 + 1] = uint8_t(i * 15); cpal[i * 4 + 2] = uint8_t(i * 12); cpal[i * 4 + 3] = 255; }
+    cm.set_palette(cpal);
+    cm.set_calm(true);
+    uint32_t r = 12345;
+    auto rnd = [&]() { r = r * 1664525u + 1013904223u; return r >> 8; };
+    auto mean_y = [&](const uint8_t* fb, const uint8_t* plane, int shown) {   // the old loop, written out
+      double y = 0;
+      const uint8_t* lb = cm.lut();
+      for (int i = 0; i < 160 * 144; ++i) {
+        const int l = plane[i] > 100 ? shown : plane[i];
+        const int o = (l * 16 + (fb[i] & 15)) * 4;
+        const double rr = lb[o] / 255.0, g = lb[o + 1] / 255.0, b = lb[o + 2] / 255.0;
+        y += 0.2126 * rr * rr + 0.7152 * g * g + 0.0722 * b * b;
+      }
+      return y / (160 * 144);
+    };
+    std::vector<uint8_t> fb(160 * 144), plane(160 * 144);
+    double prev = 0;
+    bool primed = false;
+    int same = 0, frames = 0, dimmed = 0;
+    for (int f = 0; f < 40; ++f) {
+      for (int i = 0; i < 160 * 144; ++i) {
+        fb[i] = uint8_t(f % 4 == 3 ? 15 - (rnd() & 1) : f % 4 == 2 ? (rnd() & 1) : (rnd() & 15));
+        plane[i] = uint8_t((rnd() % 5 == 0) ? 255 : rnd() % 101);
+      }
+      cm.draw(fb.data(), 100, plane.data());
+      const double y = mean_y(fb.data(), plane.data(), cm.shown());
+      const double cap = prev + ScreenModel::kRise;
+      const double gain = primed && y > cap && y > 0 ? cap / y : 1;
+      prev = y * gain;
+      primed = true;
+      ++frames;
+      if (cm.gain() == gain) ++same;
+      if (gain < 1) ++dimmed;
+    }
+    ok(same == frames, "F4: the limiter's gain equals the per-pixel sum's, bit for bit, in " + std::to_string(frames) + " random pictures (" + std::to_string(same) + " do)");
+    ok(dimmed >= 3, "F4: the test saw the limiter act (" + std::to_string(dimmed) + " pictures dimmed)");
+  }
+
   // F1b: idle_ok() says "a loop turn without a tick may skip draw()" only when nothing is waiting to be drawn
   {
     NullSink s;
