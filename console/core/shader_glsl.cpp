@@ -107,7 +107,7 @@ bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inou
   if ((kind & 16) != 0) {   // a cross: two planes, x = z and x + z = 1, from corner to corner of the cell; the nearer first; a clear texel lets the ray through (the twin: try_cell)
     vec3 o = f - vec3(c);
     float b1 = d.x - d.z, b2 = d.x + d.z;
-    float t1 = abs(b1) > 1.0e-6 ? (o.z - o.x) / b1 : 3.0e38, t2 = abs(b2) > 1.0e-6 ? (1.0 - o.x - o.z) / b2 : 3.0e38;
+    float t1 = abs(b1) > 1.0e-6 ? (o.z - o.x) * (1.0 / b1) : 3.0e38, t2 = abs(b2) > 1.0e-6 ? (1.0 - o.x - o.z) * (1.0 / b2) : 3.0e38;   // a product with the reciprocal: a chip's division is not always the exact one
     int ti = e_vlook(161, id);
     for (int k = 0; k < 2; k++) {
       float tp = (k == 0) == (t1 <= t2) ? t1 : t2;

@@ -254,7 +254,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
     if ((kind & kKindCross) != 0) {   // two planes, x = z and x + z = 1, from corner to corner of the cell; the nearer first; a clear texel lets the ray through
         const float ox = fx - float(cx), oy = fy - float(cy), oz = fz - float(cz);
         const float b1 = dx - dz, b2 = dx + dz;
-        const float t1 = std::fabs(b1) > 1.0e-6f ? (oz - ox) / b1 : 3.0e38f, t2 = std::fabs(b2) > 1.0e-6f ? (1.0f - ox - oz) / b2 : 3.0e38f;
+        const float t1 = std::fabs(b1) > 1.0e-6f ? (oz - ox) * (1.0f / b1) : 3.0e38f, t2 = std::fabs(b2) > 1.0e-6f ? (1.0f - ox - oz) * (1.0f / b2) : 3.0e38f;
         const int ti = tex_of(id, 1);
         for (int k = 0; k < 2; ++k) {
             const float tp = (k == 0) == (t1 <= t2) ? t1 : t2;
