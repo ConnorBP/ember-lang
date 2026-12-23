@@ -113,6 +113,9 @@ fn draw_warmth() {
     }
     // breath
     if (g_breath < 600) {
+        // on a dark backing: the view under water and the rings are both blue
+        color(C_NIGHT);
+        rect(2, 108, ((g_breath + 59) / 60) * 8 + 1, 9);
         color(C_TIDE);
         for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
     }

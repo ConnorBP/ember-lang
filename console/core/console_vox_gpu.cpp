@@ -219,7 +219,7 @@ void latch_frame() {
     const int64_t ey = std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1);
     const int64_t ez = std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1);
     const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
-    S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = S.dist * 256;
+    S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = S.sprite_dist * 256;
     S.f_fx = fl_shr(sn_y * cs_p, 14); S.f_fy = sn_p; S.f_fz = fl_shr(cs_y * cs_p, 14);
     S.f_rx = cs_y; S.f_rz = -sn_y;
     S.f_ux = -fl_shr(sn_y * sn_p, 14); S.f_uy = cs_p; S.f_uz = -fl_shr(cs_y * sn_p, 14);

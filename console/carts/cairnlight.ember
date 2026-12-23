@@ -6615,7 +6615,8 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
-    vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
+    // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
+    vox_look(yaw, pitch, gl_on != 0 ? gl_reach_now() as i64 : view_dist(), 1 + fov * 16);
     if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
@@ -7001,6 +7002,9 @@ fn draw_warmth() {
     }
     // breath
     if (g_breath < 600) {
+        // on a dark backing: the view under water and the rings are both blue
+        color(C_NIGHT);
+        rect(2, 108, ((g_breath + 59) / 60) * 8 + 1, 9);
         color(C_TIDE);
         for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
     }
@@ -7297,10 +7301,13 @@ fn gl_sky_setup() {
 // how far you see by the setting VIEW DISTANCE: the shaders 24, 40 or 56 blocks; the CPU renderer 16, 20 or 24
 fn gl_reach_of(v: i64) -> f32 { return v == 0 ? 24.0f : (v == 1 ? 40.0f : 56.0f); }
 
+// how far you see this tick: shorter under water
+fn gl_reach_now() -> f32 { return g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view); }
+
 // the camera, the pointed-at block and the great flame, for this tick
 fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
-    gl_reach = g_wet >= 2 ? 14.0f : gl_reach_of(g_set_view);
+    gl_reach = gl_reach_now();
     gl_wet = g_wet >= 2 ? 1 : 0;
     if (g_hit >= 0) { gl_mx = g_hit & 255; gl_my = (g_hit >> 8) & 255; gl_mz = (g_hit >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
@@ -7372,6 +7379,7 @@ fn gl_step(a: f32, b: f32, x: f32) -> f32 { return clamp((x - a) / (b - a), 0.0,
 // the palette colour of the sky in direction d: clean bands, blue overhead and grey at the horizon, the glow of dusk and dawn in gold, brown and red bands that thin
 // upwards. Clean bands: the sky is never dithered.
 fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
+    if (gl_wet != 0) { return C_SLATE; }   // under water: no sky, the water's own dark blue, so the air meter (TIDE) shows on it and the far land fogs into it
     let e: f32 = clamp(d.y, 0.0, 1.0);
     let dk: f32 = 0.0;   // clean bands: nothing in the sky is dithered, so it never looks like rows of dashes
     let mut c: i64 = (e + dk * 0.05 < 0.1) ? C_MIST : C_TIDE;
@@ -7397,6 +7405,7 @@ fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i6
 
 // the sky seen along d (where the ray found no land)
 fn sky_px(d: vec3, x: f32, y: f32) -> i64 {
+    if (gl_wet != 0) { return lit(C_SLATE, 40 + (50.0 * gl_day) as i64); }
     let dd: vec3 = vec3(d.x, max(d.y, 0.0), d.z);
     let nt: f32 = 1.0 - gl_day;
     if (gl_sun.y > -0.04) {
@@ -7500,8 +7509,8 @@ fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
     let eye: vec3 = vox_pos();
     let d: vec3 = vox_ray(x, y);
-    // a ray that climbs steeply looks less far: what it could hit that far away is almost never there, and it is the longest walk of the picture
-    let h: Hit = walk(vox, eye, d, gl_reach * (1.0 - 0.45 * clamp((d.y - 0.15) * 3.3, 0.0, 1.0)));
+    // the whole reach in every direction: the cairns and the peaks are the goals, and a cut for steep rays took the tops of the tall ones away
+    let h: Hit = walk(vox, eye, d, gl_reach);
     if (h.id == 0) { return sky_px(d, x, y); }
     // everything the hit needs, before the next walk
     let dep: f32 = vox_depth(h);

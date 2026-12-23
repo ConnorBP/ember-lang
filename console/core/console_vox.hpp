@@ -53,6 +53,7 @@ struct State {
     // camera, sky, mark
     int64_t cx = 0, cy = 0, cz = 0;
     int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;
+    int64_t sprite_dist = 16;           // what vox_look asked, 4 to 64: how far a sprite of a shader frame shows (dist, 4 to 32, is for the CPU renderer)
     int sky_high = 6, sky_low = 7, night = 0;   // night 0 (day) .. 15 (darkest)
     int focal = kFocal;
     int64_t lamp = 0;
