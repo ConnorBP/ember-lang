@@ -500,7 +500,7 @@ get the JIT on day one is Decision D1.
 
 ### 5.1 Method
 
-- Prototype worktree `/home/connor/ember-lang-consolejit-proto`, branch `proto/console-jit-ans13` (from `4918824`;
+- Prototype a separate worktree, branch `proto/console-jit-ans13` (from `4918824`;
   `src/` and `console/core/` are identical to master). `EMBER_CONSOLE_JIT=1` switches `run_slot` to the JIT;
   `EMBER_CONSOLE_JIT_LOCS=1` turns on trap locations; `_RA`, `_PASSES` for the variants; `_VERBOSE=1` prints the
   module's largest lowered frame, emitted frame and per-call stack use; `_LISTALL=1` keeps emitting after a refusal
@@ -1025,7 +1025,7 @@ Fable, round 2: approve with changes, with one major and seven minor findings.
 
 ### A.1 Where
 
-- Worktree `/home/connor/ember-lang-consolejit-proto`, branch `proto/console-jit-ans13` (from `4918824`; local, not
+- Worktree a work folder outside the repository, branch `proto/console-jit-ans13` (from `4918824`; local, not
   pushed; not for merge). Commits: `6237205` (JIT branch, timing, SIGPROF sampler, comparison tools, trap carts),
   `8d401e9` (the float parity cart `tf.ember`), `cba9bc0` (review round 1: the "max emitted frame" line and the
   `TIMING2` line with p50/p99/p99.9 and the counts over 4 ms and 16.7 ms), `33aaa3b` (review round 1: the "max stack

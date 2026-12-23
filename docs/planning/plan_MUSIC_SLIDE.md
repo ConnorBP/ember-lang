@@ -1,7 +1,7 @@
 # plan_MUSIC_SLIDE: a smooth slide lead for the music engine, and new Cinder Run melodies
 
 **Status:** implementation plan, 2026-12-21. Branch `feat/music-slide-lead` (from master `3a12698`), worktree
-`/home/connor/ember-lang-music`. Line numbers are at `3a12698`. Renders go to `/home/connor/music_work/`.
+a work folder outside the repository. Line numbers are at `3a12698`. Renders go to a work folder outside the repository.
 
 **The request, verbatim (the user, 2026-12-21):** "I want our music engine to have a smooth slide type of synth. I
 believe our cinder run lead could benefit from that because it just sounds like an amateur playing up and down the
@@ -74,7 +74,7 @@ it sweeps over the whole note: it is a sound-effect sweep, not portamento.
 | `chase` main | tps 6, 150 bpm, E phrygian | square 6 | 59 | 2: 56, 4: 3 | 0: 4, 1: 30, 2: 17, 3: 6, 4: 1 | 4 |
 | `chase` section `vault` | tps 5, 180 bpm, A phrygian | saw 6 | 61 | 2: 60, 4: 1 | 1: 30, 2: 18, 3: 10, 4: 1, 6: 1 | 4 |
 
-The same leads through `lead_stats.py` (`/home/connor/music_work/slide_before/lead_stats.py`, the measures 12.1
+The same leads through `lead_stats.py` (a work folder outside the repository, the measures 12.1
 uses). Columns:
 - **held share:** the share of sounding steps that belong to notes of 4 or more steps.
 - **short chain:** the longest chain of back-to-back notes of 2 steps or less, with no rest or held note between
@@ -100,7 +100,7 @@ uses). Columns:
 ### 1.3 Web Audio facts measured for this plan
 
 Chromium 135 headless, `OfflineAudioContext` at 48 kHz, with changes made at `suspend()` points as `web_render.cjs`
-does. The probe page is kept, uncommitted, in `/home/connor/music_work/slide_before/webaudio_probe/`: `probe.html`,
+does. The probe page is kept, uncommitted, in a work folder outside the repository: `probe.html`,
 and `run.cjs`, which serves it and prints its results. Run it with node 22 on the PATH.
 
 | Question | Result |
@@ -621,7 +621,7 @@ The chords stay (chase `01063410`: Em F Em D Am B° F Em).
 ### 12.3 Process
 
 1. Compose in `console/carts/cinder_run/audio.ember`, then run `node tools/bundle_carts.cjs` (and `--check`).
-2. Report the 12.1 numbers from `python3 -I /home/connor/music_work/slide_before/lead_stats.py
+2. Report the 12.1 numbers from `python3 -I a work folder outside the repository
    console/carts/cinder_run/audio.ember`. It reads `~` as a hold and counts slides.
 3. Make the renders (section 13) and get the user's verdict. If the second listening round still fails, the user
    picks the direction (the standing rule for listening gates).
@@ -629,7 +629,7 @@ The chords stay (chase `01063410`: Em F Em D Am B° F Em).
 
 ## 13. Renders for the user
 
-**Before: done while planning (2026-12-21, master `3a12698`), in `/home/connor/music_work/slide_before/`:**
+**Before: done while planning (2026-12-21, master `3a12698`), in a work folder outside the repository:**
 - `jukebox_before.ember`: Cinder Run's two tune blocks, verbatim, in a music-only cart.
   - `@entry` plays `tune_title()`;
   - tick 2304 switches to `tune_chase()` (the title's 16 bars);
@@ -645,17 +645,17 @@ The chords stay (chase `01063410`: Em F Em D Am B° F Em).
 Commands (verified):
 
 ```
-W=/home/connor/music_work/slide_before; cd /home/connor/ember-lang-music
-export PATH=/home/connor/emsdk/node/22.16.0_64bit/bin:$PATH
+W=a work folder outside the repository; cd a work folder outside the repository
+export PATH=a work folder outside the repository
 g++ -O2 -std=c++17 -Iconsole/native -Iconsole/tests -Iconsole/tools/audio_parity console/tools/pocket_audio_render.cpp -o $W/pocket_audio_render_master -lpthread
-node /home/connor/romi_work/splash/capture.cjs /home/connor/ember-lang-music $W/jukebox_before.ember $W/jukebox_before 5160 '{"noframes":1}'
+node a work folder outside the repository a work folder outside the repository $W/jukebox_before.ember $W/jukebox_before 5160 '{"noframes":1}'
 $W/pocket_audio_render_master --engine native --rate 48000 --stream $W/jukebox_before.json --from 2304 --to 3839 --out $W/before_chase_native48.wav
 node console/tools/audio_parity/compare.cjs clip --in $W/before_chase_native48.wav --from 0 --to 60 --out $W/before_chase.wav --ch 0
 ```
 
 (The title uses `--from 1 --to 2303`, the vault `--from 3840 --to 5120`.)
 
-**After (S8), in `/home/connor/music_work/slide_after/`:**
+**After (S8), in a work folder outside the repository:**
 - `jukebox_after.ember`: the same harness with the new blocks.
 - Capture it with `capture.cjs` against this worktree (with its rebuilt web module).
 - Render with a `pocket_audio_render` built from **this branch** (the synth changed).
@@ -675,8 +675,8 @@ node console/tools/audio_parity/compare.cjs clip --in $W/before_chase_native48.w
 The house gates apply to every stage that names them:
 - **Web rebuild and restamp** (for console/core, carts, `src/` or `CMakeLists.txt` changes):
   ```
-  source /home/connor/emsdk/emsdk_env.sh
-  export PATH=/home/connor/emsdk/node/22.16.0_64bit/bin:$PATH
+  source a work folder outside the repository
+  export PATH=a work folder outside the repository
   bash tools/build_console_web.sh --no-test
   bash tools/build_console_web.sh --fallback --no-test
   ```
@@ -684,7 +684,7 @@ The house gates apply to every stage that names them:
 - **The web gate, run only as a scratch copy:**
   ```
   G=$(mktemp -d); sed '12s/.*/trap : EXIT/' tools/check_console_web.sh > $G/gate.sh
-  bash $G/gate.sh /home/connor/ember-lang-music > $G/gate.log 2>&1
+  bash $G/gate.sh a work folder outside the repository > $G/gate.log 2>&1
   ```
   It must exit with rc 0 and print no `::error` lines.
 - **Native tests:** a build directory in the worktree (or `mktemp -d`) with `-DEMBER_BUILD_POCKET_NATIVE=ON`;
@@ -733,7 +733,7 @@ After S8: a review (the orchestrator's reviewer), then push and PR, which only t
 - S2 (twin): `music_kit.js` has the same grammar and emitter; `createPlayer`'s pinned span (5,222 bytes, 14cf697f) is untouched, slide tunes route through `createVaryPlayer`. `music_kit_test.cjs`: pure sections and `slides_dynamic` (lane, transpose, pause, tempo, vary, section, cue, queue, stop; core against model, 760 ticks) on both modules.
 - S3 (web synth): `audio.js` `playLead`; plain records take the unchanged path (`audio_test` pins unchanged). `audio_test.cjs` section `slides` (T7). Control (flags decoded as plain): `FAIL slides: a HOLD voice stops at ms + 60 ms release + 30 ms + 20 ms`.
 - S4 (native synth, with the `cmp` gate): `pocket_audio_test` passes (slide tests at 44.1, 48 and 32 kHz: no retrigger, phase continuity, glide curve within 10 cents, glide time within 5 cents, hold timeout, fallback, steal order, three-record tie). Controls: flags masked on the native side fails 36 lines over three rates (tie joint level 0.000 against 0.032 held, glide worst 461 cents); linear-Hz glide fails `the glide is linear in log frequency: worst 35.4 cents`; phase reset fails `no phase break at the joint`; envelope restarted from zero fails the level checks. Bit-exact gate: `pocket_audio_render` built from master and from this branch render NAP's probe stream, Last Ember's 3,600-tick stream at 44.1 and 48 kHz and Cinder Run's chase (jukebox, 48 kHz) to byte-identical WAVs (`cmp`).
-- S5 (parity, done in part): `probe_stream.cjs --slides` (nine slide probes; `--mask` for the control), `slide_compare.cjs` (L1 to L4 against a real Chromium render at 44.1 and 48 kHz; each window is opened at the record's own start sample in each engine: the web's from the render's play log, the native's from `pocket_audio_render --starts`). Final result: PASS at both rates. L1 worst over the scored probes 1.0 to 3.8 cents at 44.1 kHz and 0 to 10.7 cents at 48 kHz (the 10.7 is the saw drop, a saw's edge makes the zero-crossing estimate coarse; every other probe is under 4 cents); 0 estimator misses in every scored probe; L2 within 0.03 dB; L3 at most 0.75 dB (joint windows -20 to +40 ms); L4 within 0.011 of the web (tie 0.787/0.788 web against 0.794 native at 44.1 kHz, 0.788 against 0.798 at 48 kHz; the hold-timeout probe has no held level to compare, both NaN). Deviations from section 9, stated: (1) the tap is the post-compressor channel of both engines (both carry the 264-frame pre-delay), not the pre-compressor tap; (2) the pitch track is interpolated to the 2 ms grid and the first 12 ms after every note that starts a voice are skipped (not 2 ms), since an attack has no stable pitch in either engine; (3) the points within 3 ms of a glide-0 step are left out (the step is a discontinuity, 0.3 ms of timing between the engines is 17 cents there; L3 and L4 cover it); (4) points where the two tracks differ by more than 400 cents are counted as estimator misses and left out (0 in every passing probe; more than 2 percent would fail L1); coverage must be at least 40 percent of the grid points; (5) the pulse and saw are box-filtered (a third of the highest period) before the crossings are taken; (6) `sl_wave_mismatch` (two voices sound at once) is not scored on L1, L3 and L4 (its L2 is scored), because two simultaneous voices have no single pitch. Control (native flags masked): 17 checks fail at each rate, among them L1 (up to 86 estimator misses of 101 points), L3 (58 to 63 dB) and L4 (joint level 0.04 against 0.88). The renders and logs are in `/home/connor/music_work/cmp/`, the result tables in `/home/connor/music_work/slide_cmp_{44100,48000}.txt` and `slide_ctl_*.txt`. Not done: the C++ `audio_parity_test.hpp` checks, `audio_metrics.hpp`, the generated `audio_parity_slide_ref.inc`, `web_port.hpp` slide modelling (the port engine masks field 0 and plays plain notes) and the `--engine port` harness re-check, and the Cinder Run stream check (S8). The record readers were swept: `record_stream.cjs` (the `byWave` count) and `pocket_audio_render --engine port` now mask the wave; `console_abi_test`, `app.js`, `console_run`, `audio.js` and the native scheduler decode or pass field 0 as documented; `compare.cjs`, `dsp.cjs`, `audio_metrics.hpp`, `audio_parity_test.hpp` and `web_render_page.js` only handle plain probe waves or pass records through.
+- S5 (parity, done in part): `probe_stream.cjs --slides` (nine slide probes; `--mask` for the control), `slide_compare.cjs` (L1 to L4 against a real Chromium render at 44.1 and 48 kHz; each window is opened at the record's own start sample in each engine: the web's from the render's play log, the native's from `pocket_audio_render --starts`). Final result: PASS at both rates. L1 worst over the scored probes 1.0 to 3.8 cents at 44.1 kHz and 0 to 10.7 cents at 48 kHz (the 10.7 is the saw drop, a saw's edge makes the zero-crossing estimate coarse; every other probe is under 4 cents); 0 estimator misses in every scored probe; L2 within 0.03 dB; L3 at most 0.75 dB (joint windows -20 to +40 ms); L4 within 0.011 of the web (tie 0.787/0.788 web against 0.794 native at 44.1 kHz, 0.788 against 0.798 at 48 kHz; the hold-timeout probe has no held level to compare, both NaN). Deviations from section 9, stated: (1) the tap is the post-compressor channel of both engines (both carry the 264-frame pre-delay), not the pre-compressor tap; (2) the pitch track is interpolated to the 2 ms grid and the first 12 ms after every note that starts a voice are skipped (not 2 ms), since an attack has no stable pitch in either engine; (3) the points within 3 ms of a glide-0 step are left out (the step is a discontinuity, 0.3 ms of timing between the engines is 17 cents there; L3 and L4 cover it); (4) points where the two tracks differ by more than 400 cents are counted as estimator misses and left out (0 in every passing probe; more than 2 percent would fail L1); coverage must be at least 40 percent of the grid points; (5) the pulse and saw are box-filtered (a third of the highest period) before the crossings are taken; (6) `sl_wave_mismatch` (two voices sound at once) is not scored on L1, L3 and L4 (its L2 is scored), because two simultaneous voices have no single pitch. Control (native flags masked): 17 checks fail at each rate, among them L1 (up to 86 estimator misses of 101 points), L3 (58 to 63 dB) and L4 (joint level 0.04 against 0.88). The renders and logs are in a work folder outside the repository, the result tables in a work folder outside the repository and `slide_ctl_*.txt`. Not done: the C++ `audio_parity_test.hpp` checks, `audio_metrics.hpp`, the generated `audio_parity_slide_ref.inc`, `web_port.hpp` slide modelling (the port engine masks field 0 and plays plain notes) and the `--engine port` harness re-check, and the Cinder Run stream check (S8). The record readers were swept: `record_stream.cjs` (the `byWave` count) and `pocket_audio_render --engine port` now mask the wave; `console_abi_test`, `app.js`, `console_run`, `audio.js` and the native scheduler decode or pass field 0 as documented; `compare.cjs`, `dsp.cjs`, `audio_metrics.hpp`, `audio_parity_test.hpp` and `web_render_page.js` only handle plain probe waves or pass records through.
 - S6 (Music tool and docs): Slide tool (key 4, radio), the roll draws a line from a slid note to the next, the cell readout says "slide into the next note", a Glide ms field, `editCell(..., 'slide')`, `fixSlides`/slur repair after any lead edit, `glide` kept by `revoice`, `getSectionTune`/`setSectionTune`; docs in the pocket guide and the dynamic-audio guide (a slide section and a tune that parses), `editor.js` hint, `ide_docs_data.js` regenerated; `plan_MUSIC_KIT.md` carries "amended by" notes at 2.2, 2.3 and its reject tables. `music_ui_test.cjs`: `slide_tool_and_glide`.
 - S7 (L5; the user's U2):
 - S8 (12.1 numbers per tune; U1-U5; render paths): **composed 2026-12-22; it waits for the user's ear, so U1-U5 stay open.**
@@ -754,9 +754,9 @@ After S8: a review (the orchestrator's reviewer), then push and PR, which only t
   - **Level:** measured on lead-only stems against the old leads, the lead RMS rose 1.2 dB (title), 0.5 dB (chase) and 0.8 dB (vault). The backing is identical, so lead volume 6 stays.
   - **Web against native on the new music** (`web_render.cjs` in Chromium against `pocket_audio_render --engine native`, 48 kHz; `compare.cjs stream`): for title, chase and vault, the A-weighted level difference averages 0.01 to 0.02 dB (sd 0.12 to 0.26). 0 to 1% of the 400 ms windows differ by more than 1 dB, and none by more than 3 dB. This is a manual check, not the committed stream check of section 9.
   - **Pins:** T1 `cinder_run` music `931 f930ed4d` -> `864 cfe8c413`. The cart records are unchanged (`143 71f443be`). `docs_insert_fuzz_test` `cinder_run` declaration refusals `91681` -> `91571` (the three `vary lead` lines out, the `glide` words in). `console_headless_test --repo .`: 14,543 checks, 0 failed; the count dropped by 67 because there are 67 fewer music records. `pocket_audio_test`: ok.
-  - **Renders** (native, 48 kHz, `/home/connor/music_work/bin/pocket_audio_render` built from this branch; `cmp`-identical to a fresh build of 4bec987):
+  - **Renders** (native, 48 kHz, a work folder outside the repository built from this branch; `cmp`-identical to a fresh build of 4bec987):
     - Harness: `slide_after/jukebox_{before,after}.ember`, music only. It plays the title from boot (16 bars), then `tune_chase(); music_lane(2, 10);` at tick 2304 (25 bars; the arp lane at 10, as `sync_music` sets it at a run start), then `music_section("vault", 1)` at tick 4704 (24 bars). It was captured with `capture.cjs` against this worktree. Clip windows: title ticks 1-1260, chase 2304-4703, vault 4704-6623, each with a 1.5 s tail.
-    - Files: `/home/connor/music_work/cinder_{title,chase,vault}_{before,after}.ogg` (22.6 s, 41.6 s and 33.6 s) and `slide_demo.ogg` (the guide's `slides` tune, four loops). Each is ch0 only, mono to stereo, libvorbis q5, with a 1.5 s fade. Each clip has one static gain that brings it to -18 LUFS (measured mono), so a before and after pair is loudness-matched (about -15 LUFS as stereo files).
+    - Files: a work folder outside the repository (22.6 s, 41.6 s and 33.6 s) and `slide_demo.ogg` (the guide's `slides` tune, four loops). Each is ch0 only, mono to stereo, libvorbis q5, with a 1.5 s fade. Each clip has one static gain that brings it to -18 LUFS (measured mono), so a before and after pair is loudness-matched (about -15 LUFS as stereo files).
     - The clips are music only. An in-game capture (with SFX, the start jingle and the crash duck) was not attempted.
   - **Not done:** S7 (vibrato) and its option renders, the glide and pulse option renders, and S5's C++ parity checks, slide reference and committed Cinder Run stream check.
 
@@ -844,7 +844,7 @@ After S8: a review (the orchestrator's reviewer), then push and PR, which only t
 - **Web:** both modules rebuilt and re-stamped. The web gate (scratch copy) ends with rc 0 and no `::error` line.
 - **In the game** (scripted runs on all three stages): each stage starts its own tune on the downbeat, and the engine and effect records are identical to the old cart's.
 - **Round trip:** every tune's text prints back unchanged from the Music tool's parser.
-- **Renders:** `/home/connor/music_work/ridge_{title,drive,crater,basalt}_{before,after}.ogg` (40 to 45 s, music only, 48 kHz native engine, each at -18 LUFS measured mono), and `ridge_drive_after_full.ogg` (the whole 32-bar form; the 38 s pair ends before `coast`). The stage clips hold the arp lane at 10 and the drums at 12, as at cruising speed. The scripts are in `/home/connor/music_work/ridge/` (`render.sh`).
+- **Renders:** a work folder outside the repository (40 to 45 s, music only, 48 kHz native engine, each at -18 LUFS measured mono), and `ridge_drive_after_full.ogg` (the whole 32-bar form; the 38 s pair ends before `coast`). The stage clips hold the arp lane at 10 and the drums at 12, as at cruising speed. The scripts are in a work folder outside the repository (`render.sh`).
 - **For the user's ear:** whether the hook sticks, whether the slides feel right at these glide times, whether the mix sits well under the engine and effects, and whether `basalt` is heavy rather than muddy. None of that is measured.
 
 ### 18.6 Where a filter would help (for the next step)

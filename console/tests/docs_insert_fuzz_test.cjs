@@ -6,7 +6,7 @@
 // The fixtures whose baseline compiles without a lex or parse error also get a marker call compiled at every distinct plan: the compiler must
 // report the marker as unknown, which only live code does. A fixture named *_chars.ember is judged reading 'x' as a character literal.
 // One worker per shipped cart (HOMEFIRE in four) and one per fixture.
-// DOCS_FUZZ_ONLY=hello,fixtures narrows a development run to the carts whose path holds one of the words; the gate sets nothing. Prints `docs_insert_fuzz_test: PASS`. ASCII only.
+// DOCS_FUZZ_SHARD=K/N runs one of N parts (CI). DOCS_FUZZ_ONLY=hello,fixtures narrows a development run to the carts whose path holds one of the words; the gate sets nothing. Prints `docs_insert_fuzz_test: PASS`. ASCII only.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -107,7 +107,20 @@ if (!isMainThread) {
     const n = fs.readFileSync(c.file, 'utf8').length;
     for (let k = 0; k < HOMEFIRE_WORKERS; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / HOMEFIRE_WORKERS) + (k ? 1 : 0), Math.floor(n * (k + 1) / HOMEFIRE_WORKERS)] }]);
   });
-  const only = process.env.DOCS_FUZZ_ONLY, jobs = split.concat(fixtures.map((f) => [f])).filter((files) => !only || files.some((f) => only.split(',').some((n) => f.file.indexOf(n) >= 0)));
+  // DOCS_FUZZ_SHARD=2/4 runs the second of four parts. The work on a file grows with the square of its length, so the files are dealt
+  // out from the largest, each to the part with the least work so far; every file is in exactly one part (CI runs them all).
+  const shard = process.env.DOCS_FUZZ_SHARD ? /^(\d+)\/(\d+)$/.exec(process.env.DOCS_FUZZ_SHARD) : null;
+  if (process.env.DOCS_FUZZ_SHARD && (!shard || +shard[1] < 1 || +shard[1] > +shard[2])) { console.error('DOCS_FUZZ_SHARD: expected K/N with 1 <= K <= N, not ' + process.env.DOCS_FUZZ_SHARD); process.exit(2); }
+  const part = new Map(), load = shard ? new Array(+shard[2]).fill(0) : [];
+  if (shard) shipped.concat(fixtures).map((f) => ({ file: f.file, n: fs.statSync(f.file).size })).sort((x, y) => y.n - x.n || (x.file < y.file ? -1 : 1)).forEach((f) => {
+    const k = load.indexOf(Math.min.apply(null, load));
+    part.set(f.file, k + 1); load[k] += f.n * f.n;
+  });
+  const only = process.env.DOCS_FUZZ_ONLY, jobs = split.concat(fixtures.map((f) => [f])).filter((files) => !only || files.some((f) => only.split(',').some((n) => f.file.indexOf(n) >= 0)))
+    .filter((files) => !shard || part.get(files[0].file) === +shard[1]);
+  if (shard) console.log('part ' + shard[0] + ': ' + Array.from(new Set(jobs.map((files) => path.basename(files[0].file)))).join(' '));
+  if (process.env.DOCS_FUZZ_LIST) process.exit(jobs.length ? 0 : 1);
+  if (!jobs.length) { console.log('FAIL no file to test'); process.exit(1); }
   let failures = 0;
   const fail = (what) => { failures++; console.log('FAIL ' + what); };
   const t0 = Date.now();
@@ -145,7 +158,7 @@ if (!isMainThread) {
       }
     });
     console.log('wall ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s, load ' + require('os').loadavg()[0].toFixed(1));
-    console.log(failures ? 'docs_insert_fuzz_test: FAIL' : only ? 'docs_insert_fuzz_test: narrowed run, not the gate' : 'docs_insert_fuzz_test: PASS');
+    console.log(failures ? 'docs_insert_fuzz_test: FAIL' : only ? 'docs_insert_fuzz_test: narrowed run, not the gate' : shard ? 'docs_insert_fuzz_test: part ' + shard[0] + ' PASS' : 'docs_insert_fuzz_test: PASS');
     process.exit(failures ? 1 : 0);
   });
 }

@@ -7,7 +7,7 @@ Instead of that, I would like that gap to be at the top and have indicators for 
 whatever else you think might be good for a status bar. Make them sleek, subtle, and stylish".
 
 **Mockups** (drawn with the shell rasterizer's own integer code over pictures from the real binary, `--display soft`, exact window size), in
-`/home/connor/romi_work/statusbar/`:
+a work folder outside the repository:
 
 | File | Shows |
 |---|---|
