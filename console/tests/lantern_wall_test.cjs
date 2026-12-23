@@ -38,7 +38,7 @@ function lint() {
 
 async function main() {
   lint();
-  const modjs = process.argv[3] || path.join(root, 'web/console/ember_console.js');
+  const modjs = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
   const bundle = fs.readFileSync(path.join(root, 'console/carts/lantern_wall.ember'), 'utf8');
 
   // ---- 2 + 4: the scripted run, then a restart ----
