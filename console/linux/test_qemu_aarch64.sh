@@ -225,6 +225,10 @@ for d in ember_console_core ember_pocket_display ember_pocket_native; do
 done
 bash "$REPO_ROOT/tools/check_no_fma.sh" "${NOFMA_DIRS[@]}"
 
+echo "== [halo] Running halo_cpu_test (the halo on the processor: NEON against its plain twin, both against the first version) under QEMU ($QEMU_CPU)"
+cmake --build "$BUILD_DIR" -j "$(nproc)" --target halo_cpu_test
+$QEMU_CMD "$BUILD_DIR/halo_cpu_test" --rounds 40
+
 echo "== [display-gl] Running pocket_display_gl_test (the display shaders on arm64 Mesa llvmpipe, EGL surfaceless) under QEMU ($QEMU_CPU)"
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pocket_display_gl_test
 # Exit 77 = no GLES2 context here (CI has no arm64 Mesa): reported as SKIP. EMBER_REQUIRE_GL is deliberately not set.

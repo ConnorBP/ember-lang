@@ -3331,6 +3331,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
+        # The halo on the processor (console/display/halo_cpu.hpp): NEON against its plain twin and both against the first version. The halo's loops are written
+        # for the compiler to vectorise: -fno-math-errno makes the square roots plain instructions, -ffp-contract=off keeps vector and scalar code equal.
+        add_executable(halo_cpu_test console/tests/halo_cpu_test.cpp console/display/display_core.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(halo_cpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+        target_compile_options(halo_cpu_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off -fno-math-errno>)
+        add_test(NAME halo_cpu COMMAND halo_cpu_test)
+        set_tests_properties(halo_cpu PROPERTIES TIMEOUT 300)
+
         # The byte-row routines (console/kern/kern.hpp): the NEON versions against their plain twins and an independent reference.
         add_executable(kern_test console/tests/kern_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_include_directories(kern_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern)
@@ -3427,7 +3435,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # sources and the preset table are generated from tools/display (gen_native_display.cjs) into console/display/*.inc.
             add_library(ember_pocket_display STATIC console/display/display_core.cpp console/display/display_gl.cpp console/display/shader_gl.cpp)
             target_include_directories(ember_pocket_display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
-            target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            target_compile_options(ember_pocket_display PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off -fno-math-errno>)   # no-math-errno: the halo's square roots vectorise
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
 
             # The backend choice (D1(b)), the JIT quarantine marker and the PERF lines: SDL-free C++ tests that also run under QEMU.
