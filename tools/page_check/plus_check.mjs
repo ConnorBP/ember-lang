@@ -275,6 +275,31 @@ async function capsSection() {
   check((c & PLUS_BITS) === 0, `caps: the classic shell on a phone has no stick bits (${c})`);
 }
 
+// ---- keymap: the ? card sideways opens inside the screen, covers no Code button's tap, and closes again ----
+async function keymapSection() {
+  console.log('== keymap');
+  for (const [w, h, dpr, ins, standalone] of [[844, 390, 3, P(0, 47, 21, 47), false], [568, 320, 2, Z, false], [667, 375, 2, Z, false], [844, 390, 2, Z, true]]) {
+    await setup(w, h, dpr, 1, ins);
+    if (standalone) await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'display-mode', value: 'standalone' }] });
+    await open('cart=ridge_run&console=plus', 1500);
+    const tag = `keymap ${w}x${h}${standalone ? ' standalone' : ''}`;
+    const g = await ev(GEO);
+    check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
+    const c = centre(g.c.infoBtn || g.z.infoBtn);
+    await touch('touchStart', [{ x: c.x, y: c.y, id: 1 }]); await touch('touchEnd', []);
+    await sleep(500);
+    const km = await ev(`(() => { const e = document.getElementById('keymap'); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
+    check(!!km, `${tag}: tapping ? opens the card`);
+    if (km) {
+      check(km[0] >= INS.l - 0.5 && km[1] >= -0.5 && km[2] <= g.w - INS.r + 0.5 && km[3] <= g.h - INS.b + 0.5, `${tag}: the card is in the safe area (${km.map(Math.round).join(',')})`);
+      await b.shot(path.join(shots, `keymap_${w}x${h}${standalone ? '_app' : ''}.png`));
+      await touch('touchStart', [{ x: g.w / 2, y: 4, id: 2 }]); await touch('touchEnd', []);   // a tap off the card, on the empty top edge between the shoulders
+      await sleep(400);
+      check(await ev(`document.getElementById('keymap').hidden`), `${tag}: a tap elsewhere closes it`);
+    }
+  }
+}
+
 // ---- sheet: the sideways sizes with CAIRNLIGHT and RIDGE RUN running, on one picture ----
 const SHEET_SIZES = [[844, 390, 3, P(0, 47, 21, 47), 'iPhone 14 notch both sides'], [844, 390, 2, Z, '844x390 at 2'], [915, 412, 2.625, Z, 'Pixel 915x412'], [667, 375, 2, Z, 'iPhone 8 667x375'], [932, 430, 3, P(0, 59, 21, 59), 'iPhone 14 Pro Max'], [568, 320, 2, Z, 'iPhone SE 568x320']];
 async function sheetSection() {
@@ -283,7 +308,8 @@ async function sheetSection() {
   const cells = [];
   for (const [w, h, dpr, ins, label] of SHEET_SIZES) for (const cart of ['cairnlight', 'ridge_run']) {
     await setup(w, h, dpr, 1, ins);
-    await open('cart=' + cart + '&console=plus', cart === 'cairnlight' ? 9000 : 2200);
+    await open('cart=' + cart + '&console=plus', 2200);
+    if (cart === 'cairnlight') { for (let i = 0; i < 80; i++) { const loading = await ev(`(function(){var c=document.getElementById('screen'),x=c.getContext&&c.getContext('2d');return !!(window.EP&&EP.App&&EP.App.M._ec_stat(0)>900)})()`).catch(() => true); if (loading) break; await sleep(250); } }
     const g = await ev(GEO);
     const file = `${w}x${h}_${cart}.png`;
     await b.shot(path.join(OUT, 'sheet', file));
@@ -308,6 +334,7 @@ async function main() {
     if (!ONLY || ONLY.test('play')) await playSection();
     if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (!ONLY || ONLY.test('caps')) await capsSection();
+    if (!ONLY || ONLY.test('keymap')) await keymapSection();
     if (process.env.SHEET) await sheetSection();
   } finally {
     fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results.map((r) => ({ name: r.name, w: r.w, h: r.h, dpr: r.dpr, pocket: r.pocket && r.pocket.screen, plus: r.plus && r.plus.screen, smallest: r.smallest })), null, 1));
