@@ -398,7 +398,9 @@ class Sim {
   }
   putClay(cx, cy) {
     let n = 0; const g = this.g;
-    for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) { if (this.clay <= 0) break; if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2 || this.gateAt(x, y)) continue; const i = y * GW + x; if (g[i] === 0 || LIQ[g[i]]) { if (g[i] === 0) this.pushGas(i); else this.squeeze(i); g[i] = M.CLAY; this.a[i] = 0; this.s[i] = 0; this.clay--; this.clayUsed++; n++; } }
+    if (this.clay <= 0) return 0;      // a placement is one lump: it costs LUMP (4) whatever number of cells it fills, or what is left
+    for (let y = cy; y <= cy + 1; y++) for (let x = cx; x <= cx + 1; x++) { if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2 || this.gateAt(x, y)) continue; const i = y * GW + x; if (g[i] === 0 || LIQ[g[i]]) { if (g[i] === 0) this.pushGas(i); else this.squeeze(i); g[i] = M.CLAY; this.a[i] = 0; this.s[i] = 0; n++; } }
+    if (n > 0) { const c = Math.min(4, this.clay); this.clay -= c; this.clayUsed += c; }
     return n;
   }
   hash() { let h = 2166136261; for (let i = 0; i < GN; i++) { h = Math.imul(h ^ this.g[i], 16777619); h = Math.imul(h ^ (this.a[i] + this.s[i] * 1024), 16777619); } return h >>> 0; }

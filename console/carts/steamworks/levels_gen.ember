@@ -24,7 +24,7 @@ fn build_lv1() {
     lv_done();
 }
 
-// ---- 2: STUCK TANK ----
+// ---- 2: STUCK TANK (breather) ----
 fn build_lv2() {
     lv_reset_base(0);
     lv_limits(0, 2);
@@ -768,5 +768,5 @@ fn draw_level_hint(lv: i64) {
 
 // 1 for a breather chamber (no decision expected)
 fn level_is_breather(lv: i64) -> bool {
-    return lv == 0 || lv == 20;
+    return lv == 0 || lv == 1 || lv == 20;
 }

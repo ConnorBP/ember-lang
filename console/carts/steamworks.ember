@@ -2177,7 +2177,6 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
     let mut n: i64 = 0;
     for (let mut y: i64 = cy; y <= cy + 1; y += 1) {
         for (let mut x: i64 = cx; x <= cx + 1; x += 1) {
-            if (g_clay <= 0) { break; }
             if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2 || gate_at(x, y) >= 0) { continue; }
             let i: i64 = y * GW + x;
             let m: i64 = g[i] as i64;
@@ -2186,13 +2185,15 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
                 g[i] = M_CLAY as u8;
                 w_g_a[i] = 0;
                 w_g_s[i] = 0;
-                g_clay -= 1;
-                g_clay_used += 1;
                 n += 1;
             }
         }
     }
     if (n > 0) {
+        // a placement is one lump: it costs 4 whatever number of cells it fills (or what is left)
+        let cost: i64 = g_clay < 4 ? g_clay : 4;
+        g_clay -= cost;
+        g_clay_used += cost;
         g_terrain_dirty = 1;
         sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_clay();
@@ -2661,7 +2662,7 @@ fn build_lv1() {
     lv_done();
 }
 
-// ---- 2: STUCK TANK ----
+// ---- 2: STUCK TANK (breather) ----
 fn build_lv2() {
     lv_reset_base(0);
     lv_limits(0, 2);
@@ -3405,7 +3406,7 @@ fn draw_level_hint(lv: i64) {
 
 // 1 for a breather chamber (no decision expected)
 fn level_is_breather(lv: i64) -> bool {
-    return lv == 0 || lv == 20;
+    return lv == 0 || lv == 1 || lv == 20;
 }
 // --- end import: levels_gen.ember ---
 // --- begin import: levels_meta.ember ---

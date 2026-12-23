@@ -2,14 +2,14 @@
 const { M } = require('./sim.js');
 const { WATER: W, LAVA: L, OIL: O, DIRT: D, CLAY: C, COPPER: CU, GRATE: G, BRICK: X, GA, GB, STONE: S, OBS } = M;
 module.exports = [
-{ id: 'first_cut', name: 'FIRST CUT', actName: 'COLD IRON', breather: true, digs: 2, clay: 0,
+{ id: 'first_cut', breather: true, name: 'FIRST CUT', actName: 'COLD IRON', breather: true, digs: 2, clay: 0,
   build(m) {
     m.fill(4, 1, 44, 1, G).air(4, 2, 14, 12).fill(4, 6, 14, 8, W);           // the tank, open to the sky
     m.fill(5, 14, 2, 3, D).air(5, 17, 2, 14).fill(5, 31, 2, 1, G);            // left plug: straight down a grate
     m.fill(15, 14, 2, 3, D).air(15, 17, 2, 8).air(15, 25, 16, 2).air(29, 27, 2, 6).air(26, 28, 14, 10).fill(38, 27, 2, 1, G);
     m.goal('W', 26, 28, 14, 10, 80); },
   act: { left: ['dig', 6, 15], right: ['dig', 16, 15] }, solution: ['right'], tries: { left: ['left', 'rest', 'right'] } },
-{ id: 'stuck_tank', name: 'STUCK TANK', digs: 2, clay: 0,
+{ id: 'stuck_tank', breather: true, name: 'STUCK TANK', digs: 2, clay: 0,
   build(m) {
     m.air(12, 17, 26, 6).fill(12, 18, 26, 5, W);                              // sealed tank, one row of air
     m.fill(17, 14, 2, 3, D).air(11, 9, 12, 5);                                 // roof plug 1: a closed pocket

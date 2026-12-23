@@ -115,8 +115,9 @@ async function open(o = {}) {
 // play a sequence: returns { won, steps, clay, digs, ticks, units: {max, p99, mean}, stepsUntilWin }
 let renderDone = false;
 const Mod_log = (h) => h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x))[0];
-function playChamber(h, n, seq, withDraw) {
+function playChamber(h, n, seq, withDraw, gap) {
   const L = levels[n - 1];
+  if (gap === undefined) gap = +opt('--gap', 6);
   if (withDraw) h.tick(30, n - 1); else h.tick(1, n - 1);
   const units = [];
   let ticks = 0;
@@ -139,8 +140,9 @@ function playChamber(h, n, seq, withDraw) {
     if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
     last = String(q);
     if (NAMES[q]) { acts.push([ticks, 2, NAMES[q]]); h.tick(2, NAMES[q]); }
+    else if (/^[cd]:\d+,\d+$/.test(q)) { const [x, y] = q.slice(2).split(',').map(Number); const dig = q[0] === 'd'; const ax = !L.mirror ? x : dig ? 51 - x : 50 - x; acts.push([ticks, dig ? 3 : 4, ax + 100 * y]); h.tick(dig ? 3 : 4, ax + 100 * y); }   // raw cell, in the chamber's own (unmirrored) coordinates
     else { const a = L.act && L.act[q]; if (!a) throw new Error(L.id + ': no action ' + q); const ax = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; acts.push([ticks, a[0] === 'dig' ? 3 : 4, ax + 100 * a[2]]); h.tick(a[0] === 'dig' ? 3 : 4, ax + 100 * a[2]); }
-    wait(6);
+    wait(gap);
   }
   if (has('--render')) { h.tick(30, n - 1); for (let k = 0; k < 40; k++) { h.tick(31, 0); } const names = ['backdrop', 'terrain', 'fluid rows', 'trembling', 'fixtures', 'particles', 'cursor', 'hud+toast']; console.log('   draw cost at step 20 of L' + n + ': ' + names.map((nm, i) => nm + ' ' + h.tick(40 + i, 0)).join(', ') + ', render_world total ' + h.tick(49, 0) + ', rebuild terrain ' + h.tick(48, 0) + ' (the driver itself costs about 28000)'); }
   let c = 0; while (!h.report().won && c < 600) { step(); c++; }
