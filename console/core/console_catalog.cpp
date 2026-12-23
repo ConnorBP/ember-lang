@@ -109,11 +109,13 @@ void build_embedded_catalog(CatalogState& s) {
         e.version = "1.0.0";
         e.version_code = 100;
         e.min_runtime_version = 10000;
+        e.preferred_shell = "pocket";
         if (ec.src && ec.len > 0) {
             const CartHeaderMeta hm = parse_cart_header_meta(ec.src, size_t(ec.len));
             if (!hm.version.empty()) e.version = hm.version;
             if (hm.version_code > 0) e.version_code = hm.version_code;
             if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+            if (!hm.preferred_shell.empty()) e.preferred_shell = hm.preferred_shell;
         }
         e.from_host = false;
         e.embedded_index = i;
@@ -225,6 +227,7 @@ void populate_host_version(const fs::path& src_canon, const std::string& market_
         e.version_code = 1;
     }
     e.min_runtime_version = 10000;
+    e.preferred_shell = "pocket";
     // Read first 4096 bytes of source to parse // @cart.* headers without loading full source eagerly.
     std::ifstream f(src_canon, std::ios::binary);
     if (f) {
@@ -236,6 +239,7 @@ void populate_host_version(const fs::path& src_canon, const std::string& market_
             if (!hm.version.empty()) e.version = hm.version;
             if (hm.version_code > 0) e.version_code = hm.version_code;
             if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+            if (!hm.preferred_shell.empty()) e.preferred_shell = hm.preferred_shell;
         }
     }
     if (!market_meta_json.empty()) {
@@ -275,6 +279,15 @@ CartHeaderMeta parse_cart_header_meta(const char* src, size_t len) {
                     const std::string val(src + p, vend - p);
                     if (key == "version" && val.size() <= 16) {
                         out.version = val;
+                    } else if (key == "shell") {
+                        std::string lower;
+                        lower.reserve(val.size());
+                        for (char c : val) {
+                            lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+                        }
+                        if (lower == "pocket" || lower == "plus") {
+                            out.preferred_shell = lower;
+                        }
                     } else if (key == "version_code" || key == "min_runtime_version") {
                         int v = 0;
                         bool ok = !val.empty();
@@ -660,6 +673,7 @@ int catalog_upsert_cart(const char* name, const char* title, const char* src, si
             e.version = hm.version.empty() ? "1.0.0" : hm.version;
             e.version_code = vc;
             if (hm.min_runtime_version > 0) e.min_runtime_version = hm.min_runtime_version;
+            e.preferred_shell = hm.preferred_shell.empty() ? "pocket" : hm.preferred_shell;
             if (has_dec) {
                 e.has_icon = true;
                 e.icon = dec;
@@ -679,6 +693,7 @@ int catalog_upsert_cart(const char* name, const char* title, const char* src, si
     e.version = hm.version.empty() ? "1.0.0" : hm.version;
     e.version_code = vc;
     e.min_runtime_version = hm.min_runtime_version > 0 ? hm.min_runtime_version : 10000;
+    e.preferred_shell = hm.preferred_shell.empty() ? "pocket" : hm.preferred_shell;
     if (has_dec) {
         e.has_icon = true;
         e.icon = std::move(dec);

@@ -247,7 +247,7 @@
     { name: 'sprite', scope: 'stmt', desc: 'define a sprite from hex art',
       body: 'sprite(r"""\n    ..dd..\n    .dccd.\n    dceecd\n    dceecd\n    .dccd.\n    ..dd..\n""", ${1:0});\n$0' },
     { name: 'cartmeta', scope: 'top', desc: 'Cart Market @cart.* header comments',
-      body: '// @cart.title: ${1:My Cart}\n// @cart.author: ${2:Author}\n// @cart.tag: ${3:ARCADE}\n// @cart.version: ${4:1.0.0}\n// @cart.version_code: ${5:10000}\n$0' },
+      body: '// @cart.title: ${1:My Cart}\n// @cart.author: ${2:Author}\n// @cart.tag: ${3:ARCADE}\n// @cart.version: ${4:1.0.0}\n// @cart.version_code: ${5:10000}\n// @cart.shell: ${6:pocket}\n$0' },
     { name: 'scoreboard', scope: 'stmt', desc: 'draw top global leaderboard scores (lb_*)',
       body: 'if (lb_available() != 0 && lb_status() == 2) {\n    for (let mut i: i64 = 0; i < lb_count() && i < ${1:5}; i += 1) {\n        let y: i64 = ${2:24} + i * 10;\n        color(12); cursor(12, y); num(lb_rank(i));\n        color(14); lb_draw_name(i, 28, y);\n        color(13); cursor(84, y); num(lb_score(i));\n    }\n}\n$0' }
   ];

@@ -20,8 +20,28 @@
 
   <main class="grid" id="grid">
     <section class="console-col" id="consoleCol" aria-label="Console">
-      <div class="shell" id="shell" tabindex="0" role="application"
-           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, C and V for X and Y, Q and E for L1 and R1, R and F for L2 and R2, Enter for START, Shift for SELECT. W A S D is also the left stick and the arrow keys the right stick. Any standard gamepad works too.">
+      <div class="shell" id="shell" tabindex="0" role="application" data-console-shell="pocket"
+           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, C and V for X and Y, Q and E for L1 and R1, R and F for L2 and R2, G and H for L3 and R3, Enter for START, Shift for SELECT. W A S D is also the left stick and the arrow keys the right stick. Any standard gamepad works too.">
+        <aside class="plus-wing plus-wing-l plus-only" id="wingL" aria-label="Left shoulder buttons">
+          <button type="button" class="wing-btn wing-trig wing-l2 plus-only" data-bit="12" id="btnL2" aria-label="L2 trigger (R)">
+            <span class="wing-key" aria-hidden="true">R</span>
+            <span class="wing-lbl">L2</span>
+          </button>
+          <button type="button" class="wing-btn wing-shld wing-l1 plus-only" data-bit="10" id="btnL1" aria-label="L1 bumper (Q)">
+            <span class="wing-key" aria-hidden="true">Q</span>
+            <span class="wing-lbl">L1</span>
+          </button>
+        </aside>
+        <aside class="plus-wing plus-wing-r plus-only" id="wingR" aria-label="Right shoulder buttons">
+          <button type="button" class="wing-btn wing-trig wing-r2 plus-only" data-bit="13" id="btnR2" aria-label="R2 trigger (F)">
+            <span class="wing-key" aria-hidden="true">F</span>
+            <span class="wing-lbl">R2</span>
+          </button>
+          <button type="button" class="wing-btn wing-shld wing-r1 plus-only" data-bit="11" id="btnR1" aria-label="R1 bumper (E)">
+            <span class="wing-key" aria-hidden="true">E</span>
+            <span class="wing-lbl">R1</span>
+          </button>
+        </aside>
         <div class="shell-body">
           <div class="bezel">
             <div class="stripe">
@@ -70,12 +90,22 @@
           </div>
 
           <div class="controls" id="controls">
+            <div class="analog-stick stick-l plus-only" id="stickL" role="application" aria-label="Left analog stick (W A S D)">
+              <div class="stick-well"><span class="stick-ring" aria-hidden="true"></span><span class="stick-puck" aria-hidden="true"></span></div>
+            </div>
+            <button type="button" class="stick-click btn-l3 plus-only" data-bit="18" id="btnL3" aria-label="L3 left stick click (G)"><span>L3</span></button>
             <button type="button" class="dpad" id="dpad" aria-label="Directional pad (arrow keys or W A S D)">
               <span class="arm arm-l"></span><span class="arm arm-r"></span><span class="arm arm-u"></span><span class="arm arm-d"></span>
               <span class="hub"></span>
             </button>
+            <button type="button" class="abtn btn-x plus-only" data-bit="8" id="btnX" aria-label="X button (C)"><span>X</span></button>
+            <button type="button" class="abtn btn-y plus-only" data-bit="9" id="btnY" aria-label="Y button (V)"><span>Y</span></button>
             <button type="button" class="abtn btn-b" data-bit="5" id="btnB" aria-label="B button (X or K)"><span>B</span></button>
             <button type="button" class="abtn btn-a" data-bit="4" id="btnA" aria-label="A button (Z, J or Space)"><span>A</span></button>
+            <button type="button" class="stick-click btn-r3 plus-only" data-bit="19" id="btnR3" aria-label="R3 right stick click (H)"><span>R3</span></button>
+            <div class="analog-stick stick-r plus-only" id="stickR" role="application" aria-label="Right analog stick (arrow keys)">
+              <div class="stick-well"><span class="stick-ring" aria-hidden="true"></span><span class="stick-puck" aria-hidden="true"></span></div>
+            </div>
             <button type="button" class="pill pill-select" data-bit="7" id="btnSelect" aria-label="SELECT (Shift)"><i></i><span>SELECT</span></button>
             <button type="button" class="pill pill-start" data-bit="6" id="btnStart" aria-label="START (Enter)"><i></i><span>START</span></button>
             <div class="grille" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -91,6 +121,7 @@
                 <dt>X / Y</dt><dd><kbd>C</kbd> <kbd>V</kbd></dd>
                 <dt>L1 / R1</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd>
                 <dt>L2 / R2</dt><dd><kbd>R</kbd> <kbd>F</kbd></dd>
+                <dt>L3 / R3</dt><dd><kbd>G</kbd> <kbd>H</kbd></dd>
                 <dt>Left stick</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
                 <dt>Right stick</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></dd>
                 <dt>Gamepad</dt><dd>any standard controller</dd>
@@ -151,6 +182,11 @@
               <label><input type="radio" name="flr" value="40"> 40</label>
               <label><input type="radio" name="flr" value="55"> 55 readable</label>
               <label><input type="radio" name="flr" value="70"> 70</label>
+            </fieldset>
+            <fieldset class="shell-pick"><legend>Console shell</legend>
+              <label><input type="radio" name="shellModel" value="auto" checked> Auto <small>cart default</small></label>
+              <label><input type="radio" name="shellModel" value="pocket"> Pocket <small>classic EP-16</small></label>
+              <label><input type="radio" name="shellModel" value="plus"> Plus <small>EP-16+ dual-stick</small></label>
             </fieldset>
             <label class="scr-calm"><input type="checkbox" id="chkCalm"> Calm <small>slower fades, half glow, flash limit</small></label>
           </div>
@@ -248,7 +284,7 @@
           <p class="doc-status" id="docsStatus" role="status">Loading the docs when this panel opens.</p>
           <div id="docsRoot"></div>
           <section id="docsKeys" class="docs-keys" hidden>
-            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, C and V, Q and E, R and F, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
+            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, C and V, Q and E, R and F, G and H, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
             <table class="api-table" id="docsKeysTable">
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>undo</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>redo</td></tr>
@@ -350,6 +386,7 @@
 <script src="embed.js"></script>
 <script src="cart_market.js"></script>
 <script src="auth_publish_ui.js"></script>
+<script src="plus_shell.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const args = process.argv.slice(2);
@@ -24,6 +25,7 @@ const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const { buildIndex, SHIPPED_CART_META } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
+const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
 
 let checks = 0;
 let failures = 0;
@@ -150,7 +152,58 @@ async function main() {
     const sc = built.carts.find((c) => c.slug === s);
     check(!!sc && sc.official === true && sc.preloaded === true && sc.version_code === 100 && sc.has_icon === true,
       'linked official shipped cart ' + s + ' emitted at baseline version_code 100 with icon');
+    const wantShell = s === 'cairnlight' ? 'plus' : 'pocket';
+    check(!!sc && sc.shell === wantShell, 'shipped cart ' + s + ' has shell="' + wantShell + '"');
   }
+  // build_index derives shell from // @cart.shell: and rejects invalid meta.json shell values
+  const shellIdxDir = path.join(scratch, 'shell_idx_carts');
+  fs.mkdirSync(path.join(shellIdxDir, 'plus_hdr'), { recursive: true });
+  const plusHdrSrc = '// @cart.shell: PLUS\n// @cart.version: 1.0.0\n// @cart.version_code: 100\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n';
+  fs.writeFileSync(path.join(shellIdxDir, 'plus_hdr', 'cart.ember'), plusHdrSrc, 'utf8');
+  fs.writeFileSync(path.join(shellIdxDir, 'plus_hdr', 'meta.json'), JSON.stringify({
+    kind: 'game', slug: 'plus_hdr', title: 'Plus Header', author: 'Dev', tag: 'ACTION',
+    version: '1.0.0', version_code: 100, min_runtime_version: 10000, sha256: MC.sha256Hex(plusHdrSrc),
+  }, null, 2), 'utf8');
+  const shellIdxBuilt = buildIndex({ cartsDir: shellIdxDir, includeShipped: false, outDir: path.join(scratch, 'shell_idx_out') });
+  check(shellIdxBuilt.carts.length === 1 && shellIdxBuilt.carts[0].shell === 'plus',
+    'build_index derives shell="plus" case-insensitively from // @cart.shell: header');
+  const badShellDir = path.join(scratch, 'bad_shell_carts');
+  fs.mkdirSync(path.join(badShellDir, 'bad_sh'), { recursive: true });
+  fs.writeFileSync(path.join(badShellDir, 'bad_sh', 'cart.ember'), sampleSrc, 'utf8');
+  fs.writeFileSync(path.join(badShellDir, 'bad_sh', 'meta.json'), JSON.stringify({
+    kind: 'game', slug: 'bad_sh', title: 'Bad Shell', author: 'Dev', tag: 'GAME',
+    version: '1.0.0', version_code: 100, min_runtime_version: 10000, shell: 'xbox', sha256: MC.sha256Hex(sampleSrc),
+  }, null, 2), 'utf8');
+  let badShellThrew = false;
+  try { buildIndex({ cartsDir: badShellDir, includeShipped: false, outDir: path.join(scratch, 'bad_shell_out') }); } catch (e) { badShellThrew = true; }
+  check(badShellThrew, 'build_index rejects invalid meta.json shell value');
+  // sign_cart.cjs extracts shell from @cart.shell: without breaking signature verification, and leaves omitted shell absent
+  const signDir = path.join(scratch, 'sign_shell');
+  fs.mkdirSync(signDir, { recursive: true });
+  const signPlusCart = path.join(signDir, 'plus.ember');
+  const signPlusMeta = path.join(signDir, 'plus.json');
+  fs.writeFileSync(signPlusCart, plusHdrSrc, 'utf8');
+  fs.writeFileSync(signPlusMeta, JSON.stringify({
+    kind: 'game', slug: 'plus_hdr', title: 'Plus Header', author: 'Dev', tag: 'ACTION',
+    version: '1.0.0', version_code: 100,
+  }, null, 2), 'utf8');
+  execFileSync(process.execPath, [path.join(ROOT, 'tools', 'market', 'sign_cart.cjs'),
+    '--sign', '--meta', signPlusMeta, '--cart', signPlusCart, '--seed', authorKp.seedHex]);
+  const signedPlusDoc = JSON.parse(fs.readFileSync(signPlusMeta, 'utf8'));
+  check(signedPlusDoc.shell === 'plus' && MC.verifyCartMeta(signedPlusDoc),
+    'sign_cart.cjs extracts shell="plus" from @cart.shell: and produces valid signature');
+  const signPlainCart = path.join(signDir, 'plain.ember');
+  const signPlainMeta = path.join(signDir, 'plain.json');
+  fs.writeFileSync(signPlainCart, sampleSrc, 'utf8');
+  fs.writeFileSync(signPlainMeta, JSON.stringify({
+    kind: 'game', slug: 'plain_cart', title: 'Plain Cart', author: 'Dev', tag: 'GAME',
+    version: '1.0.0', version_code: 100,
+  }, null, 2), 'utf8');
+  execFileSync(process.execPath, [path.join(ROOT, 'tools', 'market', 'sign_cart.cjs'),
+    '--sign', '--meta', signPlainMeta, '--cart', signPlainCart, '--seed', authorKp.seedHex]);
+  const signedPlainDoc = JSON.parse(fs.readFileSync(signPlainMeta, 'utf8'));
+  check(!('shell' in signedPlainDoc) && MC.verifyCartMeta(signedPlainDoc),
+    'sign_cart.cjs omits shell when neither meta.json nor @cart.shell: declares it');
   // Signed official update in market/carts supersedes pre-loaded baseline; unsigned override is rejected
   const ovrDir = path.join(scratch, 'shipped_ovr_carts');
   fs.mkdirSync(path.join(ovrDir, 'last_ember'), { recursive: true });
@@ -247,6 +300,59 @@ async function main() {
   })).json();
   check(kvIdx.carts.some((c) => c.slug === 'kv_game') && kvIdx.carts.some((c) => c.slug === 'ember_spark'),
     'Pages Function merges static ASSETS and KV carts');
+  const kvGameEntry = kvIdx.carts.find((c) => c.slug === 'kv_game');
+  check(!!kvGameEntry && kvGameEntry.shell === 'pocket',
+    'Pages Function defaults omitted shell to "pocket"');
+  // Pages Function shell validation + explicit + derived from @cart.shell:
+  const kvPlusPost = await cfMod.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/carts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.2' },
+      body: JSON.stringify({
+        kind: 'game', slug: 'kv_plus', title: 'KV Plus', author: 'Cloud', tag: 'ACTION',
+        version: '1.0.0', version_code: 100, min_runtime_version: 10000, shell: 'plus',
+        source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
+      }),
+    }),
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+  });
+  const kvPlusDoc = await kvPlusPost.json();
+  check(kvPlusPost.status === 201 && kvPlusDoc.cart && kvPlusDoc.cart.shell === 'plus',
+    'Pages Function accepts and returns explicit shell="plus"');
+  const kvPlusGet = await (await cfMod.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/carts/kv_plus.json'),
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+  })).json();
+  check(kvPlusGet.ok && kvPlusGet.cart.shell === 'plus',
+    'Pages Function /carts/<slug>.json returns shell="plus"');
+  const kvHdrPost = await cfMod.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/carts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.3' },
+      body: JSON.stringify({
+        kind: 'game', slug: 'kv_hdr_plus', title: 'KV Hdr Plus', author: 'Cloud', tag: 'ACTION',
+        version: '1.0.0', version_code: 100, min_runtime_version: 10000,
+        source: plusHdrSrc, sha256: MC.sha256Hex(plusHdrSrc),
+      }),
+    }),
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+  });
+  const kvHdrDoc = await kvHdrPost.json();
+  check(kvHdrPost.status === 201 && kvHdrDoc.cart && kvHdrDoc.cart.shell === 'plus',
+    'Pages Function derives shell="plus" from // @cart.shell: header');
+  const kvBadShell = await cfMod.onRequest({
+    request: new Request('https://ember.segfault.site/api/v1/carts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.0.0.4' },
+      body: JSON.stringify({
+        kind: 'game', slug: 'kv_bad_shell', title: 'Bad', author: 'Cloud', tag: 'GAME',
+        version: '1.0.0', version_code: 100, shell: 'switch',
+        source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
+      }),
+    }),
+    env: { ASSETS: mockAssets, EMBER_MARKET_KV: mockKv },
+  });
+  check(kvBadShell.status === 400, 'Pages Function rejects invalid shell with 400');
 
   // ---- 3. Live server.cjs CRUD, security, anti-rollback, anti-hijack, rate-limit ----
   console.log('-- 3. live server.cjs CRUD & security guards');
@@ -377,6 +483,45 @@ async function main() {
     const filtered = await httpReq(port, 'GET', '/api/v1/carts?tag=ARCADE&q=gem');
     check(filtered.status === 200 && filtered.json.carts.length === 1 && filtered.json.carts[0].slug === 'official_gem',
       'GET /api/v1/carts?tag=&q= filters accurately');
+    check(filtered.json.carts[0].shell === 'pocket',
+      'server.cjs defaults omitted shell to "pocket"');
+
+    // server.cjs shell parity: explicit, header-derived, and invalid (400)
+    const rShellPlus = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify({
+      kind: 'game', slug: 'twin_stick', title: 'Twin Stick', author: 'IndieDev', tag: 'ACTION',
+      version: '1.0.0', version_code: 100, shell: 'plus',
+      source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
+    }), { 'Content-Type': 'application/json' });
+    check(rShellPlus.status === 201 && rShellPlus.json.cart.shell === 'plus',
+      'server.cjs accepts and persists explicit shell="plus"');
+    const rShellHdr = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify({
+      kind: 'game', slug: 'hdr_plus', title: 'Header Plus', author: 'IndieDev', tag: 'ACTION',
+      version: '1.0.0', version_code: 100,
+      source: plusHdrSrc, sha256: MC.sha256Hex(plusHdrSrc),
+    }), { 'Content-Type': 'application/json' });
+    check(rShellHdr.status === 201 && rShellHdr.json.cart.shell === 'plus',
+      'server.cjs derives shell="plus" from // @cart.shell: header');
+    const rShellGet = await httpReq(port, 'GET', '/api/v1/carts/hdr_plus.json');
+    check(rShellGet.status === 200 && rShellGet.json.cart.shell === 'plus',
+      'server.cjs /carts/<slug>.json returns shell="plus"');
+    const rShellBad = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify({
+      kind: 'game', slug: 'bad_shell', title: 'Bad Shell', author: 'IndieDev', tag: 'GAME',
+      version: '1.0.0', version_code: 100, shell: 'PLUS',
+      source: sampleSrc, sha256: MC.sha256Hex(sampleSrc),
+    }), { 'Content-Type': 'application/json' });
+    check(rShellBad.status === 400, 'server.cjs rejects non-strict/invalid shell with 400');
+
+    // AuthPublishUi header parser & form validator
+    check(AuthPublishUi.parseCartHeaders(plusHdrSrc).shell === 'plus',
+      'AuthPublishUi.parseCartHeaders parses // @cart.shell: case-insensitively');
+    check(AuthPublishUi.validatePublishForm({
+      slug: 'ok_cart', title: 'Ok', author: 'Dev', tag: 'GAME', version: '1.0.0', version_code: 100,
+      summary: '', changelog: '', shell: 'plus',
+    }, 10) === null, 'AuthPublishUi.validatePublishForm accepts shell="plus"');
+    check(AuthPublishUi.validatePublishForm({
+      slug: 'ok_cart', title: 'Ok', author: 'Dev', tag: 'GAME', version: '1.0.0', version_code: 100,
+      summary: '', changelog: '', shell: 'invalid',
+    }, 10) !== null, 'AuthPublishUi.validatePublishForm rejects invalid shell');
 
     // ---- 4. Web WASM + EP.CartMarket full integration ----
     console.log('-- 4. Web WASM + EP.CartMarket integration');
@@ -410,8 +555,23 @@ async function main() {
 
     // Install v1 of save-keeper & write save slot
     check(await mkt.install(idxSaveKeeper), 'EP.CartMarket installs save-keeper v1');
-    check(installedEvents.length >= 1 && installedEvents[installedEvents.length - 1].official === false,
-      'community cart install record reports official=false');
+    check(installedEvents.length >= 1 && installedEvents[installedEvents.length - 1].official === false &&
+      installedEvents[installedEvents.length - 1].shell === 'pocket',
+      'community cart install record reports official=false and shell="pocket"');
+
+    // Install twin_stick (shell="plus") and verify persisted + restored shell metadata
+    const idxTwinStick = entries.findIndex((e) => e.slug === 'twin_stick');
+    check(idxTwinStick >= 0 && entries[idxTwinStick].shell === 'plus', 'market entry exposes shell="plus"');
+    check(await mkt.install(idxTwinStick), 'EP.CartMarket installs twin_stick (shell="plus")');
+    check(installedEvents[installedEvents.length - 1].shell === 'plus',
+      'onInstallCart receives rec.shell="plus" for Plus cart');
+    const savedMap = JSON.parse(store.get(ns + 'mcarts'));
+    check(savedMap.twin_stick && savedMap.twin_stick.shell === 'plus',
+      'installed manifest persists shell="plus" for offline restore');
+    const restoredInfo = mkt.restoreInstalled();
+    const restoredTwin = restoredInfo.carts.find((r) => r.slug === 'twin_stick');
+    check(!!restoredTwin && restoredTwin.shell === 'plus',
+      'restoreInstalled preserves rec.shell="plus"');
     const saveId = CartMarket.sanitizeCartId('save-keeper');
     check(saveId === 'save_keeper', 'hyphenated slug maps to valid save id save_keeper');
     store.set(ns + 'saves:' + saveId, JSON.stringify([777, 42]));
