@@ -804,6 +804,25 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
   return good ? 0 : 1;
 }
 
+// The processor's halo is opt-in: with EMBER_HALO unset (or "gpu", or anything but "cpu") a new DisplayGl draws the halo in GPU passes. No GL needed.
+static bool check_halo_default() {
+  const char* saved = std::getenv("EMBER_HALO");
+  const std::string keep = saved ? saved : "";
+  const bool had = saved != nullptr;
+  bool good = true;
+  auto expect = [&](const char* val, bool want) {
+    if (val) setenv("EMBER_HALO", val, 1); else unsetenv("EMBER_HALO");
+    ember::display::DisplayGl d;
+    if (d.halo_cpu() != want) {
+      std::fprintf(stderr, "FAIL halo default: EMBER_HALO=%s gives halo_cpu=%d, want %d\n", val ? val : "(unset)", int(d.halo_cpu()), int(want));
+      good = false;
+    }
+  };
+  expect(nullptr, false); expect("", false); expect("gpu", false); expect("CPU1", false); expect("cpu", true);
+  if (had) setenv("EMBER_HALO", keep.c_str(), 1); else unsetenv("EMBER_HALO");
+  return good;
+}
+
 int main(int argc, char** argv) {
   std::string repo, exp_dir, cmp_ppm, cmp_state, cmp_border = "handheld", cmp_outside;
   bool cmp_fit = false;
@@ -832,6 +851,7 @@ int main(int argc, char** argv) {
   }
   setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
   setenv("EGL_PLATFORM", "surfaceless", 0);
+  if (!check_halo_default()) return 1;
   if (list) return list_devices();
   if (!cmp_ppm.empty()) {
     if (cmp_state.empty() || cmp_w <= 0 || cmp_h <= 0) { std::fprintf(stderr, "--compare-window needs --state, --width and --height\n"); return 2; }

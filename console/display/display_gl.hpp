@@ -28,11 +28,10 @@
 
 namespace ember::display {
 
-// EMBER_HALO=gpu in the environment: the halo in GPU passes (the default is the processor)
-inline bool halo_cpu_default() {
-  const char* e = std::getenv("EMBER_HALO");
-  return !(e && std::strcmp(e, "gpu") == 0);
-}
+// The halo on the processor is opt-in (EMBER_HALO=cpu) until the look gate of plan_ARM_SPEED.md step 2 has the user's yes on the picture pairs;
+// anything else (unset, "gpu", any other word) keeps the GPU passes.
+inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
+inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
 
 class DisplayGl : public Sink {
  public:
@@ -82,8 +81,8 @@ class DisplayGl : public Sink {
   // CPU): the GPU cannot tell without a read-back whether a cell glows, and the halo pass with nothing to spread is not bit for bit the plain pass.
   // Set once the cart is known (ec_shader_count() > 0); a cart without a shader keeps the exact test (glows()).
   void set_force_bloom(bool on) { force_bloom_ = on; }
-  // Where the cells and the halo of a picture in memory (draw() with an fb) are worked out. true (the default, unless EMBER_HALO=gpu is in the environment
-  // when the display is made): on the processor, plain C++ in halo_cpu.hpp, two small uploads and no small pass. false: the GPU passes P0..P6. A picture that
+  // Where the cells and the halo of a picture in memory (draw() with an fb) are worked out. true (only when EMBER_HALO=cpu is in the environment
+  // when the display is made; the default is the GPU passes until the look gate has the user's yes): on the processor, plain C++ in halo_cpu.hpp, two small uploads and no small pass. false: the GPU passes P0..P6. A picture that
   // only exists on the GPU (draw_gpu, a cart with a shader: set_force_bloom) always takes the passes. The two ways make the same picture to within the limits
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }

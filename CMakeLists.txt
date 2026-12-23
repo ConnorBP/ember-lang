@@ -3555,10 +3555,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME pocket_display_gl COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(pocket_display_gl PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
                 ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless")
-            # the same with the halo in GPU passes (EMBER_HALO=gpu), the way shader pictures and the fallback use
-            add_test(NAME pocket_display_gl_passes COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(pocket_display_gl_passes PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
-                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;EMBER_HALO=gpu")
+            # the same with the halo on the processor (EMBER_HALO=cpu; opt-in until the look gate of plan_ARM_SPEED.md step 2 has the user's yes)
+            add_test(NAME pocket_display_gl_cpu COMMAND pocket_display_gl_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(pocket_display_gl_cpu PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77
+                ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;EGL_PLATFORM=surfaceless;EMBER_HALO=cpu")
             # @shader and shade() in the core, no GL: every rule broken once, CPU pictures, the game seeing nothing (plan_GPU_SHADERS 3.5, 5, 7).
             add_executable(shader_core_test console/tests/shader_core_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_test PRIVATE ember_console_core ember_console_carts)
