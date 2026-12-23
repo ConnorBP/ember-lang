@@ -2065,3 +2065,87 @@ html.embed-shell .shell.shell-plus .pill-start { left: calc(var(--u) * 45.8); to
 html.embed-shell .shell.shell-plus .grille { left: 50%; right: auto; bottom: calc(var(--u) * 2.2); }
 html.embed-shell .shell.shell-plus .grille i { height: calc(var(--u) * 8); }
 
+
+/* ---- Ember Pocket Plus sideways: a wide handheld (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
+   The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
+   the shell body, the controls and the wings take no box of their own (display: contents) and everything sits in the shell. Small controls keep a
+   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .shell-plus.pw: the classic shell and the upright Plus are not touched. */
+.shell.shell-plus.pw {
+  --u: 4px;
+  position: fixed; z-index: 1; box-sizing: border-box; border-radius: 0; margin: 0;
+}
+.shell.shell-plus.pw::before {
+  content: ''; position: absolute; left: var(--pw-bx); top: var(--pw-by); width: var(--pw-bw); height: var(--pw-bh); z-index: 0;
+  border-radius: 22px 22px 30px 30px;
+  background: linear-gradient(180deg, var(--body-hi), var(--body));
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.52), inset 0 -3px 0 rgba(0,0,0,.18), inset 1px 0 0 rgba(255,255,255,.16), inset -1px 0 0 rgba(0,0,0,.16), 0 2px 0 rgba(0,0,0,.22), 0 10px 26px rgba(0,0,0,.32);
+}
+.shell.shell-plus.pw .shell-body, .shell.shell-plus.pw .controls, .shell.shell-plus.pw .plus-wing { display: contents; }
+.shell.shell-plus.pw .bezel {
+  position: absolute; z-index: 1; box-sizing: border-box; padding: 8px 4px 5px; margin: 0;
+  border-radius: 8px 8px 14px 8px;
+}
+.shell.shell-plus.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
+.shell.shell-plus.pw .stripe-name, .shell.shell-plus.pw .stripe-lines, .shell.shell-plus.pw .stripe-label { display: none; }
+.shell.shell-plus.pw .well { width: auto; aspect-ratio: auto; }
+.shell.shell-plus.pw .brand {
+  position: absolute; z-index: 1; box-sizing: border-box; padding: 0 2px; container-type: inline-size; display: flex; align-items: center;
+}
+.shell.shell-plus.pw.pw-nobrand .brand { display: none; }
+.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; }
+.shell.shell-plus.pw .brand .flame { width: 14px; }
+.shell.shell-plus.pw .brand .wm-ember { font-size: 21px; }
+.shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
+.shell.shell-plus.pw .brand .wm-model { font-size: 8px; }
+.shell.shell-plus.pw .brand .tagline { display: none; }
+@container (max-width: 150px) { .shell.shell-plus.pw .brand .wm-model { display: none; } }
+.shell.shell-plus.pw .grille { display: none; }
+
+/* shoulder buttons: tabs on the top edge */
+.shell.shell-plus.pw .wing-btn {
+  position: absolute; z-index: 2; box-sizing: border-box; margin: 0; flex: none; padding: 0; gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-top: 0;
+  border-radius: 0 0 14px 14px;
+  box-shadow: inset 0 -1px 0 rgba(255,255,255,.14), inset 0 -4px 8px rgba(0,0,0,.4), 0 3px 6px rgba(0,0,0,.32);
+}
+.shell.shell-plus.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
+.shell.shell-plus.pw .plus-wing-l .wing-btn::before, .shell.shell-plus.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
+.shell.shell-plus.pw .wing-key { display: none; }
+.shell.shell-plus.pw .wing-lbl { margin-top: 7px; }
+.shell.shell-plus.pw .plus-wing-l .wing-btn, .shell.shell-plus.pw .plus-wing-r .wing-btn, .shell.shell-plus.pw .plus-wing-l .wing-shld, .shell.shell-plus.pw .plus-wing-r .wing-shld {
+  padding: 0; border-radius: 0 0 14px 14px; border-left: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-right: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
+}
+.shell.shell-plus.pw .plus-wing-l .wing-btn.down, .shell.shell-plus.pw .plus-wing-l .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-l .wing-btn:active,
+.shell.shell-plus.pw .plus-wing-r .wing-btn.down, .shell.shell-plus.pw .plus-wing-r .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-r .wing-btn:active {
+  transform: translateY(1px); box-shadow: inset 0 3px 7px rgba(0,0,0,.6);
+}
+
+/* sticks, D-pad and the face buttons keep their drawing; the box is the layout's */
+.shell.shell-plus.pw .analog-stick, .shell.shell-plus.pw .dpad, .shell.shell-plus.pw .abtn { z-index: 2; margin: 0; }
+.shell.shell-plus.pw .analog-stick { padding: 5px; box-sizing: border-box; }
+.shell.shell-plus.pw .abtn { box-sizing: border-box; font-size: 17px; }
+
+/* L3 R3 SELECT START and the ? button: the element is the tap zone, the nub is drawn inside it */
+.shell.shell-plus.pw .stick-click, .shell.shell-plus.pw .pill, .shell.shell-plus.pw .controls .info-btn {
+  z-index: 2; margin: 0; padding: 0; box-sizing: border-box; background: none; border: 0; box-shadow: none; transform: none; filter: none;
+}
+.shell.shell-plus.pw .stick-click::before, .shell.shell-plus.pw .pill::before, .shell.shell-plus.pw .controls .info-btn::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
+  background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+  transition: transform 70ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after { content: none; }
+.shell.shell-plus.pw .pill i { display: none; }
+.shell.shell-plus.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
+.shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }
+.shell.shell-plus.pw .stick-click { font-size: 10px; }
+.shell.shell-plus.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.shell.shell-plus.pw .controls .down, .shell.shell-plus.pw .stick-click.down, .shell.shell-plus.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
+.shell.shell-plus.pw .stick-click.down::before, .shell.shell-plus.pw .stick-click.is-active::before, .shell.shell-plus.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.shell.shell-plus.pw .keymap {
+  left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 16px); z-index: 40;
+}
+
+/* the floating Code button of the phone shell sits in the right hand's lower corner (the layout keeps it free) */
+html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: calc(4px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); height: 44px; padding: 0 16px; }

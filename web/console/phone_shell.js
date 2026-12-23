@@ -190,6 +190,7 @@
         pending = true; lastW = -1;                         // the width the keyboard hold compares against is no longer the layout's
         applySize(L, ins, h);                               // the console under the scrim takes the new size; a bar that no longer fits is hidden
         root.toggleAttribute('data-ph-bar-gone', chrome === 'bar');
+        if (opts.onLayout) opts.onLayout({ w: w, h: h, ins: ins });
         return;
       }
       lastLayout = L; lastW = w; pending = false; layoutKey = key;
@@ -197,6 +198,7 @@
       applySize(L, ins, h);
       fitChip();
       root.removeAttribute('data-ph-bar-gone');
+      if (opts.onLayout) opts.onLayout({ w: w, h: h, ins: ins });
       if (L.chrome !== chrome) {
         chrome = L.chrome;
         root.classList.toggle('ph-bar', chrome === 'bar'); root.classList.toggle('ph-float', chrome === 'float');

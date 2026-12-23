@@ -3092,6 +3092,7 @@
     root.style.setProperty('--eh', f.h + 'px');
     el.shell.style.setProperty('--sw', (p.shell ? p.shellW : p.screenW) + 'px');
     placeEmbedButtons(p);
+    return p;
   }
   // the sound button and the link to the full page: over the screen in the bare game view, in the handheld's controls when it is
   // shown with no editor, otherwise in the editor's toolbar and status bar
@@ -3128,8 +3129,33 @@
     el.embedNote.hidden = false;
     addLog('embed: no cart named ' + EMBED.cart + ' (carts: ' + known + '), showing ' + r.id, 'warn');
   }
+  // The sideways Plus layout (plus_shell.js wideLayout): a Plus shell on a phone held wider than high (app mode), or in a wide embed frame that shows the handheld alone.
+  // Switching between it and the upright shell releases what the thumbs held (the buttons moved under them).
+  let phoneView = null;                 // { w, h, ins }: the phone shell's layout viewport, while in app mode
+  let plusWideOn = false;
+  function applyPlusWide(embedPlan) {
+    let L = null, tops = null;
+    if (activeShell === 'plus' && plusShell && typeof plusShell.setWide === 'function' && EP.PlusShell.wideLayout) {
+      const dpr = window.devicePixelRatio || 1;
+      if (EMBED) {
+        const f = embedFrame();
+        if (embedPlan && embedPlan.shell && embedPlan.layout === 'game') L = EP.PlusShell.wideLayout({ w: f.w, h: f.h, dpr: dpr, fab: false });
+        tops = { l: 0, t: 0 };
+      } else if (inApp() && phoneView) {
+        const i = phoneView.ins;
+        L = EP.PlusShell.wideLayout({ w: phoneView.w, h: phoneView.h, t: i.t, r: i.r, b: i.b, l: i.l, dpr: dpr, fab: true });
+        tops = { l: i.l, t: i.t };
+      }
+    }
+    const on = !!L;
+    if (on !== plusWideOn) { plusWideOn = on; clearAllInput(); }
+    if (plusShell && typeof plusShell.setWide === 'function') plusShell.setWide(L, tops);
+    document.documentElement.classList.toggle('plus-wide', on);
+  }
   function relayout() {
-    if (EMBED) layoutEmbed();
+    let plan = null;
+    if (EMBED) plan = layoutEmbed();
+    applyPlusWide(plan);
     const cs = getComputedStyle(el.well);
     const w = el.well.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const h = el.well.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
@@ -3613,8 +3639,9 @@
       onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
         filesHost = on ? host : null;
-        if (on) { dockFiles(); fitPhoneActions(); } else if (fileUi) fileUi.undock();
+        if (on) { dockFiles(); fitPhoneActions(); } else { if (fileUi) fileUi.undock(); phoneView = null; if (renderer) relayout(); }
       },
+      onLayout: function (v) { phoneView = v; if (renderer) relayout(); },
       revealCaret: function () { editor.revealCaret(); }
     });
     renderer = EP.Render.create(el.screen, el.fx);

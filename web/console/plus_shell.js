@@ -100,6 +100,106 @@
     };
   }
 
+  // ---- the sideways layout (a phone held wider than high, in app mode or in a wide embed frame) ----
+  // A wide handheld that fills the safe area: the game screen in the middle, as large as the height allows in whole device pixels per game cell
+  // (the renderer's rule), left hand: L2 L1 at the top edge, left stick, D-pad, L3, SELECT; right hand: R2 R1, X Y A B, right stick, R3, START.
+  // Pure: wideLayout() takes the viewport and gives every rectangle in CSS px relative to the safe-area box (left, top = the insets). Tested in plus_shell_test.cjs.
+  const WIDE = {
+    MARGIN_X: 6, MARGIN_Y: 4,         // body to the edge of the safe area
+    BODY_PAD_Y: 4,                    // bezel to the body's top and bottom edge
+    BEZ_X: 4, BEZ_TOP: 8, BEZ_BOT: 5, // the bezel round the game screen (the LED sits in the top strip)
+    SH: [40, 44], SH_W_MAX: 88,       // L1 L2 R1 R2: height (min, preferred), widest
+    STICK: [96, 108], DPAD: [92, 100], FACE: [44, 50],   // diameter or side (min, preferred)
+    ZW: 40, ZH: 40, ZC: 40,           // tap zones of SELECT START (wide, high) and of L3 R3 and the ? button
+    GAP: 4, PAD_OUT: 6, PAD_IN: 3,
+    FAB_W: 112, FAB_H: 44, FAB_RIGHT: 6, FAB_BOTTOM: 4,   // the floating Code button (phone shell), kept free in the right hand's lower corner
+    MIN_SCREEN_W: 160,                // a smaller game screen is not worth a wide layout: the upright one is used
+    SCREEN_W: 160, SCREEN_H: 144,
+    BRAND_H: 30
+  };
+  const lerp = function (pair, t) { return pair[0] + (pair[1] - pair[0]) * t; };
+
+  // One hand, in its own coordinates (x = 0 at the outer edge, y = 0 at the top edge), sized by sc in 0..1 between the minimum and preferred sizes.
+  // Returns { rects, h } or null when it does not fit hw x hh. right: true for the right hand (rows differ; x is mirrored by the caller).
+  function handRects(hw, hh, right, sc, fab) {
+    const W = WIDE, sh = Math.round(lerp(W.SH, sc)), st = Math.round(lerp(W.STICK, sc)), dp = Math.round(lerp(W.DPAD, sc)), fc = Math.round(lerp(W.FACE, sc));
+    const off = Math.round(fc * 0.71 + 0.5) + 1, dia = 2 * off + fc;           // a diamond: neighbours (at 45 degrees) clear each other by a pixel
+    const bw = Math.min(W.SH_W_MAX, Math.floor((hw - W.PAD_OUT - W.PAD_IN - W.GAP) / 2));
+    if (bw < 40) return null;
+    const rows = right ? [dia, st] : [st, dp];
+    const rowW = right ? [dia + W.GAP + W.ZW, st + W.GAP + W.ZC] : [st + W.GAP + W.ZC, dp + W.GAP + W.ZW];
+    if (Math.max.apply(null, rowW) + W.PAD_OUT + W.PAD_IN > hw) return null;
+    const bottom = right && fab ? W.FAB_H + W.FAB_BOTTOM + W.GAP : W.GAP + 2;
+    const used = sh + rows[0] + rows[1] + bottom;
+    const slack = hh - used - 2 * W.GAP;
+    if (slack < 0) return null;
+    const gap = W.GAP + Math.min(14, Math.floor(slack / 2));
+    const y1 = sh + gap, y2 = y1 + rows[0] + gap;
+    const rects = {};
+    const put = function (id, x, y, w, h, dw, dh) { rects[id] = { x: x, y: y, w: w, h: h, dw: dw || w, dh: dh || h }; };
+    const x0 = function (w) { return W.PAD_OUT + Math.max(0, Math.floor((hw - W.PAD_OUT - W.PAD_IN - w) * 0.3)); };
+    const inner = function (gx, gw) { return gx + gw - W.ZW; };                // the inner column (toward the screen) of a row group of width gw at gx
+    put(right ? 'btnR2' : 'btnL2', W.PAD_OUT, 0, bw, sh);
+    put(right ? 'btnR1' : 'btnL1', W.PAD_OUT + bw + W.GAP, 0, bw, sh);
+    if (right) {
+      const gx = x0(rowW[0]);
+      const cx = gx + dia / 2, cy = y1 + dia / 2;
+      put('btnX', cx - fc / 2, cy - off - fc / 2, fc, fc);
+      put('btnB', cx - fc / 2, cy + off - fc / 2, fc, fc);
+      put('btnY', cx - off - fc / 2, cy - fc / 2, fc, fc);
+      put('btnA', cx + off - fc / 2, cy - fc / 2, fc, fc);
+      put('btnStart', gx + dia + W.GAP, cy - W.ZH / 2, W.ZW, W.ZH, 38, 13);
+      const sx = x0(rowW[1]);
+      put('stickR', sx, y2, st, st);
+      put('btnR3', sx + st + W.GAP, y2 + st / 2 - W.ZC / 2, W.ZC, W.ZC, 34, 20);
+    } else {
+      const sx = x0(rowW[0]);
+      put('stickL', sx, y1, st, st);
+      put('btnL3', sx + st + W.GAP, y1 + st / 2 - W.ZC / 2, W.ZC, W.ZC, 34, 20);
+      const dx = x0(rowW[1]);
+      put('dpad', dx, y2, dp, dp);
+      put('btnSelect', dx + dp + W.GAP, y2 + 2, W.ZW, W.ZH, 38, 13);
+      put('infoBtn', dx + dp + W.GAP + (W.ZW - W.ZC) / 2, y2 + dp - W.ZC - 2, W.ZC, W.ZC, 28, 28);
+    }
+    void inner;
+    return { rects: rects, bottom: y2 + rows[1], h: hh };
+  }
+
+  // v: { w, h: the viewport; t, r, b, l: safe-area insets; dpr; fab: leave room for the floating Code button (the phone shell) }.
+  // Returns null when the viewport is not for the wide layout, else { area: {w, h}, body, bezel, screen: {w, h, cells}, rects: {id: {x, y, w, h, dw, dh}}, brand }.
+  function wideLayout(v) {
+    const W = WIDE;
+    if (!v || !(v.w > v.h)) return null;
+    const ins = { t: v.t || 0, r: v.r || 0, b: v.b || 0, l: v.l || 0 }, dpr = v.dpr > 0 ? v.dpr : 1;
+    const aw = v.w - ins.l - ins.r, ah = v.h - ins.t - ins.b;
+    const body = { x: W.MARGIN_X, y: W.MARGIN_Y, w: aw - 2 * W.MARGIN_X, h: ah - 2 * W.MARGIN_Y };
+    const maxH = body.h - 2 * W.BODY_PAD_Y - W.BEZ_TOP - W.BEZ_BOT;
+    let cells = Math.floor(Math.min(maxH * dpr / W.SCREEN_H, (body.w - 2 * 160) * dpr / W.SCREEN_W));
+    const css = function (n, cell) { return Math.ceil(n * cells / dpr - 1e-9); };
+    for (; cells >= 1; cells--) {
+      const sw = css(W.SCREEN_W), sht = css(W.SCREEN_H);
+      if (sw < W.MIN_SCREEN_W) return null;
+      if (sht > maxH) continue;
+      const bezW = sw + 2 * W.BEZ_X, bezH = sht + W.BEZ_TOP + W.BEZ_BOT, hw = Math.floor((body.w - bezW) / 2);
+      for (let k = 20; k >= 0; k--) {
+        const sc = k / 20;
+        const L = handRects(hw, body.h, false, sc, v.fab), R = handRects(hw, body.h, true, sc, v.fab);
+        if (!L || !R) continue;
+        const bezel = { x: body.x + hw, y: body.y + Math.floor((body.h - bezH) / 2), w: bezW, h: bezH };
+        const rects = {};
+        Object.keys(L.rects).forEach(function (id) { const r = L.rects[id]; rects[id] = { x: body.x + r.x, y: body.y + r.y, w: r.w, h: r.h, dw: r.dw, dh: r.dh }; });
+        const rx = body.x + body.w - hw;
+        Object.keys(R.rects).forEach(function (id) { const r = R.rects[id]; rects[id] = { x: rx + hw - r.x - r.w, y: body.y + r.y, w: r.w, h: r.h, dw: r.dw, dh: r.dh }; });
+        const slack = body.h - 2 * W.BODY_PAD_Y - bezH;
+        let brand = slack >= W.BRAND_H ? { x: bezel.x, y: bezel.y + bezH + 2, w: bezW, h: W.BRAND_H } : null;
+        if (!brand && body.h - L.bottom >= W.BRAND_H + 10 + W.GAP && hw >= 130) brand = { x: body.x + W.PAD_OUT, y: body.y + body.h - W.BRAND_H - 10, w: hw - W.PAD_OUT - W.PAD_IN, h: W.BRAND_H };   // else under the left hand
+        return { area: { w: aw, h: ah }, body: body, bezel: bezel, screen: { w: sw, h: sht, cells: cells, x: bezel.x + W.BEZ_X, y: bezel.y + W.BEZ_TOP }, rects: rects, brand: brand, hand: hw, scale: sc,
+          fab: v.fab ? { x: aw - W.FAB_RIGHT - W.FAB_W, y: ah - W.FAB_BOTTOM - W.FAB_H, w: W.FAB_W, h: W.FAB_H } : null };
+      }
+    }
+    return null;
+  }
+
   function create(opts) {
     opts = opts || {};
     const doc = opts.document || (typeof document !== 'undefined' ? document : null);
@@ -308,6 +408,50 @@
       return next;
     }
 
+
+    // ---- the sideways layout: wideLayout()'s rectangles onto the page's elements (inline left, top, width and height; the shell gets the class pw) ----
+    const WIDE_IDS = ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn'];
+    let wideOn = false;
+    function wideEl(id) { return (shellEl && shellEl.querySelector('#' + id)) || (doc ? doc.getElementById(id) : null); }
+    function setBox(node, r, vars) {
+      const st = node.style;
+      st.left = r.x + 'px'; st.top = r.y + 'px'; st.width = r.w + 'px'; st.height = r.h + 'px';
+      if (vars) { st.setProperty('--dw', r.dw + 'px'); st.setProperty('--dh', r.dh + 'px'); }
+    }
+    function clearBox(node) {
+      ['left', 'top', 'width', 'height', 'right', 'bottom'].forEach(function (k) { node.style.removeProperty(k); });
+      node.style.removeProperty('--dw'); node.style.removeProperty('--dh');
+    }
+    function setWide(L, tops) {
+      if (!shellEl) return false;
+      const bezel = shellEl.querySelector('.bezel'), well = shellEl.querySelector('.well'), brand = shellEl.querySelector('.brand');
+      if (!L || currentShell !== 'plus') {
+        if (wideOn || shellEl.classList.contains('pw')) {
+          shellEl.classList.remove('pw', 'pw-nobrand');
+          ['left', 'top', 'width', 'height', '--pw-bx', '--pw-by', '--pw-bw', '--pw-bh'].forEach(function (k) { shellEl.style.removeProperty(k); });
+          WIDE_IDS.forEach(function (id) { const e = wideEl(id); if (e) clearBox(e); });
+          if (bezel) clearBox(bezel);
+          if (well) { well.style.removeProperty('width'); well.style.removeProperty('height'); }
+          if (brand) clearBox(brand);
+        }
+        wideOn = false;
+        return false;
+      }
+      const t = tops || { l: 0, t: 0 };
+      wideOn = true;
+      shellEl.classList.add('pw');
+      shellEl.classList.toggle('pw-nobrand', !L.brand);
+      const st = shellEl.style;
+      st.left = t.l + 'px'; st.top = t.t + 'px'; st.width = L.area.w + 'px'; st.height = L.area.h + 'px';
+      st.setProperty('--pw-bx', L.body.x + 'px'); st.setProperty('--pw-by', L.body.y + 'px'); st.setProperty('--pw-bw', L.body.w + 'px'); st.setProperty('--pw-bh', L.body.h + 'px');
+      WIDE_IDS.forEach(function (id) { const e = wideEl(id); if (e && L.rects[id]) setBox(e, L.rects[id], true); });
+      if (bezel) setBox(bezel, L.bezel);
+      if (well) { well.style.width = L.screen.w + 'px'; well.style.height = L.screen.h + 'px'; }
+      if (brand && L.brand) setBox(brand, L.brand);
+      return true;
+    }
+    function isWide() { return wideOn; }
+
     function getShell() {
       return currentShell;
     }
@@ -353,6 +497,8 @@
       clear: clear,
       setShell: setShell,
       getShell: getShell,
+      setWide: setWide,
+      isWide: isWide,
       destroy: destroy
     };
   }
@@ -366,6 +512,8 @@
     resolveShell: resolveShell,
     stickAxisValue: stickAxisValue,
     stickVec: stickVec,
+    WIDE: WIDE,
+    wideLayout: wideLayout,
     create: create
   };
 
