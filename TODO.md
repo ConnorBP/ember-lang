@@ -672,6 +672,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 
 ## Queue additions (2026-12-23)
 
+- [ ] **Steamworks: steam pressure pushes other fluids** (`docs/ROADMAP.md#L3365-L3367`; user-requested 2026-12-23): emulate steam pressure pushing water and lava if possible, within the tick budget and without flipping the verified chambers. **Done when** a chamber needs it and `steamworks_test.cjs` covers it.
 - [ ] **ArkOS packaging tool (`tools/package_arkos.sh`)** (`docs/ROADMAP.md#L3297-L3310`; user-requested 2026-12-22 for two ArkOS handhelds, RK3326, 640x480): the card builds were made by hand. The tool writes the package with its own launch script (no PortMaster), a `gamelist.xml` entry and 640x480 set. **Done when** one command writes an installable folder, a test checks the launch script and the gamelist entry, and a fresh card plays a cart.
 - [ ] **A plain Release build has no console tests** (`docs/ROADMAP.md#L3297-L3310`): `EMBER_BUILD_LINUX_CONSOLE` is OFF by default (497 tests instead of 514 or more). **Done when** CMake prints a configure-time message, or the developer docs say in one line, that the console tests need `-DEMBER_BUILD_LINUX_CONSOLE=ON`.
 - [ ] **The emulated ARM CI job is too long** (`docs/ROADMAP.md#L3297-L3310`): `linux-arm64-qemu` took 86 minutes on a slow runner (the filter-lab tests already moved to `macos-arm64`). **Done when** it finishes in under 45 minutes on a slow runner.
