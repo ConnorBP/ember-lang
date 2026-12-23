@@ -4,7 +4,7 @@
 # The file list mirrors CMakeLists.txt: ember (core lib), ember_frontend, ember_ed25519, ember_ext_math,
 # ember_console_core, ember_console_carts and ember_console_web, plus every header in src/, extensions/ and
 # thirdparty/ed25519, console/core/*, the bundles console/carts/*.ember (not the part files in console/carts/<id>/),
-# console/embed_carts.cmake and CMakeLists.txt itself.
+# console/kern/* (the byte-row routines console_device.cpp includes), console/embed_carts.cmake and CMakeLists.txt itself.
 # Each file is hashed with `git hash-object --path=<path>`, so .gitattributes eol rules apply (CRLF and LF
 # checkouts hash alike) and untracked files work. Works with GNU and BSD tools.
 # Needs a git work tree (CRLF normalisation comes from git's eol handling, so a tarball or plain copy without
@@ -38,7 +38,7 @@ list="$(mktemp)"; trap 'rm -f "$list" "$list.blobs"' EXIT
     echo "$f"
   done
   echo CMakeLists.txt
-  find src extensions thirdparty/ed25519 console/core \
+  find src extensions thirdparty/ed25519 console/core console/kern \
        \( -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.c' -o -name '*.ember' \) \
        -type f | sed 's|^\./||'
   # the carts are the committed bundles console/carts/<id>.ember plus optional BMP icons; part .ember files are not inputs
