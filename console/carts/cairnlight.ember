@@ -7283,6 +7283,7 @@ global gl_mz: i64 = 0 - 1;
 global gl_crack: i64 = 0;           // 0..8: how far it is dug
 global gl_fl: vec3;                 // the great flame, as a direction from the eye (gl_fon 0: not burning)
 global gl_fon: f32 = 0.0;
+const GL_SUN_EXACT: i64 = 0;        // 0: the sun by sample points (fast); 1: the exact shadow walk, vox_clear
 const GL_SHADOW: f32 = 24.0;        // how far a shadow ray looks for the sun, in blocks
 
 const GL_PI: f32 = 3.14159265;
@@ -7496,6 +7497,15 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
     return 1.0;
 }
+// the sun's light by sample points: 1 when none of n points along d from p (spaced step apart, the first at o) is inside a block
+fn gl_sun_ray(p: vec3, d: vec3, o: f32, n: i64, step: f32) -> f32 {
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (i >= n) { return 1.0; }
+        let q: vec3 = p + d * (o + i as f32 * step);
+        if (gl_solid(floor(q.x) as i64, floor(q.y) as i64, floor(q.z) as i64) > 0.5) { return 0.0; }
+    }
+    return 1.0;
+}
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
 fn far_c(c: i64) -> i64 {
     if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
@@ -7586,7 +7596,12 @@ fn land(x: f32, y: f32) -> i64 {
         if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
             if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
-            else if (sk > 0.12) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
+            else if (sk > 0.12) {
+                // by 8 sample points along the sun's ray (the default: a second walk in the shader halves the speed of every pixel on the handheld, measured
+                // on the day tour: 47 to 57 frames a second against 59 to 61); GL_SUN_EXACT 1 uses the exact vox_clear instead (whole shadows, no speckle; the day tour dips to 47 to 57 frames a second with it)
+                if (GL_SUN_EXACT == 1) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
+                else { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dth * 2.0 / 1.5, 8, 2.0); }
+            }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
         }
         // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)
