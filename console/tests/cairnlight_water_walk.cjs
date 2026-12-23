@@ -27,7 +27,7 @@ const FROM = +(process.env.FROM || 0), TO = +(process.env.TO || N);   // only fr
   const groundAt = (x, z) => { s.cmd(8, Math.floor(x), 0, Math.floor(z)); return s.tick(0).extra[1] + 1; };
   for (let i = 0; i < N; i++) {
     let x, z, yaw, pitch, y;
-    if (SEQ === 'walk') { x = 17.5 + 0.5 * Math.sin(i * 0.05); z = 38.5 + i * 0.1; yaw = 235 + i * 1.0; pitch = -24; }   // along the sand of the west beach, turning toward the sea
+    if (SEQ === 'walk') { x = 14.5 + 0.3 * Math.sin(i * 0.05); z = 37.5 + i * 0.1; yaw = 235 + i * 1.0; pitch = -22; }   // along the sand of the west beach, turning toward the sea
     else if (SEQ === 'still') { x = 17.5; z = 44.5; yaw = 265; pitch = -24; }   // stands still: only the water moves
     else if (SEQ === 'noon') { x = 19.5; z = 46.5; yaw = 270 + i * 0.5; pitch = -14; }   // looking along the sun's path: glints (TIME=24000)
     else { x = 19.5; z = 46.5; yaw = 230 + i * 1.0; pitch = -22; }   // stands and turns

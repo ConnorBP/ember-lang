@@ -267,16 +267,14 @@ fn hazed(c: i64) -> i64 {
     if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
     return C_MIST;
 }
-// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks; PLAIN looks at two:
-// m 1, 2 or 3), packed as m * 64 + the ground's block id. The reads are independent of each other (no early exit), so the chip issues them together.
-fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32, plain: bool) -> i64 {
+// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks), packed as m * 64 + the ground's block id. The reads are independent of each other, so the chip issues them together; each costs about 0.45 ms on the handheld in a view of water.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
     let i1: i64 = vox[floor(at.x + sx * 0.5) as i64, hy, floor(at.z + sz * 0.5) as i64] as i64;
-    let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
     if (gl_floor(i1)) { return 64 + i1; }
-    if (gl_floor(i2)) { return 128 + i2; }
-    if (plain) { return 192; }
+    let i2: i64 = vox[floor(at.x + sx * 1.5) as i64, hy - 1, floor(at.z + sz * 1.5) as i64] as i64;
     let i3: i64 = vox[floor(at.x + sx * 2.5) as i64, hy - 2, floor(at.z + sz * 2.5) as i64] as i64;
     let i4: i64 = vox[floor(at.x + sx * 3.5) as i64, hy - 3, floor(at.z + sz * 3.5) as i64] as i64;
+    if (gl_floor(i2)) { return 128 + i2; }
     if (gl_floor(i3)) { return 192 + i3; }
     if (gl_floor(i4)) { return 256 + i4; }
     return 320;
@@ -342,8 +340,8 @@ fn land(x: f32, y: f32) -> i64 {
             let mut seen: f32 = 0.0;
             if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) {
-                // by 8 sample points along the sun's ray (the default: a second walk in the shader halves the speed of every pixel on the handheld, measured
-                // on the day tour: 47 to 57 frames a second against 59 to 61); GL_SUN_EXACT 1 uses the exact vox_clear instead (whole shadows, no speckle; the day tour dips to 47 to 57 frames a second with it)
+                // by 8 sample points along the sun's ray (the default). GL_SUN_EXACT 1 uses the exact vox_clear instead: whole shadows, no speckle, but on the handheld
+                // the day tour held 58 frames a second on average (29 of 55 seconds under 59) against 60.4 (1 under 59); the cause was not found
                 if (GL_SUN_EXACT == 1) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
                 else { seen = gl_sun_ray(h.at + n * 0.5, gl_sun, 0.6 + 0.9 * dth * 2.0 / 1.5, 8, 2.0); }
             }
@@ -372,9 +370,12 @@ fn land(x: f32, y: f32) -> i64 {
                 let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
                 let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
                 let mut e: f32 = 9.0;
-                if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
-                if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
-                if (e > 0.5 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                // PLAIN looks for the shore only out to 28 blocks (beyond, a foam line is a pixel)
+                if (!plain || h.far < 28.0) {
+                    if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
+                    if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                }
+                if (e > 0.5 && eu < (plain ? 0.3 : 0.45) && ev < (plain ? 0.3 : 0.45) && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
                     // its width breathes slowly; a soft noise cuts it into two flat steps
@@ -387,14 +388,16 @@ fn land(x: f32, y: f32) -> i64 {
                     b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
                 } else {
                     // two waves that bend each other and drift the same way: crests up, troughs down
-                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + sin(az * 1.1 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                    let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + 1.9 * sin(az * 1.1 + ax * 0.45 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + 1.7 * sin(ax * 0.9 - az * 0.5 - t * 0.5));
                     let crest: f32 = ripple * near;
                     // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
                     let dy: f32 = 0.0 - d.y;
                     let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
                     let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
-                    let fl: i64 = water_floor(h.at, h.y, sx, sz, plain);
+                    // PLAIN reads nothing more: the half cell next to land is shallow (LICHEN), the rest deep
+                    let mut fl: i64 = 320;
+                    if (plain) { if (e < 0.5) { fl = 128; } } else { fl = water_floor(h.at, h.y, sx, sz); }
                     let m: i64 = fl / 64;
                     let gc: i64 = ground_colour(fl % 64);
                     // the steps of the depth: the ground lighter and greener where it is shallow, darker and calmer where it is deep
