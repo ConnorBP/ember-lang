@@ -105,6 +105,8 @@ Remember: the two pictures are not the same size. `vox_draw` makes 160 x 72 rays
 
 The world goes up to the graphics chip by itself, only what changed: a block costs one 2 KB row of a texture (three copies are kept, used in turn), a lamp at night the rows its light touches (about 180 KB in a 128 x 48 x 128 world, spread over a few frames), a new 4 MB world 4 MB for the first copy and the same again for the others. After a big change the world is dark until `vox_relight()` returns 1, exactly as it is for `vox_draw`: keep the loading picture until then.
 
+A shader that returns `-1` leaves the pixel as it was, so a second full-screen shader can lay land over a sky shader (CAIRNLIGHT does: `console/carts/cairnlight/gpu.ember`).
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.

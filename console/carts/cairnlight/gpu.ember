@@ -172,8 +172,8 @@ fn sky_lvl(d: vec3) -> f32 {
     return b;
 }
 // the colour and brightness of the horizon in direction d: what the fog turns into
-fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.09, d.z)), x, y); }
-fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.09, d.z))) as i64; }
+fn fog_c(d: vec3, x: f32, y: f32) -> i64 { return sky_hue(normalize(vec3(d.x, 0.14, d.z)), x, y); }
+fn fog_b(d: vec3) -> i64 { return sky_lvl(normalize(vec3(d.x, 0.14, d.z))) as i64; }
 
 @shader
 fn sky(x: f32, y: f32) -> i64 {
@@ -299,7 +299,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
         let corner: f32 = plain ? 0.0 : gl_corner(h);
         let ao: f32 = 1.0 - 0.62 * corner;
-        let amb: f32 = sk * (0.14 + 0.42 * gl_day) * face * ao;
+        let amb: f32 = sk * (0.23 + 0.33 * gl_day) * face * ao;
         let lamp0: f32 = lp * lp * 0.45 + lp * 0.55 * lp * lp;
         let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
         let lamp: f32 = lamp0 * 0.95 * flick * (0.78 + 0.22 * ao);
