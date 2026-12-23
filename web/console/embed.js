@@ -29,7 +29,8 @@
     if (on === null || !/^(1|true|yes|on)?$/i.test(on)) return null;
     const view = (q.get('view') || '').toLowerCase();
     const border = (q.get('border') || '').toLowerCase();
-    return {
+    const con = (q.get('console') || '').trim().toLowerCase();
+    const out = {
       view: view === 'code' || view === 'full' || view === 'both' ? 'code' : 'game',
       shell: border === 'full' ? true : border === 'handheld' ? false : /^(1|full|true|yes|on)$/i.test(q.get('shell') || ''),
       muted: isOn(q.get('muted')),
@@ -37,6 +38,8 @@
       frame: parseFrame(q.get('frame')),
       link: !/^(0|false|no|off)$/i.test(q.get('link') || '')
     };
+    if (con === 'plus' || con === 'pocket') out.console = con;
+    return out;
   }
 
   const cartKey = function (s) { return String(s).trim().toLowerCase().replace(/[\s-]+/g, '_'); };

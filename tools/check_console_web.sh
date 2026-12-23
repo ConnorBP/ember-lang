@@ -175,6 +175,9 @@ wave1_music_wasm_and_fast() {
   # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
   node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; sub_rc=1; }
   grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; sub_rc=1; }
+  # plus_shell_test: the Plus shell's pure rules (the sideways layout, the upright wings, the pad caps) and its controller with a mock DOM, the release on rotation; node only
+  node "$ROOT/console/tests/plus_shell_test.cjs" "$ROOT" > "$LOGDIR/plus_shell.log" 2>&1 || { tail -40 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test failed"; sub_rc=1; }
+  grep -q '^plus_shell_test: PASS' "$LOGDIR/plus_shell.log" || { tail -20 "$LOGDIR/plus_shell.log"; echo "::error::plus_shell_test printed no PASS line"; sub_rc=1; }
   # pad_input_test: virtual controller pointer capture, mobile touch reconciliation and stuck-switch guards; node only
   node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { tail -40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
   grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { tail -20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
