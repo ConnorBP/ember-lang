@@ -345,10 +345,12 @@ int main() {
   }
 
   // ---- a shader the CPU cannot finish says so on the screen (the voxel cart was a black picture with only the HUD) ----
+  // The first version of this shader read a big grid in a loop and ran out of its budget; since indexing a big array is
+  // no longer charged its size (GA-PERF-07) no loop inside the shader step limit runs out, so the pixel traps (a division by zero).
   {
     const std::string heavy =
         "@grid(64, 64, 64) global w: u8[262144];\n"
-        "@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 70; i += 1) { n += w[i, 2, 3] as i64; } return 5 + n; }\n"
+        "@shader fn s(x: f32, y: f32) -> i64 { let d: i64 = x as i64 - x as i64; return 5 + 7 / d + w[1, 2, 3] as i64; }\n"
         "@on_tick fn tick() { cls(2); shade(s); }\n";
     ok(load(heavy) >= 0, "a shader too heavy for the CPU still loads (got: " + diag().substr(0, 160) + ")");
     ec_tick(0);
