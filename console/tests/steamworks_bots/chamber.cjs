@@ -139,7 +139,7 @@ function playChamber(h, n, seq, withDraw) {
     if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
     last = String(q);
     if (NAMES[q]) { acts.push([ticks, 2, NAMES[q]]); h.tick(2, NAMES[q]); }
-    else { const a = L.act && L.act[q]; if (!a) throw new Error(L.id + ': no action ' + q); acts.push([ticks, a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]]); h.tick(a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]); }
+    else { const a = L.act && L.act[q]; if (!a) throw new Error(L.id + ': no action ' + q); const ax = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; acts.push([ticks, a[0] === 'dig' ? 3 : 4, ax + 100 * a[2]]); h.tick(a[0] === 'dig' ? 3 : 4, ax + 100 * a[2]); }
     wait(6);
   }
   if (has('--render')) { h.tick(30, n - 1); for (let k = 0; k < 40; k++) { h.tick(31, 0); } const names = ['backdrop', 'terrain', 'fluid rows', 'trembling', 'fixtures', 'particles', 'cursor', 'hud+toast']; console.log('   draw cost at step 20 of L' + n + ': ' + names.map((nm, i) => nm + ' ' + h.tick(40 + i, 0)).join(', ') + ', render_world total ' + h.tick(49, 0) + ', rebuild terrain ' + h.tick(48, 0) + ' (the driver itself costs about 28000)'); }
@@ -156,7 +156,7 @@ function undoTest(h, n) {
   h.tick(1, n - 1);
   const steps = (k) => { const hs = []; for (let i = 0; i < k * 2; i++) { h.Mod._ec_log_clear(); h.tick(62, 0); const t = h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)); if (t.length) hs.push(t[0]); } return hs; };
   const hashNow = () => { h.Mod._ec_log_clear(); h.tick(63, 0); return h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x))[0]; };
-  const act = (q) => { if (NAMES[q]) h.tick(2, NAMES[q]); else { const a = L.act[q]; h.tick(a[0] === 'dig' ? 3 : 4, a[1] + 100 * a[2]); } };
+  const act = (q) => { if (NAMES[q]) h.tick(2, NAMES[q]); else { const a = L.act[q]; const ax = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; h.tick(a[0] === 'dig' ? 3 : 4, ax + 100 * a[2]); } };
   const seq = L.solution.filter((q) => typeof q === 'string' && (NAMES[q] || (L.act && L.act[q])));
   steps(30);
   const rows = [];

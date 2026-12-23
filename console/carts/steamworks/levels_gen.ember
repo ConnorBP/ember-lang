@@ -82,7 +82,7 @@ fn build_lv4() {
     lv_limits(0, 0);
     lv_fill(2, 3, 24, 1, M_GRATE);
     lv_air(2, 4, 24, 12);
-    lv_fill(2, 8, 24, 8, M_WATER);
+    lv_fill(2, 9, 24, 7, M_WATER);
     lv_air(4, 18, 2, 11);
     lv_gate(4, 16, 2, 2, M_GATE_A, 0);
     lv_air(2, 29, 16, 9);
@@ -134,27 +134,27 @@ fn build_lv5() {
 fn build_lv6() {
     lv_reset_base(4);
     lv_limits(4, 0);
-    lv_air(14, 26, 12, 5);
-    lv_fill(14, 27, 12, 4, M_WATER);
-    lv_fill(24, 31, 2, 2, M_WATER);
-    lv_fill(26, 31, 6, 2, M_WATER);
-    lv_air(32, 12, 2, 21);
-    lv_fill(32, 27, 2, 6, M_WATER);
-    lv_fill(9, 9, 4, 1, M_GRATE);
-    lv_air(9, 10, 4, 21);
-    lv_fill(9, 11, 4, 5, M_LAVA);
-    lv_gate(9, 16, 4, 2, M_GATE_B, 0);
-    lv_fill(13, 27, 1, 4, M_COPPER);
-    lv_fill(13, 31, 8, 1, M_COPPER);
-    lv_air(19, 22, 2, 4);
-    lv_air(15, 8, 11, 14);
-    lv_air(34, 12, 4, 2);
-    lv_air(37, 10, 2, 2);
-    lv_fill(37, 9, 2, 1, M_GRATE);
-    lv_air(34, 20, 12, 2);
-    lv_air(38, 22, 8, 4);
-    lv_fill(42, 19, 4, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 38, 22, 8, 4, 18, 0);
+    lv_air(26, 26, 12, 5);
+    lv_fill(26, 27, 12, 4, M_WATER);
+    lv_fill(26, 31, 2, 2, M_WATER);
+    lv_fill(20, 31, 6, 2, M_WATER);
+    lv_air(18, 12, 2, 21);
+    lv_fill(18, 27, 2, 6, M_WATER);
+    lv_fill(39, 9, 4, 1, M_GRATE);
+    lv_air(39, 10, 4, 21);
+    lv_fill(39, 11, 4, 5, M_LAVA);
+    lv_gate(39, 16, 4, 2, M_GATE_B, 0);
+    lv_fill(38, 27, 1, 4, M_COPPER);
+    lv_fill(31, 31, 8, 1, M_COPPER);
+    lv_air(31, 22, 2, 4);
+    lv_air(26, 8, 11, 14);
+    lv_air(14, 12, 4, 2);
+    lv_air(13, 10, 2, 2);
+    lv_fill(13, 9, 2, 1, M_GRATE);
+    lv_air(6, 21, 12, 2);
+    lv_air(6, 23, 8, 4);
+    lv_fill(6, 20, 4, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 6, 23, 8, 4, 22, 0);
     lv_done();
 }
 
@@ -190,26 +190,26 @@ fn build_lv7() {
 fn build_lv8() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_air(16, 24, 12, 5);
-    lv_fill(16, 26, 12, 3, M_WATER);
-    lv_fill(26, 29, 2, 2, M_WATER);
-    lv_fill(28, 29, 6, 2, M_WATER);
-    lv_air(34, 10, 2, 21);
-    lv_fill(34, 26, 2, 5, M_WATER);
-    lv_fill(11, 8, 4, 1, M_GRATE);
-    lv_air(11, 9, 4, 20);
-    lv_fill(11, 10, 4, 5, M_LAVA);
-    lv_gate(11, 15, 4, 2, M_GATE_B, 0);
-    lv_fill(15, 25, 1, 4, M_COPPER);
-    lv_fill(15, 29, 8, 1, M_COPPER);
-    lv_fill(18, 13, 12, 1, M_GRATE);
-    lv_fill(18, 14, 12, 7, M_WATER);
-    lv_air(20, 21, 2, 3);
-    lv_gate(20, 21, 2, 2, M_GATE_A, 0);
-    lv_air(36, 10, 12, 2);
-    lv_air(40, 12, 8, 4);
-    lv_fill(40, 9, 8, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 40, 12, 8, 4, 16, 0);
+    lv_air(24, 24, 12, 5);
+    lv_fill(24, 26, 12, 3, M_WATER);
+    lv_fill(24, 29, 2, 2, M_WATER);
+    lv_fill(18, 29, 6, 2, M_WATER);
+    lv_air(16, 10, 2, 21);
+    lv_fill(16, 26, 2, 5, M_WATER);
+    lv_fill(37, 8, 4, 1, M_GRATE);
+    lv_air(37, 9, 4, 20);
+    lv_fill(37, 10, 4, 5, M_LAVA);
+    lv_gate(37, 15, 4, 2, M_GATE_B, 0);
+    lv_fill(36, 25, 1, 4, M_COPPER);
+    lv_fill(29, 29, 8, 1, M_COPPER);
+    lv_fill(22, 13, 12, 1, M_GRATE);
+    lv_fill(22, 14, 12, 7, M_WATER);
+    lv_air(30, 21, 2, 3);
+    lv_gate(30, 21, 2, 2, M_GATE_A, 0);
+    lv_air(4, 10, 12, 2);
+    lv_air(4, 12, 8, 4);
+    lv_fill(4, 9, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 4, 12, 8, 4, 16, 0);
     lv_done();
 }
 
@@ -217,25 +217,25 @@ fn build_lv8() {
 fn build_lv9() {
     lv_reset_base(8);
     lv_limits(8, -1);
-    lv_air(14, 22, 12, 8);
-    lv_fill(14, 24, 12, 6, M_WATER);
-    lv_fill(24, 30, 2, 2, M_WATER);
-    lv_fill(26, 30, 6, 2, M_WATER);
-    lv_air(32, 12, 2, 20);
-    lv_fill(32, 24, 2, 8, M_WATER);
-    lv_fill(9, 9, 4, 1, M_GRATE);
-    lv_air(9, 10, 4, 20);
-    lv_fill(9, 11, 4, 5, M_LAVA);
-    lv_gate(9, 16, 4, 2, M_GATE_B, 0);
-    lv_fill(13, 25, 1, 5, M_COPPER);
-    lv_fill(13, 30, 8, 1, M_COPPER);
-    lv_air(20, 17, 2, 5);
-    lv_air(16, 12, 10, 5);
-    lv_goal(GOAL_STEAM, 17, 10, 8, 2, 30, 8);
-    lv_air(34, 12, 12, 2);
-    lv_air(38, 14, 8, 4);
-    lv_fill(38, 11, 8, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 38, 14, 8, 4, 20, 0);
+    lv_air(26, 22, 12, 8);
+    lv_fill(26, 24, 12, 6, M_WATER);
+    lv_fill(26, 30, 2, 2, M_WATER);
+    lv_fill(20, 30, 6, 2, M_WATER);
+    lv_air(18, 10, 2, 22);
+    lv_fill(18, 24, 2, 8, M_WATER);
+    lv_fill(39, 9, 4, 1, M_GRATE);
+    lv_air(39, 10, 4, 20);
+    lv_fill(39, 11, 4, 5, M_LAVA);
+    lv_gate(39, 16, 4, 2, M_GATE_B, 0);
+    lv_fill(38, 25, 1, 5, M_COPPER);
+    lv_fill(31, 30, 8, 1, M_COPPER);
+    lv_air(30, 17, 2, 5);
+    lv_air(26, 12, 10, 5);
+    lv_goal(GOAL_STEAM, 27, 10, 8, 2, 30, 8);
+    lv_air(6, 10, 12, 2);
+    lv_air(6, 12, 8, 4);
+    lv_fill(6, 9, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 6, 12, 8, 4, 18, 0);
     lv_done();
 }
 
@@ -254,13 +254,13 @@ fn build_lv10() {
     lv_fill(13, 30, 8, 1, M_COPPER);
     lv_fill(28, 19, 2, 2, M_DIRT);
     lv_fill(28, 23, 2, 2, M_DIRT);
-    lv_fill(28, 27, 2, 2, M_DIRT);
-    lv_air(30, 10, 2, 19);
+    lv_fill(28, 28, 2, 2, M_DIRT);
+    lv_air(30, 10, 2, 20);
     lv_air(32, 10, 12, 2);
     lv_air(36, 12, 8, 4);
     lv_fill(36, 9, 8, 1, M_GRATE);
     lv_fill(44, 10, 1, 2, M_GRATE);
-    lv_goal(GOAL_OIL, 36, 12, 8, 4, 16, 0);
+    lv_goal(GOAL_OIL, 36, 12, 8, 4, 28, 0);
     lv_done();
 }
 
@@ -268,23 +268,23 @@ fn build_lv10() {
 fn build_lv11() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_fill(10, 3, 12, 1, M_GRATE);
-    lv_air(10, 4, 12, 9);
-    lv_fill(10, 6, 12, 7, M_OIL);
-    lv_gate(22, 8, 2, 2, M_GATE_A, 0);
-    lv_air(24, 8, 2, 10);
-    lv_air(22, 18, 10, 6);
-    lv_fill(22, 23, 10, 1, M_OIL);
-    lv_fill(19, 9, 1, 1, M_OIL);
-    lv_air(28, 13, 3, 5);
-    lv_fill(28, 14, 3, 1, M_LAVA);
-    lv_gate(28, 15, 3, 2, M_GATE_B, 0);
-    lv_fill(32, 20, 3, 2, M_BRICK);
-    lv_air(35, 14, 10, 8);
-    lv_fill(35, 16, 10, 6, M_WATER);
-    lv_fill(35, 13, 10, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 22, 18, 10, 6, 20, 0);
-    lv_goal(GOAL_OIL, 10, 10, 12, 3, 30, 0);
+    lv_fill(30, 3, 12, 1, M_GRATE);
+    lv_air(30, 4, 12, 9);
+    lv_fill(30, 6, 12, 7, M_OIL);
+    lv_gate(28, 8, 2, 2, M_GATE_A, 0);
+    lv_air(26, 8, 2, 10);
+    lv_air(20, 18, 10, 6);
+    lv_fill(20, 23, 10, 1, M_OIL);
+    lv_fill(32, 9, 1, 1, M_OIL);
+    lv_air(21, 13, 3, 5);
+    lv_fill(21, 14, 3, 1, M_LAVA);
+    lv_gate(21, 15, 3, 2, M_GATE_B, 0);
+    lv_fill(17, 20, 3, 2, M_BRICK);
+    lv_air(7, 14, 10, 8);
+    lv_fill(7, 16, 10, 6, M_WATER);
+    lv_fill(7, 13, 10, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 20, 18, 10, 6, 20, 0);
+    lv_goal(GOAL_OIL, 30, 10, 12, 3, 30, 0);
     lv_done();
 }
 
@@ -292,37 +292,40 @@ fn build_lv11() {
 fn build_lv12() {
     lv_reset_base(0);
     lv_limits(0, 1);
-    lv_air(13, 20, 12, 9);
-    lv_fill(13, 23, 12, 6, M_WATER);
-    lv_fill(15, 20, 1, 7, M_STONE);
-    lv_air(13, 12, 2, 8);
-    lv_air(2, 12, 11, 2);
-    lv_air(2, 14, 9, 5);
-    lv_fill(2, 11, 6, 1, M_GRATE);
-    lv_fill(17, 29, 8, 1, M_COPPER);
-    lv_air(17, 30, 12, 1);
-    lv_fill(26, 20, 4, 1, M_GRATE);
-    lv_air(26, 21, 4, 4);
-    lv_fill(26, 22, 4, 3, M_LAVA);
-    lv_gate(27, 25, 2, 2, M_GATE_B, 0);
-    lv_air(27, 27, 2, 4);
-    lv_air(23, 17, 1, 3);
-    lv_air(23, 17, 10, 1);
-    lv_air(33, 17, 1, 16);
-    lv_air(33, 33, 7, 1);
-    lv_air(39, 16, 1, 18);
-    lv_air(40, 16, 2, 1);
-    lv_fill(42, 16, 1, 1, M_GRATE);
-    lv_fill(33, 33, 7, 1, M_WATER);
-    lv_fill(34, 3, 10, 1, M_GRATE);
-    lv_air(34, 4, 10, 4);
-    lv_fill(34, 5, 10, 3, M_WATER);
-    lv_fill(39, 8, 1, 2, M_DIRT);
-    lv_air(39, 10, 1, 6);
-    lv_fill(32, 6, 2, 2, M_DIRT);
-    lv_air(9, 6, 23, 2);
-    lv_air(9, 8, 2, 4);
-    lv_goal(GOAL_WATER, 2, 14, 9, 5, 32, 0);
+    lv_air(27, 20, 12, 9);
+    lv_fill(27, 23, 12, 6, M_WATER);
+    lv_fill(36, 20, 1, 7, M_STONE);
+    lv_air(37, 12, 2, 8);
+    lv_air(39, 12, 11, 2);
+    lv_air(41, 14, 9, 5);
+    lv_fill(44, 11, 6, 1, M_GRATE);
+    lv_fill(27, 29, 8, 1, M_COPPER);
+    lv_air(23, 30, 12, 1);
+    lv_air(35, 30, 6, 1);
+    lv_air(40, 22, 1, 8);
+    lv_fill(40, 21, 1, 1, M_GRATE);
+    lv_fill(22, 20, 4, 1, M_GRATE);
+    lv_air(22, 21, 4, 4);
+    lv_fill(22, 22, 4, 3, M_LAVA);
+    lv_gate(23, 25, 2, 2, M_GATE_B, 0);
+    lv_air(23, 27, 2, 4);
+    lv_air(28, 17, 1, 3);
+    lv_air(19, 17, 10, 1);
+    lv_air(18, 17, 1, 16);
+    lv_air(12, 33, 7, 1);
+    lv_air(12, 16, 1, 18);
+    lv_air(10, 16, 2, 1);
+    lv_fill(9, 16, 1, 1, M_GRATE);
+    lv_fill(12, 33, 7, 1, M_WATER);
+    lv_fill(8, 3, 10, 1, M_GRATE);
+    lv_air(8, 4, 10, 4);
+    lv_fill(8, 5, 10, 3, M_WATER);
+    lv_fill(12, 8, 1, 2, M_DIRT);
+    lv_air(12, 10, 1, 6);
+    lv_fill(18, 6, 2, 2, M_DIRT);
+    lv_air(20, 6, 23, 2);
+    lv_air(41, 8, 2, 4);
+    lv_goal(GOAL_WATER, 41, 14, 9, 5, 31, 0);
     lv_done();
 }
 
@@ -356,10 +359,13 @@ fn build_lv13() {
     lv_fill(38, 17, 1, 2, M_GRATE);
     lv_air(44, 20, 4, 2);
     lv_fill(48, 20, 1, 2, M_GRATE);
+    lv_air(40, 12, 2, 2);
+    lv_air(40, 9, 1, 3);
+    lv_fill(40, 8, 1, 1, M_GRATE);
     lv_air(44, 12, 6, 2);
     lv_air(45, 14, 5, 5);
     lv_fill(45, 11, 5, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 45, 14, 5, 5, 22, 0);
+    lv_goal(GOAL_WATER, 45, 14, 5, 5, 23, 0);
     lv_done();
 }
 
@@ -367,7 +373,10 @@ fn build_lv13() {
 fn build_lv14() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_steam(20, 12, 12, 6, 256);
+    lv_steam(20, 11, 12, 7, 320);
+    lv_gate(25, 9, 2, 2, M_GATE_C, 0);
+    lv_air(22, 6, 8, 3);
+    lv_goal(GOAL_STEAM, 23, 4, 6, 2, 40, 20);
     lv_gate(18, 16, 2, 2, M_GATE_A, 0);
     lv_gate(32, 16, 2, 2, M_GATE_B, 0);
     lv_air(6, 16, 12, 10);
@@ -423,8 +432,8 @@ fn build_lv15() {
 
 // ---- 16: THE STILL ----
 fn build_lv16() {
-    lv_reset_base(0);
-    lv_limits(0, 0);
+    lv_reset_base(2);
+    lv_limits(2, 0);
     lv_air(8, 17, 10, 8);
     lv_fill(8, 25, 10, 1, M_STONE);
     lv_fill(3, 3, 4, 1, M_GRATE);
@@ -445,7 +454,7 @@ fn build_lv16() {
     lv_air(33, 5, 15, 3);
     lv_air(48, 5, 2, 12);
     lv_air(46, 10, 2, 3);
-    lv_fill(33, 11, 0, 1, M_GRATE);
+    lv_fill(39, 8, 2, 1, M_GRATE);
     lv_gate(16, 9, 2, 2, M_GATE_C, 0);
     lv_air(14, 9, 2, 5);
     lv_goal(GOAL_WATER, 36, 17, 10, 6, 26, 0);
@@ -456,33 +465,33 @@ fn build_lv16() {
 fn build_lv17() {
     lv_reset_base(0);
     lv_limits(0, 0);
-    lv_air(12, 9, 20, 3);
-    lv_air(12, 12, 6, 6);
-    lv_fill(12, 14, 6, 4, M_WATER);
+    lv_air(20, 9, 20, 3);
+    lv_air(34, 12, 6, 6);
+    lv_fill(34, 14, 6, 4, M_WATER);
     lv_air(20, 12, 12, 7);
-    lv_fill(7, 2, 4, 1, M_GRATE);
-    lv_air(7, 3, 4, 15);
-    lv_fill(7, 4, 4, 4, M_LAVA);
-    lv_gate(7, 8, 4, 2, M_GATE_B, 0);
-    lv_fill(11, 14, 1, 4, M_COPPER);
-    lv_fill(11, 18, 7, 1, M_COPPER);
-    lv_air(15, 5, 2, 4);
-    lv_gate(15, 6, 2, 2, M_GATE_A, 1);
-    lv_fill(15, 4, 2, 1, M_GRATE);
+    lv_fill(41, 2, 4, 1, M_GRATE);
+    lv_air(41, 3, 4, 15);
+    lv_fill(41, 4, 4, 4, M_LAVA);
+    lv_gate(41, 8, 4, 2, M_GATE_B, 0);
+    lv_fill(40, 14, 1, 4, M_COPPER);
+    lv_fill(34, 18, 7, 1, M_COPPER);
+    lv_air(35, 5, 2, 4);
+    lv_gate(35, 6, 2, 2, M_GATE_A, 1);
+    lv_fill(35, 4, 2, 1, M_GRATE);
     lv_fill(20, 8, 12, 1, M_COPPER);
     lv_air(20, 5, 12, 3);
-    lv_gate(32, 5, 2, 2, M_GATE_C, 0);
-    lv_air(34, 2, 12, 5);
-    lv_fill(34, 4, 12, 3, M_WATER);
-    lv_fill(34, 1, 12, 1, M_GRATE);
-    lv_fill(22, 4, 4, 1, M_GRATE);
-    lv_air(32, 12, 4, 2);
-    lv_air(34, 12, 2, 18);
-    lv_fill(34, 17, 2, 13, M_WATER);
-    lv_fill(36, 28, 1, 2, M_WATER);
-    lv_air(37, 12, 14, 18);
-    lv_fill(37, 17, 14, 13, M_WATER);
-    lv_fill(37, 11, 14, 1, M_GRATE);
+    lv_gate(18, 5, 2, 2, M_GATE_C, 0);
+    lv_air(6, 2, 12, 5);
+    lv_fill(6, 4, 12, 3, M_WATER);
+    lv_fill(6, 1, 12, 1, M_GRATE);
+    lv_fill(26, 4, 4, 1, M_GRATE);
+    lv_air(16, 12, 4, 2);
+    lv_air(16, 12, 2, 18);
+    lv_fill(16, 17, 2, 13, M_WATER);
+    lv_fill(15, 28, 1, 2, M_WATER);
+    lv_air(1, 12, 14, 18);
+    lv_fill(1, 17, 14, 13, M_WATER);
+    lv_fill(1, 11, 14, 1, M_GRATE);
     lv_goal(GOAL_WATER, 20, 12, 12, 7, 40, 0);
     lv_done();
 }
@@ -563,7 +572,7 @@ fn build_lv19() {
     lv_air(35, 14, 12, 1);
     lv_air(37, 15, 10, 5);
     lv_fill(37, 13, 10, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 37, 15, 10, 5, 26, 0);
+    lv_goal(GOAL_WATER, 37, 15, 10, 5, 22, 0);
     lv_done();
 }
 
@@ -571,35 +580,34 @@ fn build_lv19() {
 fn build_lv20() {
     lv_reset_base(12);
     lv_limits(12, 0);
-    lv_fill(2, 2, 14, 1, M_GRATE);
-    lv_air(2, 3, 14, 8);
-    lv_fill(2, 4, 14, 7, M_WATER);
-    lv_gate(3, 11, 2, 2, M_GATE_A, 0);
-    lv_air(3, 13, 2, 15);
-    lv_air(2, 28, 13, 9);
-    lv_air(11, 21, 2, 7);
-    lv_fill(11, 20, 2, 1, M_GRATE);
-    lv_air(15, 28, 2, 2);
-    lv_air(17, 28, 8, 7);
-    lv_fill(17, 31, 8, 4, M_LAVA);
-    lv_fill(25, 34, 1, 1, M_LAVA);
-    lv_air(26, 27, 1, 8);
-    lv_fill(26, 31, 1, 4, M_LAVA);
-    lv_fill(27, 26, 10, 1, M_COPPER);
-    lv_air(26, 27, 11, 1);
-    lv_air(37, 27, 4, 1);
-    lv_air(40, 22, 1, 6);
-    lv_fill(40, 21, 1, 1, M_GRATE);
-    lv_air(27, 18, 12, 8);
-    lv_fill(27, 19, 12, 7, M_WATER);
-    lv_fill(36, 18, 1, 6, M_STONE);
-    lv_air(30, 12, 2, 6);
-    lv_fill(30, 11, 2, 1, M_GRATE);
-    lv_air(37, 14, 2, 4);
-    lv_air(39, 14, 11, 2);
-    lv_air(42, 16, 8, 5);
-    lv_fill(42, 13, 8, 1, M_GRATE);
-    lv_goal(GOAL_WATER, 42, 16, 8, 5, 26, 0);
+    lv_fill(36, 2, 14, 1, M_GRATE);
+    lv_fill(36, 3, 14, 8, M_WATER);
+    lv_gate(47, 11, 2, 2, M_GATE_A, 0);
+    lv_air(47, 13, 2, 15);
+    lv_air(37, 28, 13, 9);
+    lv_air(39, 21, 2, 7);
+    lv_fill(39, 20, 2, 1, M_GRATE);
+    lv_air(33, 28, 4, 2);
+    lv_air(27, 30, 8, 6);
+    lv_fill(27, 32, 8, 4, M_LAVA);
+    lv_fill(26, 35, 1, 1, M_LAVA);
+    lv_air(25, 27, 1, 9);
+    lv_fill(25, 32, 1, 4, M_LAVA);
+    lv_fill(15, 26, 10, 1, M_COPPER);
+    lv_air(15, 27, 11, 1);
+    lv_air(11, 27, 4, 1);
+    lv_air(11, 22, 1, 6);
+    lv_fill(11, 21, 1, 1, M_GRATE);
+    lv_air(13, 18, 12, 8);
+    lv_fill(13, 19, 12, 7, M_WATER);
+    lv_fill(15, 18, 1, 6, M_STONE);
+    lv_air(20, 12, 2, 6);
+    lv_fill(20, 11, 2, 1, M_GRATE);
+    lv_air(13, 14, 2, 4);
+    lv_air(2, 14, 11, 2);
+    lv_air(2, 16, 8, 5);
+    lv_fill(2, 13, 8, 1, M_GRATE);
+    lv_goal(GOAL_WATER, 2, 16, 8, 5, 26, 0);
     lv_done();
 }
 
@@ -609,7 +617,7 @@ fn build_lv21() {
     lv_limits(4, 0);
     lv_fill(2, 16, 3, 1, M_GRATE);
     lv_air(2, 17, 3, 11);
-    lv_fill(2, 18, 3, 1, M_LAVA);
+    lv_fill(2, 18, 1, 1, M_LAVA);
     lv_gate(2, 19, 3, 2, M_GATE_B, 0);
     lv_fill(2, 27, 4, 1, M_OIL);
     lv_fill(5, 26, 35, 1, M_OIL);
@@ -676,7 +684,7 @@ fn build_lv22() {
     lv_air(32, 16, 2, 2);
     lv_air(34, 13, 10, 5);
     lv_goal(GOAL_STEAM, 44, 13, 2, 5, 16, 8);
-    lv_goal(GOAL_WATER, 1, 11, 6, 6, 14, 0);
+    lv_goal(GOAL_WATER, 1, 11, 6, 6, 11, 0);
     lv_done();
 }
 

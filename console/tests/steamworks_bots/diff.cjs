@@ -21,7 +21,7 @@ const NAMES = { A: M.GA, B: M.GB, C: M.GC };
 const enc = new TextEncoder();
 
 function makeSim(L) {
-  const m = new Rec(); m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs;
+  const m = new Rec(); m.mirror = !!L.mirror; m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs;
   L.build(m); m.init(); return m;
 }
 // run the timeline on the reference: returns { hashes, events }; events are [kind, arg, steps...] in order
@@ -34,7 +34,7 @@ function refTimeline(L, seqIn, stopAt) {
   for (const q of seqIn || []) {
     if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
     if (NAMES[q]) { s.gate(NAMES[q]); ev.push(['gate', NAMES[q]]); }
-    else { const a = L.act[q]; if (!a) throw new Error('no action ' + q); if (a[0] === 'dig') { s.dig(a[1], a[2]); ev.push(['dig', a[1] + 100 * a[2]]); } else { s.putClay(a[1], a[2]); ev.push(['clay', a[1] + 100 * a[2]]); } }
+    else { const a = L.act[q]; if (!a) throw new Error('no action ' + q); const ax = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; if (a[0] === 'dig') { s.dig(ax, a[2]); ev.push(['dig', ax + 100 * a[2]]); } else { s.putClay(ax, a[2]); ev.push(['clay', ax + 100 * a[2]]); } }
     wait(6);
   }
   wait(L.steps !== undefined ? Math.max(0, L.steps - 20) : (L.tail === undefined ? 100 : L.tail));

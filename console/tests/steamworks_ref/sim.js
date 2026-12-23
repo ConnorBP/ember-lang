@@ -162,10 +162,10 @@ class Sim {
   }
   // ---- 4. liquid bodies: water, oil and fire together; lava on its own ----
   labelLiq() {
-    const { g, bd, stack: st, bl, b0 } = this; bd.fill(-1); let b = 0;
+    const { g, bd, stack: st, bl, b0 } = this, mixed = this.mixed || (this.mixed = new Uint8Array(GN)); bd.fill(-1); let b = 0;
     for (let i = GW; i < GN - GW; i++) if (LIQ[g[i]] && bd[i] < 0) {
-      const lava = g[i] === M.LAVA; let n = 0; st[n++] = i; bd[i] = b;
-      while (n) { const c = st[--n]; for (const d of [-GW, -1, 1, GW]) { const j = c + d; if (LIQ[g[j]] && bd[j] < 0 && (g[j] === M.LAVA) === lava) { bd[j] = b; st[n++] = j; } } }
+      const lava = g[i] === M.LAVA, m0 = g[i]; let n = 0; st[n++] = i; bd[i] = b; mixed[b] = 0;
+      while (n) { const c = st[--n]; if (g[c] !== m0) mixed[b] = 1; for (const d of [-GW, -1, 1, GW]) { const j = c + d; if (LIQ[g[j]] && bd[j] < 0 && (g[j] === M.LAVA) === lava) { bd[j] = b; st[n++] = j; } } }
       b++;
     }
     this.bn = b;
@@ -235,24 +235,38 @@ class Sim {
     }
     this.transfer(si, kj, ki, sr, rk, b); return true;
   }
-  // take the liquid cell si away (it becomes gas of region sr) and add one liquid cell at kj, next to liquid cell ki
+  // take the liquid cell si away (it becomes gas of region sr) and add one liquid cell at kj, next to liquid cell ki.
+  // In a body of one liquid that is all. In a mixed body (water with oil or fire) what comes out is the liquid at the mouth
+  // ki, and every border between oil and water on the shortest way from si to ki moves on by one cell (see border)
   transfer(si, kj, ki, sr, rk, b) {
-    const { g, a, s, rg } = this; const ts = g[si]; let tk = g[ki]; const life = s[si];
+    const { g, a, s, rg, bd } = this;
     if (g[kj] === 0) this.pushGas(kj);
-    const grate = g[kj] === M.GRATE;
-    if (tk === M.FIRE) tk = M.OIL;
-    if (ts !== tk && ts !== M.FIRE) {
-      // two liquids: what leaves is what lies at the far end; the border between them moves by one cell
-      let c = -1;
-      for (let i = GW; i < GN - GW; i++) if (this.bd[i] === b && (g[i] === tk || (tk === M.OIL && g[i] === M.FIRE)) && i !== si) {
-        if (g[i - GW] === ts || g[i - 1] === ts || g[i + 1] === ts || g[i + GW] === ts) { c = i; if (tk === M.WATER) break; }
+    const grate = g[kj] === M.GRATE; let out = g[si], life = g[si] === M.FIRE ? s[si] : 0;
+    if (this.mixed[b] && si !== ki) {
+      const from = this._from || (this._from = new Int32Array(GN)), q = this.stack; from.fill(-1); let h = 0, n = 0; q[n++] = ki; from[ki] = ki;
+      while (h < n && from[si] < 0) { const c = q[h++]; for (const d of [-GW, -1, 1, GW]) { const j = c + d; if (from[j] < 0 && LIQ[g[j]] && g[j] !== M.LAVA) { from[j] = c; q[n++] = j; } } }
+      if (from[si] >= 0) {
+        const path = []; for (let c = si; ; c = from[c]) { path.push(c); if (c === ki) break; }
+        const cls = path.map(c => g[c] === M.WATER ? M.WATER : M.OIL), last = cls[cls.length - 1];
+        const pick = []; let ok = true;            // choose all border cells first, each cell once; if that fails, move the source's own liquid
+        for (let k = path.length - 1; k > 0 && ok; k--) if (cls[k] !== cls[k - 1]) { const c = this.border(path[k], cls[k], cls[k - 1], si, pick); if (c < 0) ok = false; else pick.push(c, cls[k - 1]); }
+        if (ok) { if (last !== cls[0]) { out = last; life = 0; } for (let k = 0; k < pick.length; k += 2) { g[pick[k]] = pick[k + 1]; s[pick[k]] = 0; } }
       }
-      if (c >= 0) { g[c] = ts; s[c] = 0; } else tk = ts;
-    } else tk = ts;
-    g[si] = 0; a[si] = 0; s[si] = 0; rg[si] = sr; this.bd[si] = -1;
-    if (sr >= 0) { this.V[sr]++; this.P[sr] = this.vent[sr] ? 0 : this.p16(this.A[sr] + this.S[sr], this.V[sr]); }
-    if (grate) this.lost[tk === M.FIRE ? M.OIL : tk]++;
-    else { g[kj] = tk; s[kj] = tk === M.FIRE ? life : 0; rg[kj] = -1; this.bd[kj] = b; if (rk >= 0) { this.V[rk]--; this.P[rk] = this.vent[rk] ? 0 : this.p16(this.A[rk] + this.S[rk], this.V[rk]); } }
+    }
+    g[si] = 0; a[si] = 0; s[si] = 0; rg[si] = sr; bd[si] = -1;
+    if (sr >= 0) { this.V[sr]++; this.reP(sr); }
+    if (grate) this.lost[out === M.FIRE ? M.OIL : out]++;
+    else { g[kj] = out; s[kj] = life; rg[kj] = -1; bd[kj] = b; if (rk >= 0) { this.V[rk]--; this.reP(rk); } }
+  }
+  // the border between two liquids at cell c (of liquid cc, which touches liquid cp): follow it over all cells of cc that
+  // touch cp (8 neighbours) and take the highest cell when cc is water, the lowest when cc is oil: layers stay level in a
+  // tank, and in a pipe the border is just the one or two cells at the end of the slug
+  border(c0, cc, cp, si, pick) {
+    const g = this.g, seen = this._bs || (this._bs = new Uint8Array(GN)), q = this._bq || (this._bq = new Int32Array(GN)); let h = 0, n = 0, best = -1; const used = i => { for (let k = 0; k < pick.length; k += 2) if (pick[k] === i) return true; return false; };
+    const is = (i, k) => k === M.WATER ? g[i] === M.WATER : (g[i] === M.OIL || g[i] === M.FIRE), on = i => is(i, cc) && (is(i - GW, cp) || is(i - 1, cp) || is(i + 1, cp) || is(i + GW, cp));
+    q[n++] = c0; seen[c0] = 1;
+    while (h < n) { const c = q[h++], y = (c / GW) | 0, by = (best / GW) | 0; if (c !== si && !used(c) && (best < 0 || (cc === M.WATER ? y < by : y > by))) best = c; for (const d of [-GW - 1, -GW, -GW + 1, -1, 1, GW - 1, GW, GW + 1]) { const j = c + d; if (!seen[j] && on(j)) { seen[j] = 1; q[n++] = j; } } }
+    for (let k = 0; k < n; k++) seen[q[k]] = 0; return best;
   }
   // ---- 5. falling ----
   swap(i, j) { const { g, a, s, rg, bd } = this; let t = g[i]; g[i] = g[j]; g[j] = t; t = a[i]; a[i] = a[j]; a[j] = t; t = s[i]; s[i] = s[j]; s[j] = t; t = rg[i]; rg[i] = rg[j]; rg[j] = t; t = bd[i]; bd[i] = bd[j]; bd[j] = t; }

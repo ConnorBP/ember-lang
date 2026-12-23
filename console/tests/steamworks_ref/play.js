@@ -2,12 +2,13 @@
 // plays chambers on the reference simulation.  node play.js ID [map|solve|tries|all|trace NAME]
 const { Sim, M, GW, GH, GN } = require('./sim.js'), { Map0 } = require('./map.js');
 const NAMES = { A: M.GA, B: M.GB, C: M.GC };
-function build(L) { const m = new Map0(); m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs; L.build(m); m.init(); return m; }
+function build(L) { const m = new Map0(); m.mirror = !!L.mirror; m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs; L.build(m); m.init(); return m; }
 // an action name: 'A','B','C' = valve; anything else is looked up in L.act = { name: ['dig',x,y] | ['clay',x,y] }
 function act(s, L, name) {
   if (NAMES[name]) { if (!s.gates.some(q => q.mat === NAMES[name])) throw new Error('no gate ' + name); s.gate(NAMES[name]); return true; }
   const a = L.act[name]; if (!a) throw new Error(L.id + ': no action ' + name);
-  return (a[0] === 'dig' ? s.dig(a[1], a[2]) : s.putClay(a[1], a[2])) > 0;
+  const x = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1];
+  return (a[0] === 'dig' ? s.dig(x, a[2]) : s.putClay(x, a[2])) > 0;
 }
 function wait(s, w, log) {       // w = steps, 'rest' = until nothing has moved for 45 steps (at most 500), 'g0' = until goal 0 is met (at most 700)
   if (typeof w === 'string' && w[0] === 'g') { let n = 0; const go = s.goals[+w[1]], lim = w.length > 3 ? +w.slice(3) : go.tgt; while (n < 700 && !s.won && go.cur < lim) { s.step(); n++; if (log && s.events.length) log(s.t + ': ' + s.events.join(' ')); } return n; }

@@ -14,15 +14,15 @@ function recorder(repo) {
   const matName = {}; for (const k in M) matName[M[k]] = 'M_' + (k === 'OBS' ? 'OBSIDIAN' : k === 'TURB' ? 'TURB' : k === 'GA' ? 'GATE_A' : k === 'GB' ? 'GATE_B' : k === 'GC' ? 'GATE_C' : k);
   class Rec extends Map0 {
     constructor() { super(); this.code = []; this.depth = 0; }
-    wrap(name, args, line) { if (this.depth === 0) this.code.push(line); this.depth++; try { return super[name](...args); } finally { this.depth--; } }
-    fill(x, y, w, h, m) { return this.wrap('fill', [x, y, w, h, m], `lv_fill(${x}, ${y}, ${w}, ${h}, ${matName[m]});`); }
-    air(x, y, w, h) { return this.wrap('air', [x, y, w, h], `lv_air(${x}, ${y}, ${w}, ${h});`); }
-    steam(x, y, w, h, u) { return this.wrap('steam', [x, y, w, h, u], `lv_steam(${x}, ${y}, ${w}, ${h}, ${u || 64});`); }
-    gate0(x, y, w, h, mat, open) { return this.wrap('gate0', [x, y, w, h, mat, open], `lv_gate(${x}, ${y}, ${w}, ${h}, ${matName[mat]}, ${open ? 1 : 0});`); }
+    wrap(name, args, line) { const n = this.code.length; this.depth++; try { return super[name](...args); } finally { this.depth--; if (this.depth === 0) { this.code.length = n; this.code.push(line); } } }
+    fill(x, y, w, h, m) { return this.wrap('fill', [x, y, w, h, m], `lv_fill(${this.mx(x, w)}, ${y}, ${w}, ${h}, ${matName[m]});`); }
+    air(x, y, w, h) { return this.wrap('air', [x, y, w, h], `lv_air(${this.mx(x, w)}, ${y}, ${w}, ${h});`); }
+    steam(x, y, w, h, u) { return this.wrap('steam', [x, y, w, h, u], `lv_steam(${this.mx(x, w)}, ${y}, ${w}, ${h}, ${u || 64});`); }
+    gate0(x, y, w, h, mat, open) { return this.wrap('gate0', [x, y, w, h, mat, open], `lv_gate(${this.mx(x, w)}, ${y}, ${w}, ${h}, ${matName[mat]}, ${open ? 1 : 0});`); }
     // test scenes: one cell, and gas of every empty cell in a box (the reference reads the same arrays)
     setcell(x, y, m) { this.code.push(`lv_set(${x}, ${y}, ${matName[m]});`); this.g[y * 52 + x] = m; return this; }
     setgas(x, y, w, h, a, s) { this.code.push(`lv_gas(${x}, ${y}, ${w}, ${h}, ${a}, ${s});`); for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) if (this.g[yy * 52 + xx] === 0) { this.a[yy * 52 + xx] = a; this.s[yy * 52 + xx] = s; } return this; }
-    goal(kind, x, y, w, h, tgt, thr) { return this.wrap('goal', [kind, x, y, w, h, tgt, thr], `lv_goal(${KIND[kind]}, ${x}, ${y}, ${w}, ${h}, ${tgt}, ${thr || 0});`); }
+    goal(kind, x, y, w, h, tgt, thr) { return this.wrap('goal', [kind, x, y, w, h, tgt, thr], `lv_goal(${KIND[kind]}, ${this.mx(x, w)}, ${y}, ${w}, ${h}, ${tgt}, ${thr || 0});`); }
   }
   return Rec;
 }
@@ -31,7 +31,7 @@ function recorder(repo) {
 function recordBuild(repo, L) {
   const Rec = recorder(repo);
   const m = new Rec();
-  m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs;
+  m.mirror = !!L.mirror; m.clay = L.clay || 0; m.digs = L.digs === undefined ? -1 : L.digs;
   L.build(m);
   return [`lv_reset_base(${m.clay});`, `lv_limits(${m.clay}, ${m.digs});`].concat(m.code, ['lv_done();']);
 }

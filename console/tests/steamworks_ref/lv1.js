@@ -32,7 +32,7 @@ module.exports = [
 { id: 'heron', name: 'COLD PRESSURE', digs: 0, clay: 0, gatesUsed: ['A', 'B'],
   // water falling into a closed cellar squeezes the air there; the air pushes the small vessel's water up over the lip
   build(m) {
-    m.fill(2, 3, 24, 1, G).air(2, 4, 24, 12).fill(2, 8, 24, 8, W);             // open tank, 192 water, line y=8
+    m.fill(2, 3, 24, 1, G).air(2, 4, 24, 12).fill(2, 9, 24, 7, W);              // open tank, 168 water, line y=9
     m.air(4, 18, 2, 11).gate0(4, 16, 2, 2, GA, 0);                             // valve A, the down pipe
     m.air(2, 29, 16, 9);                                                       // the cellar: 144 cells of air
     m.air(18, 29, 11, 2).air(27, 11, 2, 18).air(29, 11, 2, 2);                 // air pipe up to the vessel
