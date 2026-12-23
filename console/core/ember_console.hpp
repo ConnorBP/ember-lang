@@ -231,10 +231,9 @@ EC_API const uint8_t* ec_shade_snap_lp(int i);          // its light plane, or n
 EC_API int ec_vox_info(int which);                      // 0 a world exists, 1 2 3 its sides, 4 highest block (y + 1), 5 rows of 2,048 bytes, 6 look version, 7 copy to draw from (-1 none), 8 drawn copy is current
 EC_API const uint8_t* ec_vox_cells(void);               // the cells, whole rows of 2,048 bytes: (x * sz + z) * sy + y, an air cell carries its light
 EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 256 x 320 RGBA8UI texels = 327,680 bytes (console_vox_gpu.hpp); upload with the plan's kind 2 ops
-EC_API const uint8_t* ec_vox_tops(void);                // the tops alone, 256 x 320 R8UI = 81,920 bytes: byte r of every texel of ec_vox_heights(); kind 2 ops upload both
 EC_API const uint8_t* ec_vox_look(void);                // 256 x 176 bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
 EC_API int ec_vox_plan(int budget);                     // what to upload this frame, at most `budget` bytes; returns the number of ops
-EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI and 256 x 320 R8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row, and the same rows of ec_vox_tops(), 256 bytes a row), 1 copy 0..2, 2 first row, 3 rows
+EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row), 1 copy 0..2, 2 first row, 3 rows
 EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again
 EC_API int ec_vox_stat(int which);                      // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
 EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...

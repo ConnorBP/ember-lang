@@ -7496,38 +7496,6 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || id == B_REEDS || id == B_SPROUT) { return 0.0; }
     return 1.0;
 }
-// 1.0 when nothing stands between p and the sun along the climbing ray d (the contract's vox_clear: walk(vox, p, d, reach).id == 0; 0.0 when d does not climb).
-// Stand-in until the core's native is in; it clobbers the last walk's hit, so everything the hit needs is read before it.
-fn gl_clear(p: vec3, d: vec3, reach: f32) -> f32 {
-    if (d.y <= 0.0) { return 0.0; }
-    let s: Hit = walk(vox, p, d, reach);
-    return s.id == 0 ? 1.0 : 0.0;
-}
-// the shade in a face's corners and along its creases: how much of the three cells beside the face's own air cell are blocks, blended as the light is
-fn gl_corner(h: Hit) -> f32 {
-    let px: i64 = h.x + h.out.x as i64;
-    let py: i64 = h.y + h.out.y as i64;
-    let pz: i64 = h.z + h.out.z as i64;
-    let mut ax: i64 = 1; let mut ay: i64 = 0; let mut az: i64 = 0;
-    let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 1;
-    let mut fa: f32 = h.u; let mut fb: f32 = h.v;
-    if (h.side == 1) { ax = 0; az = 1; bz = 0; by = 1; fb = 1.0 - h.v; }
-    else if (h.side == 2) { by = 1; bz = 0; fb = 1.0 - h.v; }
-    let da: i64 = fa < 0.5 ? 0 - 1 : 1;
-    let db: i64 = fb < 0.5 ? 0 - 1 : 1;
-    let a: f32 = gl_solid(px + da * ax, py + da * ay, pz + da * az);
-    let b: f32 = gl_solid(px + db * bx, py + db * by, pz + db * bz);
-    let mut c: f32 = gl_solid(px + da * ax + db * bx, py + da * ay + db * by, pz + da * az + db * bz);
-    if (a > 0.5 && b > 0.5) { c = 1.0; }
-    let wa: f32 = abs(fa - 0.5);
-    let wb: f32 = abs(fb - 0.5);
-    return a * wa * (1.0 - wb) + b * (1.0 - wa) * wb + c * wa * wb;
-}
-
-// the light and corner shade of a face in one: x the sky's light, y the lamps' light, z the corner shade 0..1 (the contract's vox_light(h, B_REEDS, B_SPROUT);
-// gl_solid already leaves out liquid, reeds and sprout). Stand-in until the core's native is in.
-
-fn gl_lit3(h: Hit) -> vec3 { return vec3(vox_glow_sky(h), vox_glow_lamp(h), gl_corner(h)); }
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
 fn far_c(c: i64) -> i64 {
     if (gl_wet != 0 || gl_dusk < 0.2) { return C_MIST; }
@@ -7578,7 +7546,7 @@ fn land(x: f32, y: f32) -> i64 {
     let col0: i64 = vox_paint(h);
     let kind: i64 = vox_kind(h);
     // the sky's light, the lamps' light and the corner shade, from the same few reads
-    let lt: vec3 = gl_lit3(h);
+    let lt: vec3 = vox_light3(h, B_REEDS, B_SPROUT);
     let sk: f32 = lt.x;
     let lp: f32 = lt.y;
     let dth: f32 = dither(x, y);   // the ordered dither of this pixel, once
@@ -7615,7 +7583,7 @@ fn land(x: f32, y: f32) -> i64 {
         if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
             if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
-            else if (sk > 0.12) { seen = gl_clear(h.at, gl_sun, GL_SHADOW); }
+            else if (sk > 0.12) { seen = vox_clear(h.at, gl_sun, GL_SHADOW); }
             sun = facing * seen * gl_sunk * (0.55 + 0.45 * ao);
         }
         // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)

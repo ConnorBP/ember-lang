@@ -3,7 +3,7 @@
    calls; this draws each into its own 160x144 RGBA8 target, merges them with the cart's framebuffer (a pixel holding 16 + n is call
    n's) and leaves two textures, colour index and light in the red channel, that EPD.create(...).setOverride gives the display
    pipeline. Nothing is read back unless asked (Calm, tests).
-   The block world (plan_GPU_SHADERS 7.3): three copies of the cells beside three copies of the map of heights (u_vh, RGBA8UI 256 x 320) and of its tops (u_vt, R8UI).
+   The block world (plan_GPU_SHADERS 7.3): three copies of the cells beside three copies of the map of heights (u_vh, RGBA8UI 256 x 320).
    The fused pass (7.3 D): a frame with one full-screen shade call that neither reads the picture nor may leave a pixel is drawn in place of the
    display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
    frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
@@ -15,7 +15,7 @@
   const W = 160, H = 144, MAXCALLS = 8;
   // Texture units of a shader draw. The merge pass keeps u_fb, u_lp, u_hu, u_dz on 0, 1, 10, 11; a shader has at most 16 samplers, and a sampler
   // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
-  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_VT = 4, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
+  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
   const VH_W = 256, VH_H = 320;
   const VS = '#version 300 es\nin vec2 a_pos;\nvoid main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n';
   const RESOLVE_FS = [
@@ -181,18 +181,12 @@
     }
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
-    const voxTex = [null, null, null], vhTex = [null, null, null], vtTex = [null, null, null], voxRows = [0, 0, 0];
-    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, blankVt = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0;
+    const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0];
+    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0;
     function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, null);
-      return t;
-    }
-    function newVt() {                                      // the tops alone (byte r of the map), R8UI, the same 256 x 320: what the walk reads every turn
-      const t = newTex();
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, VH_W, VH_H, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null);
       return t;
     }
     function voxFrame(v) {
@@ -204,11 +198,10 @@
         if (o.kind === 0) {
           if (voxTex[o.copy]) gl.deleteTexture(voxTex[o.copy]);
           if (vhTex[o.copy]) gl.deleteTexture(vhTex[o.copy]);
-          if (vtTex[o.copy]) gl.deleteTexture(vtTex[o.copy]);
           voxTex[o.copy] = newTex();
           gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, o.rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null);
-          vhTex[o.copy] = newVh(); vtTex[o.copy] = newVt();
+          vhTex[o.copy] = newVh();
           voxRows[o.copy] = o.rows;
         } else if (o.kind === 1) {
           if (v.cells && voxTex[o.copy] && o.row >= 0 && o.row + o.rows <= voxRows[o.copy]) {
@@ -221,11 +214,6 @@
             gl.bindTexture(gl.TEXTURE_2D, vhTex[o.copy]);
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, VH_W, o.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.heights.subarray(o.row * VH_W * 4, (o.row + o.rows) * VH_W * 4));
             vhCalls++; vhBytes += o.rows * VH_W * 4;
-          }
-          if (v.tops && vtTex[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= VH_H && v.tops.length >= (o.row + o.rows) * VH_W) {
-            gl.bindTexture(gl.TEXTURE_2D, vtTex[o.copy]);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, VH_W, o.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.tops.subarray(o.row * VH_W, (o.row + o.rows) * VH_W));
-            vhBytes += o.rows * VH_W;
           }
         }
       }
@@ -241,10 +229,8 @@
         const z = new Uint8Array(VH_W * VH_H * 4);
         for (let i = 0; i < VH_W * VH_H; i++) z[i * 4 + 2] = 255;
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, z);
-        blankVt = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankVt);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, VH_W, VH_H, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(VH_W * VH_H));
       }
-      voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display] && vtTex[v.display]) ? v.display : -1;
+      voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display]) ? v.display : -1;
       voxDims = voxDisplay >= 0 ? v.dims : [0, 0, 0, 0];
     }
     // a copy of the world as the GPU holds it (tests): a synchronous read, rows x 2048 bytes; the map of heights, 320 x 1024 bytes
@@ -267,10 +253,6 @@
       if (c < 0 || c > 2 || !voxTex[c] || voxRows[c] <= 0) return null;
       return readInt(voxTex[c], ROW, voxRows[c], 1, new Uint8Array(ROW * voxRows[c]));
     }
-    function readVtCopy(c) {
-      if (c < 0 || c > 2 || !vtTex[c]) return null;
-      return readInt(vtTex[c], VH_W, VH_H, 1, new Uint8Array(VH_W * VH_H));
-    }
     function readVhCopy(c) {
       if (c < 0 || c > 2 || !vhTex[c]) return null;
       return readInt(vhTex[c], VH_W, VH_H, 4, new Uint8Array(VH_W * VH_H * 4));
@@ -283,7 +265,7 @@
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
                   vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
-                  vh: loc(p, 'u_vh'), vt: loc(p, 'u_vt'),
+                  vh: loc(p, 'u_vh'),
                   fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
                                                     plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
@@ -336,7 +318,6 @@
         if (c.vcam) for (let i = 0; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
       }
       if (pr.vh) { bind(U_VH, voxDisplay >= 0 ? vhTex[voxDisplay] : blankVh); gl.uniform1i(pr.vh, U_VH); }
-      if (pr.vt) { bind(U_VT, voxDisplay >= 0 ? vtTex[voxDisplay] : blankVt); gl.uniform1i(pr.vt, U_VT); }
       for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
       if (pr.fuse) {                                        // the fused main: u_fuse 0 draws as before (its other outputs have no attachment)
         const u = pr.fuseOn;
@@ -451,7 +432,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { idx: idx, lvl: lvl };
     }
-    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy, readVtCopy: readVtCopy,
+    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy,
              fused: function () { return lastFused; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
@@ -491,9 +472,8 @@
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);
-        const tp2 = typeof M._ec_vox_tops === 'function' ? M._ec_vox_tops() : 0;      // the tops alone: 320 rows of 256 bytes
         const hp2 = typeof M._ec_vox_heights === 'function' ? M._ec_vox_heights() : 0;   // the map of heights (7.3 A): 320 rows of 1,024 bytes; an older module has none
-        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, tops: tp2 ? M.HEAPU8.subarray(tp2, tp2 + 320 * 256) : null, display: M._ec_vox_info(7),
+        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, display: M._ec_vox_info(7),
                       look: M.HEAPU8.subarray(lp2, lp2 + 256 * 176), lookVer: M._ec_vox_info(6),
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)] };
       }

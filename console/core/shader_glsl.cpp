@@ -93,8 +93,8 @@ const char kVoxGlsl[] =
     "int e_vox_main(int id, int side) { int ti = e_vox_tex(id, side); return ti >= 160 ? 6 : e_vlook(160, ti); }\n"
     R"GLSL(// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp; keep them equal operation for operation) ----
 // u_vh: the map, one read a turn: r the top, g and b the gap. Texel (z, x): column (x, z); texel (gz, 256 + gx): the group of 4 x 4 columns.
-// r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it. (the tops alone, u_vt, are no longer declared: one RGBA read a turn measured
-// faster, and the hosts may stop uploading ec_vox_tops().) The text follows the measured one (v_n4) and is not to be tidied without measuring on the handheld.
+// r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it. (one RGBA read a turn measured
+// faster.) The text follows the measured one (v_n4) and is not to be tidied without measuring on the handheld.
 struct VHit { ivec3 c; int side, id; float t, u, v; };   // id: the block | its flags << 8
 VHit e_vh;                                        // the last walk's hit for the natives (__vox_hi, __vox_h); the cart's own walk does not write it
 int e_vox_cell(int i) { return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r); }

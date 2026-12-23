@@ -105,16 +105,15 @@
       let not4 = 0; for (let i = 0; i < H.length; i++) if (H[i] !== 4) not4++;
       ok(not4 === 0, 'a rectangle drawn after the sprites covers them (' + not4 + ' pixels not colour 4)');
     }
-    // the map of heights and its tops of a copy as the GPU holds them, against the core's live ones (null when the module has no map)
+    // the map of heights of a copy as the GPU holds them, against the core's live ones (null when the module has no map)
     // a copy owes only the map rows a walk can read (the core says so): the columns' rows 0 .. sx - 1 and the groups' rows 256 .. 256 + (sx + 3) / 4 - 1
     const mapEq = (c) => {
       if (typeof M._ec_vox_heights !== 'function') return null;
-      const h = pipe.readVhCopy(c), t = M._ec_vox_tops ? pipe.readVtCopy(c) : null, hp = M._ec_vox_heights(), tp = M._ec_vox_tops ? M._ec_vox_tops() : 0;
+      const h = pipe.readVhCopy(c), hp = M._ec_vox_heights();
       if (!h) return false;
       const sx = M._ec_vox_info(1), gx = (sx + 3) >> 2;
       for (const [r0, r1] of [[0, sx], [256, 256 + gx]]) {
         for (let i = r0 * 1024; i < r1 * 1024; i++) if (h[i] !== M.HEAPU8[hp + i]) return false;
-        if (t) for (let i = r0 * 256; i < r1 * 256; i++) if (t[i] !== M.HEAPU8[tp + i]) return false;
       }
       return true;
     };
@@ -124,7 +123,7 @@
     {
       const src = await get('changes.ember');
       for (let pass = 0; pass < 2; pass++) {
-        EPS.voxBudget = pass === 0 ? 16000 : (1 << 30);   // was 6000 (34 ready frames) before the map, which adds 1,280 bytes for each row the world's width and its groups need
+        EPS.voxBudget = pass === 0 ? 16000 : (1 << 30);   // was 6000 (34 ready frames) before the map, which adds 1,024 bytes for each row the world's width and its groups need
         pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
         M._ec_shade_host(1);
         load(src, 0);

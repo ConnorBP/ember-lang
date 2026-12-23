@@ -74,15 +74,12 @@ std::vector<uint8_t> reference_map() {
 bool map_is_live() {
   const std::vector<uint8_t> ref = reference_map();
   const uint8_t* live = ec_vox_heights();
-  const uint8_t* tops = ec_vox_tops();
-  for (size_t i = 0; i < size_t(vox::kMapW) * vox::kMapH; ++i)
-    if (tops[i] != live[i * 4]) return false;   // u_vt is byte r of u_vh
   return std::memcmp(ref.data(), live, ref.size()) == 0;
 }
 
 // A host's three copies, carried out from the planner's ops exactly as a GPU host does.
 struct Copies {
-  std::vector<uint8_t> cells[3], map[3], tops[3];
+  std::vector<uint8_t> cells[3], map[3];
   bool made[3] = {false, false, false};
   int calls = 0, bytes = 0, map_calls = 0, map_bytes = 0;
   void run(int budget) {
@@ -93,9 +90,9 @@ struct Copies {
     for (int i = 0; i < n; ++i) {
       const int kind = ec_vox_op(i, 0), c = ec_vox_op(i, 1), r = ec_vox_op(i, 2), len = ec_vox_op(i, 3);
       ++calls;
-      if (kind == 0) { cells[c].assign(size_t(len) * 2048, 0); map[c].assign(size_t(vox::kMapW) * vox::kMapH * 4, 0); tops[c].assign(size_t(vox::kMapW) * vox::kMapH, 0); made[c] = true; }
+      if (kind == 0) { cells[c].assign(size_t(len) * 2048, 0); map[c].assign(size_t(vox::kMapW) * vox::kMapH * 4, 0); made[c] = true; }
       else if (kind == 1) { ok(made[c] && r + len <= rows, "cell upload inside a made copy"); std::memcpy(&cells[c][size_t(r) * 2048], cp + size_t(r) * 2048, size_t(len) * 2048); bytes += len * 2048; }
-      else if (kind == 2) { ok(made[c] && r + len <= vox::kMapH, "map upload inside a made copy"); std::memcpy(&map[c][size_t(r) * 1024], hp + size_t(r) * 1024, size_t(len) * 1024); std::memcpy(&tops[c][size_t(r) * 256], ec_vox_tops() + size_t(r) * 256, size_t(len) * 256); bytes += len * 1280; ++map_calls; map_bytes += len * 1280; }
+      else if (kind == 2) { ok(made[c] && r + len <= vox::kMapH, "map upload inside a made copy"); std::memcpy(&map[c][size_t(r) * 1024], hp + size_t(r) * 1024, size_t(len) * 1024); bytes += len * 1024; ++map_calls; map_bytes += len * 1024; }
       else ok(false, "an op of a kind that does not exist");
     }
   }
@@ -107,7 +104,7 @@ struct Copies {
     const int gnx = (ec_vox_info(1) + 3) / 4;   // only the rows a walk can read are owed: the columns' rows up to whole groups, and the group rows
     for (int r = 0; r < vox::kMapH; ++r) {
       if (!(r < gnx * 4 || (r >= 256 && r < 256 + gnx))) continue;
-      if (std::memcmp(&map[c][size_t(r) * 1024], ec_vox_heights() + size_t(r) * 1024, 1024) != 0 || std::memcmp(&tops[c][size_t(r) * 256], ec_vox_tops() + size_t(r) * 256, 256) != 0) return false;
+      if (std::memcmp(&map[c][size_t(r) * 1024], ec_vox_heights() + size_t(r) * 1024, 1024) != 0) return false;
     }
     return true;
   }
@@ -343,28 +340,27 @@ void walk_tests(const std::string& repo) {
   // ---- controls: a wrong map must be seen ----
   gen_world(64, 48, 64, 3);
   uint8_t* map = const_cast<uint8_t*>(vox::heights_data());
-  uint8_t* tops = const_cast<uint8_t*>(vox::tops_data());
   {
     Counts c0; walk_vs_ref(20000, c0, "control base", false);
     ok(c0.diff == 0 && c0.clear_diff == 0, "control base: the right map agrees");
     // one column's top one too low in every column: hits are missing
-    std::vector<uint8_t> save_map(map, map + vox::kMapW * vox::kMapH * 4), save_tops(tops, tops + vox::kMapW * vox::kMapH);
-    for (int x = 0; x < 64; ++x) for (int z = 0; z < 64; ++z) { uint8_t& t = tops[x * 256 + z]; if (t) --t; uint8_t& r = map[(x * 256 + z) * 4]; if (r) --r; }
+    std::vector<uint8_t> save_map(map, map + vox::kMapW * vox::kMapH * 4);
+    for (int x = 0; x < 64; ++x) for (int z = 0; z < 64; ++z) { uint8_t& r = map[(x * 256 + z) * 4]; if (r) --r; }
     Counts c1; walk_vs_ref(20000, c1, "control low", false);
     ok(c1.diff > 0 || c1.clear_diff > 0, "control: a map with every height one too low gives different walks");
-    std::memcpy(map, save_map.data(), save_map.size()); std::memcpy(tops, save_tops.data(), save_tops.size());
+    std::memcpy(map, save_map.data(), save_map.size());
     // one wrong byte in a column that a ray crosses: find a column with a block and blank its top; a ray straight down onto it must miss
     int bx = -1, bz = -1;
-    for (int x = 0; x < 64 && bx < 0; ++x) for (int z = 0; z < 64; ++z) if (tops[x * 256 + z] > 3) { bx = x; bz = z; break; }
+    for (int x = 0; x < 64 && bx < 0; ++x) for (int z = 0; z < 64; ++z) if (map[(x * 256 + z) * 4] > 3) { bx = x; bz = z; break; }
     ok(bx >= 0, "control: a column with a block");
     vox::WalkHit h;
     vox::walk(bx + 0.5f, 47.5f, bz + 0.5f, 0.0f, -1.0f, 0.0f, 60.0f, &h);
     ok(h.id != 0, "control: a ray straight down onto a column hits");
-    for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz) { int x = bx + dx, z = bz + dz; if (x < 0 || z < 0 || x >= 64 || z >= 64) continue; tops[x * 256 + z] = 0; map[(x * 256 + z) * 4] = 0; }
+    for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz) { int x = bx + dx, z = bz + dz; if (x < 0 || z < 0 || x >= 64 || z >= 64) continue; map[(x * 256 + z) * 4] = 0; }
     vox::WalkHit h2;
     vox::walk(bx + 0.5f, 47.5f, bz + 0.5f, 0.0f, -1.0f, 0.0f, 60.0f, &h2);
     ok(h2.id == 0 || h2.y != h.y, "control: one wrong byte (a top of 0) makes the walk miss the column");
-    std::memcpy(map, save_map.data(), save_map.size()); std::memcpy(tops, save_tops.data(), save_tops.size());
+    std::memcpy(map, save_map.data(), save_map.size());
     ok(map_is_live(), "control: restored");
   }
 
@@ -624,7 +620,7 @@ void map_tests() {
     relight_all();
     Copies sm;
     settle(sm, "a small world");
-    ok(sm.map_bytes > 0 && sm.map_bytes <= (64 + 16 + 4) * 1280, "a 64 wide world owes 80 map rows to a copy, not 320 (sent " + std::to_string(sm.map_bytes) + " bytes of map to make one copy)");
+    ok(sm.map_bytes > 0 && sm.map_bytes <= (64 + 16 + 4) * 1024, "a 64 wide world owes 80 map rows to a copy, not 320 (sent " + std::to_string(sm.map_bytes) + " bytes of map to make one copy)");
   }
 
   // one dug block: at most two map rows (the column's and its group's) per copy
