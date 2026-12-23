@@ -391,6 +391,12 @@ fn draw_board_hints(y: i64) {
     lb_ui_draw_hint(y);
     color(11);
     let mw: i64 = textw("B: UNMUTE");
+    if (g_scene == (Marsh::Scene::Title as i64)) {
+        // the title's lanes drive past behind this line: a dark pill keeps it readable
+        color(0);
+        rect((SCREEN_W - mw) / 2 - 3, y + 10, mw + 6, 11);
+        color(11);
+    }
     cursor((SCREEN_W - mw) / 2, y + 12);
     text(g_muted != 0 ? "B: UNMUTE" : "B: MUTE");
     light(-1);
@@ -414,15 +420,15 @@ fn draw_title_overlay() {
 
     // Bottom badge: Best score & stage
     color(0);
-    rect(24, 102, 112, 13);
+    rect(24, 92, 112, 13);
     color(9);
-    rectb(24, 102, 112, 13);
-    color(11); cursor(31, 106); text("BEST ");
+    rectb(24, 92, 112, 13);
+    color(11); cursor(31, 96); text("BEST ");
     color(15); num(g_hi_score);
     color(13); text("  STG ");
     color(15); num(g_hi_stage);
     light(-1);
-    draw_board_hints(118);
+    draw_board_hints(108);
 }
 
 fn draw_pause_overlay() {
