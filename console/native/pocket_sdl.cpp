@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <thread>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -106,6 +107,20 @@ static RatePick pick_audio_rate(bool quiet) {
     return {48000, false, "default"};
 }
 
+// EMBER_POCKET_AUDIO_BUFFER: the callback size in samples (a power of two, 256 to 4096), else 512. On the ANS13 through ALSA's default (dmix) the size changes
+// nothing: the device runs its own period of 1024. With the device opened directly (AUDIODEV=plughw:0,0, which SDL reads) the sound thread takes 1.06
+// instead of 1.25 ms a frame in Ridge Run at 1024 (0.17 instead of 0.31 in the launcher), and the device's own buffer is 2 periods, so the delay is not longer
+// than the dmix default's 4096 samples (plan_ARM_SPEED.md open question 2).
+static int pick_audio_buffer(bool quiet) {
+    const char* e = std::getenv("EMBER_POCKET_AUDIO_BUFFER");
+    if (!e || !*e) return 512;
+    char* end = nullptr;
+    const long v = std::strtol(e, &end, 10);
+    if (end != e && end == e + std::strlen(e) && v >= 256 && v <= 4096 && (v & (v - 1)) == 0) return int(v);
+    if (!quiet) std::fprintf(stderr, "warning: ignoring EMBER_POCKET_AUDIO_BUFFER='%s' (expected a power of two from 256 to 4096)\n", e);
+    return 512;
+}
+
 struct AudioSynth {
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
@@ -137,7 +152,7 @@ struct AudioSynth {
         want.freq = pick.rate;
         want.format = AUDIO_F32SYS;
         want.channels = 1;
-        want.samples = 512;
+        want.samples = Uint16(pick_audio_buffer(quiet));
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
         requested = pick.rate;
@@ -1395,7 +1410,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (steps == 0 && !present_now) {
             // Nothing ticked and nothing to show: sleep to the next tick deadline instead of polling.
-            SDL_Delay(Uint32(std::clamp(int((tick_sec - accum) * 1000.0) - 1, 1, 8)));
+            // Sleep to the deadline of the next tick in one go (it was 1 to 8 ms at a time, about 3.5 turns a tick): the turns in between draw nothing and
+            // tick nothing, and events are read at the top of the turn that ticks. 0.1 to 0.2 ms a frame (plan_ARM_SPEED.md open question 3).
+            const double rest = tick_sec - accum;
+            if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
         }
     }
 
