@@ -14,6 +14,11 @@ fn gate_at(gx: i64, gy: i64) -> i64 {
 
 // a liquid cell under a closing gate or fresh clay moves to the nearest gas cell above its own body, else it is lost
 fn sim_squeeze(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
     let st: i64[] = g_stk[..];
@@ -34,7 +39,7 @@ fn sim_squeeze(i: i64) {
             if (vis[j] == stamp) { continue; }
             vis[j] = stamp;
             if ((g[j] as i64) == 0) {
-                sim_push_gas(j);
+                sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, j);
                 g[j] = m as u8;
                 w_g_s[j] = w_g_s[i];
                 return;
@@ -46,7 +51,13 @@ fn sim_squeeze(i: i64) {
 }
 
 fn gate_flip(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
@@ -62,7 +73,7 @@ fn gate_flip(i: i64) {
                 if ((g[c] as i64) == mat) { g[c] = 0; w_g_a[c] = ATM; w_g_s[c] = 0; }
             } else {
                 let cm: i64 = g[c] as i64;
-                if (cm == 0) { sim_push_gas(c); }
+                if (cm == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, c); }
                 else if (sim_is_liq(cm)) { sim_squeeze(c); }
                 g[c] = mat as u8;
                 w_g_a[c] = 0;
@@ -76,6 +87,7 @@ fn gate_flip(i: i64) {
 // every gate of the group flips its own state (so one valve can open a feed and shut a vent)
 fn toggle_gate_group(mat: i64) {
     g_dirty = 1;
+    g_rdirty = 1;
     let mut opened: bool = false;
     for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
         if (gt_mat[i] == mat) {
@@ -90,7 +102,13 @@ fn toggle_gate_group(mat: i64) {
 
 // 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
 fn tool_dig(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     if (g_digs == 0) { return 0; }
@@ -115,7 +133,7 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
         g_dig_used += 1;
         if (g_digs > 0) { g_digs -= 1; }
         g_terrain_dirty = 1;
-        sim_scan_static();
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_dig();
         spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
     }
@@ -124,7 +142,13 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
 
 // 2x2 clay
 fn tool_clay(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return 0; }
@@ -137,7 +161,7 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
             let i: i64 = y * GW + x;
             let m: i64 = g[i] as i64;
             if (m == 0 || sim_is_liq(m)) {
-                if (m == 0) { sim_push_gas(i); } else { sim_squeeze(i); }
+                if (m == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); } else { sim_squeeze(i); }
                 g[i] = M_CLAY as u8;
                 w_g_a[i] = 0;
                 w_g_s[i] = 0;
@@ -149,7 +173,7 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
     }
     if (n > 0) {
         g_terrain_dirty = 1;
-        sim_scan_static();
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_clay();
         spawn_cell_sparks(cy * GW + cx, GLOW, AMBER);
     }
@@ -158,7 +182,13 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
 
 // ---- the lab brush: water, lava, oil, steam, dirt, stone, clay, copper, grate, brick, erase ----
 fn tool_sandbox_paint(cx: i64, cy: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
@@ -195,12 +225,12 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
                 }
             } else if (mat >= M_WATER) {
                 if (cur == 0 && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
-                    sim_push_gas(i);
+                    sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i);
                     g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1;
                 }
             } else {
                 if (cur != mat && cur != M_TURB) {
-                    if (cur == 0) { sim_push_gas(i); }
+                    if (cur == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); }
                     else if (sim_is_liq(cur)) { sim_squeeze(i); }
                     if (cur == M_COPPER) { copper = true; }
                     g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1; stat = true;
@@ -209,8 +239,8 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
             }
         }
     }
-    if (copper) { sim_copper_groups(); }
-    if (stat) { g_terrain_dirty = 1; sim_scan_static(); let stn: u8[] = g_strain[..]; for (let mut q: i64 = 0; q < GN; q += 1) { if (!(((g_grid[..][q] as i64) == M_CLAY) || ((g_grid[..][q] as i64) == M_BRICK))) { stn[q] = 0; } } }
+    if (copper) { sim_copper_groups(W_g, W_a, W_s, W_rg, W_bd); }
+    if (stat) { g_terrain_dirty = 1; sim_scan_static(W_g, W_a, W_s, W_rg, W_bd); let stn: u8[] = g_strain[..]; for (let mut q: i64 = 0; q < GN; q += 1) { if (!(((g_grid[..][q] as i64) == M_CLAY) || ((g_grid[..][q] as i64) == M_BRICK))) { stn[q] = 0; } } }
     if (changed > 0) {
         if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
         else if (mat == M_STONE || mat == M_CLAY || mat == M_BRICK || mat == M_COPPER) { sfx_clay(); }

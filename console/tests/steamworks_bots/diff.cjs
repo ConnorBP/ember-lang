@@ -45,26 +45,27 @@ const DRIVER = (scenesCode) => `
 ${scenesCode}
 global sw_i: i64 = 0;
 fn sw_drive() {
+    let W_g: u8[] = g_grid[..]; let W_a: i64[] = g_a[..]; let W_s: i64[] = g_s[..]; let W_rg: i64[] = g_rg[..]; let W_bd: i64[] = g_bd[..];
     let op: i64 = load(60);
     let arg: i64 = load(61);
     if (op == 1) { sw_scene(arg); }
     if (op == 2) { level_load(arg); }
-    if (op == 3) { for (let mut k: i64 = 0; k < arg; k += 1) { sim_step_a(); sim_step_b(); tracen(sim_hash()); } }
+    if (op == 3) { for (let mut k: i64 = 0; k < arg; k += 1) { sim_step_a(W_g, W_a, W_s, W_rg, W_bd); sim_step_b(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); } }
     if (op == 4) { toggle_gate_group(arg); }
     if (op == 5) { tool_dig(arg % 100, arg / 100); }
     if (op == 6) { tool_clay(arg % 100, arg / 100); }
     if (op == 9) {
         g_ev_burst = -1; g_ev_sizzle = 0; g_kill_n = 0;
         tracen(sim_ihash());
-        sim_heat(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_react(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_gas(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_label_liq(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_plugs(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_label_if_burst(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_goals_update(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_solve(); tracen(sim_hash()); tracen(sim_ihash());
-        sim_fall(); tracen(sim_hash()); tracen(sim_ihash());
+        sim_heat(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_react(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_gas(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_label_liq(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_plugs(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_label_if_burst(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_goals_update(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_solve(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
+        sim_fall(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); tracen(sim_ihash());
         g_step += 1;
     }
     if (op == 11) {
@@ -74,7 +75,7 @@ fn sw_drive() {
         for (let mut x: i64 = 0; x < GW; x += 1) { tracen(g_hb[..][x]); tracen(g_cd[..][x]); }
         tracen(g_rn); for (let mut r: i64 = 0; r < g_rn; r += 1) { tracen(r_v[..][r]); tracen(r_a[..][r]); tracen(r_s[..][r]); tracen(r_p[..][r]); tracen(r_vent[..][r]); }
     }
-    if (op == 10) { g_dbg = 1; sim_step_a(); sim_step_b(); g_dbg = 0; }
+    if (op == 10) { g_dbg = 1; sim_step_a(W_g, W_a, W_s, W_rg, W_bd); sim_step_b(W_g, W_a, W_s, W_rg, W_bd); g_dbg = 0; }
     if (op == 8) { for (let mut i: i64 = 0; i < GN; i += 1) { tracen((g_grid[i] as i64) + 64 * g_a[i] + 1048576 * g_s[i]); } }
     tracen(g_won ? 1 : 0);
 }

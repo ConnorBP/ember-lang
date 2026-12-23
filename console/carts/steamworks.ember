@@ -553,7 +553,7 @@ const LIFE: i64 = 60;
 const BUBBLE: i64 = 6;
 const SMOKE: i64 = 320;
 const NONE: i64 = -2000000000;
-const MAX_REG: i64 = 1100;
+const MAX_REG: i64 = 128;
 
 // water, lava, oil and burning oil
 fn sim_is_liq(m: i64) -> bool {
@@ -582,25 +582,25 @@ global g_vis_stamp: i64 = 0;
 global g_hb: i64[52] = [0; 52];
 global g_cd: i64[52] = [0; 52];
 global g_cgn: i64 = 0;
-global g_hot: u8[1100] = [0; 1100];
-global g_cold: u8[1100] = [0; 1100];
+global g_hot: u8[128] = [0; 128];
+global g_cold: u8[128] = [0; 128];
 // gas regions
 global g_rn: i64 = 0;
-global r_v: i64[1100] = [0; 1100];
-global r_a: i64[1100] = [0; 1100];
-global r_s: i64[1100] = [0; 1100];
-global r_vent: i64[1100] = [0; 1100];
-global r_p: i64[1100] = [0; 1100];
-global r_t: i64[1100] = [0; 1100];
-global r_qa: i64[1100] = [0; 1100];
-global r_ra: i64[1100] = [0; 1100];
-global r_qs: i64[1100] = [0; 1100];
-global r_rs: i64[1100] = [0; 1100];
+global r_v: i64[128] = [0; 128];
+global r_a: i64[128] = [0; 128];
+global r_s: i64[128] = [0; 128];
+global r_vent: i64[128] = [0; 128];
+global r_p: i64[128] = [0; 128];
+global r_t: i64[128] = [0; 128];
+global r_qa: i64[128] = [0; 128];
+global r_ra: i64[128] = [0; 128];
+global r_qs: i64[128] = [0; 128];
+global r_rs: i64[128] = [0; 128];
 // liquid bodies
 global g_bn: i64 = 0;
-global b_phi: i64[1100] = [0; 1100];
-global b_cnt: i64[1101] = [0; 1101];
-global b_0: i64[1101] = [0; 1101];
+global b_phi: i64[128] = [0; 128];
+global b_cnt: i64[129] = [0; 129];
+global b_0: i64[129] = [0; 129];
 global b_list: i64[2184] = [0; 2184];
 // clocks and counters
 global g_step: i64 = 0;
@@ -625,6 +625,7 @@ global g_pln: i64 = 0;
 global g_mask: i64 = 0;
 global g_dirty: i64 = 1;
 global g_quiet: i64 = 0;
+global g_rdirty: i64 = 1;
 global g_xmin: i64[42] = [1; 42];
 global g_xmax: i64[42] = [0; 42];
 global g_sp: i64[2184] = [0; 2184];
@@ -653,34 +654,30 @@ fn sim_p16(gas: i64, v: i64) -> i64 {
 }
 
 // give the gas of cell i to a neighbouring gas cell (before i becomes solid or liquid)
-fn sim_push_gas(i: i64) {
-    g_dirty = 1;
-    let g: u8[] = g_grid[..];
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    if (a[i] != 0 || s[i] != 0) {
+fn sim_push_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
+    g_dirty = 1; g_rdirty = 1;
+    if (W_a[i] != 0 || W_s[i] != 0) {
         let mut j: i64 = i - GW;
-        if ((g[j] as i64) == 0) { a[j] += a[i]; s[j] += s[i]; }
+        if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
         else {
             j = i - 1;
-            if ((g[j] as i64) == 0) { a[j] += a[i]; s[j] += s[i]; }
+            if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
             else {
                 j = i + 1;
-                if ((g[j] as i64) == 0) { a[j] += a[i]; s[j] += s[i]; }
+                if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
                 else {
                     j = i + GW;
-                    if ((g[j] as i64) == 0) { a[j] += a[i]; s[j] += s[i]; }
+                    if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
                 }
             }
         }
     }
-    a[i] = 0;
-    s[i] = 0;
+    W_a[i] = 0;
+    W_s[i] = 0;
 }
 
 // one scan: the copper cells and the clay and brick cells in scan order, and which materials are present
-fn sim_scan_static() {
-    let g: u8[] = g_grid[..];
+fn sim_scan_static(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let cu: i64[] = g_cu[..];
     let pl: i64[] = g_pl[..];
     let sp: i64[] = g_sp[..];
@@ -696,7 +693,7 @@ fn sim_scan_static() {
         let mut hi: i64 = 0;
         for (let mut x: i64 = 1; x < GW - 1; x += 1) {
             let i: i64 = base + x;
-            let m: i64 = g[i] as i64;
+            let m: i64 = W_g[i] as i64;
             mask = mask | (1 << m);
             if (m == M_COPPER) { cu[cn] = i; cn += 1; }
             else if (m == M_CLAY || m == M_BRICK) { pl[pn] = i; pn += 1; }
@@ -710,7 +707,7 @@ fn sim_scan_static() {
         xmax[y] = hi;
     }
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        let m: i64 = g[i] as i64;
+        let m: i64 = W_g[i] as i64;
         if (m == M_GRATE || m == M_TURB) { sp[sn] = i; sn += 1; }
     }
     g_cun = cn;
@@ -719,14 +716,13 @@ fn sim_scan_static() {
     g_mask = mask;
 }
 
-fn sim_copper_groups() {
-    let g: u8[] = g_grid[..];
+fn sim_copper_groups(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let cg: i64[] = g_cg[..];
     let st: i64[] = g_stk[..];
     for (let mut i: i64 = 0; i < GN; i += 1) { cg[i] = -1; }
     g_cgn = 0;
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        if ((g[i] as i64) == M_COPPER && cg[i] < 0) {
+        if ((W_g[i] as i64) == M_COPPER && cg[i] < 0) {
             let mut n: i64 = 0;
             st[n] = i;
             n += 1;
@@ -735,13 +731,13 @@ fn sim_copper_groups() {
                 n -= 1;
                 let c: i64 = st[n];
                 let mut j: i64 = c - GW;
-                if (j >= 0 && (g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if (j >= 0 && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c - 1;
-                if (j >= 0 && (g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if (j >= 0 && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c + 1;
-                if (j < GN && (g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if (j < GN && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c + GW;
-                if (j < GN && (g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if (j < GN && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
             }
             g_cgn += 1;
         }
@@ -750,65 +746,58 @@ fn sim_copper_groups() {
 
 // ---- 1. heat ----
 // one hot contact heats water cell c: the steam appears above the column, and the column's top water cell is used up
-fn sim_boil(c: i64) {
+fn sim_boil(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
     let w_r_p: i64[] = r_p[..];
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
-    let w_g_rg: i64[] = g_rg[..];
-    let g: u8[] = g_grid[..];
     let hb: i64[] = g_hb[..];
     let mut t: i64 = c;
     let mut u: i64 = c - GW;
-    while (sim_is_liq(g[u] as i64)) {
-        if ((g[u] as i64) == M_WATER) { t = u; }
+    while (sim_is_liq(W_g[u] as i64)) {
+        if ((W_g[u] as i64) == M_WATER) { t = u; }
         u -= GW;
     }
-    if ((g[u] as i64) == 0) {
-        let r: i64 = w_g_rg[u];
+    if ((W_g[u] as i64) == 0) {
+        let r: i64 = W_rg[u];
         if (r >= 0 && w_r_p[r] >= PMAX) { return; }
-        g_dirty = 1;
-        w_g_s[u] += HEAT;
+        g_dirty = 1; g_rdirty = 1;
+        W_s[u] += HEAT;
         hb[0] += HEAT;
         if (hb[0] >= BOIL) {
             hb[0] -= BOIL;
-            g[t] = 0;
-            w_g_a[t] = 0;
-            w_g_s[t] = 0;
-            w_g_rg[t] = w_g_rg[u];
+            W_g[t] = 0;
+            W_a[t] = 0;
+            W_s[t] = 0;
+            W_rg[t] = W_rg[u];
         }
     } else {
-        g_dirty = 1;
+        g_dirty = 1; g_rdirty = 1;
         hb[1] += HEAT;
         if (hb[1] >= BOIL) {
             hb[1] -= BOIL;
-            g[t] = 0;
-            w_g_a[t] = 0;
-            w_g_s[t] = BOIL;
-            w_g_rg[t] = -1;
+            W_g[t] = 0;
+            W_a[t] = 0;
+            W_s[t] = BOIL;
+            W_rg[t] = -1;
         }
     }
 }
 
-fn sim_condense(c: i64) {
-    let w_g_s: i64[] = g_s[..];
+fn sim_condense(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
     let w_g_cd: i64[] = g_cd[..];
-    let w_g_grid: u8[] = g_grid[..];
-    let q: i64 = w_g_s[c] < COOL ? w_g_s[c] : COOL;
+    let q: i64 = W_s[c] < COOL ? W_s[c] : COOL;
     if (q <= 0) { return; }
-    g_dirty = 1;
-    w_g_s[c] -= q;
+    g_dirty = 1; g_rdirty = 1;
+    W_s[c] -= q;
     w_g_cd[0] += q;
     if (w_g_cd[0] >= BOIL) {
         w_g_cd[0] -= BOIL;
-        sim_push_gas(c);
-        w_g_grid[c] = M_WATER as u8;
+        sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, c);
+        W_g[c] = M_WATER as u8;
         g_mask = g_mask | MB_WATER;
     }
 }
 
-fn sim_heat() {
+fn sim_heat(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     if (g_cun == 0 && (g_mask & MB_FIRE) == 0) { return; }
-    let g: u8[] = g_grid[..];
     let cg: i64[] = g_cg[..];
     let cu: i64[] = g_cu[..];
     let hot: u8[] = g_hot[..];
@@ -817,102 +806,109 @@ fn sim_heat() {
     for (let mut n: i64 = 0; n < g_cun; n += 1) {
         let i: i64 = cu[n];
         let k: i64 = cg[i];
-        let m1: i64 = g[i - GW] as i64;
-        let m2: i64 = g[i - 1] as i64;
-        let m3: i64 = g[i + 1] as i64;
-        let m4: i64 = g[i + GW] as i64;
+        let m1: i64 = W_g[i - GW] as i64;
+        let m2: i64 = W_g[i - 1] as i64;
+        let m3: i64 = W_g[i + 1] as i64;
+        let m4: i64 = W_g[i + GW] as i64;
         if (m1 == M_LAVA || m1 == M_FIRE || m2 == M_LAVA || m2 == M_FIRE || m3 == M_LAVA || m3 == M_FIRE || m4 == M_LAVA || m4 == M_FIRE) { hot[k] = 1; }
         else if (m1 == M_WATER || m2 == M_WATER || m3 == M_WATER || m4 == M_WATER) { cold[k] = 1; }
     }
     if ((g_mask & MB_FIRE) == 0) {
-        for (let mut n: i64 = 0; n < g_cun; n += 1) { sim_heat_copper(cu[n]); }
+        for (let mut n: i64 = 0; n < g_cun; n += 1) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[n]); }
     } else {
         // fire burns in the same scan order as the copper: walk every cell
+        // (copper lies outside the moving area: its list is merged in by cell number)
+        let xmin: i64[] = g_xmin[..];
+        let xmax: i64[] = g_xmax[..];
         let mut ci: i64 = 0;
-        for (let mut i: i64 = GW; i < GN - GW; i += 1) {
-            let m: i64 = g[i] as i64;
-            if (m == M_COPPER) { sim_heat_copper(i); }
-            else if (m == M_FIRE) { sim_heat_fire(i); }
+        for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+            let base: i64 = y * GW;
+            for (let mut i: i64 = base + xmin[y]; i <= base + xmax[y]; i += 1) {
+                if ((W_g[i] as i64) == M_FIRE) {
+                    while (ci < g_cun && cu[ci] < i) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[ci]); ci += 1; }
+                    sim_heat_fire(W_g, W_a, W_s, W_rg, W_bd, i);
+                }
+            }
         }
+        while (ci < g_cun) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[ci]); ci += 1; }
     }
 }
 
-fn sim_heat_copper(i: i64) {
-    let g: u8[] = g_grid[..];
+fn sim_heat_copper(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
     let k: i64 = g_cg[..][i];
     let hot: u8[] = g_hot[..];
     let cold: u8[] = g_cold[..];
     if ((hot[k] as i64) != 0) {
-        if ((g[i - GW] as i64) == M_WATER) { sim_boil(i - GW); }
-        if ((g[i - 1] as i64) == M_WATER) { sim_boil(i - 1); }
-        if ((g[i + 1] as i64) == M_WATER) { sim_boil(i + 1); }
-        if ((g[i + GW] as i64) == M_WATER) { sim_boil(i + GW); }
+        if ((W_g[i - GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+        if ((W_g[i - 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+        if ((W_g[i + 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+        if ((W_g[i + GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
     } else if ((cold[k] as i64) != 0) {
-        if ((g[i - GW] as i64) == 0) { sim_condense(i - GW); }
-        if ((g[i - 1] as i64) == 0) { sim_condense(i - 1); }
-        if ((g[i + 1] as i64) == 0) { sim_condense(i + 1); }
-        if ((g[i + GW] as i64) == 0) { sim_condense(i + GW); }
+        if ((W_g[i - GW] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+        if ((W_g[i - 1] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+        if ((W_g[i + 1] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+        if ((W_g[i + GW] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
     }
 }
 
-fn sim_heat_fire(i: i64) {
-    g_dirty = 1;
-    let g: u8[] = g_grid[..];
-    let s: i64[] = g_s[..];
-    if ((g[i - GW] as i64) == M_WATER) { sim_boil(i - GW); }
-    if ((g[i - 1] as i64) == M_WATER) { sim_boil(i - 1); }
-    if ((g[i + 1] as i64) == M_WATER) { sim_boil(i + 1); }
-    if ((g[i + GW] as i64) == M_WATER) { sim_boil(i + GW); }
-    s[i] -= 1;
-    let life: i64 = s[i];
+fn sim_heat_fire(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
+    g_dirty = 1; g_rdirty = 1;
+    if ((W_g[i - GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+    if ((W_g[i - 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+    if ((W_g[i + 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+    if ((W_g[i + GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
+    W_s[i] -= 1;
+    let life: i64 = W_s[i];
     if ((life & 7) == 0) {
-        if ((g[i - GW] as i64) == M_OIL) { g[i - GW] = M_FIRE as u8; s[i - GW] = LIFE; }
-        if ((g[i - 1] as i64) == M_OIL) { g[i - 1] = M_FIRE as u8; s[i - 1] = LIFE; }
-        if ((g[i + 1] as i64) == M_OIL) { g[i + 1] = M_FIRE as u8; s[i + 1] = LIFE; }
-        if ((g[i + GW] as i64) == M_OIL) { g[i + GW] = M_FIRE as u8; s[i + GW] = LIFE; }
+        if ((W_g[i - GW] as i64) == M_OIL) { W_g[i - GW] = M_FIRE as u8; W_s[i - GW] = LIFE; }
+        if ((W_g[i - 1] as i64) == M_OIL) { W_g[i - 1] = M_FIRE as u8; W_s[i - 1] = LIFE; }
+        if ((W_g[i + 1] as i64) == M_OIL) { W_g[i + 1] = M_FIRE as u8; W_s[i + 1] = LIFE; }
+        if ((W_g[i + GW] as i64) == M_OIL) { W_g[i + GW] = M_FIRE as u8; W_s[i + GW] = LIFE; }
     }
-    if (life <= 0) { g[i] = 0; s[i] = 0; g_a[..][i] = SMOKE; }
+    if (life <= 0) { W_g[i] = 0; W_s[i] = 0; W_a[i] = SMOKE; }
 }
 
 // ---- 2. water meets lava, lava meets oil ----
-fn sim_react() {
+fn sim_react(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     if ((g_mask & MB_LAVA) == 0 || (g_mask & (MB_WATER | MB_OIL)) == 0) { return; }
-    let g: u8[] = g_grid[..];
+    if (g_rdirty == 0) { return; }
+    g_rdirty = 0;
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
     let mut n: i64 = 0;
-    for (let mut i: i64 = GW; i < GN - GW; i += 1) {
-        if ((g[i] as i64) == M_LAVA) { n = sim_react_cell(i, n); }
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        let base: i64 = y * GW;
+        for (let mut i: i64 = base + xmin[y]; i <= base + xmax[y]; i += 1) {
+            if ((W_g[i] as i64) == M_LAVA) { n = sim_react_cell(W_g, W_a, W_s, W_rg, W_bd, i, n); }
+        }
     }
     if (n > 0) { g_ev_sizzle += n; }
 }
 
 // lava cell i touches water (turns to obsidian, the water becomes steam; at most 4 a step) or oil (catches fire); returns the new count
-fn sim_react_cell(i: i64, n0: i64) -> i64 {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
-    let g: u8[] = g_grid[..];
+fn sim_react_cell(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, n0: i64) -> i64 {
     let mut n: i64 = n0;
     for (let mut q: i64 = 0; q < 4; q += 1) {
         let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
-        let mj: i64 = g[j] as i64;
+        let mj: i64 = W_g[j] as i64;
         if (mj == M_WATER && n < 4) {
-            g_dirty = 1;
-            g[i] = M_OBSIDIAN as u8;
-            g[j] = 0;
-            w_g_a[j] = 0;
-            w_g_s[j] = BOIL;
+            g_dirty = 1; g_rdirty = 1;
+            W_g[i] = M_OBSIDIAN as u8;
+            W_g[j] = 0;
+            W_a[j] = 0;
+            W_s[j] = BOIL;
             n += 1;
             g_terrain_dirty = 1;
             break;
         }
-        if (mj == M_OIL) { g[j] = M_FIRE as u8; w_g_s[j] = LIFE; g_mask = g_mask | MB_FIRE; g_dirty = 1; }
+        if (mj == M_OIL) { W_g[j] = M_FIRE as u8; W_s[j] = LIFE; g_mask = g_mask | MB_FIRE; g_dirty = 1; }
     }
     return n;
 }
 
 // ---- 3. gas regions: volume, air, steam, pressure ----
 // one scan of the cells that can move: row runs of gas cells and of liquid cells (lava apart from the rest)
-fn sim_scan_runs() {
-    let g: u8[] = g_grid[..];
+fn sim_scan_runs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let xmin: i64[] = g_xmin[..];
     let xmax: i64[] = g_xmax[..];
     let os: i64[] = or_s[..];
@@ -931,11 +927,11 @@ fn sim_scan_runs() {
         let x1: i64 = xmax[y];
         let mut x: i64 = xmin[y];
         while (x <= x1) {
-            let m: i64 = g[base + x] as i64;
+            let m: i64 = W_g[base + x] as i64;
             if (m == 0) {
                 let st: i64 = base + x;
                 x += 1;
-                while (x <= x1 && (g[base + x] as i64) == 0) { x += 1; }
+                while (x <= x1 && (W_g[base + x] as i64) == 0) { x += 1; }
                 os[on] = st;
                 oe[on] = base + x - 1;
                 on += 1;
@@ -944,7 +940,7 @@ fn sim_scan_runs() {
                 let st: i64 = base + x;
                 x += 1;
                 while (x <= x1) {
-                    let m2: i64 = g[base + x] as i64;
+                    let m2: i64 = W_g[base + x] as i64;
                     if (!sim_is_liq(m2) || (m2 == M_LAVA) != lava) { break; }
                     x += 1;
                 }
@@ -980,16 +976,12 @@ fn sim_uf_union(par: i64[], a: i64, b: i64) {
 
 // ---- 3. gas regions: volume, air, steam, pressure ----
 // regions are the 4-connected gas spaces, numbered by their first cell in scan order
-fn sim_label_gas() {
+fn sim_label_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let w_r_v: i64[] = r_v[..];
     let w_r_a: i64[] = r_a[..];
     let w_r_s: i64[] = r_s[..];
     let w_r_vent: i64[] = r_vent[..];
     let w_r_t: i64[] = r_t[..];
-    let g: u8[] = g_grid[..];
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    let rg: i64[] = g_rg[..];
     let os: i64[] = or_s[..];
     let oe: i64[] = or_e[..];
     let par: i64[] = or_par[..];
@@ -1014,7 +1006,10 @@ fn sim_label_gas() {
     let mut r: i64 = 0;
     for (let mut k: i64 = 0; k < on; k += 1) {
         let root: i64 = sim_uf_find(par, k);
-        if (reg[root] < 0) {
+        if (reg[root] < 0 && r >= MAX_REG - 1) {
+            // too many gas spaces (a lab full of dots): the rest share the last one
+            reg[root] = MAX_REG - 1;
+        } else if (reg[root] < 0) {
             reg[root] = r;
             w_r_v[r] = 0;
             w_r_a[r] = 0;
@@ -1030,9 +1025,9 @@ fn sim_label_gas() {
         let st: i64 = os[k];
         let en: i64 = oe[k];
         for (let mut i: i64 = st; i <= en; i += 1) {
-            rg[i] = q;
-            ta += a[i];
-            ts += s[i];
+            W_rg[i] = q;
+            ta += W_a[i];
+            ts += W_s[i];
         }
         w_r_v[q] += en - st + 1;
         w_r_a[q] += ta;
@@ -1043,47 +1038,41 @@ fn sim_label_gas() {
     let sp: i64[] = g_sp[..];
     for (let mut k: i64 = 0; k < g_spn; k += 1) {
         let c: i64 = sp[k];
-        let grate: bool = (g[c] as i64) == M_GRATE;
+        let grate: bool = (W_g[c] as i64) == M_GRATE;
         for (let mut q: i64 = 0; q < 4; q += 1) {
             let j: i64 = q == 0 ? c - GW : (q == 1 ? c - 1 : (q == 2 ? c + 1 : c + GW));
-            if (j >= 0 && j < GN && (g[j] as i64) == 0) {
-                if (grate) { w_r_vent[rg[j]] = 1; } else { w_r_t[rg[j]] = 1; }
+            if (j >= 0 && j < GN && (W_g[j] as i64) == 0) {
+                if (grate) { w_r_vent[W_rg[j]] = 1; } else { w_r_t[W_rg[j]] = 1; }
             }
         }
     }
 }
 
 // does goal k touch gas region r
-fn sim_goal_touches(k: i64, r: i64) -> bool {
-    let g: u8[] = g_grid[..];
-    let rg: i64[] = g_rg[..];
+fn sim_goal_touches(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], k: i64, r: i64) -> bool {
     let x0: i64 = gl_x[k];
     let y0: i64 = gl_y[k];
     for (let mut y: i64 = y0; y < y0 + gl_h[k]; y += 1) {
         for (let mut x: i64 = x0; x < x0 + gl_w[k]; x += 1) {
             let i: i64 = y * GW + x;
-            if ((g[i - GW] as i64) == 0 && rg[i - GW] == r) { return true; }
-            if ((g[i - 1] as i64) == 0 && rg[i - 1] == r) { return true; }
-            if ((g[i + 1] as i64) == 0 && rg[i + 1] == r) { return true; }
-            if ((g[i + GW] as i64) == 0 && rg[i + GW] == r) { return true; }
+            if ((W_g[i - GW] as i64) == 0 && W_rg[i - GW] == r) { return true; }
+            if ((W_g[i - 1] as i64) == 0 && W_rg[i - 1] == r) { return true; }
+            if ((W_g[i + 1] as i64) == 0 && W_rg[i + 1] == r) { return true; }
+            if ((W_g[i + GW] as i64) == 0 && W_rg[i + GW] == r) { return true; }
         }
     }
     return false;
 }
 
-fn sim_gas() {
+fn sim_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let w_r_v: i64[] = r_v[..];
     let w_r_vent: i64[] = r_vent[..];
     let w_r_t: i64[] = r_t[..];
     let w_r_a: i64[] = r_a[..];
     let w_r_s: i64[] = r_s[..];
     let w_r_p: i64[] = r_p[..];
-    let g: u8[] = g_grid[..];
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    let rg: i64[] = g_rg[..];
-    sim_scan_runs();
-    sim_label_gas();
+    sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_gas(W_g, W_a, W_s, W_rg, W_bd);
     let rn: i64 = g_rn;
     for (let mut r: i64 = 0; r < rn; r += 1) {
         if (w_r_vent[r] != 0) {
@@ -1099,7 +1088,7 @@ fn sim_gas() {
             }
         } else if (w_r_t[r] != 0) {
             for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
-                if (gl_kind[k] == GOAL_STEAM && sim_goal_touches(k, r)) {
+                if (gl_kind[k] == GOAL_STEAM && sim_goal_touches(W_g, W_a, W_s, W_rg, W_bd, k, r)) {
                     // need = ceil((thr * 16 + 160) * 2 * V / 5)
                     let need: i64 = ((gl_thr[k] * 16 + 160) * 2 * w_r_v[r] + 4) / 5;
                     let mut q: i64 = w_r_a[r] + w_r_s[r] - need;
@@ -1136,13 +1125,21 @@ fn sim_gas() {
     let reg: i64[] = or_reg[..];
     for (let mut k: i64 = 0; k < g_orn; k += 1) {
         let r: i64 = reg[k];
+        let st: i64 = os[k];
         let en: i64 = oe[k];
-        for (let mut i: i64 = os[k]; i <= en; i += 1) {
-            let mut av: i64 = qa[r];
-            if (ra[r] > 0) { av += 1; ra[r] -= 1; }
-            let mut sv: i64 = qs2[r];
-            if (rs[r] > 0) { sv += 1; rs[r] -= 1; }
-            if (a[i] != av || s[i] != sv) { g_dirty = 1; a[i] = av; s[i] = sv; }
+        let n: i64 = en - st + 1;
+        // the first cells of a region (in scan order) take the remainders: a run takes as many as are left
+        let ea: i64 = ra[r] < n ? ra[r] : n;
+        let es: i64 = rs[r] < n ? rs[r] : n;
+        ra[r] -= ea;
+        rs[r] -= es;
+        let qa0: i64 = qa[r];
+        let qs0: i64 = qs2[r];
+        for (let mut x: i64 = 0; x < n; x += 1) {
+            let i: i64 = st + x;
+            let av: i64 = x < ea ? qa0 + 1 : qa0;
+            let sv: i64 = x < es ? qs0 + 1 : qs0;
+            if (W_a[i] != av || W_s[i] != sv) { g_dirty = 1; W_a[i] = av; W_s[i] = sv; }
         }
     }
 }
@@ -1157,10 +1154,8 @@ fn sim_edge(g: u8[], i: i64) -> bool {
 }
 
 // bodies: 4-connected liquid (water, oil and fire together; lava on its own), numbered by their first cell in scan order
-fn sim_label_liq() {
+fn sim_label_liq(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let w_b_phi: i64[] = b_phi[..];
-    let g: u8[] = g_grid[..];
-    let bd: i64[] = g_bd[..];
     let ls: i64[] = lr_s[..];
     let le: i64[] = lr_e[..];
     let lc: i64[] = lr_cls[..];
@@ -1193,7 +1188,7 @@ fn sim_label_liq() {
     // reg[] of the gas runs is not ours: use a separate numbering array in lr_cls's high bits
     for (let mut k: i64 = 0; k < ln; k += 1) {
         let root: i64 = sim_uf_find(par, k);
-        if (root == k) { lc[k] = lc[k] % 2 + 2 * b; b += 1; }
+        if (root == k) { lc[k] = lc[k] % 2 + 2 * (b < MAX_REG - 1 ? b : MAX_REG - 2); if (b < MAX_REG - 1) { b += 1; } }
     }
     for (let mut k: i64 = 0; k < ln; k += 1) {
         let root: i64 = sim_uf_find(par, k);
@@ -1201,46 +1196,44 @@ fn sim_label_liq() {
         let st: i64 = ls[k];
         let ee: i64 = le[k];
         for (let mut i: i64 = st; i <= ee; i += 1) {
-            bd[i] = bn;
-            if (sim_edge(g, i)) { et[en] = i; en += 1; }
+            W_bd[i] = bn;
+            if (sim_edge(W_g, i)) { et[en] = i; en += 1; }
         }
     }
     g_bn = b;
     for (let mut k: i64 = 0; k <= b; k += 1) { cnt[k] = 0; }
-    for (let mut t: i64 = 0; t < en; t += 1) { cnt[bd[et[t]]] += 1; }
+    for (let mut t: i64 = 0; t < en; t += 1) { cnt[W_bd[et[t]]] += 1; }
     let mut o: i64 = 0;
     for (let mut k: i64 = 0; k < b; k += 1) { b0[k] = o; o += cnt[k]; cnt[k] = b0[k]; }
     b0[b] = o;
-    for (let mut t: i64 = 0; t < en; t += 1) { let i: i64 = et[t]; let k: i64 = bd[i]; bl[cnt[k]] = i; cnt[k] += 1; }
-    for (let mut k: i64 = 0; k < b; k += 1) { w_b_phi[k] = sim_body_phi(k); }
+    for (let mut t: i64 = 0; t < en; t += 1) { let i: i64 = et[t]; let k: i64 = W_bd[i]; bl[cnt[k]] = i; cnt[k] += 1; }
+    for (let mut k: i64 = 0; k < b; k += 1) { w_b_phi[k] = sim_body_phi(W_g, W_a, W_s, W_rg, W_bd, k); }
 }
 
 // the pressure head of a body: the highest (height + gas pressure) over its free surfaces
-fn sim_body_phi(b: i64) -> i64 {
+fn sim_body_phi(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], b: i64) -> i64 {
     let w_r_p: i64[] = r_p[..];
     let w_b_0: i64[] = b_0[..];
-    let g: u8[] = g_grid[..];
-    let rg: i64[] = g_rg[..];
     let bl: i64[] = b_list[..];
     let mut best: i64 = -99999;
     for (let mut k: i64 = w_b_0[b]; k < w_b_0[b + 1]; k += 1) {
         let i: i64 = bl[k];
-        let w: i64 = (g[i] as i64) == M_LAVA ? 32 : 16;
+        let w: i64 = (W_g[i] as i64) == M_LAVA ? 32 : 16;
         let h: i64 = GH - i / GW;
         let u: i64 = i - GW;
-        if ((g[u] as i64) == 0) {
-            let f: i64 = w * h + w_r_p[rg[u]];
+        if ((W_g[u] as i64) == 0) {
+            let f: i64 = w * h + w_r_p[W_rg[u]];
             if (f > best) { best = f; }
         }
     }
     if (best == -99999) {
         for (let mut k: i64 = w_b_0[b]; k < w_b_0[b + 1]; k += 1) {
             let i: i64 = bl[k];
-            let w: i64 = (g[i] as i64) == M_LAVA ? 32 : 16;
+            let w: i64 = (W_g[i] as i64) == M_LAVA ? 32 : 16;
             let h: i64 = GH - i / GW;
-            if ((g[i - 1] as i64) == 0) { let f: i64 = w * h + w_r_p[rg[i - 1]]; if (f > best) { best = f; } }
-            if ((g[i + 1] as i64) == 0) { let f: i64 = w * h + w_r_p[rg[i + 1]]; if (f > best) { best = f; } }
-            if ((g[i + GW] as i64) == 0) { let f: i64 = w * (h - 1) + w_r_p[rg[i + GW]]; if (f > best) { best = f; } }
+            if ((W_g[i - 1] as i64) == 0) { let f: i64 = w * h + w_r_p[W_rg[i - 1]]; if (f > best) { best = f; } }
+            if ((W_g[i + 1] as i64) == 0) { let f: i64 = w * h + w_r_p[W_rg[i + 1]]; if (f > best) { best = f; } }
+            if ((W_g[i + GW] as i64) == 0) { let f: i64 = w * (h - 1) + w_r_p[W_rg[i + GW]]; if (f > best) { best = f; } }
         }
     }
     return best;
@@ -1275,26 +1268,20 @@ fn sim_reP(r: i64) {
 }
 
 // ---- 5. plugs: clay and brick burst when the pressure difference is more than their thickness holds ----
-fn sim_p_at(i: i64) -> i64 {
-    let w_g_rg: i64[] = g_rg[..];
-    let w_g_bd: i64[] = g_bd[..];
+fn sim_p_at(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) -> i64 {
     let w_r_p: i64[] = r_p[..];
     let w_b_phi: i64[] = b_phi[..];
-    let w_g_grid: u8[] = g_grid[..];
-    let m: i64 = (w_g_grid[i] as i64);
-    if (m == 0) { return w_g_rg[i] < 0 ? 0 : w_r_p[w_g_rg[i]]; }
+    let m: i64 = (W_g[i] as i64);
+    if (m == 0) { return W_rg[i] < 0 ? 0 : w_r_p[W_rg[i]]; }
     if (m == M_GRATE) { return 0; }
     if (sim_is_liq(m)) {
-        let b: i64 = w_g_bd[i];
+        let b: i64 = W_bd[i];
         return w_b_phi[b] - (m == M_LAVA ? 32 : 16) * (GH - i / GW);
     }
     return NONE;
 }
 
-fn sim_plugs() {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
-    let g: u8[] = g_grid[..];
+fn sim_plugs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let seen: u8[] = g_seen[..];
     let strain: u8[] = g_strain[..];
     g_tremble = 0;
@@ -1307,13 +1294,13 @@ fn sim_plugs() {
         let i: i64 = pl[x];
         for (let mut q: i64 = 0; q < 2; q += 1) {
             let d: i64 = q == 0 ? 1 : GW;
-            let pm: i64 = g[i - d] as i64;
+            let pm: i64 = W_g[i - d] as i64;
             if (pm == M_CLAY || pm == M_BRICK) { continue; }
             let mut e: i64 = i;
             let mut n: i64 = 0;
-            while ((g[e] as i64) == M_CLAY || (g[e] as i64) == M_BRICK) { e += d; n += 1; }
-            let p1: i64 = sim_p_at(i - d);
-            let p2: i64 = sim_p_at(e);
+            while ((W_g[e] as i64) == M_CLAY || (W_g[e] as i64) == M_BRICK) { e += d; n += 1; }
+            let p1: i64 = sim_p_at(W_g, W_a, W_s, W_rg, W_bd, i - d);
+            let p2: i64 = sim_p_at(W_g, W_a, W_s, W_rg, W_bd, e);
             if (p1 == NONE || p2 == NONE) { continue; }
             let mut dp: i64 = p1 - p2;
             if (dp < 0) { dp = -dp; }
@@ -1345,47 +1332,45 @@ fn sim_plugs() {
     let mut q: i64 = 0;
     while (q < kn) {
         let c: i64 = kill[q];
-        g[c] = 0;
+        W_g[c] = 0;
         let mut dd: i64 = 0;
         while (dd < 4) {
             let j: i64 = c + (dd == 0 ? 0 - GW : (dd == 1 ? -1 : (dd == 2 ? 1 : GW)));
-            let mj: i64 = g[j] as i64;
-            if (mj == M_CLAY || mj == M_BRICK) { g[j] = 0; kill[kn] = j; kn += 1; }
+            let mj: i64 = W_g[j] as i64;
+            if (mj == M_CLAY || mj == M_BRICK) { W_g[j] = 0; kill[kn] = j; kn += 1; }
             dd += 1;
         }
         q += 1;
     }
     for (let mut k: i64 = 0; k < kn; k += 1) {
         let i: i64 = kill[k];
-        g[i] = 0;
-        w_g_a[i] = ATM;
-        w_g_s[i] = 0;
+        W_g[i] = 0;
+        W_a[i] = ATM;
+        W_s[i] = 0;
         strain[i] = 0;
     }
     if (kn > 0) {
         g_ev_burst = kill[0];
         g_terrain_dirty = 1;
-        sim_scan_static();
+        g_rdirty = 1;
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
     }
     g_kill_n = kn;
 }
 
 // ---- 6. goals ----
-fn sim_count(m: i64, x: i64, y: i64, w: i64, h: i64) -> i64 {
-    let g: u8[] = g_grid[..];
+fn sim_count(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], m: i64, x: i64, y: i64, w: i64, h: i64) -> i64 {
     let mut n: i64 = 0;
     for (let mut yy: i64 = y; yy < y + h; yy += 1) {
         for (let mut xx: i64 = x; xx < x + w; xx += 1) {
-            if ((g[yy * GW + xx] as i64) == m) { n += 1; }
+            if ((W_g[yy * GW + xx] as i64) == m) { n += 1; }
         }
     }
     return n;
 }
 
-fn sim_goals_update() {
-    let w_g_rg: i64[] = g_rg[..];
+fn sim_goals_update(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let w_r_p: i64[] = r_p[..];
-    let w_g_grid: u8[] = g_grid[..];
     let mut all: bool = g_goal_n > 0;
     for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
         let kind: i64 = gl_kind[k];
@@ -1393,13 +1378,13 @@ fn sim_goals_update() {
             gl_cur[k] = gl_work[k] / 64;
         } else if (kind == GOAL_GAUGE) {
             let i: i64 = gl_y[k] * GW + gl_x[k];
-            let r: i64 = (w_g_grid[i] as i64) == 0 ? w_g_rg[i] : -1;
+            let r: i64 = (W_g[i] as i64) == 0 ? W_rg[i] : -1;
             let p: i64 = r < 0 ? 0 : w_r_p[r];
             if (p >= gl_thr[k] * 16) { gl_cur[k] += 1; } else { gl_cur[k] = 0; }
             gl_p[k] = p;
         } else {
             let want: i64 = kind == GOAL_WATER ? M_WATER : (kind == GOAL_LAVA ? M_LAVA : M_OIL);
-            gl_cur[k] = sim_count(want, gl_x[k], gl_y[k], gl_w[k], gl_h[k]);
+            gl_cur[k] = sim_count(W_g, W_a, W_s, W_rg, W_bd, want, gl_x[k], gl_y[k], gl_w[k], gl_h[k]);
         }
         if (gl_cur[k] < gl_tgt[k]) { all = false; }
     }
@@ -1424,29 +1409,26 @@ fn sim_ps(r: i64, imp: bool) -> i64 {
     return imp ? sim_p_inc(r) : w_r_p[r];
 }
 
-fn sim_solve() {
+fn sim_solve(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let w_b_0: i64[] = b_0[..];
     let w_b_list: i64[] = b_list[..];
-    let w_g_grid: u8[] = g_grid[..];
     for (let mut b: i64 = 0; b < g_bn; b += 1) {
         if (w_b_0[b] == w_b_0[b + 1]) { continue; }
-        let lava: bool = (w_g_grid[w_b_list[w_b_0[b]]] as i64) == M_LAVA;
+        let lava: bool = (W_g[w_b_list[w_b_0[b]]] as i64) == M_LAVA;
         if (lava && (g_step & 1) != 0) { continue; }
         let k: i64 = lava ? 1 : FLOW;
         for (let mut n: i64 = 0; n < k; n += 1) {
-            if (!sim_move(b, lava, false) && !sim_move(b, lava, true)) { break; }
+            if (!sim_move(W_g, W_a, W_s, W_rg, W_bd, b, lava, false) && !sim_move(W_g, W_a, W_s, W_rg, W_bd, b, lava, true)) { break; }
         }
     }
 }
 
 // one move of one body: find the lowest sink and the highest source; imp = use the pressures after the move
-fn sim_move(b: i64, lava: bool, imp: bool) -> bool {
+fn sim_move(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], b: i64, lava: bool, imp: bool) -> bool {
     let w_r_v: i64[] = r_v[..];
     let w_r_vent: i64[] = r_vent[..];
     let w_r_p: i64[] = r_p[..];
     let w_b_0: i64[] = b_0[..];
-    let g: u8[] = g_grid[..];
-    let rg: i64[] = g_rg[..];
     let bl: i64[] = b_list[..];
     let w: i64 = lava ? 32 : 16;
     let mut ks: i64 = 99999;
@@ -1457,46 +1439,46 @@ fn sim_move(b: i64, lava: bool, imp: bool) -> bool {
     let k1: i64 = w_b_0[b + 1];
     for (let mut k: i64 = k0; k < k1; k += 1) {
         let i: i64 = bl[k];
-        if (!sim_is_liq(g[i] as i64)) { continue; }
+        if (!sim_is_liq(W_g[i] as i64)) { continue; }
         let h: i64 = GH - i / GW;
-        let below: i64 = g[i + GW] as i64;
+        let below: i64 = W_g[i + GW] as i64;
         for (let mut q: i64 = 0; q < 4; q += 1) {
             let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
-            let m: i64 = g[j] as i64;
+            let m: i64 = W_g[j] as i64;
             if (m != 0 && m != M_GRATE) { continue; }
-            if (m == 0 && rg[j] < 0) { continue; }
-            let pj: i64 = m == 0 ? sim_pk(rg[j], imp) : 0;
+            if (m == 0 && W_rg[j] < 0) { continue; }
+            let pj: i64 = m == 0 ? sim_pk(W_rg[j], imp) : 0;
             let mut f: i64 = 0;
             if (q == 0) { f = w * (h + 1) + pj; }
             else if (q == 3) { f = w * (h - 1) + pj; }
             else {
                 if (below == 0 || below == M_GRATE) { continue; }
                 f = w * h + pj;
-                let bj: i64 = g[j + GW] as i64;
+                let bj: i64 = W_g[j + GW] as i64;
                 if (m == M_GRATE || bj == 0 || bj == M_GRATE) { f -= w; }
             }
-            if (m == 0 && w_r_v[rg[j]] <= 1 && w_r_vent[rg[j]] == 0) { continue; }
+            if (m == 0 && w_r_v[W_rg[j]] <= 1 && w_r_vent[W_rg[j]] == 0) { continue; }
             if (f < ks || (f == ks && later != 0)) { ks = f; kj = j; ki = i; }
         }
     }
     if (kj < 0) { return false; }
     let kx: i64 = kj % GW;
-    let rk: i64 = (g[kj] as i64) == 0 ? rg[kj] : -1;
+    let rk: i64 = (W_g[kj] as i64) == 0 ? W_rg[kj] : -1;
     let mut ss: i64 = -99999;
     let mut si: i64 = -1;
     let mut sr: i64 = -1;
     let mut sd: i64 = -1;
     for (let mut k: i64 = k0; k < k1; k += 1) {
         let i: i64 = bl[k];
-        if (!sim_is_liq(g[i] as i64)) { continue; }
+        if (!sim_is_liq(W_g[i] as i64)) { continue; }
         let h: i64 = GH - i / GW;
         let mut dx: i64 = i % GW - kx;
         if (dx < 0) { dx = -dx; }
         for (let mut q: i64 = 0; q < 4; q += 1) {
             let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
-            if ((g[j] as i64) != 0 || rg[j] < 0) { continue; }
-            let f: i64 = w * (q == 3 ? h - 1 : h) + sim_ps(rg[j], imp);
-            if (f > ss || (f == ss && dx > sd)) { ss = f; si = i; sr = rg[j]; sd = dx; }
+            if ((W_g[j] as i64) != 0 || W_rg[j] < 0) { continue; }
+            let f: i64 = w * (q == 3 ? h - 1 : h) + sim_ps(W_rg[j], imp);
+            if (f > ss || (f == ss && dx > sd)) { ss = f; si = i; sr = W_rg[j]; sd = dx; }
         }
     }
     if (si < 0) { return false; }
@@ -1510,45 +1492,40 @@ fn sim_move(b: i64, lava: bool, imp: bool) -> bool {
         if (fs - fk < 1) { return false; }
         if (imp && (ss - sim_ps(sr, imp) + w_r_p[sr]) - (rk < 0 ? ks : ks - sim_pk(rk, imp) + w_r_p[rk]) < w) { return false; }
     }
-    sim_transfer(si, kj, ki, sr, rk, b);
+    sim_transfer(W_g, W_a, W_s, W_rg, W_bd, si, kj, ki, sr, rk, b);
     return true;
 }
 
 // take the liquid cell si away (it becomes gas of region sr) and add one liquid cell at kj, next to liquid cell ki
-fn sim_transfer(si: i64, kj: i64, ki: i64, sr: i64, rk: i64, b: i64) {
-    g_dirty = 1;
+fn sim_transfer(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], si: i64, kj: i64, ki: i64, sr: i64, rk: i64, b: i64) {
+    g_dirty = 1; g_rdirty = 1;
     let w_r_v: i64[] = r_v[..];
-    let g: u8[] = g_grid[..];
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    let rg: i64[] = g_rg[..];
-    let bd: i64[] = g_bd[..];
-    let ts: i64 = g[si] as i64;
-    let mut tk: i64 = g[ki] as i64;
-    let life: i64 = s[si];
-    if ((g[kj] as i64) == 0) { sim_push_gas(kj); }
-    let grate: bool = (g[kj] as i64) == M_GRATE;
+    let ts: i64 = W_g[si] as i64;
+    let mut tk: i64 = W_g[ki] as i64;
+    let life: i64 = W_s[si];
+    if ((W_g[kj] as i64) == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, kj); }
+    let grate: bool = (W_g[kj] as i64) == M_GRATE;
     if (tk == M_FIRE) { tk = M_OIL; }
     if (ts != tk && ts != M_FIRE) {
         // two liquids: what leaves is what lies at the far end; the border between them moves by one cell
         let mut c: i64 = -1;
         for (let mut i: i64 = GW; i < GN - GW; i += 1) {
-            if (bd[i] == b && ((g[i] as i64) == tk || (tk == M_OIL && (g[i] as i64) == M_FIRE)) && i != si) {
-                if ((g[i - GW] as i64) == ts || (g[i - 1] as i64) == ts || (g[i + 1] as i64) == ts || (g[i + GW] as i64) == ts) {
+            if (W_bd[i] == b && ((W_g[i] as i64) == tk || (tk == M_OIL && (W_g[i] as i64) == M_FIRE)) && i != si) {
+                if ((W_g[i - GW] as i64) == ts || (W_g[i - 1] as i64) == ts || (W_g[i + 1] as i64) == ts || (W_g[i + GW] as i64) == ts) {
                     c = i;
                     if (tk == M_WATER) { break; }
                 }
             }
         }
-        if (c >= 0) { g[c] = ts as u8; s[c] = 0; } else { tk = ts; }
+        if (c >= 0) { W_g[c] = ts as u8; W_s[c] = 0; } else { tk = ts; }
     } else {
         tk = ts;
     }
-    g[si] = 0;
-    a[si] = 0;
-    s[si] = 0;
-    rg[si] = sr;
-    bd[si] = -1;
+    W_g[si] = 0;
+    W_a[si] = 0;
+    W_s[si] = 0;
+    W_rg[si] = sr;
+    W_bd[si] = -1;
     if (sr >= 0) {
         w_r_v[sr] += 1;
         sim_reP(sr);
@@ -1557,10 +1534,10 @@ fn sim_transfer(si: i64, kj: i64, ki: i64, sr: i64, rk: i64, b: i64) {
         let lk: i64 = tk == M_FIRE ? M_OIL : tk;
         if (lk == M_WATER) { g_lost_w += 1; } else if (lk == M_LAVA) { g_lost_l += 1; } else { g_lost_o += 1; }
     } else {
-        g[kj] = tk as u8;
-        s[kj] = tk == M_FIRE ? life : 0;
-        rg[kj] = -1;
-        bd[kj] = b;
+        W_g[kj] = tk as u8;
+        W_s[kj] = tk == M_FIRE ? life : 0;
+        W_rg[kj] = -1;
+        W_bd[kj] = b;
         if (rk >= 0) {
             w_r_v[rk] -= 1;
             sim_reP(rk);
@@ -1569,21 +1546,16 @@ fn sim_transfer(si: i64, kj: i64, ki: i64, sr: i64, rk: i64, b: i64) {
 }
 
 // ---- 8. falling ----
-fn sim_swap(i: i64, j: i64) {
-    g_dirty = 1;
+fn sim_swap(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, j: i64) {
+    g_dirty = 1; g_rdirty = 1;
     if (g_dbg != 0) { tracen(0 - (100000000 + i * 8192 + j)); }
-    let g: u8[] = g_grid[..];
-    let t: u8 = g[i];
-    g[i] = g[j];
-    g[j] = t;
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    let rg: i64[] = g_rg[..];
-    let bd: i64[] = g_bd[..];
-    let mut u: i64 = a[i]; a[i] = a[j]; a[j] = u;
-    u = s[i]; s[i] = s[j]; s[j] = u;
-    u = rg[i]; rg[i] = rg[j]; rg[j] = u;
-    u = bd[i]; bd[i] = bd[j]; bd[j] = u;
+    let t: u8 = W_g[i];
+    W_g[i] = W_g[j];
+    W_g[j] = t;
+    let mut u: i64 = W_a[i]; W_a[i] = W_a[j]; W_a[j] = u;
+    u = W_s[i]; W_s[i] = W_s[j]; W_s[j] = u;
+    u = W_rg[i]; W_rg[i] = W_rg[j]; W_rg[j] = u;
+    u = W_bd[i]; W_bd[i] = W_bd[j]; W_bd[j] = u;
 }
 
 fn sim_open(m: i64) -> bool {
@@ -1593,39 +1565,35 @@ fn sim_open(m: i64) -> bool {
 // is liquid cell i held up instead of falling into cell j (gas or grate)? It may fall only when gas can follow from above
 // or from the side, and when the pressure below does not carry the column. Leaves the top of the column in g_ct
 // and the gas space above it in g_cr
-fn sim_holds(i: i64, j: i64) -> bool {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
+fn sim_holds(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, j: i64) -> bool {
     let w_r_v: i64[] = r_v[..];
     let w_r_a: i64[] = r_a[..];
     let w_r_s: i64[] = r_s[..];
     let w_r_vent: i64[] = r_vent[..];
     let w_r_p: i64[] = r_p[..];
-    let g: u8[] = g_grid[..];
-    let rg: i64[] = g_rg[..];
     // a cell the solver freed in this very step has no gas yet: nothing may fall into it before the next step
-    if ((g[j] as i64) == 0 && rg[j] >= 0 && w_g_a[j] + w_g_s[j] == 0 && w_r_vent[rg[j]] == 0 && w_r_a[rg[j]] + w_r_s[rg[j]] > 0) { return true; }
-    let w: i64 = (g[i] as i64) == M_LAVA ? 32 : 16;
+    if ((W_g[j] as i64) == 0 && W_rg[j] >= 0 && W_a[j] + W_s[j] == 0 && w_r_vent[W_rg[j]] == 0 && w_r_a[W_rg[j]] + w_r_s[W_rg[j]] > 0) { return true; }
+    let w: i64 = (W_g[i] as i64) == M_LAVA ? 32 : 16;
     let mut c: i64 = i;
     let mut n: i64 = 1;
     let mut ru: i64 = -1;
     // only a passage of 1 or 2 cells can hold a column; through a wider one gas always bubbles up
     let mut wide: i64 = 1;
     let mut k: i64 = i - 1;
-    while (wide < 3 && sim_open(g[k] as i64)) { wide += 1; k -= 1; }
+    while (wide < 3 && sim_open(W_g[k] as i64)) { wide += 1; k -= 1; }
     k = i + 1;
-    while (wide < 3 && sim_open(g[k] as i64)) { wide += 1; k += 1; }
+    while (wide < 3 && sim_open(W_g[k] as i64)) { wide += 1; k += 1; }
     if (wide >= 3) {
         g_ct = i;
-        g_cr = (g[j] as i64) == 0 ? rg[j] : -1;
+        g_cr = (W_g[j] as i64) == 0 ? W_rg[j] : -1;
         return false;
     }
     while (true) {
-        if ((g[c - 1] as i64) == 0) { ru = rg[c - 1]; break; }
-        if ((g[c + 1] as i64) == 0) { ru = rg[c + 1]; break; }
+        if ((W_g[c - 1] as i64) == 0) { ru = W_rg[c - 1]; break; }
+        if ((W_g[c + 1] as i64) == 0) { ru = W_rg[c + 1]; break; }
         let u: i64 = c - GW;
-        let m: i64 = g[u] as i64;
-        if (m == 0) { ru = rg[u]; break; }
+        let m: i64 = W_g[u] as i64;
+        if (m == 0) { ru = W_rg[u]; break; }
         if (m == M_GRATE) { break; }
         if (!sim_is_liq(m)) { return true; }   // the column ends under a ceiling: only the solver moves it
         c = u;
@@ -1633,7 +1601,7 @@ fn sim_holds(i: i64, j: i64) -> bool {
     }
     g_ct = c;
     g_cr = ru;
-    let rj: i64 = (g[j] as i64) == 0 ? rg[j] : -1;
+    let rj: i64 = (W_g[j] as i64) == 0 ? W_rg[j] : -1;
     if (ru == rj) { return false; }
     if (rj >= 0 && w_r_vent[rj] == 0 && w_r_v[rj] <= BUBBLE) { g_cr = rj; return false; }   // a small bubble always rises
     return n * w + (ru < 0 ? 0 : w_r_p[ru]) < (rj < 0 ? 0 : w_r_p[rj]);
@@ -1647,142 +1615,143 @@ fn sim_lose(m: i64) {
 
 // cell i goes down into gas or grate cell j. Inside one gas space the two cells just change places. Between two gas
 // spaces no gas changes sides: the whole column drops by one cell and the space above it grows
-fn sim_drop(i: i64, j: i64) {
-    g_dirty = 1;
+fn sim_drop(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, j: i64) {
+    g_dirty = 1; g_rdirty = 1;
     if (g_dbg != 0) { tracen(0 - (i * 8192 + j)); }
     let w_r_v: i64[] = r_v[..];
-    let g: u8[] = g_grid[..];
-    let a: i64[] = g_a[..];
-    let s: i64[] = g_s[..];
-    let rg: i64[] = g_rg[..];
-    let bd: i64[] = g_bd[..];
-    let rj: i64 = (g[j] as i64) == 0 ? rg[j] : -1;
-    let grate: bool = (g[j] as i64) == M_GRATE;
-    if (!grate && g_cr == rj) { sim_swap(i, j); return; }
+    let rj: i64 = (W_g[j] as i64) == 0 ? W_rg[j] : -1;
+    let grate: bool = (W_g[j] as i64) == M_GRATE;
+    if (!grate && g_cr == rj) { sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j); return; }
     if (grate && g_cr < 0) {
-        sim_lose(g[i] as i64);
-        g[i] = 0;
-        a[i] = ATM;
-        s[i] = 0;
-        bd[i] = -1;
-        rg[i] = -1;
+        sim_lose(W_g[i] as i64);
+        W_g[i] = 0;
+        W_a[i] = ATM;
+        W_s[i] = 0;
+        W_bd[i] = -1;
+        W_rg[i] = -1;
         return;
     }
-    if (grate) { sim_lose(g[i] as i64); }
+    if (grate) { sim_lose(W_g[i] as i64); }
     else {
-        sim_push_gas(j);
-        g[j] = g[i];
-        s[j] = (g[i] as i64) == M_FIRE ? s[i] : 0;
-        a[j] = 0;
-        rg[j] = -1;
-        bd[j] = bd[i];
+        sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, j);
+        W_g[j] = W_g[i];
+        W_s[j] = (W_g[i] as i64) == M_FIRE ? W_s[i] : 0;
+        W_a[j] = 0;
+        W_rg[j] = -1;
+        W_bd[j] = W_bd[i];
         if (rj >= 0) { w_r_v[rj] -= 1; sim_reP(rj); }
     }
     let c: i64 = g_ct;
     let mut k: i64 = i;
     while (k != c) {
-        g[k] = g[k - GW];
-        s[k] = s[k - GW];
+        W_g[k] = W_g[k - GW];
+        W_s[k] = W_s[k - GW];
         k -= GW;
     }
-    g[c] = 0;
-    a[c] = 0;
-    s[c] = 0;
-    bd[c] = -1;
-    rg[c] = g_cr;
+    W_g[c] = 0;
+    W_a[c] = 0;
+    W_s[c] = 0;
+    W_bd[c] = -1;
+    W_rg[c] = g_cr;
     if (g_cr >= 0) { w_r_v[g_cr] += 1; sim_reP(g_cr); }
 }
 
 // a surface cell with gas above and beside it runs along the floor towards the nearest way down, at most 16 cells away
-fn sim_creep(i: i64, dir: i64) {
-    let g: u8[] = g_grid[..];
-    if ((g[i - GW] as i64) != 0) { return; }
+fn sim_creep(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, dir: i64) {
+    if ((W_g[i - GW] as i64) != 0) { return; }
     let mut best: i64 = 17;
     let mut be: i64 = 0;
     for (let mut q: i64 = 0; q < 2; q += 1) {
         let e: i64 = q == 0 ? dir : -dir;
         let mut k: i64 = 1;
         let mut c: i64 = i + e;
-        while (k < best && (g[c] as i64) == 0) {
-            let u: i64 = g[c + GW] as i64;
+        while (k < best && (W_g[c] as i64) == 0) {
+            let u: i64 = W_g[c + GW] as i64;
             if (u == 0 || u == M_GRATE) { best = k; be = e; break; }
             c += e;
             k += 1;
         }
     }
-    if (be != 0) { sim_swap(i, i + be); }
+    if (be != 0) { sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, i + be); }
 }
 
-fn sim_fall() {
-    let g: u8[] = g_grid[..];
+fn sim_fall(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
     for (let mut y: i64 = GH - 2; y >= 1; y -= 1) {
+        let lo: i64 = xmin[y];
+        let hi: i64 = xmax[y];
+        if (lo > hi) { continue; }
         let dir: i64 = ((y + g_step) & 1) != 0 ? 1 : -1;
-        let mut i: i64 = y * GW + (dir == 1 ? 1 : GW - 2);
-        for (let mut k: i64 = 0; k < GW - 2; k += 1) {
-            let m: i64 = g[i] as i64;
-            if (sim_is_liq(m)) {
-                if (m == M_LAVA && (g_step & 1) != 0) { i += dir; continue; }
-                let j: i64 = i + GW;
-                let mj: i64 = g[j] as i64;
-                if (mj == 0 || mj == M_GRATE) {
-                    if (g_dbg != 0) { tracen(0 - (300000000 + i)); }
-                    if (!sim_holds(i, j)) { sim_drop(i, j); }
-                    i += dir;
-                    continue;
-                }
-                if (sim_is_liq(mj) && sim_dens(mj) < sim_dens(m) && m != M_LAVA) { sim_swap(i, j); i += dir; continue; }
-                let mut done: bool = false;
-                for (let mut q: i64 = 0; q < 2; q += 1) {
-                    if (done) { break; }
-                    let e: i64 = q == 0 ? dir : -dir;
-                    let ms: i64 = g[i + e] as i64;
-                    let md: i64 = g[j + e] as i64;
-                    if (ms == 0 && (md == 0 || md == M_GRATE)) {
-                        if (g_dbg != 0) { tracen(0 - (400000000 + i * 8192 + j + e)); }
-                        if (!sim_holds(i, j + e)) { sim_drop(i, j + e); done = true; }
-                    } else if (m == M_WATER && sim_is_liq(md) && sim_dens(md) < 2 && (ms == 0 || (sim_is_liq(ms) && sim_dens(ms) < 2))) {
-                        sim_swap(i, j + e);
-                        done = true;
-                    }
-                }
-                if (!done) { sim_creep(i, dir); }
-            }
+        let mut i: i64 = y * GW + (dir == 1 ? lo : hi);
+        let n: i64 = hi - lo + 1;
+        for (let mut k: i64 = 0; k < n; k += 1) {
+            let m: i64 = W_g[i] as i64;
+            if (((23552 >> m) & 1) == 1) { sim_fall_cell(W_g, W_a, W_s, W_rg, W_bd, i, m, dir); }
             i += dir;
         }
     }
 }
 
+// one liquid cell m at i falls, slides down or sideways, or creeps
+fn sim_fall_cell(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, m: i64, dir: i64) {
+    if (m == M_LAVA && (g_step & 1) != 0) { return; }
+    let j: i64 = i + GW;
+    let mj: i64 = W_g[j] as i64;
+    if (mj == 0 || mj == M_GRATE) {
+        if (g_dbg != 0) { tracen(0 - (300000000 + i)); }
+        if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j); }
+        return;
+    }
+    if (sim_is_liq(mj) && sim_dens(mj) < sim_dens(m) && m != M_LAVA) { sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j); return; }
+    let mut done: bool = false;
+    for (let mut q: i64 = 0; q < 2; q += 1) {
+        if (done) { break; }
+        let e: i64 = q == 0 ? dir : -dir;
+        let ms: i64 = W_g[i + e] as i64;
+        let md: i64 = W_g[j + e] as i64;
+        if (ms == 0 && (md == 0 || md == M_GRATE)) {
+            if (g_dbg != 0) { tracen(0 - (400000000 + i * 8192 + j + e)); }
+            if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j + e)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j + e); done = true; }
+        } else if (m == M_WATER && sim_is_liq(md) && sim_dens(md) < 2 && (ms == 0 || (sim_is_liq(ms) && sim_dens(ms) < 2))) {
+            sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j + e);
+            done = true;
+        }
+    }
+    if (!done) { sim_creep(W_g, W_a, W_s, W_rg, W_bd, i, dir); }
+}
+
 // ---- the step ----
-fn sim_label_if_burst() {
-    if (g_kill_n > 0) { sim_gas(); sim_label_liq(); }
+fn sim_label_if_burst(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    if (g_kill_n > 0) { sim_gas(W_g, W_a, W_s, W_rg, W_bd); sim_label_liq(W_g, W_a, W_s, W_rg, W_bd); }
 }
 
 // tick 1 of a step
-fn sim_step_a() {
+fn sim_step_a(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     if (g_dirty != 0) { g_quiet = 0; }
     g_ev_burst = -1;
     g_ev_sizzle = 0;
     g_kill_n = 0;
     if (g_quiet >= 2) {
         // nothing has moved for two whole steps and nothing is heating: the step would change nothing but the goal counters
-        sim_goals_update();
+        sim_goals_update(W_g, W_a, W_s, W_rg, W_bd);
         return;
     }
     g_dirty = 0;
-    sim_heat();
-    sim_react();
-    sim_gas();
-    sim_label_liq();
-    sim_plugs();
-    sim_label_if_burst();
-    sim_goals_update();
+    sim_heat(W_g, W_a, W_s, W_rg, W_bd);
+    sim_react(W_g, W_a, W_s, W_rg, W_bd);
+    sim_gas(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_liq(W_g, W_a, W_s, W_rg, W_bd);
+    sim_plugs(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_if_burst(W_g, W_a, W_s, W_rg, W_bd);
+    sim_goals_update(W_g, W_a, W_s, W_rg, W_bd);
 }
 
 // tick 2 of a step
-fn sim_step_b() {
+fn sim_step_b(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     if (g_quiet < 2) {
-        sim_solve();
-        sim_fall();
+        sim_solve(W_g, W_a, W_s, W_rg, W_bd);
+        sim_fall(W_g, W_a, W_s, W_rg, W_bd);
         if (g_dirty != 0) { g_quiet = 0; } else { g_quiet += 1; }
     }
     g_step += 1;
@@ -1790,15 +1759,17 @@ fn sim_step_b() {
 
 // ---- after building a map ----
 fn sim_init() {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let w_g_strain: u8[] = g_strain[..];
     let w_g_hb: i64[] = g_hb[..];
     let w_g_cd: i64[] = g_cd[..];
-    let g: u8[] = g_grid[..];
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        if ((g[i] as i64) == 0 && w_g_a[i] == 0 && w_g_s[i] == 0) { w_g_a[i] = ATM; }
-        if ((g[i] as i64) == M_FIRE) { w_g_s[i] = LIFE; }
+        if ((W_g[i] as i64) == 0 && W_a[i] == 0 && W_s[i] == 0) { W_a[i] = ATM; }
+        if ((W_g[i] as i64) == M_FIRE) { W_s[i] = LIFE; }
         w_g_strain[i] = 0;
     }
     for (let mut x: i64 = 0; x < GW; x += 1) { w_g_hb[x] = 0; w_g_cd[x] = 0; }
@@ -1812,47 +1783,62 @@ fn sim_init() {
     g_kill_n = 0;
     g_terrain_dirty = 1;
     g_dirty = 1;
+    g_rdirty = 1;
     g_quiet = 0;
-    sim_copper_groups();
-    sim_scan_static();
-    sim_scan_runs();
-    sim_label_gas();
-    sim_label_liq();
+    sim_copper_groups(W_g, W_a, W_s, W_rg, W_bd);
+    sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
+    sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_gas(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_liq(W_g, W_a, W_s, W_rg, W_bd);
 }
 
 // FNV hash of material, air and steam, the same as the reference's hash()
 fn sim_hash() -> i64 {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
-    let g: u8[] = g_grid[..];
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let mut h: i64 = 2166136261;
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        h = ((h ^ (g[i] as i64)) * 16777619) & 4294967295;
-        h = ((h ^ ((w_g_a[i] + w_g_s[i] * 1024) & 4294967295)) * 16777619) & 4294967295;
+        h = ((h ^ (W_g[i] as i64)) * 16777619) & 4294967295;
+        h = ((h ^ ((W_a[i] + W_s[i] * 1024) & 4294967295)) * 16777619) & 4294967295;
     }
     return h;
 }
 
 fn sim_mat_hash() -> i64 {
-    let g: u8[] = g_grid[..];
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let mut h: i64 = 2166136261;
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        h = ((h ^ (g[i] as i64)) * 16777619) & 4294967295;
+        h = ((h ^ (W_g[i] as i64)) * 16777619) & 4294967295;
     }
     return h;
 }
 
 // one console tick of the simulation: two ticks make a step
 fn sim_tick() {
-    if (g_ph == 0) { sim_step_a(); g_ph = 1; }
-    else { sim_step_b(); g_ph = 0; }
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    if (g_ph == 0) { sim_step_a(W_g, W_a, W_s, W_rg, W_bd); g_ph = 1; }
+    else { sim_step_b(W_g, W_a, W_s, W_rg, W_bd); g_ph = 0; }
     particles_update();
 }
 
 // hash of the internal tables (labels, region numbers, body labels, boil counters): for the differential test
 fn sim_ihash() -> i64 {
-    let rg: i64[] = g_rg[..];
-    let bd: i64[] = g_bd[..];
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let rv: i64[] = r_v[..];
     let ra: i64[] = r_a[..];
     let rs: i64[] = r_s[..];
@@ -1863,9 +1849,9 @@ fn sim_ihash() -> i64 {
     let st: u8[] = g_strain[..];
     let mut h: i64 = 2166136261;
     for (let mut i: i64 = 0; i < GN; i += 1) {
-        let mi: i64 = g_grid[..][i] as i64;
-        h = ((h ^ (mi == 0 ? ((rg[i] + 1) & 4294967295) : 0)) * 16777619) & 4294967295;
-        h = ((h ^ (sim_is_liq(mi) ? ((bd[i] + 1) & 4294967295) : 0)) * 16777619) & 4294967295;
+        let mi: i64 = W_g[i] as i64;
+        h = ((h ^ (mi == 0 ? ((W_rg[i] + 1) & 4294967295) : 0)) * 16777619) & 4294967295;
+        h = ((h ^ (sim_is_liq(mi) ? ((W_bd[i] + 1) & 4294967295) : 0)) * 16777619) & 4294967295;
         h = ((h ^ (st[i] as i64)) * 16777619) & 4294967295;
     }
     for (let mut r: i64 = 0; r < g_rn; r += 1) {
@@ -1899,6 +1885,11 @@ fn gate_at(gx: i64, gy: i64) -> i64 {
 
 // a liquid cell under a closing gate or fresh clay moves to the nearest gas cell above its own body, else it is lost
 fn sim_squeeze(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
     let st: i64[] = g_stk[..];
@@ -1919,7 +1910,7 @@ fn sim_squeeze(i: i64) {
             if (vis[j] == stamp) { continue; }
             vis[j] = stamp;
             if ((g[j] as i64) == 0) {
-                sim_push_gas(j);
+                sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, j);
                 g[j] = m as u8;
                 w_g_s[j] = w_g_s[i];
                 return;
@@ -1931,7 +1922,13 @@ fn sim_squeeze(i: i64) {
 }
 
 fn gate_flip(i: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
@@ -1947,7 +1944,7 @@ fn gate_flip(i: i64) {
                 if ((g[c] as i64) == mat) { g[c] = 0; w_g_a[c] = ATM; w_g_s[c] = 0; }
             } else {
                 let cm: i64 = g[c] as i64;
-                if (cm == 0) { sim_push_gas(c); }
+                if (cm == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, c); }
                 else if (sim_is_liq(cm)) { sim_squeeze(c); }
                 g[c] = mat as u8;
                 w_g_a[c] = 0;
@@ -1961,6 +1958,7 @@ fn gate_flip(i: i64) {
 // every gate of the group flips its own state (so one valve can open a feed and shut a vent)
 fn toggle_gate_group(mat: i64) {
     g_dirty = 1;
+    g_rdirty = 1;
     let mut opened: bool = false;
     for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
         if (gt_mat[i] == mat) {
@@ -1975,7 +1973,13 @@ fn toggle_gate_group(mat: i64) {
 
 // 3x3, takes dirt and clay; the chamber may allow only a number of digs (-1 = no limit)
 fn tool_dig(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     if (g_digs == 0) { return 0; }
@@ -2000,7 +2004,7 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
         g_dig_used += 1;
         if (g_digs > 0) { g_digs -= 1; }
         g_terrain_dirty = 1;
-        sim_scan_static();
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_dig();
         spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
     }
@@ -2009,7 +2013,13 @@ fn tool_dig(cx: i64, cy: i64) -> i64 {
 
 // 2x2 clay
 fn tool_clay(cx: i64, cy: i64) -> i64 {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return 0; }
@@ -2022,7 +2032,7 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
             let i: i64 = y * GW + x;
             let m: i64 = g[i] as i64;
             if (m == 0 || sim_is_liq(m)) {
-                if (m == 0) { sim_push_gas(i); } else { sim_squeeze(i); }
+                if (m == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); } else { sim_squeeze(i); }
                 g[i] = M_CLAY as u8;
                 w_g_a[i] = 0;
                 w_g_s[i] = 0;
@@ -2034,7 +2044,7 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
     }
     if (n > 0) {
         g_terrain_dirty = 1;
-        sim_scan_static();
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
         sfx_clay();
         spawn_cell_sparks(cy * GW + cx, GLOW, AMBER);
     }
@@ -2043,7 +2053,13 @@ fn tool_clay(cx: i64, cy: i64) -> i64 {
 
 // ---- the lab brush: water, lava, oil, steam, dirt, stone, clay, copper, grate, brick, erase ----
 fn tool_sandbox_paint(cx: i64, cy: i64) {
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
+    g_rdirty = 1;
     let w_g_a: i64[] = g_a[..];
     let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
@@ -2080,12 +2096,12 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
                 }
             } else if (mat >= M_WATER) {
                 if (cur == 0 && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
-                    sim_push_gas(i);
+                    sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i);
                     g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1;
                 }
             } else {
                 if (cur != mat && cur != M_TURB) {
-                    if (cur == 0) { sim_push_gas(i); }
+                    if (cur == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); }
                     else if (sim_is_liq(cur)) { sim_squeeze(i); }
                     if (cur == M_COPPER) { copper = true; }
                     g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1; stat = true;
@@ -2094,8 +2110,8 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
             }
         }
     }
-    if (copper) { sim_copper_groups(); }
-    if (stat) { g_terrain_dirty = 1; sim_scan_static(); let stn: u8[] = g_strain[..]; for (let mut q: i64 = 0; q < GN; q += 1) { if (!(((g_grid[..][q] as i64) == M_CLAY) || ((g_grid[..][q] as i64) == M_BRICK))) { stn[q] = 0; } } }
+    if (copper) { sim_copper_groups(W_g, W_a, W_s, W_rg, W_bd); }
+    if (stat) { g_terrain_dirty = 1; sim_scan_static(W_g, W_a, W_s, W_rg, W_bd); let stn: u8[] = g_strain[..]; for (let mut q: i64 = 0; q < GN; q += 1) { if (!(((g_grid[..][q] as i64) == M_CLAY) || ((g_grid[..][q] as i64) == M_BRICK))) { stn[q] = 0; } } }
     if (changed > 0) {
         if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
         else if (mat == M_STONE || mat == M_CLAY || mat == M_BRICK || mat == M_COPPER) { sfx_clay(); }
