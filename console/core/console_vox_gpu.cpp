@@ -208,50 +208,234 @@ void look_pack(uint8_t* out) {
     }
 }
 
-// ------------------------------------------------------------------ the walk
+// ------------------------------------------------------------------ the walk by heights
+// The same text as the GLSL of the prelude (e_vox_go, e_vox_clear, e_vox_light3 in shader_glsl.cpp), operation for operation, in C++ float (this
+// file is built with -ffp-contract=off). It reads the live map. Where the GLSL leaves a read outside the texture to the driver (returns 0), this has
+// a test: the answers are the same, and a stranger's cart cannot make the console read outside its memory. One whole number is made from a float
+// only through ifl(), which clamps (the GLSL's conversion of a huge number is undefined there).
+namespace {
+int g_oob_reads = 0;   // cell reads outside their column (a bug if ever not 0); see walk_oob_reads()
+int64_t g_turns = 0;   // turns of the three loops of the walks, see walk_turns()
+
+inline int ifl(float v) {
+    v = std::floor(v);
+    if (!(v > -1.0e9f)) return -1000000000;
+    if (v > 1.0e9f) return 1000000000;
+    return int(v);
+}
+inline int cell_at(const State& S, int64_t n, int i) { return (i < 0 || i >= n) ? 0 : S.cells[i]; }
+
+struct VH { int cx = 0, cy = 0, cz = 0, side = 0, id = 0; float t = 0, u = 0, v = 0; };   // id: the block | its flags << 8
+
+struct WalkCtx {
+    const State& S;
+    int64_t padded;   // bytes of cells there are (whole rows)
+    int vdx, vdy, vdz, vdt;
+    const uint8_t* vh;   // u_vh: 4 bytes a texel
+    const uint8_t* vt;   // u_vt
+    inline const uint8_t* texh(int row, int col) const { return vh + (size_t(row) * kMapW + size_t(col)) * 4; }
+    inline float top(int row, int col) const { return float(vt[size_t(row) * kMapW + size_t(col)]); }
+};
+
+// is the cell a block the ray stops at?
+bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
+    if (cy < 0 || cy >= C.vdy || cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz) { ++g_oob_reads; return false; }
+    const int id = cell_at(C.S, C.padded, i);
+    if (id == 0 || id >= 128) return false;
+    const int kind = block_flags(id);
+    if (wet && (kind & 1) != 0) return false;
+    const float qx = fx + dx * t - float(cx), qy = fy + dy * t - float(cy), qz = fz + dz * t - float(cz);
+    h.u = std::min(std::max(side == 1 ? qz : qx, 0.0f), 0.999f);
+    h.v = std::min(std::max((side == 1 || side == 2) ? 0.999f - qy : qz, 0.0f), 0.999f);
+    if ((kind & 4) != 0 && near_face(t, dx, dy, dz, side)) {
+        const int ti = tex_of(id, side);
+        if (ti < 160 && C.S.tex[ti][int(h.v * 8.0f) * 8 + int(h.u * 8.0f)] == 255) return false;
+    }
+    h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8); h.t = t;
+    return true;
+}
+
+// the ray's first block, for a start inside the column area and finite numbers below 1e6 (the callers test that)
+void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, VH& h) {
+    h = VH();
+    h.t = reach;
+    const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qy = dy >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iy = 1.0f / (std::max(std::fabs(dy), 0.000001f) * (qy * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
+    const bool up = dy >= 0.0f;
+    const float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
+    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    int gx = cx0 >> 2, gz = cz0 >> 2;
+    const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
+    float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
+    const float dgx = 4.0f * std::fabs(ix), dgz = 4.0f * std::fabs(iz);
+    float t = 0.0f;
+    int side = -1;   // -1: still in the cell the ray starts in, which is never a hit
+    for (int i = 0; i < 48; i++) {   // group by group, then column by column, then cell by cell
+        ++g_turns;
+        const float te = std::min(tgx, tgz);
+        const float hh = C.top(256 + gx, gz);
+        const float tH = (hh - fy) * iy;
+        bool in4 = up ? tH > t : tH < te;
+        if (in4) {
+            const uint8_t* m = C.texh(256 + gx, gz);
+            const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
+            in4 = up ? !(k0 <= t && k1 >= te) : !(k1 <= t && k0 >= te);
+        }
+        if (in4) {
+            float tc = up ? t : std::max(t, tH);
+            const int lox = gx << 2, loz = gz << 2;
+            int px = std::min(std::max(ifl(fx + dx * tc), lox), lox + 3), pz = std::min(std::max(ifl(fz + dz * tc), loz), loz + 3);
+            float txx = (float(px) + qx - fx) * ix, txz = (float(pz) + qz - fz) * iz;
+            const float ddx = std::fabs(ix), ddz = std::fabs(iz);
+            for (int j = 0; j < 8; j++) {
+                ++g_turns;
+                const float tn = std::max(std::min(txx, txz), tc);
+                const float hc = C.top(px, pz);
+                const float th = (hc - fy) * iy;
+                bool in1 = up ? th > tc : th < tn;
+                if (in1) {
+                    const uint8_t* m = C.texh(px, pz);
+                    const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
+                    in1 = up ? !(k0 <= tc && k1 >= tn) : !(k1 <= tc && k0 >= tn);
+                }
+                if (in1) {
+                    int y = std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    float tt = tc;
+                    if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
+                    if (s < 0) y = cy0;
+                    const int base = (px * C.vdz + pz) * C.vdy;
+                    for (int k = 0; k < 64; k++) {   // cell by cell up or down the column
+                        ++g_turns;
+                        if (tt > far || y < 0) break;
+                        if (s >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
+                        if (up) { y++; tt = (float(y) - fy) * iy; s = 3; if (float(y) >= hc) break; }
+                        else { tt = (float(y) - fy) * iy; y--; s = 0; }
+                        if (tt >= tn) break;
+                    }
+                }
+                if (tn >= te || tn > far) break;
+                tc = tn;
+                if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
+                if (uint32_t((px ^ lox) | (pz ^ loz)) > 3u) break;   // rounding may say one more column: never look outside the group
+            }
+        }
+        if (te > far) break;
+        t = te;
+        if (tgx < tgz) { gx += stx; tgx += dgx; side = 1; if (gx < 0 || gx >= gnx) break; }
+        else { gz += stz; tgz += dgz; side = 2; if (gz < 0 || gz >= gnz) break; }
+    }
+}
+
+// 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0; start inside the column area, finite numbers below 1e6
+float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const float ddx = std::fabs(ix), ddz = std::fabs(iz);
+    const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
+    int gx = cx0 >> 2, gz = cz0 >> 2;
+    const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
+    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    const float ivy = 1.0f / std::max(dy, 0.000001f), far = std::min(reach, (float(C.vdt) - fy) * ivy);
+    float t = 0.0f;
+    float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
+    int side = -1;
+    VH h;
+    for (int i = 0; i < 48; i++) {
+        ++g_turns;
+        const float te = std::min(tgx, tgz);
+        bool in4 = (C.top(256 + gx, gz) - fy) * ivy > t;
+        if (in4) {
+            const uint8_t* m = C.texh(256 + gx, gz);
+            const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
+            in4 = !(k0 <= t && k1 >= te);
+        }
+        if (in4) {
+            float tc = t;
+            const int lox = gx << 2, loz = gz << 2;
+            int px = std::min(std::max(ifl(fx + dx * tc), lox), lox + 3), pz = std::min(std::max(ifl(fz + dz * tc), loz), loz + 3);
+            float txx = (float(px) + qx - fx) * ix, txz = (float(pz) + qz - fz) * iz;
+            for (int j = 0; j < 8; j++) {
+                ++g_turns;
+                const float tn = std::max(std::min(txx, txz), tc), hc = C.top(px, pz);
+                bool in1 = (hc - fy) * ivy > tc;
+                if (in1) {
+                    const uint8_t* m = C.texh(px, pz);
+                    const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
+                    in1 = !(k0 <= tc && k1 >= tn);
+                }
+                if (in1) {
+                    int y = side < 0 ? cy0 : std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    const int base = (px * C.vdz + pz) * C.vdy;
+                    float tt = tc;
+                    for (int k = 0; k < 64; k++) {
+                        ++g_turns;
+                        if (tt > far) break;
+                        if (s >= 0 && y >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return 0.0f;
+                        y++; tt = (float(y) - fy) * ivy; s = 3;
+                        if (float(y) >= hc || tt >= tn) break;
+                    }
+                }
+                if (tn >= te || tn > far) break;
+                tc = tn;
+                if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
+                if (uint32_t((px ^ lox) | (pz ^ loz)) > 3u) break;
+            }
+        }
+        if (te > far) break;
+        t = te;
+        if (tgx < tgz) { gx += stx; tgx += 4.0f * ddx; side = 1; if (gx < 0 || gx >= gnx) break; }
+        else { gz += stz; tgz += 4.0f * ddz; side = 2; if (gz < 0 || gz >= gnz) break; }
+    }
+    return 1.0f;
+}
+
+bool walk_ctx(WalkCtx*& out, WalkCtx& store, const State& S) {
+    if (!S.cells) return false;
+    heights_sync();
+    store.padded = ((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow) * kVoxRow;
+    store.vdx = S.sx; store.vdy = S.sy; store.vdz = S.sz; store.vdt = world_top();
+    store.vh = g_map; store.vt = g_tops;
+    out = &store;
+    return true;
+}
+// the inputs a stranger's cart may give: anything that is not a number below 1e6 becomes 0
+inline float tame(float v) { return std::fabs(v) < 1.0e6f ? v : 0.0f; }
+}  // namespace
+
+int64_t walk_oob_reads() { return g_oob_reads; }
+int64_t walk_turns() { return g_turns; }
+
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h) {
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
-    if (!S.cells) return;
-    if (!(std::fabs(fx) < 1.0e6f)) fx = 0.0f;
-    if (!(std::fabs(fy) < 1.0e6f)) fy = 0.0f;
-    if (!(std::fabs(fz) < 1.0e6f)) fz = 0.0f;
-    if (!(std::fabs(dx) < 1.0e6f)) dx = 0.0f;
-    if (!(std::fabs(dy) < 1.0e6f)) dy = 0.0f;
-    if (!(std::fabs(dz) < 1.0e6f)) dz = 0.0f;
-    int x = int(std::floor(fx)), y = int(std::floor(fy)), z = int(std::floor(fz));
-    const float ix = 1.0f / std::max(std::fabs(dx), 0.000001f), iy = 1.0f / std::max(std::fabs(dy), 0.000001f), iz = 1.0f / std::max(std::fabs(dz), 0.000001f);
-    float tx = (dx >= 0.0f ? 1.0f - fract_f(fx) : fract_f(fx)) * ix;
-    float ty = (dy >= 0.0f ? 1.0f - fract_f(fy) : fract_f(fy)) * iy;
-    float tz = (dz >= 0.0f ? 1.0f - fract_f(fz) : fract_f(fz)) * iz;
-    const int sxm = S.sx, szm = S.sz, top = world_top();
-    const bool wet = (block_flags(cell_id(x, y, z)) & kFlagLiquid) != 0;
-    float far = 0.0f;
-    int side = 0, id = 0;
-    for (int i = 0; i < kWalkSteps; ++i) {
-        if (tx < ty && tx < tz) { far = tx; tx += ix; x += dx >= 0.0f ? 1 : -1; side = 1; }
-        else if (ty < tz) { far = ty; ty += iy; y += dy >= 0.0f ? 1 : -1; side = dy >= 0.0f ? 3 : 0; }
-        else { far = tz; tz += iz; z += dz >= 0.0f ? 1 : -1; side = 2; }
-        if (far > reach) break;
-        if ((dx >= 0.0f ? x >= sxm : x < 0) || (dz >= 0.0f ? z >= szm : z < 0) || (dy >= 0.0f ? y >= top : y < 0)) break;
-        id = cell_id(x, y, z);
-        if (id == 0) continue;
-        const int kind = block_flags(id);
-        if (wet && (kind & kFlagLiquid)) { id = 0; continue; }
-        const float hx = fx + dx * far - float(x), hy = fy + dy * far - float(y), hz = fz + dz * far - float(z);
-        const float u = std::min(std::max(side == 1 ? hz : hx, 0.0f), 0.999f);
-        const float v = std::min(std::max((side == 1 || side == 2) ? 0.999f - hy : hz, 0.0f), 0.999f);
-        if ((kind & kFlagHoles) && near_face(far, dx, dy, dz, side)) {
-            const int ti = tex_of(id, side);
-            if (ti < kTextures) {
-                const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
-                if (S.tex[ti][vv * 8 + uu] == 255) { id = 0; continue; }
-            }
-        }
-        h->id = id; h->x = x; h->y = y; h->z = z; h->side = side; h->far = far; h->u = u; h->v = v;
-        return;
-    }
+    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
+    if (!walk_ctx(C, store, S)) return;
+    fx = tame(fx); fy = tame(fy); fz = tame(fz); dx = tame(dx); dy = tame(dy); dz = tame(dz);
+    if (!(std::fabs(reach) < 1.0e6f)) reach = reach > 0.0f ? 1.0e6f : 0.0f;   // NaN: 0
+    const int cx = ifl(fx), cz = ifl(fz);
+    if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
+    VH v;
+    go(*C, fx, fy, fz, dx, dy, dz, reach, v);
+    if (v.id == 0) return;
+    h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+}
+
+float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    if (!(std::fabs(fx) < 1.0e6f && std::fabs(fy) < 1.0e6f && std::fabs(fz) < 1.0e6f && std::fabs(dx) < 1.0e6f && dy > 0.0f && dy < 1.0e6f && std::fabs(dz) < 1.0e6f)) return 0.0f;
+    if (!(std::fabs(reach) < 1.0e6f)) reach = reach > 0.0f ? 1.0e6f : 0.0f;
+    const State& S = state();
+    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr, nullptr}, *C = nullptr;
+    if (!walk_ctx(C, store, S)) return 1.0f;
+    const int cx = ifl(fx), cz = ifl(fz);
+    if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return 1.0f;
+    return clear_go(*C, fx, fy, fz, dx, dy, dz, reach);
 }
 
 // ------------------------------------------------------------------ light
@@ -280,6 +464,35 @@ float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int 
     const float la = val(ra), lb = val(rb), ld = (!(ra & 0x80) && !(rb & 0x80)) ? la : val(rd);
     const float wa = fa < 0.5f ? 0.5f - fa : fa - 0.5f, wb = fb < 0.5f ? 0.5f - fb : fb - 0.5f;
     return own * (1.0f - wa) * (1.0f - wb) + la * wa * (1.0f - wb) + lb * (1.0f - wa) * wb + ld * wa * wb;
+}
+
+// The light in front of a face from four cells, as the GLSL e_vox_light3: x the sky's light, y the lamps' light (as light() with which 0 and 1), z the corner
+// shade 0..1. `cs` packs the face's air cell and its side: see light_cs(). Two blocks (0: none) and liquid cast no shade.
+int light_cs(int64_t ax, int64_t ay, int64_t az, int side) {
+    return int((ax + 1) & 511) | (int((ay + 1) & 511) << 9) | (int((az + 1) & 511) << 18) | ((side & 7) << 27);
+}
+void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
+    const int px = (cs & 511) - 1, py = ((cs >> 9) & 511) - 1, pz = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;
+    int sa[3] = {1, 0, 0}, sb[3] = {0, 0, 1};
+    float fa = u, fb = v;
+    if (side == 1) { sa[0] = 0; sa[1] = 0; sa[2] = 1; sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
+    else if (side == 2) { sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
+    if (fa < 0.5f) for (int& c : sa) c = -c;
+    if (fb < 0.5f) for (int& c : sb) c = -c;
+    const int r0 = cell_raw(px, py, pz), ra = cell_raw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_raw(px + sb[0], py + sb[1], pz + sb[2]);
+    const int rd = cell_raw(px + sa[0] + sb[0], py + sa[1] + sb[1], pz + sa[2] + sb[2]);
+    const bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
+    const float own0 = r0 >= 128 ? chan(r0, 0) : 0.0f, own1 = r0 >= 128 ? chan(r0, 1) : 0.0f;
+    const float dim0 = own0 * 0.8f, dim1 = own1 * 0.8f;
+    const float la0 = aa ? chan(ra, 0) : dim0, la1 = aa ? chan(ra, 1) : dim1, lb0 = ab ? chan(rb, 0) : dim0, lb1 = ab ? chan(rb, 1) : dim1;
+    const float ld0 = (!aa && !ab) ? la0 : (ad ? chan(rd, 0) : dim0), ld1 = (!aa && !ab) ? la1 : (ad ? chan(rd, 1) : dim1);
+    const float wa = std::fabs(fa - 0.5f), wb = std::fabs(fb - 0.5f);
+    out[0] = own0 * (1.0f - wa) * (1.0f - wb) + la0 * wa * (1.0f - wb) + lb0 * (1.0f - wa) * wb + ld0 * wa * wb;
+    out[1] = own1 * (1.0f - wa) * (1.0f - wb) + la1 * wa * (1.0f - wb) + lb1 * (1.0f - wa) * wb + ld1 * wa * wb;
+    auto shades = [&](int r) { return r != 0 && r != soft1 && r != soft2 && (block_flags(r & 127) & 1) == 0; };
+    const bool ba = !aa && shades(ra), bb = !ab && shades(rb);
+    const bool bd = (ba && bb) || (!ad && shades(rd));
+    out[2] = (ba ? wa * (1.0f - wb) : 0.0f) + (bb ? (1.0f - wa) * wb : 0.0f) + (bd ? wa * wb : 0.0f);
 }
 
 // ------------------------------------------------------------------ the camera

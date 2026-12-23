@@ -685,7 +685,7 @@ bool too_deep_block(Block& b, int d) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
     bool used = false;
@@ -797,9 +797,9 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
             const std::string ty = hit ? fty(f) : (f.name == "far" || f.name == "u" || f.name == "v" ? "f32" : (f.name == "at" || f.name == "out" ? "vec3" : "i64"));
             auto asint = [&](const std::string& e) { return e + " as " + ty; };
             if (f.name == "id") v = hitcase ? asint("id") : "0 as " + ty;
-            else if (f.name == "x") v = hitcase ? asint("__vox_h(0)") : "0 as " + ty;
-            else if (f.name == "y") v = hitcase ? asint("__vox_h(1)") : "0 as " + ty;
-            else if (f.name == "z") v = hitcase ? asint("__vox_h(2)") : "0 as " + ty;
+            else if (f.name == "x") v = hitcase ? asint("__vox_hi(0)") : "0 as " + ty;
+            else if (f.name == "y") v = hitcase ? asint("__vox_hi(1)") : "0 as " + ty;
+            else if (f.name == "z") v = hitcase ? asint("__vox_hi(2)") : "0 as " + ty;
             else if (f.name == "far") v = hitcase ? "__vox_h(3)" : "reach";
             else if (f.name == "side") v = hitcase ? asint("side") : "0 as " + ty;
             else if (f.name == "u") v = hitcase ? "__vox_h(5)" : "0.0";
@@ -821,7 +821,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let up: vec3 = vec3(z, o, z);\n"
              "    let id: i64 = __vox_walk(reach);\n"
              "    if (id == 0) { return " + lit(false) + "; }\n"
-             "    let side: i64 = __vox_h(4) as i64;\n"
+             "    let side: i64 = __vox_hi(3);\n"
              "    let tf: f32 = __vox_h(3);\n"
              "    let mut nrm: vec3 = up;\n"
              "    if (side == 3) { nrm = vec3(z, m, z); }\n"
@@ -843,12 +843,24 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
         t += "fn vox_depth(h: Hit) -> f32 { return h.far * (__vox_dirc(0) * __vox_cam(3) + __vox_dirc(1) * __vox_cam(4) + __vox_dirc(2) * __vox_cam(5)); }\n";   // view depth: along the look axis, of the last walk
     if (has_out) {
         t += "fn ember_voxcs(h: Hit) -> i64 {\n"
-             "    return (h.x as i64 + h.out.x as i64 + 1) | ((h.y as i64 + h.out.y as i64 + 1) << 8) | ((h.z as i64 + h.out.z as i64 + 1) << 16) | ((h.side as i64) << 24);\n"
+             "    return (h.x as i64 + h.out.x as i64 + 1) | ((h.y as i64 + h.out.y as i64 + 1) << 9) | ((h.z as i64 + h.out.z as i64 + 1) << 18) | ((h.side as i64) << 27);\n"
              "}\n";
         if (!have("vox_glow_sky")) t += "fn vox_glow_sky(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_sky(ember_voxcs(h)); }\n";
         if (!have("vox_glow_lamp")) t += "fn vox_glow_lamp(h: Hit) -> f32 { __vox_uv(h.u, h.v); return __vox_lamp(ember_voxcs(h)); }\n";
         if (!have("vox_glow")) t += "fn vox_glow(h: Hit) -> f32 { __vox_uv(h.u, h.v); return max(__vox_sky(ember_voxcs(h)), __vox_lamp(ember_voxcs(h))); }\n";
     }
+    if (!have("vox_clear"))
+        t += "fn vox_clear(p: vec3, d: vec3, reach: f32) -> f32 {\n"
+             "    __vox_cfrom(p.x, p.y, p.z);\n"
+             "    __vox_cdir(d.x, d.y, d.z);\n"
+             "    return __vox_clear(reach);\n"
+             "}\n";
+    if (has_out && !have("vox_light"))
+        t += "fn vox_light(h: Hit, soft1: i64, soft2: i64) -> vec3 {\n"
+             "    __vox_uv(h.u, h.v);\n"
+             "    __vox_l3(ember_voxcs(h), soft1, soft2);\n"
+             "    return vec3(__vox_l(0), __vox_l(1), __vox_l(2));\n"
+             "}\n";
     if (!have("vox_pos")) t += "fn vox_pos() -> vec3 { return vec3(__vox_cam(0), __vox_cam(1), __vox_cam(2)); }\n";
     if (!have("vox_dist")) t += "fn vox_dist() -> f32 { return __vox_cam(13); }\n";
     if (!have("vox_ray"))
