@@ -236,6 +236,9 @@
     if (/coroutines are not available/.test(msg)) {
       return '`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick.';
     }
+    if (/`(new|delete)` is not available/.test(msg)) {
+      return 'A cart has no heap: declare `global pool: Node[64];` and hand out indexes, with a `used` flag per slot.';
+    }
     if (/same-type operands/.test(msg)) return 'Cast one side with `as`; integer literals are i64.';
     if (/budget exceeded/.test(msg)) return 'This frame ran more than 2,000,000 steps: an endless loop, or too much drawing?';
     if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';

@@ -1,0 +1,9 @@
+struct Node { x: i64; next: *Node; }
+global head: *Node = null;
+
+@on_tick
+fn tick() -> void {
+    cls(0);
+    let n = new Node { x: 1, next: head };
+    head = n;
+}

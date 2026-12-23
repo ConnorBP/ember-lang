@@ -1140,6 +1140,31 @@ static void sec_sandbox() {
                   contains(d[0].msg, "coroutines are not available on the console"),
               "err_yield: load record at gen's line");
     }
+    {   // `new` and `delete`: the console has no heap; a plain load error with the line, never a crash (JIT: address 0)
+        struct HeapCase { const char* file; const char* word; const char* needle; };
+        const HeapCase hc[] = {{"err_new.ember", "new Node", "`new` is not available"},
+                               {"err_delete.ember", "delete head", "`delete` is not available"}};
+        for (const HeapCase& c : hc) {
+            const std::string s = fixture(c.file);
+            for (int be = 0; be <= 1; ++be) {   // 0 = JIT where there is one, 1 = interpreter
+                cold_start_defaults();
+                ec_set_backend(be);
+                const int rc = load_raw(s, 1);
+                const auto d = diag();
+                check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == line_of(s, c.word) &&
+                          contains(d[0].msg, c.needle) && contains(d[0].msg, "has no heap") && d.size() == 1,
+                      std::string(c.file) + " (backend " + std::to_string(be) + "): one load record at the line, 'has no heap'");
+            }
+            ec_set_backend(0);
+            // a hot swap to such a source keeps the running build
+            cold_start_defaults();
+            check(load(fx_swap_base, 1) == 0, std::string(c.file) + ": base loads");
+            const int builds = ec_stat(10);
+            check(load(s, 0) == -1 && ec_stat(10) == builds && ec_stat(4) == 0,
+                  std::string(c.file) + ": a hot swap to it is refused, same build");
+            check(ec_tick(0) == 0, std::string(c.file) + ": the previous program keeps ticking");
+        }
+    }
     {
         cold_start_defaults();
         const int rc = load(fixture("err_reload_param.ember"), 1);
