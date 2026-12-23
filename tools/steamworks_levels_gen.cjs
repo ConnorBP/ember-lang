@@ -69,6 +69,15 @@ function generate(repo) {
   levels.forEach((L, i) => out.push(`    ${i ? 'else ' : ''}if (lv == ${i}) { text("${str(L.hint || L.actName || '')}"); }`));
   out.push('}');
   out.push('');
+  // par values from the reference run of each solution: moves (valve presses, digs, lumps), time in ticks (first action to the win, +25%),
+  // and the number of liquid cells the solution itself loses (the "clean" limit, +2)
+  const { play, build, NAMES } = require(path.join(repo, 'console/tests/steamworks_ref/play.js'));
+  levels.forEach((L) => { if (!L.goal) L.goal = 'GOAL ' + build(L).goals.map((g) => ({ W: 'WATER', O: 'OIL', L: 'LAVA', T: 'WHEEL' }[g.kind] || g.kind) + ' ' + g.tgt).join(' + '); });
+  const par = levels.map((L) => { const s = play(L, L.solution); if (!s.won) throw new Error(L.id + ': the solution does not win'); const moves = L.solution.filter((q) => typeof q === 'string' && (NAMES[q] || (L.act && L.act[q]))).length; return { moves, ticks: Math.ceil((s.t - 20) * 2 * 1.25), lost: (s.lost[10] || 0) + (s.lost[11] || 0) + (s.lost[12] || 0) + 2 }; });
+  const table = (name, key) => { out.push(`fn ${name}(lv: i64) -> i64 {`); par.forEach((p, i) => out.push(`    ${i ? 'else ' : ''}if (lv == ${i}) { return ${p[key]}; }`)); out.push('    return 0;'); out.push('}'); out.push(''); };
+  table('lv_par_moves', 'moves'); table('lv_par_ticks', 'ticks'); table('lv_clean_lost', 'lost');
+  const hint = (name, key) => { out.push(`fn ${name}(lv: i64) {`); levels.forEach((L, i) => out.push(`    ${i ? 'else ' : ''}if (lv == ${i}) { text("${str(L[key] || '')}"); }`)); out.push('}'); out.push(''); };
+  hint('draw_level_hint1', 'hint1'); hint('draw_level_hint2', 'hint2'); hint('draw_level_goal', 'goal');
   out.push('// 1 for a breather chamber (no decision expected)');
   out.push('fn level_is_breather(lv: i64) -> bool {');
   out.push('    return ' + (levels.filter((L) => L.breather).map((L) => 'lv == ' + (levels.indexOf(L))).join(' || ') || 'false') + ';');

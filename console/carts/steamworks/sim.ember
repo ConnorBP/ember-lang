@@ -94,6 +94,7 @@ global g_cr: i64 = -1;
 global g_lost_w: i64 = 0;
 global g_lost_l: i64 = 0;
 global g_lost_o: i64 = 0;
+global g_lost_s: i64 = 0;         // steam units that left through a vent (a fact for the STEAM LOST sign, not part of the simulation)
 global g_kill_n: i64 = 0;
 global g_dbg: i64 = 0;
 // static lists and the set of materials present (a superset: bits only come off in sim_scan_static)
@@ -587,6 +588,7 @@ fn sim_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
                 let q: i64 = ex < w_r_a[r] ? ex : w_r_a[r];
                 w_r_a[r] -= q;
                 w_r_s[r] -= ex - q;
+                g_lost_s += ex - q;
             } else {
                 w_r_a[r] -= ex;
             }
@@ -1384,6 +1386,7 @@ fn sim_init() {
     g_lost_w = 0;
     g_lost_l = 0;
     g_lost_o = 0;
+    g_lost_s = 0;
     g_kill_n = 0;
     g_terrain_dirty = 1;
     g_dirty = 1;
@@ -1434,6 +1437,7 @@ fn sim_tick() {
     if (g_ph == 0) { sim_step_a(W_g, W_a, W_s, W_rg, W_bd); g_ph = 1; }
     else { sim_step_b(W_g, W_a, W_s, W_rg, W_bd); g_ph = 0; }
     particles_update();
+    gauges_events();
 }
 
 // hash of the internal tables (labels, region numbers, body labels, boil counters): for the differential test

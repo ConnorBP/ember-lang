@@ -95,7 +95,8 @@ const MAX_GATES: i64 = 6;
 const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const MAX_SPANS: i64 = 1024;
-const SAVE_MAGIC: i64 = 1398036274;
+const SAVE_MAGIC: i64 = 1398036275;
+const OLD_MAGIC: i64 = 1398036273;      // the 30-chamber game: its stars are kept as one number
 
 // ---- sprite slots ----
 const S_STAR_ON: i64 = 0;
@@ -342,6 +343,15 @@ global g_title_sel: i64 = 0;
 global g_sel_lv: i64 = 0;
 global g_sb_brush: i64 = 0;              // 0=WATER 1=LAVA 2=OIL 3=STEAM 4=DIRT 5=STONE 6=ERASE
 global g_toast_t: i64 = 0;
+global g_moves: i64 = 0;                 // valve presses, digs that removed something and lumps of clay since the chamber began (take back removes one)
+global g_t0: i64 = -1;                   // tick of the first action: the mark's clock starts there, thinking is free
+global g_took_back: bool = false;        // a take back was used in this run: no third star
+global g_hint_n: i64 = 0;                // hints shown for this chamber (0..2)
+global g_idle_t: i64 = 0;                // ticks for which nothing has moved
+global g_marks: i64[24] = [0; 24];       // best mark per chamber
+global g_old_stars: i64 = 0;             // stars of the old 30-chamber game
+global g_note_t: i64 = 0;                // the one-time 'the works were rebuilt' note
+global g_last_mark: i64 = 0;
 global g_toast_kind: i64 = 0;            // 0=level banner 1=valve 2=reset 3=no clay 4=sandbox brush
 global g_arm_a: bool = false;            // button-release latch for BTN_A
 global g_arm_b: bool = false;            // button-release latch for BTN_B
@@ -641,6 +651,7 @@ global g_cr: i64 = -1;
 global g_lost_w: i64 = 0;
 global g_lost_l: i64 = 0;
 global g_lost_o: i64 = 0;
+global g_lost_s: i64 = 0;         // steam units that left through a vent (a fact for the STEAM LOST sign, not part of the simulation)
 global g_kill_n: i64 = 0;
 global g_dbg: i64 = 0;
 // static lists and the set of materials present (a superset: bits only come off in sim_scan_static)
@@ -1134,6 +1145,7 @@ fn sim_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
                 let q: i64 = ex < w_r_a[r] ? ex : w_r_a[r];
                 w_r_a[r] -= q;
                 w_r_s[r] -= ex - q;
+                g_lost_s += ex - q;
             } else {
                 w_r_a[r] -= ex;
             }
@@ -1931,6 +1943,7 @@ fn sim_init() {
     g_lost_w = 0;
     g_lost_l = 0;
     g_lost_o = 0;
+    g_lost_s = 0;
     g_kill_n = 0;
     g_terrain_dirty = 1;
     g_dirty = 1;
@@ -1981,6 +1994,7 @@ fn sim_tick() {
     if (g_ph == 0) { sim_step_a(W_g, W_a, W_s, W_rg, W_bd); g_ph = 1; }
     else { sim_step_b(W_g, W_a, W_s, W_rg, W_bd); g_ph = 0; }
     particles_update();
+    gauges_events();
 }
 
 // hash of the internal tables (labels, region numbers, body labels, boil counters): for the differential test
@@ -2271,6 +2285,317 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
     }
 }
 // --- end import: sim_tools.ember ---
+// --- begin import: gauges.ember ---
+// ============================================================================
+// gauges.ember - what the player must be able to read: pressure gauges in the closed spaces, the lift line in the open pipes,
+// the signs of trouble (BURST, SPILLED, STEAM LOST), the info bar (what a plug holds and bears, the pressure under the cursor)
+// None of it changes the simulation; it only reads the tables the simulation keeps.
+// ============================================================================
+
+global gz_n: i64 = 0;
+global gz_x: i64[8] = [0; 8];
+global gz_y: i64[8] = [0; 8];
+global gz_r: i64[8] = [0; 8];
+global gz_first: i64[128] = [-1; 128];
+global ll_n: i64 = 0;
+global ll_r: i64[6] = [0; 6];
+global ll_y: i64[6] = [0; 6];
+global g_sign_t: i64 = 0;
+global g_sign_kind: i64 = 0;        // 1 BURST (at a cell), 2 SPILLED, 3 STEAM LOST
+global g_sign_cell: i64 = -1;
+global g_seen_lost: i64 = 0;
+global g_seen_steam: i64 = 0;
+global g_gz_stamp: i64 = -100;
+global g_info_holds: i64 = 0;
+global g_info_bears: i64 = 0;
+
+fn gauges_reset() {
+    gz_n = 0;
+    ll_n = 0;
+    g_sign_t = 0;
+    g_sign_kind = 0;
+    g_sign_cell = -1;
+    g_seen_lost = 0;
+    g_seen_steam = 0;
+    g_gz_stamp = -100;
+}
+
+// one pass over the cells every 6 ticks: the first (top, left) cell of every closed space of 12 cells or more gets a gauge, and every
+// free liquid surface under a pressure that would lift or sink it gets its line
+fn gauges_scan() {
+    let g: u8[] = g_grid[..];
+    let rg: i64[] = g_rg[..];
+    let bd: i64[] = g_bd[..];
+    let first: i64[] = gz_first[..];
+    let rv: i64[] = r_v[..];
+    let rvent: i64[] = r_vent[..];
+    let rp: i64[] = r_p[..];
+    let phi: i64[] = b_phi[..];
+    let gx: i64[] = gz_x[..];
+    let gy: i64[] = gz_y[..];
+    let gr: i64[] = gz_r[..];
+    let lr: i64[] = ll_r[..];
+    let ly: i64[] = ll_y[..];
+    let os: i64[] = or_s[..];
+    let oe: i64[] = or_e[..];
+    let reg: i64[] = or_reg[..];
+    for (let mut r: i64 = 0; r < g_rn; r += 1) { first[r] = -1; }
+    let mut n: i64 = 0;
+    let mut ln: i64 = 0;
+    // the runs of empty cells are in scan order: the first run of a region holds its top-left cell
+    for (let mut k: i64 = 0; k < g_orn; k += 1) {
+        let r: i64 = reg[k];
+        let st: i64 = os[k];
+        if (r >= 0 && first[r] < 0) {
+            first[r] = st;
+            if (rv[r] >= 12 && rvent[r] == 0 && n < 8) {
+                gx[n] = st % GW;
+                gy[n] = st / GW;
+                gr[n] = r;
+                n += 1;
+            }
+        }
+        // a free liquid surface under the ends of the run: where the present pressure would lift (or sink) it
+        let en: i64 = oe[k];
+        if (r >= 0 && ln < 6) {
+            for (let mut q: i64 = 0; q < 2; q += 1) {
+                let i: i64 = (q == 0 ? st : en) + GW;
+                let m: i64 = g[i] as i64;
+                if (m == 10 || m == 11 || m == 12) {
+                    let b: i64 = bd[i];
+                    if (b >= 0 && ln < 6) {
+                        let w: i64 = m == 11 ? 32 : 16;
+                        let yl: i64 = GH - (phi[b] - rp[r]) / w;
+                        let ys: i64 = i / GW;
+                        if (ys - yl >= 2 && yl > 1) {
+                            let mut dup: bool = false;
+                            for (let mut j: i64 = 0; j < ln; j += 1) { if (lr[j] == r && ly[j] == yl) { dup = true; } }
+                            if (!dup) {
+                                lr[ln] = r;
+                                ly[ln] = yl;
+                                ln += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    gz_n = n;
+    ll_n = ln;
+}
+
+// after every step: the facts that become signs
+fn gauges_events() {
+    if (g_ev_burst >= 0) {
+        g_sign_kind = 1;
+        g_sign_cell = g_ev_burst;
+        g_sign_t = 80;
+    }
+    let lost: i64 = g_lost_w + g_lost_l + g_lost_o;
+    if (lost - g_seen_lost >= 3) {
+        g_seen_lost = lost;
+        if (g_sign_t < 20 || g_sign_kind != 1) { g_sign_kind = 2; g_sign_t = 70; }
+    }
+    if (g_lost_s - g_seen_steam >= 1920) {
+        g_seen_steam = g_lost_s;
+        if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
+    }
+    if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
+}
+
+fn gauge_color(p: i64) -> i64 {
+    if (p < 0) { return TIDE; }
+    if (p <= 10) { return FROST; }
+    if (p <= 20) { return GLOW; }
+    return FLAME;
+}
+
+// the gauges and the lift lines (drawn over the gas, under the plugs' trembling and the cursor)
+fn draw_gauges() {
+    if (g_tick - g_gz_stamp >= 6) {
+        g_gz_stamp = g_tick;
+        gauges_scan();
+    }
+    light(-1);
+    let g: u8[] = g_grid[..];
+    let rg: i64[] = g_rg[..];
+    // lift lines: a thin line across the open pipe, at the height the present pressure would lift the liquid to (one rect per run)
+    for (let mut k: i64 = 0; k < ll_n; k += 1) {
+        let y: i64 = ll_y[k];
+        let r: i64 = ll_r[k];
+        let py: i64 = PLAY_Y + y * CS + 1;
+        color(((g_tick / 4) & 1) == 0 ? SPARK : FROST);
+        let mut x0: i64 = -1;
+        for (let mut x: i64 = 1; x < GW; x += 1) {
+            let i: i64 = y * GW + x;
+            let inside: bool = x < GW - 1 && (g[i] as i64) == 0 && rg[i] == r;
+            if (inside && x0 < 0) { x0 = x; }
+            if (!inside && x0 >= 0) {
+                if (x - x0 <= 6) { rect(PLAY_X + x0 * CS, py, (x - x0) * CS, 1); }
+                x0 = -1;
+            }
+        }
+    }
+    for (let mut k: i64 = 0; k < gz_n; k += 1) {
+        let r: i64 = gz_r[k];
+        let p: i64 = r_p[r] / 16;
+        if (p == 0) { continue; }
+        let a: i64 = p < 0 ? 0 - p : p;
+        let len: i64 = (a >= 100 ? 3 : (a >= 10 ? 2 : 1)) + (p < 0 ? 1 : 0);
+        let w: i64 = len * 4 + 3;
+        let px: i64 = PLAY_X + gz_x[k] * CS;
+        let py: i64 = PLAY_Y + gz_y[k] * CS;
+        color(VOID);
+        rect(px, py, w, 9);
+        color(AMBER);
+        rectb(px, py, w, 9);
+        color(gauge_color(p));
+        cursor(px + 2, py + 2);
+        if (p < 0) { text("-"); }
+        num(a);
+    }
+}
+
+// what the cell under the cursor holds and bears: the straight run of clay or brick through it, in the direction with the most
+// difference of pressure; sets g_info_holds and g_info_bears (cells of water) and returns true when the cell is a plug
+fn plug_info(cx: i64, cy: i64) -> bool {
+    let g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    let i: i64 = cy * GW + cx;
+    let m0: i64 = g[i] as i64;
+    if (m0 != M_CLAY && m0 != M_BRICK) { return false; }
+    let mut bestdp: i64 = -1;
+    let mut besth: i64 = 0;
+    for (let mut q: i64 = 0; q < 2; q += 1) {
+        let d: i64 = q == 0 ? 1 : GW;
+        let mut s: i64 = i;
+        while (s - d > GW && ((g[s - d] as i64) == M_CLAY || (g[s - d] as i64) == M_BRICK)) { s -= d; }
+        let mut e: i64 = i;
+        while (e + d < GN - GW && ((g[e] as i64) == M_CLAY || (g[e] as i64) == M_BRICK)) { e += d; }
+        let n: i64 = (e - s) / d;
+        let p1: i64 = sim_p_at(g, W_a, W_s, W_rg, W_bd, s - d);
+        let p2: i64 = sim_p_at(g, W_a, W_s, W_rg, W_bd, e);
+        if (p1 == NONE || p2 == NONE) {
+            if (bestdp < 0) { besth = (STR * n) / 16; }
+            continue;
+        }
+        let mut dp: i64 = p1 - p2;
+        if (dp < 0) { dp = 0 - dp; }
+        if (dp > bestdp) { bestdp = dp; besth = (STR * n) / 16; }
+    }
+    g_info_holds = besth;
+    g_info_bears = bestdp < 0 ? 0 : bestdp / 16;
+    return true;
+}
+
+fn draw_info_bar() {
+    if (g_mode != MODE_PLAY) { return; }
+    let i: i64 = g_cy * GW + g_cx;
+    let m: i64 = g_grid[i] as i64;
+    light(-1);
+    let mut shown: bool = false;
+    let y: i64 = PLAY_Y + (GH - 3) * CS;
+    if (g_idle_t >= 120 && !g_won && g_moves > 0 && g_win_delay == 0) {
+        color(VOID); rect(0, y, 160, 9);
+        color(((g_tick / 10) & 1) == 0 ? FLAME : AMBER);
+        cursor(4, y + 2);
+        text("STUCK  SELECT: BACK  HOLD: AGAIN");
+        return;
+    }
+    if ((m == M_CLAY || m == M_BRICK) && plug_info(g_cx, g_cy)) {
+        color(VOID); rect(0, y, 160, 9);
+        color(m == M_BRICK ? AMBER : GLOW);
+        cursor(4, y + 2);
+        if (m == M_BRICK) { text("BRICK"); } else { text("CLAY"); }
+        color(FROST);
+        text(" HOLDS ");
+        num(g_info_holds);
+        color(g_info_bears * 10 >= g_info_holds * 7 ? FLAME : FROST);
+        text("  BEARS ");
+        num(g_info_bears);
+        shown = true;
+    } else if (m == 0 && g_rg[i] >= 0) {
+        let r: i64 = g_rg[i];
+        let p: i64 = r_p[r] / 16;
+        let vent: bool = r_vent[r] != 0;
+        if (r_v[r] >= 3) {
+            color(VOID); rect(0, y, 160, 9);
+            color(gauge_color(p));
+            cursor(4, y + 2);
+            if (vent) { text("OPEN TO THE OUTSIDE  P 0"); }
+            else {
+                if (p < 0) { text("SUCTION -"); num(0 - p); } else { text("PRESSURE "); num(p); }
+                color(FOG);
+                text("  SPACE ");
+                num(r_v[r]);
+            }
+            shown = true;
+        }
+    }
+    if (!shown && g_goal_n > 0) {
+        // on a turbine cell: what the wheel needs
+        let gk: i64[] = gl_kind[..];
+        let gxa: i64[] = gl_x[..];
+        let gya: i64[] = gl_y[..];
+        let gwa: i64[] = gl_w[..];
+        let gha: i64[] = gl_h[..];
+        let gth: i64[] = gl_thr[..];
+        for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+            if (gk[k] == GOAL_STEAM && g_cx >= gxa[k] && g_cx < gxa[k] + gwa[k] && g_cy >= gya[k] && g_cy < gya[k] + gha[k]) {
+                color(VOID); rect(0, y, 160, 9);
+                color(MIST);
+                cursor(4, y + 2);
+                text("WHEEL TAKES ALL ABOVE ");
+                num(gth[k]);
+                shown = true;
+            }
+        }
+    }
+    if (!shown && g_moves > 0 && g_hover_gate < 0) {
+        color(VOID); rect(0, y, 160, 9);
+        color(FOG);
+        cursor(4, y + 2);
+        text("MOVES ");
+        num(g_moves);
+        text(" / PAR ");
+        num(lv_par_moves(g_lv));
+    }
+}
+
+fn draw_signs() {
+    if (g_sign_t <= 0) { return; }
+    g_sign_t -= 1;
+    light(-1);
+    let on: bool = ((g_tick / 3) & 1) == 0;
+    if (g_sign_kind == 1 && g_sign_cell >= 0) {
+        let x: i64 = g_sign_cell % GW;
+        let y: i64 = g_sign_cell / GW;
+        let mut px: i64 = PLAY_X + x * CS - 12;
+        let mut py: i64 = PLAY_Y + y * CS - 12;
+        if (px < 2) { px = 2; }
+        if (px > 124) { px = 124; }
+        if (py < 18) { py = 18; }
+        color(VOID); rect(px, py, 30, 9);
+        color(on ? SPARK : FLAME); rectb(px, py, 30, 9);
+        cursor(px + 3, py + 2);
+        text("BURST");
+    } else if (g_sign_kind == 2) {
+        color(VOID); rect(50, 19, 60, 9);
+        color(on ? SPARK : TIDE); rectb(50, 19, 60, 9);
+        cursor(65, 21);
+        text("SPILLED");
+    } else if (g_sign_kind == 3) {
+        color(VOID); rect(46, 19, 68, 9);
+        color(on ? SPARK : MIST); rectb(46, 19, 68, 9);
+        cursor(58, 21);
+        text("STEAM LOST");
+    }
+}
+// --- end import: gauges.ember ---
 // --- begin import: undo.ember ---
 // ============================================================================
 // undo.ember - one action back (the last 8), instant restart
@@ -2486,6 +2811,12 @@ fn lv_reset_base(clay_budget: i64) {
     g_lv_t = 0;
     g_win_delay = 0;
     g_hold = 60;
+    g_moves = 0;
+    g_t0 = -1;
+    g_took_back = false;
+    g_hint_n = 0;
+    g_idle_t = 0;
+    gauges_reset();
     g_hover_gate = -1;
     g_terrain_dirty = 1;
     g_terrain_now = 1;
@@ -3378,6 +3709,153 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 20) { text(""); }
 }
 
+fn lv_par_moves(lv: i64) -> i64 {
+    if (lv == 0) { return 1; }
+    else if (lv == 1) { return 2; }
+    else if (lv == 2) { return 3; }
+    else if (lv == 3) { return 2; }
+    else if (lv == 4) { return 2; }
+    else if (lv == 5) { return 4; }
+    else if (lv == 6) { return 3; }
+    else if (lv == 7) { return 4; }
+    else if (lv == 8) { return 2; }
+    else if (lv == 9) { return 3; }
+    else if (lv == 10) { return 2; }
+    else if (lv == 11) { return 3; }
+    else if (lv == 12) { return 3; }
+    else if (lv == 13) { return 2; }
+    else if (lv == 14) { return 4; }
+    else if (lv == 15) { return 3; }
+    else if (lv == 16) { return 3; }
+    else if (lv == 17) { return 3; }
+    else if (lv == 18) { return 4; }
+    else if (lv == 19) { return 2; }
+    else if (lv == 20) { return 5; }
+    return 0;
+}
+
+fn lv_par_ticks(lv: i64) -> i64 {
+    if (lv == 0) { return 290; }
+    else if (lv == 1) { return 338; }
+    else if (lv == 2) { return 285; }
+    else if (lv == 3) { return 328; }
+    else if (lv == 4) { return 450; }
+    else if (lv == 5) { return 573; }
+    else if (lv == 6) { return 545; }
+    else if (lv == 7) { return 695; }
+    else if (lv == 8) { return 518; }
+    else if (lv == 9) { return 640; }
+    else if (lv == 10) { return 800; }
+    else if (lv == 11) { return 478; }
+    else if (lv == 12) { return 308; }
+    else if (lv == 13) { return 508; }
+    else if (lv == 14) { return 885; }
+    else if (lv == 15) { return 843; }
+    else if (lv == 16) { return 708; }
+    else if (lv == 17) { return 998; }
+    else if (lv == 18) { return 430; }
+    else if (lv == 19) { return 483; }
+    else if (lv == 20) { return 875; }
+    return 0;
+}
+
+fn lv_clean_lost(lv: i64) -> i64 {
+    if (lv == 0) { return 2; }
+    else if (lv == 1) { return 2; }
+    else if (lv == 2) { return 5; }
+    else if (lv == 3) { return 2; }
+    else if (lv == 4) { return 2; }
+    else if (lv == 5) { return 2; }
+    else if (lv == 6) { return 2; }
+    else if (lv == 7) { return 2; }
+    else if (lv == 8) { return 2; }
+    else if (lv == 9) { return 2; }
+    else if (lv == 10) { return 13; }
+    else if (lv == 11) { return 28; }
+    else if (lv == 12) { return 2; }
+    else if (lv == 13) { return 2; }
+    else if (lv == 14) { return 4; }
+    else if (lv == 15) { return 2; }
+    else if (lv == 16) { return 43; }
+    else if (lv == 17) { return 2; }
+    else if (lv == 18) { return 2; }
+    else if (lv == 19) { return 2; }
+    else if (lv == 20) { return 44; }
+    return 0;
+}
+
+fn draw_level_hint1(lv: i64) {
+    if (lv == 0) { text("FOLLOW BOTH PIPES WITH YOUR EYES"); }
+    else if (lv == 1) { text("WHY DOES THE WATER STOP?"); }
+    else if (lv == 2) { text("HOW HIGH WILL THE WATER STAND?"); }
+    else if (lv == 3) { text("WHERE DOES THE AIR GO?"); }
+    else if (lv == 4) { text("WHICH PIPE DOES WATER REACH FIRST?"); }
+    else if (lv == 5) { text("WHICH PLUG MUST HOLD MORE?"); }
+    else if (lv == 6) { text("IS THERE ENOUGH WATER TO BOIL?"); }
+    else if (lv == 7) { text("WHAT DOES THE GAUGE STOP AT?"); }
+    else if (lv == 8) { text("WHAT STANDS AT EACH PLUG?"); }
+    else if (lv == 9) { text("IS THAT ENOUGH OIL FOR THREE BRICKS?"); }
+    else if (lv == 10) { text("WHAT CAN THE BEND HOLD?"); }
+    else if (lv == 11) { text("WHAT ELSE CAN CLOSE A HOLE?"); }
+    else if (lv == 12) { text("HOW MUCH DOES EACH JOB NEED?"); }
+    else if (lv == 13) { text("WHAT HAPPENS WHEN THE FIRE IS OUT?"); }
+    else if (lv == 14) { text("WHERE DOES STEAM TURN TO WATER?"); }
+    else if (lv == 15) { text("WHAT ELSE IS IN THE ROOM BUT STEAM?"); }
+    else if (lv == 16) { text("HOW FAR UP CAN YOU SUCK WATER?"); }
+    else if (lv == 17) { text("THE LAVA CAN ONLY BE IN ONE PLACE"); }
+    else if (lv == 18) { text("WHAT MUST THE AIR LIFT?"); }
+    else if (lv == 19) { text("WHERE DOES THE FUSE END?"); }
+    else if (lv == 20) { text("WHEN IS THE OLD CLAY TOO THIN?"); }
+}
+
+fn draw_level_hint2(lv: i64) {
+    if (lv == 0) { text("A GRATE LEADS OUTSIDE"); }
+    else if (lv == 1) { text("AIR MUST GET IN FROM OUTSIDE"); }
+    else if (lv == 2) { text("ABOVE THE WATER LINE NOTHING LEAKS"); }
+    else if (lv == 3) { text("A CLOSED SPACE PUSHES BACK"); }
+    else if (lv == 4) { text("PRESSURE TAKES THE LOWEST WAY OUT"); }
+    else if (lv == 5) { text("ONE LUMP HOLDS 10. WHAT DOES IT BEAR?"); }
+    else if (lv == 6) { text("THE FEED PIPE IS ALSO A WAY OUT"); }
+    else if (lv == 7) { text("THE WHEEL IS A HOLE FROM 8 UP"); }
+    else if (lv == 8) { text("STEAM PUSHES FROM ABOVE"); }
+    else if (lv == 9) { text("A BANG NEEDS A CLOSED ROOM"); }
+    else if (lv == 10) { text("A COLUMN OF WATER IS A PLUG"); }
+    else if (lv == 11) { text("LAVA ON WATER IS STONE"); }
+    else if (lv == 12) { text("LAVA IS TWICE AS HEAVY"); }
+    else if (lv == 13) { text("COLD STEAM TAKES NO ROOM"); }
+    else if (lv == 14) { text("THE TANK SINKS. WHO RUNS DRY FIRST?"); }
+    else if (lv == 15) { text("STEAM CAN VANISH. AIR CANNOT."); }
+    else if (lv == 16) { text("COLD STEAM PULLS, HOT STEAM PUSHES"); }
+    else if (lv == 17) { text("A DRY KETTLE MAKES NO STEAM"); }
+    else if (lv == 18) { text("LAVA IS TWICE AS HEAVY AS WATER"); }
+    else if (lv == 19) { text("CLAY STOPS FIRE TOO"); }
+    else if (lv == 20) { text("THE WHEEL TAKES ALL ABOVE 8"); }
+}
+
+fn draw_level_goal(lv: i64) {
+    if (lv == 0) { text("GOAL WATER 80"); }
+    else if (lv == 1) { text("GOAL WATER 84"); }
+    else if (lv == 2) { text("GOAL WATER 21"); }
+    else if (lv == 3) { text("GOAL WATER 12"); }
+    else if (lv == 4) { text("GOAL WATER 24"); }
+    else if (lv == 5) { text("GOAL WATER 20"); }
+    else if (lv == 6) { text("GOAL WATER 16"); }
+    else if (lv == 7) { text("GOAL WHEEL 30 + WATER 18"); }
+    else if (lv == 8) { text("GOAL OIL 28"); }
+    else if (lv == 9) { text("GOAL WATER 20 + OIL 30"); }
+    else if (lv == 10) { text("GOAL WATER 31"); }
+    else if (lv == 11) { text("GOAL WATER 23"); }
+    else if (lv == 12) { text("GOAL WHEEL 40 + WATER 12 + LAVA 10"); }
+    else if (lv == 13) { text("GOAL WATER 18"); }
+    else if (lv == 14) { text("GOAL WATER 26"); }
+    else if (lv == 15) { text("GOAL WATER 40"); }
+    else if (lv == 16) { text("GOAL WATER 14"); }
+    else if (lv == 17) { text("GOAL WATER 22"); }
+    else if (lv == 18) { text("GOAL WATER 26"); }
+    else if (lv == 19) { text("GOAL WHEEL 24 + WATER 10 + OIL 45"); }
+    else if (lv == 20) { text("GOAL WHEEL 16 + WATER 11"); }
+}
+
 // 1 for a breather chamber (no decision expected)
 fn level_is_breather(lv: i64) -> bool {
     return lv == 0 || lv == 1 || lv == 19;
@@ -3385,20 +3863,44 @@ fn level_is_breather(lv: i64) -> bool {
 // --- end import: levels_gen.ember ---
 // --- begin import: levels_meta.ember ---
 // ============================================================================
-// levels_meta.ember - star rating (the chambers, titles and hints are in levels_gen.ember)
+// levels_meta.ember - stars and marks (par values are generated in levels_gen.ember from each chamber's solution)
+//   1 star: solved. 2 stars: within the par number of moves. 3 stars: within par, clean (at most the solution's own lost cells + 2)
+//   and without a take back. The mark (for the board): 1000 - 50 per move over par - 5 per lost cell over the clean limit - 3 per second
+//   over the par time (the clock starts with the first action), never below 100 for a solved chamber.
 // ============================================================================
 
-// 3-star mastery combines time par + sparing Clay Plug usage (the thresholds are placeholders until the designer sets them)
+fn lost_cells() -> i64 {
+    return g_lost_w + g_lost_l + g_lost_o;
+}
+
 fn calc_stars() -> i64 {
-    let par3: i64 = 1500 + g_lv * 90;
-    let par2: i64 = 3000 + g_lv * 150;
-    let budget: i64 = g_clay_max - 16;
-    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
-    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
+    let par: i64 = lv_par_moves(g_lv);
     let mut stars: i64 = 1;
-    if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
-    if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
+    if (g_moves <= par) {
+        stars = 2;
+        if (lost_cells() <= lv_clean_lost(g_lv) && !g_took_back) { stars = 3; }
+    }
     return stars;
+}
+
+fn calc_mark() -> i64 {
+    let mut mark: i64 = 1000;
+    let par: i64 = lv_par_moves(g_lv);
+    if (g_moves > par) { mark -= 50 * (g_moves - par); }
+    let over_lost: i64 = lost_cells() - lv_clean_lost(g_lv);
+    if (over_lost > 0) { mark -= 5 * over_lost; }
+    let t: i64 = g_t0 < 0 ? 0 : g_lv_t - g_t0;
+    let over_t: i64 = t - lv_par_ticks(g_lv);
+    if (over_t > 0) { mark -= (3 * over_t) / 60; }
+    if (mark < 100) { mark = 100; }
+    return mark;
+}
+
+fn total_mark() -> i64 {
+    let mk: i64[] = g_marks[..];
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) { s += mk[i]; }
+    return s;
 }
 // --- end import: levels_meta.ember ---
 // --- begin import: sprites.ember ---
@@ -3957,7 +4459,7 @@ fn draw_toast_banner() {
         } else {
             color(FROST);
             cursor(16, y + 3);
-            draw_level_hint(g_lv);
+            draw_level_goal(g_lv);
         }
     } else if (g_toast_kind == 1) {
         center_text("SLUICE VALVE TOGGLED", y + 3, FROST, -1);
@@ -3969,6 +4471,14 @@ fn draw_toast_banner() {
         center_text("ONE ACTION BACK", y + 3, AMBER, -1);
     } else if (g_toast_kind == 5) {
         center_text("NOTHING TO TAKE BACK", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 6) {
+        color(SPARK);
+        cursor(12, y + 3);
+        draw_level_hint1(g_lv);
+    } else if (g_toast_kind == 7) {
+        color(GLOW);
+        cursor(12, y + 3);
+        draw_level_hint2(g_lv);
     }
 }
 
@@ -4484,6 +4994,7 @@ fn render_world(show_cursor: bool, show_hud: bool) {
         for (let mut y: i64 = 1; y < GH - 1; y += 1) { draw_gas_row(g, w_g_a, w_g_s, w_g_rg, w_r_p, xmin[y], xmax[y], y); }
     }
     draw_trembling(g);
+    if (g_mode == MODE_PLAY) { draw_gauges(); }
 
     draw_fixtures();
     draw_particles();
@@ -4492,37 +5003,453 @@ fn render_world(show_cursor: bool, show_hud: bool) {
     if (show_hud) {
         draw_hud();
         draw_toast_banner();
+        if (g_mode == MODE_PLAY) { draw_signs(); draw_info_bar(); }
     }
 }
 // --- end import: render.ember ---
+// --- begin import: scoreboard.ember ---
+// Shared Global Scoreboard (lb_*) overlay v3 (palette_ui colours) and 3-6 char arcade initials submitter.
+// One canonical file (console/shared/scoreboard_v3.ember). A cart that calls palette() carries a byte-identical copy as
+// its scoreboard.ember; a cart that does not keeps overlay v2 (console/carts/last_ember/scoreboard.ember). Tests check both.
+// The cart defines these four things in its own constants file, never here:
+//   const LB_SAV_TAG0: i64 = 58;    // first of 6 save slots holding the player's tag
+//   const LB_BOARDS: i64 = 1;       // number of boards, 1..4 (board 0 is "main")
+//   fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }   // makes board i the active board
+//   fn lb_cart_board_label(i: i64) { text("MAIN"); }               // draws board i's label at the cursor
+// The cart calls:
+//   lb_ui_run_begin()               where a run starts (closes the run's submit latch)
+//   lb_ui_run_end(score, board)     ONCE, where the run ends (opens the latch when score > 0)
+//   lb_ui_open_browse(board)        SELECT on the title: read-only board
+//   lb_ui_open_run()                SELECT on the run-end screen: initials entry while the latch is open
+//   lb_ui_tick() / lb_ui_draw()     while g_lb_open (the game does not step), lb_ui_draw_hint(y) on the screens
+// Raw button IDs: 0=L 1=R 2=U 3=D 4=A 5=B 6=START 7=SELECT.
 
-// ---- Save persistence (highest unlocked level + stars per level) ----
+const LB_ALPHA_COUNT: i64 = 39; // 0=blank (slots 3..5), 1..26=A..Z, 27..36=0..9, 37=_, 38=-
+
+global g_lb_open: bool = false;
+global g_lb_inited: bool = false;
+global g_lb_run_open: bool = false;   // this run's score may still be submitted (the per-run latch)
+global g_lb_run_score: i64 = 0;
+global g_lb_run_board: i64 = 0;
+global g_lb_run_mode: bool = false;   // the board was opened on the run-end screen
+global g_lb_board: i64 = 0;           // the board on screen
+global g_lb_sub_wait: bool = false;   // a submit is waiting for its result
+global g_lb_sent: bool = false;       // this run's score was accepted for posting
+global g_lb_failed: bool = false;     // the last post failed: A sends it again
+global g_lb_cur: i64 = 0;
+global g_lb_t: i64 = 0;
+global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
+
+fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
+    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+    if (idx == 37) { return 95; }                     // '_'
+    if (idx == 38) { return 45; }                     // '-'
+    return 32;                                        // ' '
+}
+
+fn lb_ui_load_tag() {
+    if (g_lb_inited) { return; }
+    g_lb_inited = true;
+    let c0: i64 = load(LB_SAV_TAG0);
+    let c1: i64 = load(LB_SAV_TAG0 + 1);
+    let c2: i64 = load(LB_SAV_TAG0 + 2);
+    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+        g_lb_ch[0] = c0;
+        g_lb_ch[1] = c1;
+        g_lb_ch[2] = c2;
+        for (let mut i: i64 = 3; i < 6; i += 1) {
+            let v: i64 = load(LB_SAV_TAG0 + i);
+            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+        }
+    } else {
+        g_lb_ch[0] = 5;  // E
+        g_lb_ch[1] = 13; // M
+        g_lb_ch[2] = 2;  // B
+        g_lb_ch[3] = 0;
+        g_lb_ch[4] = 0;
+        g_lb_ch[5] = 0;
+    }
+}
+
+fn lb_ui_save_tag() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+    }
+}
+
+fn lb_ui_tag_len() -> i64 {
+    let mut n: i64 = 3;
+    if (g_lb_ch[3] > 0) {
+        n = 4;
+        if (g_lb_ch[4] > 0) {
+            n = 5;
+            if (g_lb_ch[5] > 0) {
+                n = 6;
+            }
+        }
+    }
+    return n;
+}
+
+// The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
+fn lb_ui_submit_now() -> i64 {
+    lb_ui_save_tag();
+    lb_cart_board(g_lb_run_board);
+    let n: i64 = lb_ui_tag_len();
+    if (n == 3) {
+        let mut b3: u8[3] = [65, 65, 65];
+        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+        return lb_submit(b3[..], g_lb_run_score);
+    }
+    if (n == 4) {
+        let mut b4: u8[4] = [65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b4[..], g_lb_run_score);
+    }
+    if (n == 5) {
+        let mut b5: u8[5] = [65, 65, 65, 65, 65];
+        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+        return lb_submit(b5[..], g_lb_run_score);
+    }
+    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+    return lb_submit(b6[..], g_lb_run_score);
+}
+
+// A run starts: its score cannot be submitted until it ends.
+fn lb_ui_run_begin() {
+    g_lb_run_open = false;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
+fn lb_ui_run_end(score: i64, board: i64) {
+    g_lb_run_open = score > 0;
+    g_lb_run_score = score;
+    g_lb_run_board = board;
+    g_lb_sub_wait = false;
+    g_lb_sent = false;
+    g_lb_failed = false;
+}
+
+// A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
+fn lb_ui_poll_sub() {
+    if (!g_lb_sub_wait) { return; }
+    let st: i64 = lb_status();
+    if (st == 2) {
+        g_lb_sub_wait = false;
+    } else if (st == 3) {
+        g_lb_sub_wait = false;
+        g_lb_run_open = true;
+        g_lb_sent = false;
+        g_lb_failed = true;
+    }
+}
+
+fn lb_ui_fetch() {
+    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_cart_board(g_lb_board);
+        lb_fetch("");
+    }
+}
+
+fn lb_ui_open_at(run_mode: bool, board: i64) {
+    lb_ui_load_tag();
+    g_lb_open = true;
+    g_lb_t = 0;
+    g_lb_cur = 0;
+    g_lb_run_mode = run_mode;
+    g_lb_board = board;
+    lb_ui_poll_sub();
+    lb_ui_fetch();
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn lb_ui_open_browse(board: i64) {
+    lb_ui_open_at(false, board);
+}
+
+fn lb_ui_open_run() {
+    lb_ui_open_at(true, g_lb_run_board);
+}
+
+fn lb_ui_close() {
+    g_lb_open = false;
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+// Initials entry is showing: opened on the run-end screen while the run's latch is open.
+fn lb_ui_entry() -> bool {
+    return g_lb_run_mode && g_lb_run_open;
+}
+
+fn lb_ui_tick() -> bool {
+    if (!g_lb_open) { return false; }
+    g_lb_t += 1;
+    lb_ui_poll_sub();
+
+    if (btnp(5)) {
+        lb_ui_close();
+        return false;
+    }
+    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(660, 35);
+    }
+
+    if (lb_ui_entry()) {
+        if (btnp(0)) {
+            g_lb_cur = (g_lb_cur + 5) % 6;
+            voice(0, 6); beep(440, 22);
+        } else if (btnp(1)) {
+            g_lb_cur = (g_lb_cur + 1) % 6;
+            voice(0, 6); beep(480, 22);
+        } else if (btnp(2)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+            if (v >= LB_ALPHA_COUNT) { v = min_v; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(560, 20);
+        } else if (btnp(3)) {
+            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+            g_lb_ch[g_lb_cur] = v;
+            voice(0, 6); beep(420, 20);
+        } else if (g_lb_t > 8 && (btnp(4) || btnp(6))) {
+            if (lb_available() != 0 && lb_status() != 1) {
+                let ok: i64 = lb_ui_submit_now();
+                if (ok != 0) {
+                    g_lb_run_open = false;
+                    g_lb_sub_wait = true;
+                    g_lb_sent = true;
+                    g_lb_failed = false;
+                    voice(1, 10);
+                    tone(520, 1040, 110);
+                } else {
+                    voice(0, 8);
+                    tone(240, 160, 70);
+                }
+            }
+        }
+    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+        lb_ui_fetch();
+        voice(1, 6);
+        beep(600, 25);
+    }
+    return true;
+}
+
+// v3: every colour goes through palette_ui(), so the overlay reads in whatever 16 colours the game set. On the console
+// palette palette_ui is the identity, and the frame is the v2 frame except the selected initial (dark on light).
+fn lb_c(slot: i64) { color(palette_ui(slot)); }
+
+fn lb_ui_draw() {
+    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+    lb_c(0); rect(6, 6, 148, 132);
+    lb_c(1); rect(7, 7, 146, 14);
+    lb_c(12); rectb(6, 6, 148, 132);
+
+    lb_c(13); cursor(12, 11); text("GLOBAL TOP 10");
+    if (LB_BOARDS > 1) {
+        lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+    }
+    let st: i64 = lb_status();
+    if (lb_available() == 0) {
+        lb_c(6); cursor(116, 11); text("OFFLINE");
+    } else if (st == 1) {
+        lb_c(12); cursor(120, 11); text("SYNC..");
+    } else if (st == 3) {
+        lb_c(10); cursor(124, 11); text("ERROR");
+    } else {
+        lb_c(15); cursor(124, 11); text("LIVE");
+    }
+
+    let mut list_y: i64 = 27;
+    let mut max_rows: i64 = 9;
+    let entry: bool = lb_ui_entry();
+    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+
+    if (entry) {
+        lb_c(2); rect(11, 24, 138, 28);
+        lb_c(11); rectb(11, 24, 138, 28);
+        lb_c(14); cursor(15, 28); text("TAG:");
+        let mut ch: u8[1] = [65];
+        for (let mut i: i64 = 0; i < 6; i += 1) {
+            let cx: i64 = 36 + i * 10;
+            let active: bool = (i == g_lb_cur);
+            lb_c(active ? 14 : 1);
+            rect(cx - 1, 27, 8, 9);
+            if (active && (g_lb_t / 8) % 2 == 0) {
+                lb_c(13); rect(cx - 1, 36, 8, 1);
+            }
+            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+            ch[0] = ((code == 32) ? 46 : code) as u8;
+            lb_c(active ? 0 : ((code == 32) ? 5 : 13));
+            cursor(cx + 1, 29);
+            text(ch[..]);
+        }
+        lb_c(7); cursor(15, 41); text("PTS ");
+        lb_c(13); num(g_lb_run_score);
+        if (g_lb_failed) {
+            lb_c(10); cursor(76, 41); text("FAILED");
+            lb_c(12); cursor(106, 41); text("A:RETRY");
+        } else {
+            lb_c(12); cursor(106, 41); text("A:SEND");
+        }
+        list_y = 57;
+        max_rows = 6;
+    } else if (posted) {
+        lb_c(2); rect(11, 24, 138, 12);
+        lb_c(15); rectb(11, 24, 138, 12);
+        let mr: i64 = lb_my_rank();
+        if (st == 1) {
+            lb_c(12); cursor(42, 28); text("SUBMITTING...");
+        } else if (mr > 0) {
+            lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+        } else if (st == 3) {
+            lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
+        } else {
+            lb_c(14); cursor(48, 28); text("SUBMITTED!");
+        }
+        list_y = 41;
+        max_rows = 8;
+    }
+
+    let cnt: i64 = lb_count();
+    let my_r: i64 = lb_my_rank();
+    if (cnt <= 0) {
+        lb_c(6);
+        cursor(24, list_y + 18);
+        if (st == 1) { text("LOADING SCORES..."); }
+        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+        else { text("NO SCORES YET!"); }
+    } else {
+        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+            let ry: i64 = list_y + i * 10;
+            let rk: i64 = lb_rank(i);
+            let is_me: bool = posted && my_r > 0 && rk == my_r;
+            if (is_me) {
+                lb_c(2); rect(11, ry - 1, 138, 9);
+                lb_c(15); rectb(11, ry - 1, 138, 9);
+            }
+            lb_c(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+            cursor(14, ry); text("#"); num(rk);
+            lb_c(14);
+            lb_draw_name(i, 36, ry);
+            lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
+            cursor(94, ry); num(lb_score(i));
+        }
+    }
+
+    lb_c(1); rect(7, 125, 146, 12);
+    lb_c(6);
+    if (entry) {
+        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+    } else if (LB_BOARDS > 1) {
+        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+    } else {
+        cursor(20, 128); text("SEL:REFRESH   B:BACK");
+    }
+    light(-1);
+}
+
+fn lb_ui_draw_hint(y: i64) {
+    if (lb_available() == 0) { return; }
+    lb_c(0); rect(24, y, 112, 9);
+    lb_c(15); rectb(24, y, 112, 9);
+    lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+}
+// --- end import: scoreboard.ember ---
+
+// ---- Global Scoreboard (the overlay is scoreboard.ember, v3: it follows the cart's own palette). Board "main": the sum of the
+// best marks of all chambers (at most 1000 each); it is sent only when a chamber's best mark rises, never from play state. ----
+const LB_SAV_TAG0: i64 = 58;
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+// ---- the cart's own palette: the console's blue-grey ramp and fire ramp, but only lava, fire and hot copper are lights ----
+fn load_palette() {
+    palette(r"""
+        0b0e14:VOID    151b27:NIGHT   212a3a:DUSK    323e53:SLATE
+        4b5a70:STEEL   71819a:FOG     a5b2c4:MIST    dde5ee:FROST
+        3e1316:CINDER  8e1d19*1:EMBER d4401c*3:FLAME f47b1b*4:BLAZE
+        ffb53d:AMBER   ffe38b:GLOW    fff8e7:SPARK   3fa6e8:TIDE
+    """);
+}
+
+fn board_chamber_done() {
+    if (lb_available() == 0) { return; }
+    lb_ui_run_begin();
+    lb_ui_run_end(total_mark(), 0);
+}
+
+fn first_unsolved() -> i64 {
+    let st: i64[] = g_stars[..];
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+        if (st[i] == 0 && i < g_unlocked) { return i; }
+    }
+    return NUM_LEVELS - 1;
+}
+
+// ---- Save persistence ----
+// 0 magic, 1 highest open chamber, 2..23 stars, 24..45 best marks, 46 stars of the old 30-chamber game, 47 flags, 58..63 board tag
 fn load_progress() {
     let st: i64[] = g_stars[..];
-    if (load(0) == SAVE_MAGIC) {
+    let mk: i64[] = g_marks[..];
+    for (let mut i: i64 = 0; i < 24; i += 1) { mk[i] = 0; }
+    g_old_stars = 0;
+    let magic: i64 = load(0);
+    if (magic == SAVE_MAGIC) {
         g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
             st[i] = iclamp(load(2 + i), 0, 3);
+            mk[i] = iclamp(load(24 + i), 0, 1000);
         }
-        // chambers added after a save was written: a cleared chamber always unlocks the next one
-        for (let mut i: i64 = 0; i < NUM_LEVELS - 1; i += 1) {
-            if (st[i] > 0 && g_unlocked < i + 2) { g_unlocked = i + 2; }
+        g_old_stars = iclamp(load(46), 0, 90);
+        // two unsolved chambers are always open
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 3) { g_unlocked = iclamp(i + 3, 1, NUM_LEVELS); }
         }
     } else {
-        g_unlocked = 1;
-        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
-            st[i] = 0;
+        g_unlocked = 2;
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) { st[i] = 0; }
+        if (magic == OLD_MAGIC) {
+            // the old game: its stars are added up and kept on the title; whoever had opened chamber 11 or 21 starts with act 2 or 3 open
+            let mut sum: i64 = 0;
+            for (let mut i: i64 = 2; i < 32; i += 1) { sum += iclamp(load(i), 0, 3); }
+            g_old_stars = sum;
+            let old_open: i64 = iclamp(load(1), 1, 30);
+            if (old_open >= 11) { g_unlocked = 7; }
+            if (old_open >= 21) { g_unlocked = 13; }
+            g_note_t = 1;
+            save_progress();
         }
     }
 }
 
 fn save_progress() {
     let st: i64[] = g_stars[..];
+    let mk: i64[] = g_marks[..];
     save(0, SAVE_MAGIC);
     save(1, g_unlocked);
     for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
         save(2 + i, st[i]);
+        save(24 + i, mk[i]);
     }
+    save(46, g_old_stars);
 }
 
 fn total_stars() -> i64 {
@@ -4613,6 +5540,10 @@ fn update_cursor_input() {
 
 // ---- Title Screen with Live Fluid-Reaction Diorama ----
 fn tick_title() {
+    if (btnp(SELECT) && lb_available() != 0 && g_note_t == 0) {
+        lb_ui_open_browse(0);
+        return;
+    }
     if (btnp(UP)) {
         g_title_sel = (g_title_sel + 2) % 3;
         sfx_cursor();
@@ -4620,8 +5551,12 @@ fn tick_title() {
         g_title_sel = (g_title_sel + 1) % 3;
         sfx_cursor();
     } else if (btnp(BTN_A) || btnp(START)) {
+        if (g_note_t > 0) {
+            g_note_t = 0;
+            return;
+        }
         if (g_title_sel == 0) {
-            start_puzzle(g_unlocked - 1);
+            start_puzzle(first_unsolved());
             return;
         } else if (g_title_sel == 1) {
             g_sel_lv = g_unlocked - 1;
@@ -4666,7 +5601,7 @@ fn tick_title() {
         cursor(46, ry);
         if (i == 0) {
             text("PLAY LV ");
-            num(g_unlocked);
+            num(first_unsolved() + 1);
         } else if (i == 1) {
             text("LEVEL SELECT");
         } else {
@@ -4687,6 +5622,29 @@ fn tick_title() {
         cursor(40, 87);
         num(NUM_LEVELS);
         text(" PUZZLES + SANDBOX");
+    }
+    if (g_old_stars > 0) {
+        // the old brass plate: stars of the 30-chamber game, kept
+        color(STEEL);
+        rect(4, 130, 60, 10);
+        color(AMBER);
+        rectb(4, 130, 60, 10);
+        color(FROST);
+        cursor(8, 132);
+        text("OLD STARS ");
+        num(g_old_stars);
+    }
+    lb_ui_draw_hint(112);
+    if (g_note_t > 0) {
+        draw_panel(10, 36, 140, 66, AMBER, STEEL);
+        center_text("THE WORKS WERE REBUILT", 42, GLOW, VOID);
+        center_text("21 NEW CHAMBERS", 56, FROST, -1);
+        color(FROST);
+        cursor(22, 68);
+        text("YOUR ");
+        num(g_old_stars);
+        text(" OLD STARS ARE KEPT");
+        center_text("PRESS A", 88, SPARK, -1);
     }
 }
 
@@ -4791,10 +5749,10 @@ fn tick_pause_menu() {
         render_world(true, true);
         return;
     } else if (btnp(UP)) {
-        g_pause_sel = (g_pause_sel + 3) % 4;
+        g_pause_sel = (g_pause_sel + 4) % 5;
         sfx_cursor();
     } else if (btnp(DOWN)) {
-        g_pause_sel = (g_pause_sel + 1) % 4;
+        g_pause_sel = (g_pause_sel + 1) % 5;
         sfx_cursor();
     } else if (btnp(BTN_A)) {
         g_paused = false;
@@ -4805,13 +5763,24 @@ fn tick_pause_menu() {
             render_world(true, true);
             return;
         } else if (g_pause_sel == 1) {
+            // HINT: the first line is a question, the second one the principle
+            if (g_mode != MODE_SANDBOX) {
+                if (g_hint_n < 2) { g_hint_n += 1; }
+                g_toast_kind = g_hint_n == 1 ? 6 : 7;
+                g_toast_t = 300;
+            }
+            disarm_inputs();
+            sfx_cursor();
+            render_world(true, true);
+            return;
+        } else if (g_pause_sel == 2) {
             if (g_mode == MODE_SANDBOX) { build_sandbox(); }
             else { level_load(g_lv); }
             disarm_inputs();
             sfx_reset();
             render_world(true, true);
             return;
-        } else if (g_pause_sel == 2) {
+        } else if (g_pause_sel == 3) {
             if (g_mode == MODE_SANDBOX) {
                 g_sel_lv = g_unlocked - 1;
                 g_mode = MODE_SELECT;
@@ -4828,11 +5797,11 @@ fn tick_pause_menu() {
     }
 
     render_world(false, true);
-    draw_panel(34, 38, 92, 74, STEEL, AMBER);
-    center_text("PAUSED", 44, GLOW, VOID);
+    draw_panel(34, 32, 92, 86, STEEL, AMBER);
+    center_text("PAUSED", 38, GLOW, VOID);
 
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        let ry: i64 = 57 + i * 11;
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let ry: i64 = 51 + i * 11;
         let sel: bool = g_pause_sel == i;
         if (sel) {
             color(DUSK);
@@ -4844,8 +5813,9 @@ fn tick_pause_menu() {
         color(sel ? SPARK : FROST);
         cursor(49, ry);
         if (i == 0) { text("RESUME"); }
-        else if (i == 1) { text("RESET LEVEL"); }
-        else if (i == 2) {
+        else if (i == 1) { text("HINT"); }
+        else if (i == 2) { text("RESET LEVEL"); }
+        else if (i == 3) {
             if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
             else { text("SANDBOX LAB"); }
         }
@@ -4870,13 +5840,19 @@ fn emit_goal_celebration() {
 fn complete_current_level() {
     let stars: i64 = calc_stars();
     g_last_stars = stars;
+    let mark: i64 = calc_mark();
+    g_last_mark = mark;
     if (stars > g_stars[g_lv]) {
         g_stars[g_lv] = stars;
     }
-    if (g_lv + 2 > g_unlocked && g_lv + 1 < NUM_LEVELS) {
-        g_unlocked = g_lv + 2;
+    let improved: bool = mark > g_marks[g_lv];
+    if (improved) { g_marks[g_lv] = mark; }
+    if (g_lv + 3 > g_unlocked) {
+        g_unlocked = iclamp(g_lv + 3, 1, NUM_LEVELS);
     }
     save_progress();
+    // the global scoreboard takes the sum of the best marks, and only when a best mark rose
+    if (improved) { board_chamber_done(); }
 
     if (g_lv == NUM_LEVELS - 1) {
         g_mode = MODE_ALL_DONE;
@@ -4887,6 +5863,11 @@ fn complete_current_level() {
         g_mode_t = 0;
         sfx_win();
     }
+}
+
+fn note_move() {
+    g_moves += 1;
+    if (g_t0 < 0) { g_t0 = g_lv_t; }
 }
 
 // ---- Puzzle Gameplay & Sandbox Gameplay ----
@@ -4922,6 +5903,8 @@ fn tick_play() {
         if (g_sel_t > 0 && g_sel_t < 24 && g_win_delay == 0 && g_mode != MODE_SANDBOX) {
             if (undo_pop()) {
                 g_toast_kind = 4;
+                g_took_back = true;
+                if (g_moves > 0) { g_moves -= 1; }
             } else {
                 g_toast_kind = 5;
             }
@@ -4952,21 +5935,21 @@ fn tick_play() {
             // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
             if (g_arm_a && g_pend_a && g_hover_gate >= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push(); g_acted = true;
+                undo_push(); g_acted = true; note_move();
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; }
+                if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; note_move(); }
                 tool_dig(g_cx, g_cy);
             }
             // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
             if (g_arm_b && g_pend_b && g_hover_gate >= 0 && g_clay <= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push(); g_acted = true;
+                undo_push(); g_acted = true; note_move();
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_b && btn(BTN_B)) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_clay(g_cx, g_cy)) { undo_push(); g_acted = true; }
+                if (tool_would_clay(g_cx, g_cy)) { undo_push(); g_acted = true; note_move(); }
                 tool_clay(g_cx, g_cy);
             }
             g_pend_a = false;
@@ -5005,6 +5988,10 @@ fn tick_win(grand_finale: bool) {
             enter_title();
             return;
         } else if (btnp(SELECT)) {
+            if (lb_available() != 0 && g_lb_run_open) {
+                lb_ui_open_run();
+                return;
+            }
             start_puzzle(g_lv);
             return;
         }
@@ -5038,18 +6025,24 @@ fn tick_win(grand_finale: bool) {
     text("TIME:");
     num(secs);
     text("S");
-    if (g_clay_max > 16) {
-        color(AMBER);
-        cursor(82, 81);
-        text("CLAY:");
-        num(g_clay_used);
-    }
+    color(AMBER);
+    cursor(82, 81);
+    text("MARK:");
+    num(g_last_mark);
+    color(FOG);
+    cursor(34, 90);
+    text("MOVES ");
+    num(g_moves);
+    text("/");
+    num(lv_par_moves(g_lv));
+    if (g_took_back) { text(" TAKEN BACK"); }
 
     if (g_mode_t > 20 && ((g_mode_t / 18) & 1) == 0) {
         if (grand_finale) {
             center_text("A:SANDBOX   B:TITLE", 99, SPARK, -1);
         } else {
             center_text("PRESS A NEXT LEVEL", 99, SPARK, -1);
+            if (lb_available() != 0 && g_lb_run_open) { lb_ui_draw_hint(108); }
         }
     }
 }
@@ -5057,6 +6050,7 @@ fn tick_win(grand_finale: bool) {
 // ---- Ember Pocket Lifecycle Entrypoints ----
 @entry
 fn boot() -> i64 {
+    load_palette();
     load_sprites();
     load_progress();
     enter_title();
@@ -5065,6 +6059,7 @@ fn boot() -> i64 {
 
 @on_reload
 fn reloaded() {
+    load_palette();
     load_sprites();
     g_terrain_dirty = 1;
     g_terrain_now = 1;
@@ -5073,6 +6068,11 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
     g_tick += 1;
     g_mode_t += 1;
     sfx_tick();
@@ -5089,4 +6089,5 @@ fn tick() {
     } else {
         tick_win(true);
     }
+    if (g_lb_open) { lb_ui_draw(); }
 }

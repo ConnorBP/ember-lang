@@ -60,6 +60,12 @@ fn lv_reset_base(clay_budget: i64) {
     g_lv_t = 0;
     g_win_delay = 0;
     g_hold = 60;
+    g_moves = 0;
+    g_t0 = -1;
+    g_took_back = false;
+    g_hint_n = 0;
+    g_idle_t = 0;
+    gauges_reset();
     g_hover_gate = -1;
     g_terrain_dirty = 1;
     g_terrain_now = 1;

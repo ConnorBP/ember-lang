@@ -508,6 +508,7 @@ fn render_world(show_cursor: bool, show_hud: bool) {
         for (let mut y: i64 = 1; y < GH - 1; y += 1) { draw_gas_row(g, w_g_a, w_g_s, w_g_rg, w_r_p, xmin[y], xmax[y], y); }
     }
     draw_trembling(g);
+    if (g_mode == MODE_PLAY) { draw_gauges(); }
 
     draw_fixtures();
     draw_particles();
@@ -516,5 +517,6 @@ fn render_world(show_cursor: bool, show_hud: bool) {
     if (show_hud) {
         draw_hud();
         draw_toast_banner();
+        if (g_mode == MODE_PLAY) { draw_signs(); draw_info_bar(); }
     }
 }

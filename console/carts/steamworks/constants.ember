@@ -80,7 +80,8 @@ const MAX_GATES: i64 = 6;
 const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const MAX_SPANS: i64 = 1024;
-const SAVE_MAGIC: i64 = 1398036274;
+const SAVE_MAGIC: i64 = 1398036275;
+const OLD_MAGIC: i64 = 1398036273;      // the 30-chamber game: its stars are kept as one number
 
 // ---- sprite slots ----
 const S_STAR_ON: i64 = 0;
@@ -327,6 +328,15 @@ global g_title_sel: i64 = 0;
 global g_sel_lv: i64 = 0;
 global g_sb_brush: i64 = 0;              // 0=WATER 1=LAVA 2=OIL 3=STEAM 4=DIRT 5=STONE 6=ERASE
 global g_toast_t: i64 = 0;
+global g_moves: i64 = 0;                 // valve presses, digs that removed something and lumps of clay since the chamber began (take back removes one)
+global g_t0: i64 = -1;                   // tick of the first action: the mark's clock starts there, thinking is free
+global g_took_back: bool = false;        // a take back was used in this run: no third star
+global g_hint_n: i64 = 0;                // hints shown for this chamber (0..2)
+global g_idle_t: i64 = 0;                // ticks for which nothing has moved
+global g_marks: i64[24] = [0; 24];       // best mark per chamber
+global g_old_stars: i64 = 0;             // stars of the old 30-chamber game
+global g_note_t: i64 = 0;                // the one-time 'the works were rebuilt' note
+global g_last_mark: i64 = 0;
 global g_toast_kind: i64 = 0;            // 0=level banner 1=valve 2=reset 3=no clay 4=sandbox brush
 global g_arm_a: bool = false;            // button-release latch for BTN_A
 global g_arm_b: bool = false;            // button-release latch for BTN_B

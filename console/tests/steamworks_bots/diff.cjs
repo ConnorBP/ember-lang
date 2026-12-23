@@ -46,8 +46,8 @@ ${scenesCode}
 global sw_i: i64 = 0;
 fn sw_drive() {
     let W_g: u8[] = g_grid[..]; let W_a: i64[] = g_a[..]; let W_s: i64[] = g_s[..]; let W_rg: i64[] = g_rg[..]; let W_bd: i64[] = g_bd[..];
-    let op: i64 = load(60);
-    let arg: i64 = load(61);
+    let op: i64 = load(50);
+    let arg: i64 = load(51);
     if (op == 1) { sw_scene(arg); }
     if (op == 2) { level_load(arg); }
     if (op == 3) { for (let mut k: i64 = 0; k < arg; k += 1) { sim_step_a(W_g, W_a, W_s, W_rg, W_bd); sim_step_b(W_g, W_a, W_s, W_rg, W_bd); tracen(sim_hash()); } }
@@ -121,7 +121,7 @@ function cartSource(items) {
   if (canC) console.log('compile status', lastSt, M2.UTF8ToString(M2._ec_backend_reason()));
   const be = canC ? M2._ec_stat(16) : 0;
   const slots = M2._ec_saves() >> 2;
-  const tick = (op, arg) => { M2.HEAP32[slots + 60] = op; M2.HEAP32[slots + 61] = arg; M2._ec_log_clear(); const r = M2._ec_tick(0); if (r !== 0) throw new Error('tick rc ' + r + ' ' + M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len())); const t = M2.UTF8ToString(M2._ec_log_ptr(), M2._ec_log_len()); M2._ec_log_clear(); return t.split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); };
+  const tick = (op, arg) => { M2.HEAP32[slots + 50] = op; M2.HEAP32[slots + 51] = arg; M2._ec_log_clear(); const r = M2._ec_tick(0); if (r !== 0) throw new Error('tick rc ' + r + ' ' + M2.UTF8ToString(M2._ec_diag_ptr(), M2._ec_diag_len())); const t = M2.UTF8ToString(M2._ec_log_ptr(), M2._ec_log_len()); M2._ec_log_clear(); return t.split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); };
   let fails = 0;
   console.log('back end', be === 3 ? 'compiled' : 'interpreter', 'cases', cases.length);
   for (const c of cases) {

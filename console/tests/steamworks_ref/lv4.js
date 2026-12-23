@@ -2,7 +2,7 @@
 const { M } = require('./sim.js'); const { hearth, boiler, pan } = require('./parts.js');
 const { WATER: W, LAVA: L, OIL: O, DIRT: D, CLAY: C, COPPER: CU, GRATE: G, BRICK: X, GA, GB, GC, STONE: S, OBS, TURB } = M;
 module.exports = [
-{ id: 'goes_up', name: 'WHAT GOES UP', actName: 'THE COLD SIDE', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
+{ id: 'goes_up', hint1: 'WHAT HAPPENS WHEN THE FIRE IS OUT?', hint2: 'COLD STEAM TAKES NO ROOM', name: 'WHAT GOES UP', actName: 'THE COLD SIDE', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {
     m.air(14, 20, 14, 8).fill(14, 21, 14, 7, W).fill(28, 26, 6, 2, W).air(34, 14, 2, 14).fill(34, 21, 2, 7, W); // boiler and riser
     pan(m, 14, 13, 28, 10); m.fill(10, 29, 17, 1, O);                                                   // one row of oil under the copper floor
@@ -11,7 +11,7 @@ module.exports = [
     m.air(31, 8, 8, 6).air(34, 14, 2, 1).gate0(34, 16, 2, 2, GA, 1).fill(31, 7, 8, 1, G);            // the high tank, filled from below through valve A
     m.goal('W', 31, 8, 8, 6, 18).hold(90); },
   act: {}, solution: ['B', 'g0', 'A'], tries: { watch: ['B'], shutFirst: ['A', 'B'] } },
-{ id: 'still', name: 'THE STILL', digs: 0, clay: 2, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 5,
+{ id: 'still', hint1: 'WHERE DOES STEAM TURN TO WATER?', hint2: 'THE TANK SINKS. WHO RUNS DRY FIRST?', name: 'THE STILL', digs: 0, clay: 2, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 5,
   build(m) {
     m.air(8, 17, 10, 8).fill(8, 25, 10, 1, S); hearth(m, 3, 10, 24, 19, 4, 1, 5, GB, 9);                // the pot, dry at the start
     m.air(8, 14, 38, 3).fill(20, 17, 12, 1, G);                                                       // low gallery over an open grate
@@ -21,7 +21,7 @@ module.exports = [
     m.gate0(16, 9, 2, 2, GC, 0).air(14, 9, 2, 5);                                                      // valve C at the bottom: to the pot
     m.goal('W', 36, 17, 10, 6, 26); },
   act: { road: ['clay', 39, 7], gallery: ['clay', 25, 16] }, solution: ['road', 'A', 40, 'C', 60, 'B'], tries: { potFirst: ['road', 'C', 60, 'A', 'B'], noCold: ['C', 'B'], all: ['road', 'C', 'A', 'B'], hole: ['A', 40, 'C', 60, 'B'], bridge: ['gallery', 'A', 40, 'C', 60, 'B'] } },
-{ id: 'long_straw', mirror: true, name: 'THE LONG STRAW', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 3,
+{ id: 'long_straw', hint1: 'WHAT ELSE IS IN THE ROOM BUT STEAM?', hint2: 'STEAM CAN VANISH. AIR CANNOT.', mirror: true, name: 'THE LONG STRAW', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 3,
   build(m) {
     m.air(12, 9, 20, 3).air(12, 12, 6, 6).fill(12, 14, 6, 4, W).air(20, 12, 12, 7);                     // pot (left) and basin (right) under one roof
     hearth(m, 7, 8, 17, 14, 4, 1, 4, GB, 6);
@@ -30,7 +30,7 @@ module.exports = [
     m.air(32, 12, 4, 2).air(34, 12, 2, 18).fill(34, 17, 2, 13, W).fill(36, 28, 1, 2, W).air(37, 12, 14, 18).fill(37, 17, 14, 13, W).fill(37, 11, 14, 1, G); // straw and well
     m.goal('W', 20, 12, 12, 7, 40); },
   act: {}, solution: ['B', 230, 'A', 'C'], tries: { closed: ['A', 'B', 230, 'C'], open: ['B', 230, 'C'], coldFirst: ['C', 'B', 230, 'A'] } },
-{ id: 'savery', name: 'PULL, THEN PUSH', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
+{ id: 'savery', hint1: 'HOW FAR UP CAN YOU SUCK WATER?', hint2: 'COLD STEAM PULLS, HOT STEAM PUSHES', name: 'PULL, THEN PUSH', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
   build(m) {
     m.steam(18, 16, 12, 8, 64);                                                                        // the vessel, full of steam
     m.fill(18, 15, 12, 1, CU).air(16, 13, 14, 2).gate0(16, 15, 1, 1, GA, 0).fill(16, 16, 1, 1, G);      // cold plate; its drain is valve A too

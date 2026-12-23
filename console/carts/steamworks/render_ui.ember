@@ -329,7 +329,7 @@ fn draw_toast_banner() {
         } else {
             color(FROST);
             cursor(16, y + 3);
-            draw_level_hint(g_lv);
+            draw_level_goal(g_lv);
         }
     } else if (g_toast_kind == 1) {
         center_text("SLUICE VALVE TOGGLED", y + 3, FROST, -1);
@@ -341,6 +341,14 @@ fn draw_toast_banner() {
         center_text("ONE ACTION BACK", y + 3, AMBER, -1);
     } else if (g_toast_kind == 5) {
         center_text("NOTHING TO TAKE BACK", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 6) {
+        color(SPARK);
+        cursor(12, y + 3);
+        draw_level_hint1(g_lv);
+    } else if (g_toast_kind == 7) {
+        color(GLOW);
+        cursor(12, y + 3);
+        draw_level_hint2(g_lv);
     }
 }
 

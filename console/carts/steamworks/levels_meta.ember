@@ -1,16 +1,40 @@
 // ============================================================================
-// levels_meta.ember - star rating (the chambers, titles and hints are in levels_gen.ember)
+// levels_meta.ember - stars and marks (par values are generated in levels_gen.ember from each chamber's solution)
+//   1 star: solved. 2 stars: within the par number of moves. 3 stars: within par, clean (at most the solution's own lost cells + 2)
+//   and without a take back. The mark (for the board): 1000 - 50 per move over par - 5 per lost cell over the clean limit - 3 per second
+//   over the par time (the clock starts with the first action), never below 100 for a solved chamber.
 // ============================================================================
 
-// 3-star mastery combines time par + sparing Clay Plug usage (the thresholds are placeholders until the designer sets them)
+fn lost_cells() -> i64 {
+    return g_lost_w + g_lost_l + g_lost_o;
+}
+
 fn calc_stars() -> i64 {
-    let par3: i64 = 1500 + g_lv * 90;
-    let par2: i64 = 3000 + g_lv * 150;
-    let budget: i64 = g_clay_max - 16;
-    let clay_ok3: bool = budget <= 0 || g_clay_used <= (budget * 3) / 4;
-    let clay_ok2: bool = budget <= 0 || g_clay_used <= budget;
+    let par: i64 = lv_par_moves(g_lv);
     let mut stars: i64 = 1;
-    if (g_lv_t <= par2 && clay_ok2) { stars = 2; }
-    if (g_lv_t <= par3 && clay_ok3) { stars = 3; }
+    if (g_moves <= par) {
+        stars = 2;
+        if (lost_cells() <= lv_clean_lost(g_lv) && !g_took_back) { stars = 3; }
+    }
     return stars;
+}
+
+fn calc_mark() -> i64 {
+    let mut mark: i64 = 1000;
+    let par: i64 = lv_par_moves(g_lv);
+    if (g_moves > par) { mark -= 50 * (g_moves - par); }
+    let over_lost: i64 = lost_cells() - lv_clean_lost(g_lv);
+    if (over_lost > 0) { mark -= 5 * over_lost; }
+    let t: i64 = g_t0 < 0 ? 0 : g_lv_t - g_t0;
+    let over_t: i64 = t - lv_par_ticks(g_lv);
+    if (over_t > 0) { mark -= (3 * over_t) / 60; }
+    if (mark < 100) { mark = 100; }
+    return mark;
+}
+
+fn total_mark() -> i64 {
+    let mk: i64[] = g_marks[..];
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) { s += mk[i]; }
+    return s;
 }

@@ -2,7 +2,7 @@
 const { M } = require('./sim.js'); const { hearth, boiler, pan } = require('./parts.js');
 const { WATER: W, LAVA: L, OIL: O, DIRT: D, CLAY: C, COPPER: CU, GRATE: G, BRICK: X, GA, GB, GC, STONE: S, OBS, TURB } = M;
 module.exports = [
-{ id: 'one_fire', name: 'ONE FIRE', actName: 'THE GREAT ENGINE', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
+{ id: 'one_fire', hint1: 'THE LAVA CAN ONLY BE IN ONE PLACE', hint2: 'A DRY KETTLE MAKES NO STEAM', name: 'ONE FIRE', actName: 'THE GREAT ENGINE', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 2, depth: 4,
   // one helping of lava heats the upper boiler first and the lower one afterwards; the water takes the long way round
   build(m) {
     m.fill(4, 1, 4, 1, G).air(4, 2, 4, 18).fill(4, 3, 4, 4, L).gate0(4, 7, 4, 2, GB, 0).gate0(4, 20, 4, 2, GC, 0).air(4, 22, 4, 13); // the fire's way down
@@ -13,7 +13,7 @@ module.exports = [
     m.air(35, 14, 12, 1).air(37, 15, 10, 5).fill(37, 13, 10, 1, G);
     m.goal('W', 37, 15, 10, 5, 22); },
   act: {}, solution: ['B', 170, 'A', 'C'], tries: { early: ['B', 60, 'C'], noDoor: ['B', 170, 'C'], doorFirst: ['A', 'B', 170, 'C'] } },
-{ id: 'cold_forge', mirror: true, name: 'COLD FORGE', digs: 0, clay: 12, gatesUsed: ['A'], twice: 1, depth: 5,
+{ id: 'cold_forge', hint1: 'WHAT MUST THE AIR LIFT?', hint2: 'LAVA IS TWICE AS HEAVY AS WATER', mirror: true, name: 'COLD FORGE', digs: 0, clay: 12, gatesUsed: ['A'], twice: 1, depth: 5,
   build(m) {
     m.fill(2, 2, 14, 1, G).fill(2, 3, 14, 8, W).gate0(3, 11, 2, 2, GA, 0).air(3, 13, 2, 15);  // tank, valve A, down pipe
     m.air(2, 28, 13, 9);                                                                              // cellar
@@ -26,7 +26,7 @@ module.exports = [
     m.goal('W', 42, 16, 8, 5, 26); },
   act: { cellar1: ['clay', 11, 25], cellar2: ['clay', 11, 23], boiler1: ['clay', 30, 15], boiler2: ['clay', 30, 13] }, variants: [['cellar1', 'cellar2', 'boiler2', 'A']],
   solution: ['cellar1', 'cellar2', 'boiler1', 'A'], tries: { open: ['A'], moreOnBoiler: ['boiler1', 'boiler2', 'cellar1', 'A'], oneEach: ['cellar2', 'boiler1', 'A'] } },
-{ id: 'long_fuse', name: 'LONG FUSE', breather: true, digs: 0, clay: 4, gatesUsed: ['B'], twice: 1, depth: 3,
+{ id: 'long_fuse', hint1: 'WHERE DOES THE FUSE END?', hint2: 'CLAY STOPS FIRE TOO', name: 'LONG FUSE', breather: true, digs: 0, clay: 4, gatesUsed: ['B'], twice: 1, depth: 3,
   // everything is laid ready: one spark, one fuse under two kettles, and at its end the oil you must keep
   build(m) {
     m.fill(2, 16, 3, 1, G).air(2, 17, 3, 11).fill(2, 18, 1, 1, L).gate0(2, 19, 3, 2, GB, 0).fill(2, 27, 4, 1, O);   // the spark falls into a small pit
@@ -37,7 +37,7 @@ module.exports = [
     m.fill(40, 26, 10, 6, O).air(40, 25, 10, 1).fill(48, 24, 2, 1, G);
     m.goal('W', 35, 14, 8, 5, 10).goal('O', 40, 26, 10, 6, 45); },
   act: { cut: ['clay', 35, 25], early: ['clay', 19, 25] }, solution: ['cut', 'B'], tries: { spark: ['B'], cutEarly: ['early', 'B'] } },
-{ id: 'great_engine', name: 'THE GREAT ENGINE', digs: -1, clay: 4, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 6,
+{ id: 'great_engine', hint1: 'WHEN IS THE OLD CLAY TOO THIN?', hint2: 'THE WHEEL TAKES ALL ABOVE 8', name: 'THE GREAT ENGINE', digs: -1, clay: 4, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 6,
   build(m) {
     m.steam(18, 16, 12, 8, 64);                                                                        // the cylinder, full of steam
     m.fill(18, 15, 12, 1, CU).air(16, 13, 14, 2).gate0(16, 15, 1, 1, GA, 0).fill(16, 16, 1, 1, G).fill(20, 12, 4, 1, G); // cold plate; its drain is valve A too
