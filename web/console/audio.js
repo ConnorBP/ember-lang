@@ -63,10 +63,11 @@
       if (fstate !== 'off') fstate = 'idle';
       fpromise = null;
     }
-    function b64buf(str) {
-      const bin = atob(str), n = bin.length, u = new Uint8Array(n);
-      for (let i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
-      return u.buffer;
+    // a filter module of filter_modules.js ({ bytes, words }: little-endian 32-bit words) as the bytes WebAssembly wants
+    function moduleBytes(m) {
+      const v = new DataView(new ArrayBuffer(m.words.length * 4));
+      for (let i = 0; i < m.words.length; i++) v.setUint32(i * 4, m.words[i], true);
+      return v.buffer.slice(0, m.bytes);
     }
     // Load the modules and make the three nodes; the first notes of a tune play dry until they are ready.
     function ensureFilters() {
@@ -97,7 +98,7 @@
           const inp = c.createGain();
           const node = new AudioWorkletNode(c, 'ember-lane', {
             numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
-            processorOptions: { rate: c.sampleRate, quality: filterQuality, modules: FM.wasm.map(b64buf), defaults: FM.defaults }
+            processorOptions: { rate: c.sampleRate, quality: filterQuality, modules: FM.wasm.map(moduleBytes), defaults: FM.defaults }
           });
           node.port.onmessage = function (ev) { if (ev.data && ev.data.trap) onLog('music filters: a filter stopped (' + ev.data.trap + '); that lane plays dry'); };
           // a processor that dies (a throw in its constructor or process) outputs silence for good: route every lane dry instead

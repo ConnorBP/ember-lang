@@ -22,7 +22,7 @@ const wsb = { AudioWorkletProcessor: class { constructor() { this.port = { postM
   WebAssembly, Math, Float32Array, BigInt, DataView, Number, Error, Object, msgs: [] };
 vm.createContext(wsb);
 vm.runInContext(FM.worklet, wsb, { filename: 'filter_worklet.js (from filter_modules.js)' });
-const modules = FM.wasm.map((b) => { const u = Buffer.from(b, 'base64'); return u.buffer.slice(u.byteOffset, u.byteOffset + u.length); });
+const modules = FM.wasm.map((m) => { const v = new DataView(new ArrayBuffer(m.words.length * 4)); m.words.forEach((w, i) => v.setUint32(i * 4, w, true)); return v.buffer.slice(0, m.bytes); });
 const NAMES = ['trig', 'note', 'type', 'cut', 'res', 'env', 'dec', 'drive', 'key'];
 const EV = (type) => [
   { at: 0, row: [type, 400, 9, 8, 200, 3, 6], note: 110, retrig: true },

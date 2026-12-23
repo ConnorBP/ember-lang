@@ -40,7 +40,7 @@ function page(opts) {
   }
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(AUDIO_JS, 'utf8'), sandbox, { filename: AUDIO_JS });
-  const loadScript = () => (o.failLoad ? Promise.reject(new Error('404')) : (sandbox.EP.FilterModules = { worklet: '//', wasm: ['AAAA', 'AAAA', 'AAAA', 'AAAA'], defaults: {} }, Promise.resolve()));
+  const loadScript = () => (o.failLoad ? Promise.reject(new Error('404')) : (sandbox.EP.FilterModules = { worklet: '//', wasm: [0, 1, 2, 3].map(() => ({ bytes: 3, words: [0] })), defaults: {} }, Promise.resolve()));
   const A = sandbox.EP.Audio.create({ onLog: (s) => logs.push(s), loadScript });
   A.unlock();
   return { env, A, logs, nodes };
