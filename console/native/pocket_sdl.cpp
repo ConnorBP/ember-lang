@@ -764,45 +764,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (draw_trace) dtr.vox += tnow() - tv0;
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
-    // Compile (or find) the GPU program of shader k; shade_prog[k] is its number, -2 when it did not compile (err says why).
-    std::string shader_log;                // the driver's message of the last program that did not compile
-    auto ensure_program = [&](int k, std::string& err) {
-            std::vector<std::string> names;
-            std::vector<int> kinds;
-            std::vector<std::string> anames;
-            for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
-            const int nu = ec_shader_info(k, 0);
-            for (int u = 0; u < nu; ++u) {
-                names.push_back(ec_shader_uniform_name(k, u));
-                kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1);
-            }
-            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
-            const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
-            shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
-            if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; shader_log = err; return; }
-            if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
-    };
-    // The shaders of a cart are compiled when the cart starts, not at its first `shade` call: on the Mali a big one takes 2 to 3 seconds, which would
-    // stand still the frame where a game begins (the title has no shader, the first picture of the game has).
-    auto precompile_shaders = [&]() {
-        const int ns = ec_shader_count();
-        if (ns <= 0) return;
-        if (int(shade_prog.size()) != ns) { shade_prog.assign(size_t(ns), -1); shade_hash.assign(size_t(ns), 0); }
-        for (int k = 0; k < ns; ++k) {
-            const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
-            if (shade_hash[size_t(k)] != h) { shade_hash[size_t(k)] = h; shade_prog[size_t(k)] = -1; }
-            std::string e;
-            if (shade_prog[size_t(k)] == -1) ensure_program(k, e);
-        }
-    };
     auto shade_gpu_frame = [&](const uint8_t* d) -> bool {
         const double tf0 = draw_trace ? tnow() : 0.0;
         glp.dg.set_force_bloom(ec_shader_count() > 0);   // the same halo test for the GPU's picture and the CPU's (see DisplayGl::set_force_bloom)
         if (shade_off || !glp.sg.ready()) { if (ec_shader_count() > 0) ec_shade_host(0); return false; }
         ec_shade_host(1);
         const int n = ec_shade_count();
-        static const bool no_precompile = std::getenv("EMBER_NO_PRECOMPILE") != nullptr;
-        if (!no_precompile) precompile_shaders();
         if (n <= 0) {
             if (shade_active) { shade_active = false; glp.dg.set_override(0, 0); model.invalidate(); }
             return false;
@@ -818,8 +785,23 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         for (int i = 0; i < n; ++i) {
             const int k = ec_shade_info(i, 0);
             if (k < 0 || k >= ns) { err = "bad shader number"; break; }
-            if (shade_prog[size_t(k)] == -1) ensure_program(k, err);
-            if (shade_prog[size_t(k)] < 0) { err = "shader did not compile" + (shader_log.empty() ? std::string() : ": " + shader_log); break; }
+            if (shade_prog[size_t(k)] == -1) {
+                std::vector<std::string> names;
+                std::vector<int> kinds;
+                std::vector<std::string> anames;
+                for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
+                const int nu = ec_shader_info(k, 0);
+                for (int u = 0; u < nu; ++u) {
+                    names.push_back(ec_shader_uniform_name(k, u));
+                    kinds.push_back(ec_shader_uniform_kind(k, u) == 0 ? 0 : 1);
+                }
+                const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
+                const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
+                shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+                if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
+                if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
+            }
+            if (shade_prog[size_t(k)] < 0) { err = "shader did not compile"; break; }
             auto& c = calls[size_t(i)];
             c.prog = shade_prog[size_t(k)];
             c.x0 = ec_shade_info(i, 1); c.y0 = ec_shade_info(i, 2); c.x1 = ec_shade_info(i, 3); c.y1 = ec_shade_info(i, 4);
