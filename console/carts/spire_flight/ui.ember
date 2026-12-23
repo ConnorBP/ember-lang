@@ -156,6 +156,24 @@ fn ui_backdrop() {
     }
 }
 
+// the title's night: stars and the two side towers of the castle on its hill (the logo takes the middle of the sky)
+fn ui_title_backdrop() {
+    light(-1);
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    color(DUSK);
+    rect(0, 112, 160, 32);
+    color(SLATE);
+    rect(0, 112, 160, 1);
+    ui_tower(10, 88, 22, 112);
+    ui_tower(128, 84, 22, 112);
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let lit: bool = ((g_t / 40 + i * 3) % 7) != 0;
+        color(lit ? GLOW : VOID);
+        rect(19 + i * 118, 98, 3, 4);
+    }
+}
+
 fn ui_num_w(n: i64) -> i64 {
     let mut d: i64 = 1;
     let mut v: i64 = n;
