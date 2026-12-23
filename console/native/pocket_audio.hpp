@@ -414,7 +414,7 @@ private:
             const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
             x = double(float((1 - tf) * sh_ + tf * sl));
             vc.vri += std::min(vc.f, 0.5 * sr_) * tb.rate_scale;
-            vc.vri -= std::floor(vc.vri / tb.size) * tb.size;
+            vc.vri = dsp::wrap_phase(vc.vri, tb.size);   // F3: no division; bit for bit the same as v - floor(v / size) * size
             if (vc.fmul != 1.0) {   // sweep: running product, no per-sample pow
                 if (double(vc.n) + 1 >= vc.sweep_end) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
                 else { vc.f *= vc.fmul; vc.pitch += vc.pstep; }

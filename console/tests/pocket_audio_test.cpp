@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 using ember::pocket::AudioScheduler;
@@ -468,6 +469,35 @@ static void alsa_hw_tests() {
     }
 }
 
+// F3: dsp::wrap_phase must return the very same double as the expression it replaced, v - floor(v / size) * size, for every position:
+// inside one turn, up to 1.5 turns (all the synth can reach), the edges, and values the synth never makes (negative, huge, infinite, NaN).
+static void wrap_phase_tests() {
+    auto bits = [](double d) { uint64_t u; std::memcpy(&u, &d, 8); return u; };
+    uint64_t seed = 88172645463325252ull;
+    auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
+    long bad = 0, n = 0;
+    for (int size : {2048, 4096, 16384}) {
+        const double s = double(size);
+        std::vector<double> v = {0.0, -0.0, 1e-300, -1e-300, 0.5, s * 0.5, s, std::nextafter(s, 0.0), std::nextafter(s, 1e9), 1.5 * s, std::nextafter(1.5 * s, 0.0),
+                                 2 * s, std::nextafter(2 * s, 0.0), std::nextafter(2 * s, 1e9), 3 * s, -1.0, -s, -1.5 * s, 1e15, -1e15, 1e300, INFINITY, -INFINITY, NAN};
+        for (int i = 0; i < 400000; ++i) {
+            const double u = double(next() >> 11) / 9007199254740992.0;   // [0, 1)
+            v.push_back(u * 1.5 * s);                                     // what the synth reaches
+            v.push_back(u * 2.2 * s - 0.1 * s);                           // past it, a little below zero
+            v.push_back(s * (1.0 + (u - 0.5) * 1e-12));                   // next to one turn
+        }
+        for (double x : v) {
+            const double want = x - std::floor(x / size) * size;
+            const double got = ember::pocket::dsp::wrap_phase(x, size);
+            ++n;
+            if (bits(want) != bits(got) && !(std::isnan(want) && std::isnan(got))) {
+                if (++bad <= 5) std::printf("wrap_phase(%.17g, %d) = %.17g, the old expression gives %.17g\n", x, size, got, want);
+            }
+        }
+    }
+    CHECK(bad == 0, "F3: dsp::wrap_phase equals v - floor(v / size) * size bit for bit (%ld positions, %ld differ)", n, bad);
+}
+
 int main() {
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
@@ -483,6 +513,7 @@ int main() {
         CHECK(ok, "tick_offset exact at %d", sr);
     }
     alsa_hw_tests();
+    wrap_phase_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);
