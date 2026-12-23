@@ -27,20 +27,34 @@
     const grab = () => { const px = new Uint8Array(wpx * hpx * 4); R.gl.bindFramebuffer(R.gl.FRAMEBUFFER, null); R.gl.readPixels(0, 0, wpx, hpx, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px); return px; };
     const diffw = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
     for (const name of ['cl_day_v40_full', 'cl_night_v40_full']) {
-      const src = await (await fetch('/gen/' + name + '.ember')).text();
+      // the bench driver walks a circle for ever; here it stops after 300 play ticks and the clock stands still, so that the CPU and the GPU run end at the same view
+      const rsp = await fetch('/gen/' + name + '.ember');
+      if (!rsp.ok) { say('INFO ' + name + ': no bench cart served (node missing): skipped'); continue; }
+      let src = await rsp.text();
+      const walk = 'bn_play += 1;';
+      ok(src.split(walk).length === 2, name + ': the bench driver has its walk');
+      src = src.replace(walk, 'if (bn_play < 300) { bn_play += 1; } g_time = ' + (name.indexOf('night') >= 0 ? 31000 : 9000) + ';');   // and the clock stands still
+      const FORCE = 'global gl_force: i64 = 0;';   // the cart draws its own picture on the CPU unless the core says there is a chip; this makes it run the shader
+      ok(src.indexOf(FORCE) >= 0, name + ': the cart has gl_force');
       const run = async (host) => {
         const M = await createEmberConsole();
-        const bytes = new TextEncoder().encode(src), p = M._ec_src_buffer(bytes.length);
+        const bytes = new TextEncoder().encode(host ? src : src.replace(FORCE, 'global gl_force: i64 = 1;')), p = M._ec_src_buffer(bytes.length);
         M.HEAPU8.set(bytes, p);
         M._ec_shade_host(host);
         const rc = M._ec_load(bytes.length, 1);
         if (rc < 0) { say('FAIL load ' + name + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())); return null; }
-        for (let t = 0; t < 900; t++) M._ec_tick(0);
+        const st = host ? EPS.newState() : null;
+        for (let t = 0; t < 900; t++) {
+          M._ec_tick(0);
+          if (host) {                                       // the cart sees gpu() == 2 until the world is on the GPU: the host must keep sending it, as a page does
+            const calls = EPS.frame(M, pipe, st), fp = M._ec_framebuffer();
+            pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: st.vox, away: st.away });
+          }
+        }
         return M;
       };
       say('INFO ' + name + ': loading');
       const Mc = await run(0), Mg = await run(1);
-      say('INFO ' + name + ': ran');
       if (!Mc || !Mg) continue;
       const fbOf = (M) => { const fp = M._ec_framebuffer(); return M.HEAPU8.slice(fp, fp + 23040); };
       const cpu = fbOf(Mc);
@@ -53,11 +67,14 @@
         const lp = Mg._ec_light_plane();
         pipe.render({ fb: fbOf(Mg), lp: Mg.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
         if (Mg._ec_vox_info(8) === 1 && k >= 2) break;
+        Mg._ec_tick(0);
       }
       r = pipe.readBack();
       let n = 0; for (let i = 0; i < 23040; i++) if (r.idx[i] !== cpu[i] && cpu[i] < 16) n++;
       let holes = 0; for (let i = 0; i < 23040; i++) if (cpu[i] >= 16) holes++;
+      if (location.search.indexOf('dump') >= 0) { say('DUMP_CPU ' + name + ' ' + btoa(String.fromCharCode.apply(null, cpu))); say('DUMP_GPU ' + name + ' ' + btoa(String.fromCharCode.apply(null, r.idx))); }
       const cols = new Set(r.idx);
+      say('INFO ' + name + ': cpu colours ' + new Set(cpu).size + ', gpu colour counts ' + [...cols].map((c) => c + ':' + r.idx.filter((v) => v === c).length).join(' ') + '; first row cpu ' + Array.from(cpu.slice(0, 8)).join(',') + ' gpu ' + Array.from(r.idx.slice(0, 8)).join(',') + '; middle cpu ' + Array.from(cpu.slice(72 * 160 + 80, 72 * 160 + 88)).join(',') + ' gpu ' + Array.from(r.idx.slice(72 * 160 + 80, 72 * 160 + 88)).join(','));
       say('CAIRN_WEB ' + name + ': gpu vs cpu picture ' + n + ' of 23040 pixels differ (cpu shader holes ' + holes + ', colours ' + cols.size + ', ready ' + Mg._ec_vox_info(8) + ')');
       ok(Mg._ec_vox_info(8) === 1, name + ': a copy of the world became complete');
       ok(cols.size >= 6, name + ': the picture shows land (' + cols.size + ' colours)');
