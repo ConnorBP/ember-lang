@@ -23,6 +23,7 @@
       const dbg = R.gl.getExtension('WEBGL_debug_renderer_info');
       say('INFO renderer=' + (dbg ? R.gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '?'));
       R.resize && R.resize(3, 1);
+      if (q.get('fuse') === '0') R.setFuse && R.setFuse(false);   // the separate passes, for the comparison
       const px = new Uint8Array(4);
       for (const url of carts) {
         const M = await createEmberConsole();

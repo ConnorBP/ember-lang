@@ -31,7 +31,7 @@ trap cleanup EXIT
 sleep 1
 LIST="../tests/shaders/plasma.ember,../tests/shaders/water.ember,../tests/shaders/warp.ember,../carts/hello.ember"
 if [ "$CARTS" != "-" ]; then LIST="../../bench/cl_day_v40_full.ember,../../bench/cl_night_v40_full.ember,$LIST"; fi
-URL="http://127.0.0.1:$PORT/console/tests/web_shader_bench_page.html?post=1&frames=$FRAMES&warm=${WARM:-900}&carts=$LIST"
+URL="http://127.0.0.1:$PORT/console/tests/web_shader_bench_page.html?post=1&${EXTRA:-}&frames=$FRAMES&warm=${WARM:-900}&fuse=${FUSE:-1}&carts=$LIST"
 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" "$URL" >/dev/null 2>&1 &
 CH=$!
 for i in $(seq 1 600); do [ -s "$T/result.txt" ] && break; sleep 1; done
