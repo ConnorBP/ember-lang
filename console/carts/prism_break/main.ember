@@ -535,7 +535,7 @@ fn cue_victory() {
 lead   0.2.4.7.9...b...|e...----e...----
 bass   r...f...o...f...|r...f...o...----
 arp    2...----2...----|3...----3...----
-drums  5.4.2.4.5.1.2.62|7...----5.2.7...
+drums  5.4.2.4.5.1.2.62|7.......5.2.7...
 chords 04
     """, 0);
 }
@@ -1468,7 +1468,9 @@ fn update_balls() {
                     sfx_paddle();
                 } else {
                     let spd: i64 = ball_target_speed();
-                    let nvx: i64 = (rel * spd * 78) / max_i64(1, pad_half * 100);
+                    let mut nvx: i64 = (rel * spd * 78) / max_i64(1, pad_half * 100);
+                    // a ball caught dead centre would bounce straight up and down for ever: lean it to the nearer side, as a launch does
+                    if (nvx == 0) { nvx = (g_pad_x < 80 * FP) ? 70 : -70; }
                     g_balls[i].vx = nvx;
                     g_balls[i].vy = -spd;
                     normalize_ball(i);

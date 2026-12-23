@@ -170,4 +170,67 @@ function scoreboardSpec(cfg) {
   };
 }
 
-module.exports = { scoreboardSpec, BTN };
+
+// ---- a game session: the cart with state fields, ticks with buttons and sticks, saves, the music -----------------------------
+// openGame(M, H, { id, fields, extra, inject, online, seed, saves: [[slot, value]...], src }) -> g
+//   g.tick(mask, axes) -> state { name: value }   g.run(n, mask, axes)   g.fb() g.slot(i) g.setSlot(i, v) g.slots()
+//   g.notes()  the number of music records the last tick queued (0 while the music is paused, muted or silent)
+//   g.audio()  the number of sound-effect records of the last tick
+function openGame(M, H, o) {
+  const src = o.src || H.readCart(o.root, o.id);
+  const ins = H.instrument(src, o.fields || {}, o.inject || '', false, o.extra || '');
+  const enc = new TextEncoder();
+  const sp = M._ec_saves() >> 2;
+  for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[sp + i] = 0;
+  for (const [i, v] of (o.saves || [])) M.HEAP32[sp + i] = v;
+  M._ec_saves_dirty();
+  M._ec_set_bootloader_mode(0);
+  M._ec_lb_reset(); M._ec_lb_clear_cart(); M._ec_lb_set_enabled(0);
+  M._ec_shade_host(0);
+  if (o.backend !== undefined && M._ec_set_backend) M._ec_set_backend(o.backend);
+  M._ec_set_limits(o.real ? 1000000 : 50000000, o.real ? 10000000 : 50000000, 256);
+  M._ec_set_seed(o.seed === undefined ? 1 : o.seed);
+  M._ec_log_clear();
+  const bytes = enc.encode(ins.text);
+  const p = M._ec_src_buffer(bytes.length);
+  M.HEAPU8.set(bytes, p);
+  const rc = M._ec_load(bytes.length, 1);
+  const diag = M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len());
+  if (rc !== 0) throw new Error('load failed rc ' + rc + ': ' + diag);
+  const errs = diag.split('\n').filter((r) => r && !r.startsWith('warn'));
+  if (errs.length) throw new Error('diag records: ' + errs.join(' | '));
+  M._ec_log_clear();
+  let n = 0;
+  const g = {
+    M, names: ins.names, ticks: 0, maxUnits: 0, other: [],
+    tick(mask, axes) {
+      const a = axes || [0, 0, 0, 0];
+      const rc2 = M._ec_tick_ex(mask || 0, a[0], a[1], a[2], a[3]);
+      if (rc2 !== 0) throw new Error('tick rc ' + rc2 + ' after ' + g.ticks + ' ticks: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      g.ticks++;
+      const u = M._ec_stat(1); if (u > g.maxUnits) g.maxUnits = u;
+      const text = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+      M._ec_log_clear();
+      const v = [];
+      for (const l of text.split('\n')) { if (!l) continue; if (/^-?\d+$/.test(l)) v.push(+l); else g.other.push(l); }
+      if (v.length !== ins.names.length) throw new Error('bad dump length ' + v.length + ' want ' + ins.names.length);
+      const s = {};
+      ins.names.forEach((k, i) => { s[k] = v[i]; });
+      s.t = g.ticks;
+      g.last = s;
+      return s;
+    },
+    run(k, mask, axes) { let s = null; for (let i = 0; i < k; i++) s = g.tick(typeof mask === 'function' ? mask(i) : (mask || 0), typeof axes === 'function' ? axes(i) : axes); return s; },
+    press(mask, gap) { const s = g.tick(mask); g.run(gap === undefined ? 1 : gap, 0); return s; },
+    fb() { const q = M._ec_framebuffer(); return M.HEAPU8.slice(q, q + 160 * 144); },
+    hash() { return M._ec_stat(3); },
+    slot(i) { return M.HEAP32[(M._ec_saves() >> 2) + i]; },
+    setSlot(i, v) { M.HEAP32[(M._ec_saves() >> 2) + i] = v; },
+    slots() { const r = []; for (let i = 0; i < 64; i++) r.push(g.slot(i)); return r; },
+    notes() { return M._ec_audio_count() - M._ec_audio_music(); },
+    audio() { return M._ec_audio_music(); },
+  };
+  return g;
+}
+
+module.exports = { scoreboardSpec, openGame, BTN };
