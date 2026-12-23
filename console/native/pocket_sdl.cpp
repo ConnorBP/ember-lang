@@ -809,6 +809,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             c.plane = ec_shade_info(i, 9) != 0; c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
             c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
             c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
+            c.fuse_ok = (ec_shader_info(k, 1) & 3) == 0 && !opt.calm && !std::getenv("EMBER_SHADER_READBACK");   // Calm reads the merged picture back before it knows the level
             c.n_arrays = std::min(ec_shader_array_count(k), int(ember::display::ShaderGl::CallDesc::kMaxArrays));
             for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
         }

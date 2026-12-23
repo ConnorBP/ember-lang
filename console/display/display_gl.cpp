@@ -312,23 +312,27 @@ void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, boo
   if (!ready_ || !idx || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = lvl != 0;
-  passes(st, idx, lvl ? lvl : idx, glows);
+  passes(st, idx, lvl ? lvl : idx, glows, lvl != 0);
 }
 
 // P0..P6 from the index and level textures; present() draws P7 from what they leave
-void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows) {
+void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook) {
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
   last_ = pl;
   drawn_ = true;
+  const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
+  cells_src_ = fused ? fused : cells_.tex;
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
   bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
-  into(cells_.fbo, cells_.w, cells_.h);                                     // P0
-  g_.UseProgram(cells_p_.id);
-  cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
-  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  if (!fused) {
+    into(cells_.fbo, cells_.w, cells_.h);                                   // P0
+    g_.UseProgram(cells_p_.id);
+    cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
+    g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  }
   if (!pl.bloom) return;
   into(A_.fbo, A_.w, A_.h);                                                 // P1
   g_.UseProgram(emit_.id);
@@ -357,7 +361,7 @@ void DisplayGl::draw_window() {
   const Prog& p = pl.bloom ? win_ : flat_;
   const bool fx = pl.u_fx > 0;
   g_.UseProgram(p.id);
-  bind(0, cells_.tex);
+  bind(0, cells_src_ ? cells_src_ : cells_.tex);
   g_.Uniform1i(p.u_cells, 0);
   if (pl.bloom) {
     bind(1, halo_.tex);

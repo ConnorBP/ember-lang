@@ -15,6 +15,7 @@
 // and assume nothing left behind by the other. All calls must be made on the thread that owns the GL context.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,12 @@ class DisplayGl : public Sink {
   // CPU): the GPU cannot tell without a read-back whether a cell glows, and the halo pass with nothing to spread is not bit for bit the plain pass.
   // Set once the cart is known (ec_shader_count() > 0); a cart without a shader keeps the exact test (glows()).
   void set_force_bloom(bool on) { force_bloom_ = on; }
+  // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
+  // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
+  // the palette of this frame are in; it returns the texture it drew the cells into (what P0 writes: the shown colour in RGB, the glow in A), or 0 when it
+  // did not, and then P0 runs. It must draw into the idx and lvl textures given to draw_gpu too (the halo passes read them) and must leave no
+  // framebuffer, program or vertex state the display relies on: the display sets its own again after the call.
+  void set_p0_hook(std::function<unsigned(unsigned lut_tex, double level)> h) { p0_hook_ = std::move(h); }
 
   // Size the composite to 160s x 144s: only a present() that has to resample the picture needs it, and makes it itself. False when it
   // cannot be made (s < 1, larger than GL_MAX_TEXTURE_SIZE, or the framebuffer is incomplete); such a present() then leaves the
@@ -118,7 +125,7 @@ class DisplayGl : public Sink {
   void cell_uniforms(const Prog& p, double level, double plane);
   void blur(const Target& src, const Target& dst, const BlurPass& b);
   void blit(unsigned tex, const float xf[4]);
-  void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows);
+  void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_window();
   void draw_border(int W, int H, int x, int y, int w, int h);
   void free_all();
@@ -131,6 +138,8 @@ class DisplayGl : public Sink {
   int n_verts_ = 0;
   Target A_, B_, C_, D_, halo_, cells_, comp_t_;
   unsigned ov_idx_ = 0, ov_lvl_ = 0;
+  std::function<unsigned(unsigned, double)> p0_hook_;
+  unsigned cells_src_ = 0;   // the texture P7 reads: the cells target, or what the hook drew
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int comp_s_ = 0;
   bool comp_ok_ = false;

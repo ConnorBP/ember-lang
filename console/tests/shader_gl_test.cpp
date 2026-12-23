@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "ember_console.hpp"
+#include "display_core.hpp"
+#include "display_gl.hpp"
 #include "shader_gl.hpp"
 
 using namespace ember::display;
@@ -125,6 +127,51 @@ struct Compared {
 };
 
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
+int g_fuse_mode = 0;          // 0 as the host draws today; 1 the fused main's text, drawn unfused (u_fuse 0); 2 the fused main's text, fused when the frame allows
+
+// The generated shader with the main of plan 7.3 D (the fused pass), made here from the packed result of today's main until the core writes it;
+// a text that has `u_fuse` already is left as it is.
+std::string fused_text(const std::string& g) {
+  if (g.find("u_fuse") != std::string::npos) return g;
+  const size_t m = g.rfind("void main() {");
+  const size_t r0 = g.find("int v = e_", m);
+  if (m == std::string::npos || r0 == std::string::npos) return g;
+  const size_t r1 = g.find('(', r0);
+  const std::string root = g.substr(r0 + 8, r1 - (r0 + 8));
+  std::string head = g.substr(0, m);
+  const size_t o = head.find("out vec4 o_col;");
+  if (o == std::string::npos) return g;
+  head.replace(o, 15,
+      "layout(location = 0) out vec4 o_col;\nlayout(location = 1) out mediump vec4 o_idx;\nlayout(location = 2) out mediump vec4 o_lvl;\n"
+      "uniform sampler2D u_fb, u_lp, u_hu, u_dz;\nuniform mediump sampler2D u_lut;\nuniform int u_fuse, u_plane, u_away;\nuniform float u_level;\n");
+  const std::string main_text =
+      "void main() {\n"
+      "  ivec2 p = ivec2(gl_FragCoord.xy);\n"
+      "  int fb = 16, hu = 0;\n"
+      "  if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }\n"
+      "  bool over = fb < 16;\n"
+      "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n"
+      "  if (!over || hu >= 16) {\n"
+      "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n"
+      "    int v = " + root + "(e_px, e_py);\n"
+      "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n"
+      "    int c = v & 15;\n"
+      "    sidx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n"
+      "    int lb = (v >> 8) & 127;\n"
+      "    slvl = lb > 0 ? float(lb - 1) : u_view.w;\n"
+      "    int dp = (v >> 16) & 32767;\n"
+      "    d16 = dp == 0 ? 65535 : dp - 1;\n"
+      "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }\n"
+      "  }\n"
+      "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n"
+      "  else { idx = sidx; lvl = slvl; }\n"
+      "  if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }\n"
+      "  o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);\n"
+      "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n"
+      "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n"
+      "}\n";
+  return head + main_text;
+}
 
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
@@ -157,7 +204,9 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
         for (int a = 0; a < ec_shader_array_count(k); ++a) anames.push_back(ec_shader_array_name(k, a));
         const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
       const double t0 = now_ms();
-      prog_of[size_t(k)] = sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
+      std::string text(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k)));
+      if (g_fuse_mode) text = fused_text(text);
+      prog_of[size_t(k)] = sg.add_program(h, text, names, kinds, err, anames);
       if (compile_ms) *compile_ms += now_ms() - t0;
       if (prog_of[size_t(k)] < 0) return false;
     }
@@ -169,12 +218,14 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
     c.vcam = ec_shade_vcam(i);
+    c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
   }
   sg.set_away(ec_away_hu(), ec_away_dist());
   const double t0 = now_ms();
   if (!sg.render(ec_framebuffer(), ec_light_plane(), disp[2] != 0, calls.data(), n, err)) return false;
+  if (g_fuse_mode) { r.gpu_ms = now_ms() - t0; return true; }   // the window is drawn from here, not the read-back
   r.gpu_idx.assign(23040, 0);
   r.gpu_lvl.assign(23040, 0);
   if (!sg.read_back(r.gpu_idx.data(), r.gpu_lvl.data())) { err = "read_back failed"; return false; }
@@ -570,6 +621,109 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
   }
 }
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// The fused pass (plan_GPU_SHADERS 7.3 D): the window's bytes with the fused pass equal those of the separate passes (shader, merge, P0), exactly.
+struct WinRt {
+  gl::Gles2* g = nullptr;
+  unsigned tex = 0, fbo = 0;
+  int w = 0, h = 0;
+  bool make(gl::Gles2& gg, int w_, int h_) {
+    g = &gg; w = w_; h = h_;
+    g->ActiveTexture(gl::TEXTURE0);
+    g->GenTextures(1, &tex);
+    g->BindTexture(gl::TEXTURE_2D, tex);
+    g->TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, (int)gl::NEAREST);
+    g->TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, (int)gl::NEAREST);
+    g->TexImage2D(gl::TEXTURE_2D, 0, (int)gl::RGBA, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
+    g->GenFramebuffers(1, &fbo);
+    g->BindFramebuffer(gl::FRAMEBUFFER, fbo);
+    g->FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+    const bool done = g->CheckFramebufferStatus(gl::FRAMEBUFFER) == gl::FRAMEBUFFER_COMPLETE;
+    g->BindFramebuffer(gl::FRAMEBUFFER, 0);
+    return done;
+  }
+  void destroy() { if (fbo) g->DeleteFramebuffers(1, &fbo); if (tex) g->DeleteTextures(1, &tex); fbo = tex = 0; }
+};
+
+void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& repo) {
+  std::string err;
+  DisplayGl dg;
+  if (!dg.init(table, err)) { ok(false, "fused: the display starts (" + err + ")"); return; }
+  if (void* f = egl.get_proc("glDrawBuffers")) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));
+  dg.set_p0_hook([&sg](unsigned lut, double level) { return sg.draw_fused(lut, level); });
+  dg.set_force_bloom(true);
+  WinRt win;
+  if (!win.make(table, 480, 432)) { ok(false, "fused: the window target"); return; }
+  struct Case { std::string file, from, to, from2, to2; };
+  const std::string sd = repo + "/console/tests/shaders/", vd = repo + "/console/tests/shaders_vox/";
+  const std::vector<Case> cases = {
+      {sd + "plasma.ember", "", "", "", ""}, {sd + "ints.ember", "", "", "", ""}, {sd + "arrays.ember", "", "", "", ""}, {sd + "water.ember", "", "", "", ""}, {sd + "warp.ember", "", "", "", ""},
+      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}};
+  int fused_cases = 0, compared = 0;
+  for (const Case& cs : cases) {
+    std::string src;
+    if (!read_file(cs.file, src)) { ok(false, "fused: read " + cs.file); continue; }
+    if (!cs.from.empty()) { bool f = false; src = repl(src, cs.from, cs.to, &f); if (!f) { ok(false, "fused: edit of " + cs.file); continue; } }
+    if (!cs.from2.empty()) { bool f = false; src = repl(src, cs.from2, cs.to2, &f); if (!f) { ok(false, "fused: second edit of " + cs.file); continue; } }
+    const std::string tag = cs.file.substr(cs.file.find_last_of('/') + 1) + (cs.from.empty() ? "" : "+hud");
+    ec_set_backend(0);
+    if (!load_src(src)) { ok(false, "fused: " + tag + " loads"); continue; }
+    ec_shade_host(1);
+    for (int t = 0; t < 8; ++t) ec_tick(0);
+    const uint8_t* disp = ec_display();
+    if (ec_shade_count() != 1) { std::printf("FUSED %s: %d shade calls in the frame, skipped\n", tag.c_str(), ec_shade_count()); continue; }
+    // each way draws the frame again from the same state; the display is fed as the host feeds it: set_override, draw with the core's picture
+    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now) -> bool {
+      g_fuse_mode = mode;
+      sg.clear_programs();
+      std::vector<int> prog_of;
+      Compared r;
+      std::string e2;
+      const long long f0 = sg.fused_frames();
+      if (!draw_gpu(sg, prog_of, r, e2, nullptr)) { std::fprintf(stderr, "fused: %s: %s\n", tag.c_str(), e2.c_str()); return false; }
+      uint8_t pal[64];
+      std::memcpy(pal, ec_palette_rgba(), 64);
+      dg.set_palette(pal, ec_palette_glow());
+      dg.set_look(kPresets[kDefaultPreset], 0);
+      if (pal_change) { for (int i = 0; i < 64; ++i) pal[i] = uint8_t(255 - pal[i]); dg.set_palette(pal, ec_palette_glow()); }   // taken over after the shader was prepared
+      dg.set_override(sg.idx_tex(), sg.lvl_tex());
+      DrawState st;
+      st.level = level; st.plane = true; st.s = 3; st.fx = true;
+      dg.draw(st, ec_framebuffer(), ec_light_plane());
+      dg.clear_border();
+      dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
+      if (fused_now) *fused_now = sg.fused_frames() - f0;
+      dg.set_override(0, 0);
+      return dg.read_pixels(win.fbo, 0, 0, win.w, win.h, out);
+    };
+    for (int variant = 0; variant < 3; ++variant) {
+      const int level = variant == 1 ? 40 : (disp ? std::max(0, std::min(100, int(disp[1]))) : 100);
+      const bool pc = variant == 2;
+      std::vector<uint8_t> O, A, B;
+      long long fo = 0, fa = 0, fb = 0;
+      if (!window(0, level, pc, O, &fo) || !window(1, level, pc, A, &fa) || !window(2, level, pc, B, &fb)) { ok(false, "fused: " + tag + ": a window was not made"); continue; }
+      const bool eq_oa = O == A, eq_ob = O == B;
+      int ndiff = 0;
+      for (size_t i = 0; i < B.size() && i < O.size(); ++i) ndiff += B[i] != O[i];
+      std::printf("FUSED %s level=%d%s: separate=%lld u_fuse0=%lld fused=%lld frames fused; window bytes: u_fuse 0 %s, fused %s (%d differ)\n", tag.c_str(), level, pc ? " palette changed in the frame" : "", fo, fa, fb,
+                  eq_oa ? "equal" : "DIFFER", eq_ob ? "equal" : "DIFFER", ndiff);
+      ok(eq_oa, "fused: " + tag + ": the new main with u_fuse 0 draws the old window");
+      ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
+      if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
+      ++compared;
+      if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
+        std::vector<uint8_t> D;
+        if (window(2, level, true, D, nullptr)) ok(D != O, "fused control: " + tag + ": a palette taken over in the frame is seen by the comparison");
+      }
+    }
+    ec_shade_host(0);
+  }
+  g_fuse_mode = 0;
+  ok(compared > 0 && fused_cases > 0, "fused: at least one cart drew through the fused pass (" + std::to_string(fused_cases) + " of " + std::to_string(compared) + " cart-variants)");
+  win.destroy();
+  dg.destroy();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -735,6 +889,7 @@ int main(int argc, char** argv) {
     }
   }
   vox_tests(sg, repo, outdir);
+  fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
