@@ -402,12 +402,12 @@ The rooms come in eight zones:
 
 Room names keep the draft's numbers, so the six merged rooms (G3, L2, B1, U4, R4, D1; see the room table) leave gaps.
 
-Each zone has its own palette, set with `pal()` remaps of the shared tiles, and its own backlight. A tune holds only
-main plus 4 sections, so the zones share 5 music sections:
+Each zone has its own palette, set with `pal()` remaps of the shared tiles, and its own backlight. The zones share five
+tunes (since the music pass of 2026-12-23 each is a tune of its own, not a section of `castle`; section 16):
 
-| section | zones |
+| tune | zones |
 |---|---|
-| `main` | Garden, Halls, Ramparts |
+| `castle` | Garden, Halls, Ramparts |
 | `library` | Library |
 | `cellar` | Undercroft |
 | `heights` | Bells, Roof |
@@ -1367,9 +1367,10 @@ lead with `music_lane` (revision 2).
 
 | scene | tune | dynamic use |
 |---|---|---|
-| title / intro / ending | `romi_title`: lydian, a triangle lead, a music-box feel | ending: `music_transpose(+5, -1)` for the last loop |
-| Castle (hub) | `castle`: one tune, five sections (`main`, `library`, `cellar`, `heights`, `crown`; zone mapping in section 2.2) | `music_section(zone, 1)` on a zone change, bar-quantized so the beat never breaks; `music_lane(2, 8)` in save rooms (a softer arp); `music_tempo(tps+2)` while hovering low on pips. Hub tunes may `vary` (lead `motif`, drums `fill`), since nothing is judged |
-| hub bosses | `boss_hub`: phrygian, a saw lead; sections `p1`, `p2`, `p3` | the section steps at each phase; `music_cue` stinger on the kill (nothing is judged in the hub) |
+| title / intro | `romi_title`: lydian, a triangle lead, a music-box feel | goes on from the title into the opening pages |
+| ending | `romi_dawn`: the title melody with a full band, then a climax | starts with the ending scene |
+| Castle (hub) | five tunes: `castle`, `library`, `cellar`, `heights`, `crown` (zone mapping in section 2.2), 16 bars each | the cart counts the bars and calls the zone's tune on a bar line (section 16, "The polish pass: the music"); `music_lane(2, 8)` in save rooms (a softer arp) |
+| hub bosses | `boss`: D minor, a saw lead; sections `main` (calm) and `fury` | `fury` from the first wound on; the zone's tune comes back when the boss falls; the Gloam's last breath leaves only the bass and the arpeggio |
 | Glasskey Hall | menu tune `keys_menu`, then the 4 songs of section 3.5 | **no `vary`, no `music_tempo`, no `music_transpose`** during a song. A crack calls `music_lane(0, 6)` for 1 bar ("the melody falters"), and a harmony window within 2 hits of falling silent (K + 2 or fewer of the last 20) dims the arp; volume changes do not move the clock (verified, 0.3). **No `music_cue`, `music_section`, `music_queue` or `music_duck`.** The end of a song calls `music_stop()`; results play `keys_fanfare` with `music()` |
 | Lantern Wall | `wall_dusk` (calm, pentatonic) and `wall_night` (minor, drums up; sections `calm`, `press`, `siege`) | Dusk and Night swap with `music_queue`; the section follows the count of enemies on the board (0-5 `calm`, 6-14 `press`, 15+ `siege`) with hysteresis of 3, quantized; the lantern at 3 or less glow plays `music_lane(3, 15)` drums full; night 8 uses `siege` with `music_transpose(-2, 5)` |
 | Spire Flight | `flight1`, `flight2`, plus `boss_flight` | the stage tunes `vary` the arp (`drift`) for movement; the boss door plays `music_queue(boss_flight)`; in storm bars of stage 2, `music_section("storm", 1)`; a death calls `music_duck(400)` |
@@ -1386,8 +1387,8 @@ lead with `music_lane` (revision 2).
 | sparkle cast | pulse 990 to 1,320 Hz, 40 ms |
 | hit enemy | square 220 to 110 Hz, 50 ms |
 | hurt | saw 300 to 120 Hz, 150 ms |
-| save lantern | a 3-note triangle chime (660, 880, 1,320) |
-| ability / crest | a `music_cue` fanfare (outside Glasskey Hall; the Key Crest plays on the results screen, after `music_stop()`, as part of `keys_fanfare`) |
+| save lantern | a 3-note triangle chime: fifth, root, fifth in the key of the tune that plays (660, 880, 1,320 in the Library's A) |
+| gift / find / boss falls | stings in the key of the tune: the head of the title melody / three quick notes up / a rising call; the gift and the fall duck the arp and drums for 0.9 s |
 | key BRIGHT | **silent**: the song carries it. A per-key sound would be a second clock, and audio latency would make it lie |
 | key GOOD | silent |
 | key CRACK | noise 3,000 to 800 Hz, 180 ms, plus `music_lane(0, 6)` for one bar (no duck, 7.1) |
@@ -3202,3 +3203,29 @@ The goal: every wing and every room is recognised at one glance, in the same 16 
 - **The rest.** Broken Bridge: two ropes with planks hang from the bridgeheads' faces (nothing at deck height, so no false floor). Crown Gate: a gilded frieze under the ceiling and a pillar beside the gate. Gutter Walk (R1): the moon moved off the corbel (it covered two stone tiles); the Spire Stair (R2) moon moved to the corner. The Library's curtains and armchair are dusk blue on purpose: the brick red is for what Romi stands on. Cobwarden: a cobwebbed stone spider (sprites 30 and 31, two steps; its hit box and the lantern on its back are unchanged), eyes that flash in the tell; the tell's arms and the slam's arm are stone limbs. Bellmaw: a brass bell (sprite 35: crown ring, bands, a thick lip; the flash and the cracked colours still work) and the three hover sockets are hanging iron lamps (a chain, a cage, a glass that is dark, pale while the bell is awake and warm while Romi hovers).
 - **Not done.** Music; the Foyer, Garden, Undercroft and Bell Crown are as before; the Belfry's timbers; a second hearth in the Great Hall; the plank-line readability on the Great Hall's dark panelling is fair but could be brighter; pins that hold cart bytes were not retaken. The bundle is 336,357 bytes (was about 310 KB): the core test's checkpoint went from 330,000 to 345,000 for the art; the 450 KB ceiling is unchanged. All sweeps pass on these bytes (hub a to o and s0 to s5, stone a to d, edges a to d, foes, glide, still, late, door, keys, exits, roof, throne, undercroft, walk, polish, core), and the two web modules are rebuilt and stamped.
 
+### The polish pass: the music (2026-12-23, branch feat/romis-castle-polish)
+
+The goal: every wing is known by ear, the wings belong together, and nothing sounds like scales played up and down. All of it is in `audio.ember`: eight tunes, 16 bars each (the bosses' two halves 8 bars each), as `@tune` blocks that the Music panel opens.
+
+- **One theme.** The title melody is `0...2.4.....6..~|7.......6.4.----`: up the chord, a lean from the seventh into the octave, and an answer that falls. The title plays it in F lydian. The Undercroft climbs it and sinks instead of arriving; the Roof takes it an octave up and arrives; the Crown is the same melody in F minor and stops on the fifth; the bosses cut it short; a wing gift's sting is its head; the ending plays it whole with a full band and takes it home.
+
+| tune | where | key, tempo, lead | form | the bass filter to try later (the engine's filter lines are not merged yet) |
+|---|---|---|---|---|
+| `romi_title` | title, opening pages | F lydian, 100 bpm, triangle, glide 160 | main 8, wish 8 | none: the triangle bass is the music box's own |
+| `castle` | Garden, Halls, Ramparts | D dorian, 112, triangle, glide 120 | main 8, hall 8; the bass is varied on every second pass | `bass saw 8`, `cascade12`, cut 260, res 3, env 2, slow decay: a warm walking bass |
+| `library` | Library | A minor, 90, pulse, glide 50 | main 8, shelf 8 | `bass square 5`, `cascade`, cut 220, env 4, short decay: plucked, like a cello pizzicato |
+| `cellar` | Undercroft | E phrygian, 81, saw, glide 240 | main 8, drip 8 | `bass saw 8`, `howl_late`, cut 140, res 8, slow envelope: water moving in the dark |
+| `heights` | Bells, Roof | G lydian, 128, square, glide 180 | main 8, wind 8 | `bass square 5`, `cascade12`, cut 320, env 3, key 6: light, it opens with the pitch |
+| `crown` | Crown Gate, Throne | F minor, 75, pulse, glide 200 | main 8, hush 8 | `bass saw 9`, `cascade`, cut 150, res 4, env 2, drive 6: an organ pedal under the timpani |
+| `boss` | the three bosses | D minor, 150, saw, glide 80; fury D phrygian, 180, glide 60 | main 8 (calm) or fury 8 | `bass saw 6`, `howl`, cut 200, res 9, env 5, short decay; fury with more drive |
+| `romi_dawn` | the ending | F lydian, 90, triangle then pulse, glide 180 | main 8, lit 8 | `bass saw 8`, `cascade12`, cut 300, env 2: the title's bass, warmer |
+
+- **Bar lines.** A tune holds main and four sections and 4,096 bytes, which is too little for two parts per wing, so each zone has its own tune. `music()` with another name starts at once, and `music_queue` would need every text twice (and the Music panel opens only `music(`). So the cart counts: the sequencer takes one step of the clock each tick, `audio_tick` runs first in every tick, and on a bar line of the tune that plays (`MUS_BAR`, 16 times its tps) it asks `audio_want` for the tune of the room or the boss and calls it there. A change therefore comes at most one bar late (1.3 to 3.2 s), and running back and forth over a zone's edge inside one bar changes nothing. A fall, or the walk home from a shrine, no longer starts the music again. The cart never reads the sequencer; the Music Kit's muted-copy test still holds.
+- **Between the title, the castle and the ending** the change is on the dark frame of the curtain, not on a bar line; notes that sound ring out.
+- **Stings** (`RC_SEQ`, `STING_*`): lantern, gift, find and win, in the key and mode of the tune that plays (`MUS_KEY`). `audio_tick` plays them in every state, so a gift sounds when it is given; before, it waited until its scroll was closed. The Cobwarden's fall had no sound of its own and now has one.
+- **Measured** (the real sequencer and the native synth, in-game volume 12; the lead's partial loudness in the masker, the measure of the Ridge Run and Cinder Run music jobs, 1 = not masked at all): every tune is between -28.8 and -27.7 LUFS (1.1 LU apart; by section 1.4), at volume 15 between -26.6 and -25.4. The lead keeps 0.84 to 0.93 of its loudness over the bass, 0.79 to 0.89 over bass and drums, 0.66 to 0.89 over everything (Ridge Run's tunes read 0.79 to 0.89, 0.69 to 0.83 and 0.58 to 0.75 at volume 15). `MUS_BASS` lowers the bass lane of the four brightest tunes and the Crown for this.
+- **Lead lines** (the measures of `plan_MUSIC_SLIDE.md` 12.1): 17 to 31 notes in 8 bars, 61 to 98 percent of the sounding time in notes of a beat or more, never more than two short notes in a row, a rest in every two-bar phrase but one (bars 5 and 6 of `heights`), 1 to 4 slides in 8 bars, 10 to 55 percent steps or repeats.
+- **Cost.** About 20 units a tick; the call of a tune costs its length divided by eight (under 170 units) on the bar line where it starts.
+- **Saves:** nothing changed.
+- **Tests:** `romis_castle_music_test.cjs` (all 22 rooms, bar lines with a control, bosses, a fall, stings, modes; about 20 s) runs in the gate's fourth wave and in CI.
+- **Open.** Nobody has judged the tunes by ear yet; the balance is measured on the console's synth at full band, not on the handheld's small speaker. The Crown keeps its dark tune after the ending, when the castle is lit.
