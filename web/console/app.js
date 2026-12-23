@@ -502,7 +502,11 @@
   const seenIn = { key: false, mouse: false, touch: false };
   (function watchInput() {
     const on = function (t, f) { try { document.addEventListener(t, f, { capture: true, passive: true }); } catch (e) { /* no document */ } };
-    on('keydown', function (e) { if (e.isTrusted !== false) seenIn.key = true; });
+    on('keydown', function (e) {                                   // a key typed into the editor or the soft keyboard (keyCode 229) is no sign of a keyboard at the game
+      const t = e.target, tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
+      if (e.isTrusted === false || e.keyCode === 229 || tag === 'textarea' || tag === 'input' || tag === 'select' || (t && t.isContentEditable)) return;
+      seenIn.key = true;
+    });
     on('pointerdown', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; else if (e.pointerType === 'touch') seenIn.touch = true; });
     on('pointermove', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; });
     on('touchstart', function () { seenIn.touch = true; });

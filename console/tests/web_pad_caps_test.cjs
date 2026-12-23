@@ -28,7 +28,11 @@ let w = world({ mq: FINE });                                   // a desktop, no 
 check(w.caps() === 128 + 256, 'desktop without a pad: keyboard and mouse, got ' + w.caps());
 w = world({ mq: COARSE, touch: 5 });                           // a phone
 check(w.caps() === 512, 'phone: touch only, got ' + w.caps());
-w.fire('keydown', { isTrusted: true });
+w.fire('keydown', { isTrusted: true, target: { tagName: 'TEXTAREA' } });
+check(w.caps() === 512, 'phone: a key typed into the editor is not a keyboard at the game, got ' + w.caps());
+w.fire('keydown', { isTrusted: true, keyCode: 229, target: { tagName: 'BODY' } });
+check(w.caps() === 512, 'phone: a soft keyboard key (229) is not a keyboard, got ' + w.caps());
+w.fire('keydown', { isTrusted: true, keyCode: 87, target: { tagName: 'BODY' } });
 check(w.caps() === 512 + 128, 'phone after a key: touch and keyboard, got ' + w.caps());
 w.fire('pointerdown', { pointerType: 'mouse' });
 check(w.caps() === 512 + 128 + 256, 'phone after a mouse click: and mouse, got ' + w.caps());
