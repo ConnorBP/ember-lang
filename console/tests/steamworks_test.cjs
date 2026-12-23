@@ -97,8 +97,12 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   st = s.ticks(30, BTN.SELECT); s.tick(0); st = s.s; check(st.moves === 0 && st.tookBack === 0 && st.lvT < 10, 'SELECT hold restarts the chamber at once');
   // win it by hand
   s.ticks(30, 0); s.goto(ax, ay); s.ticks(4, BTN.A); s.tick(0);
-  let guard = 0; while (s.s.mode === MODE.play && guard++ < 1500) s.tick(0);
+  let guard = 0; const pcts = []; let hold = 0;
+  while (s.s.mode === MODE.play && guard++ < 1500) { s.tick(0); pcts.push(s.s.pct0); if (s.s.hold > hold) hold = s.s.hold; }
   st = s.s;
+  // the goal meter (the bar at the top and the label under the basin read gl_pct): it climbs through the percents, sits at 100 when the basin is full, the 60-step hold counts
+  check(pcts.some((p) => p > 0 && p < 100) && Math.max(...pcts) === 100 && pcts.every((p, i) => i === 0 || p >= pcts[i - 1] - 1), 'goal meter: climbs from 0 to 100 percent while the basin fills (' + pcts.filter((p, i) => i % 40 === 0).join(' ') + ')');
+  check(hold >= 55, 'goal meter: the hold ring reaches ' + hold + ' of 60 before the chamber is won');
   check(st.mode === MODE.win, 'chamber 1 is won by hand (real masks) after ' + guard + ' ticks');
   check(s.slot(0) !== 0 && s.slot(2) >= 1 && s.slot(24) >= 100 && s.slot(1) >= 3, 'saved: magic, stars (' + s.slot(2) + '), mark (' + s.slot(24) + '), two unsolved chambers open (' + s.slot(1) + ')');
   check(s.slot(58) === 0 && s.slot(50) === 0, 'the scoreboard tag slots and the free slots were not touched');

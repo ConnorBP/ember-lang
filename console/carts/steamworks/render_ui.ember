@@ -75,6 +75,14 @@ fn draw_fixtures() {
                         text("%");
                     }
                 }
+            } else if (kind == GOAL_GAUGE) {
+                // a pressure goal: a ring on the gauge cell, gold when met, and the number it needs under the ring
+                color(done || celeb ? GLOW : MIST);
+                circb(px + CS / 2, py + CS / 2, 3);
+                if (g_mode == MODE_PLAY) {
+                    cursor(px - 2, py + CS + 3);
+                    num(gl_thr[i]);
+                }
             } else {
                 let is_w: bool = kind == GOAL_WATER;
                 let cap: i64 = gw_a[i] * gh_a[i];
@@ -201,6 +209,9 @@ fn draw_cursor() {
     light(-1);
 }
 
+global ring_dx: i64[24] = [0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4, -4, -4, -3, -3, -2, -1];
+global ring_dy: i64[24] = [-4, -4, -3, -3, -2, -1, 0, 1, 2, 3, 3, 4, 4, 4, 3, 3, 2, 1, 0, -1, -2, -3, -3, -4];
+
 fn draw_hud() {
     light(-1);
     color(VOID);
@@ -269,7 +280,7 @@ fn draw_hud() {
         let gx: i64 = 37 + i * (gw + 2);
         let kind: i64 = gkind[i];
         let pct: i64 = gpct[i];
-        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM ? MIST : FLAME);
+        let fcol: i64 = kind == GOAL_WATER ? TIDE : (kind == GOAL_STEAM || kind == GOAL_GAUGE ? MIST : (kind == GOAL_OIL ? AMBER : FLAME));
         let tcol: i64 = pct >= 100 ? GLOW : FROST;
 
         color(VOID);
@@ -293,11 +304,16 @@ fn draw_hud() {
         num(pct);
         if (g_goal_n == 1) { text("%"); }
 
-        // the hold: once every goal is met the meter underline fills over g_hold steps
-        if (g_win > 0 && g_hold > 0) {
-            color(GLOW);
-            rect(gx + 1, 11, ((gw - 2) * g_win) / g_hold, 1);
-        }
+    }
+
+    // the hold ring: once every goal is met the ring at the right end of the bar fills over g_hold steps (it is gold at 60 of 60)
+    if (g_goal_n > 0 && g_hold > 0) {
+        let hd: i64 = g_win < g_hold ? g_win : g_hold;
+        let nn: i64 = (hd * 24) / g_hold;
+        color(hd >= g_hold ? AMBER : SLATE);
+        circb(153, 7, 4);
+        color(hd >= g_hold ? SPARK : GLOW);
+        for (let mut q: i64 = 0; q < nn; q += 1) { pset(153 + ring_dx[q], 7 + ring_dy[q], hd >= g_hold ? SPARK : GLOW); }
     }
 
     // Right side context prompt
