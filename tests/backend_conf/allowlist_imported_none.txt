@@ -226,3 +226,4 @@ valid_try_catch.ember	refused:Throw,TryCatch
 valid_try_return.ember	refused:CatchCleanup,TryCatch
 valid_view_index_fastpath.ember	native-skip:gc-heap
 valid_zero_global_all_types.ember	native-skip:gc-heap
+valid_gc_match_capture_pointer.ember	frontend

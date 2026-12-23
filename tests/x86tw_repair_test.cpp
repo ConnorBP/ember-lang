@@ -82,6 +82,7 @@
 #include "../src/ember_pass.hpp"
 #include "../src/thin_ir.hpp"
 #include "../src/thin_lower.hpp"
+#include "../src/lifecycle.hpp"
 
 #if defined(__x86_64__) && defined(__linux__)
 #include <csignal>
@@ -518,7 +519,19 @@ static bool lowered_charges(const std::string& src, std::vector<FnCharge>& out) 
     auto layouts = build_struct_layouts(prog);
     auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
     if (!sr.ok) return false;
+    // Typed globals as a host wires them, so a script with an array or struct
+    // global lowers (the case the place-base charge is about).
+    HostGlobalsLayout tgl;
+    GlobalsBlock gb;
+    std::string lerr;
+    if (!compute_host_globals_layout(prog, layouts, tgl, &lerr) ||
+        !register_host_globals(prog, tgl, gb, &lerr)) return false;
+    gb.base = 0x10000000;                       // baked, never dereferenced
     CodeGenCtx ctx;
+    ctx.globals_base = gb.base;
+    ctx.globals_index = &gb.index;
+    ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
     ctx.natives = &nt.natives;
     ctx.script_slots = &slots;
     ctx.structs = &layouts;
@@ -878,7 +891,7 @@ int main() {
             {"a ternary as the base of a field access is a copy",
              "struct P { x: i64; pad: u8[8000]; }\n"
              "fn f(c: bool) -> i64 { let mut p: P; let mut q: P; p.x = 1; q.x = 2; return (c ? p : q).x; }\n"
-             "fn main() -> i64 { return f(true); }\n", 1000, 1000000},
+             "fn main() -> i64 { return f(true); }\n", 5000, 1000000},   // 5035 with the copy of the ternary (3 x 1000), 4035 without
         };
         for (const Case& c : cases) {
             NativeTable nt;
@@ -907,7 +920,7 @@ int main() {
     // access that copies nothing).
     {
         std::vector<std::string> bad;
-        int files = 0, fns = 0;
+        int files = 0, fns = 0, skipped = 0, with_global_aggregate = 0;
         std::vector<std::string> paths;
         for (auto& de : std::filesystem::directory_iterator(EMBER_LANG_FIXTURES)) {
             const std::string fn = de.path().filename().string();
@@ -918,8 +931,10 @@ int main() {
         std::sort(paths.begin(), paths.end());
         for (auto& path : paths) {
             std::vector<FnCharge> cs;
-            if (!lowered_charges(slurp_file(path), cs)) continue;
+            const std::string text = slurp_file(path);
+            if (!lowered_charges(text, cs)) { ++skipped; continue; }
             ++files;
+            if (text.find("global ") != std::string::npos && text.find("[") != std::string::npos) ++with_global_aggregate;
             const std::string base = std::filesystem::path(path).filename().string();
             for (auto& c : cs) {
                 ++fns;
@@ -928,7 +943,9 @@ int main() {
                               ", copy bytes " + std::to_string(c.copy_bytes) + ")");
             }
         }
-        std::string detail = std::to_string(files) + " scripts, " + std::to_string(fns) + " functions";
+        std::string detail = std::to_string(files) + " scripts checked, " + std::to_string(skipped) +
+                             " skipped (front end refuses them or they need natives), " + std::to_string(fns) + " functions";
+        std::printf("[9d] %s; %d with a global and an array\n", detail.c_str(), with_global_aggregate);
         for (size_t i = 0; i < bad.size() && i < 8; ++i) detail += "; " + bad[i];
         check(files > 400 && bad.empty(),
               "[9d] every function's entry charge covers its CopyBytes / 8", detail);

@@ -1,3 +1,4 @@
+// expect-trap: budget exceeded
 // Metering twin of valid_meter_index_big_global: a loop that really copies a
 // 64 KB struct (a whole-value assignment) every iteration is still charged
 // the copy and must TRAP with BudgetExceeded (exit 70).

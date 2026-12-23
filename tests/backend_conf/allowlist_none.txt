@@ -345,3 +345,4 @@ valid_zero_global_all_types.ember	native-skip:gc-heap
 runtime_trap_meter_big_struct_copy_loop.ember	refused:CopyBytes
 valid_match_struct_captures.ember	refused:aggregate_param,aggregate_slot
 valid_meter_index_big_global.ember	refused:aggregate_slot
+valid_gc_match_capture_pointer.ember	frontend

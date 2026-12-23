@@ -1041,7 +1041,9 @@ struct ThinLowerer {
     // copies into the target, a ternary into its join temp, an element read
     // into a temp). Charge every aggregate-typed expression node its copy size
     // (1 unit per 8 bytes) on top of the node cost, so a loop moving 120 KB per
-    // iteration is not charged a couple of units.
+    // iteration is not charged a couple of units. The one exception (GA-PERF-07)
+    // is the base of an index, a field access or a view when it is a place:
+    // it is addressed, not copied (see base_cost).
     int64_t expr_cost(const Expr& ex) {
         int64_t n = expr_cost_node(ex);
         if (is_by_value_aggregate(ex.ty)) n = cost_add(n, aggregate_copy_cost(ex.ty, ctx.structs));

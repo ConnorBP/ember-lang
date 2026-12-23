@@ -44,6 +44,21 @@ fn guarded(v: S) -> i64 {
     }
     return 98;
 }
+fn guarded2(v: S) -> i64 {
+    match (v) {
+        S { l, s, d, sl, n } if l == 0x123456789 && s > 1.0f && d > 2.0 && sl[2] == (30 as u8) && n.b == (250 as u8) => {
+            if (l != 0x123456789) { return 61; }
+            if (s != 1.5f) { return 62; }
+            if (d != 2.25) { return 63; }
+            if (sl[2] != (30 as u8)) { return 64; }
+            if (n.a != (0 - 5) as i16) { return 65; }
+            if (n.b != (250 as u8)) { return 66; }
+            return 0;
+        },
+        _ => { return 99; }
+    }
+    return 98;
+}
 fn lits(v: S) -> i64 {
     match (v) {
         S { f: false, u: 200, h } => { if (h != (0 - 300) as i16) { return 61; } return 0; },
@@ -60,6 +75,8 @@ fn run() -> i64 {
     let r2 = guarded(v); if (r2 != 0) { return 100 + r2; }
     spray();
     let r3 = lits(v); if (r3 != 0) { return 200 + r3; }
+    spray();
+    let r4 = guarded2(v); if (r4 != 0) { return 300 + r4; }
     return 0;
 }
 fn main() -> i64 {
