@@ -408,8 +408,8 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     const std::string src0 = rd("changes.ember");
     sg.clear_programs();
     std::vector<int> prog_of;
-    for (int pass = 0; pass < 3; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game
-      const int budget = pass == 0 ? 6000 : (1 << 30);   // small
+    for (int pass = 0; pass < 5; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game, 3 the budget the hosts use (512 KB a frame), 4 no limit until tick 19, then 6000
+      const int budget = pass == 0 ? 6000 : (pass == 3 ? 512 * 1024 : (1 << 30));   // small
       std::string src = src0;
       if (pass == 2) src = repl_all(repl_all(repl_all(src, "vox_new(64, 32, 64)", "vox_new(128, 48, 128)"), "63 | (3 << 8) | (63 << 16)", "127 | (3 << 8) | (127 << 16)"), "63 | (1 << 8) | (63 << 16)", "127 | (1 << 8) | (127 << 16)");
       g_vox_budget = budget;
@@ -419,15 +419,18 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
       CopyCheck cc;
       int stale_snapshot_diffs = 0;
       std::vector<uint8_t> before;
+      int wait_since[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, waited[10] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // per step: the frames from its tick until the drawn copy holds it
       long long c0 = sg.vox_calls(), b0 = sg.vox_bytes();
       struct Step { int t; const char* what; long long calls = 0, bytes = 0; };
       Step steps[] = {{1, "new world"}, {20, "one block"}, {30, "small box"}, {40, "ball"}, {52, "lamp at night"}, {62, "box"}, {64, "unpack"}, {70, "lamp out"}, {80, "new world same size"}, {90, "new world, other size"}};
       for (int t = 1; t <= 110; ++t) {
+        if (pass == 4) { if (t == 19) g_vox_budget = 6000; }
         if (t == 20) before.assign(ec_vox_cells(), ec_vox_cells() + size_t(ec_vox_info(5)) * 2048);
         ec_tick(0);
         Compared r;
         if (!draw_gpu(sg, prog_of, r, err, nullptr)) { ok(false, "vox changes: draw at tick " + std::to_string(t) + ": " + err); break; }
         ++cc.frames;
+        for (int k = 0; k < 10; ++k) if (t >= steps[k].t && waited[k] < 0 && ec_vox_info(8) == 1) waited[k] = t - steps[k].t;   // frames from the change until the drawn copy holds it (0: the same frame)
         if (ec_vox_info(8) == 1) {
           ++cc.ready_frames;
           if (!copy_equals_world(sg, ec_vox_info(7))) { ++cc.mismatches; if (cc.first_bad_tick < 0) cc.first_bad_tick = t; }
@@ -440,6 +443,11 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
           if (t >= s.t && t < s.t + 8) { s.calls += sg.vox_calls() - c0; s.bytes += sg.vox_bytes() - b0; }
         c0 = sg.vox_calls(); b0 = sg.vox_bytes();
       }
+      {
+        std::string w;
+        for (int k = 0; k < 10; ++k) w += std::string(k ? ", " : "") + steps[k].what + " " + std::to_string(waited[k]);
+        std::printf("VOX_LATENCY budget=%d frames from a change until the drawn copy holds it (at 60 frames a second one frame is 16.7 ms): %s\n", budget, w.c_str());
+      }
       // let every copy catch up, then all three must equal the world
       for (int k = 0; k < 8; ++k) { g_vox_budget = 1 << 30; exec_plan(sg, 1 << 30); }
       int equal = 0;
@@ -448,8 +456,9 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
                   ec_vox_stat(4), ec_vox_stat(2), ec_vox_stat(3));
       ok(cc.mismatches == 0, "vox changes (budget " + std::to_string(budget) + "): the copy drawn from equalled the world every frame it was reported ready (first bad tick " + std::to_string(cc.first_bad_tick) + ")");
       // the pin of the small budget (6000 bytes a frame) was 25 of 110 (34 measured) before the map of heights; the map adds 80 rows of 1,024 bytes to every fill of this 64 x 32 x 64 world
-      // (131 KB of cells), and this run fills three new worlds: 14 measured, pinned at 10
-      ok(cc.ready_frames >= (pass == 0 ? 10 : 100), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
+      // (131 KB of cells), and this run fills three new worlds: 14 measured, pinned at 10. Pass 3 is the hosts' real budget (512 KB: every change is drawn in the frame it
+      // is made, VOX_LATENCY 0 everywhere, 110 of 110 ready); pass 4 has the world sent at once and the small budget only from tick 19 (61 measured, pinned at 50; old build 73)
+      ok(cc.ready_frames >= (pass == 0 ? 10 : (pass == 4 ? 50 : 100)), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
       ok(equal == 3, "vox changes (budget " + std::to_string(budget) + "): all three copies equal the world after the last change");
       ok(ec_vox_info(8) == 1, "vox changes (budget " + std::to_string(budget) + "): the world is ready at the end");
       if (pass >= 1) {
