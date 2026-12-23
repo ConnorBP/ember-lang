@@ -27,7 +27,15 @@ const char kPrelude[] =
     "uniform int u_pal0, u_pal1;\n"         // the `pal` table: 16 entries of 4 bits
     "precision highp usampler2D;\n"
     "uniform sampler2D u_pic;\n"            // the picture as it was at `shade` (r colour, g light)
-    "out vec4 o_col;\n"
+    // the fused pass (plan_GPU_SHADERS 7.3 D): the shader's pass, the merge with the cart's picture and the display's first pass in one pass with three
+    // attachments; with u_fuse 0 it draws today's one number (o_idx and o_lvl then have no attachment)
+    "layout(location = 0) out vec4 o_col;\n"
+    "layout(location = 1) out mediump vec4 o_idx;\n"
+    "layout(location = 2) out mediump vec4 o_lvl;\n"
+    "uniform sampler2D u_fb, u_lp, u_hu, u_dz;      // the core's picture, its light plane, and the two away planes, as the merge pass has them\n"
+    "uniform mediump sampler2D u_lut;               // the display's 16 x 256 table\n"
+    "uniform int u_fuse, u_plane, u_away;\n"
+    "uniform float u_level;                         // the backlight level the display's first pass would get\n"
     "int e_idiv(int a, int b) { return b == 0 ? 0 : (b == -1 ? -a : a / b); }\n"
     "int e_imod(int a, int b) { return b == 0 ? 0 : a - b * e_idiv(a, b); }\n"
     "int e_f2i(float x) { return int(clamp(x, -2147483648.0, 2147483520.0)); }\n"
@@ -370,17 +378,27 @@ public:
         g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
         g += "void main() {\n";
-        g += "  float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
-        g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
-        g += "  if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); return; }\n";   // leave the pixel: red 16 (colours are 0..15), no distance
-        g += "  int c = v & 15;\n";
-        g += "  int idx = c < 8 ? ((u_pal0 >> (4 * c)) & 15) : ((u_pal1 >> (4 * (c - 8))) & 15);\n";
-        g += "  int lb = (v >> 8) & 127;\n";
-        g += "  float lvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+        g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
+        g += "  int fb = 16, hu = 0;\n";
+        g += "  if (u_fuse != 0) { fb = int(texelFetch(u_fb, p, 0).r * 255.0 + 0.5); if (u_away != 0) hu = int(texelFetch(u_hu, p, 0).r * 255.0 + 0.5); }\n";
+        g += "  bool over = fb < 16;                         // the cart drew over the shader here: HUD, text, a sprite\n";
+        g += "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n";
+        g += "  if (!over || hu >= 16) {                     // under an opaque HUD pixel the shader is not worked out at all\n";
+        g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+        g += "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: red 16 (colours are 0..15), no distance; never in a fused call\n";
         // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
-        g += "  int dp = (v >> 16) & 32767;\n";
-        g += "  int d16 = dp == 0 ? 65535 : dp - 1;\n";
-        g += "  o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0);\n";
+        g += "    int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
+        g += "    d16 = dp == 0 ? 65535 : dp - 1;\n";
+        g += "    sidx = ((c < 8 ? u_pal0 : u_pal1) >> (4 * (c & 7))) & 15; slvl = lb > 0 ? float(lb - 1) : u_view.w;\n";
+        g += "    if (over) { vec4 z = texelFetch(u_dz, p, 0); if (int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5) >= d16) over = false; }   // the sprite stands behind the land\n";
+        g += "  }\n";
+        g += "  if (over) { if (u_plane != 0) lvl = floor(texelFetch(u_lp, p, 0).r * 255.0 + 0.5); }\n";
+        g += "  else { idx = sidx; lvl = slvl; }\n";
+        g += "  if (u_fuse == 0) { o_col = vec4(float(idx) / 255.0, lvl / 255.0, float(d16 & 255) / 255.0, float(d16 >> 8) / 255.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // today's output\n";
+        g += "  o_idx = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);\n";
+        g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
+        g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
         out_.glsl = std::move(g);
         return true;

@@ -103,7 +103,13 @@ struct Copies {
   bool complete(int c) const {
     if (c < 0 || !made[c]) return false;
     const int rows = ec_vox_info(5);
-    return std::memcmp(cells[c].data(), ec_vox_cells(), size_t(rows) * 2048) == 0 && std::memcmp(map[c].data(), ec_vox_heights(), map[c].size()) == 0 && std::memcmp(tops[c].data(), ec_vox_tops(), tops[c].size()) == 0;
+    if (std::memcmp(cells[c].data(), ec_vox_cells(), size_t(rows) * 2048) != 0) return false;
+    const int gnx = (ec_vox_info(1) + 3) / 4;   // only the rows a walk can read are owed: the columns' rows up to whole groups, and the group rows
+    for (int r = 0; r < vox::kMapH; ++r) {
+      if (!(r < gnx * 4 || (r >= 256 && r < 256 + gnx))) continue;
+      if (std::memcmp(&map[c][size_t(r) * 1024], ec_vox_heights() + size_t(r) * 1024, 1024) != 0 || std::memcmp(&tops[c][size_t(r) * 256], ec_vox_tops() + size_t(r) * 256, 256) != 0) return false;
+    }
+    return true;
   }
 };
 
@@ -605,6 +611,16 @@ void map_tests() {
     const uint32_t s0 = vox::heights_row_stamp(0), s1 = vox::heights_row_stamp(300);
     vox::heights_sync(); vox::heights_sync();
     ok(s0 == vox::heights_row_stamp(0) && s1 == vox::heights_row_stamp(300), std::string("a sync with no change stamps nothing: ") + nm);
+  }
+
+  {   // a small world owes only its own rows
+    ok(vox::new_world(64, 32, 64, &U) > 0, "a small world");
+    block_setup();
+    vox::box(0, 63 | (5 << 8) | (63 << 16), 2, -1, &U, &B);
+    relight_all();
+    Copies sm;
+    settle(sm, "a small world");
+    ok(sm.map_bytes > 0 && sm.map_bytes <= (64 + 16 + 4) * 1280, "a 64 wide world owes 80 map rows to a copy, not 320 (sent " + std::to_string(sm.map_bytes) + " bytes of map to make one copy)");
   }
 
   // one dug block: at most two map rows (the column's and its group's) per copy

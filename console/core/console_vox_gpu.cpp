@@ -562,12 +562,19 @@ struct Planner {
 };
 Planner P;
 
+// The map rows a world's walks can read: the rows of its columns, rounded up to whole groups, and the rows of its groups. The rest of the 320 rows is never
+// read (a walk ends when it leaves the groups of the world), so a small world does not owe them to a copy.
+bool map_row_used(int r) {
+    const int gnx = (state().sx + 3) >> 2;
+    return r < gnx * 4 || (r >= 256 && r < 256 + gnx);
+}
+
 bool behind(int c) {
     if (!P.made[c] || P.need_n[c] > 0 || P.mneed_n[c] > 0) return true;
     for (int r = 0; r < P.rows; ++r)
         if (g_row_stamp[r] > P.gen[c]) return true;
     for (int r = 0; r < kMapH; ++r)
-        if (g_map_stamp[r] > P.gen[c]) return true;
+        if (g_map_stamp[r] > P.gen[c] && map_row_used(r)) return true;
     return false;
 }
 }  // namespace
@@ -601,13 +608,13 @@ int gpu_plan(int budget) {
             std::fill(P.need[c].begin(), P.need[c].end(), uint8_t(0));
             for (int r = 0; r < rows; ++r) P.need[c][size_t(r)] = 1;
             P.need_n[c] = rows;
-            std::fill(P.mneed[c].begin(), P.mneed[c].end(), uint8_t(1));
-            P.mneed_n[c] = kMapH;
+            P.mneed_n[c] = 0;
+            for (int r = 0; r < kMapH; ++r) { P.mneed[c][size_t(r)] = map_row_used(r) ? 1 : 0; P.mneed_n[c] += P.mneed[c][size_t(r)]; }
         }
         for (int r = 0; r < rows; ++r)
             if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
         for (int r = 0; r < kMapH; ++r)
-            if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)]) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
+            if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)] && map_row_used(r)) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
         P.gen[c] = V;
         int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
         int r = 0;
