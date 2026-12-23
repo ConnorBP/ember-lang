@@ -1428,7 +1428,8 @@ later in the cart's life (the carts are not periodic), not because the code diff
   `filter_lab_prism` timed out at 300 s on a host at load 30 (the console job of CI excludes the three); `backend_conf_corpus` failed on 3 scripts timing out under that load
   and passes alone (48 s). `ctest -L backend_conf` on its own: 4 of 4 passed (corpus, controls, mutants, filters), 645 s of CPU.
 - `console_cart_wasm_check` (the census, native): passed; `web_shader`, `pocket_shader_e2e`, `console_headless` and `console_headless_jit`: passed.
-- The web gate: see the line below.
+- The web gate (`tools/check_console_web.sh` as a scratch copy, once, on 53f304d4 after the merge of the train's head): rc 0, no `::error` line. Waves of `cart_wasm_test` 193 s,
+  `docs_insert_fuzz_test` 1177 s, `ide_logic_test` 391 s, `scoreboards_test` 317 s; about 60 minutes in all at a load of 20 to 30.
 
 
 ## Appendix A. How the measurements were made
