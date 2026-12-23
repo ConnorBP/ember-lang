@@ -52,7 +52,7 @@ struct State {
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
-    uint8_t texrows[kTextures];  // the box of the texture's texels that are not clear, rows: bit 7 set when there is any, bits 0..2 the first row, bits 3..5 the last (what a cross shows beyond 14 blocks)
+    uint8_t texrows[kTextures];  // the box of the texture's texels that are not clear, rows: bit 7 set when there is any, bits 0..2 the first row, bits 3..5 the last (what a cross shows beyond 9 blocks)
     uint8_t texcols[kTextures];  // the same box, columns: bits 0..2 the first, bits 3..5 the last
     bool texset[kTextures];
     Block blk[kBlocks];

@@ -31,6 +31,7 @@ const SCENES = {
   lake: { world: 1, cx: 19, cz: 46, r: 0, time: 9000, sway: 270, pitch: -12, up: 2 },
   reeds: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'reeds' },
   mixed: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'mixed' },
+  reedsfar: { world: 1, cx: 60, cz: 36, r: 0, time: 9000, sway: 0, pitch: -6, plants: 'reeds' },
   tufts: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'tufts' },
   reedsnight: { world: 1, cx: 60, cz: 70, r: 11, time: 31000, lamps: true, plants: 'reeds' },
 };

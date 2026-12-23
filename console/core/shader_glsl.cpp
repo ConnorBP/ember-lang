@@ -79,7 +79,7 @@ const char kVoxGlsl[] =
     "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
     "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
-    "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 14.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
+    "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 9.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
     "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
     "float e_vox_dirc(int i) { return i == 0 ? e_vdir.x : (i == 1 ? e_vdir.y : (i == 2 ? e_vdir.z : 0.0)); }\n"
     "int e_vox_paint(int id, int side) {\n"
@@ -117,7 +117,7 @@ bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inou
       float u = clamp(px, 0.0, 0.999), v = clamp(0.999 - py, 0.0, 0.999);
       if (ti < 160) {
         int vr = int(v * 8.0), uc = int(u * 8.0);
-        if (tp < 14.0) { if (e_vlook(ti, vr * 8 + uc) == 255) continue; }
+        if (tp < 9.0) { if (e_vlook(ti, vr * 8 + uc) == 255) continue; }
         else { int rb = e_vlook(164, ti), cb = e_vlook(166, ti); if ((rb & 128) == 0 || vr < (rb & 7) || vr > ((rb >> 3) & 7) || uc < (cb & 7) || uc > ((cb >> 3) & 7)) continue; }
       }
       h.c = c; h.side = 4; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
@@ -260,7 +260,9 @@ float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_v
     "float e_vox_light(int cs, int which) {\n"
     "  float u = e_vuv.x, v = e_vuv.y;\n"
     "  int ax = (cs & 511) - 1, ay = ((cs >> 9) & 511) - 1, az = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;\n"
-    "  float own = e_vchan(e_vox_raw(ax, ay, az), which);\n"
+    "  int r00 = e_vox_raw(ax, ay, az);\n"
+    "  if (r00 > 0 && r00 < 128 && (e_vox_kind(r00) & 16) != 0) { ay++; r00 = e_vox_raw(ax, ay, az); }   // a plant stands in this cell: the light of the cell above it\n"
+    "  float own = e_vchan(r00, which);\n"
     "  ivec3 sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);\n"
     "  float fa = u, fb = v;\n"
     "  if (side == 4) { fa = 0.5; fb = 0.5; }\n"
@@ -293,6 +295,11 @@ vec3 e_vox_light3(int cs, int soft1, int soft2) {
     int i = (p.x * u_vdz + p.z) * u_vdy + p.y, oa = (sa.x * u_vdz + sa.z) * u_vdy + sa.y, ob = (sb.x * u_vdz + sb.z) * u_vdy + sb.y;
     r0 = e_vox_cell(i); ra = e_vox_cell(i + oa); rb = e_vox_cell(i + ob); rd = e_vox_cell(i + oa + ob);
   } else {
+    ivec3 a = p + sa, b = p + sb, e = a + sb;
+    r0 = e_vox_raw(p.x, p.y, p.z); ra = e_vox_raw(a.x, a.y, a.z); rb = e_vox_raw(b.x, b.y, b.z); rd = e_vox_raw(e.x, e.y, e.z);
+  }
+  if (r0 > 0 && r0 < 128 && (e_vox_kind(r0) & 16) != 0) {   // a plant stands in this cell (a ground cell it shades, or a face beside it): the light of the cell above it
+    p.y += 1;
     ivec3 a = p + sa, b = p + sb, e = a + sb;
     r0 = e_vox_raw(p.x, p.y, p.z); ra = e_vox_raw(a.x, a.y, a.z); rb = e_vox_raw(b.x, b.y, b.z); rd = e_vox_raw(e.x, e.y, e.z);
   }

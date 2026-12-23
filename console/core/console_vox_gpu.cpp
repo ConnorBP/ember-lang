@@ -173,7 +173,7 @@ int block_flags(int id) {
     return (f & 15) | (flags_cross(f) ? kKindCross : 0);
 }
 bool near_face(float t, float dx, float dy, float dz, int side) {
-    if (side == kSideCross) return t < 14.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 14 blocks
+    if (side == kSideCross) return t < 9.0f;   // a cross has no face to be seen at an angle: its pictures are drawn within 9 blocks
     const float l2 = dx * dx + dy * dy + dz * dz;
     const float ax = std::fabs(side == 1 ? dx : (side == 2 ? dz : dy));
     return t * l2 < 9.0f * ax;
@@ -242,7 +242,7 @@ struct WalkCtx {
     inline float top(int row, int col) const { return float(texh(row, col)[0]); }
 };
 
-// beyond 14 blocks a cross is its picture's box (the first and last row and column that hold a texel), solid: true when (row, col) is outside it
+// beyond 9 blocks a cross is its picture's box (the first and last row and column that hold a texel), solid: true when (row, col) is outside it
 inline bool cross_far_clear(int ti, int row, int col) {
     const int rb = state().texrows[ti], cb = state().texcols[ti];
     return (rb & 128) == 0 || row < (rb & 7) || row > ((rb >> 3) & 7) || col < (cb & 7) || col > ((cb >> 3) & 7);
@@ -267,7 +267,7 @@ bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side
             if (!(px >= 0.0f && px < 1.0f && py >= 0.0f && py < 1.0f)) continue;
             const float u = std::min(std::max(px, 0.0f), 0.999f), v = std::min(std::max(0.999f - py, 0.0f), 0.999f);
             if (ti < 160) {
-                if (tp < 14.0f ? C.S.tex[ti][int(v * 8.0f) * 8 + int(u * 8.0f)] == 255 : cross_far_clear(ti, int(v * 8.0f), int(u * 8.0f))) continue;
+                if (tp < 9.0f ? C.S.tex[ti][int(v * 8.0f) * 8 + int(u * 8.0f)] == 255 : cross_far_clear(ti, int(v * 8.0f), int(u * 8.0f))) continue;
             }
             h.cx = cx; h.cy = cy; h.cz = cz; h.side = kSideCross; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
             return true;
@@ -485,7 +485,8 @@ inline float chan(int raw, int which) {
 }  // namespace
 
 float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which) {
-    const int own_raw = cell_raw(ax, ay, az);
+    int own_raw = cell_raw(ax, ay, az);
+    if (own_raw > 0 && own_raw < 128 && (block_flags(own_raw) & kKindCross) != 0) { ++ay; own_raw = cell_raw(ax, ay, az); }   // a plant stands in this cell: the light of the cell above it
     const float own = chan(own_raw, which);
     // the face's two axes: a runs along u, b along the other
     int64_t sa[3] = {0, 0, 0}, sb[3] = {0, 0, 0};
@@ -510,7 +511,8 @@ int light_cs(int64_t ax, int64_t ay, int64_t az, int side) {
     return int((ax + 1) & 511) | (int((ay + 1) & 511) << 9) | (int((az + 1) & 511) << 18) | ((side & 7) << 27);
 }
 void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
-    const int px = (cs & 511) - 1, py = ((cs >> 9) & 511) - 1, pz = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;
+    const int px = (cs & 511) - 1, pz = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;
+    int py = ((cs >> 9) & 511) - 1;
     int sa[3] = {1, 0, 0}, sb[3] = {0, 0, 1};
     float fa = u, fb = v;
     if (side == kSideCross) { fa = fb = 0.5f; }   // a cross: the light of the cell above it, no blend
@@ -518,7 +520,9 @@ void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
     else if (side == 2) { sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
     if (fa < 0.5f) for (int& c : sa) c = -c;
     if (fb < 0.5f) for (int& c : sb) c = -c;
-    const int r0 = cell_raw(px, py, pz), ra = cell_raw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_raw(px + sb[0], py + sb[1], pz + sb[2]);
+    int r0 = cell_raw(px, py, pz);
+    if (r0 > 0 && r0 < 128 && (block_flags(r0) & kKindCross) != 0) { ++py; r0 = cell_raw(px, py, pz); }   // a plant stands in this cell: the light of the cell above it
+    const int ra = cell_raw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_raw(px + sb[0], py + sb[1], pz + sb[2]);
     const int rd = cell_raw(px + sa[0] + sb[0], py + sa[1] + sb[1], pz + sa[2] + sb[2]);
     const bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
     const float own0 = r0 >= 128 ? chan(r0, 0) : 0.0f, own1 = r0 >= 128 ? chan(r0, 1) : 0.0f;

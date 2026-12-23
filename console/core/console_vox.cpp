@@ -450,7 +450,7 @@ inline int fog_level(int64_t dist256, int64_t d256) {
 // Light: a face's own darkness in 1/64 steps by the face the ray hit (0 east or west, 2 up-looking is the underside).
 constexpr int kFaceDark[6] = {8, 8, 26, 0, 18, 18};   // x faces, underside, top, z faces
 constexpr int kCorner = 14;                           // an extra darkness for a solid neighbour (soft corners)
-constexpr int64_t kCrossFar = 14 * 256;                // a cross shows its picture within this (a plant about 8 pixels high), beyond it its box in the main colour
+constexpr int64_t kCrossFar = 9 * 256;                 // a cross shows its picture within this (the texels about a pixel and a half; 14 blocks, a plant 8 pixels high, cost 0.6 ms more in a field one stands in on the handheld), beyond it its box in the main colour
 constexpr int64_t kApp = 9 * 256;                     // a texture shows while a texel looks bigger than this by distance over the cosine
 
 // The far layer (plan 1.8): the steepest column height seen along 169 directions from the view distance out to 56

@@ -863,11 +863,11 @@ void ref_cross(const Ray& r, XRef* o) {
       if (tp >= tcur - 2 * eps && tp <= tcur + 2 * eps) o->delicate = true;
       const double u = std::min(std::max(px, 0.0), 0.999), v = std::min(std::max(0.999 - py, 0.0), 0.999);
       if (ti < vox::kTextures) {
-        if (std::fabs(tp - 14.0) < eps) o->delicate = true;
+        if (std::fabs(tp - 9.0) < eps) o->delicate = true;
         const double fu = u * 8 - std::floor(u * 8), fv = v * 8 - std::floor(v * 8);
         if ((fu < eps * 8 || fu > 1 - eps * 8 || fv < eps * 8 || fv > 1 - eps * 8)) o->delicate = true;
         bool clear;
-        if (tp < 14.0) clear = S.tex[ti][int(v * 8) * 8 + int(u * 8)] == 255;
+        if (tp < 9.0) clear = S.tex[ti][int(v * 8) * 8 + int(u * 8)] == 255;
         else { const int rb = S.texrows[ti], cb = S.texcols[ti], vr = int(v * 8), uc = int(u * 8); clear = (rb & 128) == 0 || vr < (rb & 7) || vr > ((rb >> 3) & 7) || uc < (cb & 7) || uc > ((cb >> 3) & 7); }
         if (clear) continue;
       }
@@ -914,7 +914,7 @@ void cross_tests() {
       ref_cross(r, &o);
       ++total;
       if (o.delicate) { ++delicate; continue; }
-      if (o.id) { ++hits; if (o.side == vox::kSideCross) { ++cross_hits; if (o.far >= 14.0) ++far_hits; } }
+      if (o.id) { ++hits; if (o.side == vox::kSideCross) { ++cross_hits; if (o.far >= 9.0) ++far_hits; } }
       const bool same = o.id == h.id && (o.id == 0 || (o.x == h.x && o.y == h.y && o.z == h.z && o.side == h.side && std::fabs(o.far - h.far) < 2e-3 && (o.side != vox::kSideCross || (std::fabs(o.u - h.u) < 2e-3 && std::fabs(o.v - h.v) < 2e-3))));
       if (!same) {
         ++differ;
@@ -923,7 +923,7 @@ void cross_tests() {
       // a cross is no shadow: a climbing ray's clear is walk(...) without crosses; here only checked on the world's crosses-only variant below
     }
   }
-  std::printf("  %ld rays, %ld delicate (not compared), %ld hits (%ld on a cross, %ld of them beyond 14 blocks, shown as the picture's box), %ld differ from the exact reference\n", total, delicate, hits, cross_hits, far_hits, differ);
+  std::printf("  %ld rays, %ld delicate (not compared), %ld hits (%ld on a cross, %ld of them beyond 9 blocks, shown as the picture's box), %ld differ from the exact reference\n", total, delicate, hits, cross_hits, far_hits, differ);
   ok(differ == 0, "crosses: the walk equals the exact reference (" + std::to_string(differ) + " differ)");
   ok(cross_hits > 5000 && far_hits > 500 && delicate * 10 < total, "crosses: the test sees enough cross hits and few delicate rays");
   // control: a reference with another second plane must be caught
