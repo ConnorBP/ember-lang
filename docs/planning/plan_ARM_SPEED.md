@@ -394,7 +394,7 @@ Three parts were built side by side from the same commit and joined: kern (steps
 
 - Cairnlight and the two shader carts are not slower. They are limited by the GPU, so the processor time hardly moves; only the tick shortens at level 2.
 - Loading is not slower: the time from start to the third second of play is within 2 % in every game (Ridge Run 5583 and 5612 ms, Cairnlight 10148 and 10063 ms, which includes making its world).
-- Chip temperature at the end of a run was 46 to 52 degrees after, 47 to 58 before in the same order of runs; that is a spot value, not a heat measurement. Battery and heat were not measured (M, below).
+- Chip temperature at the end of a run was 44 to 55 degrees after and 46 to 58 before (all runs, alternating order); that is a spot value, not a heat measurement. Battery and heat were not measured (M, below).
 - The tick time at level 0 is the same as before except where the sprite rows help (the Castle, Mosskeep, Homefire); the rest of the saving is the halo, the picture check, the sleep and the idle-frame skip.
 - Per part: F1a 0.8 (Mosskeep) and 0.5 (Castle) ms; the halo on the processor 4.5 ms in Ridge Run, of which NEON 0.44; sprites 0.76 and 0.82 ms (Mosskeep, Castle); F4 0.38 ms with Calm on; F3 7.9 % of the synthesiser; sleeping to the deadline 0.07 to 0.22 ms.
 
