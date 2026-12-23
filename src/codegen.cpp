@@ -6474,6 +6474,25 @@ static const char* ir_backend_unavailable_reason(const FuncDecl& f,
     return nullptr;
 }
 
+// True when control cannot reach the end of `body`: its last statement returns, or is a block or an if/else
+// whose arms all do. Everything else counts as reachable. Iterative: an else-if chain can be very long.
+static bool never_reaches_end(const Block& body) {
+    std::vector<const Block*> todo{&body};
+    while (!todo.empty()) {
+        const Block* b = todo.back();
+        todo.pop_back();
+        if (b->stmts.empty()) return false;
+        const Stmt* last = b->stmts.back().get();
+        if (dynamic_cast<const ReturnStmt*>(last)) continue;
+        if (auto* bs = dynamic_cast<const BlockStmt*>(last)) { todo.push_back(&bs->block); continue; }
+        auto* is = dynamic_cast<const IfStmt*>(last);
+        if (!is || !is->has_else) return false;
+        todo.push_back(&is->then_b);
+        todo.push_back(&is->else_b);
+    }
+    return true;
+}
+
 // ─── Red 5: the IR-backend + checked compile boundary ───
 //
 // The tree-walker is the legacy/default backend. compile_tree_walker_ is the
@@ -6858,7 +6877,9 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // normal-fallthrough lexical cleanup before returning to us. A non-void
     // body that runs off its end (an enum value outside its variants reaching
     // the end of an exhaustive match) has no value to return: trap, as ThinIR does.
-    if (f.ret && !f.ret->is_void()) cg.emit_trap(int(TrapReason::None), "missing return");
+    // Only where the end can be reached: a body that always returns gets no dead trap
+    // (it would add code, and host pointers that keep the function out of an .em file).
+    if (f.ret && !f.ret->is_void() && !never_reaches_end(f.body)) cg.emit_trap(int(TrapReason::None), "missing return");
     else cg.emit_epilogue();
     if (gc_zero && cg.gc_map->offs.empty()) {
         cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call

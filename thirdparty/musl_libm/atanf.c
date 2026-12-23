@@ -57,7 +57,7 @@ float atanf(float x)
 		if (ix < 0x39800000) {  /* |x| < 2**-12 */
 			if (ix < 0x00800000)
 				/* raise underflow for subnormal x */
-				FORCE_EVAL(x*x);
+				fp_force_evalf(x*x);
 			return x;
 		}
 		id = -1;
