@@ -32,7 +32,7 @@ fn add(a: i64, b: i64) -> i64 {
 }
 ```
 
-Parameters are comma-separated `name: type` pairs. Structs **can** be passed by value across a function call boundary (shipped 2026-07-10). A struct ≤8 bytes is passed in one register; a struct >8 bytes uses the Win64 hidden-pointer by-value path. A native by-value arg is rejected only if its registered struct size exceeds 128 bytes. A fn can `return V3 { ... };` directly and pass a struct literal / struct-returning call as a by-value arg. See `docs/spec/TYPE_SYSTEM.md` §12 + `docs/spec/CODEGEN_SPEC.md` §16.
+Parameters are comma-separated `name: type` pairs. Structs **can** be passed by value across a function call boundary (shipped 2026-07-10). A struct ≤8 bytes is passed in one register; a struct >8 bytes uses the Win64 hidden-pointer by-value path. A native by-value arg is rejected only if its registered struct size exceeds 128 bytes. A fn can `return V3 { ... };` directly and pass a struct literal / struct-returning call as a by-value arg. A struct value may come from any expression of that struct type: a local, a field (`pr.a`), an element (`arr[i]`, `garr[next()]`, evaluated once), a ternary, a call, or a field of a call (`mk(4).pos`). It can be an argument, a nested field of a struct literal, or a `return` value, and it is always a copy: the callee writing its parameter never changes the source. The rules against a slice of a local outliving its frame apply to these shapes too. See `docs/spec/TYPE_SYSTEM.md` §12 + `docs/spec/CODEGEN_SPEC.md` §16.
 
 ```ember
 struct Rect {

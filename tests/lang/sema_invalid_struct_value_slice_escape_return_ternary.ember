@@ -1,0 +1,10 @@
+// Same, through a ternary.
+// expect-error: cannot return a slice
+struct S { s: i64[]; }
+fn mk(c: bool) -> S {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let x: S = S { s: a[..] };
+    let y: S = S { s: a[..] };
+    return c ? x : y;
+}
+fn main() -> i64 { let r: S = mk(true); return r.s[0]; }

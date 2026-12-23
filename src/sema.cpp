@@ -1485,17 +1485,13 @@ struct Checker {
     // that runs immediately before this.
     void check_struct_arg_shape(const Expr& arg, const Type* want) {
         if (!is_registered_struct(want)) return;
-        if (dynamic_cast<const Ident*>(&arg)) return;
-        if (auto* sl = dynamic_cast<const StructLit*>(&arg)) {
-            if (sl->type_name == want->struct_name) return;
-        }
-        if (auto* call = dynamic_cast<const CallExpr*>(&arg)) {
-            if (call->ty && is_registered_struct(call->ty) && call->ty->struct_name == want->struct_name)
-                return;
-        }
-        sema_err("a struct-by-value argument (type '" + want->struct_name + "') must be a plain "
-            "local variable, a struct literal of '" + want->struct_name + "', or a call "
-            "returning '" + want->struct_name + "'", arg.loc.line, arg.loc.col);
+        // Any expression whose type is the wanted struct: a local, a field, an
+        // element, a call, a ternary, a struct literal. The backends copy any
+        // struct-valued place or call into the argument stash (a value, never
+        // an alias), so the callee writing its parameter cannot touch the source.
+        if (arg.ty && is_registered_struct(arg.ty) && arg.ty->struct_name == want->struct_name) return;
+        sema_err("a struct-by-value argument (type '" + want->struct_name + "') must be a value of type '" +
+            want->struct_name + "'", arg.loc.line, arg.loc.col);
     }
 
     void reject_large_native_aggregate(const Type* want, const Loc& loc) {
@@ -5657,8 +5653,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!ct->is_bool()) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
         // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
         if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
-        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float()) ? expected : nullptr);
-        const Type* et = check_expr(*t->else_e, tt);
+        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected)) ? expected : nullptr, allow_struct_ret_call);
+        const Type* et = check_expr(*t->else_e, tt, allow_struct_ret_call);
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
                 t->loc.line, t->loc.col);
@@ -6025,7 +6021,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // reaches here - the parser desugars that to a CallExpr with
         // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
         // FieldExpr for a method call; only a genuine field access lands here.
-        const Type* bt = check_expr(*fl->base);
+        // a field of a struct-returning call (`mkc(4).pos`): the call result is a temporary the field is read from
+        const Type* bt = check_expr(*fl->base, nullptr, dynamic_cast<const CallExpr*>(fl->base.get()) != nullptr);
         // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
@@ -6110,12 +6107,6 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
                     ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
-            if (is_registered_struct(want) &&
-                !dynamic_cast<const Ident*>(kv.second.get()) &&
-                !dynamic_cast<const StructLit*>(kv.second.get()) &&
-                !(dynamic_cast<const ArrayLit*>(kv.second.get()) && tc_items(want)))   // GA-LANG-14: list literal (the ArrayLit check places it)
-                sema_err("nested struct field '" + kv.first + "' must be initialized from a local or struct literal",
-                    kv.second->loc.line, kv.second->loc.col);
         }
         // v1: every field must be explicitly initialized (keeps codegen
         // simple - one store per literal field, no separate zero-fill pass).
@@ -6471,19 +6462,6 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // reaches here; any other aggregate expression (e.g. a field
             // access) has no destination address codegen can use and stays
             // rejected.
-            if (ret_ty && is_registered_struct(ret_ty)) {
-                bool is_ident = dynamic_cast<const Ident*>(rs->value.get()) != nullptr;
-                auto* call = dynamic_cast<const CallExpr*>(rs->value.get());
-                bool is_forwarding_call = call && vt->same(*ret_ty);
-                auto* sl = dynamic_cast<const StructLit*>(rs->value.get());
-                bool is_struct_lit = sl && sl->type_name == ret_ty->struct_name;
-                if (!is_ident && !is_forwarding_call && !is_struct_lit) {
-                    sema_err("a `return` of struct '" + ret_ty->struct_name + "' must be a plain "
-                        "local variable, a call to a function with the same struct return "
-                        "type, or a struct literal of '" + ret_ty->struct_name + "'",
-                        rs->loc.line, rs->loc.col);
-                }
-            }
         } else if (ret_ty && !ret_ty->is_void()) {
             sema_err("non-void function must return a value", rs->loc.line, rs->loc.col);
         }

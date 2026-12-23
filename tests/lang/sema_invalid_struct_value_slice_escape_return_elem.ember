@@ -1,0 +1,9 @@
+// Same, through an array element.
+// expect-error: cannot return a slice
+struct S { s: i64[]; }
+fn mk() -> S {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let arr: S[2] = [S { s: a[..] }, S { s: a[..] }];
+    return arr[0];
+}
+fn main() -> i64 { let r: S = mk(); return r.s[0]; }
