@@ -65,7 +65,11 @@ const CART = {};
 {
   const seen = new Map();
   for (const f of fs.readdirSync(CARTS).filter((n) => n.endsWith('.ember')).sort()) {
-    const t = fs.readFileSync(path.join(CARTS, f), 'utf8');
+    let t = fs.readFileSync(path.join(CARTS, f), 'utf8');
+    // the title logo is generated (tools/make_title_logos.cjs): one-line sprite strings and a per-frame pixel list that the
+    // sprite editor is not meant to rewrite, so its import region is left out of the shipped-cart rules below
+    const gen = /^\/\/ --- begin import: title_logo\.ember ---\n[\s\S]*?^\/\/ --- end import: title_logo\.ember ---\n/m;
+    t = t.replace(gen, '');
     if (seen.has(t)) continue;
     seen.set(t, f); CART[f.replace(/\.ember$/, '')] = t;
   }

@@ -60,6 +60,7 @@ fn draw_current() {
 
 fn load_sprites() {
     romi_art();
+    title_logo_load();
     w_art_tiles();
     w_art_builds();
     w_art_foes();

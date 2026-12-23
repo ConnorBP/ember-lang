@@ -26,7 +26,8 @@ import "charts_data.ember";
 // one song: the clock, the judge, harmony, the results
 import "play.ember";
 import "play_draw.ember";
-// the title, options, story cards, song list and ending
+// the title, options, story cards, song list and ending, and the title logo (generated)
 import "title.ember";
+import "title_logo.ember";
 // mode dispatch, the curtain fade, the boot and the tick
 import "modes.ember";

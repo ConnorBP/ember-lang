@@ -66,6 +66,7 @@ fn boot() -> i64 {
     sv_load();
     romi_art();
     title_art();
+    title_logo_load();
     g_mode = M_TITLE;
     g_scr = SC_MENU;
     g_title_row = sv_has_progress() ? 1 : 0;
@@ -79,6 +80,7 @@ fn boot() -> i64 {
 fn reloaded() {
     romi_art();
     title_art();
+    title_logo_load();
     music_volume(sv_volume());
     if (g_mode == M_PLAY) {
         // a hot swap during a song restarts it from rt 0 with fresh judgement (plan 3.3)
