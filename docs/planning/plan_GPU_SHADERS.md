@@ -733,11 +733,21 @@ turns and fewer operations, not fewer reads, lower precision or smaller formats.
 | the new walk and code, sun by 8 sample points | 5.9 / 10.3 | 10.2 / 14.7 |
 | the same, land pass fused with the merge and the colour table | | 8.9 / 12.3 |
 | fused, **exact sun** (`vox_clear`), heights only | 6.4 / 12.6 | 9.4 to 9.6 / 14.1 to 14.3 |
-| **fused, exact sun, heights and gaps (the design below)** | 6.7 / 10.1 | run 12 |
+| **exact sun, heights and gaps (`v_q2`, the design below)** | **6.7 / 10.1** | not measured; about 9.8 / 12 by the difference to the row above |
+| the same algorithm in a tidier text (`v_p73`), run 12 | 11.0 / 16.2 | 12.8 / 16.9 fused, 16.2 / 22.4 not fused |
 | today's exact sun (12 fixed views, the land pass) | 20.8 / 28.1 | |
 
-**In the real console** (the hand-made shader swapped in, HUD, sprites, a block set or dug every 20 ticks, flying the tour at walking height and turning): with heights only, fused, exact sun, **61 frames a second by day at view 40 and by night with 48 lamps**;
-at view 56 also, but for one place (57 and 58). Today's build does 30 to 55 on the same tour. The first three seconds after loading are 45 to 57 (today 35 to 46), see "Open".
+**In the real console** (the shader swapped in, HUD, sprites, a block set or dug every 20 ticks, flying the tour at walking height and turning; frames a second after the first three seconds; today's build does 30 to 55 on the same tour):
+
+| Shader | Day, view 40 | Day, view 56 | Night, 48 lamps |
+|---|---|---|---|
+| sun by sample points, heights only, not fused | **61 all along** (two runs, one second at 58) | | **61** |
+| the same, fused | **61 all along** | | |
+| exact sun, heights only (`v_y1`), fused | **61 all along** | 61, two seconds at 57 and 58 | **61 all along** |
+| the same made exact on whole numbers (`v_q1`), another run | 61, dips to 53 to 58 at two places (that prototype sent the whole maps, 340 KB, for every dug block; most likely the cause, not proved) | | |
+| the tidier text (`v_p73`), run 12 | **39 to 61: not steady** | 40 to 60 | 53 to 61 |
+
+So 60 is reached and proved with `v_y1` and with the sampled sun. **It is not yet proved for the final form** (gap maps, guards): that is the first thing to measure.
 
 | Part | Gain on the device (whole frame, mean of the views) | The picture | Work |
 |---|---|---|---|
@@ -754,7 +764,7 @@ the halo in three passes (0 ms in flow, and up to 10 of 255 away from the pinned
 
 #### A. The map of heights
 
-One texture beside each of the three copies of the cells, **`u_vh`: RGBA8UI, 256 wide, 320 high**, always this size, whatever the world's size.
+Two textures beside each of the three copies of the cells, always this size, whatever the world's size: **`u_vh`, RGBA8UI, 256 wide, 320 high**, the whole map, and **`u_vt`, R8UI, 256 x 320**, its byte r alone at the same places (added after run 12, because the measured shader read it that way; if one texture proves as fast, `u_vt` goes).
 
 | Texel | What it is about |
 |---|---|
@@ -775,79 +785,77 @@ A cell is free when its byte is 0 or has bit 7 (air). Outside the world every co
 that lie in two rows: either row's stamp makes the column new. `gpu_plan()` calls it first, and so does the CPU walk when a cell changed since. A new world, a load and a device loss owe every row. `world_top()` becomes the largest r of the group rows.
 Changes of light alone never change a texel; if the scan shows up in a profile, let the block writers (`console_vox.cpp`, `console_vox_pack.cpp`, `light_change`) stamp a second table and scan only that.
 
-**The planner.** A new kind of operation, `kind 2`: upload map rows `row .. row + rows - 1` of copy `copy` (256 texels, 1,024 bytes a row) from `ec_vox_heights()` (new, the live map). `kind 0` makes the map's texture together with the copy's. Neighbouring rows are joined like cell rows
-(a gap of one). They come out of the same byte budget. **A copy is complete, and may be drawn from, only when it owes neither a cell row nor a map row**; that keeps a map and its cells of one moment. One dug block is at most 2 more calls and 2,048 bytes a copy, and none when the highest block and the gap stay.
+**The planner.** A new kind of operation, `kind 2`: upload map rows `row .. row + rows - 1` of copy `copy` (256 texels, 1,024 bytes a row of `u_vh`, and 256 bytes of `u_vt` from a second array `ec_vox_tops()`) from `ec_vox_heights()` (new, the live map). `kind 0` makes the map's texture together with the copy's. Neighbouring rows are joined like cell rows
+(a gap of one). They come out of the same byte budget. **A copy is complete, and may be drawn from, only when it owes neither a cell row nor a map row**; that keeps a map and its cells of one moment. One dug block is at most 4 more calls and 2,560 bytes a copy, and none when the highest block and the gap stay.
 Hosts: `ShaderGl::vox_frame`, `EPS` in `shader.js`: `TexSubImage2D(0, row, 256, rows, RGBA_INTEGER, UNSIGNED_BYTE)`, `NEAREST`, `CLAMP_TO_EDGE`; a blank map (every texel `0, 0, 255, 0`) while no copy is complete.
 
 #### A, B, E. The GLSL of the prelude
 
-This text has been compiled and compared as it stands (`v_p73.frag`): 63 views, one with the eye under water, one with the eye inside a block. In place of today's `e_vhit`, `e_vox_walk` and `e_vox_h` in `kVoxGlsl`; `e_vox_light3` after `e_vchan`. Everything it uses besides (`u_vox`, `u_vdx` to `u_vdt`, `e_vlook`, `e_vox_kind`, `e_vox_get`, `e_vox_raw`, `e_vox_near`, `e_vuv`) stays as it is.
+**Read this first: on this chip the shape of the text decides, not only the work it does.** `v_q2.frag` measured 6.7 ms on the mean of the views and 10.1 on the worst (run 11). A tidier text of the same algorithm, `v_p73.frag` (one read of `u_vh` a turn kept in a `uvec4`, the hit copied into a global,
+`clear` asking for water, the input tests, corner shade by flags), draws the same picture and measured **11.0 and 16.2** (run 12). It stood here in the first two commits of this section: **do not build from it.** Which of its changes costs the 4 ms is not known.
+The likely reason is registers: a shader that needs more than half of them runs with half the threads. So: start from the text below, change one thing at a time, and measure each on the device; a folder with the steps between the two is ready (see "Open").
+
+The text below is `v_q2.frag` with the map's names and layout and the guards marked (G). It gives the same picture as today's exact walk (63 views on Mesa), but **with the guards and this layout it has not been measured** (`v_s2.frag`). It still lacks the tests of `from`, `dir` and `reach` against infinity and NaN
+that today's `e_vox_walk` begins with (`!(abs(x) < 1.0e6)`): they are needed for safety, before the first loop. It replaces `e_vhit`, `e_vox_walk` and `e_vox_h` in `kVoxGlsl`; everything else there stays. `e_vox_go` is the walk behind `walk(vox, ...)`: write its whole numbers into the cart's `Hit` as whole numbers. `e_vox_light3` goes after `e_vchan`; the measured shader compared the three neighbours with three ids instead of reading flags.
 
 ```glsl
-// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp walk/clear/light3; keep them equal operation for operation) ----
-// u_vh, RGBA8UI, 256 x 320. Texel (z, x): column (x, z). Texel (gz, 256 + gx): the group of 4 x 4 columns gx = x >> 2, gz = z >> 2.
-// r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over that gap (255: nothing hangs)
-uniform highp usampler2D u_vh;
-struct VHit { ivec3 c; int side, id, kind; float t, u, v; };
-VHit e_vh;                                        // the last walk's hit (__vox_h, __vox_hi)
+// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp; keep them equal operation for operation) ----
+uniform highp usampler2D u_vt, u_vh;              // u_vt: the tops alone, read every turn; u_vh: the whole map, read only where the top does not free the way
 int e_vox_cell(int i) { return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r); }
-bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {   // is the cell a block the ray stops at?
-  int id = e_vox_cell(i);
+struct VHit { ivec3 c; int side, id; float t, u, v; };   // id: the block | its flags << 8
+bool e_vox_near1(float t, vec3 d, int side) { return t < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }
+bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {
+  int id = int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);
   if (id == 0 || id >= 128) return false;
   int kind = e_vlook(163, id);
   if (wet && (kind & 1) != 0) return false;
   vec3 q = f + d * t - vec3(c);
   h.u = clamp(side == 1 ? q.z : q.x, 0.0, 0.999);
   h.v = clamp((side == 1 || side == 2) ? 0.999 - q.y : q.z, 0.0, 0.999);
-  if ((kind & 4) != 0 && e_vox_near(t, d, side)) {
+  if ((kind & 4) != 0 && e_vox_near1(t, d, side)) {
     int ti = e_vlook(side == 0 ? 162 : 161, id);
     if (ti < 160 && e_vlook(ti, int(h.v * 8.0) * 8 + int(h.u * 8.0)) == 255) return false;
   }
-  h.c = c; h.side = side; h.id = id; h.kind = kind; h.t = t;
+  h.c = c; h.side = side; h.id = id | (kind << 8); h.t = t;
   return true;
 }
-int e_vox_walk(float reach) {
-  VHit h; h.c = ivec3(0); h.side = 0; h.id = 0; h.kind = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
-  e_vh = h;
-  vec3 f = e_vfrom, d = e_vdir;
-  if (!(abs(f.x) < 1.0e6)) f.x = 0.0;
-  if (!(abs(f.y) < 1.0e6)) f.y = 0.0;
-  if (!(abs(f.z) < 1.0e6)) f.z = 0.0;
-  if (!(abs(d.x) < 1.0e6)) d.x = 0.0;
-  if (!(abs(d.y) < 1.0e6)) d.y = 0.0;
-  if (!(abs(d.z) < 1.0e6)) d.z = 0.0;
+void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
+  h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
   ivec3 c = ivec3(floor(f));
-  if (c.x < 0 || c.z < 0 || c.x >= u_vdx || c.z >= u_vdz) return 0;
   vec3 q = step(0.0, d), inv = 1.0 / (max(abs(d), vec3(0.000001)) * (q * 2.0 - 1.0));
-  ivec2 st = ivec2(q.xz) * 2 - 1, g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
-  bool up = d.y >= 0.0, wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
-  float far = up ? min(reach, (float(u_vdt) - f.y) * inv.y) : reach, t = 0.0;
-  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dx = abs(inv.xz);
+  ivec2 st = ivec2(q.xz) * 2 - 1;
+  bool up = d.y >= 0.0;
+  float far = up ? min(reach, (float(u_vdt) - f.y) * inv.y) : reach;
+  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+  ivec2 g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
+  vec2 tg = (vec2(g << 2) + 4.0 * q.xz - f.xz) * inv.xz, dg = 4.0 * abs(inv.xz);
+  float t = 0.0;
   int side = -1;                                  // -1: still in the cell the ray starts in, which is never a hit
-  for (int i = 0; i < 48; i++) {                  // group by group
+  for (int i = 0; i < 48; i++) {                  // group by group, then column by column, then cell by cell
     float te = min(tg.x, tg.y);
-    uvec4 m = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0);
-    float tH = (float(m.r) - f.y) * inv.y;        // when the ray passes the height of the group's highest block
+    float hh = float(texelFetch(u_vt, ivec2(g.y, 256 + g.x), 0).r);
+    float tH = (hh - f.y) * inv.y;
     bool in4 = up ? tH > t : tH < te;
-    if (in4) { vec2 k = (vec2(m.gb) - f.y) * inv.y; in4 = up ? !(k.x <= t && k.y >= te) : !(k.y <= t && k.x >= te); }
+    if (in4) { vec2 k = (vec2(texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0).gb) - f.y) * inv.y; in4 = up ? !(k.x <= t && k.y >= te) : !(k.y <= t && k.x >= te); }
     if (in4) {
       float tc = up ? t : max(t, tH);
-      ivec2 lo = g << 2, p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
-      vec2 tx = (vec2(p) + q.xz - f.xz) * inv.xz;
-      for (int j = 0; j < 8; j++) {               // column by column inside the group
-        float tn = max(min(tx.x, tx.y), tc);
-        m = texelFetch(u_vh, p.yx, 0);
-        float hc = float(m.r), th = (hc - f.y) * inv.y;
+      ivec2 lo = g << 2;
+      ivec2 p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
+      vec2 tx = (vec2(p) + q.xz - f.xz) * inv.xz, dx = abs(inv.xz);
+      for (int j = 0; j < 8; j++) {
+        float tn = max(min(tx.x, tx.y), tc);              // (G) max
+        float hc = float(texelFetch(u_vt, p.yx, 0).r);
+        float th = (hc - f.y) * inv.y;
         bool in1 = up ? th > tc : th < tn;
-        if (in1) { vec2 k = (vec2(m.gb) - f.y) * inv.y; in1 = up ? !(k.x <= tc && k.y >= tn) : !(k.y <= tc && k.x >= tn); }
+        if (in1) { vec2 k = (vec2(texelFetch(u_vh, p.yx, 0).gb) - f.y) * inv.y; in1 = up ? !(k.x <= tc && k.y >= tn) : !(k.y <= tc && k.x >= tn); }
         if (in1) {
-          int y = min(int(floor(f.y + d.y * tc)), int(hc) - 1), s = side, b = (p.x * u_vdz + p.y) * u_vdy;
-          float tt = tc;
+          int y = min(int(floor(f.y + d.y * tc)), int(hc) - 1), s = side; float tt = tc;
           if (!up && th >= tc && c.y >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
           if (s < 0) y = c.y;
-          for (int k = 0; k < 64; k++) {          // cell by cell up or down the column
-            if (tt > far || y < 0) break;
-            if (s >= 0 && e_vox_try(b + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) { e_vh = h; return h.id; }
+          int base = (p.x * u_vdz + p.y) * u_vdy;
+          for (int k = 0; k < 64; k++) {
+            if (tt > far || y < 0) break;                       // (G) y < 0
+            if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) return;
             if (up) { y++; tt = (float(y) - f.y) * inv.y; s = 3; if (float(y) >= hc) break; }
             else { tt = (float(y) - f.y) * inv.y; y--; s = 0; }
             if (tt >= tn) break;
@@ -856,49 +864,40 @@ int e_vox_walk(float reach) {
         if (tn >= te || tn > far) break;
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
-        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;   // rounding may say one more column: never look outside the group
+        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;    // (G) rounding may say one more column: never look outside the group
       }
     }
     if (te > far) break;
     t = te;
-    if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; }
-    else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
+    if (tg.x < tg.y) { g.x += st.x; tg.x += dg.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += dg.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
   }
-  return 0;
 }
-// 1.0 when nothing stands in the way of a climbing ray: walk(vox, p, d, reach).id == 0; 0.0 when d does not climb
-float e_vox_clear(float fx, float fy, float fz, float ux, float uy, float uz, float reach) {
-  vec3 f = vec3(fx, fy, fz), d = vec3(ux, uy, uz);
-  if (!(abs(f.x) < 1.0e6 && abs(f.y) < 1.0e6 && abs(f.z) < 1.0e6 && abs(d.x) < 1.0e6 && d.y > 0.0 && d.y < 1.0e6 && abs(d.z) < 1.0e6)) return 0.0;
-  ivec3 c = ivec3(floor(f));
-  if (c.x < 0 || c.z < 0 || c.x >= u_vdx || c.z >= u_vdz) return 1.0;
-  vec2 q = step(0.0, d.xz), inv = 1.0 / (max(abs(d.xz), vec2(0.000001)) * (q * 2.0 - 1.0)), dx = abs(inv);
-  ivec2 st = ivec2(q) * 2 - 1, g = c.xz >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
-  bool wet = (e_vox_kind(e_vox_get(c.x, c.y, c.z)) & 1) != 0;
+float e_vox_clear(vec3 f, vec3 d, float reach) {
+  ivec2 p = ivec2(floor(f.xz));
+  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz) return 1.0;
+  vec2 q = step(vec2(0.0), d.xz), inv = 1.0 / (max(abs(d.xz), vec2(0.000001)) * (q * 2.0 - 1.0)), dx = abs(inv);
+  ivec2 st = ivec2(q) * 2 - 1, g = p >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
   float ivy = 1.0 / max(d.y, 0.000001), far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;
   vec2 tg = (vec2(g << 2) + 4.0 * q - f.xz) * inv;
   int side = -1;
-  VHit h; h.c = ivec3(0); h.side = 0; h.id = 0; h.kind = 0; h.t = 0.0; h.u = 0.0; h.v = 0.0;
+  VHit h; int oy = int(floor(f.y));
   for (int i = 0; i < 48; i++) {
     float te = min(tg.x, tg.y);
-    uvec4 m = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0);
-    bool in4 = (float(m.r) - f.y) * ivy > t;
-    if (in4) { vec2 k = (vec2(m.gb) - f.y) * ivy; in4 = !(k.x <= t && k.y >= te); }
+    bool in4 = (float(texelFetch(u_vt, ivec2(g.y, 256 + g.x), 0).r) - f.y) * ivy > t;
+    if (in4) { vec2 k = (vec2(texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0).gb) - f.y) * ivy; in4 = !(k.x <= t && k.y >= te); }
     if (in4) {
       float tc = t;
-      ivec2 lo = g << 2, p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
+      ivec2 lo = g << 2; p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
       vec2 tx = (vec2(p) + q - f.xz) * inv;
       for (int j = 0; j < 8; j++) {
-        m = texelFetch(u_vh, p.yx, 0);
-        float tn = max(min(tx.x, tx.y), tc), hc = float(m.r);
+        float tn = max(min(tx.x, tx.y), tc), hc = float(texelFetch(u_vt, p.yx, 0).r);
         bool in1 = (hc - f.y) * ivy > tc;
-        if (in1) { vec2 k = (vec2(m.gb) - f.y) * ivy; in1 = !(k.x <= tc && k.y >= tn); }
+        if (in1) { vec2 k = (vec2(texelFetch(u_vh, p.yx, 0).gb) - f.y) * ivy; in1 = !(k.x <= tc && k.y >= tn); }
         if (in1) {
-          int y = side < 0 ? c.y : min(int(floor(f.y + d.y * tc)), int(hc) - 1), b = (p.x * u_vdz + p.y) * u_vdy, s = side;
-          float tt = tc;
+          int y = side < 0 ? oy : int(floor(f.y + d.y * tc)), base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
           for (int k = 0; k < 64; k++) {
             if (tt > far) break;
-            if (s >= 0 && y >= 0 && e_vox_try(b + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) return 0.0;
+            if (s >= 0 && y >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) return 0.0;
             y++; tt = (float(y) - f.y) * ivy; s = 3;
             if (float(y) >= hc || tt >= tn) break;
           }
@@ -906,13 +905,12 @@ float e_vox_clear(float fx, float fy, float fz, float ux, float uy, float uz, fl
         if (tn >= te || tn > far) break;
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
-        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;
+        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;    // (G) rounding may say one more column: never look outside the group
       }
     }
     if (te > far) break;
     t = te;
-    if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; }
-    else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
+    if (tg.x < tg.y) { g.x += st.x; tg.x += 4.0 * dx.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += 4.0 * dx.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
   }
   return 1.0;
 }
@@ -944,8 +942,6 @@ vec3 e_vox_light3(int cs, int soft1, int soft2) {
   bool bd = (ba && bb) || (!ad && rd != 0 && rd != soft1 && rd != soft2 && (e_vox_kind(rd) & 1) == 0);
   return vec3(l, (ba ? wa * (1.0 - wb) : 0.0) + (bb ? (1.0 - wa) * wb : 0.0) + (bd ? wa * wb : 0.0));
 }
-int e_vox_hi(int i) { return i == 0 ? e_vh.c.x : (i == 1 ? e_vh.c.y : (i == 2 ? e_vh.c.z : (i == 3 ? e_vh.side : (i == 4 ? e_vh.id : e_vh.kind)))); }
-float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : e_vh.v); }
 float e_dither(float x, float y) {      // the same numbers as today's loop
   int yi = int(y), xx = int(x) ^ yi;
   int v = ((yi & 4) << 3) | ((xx & 4) << 2) | ((yi & 2) << 2) | ((xx & 2) << 1) | ((yi & 1) << 1) | (xx & 1);
@@ -984,7 +980,7 @@ The old cell walk stays in the test as the reference, not in the core.
 | 1 | today's `o_idx_` (RGBA8) | colour index in red | the halo's first pass (P1), Calm's read-back, tests |
 | 2 | today's `o_lvl_` (RGBA8) | light 0..100 or 255 in red | the same |
 
-P1 to P7 run unchanged. The generated `main` (the shader's result stays the one packed number of `lit` and `deep`: a cart may keep it in a variable and choose between two, so it must not become globals; that would save only 0.15 ms):
+P1 to P7 run unchanged. The generated `main`, compared fused and not fused, byte for byte (the shader's result stays the one packed number of `lit` and `deep`: a cart may keep it in a variable and choose between two, so it must not become globals; that would save only 0.15 ms):
 
 ```glsl
 layout(location = 0) out vec4 o_col;
@@ -1049,9 +1045,10 @@ void main() {
 #### Open
 
 - The first three seconds after loading stay under 60 (45 to 57), while the light still settles, the other two copies fill and the tour starts at its heaviest view. A smaller upload budget (128 or 64 KB a frame) did not help. Try holding the loading picture until all three copies are complete.
-- **What run 12 can still change:** only the numbers of the fused row, and one detail of A: whether `h` gets an R8UI texture of its own beside `u_vh` (two reads of two formats against one read; the measured 6.7 / 10.1 is the first). The meaning of the bytes, the walk, the names and the fused pass stay.
+- **The 4 ms between `v_q2` and `v_p73`.** Ready to run on the device (about three minutes, the land pass alone, 40 views): the jobs `lab/jobs/j_bisect.txt` go from the one to the other in single steps (the guards; the map's layout; one read of `u_vh` instead of two; corner shade by flags; water in `clear`; the input tests; the hit in a global). Take the slowest harmless step out, keep the guards.
+- FULL with the exact sun is the default only if the final form holds 60 on the tour by day. If it does not, the default is the sun by 8 sample points (`gl_sn` 8), proved above; that is today's picture.
 
-**Where the prototype is:** branch `scratch/cairnfast-proto`, folder `tools/glbench/` (its `README.md` names every file): `glbench.cpp` (the bench and its jobs), `walk_fuzz.cpp`, `lab/prelude73.glsl` (the text above), `lab/compose.py` and `step*.py` (they make each variant from the generated shader), the shaders `v_p73.frag`, `v_q2.frag`, `v_y1.frag`, `v_opt.frag`,
+**Where the prototype is:** branch `scratch/cairnfast-proto`, folder `tools/glbench/` (its `README.md` names every file): `glbench.cpp` (the bench and its jobs), `walk_fuzz.cpp`, `lab/compose.py` and `step*.py` (they make each variant from the generated shader), the shaders `v_q2.frag` (measured best), `v_s2.frag` (the text above), `v_p73.frag` (slow), `v_y1.frag`, `v_opt.frag`,
 `lab/mk_tour.cjs` (the tour carts) and the capture in `console/native/pocket_sdl.cpp` (`EMBER_CAP_DIR`). `EMBER_LAND_FRAG` and `EMBER_LAND_FUSED` there swap a shader into the real console (`console/display/shader_gl.cpp`). It is a prototype: do not merge it.
 
 ---
