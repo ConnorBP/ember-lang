@@ -220,7 +220,7 @@ async function main() {
   // ---- carts (always gating) ----
   const shipped = [
     'last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater',
-    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'launcher'
+    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'launcher'
   ];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
@@ -358,7 +358,8 @@ async function main() {
     check(sv[0] === 0 && sv[1] === 0 && sv[2] === 0 && sv[3] === 0 && sv[4] === 0, 'ec_tick latches buttons & 0xFF and zeroes the axes (' + sv.slice(0, 5) + ')');
     check(M._ec_abi_version() === 1, 'ec_abi_version stays 1');
   }
-  check(trapMs < 3000, 'the runaway loop trap is bounded (' + trapMs.toFixed(0) + ' ms)');
+  // about 0.9 s on a quiet PC; a slow CI runner took 3001 ms (2026-12-23). The bound only has to tell "stops by itself" from "hangs".
+  check(trapMs < 15000, 'the runaway loop trap is bounded (' + trapMs.toFixed(0) + ' ms)');
 
   // ---- per-game palettes (plan_CART_PALETTES 1, 6, 8.2): the same vectors the native test reads ----
   {

@@ -97,6 +97,10 @@ public:
     bool callLoadState(ember::context_t& ctx, std::int64_t data, std::int64_t size) noexcept;
     bool callReport(ember::context_t& ctx, ReportSamplesFn fn, std::int64_t& result) noexcept;
 
+    // Set before compiling a script that somebody else may have written. The JIT then keeps the sample natives as calls, because only
+    // the calls honour ext_audio::ScopedContextGuard; the inline code reads through whatever pointer the script hands it.
+    bool untrusted {false};
+
     ember::Program program;
     std::unordered_map<std::string, int> slots;
     std::unordered_map<std::string, ember::NativeSig> natives;

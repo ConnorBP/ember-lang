@@ -283,7 +283,7 @@ jobs:
   # tools/ scripts that build and hash the modules). pages.yml runs the same script.
   console-web-modules:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75   # the gate plays each game from NEW GAME to its ending; three more games took it past 30 minutes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
