@@ -139,19 +139,28 @@ fn gl_noise(x: f32, y: f32) -> f32 {
 }
 fn gl_step(a: f32, b: f32, x: f32) -> f32 { return clamp((x - a) / (b - a), 0.0, 1.0); }
 
-// the palette colour of the sky in direction d (the part of the picture that does not move with the hour's light: the blue, the dusk glow, the clouds, the stars)
+// the palette colour of the sky in direction d (the part that does not move with the hour's light: the blue, the glow of dusk and dawn). Colours change along a ramp, only
+// ever between two neighbours of it, with the ordered dither of an old game.
 fn sky_hue(d: vec3, x: f32, y: f32) -> i64 {
     let e: f32 = clamp(d.y, 0.0, 1.0);
-    let t: f32 = clamp(e * 1.9, 0.0, 1.0);
     let dk: f32 = dither(x, y);
     // blue overhead, grey at the horizon
+    let t: f32 = clamp(e * 1.9, 0.0, 1.0);
     let mut c: i64 = (t > 0.22 + dk * 0.34) ? C_TIDE : C_MIST;
-    // the glow of dusk and dawn: pale gold on the sun's side, red, then brown, thinning upwards
+    // the glow of dusk and dawn: gold at the horizon on the sun's side, then brown, then red, then the sky
     if (gl_dusk > 0.0) {
         let hz: f32 = (d.x * gl_sx + d.z * gl_sz) / (sqrt(d.x * d.x + d.z * d.z) + 0.0001);
         let side: f32 = max(hz, 0.0);
-        let w: f32 = gl_dusk * (0.18 + 0.82 * side * side) * (1.0 - gl_step(0.0, 0.62, e));
-        if (w > 0.1 + dk * 0.5) { c = w > 0.62 ? C_SAND : (w > 0.38 ? C_TIMBER : C_EMBER); }
+        let w: f32 = gl_dusk * (0.12 + 0.88 * side * side);
+        let u: f32 = e / (0.04 + 0.5 * w) * 3.0;         // 0 at the horizon, 3 where the glow has ended
+        if (u < 3.0) {
+            let i: i64 = floor(u) as i64;
+            let up: bool = fract(u) + (dk - 0.5) * 0.5 > 0.5;
+            let k: i64 = up ? i + 1 : i;
+            if (k == 0) { c = C_SAND; }
+            else if (k == 1) { c = C_TIMBER; }
+            else if (k == 2) { c = C_EMBER; }
+        }
     }
     return c;
 }
@@ -290,7 +299,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the sky's light, with the corner shade; the light of lamps and fires from the world's own light
         let corner: f32 = plain ? 0.0 : gl_corner(h);
         let ao: f32 = 1.0 - 0.62 * corner;
-        let amb: f32 = sk * (0.12 + 0.36 * gl_day) * face * ao;
+        let amb: f32 = sk * (0.14 + 0.42 * gl_day) * face * ao;
         let lamp0: f32 = lp * lp * 0.45 + lp * 0.55 * lp * lp;
         let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (h.x * 3 + h.z * 5) as f32 * 1.7) + 0.02 * sin(t * 13.1 + (h.y * 7 + h.x) as f32);
         let lamp: f32 = lamp0 * 0.95 * flick * (0.78 + 0.22 * ao);
@@ -325,7 +334,7 @@ fn land(x: f32, y: f32) -> i64 {
                 if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
             }
             let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-            if (low * low * 1.2 > dither(x, y) + 0.2) { return deep(fog_c(d, x, y), fog_b(d), dep); }
+            if (low * low > dither(x, y) + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
         }
         b = clamp(b, 0.07, 1.0);
     }
