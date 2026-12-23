@@ -332,6 +332,8 @@ struct CodeGenCtx {
                                       // multiply by the reciprocal for signed values (ARM64)
         bool intidx = false;          // the load or store of a whole-number element right after its IndexAddr (global array, slice or computed base) is one
                                       // access with a scaled register index (ARM64), as `index` does for floats of a global array
+        bool direct = false;          // a value is read where it lives: an ordinary load of a local number from the frame makes no code of its own (the
+                                      // instruction that uses it reads the slot), and a call argument is loaded into its register (ARM64)
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
     } audio;

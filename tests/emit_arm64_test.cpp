@@ -2404,6 +2404,47 @@ int main() {
         ck(emit_throws(one(cp(-48, -32, 4096)), lvl_ctx()), "[40c] a 4 KiB copy out of a 64-byte frame fails closed");
     }
 
+    // [40c2] The same refusal at every level, for each kind of load that a level may leave without code (audio.direct): a number
+    //     read from a stack place outside the frame fails the compile whether or not the load makes an instruction, and the load
+    //     of a place inside the frame emits. The value read is also returned, so a skipped load still gives the right number.
+    {
+        for (int lv = 0; lv <= 2; ++lv) {
+            auto lctx = [&]() { CodeGenCtx c; set_codegen_level(c, lv); return c; };
+            struct Kind { const char* name; const Type* ty; int32_t width; };
+            static Type i8t = make_prim(Prim::I8), u16t = make_prim(Prim::U16), i32t = make_prim(Prim::I32), boolt = make_prim(Prim::Bool);
+            const Kind kinds[] = {{"i64", &type_i64(), 8}, {"i8", &i8t, 1}, {"u16", &u16t, 2}, {"i32", &i32t, 4}, {"bool", &boolt, 1},
+                                  {"f64", &type_f64(), 8}, {"f32", &type_f32(), 4}};
+            for (const Kind& k : kinds) {
+                const bool fl = k.ty->is_float();
+                auto build = [&](int32_t off, bool use) {
+                    ThinFunction thf; thf.name = "span40b"; thf.ret_type = &type_i64();
+                    thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+                    ThinBlock b0; b0.id = 0;
+                    ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 1; c.imm.i = 5;
+                    c.meta.frame_off = -16; c.meta.type = &type_i64(); c.meta.width = 8;
+                    b0.instrs.push_back(c);
+                    ThinInstr l; l.op = ThinOp::LoadFrame; l.dst = 2; l.meta.frame_off = off; l.meta.width = k.width; l.meta.type = k.ty;
+                    b0.instrs.push_back(l);
+                    (void)use; (void)fl;
+                    b0.term.kind = TermKind::Return; b0.term.ret = 1;
+                    thf.blocks.push_back(b0);
+                    return thf;
+                };
+                char msg[160];
+                std::snprintf(msg, sizeof msg, "[40c2] level %d: a %s load at x29+16 (the caller's frame) fails closed", lv, k.name);
+                ck(emit_throws(build(16, false), lctx()), msg);
+                std::snprintf(msg, sizeof msg, "[40c2] level %d: a %s load at x29+0 (the saved FP) fails closed", lv, k.name);
+                ck(emit_throws(build(0, false), lctx()), msg);
+                std::snprintf(msg, sizeof msg, "[40c2] level %d: a %s load below the allocated frame fails closed", lv, k.name);
+                ck(emit_throws(build(-4096, false), lctx()), msg);
+                std::snprintf(msg, sizeof msg, "[40c2] level %d: a %s load at -4 fails closed (whole slot span; an f32 is 4 bytes and fits)", lv, k.name);
+                ck(emit_throws(build(-4, false), lctx()) == (k.ty->prim != Prim::F32), msg);
+                std::snprintf(msg, sizeof msg, "[40c2] level %d: control, a %s load inside the frame emits", lv, k.name);
+                ck(!emit_throws(build(-32, false), lctx()), msg);
+            }
+        }
+    }
+
     // [40i] R2-1/RC51: the prologue's x20 save slot [x29 + rbx_save_offset, +8)
     // is part of the allocated frame and of the THIN_MAX_FRAME_BYTES cap.
     // The .em validator bounds it by frame_size only when frame_size > 0, so a

@@ -2569,6 +2569,7 @@ struct EmitCtx {
                 continue;
             }
             // scalar int/bool arg
+            if (ctx.audio.direct) { load_int_vreg_into(kGpArgRegs[gp_idx], v); continue; }   // straight into its register
             load_int_vreg(v);                // -> x9
             e.mov_reg(kGpArgRegs[gp_idx], XReg::x9);
         }
@@ -2647,6 +2648,7 @@ struct EmitCtx {
             CompiledFn out; out.name = thf.name; return out;
         }
         if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx) compute_use_counts();
+        if (ctx.audio.direct) compute_def_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
@@ -2720,6 +2722,7 @@ struct EmitCtx {
             bool term_done = false;
             for (size_t ii = 0; ii < n_ins; ++ii) {
                 const ThinInstr& in = blk.instrs[ii];
+                if (is_lazy_load(in)) { apply_lazy_load(in); continue; }
                 if (in.loc.line != 0) {      // as FnDebugLocs::note: line 0 keeps the previous location
                     cur_line_ = in.loc.line; cur_col_ = in.loc.col;
                     if (first_line_ == 0) { first_line_ = cur_line_; first_col_ = cur_col_; }
@@ -2750,10 +2753,14 @@ struct EmitCtx {
                     break;
                 }
                 // audio.index: IndexAddr + the load/store through it
-                if ((ctx.audio.index || ctx.audio.intidx) && ii + 1 < n_ins && in.op == ThinOp::IndexAddr &&
-                    emit_fused_index_access(in, blk.instrs[ii + 1])) {
-                    ++ii;
-                    continue;
+                if ((ctx.audio.index || ctx.audio.intidx) && ii + 1 < n_ins && in.op == ThinOp::IndexAddr) {
+                    // loads that make no code (audio.direct) between the address and its use do not separate them
+                    size_t j = ii + 1;
+                    while (j < n_ins && is_lazy_load(blk.instrs[j])) { apply_lazy_load(blk.instrs[j]); ++j; }
+                    if (j < n_ins && emit_fused_index_access(in, blk.instrs[j])) {
+                        ii = j;
+                        continue;
+                    }
                 }
                 emit_instr(in);
             }
@@ -2809,6 +2816,34 @@ struct EmitCtx {
         // frame_total), so one call holds frame_total + the x29/x30 pair.
         out.stack_bytes = uint32_t(int64_t(frame_total) + 16);
         return out;
+    }
+
+    // audio.direct: an ordinary LoadFrame of a local number (an int, a bool or a float; not a slice or a lambda) whose value is
+    // defined once and whose home is the variable's own slot makes no code. Every reader loads the home (as load_int_vreg and
+    // load_float_vreg do for any VReg with a frame home), at the width and normalisation of the type. The check that the slot lies
+    // inside the frame is made here, as the load would have made it: a function that names a stack place outside its frame is
+    // refused all the same, whether or not the load makes code.
+    std::unordered_map<VReg, int> def_count_;
+    void compute_def_counts() {
+        for (const auto& blk : thf.blocks)
+            for (const auto& in : blk.instrs)
+                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++def_count_[in.dst];
+    }
+    bool is_lazy_load(const ThinInstr& in) const {
+        if (!ctx.audio.direct || in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0) return false;
+        if (ra && ra->enabled) return false;
+        const Type* ty = in.meta.type;
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle) return false;
+        if (!(ty->is_float() || ty->is_int() || ty->prim == Prim::Bool)) return false;
+        if (private_home_for(in.dst) != 0) return false;
+        auto it = def_count_.find(in.dst);
+        return it != def_count_.end() && it->second == 1;
+    }
+    void apply_lazy_load(const ThinInstr& in) {
+        const Type* ty = in.meta.type;
+        if (ty->is_float()) check_frame_span(in.meta.frame_off, ty->prim == Prim::F32 ? 4 : 8, ty->prim == Prim::F32 ? "f32 load" : "f64 load");
+        else check_frame_span(in.meta.frame_off, 8, "load");
+        vregs[in.dst] = VRegInfo{in.meta.frame_off, ty};
     }
 
     // ─── audio.* helpers ───
