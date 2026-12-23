@@ -413,8 +413,9 @@ private:
             const double sh_ = (1 - fr) * hi[i0] + fr * hi[i1];
             const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
             x = double(float((1 - tf) * sh_ + tf * sl));
-            vc.vri += std::min(vc.f, 0.5 * sr_) * tb.rate_scale;
-            vc.vri = dsp::wrap_phase(vc.vri, tb.size);   // F3: no division; bit for bit the same as v - floor(v / size) * size
+            // F3: the step is never negative (fmax: a NaN counts as 0; every frequency is clamped to 20..20,000 Hz long before this), so the position stays in
+            // [0, size) and the wrap is one select; the same double as the old v - floor(v / size) * size for every step the synth can make
+            vc.vri = dsp::wrap_phase(vc.vri + std::fmax(0.0, std::min(vc.f, 0.5 * sr_)) * tb.rate_scale, tb.size);
             if (vc.fmul != 1.0) {   // sweep: running product, no per-sample pow
                 if (double(vc.n) + 1 >= vc.sweep_end) { vc.f = vc.f1; vc.pitch = tb.pitch(float(vc.f1)); vc.fmul = 1.0; }
                 else { vc.f *= vc.fmul; vc.pitch += vc.pstep; }
