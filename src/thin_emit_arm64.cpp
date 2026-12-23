@@ -1015,7 +1015,7 @@ struct EmitCtx {
         if (ctx.use_context_reg) e.mov_reg(XReg::x0, XReg::x19);
         else                     e.mov_reg_imm64(XReg::x0, int64_t(ctx.trap_ctx));
         e.mov_reg(XReg::x1, XReg::x29);
-        e.mov_reg_imm64(XReg::x11, int64_t(reinterpret_cast<uintptr_t>(cap)));
+        e.mov_reg_imm64(XReg::x11, host_address(ctx, cap, "debug_trap_capture"));
         e.blr(XReg::x11);
     }
     // reason_from_ctx: the reason is loaded from context_t::pending_trap_flag AFTER the debug-location
@@ -1035,7 +1035,7 @@ struct EmitCtx {
             if (reason_from_ctx) e.ldrb(XReg::x1, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
             else                 e.mov_reg_imm64(XReg::x1, int64_t(reason_ord));
             // x2 = detail string literal address
-            e.mov_reg_imm64(XReg::x2, int64_t(reinterpret_cast<uintptr_t>(detail)));
+            e.mov_reg_imm64(XReg::x2, host_address(ctx, detail, detail));
             // x11 = trap_stub fn ptr (relocatable-by-name not needed; bake the ptr)
             e.mov_reg_imm64(XReg::x11, int64_t(ctx.trap_stub));
             e.blr(XReg::x11);
@@ -4169,10 +4169,10 @@ struct EmitCtx {
         // (g++ strict rejects it); std::fmod(float,float) is the portable float form.
         if (is_f32) {
             float (*fp)(float, float) = static_cast<float(*)(float, float)>(&std::fmod);
-            e.mov_reg_imm64(XReg::x9, int64_t(reinterpret_cast<uintptr_t>(fp)));
+            e.mov_reg_imm64(XReg::x9, host_address(ctx, reinterpret_cast<const void*>(fp), "fmodf"));
         } else {
             double (*fp)(double, double) = &std::fmod;
-            e.mov_reg_imm64(XReg::x9, int64_t(reinterpret_cast<uintptr_t>(fp)));
+            e.mov_reg_imm64(XReg::x9, host_address(ctx, reinterpret_cast<const void*>(fp), "fmod"));
         }
         e.blr(XReg::x9);
         // result in v0 -> pin_float_dst. (No depth-leave: FMod is not a

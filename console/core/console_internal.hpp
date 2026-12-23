@@ -203,6 +203,8 @@ void runtime_set_limits(int tick_budget, int setup_budget, int max_depth);
 const std::string& runtime_diag();
 int runtime_stat(int which);
 void runtime_set_backend(int backend);
+void runtime_set_codegen_level(int level);
+bool runtime_set_codegen_spec(const char* spec, std::string* err);
 const char* runtime_backend_reason();
 int runtime_wasm_step(int max_ms);
 int runtime_wasm_stat(int which);

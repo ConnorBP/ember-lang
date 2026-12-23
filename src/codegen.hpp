@@ -402,7 +402,55 @@ struct CodeGenCtx {
     // Defaults to kDefaultTargetArch; emit-only tests can override to inspect
     // either Win64 or SysV byte sequences on any host.
     TargetArch target_arch = kDefaultTargetArch;
+
+    // Tests only (console/tests/jit_level_test.cpp): bake a fixed stand-in for every host address the emitters write into the code
+    // as a constant (trap detail strings, the debug-capture and fmod functions), derived from the string or a name for the function,
+    // so the bytes are the same in every process and on every host. Never set for code that runs. Off: the real addresses, as always.
+    bool stable_host_addresses = false;
 };
+
+// The address an emitter bakes in for a host string or function: `p` itself, or with ctx.stable_host_addresses a fixed stand-in that
+// depends only on `key` (the string's text, or a name for a function).
+inline int64_t host_address(const CodeGenCtx& ctx, const void* p, const char* key) {
+    if (!ctx.stable_host_addresses) return int64_t(reinterpret_cast<uintptr_t>(p));
+    uint64_t h = 14695981039346656037ULL;
+    for (const char* c = key ? key : ""; *c; ++c) { h ^= uint8_t(*c); h *= 1099511628211ULL; }
+    return int64_t(0x00007f2000000000ULL | ((h ^ (h >> 32)) & 0xffffffffULL) | 0x00010001ULL);
+}
+
+// ---- Code generation levels (docs/planning/plan_ARM_SPEED.md section 4) ----
+// A level is a named set of the CodeGenCtx::audio switches, so a host can say "level 2" instead of listing words.
+//   0 plain: every switch off, today's code byte for byte.
+//   1 tidy:  forward, operands, cmp_branch, index, layout, frame_sp (the options the audio filters already use).
+//   2 lean:  level 1 plus the generator options that follow (none yet).
+// `inline_samples` is never part of a level: it trusts the context pointer, which is wrong for a script of somebody else.
+constexpr int kCodegenLevelPlain = 0;
+constexpr int kCodegenLevelTidy = 1;
+constexpr int kCodegenLevelLean = 2;
+constexpr int kCodegenLevelCustom = 3;   // not a level to ask for: what a list of option words reports as its level
+
+// Sets the level's switches in ctx.audio (all of them, so a lower level clears what a higher one set). Leaves inline_samples alone.
+// A level outside 0..2 is treated as 0.
+void set_codegen_level(CodeGenCtx& ctx, int level);
+
+// A spec is "0", "1", "2" or a comma list of option words (forward, operands, cmpbr, index, layout, framesp; "none" is the empty
+// list), the words EMBER_AUDIO_JIT uses, minus the ones that are not about code generation (samples, passes, regalloc, inline).
+// Applies it to ctx.audio like set_codegen_level and stores the level it stands for (0, 1, 2, or kCodegenLevelCustom for a list that
+// is none of those) in *level. On a bad word returns false, says which in *err, and leaves ctx alone.
+bool apply_codegen_spec(CodeGenCtx& ctx, const std::string& spec, int* level, std::string* err);
+inline bool valid_codegen_spec(const std::string& spec, std::string* err) {
+    CodeGenCtx scratch;
+    int level = 0;
+    return apply_codegen_spec(scratch, spec, &level, err);
+}
+
+// What a host does when nobody said anything more specific: `flag` (the value of --jit-level, null or empty when not given), else the
+// environment variable EMBER_JIT_LEVEL, else the build's default (the CMake option EMBER_JIT_LEVEL_DEFAULT, 0 until the list in
+// plan_ARM_SPEED 4.3 is done). The result is not checked: pass it to valid_codegen_spec.
+std::string resolve_codegen_spec(const char* flag);
+
+// "0", "1", "2" or "custom": the name of a level, for the backend and PERF lines.
+const char* codegen_level_name(int level);
 
 // Compile one function. Returns the JIT'd bytes + (after finalize) entry.
 // Source-compatible legacy wrapper (Red 5): a thin shim over the internal
