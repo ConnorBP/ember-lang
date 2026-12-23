@@ -124,7 +124,7 @@
     {
       const src = await get('changes.ember');
       for (let pass = 0; pass < 2; pass++) {
-        EPS.voxBudget = pass === 0 ? 12000 : (1 << 30);   // 6000 before the map (34 ready frames); the map adds 1,280 bytes a row of the world's width and its groups
+        EPS.voxBudget = pass === 0 ? 16000 : (1 << 30);   // was 6000 (34 ready frames) before the map, which adds 1,280 bytes for each row the world's width and its groups need
         pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
         M._ec_shade_host(1);
         load(src, 0);
