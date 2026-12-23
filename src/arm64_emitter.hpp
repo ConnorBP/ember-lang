@@ -627,6 +627,16 @@ public:
         insn(0xFD000000u | (imm12<<10) | (r(base)<<5) | v(t));
     }
 
+    // Register-offset forms with the index scaled by the access size (LSL #2 / #3): base + (idx << shift).
+    //   ldr x0,[x1,x2,lsl #3] = 0xF8627820 ; ldr s0,[x1,x2,lsl #2] = 0xBC627820 ; ldr d0,[x1,x2,lsl #3] = 0xFC627820
+    //   str x0,[x1,x2,lsl #3] = 0xF8227820 ; str s0,[x1,x2,lsl #2] = 0xBC227820 ; str d0,[x1,x2,lsl #3] = 0xFC227820
+    void ldr64_idx8(XReg t, XReg base, XReg idx) { insn(0xF8607800u | (r(idx)<<16) | (r(base)<<5) | r(t)); }
+    void str64_idx8(XReg t, XReg base, XReg idx) { insn(0xF8207800u | (r(idx)<<16) | (r(base)<<5) | r(t)); }
+    void ldr_f32_idx4(ArmVReg t, XReg base, XReg idx) { insn(0xBC607800u | (r(idx)<<16) | (r(base)<<5) | v(t)); }
+    void ldr_f64_idx8(ArmVReg t, XReg base, XReg idx) { insn(0xFC607800u | (r(idx)<<16) | (r(base)<<5) | v(t)); }
+    void str_f32_idx4(ArmVReg t, XReg base, XReg idx) { insn(0xBC207800u | (r(idx)<<16) | (r(base)<<5) | v(t)); }
+    void str_f64_idx8(ArmVReg t, XReg base, XReg idx) { insn(0xFC207800u | (r(idx)<<16) | (r(base)<<5) | v(t)); }
+
     // fadd/fsub/fmul/fdiv f32  [verified: fadd s0,s1,s2 = 0x1E222820; ...]
     void fadd_f32(ArmVReg d, ArmVReg n, ArmVReg m) { fp3(0x1E200800u, 2, d, n, m); }
     void fsub_f32(ArmVReg d, ArmVReg n, ArmVReg m) { fp3(0x1E200800u, 3, d, n, m); }

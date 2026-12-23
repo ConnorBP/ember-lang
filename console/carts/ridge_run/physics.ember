@@ -129,6 +129,56 @@ fn update_bobble(ca: i64, sa: i64, boost_kick: bool) {
     g_prev_fw_comp = g_fw_comp;
 }
 
+// Turning in the air, one substep. The gyro answers at once and pushes harder and harder the longer a direction is held: its
+// force follows one smooth curve from GYRO_BASE to GYRO_PEAK, with no dead time and no steps. Spin is kept in 1/1024 units here
+// (g_angv and the rest in g_angv_f), so that even the first, gentle push counts.
+fn air_turn(gas: bool, brake: bool) {
+    let dir: i64 = (gas ? 1 : 0) - (brake ? 1 : 0);        // + is nose up, which is a negative g_angv
+    let mut spin: i64 = g_angv * 1024 + g_angv_f;
+    if (dir == 0) {
+        g_spool = (abs_i64(g_spool) <= GYRO_FADE) ? 0 : ((g_spool > 0) ? g_spool - GYRO_FADE : g_spool + GYRO_FADE);
+        spin = (spin * cur_gyro_steady()) / 1000;
+    } else {
+        // turning the other way first lets the old wind-up run down, quickly but not in one step
+        g_spool = clamp_i64(g_spool + dir * (cur_gyro_wind() + ((dir * g_spool < 0) ? GYRO_FADE : 0)), -GYRO_FULL, GYRO_FULL);
+        let w: i64 = (dir * g_spool > 0) ? (dir * g_spool) / 16 : 0;                       // 0..1024
+        let f: i64 = GYRO_BASE + ((GYRO_PEAK - GYRO_BASE) * ((w * w) / 1024)) / 1024;      // in 1/1024 units a substep
+        spin -= dir * ((f * STAGE_GYRO_PCT[view_stage()]) / 100);
+        // against a spin the car already has, the gyro holds it: the faster the spin, the harder. With the spin, it still steadies
+        // the car at first and lets go little by little as it winds up.
+        let st: i64 = cur_gyro_steady();
+        spin = (spin * ((dir * spin > 0) ? GYRO_CATCH : st + ((990 - st) * w) / 1024)) / 1000;
+    }
+    spin = clamp_i64(spin, -AIR_MAX_SPIN * 1024, AIR_MAX_SPIN * 1024);
+    g_angv = spin / 1024;
+    g_angv_f = spin - g_angv * 1024;
+}
+
+// MAGWHEELS: each wheel near the ground is pulled square to it. Only right way up, and less and less on steep faces, so
+// the car never hangs on a cliff.
+fn mag_pull(is_rear: bool, ca: i64, sa: i64, lv: i64) {
+    let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
+    let ly: i64 = cur_susp_rest();
+    let rx: i64 = (lx * ca - ly * sa) / FP;
+    let ry: i64 = (lx * sa + ly * ca) / FP;
+    let wx: i64 = g_cx + rx;
+    let dy_s: i64 = terrain_dy_scaled(wx);
+    let nlen: i64 = isqrt(65536 + dy_s * dy_s);
+    let nx: i64 = (dy_s * FP) / nlen;
+    let up: i64 = (256 * FP) / nlen;                       // 1024 on the flat, 512 on a 60 degree face
+    let gap: i64 = ((terrain_y(wx) - (g_cy + ry + WHEEL_R)) * up) / FP;
+    if (gap >= MAG_RANGE || up < 400) { return; }
+    if ((up * ca - nx * sa) / FP < 600) { return; }        // the car leans too far from the ground
+    let near: i64 = clamp_i64(MAG_RANGE - gap, 0, MAG_RANGE);
+    let mut f: i64 = (cur_stage_grav() * MAG_PULL_TBL[lv] * 8) / 200;      // in eighths, per wheel
+    f = (((f * near) / MAG_RANGE) * (up - 300)) / 724;
+    let fx: i64 = (-nx * f) / (8 * FP);
+    let fy: i64 = (up * f) / (8 * FP);
+    g_vx += fx;
+    g_vy += fy;
+    g_angv += ((rx / 16) * fy - (ry / 16) * fx) / INV_I_DIV;
+}
+
 // Solve one wheel's terrain contact: spring-damper normal impulse, rotational
 // torque, bump-stop projection, and slope-aware tangential drive / brake traction.
 fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on: bool) -> bool {
@@ -203,7 +253,7 @@ fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool, boost_on
     // Slope traction factor: stage traction x tire climb bite on steep hills.
     let mut grip_eff: i64 = cur_stage_grip_pct();
     if (uphill > 140) {
-        let slope_eff: i64 = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120);
+        let slope_eff: i64 = clamp_i64(100 + ((grip_lv - 100) * uphill) / 640, 70, 120) + mag_level() * MAG_GRIP;
         grip_eff = (grip_eff * slope_eff) / 100;
     }
 
@@ -280,7 +330,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         if (g_boost > cap_b) { g_boost = cap_b; }
     }
 
-    let air_t: i64 = cur_air_torque() + cur_stage_air_add();
+    let mag: i64 = mag_level();
     let grav: i64 = cur_stage_grav();
     for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
         // 1. Stage-scaled gravity (Alpine=40, Low-Grav Crater=22, Basalt Bridge=46)
@@ -294,20 +344,22 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         // 3. Two-wheel spring-damper ground contact
         let r_hit: bool = solve_wheel(true, ca, sa, gas, brake, g_boosting);
         let f_hit: bool = solve_wheel(false, ca, sa, gas, brake, g_boosting);
+        if (!r_hit && !f_hit && (g_rw_gnd || g_fw_gnd) && g_angv < -TAKEOFF_SPIN) { g_angv = -TAKEOFF_SPIN; }
         g_rw_gnd = r_hit;
         g_fw_gnd = f_hit;
+        if (mag > 0) { mag_pull(true, ca, sa, mag); mag_pull(false, ca, sa, mag); }
 
         // 4. Mid-air pitch control (scales with Stunt Gyro!) & jet surge
         if (!r_hit && !f_hit) {
-            if (gas) { g_angv -= air_t; }
-            if (brake) { g_angv += air_t; }
+            air_turn(gas, brake);
             if (g_boosting) {
                 let air_jet: i64 = cur_boost_force() / 2;
                 g_vx += (ca * air_jet) / FP;
                 g_vy += (sa * air_jet) / FP;
             }
-            g_angv = (g_angv * 990) / 1000;
         } else {
+            g_spool = 0;
+            g_angv_f = 0;
             g_angv = (g_angv * 968) / 1000;
         }
 
@@ -371,30 +423,27 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
 
             let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
             if (g_air_rot <= -flip_thresh) {
-                let fc: i64 = cur_flip_coins();
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
-                add_bank_coins(fc);
+                let fc: i64 = pay_coins(cur_flip_coins());
                 g_boost = clamp_i64(g_boost + 240, 0, cap_b);
                 trigger_pop(4, fc, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
             } else if (g_air_rot >= flip_thresh) {
-                let fc: i64 = cur_flip_coins();
                 g_flips += 1;
                 g_score += FLIP_BONUS_PTS;
-                add_bank_coins(fc);
+                let fc: i64 = pay_coins(cur_flip_coins());
                 g_boost = clamp_i64(g_boost + 240, 0, cap_b);
                 trigger_pop(5, fc, g_cx, g_cy - 14 * FP);
                 burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
                 sfx_flip();
             } else if (g_air_frames >= 36) {
-                let ac: i64 = cur_air_coins();
                 let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 36) / 10) * 25;
                 g_score += bonus;
-                add_bank_coins(ac);
+                let ac: i64 = pay_coins(cur_air_coins());
                 g_boost = clamp_i64(g_boost + 100, 0, cap_b);
-                trigger_pop(3, ac, g_cx, g_cy - 14 * FP);
+                if (ac > 0) { trigger_pop(3, ac, g_cx, g_cy - 14 * FP); }
                 sfx_air_bonus();
             }
         }
@@ -422,7 +471,7 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
     if (g_fuel > 0) {
         let mut burn: i64 = cur_fuel_idle();
         if (gas) {
-            burn += cur_fuel_gas();
+            burn += cur_fuel_gas() + ((mag > 0) ? MAG_FUEL : 0);
             if (sa_end < -220 && (g_rw_gnd || g_fw_gnd)) {
                 burn += FUEL_UPHILL;
             }
@@ -494,8 +543,9 @@ fn update_vehicle(gas: bool, brake: bool, boost_btn: bool) {
         g_dist_m = meters;
         if (g_dist_m >= g_last_mile_m + 50) {
             g_last_mile_m += 50;
-            add_bank_coins(cur_mile_coins(g_last_mile_m));
+            let mc: i64 = pay_coins(cur_mile_coins(g_last_mile_m));
             trigger_pop(10, g_last_mile_m, g_cx, g_cy - 16 * FP);
+            g_pop_aux = mc;
             sfx_air_bonus();
         }
     }

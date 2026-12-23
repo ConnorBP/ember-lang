@@ -314,6 +314,19 @@ struct CodeGenCtx {
     // spills every VReg to a frame slot (the Stage A/C behavior, unchanged).
     bool enable_regalloc = false;
 
+    // Audio-path code generation (docs/planning/plan_WASM_BACKEND.md, stage N). Every switch defaults to off, and with all of
+    // them off the emitted bytes are exactly what they were before. The VST wrapper sets them (AudioJitOptions); they change
+    // how code is made, never what it computes: float results stay bit-identical.
+    struct AudioCodegen {
+        bool inline_samples = false;  // audio_load_sample / audio_store_sample (+_f64) as inline code instead of a native call
+        bool forward = false;         // use the value an instruction just left in x9/v0 (rax/xmm0) instead of reloading its home
+        bool operands = false;        // integer operands go straight to the operation: no shuffle through scratch registers
+        bool cmp_branch = false;      // a compare that only feeds the block's branch becomes compare + conditional jump
+        bool index = false;           // an array element address that only feeds the next load/store folds into the access
+        bool layout = false;          // no jump to the next block
+        bool frame_sp = false;        // frame homes beyond the short-offset range by one SP-relative access (ARM64) instead of address + access
+    } audio;
+
     // --- Stage A: thin three-address IR backend (docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.3 Stage 2) ---
     // A compile-time AST -> ThinFunction -> x86 path, alternative to the
     // tree-walker. Default false -> compile_func runs the existing CG tree-walk

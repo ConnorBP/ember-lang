@@ -406,15 +406,15 @@ class ModelSink : public ember::display::Sink {
 public:
     ember::display::DisplayGl* dg = nullptr;
     bool drew = false;
-    void set_palette(const uint8_t pal64[64]) override { if (dg) dg->set_palette(pal64); }
-    void set_look(const ember::display::PresetDef& p, int floor) override { if (dg) dg->set_look(p, floor); }
+    void set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild) override { if (dg) dg->set_palette(pal64, glow32, rebuild); }
+    void set_look(const ember::display::PresetDef& p, int floor, const uint8_t* lut) override { if (dg) dg->set_look(p, floor, lut); }
     void draw(const ember::display::DrawState& st, const uint8_t* fb, const uint8_t* plane) override {
         if (dg) dg->draw(st, fb, plane);
         drew = true;
     }
 };
 
-// The composite scale and the sampling of the screen rect: an exact 160k x 144k rect is presented NEAREST at k; any other rect
+// The picture's scale and the sampling of the screen rect: an exact 160k x 144k rect is drawn at k (nearest); any other rect
 // (--fit, or a bare layout that does not fill) gets a composite at the largest whole scale that fits, presented LINEAR.
 struct ScreenFit { int s; bool nearest; };
 static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
@@ -471,7 +471,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
             const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
-            use_gl = glp.finish(f0.s, stage, reason);
+            use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
             if (!use_gl) glp.close();
         }
         if (use_gl) {
@@ -529,14 +529,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::display::ScreenModel model(msink);
     model.set_screen(opt.look);
     model.set_calm(opt.calm);
-    uint8_t last_pal[64] = {};
-    bool pal_valid = false;
-    auto sync_palette = [&]() {
+    // The cart's own 16 colours and their glow (ec_palette_rgba / ec_palette_glow), read each frame just before the model's
+    // draw(). The model only marks the frame; the draw that follows shows it (no second draw). A new build, a Reset or a frame
+    // counter that went back is a cold start (launch, return to the launcher): the colours snap instead of fading with Calm.
+    int pal_build = -1, pal_reset = -1, pal_frame = 0;
+    auto sync_palette = [&](bool force_snap = false) {
         const uint8_t* p = ec_palette_rgba();
-        if (!p || (pal_valid && std::memcmp(last_pal, p, 64) == 0)) return;
-        std::memcpy(last_pal, p, 64);
-        pal_valid = true;
-        model.set_palette(p);
+        if (!p) return;
+        const int bid = ec_stat(10), rn = ec_stat(9), fr = ec_stat(0);
+        const bool snap = force_snap || bid != pal_build || rn != pal_reset || fr < pal_frame;
+        pal_build = bid; pal_reset = rn; pal_frame = fr;
+        model.sync_palette(p, ec_palette_glow(), snap);
     };
     sync_palette();
     if (use_gl && !opt.quiet) {
@@ -671,7 +674,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
             const ScreenFit f = fit_screen(lay);
-            glp.dg.ensure_composite(f.s);
             model.resize(f.s, lay.screen.w, lay.screen.h);
         }
         update_cursor();
@@ -684,7 +686,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_RenderCopy(ren, tex, nullptr, &dst);
         if (present) SDL_RenderPresent(ren);
     };
-    // GL: the border quad and the composite quad into the window; swap only when asked (the dump reads the back buffer).
+    // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
@@ -1175,7 +1177,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         if (steps > 0) model.frame(t_top_ms, present_now);
-        present_now = present_now || msink.drew;   // a ladder step redraws the composite
+        present_now = present_now || msink.drew;   // a ladder step redraws the picture
         if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
         if (present_now) {
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
@@ -1238,7 +1240,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const char* renderer_name = "unknown";
             if (use_gl) {
                 // The final state through the real shaders: draw it again, present without a swap, read the back buffer.
-                sync_palette();
+                sync_palette(true);
                 if (const uint8_t* fbp = ec_framebuffer()) {
                     const uint8_t* d = ec_display();
                     model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);

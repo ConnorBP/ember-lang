@@ -1,0 +1,53 @@
+// PALETTE PROBE - the test cart for plan_CART_PALETTES: it sets, fades and resets its own 16 colours on a fixed timetable,
+// and draws what it shows (16 swatches, the slot numbers, a lamp that glows when its slot is marked).
+//   tick   1 .. 59   the console palette (the cart has not asked for anything)
+//   tick  60         palette(CAIRNLIGHT): green moss, brown timber, AMBER marked *5 (the block game's colours)
+//   tick 120 .. 376  palette_fade(HEATHLAND, t) with t = tick - 120: dusk comes in over 256 ticks
+//   tick 400         palette_set(15, 0xff4fd8): one slot pulses to a new colour
+//   tick 440         palette("default"): the console palette again
+// g_ok is the last result a call returned, g_step the number of calls made. Used by console_headless_test and the web tests.
+global g_ok: i64 = 7;
+global g_step: i64 = 0;
+global g_t: i64 = 0;
+
+fn cairnlight() -> i64 {
+    return palette(r"""
+        0b0e14:VOID    151b27:NIGHT   212a3a:DUSK    35425a:SLATE
+        34503a:MOSS    687891:FOG     a5b2c4:MIST    dde5ee:FROST
+        3e1316:CINDER  8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND    83995e:LICHEN  4b9bc9:TIDE
+    """);
+}
+
+fn dusk(t: i64) -> i64 {
+    return palette_fade(r"""
+        18112b 33204f 5b3b8c 9168c4 123f38 2a7f55 83c45a f6f0dd
+        4c2433 b23a72 da7a4e f3cd66*4 474a68 9391b5 d6bcf2 4fb5a5
+    """, t);
+}
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    g_t += 1;
+    if (g_t == 60) { g_ok = cairnlight(); g_step += 1; }
+    if (g_t >= 120 && g_t <= 376) { g_ok = dusk(g_t - 120); g_step += 1; }
+    if (g_t == 400) { palette_set(15, 0xff4fd8); g_step += 1; }
+    if (g_t == 440) { g_ok = palette("default"); g_step += 1; }
+    cls(0);
+    let mut i: i64 = 0;
+    while (i < 16) {
+        color(i);
+        rect(8 + i * 9, 20, 8, 40);
+        color(7);
+        cursor(8 + i * 9, 64);
+        num(i);
+        i += 1;
+    }
+    color(12); circ(80, 100, 10);          // slot 12 is AMBER: a light in CAIRNLIGHT, a plain colour in the console palette
+    color(7); cursor(8, 4); num(g_t);
+}

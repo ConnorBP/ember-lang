@@ -8,6 +8,7 @@
   const EPD = window.EPD;
   const W = 160, H = 144;
   const SLEW = 8;                 // Calm: the shown level moves toward the cart's by at most this much per presented frame
+  const PAL_STEP = 16;            // Calm: each channel of the shown palette (and glow byte) moves toward the cart's by at most this much per presented frame
   const RISE = 0.015;             // Calm: the shown mean light may rise by at most this per presented frame
   // the quality ladder's numbers (spec 8; createLadder says how they are used)
   const LADDER = {
@@ -214,8 +215,11 @@
     const lad = createLadder();                             // the quality ladder (level 0 full, 1 level 2 dropped, 2 bloom dropped)
     let lastRaf = 0, lastDrew = false, ctxGen = 0;          // ctxGen: bumped on each context loss and restore
     let s = 1, dpr = 1, cssW = 160, cssH = 144;
-    let pal = new Uint8Array(64);
+    let pal = new Uint8Array(64);                           // the 16 colours shown now (a Calm slew moves them toward palT)
     for (let i = 0; i < 16; i++) pal[i * 4 + 3] = 255;
+    let glow = new Uint8Array(EPD.DEFAULT_GLOW);            // their glow (16) and warmth (16): ec_palette_glow
+    const palT = new Uint8Array(64), glowT = new Uint8Array(EPD.DEFAULT_GLOW);   // what the cart asked for
+    palT.set(pal);
     const lastFb = new Uint8Array(W * H);
     const lastPlane = new Uint8Array(W * H);                // the light plane (0..100, 255 = ambient) while planeOn
     let planeOn = false;
@@ -228,10 +232,11 @@
     const lum = new Float64Array(16);
     const hist = new Int32Array(16);
     const self = {
-      isGL: false, setPalette: setPalette, draw: draw, resize: resize, invalidate: invalidate,
+      isGL: false, setPalette: setPalette, syncPalette: syncPalette, draw: draw, resize: resize, invalidate: invalidate,
       setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame, forgive: forgive,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
+      get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
         const st = pipe ? pipe.status() : {};
         st.ladder = lad.status();
@@ -254,9 +259,9 @@
       const k = ladderK(P, lad.level);
       return Object.assign({}, P, { k1: k[0], k2: k[1] });
     }
-    function rebuildLut() {
-      EPD.buildLut(pal, lookOf(screen), floor, lutBytes);
-      if (pipe) pipe.setLook(effectiveLook(), floor);
+    function rebuildLut() {                                 // one table build per change: the GL pipeline takes this one
+      EPD.buildLut(pal, lookOf(screen), floor, lutBytes, glow);
+      if (pipe) pipe.setLook(effectiveLook(), floor, lutBytes);
     }
     // The ladder starts over when the look, the scale, the canvas size or the GL context changes (each can change
     // the cost of a frame or the screen it is shown on); the palette, the floor, Calm and a cart switch do not.
@@ -323,8 +328,8 @@
       glCanvas.__triedGL = true;
       try { pipe = EPD.create(glCanvas); } catch (e) { pipe = null; }
       if (!pipe) return false;
-      pipe.setPalette(pal);
-      pipe.setLook(effectiveLook(), floor);
+      pipe.setPalette(pal, glow, true);
+      pipe.setLook(effectiveLook(), floor, lutBytes);
       mode = 'gl'; self.isGL = true; cur = glCanvas;
       return true;
     }
@@ -393,12 +398,43 @@
 
     // ---- state ---------------------------------------------------------------------------------------
     function invalidate() { dirty = true; if (haveFb) present(false); }
-    function setPalette(rgba64) {
+    // start-up and reboot: the colours are adopted at once, and the frame is drawn now when there is one (a cart's own
+    // colours change through syncPalette instead, which only marks the next frame)
+    function setPalette(rgba64, glow32) {
       pal = new Uint8Array(64);
       pal.set(rgba64.subarray ? rgba64.subarray(0, 64) : rgba64);
-      if (pipe) pipe.setPalette(pal);
+      glow = new Uint8Array(glow32 ? (glow32.subarray ? glow32.subarray(0, 32) : glow32) : EPD.DEFAULT_GLOW);
+      palT.set(pal); glowT.set(glow);
+      if (pipe) pipe.setPalette(pal, glow, true);
       rebuildLut();
       invalidate();
+    }
+    function sameBytes(a, b, n) { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; }
+    function palMoving() { return !sameBytes(pal, palT, 64) || !sameBytes(glow, glowT, 32); }
+    // The cart's colours, read from the core every frame just before draw() (ec_palette_rgba, ec_palette_glow). A change is
+    // not drawn here: it marks the next frame, and that frame's own draw shows it (one draw and one table build per change).
+    // snap: a cart launch, Reset or reboot, which must not fade in from the launcher's colours. With Calm on a change
+    // moves each channel at most PAL_STEP per presented frame; with Calm off it is adopted at once, as a cls() is.
+    // Returns true when the colours differ from the last ones sent.
+    function syncPalette(rgba64, glow32, snap) {
+      const g = glow32 || EPD.DEFAULT_GLOW;
+      if (sameBytes(palT, rgba64, 64) && sameBytes(glowT, g, 32) && (!snap || !palMoving())) return false;
+      palT.set(rgba64.subarray ? rgba64.subarray(0, 64) : rgba64);
+      glowT.set(g.subarray ? g.subarray(0, 32) : g);
+      if (!calm || snap) {
+        pal.set(palT); glow.set(glowT);
+        if (pipe) pipe.setPalette(pal, glow, true);
+        rebuildLut();
+      }
+      dirty = true;
+      return true;
+    }
+    function slewBytes(cur, tgt, n, skipAlpha) {            // each byte moves toward its target by at most PAL_STEP
+      for (let i = 0; i < n; i++) {
+        if (skipAlpha && (i & 3) === 3) continue;
+        const d = tgt[i] - cur[i];
+        cur[i] += d > PAL_STEP ? PAL_STEP : d < -PAL_STEP ? -PAL_STEP : d;
+      }
     }
     function setScreen(name) {
       screen = (name === 'off' || presets().presets[name]) ? name : presets().default;
@@ -415,7 +451,10 @@
     }
     function setCalm(on) {
       calm = !!on;
-      if (!calm) { shown = target; gain = 1; }
+      if (!calm) {
+        shown = target; gain = 1;
+        if (palMoving()) { pal.set(palT); glow.set(glowT); if (pipe) pipe.setPalette(pal, glow, true); rebuildLut(); }
+      }
       prevY = 0; primed = false;
       invalidate();
     }
@@ -446,6 +485,11 @@
       dirty = false;
       if (calm && advance) {
         if (shown !== target) shown = shown < target ? Math.min(target, shown + SLEW) : Math.max(target, shown - SLEW);
+        if (palMoving()) {                                  // the colours take their step before the limiter reads them
+          slewBytes(pal, palT, 64, true); slewBytes(glow, glowT, 32, false);
+          if (pipe) pipe.setPalette(pal, glow, true);
+          rebuildLut();
+        }
         limiter();
       }
       if (mode === 'gl') {
@@ -470,7 +514,7 @@
       }
       const first = !haveFb;
       haveFb = true;
-      if (!(changed || first || dirty || (calm && (shown !== target || gain < 1)))) return false;
+      if (!(changed || first || dirty || (calm && (shown !== target || gain < 1 || palMoving())))) return false;
       present(true);
       return true;
     }
@@ -526,9 +570,10 @@
   EP.Render = {
     create: create,
     // pure helpers, shared with the tests (console/tests/display_lut_test.cjs)
-    buildLut: function (pal, preset, floor, out) { return EPD.buildLut(pal, preset, floor, out); },
+    buildLut: function (pal, preset, floor, out, glow) { return EPD.buildLut(pal, preset, floor, out, glow); },
     gapEff: function (gap, s) { return EPD.gapEff(gap, s); },
     gauss9: function (sigma) { return EPD.gauss9(sigma); },
+    PAL_STEP: PAL_STEP, DEFAULT_GLOW: EPD.DEFAULT_GLOW,
     LADDER: LADDER, createLadder: createLadder, ladderLevels: ladderLevels, watchVisibility: watchVisibility,
     presets: function () { return presets(); }
   };

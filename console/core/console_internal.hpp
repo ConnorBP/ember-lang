@@ -101,6 +101,14 @@ struct Device {
     int64_t cur_x = 0, cur_y = 0, cur_x0 = 0;
     int tscale = 1;
     uint8_t palmap[kPaletteSize];
+    // The 16 colours (plan_CART_PALETTES): what the host shows, and the base that palette_fade mixes from. pal_rgba is the
+    // shown set (RGBA, ec_palette_rgba); pal_glow is 16 glow values (0..96, sixteen per mark) then 16 warmth values
+    // (0..255, how much of the look's orange halo filter the light takes), ec_palette_glow. pal_base* is the last
+    // palette() text, which palette_set and palette_fade never move.
+    uint8_t pal_rgba[64];
+    uint8_t pal_glow[32];
+    uint8_t pal_base_rgb[48];
+    uint8_t pal_base_glow[16], pal_base_warm[16];
     Sprite bank[kMaxSprites];
     uint32_t btn_now = 0, btn_prev = 0;
     int8_t axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127, latched per tick (ec_tick_ex)
@@ -153,10 +161,19 @@ void device_set_active_ctx(context_t* ctx);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
-// Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
+// Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes): the CONSOLE palette. It never changes;
+// the colours on screen are Device::pal_rgba, which start as this and which a cart may replace (palette()).
 extern const uint8_t kPaletteRGBA[64];
+// The console palette's glow marks (slots 9..14 are *1..*6, as the look tables had them) and warmth, in the pal_glow layout.
+extern const uint8_t kPaletteGlow[32];
+// Hot swap, after migrate and before @on_reload: when the new source no longer calls palette(), palette_fade( or
+// palette_set(, the console palette comes back (the rule music follows for a tune the source no longer names).
+void device_palette_hot_swap(const char* src, size_t len);
+// True for the natives added after the published runtime 1.2.0 (stick, the palette natives, ...). A cart that defines a
+// top-level function of the same name keeps its own: compile_inner drops these natives from that cart's table.
+bool native_is_overridable(const std::string& name);
 
-// Registers the 90 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 94 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

@@ -1,5 +1,9 @@
 # Plan — WASM target (compile the ember compiler/interpreter to WebAssembly)
 
+> **2026-12-22:** section 8 put "JIT-in-WASM via runtime module generation" out of scope. The user has since asked for
+> it, and for ahead-of-time compilation of Ember to wasm. That work is planned in `plan_WASM_BACKEND.md`. The
+> interpreter described here stays as the fallback.
+
 > ⚠️ **Audited in `WASM_AUDIT.md` (GO verdict — "READY-WITH-FIXES").**
 > Before W0 starts, incorporate the audit's corrections. The headline
 > deltas vs. this plan:

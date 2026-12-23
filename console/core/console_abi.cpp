@@ -30,7 +30,8 @@ const ember::console::EmbeddedCart* cart_at(int i) {
 EC_API int ec_abi_version(void) { return 1; }
 EC_API int ec_width(void) { return ember::console::kScreenW; }
 EC_API int ec_height(void) { return ember::console::kScreenH; }
-EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::kPaletteRGBA; }
+EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::device().pal_rgba; }
+EC_API const uint8_t* ec_palette_glow(void) { return ember::console::device().pal_glow; }
 EC_API const uint8_t* ec_framebuffer(void) { return ember::console::device().fb; }
 
 EC_API char* ec_src_buffer(int len) {
