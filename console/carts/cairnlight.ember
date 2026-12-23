@@ -4249,7 +4249,7 @@ fn rimers_at_flame() -> i64 {
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] != 0 && hostile_kind(c_k[i])) {
             let dx: i64 = c_x(i) - bx; let dz: i64 = c_z(i) - bz;
-            if (dx * dx + dz * dz < 2560 * 2560 && abs_i64(c_y(i) - CAIRN_GY[4] * 256) < 1500) { n += 1; }
+            if (dx * dx + dz * dz < 1664 * 1664 && abs_i64(c_y(i) - CAIRN_GY[4] * 256) < 1500) { n += 1; }
         }
     }
     return n;
@@ -5429,7 +5429,7 @@ fn hint_l2(h: i64) -> i64 {
     if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
     if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
     if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
-    if (h == H_LAST) { return text("LAMPS KEEP RIMERS FROM THE FLAME"); }
+    if (h == H_LAST) { return text("RING THE PLAZA WITH LIGHT"); }
     if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
     if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
     if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }
@@ -6692,12 +6692,12 @@ fn goal_line2(y: i64, step: i64) -> i64 {
     if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
     if (step == 7) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
     if (step == 8) {
-        if (g_stk == 0) { return text("ON THE RIM: SELECT+DOWN AIMS, B PLACES"); }
-        text("STAND ON THE RIM, AIM DOWN: "); return hint_place();
+        if (g_stk == 0) { return text("BUILD UP TO THE RIM. B PLACES"); }
+        text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
     }
     if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
     if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
-    if (step == 11) { text("FLAME "); num(g_flame); return text("  LAMPS KEEP RIMERS OFF"); }
+    if (step == 11) { text("FLAME "); num(g_flame); return text("  RING THE PLAZA WITH LIGHT"); }
     if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
     return text("THREE ARE STILL COLD. KEEP BUILDING");
 }

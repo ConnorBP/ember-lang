@@ -89,7 +89,7 @@ function follow(s, p, tol) {
   }
   return { st, ticks, ok: true };
 }
-const lampRingAll = (s) => { for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; lamp(s, Math.round(128 + 10 * Math.cos(a)), 45, Math.round(128 + 10 * Math.sin(a))); } for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6 + Math.PI / 12; lamp(s, Math.round(128 + 14 * Math.cos(a)), 45, Math.round(128 + 14 * Math.sin(a))); } };
+const lampRingAll = (s) => { for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; lamp(s, Math.round(128 + 6 * Math.cos(a)), 45, Math.round(128 + 6 * Math.sin(a))); } };
 const near = (a, b, r) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= r;
 const CAIRNS = [[60, 78], [196, 64], [70, 196], [192, 198], [128, 128]];
 
@@ -342,11 +342,11 @@ function lastSection() {
   const out = {};
   for (const prepared of [false, true]) {
     const { s } = boot(CART); play(s); s.cmd(63, 15); s.tick(0);
-    put(s, 128.5, 45, 119.5, 0, 0);
+    put(s, 128.5, 45, prepared ? 119.5 : 124.5, 0, 0);   // the unprepared player stays on the plaza by the cairn
     if (prepared) lampRing(s);
     set(s, 128, 49, 128, 8);
     let g = g62(s), i = 0, units = [], hostMax = 0, st;
-    while (i < 16000) { st = s.tick(0); units.push(s.units); hostMax = Math.max(hostMax, st.hostile); i++; if (i % 60 === 0) { g = g62(s); if (g.won || (g.fails && !g.last && i > 200)) break; } }
+    while (i < 16000) { st = s.tick(0); units.push(s.units); hostMax = Math.max(hostMax, st.hostile); i++; if (i % 60 === 0) { if (!prepared && st.py / 256 < 30) put(s, 128.5, 45, 124.5, 0, 0); g = g62(s); if (process.env.CL_DEBUG && i % 600 === 0) console.log("  n " + i + " flame " + g.flame + " host " + st.hostile + " hit " + g.hit + " py " + (st.py/256).toFixed(1)); if (g.won || (g.fails && !g.last && i > 200)) break; } }
     g = g62(s);
     out[prepared ? 'p' : 'u'] = { g, i, st, units, hostMax };
     if (!prepared) check(g.fails === 1 && g.won === 0, 'long night: an unprepared player loses the night (flame out after ' + i + ' ticks)');

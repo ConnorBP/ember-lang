@@ -146,7 +146,7 @@ fn rimers_at_flame() -> i64 {
     for (let mut i: i64 = 0; i < NC; i += 1) {
         if (c_k[i] != 0 && hostile_kind(c_k[i])) {
             let dx: i64 = c_x(i) - bx; let dz: i64 = c_z(i) - bz;
-            if (dx * dx + dz * dz < 2560 * 2560 && abs_i64(c_y(i) - CAIRN_GY[4] * 256) < 1500) { n += 1; }
+            if (dx * dx + dz * dz < 1664 * 1664 && abs_i64(c_y(i) - CAIRN_GY[4] * 256) < 1500) { n += 1; }
         }
     }
     return n;

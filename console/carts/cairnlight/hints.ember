@@ -112,7 +112,7 @@ fn hint_l2(h: i64) -> i64 {
     if (h == H_FEN) { return text("WET HANDS CANNOT STRIKE A SPARK"); }
     if (h == H_TEETH) { return text("THE WIND NEEDS ALL FOUR SIDES CLOSED"); }
     if (h == H_RIME) { return text("A STEADY HAND NEEDS WARMTH. ICE CRACKS"); }
-    if (h == H_LAST) { return text("LAMPS KEEP RIMERS FROM THE FLAME"); }
+    if (h == H_LAST) { return text("RING THE PLAZA WITH LIGHT"); }
     if (h == H_PEAK) { return text("IT WANTS ALL FOUR BURNING"); }
     if (h == H_WAY) { return text("THE NEXT ONE IS NEVER FAR"); }
     if (h == H_FROST) { return text("THE LAKES FREEZE: NEW WAYS OPEN"); }

@@ -171,12 +171,12 @@ fn goal_line2(y: i64, step: i64) -> i64 {
     if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
     if (step == 7) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
     if (step == 8) {
-        if (g_stk == 0) { return text("ON THE RIM: SELECT+DOWN AIMS, B PLACES"); }
-        text("STAND ON THE RIM, AIM DOWN: "); return hint_place();
+        if (g_stk == 0) { return text("BUILD UP TO THE RIM. B PLACES"); }
+        text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
     }
     if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
     if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
-    if (step == 11) { text("FLAME "); num(g_flame); return text("  LAMPS KEEP RIMERS OFF"); }
+    if (step == 11) { text("FLAME "); num(g_flame); return text("  RING THE PLAZA WITH LIGHT"); }
     if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
     return text("THREE ARE STILL COLD. KEEP BUILDING");
 }
