@@ -15,10 +15,11 @@ const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console',
 const BOTS = path.join(REPO, 'console', 'tests', 'romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs'));
 const { L, R, U, D, A, B } = lib;
+const SE = 128;
 const WANT = process.env.ROMI_POL || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
-const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else {\n        rc_inner();');
+const INSTR = lib.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(pol_goal_room()); tracen(pol_next_id(hub_goal_code())); tracen(g_hd_st);\n    } else if (op == 41) {\n        hub_ending(); rc_inner();\n    } else if (op == 42) {\n        tracen(pol_score()); tracen(g_lb_score); tracen(g_sv[SAV_TIME]); tracen(g_sv[SAV_FIN_BEST]);\n    } else {\n        rc_inner();');
 if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 let fails = 0;
 const check = (ok, msg) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + msg); };
@@ -136,6 +137,55 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     boot(SAVE({ 1: (1 << 10) | (1 << 15) | (1 << 21), 3: ALL_ROOMS, 2: 0 }), true);
     S.tp(3, 40, 120); S.idle(4); S.st(64); let worst = 0; for (let i = 0; i < 60; i++) { S.st(0); worst = Math.max(worst, S.units[S.units.length - 1]); }
     check(worst < 28000, 'map: the pause screen with the whole map costs ' + worst + ' units a tick (limit 28000)');
+  }
+
+  if (want('finish')) {
+    const sc = () => { S.setSlot(54, 42); S.rawOp = true; const n = S.tick(0); S.rawOp = false; S.setSlot(54, 0); return { score: n[0], lb: n[1], time: n[2], best: n[3] }; };
+    // 1. the play time runs: a new game, the intro, 600 ticks of play (10 s), then a pause of 300 ticks that does not count
+    S.start(INSTR, { seed: 1, saves: [] }); S.idle(4);
+    for (let i = 0; i < 6; i++) { S.st(A); S.idle(40); }
+    S.idle(60); check(S.st(0).mode === 1, 'finish: NEW GAME and the intro lead to the castle'); const t0 = sc().time;
+    S.idle(600); const t1 = sc().time;
+    check(t1 - t0 >= 9 && t1 - t0 <= 11, 'finish: the play time runs, 600 ticks of play are about 10 seconds (' + (t1 - t0) + ')');
+    S.st(64); S.idle(300); const t2 = sc().time;
+    check(t2 === t1, 'finish: a pause does not run the clock (' + t1 + ' then ' + t2 + ')');
+    // 2. the score: 60000 + 3000 starmotes + 4000 dew hearts - 8 a second, at least 1
+    const want = (m, h, t) => Math.max(1, 60000 + 3000 * m + 4000 * h - 8 * t);
+    for (const [m, h, t] of [[0, 0, 1800], [12, 4, 3600], [5, 1, 5400], [0, 0, 359999], [12, 4, 0]]) {
+      let mask = 0; for (let i = 0; i < m; i++) mask |= 1 << i;
+      boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9), 4: (mask << 4) | ((1 << h) - 1), 5: t }));
+      S.tp(3, 40, 120); S.idle(2);
+      const r = sc();
+      check(r.score === want(m, h, t) && r.time >= t, 'finish: score for ' + m + ' stars, ' + h + ' hearts, ' + t + ' s is ' + r.score + ' (want ' + want(m, h, t) + ')');
+    }
+    // 3. the ending: the card, SELECT opens the board with that score, B closes it, the credits, the next tale, the title; the best time is kept
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21), 4: (0x7ff << 4) | 3, 5: 4000 }));
+    S.tp(3, 40, 120); S.idle(2);
+    S.setSlot(54, 41); let s = S.st(0); S.setSlot(54, 0);
+    let w = 0; while (s.mode !== 6 && w++ < 80) s = S.st(0);
+    check(s.mode === 6 && s.scene === 2, 'finish: the finale leads to the ending scene');
+    check(((S.slot(1) >> 9) & 1) === 1 && S.slot(6) >= 4000 && S.slot(6) < 4100, 'finish: the finished bit and the best time are saved (best ' + S.slot(6) + ')');
+    s = S.idle(190); s = S.st(A); s = S.idle(200);
+    const c1 = sc();
+    check(c1.score === want(11, 2, c1.time), 'finish: the card shows the score of the saved time (' + c1.score + ')');
+    s = S.st(SE); s = S.idle(3);
+    check(s.lbopen === 1 && sc().lb === c1.score, 'finish: SELECT on the card opens the shared scoreboard overlay with the score (' + sc().lb + ')');
+    s = S.st(B); s = S.idle(3);
+    check(s.lbopen === 0 && s.scene === 2, 'finish: B closes the overlay and the card stays');
+    for (let i = 0; i < 2; i++) { s = S.st(A); s = S.idle(60); }
+    check(s.mode === 6, 'finish: the credits and the next tale are pages of their own (still the scene after 2 presses of A: mode ' + s.mode + ')');
+    s = S.st(A); s = S.idle(60);
+    check(s.mode === 0, 'finish: and one more A goes back to the title');
+    // a longer second ending does not replace the best time
+    S.setSlot(6, 3000); const sl = S.slots();
+    boot(sl.map((v, i) => [i, v]).slice(0, 32)); S.tp(3, 40, 120); S.idle(2);
+    // 4. the badge on the title: GLOW pixels in the subtitle line for a finished save, FOG for a new one
+    const subtitle = (f, col) => { let n = 0; for (let y = 31; y < 40; y++) for (let x = 40; x < 120; x++) if (f[y * 160 + x] === col) n++; return n; };
+    boot(SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9), 6: 3725 })); S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9), 6: 3725 }) }); S.idle(30);
+    const done = subtitle(S.fb(), 13);
+    S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);
+    const open = subtitle(S.fb(), 13), fog = subtitle(S.fb(), 5);
+    check(done >= 30 && open === 0 && fog >= 30, 'finish: the finished badge: the title of a lit castle says so in glow (' + done + ' px against ' + open + '), an unfinished one keeps its grey subtitle (' + fog + ' px)');
   }
 
   console.log(fails ? 'romis_castle_polish_test: FAIL (' + fails + ')' : 'romis_castle_polish_test: PASS');

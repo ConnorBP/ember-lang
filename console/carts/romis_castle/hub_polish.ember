@@ -152,3 +152,59 @@ fn pol_minimap() {
     cursor(4, 79);
     text("GOAL");
 }
+
+// ---- the finish ----
+// SCORE (the castle total, board LB_MAIN, higher is better): 60,000 for lighting the castle, +3,000 a starmote (12), +4,000 a dew heart (4), -8 a second of play, never under 1.
+// Play time counts only the ticks of the castle itself (not the pause, a lesson or a curtain) and a death costs only the time it takes, so nothing rewards a fall or a pause:
+// a quick run without secrets lands near 40,000 and a slow, complete one near 70,000, and a run that is both quick and complete wins.
+fn pol_score() -> i64 {
+    let v: i64 = 60000 + 3000 * hub_motes_got() + 4000 * hub_hearts_got() - 8 * g_sv[SAV_TIME];
+    return v < 1 ? 1 : v;
+}
+
+// the score, double size, centred, with a shadow
+fn pol_score_draw(y: i64) {
+    let v: i64 = pol_score();
+    textscale(2);
+    let x: i64 = ui_cx(ui_numw(v) * 2);
+    color(EMBER);
+    cursor(x + 1, y + 1);
+    num(v);
+    color(GLOW);
+    cursor(x, y);
+    num(v);
+    textscale(1);
+}
+
+fn pol_finished() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 9, 1) == 1;
+}
+
+// the best (shortest) time of a finished castle, in seconds; zero is none
+fn pol_record_finish() {
+    let t: i64 = g_sv[SAV_TIME];
+    if (t > 0 && (g_sv[SAV_FIN_BEST] == 0 || t < g_sv[SAV_FIN_BEST])) { g_sv[SAV_FIN_BEST] = t; }
+}
+
+// the pause screen: the play time, under the menu rows
+fn pol_time_line() {
+    color(FOG);
+    cursor(ui_cx(textw("TIME 0:00:00")), 80);
+    text("TIME ");
+    ui_hms(g_sv[SAV_TIME]);
+}
+
+// the title once the castle is lit
+fn pol_title_badge() {
+    ui_text_c("THE CASTLE IS LIT", 32, GLOW);
+    spr(S_TWINKLE, 32, 29, 0);
+    spr(S_TWINKLE, 120, 29, 0);
+    gl_small_owl(31, 46);
+}
+
+fn pol_best_line() {
+    color(FOG);
+    cursor(ui_cx(textw("BEST 0:00:00")), 137);
+    text("BEST ");
+    ui_hms(g_sv[SAV_FIN_BEST]);
+}

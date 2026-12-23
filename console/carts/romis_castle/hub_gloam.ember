@@ -382,6 +382,7 @@ fn gl_bolt(bx: i64, by: i64) -> bool {
 // ---- the finale ----
 fn hub_ending() {
     sv_set_field(SAV_PROGRESS, 9, 1, 1);
+    pol_record_finish();
     sv_commit();
     g_end_page = 0;
     mode_enter(M_SCENE, SCENE_END);

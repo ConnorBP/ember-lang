@@ -1585,6 +1585,8 @@ fn title_menu_draw() {
     textscale(1);
     if (g_sv_notice > 0) {
         ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+    } else if (pol_finished()) {
+        pol_title_badge();      // the castle was lit: the subtitle says so, with two stars and the small grey owl on the tower
     } else {
         ui_text_c("A FAIRY ADVENTURE", 32, FOG);
     }
@@ -1606,7 +1608,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // SCORES is a row, so the line under the panel is free: it stays empty (a series line would go here, plan 16, keys.md)
+    // under the panel: the best finishing time, once the castle has been lit
+    if (pol_finished() && g_sv[SAV_FIN_BEST] > 0) { pol_best_line(); }
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
@@ -5824,6 +5827,7 @@ fn gl_bolt(bx: i64, by: i64) -> bool {
 // ---- the finale ----
 fn hub_ending() {
     sv_set_field(SAV_PROGRESS, 9, 1, 1);
+    pol_record_finish();
     sv_commit();
     g_end_page = 0;
     mode_enter(M_SCENE, SCENE_END);
@@ -6303,11 +6307,14 @@ aaacaaaaaaacaaaaaaacaaaaaaacaaaa
 // ROMI'S CASTLE - the ending scenes (SCENE_END, entered through mode_enter(M_SCENE, SCENE_END) by hub_ending): the light returns, the finished card, the teaser of the next tale.
 
 // ---- the ending: SCENE_END (the light returns, the finished card, the teaser), pages of A ----
+const END_LAST: i64 = 3;         // the pages: 0 the castle, 1 the finished card, 2 the credits, 3 the next tale
+
 fn end_scene_tick() {
     g_scene_t += 1;
+    if (g_end_page == 1 && g_scene_t > 40 && in_press(SELECT)) { ui_sfx_ok(); lb_ui_open(pol_score(), true, LB_MAIN); return; }
     if (g_scene_t > 40 && in_ok()) {
         ui_sfx_ok();
-        if (g_end_page >= 2) { mode_enter(M_TITLE, 0); return; }
+        if (g_end_page >= END_LAST) { mode_enter(M_TITLE, 0); return; }
         g_end_page += 1;
         g_scene_t = 0;
     }
@@ -6316,6 +6323,7 @@ fn end_scene_tick() {
 fn end_scene_draw() {
     if (g_end_page == 0) { end_draw_castle(); }
     else if (g_end_page == 1) { end_draw_card(); }
+    else if (g_end_page == 2) { end_draw_credits(); }
     else { end_draw_teaser(); }
 }
 
@@ -6351,31 +6359,48 @@ fn end_draw_castle() {
     if (t > 150 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 134, GLOW); }
 }
 
-// the finished card: what Romi found, how long it took and how many times Romi fell asleep
+// the finished card: what Romi found, how long it took, the score and how many times Romi fell asleep; SELECT opens the scoreboard with the score
 fn end_draw_card() {
     ui_backdrop();
-    ui_panel(10, 14, 140, 112, STEEL);
-    ui_text_shadow_c("THE CASTLE IS LIT", 20, GLOW, EMBER);
-    ui_text_c("ROMI'S CASTLE", 34, FROST);
-    spr(57, 34, 50, 0);
-    ui_count_at("", hub_motes_got(), HUB_NMOTES, 46, 51, FROST);
-    spr(S_HEART, 84, 50, 0);
-    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 94, 51, FROST);
-    cursor(24, 68);
+    ui_panel(10, 10, 140, 124, STEEL);
+    ui_text_shadow_c("THE CASTLE IS LIT", 16, GLOW, EMBER);
+    ui_text_c("ROMI'S CASTLE", 28, FROST);
+    spr(57, 34, 41, 0);
+    ui_count_at("", hub_motes_got(), HUB_NMOTES, 46, 42, FROST);
+    spr(S_HEART, 84, 41, 0);
+    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 94, 42, FROST);
+    cursor(24, 58);
     color(FROST);
     text("TIME ");
     ui_hms(g_sv[SAV_TIME]);
-    cursor(100, 68);
+    cursor(100, 58);
     text("DEATHS ");
     num(sv_field(SAV_POS, 6, 1023));
+    ui_text_c("SCORE", 71, FOG);
+    pol_score_draw(80);
     if (hub_motes_got() >= HUB_NMOTES) {
-        ui_text_c("EVERY STAR IN THE CASTLE IS LIT.", 84, GLOW);
+        ui_text_c("EVERY STAR IN THE CASTLE IS LIT.", 98, GLOW);
     } else {
-        ui_text_c("SOME STARS ARE STILL HIDDEN.", 84, FOG);
+        ui_text_c("SOME STARS ARE STILL HIDDEN.", 98, FOG);
     }
-    if (hub_hearts_got() >= HUB_NHEARTS) { ui_text_c("EVERY DEW HEART IS FOUND.", 94, GLOW); }
-    ui_text_c("THANK YOU FOR PLAYING", 108, FROST);
-    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 116, GLOW); }
+    if (hub_hearts_got() >= HUB_NHEARTS) { ui_text_c("EVERY DEW HEART IS FOUND.", 107, GLOW); }
+    ui_text_c("SELECT: SCOREBOARD", 116, AMBER);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 125, STEEL); }
+}
+
+// the credits: no names, only what the game is made of
+fn end_draw_credits() {
+    ui_backdrop();
+    ui_panel(10, 14, 140, 112, STEEL);
+    ui_text_shadow_c("ROMI'S CASTLE", 20, GLOW, EMBER);
+    ui_text_c("A GAME FOR EMBER POCKET", 36, FROST);
+    ui_text_c("WRITTEN IN EMBER", 48, FROST);
+    ui_text_c("STORY, PICTURES, MUSIC", 66, FOG);
+    ui_text_c("AND CODE ARE ALL IN", 75, FOG);
+    ui_text_c("THE CART YOU PLAYED", 84, FOG);
+    ui_text_c("THANK YOU FOR PLAYING", 102, GLOW);
+    spr(0 + (g_scene_t / 12) % 2, 76, 110, 0);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 117, STEEL); }
 }
 
 // the teaser of the next tale of the series
@@ -8152,12 +8177,13 @@ fn hub_draw_scroll() {
 }
 
 fn hub_draw_menu() {
-    ui_panel(40, 40, 80, 47, STEEL);
+    ui_panel(40, 40, 80, 50, STEEL);
     ui_text_c("PAUSED", 46, GLOW);
     ui_menu_row("RESUME", 58, g_hub_menu == 0);
     ui_menu_row("MAP", 67, g_hub_menu == 1);
     ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
     pol_minimap();
+    pol_time_line();
     hub_draw_goal();
 }
 
@@ -8591,6 +8617,62 @@ fn pol_minimap() {
     color(AMBER);
     cursor(4, 79);
     text("GOAL");
+}
+
+// ---- the finish ----
+// SCORE (the castle total, board LB_MAIN, higher is better): 60,000 for lighting the castle, +3,000 a starmote (12), +4,000 a dew heart (4), -8 a second of play, never under 1.
+// Play time counts only the ticks of the castle itself (not the pause, a lesson or a curtain) and a death costs only the time it takes, so nothing rewards a fall or a pause:
+// a quick run without secrets lands near 40,000 and a slow, complete one near 70,000, and a run that is both quick and complete wins.
+fn pol_score() -> i64 {
+    let v: i64 = 60000 + 3000 * hub_motes_got() + 4000 * hub_hearts_got() - 8 * g_sv[SAV_TIME];
+    return v < 1 ? 1 : v;
+}
+
+// the score, double size, centred, with a shadow
+fn pol_score_draw(y: i64) {
+    let v: i64 = pol_score();
+    textscale(2);
+    let x: i64 = ui_cx(ui_numw(v) * 2);
+    color(EMBER);
+    cursor(x + 1, y + 1);
+    num(v);
+    color(GLOW);
+    cursor(x, y);
+    num(v);
+    textscale(1);
+}
+
+fn pol_finished() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 9, 1) == 1;
+}
+
+// the best (shortest) time of a finished castle, in seconds; zero is none
+fn pol_record_finish() {
+    let t: i64 = g_sv[SAV_TIME];
+    if (t > 0 && (g_sv[SAV_FIN_BEST] == 0 || t < g_sv[SAV_FIN_BEST])) { g_sv[SAV_FIN_BEST] = t; }
+}
+
+// the pause screen: the play time, under the menu rows
+fn pol_time_line() {
+    color(FOG);
+    cursor(ui_cx(textw("TIME 0:00:00")), 80);
+    text("TIME ");
+    ui_hms(g_sv[SAV_TIME]);
+}
+
+// the title once the castle is lit
+fn pol_title_badge() {
+    ui_text_c("THE CASTLE IS LIT", 32, GLOW);
+    spr(S_TWINKLE, 32, 29, 0);
+    spr(S_TWINKLE, 120, 29, 0);
+    gl_small_owl(31, 46);
+}
+
+fn pol_best_line() {
+    color(FOG);
+    cursor(ui_cx(textw("BEST 0:00:00")), 137);
+    text("BEST ");
+    ui_hms(g_sv[SAV_FIN_BEST]);
 }
 // --- end import: hub_polish.ember ---
 // mode dispatch, the curtain fade, the boot and the tick

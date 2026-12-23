@@ -271,12 +271,13 @@ fn hub_draw_scroll() {
 }
 
 fn hub_draw_menu() {
-    ui_panel(40, 40, 80, 47, STEEL);
+    ui_panel(40, 40, 80, 50, STEEL);
     ui_text_c("PAUSED", 46, GLOW);
     ui_menu_row("RESUME", 58, g_hub_menu == 0);
     ui_menu_row("MAP", 67, g_hub_menu == 1);
     ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
     pol_minimap();
+    pol_time_line();
     hub_draw_goal();
 }
 
