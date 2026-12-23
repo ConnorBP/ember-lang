@@ -117,6 +117,20 @@
     SCREEN_W: 160, SCREEN_H: 144,
     BRAND_H: 30
   };
+  // ---- the upright layout: the wings' width ----
+  // The Plus shell is as wide as the classic one at the same size (--sw). Its game screen must not come out smaller, so the wings (L1 L2 R1 R2, beside the body) give up
+  // width as the whole device pixels of the classic screen need it: the classic well is 79.2% of the shell, the Plus well 88% of the body (the shell less two wings).
+  const UP = { CLASSIC_WELL: 0.792, WELL_SHARE: 0.88, WING_MIN: 16, WING_MAX: 46 };
+  function uprightWing(plusW, dpr) {
+    const d = dpr > 0 ? dpr : 1;
+    if (!(plusW > 0)) return { wing: UP.WING_MIN, cells: 1, need: 160, ok: false };
+    const classic = Math.round(plusW * UP.CLASSIC_WELL);                         // what the renderer measures of the classic well
+    const cells = Math.max(1, Math.floor(classic * d / 160 + 1e-9));
+    const need = Math.ceil(160 * cells / d) + 1;                                  // CSS px the Plus well needs for the same cells (one px for rounding)
+    const room = Math.floor((plusW - need / UP.WELL_SHARE) / 2 * 10) / 10;       // the widest wing that leaves it
+    const cap = Math.min(UP.WING_MAX, Math.max(30, plusW * 0.11));
+    return { wing: Math.max(UP.WING_MIN, Math.min(cap, room)), cells: cells, need: need, ok: room >= UP.WING_MIN };
+  }
   const lerp = function (pair, t) { return pair[0] + (pair[1] - pair[0]) * t; };
 
   // One hand, in its own coordinates (x = 0 at the outer edge, y = 0 at the top edge), sized by sc in 0..1 between the minimum and preferred sizes.
@@ -451,6 +465,11 @@
       return true;
     }
     function isWide() { return wideOn; }
+    function setWing(px) {                  // the upright shell's wing width in CSS px (null: the stylesheet's own)
+      if (!shellEl) return;
+      if (px == null) shellEl.style.removeProperty('--wing-w');
+      else shellEl.style.setProperty('--wing-w', (Math.round(px * 10) / 10) + 'px');
+    }
 
     function getShell() {
       return currentShell;
@@ -498,6 +517,7 @@
       setShell: setShell,
       getShell: getShell,
       setWide: setWide,
+      setWing: setWing,
       isWide: isWide,
       destroy: destroy
     };
@@ -514,6 +534,7 @@
     stickVec: stickVec,
     WIDE: WIDE,
     wideLayout: wideLayout,
+    uprightWing: uprightWing,
     create: create
   };
 

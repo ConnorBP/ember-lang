@@ -1625,8 +1625,9 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .plus-only { display: none; }
 
 .shell.shell-plus {
-  --wing-w: clamp(32px, calc(var(--plus-w) * 0.088), 46px);
-  --plus-w: clamp(390px, min(46vw, calc((100vh - 110px) / 1.52)), 580px);
+  /* the same width as the classic shell at the same size (--sw): the game screen is then never smaller than the classic one (plus_shell.js uprightWing sizes the wings for it) */
+  --plus-w: var(--sw);
+  --wing-w: clamp(24px, calc(var(--plus-w) * 0.1), 40px);
   --body-w: calc(var(--plus-w) - 2 * var(--wing-w));
   --u: calc(var(--body-w) / 100);
   width: var(--plus-w);
@@ -1640,26 +1641,6 @@ html.embed .shell.shell-plus:focus > .shell-body,
 html.embed .shell.shell-plus:focus-within > .shell-body,
 html.ph .shell.shell-plus:focus:not(:focus-visible) > .shell-body,
 html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body { outline: none; }
-@media (max-width: 599px) {
-  .shell.shell-plus {
-    --plus-w: calc(100vw - 12px);
-    --wing-w: clamp(28px, calc(var(--plus-w) * 0.088), 38px);
-  }
-}
-@media (min-width: 600px) and (max-width: 979px) {
-  .shell.shell-plus {
-    --plus-w: min(calc(100vw - 12px), 510px, 56vh);
-    --wing-w: clamp(32px, calc(var(--plus-w) * 0.086), 44px);
-  }
-}
-html.ph .shell.shell-plus {
-  --plus-w: var(--ph-sw, calc(100vw - 12px));
-  --wing-w: clamp(28px, calc(var(--plus-w) * 0.088), 40px);
-}
-html.embed-shell .shell.shell-plus {
-  --plus-w: var(--sw);
-  --wing-w: clamp(24px, calc(var(--plus-w) * 0.085), 40px);
-}
 
 .shell.shell-plus .plus-only { display: block; }
 .shell.shell-plus .plus-wing { display: flex; }
@@ -1672,8 +1653,9 @@ html.embed-shell .shell.shell-plus {
   position: relative;
   z-index: 2;
   margin: 0 var(--wing-w);
-  padding: calc(var(--u) * 5.2) calc(var(--u) * 5.5) calc(var(--u) * 5.5);
+  padding: calc(var(--u) * 4.4) calc(var(--u) * 3.4) calc(var(--u) * 5.5);
   border-radius: calc(var(--u) * 5) calc(var(--u) * 5) calc(var(--u) * 16) calc(var(--u) * 16);
+  pointer-events: none;   /* the wings' tap zones reach under the body's side padding */
   background: linear-gradient(180deg, var(--body-hi), var(--body));
   box-shadow:
     inset 0 2px 0 rgba(255,255,255,.52),
@@ -1685,12 +1667,14 @@ html.embed-shell .shell.shell-plus {
 }
 
 .shell.shell-plus .bezel {
-  padding: calc(var(--u) * 2.2) calc(var(--u) * 3.8) calc(var(--u) * 3.8);
+  pointer-events: auto;
+  padding: calc(var(--u) * 2.2) calc(var(--u) * 2.6) calc(var(--u) * 3.4);
   border-radius: calc(var(--u) * 2.6) calc(var(--u) * 2.6) calc(var(--u) * 6.5) calc(var(--u) * 2.6);
 }
 
 .shell.shell-plus .brand {
-  padding: calc(var(--u) * 2.6) calc(var(--u) * 0.6) 0;
+  pointer-events: auto;
+  padding: calc(var(--u) * 2.6) calc(var(--u) * 2.7) 0;
 }
 .shell.shell-plus .wm-model {
   border-color: color-mix(in srgb, var(--stripe-1) 65%, currentColor);
@@ -1710,7 +1694,7 @@ html.embed-shell .shell.shell-plus {
   position: absolute;
   top: calc(var(--u) * 9.5);
   height: calc(var(--u) * 74);
-  width: calc(var(--wing-w) + 5px);
+  width: calc(var(--wing-w) + var(--u) * 3.2);
   z-index: 1;
   flex-direction: column;
   gap: calc(var(--u) * 2.2);
@@ -1744,7 +1728,7 @@ html.embed-shell .shell.shell-plus {
 /* Molded outer edge rounding + grip accent bar */
 .shell.shell-plus .plus-wing-l .wing-btn {
   border-right: 0;
-  padding-right: 5px;
+  padding-right: calc(var(--u) * 3.2);
   border-radius: calc(var(--u) * 4.2) 0 0 calc(var(--u) * 2.8);
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,.22),
@@ -1756,7 +1740,7 @@ html.embed-shell .shell.shell-plus {
 }
 .shell.shell-plus .plus-wing-r .wing-btn {
   border-left: 0;
-  padding-left: 5px;
+  padding-left: calc(var(--u) * 3.2);
   border-radius: 0 calc(var(--u) * 4.2) calc(var(--u) * 2.8) 0;
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,.22),
@@ -1846,8 +1830,9 @@ html.embed-shell .shell.shell-plus {
 
 /* ---- ANS13-inspired Dual-Stick Control Deck (spacious 76u height) ---- */
 .shell.shell-plus .controls {
+  pointer-events: auto;
   height: calc(var(--u) * 76);
-  margin-top: calc(var(--u) * 2.2);
+  margin: calc(var(--u) * 2.2) calc(var(--u) * 2.1) 0;
 }
 
 /* Left Analog Stick (top-left) & Right Analog Stick (bottom-right) */
@@ -1947,8 +1932,8 @@ html.embed-shell .shell.shell-plus {
   box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
   z-index: 2;
 }
-.shell.shell-plus .btn-l3 { left: calc(var(--u) * 30.5); top: calc(var(--u) * 7); }
-.shell.shell-plus .btn-r3 { left: calc(var(--u) * 48); top: calc(var(--u) * 46.5); }
+.shell.shell-plus .btn-l3 { left: calc(var(--u) * 31.5); top: calc(var(--u) * 7); }
+.shell.shell-plus .btn-r3 { left: calc(var(--u) * 46.5); top: calc(var(--u) * 46.5); }
 .shell.shell-plus .stick-click span { pointer-events: none; }
 .shell.shell-plus .stick-click.down,
 .shell.shell-plus .stick-click.is-active {
@@ -1976,27 +1961,28 @@ html.embed-shell .shell.shell-plus {
   font: 800 max(10px, calc(var(--u) * 4))/1 var(--sans);
   z-index: 2;
 }
+.shell.shell-plus { --off: max(calc(var(--u) * 10), 28.5px); }   /* the face buttons' centres from the diamond's: their 40 px zones (circles) clear each other */
 .shell.shell-plus .btn-x {
-  left: calc(var(--u) * 65.9);
-  top: calc(var(--u) * 3.3);
+  left: calc(var(--u) * 71.5 - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--off) - var(--u) * 5.6);
   background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
   color: rgba(245,239,227,.9);
   border: 1px solid rgba(255,255,255,.16);
 }
 .shell.shell-plus .btn-y {
-  left: calc(var(--u) * 55.7);
-  top: calc(var(--u) * 12.9);
+  left: calc(var(--u) * 71.5 - var(--off) - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--u) * 5.6);
   background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
   color: rgba(245,239,227,.9);
   border: 1px solid rgba(255,255,255,.16);
 }
 .shell.shell-plus .btn-a {
-  left: calc(var(--u) * 76.1);
-  top: calc(var(--u) * 12.9);
+  left: calc(var(--u) * 71.5 + var(--off) - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--u) * 5.6);
 }
 .shell.shell-plus .btn-b {
-  left: calc(var(--u) * 65.9);
-  top: calc(var(--u) * 22.5);
+  left: calc(var(--u) * 71.5 - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 + var(--off) - var(--u) * 5.6);
 }
 .shell.shell-plus .abtn.is-active {
   transform: translateY(1px);
@@ -2011,26 +1997,46 @@ html.embed-shell .shell.shell-plus {
   border-color: var(--stripe-1);
 }
 
-/* Center corridor: SELECT, START, Speaker Grille */
+/* Center corridor: SELECT, START, Speaker Grille. The pill's element is its tap zone (at least 40 px, not turned); the pill is drawn turned inside it. */
 .shell.shell-plus .pill {
-  width: calc(var(--u) * 12.2);
-  height: calc(var(--u) * 4.4);
+  width: max(calc(var(--u) * 12.2 + 6px), 40px);
+  height: max(calc(var(--u) * 5 + 20px), 40px);
+  background: none; box-shadow: none; transform: translate(-50%, -50%);
 }
-.shell.shell-plus .pill::after {
-  inset: -6px -4px;
+.shell.shell-plus .pill::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 12.2); height: calc(var(--u) * 4.4); margin: calc(var(--u) * -2.2) 0 0 calc(var(--u) * -6.1);
+  border-radius: 999px; background: var(--pill); transform: rotate(-24deg);
+  box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2);
 }
+.shell.shell-plus .pill::after { content: none; }
+.shell.shell-plus .pill i { display: none; }
 .shell.shell-plus .pill span {
   font: 800 max(7px, calc(var(--u) * 2))/1 var(--sans);
-  top: 132%;
+  top: calc(50% + var(--u) * 3.4); left: calc(50% + var(--u) * 1.6); transform: translateX(-50%) rotate(-24deg);
 }
+.shell.shell-plus .pill.down { transform: translate(-50%, -50%); }
+.shell.shell-plus .pill.down::before { transform: rotate(-24deg) translateY(1px); filter: brightness(.88); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+.shell.shell-plus .controls .pill.down { box-shadow: none; filter: none; }
 .shell.shell-plus .pill-select {
-  left: calc(var(--u) * 31);
+  left: calc(var(--u) * 35.6);
   top: calc(var(--u) * 34.5);
 }
 .shell.shell-plus .pill-start {
-  left: calc(var(--u) * 45.8);
+  left: calc(var(--u) * 52);
   top: calc(var(--u) * 34.5);
 }
+/* the small controls keep a tap zone of at least 40 px: an invisible extension centred on the control (a bigger control is its own zone) */
+.shell.shell-plus .stick-click::after, .shell.shell-plus .abtn::after {
+  content: ''; position: absolute; right: auto; bottom: auto; inset: auto;
+  width: max(100%, 40px); height: max(100%, 40px);
+  left: calc(50% - max(50%, 20px)); top: calc(50% - max(50%, 20px));
+}
+.shell.shell-plus .controls .info-btn::after {
+  content: ''; position: absolute; right: auto; bottom: auto; inset: auto;
+  width: max(100%, 36px); height: max(100%, 36px);
+  left: calc(50% - max(50%, 18px)); top: calc(50% - max(50%, 18px));
+}
+.shell.shell-plus .abtn::after { border-radius: 50%; }
 .shell.shell-plus .grille {
   left: 50%;
   right: auto;
@@ -2043,8 +2049,8 @@ html.embed-shell .shell.shell-plus {
   height: calc(var(--u) * 8);
 }
 .shell.shell-plus .info-btn {
-  right: calc(var(--u) * -0.5);
-  top: calc(var(--u) * 0.5);
+  right: calc(var(--u) * -1.5);
+  top: calc(var(--u) * -1.5);
   width: max(20px, calc(var(--u) * 6));
   height: max(20px, calc(var(--u) * 6));
 }
@@ -2052,19 +2058,6 @@ html.embed-shell .shell.shell-plus {
   right: calc(var(--u) * -3);
   width: calc(var(--u) * 98);
 }
-
-/* Adjust embed-shell Plus button positioning */
-html.embed-shell .shell.shell-plus .controls {
-  height: calc(var(--u) * 76);
-}
-html.embed-shell .shell.shell-plus .dpad { top: calc(var(--u) * 43); }
-html.embed-shell .shell.shell-plus .btn-a { top: calc(var(--u) * 12.9); }
-html.embed-shell .shell.shell-plus .btn-b { top: calc(var(--u) * 22.5); }
-html.embed-shell .shell.shell-plus .pill-select { left: calc(var(--u) * 31); top: calc(var(--u) * 34.5); }
-html.embed-shell .shell.shell-plus .pill-start { left: calc(var(--u) * 45.8); top: calc(var(--u) * 34.5); }
-html.embed-shell .shell.shell-plus .grille { left: 50%; right: auto; bottom: calc(var(--u) * 2.2); }
-html.embed-shell .shell.shell-plus .grille i { height: calc(var(--u) * 8); }
-
 
 /* ---- Ember Pocket Plus sideways: a wide handheld (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
    The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
@@ -2130,12 +2123,12 @@ html.embed-shell .shell.shell-plus .grille i { height: calc(var(--u) * 8); }
   z-index: 2; margin: 0; padding: 0; box-sizing: border-box; background: none; border: 0; box-shadow: none; transform: none; filter: none;
 }
 .shell.shell-plus.pw .stick-click::before, .shell.shell-plus.pw .pill::before, .shell.shell-plus.pw .controls .info-btn::before {
-  content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
+  content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); margin: 0; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
   background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
   transition: transform 70ms ease, box-shadow 90ms ease;
 }
 .shell.shell-plus.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
-.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after { content: none; }
+.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after, .shell.shell-plus.pw .stick-click::after, .shell.shell-plus.pw .abtn::after { content: none; }
 .shell.shell-plus.pw .pill i { display: none; }
 .shell.shell-plus.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
 .shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }

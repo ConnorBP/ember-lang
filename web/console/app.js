@@ -3151,6 +3151,10 @@
     if (on !== plusWideOn) { plusWideOn = on; clearAllInput(); }
     if (plusShell && typeof plusShell.setWide === 'function') plusShell.setWide(L, tops);
     document.documentElement.classList.toggle('plus-wide', on);
+    if (plusShell && typeof plusShell.setWing === 'function') {                // upright: the wings give the screen the classic shell's size
+      if (activeShell === 'plus' && !on && EP.PlusShell.uprightWing) plusShell.setWing(EP.PlusShell.uprightWing(el.shell.getBoundingClientRect().width, window.devicePixelRatio || 1).wing);
+      else plusShell.setWing(null);
+    }
   }
   function relayout() {
     let plan = null;
