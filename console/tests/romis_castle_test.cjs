@@ -161,10 +161,10 @@ section('2. lints');
   planted.forEach((src) => check(lintCode('x.ember', stripCode(src)).length > 0, 'the lints catch a planted violation: ' + JSON.stringify(src)));
   check(lintCode('k_x.ember', stripCode('fn f() {\n music_cue("a");\n}')).length > 0, 'the Glasskey lint catches a planted music_cue');
   check(lintCode('x.ember', stripCode('// a switch in a comment and "match" in a string\nfn f() {\n let s: u8[] = "frame()";\n save(SAV_BASE + 3, 1);\n}')).length === 0, 'comments and strings are stripped before the construct lints read the code');
-  // TIDE is Romi's: no sprite text outside romi_art.ember holds palette index f, and the constant stays in romi_art and the Romi helpers of ui
+  // TIDE is Romi's: no sprite text outside romi_art.ember (and the generated title_logo.ember, which draws Romi herself) holds palette index f, and the constant stays in romi_art and the Romi helpers of ui
   partNames.forEach((n) => {
     for (const m of parts[n].matchAll(/sprite\s*\(\s*r"""([\s\S]*?)"""/g)) {
-      if (n !== 'romi_art.ember') check(!/f/i.test(m[1].replace(/\s/g, '')), n + ': sprite text holds the TIDE index f');
+      if (n !== 'romi_art.ember' && n !== 'title_logo.ember') check(!/f/i.test(m[1].replace(/\s/g, '')), n + ': sprite text holds the TIDE index f');
     }
     if (n !== 'romi_art.ember' && n !== 'ui.ember' && n !== 'constants.ember') check(!/\bTIDE\b/.test(code[n]) && !/\bcolor\(\s*15\s*\)/.test(code[n]), n + ': no TIDE colour outside romi_art and the Romi helpers of ui');
   });
@@ -570,7 +570,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     // 1. NEW SAVE takes the subtitle's line: with the notice up the subtitle (FOG) is gone from its rows and AMBER glyphs are there
     S.start(INSTR, { saves: [[0, 0x524D4301], [1, 5], [31, 12345]] });
     S.st(0);
-    const band = [40, 30, 80, 9];
+    const band = [40, 61, 80, 9];
     const withNotice = { amber: px(band, [C.AMBER]), fog: px(band, [C.FOG]) };
     S.start(INSTR);
     S.st(0);
