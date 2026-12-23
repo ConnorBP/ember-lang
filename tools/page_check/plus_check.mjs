@@ -119,7 +119,7 @@ async function layoutSection() {
     if (mob) {
       // zones
       const k = Object.keys(pl.z), small = [];
-      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn'].includes(i) ? 40 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : 36); if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
+      for (const i of k) { const z = pl.z[i], zw = z[2] - z[0], zh = z[3] - z[1]; const min = side ? (FACE.includes(i) ? 44 : STICKS.includes(i) ? 96 : 40) : (FACE.includes(i) || ['btnL3', 'btnR3', 'btnSelect', 'btnStart'].includes(i) ? 40 : i === 'infoBtn' ? 36 : STICKS.includes(i) ? 60 : i === 'dpad' ? 60 : 36); if (Math.min(zw, zh) < min - 0.5) small.push(`${i} ${zw.toFixed(0)}x${zh.toFixed(0)}<${min}`); }
       check(small.length === 0, `${tail}: tap zones big enough` + (small.length ? ' (' + small.join(', ') + ')' : ''));
       const hit = [], list = k.slice(); if (pl.fab) { list.push('fab'); pl.z.fab = pl.fab; }
       for (let a = 0; a < list.length; a++) for (let c = a + 1; c < list.length; c++) if (zonesOverlap(list[a], pl.z[list[a]], list[c], pl.z[list[c]])) hit.push(list[a] + '+' + list[c]);

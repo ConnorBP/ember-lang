@@ -147,7 +147,7 @@
   // Returns { rects, h } or null when it does not fit hw x hh. right: true for the right hand (rows differ; x is mirrored by the caller).
   function handRects(hw, hh, right, sc, fab) {
     const W = WIDE, sh = Math.round(lerp(W.SH, sc)), st = Math.round(lerp(W.STICK, sc)), dp = Math.round(lerp(W.DPAD, sc)), fc = Math.round(lerp(W.FACE, sc));
-    const off = Math.round(fc * 0.71 + 0.5) + 1, dia = 2 * off + fc;           // a diamond: neighbours (at 45 degrees) clear each other by a pixel
+    const off = Math.ceil((fc + 0.6) / Math.SQRT2), dia = 2 * off + fc;           // a diamond: neighbours (at 45 degrees) clear each other by half a pixel
     const bw = Math.min(W.SH_W_MAX, Math.floor((hw - W.PAD_OUT - W.PAD_IN - W.GAP) / 2));
     if (bw < 40) return null;
     const rows = right ? [dia, st] : [st, dp];
@@ -161,7 +161,7 @@
     const y1 = sh + gap, y2 = y1 + rows[0] + gap;
     const rects = {};
     const put = function (id, x, y, w, h, dw, dh) { rects[id] = { x: x, y: y, w: w, h: h, dw: dw || w, dh: dh || h }; };
-    const x0 = function (w) { return W.PAD_OUT + Math.max(0, Math.floor((hw - W.PAD_OUT - W.PAD_IN - w) * 0.3)); };
+    const x0 = function (w) { return W.PAD_OUT + Math.max(0, Math.floor((hw - W.PAD_OUT - W.PAD_IN - w) * 0.45)); };
     const inner = function (gx, gw) { return gx + gw - W.ZW; };                // the inner column (toward the screen) of a row group of width gw at gx
     put(right ? 'btnR2' : 'btnL2', W.PAD_OUT, 0, bw, sh);
     put(right ? 'btnR1' : 'btnL1', W.PAD_OUT + bw + W.GAP, 0, bw, sh);

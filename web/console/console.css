@@ -2085,7 +2085,8 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 0 2px; container-type: inline-size; display: flex; align-items: center;
 }
 .shell.shell-plus.pw.pw-nobrand .brand { display: none; }
-.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; }
+.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
+.shell.shell-plus.pw .brand .wm-model { margin-left: 10px; }
 .shell.shell-plus.pw .brand .flame { width: 14px; }
 .shell.shell-plus.pw .brand .wm-ember { font-size: 21px; }
 .shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
