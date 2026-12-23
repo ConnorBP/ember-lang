@@ -37,6 +37,7 @@ import "hub_rooms.ember";
 import "hub_rooms_a.ember";
 import "hub_rooms_b.ember";
 import "hub_rooms_c.ember";
+import "hub_cobwarden.ember";
 import "hub_rooms_d.ember";
 import "hub_bellmaw.ember";
 import "hub_roof_art.ember";
