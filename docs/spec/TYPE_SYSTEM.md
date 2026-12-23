@@ -422,6 +422,14 @@ is performed, and its result normalized, at that declared width
   including `ember test` and the console. A compiled `.em` records
   the mode in its header (`MODULES.md`) and is refused by a host
   running the other mode.
+- A decimal integer literal above 9223372036854775807 is an error ("N does not fit i64") unless it takes the type
+  `u64` from its context (`let u: u64 = 18446744073709551615`, a `u64` operand, an `as u64` cast). Hex literals are bit patterns
+  and are not checked. `-9223372036854775808` stays a valid `i64`.
+- (GA-LANG-06) An integer constant expression (literals, unary `-` `~`, binary `+ - * & | ^ << >>`) is folded in `i64`
+  and checked against the narrow integer type it is used with (let, assignment, argument, return, array element, struct field,
+  global/const initialiser, binary operand, both arms of a ternary); it becomes one literal of that type, or the error
+  names the value and the type ("300 does not fit u8"). A float literal expression takes `f32` where `f32` is wanted, so the
+  arithmetic is `f32` on every backend. An integer literal never becomes a float and a named `const K: i64` never becomes an `i32`.
 - A unary minus applied directly to an integer literal is a literal,
   not a negation: `-9223372036854775808` is a valid `i64` literal and
   `-128 as i8` is `i8` MIN, in both modes. `-x` where `x` holds `MIN` is a real

@@ -18,6 +18,7 @@ const S_LANTERN: i64 = 16;
 const S_TWINKLE: i64 = 17;
 
 fn title_art() {
+    title_logo_load();    // the logo's still tiles (slots 40..52): every non-hub mode entry runs this, and the hub redefines those slots (hub_art, hub_art2) when it opens
     // 16: a lantern (8x8)
     sprite(r"""
         ...00...
@@ -101,20 +102,26 @@ fn title_menu_tick() {
     }
 }
 
+// the title's own sky: night and stars, a strip of ground under the menu (the castle is the logo now)
+fn title_backdrop() {
+    cls(NIGHT);
+    ui_stars();
+    color(DUSK);
+    rect(0, 88, 160, 56);
+    color(SLATE);
+    rect(0, 88, 160, 1);
+}
+
 fn title_menu_draw() {
-    ui_backdrop();
-    textscale(2);
-    ui_text_shadow_c("ROMI'S CASTLE", 14, GLOW, EMBER);
-    textscale(1);
+    title_backdrop();
+    title_logo_draw(4, 4, g_t);
     if (g_sv_notice > 0) {
-        ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+        ui_text_c("NEW SAVE", 63, AMBER);   // takes the subtitle's line while it shows
     } else if (pol_finished()) {
-        pol_title_badge();      // the castle was lit: the subtitle says so, with two stars and the small grey owl on the tower
+        pol_title_badge();      // the castle was lit: the subtitle says so, with two stars and the small grey owl
     } else {
-        ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+        ui_text_c("A FAIRY ADVENTURE", 63, FOG);
     }
-    spr(S_TWINKLE, 14, 14, 0);
-    spr(S_TWINKLE, 138, 14, 0);
     let n: i64 = title_rows();
     ui_panel(34, 90, 92, 9 * n + 9, STEEL);
     for (let mut k: i64 = 0; k < n; k += 1) {

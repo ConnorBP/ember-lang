@@ -195,7 +195,17 @@ source as `checked_arith` (`ember_cli --debug`).
   setup (+2 per call site) plus one per marshalled argument, aggregate
   by-value byte copies (a struct/array copy of N bytes charges ~N/8,
   floored at 1; a slice copy charges 2), switch compare chains
-  (`sw->cases.size()`), and `for` init/step expressions. Trusted native
+  (`sw->cases.size()`), and `for` init/step expressions. **Amendment
+  (2026-12, GA-PERF-07):** the base of an index, a field access or a view is
+  charged for its own nodes only when it is a place (a chain of identifiers,
+  dereferences, field accesses and index expressions), because the access
+  addresses it and copies nothing: `big[i]` on a 128 KB array costs a few
+  units, not 16,384. A base that is a call, a ternary, a literal or a cast is
+  materialised into a temporary and is still charged as a copy, as is every
+  whole value that is read, assigned, passed or returned, an identifier that
+  is a lambda capture, and each element a `for` over an array of structs
+  copies. The ThinIR lowering (`thin_lower.cpp`) and the tree-walker
+  (`codegen.cpp`) apply the same rule. Trusted native
   BODY execution time is intentionally OUTSIDE the unit (a single `nap()`
   returning under budget is intended, not a counter-example): only the JIT
   call-site setup and in-script lowering are charged. **Amendment (2026-12,

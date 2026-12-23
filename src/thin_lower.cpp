@@ -559,8 +559,8 @@ struct ThinLowerer {
         ThinTerm t; t.kind = TermKind::Return; t.ret = ret;
         cur_block().term = t;
     }
-    void set_term_trap(uint8_t reason) {
-        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason;
+    void set_term_trap(uint8_t reason, Loc loc = Loc{}) {
+        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc;
         cur_block().term = t;
     }
 
@@ -1041,11 +1041,29 @@ struct ThinLowerer {
     // copies into the target, a ternary into its join temp, an element read
     // into a temp). Charge every aggregate-typed expression node its copy size
     // (1 unit per 8 bytes) on top of the node cost, so a loop moving 120 KB per
-    // iteration is not charged a couple of units.
+    // iteration is not charged a couple of units. The one exception (GA-PERF-07)
+    // is the base of an index, a field access or a view when it is a place:
+    // it is addressed, not copied (see base_cost).
     int64_t expr_cost(const Expr& ex) {
         int64_t n = expr_cost_node(ex);
         if (is_by_value_aggregate(ex.ty)) n = cost_add(n, aggregate_copy_cost(ex.ty, ctx.structs));
         return n;
+    }
+    // GA-PERF-07: the base of an index, a field access or a view is only
+    // addressed, not copied, when it is a place (a chain of Ident, DerefExpr,
+    // FieldExpr and IndexExpr), so it is charged for its own nodes alone. A
+    // base that is a call, a ternary, a literal or a cast is materialised into
+    // a temp and is still charged as a copy. An Ident that names a lambda
+    // capture is copied out of the environment at each use: also a copy.
+    // codegen.cpp CG::base_cost is the mirror; keep the two identical.
+    bool is_place_base(const Expr& b) const {
+        if (auto* id = dynamic_cast<const Ident*>(&b))
+            return !(compiling_lambda && lambda_captures.count(id->name));
+        return dynamic_cast<const DerefExpr*>(&b) || dynamic_cast<const FieldExpr*>(&b) ||
+               dynamic_cast<const IndexExpr*>(&b);
+    }
+    int64_t base_cost(const Expr& b) {
+        return is_place_base(b) ? expr_cost_node(b) : expr_cost(b);
     }
     int64_t expr_cost_node(const Expr& ex) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::expr_cost");
@@ -1075,9 +1093,9 @@ struct ThinLowerer {
             if (a->target) n = cost_add(n, expr_cost(*a->target));
             return n;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, expr_cost(*ix->base)), expr_cost(*ix->index));
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, expr_cost(*fx->base));
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, base_cost(*ix->base)), expr_cost(*ix->index));
+        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, base_cost(*fx->base));
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, base_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
             int64_t n = 1;
             for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));
@@ -1824,23 +1842,23 @@ struct ThinLowerer {
         return { LoweredValue::Aggregate, 0, tmp, t };
     }
 
-    // Bind a struct-pattern capture `name` (type ft) as a local copied from
-    // the subject's field at src_off. R8 (K3-N4): a scalar capture gets an
-    // 8-byte slot that is read back as a whole word (8-byte LoadFrame +
-    // normalize), but only value_bytes(ft) bytes were copied into it — the
-    // other 7/6/4 bytes were stale stack (a `bool` capture read as garbage).
-    // Zero the whole slot first, then copy exactly the field's bytes.
+    // Bind a struct-pattern capture `name` (type ft) as a local taken from
+    // the subject's field at src_off. A scalar capture is read with a typed
+    // load (the width and sign of the field, as the pattern's literal fields
+    // are) and stored back as one whole normalised word, so a bool, u8, i16 or
+    // f32 reads back exactly and no stale stack byte is left in the slot. The
+    // emitters allow CopyBytes only inside aggregate locals, so only a struct
+    // or a fixed array is moved with CopyBytes; a slice / lambda pair is
+    // loaded and stored as its two words.
     void bind_struct_capture(const std::string& name, const Type* ft, int32_t src_off, Loc loc) {
         int32_t cap_off = alloc_local(name, ft);
-        const int32_t n = value_bytes(ft, ctx.structs);
-        if (!is_by_value_aggregate(ft) && !is_pair_type(ft) && n < 8) {
-            VReg z = new_vreg(&type_i64());
-            ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
-            zi.imm.i = 0; zi.meta.type = &type_i64(); zi.meta.width = 8;
-            ThinInstr& zs = emit(ThinOp::StoreFrame, 0, z, 0, loc);
-            zs.meta.frame_off = cap_off; zs.meta.type = &type_i64(); zs.meta.width = 8;
+        if (!is_by_value_aggregate(ft)) {
+            LoweredValue v = load_scalar_local(src_off, ft, loc);
+            if (non_serializable) return;
+            store_scalar_local(v, cap_off, loc);
+            return;
         }
-        copy_frame_frame(cap_off, src_off, n, loc);
+        copy_frame_frame(cap_off, src_off, value_bytes(ft, ctx.structs), loc);
     }
 
     // An addressable location: a frame slot, a globals-block slot, or a
@@ -2395,11 +2413,20 @@ struct ThinLowerer {
 
         // Implicit void return if the current block falls through.
         if (cur_block().term.kind == TermKind::None) {
+            if (f.ret && !f.ret->is_void()) {
+                // A non-void body that runs off its end (sema's exhaustive-match rule
+                // trusts an enum value to be one of its variants, which arithmetic can
+                // break) has no value to return: trap instead of returning an unset one. The
+                // trap carries the function's location so every backend reports the same site.
+                // TODO: a dedicated missing-return TrapReason.
+                set_term_trap(uint8_t(TrapReason::None), f.loc);
+            } else {
             // run remaining cleanups through depth 0, unwind any active try
             // handlers, then return void
             emit_cleanups_to(0, f.loc);
             emit_catch_unwind(0, f.loc);
             set_term_return(0);
+            }
         }
 
         // GA-LANG-01: unwind-pad landing blocks, emitted after the body so every
@@ -6156,10 +6183,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             lower_block(sw->cases[i].body);
             loops.pop_back();
             if (cur_block().term.kind == TermKind::None) {
-                // sema requires each nonempty body to end in break/return/continue, so a
-                // fallthrough here is unreachable in a sema-clean program. Jmp to end as a
-                // safe default (the tree-walker falls through; both are unreachable).
-                set_term_jmp(end_label);
+                // An EMPTY body falls into the next case (sema counts it as returning when
+                // the next arm does); the last case falls out of the switch. A nonempty
+                // body always ends in break/return/continue (sema), so this is unreachable.
+                set_term_jmp(i + 1 < sw->cases.size() ? case_labels[i + 1] : end_label);
             }
         }
         enter_block(end_label);

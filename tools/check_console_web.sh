@@ -95,6 +95,8 @@ wave1_music_js() {
   grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit_js.log" || { tail -20 "$LOGDIR/music_kit_js.log"; echo "::error::music_kit_test (ember_console_js.js) printed no PASS line"; sub_rc=1; }
   grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit_js.log" || true
   echo "== music_kit_test (wasm2js): $((SECONDS - t_music)) s (time is information only)"
+  node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { tail -20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
+  grep -q '^music_balance_test: PASS$' "$LOGDIR/music_balance.log" || { echo "::error::music_balance_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 
@@ -125,6 +127,9 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; sub_rc=1; }
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { tail -20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
+  node "$ROOT/tools/make_title_logos.cjs" --check "$ROOT" > "$LOGDIR/title_logos_gen.log" 2>&1 || { tail -20 "$LOGDIR/title_logos_gen.log"; echo "::error::make_title_logos --check failed (a title_logo.ember is stale)"; sub_rc=1; }
+  node "$ROOT/console/tests/title_logo_test.cjs" "$ROOT" > "$LOGDIR/title_logo.log" 2>&1 || { tail -40 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test failed"; sub_rc=1; }
+  grep -q '^title_logo_test: PASS$' "$LOGDIR/title_logo.log" || { tail -20 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { tail -20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }
   t0=$SECONDS
   node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; sub_rc=1; }
@@ -134,6 +139,9 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/ide_tilemap_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ide_tilemap.log" 2>&1 || { tail -40 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test failed"; sub_rc=1; }
   grep -q '^ide_tilemap_test: PASS$' "$LOGDIR/ide_tilemap.log" || { tail -20 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test printed no PASS line"; sub_rc=1; }
   echo "ide_tilemap_test: $((SECONDS - t0)) s"
+  # cart_tunes_test: every tune a shipped cart plays parses (a refused tune never plays)
+  node "$ROOT/console/tests/cart_tunes_test.cjs" "$ROOT" > "$LOGDIR/cart_tunes.log" 2>&1 || { tail -40 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test failed"; sub_rc=1; }
+  grep -q '^cart_tunes_test: PASS$' "$LOGDIR/cart_tunes.log" || { tail -20 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test printed no PASS line"; sub_rc=1; }
   # music_kit_test (wasm EH): the pure sections plus the wasm module sections (plan_MUSIC_KIT 5.1, 5.2); time rows print only
   t_music=$SECONDS
   node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_kit.log" 2>&1 || { tail -40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) failed"; sub_rc=1; }

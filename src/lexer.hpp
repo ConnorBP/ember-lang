@@ -50,6 +50,7 @@ struct Token {
     int64_t  ivalue = 0;
     double   fvalue = 0;
     bool     bvalue = false;
+    bool     wide = false;        // decimal int literal above INT64_MAX (legal only as u64)
     bool     f32_suffix = false;  // float literal had `f`/`F` suffix -> f32
     // Integer width suffixes are intentionally unsupported in v1; the lexer
     // rejects them rather than consuming syntax without semantic metadata.

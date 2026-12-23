@@ -1,0 +1,36 @@
+// flags: --gc-env
+// expect: 42
+// A GC-pointer field captured by a struct pattern (with and without a guard)
+// stays a rooted local: a collection between the capture and its use must not
+// free the box it points to.
+struct Box { n: i64; }
+struct H { tag: u8; p: *Box; k: i16; }
+fn mk(v: i64) -> *Box { let b = new Box(); b.n = v; return b; }
+fn churn() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 20) { let t = mk(i); i = i + 1; }
+    gc_collect();
+    return 0;
+}
+fn plain(h: H) -> i64 {
+    match (h) {
+        H { tag, p, k } => { churn(); return (p.n as i64) + (tag as i64) + (k as i64); },
+        _ => { return 99; }
+    }
+    return 98;
+}
+fn guarded(h: H) -> i64 {
+    match (h) {
+        H { p, k } if k > (0 as i16) => { churn(); return p.n; },
+        _ => { return 97; }
+    }
+    return 96;
+}
+fn main() -> i64 {
+    let h = H { tag: 3 as u8, p: mk(30), k: 4 as i16 };
+    let a = plain(h);        // 37
+    let b = guarded(h);      // 30
+    if (a != 37) { return 1; }
+    if (b != 30) { return 2; }
+    return 42;
+}

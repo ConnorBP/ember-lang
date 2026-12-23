@@ -1,0 +1,29 @@
+// expect: 42
+// In a namespace, a lambda calls a sibling function of the namespace by its bare name.
+namespace M {
+    fn helper(x: i64) -> i64 { return x + 1; }
+    fn go() -> i64 {
+        let f = fn(x: i64) -> i64 { return helper(x) + 1; };
+        return f(20);
+    }
+    fn nested() -> i64 {
+        let outer = fn(x: i64) -> i64 {
+            let inner = fn(y: i64) -> i64 { return helper(y) * 2; };
+            return inner(x) + helper(0);
+        };
+        return outer(9);
+    }
+}
+fn shared() -> i64 { return 7; }
+namespace M {
+    fn shared() -> i64 { return 8; }
+    fn direct() -> i64 { return shared(); }
+    fn via_lambda() -> i64 { let f = fn() -> i64 { return shared(); }; return f(); }
+}
+fn main() -> i64 {
+    // a bare call resolves native, then top-level, then the namespace: a lambda follows the same order
+    if (M::direct() != M::via_lambda()) { return 3; }
+    if (M::go() != 22) { return 1; }
+    if (M::nested() != 21) { return 2; }
+    return 20 + M::go();
+}

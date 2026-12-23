@@ -29,6 +29,7 @@ import "w_draw.ember";
 import "w_ui.ember";
 import "w_play.ember";
 import "title.ember";
+import "title_logo.ember";
 import "scenes.ember";
 import "list.ember";
 import "modes.ember";

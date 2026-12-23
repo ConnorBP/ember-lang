@@ -1,0 +1,10 @@
+// A struct holding a slice of a local may not be returned through a field of another local.
+// expect-error: cannot return a slice
+struct S { s: i64[]; }
+struct H { inner: S; k: i64; }
+fn mk() -> S {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let h: H = H { inner: S { s: a[..] }, k: 1 };
+    return h.inner;
+}
+fn main() -> i64 { let r: S = mk(); return r.s[0]; }

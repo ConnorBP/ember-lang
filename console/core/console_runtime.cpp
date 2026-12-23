@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <set>
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #endif
@@ -387,6 +388,29 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
         const size_t idx = m->thfs.size();
         m->thfs.push_back(std::move(thf));
         m->dispatch[fn.slot] = &m->thfs[idx];
+    }
+    if (d.failed()) return nullptr;
+    // The console registers no heap natives (no GC, no allocator): `new` and `delete` lower to calls of the
+    // __ember_gc_* natives, which no backend can run. Refuse them here, once per place, never let a null target reach
+    // the JIT (a call at address 0) or the interpreter (an illegal-instruction trap at run time).
+    for (const ThinFunction& f : m->thfs) {
+        std::set<std::pair<uint32_t, uint32_t>> seen;
+        for (const ThinBlock& b : f.blocks)
+            for (const ThinInstr& in : b.instrs) {
+                if (in.op != ThinOp::CallNative || in.native_fn) continue;
+                const std::string& nm = in.meta.native_name;
+                if (m->natives.count(nm)) continue;
+                if (!seen.insert({in.loc.line, in.loc.col}).second) continue;
+                std::string msg;
+                if (nm == "__ember_gc_alloc_obj" || nm == "__ember_gc_ref_begin" || nm == "__ember_gc_ref_add" ||
+                    nm == "__ember_gc_alloc_staged")
+                    msg = "`new` is not available on the console: a cart has no heap. Use a fixed array of structs as a pool.";
+                else if (nm == "__ember_gc_delete_obj")
+                    msg = "`delete` is not available on the console: a cart has no heap. Use a fixed array of structs as a pool.";
+                else
+                    msg = "this cart calls '" + nm + "', which the console does not provide";
+                d.add("load", in.loc.line, in.loc.col, msg);
+            }
     }
     if (d.failed()) return nullptr;
     if (want_jit) select_jit_backend(*m);

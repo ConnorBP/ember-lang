@@ -1,0 +1,11 @@
+// expect-error: not all paths return a value
+// An exhaustive match on a typed enum whose variants start at 1 does not end the function: a
+// zeroed global of that enum has no variant, and its value would run off the end.
+enum Lvl : i32 { Low = 1, High = 2 }
+fn f(l: Lvl) -> i64 {
+    match (l) {
+        Lvl::Low => { return 1; },
+        Lvl::High => { return 2; }
+    }
+}
+fn main() -> i64 { return f(Lvl::Low); }

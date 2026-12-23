@@ -1,0 +1,56 @@
+// expect: 42
+// GA-LANG-06: an expression of integer literals takes the narrow type it is used with.
+const K: i32 = -7;
+const M: u8 = 255;
+const N8: i8 = -128;
+global g: i32[3] = [-1, 2, -3];
+global g8: i8[3] = [-1, 2, -3];
+global gi: i32 = 6 * 7;
+struct S { a: i32; b: i8; c: u16; }
+
+fn take(x: i32) -> i32 { return x; }
+fn take8(x: i8) -> i8 { return x; }
+fn ret_neg() -> i32 { return -1; }
+fn ret_neg8() -> i8 { return -2; }
+fn ret_u8() -> u8 { return 255; }
+
+fn main() -> i64 {
+    let mut c: i32 = -1;
+    if (c != -1) { return 1; }
+    c = -5;
+    if (c != -5) { return 2; }
+    if (take(-1) != -1) { return 3; }
+    if (ret_neg() != -1) { return 4; }
+    if (ret_neg8() != -2) { return 5; }
+    if (!(c > -6)) { return 6; }
+    if (!(-6 < c)) { return 7; }
+    let p: i32 = 6 * 7;
+    if (p != 42) { return 8; }
+    if (K != -7) { return 9; }
+    if (g[0] != -1 || g[1] != 2 || g[2] != -3) { return 10; }
+    if (g8[0] != -1 || g8[2] != -3) { return 11; }
+    if (gi != 42) { return 12; }
+    let mn: i32 = -2147483648;
+    if (mn != -2147483647 - 1) { return 13; }
+    let b: i8 = -128;
+    if (b != N8) { return 14; }
+    let u: u8 = 255;
+    if (u != M) { return 15; }
+    if (ret_u8() != 255) { return 16; }
+    let d: i32 = c > 2 ? 42 : 7;
+    if (d != 7) { return 17; }
+    let e: i32 = c < 2 ? -3 : 7;
+    if (e != -3) { return 18; }
+    let s: S = S { a: -9, b: -8, c: 1 << 9 };
+    if (s.a != -9 || s.b != -8 || s.c != 512) { return 19; }
+    let arr: i16[2] = [-300, 1 << 10];
+    if (arr[0] != -300 || arr[1] != 1024) { return 20; }
+    let t: i32 = ~0;
+    if (t != -1) { return 21; }
+    let w: u32 = 4000000000;
+    if (w != 4000000000) { return 22; }
+    let x: i32 = 3 + 4 * 5 - 1;
+    if (x != 22) { return 23; }
+    if (take8(-128) != -128) { return 24; }
+    return 42;
+}

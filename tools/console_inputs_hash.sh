@@ -38,7 +38,7 @@ list="$(mktemp)"; trap 'rm -f "$list" "$list.blobs"' EXIT
     echo "$f"
   done
   echo CMakeLists.txt
-  find src extensions thirdparty/ed25519 console/core console/kern \
+  find src extensions thirdparty/ed25519 thirdparty/musl_libm console/core console/kern \
        \( -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.c' -o -name '*.ember' \) \
        -type f | sed 's|^\./||'
   # the carts are the committed bundles console/carts/<id>.ember plus optional BMP icons; part .ember files are not inputs
