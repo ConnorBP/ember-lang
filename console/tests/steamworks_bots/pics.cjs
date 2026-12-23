@@ -7,6 +7,7 @@ const path = require('path');
 const { open, playChamber, levels } = require('./chamber.cjs');
 const out = path.resolve(process.argv[2]);
 const sel = process.argv[3] ? process.argv[3].split(',').map(Number) : levels.map((l, i) => i + 1);
+const GIF = process.argv[4] === 'gif';   // GIF: frames every 4 steps from 40 steps before the pressure peak to 60 after: NN_id_gNN.frame
 fs.mkdirSync(out, { recursive: true });
 (async () => {
   const h = await open({});
@@ -20,6 +21,7 @@ fs.mkdirSync(out, { recursive: true });
     const want = { start: 30, peak, end: total }; const frames = {};
     playChamber(h, n, L.solution, true, 15, (t) => { for (const k in want) if (want[k] === t && !frames[k]) { h.tick(31, 0); frames[k] = frame(); } });
     if (!frames.end) { h.tick(31, 0); frames.end = frame(); }
+    if (GIF) { let k = 0; playChamber(h, n, L.solution, true, 15, (t) => { if (t >= peak - 40 && t <= peak + 60 && (t - peak) % 4 === 0) { h.tick(31, 0); fs.writeFileSync(path.join(out, name + '_g' + String(k++).padStart(2, '0') + '.frame'), frame()); } }); continue; }
     for (const k in frames) fs.writeFileSync(path.join(out, name + '_' + k + '.frame'), frames[k]);
     console.log(name, 'steps', total, 'peak pressure', (maxp / 16).toFixed(1), 'at', peak, Object.keys(frames).join(','));
   }
