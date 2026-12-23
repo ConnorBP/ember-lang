@@ -309,6 +309,7 @@ static void usage(FILE* out) {
         "  ember run <input.ember> [--fn NAME] [--dump] [--emit-em OUTPUT.em]\n"
         "                          [--tick [--tick-count N] [--tick-interval MS]]\n"
         "                          [--passes SPEC] [--profile light|balanced|heavy]\n"
+        "                          [--jit-level 0|1|2|WORDS]\n"
         "                          [--pass-seed <u64>]\n"
         "  ember emit-em <input.ember> <output.em>\n"
         "  ember bundle <input.ember> <output.exe> [--stub PATH] [--fn NAME]\n"
@@ -339,6 +340,8 @@ static void usage(FILE* out) {
         "                       [--poll-ms MS]]  live-coding reload runner (Family C)\n"
         "\n"
         "  run                 compile and call the entry function\n"
+        "                      --jit-level N (or env EMBER_JIT_LEVEL) compiles with the ThinIR backend at code generation level N\n"
+        "                      (0 plain, 1 tidy, 2 lean, or option words; docs/planning/plan_ARM_SPEED.md section 4)\n"
         "  emit-em             compile without running and write <output.em>\n"
         "  emit-wasm           compile ahead of time to one WebAssembly module (exit 3 and\n"
         "                      every reason when the emitter refuses a construct)\n"
@@ -817,12 +820,19 @@ static int checked_routine_slot(const ember::Program& prog, int64_t slot64,
     return rslot;
 }
 
+// The code generation level asked for by --jit-level or EMBER_JIT_LEVEL (empty: none, the tree-walking generator). Set once in cli_main.
+static std::string g_cli_jit_level;
+
 struct RunOptions {
     std::string fn_name = "main";
     bool fn_explicit = false;   // --fn was given (emit-em: a bad entry is an error)
     bool dump = false;
     std::string emit_em_path;
     std::string passes_spec;
+    // --jit-level / EMBER_JIT_LEVEL (docs/planning/plan_ARM_SPEED.md section 4): the code generation level of the ThinIR emitter, the one the console
+    // uses. Empty (the default): the tree-walking generator, as ever. Given (even "0"): the ThinIR backend at that level, so a run of the language
+    // suite at a level tests the emitter the console runs.
+    std::string jit_level;
     // Red 8: ordinary pipeline profiles + fixed root seed. `profile` is the
     // selected built-in profile name ("light"/"balanced"/"heavy") or empty
     // (no profile). `pass_seed` is the fixed root seed for the profile's
@@ -1118,6 +1128,15 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     DispatchTable table(pr.program.funcs.size());
     CodeGenCtx ctx;
     ctx.checked_arith = opts.debug;   // --debug: signed arithmetic traps IntegerOverflow
+    if (!opts.jit_level.empty()) {
+        std::string lerr;
+        int level = 0;
+        if (!ember::apply_codegen_spec(ctx, opts.jit_level, &level, &lerr)) {
+            std::fprintf(stderr, "ember: --jit-level: %s\n", lerr.c_str());
+            do_cleanup(); return {2};
+        }
+        ctx.enable_ir_backend = true;
+    }
     // GA-DIAG-04: --debug also records pc -> line tables so a runtime trap names file:line:col.
     ctx.debug_trap_locs = opts.debug;
     if (opts.debug) ctx.debug_source_map = std::make_shared<ember::SourceMap>(smap);
@@ -2311,6 +2330,7 @@ static int run_test_command(const std::string& dir, bool in_process = false,
 
         RunOptions opts;
         opts.fn_name = "main";
+        opts.jit_level = g_cli_jit_level;   // `ember test --jit-level N` / EMBER_JIT_LEVEL: the whole suite on the ThinIR backend at that level
         opts.sema_only = (tc.kind == TestClassifier::Kind::SemaOk || tc.kind == TestClassifier::Kind::SemaFail);
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
@@ -3323,6 +3343,7 @@ static int cli_main(int argc, char** argv) {
     std::string emit_em_path;   // v0.5: --emit-em <out> pre-compiles to a .em bundle
     std::string load_em_path;
     std::string passes_spec;     // Stage C: --passes <spec> run IR optimization passes
+    std::string jit_level;       // --jit-level <0|1|2|WORDS>: the ThinIR backend at that code generation level (EMBER_JIT_LEVEL is the default)
     std::string profile;         // Red 8: --profile <name> (alias --pass-profile)
     uint64_t pass_seed = 0;      // Red 8: --pass-seed <u64> fixed root seed
     bool seed_set = false;       // Red 8: --pass-seed was given (requires --profile, F140)
@@ -3364,6 +3385,9 @@ static int cli_main(int argc, char** argv) {
             }
             g_cli_mem_limit_set = true;
             g_cli_mem_limit = ml;
+        } else if (a == "--jit-level") {
+            if (++i >= argc) { std::fprintf(stderr, "ember: --jit-level needs a level\n"); return 2; }
+            jit_level = argv[i];
         } else if (a == "--passes") {
             if (++i >= argc) { std::fprintf(stderr, "ember: --passes needs a spec (e.g. constprop,cse,dce)\n"); return 2; }
             passes_spec = argv[i];
@@ -3508,6 +3532,9 @@ static int cli_main(int argc, char** argv) {
                              "profile's obfuscation factories; bare --passes uses fixed defaults)\n");
         return 2;
     }
+    g_cli_jit_level = jit_level;
+    if (g_cli_jit_level.empty())
+        if (const char* env = std::getenv("EMBER_JIT_LEVEL")) g_cli_jit_level = env;
     if (action == "test") {
         return run_test_command(test_dir.empty() ? "tests/lang" : test_dir, in_process,
                                 strict_expect, trust_test_flags, debug);
@@ -3663,6 +3690,7 @@ static int cli_main(int argc, char** argv) {
     opts.dump = dump;
     opts.emit_em_path = emit_em_path;
     opts.passes_spec = passes_spec;
+    opts.jit_level = g_cli_jit_level;
     opts.profile = profile;
     opts.pass_seed = pass_seed;
     opts.tick_mode = tick_mode;

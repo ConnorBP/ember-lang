@@ -46,6 +46,15 @@ endif()
 # Build: emcmake cmake -G Ninja -DCMAKE_CXX_COMPILER=em++ -DEMBER_WASM_INTERP=ON -B buildwasm ..
 option(EMBER_WASM_INTERP "Build the WebAssembly ThinIR-interpreter target (Emscripten)" OFF)
 
+# What code the native JIT writes for the console when nobody says otherwise (docs/planning/plan_ARM_SPEED.md section 4.1):
+# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It stays 0 until the list in
+# section 4.3 of the plan is done.
+set(EMBER_JIT_LEVEL_DEFAULT 0 CACHE STRING "Default code generation level of the console JIT: 0, 1 or 2")
+set_property(CACHE EMBER_JIT_LEVEL_DEFAULT PROPERTY STRINGS 0 1 2)
+if(NOT EMBER_JIT_LEVEL_DEFAULT MATCHES "^[012]$")
+    message(FATAL_ERROR "EMBER_JIT_LEVEL_DEFAULT must be 0, 1 or 2 (got '${EMBER_JIT_LEVEL_DEFAULT}')")
+endif()
+
 # Ember Pocket console (docs/planning/plan_RETRO_CONSOLE.md): exception model for every WASM TU.
 #   js   = Emscripten JS exceptions (default; the existing build_wasm tree is unchanged)
 #   wasm = native wasm exceptions (legacy proposal; ~4x faster interpreter; Chrome 95+/Firefox 100+/Safari 15.2+)
@@ -303,6 +312,7 @@ set(EMBER_FRONTEND_SOURCES
     src/parser.cpp
     src/sema.cpp
     src/codegen.cpp
+    src/codegen_level.cpp
     src/thin_lower.cpp
     src/peephole.cpp
     # WASM W0 (plan_WASM.md): the ThinIR interpreter — the WASM backend. WASM
@@ -370,6 +380,7 @@ set(EMBER_FRONTEND_SOURCES
 # drivers (module_build.cpp, keyed_hot_reload.cpp) likewise compile as dead C++
 # under Emscripten (they reference finalize/alloc_executable, stubbed under
 # WASM) and are kept in so no transitive symbol goes unresolved.
+set_source_files_properties(src/codegen_level.cpp PROPERTIES COMPILE_DEFINITIONS "EMBER_JIT_LEVEL_DEFAULT=${EMBER_JIT_LEVEL_DEFAULT}")
 list(APPEND EMBER_FRONTEND_SOURCES
     src/thin_emit.cpp
     src/thin_emit_arm64.cpp
@@ -3316,6 +3327,20 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                          $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_run_backend PROPERTIES TIMEOUT 300)
             endif()
+        endif()
+
+        # The code generation levels of the JIT (plan_ARM_SPEED.md section 4): the switch, and level 0 = today's code byte for byte
+        # (the machine code of every bundled cart, both emitters, against a digest recorded before the levels existed).
+        add_executable(jit_level_test
+            console/tests/jit_level_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(jit_level_test PRIVATE ember_console_core ember_console_carts)
+        target_compile_definitions(jit_level_test PRIVATE
+            EMBER_JIT_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/console/tests/jit_level0_golden.txt"
+            EMBER_JIT_LEVEL_DEFAULT_FOR_TEST=${EMBER_JIT_LEVEL_DEFAULT})
+        add_test(NAME jit_level COMMAND jit_level_test)
+        set_tests_properties(jit_level PROPERTIES TIMEOUT 600)
+        if(CMAKE_CROSSCOMPILING_EMULATOR)
+            set_tests_properties(jit_level PROPERTIES TIMEOUT 3000)
         endif()
 
         add_executable(console_bootloader_test

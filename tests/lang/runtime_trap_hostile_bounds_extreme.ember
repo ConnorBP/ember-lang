@@ -1,0 +1,12 @@
+// flags: --debug
+// Hostile index: i64 minimum as the index of a fixed array. It must trap, not wrap into the array.
+// expect-trap: runtime_trap_hostile_bounds_extreme.ember:7:12 in pick:
+// expect-trap: (bounds check) [index -9223372036854775808, length 4]
+@noinline fn pick(i: i64) -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    return a[i];
+}
+fn main() -> i64 {
+    let k: i64 = -9223372036854775807 - 1;
+    return pick(k);
+}

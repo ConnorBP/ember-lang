@@ -14,6 +14,7 @@
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
 #include "pocket_status.hpp"
+#include "codegen.hpp"   // resolve_codegen_spec: --jit-level, EMBER_JIT_LEVEL
 #include "save_format.hpp"
 #include "blob_store.hpp"
 #include "shell_raster.hpp"
@@ -101,6 +102,9 @@ void print_usage(const char* argv0) {
         "  --interp             Run every cart on the interpreter (env EMBER_POCKET_INTERP=1). Default: the native JIT, except community\n"
         "                       Market carts and carts quarantined after JIT crashes (saves dir: jit_quarantine.txt)\n"
         "  --jit-retry          Ignore the JIT quarantine\n"
+        "  --jit-level N        Code generation level of the JIT: 0 plain (today's code), 1 tidy, 2 lean, or a list of option words (forward,\n"
+        "                       operands,cmpbr,index,layout,framesp). Beats env EMBER_JIT_LEVEL; default is the build's. A cart that crashed\n"
+        "                       above level 0 runs at level 0 (saves dir: jit_quarantine.txt)\n"
         "  (env)                EMBER_POCKET_PERF=1 prints PERF (per second) and PERF_SUMMARY (per minute and at exit) lines on stderr\n"
         "  (env)                EMBER_POCKET_EVEN_AUDIO=0 starts notes at the next audio callback instead of at their tick time\n"
         "  (env)                EMBER_POCKET_AUDIO_RATE=auto|32000..96000 sets the synth rate (default: the audio device's own rate, else 48000)\n"
@@ -536,13 +540,14 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     if (policy.guard) policy.guard->disarm();   // a clean switch from the previous cart
     const BackendChoice choice = choose_backend(cart, policy);
     ec_set_backend(choice.jit ? 0 : 1);
-    if (choice.jit && policy.guard) policy.guard->arm(jit_key(cart.id, cart.src));
+    if (choice.jit) ec_set_codegen_spec(choice.level_spec.c_str());   // checked when pocket_main resolved it; "0" for a cart a crash moved to level 0
+    if (choice.jit && policy.guard) policy.guard->arm(jit_key(cart.id, cart.src), jit_level_of_spec(choice.level_spec));
     const int rc = ec_load(len, 1);  // FORCE_COLD
     // rc == -1 (compile error): ec_stat(16) still describes the OLD module, so it must not be consulted; a fallback to the
     // interpreter is not a JIT run either.
     if (policy.guard && (rc == -1 || ec_stat(16) == 0)) policy.guard->disarm();
     if (rc != -1 && !quiet) {
-        if (ec_stat(16) != 0) std::fprintf(stderr, "backend: jit-%s\n", ec_stat(16) == 2 ? "arm64" : "x64");
+        if (ec_stat(16) != 0) std::fprintf(stderr, "backend: %s\n", backend_line_name(ec_stat(16), ec_stat(19)).c_str());
         else std::fprintf(stderr, "backend: interpreter (%s)\n",
                           !choice.reason.empty() ? choice.reason.c_str() : ec_backend_reason());
     }
@@ -788,8 +793,8 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
             if (t1 - perf_last_ms >= 1000.0) {
                 perf_last_ms = t1;
                 ++perf_sec;
-                std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, 0.0, perf_backend_name(ec_stat(16))).c_str());
-                if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());   // bounds window_ms
+                std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, 0.0, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
+                if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());   // bounds window_ms
             }
         }
         flush_console_log(opt.quiet);
@@ -854,7 +859,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
         completed_ticks = t + 1;
     }
 
-    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16), ec_stat(19)).c_str()).c_str());
     ember::linux_save::blob_host().leave([] { ec_tick_ex(0, 0, 0, 0, 0); });
                 if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
@@ -1031,6 +1036,8 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
             opt.interp = true;
         } else if (a == "--jit-retry") {
             opt.jit_retry = true;
+        } else if (a == "--jit-level") {
+            opt.jit_level = need("--jit-level");
         } else if (a == "--quiet") {
             opt.quiet = true;
         } else {
@@ -1096,6 +1103,18 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
         }
     }
     policy.jit_retry = opt.jit_retry;
+    {   // the code generation level: --jit-level, else EMBER_JIT_LEVEL, else the build's default (codegen.hpp)
+        std::string spec = ember::resolve_codegen_spec(opt.jit_level.c_str()), err;
+        if (!ember::valid_codegen_spec(spec, &err)) {
+            if (!opt.jit_level.empty()) {
+                std::fprintf(stderr, "error: --jit-level: %s\n", err.c_str());
+                return 2;
+            }
+            std::fprintf(stderr, "warning: ignoring EMBER_JIT_LEVEL: %s\n", err.c_str());
+            spec = "0";
+        }
+        policy.jit_level_spec = spec;
+    }
     jit_guard().init(opt.saves_dir);
     policy.guard = &jit_guard();
     JitGuard::Scope guard_scope(jit_guard());   // every return of pocket_main clears the marker (a cart trap or a compile error is not a crash)

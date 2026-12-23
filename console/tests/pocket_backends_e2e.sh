@@ -133,6 +133,56 @@ qrun --jit-retry --ticks 400 >/dev/null 2>&1
 e="$(qrun --ticks 5 2>&1 >/dev/null)"
 echo "$e" | grep -qE "$JITRE" && ok "a clean run (300 ticks) cleared the quarantine entry" || bad "after the clean run: $e"
 
+# ---- 4a. the code generation level (docs/planning/plan_ARM_SPEED.md 4.1) ---------------------------------------------------------
+LS="$T/l_saves"; mkdir -p "$LS"
+lrun() { run --scripts-dir "$T/q" --saves-dir "$LS" --cart hello --seed 42 "$@"; }
+for lv in 0 1 2; do
+    e="$(lrun --jit-level $lv --ticks 5 2>&1 >/dev/null)"
+    echo "$e" | grep -qE "backend: jit-(x64|arm64) level $lv\$" && ok "--jit-level $lv: the backend line names level $lv" || bad "--jit-level $lv: $e"
+done
+e="$(EMBER_JIT_LEVEL=1 lrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 1$' && ok "EMBER_JIT_LEVEL=1 selects level 1" || bad "EMBER_JIT_LEVEL=1: $e"
+e="$(EMBER_JIT_LEVEL=1 lrun --jit-level 2 --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 2$' && ok "--jit-level beats EMBER_JIT_LEVEL" || bad "flag against variable: $e"
+e="$(lrun --jit-level forward,layout --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level custom$' && ok "a list of option words is level custom" || bad "option words: $e"
+e="$(lrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level [012]$' && ok "no flag, no variable: the build's default level is named" || bad "default level: $e"
+e="$(lrun --jit-level 7 --ticks 5 2>&1 >/dev/null)"; rc=$?
+case "$e" in *'error: --jit-level'*) ok "--jit-level 7 is refused with a message" ;; *) bad "--jit-level 7: $e" ;; esac
+e="$(EMBER_JIT_LEVEL=samples lrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -q 'warning: ignoring EMBER_JIT_LEVEL' && echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 0$' && ok "a bad EMBER_JIT_LEVEL warns and falls back to level 0" || bad "bad variable: $e"
+# a crash above level 0: the next load is on the JIT at level 0, whatever --jit-level says; a crash at level 0 is today's
+llong() {
+    ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
+      exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$LS" --cart hello --seed 42 \
+          --jit-level 2 --ticks 100000000 >/dev/null 2>&1 ) &
+    QPID=$!
+    local i
+    for i in $(seq 1 200); do [ -e "$LS/jit.booting" ] && return 0; sleep 0.05; done
+    return 1
+}
+llong || bad "jit.booting never appeared (level 2)"
+kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"; rc=$?
+[ "$rc" = 139 ] && ok "a crash at level 2: the process dies of the signal" || bad "level 2 crash: rc=$rc"
+e="$(lrun --jit-level 2 --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 0$' && ok "after a crash at level 2: the JIT at level 0, not the interpreter" || bad "after a level 2 crash: $e"
+e="$(lrun --jit-level 2 --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 0$' && ok "and it stays at level 0 on the next start" || bad "second start: $e"
+e="$(lrun --jit-level 2 --jit-retry --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 2$' && ok "--jit-retry asks for level 2 again" || bad "--jit-retry level: $e"
+e="$(EMBER_JIT_LEVEL=2 lrun --ticks 400 2>&1 >/dev/null)"
+e="$(EMBER_JIT_LEVEL=2 lrun --ticks 5 2>&1 >/dev/null)"
+echo "$e" | grep -qE 'backend: jit-(x64|arm64) level 0$' && ok "300 clean ticks at level 0 do not lift the move" || bad "after clean ticks: $e"
+( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000
+  exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$T/q" --saves-dir "$LS" --cart hello --seed 42 \
+      --ticks 100000000 >/dev/null 2>&1 ) &
+QPID=$!
+for i in $(seq 1 200); do [ -e "$LS/jit.booting" ] && break; sleep 0.05; done
+kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"
+e="$(lrun --ticks 5 2>&1 >/dev/null)"
+case "$e" in *'backend: interpreter (crash with the JIT last time; retrying the JIT next time)'*) ok "then a crash at level 0: one interpreter load" ;; *) bad "level 0 crash: $e" ;; esac
+
 # ---- 4b. the packaged launcher runs a fresh copy of the binary at every launch (noexec SD card): strikes must survive it ----------
 QC="$T/qc_saves"; mkdir -p "$QC"
 CN=0
@@ -161,8 +211,8 @@ case "$e" in *'quarantined after 2 crashes'*) ok "copy: two crashes across two d
 # ---- 5. PERF -------------------------------------------------------------------------------------------------------------------
 new_scripts "$T/p"; cp "$FIX/pocket_e2e_hello.ember" "$T/p/hello.ember"
 e="$(EMBER_POCKET_PERF=1 run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"
-echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 tick_ms_p50=[0-9]+\.[0-9]{2} tick_ms_p99=[0-9]+\.[0-9]{2} tick_ms_p999=[0-9]+\.[0-9] tick_ms_max=[0-9]+\.[0-9] slow=[0-9]+ backend=jit-(x64|arm64)$' \
-    && ok "PERF_SUMMARY has the documented format with a jit backend" || bad "PERF_SUMMARY: $e"
+echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 tick_ms_p50=[0-9]+\.[0-9]{2} tick_ms_p99=[0-9]+\.[0-9]{2} tick_ms_p999=[0-9]+\.[0-9] tick_ms_max=[0-9]+\.[0-9] slow=[0-9]+ backend=jit-(x64|arm64) level=[0-2]$' \
+    && ok "PERF_SUMMARY has the documented format with a jit backend and its level" || bad "PERF_SUMMARY: $e"
 e="$(EMBER_POCKET_PERF=1 run --interp --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"
 echo "$e" | grep -qE '^PERF_SUMMARY t=[0-9]+ ticks=120 .* backend=interp$' && ok "PERF_SUMMARY says backend=interp under --interp" || bad "PERF_SUMMARY (interp): $e"
 e="$(run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 20 2>&1 >/dev/null)"

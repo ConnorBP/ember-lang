@@ -336,6 +336,108 @@ int main() {
         check(!g.quarantined(K1, &why), "SIGTERM: the next start uses the JIT");
     }
 
+    // ---- code generation levels (plan_ARM_SPEED 4.1): a crash above level 0 moves the cart to level 0; a crash at level 0 is today's ----
+    {
+        Saves s;
+        ::setenv("EMBER_POCKET_JIT_CLEAN_TICKS", "3", 1);
+        {   // the marker names the level
+            JitGuard g;
+            g.init(s.dir);
+            g.arm(K1, 2);
+            check(s.read("jit.booting").size() > 8 && s.read("jit.booting").substr(s.read("jit.booting").size() - 8) == "\nlevel 2", "the marker names the level of the load");
+            g.disarm();
+            g.arm(K1);
+            check(s.read("jit.booting").size() > 8 && s.read("jit.booting").substr(s.read("jit.booting").size() - 8) == "\nlevel 0", "the marker says level 0 by default");
+            g.disarm();
+        }
+        // first crash, at level 2: level 0 from now on, no strike, no interpreter load
+        const int st = in_child([&] {
+            JitGuard g;
+            g.init(s.dir);
+            install_crash_handler();
+            g.arm(K1, 2);
+            std::raise(SIGSEGV);
+        });
+        check(WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "level 2 crash: the child dies of SIGSEGV");
+        {
+            JitGuard g;
+            g.init(s.dir);
+            std::string why;
+            check(g.strikes(K1) == 0, "a crash at level 2 is not a strike");
+            check(!g.quarantined(K1, &why) && g.interp_once_key().empty(), "a crash at level 2 costs no interpreter load");
+            check(g.level0_only(K1) && !g.level0_only(K2) && !g.level0_only(K3), "the crashed key is at level 0, others are not");
+            CartSource c;
+            c.id = "cart";
+            c.src = "source one";
+            c.script_path = "x";
+            BackendPolicy p;
+            p.guard = &g;
+            p.jit_level_spec = "2";
+            BackendChoice ch = choose_backend(c, p);
+            check(ch.jit && ch.level_spec == "0", "choose_backend: the JIT at level 0 for the crashed cart even with --jit-level 2");
+            CartSource other = c;
+            other.src = "source two";
+            check(choose_backend(other, p).level_spec == "2", "another cart keeps the level asked for");
+            p.jit_retry = true;
+            check(choose_backend(c, p).level_spec == "2", "--jit-retry asks for the level again");
+            p.jit_retry = false;
+            c.from_embedded = true;
+            check(choose_backend(c, p).jit && choose_backend(c, p).level_spec == "0", "an embedded cart is moved to level 0 too");
+        }
+        {   // the move survives a restart and 3 clean ticks at level 0 (the file keeps it)
+            JitGuard g;
+            g.init(s.dir);
+            g.arm(K1, 0);
+            for (int i = 0; i < 3; ++i) g.tick_clean();
+            JitGuard g2;
+            g2.init(s.dir);
+            check(g2.level0_only(K1), "clean ticks at level 0 do not lift the move");
+        }
+        // second crash, now at level 0: today's behaviour (a strike, one load on the interpreter)
+        const int st2 = in_child([&] {
+            JitGuard g;
+            g.init(s.dir);
+            install_crash_handler();
+            g.arm(K1, 0);
+            std::raise(SIGSEGV);
+        });
+        check(WIFSIGNALED(st2), "level 0 crash: the child dies");
+        {
+            JitGuard g;
+            g.init(s.dir);
+            std::string why;
+            check(g.strikes(K1) == 1, "a crash at level 0 is a strike");
+            check(g.quarantined(K1, &why) && why == "crash with the JIT last time; retrying the JIT next time", "and one interpreter load: '" + why + "'");
+            check(g.level0_only(K1), "the cart stays at level 0 after that");
+        }
+        // a list written by another build expires with the rest
+        s.write("jit_quarantine.txt", "exe some-other-build\nlevel0 " + K1 + "\n");
+        {
+            JitGuard g;
+            g.init(s.dir);
+            check(!g.level0_only(K1), "another build's level 0 move is dropped on init");
+        }
+        // a stale marker without a crash record at level 2 (power cut): one interpreter load, no move
+        s.write("jit_quarantine.txt", "exe " + exe_identity() + "\n");
+        s.write("jit.booting", K1 + "\n0 0\nlevel 2\n");
+        {
+            JitGuard g;
+            g.init(s.dir);
+            std::string why;
+            check(!g.level0_only(K1) && g.strikes(K1) == 0, "a power cut at level 2 is no move and no strike");
+            check(g.quarantined(K1, &why), "a power cut costs one interpreter load");
+        }
+        // a marker from before the levels (two lines) with a crash record is today's strike
+        s.write("jit.booting", K1 + "\n0 0\n");
+        s.write("jit.crashed", K1);
+        {
+            JitGuard g;
+            g.init(s.dir);
+            check(g.strikes(K1) == 1 && !g.level0_only(K1), "an older marker with a crash record is a strike, not a move");
+        }
+        ::unsetenv("EMBER_POCKET_JIT_CLEAN_TICKS");
+    }
+
     std::printf("pocket_jit_guard_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

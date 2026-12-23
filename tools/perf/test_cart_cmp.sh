@@ -8,11 +8,14 @@ mkdir "$T/carts"
 echo "fn main() {}" > "$T/carts/fakecart.ember"
 cat > "$T/fake_run" <<'FAKE'
 #!/usr/bin/env bash
-# FAKE_MODE: match | fallback | callfallback | diff
+# FAKE_MODE: match | fallback | callfallback | diff | nolevel (the JIT run ignores --jit-level, as a binary without it would)
 backend=interp
-while [ $# -gt 0 ]; do [ "$1" = --backend ] && backend="$2"; shift; done
+level=0
+while [ $# -gt 0 ]; do [ "$1" = --backend ] && backend="$2"; [ "$1" = --jit-level ] && level="$2"; shift; done
 fnv=0000abcd
+case "$level" in 0|1|2) ;; *) level=custom ;; esac
 if [ "$backend" = jit ]; then
+  [ "${FAKE_MODE:-match}" = nolevel ] && echo "backend: jit-x64" >&2 || echo "backend: jit-x64 level $level" >&2
   case "${FAKE_MODE:-match}" in
     fallback) echo "backend: interpreter (fake refusal)" >&2; exit 3 ;;
     callfallback)   # the cart loaded on the JIT but 2 calls ran on the interpreter: same summary, exit 3
@@ -43,6 +46,13 @@ FAKE_MODE=fallback expect 1 "an unlisted fallback exits non-zero" -l "$T/empty_a
 FAKE_MODE=fallback expect 0 "an allowlisted fallback exits 0"   -l "$T/allow.txt"
 FAKE_MODE=fallback expect 1 "the allowlist is per architecture" -l "$T/allow.txt" -a aarch64
 FAKE_MODE=diff     expect 1 "a DIFF is not excused by the allowlist" -l "$T/allow.txt"
+# -L LEVEL: the JIT run is asked for the level, and must say it ran at it.
+FAKE_MODE=match    expect 0 "-L 2: equal backends at level 2 exit 0"  -l "$T/empty_allow.txt" -L 2
+FAKE_MODE=match    expect 0 "-L with a list of words"            -l "$T/empty_allow.txt" -L forward,layout
+FAKE_MODE=nolevel  expect 1 "-L: a backend line without the level is an ERROR" -l "$T/empty_allow.txt" -L 2
+if grep -q 'does not name level 2' "$T/out.txt"; then echo "ok:   the missing level is reported"; else echo "FAIL: the missing level was not reported"; cat "$T/out.txt"; fail=1; fi
+FAKE_MODE=nolevel  expect 0 "without -L a missing level is not checked" -l "$T/empty_allow.txt"
+FAKE_MODE=diff     expect 1 "-L: a DIFF at level 1 exits non-zero" -l "$T/empty_allow.txt" -L 1
 # A cart whose summaries are equal but whose JIT run had per-call interpreter fallbacks is a FALLBACK, never a MATCH.
 FAKE_MODE=callfallback expect 1 "a per-call fallback exits non-zero even when the summaries are equal" -l "$T/empty_allow.txt"
 if grep -q 'FALLBACK' "$T/out.txt" && grep -q '2 calls fell back: stack: headroom unknown' "$T/out.txt" && ! grep -q ' MATCH ' "$T/out.txt"; then

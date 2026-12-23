@@ -1,0 +1,45 @@
+# jit_level_test: the machine code of every bundled cart at level 0 (fns, bytes, FNV-1a hash), per emitter.
+# Recorded from the emitters before the levels existed; a change here means level 0 is no longer today's code.
+# cart arch(x64|arm64) source-hash fns=N bytes=B hash=H   (a cart whose source changed since is skipped: record again with --update)
+last_ember x64 9f7839aab9f23a31 fns=81 bytes=505299 hash=ad7ebaf15cbd9ead
+last_ember arm64 9f7839aab9f23a31 fns=81 bytes=474766 hash=543e6df75b390a31
+hello x64 e671c68ba804ef78 fns=4 bytes=14630 hash=f3e8f85ad8b3da9b
+hello arm64 e671c68ba804ef78 fns=4 bytes=13847 hash=9240ff569ef8d669
+homefire x64 f4089ae497a4ac1c fns=422 bytes=1868900 hash=24aba7afa47f47d6
+homefire arm64 f4089ae497a4ac1c fns=422 bytes=1722891 hash=df2a10111f9556c4
+warmlings x64 b7553679af290061 fns=349 bytes=1368147 hash=a1d51e8af1ba025b
+warmlings arm64 b7553679af290061 fns=349 bytes=1285023 hash=1833cc3bf5a423e5
+ridge_run x64 eea687567036f759 fns=192 bytes=1153640 hash=bef67b4342bf60d1
+ridge_run arm64 eea687567036f759 fns=192 bytes=1061022 hash=689efa37ad8f61b8
+mosskeep x64 6c39197301172230 fns=211 bytes=1192990 hash=be6076defdb55ea7
+mosskeep arm64 6c39197301172230 fns=211 bytes=1106237 hash=7ab53751938c26c6
+iron_crater x64 b0f0f274268d82b9 fns=107 bytes=603568 hash=6e9c32f0f544a94c
+iron_crater arm64 b0f0f274268d82b9 fns=107 bytes=535220 hash=003284573958e93c
+ember_pong x64 c19cbb3882ee3adf fns=88 bytes=532675 hash=a0514b24936b7d84
+ember_pong arm64 c19cbb3882ee3adf fns=88 bytes=480034 hash=d12af1fac0e87ab4
+cinder_run x64 02ffbcf3cbb88862 fns=96 bytes=760786 hash=aa20b569525d62f0
+cinder_run arm64 02ffbcf3cbb88862 fns=96 bytes=703511 hash=d6ee7f4279c88e0c
+ember_pinball x64 a13723fcdfe19d3b fns=108 bytes=749403 hash=fa939dd6b24ef68c
+ember_pinball arm64 a13723fcdfe19d3b fns=108 bytes=693484 hash=232402e532e4889c
+blaze_maze x64 b1a24084a065b608 fns=83 bytes=609202 hash=e39bee8d0d994aeb
+blaze_maze arm64 b1a24084a065b608 fns=83 bytes=607392 hash=a15e504e46aa9a9c
+steamworks x64 b74a579a95d248f0 fns=153 bytes=897836 hash=e01edfac990ba58c
+steamworks arm64 b74a579a95d248f0 fns=153 bytes=786378 hash=029173257d7e426e
+tidewatch x64 48e3ce78bbf4bbf1 fns=127 bytes=882021 hash=b140844f687046e6
+tidewatch arm64 48e3ce78bbf4bbf1 fns=127 bytes=841810 hash=795c6c65a9870cd8
+sunward x64 cb2e0609f3292de6 fns=137 bytes=890904 hash=2acd840382c10cb5
+sunward arm64 cb2e0609f3292de6 fns=137 bytes=820769 hash=9e446d2dd3ba26fb
+updraft x64 671ed67773ac56b4 fns=113 bytes=554339 hash=0dc09ffd2d927c49
+updraft arm64 671ed67773ac56b4 fns=113 bytes=512842 hash=70118e1dd84a2da3
+cairnlight x64 cb6cf7cef5844180 fns=542 bytes=2632649 hash=75511aab89cb3f59
+cairnlight arm64 cb6cf7cef5844180 fns=542 bytes=2511687 hash=9e66c854a68a4b82
+glasskey_hall x64 e2d716ba6e341557 fns=156 bytes=714706 hash=0da2a8570d022f06
+glasskey_hall arm64 e2d716ba6e341557 fns=156 bytes=739032 hash=f2d3ad26ef50442e
+lantern_wall x64 9b4fbe42da9620a9 fns=263 bytes=1018135 hash=b91ea2f7525b1a6e
+lantern_wall arm64 9b4fbe42da9620a9 fns=263 bytes=943437 hash=20a72bdf33e173da
+spire_flight x64 76aa55bd47e2a71f fns=207 bytes=911868 hash=12f1aaae80cee9a5
+spire_flight arm64 76aa55bd47e2a71f fns=207 bytes=846628 hash=87bca492d9b2fa45
+romis_castle x64 a44a7857d02aee8f fns=455 bytes=1470687 hash=e999ca7e0adb3667
+romis_castle arm64 a44a7857d02aee8f fns=455 bytes=1380071 hash=1a8c6cea139975d0
+launcher x64 11070e419e67e4d4 fns=44 bytes=302339 hash=3aebd4537867d104
+launcher arm64 11070e419e67e4d4 fns=44 bytes=274407 hash=d13ea460ccc01439

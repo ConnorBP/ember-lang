@@ -115,6 +115,14 @@ unsigned long long process_start_time(long pid) {
 #endif
 }
 
+// The marker's third line, "level N": the code generation level of the load that armed it (0 when the line is absent: an older marker).
+int read_marker_level(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::string line;
+    if (!f || !std::getline(f, line) || !std::getline(f, line) || !std::getline(f, line)) return 0;
+    return line.compare(0, 6, "level ") == 0 ? std::atoi(line.c_str() + 6) : 0;
+}
+
 bool marker_owner_alive(const std::string& path) {
 #if defined(__unix__) || defined(__APPLE__)
     std::ifstream f(path, std::ios::binary);
@@ -188,6 +196,7 @@ int JitGuard::strikes(const std::string& key) const {
 
 void JitGuard::load_list() {
     strikes_.clear();
+    level0_.clear();
     std::ifstream f(quarantine_path(), std::ios::binary);
     if (!f) return;
     std::string line;
@@ -199,6 +208,10 @@ void JitGuard::load_list() {
             first = false;
             same_build = line == "exe " + exe_identity();
             if (!same_build) return;   // another build: every entry expires
+            continue;
+        }
+        if (line.compare(0, 7, "level0 ") == 0) {   // a key that crashed above level 0 (the keys start with a hex digit: no clash)
+            if (line.size() > 7) level0_.insert(line.substr(7));
             continue;
         }
         const size_t sp = line.rfind(' ');
@@ -213,6 +226,7 @@ void JitGuard::save_list() {
     std::string text = "exe " + exe_identity() + "\n";
     for (const auto& kv : strikes_)
         if (kv.second > 0) text += kv.first + " " + std::to_string(kv.second) + "\n";
+    for (const std::string& k : level0_) text += "level0 " + k + "\n";
     const std::string tmp = quarantine_path() + ".tmp";
     if (!write_file_sync(tmp, text)) return;
     std::error_code ec;
@@ -255,10 +269,16 @@ void JitGuard::init(const std::string& saves_dir) {
         return;
     }
     if (had_marker) {
-        interp_once_ = stale_key;   // a stale marker costs one interpreter load, a strike only with a matching crash record
-        if (had_record && !stale_key.empty() && crash_key == stale_key) {
-            ++strikes_[stale_key];
+        if (had_record && !stale_key.empty() && crash_key == stale_key && read_marker_level(booting_path()) > 0) {
+            // A crash above level 0: the cart goes to level 0 and keeps the JIT; no strike, no interpreter load.
+            level0_.insert(stale_key);
             save_list();
+        } else {
+            interp_once_ = stale_key;   // a stale marker costs one interpreter load, a strike only with a matching crash record
+            if (had_record && !stale_key.empty() && crash_key == stale_key) {
+                ++strikes_[stale_key];
+                save_list();
+            }
         }
     }
     std::error_code rec;
@@ -280,7 +300,7 @@ bool JitGuard::quarantined(const std::string& key, std::string* reason) {
     return false;
 }
 
-void JitGuard::arm(const std::string& key) {
+void JitGuard::arm(const std::string& key, int level) {
     key_ = key;
     clean_ = 0;
     // The handler's buffers first, then the flag, then the marker file: a crash while writing the marker is still recorded.
@@ -290,7 +310,7 @@ void JitGuard::arm(const std::string& key) {
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
     g_armed = 1;
     armed_ = true;
-    if (!write_file_sync(booting_path(), key + "\n" + own_stamp())) {
+    if (!write_file_sync(booting_path(), key + "\n" + own_stamp() + "level " + std::to_string(level > 0 ? level : 0) + "\n")) {
         if (!warned_) {
             warned_ = true;
             std::fprintf(stderr, "jit guard: cannot write %s: crash quarantine is off\n", booting_path().c_str());

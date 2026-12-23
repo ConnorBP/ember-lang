@@ -1,0 +1,12 @@
+// flags: --debug
+// Hostile divide: the smallest i64 divided by -1 overflows; it must trap, not return the smallest value.
+// expect-trap: runtime_trap_hostile_div_min.ember:10:18 in main:
+// expect-trap: (integer overflow)
+@noinline fn quot(a: i64, b: i64) -> i64 {
+    return a / b;
+}
+fn main() -> i64 {
+    let m: i64 = -9223372036854775807 - 1;
+    let k: i64 = quot(m, 2) + quot(m, 1);
+    return quot(m, -1) + k;
+}
