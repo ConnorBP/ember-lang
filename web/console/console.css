@@ -378,6 +378,14 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .screen-pop input { width: 18px; height: 18px; accent-color: var(--accent); }
 .screen-pop small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
 .screen-pop .scr-calm { margin-top: 4px; }
+/* the Console shell choice: on a phone with little height the three radios share one row and lose their hints, so the Screen row still fits */
+@media (max-height: 600px) {
+  html.ph .screen-pop .shell-pick { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; margin-bottom: 2px; }
+  html.ph .screen-pop .shell-pick legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }
+  html.ph .screen-pop .shell-pick label { min-height: 22px; }
+  html.ph .screen-pop .shell-pick small { display: none; }
+  html.ph .screen-pop .scr-calm { margin-top: 0; }
+}
 .pop {
   position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(300px, 86vw); padding: 12px;
   background: var(--page); color: var(--text); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.4);
@@ -1583,6 +1591,15 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-pub-status-active { background: color-mix(in srgb, #2a9d5c 24%, transparent); color: #6ee7b7; }
 .ep-pub-status-pending { background: color-mix(in srgb, #f59e0b 24%, transparent); color: #fcd34d; }
 .ep-pub-status-rejected, .ep-pub-status-delisted { background: color-mix(in srgb, var(--accent) 24%, transparent); color: #fca5a5; }
+.ep-pub-status-plus {
+  background: color-mix(in srgb, var(--stripe-1) 18%, transparent);
+  color: var(--stripe-1);
+  border: 1px solid color-mix(in srgb, var(--stripe-1) 45%, transparent);
+}
+:root[data-theme=dark] .ep-pub-status-plus { color: var(--stripe-2); border-color: color-mix(in srgb, var(--stripe-2) 50%, transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .ep-pub-status-plus { color: var(--stripe-2); border-color: color-mix(in srgb, var(--stripe-2) 50%, transparent); }
+}
 .ep-pub-note { margin-top: 3px; font: 400 11px/1.3 var(--sans); color: var(--muted); max-width: 200px; }
 .auth-market-btn { border-color: color-mix(in srgb, #ffb53d 55%, transparent); }
 .ep-mkt-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
@@ -1610,3 +1627,531 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .mono { font-family: var(--mono); }
 .keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
 .keymap .km-mouse[hidden] { display: none; }
+
+/* ---- Ember Pocket Plus (EP-16+) shell: only active when #shell has .shell-plus ---- */
+/* Classic .shell:not(.shell-plus) stays pixel-identical: all .plus-only elements are hidden. */
+.plus-only { display: none; }
+
+.shell.shell-plus {
+  /* the same width as the classic shell at the same size (--sw): the game screen is then never smaller than the classic one (plus_shell.js uprightWing sizes the wings for it) */
+  --plus-w: var(--sw);
+  --wing-w: clamp(24px, calc(var(--plus-w) * 0.1), 40px);
+  --body-w: calc(var(--plus-w) - 2 * var(--wing-w));
+  --u: calc(var(--body-w) / 100);
+  width: var(--plus-w);
+  border-radius: calc(var(--u) * 6) calc(var(--u) * 6) calc(var(--u) * 18) calc(var(--u) * 18);
+}
+.shell.shell-plus:focus,
+.shell.shell-plus:focus-within { outline: none; }
+.shell.shell-plus:focus > .shell-body,
+.shell.shell-plus:focus-within > .shell-body { outline: 2px solid var(--accent); outline-offset: 4px; }
+html.embed .shell.shell-plus:focus > .shell-body,
+html.embed .shell.shell-plus:focus-within > .shell-body,
+html.ph .shell.shell-plus:focus:not(:focus-visible) > .shell-body,
+html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body { outline: none; }
+
+.shell.shell-plus .plus-only { display: block; }
+.shell.shell-plus .plus-wing { display: flex; }
+.shell.shell-plus .analog-stick { display: block; }
+.shell.shell-plus .abtn.plus-only,
+.shell.shell-plus .stick-click.plus-only { display: flex; }
+
+/* Chassis silhouette: slightly wider balanced handheld with molded side grip wings */
+.shell.shell-plus .shell-body {
+  position: relative;
+  z-index: 2;
+  margin: 0 var(--wing-w);
+  padding: calc(var(--u) * 4.4) calc(var(--u) * 3.4) calc(var(--u) * 5.5);
+  border-radius: calc(var(--u) * 5) calc(var(--u) * 5) calc(var(--u) * 16) calc(var(--u) * 16);
+  pointer-events: none;   /* the wings' tap zones reach under the body's side padding */
+  background: linear-gradient(180deg, var(--body-hi), var(--body));
+  box-shadow:
+    inset 0 2px 0 rgba(255,255,255,.52),
+    inset 0 -3px 0 rgba(0,0,0,.18),
+    inset 1px 0 0 rgba(255,255,255,.16),
+    inset -1px 0 0 rgba(0,0,0,.16),
+    0 2px 0 rgba(0,0,0,.22),
+    0 18px 40px rgba(0,0,0,.38);
+}
+
+.shell.shell-plus .bezel {
+  pointer-events: auto;
+  padding: calc(var(--u) * 2.2) calc(var(--u) * 2.6) calc(var(--u) * 3.4);
+  border-radius: calc(var(--u) * 2.6) calc(var(--u) * 2.6) calc(var(--u) * 6.5) calc(var(--u) * 2.6);
+}
+
+.shell.shell-plus .brand {
+  pointer-events: auto;
+  padding: calc(var(--u) * 2.6) calc(var(--u) * 2.7) 0;
+}
+.shell.shell-plus .wm-model {
+  border-color: color-mix(in srgb, var(--stripe-1) 65%, currentColor);
+  background: color-mix(in srgb, var(--stripe-1) 14%, transparent);
+  color: var(--ink);
+}
+.shell.shell-plus .wm-pocket {
+  color: var(--stripe-1);
+}
+:root[data-theme=dark] .shell.shell-plus .wm-pocket { color: var(--stripe-2); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .shell.shell-plus .wm-pocket { color: var(--stripe-2); }
+}
+
+/* ---- Flanking shoulder/trigger wings (L2/L1 left, R2/R1 right) ---- */
+.shell.shell-plus .plus-wing {
+  position: absolute;
+  top: calc(var(--u) * 9.5);
+  height: calc(var(--u) * 74);
+  width: calc(var(--wing-w) + var(--u) * 3.2);
+  z-index: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 2.2);
+  padding: calc(var(--u) * 2) 0;
+  pointer-events: none;
+}
+.shell.shell-plus .plus-wing-l { left: 0; align-items: stretch; }
+.shell.shell-plus .plus-wing-r { right: 0; align-items: stretch; }
+
+.shell.shell-plus .wing-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 1.1);
+  border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  color: #dde5ee;
+  background: linear-gradient(180deg, #3c4352, #252a35 55%, #1c2029);
+  transition: transform 70ms ease, filter 90ms ease, box-shadow 90ms ease, border-color 90ms ease;
+}
+.shell.shell-plus .wing-trig { flex: 1.12; }
+.shell.shell-plus .wing-shld { flex: 0.92; }
+
+/* Molded outer edge rounding + grip accent bar */
+.shell.shell-plus .plus-wing-l .wing-btn {
+  border-right: 0;
+  padding-right: calc(var(--u) * 3.2);
+  border-radius: calc(var(--u) * 4.2) 0 0 calc(var(--u) * 2.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset -3px 0 6px rgba(0,0,0,.45),
+    -2px 3px 8px rgba(0,0,0,.35);
+}
+.shell.shell-plus .plus-wing-l .wing-shld {
+  border-radius: calc(var(--u) * 2.6) 0 0 calc(var(--u) * 4.4);
+}
+.shell.shell-plus .plus-wing-r .wing-btn {
+  border-left: 0;
+  padding-left: calc(var(--u) * 3.2);
+  border-radius: 0 calc(var(--u) * 4.2) calc(var(--u) * 2.8) 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset 3px 0 6px rgba(0,0,0,.45),
+    2px 3px 8px rgba(0,0,0,.35);
+}
+.shell.shell-plus .plus-wing-r .wing-shld {
+  border-radius: 0 calc(var(--u) * 2.6) calc(var(--u) * 4.4) 0;
+}
+
+/* Tactile outer bumper ridge indicator */
+.shell.shell-plus .wing-btn::before {
+  content: '';
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--label) 42%, transparent);
+  transition: background 90ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus .plus-wing-l .wing-btn::before { left: 4px; }
+.shell.shell-plus .plus-wing-r .wing-btn::before { right: 4px; }
+
+.shell.shell-plus .wing-trig::before {
+  background: color-mix(in srgb, var(--stripe-1) 52%, var(--label));
+}
+.shell.shell-plus .wing-lbl {
+  font: 800 max(10px, calc(var(--u) * 3.1))/1 var(--sans);
+  letter-spacing: .06em;
+  color: #edf1f7;
+  pointer-events: none;
+}
+.shell.shell-plus .wing-key {
+  font: 600 max(8px, calc(var(--u) * 2.1))/1 var(--mono);
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: #a5b2c4;
+  background: rgba(0,0,0,.35);
+  border: 1px solid rgba(255,255,255,.14);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .shell.shell-plus .wing-key { display: none; }
+}
+
+@media (hover: hover) {
+  .shell.shell-plus .wing-btn:hover {
+    filter: brightness(1.16);
+    border-color: color-mix(in srgb, var(--stripe-2) 65%, transparent);
+  }
+  .shell.shell-plus .wing-btn:hover::before {
+    background: var(--stripe-2);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--stripe-2) 65%, transparent);
+  }
+}
+
+.shell.shell-plus .wing-btn.down,
+.shell.shell-plus .wing-btn.is-active,
+.shell.shell-plus .wing-btn:active {
+  background: linear-gradient(180deg, #272d39, #1b1f28);
+  border-color: var(--stripe-1);
+  filter: brightness(1.06);
+}
+.shell.shell-plus .plus-wing-l .wing-btn.down,
+.shell.shell-plus .plus-wing-l .wing-btn.is-active,
+.shell.shell-plus .plus-wing-l .wing-btn:active {
+  transform: translateX(2px) translateY(1px);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,.65), inset -2px 0 4px rgba(0,0,0,.5);
+}
+.shell.shell-plus .plus-wing-r .wing-btn.down,
+.shell.shell-plus .plus-wing-r .wing-btn.is-active,
+.shell.shell-plus .plus-wing-r .wing-btn:active {
+  transform: translateX(-2px) translateY(1px);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,.65), inset 2px 0 4px rgba(0,0,0,.5);
+}
+.shell.shell-plus .wing-btn.down::before,
+.shell.shell-plus .wing-btn.is-active::before,
+.shell.shell-plus .wing-btn:active::before {
+  background: var(--stripe-2);
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--stripe-1) 85%, transparent);
+}
+.shell.shell-plus .wing-btn.down .wing-lbl,
+.shell.shell-plus .wing-btn.is-active .wing-lbl {
+  color: var(--stripe-2);
+}
+
+/* ---- ANS13-inspired Dual-Stick Control Deck (spacious 76u height) ---- */
+.shell.shell-plus .controls {
+  pointer-events: auto;
+  height: calc(var(--u) * 76);
+  margin: calc(var(--u) * 2.2) calc(var(--u) * 2.1) 0;
+}
+
+/* Left Analog Stick (top-left) & Right Analog Stick (bottom-right) */
+.shell.shell-plus .analog-stick {
+  position: absolute;
+  width: calc(var(--u) * 25);
+  height: calc(var(--u) * 25);
+  border-radius: 50%;
+  padding: calc(var(--u) * 1.2);
+  background: linear-gradient(145deg, rgba(0,0,0,.22), rgba(255,255,255,.16));
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.2);
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  z-index: 2;
+}
+.shell.shell-plus .analog-stick.is-active { cursor: grabbing; }
+.shell.shell-plus .stick-l { left: calc(var(--u) * 3.5); top: calc(var(--u) * 4.5); }
+.shell.shell-plus .stick-r { left: calc(var(--u) * 59); top: calc(var(--u) * 43); }
+
+.shell.shell-plus .stick-well {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 44%, #1a1e26, #0d1016 74%, #080a0f);
+  box-shadow:
+    inset 0 3px 8px rgba(0,0,0,.78),
+    inset 0 0 0 1px rgba(255,255,255,.07);
+  overflow: visible;
+}
+
+/* Subtle cardinal gate ring */
+.shell.shell-plus .stick-ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(165,178,196,.18);
+  pointer-events: none;
+  transition: border-color 110ms ease;
+}
+.shell.shell-plus .analog-stick.is-active .stick-ring {
+  border-color: color-mix(in srgb, var(--stripe-2) 48%, transparent);
+}
+
+/* Sculpted concave thumbstick puck */
+.shell.shell-plus .stick-puck {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  transform: translate(calc(-50% + var(--px, 0px)), calc(-50% + var(--py, 0px)));
+  background:
+    radial-gradient(circle at 50% 50%, #242934 0%, #1d212b 42%, #313746 46%, #1c2028 66%, #11141a 100%);
+  border: 1.5px solid rgba(165,178,196,.24);
+  box-shadow:
+    0 3px 7px rgba(0,0,0,.68),
+    inset 0 2px 3px rgba(255,255,255,.18),
+    inset 0 -2px 4px rgba(0,0,0,.55);
+  pointer-events: none;
+  will-change: transform;
+  transition: border-color 90ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus .stick-puck::after {
+  content: '';
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.09);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.65);
+}
+.shell.shell-plus .analog-stick.is-active .stick-puck {
+  border-color: var(--stripe-2);
+  box-shadow:
+    0 4px 10px rgba(0,0,0,.78),
+    0 0 0 2px color-mix(in srgb, var(--stripe-1) 42%, transparent),
+    inset 0 2px 3px rgba(255,255,255,.22);
+}
+
+/* L3 / R3 compact tactile nubs */
+.shell.shell-plus .stick-click {
+  position: absolute;
+  width: calc(var(--u) * 9);
+  height: calc(var(--u) * 5.2);
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  background: var(--dpad);
+  color: var(--label);
+  border: 1px solid rgba(255,255,255,.14);
+  font: 800 max(8px, calc(var(--u) * 2.2))/1 var(--sans);
+  letter-spacing: .06em;
+  box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+  z-index: 2;
+}
+.shell.shell-plus .btn-l3 { left: calc(var(--u) * 31.5); top: calc(var(--u) * 7); }
+.shell.shell-plus .btn-r3 { left: calc(var(--u) * 46.5); top: calc(var(--u) * 46.5); }
+.shell.shell-plus .stick-click span { pointer-events: none; }
+.shell.shell-plus .stick-click.down,
+.shell.shell-plus .stick-click.is-active {
+  transform: translateY(1px);
+  color: var(--stripe-2);
+  border-color: var(--stripe-1);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.6);
+}
+
+/* D-pad tucked cleanly beneath Left Stick */
+.shell.shell-plus .dpad {
+  left: calc(var(--u) * 3.5);
+  top: calc(var(--u) * 43);
+  width: calc(var(--u) * 25);
+  height: calc(var(--u) * 25);
+}
+
+/* 4-button Face Diamond (X top, Y left, A right, B bottom) */
+.shell.shell-plus .abtn {
+  display: flex;
+  width: calc(var(--u) * 11.2);
+  height: calc(var(--u) * 11.2);
+  align-items: center;
+  justify-content: center;
+  font: 800 max(10px, calc(var(--u) * 4))/1 var(--sans);
+  z-index: 2;
+}
+.shell.shell-plus { --off: max(calc(var(--u) * 10), 28.5px); }   /* the face buttons' centres from the diamond's: their 40 px zones (circles) clear each other */
+.shell.shell-plus .btn-x {
+  left: calc(var(--u) * 71.5 - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--off) - var(--u) * 5.6);
+  background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
+  color: rgba(245,239,227,.9);
+  border: 1px solid rgba(255,255,255,.16);
+}
+.shell.shell-plus .btn-y {
+  left: calc(var(--u) * 71.5 - var(--off) - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--u) * 5.6);
+  background: radial-gradient(circle at 35% 30%, #4d5568, #272c38 68%);
+  color: rgba(245,239,227,.9);
+  border: 1px solid rgba(255,255,255,.16);
+}
+.shell.shell-plus .btn-a {
+  left: calc(var(--u) * 71.5 + var(--off) - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 - var(--u) * 5.6);
+}
+.shell.shell-plus .btn-b {
+  left: calc(var(--u) * 71.5 - var(--u) * 5.6);
+  top: calc(var(--u) * 18.5 + var(--off) - var(--u) * 5.6);
+}
+.shell.shell-plus .abtn.is-active {
+  transform: translateY(1px);
+  filter: brightness(.88);
+  box-shadow: inset 0 2px 5px rgba(0,0,0,.45);
+}
+.shell.shell-plus .btn-x.down,
+.shell.shell-plus .btn-x.is-active,
+.shell.shell-plus .btn-y.down,
+.shell.shell-plus .btn-y.is-active {
+  color: var(--stripe-2);
+  border-color: var(--stripe-1);
+}
+
+/* Center corridor: SELECT, START, Speaker Grille. The pill's element is its tap zone (at least 40 px, not turned); the pill is drawn turned inside it. */
+.shell.shell-plus .pill {
+  width: max(calc(var(--u) * 12.2 + 6px), 40px);
+  height: max(calc(var(--u) * 5 + 20px), 40px);
+  background: none; box-shadow: none; transform: translate(-50%, -50%);
+}
+.shell.shell-plus .pill::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 12.2); height: calc(var(--u) * 4.4); margin: calc(var(--u) * -2.2) 0 0 calc(var(--u) * -6.1);
+  border-radius: 999px; background: var(--pill); transform: rotate(-24deg);
+  box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2);
+}
+.shell.shell-plus .pill::after { content: none; }
+.shell.shell-plus .pill i { display: none; }
+.shell.shell-plus .pill span {
+  font: 800 max(7px, calc(var(--u) * 2))/1 var(--sans);
+  top: calc(50% + var(--u) * 3.4); left: calc(50% + var(--u) * 1.6); transform: translateX(-50%) rotate(-24deg);
+}
+.shell.shell-plus .pill.down { transform: translate(-50%, -50%); }
+.shell.shell-plus .pill.down::before { transform: rotate(-24deg) translateY(1px); filter: brightness(.88); box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+.shell.shell-plus .controls .pill.down { box-shadow: none; filter: none; }
+.shell.shell-plus .pill-select {
+  left: calc(var(--u) * 35.6);
+  top: calc(var(--u) * 34.5);
+}
+.shell.shell-plus .pill-start {
+  left: calc(var(--u) * 52);
+  top: calc(var(--u) * 34.5);
+}
+/* the small controls keep a tap zone of at least 40 px: an invisible extension centred on the control (a bigger control is its own zone) */
+.shell.shell-plus .stick-click::after, .shell.shell-plus .abtn::after {
+  content: ''; position: absolute; right: auto; bottom: auto; inset: auto;
+  width: max(100%, 40px); height: max(100%, 40px);
+  left: calc(50% - max(50%, 20px)); top: calc(50% - max(50%, 20px));
+}
+.shell.shell-plus .controls .info-btn::after {
+  content: ''; position: absolute; right: auto; bottom: auto; inset: auto;
+  width: max(100%, 36px); height: max(100%, 36px);
+  left: calc(50% - max(50%, 18px)); top: calc(50% - max(50%, 18px));
+}
+.shell.shell-plus .abtn::after { border-radius: 50%; }
+.shell.shell-plus .grille {
+  left: 50%;
+  right: auto;
+  bottom: calc(var(--u) * 2.2);
+  gap: calc(var(--u) * 1.15);
+  transform: translateX(-50%) rotate(-28deg);
+}
+.shell.shell-plus .grille i {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 8);
+}
+.shell.shell-plus .info-btn {
+  right: calc(var(--u) * -1.5);
+  top: calc(var(--u) * -1.5);
+  width: max(20px, calc(var(--u) * 6));
+  height: max(20px, calc(var(--u) * 6));
+}
+.shell.shell-plus .keymap {
+  right: calc(var(--u) * -3);
+  width: calc(var(--u) * 98);
+}
+
+/* ---- Ember Pocket Plus sideways: a wide handheld (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
+   The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
+   the shell body, the controls and the wings take no box of their own (display: contents) and everything sits in the shell. Small controls keep a
+   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .shell-plus.pw: the classic shell and the upright Plus are not touched. */
+.shell.shell-plus.pw {
+  --u: 4px;
+  position: fixed; z-index: 1; box-sizing: border-box; border-radius: 0; margin: 0;
+}
+.shell.shell-plus.pw::before {
+  content: ''; position: absolute; left: var(--pw-bx); top: var(--pw-by); width: var(--pw-bw); height: var(--pw-bh); z-index: 0;
+  border-radius: 22px 22px 30px 30px;
+  background: linear-gradient(180deg, var(--body-hi), var(--body));
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.52), inset 0 -3px 0 rgba(0,0,0,.18), inset 1px 0 0 rgba(255,255,255,.16), inset -1px 0 0 rgba(0,0,0,.16), 0 2px 0 rgba(0,0,0,.22), 0 10px 26px rgba(0,0,0,.32);
+}
+.shell.shell-plus.pw .shell-body, .shell.shell-plus.pw .controls, .shell.shell-plus.pw .plus-wing { display: contents; }
+.shell.shell-plus.pw .bezel {
+  position: absolute; z-index: 1; box-sizing: border-box; padding: 8px 4px 5px; margin: 0;
+  border-radius: 8px 8px 14px 8px;
+}
+/* in an embed frame the page's own two buttons stand in the free corner at the lower right (no Code button there), not on L2 and R2 */
+html.embed-shell .shell.shell-plus.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
+html.embed-shell .shell.shell-plus.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
+.shell.shell-plus.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
+.shell.shell-plus.pw .stripe-name, .shell.shell-plus.pw .stripe-lines, .shell.shell-plus.pw .stripe-label { display: none; }
+.shell.shell-plus.pw .well { width: auto; aspect-ratio: auto; }
+.shell.shell-plus.pw .brand {
+  position: absolute; z-index: 1; box-sizing: border-box; padding: 0 2px; container-type: inline-size; display: flex; align-items: center;
+}
+.shell.shell-plus.pw.pw-nobrand .brand { display: none; }
+.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
+.shell.shell-plus.pw .brand .wm-model { margin-left: 10px; }
+.shell.shell-plus.pw .brand .flame { width: 14px; }
+.shell.shell-plus.pw .brand .wm-ember { font-size: 21px; }
+.shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
+.shell.shell-plus.pw .brand .wm-model { font-size: 8px; }
+.shell.shell-plus.pw .brand .tagline { display: none; }
+@container (max-width: 230px) { .shell.shell-plus.pw .brand .wm-ember { font-size: 15px; } .shell.shell-plus.pw .brand .wm-pocket { font-size: 7px; } .shell.shell-plus.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.shell-plus.pw .brand .flame { width: 11px; } }
+@container (max-width: 150px) { .shell.shell-plus.pw .brand .wm-model { display: none; } }
+.shell.shell-plus.pw .grille { display: none; }
+
+/* shoulder buttons: tabs on the top edge */
+.shell.shell-plus.pw .wing-btn {
+  position: absolute; z-index: 2; box-sizing: border-box; margin: 0; flex: none; padding: 0; gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-top: 0;
+  border-radius: 0 0 14px 14px;
+  box-shadow: inset 0 -1px 0 rgba(255,255,255,.14), inset 0 -4px 8px rgba(0,0,0,.4), 0 3px 6px rgba(0,0,0,.32);
+}
+.shell.shell-plus.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
+.shell.shell-plus.pw .plus-wing-l .wing-btn::before, .shell.shell-plus.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
+.shell.shell-plus.pw .wing-key { display: none; }
+.shell.shell-plus.pw .wing-lbl { margin-top: 7px; }
+.shell.shell-plus.pw .plus-wing-l .wing-btn, .shell.shell-plus.pw .plus-wing-r .wing-btn, .shell.shell-plus.pw .plus-wing-l .wing-shld, .shell.shell-plus.pw .plus-wing-r .wing-shld {
+  padding: 0; border-radius: 0 0 14px 14px; border-left: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-right: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
+}
+.shell.shell-plus.pw .plus-wing-l .wing-btn.down, .shell.shell-plus.pw .plus-wing-l .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-l .wing-btn:active,
+.shell.shell-plus.pw .plus-wing-r .wing-btn.down, .shell.shell-plus.pw .plus-wing-r .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-r .wing-btn:active {
+  transform: translateY(1px); box-shadow: inset 0 3px 7px rgba(0,0,0,.6);
+}
+
+/* sticks, D-pad and the face buttons keep their drawing; the box is the layout's */
+.shell.shell-plus.pw .analog-stick, .shell.shell-plus.pw .dpad, .shell.shell-plus.pw .abtn { z-index: 2; margin: 0; }
+.shell.shell-plus.pw .analog-stick { padding: 5px; box-sizing: border-box; }
+.shell.shell-plus.pw .abtn { box-sizing: border-box; font-size: 17px; }
+
+/* L3 R3 SELECT START and the ? button: the element is the tap zone, the nub is drawn inside it */
+.shell.shell-plus.pw .stick-click, .shell.shell-plus.pw .pill, .shell.shell-plus.pw .controls .info-btn {
+  z-index: 2; margin: 0; padding: 0; box-sizing: border-box; background: none; border: 0; box-shadow: none; transform: none; filter: none;
+}
+.shell.shell-plus.pw .stick-click::before, .shell.shell-plus.pw .pill::before, .shell.shell-plus.pw .controls .info-btn::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); margin: 0; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
+  background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+  transition: transform 70ms ease, box-shadow 90ms ease;
+}
+.shell.shell-plus.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after, .shell.shell-plus.pw .stick-click::after, .shell.shell-plus.pw .abtn::after { content: none; }
+.shell.shell-plus.pw .pill i { display: none; }
+.shell.shell-plus.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
+.shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }
+.shell.shell-plus.pw .stick-click { font-size: 10px; }
+.shell.shell-plus.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.shell.shell-plus.pw .controls .down, .shell.shell-plus.pw .stick-click.down, .shell.shell-plus.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
+.shell.shell-plus.pw .stick-click.down::before, .shell.shell-plus.pw .stick-click.is-active::before, .shell.shell-plus.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.shell.shell-plus.pw .keymap {
+  left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 16px); z-index: 40;
+}
+
+/* the floating Code button of the phone shell sits in the right hand's lower corner (the layout keeps it free) */
+html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: calc(4px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); height: 44px; padding: 0 16px; }

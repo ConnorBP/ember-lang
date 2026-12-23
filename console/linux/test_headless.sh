@@ -347,7 +347,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
     echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=20"
+    echo "$OUT_PM" | grep -q "catalog=25"
 fi
 
 # SDL-free gate: the host layer and the shell library must never name SDL.

@@ -1,0 +1,473 @@
+fn update_play() {
+    if (btnp(BTN_START)) {
+        g_phase = sim::Phase::Pause as i64;
+        music_pause(1);
+        sfx_pause();
+        return;
+    }
+
+    if (g_hitstop > 0) {
+        g_hitstop -= 1;
+        update_fx();
+        return;
+    }
+
+    update_ship();
+    update_bolts();
+    update_rocks();
+    update_ufo();
+    check_collisions();
+    update_fx();
+
+    if (g_phase == 1 && g_rocks.len == 0 && !g_ufo.active) {
+        g_phase = sim::Phase::WaveClear as i64;
+        g_wave_t = WAVE_CLEAR_TICKS;
+        g_bonus = g_wave * 250;
+        g_score += g_bonus;
+        g_sh_warp = 1.0;
+        persist_best();
+        cue_wave_clear();
+        add_ring(80 * FP, 72 * FP, 6 * FP, 440, 26, C_PLASMA);
+        add_ring(80 * FP, 72 * FP, 2 * FP, 300, 32, C_GOLD);
+    }
+}
+
+fn update_wave_clear() {
+    g_wave_t -= 1;
+    g_sh_warp = max_f64(0.0, (g_wave_t as f64) / (WAVE_CLEAR_TICKS as f64)) as f32;
+    update_ship();
+    update_bolts();
+    update_fx();
+    if (g_wave_t <= 0) {
+        g_wave += 1;
+        persist_best();
+        g_phase = sim::Phase::Play as i64;
+        g_ship.invuln = max_i64(g_ship.invuln, 60);
+        spawn_wave(g_wave);
+        sync_music_state();
+    }
+}
+
+fn update_pause() {
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        g_phase = sim::Phase::Play as i64;
+        music_pause(0);
+        sfx_pause();
+    }
+}
+
+fn update_over() {
+    update_rocks();
+    update_fx();
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        start_game();
+    }
+}
+
+// -- Vector Drawing Helpers ---------------------------------------------------
+fn draw_rock_at(cx: i64, cy: i64, ang: i64, sz_i: i64, shape: i64) {
+    let base: i64 = shape * 8;
+    let radii: i64[] = ROCK_RADII[base..(base + 8)];
+    let sz: rock::Size = rock::size_from_i64(sz_i);
+    let rad: i64 = rock::radius_px(sz);
+    let rot: i64 = ang / 16;
+
+    let mut fx0: i64 = 0;
+    let mut fy0: i64 = 0;
+    let mut px: i64 = 0;
+    let mut py: i64 = 0;
+    let mut vi: i64 = 0;
+
+    let edge_col: i64 = (sz == rock::Size::Small) ? C_FROST : C_MIST;
+
+    // Outer hollow polygonal vector rim (crisp vector style!)
+    color(edge_col);
+    if (sz == rock::Size::Small) {
+        // Crisp 6-vertex chunk for small fast rocks
+        while (vi < 6) {
+            let a: i64 = (rot + (vi * 64) / 6) & TRIG_MASK;
+            let rr: i64 = (rad * radii[vi]) / 16;
+            let vx: i64 = cx + (COS_LUT[a] * rr) / FP;
+            let vy: i64 = cy + (SIN_LUT[a] * rr) / FP;
+            if (vi == 0) { fx0 = vx; fy0 = vy; }
+            else { line(px, py, vx, vy); }
+            px = vx;
+            py = vy;
+            vi += 1;
+        }
+    } else {
+        // Sub-sliced 8-vertex craggy rock via for-each
+        for (mult in radii) {
+            let a: i64 = (rot + vi * 8) & TRIG_MASK;
+            let rr: i64 = (rad * mult) / 16;
+            let vx: i64 = cx + (COS_LUT[a] * rr) / FP;
+            let vy: i64 = cy + (SIN_LUT[a] * rr) / FP;
+            if (vi == 0) { fx0 = vx; fy0 = vy; }
+            else { line(px, py, vx, vy); }
+            px = vx;
+            py = vy;
+            vi += 1;
+        }
+    }
+    line(px, py, fx0, fy0);
+
+    // Subtle crater glint inside large/medium rocks (never a harsh bisecting line)
+    if (sz == rock::Size::Large) {
+        let ca: i64 = (rot + 20) & TRIG_MASK;
+        let gx: i64 = cx + (COS_LUT[ca] * 4) / FP;
+        let gy: i64 = cy + (SIN_LUT[ca] * 4) / FP;
+        color(C_STEEL);
+        circb(gx, gy, 2);
+        pset(fx0, fy0, C_WHITE);
+    } else if (sz == rock::Size::Medium) {
+        let ca: i64 = (rot + 14) & TRIG_MASK;
+        pset(cx + (COS_LUT[ca] * 2) / FP, cy + (SIN_LUT[ca] * 2) / FP, C_STEEL);
+        pset(fx0, fy0, C_FROST);
+    }
+}
+
+fn draw_rocks() {
+    light(100);
+    let mut i: i64 = 0;
+    let rocks: rock::Asteroid[] = g_rocks[..];
+    while (i < rocks.len) {
+        let rx: i64 = rocks[i].x / FP;
+        let ry: i64 = rocks[i].y / FP;
+        let ang: i64 = rocks[i].ang;
+        let sz_i: i64 = rocks[i].sz;
+        let shape: i64 = rocks[i].shape;
+        draw_rock_at(rx, ry, ang, sz_i, shape);
+        // Wrap-around duplicate near edges
+        if (rx < 16) { draw_rock_at(rx + SCR_W, ry, ang, sz_i, shape); }
+        else if (rx > SCR_W - 16) { draw_rock_at(rx - SCR_W, ry, ang, sz_i, shape); }
+        if (ry < 16) { draw_rock_at(rx, ry + SCR_H, ang, sz_i, shape); }
+        else if (ry > SCR_H - 16) { draw_rock_at(rx, ry - SCR_H, ang, sz_i, shape); }
+        i += 1;
+    }
+}
+
+fn draw_ship_at(cx: i64, cy: i64, ang: i64, thrust: i64) {
+    let ca: i64 = COS_LUT[ang];
+    let sa: i64 = SIN_LUT[ang];
+    let la: i64 = (ang + 24) & TRIG_MASK;
+    let ra: i64 = (ang + 40) & TRIG_MASK;
+
+    let nose_x: i64 = cx + (ca * 7) / FP;
+    let nose_y: i64 = cy + (sa * 7) / FP;
+    let lw_x: i64 = cx + (COS_LUT[la] * 6) / FP;
+    let lw_y: i64 = cy + (SIN_LUT[la] * 6) / FP;
+    let rw_x: i64 = cx + (COS_LUT[ra] * 6) / FP;
+    let rw_y: i64 = cy + (SIN_LUT[ra] * 6) / FP;
+    let tail_x: i64 = cx - (ca * 2) / FP;
+    let tail_y: i64 = cy - (sa * 2) / FP;
+
+    // Thruster flame flicker
+    if (thrust > 0) {
+        let flicker: i64 = 4 + (thrust * 4) / 127 + ((g_tick_n % 3 == 0) ? 2 : 0);
+        let tip_x: i64 = cx - (ca * (flicker + 2)) / FP;
+        let tip_y: i64 = cy - (sa * (flicker + 2)) / FP;
+        let pl_x: i64 = cx - (ca * 2) / FP + (COS_LUT[(ang + 16) & TRIG_MASK] * 2) / FP;
+        let pl_y: i64 = cy - (sa * 2) / FP + (SIN_LUT[(ang + 16) & TRIG_MASK] * 2) / FP;
+        let pr_x: i64 = cx - (ca * 2) / FP - (COS_LUT[(ang + 16) & TRIG_MASK] * 2) / FP;
+        let pr_y: i64 = cy - (sa * 2) / FP - (SIN_LUT[(ang + 16) & TRIG_MASK] * 2) / FP;
+        color(C_AMBER);
+        line(pl_x, pl_y, tip_x, tip_y);
+        line(pr_x, pr_y, tip_x, tip_y);
+        color(C_WHITE);
+        line(tail_x, tail_y, cx - (ca * (flicker / 2 + 2)) / FP, cy - (sa * (flicker / 2 + 2)) / FP);
+    }
+
+    // Crisp vector hull
+    color(C_CYAN);
+    line(lw_x, lw_y, tail_x, tail_y);
+    line(rw_x, rw_y, tail_x, tail_y);
+    color(C_FROST);
+    line(nose_x, nose_y, lw_x, lw_y);
+    line(nose_x, nose_y, rw_x, rw_y);
+    pset(nose_x, nose_y, C_WHITE);
+    pset(cx, cy, C_PLASMA);
+}
+
+fn draw_ship() {
+    if (!g_ship.alive) { return; }
+    let blink_hide: bool = (g_ship.invuln > 0) && (g_ship.dash_t <= 0) && (g_tick_n % 6 < 2);
+    if (blink_hide) { return; }
+
+    light(100);
+    let cx: i64 = g_ship.x / FP;
+    let cy: i64 = g_ship.y / FP;
+
+    // Glowing shield ring during dash or spawn protection
+    if (g_ship.dash_t > 0 || (g_ship.invuln > 0 && g_phase == 1)) {
+        let rr: i64 = (g_ship.dash_t > 0) ? 9 : 8;
+        color((g_tick_n % 4 < 2) ? C_PLASMA : C_CYAN);
+        circb(cx, cy, rr);
+    }
+
+    draw_ship_at(cx, cy, g_ship.ang, g_ship.thrust);
+
+    // Subtle analog aim chevron when stick is active
+    if (g_ship.stick_on && g_phase == 1) {
+        let ax: i64 = cx + (COS_LUT[g_ship.ang] * 12) / FP;
+        let ay: i64 = cy + (SIN_LUT[g_ship.ang] * 12) / FP;
+        pset(ax, ay, C_PLASMA);
+    }
+}
+
+fn draw_ufo() {
+    if (!g_ufo.active) { return; }
+    light(100);
+    let cx: i64 = g_ufo.x / FP;
+    let cy: i64 = g_ufo.y / FP;
+    let hw: i64 = g_ufo.small ? 6 : 8;
+    let dh: i64 = g_ufo.small ? 3 : 4;
+
+    // Dark body fill for contrast
+    color(C_VOID);
+    rect(cx - hw + 1, cy - 1, hw * 2 - 2, 3);
+
+    // Brim & dome vectors
+    color(C_FLARE);
+    line(cx - hw, cy, cx + hw, cy);
+    line(cx - hw + 2, cy - 2, cx + hw - 2, cy - 2);
+    line(cx - hw, cy, cx - hw + 2, cy - 2);
+    line(cx + hw, cy, cx + hw - 2, cy - 2);
+    line(cx - hw, cy, cx - hw + 3, cy + 2);
+    line(cx + hw, cy, cx + hw - 3, cy + 2);
+    line(cx - hw + 3, cy + 2, cx + hw - 3, cy + 2);
+
+    color(C_GOLD);
+    line(cx - 2, cy - dh, cx + 2, cy - dh);
+    line(cx - 3, cy - 2, cx - 2, cy - dh);
+    line(cx + 3, cy - 2, cx + 2, cy - dh);
+
+    // Scrolling running lights
+    let lpos: i64 = (g_tick_n / 4) % 3 - 1;
+    pset(cx - 3, cy, (lpos == -1) ? C_WHITE : C_CRIMSON);
+    pset(cx, cy, (lpos == 0) ? C_WHITE : C_AMBER);
+    pset(cx + 3, cy, (lpos == 1) ? C_WHITE : C_CRIMSON);
+}
+
+fn draw_bolts() {
+    light(100);
+    let mut i: i64 = 0;
+    while (i < g_shots.len) {
+        let bx: i64 = g_shots[i].x / FP;
+        let by: i64 = g_shots[i].y / FP;
+        let tx: i64 = bx - g_shots[i].vx / 320;
+        let ty: i64 = by - g_shots[i].vy / 320;
+        color(C_PLASMA);
+        line(bx, by, tx, ty);
+        pset(bx, by, C_WHITE);
+        i += 1;
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_ufo_shots.len) {
+        let bx: i64 = g_ufo_shots[j].x / FP;
+        let by: i64 = g_ufo_shots[j].y / FP;
+        color(C_FLARE);
+        circ(bx, by, 1);
+        pset(bx, by, C_WHITE);
+        j += 1;
+    }
+}
+
+fn draw_fx() {
+    light(100);
+    // Expanding shockwave rings
+    let mut k: i64 = 0;
+    while (k < g_waves.len) {
+        color(g_waves[k].col);
+        circb(g_waves[k].x / FP, g_waves[k].y / FP, g_waves[k].r / FP);
+        k += 1;
+    }
+
+    // Spinning vector shards
+    let mut j: i64 = 0;
+    while (j < g_shards.len) {
+        let s: fx::Shard = g_shards[j];
+        let sx: i64 = s.x / FP;
+        let sy: i64 = s.y / FP;
+        let a: i64 = s.ang / 16;
+        let dx: i64 = (COS_LUT[a] * s.len) / FP;
+        let dy: i64 = (SIN_LUT[a] * s.len) / FP;
+        color((s.life < 8) ? C_SLATE : s.col);
+        line(sx - dx, sy - dy, sx + dx, sy + dy);
+        j += 1;
+    }
+
+    // Glowing sparks
+    let mut i: i64 = 0;
+    while (i < g_sparks.len) {
+        let sp: fx::Spark = g_sparks[i];
+        pset(sp.x / FP, sp.y / FP, (sp.life < 5) ? C_SLATE : sp.col);
+        i += 1;
+    }
+
+    // Floating score popups (keep clear of top HUD strip)
+    textscale(1);
+    let mut p: i64 = 0;
+    while (p < g_pops.len) {
+        let px: i64 = clamp_i64(g_pops[p].x / FP - 6, 4, SCR_W - 24);
+        let py: i64 = clamp_i64(g_pops[p].y / FP - 4, 19, SCR_H - 14);
+        color(C_VOID);
+        cursor(px + 1, py + 1);
+        num(g_pops[p].val);
+        color(g_pops[p].col);
+        cursor(px, py);
+        num(g_pops[p].val);
+        p += 1;
+    }
+}
+
+fn draw_bezel_corners() {
+    // Pulsing corner brackets on UFO alert
+    color(g_ufo.active && (g_tick_n % 16 < 8) ? C_FLARE : C_INDIGO);
+    line(1, 1, 6, 1); line(1, 1, 1, 6);
+    line(SCR_W - 7, 1, SCR_W - 2, 1); line(SCR_W - 2, 1, SCR_W - 2, 6);
+    line(1, SCR_H - 2, 6, SCR_H - 2); line(1, SCR_H - 7, 1, SCR_H - 2);
+    line(SCR_W - 7, SCR_H - 2, SCR_W - 2, SCR_H - 2); line(SCR_W - 2, SCR_H - 7, SCR_W - 2, SCR_H - 2);
+}
+
+fn draw_hud() {
+    camera(0, 0);
+    light(100);
+    draw_bezel_corners();
+
+    // Score (top-left)
+    textscale(1);
+    color(C_VOID);
+    cursor(6, 5);
+    numz(g_score, 6);
+    color(C_FROST);
+    cursor(5, 4);
+    numz(g_score, 6);
+
+    // Wave badge (top-center)
+    let wx: i64 = 74;
+    color(C_AMBER);
+    cursor(wx, 4);
+    text("W");
+    num(g_wave);
+
+    // Dash cooldown gauge (under wave badge)
+    let ready_segs: i64 = (g_ship.dash_cd <= 0) ? 4 : ((DASH_COOLDOWN - g_ship.dash_cd) * 4) / DASH_COOLDOWN;
+    let mut si: i64 = 0;
+    while (si < 4) {
+        let gx: i64 = 71 + si * 5;
+        color((si < ready_segs) ? ((ready_segs == 4) ? C_PLASMA : C_CYAN) : C_INDIGO);
+        rect(gx, 11, 4, 2);
+        si += 1;
+    }
+
+    // Lives as crisp miniature vector ships (top-right)
+    let mut li: i64 = 0;
+    while (li < g_lives) {
+        let lx: i64 = SCR_W - 10 - li * 8;
+        let ly: i64 = 7;
+        color(C_CYAN);
+        line(lx - 2, ly + 2, lx, ly - 3);
+        line(lx + 2, ly + 2, lx, ly - 3);
+        pset(lx, ly - 3, C_FROST);
+        pset(lx, ly + 1, C_AMBER);
+        li += 1;
+    }
+
+    // UFO alert pip
+    if (g_ufo.active && g_tick_n % 16 < 10) {
+        color(C_FLARE);
+        cursor(5, 11);
+        text("UFO");
+    }
+}
+
+// Online, SELECT opens the Global Scoreboard on the title and the game-over screen, so the volume step moves to B there
+// (during play and on pause SELECT still steps the volume). Offline nothing changes.
+fn lb_screen() -> bool {
+    return lb_available() != 0 && (g_phase == (sim::Phase::Title as i64) || g_phase == (sim::Phase::Over as i64));
+}
+
+fn draw_board_hints(y: i64) {
+    if (!lb_screen()) { return; }
+    light(100);
+    lb_ui_draw_hint(y);
+    color(C_MIST);
+    let vw: i64 = textw("B: VOL 12");
+    cursor((SCR_W - vw) / 2, y + 12);
+    text("B: VOL ");
+    num(g_mu_vol);
+}
+
+fn draw_title_overlay() {
+    camera(0, 0);
+    light(100);
+    draw_bezel_corners();
+
+    // Clean framed title header with crisp dark backing
+    color(C_VOID);
+    rect(25, 23, 110, 44);
+    color(C_INDIGO);
+    rectb(24, 22, 112, 46);
+    color(C_CYAN);
+    line(24, 22, 36, 22); line(24, 22, 24, 34);
+    line(124, 22, 136, 22); line(136, 22, 136, 34);
+    line(24, 68, 36, 68); line(24, 56, 24, 68);
+    line(124, 68, 136, 68); line(136, 56, 136, 68);
+
+    // Big bold title: DRIFT / ROCK
+    textscale(2);
+    let w1: i64 = textw("DRIFT");
+    color(C_VOID);
+    cursor((SCR_W - w1) / 2 + 1, 29);
+    text("DRIFT");
+    color(C_FROST);
+    cursor((SCR_W - w1) / 2, 28);
+    text("DRIFT");
+
+    let w2: i64 = textw("ROCK");
+    color(C_VOID);
+    cursor((SCR_W - w2) / 2 + 1, 45);
+    text("ROCK");
+    color(C_AMBER);
+    cursor((SCR_W - w2) / 2, 44);
+    text("ROCK");
+
+    // Best score & wave (dark pill backing for guaranteed legibility over rocks)
+    textscale(1);
+    color(C_VOID);
+    rect(34, 75, 92, 11);
+    color(C_INDIGO);
+    rectb(34, 75, 92, 11);
+    let bw: i64 = textw("BEST 000000  W1");
+    cursor((SCR_W - bw) / 2, 78);
+    color(C_MIST);
+    text("BEST ");
+    color(C_GOLD);
+    numz(g_best_score, 6);
+    color(C_MIST);
+    text("  W");
+    num(g_best_wave);
+
+    // Blinking start CTA
+    if (g_tick_n % 40 < 28) {
+        let cta: i64 = textw("PRESS A OR START");
+        color(C_VOID);
+        cursor((SCR_W - cta) / 2 + 1, 93);
+        text("PRESS A OR START");
+        color(C_PLASMA);
+        cursor((SCR_W - cta) / 2, 92);
+        text("PRESS A OR START");
+    }
+
+    // Crisp controls legend
+    let hint: i64 = textw("STICK/DPAD  A:FIRE  B:DASH");
+    color(C_VOID);
+    cursor((SCR_W - hint) / 2 + 1, 133);
+    text("STICK/DPAD  A:FIRE  B:DASH");
+    color(C_MIST);
+    cursor((SCR_W - hint) / 2, 132);
+    text("STICK/DPAD  A:FIRE  B:DASH");
+    draw_board_hints(104);
+}
+

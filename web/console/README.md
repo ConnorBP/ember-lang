@@ -20,11 +20,12 @@ then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
 
-Two more switches are query parameters (also read once at load; they combine with each other and with the hash switches, e.g. `index.html?even=1&mfirst=1#js`). Both are off by default and the page then behaves exactly as before:
+More switches are query parameters (also read once at load; they combine with each other and with the hash switches, e.g. `index.html?even=1&mfirst=1#js`). `even` and `mfirst` are off by default and the page then behaves exactly as before:
 
 | query | effect |
 |---|---|
 | `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
+| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the Screen popover (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
 | `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch in the toolbar (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
@@ -128,7 +129,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -173,6 +174,7 @@ Put the page in an iframe and add `embed=1`. Without `embed` the other parameter
 | `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, the stripe with the wordmark, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
 | `border` | `full` is the same as `shell=1`. `handheld` is reserved and shows the bare screen for now. A recognised `border` wins over `shell`; any other value is ignored | (falls back to `shell`) |
 | `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
+| `console` | `plus` or `pocket`: the console shell for `shell=1` (see the query table above) | the cart's own, else pocket |
 | `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
 | `#share=...` (the fragment, after the query) | a shared cart: it runs instead of `cart`, in memory only, and the open link carries the fragment to the full page | none |
 | `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
@@ -283,7 +285,7 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 
 ## Files
 
-`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.

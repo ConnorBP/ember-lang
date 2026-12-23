@@ -117,6 +117,11 @@ halos; Warm glow makes the whole fire ramp glow. They never change a stored colo
 the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
+The Screen popover also holds the **Console shell** choice for the web page: Auto (the cart's `// @cart.shell:` header, see
+Cart Headers on the Cart Market page, decides), Pocket (the classic EP-16) or Plus (the EP-16+ with two analog sticks, X Y,
+L1 L2 R1 R2 and L3 R3 on screen). `?console=plus` or `?console=pocket` in the page address does the same and wins. On a
+phone held sideways the Plus shell becomes a wide handheld that fills the screen; upright it is as wide as the classic one,
+so its game screen is never smaller.
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
 shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
@@ -740,7 +745,10 @@ readability.
 | right stick | arrow keys (full deflection) | a gamepad's right stick |
 
 Any standard gamepad works in the browser. The sticks and buttons 8..13 exist only where the device has them: the
-touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13.
+classic touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13. The Plus shell's on-screen sticks
+and buttons count in `pad_caps()` only for a player who can only touch (a coarse pointer and no key pressed yet) or who has used
+one of them since the page opened; a desktop player with a keyboard and a mouse gets no stick hints just because a cart
+switched the shell on.
 
 **Rules for carts that read the sticks.**
 

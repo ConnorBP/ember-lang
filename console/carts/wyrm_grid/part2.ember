@@ -1,0 +1,468 @@
+fn sync_music() {
+    let want_sec: i64 = (g_state == Wyrm::State::Play && g_mode == Wyrm::Mode::Duel) ? 1 : 0;
+    if (want_sec != g_music_sec) {
+        g_music_sec = want_sec;
+        if (want_sec == 1) {
+            let _ok: i64 = music_section("duel", 1);
+        } else {
+            let _ok: i64 = music_section("main", 1);
+        }
+    }
+
+    let mut want_tps: i64 = 9;
+    let mut want_semi: i64 = 0;
+    let mut want_arp: i64 = 6;
+    let mut want_drm: i64 = 10;
+
+    if (g_state == Wyrm::State::Title) {
+        want_tps = 10;
+        want_arp = 5;
+        want_drm = 6;
+    } else if (g_state == Wyrm::State::Play) {
+        let base_tps: i64 = (g_mode == Wyrm::Mode::Duel) ? 7 : 9;
+        let spd_drop: i64 = min_i64(2, (g_stage - 1) / 2);
+        let cmb_drop: i64 = (g_combo >= 4) ? 1 : 0;
+        let bst_drop: i64 = g_boosting ? 2 : 0;
+        want_tps = max_i64(4, base_tps - spd_drop - cmb_drop - bst_drop);
+        want_semi = min_i64(5, max_i64(0, g_combo - 1));
+        want_arp = (g_combo >= 2 || g_boosting) ? 15 : 8;
+        want_drm = (g_combo >= 1 || g_boosting || g_mode == Wyrm::Mode::Duel) ? 15 : 10;
+    } else if (g_state == Wyrm::State::GameOver) {
+        want_tps = 14;
+        want_semi = -2;
+        want_arp = 4;
+        want_drm = 0;
+    }
+
+    if (want_tps != g_music_tps) { g_music_tps = want_tps; music_tempo(want_tps); }
+    if (want_semi != g_music_semi) { g_music_semi = want_semi; music_transpose(want_semi, -1); }
+    if (want_arp != g_music_arp) { g_music_arp = want_arp; music_lane(2, want_arp); }
+    if (want_drm != g_music_drm) { g_music_drm = want_drm; music_lane(3, want_drm); }
+}
+
+// ---- SFX helpers ----
+fn sfx_turn() {
+    voice(2, 4);
+    tone(260, 320, 22);
+}
+
+fn sfx_menu() {
+    voice(1, 6);
+    beep(520, 35);
+}
+
+fn sfx_start() {
+    voice(1, 8);
+    tone(440, 880, 110);
+}
+
+fn sfx_chomp(combo: i64) {
+    let base: i64 = 380 + min_i64(combo, 7) * 55;
+    voice(0, 8);
+    tone(base, base + 220, 65);
+    voice(2, 6);
+    beep(base * 2, 45);
+}
+
+fn sfx_relic() {
+    voice(1, 9);
+    tone(660, 1320, 130);
+    voice(2, 7);
+    tone(880, 1760, 110);
+}
+
+fn sfx_berry() {
+    voice(2, 9);
+    tone(520, 1480, 150);
+}
+
+fn sfx_portal() {
+    voice(3, 7);
+    tone(920, 240, 75);
+    voice(1, 7);
+    tone(280, 1100, 95);
+}
+
+fn sfx_boost_on() {
+    voice(3, 6);
+    tone(190, 460, 70);
+}
+
+fn sfx_crash() {
+    music_duck(450);
+    voice(4, 12);
+    tone(900, 120, 260);
+    voice(3, 9);
+    tone(220, 60, 280);
+}
+
+// ---- Lightweight @shader pulsing temple mosaic floor ----
+// Pure O(1) arithmetic per pixel, zero nested loops, fast on GPU & CPU fallback.
+@shader
+fn arena_floor(x: f32, y: f32) -> i64 {
+    let lx: f32 = x - 10.0;
+    let ly: f32 = y - 19.0;
+    let cx: f32 = floor(lx / 7.0);
+    let cy: f32 = floor(ly / 7.0);
+    let fx: f32 = lx - cx * 7.0;
+    let fy: f32 = ly - cy * 7.0;
+    let spd: f32 = 1.6 + g_sh_combo * 2.4 + g_sh_boost * 4.2;
+    let wave: f32 = sin((cx + cy * 0.85) * 0.48 - g_sh_t * spd);
+    let chk: i64 = ((cx as i64) + (cy as i64)) & 1;
+
+    // Mortar seam lines between 7x7 mosaic tiles
+    if (fx < 1.0 || fy < 1.0) {
+        if (g_sh_danger > 0.25) {
+            return lit(14, 34);
+        }
+        if (g_sh_boost > 0.45 && wave > 0.55) {
+            return lit(8, 52);
+        }
+        if (g_sh_combo > 0.3 && wave > 0.65) {
+            return lit(3, 62);
+        }
+        return lit(0, 88);
+    }
+
+    // Center inlay diamond dot inside alternating tiles
+    if (fx >= 3.0 && fx < 4.0 && fy >= 3.0 && fy < 4.0) {
+        if (g_sh_boost > 0.4 && wave > 0.45) {
+            return lit(13, 52);
+        }
+        if (g_sh_combo > 0.25 && wave > 0.55) {
+            return lit(11, 50);
+        }
+        return lit(3, chk == 0 ? 52 : 66);
+    }
+
+    // Base checker tile subtly illuminated by harmonic wave
+    let mut col: i64 = chk == 0 ? 1 : 2;
+    if (wave > 0.72 && (g_sh_combo > 0.15 || g_sh_boost > 0.2 || g_sh_mode == 1)) {
+        col = 3;
+    }
+    let bri: i64 = 72 + (wave * (7.0 + g_sh_combo * 9.0 + g_sh_boost * 12.0)) as i64;
+    return lit(col, clamp(bri as f32, 55.0, 92.0) as i64);
+}
+
+// ---- Persistence ----
+fn load_saves() {
+    if (load(SLOT_MAGIC) == SAVE_MAGIC) {
+        g_best_cls = max_i64(0, load(SLOT_BEST_CLS));
+        g_best_prt = max_i64(0, load(SLOT_BEST_PRT));
+        g_best_dul = max_i64(0, load(SLOT_BEST_DUL));
+        g_best_rnd = max_i64(0, load(SLOT_BEST_RND));
+    } else {
+        g_best_cls = 0;
+        g_best_prt = 0;
+        g_best_dul = 0;
+        g_best_rnd = 0;
+    }
+}
+
+fn current_best() -> i64 {
+    match (g_mode) {
+        Wyrm::Mode::Classic => { return g_best_cls; },
+        Wyrm::Mode::Portals => { return g_best_prt; },
+        Wyrm::Mode::Duel    => { return g_best_dul; }
+    }
+    return g_best_cls;
+}
+
+fn persist_best() {
+    let slot: i64 = Wyrm::mode_slot(g_mode);
+    let mut updated: bool = false;
+    match (g_mode) {
+        Wyrm::Mode::Classic => {
+            if (g_score > g_best_cls) { g_best_cls = g_score; updated = true; }
+        },
+        Wyrm::Mode::Portals => {
+            if (g_score > g_best_prt) { g_best_prt = g_score; updated = true; }
+        },
+        Wyrm::Mode::Duel => {
+            if (g_score > g_best_dul) { g_best_dul = g_score; updated = true; }
+            if (g_duel_wins > g_best_rnd) {
+                g_best_rnd = g_duel_wins;
+                save(SLOT_MAGIC, SAVE_MAGIC);
+                save(SLOT_BEST_RND, g_best_rnd);
+            }
+        }
+    }
+    if (updated) {
+        g_new_best = true;
+        save(SLOT_MAGIC, SAVE_MAGIC);
+        save(slot, g_score);
+    }
+}
+
+// ---- Particles & Floating Popups ----
+fn spawn_burst(gx: i64, gy: i64, col: i64, count: i64) {
+    let cx: i64 = Wyrm::cell_to_px_x(gx) + 3;
+    let cy: i64 = Wyrm::cell_to_px_y(gy) + 3;
+    let mut i: i64 = 0;
+    while (i < count) {
+        if (g_parts.len >= cap(g_parts)) {
+            g_parts.remove_swap(0);
+        }
+        let vx: i64 = rnd(9) - 4;
+        let vy: i64 = rnd(9) - 4;
+        let life: i64 = 10 + rnd(12);
+        g_parts.push(Wyrm::Particle {
+            x: cx * 16,
+            y: cy * 16,
+            vx: vx * 5,
+            vy: vy * 5,
+            life: life,
+            col: col
+        });
+        i += 1;
+    }
+}
+
+fn spawn_trail_spark(gx: i64, gy: i64, col: i64) {
+    if (g_parts.len >= cap(g_parts)) { return; }
+    let cx: i64 = Wyrm::cell_to_px_x(gx) + 1 + rnd(5);
+    let cy: i64 = Wyrm::cell_to_px_y(gy) + 1 + rnd(5);
+    g_parts.push(Wyrm::Particle {
+        x: cx * 16,
+        y: cy * 16,
+        vx: (rnd(3) - 1) * 3,
+        vy: (rnd(3) - 1) * 3,
+        life: 9 + rnd(7),
+        col: col
+    });
+}
+
+fn spawn_popup(gx: i64, gy: i64, val: i64, col: i64) {
+    if (g_popups.len >= cap(g_popups)) {
+        g_popups.remove_swap(0);
+    }
+    let px: i64 = clamp_i64(Wyrm::cell_to_px_x(gx) - 2, Wyrm::ARENA_X + 1, Wyrm::ARENA_X + Wyrm::ARENA_W - 22);
+    let py: i64 = clamp_i64(Wyrm::cell_to_px_y(gy) - 4, Wyrm::ARENA_Y + 2, Wyrm::ARENA_Y + Wyrm::ARENA_H - 9);
+    g_popups.push(Wyrm::Popup { x: px, y: py, val: val, life: 36, col: col });
+}
+
+fn update_fx() {
+    let mut i: i64 = 0;
+    while (i < g_parts.len) {
+        let mut p: Wyrm::Particle = g_parts[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vx = (p.vx * 7) / 8;
+        p.vy = (p.vy * 7) / 8;
+        p.life -= 1;
+        if (p.life <= 0) {
+            g_parts.remove_swap(i);
+        } else {
+            g_parts[i] = p;
+            i += 1;
+        }
+    }
+
+    let mut j: i64 = 0;
+    while (j < g_popups.len) {
+        let mut pop: Wyrm::Popup = g_popups[j];
+        pop.life -= 1;
+        if ((pop.life & 3) == 0) { pop.y -= 1; }
+        if (pop.life <= 0) {
+            g_popups.remove_swap(j);
+        } else {
+            g_popups[j] = pop;
+            j += 1;
+        }
+    }
+
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_tongue_t > 0) { g_tongue_t -= 1; }
+}
+
+// ---- Grid Occupancy Helpers ----
+fn has_wall(p: Wyrm::Pt) -> bool {
+    let mut i: i64 = 0;
+    while (i < g_walls.len) {
+        let w: Wyrm::Pt = g_walls[i];
+        if (w.x == p.x && w.y == p.y) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn has_portal(p: Wyrm::Pt) -> bool {
+    let mut i: i64 = 0;
+    while (i < g_portals.len) {
+        let pr: Wyrm::Portal = g_portals[i];
+        if ((pr.ax == p.x && pr.ay == p.y) || (pr.bx == p.x && pr.by == p.y)) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn on_player_body(p: Wyrm::Pt, skip_tail: bool) -> bool {
+    let end_i: i64 = skip_tail && g_grow <= 0 && g_body.len > 0 ? g_body.len - 1 : g_body.len;
+    let mut i: i64 = 0;
+    while (i < end_i) {
+        let s: Wyrm::Pt = g_body[i];
+        if (s.x == p.x && s.y == p.y) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn on_rival_body(p: Wyrm::Pt, skip_tail: bool) -> bool {
+    if (!g_r_alive) { return false; }
+    let end_i: i64 = skip_tail && g_r_grow <= 0 && g_rival.len > 0 ? g_rival.len - 1 : g_rival.len;
+    let mut i: i64 = 0;
+    while (i < end_i) {
+        let s: Wyrm::Pt = g_rival[i];
+        if (s.x == p.x && s.y == p.y) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn on_pickup(p: Wyrm::Pt) -> bool {
+    let mut i: i64 = 0;
+    while (i < g_pickups.len) {
+        let pk: Wyrm::Pickup = g_pickups[i];
+        if (pk.x == p.x && pk.y == p.y) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+fn cell_blocked_for_spawn(p: Wyrm::Pt) -> bool {
+    if (!Wyrm::in_bounds(p)) { return true; }
+    if (has_wall(p) || has_portal(p)) { return true; }
+    if (on_player_body(p, false) || on_rival_body(p, false)) { return true; }
+    if (g_apple.x == p.x && g_apple.y == p.y) { return true; }
+    if (on_pickup(p)) { return true; }
+    return false;
+}
+
+fn find_free_cell() -> Wyrm::Pt {
+    let mut tries: i64 = 0;
+    while (tries < 140) {
+        let p: Wyrm::Pt = Wyrm::Pt { x: rnd(Wyrm::GRID_W), y: rnd(Wyrm::GRID_H) };
+        if (!cell_blocked_for_spawn(p)) { return p; }
+        tries += 1;
+    }
+    // Deterministic fallback scan
+    let mut y: i64 = 0;
+    while (y < Wyrm::GRID_H) {
+        let mut x: i64 = 0;
+        while (x < Wyrm::GRID_W) {
+            let p: Wyrm::Pt = Wyrm::Pt { x: x, y: y };
+            if (!cell_blocked_for_spawn(p)) { return p; }
+            x += 1;
+        }
+        y += 1;
+    }
+    return Wyrm::Pt { x: 1, y: 1 };
+}
+
+fn spawn_apple() {
+    g_apple = find_free_cell();
+}
+
+fn spawn_bonus_pickup(kind: Wyrm::ItemKind) {
+    if (g_pickups.len >= cap(g_pickups)) { return; }
+    let p: Wyrm::Pt = find_free_cell();
+    let life: i64 = (kind == Wyrm::ItemKind::Relic) ? RELIC_LIFE : BERRY_LIFE;
+    g_pickups.push(Wyrm::Pickup {
+        x: p.x,
+        y: p.y,
+        kind: kind as i64,
+        timer: life,
+        max_timer: life
+    });
+    spawn_burst(p.x, p.y, (kind == Wyrm::ItemKind::Relic) ? C_GOLD : C_CYAN, 6);
+}
+
+// ---- Stage / Portal Arena Builders ----
+fn push_wall(x: i64, y: i64) {
+    if (g_walls.len >= cap(g_walls)) { return; }
+    g_walls.push(Wyrm::Pt { x: x, y: y });
+}
+
+fn build_arena_layout() {
+    g_walls.clear();
+    g_portals.clear();
+
+    match (g_mode) {
+        Wyrm::Mode::Portals => {
+            // Two linked portal pairs placed cleanly in quadrants
+            g_portals.push(Wyrm::Portal { ax: 3, ay: 3, bx: 16, by: 12, pair: 0 });
+            g_portals.push(Wyrm::Portal { ax: 16, ay: 3, bx: 3, by: 12, pair: 1 });
+            // Central temple gate pillars
+            push_wall(9, 4); push_wall(10, 4);
+            push_wall(9, 11); push_wall(10, 11);
+            if (g_stage >= 2) {
+                push_wall(6, 7); push_wall(6, 8);
+                push_wall(13, 7); push_wall(13, 8);
+            }
+            if (g_stage >= 3) {
+                push_wall(0, 7); push_wall(19, 8);
+            }
+        },
+        Wyrm::Mode::Duel => {
+            // Symmetric dueling arena: open center, tactical corner shrines
+            if (g_duel_wins >= 1) {
+                push_wall(5, 3); push_wall(14, 3);
+                push_wall(5, 12); push_wall(14, 12);
+            }
+            if (g_duel_wins >= 2) {
+                push_wall(9, 7); push_wall(10, 8);
+            }
+            if (g_duel_wins >= 3) {
+                push_wall(3, 7); push_wall(16, 8);
+            }
+        },
+        Wyrm::Mode::Classic => {
+            let pat: i64 = (g_stage - 1) % 4;
+            match (pat) {
+                0 => {
+                    // Stage 1: Clean open temple sanctum
+                },
+                1 => {
+                    // Stage 2: 4 corner monoliths
+                    push_wall(3, 3); push_wall(4, 3); push_wall(3, 4);
+                    push_wall(16, 3); push_wall(15, 3); push_wall(16, 4);
+                    push_wall(3, 12); push_wall(4, 12); push_wall(3, 11);
+                    push_wall(16, 12); push_wall(15, 12); push_wall(16, 11);
+                },
+                2 => {
+                    // Stage 3: Twin horizontal gate walls
+                    let mut x: i64 = 5;
+                    while (x <= 14) {
+                        if (x != 9 && x != 10) {
+                            push_wall(x, 4);
+                            push_wall(x, 11);
+                        }
+                        x += 1;
+                    }
+                },
+                _ => {
+                    // Stage 4: Inner diamond sanctum
+                    push_wall(7, 4); push_wall(12, 4);
+                    push_wall(6, 5); push_wall(13, 5);
+                    push_wall(6, 10); push_wall(13, 10);
+                    push_wall(7, 11); push_wall(12, 11);
+                    push_wall(2, 7); push_wall(2, 8);
+                    push_wall(17, 7); push_wall(17, 8);
+                }
+            }
+        }
+    }
+}
+
+fn portal_exit(p: Wyrm::Pt) -> Wyrm::Pt {
+    let mut i: i64 = 0;
+    while (i < g_portals.len) {
+        let pr: Wyrm::Portal = g_portals[i];
+        if (pr.ax == p.x && pr.ay == p.y) { return Wyrm::Pt { x: pr.bx, y: pr.by }; }
+        if (pr.bx == p.x && pr.by == p.y) { return Wyrm::Pt { x: pr.ax, y: pr.ay }; }
+        i += 1;
+    }
+    return p;
+}
+

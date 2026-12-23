@@ -1,0 +1,434 @@
+
+// ---- Language showcase: constexpr geometry + static_assert validation ----
+const SCREEN_W: i64 = 160;
+const SCREEN_H: i64 = 144;
+const WELL_COLS: i64 = 10;
+const WELL_ROWS: i64 = 20;
+const CELL_PX: i64 = 6;
+const BOARD_LEN: i64 = 200;
+
+// ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0..2)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+
+constexpr fn well_px_w(cols: i64, cell: i64) -> i64 { return cols * cell; }
+constexpr fn well_px_h(rows: i64, cell: i64) -> i64 { return rows * cell; }
+constexpr fn center_x(outer: i64, inner: i64) -> i64 { return (outer - inner) / 2; }
+constexpr fn panel_gap(well_x: i64, panel_w: i64, frame: i64) -> i64 {
+    return well_x - frame - panel_w;
+}
+
+const WELL_W: i64 = well_px_w(WELL_COLS, CELL_PX);
+const WELL_H: i64 = well_px_h(WELL_ROWS, CELL_PX);
+const WELL_X: i64 = center_x(SCREEN_W, WELL_W);
+const WELL_Y: i64 = 12;
+const FRAME_W: i64 = 2;
+const PANEL_W: i64 = 40;
+const LEFT_PX: i64 = 4;
+const RIGHT_PX: i64 = WELL_X + WELL_W + FRAME_W + 4;
+
+static_assert(well_px_w(10, 6) == 60, "well width must be 60px");
+static_assert(well_px_h(20, 6) == 120, "well height must be 120px");
+static_assert(center_x(160, 60) == 50, "well must be centered horizontally");
+static_assert(panel_gap(50, 40, 2) == 8, "left panel gap check");
+static_assert(116 + 40 + 4 == 160, "right panel symmetry check");
+static_assert(12 + 120 <= 144 - 12, "leave 12px kiln hearth footer");
+static_assert(10 * 20 == 200, "board length must match 10x20 well");
+
+// ---- Buttons ----
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// ---- Tuning constants (hot-swap friendly) ----
+const DAS_TICKS: i64 = 10;
+const ARR_TICKS: i64 = 2;
+const LOCK_DELAY_TICKS: i64 = 30;
+const MAX_LOCK_RESETS: i64 = 12;
+const CLEAR_ANIM_TICKS: i64 = 14;
+const ARE_TICKS: i64 = 3;
+const SOFT_DROP_TICKS: i64 = 2;
+const SAVE_MAGIC: i64 = 1263094862; // "KILN"
+const SAVE_BEST_SCORE: i64 = 0;
+const SAVE_BEST_LINES: i64 = 1;
+const SAVE_MAGIC_SLOT: i64 = 2;
+
+// ---- Palette slot names (GLAZED KILN) ----
+const C_SOOT: i64 = 0;
+const C_ASH: i64 = 1;
+const C_CLAY: i64 = 2;
+const C_STONE: i64 = 3;
+const C_LOAM: i64 = 4;
+const C_BISQUE: i64 = 5;
+const C_PORCEL: i64 = 6;
+const C_CELADN: i64 = 7;
+const C_OCHRE: i64 = 8;
+const C_PLUM: i64 = 9;
+const C_MOSS: i64 = 10;
+const C_VERMLN: i64 = 11;
+const C_COBALT: i64 = 12;
+const C_TERRAC: i64 = 13;
+const C_EMBER: i64 = 14;
+const C_WHITEH: i64 = 15;
+
+// ---- Sprite IDs ----
+const SPR_TILE_BASE: i64 = 0;   // 0..6: 6x6 glazed ceramic tiles
+const SPR_GHOST: i64 = 7;       // 6x6 hollow ghost rim
+const SPR_FLAME_A: i64 = 8;     // 6x6 kiln flame A
+const SPR_FLAME_B: i64 = 9;     // 6x6 kiln flame B
+const SPR_MINI_BASE: i64 = 10;  // 10..16: 5x5 glazed mini tiles (NEXT 3)
+
+// Top-level structs used with match destructuring
+struct Cell { r: i64; c: i64; }
+struct Kick { dc: i64; dr: i64; }
+
+// ---- Namespace with nested structs & typed enums ----
+namespace Kiln {
+    enum Piece : i32 { I = 0, O = 1, T = 2, S = 3, Z = 4, J = 5, L = 6 }
+    enum Scene : i32 { Title = 0, Play = 1, Pause = 2, Over = 3 }
+
+    struct Active { piece: i64; rot: i64; row: i64; col: i64; }
+    struct Particle { x: i64; y: i64; vx: i64; vy: i64; life: i64; max_life: i64; col: i64; }
+    struct Popup { x: i64; y: i64; vy: i64; life: i64; kind: i64; val: i64; col: i64; }
+}
+
+// Popup kinds
+const POP_SCORE: i64 = 0;
+const POP_SINGLE: i64 = 1;
+const POP_DOUBLE: i64 = 2;
+const POP_TRIPLE: i64 = 3;
+const POP_KILN: i64 = 4;
+const POP_B2B: i64 = 5;
+const POP_LEVEL: i64 = 6;
+const POP_PERFECT: i64 = 7;
+const POP_HOLD: i64 = 8;
+
+// ---- Shader uniform globals (read-only inside @shader) ----
+global g_sh_time: f32 = 0.0;
+global g_sh_danger: f32 = 0.0;
+global g_sh_heat: f32 = 0.0;
+
+// ---- Game state globals ----
+global g_scene: i64 = 0;            // Kiln::Scene as i64
+global g_board: u8[200] = [0; 200]; // 0 = empty, 1..7 = piece id + 1
+global g_bag: i64[..14] = [];
+global g_parts: Kiln::Particle[..48] = [];
+global g_pops: Kiln::Popup[..8] = [];
+global g_clear_rows: i64[..4] = [];
+
+global g_active: Kiln::Active = Kiln::Active { piece: 2, rot: 0, row: 0, col: 3 };
+global g_hold_piece: i64 = -1;
+global g_hold_used: bool = false;
+
+global g_score: i64 = 0;
+global g_best_score: i64 = 0;
+global g_lines: i64 = 0;
+global g_best_lines: i64 = 0;
+global g_level: i64 = 1;
+global g_start_level: i64 = 1;
+global g_combo: i64 = -1;
+global g_b2b: bool = false;
+
+global g_grav_timer: i64 = 0;
+global g_lock_timer: i64 = 0;
+global g_lock_resets: i64 = 0;
+global g_clear_timer: i64 = 0;
+global g_are_timer: i64 = 0;
+global g_das_dir: i64 = 0;
+global g_das_timer: i64 = 0;
+global g_arr_timer: i64 = 0;
+global g_soft_timer: i64 = 0;
+global g_soft_active: bool = false;
+
+global g_shake: i64 = 0;
+global g_flash_timer: i64 = 0;
+global g_slam_col: i64 = 5;
+global g_slam_row: i64 = 19;
+global g_slam_top: i64 = 0;
+global g_slam_piece: i64 = 0;
+global g_slam_rot: i64 = 0;
+global g_slam_timer: i64 = 0;
+global g_hold_flash: i64 = 0;
+global g_stack_top: i64 = 20;       // highest occupied row index (20 = empty)
+global g_danger_mode: bool = false;
+global g_last_tempo: i64 = 0;
+global g_last_transpose: i64 = 0;
+global g_last_arp_vol: i64 = 9;
+global g_level_flash: i64 = 0;
+global g_new_best: bool = false;
+global g_music_started: bool = false;
+global g_pause_blink: i64 = 0;
+global g_title_tick: i64 = 0;
+
+// ---- Palette: GLAZED KILN (warm ceramic hues + glowing ember slots) ----
+fn load_palette() {
+    palette(r"""
+        0d0a0c:SOOT    1b1418:ASH     2e2228:CLAY    4d3b3f:STONE
+        7c625e:LOAM    bfa496:BISQUE  fff1dc:PORCEL  46a6a8:CELADN
+        e8b438*2:OCHRE a8599e:PLUM    60a856:MOSS    d94136*1:VERMLN
+        3f73bf:COBALT  e6732c*3:TERRAC ffcf5c*5:EMBER fff7d6*6:WHITEH
+    """);
+}
+
+// ---- Glazed ceramic tile sprites (6x6 active/locked + 5x5 mini NEXT + ghost + flame) ----
+fn load_sprites_tiles() {
+    // 0: I - Celadon (fluted sea-jade horizontal band)
+    sprite(r"""
+677772
+767770
+776670
+777770
+777770
+200000
+""", 0);
+    // 1: O - Ochre Gold (coined square boss)
+    sprite(r"""
+688882
+8f8880
+88e880
+888e80
+888880
+200000
+""", 1);
+    // 2: T - Plum (royal diamond crest)
+    sprite(r"""
+699992
+996990
+969690
+996990
+999990
+200000
+""", 2);
+    // 3: S - Moss (diagonal bamboo leaf sheen)
+    sprite(r"""
+6aaaa2
+aa6a20
+a6a6a0
+a2a6a0
+aaaaa0
+200000
+""", 3);
+    // 4: Z - Vermilion (iron crackle glaze)
+    sprite(r"""
+6bbbb2
+b6bbb0
+bb6bb0
+b2b6b0
+bbbbb0
+200000
+""", 4);
+    // 5: J - Cobalt (porcelain ring motif)
+    sprite(r"""
+6cccc2
+c6cc60
+cc6cc0
+c6cc20
+ccccc0
+200000
+""", 5);
+    // 6: L - Terracotta (kiln chevron ridge)
+    sprite(r"""
+6dddd2
+deedd0
+ddedd0
+dde6d0
+ddddd0
+200000
+""", 6);
+    // 7: Ghost piece outline (hollow ceramic rim)
+    sprite(r"""
+54..45
+4....4
+......
+......
+4....4
+54..45
+""", 7);
+}
+
+fn load_sprites_fx() {
+    // 8: Kiln flame A (6x6)
+    sprite(r"""
+..e...
+..fe..
+.effe.
+beffeb
+bfeedb
+.bbdb.
+""", 8);
+    // 9: Kiln flame B (6x6)
+    sprite(r"""
+...e..
+..ef..
+.effe.
+deffeb
+beffeb
+.bebb.
+""", 9);
+    // 10..16: 5x5 glazed mini ceramic tiles for NEXT 3 preview
+    sprite(r"""
+67772
+76670
+77770
+77770
+20000
+""", 10);
+    sprite(r"""
+68882
+8f880
+88e80
+88880
+20000
+""", 11);
+    sprite(r"""
+69992
+99690
+96990
+99990
+20000
+""", 12);
+    sprite(r"""
+6aaa2
+aa6a0
+a6aa0
+aaaa0
+20000
+""", 13);
+    sprite(r"""
+6bbb2
+b6bb0
+bb6b0
+bbbb0
+20000
+""", 14);
+    sprite(r"""
+6ccc2
+c6c60
+cc6c0
+cccc0
+20000
+""", 15);
+    sprite(r"""
+6ddd2
+deed0
+dded0
+dddd0
+20000
+""", 16);
+}
+
+// ---- Dynamic multi-section music ----
+// @tune kiln_theme begin
+fn tune_kiln_theme() {
+    music(r"""tune kiln_theme tps 9 key D mode dorian lead pulse 7 glide 55
+lead   0...2.4.6..~7...|.5..4.2.3...----|4...6.7.9..~a...|.9..7.4.2...----
+bass   r...o...f...t.--|r...f...o...t.--|r...o...f...o.--|f...t...r...----
+arp    3...----3...----|2...----3...----|3...----4...----|2...------------
+drums  5...4.2.1...4.2.|5...4.2.1.1.4.2.|5.4.4.2.1...4.2.|5...4.2.1.2.624.
+chords 0354
+vary lead every 4 for 2 mode motif seed 1701
+vary drums every 4 for 1 mode fill seed 1709
+section danger tps 6 key D mode phrygian lead saw 7
+lead   0.1.3.4.7.4.3.1.|4.3.1.0.1.3.4.--|0.3.4.7.8.7.4.3.|7.4.3.1.0...----
+bass   r.r.f.r.o.f.r.--|r.r.t.r.f.t.r.--|r.r.o.f.r.f.o.--|o.f.t.r.r...----
+arp    2.2.2.2.2.2.2.2.|2.2.2.2.2.2.----|2.2.2.2.2.2.2.2.|2.2.2.2.2.2.----
+drums  5.4.2.4.5.1.2.4.|5.1.2.4.3.2.624.|5.4.2.4.5.1.2.4.|5.1.2.4.7.2.624.
+chords 0104
+order main:8
+    """);
+}
+// @tune kiln_theme end
+
+fn cue_kiln_clear() {
+    music_cue(r"""tune kiln_fanfare tps 5 key D mode major lead pulse 9
+lead   0.2.4.7.9.a.c...
+bass   r...f...o...o...
+drums  5...4.2.7...5...
+chords 0
+    """, 0);
+}
+
+fn cue_level_up() {
+    music_cue(r"""tune lvl_chime tps 5 key D mode lydian lead triangle 9
+lead   0.2.4.7.9...----
+bass   r...f...o...----
+chords 0
+    """, 1);
+}
+
+// ---- Lightweight @shader backdrop inside the kiln well (zero loops, silky warm glow) ----
+@shader
+fn kiln_glow(x: f32, y: f32) -> i64 {
+    let lx: f32 = x - 50.0;
+    let ly: f32 = y - 12.0;
+    let ix: i64 = lx as i64;
+    let iy: i64 = ly as i64;
+    let ny: f32 = ly / 120.0;
+
+    // Subtle 6x6 well guide grid (uniform & calm across whole well)
+    let is_grid: bool = ((ix % 6) == 0) || ((iy % 6) == 0);
+
+    // Gentle rising furnace warmth centered from bottom hearth vents
+    let cx_norm: f32 = (lx - 30.0) / 30.0;
+    let hearth_falloff: f32 = 1.0 - (cx_norm * cx_norm) * 0.35;
+    let wave: f32 = sin(lx * 0.11 + g_sh_time * 1.2 + ny * 3.2) * 0.06;
+    let rise: f32 = ny * ny * hearth_falloff;
+    let heat: f32 = rise * (0.30 + g_sh_danger * 0.45 + g_sh_heat * 0.55) + wave * ny;
+
+    // Classic smooth 2x2 ordered dither using pixel parity
+    let p_even: i64 = (ix + iy) & 1;
+    let dither: f32 = (p_even as f32) * 0.14;
+
+    let base_bright: i64 = 52 + (heat * 48.0) as i64;
+    let bright: i64 = base_bright > 100 ? 100 : (base_bright < 42 ? 42 : base_bright);
+
+    if (is_grid) {
+        if (heat > 0.46) { return lit(2, bright); }
+        return lit(0, bright - 4);
+    }
+    if (ny > 0.86 && heat + dither > 0.56) {
+        return lit(13, bright);
+    }
+    if (ny > 0.72 && heat + dither > 0.42) {
+        return lit(11, bright - 4);
+    }
+    if (heat + dither > 0.30) {
+        return lit(2, bright - 6);
+    }
+    return lit(1, bright);
+}
+
+// ---- Piece helpers using typed enum, match & struct returns ----
+fn int_to_piece(id: i64) -> Kiln::Piece {
+    match (id) {
+        0 => { return Kiln::Piece::I; },
+        1 => { return Kiln::Piece::O; },
+        2 => { return Kiln::Piece::T; },
+        3 => { return Kiln::Piece::S; },
+        4 => { return Kiln::Piece::Z; },
+        5 => { return Kiln::Piece::J; },
+        _ => { return Kiln::Piece::L; }
+    }
+    return Kiln::Piece::L;
+}
+
+fn piece_color(p: Kiln::Piece) -> i64 {
+    match (p) {
+        Kiln::Piece::I => { return C_CELADN; },
+        Kiln::Piece::O => { return C_OCHRE; },
+        Kiln::Piece::T => { return C_PLUM; },
+        Kiln::Piece::S => { return C_MOSS; },
+        Kiln::Piece::Z => { return C_VERMLN; },
+        Kiln::Piece::J => { return C_COBALT; },
+        Kiln::Piece::L => { return C_TERRAC; }
+    }
+    return C_TERRAC;
+}
+
