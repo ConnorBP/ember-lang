@@ -329,6 +329,7 @@ fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
     let rx: i64 = g_hub_x >> 8;
     let ry: i64 = g_hub_y >> 8;
     if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
+    if (k == EK_POT && g_hub_ez[i] == 0 && hub_pot_asleep(g_hub_ep[i])) { return; }      // a sleeping pot on the ground is harmless: an arrival inside its box is not a hit
     hub_foe_contact(i, k, enx, eny, rx, ry, ew[k]);
 }
 
@@ -378,7 +379,7 @@ fn hub_enemies_tick() {
         else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf, ep); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if ((k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) && !(k == EK_POT && ez[i] == 0 && hub_pot_asleep(ep[i]))) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }

@@ -333,7 +333,7 @@ jobs:
           - group: two
             tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o"
           - group: three
-            tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys door exits edges:a edges:b edges:c edges:d edges:foes edges:glide stone:a stone:b stone:c stone:d"
+            tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys door exits edges:a edges:b edges:c edges:d edges:foes edges:glide edges:still edges:late stone:a stone:b stone:c stone:d"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

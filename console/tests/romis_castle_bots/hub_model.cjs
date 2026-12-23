@@ -60,7 +60,7 @@ class Model {
   constructor(cart, tiles, abilities) {
     this.C = cart.C; this.t = tiles.slice(); this.ab = abilities | 0;
     Object.assign(this, { x: 0, y: 0, vx: 0, vy: 0, face: 0, ground: false, coyote: 0, buf: 0, drop: 0, flut: 0, dashed: 0, dash_t: 0, grace: 0, pips: cart.C.HOVER_T, hovering: false, gliding: false,
-      flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, hp: 3, inv: 0, bUsed: false, dash_end: false, crest: false });
+      flut_t: 0, kb_t: 0, kb_dir: 0, web: false, prev: 0, hp: 3, inv: 0, bUsed: false, dash_end: false, crest: !!Model.crestDefault });
   }
   // the pixel position of the hitbox's left and top edge
   get px() { return this.x >> 8; }

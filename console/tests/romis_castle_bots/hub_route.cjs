@@ -16,6 +16,8 @@ class World {
   // opts.webs: keep the cobwebs as tiles (the graph of a player who never casts); by default they count as burnt, and the Runner burns them on entering a room
   constructor(cart, exits, opts) {
     this.cart = cart; this.C = cart.C; this.exits = exits; this.nodeCache = new Map(); this.edgeCache = new Map();
+    // the whole-castle route (the walk test) holds the Castle Crest by the time it reaches the Crown Gate, so the model's gate (kind 20) is open; the other users keep the gate shut
+    Model.crestDefault = !!(opts && opts.all);
     this.raw = (opts && opts.all ? ALL_ROOMS : ROOM_NAMES).map((n) => cart.rooms[n].kinds); this.keepWebs = !!(opts && opts.webs);
     this.tiles = this.raw.map((t) => (this.keepWebs ? t : Array.from(t, (k) => (k === cart.C.T_WEB ? 0 : k))));
     this.mdl = new Model(cart, this.tiles[0], 0);

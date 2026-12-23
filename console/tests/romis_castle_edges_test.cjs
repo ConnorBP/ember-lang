@@ -149,7 +149,8 @@ async function main() {
       if (s.room !== prev.room) {
         flipsSeen++;
         entryD = [0, 1, 2, 3].find((d) => EXITS[prev.room * 4 + d] === s.room);
-        if (tFlip < 0) { arrRoom = s.room; tFlip = t; if (prev.room === c.room && c.exit !== s.room && s.hp === hp00) { wrongTo++; if (fails.dest.length < 6) fails.dest.push(tag + ': the table says ' + (c.exit < 0 ? 'a wall' : NAMES[c.exit]) + ', Romi arrived in ' + NAMES[s.room]); } }
+        if (tFlip < 0) { arrRoom = s.room; tFlip = t; if (prev.room === c.room && c.exit !== s.room && s.hp === hp00 && !/dash/.test(tag)) { wrongTo++;      // a dash pattern can carry Romi across another edge first (L3 down from x 0 dashes west into L4): the check is for the plain and glide walkers
+         if (fails.dest.length < 6) fails.dest.push(tag + ': the table says ' + (c.exit < 0 ? 'a wall' : NAMES[c.exit]) + ', Romi arrived in ' + NAMES[s.room]); } }
         landedChecked = !(entryD >= 2);
         if (!FOES) S.clearEnts();
       }
@@ -157,7 +158,8 @@ async function main() {
       // the arrival is never left inside stone (a tick of overlap is the corner nudge at work)
       const mt = new HM.Model(cart, cart.rooms[NAMES[s.room]].kinds, 0);
       const px = s.x >> 8, py = s.y >> 8;
-      if (s.pend < 0 && mt.hitSolid(px, py, C.HB_W, C.HB_H)) { if (++stoneRun === 3) { inStone++; if (fails.stone.length < 6) fails.stone.push(tag + ' in ' + NAMES[s.room] + ' at (' + px + ',' + py + ')'); } } else stoneRun = 0;
+      if (s.pend < 0 && mt.hitSolid(px, py, C.HB_W, C.HB_H) && !(MODE === 'late' && mt.hitKind(px, py, C.HB_W, C.HB_H, C.T_VEIL))) {      // late mode: a dash ends in a Hush veil (harmless afterglow, then the veil bounces Romi to the safe point: the veil's own rule, not stone)
+       if (++stoneRun === 3) { inStone++; if (fails.stone.length < 6) fails.stone.push(tag + ' in ' + NAMES[s.room] + ' at (' + px + ',' + py + ')'); } } else stoneRun = 0;
       // after a vertical entry: the first grounded tick records the safe point, at a footing clear of thorns, veils and stone, with a floor under it
       if (!landedChecked && s.ground && s.pend < 0) {
         landedChecked = true; vertLand++;
@@ -192,8 +194,10 @@ async function main() {
     if (died) { deaths++; e.deaths++; curAb = -1; if (fails.death.length < 8) fails.death.push(tag); }
     if (hurtAfter > 0) { e.hurt1++; e.first = Math.min(e.first === undefined ? 999 : e.first, firstHurt); e.where = e.where || hurtAt; }
     if (FOES && MODE !== 'still' && hurtEarly > 1) { early2++; if (fails.early.length < 6) fails.early.push(tag + ' (' + hurtEarly + ' hearts in the first ' + EARLY + ' ticks)'); }
-    if (hurtAfter > DOUBLE_BOUND && !(FOES && MODE !== 'still')) { doubles++; e.hurt2++; doubleEdges[k] = (doubleEdges[k] || 0) + 1; if (fails.dbl.length < 40) fails.dbl.push(tag + ' (' + hurtAfter + ' hearts)'); }
-    if (hurtAfter > MAX_ALL) { overHurt++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    // a boss room's boss is not removed with the room's foes (the Cobwarden hall, the Belfry, the Throne): a walker who meets it is in a fight, judged like the foes mode (<= 3 hearts)
+    const bossArr = MODE !== 'still' && BOSS_ROOMS.includes(NAMES[arrRoom]), lim = bossArr ? 3 : MAX_ALL;
+    if (hurtAfter > DOUBLE_BOUND && !(FOES && MODE !== 'still') && !bossArr) { doubles++; e.hurt2++; doubleEdges[k] = (doubleEdges[k] || 0) + 1; if (fails.dbl.length < 40) fails.dbl.push(tag + ' (' + hurtAfter + ' hearts)'); }
+    if (hurtAfter > lim) { overHurt++; if (fails.hurt.length < 8) fails.hurt.push(tag + ' (' + hurtAfter + ' hearts)'); }
   }
   for (const k of Object.keys(perEdge)) console.log('   ' + k.padEnd(9) + ' ' + perEdge[k].n + ' replays, ' + perEdge[k].deaths + ' deaths, ' + perEdge[k].hurt2 + ' with more than one heart lost, ' + perEdge[k].hurt1 + ' that cost any heart');
   // the report the ROADMAP promises (the sweeps that missed the B2 heart counted only deaths and double hits): every edge whose crossings cost any heart

@@ -6855,16 +6855,11 @@ fn hub_safe_land(x: i64, y: i64) {
 
 // a foe's box (grown by 4 px each way) overlaps the 6 x 10 box at (x, y)
 fn hub_foe_near(x: i64, y: i64) -> bool {
-    let ek: i64[] = g_hub_ek[..];
-    let ex: i64[] = g_hub_ex[..];
-    let ey: i64[] = g_hub_ey[..];
-    let ew: i64[] = HUB_EW[..];
-    let eh: i64[] = HUB_EH[..];
     for (let mut i: i64 = 0; i < g_hub_nent; i += 1) {
-        let k: i64 = ek[i];
+        let k: i64 = g_hub_ek[i];
         if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) {
-            let fx: i64 = ex[i] >> 8;
-            if (x + HB_W + 4 > fx && x < fx + ew[k] + 4 && y + HB_H + 4 > ey[i] && y < ey[i] + eh[k] + 4) { return true; }
+            let fx: i64 = g_hub_ex[i] >> 8;
+            if (x + HB_W + 4 > fx && x < fx + HUB_EW[k] + 4 && y + HB_H + 4 > g_hub_ey[i] && y < g_hub_ey[i] + HUB_EH[k] + 4) { return true; }
         }
     }
     return false;
@@ -7418,6 +7413,7 @@ fn hub_foe_touch(i: i64, k: i64, enx: i64, eny: i64) {
     let rx: i64 = g_hub_x >> 8;
     let ry: i64 = g_hub_y >> 8;
     if (rx + HB_W <= enx || rx >= enx + ew[k] || ry + HB_H <= eny || ry >= eny + eh[k]) { return; }
+    if (k == EK_POT && g_hub_ez[i] == 0 && hub_pot_asleep(g_hub_ep[i])) { return; }      // a sleeping pot on the ground is harmless: an arrival inside its box is not a hit
     hub_foe_contact(i, k, enx, eny, rx, ry, ew[k]);
 }
 
@@ -7467,7 +7463,7 @@ fn hub_enemies_tick() {
         else if (k == EK_POT) { hub_pot_step(i, ex, ey, ev, et, ez, eyf, ep); }
         else if (k == EK_MOTH) { hub_moth_step(i, ex, ey, eyf); }
         else if (k == EK_SPOUT) { hub_spout_step(i, ex, ey, et, ez); }
-        if ((k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) && !(k == EK_POT && ez[i] == 0 && hub_pot_asleep(ep[i]))) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
+        if (k == EK_DUST || (k >= EK_SNAIL && k <= EK_MOTH)) { hub_foe_touch(i, k, ex[i] >> 8, ey[i]); }
         if ((k == EK_GUARD && ez[i] == 2) || (k == EK_SPOUT && ez[i] >= 0)) { hub_reach_touch(i, ek, ex, ey, ev, ez); }
     }
 }

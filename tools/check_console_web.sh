@@ -303,6 +303,46 @@ wave3_romis_castle() {
   return "$sub_rc"
 }
 
+wave4_romis_sweeps() {
+  local sub_rc=0 t_rs=$SECONDS pids=() names=() k m p seed
+  # The Castle's older safety sweeps over all 22 rooms (rooms, exits and foes come from the cart source; the tests fail on a room they do not cover):
+  #   romis_castle_stone_test (parts a-d: the arrival sweep, the edge sweep and random play from every foothold: no tick inside stone) and
+  #   romis_castle_edges_test (every edge in both directions crossed the way a player does, on the real cart: no death, at most one heart, safe point clear, no bounce loop;
+  #   still mode: no foe hits a Romi who stands still after an arrival or at a lantern).
+  # Default (the gate, about 4 minutes on 4 cores): the door and keys tests, stone in its four parts, edges still in 4 shards, and ONE shard of 4 of each of plain, glide and foes, the shard picked by the seed
+  # ROMI_SWEEP_SEED (default: the day of the year), so a run covers a quarter and a week covers all of them. ROMI_SWEEP=full (local) runs every shard of every mode, late (Dash and Hover patterns) included.
+  seed=${ROMI_SWEEP_SEED:-$(( 10#$(date +%j) ))}
+  seed=$(( seed % 4 ))
+  for p in a b c d; do
+    ROMI_HUB_PART=$p node "$ROOT/console/tests/romis_castle_stone_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_stone_$p.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_stone_test part $p:$LOGDIR/romis_stone_$p.log:^romis_castle_stone_test: PASS")
+  done
+  for k in 0 1 2 3; do
+    ROMI_SHARD=$k/4 ROMI_HUB_PART=still node "$ROOT/console/tests/romis_castle_edges_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_edges_still_$k.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_edges_test still $k/4:$LOGDIR/romis_edges_still_$k.log:^romis_castle_edges_test: PASS")
+  done
+  for m in door keys; do      # the Banner Hall walk (pots, 1 and 5 hearts) and the key, door and goal tests (about 2 and 3 minutes)
+    node "$ROOT/console/tests/romis_castle_${m}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_$m.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_${m}_test:$LOGDIR/romis_$m.log:^romis_castle_${m}_test: PASS")
+  done
+  for m in plain glide foes late; do
+    for k in 0 1 2 3; do
+      if [ "${ROMI_SWEEP:-}" != "full" ] && { [ "$m" = late ] || [ "$k" != "$seed" ]; }; then continue; fi
+      ROMI_SHARD=$k/4 ROMI_HUB_PART=$m node "$ROOT/console/tests/romis_castle_edges_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_edges_${m}_$k.log" 2>&1 &
+      pids+=($!); names+=("romis_castle_edges_test $m $k/4:$LOGDIR/romis_edges_${m}_$k.log:^romis_castle_edges_test: PASS")
+    done
+  done
+  local i=0 n lg pat
+  while [ "$i" -lt "${#pids[@]}" ]; do
+    n=${names[$i]%%:*}; lg=${names[$i]#*:}; pat=${lg#*:}; lg=${lg%%:*}
+    wait "${pids[$i]}" || { tail -40 "$lg"; echo "::error::$n failed"; sub_rc=1; }
+    grep -q "$pat" "$lg" || { tail -20 "$lg"; echo "::error::$n printed no PASS line"; sub_rc=1; }
+    i=$((i + 1))
+  done
+  echo "== romis sweeps (seed shard $seed${ROMI_SWEEP:+, ROMI_SWEEP=$ROMI_SWEEP}): $((SECONDS - t_rs)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_scoreboards() {
   local sub_rc=0 t_sb=$SECONDS
   # scoreboards_test: the Global Scoreboard on every game (docs/ROADMAP.md, "Global Scoreboards for Every Game"): the copies check
@@ -395,6 +435,8 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
 run_wave wave3_romis_castle
+# a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them
+run_wave wave4_romis_sweeps
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
