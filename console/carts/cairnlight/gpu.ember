@@ -344,7 +344,7 @@ fn land(x: f32, y: f32) -> i64 {
         }
         // moonlight on the faces that look to the moon (the open night is readable), and a little fill in the day's shade (a shaded face is never black)
         let moon: f32 = max(dot(n, gl_moon), 0.0) * (1.0 - gl_day) * clamp((sk - 0.3) * 2.0, 0.0, 1.0) * 0.14 * (0.55 + 0.45 * ao);
-        let fill: f32 = 0.07 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
+        let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
         b = 0.075 + amb + lamp + carried + sun * 0.66 + moon + fill;
         // lamp light is warm: the colours near a light turn toward gold
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;

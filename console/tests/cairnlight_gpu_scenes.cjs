@@ -17,9 +17,9 @@ module.exports = [
   { name: 'g13_dawn', world: 1, at: [60.5, 'g', 66.5], yaw: 90, pitch: 6, time: 41500 },
   { name: 'g14_night_open', world: 1, at: [60.5, 'g', 66.5], yaw: 0, pitch: 8, time: 33000 },
   { name: 'g15_cave_tunnel', world: 0, at: [102.5, 17, 83.5], yaw: 90, pitch: 0, time: 9000 },
-  { name: 'g16_dusk_far', world: 1, at: [62.5, 'g', 100.5], yaw: 0, pitch: 4, time: 26500 },
-  { name: 'g17_dawn_far', world: 1, at: [62.5, 'g', 100.5], yaw: 180, pitch: 4, time: 41800 },
-  { name: 'g18_under_water_day', world: 1, at: [80.5, 'g', 77.5], dy: -2, yaw: 75, pitch: 0, time: 9000 },
+  { name: 'g16_dusk_far', world: 1, at: [62.5, 'g', 128.5], yaw: 0, pitch: 8, time: 26500 },
+  { name: 'g17_dawn_far', world: 1, at: [62.5, 'g', 128.5], yaw: 0, pitch: 8, time: 41000 },
+  { name: 'g18_under_water_day', world: 1, at: [92.5, 'g', 78.5], dy: -2, yaw: 180, pitch: 5, time: 9000 },
 ];
 // the places of the handheld's bench carts (tools/make_cairnlight_bench_carts.cjs), for picture pairs: the same view, light, clock and 48 lamps in a ring
 const lamps = [];
