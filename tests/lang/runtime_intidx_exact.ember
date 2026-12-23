@@ -1,0 +1,350 @@
+// expect: 42
+// Whole-number elements of a global array and of a slice, read and written at the first, middle and last index, with the extreme values of every width:
+// a fused load or store (index plus access in one instruction) must give the same values as the separate ones, and the neighbours stay as they were.
+global g_i8: i8[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_u8: u8[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_i16: i16[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_u16: u16[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_i32: i32[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_u32: u32[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_i64: i64[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_u64: u64[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+@noinline fn rw_g_i8(i: i64) -> i64 {
+    g_i8[i] = (127 as i8);
+    if (g_i8[i] != (127 as i8)) { return 1; }
+    g_i8[i] = ((-128) as i8);
+    if (g_i8[i] != ((-128) as i8)) { return 2; }
+    g_i8[i] = ((-25) as i8);
+    if (g_i8[i] != ((-25) as i8)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_i8(s: i8[], i: i64) -> i64 {
+    s[i] = (127 as i8);
+    if (s[i] != (127 as i8)) { return 4; }
+    s[i] = ((-128) as i8);
+    if (s[i] != ((-128) as i8)) { return 5; }
+    s[i] = ((-25) as i8);
+    if (s[i] != ((-25) as i8)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_i8() -> i64 {
+    g_i8[0] = (127 as i8);
+    g_i8[8] = ((-128) as i8);
+    g_i8[4] = ((-25) as i8);
+    if (g_i8[0] != (127 as i8) || g_i8[8] != ((-128) as i8) || g_i8[4] != ((-25) as i8)) { return 7; }
+    if (g_i8[1] != (0 as i8) || g_i8[7] != (0 as i8)) { return 8; }
+    return 0;
+}
+@noinline fn sum_i8(s: i8[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_u8(i: i64) -> i64 {
+    g_u8[i] = (255 as u8);
+    if (g_u8[i] != (255 as u8)) { return 1; }
+    g_u8[i] = (0 as u8);
+    if (g_u8[i] != (0 as u8)) { return 2; }
+    g_u8[i] = (85 as u8);
+    if (g_u8[i] != (85 as u8)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_u8(s: u8[], i: i64) -> i64 {
+    s[i] = (255 as u8);
+    if (s[i] != (255 as u8)) { return 4; }
+    s[i] = (0 as u8);
+    if (s[i] != (0 as u8)) { return 5; }
+    s[i] = (85 as u8);
+    if (s[i] != (85 as u8)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_u8() -> i64 {
+    g_u8[0] = (255 as u8);
+    g_u8[8] = (0 as u8);
+    g_u8[4] = (85 as u8);
+    if (g_u8[0] != (255 as u8) || g_u8[8] != (0 as u8) || g_u8[4] != (85 as u8)) { return 7; }
+    if (g_u8[1] != (0 as u8) || g_u8[7] != (0 as u8)) { return 8; }
+    return 0;
+}
+@noinline fn sum_u8(s: u8[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_i16(i: i64) -> i64 {
+    g_i16[i] = (32767 as i16);
+    if (g_i16[i] != (32767 as i16)) { return 1; }
+    g_i16[i] = ((-32768) as i16);
+    if (g_i16[i] != ((-32768) as i16)) { return 2; }
+    g_i16[i] = ((-6553) as i16);
+    if (g_i16[i] != ((-6553) as i16)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_i16(s: i16[], i: i64) -> i64 {
+    s[i] = (32767 as i16);
+    if (s[i] != (32767 as i16)) { return 4; }
+    s[i] = ((-32768) as i16);
+    if (s[i] != ((-32768) as i16)) { return 5; }
+    s[i] = ((-6553) as i16);
+    if (s[i] != ((-6553) as i16)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_i16() -> i64 {
+    g_i16[0] = (32767 as i16);
+    g_i16[8] = ((-32768) as i16);
+    g_i16[4] = ((-6553) as i16);
+    if (g_i16[0] != (32767 as i16) || g_i16[8] != ((-32768) as i16) || g_i16[4] != ((-6553) as i16)) { return 7; }
+    if (g_i16[1] != (0 as i16) || g_i16[7] != (0 as i16)) { return 8; }
+    return 0;
+}
+@noinline fn sum_i16(s: i16[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_u16(i: i64) -> i64 {
+    g_u16[i] = (65535 as u16);
+    if (g_u16[i] != (65535 as u16)) { return 1; }
+    g_u16[i] = (0 as u16);
+    if (g_u16[i] != (0 as u16)) { return 2; }
+    g_u16[i] = (21845 as u16);
+    if (g_u16[i] != (21845 as u16)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_u16(s: u16[], i: i64) -> i64 {
+    s[i] = (65535 as u16);
+    if (s[i] != (65535 as u16)) { return 4; }
+    s[i] = (0 as u16);
+    if (s[i] != (0 as u16)) { return 5; }
+    s[i] = (21845 as u16);
+    if (s[i] != (21845 as u16)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_u16() -> i64 {
+    g_u16[0] = (65535 as u16);
+    g_u16[8] = (0 as u16);
+    g_u16[4] = (21845 as u16);
+    if (g_u16[0] != (65535 as u16) || g_u16[8] != (0 as u16) || g_u16[4] != (21845 as u16)) { return 7; }
+    if (g_u16[1] != (0 as u16) || g_u16[7] != (0 as u16)) { return 8; }
+    return 0;
+}
+@noinline fn sum_u16(s: u16[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_i32(i: i64) -> i64 {
+    g_i32[i] = (2147483647 as i32);
+    if (g_i32[i] != (2147483647 as i32)) { return 1; }
+    g_i32[i] = ((-2147483648) as i32);
+    if (g_i32[i] != ((-2147483648) as i32)) { return 2; }
+    g_i32[i] = ((-429496729) as i32);
+    if (g_i32[i] != ((-429496729) as i32)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_i32(s: i32[], i: i64) -> i64 {
+    s[i] = (2147483647 as i32);
+    if (s[i] != (2147483647 as i32)) { return 4; }
+    s[i] = ((-2147483648) as i32);
+    if (s[i] != ((-2147483648) as i32)) { return 5; }
+    s[i] = ((-429496729) as i32);
+    if (s[i] != ((-429496729) as i32)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_i32() -> i64 {
+    g_i32[0] = (2147483647 as i32);
+    g_i32[8] = ((-2147483648) as i32);
+    g_i32[4] = ((-429496729) as i32);
+    if (g_i32[0] != (2147483647 as i32) || g_i32[8] != ((-2147483648) as i32) || g_i32[4] != ((-429496729) as i32)) { return 7; }
+    if (g_i32[1] != (0 as i32) || g_i32[7] != (0 as i32)) { return 8; }
+    return 0;
+}
+@noinline fn sum_i32(s: i32[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_u32(i: i64) -> i64 {
+    g_u32[i] = (4294967295 as u32);
+    if (g_u32[i] != (4294967295 as u32)) { return 1; }
+    g_u32[i] = (0 as u32);
+    if (g_u32[i] != (0 as u32)) { return 2; }
+    g_u32[i] = (1431655765 as u32);
+    if (g_u32[i] != (1431655765 as u32)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_u32(s: u32[], i: i64) -> i64 {
+    s[i] = (4294967295 as u32);
+    if (s[i] != (4294967295 as u32)) { return 4; }
+    s[i] = (0 as u32);
+    if (s[i] != (0 as u32)) { return 5; }
+    s[i] = (1431655765 as u32);
+    if (s[i] != (1431655765 as u32)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_u32() -> i64 {
+    g_u32[0] = (4294967295 as u32);
+    g_u32[8] = (0 as u32);
+    g_u32[4] = (1431655765 as u32);
+    if (g_u32[0] != (4294967295 as u32) || g_u32[8] != (0 as u32) || g_u32[4] != (1431655765 as u32)) { return 7; }
+    if (g_u32[1] != (0 as u32) || g_u32[7] != (0 as u32)) { return 8; }
+    return 0;
+}
+@noinline fn sum_u32(s: u32[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_i64(i: i64) -> i64 {
+    g_i64[i] = (9223372036854775807 as i64);
+    if (g_i64[i] != (9223372036854775807 as i64)) { return 1; }
+    g_i64[i] = (-9223372036854775807 - 1);
+    if (g_i64[i] != (-9223372036854775807 - 1)) { return 2; }
+    g_i64[i] = ((-1844674407370955161) as i64);
+    if (g_i64[i] != ((-1844674407370955161) as i64)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_i64(s: i64[], i: i64) -> i64 {
+    s[i] = (9223372036854775807 as i64);
+    if (s[i] != (9223372036854775807 as i64)) { return 4; }
+    s[i] = (-9223372036854775807 - 1);
+    if (s[i] != (-9223372036854775807 - 1)) { return 5; }
+    s[i] = ((-1844674407370955161) as i64);
+    if (s[i] != ((-1844674407370955161) as i64)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_i64() -> i64 {
+    g_i64[0] = (9223372036854775807 as i64);
+    g_i64[8] = (-9223372036854775807 - 1);
+    g_i64[4] = ((-1844674407370955161) as i64);
+    if (g_i64[0] != (9223372036854775807 as i64) || g_i64[8] != (-9223372036854775807 - 1) || g_i64[4] != ((-1844674407370955161) as i64)) { return 7; }
+    if (g_i64[1] != (0 as i64) || g_i64[7] != (0 as i64)) { return 8; }
+    return 0;
+}
+@noinline fn sum_i64(s: i64[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+@noinline fn rw_g_u64(i: i64) -> i64 {
+    g_u64[i] = (9223372036854775807 as u64);
+    if (g_u64[i] != (9223372036854775807 as u64)) { return 1; }
+    g_u64[i] = (0 as u64);
+    if (g_u64[i] != (0 as u64)) { return 2; }
+    g_u64[i] = (3074457345618258602 as u64);
+    if (g_u64[i] != (3074457345618258602 as u64)) { return 3; }
+    return 0;
+}
+@noinline fn rw_s_u64(s: u64[], i: i64) -> i64 {
+    s[i] = (9223372036854775807 as u64);
+    if (s[i] != (9223372036854775807 as u64)) { return 4; }
+    s[i] = (0 as u64);
+    if (s[i] != (0 as u64)) { return 5; }
+    s[i] = (3074457345618258602 as u64);
+    if (s[i] != (3074457345618258602 as u64)) { return 6; }
+    return 0;
+}
+@noinline fn rw_c_u64() -> i64 {
+    g_u64[0] = (9223372036854775807 as u64);
+    g_u64[8] = (0 as u64);
+    g_u64[4] = (3074457345618258602 as u64);
+    if (g_u64[0] != (9223372036854775807 as u64) || g_u64[8] != (0 as u64) || g_u64[4] != (3074457345618258602 as u64)) { return 7; }
+    if (g_u64[1] != (0 as u64) || g_u64[7] != (0 as u64)) { return 8; }
+    return 0;
+}
+@noinline fn sum_u64(s: u64[]) -> i64 {
+    let mut acc: i64 = 0;
+    for (let mut i: i64 = 0; i < 9; i += 1) { acc = acc + (s[i] as i64) % 1000; }
+    return acc;
+}
+fn main() -> i64 {
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i8[i] = (0 as i8); }
+    if (rw_c_i8() != 0) { return 1; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i8[i] = (0 as i8); }
+    if (rw_g_i8(0) != 0) { return 2; }
+    if (rw_g_i8(4) != 0) { return 3; }
+    if (rw_g_i8(8) != 0) { return 4; }
+    if (rw_s_i8(g_i8[..], 0) != 0) { return 5; }
+    if (rw_s_i8(g_i8[..], 3) != 0) { return 6; }
+    if (rw_s_i8(g_i8[..], 8) != 0) { return 7; }
+    let loc_i8: i8[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_i8(loc_i8[..], 5) != 0) { return 8; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u8[i] = (0 as u8); }
+    if (rw_c_u8() != 0) { return 9; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u8[i] = (0 as u8); }
+    if (rw_g_u8(0) != 0) { return 10; }
+    if (rw_g_u8(4) != 0) { return 11; }
+    if (rw_g_u8(8) != 0) { return 12; }
+    if (rw_s_u8(g_u8[..], 0) != 0) { return 13; }
+    if (rw_s_u8(g_u8[..], 3) != 0) { return 14; }
+    if (rw_s_u8(g_u8[..], 8) != 0) { return 15; }
+    let loc_u8: u8[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_u8(loc_u8[..], 5) != 0) { return 16; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i16[i] = (0 as i16); }
+    if (rw_c_i16() != 0) { return 17; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i16[i] = (0 as i16); }
+    if (rw_g_i16(0) != 0) { return 18; }
+    if (rw_g_i16(4) != 0) { return 19; }
+    if (rw_g_i16(8) != 0) { return 20; }
+    if (rw_s_i16(g_i16[..], 0) != 0) { return 21; }
+    if (rw_s_i16(g_i16[..], 3) != 0) { return 22; }
+    if (rw_s_i16(g_i16[..], 8) != 0) { return 23; }
+    let loc_i16: i16[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_i16(loc_i16[..], 5) != 0) { return 24; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u16[i] = (0 as u16); }
+    if (rw_c_u16() != 0) { return 25; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u16[i] = (0 as u16); }
+    if (rw_g_u16(0) != 0) { return 26; }
+    if (rw_g_u16(4) != 0) { return 27; }
+    if (rw_g_u16(8) != 0) { return 28; }
+    if (rw_s_u16(g_u16[..], 0) != 0) { return 29; }
+    if (rw_s_u16(g_u16[..], 3) != 0) { return 30; }
+    if (rw_s_u16(g_u16[..], 8) != 0) { return 31; }
+    let loc_u16: u16[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_u16(loc_u16[..], 5) != 0) { return 32; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i32[i] = (0 as i32); }
+    if (rw_c_i32() != 0) { return 33; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i32[i] = (0 as i32); }
+    if (rw_g_i32(0) != 0) { return 34; }
+    if (rw_g_i32(4) != 0) { return 35; }
+    if (rw_g_i32(8) != 0) { return 36; }
+    if (rw_s_i32(g_i32[..], 0) != 0) { return 37; }
+    if (rw_s_i32(g_i32[..], 3) != 0) { return 38; }
+    if (rw_s_i32(g_i32[..], 8) != 0) { return 39; }
+    let loc_i32: i32[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_i32(loc_i32[..], 5) != 0) { return 40; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u32[i] = (0 as u32); }
+    if (rw_c_u32() != 0) { return 41; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u32[i] = (0 as u32); }
+    if (rw_g_u32(0) != 0) { return 42; }
+    if (rw_g_u32(4) != 0) { return 43; }
+    if (rw_g_u32(8) != 0) { return 44; }
+    if (rw_s_u32(g_u32[..], 0) != 0) { return 45; }
+    if (rw_s_u32(g_u32[..], 3) != 0) { return 46; }
+    if (rw_s_u32(g_u32[..], 8) != 0) { return 47; }
+    let loc_u32: u32[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_u32(loc_u32[..], 5) != 0) { return 48; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i64[i] = (0 as i64); }
+    if (rw_c_i64() != 0) { return 49; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_i64[i] = (0 as i64); }
+    if (rw_g_i64(0) != 0) { return 50; }
+    if (rw_g_i64(4) != 0) { return 51; }
+    if (rw_g_i64(8) != 0) { return 52; }
+    if (rw_s_i64(g_i64[..], 0) != 0) { return 53; }
+    if (rw_s_i64(g_i64[..], 3) != 0) { return 54; }
+    if (rw_s_i64(g_i64[..], 8) != 0) { return 55; }
+    let loc_i64: i64[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_i64(loc_i64[..], 5) != 0) { return 56; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u64[i] = (0 as u64); }
+    if (rw_c_u64() != 0) { return 57; }
+    for (let mut i: i64 = 0; i < 9; i += 1) { g_u64[i] = (0 as u64); }
+    if (rw_g_u64(0) != 0) { return 58; }
+    if (rw_g_u64(4) != 0) { return 59; }
+    if (rw_g_u64(8) != 0) { return 60; }
+    if (rw_s_u64(g_u64[..], 0) != 0) { return 61; }
+    if (rw_s_u64(g_u64[..], 3) != 0) { return 62; }
+    if (rw_s_u64(g_u64[..], 8) != 0) { return 63; }
+    let loc_u64: u64[9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    if (rw_s_u64(loc_u64[..], 5) != 0) { return 64; }
+    return 42;
+}

@@ -330,6 +330,8 @@ struct CodeGenCtx {
                                       // extends, is not normalised again, and a frame home of a narrow int is loaded at its width
         bool divc = false;            // a divide or modulo by a constant above 0 needs neither the zero nor the -1 check (they cannot fire): a shift, a mask or a
                                       // multiply by the reciprocal for signed values (ARM64)
+        bool intidx = false;          // the load or store of a whole-number element right after its IndexAddr (global array, slice or computed base) is one
+                                      // access with a scaled register index (ARM64), as `index` does for floats of a global array
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
     } audio;

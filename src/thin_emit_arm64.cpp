@@ -2646,7 +2646,7 @@ struct EmitCtx {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
-        if (ctx.audio.cmp_branch || ctx.audio.index) compute_use_counts();
+        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx) compute_use_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
         for (size_t i = 0; i < thf.blocks.size(); ++i)
@@ -2750,7 +2750,7 @@ struct EmitCtx {
                     break;
                 }
                 // audio.index: IndexAddr + the load/store through it
-                if (ctx.audio.index && ii + 1 < n_ins && in.op == ThinOp::IndexAddr &&
+                if ((ctx.audio.index || ctx.audio.intidx) && ii + 1 < n_ins && in.op == ThinOp::IndexAddr &&
                     emit_fused_index_access(in, blk.instrs[ii + 1])) {
                     ++ii;
                     continue;
@@ -2904,7 +2904,86 @@ struct EmitCtx {
     // audio.index: `IndexAddr` of a global fixed array followed by the one instruction that uses the address: an f64/f32 load
     // or store (ldr/str with a scaled register index). The address VReg has no other reader. Returns false (nothing
     // emitted) when the pair is not of that shape.
+    // audio.intidx: the same fusion for the whole-number and bool elements of a global array, of a slice, or at a computed
+    // address: [base, index, lsl #log2(width)] in one load or store. The bounds check is its own instruction before the
+    // IndexAddr and stays. Only the access is fused; an array in the frame is left to the general path.
+    static void indexed_access(Arm64Emitter& e, bool load, XReg t, XReg base, XReg idx, int width, bool sg) {
+        const uint32_t sz = width == 1 ? 0u : width == 2 ? 1u : width == 4 ? 2u : 3u;
+        const uint32_t opc = !load ? 0u : (sg && width < 8 ? 2u : 1u);
+        e.insn((sz << 30) | 0x38206800u | (opc << 22) | (uint32_t(idx) << 16) | (width > 1 ? 0x1000u : 0u) | (uint32_t(base) << 5) | uint32_t(t));
+    }
+    // one access at [base + off], off a multiple of the width and in the scaled range; false when it does not fit
+    static bool scaled_access(Arm64Emitter& e, bool load, XReg t, XReg base, int64_t off, int width, bool sg) {
+        const uint32_t sz = width == 1 ? 0u : width == 2 ? 1u : width == 4 ? 2u : 3u;
+        if (off < 0 || (off % width) != 0 || off / width > 0xFFF) return false;
+        const uint32_t opc = !load ? 0u : (sg && width < 8 ? 2u : 1u);
+        e.insn((sz << 30) | 0x39000000u | (opc << 22) | (uint32_t(off / width) << 10) | (uint32_t(base) << 5) | uint32_t(t));
+        return true;
+    }
+    bool emit_fused_int_access(const ThinInstr& ia, const ThinInstr& use) {
+        if (ia.dst == 0 || use_count(ia.dst) != 1 || private_home_for(ia.dst) != 0) return false;
+        const bool is_load = use.op == ThinOp::LoadFrame && use.src1 == ia.dst && use.src2 != ia.dst && use.meta.field_off == 0;
+        const bool is_store = use.op == ThinOp::StoreAddr && use.src2 == ia.dst && use.src1 != ia.dst && use.meta.frame_off == 0;
+        if (!is_load && !is_store) return false;
+        const Type* ty = use.meta.type ? use.meta.type : (is_store ? vreg_type(use.src1) : nullptr);
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle ||
+            !(ty->is_int() || ty->prim == Prim::Bool)) return false;
+        const int w = ia.meta.width;
+        if ((w != 1 && w != 2 && w != 4 && w != 8) || use.meta.width != w) return false;
+        const bool global = ia.src1 == 0 && ia.meta.base_kind == AbsFixup::GlobalsBase;
+        const bool slice = ia.src1 != 0 && vreg_is_slice(ia.src1);
+        if (!global && ia.src1 == 0) return false;               // an array in the frame: the general path
+        if (ra && ra->enabled) return false;
+        const bool sg = ty->is_int() && !ty->is_uint();
+        x9_def_this_instr = false;
+        v0_def_this_instr = false;
+        // index into x12 (the first thing read, as in the general path)
+        if (ia.src2 != 0) {
+            if (ctx.audio.forward && ia.src2 == x9_vreg) {
+                normalize_x9(vreg_type(ia.src2));
+                e.mov_reg(XReg::x12, XReg::x9);
+            } else {
+                load_int_vreg_into(XReg::x12, ia.src2);
+            }
+        }
+        if (is_store) { load_int_vreg(use.src1); normalize_x9(ty); }       // x9 = value
+        // base into x11, and a constant index folded into the displacement
+        XReg b = XReg::x11;
+        int64_t off = 0;
+        if (global) {
+            e.ldr_literal_ptr(XReg::x11, AbsFixup::GlobalsBase);
+            off = int64_t(int32_t(ia.meta.addend));
+        } else if (slice) {
+            load_pair_word_into(XReg::x11, ia.src1, "slice base");
+        } else {
+            load_int_vreg_into(XReg::x11, ia.src1);
+        }
+        if (ia.src2 == 0) off += ia.imm.i * w;
+        else if (off != 0) {                                    // a variable index and an addend: fold the addend into the base
+            if (off > 0 && off <= 0xFFF) e.add_reg_imm(XReg::x11, XReg::x11, uint32_t(off));
+            else { e.mov_reg_imm64(XReg::x10, off); e.add_reg(XReg::x11, XReg::x11, XReg::x10); }
+            off = 0;
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        if (ia.src2 != 0) {
+            indexed_access(e, is_load, XReg::x9, b, XReg::x12, w, sg);
+        } else if (!scaled_access(e, is_load, XReg::x9, b, off, w, sg)) {
+            e.mov_reg_imm64(XReg::x12, off);
+            e.add_reg(XReg::x12, b, XReg::x12);
+            scaled_access(e, is_load, XReg::x9, XReg::x12, 0, w, sg);
+        }
+        if (is_load) {
+            if (ctx.audio.norm) if (const uint32_t k = norm_key(ty)) if (int((k & 255u) / 8) == w && ((k & 256u) != 0) == sg) x9_is_normal(k);
+            normalize_x9(ty);
+            record_dst_x9(use.dst, ty);
+            pin_int_dst(use.dst, use.meta, ty);
+        }
+        if (!x9_def_this_instr) x9_vreg = 0;
+        return true;
+    }
     bool emit_fused_index_access(const ThinInstr& ia, const ThinInstr& use) {
+        if (ctx.audio.intidx && emit_fused_int_access(ia, use)) return true;
+        if (!ctx.audio.index) return false;
         if (ia.src1 != 0 || ia.src2 == 0 || ia.meta.base_kind != AbsFixup::GlobalsBase || ia.dst == 0) return false;
         if (use_count(ia.dst) != 1) return false;
         const bool is_load = use.op == ThinOp::LoadFrame && use.src1 == ia.dst && use.src2 != ia.dst &&

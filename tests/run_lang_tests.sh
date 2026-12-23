@@ -277,7 +277,7 @@ run_import_cli() {
 
 # Executable language regressions use main's exit code as their assertion.
 for spec in "runtime_audit_semantics.ember:77" "runtime_cast_regressions.ember:42" \
-            "runtime_division_forms.ember:78" "runtime_divconst_exact.ember:42" "runtime_integer_boundaries.ember:79" "runtime_language_features.ember:93" \
+            "runtime_division_forms.ember:78" "runtime_divconst_exact.ember:42" "runtime_intidx_exact.ember:42" "runtime_integer_boundaries.ember:79" "runtime_language_features.ember:93" \
             "runtime_global_string_init.ember:42" \
             "runtime_string_encryption.ember:42" \
             "runtime_string_encryption_long.ember:42" \
