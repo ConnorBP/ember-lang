@@ -1047,6 +1047,22 @@ struct ThinLowerer {
         if (is_by_value_aggregate(ex.ty)) n = cost_add(n, aggregate_copy_cost(ex.ty, ctx.structs));
         return n;
     }
+    // GA-PERF-07: the base of an index, a field access or a view is only
+    // addressed, not copied, when it is a place (a chain of Ident, DerefExpr,
+    // FieldExpr and IndexExpr), so it is charged for its own nodes alone. A
+    // base that is a call, a ternary, a literal or a cast is materialised into
+    // a temp and is still charged as a copy. An Ident that names a lambda
+    // capture is copied out of the environment at each use: also a copy.
+    // codegen.cpp CG::base_cost is the mirror; keep the two identical.
+    bool is_place_base(const Expr& b) const {
+        if (auto* id = dynamic_cast<const Ident*>(&b))
+            return !(compiling_lambda && lambda_captures.count(id->name));
+        return dynamic_cast<const DerefExpr*>(&b) || dynamic_cast<const FieldExpr*>(&b) ||
+               dynamic_cast<const IndexExpr*>(&b);
+    }
+    int64_t base_cost(const Expr& b) {
+        return is_place_base(b) ? expr_cost_node(b) : expr_cost(b);
+    }
     int64_t expr_cost_node(const Expr& ex) {
         safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::expr_cost");
         if (dynamic_cast<const IntLit*>(&ex))     return 1;
@@ -1075,9 +1091,9 @@ struct ThinLowerer {
             if (a->target) n = cost_add(n, expr_cost(*a->target));
             return n;
         }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, expr_cost(*ix->base)), expr_cost(*ix->index));
-        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, expr_cost(*fx->base));
-        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) return cost_add(cost_add(1, base_cost(*ix->base)), expr_cost(*ix->index));
+        if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) return cost_add(1, base_cost(*fx->base));
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex))   return cost_add(cost_add(cost_add(1, base_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
         if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
             int64_t n = 1;
             for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));

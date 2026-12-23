@@ -1,11 +1,11 @@
 # Written by console_headless_test --write-vox-golden. The bench cart's frame hash (ec_stat 3), world hash (ec_stat 17) and units (ec_stat 1) at the end of each tick. Do not hand-edit.
-vox_bench tick=17 fb=29a52533 world=181643bf units=168144
-vox_bench tick=40 fb=359d7061 world=181643bf units=64493
-vox_bench tick=90 fb=7a9d7116 world=181643bf units=122027
-vox_bench tick=140 fb=4a012d23 world=181643bf units=101689
-vox_bench tick=200 fb=3e44c9fb world=181643bf units=124763
-vox_bench tick=300 fb=46d259ce world=181643bf units=41997
-vox_bench tick=380 fb=462584f6 world=181643bf units=96209
-vox_bench tick=430 fb=08bf1c06 world=181643bf units=133578
-vox_bench tick=520 fb=4cfc0ed4 world=181643bf units=97137
-vox_bench tick=640 fb=45c23bbe world=181643bf units=128577
+vox_bench tick=17 fb=29a52533 world=181643bf units=167344
+vox_bench tick=40 fb=359d7061 world=181643bf units=63693
+vox_bench tick=90 fb=7a9d7116 world=181643bf units=121227
+vox_bench tick=140 fb=4a012d23 world=181643bf units=100889
+vox_bench tick=200 fb=3e44c9fb world=181643bf units=123963
+vox_bench tick=300 fb=46d259ce world=181643bf units=41197
+vox_bench tick=380 fb=462584f6 world=181643bf units=95409
+vox_bench tick=430 fb=08bf1c06 world=181643bf units=132778
+vox_bench tick=520 fb=4cfc0ed4 world=181643bf units=96337
+vox_bench tick=640 fb=45c23bbe world=181643bf units=127777

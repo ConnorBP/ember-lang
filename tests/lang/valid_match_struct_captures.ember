@@ -1,3 +1,4 @@
+// flags: --debug
 // Struct-pattern captures of every scalar kind, with and without a guard.
 // Each capture must read back exactly, on every backend (the WebAssembly
 // emitter used to refuse the cart: a scalar capture was moved with CopyBytes).

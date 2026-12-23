@@ -1,0 +1,14 @@
+// Metering twin of valid_meter_index_big_global: a loop that really copies a
+// 64 KB struct (a whole-value assignment) every iteration is still charged
+// the copy and must TRAP with BudgetExceeded (exit 70).
+struct Big { a: u8[65536]; }
+global ga: Big;
+global gb: Big;
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 40000) {
+        gb = ga;
+        i = i + 1;
+    }
+    return gb.a[0] as i64;
+}

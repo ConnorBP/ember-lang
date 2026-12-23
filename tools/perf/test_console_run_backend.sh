@@ -40,6 +40,15 @@ ds="$(env -u EMBER_CONSOLE_BACKEND "${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"}" "$BIN
 is="$(EMBER_CONSOLE_BACKEND=interp run "$HELLO" --ticks 50 --quiet 2>/dev/null)"
 [ "$ds" = "$is" ] && ok "default (auto) and interpreter stdout are equal" || bad "default and interpreter stdout differ"
 
+# metering (GA-PERF-07): indexing and viewing a big global array is charged for the access, and the interpreter and the JIT count
+# the same units for it (max_units of the last line)
+MU="$REPO/console/tests/fixtures/meter_units.ember"
+ui="$(run "$MU" --ticks 5 --quiet --backend interp 2>/dev/null | grep -o 'max_units=[0-9]*')"
+uj="$(run "$MU" --ticks 5 --quiet --backend jit 2>/dev/null | grep -o 'max_units=[0-9]*')"
+[ -n "$ui" ] && [ "$ui" = "$uj" ] && ok "the same units on the interpreter and the JIT ($ui)" || bad "units differ: interp '$ui' jit '$uj'"
+n="${ui#max_units=}"
+[ -n "$n" ] && [ "$n" -lt 20000 ] && ok "256 indexes and views of a 4 KB array cost $n units (under 20000, not 2 x 256 x 512)" || bad "indexing a 4 KB array cost '$n' units"
+
 # the stack rule: 32 KiB frames at depth 256 do not fit 1 MiB (or 8 MiB): the cart falls back and traps like the interpreter
 ref="$(run "$BIG" --ticks 2 --backend interp 2>/dev/null | grep '^TRAP')"
 sh -c 'ulimit -s 1024 2>/dev/null; exec "$@"' sh ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" "$BIG" --ticks 2 --backend auto > "${TMPDIR:-/tmp}/crb.$$.out" 2> "${TMPDIR:-/tmp}/crb.$$.err"; rc=$?
