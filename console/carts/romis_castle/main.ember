@@ -32,6 +32,11 @@ import "hub_tiles.ember";
 // the layered style: zone banks, character tables, the layered draw
 import "hub_style.ember";
 import "hub_style_art.ember";
+import "hub_look.ember";
+import "hub_look_lib.ember";
+import "hub_look_halls.ember";
+import "hub_look_halls2.ember";
+import "hub_look_cw.ember";
 import "hub_art_foes.ember";
 import "hub_rooms.ember";
 import "hub_rooms_a.ember";

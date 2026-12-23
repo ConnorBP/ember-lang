@@ -39,7 +39,7 @@ const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 330000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
+const CHECKPOINT_BYTES = 345000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-23: 330,000 became 345,000 for the look pass, which added 26 KB of art: seven decor banks, three mid walls, the Cobwarden's two steps; the bundle is about 336 KB, the 450 KB fuzz ceiling is unchanged) (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 // the neighbours of each room (HUB_EXITS: room * 4 + d), to tell an edge flip from a hub entry in the room-change logs
 const FLIP_EXITS = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);

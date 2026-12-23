@@ -173,38 +173,9 @@ fn hub_cw_draw() {
     let f: i64 = g_cw_f;
     let st: i64 = g_cw_st;
     let mut y: i64 = 16 + CW_TOP;
-    let bob: i64 = st == 0 ? (g_hub_anim / 12) % 2 : 0;
     if (st == 5) { y += g_cw_t / 4; }
-    let flash: bool = st == 4 && (g_cw_t / 3) % 2 == 0;
-    color(3);
-    rect(x + 4, y + 24, 8, 8);
-    rect(x + 20, y + 24, 8, 8);
-    color(flash ? 7 : 4);
-    rect(x + 2, y + 6 + bob, 28, 20);
-    color(flash ? 7 : 5);
-    rect(x + 2, y + 6 + bob, 28, 2);
-    rect(x + 6, y + 12 + bob, 4, 1);
-    rect(x + 20, y + 16 + bob, 6, 1);
-    color(flash ? 7 : 5);
-    rect(f == 0 ? x + 16 : x + 4, y + bob, 12, 10);
-    color(st == 1 && (g_cw_t / 4) % 2 == 0 ? 14 : 10);
-    rect(f == 0 ? x + 25 : x + 5, y + 3 + bob, 2, 2);
-    rect(f == 0 ? x + 20 : x + 10, y + 3 + bob, 2, 2);
-    color(3);
-    let ax: i64 = f == 0 ? x + 26 : x - 2;
-    if (st == 1 && g_cw_k == 1) { color(6); rect(x - 2, y - 12, 6, 20); rect(x + 28, y - 12, 6, 20); color(14); rect(x - 1, y - 14, 4, 2); rect(x + 29, y - 14, 4, 2); }
-    else if (st == 1) { rect(ax, y - 10, 6, 18); }
-    else if (st == 2) { rect(f == 0 ? x + 28 : x - 4, y + 20, 8, 12); }
-    else { rect(ax, y + 12, 6, 16); }
-    let lx: i64 = f == 0 ? x - 3 : x + 29;
-    color(st == 3 ? 12 : 4);
-    rect(lx, y + 10, 6, 14);
-    if (st == 3) {
-        color((g_hub_anim / 4) % 2 == 0 ? 13 : 14);
-        rect(lx + 1, y + 12, 4, 10);
-    }
-    color(6);
-    pset(x + 3, y + 8, 6); pset(x + 28, y + 11, 6); pset(x + 14, y + 22, 6);
+    hub_cw_body(x, y, f, st);
+    hub_cw_limbs(x, y, f, st);
     hub_cw_draw_rubble();
     for (let mut k: i64 = 0; k < 2; k += 1) {
         if (g_cw_wd[k] != 0) {
@@ -214,6 +185,34 @@ fn hub_cw_draw() {
     }
 }
 
+
+// the creature: a cobwebbed stone spider, 32 x 32 (sprites 30 and 31 are its two steps; it faces west, drawn flipped to face east); a hit flashes it white, the eyes burn red and white in the tell
+fn hub_cw_body(x: i64, y: i64, f: i64, st: i64) {
+    if (st == 4 && (g_cw_t / 3) % 2 == 0) { pal(3, 7); pal(4, 7); pal(5, 7); pal(6, 7); }
+    spr(30 + (st == 0 ? (g_hub_anim / 12) % 2 : 0), x, y, f == 0 ? 1 : 0);
+    palreset();
+    color(st == 1 && (g_cw_t / 4) % 2 == 0 ? 14 : 10);
+    rect(f == 0 ? x + 26 : x + 4, y + 11, 2, 2);
+    rect(f == 0 ? x + 21 : x + 9, y + 11, 2, 2);
+}
+
+// the raised legs of the tell and the slam, and the lantern on its back (bare for a hit from behind)
+fn hub_cw_limbs(x: i64, y: i64, f: i64, st: i64) {
+    let ax: i64 = f == 0 ? x + 26 : x - 2;
+    if (st == 1 && g_cw_k == 1) { color(5); rect(x - 2, y - 12, 6, 20); rect(x + 28, y - 12, 6, 20); color(14); rect(x - 1, y - 14, 4, 2); rect(x + 29, y - 14, 4, 2); }
+    else if (st == 1) { color(4); rect(ax, y - 10, 6, 18); color(5); rect(ax, y - 10, 1, 18); }
+    else if (st == 2) { color(4); rect(f == 0 ? x + 28 : x - 4, y + 20, 8, 12); }
+    let lx: i64 = f == 0 ? x - 3 : x + 29;
+    color(st == 3 ? 12 : 4);
+    rect(lx, y + 10, 6, 14);
+    if (st == 3) {
+        color((g_hub_anim / 4) % 2 == 0 ? 13 : 14);
+        rect(lx + 1, y + 12, 4, 10);
+    } else {
+        color(2);
+        rect(lx + 1, y + 12, 4, 10);
+    }
+}
 
 // the rubble: while it is marked, a flashing triangle on the floor and a dust trail down from the ceiling; then the rocks
 fn hub_cw_draw_rubble() {

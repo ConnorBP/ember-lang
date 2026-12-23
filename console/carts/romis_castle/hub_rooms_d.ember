@@ -40,7 +40,7 @@ fn hub_room_r3() {
 // R2 Spire Stair: a spire fills the middle and the way over it is the stair: planks up the west face (rows 12, 9), the summit (row 6), planks down the east face (rows 9, 12). Lantern 4 stands under the east planks (column 15). Above the summit a bell turret (planks, row 4) holds a Hush veil (columns 11-12): a dash through it reaches the mote.
 fn hub_room_r2() {
     hub_load(r"""#*......#########.*#
-#..2....#...vv..#..#
+#2......#...vv..#..#
 #.......#...vv..#6.#
 #...3...#...vv..#..#
 #.......------===..#
@@ -88,8 +88,8 @@ fn hub_room_d2() {
 ==..................
 ##..................
 ##................==
-##--..............##
-##....1......1....##
+##--............6.##
+##5...1......1....##
 ##................##
 ##..--............##
 ..................##
@@ -294,11 +294,7 @@ fn hd_draw_sockets() {
         let sx: i64 = HD_SOCK_X[i];
         let sy: i64 = 16 + HD_SOCK_Y[i];
         let p: i64 = g_hd_sp[i];
-        color(STEEL);
-        rect(sx - 1, sy - 7, 3, 2);
-        rect(sx - 4, sy - 5, 8, 9);
-        color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
-        rect(sx - 3, sy - 4, 6, 7);
+        hd_draw_lamp(sx, sy, p);
         if (g_hd_st == 1) {
             // the 16x16 zone as a pulsing frame: a target to hover in
             color(p > 0 ? SPARK : ((g_hd_t >> 3) & 1) == 0 ? GLOW : FLAME);
@@ -307,6 +303,22 @@ fn hd_draw_sockets() {
             rect(sx - 6, sy + 6, p * 12 / SOCK_T, 1);
         }
     }
+}
+
+// a hover socket is a hanging lamp: a chain, a cap, an iron cage and a glass that is dark, pale while the bell is awake, and warm as Romi hovers in it
+fn hd_draw_lamp(sx: i64, sy: i64, p: i64) {
+    color(STEEL);
+    rect(sx, sy - 16, 1, 10);
+    rect(sx - 2, sy - 7, 5, 2);
+    rect(sx - 4, sy - 5, 8, 9);
+    color(DUSK);
+    rect(sx - 3, sy + 4, 6, 1);
+    color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
+    rect(sx - 3, sy - 4, 6, 7);
+    color(p > 0 ? GLOW : g_hd_st == 1 ? MIST : STEEL);
+    rect(sx - 3, sy - 4, 1, 7);
+    color(STEEL);
+    rect(sx - 4, sy + 2, 8, 2);
 }
 
 fn hd_draw_ring(i: i64) {
