@@ -2102,6 +2102,23 @@ x86) remain documented above rather than queued here.
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
    See "Global Scoreboards for Every Game".
 
+8. **Status 2026-12-23 (branch feat/steamworks-overhaul).** Built on the pressure simulation: 21 chambers in three acts
+   (chamber 6 of the plan was dropped, chambers 1 and 2 are breathers). The plan is `docs/planning/plan_STEAMWORKS_OVERHAUL.md`.
+   - Rules changed by the challenge review: a clay placement is one lump that costs 4 whatever its size; a chamber can set its own
+     hold time (`hold(n)`); chambers 15 (hold 90), 18 (copper kettle) and 19 were tightened; savery heats harder.
+   - The player sees the physics: brass pressure gauges on closed spaces, a lift line where the pressure would stand the water, signs for
+     BURST, SPILLED and STEAM LOST, a info bar with HOLDS or BEARS for the plug under the cursor, a HINT in the pause menu, par moves and
+     time, marks up to 1000, stars 1 to 3, undo (SELECT tap) and instant restart (SELECT hold), and a blinking STUCK note after 2 s idle.
+   - The Steamworks board is `main` = the sum of the best marks of all chambers (tag in save slots 58..63, shared overlay v3, the cart's
+     own palette). Old 30-chamber saves are converted in place (their stars shown as OLD STARS, act 2 or 3 opened, one note).
+   - Tests: `console/tests/steamworks_test.cjs` (cart equals reference; every solution wins, every try loses; human-hands runs; dull players:
+     open everything, dig everything, plug everything, wait, known exploits, random players; console ABI with real masks and saves),
+     `console/tests/steamworks_bots/` (`chamber.cjs`, `dull.cjs`, `sweep.cjs`, `diff.cjs`, `pics.cjs`), pins in `steamworks_pins.json`.
+   - Open design problems, kept as `open` marks in the reference and printed as OPEN by the test: chamber 9 (skim) and chamber 10 (one_bang)
+     are still solved by too many dull plans; chamber 11 (water_lock) is guessed by about one random player in five; chamber 17 (savery) still
+     has a fast order that wins. The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
+     near). Missing: the whistle and rumble sounds, the quiet-frame render skip, the handheld run of the final build.
+
 ## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
 
 The user asked for a new game called "Romi's Castle" and, when asked which styles the library lacks, chose
