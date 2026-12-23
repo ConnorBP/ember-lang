@@ -12,9 +12,9 @@
 # (--branch=master is production; any other name is a preview at <name>.ember-lang.pages.dev).
 #
 # Steps, all of which must pass:
-#   1. tools/check_console_web.sh, the gate CI runs: static checks on the page files, then the node ABI test on
-#      both committed modules against console/tests/golden.txt, plus the stale-embed and build-input stamp
-#      checks, without the Docs Insert fuzz (ci.yml runs it). No Emscripten is needed: the generated modules are committed.
+#   1. tools/check_console_web.sh with CONSOLE_WEB_DEPLOY_CHECK: static checks on the page files, the node ABI test on
+#      both committed modules against console/tests/golden.txt, the stale-embed and build-input stamp checks and the
+#      quick page tests. The long tests are ci.yml's. No Emscripten is needed: the generated modules are committed.
 #   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked, and
 #      its script and stylesheet URLs stamped with ?v=<content hash>. The staged site is a Progressive Web App (manifest,
 #      icons, sw.js with the hash as its version: tools/pwa/); web/console/ itself never registers a worker.
@@ -32,8 +32,8 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-_site}
 
-# the Docs Insert fuzz takes longer than a Pages build may; the console-docs-insert-fuzz job in ci.yml gates every push and pull request
-CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1 bash "$root/tools/check_console_web.sh" "$root"
+# a Pages build may take 20 minutes; playing every game to its ending takes longer and is ci.yml's work, for every push and pull request
+CONSOLE_WEB_DEPLOY_CHECK=1 bash "$root/tools/check_console_web.sh" "$root"
 bash "$root/tools/stage_console_site.sh" "$root" "$out"
 if [ -d "$root/market/carts" ]; then
   node "$root/tools/market/build_index.cjs" --carts-dir "$root/market/carts" --out "$out/api/v1"
