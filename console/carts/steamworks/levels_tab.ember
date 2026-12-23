@@ -21,8 +21,6 @@ fn level_load(idx: i64) {
     else if (g_lv == 16) { build_lv17(); }
     else if (g_lv == 17) { build_lv18(); }
     else if (g_lv == 18) { build_lv19(); }
-    else if (g_lv == 19) { build_lv20(); }
-    else if (g_lv == 20) { build_lv21(); }
     g_toast_kind = 0;
     g_toast_t = 90;
 }
@@ -37,18 +35,16 @@ fn draw_level_title(lv: i64) {
     else if (lv == 6) { text("7: TOP UP FIRST"); }
     else if (lv == 7) { text("8: WHISTLE STOP"); }
     else if (lv == 8) { text("9: SKIM THE OIL"); }
-    else if (lv == 9) { text("10: ONE BANG"); }
-    else if (lv == 10) { text("11: WATER LOCK"); }
-    else if (lv == 11) { text("12: STONE SEAL"); }
-    else if (lv == 12) { text("13: WHEEL FIRST"); }
-    else if (lv == 13) { text("14: WHAT GOES UP"); }
-    else if (lv == 14) { text("15: THE STILL"); }
-    else if (lv == 15) { text("16: THE LONG STRAW"); }
-    else if (lv == 16) { text("17: PULL, THEN PUSH"); }
-    else if (lv == 17) { text("18: ONE FIRE"); }
-    else if (lv == 18) { text("19: COLD FORGE"); }
-    else if (lv == 19) { text("20: LONG FUSE"); }
-    else if (lv == 20) { text("21: THE GREAT ENGINE"); }
+    else if (lv == 9) { text("10: STONE SEAL"); }
+    else if (lv == 10) { text("11: WHEEL FIRST"); }
+    else if (lv == 11) { text("12: WHAT GOES UP"); }
+    else if (lv == 12) { text("13: THE STILL"); }
+    else if (lv == 13) { text("14: THE LONG STRAW"); }
+    else if (lv == 14) { text("15: PULL, THEN PUSH"); }
+    else if (lv == 15) { text("16: ONE FIRE"); }
+    else if (lv == 16) { text("17: COLD FORGE"); }
+    else if (lv == 17) { text("18: LONG FUSE"); }
+    else if (lv == 18) { text("19: THE GREAT ENGINE"); }
 }
 
 fn draw_level_hint(lv: i64) {
@@ -63,16 +59,14 @@ fn draw_level_hint(lv: i64) {
     else if (lv == 8) { text(""); }
     else if (lv == 9) { text(""); }
     else if (lv == 10) { text(""); }
-    else if (lv == 11) { text(""); }
+    else if (lv == 11) { text("THE COLD SIDE"); }
     else if (lv == 12) { text(""); }
-    else if (lv == 13) { text("THE COLD SIDE"); }
+    else if (lv == 13) { text(""); }
     else if (lv == 14) { text(""); }
-    else if (lv == 15) { text(""); }
+    else if (lv == 15) { text("THE GREAT ENGINE"); }
     else if (lv == 16) { text(""); }
-    else if (lv == 17) { text("THE GREAT ENGINE"); }
+    else if (lv == 17) { text(""); }
     else if (lv == 18) { text(""); }
-    else if (lv == 19) { text(""); }
-    else if (lv == 20) { text(""); }
 }
 
 fn lv_par_moves(lv: i64) -> i64 {
@@ -86,17 +80,15 @@ fn lv_par_moves(lv: i64) -> i64 {
     else if (lv == 7) { return 4; }
     else if (lv == 8) { return 3; }
     else if (lv == 9) { return 3; }
-    else if (lv == 10) { return 2; }
-    else if (lv == 11) { return 3; }
-    else if (lv == 12) { return 3; }
-    else if (lv == 13) { return 2; }
-    else if (lv == 14) { return 4; }
+    else if (lv == 10) { return 3; }
+    else if (lv == 11) { return 2; }
+    else if (lv == 12) { return 4; }
+    else if (lv == 13) { return 3; }
+    else if (lv == 14) { return 3; }
     else if (lv == 15) { return 3; }
-    else if (lv == 16) { return 3; }
-    else if (lv == 17) { return 3; }
-    else if (lv == 18) { return 4; }
-    else if (lv == 19) { return 2; }
-    else if (lv == 20) { return 5; }
+    else if (lv == 16) { return 4; }
+    else if (lv == 17) { return 2; }
+    else if (lv == 18) { return 5; }
     return 0;
 }
 
@@ -110,18 +102,16 @@ fn lv_par_ticks(lv: i64) -> i64 {
     else if (lv == 6) { return 545; }
     else if (lv == 7) { return 695; }
     else if (lv == 8) { return 710; }
-    else if (lv == 9) { return 640; }
-    else if (lv == 10) { return 778; }
-    else if (lv == 11) { return 528; }
-    else if (lv == 12) { return 308; }
-    else if (lv == 13) { return 508; }
-    else if (lv == 14) { return 885; }
-    else if (lv == 15) { return 843; }
-    else if (lv == 16) { return 813; }
-    else if (lv == 17) { return 998; }
-    else if (lv == 18) { return 430; }
-    else if (lv == 19) { return 483; }
-    else if (lv == 20) { return 875; }
+    else if (lv == 9) { return 528; }
+    else if (lv == 10) { return 308; }
+    else if (lv == 11) { return 508; }
+    else if (lv == 12) { return 885; }
+    else if (lv == 13) { return 843; }
+    else if (lv == 14) { return 813; }
+    else if (lv == 15) { return 998; }
+    else if (lv == 16) { return 430; }
+    else if (lv == 17) { return 483; }
+    else if (lv == 18) { return 875; }
     return 0;
 }
 
@@ -138,15 +128,13 @@ fn lv_clean_lost(lv: i64) -> i64 {
     else if (lv == 9) { return 2; }
     else if (lv == 10) { return 2; }
     else if (lv == 11) { return 2; }
-    else if (lv == 12) { return 2; }
+    else if (lv == 12) { return 4; }
     else if (lv == 13) { return 2; }
-    else if (lv == 14) { return 4; }
+    else if (lv == 14) { return 43; }
     else if (lv == 15) { return 2; }
-    else if (lv == 16) { return 43; }
+    else if (lv == 16) { return 2; }
     else if (lv == 17) { return 2; }
-    else if (lv == 18) { return 2; }
-    else if (lv == 19) { return 2; }
-    else if (lv == 20) { return 44; }
+    else if (lv == 18) { return 44; }
     return 0;
 }
 
@@ -160,18 +148,16 @@ fn draw_level_hint1(lv: i64) {
     else if (lv == 6) { text("IS THERE ENOUGH WATER TO BOIL?"); }
     else if (lv == 7) { text("WHAT DOES THE GAUGE STOP AT?"); }
     else if (lv == 8) { text("THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?"); }
-    else if (lv == 9) { text("IS THAT ENOUGH OIL FOR THREE BRICKS?"); }
-    else if (lv == 10) { text("WHAT CAN THE BEND HOLD?"); }
-    else if (lv == 11) { text("WHAT ELSE CAN CLOSE A HOLE?"); }
-    else if (lv == 12) { text("HOW MUCH DOES EACH JOB NEED?"); }
-    else if (lv == 13) { text("WHAT HAPPENS WHEN THE FIRE IS OUT?"); }
-    else if (lv == 14) { text("WHERE DOES STEAM TURN TO WATER?"); }
-    else if (lv == 15) { text("WHAT ELSE IS IN THE ROOM BUT STEAM?"); }
-    else if (lv == 16) { text("HOW FAR UP CAN YOU SUCK WATER?"); }
-    else if (lv == 17) { text("THE LAVA CAN ONLY BE IN ONE PLACE"); }
-    else if (lv == 18) { text("WHAT MUST THE AIR LIFT?"); }
-    else if (lv == 19) { text("WHERE DOES THE FUSE END?"); }
-    else if (lv == 20) { text("WHEN IS THE OLD CLAY TOO THIN?"); }
+    else if (lv == 9) { text("WHAT ELSE CAN CLOSE A HOLE?"); }
+    else if (lv == 10) { text("HOW MUCH DOES EACH JOB NEED?"); }
+    else if (lv == 11) { text("WHAT HAPPENS WHEN THE FIRE IS OUT?"); }
+    else if (lv == 12) { text("WHERE DOES STEAM TURN TO WATER?"); }
+    else if (lv == 13) { text("WHAT ELSE IS IN THE ROOM BUT STEAM?"); }
+    else if (lv == 14) { text("HOW FAR UP CAN YOU SUCK WATER?"); }
+    else if (lv == 15) { text("THE LAVA CAN ONLY BE IN ONE PLACE"); }
+    else if (lv == 16) { text("WHAT MUST THE AIR LIFT?"); }
+    else if (lv == 17) { text("WHERE DOES THE FUSE END?"); }
+    else if (lv == 18) { text("WHEN IS THE OLD CLAY TOO THIN?"); }
 }
 
 fn draw_level_hint2(lv: i64) {
@@ -184,18 +170,16 @@ fn draw_level_hint2(lv: i64) {
     else if (lv == 6) { text("THE FEED PIPE IS ALSO A WAY OUT"); }
     else if (lv == 7) { text("THE WHEEL IS A HOLE FROM 8 UP"); }
     else if (lv == 8) { text("DIG FIRST. SHUT A ONCE THE CUP HAS ITS OIL"); }
-    else if (lv == 9) { text("A BANG NEEDS A CLOSED ROOM"); }
-    else if (lv == 10) { text("A COLUMN OF WATER IS A PLUG"); }
-    else if (lv == 11) { text("ONE SMALL TANK OF LAVA, TWO JOBS: WHICH FIRST?"); }
-    else if (lv == 12) { text("LAVA IS TWICE AS HEAVY"); }
-    else if (lv == 13) { text("COLD STEAM TAKES NO ROOM"); }
-    else if (lv == 14) { text("THE TANK SINKS. WHO RUNS DRY FIRST?"); }
-    else if (lv == 15) { text("STEAM CAN VANISH. AIR CANNOT."); }
-    else if (lv == 16) { text("COLD STEAM PULLS, HOT STEAM PUSHES"); }
-    else if (lv == 17) { text("A DRY KETTLE MAKES NO STEAM"); }
-    else if (lv == 18) { text("LAVA IS TWICE AS HEAVY AS WATER"); }
-    else if (lv == 19) { text("CLAY STOPS FIRE TOO"); }
-    else if (lv == 20) { text("THE WHEEL TAKES ALL ABOVE 8"); }
+    else if (lv == 9) { text("ONE SMALL TANK OF LAVA, TWO JOBS: WHICH FIRST?"); }
+    else if (lv == 10) { text("LAVA IS TWICE AS HEAVY"); }
+    else if (lv == 11) { text("COLD STEAM TAKES NO ROOM"); }
+    else if (lv == 12) { text("THE TANK SINKS. WHO RUNS DRY FIRST?"); }
+    else if (lv == 13) { text("STEAM CAN VANISH. AIR CANNOT."); }
+    else if (lv == 14) { text("COLD STEAM PULLS, HOT STEAM PUSHES"); }
+    else if (lv == 15) { text("A DRY KETTLE MAKES NO STEAM"); }
+    else if (lv == 16) { text("LAVA IS TWICE AS HEAVY AS WATER"); }
+    else if (lv == 17) { text("CLAY STOPS FIRE TOO"); }
+    else if (lv == 18) { text("THE WHEEL TAKES ALL ABOVE 8"); }
 }
 
 fn draw_level_goal(lv: i64) {
@@ -208,21 +192,19 @@ fn draw_level_goal(lv: i64) {
     else if (lv == 6) { text("GOAL WATER 16"); }
     else if (lv == 7) { text("GOAL WHEEL 30 + WATER 18"); }
     else if (lv == 8) { text("GOAL OIL 28, THEN PRESSURE 14"); }
-    else if (lv == 9) { text("GOAL WATER 20 + OIL 30"); }
-    else if (lv == 10) { text("GOAL WATER 31"); }
-    else if (lv == 11) { text("GOAL WATER 23"); }
-    else if (lv == 12) { text("GOAL WHEEL 40 + WATER 12 + LAVA 10"); }
-    else if (lv == 13) { text("GOAL WATER 18"); }
-    else if (lv == 14) { text("GOAL WATER 26"); }
-    else if (lv == 15) { text("GOAL WATER 40"); }
-    else if (lv == 16) { text("GOAL WATER 14"); }
-    else if (lv == 17) { text("GOAL WATER 22"); }
-    else if (lv == 18) { text("GOAL WATER 26"); }
-    else if (lv == 19) { text("GOAL WHEEL 24 + WATER 10 + OIL 45"); }
-    else if (lv == 20) { text("GOAL WHEEL 16 + WATER 11"); }
+    else if (lv == 9) { text("GOAL WATER 23"); }
+    else if (lv == 10) { text("GOAL WHEEL 40 + WATER 12 + LAVA 10"); }
+    else if (lv == 11) { text("GOAL WATER 18"); }
+    else if (lv == 12) { text("GOAL WATER 26"); }
+    else if (lv == 13) { text("GOAL WATER 40"); }
+    else if (lv == 14) { text("GOAL WATER 14"); }
+    else if (lv == 15) { text("GOAL WATER 22"); }
+    else if (lv == 16) { text("GOAL WATER 26"); }
+    else if (lv == 17) { text("GOAL WHEEL 24 + WATER 10 + OIL 45"); }
+    else if (lv == 18) { text("GOAL WHEEL 16 + WATER 11"); }
 }
 
 // 1 for a breather chamber (no decision expected)
 fn level_is_breather(lv: i64) -> bool {
-    return lv == 0 || lv == 1 || lv == 19;
+    return lv == 0 || lv == 1 || lv == 17;
 }

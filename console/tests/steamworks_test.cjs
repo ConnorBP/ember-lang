@@ -1,6 +1,6 @@
 'use strict';
 // steamworks_test.cjs <repo root> <module.js> [--full] [--levels 1,5,13]
-// STEAMWORKS (21 chambers). Prints "steamworks_test: PASS" when everything held.
+// STEAMWORKS (19 chambers). Prints "steamworks_test: PASS" when everything held.
 //   1. the same simulation: the cart and the reference (console/tests/steamworks_ref) agree step by step (diff.cjs, 13 scenes and every
 //      solution and every obvious try)
 //   2. every chamber, on the cart: the solution wins; every obvious try of the chamber loses; nothing moves before the first action
@@ -115,10 +115,16 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   s.clearSaves(); s.setSlot(0, 1398036273); s.setSlot(1, 12); for (let i = 2; i < 32; i++) s.setSlot(i, i < 22 ? 2 : 0);
   s.boot(src, true); st = s.ticks(3, 0);
   check(st.oldStars === 40 && st.unlocked === 7 && st.note === 1, 'old save: ' + st.oldStars + ' old stars kept, act 2 open (unlocked ' + st.unlocked + '), one-time note shown');
-  check(s.slot(0) === 1398036275 && s.slot(46) === 40 && s.slot(2) === 0, 'old save: converted in place (new magic, old stars in slot 46, new stars start at 0)');
+  check(s.slot(0) === 1398036276 && s.slot(46) === 40 && s.slot(2) === 0, 'old save: converted in place (new magic, old stars in slot 46, new stars start at 0)');
   s.press(BTN.A); st = s.tick(0); check(st.note === 0, 'the note goes away with A');
   s.clearSaves(); s.setSlot(0, 1398036273); s.setSlot(1, 25); for (let i = 2; i < 32; i++) s.setSlot(i, 1);
-  s.boot(src, true); st = s.ticks(3, 0); check(st.unlocked === 13, 'old save with chamber 25 open: act 3 open too (unlocked ' + st.unlocked + ')');
+  s.boot(src, true); st = s.ticks(3, 0); check(st.unlocked === 11, 'old save with chamber 25 open: act 3 open too (unlocked ' + st.unlocked + ')');
+  // the unreleased 21-chamber build: its stars follow their chambers (ONE BANG 10 and WATER LOCK 11 are parked, STONE SEAL 12 is 10 now)
+  s.clearSaves(); s.setSlot(0, 1398036275); s.setSlot(1, 16); s.setSlot(46, 7);
+  for (let j = 0; j < 21; j++) { s.setSlot(2 + j, j === 8 ? 1 : j === 9 ? 3 : j === 10 ? 2 : j === 11 ? 3 : j === 12 ? 1 : 0); s.setSlot(24 + j, 100 + j); }
+  s.boot(src, true); st = s.ticks(3, 0);
+  check(s.slot(0) === 1398036276 && s.slot(2 + 8) === 1 && s.slot(2 + 9) === 3 && s.slot(2 + 10) === 1 && s.slot(2 + 17) === 0 && s.slot(2 + 19) === 0 && s.slot(2 + 20) === 0, 'v21 save: stars follow their chambers (9:1 stone seal -> 10:3 -> wheel first 11:1 ...), no star left behind the end');
+  check(s.slot(24 + 9) === 111 && s.slot(24 + 17) === 119 && s.slot(24 + 19) === 0 && s.slot(24 + 20) === 0 && s.slot(46) === 7 && st.unlocked === 14, 'v21 save: marks follow too, old stars kept, open count shifted by the two parked chambers (unlocked ' + st.unlocked + ')');
   console.log('steamworks_test: ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   if (failures.length) { console.log('steamworks_test: FAIL (' + failures.length + ')'); process.exit(1); }
   console.log('steamworks_test: PASS');

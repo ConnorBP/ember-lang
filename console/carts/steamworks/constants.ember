@@ -80,7 +80,8 @@ const MAX_GATES: i64 = 6;
 const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const MAX_SPANS: i64 = 1024;
-const SAVE_MAGIC: i64 = 1398036275;
+const SAVE_MAGIC: i64 = 1398036276;
+const V21_MAGIC: i64 = 1398036275;      // the unreleased 21-chamber build
 const OLD_MAGIC: i64 = 1398036273;      // the 30-chamber game: its stars are kept as one number
 
 // ---- sprite slots ----

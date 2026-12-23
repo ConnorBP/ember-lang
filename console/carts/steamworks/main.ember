@@ -63,14 +63,32 @@ fn first_unsolved() -> i64 {
 }
 
 // ---- Save persistence ----
-// 0 magic, 1 highest open chamber, 2..23 stars, 24..45 best marks, 46 stars of the old 30-chamber game, 47 flags, 58..63 board tag
+// 0 magic, 1 highest open chamber, 2..(1+NUM_LEVELS) stars, 24..(23+NUM_LEVELS) best marks, 46 stars of the old 30-chamber game, 47 flags, 58..63 board tag.
+// Layouts: SAVE_MAGIC = this game (19 chambers); V21_MAGIC = the unreleased 21-chamber build (converted: chambers ONE BANG and WATER LOCK left the game);
+// OLD_MAGIC = the released 30-chamber game (its stars are only added up).
 fn load_progress() {
     let st: i64[] = g_stars[..];
     let mk: i64[] = g_marks[..];
     for (let mut i: i64 = 0; i < 24; i += 1) { mk[i] = 0; }
     g_old_stars = 0;
     let magic: i64 = load(0);
-    if (magic == SAVE_MAGIC) {
+    if (magic == V21_MAGIC) {
+        // the 21-chamber build: old chamber j sits at j for j < 9 and at j - 2 after the two parked chambers (10 and 11); their stars go away
+        let mut u: i64 = iclamp(load(1), 1, 21);
+        if (u > 11) { u -= 2; } else if (u > 9) { u = 9; }
+        g_unlocked = iclamp(u, 1, NUM_LEVELS);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            let j: i64 = i < 9 ? i : i + 2;
+            st[i] = iclamp(load(2 + j), 0, 3);
+            mk[i] = iclamp(load(24 + j), 0, 1000);
+        }
+        g_old_stars = iclamp(load(46), 0, 90);
+        for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
+            if (st[i] > 0 && g_unlocked < i + 3) { g_unlocked = iclamp(i + 3, 1, NUM_LEVELS); }
+        }
+        for (let mut j: i64 = NUM_LEVELS; j < 21; j += 1) { save(2 + j, 0); save(24 + j, 0); }
+        save_progress();
+    } else if (magic == SAVE_MAGIC) {
         g_unlocked = iclamp(load(1), 1, NUM_LEVELS);
         for (let mut i: i64 = 0; i < NUM_LEVELS; i += 1) {
             st[i] = iclamp(load(2 + i), 0, 3);
@@ -91,7 +109,7 @@ fn load_progress() {
             g_old_stars = sum;
             let old_open: i64 = iclamp(load(1), 1, 30);
             if (old_open >= 11) { g_unlocked = 7; }
-            if (old_open >= 21) { g_unlocked = 13; }
+            if (old_open >= 21) { g_unlocked = 11; }
             g_note_t = 1;
             save_progress();
         }
@@ -297,7 +315,7 @@ fn tick_title() {
     if (g_note_t > 0) {
         draw_panel(10, 36, 140, 66, AMBER, STEEL);
         center_text("THE WORKS WERE REBUILT", 42, GLOW, VOID);
-        center_text("21 NEW CHAMBERS", 56, FROST, -1);
+        center_text("19 NEW CHAMBERS", 56, FROST, -1);
         color(FROST);
         cursor(22, 68);
         text("YOUR ");
