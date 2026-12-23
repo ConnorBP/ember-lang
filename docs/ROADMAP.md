@@ -2118,6 +2118,17 @@ x86) remain documented above rather than queued here.
      are still solved by too many dull plans; chamber 11 (water_lock) is guessed by about one random player in five; chamber 17 (savery) still
      has a fast order that wins. The 900k per-tick cap is missed on several chambers (worst 1.23M units with drawing; the 2M limit is not
      near). Missing: the whistle and rumble sounds, the quiet-frame render skip, the handheld run of the final build.
+   - Fix round 2026-12-23 (after a blind play-through of all 21 chambers; user wish: steam pressure pushing other fluids, which the
+     pressure simulation already does and chambers 4, 8, 9, 13, 16, 17, 19 teach). DONE: the goal meter works in every chamber (`gl_pct`
+     is set by `sim_goals_update`; percent bar with a letter for every goal, label under the basin, gold at 100, the wheel says `done` and
+     shows the pressure it needs, a ring at the right end of the bar fills over the 60-step hold; a test reads it through the console ABI).
+     Chamber 17 starts at rest (no copper that touches gas is cold at the start) and C is needed; chamber 12 has one small tank of lava, so
+     the fire must get its lava before the seal (B, then A); chamber 11 starts with a dry bend and a standpipe at its end (no SPILLED on the
+     winning line, B first and the dig later than about 2 s loses); chamber 9 has a spout valve A and a pressure goal (28 oil in the cup,
+     then shut A so the tank holds pressure 20). The idle test now compares the grid; a take back clears the old sign. Small: oil is drawn
+     as a brown body, the lab pause menu says NO HINT IN LAB, chamber 13 is called WHEEL FIRST.
+     NOT DONE: chamber 10 (one_bang): the dose is capped by communicating vessels and by the compression of the closed room, so any wait
+     wins and a timing window is only about 6 steps; two attempts (a high tank with a vent, a lock cup of fixed volume) did not work (see TODO).
 
 ## Romi's Castle: New Flagship Cart With Four Wings (user-requested 2026-12-19)
 
