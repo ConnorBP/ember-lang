@@ -144,9 +144,10 @@ int main(int argc, char** argv) {
       make_picture(kind, fb, 9 + int(rnd() % 6));
       if (use_plane) make_plane(plane, round / 2 % 3);
       const double calm = round % 5 == 4 ? 0.5 : 1.0;
+      const PresetDef E = effective_preset(P, round % 4 == 3 ? 1 : 0);   // the ladder's level 1 leaves the wide halo out (k2 = 0)
       const std::string what = std::string(P.name) + " round " + std::to_string(round) + (use_plane ? " plane" : "") + " level " + std::to_string(level);
-      check_picture(what, lut, P, P.k1 * calm, P.k2 * calm, fb, use_plane ? &plane : nullptr, level, true, diff_halo, max_halo, halo_bytes);
-      if (round % 10 == 0) check_picture(what + " (no light wanted)", lut, P, P.k1, P.k2, fb, use_plane ? &plane : nullptr, level, false, diff_halo, max_halo, halo_bytes);
+      check_picture(what, lut, P, E.k1 * calm, E.k2 * calm, fb, use_plane ? &plane : nullptr, level, true, diff_halo, max_halo, halo_bytes);
+      if (round % 10 == 0) check_picture(what + " (no light wanted)", lut, P, E.k1, E.k2, fb, use_plane ? &plane : nullptr, level, false, diff_halo, max_halo, halo_bytes);
     }
   }
   // all-clear and all-solid, and the table changing between two calls of the same object
