@@ -419,6 +419,29 @@ ember_add_extension(mat       extensions/mat/ext_mat.cpp)
 ember_add_extension(string   extensions/string/ext_string.cpp)
 ember_add_extension(array    extensions/array/ext_array.cpp)
 ember_add_extension(math     extensions/math/ext_math.cpp)
+# GA-POCKET-08: the transcendental math natives are musl's functions (thirdparty/musl_libm), compiled the same way on
+# every platform, so a cart gets the same bits from glibc, macOS, MinGW and the web modules. A prefix header is
+# force-included (system headers first, then every symbol renamed, no fused multiply-add paths); -ffp-contract=off on
+# every compiler (AArch64 compilers contract by default), never fast-math. The C language is enabled at the top (ed25519).
+set(EMBER_MUSL_LIBM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/musl_libm)
+set(EMBER_MUSL_LIBM_SRC)
+foreach(f sin cos tan asin acos atan atan2 exp log log2 log10 pow hypot sinf cosf tanf atanf atan2f expf logf powf
+          __sin __cos __tan __sindf __cosdf __tandf __rem_pio2 __rem_pio2f __rem_pio2_large
+          __math_divzero __math_divzerof __math_invalid __math_invalidf __math_oflow __math_oflowf
+          __math_uflow __math_uflowf __math_xflow __math_xflowf
+          exp_data log_data log2_data pow_data exp2f_data logf_data powf_data)
+    list(APPEND EMBER_MUSL_LIBM_SRC ${EMBER_MUSL_LIBM_DIR}/${f}.c)
+endforeach()
+add_library(ember_musl_libm STATIC ${EMBER_MUSL_LIBM_SRC})
+target_include_directories(ember_musl_libm PUBLIC ${EMBER_MUSL_LIBM_DIR})
+if(NOT MSVC)
+    target_compile_options(ember_musl_libm PRIVATE -ffp-contract=off -include ${EMBER_MUSL_LIBM_DIR}/ember_musl_prefix.h
+        -fno-fast-math -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-variable -Wno-parentheses
+        -Wno-sign-compare -Wno-missing-braces -Wno-implicit-fallthrough -Werror=implicit-function-declaration)
+else()
+    target_compile_options(ember_musl_libm PRIVATE /fp:precise /FI${EMBER_MUSL_LIBM_DIR}/ember_musl_prefix.h /w)
+endif()
+target_link_libraries(ember_ext_math PUBLIC ember_musl_libm)
 # lerp_f64/lerp_f32 are `a + (b - a) * t`: no backend fuses it, so the host build must not either (GCC on AArch64
 # contracts to fmadd by default). The conformance suite (tests/backend_conf) compares the results bit for bit.
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
@@ -524,7 +547,7 @@ option(EMBER_BUILD_VST3 "Build the Ember VST3 audio plugin wrapper" ON)
 set(EMBER_VST3_SDK_DIR "" CACHE PATH "Optional path to external Steinberg VST3 SDK")
 if(EMBER_BUILD_VST3)
     # Static libs linked into the .vst3 shared library module must be PIC on POSIX.
-    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
+    set_target_properties(ember_ed25519 ember_musl_libm ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
         PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(EMBER_VST3_SDK_DIR AND EXISTS "${EMBER_VST3_SDK_DIR}/CMakeLists.txt")
         set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)

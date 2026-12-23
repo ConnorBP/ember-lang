@@ -554,6 +554,23 @@ async function main() {
     check(got === want, 'float_parity: the 180 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
   }
 
+  // ---- libm parity pin (GA-POCKET-08): 21 transcendental natives, over 100,000 inputs each, the same 21 hashes as the native interpreter and JIT ----
+  {
+    const fixDir = path.join(repo, 'console', 'tests', 'fixtures');
+    const want = fs.readFileSync(path.join(fixDir, 'libm_parity.golden'), 'utf8');
+    const lr = load(fs.readFileSync(path.join(fixDir, 'libm_parity.ember'), 'utf8'), 1);
+    check(lr.rc === 0, 'libm_parity loads');
+    let got = '', bad = 0;
+    for (let t = 1; t <= 302; t++) {
+      if (M._ec_tick(0) !== 0) bad++;
+      const text = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+      for (const row of text.split('\n')) if (row.length) got += 't' + t + ' ' + row + '\n';
+      M._ec_log_clear();
+    }
+    check(bad === 0, 'libm_parity: 302 ticks run without a trap');
+    check(got === want, 'libm_parity: the 21 traced hashes equal libm_parity.golden (the native interpreter and JIT print the same)');
+  }
+
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----
   function homeRun(src, label, withChecks) {
     const res = { fnv: {}, ok: false, msPerTick: 0, peak: 0, words: [], entryUnits: 0, sumUnits: 0, audioTotal: 0 };
