@@ -3391,10 +3391,10 @@ struct Checker {
         std::vector<std::vector<size_t>> callees(n);
         for (size_t k = 0; k < n; ++k) {
             const BorrowRetainInfo& fi = infos[k];
-            prepass_ns = fi.f->ns; prepass_gns = gns_of(*fi.f);
+            prepass_ns = gns_of(*fi.f); prepass_gns = gns_of(*fi.f);
             for (const CallExpr* c : fi.scan.script_calls) {
-                if (call_body_is_opaque(*c, fi.f->ns)) continue;
-                auto it = script_sigs.find(resolve_script_call_key(*c, fi.f->ns));
+                if (call_body_is_opaque(*c, gns_of(*fi.f))) continue;
+                auto it = script_sigs.find(resolve_script_call_key(*c, gns_of(*fi.f)));
                 if (it == script_sigs.end()) continue;
                 auto o = sig_id.find(&it->second);
                 if (o != sig_id.end()) callees[k].push_back(owners[o->second].front());
@@ -3521,7 +3521,7 @@ struct Checker {
     // step (br_tick); the expression walks charge per node.
     void analyze_borrow_retain(BorrowRetainInfo& fi) {
         FuncDecl& f = *fi.f;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         ScriptSig& sig = *fi.sig;
         for (size_t i = 0; i < f.params.size(); ++i) {
             br_tick(br_name_units(f.params[i].name.size()));
@@ -3544,7 +3544,7 @@ struct Checker {
                     sig.retained_params.insert(i);
             }
             for (const CallExpr* c : fi.scan.script_calls) {
-                br_tick(br_name_units(br_call_name_bytes(*c, f.ns)));
+                br_tick(br_name_units(br_call_name_bytes(*c, gns_of(f))));
                 // RC44 (one hop out): a slice-holding param handed to a
                 // call whose body sema cannot resolve here - a call
                 // through a fn handle / lambda value (a local or param:
@@ -3554,7 +3554,7 @@ struct Checker {
                 // param is RETAINED and callers may not pass a stack-
                 // backed slice for it (`apply(f, a[..])` with
                 // `fn apply(f, s) { return f(s); }` and f storing s).
-                if (call_body_is_opaque(*c, f.ns)) {
+                if (call_body_is_opaque(*c, gns_of(f))) {
                     const ArityFacts* cands = nullptr;
                     const bool precise = opaque_call_facts(*c, fi.env, cands);
                     const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
@@ -3570,7 +3570,7 @@ struct Checker {
                 }
                 // Logs the callee as a dependency even when it has no facts
                 // yet (its facts growing later must requeue this fn).
-                const ScriptSig* callee_sig = prepass_find_sig(*c, f.ns);
+                const ScriptSig* callee_sig = prepass_find_sig(*c, gns_of(f));
                 if (!callee_sig) continue;
                 // RV-frontend-0: walk the callee's FACTS (ascending), not
                 // 0..arity, so the cost scales with what it borrows /
@@ -3617,7 +3617,7 @@ struct Checker {
             scan_body_for_escapes(f.body, wi.scan);
             wi.env = build_prepass_env(f, wi.scan);
             const PrepassGraph graph = build_prepass_graph(wi.scan, wi.env);
-            prepass_ns = f.ns; prepass_gns = gns_of(f);
+            prepass_ns = gns_of(f); prepass_gns = gns_of(f);
             wi.alias.resize(f.params.size());
             for (size_t i = 0; i < f.params.size(); ++i) {
                 if (!f.params[i].ty || !f.params[i].ty->is_slice) continue;
@@ -3632,7 +3632,7 @@ struct Checker {
             for (auto& wi : infos) {
                 FuncDecl& f = *wi.f;
                 ScriptSig& sig = *wi.sig;
-                prepass_ns = f.ns; prepass_gns = gns_of(f);
+                prepass_ns = gns_of(f); prepass_gns = gns_of(f);
                 for (size_t i = 0; i < f.params.size(); ++i) {
                     const auto& set = wi.alias[i];
                     if (set.empty()) continue;
@@ -3660,7 +3660,7 @@ struct Checker {
                         if (w) break;
                         br_tick();
                         const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                        const ScriptSig* callee = call_body_is_opaque(*c, f.ns) ? nullptr : prepass_find_sig(*c, f.ns);
+                        const ScriptSig* callee = call_body_is_opaque(*c, gns_of(f)) ? nullptr : prepass_find_sig(*c, gns_of(f));
                         for (size_t j = 0; j < nargs; ++j) {
                             br_tick();
                             const Expr* a = call_arg_for_param(*c, j);
@@ -3757,7 +3757,7 @@ struct Checker {
         scan_body_for_escapes(f.body, scan);
         PrepassEnv env = build_prepass_env(f, scan);
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_set<std::string> T;
         const PrepassGraph graph = build_prepass_graph(scan, env);
         run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
@@ -3817,7 +3817,7 @@ struct Checker {
         scan_body_for_escapes(f.body, scan);
         PrepassEnv env = build_prepass_env(f, scan);
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_map<std::string, int> decls;
         for (const auto& p : f.params) ++decls[p.name];
         for (const auto& n : scan.names) ++decls[n];   // lets, for-each vars, catch / match bindings
@@ -4491,6 +4491,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // runtime guard still validates a (forged) cross-module handle against
         // the target module's allowlist before dispatch (REDSHELL #6 lifted
         // cross-module), so forged out-of-range / unregistered handles trap.
+        // `&M::f` where no linked module is named M but the program has `namespace M { fn f }`:
+        // the ordinary handle of that function (a real linked module of that name keeps priority).
+        if (h->is_cross_module && !(module_exports && module_exports->count(h->module_alias)) &&
+            script_slots->count(h->module_alias + "::" + h->fn_name)) {
+            auto qid = std::make_unique<Ident>();
+            qid->loc = h->loc; qid->name = h->module_alias + "::" + h->fn_name;
+            h->operand = std::move(qid);
+            h->is_cross_module = false;
+        }
         if (h->is_cross_module) {
             if (!module_exports) {
                 sema_err("'&" + h->module_alias + "::" + h->fn_name +
@@ -4571,6 +4580,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = intern(type_void()); return e.ty;
         }
         auto sit = script_slots->find(id->name);
+        // `&f` inside namespace M gives M::f (top-level names keep priority, as for calls)
+        if (sit == script_slots->end() && !current_ns.empty() &&
+            id->name.find("::") == std::string::npos) {
+            auto qit = script_slots->find(current_ns + "::" + id->name);
+            if (qit != script_slots->end()) { id->name = current_ns + "::" + id->name; sit = qit; }
+        }
         if (sit == script_slots->end()) {
             sema_err("'" + id->name + "' is not a script function in this module "
                 "(cannot take a handle of a native or an unknown name)",
@@ -6931,7 +6946,7 @@ void Checker::check_func(FuncDecl& f) {
     frame_bytes_total = 0;
     frame_budget_reported = false;
     current_gns = gns_of(f);
-    current_ns = f.ns;  // Tier 1: track the current namespace for bare-call resolution
+    current_ns = gns_of(f);  // Tier 1: track the current namespace for bare-call resolution
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
     // F7 (loop/defer order): flow-insensitive taint seed for this body.
@@ -7872,7 +7887,7 @@ void Checker::upgrade_lambda_param_types() {
             std::unordered_set<std::string> lam_locals;  // this fn's lambda-valued names
             for (auto& p : fn.params)
                 if (p.ty && p.ty->is_lambda) lam_locals.insert(p.name);
-            prepass_ns = fn.ns; prepass_gns = gns_of(fn);
+            prepass_ns = gns_of(fn); prepass_gns = gns_of(fn);
             upgrade_lambda_params_block(fn.body, lam_locals);
         }
     } while (lambda_upgrade_changed);
@@ -8429,7 +8444,7 @@ bool Checker::eval_constexpr_fn(const FuncDecl& fn, const std::vector<int64_t>& 
     if (!ce_charge(err)) return false;   // F107: every call is charged
     ConstEvalCtx ctx;
     ctx.depth = depth;
-    ctx.ns = fn.ns;
+    ctx.ns = gns_of(fn);
     ce_fn_value_range(fn, ctx.lo, ctx.hi);
     ctx.scopes.emplace_back();
     // bind params (F6: an argument outside the fn's value range - e.g. 200
@@ -8501,7 +8516,7 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
         if (auto* c = dynamic_cast<const CastExpr*>(&e)) { narrow(c->to.get()); walk_e(*c->operand); return; }
         if (auto* a = dynamic_cast<const AssignExpr*>(&e)) { if (a->target) walk_e(*a->target); if (a->value) walk_e(*a->value); return; }
         if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
-            if (const FuncDecl* f = ce_find_fn(resolve_script_call_key(*c, fn.ns)))
+            if (const FuncDecl* f = ce_find_fn(resolve_script_call_key(*c, gns_of(fn))))
                 if (f->is_constexpr) narrow(f->ret.get());
             for (const auto& a : c->args) walk_e(*a);
             return;
@@ -9725,7 +9740,7 @@ SemaResult sema(Program& prog,
     }
     for (auto& f : prog.funcs) {
         if (!f.is_constexpr) continue;
-        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
+        c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();
@@ -9869,7 +9884,7 @@ SemaResult sema(Program& prog,
     // const-from-const global initializers finish folding.
     for (auto& f : prog.funcs) {
         if (f.is_constexpr) continue;
-        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
+        c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();

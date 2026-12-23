@@ -303,6 +303,10 @@ fn main() -> i64 {
 - Inside `namespace M`, a bare `P` or `E::B` names `M::P` / `M::E::B` first and falls back to a top-level type of
   that name. There is no syntax to reach a top-level type that a same-named type in the current namespace
   shadows: rename one of them.
+- Inside `namespace M`, a bare call `helper(x)` resolves a native first, then a top-level function, then `M::helper`.
+  A lambda written inside `M` follows the same rule, so it can call its sibling functions by their bare names.
+  `&f` inside `M` is the handle of `M::f` (a top-level `f` has priority, as for calls), and `&M::f` from outside is
+  the same handle, unless a linked module is named `M`, which keeps priority.
 - A namespace may be reopened later in the file or by an `import`, and two namespaces may each declare a type
   with the same name.
 - Namespaces do not nest: `A::B::P` is an error.
