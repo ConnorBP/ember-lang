@@ -33,6 +33,8 @@ const out = [
   sc('h24_hands_only_dig', { give: [], cmds: [[6, 0]], settle: 130, at: [62.5, 'g', 70.5], pitch: -45, hold: 24, mask: 1 << 13, aim: [0, -511 * 16], seq: 0 }),
   sc('h25_dig_sweep', { cmds: [[6, 0], [24, 1, 2, 999]], settle: 130, at: [62.5, 'g', 70.5], pitch: -45, hold: 110, mask: 1 << 13, stick: [0, 0, 22, 0], seq: 0 }),
   sc('h26_dip_seq', { cmds: [[6, 0], [6, 1]], settle: 0, hold: 18, seq: 0 }),
+  { name: 'h32_title_a', world: 0, title: true, ticks: 40 },
+  { name: 'h33_title_b', world: 1, title: true, ticks: 110 },
   sc('h28_bank_label', { cmds: [[6, 0], [21, 600, 150]], settle: 12 }),
   sc('h29_flat_item_night', { cmds: [[6, 5]], time: 33000, settle: 80 }),
   sc('h30_flat_item_water', { at: [92.5, 'g', 78.5], dy: -2, yaw: 180, pitch: 5, cmds: [[6, 5]], settle: 60 }),

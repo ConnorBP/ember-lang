@@ -38,6 +38,7 @@ const GAMES = {
   lantern_cross: { first: 24, play: LOOP8 },
   kiln_stack: { first: 20, play: LOOP8 },
   drift_rock: { first: 8, play: LOOP8 },
+  cairnlight: { first: 36, play: [[0, 140], [1, 140], [2, 140], [3, 140], [4, 140], [5, 140], [6, 140], [7, 140]] },
   prism_break: { first: 16, play: [[0, 1300]].concat([[1, 84], [2, 84], [3, 84], [4, 84], [5, 84], [6, 84], [7, 84]]) },
 };
 

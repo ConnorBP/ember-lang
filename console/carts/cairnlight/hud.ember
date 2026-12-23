@@ -309,22 +309,13 @@ fn draw_title() {
     let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
     view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
     view_draw();
-    panel(8, 14, 144, 64);
-    textscale(2);
-    let tw: i64 = textw("CAIRNLIGHT");
-    textscale(1);
-    textscale(2);
-    color(C_TEXT_SHADOW);
-    cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
-    color(C_SAND);
-    cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
-    textscale(1);
-    ctext(38, C_SAND, "SURVIVE THE NIGHT");
-    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    // the hand-lettered logo (title_logo.ember, 154 x 59) with the tag line and the world choice under it
+    title_logo_draw(3, 2, g_mt);
+    panel(8, 61, 144, 18);
+    ctext(63, C_SAND, "SURVIVE THE NIGHT");
     // the three worlds: left and right choose
-    color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
-    if (g_world == 0) { ctext(47, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(47, C_TEXT, "WIDE ISLAND"); } else { ctext(47, C_TEXT, "BUILDER"); }
-    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
+    color(C_ACCENT); cursor(30, 71); text("<"); cursor(126, 71); text(">");
+    if (g_world == 0) { ctext(71, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(71, C_TEXT, "WIDE ISLAND"); } else { ctext(71, C_TEXT, "BUILDER"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
     if (kb()) {
@@ -349,6 +340,7 @@ fn draw_title() {
     color(C_DIM);
     cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+    if (((g_mt >> 5) & 1) == 0) { color(C_GOOD); if (g_have_save != 0) { cursor(108, 131); text("A: CONTINUE"); } else { ctext(131, C_GOOD, "PRESS A TO BEGIN"); } }
 }
 
 
