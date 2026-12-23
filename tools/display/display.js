@@ -313,6 +313,7 @@
     const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
     let pal = null, glow = null, look = null, w1 = null, w2 = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);
+    let anyLit = false;
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
     // every pass covers its whole target: the clear changes no output, it tells a tile-based GPU not to load the old contents
@@ -329,6 +330,8 @@
     function setLook(P, floor, lut) {                         // the LUT (preset, player floor or palette changed): built here, or the caller's
       look = { P: P, floor: floor | 0 };
       if (lut) lutBytes.set(lut); else buildLut(pal, P, look.floor, lutBytes, glow);
+      anyLit = false;                                          // does any table entry give off light? (a shader's picture cannot be looked at per cell)
+      for (let k = 0, o = 128 * 16 * 4; k < 101 * 16 && !anyLit; k++, o += 4) anyLit = (lutBytes[o] | lutBytes[o + 1] | lutBytes[o + 2]) !== 0;
       bind(0, tLut); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 256, gl.RGBA, gl.UNSIGNED_BYTE, lutBytes);
       w1 = gauss9(P.sig1); w2 = gauss9(P.sig2);
     }
@@ -364,7 +367,7 @@
       const P = look.P, glow = st.glow === undefined ? 1 : st.glow, gain = st.gain === undefined ? 1 : st.gain;
       const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
       const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) &&
-            (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false), wide = bloom && k2 > 0;
+            (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false && anyLit), wide = bloom && k2 > 0;
       bind(0, inIdx); bind(1, tLut); bind(2, inLvl);
       if (!fused) {
         into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, plane);      // P0
