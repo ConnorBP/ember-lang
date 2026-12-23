@@ -1,0 +1,11 @@
+// flags: --debug
+// Hostile recursion: endless, with a big frame in every call. The depth limit stops it before the stack is gone.
+// expect-trap: (stack overflow)
+@noinline fn deep(n: i64) -> i64 {
+    let pad: i64[64] = [0; 64];
+    pad[n % 64] = n;
+    return deep(n + 1) + pad[(n + 1) % 64];
+}
+fn main() -> i64 {
+    return deep(0);
+}

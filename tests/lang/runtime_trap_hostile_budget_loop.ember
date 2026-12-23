@@ -1,0 +1,10 @@
+// flags: --debug
+// Hostile loop: endless, and a counter that overflows would never end it. The budget ends it.
+// expect-trap: (budget exceeded)
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (true) {
+        i = i + 1;
+    }
+    return i;
+}

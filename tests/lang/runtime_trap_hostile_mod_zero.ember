@@ -1,0 +1,11 @@
+// flags: --debug
+// Hostile modulo: a divisor that is zero after some good ones.
+// expect-trap: (divide by zero)
+// expect-trap: runtime_trap_hostile_mod_zero.ember:6:12 in rem:
+@noinline fn rem(a: i64, b: i64) -> i64 {
+    return a % b;
+}
+fn main() -> i64 {
+    let x: i64 = rem(10, 3) + rem(-7, 2) + rem(5, -1);
+    return x + rem(5, x - x);
+}

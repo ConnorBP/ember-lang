@@ -1046,11 +1046,42 @@ struct EmitCtx {
         }
     }
 
+    // audio.cold: a trap path is not written where the check is. The check branches to a label; the trap sequence (with the
+    // line and column of the instruction that asked for it) is written after the last block. Registers hold what they held at
+    // the check, so the operands of a bounds trap are still where they were.
+    struct ColdTrap { Label at; int reason; const char* detail; bool has_ops; TrapOpsA64 ops; bool from_ctx; uint32_t line, col; };
+    std::vector<ColdTrap> cold_;
+    uint32_t cur_line_ = 0, cur_col_ = 0, first_line_ = 0, first_col_ = 0;   // first_*: what a trap before the first instruction reports
+    Label cold_trap(int reason, const char* detail, const TrapOpsA64* ops = nullptr, bool from_ctx = false) {
+        Label l = e.alloc_label();
+        cold_.push_back({l, reason, detail, ops != nullptr, ops ? *ops : TrapOpsA64{XReg::x9, true, XReg::x10, 0}, from_ctx, cur_line_, cur_col_});
+        return l;
+    }
+    void flush_cold() {
+        for (size_t i = 0; i < cold_.size(); ++i) {
+            const ColdTrap c = cold_[i];
+            e.bind(c.at);
+            if (dbg) dbg->note(uint32_t(e.code.size()), c.line ? c.line : first_line_, c.line ? c.col : first_col_);
+            emit_trap(c.reason, c.detail, c.has_ops ? &c.ops : nullptr, c.from_ctx);
+        }
+        cold_.clear();
+    }
+
     // CodeGenCtx::native_budget_recheck: right after a CallNative returns, deliver a pending trap, else
     // trap BudgetExceeded when the native left the budget at or below 0. Scratch x9 only: x0, x1, x8
     // and v0-v3 (the native's result) survive.
     void emit_native_budget_recheck(const ThinInstr& in) {
         if (!ctx.native_budget_recheck || !ctx.emit_budget_checks || !ctx.trap_stub || !ctx.use_context_reg) return;
+        if (ctx.audio.cold) {
+            // The pending flag first, then the budget, as below. (A trap carried over from a joined thread does not zero the
+            // budget, so the flag cannot be left out.)
+            e.ldrb(XReg::x9, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
+            e.cbnz32(XReg::x9, cold_trap(int(TrapReason::BudgetExceeded), "pending trap", nullptr, /*from_ctx=*/true));
+            e.ldr64(XReg::x9, XReg::x19, uint32_t(context_offsets::budget() / 8));
+            e.cmp_reg_imm(XReg::x9, 0);
+            e.b_cond(ArmCond::le, cold_trap(int(TrapReason::BudgetExceeded), intern_native_budget_detail(in.meta.native_name)));
+            return;
+        }
         Label pending = e.alloc_label(), budget = e.alloc_label(), cont = e.alloc_label();
         e.ldrb(XReg::x9, XReg::x19, uint32_t(context_offsets::pending_trap_flag()));
         e.cbnz32(XReg::x9, pending);
@@ -1076,6 +1107,19 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.budget_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "instruction-budget storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg && context_offsets::budget() % 8 == 0 && context_offsets::budget() >= 0 &&
+            context_offsets::budget() / 8 <= 0xFFF) {
+            const Label bad = cold_trap(int(TrapReason::BudgetExceeded), detail);
+            const uint32_t slot = uint32_t(context_offsets::budget() / 8);
+            e.ldr64(XReg::x9, XReg::x19, slot);
+            // The trap is taken when budget <= cost. cost > 0, so one signed compare of (budget - cost) with 0 also covers a
+            // budget <= 0; the flags of subs are exact when the subtraction wraps (a very negative budget).
+            if (encoded_cost <= 0xFFF) e.insn(0xF1000000u | (uint32_t(encoded_cost) << 10) | (9u << 5) | 9u);                // subs x9, x9, #cost
+            else { e.mov_reg_imm64(XReg::x10, int64_t(encoded_cost)); e.subs_reg(XReg::x9, XReg::x9, XReg::x10); }
+            e.b_cond(ArmCond::le, bad);
+            e.str64(XReg::x9, XReg::x19, slot);
+            return;
+        }
         // x9 = budget_remaining
         if (ctx.use_context_reg) {
             int32_t off = context_offsets::budget();
@@ -1123,6 +1167,26 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.depth_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "call-depth storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg && context_offsets::max_depth() == context_offsets::depth() + 4 &&
+            context_offsets::depth() % 4 == 0 && context_offsets::depth() >= 0 && context_offsets::depth() / 4 <= 0xFFF) {
+            // The same test as below with one load of both counters: w9 = call_depth and w10 = max_call_depth, both zero
+            // extended, then depth >= max - 1 as a signed 64-bit compare. (The test for a negative depth below can never fire
+            // on a zero extended value; it is not needed here.)
+            const Label bad = cold_trap(int(TrapReason::StackOverflow), "stack overflow: call depth exceeded");
+            const uint32_t slot = uint32_t(context_offsets::depth() / 4);
+            if (slot > 63) {
+                e.ldr32(XReg::x9, XReg::x19, slot);
+                e.ldr32(XReg::x10, XReg::x19, slot + 1);
+            } else {
+                e.insn(0x29400000u | (slot << 15) | (10u << 10) | (19u << 5) | 9u);                                           // ldp w9, w10, [x19, #depth]
+            }
+            e.sub_reg_imm(XReg::x10, XReg::x10, 1);
+            e.cmp_reg(XReg::x9, XReg::x10);
+            e.b_cond(ArmCond::ge, bad);
+            e.add_reg_imm(XReg::x9, XReg::x9, 1);
+            e.str32(XReg::x9, XReg::x19, slot);
+            return;
+        }
         // w9 = call_depth; w10 = max_call_depth - 1
         if (ctx.use_context_reg) {
             int32_t doff = context_offsets::depth();
@@ -1264,6 +1328,11 @@ struct EmitCtx {
     // Bounds check (index < len). idx in x9, len in x10 (reg) or imm.
     void emit_bounds_check_reg(XReg idx_reg, XReg len_reg, bool report_ops = true) {
         e.cmp_reg(idx_reg, len_reg);
+        if (ctx.audio.cold) {
+            const TrapOpsA64 cops{idx_reg, false, len_reg, 0};
+            e.b_cond(ArmCond::cs, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &cops : nullptr));
+            return;
+        }
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
         const TrapOpsA64 ops{idx_reg, false, len_reg, 0};
@@ -1277,6 +1346,11 @@ struct EmitCtx {
         } else {
             e.mov_reg_imm64(XReg::x10, len);
             e.cmp_reg(idx_reg, XReg::x10);
+        }
+        if (ctx.audio.cold) {
+            const TrapOpsA64 cops{idx_reg, true, XReg::x10, len};
+            e.b_cond(ArmCond::cs, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &cops : nullptr));
+            return;
         }
         Label ok = e.alloc_label();
         e.b_cond(ArmCond::cc, ok);
@@ -2611,6 +2685,10 @@ struct EmitCtx {
             bool term_done = false;
             for (size_t ii = 0; ii < n_ins; ++ii) {
                 const ThinInstr& in = blk.instrs[ii];
+                if (in.loc.line != 0) {      // as FnDebugLocs::note: line 0 keeps the previous location
+                    cur_line_ = in.loc.line; cur_col_ = in.loc.col;
+                    if (first_line_ == 0) { first_line_ = cur_line_; first_col_ = cur_col_; }
+                }
                 if (dbg) dbg->note(uint32_t(e.code.size()), in.loc.line, in.loc.col);
                 // audio.inline_samples: the DepthCheck of an inlined native has nothing to guard (no call is made)
                 if (in.op == ThinOp::DepthCheck && ii + 1 < n_ins && inlines_native(blk.instrs[ii + 1])) {
@@ -2648,6 +2726,7 @@ struct EmitCtx {
         }
 
         // resolve label fixups + append literal pool + backpatch + veneers
+        flush_cold();
         e.resolve_fixups();
 
         // fill AbsFixup placeholders (dispatch/globals/registry/rodata bases)
@@ -4059,11 +4138,24 @@ struct EmitCtx {
         e.mov_reg(XReg::x11, XReg::x9);          // x11 = dividend (preserved)
         // div-by-zero guard
         Label nonzero = e.alloc_label();
+        if (ctx.audio.cold) e.cbz64(XReg::x10, cold_trap(int(TrapReason::DivByZero), "integer division by zero"));
+        else {
         e.cmp_reg_imm(XReg::x10, 0);
         e.b_cond(ArmCond::ne, nonzero);
         emit_trap(int(TrapReason::DivByZero), "integer division by zero");
+        }
         e.bind(nonzero);
-        if (!is_unsigned) {
+        if (!is_unsigned && ctx.audio.cold) {
+            // divisor == -1 is rare; only the smallest dividend traps (out of line)
+            e.insn(0xB100041Fu | (10u << 5));                                                  // cmn x10, #1
+            Label safe = e.alloc_label();
+            e.b_cond(ArmCond::ne, safe);
+            e.mov_reg_imm64(XReg::x12, dbits >= 64 ? int64_t(INT64_MIN) : -(int64_t(1) << (dbits - 1)));
+            e.cmp_reg(XReg::x9, XReg::x12);
+            e.b_cond(ArmCond::eq, cold_trap(int(TrapReason::DivOverflow), "signed division overflow"));
+            e.bind(safe);
+            e.sdiv_reg(XReg::x12, XReg::x9, XReg::x10);
+        } else if (!is_unsigned) {
             // signed overflow: dividend == MIN_w && divisor == -1 (D3: DivOverflow)
             e.mov_reg_imm64(XReg::x12, -1);
             Label not_minus1 = e.alloc_label(), safe = e.alloc_label();

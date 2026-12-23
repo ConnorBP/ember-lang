@@ -1,0 +1,12 @@
+// flags: --debug
+// Hostile index: a store at -1 into a slice must trap and leave the memory in front untouched.
+// expect-trap: (bounds check) [index -1, length 3]
+// expect-trap: runtime_trap_hostile_bounds_store_negative.ember:6:5 in put:
+@noinline fn put(s: i64[], i: i64) {
+    s[i] = 99;
+}
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    put(a[..], -1);
+    return a[0];
+}

@@ -59,10 +59,11 @@ static int load_cart(int i) {
     return ec_load(len, 1);
 }
 
-static bool ctx_has(const ember::CodeGenCtx& c, int lv) {   // the six switches of a level
+static bool ctx_has(const ember::CodeGenCtx& c, int lv) {   // the switches of a level: six at level 1, and cold from level 2
     const auto& a = c.audio;
     const bool on = lv >= 1;
-    return a.forward == on && a.operands == on && a.cmp_branch == on && a.index == on && a.layout == on && a.frame_sp == on;
+    return a.forward == on && a.operands == on && a.cmp_branch == on && a.index == on && a.layout == on && a.frame_sp == on &&
+           a.cold == (lv >= 2);
 }
 
 int main(int argc, char** argv) {
@@ -206,6 +207,10 @@ int main(int argc, char** argv) {
             check(d1.rfind("error", 0) != 0 && !d1.empty(), key + ": level 1 makes code");
             if (arch == 2) check(first_line(d1) != head, key + ": level 1 changes the ARM code (the switch does something)");
             check(dbg::jit_emit_digest(arch, "1") == d1, key + ": level 1 is the same code every time");
+            const std::string d2 = dbg::jit_emit_digest(arch, "2");
+            check(d2.rfind("error", 0) != 0 && !d2.empty(), key + ": level 2 makes code");
+            if (arch == 2) check(first_line(d2) != first_line(d1), key + ": level 2 changes the ARM code beyond level 1");
+            check(dbg::jit_emit_digest(arch, "2") == d2, key + ": level 2 is the same code every time");
             check(dbg::jit_emit_digest(arch, "bogus").rfind("error:", 0) == 0, key + ": a bad spec is an error, not code");
         }
     }

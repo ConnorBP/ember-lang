@@ -1,0 +1,9 @@
+// flags: --debug
+// Hostile recursion: endless with the smallest frame.
+// expect-trap: (stack overflow)
+@noinline fn deep(n: i64) -> i64 {
+    return deep(n + 1);
+}
+fn main() -> i64 {
+    return deep(0);
+}

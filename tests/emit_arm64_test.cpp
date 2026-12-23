@@ -40,6 +40,19 @@
 
 using namespace ember;
 
+// The code generation level of the whole run: EMBER_JIT_LEVEL (0, 1, 2 or a word list; default 0). Every context the tests build
+// starts from it, so the same cases check the machine code of each level.
+static CodeGenCtx lvl_ctx() {
+    CodeGenCtx c;
+    const char* v = std::getenv("EMBER_JIT_LEVEL");
+    if (v && *v) {
+        std::string err;
+        int level = 0;
+        if (!apply_codegen_spec(c, v, &level, &err)) { std::fprintf(stderr, "emit_arm64_test: EMBER_JIT_LEVEL: %s\n", err.c_str()); std::exit(2); }
+    }
+    return c;
+}
+
 // [41] RX3 (round 3): the Darwin host->JIT thunks (src/darwin_arm64_thunks.S).
 // Calls a thunk directly from inline asm with sentinels in the callee-saved
 // x19 / x20, then reads both back. The callee is hand-assembled (it does not
@@ -220,7 +233,7 @@ static std::unique_ptr<M> compile(const std::string& src) {
     g_globals_for_codegen = &m->gb;
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
 
-    CodeGenCtx ctx;
+    CodeGenCtx ctx = lvl_ctx();
     ctx.globals_base = 0;
     ctx.dispatch_base = int64_t(m->table->base());
     ctx.natives = &natives;
@@ -279,7 +292,7 @@ static std::unique_ptr<M> compile_enc(const std::string& src) {
     m->gb.base = 0;
     g_globals_for_codegen = &m->gb;
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
-    CodeGenCtx ctx;
+    CodeGenCtx ctx = lvl_ctx();
     ctx.globals_base = 0;
     ctx.dispatch_base = int64_t(m->table->base());
     ctx.natives = &natives;
@@ -364,7 +377,7 @@ static std::unique_ptr<M> compile_globals(const std::string& src, std::vector<ui
     m->gb.base = int64_t(store.data());
     g_globals_for_codegen = nullptr;
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
-    CodeGenCtx ctx;
+    CodeGenCtx ctx = lvl_ctx();
     ctx.globals_base = m->gb.base;
     ctx.globals_index = &m->gb.index;
     ctx.globals_types = &m->gb.types;
@@ -540,7 +553,7 @@ static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth
     m->gb.base = 0;
     g_globals_for_codegen = &m->gb;
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
-    CodeGenCtx ctx;
+    CodeGenCtx ctx = lvl_ctx();
     ctx.globals_base = 0;
     ctx.dispatch_base = int64_t(m->table->base());
     ctx.natives = &natives;
@@ -938,7 +951,7 @@ int main() {
         b0.term.kind = TermKind::Return; b0.term.ret = 2;
         thf.blocks.push_back(b0);
 
-        CodeGenCtx ctx;  // safety off, no dispatch/globals
+        CodeGenCtx ctx = lvl_ctx();  // safety off, no dispatch/globals
         CompiledFn cf = emit_arm64(thf, ctx);
         ck(!cf.bytes.empty(), "[10] hand-built ThinFunction: emit_arm64 non-empty");
         if (!cf.bytes.empty()) {
@@ -968,7 +981,7 @@ int main() {
         b0.instrs.push_back(c);
         b0.term.kind = TermKind::Return; b0.term.ret = 1;
         thf.blocks.push_back(b0);
-        CodeGenCtx ctx;
+        CodeGenCtx ctx = lvl_ctx();
         CompiledFn cf = emit_arm64(thf, ctx);
         ck(!cf.bytes.empty(), "[11] ConstFloat: emit_arm64 non-empty");
         if (!cf.bytes.empty()) {
@@ -1304,7 +1317,7 @@ int main() {
         b0.instrs.push_back(ld);
         b0.term.kind = TermKind::Return; b0.term.ret = 1;
         thf.blocks.push_back(b0);
-        CodeGenCtx ctx;
+        CodeGenCtx ctx = lvl_ctx();
         CompiledFn cf = emit_arm64(thf, ctx);
         ck(!cf.bytes.empty(), "[22] slice return (hand-built echo): emit non-empty");
         if (!cf.bytes.empty() && finalize(cf)) {
@@ -1527,6 +1540,33 @@ int main() {
                "[31] depth-exceeded: last_trap == StackOverflow");
             std::printf("[INFO] [31] depth-exceeded: trapped=%d last_trap=%d\n",
                         (int)trapped, (int)ctx.last_trap);
+        }
+    }
+
+    // [31b] the depth limit as the context holds it, at the edges: a limit of 0 or 1 stops every call, and a chain of N
+    //     calls runs only when the limit is above N + 1 (each check traps when depth >= limit - 1). The same at every level.
+    {
+        const char* src =
+            "fn chain(n: i64) -> i64 {\n"
+            "    if (n <= 0) { return 7; }\n"
+            "    return chain(n - 1);\n"
+            "}\n"
+            "fn main() -> i64 { return chain(3); }\n";   // the checks run at depth 0, 1, 2, 3
+        auto m = compile_safe(src, /*max_depth=*/64);
+        ck(m.get() != nullptr, "[31b] depth limits: compiles (safety ON)");
+        if (m) {
+            for (int lim = 0; lim <= 6; ++lim) {
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = lim;
+                ctx.last_trap = TrapReason::None;
+                bool trapped = false;
+                const int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+                char msg[96];
+                const bool want_trap = lim <= 4;
+                std::snprintf(msg, sizeof msg, "[31b] depth limit %d: %s", lim, want_trap ? "stops the chain" : "lets the chain run");
+                ck(trapped == want_trap && (want_trap ? ctx.last_trap == TrapReason::StackOverflow : (ctx.last_trap == TrapReason::None && r == 7)), msg);
+                std::snprintf(msg, sizeof msg, "[31b] depth limit %d: the count is back where it started", lim);
+                ck(trapped || ctx.call_depth == 0, msg);
+            }
         }
     }
 
@@ -1949,7 +1989,7 @@ int main() {
         b0.instrs.push_back(ld);
         b0.term.kind = TermKind::Return; b0.term.ret = 4;
         thf.blocks.push_back(b0);
-        CodeGenCtx ctx;
+        CodeGenCtx ctx = lvl_ctx();
         CompiledFn cf = emit_arm64(thf, ctx);
         if (!cf.bytes.empty() && finalize(cf)) {
             using F = int64_t (*)(int64_t, int64_t, int64_t);
@@ -1974,7 +2014,7 @@ int main() {
         b0.instrs.push_back(a);
         b0.term.kind = TermKind::Return; b0.term.ret = 1;
         thf.blocks.push_back(b0);
-        ck(emit_throws(thf, CodeGenCtx{}), "[38b] undefined int vreg read fails closed (throws)");
+        ck(emit_throws(thf, lvl_ctx()), "[38b] undefined int vreg read fails closed (throws)");
     }
     // [38b'] R1: the same with parameters. fn f(a, b, c): v5 = v2 + 0 where
     // v2 is never defined. Its number equals parameter b's legacy VReg, which
@@ -1995,7 +2035,7 @@ int main() {
         b0.instrs.push_back(a);
         b0.term.kind = TermKind::Return; b0.term.ret = 5;
         thf.blocks.push_back(b0);
-        ck(emit_throws(thf, CodeGenCtx{}),
+        ck(emit_throws(thf, lvl_ctx()),
            "[38b'] undefined vreg numbered like a parameter fails closed (no param seeding)");
     }
     // [38c] F22/K4: a slice VReg with no frame home used as a call argument
@@ -2015,7 +2055,7 @@ int main() {
         b0.instrs.push_back(call);
         b0.term.kind = TermKind::Return; b0.term.ret = 2;
         thf.blocks.push_back(b0);
-        ck(emit_throws(thf, CodeGenCtx{}), "[38c] unhomed slice call arg fails closed (throws)");
+        ck(emit_throws(thf, lvl_ctx()), "[38c] unhomed slice call arg fails closed (throws)");
     }
     // [38d] F52: a call whose return type is a by-value struct the calling
     // module has no layout for must not be emitted (no hidden x8 dest would
@@ -2030,7 +2070,7 @@ int main() {
         b0.instrs.push_back(call);
         b0.term.kind = TermKind::Return; b0.term.ret = 0;
         thf.blocks.push_back(b0);
-        ck(emit_throws(thf, CodeGenCtx{}), "[38d] call returning a foreign by-value struct fails closed");
+        ck(emit_throws(thf, lvl_ctx()), "[38d] call returning a foreign by-value struct fails closed");
     }
     // [38e] stack probe: a frame larger than a page is allocated in 4 KB
     // steps, each touched (`sub sp,sp,#1,lsl #12` = 0xD14007FF then
@@ -2050,7 +2090,7 @@ int main() {
         };
         for (int32_t fs : {48, 3 * 4096 + 512, 40000}) {
             ThinFunction thf = build(fs);
-            CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+            CompiledFn cf = emit_arm64(thf, lvl_ctx());
             const size_t prologue_bytes = 64 * 4;
             int subs = count_word(cf, 0xD14007FFu, prologue_bytes);
             int touches = count_word(cf, 0xF90003FFu, prologue_bytes);
@@ -2099,7 +2139,7 @@ int main() {
         b0.instrs.push_back(c);
         b0.term.kind = TermKind::Return; b0.term.ret = 7;
         thf.blocks.push_back(b0);
-        ck(emit_throws(thf, CodeGenCtx{}), "[39a] slice use pairing two scalar param words fails closed");
+        ck(emit_throws(thf, lvl_ctx()), "[39a] slice use pairing two scalar param words fails closed");
     }
     // [39a'] ...while a slice parameter read the way the lowering reads it
     // works: fn f(s: i64[]) { v1 = s; [x29-48] = v1; return [x29-40] } == len.
@@ -2122,7 +2162,7 @@ int main() {
         thf.blocks.push_back(b0);
         bool ok = false;
         try {
-            CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+            CompiledFn cf = emit_arm64(thf, lvl_ctx());
             if (!cf.bytes.empty() && finalize(cf)) {
                 int64_t arr[3] = {1, 2, 3};
                 using F = int64_t (*)(int64_t*, int64_t);
@@ -2155,8 +2195,8 @@ int main() {
             thf.blocks.push_back(b0);
             return thf;
         };
-        ck(emit_throws(build(nullptr), CodeGenCtx{}), "[39b] untyped StoreGlobal of a slice fails closed");
-        ck(!emit_throws(build(&sl39), CodeGenCtx{}), "[39b] typed StoreGlobal of a slice still emits");
+        ck(emit_throws(build(nullptr), lvl_ctx()), "[39b] untyped StoreGlobal of a slice fails closed");
+        ck(!emit_throws(build(&sl39), lvl_ctx()), "[39b] typed StoreGlobal of a slice still emits");
     }
     // [39c] R2/R5: a narrow element access of a width the machine has no
     // instruction for (3/5/6/7) used to silently become a 1-byte access; it
@@ -2176,7 +2216,7 @@ int main() {
             thf.blocks.push_back(b0);
             char b[96];
             std::snprintf(b, sizeof b, "[39c] computed load of width %d fails closed", w);
-            ck(emit_throws(thf, CodeGenCtx{}), b);
+            ck(emit_throws(thf, lvl_ctx()), b);
         }
     }
     // [39d] R6/K3-N2: a bool read from an 8-byte slot keeps only its low
@@ -2193,7 +2233,7 @@ int main() {
         b0.instrs.push_back(ld);
         b0.term.kind = TermKind::Return; b0.term.ret = 2;
         thf.blocks.push_back(b0);
-        CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+        CompiledFn cf = emit_arm64(thf, lvl_ctx());
         if (!cf.bytes.empty() && finalize(cf)) {
             using F = int64_t (*)();
             int64_t r = reinterpret_cast<F>(cf.entry)();
@@ -2209,7 +2249,7 @@ int main() {
     // ── [40] round-2 fixes (hand-built IR) ──
     // A safety-ON codegen context: x19 = context_t*, traps go to the test stub.
     auto safe_ctx = []() {
-        CodeGenCtx c;
+        CodeGenCtx c = lvl_ctx();
         c.use_context_reg = true;
         c.trap_stub = (void*)&arm64_test_trap;
         c.trap_ctx = nullptr;
@@ -2304,14 +2344,14 @@ int main() {
             return thf;
         };
         const int32_t cap = int32_t(THIN_MAX_FRAME_BYTES);
-        ck(!emit_throws(build(cap, 0), CodeGenCtx{}), "[40b] a frame of exactly THIN_MAX_FRAME_BYTES emits");
-        ck(emit_throws(build(cap + 16, 0), CodeGenCtx{}), "[40b] a lowered frame above THIN_MAX_FRAME_BYTES fails closed");
-        ck(!emit_throws(build(cap - 16, 2), CodeGenCtx{}), "[40b] cap-16 + two 8-byte emitter homes (== cap) emits");
-        ck(emit_throws(build(cap - 16, 3), CodeGenCtx{}),
+        ck(!emit_throws(build(cap, 0), lvl_ctx()), "[40b] a frame of exactly THIN_MAX_FRAME_BYTES emits");
+        ck(emit_throws(build(cap + 16, 0), lvl_ctx()), "[40b] a lowered frame above THIN_MAX_FRAME_BYTES fails closed");
+        ck(!emit_throws(build(cap - 16, 2), lvl_ctx()), "[40b] cap-16 + two 8-byte emitter homes (== cap) emits");
+        ck(emit_throws(build(cap - 16, 3), lvl_ctx()),
            "[40b] cap-16 + three 8-byte emitter homes (> cap) fails closed");
         // and the at-cap frame actually runs (probed allocation, 42 back)
         {
-            CompiledFn cf = emit_arm64(build(cap, 0), CodeGenCtx{});
+            CompiledFn cf = emit_arm64(build(cap, 0), lvl_ctx());
             bool ok = !cf.bytes.empty() && finalize(cf);
             int64_t r = ok ? reinterpret_cast<int64_t (*)()>(cf.entry)() : -1;
             if (ok) free_executable(cf.exec);
@@ -2351,17 +2391,17 @@ int main() {
             c.meta.base_kind = AbsFixup::DispatchTableBase;
             return c;
         };
-        ck(!emit_throws(one(st(-24, 8, 0)), CodeGenCtx{}), "[40c] control: an in-frame store emits");
-        ck(!emit_throws(one(cp(-48, -32, 16)), CodeGenCtx{}), "[40c] control: an in-frame copy emits");
-        ck(emit_throws(one(st(8, 8, 0)), CodeGenCtx{}),   "[40c] store at x29+8 (saved LR) fails closed");
-        ck(emit_throws(one(st(0, 8, 0)), CodeGenCtx{}),   "[40c] store at x29+0 (saved FP) fails closed");
-        ck(emit_throws(one(st(-4, 8, 0)), CodeGenCtx{}),  "[40c] 8-byte store at -4 (span reaches x29+4) fails closed");
-        ck(emit_throws(one(st(0, 1, 1)), CodeGenCtx{}),   "[40c] exact-width 1-byte store at x29+0 fails closed");
-        ck(emit_throws(one(ld(16)), CodeGenCtx{}),        "[40c] load from the caller's frame fails closed");
-        ck(emit_throws(one(ld(-4096)), CodeGenCtx{}),     "[40c] load below the allocated frame fails closed");
-        ck(emit_throws(one(cp(-8, -32, 16)), CodeGenCtx{}), "[40c] copy whose dest span reaches x29+8 fails closed");
-        ck(emit_throws(one(cp(-48, 0, 16)), CodeGenCtx{}),  "[40c] copy from the saved FP/LR fails closed");
-        ck(emit_throws(one(cp(-48, -32, 4096)), CodeGenCtx{}), "[40c] a 4 KiB copy out of a 64-byte frame fails closed");
+        ck(!emit_throws(one(st(-24, 8, 0)), lvl_ctx()), "[40c] control: an in-frame store emits");
+        ck(!emit_throws(one(cp(-48, -32, 16)), lvl_ctx()), "[40c] control: an in-frame copy emits");
+        ck(emit_throws(one(st(8, 8, 0)), lvl_ctx()),   "[40c] store at x29+8 (saved LR) fails closed");
+        ck(emit_throws(one(st(0, 8, 0)), lvl_ctx()),   "[40c] store at x29+0 (saved FP) fails closed");
+        ck(emit_throws(one(st(-4, 8, 0)), lvl_ctx()),  "[40c] 8-byte store at -4 (span reaches x29+4) fails closed");
+        ck(emit_throws(one(st(0, 1, 1)), lvl_ctx()),   "[40c] exact-width 1-byte store at x29+0 fails closed");
+        ck(emit_throws(one(ld(16)), lvl_ctx()),        "[40c] load from the caller's frame fails closed");
+        ck(emit_throws(one(ld(-4096)), lvl_ctx()),     "[40c] load below the allocated frame fails closed");
+        ck(emit_throws(one(cp(-8, -32, 16)), lvl_ctx()), "[40c] copy whose dest span reaches x29+8 fails closed");
+        ck(emit_throws(one(cp(-48, 0, 16)), lvl_ctx()),  "[40c] copy from the saved FP/LR fails closed");
+        ck(emit_throws(one(cp(-48, -32, 4096)), lvl_ctx()), "[40c] a 4 KiB copy out of a 64-byte frame fails closed");
     }
 
     // [40i] R2-1/RC51: the prologue's x20 save slot [x29 + rbx_save_offset, +8)
@@ -2394,7 +2434,7 @@ int main() {
         auto run7 = [&](int32_t fs, int32_t rso, uint32_t sub_sp_word, const char* what) {
             bool ok = false, alloc = false; int64_t r = -1;
             try {
-                CompiledFn cf = emit_arm64(build(fs, rso), CodeGenCtx{});
+                CompiledFn cf = emit_arm64(build(fs, rso), lvl_ctx());
                 alloc = has_word(cf, sub_sp_word);
                 ok = !cf.bytes.empty() && finalize(cf);
                 if (ok) { r = reinterpret_cast<int64_t (*)()>(cf.entry)(); free_executable(cf.exec); }
@@ -2404,15 +2444,15 @@ int main() {
             ck(ok && alloc && r == 7, b);
         };
         const int32_t cap = int32_t(THIN_MAX_FRAME_BYTES);
-        ck(emit_throws(build(0, -1048576), CodeGenCtx{}),
+        ck(emit_throws(build(0, -1048576), lvl_ctx()),
            "[40i] frame_size 0 + x20 slot 1 MiB below FP (loader-accepted) fails closed (frame cap)");
-        ck(emit_throws(build(32, -1048576), CodeGenCtx{}),
+        ck(emit_throws(build(32, -1048576), lvl_ctx()),
            "[40i] frame_size 32 + x20 slot 1 MiB below FP fails closed (frame cap)");
-        ck(emit_throws(build(0, -(cap + 8)), CodeGenCtx{}),
+        ck(emit_throws(build(0, -(cap + 8)), lvl_ctx()),
            "[40i] an x20 slot just past THIN_MAX_FRAME_BYTES fails closed");
-        ck(emit_throws(build(64, 0), CodeGenCtx{}),  "[40i] x20 slot at x29+0 (saved FP) fails closed");
-        ck(emit_throws(build(64, -4), CodeGenCtx{}), "[40i] x20 slot at -4 (span reaches x29+4) fails closed");
-        ck(emit_throws(build(64, 8), CodeGenCtx{}),  "[40i] x20 slot at x29+8 (saved LR) fails closed");
+        ck(emit_throws(build(64, 0), lvl_ctx()),  "[40i] x20 slot at x29+0 (saved FP) fails closed");
+        ck(emit_throws(build(64, -4), lvl_ctx()), "[40i] x20 slot at -4 (span reaches x29+4) fails closed");
+        ck(emit_throws(build(64, 8), lvl_ctx()),  "[40i] x20 slot at x29+8 (saved LR) fails closed");
         // sub sp, sp, #16  /  sub sp, sp, #1, lsl #12 (one 4 KiB probe step)
         run7(0, -8, 0xD10043FFu, "frame_size 0 + slot -8: the frame grows to 16 bytes and runs");
         run7(32, -4096, 0xD14007FFu, "frame_size 32 + slot -4096: the frame grows to 4 KiB and runs");
@@ -2494,7 +2534,7 @@ int main() {
         b0.instrs.push_back(ld);
         b0.term.kind = TermKind::Return; b0.term.ret = 1;
         thf.blocks.push_back(b0);
-        CodeGenCtx cg; cg.structs = &layouts40;
+        CodeGenCtx cg = lvl_ctx(); cg.structs = &layouts40;
         bool ok = false; int64_t r = -1;
         try {
             CompiledFn cf = emit_arm64(thf, cg);
@@ -2644,17 +2684,17 @@ int main() {
             thf.blocks.push_back(b0);
             return thf;
         };
-        ck(emit_throws(sd(0, 0, 16, 1), CodeGenCtx{}),
+        ck(emit_throws(sd(0, 0, 16, 1), lvl_ctx()),
            "[42a] legacy StringDecrypt at frame_off 0 (decrypts over the saved x29/x30) fails closed");
-        ck(emit_throws(sd(0, 0, 16, 0), CodeGenCtx{}),
+        ck(emit_throws(sd(0, 0, 16, 0), lvl_ctx()),
            "[42a] the same with dst 0 fails closed");
-        ck(emit_throws(sd(-8, 0, 16, 0), CodeGenCtx{}),
+        ck(emit_throws(sd(-8, 0, 16, 0), lvl_ctx()),
            "[42a] legacy StringDecrypt buffer [-8, +8), dst 0 (no pin to catch it) fails closed");
-        ck(emit_throws(sd(-16, -4, 8, 1), CodeGenCtx{}),
+        ck(emit_throws(sd(-16, -4, 8, 1), lvl_ctx()),
            "[42a] StringDecrypt data buffer [-4, +4) fails closed");
-        ck(!emit_throws(sd(-32, 0, 16, 1), CodeGenCtx{}),
+        ck(!emit_throws(sd(-32, 0, 16, 1), lvl_ctx()),
            "[42a] control: legacy StringDecrypt at -32, len 16 emits");
-        ck(!emit_throws(sd(-24, -48, 16, 1), CodeGenCtx{}),
+        ck(!emit_throws(sd(-24, -48, 16, 1), lvl_ctx()),
            "[42a] control: StringDecrypt buffer -48 + slice slot -24 emits");
     }
     // [42b] a fixed-array hidden-pointer return (x8 = x29 + arg_frame_offs[0];
@@ -2678,15 +2718,15 @@ int main() {
             thf.blocks.push_back(b0);
             return thf;
         };
-        ck(emit_throws(call(true, -40), CodeGenCtx{}),
+        ck(emit_throws(call(true, -40), lvl_ctx()),
            "[42b] u8[64] return destination at -40 (callee writes reach x29+24) fails closed");
-        ck(emit_throws(call(true, 0), CodeGenCtx{}),
+        ck(emit_throws(call(true, 0), lvl_ctx()),
            "[42b] return destination at x29+0 fails closed");
-        ck(!emit_throws(call(true, -112), CodeGenCtx{}),
+        ck(!emit_throws(call(true, -112), lvl_ctx()),
            "[42b] control: u8[64] return destination at -112 emits");
-        ck(emit_throws(call(false, -40), CodeGenCtx{}),
+        ck(emit_throws(call(false, -40), lvl_ctx()),
            "[42b] u8[64] by-reference argument at -40 (callee reads reach x29+24) fails closed");
-        ck(!emit_throws(call(false, -112), CodeGenCtx{}),
+        ck(!emit_throws(call(false, -112), lvl_ctx()),
            "[42b] control: u8[64] by-reference argument at -112 emits");
     }
     // [42c] RV-arm64loader-5: an ordinary LoadFrame homes its dst AT the
@@ -2718,13 +2758,13 @@ int main() {
             thf.blocks.push_back(b0);
             return thf;
         };
-        ck(emit_throws(build(&bool42, true), CodeGenCtx{}),
+        ck(emit_throws(build(&bool42, true), lvl_ctx()),
            "[42c] bool LoadFrame home at -9 reloaded raw as a pair word fails closed");
-        ck(emit_throws(build(&bool42, false), CodeGenCtx{}),
+        ck(emit_throws(build(&bool42, false), lvl_ctx()),
            "[42c] bool LoadFrame home at -9 reloaded raw as an f64 fails closed");
-        ck(!emit_throws(build(&type_i64(), true), CodeGenCtx{}),
+        ck(!emit_throws(build(&type_i64(), true), lvl_ctx()),
            "[42c] control: an i64 LoadFrame home reused as a pair word emits");
-        ck(!emit_throws(build(&type_i64(), false), CodeGenCtx{}),
+        ck(!emit_throws(build(&type_i64(), false), lvl_ctx()),
            "[42c] control: an i64 LoadFrame home moved as an f64 emits");
     }
 
@@ -2765,7 +2805,7 @@ int main() {
             }
             ck(int64_t(fn("caller").stack_bytes) >= 16 + 16 + 16, "[43] the wide caller's frame holds its 16-byte outgoing stack-argument area");
             ThinFunction thf;
-            for (auto& d : m->prog.funcs) if (d.name == "slices") { CodeGenCtx cg; thf = lower_function(d, cg); }
+            for (auto& d : m->prog.funcs) if (d.name == "slices") { CodeGenCtx cg = lvl_ctx(); thf = lower_function(d, cg); }
             ck(int64_t(fn("slices").stack_bytes) >= 16 + int64_t(thf.frame.frame_size),
                "[43] a function with slice temporaries: stack_bytes covers the lowered frame + 16");
         }
