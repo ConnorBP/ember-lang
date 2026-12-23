@@ -35,7 +35,7 @@ module.exports = [
     m.steam(18, 16, 12, 8, 64);                                                                        // the vessel, full of steam
     m.fill(18, 15, 12, 1, CU).air(16, 13, 14, 2).gate0(16, 15, 1, 1, GA, 0).fill(16, 16, 1, 1, G);      // cold plate; its drain is valve A too
     m.gate0(30, 13, 2, 2, GC, 0).air(32, 9, 10, 6).fill(32, 10, 10, 5, W).fill(32, 8, 10, 1, G).fill(20, 12, 4, 1, G); // cold tank C: one short shower
-    hearth(m, 11, 13, 23, 19, 4, 1, 4, GB, 8); m.fill(16, 19, 2, 5, CU);
+    hearth(m, 11, 13, 23, 19, 4, 1, 4, GB, 26); m.fill(16, 19, 2, 5, CU);
     m.fill(28, 24, 2, 4, W).fill(8, 26, 20, 2, W).fill(8, 23, 1, 3, W).gate0(8, 20, 1, 2, GA, 0).air(8, 22, 1, 1).air(8, 9, 1, 11).air(1, 9, 7, 2).air(1, 11, 6, 6).fill(1, 8, 6, 1, G); // riser with valve A
     m.air(30, 22, 2, 2).gate0(32, 22, 2, 2, GA, 1).steam(34, 22, 2, 2).fill(34, 24, 2, 10, W).fill(36, 32, 1, 2, W).fill(37, 24, 14, 10, W).air(37, 20, 14, 4).fill(37, 19, 14, 1, G);       // foot valve (also A, open), pipe and well
     m.goal('W', 1, 11, 6, 6, 14); },

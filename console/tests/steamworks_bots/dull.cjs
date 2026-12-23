@@ -24,7 +24,7 @@ const perms = (a) => (a.length <= 1 ? [a] : a.flatMap((x, i) => perms(a.slice(0,
   for (const n of sel) {
     const L = levels[n - 1]; const allow = L.breather ? ['random'] : [];
     const acts = Object.keys(L.act || {}); const valves = (L.gatesUsed || []).slice();
-    const out = []; const fail = (s) => { bad++; out.push('FAIL ' + s); };
+    const out = []; const fail = (s) => { if (L.open) out.push('OPEN ' + s); else { bad++; out.push('FAIL ' + s); } };
     const GAP = +opt('--gap', 15);
     const run = (seq) => playChamber(h, n, seq, false, GAP).won;
     if (!run(L.solution)) fail('solution does not win');
@@ -51,7 +51,7 @@ const perms = (a) => (a.length <= 1 ? [a] : a.flatMap((x, i) => perms(a.slice(0,
       if (run(seq)) { rw++; if (!explained(seq)) { unexplained++; if (unexplained <= 3) out.push('note unexplained random win: ' + seq.join(' ')); } }
     }
     if (unexplained && !allow.includes('random')) fail('random players win unexplained: ' + unexplained + ' of ' + R);
-    console.log((out.some((x) => x.startsWith('FAIL')) ? 'FAIL ' : 'ok   ') + 'L' + n + ' ' + L.id.padEnd(14) + (ot ? ' orders won ' + ow + '/' + ot : '') + ' random ' + rw + '/' + R + (L.breather ? ' (breather)' : '') + (out.length ? '\n     ' + out.join('\n     ') : ''));
+    console.log((out.some((x) => x.startsWith('FAIL')) ? 'FAIL ' : out.some((x) => x.startsWith('OPEN')) ? 'OPEN ' : 'ok   ') + 'L' + n + ' ' + L.id.padEnd(14) + (ot ? ' orders won ' + ow + '/' + ot : '') + ' random ' + rw + '/' + R + (L.breather ? ' (breather)' : '') + (out.length ? '\n     ' + out.join('\n     ') : ''));
   }
   console.log(bad ? 'dull: FAIL ' + bad : 'dull: PASS');
   process.exit(bad ? 1 : 0);

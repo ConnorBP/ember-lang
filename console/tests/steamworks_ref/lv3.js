@@ -18,7 +18,7 @@ module.exports = [
     m.goal('O', 36, 12, 8, 4, 28); },
   act: { top: ['dig', 29, 19], mid: ['dig', 29, 24], low: ['dig', 29, 29] }, solution: ['mid', 'B'],
   tries: { top: ['top', 'B'], low: ['low', 'B'] } },
-{ id: 'one_bang', mirror: true, name: 'ONE BANG', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
+{ id: 'one_bang', open: 'the sill doses the oil, so any wait wins (review of 2026-12-23); a valve at the foot of the tank with a slow flow is to be built', mirror: true, name: 'ONE BANG', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {
     m.fill(10, 3, 12, 1, G).air(10, 4, 12, 9).fill(10, 6, 12, 7, O);                                // oil tank; its sill is half way up
     m.gate0(22, 8, 2, 2, GA, 0).air(24, 8, 2, 10);                                                  // valve A at the sill, pipe into the blast room

@@ -3130,7 +3130,7 @@ fn build_lv17() {
     lv_fill(11, 9, 4, 4, M_LAVA);
     lv_gate(11, 13, 4, 2, M_GATE_B, 0);
     lv_fill(15, 19, 1, 5, M_COPPER);
-    lv_fill(15, 24, 9, 1, M_COPPER);
+    lv_fill(15, 24, 27, 1, M_COPPER);
     lv_fill(16, 19, 2, 5, M_COPPER);
     lv_fill(28, 24, 2, 4, M_WATER);
     lv_fill(8, 26, 20, 2, M_WATER);
