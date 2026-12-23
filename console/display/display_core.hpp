@@ -183,6 +183,8 @@ class ScreenModel {
   // s = the integer scale, w/h = the canvas size the ladder keys on (CSS px in the web; any consistent unit natively)
   void resize(int s, double w, double h);
   void invalidate();
+  // The next draw() presents, without presenting now (invalidate() draws the last picture at once; a caller that is about to draw() would pay for two frames).
+  void mark_dirty() { dirty_ = true; }
   // The per-frame call: draws only when something changed. level = the cart's backlight, plane = its light plane or nullptr.
   // True when a frame was presented.
   bool draw(const uint8_t* fb, int level, const uint8_t* plane);
