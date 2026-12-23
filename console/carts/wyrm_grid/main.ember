@@ -468,17 +468,17 @@ chords 01
 
 fn cue_relic() {
     music_cue(r"""tune relic_cue tps 5 key D mode lydian lead pulse 10
-lead   0.2.4.7.9...----|
-bass   r...f...o...----|
+lead   0.2.4.7.9...----
+bass   r...f...o...----
 chords 0
     """, 0);
 }
 
 fn cue_win() {
     music_cue(r"""tune win_cue tps 5 key D mode major lead pulse 10
-lead   0.4.7.9.b.9.c.--|
-bass   r...f...o...o.--|
-drums  5...1.2.5.2.7...|
+lead   0.4.7.9.b.9.c.--
+bass   r...f...o...o.--
+drums  5...1.2.5.2.7...
 chords 0
     """, 0);
 }
