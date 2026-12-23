@@ -7566,8 +7566,7 @@ fn gl_floor(id: i64) -> bool { return id != 0 && id != B_WATER && id != B_REEDS 
 fn ground_colour(id: i64) -> i64 {
     if (id == B_SAND) { return C_SAND; }
     if (id == B_TURF) { return C_LICHEN; }
-    if (id == B_LOAM) { return C_MOSS; }
-    if (id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
+    if (id == B_LOAM || id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
     if (id == B_LEAF) { return C_MOSS; }
     return C_FOG;
 }
@@ -7673,29 +7672,27 @@ fn land(x: f32, y: f32) -> i64 {
                     let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
                     let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
-                    // PLAIN reads nothing more: the half cell next to land is shallow (LICHEN), the rest deep
+                    // PLAIN reads nothing more: the half cell next to land is the shallow step, the rest deep
                     let mut fl: i64 = 320;
-                    if (plain) { if (e < 0.5) { fl = 128; } } else { fl = water_floor(h.at, h.y, sx, sz); }
+                    if (plain) { if (e < 0.5) { fl = 64; } } else { fl = water_floor(h.at, h.y, sx, sz); }
                     let m: i64 = fl / 64;
-                    let gc: i64 = ground_colour(fl % 64);
-                    // the steps of the depth: the ground lighter and greener where it is shallow, darker and calmer where it is deep
-                    if (m <= 1) { col = gc; b = bw * 1.3; }
-                    else if (m == 2) { col = C_LICHEN; b = bw * 1.2; }
-                    else if (m == 3) { col = C_TIDE; b = bw * 1.05; }
-                    else if (m == 4) { col = C_TIDE; b = bw * 0.85; }
-                    else { col = C_TIDE; b = bw * 0.78; }
+                    // the steps of the depth, always water: TIDE, light and clear where it is shallow (by day about 78, 62, 46 of 100), the ground's own colour showing through as a sparse
+                    // ordered pattern (one pixel in four next to the shore, one in eight a block further out)
+                    if (m <= 1) { col = C_TIDE; b = bw * 1.22; if (dth < 0.25 && !plain) { col = ground_colour(fl % 64); b = b * 1.08; } }
+                    else if (m == 2) { col = C_TIDE; b = bw * 0.97; if (dth < 0.125) { col = ground_colour(fl % 64); b = b * 1.08; } }
+                    else { col = C_TIDE; b = bw * 0.72; }
                     // the light that dances on the ground under shallow water, by day only
-                    if (m <= 3 && !plain && gl_day > 0.5 && sk > 0.5) {
+                    if (m <= 2 && !plain && gl_day > 0.5 && sk > 0.5) {
                         let gx: f32 = ax + sx * (m as f32 - 0.5);
                         let gz: f32 = az + sz * (m as f32 - 0.5);
                         let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
-                        if (ln < 0.5 * near) { b = b * 1.3; }
+                        if (ln < 0.5 * near) { b = b * 1.25; }
                     }
-                    // crests: lighter and rough (a dithered edge), troughs smooth
-                    if (crest > 0.45 && m >= 3) { b = b * 1.32; if (crest > 0.8 && dth > 0.5) { col = C_MIST; b = bw * 0.9; } }
+                    // crests: lighter and rough (a dithered edge), troughs smooth; they run over the shallow part too
+                    if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && dth > 0.5 && m >= 3) { col = C_MIST; b = bw * 0.9; } }
                     else { b = b + crest * 0.05; }
                     // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
-                    if (gl_sunk > 0.05 && ripple > 0.3 && m >= 3) {
+                    if (gl_sunk > 0.05 && ripple > 0.3) {
                         let sp: f32 = dot(normalize(vec3(d.x + ripple * 0.05, dy, d.z + ripple * 0.035)), gl_sun);
                         // the spot of sun shrinks with distance (a dot far away)
                         if (sp > 0.9935 + 0.0035 * clamp((h.far - 10.0) / 20.0, 0.0, 1.0)) {
