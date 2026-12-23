@@ -296,7 +296,7 @@ fn tick() {
         if (wd != 0) { g_world = (g_world + wd) % 3; save_world_pick(); g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }
         if (g_have_save != 0 && btn(5)) { g_hold_b += 1; } else { g_hold_b = 0; }
         if (g_hold_b >= 90) { g_hold_b = 0; g_new = 1; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; return; }
-        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_AMBER); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
+        if (g_hold_b > 0) { panel(30, 56, 100, 18); ctext(60, C_FLAME, "HOLD B: A NEW WORLD"); color(C_SAND); rect(34, 69, (g_hold_b * 92) / 90, 2); return; }
         if (btnp(4) || btnp(6)) { start_play(); }
         music_sync();
         return;
@@ -323,15 +323,16 @@ fn tick() {
         if (btnp(1) || btnp(17)) { g_led_page = (g_led_page + 1) % 3; }
         if (btnp(0) || btnp(16)) { g_led_page = (g_led_page + 2) % 3; }
     } else { g_led_page = 0; }
+    if (g_led_page != 0) { g_led_show = 0; }
     if (g_led_page == 1) { draw_ledger_cairns(); }
     else if (g_led_page == 2) { draw_ledger_year(); }
     else {
         draw_ledger();
-        if (btnp(2) || btnp(14)) { g_led_hint += 1; }
-        if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); }
-        draw_ledger_hint();
+        if (btnp(2) || btnp(14)) { g_led_hint += 1; g_led_show = 1; }
+        if (btnp(3) || btnp(15)) { g_led_hint = max_i64(0, g_led_hint - 1); g_led_show = 1; }
+        if (g_led_show != 0) { draw_ledger_hint(); }   // a popup the player asked for, not a box over the list
     }
-    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
+    if (g_mt > 4 && (btnp(4) || btnp(5) || btnp(6) || btnp(7))) { g_led_show = 0; g_mode = M_PLAY; g_sel_used = 0; g_prev_sel = btn(7) ? 1 : 0; }
 }
 
 // your ember has gone out: a still moment, then dawn at the last hearth

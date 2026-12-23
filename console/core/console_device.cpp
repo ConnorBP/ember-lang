@@ -75,6 +75,7 @@ static void palette_install_console() {
         d.pal_base_glow[i] = kPaletteGlow[i];
         d.pal_base_warm[i] = kPaletteGlow[16 + i];
     }
+    vox::set_base_palette(nullptr, nullptr);
 }
 
 void device_reset(uint32_t seed) {
@@ -777,6 +778,7 @@ int64_t n_palette(uint8_t* p, int64_t len) {
         d.pal_glow[i] = pp.glow[i];
         d.pal_glow[16 + i] = pp.warm[i];
     }
+    vox::set_base_palette(pp.rgb, pp.glow);
     return 1;
 }
 // palette_fade(data, t): shows the mix of the base (t = 0) and `data` (t = 256), t clamped. The base does not move, so a

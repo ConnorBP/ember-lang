@@ -1,39 +1,42 @@
 // CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
 // block is drawn (which texture on the sides and on top, glowing, holes, and the lamp light it gives: flags bits 4..7), and the two world sprites (smoke and the fire column).
-// Changing the palette later means changing this file only (colours, textures, shades), not the game: the rest of the cart uses
-// the names below and never a bare colour number for the world. The shade table itself belongs to the console (vox_*).
+// Changing the palette later means changing this file only (colours, textures, sky), not the game: the rest of the cart uses
+// the names below and never a bare colour number for the world.
 
-// ---- the console palette of today, by job ----
+// ---- CAIRNLIGHT, the game's own 16 colours (plan_CART_PALETTES 7.1), by job ----
+// Set by load_looks() with palette(); the console's own colours are never used. The glow marks (*n) say which colours are lights: only FLAME,
+// AMBER (fire, lamps, emberstone, a lit hearth or kiln) glow; the greens, the browns, the sand and every grey never do.
 const C_VOID: i64 = 0;
 const C_NIGHT: i64 = 1;
 const C_DUSK: i64 = 2;
 const C_SLATE: i64 = 3;
-const C_STEEL: i64 = 4;
+const C_MOSS: i64 = 4;      // dark muted green: grass, leaves, reeds, the shade of the green things
 const C_FOG: i64 = 5;
 const C_MIST: i64 = 6;
 const C_FROST: i64 = 7;
-const C_CINDER: i64 = 8;
-const C_EMBER: i64 = 9;
-const C_FLAME: i64 = 10;
-const C_BLAZE: i64 = 11;
-const C_AMBER: i64 = 12;
-const C_GLOW: i64 = 13;
-const C_SPARK: i64 = 14;
+const C_CINDER: i64 = 8;    // dark red-brown: loam, board seams, the shade of wood
+const C_EMBER: i64 = 9;     // deep red: bricks, the warmth meter's low half (no glow)
+const C_FLAME: i64 = 10;    // *2 fire
+const C_TIMBER: i64 = 11;   // brown: wood, tools, the shade of sand
+const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk horizon
+const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
+const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
 const C_TIDE: i64 = 15;
-// jobs: the cairnfire's hottest colour (it moves with the palette), text, outline, the pointed-at block
-const C_CAIRNFIRE: i64 = 14;
+// jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
+const C_CAIRNFIRE: i64 = 7;
 const C_TEXT: i64 = 7;
 const C_TEXT_SHADOW: i64 = 0;
 const C_DIM: i64 = 5;
 const C_OUTLINE: i64 = 7;
-const C_ACCENT: i64 = 12;
-const C_GOOD: i64 = 13;
+const C_LINE: i64 = 5;      // rules and panel borders
+const C_ACCENT: i64 = 13;   // the selected thing, headings, hints (sand: a light, but not a glowing one)
+const C_GOOD: i64 = 14;     // done, saved, burning, enough
 const C_PANEL: i64 = 1;
 
 // ---- sky: [day, dusk, night] colours overhead and at the horizon ----
 // the sky by phase of the day: day, the first gold, sunset, afterglow, night (dusk and dawn are the same run of phases)
 const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];
-const SKY_LOW: i64[5] = [7, 12, 10, 9, 2];
+const SKY_LOW: i64[5] = [7, 13, 10, 9, 2];
 
 // ---- block ids ----
 const B_AIR: i64 = 0;
@@ -143,54 +146,54 @@ fn side_tex(id: i64) -> i64 {
 
 fn load_textures_a() {
     vox_tex(r"""
-        55655555
-        55555455
-        45555565
-        55655555
-        55555545
-        65555555
-        55545655
-        55555555
+        44e44444
+        44444144
+        144444e4
+        44e44444
+        44444414
+        e4444444
+        44414e44
+        44444444
     """, T_TURF_TOP);
     vox_tex(r"""
-        56545655
-        45554545
-        99a99899
-        98999a99
-        99899989
-        a9999989
-        99899a99
-        89999899
+        4e414e44
+        14441414
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18888188
     """, T_TURF_SIDE);
     vox_tex(r"""
-        99a99899
-        98999a99
-        99899989
-        a9999989
-        99899a99
-        89a99899
-        99989999
-        98999a98
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18b88188
+        88818888
+        81888b81
     """, T_LOAM);
     vox_tex(r"""
-        33334333
+        33335333
         33333332
-        44333343
+        55333353
         33233333
-        33333433
+        33333533
         23333333
-        33343333
-        34333332
+        33353333
+        35333332
     """, T_SLATE);
     vox_tex(r"""
-        ddddcddd
-        dcddddcd
+        ddddbddd
+        dbddddbd
         dddddddd
-        ddcddddd
-        dddddcdd
-        cddddddd
-        dddcdddd
-        dddddddc
+        ddbddddd
+        dddddbdd
+        bddddddd
+        dddbdddd
+        dddddddb
     """, T_SAND);
     vox_tex(r"""
         ffff6fff
@@ -203,46 +206,46 @@ fn load_textures_a() {
         ffffff6f
     """, T_WATER);
     vox_tex(r"""
-        43443449
-        43443439
-        44434449
-        34443448
-        43443449
-        43343439
-        44443449
-        43444438
+        b8bb8bb8
+        b8bb8b88
+        bbb8bbb8
+        8bbb8bb8
+        b8bb8bb8
+        b88b8b88
+        bbbb8bb8
+        b8bbbb88
     """, T_WOOD_SIDE);
     vox_tex(r"""
-        44444444
-        4cccccc4
-        4c4444c4
-        4c4cc4c4
-        4c4cc4c4
-        4c4444c4
-        4cccccc4
-        44444444
+        bbbbbbbb
+        bddddddb
+        bdbbbbdb
+        bdbddbdb
+        bdbddbdb
+        bdbbbbdb
+        bddddddb
+        bbbbbbbb
     """, T_WOOD_TOP);
 }
 
 fn load_textures_b() {
     vox_tex(r"""
-        ab.aabab
-        aa9ba.aa
-        .aabaa9a
-        aba.aaab
-        ab.aab.a
-        9aabaaab
-        aa.9aaba
-        ba.aab.a
+        4e.44e4e
+        441e4.44
+        .44e4414
+        4e4.444e
+        4e.44e.4
+        144e444e
+        44.144e4
+        e4.44e.4
     """, T_LEAF);
     vox_tex(r"""
-        33343333
-        33cc3334
-        4cedc333
+        33353333
+        33cc3335
+        5c7cc333
         33cc3333
-        2233ce3c
-        333cdc33
-        3343c3c3
+        2233c73c
+        333ccc33
+        3353c3c3
         33333233
     """, T_STONE);
     vox_tex(r"""
@@ -266,14 +269,14 @@ fn load_textures_b() {
         55555555
     """, T_CAIRN_TOP);
     vox_tex(r"""
-        cdeeeedc
-        deeeeeed
-        eeedeeee
-        eeeeeeee
-        eedeeeee
-        eeeeeede
-        deeeeeee
-        cdeeeedc
+        a7cccc7a
+        7cccccc7
+        ccc7cccc
+        cccccccc
+        cc7ccccc
+        cccccc7c
+        7ccccccc
+        a7cccc7a
     """, T_FIRE);
     vox_tex(r"""
         22212222
@@ -306,72 +309,79 @@ fn load_sprites() {
     // sprite 1: smoke, drawn by vox_spr flag 4 (only where the view shows sky, so it is seen from across the island)
     sprite(r"""
         ..5.........
-        ...4.5......
+        ...3.5......
         ....5.5.....
         .......5.5.5
-        ......4.5...
-        .....5.4.5..
+        ......3.5...
+        .....5.3.5..
         ..5.5.5.5.5.
-        ...4.5.5.4..
+        ...3.5.5.3..
         ....5.5.5...
-        ...5.5.4....
-        ..5.4.4.4...
+        ...5.5.3....
+        ..5.3.3.3...
         ...5.5.5....
         ..5.5.5.5...
-        ...5.4.5.5..
-        ....4...5...
-        ...5.5.5.4..
+        ...5.3.5.5..
+        ....3...5...
+        ...5.5.5.3..
         ......5.5...
-        .....4.4.5..
-        ......4.4...
-        .....5.4.4..
-        ....4.5.5...
-        .....5.4....
-        ......4.....
+        .....3.3.5..
+        ......3.3...
+        .....5.3.3..
+        ....3.5.5...
+        .....5.3....
+        ......3.....
         .....5.5....
-        ....4.......
+        ....3.......
         .....5......
-        ....4.4.....
-        .......4....
+        ....3.3.....
+        .......3....
     """, 1);
     // sprite 2: the cairnfire's column of flame
     sprite(r"""
         ......c.c.....
-        .....a.d.a....
-        ......c.d.c...
-        .....a.d.d.a..
-        ......c.d.c...
-        ...aacdddcaa..
-        ...aacdddcaa..
-        .aaccdddccaa..
-        .aaccdddccaa..
-        .aaccdddccaa..
-        .bbccdddddccbb
-        .bbcceeeeeccbb
-        ..bbcceeeeeccb
-        ..bbcceeeeeccb
-        ..bbcceeeeeccb
-        .bbcceeeeeccbb
-        .bbddeeeeeddbb
-        bbddeeeeeddbb.
-        bbddeeeeeddbb.
-        bbddeeeeeddbb.
-        .bbddeeeeeddbb
-        .bbddeeeeeddbb
-        ..bbddeeeddbb.
-        ...bbddeeeddbb
-        ...bbddeeeddbb
-        ...bbdeeedbb..
-        ...bbdeeedbb..
-        bbbddeeeeeddbb
-        bbddeeeeeddbb.
-        .bbddeeeddbb..
-        ..bbdeeedbb...
-        ....bdeeedb...
+        .....a.c.a....
+        ......c.c.c...
+        .....a.c.c.a..
+        ......c.c.c...
+        ...aacccccaa..
+        ...aacccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccccaa
+        .aacc77777ccaa
+        ..aacc77777cca
+        ..aacc77777cca
+        ..aacc77777cca
+        .aacc77777ccaa
+        .aacc77777ccaa
+        aacc77777ccaa.
+        aacc77777ccaa.
+        aacc77777ccaa.
+        .aacc77777ccaa
+        .aacc77777ccaa
+        ..aacc777ccaa.
+        ...aacc777ccaa
+        ...aacc777ccaa
+        ...aac777caa..
+        ...aac777caa..
+        aaacc77777ccaa
+        aacc77777ccaa.
+        .aacc777ccaa..
+        ..aac777caa...
+        ....ac777ca...
     """, 2);
 }
 
 fn load_looks() {
+    // the 16 colours, a glow mark (*n) after the colour, a name after the mark
+    palette(r"""
+        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE
+        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST
+        40261c:CINDER 8e1d19:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE
+    """);
     load_textures_a();
     load_textures_b();
     load_textures_c();

@@ -29,7 +29,7 @@ fn onum(x: i64, y: i64, c: i64, v: i64) {
 fn panel(x: i64, y: i64, w: i64, h: i64) {
     color(C_PANEL);
     rect(x, y, w, h);
-    color(C_STEEL);
+    color(C_LINE);
     rectb(x, y, w, h);
 }
 
@@ -188,7 +188,7 @@ fn draw_goal() {
     let w1: i64 = goal_line1(0 - 30, step);
     color(C_PANEL);
     rect(0, 0, w1 + 3, 9);
-    color(C_STEEL);
+    color(C_LINE);
     rect(0, 9, w1 + 3, 1);
     color((step == 9 && g_world != 1) || step == 12 ? C_GOOD : C_TEXT);
     goal_line1(2, step);
@@ -276,11 +276,11 @@ fn draw_move_hint() {
 // ---- screens ----
 fn draw_loading() {
     cls(C_NIGHT);
-    ctext(52, C_AMBER, "CAIRNLIGHT");
+    ctext(52, C_SAND, "CAIRNLIGHT");
     ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
-    color(C_STEEL);
+    color(C_LINE);
     rectb(40, 82, 80, 8);
-    color(C_AMBER);
+    color(C_SAND);
     rect(42, 84, (min_i64(g_gen, gen_total()) * 76) / gen_total(), 4);
 }
 
@@ -298,10 +298,10 @@ fn draw_title() {
     textscale(2);
     color(C_TEXT_SHADOW);
     cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
-    color(C_AMBER);
+    color(C_SAND);
     cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
     textscale(1);
-    ctext(38, C_BLAZE, "SURVIVE THE NIGHT");
+    ctext(38, C_SAND, "SURVIVE THE NIGHT");
     ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
     // the three worlds: left and right choose
     color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");

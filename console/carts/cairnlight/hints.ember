@@ -128,6 +128,7 @@ fn hint_show(h: i64) {
     else { g_hint_q = g_hint_q | (1 << h); }
 }
 fn hint_tick() {
+    if (g_mode != M_PLAY) { return; }     // a page (ledger, satchel, pause, settings) is open: the hint waits, and is not drawn over it
     if (g_hint_now >= 0) {
         g_hint_t -= 1;
         if (g_hint_t <= 0) { g_hint_now = 0 - 1; }
@@ -152,7 +153,7 @@ fn hint_watch() {
     if (g_world == 1 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
-    if (g_hint_now < 0 || g_set_hints == 0) { return; }
+    if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY) { return; }
     panel(4, 21, 152, 19);
     color(C_TEXT);
     cursor(7, 23); hint_l1(g_hint_now);

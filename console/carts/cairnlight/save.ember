@@ -301,7 +301,7 @@ fn set_value_text(row: i64) -> i64 {
 }
 fn draw_settings() {
     panel(6, 14, 148, 116);
-    ctext(19, C_AMBER, "SETTINGS");
+    ctext(19, C_SAND, "SETTINGS");
     for (let mut r: i64 = 0; r < 7; r += 1) {
         let y: i64 = 32 + r * 11;
         color(r == g_set_row ? C_ACCENT : C_TEXT);

@@ -151,6 +151,13 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
 // The colour of pixel (x, y) of the icon of block `id`, `big` for 16x16; -1 for none (no such block).
 int icon_pixel(int64_t id, int x, int y, bool big);
 
+// The 16 colours the cart shows, for the one place the renderer shades a colour itself (the sides of a block icon): rgb48 is 16
+// x RGB, glow16 the glow of each slot (0 none), both null for the console palette (the fixed ramp kShade[1]). For any other
+// palette the shade of a slot is the nearest colour to 0.62 of it among the darker slots that do not glow (unless it glows
+// itself), so a green stays on its green ramp and wood on its brown one. Called by palette() and by every reset.
+void set_base_palette(const uint8_t* rgb48, const uint8_t* glow16);
+int icon_shade(int c);                   // the colour one step darker than c in the current palette
+
 // Test hooks: helpers that must behave the same everywhere.
 int64_t fl_shr(int64_t v, int n);       // floor(v / 2^n), no shift of a negative value
 int64_t isqrt(uint64_t v);              // floor(sqrt(v))
