@@ -1,0 +1,63 @@
+// Float edge cases the lang corpus does not pin: min/max/round on NaN, signed zero and ties, f32 division, f32 rounding.
+// Values come from a global table and a loop so that no pass can fold them; every result is folded into a bit-exact checksum.
+// conf-case: minmax
+// conf-case: roundtie
+// conf-case: f32div
+// conf-case: f32chain
+global tab: f64[12] = [0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 4503599627370497.0, -3.25, 1e300];
+
+// Folds a float into the checksum so that NaN, +0 and -0 stay distinguishable.
+fn mix(h: i64, v: f64) -> i64 {
+    let mut c: i64 = 0;
+    if (v != v) { c = 999331; }
+    else if (v == 0.0) { c = 1000003 + ((1.0 / v) as i64) / 1000000007; }
+    else { c = ((v * 1024.0) as i64); }
+    return h * 1000003 + c;
+}
+
+fn minmax() -> i64 {
+    let mut h: i64 = 7;
+    let zero: f64 = tab[0];
+    let nan: f64 = zero / zero;
+    for (let mut i: i64 = 0; i < 12; i = i + 1) {
+        for (let mut j: i64 = 0; j < 12; j = j + 1) {
+            h = mix(h, min_f64(tab[i], tab[j]));
+            h = mix(h, max_f64(tab[i], tab[j]));
+        }
+        h = mix(h, min_f64(nan, tab[i]));
+        h = mix(h, min_f64(tab[i], nan));
+        h = mix(h, max_f64(nan, tab[i]));
+        h = mix(h, max_f64(tab[i], nan));
+    }
+    return h;
+}
+
+fn roundtie() -> i64 {
+    let mut h: i64 = 11;
+    for (let mut i: i64 = 0; i < 12; i = i + 1) { h = mix(h, round_f64(tab[i])); }
+    return h;
+}
+
+fn f32div() -> i64 {
+    let mut h: i64 = 13;
+    for (let mut i: i64 = 1; i < 400; i = i + 1) {
+        let a: f32 = (i as f32) * 0.37f;
+        let b: f32 = ((i * 7 + 3) as f32) * 0.011f;
+        let q: f32 = a / b;
+        h = h * 1000003 + ((q as f64) * 1000000.0) as i64;
+        h = mix(h, q as f64);
+    }
+    return h;
+}
+
+fn f32chain() -> i64 {
+    let mut h: i64 = 17;
+    let mut x: f32 = 0.1f;
+    for (let mut i: i64 = 0; i < 300; i = i + 1) {
+        x = x * 1.0001f + 0.0003f;
+        x = x - 0.00001f * (i as f32);
+    }
+    return mix(h, x as f64);
+}
+
+fn main() -> i64 { return minmax() + roundtie() + f32div() + f32chain(); }

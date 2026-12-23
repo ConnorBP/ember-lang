@@ -1,0 +1,8 @@
+// The test-only native debug_throw in mode 3 charges 5000 units, then raises an OutOfMemory pending trap without
+// throwing. Both backends must trap right after it, with the pending reason (not a budget detail).
+@on_tick
+fn tick() {
+    pset(1, 1, 1);
+    let r: i64 = debug_throw(3);
+    pset(2, 2, 2);
+}

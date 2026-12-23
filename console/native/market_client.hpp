@@ -694,28 +694,52 @@ private:
 };
 
 // ------------------------------------------------------------------ Atomic file helpers
+inline bool fsync_dir(const fs::path& dir) {
+    const int dfd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY
+#ifdef O_DIRECTORY
+                                                              | O_DIRECTORY
+#endif
+    );
+    if (dfd < 0) return false;
+    const bool ok = ::fsync(dfd) == 0;
+    ::close(dfd);
+    return ok;
+}
+
+// Writes `dest` through a temp file: write, fsync the file, rename over `dest`, fsync the directory. Without the fsyncs a
+// power cut can leave a zero-length file under the final name (rename reaches the disk before the data), and for
+// .market_meta.json that is the record the JIT trust rule reads.
 inline bool atomic_write_bytes(const fs::path& dest, const uint8_t* data, size_t len) {
     std::error_code ec;
     fs::create_directories(dest.parent_path(), ec);
     if (ec) return false;
     fs::path tmp = dest;
     tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        if (len > 0) f.write(reinterpret_cast<const char*>(data), std::streamsize(len));
-        f.flush();
-        if (!f) {
-            f.close();
-            fs::remove(tmp, ec);
-            return false;
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    bool ok = true;
+    size_t off = 0;
+    while (ok && off < len) {
+        const ssize_t n = ::write(fd, data + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+        } else {
+            off += size_t(n);
         }
+    }
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (!ok) {
+        fs::remove(tmp, ec);
+        return false;
     }
     fs::rename(tmp, dest, ec);
     if (ec) {
         fs::remove(tmp, ec);
         return false;
     }
+    (void)fsync_dir(dest.parent_path());   // best effort: the rename itself is already visible
     return true;
 }
 
@@ -737,40 +761,92 @@ inline bool is_market_cart_official(const fs::path& dir, const std::string& slug
     return rec && rec->type == JsonVal::Obj && rec->bool_or("official", false);
 }
 
-inline void update_market_meta_json(const fs::path& dir, const std::string& slug,
+// JSON string body for a value we write ourselves: the quote, the backslash and every control or non-ASCII byte are
+// escaped, so a catalog string can never close the string and add or rewrite a record.
+inline std::string json_escape(const std::string& s) {
+    std::string o;
+    for (const unsigned char c : s) {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back(char(c)); }
+        else if (c < 0x20 || c >= 0x7F) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", unsigned(c)); o += b; }
+        else o.push_back(char(c));
+    }
+    return o;
+}
+
+// The version string of a record: what a semver-ish tag needs and nothing a JSON writer or reader could trip over.
+inline bool is_valid_record_version(const std::string& v) {
+    if (v.empty() || v.size() > 16) return false;
+    for (const unsigned char c : v)
+        if (!(std::isalnum(c) || c == '.' || c == '+' || c == '-')) return false;
+    return true;
+}
+
+// Rewrites one record of `dir`/.market_meta.json (the other records are kept). Returns false, and writes nothing, when the
+// slug or version is not acceptable, or when the file exists but is not a JSON object whose every entry is an object: such
+// a file is the fail-closed state of market_record_for (every Market cart in the directory on the interpreter) and a
+// rewrite from an empty set would silently drop the other carts' records, handing them the JIT. The user clears that
+// state by deleting the file, after which every community Market cart already installed in `dir` has no record and runs on the
+// JIT until it is reinstalled (the TODO item "Market record file integrity" tracks a signature re-check at load).
+inline bool update_market_meta_json(const fs::path& dir, const std::string& slug,
                                     const std::string& version, int version_code, bool official = false) {
+    if (slug.empty() || !is_valid_record_version(version)) return false;
+    for (const unsigned char c : slug)
+        if (!(std::islower(c) || std::isdigit(c) || c == '_' || c == '-')) return false;
     const fs::path meta_path = dir / ".market_meta.json";
     std::map<std::string, MarketMetaRecord> records;
     {
+        std::error_code ec;
         std::ifstream in(meta_path, std::ios::binary);
         if (in) {
             std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             JsonVal root;
-            if (JsonParser(raw).parse(root) && root.type == JsonVal::Obj) {
-                for (const auto& kv : root.oval) {
-                    if (kv.second.type == JsonVal::Obj) {
-                        MarketMetaRecord mr;
-                        mr.version = kv.second.str_or("version", "1.0.0");
-                        mr.version_code = kv.second.int_or("version_code", 1);
-                        mr.official = kv.second.bool_or("official", false);
-                        records[kv.first] = std::move(mr);
-                    }
-                }
+            if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return false;
+            for (const auto& kv : root.oval) {
+                if (kv.second.type != JsonVal::Obj) return false;
+                MarketMetaRecord mr;
+                mr.version = kv.second.str_or("version", "1.0.0");
+                mr.version_code = kv.second.int_or("version_code", 1);
+                mr.official = kv.second.bool_or("official", false);
+                records[kv.first] = std::move(mr);
             }
+        } else if (fs::exists(meta_path, ec)) {
+            return false;   // present but unreadable: do not rebuild it from nothing
         }
     }
     records[slug] = MarketMetaRecord{version, version_code, official};
     std::string out = "{\n";
     size_t i = 0;
     for (const auto& kv : records) {
-        out += "  \"" + kv.first + "\": { \"version\": \"" + kv.second.version +
+        out += "  \"" + json_escape(kv.first) + "\": { \"version\": \"" + json_escape(kv.second.version) +
                "\", \"version_code\": " + std::to_string(kv.second.version_code) +
                ", \"official\": " + (kv.second.official ? "true" : "false") + " }";
         if (++i < records.size()) out += ",";
         out += "\n";
     }
     out += "}\n";
-    atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
+    return atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
+}
+
+// Installs a cart's files in three steps so every crash point is safe for the JIT trust rule (pocket_backend.hpp: only a
+// cart whose record says official runs on the JIT):
+//   1. a provisional record with official=false (a crash from here on leaves the interpreter in charge of whatever
+//      source is on disk, old or new),
+//   2. the cart (and its icon) atomically,
+//   3. the real flag, only after the new source is in place.
+// A "record before cart" order with the real flag would leave an old community source under official=true after a
+// community-to-official upgrade that dies between the two writes. `fail_after` (tests): stop after that many completed
+// steps (0 = run all three); the stop reports false like a storage error. Returns false when the cart write fails (the
+// provisional record stays).
+inline bool install_cart_files(const fs::path& dir, const std::string& slug, const std::vector<uint8_t>& src,
+                               const std::vector<uint8_t>& icon, const std::string& version, int version_code,
+                               bool official, int fail_after = 0) {
+    if (!update_market_meta_json(dir, slug, version, version_code, /*official=*/false)) return false;   // nothing written yet
+    if (fail_after == 1) return false;
+    if (!atomic_write_bytes(dir / (slug + ".ember"), src.data(), src.size())) return false;
+    if (!icon.empty()) atomic_write_bytes(dir / (slug + ".bmp"), icon.data(), icon.size());
+    if (fail_after == 2) return false;
+    // The cart is in place; a failure here leaves the provisional (community) record, which is the safe side.
+    return update_market_meta_json(dir, slug, version, version_code, official);
 }
 
 // ------------------------------------------------------------------ MarketHost
@@ -869,6 +945,8 @@ public:
     }
 
     bool enabled() const { return enabled_; }
+    // True while a Market refresh or install worker runs (the status bar's LED turns amber).
+    bool busy() const { return busy_.load(); }
     const std::string& install_dir() const { return install_dir_; }
 
     void on_cart_changed() {
@@ -925,10 +1003,14 @@ public:
             } else {
                 join_worker();
                 MarketUrl u = url_;
+                busy_.store(true);
                 worker_ = std::thread([this, u]() {
                     RefreshResult r = do_refresh_work(u);
-                    std::lock_guard<std::mutex> lk(mtx_);
-                    pending_refresh_ = std::move(r);
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        pending_refresh_ = std::move(r);
+                    }
+                    busy_.store(false);
                 });
             }
         }
@@ -955,10 +1037,14 @@ public:
                 join_worker();
                 ec_market_set_progress(20);
                 MarketUrl u = url_;
+                busy_.store(true);
                 worker_ = std::thread([this, u, inst_idx, slug, want_icon]() {
                     InstallResult r = do_install_work(u, inst_idx, slug, want_icon);
-                    std::lock_guard<std::mutex> lk(mtx_);
-                    pending_install_ = std::move(r);
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        pending_install_ = std::move(r);
+                    }
+                    busy_.store(false);
                 });
             }
         }
@@ -979,6 +1065,7 @@ private:
 
     std::mutex mtx_;
     std::thread worker_;
+    std::atomic<bool> busy_{false};
     RefreshResult pending_refresh_;
     InstallResult pending_install_;
 
@@ -1230,6 +1317,12 @@ private:
         cached_entries_.clear();
         ec_market_set_latest_runtime(r.latest_runtime);
         for (const FetchedEntry& fe : r.entries) {
+            // The installer refuses a version the record writer cannot store, so such a cart is not listed (it would show
+            // in the Market and then fail to install with a storage error).
+            if (!is_valid_record_version(fe.version)) {
+                if (!quiet_) std::fprintf(stderr, "MARKET SKIP slug=%s: version '%s' is not [0-9A-Za-z.+-]{1,16}\n", fe.slug.c_str(), fe.version.c_str());
+                continue;
+            }
             const int idx = ec_market_add_entry(
                 fe.kind, fe.slug.c_str(), fe.title.c_str(), fe.author.c_str(),
                 fe.tag.c_str(), fe.version.c_str(), fe.version_code,
@@ -1270,16 +1363,13 @@ private:
         const std::string ver = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].version : "1.0.0";
 
         const fs::path dest_dir(install_dir_);
-        const fs::path cart_dest = dest_dir / (slug + ".ember");
-        if (!atomic_write_bytes(cart_dest, r.src_bytes.data(), r.src_bytes.size())) {
+        // Record, cart, real flag (install_cart_files): the JIT trust rule reads the record, so it must never say official
+        // while the new source is absent, nor stay official over community bytes.
+        const std::vector<uint8_t> no_icon;
+        if (!install_cart_files(dest_dir, slug, r.src_bytes, kind == 0 ? r.icon_bytes : no_icon, ver, vc, is_official)) {
             ec_market_set_state(ember::console::kMarketError, ember::console::kMarketErrStorage);
             return;
         }
-        if (kind == 0 && !r.icon_bytes.empty()) {
-            const fs::path icon_dest = dest_dir / (slug + ".bmp");
-            atomic_write_bytes(icon_dest, r.icon_bytes.data(), r.icon_bytes.size());
-        }
-        update_market_meta_json(dest_dir, slug, ver, vc, is_official);
 
         if (kind == 1) {
             ec_set_bootloader_version_code(vc);

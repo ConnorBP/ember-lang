@@ -27,6 +27,8 @@ case "${STUB_MODE:-quick}" in
   sleep) trap 'exit 0' TERM; sleep "${STUB_SLEEP_SECS:-30}" & wait; exit 0 ;;
   stubborn) trap '' TERM; sleep 60; exit 0 ;;
   fail) exit 3 ;;
+  crash) exit 139 ;;
+  crash1) [ "$(grep -c '^args:' "$STUB_OUT")" = 1 ] && exit 139; sleep "${STUB_QUICK_SECS:-2}"; exit 0 ;;
 esac
 STUB
   chmod 755 "$1"
@@ -106,6 +108,14 @@ echo "== 3. EmuELEC: a crash of the game and a SIGTERM of the launcher both brin
 run_launcher x STUB_MODE=fail EMBER_POCKET_IN_UNIT=1
 check "game failing at once: the retry ladder ran (3 starts)" '[ "$(grep -c "^args:" $T/out.log)" = 3 ]'
 check "emustation started after the failed game" 'grep -q "^systemctl --no-block start emustation" $T/calls.log'
+: > "$T/calls.log"; : > "$T/out.log"
+run_launcher x STUB_MODE=crash1 EMBER_POCKET_IN_UNIT=1
+check "a crash (status 139) is retried once with the same options: 2 starts" '[ "$(grep -c "^args:" $T/out.log)" = 2 ]'
+check "the same-options retry keeps the audio (no --no-audio on either start)" '! grep "^args:" $T/out.log | grep -q -- "--no-audio"'
+: > "$T/calls.log"; : > "$T/out.log"
+run_launcher x STUB_MODE=crash EMBER_POCKET_IN_UNIT=1
+check "a crash every time: same-options retry first, then the no-audio ladder (4 starts)" '[ "$(grep -c "^args:" $T/out.log)" = 4 ]'
+check "the second start still has audio, the third does not" '[ "$(grep "^args:" $T/out.log | sed -n 2p | grep -c -- --no-audio)" = 0 ] && grep "^args:" $T/out.log | sed -n 3p | grep -q -- --no-audio'
 : > "$T/calls.log"; : > "$T/out.log"
 ( env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" STUB_CALLS="$T/calls.log" STUB_OUT="$T/out.log" STUB_MODE=sleep STUB_SLEEP_SECS=30 \
     EP_PROC_INPUT_DEVICES="$SRC/testdata/ans13_input_devices.txt" EMBER_POCKET_ES_CFG_DIR="$T/escfg" EMBER_POCKET_START_GAMES_LOCK="$T/state/start.games" \

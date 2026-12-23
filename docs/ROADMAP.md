@@ -1133,7 +1133,7 @@ So iOS runs ember through the interpreter first. AOT-compiled arm64 objects are 
 - **One shared native synth with PCM hash tests** (GA-POCKET-07, P2) — The native synth claims to match `audio.js` but differs in envelope, master gain and noise. Move it to `console/native/synth.*`, align it with `audio.js`, and add `--dump-audio` with per-platform FNV goldens. **Dependency:** GA-POCKET-01. **Status:** TODO.
 - **Cross-platform float-math determinism in the console sandbox** (GA-POCKET-08, P2) — Bind transcendental natives to a bundled portable libm subset, console-only, so community carts and global leaderboards produce identical results on glibc, Apple, MinGW and Emscripten. **Dependency:** GA-POCKET-03/04 CI. **Status:** TODO.
 - **Native `--watch` cart dev loop** (GA-POCKET-11, P2) — `ember_pocket_native --cart x.ember --watch` keeps state across a hot swap, reusing `console_run --swap`. **Dependency:** GA-POCKET-01. **Status:** TODO.
-- **Native screen looks** (GA-POCKET-10, P1; raised from P3 on 2026-12-17 at the user's request: the native runtime is missing the web console's pixel-emulating screen shaders) — Port the web display pipeline (`tools/display/display.js` + `presets.json`: the integer LUT with `backlight()`/`light()`, the cell-gap pixel grid, bloom, vignette and the Calm flash gain) to `ember_pocket_native`, with the Crisp, Soft LCD and Warm glow presets selectable by CLI, environment variable and hotkey, and an off switch. Default to the web default (Soft LCD) unless measurements on the handheld force Crisp there. Check output against the `tools/display/ref.py` CPU reference and keep the window goldens deterministic on x64 and ARM64. **Dependency:** GA-POCKET-01 (done on `feat/pocket-native-frontend-border`). **Status:** the shaders landed on `feat/pocket-native-display`: the web's GLSL runs as OpenGL ES 2.0 through SDL2 (generated from `display.js`, `--display off|crisp|soft|glow`, F3 / L1+R1, Soft LCD with the pixel grid by default, a frame-time quality ladder, and the flat CPU path as the fallback), tested against `ref.py` on Mesa llvmpipe (x64 and ARM64 under QEMU). **Still open:** the per-frame cost on the R36S (Mali-G31), the Mali shader compile and the KMSDRM GLES2 context are unverified on a device; persistence of the look waits for GA-POCKET-02. Design: `docs/planning/plan_DISPLAY.md` section 16.
+- **Native screen looks** (GA-POCKET-10, P1; raised from P3 on 2026-12-17 at the user's request: the native runtime is missing the web console's pixel-emulating screen shaders) — Port the web display pipeline (`tools/display/display.js` + `presets.json`: the integer LUT with `backlight()`/`light()`, the cell-gap pixel grid, bloom, vignette and the Calm flash gain) to `ember_pocket_native`, with the Crisp, Soft LCD and Warm glow presets selectable by CLI, environment variable and hotkey, and an off switch. Default to the web default (Soft LCD) unless measurements on the handheld force Crisp there. Check output against the `tools/display/ref.py` CPU reference and keep the window goldens deterministic on x64 and ARM64. **Dependency:** GA-POCKET-01 (done on `feat/pocket-native-frontend-border`). **Status:** the shaders landed on `feat/pocket-native-display`: the web's GLSL runs as OpenGL ES 2.0 through SDL2 (generated from `display.js`, `--display off|crisp|soft|glow`, F3 / L1+R1, Soft LCD with the pixel grid by default, a frame-time quality ladder, and the flat CPU path as the fallback), tested against `ref.py` on Mesa llvmpipe (x64 and ARM64 under QEMU). **Measured on the ANS13 (Mali-G31) on 2026-12-22:** the KMSDRM context works and the looks hold 60 fps (see "A Cheaper Screen Look" below). **Still open:** persistence of the look waits for GA-POCKET-02. Design: `docs/planning/plan_DISPLAY.md` section 16.
 - **Android** (GA-POCKET-12, open question) — Is Android in scope? The console core needs no JIT, SDL supports Android, and Android handhelds match the `handheld` border case. **Dependency:** a user decision, then GA-POCKET-01 and GA-IOS-02. **Status:** TODO (needs decision).
 
 #### A3. Virtual console border (two modes, web and native)
@@ -1279,7 +1279,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
 - **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
 - **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
 - **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
-- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget. Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
+- **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget (the budget is 2M since 2026-12-22, so 27%). Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** TODO.
 - **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
 - **Code density** (GA-PERF-09, P2) — Use short immediate encodings at emit time; `movabs` everywhere is about 190 B of x64 per source line. Add a `ZeroFill` op (`rep stosq` / `stp xzr` loop) in place of unrolled zero-init, which turns a 32 KB local array into 57 KB of code. **Dependency:** overlaps GA-PERF-02. **Status:** TODO.
 - **JIT code arena** (GA-PERF-10, P2) — Bump-allocate per module or hot-reload generation with one seal per arena, in place of one `mmap` per function, which uses 4.0x the memory on 16K pages (Apple Silicon and iOS dev builds). **Dependency:** none. **Status:** TODO.
@@ -1367,6 +1367,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
+| 15 | Ember Pocket carts on the native JIT (user decision 2026-12-20: "They NEED TO USE JIT"): Stages 0-1 merged (PR #70); Stage 2 (post-native budget and pending-trap checks, noexcept shims), the review follow-ups and Stage 5 (JIT default natively, trust-based backend choice, quarantine marker, PERF lines, backlog clamp) | `docs/planning/plan_CONSOLE_JIT.md` | done on `feat/console-jit-default`; open: the ANS13 device run, macos-arm64 CI, D1, Stage 4, Stage 6 (see the "Carts on the JIT" status in the ANS13 section) |
 
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
@@ -2095,7 +2096,7 @@ x86) remain documented above rather than queued here.
      fallback.
    - Cut the dig-tick peak; `render.ember` rebuild_terrain_spans is about 350k of the 712k units.
    - Cut the cost of settled pools that keep shimmering.
-   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 1,000,000-unit ceiling.
+   - Set a ms-per-tick budget on wasm2js and a slow device, not only the 2,000,000-unit ceiling.
 6. **Schedule.** Starts after Romi's Castle. It folds in the open playtest follow-ups (2), (5), (12), (13) and (14).
 7. **Global Scoreboard.** The Steamworks board lands with this overhaul, so its metric survives the redesign: board `main` =
    chambers cleared plus par stars, or the overhaul's own skill metric; tag in save slots 58..63 after checking its saves.
@@ -2433,10 +2434,36 @@ Port of draft 3 (2026-12-22), done on this branch (plan 16 "Port of draft 3"):
    - **Done when:**
      - all three carts above fit the 16.7 ms budget on the ANS13;
      - every console test passes with both the JIT and the interpreter.
-   - **Open after Stage 0+1 review (2026-12-21):** macos-arm64 CI green for `console_headless_jit`,
-     `console_run_backend` and `console_cart_cmp_script` before merge; Stage 2 tail-position RC58 fixtures and a
-     `pending_trap` check in `run_slot`; count per-call interpreter fallbacks (`console_run --backend jit` exits 3)
-     plus ~64 KiB load-time stack slack; scale wall-clock test limits by an emulation flag, not `__aarch64__`.
+   - **Status (2026-12-21, branch `feat/console-jit-default`):** Stages 0 and 1 merged (PR #70). Stage 2 and Stage 5 are
+     done on the branch, plus the PR #70 follow-ups; `docs/planning/plan_CONSOLE_JIT.md` has the deviations.
+     - Stage 2: `native_budget_recheck` after every native in both emitters (pending trap, then `budget <= 0`);
+       `pending_trap_flag` in the `context_t` POD prefix with one writer API; `NativeShim` noexcept wrappers on every
+       console native; the RC58 tail fixtures (no expected-fail left); the `run_slot` pending-trap backstop.
+     - Follow-ups: per-call fallback counter (`console_run --backend jit` exits 3), 64 KiB load-time stack slack, lerp
+       in the float parity pin, headless sections renumbered 47/48, `prof_symbolize` names.
+     - Stage 5: the native frontends and `console_run` default to the JIT, chosen per load at one choke point;
+       community and unreadable-record Market carts stay on the interpreter; the `jit.booting` / `jit.crashed` /
+       `jit_quarantine.txt` marker (two strikes quarantine a cart+source until the build changes, `--jit-retry`);
+       `EMBER_POCKET_PERF=1` PERF and PERF_SUMMARY lines; the frame loop drops the catch-up backlog beyond one tick,
+       which closes the audio item (5) below.
+     - Review 2: the Market record file is escaped and validated (version `[0-9A-Za-z.+-]{1,16}`), never rebuilt from an
+       unparsable file, fsynced, and its provisional write is checked; the shim registry is filled from the shim itself;
+       the 64 KiB slack is pinned through the load path. Still open: a signature re-check at load instead of the
+       installer-written `official` flag (TODO.md, "Market record integrity").
+     - Review 3: the launcher retries a start that died with a signal (status above 128) or left `jit.crashed` once with
+       the same options before dropping audio; `jit.booting` carries the writer's pid and start time and a marker whose
+       process is still running is not a crash (a second instance); plan text fixed. Left as they are: the quarantine
+       list is never removed so each start hashes the executable (about 30 ms on x64, not a bug), the native Market
+       client hides catalog versions the core and the web still list, and the fallback counter is not atomic.
+     - **Open:** the device run on the ANS13 (p99 under 8 ms with `EMBER_POCKET_PERF=1`; the user plays); macos-arm64 CI
+       green before merge, and the macOS `ucontext` use in `console_run --test-private-stack` is unverified; D1 (the user
+       decides when community Market carts may use the JIT) and Stage 4 (reserved script stack, K1 check, fuzz); Stage 6
+       (CI, device scripts, gate-2 `--units-trace` and a second `std` input); a deterministic JIT hang alternates
+       hang, interpreter, hang across boots instead of being quarantined (no fault, so no crash record; the options are
+       counting two stale markers as a strike, or keeping the rule); no replacement for `test_live_run.sh`
+       (`pocket_display_e2e` and `pocket_backends_e2e` cover the windowed binary and the shared backend code); the
+       duplicate headless section 5 (not renumbered); Market item (4), shipping the JIT build as the packaged port,
+       follows the device run.
 4. **Measuring real play.** Add an env-gated `PERF` line to the native frontend, printed once per second: mean and
    maximum tick ms, steps per frame, and draw and present ms. Use it to check Last Ember in real play, and to decide
    whether the 4-ticks-per-frame catch-up rule should change.
@@ -2586,7 +2613,7 @@ Port of draft 3 (2026-12-22), done on this branch (plan 16 "Port of draft 3"):
    - `console_bootloader_test`: 220 passed, 0 failed. `oldglibc_selftest`: C++ exceptions through the gcc 8 unwinder (also across a
      `std::thread`), timed waits, `std::random_device`, the shims: ok.
    - `ember_pocket_native --headless` frame hashes of 8 launcher-to-cart runs equal the x64 host build's (same checkout): homefire `8450cd5a`,
-     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c`,
+     sunward `11b8348c`, tidewatch `817a2bda`, updraft `7682fdf2`, warmlings `a27e12f0`, cinder_run `7ed1396b`, ember_pinball `4a2f580c` (at that date; the pin is now `e122175c`, see the 2026-12-22 pinball section; tidewatch is `ddb88c6c` since the 18-cart launcher grid moved its launch tick to 36),
      steamworks `0801de42`.
    - The real binary with the sysroot's SDL2 2.0.9 (dummy video/audio): 720x720 window layout as in item 5 and the window hash
      `1195d2ef` equal to the host's headless window dump; SDL run == headless frame hash; the Select+Start chord goes launcher -> homefire ->
@@ -2686,4 +2713,292 @@ The spike reports ticks and units per frame at each resolution and view distance
 5. The L1+R1 screen-look chord must keep working without stealing single shoulder presses from carts.
 Fallback without sticks (a device or keyboard with a D-pad only): the D-pad turns and moves, and a held button switches it to look.
 
+**Input extension plan (2026-12-21, started ahead of the game):** `docs/planning/plan_CONSOLE_STICKS.md`, branch `feat/console-analog-sticks`. Cart API: `stick(n, axis)` (-127..127 after a frontend deadzone; Y down is positive) and buttons 8..13 (X, Y, L1, R1, L2, R2); a new export `ec_tick_ex(buttons, lx, ly, rx, ry)` with `ec_tick` unchanged, so goldens and saves do not move; no capability query; the runtime stays 1.2.0 until the first Market cart calls `stick`. Native: GameController plus a raw `play_joystick` table, and the L1+R1 look chord fires only when both shoulders go down within 6 ticks (single presses reach carts at once). Web: the Gamepad API, WASD as the left stick and arrows as the right, opt-in pointer-lock mouse look. Scripts: `t:mask:lx:ly:rx:ry`. Five stages (core and scripts first); the deadzone (provisional 4096 raw) is set by the main session's ANS13 measurement (plan section 11). User decisions with defaults: plan section 12. **Built 2026-12-21 (Stages 1-4; Stage 5 and the device check open):** `ec_tick_ex`, native 90 `stick`, buttons 8..13, scripts `t:mask:lx:ly:rx:ry` through one parser (`console/tools/input_script.hpp`), the probe cart `console/tests/fixtures/stick_probe.ember`; native `console/native/pad_map.hpp` (SDL-free mapping, ANS13 raw table, 6-tick look chord) with `pocket_pad`, `pocket_pad_window` and `console_run_sticks` ctests; web `makeStickInput` (Gamepad API, WASD/arrows, opt-in mouse look) with `stick_input_test.cjs` in the gate; both web modules rebuilt and re-stamped. Not yet measured: the ANS13 deadzone (plan section 11).
+
 **Order:** queued after Romi's Castle ships (user, 2026-12-21: one game at a time). The Step 0 spike is engine-side and can be scheduled earlier if the user asks.
+
+## Ember Pinball: Real Table Physics and No More Loops (user-requested 2026-12-22)
+
+The user: the ball gets stuck in a loop at the two slingshots, "up into the left" and down again; the kicks should vary a little with
+the hit, the path should differ a hair from run to run "just like if the table had shifted a little", and the table needs real
+forces: a little drag, the slope. Design, numbers and tests: `docs/planning/plan_PINBALL_PHYSICS.md`.
+
+**Found (measured with simulated players, 2026-12-22):**
+1. The loop is real: 29 % of a casual player's balls and 37 % of a practiced player's fly the same lap at least twice (right slingshot, left, right,
+   rune targets, back), up to 18 rounds in 28 s. The cause is a kick that always ends at the same speed together with flight that loses nothing.
+2. Two traps the user did not report: an endless bounce on the end of the first rune target that scores for ever, and dead balls in a
+   notch where the feed rails meet the flippers. 19 to 46 % of simulated games never ended because of them (cut at 500 s).
+3. Native builds start every cart from the same random seed.
+
+**Work:**
+1. A fresh seed for every cart load in windowed native play; `--seed`, headless, scripted runs and golden hashes stay repeatable.
+2. The table model in the cart: rolling resistance, drag, rubber that returns less of a fast hit, friction with spin, slingshots
+   and bumpers that add to the ball's speed according to where and how hard it hits, flippers that speed up, a table that leans a
+   hair differently each game, and the geometry fixes. Prototyped: 0.9 % and 1.0 % of balls repeat a lap, no dead spot, a third fewer units a tick.
+3. `console/tests/pinball_test.cjs` in the web gate, with a control for each check (harness in `console/tests/pinball_bots/`).
+4. **User decision: the scoreboard.** Typical scores fall by 35 to 70 %, and scores posted from the old table may come from the
+   endless lane. Recommended: a fresh board; the alternative is to clear the old one. Until then the board stays as it is.
+5. The user plays it on the web and on the handheld and judges the feel.
+
+**Status 2026-12-22:** items 1 to 3 are built on `feat/pinball-physics` (seed fix and physics as two commits, not pushed). With 600 games for each of four
+simulated players the share of balls that fly the same lap twice fell from 28.6 % (casual) and 37.4 % (practiced) to 0.9 % and 1.0 %, hung games from 19 to 46 % to 0 to 0.5 %, and a tick costs 183,000
+units on the module (was 285,000; worst 286,000, was 454,000). `pinball_test.cjs` runs in wave 2 of the web gate. The scoreboard decision (4) is made and built (2026-12-22): the cart posts to a fresh board `table2`, the old `main` board stays unused, the local records start again with the old best kept as OLD TABLE BEST (save slots 5 and 6), no server change and no manual step. Open: the feel check (5); the aarch64/QEMU
+frame-hash run was not done here (the pin `e122175c` comes from the x64 build).
+
+**Review fix 2026-12-22 (a ball resting on a wall tip):** a ball laid at rest on the top of ten wall ends (the lane dividers, the slingshot tops, the inlane wall tops, two arch ends) could stay for up to 370 ticks (6 s): `bounce` rounds its impulse to whole units, and a settling contact within about 14.5 degrees of vertical lost the sideways part of gravity entirely. `bounce` now puts what the rounding drops into the ball's carried fractions (`fx`, `fy`), so the lean of the normal always moves the ball. Result: 1,336 tip starts (seeds 1 to 8), none held 2 s (was 90), slowest 93 ticks (was 370); slowest grid start 257 ticks (was 531); balls still for 3 s or more 0.0 % for all four simulated players (240 games each), longest still 0.7 s; the lap figures stay at 0.0 to 0.1 %. `pinball_test.cjs` now limits the slowest start (400 ticks) and the tip starts (none held 2 s, slowest under 150 ticks), with the control `noCarry` (the old rounding) that must fail both; the `noPosts` control now needs seeds 1 and 2 at a step of 3 to show its trap. The frame-hash pin `e122175c` is unchanged (55 ticks, before any contact). Also: the unused `Options.fresh_seed` was removed; the single ball-search timer is still shared by all balls (a cradled ball keeps it quiet), harmless now that nothing rests.
+
+## Filter Lab and Classic Filter Models (user-requested 2026-12-21)
+
+The user, 2026-12-21: "You know what else we need, I think, is filter emulation like the famous Korg filter. And if it's not too crazy, maybe we should use our live audio VST system as the basis for designing our filters. Set up a test harness where you can enter in spectrums and analyze the results to see if your filters are behaving correctly and create the code in an Ember script for each filter. Then you can just drop them in place for use in our music system." Plan: `docs/planning/plan_FILTER_LAB.md`.
+
+1. **The lab (`filter_lab`, `tools/filter_lab/`).** A command-line tool that compiles a filter script with the VST wrapper's own `ProcessPlan::compileSingleScript` (same JIT, `@realtime` rules and `audio_*` natives), so a script that passes runs unchanged in the VST and hot-reloads. Signals are entered as spectra (white, pink, brown, a tilt, or Hz/dB breakpoints) and played as periodic multisines or noise; there are also log sweeps, sines, combs, band-limited saw, square and pulse at a pitch, and impulses, at 44.1, 48 and 96 kHz and any block size. It measures magnitude and phase (multisine; the swept-sine and Welch estimators of the plan are not built), the -3 dB point, slope, resonance peak and Q, self-oscillation onset and pitch tracking, THD and the harmonic profile against level and drive, aliasing, DC, stability under torture, denormals with FTZ off, zipper and clicks, smoothing time, block-size and channel invariance, hot-reload continuity and CPU. References are each circuit's analog model and its exact trapezoidal twin, per-filter nonlinear targets, and (added in review) a finely stepped RK4 integration of each circuit's equations as the large-signal ground truth (`nlref`). Output: PASS/FAIL per check, a Markdown report with SVG plots (the PNG spectrogram of the plan is not built), CSV, and WAV renders (OGG copies for listening go to `/home/connor/music_work/filters/`). The harness's block runner moves to a shared `plan_runner.hpp` first, with identical output.
+2. **Four filters in Ember** (`examples/filters/`, one self-contained VST script each, zero-delay-feedback and prewarped, with the circuits' nonlinearities and 1x/2x oversampling; the 4x stage was cut). Our names, with the circuit each models named only in comments and docs: **Howl** (the MS-20 filters: Korg35 Sallen-Key "Classic" and LM13600 OTA "Late", LP, the real 6 dB/oct HP, and HP-to-LP series), **Cascade** (the four-pole transistor ladder with pole-mixed modes), **Prism** (the SEM-style state-variable filter: LP-notch-HP morph and BP) and **Squelch** (the TB-303-style diode ladder). Targets are pinned per filter in the plan (section 4), derived from Stinchcombe's published circuit analyses and the TPT literature; no third-party code is used. Each per-sample core is written in a small f64-only subset with no natives, so it can be translated mechanically to C++ and JavaScript; bit-exact parity holds for the core given `fx_g` and `fx_c`, while the glue (`tan_f64`, `exp_f64`, `log_f64`, `audio_*`) needs its own subset implementation or a stated tolerance.
+3. **Tests.** CTest `filter_lab_selftest` (the analysis against analytic answers), `filter_lab_controls` (a textbook biquad must measure within 0.001 dB; broken mutants must each fail exactly their listed checks: the plan lists 19 filter mutants, 8 are built) and `filter_lab_howl`, `_cascade`, `_prism`, `_squelch` at a quick tier. CTest gates only exact outcomes; time is printed.
+4. **Music-system integration: the user chose option (a) on 2026-12-22** (the filters in Ember form everywhere; see the section "Ember to WebAssembly and the Filters in Ember Form" below, whose measurements replace the cost figures here). The options as they were put (plan section 6): (a) run the Ember scripts in the console's audio path (native JIT; the interpreter in an AudioWorklet on the web); (b) a generator that turns the validated Ember cores into C++ for `pocket_audio.hpp` and an AudioWorklet in JavaScript, with bit-exact parity tests on the cores and tolerance tests on the glue; (c) a hand port. Measured on 2026-12-21 under qemu-aarch64: the ladder probe body costs about 815 instructions per sample on the Ember ARM64 JIT plus about 350 of per-sample native glue, against about 67 in C++. Projected for three filtered lanes at 48 kHz on the ANS13: (a) 40 to 115% of one A35 core, (b) and (c) 3 to 9%. Recommendation: (b), with a per-lane bus filter (`filter <lane> <type> cut .. res .. env .. dec ..` in tune text and a `music_filter` native), sequenced after `feat/music-slide-lead` merges and not reusing its field-0 bits. Decisions D1-D6 are listed in plan section 6.6.
+
+**Status (2026-12-21, branch `feat/filter-lab`):** L0 and L1 are built and committed. L0: `examples/vst3_wrapper/plan_runner.hpp` and `denormal_guard.hpp`, with `vst_dsp_harness` output byte-identical. L1: `filter_lab` (`tools/filter_lab/`, user guide `docs/FILTER_LAB.md`) with `run`, `measure` and `selftest`, 17 checks, spectra as breakpoints or colours played as multisines, Markdown/SVG/CSV reports, and CTest `filter_lab_selftest` and `filter_lab_controls`. Controls: a textbook f64 biquad measures within 0.001 dB and 0.01 degrees; the shipped `filter_vst.ember` passes at its honest accuracy (finding: f32 coefficient rounding costs 0.034 dB at 50 Hz, Q 10; fixed 0.005 smoothing is rate-dependent); a deliberately broken `filter_vst` copy fails `response` and `resonance` and nothing else; 11 stand-in mutants (of the controls) each fail exactly their listed checks. The plan's 19 filter mutants (of Howl, Cascade, Prism and Squelch) and the checks `selfosc`, `nonosc`, `compress`, `contrast`, `alias` need the real filters and come with F1 to F4. F1 (Howl) is next.
+
+**Status (2026-12-22, branch `feat/filter-lab`): F1 to F4 are built.** `examples/filters/` holds Howl (the MS-20's Classic and Late characters, LP, 6 dB/oct HP, series), Cascade (transistor ladder: LP24, LP12, BP12, HP24, `Comp`), Prism (SEM-style SVF: LP/notch/HP morph and BP) and Squelch (TB-303 diode ladder, `Comp`, `Thin`), each one self-contained VST script (assembled from `examples/filters/parts/` by `assemble.sh`), trapezoidal and zero-delay-feedback, with the circuits' nonlinearities, 1x or 2x oversampling and per-sample smoothing, and each with a lab spec (`howl.flab` and so on) that passes at the quick tier against closed-form circuit models (response within 0.05 dB and 0.5 degrees, -3 dB points, slopes, resonance, self-oscillation pitch, THD, compression, DC, torture, denormals, zipper, glide, block, channel, reload and rate invariance). New lab pieces: checks `selfosc`, `nonosc`, `compress`, `contrast`, `alias`; `render` and `design-halfband`; five filter mutants. Listening renders (saw bass line through a slow cutoff sweep at low, medium and high resonance for every filter, plus the MS-20 driven into its scream) and a response contact sheet are in `/home/connor/music_work/filters/`. Deviations and findings (2x oversampling only, no CV, Howl Classic and Prism alias above the plan's -50 dB at 48 kHz, zipper pinned at -46 dB, 14 of the plan's mutants not built) are in `docs/planning/plan_FILTER_LAB.md` section 10. The integration into the console's music (stage I) waits for the user's listening verdict and D1-D4.
+
+**Review fixes (2026-12-22, branch `feat/filter-lab`).** (1) Prism under heavy drive emitted non-harmonic junk that its own circuit does not make (-3.5 dB at the gated point against the circuit's -84.7 dB; the plan had recorded it as aliasing and named 4x oversampling as the remedy, which was the wrong diagnosis: it is the trapezoidal step against the flat-topped integrator saturators). Prism's drive was bounded to +4 dB (-123.6 dB at Quality 0, -93.9 dB at Quality 1 at the gated point; item (6) found the cause was the step, not the level, so the bound is now only the level the circuit reference is gated at, `FX_DRIVE_DB`), the plan section 10 and the spec comment are corrected, and the vacuous `alias` pin (`x,-15`) is replaced by `-60`. (2) New check `nlref`: the large-signal ground truth, each circuit's equations integrated by RK4 (`tools/filter_lab/ref_ode.cpp`), compared with the script at Drive 1 by non-harmonic energy, peak and fundamental; validated against the analog models in the selftest; all four filters gated on it; mutant `m_hotdrive_prism` (the former drive) fails it. (3) `nonosc` windows scale with T60 and the printed target is the gate; mutant `m_longring_prism`. (4) A non-finite input sample no longer poisons the filters for good (input and output guards in the shared glue; new check `nonfinite`; mutant `m_noguard_cascade`). (5) The plan's sections 0, 6.3, 6.5 and 10 note 4 now say that bit-exact parity holds for the cores given `fx_g` only. (6) Second review (2026-12-22): Prism at Quality 0 latched into a full-level oscillation after one click at a high Cutoff (the circuit and Quality 1 decay), and hot input still made junk; the cause is the plain trapezoid against the flat-topped saturators (an exact nonlinear solve latches too), fixed in the core by a discrete-gradient (energy-conserving) step with no change to the small-signal response; new check `decay` (impulse then silence, Quality 0 and 1, Cutoff to 20000, kicks 1 and 4, 44.1 and 48 kHz), `nlref` widened to Cutoff 12000 to 15000 and above 0 dBFS, mutant `m_trapezoid_prism`; what stays off the gates (Quality 0 hot-peak overshoot from the prewarped slew, the circuit's jump resonance at 0 dBFS, Quality 1 Cutoff 15000 above 0 dBFS at -49 dB against a -50 gate) is in plan section 10. (7) Third review: Prism's Newton loop clamped to the bracket before it tested for convergence, so a step that rounded to zero was thrown away and the loop bisected for 18 to 40 iterations (5 to 12 times the cost, over real time at 96 kHz Quality 1, a noise floor on silence); it now tests convergence first (2 to 3 iterations on average, exact zero on silence), with new check `silence` and mutant `m_bracketfirst_prism`, and the filter_lab CTest timeout is back to 300 s. Quality 0 at Cutoff 12000 to 15000 with a strong or high tone makes junk its circuit does not (plan section 4.3): a two-steps-per-sample fix was tried and rejected, so it is documented (core, head, `prism.flab`) and printed as `nlref gate=0` rows. `nlref` gained `ramp`/`lv0`/`settle_s` (the jump resonance is gated per branch: the script reaches both of the circuit's responses) and `gate=0`.
+
+**Order:** L0 (shared runner), L1 (the lab, controls and mutants), F1 Howl, F2 Cascade, F3 Prism, F4 Squelch, R (full reports, device instruction counts, renders to the user), then I (integration, its own plan), after the wasm backend and the native audio tier (next section).
+
+## Ember to WebAssembly and the Filters in Ember Form (user decision 2026-12-22)
+
+The user, 2026-12-22, final: "for the filter usage, I want you to use the filters directly in ember form. On platforms with JIT, that will be perfectly fine, and for Wassam. you were gonna need to extend our compiler tooling to allow us to pre compile straight to WASM assembly or finish Wasmjit". Plan: `docs/planning/plan_WASM_BACKEND.md`, branch `feat/wasm-backend`.
+
+1. **One emitter, two routes.** ThinIR to a WebAssembly module (`src/thin_emit_wasm.{hpp,cpp}`). Ahead of time first (`ember_cli emit-wasm`), which the filters use. Then at load time inside our own web module (the "wasm JIT"), which the carts use. No earlier code generator existed; the web runs a ThinIR interpreter compiled to wasm.
+2. **The filters on the web:** compiled modules in an AudioWorklet, one instance per lane, driven by the same `AudioContext` the VST scripts see. Where a worklet is not available the lane plays unfiltered and says so once.
+3. **The filters on native:** on the JIT, called from the audio thread. Measured under QEMU, the shipped filters take 17,996 to 27,147 aarch64 instructions a sample at Quality 1 against 1,357 to 2,134 in C++, far above the filter plan's projection. The existing passes and register allocator recover 9 to 12%. So the ARM64 JIT gets an audio tier (intrinsics, whole-graph inlining for `@realtime`, float registers, loop work), and the scripts get control-rate parameters, a cheaper half-band and fewer divides. **Target: three filtered lanes under 25% of one Cortex-A35 core, measured on the device.** The plan's estimate, before any device measurement, is that three lanes fit at Quality 0 and not at Quality 1.
+4. **Bit for bit.** The same script must give the same bits on the interpreter, the x64 JIT, the ARM64 JIT and wasm. `tan`, `exp` and `log` differ by 1 ulp between libraries, so the filters get their own, written in Ember. A conformance suite comes first, with emitter mutants that must fail it.
+5. **Later:** the music integration (the tune text's filter line, `music_filter`, per-lane buses; first use Cinder Run's bass, which the user invited) after `feat/music-slide-lead` merges; then the carts on the wasm backend, which today run 19 to 67 times slower on the interpreter than on the JIT on the host.
+
+**Order:** W0 (conformance across the existing backends) -> W1, W1b (the emitter) -> W2 (the filters compiled) -> W3 (the worklet); N0 to N5 (the native audio tier and its device measurements) beside them after W0; S1 (the script changes) after the Prism fix on `feat/filter-lab` merges; then M (music integration, its own plan), J0 and J1 (carts).
+
+**Status (2026-12-22):** the native audio speed-up (N0, N1, N2 part one) and W0 to W2 (below) are built; the rest is planned. Two defects found while planning go into W0: the interpreter cannot call `audio_store_sample` (an unsupported native shape), and `lerp_f64` and `lerp_f32` are fused on aarch64 but not on x64 (`ember_ext_math` lacks `-ffp-contract=off`).
+
+**Native audio path first speed-up (N0, N1, N2 part one; 2026-12-22).**
+
+`filter_bench` (`tools/filter_bench`) measures the filters the way the VST wrapper runs them: ns a sample, percent of one core, median and p99 per block, an output hash, and a C++ biquad baseline; `count_insns.sh` counts aarch64 instructions a sample under QEMU and `ref_hashes.sh` pins the outputs. The wrapper's compile (`examples/vst3_wrapper/audio_pipeline.cpp`) now takes `AudioJitOptions` (`--opts`, or the environment variable `EMBER_AUDIO_JIT`; default is all on, `none` is the old path): the IR passes with the new `boolbranch`, whole-module inlining, the register allocator, and `CodeGenCtx::audio` code-generation flags that only that compile sets (inline sample loads and stores marked by `NativeSig::intrinsic`; ARM64 value forwarding, operand forms, compare-and-branch, scaled indexed array access, no jump to the next block, SP-relative far frame slots; x64 compare-and-branch, layout, inline samples). Outputs are bit-identical in every configuration. Quality 1 on aarch64 went from 18,711 / 22,654 / 19,158 / 27,467 to 9,073 / 11,428 / 9,363 / 13,914 instructions a sample (Howl, Cascade, Prism, Squelch); x64 is 1.3 to 1.4 times faster. The C++ floor is 1,357 to 2,134. Tables and the left-over list (float registers, budget and depth checks, the half-band loops, x64 operands, device cycles) are in `docs/planning/plan_WASM_BACKEND.md` section 10. The device run is the main session's.
+
+**W0, W1, W1b and W2 built (2026-12-22, branch `feat/wasm-backend`).** `ember_cli emit-wasm` compiles a script ahead of time to one WebAssembly module (`src/thin_emit_wasm.{hpp,cpp}`, `src/wasm_writer.hpp`, `src/wasm_build.{hpp,cpp}`), with a script profile and the audio profile the filters use (`ember_block`, `ember_save`, `ember_load`, the host block and the exported addresses). The emitter refuses what it has no exact form for, with the op and the line (by-value aggregates, slices, strings, try/catch, indirect calls, `FMod`, the heap natives, libm natives beyond `tan`, `exp`, `log`); everything scalar, every integer width, the saturating casts, bounds and budget and depth traps, global arrays and the audio and math natives are supported. The conformance suite (`ctest -R backend_conf`, `tests/backend_conf/`) compares the ThinIR interpreter, the x64 JIT, the ARM64 interpreter and JIT under QEMU and wasm under node on 266 compiled scripts (the lang corpus, a float and an integer semantics matrix and one hand-built IR case), result bits, traps with line, column and operands, budget units and a globals hash, with the passes off and on: 0 mismatches. All 12 emitter mutants fail it; an empty corpus and a deliberate difference are reported. The interpreter's missing native shapes and the fused aarch64 `lerp` are fixed. The four filters compiled to wasm give the same 96,000 output samples as the x64 JIT for Quality 0 and 1 over a moving-cutoff scene (largest difference 0), under node and inside an AudioWorklet in headless Chromium, and `ember_save`, `ember_load` and `ember_block64` match the native `save_state`, `load_state` and `process_f64` (the test found a 8,192-byte state scratch that was 48 bytes too small for the filters' state; now 64 KiB); `Math.tan/exp/log` differ from glibc by at most 1 ulp on 1 to 10 percent of the calls and the f32 output still does not change. Under node the wasm runs a lane at 218 to 731 ns a sample, 2.8 to 4.2 times faster than the x64 JIT and 57 to 122 times faster than the interpreter. Tables, the mutant list and the open items are in `docs/planning/plan_WASM_BACKEND.md` section 10.4. Not wired into the console synth.
+
+## Wasm Backend Review Fixes: Block Size and Stack (2026-12-22, branch `feat/wasm-backend`)
+
+Two defects from the review of the wasm emitter, neither on the filter path.
+
+1. **`ember_block` and `ember_block64` refuse frames above `ember_max_frames` (512).** Before, any count was written to `ctx.block_size` and returned 0, so the sample helpers read and wrote past the 4096-byte channel buffers (3000 frames overwrote the script's globals). The wrappers now return 1 and run nothing; a host must split a longer block. Test: `tests/backend_conf/audio/clamp_check.cjs`, run by `ctest -R backend_conf_controls`; it fails without the fix.
+2. **The shadow stack is sized for the call-depth limit and the prologue check cannot wrap.** The check subtracted the frame from the stack pointer as an i32 and compared afterwards, so a frame larger than the remaining stack wrapped, passed, and died in `memory.fill` as an unlabelled engine trap (a local `i64[2000]` with recursion depth 100: native gave a result, wasm `TRAP illegal instruction`). Now it compares `sp - stack_limit < frame` first, so the failure is a StackOverflow site. The stack is also `max(1 MiB, max_call_depth x the largest frame)`, capped at 256 MiB, so any program the native backends run within `max_call_depth` (512) runs on wasm too; beyond the cap it is a StackOverflow trap. Test: `tests/backend_conf/matrix/stack_frames.ember` (depth 60, 100, 400, the depth limit at 1,000,000, budget) compared on every backend; without the fix depth 100 and 400 mismatch. Known difference left (the reverse of what an earlier draft claimed): the front end rejects a function whose locals exceed 32,768 bytes, so the derived wasm stack tops out near 16 MiB and the 256 MiB cap is never reached. With a frame near that limit (`i64[4090]`) and recursion depth 500, the interpreter and wasm return a result and the x64 JIT segfaults the process on the 8 MiB native stack; with `ulimit -s unlimited` the JIT matches wasm, including the stack-overflow trap at depth 511. Carts run on the JIT, so this is queued in TODO.md. The conformance runner now runs its scripts on a thread with a 256 MiB stack, so `stack_frames.ember` (frames of about 16 KB to the depth limit, which needed 98% of an 8 MiB stack and crashed at `ulimit -s 8000`) no longer depends on the process stack limit. **Found by the merge with master's final Prism (2026-12-22):** (a) the `ssa` pass dropped a slot that has no value on a loop's entry edge (`hn`, first assigned inside Prism's Newton loop) after the other slots had already been renamed through its loads, so `h` took the wrong value on the back edge: the audio recipe made Prism silent and the wasm emitter refused it (`v238 is defined with two value classes`). `opt_ssa.cpp` now repeats phi placement and renaming without the dropped slots until none is dropped; test `ember_passes_fix_ssa_dropped_slot_loop_phi` (`tests/lang/valid_fix_ssa_dropped_slot_loop_phi.ember`, fails without the fix). (b) The worklet comparison for Prism is no longer bit for bit (110 of 96,000 samples, at most 1.9e-9, from Chromium's `Math.tan/exp/log` against glibc's); it accepts 6e-8 absolute, the module itself is still compared bit for bit under node with the libm replayed. (c) CI: the backend_conf label runs in its own `backend-conf` job only (excluded from macos-arm64 and linux-arm64-qemu), and the runners are not built on Windows.
+
+**Order:** L0 (shared runner), L1 (the lab, controls and mutants), F1 Howl, F2 Cascade, F3 Prism, F4 Squelch, R (full reports, device instruction counts, renders to the user), then I (integration, its own plan) after the user's decisions.
+
+## Ember Pocket: a Status Bar on the Handheld Screen (user-requested 2026-12-22)
+
+The user, 2026-12-22: "currently on the 720 by 720 screen on our mobile game player, there's a gap bar at the bottom. Instead of that, I would like that gap to be at the top and have indicators for battery and Wi-Fi, along with the time if possible, and whatever else you think might be good for a status bar. Make them sleek, subtle, and stylish".
+
+**Design:** `docs/planning/plan_STATUS_BAR.md` (branch `feat/handheld-status-bar`), with mockups in `/home/connor/romi_work/statusbar/`.
+
+- **Layout.** On the ANS13 the picture stays 640x576 at 4x and moves from (40, 72) to (40, 104). The bezel is then 40 px on the left, right and bottom, and one 104 px bar sits at the top. The strip at the bottom and the cropped bezel art go away. Other sizes follow one rule. Where there is no room above (1280x720), the readouts go to the corner of the right margin; with no wide margin either, nothing changes.
+- **The row.** LED, the running game's name (the wordmark in the launcher), the stripe, the time, Wi-Fi, battery. It is thin type at the panel's own resolution, so it never looks like a game's own readouts. Colour appears only for warnings: battery at 20% and 10%, and heat.
+- **Cost.** A worker thread reads the system files and draws the row. The main loop does one atomic load per frame and a small upload when something changed. No process is started.
+- **Options.** On by default for `--border handheld`; `--status off` gives today's pixels. The full border and the bare screen do not change. `EMBER_POCKET_STATUS_ROOT` lets tests fake every reading.
+
+**Done 2026-12-22 (stage 1, branch `feat/handheld-status-bar`):** the layout rule (`status_geometry` in `console/shell/shell_layout.hpp`), the flat bezel and the row (`console/shell/status_bar.hpp`), the sampler and the worker thread (`console/native/pocket_status.hpp`), `--status on|off`, `EMBER_POCKET_STATUS`, `EMBER_POCKET_CLOCK`, `EMBER_POCKET_STATUS_ROOT`, the Market's `busy()` for the LED, the launcher variables, docs (`docs/LINUX_HANDHELD.md`, `tools/ans13/README.txt`), and tests: `pocket_shell_test` (layout table and sweep, pixels, partial redraw for every pair of states, goldens in both palettes, the sampler on fake roots, the worker), `test_headless.sh` (sb640, sb720, sb1280 goldens headless and through SDL, `--status` precedence, off is today's pixels), `test_display_gl.sh` (the bar through the shaders and a change while the picture stands still), `test_qemu_oldglibc.sh` (old glibc). Not done: the JS oracle vectors for the status layout, and the `shell_spec.json` block (constants are in the header).
+
+**Stages:**
+1. The bar: layout, battery, Wi-Fi on and off, time, name, LED, heat warning, options, tests and docs. (Done, see above; the device look is still to do.)
+2. Wi-Fi strength through nl80211, only if the ANS13's drop log shows that asking for it does no harm to the USB dongle.
+3. A volume gauge in the stripe, from ALSA mixer events, after the mixer control has been identified on the device.
+
+## Ember Pocket Music: a Smooth Slide Lead and New Cinder Run Melodies (user-requested 2026-12-21)
+
+1. **The request (verbatim).** "I want our music engine to have a smooth slide type of synth. I believe our cinder run lead could benefit from that because it just sounds like an amateur playing up and down the scale constantly at the moment."
+2. **Plan:** `docs/planning/plan_MUSIC_SLIDE.md` (branch `feat/music-slide-lead`, worktree `/home/connor/ember-lang-music`).
+   - **Status 2026-12-21:** stages S0 to S6 are built on the branch (sequencer, twin, both synths, Music tool, docs; plan 17 has the numbers). Not done: S5's C++ parity checks and reference file, and S7 (vibrato).
+   - **Status 2026-12-22:** S8 is composed: Cinder Run's new title, chase and vault leads (plan 17 has the leads, the 12.1 numbers and the render paths). It waits for the user's listening (decisions U1-U5); the before and after renders are in `/home/connor/music_work/`.
+3. **Diagnosis** (plan 1, measured 2026-12-21):
+   - Every lead note is a fresh pluck. It ends 20 ms before the next step and decays from 70% of its length, so nothing can be legato or slide.
+   - Cinder Run's chase lead is 56 of 59 notes as eighths, with a chain of 30 back-to-back short notes and one fifth and no octave in 8 bars. The vault section is 60 of 61 eighths, all back to back. The title is milder but just as scalar.
+4. **The engine feature** (plan 0, 2-7):
+   - **The slur mark `~`** replaces a `.` hold in the lead row (`4..~7...`). The next note plays legato with portamento: an even glide in log frequency, a continuous oscillator phase and no envelope retrigger, over `glide <ms>` (a new header word, default 60; sections inherit it).
+   - **Records.** The departing note carries a HOLD flag and the arriving one a SLIDE flag, in spare bits of the audio record's field 0. The record stays 5 ints.
+   - **Fallbacks.** A held voice that is never continued releases by itself at `ms + 60 ms`. A SLIDE with no live voice starts an attacked note.
+   - **Both synths** behave identically: the web (`audio.js`) and the native (`pocket_audio.hpp`).
+   - **Old music** without `~` or the new words gives byte-identical record streams and takes today's synth paths.
+5. **Parity and tests** (plan 9, 11):
+   - NAP's tooling gains slide probes and a pitch-track metric (native against Chromium, ±15 cents).
+   - Every check has a control that fails when the feature is removed. Every existing cart's record stream is pinned on master before the change.
+6. **The Music tool** (plan 10): a Slide tool on the piano roll, a Glide field, the round-trip and print rules, and the docs (the pocket guide and the dynamic-audio guide). The generator is unchanged.
+7. **Vibrato** (plan 8, stage S7): `vibrato <cents>`, a delayed 5.5 Hz vibrato on held lead notes (300 ms or longer). It is isolated and kept only if the user likes it in the renders.
+8. **Cinder Run** (plan 12, 13):
+   - New title, chase and vault leads with breaths, held notes, slides into targets, leaps, call and response and a recurring hook, measured by the plan's 12.1 guard rails.
+   - The bass, drums, arpeggio, chords, tempi, keys, modes and sections stay. `vary lead` is removed.
+   - Before renders are in `/home/connor/music_work/slide_before/`. After renders and option renders (glide 40/60/90 ms, vibrato 0/15/25 cents, a pulse chase) are for the user's listening.
+9. **Open decisions for the user** (plan 16): the glide time, vibrato yes/no and its depth, `vary lead` removal, the chase lead wave, and approval of the melodies by ear.
+
+## Ember Pocket: Each Game Picks Its Own 16 Colours (user-requested 2026-12-22)
+
+The user, 2026-12-22: "What if we let games register their own colour palette on start-up for the 16 colour palette. That way we're not locked to one set of colour scheme for all games. [...] Because not every game may wanna have a colour palette leaning so far towards fire colours and lacking greens and purples and other shades."
+
+Plan: `docs/planning/plan_CART_PALETTES.md`. Pictures and values: `docs/planning/cart_palettes/`. Stages 1 and 2 and Stage 3 (scoreboard overlay v3, the icon preview) with the smallest Stage 4 (the editors and docs show the game's colours) are built on `feat/cart-palettes` (2026-12-22): see the TODO entry for the list, the proof and what is open (ANS13 run, community carts, the IDE palette panel, Stage 5, and a colour-flicker limit in Calm (decided 2026-12-22)).
+
+**Design:** a cart calls `palette("16 hex colours")` at start-up, and may fade or change colours while it runs (`palette_fade`, `palette_set`) at no drawing cost. Every launch and Reset starts from the console palette. A game that never calls it is unchanged: same pixels, hashes, saves, Market files and glow.
+
+**What has to be fixed on the way** (measured 2026-12-22):
+1. The web page reads the palette only at start and reboot. The native host already compares it every frame.
+2. A palette change costs a second full draw, and a palette flash gets past Calm.
+3. The glow is tied to slot numbers 8 to 14. The cart marks its own light colours instead (`ffb53d*4`), and the console palette written that way gives today's table byte for byte.
+4. The shared scoreboard is unreadable in other colours. `palette_ui(slot)` picks readable ones, and only carts that opt in take the new overlay.
+5. A new native breaks a cart that has a function of the same name. The console should let the cart's own function win.
+
+**The block game's palette.** The user likes its ember look and asked for "some green, maybe a darker muted green" from the colours it hardly uses. Recommended: CAIRNLIGHT, with a dark and a light muted green and a wood brown in slots 4, 14 and 11 (`cart_palettes/block_game_palette.json`, `block_game_compare.png`). It needs the renderer's fixed shade table (`kShade` in `console_vox.cpp`) to be settable by the cart, before that API is frozen.
+
+**No console-wide palette setting.** Forced on games drawn for other colours, it hides titles and breaks colour matching (`cart_palettes/console_wide_setting.png`). A small option to recolour the launcher alone is left for the user to ask for.
+
+**Order:** PR #75, PR #74, `feat/music-slide-lead`, then palette Stages 1 and 2 in one PR (core and display). The block game's final textures wait for those two stages; its renderer does not. Stages 3 and 4 (scoreboard, IDE palette panel) follow.
+
+10. **Ridge Run's music** (user 2026-12-22: "Btw the driving games music could use some improvement also with slides and filters"; plan 18; branch `feat/ridge-run-music`, worktree `/home/connor/ember-lang-ridgemusic`): new title, drive, crater and basalt tunes around one hook, with slides, moving bass lines and 16- to 32-bar forms (one tune per stage). It waits for the user's listening. The filters are the next step, after the filter lab's integration choice; plan 18.6 says where they would help.
+
+
+## Music Generator Plugin: Ember Pocket's Music System as a VST3 Instrument (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I also want to bundle our music generation system into a VST plugin. Do you think we should make that a tab on our Ember filter plugin, or should we make that its own plugin?" Recommended: its own plugin, as a sibling of the filter plugin. The user: "Okay, perfect. I like that. Queue that up".
+
+**Why its own plugin.** The filter plugin is an effect on an existing track. The generator makes sound, so it is an instrument on a track of its own, and music programs list the two separately.
+
+**What it is.**
+1. An instrument with the console's sequencer, variation engine and synth, slides included, following the music program's tempo, play position, start and stop.
+2. Generation from a mood, a key and a seed: reroll one part or all of them, and lock the parts to keep.
+3. The Ember filters built in, one for each part (lead, bass, arp, drums), run as Ember scripts like everywhere else (user, 2026-12-22: "use the filters directly in ember form").
+4. The notes out as MIDI, so the tunes can play other instruments and be edited: live event output where the program takes it, and a MIDI file to drag or save where it does not. The console's own Music tool keeps its "no MIDI export" rule (plan_MUSIC_KIT); this is the plugin only.
+5. The tune text on a code screen, editable with sound running.
+6. The filter plugin's look, window, controls, preset browser, code screen, test host and packaging, shared and not copied.
+
+**What exists and what is new.** Native already: the sequencer and `vary` (`console/core/console_music.inc`) and the synth (`console/native/pocket_audio.hpp`). JavaScript only: the generator that writes a tune from a mood and a seed (`web/console/music_kit.js`). It is to be rewritten in Ember and pinned to the JavaScript's golden checksums, so the same seed gives the same tune in both. New: tempo and position sync, MIDI out, several outputs (one a part) if the hosts handle them well.
+
+**Hosts and systems.** Windows x64 and macOS, VST3, for Cakewalk, Cubase and FL Studio, shipped in the same download as the filter plugin.
+
+**Order.** Starts when the filter plugin's window works (branch `feat/filter-plugin`); that plan carries a binding note to build the shell for two plugins. Needs `feat/music-slide-lead` for the slides.
+
+## ANS13 Menu Art, Video and Music as a Repository Tool (user-requested 2026-12-21)
+
+The user asked for "a splash screen for the ember cart like the other games have", then a game-list picture, "some of its tunes" and "the video previews". All of it is on the user's device, made by hand-run scripts outside the repository:
+- a 720x720 loading splash and a game-list picture, drawn from real console frames;
+- a 29-second preview video of six games with their own sound;
+- six title themes, 60 seconds each, for the menu music;
+- the `gamelist.xml` tags, written only while the menu is stopped, and a call to EmuELEC's `show_splash.sh` from the launch script, because EmuELEC does not show it for Ports games.
+
+**To do.** Bring the renderer, the capture tool and the video and music steps into `tools/ans13/` as one command, regenerate them after the new Cinder Run and Ridge Run music, and ship the results in the ANS13 and PortMaster packages so a fresh install has them.
+
+## Ember Pocket: a Cheaper Screen Look on the Handheld (user-requested 2026-12-22)
+
+The soft look took 11 of the 16.7 ms a frame has on the ANS13, more than any game, and the shader worlds (`feat/gpu-shaders`) need that time for view distance and light. The picture must stay the same.
+
+**Done 2026-12-22 (branch `feat/cheaper-look`, design and numbers in `docs/planning/plan_DISPLAY.md` section 17):**
+
+- **7.0 ms instead of 11.0** for a frame waited for (median, ANS13), 4.3 to 4.8 instead of 8.1 to 8.4 back to back. The aim of under 4 ms is not reached: what is left is mostly the driver's processor time, about 0.35 ms for every pass.
+- **The same picture**: at most 4 of 255 apart and 0.11 on average over 102 scenes, four looks and four window sizes; Off is identical, Crisp within 1. Web and native run the same shaders.
+- **How:** colours and halo are worked out once a cell in small passes, the window is drawn once, in 16-bit arithmetic, and the frame only where the picture is not.
+- **A shader's picture comes in without an upload** (`DisplayGl::draw_gpu`, `st.tex`), tested to give the same bytes as an uploaded one.
+- **`tools/look_proof`** compares and times the looks, on the PC and on the handheld.
+
+**Costs a little:** the game's own thread spends 4.8 ms a frame in the display instead of 4.2 (on the screen, ANS13), because there is one pass more.
+
+**Later (TODO.md):**
+
+1. The halo on the processor for pictures the processor made: 2.5 to 3 ms less processor time a frame, 0.2 to 0.9 ms less in all.
+2. The cells and the emission in one target, and index and light plane in one upload: the same bytes with one pass and one upload less. By the pass times about 0.35 ms, and about 0.4 more with a light plane; not measured as a frame.
+
+## Ridge Run Balance: a Wind-up Gyro, MAGWHEELS, Tripling Prices and Hard Stages That Pay for Distance (user-requested 2026-12-22)
+
+The user: with the engine and gyro upgraded a lot, "it becomes VERY easy to do a backflip any time you go down the slightest incline"; add "more wind up time to the gyro effect" and "an extra expensive upgrade for magnet wheels or MAGWHEELS that gives us more pull towards the terrain"; upgrades "should get exponentially more expensive as we max out too fast"; and the double and triple bonus stages "should not give us too many coins up front" so that you "need to actually use some skill to start getting coins instead of dying at the first hill and restarting to get rich".
+
+Plan: `docs/planning/plan_RIDGE_BALANCE.md` (numbers tried in the simulator `console/tests/ridge_run_bots/`). Built on `feat/ridge-run-balance`:
+- **Gyro:** the turning force is nothing for the first 5/8 of the wind-up (`GYRO_DEAD`), then ramps to a peak of 20 (`GYRO_BASE` 0, `GYRO_WIND_TBL` 170 to 340); a 12 px bar over the car shows the wind-up (blue while it fills, gold when full); pressing against a spin works at once; nose-up spin into a jump is capped. A flip needs 0.83 to 1.18 s of air on Alpine (was 0.42 to 0.55), 1.1 to 1.7 s on the Crater (gyro 70%, wind-up 60% there). Real-course rule (review of 0ff223af): gas held for the first 0.4 s of every jump clears the first hill at all level 8 and at engine 6 / gyro 8 on Alpine and Basalt (it was on the roof at 40 m); the balance test has a driver for it (driver 4) and a no-dead-zone negative control.
+- **MAGWHEELS:** a seventh TUNE row, four levels at 10,000 / 20,000 / 40,000 / 80,000, pull of 50 / 75 / 100 / 125% of gravity within 16 px of the ground, +3% climbing grip a level, 5 extra fuel a frame and a slower wind-up. SELECT on the row switches them on or off. Rings on the wheels show them.
+- **Prices:** each level costs three times the last (25 to 18,000; nitro a little more): 165,590 for all six instead of 21,215.
+- **Hard stages:** the multiplier is 1.0 to 150 m, then grows 0.1 every 35 m (Crater, 2.0 at 500 m) or every 7 m (Basalt, 3.0 at about 290 m); the HUD pill shows it (`1.4X`). One coin at a time up to 250 m, nothing at the milestones up to 200 m, no air or flip coins before 150 m; milestones are 5 / 8 / 12 / 16 everywhere. A flip is worth 800 points. The milestone popup prints the coins `pay_coins` paid (it printed the unmultiplied value).
+- **Saves:** slot 23 is the MAGWHEELS level, 24 the switch. Old saves keep levels, coins and stages.
+- **Test:** `console/tests/ridge_run_balance_test.cjs` (in `tools/check_console_web.sh`), with negative controls.
+
+**To do.** The user's play on the handheld decides the numbers; the knobs are `GYRO_WIND_TBL`, `GYRO_DEAD`, `STAGE_MULT_STEP` and the last two prices. Not done: a sound for the wind-up, a MAGWHEELS switch in the pause menu.
+
+## Faster Web Runtime: Compiled Carts, GPU Drawing, a Worker, Loading and SIMD (user-requested 2026-12-22)
+
+The user, 2026-12-22: "What can we do to optimize our web runtime?", then, to the five steps below: "Hell yes. Add all of those to our todo".
+
+**Measured** (2026-12-22, `tools/perf/web_perf.cjs` under node 22 on the development PC at load average 24, so the absolute times are high; the native column is `console_run --backend jit --timing` on the same PC, mean):
+
+| Cart | Web tick, p50 | Web tick, p99 | Native JIT tick, mean | Load |
+|---|---|---|---|---|
+| Ridge Run | 7.14 ms | 14.51 ms | 0.16 ms | 483 ms |
+| Mosskeep | 2.78 ms | 6.87 ms | 0.34 ms | 376 ms |
+| Cinder Run | 2.58 ms | 4.46 ms | 0.11 ms | 118 ms |
+| Steamworks | 2.45 ms | 10.60 ms | 0.09 ms | 183 ms |
+
+The web runs carts on the ThinIR interpreter. The module is 4.4 MB (1.35 MB gzipped) and starts in 60 ms. A phone is slower than this PC and has not been measured.
+
+1. **W-RUN-1, compiled carts.** Carts on the Ember-to-WebAssembly backend (`docs/planning/plan_WASM_BACKEND.md` section 6, on `feat/wasm-backend` until it merges). A cart starts on the interpreter, compiles in the background, and switches at a tick boundary. Needs the operations carts use beyond the filters' set: the remaining integer operations, `CopyBytes`, `MakeSlice`, `StringDecrypt`, and slices as arguments. Units, traps, frame hashes and saves must equal the interpreter's on every cart (`cart_cmp.sh` gains a wasm backend). Community carts stay on the interpreter until the differential fuzzer has run clean; the wasm2js page keeps the interpreter. Done when: every bundled cart matches, and the table above is re-measured. Starts when `feat/wasm-backend` merges.
+2. **W-RUN-2, drawing on the GPU.** The `@shader` system (WebGL2, `feat/gpu-shaders`) and the cheaper screen look (`feat/cheaper-look`), both shared with the handheld and already in progress. Done when: both are merged and measured in a desktop browser and on a phone.
+3. **W-RUN-3, the console off the main thread.** Run the module in a Web Worker and draw through an `OffscreenCanvas`, so that the IDE and the page cannot make a game hitch. Input, saves, audio records and the IDE's debugger views cross by message. Where `OffscreenCanvas` or WebGL in a worker is missing, today's path stays. Settle first: input latency, and what the audio scheduler needs. Done when: a busy page no longer drops game frames, with no added input lag that a player notices.
+4. **W-RUN-4, faster loading.** Keep compiled carts between visits (keyed by source hash and module version), load the IDE, docs and Music tool only when they are opened, and shrink the module (what the player never uses, compression, streaming compilation, which the single-file build prevents today). Done when: a returning player's cart load and the first visit's download are both measured and clearly smaller.
+5. **W-RUN-5, SIMD drawing.** `cls`, `rect`, `spr`, `text` and the light plane with WebAssembly SIMD, with a scalar build for browsers without it. The frames and unit counts stay identical. Measure first: with W-RUN-1 and W-RUN-2 done, this may matter only to carts that draw a lot.
+
+**Order:** 1 first, because it speeds up every cart. 2 runs alongside. Then 3, 4 and 5, each after a fresh measurement.
+
+## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
+
+The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
+
+**Measured on the device** (`units_ans13.log`, `cairn_perf.log`; ns per unit on the JIT): a per-pixel raycaster written in Ember 5.4, a column renderer 4.2, Ridge Run 3.7, Mosskeep 4.0, Last Ember 3.1. Games that mostly draw through natives cost more per unit: Iron Crater 6.9, Cinder Run and Blaze Maze 9.4, Steamworks 10.0 and Romi's Castle 77, because its time goes into drawing natives whose charge (pixels >> 4) is far below their real cost. A frame is 16.7 ms. In 172 s of real play showing the picture took 2.6 ms and drawing it 0.4 ms on average. Keeping 2.7 ms free for sound, the system and slow moments leaves 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units.
+
+**Done.**
+1. `kDefaultTickBudget` is 2,000,000 on every backend and platform (it was 1,000,000), with the formula beside it. The setup budget (10,000,000) and the call depth (256) are unchanged. The guide, `plan_RETRO_CONSOLE.md`, the plans that quote the limit, the trap hint in `web/console/editor.js`, the dev mock and every test that restores the default or pins a trap at the limit use the new number. A cart's own stricter checks (for example "under 28,000 units") are design choices and stay.
+2. The limit is a safety net, not a target. The web still runs carts on an interpreter at about 22 ns a unit, so 2,000,000 units there is about 44 ms, well over a frame. The IDE's meter and `console_run`'s `COST` line show the p99 tick in milliseconds on the handheld (5.4 ns) and in the browser (22 ns) and warn when either is over a frame. The two rates are `kHandheldNsPerUnit` and `kBrowserNsPerUnit` beside the budget, mirrored in `editor.js`, and a test keeps them in step.
+3. `tools/perf/calibrate_units.sh` re-measures the rate on any machine (bash and BusyBox tools, so on the handheld too) and suggests a budget with the formula. Run it again when the JIT gets faster (float registers, better code): the limit can then rise further. See `docs/LINUX_HANDHELD.md`, "Re-measuring the tick budget".
+
+**To do.**
+- Run `tools/perf/calibrate_units.sh` on the ANS13 itself and compare its raycast cart's rate with the 5.4 ns of the original raycaster; adjust `kHandheldNsPerUnit` if the reference cart is the better stand-in.
+- Correct the charges of the drawing natives that are far below their real cost (measured on a PC, TODO.md lists them). That would change the unit counts and the golden values of every cart, so it is a separate change that regenerates them all.
+
+## GLASSKEY HALL: Romi Tale 2, a Rhythm Game (user-requested 2026-12-22, built breadth first)
+
+The user asked for the Romi games to start in parallel and for the whole game first, detail later. GLASSKEY HALL (`console/carts/glasskey_hall/`, plan `plan_ROMIS_CASTLE.md` section 3) is complete from the title to the ending: four songs (Candlestep 100 BPM, Ink and Glass 112, Turret Reel 128, Hush Nocturne 150) that unlock in order, a story card before the first song and after each of the first three, and an ending scene after song 4.
+
+- **Play.** Four lanes (LEFT, DOWN, B, A; SELECT swaps B and A). Press the lane when an ink key meets the line, never touch a glass key, hold a long key until its tail. Harmony is a window of the last 20 judgements; if it holds too few hits the hall falls silent. Three panes; the third crack shatters. Stars: 1 clear, 2 at 80% accuracy, 3 at 95% with no cracks.
+- **Timing.** The cart counts ticks from the `music()` call and judges at `step * tps + OFFSET`; `music_pos` is never used (it reports a tick late). The test proves the lead onsets in the audio stream land exactly there, also across a pause. OFFSET (-12..+12) is on the options screen with a metronome.
+- **Charts** are generated from the tunes by `tools/romi_chart_draft.cjs` into `charts_data.ember` and linted (R1..R10). They load one lane row a tick (worst tick about 48k units in the instrumented run, 75k in the plain replay at the real limits, under the 300k budget).
+- **Save** is its own 32-slot block with a checksum (slots 54..57 stay the test harness's). No global scoreboard (local bests only).
+- **Test** `console/tests/glasskey_hall_test.cjs` (wave 3 of `tools/check_console_web.sh`): lints, exact-timing proof, a scripted NEW GAME to ending run (18,718 ticks, 5.2 minutes, 3 stars each), controls, 108,000 random ticks, save across restart, budget replay at the real limits.
+- **Polish later:** song 1 is sparse (82 keys); more drum keys and pattern variety per song; hand-tuned charts instead of the draft policy; a longer story and a nicer ending picture; Romi poses and a boss-like backdrop per song; more hint wording; the handheld listening check of the OFFSET default.
+- **Unrun here:** `console/linux/test_headless.sh`, `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` were edited for the 16-cart catalog (glasskey_hall is index 4 in the sorted list, so launcher inputs after it moved by one) but not run; the six moved `PIN_FNV` values in `test_qemu_oldglibc.sh` were taken on the x64 host binary only (aarch64 parity unchecked), and the native `console_headless_test` audio pin for glasskey_hall came from a JS replica of its scripted run. (Settled on `feat/romi-tales`: the native run gave the same audio pin, and the QEMU script passed with all eight pins.)
+
+## Romi Tale 2: LANTERN WALL, a Castle Defence Game (user-requested 2026-12-22)
+
+The user asked for breadth first on the Romi series: "make the full game and then go back to hone in detail afterwards" and "start the other Romi games in parallel". Lantern Wall is the second Romi tale (cart id `lantern_wall`, plan `docs/planning/plan_ROMIS_CASTLE.md` section 4). By day Romi builds and lights; by night the Gloam's creatures come for the Great Lantern and Romi flies among them to help.
+
+**First pass built (branch `feat/lantern-wall`, worktree `/home/connor/ember-lang-lanternwall`).** Title, intro, night list, perks, 3 maps and 8 nights, 8 builds (Archer, Chime, Glow Lantern, Nest, Hedge, Bramble, Sap, Spring) with three levels for the first four, 6 foes (Dustling, Rattlepot, Thimble, Paper Kite, Mop Ram, Siege Ram), Romi's spark, stars and four perks, own save, ending, stats page and Global Scoreboard (board "main", score is the sum of the per-night bests). Controls: D-pad moves Romi, A opens the build wheel or upgrades, B holds the spark, START opens the night menu (BEGIN, REBUILD LAST BOARD, SELL EVERYTHING, SEE FOES, LEAVE).
+
+**Calls made (the user asked for no questions).** Planning phase is called Dusk (clock stopped, selling refunds 100 percent; at night builds cost 125 percent and selling refunds 50). Menus stay real time at night. A retry skips the night card. A lost night names the foe that leaked most and what answers it. Foe previews and kite flight lines show at Dusk. Each map has its own wall colours. Night 1 was made harder than the plan's feel (8, 14, 22 dustlings). The Glow Lantern beam fires every 14 ticks (9 at level 3) because at 8 it won night 3 alone. The Siege Ram has 100 hit points and armour 2, so only beams, chimes of level 2 and up, and thorns hurt it.
+
+**Tests.** `console/tests/lantern_wall_test.cjs` (lean): the lint (forbidden words, pronouns, TIDE), a scripted run from NEW GAME through all 8 nights to the ending and the scoreboard (about 25,000 ticks), the save across a restart, and a 40,000-tick random run on the real limits (max 158,000 units a tick, aim 300,000). Layered reference plans per night are in `console/tests/lantern_wall_bots/refs.cjs`; single-kind spam plans lose nights 3, 5, 6, 7 and 8.
+
+**Polish list (the hone-in pass).** Map C (the moat court) is sparse: add pillars, statues or a second route. Archer spam still wins nights 1, 2 and 4, so those nights want a foe the archers cannot answer. Night 5 and 7 reference margins are thin. The sound pass (tunes are placeholders from the first draft) and a look pass (archer red blends with the map A wall, route dots are faint at night). Touch-up of the dawn and ending cards. A sell-by-cell shortcut. A balance sweep with more plans than the reference set. Perk values are guesses. The ending is one page.
+
+## Spire Flight: a Romi Tale, a Shoot-'em-up (user-requested 2026-12-22)
+
+The user, 2026-12-22: "I want you to work breadth wise first and make the full game and then go back to hone in detail afterwards. It's been a week and you only have one game demo." and "Start the other Romi games in parallel while you make more rooms for game 1". Design: `docs/planning/plan_ROMIS_CASTLE.md` section 5 (branch `feat/spire-flight`).
+
+- **Built (breadth first).** `console/carts/spire_flight/` (cart id `spire_flight`, 17 files, bundled to `console/carts/spire_flight.ember`): title, story, a gift choice (heart, stars or stronger wings), three stages (Moonrise Battlements, Lantern Spires, Storm Crown) with a script of 74 to 111 spawns each, three bosses (Weathercock, Kitebinder, Grey Lamplighter), result screen with stars, a three-page ending, save and a Global Scoreboard board. Fly with the D-pad or the left stick, A fires (hold), B blooms (a bullet-clearing burst), START pauses.
+- **Test.** `console/tests/spire_flight_test.cjs` (in `tools/check_console_web.sh`): a planner plays NEW GAME to the ending (about 20,300 ticks), random input 2 x 60,000 ticks, save restart, stick, a sit-still control and an un-instrumented budget replay (worst tick about 154K of 1M units).
+- **Registered** everywhere updraft is: CMake, ABI, headless, cart files, bundle, market, docs, fuzz pin, audio pin, live and QEMU scripts.
+- **Polish still to do** is the open item in `TODO.md`.
+
+## Romi Tales: GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT on One Branch (2026-12-22)
+
+The three finished Romi games (a rhythm game, a castle defence with a scoreboard, a shoot-'em-up) were built on three branches and are joined on `feat/romi-tales` for one pull request. Each game is as its own branch left it (bundles equal: glasskey_hall `c7ed563f`, lantern_wall `d3c7084e`, spire_flight `5845ce27`); nothing about how they play changed.
+- **Counts.** 18 pre-loaded carts (15 on master plus the three), 19 embedded with the launcher. The sorted launcher grid is blaze_maze, cinder_run, ember_pinball, ember_pong, glasskey_hall, hello, homefire, iron_crater, lantern_wall, last_ember, mosskeep, ridge_run, spire_flight, steamworks, sunward, tidewatch, updraft, warmlings; every launch input in `test_live_run.sh`, `test_qemu_aarch64.sh` and `test_qemu_oldglibc.sh` was regenerated from the grid index (the stale homefire and last_ember launches in those scripts, left over from earlier registrations, were fixed too).
+- **Pins taken again, from real runs.** The audio pins by `console_headless_test --write-music-pins` (the three games' lines came out equal; only the launcher's cart record hash moved because its menu now has 18 entries); the eight `PIN_FNV` frame hashes by x64 `ember_pocket_native` (only tidewatch moved, to `ddb88c6c`, because it launches later; run to the same cart age it gives the old hash); then `test_qemu_oldglibc.sh` under QEMU matched all eight. The docs-insert fuzz pins of the three games are checked by the gate.
+- **Gate.** `tools/check_console_web.sh` runs the three games' tests (`wave2_lantern_wall`, `wave2_spire_flight`, `wave3_glasskey_hall`).
+- **Polish lists** stay with each game's section above and its open `TODO.md` item.

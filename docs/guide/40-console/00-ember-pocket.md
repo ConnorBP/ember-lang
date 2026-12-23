@@ -4,7 +4,7 @@ Ember Pocket (model EP-16) is a tiny pretend handheld that runs ember carts in y
 `.ember` file. You edit it in the page and the console recompiles about 450 ms after you stop typing, then
 hot-swaps the new code into the running game without a page reload.
 
-- **Screen:** 160 x 144 pixels, 16 colours (a fixed palette), drawn at a fixed 60 Hz.
+- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
 - **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
   network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
 - **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
@@ -106,7 +106,10 @@ corner and y grows downward. Anything off screen is clipped, never an error.
 | 14 | SPARK | `#fff8e7` | yellow-white hottest core |
 | 15 | TIDE | `#4b9bc9` | water: drops, puddles |
 
-Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent.
+Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent. That is the **console
+palette**: every cart starts in it, and a cart that never calls `palette` looks as it always did. A game that wants
+greens, purples or a cold night can register its own 16 colours at start-up (see Palette in section 3); the numbers
+0 to 15 stay what the drawing calls use, only the colour shown for each changes.
 
 **The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
 glow. Crisp is clean pixels with a tight halo on SPARK and GLOW; Soft LCD adds a faint cell grid, a vignette and soft
@@ -115,7 +118,7 @@ the same in every look. **Off is the exact palette above**, with nothing added. 
 can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
 (pixels drawn under `light()` keep their own level).
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
-shaders: it starts in Soft LCD, **F3** (or **L1 + R1** held together on a gamepad) cycles them, and `--display
+shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
@@ -155,6 +158,10 @@ plain function call; none is a method.
 | `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
 | `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every ambient pixel on the screen (pixels drawn under `light` keep their own level); see Backlight below |
 | `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
+| `palette(data: u8[]) -> i64` | set all 16 colours and their glow from a text of 16 `RRGGBB[*0-6][:NAME]`; 1 ok, 0 bad text (one Log line, nothing changes); see Palette below |
+| `palette_fade(data: u8[], t: i64) -> i64` | show the mix of the `palette` colours (t 0) and `data` (t 256), t clamped; the base never moves; 1 ok, 0 bad text |
+| `palette_set(i: i64, rgb: i64)` | show `0xRRGGBB` in slot `i & 15` until the next `palette` or `palette_fade` |
+| `palette_ui(slot: i64) -> i64` | the slot of your palette to use where a console screen uses `slot` (a readable colour in any palette) |
 
 > **TIP:** Draw the whole frame in `@on_tick`, starting with `cls(c)`.
 
@@ -282,6 +289,87 @@ fn draw_tile_lit(state: i64) {
 //            light(100); draw_wick(); draw_hud();   // always lit, even at night
 ```
 
+### Palette
+
+A game can choose its own 16 colours. `palette(text)` is called once at start-up, next to the `sprite` calls, and
+every pixel the game has drawn or will draw is shown in them. The pixels themselves are still the numbers 0 to 15:
+`pget`, `pal`, the frame hash and the saves are the same with any palette.
+
+The text is 16 colours separated by spaces, tabs or new lines. Each is `RRGGBB` (a `#` in front is allowed), then
+optionally `*0` to `*6` for **glow**, then optionally `:NAME`. At most 1,024 bytes. `palette("default")` is the
+console palette.
+
+- **Glow.** The look's halo (bloom) used to belong to slots 9 to 14, whatever colour they held. Now the game says
+  which of its colours are lights: `ffb53d*5` marks a lamp. `*1` glows as EMBER used to, `*4` as AMBER and `*6` as
+  SPARK; no mark means no glow. A green lamp glows green. In the console palette those six slots carry `*1` to
+  `*6`, so existing games look exactly as before.
+- **Names** (a capital letter, then up to 9 capitals, digits or `_`) are for you and the tools; the console skips them.
+- **Bad text changes nothing.** It returns 0 and writes one line to the Log, for example `palette: 15 colours, want 16`,
+  `palette: colour 5 'ffb53': want 6 hex digits` (slots count from 0), `palette: colour 13 'ffb53d*9': glow is *0 to *6`,
+  `palette: colour 13: name is up to 10 of A-Z 0-9 _` or `palette: text too large (max 1024 bytes)`. The colours on
+  screen stay as they were. The console does not judge taste: check by eye that every colour can be read on the others.
+- **While the game runs.** `palette_fade(text, t)` shows a mix: `t` 0 is the colours of your last `palette` call, 256
+  is `text`, and anything between is mixed per channel (`(base * (256 - t) + target * t + 128) >> 8`, glow too). The
+  base never moves, so a fade does not drift: call it every tick with the new `t`. `palette_set(i, rgb)` shows one
+  colour in one slot until the next `palette` or `palette_fade`, for a pulse or a shimmer. None of the three draws a
+  pixel. They cost `len / 8` work units, like `sprite`.
+- **One set of colours per shown frame.** The last call in a tick wins. The change moves every pixel of a slot, HUD
+  text included, so a game that draws its sky and its text in one slot cannot darken one of them. `backlight` stays
+  the plain dimmer and `light` the tool for a lit area in a dark room.
+- **When the colours reset.** A launch, Reset, a cart switch, a return to the launcher and a recovery after a crash
+  all start in the console palette, then `@entry` sets the game's own. A hot swap keeps the colours and then runs
+  `@on_reload` (call your `palette` there too); if the new source no longer calls `palette`, `palette_fade` or
+  `palette_set`, the console palette comes back. A trap freezes the colours with the picture. Saves are never touched:
+  a game that offers a choice of colour schemes saves its own number.
+- **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
+  16-frame fade and cannot flash. A launch, Reset or reboot never fades in from the previous colours. With Calm off a game
+  may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
+- **The launcher, the icons and the Market stay in the console palette.** An `icon.bmp` is drawn in it.
+- **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
+  every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest
+  colour, slots 1 and 2 to the colour nearest the console's that has 7:1 contrast with the lightest, and every other slot
+  to the nearest colour that has 5:1 contrast on all three, or else to the lightest colour. A palette needs one dark and
+  one light colour with 7:1 contrast between them for the shared screens to read: a palette of pale colours only (every
+  colour within about 1.5:1 of the others) has no readable pair, and the shared scoreboard is then faint.
+- **The editor shows your colours.** While a game shows colours of its own, the sprite and tilemap editors, the Docs'
+  Palette widget and the colour chips show those colours, and label them with the names from your palette text
+  (`34503a:MOSS`) or the hex when it has none. The Publish page shows an icon as the launcher draws it, in console colours.
+- **Old carts.** A cart that has its own `fn palette`, `fn palette_fade`, `fn palette_set`, `fn palette_ui` or `fn stick`
+  (written before these natives existed) still compiles and calls its own function: the console drops those five
+  natives for such a cart. Natives from the first release (`light`, `text`, ...) are not replaced that way; a function with
+  one of their names fails to compile, as before. A cart that calls `palette` needs a console with it, so a Market cart
+  that does sets `min_runtime_version` to 1.3.0.
+
+A worked example: the block game's palette, CAIRNLIGHT. It keeps the console's greys, trades STEEL for a dark moss
+and SPARK for a light lichen, turns BLAZE into timber brown and GLOW into sand, and marks AMBER (slot 12) as the only
+light. Put it in a function so `@entry` and `@on_reload` both call it.
+
+```ember
+fn load_colours() {
+    palette(r"""
+        0b0e14:VOID    151b27:NIGHT   212a3a:DUSK    35425a:SLATE
+        34503a:MOSS    687891:FOG     a5b2c4:MIST    dde5ee:FROST
+        3e1316:CINDER  8e1d19*1:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND    83995e:LICHEN  4b9bc9:TIDE
+    """);
+}
+// @entry fn boot() -> i64 { load_colours(); return 1; }     @on_reload fn reloaded() { load_colours(); }
+```
+
+Day and night is one call per tick, `t` from 0 (the colours above) to 256 (the colours below):
+
+```ember
+fn dusk_colours(t: i64) {
+    palette_fade(r"""
+        04060d 0a1020 121a30 1c2640 2a3550 485a78 8090b0 b8c4dc
+        1a0b10 4a1210 8a2a14 b05010 e09020*4 f0d080*5 fff0d0*6 1f4a80
+    """, t);
+}
+```
+
+`console/tests/fixtures/palette_probe.ember` is a small cart that sets CAIRNLIGHT, fades to a second palette over 256
+ticks, pulses one slot with `palette_set` and goes back to the console palette with `palette("default")`.
+
 ### Text
 
 | Signature | What it does |
@@ -299,8 +387,20 @@ fn draw_tile_lit(state: i64) {
 |---|---|
 | `btn(b: i64) -> bool` | is button `b` held this tick? |
 | `btnp(b: i64) -> bool` | was button `b` pressed this tick (and not held on the previous tick)? |
+| `stick(n: i64, axis: i64) -> i64` | analog stick `n` (0 left, 1 right), axis 0 X (right is positive) or 1 Y (down is positive): -127..127, 0 inside the deadzone |
 
-A button number outside 0..7 is simply false.
+A button number outside 0..13 is simply false, and so is any button the device does not have. `stick` returns 0
+for any other `n` or `axis`, and on a device without that stick. Buttons and sticks are latched at the start of the tick.
+
+```ember
+global px: i64 = 80;
+@on_tick
+fn tick() {
+    px = px + stick(0, 0) / 32;     // left stick X: up to 3 pixels a tick
+    if (btn(8)) { px = 80; }        // X recentres
+    cls(1); color(7); rect(px, 70, 4, 4);
+}
+```
 
 ### Sound
 
@@ -352,7 +452,7 @@ if (lb_available() != 0 && lb_status() == 2) {
 }
 ```
 
-**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
+**One submit per finished run.** The shipped games share one overlay (`scoreboard.ember`, copied byte for byte into each cart; a cart that calls `palette(`, `palette_fade(` or `palette_set(` carries overlay v3 instead, `console/shared/scoreboard_v3.ember`, which draws every colour through `palette_ui` and shows the selected initial dark on light). It keeps a per-run latch: the cart calls `lb_ui_run_begin()` where a run starts, and `lb_ui_run_end(score, board)` once where the run ends. A score is posted only from the initials entry on the run-end screen, never during play, and a queued post closes the latch so the same run cannot post twice. A failed post (`lb_status()` is `3`) opens the latch again so A can send it once more. The board shows only while `lb_available() != 0`, so offline a cart plays as before, with one exception: Warmlings' Cuddle Time beat now shows `SCORE` counting up where it showed `MOVES LEFT`, online and offline. A cart whose board is not open yet (Ember Pong, Tidewatch and Mosskeep, until their scoring is settled) shows no scoreboard hint on its title. Its draw function resets the camera, text scale, palette, light and depth mode first, and puts the ambient light back at the end.
 
 ### Other
 
@@ -517,9 +617,9 @@ To centre text: `cursor((160 - textw("PAUSED")) / 2, 60); text("PAUSED");`.
 
 ## 6. Buttons and keys
 
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|
-| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT | X | Y | L1 | R1 | L2 | R2 |
 
 Pass the bit number to `btn` and `btnp`; for example `btn(4)` is A. Declare `const BTN_A: i64 = 4;` for
 readability.
@@ -531,6 +631,24 @@ readability.
 | B | X or K | the B button |
 | START | Enter | START |
 | SELECT | Shift | SELECT |
+| X / Y | C / V | a gamepad's X / Y |
+| L1 / R1 | Q / E | a gamepad's shoulders |
+| L2 / R2 | R / F | a gamepad's triggers (digital: down past half travel) |
+| left stick | W A S D (full deflection) | a gamepad's left stick |
+| right stick | arrow keys (full deflection) | a gamepad's right stick |
+
+Any standard gamepad works in the browser. The sticks and buttons 8..13 exist only where the device has them: the
+touch shell and a D-pad-only pad report 0 on both sticks and never set bits 8..13.
+
+**Rules for carts that read the sticks.**
+
+1. The left stick also drives the D-pad bits (past about 37% of travel), and on a keyboard W A S D and the arrow keys
+   drive both the D-pad and a stick. A stick-aware cart therefore treats the D-pad as movement only while both sticks
+   read 0 on that tick. Otherwise one push counts twice.
+2. Keep every action reachable with buttons 0..7. Treat 8..13 and the sticks as shortcuts.
+3. On the native app, L1 and R1 pressed together (both down within 6 ticks of each other) cycle the screen look and
+   neither shoulder reaches the cart until both are released. A cart can see the first shoulder for up to 6 ticks
+   before the chord is recognised, so do not bind something that cannot be undone to a single shoulder tap.
 
 Keys work when the console has focus (click the screen, or press Esc in the editor). A very short tap is
 held for at least one tick, so `btnp` never misses it.
@@ -680,6 +798,7 @@ settings in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
 | `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
 | `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+| `glide G` | milliseconds a slide takes, 0 to 1000 | 60 |
 
 Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
 (the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
@@ -687,7 +806,7 @@ required. A lane you leave out is silent. Every row is 17 characters per bar, mi
 
 | Lane | Characters |
 |---|---|
-| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `-` is a rest |
+| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `~` holds it and slides into the next note without a new attack (the last step of a note, a note right after; the Slide tool places it); `-` is a rest |
 | `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
 | `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
 | `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |
@@ -744,7 +863,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 
 | Limit | Value |
 |---|---|
-| Work per `@on_tick` | 1,000,000 units |
+| Work per `@on_tick` | 2,000,000 units |
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
 | Source size | 1,048,576 bytes |
@@ -756,6 +875,17 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a
 cart's size. Spaces inside a sprite's raw string are string bytes, so start sprite rows at column 0 to keep the
 figure small.
+
+The 2,000,000-unit limit is a safety net, not a target. It was measured on the ANS13 handheld (Cortex-A35, native
+JIT) on 2026-12-22: a unit costs about 5 ns there for script code (more for carts that spend their time in the
+drawing natives), a frame is 16.7 ms, and about 11 ms of it is the game's, which is 2,000,000 units. The browser
+still runs carts on an interpreter at about 22 ns a unit, so a tick near the limit takes about 44 ms there: far more
+than a frame. A cart that is smooth on the handheld at 1,500,000 units a tick will stutter in the browser. The
+readout at the right of the status bar shows the units of the last tick and, once 30 ticks have run, the
+estimated milliseconds of the p99 tick on the handheld and in the browser; it turns to a warning when either is over
+a frame. `console_run` prints the same on its `COST` line. The same limit applies on every backend, so a cart never
+traps in one place and runs in another. When the JIT gets faster the limit will rise
+(`tools/perf/calibrate_units.sh` re-measures it).
 
 A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
 (about one unit per 16 pixels, whether or not a depth test lets them through), and `text`, `textw`, `line`,
@@ -801,7 +931,7 @@ compiles hot-swaps it in and clears the trap.
   - A function may hold at most 32 KB of string literals: split big sprite definitions across several
     functions (HOMEFIRE has `load_sprites_room()`, `load_sprites_items()` and more).
   - Rebuild derived data only when its inputs change, not every tick.
-  - Measure with `ec_stat` units in the perf readout.
+  - Measure with the units and the p99 milliseconds in the perf readout (and `console_run`'s `COST` line).
 - **Keep an update phase and a draw phase.** Change state first, then `cls(...)` and draw. Anything drawn
   before `cls` is erased.
 - **Make tuning numbers `const`.** A hot swap applies a new `const` right away; a changed `global`

@@ -39,10 +39,30 @@ constexpr int kMaxSpriteDim = 32;
 constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call window
 constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
 constexpr int kAudioFields = 5;
+// Audio record field 0 (plan_MUSIC_SLIDE 5.1): bits 0-2 the wave (0..4); the music sequencer's lead records may add
+// slide flags above it. Cart tone/beep records never carry flags. Every reader masks the wave with kAudioWaveMask.
+constexpr int kAudioWaveMask = 7;
+constexpr int kAudioHold = 8;                       // slurred onward: hold the peak past ms until continued, else release at ms + 60 ms
+constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
+constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
+constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
+constexpr int kGlideDefaultMs = 60;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;
-constexpr int64_t kDefaultTickBudget = 1000000;
+// The work limit of one @on_tick: a safety net against runaway loops, not a target. It is the same on every backend and
+// platform, so a cart never traps in one place and runs in another. Measured 2026-12-22 on the ANS13 (RK3326, Cortex-A35,
+// native JIT): a per-pixel raycaster written in Ember costs 5.4 ns a unit; a frame is 16.7 ms, of which showing the picture
+// and drawing it took about 3 ms in 172 s of real play; keeping 2.7 ms free for sound, the system and slow moments leaves
+// 11 ms for the game, and 11 ms / 5.4 ns = 2,000,000 units (it was 1,000,000). Re-measure with tools/perf/calibrate_units.sh
+// whenever the JIT gets faster (float registers, better code) and raise it then.
+constexpr int64_t kDefaultTickBudget = 2000000;
+// What a unit costs, for the "about N ms" the IDE's meter and console_run's summary print (kept beside the budget; the web
+// IDE mirrors them in web/console/editor.js, a test keeps the two in step). The handheld figure is the raycaster's rate on
+// the ANS13's JIT; the browser figure is the interpreter the web builds still run (about 22 ns a unit).
+constexpr double kHandheldNsPerUnit = 5.4;
+constexpr double kBrowserNsPerUnit = 22.0;
+constexpr double kFrameMs = 1000.0 / 60.0;
 constexpr int64_t kDefaultSetupBudget = 10000000;
 constexpr int kDefaultMaxDepth = 256;
 constexpr int kLogCapacity = 8192;
@@ -52,6 +72,14 @@ constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
 
 // ---- test / tool helpers (ember::console::debug) ----
 namespace debug {
+// True while the 16 colours shown and their glow are the console palette's.
+bool palette_is_console();
+// Test hooks. The name rule (a cart's own function replaces a native added after runtime 1.2.0) is on; a test turns it off to
+// show what it prevents. palette_ui runs the native on the colours the device shows now, with no cart.
+void set_name_rule(bool on);
+int palette_ui(int slot);
+// The natives a cart's own function of the same name replaces (the ones added after the published runtime 1.2.0).
+std::vector<std::string> overridable_native_names();
 // Reads an integer/bool scalar global of the current module (qualified name). false if absent or not scalar.
 bool read_global_i64(const char* qualified_name, int64_t* out);
 // Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
@@ -63,6 +91,13 @@ bool validate_native_shapes(std::string* why);
 // Every native name of the sandbox table (console natives plus ext_math) / the console natives only.
 std::vector<std::string> registered_native_names();
 std::vector<std::string> console_native_names();
+// Natives of the table whose entry point is not a NativeShim (must be exactly the ext_math names: pure C-linkage
+// <cmath> and integer wrappers that cannot throw or allocate).
+std::vector<std::string> unshimmed_native_names();
+// Tests only: also register `debug_throw(mode: i64) -> i64` in the native table of the NEXT compile. Mode 0 throws
+// std::runtime_error("test throw"), 1 throws an int, 2 throws std::bad_alloc, 3 charges 5000 units and raises an
+// OutOfMemory pending trap "test pending" without throwing. Off by default; carts cannot reach it while it is off.
+void set_test_natives(bool on);
 // Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the core's own size check).
 int load_source(const char* src, size_t len, int flags);
 // "ADDR_HEX SIZE NAME" per JIT function of the current module (empty on the interpreter): the symbol map of
@@ -72,6 +107,23 @@ std::string jit_code_map();
 // equal when nothing leaked (every page of an unloaded or swapped-out module was freed). 0 on the web.
 int jit_live_ranges();
 int jit_module_functions();
+// Tests only: turn CodeGenCtx::native_budget_recheck off (true = on, the default) for the NEXT JIT compile, to prove the
+// RC58 fixtures exercise the check and that run_slot's pending-trap backstop still traps without it. No-op on the web.
+void set_jit_native_recheck(bool on);
+// Per-call interpreter fallbacks: how many calls of a JIT module ran on the interpreter because the per-call stack check
+// failed (a host calling from a private or much deeper stack), and the first reason. Not an ec_stat selector (17 is
+// pinned as unknown). 0 and "" on the web.
+uint64_t jit_call_fallbacks();
+const char* jit_call_fallback_reason();
+void reset_jit_call_fallbacks();
+// The native-stack rule of the JIT (plan 4.6.3), pure: a call tree of `depth` calls of at most `max_stack_bytes`
+// each, the host native reserve and (at load only) a 64 KiB slack must fit `headroom` bytes. false with `reason` =
+// "stack: headroom unknown" for SIZE_MAX, else "stack: need N KiB, headroom M KiB". false with "built without a JIT"
+// on builds with no JIT.
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason);
+// The slack the most recent real stack check used: after a JIT load it is the load-time slack (64 KiB), after a per-call
+// check 0. 0 on builds with no JIT.
+size_t jit_last_stack_slack();
 }  // namespace debug
 
 }  // namespace ember::console
@@ -80,11 +132,17 @@ int jit_module_functions();
 EC_API int ec_abi_version(void);
 EC_API int ec_width(void);
 EC_API int ec_height(void);
+// The 16 colours the screen shows now (RGBA, 64 bytes): the console palette until the cart sets its own (palette(),
+// palette_fade(), palette_set()); read it every frame.
 EC_API const uint8_t* ec_palette_rgba(void);
+// 32 bytes: 16 glow values (0 none .. 96, sixteen per mark *1..*6) then 16 warmth values (0..255) of the shown colours.
+EC_API const uint8_t* ec_palette_glow(void);
 EC_API const uint8_t* ec_framebuffer(void);
 EC_API char* ec_src_buffer(int len);
 EC_API int ec_load(int len, int flags);
 EC_API int ec_tick(int buttons);
+// One tick with the full input: buttons bits 0..13, then left and right stick X/Y (each clamped to -127..127).
+EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
 EC_API void ec_set_seed(int seed);

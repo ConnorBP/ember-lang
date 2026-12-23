@@ -1,0 +1,10 @@
+# MUTANT of delay8: get_latency() reports 0 though the delay is 8. Must fail latency only.
+filter m_latency0.ember
+rates 48000
+model delay:8
+signal ms multisine spectrum=white level=-30 period=65536 periods=4 settle=2 lines=48
+expect latency FAIL
+check response signal=ms tol_db=0.0005 tol_deg=0.005
+check blocks
+check reload
+check latency

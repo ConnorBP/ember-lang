@@ -172,6 +172,21 @@ fn show_banner(id: i64, dur: i64) {
 
 // ---- Top 3 High Score & Record Save Persistence ----
 fn load_records() {
+    g_old_best = load(SAV_OLD_BEST);
+    if (g_old_best < 0) { g_old_best = 0; }
+    if (load(SAV_TABLE_VER) != TABLE_VER) {
+        // A save from the old table: its scores came partly from an endless scoring bounce the new table removes,
+        // so start the records again, and keep only the old best to show as OLD TABLE BEST.
+        let old: i64 = load(SAV_HI1);
+        if (old > g_old_best) { g_old_best = old; }
+        save(SAV_OLD_BEST, g_old_best);
+        save(SAV_HI1, 0);
+        save(SAV_HI2, 0);
+        save(SAV_HI3, 0);
+        save(SAV_BEST_MB, 0);
+        save(SAV_BEST_MULT, 1);
+        save(SAV_TABLE_VER, TABLE_VER);
+    }
     g_hi1 = load(SAV_HI1);
     g_hi2 = load(SAV_HI2);
     g_hi3 = load(SAV_HI3);

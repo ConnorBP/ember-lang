@@ -1,0 +1,102 @@
+// LANTERN WALL - the story screens: the intro (typed out, START skips) and the ending, and the night list with the Wall perks.
+
+const INTRO_LINES: i64 = 8;
+const END_LINES: i64 = 9;
+global g_end_page: i64 = 0;
+
+fn intro_line(i: i64, n: i64, y: i64) -> i64 {
+    if (i == 0) { return ui_typed_line("ROMI KEEPS THE LANTERNS OF A SMALL", n, 8, y); }
+    if (i == 1) { return ui_typed_line("CASTLE. ONE NIGHT THE GLOAM CAME: A", n, 8, y); }
+    if (i == 2) { return ui_typed_line("GREY HUSH THAT EATS SONG AND LIGHT,", n, 8, y); }
+    if (i == 3) { return ui_typed_line("WITH CREATURES THAT CLIMB THE EAST", n, 8, y); }
+    if (i == 4) { return ui_typed_line("WALL TO SNUFF THE GREAT LANTERN.", n, 8, y); }
+    if (i == 5) { return ui_typed_line("BY DAY ROMI BUILDS AND LIGHTS.", n, 8, y); }
+    if (i == 6) { return ui_typed_line("BY NIGHT ROMI FLIES THE WALL AND", n, 8, y); }
+    return ui_typed_line("HELPS. HOLD FOR EIGHT NIGHTS.", n, 8, y);
+}
+
+fn end_line(i: i64, n: i64, y: i64) -> i64 {
+    if (i == 0) { return ui_typed_line("THE EIGHTH NIGHT BROKE. THE GREAT", n, 8, y); }
+    if (i == 1) { return ui_typed_line("RAM CRUMBLED TO GREY DUST AND THE", n, 8, y); }
+    if (i == 2) { return ui_typed_line("GLOAM'S CREATURES FLED THE LIGHT.", n, 8, y); }
+    if (i == 3) { return ui_typed_line("DAWN CAME OVER THE EAST WALL.", n, 8, y); }
+    if (i == 4) { return ui_typed_line("ROMI SAT ON THE RAMPART, WINGS", n, 8, y); }
+    if (i == 5) { return ui_typed_line("TIRED, HUMMING, WHILE THE LANTERNS", n, 8, y); }
+    if (i == 6) { return ui_typed_line("CAME BACK ON, ONE BY ONE.", n, 8, y); }
+    if (i == 7) { return ui_typed_line("", n, 8, y); }
+    return ui_typed_line("THE WALL HAS HELD.", n, 8, y);
+}
+
+fn scene_lines() -> i64 {
+    return g_scene == SCENE_INTRO ? INTRO_LINES : END_LINES;
+}
+
+fn scene_typed_all() -> bool {
+    return g_scene_t / 2 >= 300;
+}
+
+fn scene_draw() {
+    backlight(100);
+    light(-1);
+    camera(0, 0);
+    ui_backdrop();
+    light(100);
+    spr(g_scene == SCENE_INTRO ? 13 : 9, 76, 40, 0);
+    ui_panel(4, 56, 152, 84, SLATE);
+    let mut n: i64 = g_intro_skip ? 9999 : g_scene_t / 2;
+    if (g_scene == SCENE_END && g_end_page == 1) { scene_stats_draw(); return; }
+    let lines: i64 = scene_lines();
+    for (let mut i: i64 = 0; i < lines; i += 1) {
+        if (g_scene == SCENE_INTRO) { n = intro_line(i, n, 61 + i * 9); }
+        else { n = end_line(i, n, 61 + i * 9); }
+    }
+    if (n > 0 || g_intro_skip) {
+        color(((g_t / 20) % 2 == 0) ? GLOW : FOG);
+        cursor(130, 130);
+        text("A");
+    }
+}
+
+fn scene_stats_draw() {
+    ui_text_c("THE LANTERN WALL", 62, GLOW);
+    color(FROST);
+    cursor(14, 78); text("STARS  "); color(GLOW); num(sv_stars_total()); color(FROST); text(" OF 24");
+    cursor(14, 88); text("SCORE  "); color(GLOW); num(sv_total_score());
+    cursor(14, 98); text("NIGHTS LOST  "); color(GLOW); num(g_sv[SAV_LOST]);
+    color(FOG);
+    cursor(14, 112); text("A: SCOREBOARD   B: NIGHT LIST");
+}
+
+fn scene_tick() {
+    g_scene_t += 1;
+    if (g_scene == SCENE_END && g_end_page == 1) {
+        if (in_cancel()) { mode_enter(M_LIST, 0); }
+        else if (in_ok()) { lb_ui_open(sv_total_score(), true); sfx_ok(); }
+        return;
+    }
+    if (in_press(START) || in_press(BTN_A)) {
+        if (!g_intro_skip && g_scene_t / 2 < 300 && !scene_all_shown()) { g_intro_skip = true; return; }
+        scene_done();
+        return;
+    }
+    if (g_scene_t % 2 == 0 && !g_intro_skip && !scene_all_shown()) { sfx_type(); }
+}
+
+fn scene_all_shown() -> bool {
+    let mut total: i64 = 0;
+    if (g_scene == SCENE_INTRO) { total = 8 * 34; } else { total = 9 * 34; }
+    return g_scene_t / 2 >= total;
+}
+
+fn scene_done() {
+    if (g_scene == SCENE_INTRO) {
+        sv_set_field(SAV_PROGRESS, 0, 1, 1);
+        sv_commit();
+        mode_enter(M_LIST, 0);
+    } else {
+        g_end_page = 1;
+        sv_set_field(SAV_PROGRESS, 2, 1, 1);
+        sv_commit();
+        sfx_ok();
+    }
+}

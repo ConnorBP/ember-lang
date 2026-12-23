@@ -6,12 +6,17 @@
 #include "display_core.hpp"
 #include "alsa_hw.hpp"
 #include "pocket_audio.hpp"
+#include "pocket_backend.hpp"
+#include "pocket_jit_guard.hpp"
+#include "pocket_perf.hpp"
 #include "pocket_sdl_gl.hpp"
+#include "pocket_status.hpp"
 
 #include "ember_console.hpp"
 #include "console_catalog.hpp"
 #include "lit.hpp"
 #include "market_client.hpp"
+#include "pad_map.hpp"
 #include "save_format.hpp"
 #include "shell_raster.hpp"
 
@@ -45,6 +50,9 @@ namespace ember::pocket {
 
 // ---- Polyphonic chiptune audio (synth + tick-timed scheduler: pocket_audio.hpp) ----
 static_assert(AudioScheduler::kFields == ember::console::kAudioFields, "audio record layout");
+static_assert(AudioScheduler::kWaveMask == ember::console::kAudioWaveMask && AudioScheduler::kHold == ember::console::kAudioHold &&
+                  AudioScheduler::kSlide == ember::console::kAudioSlide && AudioScheduler::kGlideShift == ember::console::kAudioGlideShift,
+              "audio record field 0 flags (plan_MUSIC_SLIDE 5.1)");
 
 // The device's own rate: opening at it means the host's mixer (ALSA plug, PulseAudio, CoreAudio, WASAPI) has nothing to
 // resample. The synth renders at whatever rate SDL actually returns (docs/planning/plan_NATIVE_AUDIO_PARITY.md section 10).
@@ -212,10 +220,56 @@ struct AudioSynth {
     }
 };
 
+static_assert(SDL_CONTROLLER_BUTTON_A == kGcA && SDL_CONTROLLER_BUTTON_B == kGcB && SDL_CONTROLLER_BUTTON_X == kGcX &&
+              SDL_CONTROLLER_BUTTON_Y == kGcY && SDL_CONTROLLER_BUTTON_BACK == kGcBack &&
+              SDL_CONTROLLER_BUTTON_START == kGcStart && SDL_CONTROLLER_BUTTON_LEFTSHOULDER == kGcLeftShoulder &&
+              SDL_CONTROLLER_BUTTON_RIGHTSHOULDER == kGcRightShoulder && SDL_CONTROLLER_BUTTON_DPAD_UP == kGcDpadUp &&
+              SDL_CONTROLLER_BUTTON_DPAD_DOWN == kGcDpadDown && SDL_CONTROLLER_BUTTON_DPAD_LEFT == kGcDpadLeft &&
+              SDL_CONTROLLER_BUTTON_DPAD_RIGHT == kGcDpadRight && SDL_CONTROLLER_AXIS_LEFTX == kGcLeftX &&
+              SDL_CONTROLLER_AXIS_LEFTY == kGcLeftY && SDL_CONTROLLER_AXIS_RIGHTX == kGcRightX &&
+              SDL_CONTROLLER_AXIS_RIGHTY == kGcRightY && SDL_CONTROLLER_AXIS_TRIGGERLEFT == kGcTriggerLeft &&
+              SDL_CONTROLLER_AXIS_TRIGGERRIGHT == kGcTriggerRight,
+              "pad_map.hpp's SDL index mirror must match SDL_GameController");
+
 struct InputState {
     SDL_GameController* controller = nullptr;
     SDL_Joystick* joystick = nullptr;
     int key_bits = 0;
+    int deadzone = kStickDeadzone;
+    bool pad_log = false;
+    bool quiet = false;
+    // Keyboard sticks (4.4): WASD is the left stick, the arrows the right. One flag per key.
+    bool k_lx_neg = false, k_lx_pos = false, k_ly_neg = false, k_ly_pos = false;
+    bool k_rx_neg = false, k_rx_pos = false, k_ry_neg = false, k_ry_pos = false;
+    // EMBER_POCKET_PAD_LOG: the raw axes over the last second.
+    int log_ticks = 0;
+    int16_t log_min[8] = {}, log_max[8] = {};
+    bool log_fresh = true;
+
+    void init_from_env() {
+        bool bad = false;
+        deadzone = parse_deadzone(std::getenv("EMBER_POCKET_STICK_DEADZONE"), kStickDeadzone, &bad);
+        if (bad) std::fprintf(stderr, "warning: EMBER_POCKET_STICK_DEADZONE must be 0..32766; using %d\n", deadzone);
+        const char* pl = std::getenv("EMBER_POCKET_PAD_LOG");
+        pad_log = pl && *pl && std::strcmp(pl, "0") != 0;
+    }
+
+    const char* pad_path() const {
+        if (controller) return "controller";
+        if (joystick) return raw_is_ans13(read_raw()) ? "raw-ans13" : "raw-generic";
+        return "none";
+    }
+
+    void print_pad() const {
+        if (quiet) return;
+        SDL_Joystick* j = controller ? SDL_GameControllerGetJoystick(controller) : joystick;
+        if (!j) { std::printf("PAD none dz=%d\n", deadzone); return; }
+        char guid[64] = "";
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(j), guid, sizeof guid);
+        const char* nm = SDL_JoystickName(j);
+        std::printf("PAD name=\"%s\" guid=%s path=%s dz=%d\n", nm ? nm : "", guid, pad_path(), deadzone);
+        std::fflush(stdout);
+    }
 
     void open_first_pad() {
         close_pad();
@@ -223,10 +277,11 @@ struct InputState {
         for (int i = 0; i < n; ++i) {
             if (SDL_IsGameController(i)) {
                 controller = SDL_GameControllerOpen(i);
-                if (controller) return;
+                if (controller) { print_pad(); return; }
             }
         }
         if (n > 0) joystick = SDL_JoystickOpen(0);
+        print_pad();
     }
 
     void close_pad() {
@@ -252,56 +307,90 @@ struct InputState {
             case SDL_SCANCODE_X:      case SDL_SCANCODE_K: bit = kBtnB;      break;
             case SDL_SCANCODE_RETURN:                      bit = kBtnStart;  break;
             case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: bit = kBtnSelect; break;
+            case SDL_SCANCODE_C: bit = kPadX;  break;
+            case SDL_SCANCODE_V: bit = kPadY;  break;
+            case SDL_SCANCODE_Q: bit = kPadL1; break;
+            case SDL_SCANCODE_E: bit = kPadR1; break;
+            case SDL_SCANCODE_R: bit = kPadL2; break;
+            case SDL_SCANCODE_F: bit = kPadR2; break;
             default: break;
         }
         if (bit) {
             if (down) key_bits |= bit;
             else key_bits &= ~bit;
         }
-    }
-
-    int poll_buttons() const {
-        int bits = key_bits;
-        constexpr int16_t kDeadzone = 12000;
-        if (controller) {
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT))  bits |= kBtnLeft;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) bits |= kBtnRight;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP))    bits |= kBtnUp;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  bits |= kBtnDown;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A))          bits |= kBtnA;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B))          bits |= kBtnB;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_START))      bits |= kBtnStart;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_BACK))       bits |= kBtnSelect;
-
-            int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
-            int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
-            if (lx < -kDeadzone) bits |= kBtnLeft;
-            if (lx >  kDeadzone) bits |= kBtnRight;
-            if (ly < -kDeadzone) bits |= kBtnUp;
-            if (ly >  kDeadzone) bits |= kBtnDown;
-        } else if (joystick) {
-            Uint8 hat = SDL_JoystickGetHat(joystick, 0);
-            if (hat & SDL_HAT_LEFT)  bits |= kBtnLeft;
-            if (hat & SDL_HAT_RIGHT) bits |= kBtnRight;
-            if (hat & SDL_HAT_UP)    bits |= kBtnUp;
-            if (hat & SDL_HAT_DOWN)  bits |= kBtnDown;
-            if (SDL_JoystickGetButton(joystick, 0)) bits |= kBtnA;
-            if (SDL_JoystickGetButton(joystick, 1)) bits |= kBtnB;
-            if (SDL_JoystickGetButton(joystick, 7)) bits |= kBtnStart;
-            if (SDL_JoystickGetButton(joystick, 6)) bits |= kBtnSelect;
-            int16_t ax = SDL_JoystickGetAxis(joystick, 0);
-            int16_t ay = SDL_JoystickGetAxis(joystick, 1);
-            if (ax < -kDeadzone) bits |= kBtnLeft;
-            if (ax >  kDeadzone) bits |= kBtnRight;
-            if (ay < -kDeadzone) bits |= kBtnUp;
-            if (ay >  kDeadzone) bits |= kBtnDown;
+        switch (sc) {
+            case SDL_SCANCODE_A:     k_lx_neg = down; break;
+            case SDL_SCANCODE_D:     k_lx_pos = down; break;
+            case SDL_SCANCODE_W:     k_ly_neg = down; break;
+            case SDL_SCANCODE_S:     k_ly_pos = down; break;
+            case SDL_SCANCODE_LEFT:  k_rx_neg = down; break;
+            case SDL_SCANCODE_RIGHT: k_rx_pos = down; break;
+            case SDL_SCANCODE_UP:    k_ry_neg = down; break;
+            case SDL_SCANCODE_DOWN:  k_ry_pos = down; break;
+            default: break;
         }
-        return bits;
     }
-    // L1 and R1 held together (a controller with a mapping only): the screen-look chord.
-    bool look_chord() const {
-        return controller && SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) &&
-               SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+
+    ControllerSnap read_controller() const {
+        ControllerSnap c;
+        for (int i = 0; i < kGcButtons; ++i) c.button[i] = SDL_GameControllerGetButton(controller, SDL_GameControllerButton(i)) != 0;
+        for (int i = 0; i < kGcAxes; ++i) c.axis[i] = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(i));
+        return c;
+    }
+    RawSnap read_raw() const {
+        RawSnap r;
+        const char* nm = SDL_JoystickName(joystick);
+        r.name = nm ? nm : "";
+        r.nbuttons = std::min(SDL_JoystickNumButtons(joystick), 32);
+        r.naxes = std::min(SDL_JoystickNumAxes(joystick), 8);
+        for (int i = 0; i < r.nbuttons; ++i) r.button[i] = SDL_JoystickGetButton(joystick, i) != 0;
+        for (int i = 0; i < r.naxes; ++i) r.axis[i] = SDL_JoystickGetAxis(joystick, i);
+        r.hat0 = SDL_JoystickNumHats(joystick) > 0 ? SDL_JoystickGetHat(joystick, 0) : 0;
+        return r;
+    }
+
+    // The attached pad only (controller or raw joystick); no keyboard.
+    PadFrame poll_pad() const {
+        if (controller) return map_controller(read_controller(), deadzone);
+        if (joystick) return map_raw(read_raw(), deadzone);
+        return PadFrame{};
+    }
+    // The keyboard's contribution: bits 0..13 and the two key sticks.
+    PadFrame poll_keys() const {
+        PadFrame f;
+        f.bits = key_bits;
+        f.axes[0] = (k_lx_pos ? 127 : 0) - (k_lx_neg ? 127 : 0);
+        f.axes[1] = (k_ly_pos ? 127 : 0) - (k_ly_neg ? 127 : 0);
+        f.axes[2] = (k_rx_pos ? 127 : 0) - (k_rx_neg ? 127 : 0);
+        f.axes[3] = (k_ry_pos ? 127 : 0) - (k_ry_neg ? 127 : 0);
+        return f;
+    }
+    // EMBER_POCKET_PAD_LOG: once a second, the raw axes' last value and the min/max over that second.
+    void log_tick() {
+        if (!pad_log || (!controller && !joystick)) return;
+        int16_t cur[8] = {};
+        int n = 0;
+        if (controller) { n = 6; for (int i = 0; i < 6; ++i) cur[i] = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(i)); }
+        else { n = std::min(SDL_JoystickNumAxes(joystick), 8); for (int i = 0; i < n; ++i) cur[i] = SDL_JoystickGetAxis(joystick, i); }
+        for (int i = 0; i < n; ++i) {
+            if (log_fresh) log_min[i] = log_max[i] = cur[i];
+            log_min[i] = std::min(log_min[i], cur[i]);
+            log_max[i] = std::max(log_max[i], cur[i]);
+        }
+        log_fresh = false;
+        if (++log_ticks >= 60) {
+            std::printf("PADRAW");
+            for (int i = 0; i < n; ++i) std::printf(" a%d=%d", i, int(cur[i]));
+            std::printf(" min=[");
+            for (int i = 0; i < n; ++i) std::printf(i ? ",%d" : "%d", int(log_min[i]));
+            std::printf("] max=[");
+            for (int i = 0; i < n; ++i) std::printf(i ? ",%d" : "%d", int(log_max[i]));
+            std::printf("]\n");
+            std::fflush(stdout);
+            log_ticks = 0;
+            log_fresh = true;
+        }
     }
     bool poll_guide() const {
         if (controller && SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_GUIDE)) {
@@ -317,15 +406,15 @@ class ModelSink : public ember::display::Sink {
 public:
     ember::display::DisplayGl* dg = nullptr;
     bool drew = false;
-    void set_palette(const uint8_t pal64[64]) override { if (dg) dg->set_palette(pal64); }
-    void set_look(const ember::display::PresetDef& p, int floor) override { if (dg) dg->set_look(p, floor); }
+    void set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild) override { if (dg) dg->set_palette(pal64, glow32, rebuild); }
+    void set_look(const ember::display::PresetDef& p, int floor, const uint8_t* lut) override { if (dg) dg->set_look(p, floor, lut); }
     void draw(const ember::display::DrawState& st, const uint8_t* fb, const uint8_t* plane) override {
         if (dg) dg->draw(st, fb, plane);
         drew = true;
     }
 };
 
-// The composite scale and the sampling of the screen rect: an exact 160k x 144k rect is presented NEAREST at k; any other rect
+// The picture's scale and the sampling of the screen rect: an exact 160k x 144k rect is drawn at k (nearest); any other rect
 // (--fit, or a bare layout that does not fill) gets a composite at the largest whole scale that fits, presented LINEAR.
 struct ScreenFit { int s; bool nearest; };
 static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
@@ -335,7 +424,7 @@ static ScreenFit fit_screen(const ember::shell::ShellLayout& L) {
 }
 
 int run_sdl(const Options& opt, CartSource& current, ember::linux_market::MarketHost& market, bool& watchdog_armed) {
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input_spec(opt.input_spec, script)) {
         std::fprintf(stderr, "error: invalid --input specification '%s'\n", opt.input_spec.c_str());
         return 2;
@@ -381,8 +470,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int dw = 0, dh = 0;
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
-            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale));
-            use_gl = glp.finish(f0.s, stage, reason);
+            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
             if (!use_gl) glp.close();
         }
         if (use_gl) {
@@ -440,14 +529,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     ember::display::ScreenModel model(msink);
     model.set_screen(opt.look);
     model.set_calm(opt.calm);
-    uint8_t last_pal[64] = {};
-    bool pal_valid = false;
-    auto sync_palette = [&]() {
+    // The cart's own 16 colours and their glow (ec_palette_rgba / ec_palette_glow), read each frame just before the model's
+    // draw(). The model only marks the frame; the draw that follows shows it (no second draw). A new build, a Reset or a frame
+    // counter that went back is a cold start (launch, return to the launcher): the colours snap instead of fading with Calm.
+    int pal_build = -1, pal_reset = -1, pal_frame = 0;
+    auto sync_palette = [&](bool force_snap = false) {
         const uint8_t* p = ec_palette_rgba();
-        if (!p || (pal_valid && std::memcmp(last_pal, p, 64) == 0)) return;
-        std::memcpy(last_pal, p, 64);
-        pal_valid = true;
-        model.set_palette(p);
+        if (!p) return;
+        const int bid = ec_stat(10), rn = ec_stat(9), fr = ec_stat(0);
+        const bool snap = force_snap || bid != pal_build || rn != pal_reset || fr < pal_frame;
+        pal_build = bid; pal_reset = rn; pal_frame = fr;
+        model.sync_palette(p, ec_palette_glow(), snap);
     };
     sync_palette();
     if (use_gl && !opt.quiet) {
@@ -489,6 +581,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     InputState input;
+    input.init_from_env();
+    input.quiet = opt.quiet;
     input.open_first_pad();
 
     std::vector<uint32_t> rgba(size_t(fb_w) * size_t(fb_h));
@@ -518,6 +612,17 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto update_cursor = [&]() {
         SDL_ShowCursor((is_fullscreen && lay.mode != sh::Mode::Full) ? SDL_DISABLE : SDL_ENABLE);
     };
+    // The handheld status bar: a worker thread that reads the battery, Wi-Fi and clock and keeps the row drawn (pocket_status.hpp).
+    std::unique_ptr<ember::pocket::StatusBar> status;
+    const char* trace_env = std::getenv("EMBER_POCKET_STATUS_TRACE");   // tests: one STATUS line on stderr per row upload
+    const bool status_trace = trace_env && std::strcmp(trace_env, "1") == 0;
+    if (opt.status && opt.border == sh::Border::Handheld) {
+        status.reset(new ember::pocket::StatusBar(ember::pocket::status_root_from_env(), market.enabled(), opt.calm));
+        if (market.enabled()) status->set_busy_source([&market]() { return market.busy(); });   // else the worker never needs to look at the Market
+        status->set_title(ember::pocket::cart_display_title(current));
+        if (!opt.dump_window_ppm.empty()) status->freeze_busy();
+        status->start();
+    }
     bool border_changed = false;   // the border pixels changed since the loop last presented (GL)
     bool relaid = false;           // a relayout happened since the loop last presented (GL)
     auto has_border = [&]() { return use_gl ? glp.dg.has_border() : tex_border != nullptr; };
@@ -533,7 +638,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         relaid = true;
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         if (use_gl) glp.dg.clear_border();
-        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale);
+        lay = sh::layout_shell(opt.border, w, h, opt.fit_scale, opt.status);
         if (lay.mode != sh::Mode::Bare) {
             bool got = false;
             if (use_gl) {
@@ -544,6 +649,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 border_state.hints_on = hints_on;
                 border_state.menu_down = ps.menu_held();
                 sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
+                if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                 got = glp.dg.set_border(border_buf.data(), w, h);
                 if (!got) warn_border("window larger than the GL texture limit or the upload failed");
             } else {
@@ -559,14 +665,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     border_state.hints_on = hints_on;
                     border_state.menu_down = ps.menu_held();
                     sh::draw_border(lay, sh::spec::kPaletteDark, border_state, cv);
+                    if (status) { status->configure(lay, sh::spec::kPaletteDark, w, h); status->render_into(cv); }
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
                 }
             }
             if (!got) lay = sh::layout_bare(opt.border, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
         }
+        if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
             const ScreenFit f = fit_screen(lay);
-            glp.dg.ensure_composite(f.s);
             model.resize(f.s, lay.screen.w, lay.screen.h);
         }
         update_cursor();
@@ -579,7 +686,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         SDL_RenderCopy(ren, tex, nullptr, &dst);
         if (present) SDL_RenderPresent(ren);
     };
-    // GL: the border quad and the composite quad into the window; swap only when asked (the dump reads the back buffer).
+    // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
@@ -618,7 +725,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool wait_chord_release = false;
     int total_ticks = 0;
     int launch_count = 0;
-    int scripted_buttons = 0;
+    ember::console::ScriptFrame scripted;
     int exit_code = 0;
 
     const double tick_sec = 1.0 / double(kTargetFps);
@@ -631,7 +738,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     bool exposed = false;          // an EXPOSED / SIZE_CHANGED / SHOWN / RESTORED window event: GL re-presents
     bool was_hidden = false;
     bool warned_look = false;
-    bool look_chord_prev = false;
+    LookChord look_chord;
     // F3 / L1+R1: off -> crisp -> soft -> glow -> off. The flat presenter cannot show looks: it says so once.
     auto cycle_look = [&]() {
         if (use_gl) {
@@ -647,6 +754,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // A cart was loaded (launch, menu return, bootloader reload, trap fallback): the ladder may try again after giving up.
     // A cart load can take a while: drop the time it took instead of running it as catch-up ticks.
     auto cart_loaded = [&]() {
+        if (status) status->set_title(ember::pocket::cart_display_title(current));
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
@@ -788,6 +896,27 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     }
 
     int shown_ladder_level = 0;
+    // EMBER_POCKET_PERF=1: PERF per wall second and PERF_SUMMARY per minute and at exit, on stderr.
+    const char* perf_env = std::getenv("EMBER_POCKET_PERF");
+    const bool perf_on = perf_env && std::strcmp(perf_env, "1") == 0;
+    PerfStats perf;
+    int perf_sec = 0;
+    auto perf_now_ms = []() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    double perf_last_ms = perf_on ? perf_now_ms() : 0.0, f_draw_ms = 0.0, f_present_ms = 0.0;
+    double backlog_peak_ms = 0.0;   // the largest backlog seen this second, measured BEFORE the D7 clamp drops it
+    auto perf_frame = [&](int steps) {
+        if (!perf_on) return;
+        perf.add_frame(steps, f_draw_ms, f_present_ms);
+        const double t = perf_now_ms();
+        if (t - perf_last_ms < 1000.0) return;
+        perf_last_ms = t;
+        ++perf_sec;
+        std::fprintf(stderr, "%s\n", perf.take_second(perf_sec, backlog_peak_ms, perf_backend_name(ec_stat(16))).c_str());
+        backlog_peak_ms = 0.0;
+        if (perf_sec % 60 == 0) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    };
     while (running && !g_quit_requested) {
         if (opt.explicit_ticks && total_ticks >= opt.ticks) break;
 
@@ -817,7 +946,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             ++steps;
 
             auto sit = script.find(total_ticks);
-            if (sit != script.end()) scripted_buttons = sit->second;
+            if (sit != script.end()) scripted = sit->second;
 
             // --pointer-script: synthetic left-mouse events through the same handler, before this tick's buttons.
             for (; next_pointer_event < pointer_events.size() && pointer_events[next_pointer_event].tick <= total_ticks;
@@ -841,14 +970,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
 
             // Raw buttons (what the pressed art shows) vs the cart's buttons, which add MENU's chord outside the bootloader.
-            const int raw_buttons = input.poll_buttons() | scripted_buttons | ps.game_bits() | ps.take_latched();
+            input.log_tick();
+            const PadFrame padf = input.poll_pad();
+            const PadFrame keyf = input.poll_keys();
+            PadFrame frame;
+            frame.bits = padf.bits | keyf.bits | scripted.mask;
+            for (int i = 0; i < 4; ++i) frame.axes[i] = std::clamp(padf.axes[i] + keyf.axes[i] + scripted.axes[i], -127, 127);
+            const int raw_buttons = frame.bits | ps.game_bits() | ps.take_latched();
             const int buttons = raw_buttons | ((ps.menu_held() && !current.is_bootloader) ? kBtnMenuChord : 0);
-            last_buttons = raw_buttons;
-            {
-                const bool chord = input.look_chord();   // fires once, on the tick both shoulders become held
-                if (chord && !look_chord_prev) cycle_look();
-                look_chord_prev = chord;
-            }
+            last_buttons = raw_buttons & 0xFF;   // the shell art has no X, Y, shoulder or trigger parts
             const bool chord_held = ((buttons & kBtnMenuChord) == kBtnMenuChord) || input.poll_guide();
             if (wait_chord_release) {
                 if (!chord_held && (buttons & kBtnMenuChord) == 0) {
@@ -866,7 +996,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 request_menu_return = false;
                 chord_ticks = 0;
                 wait_chord_release = true;
-                if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                 if (current.is_bootloader) {
                     running = false;
                     break;
@@ -887,18 +1017,25 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
             // Mask the reserved Select+Start chord (and any held chord buttons right after a
             // bootloader return) so holding Select+Start never triggers START/launch in the menu.
-            const int cart_buttons = (wait_chord_release || chord_held)
+            int cart_buttons = (wait_chord_release || chord_held)
                 ? (buttons & ~kBtnMenuChord)
                 : buttons;
+            {   // L1 + R1 on the pad: the screen-look chord (5.4); the cart does not see the shoulders once it fires
+                bool cycle = false;
+                cart_buttons = look_chord.filter(padf.bits, cart_buttons, &cycle);
+                if (cycle) cycle_look();
+            }
 
-            const int trc = ec_tick(cart_buttons);
+            const double perf_t0 = perf_on ? perf_now_ms() : 0.0;
+            const int trc = ec_tick_ex(cart_buttons & 0x3FFF, frame.axes[0], frame.axes[1], frame.axes[2], frame.axes[3]);
+            if (perf_on) perf.add_tick(perf_now_ms() - perf_t0, ec_stat(1));
             flush_console_log(opt.quiet);
             if (!opt.no_audio) {
                 synth.queue_events(ec_audio_ptr(), ec_audio_count(), ec_audio_music(), total_ticks,
                                    int(std::clamp(accum / tick_sec, 0.0, 8.0)));
             }
             if (ec_saves_dirty()) {
-                save_cart_saves(opt.saves_dir, current);
+                { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
             }
             if (trc != 0) {
                 if (watchdog_armed && current.is_bootloader && current.from_disk_override) {
@@ -922,8 +1059,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     running = false;
                     break;
                 }
-            } else if (watchdog_armed) {
-                clear_bootloader_watchdog(current, watchdog_armed);
+            } else {
+                jit_guard().tick_clean();   // only a tick that returned 0 counts toward the 300 clean ticks
+                if (watchdog_armed) clear_bootloader_watchdog(current, watchdog_armed);
             }
 
             market.poll();
@@ -942,7 +1080,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 char name_buf[128] = {};
                 const int idx = ec_take_pending_launch(name_buf, int(sizeof(name_buf)));
                 if (idx >= 0) {
-                    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+                    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
                     CartSource next;
                     if (find_scripts_dir_file(opt.scripts_dir, name_buf, next) ||
                         (!market.install_dir().empty() && market.install_dir() != opt.scripts_dir &&
@@ -963,6 +1101,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
             ++total_ticks;
         }
+        // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
+        // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
+        backlog_peak_ms = std::max(backlog_peak_ms, accum * 1000.0);
+        clamp_backlog(accum, tick_sec);
+        const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
+        f_draw_ms = f_present_ms = 0.0;
 
         int out_w = init_w, out_h = init_h;
         output_size(out_w, out_h);
@@ -1000,8 +1144,25 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
             }
         }
+        if (status && lay.bar && has_border()) {   // one atomic load; a small copy and upload only when the worker redrew the row
+            sh::IRect d;
+            if (status->take(border_buf.data(), lay_w, lay_h, d)) {
+                if (status_trace) std::fprintf(stderr, "STATUS upload %d,%d,%d,%d\n", d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+                if (use_gl) {
+                    glp.dg.update_border_rect(border_buf.data(), lay_w, d.x0, d.y0, d.x1, d.y1);
+                    border_changed = true;
+                } else {
+                    SDL_Rect r{d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0};
+                    SDL_UpdateTexture(tex_border, &r, border_buf.data() + size_t(d.y0) * size_t(lay_w) + size_t(d.x0), lay_w * int(sizeof(uint32_t)));
+                }
+            }
+        }
         if (!use_gl) {
+            const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
+            f_draw_ms = perf_on ? perf_p0 - perf_draw0 : 0.0;
             render_frame(true);
+            if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+            perf_frame(steps);
             if (steps == 0) SDL_Delay(1);
             continue;
         }
@@ -1016,8 +1177,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool present_now = msink.drew || border_changed || relaid || exposed;
         // The ladder's frame interval: only iterations that ran a tick, so it is a frame period as rAF's is.
         if (steps > 0) model.frame(t_top_ms, present_now);
-        present_now = present_now || msink.drew;   // a ladder step redraws the composite
-        if (present_now) present_gl(true);
+        present_now = present_now || msink.drew;   // a ladder step redraws the picture
+        if (perf_on) f_draw_ms = perf_now_ms() - perf_draw0;
+        if (present_now) {
+            const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
+            present_gl(true);
+            if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+        }
+        perf_frame(steps);
         {
             const int lv = model.ladder_level();
             if (lv != shown_ladder_level) {
@@ -1035,7 +1202,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     }
 
-    if (ec_saves_dirty()) save_cart_saves(opt.saves_dir, current);
+    if (perf_on) std::fprintf(stderr, "%s\n", perf.take_summary(perf_sec, perf_backend_name(ec_stat(16))).c_str());
+    if (ec_saves_dirty()) { save_cart_saves(opt.saves_dir, current); if (status) status->note_save(); }
     if (!opt.dump_ppm.empty() && !write_lit_ppm_3x(opt.dump_ppm)) {
         std::fprintf(stderr, "error: failed to write PPM '%s'\n", opt.dump_ppm.c_str());
         exit_code = 1;
@@ -1057,12 +1225,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             exit_code = 1;
         } else {
             if (out_w != lay_w || out_h != lay_h) relayout(out_w, out_h);
+            if (status && lay.bar && has_border()) {   // the worker's row for the dump (deterministic: it waits for the first sample)
+                sh::IRect d;
+                if (status->sync(border_buf.data(), lay_w, lay_h, d)) {
+                    if (use_gl) glp.dg.update_border_rect(border_buf.data(), lay_w, d.x0, d.y0, d.x1, d.y1);
+                    else {
+                        SDL_Rect r{d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0};
+                        SDL_UpdateTexture(tex_border, &r, border_buf.data() + size_t(d.y0) * size_t(lay_w) + size_t(d.x0), lay_w * int(sizeof(uint32_t)));
+                    }
+                }
+            }
             std::vector<uint8_t> rgb(size_t(out_w) * size_t(out_h) * 3);
             bool read_ok = false;
             const char* renderer_name = "unknown";
             if (use_gl) {
                 // The final state through the real shaders: draw it again, present without a swap, read the back buffer.
-                sync_palette();
+                sync_palette(true);
                 if (const uint8_t* fbp = ec_framebuffer()) {
                     const uint8_t* d = ec_display();
                     model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);

@@ -54,6 +54,7 @@
   }
   function cloneSection(s) {
     var sc = { name: s.name, tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv, lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
+    if (s.glide !== undefined) sc.glide = s.glide;
     if (s.vary && s.vary.length) sc.vary = cloneVaryList(s.vary);
     return sc;
   }
@@ -311,6 +312,15 @@
     }
     return false;
   }
+  // plan_MUSIC_SLIDE 3.4: a '~' of a varied lead bar whose next step in the bar is not a degree becomes a plain hold
+  // (a '~' at step 15 stays; the runtime rule resolves it against the next bar's first step)
+  function varyFixSlurs(bar) {
+    if (bar.indexOf('~') < 0) return bar;
+    var a = bar.split('');
+    for (var i = 0; i < 15; i++) if (a[i] === '~' && varyLeadDeg(a[i + 1]) < 0) a[i] = '.';
+    return a.join('');
+  }
+  var GLIDE_DEFAULT = 60, AUDIO_HOLD = 8, AUDIO_SLIDE = 16, AUDIO_GLIDE_SHIFT = 12, AUDIO_FLAG_MASK = ~7 & ((1 << 22) - 1);
   function varyRuleFor(tune, lane) {
     if (!tune || !tune.vary) return null;
     for (var i = 0; i < tune.vary.length; i++) if (tune.vary[i].lane === lane) return tune.vary[i];
@@ -630,6 +640,8 @@
     var st = base.state;
     var barCount = 0, varyBarIdx = -1, varyB = -1, varyBuf = ['', '', '', ''], varyActive = [false, false, false, false];
     var lastSig = '', out = [];
+    var ls = { f: 0, tie: false, slur: false };   // plan_MUSIC_SLIDE 4.1: the last lead pitch, HOLD and '~' state
+    function resetLead() { ls.f = 0; ls.tie = false; ls.slur = false; }
     var dyn = {
       laneVol: [15, 15, 15, 15], tpsOvr: 0, keyShift: 0, modeOvr: -1, varyOvr: [null, null, null, null],
       curSec: 0, pendingSec: -1, manualSec: false, orderIdx: 0, secBarsDone: 0,
@@ -643,6 +655,7 @@
       dyn.queuedTune = null; dyn.swappedTune = null; dyn.cueActive = false; dyn.cuePending = false; dyn.cueHadMain = false; dyn.cueDone = false;
       dyn.cueTune = null; dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0; dyn.cueA0 = 0; dyn.cueA1 = 0; dyn.cueA2 = 0;
       varyBarIdx = -1; varyB = -1; varyBuf = ['', '', '', '']; varyActive = [false, false, false, false];
+      resetLead();
     }
     function secIndexOf(T, name) {
       if (!T || name === 'main') return 0;
@@ -665,7 +678,7 @@
       return false;
     }
     function emit(w, f0, f1, m, v, lane) {
-      out.push([clamp(w, 0, 4), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
+      out.push([clamp(w & 7, 0, 4) | (w & AUDIO_FLAG_MASK), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
     }
     function toneLane(lane, w, v, f0, f1, m) {
       var lv = (lane >= 0 && lane < 4) ? dyn.laneVol[lane] : 15;
@@ -689,17 +702,34 @@
     }
     function tuneSig(T) {
       return [T.lead, T.bass, T.arp, T.drums, T.chords, T.tps, T.key, T.mode, T.lw, T.lv,
-        JSON.stringify(T.vary || []), JSON.stringify(T.sections || []), JSON.stringify(T.order || [])].join('\n');
+        T.glide === undefined ? 60 : T.glide, JSON.stringify(T.vary || []), JSON.stringify(T.sections || []), JSON.stringify(T.order || [])].join('\n');
     }
     function rowAt(row, i) { return (i >= 0 && i < row.length) ? row.charAt(i) : '-'; }
+    var runLast = '-';   // the byte of the final step of the note rowRun / activeRun just measured
     function rowRun(row, i) {
       var r = 1, j = i + 1;
+      runLast = rowAt(row, i);
       while (r < 16 && j < row.length) {
         var ch = row.charAt(j);
-        if (ch === '.') r++; else if (ch !== '|') break;
+        if (ch === '.' || ch === '~') { r++; runLast = ch; } else if (ch !== '|') break;
         j++;
       }
       return r;
+    }
+    function glideOf(T, sv) { return sv.glide !== undefined ? sv.glide : (T.glide === undefined ? GLIDE_DEFAULT : T.glide); }
+    // the one lead emitter of every path (plan_MUSIC_SLIDE 4.2): chr = this step's lead byte, runR / runL the note starting here
+    function leadStep(T, sv, chr, md, tm, runR, runL) {
+      var dg = varyLeadDeg(chr);
+      if (dg >= 0) {
+        var f = hz(tm + deg(md, dg)), m = ms(runR);
+        var hold = runR >= 2 && runL === '~' && idiv(runR * st.tps * 50, 3) - 20 <= 2000;
+        var sl = ls.slur && ls.tie && ls.f > 0;
+        var g = sl ? Math.min(glideOf(T, sv), m) : 0;
+        var w = sv.lw | (hold ? AUDIO_HOLD : 0) | (sl ? AUDIO_SLIDE : 0) | (g << AUDIO_GLIDE_SHIFT);
+        toneLane(0, w, sv.lv, sl ? ls.f : f, f, m);
+        ls.f = f; ls.tie = hold;
+      } else if (chr === '-') ls.tie = false;
+      ls.slur = chr === '~';
     }
     function refreshVary(T, sv, b, bIdx) {
       var arpWas = varyActive[2];
@@ -716,7 +746,7 @@
       for (var lane = 0; lane < 4; lane++) {
         var vr = effVary(sv, lane), gen = varyGen(vr, bIdx), row = sv[LANES[lane]] || '';
         if (gen > 0 && row.length > 0) {
-          varyBuf[lane] = varyBar(tmp, lane, b, gen);
+          varyBuf[lane] = lane === 0 ? varyFixSlurs(varyBar(tmp, lane, b, gen)) : varyBar(tmp, lane, b, gen);
           varyActive[lane] = true;
         } else {
           varyActive[lane] = false;
@@ -739,7 +769,8 @@
     function activeRun(sv, lane, i, stepInBar, hv) {
       if (hv && varyActive[lane]) {
         var r = 1;
-        for (var j = stepInBar + 1; j < 16; j++) { if (varyBuf[lane].charAt(j) === '.') r++; else break; }
+        runLast = varyBuf[lane].charAt(stepInBar);
+        for (var j = stepInBar + 1; j < 16; j++) { var vc = varyBuf[lane].charAt(j); if (vc === '.' || vc === '~') { r++; runLast = vc; } else break; }
         return r;
       }
       return rowRun(sv[LANES[lane]] || '', i);
@@ -754,8 +785,8 @@
       var c = clamp((ct.chords.charCodeAt(b) || 48) - 48, 0, 6);
       var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
       var bm = 36 + k + dyn.keyShift;
-      var lch = rowAt(ct.lead || '', i), dg = varyLeadDeg(lch);
-      if (dg >= 0) { var lf = hz(tm + deg(md, dg)); toneLane(0, ct.lw, ct.lv, lf, lf, ms(rowRun(ct.lead || '', i))); }
+      var lch = rowAt(ct.lead || '', i), lrun = rowRun(ct.lead || '', i);
+      leadStep(ct, ct, lch, md, tm, lrun, runLast);
       var bch = rowAt(ct.bass || '', i), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
       if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(rowRun(ct.bass || '', i))); }
       var ach = rowAt(ct.arp || '', i);
@@ -801,7 +832,7 @@
         if (dyn.cueActive && dyn.cueDone && dyn.cueK === 0) {
           dyn.cueActive = false; dyn.cueDone = false;
           if (!dyn.cueHadMain) return [];
-          st.k = 0; st.ar = 0;
+          st.k = 0; st.ar = 0; resetLead();
         }
         out.length = 0;
         if (dyn.cueActive) {
@@ -826,7 +857,7 @@
         if (st.s % 16 === 0) {
           if (dyn.cuePending) {
             dyn.cuePending = false; dyn.cueActive = true; dyn.cueDone = false;
-            dyn.cueS = 0; dyn.cueAr = 0; dyn.cueK = 1 % clamp(dyn.cueTune.tps, 2, 30);
+            dyn.cueS = 0; dyn.cueAr = 0; resetLead(); dyn.cueK = 1 % clamp(dyn.cueTune.tps, 2, 30);
             st.tps = clamp(dyn.cueTune.tps, 2, 30);
             cueStep();
             return out.slice();
@@ -838,7 +869,7 @@
             st.id = T.id;
             lastSig = tuneSig(T);
             dyn.curSec = (T.order && T.order.length) ? Math.max(0, secIndexOf(T, T.order[0].sec)) : 0;
-            dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0;
+            dyn.pendingSec = -1; dyn.manualSec = false; dyn.orderIdx = 0; dyn.secBarsDone = 0; resetLead();
             st.s = 0; st.ar = 0; barCount = 0; varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
           } else if (dyn.pendingSec >= 0) {
             dyn.curSec = dyn.pendingSec <= (T.sections ? T.sections.length : 0) ? dyn.pendingSec : 0;
@@ -869,8 +900,8 @@
         var c = clamp((sv.chords.charCodeAt(b) || 48) - 48, 0, 6);
         var tm = (k >= 6 ? 48 + k : 60 + k) + dyn.keyShift;
         var bm = 36 + k + dyn.keyShift;
-        var lch = activeAt(sv, 0, i, stepInBar, hv), dg = varyLeadDeg(lch);
-        if (dg >= 0) { var lf = hz(tm + deg(md, dg)); toneLane(0, sv.lw, sv.lv, lf, lf, ms(activeRun(sv, 0, i, stepInBar, hv))); }
+        var lch = activeAt(sv, 0, i, stepInBar, hv), lrun = activeRun(sv, 0, i, stepInBar, hv);
+        leadStep(T, sv, lch, md, tm, lrun, runLast);
         var bch = activeAt(sv, 1, i, stepInBar, hv), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
         if (boff >= 0) { var bf = hz(bm + deg(md, c + boff)); toneLane(1, 2, 10, bf, bf, ms(activeRun(sv, 1, i, stepInBar, hv))); }
         var ach = activeAt(sv, 2, i, stepInBar, hv);
@@ -961,7 +992,7 @@
         dyn.cueTune = T; dyn.cueHadMain = !!hasMain;
         if (!hasMain || !quantized) {
           dyn.cuePending = false; dyn.cueActive = true; dyn.cueDone = false;
-          dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0;
+          dyn.cueS = 0; dyn.cueK = 0; dyn.cueAr = 0; resetLead();
         } else {
           dyn.cuePending = true;
         }
@@ -971,7 +1002,8 @@
 
   // simulate(tune, ticks) -> [{t, ev}] for the ticks that queue something; a fresh player calls the tune on frames 1..ticks
   function simulate(tune, ticks) {
-    var needsVary = !!(tune && ((tune.vary && tune.vary.length) || (tune.sections && tune.sections.length) || (tune.order && tune.order.length)));
+    var needsVary = !!(tune && ((tune.vary && tune.vary.length) || (tune.sections && tune.sections.length) || (tune.order && tune.order.length) ||
+      tune.glide !== undefined || (typeof tune.lead === 'string' && tune.lead.indexOf('~') >= 0)));
     var P = needsVary ? createVaryPlayer() : createPlayer(), out = [];
     for (var t = 1; t <= ticks; t++) {
       var ev = P.call(t, tune);
@@ -991,7 +1023,19 @@
         var keep = [];
         for (var i = 0; i < active.length; i++) if (active[i].end > st + 0.001) keep.push(active[i]);
         active = keep;
-        active.push({ t: rec.t, ev: e, end: st + e[3] / 1000 + 0.02 });
+        // plan_MUSIC_SLIDE 5.2: a HOLD voice sounds to ms + 60 ms, then 30 ms of release and the 20 ms tail; a SLIDE that
+        // continues a live same-wave HOLD voice extends it instead of adding one
+        var wv = e[0] & 7, holdF = (e[0] & 8) !== 0, cont = null;
+        if ((e[0] & 16) !== 0) {
+          for (var ci = 0; ci < active.length; ci++) if (active[ci].holdEnd !== undefined && active[ci].holdEnd > st && active[ci].wave === wv) { cont = active[ci]; break; }
+        }
+        var vend = holdF ? st + e[3] / 1000 + 0.06 + 0.03 + 0.02 : st + e[3] / 1000 + 0.02;
+        if (cont) {
+          cont.end = vend; cont.ev = e; cont.holdEnd = holdF ? st + e[3] / 1000 + 0.06 : undefined;
+          active.splice(active.indexOf(cont), 1); active.push(cont);
+          continue;
+        }
+        active.push({ t: rec.t, ev: e, end: vend, wave: wv, holdEnd: holdF ? st + e[3] / 1000 + 0.06 : undefined });
         if (active.length > max) { max = active.length; maxAt = { t: rec.t, n: active.length }; }
         if (limit !== undefined && !over && active.length > limit) over = { t: rec.t, n: active.length, evs: active.slice() };
       }
@@ -1002,12 +1046,52 @@
 
   // ---- row rules (2.2) and validation -----------------------------------------------------------------------
   var ROW_SET = [
-    /^[0-9a-e.\-]$/, /^[rtfo.\-]$/, /^[234.\-]$/, /^[0-7.]$/, /^[0-6]$/
+    /^[0-9a-e.~\-]$/, /^[rtfo.\-]$/, /^[234.\-]$/, /^[0-7.]$/, /^[0-6]$/
   ];
   var ROW_HELP = [
-    'is not a degree (use 0-9, a-e, . or -)', 'is not a bass note (use r, t, f, o, . or -)',
+    'is not a degree (use 0-9, a-e, ., ~ or -)', 'is not a bass note (use r, t, f, o, . or -)',
     'is not an arpeggio code (use 2, 3, 4, . or -)', 'is not a drum code (use 1-7, . or 0)', 'is not a chord (use 0-6)'
   ];
+  var T26 = "'~' must follow a note or its holds (it slurs that note into the next)";
+  var T27 = "'~' must come right before a note (the note it slides into)";
+  // plan_MUSIC_SLIDE 3.1: the first '~' of a lead row that breaks V1 (a note and at most 14 holds before it, over '.' and '|' only)
+  // or V2 (a degree right after it, '|' skipped, the row's first step after its end): {k, msg} or null
+  function slurFault(row) {
+    function isDeg(c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'e'); }
+    for (var k = 0; k < row.length; k++) {
+      if (row.charAt(k) !== '~') continue;
+      var v1 = false, dist = 1;
+      for (var j = k - 1; j >= 0 && dist <= 15; j--) {
+        var c = row.charAt(j);
+        if (c === '|') continue;
+        if (isDeg(c)) { v1 = true; break; }
+        if (c !== '.') break;
+        dist++;
+      }
+      if (!v1) return { k: k, msg: T26 };
+      var n = k + 1;
+      while (n < row.length && row.charAt(n) === '|') n++;
+      if (n >= row.length) n = 0;
+      if (!isDeg(row.charAt(n))) return { k: k, msg: T27 };
+    }
+    return null;
+  }
+  // plan_MUSIC_SLIDE 6.2: makes every '~' that breaks V1/V2 a plain hold (an edit that erased a note must not leave a dangling slur)
+  function fixSlurRow(row) {
+    if (typeof row !== 'string' || row.indexOf('~') < 0) return row;
+    for (var guard = 0; guard < 256; guard++) {
+      var f = slurFault(row);
+      if (!f) break;
+      row = row.slice(0, f.k) + '.' + row.slice(f.k + 1);
+    }
+    return row;
+  }
+  function fixSlides(tune) {
+    var t = clone(tune);
+    t.lead = fixSlurRow(t.lead);
+    if (t.sections) for (var i = 0; i < t.sections.length; i++) t.sections[i].lead = fixSlurRow(t.sections[i].lead);
+    return t;
+  }
   function showCh(c) { return (c === '\n') ? '\\n' : c; }
   // validate(tune) -> [{lane, col, msg}]; empty when valid. A tune that validates is accepted by the core parser.
   function validate(tune) {
@@ -1023,6 +1107,7 @@
     num('mode', tune.mode, 0, 7, 'Mode');
     num('lw', tune.lw, 0, 3, 'Lead wave');
     num('lv', tune.lv, 1, 15, 'Lead volume');
+    if (tune.glide !== undefined) num('glide', tune.glide, 0, 1000, 'Glide');
     // header fields (they never change playback, but print writes them)
     if (!isInt(tune.seed) || tune.seed < 0 || tune.seed > 999999) errs.push({ lane: 'seed', col: -1, msg: 'Seed must be a whole number from 0 to 999999' });
     var rl = tune.rolls, rok = Array.isArray(rl) && rl.length === 5;
@@ -1051,6 +1136,10 @@
           continue;
         }
         if (!ROW_SET[lane].test(c)) errs.push({ lane: lane, col: i, msg: where + ": '" + showCh(c) + "' " + ROW_HELP[lane] });
+      }
+      if (lane === 0 && row.indexOf('~') >= 0 && !errs.some(function (e) { return e.lane === 0 && e.col >= 0; })) {
+        var sfault = slurFault(row);
+        if (sfault) errs.push({ lane: 0, col: sfault.k, msg: LANE_TITLES[0] + ', bar ' + (idiv(sfault.k, 17) + 1) + ' step ' + (sfault.k % 17 + 1) + ': ' + sfault.msg });
       }
     }
     function validateVaryList(list, prefix) {
@@ -1092,6 +1181,7 @@
           num('sections', sc.mode, 0, 7, pfx + 'Mode');
           num('sections', sc.lw, 0, 3, pfx + 'Lead wave');
           num('sections', sc.lv, 1, 15, pfx + 'Lead volume');
+          if (sc.glide !== undefined) num('sections', sc.glide, 0, 1000, pfx + 'Glide');
           var sb = (typeof sc.chords === 'string') ? sc.chords.length : 0;
           if (sb < 1 || sb > 8) errs.push({ lane: 'sections', col: -1, msg: pfx + 'Chords need 1 to 8 chords' });
           for (var sl = 0; sl < 5; sl++) {
@@ -1107,6 +1197,10 @@
                 continue;
               }
               if (!ROW_SET[sl].test(ch2)) errs.push({ lane: 'sections', col: -1, msg: pfx + LANE_TITLES[sl] + ": '" + showCh(ch2) + "' " + ROW_HELP[sl] });
+            }
+            if (sl === 0 && srow.length === sb * 17 - 1 && srow.indexOf('~') >= 0) {
+              var sfault2 = slurFault(srow);
+              if (sfault2) errs.push({ lane: 'sections', col: -1, msg: pfx + LANE_TITLES[0] + ', bar ' + (idiv(sfault2.k, 17) + 1) + ' step ' + (sfault2.k % 17 + 1) + ': ' + sfault2.msg });
             }
           }
           if (sc.vary !== undefined) validateVaryList(sc.vary, pfx);
@@ -1148,8 +1242,8 @@
     }
     return b;
   }
-  var HDR_WORDS = ['tps', 'key', 'mode', 'lead'];
-  var LANE_SETS = ['0123456789abcde.-', 'rtfo.-', '234.-', '01234567.'];
+  var HDR_WORDS = ['tps', 'key', 'mode', 'lead', 'glide'];
+  var LANE_SETS = ['0123456789abcde.~-', 'rtfo.-', '234.-', '01234567.'];
   var BAD_NAME = 'the name must be a lowercase letter then up to 23 letters, digits or _';
   function hex2(v) { return (v < 16 ? '0' : '') + v.toString(16); }
   // a byte as the log shows it: 'x' for a printable one, byte 0xHH for any other
@@ -1208,6 +1302,10 @@
           var vol = kk + 2 < tk.length ? num(tk[kk + 2]) : -1;
           if (v < 0 || vol < 1 || vol > 15) return failAt(lineNum, 'lead needs a wave (square pulse triangle saw) and a volume 1..15');
           obj.lw = v; obj.lv = vol; kk += 3;
+        } else if (word(tk[kk], 'glide')) {
+          v = num(tk[kk + 1]);
+          if (v < 0 || v > 1000) return failAt(lineNum, 'glide must be 0..1000 (milliseconds a slide takes)');
+          obj.glide = v; kk += 2;
         } else return failAt(lineNum, 'unknown ' + kind + ' word (use ' + HDR_WORDS.join(', ') + ')');
       }
       return null;
@@ -1228,6 +1326,10 @@
           }
           if (ch >= 32 && ch < 127 && LANE_SETS[ln].indexOf(String.fromCharCode(ch)) >= 0) continue;
           return rej(lname + ', bar ' + (idiv(k, 17) + 1) + ' step ' + (k % 17 + 1) + ': ' + echoByte(ch) + ' ' + ROW_HELP[ln], where);
+        }
+        if (ln === 0) {
+          var sf = slurFault(String.fromCharCode.apply(null, row));
+          if (sf) return rej(lname + ', bar ' + (idiv(sf.k, 17) + 1) + ' step ' + (sf.k % 17 + 1) + ': ' + sf.msg, where);
         }
       }
       return null;
@@ -1418,7 +1520,7 @@
   function printText(tune) {
     checked(tune);
     var out = 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
-      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + '\n' +
+      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + (tune.glide !== undefined && tune.glide !== 60 ? ' glide ' + tune.glide : '') + '\n' +
       'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
       'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n' +
       printVaryLines(tune.vary);
@@ -1426,7 +1528,7 @@
       for (var si = 0; si < tune.sections.length; si++) {
         var sc = tune.sections[si];
         out += 'section ' + sc.name + ' tps ' + sc.tps + ' key ' + KEYS[sc.key] + ' mode ' + MODES[sc.mode].word +
-          ' lead ' + WAVES[sc.lw] + ' ' + sc.lv + '\n';
+          ' lead ' + WAVES[sc.lw] + ' ' + sc.lv + (sc.glide !== undefined && sc.glide !== (tune.glide === undefined ? 60 : tune.glide) ? ' glide ' + sc.glide : '') + '\n';
         if (sc.lead) out += 'lead   ' + sc.lead + '\n';
         if (sc.bass) out += 'bass   ' + sc.bass + '\n';
         if (sc.arp) out += 'arp    ' + sc.arp + '\n';
@@ -2040,6 +2142,7 @@
   function revoice(tune, o) {
     var t = clone(tune);
     if (o) for (var k in o) if (k === 'key' || k === 'mode' || k === 'tps' || k === 'lw' || k === 'lv') t[k] = o[k];
+      else if (k === 'glide') t.glide = clamp(Math.trunc(o[k]), 0, 1000);
     return t;
   }
 
@@ -2132,6 +2235,7 @@
           var view = { name: t.name, id: t.id, gen: t.gen, mood: t.mood, seed: t.seed, rolls: t.rolls.slice(),
             tps: s.tps, key: s.key, mode: s.mode, lw: s.lw, lv: s.lv,
             lead: s.lead, bass: s.bass, arp: s.arp, drums: s.drums, chords: s.chords };
+          if (s.glide !== undefined) view.glide = s.glide;
           if (s.vary && s.vary.length) view.vary = cloneVaryList(s.vary);
           return view;
         }
@@ -2145,6 +2249,7 @@
     if (!name || name === 'main') {
       t.tps = secTune.tps; t.key = secTune.key; t.mode = secTune.mode; t.lw = secTune.lw; t.lv = secTune.lv;
       t.lead = secTune.lead; t.bass = secTune.bass; t.arp = secTune.arp; t.drums = secTune.drums; t.chords = secTune.chords;
+      if (secTune.glide !== undefined) t.glide = secTune.glide;
       if (secTune.vary && secTune.vary.length) t.vary = cloneVaryList(secTune.vary); else delete t.vary;
       return t;
     }
@@ -2154,6 +2259,7 @@
     if (idx < 0) return t;
     var entry = { name: name, tps: secTune.tps, key: secTune.key, mode: secTune.mode, lw: secTune.lw, lv: secTune.lv,
       lead: secTune.lead, bass: secTune.bass, arp: secTune.arp, drums: secTune.drums, chords: secTune.chords };
+    if (secTune.glide !== undefined) entry.glide = secTune.glide;
     if (secTune.vary && secTune.vary.length) entry.vary = cloneVaryList(secTune.vary);
     t.sections[idx] = entry;
     return t;
@@ -2352,11 +2458,12 @@
       sc[field] = t[field];
     } else if (field === 'lead' || field === 'bass' || field === 'arp' || field === 'drums') {
       sc[field] = t.chords.length === targetBars ? t[field] : fitLaneBars(t[field], targetBars, field === 'drums' ? '.' : '-');
+      if (field === 'lead') sc.lead = fixSlurRow(sc.lead);
     } else if (field === 'chords') {
       sc.chords = t.chords;
       var mb = clamp(t.chords.length, 1, 8);
       if (mb !== targetBars) {
-        sc.lead = fitLaneBars(sc.lead, mb, '-');
+        sc.lead = fixSlurRow(fitLaneBars(sc.lead, mb, '-'));
         sc.bass = fitLaneBars(sc.bass, mb, '-');
         sc.arp = fitLaneBars(sc.arp, mb, '.');
         sc.drums = fitLaneBars(sc.drums, mb, '.');
@@ -2378,7 +2485,7 @@
     var oldCh = target.chords || '0', ob = Math.max(1, oldCh.length), nextCh = '';
     for (var b = 0; b < nb; b++) nextCh += oldCh.charAt(b % ob);
     target.chords = nextCh;
-    target.lead = fitLaneBars(target.lead, nb, '-');
+    target.lead = fixSlurRow(fitLaneBars(target.lead, nb, '-'));
     target.bass = fitLaneBars(target.bass, nb, '-');
     target.arp = fitLaneBars(target.arp, nb, '.');
     target.drums = fitLaneBars(target.drums, nb, '.');
@@ -2439,6 +2546,19 @@
     var row = t[LANES[lane]], c = idx < row.length ? row.charAt(idx) : '.';
     if (c === '|') return t;
     var out;
+    if (tool === 'slide') {
+      // the Slide tool toggles the slur INTO the note at this cell: the step before it (its departing note's last step) becomes '~'
+      // or, when it already is one, '.'; it needs a '.' or '~' there (a one-step note has no hold to turn), so anything else is a no-op
+      if (lane !== 0) return t;
+      var pstep = step - 1;
+      if (pstep < 0) { var nb0 = Math.max(1, Math.floor((row.length + 1) / 17)); pstep = nb0 * 16 - 1; }
+      var pidx = pstep + idiv(pstep, 16), pc = pidx < row.length ? row.charAt(pidx) : '.';
+      var here = idx < row.length ? row.charAt(idx) : '.';
+      if (!((here >= '0' && here <= '9') || (here >= 'a' && here <= 'e'))) return t;
+      if (pc !== '.' && pc !== '~') return t;
+      t[LANES[0]] = fixSlurRow(replaceAt(row, pidx, pc === '~' ? '.' : '~'));
+      return t;
+    }
     if (lane === 0) out = tool === 'note' ? degChar(cell.deg) : (tool === 'hold' ? '.' : '-');
     else if (lane === 1 || lane === 2) {
       if (tool === 'hold') out = '.';
@@ -2459,7 +2579,7 @@
       if (tool === 'erase') v &= ~bit; else v ^= bit;
       out = v ? String(v) : '.';
     }
-    t[LANES[lane]] = replaceAt(row, idx, out);
+    t[LANES[lane]] = lane === 0 ? fixSlurRow(replaceAt(row, idx, out)) : replaceAt(row, idx, out);
     return t;
   }
   function paintSpan(tune, span, mode) {
@@ -2531,7 +2651,7 @@
         }
       }
     }
-    t[LANES[lane]] = row;
+    t[LANES[lane]] = lane === 0 ? fixSlurRow(row) : row;
     return t;
   }
   function setChord(tune, bar, d) {
@@ -2571,7 +2691,7 @@
     formatOrder: formatOrder, parseOrderSpec: parseOrderSpec,
     printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
     createPlayer: createPlayer, createVaryPlayer: createVaryPlayer, varyGen: varyGen, varyBar: varyBar,
-    simulate: simulate, voices: voices, editCell: editCell, paintSpan: paintSpan, setChord: setChord, setRow: setRow,
+    simulate: simulate, voices: voices, editCell: editCell, fixSlides: fixSlides, slurFault: slurFault, paintSpan: paintSpan, setChord: setChord, setRow: setRow,
     makeUndo: makeUndo, hz: hz, deg: deg, bpm: bpm, presetParams: presetParams
   };
 })();

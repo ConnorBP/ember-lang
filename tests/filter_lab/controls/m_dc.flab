@@ -1,0 +1,12 @@
+# MUTANT: 1e-3 added to the input sum. Must fail dc only (-60 dBFS).
+filter m_dc.ember
+rates 48000
+set Cutoff=1000 Q=0.7071
+model rbj_lp
+signal ms multisine spectrum=pink level=-30 period=65536 periods=4 settle=2 lines=48
+expect dc FAIL
+check response signal=ms Cutoff=50,1000 Q=0.7071,2 tol_db=0.001 tol_deg=0.01
+check stability seconds=1
+check blocks
+check reload
+check dc max_dbfs=-80

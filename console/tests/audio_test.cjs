@@ -319,7 +319,7 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
   }
   const src = M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex));
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
-  M._ec_set_limits(1000000, 10000000, 256);
+  M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);
   const rc = load(src, 1);
   if (rc !== 0) throw new Error('cart ' + cartIndex + ' did not load (rc ' + rc + ')');
@@ -341,7 +341,7 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
   const M = await require(modulePath)();
   const bytes = enc.encode(M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex)));
   { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
-  M._ec_set_limits(1000000, 10000000, 256);
+  M._ec_set_limits(2000000, 10000000, 256);
   M._ec_set_seed(0xC0FFEE);
   const sp = M._ec_src_buffer(bytes.length);
   M.HEAPU8.set(bytes, sp);
@@ -755,6 +755,79 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
     assert(run({ even: true, mfirst: true }, false, true, true) === '[[10,777,2]]', 'A and B, switch off: ' + run({ even: true, mfirst: true }, false, true, true));
     assert(run({ mfirst: true }, true, true, false) === '[[25]]', 'B on a module without ec_audio_music: records only: ' + run({ mfirst: true }, true, true, false));
     return 'flags, frame, music index, switch';
+  });
+
+  // plan_MUSIC_SLIDE T7: the lead's HOLD and SLIDE records through audio.js, with a recording context that has
+  // cancelAndHoldAtTime and one that lacks it (Firefox)
+  await section('slides', () => {
+    const n9 = (x) => String(Math.round(x * 1e9) / 1e9);
+    const HOLD = 8, SLIDE = 16, GL = (ms) => ms << 12;
+    function rig(o) {
+      const env = F.makeEnv(Object.assign({ keepLog: true }, o || {}));
+      const A = F.loadAudio(AUDIO_JS, env, null, true);
+      const play = (at, w, f0, f1, ms, vol) => { env.advance(at); const k = env.log.length; A.play(Int32Array.from([w, f0, f1, ms, vol])); return env.log.slice(k); };
+      return { env, A, play };
+    }
+    // (1) a HOLD note then a SLIDE: the held oscillator continues, no node is created, the pitch glides in log frequency
+    {
+      const { env, play } = rig();
+      const l1 = play(1, HOLD, 440, 440, 300, 8);
+      const t0 = 1.012;
+      assert(env.created === 1, 'the HOLD record makes one oscillator');
+      const osc = l1.map((l) => /^(osc\d+)\.start/.exec(l)).filter(Boolean)[0][1];
+      assert(l1.some((l) => l === osc + '.stop(' + n9(t0 + 0.3 + 0.06 + 0.03 + 0.02) + ')'), 'a HOLD voice stops at ms + 60 ms release + 30 ms + 20 ms: ' + l1.join('|'));
+      const t1 = 1.3 + 0.012;
+      const l2 = play(1.3, SLIDE | GL(60), 440, 660, 300, 8);
+      assert(env.created === 1 && !l2.some((l) => /^new /.test(l)), 'a SLIDE with a live held voice creates no node: ' + l2.join('|'));
+      assert(l2.includes(osc + '.frequency.cancelAndHoldAtTime(' + n9(t1) + ')'), 'frequency: cancel-and-hold at the onset');
+      assert(l2.includes(osc + '.frequency.setValueAtTime(440,' + n9(t1) + ')'), 'frequency: f0 at the onset');
+      assert(l2.includes(osc + '.frequency.exponentialRampToValueAtTime(660,' + n9(t1 + 0.06) + ')'), 'frequency: an exponential (log-frequency) glide of G to f1: ' + l2.join('|'));
+      assert(l2.some((l) => /^gain\d+\.gain\.cancelAndHoldAtTime\(/.test(l)) && !l2.some((l) => /\.linearRampToValueAtTime/.test(l)), 'gain: held, and no attack ramp for an equal peak');
+      assert(l2.includes(osc + '.stop(' + n9(t1 + 0.3 + 0.02) + ')'), 'the later stop moves the voice end to the slid note\'s end');
+      assert(env.steals === 0, 'a continuation is not a steal');
+      assert(!l2.some((l) => /\.stop\(\)/.test(l)), 'no stop() without a time');
+      // (2) the chain: SLIDE+HOLD, SLIDE, 16 times: still one oscillator
+      const r = rig();
+      r.play(1, HOLD, 440, 440, 300, 8);
+      for (let k = 1; k <= 15; k++) r.play(1 + 0.32 * k, SLIDE | (k < 15 ? HOLD : 0) | GL(40), 440 + 10 * (k - 1), 440 + 10 * k, 300, 8);
+      assert(r.env.created === 1, 'a 16-note slur makes one oscillator, made ' + r.env.created);
+    }
+    // (3) Firefox: no cancelAndHoldAtTime, so cancelScheduledValues
+    {
+      const { env, play } = rig({ noCancelAndHold: true });
+      play(1, HOLD, 440, 440, 300, 8);
+      const l2 = play(1.3, SLIDE | GL(60), 440, 660, 300, 8);
+      assert(env.created === 1 && l2.some((l) => /\.frequency\.cancelScheduledValues\(/.test(l)) && !l2.some((l) => /cancelAndHold/.test(l)), 'without cancelAndHoldAtTime the plain cancel is used: ' + l2.join('|'));
+    }
+    // (4) a peak change moves linearly over 5 ms
+    {
+      const { play } = rig();
+      play(1, HOLD, 440, 440, 300, 8);
+      const l2 = play(1.3, SLIDE | GL(60), 440, 660, 300, 12);
+      assert(l2.some((l) => /^gain\d+\.gain\.linearRampToValueAtTime\(0\.[0-9]+,1\.317\)$/.test(l)), 'a new peak ramps over 5 ms: ' + l2.join('|'));
+    }
+    // (5) the fallbacks start a fresh voice with an attack and a glide of G (not of the note): no held voice, another wave, a late arrival
+    {
+      const a = rig();
+      const l = a.play(1, SLIDE | GL(60), 440, 660, 300, 8);
+      assert(a.env.created === 1 && l.some((x) => /^gain\d+\.gain\.linearRampToValueAtTime\(0\.[0-9]+,1\.015\)$/.test(x)), 'a SLIDE with no held voice attacks: ' + l.join('|'));
+      assert(l.some((x) => /\.frequency\.setValueAtTime\(440,1\.012\)$/.test(x)) && l.some((x) => /\.frequency\.exponentialRampToValueAtTime\(660,1\.072\)$/.test(x)), 'and glides f0 to f1 over G: ' + l.join('|'));
+      const b = rig();
+      b.play(1, HOLD, 440, 440, 300, 8);
+      b.play(1.3, 2 | SLIDE | GL(60), 440, 660, 300, 8);
+      assert(b.env.created === 2, 'another wave falls back to a fresh voice');
+      const c = rig();
+      c.play(1, HOLD, 440, 440, 300, 8);
+      c.play(1.5, SLIDE | GL(60), 440, 660, 300, 8);          // the held voice ended at 1.012 + 0.36
+      assert(c.env.created === 2, 'a SLIDE after the hold timeout falls back to a fresh voice');
+    }
+    // (6) a plain record never creates a slide: flags absent, the original path; HOLD alone is a held note with no glide
+    {
+      const { env, play } = rig();
+      const l = play(1, 3, 440, 440, 300, 8);
+      assert(env.created === 1 && !l.some((x) => /cancel/.test(x)), 'a plain record makes no cancel call');
+    }
+    return 'continuation, firefox, peak, fallbacks';
   });
 
   const used = Math.round(process.memoryUsage().heapUsed / 1048576);

@@ -368,7 +368,41 @@ struct Envelope {
         if (stop < 1) stop = 1;
     }
 
+    // The lead's legato envelope (plan_MUSIC_SLIDE 6, 7): a linear move from `from` to the peak over `lin_n` frames (the
+    // 3 ms attack of a new voice from 0, or 5 ms from the held level of a continuation), then either today's hold to 70%
+    // and exponential tail (the note's end at d), or, for a note slurred onward (HOLD), the peak until d + 60 ms and an
+    // exponential release to 1e-4 over 30 ms. Plain notes never use it: init() and the branch of next() below are untouched.
+    bool ext = false, hold = false;
+    double from = 0, lin_n = 0, hold_end = 0, rel_n = 0;
+    void init_ext(double peak_, double from_, int ms, bool hold_, double lin_ms, int sample_rate) {
+        peak = peak_;
+        ext = true;
+        hold = hold_;
+        from = from_;
+        d = std::max(0.001, ms / 1000.0) * sample_rate;
+        h = 0.7 * d;
+        lin_n = std::min(lin_ms * 0.001 * sample_rate, d);
+        hold_end = d + 0.060 * sample_rate;
+        rel_n = 0.030 * sample_rate;
+        in_exp = false;
+        stop = int64_t(std::ceil((hold ? hold_end + rel_n : d) - 1e-9));
+        if (stop < 1) stop = 1;
+    }
+    double next_ext(int64_t t) const {
+        const double x = double(t);
+        if (x < lin_n) return from + (peak - from) * x / lin_n;
+        if (hold) {
+            if (x < hold_end) return peak;
+            if (x < hold_end + rel_n) return peak * std::pow(0.0001 / peak, (x - hold_end) / rel_n);
+            return 0.0001;
+        }
+        if (x < h) return peak;
+        if (x < d) return peak * std::pow(0.0001 / peak, (x - h) / (d - h));
+        return 0.0001;
+    }
+
     double next(int64_t t) {
+        if (ext) return next_ext(t);
         if (h >= a) {
             if (t < a) return peak * double(t) / a;
             if (t < h) return peak;

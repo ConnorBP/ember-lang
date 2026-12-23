@@ -187,6 +187,45 @@
     return { ok: true, width: w, height: hAbs, topDown: hRaw < 0, bpp: bpp, bfOff: bfOff, biSize: biSize, rowBytes: rowBytes };
   }
 
+  // The launcher draws an icon in the console colours: each pixel becomes the nearest console colour (the weights and the
+  // tie rule of map_rgb_to_palette in console/core/console_catalog.cpp; console/tests/icon_quant_vectors.json pins both), and
+  // magenta (255, 0, 255) is transparent. A game that sets its own palette() has no green or purple here, so an icon taken from
+  // its screen turns grey and amber: the publish page shows the launcher's version before you publish (plan_CART_PALETTES 2.3).
+  var CONSOLE_RGB = [
+    [0x0b, 0x0e, 0x14], [0x15, 0x1b, 0x27], [0x21, 0x2a, 0x3a], [0x32, 0x3e, 0x53], [0x4b, 0x5a, 0x70], [0x71, 0x81, 0x9a],
+    [0xa5, 0xb2, 0xc4], [0xdd, 0xe5, 0xee], [0x3e, 0x13, 0x16], [0x8e, 0x1d, 0x19], [0xd4, 0x40, 0x1c], [0xf4, 0x7b, 0x1b],
+    [0xff, 0xb5, 0x3d], [0xff, 0xe3, 0x8b], [0xff, 0xf8, 0xe7], [0x4b, 0x9b, 0xc9],
+  ];
+  // the console colour the launcher draws for this colour: { idx 0..15 or 255 (transparent), dist 0 when it is exact }
+  function nearestConsoleColour(r, g, b) {
+    if (r === 255 && g === 0 && b === 255) return { idx: 255, dist: 0 };
+    var best = 0, bestD = 0x7fffffff;
+    for (var i = 0; i < 16; i++) {
+      var dr = r - CONSOLE_RGB[i][0], dg = g - CONSOLE_RGB[i][1], db = b - CONSOLE_RGB[i][2];
+      var d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+      if (d < bestD) { bestD = d; best = i; if (d === 0) break; }
+    }
+    return { idx: best, dist: bestD };
+  }
+  // rgba (24 x 24 x 4 bytes) -> the launcher's version of it, in place; returns how many pixels were not console colours
+  function launcherIconInPlace(d) {
+    var off = 0;
+    for (var p = 0; p + 3 < d.length; p += 4) {
+      var q = nearestConsoleColour(d[p], d[p + 1], d[p + 2]);
+      if (q.idx === 255) { d[p + 3] = 0; continue; }
+      if (q.dist !== 0) off++;
+      d[p] = CONSOLE_RGB[q.idx][0]; d[p + 1] = CONSOLE_RGB[q.idx][1]; d[p + 2] = CONSOLE_RGB[q.idx][2];
+    }
+    return off;
+  }
+  // what to tell the author about an icon: null when the launcher shows it as it is
+  function iconNote(off, livePaletteIsConsole) {
+    var m = [];
+    if (off > 0) m.push(off + ' of 576 pixels are not console colours: the launcher shows the nearest console colour, as drawn here');
+    if (livePaletteIsConsole === false) m.push('the screen uses this game\'s own colours, but icons stay in the console colours (greens and purples turn grey and amber): draw the icon with the console palette');
+    return m.length ? m.join('. ') : null;
+  }
+
   function renderBmpToCanvas(u8, info, canvas) {
     if (!canvas || !canvas.getContext) return;
     var ctx = canvas.getContext('2d');
@@ -218,7 +257,10 @@
         d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = a;
       }
     }
+    var off = launcherIconInPlace(d);                  // the canvas shows the launcher's version
+    ctx.clearRect(0, 0, 24, 24);
     ctx.putImageData(img, 0, 0);
+    return off;
   }
 
   function bytesToHex(u8) {
@@ -398,6 +440,7 @@
     var getProject = opts.getProject;
     var getCartMeta = opts.getCartMeta;
     var getScreenCanvas = opts.getScreenCanvas || function () { return null; };
+    var livePaletteIsConsole = typeof opts.paletteIsConsole === 'function' ? opts.paletteIsConsole : function () { return true; };
     var getErrCount = opts.getErrCount || function () { return 0; };
     var getDevSandbox = opts.getDevSandbox || function () { return false; };
     var setDevSandbox = opts.setDevSandbox || null;
@@ -619,13 +662,14 @@
         var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
         inBoard.type = 'text';
         inBoard.maxLength = 16;
-        inBoard.value = 'main';
-        inBoard.placeholder = 'board (default: main)';
+        var defBoard = (CM() && CM().defaultBoardFor) ? CM().defaultBoardFor(slug) : 'main';
+        inBoard.value = defBoard;
+        inBoard.placeholder = 'board (default: ' + defBoard + ')';
         topRow.appendChild(inBoard);
         var host = h('div', 'ep-mkt-lb-host');
 
         async function loadBoard() {
-          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'main';
+          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
           inBoard.value = b;
           host.textContent = '';
           host.appendChild(h('p', 'ep-modal-text', 'Loading "' + b + '" scores...'));
@@ -1297,7 +1341,7 @@
         iconCanvas.height = 24;
         iconCanvas.hidden = true;
         var iconMsg = h('span', 'ep-pub-hint', 'Optional 24x24 uncompressed BMP');
-        async function applyIconBytes(u8, label) {
+        async function applyIconBytes(u8, label, fromScreen) {
           var chk = validateBmp24x24(u8);
           if (!chk.ok) {
             iconState.bytes = null; iconState.b64 = ''; iconState.sha = 'none';
@@ -1308,9 +1352,10 @@
           iconState.bytes = u8;
           iconState.b64 = bytesToBase64(u8);
           iconState.sha = await sha256Hex(u8);
-          renderBmpToCanvas(u8, chk, iconCanvas);
+          var off = renderBmpToCanvas(u8, chk, iconCanvas);
           iconCanvas.hidden = false;
-          iconMsg.textContent = label + ' (' + u8.length + ' B)';
+          var note = iconNote(off, fromScreen ? livePaletteIsConsole() : true);
+          iconMsg.textContent = label + ' (' + u8.length + ' B)' + (note ? '. Launcher preview: ' + note : '. Launcher preview: exact');
         }
         iconFile.addEventListener('change', function () {
           var f = iconFile.files && iconFile.files[0];
@@ -1334,7 +1379,7 @@
               iconMsg.textContent = 'Error: could not capture console screen';
               return;
             }
-            applyIconBytes(bmp, 'Captured 24x24 BMP');
+            applyIconBytes(bmp, 'Captured 24x24 BMP', true);
           }));
         }
         iconRow.appendChild(iconMsg);
@@ -1472,6 +1517,9 @@
     parseCartHeaders: parseCartHeaders,
     safeReturnTo: safeReturnTo,
     validateBmp24x24: validateBmp24x24,
+    nearestConsoleColour: nearestConsoleColour,
+    launcherIconInPlace: launcherIconInPlace,
+    iconNote: iconNote,
     validatePublishForm: validatePublishForm,
     hasUnconditionalTickLbSubmit: hasUnconditionalTickLbSubmit,
     filterMarketCatalog: filterMarketCatalog,

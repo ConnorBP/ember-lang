@@ -679,6 +679,26 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
             r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_D(0)); return r;
         }
     }
+    // Audio / raw-buffer shapes (conformance W0): audio_store_sample (I,I,I,F)->V, audio_store_sample_f64 (I,I,I,D)->V,
+    // store_f64 (I,I,D)->V, audio_add_event (6 x I)->V.
+    if (nargs == 4 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
+        if (args[3].kind == NArgK::F) {
+            using F = void(*)(int64_t, int64_t, int64_t, float);
+            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
+        }
+        if (args[3].kind == NArgK::D) {
+            using F = void(*)(int64_t, int64_t, int64_t, double);
+            ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
+        }
+    }
+    if (nargs == 3 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::D) {
+        using F = void(*)(int64_t, int64_t, double);
+        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
+    }
+    if (nargs == 6 && all_int && ret_is_void()) {
+        using F = void(*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+        ((F)fn_ptr)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
+    }
     #undef ARG_I
     #undef ARG_D
     #undef ARG_F
@@ -1648,8 +1668,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                                                              avals.data(), avals.size());
                     // GA-SAFE-03: an extension store refused an allocation (quota
                     // or bad_alloc) and raised a pending trap: deliver it now,
-                    // regardless of emit_budget_checks (the JIT delivers it at
-                    // its next budget check).
+                    // regardless of emit_budget_checks (JIT code compiled with
+                    // CodeGenCtx::native_budget_recheck delivers it right after the
+                    // native; other JIT code at its next budget check).
                     if (ic.ectx && ic.ectx->pending_trap != TrapReason::None) {
                         EMBER_INTERP_TRAP_THROW(ic.ectx->pending_trap,
                                                 ic.ectx->pending_detail);

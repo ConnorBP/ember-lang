@@ -7,8 +7,9 @@
 //   (b) FX off is byte-exact against the C++ LUT expansion at s = 2, 3, 4 with a backlight level and the light plane
 //   (c) the Calm flash gain 0.64: |out - round(out1 * sqrt(0.64))| <= 1, FX on and FX off
 //   (d) the window through present(): FX off equals shell::compose_window(draw_border(...)) byte for byte at the handheld 640x480,
-//       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the composite inside;
+//       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
+//   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
 //
@@ -17,6 +18,8 @@
 // bit of some taps. Measured on llvmpipe (x86-64 and arm64 under qemu): pixels without bloom (alpha 255 in the PNG) differ by at
 // most 1 with a mean <= 0.017; pixels the bloom touches (alpha 254) by at most 3 with a mean <= 0.558 (arm64 is the worst; the
 // worst case is home_night_raw, glow, backlight level 30 + light plane, s = 3; home_night glow s = 6 gives 0.508).
+// Since the window pass of 2026-12-22 (plan_DISPLAY.md 17; ref.py still works the picture out the old way): without bloom at most 2 with a
+// mean <= 0.024, with bloom at most 3 with a mean <= 0.376 on x86-64. The limits below did not have to move.
 // The limits sit just above that (non-bloom max 2 / mean 0.08, bloom max 4 / mean 0.75: 1.34x headroom on the bloom mean). They are
 // wider than the web's documented 2/255 (SwiftShader, one run): this test must hold on llvmpipe on x86-64 and arm64, whose bloom
 // taps reach 3, and tools/display/gl/compare.py asserts no threshold, so the limits rest on measurement only (a newer CI Mesa is
@@ -46,6 +49,7 @@
 #include "png_lite.hpp"
 #include "shell_layout.hpp"
 #include "shell_raster.hpp"
+#include "../native/pocket_status.hpp"
 
 using namespace ember::display;
 
@@ -511,7 +515,10 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       rig.dg.present(win.fbo, wc.w, wc.h, L.screen.x, L.screen.y, L.screen.w, L.screen.h, true);
       std::vector<uint8_t> got;
       ok(rig.dg.read_pixels(win.fbo, 0, 0, wc.w, wc.h, got), std::string(wc.name) + ": readback");
+      // The picture is drawn in its place in the window, not copied there: at another place the tile corners' values may be interpolated
+      // to another last bit, so a few pixels may differ by 1 from the bare window's.
       size_t out_diff = 0, in_diff = 0, in_n = 0;
+      int in_max = 0;
       for (int y = 0; y < wc.h && !got.empty() && !comp.empty(); ++y)
         for (int x = 0; x < wc.w; ++x) {
           const size_t p = size_t(y) * wc.w + x;
@@ -521,13 +528,14 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
             const uint8_t* c = &comp[(size_t(y - L.screen.y) * L.screen.w + (x - L.screen.x)) * 4];
             ++in_n;
             if (g[0] != c[0] || g[1] != c[1] || g[2] != c[2]) ++in_diff;
+            for (int ch = 0; ch < 3; ++ch) in_max = std::max(in_max, std::abs(int(g[ch]) - int(c[ch])));
           } else {
             const uint32_t b = border[p];
             if (g[0] != (b & 0xFF) || g[1] != ((b >> 8) & 0xFF) || g[2] != ((b >> 16) & 0xFF)) ++out_diff;
           }
         }
-      std::printf("%s FX on: %zu border px differ outside, %zu of %zu px differ inside\n", wc.name, out_diff, in_diff, in_n);
-      ok(out_diff == 0 && in_diff == 0 && in_n > 0, std::string(wc.name) + ": FX on window = CPU border outside + composite inside");
+      std::printf("%s FX on: %zu border px differ outside, %zu of %zu px differ inside, by at most %d\n", wc.name, out_diff, in_diff, in_n, in_max);
+      ok(out_diff == 0 && in_max <= 1 && in_diff * 1000 <= in_n && in_n > 0, std::string(wc.name) + ": FX on window = CPU border outside + the picture inside (0.1% of its pixels may differ by 1)");
     }
 
     // update_border_rect on the controls band after a pressed-state change equals a full upload (full layout only).
@@ -558,6 +566,78 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       ok(!part.empty() && part == full, std::string(wc.name) + ": update_border_rect == a full border upload");
     }
     win.destroy();
+  }
+
+  // ---- (e) a picture that a shader drew: draw_gpu() ----
+  std::printf("-- (e) draw_gpu(): the picture drawn by a shader into two textures equals the same picture uploaded\n");
+  {
+    gl::Gles2& g = rig.g;
+    // index = (x + 2y) mod 16, level = (3x + y) mod 128, or 255 (ambient) above 100; FBO row 0 is the picture's top row
+    std::vector<uint8_t> fb(size_t(kW) * kH), lp(fb.size());
+    for (int y = 0; y < kH; ++y)
+      for (int x = 0; x < kW; ++x) {
+        const int l = (3 * x + y) % 128;
+        fb[size_t(y) * kW + x] = uint8_t((x + 2 * y) % 16);
+        lp[size_t(y) * kW + x] = uint8_t(l > 100 ? 255 : l);
+      }
+    const std::string src = std::string(glsl::kHEAD) + "uniform float u_which; void main() { vec2 p = floor(gl_FragCoord.xy); float l = mod(3.0 * p.x + p.y, 128.0);"
+                            " gl_FragColor = vec4((u_which < 0.5 ? mod(p.x + 2.0 * p.y, 16.0) : l > 100.5 ? 255.0 : l) / 255.0, 0.0, 0.0, 1.0); }";
+    const unsigned prog = g.CreateProgram();
+    for (int i = 0; i < 2; ++i) {
+      const unsigned sh = g.CreateShader(i ? gl::FRAGMENT_SHADER : gl::VERTEX_SHADER);
+      const char* p = i ? src.c_str() : glsl::kVS;
+      g.ShaderSource(sh, 1, &p, nullptr);
+      g.CompileShader(sh);
+      g.AttachShader(prog, sh);
+      g.DeleteShader(sh);
+    }
+    g.BindAttribLocation(prog, 0, "a_pos");
+    g.LinkProgram(prog);
+    gl::GLint linked = 0;
+    g.GetProgramiv(prog, gl::LINK_STATUS, &linked);
+    ok(linked != 0, "the test's shader links");
+    Win idx, lvl, win;
+    ok(idx.make(g, kW, kH) && lvl.make(g, kW, kH) && win.make(g, 640, 576), "the picture's two textures and a window");
+    unsigned vb = 0;
+    const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    g.GenBuffers(1, &vb);
+    auto make_picture = [&]() {
+      g.BindBuffer(gl::ARRAY_BUFFER, vb);
+      g.BufferData(gl::ARRAY_BUFFER, sizeof quad, quad, gl::STATIC_DRAW);
+      g.EnableVertexAttribArray(0);
+      g.VertexAttribPointer(0, 2, gl::FLOAT, 0, 0, nullptr);
+      g.UseProgram(prog);
+      for (Win* w : {&idx, &lvl}) {
+        g.Uniform1f(g.GetUniformLocation(prog, "u_which"), w == &lvl ? 1.0f : 0.0f);
+        g.BindFramebuffer(gl::FRAMEBUFFER, w->fbo);
+        g.Viewport(0, 0, kW, kH);
+        g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4);
+      }
+    };
+    rig.dg.clear_border();
+    for (int look : {soft, 2, kLookOff})
+      for (int plane = 0; plane < 2; ++plane) {
+        rig.set_look(look);
+        DrawState st;
+        st.level = 85; st.s = 4; st.fx = look != kLookOff; st.plane = plane != 0;
+        std::vector<uint8_t> want, got, dark;
+        rig.dg.draw(st, fb.data(), plane ? lp.data() : nullptr);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, want), "readback (uploaded)");
+        make_picture();                                       // straight before draw_gpu(), as a cart's shader would
+        rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, true);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, got), "readback (from the GPU)");
+        const std::string what = std::string("draw_gpu ") + look_name(look) + (plane ? " + light plane" : "");
+        ok(!want.empty() && want == got, what + " equals draw() of the same picture, byte for byte");
+        rig.dg.draw_gpu(st, idx.tex, plane ? lvl.tex : 0, false);
+        rig.dg.present(win.fbo, 640, 576, 0, 0, 640, 576, true);
+        ok(rig.dg.read_pixels(win.fbo, 0, 0, 640, 576, dark) && (dark == want) == !st.fx, what + ": glows = false leaves the halo out");
+      }
+    std::printf("6 pictures compared\n");
+    for (Win* w : {&idx, &lvl, &win}) w->destroy();
+    g.DeleteProgram(prog);
+    g.DeleteBuffers(1, &vb);
   }
 
   ok(rig.g.GetError() == gl::NO_ERROR_, "no GL error left at the end");
@@ -600,6 +680,11 @@ static bool read_ppm(const std::string& path, int& w, int& h, std::vector<uint8_
   return true;
 }
 
+// --status on|off, --status-root DIR, --status-title T: the window of a binary run with the handheld status bar (plan_STATUS_BAR.md): the
+// bar's row is drawn from the fake root's readings, exactly as the binary does. Off by default, so every existing case is unchanged.
+static bool g_status = false;
+static std::string g_status_root, g_status_title;
+
 static int compare_window(Egl& egl, const std::string& ppm_path, const std::string& state_path, const std::string& border_name, int W,
                           int H, const std::string& outside_path, bool fit) {
   Rig rig;
@@ -631,7 +716,7 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
               plane_on ? 1 : 0);
 
   const ember::shell::Border border = border_name == "full" ? ember::shell::Border::Full : ember::shell::Border::Handheld;
-  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, fit);
+  const ember::shell::ShellLayout L = ember::shell::layout_shell(border, W, H, fit, g_status);
   const int sw = L.screen.w, sh_ = L.screen.h;
   const bool nearest = sw >= kW && sw % kW == 0 && sh_ == (sw / kW) * kH;
   const int s = nearest ? sw / kW : std::max(1, std::min(sw / kW, sh_ / kH));
@@ -640,6 +725,11 @@ static int compare_window(Egl& egl, const std::string& ppm_path, const std::stri
     ember::shell::Canvas cv = ember::shell::make_canvas(border_px.data(), W, H);
     ember::shell::State st0;
     ember::shell::draw_border(L, ember::shell::spec::kPaletteDark, st0, cv);
+    if (L.bar) {
+      ember::shell::bar::Readings rd;
+      if (!g_status_root.empty()) { ember::pocket::StatusSampler sampler(g_status_root, false); rd = sampler.poll(0, 0, true); }
+      ember::shell::bar::render_row(L, ember::shell::spec::kPaletteDark, rd, g_status_title.c_str(), cv, false);
+    }
   }
   rig.dg.set_palette(pal);
   rig.dg.set_look(effective_preset(preset_for_look(look), ladder), 0);
@@ -706,9 +796,12 @@ int main(int argc, char** argv) {
     else if (a == "--height" && i + 1 < argc) cmp_h = std::atoi(argv[++i]);
     else if (a == "--outside-of" && i + 1 < argc) cmp_outside = argv[++i];
     else if (a == "--fit") cmp_fit = true;
+    else if (a == "--status" && i + 1 < argc) g_status = std::string(argv[++i]) == "on";
+    else if (a == "--status-root" && i + 1 < argc) g_status_root = argv[++i];
+    else if (a == "--status-title" && i + 1 < argc) g_status_title = argv[++i];
     else {
       std::fprintf(stderr, "usage: pocket_display_gl_test --repo ROOT [--expected-dir DIR] [--list-egl-devices]\n"
-                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm] [--fit]\n");
+                           "       pocket_display_gl_test --compare-window W.ppm --state S.bin --border handheld|full --width N --height N [--outside-of REF.ppm] [--fit] [--status on|off --status-root DIR --status-title T]\n");
       return 2;
     }
   }

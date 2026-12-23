@@ -235,7 +235,7 @@ public and its history deliberately carries no coupling to that product. Therefo
 | Save slots | 8 x int32 | **64 x int32** (`kSaveSlots = 64` in `console/core/ember_console.hpp`) |
 
 Everything else in RC 2.1 is unchanged (sprite bank 64 x 32x32, source cap 1,048,576 bytes (raised 2026-12-10), tick budget
-1,000,000 units, setup budget 10,000,000, depth 256, ...).
+2,000,000 units (1,000,000 until 2026-12-22), setup budget 10,000,000, depth 256, ...).
 
 `save(slot, v)`: slot 0..63 (others ignored), value clamped to int32, sets the dirty flag.
 `load(slot)`: the slot value, 0 for slots outside 0..63. Cold starts still do not clear the slots (RC 2.10).

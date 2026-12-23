@@ -32,6 +32,7 @@
     ['camera', 'camera(x: i64, y: i64)', 'subtract (x, y) from later draw positions'],
     ['btn', 'btn(b: i64) -> bool', 'is button b held this tick'],
     ['btnp', 'btnp(b: i64) -> bool', 'was button b pressed this tick'],
+    ['stick', 'stick(n: i64, axis: i64) -> i64', 'analog stick n (0 left, 1 right), axis 0 X or 1 Y: -127..127, 0 inside the deadzone'],
     ['voice', 'voice(wave: i64, vol: i64)', 'voice for later tones: wave 0..4, volume 0..15'],
     ['tone', 'tone(f0: i64, f1: i64, ms: i64)', 'queue a note sliding from f0 to f1 Hz'],
     ['beep', 'beep(f: i64, ms: i64)', 'a steady note'],
@@ -51,7 +52,11 @@
     ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear'],
     ['backlight', 'backlight(level: i64)', 'screen backlight 0..100 (100 = normal); dims every colour; kept on hot swap, Reset restores 100'],
     ['light', 'light(level: i64)', 'light level 0..100 for what you draw next, whatever the backlight (-1 = follow the backlight); call light(-1) before cls'],
-    ['music', 'music(tune: u8[]) -> i64', 'play a tune text; 1 = playing, 0 = rejected (one Log line; the old music plays on)'],
+    ['palette', 'palette(data: u8[]) -> i64', 'set all 16 colours and their glow from a text of 16 RRGGBB[*0-6][:NAME]; 1 ok, 0 bad text (one Log line, nothing changes)'],
+    ['palette_fade', 'palette_fade(data: u8[], t: i64) -> i64', 'show the mix of the palette() colours (t 0) and data (t 256), t clamped; the base never moves'],
+    ['palette_set', 'palette_set(i: i64, rgb: i64)', 'show 0xRRGGBB in slot i & 15 until the next palette() or palette_fade()'],
+    ['palette_ui', 'palette_ui(slot: i64) -> i64', 'the slot of this game\'s colours to use where a console screen uses slot (a readable colour in any palette)'],
+    ['music', 'music(tune: u8[]) -> i64', 'play a tune text (a ~ in the lead row slides into the next note); 1 = playing, 0 = rejected (one Log line; the old music plays on)'],
     ['music_stop', 'music_stop()', 'stop and forget the tune'],
     ['music_pause', 'music_pause(on: i64)', 'freeze (1) or resume (0) the music'],
     ['music_volume', 'music_volume(v: i64)', 'music loudness 0..15; effects unchanged'],
@@ -178,7 +183,7 @@
       return '`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick.';
     }
     if (/same-type operands/.test(msg)) return 'Cast one side with `as`; integer literals are i64.';
-    if (/budget exceeded/.test(msg)) return 'This frame ran more than 1,000,000 steps: an endless loop, or too much drawing?';
+    if (/budget exceeded/.test(msg)) return 'This frame ran more than 2,000,000 steps: an endless loop, or too much drawing?';
     if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';
     if (/bounds/.test(msg)) return 'An array index was outside the array.';
     if (/division by zero/.test(msg)) return 'Divided by zero.';
@@ -186,6 +191,30 @@
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
     return null;
+  }
+
+  // ---- what a tick costs in milliseconds (the IDE's unit meter) ---------------------------------------------------
+  // The same constants as console/core/ember_console.hpp (kHandheldNsPerUnit, kBrowserNsPerUnit, kFrameMs); a test keeps
+  // the two in step. The handheld rate is the ANS13's JIT (2026-12-22), the browser rate the interpreter the web runs.
+  const NS_HANDHELD = 5.4, NS_BROWSER = 22, FRAME_MS = 1000 / 60;
+  function p99Of(list) {              // the 99th percentile of a list of numbers (0 for an empty list)
+    if (!list.length) return 0;
+    const v = list.slice().sort(function (a, b) { return a - b; });
+    return v[Math.min(v.length - 1, Math.floor(0.99 * v.length))];
+  }
+  // costOf(units): about how many ms a tick of that many units takes on the handheld and in the browser, and which of the
+  // two is over a frame ('', 'handheld', 'browser' or 'both')
+  function costOf(units) {
+    const hand = units * NS_HANDHELD / 1e6, web = units * NS_BROWSER / 1e6;
+    const h = hand > FRAME_MS, w = web > FRAME_MS;
+    return { handheldMs: hand, browserMs: web, over: h && w ? 'both' : h ? 'handheld' : w ? 'browser' : '' };
+  }
+  function ms1(x) { return x < 10 ? x.toFixed(1) : String(Math.round(x)); }
+  // perfText(unitsList): the meter's second half, e.g. "p99 1.9 ms handheld, 7.4 ms web", with a "!" on a figure over a frame
+  function perfText(unitsList) {
+    const c = costOf(p99Of(unitsList));
+    return { text: 'p99 ' + ms1(c.handheldMs) + ' ms handheld' + (c.handheldMs > FRAME_MS ? '!' : '') + ', ' +
+                   ms1(c.browserMs) + ' ms web' + (c.browserMs > FRAME_MS ? '!' : ''), over: c.over };
   }
 
   function fnNames(src) {
@@ -979,5 +1008,5 @@
   };
   EP.IDE = IDE;
 
-  EP.Editor = { create: create, hintFor: hintFor, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
+  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
 })();

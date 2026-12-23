@@ -66,15 +66,37 @@ const FLIP_R_BASE: i64 = 3 * FP;
 const FLIP_R_TIP: i64 = 2 * FP;
 const FLIP_ANG_DOWN: i64 = 80;     // +28.1 deg below horizontal
 const FLIP_ANG_UP: i64 = -86;      // -30.2 deg above horizontal
-const FLIP_UP_STEP: i64 = 42;      // angular speed per frame raising (~4 frames full sweep)
+// Raising: the coil speeds the bat up from rest, so a ball lying on the blade is carried and leaves in mid-stroke. In angle
+// units a substep: 5, 7, 9 ... 16, a full sweep in 13 substeps (54 ms).
+const FLIP_START: i64 = 5;
+const FLIP_GAIN: i64 = 2;
+const FLIP_TOP: i64 = 16;
 const FLIP_DN_STEP: i64 = 28;      // angular speed per frame lowering (~6 frames return)
 
 // ---- sub-stepped physics tuning ----
 const SUBSTEPS: i64 = 4;           // 240 Hz collision solver -> zero tunneling
 const GRAV_SUB: i64 = 2;           // downward accel per substep (~1.0s full-table drop)
 const MAX_SPD_SUB: i64 = 560;      // ~2.19 px/substep (< half ball radius -> zero tunneling)
-const BUMPER_KICK: i64 = 310;      // strong radial pop kick (FP/substep)
-const SLING_KICK: i64 = 285;       // snappy angled slingshot kick (FP/substep)
+const BUMPER_KICK: i64 = 215;      // coil push of a pop bumper, on top of the rubber's own bounce
+const SLING_KICK: i64 = 225;       // coil push of a slingshot struck in the middle of its rubber
+const SLING_MIN: i64 = 34;         // a slingshot fires only when struck at least this hard (FP/substep into the rubber)
+const SLING_POST: i64 = 112;       // no coil within 1/16 of either end: that is the post (g_hit_t - 128)
+const SLING_ENDS: i64 = 100;       // push lost at the very end of the rubber, of 256 (parabola, 0 in the middle)
+const SLING_FAN: i64 = 30;         // sideways throw at the end of the rubber, of 256 (about 6.7 degrees)
+const TARGET_MIN: i64 = 22;        // a target's switch closes only when struck at least this hard
+
+// ---- rolling, rubber and friction ----
+const DRAG_LIN: i64 = 170;         // speed-proportional loss a tick, of 65536 (0.26 %, about 14 % a second)
+const DRAG_ROLL: i64 = 23000;      // rolling resistance a tick: 0.35 FP/substep, 4.4 % of gravity
+const REST_MIN: i64 = 10;          // slower contacts than this do not bounce: the ball settles and rolls
+const REST_FADE: i64 = 46;         // bounce (of 256) lost for every 256 FP/substep of impact speed: 0.74 slow, 0.53 at 300
+const MU_STEEL: i64 = 18;          // friction 0.07
+const MU_RUBBER: i64 = 64;         // friction 0.25
+const SPIN_FADE: i64 = 24;         // the playfield eats 1/24 of the spin a tick
+
+// ---- this table, tonight: set when a game starts (table_setup) ----
+const LEAN_MAX: i64 = 16;          // sideways gravity a tick, of 256: 16 = 0.8 % of the slope, about 0.1 degree
+const SEARCH_TICKS: i64 = 420;     // 7 s without a switch: the machine looks for its ball
 const KICKBACK_VY: i64 = -440;     // left outlane kickback rescue velocity
 
 // ---- gameplay & scoring rules ----
@@ -97,9 +119,12 @@ const SAV_HI2: i64 = 1;
 const SAV_HI3: i64 = 2;
 const SAV_BEST_MB: i64 = 3;
 const SAV_BEST_MULT: i64 = 4;
+const SAV_TABLE_VER: i64 = 5;   // 0 = a save from the old table (before the real table model); TABLE_VER once migrated
+const SAV_OLD_BEST: i64 = 6;    // the old table's best score, kept only to show as OLD TABLE BEST
+const TABLE_VER: i64 = 2;
 
 // ---- table element limits ----
-const MAX_WALLS: i64 = 40;
+const MAX_WALLS: i64 = 48;
 const MAX_BUMPERS: i64 = 3;
 const MAX_DROPS: i64 = 4;
 const MAX_LTGTS: i64 = 3;
@@ -124,6 +149,9 @@ struct Ball {
     trail_x: i64;
     trail_y: i64;
     hot: i64;             // 1 for golden multiball ember orb
+    spin: i64;            // surface speed of the spin about the upright axis (FP/substep)
+    fx: i64;              // carried fractions of the velocity (1/65536 FP/substep)
+    fy: i64;
 }
 
 struct Bumper {
@@ -177,6 +205,7 @@ global g_hi2: i64 = 0;
 global g_hi3: i64 = 0;
 global g_best_mb: i64 = 0;
 global g_best_mult: i64 = 1;
+global g_old_best: i64 = 0;   // best score earned on the old table (0 = none)
 
 // Camera & screen juice
 global g_cam_y: i64 = 140 * FP;
@@ -233,27 +262,41 @@ global g_mu_tps: i64 = -1;
 global g_mu_arp: i64 = -1;
 global g_mu_drm: i64 = -1;
 
+// The contact found last by collide_segment / bounce
+global g_hit_vn: i64 = 0;          // speed into the surface (0 when the ball was already leaving)
+global g_hit_t: i64 = 0;           // where along the segment, 0..FP
+global g_hit_nx: i64 = 0;
+global g_hit_ny: i64 = 0;
+
+// This table, tonight
+global g_lean: i64 = 6;
+global g_rub: i64 = 0;
+global g_trim: i64[5] = [0, 0, 0, 0, 0];   // left and right slingshot, bumpers 0..2
+global g_search_t: i64 = 0;
+
 // Entity pools
 global g_wall_n: i64 = 0;
 global g_pt_i: i64 = 0;
 global g_pop_i: i64 = 0;
 
 global balls: Ball[2] = [
-    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 },
-    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0 }
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0, spin: 0, fx: 0, fy: 0 },
+    Ball { active: 0, x: 0, y: 0, vx: 0, vy: 0, in_shooter: 0, locked_t: 0, trail_x: 0, trail_y: 0, hot: 0, spin: 0, fx: 0, fy: 0 }
 ];
 
-// Structure-of-Arrays wall pool (avoids copying a 40-element struct array per field read)
-global w_x1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_y1: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_x2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_y2: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_minx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_maxx: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_miny: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_maxy: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_rest: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
-global w_kind: i64[40] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+// Structure-of-Arrays wall pool (avoids copying a 48-element struct array per field read)
+global w_x1: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y1: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_x2: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_y2: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_minx: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxx: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_miny: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_maxy: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_rest: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global g_near_n: i64[2] = [0, 0];          // the walls a ball can reach this tick (built once a tick)
+global g_near: i64[96] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+global w_kind: i64[48] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
 
 global bumpers: Bumper[3] = [
     Bumper { x: 50, y: 86, r: 10, flash: 0, ring: 0, hits: 0 },

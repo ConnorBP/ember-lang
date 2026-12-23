@@ -1,0 +1,89 @@
+// @filter-core begin
+// Howl core: two sections, "late" or "classic", used as the high-pass in series mode and as the main filter.
+// State slots per channel: base+0, base+1 the two capacitor states, base+2 the limiter's secant gain minus 1.
+const FX_DRIVE_DB: f64 = 24.0;     // Drive 1 raises the input by this much (the shared glue reads it)
+const FX_MAKEUP_DB: f64 = 12.0;    // and takes this much off the output
+const FX_ID: f64 = 1.0;
+const HOWL_GL: f64 = 4.0;      // Late: small-signal gain of the feedback limiter stage (a diode string, gain about 4)
+const HOWL_CL: f64 = 3.2;      // Late: the limiter offset, in units of full scale (sets the oscillation amplitude and where the passband starts to distort)
+const HOWL_CC: f64 = 0.8;      // Classic: the forward limiter ceiling, in units of full scale
+
+@realtime
+fn fx_coeffs() -> void {
+    let mut mode: i64 = (fx_clamp(fx_p[3], 0.0, 2.0) + 0.5) as i64;
+    fx_c[0] = mode as f64;
+    let mut late: f64 = 0.0;
+    let mut kc: f64 = 2.3333333333333335;
+    if (fx_p[4] >= 0.5) { late = 1.0; kc = 2.0; }
+    fx_c[1] = late;
+    fx_c[2] = fx_p[1] * kc;
+    fx_c[3] = fx_p[10] * kc;
+}
+
+@realtime
+fn howl_sec(b: i64, x: f64, g: f64, k: f64, late: i64, hp: i64) -> f64 {
+    let s1: f64 = fx_st[b];
+    let s2: f64 = fx_st[b + 1];
+    // The nonlinearity's secant gain starts from the previous sample's value; a second pass re-solves with the gain
+    // taken from the first solution (a fixed corrector, so a hard-driven sample cannot slip through at the old gain).
+    let mut sg: f64 = 1.0 + fx_st[b + 2];
+    let mut out: f64 = 0.0;
+    let mut pass: i64 = 0;
+    while (pass < 2) {
+        let ks: f64 = k * sg;
+        if (late == 1) {
+            let gp: f64 = 1.0 + g;
+            let den: f64 = gp - g * ks / gp;
+            let v1: f64 = (s1 + g * x - g * ks * s2 / gp) / den;
+            let v2: f64 = (s2 + g * v1) / gp;
+            let d: f64 = v1 - v2;
+            out = v2;
+            if (hp == 1) { out = x - v1 + ks * d; }
+            sg = 1.0 + (fl_limiter_tau(d, HOWL_GL, HOWL_CL) - 1.0);
+            if (pass == 1) {
+                fx_st[b] = fl_flush(2.0 * v1 - s1);
+                fx_st[b + 1] = fl_flush(2.0 * v2 - s2);
+                fx_st[b + 2] = sg - 1.0;
+            }
+        } else {
+            // unknowns p (the first capacitor) and q (the second, the buffered node)
+            let a11: f64 = 1.0 + g * 1.3333333333333333;
+            let a12: f64 = g * (1.3333333333333333 * ks - 0.3333333333333333);
+            let a21: f64 = -g;
+            let a22: f64 = 1.0 - g * (ks - 1.0);
+            let r1: f64 = s1 + g * x;
+            let det: f64 = a11 * a22 - a12 * a21;
+            let p: f64 = (r1 * a22 - a12 * s2) / det;
+            let q: f64 = (a11 * s2 - a21 * r1) / det;
+            let node: f64 = p + ks * q;
+            // the output is the clipped second capacitor, formed from this sample's value
+            let vo: f64 = HOWL_CC * fl_tanh(q / HOWL_CC);
+            out = vo;
+            if (hp == 1) { out = (x - node) + ks * (node - q); }
+            sg = fl_tau(q / HOWL_CC);
+            if (pass == 1) {
+                fx_st[b] = fl_flush(2.0 * p - s1);
+                fx_st[b + 1] = fl_flush(2.0 * q - s2);
+                fx_st[b + 2] = sg - 1.0;
+            }
+        }
+        pass = pass + 1;
+    }
+    return out;
+}
+
+@realtime
+fn fx_tick(ch: i64, x: f64) -> f64 {
+    let b: i64 = ch * 32;
+    let mode: i64 = fx_c[0] as i64;
+    let mut late: i64 = 0;
+    if (fx_c[1] > 0.5) { late = 1; }
+    if (mode == 2) {
+        let h: f64 = howl_sec(b + 8, x, fx_g2, fx_c[3], late, 1);
+        return howl_sec(b, h, fx_g, fx_c[2], late, 0);
+    }
+    let mut hp: i64 = 0;
+    if (mode == 1) { hp = 1; }
+    return howl_sec(b, x, fx_g, fx_c[2], late, hp);
+}
+// @filter-core end

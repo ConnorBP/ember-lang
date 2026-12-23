@@ -1,21 +1,43 @@
 // console_run - run an ember cart headlessly through the console's C ABI (native only).
 // Contract: docs/planning/plan_RETRO_CONSOLE.md 2.19 and 2.20; docs/planning/plan_CART2_LIFESIM.md 2.5 and 2.6.
 //
-//   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
+//   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE]
+//               [--audio FILE] [--backend interp|auto|jit] [--timing] [--prof FILE] [--test-private-stack]
 //
-// --backend: interp (the default; the ThinIR interpreter), auto (the native JIT, the whole cart falls back to the
-// interpreter on any refusal and says why on stderr) or jit (auto, but exit 3 with the reason if it fell back: the
-// gates use it). EMBER_CONSOLE_BACKEND supplies the default. --timing prints a TIMING line with the per-tick wall
+// --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
+// on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
+// fell back: the gates use it). EMBER_CONSOLE_BACKEND supplies the default. stdout is the same on every backend. --timing prints a TIMING line with the per-tick wall
 // time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
+// A COST line (and COST-WARN lines) follows: the p99 tick's units as milliseconds on the handheld and in the browser (rates in
+// ember_console.hpp), a warning when either is over a frame.
 // --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
-// Exit code: 0 ok, 70 trap, 2 compile error or bad usage.
+// --test-private-stack (Linux, macOS; tests only): every tick runs on a private 1 MiB stack, so each call of a JIT module takes
+// the per-call interpreter fallback; the count is reported on stderr and, with --backend jit, makes the exit code 3.
+//
+// Exit code: 0 ok, 70 trap, 2 compile error or bad usage, 3 --backend jit but part of the run was on the interpreter.
+// Darwin hides the machine-context member of ucontext_t unless _XOPEN_SOURCE is defined at the FIRST system header, so these
+// come before every include (a late define leaves the struct short and getcontext overruns it).
+#if defined(__APPLE__)
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 600
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#endif
+
 #include "ember_console.hpp"
+#include "input_script.hpp"
 #include "lit.hpp"
 #include "prof_sampler.hpp"
+
+#if defined(__linux__) || defined(__APPLE__)
+#define CONSOLE_RUN_HAS_UCONTEXT 1
+#include <ucontext.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +51,30 @@
 #include <vector>
 
 namespace {
+
+#if defined(CONSOLE_RUN_HAS_UCONTEXT)
+// --test-private-stack: every ec_tick runs on a 1 MiB malloc'ed stack, so safety::stack_headroom_bytes() is unknown
+// (SIZE_MAX) and every call of a JIT module takes the per-call interpreter fallback. The deterministic trigger the
+// tests use for the fallback counter and the "headroom unknown" branch (not for production use).
+ucontext_t g_main_uc, g_fiber_uc;
+int g_fiber_mask = 0, g_fiber_rc = 0;
+int g_fiber_axes[4] = {0, 0, 0, 0};
+void* g_fiber_stack = nullptr;
+constexpr size_t kFiberStackBytes = size_t(1) << 20;
+void fiber_tick() { g_fiber_rc = ec_tick_ex(g_fiber_mask, g_fiber_axes[0], g_fiber_axes[1], g_fiber_axes[2], g_fiber_axes[3]); }
+int tick_on_private_stack(int mask, const int* axes) {
+    if (!g_fiber_stack) g_fiber_stack = std::malloc(kFiberStackBytes);
+    if (!g_fiber_stack || getcontext(&g_fiber_uc) != 0) return ec_tick_ex(mask, axes[0], axes[1], axes[2], axes[3]);
+    g_fiber_uc.uc_stack.ss_sp = g_fiber_stack;
+    g_fiber_uc.uc_stack.ss_size = kFiberStackBytes;
+    g_fiber_uc.uc_link = &g_main_uc;
+    makecontext(&g_fiber_uc, fiber_tick, 0);
+    g_fiber_mask = mask;
+    for (int i = 0; i < 4; ++i) g_fiber_axes[i] = axes[i];
+    swapcontext(&g_main_uc, &g_fiber_uc);
+    return g_fiber_rc;
+}
+#endif
 
 bool read_file(const std::string& path, std::string* out) {
     FILE* f = std::fopen(path.c_str(), "rb");
@@ -64,29 +110,20 @@ std::map<int, int> home_input() {
     for (const auto& t : taps) { m[t[0]] = t[1]; m[t[0] + 1] = 0; }
     return m;
 }
-bool parse_input(const std::string& s, std::map<int, int>* out) {
+bool parse_input(const std::string& s, std::map<int, ember::console::ScriptFrame>* out) {
     out->clear();
+    std::map<int, int> preset;
+    bool is_preset = true;
     if (s == "none") return true;
-    if (s == "std") { *out = std_input(); return true; }
-    if (s == "hello") { *out = hello_input(); return true; }
-    if (s == "home") { *out = home_input(); return true; }
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t e = s.find(',', i);
-        if (e == std::string::npos) e = s.size();
-        const std::string item = s.substr(i, e - i);
-        const size_t c = item.find(':');
-        if (c == std::string::npos) return false;
-        char* end = nullptr;
-        const std::string ts = item.substr(0, c), ms = item.substr(c + 1);   // named: `end` points into them
-        const long t = std::strtol(ts.c_str(), &end, 10);
-        if (end == ts.c_str() || end != ts.c_str() + ts.size()) return false;   // digits only, no trailing text
-        const long mk = std::strtol(ms.c_str(), &end, 10);
-        if (end == ms.c_str() || end != ms.c_str() + ms.size()) return false;
-        (*out)[int(t)] = int(mk);
-        i = e + 1;
+    else if (s == "std") preset = std_input();
+    else if (s == "hello") preset = hello_input();
+    else if (s == "home") preset = home_input();
+    else is_preset = false;
+    if (is_preset) {
+        for (const auto& kv : preset) { ember::console::ScriptFrame f; f.mask = kv.second; (*out)[kv.first] = f; }
+        return true;
     }
-    return true;
+    return ember::console::parse_input_list(s, out);
 }
 bool parse_int_list(const std::string& s, std::vector<int>* out) {
     size_t i = 0;
@@ -176,7 +213,7 @@ std::string last_trap_record() {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
+                 "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask[:lx:ly:rx:ry],...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
@@ -268,7 +305,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> watch_names;
     long watch_every = 0;
     std::string audio_out, backend_arg, prof_out;
-    bool timing = false;
+    bool timing = false, private_stack = false;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -290,6 +327,14 @@ int main(int argc, char** argv) {
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
         else if (a == "--prof") { const char* v = need("--prof"); if (!v) return 2; prof_out = v; }
         else if (a == "--timing") timing = true;
+        else if (a == "--test-private-stack") {
+#if defined(CONSOLE_RUN_HAS_UCONTEXT)
+            private_stack = true;
+#else
+            std::fprintf(stderr, "console_run: --test-private-stack is only available on Linux and macOS\n");
+            return 2;
+#endif
+        }
         else if (a == "--dump-lit") dump_lit = true;
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
@@ -299,14 +344,14 @@ int main(int argc, char** argv) {
     if (cart.empty() || ticks < 0 || ticks > 100000000) { usage(); return 2; }
     if (!dumps.empty() && out_dir.empty()) { std::fprintf(stderr, "console_run: --dump needs --out DIR\n"); return 2; }
     if (dump_lit && dumps.empty()) { std::fprintf(stderr, "console_run: --dump-lit needs --dump\n"); return 2; }
-    int backend = 1;   // 0 auto, 1 interpreter (the core's default)
+    int backend = 0;   // 0 auto (the default, like the native frontends), 1 interpreter
     bool require_jit = false;
-    if (backend_arg.empty() || backend_arg == "interp") backend = 1;
-    else if (backend_arg == "auto") backend = 0;
+    if (backend_arg == "interp") backend = 1;
+    else if (backend_arg.empty() || backend_arg == "auto") backend = 0;
     else if (backend_arg == "jit") { backend = 0; require_jit = true; }
     else { std::fprintf(stderr, "console_run: --backend wants interp, auto or jit (got %s)\n", backend_arg.c_str()); return 2; }
     if (!prof_out.empty() && !prof::supported()) { std::fprintf(stderr, "console_run: --prof needs Linux\n"); return 2; }
-    std::map<int, int> script;
+    std::map<int, ember::console::ScriptFrame> script;
     if (!parse_input(input, &script)) { std::fprintf(stderr, "console_run: bad --input\n"); return 2; }
     std::string src, swap_src;
     int swap_tick = -1;
@@ -337,6 +382,18 @@ int main(int argc, char** argv) {
         }
         return true;
     };
+    // Calls of a JIT module that ran on the interpreter because the per-call stack check failed (a private or much
+    // deeper stack). Reported on stderr; with --backend jit it is a failure (exit 3), so a "JIT" timing or comparison
+    // never silently measures the interpreter.
+    auto fallback_exit = [&](int code) -> int {
+        const uint64_t n = ember::console::debug::jit_call_fallbacks();
+        if (n == 0) return code;
+        std::fprintf(stderr, "backend: interpreter (%llu calls fell back: %s)\n", static_cast<unsigned long long>(n),
+                     ember::console::debug::jit_call_fallback_reason());
+        if (!require_jit) return code;
+        std::fprintf(stderr, "console_run: --backend jit: %llu calls ran on the interpreter\n", static_cast<unsigned long long>(n));
+        return 3;
+    };
     int rc = 0;
     if (!load_source(src, 0, &rc)) { std::fprintf(stderr, "console_run: source too large\n"); return 2; }
     std::printf("load rc=%d build=%d entry_units=%d\n", rc, ec_stat(10), ec_stat(13));
@@ -346,7 +403,8 @@ int main(int argc, char** argv) {
     if (!check_backend("the cart")) return 3;
 
     // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
-    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n".
+    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
+    // queued: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5).
     std::string a_file, a_music, a_cart;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
     long a_nm = 0, a_nc = 0;
@@ -387,21 +445,23 @@ int main(int argc, char** argv) {
             audio_window(0);
             write_audio();
         }
-        return 70;
+        return fallback_exit(70);
     }
     if (!audio_out.empty()) audio_window(0);
-    int mask = 0;
+    ember::console::ScriptFrame cur;
     long long sum_units = 0, max_units = 0, audio_total = 0;
     int ran = 0, exit_code = 0;
     size_t next_dump = 0;
     int last_tick = 0, last_watch = -1;
     std::sort(dumps.begin(), dumps.end());
     std::vector<double> tick_ms;
+    std::vector<long long> tick_units;     // per tick, for the COST line (the p99 tick's estimated milliseconds)
     if (timing) tick_ms.reserve(size_t(ticks));
+    if (ticks > 0) tick_units.reserve(size_t(ticks));
     if (!prof_out.empty()) prof::start();
     for (int t = 1; t <= ticks; ++t) {
         auto it = script.find(t);
-        if (it != script.end()) mask = it->second;
+        if (it != script.end()) cur = it->second;
         if (t == swap_tick) {
             int src_rc = 0;
             if (!load_source(swap_src, 0, &src_rc)) { std::fprintf(stderr, "console_run: swap source too large\n"); return 2; }
@@ -417,12 +477,18 @@ int main(int argc, char** argv) {
             }
         }
         const auto pt0 = std::chrono::steady_clock::now();
-        const int trc = ec_tick(mask);
+#if defined(CONSOLE_RUN_HAS_UCONTEXT)
+        const int trc = private_stack ? tick_on_private_stack(cur.mask, cur.axes)
+                                      : ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
+#else
+        const int trc = ec_tick_ex(cur.mask, cur.axes[0], cur.axes[1], cur.axes[2], cur.axes[3]);
+#endif
         if (timing) tick_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pt0).count());
         ++ran;
         last_tick = t;
         const int u = ec_stat(1);
         sum_units += u;
+        tick_units.push_back(u);
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
         if (!audio_out.empty()) audio_window(t);
@@ -445,6 +511,13 @@ int main(int argc, char** argv) {
                 const std::string line = ember::console::lit::display_line(
                     t, disp, plane ? fnv(plane, size_t(ec_width()) * size_t(ec_height())) : 0u);
                 if (!line.empty()) std::printf("%s\n", line.c_str());
+            }
+            // The 16 colours, printed only when they are not the console's, so every existing dump is unchanged.
+            if (!ember::console::debug::palette_is_console()) {
+                uint8_t both[96];
+                std::memcpy(both, ec_palette_rgba(), 64);
+                std::memcpy(both + 64, ec_palette_glow(), 32);
+                std::printf("palette t=%d fnv=%08x\n", t, fnv(both, sizeof both));
             }
             if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1], plane))
                 std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());
@@ -472,8 +545,22 @@ int main(int argc, char** argv) {
                     v.empty() ? 0.0 : sum / double(v.size()), pct(0.5), pct(0.99), v.empty() ? 0.0 : v.back(), over16);
         std::printf("TIMING2 p999_ms=%.4f over4=%d\n", pct(0.999), over4);
     }
+    if (!tick_units.empty()) {
+        // COST: what the p99 tick costs at the measured rates (ember_console.hpp: kHandheldNsPerUnit, kBrowserNsPerUnit),
+        // from units only, so it is the same on every backend. A frame is kFrameMs; a tick over it drops frames.
+        std::sort(tick_units.begin(), tick_units.end());
+        const long long p99u = tick_units[std::min(tick_units.size() - 1, size_t(0.99 * double(tick_units.size())))];
+        const double hand_ms = double(p99u) * ember::console::kHandheldNsPerUnit / 1e6;
+        const double web_ms = double(p99u) * ember::console::kBrowserNsPerUnit / 1e6;
+        std::printf("COST p99_units=%lld handheld_ms=%.2f browser_ms=%.2f frame_ms=%.1f budget=%lld\n", p99u, hand_ms, web_ms,
+                    ember::console::kFrameMs, (long long)ember::console::kDefaultTickBudget);
+        if (hand_ms > ember::console::kFrameMs)
+            std::printf("COST-WARN the p99 tick takes about %.1f ms on the handheld: over a frame (%.1f ms)\n", hand_ms, ember::console::kFrameMs);
+        if (web_ms > ember::console::kFrameMs)
+            std::printf("COST-WARN the p99 tick takes about %.1f ms in the browser: over a frame (%.1f ms)\n", web_ms, ember::console::kFrameMs);
+    }
     std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
                 ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
                 fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
-    return exit_code;
+    return fallback_exit(exit_code);
 }

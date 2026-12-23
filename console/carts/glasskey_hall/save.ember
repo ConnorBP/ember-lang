@@ -1,0 +1,145 @@
+// GLASSKEY HALL - the save: version 1, slots 0..30 plus the checksum in slot 31. The cart keeps a mirror of the block in g_sv, loads
+// and validates it at boot and writes it only on events (a song result, an options change), never every tick and never at boot.
+// Slots 32..53 are free for remixers, 54..57 belong to the test harness (never touched), 58..63 are left for a scoreboard tag.
+
+// checksum of g_sv[0..30]: an FNV-1a style hash of the low 31 bits of each slot, kept to 31 bits (every step is a bijection)
+fn sv_checksum() -> i64 {
+    let v: i64[] = g_sv[..];
+    let mut h: i64 = 18652613;
+    for (let mut i: i64 = 0; i < SAV_SUM; i += 1) {
+        h = ((h ^ (v[i] & 0x7FFFFFFF)) * 16777619) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+fn sv_clear() {
+    let v: i64[] = g_sv[..];
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = 0;
+    }
+    v[SAV_OPTIONS] = SAV_VOL_DEFAULT | (12 << 5);
+}
+
+fn sv_cap(v: i64[], i: i64, cap: i64) {
+    if (v[i] < 0 || v[i] > cap) { v[i] = 0; }
+}
+
+// every field back into its range (a hand-edited or planted slot can never reach the game)
+fn sv_clamp() {
+    let v: i64[] = g_sv[..];
+    v[SAV_MAGIC] = SAV_MAGIC_VALUE;
+    v[SAV_PROGRESS] = v[SAV_PROGRESS] & 63;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        sv_cap(v, SAV_BEST + i, SCORE_CAP);
+    }
+    v[SAV_STARS] = v[SAV_STARS] & 255;
+    v[SAV_OPTIONS] = v[SAV_OPTIONS] & 0x3FF;
+    if (((v[SAV_OPTIONS] >> 5) & 31) > 24) { v[SAV_OPTIONS] = (v[SAV_OPTIONS] & 31) | (12 << 5); }
+    v[SAV_ACC] = v[SAV_ACC] & 0x7F7F7F7F;
+    sv_cap(v, SAV_PLAYS, 99999);
+    for (let mut i: i64 = SAV_PLAYS + 1; i < SAV_SUM; i += 1) {
+        v[i] = 0;
+    }
+}
+
+// read the block; a bad magic or checksum starts a new save in memory (nothing is written)
+fn sv_load() {
+    let v: i64[] = g_sv[..];
+    let mut any: i64 = 0;
+    let mut neg: bool = false;
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        v[i] = load(SAV_BASE + i);
+        any |= v[i];
+        if (v[i] < 0) { neg = true; }
+    }
+    let good: bool = !neg && v[SAV_MAGIC] == SAV_MAGIC_VALUE && v[SAV_SUM] == sv_checksum();
+    if (good) {
+        g_sv_status = SV_VALID;
+        sv_clamp();
+        sv_apply_options();
+        return;
+    }
+    g_sv_status = (any == 0) ? SV_FRESH : SV_BAD;
+    sv_clear();
+    sv_clamp();
+    sv_apply_options();
+    g_sv_notice = (g_sv_status == SV_BAD) ? NEW_SAVE_T : 0;
+}
+
+// the one place the block is written
+fn sv_commit() {
+    let v: i64[] = g_sv[..];
+    sv_clamp();
+    v[SAV_SUM] = sv_checksum();
+    for (let mut i: i64 = 0; i < SAV_LEN; i += 1) {
+        save(SAV_BASE + i, v[i]);
+    }
+    g_sv_status = SV_VALID;
+}
+
+fn sv_field(i: i64, lo: i64, mask: i64) -> i64 {
+    return (g_sv[i] >> lo) & mask;
+}
+
+fn sv_set_field(i: i64, lo: i64, mask: i64, val: i64) {
+    g_sv[i] = (g_sv[i] & ~(mask << lo)) | ((val & mask) << lo);
+}
+
+fn sv_volume() -> i64 {
+    return sv_field(SAV_OPTIONS, 0, 15);
+}
+
+// the play options kept in globals so the play code never touches the save mirror
+fn sv_apply_options() {
+    g_swap = sv_field(SAV_OPTIONS, 4, 1) == 1;
+    g_off = sv_field(SAV_OPTIONS, 5, 31) - 12;
+}
+
+fn sv_has_progress() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 0, 1) == 1;
+}
+
+// songs cleared (bits 1..4 of progress), and the highest song the player may start: the first uncleared one (0..3), or 3 when all are cleared
+fn sv_cleared(i: i64) -> bool {
+    return sv_field(SAV_PROGRESS, 1 + i, 1) == 1;
+}
+
+fn sv_ncleared() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        if (sv_cleared(i)) { n += 1; }
+    }
+    return n;
+}
+
+// the first song not yet cleared, or NSONGS when every song is
+fn sv_next_song() -> i64 {
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        if (!sv_cleared(i)) { return i; }
+    }
+    return NSONGS;
+}
+
+// songs unlock in order: song i may be played when every song before it is cleared
+fn sv_unlocked(i: i64) -> bool {
+    return i <= sv_next_song();
+}
+
+fn sv_stars(i: i64) -> i64 {
+    return sv_field(SAV_STARS, 2 * i, 3);
+}
+
+fn sv_total_stars() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NSONGS; i += 1) {
+        n += sv_stars(i);
+    }
+    return n;
+}
+
+// NEW GAME: everything back to zero except the options
+fn sv_new_game() {
+    let keep: i64 = g_sv[SAV_OPTIONS];
+    sv_clear();
+    g_sv[SAV_OPTIONS] = keep;
+}

@@ -1,0 +1,309 @@
+// SPIRE FLIGHT - sprite slots 16..63 (Romi and the shared bank are 0..15 in romi_art.ember). No colour f here: TIDE is Romi's wings.
+//   16 thistle  17 moonbeam  18 firefly  19 dew  20 star   (8x8 pictographs, no letters)
+//   21 22 petal pod   23 24 firefly helper   25 26 paper kite   27 28 dustling   29 inkspout
+//   30 31 bellfly   32 33 chain lamp   34 35 hush cloud   36 37 thimble   38 lantern turret   39 40 gilt beetle
+//   41 42 the bolt and the beam heads are drawn with rects
+
+const S_PK: i64 = 16;
+const S_POD: i64 = 21;
+const S_FIRE: i64 = 23;
+const S_KITE: i64 = 25;
+const S_DUST: i64 = 27;
+const S_SPOUT: i64 = 29;
+const S_BELL: i64 = 30;
+const S_CHAIN: i64 = 32;
+const S_CLOUD: i64 = 34;
+const S_THIM: i64 = 36;
+const S_LAMP: i64 = 38;
+const S_GILT: i64 = 39;
+
+fn art_pickups() {
+    // 16 thistle: a spiky head on a stem
+    sprite(r"""
+        .a.aa.a.
+        ..aaaa..
+        .aaddaa.
+        ..9999..
+        ...55...
+        ..5.5...
+        .5..55..
+        ....5...
+    """, 16);
+    // 17 moonbeam: a crescent
+    sprite(r"""
+        ..6777..
+        .677....
+        677.....
+        677.....
+        677.....
+        677.....
+        .677....
+        ..6777..
+    """, 17);
+    // 18 firefly: a body with a lit tail
+    sprite(r"""
+        .6....6.
+        ..6446..
+        ...44...
+        ...44...
+        ...dd...
+        ..deed..
+        ...dd...
+        ...cc...
+    """, 18);
+    // 19 dew: a drop
+    sprite(r"""
+        ...44...
+        ..4664..
+        ..4764..
+        .467764.
+        .467764.
+        .466664.
+        ..4664..
+        ...44...
+    """, 19);
+    // 20 star: five points
+    sprite(r"""
+        ...dd...
+        ...dd...
+        dddddddd
+        .cdddd..
+        ..dddd..
+        ..dccd..
+        .dc..cd.
+        .d....d.
+    """, 20);
+    art_pod();
+    art_stage1();
+}
+
+fn art_pod() {
+    // 21 22: a petal pod, closed and open
+    sprite(r"""
+        ....aa....
+        ...a99a...
+        ..a9aa9a..
+        .a99aa99a.
+        .a9aaaa9a.
+        .a99aa99a.
+        ..a9aa9a..
+        ...a99a...
+        ....55....
+        ....55....
+    """, 21);
+    sprite(r"""
+        .a..aa..a.
+        .a9a99a9a.
+        ..a9dd9a..
+        .a99dd99a.
+        .a9adda9a.
+        .a99dd99a.
+        ..a9dd9a..
+        ...a99a...
+        ....55....
+        ....5.....
+    """, 22);
+    // 23 24: the firefly helper
+    sprite(r"""
+        .6..6.
+        ..44..
+        ..dd..
+        .deed.
+        ..dd..
+        ..cc..
+    """, 23);
+    sprite(r"""
+        6....6
+        .4444.
+        ..dd..
+        .deed.
+        ..dd..
+        ...c..
+    """, 24);
+}
+
+fn art_stage1() {
+    // 25 26: a paper kite, tail down, tail swung
+    sprite(r"""
+        ....7a....
+        ...76aa...
+        ..76a9aa..
+        .76a9a9aa.
+        ..6a9a9a..
+        ...6a9a...
+        ....a9....
+        ...a..5...
+    """, 25);
+    sprite(r"""
+        ....7a....
+        ...76aa...
+        ..76a9aa..
+        .76a9a9aa.
+        ..6a9a9a..
+        ...6a9a...
+        ....a9....
+        .....5.a..
+    """, 26);
+    // 27 28: a dustling puff
+    sprite(r"""
+        ..5555....
+        .56666665.
+        5666666665
+        5667666665
+        5666666665
+        5666766665
+        .56666665.
+        ..5555555.
+    """, 27);
+    sprite(r"""
+        ...555....
+        .56666655.
+        5666666665
+        5667666665
+        5666666765
+        .56666665.
+        ..5566655.
+        ....555...
+    """, 28);
+    // 29 inkspout: a roof turret, a tilted spout
+    sprite(r"""
+        ...00000...
+        ..0444440..
+        .044444440.
+        04400000440
+        04406660440
+        04400000440
+        .044444440.
+        .033333330.
+        .033333330.
+        03333333330
+    """, 29);
+}
+
+fn art_stage2() {
+    // 30 31: a bellfly, wings up and down
+    sprite(r"""
+        6..cc..6
+        66.cc.66
+        .6caac6.
+        ..caac..
+        ..c99c..
+        ...99...
+        ....9...
+    """, 30);
+    sprite(r"""
+        ...cc...
+        ..caac..
+        66caac66
+        6.c99c.6
+        ..c99c..
+        ...99...
+        ....9...
+    """, 31);
+    // 32 33: a chain lamp, a hanging lantern (its chain is a rect), lit and flickering
+    sprite(r"""
+        ..0000..
+        .044440.
+        04dddd40
+        04dccd40
+        04dccd40
+        04dddd40
+        .044440.
+        ..0000..
+    """, 32);
+    sprite(r"""
+        ..0000..
+        .044440.
+        04dccd40
+        04ceec40
+        04ceec40
+        04dccd40
+        .044440.
+        ..0000..
+    """, 33);
+}
+
+fn art_stage3() {
+    // 34 35: a hush cloud, a sponge of grey
+    sprite(r"""
+        ....5555........
+        ..556666555.....
+        .5666666666555..
+        566667666666665.
+        5666666676666665
+        .56666666666665.
+        ..5555566655555.
+        ....555..55.....
+    """, 34);
+    sprite(r"""
+        .....555........
+        ..556666555.....
+        .5666666666555..
+        5666676666666655
+        5666666666766665
+        .56666666666665.
+        ..5555566655555.
+        ....5.5..5.5....
+    """, 35);
+    // 36 37: a thimble flyer, a rounded cap with a rim and little wings
+    sprite(r"""
+        ...444...
+        ..46664..
+        ..46664..
+        .4666664.
+        .4444444.
+        .5666665.
+        .5555555.
+        ..5...5..
+    """, 36);
+    sprite(r"""
+        ...444...
+        ..46664..
+        ..46664..
+        .4666664.
+        .4444444.
+        .5666665.
+        .5555555.
+        .5.....5.
+    """, 37);
+    // 38 lantern turret: a stone post with a cold lamp
+    sprite(r"""
+        ...55...
+        ..5665..
+        .569965.
+        .56dd65.
+        .569965.
+        ..5665..
+        ...55...
+        ..3333..
+        ..3333..
+        .333333.
+    """, 38);
+    // 39 40: a gilt beetle, armoured
+    sprite(r"""
+        ...cc....
+        ..cddc...
+        .cddddc..
+        cdd77ddc.
+        cdd77ddc.
+        cddddddc.
+        .cccccc..
+        .c.cc.c..
+    """, 39);
+    sprite(r"""
+        ...cc....
+        ..cddc...
+        .cddddc..
+        cdd77ddc.
+        cdd77ddc.
+        cddddddc.
+        .cccccc..
+        c..cc..c.
+    """, 40);
+}
+
+fn art_all() {
+    art_pickups();
+    art_stage2();
+    art_stage3();
+}

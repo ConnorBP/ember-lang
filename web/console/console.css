@@ -422,6 +422,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .statusbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; font-size: 13px; }
 .status-text { flex: 1 1 200px; color: var(--text); overflow-wrap: anywhere; }
 .perf { font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; margin-left: auto; }
+.perf-warn { color: var(--accent); font-weight: 700; }
 .chip { flex: none; padding: 3px 10px; border-radius: 999px; font: 800 11px var(--sans); letter-spacing: .1em; }
 .chip-live { background: var(--accent); color: var(--page); }
 .chip-errors { background: #ffb53d; color: #0b0e14; box-shadow: 0 0 0 2px #ffb53d, 0 0 0 4px color-mix(in srgb, #ffb53d 35%, transparent); }
@@ -469,23 +470,39 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .sw-btn b { font-size: 15px; }
 .sw-btn small { font-size: 9px; letter-spacing: .06em; opacity: .85; }
 .sw-btn { color: rgba(255,255,255,.85); }
-.sw-btn.pal-5, .sw-btn.pal-6, .sw-btn.pal-7, .sw-btn.pal-11, .sw-btn.pal-12, .sw-btn.pal-13, .sw-btn.pal-14, .sw-btn.pal-15 { color: rgba(0,0,0,.8); }
-.pal-0, .sw-0 { background: #0b0e14; color: rgba(255,255,255,.6); }
-.pal-1, .sw-1 { background: #151b27; color: rgba(255,255,255,.6); }
-.pal-2, .sw-2 { background: #212a3a; color: rgba(255,255,255,.6); }
-.pal-3, .sw-3 { background: #323e53; color: rgba(255,255,255,.6); }
-.pal-4, .sw-4 { background: #4b5a70; color: rgba(255,255,255,.6); }
-.pal-5, .sw-5 { background: #71819a; color: rgba(0,0,0,.6); }
-.pal-6, .sw-6 { background: #a5b2c4; color: rgba(0,0,0,.6); }
-.pal-7, .sw-7 { background: #dde5ee; color: rgba(0,0,0,.6); }
-.pal-8, .sw-8 { background: #3e1316; color: rgba(255,255,255,.6); }
-.pal-9, .sw-9 { background: #8e1d19; color: rgba(255,255,255,.6); }
-.pal-10, .sw-10 { background: #d4401c; color: rgba(255,255,255,.6); }
-.pal-11, .sw-11 { background: #f47b1b; color: rgba(0,0,0,.6); }
-.pal-12, .sw-12 { background: #ffb53d; color: rgba(0,0,0,.6); }
-.pal-13, .sw-13 { background: #ffe38b; color: rgba(0,0,0,.6); }
-.pal-14, .sw-14 { background: #fff8e7; color: rgba(0,0,0,.6); }
-.pal-15, .sw-15 { background: #4b9bc9; color: rgba(0,0,0,.6); }
+/* --pal-N and --palfg-N are set on the page root while a game shows colours of its own (app.js applyPaletteVars); the fallbacks are the console palette */
+.sw-btn.pal-5 { color: var(--palfg-5, rgba(0,0,0,.8)); }
+.sw-btn.pal-6 { color: var(--palfg-6, rgba(0,0,0,.8)); }
+.sw-btn.pal-7 { color: var(--palfg-7, rgba(0,0,0,.8)); }
+.sw-btn.pal-11 { color: var(--palfg-11, rgba(0,0,0,.8)); }
+.sw-btn.pal-12 { color: var(--palfg-12, rgba(0,0,0,.8)); }
+.sw-btn.pal-13 { color: var(--palfg-13, rgba(0,0,0,.8)); }
+.sw-btn.pal-14 { color: var(--palfg-14, rgba(0,0,0,.8)); }
+.sw-btn.pal-15 { color: var(--palfg-15, rgba(0,0,0,.8)); }
+.sw-btn.pal-0 { color: var(--palfg-0, rgba(255,255,255,.85)); }
+.sw-btn.pal-1 { color: var(--palfg-1, rgba(255,255,255,.85)); }
+.sw-btn.pal-2 { color: var(--palfg-2, rgba(255,255,255,.85)); }
+.sw-btn.pal-3 { color: var(--palfg-3, rgba(255,255,255,.85)); }
+.sw-btn.pal-4 { color: var(--palfg-4, rgba(255,255,255,.85)); }
+.sw-btn.pal-8 { color: var(--palfg-8, rgba(255,255,255,.85)); }
+.sw-btn.pal-9 { color: var(--palfg-9, rgba(255,255,255,.85)); }
+.sw-btn.pal-10 { color: var(--palfg-10, rgba(255,255,255,.85)); }
+.pal-0, .sw-0 { background: var(--pal-0, #0b0e14); color: var(--palfg-0, rgba(255,255,255,.6)); }
+.pal-1, .sw-1 { background: var(--pal-1, #151b27); color: var(--palfg-1, rgba(255,255,255,.6)); }
+.pal-2, .sw-2 { background: var(--pal-2, #212a3a); color: var(--palfg-2, rgba(255,255,255,.6)); }
+.pal-3, .sw-3 { background: var(--pal-3, #323e53); color: var(--palfg-3, rgba(255,255,255,.6)); }
+.pal-4, .sw-4 { background: var(--pal-4, #4b5a70); color: var(--palfg-4, rgba(255,255,255,.6)); }
+.pal-5, .sw-5 { background: var(--pal-5, #71819a); color: var(--palfg-5, rgba(0,0,0,.6)); }
+.pal-6, .sw-6 { background: var(--pal-6, #a5b2c4); color: var(--palfg-6, rgba(0,0,0,.6)); }
+.pal-7, .sw-7 { background: var(--pal-7, #dde5ee); color: var(--palfg-7, rgba(0,0,0,.6)); }
+.pal-8, .sw-8 { background: var(--pal-8, #3e1316); color: var(--palfg-8, rgba(255,255,255,.6)); }
+.pal-9, .sw-9 { background: var(--pal-9, #8e1d19); color: var(--palfg-9, rgba(255,255,255,.6)); }
+.pal-10, .sw-10 { background: var(--pal-10, #d4401c); color: var(--palfg-10, rgba(255,255,255,.6)); }
+.pal-11, .sw-11 { background: var(--pal-11, #f47b1b); color: var(--palfg-11, rgba(0,0,0,.6)); }
+.pal-12, .sw-12 { background: var(--pal-12, #ffb53d); color: var(--palfg-12, rgba(0,0,0,.6)); }
+.pal-13, .sw-13 { background: var(--pal-13, #ffe38b); color: var(--palfg-13, rgba(0,0,0,.6)); }
+.pal-14, .sw-14 { background: var(--pal-14, #fff8e7); color: var(--palfg-14, rgba(0,0,0,.6)); }
+.pal-15, .sw-15 { background: var(--pal-15, #4b9bc9); color: var(--palfg-15, rgba(0,0,0,.6)); }
 
 .code-chip {
   display: none; position: fixed; right: 10px; bottom: 10px; z-index: 30; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0;
@@ -1591,3 +1608,5 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-mkt-rank-2 td { color: #e2e8f0; font-weight: 700; }
 .ep-mkt-rank-3 td { color: #fdba74; font-weight: 700; }
 .mono { font-family: var(--mono); }
+.keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
+.keymap .km-mouse[hidden] { display: none; }

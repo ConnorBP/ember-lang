@@ -30,16 +30,18 @@ run_bin() {
     fi
 }
 
-unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER
+unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_display_e2e.XXXXXX")"
 # Cleanup deletes only the files this script creates, by name, then rmdirs the known directories. Nothing is deleted recursively;
 # a directory that still holds a file nobody listed (e.g. a save written by the binary) is simply left in place.
 TMP_FILES=("$TMP_DIR/dummy.ppm" "$TMP_DIR/off_dummy.ppm" "$TMP_DIR/off_offscreen.ppm"
            "$TMP_DIR/scripts/win_cart.ember" "$TMP_DIR/scripts/gl_cart.ember")
+TMP_DIRS=()   # directories made by the status-bar cases, deepest first
 cleanup() {
     local f
     for f in "${TMP_FILES[@]}"; do rm -f "$f"; done
+    for f in ${TMP_DIRS[@]+"${TMP_DIRS[@]}"}; do rmdir "$f" 2>/dev/null || true; done
     rmdir "$TMP_DIR/scripts" "$TMP_DIR/saves" "$TMP_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -90,7 +92,7 @@ sdl_run() {  # sdl_run <driver> <cart> <args...>  (stdout+stderr)
 if [ "${#RUNNER_ARGS[@]}" -eq 0 ]; then RUNNER_ARGS=(env); fi
 
 # ---- 1. the flat fallbacks keep today's window golden ------------------------------------------------------------------------
-out="$(sdl_run dummy win_cart --ticks 5 --width 640 --height 480 --border handheld --dump-window-ppm "$TMP_DIR/dummy.ppm")" \
+out="$(sdl_run dummy win_cart --ticks 5 --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/dummy.ppm")" \
     || fail "SDL dummy run exited non-zero: $out"
 echo "$out" | grep -q '^warning: display: OpenGL ES 2.0 unavailable (' || fail "the dummy driver should warn that OpenGL ES 2.0 is unavailable: $out"
 [ "$(field "$out" renderer)" = "software" ] || fail "dummy driver default look: renderer=$(field "$out" renderer), want software"
@@ -108,7 +110,7 @@ export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1
 # --display off never touches GL: not on the dummy driver (software renderer), not where GL works (offscreen + a software EGL device,
 # where SDL's own renderer may pick opengl; the picture is the same flat golden).
 for drv in dummy offscreen; do
-    out="$(sdl_run "$drv" win_cart --ticks 5 --display off --width 640 --height 480 --border handheld --dump-window-ppm "$TMP_DIR/off_$drv.ppm")" \
+    out="$(sdl_run "$drv" win_cart --ticks 5 --display off --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/off_$drv.ppm")" \
         || fail "--display off ($drv) exited non-zero: $out"
     echo "$out" | grep -q 'DISPLAY gles2' && fail "--display off ($drv) must not create a GL context: $out"
     echo "$out" | grep -q 'OpenGL ES 2.0 unavailable' && fail "--display off ($drv) must not warn about GL: $out"
@@ -121,14 +123,19 @@ for drv in dummy offscreen; do
 done
 
 # ---- 3. the shaders through the real binary ---------------------------------------------------------------------------------------
+# GL_STATUS: --status off (the default for every case: they compare with a layout computed without the bar) or on, with GL_ROOT the fake root.
+GL_STATUS=off
+GL_ROOT=""
 gl_case() {  # gl_case <name> <look> <border> <w> <h> [--fit]
     local name="$1" look="$2" border="$3" w="$4" h="$5" fit="${6:-}"
     local fit_args=()
     if [ -n "$fit" ]; then fit_args=("$fit"); fi
+    local st_args=(--status "$GL_STATUS") glt_args=()
+    if [ "$GL_STATUS" = on ]; then glt_args=(--status on --status-root "$GL_ROOT" --status-title gl_cart); fi
     local ppm="$TMP_DIR/$name.ppm" state="$TMP_DIR/$name.state" ref="$TMP_DIR/$name.ref.ppm"
     TMP_FILES+=("$ppm" "$state" "$ref")
-    out="$(sdl_run offscreen gl_cart --ticks 30 --display "$look" --width "$w" --height "$h" --border "$border" ${fit_args[@]+"${fit_args[@]}"} \
-           --dump-window-ppm "$ppm" --dump-screen-state "$state")" || fail "$name: the binary exited non-zero: $out"
+    out="$(EMBER_POCKET_STATUS_ROOT="$GL_ROOT" sdl_run offscreen gl_cart --ticks 30 --display "$look" --width "$w" --height "$h" --border "$border" ${fit_args[@]+"${fit_args[@]}"} \
+           "${st_args[@]}" --dump-window-ppm "$ppm" --dump-screen-state "$state")" || fail "$name: the binary exited non-zero: $out"
     if echo "$out" | grep -q 'OpenGL ES 2.0 unavailable'; then
         skip "SDL's offscreen driver could not make an OpenGL ES 2.0 context here: $(echo "$out" | grep 'OpenGL ES 2.0 unavailable')"
     fi
@@ -137,10 +144,10 @@ gl_case() {  # gl_case <name> <look> <border> <w> <h> [--fit]
     [ "$(field "$out" renderer)" = "gles2" ] || fail "$name: renderer=$(field "$out" renderer), want gles2: $out"
     [ "$(field "$out" display)" = "$look" ] || fail "$name: display=$(field "$out" display), want $look"
     # the headless CPU window of the same cart and size: the border (everything outside the screen rect) must be identical
-    ( timeout -k 5 120 "${RUNNER_ARGS[@]}" "$BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$SAVES" --cart gl_cart --seed 42 --ticks 30 \
-        --border "$border" ${fit_args[@]+"${fit_args[@]}"} --width "$w" --height "$h" --dump-window-ppm "$ref" >/dev/null 2>&1 ) || fail "$name: the headless reference run failed"
+    ( export EMBER_POCKET_STATUS_ROOT="$GL_ROOT"; timeout -k 5 120 "${RUNNER_ARGS[@]}" "$BIN" --headless --scripts-dir "$SCRIPTS" --saves-dir "$SAVES" --cart gl_cart --seed 42 --ticks 30 \
+        --border "$border" ${fit_args[@]+"${fit_args[@]}"} "${st_args[@]}" --width "$w" --height "$h" --dump-window-ppm "$ref" >/dev/null 2>&1 ) || fail "$name: the headless reference run failed"
     local r
-    r="$(run_bin "$GLTEST" --compare-window "$ppm" --state "$state" --border "$border" --width "$w" --height "$h" --outside-of "$ref" ${fit_args[@]+"${fit_args[@]}"} 2>&1)" \
+    r="$(run_bin "$GLTEST" --compare-window "$ppm" --state "$state" --border "$border" --width "$w" --height "$h" --outside-of "$ref" ${fit_args[@]+"${fit_args[@]}"} ${glt_args[@]+"${glt_args[@]}"} 2>&1)" \
         || { echo "$r" >&2; fail "$name: the window differs from DisplayGl on the dumped state"; }
     echo "$r" | grep -E '^(state|compare-window):' | sed 's/^/  /'
     echo "  [ok] $name"
@@ -150,5 +157,39 @@ gl_case crisp_full crisp full 1080 1920
 # --fit: the screen rect is not a whole multiple, so the composite is presented LINEAR (the web's non-integer-scale path).
 gl_case soft_handheld_fit soft handheld 640 480 --fit
 gl_case soft_full_fit soft full 1000 1700 --fit
+
+# ---- 4. the handheld status bar through the shaders: the row is part of the CPU border, uploaded once and then only the changed rect ----
+SBR="$TMP_DIR/sbroot"
+mkdir -p "$SBR/sys/class/power_supply/battery" "$SBR/sys/class/net/wlan0"
+TMP_DIRS+=("$SBR/sys/class/power_supply/battery" "$SBR/sys/class/power_supply" "$SBR/sys/class/net/wlan0" "$SBR/sys/class/net" "$SBR/sys/class" "$SBR/sys" "$SBR")
+TMP_FILES+=("$SBR/sys/class/power_supply/battery/type" "$SBR/sys/class/power_supply/battery/capacity" "$SBR/sys/class/power_supply/battery/status"
+            "$SBR/sys/class/net/wlan0/operstate" "$SBR/clock")
+printf 'Battery\n' > "$SBR/sys/class/power_supply/battery/type"; printf '35\n' > "$SBR/sys/class/power_supply/battery/capacity"
+printf 'Discharging\n' > "$SBR/sys/class/power_supply/battery/status"; printf 'up\n' > "$SBR/sys/class/net/wlan0/operstate"; printf '14:32\n' > "$SBR/clock"
+GL_STATUS=on; GL_ROOT="$SBR"
+gl_case soft_handheld_bar soft handheld 720 720
+gl_case crisp_handheld_bar_640 crisp handheld 640 480
+GL_STATUS=off; GL_ROOT=""
+
+# A bar change while the picture stands still: the cart draws once; the clock file changes about a second in; the worker (woken by its own
+# poll, at most 5 s) redraws the minute and the main loop uploads only that rect, once, and presents. STATUS lines come from
+# EMBER_POCKET_STATUS_TRACE=1. With nothing changing there are exactly the uploads of the first row and the change, no more.
+printf '14:32\n' > "$SBR/clock"
+STILL_OUT="$TMP_DIR/still.out"; STILL_PPM="$TMP_DIR/still.ppm"; STILL_STATE="$TMP_DIR/still.state"
+TMP_FILES+=("$STILL_OUT" "$STILL_PPM" "$STILL_STATE")
+( export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy EMBER_POCKET_STATUS_ROOT="$SBR" EMBER_POCKET_STATUS_TRACE=1
+  timeout -k 5 120 "${RUNNER_ARGS[@]}" "$BIN" --scripts-dir "$SCRIPTS" --saves-dir "$SAVES" --cart gl_cart --seed 42 --ticks 480 --display soft \
+      --width 720 --height 720 --border handheld --dump-window-ppm "$STILL_PPM" --dump-screen-state "$STILL_STATE" > "$STILL_OUT" 2>&1 ) &
+STILL_PID=$!
+sleep 2
+printf '14:33\n' > "$SBR/clock"
+wait "$STILL_PID" || fail "the still-picture run exited non-zero: $(cat "$STILL_OUT")"
+n_up="$(grep -c '^STATUS upload ' "$STILL_OUT" || true)"
+grep '^STATUS upload ' "$STILL_OUT" | sed 's/^/  /'
+[ "$n_up" -ge 1 ] && [ "$n_up" -le 3 ] || fail "the still picture: $n_up bar uploads, want 1 to 3 (the new minute, maybe one more)"
+r="$(run_bin "$GLTEST" --compare-window "$STILL_PPM" --state "$STILL_STATE" --border handheld --width 720 --height 720 --status on --status-root "$SBR" --status-title gl_cart 2>&1)" \
+    || { echo "$r" >&2; fail "the still picture: the window does not show the new minute"; }
+printf '14:32\n' > "$SBR/clock"
+echo "  [ok] still picture: the bar change reached the screen ($n_up upload(s)) and the window equals the shaders with 14:33"
 
 echo "test_display_gl: PASS"

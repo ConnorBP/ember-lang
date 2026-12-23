@@ -30,7 +30,8 @@ const ember::console::EmbeddedCart* cart_at(int i) {
 EC_API int ec_abi_version(void) { return 1; }
 EC_API int ec_width(void) { return ember::console::kScreenW; }
 EC_API int ec_height(void) { return ember::console::kScreenH; }
-EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::kPaletteRGBA; }
+EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::device().pal_rgba; }
+EC_API const uint8_t* ec_palette_glow(void) { return ember::console::device().pal_glow; }
 EC_API const uint8_t* ec_framebuffer(void) { return ember::console::device().fb; }
 
 EC_API char* ec_src_buffer(int len) {
@@ -45,7 +46,11 @@ EC_API int ec_load(int len, int flags) {
     return ember::console::runtime_load(g_src.data(), size_t(len), flags);
 }
 
-EC_API int ec_tick(int buttons) { return ember::console::runtime_tick(buttons); }
+EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry) {
+    const int axes[4] = {lx, ly, rx, ry};
+    return ember::console::runtime_tick(buttons & 0x3FFF, axes);
+}
+EC_API int ec_tick(int buttons) { return ec_tick_ex(buttons & 0xFF, 0, 0, 0, 0); }
 EC_API int ec_resume(void) { return ember::console::runtime_resume(); }
 EC_API int ec_reset(void) { return ember::console::runtime_reset(); }
 EC_API void ec_set_seed(int seed) { ember::console::device().host_seed = uint32_t(seed); }

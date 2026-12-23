@@ -208,6 +208,14 @@ struct PeepholePass : EmberPassInfoMixin<PeepholePass> {
     EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
 };
 
+// "boolbranch": `n = x == 0; branch n ? A : B` becomes `branch x ? B : A` (and `n = x != 0` becomes `branch x`), when n has no
+// other reader and x is not redefined between the compare and the end of the block. The source form is what `while (c)` and
+// `if (c)` lower to when c is itself a comparison, so every loop test used to pay for two compares and a materialized false.
+struct BoolBranchPass : EmberPassInfoMixin<BoolBranchPass> {
+    static constexpr const char* pass_name = "boolbranch";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);
+};
+
 struct BranchFoldingPass : EmberPassInfoMixin<BranchFoldingPass> {
     static constexpr const char* pass_name = "branch_folding";
     EmberPreserved run(ThinFunction& f, EmberAnalysisManager& am);

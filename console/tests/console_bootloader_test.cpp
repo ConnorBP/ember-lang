@@ -1025,7 +1025,7 @@ fn tick() {
 int main() {
     std::string why;
     check(debug::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    check(debug::console_native_names().size() == 89, "89 console natives registered");
+    check(debug::console_native_names().size() == 94, "94 console natives registered");
     test_bmp_decoder();
     test_path_validation();
     test_embedded_catalog_and_launch();

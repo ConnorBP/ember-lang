@@ -165,7 +165,7 @@ void select_jit_backend(Module& m) {
     if (g_backend_pref != 0) return;   // m.backend_reason keeps "interpreter selected"
     std::string why;
     std::unique_ptr<JitModule> jm = jit_build(m.dispatch, m.ctx, why);
-    if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why)) jm.reset();
+    if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
         m.jit = std::move(jm);
         m.backend_reason.clear();
@@ -205,6 +205,12 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
     }
     m->slots = assign_script_slots(m->prog);
     build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    // A cart that defines a function with the name of a native added after runtime 1.2.0 (stick, palette, ...) keeps its
+    // own: without this the native wins, and the cart either stops compiling or never has its function called.
+    // A namespaced Foo::stick leaves the native in place: only a bare stick() inside Foo means the cart's function (NativeSig::weak).
+    for (auto& [name, sig] : m->natives) sig.weak = native_is_overridable(name);
+    for (const FuncDecl& fn : m->prog.funcs)
+        if (fn.ns.empty() && native_is_overridable(fn.name)) m->natives.erase(fn.name);
     m->layouts = build_struct_layouts(m->prog);
     if (struct_tree_too_big(m->layouts)) {
         d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");
@@ -584,6 +590,18 @@ std::string trap_message(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+// Per-call interpreter fallbacks of JIT modules (the per-call stack check failed): console_run --backend jit and
+// cart_cmp.sh report any as a failure. Process-wide; debug::reset_jit_call_fallbacks() zeroes them.
+uint64_t g_jit_call_fallbacks = 0;
+std::string g_jit_call_fallback_reason;
+
+// Units charged by a call. A pending trap saturates the budget to 0 when it is raised, so its units are what was
+// left at that moment (context_t::pending_budget_left): equal on the interpreter, the JIT and the web.
+int64_t units_used(const context_t& ectx, int64_t budget) {
+    const int64_t left = ectx.pending_trap != TrapReason::None ? ectx.pending_budget_left : ectx.budget_remaining;
+    return std::max<int64_t>(0, budget - std::max<int64_t>(left, 0));
+}
+
 // One call (a lifecycle hook) with a fresh context (2.12), on the module's backend.
 CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     CallOutcome out;
@@ -602,16 +620,25 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
             ActiveCtxScope scope(&ectx);
             StoreContextScope store_scope(&ectx);
             trapped = jit_call(m.jit->table[slot], ectx, &out.value);
-            out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+            out.used = units_used(ectx, budget);
             if (trapped) {
                 out.trapped = true;
                 out.loc = Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col};
+                out.message = trap_message(ectx, phase);
+            } else if (ectx.pending_trap != TrapReason::None) {
+                // Backstop: a native raised a pending trap and the call returned normally. Unreachable while the
+                // modules are emitted with CodeGenCtx::native_budget_recheck (the check traps right after the
+                // native); it keeps the contract when the recheck is off (tests) or a path escapes it.
+                out.trapped = true;
+                out.loc = ectx.last_trap_loc.known ? Loc{ectx.last_trap_loc.site.line, ectx.last_trap_loc.site.col} : Loc{0, 0};
                 out.message = trap_message(ectx, phase);
             }
             return out;
         }
         // A host calling from another thread or from much deeper in the stack: this one call runs on the
         // interpreter (same slots, same globals; a call tree never mixes backends).
+        ++g_jit_call_fallbacks;
+        if (g_jit_call_fallback_reason.empty()) g_jit_call_fallback_reason = why;
         if (!m.stack_event_logged) {
             m.stack_event_logged = true;
             std::fprintf(stderr, "console: this call runs on the interpreter: %s\n", why.c_str());
@@ -627,7 +654,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
         ectx.last_trap = TrapReason::BudgetExceeded;
         ectx.last_error = std::string("host exception: ") + e.what();
     }
-    out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+    out.used = units_used(ectx, budget);
     if (trapped) {
         out.trapped = true;
         out.loc = interp_last_trap_loc();
@@ -728,6 +755,7 @@ int runtime_load(const char* src, size_t len, int flags) {
     }
     R.mod = std::move(nm);   // the old module is destroyed after migration
     if (!cold) device_music_hot_swap(src, len);   // the ring and the ghost rule, before @on_reload
+    if (!cold) device_palette_hot_swap(src, len); // the console palette returns when the source no longer sets colours
     const int rc = start_module(cold);
     R.last_rc = rc;
     return rc;
@@ -760,13 +788,13 @@ int runtime_reset() {
     return rc;
 }
 
-int runtime_tick(int buttons) {
+int runtime_tick(int buttons, const int axes[4]) {
     Runtime& R = g_rt;
     device_clear_audio();
     if (!R.mod) return 2;
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
-    device_begin_tick(uint32_t(buttons));
+    device_begin_tick(uint32_t(buttons), axes);
     CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget, "@on_tick");
     R.last_tick_units = o.used;
     R.max_tick_units = std::max(R.max_tick_units, o.used);
@@ -922,6 +950,35 @@ int mutable_global_count() {
     return n;
 }
 int load_source(const char* src, size_t len, int flags) { return runtime_load(src, len, flags); }
+uint64_t jit_call_fallbacks() { return g_jit_call_fallbacks; }
+const char* jit_call_fallback_reason() { return g_jit_call_fallback_reason.c_str(); }
+void reset_jit_call_fallbacks() {
+    g_jit_call_fallbacks = 0;
+    g_jit_call_fallback_reason.clear();
+}
+size_t jit_last_stack_slack() {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return ember::console::jit_last_stack_slack();
+#else
+    return 0;
+#endif
+}
+bool jit_stack_rule(size_t headroom, uint32_t max_stack_bytes, int depth, bool at_load, std::string* reason) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    return ember::console::jit_stack_rule(headroom, max_stack_bytes, depth, at_load ? kJitLoadStackSlackBytes : 0, reason);
+#else
+    (void)headroom; (void)max_stack_bytes; (void)depth; (void)at_load;
+    if (reason) *reason = "built without a JIT";
+    return false;
+#endif
+}
+void set_jit_native_recheck(bool on) {
+#if defined(EMBER_CONSOLE_HAS_JIT)
+    set_native_recheck(on);
+#else
+    (void)on;
+#endif
+}
 }  // namespace debug
 
 }  // namespace ember::console

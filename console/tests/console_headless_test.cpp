@@ -5,8 +5,7 @@
 // --backend (native only; the default is interp, the core's own default): jit and auto select the native JIT for
 // every load (docs/planning/plan_CONSOLE_JIT.md). With jit, EVERY load must also end on the JIT (ec_stat(16) != 0)
 // unless the case is on the explicit fallback list (AllowFallback below); a case that falls back unlisted fails.
-// auto does the same selection without that assertion. The one RC58 check the JIT cannot pass yet is an expected
-// failure (xcheck) until plan Stage 2.
+// auto does the same selection without that assertion.
 //
 // Calls only the `ec_*` ABI plus ember::console::debug. The same source runs natively (ctest
 // `console_headless`) and under node in the WASM trees (NODERAWFS), which proves the natives' C
@@ -21,7 +20,25 @@
 
 #include "../../extensions/math/ext_math.hpp"
 #include "../core/console_internal.hpp"
+#include "../core/console_catalog.hpp"
 #include "lit.hpp"
+#include "json_lite.hpp"
+
+// The private-stack cases (a fiber on a 1 MiB malloc'ed stack, where the stack headroom is unknown) need ucontext. ASan does not
+// follow a plain swapcontext fiber switch, so they are compiled out under it.
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#if defined(__SANITIZE_ADDRESS__)
+#define HEADLESS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HEADLESS_ASAN 1
+#endif
+#endif
+#if !defined(HEADLESS_ASAN)
+#define HEADLESS_PRIVATE_STACK 1
+#include <ucontext.h>
+#endif
+#endif
 
 #include <algorithm>
 #include <array>
@@ -49,7 +66,6 @@ static std::set<int> g_failed_sections;
 static int g_checks = 0;
 static int g_backend_mode = 1;       // --backend: 0 auto, 1 interp, 2 jit (auto + every load must end on the JIT)
 static bool g_allow_fallback = false;   // inside an AllowFallback scope
-static int g_xfail = 0, g_xpass = 0;
 
 static void check(bool ok, const std::string& what) {
     ++g_checks;
@@ -61,14 +77,6 @@ static void check(bool ok, const std::string& what) {
     std::printf("FAIL [section %d] %s\n", g_section, what.c_str());
     ++g_fail;
     g_failed_sections.insert(g_section);
-}
-// An expected failure: under the JIT (until plan Stage 2) a failing `ok` is reported and not counted; elsewhere it is a
-// normal check. A pass is always fine.
-static void xcheck(bool ok, const std::string& what, bool expected_to_fail) {
-    if (!expected_to_fail) return check(ok, what);
-    ++g_checks;
-    if (ok) { ++g_xpass; std::printf("XPASS %s (remove the expected-fail)\n", what.c_str()); }
-    else { ++g_xfail; std::printf("XFAIL %s (expected until Stage 2)\n", what.c_str()); }
 }
 static void section(int n, const char* title) {
     g_section = n;
@@ -208,7 +216,7 @@ static int64_t gi(const char* name) {
 }
 
 static void cold_start_defaults() {
-    ec_set_limits(1000000, 10000000, 256);
+    ec_set_limits(2000000, 10000000, 256);
     ec_set_seed(0xC0FFEE);
     clear_saves();
 }
@@ -443,7 +451,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[89] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[94] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -456,16 +464,17 @@ static void sec_shapes() {
         "market_draw_name", "market_draw_author", "market_draw_tag", "market_draw_version",
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
-        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank"};
-    std::set<std::string> want(kConsole, kConsole + 89);
+        "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick",
+        "palette", "palette_fade", "palette_set", "palette_ui"};
+    std::set<std::string> want(kConsole, kConsole + 94);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 89 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 89 of 2.5, dynamic music kit, bootloader, cart market, and leaderboards");
+    check(cn.size() == 94 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 94 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, stick and the palette natives");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 89 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 94 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1002,11 +1011,11 @@ static void sec_traps() {
         for (const Rec& r : d)
             if (r.kind == "trap") check(r.msg == "@on_tick: budget exceeded", "trap text reads the reason once (got '" + r.msg + "')");
 #ifdef __EMSCRIPTEN__
-        check(ms < 1500.0, "the budget trap takes under 1.5 s under WASM (took " + std::to_string(ms) + " ms)");
+        check(ms < 3000.0, "the budget trap takes under 3 s under WASM (took " + std::to_string(ms) + " ms)");
 #else
         check(ms < 200.0 * wallclock_scale(), "the budget trap takes under 200 ms, scaled under emulation (took " + std::to_string(ms) + " ms)");
 #endif
-        check(ec_stat(5) == 1000000 && ec_stat(1) >= 999000, "the whole 1,000,000-unit budget was used");
+        check(ec_stat(5) == 2000000 && ec_stat(1) >= 1999000, "the whole 2,000,000-unit budget was used");
         check(ec_tick(0) == 1 && count_kind(diag(), "trap") == 1, "ticking stops after the trap");
     }
     {   // unbounded recursion
@@ -1034,7 +1043,7 @@ static void sec_traps() {
         check(ec_tick(0) == 1, "an unbounded rect(0,0,160,144) loop traps");
         bool found = false;
         for (const Rec& r : diag()) found = found || (r.kind == "trap" && contains(r.msg, "work charged by native 'rect'"));
-        xcheck(found, "trap message names native 'rect'", g_backend_mode != 1);
+        check(found, "trap message names native 'rect'");
         check(fb_all_valid(), "the framebuffer is still valid after the trap");
     }
     {   // trap in @entry
@@ -1774,12 +1783,12 @@ static void sec_abi() {
           "ec_cart_* with huge indices: empty");
     check(ec_stat(-1) == 0 && ec_stat(17) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
     ec_set_limits(-5, 0, -1);
-    check(ec_stat(5) == 1000000, "ec_set_limits keeps a value <= 0");
+    check(ec_stat(5) == 2000000, "ec_set_limits keeps a value <= 0");
     ec_set_limits(1234, 0, 0);
     check(ec_stat(5) == 1234, "ec_set_limits changes the tick budget");
     ec_set_limits(0x7fffffff, 0, 0);
     check(ec_stat(5) == 0x7fffffff, "a large tick budget is accepted");
-    ec_set_limits(1000000, 10000000, 256);
+    ec_set_limits(2000000, 10000000, 256);
     const uint8_t* pal = ec_palette_rgba();
     static const uint8_t kPal[16][3] = {{0x0b,0x0e,0x14},{0x15,0x1b,0x27},{0x21,0x2a,0x3a},{0x32,0x3e,0x53},{0x4b,0x5a,0x70},
         {0x71,0x81,0x9a},{0xa5,0xb2,0xc4},{0xdd,0xe5,0xee},{0x3e,0x13,0x16},{0x8e,0x1d,0x19},{0xd4,0x40,0x1c},{0xf4,0x7b,0x1b},
@@ -1813,6 +1822,587 @@ static int64_t ga(const char* name, int i) {
 }
 static std::string hx(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08x", v); return b; }
 static std::string num(int64_t v) { return std::to_string((long long)v); }
+
+// Stick input (plan_CONSOLE_STICKS 9.1): stick(n, axis), buttons 8..13, ec_tick_ex. The probe cart records every read.
+static int64_t pax(int n, int a) { return ga("g_ax", n * 3 + a); }
+static void sec_sticks() {
+    section(47, "sticks");
+    cold_start_defaults();
+    check(load(fixture("stick_probe.ember"), 1) == 0, "stick_probe loads");
+    // (a) exact values
+    check(ec_tick_ex(0, 100, -50, 127, -127) == 0, "ec_tick_ex runs");
+    check(pax(0, 0) == 100 && pax(0, 1) == -50 && pax(1, 0) == 127 && pax(1, 1) == -127,
+          "(a) stick values are exact (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + "," + num(pax(1, 1)) + ")");
+    // (b) clamp
+    ec_tick_ex(0, -128, 500, -500, 127);
+    check(pax(0, 0) == -127 && pax(0, 1) == 127 && pax(1, 0) == -127 && pax(1, 1) == 127,
+          "(b) -128, 500 and -500 clamp to -127, 127 and -127 (" + num(pax(0, 0)) + "," + num(pax(0, 1)) + "," + num(pax(1, 0)) + ")");
+    // (c) out-of-range stick and axis numbers read 0
+    ec_tick_ex(0, 9, 9, 9, 9);
+    check(pax(2, 0) == 0 && pax(2, 1) == 0 && pax(0, 2) == 0 && pax(1, 2) == 0 && pax(2, 2) == 0, "(c) stick(2, a) and stick(n, 2) are 0");
+    {
+        cold_start_defaults();
+        const std::string src =
+            "global r: i64[3] = [7, 7, 7];\n@on_tick\nfn tick() { r[0] = stick(0 - 1, 0); r[1] = stick(0, 0 - 1); r[2] = stick(100, 100); }\n";
+        check(load(src, 1) == 0, "(c) negative-index probe loads");
+        ec_tick_ex(0, 50, 50, 50, 50);
+        check(ga("r", 0) == 0 && ga("r", 1) == 0 && ga("r", 2) == 0, "(c) stick(-1, 0), stick(0, -1) and stick(100, 100) are 0");
+    }
+    // (d) buttons 8..13 held and pressed, per bit, the same edges as sec_input's A sequence (16, 16, 0, 16)
+    for (int bit = 8; bit <= 13; ++bit) {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        const int v = 1 << bit;
+        const int seq[4] = {v, v, 0, v};
+        const int64_t want_press[4] = {v, 0, 0, v}, want_held[4] = {v, v, 0, v};
+        bool ok = true;
+        for (int t = 0; t < 4; ++t) {
+            ec_tick_ex(seq[t], 0, 0, 0, 0);
+            ok = ok && gi("g_press") == want_press[t] && gi("g_held") == want_held[t];
+        }
+        check(ok, "(d) bit " + num(bit) + " btn and btnp edges (16, 16, 0, 16 pattern)");
+    }
+    // (e) bits 14 and up are not latched
+    cold_start_defaults();
+    load(fixture("stick_probe.ember"), 1);
+    ec_tick_ex(0x4000 | 0x8000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bit 14 and 15 give btn false (held " + num(gi("g_held")) + ")");
+    // (f) ec_tick latches buttons & 0xFF and zeroes the axes
+    ec_tick_ex(0, 60, 60, 60, 60);
+    check(pax(0, 0) == 60, "(f) axes set by ec_tick_ex");
+    ec_tick(0x100 | 16);
+    check(gi("g_held") == 16 && pax(0, 0) == 0 && pax(0, 1) == 0 && pax(1, 0) == 0 && pax(1, 1) == 0,
+          "(f) ec_tick latches buttons & 0xFF and zeroes the axes (held " + num(gi("g_held")) + ")");
+    // (g) cold start zeroes the axes, a hot swap keeps them
+    ec_tick_ex(0, 11, 22, 33, 44);
+    {
+        const int8_t* ax = ember::console::device().axes;
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) the device holds the latched axes");
+        check(load(fixture("stick_probe.ember"), 0) == 1, "(g) the same source hot swaps (PRESERVED)");
+        check(ax[0] == 11 && ax[1] == 22 && ax[2] == 33 && ax[3] == 44, "(g) a hot swap keeps the axes");
+        check(ec_reset() == 0, "(g) ec_reset");
+        check(ax[0] == 0 && ax[1] == 0 && ax[2] == 0 && ax[3] == 0, "(g) a cold start zeroes the axes");
+    }
+    // (h) validate_native_shapes and the exact native list (with "stick") are pinned in section 1
+    // (i) determinism: one 60-tick axis script gives the same frame on two runs (and the pinned FNV on both backends)
+    {
+        uint32_t f[2] = {0, 0};
+        for (int run = 0; run < 2; ++run) {
+            cold_start_defaults();
+            load(fixture("stick_probe.ember"), 1);
+            for (int t = 0; t < 60; ++t) ec_tick_ex((t * 37) & 0x3FFF, (t * 7) % 255 - 127, (t * 13) % 255 - 127, 127 - t * 3, t * 4 - 120);
+            f[run] = fnv_fb();
+        }
+        check(f[0] == f[1], "(i) the same 60-tick axis script gives the same frame twice");
+        check(f[0] == 0x1ab4e0feu, "(i) the 60-tick axis script frame FNV is the pinned value (got " + hx(f[0]) + ")");
+    }
+    // (j) input never touches saves
+    {
+        cold_start_defaults();
+        load(fixture("stick_probe.ember"), 1);
+        (void)ec_saves_dirty();
+        int32_t before[ember::console::kSaveSlots];
+        std::memcpy(before, ec_saves(), sizeof before);
+        for (int t = 0; t < 60; ++t) ec_tick_ex(0x3FFF & (t * 977), 127 - t * 4, t * 4 - 127, -127 + t, 127 - t);
+        check(ec_saves_dirty() == 0 && std::memcmp(before, ec_saves(), sizeof before) == 0, "(j) full-range input leaves the saves untouched and clean");
+    }
+}
+
+// ------------------------------------------------------------------ per-game palettes (plan_CART_PALETTES 1, 8.2)
+// Expected values come from console/tests/palette_vectors.json, written by tools/palette_vectors.py (an independent
+// pure-Python reading of the rules), so the core is not checked against itself.
+static jl::Value g_palvec;
+static bool pal_vectors() {
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        std::string text;
+        if (!read_file(g_repo + "/console/tests/palette_vectors.json", &text) || !jl::parse(text, g_palvec)) g_palvec = jl::Value();
+    }
+    return g_palvec.kind == jl::Value::Obj;
+}
+static std::string pal_hex(const uint8_t* rgba) {
+    std::string s;
+    char b[8];
+    for (int i = 0; i < 16; ++i) { std::snprintf(b, sizeof b, "%02x%02x%02x", rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]); s += b; }
+    return s;
+}
+static std::string pal_log() { return std::string(ec_log_ptr(), size_t(ec_log_len())); }
+static bool pal_alpha_ok() {
+    const uint8_t* p = ec_palette_rgba();
+    for (int i = 0; i < 16; ++i) if (p[i * 4 + 3] != 255) return false;
+    return true;
+}
+static std::vector<int> pal_ints(const jl::Value& a) {
+    std::vector<int> v;
+    for (size_t i = 0; i < a.size(); ++i) v.push_back(a.at(i).i());
+    return v;
+}
+// the shown glow (16 values then 16 warmth) as the vectors list them
+static bool pal_glow_is(const std::vector<int>& glow, const std::vector<int>& warm) {
+    const uint8_t* g = ec_palette_glow();
+    for (int i = 0; i < 16; ++i) if (g[i] != glow[size_t(i)] || g[16 + i] != warm[size_t(i)]) return false;
+    return true;
+}
+static bool pal_is_console_now() { return dbg::palette_is_console(); }
+// 600 ticks of varied input, then: are the colours and the glow still the console's?
+static bool pal_stays_console(const std::string& src, int ticks) {
+    cold_start_defaults();
+    if (load(src, 1) < 0) return false;
+    uint32_t x = 0x9e3779b9u;
+    for (int t = 0; t < ticks; ++t) {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        if (ec_tick_ex(int((x >> 3) & 0x3FFF) & ((t & 7) < 3 ? 0x3FFF : 0), int(x & 255) - 127, int((x >> 8) & 255) - 127, 0, 0) == 1) break;
+        if (!pal_is_console_now()) return false;
+    }
+    return pal_is_console_now();
+}
+// a cart whose entry makes one palette-family call with `text` and leaves the result in r
+static std::string pal_entry_cart(const char* call, const std::string& text) {
+    return std::string("global r: i64 = 7;\n@entry fn boot() -> i64 { r = ") + call + "(r\"\"\"" + text + "\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
+}
+
+// The launcher decodes an icon to the nearest console colour (console_catalog.cpp), whatever palette a game shows: the publish
+// page's preview does the same in JS. console/tests/icon_quant_vectors.json lists colour -> index; the real decoder must agree.
+static void icon_quant_vectors() {
+    std::string text;
+    jl::Value v;
+    check(read_file(g_repo + "/console/tests/icon_quant_vectors.json", &text) && jl::parse(text, v), "icon_quant_vectors.json loads");
+    if (v.kind != jl::Value::Obj) return;
+    const jl::Value& cols = v.at("colours");
+    const int n = int(cols.size());
+    // one 24-bit bottom-up BMP, 48 wide (the decoder's limit), the colours in reading order
+    const int W = 48, H = (n + W - 1) / W, row = W * 3;
+    std::vector<uint8_t> bmp(size_t(54 + row * H), 0);
+    auto put32 = [&](size_t at, uint32_t x) { for (int k = 0; k < 4; ++k) bmp[at + size_t(k)] = uint8_t(x >> (8 * k)); };
+    bmp[0] = 'B'; bmp[1] = 'M';
+    put32(2, uint32_t(bmp.size())); put32(10, 54); put32(14, 40); put32(18, uint32_t(W)); put32(22, uint32_t(H));
+    bmp[26] = 1; bmp[28] = 24;
+    for (int i = 0; i < n; ++i) {
+        const size_t at = size_t(54 + (H - 1 - i / W) * row + (i % W) * 3);
+        bmp[at + 0] = uint8_t(cols.at(size_t(i)).at(size_t(2)).i());
+        bmp[at + 1] = uint8_t(cols.at(size_t(i)).at(size_t(1)).i());
+        bmp[at + 2] = uint8_t(cols.at(size_t(i)).at(size_t(0)).i());
+    }
+    ember::console::DecodedIcon icon;
+    const bool ok = ember::console::decode_bmp_to_palette(bmp.data(), bmp.size(), icon, 48);
+    check(ok && icon.w == W && icon.h == H, "icon quantisation vectors: the decoder reads the " + std::to_string(n) + "-colour strip");
+    if (!ok || icon.w != W) return;
+    int bad = 0;
+    for (int i = 0; i < n; ++i) if (int(icon.px[size_t(i)]) != cols.at(size_t(i)).at(size_t(3)).i()) ++bad;
+    check(bad == 0, "icon quantisation vectors: the real decoder gives the listed console colour for every one (" + std::to_string(bad) + " differ)");
+}
+
+static void sec_palette() {
+    section(48, "per-game palettes");
+    icon_quant_vectors();
+    check(pal_vectors(), "palette_vectors.json loads");
+    if (!pal_vectors()) return;
+    const jl::Value& con = g_palvec.at("console");
+    const std::vector<int> con_glow = pal_ints(con.at("glow")), con_warm = pal_ints(con.at("warm"));
+
+    // ---- the console palette at the start, and its glow marks ----
+    cold_start_defaults();
+    check(load(fixture("palette_probe.ember"), 1) == 0, "palette_probe loads");
+    {
+        std::string want;
+        for (size_t i = 0; i < 16; ++i) want += con.at("rgb").at(i).s;
+        check(pal_hex(ec_palette_rgba()) == want && pal_alpha_ok(), "(a) a fresh cart shows the console palette (ec_palette_rgba)");
+        check(pal_glow_is(con_glow, con_warm), "(a) its glow is *1..*6 on slots 9..14 and warmth on R >= G >= B (ec_palette_glow)");
+        check(ec_palette_glow() != nullptr && ec_palette_glow() == ec_palette_glow() && static_cast<const void*>(ec_palette_glow()) != static_cast<const void*>(ec_palette_rgba()),
+              "(a) ec_palette_glow is a stable pointer apart from ec_palette_rgba");
+        check(ember::console::kPaletteRGBA[0] == 0x0b && std::memcmp(ember::console::kPaletteGlow, ec_palette_glow(), 32) == 0, "(a) the console tables are untouched");
+    }
+
+    // ---- palette(): every text in the vectors, with the exact log line, all or nothing ----
+    {
+        const jl::Value& cases = g_palvec.at("parse");
+        int ok_n = 0, bad_n = 0;
+        bool all_ok = true;
+        for (size_t k = 0; k < cases.size(); ++k) {
+            const jl::Value& c = cases.at(k);
+            const std::string name = "(b) palette() " + c.at("name").s;
+            cold_start_defaults();
+            ec_log_clear();
+            check(load(pal_entry_cart("palette", c.at("text").s), 1) == 0, name + ": loads");
+            const bool want_ok = c.at("ok").i() == 1;
+            check(gi("r") == (want_ok ? 1 : 0), name + ": returns " + (want_ok ? "1" : "0") + " (got " + num(gi("r")) + ")");
+            const std::string want_log = c.at("log").s.empty() ? "" : c.at("log").s + "\n";
+            const bool log_ok = pal_log() == want_log;
+            check(log_ok, name + ": log is '" + want_log + "' (got '" + pal_log() + "')");
+            if (want_ok) {
+                ++ok_n;
+                check(pal_hex(ec_palette_rgba()) == c.at("rgb").s && pal_alpha_ok() && pal_glow_is(pal_ints(c.at("glow")), pal_ints(c.at("warm"))),
+                      name + ": the 16 colours, glow and warmth are as the vectors say");
+            } else {
+                ++bad_n;
+                // all or nothing: all 64 colour bytes and the 32 glow bytes are as before (the console palette at a cold start)
+                check(pal_is_console_now(), name + ": a bad text leaves the 64 bytes and the glow as they were");
+            }
+            all_ok = all_ok && log_ok;
+        }
+        check(ok_n >= 10 && bad_n >= 25, "(b) the vectors hold enough good (" + num(ok_n) + ") and bad (" + num(bad_n) + ") texts");
+        // a bad text after a good one keeps the good one
+        cold_start_defaults();
+        ec_log_clear();
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        const std::string two = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); r = palette(r\"\"\"nonsense\"\"\"); return 1; }\n@on_tick fn tick() { }\n";
+        check(load(two, 1) == 0 && gi("r") == 0, "(b) a bad text after a good one returns 0");
+        const std::string kept = pal_hex(ec_palette_rgba());
+        check(kept != pal_hex(ember::console::kPaletteRGBA) && kept.substr(0, 6) == "0b0e14" && kept.substr(24, 6) == "34503a",
+              "(b) ... and the good colours stay on screen (CAIRNLIGHT slot 4 is MOSS)");
+        check(pal_log() == "palette: colour 0 'nonsense': want 6 hex digits\n", "(b) ... with its one log line");
+    }
+
+    // ---- the base, palette_fade(): exact at 0 and 256, clamped, no drift ----
+    {
+        const jl::Value& fades = g_palvec.at("fade");
+        for (size_t f = 0; f < fades.size(); ++f) {
+            const jl::Value& fe = fades.at(f);
+            const std::string base = fe.at("base").s, target = fe.at("target").s;
+            const std::string nm = "(c) fade " + fe.at("base_name").s + " -> " + fe.at("target_name").s;
+            const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); return 1; }\n"
+                                    "@on_tick fn tick() { r = palette_fade(r\"\"\"" + target + "\"\"\", load(0)); }\n";
+            cold_start_defaults();
+            check(load(src, 1) == 0, nm + ": loads");
+            bool exact = true;
+            for (size_t k = 0; k < fe.at("cases").size(); ++k) {
+                const jl::Value& c = fe.at("cases").at(k);
+                ec_saves()[0] = c.at("t").i();
+                ec_tick(0);
+                const bool ok = gi("r") == 1 && pal_hex(ec_palette_rgba()) == c.at("rgb").s && pal_alpha_ok() &&
+                                pal_glow_is(pal_ints(c.at("glow")), pal_ints(c.at("warm")));
+                if (!ok) check(false, nm + ": t=" + num(c.at("t").i()) + " differs from the vectors");
+                exact = exact && ok;
+            }
+            check(exact, nm + ": all " + num(int64_t(fe.at("cases").size())) + " values of t match the vectors (0, 256 and the clamps among them)");
+        }
+        // no drift: 1,000 calls at a middle t leave exactly what one call gives; t = 0 then returns to the base byte for byte
+        const std::string base = fades.at(0).at("base").s, target = fades.at(0).at("target").s;
+        const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); return 1; }\n"
+                                "@on_tick fn tick() { r = palette_fade(r\"\"\"" + target + "\"\"\", load(0)); }\n";
+        cold_start_defaults();
+        load(src, 1);
+        ec_saves()[0] = 77;
+        ec_tick(0);
+        const std::string once = pal_hex(ec_palette_rgba());
+        const std::string once_glow(reinterpret_cast<const char*>(ec_palette_glow()), 32);
+        for (int i = 0; i < 1000; ++i) { ec_saves()[0] = (i & 1) ? 77 : 200; ec_tick(0); }
+        ec_saves()[0] = 77;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) == once && std::string(reinterpret_cast<const char*>(ec_palette_glow()), 32) == once_glow,
+              "(c) after 1,000 calls (alternating t) a fade to t = 77 is what the first call gave (the base does not move)");
+        ec_saves()[0] = 0;
+        ec_tick(0);
+        std::string base_hex;
+        for (size_t i = 0; i < 16; ++i) base_hex += con.at("rgb").at(i).s;
+        check(pal_hex(ec_palette_rgba()) == base_hex && pal_glow_is(con_glow, con_warm), "(c) t = 0 is the base byte for byte");
+        // a failed fade changes nothing
+        ec_saves()[0] = 100;
+        ec_tick(0);
+        const std::string before = pal_hex(ec_palette_rgba());
+        const std::string bad = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + base + "\"\"\"); palette_fade(r\"\"\"" + target + "\"\"\", 100); r = palette_fade(r\"\"\"1 2 3\"\"\", 256); return 1; }\n@on_tick fn tick() { }\n";
+        ec_log_clear();
+        load(bad, 1);
+        check(gi("r") == 0 && pal_hex(ec_palette_rgba()) == before && pal_log() == "palette_fade: colour 0 '1': want 6 hex digits\n",
+              "(c) a bad fade text returns 0, changes nothing and logs once, with its own name");
+    }
+
+    // ---- palette_set(): one slot, until the next palette() or palette_fade() ----
+    {
+        const std::string src = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\"); return 1; }\n"
+                                "@on_tick fn tick() { palette_set(load(0), load(1)); }\n";
+        cold_start_defaults();
+        load(src, 1);
+        const std::string before = pal_hex(ec_palette_rgba());
+        const std::string glow_before(reinterpret_cast<const char*>(ec_palette_glow()), 16);
+        ec_saves()[0] = 12;           // AMBER, marked *5
+        ec_saves()[1] = 0x1a2b3c;
+        ec_tick(0);
+        const uint8_t* p = ec_palette_rgba();
+        check(p[48] == 0x1a && p[49] == 0x2b && p[50] == 0x3c && p[51] == 255, "(d) palette_set(12, 0x1a2b3c) shows 1a2b3c in slot 12");
+        std::string after = pal_hex(p);
+        check(before.substr(0, 72) == after.substr(0, 72) && before.substr(78) == after.substr(78), "(d) ... and moves no other slot");
+        check(std::string(reinterpret_cast<const char*>(ec_palette_glow()), 16) == glow_before, "(d) ... and keeps the slot's glow mark (*5 stays)");
+        check(ec_palette_glow()[16 + 12] == 0, "(d) ... while its warmth follows the new colour (1a2b3c has R < G: 0)");
+        ec_saves()[0] = 12 + 16 * 5;     // & 15
+        ec_saves()[1] = 0xff7000 | 0x1000000;   // the top byte is ignored
+        ec_tick(0);
+        check(p[48] == 0xff && p[49] == 0x70 && p[50] == 0x00 && ec_palette_glow()[16 + 12] == 255, "(d) the slot is i & 15 and rgb is 0xRRGGBB (a warm colour makes the slot warm)");
+        ec_saves()[0] = -4;   // -4 & 15 = 12
+        ec_saves()[1] = 0xabcdef;
+        ec_tick(0);
+        check(p[48] == 0xab && p[49] == 0xcd && p[50] == 0xef, "(d) a negative slot wraps like the other natives");
+        // palette_set then the cart's next palette() or palette_fade goes back to the base
+        const std::string src2 = "global r: i64 = 7;\n@entry fn boot() -> i64 { palette(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\"); return 1; }\n"
+                                 "@on_tick fn tick() { if (load(2) == 1) { palette_set(3, 0x123456); } if (load(2) == 2) { palette_fade(r\"\"\"" + g_palvec.at("ui").at(0).at("text").s + "\"\"\", 0); } }\n";
+        cold_start_defaults();
+        load(src2, 1);
+        const std::string base_now = pal_hex(ec_palette_rgba());
+        ec_saves()[2] = 1;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) != base_now, "(d) palette_set changed the shown colour");
+        ec_saves()[2] = 2;
+        ec_tick(0);
+        check(pal_hex(ec_palette_rgba()) == base_now, "(d) palette_fade(base, 0) puts the base back exactly (the pulse is over)");
+    }
+
+    // ---- reset, launch, return, hot swap, trap, compile error, saves (1.4) ----
+    {
+        const std::string probe = fixture("palette_probe.ember");
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        const std::string setter = "global g: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { g += 1; if (g == 3) { palette(r\"\"\"" + cairn + "\"\"\"); } }\n";
+        cold_start_defaults();
+        load(setter, 1);
+        for (int i = 0; i < 5; ++i) ec_tick(0);
+        check(!pal_is_console_now(), "(e) the cart's own colours are on screen after its palette() call");
+        check(ec_reset() == 0 && pal_is_console_now(), "(e) Reset: the console palette comes back before @entry runs (no frame in between)");
+        for (int i = 0; i < 5; ++i) ec_tick(0);
+        check(!pal_is_console_now(), "(e) ... and the cart sets its own again");
+        check(load(fixture("device_probe.ember"), 1) >= 0 && pal_is_console_now(), "(e) a cold load of another cart (launch, cart switch, return to the launcher) starts in the console palette");
+        // the cold load path also covers a recovery after a crash (it is the same load with flag 1)
+        // hot swap: kept, then @on_reload
+        const std::string entry_pal = "global n: i64 = 0;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); return 1; }\n@on_reload fn reloaded() { n += 1; }\n@on_tick fn tick() { }\n";
+        cold_start_defaults();
+        load(entry_pal, 1);
+        const std::string mine = pal_hex(ec_palette_rgba());
+        check(load(entry_pal + "// edited\n", 0) == 1 && pal_hex(ec_palette_rgba()) == mine && gi("n") == 1,
+              "(e) a hot swap keeps the colours, then @on_reload runs");
+        std::string no_call = entry_pal;
+        const size_t at = no_call.find("palette(");
+        no_call.replace(at, 8, "plette(");
+        no_call = "fn plette(s: u8[]) -> i64 { return 1; }\n" + no_call;
+        check(load(no_call, 0) == 1 && pal_is_console_now(), "(e) a hot swap to a source that no longer calls palette( brings the console palette back");
+        // compile error: unchanged
+        cold_start_defaults();
+        load(entry_pal, 1);
+        check(load("this is not a cart", 0) == -1 && pal_hex(ec_palette_rgba()) == mine, "(e) a compile error changes nothing, the old program keeps running");
+        // trap: frozen with the picture
+        const std::string trapper = "global g: i64 = 0;\n@entry fn boot() -> i64 { palette(r\"\"\"" + cairn + "\"\"\"); return 1; }\n@on_tick fn tick() { g += 1; if (g == 3) { let z: i64 = 0; g = 10 / z; } }\n";
+        cold_start_defaults();
+        load(trapper, 1);
+        int trc = 0;
+        for (int i = 0; i < 6 && trc == 0; ++i) trc = ec_tick(0);
+        check(trc == 1 && ec_stat(4) == 1 && pal_hex(ec_palette_rgba()) == mine, "(e) a trap leaves the colours as they were (frozen with the picture)");
+        // saves are never touched by the palette natives
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        (void)ec_saves_dirty();
+        int32_t sv[ember::console::kSaveSlots];
+        std::memcpy(sv, ec_saves(), sizeof sv);
+        for (int i = 0; i < 480; ++i) ec_tick(0);
+        check(ec_saves_dirty() == 0 && std::memcmp(sv, ec_saves(), sizeof sv) == 0, "(e) the palette natives never touch the saves");
+        (void)probe;
+    }
+
+    // ---- the test cart: sets, fades and resets ----
+    {
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        auto step = [&](int to) { while (gi("g_t") < to) ec_tick(0); };
+        step(59);
+        check(pal_is_console_now() && gi("g_step") == 0, "(f) palette_probe: console palette until tick 59");
+        step(60);
+        const std::string cairn = g_palvec.at("ui").at(0).at("text").s;
+        check(!pal_is_console_now() && gi("g_ok") == 1 && ec_palette_rgba()[4 * 4] == 0x34 && ec_palette_glow()[12] == 80, "(f) tick 60: CAIRNLIGHT (MOSS in slot 4, AMBER glow *5 = 80)");
+        step(120);
+        check(gi("g_step") == 2 && ec_palette_rgba()[0] == 0x0b, "(f) tick 120: fade t = 0 is still the base");
+        step(248);   // t = 128: half way between CAIRNLIGHT and HEATHLAND
+        check(ec_palette_rgba()[0] == ((0x0b * 128 + 0x18 * 128 + 128) >> 8) && ec_palette_rgba()[4 * 4 + 1] == ((0x50 * 128 + 0x3f * 128 + 128) >> 8), "(f) tick 248: the mix at t = 128");
+        step(376);
+        check(pal_hex(ec_palette_rgba()).substr(0, 6) == "18112b" && ec_palette_glow()[11] == 64, "(f) tick 376: t = 256 is HEATHLAND (slot 11 marked *4)");
+        step(400);
+        check(ec_palette_rgba()[60] == 0xff && ec_palette_rgba()[61] == 0x4f && ec_palette_rgba()[62] == 0xd8, "(f) tick 400: palette_set(15, 0xff4fd8)");
+        step(440);
+        check(gi("g_ok") == 1 && pal_is_console_now(), "(f) tick 440: palette(\"default\") is the console palette again");
+        // a source with and without the calls: the same frame, tick by tick (the colours never reach the framebuffer)
+        std::string plain = fixture("palette_probe.ember");
+        for (const char* needle : {"g_ok = cairnlight();", "g_ok = dusk(g_t - 120);", "palette_set(15, 0xff4fd8);", "g_ok = palette(\"default\");"}) {
+            const size_t at = plain.find(needle);
+            if (at != std::string::npos) plain.replace(at, std::strlen(needle), "g_ok = 1;");
+        }
+        check(plain.find("palette_set(15, 0xff4fd8);") == std::string::npos && plain.find("dusk(g_t - 120);") == std::string::npos && plain.find("cairnlight();") == std::string::npos, "(f) the plain variant has no palette call left in its tick");
+        // (the cairnlight()/dusk() helpers stay defined but are never called)
+        uint32_t a[500], b[500];
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        for (int t = 0; t < 500; ++t) { ec_tick(0); a[t] = fnv_fb(); }
+        cold_start_defaults();
+        load(plain, 1);
+        for (int t = 0; t < 500; ++t) { ec_tick(0); b[t] = fnv_fb(); }
+        int diff = 0;
+        for (int t = 0; t < 500; ++t) diff += a[t] != b[t];
+        check(diff == 0 && pal_is_console_now(), "(f) one cart with and without palette() calls gives equal frames on all 500 ticks (the framebuffer holds slots)");
+        // palette() does not write the palette map, and pal() does not touch the 16 colours
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        for (int t = 0; t < 130; ++t) ec_tick(0);
+        bool ident = true;
+        for (int i = 0; i < 16; ++i) ident = ident && ember::console::device().palmap[i] == i;
+        check(ident, "(f) palette() and palette_fade() leave the pal() map as the identity");
+        const std::string pm = "@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { pal(1, 9); pal(7, 14); }\n";
+        load(pm, 1);
+        ec_tick(0);
+        check(pal_is_console_now() && ember::console::device().palmap[1] == 9, "(f) pal(a, b) does not touch the 16 colours");
+        // the checker has teeth: the probe is not the console palette partway through
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        check(!pal_stays_console(fixture("palette_probe.ember"), 100), "(f) control: pal_stays_console fails for a cart that calls palette()");
+    }
+
+    // ---- palette_ui ----
+    {
+        // identity on the console palette
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);
+        bool ident = true;
+        for (int s = 0; s < 16; ++s) ident = ident && dbg::palette_ui(s) == s;
+        check(ident && dbg::palette_ui(16) == 0 && dbg::palette_ui(-1) == 15, "(g) palette_ui is the identity on the console palette (slots wrap & 15)");
+        const jl::Value& uis = g_palvec.at("ui");
+        ember::console::Device& dev = ember::console::device();
+        bool all_ok = true;
+        for (size_t k = 0; k < uis.size(); ++k) {
+            // set the shown colours directly (the vectors' palettes) and ask
+            const std::string t = uis.at(k).at("text").s;
+            cold_start_defaults();
+            load(pal_entry_cart("palette", t), 1);
+            bool ok = true;
+            for (int s = 0; s < 16; ++s) ok = ok && dbg::palette_ui(s) == uis.at(k).at("map").at(size_t(s)).i();
+            if (!ok) check(false, "(g) palette_ui map of " + uis.at(k).at("name").s + " differs from the vectors");
+            all_ok = all_ok && ok;
+        }
+        check(all_ok, "(g) palette_ui matches the vectors for the 6 named palettes and 40 random ones");
+        // through a cart, both backends: the native's shim returns the same
+        {
+            cold_start_defaults();
+            const std::string src = "global r: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\n@entry fn boot() -> i64 { palette(r\"\"\"" + uis.at(0).at("text").s +
+                                    "\"\"\"); return 1; }\n@on_tick fn tick() { let mut i: i64 = 0; while (i < 16) { r[i] = palette_ui(i); i += 1; } }\n";
+            load(src, 1);
+            ec_tick(0);
+            bool ok = true;
+            for (int s = 0; s < 16; ++s) ok = ok && ga("r", s) == uis.at(0).at("map").at(size_t(s)).i();
+            check(ok, "(g) palette_ui called from a cart (CAIRNLIGHT) gives the same 16 slots");
+        }
+        // the property: 10,000 random palettes that have a light and a dark colour (7:1) keep every overlay colour readable
+        uint32_t x = 0xC0FFEE11u;
+        auto rnd = [&]() { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; };
+        auto lum = [](const uint8_t* c) { return 2126LL * c[0] * c[0] + 7152LL * c[1] * c[1] + 722LL * c[2] * c[2]; };
+        const long long K = 500LL * 255 * 255;
+        auto ratio_ge = [&](const uint8_t* a, const uint8_t* b, long long n) {
+            const long long ya = lum(a), yb = lum(b);
+            return std::max(ya, yb) + K >= n * (std::min(ya, yb) + K);
+        };
+        int tested = 0, worst_fail = 0;
+        for (int iter = 0; iter < 30000 && tested < 10000; ++iter) {
+            for (int i = 0; i < 16; ++i) { dev.pal_rgba[i * 4] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 1] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 2] = uint8_t(rnd()); dev.pal_rgba[i * 4 + 3] = 255; }
+            int lo = 0, hi = 0;
+            for (int i = 0; i < 16; ++i) { if (lum(dev.pal_rgba + i * 4) < lum(dev.pal_rgba + lo * 4)) lo = i; if (lum(dev.pal_rgba + i * 4) > lum(dev.pal_rgba + hi * 4)) hi = i; }
+            if (!ratio_ge(dev.pal_rgba + lo * 4, dev.pal_rgba + hi * 4, 7)) continue;
+            ++tested;
+            const int m0 = dbg::palette_ui(0), m1 = dbg::palette_ui(1), m2 = dbg::palette_ui(2);
+            bool ok = m0 == lo && ratio_ge(dev.pal_rgba + m1 * 4, dev.pal_rgba + hi * 4, 7) && ratio_ge(dev.pal_rgba + m2 * 4, dev.pal_rgba + hi * 4, 7);
+            for (int s = 3; s < 16 && ok; ++s) {
+                const int m = dbg::palette_ui(s);
+                ok = ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m0 * 4, 5) && ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m1 * 4, 5) && ratio_ge(dev.pal_rgba + m * 4, dev.pal_rgba + m2 * 4, 5);
+            }
+            worst_fail += ok ? 0 : 1;
+        }
+        check(tested == 10000 && worst_fail == 0, "(g) 10,000 random palettes with a 7:1 pair: slot 0 darkest, slots 1 and 2 at 7:1 with the lightest, every other slot at 5:1 on all three (" + num(worst_fail) + " failures)");
+        cold_start_defaults();
+        load(fixture("palette_probe.ember"), 1);   // restore the device
+    }
+
+    // ---- the name rule (1.5) ----
+    {
+        // the list of natives a cart's own function replaces is exactly the five added after runtime 1.2.0
+        const auto ov = dbg::overridable_native_names();
+        check(std::set<std::string>(ov.begin(), ov.end()) == std::set<std::string>({"stick", "palette", "palette_fade", "palette_set", "palette_ui"}),
+              "(h) the overridable natives are exactly stick and the four palette natives");
+        // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
+        // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
+        check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
+        cold_start_defaults();
+        check(load(fixture("palette_clash.ember"), 1) >= 0, "(h) a cart with its own palette, palette_fade, palette_set, palette_ui and stick compiles");
+        ec_tick(0);
+        check(ga("r", 0) == 105 && ga("r", 1) == 10203 && ga("r", 2) == -3 && ga("r", 3) == 43 && ga("r", 5) == 16,
+              "(h) ... and its own functions are the ones called (" + num(ga("r", 0)) + "," + num(ga("r", 1)) + "," + num(ga("r", 2)) + "," + num(ga("r", 3)) + "," + num(ga("r", 5)) + ")");
+        check(pal_is_console_now(), "(h) ... and the console palette is untouched");
+        // control: without the rule the same cart does not compile (seen on the starting commit for fn light)
+        dbg::set_name_rule(false);
+        const int rc = load_raw(fixture("palette_clash.ember"), 1);
+        dbg::set_name_rule(true);
+        check(rc == -1, "(h) control: with the rule off the clashing cart fails to compile");
+        // a native that was already in runtime 1.2.0 is NOT replaced: the cart still fails to compile, as before
+        check(load_raw("fn light(a: i64, b: i64) { }\n@on_tick fn tick() { light(1, 2); }\n", 1) == -1, "(h) a function named like a released native (light) still fails to compile, as on the starting commit");
+        // a function inside a namespace is not the bare name: the native stays, and both are callable
+        {
+            const std::string ns_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 77; }\n fn palette(a: i64) -> i64 { return 5; }\n}\n"
+                "global g: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::stick(0, 0) * 1000 + Foo::palette(1) + stick(0, 0) + palette(\"default\"); }\n";
+            cold_start_defaults();
+            check(load_raw(ns_src, 1) >= 0, "(h) namespaced Foo::stick and Foo::palette next to the native stick and palette compile");
+            ec_tick(0);
+            check(gi("g") == 77006, "(h) ... and Foo::stick, Foo::palette and the natives are all called (g = " + num(gi("g")) + ")");
+            cold_start_defaults();
+            // a bare call made inside the namespace means the namespace's own function, as before these natives existed; the same bare
+            // call outside it is the native
+            const std::string in_src =
+                "namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 7; }\n fn palette(a: i64) -> i64 { return 50; }\n"
+                " fn palette_fade(a: i64) -> i64 { return 300; }\n fn palette_set(a: i64) -> i64 { return 2000; }\n fn palette_ui(a: i64, b: i64, c: i64) -> i64 { return 10000; }\n"
+                " fn use() -> i64 { return stick(0, 0) + palette(1) + palette_fade(1) + palette_set(1) + palette_ui(1, 2, 3); }\n"
+                "}\n"
+                "global g: i64 = 0;\nglobal o: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n"
+                "@on_tick fn tick() { g = Foo::use(); o = stick(0, 0) * 100 + palette_ui(5) * 10 + palette(\"default\"); }\n";
+            check(load_raw(in_src, 1) >= 0, "(h) bare calls inside a namespace that defines all five names compile");
+            ec_tick(0);
+            check(gi("g") == 12357, "(h) ... and reach the namespace's own functions (g = " + num(gi("g")) + ")");
+            check(gi("o") == 51, "(h) ... while the same names outside it are the natives (o = " + num(gi("o")) + ")");
+            cold_start_defaults();
+        }
+        // identifiers of other kinds are untouched
+        cold_start_defaults();
+        check(load(fixture("palette_idents.ember"), 1) == 0, "(h) globals, parameters, locals and struct fields named stick, palette, palette_set, palette_ui and light compile");
+        ec_tick(0);
+        ec_tick(0);
+        check(fnv_fb() == 0x56bb83dau, "(h) ... and draw what the starting commit drew (56bb83da, got " + hx(fnv_fb()) + ")");
+        // no cart is affected unless it defines one of the five: every embedded cart's functions miss all five names
+        bool clash = false;
+        for (int i = 0; i < ec_cart_count(); ++i) {
+            const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+            for (const char* n : {"fn stick(", "fn palette(", "fn palette_fade(", "fn palette_set(", "fn palette_ui("})
+                clash = clash || s.find(n) != std::string::npos;
+        }
+        check(!clash, "(h) no embedded cart defines a function with one of the five names");
+    }
+
+    // ---- every shipped cart keeps the console palette and its glow (6) ----
+    {
+        int n = 0;
+        bool all = true;
+        for (int i = 0; i < ec_cart_count(); ++i) {
+            const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+            const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+            const bool ok = pal_stays_console(s, 600);
+            if (!ok) check(false, "(i) cart " + name + " left the console palette");
+            all = all && ok;
+            ++n;
+        }
+        for (const char* m : {"ember_spark", "glacier_slide", "star_hopper"}) {
+            std::string s;
+            if (!read_file(g_repo + "/market/carts/" + m + "/cart.ember", &s)) { check(false, std::string("(i) cannot read market cart ") + m); continue; }
+            const bool ok = pal_stays_console(s, 600);
+            if (!ok) check(false, std::string("(i) market cart ") + m + " left the console palette");
+            all = all && ok;
+            check(s.find("palette(") == std::string::npos && s.find("palette_fade(") == std::string::npos && s.find("palette_set(") == std::string::npos &&
+                      s.find("fn palette") == std::string::npos && s.find("fn stick") == std::string::npos,
+                  std::string("(i) market cart ") + m + " calls and defines none of the palette natives or stick");
+            ++n;
+        }
+        check(all && n == ec_cart_count() + 3, "(i) all " + num(n) + " shipped carts (embedded and Market) show the console palette and glow for 600 ticks of varied input");
+    }
+    cold_start_defaults();
+}
 
 static std::vector<int64_t> save_words() {
     const size_t n_slots = size_t(ember::console::kSaveSlots);
@@ -5377,6 +5967,178 @@ static MuTape mu_run(const std::string& src, int n, const std::function<void(int
     return tp;
 }
 
+// plan_MUSIC_SLIDE T1: every embedded cart's audio record stream is pinned. 1800 ticks of a scripted mask (START at 30,
+// then the presses music_kit_test's shipped_carts uses); FNV-1a of the music records and of the cart records
+// separately ("t,field0,f0,f1,ms,vol\n" lines, as console_run --audio summarises them). The pins were taken on master's
+// code before any slide change, so a flagless record must stay byte-identical. Only a deliberate music change moves a
+// pin (cinder_run, in S8). `--write-music-pins` rewrites the file.
+static bool g_write_music_pins = false;
+static bool g_music_only = false;
+static bool g_palette_only = false;   // --palette-only: sections 1 (native lists) and 48 (per-game palettes)
+using ember::console::kAudioFlagMask;
+using ember::console::kAudioGlideShift;
+using ember::console::kAudioHold;
+using ember::console::kAudioSlide;   // --music-only: the music sections alone (a quick loop while editing the sequencer)
+static void sec_music_streams(const std::vector<std::string>& names) {
+    section(47, "music record streams of every embedded cart (plan_MUSIC_SLIDE T1)");
+    constexpr int kTicks = 1800;
+    std::vector<int> mask(size_t(kTicks) + 1, 0);
+    mask[30] = 64;
+    static const int kPress[6] = {16, 32, 16, 128, 8, 16};
+    for (int t = 100; t <= kTicks; t += 50)
+        for (int k = t; k <= t + 12 && k <= kTicks; ++k) mask[size_t(k)] = kPress[(t / 50) % 6];
+    std::string out = "# plan_MUSIC_SLIDE T1: name music_records music_fnv cart_records cart_fnv (console_headless_test --write-music-pins)\n";
+    std::map<std::string, std::string> pins;
+    {
+        std::string txt;
+        read_file(g_repo + "/console/tests/music/cart_audio_pins.txt", &txt);
+        size_t i = 0;
+        while (i < txt.size()) {
+            size_t e = txt.find('\n', i);
+            if (e == std::string::npos) e = txt.size();
+            const std::string line = txt.substr(i, e - i);
+            i = e + 1;
+            if (line.empty() || line[0] == '#') continue;
+            const size_t sp = line.find(' ');
+            pins[line.substr(0, sp)] = line.substr(sp + 1);
+        }
+    }
+    for (size_t c = 0; c < names.size(); ++c) {
+        cold_start_defaults();
+        const std::string src(ec_cart_src_ptr(int(c)), size_t(ec_cart_src_len(int(c))));
+        const int rc = load(src, 1);
+        check(rc == 0, names[c] + ": loads for the stream pin");
+        uint32_t hm = 2166136261u, hc = 2166136261u;
+        long nm = 0, nc = 0;
+        for (int t = 1; t <= kTicks; ++t) {
+            ec_tick(mask[size_t(t)]);
+            const int n = ec_audio_count(), mf = ec_audio_music();
+            const int32_t* q = ec_audio_ptr();
+            for (int r = 0; r < n; ++r) {
+                char line[96];
+                const int len = std::snprintf(line, sizeof line, "%d,%d,%d,%d,%d,%d\n", t, q[r * 5], q[r * 5 + 1],
+                                              q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]);
+                if (r < mf) check((q[r * 5] & ~7) == 0 && (q[r * 5] & 7) <= 4, names[c] + ": a cart record carries no slide flags (t " + std::to_string(t) + ")");
+                else check((q[r * 5] & 7) <= 4 && (q[r * 5] & ~(7 | kAudioFlagMask)) == 0, names[c] + ": a music record's field 0 is a wave 0..4 plus flag bits only");
+                uint32_t& h = r >= mf ? hm : hc;
+                for (int k = 0; k < len; ++k) { h ^= uint8_t(line[k]); h *= 16777619u; }
+                (r >= mf ? nm : nc) += 1;
+            }
+        }
+        char got[96];
+        std::snprintf(got, sizeof got, "%ld %08x %ld %08x", nm, hm, nc, hc);
+        out += names[c] + " " + got + "\n";
+        if (!g_write_music_pins) {
+            const auto it = pins.find(names[c]);
+            check(it != pins.end() && it->second == got,
+                  names[c] + ": the music and cart record streams equal the pin (want " + (it == pins.end() ? std::string("none") : it->second) +
+                      ", got " + got + ")");
+        }
+    }
+    if (g_write_music_pins) {
+        FILE* f = std::fopen((g_repo + "/console/tests/music/cart_audio_pins.txt").c_str(), "wb");
+        if (f) { std::fwrite(out.data(), 1, out.size(), f); std::fclose(f); }
+        std::printf("wrote console/tests/music/cart_audio_pins.txt\n");
+    }
+}
+
+// plan_MUSIC_SLIDE T3/T5/T12: the slur mark, the glide word and the slide flags of the lead's records.
+static void sec_music_slides() {
+    section(48, "music slides: ~ and glide (plan_MUSIC_SLIDE T3, T5, T12)");
+    constexpr int H = kAudioHold, S = kAudioSlide;
+    auto lead_recs = [](const MuTape& tp, int to) {   // (tick, record) of the lead's wave-0..3 records, all of them here
+        std::vector<std::pair<int, MuRec>> v;
+        for (int t = 1; t <= to && t < int(tp.music.size()); ++t)
+            for (const MuRec& r : tp.music[size_t(t)]) v.push_back({t, r});
+        return v;
+    };
+    auto run_text = [&](const std::string& text, int ticks) { return mu_run(mu_cart("    " + mu_call(text.c_str()) + "\n", "", {}), ticks); };
+    // ---- T3: the hand-checked 2-bar list. tps 6, E phrygian, square 6, glide 50
+    const std::string slur = "tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0.....~4...1.0.-|--3.5..~8.......\nchords 01\n";
+    const std::string plain = "tune sl tps 6 key E mode phrygian lead square 6 glide 50\nlead   0......4...1.0.-|--3.5...8.......\nchords 01\n";
+    const MuTape a = run_text(slur, 200), b = run_text(plain, 200);
+    const auto ra = lead_recs(a, 200), rb = lead_recs(b, 200);
+    const std::vector<std::pair<int, MuRec>> want = {
+        {1, {H, 330, 330, 680, 6}},
+        {43, {S | (50 << kAudioGlideShift), 330, 494, 380, 6}},
+        {67, {0, 349, 349, 180, 6}},
+        {79, {0, 330, 330, 180, 6}},
+        {109, {0, 440, 440, 180, 6}},
+        {121, {H, 524, 524, 380, 6}},
+        {145, {S | (50 << kAudioGlideShift), 524, 699, 780, 6}},
+        {193, {H, 330, 330, 680, 6}},
+    };
+    check(ra == want, "slide records: HOLD on the notes slurred onward, SLIDE with f0 = the previous pitch and glide 50 on the notes they slur into (" + std::to_string(ra.size()) + " records)");
+    bool same = ra.size() == rb.size();
+    for (size_t i = 0; same && i < ra.size(); ++i)
+        same = ra[i].first == rb[i].first && ra[i].second[3] == rb[i].second[3] && ra[i].second[4] == rb[i].second[4] &&
+               rb[i].second[0] == 0 && rb[i].second[1] == rb[i].second[2] && ra[i].second[2] == rb[i].second[2];
+    check(same, "the same tune with ~ written as . has the same ticks, f1, ms and vol, with flags 0 and f0 == f1");
+    // ---- a tie (~ into the same degree) is a SLIDE with f0 == f1; the loop wrap slurs the row's last step into its first
+    {
+        const MuTape tie = run_text("tune ti tps 6\nlead   7......~7.......\nchords 0\n", 200);
+        const auto rt = lead_recs(tie, 200);
+        check(rt.size() >= 3 && (rt[0].second[0] & kAudioHold) && !(rt[0].second[0] & kAudioSlide), "a tie: the first onset is HOLD only");
+        check(rt.size() >= 3 && (rt[1].second[0] & kAudioSlide) && rt[1].second[1] == rt[1].second[2], "a tie: the second onset is a SLIDE with f0 == f1");
+        const MuTape wrap = run_text("tune wr tps 6\nlead   0..............~\nchords 0\n", 300);
+        const auto rw = lead_recs(wrap, 300);
+        check(rw.size() >= 3 && rw[0].second[0] == H && rw[1].second[0] == (H | S | (60 << kAudioGlideShift)) && rw[1].second[1] == rw[1].second[2],
+              "a ~ at the row's end slurs into the row's first step on the loop (a 60 ms default glide, a 16-step note at tps 6 is 1580 ms)");
+    }
+    // ---- the 2-second limit: 16 steps at tps 8 is 2,113 ms unclamped, so it cannot slur onward; the same at tps 6 can
+    {
+        const MuTape slow = run_text("tune s8 tps 8\nlead   0..............~\nchords 0\n", 500);
+        const auto r8 = lead_recs(slow, 500);
+        check(r8.size() >= 2 && r8[0].second[0] == 0 && r8[1].second[0] == 0 && r8[0].second[3] == 2000,
+              "a 2,113 ms note gets no HOLD and no SLIDE after it: a plain note change (ms clamped to 2000)");
+    }
+    // ---- sections inherit glide, and may override it
+    {
+        const std::string t = "tune sg tps 6 glide 80\nlead   0.~4............\nchords 0\nsection b\nlead   0.~5............\nsection c glide 20\nlead   0.~6............\n";
+        const MuTape m = mu_run(mu_cart("    " + mu_call(t.c_str()) + "\n    music_section(\"b\", 0);\n", "", {{100, "music_section(\"c\", 0);"}}), 200);
+        std::vector<int> glides;
+        for (int tk = 1; tk <= 200; ++tk)
+            for (const MuRec& r : m.music[size_t(tk)])
+                if (r[0] & S) glides.push_back((r[0] >> kAudioGlideShift) & 1023);
+        check(!glides.empty() && glides.front() == 80 && glides.back() == 20, "a section starts from the main glide (80) and its own glide word overrides it (20)");
+    }
+    // ---- T5: the rejects, exact lines
+    {
+        struct Rej { const char* what; std::string text; const char* line; };
+        const std::string head = "tune a\n";
+        const std::vector<Rej> cases = {
+            {"glide 1001", "tune a glide 1001\nchords 0\n", "line 1: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"glide of 5 digits", "tune a glide 12345\nchords 0\n", "line 1: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"glide with no value", "tune a glide\nchords 0\n", "line 1: a header word needs a value"},
+            {"a section glide 2000", "tune a\nchords 0\nsection b glide 2000\n", "line 3: glide must be 0..1000 (milliseconds a slide takes)"},
+            {"~ at the row start", head + "lead   ~...............\nchords 0\n", "lead, bar 1 step 1: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~ after a rest", head + "lead   0.-~4...........\nchords 0\n", "lead, bar 1 step 4: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~~", head + "lead   0.~~4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ before a hold", head + "lead   0.~.4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ before a rest", head + "lead   0.~-4...........\nchords 0\n", "lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+            {"~ at the end before a rest first step", head + "lead   -0.............~\nchords 0\n", "lead, bar 1 step 16: '~' must come right before a note (the note it slides into)"},
+            {"~ after the next bar's first hold", "tune a\nlead   0...............|.~..............\nchords 00\n", "lead, bar 2 step 2: '~' must follow a note or its holds (it slurs that note into the next)"},
+            {"~ right after the bar-1 note", "tune a\nlead   0..............~|~...............\nchords 00\n", "lead, bar 1 step 16: '~' must come right before a note (the note it slides into)"},
+            {"~ in the bass", head + "bass   r.~.............\nchords 0\n", "bass, bar 1 step 3: '~' is not a bass note (use r, t, f, o, . or -)"},
+            {"~ in the arp", head + "arp    2.~.............\nchords 0\n", "arp, bar 1 step 3: '~' is not an arpeggio code (use 2, 3, 4, . or -)"},
+            {"~ in the drums", head + "drums  1.~.............\nchords 0\n", "drums, bar 1 step 3: '~' is not a drum code (use 1-7, . or 0)"},
+            {"~ in a section's lead", "tune a\nchords 0\nsection b\nlead   0.~.............\n", "section b lead, bar 1 step 3: '~' must come right before a note (the note it slides into)"},
+        };
+        for (const Rej& c : cases) {
+            const std::string src = "@entry\nfn boot() -> i64 {\n    save(0, music(r\"\"\"" + c.text + "\"\"\"));\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n";
+            cold_start_defaults();
+            const int rc = load(src, 1);
+            std::vector<std::string> music_lines;
+            for (const std::string& l : mu_log()) if (l.compare(0, 7, "music: ") == 0) music_lines.push_back(l);
+            const std::string what = std::string("slide reject '") + c.what + "'";
+            check(rc == 0, what + ": the cart loads");
+            check(music_lines.size() == 1 && music_lines[0] == std::string("music: ") + c.line && ec_saves()[0] == 0,
+                  what + ": one log line '" + c.line + "', returns 0 (got " + (music_lines.empty() ? std::string("none") : music_lines[0]) + ")");
+        }
+    }
+    cold_start_defaults();
+}
+
 static void sec_music(const std::string& ember_src, const std::string& home_src, const std::string& warm_src) {
     section(36, "the music sequencer, natives 42-47");
     const auto mu_t0 = std::chrono::steady_clock::now();
@@ -5432,14 +6194,14 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             {"key of 12 digits", "tune a key " + longword(12) + "\nchords 0\n", "line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)"},
             {"mode 9", "tune a mode 9\nchords 0\n", "line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)"},
             {"bass x", head + "bass   r..x............\nchords 0\n", "bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)"},
-            {"a UTF-8 letter in lead", head + "lead   0.\xc3\xa9" + "............\nchords 0\n", "lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)"},
+            {"a UTF-8 letter in lead", head + "lead   0.\xc3\xa9" + "............\nchords 0\n", "lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, ., ~ or -)"},
             {"chords 0x", "tune a\nchords 0x\n", "line 2: chords: bar 2: 'x' is not a chord (use 0-6)"},
             {"a UTF-8 letter in chords", "tune a\nchords 0\xc3\xa9\n", "line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)"},
             {"a 240-character row", head + "lead   " + std::string(240, '.') + "\nchords 0\n", "line 2: lead: the row is longer than 8 bars"},
             {"tune Town", "tune Town\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"a 25-character name", "tune " + std::string(25, 'a') + "\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"song a", "song a\nchords 0\n", "line 1: the first line must start with 'tune <name>'"},
-            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead)"},
+            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead, glide)"},
             {"chords twice", "tune a\nchords 0\nchords 1\n", "line 3: chords is given twice"},
             {"a space in a row", head + "lead   0... ...........\nchords 0\n", "line 2: lead needs one row with no spaces"},
             {"9 chord digits", "tune a\nchords 012345601\n", "line 2: chords needs 1 to 8 digits, one per bar"},
@@ -5449,7 +6211,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             {"4097 bytes", "tune a\nchords 0\n" + std::string(4097 - 16, '\n'), "tune too large (max 4096 bytes)"},
             {"drums 8", head + "drums  8...............\nchords 0\n", "drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)"},
             {"arp 5", head + "arp    5...............\nchords 0\n", "arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)"},
-            {"lead f", head + "lead   f...............\nchords 0\n", "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)"},
+            {"lead f", head + "lead   f...............\nchords 0\n", "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, ., ~ or -)"},
         };
         int bad_ok = 0;
         for (const Ragged& c : cases) {
@@ -5483,7 +6245,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             const std::vector<std::string> l = mu_log();
             bool ascii = true;
             for (const std::string& s : l) for (char c : s) if (uint8_t(c) < 0x20 || uint8_t(c) > 0x7e) ascii = false;
-            check(ascii && !l.empty() && l[0] == "music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, . or -)", "a high byte is echoed as byte 0xHH, so the log stays ASCII");
+            check(ascii && !l.empty() && l[0] == "music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, ., ~ or -)", "a high byte is echoed as byte 0xHH, so the log stays ASCII");
         }
     }
     // ---- 3. the bad-text ring (4 entries; emptied by a hot swap and a cold load)
@@ -6221,12 +6983,12 @@ static void sec_compiled_size(const std::string& ember_src) {
 
 
 // ------------------------------------------------------------------ float parity pin (plan_CONSOLE_JIT.md 4.4, 13)
-// float_parity.ember traces 28 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values,
+// float_parity.ember traces 60 f64/f32 values per tick (multiply-add chains, casts of NaN / infinity / huge values, lerp_f64/lerp_f32 against the script's unfused expression,
 // % with negative operands, sqrt/sin/cos). Its three ticks are pinned in float_parity.golden: the interpreter, the
 // JIT (x86-64 and AArch64) and the web modules must all print exactly these lines. console_abi_test.cjs pins the
 // same file under node.
 static void sec_float_pin() {
-    section(31, "float parity pin");
+    section(47, "float parity pin");
     cold_start_defaults();
     std::string want;
     if (!read_file(g_repo + "/console/tests/fixtures/float_parity.golden", &want)) {
@@ -6247,9 +7009,76 @@ static void sec_float_pin() {
         }
         ec_log_clear();
     }
-    check(got == want, "float_parity: the 84 traced values equal float_parity.golden" +
+    check(got == want, "float_parity: the 180 traced values equal float_parity.golden" +
                            (got == want ? std::string() : " (first difference near byte " + std::to_string(
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
+}
+
+// ------------------------------------------------------------------ native shims and host exceptions (all builds)
+// Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
+// delivered at the call site (line, column) on every backend, the web included.
+static std::vector<std::string> set_minus(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    std::vector<std::string> out;
+    std::set_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out));
+    return out;
+}
+static void sec_shims() {
+    section(49, "native shims and host exceptions");
+    const std::vector<std::string> unshimmed = dbg::unshimmed_native_names();
+    const std::vector<std::string> console_names = dbg::console_native_names();
+    const std::vector<std::string> math_names = set_minus(dbg::registered_native_names(), console_names);
+    check(!unshimmed.empty() && std::find(unshimmed.begin(), unshimmed.end(), "lerp_f64") != unshimmed.end(),
+          "the unshimmed natives are the ext_math names (non-empty, contains lerp_f64)");
+    check(unshimmed == math_names, "unshimmed_native_names() is exactly the ext_math names (every console native has its shim)");
+    check(set_minus(console_names, set_minus(console_names, unshimmed)).empty(), "no console native is unshimmed");
+
+    dbg::set_test_natives(true);
+    const std::string tmpl = fixture("native_throw.ember");
+    const char* want_what[3] = {"test throw", "unknown exception", nullptr};
+    int64_t units[3] = {-1, -1, -1};
+    for (int mode = 0; mode < 3; ++mode) {
+        const std::string tag = "debug_throw(" + std::to_string(mode) + "): ";
+        std::string src = tmpl;
+        src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+        cold_start_defaults();
+        check(load(src, 1) == 0, tag + "loads");
+        check(ec_tick(0) == 1, tag + "the tick traps");
+        const int line = line_of(src, "debug_throw(");
+        const size_t ls = src.rfind('\n', src.find("debug_throw(")) + 1;
+        const int col = int(src.find("debug_throw(") - ls) + 1;
+        std::string want_msg = "@on_tick: budget exceeded: host exception: ";
+        want_msg += want_what[mode] ? std::string(want_what[mode]) : std::string(std::bad_alloc().what());
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == want_msg, tag + "the trap message is '" + want_msg + "' (got '" + r.msg + "')");
+                check(r.line == line && r.col == col, tag + "the trap is at the call's line " + std::to_string(line) + " column " + std::to_string(col) +
+                                                         " (got " + std::to_string(r.line) + ":" + std::to_string(r.col) + ")");
+            }
+        check(found, tag + "a trap record exists");
+        units[mode] = ec_stat(1);
+        check(units[mode] > 0, tag + "ec_stat(1) is the units spent before the call (" + std::to_string(units[mode]) + ")");
+        check(ec_stat(4) == 2 || ec_stat(11) == line, tag + "the trap line is the call's line (ec_stat(11))");
+    }
+    check(units[0] == units[1] && units[1] == units[2], "the three exceptions charge the same units before the call");
+    {   // mode 3: the pending trap with its own reason; no exception involved
+        const std::string src = fixture("jit_native_pending.ember");
+        cold_start_defaults();
+        check(load(src, 1) == 0 && ec_tick(0) == 1, "debug_throw(3): the tick traps");
+        bool found = false;
+        for (const Rec& r : diag())
+            if (r.kind == "trap") {
+                found = true;
+                check(r.msg == "@on_tick: out of memory: test pending", "debug_throw(3): the pending reason is reported, not the budget (got '" + r.msg + "')");
+                check(r.line == line_of(src, "debug_throw("), "debug_throw(3): the trap is at the call's line");
+            }
+        check(found, "debug_throw(3): a trap record exists");
+        check(ec_stat(1) >= 5000, "debug_throw(3): the 5000 units charged before the raise are counted (" + std::to_string(ec_stat(1)) + ")");
+    }
+    dbg::set_test_natives(false);
+    cold_start_defaults();
+    check(load_raw(tmpl, 1) == -1, "with the test natives off, a cart naming debug_throw does not compile");
 }
 
 #ifndef __EMSCRIPTEN__
@@ -6283,8 +7112,114 @@ static JitRun run_signature(const std::string& src, int backend, int ticks, bool
     return r;
 }
 
+
+#if defined(HEADLESS_PRIVATE_STACK)
+static ucontext_t g_uc_main, g_uc_fiber;
+static const std::function<void()>* g_uc_fn = nullptr;
+static void uc_fiber_entry() { (*g_uc_fn)(); }
+// Runs `fn` on a private 1 MiB stack: safety::stack_headroom_bytes() is unknown (SIZE_MAX) there.
+static void on_private_stack(const std::function<void()>& fn) {
+    const size_t bytes = size_t(1) << 20;
+    void* stk = std::malloc(bytes);
+    if (!stk || getcontext(&g_uc_fiber) != 0) { check(false, "private stack: cannot set up the fiber"); std::free(stk); return; }
+    g_uc_fiber.uc_stack.ss_sp = stk;
+    g_uc_fiber.uc_stack.ss_size = bytes;
+    g_uc_fiber.uc_link = &g_uc_main;
+    g_uc_fn = &fn;
+    makecontext(&g_uc_fiber, uc_fiber_entry, 0);
+    swapcontext(&g_uc_main, &g_uc_fiber);
+    std::free(stk);
+}
+#endif
+
+// The native-stack rule (plan 4.6.3) as a pure function, the 64 KiB load-time slack, the "headroom unknown" branch and the
+// per-call interpreter-fallback counter. Called from sec_jit once the build is known to have a JIT.
+static void sec_stack_rule() {
+    section(50, "JIT stack rule and per-call fallbacks");
+    // --- the pure rule: need = depth x max + the 256 KiB host-native reserve (+ 64 KiB slack at load only) ---
+    {
+        const int depth = 64;
+        const uint32_t max_stack = 4096;
+        const size_t need0 = size_t(depth) * max_stack + (size_t(256) << 10);
+        const size_t slack = size_t(64) << 10;
+        std::string why;
+        check(dbg::jit_stack_rule(need0 + slack, max_stack, depth, true, &why), "stack rule: at load, exactly need + 64 KiB slack fits");
+        check(!dbg::jit_stack_rule(need0 + slack - 1, max_stack, depth, true, &why) && why.compare(0, 12, "stack: need ") == 0,
+              "stack rule: at load, one byte less than need + 64 KiB slack does not fit (reason '" + why + "')");
+        check(dbg::jit_stack_rule(need0, max_stack, depth, false, &why), "stack rule: per call there is no slack (exactly need fits)");
+        check(!dbg::jit_stack_rule(need0 - 1, max_stack, depth, false, &why), "stack rule: per call, one byte less than need does not fit");
+        check(!dbg::jit_stack_rule(need0, max_stack, depth, true, &why), "stack rule: a headroom that fits per call but not at load is refused at load");
+        why.clear();
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, true, &why) && why == "stack: headroom unknown",
+              "stack rule: unknown headroom (SIZE_MAX) fails closed with exactly 'stack: headroom unknown' (got '" + why + "')");
+        check(!dbg::jit_stack_rule(SIZE_MAX, max_stack, depth, false, &why), "stack rule: unknown headroom fails closed per call too");
+    }
+    // --- the real load path passes the 64 KiB slack (not just the pure rule) ---
+    {
+        cold_start_defaults();
+        ec_set_backend(0);
+        check(load_raw(fixture("float_parity.ember"), 1) == 0, "load-path slack: float_parity loads");
+        if (ec_stat(16) != 0)
+            check(dbg::jit_last_stack_slack() == (size_t(64) << 10),
+                  "load-path slack: the stack check at load used 64 KiB of slack (got " + std::to_string(dbg::jit_last_stack_slack()) + ")");
+    }
+#if defined(HEADLESS_PRIVATE_STACK)
+    // --- a load on a private stack stays on the interpreter, says why, and ticks fine from the main stack ---
+    {
+        std::string hello;
+        for (int i = 0; i < ec_cart_count(); ++i)
+            if (std::string(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i))) == "hello") hello.assign(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+        check(!hello.empty(), "private stack: the hello cart is embedded");
+        cold_start_defaults();
+        int rc = -99, backend = -1;
+        std::string reason;
+        on_private_stack([&] {
+            ec_set_backend(0);
+            rc = load_raw(hello, 1);
+            backend = ec_stat(16);
+            reason = ec_backend_reason();
+        });
+        check(rc == 0 && backend == 0 && reason == "stack: headroom unknown",
+              "load on a private stack: on the interpreter with 'stack: headroom unknown' (rc " + std::to_string(rc) + ", backend " +
+                  std::to_string(backend) + ", reason '" + reason + "')");
+        bool ticked = true;
+        for (int t = 0; t < 5; ++t) ticked = ticked && ec_tick(0) == 0;
+        check(ticked, "the interpreter-loaded cart ticks from the main stack");
+    }
+    // --- per-call fallbacks: a JIT module called from a private stack runs those calls on the interpreter ---
+    {
+        const std::string src(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));   // last_ember
+        auto run3 = [&](int backend, bool private_ticks, uint32_t* fb) {
+            cold_start_defaults();
+            ec_set_backend(backend);
+            check(load_raw(src, 1) == 0, "per-call fallback: last_ember loads");
+            const int loaded_on = ec_stat(16);
+            dbg::reset_jit_call_fallbacks();
+            const auto ticks = [&] { for (int t = 0; t < 3; ++t) check(ec_tick(0) == 0, "per-call fallback: tick returns 0"); };
+            if (private_ticks) on_private_stack(ticks); else ticks();
+            *fb = fnv_fb();
+            return loaded_on;
+        };
+        uint32_t fb_ref = 0, fb_priv = 0;
+        const int ref_on = run3(1, false, &fb_ref);
+        const int jit_on = run3(0, true, &fb_priv);
+        check(ref_on == 0 && jit_on != 0, "per-call fallback: the reference is on the interpreter, the other load on the JIT");
+        check(dbg::jit_call_fallbacks() == 3, "per-call fallback: 3 ticks from a private stack count 3 fallbacks (got " + std::to_string(dbg::jit_call_fallbacks()) + ")");
+        check(std::string(dbg::jit_call_fallback_reason()) == "stack: headroom unknown", "per-call fallback: the reason is 'stack: headroom unknown'");
+        check(fb_priv == fb_ref, "per-call fallback: the framebuffer after 3 interpreter-run ticks equals the interpreter-only run");
+        check(ec_tick(0) == 0 && dbg::jit_call_fallbacks() == 3, "per-call fallback: a tick from the main stack runs on the JIT (the counter stays 3)");
+        dbg::reset_jit_call_fallbacks();
+        check(dbg::jit_call_fallbacks() == 0 && dbg::jit_call_fallback_reason()[0] == 0, "per-call fallback: reset_jit_call_fallbacks zeroes the counter and the reason");
+    }
+#else
+    std::printf("    private-stack cases skipped (not Linux, or built under ASan, which does not follow a swapcontext fiber switch)\n");
+#endif
+    cold_start_defaults();
+    ec_set_backend(0);
+}
+
 static void sec_jit() {
-    section(32, "the native JIT");
+    section(48, "the native JIT");
     cold_start_defaults();
     // --- the backend switch ---
     ec_set_backend(1);
@@ -6311,24 +7246,101 @@ static void sec_jit() {
     }
 
     // --- interpreter vs JIT on the trap and edge carts ---
-    struct Case { const char* fixture; int ticks; bool xfail_native_budget; };
-    const Case cases[] = {{"jit_trap_bounds.ember", 6, false},  {"jit_trap_budget.ember", 8, false},
-                          {"jit_trap_div.ember", 6, false},     {"jit_trap_depth.ember", 4, false},
-                          {"jit_int_edges.ember", 3, false},    {"float_parity.ember", 3, false},
-                          {"jit_trap_native_budget.ember", 3, true}};
+    // tick_budget / setup_budget: 0 = the defaults (cold_start_defaults).
+    struct Case { const char* fixture; int ticks; int64_t tick_budget, setup_budget; };
+    const Case cases[] = {{"jit_trap_bounds.ember", 6, 0, 0},  {"jit_trap_budget.ember", 8, 0, 0},
+                          {"jit_trap_div.ember", 6, 0, 0},     {"jit_trap_depth.ember", 4, 0, 0},
+                          {"jit_int_edges.ember", 3, 0, 0},    {"float_parity.ember", 3, 0, 0},
+                          {"jit_trap_native_budget.ember", 3, 0, 0},
+                          // RC58 tail position: the native that exhausts the budget is the last operation before a return.
+                          {"jit_rc58_tail_tick.ember", 3, 1000, 0}, {"jit_rc58_tail_entry.ember", 3, 0, 1000},
+                          {"jit_rc58_callee.ember", 3, 1000, 0}};
     for (const Case& c : cases) {
         cold_start_defaults();
+        if (c.tick_budget || c.setup_budget) ec_set_limits(int(c.tick_budget ? c.tick_budget : 2000000), int(c.setup_budget ? c.setup_budget : 10000000), 256);
         const std::string src = fixture(c.fixture);
         const JitRun a = run_signature(src, 1, c.ticks);
         const JitRun b = run_signature(src, 0, c.ticks);
         check(a.backend == 0, std::string(c.fixture) + ": the reference run is on the interpreter");
         check(b.backend != 0, std::string(c.fixture) + ": the cart is on the JIT (not a silent fallback: '" + b.reason + "')");
-        // RC58: a drawing native that exhausts the budget traps right after it returns on the interpreter; the JIT
-        // traps at its next budget check, and never when the native is the last operation before a return (tail
-        // position, e.g. a loop then rect(...);). Plan Stage 2 closes both; add tail fixtures in @on_tick and @entry then.
-        xcheck(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends",
-               c.xfail_native_budget);
-        if (a.sig != b.sig && !c.xfail_native_budget) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+        // RC58: a native that exhausts the budget traps right after it returns, on both backends (the JIT's
+        // native_budget_recheck), including as the last operation before a return.
+        check(a.sig == b.sig, std::string(c.fixture) + ": the same load result, units, framebuffer, trap records and log on both backends");
+        if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+    }
+
+    // --- RC58 fixtures: the trap names the native at the native's own line, and the check is what delivers it ---
+    {
+        struct Rc { const char* fixture; const char* native; int64_t tick_budget, setup_budget; };
+        const Rc rcs[] = {{"jit_rc58_tail_tick.ember", "cls(", 1000, 0}, {"jit_rc58_tail_entry.ember", "cls(", 0, 1000},
+                          {"jit_rc58_callee.ember", "rect(", 1000, 0}};
+        for (const Rc& rc : rcs) {
+            const std::string src = fixture(rc.fixture);
+            const int want_line = line_of(src, rc.native);
+            std::string native_name = rc.native;
+            native_name.pop_back();
+            JitRun ref, jit_on, jit_off;
+            int64_t units_ref = -1, units_jit = -1;
+            auto go = [&](int backend, int ticks, int64_t* units) {
+                cold_start_defaults();
+                ec_set_limits(int(rc.tick_budget ? rc.tick_budget : 2000000), int(rc.setup_budget ? rc.setup_budget : 10000000), 256);
+                JitRun r = run_signature(src, backend, ticks);
+                *units = ec_stat(1);
+                return r;
+            };
+            ref = go(1, 2, &units_ref);
+            jit_on = go(0, 2, &units_jit);
+            const std::string name = rc.fixture;
+            check(jit_on.backend != 0, name + ": on the JIT");
+            check(jit_on.sig.find("work charged by native '" + native_name + "'") != std::string::npos,
+                  name + ": the JIT trap message names native '" + native_name + "'");
+            check(jit_on.sig.find("trap\t" + std::to_string(want_line) + "\t") != std::string::npos,
+                  name + ": the JIT trap is at the native's own line " + std::to_string(want_line));
+            check(units_ref == units_jit, name + ": ec_stat(1) is equal on both backends (" + std::to_string(units_ref) + " vs " + std::to_string(units_jit) + ")");
+            // Sensitivity: without the recheck the JIT differs (so the fixture exercises it).
+            dbg::set_jit_native_recheck(false);
+            jit_off = go(0, 2, &units_jit);
+            dbg::set_jit_native_recheck(true);
+            check(jit_off.sig != ref.sig, name + ": with the recheck off the JIT signature differs from the interpreter's");
+        }
+    }
+
+    // --- host exceptions and pending traps: the same record on both backends; the backstop with the recheck off ---
+    {
+        dbg::set_test_natives(true);
+        const std::string tmpl = fixture("native_throw.ember");
+        std::vector<std::pair<std::string, std::string>> srcs;
+        for (int mode = 0; mode < 3; ++mode) {
+            std::string src = tmpl;
+            src.replace(src.find("(MODE)") + 1, 4, std::to_string(mode));
+            srcs.push_back({"debug_throw(" + std::to_string(mode) + ")", src});
+        }
+        srcs.push_back({"jit_native_pending", fixture("jit_native_pending.ember")});
+        for (const auto& c : srcs) {
+            cold_start_defaults();
+            const JitRun a = run_signature(c.second, 1, 2);
+            const int64_t ua = ec_stat(1);
+            const JitRun b = run_signature(c.second, 0, 2);
+            const int64_t ub = ec_stat(1);
+            check(b.backend != 0, c.first + ": on the JIT (got '" + b.reason + "')");
+            check(a.sig == b.sig, c.first + ": the same trap record, units and log on both backends");
+            if (a.sig != b.sig) std::printf("--- interpreter ---\n%s--- jit ---\n%s", a.sig.c_str(), b.sig.c_str());
+            check(ua == ub, c.first + ": ec_stat(1) is equal on both backends");
+        }
+        {   // the run_slot backstop: with the recheck off, the pending trap still traps (it would tick on without it)
+            cold_start_defaults();
+            dbg::set_jit_native_recheck(false);
+            ec_set_backend(0);
+            check(load_raw(srcs.back().second, 1) == 0 && ec_stat(16) != 0, "backstop: jit_native_pending loads on the JIT with the recheck off");
+            check(ec_tick(0) == 1, "backstop: the pending trap still traps with the recheck off");
+            std::string msg;
+            for (const Rec& r : diag()) if (r.kind == "trap") msg = r.msg;
+            check(msg == "@on_tick: out of memory: test pending", "backstop: the message is the pending reason (got '" + msg + "')");
+            dbg::set_jit_native_recheck(true);
+        }
+        dbg::set_test_natives(false);
+        cold_start_defaults();
+        ec_set_backend(0);
     }
 
     // --- trap locations come from the JIT too ---
@@ -6378,6 +7390,9 @@ static void sec_jit() {
         cold_start_defaults();
         ec_set_backend(0);
     }
+
+    sec_stack_rule();
+    section(48, "the native JIT");
 
     // --- pages are freed on hot swap, reload, reset and when a module is replaced by an interpreter one ---
     {
@@ -6438,6 +7453,9 @@ int main(int argc, char** argv) {
         if (a == "--repo" && i + 1 < argc) g_repo = argv[++i];
         else if (a == "--golden" && i + 1 < argc) golden_path = argv[++i];
         else if (a == "--write-golden") write_golden = true;
+        else if (a == "--write-music-pins") g_write_music_pins = true;
+        else if (a == "--music-only") g_music_only = true;
+        else if (a == "--palette-only") g_palette_only = true;
         else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "interp") g_backend_mode = 1;
@@ -6470,11 +7488,24 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "romis_castle", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "launcher"
     };
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);
+    if (g_palette_only) {
+        sec_palette();
+        std::printf("%d checks, %d failed\nconsole_headless_test (palette only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
+    if (g_music_only) {
+        const std::string e0(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0))), e2(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2))), e3(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
+        sec_music(e0, e2, e3);
+        sec_music_streams(names);
+        sec_music_slides();
+        std::printf("%d checks, %d failed\nconsole_headless_test (music only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
 
     const std::string live_ember(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));
     const std::string live_hello(ec_cart_src_ptr(1), size_t(ec_cart_src_len(1)));
@@ -6489,6 +7520,8 @@ int main(int argc, char** argv) {
     sec_depth();
     sec_display();
     sec_input();
+    sec_sticks();
+    sec_palette();
     sec_lambda();
     sec_math();
     sec_abi();
@@ -6512,8 +7545,11 @@ int main(int argc, char** argv) {
     sec_light(live_ember, live_hello, live_home, dg, home);
     const std::string live_warm(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
     sec_music(live_ember, live_home, live_warm);
+    sec_music_streams(names);
+    sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();
 #endif
@@ -6575,7 +7611,6 @@ int main(int argc, char** argv) {
     std::printf("homefire (%s): @600=%08x @1800=%08x @3600=%08x entry_units=%d peak_units=%d us_per_tick=%.1f\n",
                 g_home_gates ? "gated" : "information only", home.fnv[0], home.fnv[1], home.fnv[2], home.entry_units, home.peak_units,
                 home.us_per_tick);
-    if (g_xfail || g_xpass) std::printf("expected failures: %d failed as expected, %d unexpectedly passed\n", g_xfail, g_xpass);
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     std::printf("console_headless_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

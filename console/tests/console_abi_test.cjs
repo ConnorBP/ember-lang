@@ -190,6 +190,9 @@ async function main() {
   }
   function framebuffer() { const p = M._ec_framebuffer(); return M.HEAPU8.subarray(p, p + 160 * 144); }
   function audio() { const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(); return M.HEAP32.slice(p, p + n * 5); }
+  // plan_MUSIC_SLIDE 5.1 / T12: bits 0-2 are the wave (0..4); the sequencer's lead records may carry slide flags (bits 3-21), a cart's tone/beep never do
+  const FLAG_MASK = ~7 & ((1 << 22) - 1);
+  function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~7) === 0); }
   function cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); }
   function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
   function saves() { const p = M._ec_saves() >> 2; return M.HEAP32.slice(p, p + M._ec_save_count()); }
@@ -217,7 +220,7 @@ async function main() {
   // ---- carts (always gating) ----
   const shipped = [
     'last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater',
-    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'romis_castle', 'launcher'
+    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'romis_castle', 'launcher'
   ];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
@@ -240,7 +243,7 @@ async function main() {
   function stdRun(src, label) {
     const res = { fnv: {}, ok: false, msPerTick: 0 };
     clearSaves();
-    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_limits(2000000, 10000000, 256);
     M._ec_set_seed(0xC0FFEE);
     const r = load(src, 1);
     check(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
@@ -257,7 +260,7 @@ async function main() {
       audioTotal += M._ec_audio_music();
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
-        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+        if (!waveOk(w, i / 5 >= M._ec_audio_music()) || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
       if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {
@@ -332,7 +335,112 @@ async function main() {
   check(!!trapRec && trapRec.line === 3 && /budget exceeded/.test(trapRec.msg), 'the trap record carries the source line (3) and "budget exceeded"');
   check(M._ec_stat(11) === 3 && M._ec_stat(12) === 3, 'ec_stat(11) == 3 and ec_stat(12) == 3');
   console.log('  runaway loop trapped in ' + trapMs.toFixed(1) + ' ms');
+
+  // ---- ec_tick_ex (plan_CONSOLE_STICKS 3, 9.2): the five int arguments, negatives included ----
+  {
+    check(typeof M._ec_tick_ex === 'function', 'ec_tick_ex is exported');
+    const probe = '@on_tick\nfn tick() {\n    save(0, stick(0, 0)); save(1, stick(0, 1)); save(2, stick(1, 0)); save(3, stick(1, 1));\n' +
+      '    let mut m: i64 = 0; let mut i: i64 = 8;\n    while (i < 14) { if (btn(i)) { m = m | (1 << i); } i += 1; }\n    save(4, m);\n    if (btn(14)) { save(5, 1); }\n}\n';
+    check(load(probe, 1).rc === 0, 'the stick probe loads');
+    clearSaves();
+    check(M._ec_tick_ex(0, 100, -50, 127, -127) === 0, 'ec_tick_ex ticks');
+    let sv = saves();
+    check(sv[0] === 100 && sv[1] === -50 && sv[2] === 127 && sv[3] === -127, 'ec_tick_ex axes are exact, negatives included (' + sv.slice(0, 4) + ')');
+    M._ec_tick_ex(0, -128, 500, -500, 127);
+    sv = saves();
+    check(sv[0] === -127 && sv[1] === 127 && sv[2] === -127 && sv[3] === 127, 'ec_tick_ex clamps -128, 500 and -500 to -127, 127 and -127 (' + sv.slice(0, 4) + ')');
+    M._ec_tick_ex(0x3F00 | 0x4000 | 0x8000, 0, 0, 0, 0);
+    sv = saves();
+    check(sv[4] === 0x3F00 && sv[5] === 0, 'buttons 8..13 latch, bit 14 does not (' + sv[4] + ',' + sv[5] + ')');
+    M._ec_tick_ex(0, 60, 60, 60, 60);
+    M._ec_tick(0x100 | 16);
+    sv = saves();
+    check(sv[0] === 0 && sv[1] === 0 && sv[2] === 0 && sv[3] === 0 && sv[4] === 0, 'ec_tick latches buttons & 0xFF and zeroes the axes (' + sv.slice(0, 5) + ')');
+    check(M._ec_abi_version() === 1, 'ec_abi_version stays 1');
+  }
   check(trapMs < 3000, 'the runaway loop trap is bounded (' + trapMs.toFixed(0) + ' ms)');
+
+  // ---- per-game palettes (plan_CART_PALETTES 1, 6, 8.2): the same vectors the native test reads ----
+  {
+    check(typeof M._ec_palette_glow === 'function', 'ec_palette_glow is exported');
+    const vec = JSON.parse(fs.readFileSync(path.join(repo, 'console', 'tests', 'palette_vectors.json'), 'utf8'));
+    const shown = () => { const p = M._ec_palette_rgba(); const a = M.HEAPU8.slice(p, p + 64); let h = ''; for (let i = 0; i < 16; i++) h += [0, 1, 2].map((c) => ('0' + a[i * 4 + c].toString(16)).slice(-2)).join(''); return { hex: h, a: a }; };
+    const glowNow = () => { const q = M._ec_palette_glow(); return Array.from(M.HEAPU8.slice(q, q + 32)); };
+    const logNow = () => M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+    const consoleHex = vec.console.rgb.join('');
+    const isConsole = () => shown().hex === consoleHex && glowNow().join() === vec.console.glow.concat(vec.console.warm).join();
+    const entryCart = (call, text) => '@entry fn boot() -> i64 { save(0, ' + call + '(r"""' + text + '"""));  return 1; }\n@on_tick fn tick() { }\n';
+    M._ec_reset();
+    load('@on_tick\nfn t() { }\n', 1);
+    check(isConsole(), 'a fresh cart shows the console palette and its glow (marks *1..*6 on slots 9..14)');
+    let parseBad = 0, parseGood = 0;
+    for (const c of vec.parse) {
+      clearSaves(); M._ec_log_clear();
+      const rr = load(entryCart('palette', c.text), 1);
+      const ok = rr.rc === 0 && saves()[0] === c.ok && logNow() === (c.log ? c.log + '\n' : '') &&
+        (c.ok ? (shown().hex === c.rgb && glowNow().join() === c.glow.concat(c.warm).join()) : isConsole());
+      if (!ok) check(false, 'palette() ' + c.name + ' (got ' + saves()[0] + ', log ' + JSON.stringify(logNow()) + ')');
+      c.ok ? parseGood++ : parseBad++;
+    }
+    check(parseGood >= 10 && parseBad >= 25, 'palette(): ' + parseGood + ' good and ' + parseBad + ' bad texts match the vectors, with the exact log lines');
+    for (const f of vec.fade) {
+      const src = '@entry fn boot() -> i64 { palette(r"""' + f.base + '"""); return 1; }\n@on_tick fn tick() { save(1, palette_fade(r"""' + f.target + '""", load(0))); }\n';
+      check(load(src, 1).rc === 0, 'fade cart loads');
+      let allOk = true;
+      for (const c of f.cases) {
+        M.HEAP32[(M._ec_saves() >> 2)] = c.t; M._ec_tick(0);
+        if (shown().hex !== c.rgb || glowNow().join() !== c.glow.concat(c.warm).join() || saves()[1] !== 1) { allOk = false; check(false, 'fade ' + f.base_name + ' -> ' + f.target_name + ' t=' + c.t); }
+      }
+      check(allOk, 'palette_fade ' + f.base_name + ' -> ' + f.target_name + ': ' + f.cases.length + ' values of t equal the vectors');
+    }
+    // palette_ui, through a cart, for the six named palettes
+    for (const u of vec.ui.slice(0, 6)) {
+      const src = '@entry fn boot() -> i64 { palette(r"""' + u.text + '"""); return 1; }\n@on_tick fn tick() { let mut i: i64 = 0; while (i < 16) { save(i, palette_ui(i)); i += 1; } }\n';
+      load(src, 1); M._ec_tick(0);
+      check(saves().slice(0, 16).join() === u.map.join(), 'palette_ui of ' + u.name + ' equals the vectors');
+    }
+    load('@on_tick\nfn t() { let mut i: i64 = 0; while (i < 16) { save(i, palette_ui(i)); i += 1; } }\n', 1); M._ec_tick(0);
+    check(saves().slice(0, 16).join() === [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].join(), 'palette_ui is the identity on the console palette');
+    // the test cart: sets, fades, resets
+    const probe = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'palette_probe.ember'), 'utf8');
+    check(load(probe, 1).rc === 0 && isConsole(), 'palette_probe loads and starts in the console palette');
+    let ticks = 0;
+    const run = (to) => { while (ticks < to) { M._ec_tick(0); ticks++; } };
+    run(59); check(isConsole(), 'probe: console palette until tick 59');
+    run(60); check(!isConsole() && shown().a[16] === 0x34 && glowNow()[12] === 80, 'probe tick 60: CAIRNLIGHT (MOSS in slot 4, AMBER *5)');
+    run(248); check(shown().a[0] === ((0x0b * 128 + 0x18 * 128 + 128) >> 8), 'probe tick 248: the fade at t = 128');
+    run(376); check(shown().hex.slice(0, 6) === '18112b', 'probe tick 376: HEATHLAND');
+    run(400); check(shown().a[60] === 0xff && shown().a[61] === 0x4f && shown().a[62] === 0xd8, 'probe tick 400: palette_set(15, 0xff4fd8)');
+    run(440); check(isConsole(), 'probe tick 440: palette("default")');
+    // reset, cart switch and hot swap
+    load(probe, 1); for (let i = 0; i < 70; i++) M._ec_tick(0);
+    check(!isConsole(), 'the cart has its own colours at tick 70');
+    check(M._ec_reset() === 0 && isConsole(), 'Reset brings the console palette back');
+    load(probe, 1); for (let i = 0; i < 70; i++) M._ec_tick(0);
+    const kept = shown().hex;
+    check(load(probe + '// edited\n', 0).rc === 1 && shown().hex === kept, 'a hot swap keeps the colours');
+    check(load('@on_tick\nfn t() { }\n', 0).rc === 1 && isConsole(), 'a hot swap to a source with no palette call brings the console palette back');
+    load(probe, 1); for (let i = 0; i < 70; i++) M._ec_tick(0);
+    check(load('@on_tick\nfn t() { }\n', 1).rc === 0 && isConsole(), 'a cold load of another cart starts in the console palette');
+    // the name rule
+    const clash = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'palette_clash.ember'), 'utf8');
+    check(load(clash, 1).rc >= 0, 'a cart with its own palette, palette_fade, palette_set, palette_ui and stick compiles');
+    M._ec_tick(0);
+    check(isConsole(), 'the clashing cart leaves the console palette alone (its own functions run)');
+    const idents = fs.readFileSync(path.join(repo, 'console', 'tests', 'fixtures', 'palette_idents.ember'), 'utf8');
+    check(load(idents, 1).rc === 0, 'globals, parameters, locals and fields named like the new natives compile');
+    M._ec_tick(0); M._ec_tick(0);
+    { const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040); let h = 2166136261; for (let i = 0; i < fb.length; i++) { h ^= fb[i]; h = Math.imul(h, 16777619) >>> 0; } check(h === 0x56bb83da, 'palette_idents draws what the starting commit drew (' + h.toString(16) + ')'); }
+    check(load('fn light(a: i64, b: i64) { }\n@on_tick fn tick() { light(1, 2); }\n', 1).rc === -1, 'a function named like a released native (light) still fails to compile');
+    // every shipped cart keeps the console palette for 300 ticks
+    let allConsole = true;
+    for (let i = 0; i < M._ec_cart_count(); i++) {
+      load(cartSource(i), 1);
+      for (let t = 0; t < 300; t++) { if (M._ec_tick((t * 37) & 0x3FFF) === 1) break; if (!isConsole()) { allConsole = false; check(false, 'cart ' + cartName(i) + ' left the console palette'); break; } }
+    }
+    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts keep the console palette and glow for 300 ticks');
+    clearSaves(); M._ec_log_clear();
+  }
 
   // ---- 64 save slots (2.1): slot 63 is readable and writable, load(64) reads 0 ----
   {
@@ -410,7 +518,7 @@ async function main() {
   // ec_stat(16) is the backend (docs/planning/plan_CONSOLE_JIT.md 4.8): the web has no JIT, so every module is on the interpreter.
   check(M._ec_stat(16) === 0, 'ec_stat(16) === 0: the web module runs every cart on the interpreter');
 
-  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 84 traced values as the native interpreter and JIT ----
+  // ---- float parity pin (plan_CONSOLE_JIT.md 4.4, 13): the same 180 traced values (60 per tick, lerp included) as the native interpreter and JIT ----
   {
     const fixDir = path.join(repo, 'console', 'tests', 'fixtures');
     const want = fs.readFileSync(path.join(fixDir, 'float_parity.golden'), 'utf8');
@@ -423,14 +531,14 @@ async function main() {
       for (const row of text.split('\n')) if (row.length) got += 't' + t + ' ' + row + '\n';
       M._ec_log_clear();
     }
-    check(got === want, 'float_parity: the 84 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
+    check(got === want, 'float_parity: the 180 traced values equal float_parity.golden (the native interpreter and JIT print the same)');
   }
 
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----
   function homeRun(src, label, withChecks) {
     const res = { fnv: {}, ok: false, msPerTick: 0, peak: 0, words: [], entryUnits: 0, sumUnits: 0, audioTotal: 0 };
     clearSaves();
-    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_limits(2000000, 10000000, 256);
     M._ec_set_seed(0xC0FFEE);
     const r = load(src, 1);
     hcheck(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
@@ -451,7 +559,7 @@ async function main() {
       res.sumUnits += M._ec_stat(1);
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
-        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+        if (!waveOk(w, i / 5 >= M._ec_audio_music()) || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
       if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {

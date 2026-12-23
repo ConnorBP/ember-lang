@@ -1,0 +1,32 @@
+// shaper_cubic -- filter_lab control: memoryless y = x - x^3/3. A sine of amplitude A gives a third
+// harmonic of A^3/12 and a fundamental of A - A^3/4: the lab's harmonic analysis must match.
+@plugin("shaper_cubic", "Ember", "1.0.0", "Fx")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut ch: i64 = 0;
+        while (ch < channels) {
+            let x: f64 = audio_load_sample(ctx, ch, i) as f64;
+            audio_store_sample(ctx, ch, i, (x - x * x * x / 3.0) as f32);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+@realtime
+fn process_f64(ctx: i64, frames: i64) -> void {
+    let channels: i64 = audio_get_num_input_channels(ctx);
+    let mut i: i64 = 0;
+    while (i < frames) {
+        let mut ch: i64 = 0;
+        while (ch < channels) {
+            let x: f64 = audio_load_sample_f64(ctx, ch, i);
+            audio_store_sample_f64(ctx, ch, i, x - x * x * x / 3.0);
+            ch = ch + 1;
+        }
+        i = i + 1;
+    }
+}

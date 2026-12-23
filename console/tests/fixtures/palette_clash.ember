@@ -1,0 +1,23 @@
+// PALETTE CLASH - a cart written before the palette natives existed: it has its own top-level functions with the names
+// of natives added later (stick, palette, palette_fade, palette_set, palette_ui). They must compile and be the ones
+// called (plan_CART_PALETTES 1.5). Results are left in globals for the test.
+global r: i64[6] = [0, 0, 0, 0, 0, 0];
+
+fn palette(i: i64) -> i64 { return i + 100; }
+fn palette_fade(a: i64, b: i64, c: i64) -> i64 { return a * 10000 + b * 100 + c; }
+fn palette_set(i: i64, rgb: i64) { r[5] = i + rgb; }
+fn palette_ui(slot: i64) -> i64 { return 0 - slot; }
+fn stick(n: i64, axis: i64) -> i64 { return 40 + n * 2 + axis; }
+
+@on_tick
+fn tick() {
+    r[0] = palette(5);
+    r[1] = palette_fade(1, 2, 3);
+    palette_set(7, 9);
+    r[2] = palette_ui(3);
+    r[3] = stick(1, 1);
+    cls(0);
+    color(7);
+    cursor(4, 4);
+    num(r[0] + r[1] + r[2] + r[3] + r[5]);
+}

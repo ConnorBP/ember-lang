@@ -261,6 +261,7 @@
   }
   // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
   // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
+  // Field 0 of a record is the wave in bits 0-2 and, on the music lead, slide flags above it (plan_MUSIC_SLIDE 5.1); the records pass through raw.
   function drainAudio(tick) {
     const p = M._ec_audio_ptr() >> 2;
     let n = M._ec_audio_count();
@@ -572,11 +573,59 @@
   // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
   // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
   // and page visibility. Returns the ticks run.
-  function stepTicks(bits, n) {
+  // The cart's 16 colours (plan_CART_PALETTES 3.1). ec_palette_glow is feature-tested: an old cached module has none and gets the
+  // console palette's glow. A new build id or a frame counter that went back means a cold start (launch, Reset, reboot, return to
+  // the launcher): the colours then snap instead of fading in with Calm on.
+  let palBuild = -1, palReset = -1, palFrame = 0;
+  function glowBytes() { return M && typeof M._ec_palette_glow === 'function' ? M.HEAPU8.slice(M._ec_palette_glow(), M._ec_palette_glow() + 32) : null; }
+  // The console's 16 colours (RGB), and what the page does while a game shows others: the swatches of the sprite and tilemap editors, the
+  // docs' palette widget and the colour chips use .pal-N / .sw-N, which read --pal-N (and --palfg-N, the text on it) from the page root.
+  const CONSOLE_RGB = [0x0b0e14, 0x151b27, 0x212a3a, 0x323e53, 0x4b5a70, 0x71819a, 0xa5b2c4, 0xdde5ee, 0x3e1316, 0x8e1d19, 0xd4401c, 0xf47b1b,
+    0xffb53d, 0xffe38b, 0xfff8e7, 0x4b9bc9];
+  let palShownKey = '', palIsConsole = true;
+  function shownRgb() {
+    if (!M || typeof M._ec_palette_rgba !== 'function') return null;
+    const p = M._ec_palette_rgba(), o = [];
+    for (let i = 0; i < 16; i++) o.push((M.HEAPU8[p + i * 4] << 16) | (M.HEAPU8[p + i * 4 + 1] << 8) | M.HEAPU8[p + i * 4 + 2]);
+    return o;
+  }
+  function paletteIsConsole() { const c = shownRgb(); return !c || c.every(function (v, i) { return v === CONSOLE_RGB[i]; }); }
+  function applyPaletteVars() {
+    const c = shownRgb();
+    if (!c) return;
+    const key = c.join(',');
+    if (key === palShownKey) return;
+    palShownKey = key; palIsConsole = c.every(function (v, i) { return v === CONSOLE_RGB[i]; });
+    const st = document.documentElement.style;
+    for (let i = 0; i < 16; i++) {
+      if (palIsConsole) { st.removeProperty('--pal-' + i); st.removeProperty('--palfg-' + i); continue; }
+      const r = c[i] >> 16, g = (c[i] >> 8) & 255, b = c[i] & 255;
+      st.setProperty('--pal-' + i, 'rgb(' + r + ',' + g + ',' + b + ')');
+      st.setProperty('--palfg-' + i, (r * 299 + g * 587 + b * 114) / 1000 > 140 ? 'rgba(0,0,0,.8)' : 'rgba(255,255,255,.85)');
+    }
+    try { if (window.EP && EP.SpriteUI && EP.SpriteUI.refreshPalette) EP.SpriteUI.refreshPalette(); } catch (e) { /* the panel is not built */ }
+    try { const tm = tilemapHook && tilemapHook.ui(); if (tm && tm.refreshPalette) tm.refreshPalette(); } catch (e) { /* the panel is not built */ }
+    try { if (docsUi && docsUi.refreshPalette) docsUi.refreshPalette(); } catch (e) { /* the panel is not built */ }
+  }
+  function syncPalette() {
+    if (!M || !renderer || typeof M._ec_palette_rgba !== 'function') return;
+    applyPaletteVars();
+    const p = M._ec_palette_rgba();
+    const bid = M._ec_stat(10), rn = M._ec_stat(9), fr = M._ec_stat(0);
+    const snap = bid !== palBuild || rn !== palReset || fr < palFrame;
+    palBuild = bid; palReset = rn; palFrame = fr;
+    renderer.syncPalette(M.HEAPU8.subarray(p, p + 64), glowBytes(), snap);
+  }
+  function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
+  function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
+    const ax = axes || [0, 0, 0, 0];
+    return hasTickEx() ? M._ec_tick_ex(bits & 0x3FFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
+  }
+  function stepTicks(bits, n, axes) {
     const want = Math.max(1, Math.min(100000, (n | 0) || 1));
     let k = 0;
     while (k < want && M && loaded && !trapped && !idle && !crashed) {
-      const rc = safe(function () { return M._ec_tick(bits & 255); });
+      const rc = safe(function () { return tickCore(bits, axes); });
       if (rc === ABORT) break;
       k++;
       afterCall(true);
@@ -1637,7 +1686,8 @@
     };
     const fresh = async function () {
       M = await factory();
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       writeSaves(cartId);
       noteSavesLoaded();
       M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1);
@@ -1689,10 +1739,12 @@
   // ---- input (spec 4.B.6) ---------------------------------------------------------------------------------
   const KEYMAP = {
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
-    KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7
+    KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
+    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
+  let latchedKeys = [];   // key codes pressed since the last tick (a tap shorter than a tick still moves a key stick once)
   const padBtns = document.querySelectorAll('[data-bit]');
   let padInput = null;
   function held() { return keyBits | (padInput ? padInput.ptrBits() : 0); }
@@ -1719,6 +1771,7 @@
     if (!keysDown.has(e.code)) {
       keysDown.add(e.code);
       latched |= (1 << KEYMAP[e.code]);
+      latchedKeys.push(e.code);
       recomputeKeys(); updateDown();
     }
   });
@@ -1726,6 +1779,83 @@
     if (!(e.code in KEYMAP)) return;
     if (keysDown.delete(e.code)) { recomputeKeys(); updateDown(); }
   });
+
+  // ---- stick input: begin ----
+  // The analog sticks, the six extra buttons and the optional mouse look (docs/planning/plan_CONSOLE_STICKS.md 4, 6).
+  // Pure: it reads the world through `env` ({ getGamepads(), keysHeld(), takeLatchedKeys(), pointerLocked(), log(msg) }),
+  // which the stick_input test fakes. poll() returns { bits, axes: [lx, ly, rx, ry] } and consumes the mouse accumulator.
+  const STICK_DEADZONE = 4096;       // raw units of 32767, as the native default
+  const STICK_FOLD = 12000;          // the left stick sets the D-pad bits past this raw value
+  const TRIGGER_RAW = 16384;         // an analog trigger is down above this (value > 0.5 also counts)
+  const MOUSE_LOOK_GAIN = 4;         // stick units per CSS pixel of mouse movement
+  function stickAxisValue(r, dz) {   // the pinned integer formula (4.1): -127..127, 127 exactly at full travel
+    let a = Math.abs(r);
+    if (a > 32767) a = 32767;
+    if (a <= dz) return 0;
+    const v = Math.floor(((a - dz) * 127 + Math.floor((32767 - dz) / 2)) / (32767 - dz));
+    return r < 0 ? -v : v;
+  }
+  function makeStickInput(env) {
+    const warned = Object.create(null);
+    let mouseX = 0, mouseY = 0, mouseBits = 0;
+    function clamp127(v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
+    function rawOf(f) { return Math.round(Math.max(-1, Math.min(1, +f || 0)) * 32767); }
+    function pickPad() {
+      const list = env.getGamepads ? env.getGamepads() : null;
+      if (!list) return null;
+      for (let i = 0; i < list.length; i++) {
+        const g = list[i];
+        if (!g || !g.connected) continue;
+        if (g.mapping === 'standard') return g;
+        if (!warned[g.id]) { warned[g.id] = true; env.log('gamepad ignored (not a standard mapping): ' + g.id); }
+      }
+      return null;
+    }
+    function down(g, i) { const b = g.buttons[i]; return !!b && (b.pressed || b.value > 0.5); }
+    function padFrame() {
+      const f = { bits: 0, axes: [0, 0, 0, 0] };
+      const g = pickPad();
+      if (!g) return f;
+      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [12, 4], [13, 8], [14, 1], [15, 2]];
+      for (let i = 0; i < map.length; i++) if (down(g, map[i][0])) f.bits |= map[i][1];
+      const ax = g.axes || [];
+      const raw = [rawOf(ax[0]), rawOf(ax[1]), rawOf(ax[2]), rawOf(ax[3])];
+      if (raw[0] < -STICK_FOLD) f.bits |= 1;
+      if (raw[0] > STICK_FOLD) f.bits |= 2;
+      if (raw[1] < -STICK_FOLD) f.bits |= 4;
+      if (raw[1] > STICK_FOLD) f.bits |= 8;
+      for (let i = 0; i < 4; i++) f.axes[i] = stickAxisValue(raw[i], STICK_DEADZONE);
+      return f;
+    }
+    function keyAxes(codes) {   // WASD is the left stick, the arrows the right (4.4); opposite keys cancel
+      const has = function (c) { return codes.indexOf(c) >= 0 ? 127 : 0; };
+      return [has('KeyD') - has('KeyA'), has('KeyS') - has('KeyW'), has('ArrowRight') - has('ArrowLeft'), has('ArrowDown') - has('ArrowUp')];
+    }
+    return {
+      poll: function () {
+        const f = padFrame();
+        const held = Array.from(env.keysHeld ? env.keysHeld() : []);
+        const latched = env.takeLatchedKeys ? env.takeLatchedKeys() : [];
+        const ka = keyAxes(held.concat(latched));   // a tap shorter than a tick still reaches one tick
+        const locked = !!(env.pointerLocked && env.pointerLocked());
+        let mx = 0, my = 0;
+        if (locked) { mx = Math.round(mouseX * MOUSE_LOOK_GAIN); my = Math.round(mouseY * MOUSE_LOOK_GAIN); }
+        mouseX = 0; mouseY = 0;
+        const ex = [0, 0, mx, my];
+        for (let i = 0; i < 4; i++) f.axes[i] = clamp127(f.axes[i] + ka[i] + ex[i]);
+        if (locked) f.bits |= mouseBits;
+        return f;
+      },
+      mouseMove: function (dx, dy) { if (env.pointerLocked && env.pointerLocked()) { mouseX += dx; mouseY += dy; } },
+      mouseButton: function (button, isDown) {   // left is R2, right is L2 (6.4), only while locked
+        const bit = button === 0 ? 8192 : (button === 2 ? 4096 : 0);
+        if (!bit) return;
+        if (isDown && env.pointerLocked && env.pointerLocked()) mouseBits |= bit; else mouseBits &= ~bit;
+      },
+      clear: function () { mouseX = 0; mouseY = 0; mouseBits = 0; }
+    };
+  }
+  // ---- stick input: end ----
 
   // ---- virtual pad input: begin ----
   function makePadInput(env) {
@@ -1842,7 +1972,40 @@
     onLatch: function (bits) { latched |= bits; },
     onUpdate: updateDown
   });
+  const stickInput = makeStickInput({
+    getGamepads: function () { return navigator.getGamepads ? navigator.getGamepads() : []; },
+    keysHeld: function () { return keysDown; },
+    takeLatchedKeys: function () { const a = latchedKeys; latchedKeys = []; return a; },
+    pointerLocked: function () { return mouseLookOn() && document.pointerLockElement === el.screen; },
+    log: function (m) { try { console.log('[pad] ' + m); } catch (e) { /* no console */ } }
+  });
+  // ---- mouse look (an option, off by default; 6.4): pointer lock on the screen, movement is the right stick ----
+  const K_MOUSELOOK = NS + 'mouseLook';
+  const mouseCapable = !EMBED && !!(window.matchMedia && window.matchMedia('(any-pointer: fine)').matches) && !!el.screen.requestPointerLock;
+  let mouseLookPref = store.get(K_MOUSELOOK) === '1';
+  function mouseLookOn() { return mouseCapable && mouseLookPref; }
+  const mlBox = $('chkMouseLook');
+  if (mlBox) {
+    mlBox.checked = mouseLookPref;
+    mlBox.closest('.km-mouse').hidden = !mouseCapable;
+    mlBox.addEventListener('change', function () {
+      mouseLookPref = mlBox.checked;
+      store.set(K_MOUSELOOK, mouseLookPref ? '1' : '0');
+      if (!mouseLookPref && document.exitPointerLock && document.pointerLockElement === el.screen) document.exitPointerLock();
+    });
+  }
+  el.screen.addEventListener('click', function () {
+    if (mouseLookOn() && loaded && document.pointerLockElement !== el.screen) { try { el.screen.requestPointerLock(); } catch (e) { /* refused */ } }
+  });
+  document.addEventListener('mousemove', function (e) { stickInput.mouseMove(e.movementX || 0, e.movementY || 0); });
+  document.addEventListener('mousedown', function (e) { if (document.pointerLockElement === el.screen) { e.preventDefault(); stickInput.mouseButton(e.button, true); } });
+  document.addEventListener('mouseup', function (e) { stickInput.mouseButton(e.button, false); });
+  document.addEventListener('contextmenu', function (e) { if (document.pointerLockElement === el.screen) e.preventDefault(); });
+  document.addEventListener('pointerlockchange', function () { if (document.pointerLockElement !== el.screen) stickInput.clear(); });
+
   function clearAllInput() {
+    stickInput.clear();
+    latchedKeys = [];
     keysDown.clear();
     recomputeKeys();
     padInput.clear();
@@ -1911,6 +2074,9 @@
   // ---- main loop (spec 4.B.7, pinned) --------------------------------------------------------------------
   let acc = 0, last = performance.now();
   let tickMsSum = 0, tickN = 0, perfAt = 0;
+  const unitRing = [];                  // the units of the last 300 ticks, for the p99 estimate in the meter
+  const UNIT_RING_MAX = 300, UNIT_RING_MIN = 30;
+  let unitRingBuild = -1;               // the build the ring belongs to: a new build (load, hot swap) starts it again
   let chordTicks = 0, waitChordRelease = false;
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
@@ -1923,7 +2089,8 @@
     let steps = 0;
     while (acc >= TICK_MS && steps < 4) {
       if (canTick()) {
-        const rawB = held() | latched;
+        const sf = stickInput.poll();
+        const rawB = held() | latched | sf.bits;
         const chordHeld = (rawB & MENU_CHORD) === MENU_CHORD;
         if (waitChordRelease) {
           if ((rawB & MENU_CHORD) === 0) waitChordRelease = false;
@@ -1945,10 +2112,12 @@
         }
         const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
-        const rc = safe(function () { return M._ec_tick(b); });
+        const rc = safe(function () { return tickCore(b, sf.axes); });
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
+          const bid = stat(10); if (bid !== unitRingBuild) { unitRing.length = 0; unitRingBuild = bid; }
+          unitRing.push(stat(1)); if (unitRing.length > UNIT_RING_MAX) unitRing.shift();
           if (bootWatchdogArmed) {
             bootWatchdogArmed = false;
             if (rc !== 0 && cartId === 'launcher' && cartMarket) {
@@ -1972,6 +2141,7 @@
     if (steps === 4) acc = 0;
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
+      safe(syncPalette);                             // the cart's own 16 colours: marks the frame, the draw below shows them
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }); });
       if (d0 !== ABORT) updateBlChip(d, now);
@@ -1987,7 +2157,16 @@
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
     const ms = tickN ? tickMsSum / tickN : 0;
-    el.perf.textContent = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms';
+    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms', over = '';
+    if (unitRing.length >= UNIT_RING_MIN && EP.Editor && EP.Editor.tickCost) {   // the p99 tick on the handheld and in the browser
+      const pt = EP.Editor.tickCost.perfText(unitRing);
+      txt += ' ' + MID + ' ' + pt.text; over = pt.over;
+    }
+    el.perf.textContent = txt;
+    el.perf.classList.toggle('perf-warn', over !== '');
+    el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
+      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about 22 ns in the browser).'
+      : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
   }
   document.addEventListener('visibilitychange', function () {
@@ -2031,7 +2210,18 @@
   function palette() {                               // the raw 16 colours (RGBA bytes) once a module is loaded, else rgba is null
     let rgba = null;
     try { if (M && M._ec_palette_rgba) { const p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } } catch (e) { rgba = null; }
-    return { rgba: rgba, names: PALETTE_NAMES.slice() };
+    let names = PALETTE_NAMES.slice();
+    const own = !!rgba && !paletteIsConsole();
+    if (own) {               // the game shows colours of its own: its names for them (from its palette text), else the hex
+      const text = Object.keys(session.texts).map(function (k) { return k === session.active && editor ? editor.getValue() : session.texts[k]; }).join('\n');
+      const given = EP.Lex && EP.Lex.paletteNames ? EP.Lex.paletteNames(text) : {};
+      names = [];
+      for (let i = 0; i < 16; i++) {
+        const hex = [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]].map(function (v) { return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+        names.push(given[hex] || hex);
+      }
+    }
+    return { rgba: rgba, names: names, own: own };
   }
   // ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----
   function installMusicHook(env) {
@@ -3222,6 +3412,7 @@
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location)) || '/api/v1',
         getProject: function () { return currentProject(); },
         getScreenCanvas: function () { return $('screen'); },
+        paletteIsConsole: function () { return paletteIsConsole(); },
         getCartMeta: function () {
           const c = cartById(cartId);
           return { id: cartId, title: c ? c.title : cartId };
@@ -3277,7 +3468,8 @@
     }
     if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
     const rv = safe(function () {
-      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      palBuild = -1; palReset = -1;
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
       carts = [];
       const n = M._ec_cart_count();
       for (let i = 0; i < n; i++) {

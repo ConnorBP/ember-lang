@@ -72,17 +72,17 @@ fn init_table_geometry() {
 
     // 5. Left & Right Inlane/Outlane Dividers + Flipper Feed Guides
     add_wall(20, 188, 20, 218, 140, W_SOLID);        // Left inlane vertical wall
-    add_wall(20, 218, 46, 234, 110, W_SOLID);        // Left flipper feed rail
+    add_wall(20, 214, 46, 230, 110, W_SOLID);        // Left flipper feed rail (flush with the blade's top edge)
     add_wall(125, 188, 125, 218, 140, W_SOLID);      // Right inlane vertical wall
-    add_wall(125, 218, 99, 234, 110, W_SOLID);       // Right flipper feed rail
+    add_wall(125, 214, 99, 230, 110, W_SOLID);       // Right flipper feed rail
 
     // 6. Left Slingshot triangle: active rubber (32,182)-(48,216), passive back/bottom
-    add_wall(32, 182, 48, 216, 180, W_SLING_L);      // Active kicker face
+    add_wall(32, 182, 48, 216, 190, W_SLING_L);      // Active kicker face
     add_wall(32, 182, 32, 208, 130, W_SOLID);        // Left side facing inlane
     add_wall(32, 208, 48, 216, 130, W_SOLID);        // Bottom facing flipper guide
 
     // 7. Right Slingshot triangle: active rubber (113,182)-(97,216), passive back/bottom
-    add_wall(113, 182, 97, 216, 180, W_SLING_R);     // Active kicker face
+    add_wall(113, 182, 97, 216, 190, W_SLING_R);     // Active kicker face
     add_wall(113, 182, 113, 208, 130, W_SOLID);      // Right side facing inlane
     add_wall(113, 208, 97, 216, 130, W_SOLID);       // Bottom facing flipper guide
 
@@ -103,6 +103,13 @@ fn init_table_geometry() {
     // 11. Subtle mid-wall angled cheeks to keep balls active & prevent dead stalls
     add_wall(6, 166, 12, 178, 160, W_SOLID);         // Left lower cheek
     add_wall(139, 172, 132, 182, 160, W_SOLID);      // Right lower cheek
+
+    // 11b. Deflector posts: no ball can balance between the cabinet and the top edge of a target bank
+    add_wall(6, 117, 10, 124, 150, W_SOLID);         // over the rune targets
+    add_wall(16, 157, 6, 166, 150, W_SOLID);         // and under them
+    add_wall(139, 113, 137, 120, 150, W_SOLID);      // over the drop targets,
+    add_wall(137, 120, 129, 165, 150, W_SOLID);      // a back wall 3 px behind them (a fallen target leaves no pocket)
+    add_wall(129, 165, 139, 172, 150, W_SOLID);      // and under them
 
     // 12. 3 Forge Pop Bumpers
     bumpers[0].x = 50;  bumpers[0].y = 86;  bumpers[0].r = 10;
@@ -148,6 +155,9 @@ fn spawn_ball_in_shooter(slot: i64) {
     balls[slot].trail_x = balls[slot].x;
     balls[slot].trail_y = balls[slot].y;
     balls[slot].hot = 0;
+    balls[slot].spin = 0;
+    balls[slot].fx = 0;
+    balls[slot].fy = 0;
 }
 
 fn active_ball_count() -> i64 {
@@ -192,7 +202,18 @@ fn serve_next_ball() {
     }
 }
 
+// No two tables stand quite alike: a hair of sideways lean (never none, so nothing can balance), rubber a touch fresher
+// or older, coils a touch stronger or weaker. Drawn once a game, symmetric about the nominal table.
+fn table_setup() {
+    g_lean = 4 + rnd(LEAN_MAX - 3);
+    if (rnd(2) == 0) { g_lean = -g_lean; }
+    g_rub = rnd(5) - 2;
+    for (let mut i: i64 = 0; i < 5; i += 1) { g_trim[i] = rnd(7) - 3; }
+    g_search_t = 0;
+}
+
 fn reset_new_game() {
+    table_setup();
     g_score = 0;
     g_ball_num = 1;
     g_balls_left = BALLS_PER_GAME;
@@ -211,6 +232,7 @@ fn reset_new_game() {
 
 // Award score (respects TILT and updates Extra Ball & live High Score persistence).
 fn award_score(pts: i64, bonus_add: i64, wx: i64, wy: i64, show_pop: bool) {
+    g_search_t = 0;
     if (g_tilted || g_mode != M_PLAY) { return; }
     g_score += pts;
     g_bonus += bonus_add;
@@ -261,6 +283,7 @@ fn trigger_multiball() {
     balls[slot].trail_x = balls[slot].x;
     balls[slot].trail_y = balls[slot].y;
     balls[slot].hot = 1;
+    balls[slot].spin = 0;
     g_multiball = true;
     g_mb_count += 1;
     if (g_mb_count > g_best_mb) {

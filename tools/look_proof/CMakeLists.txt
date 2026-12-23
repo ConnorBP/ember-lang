@@ -1,0 +1,32 @@
+# look_proof: the screen look as it was before the cheaper one (today/) against the look in this tree, timed and compared (docs/planning/plan_DISPLAY.md
+# section 17). A tool: no product build includes it. To run it (SDL_VIDEODRIVER=offscreen keeps it off the screen):
+#   cmake -S tools/look_proof -B build_look_proof -G Ninja -DEMBER_BUILD=$PWD/build && cmake --build build_look_proof && build_look_proof/look_scenes s.bin console/carts/*.ember && SDL_VIDEODRIVER=offscreen build_look_proof/look_proof --scenes s.bin --compare 720x720
+# EMBER_BUILD = a finished build of the repository (for look_scenes, which plays the carts). Without --compare it prints times. For the ANS13 add
+# -DCMAKE_TOOLCHAIN_FILE=$PWD/console/linux/toolchain-aarch64-rk3326-oldglibc.cmake (no EMBER_BUILD), and run run_look.sh there.
+cmake_minimum_required(VERSION 3.16)
+project(look_proof C CXX)
+set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+find_package(SDL2 REQUIRED)
+add_executable(look_proof look_proof.cpp today/today_gl.cpp ${REPO}/console/display/display_gl.cpp ${REPO}/console/display/display_core.cpp)
+target_include_directories(look_proof PRIVATE ${REPO}/console/display ${CMAKE_CURRENT_LIST_DIR})
+target_compile_options(look_proof PRIVATE -ffp-contract=off -Wall -O3)
+if(EMBER_GLIBC_COMPAT)
+  target_sources(look_proof PRIVATE ${REPO}/console/linux/glibc_compat.c)
+endif()
+if(TARGET SDL2::SDL2)
+  target_link_libraries(look_proof PRIVATE SDL2::SDL2)
+else()
+  target_include_directories(look_proof PRIVATE ${SDL2_INCLUDE_DIRS})
+  target_link_libraries(look_proof PRIVATE ${SDL2_LIBRARIES})
+endif()
+if(EMBER_BUILD)
+  add_executable(look_scenes scenes.cpp ${REPO}/console/core/console_abi.cpp)
+  target_include_directories(look_scenes PRIVATE ${REPO}/console/core ${REPO}/src)
+  foreach(lib ember_console_core ember_console_carts ember_ext_math ember ember_frontend ember ember_frontend ember_ed25519)
+    target_link_libraries(look_scenes PRIVATE ${EMBER_BUILD}/lib${lib}.a)
+  endforeach()
+endif()

@@ -20,6 +20,7 @@
   const W = 160, H = 144;
   const FB = 0x1000, PAL = 0x8000, SRC = 0x100000, SRC_MAX = 1048576;
   const DIAG = 0x60000, DIAG_MAX = 16384, LOG = 0x64000, LOG_MAX = 8192;
+  const GLOWB = 0x6a000;   // 32 bytes: the console palette's glow (16) and warmth (16), as ec_palette_glow()
   const AUD = 0x66000, SAVES = 0x67000, DISP = 0x68000, LP = 0x69000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
   const PALETTE = ['0b0e14', '151b27', '212a3a', '323e53', '4b5a70', '71819a', 'a5b2c4', 'dde5ee',
     '3e1316', '8e1d19', 'd4401c', 'f47b1b', 'ffb53d', 'ffe38b', 'fff8e7', '4b9bc9'];
@@ -81,6 +82,9 @@
       HEAPU8[PAL + i * 4 + 2] = parseInt(PALETTE[i].slice(4, 6), 16);
       HEAPU8[PAL + i * 4 + 3] = 255;
     }
+    for (let i = 9; i <= 14; i++) HEAPU8[GLOWB + i] = (i - 8) * 16;                                   // the console palette's marks *1..*6
+    for (let i = 9; i <= 14; i++) HEAPU8[GLOWB + 16 + i] = 255;                                        // ... all warm
+
     // carts
     const cartLen = [];
     MOCK_CARTS.forEach((c, i) => {
@@ -95,7 +99,7 @@
     let units = 0, maxUnits = 0, setupUnits = 0;
     let diag = '', diagLen = 0, logText = '', logLen = 0, audioCount = 0, dirty = 0;
     let sqx = 76, sqy = 100;
-    let nextLimits = [1000000, 10000000, 256];
+    let nextLimits = [2000000, 10000000, 256];
 
     function setDiag(s) { diag = s; diagLen = putText(DIAG, DIAG_MAX, s); }
     function setLog(s) { logText = s; logLen = putText(LOG, LOG_MAX, s); }
@@ -134,6 +138,7 @@
       _ec_width() { return W; },
       _ec_height() { return H; },
       _ec_palette_rgba() { return PAL; },
+      _ec_palette_glow() { return GLOWB; },
       // the 16-byte display block (docs/planning/plan_DISPLAY.md 2): [1] is the backlight. #mock-bl sweeps it 100 -> 30
       // -> 100 over 240 ticks (a stand-in for a cart calling backlight()), so the shell can be checked without a cart.
       _ec_display() { return DISP; },
@@ -202,11 +207,12 @@
         }
         lastRc = 1; return 1;
       },
+      _ec_tick_ex(buttons) { return this._ec_tick(buttons & 0x3FFF); },
       _ec_tick(buttons) {
         audioCount = 0;
         if (!mod || status === 2) return 2;
         if (status === 1) return 1;
-        btnPrev = btnNow; btnNow = buttons & 255;
+        btnPrev = btnNow; btnNow = buttons & 0x3FFF;
         frame++;
         if (sweepBl) { const t = (frame % 240) / 120; HEAPU8[DISP + 1] = Math.round(100 - 70 * (t < 1 ? t : 2 - t)); }
         if (mod.crash && frame >= 30) throw new WebAssembly.RuntimeError('mock: unreachable executed');

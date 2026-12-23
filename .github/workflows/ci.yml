@@ -11,6 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
+#   backend-conf — the wasm backend's conformance suite (ctest -L backend_conf), the only job that runs it
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
@@ -114,7 +115,8 @@ jobs:
           # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
           # are skipped. The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak --timeout 60 --output-on-failure
+          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 and linux-arm64-qemu run them.
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
         run: |
@@ -188,7 +190,8 @@ jobs:
       - name: ctest
         run: |
           cd build
-          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak \
+          # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
 
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
@@ -205,8 +208,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build
       - name: Install emsdk (pinned)
         run: |
           git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
@@ -244,6 +247,33 @@ jobs:
           # Advisory only (never fails the job): a byte difference is expected across emsdk versions.
           cd ..
           cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
+
+  # ---- The wasm backend's conformance suite: every tests/lang valid_/runtime_ script, the matrix and the four filters on the
+  # interpreter, the x64 JIT and the emitted wasm under node, bit for bit, plus the 12 emitter mutants (docs/planning/plan_WASM_BACKEND.md
+  # section 8). The whole corpus runs here and in no other job (the Windows job does not build it; macos-arm64 and linux-arm64-qemu
+  # exclude the backend_conf label). NO_WORKLET=1: the AudioWorklet part of the filters test is not run here.
+  backend-conf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
+      - name: Configure + build the runners
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
+      - name: ctest -L backend_conf
+        env:
+          NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
+        run: |
+          cd build_conf
+          ctest -L backend_conf --output-on-failure
 
   # ---- Ember Pocket: the committed web modules (no Emscripten needed) ----
   # web/console/ember_console.js and ember_console_js.js are generated and committed. This runs the node ABI
@@ -414,8 +444,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Configure sanitizer build
         run: |
           cmake -G Ninja \
@@ -466,7 +496,7 @@ jobs:
         with:
           submodules: true
       - name: Install cppcheck
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
+        run: sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cppcheck
       - name: Run cppcheck
         run: |
           # Raw output to a file first: under bash -eo pipefail a grep that
@@ -502,8 +532,8 @@ jobs:
           submodules: true
       - name: Install clang + cmake + ninja
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang clang-tidy cmake ninja-build
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y clang clang-tidy cmake ninja-build
       - name: Configure (export compile commands, skip VST3)
         run: |
           cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ \
@@ -536,8 +566,8 @@ jobs:
           submodules: true
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
@@ -570,8 +600,8 @@ jobs:
           submodules: true
       - name: Install build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build clang
       - name: Configure + build fuzzers (skip VST3)
         run: |
           # BOTH compilers must be clang: ENABLE_FUZZERS instruments every C
@@ -647,8 +677,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
       - name: Configure (coherent -L/-E runtime; never plain -L)
         run: |
           cmake -G Ninja -S . -B build_arm64 \
@@ -657,10 +687,12 @@ jobs:
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
       - name: Build
         run: cmake --build build_arm64 -j "$(nproc)"
+      # The three heaviest filter suites run on real ARM64 in macos-arm64 (2 to 4 minutes each). Emulated they took 20 to 45 minutes each and
+      # hit their limit on a slow runner (2026-12-22). filter_lab_selftest, _controls and _squelch stay here.
       - name: ctest under qemu-aarch64
         run: |
           ctest --test-dir build_arm64 --output-on-failure -j "$(nproc)" \
-            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism))$' -LE 'soak|backend_conf'
 
   # ---- Linux AArch64 JIT under BTI/PAC ENFORCEMENT (qemu-aarch64 -cpu max) ----
   # Builds ember_cli with -mbranch-protection=standard (C/C++/ASM), asserts the
@@ -677,8 +709,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user
       - name: Build with branch protection and run under -cpu max
         run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
@@ -690,8 +722,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip \
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev zip unzip \
             g++-aarch64-linux-gnu qemu-user libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri
       - name: Configure + build ember_pocket_native
         run: |
@@ -702,11 +734,11 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test
+            --target ember_pocket_native console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test pocket_backend_test pocket_jit_guard_test pocket_perf_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio)$' --output-on-failure
+          ctest -R '^(console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|pocket_backend|pocket_jit_guard|pocket_perf|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"

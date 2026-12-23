@@ -1,0 +1,212 @@
+// GLASSKEY HALL - shared UI helpers: text, menus, the curtain fade, the typed story box, the hall backdrop, stars and the menu sounds.
+// (The text, menu and curtain helpers are copied from ROMI'S CASTLE's ui.ember so both games of the series feel alike.)
+
+fn ui_cx(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+// cosmetic randomness only (stars, dust): it never feeds a game state
+fn ui_lcg() -> i64 {
+    g_lcg = (g_lcg * 1103515245 + 12345) & 0x7FFFFFFF;
+    return g_lcg >> 8;
+}
+
+fn ui_text_c(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(textw(s)), y);
+    text(s);
+}
+
+fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
+    let x: i64 = ui_cx(textw(s));
+    color(shade);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- menu sounds (every sound is a short blip; the music is audio.ember) ----
+fn ui_sfx_move() {
+    voice(0, 5);
+    tone(440, 520, 20);
+}
+
+fn ui_sfx_ok() {
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn ui_sfx_back() {
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn ui_sfx_deny() {
+    voice(0, 8);
+    tone(240, 160, 70);
+}
+
+fn ui_sfx_type() {
+    voice(0, 3);
+    tone(900, 900, 6);
+}
+
+// ---- the curtain: the screen closes from top and bottom to the middle, then opens ----
+fn ui_curtain_h() -> i64 {
+    if (g_fade_t <= 0) { return 0; }
+    let mut c: i64 = g_fade_t;
+    if (c > FADE_LEN) { c = 2 * FADE_LEN + 1 - c; }
+    return (c * 72) / FADE_LEN;
+}
+
+fn ui_fade_draw() {
+    let h: i64 = ui_curtain_h();
+    if (h <= 0) { return; }
+    camera(0, 0);
+    light(100);
+    color(VOID);
+    rect(0, 0, 160, h);
+    rect(0, 144 - h, 160, h);
+    color(DUSK);
+    rect(0, h, 160, 1);
+    rect(0, 143 - h, 160, 1);
+}
+
+fn ui_arrow(x: i64, y: i64, col: i64) {
+    color(col);
+    rect(x, y, 1, 5);
+    rect(x + 1, y + 1, 1, 3);
+    rect(x + 2, y + 2, 1, 1);
+}
+
+fn ui_menu_row(s: u8[], y: i64, selected: bool) {
+    let x: i64 = ui_cx(textw(s));
+    if (selected) {
+        color(GLOW);
+        cursor(x, y);
+        text(s);
+        ui_arrow(x - 8, y, AMBER);
+    } else {
+        color(FOG);
+        cursor(x, y);
+        text(s);
+    }
+}
+
+fn ui_panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(edge);
+    rectb(x, y, w, h);
+}
+
+// ---- the typed-out story box: draws the first n chars of s at (x, y); returns n minus the line's length ----
+fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64, col: i64) -> i64 {
+    let l: i64 = len(s);
+    if (n > 0) {
+        color(col);
+        cursor(x, y);
+        if (n >= l) {
+            text(s);
+        } else {
+            text(s[0..n]);
+        }
+    }
+    return n - l;
+}
+
+// ---- a star (7x7) at (x, y): lit GLOW with a SPARK core, or a dull outline ----
+fn ui_star(x: i64, y: i64, lit: bool) {
+    if (lit) {
+        color(AMBER);
+        rect(x + 3, y, 1, 7);
+        rect(x, y + 3, 7, 1);
+        rect(x + 1, y + 1, 5, 5);
+        color(GLOW);
+        rect(x + 2, y + 2, 3, 3);
+        color(SPARK);
+        rect(x + 3, y + 3, 1, 1);
+    } else {
+        color(SLATE);
+        rect(x + 3, y, 1, 7);
+        rect(x, y + 3, 7, 1);
+        color(DUSK);
+        rect(x + 2, y + 2, 3, 3);
+    }
+}
+
+fn ui_stars_row(x: i64, y: i64, n: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        ui_star(x + i * 9, y, i < n);
+    }
+}
+
+// the stars of the night sky, except those inside the box (x, y, w, h): a screen of text keeps its background clean under the glyphs
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
+    for (let mut i: i64 = 0; i < 26; i += 1) {
+        let x: i64 = (i * 53 + 17) % 160;
+        let y: i64 = (i * 29 + 5) % 62;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
+        color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+        rect(x, y, 1, 1);
+    }
+}
+
+// ---- one organ pipe: a standing tube with a lip, a dark mouth and a bright side; lit pipes glow ----
+fn ui_pipe(x: i64, top: i64, w: i64, lit: bool) {
+    color(lit ? AMBER : STEEL);
+    rect(x, top, w, 144 - top);
+    color(lit ? GLOW : MIST);
+    rect(x + 1, top + 1, 1, 143 - top);
+    color(lit ? BLAZE : SLATE);
+    rect(x + w - 2, top, 2, 144 - top);
+    color(VOID);
+    rect(x + 1, top + 6, w - 2, 3);
+    color(lit ? SPARK : FROST);
+    rect(x, top, w, 1);
+}
+
+// ---- the hall's night backdrop (title, cards, song list): a moon window, a row of pipes along the floor, the first `lit` of them aglow ----
+fn ui_hall_backdrop(lit: i64) {
+    cls(NIGHT);
+    ui_stars_box(0, 0, 0, 0);
+    // the tall window with the moon
+    color(DUSK);
+    rect(58, 34, 44, 62);
+    color(SLATE);
+    rect(60, 36, 40, 58);
+    color(NIGHT);
+    rect(62, 38, 36, 54);
+    color(MIST);
+    circ(80, 54, 9);
+    color(NIGHT);
+    circ(84, 51, 8);
+    color(SLATE);
+    rect(79, 38, 2, 54);
+    rect(62, 62, 36, 2);
+    // pipes along the floor, tall to short
+    color(DUSK);
+    rect(0, 112, 160, 32);
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        let h: i64 = 112 - ((i * 7) % 5) * 5 - (i % 3) * 3;
+        ui_pipe(i * 13 + 2, h, 11, i < lit);
+    }
+}
+
+// a few keys drifting down the four lanes: the title's picture of what the game is (ink to strike, glass to spare)
+fn ui_drift_keys() {
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let lane: i64 = (i * 5 + 1) % 4;
+        let y: i64 = 40 + ((g_t / 2 + i * 21) % 48);
+        kd_key(lane, y, (i % 3 == 2) ? 2 : 1);
+    }
+}
+
+// the hall's lane floor: the part of the screen behind the four lanes; drawn once a tick under the keys
+fn ui_pip_color(i: i64, k: i64) -> i64 {
+    if (i < k) { return FLAME; }
+    if (i < 8) { return AMBER; }
+    return GLOW;
+}

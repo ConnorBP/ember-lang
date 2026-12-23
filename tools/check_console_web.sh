@@ -157,6 +157,9 @@ wave1_music_wasm_and_fast() {
   # pad_input_test: virtual controller pointer capture, mobile touch reconciliation and stuck-switch guards; node only
   node "$ROOT/console/tests/pad_input_test.cjs" "$ROOT" > "$LOGDIR/pad_input.log" 2>&1 || { tail -40 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test failed"; sub_rc=1; }
   grep -q '^pad_input_test: PASS' "$LOGDIR/pad_input.log" || { tail -20 "$LOGDIR/pad_input.log"; echo "::error::pad_input_test printed no PASS line"; sub_rc=1; }
+  # stick_input_test: the deadzone vectors, the fake gamepad, the key sticks and mouse look, _ec_tick_ex in the frame loop; node only
+  node "$ROOT/console/tests/stick_input_test.cjs" "$ROOT" > "$LOGDIR/stick_input.log" 2>&1 || { tail -40 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test failed"; sub_rc=1; }
+  grep -q '^stick_input_test: PASS' "$LOGDIR/stick_input.log" || { tail -20 "$LOGDIR/stick_input.log"; echo "::error::stick_input_test printed no PASS line"; sub_rc=1; }
   # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
   node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; sub_rc=1; }
   grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; sub_rc=1; }
@@ -225,6 +228,17 @@ wave2_warmlings() {
   return "$sub_rc"
 }
 
+wave2_lantern_wall() {
+  local sub_rc=0 t_lw=$SECONDS
+  # lantern_wall_test: the lint (forbidden words, pronouns, the TIDE colour), a scripted run from NEW GAME through all eight nights to the ending
+  # and the scoreboard with real presses for the menus and the cart's own build code for the nights, the save across a restart, and a long
+  # random-input run on the real limits (no trap, every tick inside the per-tick budget); about 2 minutes on the committed wasm module
+  node "$ROOT/console/tests/lantern_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/lantern_wall.log" 2>&1 || { tail -40 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test failed"; sub_rc=1; }
+  grep -q '^lantern_wall_test: PASS' "$LOGDIR/lantern_wall.log" || { tail -20 "$LOGDIR/lantern_wall.log"; echo "::error::lantern_wall_test printed no PASS line"; sub_rc=1; }
+  echo "== lantern_wall_test: $((SECONDS - t_lw)) s (time is information only)"
+  return "$sub_rc"
+}
+
 wave2_updraft() {
   local sub_rc=0 t_ud=$SECONDS
   # updraft_test: UPDRAFT's generator fairness over 64 seeds (a reachable successor from every landing position at all 97 sideways
@@ -234,6 +248,45 @@ wave2_updraft() {
   node "$ROOT/console/tests/updraft_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/updraft.log" 2>&1 || { tail -40 "$LOGDIR/updraft.log"; echo "::error::updraft_test failed"; sub_rc=1; }
   grep -q '^updraft_test: PASS' "$LOGDIR/updraft.log" || { tail -20 "$LOGDIR/updraft.log"; echo "::error::updraft_test printed no PASS line"; sub_rc=1; }
   echo "== updraft_test: $((SECONDS - t_ud)) s (time is information only)"
+
+  # ridge_run_balance_test: Ridge Run's wind-up gyro (no backflip from a small hop at any level, a real jump still flips), MAGWHEELS, the tripling prices, the hard stages' bare start and growing multiplier, old saves, and negative controls; about 10 seconds
+  t_rb=$SECONDS
+  node "$ROOT/console/tests/ridge_run_balance_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ridge_run_balance.log" 2>&1 || { tail -40 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test failed"; sub_rc=1; }
+  grep -q '^ridge_run_balance_test: PASS' "$LOGDIR/ridge_run_balance.log" || { tail -20 "$LOGDIR/ridge_run_balance.log"; echo "::error::ridge_run_balance_test printed no PASS line"; sub_rc=1; }
+  echo "== ridge_run_balance_test: $((SECONDS - t_rb)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_pinball() {
+  local sub_rc=0 t_pb=$SECONDS
+  # pinball_test: EMBER PINBALL's table model (drag, friction, varied kicks, a leaning table): the cart translated to JavaScript proven
+  # exact against both modules, then laps, idle drains, energy, dead spots, shots, launch spread and ball search, each with a
+  # control that puts the old fault back and must fail; about 100 s (the exact-match part runs the wasm2js fallback)
+  node "$ROOT/console/tests/pinball_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/pinball.log" 2>&1 || { tail -40 "$LOGDIR/pinball.log"; echo "::error::pinball_test failed"; sub_rc=1; }
+  grep -q '^pinball_test: PASS' "$LOGDIR/pinball.log" || { tail -20 "$LOGDIR/pinball.log"; echo "::error::pinball_test printed no PASS line"; sub_rc=1; }
+  echo "== pinball_test: $((SECONDS - t_pb)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave3_glasskey_hall() {
+  local sub_rc=0 t_gk=$SECONDS
+  # glasskey_hall_test: GLASSKEY HALL's charts linted against its tunes (plan 3.6 R1..R10), the notes landing exactly on the music as
+  # heard (the lead onsets in the audio record stream at step * tps, with and without a pause), a scripted run from NEW GAME through
+  # four songs to the ending, the controls (silence, glass, mashing, one hand), 108,000 random-input ticks, the save across a restart,
+  # and the budget replay on the plain cart at the real limits; about 70 s on the committed wasm module
+  node "$ROOT/console/tests/glasskey_hall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/glasskey_hall.log" 2>&1 || { tail -40 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test failed"; sub_rc=1; }
+  grep -q '^glasskey_hall_test: PASS' "$LOGDIR/glasskey_hall.log" || { tail -20 "$LOGDIR/glasskey_hall.log"; echo "::error::glasskey_hall_test printed no PASS line"; sub_rc=1; }
+  echo "== glasskey_hall_test: $((SECONDS - t_gk)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_spire_flight() {
+  local sub_rc=0 t_sf=$SECONDS
+  # spire_flight_test: SPIRE FLIGHT end to end (a planner flies NEW GAME to the ending through all three stages and bosses with button masks
+  # only), a long random-input run with no trap, the save across a restart, the stick, and an un-instrumented budget replay at the real limits
+  node "$ROOT/console/tests/spire_flight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/spire_flight.log" 2>&1 || { tail -40 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test failed"; sub_rc=1; }
+  grep -q '^spire_flight_test: PASS' "$LOGDIR/spire_flight.log" || { tail -20 "$LOGDIR/spire_flight.log"; echo "::error::spire_flight_test printed no PASS line"; sub_rc=1; }
+  echo "== spire_flight_test: $((SECONDS - t_sf)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -338,7 +391,9 @@ wave2_mod_wasm2js() {
 }
 
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
-run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_scoreboards wave2_cart_bundle_and_files
+run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files
+# a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
+run_wave wave3_glasskey_hall
 run_wave wave3_romis_castle
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.

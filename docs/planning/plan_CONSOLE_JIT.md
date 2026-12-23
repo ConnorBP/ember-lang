@@ -3,6 +3,45 @@
 **Status:** plan, 2026-12-20, revised the same day after review round 1 (section 12). Branch `plan/console-jit`
 (from `origin/master` 4df8ecc). Line references are to that commit.
 
+**Implementation status (2026-12-21):** Stages 0 and 1 are merged (PR #70). Stage 2, the review follow-ups and Stage 5
+are done on `feat/console-jit-default` (from `origin/master` f0bb387): the native frontends and `console_run` run carts on
+the JIT by default; the web stays on the interpreter. Open: the ANS13 device run (p99 under 8 ms with
+`EMBER_POCKET_PERF=1`), macos-arm64 CI, D1, Stage 4 and Stage 6 (TODO.md, "Console Carts on the JIT"). Deviations
+from this plan, each with the reason:
+
+1. **Section 13's flag placement.** `_catch_pad` is saved and restored by coroutines, so a pending trap would be swapped
+   on a switch, and an int32 elsewhere in the prefix moves baked offsets. `pending_trap_flag` is the padding byte at
+   offset 17 of `context_t` (static-asserted).
+2. **No `pending_detail` reserve.** It would allocate per hook call. The shim formats into a static buffer and
+   `raise_pending_trap` assigns the detail after recording reason, flag and budget.
+3. **The web is rebuilt** (Stage 5 edits `CMakeLists.txt`, a stamped input), so "Stage 5 needs no web rebuild" was wrong.
+4. **The community predicate** is a per-directory Market record read in `find_scripts_dir_file`, fail-closed on an
+   unreadable record; embedded and direct-file carts are decided first. The prototype keyed on `market_slug`, which is
+   set for every embedded cart, and needed an initialised `MarketHost`. The Market install writes a provisional
+   community record, then the cart, then the real flag. Every write is a temp file, fsync, rename, directory fsync;
+   a failing provisional write aborts the install before the cart is touched; the record writer escapes its strings and
+   the install refuses a version outside `[0-9A-Za-z.+-]{1,16}`; a record file that does not parse is never rebuilt
+   from nothing (the install is refused and the directory stays fail-closed until the user deletes the file; after deleting it, every community Market cart already installed there has no record and runs on the JIT until it is reinstalled, so reinstall or delete those carts too).
+5. **Strikes (4.7 vs 13):** a stale marker always costs one interpreter load; a strike needs a crash record written by
+   the handler (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT on an alternate stack); "build id" is the sha256 of the executable's bytes
+   (size and mtime failed: the launcher's RAM copy per launch is a new mtime every start, which dropped the strikes). A deterministic JIT hang leaves no record, so it alternates hang, interpreter, hang (open, TODO.md).
+6. **Stage 5's "p99 under 4 ms"** is stale; section 13's 8 ms (half the budget, three runs) stands.
+7. **Duplicate section numbers 31/32** were in `console_headless_test.cpp`, not this plan: renumbered 47/48. Sections 49
+   (native shims) and 50 (stack rule, fallback counters) are new; the duplicate section 5 is left.
+8. **Backend choice per load (4.8):** `ec_set_backend` is sticky, so the choice is made in `load_cart_into_core`, the one
+   choke point of every first boot, launch, menu return, bootloader reload and trap fallback.
+9. **An unwritable saves dir** (or one that cannot be created) cannot hold the marker; the JIT is still used and
+   `jit guard: ... crash quarantine is off` is printed once.
+10. **The test-only throwing native** (`debug_throw`, switched by `debug::set_test_natives`) lives in the core, inert
+    unless a test enables it, so the node runs of the web modules can use it.
+11. **Backlog clamp:** `clamp_backlog(accum, tick_sec)` after each frame's tick loop drops catch-up beyond one tick,
+    which also closes the audio item (5) of the ROADMAP.
+12. **Coverage of the forbidden scripts:** `console/linux/test_headless.sh`, `test_live_run.sh` and `test_qemu_aarch64.sh`
+    cannot run on the dev machine; `pocket_backends_e2e` covers launch, save and frame parity on both backends, the trust
+    rule, the quarantine marker and PERF. All six `console/linux/test_*.sh` scripts were read: none compares stderr
+    exactly or lists the saves dir, so the new `backend:` line and the marker files need no edits. `test_live_run.sh`
+    has no replacement.
+
 **User decision, verbatim:** "They NEED TO USE JIT". Console carts must run on the native JIT, not the ThinIR
 interpreter (ROADMAP, "Ember Pocket on the ANS13: Carts on the JIT and Tick-Timed Audio", PR #61).
 
@@ -41,7 +80,7 @@ What this means:
    (mean at most 2.11 ms, p99 at most 3.45 ms, about 13% / 21% of 16.7 ms); `ridge_run` (variant) is at most
    1.55 ms. That is about 8x headroom on the mean of the slowest cart. The cost per unit (step) varies with the mix
    of script work and native-charged drawing: 2.7 to 3.8 ns (last_ember), 3.4 to 4.4 ns (ridge_run), 5.6 to 7.2 ns
-   (mosskeep) and 8.7 to 11.3 ns (cinder_run). Even a cart that used the whole 1,000,000-unit tick budget at the
+   (mosskeep) and 8.7 to 11.3 ns (cinder_run). Even a cart that used a whole 1,000,000-unit tick budget (the budget is 2,000,000 since 2026-12-22, see the ANS13 measurements in tools/perf/calibrate_units.sh and docs/ROADMAP.md) at the
    worst of these rates would take about 11 ms on average, still under 16.7 ms (its slowest ticks could pass
    16.7 ms at cinder_run's p99-to-mean ratio of 1.5 to 1.9, but such a cart is at its step limit on every backend).
    No codegen-quality work (passes, regalloc, hot natives) is needed for the goal.
@@ -64,7 +103,7 @@ What this means:
    in the interpreter's order: pending trap first, then budget `<= 0`.
 4. **The ARM64 JIT passes the full language suite on the real device:** 1,718 passed, 0 failed, 0 skipped in
    155 s on the ANS13 (QEMU: the same, 291 s). See section 6.
-5. **Floats:** no shipped cart uses floats, so a dedicated float cart was run: 84 traced values identical for the
+5. **Floats:** no shipped cart uses floats, so a dedicated float cart was run: 180 traced values (84 plus lerp_f64/lerp_f32) identical for the
    interpreter and the JIT on x64, QEMU AArch64 and the ANS13 (4.4).
 6. **A gate proves the carts are really on the JIT.** Fallback is whole-module and quiet apart from one log line, so
    equal hashes between "backends" prove nothing when the JIT run fell back. Gate 0 (section 9) requires every
@@ -143,7 +182,7 @@ All in `console/core/console_runtime.cpp` unless noted.
   (`src/thin_lower.cpp:2358`) and one at every loop latch (5788, 5819, 5856, 6000, 6121); the op is built at
   1251-1256. The interpreter traps when `remaining <= 0 || remaining <= cost`, else subtracts
   (`src/thin_interp.cpp:1986-1996`); a function without an explicit block-0 check is charged its instruction count
-  at entry (974-990). Defaults: 1,000,000 per tick, 10,000,000 per setup call (`ember_console.hpp:41-42`).
+  at entry (974-990). Defaults: 1,000,000 per tick (2,000,000 since 2026-12-22), 10,000,000 per setup call (`ember_console.hpp`).
 - **Traps** (`run_slot` 558-569, `record_trap` 573-578): status TRAPPED, a `trap<TAB>line<TAB>col<TAB>message`
   record with `<phase>: <reason>[: <detail>]` (`plan_RETRO_CONSOLE.md` 2.12), `ec_stat(11)`/`(12)` give line and
   phase; ticks stop until `ec_resume`, a load or a reset.
@@ -382,7 +421,7 @@ get the JIT on day one is Decision D1.
   will run on the JIT, and on the handheld the only other kill switch is an environment variable, so an emitter
   crash at boot would leave the device unusable without ssh. **Stage 5 therefore adds a required per-cart JIT
   quarantine marker:**
-  - **Write** `<saves_dir>/jit.booting` (content: the cart key, `sha256(source)` plus the cart id) **before JIT
+  - **Write** `<saves_dir>/jit.booting` (content: the cart key, `sha256(source)` plus the cart id, then a second line `<pid> <start time>` of the writing process; a marker whose process is still running is another instance's, not a crash **before JIT
     emission of a cart starts**, so a crash in the emitter itself is covered as well as a crash in the first calls;
     flush it to disk.
   - **Clear** it after 300 clean ticks (5 s), on a clean switch to another cart, or on exit, where SIGTERM and SIGINT
@@ -405,8 +444,11 @@ get the JIT on day one is Decision D1.
   `from_disk_override` (`console/native/pocket_host.hpp:70-83`). `is_official_market` is **not** a signature
   re-checked at load: it is the `"official": true` flag that the install step wrote to `.market_meta.json` after
   verifying the signature (`console/native/market_client.hpp:728-738`, read at `pocket_host.cpp:337`). That is
-  enough to keep network-supplied community carts off the JIT (D1(b)), not to resist someone who can already write
-  files on the device (who can run code there anyway). Stage 5 owns the trust-based backend choice (4.8).
+  enough to keep network-supplied community carts off the JIT (D1(b)) provided the installer is the only writer: the
+  record writer escapes catalog strings, the install validates the version, and a damaged record file fails closed
+  and is never rebuilt. It is not a signature check at load, so it does not resist someone who can already write
+  files on the device (who can run code there anyway); re-verifying the signature over the on-disk bytes at load is
+  queued (TODO.md, "Market record integrity"). Stage 5 owns the trust-based backend choice (4.8).
 
 ### 4.8 Fallback, switches, logging
 
@@ -829,15 +871,15 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
 - Needs Stages 1, 2 and 3a (section 8 table).
 - Files: `console/native/pocket_sdl.cpp`, `console/native/pocket_host.cpp`, `console/native/pocket_host.hpp`,
   `console/linux/main.cpp` (each selects auto at startup, 4.8), `console/tools/console_run.cpp` (default
-  `--backend auto`). Nothing in `console/core/`, so no web rebuild.
+  `--backend auto`). Nothing in `console/core/`, so no web rebuild (see deviations 3 and 4).
 - Work:
   - Select auto in every native frontend (4.8); `--interp` / `EMBER_POCKET_INTERP=1`; the backend line per load.
-  - **Trust-based backend choice (D1):** a function `choose_backend(const CartSource&)` in `pocket_host.cpp`:
+  - **Trust-based backend choice (D1):** a function `choose_backend(const CartSource&)` in `pocket_host.cpp` (see deviations 3 and 4):
     embedded, officially signed Market (`is_official_market`), direct-file and bootloader-override carts get auto;
     community Market carts get the interpreter (until Stage 4 and D1(a)); quarantined carts get the interpreter.
   - **The JIT quarantine marker is required** (4.7): `jit.booting` written before JIT emission, cleared after 300
-    clean ticks, a clean switch or exit (SIGTERM/SIGINT included); a found marker gives one interpreter load and a
-    strike in `jit_quarantine.txt`; two consecutive strikes make it persistent; `--jit-retry`.
+    clean ticks, a clean switch or exit (SIGTERM/SIGINT included); a found marker gives one interpreter load, and a strike
+    in `jit_quarantine.txt` only when a crash record names the same key (deviation 5); two consecutive strikes make it persistent; `--jit-retry`.
   - The PERF and PERF_SUMMARY lines (section 7), the backlog clamp (D7).
 - Tests: `console/linux/test_headless.sh` on both backends; `test_live_run.sh`; PERF and PERF_SUMMARY format test;
   `choose_backend` for each `CartSource` kind (a community cart gets the interpreter, an official one the JIT); the
@@ -845,10 +887,10 @@ register. Done when ROADMAP GA-PLAT-01 is ticked.
   interpreter load, two are persistent; a clean run resets; SIGTERM leaves no marker; `--jit-retry`).
 - Done when:
   - **Headless on the ANS13** (`console_run --backend jit --timing`, 1,800 ticks of the 5.1 input, three runs per
-    cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 4 ms
-    (measured today: 0.37 to 3.45 ms), and no run has more than 2 ticks over 16.7 ms (measured: 0 in 20 runs).
+    cart): for last_ember, cinder_run, ridge_run and mosskeep the median of the three p99 values is under 8 ms
+    (deviation 6; the plan first said 4 ms; measured today: 0.37 to 3.45 ms), and no run has more than 2 ticks over 16.7 ms (measured: 0 in 20 runs).
   - **In play**, the user plays Last Ember, Ridge Run and Cinder Run on the ANS13 for a few minutes each with
-    `EMBER_POCKET_PERF=1`: `backend=jit-arm64` on every line, every PERF_SUMMARY has `tick_ms_p99` under 4 ms and
+    `EMBER_POCKET_PERF=1`: `backend=jit-arm64` on every line, every PERF_SUMMARY has `tick_ms_p99` under 8 ms and
     `slow` at most 0.1% of its ticks, and the user confirms full speed. The maximum is reported, not judged.
 
 ### Stage 6 - CI and device gates
