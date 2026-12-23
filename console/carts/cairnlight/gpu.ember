@@ -397,7 +397,7 @@ fn land(x: f32, y: f32) -> i64 {
                 let mut e: f32 = 9.0;
                 if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
                 if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
-                if (e > 0.5 && eu < 0.45 && ev < 0.45 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                if (e > 0.5 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
                 let mut foam: f32 = 0.0;
                 if (e < 0.6) {
                     // its width breathes slowly; a soft noise cuts it into two flat steps

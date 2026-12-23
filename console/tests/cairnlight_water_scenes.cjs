@@ -11,7 +11,7 @@ module.exports = [
   { name: 'w07_lake_night_lamp', world: 1, at: [19.5, 'g', 46.5], yaw: 270, pitch: -22, time: 33000, dy: 2, put: [[-3, 2, 30], [-4, -2, 30]] },
   { name: 'w08_high_above', world: 1, at: [19.5, 'g', 46.5], yaw: 270, pitch: -45, time: 9000, dy: 14 },
   { name: 'w09_low_angle', world: 1, at: [12.5, 'g', 44.5], yaw: 270, pitch: -1, time: 9000, dy: -2 },
-  { name: 'w10_under_water', world: 1, at: [85.5, 'g', 70.5], yaw: 90, pitch: 3, time: 9000, dy: -3 },
+  { name: 'w10_under_water', world: 1, at: [8.5, 'g', 44.5], yaw: 90, pitch: 6, time: 9000, dy: -2 },
   { name: 'w11_sun_glints', world: 1, at: [19.5, 'g', 46.5], yaw: 285, pitch: -16, time: 24000, dy: 2 },
   { name: 'w12_corner', world: 1, at: [76.5, 'g', 82.5], yaw: 40, pitch: -20, time: 9000, dy: 2 },
 ];
