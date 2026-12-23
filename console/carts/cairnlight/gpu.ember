@@ -289,6 +289,27 @@ fn hazed(c: i64) -> i64 {
     if (c == C_FOG || c == C_LICHEN || c == C_TIDE) { return C_MIST; }
     return C_MIST;
 }
+// the ground under water at a surface hit: how many blocks of water lie below it along the bent ray (m: 1, the ground shows through, to 5, none found in four blocks),
+// packed as m * 64 + the ground's block id. Reads of the map are nearly free on the handheld's chip.
+fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 {
+    let mut m: i64 = 5;
+    let mut gid: i64 = 0;
+    for (let mut k: i64 = 1; k <= 4; k += 1) {
+        let kf: f32 = k as f32 - 0.5;
+        let id: i64 = vox[floor(at.x + sx * kf) as i64, hy + 1 - k, floor(at.z + sz * kf) as i64] as i64;
+        if (id != 0 && id != B_WATER && id != B_REEDS && id != B_SPROUT) { m = k; gid = id; break; }
+    }
+    return m * 64 + gid;
+}
+// the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
+fn ground_colour(id: i64) -> i64 {
+    if (id == B_SAND) { return C_SAND; }
+    if (id == B_TURF) { return C_LICHEN; }
+    if (id == B_LOAM) { return C_MOSS; }
+    if (id == B_WOOD || id == B_BOARDS) { return C_TIMBER; }
+    if (id == B_LEAF) { return C_MOSS; }
+    return C_FOG;
+}
 @shader
 fn land(x: f32, y: f32) -> i64 {
     if (gl_warm != 0) { return lit(C_NIGHT, 100); }
@@ -336,7 +357,7 @@ fn land(x: f32, y: f32) -> i64 {
         // the sun: only where nothing stands between the point and the sun
         let mut sun: f32 = 0.0;
         let facing: f32 = max(dot(n, gl_sun), 0.0);
-        if (gl_sunk > 0.01 && facing > 0.02) {
+        if (gl_sunk > 0.01 && facing > 0.02 && !wet) {   // water never uses it: no shadow walk there
             let mut seen: f32 = 0.0;
             if (plain) { seen = clamp((sk - 0.55) * 3.0, 0.0, 1.0); }
             else if (sk > 0.12) { seen = gl_clear(h.at, gl_sun, GL_SHADOW); }
@@ -350,20 +371,92 @@ fn land(x: f32, y: f32) -> i64 {
         let warm: f32 = (lamp + carried * 0.5) - amb - sun * 0.4;
         if (warm > 0.2 && !plain && warm * 1.6 - 0.25 > dth) { col = warmed(col); }
         if (wet) {
-            // water: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
-            let ax: f32 = h.at.x;
-            let az: f32 = h.at.z;
-            let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
-            col = ripple > 0.62 ? C_MIST : C_TIDE;
-            b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
-            let nx: f32 = ripple * 0.05;
-            if (gl_sunk > 0.05 && side == 0) {
-                let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
-                let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
-                if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+            if (side == 0 && gl_wet == 0) {
+                // the water seen from above: depth decides the colour, foam at the shore, waves with glints on their crests
+                let ax: f32 = h.at.x;
+                let az: f32 = h.at.z;
+                let near: f32 = 1.0 - clamp((h.far - 14.0) / 14.0, 0.0, 1.0);   // 1 close by, 0 far: every thresholded detail fades to flat with distance, so a walk does not make it blink
+                // two waves that bend each other and drift the same way: crests up, troughs down
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 - t * 1.7 + sin(az * 1.1 - t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                let crest: f32 = ripple * near;
+                // the light on the water: the sky's, the lamps'
+                let bw: f32 = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5;
+                // how much water lies below the hit, along the ray bent downward by the water: m 1 (the ground shows) to 5 (deep), and the ground's colour
+                let dy: f32 = 0.0 - d.y;
+                let kk: f32 = dy > 0.08 ? 0.75 / dy : 9.4;
+                let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
+                let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
+                let fl: i64 = water_floor(h.at, h.y, sx, sz);
+                let m: i64 = fl / 64;
+                let gc: i64 = ground_colour(fl % 64);
+                // the foam: the nearest land of the three cells beside the hit's quarter of the cell; the distance is exact (to an edge, or round a corner), never a step count
+                let fu: f32 = h.u;
+                let fv: f32 = h.v;
+                let eu: f32 = fu < 0.5 ? fu : 1.0 - fu;
+                let ev: f32 = fv < 0.5 ? fv : 1.0 - fv;
+                let ou: i64 = fu < 0.5 ? 0 - 1 : 1;
+                let ov: i64 = fv < 0.5 ? 0 - 1 : 1;
+                let mut e: f32 = 9.0;
+                if (gl_solid(h.x + ou, h.y, h.z) > 0.5) { e = eu; }
+                if (gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
+                if (e > 0.5 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
+                let mut foam: f32 = 0.0;
+                if (e < 0.75) {
+                    // its width breathes slowly; a soft noise cuts it into two flat steps
+                    let breath: f32 = plain ? 0.0 : 0.1 * sin(t * 1.4 + ax * 0.9 + az * 0.7);
+                    let cut: f32 = plain ? 0.5 : mix(0.5, gl_noise(ax * 3.0 + t * 0.5, az * 3.4 - t * 0.3), near);
+                    foam = (1.0 - e / 0.75) * 1.3 - cut * 0.75 + breath;
+                }
+                if (foam > 0.24) {
+                    col = foam > 0.45 ? C_FROST : C_MIST;
+                    b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
+                } else {
+                    // the steps of the depth, the ordered dither only mixing two neighbours: the ground lighter and greener where it is shallow, darker and calmer where it is deep
+                    if (m <= 1) { col = gc; b = bw * 1.3; }
+                    else if (m == 2) { col = C_LICHEN; b = bw * 1.2; }
+                    else if (m == 3) { col = C_TIDE; b = bw * 1.05; }
+                    else if (m == 4) { col = C_TIDE; b = bw * 0.85; }
+                    else { col = C_TIDE; b = bw * 0.78; }
+                    // the light that dances on the ground under shallow water, by day only
+                    if (m <= 3 && !plain && gl_day > 0.5 && sk > 0.5) {
+                        let gx: f32 = ax + sx * (m as f32 - 0.5);
+                        let gz: f32 = az + sz * (m as f32 - 0.5);
+                        let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
+                        if (ln < 0.5 * near) { b = b * 1.3; }
+                    }
+                    // crests: lighter and rough (a dithered edge), troughs smooth
+                    if (crest > 0.55 && m >= 3) { if (dth > 0.4) { col = C_MIST; b = bw * 0.9; } }
+                    else { b = b + crest * 0.05; }
+                    // the glint of the sun: only on a crest, a dot far away, a crosshatch that opens the nearer it is (close by a glint would be a blob)
+                    if (gl_sunk > 0.05 && crest > 0.3 && m >= 3) {
+                        let sp: f32 = dot(normalize(vec3(d.x + crest * 0.05, dy, d.z + crest * 0.035)), gl_sun);
+                        if (sp > 0.9935) {
+                            let gap: i64 = h.far > 18.0 ? 1 : (h.far > 11.0 ? 3 : 4);
+                            let pa: i64 = x as i64 + y as i64;
+                            let pb: i64 = x as i64 - y as i64 + 160;
+                            if (pa % gap == 0 || pb % gap == 0) { col = C_FROST; b = 1.0; }
+                        }
+                    }
+                    // at a low angle the water takes the sky's colour
+                    let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
+                    if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
+                }
+            } else {
+                // water seen from the side or from under the surface: ripples from two sines, a glint where the sun mirrors, the sky's colour at a low angle
+                let ax: f32 = h.at.x;
+                let az: f32 = h.at.z;
+                let ripple: f32 = plain ? 0.0 : sin(ax * 2.3 + t * 1.7 + sin(az * 1.1 + t * 0.6)) * sin(az * 2.9 - t * 1.3 + sin(ax * 0.9 - t * 0.5));
+                col = ripple > 0.62 ? C_MIST : C_TIDE;
+                b = 0.34 + 0.3 * sk * (0.3 + 0.7 * gl_day) + lamp * 0.5 + ripple * 0.05;
+                let nx: f32 = ripple * 0.05;
+                if (gl_sunk > 0.05 && side == 0) {
+                    let rv: vec3 = vec3(d.x, 0.0 - d.y, d.z);
+                    let sp: f32 = dot(normalize(vec3(rv.x + nx, rv.y, rv.z + nx * 0.7)), gl_sun);
+                    if (sp > 0.9935 && ripple > 0.1) { return deep(C_FROST, 100, dep); }
+                }
+                let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
+                if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
             }
-            let low: f32 = 1.0 - clamp(abs(d.y) * 2.4, 0.0, 1.0);
-            if (low * low > dth + 0.45) { return deep(fog_c(d, x, y), fog_b(d) * 7 / 10, dep); }
         }
         b = clamp(b, 0.07, 1.0);
     }
