@@ -33,7 +33,7 @@ class Sim {
     this.strain = new Uint8Array(GN);
     this.cg = new Int16Array(GN); this.cgN = 0;
     this.gates = []; this.goals = []; this.gauges = []; this.spouts = [];
-    this.t = 0; this.clay = 0; this.digs = -1; this.clayUsed = 0; this.digUsed = 0; this.lost = { 10: 0, 11: 0, 12: 0 };
+    this.t = 0; this.holdN = HOLD; this.clay = 0; this.digs = -1; this.clayUsed = 0; this.digUsed = 0; this.lost = { 10: 0, 11: 0, 12: 0 };
     this.stack = new Int32Array(GN);
     // region tables
     this.V = new Int32Array(GN); this.A = new Int32Array(GN); this.S = new Int32Array(GN); this.vent = new Uint8Array(GN);
@@ -45,7 +45,7 @@ class Sim {
     const o = new Sim();
     for (const k of ['g', 'a', 's', 'rg', 'bd', 'hb', 'cd', 'strain', 'cg', 'V', 'A', 'S', 'vent', 'P', 'T']) o[k].set(this[k]);
     o.cgN = this.cgN; o.gates = this.gates.map(x => ({ ...x })); o.goals = this.goals.map(x => ({ ...x })); o.gauges = this.gauges; o.spouts = this.spouts.map(x => ({ ...x }));
-    o.t = this.t; o.clay = this.clay; o.digs = this.digs; o.clayUsed = this.clayUsed; o.digUsed = this.digUsed; o.lost = { ...this.lost }; o.win = this.win; o.won = this.won; o.rn = this.rn; o.bn = this.bn;
+    o.t = this.t; o.holdN = this.holdN; o.clay = this.clay; o.digs = this.digs; o.clayUsed = this.clayUsed; o.digUsed = this.digUsed; o.lost = { ...this.lost }; o.win = this.win; o.won = this.won; o.rn = this.rn; o.bn = this.bn;
     return o;
   }
   // ---- after building a map ----
@@ -365,7 +365,7 @@ class Sim {
       else go.cur = this.count({ W: M.WATER, L: M.LAVA, O: M.OIL }[go.kind], go.x, go.y, go.w, go.h);
       if (go.cur < go.tgt) all = false;
     }
-    if (all) { this.win++; if (this.win >= HOLD) this.won = true; } else this.win = 0;
+    if (all) { this.win++; if (this.win >= this.holdN) this.won = true; } else this.win = 0;
   }
   step() {
     this.events.length = 0;

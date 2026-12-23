@@ -87,6 +87,7 @@ global g_ev_burst: i64 = -1;
 global g_ev_sizzle: i64 = 0;
 global g_tremble: i64 = 0;
 global g_win: i64 = 0;
+global g_hold: i64 = 60;          // how long all goals must hold (a chamber may ask for more: lv_hold)
 global g_won: bool = false;
 global g_ct: i64 = 0;
 global g_cr: i64 = -1;
@@ -896,7 +897,7 @@ fn sim_goals_update(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[])
     }
     if (all) {
         g_win += 1;
-        if (g_win >= HOLD) { g_won = true; }
+        if (g_win >= g_hold) { g_won = true; }
     } else {
         g_win = 0;
     }

@@ -4,6 +4,7 @@ const { Sim, M, GW, GH } = require('./sim.js');
 const NM = ['M_EMPTY', 'M_STONE', 'M_DIRT', 'M_CLAY', 'M_OBSIDIAN', 'M_GATE_A', 'M_GATE_B', 'M_COPPER', 'M_GRATE', 'M_BRICK', 'M_WATER', 'M_LAVA', 'M_OIL', 'M_TURBINE', 'M_FIRE', 'M_GATE_C'];
 class Map0 extends Sim {
   constructor() { super(); this.code = ['lv_fill(0, 0, GW, GH, M_STONE);']; for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) this.g[y * GW + x] = M.STONE; }
+  hold(n) { this.holdN = n; this.code.push(`lv_hold(${n});`); return this; }
   mx(x, w) { return this.mirror ? GW - x - w : x; }
   raw(x, y, w, h, m) { for (let yy = Math.max(0, y); yy < Math.min(GH, y + h); yy++) for (let xx = Math.max(0, x); xx < Math.min(GW, x + w); xx++) { this.g[yy * GW + xx] = m; this.s[yy * GW + xx] = 0; } return this; }
   fill(x, y, w, h, m) { x = this.mx(x, w); this.code.push(`lv_fill(${x}, ${y}, ${w}, ${h}, ${NM[m]});`); return this.raw(x, y, w, h, m); }

@@ -9,7 +9,7 @@ module.exports = [
     m.air(8, 24, 2, 7).fill(8, 30, 2, 1, S).air(8, 29, 2, 1).fill(6, 24, 2, 1, G); m.air(8, 17, 2, 7).fill(8, 17, 2, 1, L).fill(8, 16, 2, 1, G).gate0(8, 18, 2, 2, GB, 0); // spark
     m.fill(20, 19, 1, 1, CU).fill(19, 16, 3, 3, W);                                                    // one cell of cold plate that never rests
     m.air(31, 8, 8, 6).air(34, 14, 2, 1).gate0(34, 16, 2, 2, GA, 1).fill(31, 7, 8, 1, G);            // the high tank, filled from below through valve A
-    m.goal('W', 31, 8, 8, 6, 18); },
+    m.goal('W', 31, 8, 8, 6, 18).hold(90); },
   act: {}, solution: ['B', 'g0', 'A'], tries: { watch: ['B'], shutFirst: ['A', 'B'] } },
 { id: 'still', name: 'THE STILL', digs: 0, clay: 2, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 5,
   build(m) {

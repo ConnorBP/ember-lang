@@ -37,7 +37,7 @@ function refTimeline(L, seqIn, stopAt) {
     else { const a = L.act[q]; if (!a) throw new Error('no action ' + q); const ax = !L.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; if (a[0] === 'dig') { s.dig(ax, a[2]); ev.push(['dig', ax + 100 * a[2]]); } else { s.putClay(ax, a[2]); ev.push(['clay', ax + 100 * a[2]]); } }
     wait(6);
   }
-  wait(L.steps !== undefined ? Math.max(0, L.steps - 20) : (L.tail === undefined ? 100 : L.tail));
+  wait(L.steps !== undefined ? Math.max(0, L.steps - 20) : (L.tail === undefined ? 400 : L.tail));
   return { s, hashes, ev };
 }
 

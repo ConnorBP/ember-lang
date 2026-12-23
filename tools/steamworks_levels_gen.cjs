@@ -22,6 +22,7 @@ function recorder(repo) {
     // test scenes: one cell, and gas of every empty cell in a box (the reference reads the same arrays)
     setcell(x, y, m) { this.code.push(`lv_set(${x}, ${y}, ${matName[m]});`); this.g[y * 52 + x] = m; return this; }
     setgas(x, y, w, h, a, s) { this.code.push(`lv_gas(${x}, ${y}, ${w}, ${h}, ${a}, ${s});`); for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) if (this.g[yy * 52 + xx] === 0) { this.a[yy * 52 + xx] = a; this.s[yy * 52 + xx] = s; } return this; }
+    hold(n) { return this.wrap('hold', [n], `lv_hold(${n});`); }
     goal(kind, x, y, w, h, tgt, thr) { return this.wrap('goal', [kind, x, y, w, h, tgt, thr], `lv_goal(${KIND[kind]}, ${this.mx(x, w)}, ${y}, ${w}, ${h}, ${tgt}, ${thr || 0});`); }
   }
   return Rec;

@@ -6,13 +6,13 @@ module.exports = [
   // one helping of lava heats the upper boiler first and the lower one afterwards; the water takes the long way round
   build(m) {
     m.fill(4, 1, 4, 1, G).air(4, 2, 4, 18).fill(4, 3, 4, 4, L).gate0(4, 7, 4, 2, GB, 0).gate0(4, 20, 4, 2, GC, 0).air(4, 22, 4, 13); // the fire's way down
-    m.fill(8, 15, 1, 6, CU).fill(8, 20, 7, 1, CU).fill(8, 30, 1, 6, CU).fill(8, 35, 7, 1, CU);
+    m.fill(8, 11, 1, 10, CU).fill(8, 20, 13, 1, CU).fill(8, 30, 1, 6, CU).fill(8, 35, 7, 1, CU);
     m.air(9, 10, 14, 10).fill(9, 11, 14, 9, W).fill(21, 20, 2, 2, W).fill(23, 20, 3, 2, W).air(26, 7, 1, 15).fill(26, 11, 1, 11, W); // upper boiler, riser 1
     m.air(26, 7, 5, 1).air(29, 7, 2, 18).fill(29, 6, 2, 1, G).air(17, 23, 14, 2).air(17, 25, 2, 2).gate0(22, 23, 2, 2, GA, 1);     // over the top (open air), down, through door A
     m.air(9, 27, 12, 8).fill(19, 35, 2, 2, W).fill(21, 35, 13, 2, W).air(34, 14, 1, 23).fill(34, 35, 1, 2, W);                 // lower boiler (dry), main and riser 2
     m.air(35, 14, 12, 1).air(37, 15, 10, 5).fill(37, 13, 10, 1, G);
     m.goal('W', 37, 15, 10, 5, 22); },
-  act: {}, solution: ['B', 220, 'A', 'C'], tries: { early: ['B', 60, 'C'], noDoor: ['B', 220, 'C'], doorFirst: ['A', 'B', 220, 'C'] } },
+  act: {}, solution: ['B', 170, 'A', 'C'], tries: { early: ['B', 60, 'C'], noDoor: ['B', 170, 'C'], doorFirst: ['A', 'B', 170, 'C'] } },
 { id: 'cold_forge', mirror: true, name: 'COLD FORGE', digs: 0, clay: 12, gatesUsed: ['A'], twice: 1, depth: 5,
   build(m) {
     m.fill(2, 2, 14, 1, G).fill(2, 3, 14, 8, W).gate0(3, 11, 2, 2, GA, 0).air(3, 13, 2, 15);  // tank, valve A, down pipe
@@ -24,7 +24,7 @@ module.exports = [
     m.air(30, 12, 2, 6).fill(30, 11, 2, 1, G);                                                          // boiler vent
     m.air(37, 14, 2, 4).air(39, 14, 11, 2).air(42, 16, 8, 5).fill(42, 13, 8, 1, G);
     m.goal('W', 42, 16, 8, 5, 26); },
-  act: { cellar1: ['clay', 11, 25], cellar2: ['clay', 11, 23], boiler1: ['clay', 30, 15], boiler2: ['clay', 30, 13] },
+  act: { cellar1: ['clay', 11, 25], cellar2: ['clay', 11, 23], boiler1: ['clay', 30, 15], boiler2: ['clay', 30, 13] }, variants: [['cellar1', 'cellar2', 'boiler2', 'A']],
   solution: ['cellar1', 'cellar2', 'boiler1', 'A'], tries: { open: ['A'], moreOnBoiler: ['boiler1', 'boiler2', 'cellar1', 'A'], oneEach: ['cellar2', 'boiler1', 'A'] } },
 { id: 'long_fuse', name: 'LONG FUSE', breather: true, digs: 0, clay: 4, gatesUsed: ['B'], twice: 1, depth: 3,
   // everything is laid ready: one spark, one fuse under two kettles, and at its end the oil you must keep
