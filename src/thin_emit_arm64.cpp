@@ -634,7 +634,27 @@ struct EmitCtx {
         return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
                t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
     }
+    // audio.norm: the width and signedness a normalisation works at (0: none; bits, plus 256 when signed)
+    static uint32_t norm_key(const Type* t) {
+        if (is_plain_bool(t)) return 8;
+        if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return 0;
+        const int bits = int_bits(t);
+        return bits >= 64 ? 0u : (uint32_t(bits) | (t->is_uint() ? 0u : 256u));
+    }
+    // x9 holds a value normalised to `key` and nothing was emitted or bound since (a label here may be reached with another x9)
+    size_t norm_pc_ = SIZE_MAX, norm_labels_ = 0; uint32_t norm_key_ = 0;
+    void x9_is_normal(uint32_t key) { norm_pc_ = e.code.size(); norm_labels_ = e.resolved_labels_view().size(); norm_key_ = key; }
+    bool x9_just_normal(uint32_t key) const { return norm_pc_ == e.code.size() && norm_labels_ == e.resolved_labels_view().size() && norm_key_ == key; }
     void normalize_reg(XReg d, const Type* t) {
+        if (ctx.audio.norm) {
+            const uint32_t k = norm_key(t);
+            if (k == 0) return;
+            if (d == XReg::x9 && x9_just_normal(k)) return;
+            // sbfx / ubfx d, d, #0, #bits  (sxtb, sxth, sxtw, or the zero extension): the value the shift pair gives
+            e.insn(((k & 256u) ? 0x93400000u : 0xD3400000u) | (((k & 255u) - 1) << 10) | (uint32_t(d) << 5) | uint32_t(d));
+            if (d == XReg::x9) x9_is_normal(k);
+            return;
+        }
         if (is_plain_bool(t)) {
             e.lsl_imm(d, d, 56);
             e.lsr_imm(d, d, 56);
@@ -649,6 +669,22 @@ struct EmitCtx {
         else              e.asr_imm(d, d, sh);
     }
     void normalize_x9(const Type* t) { normalize_reg(XReg::x9, t); }
+    // A scalar home read and normalised for `t`. With audio.norm and a home within the short-offset range, one load of the
+    // value's own width (it is little endian, so the low bytes of the slot are the value) that extends as it loads; the
+    // rest of the slot is not read. Otherwise the load of the whole slot and the normalisation.
+    void frame_load_norm(XReg d, int32_t off, const Type* t) {
+        const uint32_t k = ctx.audio.norm ? norm_key(t) : 0;
+        if (k != 0 && off >= -256 && off <= 255) {
+            check_frame_span(off, 8, "load");
+            const uint32_t bits = k & 255u, sz = bits == 8 ? 0u : bits == 16 ? 1u : 2u;
+            // ldurb / ldurh / ldur w (zero extend), or ldursb / ldursh / ldursw into x (sign extend)
+            e.insn((sz << 30) | 0x38000000u | (((k & 256u) ? 2u : 1u) << 22) | ((uint32_t(off) & 0x1FFu) << 12) | (29u << 5) | uint32_t(d));
+            if (d == XReg::x9) x9_is_normal(k);
+            return;
+        }
+        frame_load64(d, off);
+        normalize_reg(d, t);
+    }
     // true when normalize_reg would emit nothing for `t`
     static bool normalize_is_noop(const Type* t) {
         if (is_plain_bool(t)) return false;
@@ -716,10 +752,10 @@ struct EmitCtx {
         if (off != 0) {
             if (ra_promoted_frame(off)) {
                 e.mov_reg(XReg::x9, ra_frame_reg(off));
+                normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
             } else {
-                frame_load64(XReg::x9, off);
+                frame_load_norm(XReg::x9, off, it != vregs.end() ? it->second.type : vreg_type(v));
             }
-            normalize_x9(it != vregs.end() ? it->second.type : vreg_type(v));
             x9_vreg = v;
         } else if (v != 0 && v == x9_vreg) {
             // already in x9
@@ -743,9 +779,8 @@ struct EmitCtx {
             if (ro != 0) off = ro;
         }
         if (off != 0) {
-            if (ra_promoted_frame(off)) e.mov_reg(dst, ra_frame_reg(off));
-            else                        frame_load64(dst, off);
-            normalize_reg(dst, it != vregs.end() ? it->second.type : vreg_type(v));
+            if (ra_promoted_frame(off)) { e.mov_reg(dst, ra_frame_reg(off)); normalize_reg(dst, it != vregs.end() ? it->second.type : vreg_type(v)); }
+            else                        frame_load_norm(dst, off, it != vregs.end() ? it->second.type : vreg_type(v));
         } else if (v != 0 && v == x9_vreg) {
             e.mov_reg(dst, XReg::x9);
         } else {
@@ -3165,6 +3200,8 @@ struct EmitCtx {
                     // narrow int element load from [base + field_off], width = meta.width
                     bool signed_ = ty && ty->is_int() && !ty->is_uint() && !ty->is_fn_handle;
                     load_elem_x9(XReg::x11, in.meta.field_off, in.meta.width, signed_);
+                    // the load extends at the element's own width: when that is the type's width, x9 is already normal
+                    if (ctx.audio.norm) if (const uint32_t k = norm_key(ty)) if (int((k & 255u) / 8) == in.meta.width && ((k & 256u) != 0) == signed_) x9_is_normal(k);
                     if (ty) normalize_x9(ty);
                     record_dst_x9(in.dst, ty);
                     pin_int_dst(in.dst, in.meta, ty);
@@ -3364,6 +3401,8 @@ struct EmitCtx {
             int32_t add = int32_t(in.meta.addend);
             load_elem_x9(XReg::x11, add, global_int_width(in.meta.width),
                          /*signed_=*/ty && ty->is_int() && !ty->is_uint());
+            if (ctx.audio.norm) if (const uint32_t k = norm_key(ty))
+                if (int((k & 255u) / 8) == global_int_width(in.meta.width) && ((k & 256u) != 0) == (ty->is_int() && !ty->is_uint())) x9_is_normal(k);
             normalize_x9(ty);
             record_dst_x9(in.dst, ty);
             // globals result is not frame-backed by default; if meta.frame_off,

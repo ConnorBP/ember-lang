@@ -326,6 +326,8 @@ struct CodeGenCtx {
         bool index = false;           // an array element address that only feeds the next load/store folds into the access
         bool layout = false;          // no jump to the next block
         bool frame_sp = false;        // frame homes beyond the short-offset range by one SP-relative access (ARM64) instead of address + access
+        bool norm = false;            // a narrow value is normalised by one instruction (ARM64): sign or zero extension; a narrow load, which already
+                                      // extends, is not normalised again, and a frame home of a narrow int is loaded at its width
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
     } audio;
