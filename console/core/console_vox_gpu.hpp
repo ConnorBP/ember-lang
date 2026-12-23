@@ -12,7 +12,7 @@ constexpr int kLookW = 256, kLookH = 176;   // rows 0..159 a texture's 64 pixels
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
-constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4;   // the map of heights: 256 texels of 4 bytes a row, 320 rows (heights_sync)
+constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4, kTopRow = kMapW;   // the map of heights: 256 texels of 4 bytes a row, 320 rows, and the tops alone (byte r) 256 bytes a row (heights_sync)
 
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
@@ -56,6 +56,7 @@ uint32_t look_version();
 void heights_sync();
 void heights_reset();                  // a new world, a load: every row is owed to every copy
 const uint8_t* heights_data();         // kMapRow * kMapH bytes, after a sync
+const uint8_t* tops_data();            // kTopRow * kMapH bytes: byte r of every texel of heights_data()
 uint32_t heights_row_stamp(int row);   // the sync stamp at which a map row last changed
 
 // ---- the planner (3 copies of the world in GPU textures, used in turn) ----

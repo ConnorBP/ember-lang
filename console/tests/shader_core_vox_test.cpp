@@ -67,12 +67,16 @@ std::vector<uint8_t> reference_map() {
 
 bool map_is_live() {
   const std::vector<uint8_t> ref = reference_map();
-  return std::memcmp(ref.data(), ec_vox_heights(), ref.size()) == 0;
+  const uint8_t* live = ec_vox_heights();
+  const uint8_t* tops = ec_vox_tops();
+  for (size_t i = 0; i < size_t(vox::kMapW) * vox::kMapH; ++i)
+    if (tops[i] != live[i * 4]) return false;   // u_vt is byte r of u_vh
+  return std::memcmp(ref.data(), live, ref.size()) == 0;
 }
 
 // A host's three copies, carried out from the planner's ops exactly as a GPU host does.
 struct Copies {
-  std::vector<uint8_t> cells[3], map[3];
+  std::vector<uint8_t> cells[3], map[3], tops[3];
   bool made[3] = {false, false, false};
   int calls = 0, bytes = 0, map_calls = 0, map_bytes = 0;
   void run(int budget) {
@@ -83,9 +87,9 @@ struct Copies {
     for (int i = 0; i < n; ++i) {
       const int kind = ec_vox_op(i, 0), c = ec_vox_op(i, 1), r = ec_vox_op(i, 2), len = ec_vox_op(i, 3);
       ++calls;
-      if (kind == 0) { cells[c].assign(size_t(len) * 2048, 0); map[c].assign(size_t(vox::kMapW) * vox::kMapH * 4, 0); made[c] = true; }
+      if (kind == 0) { cells[c].assign(size_t(len) * 2048, 0); map[c].assign(size_t(vox::kMapW) * vox::kMapH * 4, 0); tops[c].assign(size_t(vox::kMapW) * vox::kMapH, 0); made[c] = true; }
       else if (kind == 1) { ok(made[c] && r + len <= rows, "cell upload inside a made copy"); std::memcpy(&cells[c][size_t(r) * 2048], cp + size_t(r) * 2048, size_t(len) * 2048); bytes += len * 2048; }
-      else if (kind == 2) { ok(made[c] && r + len <= vox::kMapH, "map upload inside a made copy"); std::memcpy(&map[c][size_t(r) * 1024], hp + size_t(r) * 1024, size_t(len) * 1024); bytes += len * 1024; ++map_calls; map_bytes += len * 1024; }
+      else if (kind == 2) { ok(made[c] && r + len <= vox::kMapH, "map upload inside a made copy"); std::memcpy(&map[c][size_t(r) * 1024], hp + size_t(r) * 1024, size_t(len) * 1024); std::memcpy(&tops[c][size_t(r) * 256], ec_vox_tops() + size_t(r) * 256, size_t(len) * 256); bytes += len * 1280; ++map_calls; map_bytes += len * 1280; }
       else ok(false, "an op of a kind that does not exist");
     }
   }
@@ -93,7 +97,7 @@ struct Copies {
   bool complete(int c) const {
     if (c < 0 || !made[c]) return false;
     const int rows = ec_vox_info(5);
-    return std::memcmp(cells[c].data(), ec_vox_cells(), size_t(rows) * 2048) == 0 && std::memcmp(map[c].data(), ec_vox_heights(), map[c].size()) == 0;
+    return std::memcmp(cells[c].data(), ec_vox_cells(), size_t(rows) * 2048) == 0 && std::memcmp(map[c].data(), ec_vox_heights(), map[c].size()) == 0 && std::memcmp(tops[c].data(), ec_vox_tops(), tops[c].size()) == 0;
   }
 };
 
@@ -185,7 +189,7 @@ void map_tests() {
   vox::set(100, 9, 100, 0, &U, &B);   // dig the top of a flat field: its column loses 1 of h
   cp.map_calls = cp.map_bytes = 0;
   cp.run(1 << 20);
-  ok(cp.map_calls <= 2 && cp.map_bytes <= 2048, "one dug block owes at most 2 map calls and 2,048 bytes to a copy");
+  ok(cp.map_calls <= 2 && cp.map_bytes <= 2560, "one dug block owes at most 2 map ops and 2,560 bytes to a copy");
   settle(cp, "after one dug block");
   for (int i = 0; i < 3; ++i) cp.run(65536);
   vox::set(100, 3, 100, 3, &U, &B);   // inside the ground: the column's h stays
