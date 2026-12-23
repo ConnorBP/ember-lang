@@ -518,6 +518,64 @@ private:
     static bool is_vecty(const Type* t) { return t && (t->struct_name == "vec2" || t->struct_name == "vec3"); }
     static bool is_bl(const Type* t) { return t && t->prim == Prim::Bool; }
 
+    // The library's `vox_walk(from, dir, reach) -> Hit` and `vox_clear(p, d, reach) -> f32` are Ember text made by shader_prep.cpp over the staged natives; the CPU runs
+    // that text. The GPU gets the same functions written straight in GLSL (the cart's Hit built from the walk's local hit, no global in between: that was 2 to
+    // 3 ms on the handheld). Returns false when the function is not the library's, or the cart's Hit has fields the walk does not fill by name and type.
+    bool special_vox(const FuncDecl& fn, const Type& rt, std::string& body) {
+        if (fn.params.size() != 3 || fn.body.stmts.empty()) return false;
+        auto* first = dynamic_cast<ExprStmt*>(fn.body.stmts[0].get());
+        auto* call = first ? dynamic_cast<CallExpr*>(first->expr.get()) : nullptr;
+        if (!call) return false;
+        if (fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
+        if (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty()) return false;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
+        if (!sd) return false;
+        std::string hit, miss;
+        for (const FieldDecl& f : sd->fields) {
+            const Type* ty = f.ty.get();
+            if (!ty) return false;
+            std::string h, m;
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side";
+            const bool real = f.name == "far" || f.name == "u" || f.name == "v";
+            const bool vec = f.name == "at" || f.name == "out";
+            if (!whole && !real && !vec) return false;
+            if (vec) {
+                if (ty->struct_name != "vec3") return false;
+                h = f.name == "at" ? "e_from + e_dir * h.t + n * 0.002" : "n";
+                m = f.name == "at" ? "e_from" : "vec3(0.0, 1.0, 0.0)";
+            } else {
+                if (!ty->struct_name.empty() || ty->is_slice || ty->array_len > 0) return false;
+                const bool isf = ty->prim == Prim::F32;
+                const bool isi = ty->is_int() && !is_uns(ty), isu = is_uns(ty);
+                if (real != isf || (whole && !isi && !isu)) return false;
+                const std::string cast = isu ? "uint" : "";
+                std::string he, me;
+                if (f.name == "id") { he = "h.id & 255"; me = "0"; }
+                else if (f.name == "x") { he = "h.c.x"; me = "0"; }
+                else if (f.name == "y") { he = "h.c.y"; me = "0"; }
+                else if (f.name == "z") { he = "h.c.z"; me = "0"; }
+                else if (f.name == "side") { he = "h.side"; me = "0"; }
+                else if (f.name == "far") { he = "h.t"; me = "e_reach"; }
+                else if (f.name == "u") { he = "h.u"; me = "0.0"; }
+                else { he = "h.v"; me = "0.0"; }
+                h = isu ? "uint(" + he + ")" : he;
+                m = isu ? "uint(" + me + ")" : me;
+            }
+            hit += std::string(hit.empty() ? "" : ", ") + h;
+            miss += std::string(miss.empty() ? "" : ", ") + m;
+        }
+        const std::string st = glsl_struct(rt.struct_name, fn.loc);
+        body = "  e_vdir = e_dir;                                     // the paint and the depth of this hit read the direction of the last walk\n"
+               "  vec3 e_g = abs(e_from) + abs(e_dir); float e_rc = min(e_reach, 1.0e5); ivec2 e_p = ivec2(floor(e_from.xz));\n"
+               "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
+               "  VHit h; e_vox_go(e_from, e_dir, e_rc, h);\n"
+               "  if (h.id == 0) return " + st + "(" + miss + ");\n"
+               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else n.z = e_dir.z >= 0.0 ? -1.0 : 1.0;\n"
+               "  return " + st + "(" + hit + ");\n";
+        return true;
+    }
+
     // ---- functions ----
     std::string emit_fn(const FuncDecl& fn) {
         const std::string nm = "e_" + sanitize(fn.name);
@@ -550,6 +608,25 @@ private:
             scopes_.back().insert(p.name);
         }
         s += ") {\n";
+        std::string special;
+        if (special_vox(fn, rt, special)) {   // the library's walk and clear, written straight in GLSL (see special_vox)
+            add_cost(12000);
+            out_.uses_vox = true;
+            if (fn.name == "vox_clear") s = "";   // the prelude's e_vox_clear(vec3, vec3, float) is the function
+            else s += special + "}\n";
+            FnState st;
+            st.fn = &fn;
+            st.glsl = std::move(s);
+            st.cost = cost_;
+            st.done = true;
+            fns_[fn.slot] = std::move(st);
+            order_.push_back(fn.slot);
+            stack_.pop_back();
+            cur_ = saved_cur;
+            cost_ = saved_cost;
+            scopes_ = std::move(saved_scopes);
+            return nm;
+        }
         const bool is_root = &fn == root_;
         if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||
