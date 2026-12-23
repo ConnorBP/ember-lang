@@ -10,7 +10,7 @@ function act(s, L, name) {
   return (a[0] === 'dig' ? s.dig(a[1], a[2]) : s.putClay(a[1], a[2])) > 0;
 }
 function wait(s, w, log) {       // w = steps, 'rest' = until nothing has moved for 45 steps (at most 500), 'g0' = until goal 0 is met (at most 700)
-  if (typeof w === 'string' && w[0] === 'g') { let n = 0; const go = s.goals[+w[1]]; while (n < 700 && !s.won && go.cur < go.tgt) { s.step(); n++; if (log && s.events.length) log(s.t + ': ' + s.events.join(' ')); } return n; }
+  if (typeof w === 'string' && w[0] === 'g') { let n = 0; const go = s.goals[+w[1]], lim = w.length > 3 ? +w.slice(3) : go.tgt; while (n < 700 && !s.won && go.cur < lim) { s.step(); n++; if (log && s.events.length) log(s.t + ': ' + s.events.join(' ')); } return n; }
   let last = s.matHash(), quiet = 0, n = 0; const max = w === 'rest' ? 500 : w;
   while (n < max && !s.won) { s.step(); n++; if (log && s.events.length) log(s.t + ': ' + s.events.join(' ')); if (w === 'rest') { const h = s.matHash(); if (h === last) { if (++quiet >= 45) break; } else { quiet = 0; last = h; } } }
   return n;
@@ -18,7 +18,7 @@ function wait(s, w, log) {       // w = steps, 'rest' = until nothing has moved 
 // a sequence: ['A', 60, 'dig1', 'rest', ...]: names act, numbers and 'rest' wait; after the last one it waits 600 more steps
 function play(L, seq, log) {
   const s = build(L); wait(s, 20, log);
-  for (const q of seq) { if (s.won) break; if (typeof q === 'number' || q === 'rest' || /^g\d$/.test(q)) wait(s, q, log); else { act(s, L, q); if (log) log(s.t + ': [' + q + ']'); wait(s, 6, log); } }
+  for (const q of seq) { if (s.won) break; if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) wait(s, q, log); else { act(s, L, q); if (log) log(s.t + ': [' + q + ']'); wait(s, 6, log); } }
   let n = 0; while (!s.won && n < 600) { s.step(); n++; if (log && s.events.length) log(s.t + ': ' + s.events.join(' ')); }
   return s;
 }
@@ -33,6 +33,6 @@ if (require.main === module) {
     if (what === 'map' || what === 'all' && id !== 'all') { const s = build(L); console.log('    0         1         2         3         4         5\n    ' + '0123456789'.repeat(5) + '01'); s.text().forEach((r, y) => console.log(String(y).padStart(2) + '  ' + r)); const h = s.matHash(); for (let i = 0; i < 60; i++) s.step(); console.log(h === s.matHash() ? 'idle: at rest' : 'IDLE MOVES!'); }
     if (what === 'solve' || what === 'all') { const s = play(L, L.solution); console.log((s.won ? 'WIN  ' : 'LOSE!') + ' solution [' + L.solution.join(' ') + '] step ' + s.t + '  ' + goals(s) + '  clay used ' + s.clayUsed); if (!s.won) s.text().forEach((r, y) => console.log(String(y).padStart(2) + '  ' + r)); }
     if (what === 'tries' || what === 'all') for (const k in L.tries || {}) { const s = play(L, L.tries[k]); console.log((s.won ? 'WIN! ' : 'lose ') + ' try ' + k + ' [' + L.tries[k].join(' ') + ']  ' + goals(s) + '  ' + press(s)); }
-    if (what === 'trace') { const seq = nm === 'solution' ? L.solution : (L.tries[nm] || nm.split(',').map(q => isNaN(q) ? q : +q)); const s = build(L); wait(s, 20); const dump = t => { console.log('--- ' + t + '  step ' + s.t + '  ' + goals(s) + '  ' + press(s)); s.text().forEach((r, y) => console.log(String(y).padStart(2) + '  ' + r)); }; for (const q of seq) { if (typeof q === 'number' || q === 'rest' || /^g\d$/.test(q)) wait(s, q, e => console.log('  ' + e)); else { act(s, L, q); wait(s, 6); } dump(q); } wait(s, 600, e => console.log('  ' + e)); dump(s.won ? 'WON' : 'end'); }
+    if (what === 'trace') { const seq = nm === 'solution' ? L.solution : (L.tries[nm] || nm.split(',').map(q => isNaN(q) ? q : +q)); const s = build(L); wait(s, 20); const dump = t => { console.log('--- ' + t + '  step ' + s.t + '  ' + goals(s) + '  ' + press(s)); s.text().forEach((r, y) => console.log(String(y).padStart(2) + '  ' + r)); }; for (const q of seq) { if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) wait(s, q, e => console.log('  ' + e)); else { act(s, L, q); wait(s, 6); } dump(q); } wait(s, 600, e => console.log('  ' + e)); dump(s.won ? 'WON' : 'end'); }
   }
 }

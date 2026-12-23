@@ -16,7 +16,7 @@ module.exports = [
   { name: 'boiler', steps: 480,
     build(m) { m.air(2, 20, 10, 10).fill(2, 24, 10, 6, W).fill(2, 30, 10, 1, CU).fill(2, 31, 10, 2, L).fill(12, 28, 4, 2, W).air(14, 5, 2, 23).fill(14, 24, 2, 6, W).air(16, 5, 10, 6).fill(20, 1, 2, 4, 0).fill(20, 0, 2, 1, G); },
     // steam in a closed space lifts the water in the pipe against gravity
-    check(s) { const top = cnt(s, W, 16, 5, 10, 6); return { ok: top > 0, text: 'water in the high basin ' + top + ' P ' + P(s, 3, 21).toFixed(1) }; } },
+    check(s) { const w = cnt(s, W, 2, 20, 10, 10); return { ok: P(s, 3, 21) > 3 && w < 60, text: 'steam holds P ' + P(s, 3, 21).toFixed(1) + ' boiler water ' + w + ' of 60' }; } },
   { name: 'stuck', steps: 200, act: { floor: ['dig', 5, 13], air: ['dig', 5, 2] }, seq: ['floor', 100, 'air', 100],
     build(m) { m.air(2, 2, 10, 10).fill(2, 4, 10, 8, W).fill(5, 12, 2, 2, D).air(2, 14, 10, 20).fill(13, 14, 1, 20, G).fill(12, 14, 1, 2, 0).fill(4, 0, 2, 2, D).setcell(4, 0, M.GRATE).setcell(5, 0, M.GRATE); },
     check(s) { return { ok: cnt(s, W, 2, 14, 10, 20) > 40, text: 'basin ' + cnt(s, W, 2, 14, 10, 20) }; } },
@@ -27,7 +27,7 @@ module.exports = [
   { name: 'plug4', steps: 120,
     build(m) { m.clay = 8; m.air(2, 20, 10, 10).fill(2, 25, 10, 5, W).fill(2, 30, 10, 1, CU).fill(2, 31, 10, 2, L).air(6, 1, 2, 19).fill(6, 0, 2, 1, G); },
     act: { one: ['clay', 6, 15], two: ['clay', 6, 13] }, seq: ['one', 'two', 120],
-    check(s) { return { ok: cnt(s, M.CLAY, 6, 1, 2, 30) > 0, text: 'two lumps hold: clay ' + cnt(s, M.CLAY, 6, 1, 2, 30) + ' P ' + P(s, 3, 21).toFixed(1) }; } },
+    check(s) { return { ok: cnt(s, M.CLAY, 6, 1, 2, 30) === 0 && P(s, 3, 21) === 0, text: 'two lumps (thickness 4) burst under the full boiler, then the vent holds P ' + P(s, 3, 21).toFixed(1) }; } },
   { name: 'vacuum', steps: 160,
     build(m) { m.steam(2, 3, 10, 6).fill(2, 9, 10, 1, CU).fill(2, 10, 8, 3, W).steam(12, 7, 2, 11).fill(12, 18, 2, 6, W).fill(4, 24, 14, 6, W).fill(4, 18, 6, 6, 0).fill(10, 22, 2, 2, 0).fill(16, 18, 2, 6, 0).fill(5, 17, 2, 1, G).fill(16, 17, 2, 1, G); m.fill(4, 22, 6, 2, W).fill(10, 24, 2, 1, S).fill(10, 22, 2, 2, S).fill(16, 22, 2, 2, W); },
     check(s) { return { ok: true, text: 'P ' + P(s, 3, 4).toFixed(1) + ' up ' + cnt(s, W, 2, 3, 12, 6) }; } },

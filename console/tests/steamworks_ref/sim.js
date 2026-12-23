@@ -9,7 +9,7 @@ const ATM = 64;            // gas units of one cell of air at rest
 const LIFT = 10;           // one atmosphere = 10 cells of water (so a vacuum sucks 10 cells at most)
 const BOIL = 640;          // one water cell makes 640 units = 10 cells of steam
 const HEAT = 10;           // units of steam per hot contact and step
-const COOL = 20;           // units of steam taken per cold contact and step
+const COOL = 40;           // units of steam taken per cold contact and step
 const FLOW = 2;            // solver moves per body and step
 const STR = 80;            // clay and brick hold 80/16 = 5 per cell of thickness
 const BURST_T = 15;        // steps over the limit before a plug bursts
@@ -51,7 +51,7 @@ class Sim {
   // ---- after building a map ----
   init() {
     for (let i = 0; i < GN; i++) { if (this.g[i] === 0 && this.a[i] === 0 && this.s[i] === 0) this.a[i] = ATM; if (this.g[i] === M.FIRE) this.s[i] = LIFE; }
-    for (let x = 0; x < GW; x++) { this.hb[x] = (x * 230) % BOIL; this.cd[x] = 0; }
+    this.hb.fill(0); this.cd.fill(0);
     this.copperGroups(); this.labelGas(); this.labelLiq();
   }
   copperGroups() {
@@ -91,15 +91,15 @@ class Sim {
   }
   // one hot contact heats water cell c: the steam appears above the column, and the column's top water cell is used up
   boil(c) {
-    const g = this.g, x = c % GW; let t = c, u = c - GW;
+    const g = this.g, hb = this.hb; let t = c, u = c - GW;
     while (LIQ[g[u]]) { if (g[u] === M.WATER) t = u; u -= GW; }
     if (g[u] === 0) {
       if (this.rg[u] >= 0 && this.P[this.rg[u]] >= PMAX) return;
-      this.s[u] += HEAT; this.hb[x] += HEAT;
-      if (this.hb[x] >= BOIL) { this.hb[x] -= BOIL; g[t] = 0; this.a[t] = 0; this.s[t] = 0; this.rg[t] = this.rg[u]; }
+      this.s[u] += HEAT; hb[0] += HEAT;                      // one counter for the whole chamber: nothing is lost
+      if (hb[0] >= BOIL) { hb[0] -= BOIL; g[t] = 0; this.a[t] = 0; this.s[t] = 0; this.rg[t] = this.rg[u]; }
     } else {
-      this.hb[x] += HEAT;
-      if (this.hb[x] >= BOIL) { this.hb[x] -= BOIL; g[t] = 0; this.a[t] = 0; this.s[t] = BOIL; this.rg[t] = -1; }
+      hb[1] += HEAT;                                         // under a ceiling the heat is saved up until it makes a whole cell
+      if (hb[1] >= BOIL) { hb[1] -= BOIL; g[t] = 0; this.a[t] = 0; this.s[t] = BOIL; this.rg[t] = -1; }
     }
   }
   condense(c) {

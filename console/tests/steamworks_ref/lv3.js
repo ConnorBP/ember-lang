@@ -1,5 +1,5 @@
 'use strict';
-const { M } = require('./sim.js'); const { hearth, boiler } = require('./parts.js');
+const { M } = require('./sim.js'); const { hearth, boiler, pan } = require('./parts.js');
 const { WATER: W, LAVA: L, OIL: O, DIRT: D, CLAY: C, COPPER: CU, GRATE: G, BRICK: X, GA, GB, GC, STONE: S, OBS, TURB } = M;
 module.exports = [
 { id: 'whistle', name: 'WHISTLE STOP', actName: 'FIRE AND STONE', digs: -1, clay: 8, gatesUsed: ['B'],
@@ -29,6 +29,18 @@ module.exports = [
     m.air(35, 14, 10, 8).fill(35, 16, 10, 6, W).fill(35, 13, 10, 1, G);                              // the water behind them
     m.goal('W', 22, 18, 10, 6, 20).goal('O', 10, 10, 12, 3, 30); },
   act: {}, solution: ['A', 60, 'A', 'B'], tries: { spark: ['B'], leaveOpen: ['A', 60, 'B'] } },
+{ id: 'water_lock', name: 'WATER LOCK', digs: 1, clay: 0, gatesUsed: ['B'], twice: 1, depth: 3,
+  build(m) {
+    m.air(13, 20, 12, 9).fill(13, 23, 12, 6, W).fill(15, 20, 1, 7, S);                                  // boiler; its left end is a dip tube
+    m.air(13, 12, 2, 8).air(2, 12, 11, 2).air(2, 14, 9, 5).fill(2, 11, 6, 1, G);                        // the tube goes up through the roof to the basin
+    pan(m, 17, 8, 29, 28); m.fill(26, 20, 4, 1, G).air(26, 21, 4, 4).fill(26, 22, 4, 3, L).gate0(27, 25, 2, 2, GB, 0).air(27, 27, 2, 4); // lava runs under the floor
+    m.air(23, 17, 1, 3).air(23, 17, 10, 1).air(33, 17, 1, 16).air(33, 33, 7, 1).air(39, 16, 1, 18).air(40, 16, 2, 1).fill(42, 16, 1, 1, G); // the leak: a deep bend
+    m.fill(33, 33, 7, 1, W);
+    m.fill(34, 3, 10, 1, G).air(34, 4, 10, 4).fill(34, 5, 10, 3, W);                                    // 30 spare water, two ways to use it
+    m.fill(39, 8, 1, 2, D).air(39, 10, 1, 6);                                                          // plug over the bend
+    m.fill(32, 6, 2, 2, D).air(9, 6, 23, 2).air(9, 8, 2, 4);                                            // plug to the basin
+    m.goal('W', 2, 14, 9, 5, 32); },
+  act: { bend: ['dig', 39, 9], basin: ['dig', 32, 7] }, solution: ['bend', 'rest', 'B'], tries: { heat: ['B'], straight: ['basin', 'rest', 'B'], late: ['B', 240, 'bend'] } },
 { id: 'stone_seal', name: 'STONE SEAL', digs: 0, clay: 4, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
   build(m) {
     boiler(m, 13, 14, 20, 28, 22, 42, 12); m.fill(12, 23, 1, 6, CU).fill(12, 29, 8, 1, CU);

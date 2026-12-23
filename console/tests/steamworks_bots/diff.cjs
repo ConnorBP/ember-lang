@@ -29,10 +29,10 @@ function refTimeline(L, seqIn, stopAt) {
   const s = makeSim(L); const ev = []; const hashes = [];
   const step = (n) => { for (let i = 0; i < n && !s.won; i++) { s.step(); hashes.push(s.hash()); } ev.push(['step', Math.min(n, hashes.length - ev.filter((e) => e[0] === 'step').reduce((a, e) => a + e[1], 0))]); };
   const stepsDone = () => hashes.length;
-  const wait = (w) => { const a = stepsDone(); let last = s.matHash(), quiet = 0, n = 0; const max = w === 'rest' ? 500 : w; while (n < max && !s.won && !(stopAt && hashes.length >= stopAt)) { s.step(); hashes.push(s.hash()); n++; if (w === 'rest') { const h = s.matHash(); if (h === last) { if (++quiet >= 45) break; } else { quiet = 0; last = h; } } } ev.push(['step', stepsDone() - a]); };
+  const wait = (w) => { if (typeof w === 'string' && w[0] === 'g') { const a = stepsDone(); let n = 0; const go = s.goals[+w[1]], lim = w.length > 3 ? +w.slice(3) : go.tgt; while (n < 700 && !s.won && go.cur < lim && !(stopAt && hashes.length >= stopAt)) { s.step(); hashes.push(s.hash()); n++; } ev.push(['step', stepsDone() - a]); return; } const a = stepsDone(); let last = s.matHash(), quiet = 0, n = 0; const max = w === 'rest' ? 500 : w; while (n < max && !s.won && !(stopAt && hashes.length >= stopAt)) { s.step(); hashes.push(s.hash()); n++; if (w === 'rest') { const h = s.matHash(); if (h === last) { if (++quiet >= 45) break; } else { quiet = 0; last = h; } } } ev.push(['step', stepsDone() - a]); };
   wait(20);
   for (const q of seqIn || []) {
-    if (typeof q === 'number' || q === 'rest') { wait(q); continue; }
+    if (typeof q === 'number' || q === 'rest' || /^g\d(>\d+)?$/.test(q)) { wait(q); continue; }
     if (NAMES[q]) { s.gate(NAMES[q]); ev.push(['gate', NAMES[q]]); }
     else { const a = L.act[q]; if (!a) throw new Error('no action ' + q); if (a[0] === 'dig') { s.dig(a[1], a[2]); ev.push(['dig', a[1] + 100 * a[2]]); } else { s.putClay(a[1], a[2]); ev.push(['clay', a[1] + 100 * a[2]]); } }
     wait(6);
@@ -55,6 +55,7 @@ fn sw_drive() {
     if (op == 6) { tool_clay(arg % 100, arg / 100); }
     if (op == 9) {
         g_ev_burst = -1; g_ev_sizzle = 0; g_kill_n = 0;
+        tracen(sim_ihash());
         sim_heat(); tracen(sim_hash()); tracen(sim_ihash());
         sim_react(); tracen(sim_hash()); tracen(sim_ihash());
         sim_gas(); tracen(sim_hash()); tracen(sim_ihash());
@@ -142,11 +143,11 @@ function cartSource(items) {
       const dump = tick(8, 0).slice(0, GN);
       // which phase of that step first differs: the reference and the cart both stop before it and run its phases one at a time
       { const r3 = refTimeline(c.item, c.seq, bad); const s3 = r3.s; playCart(bad);
-        const cartAll = tick(9, 0); const cartPh = [], cartIPh = []; for (let q = 0; q < 9; q++) { cartPh.push(cartAll[2 * q]); cartIPh.push(cartAll[2 * q + 1]); }
+        const cartAll0 = tick(9, 0); const cartPre = cartAll0[0]; const cartAll = cartAll0.slice(1); const cartPh = [], cartIPh = []; for (let q = 0; q < 9; q++) { cartPh.push(cartAll[2 * q]); cartIPh.push(cartAll[2 * q + 1]); }
         const names = ['heat', 'react', 'gas', 'labelLiq', 'plugs', 'labelIfBurst', 'goals', 'solve', 'fall'];
         const ihash = (S) => { let h = 2166136261; const f = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619); }; for (let i = 0; i < GN; i++) { f(S.rg[i] + 1); f(S.bd[i] + 1); f(S.strain[i]); } for (let r = 0; r < S.rn; r++) { f(S.V[r]); f(S.A[r]); f(S.S[r]); f(S.P[r]); f(S.vent[r]); } for (let x = 0; x < GW; x++) { f(S.hb[x]); f(S.cd[x]); } return h >>> 0; };
         const refPh = [], refIPh = []; const push = () => { refPh.push(s3.hash()); refIPh.push(ihash(s3)); };
-        s3.events.length = 0; s3.heat(); push(); s3.react(); push(); s3.gas(); push(); s3.labelLiq(); push(); s3.plugs(); push(); s3.labelIfBurst(); push(); s3.goalsUpdate(); push(); s3.solve(); push(); s3.fall(); push();
+        console.log('   tables before the step: ' + (ihash(s3) === cartPre ? 'same' : 'DIFFERENT')); s3.events.length = 0; s3.heat(); push(); s3.react(); push(); s3.gas(); push(); s3.labelLiq(); push(); s3.plugs(); push(); s3.labelIfBurst(); push(); s3.goalsUpdate(); push(); s3.solve(); push(); s3.fall(); push();
         const k = refPh.findIndex((h, i) => h !== cartPh[i]); const ki = refIPh.findIndex((h, i) => h !== cartIPh[i]);
         console.log('   first phase with different cells: ' + (k < 0 ? 'none' : names[k]) + ', with different tables (labels, regions, counters): ' + (ki < 0 ? 'none' : names[ki]));
         if (argv.includes('--trace')) {

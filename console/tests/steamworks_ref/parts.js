@@ -15,4 +15,6 @@ function boiler(m, x, w, y0, y1, yw, rx, yt) {
   m.fill(x + w - 2, y1 + 1, 2, 2, W).fill(x + w, y1 + 1, rx - x - w, 2, W);
   m.air(rx, yt, 2, y1 + 3 - yt).fill(rx, yw, 2, y1 + 3 - yw, W);
 }
-module.exports = { hearth, boiler };
+// a flat pan of heat under a copper floor: floor cells x..x+w-1 at row y, pan row y+1 (fuel or lava), reaching on to column to
+function pan(m, x, w, y, to) { m.fill(x, y, w, 1, CU); const a = Math.min(x, to), b = Math.max(x + w - 1, to); m.air(a, y + 1, b - a + 1, 1); }
+module.exports = { hearth, boiler, pan };

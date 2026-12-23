@@ -11,7 +11,7 @@
 const ATM: i64 = 64;
 const BOIL: i64 = 640;
 const HEAT: i64 = 10;
-const COOL: i64 = 20;
+const COOL: i64 = 40;
 const FLOW: i64 = 2;
 const STR: i64 = 80;
 const BURST_T: i64 = 15;
@@ -19,7 +19,7 @@ const PMAX: i64 = 640;
 const HOLD: i64 = 60;
 const LIFE: i64 = 60;
 const BUBBLE: i64 = 6;
-const SMOKE: i64 = 192;
+const SMOKE: i64 = 320;
 const NONE: i64 = -2000000000;
 const MAX_REG: i64 = 1100;
 
@@ -153,7 +153,6 @@ fn sim_boil(c: i64) {
     let w_g_rg: i64[] = g_rg[..];
     let g: u8[] = g_grid[..];
     let hb: i64[] = g_hb[..];
-    let x: i64 = c % GW;
     let mut t: i64 = c;
     let mut u: i64 = c - GW;
     while (sim_is_liq(g[u] as i64)) {
@@ -164,18 +163,18 @@ fn sim_boil(c: i64) {
         let r: i64 = w_g_rg[u];
         if (r >= 0 && w_r_p[r] >= PMAX) { return; }
         w_g_s[u] += HEAT;
-        hb[x] += HEAT;
-        if (hb[x] >= BOIL) {
-            hb[x] -= BOIL;
+        hb[0] += HEAT;
+        if (hb[0] >= BOIL) {
+            hb[0] -= BOIL;
             g[t] = 0;
             w_g_a[t] = 0;
             w_g_s[t] = 0;
             w_g_rg[t] = w_g_rg[u];
         }
     } else {
-        hb[x] += HEAT;
-        if (hb[x] >= BOIL) {
-            hb[x] -= BOIL;
+        hb[1] += HEAT;
+        if (hb[1] >= BOIL) {
+            hb[1] -= BOIL;
             g[t] = 0;
             w_g_a[t] = 0;
             w_g_s[t] = BOIL;
@@ -188,13 +187,12 @@ fn sim_condense(c: i64) {
     let w_g_s: i64[] = g_s[..];
     let w_g_cd: i64[] = g_cd[..];
     let w_g_grid: u8[] = g_grid[..];
-    let x: i64 = c % GW;
     let q: i64 = w_g_s[c] < COOL ? w_g_s[c] : COOL;
     if (q <= 0) { return; }
     w_g_s[c] -= q;
-    w_g_cd[x] += q;
-    if (w_g_cd[x] >= BOIL) {
-        w_g_cd[x] -= BOIL;
+    w_g_cd[0] += q;
+    if (w_g_cd[0] >= BOIL) {
+        w_g_cd[0] -= BOIL;
         sim_push_gas(c);
         w_g_grid[c] = M_WATER as u8;
     }
@@ -613,6 +611,20 @@ fn sim_plugs() {
                 strain[i] = 0;
             }
         }
+    }
+    // a plug goes as a whole: everything of clay and brick that hangs together with the burst cells
+    let mut q: i64 = 0;
+    while (q < kn) {
+        let c: i64 = kill[q];
+        g[c] = 0;
+        let mut dd: i64 = 0;
+        while (dd < 4) {
+            let j: i64 = c + (dd == 0 ? 0 - GW : (dd == 1 ? -1 : (dd == 2 ? 1 : GW)));
+            let mj: i64 = g[j] as i64;
+            if (mj == M_CLAY || mj == M_BRICK) { g[j] = 0; kill[kn] = j; kn += 1; }
+            dd += 1;
+        }
+        q += 1;
     }
     for (let mut k: i64 = 0; k < kn; k += 1) {
         let i: i64 = kill[k];
@@ -1045,7 +1057,7 @@ fn sim_init() {
         if ((g[i] as i64) == M_FIRE) { w_g_s[i] = LIFE; }
         w_g_strain[i] = 0;
     }
-    for (let mut x: i64 = 0; x < GW; x += 1) { w_g_hb[x] = (x * 230) % BOIL; w_g_cd[x] = 0; }
+    for (let mut x: i64 = 0; x < GW; x += 1) { w_g_hb[x] = 0; w_g_cd[x] = 0; }
     g_step = 0;
     g_ph = 0;
     g_win = 0;
