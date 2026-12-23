@@ -919,6 +919,7 @@ if(EMBER_FILTER_LAB AND UNIX AND NOT APPLE)
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
         target_link_libraries(filter_ref PRIVATE ember_wasm_build ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt ${CMAKE_DL_LIBS})
     endif()
+    target_link_options(filter_ref PRIVATE -Wl,--wrap=ember_musl_tan -Wl,--wrap=ember_musl_exp -Wl,--wrap=ember_musl_log)
 endif()
 
 # filter_bench: CPU cost of the Ember filters, measured through the wrapper's own compile path (tools/filter_bench/main.cpp).

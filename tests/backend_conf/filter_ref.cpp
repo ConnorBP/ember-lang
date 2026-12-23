@@ -7,8 +7,7 @@
 //   <prefix>.out     the f32 output
 //   <prefix>.libm    every call of tan/exp/log the script made: u32 function id (0 tan, 1 exp, 2 log), u32 0, u64 argument bits, u64 result bits
 //   <prefix>.json    frames, block, params, flush setting, the FNV-1a hash of the output
-// The libm calls are recorded by interposing the three symbols in this executable: the natives call std::tan and friends, the
-// linker resolves them here, and the real function is found with dlsym.
+// The libm calls are recorded by wrapping the three bundled musl functions the natives call (ember_musl_tan, _exp, _log).
 //
 //   filter_ref --script F --quality Q --frames N --block B --scene S --ftz 0|1 --prefix P
 #include "audio_pipeline.hpp"
@@ -35,20 +34,20 @@ bool g_recording = false;
 
 std::uint64_t bits(double d) { std::uint64_t u; std::memcpy(&u, &d, 8); return u; }
 
-double call_real(const char* name, int id, double x) {
-    using F = double (*)(double);
-    static F fns[3] = {nullptr, nullptr, nullptr};
-    if (!fns[id]) fns[id] = reinterpret_cast<F>(dlsym(RTLD_NEXT, name));
-    const double r = fns[id](x);
+void record(int id, double x, double r) {
     if (g_recording) g_rec.push_back({std::uint32_t(id), 0, bits(x), bits(r)});
-    return r;
 }
 }  // namespace
 
+// The natives of Math call the bundled musl functions (GA-POCKET-08), which are renamed ember_musl_*; the link of this
+// executable wraps them (-Wl,--wrap, see CMakeLists.txt), so every call lands here and then goes on to the real function.
 extern "C" {
-double tan(double x) { return call_real("tan", 0, x); }
-double exp(double x) { return call_real("exp", 1, x); }
-double log(double x) { return call_real("log", 2, x); }
+double __real_ember_musl_tan(double);
+double __real_ember_musl_exp(double);
+double __real_ember_musl_log(double);
+double __wrap_ember_musl_tan(double x) { const double r = __real_ember_musl_tan(x); record(0, x, r); return r; }
+double __wrap_ember_musl_exp(double x) { const double r = __real_ember_musl_exp(x); record(1, x, r); return r; }
+double __wrap_ember_musl_log(double x) { const double r = __real_ember_musl_log(x); record(2, x, r); return r; }
 }
 
 namespace {
