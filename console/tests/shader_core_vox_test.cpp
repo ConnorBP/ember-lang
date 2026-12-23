@@ -441,10 +441,11 @@ void walk_tests(const std::string& repo) {
     ok(c.clear_diff == 0, std::string("vox_clear equals walk(...).id == 0 for climbing rays: ") + tag);
     ok(c.outside_hit == 0, std::string("a start beside the columns or under the floor finds nothing: ") + tag);
     std::printf("  %s: %ld rays, %ld hit, %ld differ (and %ld through an edge, %ld of them grazing), %ld climbing rays with %ld clear differences, %ld started outside, most turns %lld\n", tag, c.rays, c.hits, c.diff, c.ties, c.tie_lost, c.clear_rays, c.clear_diff, c.outside, c.turns_max);
-    all.rays += c.rays; all.diff += c.diff; all.ties += c.ties; all.clear_diff += c.clear_diff; all.hits += c.hits; all.turns_max = std::max(all.turns_max, c.turns_max);
+    all.rays += c.rays; all.diff += c.diff; all.ties += c.ties; all.tie_lost += c.tie_lost; all.clear_diff += c.clear_diff; all.hits += c.hits; all.turns_max = std::max(all.turns_max, c.turns_max);
   }
   ok(vox::walk_oob_reads() == oob0, "no walk read a cell outside its column");
   std::printf("  walks: %ld rays, %ld hit, %ld differ from the old walk (and %ld went through an edge and chose the other neighbour), %ld clear differences, most turns in one walk %lld, reads outside %lld\n", all.rays, all.hits, all.diff, all.ties, all.clear_diff, all.turns_max, (long long)(vox::walk_oob_reads() - oob0));
+  ok(all.tie_lost * 50 <= all.ties, "a ray through an edge nearly always hits one of the neighbours: only a graze of one corner may find nothing (" + std::to_string(all.tie_lost) + " of " + std::to_string(all.ties) + ")");
   ok(all.turns_max <= 260, "the most turns of one walk stays under the bound the declared cost was set for");
 
   // ---- controls: a wrong map must be seen ----

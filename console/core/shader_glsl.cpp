@@ -158,7 +158,7 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
             if (tt > tn || (tt == tn && !(tx.x == tn && tx.y > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
           }
         }
-        if (tn >= te || tn > far) break;
+        if (tn > far || tn > te || (tn >= te && !(tx.y <= tx.x && ((p.y + st.y) >> 2) == g.y))) break;   // at a tie with the group's edge the z step inside the group goes first (z before x)
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
       }
@@ -204,7 +204,7 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
             if (float(y) >= hc || tt > tn || (tt == tn && !(tx.x == tn && tx.y > tn))) break;
           }
         }
-        if (tn >= te || tn > far) break;
+        if (tn > far || tn > te || (tn >= te && !(tx.y <= tx.x && ((p.y + st.y) >> 2) == g.y))) break;   // at a tie with the group's edge the z step inside the group goes first (z before x)
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
       }

@@ -320,7 +320,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                         if (tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
                     }
                 }
-                if (tn >= te || tn > far) break;
+                if (tn > far || tn > te || (tn >= te && !(txz <= txx && ((pz + stz) >> 2) == gz))) break;   // at a tie with the group's edge the z step inside the group goes first (z before x)
                 tc = tn;
                 if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
             }
@@ -386,7 +386,7 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                         if (float(y) >= hc || tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;
                     }
                 }
-                if (tn >= te || tn > far) break;
+                if (tn > far || tn > te || (tn >= te && !(txz <= txx && ((pz + stz) >> 2) == gz))) break;   // at a tie with the group's edge the z step inside the group goes first (z before x)
                 tc = tn;
                 if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
             }
