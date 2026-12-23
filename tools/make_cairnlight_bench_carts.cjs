@@ -8,6 +8,7 @@
 //   dusk       the same with the sun low (long shadows, the glow of dusk)       forest  dense trees, a circle of 6 blocks
 //   cave       the small isle's cave with its emberstone, standing, turning      steep   the foot of the highest hill, standing, turning
 //   lake       the west beach looking out over the sea, standing, turning to and fro (a view full of water, for the water's cost)
+//   stand, standdig, nightstand   the meadow with nobody walking: looking level by day, looking down by day (the hand's own cost), at night with the lamp ring (the three the hand test uses)
 //   reeds, mixed, reedsnight, tufts   the day (or night) meadow of 'day' with a field of plants over 30 x 30 blocks, half of the cells: all reeds, or the five kinds (the cost of the cross blocks)
 // Views 24, 40 and 56 and the light settings FULL and PLAIN for day and night; the other scenes at view 40 FULL (and forest and steep also at 56).
 // The tour carts walk from place to place over the wide island (14 legs of 5 seconds), at walking height, turning. ASCII only.
@@ -33,6 +34,9 @@ const SCENES = {
   mixed: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'mixed' },
   reedsfar: { world: 1, cx: 60, cz: 36, r: 0, time: 9000, sway: 0, pitch: -6, plants: 'reeds' },
   tufts: { world: 1, cx: 60, cz: 70, r: 11, time: 9000, plants: 'tufts' },
+  stand: { world: 1, cx: 60, cz: 70, r: 0, time: 9000, sway: 350, pitch: 0 },
+  standdig: { world: 1, cx: 60, cz: 70, r: 0, time: 9000, sway: 350, pitch: -40 },
+  nightstand: { world: 1, cx: 60, cz: 70, r: 0, time: 31000, lamps: true, sway: 350, pitch: 0 },
   reedsnight: { world: 1, cx: 60, cz: 70, r: 11, time: 31000, lamps: true, plants: 'reeds' },
 };
 // the tour: where the legs go (x, z), the whole island by day
