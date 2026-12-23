@@ -7,10 +7,17 @@
 // it is a strike, and two strikes keep the cart on the interpreter (jit_quarantine.txt) until the executable changes,
 // the cart's source changes, or --jit-retry. A stale marker without a crash record (power cut, SIGKILL, a hang) costs one
 // interpreter load and no strike. SDL-free; shared by every native frontend.
+//
+// Code generation levels (docs/planning/plan_ARM_SPEED.md 4.1): the marker also names the level the load was made at. A crash with a
+// level above 0 does not count as a strike: it moves that cart to level 0 (kept in jit_quarantine.txt as "level0 <key>", until the
+// executable or the cart changes, or --jit-retry), and the cart's next load is on the JIT at level 0. Only a crash at level 0 goes the
+// way above (one load on the interpreter, two strikes keep it there), so the first crash costs a player the speed-up and the
+// second the JIT. The 300 clean ticks never lift the move: a cart that crashed at level 2 stays at level 0.
 #pragma once
 
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 
 namespace ember::pocket {
@@ -37,8 +44,11 @@ public:
     // (or left a stale marker): once. Consumes the "once".
     bool quarantined(const std::string& key, std::string* reason);
     // Before ec_load of a JIT load: arm the crash handler's buffers, then write and fsync jit.booting. A marker that cannot
-    // be written warns once on stderr and the JIT is still used.
-    void arm(const std::string& key);
+    // be written warns once on stderr and the JIT is still used. `level` is the code generation level of the load (0 plain; 1, 2 and
+    // 3 for a list of option words are all "above 0").
+    void arm(const std::string& key, int level = 0);
+    // True when a crash at a level above 0 moved `key` to level 0: its loads must be made at level 0.
+    bool level0_only(const std::string& key) const { return level0_.count(key) != 0; }
     // After every frontend tick that returned 0 while armed; at clean_ticks (300, or EMBER_POCKET_JIT_CLEAN_TICKS) forgets the
     // key's strikes and disarms.
     void tick_clean();
@@ -69,6 +79,7 @@ private:
     bool warned_ = false;
     bool armed_ = false;
     std::string key_;            // the armed key
+    std::set<std::string> level0_;   // keys that crashed above level 0 (persistent)
     std::string interp_once_;
     int clean_ = 0;
     int clean_ticks_ = 300;

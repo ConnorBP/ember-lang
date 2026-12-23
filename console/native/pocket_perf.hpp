@@ -25,6 +25,21 @@ inline const char* perf_backend_name(int ec_stat_16) {
     return ec_stat_16 == 1 ? "jit-x64" : ec_stat_16 == 2 ? "jit-arm64" : "interp";
 }
 
+// The same with the code generation level (ec_stat(19): 0, 1, 2, 3 = a list of option words) for a JIT module. The PERF lines read
+// "backend=jit-arm64 level=2"; the interpreter has no level.
+inline std::string perf_backend_name(int ec_stat_16, int level) {
+    std::string n = perf_backend_name(ec_stat_16);
+    if (ec_stat_16 != 1 && ec_stat_16 != 2) return n;
+    return n + " level=" + (level == 3 ? "custom" : std::to_string(level));
+}
+
+// The "backend:" line's wording, which the logs and tests grep: "jit-arm64 level 2" (the interpreter's line is written by the caller).
+inline std::string backend_line_name(int ec_stat_16, int level) {
+    std::string n = perf_backend_name(ec_stat_16);
+    if (ec_stat_16 != 1 && ec_stat_16 != 2) return n;
+    return n + " level " + (level == 3 ? "custom" : std::to_string(level));
+}
+
 struct PerfStats {
     // ---- per-second counters ----
     int ticks = 0, slow = 0, frames = 0, steps_max = 0, units_max = 0;

@@ -25,6 +25,8 @@ struct BackendPolicy {
     bool force_interp = false;
     std::string force_reason;       // "--interp" or "EMBER_POCKET_INTERP=1"
     bool jit_retry = false;         // --jit-retry: ignore the quarantine
+    std::string jit_level_spec = "0";   // the code generation level a JIT load is made at (codegen.hpp: 0, 1, 2 or option words): --jit-level,
+                                        // else EMBER_JIT_LEVEL, else the build's default; pocket_main resolves it. See level_spec below.
     std::string scripts_dir;        // for catalog carts, which carry no record of their own
     std::string market_install_dir;
     JitGuard* guard = nullptr;
@@ -33,7 +35,11 @@ struct BackendPolicy {
 struct BackendChoice {
     bool jit = false;
     std::string reason;             // why the interpreter (empty on the JIT)
+    std::string level_spec = "0";   // on the JIT: the level to make the load at. The policy's, except "0" for a cart a crash above level 0
+                                    // moved to level 0 (JitGuard::level0_only), whatever --jit-level says (not with --jit-retry)
 };
+// The level number a spec stands for, for the guard's marker: 0 for "0", 1 for "1", 2 for "2", 3 for a list of option words.
+int jit_level_of_spec(const std::string& spec);
 
 // The order (first match wins): force_interp; embedded (our own binary); a file named on the command line; a Community or
 // Unreadable record (the cart's own, or for a catalog cart the one in scripts_dir / market_install_dir); the quarantine
