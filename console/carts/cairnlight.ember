@@ -7671,7 +7671,8 @@ fn land(x: f32, y: f32) -> i64 {
                     let sx: f32 = clamp(d.x * kk + crest * 0.12, -1.5, 1.5);
                     let sz: f32 = clamp(d.z * kk + crest * 0.09, -1.5, 1.5);
                     // PLAIN reads nothing more: the half cell next to land is shallow (LICHEN), the rest deep
-                    let fl: i64 = plain ? (e < 0.5 ? 128 : 320) : water_floor(h.at, h.y, sx, sz);
+                    let mut fl: i64 = 320;
+                    if (plain) { if (e < 0.5) { fl = 128; } } else { fl = water_floor(h.at, h.y, sx, sz); }
                     let m: i64 = fl / 64;
                     let gc: i64 = ground_colour(fl % 64);
                     // the steps of the depth: the ground lighter and greener where it is shallow, darker and calmer where it is deep
