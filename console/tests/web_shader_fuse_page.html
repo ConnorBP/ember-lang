@@ -49,10 +49,10 @@ void main() {
     // the stand-in module
     const heap = new Uint8Array(1 << 20), enc = new TextEncoder();
     const FB = 0x1000, LP = 0x8000, HU = 0xE000, DZ = 0x14000, GL = 0x30000;
-    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0 };
+    const st = { glsl: FUSED, hash: 1, flags: 0, plane: 0, camX: 0, camY: 0, away: 0, hostOn: 0, count: 1 };
     const M = {
       HEAPU8: heap, UTF8ToString: (p, n) => new TextDecoder().decode(heap.subarray(p, p + (n === undefined ? heap.indexOf(0, p) - p : n))),
-      _ec_shade_host: (on) => { st.hostOn = on; }, _ec_shade_count: () => 1,
+      _ec_shade_host: (on) => { st.hostOn = on; }, _ec_shade_count: () => st.count,
       _ec_shade_info: (i, w) => [0, 0, 0, 160, 144, st.camX, st.camY, 0, 50, st.plane, 0, 0x76543210 | 0, 0xFEDCBA98 | 0, 0][w],
       _ec_shader_info: (k, w) => w === 0 ? 0 : w === 1 ? st.flags : w === 2 ? st.hash : 0,
       _ec_shader_uniform_name: () => 0, _ec_shader_uniform_kind: () => 0, _ec_shader_array_count: () => 0,
@@ -134,7 +134,18 @@ void main() {
     R.setCalm(true); frame({ level: 80, hud: true, plane: true });
     ok(R.shadeInfo().fused === false, 'Calm takes the separate passes');
     R.setCalm(false);
+    // a page with a cart that has no shader: the same pixels as drawing without the module, nothing fused, nothing left over from the shader frames before
+    {
+      st.count = 0; fill({ level: 70, hud: true, plane: true });
+      for (let i = 0; i < 23040; i++) if (heap[FB + i] === 16) heap[FB + i] = i % 13;   // an ordinary cart's picture: no holes
+      R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp({ level: 70, plane: true }), M); const withM = grab(), f0 = R.shadeInfo().fused;
+      R.invalidate(); R.draw(heap.subarray(FB, FB + 23040), disp({ level: 70, plane: true })); const without = grab();
+      ok(!f0 && same(withM, without) === 0, 'a cart without a shader: the window is the plain pipeline\'s (' + same(withM, without) + ' pixels differ, fused=' + f0 + ')');
+      ok(R.gl.getError() === 0, 'a cart without a shader: no GL error');
+      st.count = 1;
+    }
     // the fused frame back after all that, then a lost and restored context: no hook into the dead pipeline, and it fuses again
+    fill({ level: 80, hud: true, plane: true }); seed = 777;
     const again = frame({ level: 80, hud: true, plane: true });
     ok(R.shadeInfo().fused === true && same(again, ref) === 0, 'fused again after the fallbacks, same window');
     const lose = R.gl.getExtension('WEBGL_lose_context'), glc = R.canvas;   // the renderer swaps in a 2D canvas while the context is lost: listen on the GL one
