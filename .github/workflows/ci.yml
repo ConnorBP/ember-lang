@@ -307,12 +307,19 @@ jobs:
   console-docs-insert-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Every caret of every cart, in four parts. In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: Fuzz Docs Insert
+        env:
+          DOCS_FUZZ_SHARD: ${{ matrix.part }}/4
         run: node console/tests/docs_insert_fuzz_test.cjs . web/console/ember_console.js
 
   # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
