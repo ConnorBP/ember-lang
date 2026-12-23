@@ -313,6 +313,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
+    if (g_hub_room == 13 && hub_px() < 40 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg(15); }      // the Cistern's floor hole is the way on
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }

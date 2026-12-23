@@ -53,5 +53,6 @@ import "hub_core.ember";
 import "hub_render.ember";
 
 import "hub_keys.ember";
+import "hub_polish.ember";
 // mode dispatch, the curtain fade, the boot and the tick
 import "modes.ember";

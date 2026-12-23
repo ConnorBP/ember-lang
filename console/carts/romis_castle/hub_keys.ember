@@ -27,7 +27,9 @@ fn hub_time_add() {
 }
 
 fn hub_veil_hint(x: i64, y: i64) {
-    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) { hub_msg2(13); }
+    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) {
+        if (!pol_seen(POL_VEIL)) { pol_mark(POL_VEIL); hub_msg2(16); } else { hub_msg2(13); }      // the first time says what opens it
+    }
 }
 
 fn hub_chk_tick() {

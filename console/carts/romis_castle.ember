@@ -205,7 +205,7 @@ const SAV_FLIGHT_META: i64 = 19; // stages cleared, stars
 const SAV_FLIGHT_BEST: i64 = 20; // 20..21
 const SAV_FLIGHT_SPARE: i64 = 22;
 const SAV_OPTIONS: i64 = 23;     // bits 0-3 music volume; 4-6 last wing played
-const SAV_WING_C: i64 = 24;      // a free 31-bit word for the Undercroft builder (boss, shortcuts); zero in a fresh save
+const SAV_WING_C: i64 = 24;      // bits 0-2: the one-time toasts seen (POL_*: the Cistern hole, the Hush veil, kneeling at a used shrine); zero in a fresh save, so an old save sees each once
 const SAV_WING_D: i64 = 25;      // the same for the Roof and the Ramparts
 const SAV_WING_E: i64 = 26;      // the same for the Crown and the ending
 const SAV_LAST: i64 = 30;        // 27..30 reserved, zero
@@ -737,6 +737,9 @@ fn ui_toast2(m: i64, first: bool) {
     else if (m == 10) { ui_text_band("GLASSKEY HALL", 5, FROST); }
     else if (m == 11) { ui_text_band("WINE CELLAR", 5, FROST); }
     else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
+    else if (m == 14) { ui_text_band("KNEEL: HOME", 5, GLOW); }
+    else if (m == 15) { ui_text_band("HOLE: DROP IN", 5, GLOW); }
+    else if (m == 16) { ui_text_band("NEEDS DASH", 5, GLOW); }
     else { ui_text_band("HUSH VEIL", 5, FROST); }
 }
 
@@ -4014,6 +4017,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
+    if (g_hub_room == 13 && hub_px() < 40 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg(15); }      // the Cistern's floor hole is the way on
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }
@@ -6930,8 +6934,7 @@ fn hub_hazard_tick() {
     let y: i64 = hub_py();
     let mut bad: bool = hub_hit_kind(x, y, HB_W, HB_H, T_SPIKE);
     if (!bad && !g_hub_veil_wall && g_hub_dash_t == 0 && g_hub_grace == 0) { bad = hub_hit_kind(x, y, HB_W, HB_H, T_VEIL); }
-    // B2 holds the only veil of this build
-    if (g_hub_room == 7) { hub_veil_hint(x, y); }
+    if (g_hub_veil_wall) { hub_veil_hint(x, y); }      // a veil that is still a wall says so (the first time: what opens it)
     if (g_hub_safe_pend && g_hub_ground && !bad) { hub_safe_land(x, y); }
     if (!bad) { return; }
     hub_hazard_hit();
@@ -7029,7 +7032,7 @@ fn hub_msg(m: i64) {
 fn hub_interact_tick() {
     if (g_hub_msg_t > 0) { g_hub_msg_t -= 1; }
     if (g_hub_name_t > 0) { g_hub_name_t -= 1; }
-    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; }
+    if (in_held(UP) && g_hub_ground && !in_held(LEFT) && !in_held(RIGHT)) { hub_kneel_tick(); } else { g_hub_chan = 0; g_hub_home_arm = true; }
     if (!in_press(UP)) { return; }
     hub_interact_up();
 }
@@ -7045,9 +7048,11 @@ fn hub_kneel_tick() {
     for (let mut i: i64 = 0; i < 6; i += 1) {
         if (ek[i] != EK_SHRINE) { continue; }
         let enx: i64 = ex[i] >> 8;
-        if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18 && !hub_ability(ep[i])) {
-            g_hub_chan += 1;
-            if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
+        if (rx + HB_W > enx && rx < enx + 16 && ry + HB_H > ey[i] && ry < ey[i] + 18) {
+            if (!hub_ability(ep[i])) {
+                g_hub_chan += 1;
+                if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(ep[i]); }
+            } else if (g_hub_home_arm) { hub_home_kneel(); }      // the gift is Romi's: the shrine is a way home (hub_polish.ember)
             return;
         }
     }
@@ -7109,6 +7114,7 @@ fn hub_lantern_of(r: i64) -> i64 {
 fn hub_shrine(a: i64) {
     if (hub_ability(a)) { return; }
     sv_set_field(SAV_PROGRESS, a, 1, 1);
+    g_hub_home_arm = false;      // UP still held when the scroll closes must not carry Romi home
     hub_sync();
     g_hub_chk = true;
     g_hub_scroll_save = true;
@@ -8253,7 +8259,9 @@ fn hub_time_add() {
 }
 
 fn hub_veil_hint(x: i64, y: i64) {
-    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) { hub_msg2(13); }
+    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) {
+        if (!pol_seen(POL_VEIL)) { pol_mark(POL_VEIL); hub_msg2(16); } else { hub_msg2(13); }      // the first time says what opens it
+    }
 }
 
 fn hub_chk_tick() {
@@ -8444,6 +8452,39 @@ fn hub_draw_next4() {
     else { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
 }
 // --- end import: hub_keys.ember ---
+// --- begin import: hub_polish.ember ---
+// ROMI'S CASTLE - the polish layer: the way home from a used shrine, the one-time toasts, the next-goal room and the pause screen's small map, the finish (score, time).
+// Save: SAV_WING_C bits 0-2 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
+
+const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
+const POL_VEIL: i64 = 1;         // the first Hush veil toast
+const POL_HOME: i64 = 2;         // the kneel-for-home toast
+global g_hub_home_arm: bool = true;      // UP was let go since the shrine taught (a held UP does not carry Romi home)
+
+fn pol_seen(b: i64) -> bool {
+    return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
+}
+
+fn pol_mark(b: i64) {
+    g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
+    sv_commit();
+}
+
+// Romi kneels (UP held, still) at a shrine whose gift is Romi's: SHRINE_HOLD ticks carry Romi to the Foyer lantern, hearts full
+fn hub_home_kneel() {
+    g_hub_chan += 1;
+    if (g_hub_chan == 1 && !pol_seen(POL_HOME)) { pol_mark(POL_HOME); hub_msg2(14); }
+    if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_go_home(); }
+}
+
+fn hub_go_home() {
+    sv_set_field(SAV_POS, 0, 7, 0);
+    sv_set_field(SAV_PROGRESS, 15, 1, 1);
+    sv_commit();
+    play_jingle(0);
+    mode_enter(M_HUB, 1);
+}
+// --- end import: hub_polish.ember ---
 // mode dispatch, the curtain fade, the boot and the tick
 // --- begin import: modes.ember ---
 // ROMI'S CASTLE - the mode dispatch, the curtain fade, the boot and the one tick (plan 9.4).

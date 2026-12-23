@@ -1,0 +1,31 @@
+// ROMI'S CASTLE - the polish layer: the way home from a used shrine, the one-time toasts, the next-goal room and the pause screen's small map, the finish (score, time).
+// Save: SAV_WING_C bits 0-2 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
+
+const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
+const POL_VEIL: i64 = 1;         // the first Hush veil toast
+const POL_HOME: i64 = 2;         // the kneel-for-home toast
+global g_hub_home_arm: bool = true;      // UP was let go since the shrine taught (a held UP does not carry Romi home)
+
+fn pol_seen(b: i64) -> bool {
+    return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
+}
+
+fn pol_mark(b: i64) {
+    g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
+    sv_commit();
+}
+
+// Romi kneels (UP held, still) at a shrine whose gift is Romi's: SHRINE_HOLD ticks carry Romi to the Foyer lantern, hearts full
+fn hub_home_kneel() {
+    g_hub_chan += 1;
+    if (g_hub_chan == 1 && !pol_seen(POL_HOME)) { pol_mark(POL_HOME); hub_msg2(14); }
+    if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_go_home(); }
+}
+
+fn hub_go_home() {
+    sv_set_field(SAV_POS, 0, 7, 0);
+    sv_set_field(SAV_PROGRESS, 15, 1, 1);
+    sv_commit();
+    play_jingle(0);
+    mode_enter(M_HUB, 1);
+}
