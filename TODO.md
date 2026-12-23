@@ -607,7 +607,13 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [x] **Ember Pocket: GPU Shaders Written in Ember (`@shader` and `shade`)**: merged 2026-12-22 (PR #89, `c2947b8e`).
 - [x] **Three New Romi Games: Glasskey Hall, the Lantern Wall, Spire Flight**: merged 2026-12-22 (PR #90, `072d4dac`); landed on master through PR #93.
 - [x] **Cinderbox and Hearthbox: a Filter Plugin and a Music Generator Plugin (VST3)**: merged 2026-12-22 (PR #91, `098206d1`); landed on master through PR #93.
-- [x] **Merge Train: Three Romi Games, Cinderbox and Hearthbox**: merged 2026-12-22 (PR #93, `21269185`; carries PRs #90 and #91). PR #92 is not a merged pull request.
+- [x] **Merge Train: Three Romi Games, Cinderbox and Hearthbox**: merged 2026-12-22 (PR #93, `21269185`; carries PRs #90 and #91).
+- [x] **Smaller Images (ImgBot)**: merged 2026-12-23 (PR #92, `55c4e2e5`); `.imgbotconfig` keeps it away from the generated app icons.
+- [x] **Records of 2026-12-22, and the Docs Insert Fuzz in Four Parts**: merged 2026-12-23 (PR #94, `0ecf7809`).
+- [x] **Web: Games Compiled to WebAssembly in the Browser (W-RUN-1)**: merged 2026-12-23 (PR #95, `8d0cbeaf`). Open: the differential fuzzer (community carts stay on the interpreter until then), timings on phones and in Safari.
+- [x] **CAIRNLIGHT, the Block Game: Complete First Version**: merged 2026-12-23 (PR #96, `d54ea4e2`). Open besides its polish list: on the web without a controller the title explains the sticks; it should show the keyboard or the touch controls.
+- [x] **Site Build: Only the Checks a Deploy Needs**: merged 2026-12-23 (PR #97, `5682997e`): the full gate had outgrown the 20 minutes of a site build.
+- [x] **Romi's Castle: the Complete Game**: merged 2026-12-23 (PR #98, `13fdd4d1`), with the web gate in four parts and the Castle's tests in six groups.
 
 ## Manual Production Ops (User-Gated)
 
@@ -665,3 +671,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
 - [ ] **Cairnlight's picture as an Ember shader** (`docs/ROADMAP.md#L3297-L3310`; decided 2026-12-22): see the GPU shader items above and `docs/planning/plan_GPU_SHADERS.md` stage 5. **Done when** it plays on the shader at 60 fps at 160x144 on the handheld and the CPU renderer remains the fallback.
 - [x] **Developer note in the audio docs** (`docs/ROADMAP.md#L3297-L3310`): `docs/VST3_PLUGIN_GUIDE.md` says that `CodeGenCtx::audio.inline_samples` skips `ScopedContextGuard`, so scripts written by a user must be compiled with `EmberModule::untrusted` (found by Cinderbox's own test after PR #83).
 
+
+- [ ] **Export a game for Linux handhelds from the web app** (`docs/ROADMAP.md#L3324-L3337`; user-requested 2026-12-23): the site carries a ready-built handheld runtime (aarch64, 3 MB compressed) and Share gets "Export for handheld", a zip with the runtime, the game and a Ports entry. After the packaging tool, with the same layout. **Done when** an exported game plays from the Ports menu of an ArkOS and an EmuELEC card with no other step, CI starts an export under emulation, and a damaged runtime file is refused.
+  - [ ] **Several games in one export, with the launcher** (`docs/ROADMAP.md#L3324-L3337`; user, 2026-12-23): tick games in a list; a second export onto the same card adds games and keeps every save. **Done when** an export of three games starts in the launcher on both kinds of card, and a second one leaves the saves as they were.
+  - [ ] **Export for handheld PCs and desktops** (`docs/ROADMAP.md#L3324-L3337`; user, 2026-12-23): an x86-64 Linux runtime beside the ARM one. **Done when** an exported game starts by its script on two common distributions and on a handheld PC, full screen, with the built-in controls and sound.
