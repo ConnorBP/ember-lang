@@ -15,16 +15,20 @@ namespace ember::console::vox {
 uint32_t g_row_stamp[2048];
 uint32_t g_stamp = 1;
 bool g_world_moved = true;
+bool g_heights_dirty = true;
 static uint32_t g_look_ver = 1;
 
 void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
     for (int64_t r = (i >> 11) & 2047, e = ((i + n - 1) >> 11) & 2047; r <= e; ++r) g_row_stamp[r] = g_stamp;
     g_world_moved = true;
+    g_heights_dirty = true;
 }
 void touch_all() {
     for (uint32_t& s : g_row_stamp) s = g_stamp;
     g_world_moved = true;
+    g_heights_dirty = true;
+    heights_reset();
 }
 void look_changed() { ++g_look_ver; }
 uint32_t look_version() { return g_look_ver; }
@@ -41,21 +45,116 @@ int cell_id(int64_t x, int64_t y, int64_t z) {
     return (r & 0x80) ? 0 : r;
 }
 
-int world_top() {
-    static int top = 0;
-    static const uint8_t* for_cells = nullptr;
-    State& S = mut();
-    if (!S.cells) return 0;
-    if (!light_fresh()) return S.sy;   // the covers are not made yet
-    if (g_world_moved || for_cells != S.cells) {
-        int t = 0;
-        const int64_t n = int64_t(S.sx) * S.sz;
-        for (int64_t i = 0; i < n; ++i) t = std::max<int>(t, S.cover[i]);
-        top = t;
-        for_cells = S.cells;
-        g_world_moved = false;
+// ------------------------------------------------------------------ the map of heights (plan_GPU_SHADERS 7.3 A)
+// 256 x 320 texels of 4 bytes (r g b a). Texel (z, x) is column (x, z); texel (gz, 256 + gx) is the group of 4 x 4 columns. See heights_sync().
+namespace {
+uint8_t g_map[kMapW * kMapH * 4];
+uint8_t g_tops[kMapW * kMapH];   // byte r of every texel of g_map, alone (u_vt)
+uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texel of the row (in the stamps of g_row_stamp)
+uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
+int g_top = 0;
+const uint8_t* g_hs_cells = nullptr;
+int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
+
+// one column's three bytes, from its cells alone (not from `cover`, which is stale while the light is not made)
+void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
+    int h = 0;
+    for (int y = sy - 1; y >= 0; --y)
+        if (c[y] != 0 && !(c[y] & 0x80)) { h = y + 1; break; }
+    int bg = h, bk = 255, best = 0;
+    for (int y = 0; y < h;) {
+        if (c[y] == 0 || (c[y] & 0x80)) {
+            int e = y;
+            while (e < h && (c[e] == 0 || (c[e] & 0x80))) ++e;
+            if (e - y > best) { best = e - y; bg = y; bk = e; }   // the lowest of equal runs: only a longer one replaces it
+            y = e;
+        } else ++y;
     }
-    return top;
+    out[0] = uint8_t(h); out[1] = uint8_t(bg); out[2] = uint8_t(bk);
+}
+}  // namespace
+
+void heights_reset() {
+    for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    std::memset(g_tops, 0, sizeof g_tops);
+    for (uint32_t& s : g_map_stamp) s = g_stamp;
+    g_hs_seen = 0;
+    g_hs_cells = nullptr;
+    g_top = 0;
+    g_heights_dirty = true;
+}
+
+void heights_sync() {
+    State& S = mut();
+    if (!S.cells) {
+        if (g_hs_cells) heights_reset();
+        g_heights_dirty = false;
+        g_top = 0;
+        return;
+    }
+    if (!g_heights_dirty && g_hs_cells == S.cells && g_hs_sx == S.sx && g_hs_sy == S.sy && g_hs_sz == S.sz) return;
+    const int sx = S.sx, sy = S.sy, sz = S.sz;
+    if (g_hs_cells != S.cells || g_hs_sx != sx || g_hs_sy != sy || g_hs_sz != sz) {   // another world: all of it again
+        heights_reset();
+        g_hs_cells = S.cells; g_hs_sx = sx; g_hs_sy = sy; g_hs_sz = sz;
+    }
+    const uint32_t mark = g_stamp;
+    const int64_t ncols = int64_t(sx) * sz, n = ncols * sy;
+    const int rows = int((n + kVoxRow - 1) / kVoxRow);
+    uint8_t gdirty[64 * 64];
+    std::memset(gdirty, 0, sizeof gdirty);
+    bool any = false;
+    int64_t last = -1;
+    for (int r = 0; r < rows; ++r) {
+        if (g_row_stamp[r] <= g_hs_seen) continue;
+        int64_t c0 = (int64_t(r) * kVoxRow) / sy, c1 = ((int64_t(r) + 1) * kVoxRow - 1) / sy;
+        if (c1 >= ncols) c1 = ncols - 1;
+        if (c0 <= last) c0 = last + 1;
+        for (int64_t col = c0; col <= c1; ++col) {
+            const int x = int(col / sz), z = int(col % sz);
+            uint8_t b[3];
+            column_bytes(S.cells + col * sy, sy, b);
+            uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
+            if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
+                t[0] = b[0]; t[1] = b[1]; t[2] = b[2];
+                g_tops[size_t(x) * kMapW + z] = b[0];
+                g_map_stamp[x] = mark;
+                gdirty[(x >> 2) * 64 + (z >> 2)] = 1;
+                any = true;
+            }
+        }
+        last = c1;
+    }
+    for (int gx = 0; gx < 64; ++gx)
+        for (int gz = 0; gz < 64; ++gz) {
+            if (!gdirty[gx * 64 + gz]) continue;
+            int r = 0, g = 0, k = 255;
+            for (int dx = 0; dx < 4; ++dx)
+                for (int dz = 0; dz < 4; ++dz) {
+                    const uint8_t* t = &g_map[(size_t(gx * 4 + dx) * kMapW + gz * 4 + dz) * 4];
+                    r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+                }
+            uint8_t* t = &g_map[(size_t(256 + gx) * kMapW + gz) * 4];
+            if (t[0] != r || t[1] != g || t[2] != k) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); g_tops[size_t(256 + gx) * kMapW + gz] = uint8_t(r); g_map_stamp[256 + gx] = mark; }
+        }
+    if (any || g_top == 0) {
+        int top = 0;
+        for (int gx = 0; gx < 64; ++gx)
+            for (int gz = 0; gz < 64; ++gz) top = std::max<int>(top, g_map[(size_t(256 + gx) * kMapW + gz) * 4]);
+        g_top = top;
+    }
+    g_hs_seen = g_stamp;   // touches from here on get a stamp above it
+    ++g_stamp;
+    g_heights_dirty = false;
+    g_world_moved = false;
+}
+const uint8_t* heights_data() { heights_sync(); return g_map; }
+const uint8_t* tops_data() { heights_sync(); return g_tops; }
+uint32_t heights_row_stamp(int row) { return row >= 0 && row < kMapH ? g_map_stamp[row] : 0; }
+
+int world_top() {
+    heights_sync();
+    return g_top;
 }
 
 // ------------------------------------------------------------------ looks
@@ -235,12 +334,14 @@ struct Planner {
     uint32_t gen[3] = {0, 0, 0};
     std::vector<uint8_t> need[3];
     int need_n[3] = {0, 0, 0};
+    std::vector<uint8_t> mneed[3];   // map rows owed to a copy
+    int mneed_n[3] = {0, 0, 0};
     int disp = -1, prev = -1, fill = -1;
     bool ready = false;
     std::vector<VoxOp> ops;
     int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
     void forget() {
-        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(2048, 0); need_n[c] = 0; }
+        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(2048, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
         disp = prev = fill = -1;
         ready = false;
     }
@@ -248,9 +349,11 @@ struct Planner {
 Planner P;
 
 bool behind(int c) {
-    if (!P.made[c] || P.need_n[c] > 0) return true;
+    if (!P.made[c] || P.need_n[c] > 0 || P.mneed_n[c] > 0) return true;
     for (int r = 0; r < P.rows; ++r)
         if (g_row_stamp[r] > P.gen[c]) return true;
+    for (int r = 0; r < kMapH; ++r)
+        if (g_map_stamp[r] > P.gen[c]) return true;
     return false;
 }
 }  // namespace
@@ -260,6 +363,7 @@ int gpu_plan(int budget) {
     P.last_calls = P.last_bytes = 0;
     const State& S = state();
     if (!S.cells) { P.forget(); P.rows = 0; return 0; }
+    heights_sync();   // the map first: its stamps are below the one this plan takes
     const int64_t n = int64_t(S.sx) * S.sy * S.sz;
     const int rows = int((n + kVoxRow - 1) / kVoxRow);
     if (P.need[0].empty()) P.forget();
@@ -283,9 +387,13 @@ int gpu_plan(int budget) {
             std::fill(P.need[c].begin(), P.need[c].end(), uint8_t(0));
             for (int r = 0; r < rows; ++r) P.need[c][size_t(r)] = 1;
             P.need_n[c] = rows;
+            std::fill(P.mneed[c].begin(), P.mneed[c].end(), uint8_t(1));
+            P.mneed_n[c] = kMapH;
         }
         for (int r = 0; r < rows; ++r)
             if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
+        for (int r = 0; r < kMapH; ++r)
+            if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)]) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
         P.gen[c] = V;
         int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
         int r = 0;
@@ -303,7 +411,22 @@ int gpu_plan(int budget) {
             P.last_bytes += int64_t(len) * kVoxRow;
             r += len;
         }
-        if (P.need_n[c] == 0) {
+        r = 0;   // then the map's rows, out of the same budget
+        while (r < kMapH && P.mneed_n[c] > 0 && room > 0) {
+            if (!P.mneed[c][size_t(r)]) { ++r; continue; }
+            int e = r;
+            for (int k = r + 1; k < kMapH && k <= e + 2; ++k)
+                if (P.mneed[c][size_t(k)]) e = k;
+            int len = e - r + 1;
+            if (int64_t(len) * (kMapRow + kTopRow) > room) len = int(std::max<int64_t>(1, room / (kMapRow + kTopRow)));
+            P.ops.push_back({2, c, r, len});
+            for (int k = r; k < r + len; ++k)
+                if (P.mneed[c][size_t(k)]) { P.mneed[c][size_t(k)] = 0; --P.mneed_n[c]; }
+            room -= int64_t(len) * (kMapRow + kTopRow);
+            P.last_bytes += int64_t(len) * (kMapRow + kTopRow);
+            r += len;
+        }
+        if (P.need_n[c] == 0 && P.mneed_n[c] == 0) {
             if (P.disp != c) P.prev = P.disp;
             P.disp = c;
             P.fill = -1;
@@ -355,6 +478,10 @@ EC_API int ec_vox_info(int which) {
     }
 }
 EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
+// the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
+EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
+// the tops alone: byte r of the map, 256 x 320 bytes (u_vt, R8UI), the same rows as ec_vox_heights()
+EC_API const uint8_t* ec_vox_tops(void) { return vox::tops_data(); }
 EC_API const uint8_t* ec_vox_look(void) {
     static std::vector<uint8_t> buf;
     static uint32_t ver = 0;
@@ -366,7 +493,8 @@ EC_API const uint8_t* ec_vox_look(void) {
     return buf.data();
 }
 EC_API int ec_vox_plan(int budget) { return vox::gpu_plan(budget); }
-// 0 kind (0 make the copy's texture, 2,048 wide and `rows` high, R8UI, no data; 1 upload rows), 1 copy, 2 first row, 3 rows
+// 0 kind (0 make the copy's texture, 2,048 wide and `rows` high, R8UI, no data, and its map textures, 256 x 320 RGBA8UI (u_vh) and 256 x 320 R8UI (u_vt), no data; 1 upload cell rows;
+// 2 upload map rows: rows `row`.. of ec_vox_heights(), 1,024 bytes a row, and the same rows of ec_vox_tops(), 256 bytes a row), 1 copy, 2 first row, 3 rows
 EC_API int ec_vox_op(int i, int which) {
     const vox::VoxOp o = vox::gpu_op(i);
     switch (which) {
