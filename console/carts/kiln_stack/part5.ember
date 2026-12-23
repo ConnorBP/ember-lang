@@ -1,0 +1,461 @@
+fn draw_side_panels() {
+    light(-1);
+    // ---- Left panel: HOLD + SCORE + BEST + LVL + LINES ----
+    draw_bevel_panel(LEFT_PX, WELL_Y, PANEL_W, 34);
+    if (g_hold_flash > 0) {
+        light(100);
+        color(g_hold_flash > 5 ? C_WHITEH : C_EMBER);
+        rectb(LEFT_PX, WELL_Y, PANEL_W, 34);
+    }
+    light(100);
+    draw_text_shadow("HOLD", LEFT_PX + 12, WELL_Y + 3, g_hold_flash > 0 ? C_WHITEH : C_BISQUE);
+    if (g_hold_piece >= 0) {
+        if (g_hold_used) {
+            pal(C_CELADN, C_LOAM); pal(C_OCHRE, C_LOAM); pal(C_PLUM, C_LOAM);
+            pal(C_MOSS, C_LOAM); pal(C_VERMLN, C_LOAM); pal(C_COBALT, C_LOAM);
+            pal(C_TERRAC, C_LOAM); pal(C_PORCEL, C_BISQUE);
+        }
+        draw_piece_preview(g_hold_piece, LEFT_PX + PANEL_W / 2, WELL_Y + 21, false);
+        if (g_hold_used) { palreset(); }
+    } else {
+        color(C_CLAY);
+        rectb(LEFT_PX + 11, WELL_Y + 13, 18, 13);
+    }
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 37, PANEL_W, 21);
+    light(100);
+    draw_text_shadow("SCORE", LEFT_PX + 4, WELL_Y + 40, C_LOAM);
+    draw_num_shadow(g_score, LEFT_PX + 4, WELL_Y + 48, C_PORCEL);
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 61, PANEL_W, 21);
+    light(100);
+    draw_text_shadow("BEST", LEFT_PX + 4, WELL_Y + 64, C_LOAM);
+    draw_num_shadow(g_best_score, LEFT_PX + 4, WELL_Y + 72, g_new_best ? C_EMBER : C_BISQUE);
+
+    light(-1);
+    draw_bevel_panel(LEFT_PX, WELL_Y + 85, PANEL_W, 35);
+    light(100);
+    draw_text_shadow("LVL", LEFT_PX + 4, WELL_Y + 88, C_LOAM);
+    draw_num_shadow(g_level, LEFT_PX + 24, WELL_Y + 88, g_level_flash > 0 ? C_WHITEH : C_EMBER);
+    draw_text_shadow("LINES", LEFT_PX + 4, WELL_Y + 98, C_LOAM);
+    draw_num_shadow(g_lines, LEFT_PX + 4, WELL_Y + 106, C_PORCEL);
+    // Tiny level progress bar (lines % 10)
+    let prog: i64 = (g_lines % 10) * 32 / 10;
+    color(C_CLAY);
+    rect(LEFT_PX + 4, WELL_Y + 114, 32, 3);
+    if (prog > 0) {
+        color(C_TERRAC);
+        rect(LEFT_PX + 4, WELL_Y + 114, prog, 3);
+        color(C_EMBER);
+        pset(LEFT_PX + 3 + prog, WELL_Y + 114, C_EMBER);
+    }
+
+    // ---- Right panel: NEXT 3 + COMBO / B2B furnace gauge ----
+    light(-1);
+    draw_bevel_panel(RIGHT_PX, WELL_Y, PANEL_W, 82);
+    light(100);
+    draw_text_shadow("NEXT", RIGHT_PX + 12, WELL_Y + 3, C_BISQUE);
+
+    let mut slot: i64 = 0;
+    while (slot < 3) {
+        let slot_cy: i64 = WELL_Y + 21 + slot * 23;
+        if (slot > 0) {
+            color(C_CLAY);
+            line(RIGHT_PX + 5, slot_cy - 12, RIGHT_PX + PANEL_W - 6, slot_cy - 12);
+        }
+        if (slot < g_bag.len) {
+            draw_piece_preview(g_bag[slot], RIGHT_PX + PANEL_W / 2, slot_cy, true);
+        }
+        slot += 1;
+    }
+
+    light(-1);
+    draw_bevel_panel(RIGHT_PX, WELL_Y + 85, PANEL_W, 35);
+    light(100);
+    draw_text_shadow("HEAT", RIGHT_PX + 4, WELL_Y + 88, C_LOAM);
+    // Furnace heat meter bar reflecting stack danger + combo
+    let stack_h: i64 = WELL_ROWS - g_stack_top;
+    let meter_w: i64 = clamp_i64((stack_h * 32) / WELL_ROWS, 0, 32);
+    color(C_CLAY);
+    rect(RIGHT_PX + 4, WELL_Y + 96, 32, 4);
+    if (meter_w > 0) {
+        let mc: i64 = g_danger_mode ? C_VERMLN : (meter_w > 18 ? C_TERRAC : C_OCHRE);
+        color(mc);
+        rect(RIGHT_PX + 4, WELL_Y + 96, meter_w, 4);
+    }
+
+    if (g_combo > 0) {
+        draw_text_shadow("COMBO", RIGHT_PX + 4, WELL_Y + 104, C_EMBER);
+        cursor(RIGHT_PX + 28, WELL_Y + 104);
+        color(C_WHITEH);
+        let _x: i64 = text("X");
+        let _n: i64 = num(g_combo);
+    } else if (g_b2b) {
+        draw_text_shadow("B2B ON", RIGHT_PX + 4, WELL_Y + 104, C_EMBER);
+    } else {
+        draw_text_shadow("READY", RIGHT_PX + 4, WELL_Y + 104, C_LOAM);
+    }
+
+    if (g_b2b) {
+        draw_text_shadow("B2B!", RIGHT_PX + 4, WELL_Y + 112, C_WHITEH);
+    } else if (g_danger_mode && (frame() & 16) == 0) {
+        draw_text_shadow("HOT!", RIGHT_PX + 4, WELL_Y + 112, C_VERMLN);
+    }
+}
+
+fn draw_board_and_active() {
+    let b: u8[] = g_board[..];
+    // Locked ceramic blocks
+    light(100);
+    let mut r: i64 = 0;
+    while (r < WELL_ROWS) {
+        let mut is_clearing: bool = false;
+        if (g_clear_timer > 0) {
+            for (cr in g_clear_rows[..]) {
+                if (cr == r) { is_clearing = true; }
+            }
+        }
+        let ry: i64 = WELL_Y + r * CELL_PX;
+        if (is_clearing) {
+            let phase: i64 = g_clear_timer;
+            let flash_col: i64 = (phase > 9 || (phase & 2) == 0) ? C_WHITEH : C_EMBER;
+            color(flash_col);
+            rect(WELL_X, ry, WELL_W, CELL_PX);
+            if (phase < 8) {
+                color(C_TERRAC);
+                rect(WELL_X, ry + 5, WELL_W, 1);
+            }
+        } else {
+            let base: i64 = r * WELL_COLS;
+            let mut c: i64 = 0;
+            while (c < WELL_COLS) {
+                let v: i64 = b[base + c] as i64;
+                if (v > 0) {
+                    spr(SPR_TILE_BASE + (v - 1), WELL_X + c * CELL_PX, ry, 0);
+                }
+                c += 1;
+            }
+        }
+        r += 1;
+    }
+
+    // Hard drop slam streak flash (uses saved dropped piece & origin row!)
+    if (g_slam_timer > 0) {
+        let p: Kiln::Piece = int_to_piece(g_slam_piece);
+        let frac: i64 = g_slam_timer;
+        let streak_col: i64 = frac > 3 ? C_WHITEH : (frac > 1 ? C_EMBER : C_TERRAC);
+        let sy_end: i64 = min_i64(WELL_Y + WELL_H - 1, WELL_Y + (g_slam_row + 2) * CELL_PX);
+        let mut sy_start: i64 = max_i64(WELL_Y, WELL_Y + g_slam_top * CELL_PX);
+        // Shrink streak downward as it fades out
+        sy_start = sy_end - ((sy_end - sy_start) * frac) / 6;
+        if (sy_end > sy_start) {
+            color(streak_col);
+            let mut k: i64 = 0;
+            while (k < 4) {
+                let cell: Cell = piece_cell_raw(p, g_slam_rot, k);
+                let sx: i64 = WELL_X + (g_slam_col + cell.c) * CELL_PX + 2;
+                if ((k & 1) == 0 || frac > 2) {
+                    line(sx, sy_start, sx, sy_end);
+                }
+                k += 1;
+            }
+        }
+    }
+
+    // Ghost piece & active falling piece
+    if (g_scene == (Kiln::Scene::Play as i64) && g_clear_timer == 0 && g_are_timer == 0) {
+        let p: Kiln::Piece = int_to_piece(g_active.piece);
+        let gr: i64 = ghost_row();
+        if (gr > g_active.row) {
+            let mut g_i: i64 = 0;
+            while (g_i < 4) {
+                let gcell: Cell = piece_cell_raw(p, g_active.rot, g_i);
+                if (gr + gcell.r >= 0 && gr + gcell.r < WELL_ROWS) {
+                    spr(SPR_GHOST, WELL_X + (g_active.col + gcell.c) * CELL_PX, WELL_Y + (gr + gcell.r) * CELL_PX, 0);
+                }
+                g_i += 1;
+            }
+        }
+
+        // Active piece (subtle white-hot flash when about to lock)
+        let lock_blink: bool = g_lock_timer > 16 && ((frame() & 4) == 0);
+        if (lock_blink) {
+            pal(piece_color(p), C_EMBER);
+        }
+        let mut a_i: i64 = 0;
+        while (a_i < 4) {
+            let acell: Cell = piece_cell_raw(p, g_active.rot, a_i);
+            if (g_active.row + acell.r >= 0 && g_active.row + acell.r < WELL_ROWS) {
+                let px: i64 = WELL_X + (g_active.col + acell.c) * CELL_PX;
+                let py: i64 = WELL_Y + (g_active.row + acell.r) * CELL_PX;
+                spr(SPR_TILE_BASE + g_active.piece, px, py, 0);
+            }
+            a_i += 1;
+        }
+        if (lock_blink) {
+            palreset();
+        }
+    }
+}
+
+fn draw_particles_and_popups() {
+    light(100);
+    for (p in g_parts[..]) {
+        let sx: i64 = p.x / 64;
+        let sy: i64 = p.y / 64;
+        if (sx >= WELL_X && sx < WELL_X + WELL_W && sy >= WELL_Y && sy < WELL_Y + WELL_H) {
+            let c: i64 = p.life < 5 ? C_TERRAC : p.col;
+            if (p.life > 10) {
+                color(c);
+                rect(sx, sy, min_i64(2, WELL_X + WELL_W - sx), min_i64(2, WELL_Y + WELL_H - sy));
+            } else {
+                pset(sx, sy, c);
+            }
+        }
+    }
+
+    for (pop in g_pops[..]) {
+        let sy: i64 = pop.y / 64;
+        let sx: i64 = pop.x;
+        let col: i64 = pop.life < 8 && ((pop.life & 2) == 0) ? C_TERRAC : pop.col;
+        match (pop.kind) {
+            0 => { // POP_SCORE
+                color(C_SOOT);
+                cursor(sx - 9, sy + 1);
+                let _p1: i64 = text("+"); let _n1: i64 = num(pop.val);
+                color(col);
+                cursor(sx - 10, sy);
+                let _p2: i64 = text("+"); let _n2: i64 = num(pop.val);
+            },
+            1 => { // POP_SINGLE
+                draw_text_shadow("CLEAN", sx - 10, sy, col);
+            },
+            2 => { // POP_DOUBLE
+                draw_text_shadow("DOUBLE", sx - 12, sy, col);
+            },
+            3 => { // POP_TRIPLE
+                draw_text_shadow("TRIPLE!", sx - 14, sy, col);
+            },
+            4 => { // POP_KILN
+                draw_text_shadow("KILN 4!", sx - 14, sy, col);
+            },
+            5 => { // POP_B2B
+                draw_text_shadow("B2B KILN!", sx - 18, sy, col);
+            },
+            6 => { // POP_LEVEL
+                draw_text_shadow("LVL UP!", sx - 14, sy, col);
+            },
+            7 => { // POP_PERFECT
+                draw_text_shadow("PERFECT!", sx - 16, sy, col);
+            },
+            _ => { // POP_HOLD
+                draw_text_shadow("HOLD", sx - 8, sy, col);
+            }
+        }
+    }
+}
+
+fn draw_title_overlay() {
+    // Decorative ceramic showcase pattern inside lower well on Title
+    let demo_row: i64 = 16;
+    spr(SPR_TILE_BASE + 0, WELL_X + 0 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 1 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 0, WELL_X + 3 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 4 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 5 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 4 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 1, WELL_X + 5 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 6 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 7 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 8 * CELL_PX, WELL_Y + (demo_row + 3) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 6, WELL_X + 8 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 1 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 3 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
+    spr(SPR_TILE_BASE + 2, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 1) * CELL_PX, 0);
+
+    // Floating falling showcase piece bobbing gently above title
+    let bob: i64 = (sin(g_sh_time * 1.8) * 3.0) as i64;
+    let demo_p: i64 = (g_title_tick / 120) % 7;
+    draw_piece_preview(demo_p, WELL_X + WELL_W / 2, WELL_Y + 26 + bob, false);
+
+    // Title card banner
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
+    color(C_EMBER);
+    rectb(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
+
+    textscale(2);
+    let w1: i64 = textw("KILN");
+    draw_text_shadow("KILN", (SCREEN_W - w1) / 2, WELL_Y + 42, C_EMBER);
+    textscale(1);
+    let w2: i64 = textw("STACK");
+    draw_text_shadow("STACK", (SCREEN_W - w2) / 2, WELL_Y + 56, C_PORCEL);
+
+    // Starting level selector
+    color(C_BISQUE);
+    cursor(WELL_X + 4, WELL_Y + 67);
+    let _l1: i64 = text("< LVL ");
+    color(C_WHITEH);
+    let _l2: i64 = num(g_start_level);
+    color(C_BISQUE);
+    let _l3: i64 = text(" >");
+
+    // Blinking Start prompt on subtle dark pill
+    if ((g_title_tick % 40) < 26) {
+        let wp: i64 = textw("PRESS START");
+        let px_p: i64 = (SCREEN_W - wp) / 2;
+        color(C_SOOT);
+        rect(px_p - 3, WELL_Y + 86, wp + 6, 9);
+        draw_text_shadow("PRESS START", px_p, WELL_Y + 88, C_WHITEH);
+    }
+    draw_board_hint(WELL_Y + 99);
+
+    // Subtle best readout in left panel already visible; add mini glaze swatch strip in right panel!
+    let mut s: i64 = 0;
+    while (s < 7) {
+        spr(SPR_MINI_BASE + s, RIGHT_PX + 2 + s * 5, WELL_Y + 114, 0);
+        s += 1;
+    }
+}
+
+fn draw_pause_overlay() {
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X + 4, WELL_Y + 44, WELL_W - 8, 36);
+    color(C_PORCEL);
+    rectb(WELL_X + 4, WELL_Y + 44, WELL_W - 8, 36);
+    let wp: i64 = textw("PAUSED");
+    draw_text_shadow("PAUSED", (SCREEN_W - wp) / 2, WELL_Y + 50, C_EMBER);
+    if ((g_pause_blink % 40) < 28) {
+        let wr: i64 = textw("START:PLAY");
+        draw_text_shadow("START:PLAY", (SCREEN_W - wr) / 2, WELL_Y + 60, C_PORCEL);
+    }
+    let wq: i64 = textw("SEL:TITLE");
+    draw_text_shadow("SEL:TITLE", (SCREEN_W - wq) / 2, WELL_Y + 69, C_BISQUE);
+}
+
+fn draw_over_overlay() {
+    light(100);
+    color(C_SOOT);
+    rect(WELL_X + 2, WELL_Y + 34, WELL_W - 4, 56);
+    color(C_VERMLN);
+    rectb(WELL_X + 2, WELL_Y + 34, WELL_W - 4, 56);
+
+    let wt: i64 = textw("KILN FULL");
+    draw_text_shadow("KILN FULL", (SCREEN_W - wt) / 2, WELL_Y + 40, C_VERMLN);
+
+    color(C_BISQUE);
+    cursor(WELL_X + 8, WELL_Y + 51);
+    let _s1: i64 = text("SCR ");
+    color(C_PORCEL);
+    let _s2: i64 = num(g_score);
+
+    color(C_BISQUE);
+    cursor(WELL_X + 8, WELL_Y + 59);
+    let _l1: i64 = text("LNS ");
+    color(C_PORCEL);
+    let _l2: i64 = num(g_lines);
+
+    if (g_new_best) {
+        let wb: i64 = textw("NEW BEST!");
+        draw_text_shadow("NEW BEST!", (SCREEN_W - wb) / 2, WELL_Y + 69, C_EMBER);
+    }
+    if ((frame() % 40) < 26) {
+        let wr: i64 = textw("START:RETRY");
+        draw_text_shadow("START:RETRY", (SCREEN_W - wr) / 2, WELL_Y + 79, C_WHITEH);
+    }
+    draw_board_hint(WELL_Y + 93);
+}
+
+fn draw_frame() {
+    // Backlight pulse on line clears / danger (ambient dims gently; lit pixels stay 100%)
+    let bl: i64 = g_flash_timer > 0 ? 100 : (g_danger_mode ? 84 : 90);
+    backlight(bl);
+    light(-1);
+    cls(C_SOOT);
+    zmode(0);
+    zclear(0);
+
+    let sx: i64 = g_shake > 0 ? (rnd(3) - 1) * (g_shake > 4 ? 2 : 1) : 0;
+    let sy: i64 = g_shake > 0 ? (rnd(3) - 1) : 0;
+    camera(sx, sy);
+
+    // Lightweight @shader animated kiln interior behind the well
+    shade(WELL_X, WELL_Y, WELL_W, WELL_H, kiln_glow);
+
+    draw_header_bar();
+    draw_well_frame();
+    draw_side_panels();
+    draw_hearth_footer();
+
+    if (g_scene == (Kiln::Scene::Title as i64)) {
+        draw_title_overlay();
+        draw_particles_and_popups();
+    } else {
+        draw_board_and_active();
+        draw_particles_and_popups();
+        if (g_scene == (Kiln::Scene::Pause as i64)) {
+            draw_pause_overlay();
+        } else if (g_scene == (Kiln::Scene::Over as i64)) {
+            draw_over_overlay();
+        }
+    }
+
+    camera(0, 0);
+    light(-1);
+}
+
+// ---- Host lifecycle ----
+fn load_assets() {
+    load_palette();
+    load_sprites_tiles();
+    load_sprites_fx();
+}
+
+@entry
+fn boot() -> i64 {
+    load_assets();
+    load_saves();
+    clear(g_bag);
+    bag_refill();
+    bag_refill();
+    g_music_started = false;
+    g_scene = Kiln::Scene::Title as i64;
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_assets();
+    if (g_music_started) {
+        tune_kiln_theme();
+        if (g_scene == (Kiln::Scene::Pause as i64)) {
+            music_pause(1);
+        }
+    }
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    match (g_scene) {
+        0 => { update_title(); },
+        1 => { update_play(); },
+        2 => { update_pause(); },
+        _ => { update_over(); }
+    }
+    if (g_lb_open) {
+        lb_ui_draw();
+        return;
+    }
+    draw_frame();
+}

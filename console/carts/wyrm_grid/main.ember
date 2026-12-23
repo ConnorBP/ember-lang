@@ -1,0 +1,16 @@
+// WYRM GRID - Jade-Obsidian Temple Arcade Snake, Portal Arena & Rival AI Duel
+// Showcases:
+//   Engine: custom 16-color palette() w/ glow *0..*6, @shader pulsing mosaic floor,
+//           light() + backlight(), crisp 7x7/5x5 sprite() pixel art, multi-section
+//           dynamic music() (vary, section, music_lane, music_tempo, music_transpose,
+//           music_cue), save()/load() per-mode best scores.
+//   Language: namespace w/ nested structs & typed enums, match w/ _ & guards,
+//             bounded lists T[..N], constexpr fn + static_assert, slices & sub-slicing,
+//             for-each, explicit `as` casts.
+
+import "scoreboard.ember";
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";

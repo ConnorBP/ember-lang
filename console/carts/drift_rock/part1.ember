@@ -1,0 +1,434 @@
+
+// -- Screen, Fixed-Point & Control Constants ----------------------------------
+const SCR_W: i64 = 160;
+
+// -- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ---------
+const LB_SAV_TAG0: i64 = 58;   // 6 save slots for the player's tag (the game's own slots are 0..2)
+const LB_BOARDS: i64 = 1;
+fn lb_cart_board(i: i64) -> i64 { return lb_board("main"); }
+fn lb_cart_board_label(i: i64) { text("MAIN"); }
+const SCR_H: i64 = 144;
+const FP: i64 = 256;
+const TRIG_N: i64 = 64;
+const TRIG_MASK: i64 = 63;
+
+const BTN_LEFT: i64 = 0;
+const BTN_RIGHT: i64 = 1;
+const BTN_UP: i64 = 2;
+const BTN_DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const BTN_START: i64 = 6;
+const BTN_SELECT: i64 = 7;
+
+// Palette slots
+const C_VOID: i64 = 0;
+const C_SPACE: i64 = 1;
+const C_NEBULA: i64 = 2;
+const C_INDIGO: i64 = 3;
+const C_SLATE: i64 = 4;
+const C_STEEL: i64 = 5;
+const C_MIST: i64 = 6;
+const C_FROST: i64 = 7;
+const C_TEAL: i64 = 8;
+const C_CYAN: i64 = 9;
+const C_PLASMA: i64 = 10;
+const C_CRIMSON: i64 = 11;
+const C_FLARE: i64 = 12;
+const C_AMBER: i64 = 13;
+const C_GOLD: i64 = 14;
+const C_WHITE: i64 = 15;
+
+// Save slots
+const SAVE_MAGIC: i64 = 1146244939; // "DROK"
+const SLOT_MAGIC: i64 = 0;
+const SLOT_BEST_SCORE: i64 = 1;
+const SLOT_BEST_WAVE: i64 = 2;
+
+// Tuning (live-editable via hot swap)
+const SHIP_TURN_DPAD: i64 = 2;       // LUT steps/tick on D-pad
+const SHIP_TURN_STICK: i64 = 4;      // max LUT steps/tick steering toward stick angle
+const SHIP_THRUST: i64 = 34;         // fixed-point accel at full thrust
+const SHIP_DRAG_NUM: i64 = 250;      // 250/256 damping per tick (~0.976)
+const SHIP_MAX_SPD: i64 = 780;       // ~3.05 px/tick
+const SHOT_SPD: i64 = 1080;          // ~4.2 px/tick
+const SHOT_LIFE: i64 = 34;
+const SHOT_COOLDOWN: i64 = 8;
+const DASH_COOLDOWN: i64 = 110;
+const DASH_FRAMES: i64 = 14;
+const DASH_INVULN: i64 = 28;
+const DASH_IMPULSE: i64 = 860;
+const SPAWN_INVULN: i64 = 110;
+const START_LIVES: i64 = 3;
+const EXTRA_LIFE_SCORE: i64 = 10000;
+const MAX_ROCKS: i64 = 24;
+const WAVE_CLEAR_TICKS: i64 = 96;
+
+// Parabolic-refined quarter-wave sine approximation in fixed-point (FP = 256).
+// idx in 0..63 covers [0, 2*pi). Exact at all 4 cardinal points (0, 16, 32, 48).
+constexpr fn lut_sin_q1(q: i64) -> i64 {
+    return ((q * (32 - q)) * 198 + (((q * (32 - q)) * (q * (32 - q))) / 256) * 58) / 256;
+}
+
+constexpr fn lut_sin(i: i64) -> i64 {
+    if ((((i % 64) + 64) % 64) <= 16) { return lut_sin_q1(((i % 64) + 64) % 64); }
+    if ((((i % 64) + 64) % 64) <= 32) { return lut_sin_q1(32 - (((i % 64) + 64) % 64)); }
+    if ((((i % 64) + 64) % 64) <= 48) { return -lut_sin_q1((((i % 64) + 64) % 64) - 32); }
+    return -lut_sin_q1(64 - (((i % 64) + 64) % 64));
+}
+
+constexpr fn lut_cos(i: i64) -> i64 {
+    return lut_sin(i + 16);
+}
+
+constexpr fn rock_radius_for(sz: i64) -> i64 {
+    if (sz == 0) { return 12; }
+    if (sz == 1) { return 7; }
+    return 4;
+}
+
+// -- Geometry Namespace: vectors & fixed-point math ---------------------------
+namespace geo {
+    struct Vec {
+        x: i64;
+        y: i64;
+    }
+
+    fn vadd(a: Vec, b: Vec) -> Vec {
+        return Vec { x: a.x + b.x, y: a.y + b.y };
+    }
+
+    fn vwrap(p: Vec) -> Vec {
+        let mut x: i64 = p.x;
+        let mut y: i64 = p.y;
+        let max_x: i64 = SCR_W * FP;
+        let max_y: i64 = SCR_H * FP;
+        if (x < 0) { x += max_x; }
+        else if (x >= max_x) { x -= max_x; }
+        if (y < 0) { y += max_y; }
+        else if (y >= max_y) { y -= max_y; }
+        return Vec { x: x, y: y };
+    }
+
+    fn clamp_speed(v: Vec, max_s: i64) -> Vec {
+        let d2: i64 = v.x * v.x + v.y * v.y;
+        let m2: i64 = max_s * max_s;
+        if (d2 <= m2) { return v; }
+        let mag: i64 = sqrt_f64(d2 as f64) as i64;
+        if (mag <= 0) { return Vec { x: 0, y: 0 }; }
+        return Vec { x: (v.x * max_s) / mag, y: (v.y * max_s) / mag };
+    }
+
+    // Wrap-aware signed offset from a to b (in fixed-point)
+    fn wrap_delta(a: i64, b: i64, span: i64) -> i64 {
+        let mut d: i64 = b - a;
+        let half: i64 = span / 2;
+        if (d > half) { d -= span; }
+        else if (d < -half) { d += span; }
+        return d;
+    }
+
+    // Shortest signed angular step in 0..63 ring
+    fn ang_delta(from: i64, to: i64) -> i64 {
+        let mut d: i64 = ((to - from) % TRIG_N + TRIG_N) % TRIG_N;
+        if (d > TRIG_N / 2) { d -= TRIG_N; }
+        return d;
+    }
+
+    // Convert analog vector (dx, dy) to 0..63 angle (0 = RIGHT, 16 = DOWN, 32 = LEFT, 48 = UP)
+    fn vec_to_ang(dx: i64, dy: i64) -> i64 {
+        let rad: f64 = atan2_f64(dy as f64, dx as f64);
+        let scaled: i64 = round_f64((rad * 64.0) / 6.283185307179586) as i64;
+        return ((scaled % TRIG_N) + TRIG_N) % TRIG_N;
+    }
+
+    // Is a velocity vector at least `threshold` long?
+    fn vec_is_fast(v: Vec, threshold: i64) -> bool {
+        return (v.x * v.x + v.y * v.y) >= threshold * threshold;
+    }
+}
+
+// Compile-time invariants verified by Ember's constexpr evaluator
+static_assert(160 * 144 == 23040, "Ember Pocket framebuffer pixels");
+static_assert(256 == (1 << 8) && 64 == (1 << 6), "Fixed-point scale and LUT size");
+static_assert(lut_sin(0) == 0, "sin(0) == 0");
+static_assert(lut_sin(16) == 256, "sin(pi/2) == FP");
+static_assert(lut_sin(32) == 0, "sin(pi) == 0");
+static_assert(lut_sin(48) == -256, "sin(3pi/2) == -FP");
+static_assert(lut_cos(0) == 256, "cos(0) == FP");
+static_assert(lut_cos(16) == 0, "cos(pi/2) == 0");
+static_assert(lut_cos(32) == -256, "cos(pi) == -FP");
+static_assert(lut_cos(48) == 0, "cos(3pi/2) == 0");
+
+const SIN_LUT: i64[64] = [
+    lut_sin(0),  lut_sin(1),  lut_sin(2),  lut_sin(3),
+    lut_sin(4),  lut_sin(5),  lut_sin(6),  lut_sin(7),
+    lut_sin(8),  lut_sin(9),  lut_sin(10), lut_sin(11),
+    lut_sin(12), lut_sin(13), lut_sin(14), lut_sin(15),
+    lut_sin(16), lut_sin(17), lut_sin(18), lut_sin(19),
+    lut_sin(20), lut_sin(21), lut_sin(22), lut_sin(23),
+    lut_sin(24), lut_sin(25), lut_sin(26), lut_sin(27),
+    lut_sin(28), lut_sin(29), lut_sin(30), lut_sin(31),
+    lut_sin(32), lut_sin(33), lut_sin(34), lut_sin(35),
+    lut_sin(36), lut_sin(37), lut_sin(38), lut_sin(39),
+    lut_sin(40), lut_sin(41), lut_sin(42), lut_sin(43),
+    lut_sin(44), lut_sin(45), lut_sin(46), lut_sin(47),
+    lut_sin(48), lut_sin(49), lut_sin(50), lut_sin(51),
+    lut_sin(52), lut_sin(53), lut_sin(54), lut_sin(55),
+    lut_sin(56), lut_sin(57), lut_sin(58), lut_sin(59),
+    lut_sin(60), lut_sin(61), lut_sin(62), lut_sin(63)
+];
+
+const COS_LUT: i64[64] = [
+    lut_cos(0),  lut_cos(1),  lut_cos(2),  lut_cos(3),
+    lut_cos(4),  lut_cos(5),  lut_cos(6),  lut_cos(7),
+    lut_cos(8),  lut_cos(9),  lut_cos(10), lut_cos(11),
+    lut_cos(12), lut_cos(13), lut_cos(14), lut_cos(15),
+    lut_cos(16), lut_cos(17), lut_cos(18), lut_cos(19),
+    lut_cos(20), lut_cos(21), lut_cos(22), lut_cos(23),
+    lut_cos(24), lut_cos(25), lut_cos(26), lut_cos(27),
+    lut_cos(28), lut_cos(29), lut_cos(30), lut_cos(31),
+    lut_cos(32), lut_cos(33), lut_cos(34), lut_cos(35),
+    lut_cos(36), lut_cos(37), lut_cos(38), lut_cos(39),
+    lut_cos(40), lut_cos(41), lut_cos(42), lut_cos(43),
+    lut_cos(44), lut_cos(45), lut_cos(46), lut_cos(47),
+    lut_cos(48), lut_cos(49), lut_cos(50), lut_cos(51),
+    lut_cos(52), lut_cos(53), lut_cos(54), lut_cos(55),
+    lut_cos(56), lut_cos(57), lut_cos(58), lut_cos(59),
+    lut_cos(60), lut_cos(61), lut_cos(62), lut_cos(63)
+];
+
+// -- Asteroid Namespace: typed enum, polygon silhouettes, scoring -------------
+namespace rock {
+    enum Size : i32 {
+        Large = 0,
+        Medium = 1,
+        Small = 2
+    }
+
+    struct Asteroid {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        ang: i64;      // fixed-point angle * 16 (0..1023)
+        spin: i64;     // angular vel
+        sz: i64;       // Size as i64 (stored as i64 for array/struct portability)
+        shape: i64;    // 0..3 silhouette preset
+        flash: i64;
+    }
+
+    constexpr fn radius_for(sz: i64) -> i64 {
+        if (sz == 0) { return 13; }
+        if (sz == 1) { return 8; }
+        return 5;
+    }
+
+    fn size_from_i64(v: i64) -> Size {
+        match (v) {
+            0 => { return Size::Large; },
+            1 => { return Size::Medium; },
+            _ => { return Size::Small; }
+        }
+        return Size::Small;
+    }
+
+    fn points_for(sz: Size) -> i64 {
+        match (sz) {
+            Size::Large => { return 20; },
+            Size::Medium => { return 50; },
+            Size::Small => { return 100; }
+        }
+        return 20;
+    }
+
+    fn radius_px(sz: Size) -> i64 {
+        match (sz) {
+            Size::Large => { return 13; },
+            Size::Medium => { return 8; },
+            Size::Small => { return 5; }
+        }
+        return 5;
+    }
+
+    fn hit_radius_fp(sz: Size) -> i64 {
+        return (radius_px(sz) - 1) * FP;
+    }
+
+    fn split_speed(sz: Size, wave: i64) -> i64 {
+        let base: i64 = 120 + min_i64(wave * 18, 180);
+        match (sz) {
+            Size::Large => { return base; },
+            Size::Medium => { return base + 85; },
+            Size::Small => { return base + 175; }
+        }
+        return base;
+    }
+}
+
+static_assert(rock_radius_for(0) > rock_radius_for(1), "Large > Medium");
+static_assert(rock_radius_for(1) > rock_radius_for(2), "Medium > Small");
+
+// 4 organic, angular, classic vector-style 8-vertex silhouettes packed into a flat table,
+// sub-sliced per shape! Radii out of 16 (range 11..18), varied asymmetrically for rocky charm.
+const ROCK_RADII: i64[32] = [
+    // Shape 0: notched crag
+    17, 15, 12, 16, 18, 14, 15, 13,
+    // Shape 1: chunky shard
+    18, 16, 14, 11, 16, 17, 13, 15,
+    // Shape 2: lopsided boulder
+    14, 17, 18, 15, 13, 16, 12, 17,
+    // Shape 3: angular chunk
+    16, 18, 13, 16, 15, 11, 17, 15
+];
+
+// Wave config table (initial large rock counts, UFO interval ticks)
+const WAVE_ROCKS: i64[8] = [4, 5, 6, 7, 7, 8, 9, 10];
+
+// -- Simulation Namespace: phase enum, ship, bolts, UFO -----------------------
+namespace sim {
+    enum Phase : i32 {
+        Title = 0,
+        Play = 1,
+        WaveClear = 2,
+        Pause = 3,
+        Over = 4
+    }
+
+    struct Ship {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        ang: i64;        // 0..63 LUT index (48 = UP)
+        thrust: i64;     // 0..127 current frame thrust intensity
+        fire_cd: i64;
+        dash_cd: i64;
+        dash_t: i64;     // active dash trail timer
+        invuln: i64;     // invulnerability ticks
+        alive: bool;
+        respawn_t: i64;
+        stick_on: bool;  // true while analog stick steered this tick
+    }
+
+    struct Bolt {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        life: i64;
+    }
+
+    struct Ufo {
+        active: bool;
+        x: i64;
+        y: i64;
+        vx: i64;
+        bob_t: i64;
+        fire_cd: i64;
+        small: bool;     // small hunter saucer on higher waves!
+        spawn_t: i64;
+    }
+}
+
+// -- Visual Effects Namespace -------------------------------------------------
+namespace fx {
+    struct Spark {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        life: i64;
+        max_life: i64;
+        col: i64;
+    }
+
+    struct Shard {
+        x: i64;
+        y: i64;
+        vx: i64;
+        vy: i64;
+        ang: i64;
+        spin: i64;
+        len: i64;
+        life: i64;
+        col: i64;
+    }
+
+    struct Ring {
+        x: i64;
+        y: i64;
+        r: i64;        // fixed-point radius
+        dr: i64;
+        life: i64;
+        col: i64;
+    }
+
+    struct Popup {
+        x: i64;
+        y: i64;
+        val: i64;
+        life: i64;
+        col: i64;
+    }
+}
+
+// -- Global Game State --------------------------------------------------------
+global g_phase: i64 = 0;         // sim::Phase as i64
+global g_score: i64 = 0;
+global g_best_score: i64 = 0;
+global g_best_wave: i64 = 1;
+global g_saved_best_score: i64 = 0;
+global g_saved_best_wave: i64 = 1;
+global g_new_best: bool = false;
+global g_wave: i64 = 1;
+global g_lives: i64 = 3;
+global g_next_life: i64 = 10000;
+global g_wave_t: i64 = 0;
+global g_hitstop: i64 = 0;
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;
+global g_mu_vol: i64 = 12;
+global g_mu_sec: i64 = 0;        // 0 main, 1 saucer
+global g_mu_tempo: i64 = 0;
+global g_mu_lane: i64 = 0;
+global g_dim: i64 = 100;
+global g_tick_n: i64 = 0;
+global g_bonus: i64 = 0;
+
+// Shader uniforms (read by @shader space_backdrop)
+global g_sh_t: f32 = 0.0;
+global g_sh_cx: f32 = 0.0;
+global g_sh_cy: f32 = 0.0;
+global g_sh_warp: f32 = 0.0;
+global g_sh_danger: f32 = 0.0;
+
+global g_ship: sim::Ship = sim::Ship {
+    x: 80 * 256, y: 72 * 256, vx: 0, vy: 0, ang: 48,
+    thrust: 0, fire_cd: 0, dash_cd: 0, dash_t: 0, invuln: 0,
+    alive: true, respawn_t: 0, stick_on: false
+};
+
+global g_ufo: sim::Ufo = sim::Ufo {
+    active: false, x: 0, y: 0, vx: 0, bob_t: 0, fire_cd: 0, small: false, spawn_t: 480
+};
+
+// Bounded lists T[..N] for all dynamic pools
+global g_rocks: rock::Asteroid[..20];
+global g_shots: sim::Bolt[..10];
+global g_ufo_shots: sim::Bolt[..6];
+global g_sparks: fx::Spark[..24];
+global g_shards: fx::Shard[..10];
+global g_waves: fx::Ring[..6];
+global g_pops: fx::Popup[..5];
+
+// -- Custom 16-color Deep-Space Phosphor / Amber / Cyan Palette ---------------
+fn load_palette() {
+    palette(r"""
+        04060d:VOID    080e1c:SPACE   111b32:NEBULA  1d2e4e:INDIGO
+        355070:SLATE   5b7d9e:STEEL   9bc0d9:MIST    eef7ff:FROST
+        184e5e:TEAL    28a5bd*2:CYAN  7ef3ff*5:PLASM 992820*2:CRIMSN
+        ef4e35*4:FLARE f59e24*4:AMBER ffe56e*5:GOLD  fffbe6*6:WHITE
+    """);
+}
+

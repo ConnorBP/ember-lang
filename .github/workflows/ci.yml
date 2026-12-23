@@ -283,7 +283,13 @@ jobs:
   # tools/ scripts that build and hash the modules). pages.yml runs the same script.
   console-web-modules:
     runs-on: ubuntu-latest
-    timeout-minutes: 75   # the gate plays each game from NEW GAME to its ending; three more games took it past 30 minutes
+    timeout-minutes: 60
+    # The gate plays each game from NEW GAME to its ending. In one piece it ran past 75 minutes on a slow runner (2026-12-23), so it runs in four parts
+    # (the table is wave_part() in tools/check_console_web.sh, which fails when a group is in none).
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -292,6 +298,7 @@ jobs:
       - name: Check the committed console modules
         env:
           CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ: "1"
+          CONSOLE_WEB_PART: ${{ matrix.part }}/4
         run: bash tools/check_console_web.sh .
       # The deploy workflows stage the site with the same script; a broken or root-absolute reference in
       # index.html fails here on the pull request instead of in the deploy after merge.
@@ -330,7 +337,7 @@ jobs:
   # committed web/console/ember_console.js is the module. A new Romi test file or part is added to one of the three lists below.
   console-romis-castle:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -340,7 +347,13 @@ jobs:
           - group: two
             tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o polish music"
           - group: three
-            tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5 keys door exits edges:a edges:b edges:c edges:d edges:foes edges:glide edges:still edges:late stone:a stone:b stone:c stone:d"
+            tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5"
+          - group: four
+            tests: "keys door exits stone:a stone:b stone:c stone:d"
+          - group: five
+            tests: "edges:a edges:b edges:c edges:d"
+          - group: six
+            tests: "edges:foes edges:glide edges:still edges:late"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -724,7 +737,7 @@ jobs:
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45      # the tests need about 20; a slow package mirror alone has taken 15
     steps:
       - uses: actions/checkout@v4
       - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU, Mesa EGL/GLES2 for the display shaders)

@@ -46,11 +46,11 @@ console.log('-- the unstaged page');
 
 // ---- the sources under tools/pwa ----
 console.log('-- tools/pwa sources');
-for (const f of ['sw_template.js', 'pwa_register.js', 'make_icons.cjs', 'stage_pwa.py', 'manifest.webmanifest']) {
+for (const f of ['sw_template.js', 'pwa_register.js', 'pwa_install.js', 'make_icons.cjs', 'stage_pwa.py', 'manifest.webmanifest']) {
   const text = fs.readFileSync(path.join(ROOT, 'tools', 'pwa', f));
   check(!text.some((b) => b > 126 || (b < 32 && b !== 10)), 'tools/pwa/' + f + ' is ASCII');
 }
-for (const f of ['sw_template.js', 'pwa_register.js', 'make_icons.cjs']) {
+for (const f of ['sw_template.js', 'pwa_register.js', 'pwa_install.js', 'make_icons.cjs']) {
   try { execFileSync(process.execPath, ['--check', path.join(ROOT, 'tools', 'pwa', f)], { stdio: 'pipe' }); check(true, ''); } catch (e) { check(false, 'node --check tools/pwa/' + f); }
 }
 try { execFileSync(process.execPath, [path.join(ROOT, 'tools', 'pwa', 'make_icons.cjs'), '--check'], { stdio: 'pipe' }); check(true, ''); } catch (e) { check(false, 'the committed icons are not what make_icons.cjs draws'); }
@@ -69,6 +69,8 @@ check(/<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(i
 check(/name="apple-mobile-web-app-capable" content="yes"/.test(index) && /name="apple-mobile-web-app-title" content="Ember Pocket"/.test(index), 'index.html has the Apple home-screen tags');
 check(/navigator\.serviceWorker\.register\('sw\.js'\)/.test(index) && /isEmbed|EP\.Embed\.parse/.test(index) && /window\.top !== window\.self/.test(index), 'index.html registers sw.js, not in an embed or a frame');
 check((index.match(/<script>/g) || []).length === 1, 'exactly one inline script was added');
+check((index.match(/<script src="pwa_install\.js\?v=[0-9a-f]+"><\/script>/g) || []).length === 1 && staged.includes('pwa_install.js'), 'index.html loads the install offer once, stamped');
+check(!fs.existsSync(path.join(WEB, 'pwa_install.js')) && !read(path.join(WEB, 'index.html')).includes('pwa_install'), 'the page in web/console/ has no install offer');
 
 console.log('-- manifest');
 const manifest = JSON.parse(read(path.join(site, 'manifest.webmanifest')));
@@ -83,6 +85,11 @@ check(/^#[0-9a-f]{6}$/.test(manifest.background_color) && /^#[0-9a-f]{6}$/.test(
 const icons = manifest.icons || [];
 const want = (size, purpose) => icons.some((i) => i.sizes === size + 'x' + size && i.purpose === purpose);
 check(want(192, 'any') && want(512, 'any') && want(512, 'maskable'), 'icons 192 any, 512 any and 512 maskable are listed');
+{
+  // lets the browser tell a page in a tab that the app is installed (getInstalledRelatedApps); prefer_related_applications would stop the install dialog
+  const rel = manifest.related_applications || [];
+  check(rel.length === 1 && rel[0].platform === 'webapp' && rel[0].url === 'https://ember.segfault.site/manifest.webmanifest' && !manifest.prefer_related_applications, 'the manifest names itself as the related app and does not prefer another');
+}
 console.log('-- icons');
 function png(file) {
   const buf = fs.readFileSync(path.join(site, file));

@@ -19,4 +19,9 @@ glasskey_hall 448 66a97deb 23 b4cdf0cc
 lantern_wall 673 2c0590c6 57 8472f58a
 spire_flight 847 e698a8ae 91 6fb883b5
 romis_castle 502 1a685d84 27 c1c8afbc
-launcher 0 811c9dc5 29 0fd6ad65
+wyrm_grid 433 5ed0ef03 55 9abf3ee9
+lantern_cross 256 5c060f34 6 66d60041
+kiln_stack 485 b333b248 46 5b78ae2f
+drift_rock 241 a3aa59f5 111 ba995752
+prism_break 295 368c0e77 103 d488bc5c
+launcher 0 811c9dc5 29 237712ab

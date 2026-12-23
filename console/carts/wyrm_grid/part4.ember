@@ -1,0 +1,479 @@
+// ---- Update Tick ----
+fn update_play() {
+    if (btnp(BTN_START)) {
+        g_state = Wyrm::State::Pause;
+        g_music_paused = 1;
+        music_pause(1);
+        sfx_menu();
+        return;
+    }
+
+    poll_play_input();
+
+    // Boost stamina drain / recharge
+    if (g_boosting) {
+        if ((frame() & 1) == 0) {
+            g_boost_meter = max_i64(0, g_boost_meter - 2);
+        }
+        if (g_boost_meter <= 0) {
+            g_boosting = false;
+            g_boost_lock = true;
+        }
+    } else if ((frame() % 3) == 0) {
+        g_boost_meter = min_i64(BOOST_MAX, g_boost_meter + 1);
+    }
+
+    // Combo decay (slower while boosting!)
+    if (g_combo > 0) {
+        let decay: bool = g_boosting ? ((frame() & 1) == 0) : true;
+        if (decay) { g_combo_t -= 1; }
+        if (g_combo_t <= 0) { g_combo = 0; }
+    }
+
+    // Pickup timers
+    let mut pi: i64 = 0;
+    while (pi < g_pickups.len) {
+        let mut pk: Wyrm::Pickup = g_pickups[pi];
+        pk.timer -= 1;
+        if (pk.timer <= 0) {
+            g_pickups.remove_swap(pi);
+        } else {
+            g_pickups[pi] = pk;
+            pi += 1;
+        }
+    }
+
+    update_magnet();
+
+    // Player movement tick
+    g_step_acc += 1;
+    if (g_step_acc >= move_interval_ticks()) {
+        g_step_acc = 0;
+        move_player_step();
+        if (g_state != Wyrm::State::Play) { return; }
+    }
+
+    // Rival movement tick
+    if (g_r_alive) {
+        g_r_step_acc += 1;
+        if (g_r_step_acc >= rival_interval_ticks()) {
+            g_r_step_acc = 0;
+            move_rival_step();
+        }
+    }
+
+    sync_music();
+}
+
+fn update_title() {
+    g_demo_t += 1;
+    if (btnp(BTN_UP) || btnp(BTN_LEFT)) {
+        g_menu_sel = (g_menu_sel + 2) % 3;
+        sfx_menu();
+    }
+    if (btnp(BTN_DOWN) || btnp(BTN_RIGHT)) {
+        g_menu_sel = (g_menu_sel + 1) % 3;
+        sfx_menu();
+    }
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_browse(g_menu_sel);
+        return;
+    }
+    if (btnp(BTN_A) || btnp(BTN_START)) {
+        start_run();
+    }
+}
+
+fn update_pause() {
+    if (btnp(BTN_START) || btnp(BTN_A)) {
+        g_state = Wyrm::State::Play;
+        g_music_paused = 0;
+        music_pause(0);
+        sfx_menu();
+    } else if (btnp(BTN_SELECT)) {
+        g_state = Wyrm::State::Title;
+        g_music_paused = 0;
+        music_pause(0);
+        sfx_menu();
+        sync_music();
+    }
+}
+
+fn update_round_win() {
+    g_win_timer -= 1;
+    if (g_win_timer <= 0 || btnp(BTN_A) || btnp(BTN_START)) {
+        start_next_duel_round();
+    }
+}
+
+fn update_game_over() {
+    if (g_end_timer > 0) {
+        g_end_timer -= 1;
+        return;
+    }
+    if (btnp(BTN_SELECT) && lb_available() != 0) {
+        lb_ui_open_run();
+        return;
+    }
+    if (btnp(BTN_A) || btnp(BTN_START)) {
+        start_run();
+    } else if (btnp(BTN_SELECT) || (lb_available() != 0 && btnp(BTN_B))) {
+        g_state = Wyrm::State::Title;
+        sfx_menu();
+        sync_music();
+    }
+}
+
+// ---- Shader Uniform Updates ----
+fn update_shader_uniforms() {
+    g_sh_t += 0.045;
+    let target_c: f32 = clamp_f64((g_combo as f64) / 6.0, 0.0, 1.0) as f32;
+    g_sh_combo += (target_c - g_sh_combo) * 0.12;
+    let target_b: f32 = g_boosting ? 1.0f : 0.0f;
+    g_sh_boost += (target_b - g_sh_boost) * 0.22;
+    let target_d: f32 = (g_flash > 0 && g_state == Wyrm::State::GameOver) ? 1.0f : 0.0f;
+    g_sh_danger += (target_d - g_sh_danger) * 0.25;
+    g_sh_mode = g_mode as i64;
+}
+
+// ---- Drawing Helpers ----
+fn draw_centered_text(y: i64, s: u8[], col: i64) {
+    let w: i64 = textw(s);
+    color(C_VOID);
+    cursor((Wyrm::SCREEN_W - w) / 2 + 1, y + 1);
+    text(s);
+    color(col);
+    cursor((Wyrm::SCREEN_W - w) / 2, y);
+    text(s);
+}
+
+fn draw_temple_frame() {
+    // Side carved obsidian pillars
+    color(C_VOID);
+    rect(0, 0, Wyrm::ARENA_X, Wyrm::SCREEN_H);
+    rect(Wyrm::ARENA_X + Wyrm::ARENA_W, 0, Wyrm::ARENA_X, Wyrm::SCREEN_H);
+
+    // Outer bronze border bevel around arena
+    color(C_TEAL);
+    rectb(Wyrm::ARENA_X - 3, Wyrm::ARENA_Y - 3, Wyrm::ARENA_W + 6, Wyrm::ARENA_H + 6);
+    color(C_BRONZE);
+    rectb(Wyrm::ARENA_X - 2, Wyrm::ARENA_Y - 2, Wyrm::ARENA_W + 4, Wyrm::ARENA_H + 4);
+    color(C_VOID);
+    rectb(Wyrm::ARENA_X - 1, Wyrm::ARENA_Y - 1, Wyrm::ARENA_W + 2, Wyrm::ARENA_H + 2);
+
+    // Gold corner studs
+    light(100);
+    color(C_GOLD);
+    rect(Wyrm::ARENA_X - 3, Wyrm::ARENA_Y - 3, 2, 2);
+    rect(Wyrm::ARENA_X + Wyrm::ARENA_W + 1, Wyrm::ARENA_Y - 3, 2, 2);
+    rect(Wyrm::ARENA_X - 3, Wyrm::ARENA_Y + Wyrm::ARENA_H + 1, 2, 2);
+    rect(Wyrm::ARENA_X + Wyrm::ARENA_W + 1, Wyrm::ARENA_Y + Wyrm::ARENA_H + 1, 2, 2);
+
+    // Side pillar temple runes (glow with combo/boost!)
+    let mut y: i64 = 24;
+    let pulse: i64 = (frame() / 8) % 6;
+    let mut idx: i64 = 0;
+    while (y < 126) {
+        let lit_rune: bool = g_boosting || (g_combo >= 2 && idx == pulse);
+        light(lit_rune ? 100 : -1);
+        let rc: i64 = g_boosting ? C_CYAN : (lit_rune ? C_GOLD : C_TEAL);
+        color(C_MOSS);
+        rect(2, y, 5, 10);
+        rect(153, y, 5, 10);
+        color(rc);
+        rect(4, y + 3, 1, 4);
+        rect(155, y + 3, 1, 4);
+        y += 16;
+        idx += 1;
+    }
+    light(-1);
+}
+
+fn draw_wyrm_segments(segs: Wyrm::Pt[], dir: i64, is_player: bool) {
+    let n: i64 = segs.len;
+    if (n <= 0) { return; }
+
+    let dark_c: i64 = is_player ? C_JADE : C_AMETHYST;
+    let main_c: i64 = is_player ? C_EMERALD : C_RUBY;
+    let hi_c: i64   = is_player ? (g_boosting ? C_CYAN : C_MINT) : C_GOLD;
+
+    // Draw tail to neck so head sits on top
+    let mut i: i64 = n - 1;
+    while (i >= 1) {
+        let p: Wyrm::Pt = segs[i];
+        let prev: Wyrm::Pt = segs[i - 1];
+        let px: i64 = Wyrm::cell_to_px_x(p.x);
+        let py: i64 = Wyrm::cell_to_px_y(p.y);
+
+        // Taper tail tip while keeping it vivid and readable
+        let is_tail: bool = (i == n - 1 && n >= 3);
+        let is_alt: bool = (i & 1) == 0;
+        let seg_c: i64 = is_player ? (is_alt ? main_c : dark_c) : (is_alt ? C_AMETHYST : C_RUBY);
+
+        light(is_player && g_boosting ? 100 : (is_alt ? 96 : 86));
+        if (is_tail) {
+            color(C_VOID);
+            rect(px + 1, py + 1, 5, 5);
+            color(is_player ? main_c : C_AMETHYST);
+            rect(px + 2, py + 2, 3, 3);
+            pset(px + 3, py + 3, hi_c);
+        } else {
+            color(C_VOID);
+            rect(px, py, 7, 7);
+            color(seg_c);
+            rect(px + 1, py + 1, 5, 5);
+            // Dorsal scale sheen
+            color(hi_c);
+            rect(px + 2, py + 2, 2, 2);
+        }
+
+        // Smooth bridge between adjacent segments (skip across portal warp!)
+        let dx: i64 = prev.x - p.x;
+        let dy: i64 = prev.y - p.y;
+        if (abs_i64(dx) + abs_i64(dy) == 1) {
+            color(seg_c);
+            if (dx == 1) { rect(px + 6, py + 2, 2, 3); }
+            else if (dx == -1) { rect(px - 1, py + 2, 2, 3); }
+            else if (dy == 1) { rect(px + 2, py + 6, 3, 2); }
+            else if (dy == -1) { rect(px + 2, py - 1, 3, 2); }
+        }
+        i -= 1;
+    }
+
+    // Draw directional crisp sprite head under full light
+    light(100);
+    let hd: Wyrm::Pt = segs[0];
+    let hx: i64 = Wyrm::cell_to_px_x(hd.x);
+    let hy: i64 = Wyrm::cell_to_px_y(hd.y);
+
+    // Optional flickering coral tongue near food
+    if (is_player && g_tongue_t > 0 && (frame() & 2) == 0) {
+        color(C_RUBY);
+        match (dir) {
+            0 => { rect(hx + 3, hy - 3, 1, 3); pset(hx + 2, hy - 4, C_RUBY); pset(hx + 4, hy - 4, C_RUBY); },
+            1 => { rect(hx + 7, hy + 3, 3, 1); pset(hx + 10, hy + 2, C_RUBY); pset(hx + 10, hy + 4, C_RUBY); },
+            2 => { rect(hx + 3, hy + 7, 1, 3); pset(hx + 2, hy + 10, C_RUBY); pset(hx + 4, hy + 10, C_RUBY); },
+            _ => { rect(hx - 3, hy + 3, 3, 1); pset(hx - 4, hy + 2, C_RUBY); pset(hx - 4, hy + 4, C_RUBY); }
+        }
+    }
+
+    // Magnet aura ring around player head
+    if (is_player && g_magnet_t > 0) {
+        color((frame() & 4) == 0 ? C_CYAN : C_MINT);
+        circb(hx + 3, hy + 3, 5 + ((frame() >> 2) & 1));
+    }
+
+    let spr_h: i64 = is_player ? SPR_P_HEAD_H : SPR_R_HEAD_H;
+    let spr_v: i64 = is_player ? SPR_P_HEAD_V : SPR_R_HEAD_V;
+    match (dir) {
+        0 => { spr(spr_v, hx, hy, 2); }, // Up (flip Y)
+        1 => { spr(spr_h, hx, hy, 0); }, // Right
+        2 => { spr(spr_v, hx, hy, 0); }, // Down
+        _ => { spr(spr_h, hx, hy, 1); }  // Left (flip X)
+    }
+    light(-1);
+}
+
+fn draw_arena_world() {
+    // @shader pulsing jade-obsidian mosaic floor
+    shade(Wyrm::ARENA_X, Wyrm::ARENA_Y, Wyrm::ARENA_W, Wyrm::ARENA_H, arena_floor);
+
+    // Subtle stone walls
+    let mut wi: i64 = 0;
+    while (wi < g_walls.len) {
+        let wp: Wyrm::Pt = g_walls[wi];
+        spr(SPR_STONE, Wyrm::cell_to_px_x(wp.x), Wyrm::cell_to_px_y(wp.y), 0);
+        wi += 1;
+    }
+
+    // Shimmering linked portals
+    light(100);
+    let anim: i64 = (frame() >> 3) & 1;
+    let mut pri: i64 = 0;
+    while (pri < g_portals.len) {
+        let pr: Wyrm::Portal = g_portals[pri];
+        let sid: i64 = (pr.pair == 0) ? (SPR_PORTAL_A0 + anim) : (SPR_PORTAL_B0 + anim);
+        let ring_c: i64 = (pr.pair == 0) ? C_CYAN : C_GOLD;
+        let ax: i64 = Wyrm::cell_to_px_x(pr.ax);
+        let ay: i64 = Wyrm::cell_to_px_y(pr.ay);
+        let bx: i64 = Wyrm::cell_to_px_x(pr.bx);
+        let by: i64 = Wyrm::cell_to_px_y(pr.by);
+        color(ring_c);
+        circb(ax + 3, ay + 3, 4);
+        circb(bx + 3, by + 3, 4);
+        spr(sid, ax, ay, 0);
+        spr(sid, bx, by, 0);
+        pri += 1;
+    }
+
+    // Ruby apple with glowing halo
+    let apx: i64 = Wyrm::cell_to_px_x(g_apple.x);
+    let apy: i64 = Wyrm::cell_to_px_y(g_apple.y);
+    let bob: i64 = ((frame() >> 4) & 1) == 0 ? 0 : -1;
+    color(C_RUBY);
+    circb(apx + 3, apy + 3, 4);
+    spr(SPR_APPLE, apx, apy + bob, 0);
+
+    // Bonus pickups (Golden Relic w/ countdown ring, Cyan Spirit Berry)
+    let mut pki: i64 = 0;
+    while (pki < g_pickups.len) {
+        let pk: Wyrm::Pickup = g_pickups[pki];
+        let px: i64 = Wyrm::cell_to_px_x(pk.x);
+        let py: i64 = Wyrm::cell_to_px_y(pk.y);
+        let is_relic: bool = (pk.kind == (Wyrm::ItemKind::Relic as i64));
+        let blink_ok: bool = pk.timer > 90 || (frame() & 4) == 0;
+        if (blink_ok) {
+            color(is_relic ? C_GOLD : C_CYAN);
+            circb(px + 3, py + 3, 4 + ((frame() >> 3) & 1));
+            spr(is_relic ? SPR_RELIC : SPR_BERRY, px, py, 0);
+        }
+        // Mini countdown bar right beneath bonus pickup
+        let bw: i64 = (pk.timer * 7) / max_i64(1, pk.max_timer);
+        color(C_VOID);
+        rect(px, py + 7, 7, 2);
+        color(is_relic ? C_GOLD : C_CYAN);
+        rect(px, py + 7, max_i64(1, bw), 1);
+        pki += 1;
+    }
+
+    // Rival AI Wyrm (Duel mode)
+    if (g_r_alive && g_rival.len > 0) {
+        draw_wyrm_segments(g_rival[..], g_r_dir, false);
+    }
+
+    // Player Wyrm
+    if (g_body.len > 0) {
+        draw_wyrm_segments(g_body[..], g_dir, true);
+    }
+
+    // Emissive spark particles
+    light(100);
+    let mut i: i64 = 0;
+    while (i < g_parts.len) {
+        let pt: Wyrm::Particle = g_parts[i];
+        let sx: i64 = pt.x / 16;
+        let sy: i64 = pt.y / 16;
+        let sz: i64 = pt.life > 8 ? 2 : 1;
+        color(pt.col);
+        rect(sx, sy, sz, sz);
+        i += 1;
+    }
+
+    // Floating score popups
+    let mut j: i64 = 0;
+    while (j < g_popups.len) {
+        let pop: Wyrm::Popup = g_popups[j];
+        textscale(1);
+        color(C_VOID);
+        cursor(pop.x + 1, pop.y + 1);
+        num(pop.val);
+        color(pop.col);
+        cursor(pop.x, pop.y);
+        num(pop.val);
+        j += 1;
+    }
+    light(-1);
+}
+
+fn draw_hud() {
+    light(100);
+    // Top obsidian HUD bar
+    color(C_VOID);
+    rect(0, 0, Wyrm::SCREEN_W, 16);
+    color(C_BRONZE);
+    rect(0, 15, Wyrm::SCREEN_W, 1);
+
+    textscale(1);
+    // Row 1: SCORE | COMBO | BEST
+    color(C_CELADON);
+    cursor(3, 2);
+    text("SC ");
+    color(C_IVORY);
+    numz(g_score, 5);
+
+    // Center combo badge
+    if (g_combo >= 2) {
+        let cx: i64 = 68;
+        color(C_BRONZE);
+        rect(cx - 2, 1, 24, 7);
+        color(C_VOID);
+        cursor(cx, 2);
+        text("X"); num(Wyrm::combo_mult(g_combo));
+        // Combo decay bar below badge
+        let cw: i64 = (g_combo_t * 24) / COMBO_TICKS;
+        color(C_GOLD);
+        rect(cx - 2, 8, clamp_i64(cw, 0, 24), 1);
+    }
+
+    spr(SPR_CROWN, 114, 2, 0);
+    color(C_GOLD);
+    cursor(121, 2);
+    numz(current_best(), 5);
+
+    // Row 2: Mode / Stage | Turbo Boost Meter
+    color(C_EMERALD);
+    cursor(3, 9);
+    match (g_mode) {
+        Wyrm::Mode::Classic => { text("CLS S"); num(g_stage); },
+        Wyrm::Mode::Portals => { text("PRT S"); num(g_stage); },
+        Wyrm::Mode::Duel    => { text("DUL R"); num(g_duel_wins + 1); }
+    }
+
+    color(C_CELADON);
+    cursor(44, 9);
+    text("LEN ");
+    color(C_MINT);
+    numz(g_body.len, 2);
+
+    // Boost stamina meter on right
+    spr(SPR_BOLT, 97, 9, 0);
+    color(C_TEAL);
+    rect(104, 10, 50, 4);
+    color(C_VOID);
+    rect(105, 11, 48, 2);
+    let bw: i64 = (g_boost_meter * 48) / BOOST_MAX;
+    let bcol: i64 = g_boosting ? C_CYAN : (g_boost_lock ? C_RUBY : (g_boost_meter >= 60 ? C_MINT : C_GOLD));
+    color(bcol);
+    rect(105, 11, bw, 2);
+
+    // Bottom status bar (10 px)
+    color(C_VOID);
+    rect(0, 134, Wyrm::SCREEN_W, 10);
+    color(C_TEAL);
+    rect(0, 134, Wyrm::SCREEN_W, 1);
+
+    cursor(4, 137);
+    if (g_mode == Wyrm::Mode::Duel) {
+        color(C_AMETHYST);
+        text("VEX ");
+        numz(g_rival_score, 4);
+        color(C_GOLD);
+        cursor(54, 137);
+        text("WIN "); num(g_duel_wins);
+        color(C_SAGE);
+        cursor(96, 137);
+        text("A:BOOST ST:PAU");
+    } else {
+        color(C_SAGE);
+        text("NEXT ");
+        let rem: i64 = APPLES_PER_STAGE - g_stage_apples;
+        color(C_GOLD);
+        num(rem);
+        color(C_SAGE);
+        text("  A:BOOST  ST:PAU");
+    }
+
+    // Use sub-slicing & for-each on stage markers for visual stage progress pips
+    if (g_mode != Wyrm::Mode::Duel) {
+        let clamped_s: i64 = clamp_i64(g_stage, 1, 5);
+        let active_pips: i64[] = STAGE_LABELS[0..clamped_s];
+        let mut px: i64 = 152;
+        for (p in active_pips) {
+            color(p == clamped_s ? C_GOLD : C_EMERALD);
+            rect(px, 138, 2, 2);
+            px -= 4;
+        }
+    }
+    light(-1);
+}
+

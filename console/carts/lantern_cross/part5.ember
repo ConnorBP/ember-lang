@@ -1,0 +1,165 @@
+fn draw_game_over_overlay() {
+    light(100);
+    color(0); rect(22, 42, 116, 58);
+    color(12); rectb(22, 42, 116, 58);
+    color(14); rectb(24, 44, 112, 54);
+    textscale(2);
+    let gw: i64 = textw("DUSK FALLS");
+    color(12); cursor((SCREEN_W - gw) / 2, 51); text("DUSK FALLS");
+    textscale(1);
+    color(11); cursor(42, 68); text("SCORE ");
+    color(15); num(g_score);
+    color(14); cursor(42, 77); text("BEST  ");
+    color(15); num(g_hi_score);
+    if (g_new_best != 0) {
+        color(14); cursor(106, 77); text("NEW!");
+    }
+    if ((g_tick_count % 36) < 24) {
+        let rw: i64 = textw("A / START RETRY");
+        color(14); cursor((SCREEN_W - rw) / 2, 89); text("A / START RETRY");
+    }
+    light(-1);
+    draw_board_hints(104);
+}
+
+// ---- Lifecycle entry points ------------------------------------------------
+
+fn load_assets() {
+    load_palette();
+    load_sprites_actors();
+    load_sprites_world();
+}
+
+@entry
+fn boot() -> i64 {
+    load_assets();
+    g_hi_score = max_i64(0, load(0));
+    let saved_stage: i64 = load(1);
+    g_hi_stage = (saved_stage >= 1) ? saved_stage : 1;
+    init_fireflies();
+    build_stage_lanes();
+    // Light two shrines on the live title backdrop for warm visual allure!
+    g_shrines[1] = 1;
+    g_shrines[3] = 1;
+    g_sh_lit_mask = build_lit_mask();
+    reset_frog();
+    tune_marsh_main();
+    sync_music_state();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_assets();
+    sync_music_state();
+}
+
+@on_tick
+fn tick() {
+    if (g_lb_open) {
+        // the Global Scoreboard is open: the game does not step, the screen stays as it was
+        if (lb_ui_tick()) { lb_ui_draw(); }
+        return;
+    }
+    g_tick_count += 1;
+    g_sh_time += 0.016;
+    g_sh_ripple_t += 1.0;
+
+    // Global mute shortcut (SELECT; B on the title and game-over screens while the Global Scoreboard is online)
+    if (lb_screen()) {
+        if (btnp(BTN_SELECT)) {
+            if (g_scene == (Marsh::Scene::GameOver as i64)) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
+            lb_ui_draw();
+            return;
+        }
+        if (btnp(BTN_B)) {
+            g_muted = 1 - g_muted;
+            music_volume(g_muted != 0 ? 0 : 11);
+        }
+    } else if (btnp(BTN_SELECT)) {
+        g_muted = 1 - g_muted;
+        music_volume(g_muted != 0 ? 0 : 11);
+    }
+
+    if (g_scene == (Marsh::Scene::Title as i64)) {
+        update_entities();
+        if (btnp(BTN_A) || btnp(BTN_START)) {
+            start_new_game();
+        }
+    } else if (g_scene == (Marsh::Scene::Play as i64)) {
+        update_play();
+    } else if (g_scene == (Marsh::Scene::Pause as i64)) {
+        if (btnp(BTN_START) || btnp(BTN_A)) {
+            g_scene = Marsh::Scene::Play as i64;
+            music_pause(0);
+        }
+    } else if (g_scene == (Marsh::Scene::StageClear as i64)) {
+        update_entities();
+        g_clear_t -= 1;
+        if (g_clear_t <= 0) {
+            advance_stage();
+        }
+    } else if (g_scene == (Marsh::Scene::GameOver as i64)) {
+        update_entities();
+        if (btnp(BTN_A) || btnp(BTN_START)) {
+            start_new_game();
+        }
+    }
+
+    update_particles_and_popups();
+
+    // Update screen shake & stage atmosphere
+    let mut cam_x: i64 = 0;
+    let mut cam_y: i64 = 0;
+    if (g_shake > 0) {
+        g_shake -= 1;
+        cam_x = rnd(5) - 2;
+        cam_y = rnd(3) - 1;
+    }
+    if (g_flash > 0) { g_flash -= 1; }
+
+    apply_stage_atmosphere();
+
+    // ---- Draw pass ---------------------------------------------------------
+    camera(cam_x, cam_y);
+    light(-1);
+    cls(1);
+    zmode(0);
+
+    draw_river_background();
+    draw_banks_and_road();
+    draw_entities();
+    if (g_scene != (Marsh::Scene::Title as i64)) {
+        draw_frog();
+    } else {
+        // Live demo frog sitting calmly on the stone start steps
+        light(70);
+        pset(73, START_Y + 4, 13);
+        pset(86, START_Y + 4, 13);
+        pset(74, START_Y + 9, 14);
+        pset(85, START_Y + 9, 14);
+        light(100);
+        spr(S_FROG_U, 74, START_Y + 1, 0);
+        light(-1);
+    }
+    draw_fireflies_and_particles();
+
+    // Subtle flash tint on shrine-lit or collision hit
+    if (g_flash > 0 && (g_flash & 1) == 0 && any_first_three_lit()) {
+        light(100);
+        color(14);
+        rectb(0, HUD_H, SCREEN_W, SCREEN_H - HUD_H);
+        light(-1);
+    }
+
+    camera(0, 0);
+    draw_hud();
+
+    match (g_scene) {
+        0 => { draw_title_overlay(); },
+        2 => { draw_pause_overlay(); },
+        3 => { draw_stage_clear_overlay(); },
+        4 => { draw_game_over_overlay(); },
+        _ => {}
+    }
+}

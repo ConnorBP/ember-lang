@@ -162,6 +162,8 @@ function compareRuns(label, ra, rb, quiet) {
   return ok;
 }
 
+// the five showcase games shade the whole screen on the CPU every tick (23,040 pixels): 150 ticks at the default limit, 40 at the others
+const SHADER_HEAVY = new Set(['wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break']);
 const LIMITS = {
   default: { tick: 2000000, setup: 10000000, depth: 256 },   // ember_console.hpp: kDefaultTickBudget, kDefaultSetupBudget, kDefaultMaxDepth
   b60k: { tick: 60000, setup: 10000000, depth: 256 },
@@ -189,7 +191,8 @@ const LIMITS = {
     for (const [lname, lim] of Object.entries(LIMITS)) {
       if (quick && !['default', 'b1500', 'd3'].includes(lname)) continue;
       if (c.kind === 'example' && lname !== 'default') continue;   // a shader cart resolves 23,040 pixels a tick on the CPU: one limit, few ticks
-      const n = c.kind === 'example' ? (quick ? 6 : 24) : lname === 'default' ? nTicks : nLow;
+      if (SHADER_HEAVY.has(c.name) && !['default', 'b1500', 'd3'].includes(lname)) continue;   // the showcase games: the CPU shader costs 20 to 50 ms a tick, so three limits
+      const n = c.kind === 'example' ? (quick ? 6 : 24) : SHADER_HEAVY.has(c.name) ? (lname === 'default' ? Math.min(nTicks, 150) : 40) : lname === 'default' ? nTicks : nLow;
       fresh(A, 1, lim); const rcA = load(A, c.src, 1); const ra = run(A, n);
       fresh(B, 0, lim); const rcB = load(B, c.src, 1); const st = B._ec_wasm_step(-1); const rb = run(B, n, null, 0, () => { B._ec_wasm_step(-1); });
       if (lname === 'default') {

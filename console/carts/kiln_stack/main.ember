@@ -1,0 +1,18 @@
+// KILN STACK - Falling-Block Ceramic Block Puzzler for Ember Pocket (160x144)
+// Controls (buttons 0..7):
+//   LEFT / RIGHT (0, 1) : Move (DAS/ARR) | Title: starting level
+//   DOWN (3)            : Soft drop (+1/cell)
+//   UP (2)              : Hard drop (+2/cell, slam sparks)
+//   A (4)               : Rotate CW (wall kicks) | Title/Over: Start
+//   B (5)               : Hold piece (1x per drop)
+//   SELECT (7)          : Rotate CCW (wall kicks)
+//   START (6)           : Start / Pause / Resume / Restart
+//
+// Persistent save slots: 0 = best score, 1 = best lines, 2 = magic sentinel.
+
+import "scoreboard.ember";
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";

@@ -33,6 +33,7 @@ struct CatalogEntry {
     std::string version = "1.0.0";
     int version_code = 100;
     int min_runtime_version = 10000;
+    std::string preferred_shell = "pocket";   // "pocket" or "plus"
     bool from_host = false;
     int embedded_index = -1;
     std::string host_src_path;   // canonical path to .ember file (host mode only)
@@ -48,9 +49,10 @@ struct CartHeaderMeta {
     std::string version;
     int version_code = 0;
     int min_runtime_version = 0;
+    std::string preferred_shell;   // "pocket" or "plus", empty if omitted/invalid
 };
 
-// Scans the first 32 lines of Ember source for // @cart.version:, // @cart.version_code:, // @cart.min_runtime_version:.
+// Scans the first 32 lines of Ember source for // @cart.version:, // @cart.version_code:, // @cart.min_runtime_version:, // @cart.shell:.
 CartHeaderMeta parse_cart_header_meta(const char* src, size_t len);
 
 // Validates a cart identifier (strictly [A-Za-z0-9_-], 1..64 bytes, no NUL/slashes/dots).

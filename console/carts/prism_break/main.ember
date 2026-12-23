@@ -1,0 +1,31 @@
+// ============================================================================
+// PRISM BREAK - Synth-Prism Brick Breaker for Ember Pocket (160x144)
+// ============================================================================
+// Features:
+//   - Custom 16-color synth-prism palette with per-color glow (*2..*6)
+//   - Lightweight @shader diagonal prism shimmer reacting to combo & speed
+//   - Emissive light() + backlight() dimming on pause/game-over
+//   - Pixel-art sprite() capsules, paddle caps, prism gem, ball, laser, boss
+//   - Dynamic multi-section music() (main/fever), vary, tempo, transpose,
+//     lane mixing, bar-quantized music_cue() fanfares, and punchy SFX
+//   - Persistent best score & highest stage via save()/load()
+//   - Smooth analog stick(0, 0) paddle control with D-pad fallback
+//   - 6 handcrafted stages incl. moving multi-phase Prism Nexus Boss (Stage 6)
+//   - Language showcase: namespace, nested structs, typed enums, match w/ guards,
+//     bounded lists T[..N], constexpr fn + static_assert, slices & sub-slicing,
+//     for-each, and struct destructuring
+//
+// Controls:
+//   LEFT/RIGHT or Stick 0 X : Move paddle
+//   A (Space/Z/J)           : Launch ball / Fire laser / Start
+//   B (X/K)                 : Launch ball (alt) / Release magnet
+//   START (Enter)           : Pause / Start / Restart
+//   SELECT (Shift)          : Mute music toggle
+// ============================================================================
+
+import "scoreboard.ember";
+import "part1.ember";
+import "part2.ember";
+import "part3.ember";
+import "part4.ember";
+import "part5.ember";
