@@ -1347,7 +1347,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const double ts1 = draw_trace ? tnow() : 0.0;
             if (!shaded) {
                 const uint8_t* fbp = ec_framebuffer();
-                if (fbp) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
+                // F1b: only a tick changes the game's picture, so a turn without one has nothing new to compare (the palette, look, size and the like mark the model)
+                if (fbp && !(steps == 0 && model.idle_ok())) model.draw(fbp, d ? int(d[1]) : 100, (d && d[2]) ? ec_light_plane() : nullptr);
             }
             if (draw_trace) {
                 dtr.shade += ts1 - ts0; dtr.model += tnow() - ts1; ++dtr.frames;

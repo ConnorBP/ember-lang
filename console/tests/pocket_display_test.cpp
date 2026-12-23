@@ -273,6 +273,39 @@ static void check_units() {
   ScreenModel m(ns);
   ok(ns.pal == 1 && ns.look == 1 && ns.draws == 0, "ScreenModel construction sets the palette and the look once");
   ok(m.look() == kDefaultPreset && m.shown() == 100 && m.gain() == 1 && m.ladder_level() == 0, "ScreenModel starts at the default preset");
+
+  // F1b: idle_ok() says "a loop turn without a tick may skip draw()" only when nothing is waiting to be drawn
+  {
+    NullSink s;
+    ScreenModel im(s);
+    std::vector<uint8_t> fb(160 * 144, 3);
+    ok(!im.idle_ok(), "idle_ok: not before the first picture");
+    im.draw(fb.data(), 100, nullptr);
+    ok(im.idle_ok(), "idle_ok: after a picture");
+    const int draws = s.draws;
+    uint8_t pal[64] = {};
+    ok(!im.sync_palette(pal, nullptr, false) || !im.idle_ok(), "idle_ok: a new palette marks the model");
+    im.draw(fb.data(), 100, nullptr);
+    ok(im.idle_ok() && s.draws > draws, "idle_ok: drawn again after the palette change");
+    im.set_level(50);
+    ok(!im.idle_ok(), "idle_ok: not after a new level");
+    im.draw(fb.data(), 50, nullptr);
+    ok(im.idle_ok(), "idle_ok: after that picture");
+    im.mark_dirty();
+    ok(!im.idle_ok(), "idle_ok: not after mark_dirty");
+    im.draw(fb.data(), 50, nullptr);
+    im.set_screen(kLookOff);
+    im.draw(fb.data(), 50, nullptr);
+    ok(im.idle_ok(), "idle_ok: after a look change was drawn");
+    im.resize(4, 640, 576);
+    im.draw(fb.data(), 50, nullptr);
+    ok(im.idle_ok(), "idle_ok: after a resize was drawn");
+    fb[100] = 4;                                       // a tick changed one byte
+    ok(im.draw(fb.data(), 50, nullptr), "the changed byte is drawn");
+    im.set_calm(true);
+    im.draw(fb.data(), 50, nullptr);
+    ok(!im.idle_ok(), "idle_ok: never with Calm on");
+  }
   m.context_restored();
   ok(ns.pal == 2 && ns.look == 2 && ns.draws == 0, "context_restored re-sends the palette and look");
   m.set_screen(kLookOff);
@@ -351,6 +384,7 @@ static void check_gl_passes(const jl::Value& N) {
     rec::g = &R;
     for (const jl::Value& f : sc.at("fail").a) R.fail_status.insert(f.i());
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     std::string err;
     ok(dg.init(rec::table(), err), name + " init: " + err);
     ok(dg.info().bloom_ok == (sc.at("fail").size() == 0), name + " bloom_ok follows the targets' completeness");
@@ -425,10 +459,48 @@ static void check_gl_passes(const jl::Value& N) {
   rec::g = nullptr;
 }
 
+// The halo on the processor: a picture in memory takes no small pass. It uploads the cells (160x144) and, only when something glows, the halo (80x72),
+// and the one pass that draws is P7 (win with the halo, flat without). The GPU way of the same pictures is the vectors above.
+static void check_gl_cpu_halo() {
+  rec::Rec R;
+  rec::g = &R;
+  DisplayGl dg;
+  dg.set_halo_cpu(true);
+  std::string err;
+  ok(dg.init(rec::table(), err), "cpu halo: init " + err);
+  uint8_t pal[64];
+  for (int i = 0; i < 64; ++i) pal[i] = uint8_t(i * 5 + 9);
+  dg.set_palette(pal);
+  dg.set_look(kPresets[kDefaultPreset], 0);
+  std::vector<uint8_t> glow(160 * 144, 12), calm(160 * 144, 1);   // colour 12 has glow 64 in the console's table, colour 1 none
+  for (int pass = 0; pass < 3; ++pass) {
+    R.draws.clear();
+    R.step = pass;
+    const int subs = R.counts["TexSubImage2D"];
+    DrawState st;
+    st.level = 100; st.s = 3; st.fx = pass != 2;
+    dg.draw(st, pass == 1 ? calm.data() : glow.data(), nullptr);
+    dg.present(0, 480, 432, 0, 0, 480, 432, true);
+    const std::string what = std::string("cpu halo, picture ") + std::to_string(pass);
+    ok(R.draws.size() == 1, what + ": one pass in all, not " + std::to_string(R.draws.size()));
+    if (R.draws.size() == 1) {
+      const std::string want = pass == 0 ? "win" : "flat";   // a glowing picture with FX on; the plain one without a glow or with FX off
+      ok(R.draws[0].prog == want, what + ": the pass is " + want + ", not " + R.draws[0].prog);
+      const int n_up = R.counts["TexSubImage2D"] - subs;
+      ok(n_up == (pass == 0 ? 2 : 1), what + ": uploads " + std::to_string(n_up));
+    }
+  }
+  ok(R.lint.empty(), "cpu halo: strict GLES2 lint: " + joined(R.lint));
+  dg.destroy();
+  check_no_leaks(R, "cpu halo");
+  rec::g = nullptr;
+}
+
 static void check_gl_programs() {
   rec::Rec R;
   rec::g = &R;
   DisplayGl dg;
+  dg.set_halo_cpu(false);   // these tests record the GPU passes
   std::string err;
   ok(dg.init(rec::table(), err), "programs: init " + err);
   std::map<std::string, int> roles;
@@ -459,6 +531,7 @@ static void check_gl_programs() {
   rec::g = &R2;
   R2.compile_ok = false;
   DisplayGl d2;
+  d2.set_halo_cpu(false);   // these tests record the GPU passes
   ok(!d2.init(rec::table(), err) && err.find("bad shader") != std::string::npos && !d2.ready(), "a shader compile failure fails init with the log: " + err);
   check_no_leaks(R2, "compile failure");
   d2.destroy();
@@ -468,6 +541,7 @@ static void check_gl_programs() {
   rec::g = &R4;
   R4.fail_status.insert(5);
   DisplayGl d4;
+  d4.set_halo_cpu(false);   // these tests record the GPU passes
   ok(!d4.init(rec::table(), err) && err.find("incomplete") != std::string::npos && !d4.ready(), "an incomplete cells target fails init: " + err);
   check_no_leaks(R4, "cells target");
   d4.destroy();
@@ -539,6 +613,7 @@ static void check_gl_present() {
     rec::Rec R;
     rec::g = &R;
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     std::string err;
     ok(dg.init(rec::table(), err), name + " init " + err);
     std::vector<uint32_t> border((size_t)c.W * c.H);
@@ -619,6 +694,7 @@ static void check_gl_edges() {
     rec::Rec R;
     rec::g = &R;
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     ok(dg.init(rec::table(), err), "edges init");
     static uint32_t px[64 * 64];
     ok(!dg.set_border(px, 5000, 64) && !dg.has_border() && !dg.set_border(px, 64, 5000) && !dg.set_border(px, 0, 4) && !dg.set_border(nullptr, 64, 64),
@@ -640,6 +716,7 @@ static void check_gl_edges() {
     rec::g = &R;
     R.max_tex = 400;
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     ok(dg.init(rec::table(), err), "small max_tex init");
     DrawState st;
     st.s = 3;
@@ -665,6 +742,7 @@ static void check_gl_edges() {
     rec::g = &R;
     R.fail_status.insert(6);   // the 7th check = the composite (after A..D, halo, cells)
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     ok(dg.init(rec::table(), err) && dg.info().bloom_ok, "incomplete-composite init");
     DrawState st;
     st.s = 3;
@@ -680,6 +758,7 @@ static void check_gl_edges() {
     rec::Rec R;
     rec::g = &R;
     DisplayGl dg;
+    dg.set_halo_cpu(false);   // these tests record the GPU passes
     uint8_t p2[64];
     for (int i = 0; i < 64; ++i) p2[i] = (uint8_t)(255 - i);
     dg.set_palette(p2);
@@ -964,6 +1043,7 @@ int main(int argc, char** argv) {
     check_screen_vectors(N);
     check_units();
     check_gl_passes(N);
+    check_gl_cpu_halo();
     check_gl_programs();
     check_gl_present();
     check_gl_edges();

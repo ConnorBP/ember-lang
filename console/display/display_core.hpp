@@ -185,6 +185,10 @@ class ScreenModel {
   void invalidate();
   // The next draw() presents, without presenting now (invalidate() draws the last picture at once; a caller that is about to draw() would pay for two frames).
   void mark_dirty() { dirty_ = true; }
+  // F1b: a loop turn without a tick has nothing to look at. True when a picture is there, nothing is marked as changed (a palette, a look, the size, the
+  // level, the ladder and a lost context all mark it) and Calm is off (it keeps moving its level, colours and gain between pictures): then draw() with the
+  // game's framebuffer, which only a tick changes, would find no difference and draw nothing. A host that changes the picture outside a tick must not use it.
+  bool idle_ok() const { return haveFb_ && !dirty_ && !calm_; }
   // The per-frame call: draws only when something changed. level = the cart's backlight, plane = its light plane or nullptr.
   // True when a frame was presented.
   bool draw(const uint8_t* fb, int level, const uint8_t* plane);

@@ -300,8 +300,8 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;
   st.level = std::max(0, std::min(100, st.level));
-  if (halo_cpu_ && !force_bloom_) { draw_cpu(st, fb, plane); return; }
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
+  if (halo_cpu_ && !force_bloom_) { draw_cpu(st, fb, plane); return; }
   bind(kTexUnitIdx, t_idx_);
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
   if (st.plane) {
@@ -346,8 +346,7 @@ void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* 
   }
   if (pl.bloom && !any) pl = plan_passes(st, P_, floor_, false);   // nothing glows: the plain pass, as the exact test of glows() decides
   cpu_at_ ^= 1;
-  g_.PixelStorei(UNPACK_ALIGNMENT, 4);
-  bind(0, cpu_cells_[cpu_at_]);
+  bind(0, cpu_cells_[cpu_at_]);   // the rows are 4-byte pixels: the alignment of 1 that is set already reads them right
   g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, RGBA, UNSIGNED_BYTE, cpu_cells_buf_.data());
   cells_src_ = cpu_cells_[cpu_at_];
   halo_src_ = 0;
@@ -356,7 +355,6 @@ void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* 
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 80, 72, RGBA, UNSIGNED_BYTE, cpu_halo_buf_.data());
     halo_src_ = cpu_halo_[cpu_at_];
   }
-  g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   last_ = pl;
   drawn_ = true;
 }
