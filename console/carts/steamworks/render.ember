@@ -13,26 +13,27 @@ fn try_merge_span(sx: u8[], sy: u8[], sw: u8[], sh: u8[], sm: u8[], sf: u8[], p0
     return false;
 }
 
+fn sim_same_edge(g: u8[], row: i64, x: i64, v: i64, fl: i64) -> bool {
+    if ((g[row + x] as i64) != v) { return false; }
+    let mut nf: i64 = 0;
+    if (((g[row - GW + x] as i64) & 15) != v) { nf = 1; }
+    if ((g[row + GW + x] as i64) == 0) { nf |= 2; }
+    return nf == fl;
+}
+
 fn scan_static_span(g: u8[], sx: u8[], sy: u8[], sw: u8[], sh: u8[], sm: u8[], sf: u8[], row: i64, y: i64, x0: i64, v: i64, p0: i64, p1: i64) -> i64 {
     let mut fl: i64 = 0;
     if (((g[row - GW + x0] as i64) & 15) != v) { fl = 1; }
     if ((g[row + GW + x0] as i64) == 0) { fl |= 2; }
 
     let mut x: i64 = x0 + 1;
-    while (x < GW - 1) {
-        if ((g[row + x] as i64) != v) { break; }
-        let mut nf: i64 = 0;
-        if (((g[row - GW + x] as i64) & 15) != v) { nf = 1; }
-        if ((g[row + GW + x] as i64) == 0) { nf |= 2; }
-        if (nf != fl) { break; }
-        x += 1;
-    }
+    while (x < GW - 1 && sim_same_edge(g, row, x, v, fl)) { x += 1; }
 
     let w: i64 = x - x0;
     if (fl == 0 && p0 < p1 && try_merge_span(sx, sy, sw, sh, sm, sf, p0, p1, x0, y, w, v)) {
         return x;
     }
-    let n: i64 = sr_n;
+    let n: i64 = g_tb_n;
     if (n < MAX_SPANS) {
         sx[n] = x0 as u8;
         sy[n] = y as u8;
@@ -40,40 +41,64 @@ fn scan_static_span(g: u8[], sx: u8[], sy: u8[], sw: u8[], sh: u8[], sm: u8[], s
         sh[n] = 1 as u8;
         sm[n] = v as u8;
         sf[n] = fl as u8;
-        sr_n = n + 1;
+        g_tb_n = n + 1;
     } else {
-        sr_n = MAX_SPANS;
+        g_tb_n = MAX_SPANS;
     }
     return x;
 }
 
-fn rebuild_terrain_spans() {
+// rows of the terrain cache built a tick; when the last row is done the new set replaces the one that is drawn
+fn rebuild_terrain_rows(rows: i64) {
     let g: u8[] = g_grid[..];
-    let sx: u8[] = sr_x[..];
-    let sy: u8[] = sr_y[..];
-    let sw: u8[] = sr_w[..];
-    let sh: u8[] = sr_h[..];
-    let sm: u8[] = sr_m[..];
-    let sf: u8[] = sr_flags[..];
-
-    sr_n = 0;
-    let mut prev0: i64 = 0;
-    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+    let sx: u8[] = sr2_x[..];
+    let sy: u8[] = sr2_y[..];
+    let sw: u8[] = sr2_w[..];
+    let sh: u8[] = sr2_h[..];
+    let sm: u8[] = sr2_m[..];
+    let sf: u8[] = sr2_flags[..];
+    if (g_terrain_dirty == 1) { g_terrain_dirty = 2; g_tb_y = 1; g_tb_n = 0; g_tb_prev0 = 0; }
+    let yend: i64 = g_tb_y + rows < GH - 1 ? g_tb_y + rows : GH - 1;
+    let mut prev0: i64 = g_tb_prev0;
+    let mut y: i64 = g_tb_y;
+    while (y < yend) {
         let row: i64 = y * GW;
-        let row_n0: i64 = sr_n;
+        let row_n0: i64 = g_tb_n;
         let mut x: i64 = 1;
         while (x < GW - 1) {
+            while (x < GW - 1 && ((33790 >> (g[row + x] as i64)) & 1) == 0) { x += 1; }
+            if (x >= GW - 1) { break; }
             let v: i64 = g[row + x] as i64;
-            if ((v >= 1 && v < 10) || v == M_GATE_C) {
-                x = scan_static_span(g, sx, sy, sw, sh, sm, sf, row, y, x, v, prev0, row_n0);
-                if (sr_n >= MAX_SPANS) { g_terrain_dirty = 0; return; }
-            } else {
-                x += 1;
-            }
+            x = scan_static_span(g, sx, sy, sw, sh, sm, sf, row, y, x, v, prev0, row_n0);
+            if (g_tb_n >= MAX_SPANS) { y = yend; break; }
         }
         prev0 = row_n0;
+        y += 1;
     }
-    g_terrain_dirty = 0;
+    g_tb_y = yend;
+    g_tb_prev0 = prev0;
+    if (g_tb_y >= GH - 1 || g_tb_n >= MAX_SPANS) {
+        if (g_terrain_dirty == 2) {
+            let fx: u8[] = sr_x[..];
+            let fy: u8[] = sr_y[..];
+            let fw: u8[] = sr_w[..];
+            let fh: u8[] = sr_h[..];
+            let fm: u8[] = sr_m[..];
+            let ff: u8[] = sr_flags[..];
+            let n: i64 = g_tb_n;
+            for (let mut k: i64 = 0; k < n; k += 1) {
+                fx[k] = sx[k]; fy[k] = sy[k]; fw[k] = sw[k]; fh[k] = sh[k]; fm[k] = sm[k]; ff[k] = sf[k];
+            }
+            sr_n = n;
+            g_terrain_dirty = 0;
+        }
+        g_tb_y = 0;
+    }
+}
+
+fn rebuild_terrain_spans() {
+    g_terrain_dirty = 1;
+    for (let mut k: i64 = 0; k < 8 && g_terrain_dirty != 0; k += 1) { rebuild_terrain_rows(GH); }
 }
 
 fn draw_stone_detail(px: i64, py: i64, pw: i64, ph: i64, y: i64, fl: i64) {
@@ -202,7 +227,9 @@ fn draw_terrain_fallback(g: u8[]) {
 }
 
 fn draw_terrain(g: u8[]) {
-    if (g_terrain_dirty != 0) { rebuild_terrain_spans(); }
+    if (g_terrain_dirty != 0) {
+        if (g_terrain_now != 0) { g_terrain_now = 0; rebuild_terrain_spans(); } else { rebuild_terrain_rows(8); }
+    }
     if (sr_n >= MAX_SPANS) { draw_terrain_fallback(g); return; }
     let sx: u8[] = sr_x[..];
     let sy: u8[] = sr_y[..];
@@ -301,9 +328,7 @@ fn emit_other_fluid(m: i64, px: i64, py: i64, pw: i64, x0: i64, y: i64, te: i64)
 }
 
 // steam share of a gas cell: 0 none, 1 faint, 2 hazy, 3 thick
-fn gas_shade(i: i64) -> i64 {
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
+fn gas_shade(w_g_a: i64[], w_g_s: i64[], i: i64) -> i64 {
     let s: i64 = w_g_s[i];
     if (s <= 0) { return 0; }
     let share: i64 = (s * 100) / (w_g_a[i] + s);
@@ -330,37 +355,48 @@ fn emit_gas_run(px: i64, py: i64, pw: i64, x0: i64, y: i64, shade: i64, hot: boo
     }
 }
 
-fn draw_fluid_row(g: u8[], y: i64) {
-    let w_g_rg: i64[] = g_rg[..];
-    let w_r_p: i64[] = r_p[..];
+// liquids of one row: runs of the same material (the scan skips everything else with a tiny loop: a loop body is charged
+// for the whole of its size on every iteration)
+fn draw_liquid_row(g: u8[], lo: i64, hi: i64, y: i64) {
     let row: i64 = y * GW;
     let py: i64 = PLAY_Y + y * CS;
-    let mut x: i64 = 1;
-    while (x < GW - 1) {
-        let m: i64 = (g[row + x] as i64);
-        if (m == 0) {
-            let sh: i64 = gas_shade(row + x);
-            if (sh == 0) { x += 1; }
-            else {
-                let rx0: i64 = x;
-                x += 1;
-                while (x < GW - 1 && (g[row + x] as i64) == 0 && gas_shade(row + x) == sh) { x += 1; }
-                let r: i64 = w_g_rg[row + rx0];
-                let hot: bool = r >= 0 && w_r_p[r] >= 160;
-                emit_gas_run(PLAY_X + rx0 * CS, py, (x - rx0) * CS, rx0, y, sh, hot);
-            }
-        } else if (sim_is_liq(m)) {
-            let rx0: i64 = x;
-            x += 1;
-            while (x < GW - 1 && ((g[row + x] as i64) & 15) == m) { x += 1; }
-            let te: i64 = (g[row - GW + rx0] as i64) == 0 ? 1 : 0;
-            let px: i64 = PLAY_X + rx0 * CS;
-            let pw: i64 = (x - rx0) * CS;
-            if (m == M_WATER) { emit_water_run(px, py, pw, y, te); }
-            else if (m == M_LAVA) { emit_lava_run(px, py, pw, rx0, y, te); }
-            else { emit_other_fluid(m, px, py, pw, rx0, y, te); }
-        } else {
-            x += 1;
+    let mut x: i64 = lo;
+    while (x <= hi) {
+        while (x <= hi && sim_not_liquid(g[row + x] as i64)) { x += 1; }
+        if (x > hi) { break; }
+        let m: i64 = g[row + x] as i64;
+        let rx0: i64 = x;
+        x += 1;
+        while (x <= hi && (g[row + x] as i64) == m) { x += 1; }
+        let te: i64 = (g[row - GW + rx0] as i64) == 0 ? 1 : 0;
+        let px: i64 = PLAY_X + rx0 * CS;
+        let pw: i64 = (x - rx0) * CS;
+        if (m == M_WATER) { emit_water_run(px, py, pw, y, te); }
+        else if (m == M_LAVA) { emit_lava_run(px, py, pw, rx0, y, te); }
+        else { emit_other_fluid(m, px, py, pw, rx0, y, te); }
+    }
+}
+
+fn sim_not_liquid(m: i64) -> bool {
+    return ((23552 >> m) & 1) == 0;
+}
+
+// gas with steam in it, one row (only called when some gas space holds steam)
+fn draw_gas_row(g: u8[], w_g_a: i64[], w_g_s: i64[], w_g_rg: i64[], w_r_p: i64[], lo: i64, hi: i64, y: i64) {
+    let row: i64 = y * GW;
+    let py: i64 = PLAY_Y + y * CS;
+    let mut x: i64 = lo;
+    while (x <= hi) {
+        while (x <= hi && (g[row + x] != 0 || w_g_s[row + x] <= 0)) { x += 1; }
+        if (x > hi) { break; }
+        let sh: i64 = gas_shade(w_g_a, w_g_s, row + x);
+        let rx0: i64 = x;
+        x += 1;
+        while (x <= hi && g[row + x] == 0 && gas_shade(w_g_a, w_g_s, row + x) == sh) { x += 1; }
+        if (sh != 0) {
+            let r: i64 = w_g_rg[row + rx0];
+            let hot: bool = r >= 0 && w_r_p[r] >= 160;
+            emit_gas_run(PLAY_X + rx0 * CS, py, (x - rx0) * CS, rx0, y, sh, hot);
         }
     }
 }
@@ -458,7 +494,19 @@ fn render_world(show_cursor: bool, show_hud: bool) {
     let g: u8[] = g_grid[..];
     draw_terrain(g);
 
-    for (let mut y: i64 = 1; y < GH - 1; y += 1) { draw_fluid_row(g, y); }
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
+    let mut steamy: bool = false;
+    let rsl: i64[] = r_s[..];
+    for (let mut r: i64 = 0; r < g_rn; r += 1) { if (rsl[r] > 0) { steamy = true; } }
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) { draw_liquid_row(g, xmin[y], xmax[y], y); }
+    if (steamy) {
+        let w_g_a: i64[] = g_a[..];
+        let w_g_s: i64[] = g_s[..];
+        let w_g_rg: i64[] = g_rg[..];
+        let w_r_p: i64[] = r_p[..];
+        for (let mut y: i64 = 1; y < GH - 1; y += 1) { draw_gas_row(g, w_g_a, w_g_s, w_g_rg, w_r_p, xmin[y], xmax[y], y); }
+    }
     draw_trembling(g);
 
     draw_fixtures();

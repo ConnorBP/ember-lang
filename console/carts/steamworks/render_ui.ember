@@ -337,6 +337,10 @@ fn draw_toast_banner() {
         center_text("CHAMBER RESET", y + 3, AMBER, -1);
     } else if (g_toast_kind == 3) {
         center_text("NO CLAY PLUGS LEFT!", y + 3, FLAME, -1);
+    } else if (g_toast_kind == 4) {
+        center_text("ONE ACTION BACK", y + 3, AMBER, -1);
+    } else if (g_toast_kind == 5) {
+        center_text("NOTHING TO TAKE BACK", y + 3, FLAME, -1);
     }
 }
 

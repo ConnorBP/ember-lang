@@ -189,9 +189,10 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
     let W_bd: i64[] = g_bd[..];
     g_dirty = 1;
     g_rdirty = 1;
-    let w_g_a: i64[] = g_a[..];
-    let w_g_s: i64[] = g_s[..];
-    let g: u8[] = g_grid[..];
+    let w_g_a: i64[] = W_a;
+    let w_g_s: i64[] = W_s;
+    let g: u8[] = W_g;
+    let stn: u8[] = g_strain[..];
     let b: i64 = g_sb_brush;
     let mut mat: i64 = M_WATER;
     if (b == 1) { mat = M_LAVA; }
@@ -216,12 +217,12 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
             let i: i64 = y * GW + x;
             let cur: i64 = g[i] as i64;
             if (mat == 99) {
-                if (cur == 0) { w_g_s[i] += 64; w_g_a[i] = w_g_a[i] > 0 ? w_g_a[i] - 0 : 0; changed += 1; }
+                if (cur == 0) { w_g_s[i] += 64; changed += 1; }
             } else if (mat == M_EMPTY) {
                 if (cur != 0) {
-                    if (cur == M_COPPER) { copper = true; }
+                    if (cur == M_COPPER || cur == M_GRATE || cur == M_TURB) { copper = true; }
                     if (cur < 10 || cur == M_TURB) { stat = true; }
-                    g[i] = 0; w_g_a[i] = ATM; w_g_s[i] = 0; changed += 1;
+                    g[i] = 0; w_g_a[i] = ATM; w_g_s[i] = 0; stn[i] = 0; changed += 1;
                 }
             } else if (mat >= M_WATER) {
                 if (cur == 0 && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
@@ -232,15 +233,15 @@ fn tool_sandbox_paint(cx: i64, cy: i64) {
                 if (cur != mat && cur != M_TURB) {
                     if (cur == 0) { sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, i); }
                     else if (sim_is_liq(cur)) { sim_squeeze(i); }
-                    if (cur == M_COPPER) { copper = true; }
-                    g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; changed += 1; stat = true;
-                    if (mat == M_COPPER) { copper = true; }
+                    if (cur == M_COPPER || cur == M_GRATE || cur == M_TURB) { copper = true; }
+                    g[i] = mat as u8; w_g_a[i] = 0; w_g_s[i] = 0; stn[i] = 0; changed += 1; stat = true;
+                    if (mat == M_COPPER || mat == M_GRATE || mat == M_TURB) { copper = true; }
                 }
             }
         }
     }
     if (copper) { sim_copper_groups(W_g, W_a, W_s, W_rg, W_bd); }
-    if (stat) { g_terrain_dirty = 1; sim_scan_static(W_g, W_a, W_s, W_rg, W_bd); let stn: u8[] = g_strain[..]; for (let mut q: i64 = 0; q < GN; q += 1) { if (!(((g_grid[..][q] as i64) == M_CLAY) || ((g_grid[..][q] as i64) == M_BRICK))) { stn[q] = 0; } } }
+    if (stat) { g_terrain_dirty = 1; sim_scan_static(W_g, W_a, W_s, W_rg, W_bd); }
     if (changed > 0) {
         if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
         else if (mat == M_STONE || mat == M_CLAY || mat == M_BRICK || mat == M_COPPER) { sfx_clay(); }

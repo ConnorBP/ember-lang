@@ -61,6 +61,8 @@ fn lv_reset_base(clay_budget: i64) {
     g_win_delay = 0;
     g_hover_gate = -1;
     g_terrain_dirty = 1;
+    g_terrain_now = 1;
+    undo_clear();
     for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
     for (let mut k: i64 = 0; k < MAX_GOALS; k += 1) { gl_work[k] = 0; gl_cur[k] = 0; gl_vel[k] = 0; gl_thr[k] = 0; gl_p[k] = 0; gl_pct[k] = 0; gl_mile[k] = 0; gl_spin[k] = 0; }
 }

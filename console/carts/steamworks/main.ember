@@ -8,7 +8,7 @@
 //   D-PAD   Move Alchemist Cursor
 //   A       Dig Sandstone Dirt / Toggle Sluice Gate (Sandbox: Paint Material)
 //   B       Place Clay Plug (Sandbox: Cycle Fluid/Material Brush)
-//   SELECT  Instant Chamber Reset (on Level Select: flip to the next page)
+//   SELECT  Tap: one action back (the last 8). Hold: instant chamber reset (on Level Select: flip to the next page)
 //   START   Pause / Level Select / Sandbox Menu
 // ============================================================================
 
@@ -16,6 +16,7 @@ import "constants.ember";
 import "audio.ember";
 import "sim.ember";
 import "sim_tools.ember";
+import "undo.ember";
 import "levels_a.ember";
 import "levels_gen.ember";
 import "levels_meta.ember";
@@ -429,18 +430,33 @@ fn tick_play() {
         render_world(false, true);
         return;
     }
-    if (btnp(SELECT) && g_win_delay == 0) {
-        if (g_mode == MODE_SANDBOX) {
-            build_sandbox();
-        } else {
-            level_load(g_lv);
+    // SELECT: a tap takes one action back (the last 8), holding it restarts the chamber
+    if (g_win_delay == 0 && btn(SELECT)) {
+        g_sel_t += 1;
+        if (g_sel_t == 24) {
+            if (g_mode == MODE_SANDBOX) {
+                build_sandbox();
+            } else {
+                level_load(g_lv);
+            }
+            disarm_inputs();
+            g_toast_kind = 2;
+            g_toast_t = 45;
+            sfx_reset();
+            render_world(true, true);
+            return;
         }
-        disarm_inputs();
-        g_toast_kind = 2;
-        g_toast_t = 45;
-        sfx_reset();
-        render_world(true, true);
-        return;
+    } else {
+        if (g_sel_t > 0 && g_sel_t < 24 && g_win_delay == 0 && g_mode != MODE_SANDBOX) {
+            if (undo_pop()) {
+                g_toast_kind = 4;
+            } else {
+                g_toast_kind = 5;
+            }
+            g_toast_t = 45;
+            sfx_reset();
+        }
+        g_sel_t = 0;
     }
 
     if (g_toast_t > 0) { g_toast_t -= 1; }
@@ -464,17 +480,21 @@ fn tick_play() {
             // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
             if (g_arm_a && g_pend_a && g_hover_gate >= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
+                undo_push();
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
+                if (tool_would_dig(g_cx, g_cy)) { undo_push(); }
                 tool_dig(g_cx, g_cy);
             }
             // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
             if (g_arm_b && g_pend_b && g_hover_gate >= 0 && g_clay <= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
+                undo_push();
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_b && btn(BTN_B)) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
+                if (tool_would_clay(g_cx, g_cy)) { undo_push(); }
                 tool_clay(g_cx, g_cy);
             }
             g_pend_a = false;
@@ -573,6 +593,7 @@ fn boot() -> i64 {
 fn reloaded() {
     load_sprites();
     g_terrain_dirty = 1;
+    g_terrain_now = 1;
     sync_music();
 }
 

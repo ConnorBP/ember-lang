@@ -1,0 +1,145 @@
+// ============================================================================
+// undo.ember - one action back (the last 8), instant restart
+// ============================================================================
+// Before each tool action the state the simulation needs to carry on is copied into a ring: the moving area of the grid
+// (material, air, steam, gas region, plug strain), the pressures per region, the counters (boil and condense counters, step,
+// win count, clay, digs, lost liquid, goals, valves). Labels of liquid bodies and the lists are rebuilt by the next step.
+// A tick with a snapshot costs about 120 000 units; undoing costs about the same.
+
+const UNDO_N: i64 = 8;
+const UNDO_SC: i64 = 64;
+global u_n: i64 = 0;          // snapshots held
+global u_head: i64 = 0;       // ring slot of the next one
+global u_g: u8[17472] = [0; 17472];
+global u_c: i64[17472] = [0; 17472];
+global u_rp: i64[1024] = [0; 1024];
+global u_sc: i64[512] = [0; 512];
+
+fn undo_clear() {
+    u_n = 0;
+    u_head = 0;
+}
+
+// would a dig at (cx, cy) take anything? (cheap: nine cells)
+fn tool_would_dig(cx: i64, cy: i64) -> bool {
+    if (g_digs == 0) { return false; }
+    let g: u8[] = g_grid[..];
+    for (let mut y: i64 = cy - 1; y <= cy + 1; y += 1) {
+        for (let mut x: i64 = cx - 1; x <= cx + 1; x += 1) {
+            if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) { continue; }
+            let m: i64 = g[y * GW + x] as i64;
+            if (m == M_DIRT || m == M_CLAY) { return true; }
+        }
+    }
+    return false;
+}
+
+// would a clay lump at (cx, cy) take anything?
+fn tool_would_clay(cx: i64, cy: i64) -> bool {
+    if (g_clay <= 0) { return false; }
+    let g: u8[] = g_grid[..];
+    for (let mut y: i64 = cy; y <= cy + 1; y += 1) {
+        for (let mut x: i64 = cx; x <= cx + 1; x += 1) {
+            if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2 || gate_at(x, y) >= 0) { continue; }
+            let m: i64 = g[y * GW + x] as i64;
+            if (m == 0 || sim_is_liq(m)) { return true; }
+        }
+    }
+    return false;
+}
+
+fn undo_rows(save: bool, base: i64) {
+    let g: u8[] = g_grid[..];
+    let a: i64[] = g_a[..];
+    let s: i64[] = g_s[..];
+    let rg: i64[] = g_rg[..];
+    let st: u8[] = g_strain[..];
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
+    let ug: u8[] = u_g[..];
+    let uc: i64[] = u_c[..];
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        let r0: i64 = y * GW;
+        for (let mut i: i64 = r0 + xmin[y]; i <= r0 + xmax[y]; i += 1) {
+            if (save) {
+                ug[base + i] = g[i];
+                uc[base + i] = a[i] + s[i] * 16777216 + (rg[i] + 1) * 281474976710656 + (st[i] as i64) * 72057594037927936;
+            } else {
+                g[i] = ug[base + i];
+                let v: i64 = uc[base + i];
+                a[i] = v & 16777215;
+                s[i] = (v >> 24) & 16777215;
+                rg[i] = ((v >> 48) & 255) - 1;
+                st[i] = ((v >> 56) & 15) as u8;
+            }
+        }
+    }
+}
+
+fn undo_scalars(save: bool, o: i64) {
+    let sc: i64[] = u_sc[..];
+    let hb: i64[] = g_hb[..];
+    let cd: i64[] = g_cd[..];
+    let rp: i64[] = r_p[..];
+    let urp: i64[] = u_rp[..];
+    if (save) {
+        sc[o] = hb[0]; sc[o + 1] = hb[1]; sc[o + 2] = cd[0];
+        sc[o + 3] = g_step; sc[o + 4] = g_win; sc[o + 5] = g_won ? 1 : 0;
+        sc[o + 6] = g_lost_w; sc[o + 7] = g_lost_l; sc[o + 8] = g_lost_o;
+        sc[o + 9] = g_clay; sc[o + 10] = g_clay_used; sc[o + 11] = g_digs; sc[o + 12] = g_dig_used; sc[o + 13] = g_lv_t;
+        sc[o + 14] = g_gate_n; sc[o + 15] = g_goal_n; sc[o + 16] = g_rn;
+        for (let mut k: i64 = 0; k < 6; k += 1) { sc[o + 17 + k] = gt_open[k]; }
+        for (let mut k: i64 = 0; k < 3; k += 1) {
+            sc[o + 23 + k * 7] = gl_work[k]; sc[o + 24 + k * 7] = gl_cur[k]; sc[o + 25 + k * 7] = gl_vel[k];
+            sc[o + 26 + k * 7] = gl_pct[k]; sc[o + 27 + k * 7] = gl_mile[k]; sc[o + 28 + k * 7] = gl_spin[k]; sc[o + 29 + k * 7] = gl_p[k];
+        }
+        for (let mut r: i64 = 0; r < 128; r += 1) { urp[(o / UNDO_SC) * 128 + r] = rp[r]; }
+    } else {
+        hb[0] = sc[o]; hb[1] = sc[o + 1]; cd[0] = sc[o + 2];
+        g_step = sc[o + 3]; g_win = sc[o + 4]; g_won = sc[o + 5] != 0;
+        g_lost_w = sc[o + 6]; g_lost_l = sc[o + 7]; g_lost_o = sc[o + 8];
+        g_clay = sc[o + 9]; g_clay_used = sc[o + 10]; g_digs = sc[o + 11]; g_dig_used = sc[o + 12]; g_lv_t = sc[o + 13];
+        g_rn = sc[o + 16];
+        for (let mut k: i64 = 0; k < 6; k += 1) { gt_open[k] = sc[o + 17 + k]; }
+        for (let mut k: i64 = 0; k < 3; k += 1) {
+            gl_work[k] = sc[o + 23 + k * 7]; gl_cur[k] = sc[o + 24 + k * 7]; gl_vel[k] = sc[o + 25 + k * 7];
+            gl_pct[k] = sc[o + 26 + k * 7]; gl_mile[k] = sc[o + 27 + k * 7]; gl_spin[k] = sc[o + 28 + k * 7]; gl_p[k] = sc[o + 29 + k * 7];
+        }
+        for (let mut r: i64 = 0; r < 128; r += 1) { rp[r] = urp[(o / UNDO_SC) * 128 + r]; }
+    }
+}
+
+// call before a tool action that will change something (between steps: g_ph == 0)
+fn undo_push() {
+    let slot: i64 = u_head;
+    undo_rows(true, slot * 2184);
+    undo_scalars(true, slot * UNDO_SC);
+    u_head = (u_head + 1) % UNDO_N;
+    if (u_n < UNDO_N) { u_n += 1; }
+}
+
+// one action back; false when there is nothing to go back to
+fn undo_pop() -> bool {
+    if (u_n <= 0) { return false; }
+    u_head = (u_head + UNDO_N - 1) % UNDO_N;
+    u_n -= 1;
+    undo_rows(false, u_head * 2184);
+    undo_scalars(false, u_head * UNDO_SC);
+    g_ph = 0;
+    g_dirty = 1;
+    g_rdirty = 1;
+    g_quiet = 0;
+    g_terrain_dirty = 1;
+    g_kill_n = 0;
+    let W_g: u8[] = g_grid[..];
+    let W_a: i64[] = g_a[..];
+    let W_s: i64[] = g_s[..];
+    let W_rg: i64[] = g_rg[..];
+    let W_bd: i64[] = g_bd[..];
+    sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
+    // the labels of the liquid bodies and the lists of gas runs are made fresh by the next step; the picture and the cursor
+    // only need the gas regions and the bodies to exist: label them now (this does not touch air or steam)
+    sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_liq(W_g, W_a, W_s, W_rg, W_bd);
+    return true;
+}

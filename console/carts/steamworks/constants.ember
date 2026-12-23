@@ -148,6 +148,18 @@ global g_grid: u8[2184] = [
 // ---- static terrain span cache (rebuilt only when g_terrain_dirty != 0) ----
 global g_terrain_dirty: i64 = 1;
 global sr_n: i64 = 0;
+// the terrain cache is rebuilt a few rows a tick into a second set and then copied over; g_terrain_dirty: 1 = start again,
+// 2 = being rebuilt; g_terrain_now != 0 rebuilds everything at once (a new chamber)
+global g_terrain_now: i64 = 1;
+global g_tb_y: i64 = 0;
+global g_tb_n: i64 = 0;
+global g_tb_prev0: i64 = 0;
+global sr2_x: u8[1024] = [0; 1024];
+global sr2_y: u8[1024] = [0; 1024];
+global sr2_w: u8[1024] = [0; 1024];
+global sr2_h: u8[1024] = [0; 1024];
+global sr2_m: u8[1024] = [0; 1024];
+global sr2_flags: u8[1024] = [0; 1024];
 global sr_x: u8[1024] = [
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
@@ -304,6 +316,7 @@ global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
 global g_clay_used: i64 = 0;
+global g_sel_t: i64 = 0;                 // ticks SELECT has been held
 global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
 global g_dig_used: i64 = 0;
 global g_paused: bool = false;

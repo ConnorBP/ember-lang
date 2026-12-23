@@ -145,67 +145,79 @@ fn sim_push_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: 
 }
 
 // one scan: the copper cells and the clay and brick cells in scan order, and which materials are present
+// the moving area of every row (from the first to the last cell that is not a permanent wall), the clay and brick cells
+// in scan order, and which liquids are present. Tiny loops: a loop body is charged for its whole size on every iteration.
 fn sim_scan_static(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
-    let cu: i64[] = g_cu[..];
     let pl: i64[] = g_pl[..];
-    let sp: i64[] = g_sp[..];
     let xmin: i64[] = g_xmin[..];
     let xmax: i64[] = g_xmax[..];
-    let mut cn: i64 = 0;
     let mut pn: i64 = 0;
-    let mut sn: i64 = 0;
     let mut mask: i64 = 0;
     for (let mut y: i64 = 1; y < GH - 1; y += 1) {
         let base: i64 = y * GW;
         let mut lo: i64 = 1;
-        let mut hi: i64 = 0;
-        for (let mut x: i64 = 1; x < GW - 1; x += 1) {
-            let i: i64 = base + x;
-            let m: i64 = W_g[i] as i64;
-            mask = mask | (1 << m);
-            if (m == M_COPPER) { cu[cn] = i; cn += 1; }
-            else if (m == M_CLAY || m == M_BRICK) { pl[pn] = i; pn += 1; }
-            // cells that may ever hold gas or liquid: everything but the walls that never change
-            if (m != M_STONE && m != M_OBSIDIAN && m != M_COPPER && m != M_GRATE && m != M_TURB) {
-                if (hi < lo) { lo = x; }
-                hi = x;
-            }
-        }
+        while (lo < GW - 1 && ((8594 >> (W_g[base + lo] as i64)) & 1) == 1) { lo += 1; }
+        let mut hi: i64 = GW - 2;
+        while (hi >= lo && ((8594 >> (W_g[base + hi] as i64)) & 1) == 1) { hi -= 1; }
         xmin[y] = lo;
         xmax[y] = hi;
+        let mut x: i64 = lo;
+        while (x <= hi) {
+            while (x <= hi && ((24200 >> (W_g[base + x] as i64)) & 1) == 0) { x += 1; }
+            if (x > hi) { break; }
+            let m: i64 = W_g[base + x] as i64;
+            mask = mask | (1 << m);
+            if (m == M_CLAY || m == M_BRICK) { pl[pn] = base + x; pn += 1; }
+            x += 1;
+        }
     }
-    for (let mut i: i64 = 0; i < GN; i += 1) {
-        let m: i64 = W_g[i] as i64;
-        if (m == M_GRATE || m == M_TURB) { sp[sn] = i; sn += 1; }
-    }
-    g_cun = cn;
     g_pln = pn;
-    g_spn = sn;
     g_mask = mask;
 }
 
+// copper never moves: its cells (a list in scan order), the groups of touching copper cells, and the grates and turbines
+// beside which gas collects. One tiny scan over the whole grid, then work only for the cells it finds.
 fn sim_copper_groups(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     let cg: i64[] = g_cg[..];
     let st: i64[] = g_stk[..];
-    for (let mut i: i64 = 0; i < GN; i += 1) { cg[i] = -1; }
+    let cu: i64[] = g_cu[..];
+    let sp: i64[] = g_sp[..];
+    let mut cn: i64 = 0;
+    let mut sn: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < GN) {
+        while (i < GN && ((8576 >> (W_g[i] as i64)) & 1) == 0) { i += 1; }
+        if (i >= GN) { break; }
+        if ((W_g[i] as i64) == M_COPPER) {
+            cg[i] = -1;
+            if (i >= GW && i < GN - GW) { cu[cn] = i; cn += 1; }
+        } else {
+            sp[sn] = i;
+            sn += 1;
+        }
+        i += 1;
+    }
+    g_cun = cn;
+    g_spn = sn;
     g_cgn = 0;
-    for (let mut i: i64 = 0; i < GN; i += 1) {
-        if ((W_g[i] as i64) == M_COPPER && cg[i] < 0) {
+    for (let mut x: i64 = 0; x < cn; x += 1) {
+        let i0: i64 = cu[x];
+        if (cg[i0] < 0) {
             let mut n: i64 = 0;
-            st[n] = i;
+            st[n] = i0;
             n += 1;
-            cg[i] = g_cgn;
+            cg[i0] = g_cgn;
             while (n > 0) {
                 n -= 1;
                 let c: i64 = st[n];
                 let mut j: i64 = c - GW;
-                if (j >= 0 && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c - 1;
-                if (j >= 0 && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c + 1;
-                if (j < GN && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
                 j = c + GW;
-                if (j < GN && (W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
             }
             g_cgn += 1;
         }
@@ -343,11 +355,20 @@ fn sim_react(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     g_rdirty = 0;
     let xmin: i64[] = g_xmin[..];
     let xmax: i64[] = g_xmax[..];
-    let mut n: i64 = 0;
+    let lv: i64[] = g_et[..];
+    let mut ln: i64 = 0;
     for (let mut y: i64 = 1; y < GH - 1; y += 1) {
         let base: i64 = y * GW;
         for (let mut i: i64 = base + xmin[y]; i <= base + xmax[y]; i += 1) {
-            if ((W_g[i] as i64) == M_LAVA) { n = sim_react_cell(W_g, W_a, W_s, W_rg, W_bd, i, n); }
+            if ((W_g[i] as i64) == M_LAVA) { lv[ln] = i; ln += 1; }
+        }
+    }
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < ln; k += 1) {
+        let i: i64 = lv[k];
+        let wm: i64 = (1 << M_WATER) | (1 << M_OIL);
+        if ((((wm >> (W_g[i - GW] as i64)) | (wm >> (W_g[i - 1] as i64)) | (wm >> (W_g[i + 1] as i64)) | (wm >> (W_g[i + GW] as i64))) & 1) != 0) {
+            n = sim_react_cell(W_g, W_a, W_s, W_rg, W_bd, i, n);
         }
     }
     if (n > 0) { g_ev_sizzle += n; }
@@ -395,29 +416,25 @@ fn sim_scan_runs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
         let x1: i64 = xmax[y];
         let mut x: i64 = xmin[y];
         while (x <= x1) {
+            // skip walls and anything else that is neither gas nor liquid (tiny loop: its body is charged for every cell)
+            while (x <= x1 && sim_not_fluid(W_g[base + x] as i64)) { x += 1; }
+            if (x > x1) { break; }
             let m: i64 = W_g[base + x] as i64;
+            let st: i64 = base + x;
             if (m == 0) {
-                let st: i64 = base + x;
                 x += 1;
                 while (x <= x1 && (W_g[base + x] as i64) == 0) { x += 1; }
                 os[on] = st;
                 oe[on] = base + x - 1;
                 on += 1;
-            } else if (sim_is_liq(m)) {
+            } else {
                 let lava: bool = m == M_LAVA;
-                let st: i64 = base + x;
                 x += 1;
-                while (x <= x1) {
-                    let m2: i64 = W_g[base + x] as i64;
-                    if (!sim_is_liq(m2) || (m2 == M_LAVA) != lava) { break; }
-                    x += 1;
-                }
+                while (x <= x1 && sim_same_liquid(W_g[base + x] as i64, lava)) { x += 1; }
                 ls[ln] = st;
                 le[ln] = base + x - 1;
                 lc[ln] = lava ? 1 : 0;
                 ln += 1;
-            } else {
-                x += 1;
             }
         }
     }
@@ -425,6 +442,14 @@ fn sim_scan_runs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     lrow[GH - 1] = ln;
     g_orn = on;
     g_lrn = ln;
+}
+
+fn sim_not_fluid(m: i64) -> bool {
+    return m != 0 && ((23552 >> m) & 1) == 0;
+}
+
+fn sim_same_liquid(m: i64, lava: bool) -> bool {
+    return ((23552 >> m) & 1) == 1 && (m == M_LAVA) == lava;
 }
 
 fn sim_uf_find(par: i64[], x0: i64) -> i64 {
@@ -1161,32 +1186,47 @@ fn sim_fall(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
     }
 }
 
-// one liquid cell m at i falls, slides down or sideways, or creeps
+// one liquid cell m at i falls, slides down or sideways, or creeps. The common case (a cell in a pool) leaves after a few
+// loads: this function is kept small because a call is charged for the size of its whole body
 fn sim_fall_cell(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, m: i64, dir: i64) {
     if (m == M_LAVA && (g_step & 1) != 0) { return; }
     let j: i64 = i + GW;
     let mj: i64 = W_g[j] as i64;
-    if (mj == 0 || mj == M_GRATE) {
-        if (g_dbg != 0) { tracen(0 - (300000000 + i)); }
-        if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j); }
-        return;
+    if (mj == 0 || mj == M_GRATE) { sim_fall_down(W_g, W_a, W_s, W_rg, W_bd, i, j); return; }
+    // water sinks through the lighter oil and fire (lava is not swapped)
+    if (m == M_WATER && (mj == M_OIL || mj == M_FIRE)) { sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j); return; }
+    let m1: i64 = W_g[i + dir] as i64;
+    let m2: i64 = W_g[i - dir] as i64;
+    let mut need: bool = m1 == 0 || m2 == 0;
+    if (!need && m == M_WATER) {
+        let d1: i64 = W_g[j + dir] as i64;
+        let d2: i64 = W_g[j - dir] as i64;
+        need = d1 == M_OIL || d1 == M_FIRE || d2 == M_OIL || d2 == M_FIRE;
     }
-    if (sim_is_liq(mj) && sim_dens(mj) < sim_dens(m) && m != M_LAVA) { sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j); return; }
-    let mut done: bool = false;
+    if (need && sim_fall_side(W_g, W_a, W_s, W_rg, W_bd, i, j, m, dir)) { return; }
+    if ((W_g[i - GW] as i64) == 0) { sim_creep(W_g, W_a, W_s, W_rg, W_bd, i, dir); }
+}
+
+fn sim_fall_down(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, j: i64) {
+    if (g_dbg != 0) { tracen(0 - (300000000 + i)); }
+    if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j); }
+}
+
+// the two diagonals under cell i (the one in the direction of the scan first); true when one of them moved the cell
+fn sim_fall_side(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, j: i64, m: i64, dir: i64) -> bool {
     for (let mut q: i64 = 0; q < 2; q += 1) {
-        if (done) { break; }
         let e: i64 = q == 0 ? dir : -dir;
         let ms: i64 = W_g[i + e] as i64;
         let md: i64 = W_g[j + e] as i64;
         if (ms == 0 && (md == 0 || md == M_GRATE)) {
             if (g_dbg != 0) { tracen(0 - (400000000 + i * 8192 + j + e)); }
-            if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j + e)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j + e); done = true; }
-        } else if (m == M_WATER && sim_is_liq(md) && sim_dens(md) < 2 && (ms == 0 || (sim_is_liq(ms) && sim_dens(ms) < 2))) {
+            if (!sim_holds(W_g, W_a, W_s, W_rg, W_bd, i, j + e)) { sim_drop(W_g, W_a, W_s, W_rg, W_bd, i, j + e); return true; }
+        } else if (m == M_WATER && (md == M_OIL || md == M_FIRE) && (ms == 0 || ms == M_OIL || ms == M_FIRE)) {
             sim_swap(W_g, W_a, W_s, W_rg, W_bd, i, j + e);
-            done = true;
+            return true;
         }
     }
-    if (!done) { sim_creep(W_g, W_a, W_s, W_rg, W_bd, i, dir); }
+    return false;
 }
 
 // ---- the step ----
