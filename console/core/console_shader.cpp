@@ -306,7 +306,7 @@ float g_vfar = 0.0f;
 const float* vcam_now() {
     if (g_vcam) return g_vcam;
     vox::camera(g_vcam_live);
-    return g_vcam_live;
+    return &g_vcam_live[0];
 }
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
 int64_t n_vox_dim(int64_t i) {

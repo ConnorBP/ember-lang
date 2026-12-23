@@ -145,7 +145,7 @@ void heights_sync() {
     g_heights_dirty = false;
     g_world_moved = false;
 }
-const uint8_t* heights_data() { heights_sync(); return g_map; }
+const uint8_t* heights_data() { heights_sync(); return &g_map[0]; }
 uint32_t heights_row_stamp(int row) { return row >= 0 && row < kMapH ? g_map_stamp[row] : 0; }
 
 int world_top() {
@@ -425,13 +425,12 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     return 1.0f;
 }
 
-bool walk_ctx(WalkCtx*& out, WalkCtx& store, const State& S) {
+bool walk_ctx(WalkCtx& store, const State& S) {
     if (!S.cells) return false;
     heights_sync();
     store.padded = ((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow) * kVoxRow;
     store.vdx = S.sx; store.vdy = S.sy; store.vdz = S.sz; store.vdt = world_top();
     store.vh = g_map;
-    out = &store;
     return true;
 }
 // a ray with broken numbers (the sum of all |from|, |dir| and |reach| not below 1e6: infinity, NaN, huge) finds nothing; the numbers are not repaired
@@ -449,14 +448,14 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
     *h = WalkHit();
     h->far = reach;
     const State& S = state();
-    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr}, *C = nullptr;
-    if (!walk_ctx(C, store, S)) return;
+    WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return;
     reach = std::min(reach, 1.0e5f);
     if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach)) return;
     const int cx = ifl(fx), cz = ifl(fz);
-    if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
+    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
     VH v;
-    go(*C, fx, fy, fz, dx, dy, dz, reach, v);
+    go(C, fx, fy, fz, dx, dy, dz, reach, v);
     if (v.id == 0) return;
     h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
 }
@@ -465,11 +464,11 @@ float clear(float fx, float fy, float fz, float dx, float dy, float dz, float re
     reach = std::min(reach, 1.0e5f);
     if (!(numbers_ok(fx, fy, fz, dx, dy, dz, reach) && dy > 0.0f)) return 0.0f;
     const State& S = state();
-    WalkCtx store{S, 0, 0, 0, 0, 0, nullptr}, *C = nullptr;
-    if (!walk_ctx(C, store, S)) return 1.0f;
+    WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return 1.0f;
     const int cx = ifl(fx), cz = ifl(fz);
-    if (cx < 0 || cz < 0 || cx >= C->vdx || cz >= C->vdz || fy < 0.0f) return 1.0f;
-    return clear_go(*C, fx, fy, fz, dx, dy, dz, reach);
+    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return 1.0f;
+    return clear_go(C, fx, fy, fz, dx, dy, dz, reach);
 }
 
 // ------------------------------------------------------------------ light
