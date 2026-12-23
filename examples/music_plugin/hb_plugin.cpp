@@ -11,6 +11,7 @@
 #include "hb_screen.hpp"
 #include "hb_state.hpp"
 #include "midi_file.hpp"
+#include "safety.hpp"
 #include "shell_view.hpp"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ void insertionSort(T* a, int n, Less less) {   // no allocation on the audio thr
 class Plugin final : public IComponent, public IAudioProcessor, public IEditController, public IProcessContextRequirements, public IHearthControl, public Port {
 public:
     Plugin() {
+        ember::safety::disable_memory_failsafe();   // a host's memory is not ours to judge
         const auto& l = params();
         value_ = std::make_unique<std::atomic<double>[]>(l.size());
         applied_.assign(l.size(), 0.0);
@@ -346,6 +348,7 @@ public:
     int64 PLUGIN_API globalPos() override { return engine_.globalPos(); }
     int64 PLUGIN_API nonFinite() override { return std::int64_t(engine_.nonFiniteCount()); }
     int32 PLUGIN_API latencyNow() override { return engine_.latency(); }
+    int32 PLUGIN_API memoryProbe() override { ember::safety::check_memory_limit(); return ember::safety::memory_failsafe_disabled() ? 1 : 0; }
 
 private:
     std::vector<std::uint8_t> midiBytes(double tempo, int bars, int startBar) {
@@ -569,8 +572,14 @@ void copyTrunc(char* dst, std::size_t cap, const char* src) {
 FUnknown* createPlugin(void*) { return static_cast<IComponent*>(new hb::Plugin); }
 }
 
+// The engine's memory failsafe aborts the whole process when it has grown by 2 GiB. In a music program that is an ordinary
+// sample library, so it is turned off for good before any of our code can run: at module load, in the factory and in the
+// constructor of the plugin.
+static bool hostSafe() { ember::safety::disable_memory_failsafe(); return true; }
+
 extern "C" {
 SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
+    hostSafe();
     PFactoryInfo info {};
     copyTrunc(info.vendor, sizeof info.vendor, "Ember");
     copyTrunc(info.url, sizeof info.url, "https://github.com/ConnorBP/ember-lang");
@@ -593,12 +602,12 @@ SMTG_EXPORT_SYMBOL Steinberg::IPluginFactory* PLUGIN_API GetPluginFactory() {
 }
 
 #if defined(_WIN32)
-SMTG_EXPORT_SYMBOL bool InitDll() { return true; }
+SMTG_EXPORT_SYMBOL bool InitDll() { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool ExitDll() { return true; }
 #elif defined(__APPLE__)
-SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool bundleExit() { return true; }
 #else
-SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) { return true; }
+SMTG_EXPORT_SYMBOL bool ModuleEntry(void*) { return hostSafe(); }
 SMTG_EXPORT_SYMBOL bool ModuleExit() { return true; }
 #endif

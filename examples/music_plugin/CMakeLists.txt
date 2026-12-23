@@ -22,11 +22,11 @@ add_custom_command(OUTPUT ${HB_GEN_CPP}
     COMMENT "ember_aot music_gen.ember" VERBATIM)
 
 # ---- the parts every build of the plugin and its tests share ----
-add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp hb_state.cpp hb_project.cpp midi_file.cpp hb_edit.cpp hb_presets.cpp hb_fs.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
+add_library(hb_core STATIC seq.cpp make.cpp hb_params.cpp hb_engine.cpp hb_state.cpp hb_project.cpp midi_file.cpp hb_edit.cpp hb_presets.cpp ${CMAKE_SOURCE_DIR}/examples/plugin_shell/ps_fs.cpp ${CMAKE_SOURCE_DIR}/examples/filter_plugin/filter_params.cpp ${HB_GEN_CPP})
 set_target_properties(hb_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(hb_core PUBLIC ${HB_INCLUDES})
 target_compile_features(hb_core PUBLIC cxx_std_17)
-target_link_libraries(hb_core PUBLIC fp_aot)
+target_link_libraries(hb_core PUBLIC fp_aot ember)   # ember: src/safety.cpp (disable_memory_failsafe)
 if(WIN32)
     target_link_libraries(hb_core PUBLIC shell32)   # SHGetFolderPathW: the real Documents folder
 endif()

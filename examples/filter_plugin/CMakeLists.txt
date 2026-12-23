@@ -63,7 +63,7 @@ set(FP_INCLUDES ${SHELL_DIR} ${CMAKE_SOURCE_DIR}/examples/vst3_wrapper ${CMAKE_S
 
 # ---- the plugin: Cinderbox.vst3 ----
 add_library(cinderbox MODULE
-    filter_plugin.cpp fp_fs.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp script_host.cpp ${FP_SHELL_SOURCES})
+    filter_plugin.cpp ${SHELL_DIR}/ps_fs.cpp filter_params.cpp filter_presets.cpp filter_engine.cpp filter_state.cpp filter_screen.cpp filter_code_page.cpp filter_curve.cpp script_host.cpp ${FP_SHELL_SOURCES})
 target_include_directories(cinderbox PRIVATE ${FP_INCLUDES})
 target_compile_features(cinderbox PRIVATE cxx_std_17)
 target_link_libraries(cinderbox PRIVATE fp_aot ember_vst3_processor ember_frontend Threads::Threads)

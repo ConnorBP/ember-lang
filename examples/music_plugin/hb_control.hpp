@@ -23,6 +23,7 @@ public:
     virtual int64 PLUGIN_API globalPos() = 0;
     virtual int64 PLUGIN_API nonFinite() = 0;
     virtual int32 PLUGIN_API latencyNow() = 0;
+    virtual int32 PLUGIN_API memoryProbe() = 0;                                  // runs the engine's memory failsafe check inside the plugin's own copy of the library; 1 when it is switched off
     static inline constexpr FUID iid {0x48454152, 0x5448424F, 0x58435452, 0x4C544553};     // "HEARTHBOXCTRLTES"
 };
 

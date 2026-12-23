@@ -2,6 +2,7 @@
 // hb_midi (live part), hb_keys, hb_outputs, hb_safety. Every check has a control that must fail.
 #include "corpus.hpp"
 #include "hb_engine.hpp"
+#include "safety_limiter.hpp"
 #include "make.hpp"
 #include "pocket_audio.hpp"
 
@@ -290,6 +291,54 @@ static void testRender() {
     }
 }
 
+// ================================================================================================================ safety
+// The safety limiter on the output is on by default and can be switched off. Loud sound never passes the ceiling while it is on; NaN and
+// infinity never reach the output, on or off. Each has a control that must fail.
+static void testSafety() {
+    const TuneBox tb = parse(pinnedText("preset_3"));
+    const int rate = 48000, total = rate * 6;
+    const double ceilDb = -12.0, ceilLin = std::pow(10.0, ceilDb / 20.0);
+    auto go = [&](int limiter) {            // limiter: -1 the default (nothing set), 0 off, 1 on
+        Engine e;
+        if (limiter >= 0) setPlain(e, kLimOn, limiter);
+        setPlain(e, kOutputGain, 12.0); setPlain(e, kCeiling, ceilDb);       // as loud as the plugin goes, against its lowest ceiling
+        e.activate(rate); e.setTune(tb, true);
+        Setup s; s.rate = rate; s.tempo = 140;
+        return render(e, s, total, {512});
+    };
+    const Rendered def = go(-1), on = go(1), off = go(0);
+    const auto lim = [&](const Rendered& r) { return std::max(peak(r.L[0]), peak(r.R[0])); };
+    bool finite = true; for (float v : def.L[0]) finite = finite && std::isfinite(v);
+    check(params()[paramIndex(kLimOn)].defNorm() == 1.0, "hb_safety: the limiter is on by default (the parameter's default)");
+    check(lim(off) > ceilLin * 1.5, "hb_safety control: with the limiter off the same loud render goes over the ceiling", std::to_string(lim(off)) + " against " + std::to_string(ceilLin));
+    check(lim(on) <= ceilLin * (1 + 1e-6) && lim(on) > 0.05, "hb_safety: with the limiter on the loud render stays under the ceiling, and is not silence", std::to_string(lim(on)));
+    check(sameBits(def.L[0], on.L[0]) && sameBits(def.R[0], on.R[0]) && finite, "hb_safety: an engine nothing was set on limits like one with the limiter switched on");
+    check(!sameBits(on.L[0], off.L[0]), "hb_safety: switching the limiter off changes the sound");
+    // the stage as the engine sets it up (the parameters' defaults), fed loud, non-finite and quiet input
+    for (int mode = 0; mode < 2; ++mode) {          // 0 on, 1 off
+        shell::SafetyLimiter L; L.prepare(rate, 2);
+        L.set(mode == 0, params()[paramIndex(kCeiling)].toPlain(params()[paramIndex(kCeiling)].defNorm()), params()[paramIndex(kRelease)].toPlain(params()[paramIndex(kRelease)].defNorm()));
+        const double c = std::pow(10.0, params()[paramIndex(kCeiling)].toPlain(params()[paramIndex(kCeiling)].defNorm()) / 20.0);
+        std::mt19937 g(5); std::uniform_real_distribution<double> u(-1, 1);
+        double pk = 0, in2[2], out2[2]; bool fin = true;
+        for (int i = 0; i < 300000; ++i) {
+            const double amp = (i / 20000) % 3 == 0 ? 0.1 : ((i / 20000) % 3 == 1 ? 3.0 : 400.0);
+            in2[0] = amp * u(g); in2[1] = amp * u(g);
+            if (i % 997 == 0) in2[0] = std::nan("");
+            if (i % 1999 == 0) in2[1] = INFINITY;
+            if (i % 2503 == 0) in2[0] = -INFINITY;
+            L.frame<double>(in2, out2);
+            for (double v : out2) { fin = fin && std::isfinite(v); pk = std::max(pk, std::fabs(v)); }
+        }
+        if (mode == 0) check(fin && pk <= c * (1 + 1e-9), "hb_safety: random loud, quiet, NaN and infinite input never passes the ceiling (limiter on)", std::to_string(pk));
+        else {
+            check(fin, "hb_safety: NaN and infinity never reach the output with the limiter off");
+            check(pk > 10.0, "hb_safety control: and the loud input does pass with the limiter off", std::to_string(pk));
+        }
+        check(L.nonFiniteCount() > 0, std::string("hb_safety: the guard counts what it blocked (limiter ") + (mode == 0 ? "on" : "off") + ")");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) g_root = argv[1];
     std::vector<std::string> only; for (int i = 2; i < argc; ++i) only.push_back(argv[i]);
@@ -298,6 +347,7 @@ int main(int argc, char** argv) {
     if (want("clock")) testClock();
     if (want("sound")) testConsoleSound({"preset_1", "preset_2", "preset_3", "preset_4", "preset_5", "preset_6", "g02", "g05", "g09", "g13"});
     if (want("render")) testRender();
+    if (want("safety")) testSafety();
     std::printf("%s\n", g_fail ? "FAILED" : "all passed");
     return g_fail ? 1 : 0;
 }

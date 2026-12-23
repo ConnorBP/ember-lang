@@ -5,12 +5,16 @@
 //
 //   music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick] [--map] [--no-view]
 #include "module_loader.hpp"
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 
 #include "hb_control.hpp"
 #include "hb_engine.hpp"
 #include "hb_handler2.hpp"
 #include "hb_params.hpp"
 #include "hb_state.hpp"
+#include "safety.hpp"
 #include "seq.hpp"
 #include "pocket_audio.hpp"
 #include "tests/corpus.hpp"
@@ -37,7 +41,7 @@ using namespace hb;
 
 static int g_pass = 0, g_fail = 0, g_skip = 0;
 static std::string g_root = ".", g_out = ".";
-static bool g_quick = false, g_san = false, g_noView = false, g_map = false;
+static bool g_memoryOnly = false, g_quick = false, g_san = false, g_noView = false, g_map = false;
 static void pass(const std::string& n, const std::string& d = "") { ++g_pass; std::printf("PASS %s%s%s\n", n.c_str(), d.empty() ? "" : ": ", d.c_str()); std::fflush(stdout); }
 static void fail(const std::string& n, const std::string& w) { ++g_fail; std::printf("FAIL %s: %s\n", n.c_str(), w.c_str()); std::fflush(stdout); }
 static void skip(const std::string& n, const std::string& w) { ++g_skip; std::printf("SKIP %s: %s\n", n.c_str(), w.c_str()); std::fflush(stdout); }
@@ -937,6 +941,78 @@ static void testCpu(Ctx& c) {
     check(a.first && b.first && d.first && e.first && a.second < 15.0 && b.second < 15.0, "cpu: with no filter on, the console sound and the studio sound each cost under 15 percent of one core", std::to_string(a.second) + " / " + std::to_string(b.second) + " / " + std::to_string(d.second) + " percent, Eco " + std::to_string(e.second));
 }
 
+// ---- the host's own memory is not ours to judge. A music program grows by gigabytes when it loads a sample library; the engine's failsafe (abort when the
+// process grew by 2 GiB) must never end it. The host takes the failsafe's baseline inside the plugin (memoryProbe runs the check in the plugin's own copy of the
+// library), grows by 2.3 GiB of touched memory, and probes again while sound runs. A plugin that did not switch the failsafe off dies here with SIGABRT.
+// The control: this host's own copy of the same library code, at its default limit, does see the growth as a breach (a handler counts it instead of aborting).
+static size_t availableMemoryKb() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX m {}; m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) ? size_t(m.ullAvailPhys / 1024) : 0;
+#elif defined(__APPLE__)
+    unsigned long long total = 0; size_t len = sizeof total;
+    return sysctlbyname("hw.memsize", &total, &len, nullptr, 0) == 0 ? size_t(total / 1024 / 4 * 3) : 0;   // three quarters of the RAM (macOS does not tell what is free)
+#else
+    std::ifstream in("/proc/meminfo"); std::string k; size_t v = 0, kb = 0;
+    while (in >> k >> v) { if (k == "MemAvailable:") kb = v; in.ignore(1024, '\n'); }
+    return kb;
+#endif
+}
+static int g_hostHits = 0;
+static void hostBreach(size_t, size_t, size_t, size_t) { ++g_hostHits; }
+
+static void testHostMemory(Ctx& c) {
+    if (ember::safety::process_rss_kb() == 0) { skip("host memory: the host grows by more than 2 GiB", "the engine cannot measure this process's memory on this system, so its failsafe cannot fire"); return; }
+    const size_t growMb = 2816;
+    if (availableMemoryKb() < (growMb + 1000) * 1024) { skip("host memory: the host grows by more than 2 GiB", "less than " + std::to_string(growMb + 1000) + " MiB of memory free on this machine"); return; }
+    const int rate = 48000;
+    auto s = open(c.factory, c.cls.cid, rate, 4096, false, kRealtime, false, false);
+    if (!s) return;
+    const std::string text = pinned("preset_2");
+    setTune(*s, text);
+    if (!s->start(rate, 4096)) { fail("host memory: start", s->err); return; }
+    check(s->ctl->memoryProbe() == 1, "host memory: the plugin has switched the engine's memory failsafe off");
+    const Out before = run(*s, rate * 2, {512}, constTempo(130, rate));
+    // the control: this host's own copy of the failsafe, at its default limit and baselined now, sees the coming growth as a breach
+    ember::safety::set_memory_failsafe_handler(hostBreach);
+    ember::safety::set_memory_limit_kb(2ull * 1024 * 1024);
+    ember::safety::check_memory_limit();
+    const size_t rss0 = ember::safety::process_rss_kb();
+    std::vector<std::unique_ptr<char[]>> chunks;
+    size_t grownMb = 0;
+    static char* volatile keep;
+    try {
+        while (grownMb < growMb && (grownMb < 2300 || ember::safety::process_rss_kb() < rss0 + size_t(2250) * 1024)) {
+            const size_t n = size_t(128) << 20;
+            chunks.emplace_back(new char[n]);
+            char* q = chunks.back().get();
+            std::uint64_t x = 0x9E3779B97F4A7C15ull + grownMb;       // values that do not compress (macOS compresses pages that hold little)
+            std::uint64_t* w = reinterpret_cast<std::uint64_t*>(q);
+            for (size_t i = 0; i < n / 8; ++i) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; w[i] = x; }
+            keep = q;
+            grownMb += 128;
+        }
+    } catch (...) { skip("host memory: the host grows by more than 2 GiB", "the allocation was refused"); ember::safety::set_memory_failsafe_handler(nullptr); return; }
+    const size_t grownKb = ember::safety::process_rss_kb();
+    ember::safety::check_memory_limit();
+    if (grownKb < rss0 + size_t(2150) * 1024) skip("host memory: control, the same growth is past the engine's default limit", "this system did not count the memory as resident (rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before: it compresses or swaps pages), so the engine's failsafe could not fire here either");
+    else check(g_hostHits == 1, "host memory: control, the same growth is past the engine's default limit (it would have aborted)", "hits " + std::to_string(g_hostHits) + " rss " + std::to_string(grownKb / 1024) + " MiB, " + std::to_string(rss0 / 1024) + " MiB before");
+    ember::safety::disable_memory_failsafe();         // the host's own copy of the library: it is not under test
+    ember::safety::set_memory_failsafe_handler(nullptr);
+    // now the plugin: its own check, new instances, a new tune and sound, all while the host is 2.3 GiB larger
+    check(s->ctl->memoryProbe() == 1, "host memory: the plugin's own failsafe check, 2.3 GiB later, does not abort the host");
+    auto s2 = open(c.factory, c.cls.cid, rate, 4096, false, kRealtime, false, false);
+    if (s2) {
+        setTune(*s2, text);
+        s2->start(rate, 4096);
+        s2->ctl->generateTune(-1);
+        const Out after = run(*s, rate * 2, {512}, constTempo(130, rate));
+        const Out other = run(*s2, rate * 2, {512}, constTempo(130, rate));
+        check(before.peak[0] > 0.02 && after.peak[0] > 0.02 && other.peak[0] > 0.02 && after.finite && other.finite, "host memory: the sound is right, and a new instance with a new tune plays, in the larger host", "peaks " + std::to_string(before.peak[0]) + " " + std::to_string(after.peak[0]) + " " + std::to_string(other.peak[0]));
+    }
+    chunks.clear();
+}
+
 #include "music_host_view.inc"
 
 int main(int argc, char** argv) {
@@ -949,12 +1025,14 @@ int main(int argc, char** argv) {
         else if (a == "--san") g_san = true;
         else if (a == "--no-view") g_noView = true;
         else if (a == "--map") g_map = true;
+        else if (a == "--memory-only") g_memoryOnly = true;
         else if (a[0] != '-') path = a;
     }
     if (path.empty()) { std::fprintf(stderr, "usage: music_host <Hearthbox.vst3> --root REPO [--out DIR] [--quick] [--map] [--no-view]\n"); return 2; }
     Ctx c;
     testScan(c, path);
     if (!c.factory || !c.cls.cid[0]) { std::printf("music_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return 1; }
+    if (g_memoryOnly) { testHostMemory(c); c.factory->release(); c.factory = nullptr; c.mod.unload(); std::printf("music_host: %d passed, %d failed, %d skipped\n", g_pass, g_fail, g_skip); return g_fail ? 1 : 0; }
     testParams(c);
     testConsoleSound(c);
     testRender(c);
@@ -967,6 +1045,7 @@ int main(int argc, char** argv) {
     testHostile(c);
     testThreads(c);
     testView(c);
+    testHostMemory(c);
     if (!g_san) testCpu(c); else skip("cpu", "not measured under a sanitizer");
     c.factory->release(); c.factory = nullptr;
     c.mod.unload();
