@@ -253,8 +253,11 @@
   //   DEPTH_TEST, CULL_FACE must be off, and in WebGL2 no vertex array, sampler or pixel buffer object bound.
   EPD.create = function (canvas, opts) {
     opts = opts || {};
-    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false,
-                                            preserveDrawingBuffer: !!opts.preserve });
+    // WebGL2 first (plan_GPU_SHADERS 4.6): the pipeline below is GLSL ES 1.00 and runs in it unchanged, and the cart's @shader
+    // functions need it (web/console/shader.js). `opts.webgl2 === false` keeps the old WebGL1 context.
+    const ctxOpts = { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: !!opts.preserve };
+    const gl2 = opts.webgl2 === false ? null : canvas.getContext('webgl2', ctxOpts);
+    const gl = gl2 || canvas.getContext('webgl', ctxOpts);
     if (!gl) return null;
     const log = [];
     function sh(type, src) {
@@ -390,6 +393,11 @@
                renderer: d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
                highp: !!gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision, log: log };
     }
-    return { gl: gl, draw: draw, setPalette: setPalette, setLook: setLook, status: status, lut: lutBytes };
+    // The cart's shader picture (EPS.create(...).render): two textures, the colour index and the light in the red channel. While set,
+    // draw() reads them through st.tex instead of uploading st.fb and st.plane. setOverride(null, null) goes back to the uploads.
+    let ov = null;
+    function setOverride(idx, lvl) { ov = idx ? { idx: idx, lvl: lvl || null, glows: true } : null; }
+    function drawOv(st) { return draw(ov ? Object.assign({}, st, { tex: ov }) : st); }
+    return { gl: gl, gl2: !!gl2, draw: drawOv, setPalette: setPalette, setLook: setLook, setOverride: setOverride, status: status, lut: lutBytes };
   };
 })();

@@ -1,0 +1,81 @@
+const Y0: i64 = 0; const Y1: i64 = 144;
+global t: f32 = 0.0;
+global world: u8[131072];
+struct View { pos: vec3; front: vec3; right: vec3; up: vec3; zoom: f32; }
+struct Hit { id: i64; x: i64; y: i64; z: i64; far: f32; side: i64; u: f32; v: f32; }
+global eye: View;
+global me: vec3;
+global art: u8[1024];
+fn v3(x: f32, y: f32, z: f32) -> vec3 { return vec3 { x: x, y: y, z: z }; }
+fn v3add(a: vec3, b: vec3) -> vec3 { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
+fn v3mul(a: vec3, k: f32) -> vec3 { return v3(a.x * k, a.y * k, a.z * k); }
+fn view(pos: vec3, turn: f32, tilt: f32, wide: f32) -> View {
+    let s: f32 = sin(turn); let c: f32 = cos(turn); let p: f32 = sin(tilt); let q: f32 = cos(tilt);
+    let f: vec3 = v3(s * q, p, c * q); let r: vec3 = v3(c, 0.0, 0.0 - s); let u: vec3 = v3(0.0 - s * p, q, 0.0 - c * p);
+    return View { pos: pos, front: f, right: r, up: u, zoom: tan(wide * 0.00872665) / 80.0 };
+}
+fn ray(e: View, x: f32, y: f32) -> vec3 {
+    let f: vec3 = e.front; let r: vec3 = e.right; let u: vec3 = e.up;
+    let d: vec3 = v3add(f, v3add(v3mul(r, (x + 0.5 - 80.0) * e.zoom), v3mul(u, (72.0 - y - 0.5) * e.zoom)));
+    return v3mul(d, 1.0 / sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
+}
+fn grid3(w: u8[], x: i64, y: i64, z: i64) -> i64 { if (x < 0 || y < 0 || z < 0 || x > 63 || y > 31 || z > 63) { return 0; } return w[(z * 32 + y) * 64 + x] as i64; }
+fn walk(w: u8[], p: vec3, d: vec3, reach: f32) -> Hit {
+    let mut x: i64 = floor(p.x) as i64; let mut y: i64 = floor(p.y) as i64; let mut z: i64 = floor(p.z) as i64;
+    let ix: f32 = 1.0 / max_f32(abs(d.x), 0.000001); let iy: f32 = 1.0 / max_f32(abs(d.y), 0.000001); let iz: f32 = 1.0 / max_f32(abs(d.z), 0.000001);
+    let mut tx: f32 = ((d.x >= 0.0) ? (1.0 - fract(p.x)) : fract(p.x)) * ix;
+    let mut ty: f32 = ((d.y >= 0.0) ? (1.0 - fract(p.y)) : fract(p.y)) * iy;
+    let mut tz: f32 = ((d.z >= 0.0) ? (1.0 - fract(p.z)) : fract(p.z)) * iz;
+    let mut far: f32 = 0.0; let mut side: i64 = 0; let mut id: i64 = 0;
+    for (let mut i: i64 = 0; i < 96; i += 1) {
+        if (tx < ty && tx < tz) { far = tx; tx += ix; x += (d.x >= 0.0) ? 1 : -1; side = 1; }
+        else if (ty < tz) { far = ty; ty += iy; y += (d.y >= 0.0) ? 1 : -1; side = (d.y >= 0.0) ? 3 : 0; }
+        else { far = tz; tz += iz; z += (d.z >= 0.0) ? 1 : -1; side = 2; }
+        if (far > reach) { break; }
+        id = grid3(w, x, y, z);
+        if (id != 0) { break; }
+    }
+    if (far > reach) { id = 0; }
+    let hx: f32 = p.x + d.x * far - x as f32; let hy: f32 = p.y + d.y * far - y as f32; let hz: f32 = p.z + d.z * far - z as f32;
+    let u: f32 = clamp_f32((side == 1) ? hz : hx, 0.0, 0.999);
+    let v: f32 = clamp_f32((side == 1 || side == 2) ? 0.999 - hy : hz, 0.0, 0.999);
+    return Hit { id: id, x: x, y: y, z: z, far: far, side: side, u: u, v: v };
+}
+fn sget(id: i64, x: i64, y: i64) -> i64 { return art[(id & 15) * 64 + (y & 7) * 8 + (x & 7)] as i64; }
+
+fn px(x: f32, y: f32) -> i64 {
+    let e0: View = eye;
+    let d: vec3 = ray(e0, x, y);                            // where this pixel looks
+    let e: View = eye; let from: vec3 = e.pos;
+    let h: Hit = walk(world[..], from, d, 32.0);                     // the first block on the way
+    let edge: f32 = dither(x, y);
+    if (h.id == 0) { return (d.y > 0.15 + edge * 0.1) ? 6 : 7; }  // the sky, lighter near the ground
+    if (h.far > 24.0 + edge * 8.0) { return 7; }                // far blocks fade into it
+    let c: i64 = sget(h.id, (h.u * 8.0) as i64, (h.v * 8.0) as i64);
+    return lit(c, 100 - h.side * 14 - (h.far * 1.2) as i64);
+}
+global warm: i64 = 0;
+fn gen() {}
+@entry
+fn boot() -> i64 { world_gen(); return 1; }
+fn update() { }
+fn world_gen() {
+    let w: u8[] = world[..];
+    for (let mut x: i64 = 0; x < 64; x += 1) { for (let mut z: i64 = 0; z < 64; z += 1) {
+        let hill: i64 = 9 + ((sin(x as f32 * 0.23) + cos(z as f32 * 0.31) + sin((x + z) as f32 * 0.13)) * 3.4) as i64;
+        for (let mut y: i64 = 0; y < 32; y += 1) {
+            if (y < hill) { w[(z * 32 + y) * 64 + x] = ((y == hill - 1) ? 1 : 2) as u8; }
+            else if (y < 7) { w[(z * 32 + y) * 64 + x] = 3 as u8; }
+        }
+    } }
+    for (let mut i: i64 = 0; i < 64; i += 1) {
+        let r: i64 = i / 8;
+        art[64 + i] = (((i * 7) % 11 == 0) ? 12 : 11) as u8;
+        art[128 + i] = ((r % 4 == 3) ? 3 : (((i * 5) % 13 == 0) ? 5 : 4)) as u8;
+        art[192 + i] = (((i + r * 3) % 13 < 2) ? 6 : 15) as u8;
+    }
+    let m: vec3 = v3(23.0, 16.5, 9.0); let tilt: f32 = -0.32f;
+    eye = view(m, 0.75, tilt, 70.0);
+}
+fn draw() { cls(1); }
+fn after() { color(7); pset(80, 72, 7); pset(79, 72, 7); pset(81, 72, 7); pset(80, 71, 7); pset(80, 73, 7); }

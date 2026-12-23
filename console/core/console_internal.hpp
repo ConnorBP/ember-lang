@@ -158,6 +158,10 @@ void device_music_tick();
 void device_music_hot_swap(const char* src, size_t len);
 // The interpreter context natives charge their pixel work to; set only while an interpreter call runs.
 void device_set_active_ctx(context_t* ctx);
+// Charges `units` to the running call's budget (saturating at 0), for natives outside console_device.cpp (shade).
+void device_charge(int64_t units);
+// Writes a line of text (the console's 3x5 font, on a dark strip) straight into a finished picture: index and light buffers of the screen's size.
+void device_label(uint8_t* idx, uint8_t* lvl, const char* text, int x, int y);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
