@@ -356,7 +356,7 @@ fn hub_c_toast(m: i64) {
     if (m == 21) { ui_text_band("HIT ITS BACK", 5, AMBER); }
     else if (m == 22) { ui_text_band("LANTERN DARK", 5, AMBER); }
     else if (m == 23) { ui_text_band("IT CRUMBLES", 5, GLOW); }
-    else if (m == 24) { ui_text_band("LEAVE THE MARKS", 5, AMBER); }
+    else if (m == 24) { ui_text_band("LEAVE MARKS", 5, AMBER); }
 }
 
 fn hub_c_note(m: i64) {

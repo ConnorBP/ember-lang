@@ -4066,7 +4066,7 @@ fn hub_c_toast(m: i64) {
     if (m == 21) { ui_text_band("HIT ITS BACK", 5, AMBER); }
     else if (m == 22) { ui_text_band("LANTERN DARK", 5, AMBER); }
     else if (m == 23) { ui_text_band("IT CRUMBLES", 5, GLOW); }
-    else if (m == 24) { ui_text_band("LEAVE THE MARKS", 5, AMBER); }
+    else if (m == 24) { ui_text_band("LEAVE MARKS", 5, AMBER); }
 }
 
 fn hub_c_note(m: i64) {
@@ -4549,8 +4549,8 @@ fn hub_d_toast(m: i64) {
     else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
     else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
     else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
-    else if (m == 38) { ui_text_band("A CRACK. IT STAYS", 5, GLOW); }
-    else if (m == 39) { ui_text_band("TWO CRACKS. IT STAYS", 5, GLOW); }
+    else if (m == 38) { ui_text_band("A CRACK STAYS", 5, GLOW); }
+    else if (m == 39) { ui_text_band("2 CRACKS STAY", 5, GLOW); }
     else if (m == 34) { ui_text_band("HOVER IN A LAMP", 5, GLOW); }
     else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
     else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }

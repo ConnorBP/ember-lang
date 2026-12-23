@@ -216,8 +216,8 @@ fn hub_d_toast(m: i64) {
     else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
     else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
     else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
-    else if (m == 38) { ui_text_band("A CRACK. IT STAYS", 5, GLOW); }
-    else if (m == 39) { ui_text_band("TWO CRACKS. IT STAYS", 5, GLOW); }
+    else if (m == 38) { ui_text_band("A CRACK STAYS", 5, GLOW); }
+    else if (m == 39) { ui_text_band("2 CRACKS STAY", 5, GLOW); }
     else if (m == 34) { ui_text_band("HOVER IN A LAMP", 5, GLOW); }
     else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
     else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
