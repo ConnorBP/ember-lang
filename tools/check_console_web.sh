@@ -421,6 +421,26 @@ wave2_mod_wasm2js() {
   check_module ember_console_js "tools/build_console_web.sh --fallback" createEmberConsoleJS wasm2js
 }
 
+# The checks a deploy needs (tools/build_pages_site.sh sets CONSOLE_WEB_DEPLOY_CHECK): the static gates above, both modules (stamp, stale embed,
+# the ABI test against the goldens), the cart bundles and the quick tests of the page, the installable site, the Market and the scoreboards.
+# Left out: the games played to their endings, the music kit, the editor's long tests and the fuzz. ci.yml runs all of them for every push and
+# pull request, and together they take longer than Cloudflare gives a build (a build of 2026-12-23 ran into its 20 minutes).
+deploy_quick_tests() {
+  local sub_rc=0 t module
+  for t in pwa_site_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test docs_ui_test; do
+    [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
+    module=""; case "$t" in cart_market_test|leaderboard_test) module="$ROOT/web/console/ember_console.js" ;; esac
+    if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"
+    else tail -30 "$LOGDIR/deploy_$t.log"; echo "::error::$t failed"; sub_rc=1; fi
+  done
+  return "$sub_rc"
+}
+if [ -n "${CONSOLE_WEB_DEPLOY_CHECK:-}" ]; then
+  run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_cart_bundle_and_files deploy_quick_tests
+  echo "== deploy check only: the playthroughs, the long editor tests and the fuzz run in ci.yml"
+  exit "$rc"
+fi
+
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
 run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
