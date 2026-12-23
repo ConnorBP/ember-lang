@@ -46,6 +46,7 @@ Put `@cart.*` comment headers at the top of `cart.ember` (read by the catalog an
 // @cart.version: 1.1.0
 // @cart.version_code: 110
 // @cart.min_runtime_version: 10000
+// @cart.shell: plus
 
 @entry
 fn boot() -> i64 {
@@ -68,6 +69,7 @@ fn tick() {
 - `version`: semantic version `MAJOR.MINOR.PATCH` (each component `0..99`).
 - `version_code`: strictly increasing positive integer (conventionally `MAJOR * 100 + MINOR * 10 + PATCH` for `<= 9.9.9`, e.g. `1.1.0 -> 110`). The Market rejects downgrades or duplicate `version_code` values (`HTTP 409`) and the client blocks older versions during verification.
 - `min_runtime_version`: minimum console runtime code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `1.2.0` is `10200`).
+- `shell` (optional): `plus` asks for the Ember Pocket Plus (EP-16+) shell on the web page, with two analog sticks, X Y, L1 L2 R1 R2 and L3 R3 on screen; `pocket` asks for the classic one. Only the first 32 lines are read and any other value is ignored. The player has the last word: `?console=plus` or `?console=pocket` in the page address and the **Console shell** choice in the Screen popover (Auto, Pocket, Plus) both win over the header; with Auto a Market entry's `shell` comes before the cart's own header, and a cart with neither gets Pocket. The header changes only the on-screen controls, so keep every action reachable with the classic buttons and read `pad_caps()` for what the player really has.
 - **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Bootloader `MKT` tab, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the footer flashes `NEW RT!` and the banner prompts the player to update the runtime.
 - **Sandbox isolation:** All `market_*` natives only operate in Bootloader mode. Inside a normal game cart, `market_available()`, `market_count()`, `market_refresh()`, and `market_install()` return `0` and cannot trigger network or storage actions.
 
