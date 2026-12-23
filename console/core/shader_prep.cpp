@@ -170,7 +170,7 @@ struct Prep {
     std::unordered_set<std::string> user_names;   // functions and structs the cart itself defines
     bool vec_on = false;
 
-    void err(const Loc& l, const std::string& m) { errs.push_back({l.line, l.col, m}); }
+    void refuse(const Loc& l, const std::string& m) { errs.push_back({l.line, l.col, m}); }
 
     void reindex() {
         globals.clear(); structs.clear(); funcs.clear();
@@ -324,13 +324,13 @@ struct Prep {
     ExprPtr grid_read(IndexExpr& ix) {
         const GlobalDecl* g = grid_of(*ix.base);
         if (!g || g->grid.empty()) {
-            err(ix.loc, "an index with commas is for an array marked with `@grid(w, h)`; this one is not");
+            refuse(ix.loc, "an index with commas is for an array marked with `@grid(w, h)`; this one is not");
             return nullptr;
         }
         if (ix.more.size() + 1 != g->grid.size()) {
             std::string sides;
             for (size_t i = 0; i < g->grid.size(); ++i) sides += (i ? ", " : "") + std::to_string(g->grid[i]);
-            err(ix.loc, "`" + g->name + "` is marked @grid(" + sides + "): it has " + std::to_string(g->grid.size()) + " side" +
+            refuse(ix.loc, "`" + g->name + "` is marked @grid(" + sides + "): it has " + std::to_string(g->grid.size()) + " side" +
                             (g->grid.size() == 1 ? "" : "s") + ", but this index has " + std::to_string(ix.more.size() + 1));
             return nullptr;
         }
@@ -362,7 +362,7 @@ struct Prep {
                         std::vector<ExprPtr> again;
                         for (auto& a : c->args) {
                             auto cl = clone_simple(*a);
-                            if (!cl) { err(as->loc, "`" + nm + "[...] " + "+=` repeats the position: write `" + nm + "[x, y] = " + nm + "[x, y] + 1` with simple names"); return; }
+                            if (!cl) { refuse(as->loc, "`" + nm + "[...] " + "+=` repeats the position: write `" + nm + "[x, y] = " + nm + "[x, y] + 1` with simple names"); return; }
                             again.push_back(std::move(cl));
                         }
                         auto rd = call(c->name, std::move(again), c->loc);
@@ -383,7 +383,7 @@ struct Prep {
                 const std::string h = vec_helper(*as->compound, lt, rt);
                 if (!h.empty()) {
                     auto cl = clone_simple(*as->target);
-                    if (!cl) { err(as->loc, "write `a = a + b` for this vector assignment: the left side is too complicated for `+=`"); return; }
+                    if (!cl) { refuse(as->loc, "write `a = a + b` for this vector assignment: the left side is too complicated for `+=`"); return; }
                     as->value = make_vec_call(h, std::move(cl), std::move(as->value), as->loc);
                     as->compound.reset();
                 }
@@ -396,7 +396,7 @@ struct Prep {
             const std::string h = vec_helper(b->op, lt, rt);
             if (!h.empty()) { slot = make_vec_call(h, std::move(b->lhs), std::move(b->rhs), b->loc); return; }
             if ((dim(lt) || dim(rt)) && b->op != BinExpr::Op::LAnd && b->op != BinExpr::Op::LOr)
-                err(b->loc, "this operator is not defined for " + lt + " and " + rt + (dim(lt) ? "" : "") + ": + - * / work on vectors, and * / with a number");
+                refuse(b->loc, "this operator is not defined for " + lt + " and " + rt + (dim(lt) ? "" : "") + ": + - * / work on vectors, and * / with a number");
             return;
         }
         if (auto* u = dynamic_cast<UnaryExpr*>(&e)) {
@@ -587,13 +587,13 @@ struct Prep {
                 if (funcs.count(nn)) continue;
                 // the pristine copy comes from a second parse of the cart's own text
                 LexResult lr = tokenize(src, "<cart>");
-                if (!lr.ok) { err({1, 1}, "internal: the cart did not lex a second time"); return false; }
+                if (!lr.ok) { refuse({1, 1}, "internal: the cart did not lex a second time"); return false; }
                 ParseResult pr = parse(std::move(lr.toks));
-                if (!pr.ok) { err({1, 1}, "internal: the cart did not parse a second time"); return false; }
+                if (!pr.ok) { refuse({1, 1}, "internal: the cart did not parse a second time"); return false; }
                 FuncDecl* src_fn = nullptr;
                 for (FuncDecl& f : pr.program.funcs) if (f.name == n.fn) src_fn = &f;
                 if (!src_fn) {
-                    err(funcs[n.fn]->loc, "`" + n.fn + "` takes a grid and another array: a function can take one grid argument for now");
+                    refuse(funcs[n.fn]->loc, "`" + n.fn + "` takes a grid and another array: a function can take one grid argument for now");
                     return false;
                 }
                 FuncDecl copy = std::move(*src_fn);
@@ -640,7 +640,7 @@ struct Prep {
                 });
             }
         }
-        err({1, 1}, "a grid is passed through more than 64 functions");
+        refuse({1, 1}, "a grid is passed through more than 64 functions");
         return false;
     }
 };

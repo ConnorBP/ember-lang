@@ -44,9 +44,8 @@ const char kPrelude[] =
     "}\n";
 
 std::string fmt_float(double v) {
-    char b[64];
-    std::snprintf(b, sizeof b, "%.9g", double(float(v)));
-    std::string s = b;
+    std::string s(64, '\0');
+    s.resize(size_t(std::snprintf(&s[0], s.size(), "%.9g", double(float(v)))));   // at most 16 characters
     if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find("inf") == std::string::npos &&
         s.find("nan") == std::string::npos)
         s += ".0";
@@ -192,10 +191,10 @@ private:
         } else if (loop_lines_.size() == 1) {
             m += " The loop in line " + std::to_string(loop_lines_[0]) + " is most of it: lower it";
         }
-        err(loop_lines_.empty() ? root_->loc : Loc{loop_lines_[0], 1}, m);
+        refuse(loop_lines_.empty() ? root_->loc : Loc{loop_lines_[0], 1}, m);
     }
 
-    void err(const Loc& l, const std::string& m) { out_.errs.push_back({l.line, l.col, m}); }
+    void refuse(const Loc& l, const std::string& m) { out_.errs.push_back({l.line, l.col, m}); }
 
     const FuncDecl* find_slot(int slot) const {
         for (const FuncDecl& f : prog_.funcs)
