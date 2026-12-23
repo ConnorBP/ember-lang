@@ -81,9 +81,26 @@
       const H = gpuPic(repl(src, 'global g_hud: i64 = 0;', 'global g_hud: i64 = 1;'), 3);
       const ng = count(G, 15), nc = count(C, 15), fg = count(G, 14), fc = count(C, 14), fn = count(N, 14);
       say('VOX_SPRITES_WEB near gpu ' + ng + ' cpu ' + nc + '; far gpu ' + fg + ' cpu ' + fc + ' without deep ' + fn);
-      ok(ng > 100 && Math.abs(ng - nc) * 50 <= nc, 'the near sprite shows in front of the hill, GPU like CPU');
+      ok(ng > 100 && ng === nc, 'the near sprite shows in front of the hill, GPU like CPU');
       ok(fg > 20 && Math.abs(fg - fc) * 25 <= fc + 25, 'the far sprite shows only beside the hill, GPU like CPU');
       ok(fn > fg + fg / 4, 'control: without deep() the far sprite also shows over the hill (' + fn + ' against ' + fg + ')');
+      // each sprite alone against vox_draw (the CPU "land" with g_cpu 1), the order of drawing, and the sprite behind the wall at the corner
+      const one = (n, how) => { const t = repl(src, 'global g_only: i64 = 0;', 'global g_only: i64 = ' + n + ';'); return how === 'gpu' ? gpuPic(t, 3) : (how === 'cpu' ? cpuPic(t, 3) : cpuPic(repl(t, 'global g_cpu: i64 = 0;', 'global g_cpu: i64 = 1;'), 3)); };
+      const cols = [0, 15, 14, 13];
+      for (let n = 1; n <= 3; n++) {
+        const g = count(one(n, 'gpu'), cols[n]), c = count(one(n, 'cpu'), cols[n]), v = count(one(n, 'vox'), cols[n]);
+        say('VOX_SPRITE_ALONE_WEB ' + n + ' (colour ' + cols[n] + '): gpu ' + g + ' cpu ' + c + ' vox_draw ' + v);
+        if (n === 1) ok(g === v && c === v && v > 100, 'the near sprite alone is whole, as vox_draw draws it');
+        else ok(v > 20 && Math.abs(g - v) * 100 <= v * 8 + 100 && Math.abs(c - v) * 100 <= v * 8 + 100, 'sprite ' + n + ' is hidden as vox_draw hides it');
+        if (n === 1) {
+          const R = gpuPic(repl(src, 'global g_rev: i64 = 0;', 'global g_rev: i64 = 1;'), 3);
+          ok(count(G, 15) === v && count(R, 15) === v, 'with every sprite drawn, in either order, the near one is whole (' + count(G, 15) + ', ' + count(R, 15) + ' of ' + v + ')');
+        }
+        if (n === 3) {
+          const D = count(gpuPic(repl(repl(src, 'global g_only: i64 = 0;', 'global g_only: i64 = 3;'), 'return deep(vox_paint(h), 100, vox_depth(h));', 'return deep(vox_paint(h), 100, h.far);'), 3), 13);
+          ok(D > v + v / 3, 'control: ray distance as depth shows the corner sprite through the wall (' + D + ' against ' + v + ')');
+        }
+      }
       let not4 = 0; for (let i = 0; i < H.length; i++) if (H[i] !== 4) not4++;
       ok(not4 === 0, 'a rectangle drawn after the sprites covers them (' + not4 + ' pixels not colour 4)');
     }
