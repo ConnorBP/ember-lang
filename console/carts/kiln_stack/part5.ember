@@ -277,50 +277,41 @@ fn draw_title_overlay() {
     spr(SPR_TILE_BASE + 2, WELL_X + 3 * CELL_PX, WELL_Y + (demo_row + 2) * CELL_PX, 0);
     spr(SPR_TILE_BASE + 2, WELL_X + 2 * CELL_PX, WELL_Y + (demo_row + 1) * CELL_PX, 0);
 
-    // Floating falling showcase piece bobbing gently above title
-    let bob: i64 = (sin(g_sh_time * 1.8) * 3.0) as i64;
-    let demo_p: i64 = (g_title_tick / 120) % 7;
-    draw_piece_preview(demo_p, WELL_X + WELL_W / 2, WELL_Y + 26 + bob, false);
+    // The hand-lettered logo (title_logo.ember): KILN STACK, its fire and heat line move
+    light(-1);
+    color(C_SOOT);
+    rect(0, WELL_Y, SCREEN_W, 58);
+    light(100);
+    title_logo_draw(12, 13, g_title_tick);
 
-    // Title card banner
+    // Starting level selector and the best score, in one box under the logo
     light(100);
     color(C_SOOT);
-    rect(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
+    rect(30, 72, 100, 19);
     color(C_EMBER);
-    rectb(WELL_X - 4, WELL_Y + 38, WELL_W + 8, 42);
-
-    textscale(2);
-    let w1: i64 = textw("KILN");
-    draw_text_shadow("KILN", (SCREEN_W - w1) / 2, WELL_Y + 42, C_EMBER);
-    textscale(1);
-    let w2: i64 = textw("STACK");
-    draw_text_shadow("STACK", (SCREEN_W - w2) / 2, WELL_Y + 56, C_PORCEL);
-
-    // Starting level selector
+    rectb(30, 72, 100, 19);
     color(C_BISQUE);
-    cursor(WELL_X + 4, WELL_Y + 67);
+    cursor(WELL_X + 4, 75);
     let _l1: i64 = text("< LVL ");
     color(C_WHITEH);
     let _l2: i64 = num(g_start_level);
     color(C_BISQUE);
     let _l3: i64 = text(" >");
+    color(C_LOAM);
+    cursor(WELL_X + 4, 83);
+    let _b1: i64 = text("BEST ");
+    color(C_PORCEL);
+    let _b2: i64 = num(g_best_score);
 
     // Blinking Start prompt on subtle dark pill
     if ((g_title_tick % 40) < 26) {
         let wp: i64 = textw("PRESS START");
         let px_p: i64 = (SCREEN_W - wp) / 2;
         color(C_SOOT);
-        rect(px_p - 3, WELL_Y + 86, wp + 6, 9);
-        draw_text_shadow("PRESS START", px_p, WELL_Y + 88, C_WHITEH);
+        rect(px_p - 3, 93, wp + 6, 9);
+        draw_text_shadow("PRESS START", px_p, 95, C_WHITEH);
     }
-    draw_board_hint(WELL_Y + 99);
-
-    // Subtle best readout in left panel already visible; add mini glaze swatch strip in right panel!
-    let mut s: i64 = 0;
-    while (s < 7) {
-        spr(SPR_MINI_BASE + s, RIGHT_PX + 2 + s * 5, WELL_Y + 114, 0);
-        s += 1;
-    }
+    draw_board_hint(105);
 }
 
 fn draw_pause_overlay() {
@@ -390,7 +381,7 @@ fn draw_frame() {
 
     draw_header_bar();
     draw_well_frame();
-    draw_side_panels();
+    if (g_scene != (Kiln::Scene::Title as i64)) { draw_side_panels(); }
     draw_hearth_footer();
 
     if (g_scene == (Kiln::Scene::Title as i64)) {
@@ -415,6 +406,7 @@ fn load_assets() {
     load_palette();
     load_sprites_tiles();
     load_sprites_fx();
+    title_logo_load();
 }
 
 @entry

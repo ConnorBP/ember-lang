@@ -421,6 +421,7 @@ fn draw_header_bar() {
     spr(fl_id, WELL_X - 8, 2, 0);
     spr(fl_id, WELL_X + WELL_W + 2, 2, 1);
 
+    if (g_scene == (Kiln::Scene::Title as i64)) { return; }   // the title shows the logo instead of the words
     color(C_PORCEL);
     let tw: i64 = textw("KILN STACK");
     draw_text_shadow("KILN STACK", (SCREEN_W - tw) / 2, 3, g_level_flash > 0 && ((frame() & 4) == 0) ? C_EMBER : C_PORCEL);
