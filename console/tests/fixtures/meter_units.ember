@@ -1,0 +1,12 @@
+// The units of a tick that indexes a 4 KB global array 256 times (GA-PERF-07):
+// an index is charged for the access, not for the array, so a tick is about
+// 6,700 units (139,000 when every index was charged the 512 units of the array),
+// and the interpreter and the native JIT count the same.
+global big: u8[4096];
+global sum: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let v = big[..];
+    let mut i: i64 = 0;
+    while (i < 256) { sum = sum + (big[i] as i64) + (v[i] as i64); i = i + 1; }
+}

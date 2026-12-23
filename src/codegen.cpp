@@ -749,6 +749,7 @@ struct CG {
     // copy (foreach_elem_cost).
     int64_t expr_cost(const Expr& e);
     int64_t expr_cost_node(const Expr& e);
+    int64_t base_cost(const Expr& b);   // GA-PERF-07, see CG::base_cost
     int64_t foreach_elem_cost(const ForEachStmt& fe);
 
     // v0.4/M4 combined call-depth guard (docs/spec/SAFETY_AND_SANDBOX.md §4). Emitted
@@ -4430,10 +4431,14 @@ void CG::eval(const Expr& ex) {
             } else {
                 // neg rax: REX.W F7 /3 -> 48 F7 D8
                 e.byte(0x48); e.byte(0xF7); e.byte(0xD8);
+                // the 64-bit result must be cut back to the operand's type
+                // (-5 as u8 is 251, -(-128) as i8 is -128)
+                normalize_rax(u->operand->ty);
             }
         } else { // BitNot
             // not rax: REX.W F7 /2 -> 48 F7 D0
             e.byte(0x48); e.byte(0xF7); e.byte(0xD0);
+            normalize_rax(u->operand->ty);   // ~(63 as u8) is 192, not 0xFF..C0
         }
         return;
     }
@@ -6224,11 +6229,29 @@ int64_t CG::block_cost(const Block& b) {
 // fixed-array typed node is charged its copy size (1 unit per 8 bytes): the
 // tree-walker copies such values in full too (materialize_into /
 // copy_bytes), so a loop moving 120 KB per iteration is not charged a couple
-// of units.
+// of units. The one exception (GA-PERF-07) is the base of an index, a field
+// access or a view when it is a place: it is addressed, not copied (see
+// CG::base_cost).
 int64_t CG::expr_cost(const Expr& ex) {
     int64_t n = expr_cost_node(ex);
     if (is_aggregate_ty(ex.ty)) n = cost_add(n, aggregate_copy_cost(ex.ty, ctx.structs));
     return n;
+}
+// GA-PERF-07: the base of an index, a field access or a view is only
+// addressed, not copied, when it is a place (a chain of Ident, DerefExpr,
+// FieldExpr and IndexExpr), so it is charged for its own nodes alone. A base
+// that is a call, a ternary, a literal or a cast is materialised into a temp
+// and is still charged as a copy. An Ident that names a lambda capture is
+// copied out of the environment at each use: also a copy. Mirror of
+// ThinLowerer::base_cost (thin_lower.cpp); keep the two identical.
+int64_t CG::base_cost(const Expr& b) {
+    bool place = false;
+    if (auto* id = dynamic_cast<const Ident*>(&b))
+        place = !(compiling_lambda && lambda_captures.count(id->name));
+    else
+        place = dynamic_cast<const DerefExpr*>(&b) || dynamic_cast<const FieldExpr*>(&b) ||
+                dynamic_cast<const IndexExpr*>(&b);
+    return place ? expr_cost_node(b) : expr_cost(b);
 }
 int64_t CG::foreach_elem_cost(const ForEachStmt& fe) {
     if (fe.array_elem_ty) return 1;
@@ -6268,11 +6291,11 @@ int64_t CG::expr_cost_node(const Expr& ex) {
         return n;
     }
     if (auto* ix = dynamic_cast<const IndexExpr*>(&ex))
-        return cost_add(cost_add(1, expr_cost(*ix->base)), expr_cost(*ix->index));
+        return cost_add(cost_add(1, base_cost(*ix->base)), expr_cost(*ix->index));
     if (auto* fx = dynamic_cast<const FieldExpr*>(&ex))
-        return cost_add(1, expr_cost(*fx->base));
+        return cost_add(1, base_cost(*fx->base));
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex))
-        return cost_add(cost_add(cost_add(1, expr_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
+        return cost_add(cost_add(cost_add(1, base_cost(*v->base)), v->lo ? expr_cost(*v->lo) : 0), v->hi ? expr_cost(*v->hi) : 0);
     if (auto* sl = dynamic_cast<const StructLit*>(&ex)) {
         int64_t n = 1;
         for (auto& kv : sl->fields) n = cost_add(n, expr_cost(*kv.second));
