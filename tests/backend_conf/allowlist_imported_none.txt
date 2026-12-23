@@ -68,7 +68,7 @@ valid_defer_on_throw_depth.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_loop.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_nested.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_same_fn.ember	refused:CatchCleanup,Throw,TryCatch
-valid_enum_guard_try.ember	refused:Throw,TryCatch,range
+valid_enum_guard_try.ember	refused:Throw,TryCatch
 valid_fix2_hosts_flags_ffi.ember	frontend
 valid_fix2_hosts_flags_gc_env.ember	frontend
 valid_fix2_lower_else_if_chain.ember	refused:CatchCleanup,Throw,TryCatch
@@ -79,7 +79,6 @@ valid_fix2_sema_global_struct_omit_slice.ember	compiled:globals-hold-addresses (
 valid_fix2_sema_lambda_global_slice_arg.ember	refused:lambda
 valid_fix3_passes_guard_copied_handle.ember	refused:lambda
 valid_fix3_x86_empty_struct_arg.ember	refused:aggregate_param,range
-valid_fix_arm64_bool_field.ember	refused:range
 valid_fix_arm64_param_vreg_alias.ember	refused:lambda
 valid_fix_arm64_struct_arg_odd_tail.ember	refused:lambda
 valid_fix_ci_x86ir_call_target_guard.ember	refused:CallIndirect,CallTargetGuard
@@ -102,7 +101,6 @@ valid_fix_interp_string_find_linear.ember	frontend
 valid_fix_interp_string_from_u64.ember	refused:native:string_char_at,native:string_from_u64,native:string_length
 valid_fix_lower_catch_shadow.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fix_lower_loop_cost_control.ember	refused:CatchCleanup,TryCatch
-valid_fix_lower_match_capture.ember	refused:range
 valid_fix_passes_obf_split_address.ember	refused:lambda
 valid_fix_passes_try_catch_cfg.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fix_sema_bare_fn_scalar.ember	refused:CallIndirect,CallTargetGuard
@@ -118,8 +116,6 @@ valid_fix_sema_string_neq.ember	refused:native:string_from_i64,native:string_fro
 valid_fix_ssa_sibling_gc_struct_locals.ember	native-skip:gc-heap
 valid_fix_x86ir_tail_gc.ember	frontend
 valid_fix_x86ir_try_regalloc.ember	refused:CatchCleanup,Throw,TryCatch
-valid_fix_x86tw_binding_scopes.ember	refused:range
-valid_fix_x86tw_frame_layout.ember	refused:range
 valid_fix_x86tw_handle_calls.ember	refused:CallIndirect,CallTargetGuard,lambda
 valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,lambda
 valid_fix_x86tw_try_nested_constructs.ember	refused:CatchCleanup,Throw,TryCatch
@@ -181,7 +177,6 @@ valid_map_lifecycle.ember	refused:native:map_clear,native:map_contains,native:ma
 valid_map_remove_missing.ember	refused:native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set
 valid_map_zero_elements.ember	refused:native:map_contains,native:map_get,native:map_length,native:map_new
 valid_mat4_mul_realloc.ember	frontend
-valid_match_guards.ember	refused:range
 valid_math_addons.ember	refused:native:acos_f64,native:asin_f64,native:fmod,native:hypot_f64,native:pow
 valid_math_div_debug_same_rt.ember	refused:CatchCleanup,TryCatch
 valid_math_div_semantics_rt.ember	refused:CatchCleanup,TryCatch
@@ -203,7 +198,7 @@ valid_math_ovf_unsigned_debug_lit.ember	refused:CatchCleanup,TryCatch
 valid_math_ovf_unsigned_debug_rt.ember	refused:CatchCleanup,TryCatch
 valid_math_pow_f64.ember	refused:native:pow_f64
 valid_nested_try_catch.ember	refused:Throw,TryCatch
-valid_ns_enum_qualified.ember	refused:Throw,TryCatch,range
+valid_ns_enum_qualified.ember	refused:Throw,TryCatch
 valid_ns_globals_lambda_bare.ember	refused:lambda
 valid_ns_struct_gc_qualified.ember	native-skip:gc-heap
 valid_ns_struct_qualified.ember	refused:CallIndirect,CallTargetGuard,lambda
@@ -222,7 +217,6 @@ valid_string_find_missing.ember	refused:native:string_find,native:string_from_sl
 valid_string_find_positions.ember	refused:native:string_find,native:string_from_slice
 valid_string_substr_negative_len_to_end.ember	refused:native:string_from_slice,native:string_length,native:string_substr
 valid_string_substr_start_beyond_length.ember	refused:native:string_from_slice,native:string_length,native:string_substr
-valid_struct_destructure.ember	refused:range
 valid_structs_slices.ember	refused:aggregate_param
 valid_threads.ember	frontend
 valid_throw_in_catch.ember	refused:Throw,TryCatch

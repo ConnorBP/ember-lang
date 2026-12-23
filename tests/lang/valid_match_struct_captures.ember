@@ -1,0 +1,67 @@
+// Struct-pattern captures of every scalar kind, with and without a guard.
+// Each capture must read back exactly, on every backend (the WebAssembly
+// emitter used to refuse the cart: a scalar capture was moved with CopyBytes).
+// expect: 42
+struct In { a: i16; b: u8; }
+struct S { f: bool; u: u8; h: i16; w: i32; l: i64; s: f32; d: f64; sl: u8[]; n: In; }
+global gbytes: u8[4] = [10, 20, 30, 40];
+fn spray() -> i64 {
+    let a: i64 = 0x0101010101010101; let b: i64 = 0x0101010101010101; let c: i64 = 0x0101010101010101;
+    let d: i64 = 0x0101010101010101; let e: i64 = 0x0101010101010101; let f: i64 = 0x0101010101010101;
+    return a + b + c + d + e + f;
+}
+fn plain(v: S) -> i64 {
+    match (v) {
+        S { f, u, h, w, l, s, d, sl, n } => {
+            if (f) { return 1; }
+            if (u != (200 as u8)) { return 2; }
+            if (h != (0 - 300) as i16) { return 3; }
+            if (w != ((0 - 70000) as i32)) { return 4; }
+            if (l != 0x123456789) { return 5; }
+            if (s != 1.5f) { return 6; }
+            if (d != 2.25) { return 7; }
+            if (sl[2] != (30 as u8)) { return 8; }
+            if (n.a != (0 - 5) as i16) { return 9; }
+            if (n.b != (250 as u8)) { return 10; }
+            return 0;
+        },
+        _ => { return 99; }
+    }
+    return 98;
+}
+fn guarded(v: S) -> i64 {
+    match (v) {
+        S { f, u, h, w } if f => { return 50; },
+        S { f, u, h, w } if u == (200 as u8) && h < (0 as i16) && w < (0 as i32) => {
+            if (f) { return 51; }
+            if (u != (200 as u8)) { return 52; }
+            if (h != (0 - 300) as i16) { return 53; }
+            if (w != ((0 - 70000) as i32)) { return 54; }
+            return 0;
+        },
+        _ => { return 99; }
+    }
+    return 98;
+}
+fn lits(v: S) -> i64 {
+    match (v) {
+        S { f: false, u: 200, h } => { if (h != (0 - 300) as i16) { return 61; } return 0; },
+        _ => { return 99; }
+    }
+    return 98;
+}
+fn run() -> i64 {
+    let v: S = S { f: false, u: 200 as u8, h: (0 - 300) as i16, w: (0 - 70000) as i32, l: 0x123456789,
+                   s: 1.5f, d: 2.25, sl: gbytes[..], n: In { a: (0 - 5) as i16, b: 250 as u8 } };
+    spray();
+    let r1 = plain(v); if (r1 != 0) { return r1; }
+    spray();
+    let r2 = guarded(v); if (r2 != 0) { return 100 + r2; }
+    spray();
+    let r3 = lits(v); if (r3 != 0) { return 200 + r3; }
+    return 0;
+}
+fn main() -> i64 {
+    if (run() != 0) { return run(); }
+    return 42;
+}

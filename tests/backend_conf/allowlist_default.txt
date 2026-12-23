@@ -96,7 +96,7 @@ valid_defer_on_throw_depth.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_loop.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_nested.ember	refused:CatchCleanup,Throw,TryCatch
 valid_defer_on_throw_same_fn.ember	refused:CatchCleanup,Throw,TryCatch
-valid_enum_guard_try.ember	refused:CopyBytes,Throw,TryCatch
+valid_enum_guard_try.ember	refused:Throw,TryCatch
 valid_fix2_hosts_flags_ffi.ember	frontend
 valid_fix2_hosts_flags_gc_env.ember	frontend
 valid_fix2_lower_else_if_chain.ember	refused:CatchCleanup,Throw,TryCatch
@@ -299,7 +299,7 @@ valid_math_ovf_unsigned_debug_rt.ember	refused:CatchCleanup,TryCatch
 valid_math_pow_f64.ember	refused:native:pow_f64
 valid_mixed_decls.ember	refused:aggregate_param
 valid_nested_try_catch.ember	refused:Throw,TryCatch
-valid_ns_enum_qualified.ember	refused:CopyBytes,Throw,TryCatch
+valid_ns_enum_qualified.ember	refused:Throw,TryCatch
 valid_ns_globals_const_and_slices.ember	refused:aggregate_slot
 valid_ns_globals_lambda_bare.ember	refused:aggregate_slot
 valid_ns_struct_bare_inside.ember	refused:aggregate_param,aggregate_slot,struct_arg,struct_return
@@ -342,3 +342,4 @@ valid_try_return.ember	refused:CatchCleanup,TryCatch
 valid_typed_enum_array_elem_global_struct.ember	refused:aggregate_param,aggregate_slot
 valid_view_index_fastpath.ember	native-skip:gc-heap
 valid_zero_global_all_types.ember	native-skip:gc-heap
+valid_match_struct_captures.ember	refused:aggregate_param,aggregate_slot

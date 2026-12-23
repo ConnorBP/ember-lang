@@ -1824,23 +1824,23 @@ struct ThinLowerer {
         return { LoweredValue::Aggregate, 0, tmp, t };
     }
 
-    // Bind a struct-pattern capture `name` (type ft) as a local copied from
-    // the subject's field at src_off. R8 (K3-N4): a scalar capture gets an
-    // 8-byte slot that is read back as a whole word (8-byte LoadFrame +
-    // normalize), but only value_bytes(ft) bytes were copied into it — the
-    // other 7/6/4 bytes were stale stack (a `bool` capture read as garbage).
-    // Zero the whole slot first, then copy exactly the field's bytes.
+    // Bind a struct-pattern capture `name` (type ft) as a local taken from
+    // the subject's field at src_off. A scalar capture is read with a typed
+    // load (the width and sign of the field, as the pattern's literal fields
+    // are) and stored back as one whole normalised word, so a bool, u8, i16 or
+    // f32 reads back exactly and no stale stack byte is left in the slot. The
+    // emitters allow CopyBytes only inside aggregate locals, so only a struct
+    // or a fixed array is moved with CopyBytes; a slice / lambda pair is
+    // loaded and stored as its two words.
     void bind_struct_capture(const std::string& name, const Type* ft, int32_t src_off, Loc loc) {
         int32_t cap_off = alloc_local(name, ft);
-        const int32_t n = value_bytes(ft, ctx.structs);
-        if (!is_by_value_aggregate(ft) && !is_pair_type(ft) && n < 8) {
-            VReg z = new_vreg(&type_i64());
-            ThinInstr& zi = emit(ThinOp::ConstInt, z, 0, 0, loc);
-            zi.imm.i = 0; zi.meta.type = &type_i64(); zi.meta.width = 8;
-            ThinInstr& zs = emit(ThinOp::StoreFrame, 0, z, 0, loc);
-            zs.meta.frame_off = cap_off; zs.meta.type = &type_i64(); zs.meta.width = 8;
+        if (!is_by_value_aggregate(ft)) {
+            LoweredValue v = load_scalar_local(src_off, ft, loc);
+            if (non_serializable) return;
+            store_scalar_local(v, cap_off, loc);
+            return;
         }
-        copy_frame_frame(cap_off, src_off, n, loc);
+        copy_frame_frame(cap_off, src_off, value_bytes(ft, ctx.structs), loc);
     }
 
     // An addressable location: a frame slot, a globals-block slot, or a
