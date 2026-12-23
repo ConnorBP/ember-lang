@@ -134,6 +134,9 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/ide_tilemap_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/ide_tilemap.log" 2>&1 || { tail -40 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test failed"; sub_rc=1; }
   grep -q '^ide_tilemap_test: PASS$' "$LOGDIR/ide_tilemap.log" || { tail -20 "$LOGDIR/ide_tilemap.log"; echo "::error::ide_tilemap_test printed no PASS line"; sub_rc=1; }
   echo "ide_tilemap_test: $((SECONDS - t0)) s"
+  # cart_tunes_test: every tune a shipped cart plays parses (a refused tune never plays)
+  node "$ROOT/console/tests/cart_tunes_test.cjs" "$ROOT" > "$LOGDIR/cart_tunes.log" 2>&1 || { tail -40 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test failed"; sub_rc=1; }
+  grep -q '^cart_tunes_test: PASS$' "$LOGDIR/cart_tunes.log" || { tail -20 "$LOGDIR/cart_tunes.log"; echo "::error::cart_tunes_test printed no PASS line"; sub_rc=1; }
   # music_kit_test (wasm EH): the pure sections plus the wasm module sections (plan_MUSIC_KIT 5.1, 5.2); time rows print only
   t_music=$SECONDS
   node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/music_kit.log" 2>&1 || { tail -40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test (ember_console.js) failed"; sub_rc=1; }
