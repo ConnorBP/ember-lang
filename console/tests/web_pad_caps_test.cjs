@@ -37,7 +37,14 @@ check(w.caps() === 512 + 128, 'phone after a key: touch and keyboard, got ' + w.
 w.fire('pointerdown', { pointerType: 'mouse' });
 check(w.caps() === 512 + 128 + 256, 'phone after a mouse click: and mouse, got ' + w.caps());
 w = world({ mq: Object.assign({ '(any-pointer: fine)': 1 }, COARSE), touch: 5 });   // a tablet with a mouse
-check(w.caps() === 512 + 256, 'tablet with a mouse: touch and mouse, got ' + w.caps());
+check(w.caps() === 512, 'tablet whose main pointer is coarse and any-pointer fine (a pen, a mouse not yet used): touch only, got ' + w.caps());
+w.fire('pointermove', { pointerType: 'mouse' });
+check(w.caps() === 512 + 256, 'tablet after the mouse moved: touch and mouse, got ' + w.caps());
+w = world({ mq: Object.assign({ '(any-pointer: fine)': 1 }, COARSE), touch: 5 });
+w.fire('pointerdown', { pointerType: 'pen' });
+check(w.caps() === 512, 'a pen is no mouse, got ' + w.caps());
+w = world({ mq: FINE, touch: 5 });                           // a touch laptop: fine main pointer
+check(w.caps() === 128 + 256 + 512, 'laptop with a touch screen: keyboard, mouse and touch, got ' + w.caps());
 w = world({ noMq: true });                                     // no media queries: a desktop
 check(w.caps() === 128 + 256, 'no matchMedia: keyboard and mouse, got ' + w.caps());
 // a pad that comes and goes

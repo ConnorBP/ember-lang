@@ -1757,10 +1757,10 @@ fn dead(v: i64) -> i64 {
     return v > 0 ? ((v - dz) * 127) / (127 - dz) : ((v + dz) * 127) / (127 - dz);
 }
 
-// what the console says the player holds: sticks (or a keyboard, or a mouse) mean the STICKS layout from the first frame
+// what the console says the player holds: sticks (or a keyboard, or a mouse without a touch screen) mean the STICKS layout from the first frame
 fn read_layout() {
     g_caps = pad_caps();
-    if ((g_caps & (1 | 2 | 128 | 256)) != 0) { g_stk = 1; }
+    if ((g_caps & (1 | 2 | 128)) != 0 || ((g_caps & 256) != 0 && (g_caps & 512) == 0)) { g_stk = 1; }   // a mouse beside a touch screen (and no keyboard or stick) is no reason to leave the D-pad layout: the touch shell sends buttons only
 }
 
 fn wet_of(r: i64) -> i64 {

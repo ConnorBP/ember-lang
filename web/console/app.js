@@ -524,7 +524,7 @@
     }
     const coarse = mq('(pointer: coarse)'), fine = mq('(any-pointer: fine)'), noMq = !window.matchMedia;
     if (seenIn.key || !coarse) c |= 128;                           // a phone or tablet has none until a key is pressed
-    if (seenIn.mouse || fine || noMq) c |= 256;     // any-pointer: fine also covers a mouse beside a touch screen
+    if (seenIn.mouse || (fine && !coarse) || noMq) c |= 256;   // a fine pointer beside a coarse main one (a pen, a mouse on a tablet) is no mouse until one is used: the touch shell has no sticks
     if (seenIn.touch || coarse || mq('(any-pointer: coarse)') || (navigator.maxTouchPoints || 0) > 0) c |= 512;
     return c;
   }
