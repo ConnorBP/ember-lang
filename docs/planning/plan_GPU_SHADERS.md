@@ -1040,7 +1040,7 @@ void main() {
 | GPU against CPU by 5.4 on the test worlds and on Cairnlight's land by day, at dusk, at night, under water | the old map after a change |
 | The window's bytes with `u_fuse` 1 and 0 are equal: HUD, a sprite before and behind a hill, a dimmed backlight, a palette change in the same frame | read the table before the palette is taken over |
 | Every existing cart: same units, same framebuffer hash; carts without `shade`: same GL calls (`display_gl_recorder.hpp`) | |
-| The ANS13: the tour carts, day, night and view 56, no second under 59 after the first five | (result in "Built and joined": day view 40 has one second at 58, day view 56 four at 56 to 58, the others none; every run has one bad second at ten seconds) |
+| The ANS13: the tour carts, day, night and view 56, no second under 59 after the first five | (result in "Built and joined": day view 40 has one second at 58, day view 56 four at 56 to 58, the others none; every run has one bad second at the start of play) |
 
 #### Built and joined (2026-12-23, `feat/cairnlight-fast`; what the four parts made, the final table)
 
@@ -1049,35 +1049,58 @@ The contract was built by four parts and joined here (core `feat/cf-core`, nativ
 - **One map texture, one meaning of each byte.** `u_vt` and `ec_vox_tops()` are gone from the core, both hosts and the tests: the generated shader reads `u_vh` only (one RGBA read a turn), so a kind 2 operation is the 1,024 byte rows of `ec_vox_heights()` and a copy of a 64-wide world owes 80 rows, not 320. Byte r is 1 + the top, g the top of the ground under the largest gap, b the underside of what hangs over it, a 0; outside the world `0, 0, 255, 0`.
 - **The walk** is the measured text of the planner (`v_n4`), written by the writer itself: the library's `walk(vox, ...)` becomes `S_Hit e_vox_walk(...)` built from a local `VHit`; a ray whose numbers are broken (|from| + |dir| + |reach| not below 1e6; `reach` is cut to 1e5 first), that starts outside the world's columns or under its floor, finds nothing and is not repaired. Declared costs: walk 12,000, `vox_clear` 12,000, `vox_light3` 2,500. `vox_light(h, ...)` of this plan is `vox_light3(h, soft1, soft2) -> vec3` in the shader language, because `vox_light(x, y, z)` is already the cell-light native. `ember_voxcs` packs 9 bits a field now (a face at x = 255 was dark).
 - **The fused pass** is in both hosts (`EMBER_NO_FUSE=1` / `R.setFuse(false)` turn it off); the window's bytes equal the separate passes in every test scene. It is used only for one full-screen call that reads no picture and may leave no pixel, with no Calm.
-- **The sun by 8 sample points is the default; the exact sun is a constant of the cart.** `vox_clear` is built, exact and tested (core, GPU against CPU), and gives whole shadows; but in the same shader as the sampled sun, and also alone, it made every pixel slower on the handheld (see the table). `GL_SUN_EXACT` in `gpu.ember` is 0; with 1 the cart uses `vox_clear`. Hybrids (exact within 8 or 14 blocks, sampled beyond) were measured and fall short of 59 as well: **the cost is the second walk's presence in the program, not how many pixels use it** (a reach of 12 against 24 blocks gave the same), which fits the planner's reading of registers. A sun test that costs nothing while it is not used needs its own program (a second `@shader`), which is not built.
-- **The speed in the real console** (ANS13, tour carts of the game, all FULL, frames a second for every second after the first three and without the one second at ten seconds that every run has, old build against this one; `romi_work/block_game/cf_final`):
+- **The sun by 8 sample points is the default; the exact sun is a constant of the cart.** `vox_clear` is built, exact and tested (core, GPU against CPU), and gives whole shadows; but with it in the cart's shader the day tour on the handheld did not hold 59 (table below), with the sample points it does. `GL_SUN_EXACT` in `gpu.ember` is 0; with 1 the cart uses `vox_clear`. Hybrids (exact within 8 or 14 blocks, sampled beyond) and shorter reaches (12, 16 blocks) were measured and fell short as well. Why is not known: repeats of one cart differ by about 1 frame a second and `hy8` (58.6) beat `hy14` (57.2), so the data do not say whether the cost is the walk's presence in the program (registers, as the planner suspected for `v_p73`) or the pixels that use it.
+- **The speed in the real console** (ANS13, old build `3859e05f` against this one, both on the same carts; folder `romi_work/block_game/cf_final`; frames a second for every second, counted from the start of play, which is about 10 s after the process started, the cart's compile and its world's build coming first). Tours of the game, all FULL, 65 s of play; the table counts seconds 12 to 59 (48 seconds); the second 10 to 12 of each run are in the next list.
 
-| Tour (65 s, 55 seconds counted) | Before: mean / lowest second / seconds under 59 | After: mean / lowest second / seconds under 59 |
+| Tour | Before: mean / lowest second / seconds under 59 | After: mean / lowest second / seconds under 59 |
 |---|---|---|
-| day, view 40 (the default) | 44.1 / 33 / 48 | **60.4 / 58 / 1** |
-| day, view 56 | 41.0 / 28 / 49 | 60.0 / 56 / 4 |
+| day, view 40 (the default) | 41.6 / 33 / 48 | **60.4 / 58 / 1** (two runs, the final build; 60.3 / 58 / 1) |
+| day, view 56 | 38.1 / 28 / 49 | 59.9 / 56 / 4 |
 | day, view 24 | | 60.8 / 59 / 0 |
-| dusk, view 40 | 46.8 / 34 / 49 | 60.8 / 59 / 0 |
-| night, 48 lamps, view 40 | 47.4 / 34 / 48 | 61.0 / 60 / 0 |
+| dusk, view 40 | 44.8 / 34 / 49 | 60.8 / 59 / 0 |
+| night, 48 lamps, view 40 | 45.4 / 34 / 48 | 61.0 / 60 / 0 |
 | day, view 40, PLAIN | | 61.0 / 60 / 0 |
-| *controls and the road not taken* (day, view 40) | | |
-| the same without the fused pass (`EMBER_NO_FUSE=1`) | | 56.6 / 49 / 39 |
-| exact sun (`vox_clear`) instead of the sample points | | 58.0 / 52 / 29 (view 56: 56.6 / 50 / 38) |
-| exact within 14 blocks, sampled beyond (`hy14`); within 8 (`hy8`), 33 seconds | | 57.2 / 52 / 20; 58.6 / 55 / 15 |
-| exact sun, its reach 12 or 16 blocks instead of 24, 33 seconds | | 57.7 / 53 / 18; 57.5 / 52 / 18 |
-| no sun at all (control), 33 seconds | | 60.9 / 60 / 0 |
+| *controls and the road not taken* (day, view 40; the three before the last row were run on the build before the water's second round) | | |
+| the same without the fused pass (`EMBER_NO_FUSE=1`) | | 55.9 / 49 / 39 (view 56: 54.2 / 48 / 43) |
+| exact sun (`vox_clear`) instead of the sample points | | 57.5 / 52 / 29 (view 56: 55.9 / 50 / 38) |
+| exact within 14 blocks, sampled beyond (`hy14`); within 8 (`hy8`); 26 seconds | | 56.2 / 52 / 20; 58.0 / 55 / 15 |
+| exact sun, its reach 12 or 16 blocks instead of 24; 26 seconds | | 56.8 / 53 / 18; 56.5 / 52 / 18 |
+| no sun at all (control); 26 seconds | | 60.8 / 60 / 0 |
 
-The standing scenes (day, night with 48 lamps, dusk, forest, cave, steep hillside, views 24, 40, 56, FULL and PLAIN) hold 60 to 61 in every second both before and after: they are not where the old build lost frames; the tours are.
-- **What stays under 60 on the handheld:** the first second of a cart (the driver compiles the shader, 2.7 s, in one frame: the cart's first picture), the second after it (55 to 58 while the three copies of the world fill, 24 frames of 512 KB), and one second about ten seconds after the process started, in every run, old build and new, static scenes too (47 to 52 frames; one tick of 20 ms and a larger draw: not found; it is not the world's upload, which is small there).
+The standing scenes (the carts `cl_<scene>_v<view>_<light>`, 26 s each, so 16 s of play):
+
+| Scene (ANS13, seconds from the start of play at about 10 s: mean of seconds 10 to 19 / lowest second from 13 on / the second 10) | Before | After |
+|---|---|---|
+| day, view 24, FULL | 44.0 / 42 / 48 | 59.9 / 61 / 50 |
+| day, view 24, PLAIN | 51.3 / 50 / 49 | 59.8 / 61 / 50 |
+| day, view 40, FULL | 37.8 / 36 / 46 | 59.6 / 60 / 49 |
+| day, view 40, PLAIN | 43.8 / 42 / 48 | 60.0 / 61 / 52 |
+| day, view 56, FULL | 34.6 / 32 / 46 | 59.5 / 59 / 49 |
+| day, view 56, PLAIN | 39.2 / 36 / 46 | 59.9 / 61 / 50 |
+| night, 48 lamps, view 24, FULL | 47.1 / 46 / 47 | 59.7 / 61 / 48 |
+| night, 48 lamps, view 24, PLAIN | 50.7 / 50 / 47 | 59.9 / 61 / 50 |
+| night, 48 lamps, view 40, FULL | 40.8 / 39 / 46 | 59.5 / 61 / 46 |
+| night, 48 lamps, view 40, PLAIN | 43.4 / 42 / 46 | 59.6 / 61 / 47 |
+| night, 48 lamps, view 56, FULL | 36.7 / 34 / 45 | 59.7 / 61 / 48 |
+| night, 48 lamps, view 56, PLAIN | 39.0 / 37 / 46 | 59.8 / 61 / 49 |
+| dusk, view 40, FULL | 38.0 / 35 / 45 | 59.4 / 60 / 49 |
+| forest, view 40, FULL | 40.6 / 38 / 49 | 59.6 / 59 / 51 |
+| forest, view 56, FULL | 38.0 / 34 / 48 | 59.2 / 59 / 50 |
+| cave, view 40, FULL | 55.7 / 53 / 51 | 59.5 / 61 / 49 |
+| steep hillside, view 40, FULL | 42.4 / 39 / 46 | 59.8 / 61 / 50 |
+| steep hillside, view 56, FULL | 39.1 / 35 / 44 | 58.4 / 59 / 48 |
+| lake (water in view), view 40, FULL | - | 60.1 / 61 / 52 |
+| lake (water in view), view 40, PLAIN | - | 60.1 / 61 / 52 |
+
+- **What stays under 60 on the handheld.** (1) The first second of a cart: the driver compiles the shader, 2.7 s in one frame, before the first picture. (2) The second after it: 55 to 58 frames while the three copies of the world are sent (24 frames of 512 KB). (3) **The start of play**, in every run of every cart, old build and new: the second at about 10 s has 46 to 52 frames, and the next one or two 53 to 61 on the tours (day view 40: 50, 61, 59) while the old build is already on its way down (46, 39, 38). It was found by native: a tick of 20 ms (the light's first settling), 80 to 90 upload calls and about 470 KB a frame for a couple of frames, and 8 ms of `vox_frame`; a smaller upload budget (128 or 64 KB) did not help. Not removed; about 12 frames of 60 are lost once, 0.2 s.
 
 #### Open
 
 - **Settled by the join:** FULL's sun is the 8 sample points, because the exact sun did not hold 59 on the day tour (table above); the final text of the walk (core's `m1`, the writer's own) measured on the handheld, land pass alone, 40 views: 7.36 / 11.6 to 11.8 ms mean / worst against 7.4 / 11.5 asked (`v_q2` 6.64 / 9.9, `v_n4` 7.13 / 11.2). The land pass was not measured again after the water was added.
-- The first second of a cart is the driver compiling the shader (2.7 s on the Mali in one frame), the second after it 55 to 58 frames while the three copies fill (24 frames of 512 KB; a smaller budget of 128 or 64 KB did not help). Not removed. Ideas: keep the program binary (`GL_OES_get_program_binary`) in the saves, so only the first start of a build pays; send the two copies the picture does not need at a trickle.
-- One second about ten seconds after a process started has 47 to 52 frames in every run of every cart, old build too. A tick of 20 ms (`tick_ms` max) and a draw of 15 to 18 ms in that second; the world's upload is small then. Not found.
-- The exact sun as a light setting needs its own `@shader` (hybrids with few pixels on the exact path still fall short), that is, the 300 lines of the land shader twice or a way to name a shader with a compile-time switch. If it is built: `GL_SUN_EXACT` is the cart's constant.
+- The start of play (the second at about 10 s, 46 to 52 frames, see the list above) and the cart's first two seconds: not removed. Ideas: keep the program binary (`GL_OES_get_program_binary`) in the saves, so only the first start of a build pays the 2.7 s; send the two copies the picture does not need at a trickle; find out what the first tick of play does (the light's settling, 20 ms) and spread it.
+- The exact sun as a light setting: if the cost is the walk's presence in the program, it needs its own `@shader` (the 300 lines of the land shader twice, or a way to name a shader with a compile-time switch); find out first (a bench of the generated land shader with and without the dead branch, the cf_text3 way). If it is built: `GL_SUN_EXACT` is the cart's constant.
 - A kind 2 operation sends full rows of 256 texels; a world 64 or 128 wide uses a quarter or a half of each. `UNPACK_ROW_LENGTH` with the width of the world would send 256 or 512 bytes a row (the small-budget fills of `shader_gl_test` would take 2 to 3 times fewer frames); at the hosts' 512 KB a frame every change is drawn in the frame it is made anyway.
-- On a host whose software GL contracts multiply-add into one fused operation (Mesa llvmpipe on a CPU with FMA) the hit's `u` and `v` differ from the CPU twin in the last bit (`q = f + d * t - c`), and a cart that cuts its light at a whole number (`pocket_shader_e2e`'s `vox_smoke`: `(0.3 + 0.7 * g) * 100` as an integer) shows it in 1,267 pixels of 307,200. The web (SwiftShader, no contraction) and Cairnlight (0 of 23,040 pixels, day and night) agree to the bit. Not repaired: GLSL ES 3.00 has no `precise`.
+- On a host whose software GL contracts multiply-add into one fused operation (Mesa llvmpipe on a CPU with FMA, probably) the hit's `u` differs from the CPU twin in its low bits (shown on the host: the same pixels differ in `h.u * 2^24`), and a cart that cuts its light at a whole number (`pocket_shader_e2e`'s `vox_smoke`: `(0.3 + 0.7 * g) * 100` as an integer) shows it in 1,267 pixels of 307,200. The web (SwiftShader, no contraction) and Cairnlight (0 of 23,040 pixels, day and night) agree to the bit. Not repaired: GLSL ES 3.00 has no `precise`.
 
 **Where the prototype is:** branch `scratch/cairnfast-proto`, folder `tools/glbench/` (its `README.md` names every file): `glbench.cpp` (the bench and its jobs), `walk_fuzz.cpp`, `lab/compose.py` and `step*.py` (they make each variant from the generated shader), the shaders `v_q2.frag` (measured best), `v_s2.frag` (the text above), `v_p73.frag` (slow), `v_y1.frag`, `v_opt.frag`,
 `lab/mk_tour.cjs` (the tour carts) and the capture in `console/native/pocket_sdl.cpp` (`EMBER_CAP_DIR`). `EMBER_LAND_FRAG` and `EMBER_LAND_FUSED` there swap a shader into the real console (`console/display/shader_gl.cpp`). It is a prototype: do not merge it.
