@@ -1,0 +1,54 @@
+// A big world (SX x SY x SZ, replaced by the test) with hills; the shader draws it. CPU and GPU pictures are compared.
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let d: vec3 = vox_ray(x, y);
+    let h: Hit = walk(vox, vox_pos(), d, 60.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_paint(h), (100.0 * vox_glow(h)) as i64);
+}
+
+fn cell(x: i64, y: i64, z: i64) -> i64 {
+    return x | (y << 8) | (z << 16);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(SX, SY, SZ);
+    vox_tex(r"""
+        99999999
+        99AAAA99
+        9A9999A9
+        9A9AA9A9
+        9A9AA9A9
+        9A9999A9
+        99AAAA99
+        99999999
+    """, 0);
+    vox_tex(r"""
+        BBBBBBBB
+        BCCCCCCB
+        BCBBBBCB
+        BCBBBBCB
+        BCBBBBCB
+        BCBBBBCB
+        BCCCCCCB
+        BBBBBBBB
+    """, 1);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 1, 1, 0);
+    vox_box(cell(0, 0, 0), cell(SX - 1, 3, SZ - 1), 1, 0 - 1);
+    vox_box(cell(SX / 2 - 3, 4, SZ / 2 + 8), cell(SX / 2 + 3, 15, SZ / 2 + 12), 2, 0 - 1);
+    vox_box(cell(SX / 2 - 20, 4, SZ / 2 + 25), cell(SX / 2 + 20, 9, SZ / 2 + 30), 2, 0 - 1);
+    vox_box(cell(SX - 6, 4, SZ - 6), cell(SX - 2, SY - 2, SZ - 2), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_relight();
+    vox_cam((SX / 2) * 256, 8 * 256, (SZ / 2) * 256);
+    vox_look(0, 0 - 80, 60, 0);
+    vox_view();
+    shade(land);
+}

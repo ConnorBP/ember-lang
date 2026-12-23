@@ -123,6 +123,8 @@ struct Compared {
   std::vector<uint8_t> gpu_idx, gpu_lvl, cpu_idx, cpu_lvl;
 };
 
+int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
+
 bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string& err, double* compile_ms) {
   const int n = ec_shade_count();
   r.shades = n;
@@ -131,7 +133,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   bool any_vox = false;
   for (int i = 0; i < n; ++i) any_vox = any_vox || (ec_shader_info(ec_shade_info(i, 0), 1) & 16) != 0;
   if (any_vox) {   // the block world: the core plans, the host carries out
-    const int nops = ec_vox_plan(1 << 30);
+    const int nops = ec_vox_plan(g_vox_budget);
     std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
     for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
     ShaderGl::VoxFrame vf;
@@ -169,6 +171,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
   }
+  sg.set_away(ec_away_hu(), ec_away_dist());
   const double t0 = now_ms();
   if (!sg.render(ec_framebuffer(), ec_light_plane(), disp[2] != 0, calls.data(), n, err)) return false;
   r.gpu_idx.assign(23040, 0);
@@ -176,6 +179,248 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
   if (!sg.read_back(r.gpu_idx.data(), r.gpu_lvl.data())) { err = "read_back failed"; return false; }
   r.gpu_ms = now_ms() - t0;
   return true;
+}
+
+
+// ------------------------------------------------------------------------------------------------------------------------------
+// The block world in a shader (plan_GPU_SHADERS stage 5): console/tests/shaders_vox
+std::string repl(std::string t, const std::string& from, const std::string& to, bool* found = nullptr) {
+  const size_t at = t.find(from);
+  if (found) *found = at != std::string::npos;
+  if (at != std::string::npos) t.replace(at, from.size(), to);
+  return t;
+}
+std::string repl_all(std::string t, const std::string& from, const std::string& to) {
+  size_t at = 0;
+  while ((at = t.find(from, at)) != std::string::npos) { t.replace(at, from.size(), to); at += to.size(); }
+  return t;
+}
+bool load_src(const std::string& text, int ticks_after = 0) {
+  char* buf = ec_src_buffer(int(text.size()));
+  std::memcpy(buf, text.data(), text.size());
+  const bool good = ec_load(int(text.size()), 1) >= 0;
+  if (!good) std::fprintf(stderr, "%s\n", ec_diag_ptr());
+  for (int t = 0; good && t < ticks_after; ++t) ec_tick(0);
+  return good;
+}
+// One frame, drawn the way `how` says: 0 the core's own picture (CPU), 1 ShaderGl. Returns the 160 x 144 colours.
+std::vector<uint8_t> picture(ShaderGl& sg, int how, const std::string& src, int ticks, std::string& err) {
+  std::vector<uint8_t> out;
+  sg.clear_programs();
+  ec_shade_host(how);
+  if (!load_src(src, ticks)) { err = "load"; return out; }
+  if (how == 0) {
+    out.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+  } else {
+    std::vector<int> prog_of;
+    Compared r;
+    if (!draw_gpu(sg, prog_of, r, err, nullptr)) return out;
+    out = r.gpu_idx;
+  }
+  ec_shade_host(0);
+  return out;
+}
+struct Diff { int total = 0, interior = 0; };
+// Pixels where a and b differ; "interior" ones have no other colour within 2 pixels in `a` (an edge may move a pixel, the middle of a face may not).
+Diff compare_pics(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+  Diff d;
+  if (a.size() != 23040 || b.size() != 23040) { d.total = d.interior = 23040; return d; }
+  for (int y = 0; y < 144; ++y)
+    for (int x = 0; x < 160; ++x) {
+      if (a[size_t(y * 160 + x)] == b[size_t(y * 160 + x)]) continue;
+      ++d.total;
+      bool edge = false;
+      for (int dy = -2; dy <= 2 && !edge; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+          const int xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= 160 || yy >= 144) continue;
+          if (a[size_t(yy * 160 + xx)] != a[size_t(y * 160 + x)] || b[size_t(yy * 160 + xx)] != b[size_t(y * 160 + x)]) { edge = true; break; }
+        }
+      if (!edge) ++d.interior;
+    }
+  return d;
+}
+int count_of(const std::vector<uint8_t>& a, int colour) {
+  int n = 0;
+  for (uint8_t v : a) n += v == colour;
+  return n;
+}
+void write_ppm(const std::string& dir, const std::string& name, const std::vector<uint8_t>& px) {
+  if (dir.empty() || px.size() != 23040) return;
+  std::FILE* f = std::fopen((dir + "/" + name + ".ppm").c_str(), "wb");
+  if (!f) return;
+  const uint8_t* pal = ec_palette_rgba();
+  std::fprintf(f, "P6\n160 144\n255\n");
+  for (uint8_t v : px) { std::fputc(pal[(v & 15) * 4], f); std::fputc(pal[(v & 15) * 4 + 1], f); std::fputc(pal[(v & 15) * 4 + 2], f); }
+  std::fclose(f);
+}
+
+// Runs the world frames the way a host does (plan, carry out, draw) and checks the copy the next frame would draw from, byte for byte.
+struct CopyCheck {
+  int frames = 0, ready_frames = 0, mismatches = 0, first_bad_tick = -1;
+  long long calls_at[128] = {}, bytes_at[128] = {};
+};
+bool exec_plan(ShaderGl& sg, int budget) {
+  if (!ec_vox_info(0)) return true;
+  const int nops = ec_vox_plan(budget);
+  std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
+  for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
+  ShaderGl::VoxFrame vf;
+  vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.display = ec_vox_info(7);
+  vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
+  for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
+  vf.dims[3] = ec_vox_info(4);
+  sg.vox_frame(vf);
+  return true;
+}
+bool copy_equals_world(ShaderGl& sg, int copy) {
+  std::vector<uint8_t> gpu;
+  if (!sg.read_vox_copy(copy, gpu)) return false;
+  const size_t n = size_t(ec_vox_info(5)) * 2048;
+  return gpu.size() == n && ec_vox_cells() && std::memcmp(gpu.data(), ec_vox_cells(), n) == 0;
+}
+
+void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
+  std::string err;
+  auto rd = [&](const char* name) { std::string t; if (!read_file(repo + "/console/tests/shaders_vox/" + name, t)) { ok(false, std::string("read ") + name); } return t; };
+  // ---- 1. the view: vox_draw against the shader, the same world and camera, flat light and flat colours ----
+  {
+    const std::string src = rd("view.ember");
+    const std::string cpu_src = repl(src, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 1;");
+    const std::vector<uint8_t> A = picture(sg, 0, cpu_src, 3, err), B = picture(sg, 0, src, 3, err), C = picture(sg, 1, src, 3, err);
+    ok(A.size() == 23040 && B.size() == 23040 && C.size() == 23040, "vox view: the three pictures were made (" + err + ")");
+    write_ppm(outdir, "vox_view.voxdraw", A); write_ppm(outdir, "vox_view.cpu_shader", B); write_ppm(outdir, "vox_view.gpu_shader", C);
+    // the CPU's sky is a dither of its two sky colours; the shader returns one of them: the two sky colours count as one here
+    auto sky1 = [](std::vector<uint8_t> v) { for (uint8_t& c : v) if (c == 2) c = 1; return v; };
+    const Diff ab = compare_pics(sky1(A), sky1(B)), ac = compare_pics(sky1(A), sky1(C)), bc = compare_pics(B, C);
+    std::printf("VOX_VIEW vox_draw vs cpu shader: %d px differ (%d inside a face); vs gpu shader: %d (%d inside); cpu vs gpu shader: %d (%d inside)\n",
+                ab.total, ab.interior, ac.total, ac.interior, bc.total, bc.interior);
+    int kinds = 0;
+    for (int c = 9; c <= 15; ++c) kinds += count_of(A, c) > 50;
+    ok(kinds >= 5, "vox view: the picture shows at least 5 block faces of different kinds (ground, pillar sides and top, wall, grate...): " + std::to_string(kinds));
+    // tolerance (plan 5.4): at most 1.5% of the pixels differ, none inside a face (an edge pixel may go either way: the ray is walked in fixed point on one and float on the other)
+    ok(ab.interior == 0 && ab.total * 1000 <= 23040 * 15, "vox view: the CPU shader matches vox_draw (<= 1.5% of pixels, none inside a face)");
+    ok(ac.interior == 0 && ac.total * 1000 <= 23040 * 15, "vox view: the GPU shader matches vox_draw (<= 1.5% of pixels, none inside a face)");
+    ok(bc.total * 1000 <= 23040 * 5, "vox view: the GPU shader matches the CPU shader (<= 0.5%)");
+    // controls: a camera moved by one block, a changed texture colour, and a missing block each have to be seen
+    {
+      const std::string moved = repl(src, "vox_cam(16 * 256", "vox_cam(17 * 256");
+      const std::vector<uint8_t> M = picture(sg, 1, moved, 3, err);
+      const Diff d = compare_pics(sky1(A), sky1(M));
+      std::printf("VOX_VIEW_CONTROL camera one block aside: %d px differ\n", d.total);
+      ok(d.total > 23040 / 20, "vox view control: a camera moved by one block is seen by the comparison");
+      const std::vector<uint8_t> T = picture(sg, 1, repl_all(src, "AAAAAAAA", "DDDDDDDD"), 3, err);
+      const Diff t = compare_pics(sky1(A), sky1(T));
+      ok(t.total > 23040 / 50, "vox view control: a changed texture colour is seen by the comparison (" + std::to_string(t.total) + " px)");
+      const std::vector<uint8_t> P = picture(sg, 1, repl(src, "1, 0 - 1);\n    vox_box(14", "0, 0 - 1);\n    vox_box(14"), 3, err);   // the ground box gone
+      ok(compare_pics(sky1(A), sky1(P)).total > 23040 / 20, "vox view control: a world without its ground is seen by the comparison");
+    }
+  }
+  // ---- 2. sprites in front of and behind a hill ----
+  {
+    const std::string src = rd("sprites.ember");
+    const std::string vox_src = repl(src, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 1;");
+    const std::string nodeep = repl(src, "return deep(vox_paint(h), 100, vox_depth(h, e.front));", "return lit(vox_paint(h), 100);");
+    const std::string hud = repl(src, "global g_hud: i64 = 0;", "global g_hud: i64 = 1;");
+    const auto G = picture(sg, 1, src, 3, err), C = picture(sg, 0, src, 3, err), V = picture(sg, 0, vox_src, 3, err), N = picture(sg, 1, nodeep, 3, err);
+    const auto H1 = picture(sg, 1, hud, 3, err), H0 = picture(sg, 0, hud, 3, err);
+    write_ppm(outdir, "vox_sprites.gpu", G); write_ppm(outdir, "vox_sprites.cpu", C); write_ppm(outdir, "vox_sprites.voxdraw", V); write_ppm(outdir, "vox_sprites.nodeep", N);
+    ok(G.size() == 23040 && C.size() == 23040 && V.size() == 23040 && N.size() == 23040, "vox sprites: the pictures were made (" + err + ")");
+    const int near_g = count_of(G, 15), near_c = count_of(C, 15), near_v = count_of(V, 15), far_g = count_of(G, 14), far_c = count_of(C, 14), far_v = count_of(V, 14), far_n = count_of(N, 14);
+    std::printf("VOX_SPRITES near (colour F): gpu %d cpu %d vox_draw %d; far (colour E): gpu %d cpu %d vox_draw %d, without deep() %d\n", near_g, near_c, near_v, far_g, far_c, far_v, far_n);
+    ok(near_g > 100 && near_c > 100 && near_v > 100, "vox sprites: the near sprite is drawn in front of the hill (all three ways)");
+    ok(std::abs(near_g - near_c) * 50 <= near_c, "vox sprites: GPU and CPU draw the near sprite alike (2%)");
+    ok(far_g > 20 && far_c > 20 && far_v > 20, "vox sprites: the far sprite shows where the land is farther than it");
+    ok(far_n > far_g + far_g / 4 && far_n > far_c + far_c / 4, "vox sprites control: without deep() the far sprite also shows over the hill (" + std::to_string(far_n) + " against " + std::to_string(far_g) + ")");
+    ok(std::abs(far_g - far_c) * 25 <= far_c + 25, "vox sprites: GPU and CPU hide the far sprite alike");
+    ok(std::abs(far_g - far_v) * 100 <= far_v * 15 + 100 && std::abs(near_g - near_v) * 100 <= near_v * 10 + 100, "vox sprites: the shader's picture agrees with vox_draw's depth row (15% / 10%)");
+    const Diff gc = compare_pics(G, C);
+    ok(gc.total * 1000 <= 23040 * 5, "vox sprites: the GPU picture is the CPU picture (<= 0.5%): " + std::to_string(gc.total));
+    int not4 = 0, not4c = 0;
+    for (uint8_t v : H1) not4 += v != 4;
+    for (uint8_t v : H0) not4c += v != 4;
+    ok(H1.size() == 23040 && not4 == 0 && not4c == 0, "vox sprites: a rectangle drawn after the sprites covers them (no stale distance): gpu " + std::to_string(not4) + " cpu " + std::to_string(not4c) + " pixels not colour 4");
+  }
+  // ---- 3. every kind of change reaches the GPU: the copy drawn from equals the world, byte for byte ----
+  {
+    const std::string src = rd("changes.ember");
+    sg.clear_programs();
+    std::vector<int> prog_of;
+    for (int pass = 0; pass < 2; ++pass) {
+      const int budget = pass == 0 ? 6000 : (1 << 30);
+      g_vox_budget = budget;
+      ec_shade_host(1);
+      ok(load_src(src), "vox changes: the cart loads");
+      ec_vox_gpu_reset();
+      CopyCheck cc;
+      int stale_snapshot_diffs = 0;
+      std::vector<uint8_t> before;
+      long long c0 = sg.vox_calls(), b0 = sg.vox_bytes();
+      struct Step { int t; const char* what; long long calls = 0, bytes = 0; };
+      Step steps[] = {{1, "new world 64x32x64 (131,072 bytes)"}, {20, "one block"}, {30, "small box"}, {40, "ball"}, {52, "lamp at night"}, {62, "box"}, {64, "unpack"}, {70, "lamp out"}, {80, "new world same size"}, {90, "new world, other size"}};
+      for (int t = 1; t <= 110; ++t) {
+        if (t == 20) before.assign(ec_vox_cells(), ec_vox_cells() + size_t(ec_vox_info(5)) * 2048);
+        ec_tick(0);
+        Compared r;
+        if (!draw_gpu(sg, prog_of, r, err, nullptr)) { ok(false, "vox changes: draw at tick " + std::to_string(t) + ": " + err); break; }
+        ++cc.frames;
+        if (ec_vox_info(8) == 1) {
+          ++cc.ready_frames;
+          if (!copy_equals_world(sg, ec_vox_info(7))) { ++cc.mismatches; if (cc.first_bad_tick < 0) cc.first_bad_tick = t; }
+          if (t >= 20 && t < 28 && before.size() && pass == 1) {   // control: against the world as it was before tick 20's block, the copy must differ
+            std::vector<uint8_t> gpu;
+            if (sg.read_vox_copy(ec_vox_info(7), gpu) && gpu.size() == before.size() && std::memcmp(gpu.data(), before.data(), before.size()) != 0) ++stale_snapshot_diffs;
+          }
+        }
+        for (Step& s : steps)
+          if (t >= s.t && t < s.t + 8) { s.calls += sg.vox_calls() - c0; s.bytes += sg.vox_bytes() - b0; }
+        c0 = sg.vox_calls(); b0 = sg.vox_bytes();
+      }
+      // let every copy catch up, then all three must equal the world
+      for (int k = 0; k < 8; ++k) { g_vox_budget = 1 << 30; exec_plan(sg, 1 << 30); }
+      int equal = 0;
+      for (int c = 0; c < 3; ++c) equal += copy_equals_world(sg, c) ? 1 : 0;
+      std::printf("VOX_CHANGES budget=%d frames=%d ready_frames=%d mismatches=%d copies_equal_world=%d/3 plans=%d calls_in_all=%d bytes_in_all=%d\n", budget, cc.frames, cc.ready_frames, cc.mismatches, equal,
+                  ec_vox_stat(4), ec_vox_stat(2), ec_vox_stat(3));
+      ok(cc.mismatches == 0, "vox changes (budget " + std::to_string(budget) + "): the copy drawn from equalled the world every frame it was reported ready (first bad tick " + std::to_string(cc.first_bad_tick) + ")");
+      ok(cc.ready_frames >= (pass == 0 ? 25 : 100), "vox changes (budget " + std::to_string(budget) + "): the world was ready on most frames (" + std::to_string(cc.ready_frames) + " of " + std::to_string(cc.frames) + ")");
+      ok(equal == 3, "vox changes (budget " + std::to_string(budget) + "): all three copies equal the world after the last change");
+      ok(ec_vox_info(8) == 1, "vox changes (budget " + std::to_string(budget) + "): the world is ready at the end");
+      if (pass == 1) {
+        ok(stale_snapshot_diffs > 0, "vox changes control: the readback can tell a copy that lacks a change (" + std::to_string(stale_snapshot_diffs) + " frames)");
+        for (const Step& s : steps) std::printf("VOX_COST %-28s calls=%lld bytes=%lld (over 8 frames, all three copies)\n", s.what, s.calls, s.bytes);
+      }
+    }
+    g_vox_budget = 1 << 30;
+    ec_shade_host(0);
+  }
+  // ---- 4. both world sizes: the 128 x 48 x 128 and the 256 x 64 x 256 (4 MB) ----
+  for (int big = 0; big < 2; ++big) {
+    const int SX = big ? 256 : 128, SY = big ? 64 : 48;
+    std::string src = rd("big.ember");
+    src = repl_all(repl_all(repl_all(src, "SX", std::to_string(SX)), "SY", std::to_string(SY)), "SZ", std::to_string(SX));
+    const std::string tag = std::to_string(SX) + "x" + std::to_string(SY) + "x" + std::to_string(SX);
+    const long long c0 = sg.vox_calls(), b0 = sg.vox_bytes();
+    ec_vox_gpu_reset();
+    sg.clear_programs();
+    g_vox_budget = 1 << 30;
+    const std::vector<uint8_t> G = picture(sg, 1, src, 3, err);
+    const long long calls = sg.vox_calls() - c0, bytes = sg.vox_bytes() - b0;
+    const std::vector<uint8_t> C = picture(sg, 0, src, 3, err);
+    write_ppm(outdir, "vox_big_" + std::to_string(SX) + ".gpu", G); write_ppm(outdir, "vox_big_" + std::to_string(SX) + ".cpu", C);
+    ok(G.size() == 23040 && C.size() == 23040, "vox world " + tag + ": drawn both ways (" + err + ")");
+    const Diff d = compare_pics(G, C);
+    std::printf("VOX_BIG %s: gpu vs cpu %d px differ; upload for the world: %lld calls, %lld bytes (rows %d)\n", tag.c_str(), d.total, calls, bytes, ec_vox_info(5));
+    ok(d.total * 1000 <= 23040 * 5, "vox world " + tag + ": the GPU picture is the CPU picture (<= 0.5%)");
+    ok(count_of(G, 11) + count_of(G, 10) > 500 && count_of(G, 9) + count_of(G, 10) > 500, "vox world " + tag + ": the picture shows ground and hills");
+    // the world as the GPU holds it (the copy the next frame draws from)
+    ec_shade_host(1);
+    ok(load_src(src, 3), "vox world " + tag + ": loads again");
+    exec_plan(sg, 1 << 30);
+    ok(ec_vox_info(8) == 1 && copy_equals_world(sg, ec_vox_info(7)), "vox world " + tag + ": the copy drawn from equals the world byte for byte (" + std::to_string(ec_vox_info(5)) + " rows)");
+    ec_shade_host(0);
+    ok(ec_vox_info(1) == SX && ec_vox_info(2) == SY, "vox world " + tag + ": size as asked");
+  }
 }
 
 }  // namespace
@@ -342,6 +587,7 @@ int main(int argc, char** argv) {
       }
     }
   }
+  vox_tests(sg, repo, outdir);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;

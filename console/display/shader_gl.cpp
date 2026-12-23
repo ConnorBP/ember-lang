@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; }
 namespace ember::display {
 
 using namespace gl;
@@ -19,27 +20,40 @@ const char kVS[] =
 const char kResolveFS[] =
     "#version 300 es\n"
     "precision highp float;\nprecision highp int;\n"
-    "uniform sampler2D u_fb, u_lp, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
-    "uniform int u_plane, u_chan;\n"
+    "uniform sampler2D u_fb, u_lp, u_hu, u_dz, u_e0, u_e1, u_e2, u_e3, u_e4, u_e5, u_e6, u_e7;\n"
+    "uniform int u_plane, u_chan, u_away;\n"
     "out vec4 o;\n"
+    "vec4 fetch_e(int j, ivec2 c) {\n"
+    "  vec4 e = vec4(0.0, 1.0, 1.0, 1.0);\n"
+    "  if (j == 0) e = texelFetch(u_e0, c, 0);\n"
+    "  else if (j == 1) e = texelFetch(u_e1, c, 0);\n"
+    "  else if (j == 2) e = texelFetch(u_e2, c, 0);\n"
+    "  else if (j == 3) e = texelFetch(u_e3, c, 0);\n"
+    "  else if (j == 4) e = texelFetch(u_e4, c, 0);\n"
+    "  else if (j == 5) e = texelFetch(u_e5, c, 0);\n"
+    "  else if (j == 6) e = texelFetch(u_e6, c, 0);\n"
+    "  else if (j == 7) e = texelFetch(u_e7, c, 0);\n"
+    "  return e;\n"
+    "}\n"
     "void main() {\n"
     "  ivec2 c = ivec2(gl_FragCoord.xy);\n"
     "  int f = int(texelFetch(u_fb, c, 0).r * 255.0 + 0.5);\n"
     "  float idx = 0.0, lvl = 255.0;\n"
+    "  if (f < 16 && u_away != 0) {\n"   // a sprite over a shader's land: it shows where it is nearer than the land (deep())
+    "    int h = int(texelFetch(u_hu, c, 0).r * 255.0 + 0.5);\n"
+    "    if (h >= 16) {\n"
+    "      vec4 e = fetch_e(h - 16, c);\n"
+    "      vec4 z = texelFetch(u_dz, c, 0);\n"
+    "      int sd = int(e.b * 255.0 + 0.5) + 256 * int(e.a * 255.0 + 0.5);\n"
+    "      int sp = int(z.r * 255.0 + 0.5) + 256 * int(z.a * 255.0 + 0.5);\n"
+    "      if (sp >= sd) f = h;\n"
+    "    }\n"
+    "  }\n"
     "  if (f < 16) {\n"
     "    idx = float(f);\n"
     "    if (u_plane != 0) lvl = floor(texelFetch(u_lp, c, 0).r * 255.0 + 0.5);\n"
     "  } else {\n"
-    "    int j = f - 16;\n"
-    "    vec4 e = vec4(0.0, 1.0, 0.0, 1.0);\n"
-    "    if (j == 0) e = texelFetch(u_e0, c, 0);\n"
-    "    else if (j == 1) e = texelFetch(u_e1, c, 0);\n"
-    "    else if (j == 2) e = texelFetch(u_e2, c, 0);\n"
-    "    else if (j == 3) e = texelFetch(u_e3, c, 0);\n"
-    "    else if (j == 4) e = texelFetch(u_e4, c, 0);\n"
-    "    else if (j == 5) e = texelFetch(u_e5, c, 0);\n"
-    "    else if (j == 6) e = texelFetch(u_e6, c, 0);\n"
-    "    else if (j == 7) e = texelFetch(u_e7, c, 0);\n"
+    "    vec4 e = fetch_e(f - 16, c);\n"
     "    idx = floor(e.r * 255.0 + 0.5);\n"
     "    lvl = floor(e.g * 255.0 + 0.5);\n"
     "  }\n"
@@ -57,7 +71,7 @@ const char kFixupFS[] =
     "void main() {\n"
     "  ivec2 c = ivec2(gl_FragCoord.xy);\n"
     "  vec4 p = texelFetch(u_p, c, 0), s = texelFetch(u_s, c, 0);\n"
-    "  o = p.b > 0.5 ? vec4(s.r, s.g, 0.0, 1.0) : vec4(p.r, p.g, 0.0, 1.0);\n"
+    "  o = p.r * 255.0 > 15.5 ? vec4(s.r, s.g, 1.0, 1.0) : p;\n"
     "}\n";
 }  // namespace
 
@@ -162,6 +176,9 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   resolve_.u_lp = U(resolve_.id, "u_lp");
   resolve_.u_plane = U(resolve_.id, "u_plane");
   resolve_.u_chan = U(resolve_.id, "u_chan");
+  resolve_.u_hu = U(resolve_.id, "u_hu");
+  resolve_.u_dz = U(resolve_.id, "u_dz");
+  resolve_.u_away = U(resolve_.id, "u_away");
   for (int i = 0; i < kMaxCalls; ++i) resolve_.u_e[i] = U(resolve_.id, (std::string("u_e") + std::to_string(i)).c_str());
   fixup_.u_p = U(fixup_.id, "u_p");
   fixup_.u_s = U(fixup_.id, "u_s");
@@ -173,6 +190,8 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
   t_lp_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_sfb_ = make_tex(kW, kH, LUMINANCE, nullptr);
   t_slp_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_hu_ = make_tex(kW, kH, LUMINANCE, nullptr);
+  t_dz_ = make_tex(kW, kH, kLumAlpha, nullptr);
   bool ok = true;
   for (Target& t : e_) ok = make_target(t) && ok;
   ok = make_target(p_tmp_) && ok;
@@ -189,7 +208,6 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
 }
 
 // GL ES 3.0 enums the lite table does not name.
-namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94; constexpr int kRow = 2048; }
 
 void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   ArrTex& a = arrays_[id];
@@ -338,7 +356,7 @@ void ShaderGl::free_all() {
   look_ver_ = -1; vox_display_ = -1;
   for (Target& t : e_) del_t(t);
   del_t(p_tmp_); del_t(s_); del_t(o_idx_); del_t(o_lvl_);
-  for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (unsigned* t : {&t_fb_, &t_lp_, &t_sfb_, &t_slp_, &t_hu_, &t_dz_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   if (quad_) { g_.DeleteBuffers(1, &quad_); quad_ = 0; }
   if (resolve_.id) g_.DeleteProgram(resolve_.id);
   if (fixup_.id) g_.DeleteProgram(fixup_.id);
@@ -381,7 +399,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
 
 // One merge: the cart's framebuffer (or a snapshot of it) with the effective pictures of the first n_valid calls, into dst.
 // chan 0 writes the colour index in red, 1 the light in red, 2 both in red and green.
-void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst) {
+void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away) {
   (void)n_valid;
   g_.UseProgram(resolve_.id);
   bind(0, fb == nullptr ? t_fb_ : t_fb_);
@@ -394,6 +412,12 @@ void ShaderGl::resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_v
   }
   g_.Uniform1i(resolve_.u_plane, plane ? 1 : 0);
   g_.Uniform1i(resolve_.u_chan, chan);
+  const bool use_away = away && away_hu_ && away_dz_;
+  g_.Uniform1i(resolve_.u_away, use_away ? 1 : 0);
+  bind(10, t_hu_);
+  g_.Uniform1i(resolve_.u_hu, 10);
+  bind(11, t_dz_);
+  g_.Uniform1i(resolve_.u_dz, 11);
   into(dst, 0, 0, kW, kH);
   g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
   (void)lp;
@@ -477,8 +501,14 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     bind(1, t_lp_);
     g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lp);
   }
-  resolve(fb, lp, plane && lp, n_calls, 0, o_idx_);
-  resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_);
+  if (away_hu_ && away_dz_) {
+    bind(10, t_hu_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, away_hu_);
+    bind(11, t_dz_);
+    g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, kW, kH, kLumAlpha, UNSIGNED_BYTE, away_dz_);
+  }
+  resolve(fb, lp, plane && lp, n_calls, 0, o_idx_, true);
+  resolve(fb, lp, plane && lp, n_calls, 1, o_lvl_, true);
   g_.BindFramebuffer(FRAMEBUFFER, 0);
   const unsigned e = g_.GetError();
   if (e != NO_ERROR_) {

@@ -54,6 +54,7 @@ const char kVoxGlsl[] =
     "uniform float u_vcam[24];\n"
     "vec3 e_vdir = vec3(0.0, 0.0, 1.0), e_vfrom = vec3(0.0);\n"
     "vec2 e_vuv = vec2(0.0);\n"
+    "float e_vfar = 0.0;\n"
     "float e_vhit[8];\n"
     "int e_vox_raw(int x, int y, int z) {\n"
     "  if (x < 0 || z < 0 || x >= u_vdim.x || z >= u_vdim.z || y < 0) return 0;\n"
@@ -70,10 +71,13 @@ const char kVoxGlsl[] =
     "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
     "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
+    "bool e_vox_near(float t, vec3 d, int side) { return t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
+    "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
     "int e_vox_paint(int id, int side) {\n"
     "  float u = e_vuv.x, v = e_vuv.y;\n"
     "  int ti = e_vox_tex(id, side);\n"
     "  if (ti >= 160) return 6;\n"
+    "  if (!e_vox_near(e_vfar, e_vdir, side)) return e_vlook(160, ti);\n"
     "  int t = e_vlook(ti, clamp(int(v * 8.0), 0, 7) * 8 + clamp(int(u * 8.0), 0, 7));\n"
     "  return t == 255 ? e_vlook(160, ti) : t;\n"
     "}\n"
@@ -111,7 +115,7 @@ const char kVoxGlsl[] =
     "    float hx = fx + d.x * tfar - float(x), hy = fy + d.y * tfar - float(y), hz = fz + d.z * tfar - float(z);\n"
     "    float u = clamp(side == 1 ? hz : hx, 0.0, 0.999);\n"
     "    float v = clamp((side == 1 || side == 2) ? 0.999 - hy : hz, 0.0, 0.999);\n"
-    "    if ((kind & 4) != 0) {\n"
+    "    if ((kind & 4) != 0 && e_vox_near(tfar, d, side)) {\n"
     "      int ti = e_vox_tex(id, side);\n"
     "      if (ti < 160 && e_vlook(ti, clamp(int(v * 8.0), 0, 7) * 8 + clamp(int(u * 8.0), 0, 7)) == 255) continue;\n"
     "    }\n"
@@ -172,7 +176,7 @@ const std::map<std::string, NativeMap>& native_map() {
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
-        {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
+        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
         {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
     };

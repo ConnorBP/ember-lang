@@ -733,7 +733,8 @@ int64_t pick(int64_t reach, int64_t* units) {
 int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units) {
     *units = 1;
     const State& S = g;
-    if (!S.drawn || !S.cells || s.sw <= 0 || s.sh <= 0) return 0;
+    const bool by_depth = S.drawn;   // else the frame was latched by vox_view: the shader's own depth decides
+    if ((!S.drawn && !(S.shaded && sink.put_z)) || !S.cells || s.sw <= 0 || s.sh <= 0) return 0;
     w = clampi(w, 0, 8192);
     h = clampi(h, 0, 8192);
     if (w == 0 || h == 0) return 0;
@@ -790,11 +791,14 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
             if (mirror) tx = s.sw - 1 - tx;
             int col = s.px[ty * s.stride + tx];
             if (col > 15) continue;
-            const int dpx = S.depth[(Y >> 1) * kViewW + x];
-            if (sky_only ? dpx != kSky : z >= dpx) continue;
+            if (by_depth) {
+                const int dpx = S.depth[(Y >> 1) * kViewW + x];
+                if (sky_only ? dpx != kSky : z >= dpx) continue;
+            }
             int lv = (bright || sky_only) ? 100 : level;
             if (fog && kBayer[((Y & 3) << 2) | (x & 3)] < fog * 4) { col = S.f_low; lv = sky_level; }
-            sink.put(sink.ctx, int(x), int(Y), col, lv);
+            if (by_depth) sink.put(sink.ctx, int(x), int(Y), col, lv);
+            else sink.put_z(sink.ctx, int(x), int(Y), col, lv, sky_only ? 65534 * 2 : int(z));
             ++drawn;
         }
     }

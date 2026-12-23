@@ -2328,9 +2328,9 @@ static void sec_palette() {
             "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
-            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 39,
-              "(h) the overridable natives are exactly the 39 added after 1.2.0: stick, the four palette natives and the block game's");
+            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "gpu", "away", "vox_view"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 42,
+              "(h) the overridable natives are exactly the 42 added after 1.2.0: stick, the four palette natives, the block game's and gpu, away, vox_view");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");

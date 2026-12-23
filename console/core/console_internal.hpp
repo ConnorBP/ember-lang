@@ -96,6 +96,13 @@ struct Music {
 
 struct Device {
     uint8_t fb[kFbBytes];
+    // Sprites in front of a shader's land (plan_GPU_SHADERS stage 5): a draw made while away(d) is on keeps the shader call it covered
+    // (hu: 16 + the call, 0 none) and its own distance (dz, 1/128 block of view depth). The picture then shows the sprite only where it is
+    // nearer than what the shader drew (deep()); the CPU never reads the GPU's depth. Written only once a cart has used away().
+    uint8_t hu[kFbBytes];
+    uint16_t dz[kFbBytes];
+    int away = -1;            // the distance (1/256 block) that draws carry now, -1 none
+    bool away_used = false;
     int64_t draw_us = 0;   // wall microseconds spent inside vox_draw since the host last read ec_stat(18) (the picture, apart from the tick)
     int pen = 7;
     int64_t cam_x = 0, cam_y = 0;

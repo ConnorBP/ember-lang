@@ -76,9 +76,15 @@ int block_flags(int id) {
     if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
     return S.blk[id].flags & 255;
 }
-int paint(int id, int side, float u, float v) {
+bool near_face(float t, float dx, float dy, float dz, int side) {
+    const float l2 = dx * dx + dy * dy + dz * dz;
+    const float ax = std::fabs(side == 1 ? dx : (side == 2 ? dz : dy));
+    return t * l2 < 9.0f * ax;
+}
+int paint(int id, int side, float u, float v, bool near) {
     const int ti = tex_of(id, side);
     if (ti >= kTextures) return 6;
+    if (!near) return state().texmain[ti];
     const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
     const int t = state().tex[ti][vv * 8 + uu];
     return t == 255 ? state().texmain[ti] : t;
@@ -137,7 +143,7 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
         const float hx = fx + dx * far - float(x), hy = fy + dy * far - float(y), hz = fz + dz * far - float(z);
         const float u = std::min(std::max(side == 1 ? hz : hx, 0.0f), 0.999f);
         const float v = std::min(std::max((side == 1 || side == 2) ? 0.999f - hy : hz, 0.0f), 0.999f);
-        if (kind & kFlagHoles) {
+        if ((kind & kFlagHoles) && near_face(far, dx, dy, dz, side)) {
             const int ti = tex_of(id, side);
             if (ti < kTextures) {
                 const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);

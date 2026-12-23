@@ -805,8 +805,8 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
     if (!have("vox_paint"))
         t += "fn vox_paint(h: Hit) -> i64 {\n"
              "    if (h.id == 0) { return 0; }\n"
-             "    if (h.far > 8.0) { return __vox_main(h.id as i64, h.side as i64); }\n"
              "    __vox_uv(h.u, h.v);\n"
+             "    __vox_far(h.far);\n"
              "    return __vox_paint(h.id as i64, h.side as i64);\n"
              "}\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";

@@ -145,6 +145,9 @@ struct Sprite {
 struct SpriteSink {
     void* ctx;
     void (*put)(void* ctx, int x, int y, int colour, int level);   // level: the light plane level 0..100
+    // for a world a shader draws (vox_view without vox_draw): there is no depth row to test against, so the pixel goes out with its own
+    // view depth (1/256 block) and the picture decides. Null: put is used and the depth row of vox_draw tests.
+    void (*put_z)(void* ctx, int x, int y, int colour, int level, int z) = nullptr;
 };
 // Returns the screen pixels drawn (0 when hidden or when no vox_draw ran this tick).
 int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units);

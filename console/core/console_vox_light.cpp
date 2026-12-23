@@ -31,7 +31,11 @@ Light L;
 
 inline int64_t idx(int x, int y, int z) { return (int64_t(x) * mut().sz + z) * mut().sy + y; }
 inline int get(uint8_t v, int ch) { return !(v & 0x80) ? 0 : (ch ? (v >> 3) & 15 : v & 7); }
-inline void put(uint8_t& v, int ch, int l) { v = uint8_t(ch ? (v & 0x87) | (l << 3) : (v & 0xF8) | l); touch_ptr(&v); }
+inline void put(uint8_t& v, int ch, int l) {
+    const uint8_t o = v;
+    v = uint8_t(ch ? (v & 0x87) | (l << 3) : (v & 0xF8) | l);
+    if (v != o) touch_ptr(&v);   // a GPU host only needs the rows whose bytes changed
+}
 inline uint32_t pack(int x, int y, int z, int l) { return uint32_t(x) | uint32_t(y) << 8 | uint32_t(z) << 16 | uint32_t(l) << 24; }
 
 template <class F>
@@ -232,7 +236,8 @@ bool relight(int64_t* units) {
         while (L.cursor < ncol && budget > 0) {
             const int64_t col = L.cursor++;
             uint8_t* c = S.cells + col * sy;
-            touch_range(col * sy, sy);
+            uint8_t before[256];   // sy <= 255: the column as it was, to stamp only the cells that change
+            std::memcpy(before, c, size_t(sy));
             const int x = int(col / sz), z = int(col % sz);
             int h = sy - 1;
             while (h >= 0 && (c[h] & 0x80)) { c[h] = uint8_t(0x80 | 7); --h; }
@@ -242,6 +247,8 @@ bool relight(int64_t* units) {
                 if (v & 0x80) c[y] = 0x80;
                 else if (emit_of(v)) L.lamps.push_back(pack(x, y, z, 0));
             }
+            for (int y = 0; y < sy; ++y)
+                if (before[y] != c[y]) touch_idx(col * sy + y);
             budget -= 2 + (sy >> 4);
         }
         if (L.cursor < ncol) { *units = kSliceUnits - budget; return false; }

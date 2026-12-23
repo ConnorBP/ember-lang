@@ -218,6 +218,10 @@ EC_API int ec_vox_plan(int budget);                     // what to upload this f
 EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's texture: 2,048 x rows, R8UI, no data; 1 upload rows), 1 copy 0..2, 2 first row, 3 rows
 EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again
 EC_API int ec_vox_stat(int which);                      // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
+EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
+EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
+EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
+EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
 EC_API const float* ec_shade_vcam(int i);               // the camera of shade call i (24 floats: eye, axes, focal, view distance, mark, sky), null when it does not use vox
 
 // ---- bootloader / catalog / scoped FS / cart-launch handoff ----

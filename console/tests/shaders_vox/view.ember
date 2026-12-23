@@ -1,0 +1,117 @@
+// The same world and camera drawn two ways: by vox_draw (g_cpu 1) and by an @shader (g_cpu 0). Every block is one flat colour per face
+// (top, side) and glows, so no face is shaded: the pictures say which block and which face is at each pixel. console/tests/shader_gl_test.cpp compares them.
+global g_cpu: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let yy: f32 = ((y as i64) / 2 * 2) as f32 + 0.5;
+    let d: vec3 = vox_ray(x, yy);
+    let h: Hit = walk(vox, vox_pos(), d, 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    return lit(vox_paint(h), 100);
+}
+
+fn flat(c: i64) -> i64 {
+    return c;
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_tex(r"""
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+        AAAAAAAA
+    """, 1);
+    vox_tex(r"""
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+    """, 2);
+    vox_tex(r"""
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+        CCCCCCCC
+    """, 3);
+    vox_tex(r"""
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+        DDDDDDDD
+    """, 4);
+    vox_tex(r"""
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+    """, 5);
+    // cut-out: left half of each 4 columns clear
+    vox_tex(r"""
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+        ..FF..FF
+    """, 6);
+    vox_block(1, 0, 1, 2);     // ground: side 9, top A
+    vox_block(2, 2, 3, 2);     // pillar: side B, top C
+    vox_block(3, 4, 5, 2);     // wall: side D, top E
+    vox_block(4, 6, 6, 2 + 4); // a grate
+    vox_block(5, 1, 1, 2 + 1); // water-like block: liquid
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);
+    vox_box(4 | (4 << 8) | (18 << 16), 10 | (6 << 8) | (19 << 16), 3, 0 - 1);
+    vox_box(20 | (4 << 8) | (10 << 16), 27 | (5 << 8) | (12 << 16), 1, 0 - 1);
+    vox_box(12 | (4 << 8) | (9 << 16), 13 | (7 << 8) | (9 << 16), 4, 0 - 1);
+    vox_box(22 | (4 << 8) | (16 << 16), 26 | (4 << 8) | (22 << 16), 5, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_cam(16 * 256, 7 * 256, 3 * 256);
+    vox_look(60, 0 - 120, 40, 0);
+    if (g_cpu == 1) {
+        vox_draw();
+    } else {
+        vox_view();
+        shade(land);
+    }
+}

@@ -78,6 +78,8 @@ class ShaderGl {
   // Draw the calls and merge them into the cart's picture. fb is the core's framebuffer with 16 + n in the pixels shader n draws;
   // lp its light plane (only read when `plane`). False when something failed: the caller then asks the core for the CPU picture.
   bool render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err);
+  // The sprites that wait on the shaders' depth (ec_away_hu / ec_away_dist): set before render(), null for none.
+  void set_away(const uint8_t* hu, const uint16_t* dz) { away_hu_ = hu; away_dz_ = dz; }
   unsigned idx_tex() const { return o_idx_.tex; }
   unsigned lvl_tex() const { return o_lvl_.tex; }
   // The merged picture, 160x144 each, for the Calm model and tests (a synchronous read of the GPU's result).
@@ -106,7 +108,7 @@ class ShaderGl {
   void upload_array(int id, const uint8_t* data, int len);
   struct Fixed {
     unsigned id = 0;
-    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1;
+    int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool link(const std::string& fs, unsigned& id, std::string& err);
@@ -114,14 +116,16 @@ class ShaderGl {
   bool make_target(Target& t);
   void bind(int unit, unsigned tex);
   void into(const Target& t, int x, int y, int w, int h);
-  void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst);
+  void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away = false);
   void free_all();
 
   gl::Gles2 g_;
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;
-  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0;
+  unsigned t_fb_ = 0, t_lp_ = 0, t_sfb_ = 0, t_slp_ = 0, t_hu_ = 0, t_dz_ = 0;
+  const uint8_t* away_hu_ = nullptr;
+  const uint16_t* away_dz_ = nullptr;
   Fixed resolve_, fixup_;
   Target e_[kMaxCalls], p_tmp_, s_, o_idx_, o_lvl_;
   std::vector<Prog> progs_;

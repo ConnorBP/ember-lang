@@ -28,7 +28,10 @@ int world_top();
 // block passes the ray where its texel is clear. Same results as the GLSL e_vox_walk.
 void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h);
 // The block's own drawing at a hit: the texel (0..15) at (u, v) of the face; `main` the texture's main colour. 6 for a block without a texture.
-int paint(int id, int side, float u, float v);
+// near: a texture is drawn while a texel looks big enough (the hit's distance is under 9 blocks times the cosine of the angle to the face's normal); beyond
+// that the block is its texture's main colour, as vox_draw draws it. near_face() is the rule.
+bool near_face(float t, float dx, float dy, float dz, int side);
+int paint(int id, int side, float u, float v, bool near = true);
 int paint_main(int id, int side);
 int block_flags(int id);   // vox_block flags & 255: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4..7 the light it gives off
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.

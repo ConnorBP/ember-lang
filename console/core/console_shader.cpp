@@ -301,6 +301,7 @@ float g_vcam_live[vox::kCamValues];
 const float* g_vcam = nullptr;       // the camera of the call being worked out on the CPU, else the live one
 float g_vdir[3] = {0, 0, 1}, g_vfrom[3] = {0, 0, 0}, g_vuv[2] = {0, 0};
 float g_vhit[8] = {};
+float g_vfar = 0.0f;
 const float* vcam_now() {
     if (g_vcam) return g_vcam;
     vox::camera(g_vcam_live);
@@ -315,6 +316,7 @@ float n_vox_cam(int64_t i) { return (i >= 0 && i < vox::kCamValues) ? vcam_now()
 float n_vox_dir(float x, float y, float z) { g_vdir[0] = x; g_vdir[1] = y; g_vdir[2] = z; return 0.0f; }
 float n_vox_from(float x, float y, float z) { g_vfrom[0] = x; g_vfrom[1] = y; g_vfrom[2] = z; return 0.0f; }
 float n_vox_uv(float u, float v) { g_vuv[0] = u; g_vuv[1] = v; return 0.0f; }
+float n_vox_far(float f) { g_vfar = f; return 0.0f; }
 int64_t n_vox_walk(float reach) {
     vox::WalkHit h;
     vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &h);
@@ -324,7 +326,9 @@ int64_t n_vox_walk(float reach) {
 }
 float n_vox_h(int64_t i) { return (i >= 0 && i < 8) ? g_vhit[i] : 0.0f; }
 int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
-int64_t n_vox_paint(int64_t id, int64_t side) { return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1]); }
+int64_t n_vox_paint(int64_t id, int64_t side) {
+    return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1], vox::near_face(g_vfar, g_vdir[0], g_vdir[1], g_vdir[2], int(side)));
+}
 int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
 float vox_light_cs(int64_t cs, int which) {
     return vox::light((cs & 255) - 1, ((cs >> 8) & 255) - 1, ((cs >> 16) & 255) - 1, int((cs >> 24) & 255), g_vuv[0], g_vuv[1], which);
@@ -379,6 +383,7 @@ struct Resolved {
 Resolved g_res;
 struct Effective {   // what call j drew: colour and light per pixel, for the pixels in its rectangle
     std::vector<uint8_t> idx, lvl;
+    std::vector<uint16_t> dep;   // deep(): the pixel's view depth, 1/128 block; 65535 none
 };
 std::vector<Effective> g_eff;
 
@@ -402,9 +407,20 @@ uint32_t gpu_view(const ShaderUniform& u, const uint8_t* p) {
     return uint32_t(int32_t(v));
 }
 
-void resolve_pixels(const uint8_t* fb, const uint8_t* lp, bool plane, size_t upto, uint8_t* o_idx, uint8_t* o_lvl) {
+// hu/dz: the away planes (Device::hu), null when the picture is a snapshot. A pixel a sprite drew over a shader's land shows the sprite only where the
+// sprite is nearer than the land (the same rule as the GPU's resolve pass).
+void resolve_pixels(const uint8_t* fb, const uint8_t* lp, bool plane, size_t upto, uint8_t* o_idx, uint8_t* o_lvl, const uint8_t* hu = nullptr, const uint16_t* dz = nullptr) {
     for (int i = 0; i < kFbBytes; ++i) {
-        const int f = fb[i];
+        int f = fb[i];
+        if (f < kHoleBase && hu && hu[i] >= kHoleBase) {
+            const size_t j = size_t(hu[i] - kHoleBase);
+            if (j < upto && j < g_eff.size() && !g_eff[j].idx.empty()) {
+                const ShadeCall& c = g_calls[j];
+                const int x = i % kScreenW, y = i / kScreenW;
+                const size_t k = size_t(y - c.y0) * size_t(c.x1 - c.x0) + size_t(x - c.x0);
+                if (dz[i] >= g_eff[j].dep[k]) f = hu[i];   // the land is at least as near as the sprite: the land shows
+            }
+        }
         if (f < kHoleBase) {
             o_idx[i] = uint8_t(f);
             o_lvl[i] = plane ? lp[i] : 255;
@@ -432,6 +448,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     const int w = c.x1 - c.x0, h = c.y1 - c.y0;
     e.idx.assign(size_t(w) * size_t(h), 0);
     e.lvl.assign(size_t(w) * size_t(h), 255);
+    e.dep.assign(size_t(w) * size_t(h), 65535);
     // swap the call's globals in
     std::vector<uint8_t> saved;
     size_t off = 0;
@@ -471,6 +488,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
                 continue;
             }
             e.idx[k] = c.pal[v & 15];
+            if (se.g.uses_deep) { const int dp = int((v >> 16) & 32767); e.dep[k] = dp == 0 ? 65535 : uint16_t(dp - 1); }
             const int lb = int((v >> 8) & 127);
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
@@ -505,7 +523,7 @@ void resolve_cpu() {
         }
     }
     std::vector<uint8_t> idx(kFbBytes), lvl(kFbBytes);
-    resolve_pixels(d.fb, d.lp, d.disp[2] != 0, g_calls.size(), idx.data(), lvl.data());
+    resolve_pixels(d.fb, d.lp, d.disp[2] != 0, g_calls.size(), idx.data(), lvl.data(), d.away_used ? d.hu : nullptr, d.away_used ? d.dz : nullptr);
     std::memcpy(g_res.fb, idx.data(), kFbBytes);
     std::memcpy(g_res.lp, lvl.data(), kFbBytes);
     // a shader too heavy for the CPU leaves colour 0 where it should be: say why, on the screen
@@ -571,6 +589,7 @@ void n_shade(int64_t rect, int64_t idx) {
     const uint8_t hole = uint8_t(kHoleBase + int(g_calls.size()));
     for (int y = c.y0; y < c.y1; ++y) {
         std::memset(d.fb + y * kScreenW + c.x0, hole, size_t(c.x1 - c.x0));
+        if (d.away_used) std::memset(d.hu + y * kScreenW + c.x0, 0, size_t(c.x1 - c.x0));   // a new call covers what a sprite waited on
         if (c.plane) std::memset(d.lp + y * kScreenW + c.x0, 255, size_t(c.x1 - c.x0));
     }
     g_calls.push_back(std::move(c));
@@ -585,6 +604,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     if (!g_calls.empty())   // a hot swap: the old module's pictures are gone with it
         for (int i = 0; i < kFbBytes; ++i)
             if (d.fb[i] >= kHoleBase) d.fb[i] = 0;
+    std::memset(d.hu, 0, sizeof d.hu);
     g_calls.clear();
     invalidate();
     g_set = (set && !set->list.empty()) ? set : nullptr;
@@ -606,7 +626,10 @@ void shade_compact() {
     // a call is alive when a pixel shows it, or when a living call's snapshot of the picture has its pixels in it
     std::vector<char> live(g_calls.size(), 0);
     for (int i = 0; i < kFbBytes; ++i)
-        if (d.fb[i] >= kHoleBase && size_t(d.fb[i] - kHoleBase) < live.size()) live[size_t(d.fb[i] - kHoleBase)] = 1;
+        {
+            if (d.fb[i] >= kHoleBase && size_t(d.fb[i] - kHoleBase) < live.size()) live[size_t(d.fb[i] - kHoleBase)] = 1;
+            if (d.away_used && d.hu[i] >= kHoleBase && size_t(d.hu[i] - kHoleBase) < live.size()) live[size_t(d.hu[i] - kHoleBase)] = 1;
+        }
     for (size_t j = g_calls.size(); j-- > 0;)
         if (live[j] && !g_calls[j].snap_fb.empty())
             for (int i = 0; i < kFbBytes; ++i) {
@@ -623,8 +646,10 @@ void shade_compact() {
         }
     const bool changed = keep.size() != g_calls.size();   // the calls were moved into `keep` above: they go back either way
     if (changed) {
-        for (int i = 0; i < kFbBytes; ++i)
+        for (int i = 0; i < kFbBytes; ++i) {
             if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]]);
+            if (d.hu[i] >= kHoleBase) d.hu[i] = uint8_t(remap[d.hu[i]]);
+        }
         for (ShadeCall& c : keep)
             for (uint8_t& f : c.snap_fb)
                 if (f >= kHoleBase) f = uint8_t(remap[f]);
@@ -660,6 +685,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_dir", F, {F, F, F}, (void*)&n_vox_dir);
     b.add("__vox_from", F, {F, F, F}, (void*)&n_vox_from);
     b.add("__vox_uv", F, {F, F}, (void*)&n_vox_uv);
+    b.add("__vox_far", F, {F}, (void*)&n_vox_far);
     b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
     b.add("__vox_h", F, {I}, (void*)&n_vox_h);
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
@@ -777,5 +803,7 @@ EC_API int ec_shade_info(int i, int which) {
 }
 EC_API const uint32_t* ec_shade_uniforms(int i) { const ShadeCall* c = call_at(i); return c ? c->u32.data() : nullptr; }
 EC_API const uint8_t* ec_shade_snap_fb(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_fb.empty() ? c->snap_fb.data() : nullptr; }
+EC_API const uint8_t* ec_away_hu() { return device().away_used ? device().hu : nullptr; }
+EC_API const uint16_t* ec_away_dist() { return device().away_used ? device().dz : nullptr; }
 EC_API const float* ec_shade_vcam(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->vcam : nullptr; }
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }

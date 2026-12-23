@@ -1,0 +1,89 @@
+// Sprites in front of and behind a hill. The shader hands back the view depth with deep(); vox_spr after it carries its own distance and the picture
+// shows each sprite pixel only where the sprite is nearer. g_cpu 1: the same scene by vox_draw (the CPU's depth row decides). g_nodeep 1: the
+// shader gives no depth (the control: a far sprite then shows over the hill). g_hud 1: a rectangle drawn over where the sprites were.
+global g_cpu: i64 = 0;
+global g_hud: i64 = 0;
+
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let yy: f32 = ((y as i64) / 2 * 2) as f32 + 0.5;
+    let d: vec3 = vox_ray(x, yy);
+    let h: Hit = walk(vox, vox_pos(), d, 64.0);
+    if (h.id == 0) { return lit(1, 100); }
+    let e: View = vox_eye();
+    return deep(vox_paint(h), 100, vox_depth(h, e.front));
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+        99999999
+    """, 0);
+    vox_tex(r"""
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+        BBBBBBBB
+    """, 1);
+    vox_tex(r"""
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+        FFFFFFFF
+    """, 2);
+    vox_tex(r"""
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+        EEEEEEEE
+    """, 3);
+    vox_block(1, 0, 0, 2);
+    vox_block(2, 1, 1, 2);
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_box(14 | (4 << 8) | (14 << 16), 17 | (12 << 8) | (16 << 16), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_cam(16 * 256, 7 * 256, 3 * 256);
+    vox_look(0, 0 - 60, 40, 0);
+    cls(0);
+    if (g_cpu == 1) {
+        vox_draw();
+    } else {
+        vox_view();
+        shade(land);
+    }
+    // the near sprite (colour F, texture 2): in front of the hill
+    vox_at(15 * 256, 8 * 256, 8 * 256);
+    vox_spr(64 + 2, 2 * 256, 2 * 256, 2);
+    // the far sprite (colour E, texture 3): behind the hill, to its right, so that it is half hidden
+    vox_at(18 * 256, 8 * 256, 24 * 256);
+    vox_spr(64 + 3, 8 * 256, 6 * 256, 2);
+    if (g_hud == 1) {
+        color(4);
+        rect(0, 0, 160, 144);
+    }
+}
