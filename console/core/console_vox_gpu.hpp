@@ -8,7 +8,7 @@
 namespace ember::console::vox {
 
 constexpr int kLookW = 256, kLookH = 176;   // rows 0..159 a texture's 64 pixels, 160 its main colour, 161 a block's side texture, 162 its top texture,
-                                            // 163 its flags & 255, 165 1 for a texture that was made (see look_pack)
+                                            // 163 its kind (block_flags), 164 the rows of a texture (bit r: row r) that hold a texel, 165 1 for a texture that was made (see look_pack)
 constexpr int kWalkSteps = 192;             // cells one walk may visit (reach 64 is about 111 on the worst slant)
 constexpr int kCamValues = 24;              // see camera()
 constexpr int kVoxRow = 2048;               // bytes of the world in a texture row
@@ -34,7 +34,9 @@ void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reac
 bool near_face(float t, float dx, float dy, float dz, int side);
 int paint(int id, int side, float u, float v, bool near = true);
 int paint_main(int id, int side);
-int block_flags(int id);   // vox_block flags & 255: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4..7 the light it gives off
+constexpr int kKindCross = 16;   // in block_flags(): the block is a cross (vox_block shape 1); its hit has side kSideCross
+constexpr int kSideCross = 4;    // the side of a hit on a cross block's plane: the normal is up, the picture is the block's side texture, the light that of the cell above
+int block_flags(int id);   // the kind of a block as a shader reads it: bit 0 liquid, 1 glows, 2 cut-out, 3 not a target, 4 a cross (the light a block gives off is not in it)
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).
 float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which);

@@ -20,8 +20,12 @@ constexpr int kTextures = 160;
 constexpr int kBlocks = 128;
 constexpr int kNoTex = 255;
 constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
-// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*), bit 14 climbable.
+// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*: 0 a cube, 1 a cross, see below), bit 14 climbable.
 constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
+// The shape 1, a cross (flags | 256): in its cell stand two upright flat planes from corner to corner, each with the block's side picture (a clear texel lets the ray
+// through, both sides show it); nothing on the top and the bottom. The block casts no hard shadow and no corner shade, and its picture is lit by the cell above it.
+constexpr int kShapeCross = 1;
+inline bool flags_cross(int flags) { return ((flags >> kFlagShapeShift) & 63) == kShapeCross; }
 constexpr int64_t kMaxCells = 4194304;      // 256 x 64 x 256
 constexpr int64_t kSky = 65535;             // depth16 of a pixel that shows sky or the far layer
 constexpr int kFocal = 228;                 // focal length in half pixels: a 70 degree field of view across 160 (the default)
@@ -48,6 +52,7 @@ struct State {
     // textures and block looks
     uint8_t tex[kTextures][64];
     uint8_t texmain[kTextures];  // most common colour (ties: the lowest), 6 (MIST) for an empty texture
+    uint8_t texrows[kTextures];  // bit r: row r of the texture holds a texel that is not clear (what a cross shows beyond 9 blocks)
     bool texset[kTextures];
     Block blk[kBlocks];
     // camera, sky, mark

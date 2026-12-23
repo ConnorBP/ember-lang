@@ -79,7 +79,7 @@ const char kVoxGlsl[] =
     "int e_vlook(int row, int col) { return int(texelFetch(u_vlook, ivec2(col, row), 0).r); }\n"
     "int e_vox_kind(int id) { return e_vlook(163, id & 127); }\n"
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
-    "bool e_vox_near(float t, vec3 d, int side) { return t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
+    "bool e_vox_near(float t, vec3 d, int side) { return side == 4 ? t < 9.0 : t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
     "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
     "float e_vox_dirc(int i) { return i == 0 ? e_vdir.x : (i == 1 ? e_vdir.y : (i == 2 ? e_vdir.z : 0.0)); }\n"
     "int e_vox_paint(int id, int side) {\n"
@@ -104,6 +104,23 @@ bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inou
   if (id == 0 || id >= 128) return false;
   int kind = e_vlook(163, id);
   if (wet && (kind & 1) != 0) return false;
+  if ((kind & 16) != 0) {   // a cross: two planes, x = z and x + z = 1, from corner to corner of the cell; the nearer first; a clear texel lets the ray through (the twin: try_cell)
+    vec3 o = f - vec3(c);
+    float b1 = d.x - d.z, b2 = d.x + d.z;
+    float t1 = abs(b1) > 1.0e-6 ? (o.z - o.x) / b1 : 3.0e38, t2 = abs(b2) > 1.0e-6 ? (1.0 - o.x - o.z) / b2 : 3.0e38;
+    int ti = e_vlook(161, id);
+    for (int k = 0; k < 2; k++) {
+      float tp = (k == 0) == (t1 <= t2) ? t1 : t2;
+      if (!(tp >= t && tp <= h.t)) continue;
+      float px = o.x + d.x * tp, py = o.y + d.y * tp;
+      if (!(px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0)) continue;
+      float u = clamp(px, 0.0, 0.999), v = clamp(0.999 - py, 0.0, 0.999);
+      if (ti < 160 && (tp < 9.0 ? e_vlook(ti, int(v * 8.0) * 8 + int(u * 8.0)) == 255 : ((e_vlook(164, ti) >> int(v * 8.0)) & 1) == 0)) continue;
+      h.c = c; h.side = 4; h.id = id | (kind << 8); h.t = tp; h.u = u; h.v = v;
+      return true;
+    }
+    return false;
+  }
   vec3 q = f + d * t - vec3(c);
   h.u = clamp(side == 1 ? q.z : q.x, 0.0, 0.999);
   h.v = clamp((side == 1 || side == 2) ? 0.999 - q.y : q.z, 0.0, 0.999);
@@ -181,7 +198,7 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
   float ivy = 1.0 / max(d.y, 0.000001), far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;
   vec2 tg = (vec2(g << 2) + 4.0 * q - f.xz) * inv;
   int side = -1;
-  VHit h; int oy = int(floor(f.y));
+  VHit h; h.t = -1.0; int oy = int(floor(f.y));   // h.t < 0: a cross block is never in the way of a sun ray
   for (int i = 0; i < 48; i++) {
     float te = min(tg.x, tg.y);
     uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); float tH = (float(m4.r) - f.y) * ivy; bool in4 = tH > t || (tH == t && t > 0.0);
@@ -242,7 +259,8 @@ float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_v
     "  float own = e_vchan(e_vox_raw(ax, ay, az), which);\n"
     "  ivec3 sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);\n"
     "  float fa = u, fb = v;\n"
-    "  if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }\n"
+    "  if (side == 4) { fa = 0.5; fb = 0.5; }\n"
+    "  else if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }\n"
     "  else if (side == 2) { sa = ivec3(1, 0, 0); sb = ivec3(0, 1, 0); fb = 1.0 - v; }\n"
     "  int da = fa < 0.5 ? -1 : 1, db = fb < 0.5 ? -1 : 1;\n"
     "  ivec3 p = ivec3(ax, ay, az);\n"
@@ -261,7 +279,8 @@ vec3 e_vox_light3(int cs, int soft1, int soft2) {
   ivec3 p = ivec3((cs & 511) - 1, ((cs >> 9) & 511) - 1, ((cs >> 18) & 511) - 1), sa = ivec3(1, 0, 0), sb = ivec3(0, 0, 1);
   int side = (cs >> 27) & 7;
   float fa = u, fb = v;
-  if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }
+  if (side == 4) { fa = 0.5; fb = 0.5; }   // a cross: the light of the cell above it, no blend
+  else if (side == 1) { sa = ivec3(0, 0, 1); sb = ivec3(0, 1, 0); fb = 1.0 - v; }
   else if (side == 2) { sb = ivec3(0, 1, 0); fb = 1.0 - v; }
   if (fa < 0.5) sa = -sa;
   if (fb < 0.5) sb = -sb;
@@ -279,8 +298,8 @@ vec3 e_vox_light3(int cs, int soft1, int soft2) {
   vec2 ld = (!aa && !ab) ? la : (ad ? vec2(e_vchan(rd, 0), e_vchan(rd, 1)) : dim);
   float wa = abs(fa - 0.5), wb = abs(fb - 0.5);
   vec2 l = own * (1.0 - wa) * (1.0 - wb) + la * wa * (1.0 - wb) + lb * (1.0 - wa) * wb + ld * wa * wb;
-  bool ba = !aa && ra != 0 && ra != soft1 && ra != soft2 && (e_vox_kind(ra) & 1) == 0, bb = !ab && rb != 0 && rb != soft1 && rb != soft2 && (e_vox_kind(rb) & 1) == 0;
-  bool bd = (ba && bb) || (!ad && rd != 0 && rd != soft1 && rd != soft2 && (e_vox_kind(rd) & 1) == 0);
+  bool ba = !aa && ra != 0 && ra != soft1 && ra != soft2 && (e_vox_kind(ra) & 17) == 0, bb = !ab && rb != 0 && rb != soft1 && rb != soft2 && (e_vox_kind(rb) & 17) == 0;
+  bool bd = (ba && bb) || (!ad && rd != 0 && rd != soft1 && rd != soft2 && (e_vox_kind(rd) & 17) == 0);
   return vec3(l, (ba ? wa * (1.0 - wb) : 0.0) + (bb ? (1.0 - wa) * wb : 0.0) + (bd ? wa * wb : 0.0));
 }
 vec3 e_vl = vec3(0.0);
@@ -573,7 +592,7 @@ private:
                "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
                "  VHit h; e_vox_go(e_from, e_dir, e_rc, h);\n"
                "  if (h.id == 0) return " + st + "(" + miss + ");\n"
-               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else n.z = e_dir.z >= 0.0 ? -1.0 : 1.0;\n"
+               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else if (h.side == 2) n.z = e_dir.z >= 0.0 ? -1.0 : 1.0; else n.y = 1.0;\n"
                "  return " + st + "(" + hit + ");\n";
         return true;
     }
