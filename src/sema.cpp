@@ -1392,7 +1392,68 @@ struct Checker {
     // same-signedness widening is represented by the ordinary typed CastExpr
     // so codegen sees the conversion explicitly; narrowing/signedness changes
     // remain available only through source-level `as`.
+    // GA-LANG-06: an expression built only from untyped integer literals with
+    // unary - / ~ and the binary operators + - * & | ^ << >> takes the narrow
+    // integer type it is used with. The whole tree is folded in i64 first
+    // (so `-2147483648` works although 2147483648 alone does not fit i32) and
+    // checked against `want`; it then becomes ONE IntLit of that type. A tree
+    // that cannot be folded (division, a named const, a typed operand) is
+    // left to the ordinary rules. Idempotent: the result is a typed IntLit.
+    static bool is_untyped_int_const_tree(const Expr& e, bool& has_op) {
+        if (auto* l = dynamic_cast<const IntLit*>(&e))
+            return !l->computed && !l->wide && (!l->ty || (l->ty->prim == Prim::I64 && l->ty->enum_name.empty()));
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+            if (u->op != UnaryExpr::Op::Neg && u->op != UnaryExpr::Op::BitNot) return false;
+            has_op = true;
+            return is_untyped_int_const_tree(*u->operand, has_op);
+        }
+        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+            switch (b->op) {
+            case BinExpr::Op::Add: case BinExpr::Op::Sub: case BinExpr::Op::Mul:
+            case BinExpr::Op::And: case BinExpr::Op::Or: case BinExpr::Op::Xor:
+            case BinExpr::Op::Shl: case BinExpr::Op::Shr: break;
+            default: return false;
+            }
+            if (b->is_overload) return false;
+            has_op = true;
+            return is_untyped_int_const_tree(*b->lhs, has_op) && is_untyped_int_const_tree(*b->rhs, has_op);
+        }
+        return false;
+    }
+    static bool int_value_fits(int64_t v, Prim p) {
+        switch (p) {
+        case Prim::U8:  return v >= 0 && v <= 0xFF;
+        case Prim::U16: return v >= 0 && v <= 0xFFFF;
+        case Prim::U32: return v >= 0 && v <= 0xFFFFFFFFLL;
+        case Prim::U64: return v >= 0;
+        case Prim::I8:  return v >= -128 && v <= 127;
+        case Prim::I16: return v >= -32768 && v <= 32767;
+        case Prim::I32: return v >= -2147483648LL && v <= 2147483647LL;
+        default: return true;
+        }
+    }
+    // `demand_bare`: a lone literal that does not fit is an error too (check_value
+    // is a demand; a BinExpr operand is only a hint, its bare literal keeps the old rules).
+    void fold_narrow_const(ExprPtr& slot, const Type* want, bool demand_bare = true) {
+        if (!slot || !want || !is_num_int(want) || !want->enum_name.empty() || !want->struct_name.empty() ||
+            want->prim == Prim::I64) return;
+        bool has_op = false;
+        if (!is_untyped_int_const_tree(*slot, has_op)) return;
+        if (!has_op && !demand_bare) return;
+        int64_t v;
+        if (!try_eval_const_i64(*slot, v, true)) return;
+        if (!int_value_fits(v, want->prim)) {
+            if (want->prim == Prim::U64 && !has_op) return;   // a bare literal: adapt_int_lit's rule
+            sema_err(std::to_string(v) + " does not fit " + want->to_string(), slot->loc.line, slot->loc.col);
+        }
+        if (!has_op) return;   // a bare literal that fits: adapt_int_lit does it
+        auto lit = std::make_unique<IntLit>();
+        lit->loc = slot->loc; lit->v = v; lit->computed = true; lit->ty = want;
+        slot = std::move(lit);
+    }
+
     const Type* check_value(ExprPtr& slot, const Type* want, bool allow_struct_ret_call = false) {
+        fold_narrow_const(slot, want);
         const Type* got = check_expr(*slot, want, allow_struct_ret_call);
         tc_swap(slot);   // GA-LANG-14: a handled len / cap builtin call becomes its lowered node
         // Integer literals retain contextual adaptation (including a fitting
@@ -5350,11 +5411,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 const bool lit_lhs = dynamic_cast<IntLit*>(b->lhs.get()) != nullptr;
                 const bool saved = defer_wide_check;
                 if (lit_lhs) defer_wide_check = true;
-                lt = check_expr(*b->lhs);
+                // a float literal expression takes the wanted float type (`let f: f32 = 0.5 * 0.5`)
+                lt = check_expr(*b->lhs, expected && expected->is_float() ? expected : nullptr);
                 defer_wide_check = saved;
             }
         }
+        const bool is_shift_op = (b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr);
+        if (!is_shift_op) fold_narrow_const(b->rhs, lt, false);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
         const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
+        if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op) && op) fold_narrow_const(b->lhs, rt, false); }
         // re-check a literal lhs with rhs's type so `200.0f * s` (s:f32) adapts lhs to f32,
         // and `500 + u64var` adapts lhs int literal to u64 (docs/spec/TYPE_SYSTEM.md Section 6 literal adaptation).
         // StringLit is included here too so `"prefix: " + report` (literal on
@@ -5542,7 +5607,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // exactly INT64_MIN, a legal i64.
         if (u->op == UnaryExpr::Op::Neg)
             if (auto* wl = dynamic_cast<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
-        const Type* ot = check_expr(*u->operand);
+        const Type* ot = check_expr(*u->operand, u->op == UnaryExpr::Op::Neg && expected && expected->is_float() ? expected : nullptr);
         if (u->op == UnaryExpr::Op::Not) {
             if (!ot->is_bool()) sema_err("'!' requires bool", u->loc.line, u->loc.col);
             e.ty = &type_bool();
@@ -5590,7 +5655,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* t = dynamic_cast<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
         if (!ct->is_bool()) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
-        const Type* tt = check_expr(*t->then_e);
+        // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
+        if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
+        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float()) ? expected : nullptr);
         const Type* et = check_expr(*t->else_e, tt);
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
