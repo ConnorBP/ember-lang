@@ -503,6 +503,23 @@
   }
   // What the player has in hand (pad_caps): bits 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 D-pad,
   // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch.
+  // Evidence of the player's input (the same block as feat/cf-web's webPadCaps keeps): a key at the game, a mouse, a touch. A key typed into the editor or the soft keyboard (keyCode 229) is no sign of a keyboard at the game.
+  const seenIn = { key: false, mouse: false, touch: false };
+  (function watchInput() {
+    const on = function (t, f) { try { document.addEventListener(t, f, { capture: true, passive: true }); } catch (e) { /* no document */ } };
+    on('keydown', function (e) {
+      const t = e.target, tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
+      if (e.isTrusted === false || e.keyCode === 229 || tag === 'textarea' || tag === 'input' || tag === 'select' || (t && t.isContentEditable)) return;
+      seenIn.key = true;
+    });
+    on('pointerdown', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; else if (e.pointerType === 'touch') seenIn.touch = true; });
+    on('pointermove', function (e) { if (e.pointerType === 'mouse') seenIn.mouse = true; });
+    on('touchstart', function () { seenIn.touch = true; });
+  })();
+  function mq(q) { return !!(window.matchMedia && window.matchMedia(q).matches); }
+  let plusUsed = false;                 // a stick or an extra button of the Plus shell was really used since the page opened (the keymap hint only for a player who has them)
+  // What the Plus shell's own controls add (plus_shell.js plusPadCaps): only for a player who can only touch (a coarse pointer, no key yet) or who has used them.
+  function plusCaps() { return EP.PlusShell ? EP.PlusShell.plusPadCaps({ shell: activeShell, coarse: mq('(pointer: coarse)'), keySeen: seenIn.key, used: plusUsed }) : 0; }
   function webPadCaps() {
     let c = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -513,7 +530,7 @@
     const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     if (coarse || navigator.maxTouchPoints > 0 && !c) c |= 512;
     if (!coarse) c |= 128 | 256;
-    if (activeShell === 'plus') c |= 1 | 2 | 4 | 8 | 16 | 64;   // left/right sticks, X/Y, shoulders, triggers, stick clicks
+    c |= plusCaps();   // the Plus shell's sticks, X/Y, shoulders, triggers and stick clicks, when the player has them
     return c;
   }
 
@@ -3744,9 +3761,10 @@
         shellEl: el.shell,
         initialShell: activeShell,
         onButtonChange: function (_bits, bit, pressed) {
-          if (pressed && typeof bit === 'number' && bit >= 0) latched |= (1 << bit);
+          if (pressed && typeof bit === 'number' && bit >= 0) { latched |= (1 << bit); plusUsed = true; }
           updateDown();
         },
+        onStickChange: function (_idx, v) { if (v && (v.x || v.y)) plusUsed = true; },
         onShellChange: function (mode) {
           const next = mode === 'plus' ? 'plus' : 'pocket';
           const changed = next !== activeShell;

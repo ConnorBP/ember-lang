@@ -56,6 +56,16 @@
     return 'pocket';
   }
 
+  // What the Plus shell's own controls add to pad_caps (bits 0 and 1 the sticks, 2 X and Y, 3 shoulders, 4 triggers, 6 stick clicks): only for a player who can only touch
+  // (a coarse primary pointer and no key pressed at the game yet) or who has really used a stick or an extra button of the shell since the page opened. A desktop player with a
+  // keyboard and a mouse gets none of them from the shell merely being on (a cart can switch it on by itself).
+  const PLUS_CAPS = 1 | 2 | 4 | 8 | 16 | 64;
+  function plusPadCaps(o) {
+    if (!o || o.shell !== 'plus') return 0;
+    if (o.used) return PLUS_CAPS;
+    return o.coarse && !o.keySeen ? PLUS_CAPS : 0;
+  }
+
   // Pinned integer axis scaling matching web/console/app.js stickAxisValue(r, dz): -127..127, 127 at full travel.
   function stickAxisValue(r, dz) {
     let a = Math.abs(r);
@@ -433,19 +443,21 @@
       if (vars) { st.setProperty('--dw', r.dw + 'px'); st.setProperty('--dh', r.dh + 'px'); }
     }
     function clearBox(node) {
-      ['left', 'top', 'width', 'height', 'right', 'bottom'].forEach(function (k) { node.style.removeProperty(k); });
+      ['left', 'top', 'width', 'height', 'right', 'bottom'].forEach(function (k) { node.style[k] = ''; });
       node.style.removeProperty('--dw'); node.style.removeProperty('--dh');
     }
     function setWide(L, tops) {
       if (!shellEl) return false;
       const bezel = shellEl.querySelector('.bezel'), well = shellEl.querySelector('.well'), brand = shellEl.querySelector('.brand');
+      if ((!!L && currentShell === 'plus') !== wideOn) clear();     // a rotation moves every control under the thumbs: what was held is released
       if (!L || currentShell !== 'plus') {
         if (wideOn || shellEl.classList.contains('pw')) {
           shellEl.classList.remove('pw', 'pw-nobrand');
-          ['left', 'top', 'width', 'height', '--pw-bx', '--pw-by', '--pw-bw', '--pw-bh'].forEach(function (k) { shellEl.style.removeProperty(k); });
+          ['left', 'top', 'width', 'height'].forEach(function (k) { shellEl.style[k] = ''; });
+          ['--pw-bx', '--pw-by', '--pw-bw', '--pw-bh'].forEach(function (k) { shellEl.style.removeProperty(k); });
           WIDE_IDS.forEach(function (id) { const e = wideEl(id); if (e) clearBox(e); });
           if (bezel) clearBox(bezel);
-          if (well) { well.style.removeProperty('width'); well.style.removeProperty('height'); }
+          if (well) { well.style.width = ''; well.style.height = ''; }
           if (brand) clearBox(brand);
         }
         wideOn = false;
@@ -532,6 +544,8 @@
     resolveShell: resolveShell,
     stickAxisValue: stickAxisValue,
     stickVec: stickVec,
+    plusPadCaps: plusPadCaps,
+    PLUS_CAPS: PLUS_CAPS,
     WIDE: WIDE,
     wideLayout: wideLayout,
     uprightWing: uprightWing,
