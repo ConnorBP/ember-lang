@@ -7673,17 +7673,20 @@ fn land(x: f32, y: f32) -> i64 {
                     let mut fl: i64 = 320;
                     if (plain) { if (e < 0.5) { fl = 64; } } else { fl = water_floor(h.at, h.y, sx, sz); }
                     let m: i64 = fl / 64;
-                    // the steps of the depth, always water: TIDE, light and clear where it is shallow (by day about 78, 62, 46 of 100), the ground's own colour showing through as a sparse
-                    // ordered pattern (one pixel in four next to the shore, one in eight a block further out)
-                    if (m <= 1) { col = C_TIDE; b = bw * 1.22; if (dth < 0.25 && !plain) { col = ground_colour(fl % 64); b = b * 1.08; } }
-                    else if (m == 2) { col = C_TIDE; b = bw * 0.97; if (dth < 0.125) { col = ground_colour(fl % 64); b = b * 1.08; } }
-                    else { col = C_TIDE; b = bw * 0.72; }
-                    // the light that dances on the ground under shallow water, by day only
-                    if (m <= 2 && !plain && gl_day > 0.5 && sk > 0.5) {
-                        let gx: f32 = ax + sx * (m as f32 - 0.5);
-                        let gz: f32 = az + sz * (m as f32 - 0.5);
-                        let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
-                        if (ln < 0.5 * near) { b = b * 1.25; }
+                    // the steps of the depth, always water: TIDE, bright and clear where it is shallow (by day about 92, 70, 46 of 100)
+                    col = C_TIDE;
+                    b = bw * (m <= 1 ? 1.45 : (m == 2 ? 1.1 : 0.72));
+                    if (m <= 2 && !plain) {
+                        // the place on the ground that this pixel sees, bent by the waves
+                        let gx: f32 = ax + sx * (m as f32 - 0.5) + crest * 0.1;
+                        let gz: f32 = az + sz * (m as f32 - 0.5) + crest * 0.08;
+                        // close by the ground shows through in patches that lie still on it (a pattern of the screen would run along the shore as dashes, small far ones would be specks)
+                        if (m <= 1 && h.far < 9.0 && gl_noise(gx * 1.7, gz * 1.7) > 0.70 + h.far * 0.02) { col = ground_colour(fl % 64); b = b * 0.72; }
+                        // and light dances on it, by day only
+                        if (gl_day > 0.5 && sk > 0.5) {
+                            let ln: f32 = abs(sin(gx * 2.1 + t * 0.9 + sin(gz * 1.7 - t * 0.5))) + abs(sin(gz * 2.3 - t * 0.7 + sin(gx * 1.3 + t * 0.4)));
+                            if (ln < 0.5 * near) { b = b * 1.2; }
+                        }
                     }
                     // crests: lighter and rough (a dithered edge), troughs smooth; they run over the shallow part too
                     if (crest > 0.45) { b = b * (m <= 2 ? 1.18 : 1.32); if (crest > 0.8 && dth > 0.5 && m >= 3) { col = C_MIST; b = bw * 0.9; } }
