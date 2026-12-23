@@ -30,11 +30,24 @@ struct VaryRule {
     uint8_t has_seed = 0;   // 1 if explicit seed was given
     uint16_t seed = 0;      // 0..9999 (resolved from FNV-1a(name) % 10000 when !has_seed)
 };
+// One lane's filter line (plan_FILTER_LAB 6.1). type 0 = none.
+struct FilterSpec {
+    uint8_t type = 0;      // 0 off, 1..8 howl howl_hp howl_late cascade cascade12 prism prism_bp squelch
+    uint16_t cut = 1000;   // Hz 20..20000
+    uint8_t res = 0, env = 0, drive = 0, key = 0;   // 0..15
+    uint16_t dec = 200;    // ms 1..5000
+    bool operator==(const FilterSpec& o) const {
+        return type == o.type && cut == o.cut && res == o.res && env == o.env && drive == o.drive && key == o.key && dec == o.dec;
+    }
+};
 struct TuneSection {
     char name[16] = {};
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
     int glide = 60;   // ms a "~" slide takes (plan_MUSIC_SLIDE 3.2)
+    int bw = 2, bv = 10;   // the bass wave (0..3) and volume: triangle 10 unless the text says `bass <wave> [vol]`
+    int dw = 2, dv = 10;   // the bass while its filter is not running (`fallback <wave> [vol]`): triangle 10, what the bass was before filters
+    FilterSpec flt[3];
     uint8_t row[4][kTuneRow] = {};
     int len[4] = {0, 0, 0, 0};
     uint8_t chords[kMaxTuneBars] = {};
@@ -50,6 +63,9 @@ struct Tune {
     int name_len = 0;
     int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
     int glide = 60;
+    int bw = 2, bv = 10;
+    int dw = 2, dv = 10;
+    FilterSpec flt[3];
     uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
     int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
     uint8_t chords[kMaxTuneBars];
@@ -73,6 +89,9 @@ struct Music {
     uint8_t vary_buf[4][16] = {};         // active 16-step variation buffer for the current bar
     bool vary_active[4] = {false, false, false, false};
     int lane_vol[4] = {15, 15, 15, 15};   // per-lane gain 0..15 (15 = full)
+    bool fo_set[3] = {false, false, false};   // music_filter(lane, cut, res) is in force on the lane
+    FilterSpec fo[3];                         // ... and what it set: type 0 = off, else only cut and res count (mu_refresh_filters)
+    FilterSpec cur[3];                        // the filter each lane has now (the sequenced line or the override)
     int tps_ovr = 0;                      // 0 = section default; 2..30 = live tempo override
     int key_shift = 0;                    // -24..+24 semitone transpose
     int mode_ovr = -1;                    // -1 = section default; 0..7 = live mode remap
@@ -114,6 +133,7 @@ struct Device {
     uint32_t btn_now = 0, btn_prev = 0;
     int8_t axes[4] = {0, 0, 0, 0};   // lx, ly, rx, ry, -127..127, latched per tick (ec_tick_ex)
     int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields];
+    int32_t fltab[kFilterLanes * kFilterFields] = {};   // ec_audio_filters()
     int aq_n = 0;
     int aq_music = kMaxAudioEvents + kMusicEvents;   // index of the first sequencer record in this window (past the end: none)
     Music mu;

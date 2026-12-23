@@ -184,7 +184,7 @@ Changed:
 
 | # | Template |
 |---|---|
-| T11 | `music: line N: unknown header word (use tps, key, mode, lead, glide)`, with `, vibrato` added in S7. Sections: `unknown section word (...)` with the same list. In the twin this is `HDR_WORDS` |
+| T11 | `music: line N: unknown header word (use tps, key, mode, lead, bass, glide)`, with `, vibrato` added in S7. Sections: `unknown section word (...)` with the same list. In the twin this is `HDR_WORDS` |
 | T22/T23 | lead help: `is not a degree (use 0-9, a-e, ., ~ or -)` |
 
 New:

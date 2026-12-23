@@ -1,6 +1,7 @@
 // audio_pipeline.cpp — Implementation of EmberModule, .audiopipe DAG compiler,
 // and immutable ProcessPlan execution.
 #include "audio_pipeline.hpp"
+#include "audio_jit_recipe.hpp"
 
 #include "binding_builder.hpp"
 #include "codegen.hpp"
@@ -28,10 +29,7 @@
 
 namespace EmberVst3 {
 
-// The recipe the plugin ships with: passes that never change a float result (no reassociation, no fusing, no reordering of
-// float operations). The audio ABI is one module compiled at once, so `inline` may take any function of it.
-static const char* kAudioPassRecipe =
-    "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole";
+// The recipe the plugin ships with: audio_jit_recipe.hpp (shared with ember_aot).
 
 bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std::string& err);
 
@@ -52,7 +50,7 @@ bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std:
     out = AudioJitOptions{};
     if (spec == "none" || spec.empty()) return true;
     std::string rest = spec;
-    if (spec == "default") rest = "passes,regalloc,inline,samples,forward,operands,cmpbr,index,layout,framesp";
+    if (spec == "default") rest = kDefaultAudioJitSpec;
     std::size_t pos = 0;
     while (pos <= rest.size()) {
         std::size_t c = rest.find(',', pos);

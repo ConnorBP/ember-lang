@@ -84,19 +84,19 @@ fn hub_room_h0() {
 // H1 Great Hall: the crossroads and the bell stair. Planks climb west, two Candlesnails on them; the floor gap in the east is where H0's stair comes up.
 fn hub_room_h1() {
     hub_load(r"""###....#############
-#..................#
+#.......6....7.....#
 #..----............#
 #...........B...B..#
 #......----........#
-#............ww....#
 #..................#
+#...............7..#
 #...----...........#
 #..................#
-#...............ww.#
+#.8................#
 #......----........#
+#3.................#
 #..................#
-#..................#
-..........----......
+.....1...2----......
 ....................
 ============......==""");
 }
@@ -104,18 +104,18 @@ fn hub_room_h1() {
 // H2 Gallery: a Thimble Guard stands in a two-tile tunnel under a pillar (cols 7-10), the only way between the shaft in the west and the hall in the east: it cannot be walked past or jumped over, so the way on is the fight; chalk in the shaft's foot hides the mote; the shelf over the shaft is the way on to L1 (Flutter); the balcony east of the pillar holds the Glasskey door (sealed, Flutter).
 fn hub_room_h2() {
     hub_load(r"""####################
-#......####........#
+#8.....####........#
 #...B..####B....B..#
+#......####.2....5.#
 #......####........#
-#..ww..####..ww....#
-#......####........#
-#......####........#
-#......####........#
+#...1..####......1.#
+#3.....####........#
+#......####..4.....#
 .......####........#
 .......####........#
 ====...####..======#
 ####...####..#######
-####...####........#
+####...####.7....7.#
 #.xx................
 #.xx................
 ====================""");
@@ -124,17 +124,17 @@ fn hub_room_h2() {
 // H3 Banner Hall: banners are one-way planks; two Rattlepots hop between the floor and the planks; the highest banner holds a mote (Flutter), and the gap in the ceiling over it (columns 3-4, a plank under it at feet 16 to jump from) climbs to the Crown Gate; the east doorway (rows 13-14) leads to the Broken Bridge.
 fn hub_room_h3() {
     hub_load(r"""###..###############
-#..................#
+#....8..1...2...1..#
 #..--.....B...B....#
 #..................#
 #.------...........#
-#...........ww.....#
-#...............ww.#
 #..................#
+#....4.....5.......#
+#6................6#
 #..................#
 #.....-------......#
 #..................#
-#..................#
+#.......3..........#
 #.------..------...#
 ....................
 ....................

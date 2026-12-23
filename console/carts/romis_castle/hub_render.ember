@@ -246,7 +246,7 @@ fn hub_draw_toast() {
 // the ability scroll after a shrine: what was learned and how to use it
 fn hub_draw_scroll() {
     if (g_hub_scroll >= SCR_KEY) { hub_draw_note(); return; }
-    ui_panel(20, 38, 120, 58, STEEL);
+    ui_panel(20, 38, 120, 66, STEEL);
     let a: i64 = g_hub_scroll - 1;
     if (a == AB_FLUTTER) {
         ui_text_c("FLUTTER", 44, GLOW);
@@ -267,15 +267,18 @@ fn hub_draw_scroll() {
         ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
         ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
     }
-    ui_text_c("A: OK", 84, STEEL);
+    ui_text_c("KNEEL HERE AGAIN: HOME", 84, AMBER);
+    ui_text_c("A: OK", 94, STEEL);
 }
 
 fn hub_draw_menu() {
-    ui_panel(40, 40, 80, 47, STEEL);
-    ui_text_c("PAUSED", 46, GLOW);
-    ui_menu_row("RESUME", 58, g_hub_menu == 0);
-    ui_menu_row("MAP", 67, g_hub_menu == 1);
-    ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
+    ui_panel(40, 40, 80, 50, STEEL);
+    ui_text_c("PAUSED", 43, GLOW);
+    ui_menu_row("RESUME", 53, g_hub_menu == 0);
+    ui_menu_row("MAP", 62, g_hub_menu == 1);
+    ui_menu_row("QUIT TO TITLE", 71, g_hub_menu == 2);
+    pol_minimap();
+    pol_time_line();
     hub_draw_goal();
 }
 

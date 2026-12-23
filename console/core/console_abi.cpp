@@ -67,6 +67,7 @@ EC_API int ec_log_len(void) { return int(ember::console::device().log.size()); }
 EC_API void ec_log_clear(void) { ember::console::device_log_clear(); }
 
 EC_API const int32_t* ec_audio_ptr(void) { return ember::console::device().aq; }
+EC_API const int32_t* ec_audio_filters(void) { return ember::console::device().fltab; }
 EC_API int ec_audio_count(void) { return ember::console::device().aq_n; }
 EC_API int ec_audio_music(void) {
     const ember::console::Device& d = ember::console::device();

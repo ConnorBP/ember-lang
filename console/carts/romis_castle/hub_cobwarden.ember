@@ -1,0 +1,242 @@
+// ROMI'S CASTLE - the Cobwarden (U5 Cobweb Hall): the state machine, its two attacks, the shockwaves, the rubble, the draw. Called from the hooks of hub_rooms_c.ember.
+
+// TWO ATTACKS, alternating (the first is always the slam). SLAM: one arm up, then a shockwave along the floor: jump it or stand on a plank. RUBBLE: both arms up and a roar, three floor marks
+// flash (the first under Romi, the others 32 and 64 px toward the middle) for CW_RTELL ticks, then rocks fall in the marked columns: step out of the marks (a plank is no cover). After either
+// attack the lantern is bare (after the rubble 150 ticks, the crossing is longer). Then it is hit from behind as before.
+// ---- the Cobwarden (U5): state in wing globals, hooks below. 3 lantern hits. A cycle: it walks at Romi, locks its facing and raises its arm (the tell), slams (a shockwave runs along the floor both ways:
+// jump it, or stand on a plank), then its back-lantern is bare for 120 ticks: only a sparkle from BEHIND (the side away from where it faces) hits it, and every hit ends the window. It
+// speeds up with each hit. The planks of the hall are the way round it (24 px a step: the west plank, the middle one above its head, the east plank). Its death saves SAV_PROGRESS bit 17 and
+// brings the Dash shrine; a fallen Romi meets it whole again. ----
+const CW_TOP: i64 = 88;                 // the body is drawn 32 x 32, feet on the floor (y 120); a sparkle is spent on it from y 88
+const CW_BODY: i64 = 103;                // but only the lower 17 px (belly and legs) hurt to touch: a leap over its shoulders from a plank is safe
+const CW_WALK: i64[3] = [100, 76, 54];  // ticks of walking before the tell, by phase (hits taken)
+const CW_TELL: i64[3] = [36, 30, 24];   // the tell: 24 ticks at least in every phase
+const CW_RTELL: i64[3] = [52, 46, 40];  // the rubble's tell (marks flashing), by phase
+const CW_ROCK_V: i64 = 4;               // a rock falls 4 px a tick from y 8 to the floor (28 ticks)
+const CW_OPEN_R: i64 = 150;             // the bare lantern after the rubble
+const CW_OPEN: i64 = 120;               // the lantern is bare this long after a slam (crossing over the middle plank takes about 90 ticks)
+const CW_XMIN: i64 = 56;                // the left edge of the body stays in 56..72 (the planks at its sides are clear of it, the middle plank is over it)
+const CW_XMAX: i64 = 72;
+global g_cw_on: bool = false;
+global g_cw_st: i64 = 0;                // 0 walking, 1 tell, 2 slam, 3 lantern bare, 4 hit, 5 falling
+global g_cw_t: i64 = 0;
+global g_cw_x: i64 = 0;                 // the left edge in sub-pixels
+global g_cw_f: i64 = 1;                 // facing: 0 east, 1 west
+global g_cw_hp: i64 = 3;
+global g_cw_wx: i64[2] = [0, 0];        // the shockwaves' x in sub-pixels (the centre)
+global g_cw_wd: i64[2] = [0, 0];        // 1 east, -1 west, 0 none
+global g_cw_n: i64 = 0;                 // attacks begun this fight (odd: the rubble)
+global g_cw_k: i64 = 0;                 // the attack of this cycle: 0 slam, 1 rubble
+global g_cw_mx: i64[3] = [0, 0, 0];     // the marks' centres (0: none) and the rocks' tops (-1: not falling)
+global g_cw_my: i64[3] = [-1, -1, -1];
+
+fn hub_cw_start() {
+    g_cw_on = sv_field(SAV_PROGRESS, 17, 1) == 0;
+    g_cw_st = 0; g_cw_t = 0; g_cw_hp = 3; g_cw_f = 1;
+    g_cw_x = 64 * FP;
+    g_cw_wd[0] = 0; g_cw_wd[1] = 0; g_cw_n = 0; g_cw_k = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_mx[i] = 0; g_cw_my[i] = -1; }
+    if (g_cw_on) { g_hub_ek[0] = EK_NONE; }      // the shrine waits for the Cobwarden's fall
+    hub_cw_mirror();
+}
+
+// the state is mirrored into the arrays of entity slot 5 (kind none, so nothing else reads them) for the tests' state dump: e5x the left edge, e5y the state, e5v the facing, e5t the timer,
+// e5z the lantern hits left, e5hp 1 while it lives
+fn hub_cw_mirror() {
+    g_hub_ex[5] = g_cw_x; g_hub_ey[5] = g_cw_st; g_hub_ev[5] = g_cw_f; g_hub_et[5] = g_cw_t; g_hub_ez[5] = g_cw_hp; g_hub_ehp[5] = g_cw_on ? 1 : 0;
+    g_hub_ep[5] = g_cw_k;
+    for (let mut i: i64 = 0; i < 3; i += 1) { g_hub_ex[2 + i] = g_cw_mx[i] * FP; g_hub_ey[2 + i] = g_cw_my[i]; }
+}
+
+fn hub_cw_tick() {
+    hub_cw_waves();
+    g_cw_t += 1;
+    let st: i64 = g_cw_st;
+    let ph: i64 = 3 - g_cw_hp;
+    if (st == 0) { hub_cw_walk(ph); }
+    else if (st == 1) { hub_cw_tell(ph); }
+    else if (st == 2) { if (g_cw_t >= 14) { g_cw_st = 3; g_cw_t = 0; } }
+    else if (st == 6) { hub_cw_rocks(); }
+    else if (st == 3) { if (g_cw_t >= (g_cw_k == 1 ? CW_OPEN_R : CW_OPEN)) { g_cw_st = 0; g_cw_t = 0; } }
+    else if (st == 4) { if (g_cw_t >= 30) { g_cw_st = 0; g_cw_t = 0; } }
+    else { hub_cw_fall(); hub_cw_mirror(); return; }
+    hub_cw_touch();
+    hub_cw_mirror();
+}
+
+// walking: face Romi and close in (0.4 px a tick), then the tell
+fn hub_cw_walk(ph: i64) {
+    let cx: i64 = (g_cw_x >> 8) + 16;
+    let rx: i64 = hub_px() + 3;
+    g_cw_f = rx < cx ? 1 : 0;
+    if (rx < cx - 6 || rx > cx + 6) {
+        let nx: i64 = g_cw_x + (g_cw_f == 1 ? -100 : 100);
+        if (nx >= CW_XMIN * FP && nx <= CW_XMAX * FP) { g_cw_x = nx; }
+    }
+    if (g_cw_t >= CW_WALK[ph]) { hub_cw_begin(); }
+}
+
+// the tell begins: this cycle's attack is the slam or the rubble; the rubble's marks are set now, on where Romi stands
+fn hub_cw_begin() {
+    g_cw_st = 1;
+    g_cw_t = 0;
+    g_cw_k = g_cw_n & 1;
+    g_cw_n += 1;
+    if (g_cw_k == 0) { return; }
+    let rx: i64 = (hub_px() + 3) & ~7;
+    let s: i64 = rx < 80 ? 32 : -32;
+    for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_mx[i] = rx + i * s; g_cw_my[i] = -1; }
+    if (g_hub_msg_t == 0) { hub_msg(24); }
+}
+
+fn hub_cw_tell(ph: i64) {
+    if (g_cw_k == 1) {
+        if (g_cw_t >= CW_RTELL[ph]) { g_cw_st = 6; g_cw_t = 0; for (let mut i: i64 = 0; i < 3; i += 1) { g_cw_my[i] = 8; } sfx_thunk(); }
+    } else if (g_cw_t >= CW_TELL[ph]) { hub_cw_slam(); }
+}
+
+// the rocks fall in the marked columns; a rock that meets Romi hurts and breaks, a rock at the floor breaks
+fn hub_cw_rocks() {
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let y: i64 = g_cw_my[i];
+        if (y < 0) { continue; }
+        let mx: i64 = g_cw_mx[i];
+        if (rx + HB_W > mx - 4 && rx < mx + 4 && ry + HB_H > y && ry < y + 8) { hub_hurt(rx + 3 < mx ? -1 : 1); g_cw_my[i] = -1; g_cw_mx[i] = 0; continue; }
+        if (y >= 112) { g_cw_my[i] = -1; g_cw_mx[i] = 0; continue; }
+        g_cw_my[i] = y + CW_ROCK_V;
+    }
+    if (g_cw_t >= 30) { g_cw_st = 3; g_cw_t = 0; }
+}
+
+fn hub_cw_slam() {
+    g_cw_st = 2;
+    g_cw_t = 0;
+    let c: i64 = ((g_cw_x >> 8) + 16) * FP;
+    g_cw_wx[0] = c; g_cw_wd[0] = 1;
+    g_cw_wx[1] = c; g_cw_wd[1] = -1;
+    sfx_thunk();
+}
+
+// the shockwaves run at 1.5 px a tick, 8 px high along the floor
+fn hub_cw_waves() {
+    for (let mut k: i64 = 0; k < 2; k += 1) {
+        if (g_cw_wd[k] == 0) { continue; }
+        g_cw_wx[k] += g_cw_wd[k] * 384;
+        let x: i64 = g_cw_wx[k] >> 8;
+        if (x < -4 || x > 164) { g_cw_wd[k] = 0; continue; }
+        let rx: i64 = hub_px();
+        let ry: i64 = hub_py();
+        if (rx + HB_W > x - 4 && rx < x + 4 && ry + HB_H > 112) { hub_hurt(g_cw_wd[k]); }
+    }
+}
+
+// the body hurts to touch
+fn hub_cw_touch() {
+    let bx: i64 = g_cw_x >> 8;
+    let rx: i64 = hub_px();
+    let ry: i64 = hub_py();
+    if (rx + HB_W > bx + 6 && rx < bx + 26 && ry + HB_H > CW_BODY) { hub_hurt(rx + 3 < bx + 16 ? -1 : 1); }
+}
+
+// falling apart (50 ticks), then the Dash shrine stands where it was
+fn hub_cw_fall() {
+    if (g_cw_t >= 50) {
+        g_cw_on = false;
+        g_hub_ek[0] = EK_SHRINE;
+        sv_set_field(SAV_PROGRESS, 17, 1, 1);
+        sv_commit();
+        hub_msg(23);
+    }
+}
+
+// a sparkle at (bx, by): inside the body it is spent; it counts only on the lantern strip at the back while the lantern is bare
+fn hub_cw_bolt(bx: i64, by: i64) -> bool {
+    let x: i64 = g_cw_x >> 8;
+    if (g_cw_st == 5 || bx < x || bx >= x + 32 || by < CW_TOP || by >= 120) { return false; }
+    let back: bool = g_cw_f == 0 ? bx < x + 8 : bx >= x + 24;
+    if (g_cw_st == 3 && back) {
+        g_cw_hp -= 1;
+        g_cw_st = g_cw_hp == 0 ? 5 : 4;
+        g_cw_t = 0;
+        sfx_hit();
+        if (g_cw_hp == 0) { play_jingle(STING_WIN); }
+        return true;
+    }
+    sfx_clink();
+    if (g_hub_msg_t == 0) { hub_msg(g_cw_st == 3 ? 21 : 22); }
+    return true;
+}
+
+fn hub_cw_draw() {
+    let x: i64 = g_cw_x >> 8;
+    let f: i64 = g_cw_f;
+    let st: i64 = g_cw_st;
+    let mut y: i64 = 16 + CW_TOP;
+    if (st == 5) { y += g_cw_t / 4; }
+    hub_cw_body(x, y, f, st);
+    hub_cw_limbs(x, y, f, st);
+    hub_cw_draw_rubble();
+    for (let mut k: i64 = 0; k < 2; k += 1) {
+        if (g_cw_wd[k] != 0) {
+            color((g_hub_anim / 3) % 2 == 0 ? 12 : 13);
+            rect((g_cw_wx[k] >> 8) - 4, 16 + 113, 8, 7);
+        }
+    }
+}
+
+
+// the creature: a cobwebbed stone spider, 32 x 32 (sprites 30 and 31 are its two steps; it faces west, drawn flipped to face east); a hit flashes it white, the eyes burn red and white in the tell
+fn hub_cw_body(x: i64, y: i64, f: i64, st: i64) {
+    if (st == 4 && (g_cw_t / 3) % 2 == 0) { pal(3, 7); pal(4, 7); pal(5, 7); pal(6, 7); }
+    spr(30 + (st == 0 ? (g_hub_anim / 12) % 2 : 0), x, y, f == 0 ? 1 : 0);
+    palreset();
+    color(st == 1 && (g_cw_t / 4) % 2 == 0 ? 14 : 10);
+    rect(f == 0 ? x + 26 : x + 4, y + 11, 2, 2);
+    rect(f == 0 ? x + 21 : x + 9, y + 11, 2, 2);
+}
+
+// the raised legs of the tell and the slam, and the lantern on its back (bare for a hit from behind)
+fn hub_cw_limbs(x: i64, y: i64, f: i64, st: i64) {
+    let ax: i64 = f == 0 ? x + 26 : x - 2;
+    if (st == 1 && g_cw_k == 1) { color(5); rect(x - 2, y - 12, 6, 20); rect(x + 28, y - 12, 6, 20); color(14); rect(x - 1, y - 14, 4, 2); rect(x + 29, y - 14, 4, 2); }
+    else if (st == 1) { color(4); rect(ax, y - 10, 6, 18); color(5); rect(ax, y - 10, 1, 18); }
+    else if (st == 2) { color(4); rect(f == 0 ? x + 28 : x - 4, y + 20, 8, 12); }
+    let lx: i64 = f == 0 ? x - 3 : x + 29;
+    color(st == 3 ? 12 : 4);
+    rect(lx, y + 10, 6, 14);
+    if (st == 3) {
+        color((g_hub_anim / 4) % 2 == 0 ? 13 : 14);
+        rect(lx + 1, y + 12, 4, 10);
+    } else {
+        color(2);
+        rect(lx + 1, y + 12, 4, 10);
+    }
+}
+
+// the rubble: while it is marked, a flashing triangle on the floor and a dust trail down from the ceiling; then the rocks
+fn hub_cw_draw_rubble() {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let mx: i64 = g_cw_mx[i];
+        if (mx == 0) { continue; }
+        let y: i64 = g_cw_my[i];
+        if (y < 0) {
+            color((g_cw_t / 4) % 2 == 0 ? 14 : 10);
+            rect(mx - 4, 16 + 118, 9, 2);
+            rect(mx - 2, 16 + 116, 5, 2);
+            rect(mx - 1, 16 + 114, 3, 2);
+            color((g_cw_t / 4) % 2 == 0 ? 10 : 12);
+            rect(mx - 4, 16 + 8, 8, 3);
+            color(6);
+            for (let mut k: i64 = 0; k < 4; k += 1) { pset(mx - 3 + (k * 5 + g_cw_t / 3) % 7, 16 + 9 + (g_cw_t * 2 + k * 9) % 14, 6); }
+        } else {
+            color(10);
+            rect(mx - 4, 16 + y, 8, 8);
+            color(6);
+            rect(mx - 3, 16 + y + 1, 6, 6);
+            color(4);
+            rect(mx - 1, 16 + y + 3, 3, 3);
+        }
+    }
+}

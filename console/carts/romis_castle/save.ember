@@ -40,7 +40,10 @@ fn sv_clamp() {
     v[SAV_POS] = v[SAV_POS] & 0xFFFF;
     v[SAV_ROOMS] = v[SAV_ROOMS] & 0x3FFFFF;
     v[SAV_SECRETS] = v[SAV_SECRETS] & 0x0FFFFFFF;
-    for (let mut i: i64 = SAV_WING_C; i <= SAV_WING_E; i += 1) { v[i] = v[i] & 0x7FFFFFFF; }
+    v[SAV_WING_C] = v[SAV_WING_C] & 15;      // the toasts seen (POL_*)
+    let cr: i64 = v[SAV_WING_D] & 3;      // Bellmaw's cracks; three cracks are a win, which is bit 18 of the progress
+    v[SAV_WING_D] = (cr == 3 && ((v[SAV_PROGRESS] >> 18) & 1) == 0) ? 2 : cr;
+    v[SAV_WING_E] = v[SAV_WING_E] & 0x7FFFFFFF;
     sv_cap(v, SAV_TIME, TIME_CAP);
     sv_cap(v, SAV_FIN_BEST, TIME_CAP);
     for (let mut i: i64 = 0; i < 4; i += 1) {

@@ -1,0 +1,225 @@
+// ROMI'S CASTLE - the polish layer: the way home from a used shrine, the one-time toasts, the next-goal room and the pause screen's small map, the finish (score, time).
+// Save: SAV_WING_C bits 0-3 are the toasts seen (POL_*). Nothing here changes the save version: the slot was zero before.
+
+const POL_HOLE: i64 = 0;         // the Cistern's floor hole toast
+const POL_VEIL: i64 = 1;         // the first Hush veil toast
+const POL_HOME: i64 = 2;         // the kneel-for-home toast
+const POL_GOAL: i64 = 3;         // the first-time toast in the Moat Garden that says where the goal is kept (START)
+global g_hub_home_lock: bool = false;    // a lesson was just learned: no home kneel until UP has been let go
+
+fn pol_seen(b: i64) -> bool {
+    return ((g_sv[SAV_WING_C] >> b) & 1) == 1;
+}
+
+fn pol_mark(b: i64) {
+    g_sv[SAV_WING_C] = g_sv[SAV_WING_C] | (1 << b);
+    sv_commit();
+}
+
+// the Moat Garden, before the first gift: once, the line that says the goal is kept in the pause screen (START)
+fn pol_goal_hint() {
+    if (g_hub_msg_t == 0 && g_hub_ground && !pol_seen(POL_GOAL) && hub_gifts_got() == 0) { pol_mark(POL_GOAL); hub_msg2(17); }
+}
+
+// Romi kneels (UP held, still) at the shrine of ability a: the lesson (SHRINE_HOLD ticks), or, when the gift is already Romi's, the way home. Kept out of hub_kneel_tick so that
+// function's frame, which every kneeling tick pays, stays as small as it was.
+fn hub_kneel_at(a: i64) {
+    if (!hub_ability(a)) {
+        g_hub_chan += 1;
+        if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_shrine(a); }
+    } else if (g_hub_chan > 0 || (!g_hub_home_lock && in_press(UP))) { hub_home_kneel(); }
+}
+
+// Romi kneels (UP held, still) at a shrine whose gift is Romi's: SHRINE_HOLD ticks carry Romi to the Foyer lantern, hearts full
+fn hub_home_kneel() {
+    g_hub_chan += 1;
+    if (g_hub_chan == 1 && !pol_seen(POL_HOME)) { pol_mark(POL_HOME); hub_msg2(14); }
+    if (g_hub_chan >= SHRINE_HOLD) { g_hub_chan = 0; hub_go_home(); }
+}
+
+fn hub_go_home() {
+    sv_set_field(SAV_POS, 0, 7, 0);
+    sv_set_field(SAV_PROGRESS, 15, 1, 1);
+    sv_commit();
+    play_jingle(STING_LANTERN);
+    mode_enter(M_HUB, 1);
+}
+
+// ---- the next goal: its room (for the map's mark) and its line (the pause screen's NEXT) ----
+// The line knows the wing Romi stands in: the Undercroft (rooms 11..15), the Roof (16..19) and the Belfry, the Crown (20, 21).
+fn pol_in(lo: i64, hi: i64) -> bool {
+    return g_hub_room >= lo && g_hub_room <= hi;
+}
+
+// the room of the next goal, -1 when the castle is lit
+fn pol_goal_room() -> i64 {
+    let g: i64 = hub_goal_code();
+    if (g == 0) { return 7; }
+    if (g == 1) { return 10; }
+    if (g == 2) { return ((g_sv[SAV_SECRETS] >> 16) & 1) == 0 ? 3 : 15; }
+    if (g == 3) { return 18; }
+    if (g == 4) {
+        if (!gl_crest()) { return 16; }
+        return (g_hub_room == 20 || g_hub_room == 21) ? 21 : 20;
+    }
+    return -1;
+}
+
+// the line, by number (the test reads it: NX_*), then its text
+const NX_FLUTTER: i64 = 1;
+const NX_GLIDE: i64 = 2;
+const NX_CHALK: i64 = 3;
+const NX_FOYER_DOOR: i64 = 4;
+const NX_CELLAR_W: i64 = 5;
+const NX_STAIR_UP: i64 = 6;
+const NX_HOLE: i64 = 7;
+const NX_ROOT_W: i64 = 8;
+const NX_LANTERN: i64 = 9;
+const NX_DASH_SHRINE: i64 = 10;
+const NX_ROOF_W: i64 = 11;
+const NX_HOVER_SHRINE: i64 = 12;
+const NX_VEIL: i64 = 13;
+const NX_BELFRY: i64 = 14;
+const NX_ROPE: i64 = 15;
+const NX_CLAPPER: i64 = 16;
+const NX_SOCKET: i64 = 17;
+const NX_GATE: i64 = 18;
+const NX_LAMPS: i64 = 19;
+const NX_LIT: i64 = 20;
+
+fn pol_next_id(g: i64) -> i64 {
+    let r: i64 = g_hub_room;
+    if (g == 0) { return NX_FLUTTER; }
+    if (g == 1) { return NX_GLIDE; }
+    if (g == 2) { return pol_next_dash(r); }
+    if (g == 3) { return pol_in(16, 17) ? NX_ROOF_W : (r == 18 ? NX_HOVER_SHRINE : NX_VEIL); }
+    if (g == 5) { return NX_LIT; }
+    if (!gl_crest()) { return r != 16 ? NX_BELFRY : (g_hd_st == 0 ? NX_ROPE : (g_hd_st == 2 ? NX_CLAPPER : NX_SOCKET)); }
+    return r == 21 ? NX_LAMPS : NX_GATE;
+}
+
+// Dash: the chalk in the Foyer, the cellar, the Cistern hole, the Root Tunnel, the Cobwarden, its shrine
+fn pol_next_dash(r: i64) -> i64 {
+    let boss: bool = ((g_sv[SAV_PROGRESS] >> 17) & 1) == 1;
+    if (r == 15) { return boss ? NX_DASH_SHRINE : NX_LANTERN; }
+    if (r == 11) { return NX_CELLAR_W; }
+    if (r == 12) { return NX_STAIR_UP; }
+    if (r == 13) { return NX_HOLE; }
+    if (r == 14) { return NX_ROOT_W; }
+    return ((g_sv[SAV_SECRETS] >> 16) & 1) == 0 ? NX_CHALK : NX_FOYER_DOOR;
+}
+
+fn hub_draw_next(g: i64) {
+    let n: i64 = pol_next_id(g);
+    if (n == NX_FLUTTER) { hub_text_at("NEXT: FLUTTER, ABOVE THE GREAT HALL", 105, GLOW); }
+    else if (n == NX_GLIDE) { hub_text_at("NEXT: GLIDE IN THE LIBRARY (WEST)", 105, GLOW); }
+    else if (n == NX_CHALK) { hub_text_at("NEXT: DASH. SPARKLE THE FOYER CHALK", 105, GLOW); }
+    else if (n == NX_FOYER_DOOR) { hub_text_at("NEXT: DASH. FOYER DOOR, THE CELLAR", 105, GLOW); }
+    else if (n == NX_CELLAR_W) { hub_text_at("NEXT: DASH. WEST TO THE CISTERN", 105, GLOW); }
+    else if (n == NX_STAIR_UP) { hub_text_at("NEXT: DASH. UP TO THE WINE CELLAR", 105, GLOW); }
+    else if (n == NX_HOLE) { hub_text_at("NEXT: DASH. GLIDE TO THE HOLE", 105, GLOW); }
+    else if (n == NX_ROOT_W) { hub_text_at("NEXT: DASH. WEST TO COBWEB HALL", 105, GLOW); }
+    else if (n == NX_LANTERN) { hub_text_at("NEXT: HIT ITS BACK LANTERN", 105, GLOW); }
+    else if (n == NX_DASH_SHRINE) { hub_text_at("NEXT: KNEEL AT THE DASH SHRINE", 105, GLOW); }
+    else { hub_draw_next2(n); }
+}
+
+fn hub_draw_next2(n: i64) {
+    if (n == NX_ROOF_W) { hub_text_at("NEXT: HOVER. WEST ALONG THE ROOF", 105, GLOW); }
+    else if (n == NX_HOVER_SHRINE) { hub_text_at("NEXT: KNEEL AT THE HOVER SHRINE", 105, GLOW); }
+    else if (n == NX_VEIL) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
+    else if (n == NX_BELFRY) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
+    else if (n == NX_ROPE) { hub_text_at("NEXT: BELLMAW. UP AT THE ROPE", 105, GLOW); }
+    else if (n == NX_CLAPPER) { hub_text_at("NEXT: STRIKE THE CLAPPER TWICE", 105, GLOW); }
+    else if (n == NX_SOCKET) { hub_text_at("NEXT: HOVER IN A GLOWING LAMP", 105, GLOW); }
+    else if (n == NX_LAMPS) { hub_text_at("NEXT: LIGHT A LAMP, STRIKE IT", 105, GLOW); }
+    else if (n == NX_GATE) { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
+    else { hub_text_at("THE CASTLE IS LIT. FIND EVERY STAR", 105, GLOW); }
+}
+
+// ---- the pause screen's small map: 7 x 5 squares of 5 px at the left. Visited rooms are filled, a lantern is a dot, Romi's room is red, the goal room blinks ----
+fn pol_minimap() {
+    ui_panel(1, 40, 38, 47, STEEL);
+    color(FOG);
+    cursor(4, 43);
+    text("MAP");
+    let gr: i64 = pol_goal_room();
+    let seen: i64 = g_sv[SAV_ROOMS];
+    let mx: i64[] = HUB_MAPX[..];
+    let my: i64[] = HUB_MAPY[..];
+    color(SLATE);
+    for (let mut r: i64 = 0; r < HUB_NROOMS; r += 1) {
+        if (((seen >> r) & 1) == 1) { rect(3 + mx[r] * 5, 52 + my[r] * 5, 4, 4); }
+    }
+    let lr: i64[] = HUB_LANT_ROOM[..];
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let r: i64 = lr[i];
+        if (((seen >> r) & 1) == 1) { pset(4 + mx[r] * 5, 53 + my[r] * 5, GLOW); }
+    }
+    let cr: i64 = g_hub_room;
+    color(FLAME);
+    rect(4 + mx[cr] * 5, 53 + my[cr] * 5, 2, 2);
+    if (gr >= 0 && (g_t / 10) % 2 == 0) {
+        color(AMBER);
+        rectb(2 + mx[gr] * 5, 51 + my[gr] * 5, 6, 6);
+    }
+    color(AMBER);
+    cursor(4, 79);
+    text("GOAL");
+}
+
+// ---- the finish ----
+// SCORE (the castle total, board LB_MAIN, higher is better): 60,000 for lighting the castle, +3,000 a starmote (12), +4,000 a dew heart (4), -8 a second of play, never under 1.
+// Play time counts only the ticks of the castle itself (not the pause, a lesson or a curtain) and a death costs only the time it takes, so nothing rewards a fall or a pause:
+// a quick run without secrets lands near 40,000 and a slow, complete one near 70,000, and a run that is both quick and complete wins.
+fn pol_score() -> i64 {
+    let v: i64 = 60000 + 3000 * hub_motes_got() + 4000 * hub_hearts_got() - 8 * g_sv[SAV_TIME];
+    return v < 1 ? 1 : v;
+}
+
+// the score, double size, centred, with a shadow
+fn pol_score_draw(y: i64) {
+    let v: i64 = pol_score();
+    textscale(2);
+    let x: i64 = ui_cx(ui_numw(v) * 2);
+    color(EMBER);
+    cursor(x + 1, y + 1);
+    num(v);
+    color(GLOW);
+    cursor(x, y);
+    num(v);
+    textscale(1);
+}
+
+fn pol_finished() -> bool {
+    return g_sv_status == SV_VALID && sv_field(SAV_PROGRESS, 9, 1) == 1;
+}
+
+// the best (shortest) time of a finished castle, in seconds; zero is none
+fn pol_record_finish() {
+    let t: i64 = g_sv[SAV_TIME];
+    if (t > 0 && (g_sv[SAV_FIN_BEST] == 0 || t < g_sv[SAV_FIN_BEST])) { g_sv[SAV_FIN_BEST] = t; }
+}
+
+// the pause screen: the play time, under the menu rows
+fn pol_time_line() {
+    color(FOG);
+    cursor(ui_cx(textw("TIME 0:00:00")), 81);
+    text("TIME ");
+    ui_hms(g_sv[SAV_TIME]);
+}
+
+// the title once the castle is lit
+fn pol_title_badge() {
+    ui_text_c("THE CASTLE IS LIT", 32, GLOW);
+    spr(S_TWINKLE, 32, 29, 0);
+    spr(S_TWINKLE, 120, 29, 0);
+    gl_small_owl(31, 46);
+}
+
+fn pol_best_line() {
+    color(FOG);
+    cursor(ui_cx(textw("BEST 0:00:00")), 137);
+    text("BEST ");
+    ui_hms(g_sv[SAV_FIN_BEST]);
+}
