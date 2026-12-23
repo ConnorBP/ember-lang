@@ -1,6 +1,6 @@
 # plan_ARM_SPEED: faster Ember Pocket on the ARM handhelds
 
-**Status:** plan, 2026-12-23. Branch `docs/arm-speed-plan`. Nothing here is product code yet; every number is from a prototype
+**Status:** plan, 2026-12-23, changed the same day after its review. Branch `docs/arm-speed-plan`. Nothing here is product code yet; every number is from a prototype
 or a bench program on the user's handheld unless it says otherwise.
 
 **Why:** the user, 2026-12-23: "I bet that the arm chips that these game consoles use have modern instructions for matrix multiplication and other such optimizations we can use", and after the first results: "Shaving off 1ms is HUGE! and a 5% win is not nothing. Are there any tradeoffs? Maybe we can make it an optional compiler flag?"
@@ -12,7 +12,7 @@ or a bench program on the user's handheld unless it says otherwise.
 - **The chip has no matrix instructions, and our games do no matrix maths.** Section 1.
 - **There is still a lot to win.** One program with all the changes below used about half the processor time of today's in the games where the picture moves:
 
-  | Processor time a frame, all threads, ms | Today | With steps 1 to 4 | Saved |
+  | Processor time a frame, all threads, ms | Today | With steps 1 to 5 | Saved |
   |---|---|---|---|
   | Ridge Run, in play | 11.4 | 5.8 | 5.6 |
   | Cinder Run | 11.8 | 6.2 | 5.6 |
@@ -23,10 +23,12 @@ or a bench program on the user's handheld unless it says otherwise.
   | Mosskeep, a still room | 6.1 | 2.8 | 3.3 |
   | Cairnlight, making its world | 5.2 | 3.5 | 1.7 |
 
-- **The three big parts:** the glow of the screen look worked out on the processor instead of in six tiny GPU passes (1.2 to 4.7 ms a frame), better machine code from our own generator (0.2 to 0.95 ms; the launcher 0.05), and faster sprites and screen checks (0.1 to 1.6 ms).
+- **The largest part needs no NEON.** The glow of the screen look, worked out on the processor instead of in six tiny GPU passes, saves about 4 ms a frame in Ridge Run with the plain C++ we already have (11.3 or 11.4 to 7.2). NEON adds 0.7.
+- **Then** better machine code from our own generator (0.1 to 0.8 ms in play, 0.95 while Cairnlight makes its world), and faster sprites and screen checks (0.1 to 1.6 ms).
+- **The first step is ten lines:** compare the picture with `memcmp` instead of byte by byte. Most of the 1.0 ms that Mosskeep's drawing gets shorter.
 - **Hand-written assembly is not what wins.** NEON through the compiler's intrinsics is as good to within 2 %. The wins come from work left out.
-- **What it buys.** All games but Cairnlight hold 60 frames already, so this is headroom for heavy moments and less work for a hot chip. Battery and heat themselves were not measured.
-- **Trade-offs:** section 4.2. The generator gets a switch (`--jit-level`), so today's code stays one word away.
+- **What it buys.** All games but Cairnlight hold 60 frames already, so this is headroom for heavy moments and less work for a hot chip. Battery and heat themselves were not measured; that comes before the large part of the generator work (section 7).
+- **Trade-offs:** section 4.2. The generator gets a switch (`--jit-level`), so today's code stays one word away. It also runs code of strangers, so its safety checks come first (4.2, 4.3).
 
 ## 1. What the chip can and cannot do
 
@@ -88,15 +90,16 @@ Processor time for each 60 Hz frame in ms, all threads. Taken with `perf record`
 | Fused operations in the shipped sound code | 12 | 21 | 17 in the program we ship (counted again in the binary); the number depends on the compiler run |
 | When are the sound tables built (125 ms)? | when music starts | - | when the program starts, before the first tick (`pocket_sdl.cpp`, `AudioSynth`). No hitch in play |
 | Can the core start two instructions at once? | "dual issue" (maker's words) | never seen | never seen. The firmware may have switched it off (a guess) |
-| Can assembly or NEON help the GL cost? | "only fewer passes can" | - | both right: NEON makes it cheap to do those passes' work ourselves |
+| Can assembly or NEON help the GL cost? | "only fewer passes can" | - | fewer passes, done by plain C++ on the processor. NEON only makes that cheaper (3.2) |
 
 ## 3. Proposals, by kind
 
 Gains are processor time a frame. Rules for all of them are in section 5.
 
 "Work" is the size of the change, counted in the prototypes, without tests. **How the new runs were made.** One console program with every change behind a switch (section 9), shipped flags, sound on, scripted input, six seconds counted from the fourth second on, all threads (`perf stat`). Today's Ridge Run was measured in two separate runs: 11.27 and 11.43 ms.
+**How far to trust them:** every other cell is one run of six seconds. The one repeat differs by 0.16 ms, so a gain of 0.2 ms or less is inside the noise: the sprites and checks in Ridge Run (0.1), the generator in the launcher (0.06) and in Romi's Castle (0.14).
 
-| Game | Today | + sprites and checks | + better generator | + halo on the processor | Tick alone: today, then all |
+| Game | Today | + sprites and checks | + better generator | + halo on the processor, with NEON | Tick alone: today, then all |
 |---|---|---|---|---|---|
 | Ridge Run | 11.4 | 11.2 | 10.5 | **5.8** | 1.42, 0.67 |
 | Cinder Run | 11.8 | | 10.6 | **6.2** | 1.22, 0.55 |
@@ -107,30 +110,48 @@ Gains are processor time a frame. Rules for all of them are in section 5.
 | Mosskeep, a still room | 6.1 | 4.5 | 4.0 | **2.8** | 1.84, 0.73 |
 | Cairnlight, making its world | 5.2 | | 3.7 | **3.5** | 2.52, 1.54 |
 
-An empty cell was not run. "Tick" is the game's own part (JIT code and natives). The generator in these runs still had G7 (3.3), which is worth about 1 % of a tick.
+An empty cell was not run. "Tick" is the game's own part (JIT code and natives). The generator in these runs still had G7 (3.3), which is worth about 1 % of a tick. Cairnlight's last two cells also hold the faster block-view copy that section 6 declines (at most about 0.1 ms).
+
+**The halo taken apart**, Ridge Run, with today's generator:
+
+| | ms a frame | Saved by this line |
+|---|---|---|
+| Today | 11.27 and 11.43 | |
+| Faster sprites and checks, halo still in GPU passes | 11.16 | 0.1 to 0.3 |
+| and the halo in plain C++ (`tools/look_proof/halo_cpu.hpp`, in the repository since the display plan) | **7.21** | **3.95** |
+| and the halo with NEON (`halo_fast.hpp`) | **6.53** | **0.68** |
+Only Ridge Run was run with the plain halo.
 In QEMU, 31 games (21 shipped, 10 examples) gave the same picture hash, units, sound count and save word over 300 ticks with the sprite and generator changes as without. Screen check and halo are not in that test: they only read a game's picture.
 
 ### 3.1 Free ones: flags and layout
 
 | | What | Gain | Work | Risk |
 |---|---|---|---|---|
-| **F1** | **"Did the picture change?" with `memcmp` and `memcpy`**, and not at all in loop turns without a tick. The loop turns 180 to 260 times a second and compares 23,040 bytes (46,080 with a light plane) one by one each time | the check itself 127 to 12 µs; with F2 about 1.0 ms a frame in Mosskeep, little in a game that waits for the screen (Ridge Run in play, 0.1) | 10 lines | low |
+| **F1a** | **"Did the picture change?" with `memcmp` and `memcpy`** from the C library. The loop turns 180 to 260 times a second and compares 23,040 bytes (46,080 with a light plane) one by one each time | the check itself 127 to 12 µs a picture (bench loop). Mosskeep's drawing went from 2.12 to 1.12 ms a tick with F1a, F1b and F2 together. By calculation most of that is F1a (3.8 checks a frame, each over two planes: 0.97 to 0.09 ms). In Ridge Run in play, 0.1 to 0.3 | 10 lines in `display_core.cpp` | low |
+| **F1b** | **No check at all in loop turns without a tick** | what is left of the check: about 0.1 ms a frame by calculation, not measured alone | 2 lines in `pocket_sdl.cpp`, 1 in `display_core.hpp` | low, but see below |
 | **F2** | **"Does anything glow?" 16 pixels at a time** (`glows()`), only until P1 is in, which does this on the way | up to 0.18 ms a picture when nothing glows | 15 lines | low |
 | **F3** | **Sound: no division in the phase wrap.** The phase is always under 1.5 turns, so "subtract one turn if it is over" gives the same number | 9 % of the synthesiser, 0.06 ms a frame in a dense piece of music | 1 line | low: the rendered file is the same byte for byte |
-| **F4** | **Calm's flash limiter with a small table** of brightness values, same sum in the same order | 1.3 ms, only with Calm on and a light plane | 10 lines | low |
-| **F5** | **`-ffp-contract=off` for `ember_pocket_native` and `pocket_audio_test`.** Our own rule, missing there: the ARM sound code holds fused operations today | none. Samples that differ from x64: 4,288 of 1.37 million become 625, by one last bit at most | 2 lines | low |
+| **F4** | **Calm's flash limiter with a small table** of brightness values, same sum in the same order | **bench loop only:** 1,684 to 342 µs a call. No whole program was run with Calm on, so no gain a frame is claimed yet (rule 5) | 10 lines | low |
+| **F5** | **`-ffp-contract=off` for `ember_pocket_native` and `pocket_audio_test`.** Our own rule, missing there: the ARM sound code holds fused operations today | no speed. Samples that differ from x64: 4,288 of 1.37 million become 625, by one last bit at most | 2 lines | low |
 
+**F1b's rule** is "a picture is there, nothing is marked as changed, Calm is off, and no tick ran". In all runs a game was being played. Before it goes in, somebody has to list every place that changes the picture outside a tick (pause menu, change of game, the renderer branch's `mark_dirty`), with a test on a frozen menu.
+**F3** holds for every note: `pocket_audio.hpp` keeps all frequencies between 20 and 20,000 Hz when they arrive, so none is negative, and the step is at most half a turn.
 F5's rest of 625 is unexplained; the guess is the C library's `powf` and `sinf`. No game can hear its own sound, so scores are safe either way.
 
-### 3.2 NEON routines
+### 3.2 The halo, and the NEON routines
 
 | | What | Gain | Work | Risk |
 |---|---|---|---|---|
-| **P1** | **The halo on the processor.** For a picture the processor made (every shipped game except shader worlds), work out cells and halo in memory, send two small textures, draw one pass. Known since `plan_DISPLAY.md` 17.5, where plain C++ took 1.8 to 2.5 ms and ate much of the gain | 4.3 to 4.7 ms in games whose picture changes every tick (Ridge Run, Cinder Run, Steamworks, Castle, launcher), 2.1 in Homefire, 1.2 in a still room of Mosskeep | medium: 170 lines, and the choice between two ways | medium: a second way to make the same picture |
-| **P1b** | The same in whole numbers, 8 at a time, light-plane look-ups included. The prototype takes 0.9 to 1.4 ms a picture (the old plain file, compiled the same way: 1.5 in Ridge Run) | 0.5 to 0.8 ms more (**a guess** from the cycle table) | medium: the same lines again | low, once P1 has its tests |
+| **P1** | **The halo on the processor, in plain C++.** For a picture the processor made (every shipped game except shader worlds), work out cells and halo in memory, send two small textures, draw one pass. The code exists: `halo_cpu.hpp`, from `plan_DISPLAY.md` 17.5 | **about 4 ms in Ridge Run** (3.95 against the same program with the passes). The other games were run only with NEON; without its 0.7 that leaves 3.6 to 4.0 in the moving ones (**a guess**) | medium: 130 lines that exist, the hook-in, and the choice between two ways | medium: a second way to make the same picture |
+| **P1n** | **NEON on top of P1:** the colour look-up 16 pixels at a time, and the loops rewritten so that the compiler vectorises them. A picture takes 0.91 ms instead of 1.42 (look-up 0.53 to 0.15, halo 0.89 to 0.76; Ridge Run) | **0.68 ms** a frame in Ridge Run | small once step 3 is there: 150 lines | low: compared with its plain twin byte by byte |
+| **P1b** | The same in whole numbers, 8 at a time, light-plane look-ups included | 0.5 to 0.8 ms more (**a guess** from the cycle table) | medium: the same lines again | low, once P1 has its tests |
 | **P2** | **Sprite rows** (`n_spr`): clear pixels, both flips, palette map, light plane, doubled sprites, and the exact pixel count for the budget | 0.65 ms in Mosskeep, 0.75 in the Castle; about 3 µs a 16x16 sprite | small: 120 lines | low: whole numbers |
 
-**P1 in numbers.** `pocket_display_gl_test` passes with it on the PC (Mesa), all 108 checks, and in six of its seven halo scenes the picture is closer to the reference than today's GPU passes are. The PC runs the plain twin; the NEON version gives the same bytes (400 random rounds in QEMU). Nobody has compared photographs of the handheld yet. It removes seven of the eight passes. The plan of the renderer team found that a halo in three GPU passes saves no GPU time; this one has none.
+**P1 and P1n together** save 4.3 to 4.7 ms in games whose picture changes every tick (Ridge Run, Cinder Run, Steamworks, Castle, launcher), 2.1 in Homefire and 1.2 in a still room of Mosskeep.
+**Where the gain comes from:** seven of the eight passes go away, and with them the GL driver's work for each. That needs no NEON, so P1 does not wait for the NEON header.
+**Is the picture right?** On the PC (Mesa) `pocket_display_gl_test` passes, all 108 checks. Six of its seven halo scenes come closer to the reference than with today's GPU passes; **one gets worse:** `home_night_crisp_L100_s5`, mean error of the glowing pixels 0.171 to 0.205 of 255 (the limit is 0.75). The two routines give the same figures in all seven. Against each other, over 900 random pictures in the three looks: the cells are equal, and 40 of 20 million halo bytes differ, by 1. The new routine's NEON version and its own plain twin are equal byte for byte (400 random rounds in QEMU, one look). **Nobody has compared pictures on the handheld yet:** that is a gate for step 2.
+The halo is worked out in ordinary floats. No game can see it, so the "same bits" rule does not depend on it; the twin test keeps both versions equal all the same.
+The plan of the renderer team found that a halo in three GPU passes saves no GPU time; this one has none.
 It cannot serve a picture that only exists on the GPU (Cairnlight's new renderer, shader carts): those keep the passes, so both ways stay in the code.
 
 ### 3.3 Better machine code from our own generator
@@ -165,7 +186,8 @@ What each part is worth, as the loss when it alone is left out (Ridge Run / Voxe
 | **G8** | Compare and branch as one; one-access stack slots (both in G0) | 4 % / 4 % and 3 % / 4 % |
 
 Work: large, about 700 lines in the prototype, most of them in one file. Risk: medium to high, it is the part that can crash instead of drawing a wrong pixel.
-**State of the proof** (QEMU): the language suite passes with the new emitter code on (1,725 of 1,725, without G7), 12 error cases give the same message, line and column as the interpreter, 11.3 million constant divisions are right. `emit_arm64_test` still fails in 2 checks: a load that makes no code any more also skips the test of its stack place (G2). That has to be mended first.
+**State of the proof** (QEMU): the language suite passes with the new emitter code on (1,725 of 1,725, without G7), 12 error cases give the same message, line and column as the interpreter, 11.3 million constant divisions are right. The new depth check differs from today's in one case: with a limit of 0 today's code always stops, the new one never does. The console never sets 0, other hosts may, so limits 0 and 1 join the error cases.
+**A safety defect that blocks level 2:** `emit_arm64_test` fails in 2 checks (40c). The generator must refuse a function that reads outside its own stack frame. With G2, a load that makes no code any more skips that test. Today's code passes all of 40c; level 2 has to as well before anybody switches it on (4.2).
 **Left after that:** a sine call takes 156 ns against 39 in compiled C, a byte-grid cell 90 against 17. Closing that needs a new register allocator (the one we have adds nothing on ARM) and inlining, which is ROADMAP GA-PERF-02, 03 and 08.
 
 ### 3.4 Matrices, batches of points, vector types: later, and only for a user
@@ -215,15 +237,21 @@ Work: large, about 700 lines in the prototype, most of them in one file. Risk: m
 | **One test after a native instead of two** | right only because raising an error from a native also empties the budget (`src/context.hpp`) | a comment at both places; the lint `pending_trap_writers` already guards who may raise one |
 | **Every test twice** | the emulated ARM job is too slow already (86 minutes) | both levels in all parity tests; full length on the real ARM machine (`macos-arm64`), 300 ticks for level 0 in QEMU |
 
-**Safety for strangers' games does not change:** they run on the interpreter. Every bounds, budget, depth and divide check stays at every level.
+**Safety for strangers' games: level 2 runs them too.** Only games with a community record from the market, or with a record that cannot be read, go to the interpreter (`choose_backend` in `console/native/pocket_backend.cpp`). A file named on the command line, and any game somebody copied into the scripts folder, have no such record and run on the JIT. So:
+
+- Every bounds, budget, depth and divide check stays at every level.
+- The skipped stack-place check of G2 (3.3) is a safety defect, not a failing test to tidy up. Level 2 stays out of every build we hand out until it is mended.
+- A hostile game is part of the tests (4.3, point 3).
+- Sending games without a record to the interpreter would be safer still, but would make everybody's own games slow. That is not planned here.
 
 ### 4.3 When level 2 becomes the default
 
 1. All games equal to the interpreter over 1,800 ticks at levels 0, 1 and 2 (`tools/perf/cart_cmp.sh`), in QEMU, on a Mac and on the handheld.
 2. The language suite, `emit_arm64_test`, `backend_conf` and `console_headless_jit` green at both levels.
-3. The random-program comparison (still open as stage 4 of `plan_CONSOLE_JIT.md`) runs a night at level 2 without a difference.
-4. Loading is not slower than today on the handheld, in any game (the prototype is faster).
-5. The user has played a week of normal use on it.
+3. **Hostile games at level 2 stop cleanly**, with the same message, line and column as on the interpreter, and the program goes on. New, one small game each: reads and writes one past both ends and at extreme indexes (arrays, slices, fields), endless loops and natives over the budget, recursion without end with small and very large frames, depth limits 0 and 1, functions whose frame is at the size limit. And made-up functions given straight to the generator, with stack places outside the frame, for every instruction that names one: it must refuse all of them (`emit_arm64_test` 40c).
+4. The random-program comparison (still open as stage 4 of `plan_CONSOLE_JIT.md`) runs a night at level 2 without a difference.
+5. Loading is not slower than today on the handheld, in any game (the prototype is faster).
+6. The user has played a week of normal use on it.
 
 ### 4.4 And on x64?
 
@@ -242,11 +270,12 @@ Measured on this PC (Ryzen 7 7700X, best of 7, a busy machine). A tick takes 0.0
 ## 5. Rules for every step
 
 1. **Games stay equal, bit for bit, on every platform.** No fused arithmetic, no estimates, no other order of additions in anything a game can see. Budget units come from the shared form and may not move.
-2. **Every NEON routine has a plain C++ twin** in the same header, used on every other target, and one test that compares both on random and nasty input: lengths 0 to 40, every alignment, both flips, all-clear and all-solid rows, full-range bytes, guard bytes on both sides. The test runs under QEMU in CI and once on the handheld.
-3. **Build every file with NEON with `-ffp-contract=off`.** gcc fuses intrinsics too. The cross-build job checks: no `fmla`, `fmls`, `fmadd`, `fmsub` in the console core, the display and the sound code.
+2. **Every NEON routine has a plain C++ twin** in the same header, used on every other target, and one test that compares both on random and nasty input: lengths 0 to 40, every alignment, both flips, all-clear and all-solid rows, full-range bytes, guard bytes on both sides. The halo test takes every look and every strength (the prototype's has one look). Routines with floats also get NaN, infinities, denormals and -0. The test runs under QEMU in CI and once on the handheld.
+3. **Build every file with NEON with `-ffp-contract=off`.** gcc fuses intrinsics too. The cross-build job checks our own object files of the console core, the display and the sound code: no `fmla`, `fmls`, `fmadd`, `fmsub`. Not the finished program: the C library in it holds some.
 4. **Intrinsics, not assembly text,** unless a measurement on the device says more than 5 %.
-5. **A step is done when its gain shows in the whole program on the handheld,** in ms a frame, not in a bench loop.
+5. **A step is done when its gain shows in the whole program on the handheld,** in ms a frame, not in a bench loop. Three runs each way; a gain below 0.2 ms counts only if all three agree.
 6. **No reads or writes outside the row.** Untrusted games choose sizes and positions.
+7. **No game may see the bits of a NaN.** Compilers and platforms make different ones (2,893 of 80,000 results in one matrix test). As far as we know nothing shows them today; it has to stay so when M1 or anything else with floats is built.
 
 ## 6. Decided against
 
@@ -269,40 +298,55 @@ Measured on this PC (Ryzen 7 7700X, best of 7, a busy machine). A tick takes 0.0
 
 ## 7. Build order
 
-Steps 1 to 4 can be built side by side: no file is in two of them, except `CMakeLists.txt` and the web stamp (see below).
+In the order in which players get them. The first version of this plan had the generator as step 1. The user asked for it first, and it still **starts on the first day**, with its own person: it shares no file with steps 1 to 4. But it is the largest and riskiest part and its proof takes longest, so nothing else waits for it.
 
 | Step | What | Files | Needs | Size |
 |---|---|---|---|---|
-| **1a** | The switch and level 1 (G0): 0.03 to 0.5 ms at once | `src/codegen.hpp`, `console/core/console_jit.cpp`, `console_runtime.cpp`, `ember_console.hpp` (the renderer branch adds lines there too), `console/tools/console_run.cpp`, `console/native/pocket_host.cpp`, `pocket_backend.*`, `pocket_jit_guard.*`, `examples/ember_cli.cpp` | - | medium |
-| **1b** | G1, G5, G3, G6, then G2 and G4, one commit each | `src/thin_emit_arm64.cpp`, `src/arm64_emitter.hpp`, `console_jit.cpp`, `tests/emit_arm64_test.cpp` | 1a, same person | large |
-| **2** | The shared header with rows and twins, its test, the "no fused operation" check, F5 | new `console/kern/kern.hpp`, `console/tests/kern_test.cpp`, `CMakeLists.txt`, `.github/workflows/ci.yml` | - | small, **do it right at the start**: 3 and 4 include it |
-| **3** | The screen: F1, F4, then P1, then P1b (F2 only if P1 waits) | `console/display/display_core.*`, `display_gl.*`, new `console/display/halo_cpu.*`, `console/native/pocket_sdl.cpp`, `pocket_display*_test.cpp` | 2, and `feat/cairnlight-fast` merged: it changes the same files | medium |
-| **4** | Sprites: P2 | `console/core/console_device.cpp` | 2, and the same merge | small |
-| **5** | Sound: F3 | `console/native/pocket_audio.hpp` | - | one line |
-| **6** | Level 2 becomes the default (4.3), measured again on the handheld and both ArkOS devices | `CMakeLists.txt`, docs | 1b | small, then a week of play |
-| **7** | Later, on demand: M1, V1, the new register allocator | - | a game that needs it | - |
+| **1** | **The picture check with `memcmp`** (F1a) | `console/display/display_core.cpp` | **nothing, start now.** `feat/cairnlight-fast` does not change this file, and the C library brings the fast code | 10 lines |
+| **2** | **The halo on the processor in plain C++** (P1), then F1b and F4 | new `console/display/halo_cpu.hpp` (from `tools/look_proof`), `display_gl.*`, `display_core.*`, `console/native/pocket_sdl.cpp`, `pocket_display*_test.cpp` | `feat/cairnlight-fast` merged: it changes `display_gl.cpp`, `display_core.hpp` and `pocket_sdl.cpp`. **Not** step 3 | medium |
+| **3** | The shared header with rows and twins, its test, the "no fused operation" check, F5 | new `console/kern/kern.hpp`, `console/tests/kern_test.cpp`, `CMakeLists.txt`, `.github/workflows/ci.yml` | nothing, start now | small, **do it right at the start**: step 4 includes it |
+| **4** | NEON: sprite rows (P2), then the halo's routines (P1n), then P1b if it is still worth it | `console/core/console_device.cpp`; `console/display/halo_cpu.hpp` | 3 and the same merge; P1n also 2 | small |
+| **5a** | The generator's switch and level 1 (G0): 0.03 to 0.5 ms a tick at once | `src/codegen.hpp`, `console/core/console_jit.cpp`, `console_runtime.cpp`, `ember_console.hpp` (the renderer branch adds lines there too), `console/tools/console_run.cpp`, `console/native/pocket_host.cpp`, `pocket_backend.*`, `pocket_jit_guard.*`, `pocket_perf.hpp` (prints `backend=`), `examples/ember_cli.cpp` | nothing, start now | medium |
+| **M** | **Battery and heat:** two hours of the same game with today's build, two with the prototype, battery level before and after | none: both programs exist (the prototype with our own games only, because of the open check in 4.2) | the user's handheld for an afternoon: ask | no code |
+| **5b** | G1, G5, G3, G6, then G2 with its stack-place check, and G4, one commit each | `src/thin_emit_arm64.cpp`, `src/arm64_emitter.hpp`, `console_jit.cpp`, `tests/emit_arm64_test.cpp` | 5a, same person; better after M | large |
+| **6** | Sound: F3 | `console/native/pocket_audio.hpp` | nothing, start now | one line |
+| **7** | Level 2 becomes the default (4.3), measured again on the handheld and both ArkOS devices | `CMakeLists.txt`, docs | 5b | small, then a week of play |
+| **8** | Later, on demand: M1, V1, the new register allocator | - | a game that needs it | - |
 
-- **`CMakeLists.txt`** is edited by step 2 for everybody (targets, flags, tests); the others only add their own source line.
-- **Steps 1 and 4 change files the web page is built from:** one person rebuilds both web modules and `console/web_module_inputs.txt` after each merge. The web build uses the plain twins, and its own SIMD step (ROADMAP, "the faster web runtime", step 5) can use the same row functions.
+- **Why M comes before 5b:** all games but Cairnlight already hold 60 frames, so a longer battery and a cooler chip are the gains a player would notice. If the measurement shows none, the 700 lines of step 5b can wait for a game that needs them.
+- **F2** (the glow check with NEON) is built only if the renderer's merge takes long; step 2 makes it useless.
+- **`CMakeLists.txt`** is edited by step 3 for everybody (targets, flags, tests); the others only add their own source line.
+- **Steps 4 (sprites) and 5 change files the web page is built from:** one person rebuilds both web modules and `console/web_module_inputs.txt` after each merge. The web build uses the plain twins, and its own SIMD step (ROADMAP, "the faster web runtime", step 5) can use the same row functions.
 - **After step 4:** a sprite costs far less than before, so the item "Drawing natives charge far less than they cost" (`TODO.md`) has to measure again. No charge changes here.
 
-**The tests of each step**
+**The tests of each step, and when it is done**
 
-| Step | Equality | Fallback |
-|---|---|---|
-| 1 | `cart_cmp.sh`, language suite, `emit_arm64_test`, error cases (message, line, column), all at levels 0 and 2 | `--jit-level 0`; after a crash by itself |
-| 2, 4 | twin against NEON; `golden.txt` hashes and units of all games | the twin (`EMBER_KERN_PLAIN=ON` builds it on ARM as well) |
-| 3 | F1, F4: same bytes, same double. P1: `pocket_display_gl_test` limits unchanged (at most 4 of 255), run with the passes and with the processor's halo; 102 scenes of `tools/look_proof` | the GPU passes stay for shader pictures, so an option `EMBER_HALO=gpu` costs nothing |
-| 5 | the rendered probe file byte for byte, `pocket_audio` | none needed: one code path |
+| Step | Equality | Fallback | Done when |
+|---|---|---|---|
+| 1 | the pictures drawn, and the turns in which one is drawn, are the same as with the old loop: random frames, one changed byte at the first and last place, light plane on, off and switched | none needed: the same answer | Mosskeep needs at least 0.7 ms less a frame on the handheld |
+| 2 | `pocket_display_gl_test` with its limits unchanged (at most 4 of 255), run with the passes and with the processor's halo; F4: the same double; F1b: a frozen menu still redraws after every change | the GPU passes stay for shader pictures, so an option `EMBER_HALO=gpu` costs nothing | Ridge Run saves about 4 ms a frame on the handheld, **and the look gate below is passed** |
+| 3 | the check finds a fused operation put in on purpose | - | all of it runs in CI |
+| 4 | twin against NEON; `golden.txt` hashes and units of all games; the look gate again for P1n if any byte changes | the twin (`EMBER_KERN_PLAIN=ON` builds it on ARM as well) | the Castle saves about 0.7 ms a tick, the halo about 0.7 ms a frame |
+| 5a, 5b | `cart_cmp.sh`, language suite, `emit_arm64_test`, error cases (message, line, column; depth limits 0 and 1), hostile games, all at levels 0 and 2 | `--jit-level 0`; after a crash by itself | 5a: level 0 is byte for byte today's code. 5b: Ridge Run's tick about 0.51 ms, loading not slower, no check of `emit_arm64_test` fails |
+| 6 | the rendered probe file byte for byte, `pocket_audio` | none needed: one code path | the synthesiser needs about 9 % less |
+
+**The look gate for step 2.** The PC test cannot stand in for the handheld: Mali works out the passes with its own rounding, and one of seven scenes got worse on the PC. So, on the ANS13:
+
+1. The 102 scenes of `tools/look_proof` and the seven halo scenes of the PC test drawn both ways, `EMBER_HALO=gpu` and the processor, in the looks Crisp, Soft and Warm glow, read back and compared: glowing pixels at most 4 of 255 apart, mean at most 0.75. The PC test allows as much between each way and its reference picture. If Mali's own rounding alone breaks that, compare both ways with the reference instead.
+2. The user sees at least six pairs side by side on the handheld itself, the `home_night` Crisp pair and one moving game among them, and says yes.
+3. If a scene fails, the passes stay the default until it is mended.
 
 ## 8. Open questions
 
-1. **How much battery and heat does it save?** Not measured. A two-hour run with the battery level before and after, at today's build and at steps 1 to 4, would tell.
-2. **GPU time without the six passes.** On the handheld the halo costs the GPU 1.7 to 3 ms as well (`plan_GPU_SHADERS.md` 7.2, 7.3); the prototype's frame times were not taken apart.
-3. **Why does nothing pair on this core?** The switch for it can be read only by the kernel. If the firmware turned it off, turning it on could be worth more than several steps here. Needs a small kernel module; ask first.
-4. **Heat over time.** The runs were short and cool (45 to 61 °C). Nobody measured an hour of play.
-5. **The ArkOS devices** have the same chip but another system and driver version. Repeat steps 1 and 3 there.
-6. **The 625 sound samples** that still differ between ARM and x64 after F5.
+1. **How much battery and heat does it save?** Not measured. The runs were short and cool (45 to 61 °C), and nobody measured an hour of play. That is M in section 7.
+2. **The sound thread: about a quarter of what is left.** With everything on it takes 1.53 of Ridge Run's 5.76 ms, and 1.2 to 1.65 in the games with music. Our own sound code is only 0.5 to 0.6 of that. In the launcher, which plays almost nothing, the thread still takes 0.62 ms, and in the profile of Ember Pinball 0.67 with 0.02 of our code. The program opens the sound device with 512 samples, so the thread wakes about 94 times a second. Whether the sound system's conversion layer or the waking costs this is a guess; a `perf` run on that thread would show it.
+3. **The rest of the main thread.** With everything on, the launcher's main thread takes 3.07 ms a frame, of which 0.18 are the tick and 1.54 the drawing. Where the other 1.3 go is not known. The loop turns 230 times a second for 60 pictures, so sleeping until the next tick is the first thing to try.
+4. **GPU time without the six passes.** On the handheld the halo costs the GPU 1.7 to 3 ms as well (`plan_GPU_SHADERS.md` 7.2, 7.3); the prototype's frame times were not taken apart.
+5. **Why does nothing pair on this core?** The switch for it can be read only by the kernel. If the firmware turned it off, turning it on could be worth more than several steps here. Needs a small kernel module; ask first.
+6. **The ArkOS devices** have the same chip but another system and driver version. Repeat steps 2 and 5 there.
+7. **The 625 sound samples** that still differ between ARM and x64 after F5.
+
+Questions 2 and 3 are cheap to look at and could be worth more than the generator in quiet games. They need a profile, not a plan: whoever builds step 1 takes it on the way.
 
 ## 9. Where the numbers come from
 
@@ -311,4 +355,5 @@ On the build machine, outside the repository:
 - Notes, in `work_logs/arm/`: `where.md` (profile), `chip.md` (instructions, with the address of every document), `codegen.md`, `cpp_loops.md`.
 - Raw data and programs, in `romi_work/arm_speed/`: `where`, `chip`, `codegen` (the first generator patches), `cpp_loops` (`kern.hpp` with ten routines and twins, `test_kern.cpp`) and `plan`.
 - `plan/src` is the one program with everything. `EMBER_KERN` adds up: 1 check with `memcmp`, 2 no check without a tick, 4 sprites, 8 glow, 16 block view, 32 halo on the processor, 64 no halo, 128 texture ring. `EMBER_EXP` and `EMBER_XP` are the generator's words. The halo is `console/display/halo_fast.hpp`, the generator with plain arrays `src/thin_emit_arm64.cpp`. Runs: `plan/run1` to `run4`; tables by `python3 tab.py runN/results/01`.
+- `plan2` (after the review): `gl_0.txt`, `gl_32.txt`, `gl_544.txt`, the display test on the PC with the passes, the new routine and `halo_cpu.hpp`; `cmp/cmp.cpp`, the two routines against each other.
 - No public optimisation guide for the Cortex-A35 was found, so every cycle number is our own measurement.
