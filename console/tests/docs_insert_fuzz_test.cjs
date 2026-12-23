@@ -40,7 +40,7 @@ const SHIPPED_REFUSALS = {
   'kiln_stack.ember': { call: 17564, decl: 82125, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'drift_rock.ember': { call: 7129, decl: 73262, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'prism_break.ember': { call: 7076, decl: 82296, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
-  'room_404.ember': { call: 17374, decl: 155943, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'room_404.ember': { call: 17421, decl: 158327, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
