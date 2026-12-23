@@ -1,0 +1,456 @@
+// ROMI'S CASTLE - the hub's tile bank (sprite ids 16..23), the room buffer and the tile queries (plan 2.1).
+//
+// A room is 20x16 tiles of 8x8 px (160x128), drawn under the 16 px HUD. Each room is one raw-string literal (hub_rooms.ember);
+// hub_load() turns its characters into tile kinds in g_hub_tm. Every function that reads the room takes one u8[] view of it.
+// Tile kinds: 0 air, 1 stone, 2 stone lip, 3 dark brick, 4 banner (deco), 5 window (deco), 6 plank (one way), 7 thorn spikes,
+// 8 chalk brick, 9 bookshelf (deco), 10 cobweb, 11 Hush veil. The art uses four palette indices a zone can remap (3 stone, 2 shade, 4 edge, 6 highlight); see HUB_ZPAL.
+
+global g_hub_tm: u8[320];
+// the draw list (hub_style.ember): five parallel u8 arrays in four segments, FAR [0, DL_LIT), LIT [DL_LIT, DL_MAIN), MAIN [DL_MAIN, DL_FG), FG [DL_FG, DL_N).
+// di is a sprite id (16..63) or, below 16, the colour of a filled rect; dx, dy the screen position; df the sprite's flags or the rect's width; dh the rect's height.
+const DL_LIT: i64 = 40;
+const DL_RECT: i64 = 96;
+const DL_MAIN: i64 = 136;
+const DL_FG: i64 = 416;
+const DL_N: i64 = 448;
+global g_hub_di: u8[448];
+global g_hub_dx: u8[448];
+global g_hub_dy: u8[448];
+global g_hub_df: u8[448];
+global g_hub_dh: u8[448];
+global g_hub_cur: i64[8];     // the end of each segment, by layer: 1 FAR, 2 LIT, 3 MAIN, 4 FG, 5 RECT
+
+fn hub_art() {
+    g_hub_artz = -1;
+    hub_kind_init();
+    // 16: stone
+    sprite(r"""
+        33333332
+        34333332
+        33333332
+        22222222
+        33323333
+        33333343
+        33333333
+        22222222
+    """, 16);
+    // 17: stone lip
+    sprite(r"""
+        66666666
+        63636363
+        33333332
+        22222222
+        33323333
+        33333343
+        33333333
+        22222222
+    """, 17);
+    // 18: dark brick
+    sprite(r"""
+        22212222
+        22212222
+        11111111
+        22222122
+        22222122
+        11111111
+        22212222
+        22212222
+    """, 18);
+    // 19: banner (deco)
+    sprite(r"""
+        99999999
+        9aaaaaa9
+        9a9999a9
+        9aaaaaa9
+        9a9999a9
+        9aaaaaa9
+        .9aaaa9.
+        ..9aa9..
+    """, 19);
+    // 20: window (deco)
+    sprite(r"""
+        ..4444..
+        .4dddd4.
+        4dddddd4
+        4dd44dd4
+        4dddddd4
+        4dd44dd4
+        4dddddd4
+        44444444
+    """, 20);
+    // 21: plank (one way)
+    sprite(r"""
+        cccccccc
+        98989898
+        .8....8.
+        ........
+        ........
+        ........
+        ........
+        ........
+    """, 21);
+    // 22: thorn spikes
+    sprite(r"""
+        ........
+        ...a....
+        ...a..a.
+        .a.9..a.
+        .a.9.a9a
+        9a99a99a
+        99999999
+        88888888
+    """, 22);
+    // 23: chalk brick
+    sprite(r"""
+        77757777
+        77757777
+        55555555
+        77777577
+        77777577
+        55555555
+        77757777
+        77757777
+    """, 23);
+    // 24: bookshelf (deco)
+    sprite(r"""
+        88888888
+        8a9c5a98
+        8a9c5a98
+        88888888
+        85c9a5c8
+        85c9a5c8
+        85c9a5c8
+        88888888
+    """, 24);
+    // 25: cobweb
+    sprite(r"""
+        6..55..6
+        .6.55.6.
+        ..6556..
+        66655666
+        66655666
+        ..6556..
+        .6.55.6.
+        6..55..6
+    """, 25);
+    // 26: Hush veil, pale falling dust over a haze
+    sprite(r"""
+        2252222.
+        222.2262
+        .2222522
+        2262.222
+        52222.22
+        22.22252
+        2222262.
+        22522222
+    """, 26);
+    // 40, 41: Dustling, a grey dust puff with two dot eyes
+    sprite(r"""
+        ...66...
+        .555555.
+        55555555
+        55055055
+        55555555
+        .555555.
+        ..5.5.5.
+        ........
+    """, 40);
+    sprite(r"""
+        ........
+        ..6666..
+        .555555.
+        55055055
+        55555555
+        55555555
+        .5.55.5.
+        ........
+    """, 41);
+    // 54: save lantern (8x16)
+    sprite(r"""
+        ...00...
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0deed0.
+        .0dccd0.
+        .0dccd0.
+        .0dddd0.
+        ..0440..
+        ..0440..
+        ...00...
+        ...33...
+        ...33...
+        ..3333..
+        .333333.
+    """, 54);
+    // 55: the arch (16x24), a plain doorway (the padlock is sprite 63, drawn only where a key opens)
+    sprite(r"""
+        .....333332.....
+        ...3333333222...
+        ..333333332222..
+        .33331111112222.
+        .33311111111222.
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+        3331111111111222
+    """, 55);
+}
+
+// the character -> tile kind table (128 entries, filled once at boot by hub_kind_init; every other character is air)
+global g_hub_kt: u8[128];
+
+fn hub_kind_init() {
+    let kt: u8[] = g_hub_kt[..];
+    kt[35] = T_STONE as u8;     // #
+    kt[61] = T_LIP as u8;       // =
+    kt[98] = T_BRICK as u8;     // b
+    kt[66] = T_BANNER as u8;    // B
+    kt[119] = T_WINDOW as u8;   // w
+    kt[45] = T_PLANK as u8;     // -
+    kt[94] = T_SPIKE as u8;     // ^
+    kt[120] = T_CHALK as u8;    // x
+    kt[115] = T_SHELF as u8;    // s
+    kt[99] = T_WEB as u8;       // c
+    kt[118] = T_VEIL as u8;     // v
+    kt[37] = T_STONE as u8;     // % solid interior (a dark rect run)
+    kt[109] = T_SPIKE as u8;    // m hanging thorns
+    hub_style_init();
+    hub_wing_kinds();
+}
+
+// after tiles were cleared (a chalk wall, a cobweb): drop the draw-list entries whose tile is gone, PRUNE_N entries a tick, compacting in place.
+// H2's chalk break shares its tick with the first prune step, and the tick stays under the 28,000-unit budget at 24 (28,322 with 32)
+const PRUNE_N: i64 = 24;
+global g_hub_pact: bool = false;
+global g_hub_pi: i64 = 0;
+global g_hub_pm: i64 = 0;
+
+fn hub_prune_list() {
+    g_hub_pact = true;
+    g_hub_pi = DL_MAIN;
+    g_hub_pm = DL_MAIN;
+}
+
+fn hub_prune_step() {
+    if (g_hub_pact) { hub_prune_run(); }
+}
+
+fn hub_prune_run() {
+    let t: u8[] = g_hub_tm[..];
+    let di: u8[] = g_hub_di[..];
+    let dx: u8[] = g_hub_dx[..];
+    let dy: u8[] = g_hub_dy[..];
+    let df: u8[] = g_hub_df[..];
+    let dh: u8[] = g_hub_dh[..];
+    let mut m: i64 = g_hub_pm;
+    let mut i: i64 = g_hub_pi;
+    let cur: i64[] = g_hub_cur[..];
+    let stop: i64 = i + PRUNE_N < cur[3] ? i + PRUNE_N : cur[3];
+    while (i < stop) {
+        let id: i64 = di[i] as i64;
+        let gone: bool = (id == 23 || id == 25) && t[((dy[i] as i64 - 16) >> 3) * 20 + ((dx[i] as i64) >> 3)] == 0;
+        if (!gone) { di[m] = di[i]; dx[m] = dx[i]; dy[m] = dy[i]; df[m] = df[i]; dh[m] = dh[i]; m += 1; }
+        i += 1;
+    }
+    g_hub_pi = i;
+    g_hub_pm = m;
+    if (i >= cur[3]) {
+        cur[3] = m;
+        g_hub_pact = false;
+    }
+}
+
+// A room is decoded in HUB_PARTS parts of whole rows (HUB_PART_END says where each ends, in tiles) so that a room flip spreads the work over
+// frozen ticks, then a last frozen tick spawns the entities and draws the first frame (hub_flip_step). Each tick stays under about 28,000 units,
+// the 8 ms cutoff of the wasm2js module at its measured 0.28 ms per 1,000 units on these ticks. The instrumented interpreter charges a loop
+// iteration for the whole loop body, so a decode that also builds the layered draw list costs about 2.3x the old tiles-only one: hence parts.
+// g_hub_part says which part the next hub_load call decodes; the cursor (character, tile) is kept between the parts.
+const HUB_PARTS: i64 = 4;
+const HUB_PART_END: i64[4] = [80, 160, 240, 320];
+global g_hub_part: i64 = 0;
+global g_hub_ci: i64 = 0;
+global g_hub_ck: i64 = 0;
+
+// the characters of a room literal (any whitespace is skipped) into tile kinds and the draw list; one half of the room per call.
+// A character's style (hub_style.ember) is its sprite (ks) and its layer byte (kl): the segment (1 FAR, 2 LIT, 3 MAIN, 4 FG, 5 interior), + 8 for a flip-x
+// variety by position, (kl >> 4) & 3 fixed flags, + 64 a surface that a run of four draws as one 32x8 strip, + 128 an interior run (one rect, joined downward).
+// The interpreter charges a block's whole size every time the block is entered, taken branch or not, so the per-character loop stays tiny and the
+// rare work (strips, interior runs) is a call: a call costs only when it is made.
+fn hub_load(s: u8[]) {
+    let t: u8[] = g_hub_tm[..];
+    let kt: u8[] = g_hub_kt[..];
+    let ks: u8[] = g_hub_ks[..];
+    let kl: u8[] = g_hub_kl[..];
+    let di: u8[] = g_hub_di[..];
+    let dx: u8[] = g_hub_dx[..];
+    let dy: u8[] = g_hub_dy[..];
+    let df: u8[] = g_hub_df[..];
+    let cur: i64[] = g_hub_cur[..];
+    let n: i64 = len(s);
+    let limit: i64 = HUB_PART_END[g_hub_part];
+    let mut k: i64 = 0;
+    let mut i: i64 = 0;
+    if (g_hub_part != 0) { i = g_hub_ci; k = g_hub_ck; }
+    else { hub_load_reset(cur); }
+    while (i < n && k < limit) {
+        let c: i64 = s[i] as i64;
+        i += 1;
+        if (c > 32) {
+            t[k] = kt[c & 127];
+            let sp: i64 = ks[c & 127] as i64;
+            if (sp != 0) {
+                let m: i64 = hub_load_one(s, i, k, c, sp, kl[c & 127] as i64, t, di, dx, dy, df, cur);
+                i += m;
+                k += m;
+            }
+            k += 1;
+        }
+    }
+    g_hub_ci = i;
+    g_hub_ck = k;
+}
+
+// the segments' cursors back to their starts, and no interior run open
+fn hub_load_reset(cur: i64[]) {
+    let op: i64[] = g_hub_open[..];
+    cur[1] = 0;
+    cur[2] = DL_LIT;
+    cur[3] = DL_MAIN;
+    cur[4] = DL_FG;
+    cur[5] = DL_RECT;
+    for (let mut c: i64 = 0; c < 20; c += 1) { op[c] = 0; }
+}
+
+// one drawn character: a sprite into its layer's segment, or (layer byte >= 64) a strip or an interior run; returns the extra characters it took
+fn hub_load_one(s: u8[], i: i64, k: i64, c: i64, sp: i64, lk: i64, t: u8[], di: u8[], dx: u8[], dy: u8[], df: u8[], cur: i64[]) -> i64 {
+    if (lk >= 64) { return hub_load_run(s, i, k, c, sp, lk, t, di, dx, dy, df, cur); }
+    let p: i64 = cur[lk & 7];
+    di[p] = sp as u8; dx[p] = ((k % 20) * 8) as u8; dy[p] = (16 + (k / 20) * 8) as u8; df[p] = (((lk >> 4) & 3) | (((lk >> 3) & 1) & (k + k / 20))) as u8;
+    cur[lk & 7] = p + 1;
+    return 0;
+}
+
+// a surface character that may start a strip of four, or an interior character that starts a run
+fn hub_load_run(s: u8[], i: i64, k: i64, c: i64, sp: i64, lk: i64, t: u8[], di: u8[], dx: u8[], dy: u8[], df: u8[], cur: i64[]) -> i64 {
+    if (lk >= 128) { return hub_load_interior(s, i, k, c, t, dx, dy, df, cur); }
+    let col: i64 = k % 20;
+    let p: i64 = cur[3];
+    if (col <= 16 && (s[i] as i64) == c && (s[i + 1] as i64) == c && (s[i + 2] as i64) == c) {
+        let kind: u8 = t[k];
+        t[k + 1] = kind; t[k + 2] = kind; t[k + 3] = kind;
+        let k4: u8[] = g_hub_k4[..];
+        di[p] = k4[c & 127]; dx[p] = (col * 8) as u8; dy[p] = (16 + (k / 20) * 8) as u8; df[p] = 0 as u8;
+        cur[3] = p + 1;
+        return 3;
+    }
+    di[p] = sp as u8; dx[p] = (col * 8) as u8; dy[p] = (16 + (k / 20) * 8) as u8; df[p] = (((lk >> 3) & 1) & (k + k / 20)) as u8;
+    cur[3] = p + 1;
+    return 0;
+}
+
+// an interior run: on along the row while the character repeats, then joined to the run above when that one ends on this row with the same columns
+// (g_hub_open[col] is the width * 256 + y a run starting at col must have to join, g_hub_open[col + 20] that run's entry)
+fn hub_load_interior(s: u8[], i: i64, k: i64, c: i64, t: u8[], dx: u8[], dy: u8[], df: u8[], cur: i64[]) -> i64 {
+    let op: i64[] = g_hub_open[..];
+    let dh: u8[] = g_hub_dh[..];
+    let col: i64 = k % 20;
+    let kind: u8 = t[k];
+    let mut w: i64 = 1;
+    while (col + w < 20 && (s[i + w - 1] as i64) == c) { t[k + w] = kind; w += 1; }
+    let y: i64 = 16 + (k / 20) * 8;
+    let key: i64 = w * 256 + y;
+    if (op[col] == key) {
+        let o: i64 = op[col + 20];
+        dh[o] = (dh[o] as i64 + 8) as u8;
+    } else {
+        let p: i64 = cur[5];
+        dx[p] = (col * 8) as u8; dy[p] = y as u8; df[p] = (w * 8) as u8; dh[p] = 8 as u8;
+        op[col + 20] = p;
+        cur[5] = p + 1;
+    }
+    op[col] = key + 8;
+    return w - 1;
+}
+
+fn hub_is_solid(k: i64) -> bool {
+    return ((g_hub_solid >> k) & 1) == 1;      // one bit test: the hot path of every box test
+}
+
+// the tile kind at a room pixel; outside the room it is air (a room edge is walked through, and flips the room)
+fn hub_tile(px: i64, py: i64) -> i64 {
+    if (px < 0 || px >= 160 || py < 0 || py >= 128) { return T_AIR; }
+    let t: u8[] = g_hub_tm[..];
+    return t[(py >> 3) * 20 + (px >> 3)] as i64;
+}
+
+// does a solid tile overlap the pixel box? (planks are one way and never count here)
+fn hub_hit_solid(x: i64, y: i64, w: i64, h: i64) -> bool {
+    let t: u8[] = g_hub_tm[..];
+    let tx1: i64 = (x + w - 1) >> 3;
+    let ty1: i64 = (y + h - 1) >> 3;
+    for (let mut ty: i64 = y >> 3; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = x >> 3; tx <= tx1; tx += 1) {
+            if (tx < 0 || tx > 19 || ty < 0 || ty > 15) { continue; }
+            if (hub_is_solid(t[ty * 20 + tx] as i64)) { return true; }
+        }
+    }
+    return false;
+}
+
+// does a tile of this kind overlap the pixel box?
+fn hub_hit_kind(x: i64, y: i64, w: i64, h: i64, kind: i64) -> bool {
+    let t: u8[] = g_hub_tm[..];
+    let tx1: i64 = (x + w - 1) >> 3;
+    let ty1: i64 = (y + h - 1) >> 3;
+    for (let mut ty: i64 = y >> 3; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = x >> 3; tx <= tx1; tx += 1) {
+            if (tx < 0 || tx > 19 || ty < 0 || ty > 15) { continue; }
+            if ((t[ty * 20 + tx] as i64) == kind) { return true; }
+        }
+    }
+    return false;
+}
+
+// a tile row under a pixel box's feet: 0 nothing, 1 a solid tile, 2 a plank only (feet exactly on a tile line)
+fn hub_floor_row(x: i64, feet: i64, w: i64) -> i64 {
+    if ((feet & 7) != 0) { return 0; }
+    let t: u8[] = g_hub_tm[..];
+    let ty: i64 = feet >> 3;
+    if (ty < 0 || ty > 15) { return 0; }
+    let mut r: i64 = 0;
+    for (let mut tx: i64 = x >> 3; tx <= (x + w - 1) >> 3; tx += 1) {
+        if (tx < 0 || tx > 19) { continue; }
+        let k: i64 = t[ty * 20 + tx] as i64;
+        if (hub_is_solid(k)) { return 1; }
+        if (k == T_PLANK) { r = 2; }
+    }
+    return r;
+}
+
+// set a rectangle of tiles to air (a broken chalk wall)
+fn hub_clear_tiles(tx: i64, ty: i64, w: i64, h: i64) {
+    let t: u8[] = g_hub_tm[..];
+    for (let mut y: i64 = ty; y < ty + h; y += 1) {
+        for (let mut x: i64 = tx; x < tx + w; x += 1) {
+            if (x >= 0 && x < 20 && y >= 0 && y < 16) { t[y * 20 + x] = 0 as u8; }
+        }
+    }
+    hub_prune_list();
+}

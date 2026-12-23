@@ -1,0 +1,356 @@
+// ROMI'S CASTLE - the title (plan 9.3): NEW GAME / CONTINUE / OPTIONS / SCORES, the erase prompt, options, the intro
+// story (the ending scenes live in hub_rooms_e.ember). Romi's Castle is game 1 of a series (plan 16, "Series decision"): the title
+// shows no wing select and no sealed wing, so nothing on it promises a game this cart does not hold.
+//
+// The title is interactive from tick 1: no splash, no fade-in, no latch that blocks SELECT on tick 2 of a cold boot.
+// SELECT opens the `main` board from the title.
+
+global g_title_row: i64 = 0;     // the highlighted title row (an index into the visible rows)
+global g_sel_wing: i64 = 0;      // the old wing select's card: no screen reads it now; the test harness still dumps it
+global g_opt_row: i64 = 0;
+global g_opt_dirty: bool = false;
+global g_erase_yes: bool = false;
+global g_erase_hold: i64 = 0;    // ticks A has been held alone on YES (the erase needs ERASE_HOLD of them)
+global g_intro_skip: bool = false;
+
+// ---- the title bank: sprite ids 16 and 17 (the shared Romi bank, ids 0..15, is defined by romi_art) ----
+const S_LANTERN: i64 = 16;
+const S_TWINKLE: i64 = 17;
+
+fn title_art() {
+    // 16: a lantern (8x8)
+    sprite(r"""
+        ...00...
+        ..0440..
+        .045540.
+        .0dddd0.
+        .0dcce0.
+        .0dccd0.
+        ..0dd0..
+        ...00...
+    """, 16);
+    // 17: a twinkle (8x8)
+    sprite(r"""
+        ...6....
+        ...6....
+        ...e....
+        66eeee66
+        ...e....
+        ...6....
+        ...6....
+        ........
+    """, 17);
+}
+
+// ---- the visible title rows: CONTINUE only shows once the intro has been seen on a valid save; there is no wing select row ----
+fn title_rows() -> i64 {
+    return sv_has_progress() ? 4 : 3;
+}
+
+fn title_row_id(k: i64) -> i64 {
+    if (sv_has_progress()) { return k < 2 ? k : k + 1; }
+    return k == 0 ? ROW_NEW : k + 2;
+}
+
+// ---- starting a game ----
+fn title_begin_new_game() {
+    sv_new_game();
+    mode_enter(M_SCENE, SCENE_INTRO);
+}
+
+fn title_msg(m: i64) {
+    g_msg = m;
+    g_msg_t = 36;
+}
+
+// ---- the title menu ----
+fn title_menu_tick() {
+    let n: i64 = title_rows();
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_title_row = (g_title_row + n + dy) % n;
+        ui_sfx_move();
+    }
+    if (in_press(SELECT)) {
+        ui_sfx_ok();
+        lb_ui_open(0, false, LB_MAIN);
+        return;
+    }
+    if (!in_ok()) { return; }
+    let id: i64 = title_row_id(g_title_row);
+    if (id == ROW_NEW) {
+        ui_sfx_ok();
+        if (sv_has_progress()) {
+            g_scr = SC_ERASE;
+            g_erase_yes = false;
+            g_erase_hold = 0;
+        } else {
+            title_begin_new_game();
+        }
+    } else if (id == ROW_CONT) {
+        ui_sfx_ok();
+        mode_enter(M_HUB, 0);
+    } else if (id == ROW_OPT) {
+        ui_sfx_ok();
+        g_scr = SC_OPTIONS;
+        g_opt_row = 0;
+        g_opt_dirty = false;
+    } else {
+        ui_sfx_ok();
+        lb_ui_open(0, false, LB_MAIN);
+    }
+}
+
+fn title_menu_draw() {
+    ui_backdrop();
+    textscale(2);
+    ui_text_shadow_c("ROMI'S CASTLE", 14, GLOW, EMBER);
+    textscale(1);
+    if (g_sv_notice > 0) {
+        ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+    } else {
+        ui_text_c("A FAIRY ADVENTURE", 32, FOG);
+    }
+    spr(S_TWINKLE, 14, 14, 0);
+    spr(S_TWINKLE, 138, 14, 0);
+    let n: i64 = title_rows();
+    ui_panel(34, 90, 92, 9 * n + 9, STEEL);
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let id: i64 = title_row_id(k);
+        let y: i64 = 95 + k * 9;
+        let sel: bool = (k == g_title_row);
+        if (id == ROW_NEW) {
+            ui_menu_row("NEW GAME", y, sel);
+        } else if (id == ROW_CONT) {
+            ui_menu_row("CONTINUE", y, sel);
+        } else if (id == ROW_OPT) {
+            ui_menu_row("OPTIONS", y, sel);
+        } else {
+            ui_menu_row("SCORES", y, sel);
+        }
+    }
+    // SCORES is a row, so the line under the panel is free: it stays empty (a series line would go here, plan 16, keys.md)
+}
+
+// ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----
+fn title_options_leave() {
+    if (g_opt_dirty) {
+        sv_commit();
+        g_opt_dirty = false;
+    }
+    g_scr = SC_MENU;
+}
+
+fn title_options_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        title_options_leave();
+        return;
+    }
+    let dy: i64 = in_menu_dy();
+    if (dy != 0) {
+        g_opt_row = (g_opt_row + 2 + dy) % 2;
+        ui_sfx_move();
+    }
+    if (g_opt_row == 0) {
+        let dx: i64 = in_menu_dx();
+        if (dx != 0) {
+            let v: i64 = sv_volume() + dx;
+            if (v >= 0 && v <= 15) {
+                sv_set_field(SAV_OPTIONS, 0, 15, v);
+                music_volume(v);
+                g_opt_dirty = true;
+                ui_sfx_move();
+            } else {
+                ui_sfx_deny();
+            }
+        }
+    } else if (in_ok()) {
+        ui_sfx_back();
+        title_options_leave();
+    }
+}
+
+fn title_options_draw() {
+    ui_backdrop();
+    ui_text_shadow_c("OPTIONS", 8, GLOW, EMBER);
+    ui_panel(18, 36, 124, 40, STEEL);
+    let vol: i64 = sv_volume();
+    color(g_opt_row == 0 ? GLOW : FOG);
+    cursor(28, 46);
+    text("MUSIC");
+    for (let mut i: i64 = 0; i < 15; i += 1) {
+        color(i < vol ? AMBER : DUSK);
+        rect(66 + i * 5, 46, 4, 6);
+    }
+    if (g_opt_row == 0) { ui_arrow(20, 46, AMBER); }
+    ui_menu_row("BACK", 62, g_opt_row == 1);
+    ui_text_c("LEFT RIGHT: VOLUME  B: BACK", 134, STEEL);
+}
+
+// ---- the erase prompt (NEW GAME over a save with progress) ----
+// NO is the default. YES confirms only by holding A alone for ERASE_HOLD ticks (1.5 s) behind a fill bar; the hold starts
+// from a fresh A press made while YES shows with no other button down, and letting go (or touching any other button) resets it.
+// START never confirms and B always cancels, so no mash that real hardware can send erases the save.
+const ERASE_HOLD: i64 = 90;
+
+fn title_erase_tick() {
+    if (in_cancel()) {
+        ui_sfx_back();
+        g_erase_hold = 0;
+        g_scr = SC_MENU;
+        return;
+    }
+    if (!g_erase_yes) {
+        g_erase_hold = 0;
+        if (in_ok()) {
+            ui_sfx_back();
+            g_scr = SC_MENU;
+        } else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = true;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (g_erase_hold == 0) {
+        if (in_press(BTN_A) && g_in_now == (1 << BTN_A)) { g_erase_hold = 1; }
+        else if (in_menu_dy() != 0 || in_menu_dx() != 0) {
+            g_erase_yes = false;
+            ui_sfx_move();
+        }
+        return;
+    }
+    if (in_held(BTN_A) && g_in_now == (1 << BTN_A)) {
+        g_erase_hold += 1;
+        if (g_erase_hold % 30 == 0) { ui_sfx_move(); }
+        if (g_erase_hold >= ERASE_HOLD) {
+            g_erase_hold = 0;
+            title_begin_new_game();
+        }
+    } else {
+        g_erase_hold = 0;
+    }
+}
+
+fn title_erase_draw() {
+    ui_backdrop();
+    ui_panel(20, 40, 120, 70, AMBER);
+    ui_text_c("START OVER?", 48, GLOW);
+    ui_text_c("THIS ERASES THE CASTLE SAVE", 60, FROST);
+    ui_menu_row("NO", 74, !g_erase_yes);
+    ui_menu_row("YES, START OVER", 84, g_erase_yes);
+    if (g_erase_yes) {
+        color(DUSK);
+        rect(40, 96, 80, 4);
+        color(FLAME);
+        rect(40, 96, (80 * g_erase_hold) / ERASE_HOLD, 4);
+        ui_text_c("HOLD A", 102, STEEL);
+    }
+}
+
+fn title_tick() {
+    if (g_scr == SC_OPTIONS) {
+        title_options_tick();
+    } else if (g_scr == SC_ERASE) {
+        title_erase_tick();
+    } else {
+        title_menu_tick();
+    }
+    if (g_sv_notice > 0) { g_sv_notice -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+}
+
+fn title_draw() {
+    if (g_scr == SC_OPTIONS) {
+        title_options_draw();
+    } else if (g_scr == SC_ERASE) {
+        title_erase_draw();
+    } else {
+        title_menu_draw();
+    }
+}
+
+// ---- the intro story: one screen, typed out; A finishes the typing then continues, START skips ----
+const INTRO_SPEED: i64 = 2;      // ticks per typed char
+const INTRO_CHARS: i64 = 301;    // the chars of the nine lines below (a test sums them)
+const INTRO_LAST: i64 = 37;      // the chars of the last line: Romi wakes as it starts typing
+
+fn intro_draw(n: i64) -> i64 {
+    let mut r: i64 = n;
+    r = ui_typed_line("ROMI KEEPS THE LANTERNS OF A SMALL", r, 10, 12);
+    r = ui_typed_line("CASTLE ON THE HILL. ONE NIGHT THE", r, 10, 21);
+    r = ui_typed_line("GLOAM DRIFTED IN: A GREY HUSH THAT", r, 10, 30);
+    r = ui_typed_line("EATS SONG AND LIGHT. THE HALLS WENT", r, 10, 39);
+    r = ui_typed_line("QUIET AND THE CASTLE FELL ASLEEP.", r, 10, 48);
+    r = ui_typed_line("ROMI'S WINGS ARE DUSTED GREY, GOOD", r, 10, 57);
+    r = ui_typed_line("FOR A HOP AND LITTLE MORE.", r, 10, 66);
+    r = ui_typed_line("FIND THE FOUR LOST WING GIFTS, THEN", r, 10, 75);
+    r = ui_typed_line("LIFT THE GLOAM'S HUSH FROM THE HALLS.", r, 10, 84);
+    return r;
+}
+
+// Romi asleep (the rest frame) by a guttering lantern; Romi wakes (an idle frame) as the last line starts typing, or when A finishes the typing
+fn intro_lantern() {
+    let typed: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
+    let awake: bool = typed >= INTRO_CHARS - INTRO_LAST;
+    spr(awake ? (g_scene_t / 12) % 2 : 13, 64, 108, 0);
+    spr(S_LANTERN, 78, 112, 0);
+    if ((g_scene_t / 6) % 5 == 0) {
+        color(AMBER);
+        rect(81, 117, 2, 3);
+    }
+}
+
+fn intro_finish() {
+    sv_set_field(SAV_PROGRESS, 10, 1, 1);
+    sv_commit();
+    mode_enter(M_HUB, 0);
+}
+
+fn intro_tick() {
+    g_scene_t += 1;
+    let n: i64 = g_scene_t / INTRO_SPEED;
+    if (n > 0 && n < INTRO_CHARS && g_scene_t % (INTRO_SPEED * 3) == 0 && !g_intro_skip) { ui_sfx_type(); }
+    if (in_press(START)) {
+        ui_sfx_ok();
+        intro_finish();
+        return;
+    }
+    if (in_press(BTN_A)) {
+        if (g_intro_skip || n >= INTRO_CHARS) {
+            ui_sfx_ok();
+            intro_finish();
+        } else {
+            g_intro_skip = true;
+        }
+    }
+}
+
+fn scene_draw_intro() {
+    cls(NIGHT);
+    ui_stars_box(8, 10, 150, 84);   // no star shows between the glyphs
+    let n: i64 = g_intro_skip ? INTRO_CHARS : g_scene_t / INTRO_SPEED;
+    intro_draw(n);
+    intro_lantern();
+    if (n >= INTRO_CHARS) {
+        if ((g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 134, GLOW); }
+    } else {
+        ui_text_c("START: SKIP", 134, STEEL);
+    }
+}
+
+fn ui_scene_tick() {
+    if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
+        intro_tick();
+    } else {
+        end_scene_tick();      // the ending (hub_rooms_e.ember)
+    }
+}
+
+fn ui_scene_draw() {
+    if (g_mode == M_SCENE && g_scene == SCENE_INTRO) {
+        scene_draw_intro();
+    } else {
+        end_scene_draw();
+    }
+}

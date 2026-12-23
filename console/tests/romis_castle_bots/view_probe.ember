@@ -1,0 +1,41 @@
+// The A11 probe of plan 9.7: every view kind (i16[], u8[], i32[], i64[]) over a global and over a const table, passed down two calls.
+// It must compile with zero warnings and zero log lines; romis_castle_test.cjs compiles and runs it. A narrow-int array literal needs
+// an element cast (`1 as i16`), and a read out of a narrow view needs `as i64` before it meets an i64.
+const C16: i16[8] = [1 as i16, -2 as i16, 3 as i16, -4 as i16, 5 as i16, -6 as i16, 7 as i16, -8 as i16];
+const C8: u8[8] = [1, 2, 3, 4, 5, 6, 7, 255];
+const C32: i32[4] = [100000 as i32, -200000 as i32, 300000 as i32, -400000 as i32];
+const C64: i64[4] = [10000000000, -2, 3, 4];
+global G16: i16[8] = [0 as i16, 0 as i16, 0 as i16, 0 as i16, 0 as i16, 0 as i16, 0 as i16, 0 as i16];
+global G8: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global G32: i32[4] = [0 as i32, 0 as i32, 0 as i32, 0 as i32];
+global G64: i64[4] = [0, 0, 0, 0];
+global g_sum: i64 = 0;
+
+fn sum16(v: i16[]) -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { s += v[i] as i64; } return s; }
+fn sum8(v: u8[]) -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { s += v[i] as i64; } return s; }
+fn sum32(v: i32[]) -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { s += v[i] as i64; } return s; }
+fn sum64(v: i64[]) -> i64 { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 4; i += 1) { s += v[i]; } return s; }
+fn mid16(v: i16[]) -> i64 { return sum16(v); }
+fn mid8(v: u8[]) -> i64 { return sum8(v); }
+fn mid32(v: i32[]) -> i64 { return sum32(v); }
+fn mid64(v: i64[]) -> i64 { return sum64(v); }
+fn fill16(v: i16[]) { for (let mut i: i64 = 0; i < 8; i += 1) { v[i] = (i * 3 - 5) as i16; } }
+fn fill8(v: u8[]) { for (let mut i: i64 = 0; i < 8; i += 1) { v[i] = (i * 40) as u8; } }
+fn fill32(v: i32[]) { for (let mut i: i64 = 0; i < 4; i += 1) { v[i] = (i * 70000 - 100000) as i32; } }
+fn fill64(v: i64[]) { for (let mut i: i64 = 0; i < 4; i += 1) { v[i] = i * 5000000000 - 1; } }
+fn top() -> i64 {
+    let c16: i16[] = C16[..];
+    let c8: u8[] = C8[..];
+    let c32: i32[] = C32[..];
+    let c64: i64[] = C64[..];
+    let g16: i16[] = G16[..];
+    let g8: u8[] = G8[..];
+    let g32: i32[] = G32[..];
+    let g64: i64[] = G64[..];
+    fill16(g16); fill8(g8); fill32(g32); fill64(g64);
+    return mid16(c16) * 1 + mid8(c8) + mid32(c32) + mid64(c64) + mid16(g16) + mid8(g8) + mid32(g32) + mid64(g64);
+}
+@entry
+fn boot() -> i64 { g_sum = top(); tracen(g_sum); return 1; }
+@on_tick
+fn tick() { g_sum = top(); tracen(g_sum); }

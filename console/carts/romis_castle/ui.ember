@@ -1,0 +1,254 @@
+// ROMI'S CASTLE - shared UI helpers: text, menus, the curtain fade, the typed story box, the night backdrop, the
+// cosmetic LCG and the menu sound effects, the hearts, the wing-gift sockets of the HUD and the counts.
+
+fn ui_cx(w: i64) -> i64 {
+    return (160 - w) / 2;
+}
+
+// cosmetic randomness only (stars, dust): it never feeds a game state, and nothing here reads frame() or the page seed
+fn ui_lcg() -> i64 {
+    g_lcg = (g_lcg * 1103515245 + 12345) & 0x7FFFFFFF;
+    return g_lcg >> 8;
+}
+
+fn ui_text_c(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(ui_cx(textw(s)), y);
+    text(s);
+}
+
+fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
+    let x: i64 = ui_cx(textw(s));
+    color(shade);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+// ---- menu sounds (every sound is a short blip; the music is audio.ember) ----
+fn ui_sfx_move() {
+    voice(0, 5);
+    tone(440, 520, 20);
+}
+
+fn ui_sfx_ok() {
+    voice(1, 7);
+    tone(520, 780, 45);
+}
+
+fn ui_sfx_back() {
+    voice(1, 6);
+    tone(480, 320, 40);
+}
+
+fn ui_sfx_deny() {
+    voice(0, 8);
+    tone(240, 160, 70);
+}
+
+fn ui_sfx_type() {
+    voice(0, 3);
+    tone(900, 900, 6);
+}
+
+// ---- the curtain: the screen closes from top and bottom to the middle, then opens (12 ticks each) ----
+fn ui_curtain_h() -> i64 {
+    if (g_fade_t <= 0) { return 0; }
+    let mut c: i64 = g_fade_t;
+    if (c > FADE_LEN) { c = 2 * FADE_LEN + 1 - c; }
+    return (c * 72) / FADE_LEN;
+}
+
+fn ui_fade_draw() {
+    let h: i64 = ui_curtain_h();
+    if (h <= 0) { return; }
+    camera(0, 0);
+    color(VOID);
+    rect(0, 0, 160, h);
+    rect(0, 144 - h, 160, h);
+    color(DUSK);
+    rect(0, h, 160, 1);
+    rect(0, 143 - h, 160, 1);
+}
+
+// ---- the arrow beside the highlighted menu row ----
+fn ui_arrow(x: i64, y: i64, col: i64) {
+    color(col);
+    rect(x, y, 1, 5);
+    rect(x + 1, y + 1, 1, 3);
+    rect(x + 2, y + 2, 1, 1);
+}
+
+// a menu row: the label centred at y, an arrow and a brighter colour when selected
+fn ui_menu_row(s: u8[], y: i64, selected: bool) {
+    let x: i64 = ui_cx(textw(s));
+    if (selected) {
+        color(GLOW);
+        cursor(x, y);
+        text(s);
+        ui_arrow(x - 8, y, AMBER);
+    } else {
+        color(FOG);
+        cursor(x, y);
+        text(s);
+    }
+}
+
+// ---- a panel with a border ----
+fn ui_panel(x: i64, y: i64, w: i64, h: i64, edge: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(edge);
+    rectb(x, y, w, h);
+}
+
+// ---- the typed-out story box: draws the first n chars of s at (x, y); returns n minus the line's length, so the
+// caller threads it through the next lines and the last result is >= 0 once every char is shown ----
+fn ui_typed_line(s: u8[], n: i64, x: i64, y: i64) -> i64 {
+    let l: i64 = len(s);
+    if (n > 0) {
+        color(FROST);
+        cursor(x, y);
+        if (n >= l) {
+            text(s);
+        } else {
+            text(s[0..n]);
+        }
+    }
+    return n - l;
+}
+
+// ---- the night backdrop of the title and the scenes: stars, a hill and the castle on it, a few lit windows ----
+fn ui_stars() {
+    ui_stars_box(0, 0, 0, 0);
+}
+
+// the stars, except those inside the box (x, y, w, h): a screen of text keeps its background clean under the glyphs
+fn ui_stars_box(bx: i64, by: i64, bw: i64, bh: i64) {
+    for (let mut i: i64 = 0; i < 26; i += 1) {
+        let x: i64 = (i * 53 + 17) % 160;
+        let y: i64 = (i * 29 + 5) % 62;
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { continue; }
+        color(((g_t / 14 + i) % 6 == 0) ? SPARK : ((i % 3 == 0) ? MIST : FOG));
+        rect(x, y, 1, 1);
+    }
+}
+
+fn ui_tower(x: i64, top: i64, w: i64) {
+    color(SLATE);
+    rect(x, top, w, 88 - top);
+    color(DUSK);
+    rect(x + w - 3, top, 3, 88 - top);
+    color(SLATE);
+    for (let mut cx: i64 = x; cx < x + w - 2; cx += 4) {
+        rect(cx, top - 3, 3, 3);
+    }
+    color(VOID);
+    rect(x + w / 2 - 1, top + 8, 2, 5);
+}
+
+fn ui_backdrop() {
+    cls(NIGHT);
+    ui_stars();
+    color(DUSK);
+    rect(0, 88, 160, 56);
+    color(SLATE);
+    rect(0, 88, 160, 1);
+    ui_tower(26, 50, 22);
+    ui_tower(112, 46, 22);
+    ui_tower(64, 38, 32);
+    color(SLATE);
+    rect(40, 66, 80, 22);
+    color(DUSK);
+    rect(40, 66, 80, 2);
+    color(VOID);
+    rect(76, 74, 8, 14);
+    // windows: some of them lit, the schedule is cosmetic
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let lit: bool = ((g_t / 40 + i * 3) % 7) != 0;
+        color(lit ? GLOW : VOID);
+        rect(50 + i * 14 + (i > 2 ? 14 : 0), 70, 3, 4);
+    }
+    color(AMBER);
+    rect(79, 52, 1, 4);
+    color(GLOW);
+    rect(78, 56, 3, 2);
+}
+
+// ---- Romi's HUD helpers (the TIDE colour is Romi's: nothing here names it) ----
+// the four wing-gift sockets (Flutter, Glide, Dash, Hover): a gift Romi has learned lights its socket in Romi's wing colour
+// with a bright core; one not learned yet is a dull ring. Every socket can be filled in this game (no other game's prize shows here).
+// Only the gifts this build can teach get a socket (HUB_GIFTS: 2 in step 2a, 4 once the Castle is complete), right-aligned at x + 44.
+fn ui_gifts(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < HUB_GIFTS; i += 1) {
+        ui_gift_socket(x + (4 - HUB_GIFTS + i) * 11, y, ((g_sv[SAV_PROGRESS] >> i) & 1) == 1);
+    }
+}
+
+fn ui_gift_socket(x: i64, y: i64, got: bool) {
+    pal(6, got ? TIDE : SLATE);
+    spr(15, x, y, 0);
+    palreset();
+    if (got) {
+        color(SPARK);
+        rect(x + 3, y + 3, 3, 3);
+    }
+}
+
+// the digits of n (n >= 0) times the width of one digit
+fn ui_numw(n: i64) -> i64 {
+    let mut d: i64 = 1;
+    for (let mut v: i64 = n; v >= 10; v = v / 10) { d += 1; }
+    return d * textw("0");
+}
+
+// "LABEL n/d" at (x, y)
+fn ui_count_at(s: u8[], n: i64, d: i64, x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+    text(s);
+    num(n);
+    text("/");
+    num(d);
+}
+
+// a pickup's icon (an 8x8 sprite of the hub bank) and "n/d" centred in the HUD band: short enough for 12/12 beside four sockets
+fn ui_count_icon_band(icon: i64, n: i64, d: i64, col: i64) {
+    let w: i64 = 10 + ui_numw(n) + textw("/") + ui_numw(d);
+    let x: i64 = 87 - w / 2;
+    spr(icon, x, 4, 0);
+    ui_count_at("", n, d, x + 10, 5, col);
+}
+
+// a one-line message in the HUD band (y 5, between the hearts, up to seven (x 3..58), and the crests from x 115); the band is already dark
+fn ui_toast(m: i64) {
+    if (m == 1) { ui_text_band("NEEDS A KEY", 5, AMBER); }
+    else if (m == 2) { ui_text_band("SAVED", 5, GLOW); }
+    else if (m == 3) { ui_count_icon_band(57, hub_motes_got(), HUB_NMOTES, GLOW); }
+    else if (m == 4) { ui_count_icon_band(S_HEART, hub_hearts_got(), HUB_NHEARTS, FLAME); }
+    else if (m == 5) { ui_text_band("MAP SCROLL", 5, GLOW); }
+    else if (m == 6) { ui_text_band("HOLD UP", 5, GLOW); }
+    else if (m == 7) { ui_text_band("LET IT STRIKE", 5, AMBER); }
+    else if (m == 8) { ui_text_band("WAIT OUT RED", 5, FLAME); }
+    else if (m == 9) { ui_text_band("UNLOCKED", 5, GLOW); }
+    else if (m >= 20) { hub_wing_toast(m); }
+    else if (m >= 10) { ui_toast2(m, g_hub_msg_t > MSG_T); }
+    else { ui_text_band("", 5, FROST); }
+}
+
+fn ui_toast2(m: i64, first: bool) {
+    if (!first && m == 10) { ui_text_band("ANOTHER TALE", 5, FROST); }
+    else if (m == 10) { ui_text_band("GLASSKEY HALL", 5, FROST); }
+    else if (m == 11) { ui_text_band("WINE CELLAR", 5, FROST); }
+    else if (m == 12) { ui_text_band("DOOR OPEN", 5, FROST); }
+    else { ui_text_band("HUSH VEIL", 5, FROST); }
+}
+
+// text centred in the HUD band: between the seventh heart (x 59) and the crests (x 115), so the middle is x 87 and a line of up to 13 characters fits
+fn ui_text_band(s: u8[], y: i64, col: i64) {
+    color(col);
+    cursor(87 - textw(s) / 2, y);
+    text(s);
+}

@@ -53,10 +53,30 @@ node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::id
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)
 # so CI and Cloudflare Pages builds stay well within their time limits as the cart library grows.
+# CONSOLE_WEB_PART=K/4 runs one of four parts (ci.yml runs all four, each on a machine of its own); without it everything runs here. Every group
+# has its part in this one table. A group without one, or one that no run_wave line names, fails the gate, so that no test can be left out unseen.
+PART="${CONSOLE_WEB_PART:-}"
+case "$PART" in ''|1/4|2/4|3/4|4/4) ;; *) echo "::error::CONSOLE_WEB_PART: expected K/4 with K from 1 to 4, not '$PART'"; exit 2 ;; esac
+wave_part() {
+  case "$1" in
+    wave1_*) echo 1/4 ;;
+    wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_scoreboards) echo 2/4 ;;
+    wave2_cart_*|wave3_glasskey_hall|wave3_romis_castle|wave4_romis_sweeps) echo 3/4 ;;
+    wave2_cairnlight_*|wave3_vox_wall) echo 4/4 ;;
+    *) echo none ;;
+  esac
+}
+NAMED=" "
 run_wave() {
-  local pids=() names=() name
+  local pids=() names=() name part
   while [ "$#" -gt 0 ]; do
     name="$1"; shift
+    NAMED="$NAMED$name "
+    if [ "$name" != deploy_quick_tests ]; then
+      part="$(wave_part "$name")"
+      [ "$part" != none ] || { echo "::error::$name has no part in wave_part()"; rc=1; }
+      if [ -n "$PART" ] && [ "$part" != "$PART" ]; then continue; fi
+    fi
     "$name" > "$LOGDIR/wave_${name}.out" 2>&1 &
     pids+=($!)
     names+=("$name")
@@ -291,34 +311,108 @@ wave2_spire_flight() {
   return "$sub_rc"
 }
 
-wave2_cairnlight() {
+wave3_romis_castle() {
+  local sub_rc=0 t_rc=$SECONDS
+  # romis_castle_test: the shared core of ROMI'S CASTLE (bundle and files, the construct, pronoun and forbidden-word lints, the save
+  # layout and its checksum, the input layer, the title, menus and wing select by button masks, the SELECT scoreboard path from a cold
+  # boot, the legal mash family, seed invariance and the budget replay); the wing tests run in their own CI job (console-romis-castle).
+  # ROMI_GATE=1 leaves out the three long controls of the Castle section (about 90 s: the walker margin and the two G0 landing matrices); the console-romis-castle
+  # CI job runs the whole file. A third wave, so it adds to no earlier wave's CPU contention (plan_ROMIS_CASTLE 8.9)
+  ROMI_GATE=1 node "$ROOT/console/tests/romis_castle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_castle.log" 2>&1 || { tail -40 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test failed"; sub_rc=1; }
+  grep -q '^romis_castle_test: PASS' "$LOGDIR/romis_castle.log" || { tail -20 "$LOGDIR/romis_castle.log"; echo "::error::romis_castle_test printed no PASS line"; sub_rc=1; }
+  echo "== romis_castle_test: $((SECONDS - t_rc)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave4_romis_sweeps() {
+  local sub_rc=0 t_rs=$SECONDS pids=() names=() k m p seed
+  # The Castle's older safety sweeps over all 22 rooms (rooms, exits and foes come from the cart source; the tests fail on a room they do not cover):
+  #   romis_castle_stone_test (parts a-d: the arrival sweep, the edge sweep and random play from every foothold: no tick inside stone) and
+  #   romis_castle_edges_test (every edge in both directions crossed the way a player does, on the real cart: no death, at most one heart, safe point clear, no bounce loop;
+  #   still mode: no foe hits a Romi who stands still after an arrival or at a lantern).
+  # Default (the gate, about 4 minutes on 4 cores): the door and keys tests, stone in its four parts, edges still in 4 shards, and ONE shard of 4 of each of plain, glide and foes, the shard picked by the seed
+  # ROMI_SWEEP_SEED (default: the day of the year), so a run covers a quarter and a week covers all of them. ROMI_SWEEP=full (local) runs every shard of every mode, late (Dash and Hover patterns) included.
+  seed=${ROMI_SWEEP_SEED:-$(( 10#$(date +%j) ))}
+  seed=$(( seed % 4 ))
+  for p in a b c d; do
+    ROMI_HUB_PART=$p node "$ROOT/console/tests/romis_castle_stone_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_stone_$p.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_stone_test part $p:$LOGDIR/romis_stone_$p.log:^romis_castle_stone_test: PASS")
+  done
+  for k in 0 1 2 3; do
+    ROMI_SHARD=$k/4 ROMI_HUB_PART=still node "$ROOT/console/tests/romis_castle_edges_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_edges_still_$k.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_edges_test still $k/4:$LOGDIR/romis_edges_still_$k.log:^romis_castle_edges_test: PASS")
+  done
+  for m in door keys; do      # the Banner Hall walk (pots, 1 and 5 hearts) and the key, door and goal tests (about 2 and 3 minutes)
+    node "$ROOT/console/tests/romis_castle_${m}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_$m.log" 2>&1 &
+    pids+=($!); names+=("romis_castle_${m}_test:$LOGDIR/romis_$m.log:^romis_castle_${m}_test: PASS")
+  done
+  for m in plain glide foes late; do
+    for k in 0 1 2 3; do
+      if [ "${ROMI_SWEEP:-}" != "full" ] && { [ "$m" = late ] || [ "$k" != "$seed" ]; }; then continue; fi
+      ROMI_SHARD=$k/4 ROMI_HUB_PART=$m node "$ROOT/console/tests/romis_castle_edges_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_edges_${m}_$k.log" 2>&1 &
+      pids+=($!); names+=("romis_castle_edges_test $m $k/4:$LOGDIR/romis_edges_${m}_$k.log:^romis_castle_edges_test: PASS")
+    done
+  done
+  local i=0 n lg pat
+  while [ "$i" -lt "${#pids[@]}" ]; do
+    n=${names[$i]%%:*}; lg=${names[$i]#*:}; pat=${lg#*:}; lg=${lg%%:*}
+    wait "${pids[$i]}" || { tail -40 "$lg"; echo "::error::$n failed"; sub_rc=1; }
+    grep -q "$pat" "$lg" || { tail -20 "$lg"; echo "::error::$n printed no PASS line"; sub_rc=1; }
+    i=$((i + 1))
+  done
+  echo "== romis sweeps (seed shard $seed${ROMI_SWEEP:+, ROMI_SWEEP=$ROMI_SWEEP}): $((SECONDS - t_rs)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_play() {
   local sub_rc=0 t_cl=$SECONDS
   # cairnlight_test: the first playable slice of the block game: the island builds inside the unit budget and is the same world every time,
   # a land way and a shorter swimming way to the cave, walk / mine / place, the goal marker, and a bot that finishes the whole goal with real
   # button masks and stick axes, a long random-input run (body never in a block or outside the world, blocks conserved, no trap), and ten
-  # controls (a deliberately broken cart per check) that must fail; then the quick part again on the wasm2js module, whose world hash and frame
-  # hashes must equal the wasm module's
+  # controls (a deliberately broken cart per check) that must fail; wave2_cairnlight_hashes compares both modules
   node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test failed"; sub_rc=1; }
   grep -q '^cairnlight_test: PASS' "$LOGDIR/cairnlight.log" || { tail -20 "$LOGDIR/cairnlight.log"; echo "::error::cairnlight_test printed no PASS line"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
-  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
+  echo "== cairnlight_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_survive() {
+  local sub_rc=0 t_cl=$SECONDS
   # the survival game: warmth, sleep, death and bundles, a night, light keeps them off, saves (and a version 1 save), the sowing, a scripted player, 16 creatures, a long random run
   node "$ROOT/console/tests/cairnlight_survive_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_survive.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test failed"; sub_rc=1; }
   grep -q '^cairnlight_survive_test: PASS' "$LOGDIR/cairnlight_survive.log" || { tail -20 "$LOGDIR/cairnlight_survive.log"; echo "::error::cairnlight_survive_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_survive_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_wide() {
+  local sub_rc=0 t_cl=$SECONDS
   # the wide island (world 1) and the builder: regions, the five cairns with their answers, the long night and the ending, the year, crops, ice, saves per world, a scripted player from a new world to the ending, a random run (6,000 ticks)
   node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --random 6000 > "$LOGDIR/cairnlight_wide.log" 2>&1 || { tail -40 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test failed"; sub_rc=1; }
   grep -q '^cairnlight_wide_test: PASS' "$LOGDIR/cairnlight_wide.log" || { tail -20 "$LOGDIR/cairnlight_wide.log"; echo "::error::cairnlight_wide_test printed no PASS line"; sub_rc=1; }
+  echo "== cairnlight_wide_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_hashes() {
+  local sub_rc=0 t_cl=$SECONDS whw whj hw hj
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_h_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_wasm.log"; echo "::error::cairnlight_test --hashes (wasm) failed"; sub_rc=1; }
+  node "$ROOT/console/tests/cairnlight_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_h_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_h_js.log"; echo "::error::cairnlight_test --hashes (wasm2js) failed"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --hashes > "$LOGDIR/cairnlight_wh_wasm.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_wasm.log"; echo "::error::cairnlight_wide_test --hashes (wasm) failed"; sub_rc=1; }
   node "$ROOT/console/tests/cairnlight_wide_test.cjs" "$ROOT" "$ROOT/web/console/ember_console_js.js" --hashes > "$LOGDIR/cairnlight_wh_js.log" 2>&1 || { tail -20 "$LOGDIR/cairnlight_wh_js.log"; echo "::error::cairnlight_wide_test --hashes (wasm2js) failed"; sub_rc=1; }
-  local whw whj
   whw=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_wasm.log" || true); whj=$(grep '^ok wide frame hashes' "$LOGDIR/cairnlight_wh_js.log" || true)
   if [ -z "$whw" ] || [ "$whw" != "$whj" ]; then echo "::error::cairnlight wide hashes differ between wasm and wasm2js ($whw / $whj)"; sub_rc=1; fi
-  # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
-  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
-  local hw hj
   hw=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_wasm.log" || true); hj=$(grep '^ok frame hashes' "$LOGDIR/cairnlight_h_js.log" || true)
   if [ -z "$hw" ] || [ "$hw" != "$hj" ]; then echo "::error::cairnlight frame hashes differ between wasm and wasm2js ($hw / $hj)"; sub_rc=1; fi
-  echo "== cairnlight_test: $((SECONDS - t_cl)) s (time is information only)"
+  echo "== cairnlight hashes on both modules: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave3_vox_wall() {
+  local sub_rc=0 t_cl=$SECONDS
+  # vox_wall_test: the unit charge of vox_spr and vox_block against their wall time on wasm (45 ms per 1,000,000 units at most)
+  node "$ROOT/console/tests/vox_wall_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/vox_wall.log" 2>&1 || { tail -20 "$LOGDIR/vox_wall.log"; echo "::error::vox_wall_test failed"; sub_rc=1; }
+  echo "== vox_wall_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -445,13 +539,21 @@ run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fa
 run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
 run_wave wave3_glasskey_hall
-# a fourth, so CAIRNLIGHT's long scenario runs alone
-run_wave wave2_cairnlight
+# CAIRNLIGHT's long scenarios, side by side
+run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes
+run_wave wave3_vox_wall   # measures time, so it runs alone
+run_wave wave3_romis_castle
+# a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them
+run_wave wave4_romis_sweeps
+for name in $(declare -F | awk '{print $3}' | grep '^wave[0-9]'); do
+  case "$NAMED" in *" $name "*) ;; *) echo "::error::$name is defined but no run_wave line names it"; rc=1 ;; esac
+done
+[ -z "$PART" ] || echo "== part $PART of the gate"
 
 # docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures.
 # It takes many minutes; ci.yml runs it as a job of its own and sets CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ so that this job is not slowed by it.
-if [ -n "${CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ:-}" ]; then
-  echo "== docs_insert_fuzz_test: skipped (CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ is set)"
+if [ -n "${CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ:-}$PART" ]; then
+  echo "== docs_insert_fuzz_test: skipped (CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ or CONSOLE_WEB_PART is set)"
 else
   t_df=$SECONDS
   node "$ROOT/console/tests/docs_insert_fuzz_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_insert_fuzz.log" 2>&1 || { tail -40 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test failed"; rc=1; }

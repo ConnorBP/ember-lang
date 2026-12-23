@@ -255,22 +255,31 @@ if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
         "cairnlight|10:2,11:0,16:16,17:0" \
         "glasskey_hall|10:8,11:0,14:2,15:0,20:16,21:0" \
         "homefire|10:8,11:0,14:2,15:0,18:2,19:0,22:2,23:0,28:16,29:0" \
-        "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0" \
-        "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,28:16,29:0" \
-        "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0" \
-        "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0" \
+        "sunward|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,28:16,29:0" \
+        "tidewatch|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,32:16,33:0" \
+        "updraft|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,36:16,37:0" \
+        "warmlings|10:8,11:0,14:8,15:0,18:8,19:0,22:8,23:0,26:2,27:0,30:2,31:0,34:2,35:0,40:16,41:0" \
         "cinder_run|10:2,11:0,14:2,15:0,20:16,21:0" \
         "lantern_wall|10:8,11:0,14:8,15:0,18:2,19:0,24:16,25:0" \
         "ember_pinball|10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0" \
-        "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0" \
-        "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0"; do
+        "romis_castle|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0" \
+        "romis_castle_hub|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,28:16,29:0,100:16,101:0,140:64,141:0,200:0,230:2,330:0|400" \
+        "spire_flight|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,32:16,33:0" \
+        "steamworks|10:8,11:0,14:8,15:0,18:8,19:0,22:2,23:0,26:2,27:0,30:2,31:0,36:16,37:0"; do
         cart="${spec_pair%%|*}"
         inp="${spec_pair#*|}"
-        HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$REPO_ROOT/console/carts" \
-            --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks 55 --input "$inp")"
+        ticks=55
+        case "$inp" in *"|"*) ticks="${inp#*|}"; inp="${inp%%|*}" ;; esac
+        # Each run gets its own copy of the bundles: the native binary writes <cart>.epsav next to
+        # the carts whatever --saves-dir says, so a shared dir would hand the host run's save to the ARM run.
+        mkdir -p "$CMP_DIR/host_carts_$cart" "$CMP_DIR/arm_carts_$cart"
+        cp "$REPO_ROOT"/console/carts/*.ember "$CMP_DIR/host_carts_$cart/"
+        cp "$REPO_ROOT"/console/carts/*.ember "$CMP_DIR/arm_carts_$cart/"
+        HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$CMP_DIR/host_carts_$cart" \
+            --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
         # shellcheck disable=SC2086
-        ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" \
-            --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks 55 --input "$inp")"
+        ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$CMP_DIR/arm_carts_$cart" \
+            --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
         HOST_FNV="$(echo "$HOST_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         ARM_FNV="$(echo "$ARM_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
         if [ -z "$HOST_FNV" ] || [ "$HOST_FNV" != "$ARM_FNV" ]; then

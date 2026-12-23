@@ -1,0 +1,348 @@
+// ROMI'S CASTLE - drawing the hub: the room (with the zone's palette), the entities, the sparkle, Romi, the HUD, the pause menu and the map.
+// The 16 px HUD is the top of the screen; a room is drawn under it at y = 16.
+
+fn hub_zone_pal() {
+    palreset();
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    pal(3, HUB_ZPAL[z * 6 + 1]);
+    pal(2, HUB_ZPAL[z * 6 + 2]);
+    pal(4, HUB_ZPAL[z * 6 + 3]);
+    pal(6, HUB_ZPAL[z * 6 + 4]);
+}
+
+
+// one foe, drawn by its kind: frames alternate on the room-local animation count, and a sprite that faces right is flipped to face left
+fn hub_draw_foe(i: i64, k: i64, x: i64, y: i64) {
+    let ev: i64[] = g_hub_ev[..];
+    let flip: i64 = ev[i] < 0 ? 1 : 0;
+    if (k == EK_GUARD) { hub_draw_guard(i, x, y, flip); }
+    else if (k == EK_DUST) { spr(40 + ((g_hub_anim / 12) % 2), x, y, flip); }
+    else if (k == EK_SNAIL) { spr(42 + ((g_hub_anim / 16) % 2), x, y, flip); }
+    else if (k == EK_KITE) { spr(44 + ((g_hub_anim / 10) % 2), x, y, flip); }
+    else if (k == EK_POT) { let ez: i64[] = g_hub_ez[..]; spr(48 + (ez[i] == 0 ? 0 : 1), x, y, 0); }
+    else if (k == EK_MOTH) { spr(50 + ((g_hub_anim / 6) % 2), x, y, 0); }
+}
+
+// the shield shines white and the spear is drawn back during the tell; the shield burns red while it is alarmed (flashing red and white for GUARD_BANG ticks as it
+// sees the cast; a "!" over its head was measured at 183 units a tick, and L4's worst family tick was 36 under the 28,000 bound, so the flash stands in for it);
+// while its spear is stuck the shield is dull, the spear slants into the floor, the guard flashes as it sticks and then tugs at it. A guard hit once shows a crack.
+// The marks and the stuck pose are their own functions: a function is charged its whole body at every entry, and this runs for each guard every frame.
+fn hub_draw_guard(i: i64, x: i64, y: i64, flip: i64) {
+    let z: i64 = g_hub_ez[i];
+    if (z == 3) { hub_draw_guard_stuck(i, x, y, flip); return; }
+    let al: i64 = g_hub_eyf[i];
+    if (al > 0) { hub_guard_flash(al); } else if (z == 1) { pal(12, SPARK); }
+    spr(46 + ((g_hub_anim / 14) % 2), x, y, flip);
+    palreset();
+    if (z == 1 || z == 2 || g_hub_ehp[i] == 1) { hub_draw_guard_marks(i, z, x, y, flip); }
+}
+
+// the shield of a guard that has just seen a cast flashes red and white
+fn hub_guard_flash(al: i64) {
+    let hot: bool = al > GUARD_HIDE - GUARD_BANG && (al / 4) % 2 == 0;
+    pal(12, hot ? SPARK : FLAME);
+    pal(4, hot ? FLAME : EMBER);      // two reds on the thimble: white stays the stuck spear's flash (the cue to strike)
+}
+
+// the spear drawn back (the tell) or thrust out, and the crack down the thimble of a guard hit once
+fn hub_draw_guard_marks(i: i64, z: i64, x: i64, y: i64, flip: i64) {
+    color(FROST);
+    if (z == 1) { rect(flip == 0 ? x - 5 : x + 9, y + 5, 6, 2); }
+    if (z == 2) { rect(flip == 0 ? x + 10 : x - 16, y + 5, 16, 2); }
+    if (g_hub_ehp[i] == 1) { color(0); rect(x + 4, y, 1, 3); rect(x + 5, y + 2, 1, 2); }
+}
+
+// stuck: a white flash for its first 6 ticks, then a dull shield and a tug at the spear (1 px every 6 ticks); the spear slants into the floor
+fn hub_draw_guard_stuck(i: i64, x: i64, y: i64, flip: i64) {
+    let t: i64 = g_hub_et[i];
+    let mut gx: i64 = x;
+    if (t >= GUARD_OPEN - 6) { pal(3, SPARK); pal(4, SPARK); pal(6, SPARK); pal(12, SPARK); } else { pal(12, 4); if ((t / 6) % 2 == 0) { gx += flip == 0 ? -1 : 1; } }
+    spr(46 + ((g_hub_anim / 14) % 2), gx, y, flip);
+    palreset();
+    color(FROST);
+    let sx: i64 = flip == 0 ? x + 10 : x - 4;
+    let d: i64 = flip == 0 ? 4 : -4;
+    rect(sx, y + 6, 4, 2);
+    rect(sx + d, y + 8, 4, 2);
+    rect(sx + d + d, y + 10, 4, 2);
+    if (g_hub_ehp[i] == 1) { color(0); rect(gx + 4, y, 1, 3); rect(gx + 5, y + 2, 1, 2); }
+}
+
+fn hub_draw_ents() {
+    let ek: i64[] = g_hub_ek[..];
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        if (ek[i] != EK_NONE) { hub_draw_ent(i, ek[i]); }
+    }
+}
+
+// one entity; each kind's drawing is its own function, so this frame stays small (a call pays for every slot of its callee's frame)
+fn hub_draw_ent(i: i64, k: i64) {
+    let ex: i64[] = g_hub_ex[..];
+    let ey: i64[] = g_hub_ey[..];
+    if (hub_is_foe(k)) { hub_draw_foe(i, k, ex[i] >> 8, 16 + ey[i]); }
+    else { hub_draw_thing(i, k, ex[i] >> 8, 16 + ey[i]); }
+}
+
+fn hub_draw_thing(i: i64, k: i64, x: i64, y: i64) {
+    if (k == EK_LANTERN) { hub_draw_lantern(x, y); }
+    else if (k == EK_ARCH) { hub_draw_arch(i, x, y); }
+    else if (k == EK_SPOUT) { hub_draw_spout(i, x, y); }
+    else if (k == EK_MOTE) { spr(57, x, y + ((g_hub_anim / 12) % 2), 0); }
+    else if (k == EK_HEART) { spr(S_HEART, x, y + ((g_hub_anim / 12) % 2), 0); }
+    else if (k == EK_SCROLL) { spr(56, x, y + ((g_hub_anim / 14) % 2), 0); }
+    else { hub_draw_rare(i, k, x, y); }
+}
+
+fn hub_draw_rare(i: i64, k: i64, x: i64, y: i64) {
+    if (k == EK_SHRINE) { hub_draw_shrine(i, x, y); }
+    else if (k == EK_DOORKEY) { hub_draw_key(x, y); }
+}
+
+fn hub_draw_lantern(x: i64, y: i64) {
+    let lit: bool = hub_lantern_lit(g_hub_room);
+    if (!lit) { pal(13, 5); pal(12, 4); pal(14, 5); }
+    spr(54, x, y, 0);
+    palreset();
+    if (lit) {
+        color(((g_hub_anim / 8) % 3 == 0) ? SPARK : GLOW);
+        rect(x + 3, y + 5, 2, 2);
+    }
+}
+
+fn hub_draw_arch(i: i64, x: i64, y: i64) {
+    let p: i64 = g_hub_ep[i];
+    if (p == 3 || p >= 20) { pal(1, CINDER); }      // the opened Banner Hall door, and a door (id 20 up): warm light inside
+    spr(55, x, y, 0);
+    palreset();
+    if (p < 3) { spr(97 - 34 * p, x + 4, y + 15 - 3 * p, 0); }      // 1: the padlock (63) on the one door a key opens; 2: the Glasskey door's note (29), no lock
+}
+
+fn hub_draw_spout(i: i64, x: i64, y: i64) {
+    let et: i64[] = g_hub_et[..];
+    let ez: i64[] = g_hub_ez[..];
+    let ev: i64[] = g_hub_ev[..];
+    let wax: bool = ev[i] != 0;
+    if (!wax) { spr(52, x, y, 0); }
+    let c0: i64 = wax ? FROST : MIST;      // wax is white, so it is never read as a torch flame
+    if (et[i] >= SPOUT_T - 20) {
+        color(c0);
+        rect(x + 2, y + 8, 4, 1 + (et[i] - (SPOUT_T - 20)) / 5);
+    }
+    if (ez[i] >= 0) {      // the drop is drawn the size of its hitbox (4x5)
+        color(c0);
+        rect(x + 2, 16 + (ez[i] >> 8), 4, 5);
+        color(wax ? SPARK : FOG);
+        rect(x + 3, 16 + (ez[i] >> 8) + 1, 2, 2);
+    }
+}
+
+fn hub_draw_shrine(i: i64, x: i64, y: i64) {
+    let ep: i64[] = g_hub_ep[..];
+    if (hub_ability(ep[i])) { pal(13, 4); pal(14, 5); }
+    spr(59, x, y, 0);
+    palreset();
+    if (g_hub_chan > 0) {
+        color(GLOW);
+        rect(x, y - 4, g_hub_chan * 16 / SHRINE_HOLD, 2);
+    }
+}
+
+fn hub_draw_bolts() {
+    let bl: i64[] = g_hub_bl[..];
+    let bx: i64[] = g_hub_bx[..];
+    let by: i64[] = g_hub_by[..];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (bl[i] == 0) { continue; }
+        color(GLOW);
+        rect(bx[i] - 1, 16 + by[i] - 1, 3, 3);
+        color(SPARK);
+        pset(bx[i], 16 + by[i], SPARK);
+    }
+}
+
+// which of Romi's frames to draw (plan 1, "Wing animation")
+fn hub_romi_frame() -> i64 {
+    if (g_hub_kb_t > 0) { return 11; }
+    if (g_hub_cast_t > 0) { return 12; }
+    if (g_hub_dash_t > 0) { return 10; }
+    if (!g_hub_ground) {
+        if (g_hub_hovering) { return 9; }
+        if (g_hub_gliding) { return 7; }
+        if (g_hub_flut_t > 0) { return 8; }
+        return g_hub_vy < 0 ? 5 : 6;
+    }
+    if (g_hub_vx != 0) { return 3 + ((g_hub_anim / 8) % 2); }
+    let c: i64 = (g_hub_anim / 12) % 4;
+    if (c == 0) { return 0; }
+    if (c == 2) { return 1; }
+    return 2;
+}
+
+// the dash's streak behind Romi
+fn hub_draw_trail(x: i64, y: i64, flip: i64) {
+    color(MIST);
+    let n: i64 = DASH_T - g_hub_dash_t;
+    let len: i64 = n > 8 ? 16 : 4 + n * 2;
+    let x0: i64 = flip == 0 ? x - len : x + HB_W;
+    rect(x0, y + 2, len, 1);
+    rect(x0 + (flip == 0 ? 0 : 2), y + 5, len - 2, 1);
+    rect(x0, y + 8, len - 4 > 0 ? len - 4 : 1, 1);
+}
+
+// Hover's three wing-dust pips over Romi's head: a lit pip is 30 ticks of float
+fn hub_draw_pips(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(g_hub_pips > i * 30 ? GLOW : DUSK);
+        rect(x - 1 + i * 3, y - 5, 2, 2);
+    }
+}
+
+fn hub_draw_romi() {
+    if (g_hub_inv > 0 && g_hub_kb_t == 0 && (g_hub_inv / 3) % 2 == 1) { return; }
+    let f: i64 = hub_romi_frame();
+    let flip: i64 = g_hub_face;
+    let x: i64 = hub_px();
+    let y: i64 = 16 + hub_py();
+    if (f == 10) {
+        hub_draw_trail(x, y, flip);
+        spr(10, flip == 0 ? x - 9 : x - 1, y + 1, flip);
+        return;
+    }
+    if (g_hub_pips < HOVER_T && hub_ability(AB_HOVER)) { hub_draw_pips(x, y); }
+    let bob: i64 = (g_hub_ground && g_hub_vx == 0 && (g_hub_anim / 24) % 2 == 1) ? 1 : 0;
+    spr(f, flip == 0 ? x - 5 : x - 1, y - 2 + bob, flip);
+}
+
+fn hub_draw_hud_key() {
+    spr(62, 124, 4, 0);
+}
+
+fn hub_draw_hud() {
+    palreset();
+    color(VOID);
+    rect(0, 0, 160, 16);
+    color(DUSK);
+    rect(0, 15, 160, 1);
+    let max: i64 = hub_maxhp();
+    for (let mut i: i64 = 0; i < max; i += 1) {
+        if (i >= g_hub_hp) { pal(10, 3); pal(14, 4); }
+        spr(S_HEART, 3 + i * 8, 4, 0);
+        palreset();
+    }
+    ui_gifts(160 - 4 * 11 - 1, 3);
+    if (g_hub_keyh) { hub_draw_hud_key(); }
+}
+
+// the room's name for a moment after entering, then any message: both in the HUD band (between the hearts and the crests),
+// never over the room's tile rows
+fn hub_draw_toast() {
+    if (g_hub_msg_t > 0) {
+        ui_toast(g_hub_msg);
+    } else if (g_hub_name_t > 0) {
+        hub_name_c(g_hub_room, 5, g_hub_name_t > 14 ? FROST : FOG);
+    }
+}
+
+// the ability scroll after a shrine: what was learned and how to use it
+fn hub_draw_scroll() {
+    if (g_hub_scroll >= SCR_KEY) { hub_draw_note(); return; }
+    ui_panel(20, 38, 120, 58, STEEL);
+    let a: i64 = g_hub_scroll - 1;
+    if (a == AB_FLUTTER) {
+        ui_text_c("FLUTTER", 44, GLOW);
+        ui_text_c("PRESS A AGAIN IN THE AIR", 58, FROST);
+        ui_text_c("TO RISE ONCE MORE", 67, FROST);
+    } else if (a == AB_GLIDE) {
+        ui_text_c("GLIDE", 44, GLOW);
+        ui_text_c("HOLD A WHILE FALLING", 58, FROST);
+        ui_text_c("TO DRIFT DOWN SLOWLY", 67, FROST);
+    } else if (a == AB_DASH) {
+        ui_text_c("DASH", 44, GLOW);
+        ui_text_c("ON THE GROUND B CASTS", 54, FROST);
+        ui_text_c("IN THE AIR B DASHES", 63, FROST);
+        ui_text_c("THROUGH HUSH VEILS", 72, FROST);
+    } else {
+        ui_text_c("HOVER", 44, GLOW);
+        ui_text_c("HOLD UP ONCE FALLING", 54, FROST);
+        ui_text_c("TO FLOAT FOR A MOMENT", 63, FROST);
+        ui_text_c("LANDING FILLS IT AGAIN", 72, FROST);
+    }
+    ui_text_c("A: OK", 84, STEEL);
+}
+
+fn hub_draw_menu() {
+    ui_panel(40, 40, 80, 47, STEEL);
+    ui_text_c("PAUSED", 46, GLOW);
+    ui_menu_row("RESUME", 58, g_hub_menu == 0);
+    ui_menu_row("MAP", 67, g_hub_menu == 1);
+    ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
+    hub_draw_goal();
+}
+
+// the map (plan 2.7): the 7x5 grid at 12x8 px; visited rooms filled, the room Romi is in blinking, the lanterns, and what is left
+// to find: starmotes and dew hearts taken out of those in the rooms this build holds, and the wing gifts learned
+fn hub_draw_map() {
+    ui_panel(30, 24, 100, 94, STEEL);
+    ui_text_c("CASTLE MAP", 28, GLOW);
+    let scroll: bool = sv_field(SAV_PROGRESS, 8, 1) == 1;
+    for (let mut r: i64 = 0; r < HUB_NROOMS; r += 1) {
+        let x: i64 = 38 + HUB_MAPX[r] * 12;
+        let y: i64 = 42 + HUB_MAPY[r] * 11;
+        let seen: bool = ((g_sv[SAV_ROOMS] >> r) & 1) == 1;
+        if (seen) {
+            color(DUSK);
+            rect(x, y, 11, 9);
+            color(SLATE);
+            rectb(x, y, 11, 9);
+        } else if (scroll) {
+            color(DUSK);
+            rectb(x, y, 11, 9);
+        }
+        if (seen && hub_has_lantern(r)) {
+            color(GLOW);
+            rect(x + 4, y + 3, 3, 3);
+        }
+        if (r == 6 && seen && hub_key_state() == 1) {
+            color(AMBER);
+            rect(x + 4, y + 3, 3, 3);
+        }
+        if (r == g_hub_room && (g_hub_anim / 12) % 2 == 0) {
+            color(FLAME);
+            rect(x + 2, y + 2, 7, 5);
+        }
+    }
+    hub_draw_map_counts();
+    ui_text_c("B: BACK", 108, STEEL);
+}
+
+// the map's progress line: a starmote, a dew heart and a gift socket, each with its count (the denominators count what this build holds)
+fn hub_draw_map_counts() {
+    spr(57, 36, 97, 0);
+    ui_count_at("", hub_motes_got(), HUB_NMOTES, 45, 98, FROST);
+    spr(S_HEART, 66, 97, 0);
+    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 75, 98, FROST);
+    ui_gift_socket(96, 96, true);
+    ui_count_at("", hub_gifts_got(), HUB_GIFTS, 106, 98, FROST);
+}
+
+fn hub_draw() {
+    if (g_hub_pend >= 0 && g_hub_pend_t >= 1) { return; }    // part of a room is decoded: the last frame stays on screen for the tick
+    palreset();
+    let z: i64 = g_hub_zone < 0 ? 0 : g_hub_zone;
+    backlight(HUB_ZPAL[z * 6 + 5]);
+    light(-1);
+    cls(HUB_ZPAL[z * 6]);
+    hub_draw_world();
+    hub_draw_hud();
+    hub_draw_toast();
+    if (g_hub_state == HS_PAUSE) {
+        backlight(100);
+        hub_draw_menu();
+    } else if (g_hub_state == HS_MAP) {
+        backlight(100);
+        hub_draw_map();
+    } else if (g_hub_state == HS_SCROLL) {
+        backlight(100);
+        hub_draw_scroll();
+    }
+}
