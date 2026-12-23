@@ -2505,7 +2505,7 @@ x86) remain documented above rather than queued here.
      hooks fire and PortMaster's mapping is the last line of `SDL_GAMECONTROLLERCONFIG`; root without sudo (`ESUDO=""`) starts the same way.
 9. **Not verified, only the device can tell (updated 2026-12-20).** Known now (item 1): the firmware, its loader/glibc 2.36 and SDL 2.28, GLES2 on the Mali-G31, the pad
    and its mapping, the playability (the user's SSH run). Still unverified: launching from the EmulationStation Ports menu while ES is running (the transient-unit
-   hand-over of item 4 is designed on the verified SSH path but has itself only run against stubs; the device was unreachable ("No route to host" on 192.168.1.37 for
+   hand-over of item 4 is designed on the verified SSH path but has itself only run against stubs; the device was unreachable ("No route to host" for
    the whole of fix round 3), so nothing of this round has run on it yet: still to do there are `systemd-run`'s `ExecStopPost` with throwaway units (exit 1, SIGKILL,
    `RuntimeMaxSec`), installing the zip, the probe and `--headless --ticks 120`); this branch's launcher and probe on the device through the menu; A/B orientation; FAT behaviour of `scripts/`
    and `saves/`; the gptokeyb route; whether SDL's KMSDRM can open the display while ES is alive (why the hand-over exists). The first device run should be the probe,
