@@ -69,7 +69,7 @@ fn land(x: f32, y: f32) -> i64 {
     let h: Hit = walk(vox, vox_pos(), d, vox_dist());           // the first block it meets
     if (h.id == 0) { return lit(6, 100); }                      // sky
     let b: f32 = 0.25 + 0.75 * vox_glow(h);                     // the world's own light, with soft corners
-    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h, vox_eye().front));
+    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h));
 }
 
 @on_tick
@@ -90,7 +90,7 @@ What a shader may use:
 | `vox_paint(h)` | the colour of the block's own picture at the hit (0 to 15), the same textures as `vox_draw`. Far away, or looking along a face, it is the texture's main colour, as in `vox_draw`. Call it before the next `walk` |
 | `vox_glow(h)` | the light there, 0 to 1. `vox_glow_sky(h)` and `vox_glow_lamp(h)` give sky light and lamp light apart |
 | `vox_ray(x, y)`, `vox_pos()`, `vox_dist()`, `vox_eye()` | the camera of `vox_cam`, `vox_look` and `vox_sky`: the pixel's ray, the eye, the view distance and a `View` |
-| `vox_depth(h, front)` | how far the hit is along the look axis (what `vox_spr` measures) |
+| `vox_depth(h)` | how far the hit is along the look axis (what `vox_spr` measures), of the last `walk`. Give every land pixel a `deep` (fog and all), or sprites show through |
 | `deep(colour, brightness, d)` | `lit` with a distance `d`, so sprites drawn after the shader are hidden where the land is nearer |
 
 In the game:
@@ -99,7 +99,7 @@ In the game:
 |---|---|
 | `gpu()` | 0: nothing draws shaders but the console itself (headless, a browser without WebGL2, a shader that did not build, a lost context): use `vox_draw`. 1: a graphics chip draws. 2: it does, but the world is still being sent: show a loading picture. Ask every tick; the answer can change |
 | `vox_view()` | the camera of this tick is known, so `vox_spr` and `vox_pick` work without a `vox_draw`. Returns 1 when there is a world |
-| `away(d)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): land nearer than that covers it. `away(-1)` ends it. After `vox_view()`, `vox_spr` does this by itself |
+| `away(d)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): land nearer than that covers it. `away(-1)` ends it. After `vox_view()`, `vox_spr` does this by itself. Among draws that carry a distance the nearer one stays, whatever the order they were drawn in |
 
 Remember: the two pictures are not the same size. `vox_draw` makes 160 x 72 rays, each two screen rows high; a shader works out every pixel of the 160 x 144 screen (for the same look, ask `vox_ray(x, 2 * (y / 2) + 0.5)`). The world may be 128 x 48 x 128 or 256 x 64 x 256 (4 MB); rays end at the highest block, so a low world is quick.
 

@@ -73,6 +73,7 @@ const char kVoxGlsl[] =
     "int e_vox_tex(int id, int side) { return e_vlook(side == 0 ? 162 : 161, id & 127); }\n"
     "bool e_vox_near(float t, vec3 d, int side) { return t * dot(d, d) < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }\n"
     "float e_vox_far(float f) { e_vfar = f; return 0.0; }\n"
+    "float e_vox_dirc(int i) { return i == 0 ? e_vdir.x : (i == 1 ? e_vdir.y : (i == 2 ? e_vdir.z : 0.0)); }\n"
     "int e_vox_paint(int id, int side) {\n"
     "  float u = e_vuv.x, v = e_vuv.y;\n"
     "  int ti = e_vox_tex(id, side);\n"
@@ -176,7 +177,7 @@ const std::map<std::string, NativeMap>& native_map() {
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
-        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
+        {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
         {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
     };

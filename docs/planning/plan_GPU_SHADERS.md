@@ -129,9 +129,9 @@ The CPU gains too: `vox_draw` is most of the game's 6.6 ms a tick on the ANS13.
 | `shade(x, y, w, h, name)` | draw it in a rectangle. The camera moves it like any `rect` |
 | `return 9;` | the pixel's palette colour, 0 to 15 |
 | `return lit(9, 40);` | the colour with a brightness from 0 to 100, as `light(40)` would give it |
-| `return deep(9, 40, d);` | the same with a distance `d` (blocks of view depth, `vox_depth(h, eye.front)`), so that sprites can be hidden behind it |
+| `return deep(9, 40, d);` | the same with a distance `d` (blocks of view depth, `vox_depth(h)`), so that sprites can be hidden behind it |
 | `return -1;` | leave the pixel as it was |
-| `away(3200);` in the game | what is drawn next stands 12.5 blocks away (the number is 1/256 blocks, like `vox_at`): a shader's nearer pixels cover it. `away(-1)` ends that. `vox_spr` does it by itself after `vox_view()` |
+| `away(3200);` in the game | what is drawn next stands 12.5 blocks away (the number is 1/256 blocks, like `vox_at`): a shader's nearer pixels cover it. `away(-1)` ends that. `vox_spr` does it by itself after `vox_view()`. Among draws that carry a distance the nearer one stays, whatever the draw order |
 | `gpu()` in the game | 0 no GPU path (headless, a browser without WebGL2, a shader that did not compile, a lost context), 1 the GPU draws, 2 the GPU draws but the world is still on its way up |
 | `vox_view()` in the game | the camera of this tick is known without a `vox_draw`, so `vox_spr` and `vox_pick` work while a shader draws the world |
 
@@ -322,7 +322,7 @@ fn land(x: f32, y: f32) -> i64 {
         let near: f32 = max(1.0 - dot(to, to) / 100.0, 0.0);            // soft, and gone 10 blocks away
         b += near * near * max(dot(h.out, normalize(to)), 0.3);
     }
-    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h, vox_eye().front));
+    return deep(vox_paint(h), (b * 100.0) as i64, vox_depth(h));
 }
 
 // in tick, in place of vox_draw():   vox_view(); shade(land);      vox_spr and vox_at then work as before, hidden behind the land by their distance
@@ -650,11 +650,11 @@ The game part (`land`, `sky`, the sun and lamps) is the next job; this is what t
 | `vox_paint(h)` | the block's own drawing at the hit: the texture of that face, 0 to 15. A texel is drawn while it looks big enough (the hit is nearer than 9 blocks times the cosine to the face); beyond that the texture's main colour, as `vox_draw` draws it. It uses the direction of the last `walk`: paint before the next walk |
 | `vox_glow(h)`, `vox_glow_sky(h)`, `vox_glow_lamp(h)` | the light in front of the face, 0 to 1, blended with the neighbours in the face's plane (soft corners). Sky light and lamp light apart |
 | `vox_ray(x, y)`, `vox_eye()`, `vox_pos()`, `vox_dist()` | the engine's own camera (`vox_cam`, `vox_look`, `vox_sky`): the ray of a pixel, the `View`, where the eye is, the view distance. For the same pixel as `vox_draw`'s ray `vox_ray(x, 2 * (y / 2) + 0.5)` |
-| `vox_depth(h, front)` | the view depth of a hit (distance along the look axis), the metric `vox_spr` uses, for `deep` |
+| `vox_depth(h)` | the view depth of a hit (the distance along the look axis, not along the ray), the metric `vox_spr` uses, for `deep`. It uses the direction of the last `walk`, like `vox_paint`. Every land pixel must return `deep(...)`, a fogged one too, or sprites show through it |
 | `deep(colour, brightness, d)` | `lit` with a distance, in blocks of view depth, kept to 1/128 block |
 
 `Hit` and `View` are the console's own unless the cart defines its own (as the voxel example does): then the console's functions use the cart's field list (`id x y z far side u v at out`) and refuse another name with a message.
-These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Four new natives for the game: `gpu()` 129, `away(d)` 130, `vox_view()` 131; all three are in `native_is_overridable`
+These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Three new natives for the game: `gpu()` 129, `away(d)` 130, `vox_view()` 131; all three are in `native_is_overridable`
 (console_headless_test counts 42).
 
 **Sprites hide behind land by distance, and the CPU never reads the GPU's depth.** The cheapest correct way: a shader hands back its depth in the two spare bytes of the colour target it already writes

@@ -840,7 +840,7 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "}\n";
     if (!have("vox_kind")) t += "fn vox_kind(h: Hit) -> i64 { return __vox_kind(h.id as i64); }\n";
     if (!have("vox_depth"))
-        t += "fn vox_depth(h: Hit, d: vec3) -> f32 { return h.far * (d.x * __vox_cam(3) + d.y * __vox_cam(4) + d.z * __vox_cam(5)); }\n";
+        t += "fn vox_depth(h: Hit) -> f32 { return h.far * (__vox_dirc(0) * __vox_cam(3) + __vox_dirc(1) * __vox_cam(4) + __vox_dirc(2) * __vox_cam(5)); }\n";   // view depth: along the look axis, of the last walk
     if (has_out) {
         t += "fn ember_voxcs(h: Hit) -> i64 {\n"
              "    return (h.x as i64 + h.out.x as i64 + 1) | ((h.y as i64 + h.out.y as i64 + 1) << 8) | ((h.z as i64 + h.out.z as i64 + 1) << 16) | ((h.side as i64) << 24);\n"

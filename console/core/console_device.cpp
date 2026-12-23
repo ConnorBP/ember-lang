@@ -124,15 +124,20 @@ void device_palette_hot_swap(const char* src, size_t len) {
         palette_install_console();
 }
 
-// What a draw leaves in the away planes (see Device::hu). `old` is the framebuffer value the draw replaced.
-static inline void away_note(int i, int old) {
+// What a draw leaves in the away planes (see Device::hu). `old` is the framebuffer value the draw would replace. Returns true when the draw is to be dropped:
+// among the draws that carry a distance (away, vox_spr over a shader) the nearer one stays, whatever the order they were made in, so a far sprite that
+// the land hides cannot wipe out a near one that was drawn before it.
+static inline bool away_skip(int i, int old) {
     Device& d = g_dev;
     if (d.away >= 0) {
+        const uint16_t z = uint16_t(std::min(d.away >> 1, 0xFFFE));
+        if (old < 16 && d.hu[i] >= 16 && d.dz[i] <= z) return true;
         if (old >= 16) d.hu[i] = uint8_t(old);
-        d.dz[i] = uint16_t(std::min(d.away >> 1, 0xFFFE));
+        d.dz[i] = z;
     } else {
         d.hu[i] = 0;
     }
+    return false;
 }
 
 static bool g_name_rule = true;
@@ -245,7 +250,7 @@ static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t 
             for (int x = int(x0); x < int(x1); ++x)
                 if (!g_dev.zm || zpass(x, y, off)) {
                     const int i = y * kScreenW + x;
-                    away_note(i, g_dev.fb[i]);
+                    if (away_skip(i, g_dev.fb[i])) continue;
                     g_dev.fb[i] = v;
                     if (lit) g_dev.lp[i] = g_dev.dl;
                 }
@@ -281,7 +286,7 @@ static inline void plot_cam(int64_t x, int64_t y, int col, int off = 0) {
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return;
     ++g_px;
     if (g_dev.zm && !zpass(int(x), int(y), off)) return;
-    if (g_dev.away_used) away_note(int(y * kScreenW + x), g_dev.fb[y * kScreenW + x]);
+    if (g_dev.away_used && away_skip(int(y * kScreenW + x), g_dev.fb[y * kScreenW + x])) return;
     g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
     if (g_dev.disp[2]) g_dev.lp[y * kScreenW + x] = g_dev.dl;
 }
@@ -326,8 +331,15 @@ namespace {
 // ---- drawing ----
 void n_cls(int64_t c) {
     Work w;
-    if (g_dev.away_used)
-        for (int i = 0; i < kFbBytes; ++i) away_note(i, g_dev.fb[i]);
+    if (g_dev.away_used) {
+        for (int i = 0; i < kFbBytes; ++i) {
+            if (away_skip(i, g_dev.fb[i])) continue;
+            g_dev.fb[i] = g_dev.palmap[c & 15];
+            if (g_dev.disp[2]) g_dev.lp[i] = g_dev.dl;
+        }
+        g_px = kFbBytes;
+        return;
+    }
     std::memset(g_dev.fb, g_dev.palmap[c & 15], sizeof g_dev.fb);
     if (g_dev.disp[2]) std::memset(g_dev.lp, g_dev.dl, sizeof g_dev.lp);
     g_px = kFbBytes;
@@ -1441,7 +1453,7 @@ void n_vox_at(int64_t x, int64_t y, int64_t z) {
 }
 void vox_sprite_put(void*, int x, int y, int colour, int level) {
     const int i = y * kScreenW + x;
-    if (g_dev.away_used) away_note(i, g_dev.fb[i]);
+    if (g_dev.away_used && away_skip(i, g_dev.fb[i])) return;
     g_dev.fb[i] = g_dev.palmap[colour & 15];
     if (g_dev.disp[2]) g_dev.lp[i] = uint8_t(level);
 }
@@ -1451,8 +1463,10 @@ void vox_sprite_put_z(void*, int x, int y, int colour, int level, int z) {
     Device& d = g_dev;
     d.away_used = true;
     const int old = d.fb[i];
+    const uint16_t dz = uint16_t(std::min((z + 1) >> 1, 0xFFFE));
+    if (old < 16 && d.hu[i] >= 16 && d.dz[i] <= dz) return;   // a nearer sprite waits here: it stays
     if (old >= 16) d.hu[i] = uint8_t(old);
-    d.dz[i] = uint16_t(std::min((z + 1) >> 1, 0xFFFE));
+    d.dz[i] = dz;
     d.fb[i] = d.palmap[colour & 15];
     if (d.disp[2]) d.lp[i] = uint8_t(level);
 }

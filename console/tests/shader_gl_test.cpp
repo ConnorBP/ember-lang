@@ -321,20 +321,42 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
   {
     const std::string src = rd("sprites.ember");
     const std::string vox_src = repl(src, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 1;");
-    const std::string nodeep = repl(src, "return deep(vox_paint(h), 100, vox_depth(h, e.front));", "return lit(vox_paint(h), 100);");
+    const std::string nodeep = repl(src, "return deep(vox_paint(h), 100, vox_depth(h));", "return lit(vox_paint(h), 100);");
     const std::string hud = repl(src, "global g_hud: i64 = 0;", "global g_hud: i64 = 1;");
     const auto G = picture(sg, 1, src, 3, err), C = picture(sg, 0, src, 3, err), V = picture(sg, 0, vox_src, 3, err), N = picture(sg, 1, nodeep, 3, err);
     const auto H1 = picture(sg, 1, hud, 3, err), H0 = picture(sg, 0, hud, 3, err);
+    const std::string rev = repl(src, "global g_rev: i64 = 0;", "global g_rev: i64 = 1;");
+    const std::string raydist = repl(src, "return deep(vox_paint(h), 100, vox_depth(h));", "return deep(vox_paint(h), 100, h.far);");   // control: the distance along the ray, not along the look axis
+    const auto R1 = picture(sg, 1, rev, 3, err), R0 = picture(sg, 0, rev, 3, err);
     write_ppm(outdir, "vox_sprites.gpu", G); write_ppm(outdir, "vox_sprites.cpu", C); write_ppm(outdir, "vox_sprites.voxdraw", V); write_ppm(outdir, "vox_sprites.nodeep", N);
     ok(G.size() == 23040 && C.size() == 23040 && V.size() == 23040 && N.size() == 23040, "vox sprites: the pictures were made (" + err + ")");
     const int near_g = count_of(G, 15), near_c = count_of(C, 15), near_v = count_of(V, 15), far_g = count_of(G, 14), far_c = count_of(C, 14), far_v = count_of(V, 14), far_n = count_of(N, 14);
     std::printf("VOX_SPRITES near (colour F): gpu %d cpu %d vox_draw %d; far (colour E): gpu %d cpu %d vox_draw %d, without deep() %d\n", near_g, near_c, near_v, far_g, far_c, far_v, far_n);
     ok(near_g > 100 && near_c > 100 && near_v > 100, "vox sprites: the near sprite is drawn in front of the hill (all three ways)");
-    ok(std::abs(near_g - near_c) * 50 <= near_c, "vox sprites: GPU and CPU draw the near sprite alike (2%)");
+    // each sprite alone, GPU shader, CPU shader and vox_draw: what the land hides must be the same
+    {
+      auto alone = [&](int only, int how, const std::string& base) { return picture(sg, how, repl(base, "global g_only: i64 = 0;", "global g_only: i64 = " + std::to_string(only) + ";"), 3, err); };
+      const int colours[4] = {0, 15, 14, 13};
+      for (int only = 1; only <= 3; ++only) {
+        const auto ag = alone(only, 1, src), ac = alone(only, 0, src), av = alone(only, 0, vox_src);
+        const int cg = count_of(ag, colours[only]), cc = count_of(ac, colours[only]), cv = count_of(av, colours[only]);
+        std::printf("VOX_SPRITE_ALONE %s (colour %d): gpu %d cpu shader %d vox_draw %d\n", only == 1 ? "near" : (only == 2 ? "far" : "behind the corner wall"), colours[only], cg, cc, cv);
+        if (only == 1) ok(cg == cv && cc == cv && cv > 100, "vox sprites: the near sprite alone is whole, as vox_draw draws it (gpu " + std::to_string(cg) + ", cpu " + std::to_string(cc) + ", vox_draw " + std::to_string(cv) + ")");
+        else ok(cv > 20 && std::abs(cg - cv) * 100 <= cv * 8 + 100 && std::abs(cc - cv) * 100 <= cv * 8 + 100, "vox sprites: the " + std::string(only == 2 ? "far" : "corner") + " sprite is hidden as vox_draw hides it (8%): gpu " + std::to_string(cg) + ", cpu " + std::to_string(cc) + ", vox_draw " + std::to_string(cv));
+        if (only == 1) {   // with the others drawn too, in either order, the near one stays whole (a hidden far sprite must not wipe it out)
+          ok(count_of(G, 15) == cv && count_of(C, 15) == cv, "vox sprites: with all three drawn, the near sprite is whole (" + std::to_string(count_of(G, 15)) + " of " + std::to_string(cv) + ")");
+          ok(count_of(R1, 15) == cv && count_of(R0, 15) == cv, "vox sprites: far sprites drawn first, the near one is whole (" + std::to_string(count_of(R1, 15)) + ", cpu " + std::to_string(count_of(R0, 15)) + " of " + std::to_string(cv) + ")");
+        }
+        if (only == 3) {
+          const auto dr = alone(3, 1, raydist);
+          const int cr = count_of(dr, 13);
+          ok(cr > cv + cv / 3, "vox sprites control: with the ray distance as depth the corner sprite shows through the wall (" + std::to_string(cr) + " against " + std::to_string(cv) + ")");
+        }
+      }
+    }
     ok(far_g > 20 && far_c > 20 && far_v > 20, "vox sprites: the far sprite shows where the land is farther than it");
     ok(far_n > far_g + far_g / 4 && far_n > far_c + far_c / 4, "vox sprites control: without deep() the far sprite also shows over the hill (" + std::to_string(far_n) + " against " + std::to_string(far_g) + ")");
     ok(std::abs(far_g - far_c) * 25 <= far_c + 25, "vox sprites: GPU and CPU hide the far sprite alike");
-    ok(std::abs(far_g - far_v) * 100 <= far_v * 15 + 100 && std::abs(near_g - near_v) * 100 <= near_v * 10 + 100, "vox sprites: the shader's picture agrees with vox_draw's depth row (15% / 10%)");
     const Diff gc = compare_pics(G, C);
     ok(gc.total * 1000 <= 23040 * 5, "vox sprites: the GPU picture is the CPU picture (<= 0.5%): " + std::to_string(gc.total));
     int not4 = 0, not4c = 0;
@@ -426,6 +448,69 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     g_vox_budget = 1 << 30;
     ec_shade_host(0);
   }
+  // ---- 3b. the look table changes after the world was sent (vox_tex, vox_block): the GPU picture follows, and gpu() tells the truth ----
+  {
+    const std::string src = rd("looktable.ember");
+    auto frames = [&](bool gpu_way, int upto, std::vector<std::vector<uint8_t>>& pics) {
+      sg.clear_programs();
+      ec_vox_gpu_reset();
+      ec_shade_host(gpu_way ? 1 : 0);
+      pics.assign(size_t(upto) + 1, {});
+      if (!load_src(src)) return false;
+      std::vector<int> prog_of;
+      for (int t = 1; t <= upto; ++t) {
+        ec_tick(0);
+        if (gpu_way) {
+          Compared r;
+          if (!draw_gpu(sg, prog_of, r, err, nullptr)) return false;
+          pics[size_t(t)] = r.gpu_idx;
+        } else pics[size_t(t)].assign(ec_framebuffer(), ec_framebuffer() + 23040);
+      }
+      ec_shade_host(0);
+      return true;
+    };
+    std::vector<std::vector<uint8_t>> G, C;
+    ok(frames(true, 16, G) && frames(false, 16, C), "vox look table: drawn both ways (" + err + ")");
+    if (G.size() == 17 && C.size() == 17) {
+      const int at[3] = {6, 10, 16};   // before the change, after the new pixels of texture 0, after the block took texture 1
+      const int want[3] = {9, 13, 10};
+      int cnt[3];
+      for (int k = 0; k < 3; ++k) {
+        cnt[k] = count_of(G[size_t(at[k])], want[k]);
+        const Diff d = compare_pics(G[size_t(at[k])], C[size_t(at[k])]);
+        std::printf("VOX_LOOK tick %d: colour %d on the GPU %d px, cpu shader %d px, %d px differ\n", at[k], want[k], cnt[k], count_of(C[size_t(at[k])], want[k]), d.total);
+        ok(cnt[k] > 2000 && d.total * 100 <= 23040, "vox look table: at tick " + std::to_string(at[k]) + " the GPU shows the block as it then was (colour " + std::to_string(want[k]) + ")");
+      }
+      ok(count_of(G[10], 9) < 100 && count_of(G[16], 13) < 100, "vox look table control: the old look is gone once the table changed (" + std::to_string(count_of(G[10], 9)) + ", " + std::to_string(count_of(G[16], 13)) + ")");
+    }
+    // gpu(): 0 with no GPU drawing, 2 while the world is still being sent, 1 once it is there, 0 again with the host off
+    int g_off = -1, g_fill = -1, g_ready = -1, g_after = -1, frames_to_ready = 0;
+    {
+      sg.clear_programs();
+      ec_vox_gpu_reset();
+      g_vox_budget = 6000;
+      ec_shade_host(0);
+      ok(load_src(src), "vox gpu(): the cart loads");
+      ec_tick(0);
+      g_off = int(ec_saves()[40]) - 100;
+      ec_shade_host(1);
+      std::vector<int> prog_of;
+      for (int t = 0; t < 400; ++t) {
+        ec_tick(0);
+        if (t == 0) g_fill = int(ec_saves()[40]) - 100;
+        Compared r;
+        if (!draw_gpu(sg, prog_of, r, err, nullptr)) break;
+        if (ec_vox_info(8) == 1) { ec_tick(0); g_ready = int(ec_saves()[40]) - 100; frames_to_ready = t; break; }
+      }
+      ec_shade_host(0);
+      ec_tick(0);
+      g_after = int(ec_saves()[40]) - 100;
+      g_vox_budget = 1 << 30;
+    }
+    std::printf("VOX_GPU_STATE gpu() host off %d, while filling %d, ready %d (after %d frames), host off again %d\n", g_off, g_fill, g_ready, frames_to_ready, g_after);
+    ok(g_off == 0 && g_fill == 2 && g_ready == 1 && g_after == 0, "vox gpu(): 0 with the host off, 2 while the world is sent, 1 when it is there, 0 with the host off again");
+    ok(frames_to_ready > 2, "vox gpu() control: the fill took more than a couple of frames at a budget of 6000 (" + std::to_string(frames_to_ready) + ")");
+  }
   // ---- 4. both world sizes: the 128 x 48 x 128 and the 256 x 64 x 256 (4 MB) ----
   for (int big = 0; big < 2; ++big) {
     const int SX = big ? 256 : 128, SY = big ? 64 : 48;
@@ -452,6 +537,30 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     ok(ec_vox_info(8) == 1 && copy_equals_world(sg, ec_vox_info(7)), "vox world " + tag + ": the copy drawn from equals the world byte for byte (" + std::to_string(ec_vox_info(5)) + " rows)");
     ec_shade_host(0);
     ok(ec_vox_info(1) == SX && ec_vox_info(2) == SY, "vox world " + tag + ": size as asked");
+    // the same world at the budget the hosts use (512 KB a frame): how many frames until it is all there, and what that costs in all three copies
+    {
+      sg.clear_programs();
+      ec_vox_gpu_reset();
+      g_vox_budget = 512 * 1024;
+      const long long fc0 = sg.vox_calls(), fb0 = sg.vox_bytes();
+      ec_shade_host(1);
+      ok(load_src(src), "vox world " + tag + ": loads for the budget run");
+      std::vector<int> prog_of;
+      int frames = 0, first_ready = -1;
+      long long first_calls = 0, first_bytes = 0;
+      for (int t = 0; t < 400 && frames < 400; ++t, ++frames) {
+        ec_tick(0);
+        Compared r;
+        if (!draw_gpu(sg, prog_of, r, err, nullptr)) break;
+        if (first_ready < 0 && ec_vox_info(8) == 1) { first_ready = frames + 1; first_calls = sg.vox_calls() - fc0; first_bytes = sg.vox_bytes() - fb0; }
+        if (t >= 40 && ec_vox_info(8) == 1) break;
+      }
+      std::printf("VOX_BIG_BUDGET %s at 512 KB a frame: world ready after %d frames (%lld calls, %lld bytes); in all, after %d frames: %lld calls, %lld bytes\n", tag.c_str(), first_ready, first_calls, first_bytes, frames + 1,
+                  sg.vox_calls() - fc0, sg.vox_bytes() - fb0);
+      ec_shade_host(0);
+      g_vox_budget = 1 << 30;
+      ok(first_ready > 0 && first_ready <= (big ? 12 : 6), "vox world " + tag + ": ready within a few frames at the host's budget (" + std::to_string(first_ready) + ")");
+    }
   }
 }
 

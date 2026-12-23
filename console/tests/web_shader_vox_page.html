@@ -77,7 +77,7 @@
     {
       const src = await get('sprites.ember');
       const G = gpuPic(src, 3), C = cpuPic(src, 3);
-      const N = gpuPic(repl(src, 'return deep(vox_paint(h), 100, vox_depth(h, e.front));', 'return lit(vox_paint(h), 100);'), 3);
+      const N = gpuPic(repl(src, 'return deep(vox_paint(h), 100, vox_depth(h));', 'return lit(vox_paint(h), 100);'), 3);
       const H = gpuPic(repl(src, 'global g_hud: i64 = 0;', 'global g_hud: i64 = 1;'), 3);
       const ng = count(G, 15), nc = count(C, 15), fg = count(G, 14), fc = count(C, 14), fn = count(N, 14);
       say('VOX_SPRITES_WEB near gpu ' + ng + ' cpu ' + nc + '; far gpu ' + fg + ' cpu ' + fc + ' without deep ' + fn);

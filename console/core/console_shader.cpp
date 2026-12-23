@@ -317,6 +317,7 @@ float n_vox_dir(float x, float y, float z) { g_vdir[0] = x; g_vdir[1] = y; g_vdi
 float n_vox_from(float x, float y, float z) { g_vfrom[0] = x; g_vfrom[1] = y; g_vfrom[2] = z; return 0.0f; }
 float n_vox_uv(float u, float v) { g_vuv[0] = u; g_vuv[1] = v; return 0.0f; }
 float n_vox_far(float f) { g_vfar = f; return 0.0f; }
+float n_vox_dirc(int64_t i) { return (i >= 0 && i < 3) ? g_vdir[i] : 0.0f; }
 int64_t n_vox_walk(float reach) {
     vox::WalkHit h;
     vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &h);
@@ -686,6 +687,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_from", F, {F, F, F}, (void*)&n_vox_from);
     b.add("__vox_uv", F, {F, F}, (void*)&n_vox_uv);
     b.add("__vox_far", F, {F}, (void*)&n_vox_far);
+    b.add("__vox_dirc", F, {I}, (void*)&n_vox_dirc);
     b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
     b.add("__vox_h", F, {I}, (void*)&n_vox_h);
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
