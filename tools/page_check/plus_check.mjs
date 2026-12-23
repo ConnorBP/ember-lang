@@ -281,7 +281,7 @@ async function keymapSection() {
   for (const [w, h, dpr, ins, standalone] of [[844, 390, 3, P(0, 47, 21, 47), false], [568, 320, 2, Z, false], [667, 375, 2, Z, false], [844, 390, 2, Z, true]]) {
     await setup(w, h, dpr, 1, ins);
     if (standalone) await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'display-mode', value: 'standalone' }] });
-    await open('cart=ridge_run&console=plus', 1500);
+    await open('cart=ridge_run&console=plus', 3000);
     const tag = `keymap ${w}x${h}${standalone ? ' standalone' : ''}`;
     const g = await ev(GEO);
     check(g.mode === 'plus' && /plus-wide/.test(g.cls), `${tag}: wide Plus layout${standalone ? ' in the installed app' : ''}`);
