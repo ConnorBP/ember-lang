@@ -265,6 +265,22 @@ native wasm exceptions (Chrome 95, Firefox 100, Safari 15.2); without them, or w
 page loads the pure-JS fallback and says so in the status line. WebGL1 gives the lit display (the screen looks, the backlight and the light plane, and the halos); without it a Canvas2D
 renderer reads the same colour table and draws the cell grid and vignette as a CSS overlay (no halos). Sound needs a first tap or key press (browser autoplay rules).
 
+## Compiled carts (WebAssembly)
+
+A cart starts on the interpreter. After it has run 30 ticks the module turns it into a WebAssembly module (`ec_wasm_step`, one slice
+a frame, called by `app.js` after the frame is drawn), the browser compiles it in the background, and the page switches to it at
+a tick boundary: typically 0.06 to 0.2 ms a tick instead of 2 to 7 ms. The meter beside the status names the back end
+(`interpreter`, `interpreter, compiling`, `WebAssembly`) and the log has one `backend:` line, with the reason when a cart stays on the
+interpreter. Only code we trust is compiled: the bundled carts, official Market carts, and the visitor's own carts made with New or
+Copy. A shared link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has
+run clean. The pure-JS fallback never compiles. To turn it off: the **Interpreter** box in the toolbar (kept in the browser), or
+`?backend=interp` in the address.
+
+Embedding sites that send a Content-Security-Policy need `'wasm-unsafe-eval'` in `script-src` for the console itself to start; with
+it, compiled carts need nothing more (tested in Chromium 135 and Firefox 128; Safari is untested, and where the browser refuses the
+module the cart simply stays on the interpreter and the log says why). `console/tests/cart_wasm_test.cjs` (every cart against the
+interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser.cjs` runs the page in Chromium and Firefox.
+
 ## Files
 
 `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,

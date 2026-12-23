@@ -1117,10 +1117,10 @@ That second one matters most: every check passes if everything quietly falls bac
 |---|---|---|
 | **J0** | Measure three carts | Done, 12.1 |
 | **J1a** | `agg_exts`, slots one by one, slices, strings, struct values in the emitter; `slice_readonly` | The corpus passes in both memory modes. The modules of the four filters are unchanged byte for byte. Mutants 15 to 21 fail. **Done 2026-12-22, 12.15** |
-| **J1b** | Imported memory, native imports, run-time depth limit, `console_wasm.*`, `run_slot`, a synchronous build for tests | `cart_wasm_test.cjs` passes on every bundled cart. Mutants 13, 14 and 22 fail |
-| **J1c** | `ec_wasm_step`: slices, the late-result rule, warm-up, unloading | The switch tests pass. The first compiled tick is under 1 ms on a quiet machine. 300 loads leave one live module |
-| **J1d** | The page: origin rule, reason in the log, settings, kill switch; both web modules rebuilt | The full web gate passes, and the browser test in Chromium and Firefox |
-| **J1e** | Measure with `web_perf.cjs`, on a phone too if one is available. Set `kBrowserNsPerUnit` and its copy in `editor.js`. Update the guide and the README | The ROADMAP table has the new column |
+| **J1b** | Imported memory, native imports, run-time depth limit, `console_wasm.*`, `run_slot`, a synchronous build for tests | `cart_wasm_test.cjs` passes on every bundled cart. Mutants 13, 14 and 22 fail **Done 2026-12-22, see 12.16.** |
+| **J1c** | `ec_wasm_step`: slices, the late-result rule, warm-up, unloading | The switch tests pass. The first compiled tick is under 1 ms on a quiet machine. 300 loads leave one live module **Done 2026-12-22, see 12.16.** |
+| **J1d** | The page: origin rule, reason in the log, settings, kill switch; both web modules rebuilt | The full web gate passes, and the browser test in Chromium and Firefox **Done 2026-12-22, see 12.16.** |
+| **J1e** | Measure with `web_perf.cjs`, on a phone too if one is available. Set `kBrowserNsPerUnit` and its copy in `editor.js`. Update the guide and the README | The ROADMAP table has the new column **Done 2026-12-22, see 12.16.** |
 | **J1f** | The differential fuzzer (GA-COMP-06): generated carts, interpreter against WebAssembly against the x64 JIT | A clean run of at least 100,000 programs, and every mutant found by it or listed as out of its reach. Then community carts are compiled |
 
 - **J1a and J1b touch `src/`.** Each ends with both web modules rebuilt and re-stamped.
@@ -1198,6 +1198,144 @@ floats in structs) and `vox_pack` and `vox_unpack` must be registered without `s
 **Not done here.** Running a cart's module against the interpreter (frames, audio, saves, trap text) needs the console as host:
 `cart_wasm_test.cjs`, J1b. The module's bytes contain host addresses (literals), so they differ between runs; only the embedded-data form
 is byte-stable.
+
+### 12.16 J1b to J1e: built (2026-12-22, branch `feat/carts-wasm`)
+
+The console half of W-RUN-1. The page starts a cart on the interpreter, compiles it in the background and switches at a tick
+boundary. J1b to J1d are done and J1e is measured; J1f (the fuzzer) is not started, so community carts stay on the interpreter.
+
+**What a player gets.** A bundled, official Market or own cart starts on the interpreter as before. After 30 ticks the module
+emits the cart as WebAssembly (one slice of 3 to 16 ms, after a frame is on screen), hands it to the browser's compiler (off the
+main thread), links it, warms it up in slices of at most 2 ms, and switches at the next tick. The meter next to the status shows
+`interpreter`, `interpreter, compiling` or `WebAssembly`, and the log has one line, `backend: compiled to WebAssembly`, with the
+sizes and times (or `staying on the interpreter` and the reason). The Interpreter box in the toolbar, or `?backend=interp`, turns
+it off at once (the next tick). Ridge Run: 7.1 ms p50 and 14.5 p99 a tick before, 4.5 p50 and 15.5 p99 before, 0.07 and 0.10 ms after now.
+
+**Where the code is**
+- `console/core/console_wasm.{hpp,cpp}`: `WasmCart` and the JavaScript glue (`EM_JS`: compile, poll, instantiate, warm, call,
+  free; ASCII only). One `WasmCart` per `Module` owns the static `context_t` (the budget and the depth limit live there, at
+  addresses baked into the module), the trap record and the 1 MiB shadow stack (4 MiB when the emitter asks for more). The
+  glue keeps one entry per build in `Module.ecw[id]`; freeing the cart deletes it, so a compile that finishes after a hot swap
+  or a load finds nothing and is dropped. The pure-JavaScript module compiles all of it out (`EMBER_CONSOLE_NO_WASM_CARTS`);
+  its `ec_wasm_step` returns 0.
+- `run_slot` (`console_runtime.cpp`) has a third branch: the compiled module is used when the module is ready, the page asked for
+  it (`ec_set_backend(0)`, read at every call) and, for a module without depth checks, the depth limit is at least
+  `min_call_depth`; otherwise that call runs on the interpreter. Each call prepares the static context as a fresh one
+  (`reset_for_call`, the budget, the limit, a new store quota), runs the cart's function by its export name, and on a trap
+  reads the site from the trap record (reason, text, line and column from the emitter's site table; an engine trap is
+  `illegal instruction`, a `RangeError` is a stack overflow). The JavaScript call puts `ember_sp` and `ember_depth` back after
+  every trap, since a trap is a bare `unreachable`.
+- `ec_wasm_step(max_ms)` (state machine in `console_runtime.cpp`): none, waiting for 30 ticks, compiling, warming, ready,
+  refused; `max_ms < 0` builds everything at once (tests). A trapped cart is not switched until it is resumed. A refusal
+  (the emitter, the browser's compile or the link) is logged once with its reason in `ec_backend_reason()`.
+  `ec_wasm_stat(0..7)` gives the state, the bytes, the emit and compile microseconds, whether depth checks were dropped,
+  `min_call_depth`, the function count and the number of live compiled carts. `ec_stat(16)` is 3 for WebAssembly.
+  `ec_set_backend` and `ec_backend_reason` are now exported on the web.
+- The emitter returns, outside the module's bytes (the filters' modules and the corpus hashes are unchanged), the parameter
+  types of every function and whether a call with the work counter at 0 can only trap at its entry check
+  (`WasmEmitResult::fn_param_types`, `fn_warm_safe`). The warm-up calls only those, with zero arguments.
+- Every console native that takes a `u8[]` is registered `slice_readonly` (they only read a name, a text or sprite pixels), so a
+  string literal is used where it lies. A native that writes through a slice, such as `vox_pack` of another branch, must clear it.
+- `web/console/app.js`: `compiledOrigin` (bundled and official Market carts, and the visitor's own carts made by New or Copy;
+  not a shared link, an imported file, a remix or a community Market cart; an origin that cannot be read counts as community),
+  `applyBackend` before every load, `compileStep` after every frame, the Interpreter box (a stored preference), `?backend=interp`,
+  the backend name in the meter, and the compiled rate in the meter's p99 estimate (`kBrowserCompiledNsPerUnit` 1.3 ns a unit
+  beside the interpreter's 22; `editor.js` has the copy, `ide_logic_test.cjs` keeps them equal). The checker instance never
+  sets the back end, so it never compiles.
+
+**Decisions made on the way**
+- The emit is one slice, not several: measured 3 to 16 ms for the largest carts on a loaded host (Homefire 12.7, Ridge Run
+  6.6 to 16 on a first run). A resumable emitter would be a large change for a hitch of one frame, once per load; not done.
+- No `run<slot>` wrappers or `warm` export: the module exports every function by name (as the emitter always did) and the host
+  calls the entry points directly. The module's bytes did not change.
+- Natives are `wasmTable.get(index)` imports built from a name-to-index list the host passes at link time.
+- The origin rule treats a copy as the visitor's own. A copy of a community cart is not told apart from one of a bundled cart
+  in the registry; Save as my cart from a shared link records `link`, so that stays on the interpreter.
+
+**Tests**
+- `console/tests/cart_wasm_test.cjs` (in the web gate, `check_console_web.sh` `wave2_cart_wasm`, and ctest `console_cart_wasm`):
+  two instances of the module, one on the interpreter, one compiled, the same seed and inputs. After every tick it compares the
+  result, framebuffer, display block, light plane, audio records, saves, log, diagnostics, stats (units, trap line) and, after a
+  trap, the resume. Every bundled cart, the 3 Market carts and a recursive fixture, under the default limits, tick budgets of
+  60,000, 20,000, 7,001 and 1,500 and call-depth limits of 6 and 3 (a trap nearly every tick, resumed each time); then a
+  switch at a fixed tick, a random back end at every tick, a hot swap, a reset, a cold reload, the background build with a
+  yield between slices, a trapped cart that must wait for its resume, a compile result that arrives after a hot swap (dropped,
+  nothing left behind), the three fallbacks (an emitter refusal on a try/catch cart, an injected compile failure, an injected
+  link failure; the reason is logged and the frames stay equal), 300 loads (one live compiled cart, no memory growth), and the
+  controls: a one-bit change is reported, equal runs are accepted, a module asked for the interpreter is not counted as
+  compiled, a cart that falls back fails. `--drafts DIR` adds the drafts; `--quick` is a third of the work; `--mutant N` asks
+  a module built with `EMBER_WASM_MUTANTS` for a deliberate fault.
+- Mutants 13 (no budget check after a native), 22 (two natives of one shape swapped), 14 (a fixed depth limit; killed by the
+  recursive fixture at limit 3, because no cart recurses) and a host fault, 101 (ignoring `min_call_depth`; killed at limit 3),
+  all fail the suite. The unmutated mutant build passes.
+- `console/tests/cart_wasm_browser.cjs`: the real page in Chromium 135 and Firefox 128 (skips where they are not installed). It
+  shows `WebAssembly` in the meter and the log line for a bundled cart, the interpreter with `?backend=interp`, and the
+  interpreter with the stored setting. By hand: it is not in CMake, because editing `CMakeLists.txt` moves the module stamps.
+
+**Results**
+
+*Before and after (milliseconds a tick, node 22, `web_perf.cjs`, 900 ticks after the switch, interleaved, best p50 of 3 runs and the
+lowest p99 of 3).* The load average was 17 to 23 on 16 threads, so the p99 of the faster columns is mostly the machine. "Before" is the
+module built from 70c4ecf8 (before J1a); "interpreter now" is the new module with the back end forced to the interpreter (the two agree
+within noise, so the new code costs nothing when it is off). Every bundled cart and the three Market carts:
+
+| Cart | Before p50/p99 | Interpreter now p50/p99 | Compiled p50/p99 | p50 speedup | Units a tick | Emit / compile ms | Module KB |
+|---|---|---|---|---|---|---|---|
+| blaze_maze | 0.796/1.347 | 0.752/1.420 | 0.082/0.106 | 10x | 98770 | 19.5/31.8 | 151 |
+| cinder_run | 2.581/2.906 | 2.695/3.036 | 0.055/0.099 | 47x | 112901 | 8.4/11.8 | 228 |
+| ember_pinball | 0.637/0.900 | 0.664/1.312 | 0.050/1.349 | 13x | 142836 | 9.1/5.7 | 244 |
+| ember_pong | 0.221/0.341 | 0.215/0.418 | 0.030/0.038 | 7x | 33918 | 6.6/4.5 | 174 |
+| hello | 0.009/0.013 | 0.009/0.017 | 0.006/0.008 | 1x | 1879 | 0.2/0.2 | 4 |
+| homefire | 0.289/0.602 | 0.289/0.511 | 0.047/0.074 | 6x | 18960 | 12.8/3.9 | 542 |
+| iron_crater | 1.115/1.416 | 0.692/1.166 | 0.067/0.077 | 17x | 81163 | 4.5/4.9 | 204 |
+| last_ember | 0.267/0.347 | 0.170/0.297 | 0.019/0.027 | 14x | 52228 | 3.3/2.3 | 150 |
+| launcher | 0.157/0.249 | 0.158/0.224 | 0.045/0.050 | 3x | 13932 | 2.0/2.3 | 87 |
+| mosskeep | 2.635/3.250 | 2.481/3.127 | 0.170/0.200 | 15x | 389037 | 16.6/1.8 | 386 |
+| ridge_run | 3.162/4.259 | 3.275/4.423 | 0.073/0.102 | 43x | 286172 | 7.7/18.3 | 318 |
+| steamworks | 2.104/2.388 | 1.366/2.434 | 0.047/0.430 | 45x | 63667 | 14.5/22.0 | 255 |
+| sunward | 0.794/0.843 | 0.815/0.846 | 0.104/0.119 | 8x | 54658 | 6.4/3.3 | 296 |
+| tidewatch | 1.186/1.788 | 1.191/1.824 | 0.045/0.057 | 26x | 78847 | 14.5/27.7 | 273 |
+| updraft | 0.554/0.835 | 0.563/0.947 | 0.137/0.184 | 4x | 43575 | 4.9/3.7 | 183 |
+| warmlings | 0.799/0.863 | 0.768/0.936 | 0.047/0.059 | 17x | 33841 | 9.7/10.4 | 378 |
+| market_ember_spark | 0.203/0.240 | 0.197/0.243 | 0.012/0.018 | 17x | 17713 | 1.6/1.3 | 71 |
+| market_glacier_slide | 0.695/0.722 | 0.684/0.709 | 0.041/0.046 | 17x | 117379 | 2.4/5.8 | 110 |
+| market_star_hopper | 0.086/0.167 | 0.111/0.175 | 0.007/0.015 | 12x | 12115 | 1.6/2.6 | 78 |
+
+The first run (load 26 to 30) gave the same p50s within 30 percent and p99s of 2 to 4 ms on the compiled column for some carts (Cinder Run
+4.1, Blaze Maze 4.1, Tidewatch 3.8): those are the host's other jobs, not the carts; the tick of the same carts in the quieter run is 0.1 or less.
+Before this work Ridge Run was 4.5 p50 and 15.5 p99 on this machine at load 26 (7.1 and 14.5 in the baseline of 12.15), Steamworks 2.3 and 6.6,
+Iron Crater 1.2 and 9.2, Mosskeep 3.1 and 12.9. The compiled cost is 0.2 to 0.7 ns a unit (Ridge Run 0.25, Mosskeep 0.4, Steamworks 0.7); the
+meter assumes 1.3 (Cairnlight's, the worst measured), so it over-reports.
+
+*Switch.* A cart switches at tick 35 to 65 (30 ticks of settling, then the build); with a 2 ms slice and a yield between steps the
+switch lands within a second of load. Emit (one slice) is 2 to 29 ms for the bundled carts, with Homefire (542 KB of module) the largest at
+12 to 28 ms; browser compile is 1 to 49 ms off the main thread. The first compiled tick is 0.02 to 0.25 ms in the warm runs (V8 compiled
+every warm-safe function during the warm-up). The first tick of the compiled module was never above 4.2 ms (Mosskeep once, under load).
+In Chromium 135 headless, on the real page (`cart_wasm_browser.cjs` and an ad hoc page that posts its timings), the compiled median is
+0.078 ms for Ridge Run, 0.096 Mosskeep, 0.048 Steamworks, 0.066 Iron Crater and 0.058 Cinder Run, against 3.38, 2.43, 1.87, 0.97 and 2.37 on
+the interpreter, with the switch at tick 36 to 61. The largest emit slice in the browser was 115 ms for Ridge Run on its first build in a
+cold profile (the browser's own JIT warming), 4 to 9 ms for the others; Firefox 128 ran Mosskeep at 0.19 ms.
+
+*Parity.* `cart_wasm_test.cjs` on the final committed module: every one of the 16 bundled, 3 Market and (with `--drafts`) 6 draft carts
+and the recursive fixture, in each limit set, equal tick by tick (frames, units, traps, saves, audio, log, diagnostics), 20,197 trapped ticks
+resumed in the full run, 25 of 25 compiled and none refused. The long run (`--drafts` and `--ticks 3000` on the final module, 16 bundled + 3 Market + 6 drafts + the fixture): 182 runs, 20,741 trapped ticks resumed, 26 compiled, 0 refused, PASS.
+(`web_perf`-style tick-by-tick equality of a switch at an arbitrary tick, a hot swap and a reload is in the same suite.)
+
+*Module size.* The wasm module grew from 4,432,035 to 4,786,856 bytes (plus 354,821, 8 percent: the emitter, its tables and the
+glue). The wasm2js module went from 6,408,897 to 6,339,054 (minus 69,843): the glue is compiled out and `console_device.cpp` registers
+its natives out of line. A first build that inlined that registration per native had been 105,891 bytes larger.
+
+*Gate.* The full web gate (`tools/check_console_web.sh` as a scratch copy, on the committed modules) exited 0 with no `::error` line.
+
+**Not done**
+- The Cairnlight and `voxel.ember` natives (on other branches) are not run or registered. `vox_pack` and `vox_unpack` write through their
+  slices: when those branches land, register them without `slice_readonly` and add their carts to `cart_wasm_test.cjs`.
+- The emitter is not sliced (a hitch of up to 30 ms once per cart load, 115 ms seen once in a cold browser profile).
+- J1f, the differential fuzzer, and with it any community cart on the compiled path.
+- Safari, a phone and the ANS13's browser were not tested; the 1.3 ns a unit in the meter is the Cairnlight probe's, not remeasured.
+- `cart_wasm_browser.cjs` is not a ctest (editing `CMakeLists.txt` moves the stamps; add it with the next rebuild).
+- The timings above are from a loaded host; a phone's p99 and the warm-up cost there are unmeasured.
+
 
 ## Appendix A. How the measurements were made
 

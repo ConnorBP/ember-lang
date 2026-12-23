@@ -1,5 +1,5 @@
 'use strict';
-// cart_wasm_test.cjs <repo root> <module.js> [--quick] [--drafts DIR]
+// cart_wasm_test.cjs <repo root> <module.js> [--quick] [--ticks N] [--drafts DIR]
 // Carts compiled to WebAssembly in the browser (docs/planning/plan_WASM_BACKEND.md 12, J1b to J1d): every bundled cart, every
 // Market cart and, with --drafts, every draft in DIR is run on two instances of the web module, one on the interpreter and one on
 // the compiled back end, with the same seed and the same inputs. After every tick the two must agree on the result code, the
@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
 const quick = process.argv.includes('--quick');
+const ticksArg = process.argv.includes('--ticks') ? +process.argv[process.argv.indexOf('--ticks') + 1] : 0;   // a long run: N ticks under the default limits
 const mutant = process.argv.includes('--mutant') ? +process.argv[process.argv.indexOf('--mutant') + 1] : 0;
 const draftsDir = process.argv.includes('--drafts') ? process.argv[process.argv.indexOf('--drafts') + 1] : null;
 const failures = [];
@@ -136,7 +137,7 @@ const LIMITS = {
   const all = carts();
   console.log('cart_wasm_test: ' + all.length + ' carts' + (quick ? ' (quick)' : '') + ', module ' + path.basename(modulePath));
   if (typeof B._ec_wasm_step !== 'function') { console.log('cart_wasm_test: SKIP (this module has no compiled back end)'); process.exit(0); }
-  const nTicks = quick ? 60 : 400, nLow = quick ? 40 : 200;
+  const nTicks = ticksArg || (quick ? 60 : 400), nLow = quick ? 40 : 200;
   const stats = { compiled: 0, refused: 0, runs: 0, traps: 0, emitMs: 0, compileMs: 0, bytes: 0 };
 
   // ---- 1. every cart under every limit --------------------------------------------------------------------------------------
