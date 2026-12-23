@@ -306,10 +306,14 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
         g_.ActiveTexture(TEXTURE0 + 10);
         g_.BindTexture(TEXTURE_2D, map_tex_[o.copy]);
         g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRGBAInteger, UNSIGNED_BYTE, src);
-        top_rows_.resize(size_t(o.rows) * kMapW);
-        for (size_t i = 0; i < top_rows_.size(); ++i) top_rows_[i] = src[i * 4];
+        const uint8_t* tsrc = f.tops ? f.tops + size_t(o.row) * kMapW : nullptr;
+        if (!tsrc) {
+          top_rows_.resize(size_t(o.rows) * kMapW);
+          for (size_t i = 0; i < top_rows_.size(); ++i) top_rows_[i] = src[i * 4];
+          tsrc = top_rows_.data();
+        }
         g_.BindTexture(TEXTURE_2D, top_tex_[o.copy]);
-        g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRedInteger, UNSIGNED_BYTE, top_rows_.data());
+        g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRedInteger, UNSIGNED_BYTE, tsrc);
         vox_calls_ += 2;
         vox_bytes_ += (long long)o.rows * kMapW * 5;
       }

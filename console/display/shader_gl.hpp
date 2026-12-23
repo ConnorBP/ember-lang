@@ -50,6 +50,7 @@ class ShaderGl {
     int n_ops = 0;
     const uint8_t* cells = nullptr;   // ec_vox_cells (whole rows)
     const uint8_t* heights = nullptr; // ec_vox_heights (256 x 320 RGBA8UI texels), taken after ec_vox_plan
+    const uint8_t* tops = nullptr;    // ec_vox_tops (256 x 320 R8UI, byte r of the same texels); null: made from heights
     int display = -1;                 // ec_vox_info(7)
     const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
     int look_ver = 0;
