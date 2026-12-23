@@ -7128,11 +7128,11 @@ fn draw_clock() {
     let day_w: i64 = (w * 25200) / DAY_TICKS;
     let dusk_w: i64 = (w * 3600) / DAY_TICKS;
     let night_w: i64 = (w * 10800) / DAY_TICKS;
+    color(C_NIGHT); rect(88, 120, 72, 10);   // the plate reaches the screen's edge: the hand is cut here, and no scrap of arm shows beside it
     color(C_FOG); rect(x0, 127, day_w, 3);
     color(C_SAND); rect(x0 + day_w, 127, dusk_w, 3);
     color(C_DUSK); rect(x0 + day_w + dusk_w, 127, night_w, 3);
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 127, w - day_w - dusk_w - night_w, 3);
-    color(C_NIGHT); rect(x0 - 2, 120, w + 4, 7);   // a backing: the label reads on the sky and on snow
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 125, 4, 5);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 125, 2, 5);
     color(C_DIM);
@@ -7361,8 +7361,13 @@ global g_hd_sw: i64 = 0;         // how much of the swing, 0..8
 global g_hd_pm: i64 = 0;
 global g_hd_nm: i64 = 0;
 global g_hd_lv: i64 = 15;        // the light the hand stands in, 0..15, eased
-global g_hd_ox: i64 = 0;
+global g_hd_ox: i64 = 0;         // where the hand is, from its place at rest
 global g_hd_oy: i64 = 0;
+global g_hd_ax: i64 = 0;         // and the arm (it may lag the hand by a pixel in the blow)
+global g_hd_ay: i64 = 0;
+global g_hd_tn: i64 = 0;         // 1 in the frames of the blow where the fist is turned (knuckles up)
+global g_hd_cube: i64 = 0;       // 1 while the held block is drawn: its colours never fall to the void (a dark block would be a black shape)
+global g_hd_lp: i64 = 0;         // 1 when a lamp's light is stronger than the sky's where you stand
 global g_hd_st: i64 = 0;         // darker steps this frame
 global g_hd_tool: i64 = 0 - 1;   // the tool in the hand this tick (0 pick, 1 spade, 2 hatchet, 3 blade), or -1
 global g_hd_cid: i64 = 0 - 1;    // the block whose colours are sampled
@@ -7371,9 +7376,19 @@ global g_hd_cc: i64[8];
 // one step darker, for each of the game's 16 colours (the greys down to the void, the fires through the cinder, the greens through the moss)
 const HD_UP: i64[16] = [8, 2, 3, 5, 14, 6, 7, 7, 11, 10, 12, 13, 13, 13, 14, 15];
 const HD_STEP: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
-// the swing: the blow at 0 (down and in), the wind-up at 5
-const HD_SWX: i64[8] = [0 - 6, 0 - 4, 0 - 2, 0, 1, 2, 1, 0 - 2];
-const HD_SWY: i64[8] = [4, 2, 0, 0 - 2, 0 - 3, 0 - 4, 0 - 3, 0];
+// the blow, 16 ticks: entry 0 is the blow and falls on every second chip of the dig, 5 is the hand at rest. T = fist turned (see hand_art.ember)
+const HD_SWT: i64[16] = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+const HD_SHX: i64[16] = [3, 3, 4, 4, 0 - 1, 0, 0, 1, 2, 2, 2, 2, 1, 0 - 1, 0 - 3, 3];
+const HD_SHY: i64[16] = [6, 6, 5, 3, 2, 0, 0 - 2, 0 - 3, 0 - 4, 0 - 5, 0 - 5, 0 - 5, 0 - 4, 0 - 1, 2, 3];
+const HD_SAX: i64[16] = [2, 2, 2, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0 - 2, 2];
+const HD_SAY: i64[16] = [5, 5, 4, 2, 2, 0, 0 - 1, 0 - 2, 0 - 3, 0 - 4, 0 - 4, 0 - 4, 0 - 3, 0 - 1, 1, 3];
+// the change of what you hold: the hand goes down along the arm and comes up with the new thing (the thing changes at the 7th entry)
+const HD_DIP: i64[14] = [3, 8, 15, 24, 33, 40, 46, 46, 40, 33, 24, 15, 8, 3];
+// the colours of the hand in each light, for the game's 16 colours (the sleeve keeps its reds at night; the outline stays void)
+const HD_T_DUSK: i64[16] = [0, 0, 1, 2, 1, 3, 5, 6, 0, 8, 9, 8, 11, 11, 4, 3];
+const HD_T_NIGHT: i64[16] = [0, 0, 0, 1, 0, 2, 3, 5, 0, 8, 9, 0, 8, 8, 1, 2];
+const HD_T_LAMP: i64[16] = [0, 1, 2, 3, 4, 11, 13, 7, 8, 9, 10, 11, 12, 12, 14, 15];
+const HD_T_WATER: i64[16] = [0, 2, 1, 2, 1, 3, 5, 6, 2, 2, 9, 2, 11, 11, 4, 3];
 fn hd_dim(c: i64, k: i64) -> i64 {
     let mut r: i64 = c & 15;
     for (let mut i: i64 = 0; i < k; i += 1) { r = HD_STEP[r]; }
@@ -7381,7 +7396,8 @@ fn hd_dim(c: i64, k: i64) -> i64 {
 }
 // the colour a part of the hand shows now: darker with the light, bluer under water
 fn hd_c(c: i64) -> i64 {
-    let r: i64 = hd_dim(c, g_hd_st);
+    let mut r: i64 = hd_dim(c, g_hd_st);
+    if (g_hd_cube != 0 && r == 0 && (c & 15) != 0) { r = (c & 15) == 8 ? 8 : 2; }
     if (g_wet >= 2) {
         if (r == 7 || r == 13) { return 6; }
         if (r == 12) { return C_TIDE; }
@@ -7435,12 +7451,15 @@ fn hand_tick() {
     if (g_place_acts > g_hd_pa) { g_hd_push = 8; }
     g_hd_pa = g_place_acts;
     if (g_hd_push > 0) { g_hd_push -= 1; }
-    // digging: the swing follows the dig's own count, so the blow falls on the chip; a strike at a creature swings from its start
+    // digging: the blow follows the dig's own count (the chip is at mprog 1, 9, 17 ...; every second chip is a blow); a strike at a creature
+    // swings from its start; when the dig stops the blow is finished and the hand comes to rest (entry 5)
     let dug: bool = g_mprog != g_hd_pm || g_n_mined != g_hd_nm;
     g_hd_pm = g_mprog; g_hd_nm = g_n_mined;
-    if (g_swing_t >= 13) { g_hd_k = 20 - g_swing_t; g_hd_sw = 8; }
-    else if (dug && g_mslip == 0) { g_hd_k = (g_mprog + 7) & 7; g_hd_sw = 8; }
-    else { g_hd_k = (g_hd_k + 1) & 7; if (g_hd_sw > 0) { g_hd_sw -= 1; } }
+    if (g_swing_t >= 13) { g_hd_k = (20 - g_swing_t) * 2; }
+    else if (dug && g_mslip == 0) { g_hd_k = (g_mprog + 15) & 15; }
+    else if (g_hd_k == 15) { g_hd_k = 4; }
+    else if (g_hd_k != 5) { g_hd_k += 1; }
+    g_hd_sw = g_hd_k != 5 ? 1 : 0;
     g_hd_tool = hand_tool_now();
     // the steps: rock with the stride, more at a sprint, none when still
     let spd: i64 = abs_i64(g_vx) + abs_i64(g_vz);
@@ -7452,104 +7471,25 @@ fn hand_tick() {
     let mut oy: i64 = (abs_i64(isin(g_hd_ph)) * g_hd_amp) / (16384 * 8);
     oy += (isin((g_play_t * 40) & 4095) + 16384) / 20000;     // breathing: one pixel, slowly
     if (g_wet >= 2) { ox = (isin((g_play_t * 28) & 4095) * 3) / 16384; oy = 3 + (isin((g_play_t * 20) & 4095) * 2) / 16384; }
+    let mut ax: i64 = ox; let mut ay: i64 = oy;
+    g_hd_tn = 0;
     if (g_hd_sw > 0) {
-        let k: i64 = g_hd_k & 7;
-        ox += (HD_SWX[k] * g_hd_sw) / 8;
-        oy += (HD_SWY[k] * g_hd_sw) / 8;
+        // the blow has its own hand and arm places (no sway while it lasts)
+        ox = HD_SHX[g_hd_k & 15]; oy = HD_SHY[g_hd_k & 15]; ax = HD_SAX[g_hd_k & 15]; ay = HD_SAY[g_hd_k & 15];
+        g_hd_tn = HD_SWT[g_hd_k & 15];
     }
-    if (g_hd_push > 0) { let v: i64 = min_i64(g_hd_push, 9 - g_hd_push); ox -= v; oy -= v; }
-    if (g_hd_dip > 0) { oy += (g_hd_dip > 7 ? 14 - g_hd_dip : g_hd_dip) * 2; }
-    g_hd_ox = ox; g_hd_oy = oy;
+    if (g_hd_push > 0) { let v: i64 = min_i64(g_hd_push, 9 - g_hd_push); ox -= v; oy -= v; ax -= v; ay -= v; }
+    if (g_hd_dip > 0) { let v: i64 = HD_DIP[14 - g_hd_dip]; ox += v; oy += v; ax += v; ay += v; }
+    g_hd_ox = ox; g_hd_oy = oy; g_hd_ax = ax; g_hd_ay = ay;
     // the light eases one step in six ticks (a sudden change would flash)
-    if ((g_play_t % 6) == 0) { let t: i64 = hand_light_target(); if (g_hd_lv < t) { g_hd_lv += 1; } else if (g_hd_lv > t) { g_hd_lv -= 1; } }
+    if ((g_play_t % 6) == 0) {
+        let t: i64 = hand_light_target(); if (g_hd_lv < t) { g_hd_lv += 1; } else if (g_hd_lv > t) { g_hd_lv -= 1; }
+        let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+        g_hd_lp = (l >= 0 && (l & 15) > ((l >> 4) & 7) * (15 - night_level()) / 7 + 1 && (l & 15) >= 6) ? 1 : 0;
+    }
 }
 
 // ---- the parts ----
-// the mitten: x, y its top left (12 wide, 8 tall, a thumb on the left)
-fn hd_mitten(x: i64, y: i64) {
-    color(C_VOID);
-    rect(x + 1, y - 1, 10, 1);
-    rect(x - 1, y, 14, 7);
-    rect(x + 1, y + 7, 10, 2);
-    rect(x - 5, y + 2, 5, 6);
-    hd_col(C_SAND);
-    rect(x + 2, y, 8, 1);
-    rect(x + 1, y + 1, 10, 1);
-    rect(x, y + 2, 12, 4);
-    rect(x + 1, y + 6, 10, 1);
-    rect(x + 2, y + 7, 8, 1);
-    rect(x - 4, y + 3, 4, 4);
-    hd_col(C_TIMBER);
-    rect(x + 9, y + 2, 3, 4);
-    rect(x + 3, y + 6, 8, 1);
-    rect(x + 2, y + 7, 8, 1);
-    rect(x - 4, y + 6, 4, 1);
-    pset(x + 4, y + 3, hd_c(C_TIMBER)); pset(x + 6, y + 4, hd_c(C_TIMBER)); pset(x + 3, y + 5, hd_c(C_TIMBER));
-    hd_col(C_FROST);
-    rect(x + 3, y + 1, 4, 1);
-}
-// the sleeve: a thick wool arm from the right edge to the wrist (x, y is the mitten's top left), a pale rib at the cuff
-fn hd_sleeve(x: i64, y: i64) {
-    for (let mut i: i64 = 0; i < 9; i += 1) {
-        let sx: i64 = x + 11 + i * 2;
-        let sy: i64 = y + 2 + (i * 3) / 4;
-        color(C_VOID);
-        rect(sx, sy - 1, 2, 1); rect(sx, sy + 10, 2, 1);
-        hd_col(i < 1 ? C_FROST : (i < 2 ? C_SAND : C_EMBER));
-        rect(sx, sy, 2, 7);
-        if (i >= 2) { hd_col(C_CINDER); rect(sx, sy + 6, 2, 4); hd_col(C_FLAME); rect(sx, sy + 1, 2, 1); }
-        else { hd_col(i == 0 ? C_MIST : C_TIMBER); rect(sx, sy + 6, 2, 4); }
-    }
-}
-// a thick line (two pixels wide) with a dark outline
-fn hd_tl(x0: i64, y0: i64, x1: i64, y1: i64, c: i64) {
-    hd_col(c);
-    line(x0, y0, x1, y1); line(x0 + 1, y0, x1 + 1, y1);
-}
-fn hd_tl_out(x0: i64, y0: i64, x1: i64, y1: i64) {
-    color(C_VOID);
-    line(x0 - 1, y0, x1 - 1, y1); line(x0 + 2, y0, x1 + 2, y1); line(x0, y0 - 1, x1, y1 - 1); line(x0 + 1, y0 + 1, x1 + 1, y1 + 1);
-    line(x0, y0 + 1, x1, y1 + 1); line(x0 + 1, y0 - 1, x1 + 1, y1 - 1);
-}
-// a tool in the 16 x 16 box the item would fill: a wooden handle from the lower right to the upper left, a head in a metal that grows paler with
-// the tier (dull slate, mist, frost); the blade is all blade
-fn hd_tool(k: i64, x: i64, y: i64) {
-    let t: i64 = max_i64(1, g_tool[k]);
-    let head: i64 = t == 1 ? C_SLATE : (t == 2 ? C_MIST : C_FROST);
-    let edge: i64 = t == 1 ? C_FOG : C_FROST;
-    if (k == 3) {
-        hd_tl_out(x + 12, y + 11, x + 1, y);
-        hd_tl_out(x + 9, y + 11, x + 14, y + 11);
-        hd_tl(x + 11, y + 10, x + 1, y, head);
-        hd_tl(x + 12, y + 11, x + 12, y + 11, edge);
-        hd_tl(x + 9, y + 11, x + 14, y + 11, C_TIMBER);
-        hd_tl(x + 12, y + 12, x + 14, y + 15, C_TIMBER);
-        hd_col(edge); line(x + 2, y, x + 11, y + 9);
-        return;
-    }
-    hd_tl_out(x + 14, y + 15, x + 4, y + 5);
-    hd_tl(x + 14, y + 15, x + 4, y + 5, C_TIMBER);
-    color(C_VOID);
-    if (k == 0) {
-        // the pick: a curved bar across the top of the handle
-        rect(x - 1, y + 5, 3, 5); rect(x, y + 3, 3, 3); rect(x + 2, y + 1, 4, 3); rect(x + 5, y, 5, 3); rect(x + 8, y + 1, 4, 5); rect(x + 10, y + 5, 3, 5);
-        hd_col(head);
-        rect(x, y + 6, 2, 3); rect(x + 1, y + 4, 2, 2); rect(x + 3, y + 2, 3, 2); rect(x + 6, y + 1, 3, 2); rect(x + 8, y + 3, 2, 2); rect(x + 10, y + 5, 2, 3);
-        hd_col(edge); rect(x + 3, y + 2, 3, 1); rect(x + 6, y + 1, 3, 1);
-    } else if (k == 1) {
-        // the spade: a broad blade at the end of the handle
-        rect(x - 1, y - 1, 9, 9);
-        hd_col(head); rect(x, y, 7, 7);
-        hd_col(edge); rect(x, y, 7, 1); rect(x, y, 1, 7);
-        hd_col(C_VOID); pset(x + 6, y + 6, C_VOID);
-    } else {
-        // the hatchet: a wedge of metal on one side of the handle
-        rect(x - 1, y, 9, 8);
-        hd_col(head); rect(x, y + 1, 7, 6);
-        hd_col(edge); rect(x, y + 1, 2, 6);
-        hd_col(C_TIMBER); rect(x + 5, y + 3, 2, 2);
-    }
-}
 // colours the block has on its top and its side: the block's own icon is drawn under the bar (the bar covers it) and read back
 fn hd_sample(id: i64) {
     if (g_hd_cid == id) { return; }
@@ -7562,7 +7502,8 @@ fn hd_sample(id: i64) {
 fn hd_cube(id: i64, x: i64, y: i64) {
     hd_sample(id);
     let cxp: i64 = x + 8;
-    let top: i64 = g_hd_cc[0];
+    let mut top: i64 = g_hd_cc[0];
+    if (g_hd_st >= 1 && g_hd_cube != 0) { top = HD_UP[top & 15]; }     // in the dusk the top catches what light there is: a dark block is not a black shape
     let side: i64 = g_hd_cc[3];
     let shade: i64 = HD_STEP[side & 15];
     // sides: the left one in the light (a step brighter than the icon's shaded side), the right one as the icon shows it
@@ -7600,31 +7541,70 @@ fn hd_flat(id: i64, x: i64, y: i64) {
     palreset();
 }
 
+// the colour of one of the 16 for the sprites: the light's table, with the metal of the tier first for a tool (0 = the hand itself)
+fn hd_tab(c: i64, glow: bool) -> i64 {
+    if (g_wet >= 2) { return HD_T_WATER[c]; }
+    if (g_hd_lp != 0 || glow) { return HD_T_LAMP[c]; }
+    if (g_hd_st >= 2) { return HD_T_NIGHT[c]; }
+    if (g_hd_st == 1) { return HD_T_DUSK[c]; }
+    return c;
+}
+fn hd_pal(tier: i64, glow: bool) {
+    for (let mut c: i64 = 0; c < 16; c += 1) {
+        let mut m: i64 = c;
+        if (tier == 1) { if (c == 7) { m = 6; } else if (c == 6) { m = 5; } else if (c == 5) { m = 3; } }
+        else if (tier == 2) { if (c == 7) { m = 13; } else if (c == 6) { m = 12; } else if (c == 5) { m = 11; } }
+        pal(c, hd_tab(m, glow));
+    }
+}
 fn draw_hand() {
     if (g_set_hand == 0 || g_mode != M_PLAY || g_blind) { return; }
     // the light this frame: from the eased level, in steps of the dark ramp
     g_hd_st = clamp_i64((15 - g_hd_lv + 2) / 5, 0, 3);
-    let mx: i64 = 132 + g_hd_ox;
-    let my: i64 = 108 + g_hd_oy;
+    let hx: i64 = g_hd_ox; let hy: i64 = g_hd_oy;
+    let ax: i64 = g_hd_ax; let ay: i64 = g_hd_ay;
     let id: i64 = g_hd_show;
-    hd_sleeve(mx, my);
-    let ix: i64 = mx - 11;
-    let iy: i64 = my - 11;
-    if (g_hd_tool >= 0) { hd_tool(g_hd_tool, ix, iy); }
-    else if (id != 0) {
-        // a light you hold: a halo of warm dots round it
-        if (hand_glows(id)) {
-            color(C_AMBER);
-            pset(ix - 2, iy + 5, C_AMBER); pset(ix + 17, iy + 2, C_AMBER); pset(ix + 7, iy - 3, C_AMBER); pset(ix + 1, iy - 1, C_AMBER); pset(ix + 15, iy - 2, C_AMBER);
-            color(C_SAND);
-            pset(ix - 3, iy + 9, C_SAND); pset(ix + 18, iy + 6, C_SAND); pset(ix + 11, iy - 4, C_SAND);
-        }
+    let glow: bool = id != 0 && hand_glows(id);
+    let tool: i64 = g_hd_tool;
+    let tn: bool = g_hd_tn != 0;
+    hd_pal(0, glow);
+    spr(20, 129 + ax + 10, 92 + ay + 10, 0);                    // the arm again, 10 right and down: it carries the sleeve past the panel
+    if (tool >= 0) {
+        if (tn) { spr(26 + 1, 137 + hx, 83 + hy, 0); } else { spr(26, 119 + hx, 101 + hy, 0); }
+        hd_pal(g_tool[tool], glow);
+        if (tool == 0) { if (tn) { spr(29, 92 + hx, 62 + hy, 0); } else { spr(28, 98 + hx, 56 + hy, 0); } }
+        else if (tool == 1) { if (tn) { spr(31, 90 + hx, 70 + hy, 0); } else { spr(30, 106 + hx, 54 + hy, 0); } }
+        else if (tool == 2) { if (tn) { spr(35, 91 + hx, 79 + hy, 2); } else { spr(34, 98 + hx, 55 + hy, 0); } }
+        else { if (tn) { spr(33, 91 + hx, 71 + hy, 0); } else { spr(32, 107 + hx, 55 + hy, 0); } }
+        hd_pal(0, glow);
+        spr(tn ? 25 : 24, 110 + hx, 74 + hy, 0);
+    } else if (id == 0) {
+        spr(23, 108 + hx, 70 + hy, 0);
+        spr(21, 110 + hx, 78 + hy, 0);
+    } else {
+        spr(22, 111 + hx, 65 + hy, 0);
+        palreset();
+        // the held thing: a block one step lighter than the place (never darker than the hand), a lamp or other light undarkened
         let keep: i64 = g_hd_st;
-        if (hand_glows(id)) { g_hd_st = 0; }     // a light is never shaded
-        if (id < I_FIRST) { hd_cube(id, ix, iy); } else { hd_flat(id, ix, iy); }
+        g_hd_st = (glow || g_hd_lp != 0) ? 0 : max_i64(g_hd_st - 1, 0);
+        let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
+        if (id < I_FIRST) { g_hd_cube = 1; hd_cube(id, ix, iy); g_hd_cube = 0; }
+        else {
+            color(C_VOID); rect(ix - 1, iy, 18, 16); rect(ix, iy - 1, 16, 18);
+            hd_flat(id, ix, iy);
+        }
         g_hd_st = keep;
+        hd_pal(0, glow);
+        spr(21, 110 + hx, 78 + hy, 0);
     }
-    hd_mitten(mx, my);
+    spr(20, 129 + ax, 92 + ay, 0);
+    palreset();
+    // a light you hold: warm motes round it
+    if (glow && tool < 0) {
+        let ix: i64 = 109 + hx; let iy: i64 = 73 + hy;
+        pset(ix - 2, iy + 5, C_AMBER); pset(ix + 17, iy + 2, C_AMBER); pset(ix + 7, iy - 3, C_AMBER); pset(ix + 1, iy - 1, C_AMBER); pset(ix + 15, iy - 2, C_AMBER);
+        pset(ix - 3, iy + 9, C_SAND); pset(ix + 18, iy + 6, C_SAND); pset(ix + 11, iy - 4, C_SAND);
+    }
 }
 
 // ---- the label ----
@@ -7660,7 +7640,8 @@ fn draw_label() {
     let mid: i64 = 8 + g_sel * 18 + 9;
     let x: i64 = clamp_i64(mid - w / 2, 2, 158 - w);
     // always on a dark plate: the name must read on sand, snow, water and beside a lamp (the plate is small and flat, rows 110 to 119)
-    color(C_NIGHT); rect(x - 1, y - 2, w + 2, 10);
+    // a plate that meets the arm (its end past x 126) is carried to the screen's edge, so no scrap of sleeve is left beside it
+    color(C_NIGHT); rect(x - 1, y - 2, (x + w > 126) ? 161 - x : w + 2, 10);
     let c1: i64 = bright ? (g_lab_t > 24 ? C_TEXT : C_MIST) : C_MIST;
     color(C_TEXT_SHADOW);
     lab_draw(x + 1, y, id, bright, C_TEXT_SHADOW, C_TEXT_SHADOW);
@@ -7670,6 +7651,282 @@ fn draw_label() {
     lab_draw(x, y, id, bright, c1, C_ACCENT);
 }
 // --- end import: hand.ember ---
+// --- begin import: hand_art.ember ---
+// CAIRNLIGHT - the pictures of the first person hand (sprites 20..35): the arm in its red sleeve with the sheepskin cuff, the grey knitted mitt,
+// the grip and the four tools. One digit a pixel (the game's 16 colours), "." clear. The artwork is the project's own. The sprites of the
+// blow (a turned fist, tool and handle) are not stored: they are made at load from the same text by exchanging rows and columns, which
+// fits the same arm (the arm lies on the line y = x - 36).
+
+global hd_pix: u8[1024];
+global hd_out: u8[1100];
+fn turned(src: u8[], id: i64) -> i64 {
+    let mut n: i64 = 0; let mut w: i64 = 0;
+    for (let mut i: i64 = 0; i < src.len; i += 1) {
+        let c: i64 = src[i] as i64;
+        if (c > 32) { hd_pix[n] = src[i]; n += 1; } else if (c == 10 && n > 0 && w == 0) { w = n; }
+    }
+    let h: i64 = n / w; let mut k: i64 = 0;
+    for (let mut x: i64 = 0; x < w; x += 1) {
+        for (let mut y: i64 = 0; y < h; y += 1) { hd_out[k] = hd_pix[y * w + x]; k += 1; }
+        hd_out[k] = 10 as u8; k += 1;
+    }
+    let o: u8[] = hd_out[..];
+    return sprite(o[..k], id);
+}
+// one text, two sprites (a function may not return a literal as a slice, so pass it in)
+fn art(src: u8[], id: i64, tid: i64) { sprite(src, id); if (tid > 0) { turned(src, tid); } }
+
+fn load_hand_art() {
+    art(r"""
+        .............0.................
+        ............0d00...............
+        ...........0dddd0..............
+        ..........0dddddd0.............
+        .........0dddddddb0............
+        ........0dddddddbb00...........
+        .......0dddddddbb08990.........
+        ......0dddddddbb08999900.......
+        .....0dddddddbb0889999990......
+        ....0dddddddbb089999aa99900....
+        ...0dddddddbb08999aaaaaa9990...
+        ..0bbdddddbb089999aaaaaaa9990..
+        .0bbbbddbbb0899999aaaaaaaa9999.
+        0bbbbbbbbb088999999aaaaaaaaa999
+        0bbbbbbbb08899999999aaaaaaaaaa9
+        0bbbbbbb0888999999999aaaaaaaaaa
+        .0bbbbb088889999999999aaaaaaaaa
+        ..00bb08888899999889999aaaaaaaa
+        ....00888888999888999999aaaaaaa
+        .....08888888888899999999aaaaaa
+        .....088888888999999999999aaaaa
+        ......088888899999999999999aaaa
+        ......0888888899999999999999aaa
+        .......0888888899999999999999aa
+        .......08888888899999988999999a
+        ........08888888899988899999999
+        ........08888888888888999999999
+        .........0888888888999999999999
+        .........0888888889999999999999
+        ..........088888888999999999999
+        ..........088888888899999999999
+        ...........08888888889999999999
+    """, 20, 0);
+    art(r"""
+        ......................0.........
+        .....................050........
+        ....................05560.......
+        ...................0556660......
+        ..................055666660.....
+        .................05566666660....
+        ................0556666666660...
+        ...............055666666666660..
+        ..000.........05566666666666660.
+        .0ddd0.......0556666666666666660
+        0ddddd0.....05566666666666666660
+        0dddddd0....05666666666666666660
+        0bbddddd0...05666666666666665660
+        .0bdddddd0..06666666666666666560
+        .0bbdddddd0006666666666666666656
+        ..0bbddddd5566666666666665666666
+        ...0bbddd55666666666666666566666
+        ....0bbd55666666666666666665666.
+        .....0b55666666666666656666666..
+        ......05566666666666666566666...
+        .......055566666666666665666....
+        ........0555566666666666666.....
+        .........05555556666666666......
+        ..........00555555566666........
+        ............000555555555........
+        ...............000055555........
+        ...................0000.........
+    """, 21, 0);
+    art(r"""
+        .........0000.............
+        ...0000.0dddd0............
+        .00dddd00dddddd0.000......
+        0ddddddd0dddddd00ddd0.....
+        0dddddddd0dddddb0dddd0....
+        0bdddddddd0dddddb0dddd0...
+        0bbddddddddb0dddb0ddddb0..
+        .00bbdddddddb0dddb0dddb0..
+        ...00bdddddddb0dddb0dddb0.
+        .....0ddddddddb0ddb0dddb0.
+        ......0dddddddb0dddb0dddb0
+        .......0dddddbb0dddb0dddb0
+        ........0ddddbb0dddb0dddb0
+        ........0ddddbb0dddb0.ddb0
+        ........0ddddbb0dddb...db0
+        ........0ddddbb0ddd.....b0
+        ........0ddddbb0dd........
+        ........0ddddbb0d.........
+        ........0ddddbb0..........
+        ........0ddddbb...........
+        ........0dddbb............
+        ........0ddbb.............
+        ........0bbb..............
+        ........0bb...............
+        ........0bb...............
+        ........0bb...............
+        .........00...............
+    """, 22, 0);
+    art(r"""
+        ...............000........
+        ........0000..0ddd0.......
+        .......0dddd00ddddd0......
+        ......0dddddd00ddddd00....
+        ....000bddddddd0dddddd0...
+        ..00d000bbdddddd0dddddd0..
+        .0dddddd00bdddddd0ddddd0..
+        .0dddddddd00dddddd0ddddd0.
+        .0bbdddddddd0dddddd0dddd.0
+        ..0bbbddddddd0ddddd0ddd...
+        ..000bbddddddd0ddddd0d....
+        .0ddd00bbddddd0bddddd.....
+        0dddddd00bddddd0bddd......
+        0dddddddd0bddddd0dd.......
+        0bbddddddd0bddddd0........
+        .0bbbdddddd0ddddd.........
+        ..00...ddddd0ddd..........
+        ........ddddd0d...........
+        .........ddddd............
+        ..........dddd............
+        ...........ddd............
+        ............dd............
+    """, 23, 0);
+    art(r"""
+        .......0000000..................
+        .....00ddddddd00................
+        ...00ddddddddddd00..............
+        ..0dddddddddddddddd00...........
+        .0dddddddddddddddddd500.........
+        .0bdddddddddddddddddd550........
+        .0bbbdddddddddddddddd5560.......
+        ..0bbbbbdddddddddddd556660......
+        ...00000bbbdddddddd55666660.....
+        ...0ddd000bbbddddd5566666660....
+        ..0ddddddd00bbbdd556666666660...
+        .0dddddddddd00bb55666666666660..
+        .0dddddddddddd00556666666666660.
+        .0bbdddddddddbb05666666666666660
+        .00bbbbbbb0000006666666666666660
+        0dd0000000ddddd06666666666666660
+        0ddddddddddddbb06666666666665660
+        0bbddddddbbbbb006666666666666560
+        .0bbbbbbbb0000006666666666666656
+        .0d0000000ddddd06666666665666666
+        .0dddddddddddbb06666666666566666
+        .0bbdddddbbbbb00666666666665666.
+        ..0bbbbbbb00000066666656666666..
+        ..0d000000dddd006666666566666...
+        ...0ddddddddbb05666666665666....
+        ...0bbddddbbbb0556666666666.....
+        ....0bbbbbb000055556666666......
+        .....000000....055555555666.....
+        ................00555555555.....
+        ..................00055555......
+        .....................0000.......
+    """, 24, 25);
+    art(r"""
+        ..b80.
+        0bb80.
+        0bb80.
+        .0b880
+        ..000.
+    """, 26, 27);
+    art(r"""
+        .............000..............
+        ............0bb00.............
+        ...........000077000..........
+        ..........077777777700........
+        ........007777777777770.......
+        .......077777776666777700.....
+        ......07776666666666667770....
+        .....0776666666555566667770...
+        ....077666555555500555566770..
+        ...0776655000000080000055670..
+        ...0765500....0bb80....005670.
+        ..076500......0bb80......06670
+        .07650........0bb80.......0660
+        07660.........0bb80........060
+        0660...........0bb80........0.
+        060............0bb80..........
+        .0.............0bb80..........
+        ...............0bb80..........
+        ...............0bb8...........
+        ................0.............
+    """, 28, 29);
+    art(r"""
+        .....00.......
+        ...007700.....
+        .0077766600...
+        077776666660..
+        0777766666650.
+        0777765666650.
+        0777765666650.
+        0777765666650.
+        .0777765666650
+        .0777765666650
+        .0777765666650
+        .0777665666550
+        .0666665555550
+        .0000006650000
+        ......06650...
+        ......06550...
+        .......0bb80..
+        .......0bb80..
+        .......0bb80..
+        .......0bb80..
+        .......0bb8...
+        ........0.....
+    """, 30, 31);
+    art(r"""
+        ...00..........
+        ..0770.........
+        ..07760........
+        ..077660.......
+        ..0776650......
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ...0776650.....
+        ....0776650....
+        ....0776650....
+        ....0776650....
+        ....0776650000.
+        ....0700000ccb0
+        .00000cccccbb0.
+        0cccccbbbbb000.
+        0bbbbb00000....
+        .000000bb80....
+        ......0bb8.....
+        .......0.......
+    """, 32, 33);
+    art(r"""
+        .............000....
+        ..00........0bb80...
+        .0770.......0bb80...
+        .077600...00000000..
+        0776666000666666650.
+        0776666666666666650.
+        0776666666666666650.
+        0776666666666666550.
+        0776666655555555550.
+        0776655500000000000.
+        .07765000.....0bb80.
+        .077650.......0bb80.
+        ..07750.......0bb80.
+        ...000........0bb80.
+        ..............0bb80.
+        ...............0bb80
+        ...............0bb80
+        ...............0bb80
+        ...............0bb80
+        ...............0bb8.
+        ................0...
+    """, 34, 35);
+}
+// --- end import: hand_art.ember ---
 // --- begin import: gpu.ember ---
 // CAIRNLIGHT - the world drawn by two Ember shaders (plan_GPU_SHADERS stage 5): `sky` (the sky by the hour: its colours, the sun, the moon, stars, clouds, the glow of dusk
 // and dawn) and `land` (the blocks: smooth light and corner shade, the sun with shadows that move through the day, warm light from lamps and fires with a very slight flicker,
@@ -8236,6 +8493,7 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
 @entry
 fn boot() -> i64 {
     load_looks();
+    load_hand_art();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -8251,6 +8509,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_looks();
+    load_hand_art();
 }
 
 fn start_play() {

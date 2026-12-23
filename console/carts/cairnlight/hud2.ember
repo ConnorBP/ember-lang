@@ -128,11 +128,11 @@ fn draw_clock() {
     let day_w: i64 = (w * 25200) / DAY_TICKS;
     let dusk_w: i64 = (w * 3600) / DAY_TICKS;
     let night_w: i64 = (w * 10800) / DAY_TICKS;
+    color(C_NIGHT); rect(88, 120, 72, 10);   // the plate reaches the screen's edge: the hand is cut here, and no scrap of arm shows beside it
     color(C_FOG); rect(x0, 127, day_w, 3);
     color(C_SAND); rect(x0 + day_w, 127, dusk_w, 3);
     color(C_DUSK); rect(x0 + day_w + dusk_w, 127, night_w, 3);
     color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 127, w - day_w - dusk_w - night_w, 3);
-    color(C_NIGHT); rect(x0 - 2, 120, w + 4, 7);   // a backing: the label reads on the sky and on snow
     color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 125, 4, 5);
     color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 125, 2, 5);
     color(C_DIM);

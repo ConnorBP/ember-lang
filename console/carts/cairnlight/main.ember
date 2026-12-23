@@ -43,6 +43,7 @@ import "goals.ember";
 import "hud.ember";
 import "hud2.ember";
 import "hand.ember";
+import "hand_art.ember";
 import "gpu.ember";
 
 // a fresh run: the player at the spawn, an empty satchel, nothing done. The world is not touched.
@@ -126,6 +127,7 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
 @entry
 fn boot() -> i64 {
     load_looks();
+    load_hand_art();
     gen_init_noise();
     load_settings();
     g_new = 0;
@@ -141,6 +143,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_looks();
+    load_hand_art();
 }
 
 fn start_play() {
