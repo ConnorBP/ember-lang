@@ -1341,7 +1341,7 @@ its natives out of line. A first build that inlined that registration per native
 *Gate.* The full web gate (`tools/check_console_web.sh` as a scratch copy) exited 0 with no `::error` line on abcb39fb, the commit that rebuilt the modules. After it: the docs, the README and the guide page (with `ide_docs_data.js`), `cart_wasm_test.cjs --ticks`, and the origin fix in `app.js`, `my_carts.js` and the browser test. The tests that read those files were rerun by hand and pass (the static page checks, `my_carts_test`, `ide_logic_test`, the docs, saves, audio, market, pad, stick, embed and shell tests); the full gate was not run a second time.
 
 **Not done**
-- The Cairnlight and `voxel.ember` natives (on other branches) are not run or registered. `vox_pack` and `vox_unpack` write through their
+- The Cairnlight natives (`vox_*`, on `spec/block-game-full`) are not run or registered (the voxel example of this tree is, see 12.17). `vox_pack` and `vox_unpack` write through their
   slices: when those branches land, register them without `slice_readonly` and add their carts to `cart_wasm_test.cjs`.
 - The emitter is not sliced (a hitch of up to 30 ms once per cart load, 115 ms seen once in a cold browser profile).
 - J1f, the differential fuzzer, and with it any community cart on the compiled path.
@@ -1349,6 +1349,86 @@ its natives out of line. A first build that inlined that registration per native
 - Safari, a phone and the ANS13's browser were not tested; the 1.3 ns a unit in the meter is the Cairnlight probe's, not remeasured.
 - `cart_wasm_browser.cjs` is not a ctest (editing `CMakeLists.txt` moves the stamps; add it with the next rebuild).
 - The timings above are from a loaded host; a phone's p99 and the warm-up cost there are unmeasured.
+
+
+### 12.17 W-RUN-1 meets the train (2026-12-23, branch `feat/carts-wasm`)
+
+`feat/carts-wasm` merged `train/2026-12-23` (GPU shaders, per-game palettes, sticks, three new games, two audio plugins) and was
+re-proved. Conflicts were in `CMakeLists.txt` (the union of both `EC_EXPORTS` lists and both source lists), `console_runtime.cpp`,
+`sema.hpp` (`NativeSig` keeps `slice_readonly` and `weak`), `check_console_web.sh` (the waves of both sides plus `wave2_cart_wasm`),
+`editor.js` and the generated files, which were rebuilt.
+
+**What is new for compiled carts, and what was found**
+- **Natives.** `palette`, `palette_fade` (a `u8[]` they only read), `palette_set`, `palette_ui` and `stick` are ordinary natives: the
+  emitter imports them from the `NativeSig` like the rest, and `finish_reg` marks the slice ones `slice_readonly`. The shader natives
+  (`__shade`, `__shade_rect`, `__px_x`, `__sin` and the rest of `register_shader_natives`) take scalars only. No native of the console
+  writes through a slice, so no mark had to be cleared (the voxel carts here use `wget`, `wset`, `wbox`; the `vox_*` natives of
+  `feat/block-game` are still not in this tree).
+- **`NativeSig::weak`** is a sema rule (a script function of the same name in the caller's namespace wins over the native). It is
+  settled before the ThinIR exists, so the emitter only sees a call to a function or to a native; no emitter change was needed, and
+  every bundled cart, Market cart, draft and example match.
+- **Shader carts compile and match; they stay on the compiled path.** A cart with `@shader` functions has a generated driver per
+  shader (`ember_shader_driver_N`). On a host without a GPU the CPU picture calls the driver per pixel through `run_slot`, which takes
+  the compiled branch when the module is ready; the driver is a function of the module like any other and is exported by name.
+  The globals a shader reads are in `gb_store`, which is also the memory the compiled code's globals address (the module's baked
+  addresses), so the snapshot taken at the `shade` call (`n_shade`) and the live arrays (`ec_shader_array_data`) read what the
+  compiled cart wrote. On a GPU host the shader runs on the GPU, from the `ec_shade_*` calls; those too come from `gb_store`.
+  Measured (node, `shtime`-style probe, 4 ticks, CPU path): Cave 1796 ms a tick interpreted and 91 ms compiled, Plasma 82 and 14, the
+  pictures of every tick equal (FNV of the 23,040 bytes). `cart_wasm_test.cjs` now also runs `console/examples/shaders/*.ember` and
+  `console/examples/voxel.ember` (kind `example`, default limits only, 24 ticks, since a CPU-resolved tick costs 0.1 to 2 s) and, for each,
+  a second run with `ec_shade_host(1)` (the cart draws no shader pixels, the calls are handed over): per tick a digest of every
+  call's rectangle, camera, light, palette words, uniform words, picture snapshots and the live bytes of each array a shader reads,
+  compared between the two back ends (160 ticks, 40 in `--quick`). The run fails if the cart makes no `shade` call. One note: the
+  voxel cart's `blocks` shader is too heavy for the CPU and "stops on the CPU at pixel 0,0" on both back ends alike (colour 0), so
+  the CPU picture of that cart is equal but empty; the GPU view is what carries the check for it.
+- **The three new games** (Glasskey Hall, Lantern Wall, Spire Flight) and the reworked Ember Pinball compile (163 to 283 KB, none refused)
+  and match the interpreter in every limit set.
+- **Security as reviewed.** `app.js` has one `ec_load` and `applyBackend` runs before it; `compiledOrigin` is unchanged by the merge.
+  Shared, imported, remixed and community carts stay on the interpreter.
+- **My carts of unknown origin.** A registry entry with no or an unknown `from`, a recovered cart and a trash entry without its
+  registry line were read as `new` (own, so compiled); they are now `import` (interpreter). `my_carts_test.cjs` follows.
+- **The meter's rate.** Measured on the full set, compiled: 0.3 to 3.6 ns a unit (large carts 0.3 to 1.1, the small ones up to 3.6 where
+  the per-tick fixed cost dominates a few thousand units). The 1.3 ns of `kBrowserCompiledNsPerUnit` stays: it is the worst of the large
+  carts and over-reports the small ones by at most 0.07 ms a tick. Not changed.
+
+**Before and after** (milliseconds a tick, node 22, `tools/perf/web_perf.cjs` with `CARTS=all`, 900 ticks measured, three runs in a row
+at a load average of 4 to 17 on 16 threads, `MODULE_FILE` for the first). "Before" is the module of `train/2026-12-23` (interpreter
+only); "interpreter now" is this module with `BACKEND=interp` (equal within noise: the compiled path costs nothing when off);
+"compiled" lets the cart switch as the page does. Units differ a little between the columns because the compiled run is measured
+later in the cart's life (the carts are not periodic), not because the code differs: `cart_wasm_test.cjs` compares them tick by tick.
+
+| Cart | Before p50/p99 | Interpreter now p50/p99 | Compiled p50/p99 | p50 speedup | Units a tick | Emit / compile ms | Module KB |
+|---|---|---|---|---|---|---|---|
+| blaze_maze | 0.709/0.832 | 0.711/0.828 | 0.080/0.094 | 9x | 99011 | 10.3/41.5 | 151 |
+| cinder_run | 1.658/1.851 | 1.642/1.835 | 0.060/0.208 | 28x | 112901 | 7.7/11.2 | 228 |
+| ember_pinball | 0.564/0.760 | 0.565/0.770 | 0.050/0.808 | 11x | 113667 | 9.5/5.7 | 252 |
+| ember_pong | 0.202/0.292 | 0.204/0.294 | 0.031/0.040 | 7x | 33918 | 6.1/3.6 | 174 |
+| glasskey_hall | 0.196/0.248 | 0.197/0.248 | 0.041/0.084 | 5x | 18475 | 5.6/2.3 | 163 |
+| hello | 0.008/0.010 | 0.008/0.010 | 0.007/0.008 | 1x | 1879 | 0.2/0.3 | 4 |
+| homefire | 0.266/0.444 | 0.273/0.468 | 0.045/0.065 | 6x | 18954 | 14.6/3.5 | 542 |
+| iron_crater | 0.656/0.777 | 0.650/0.776 | 0.068/0.082 | 10x | 81163 | 4.2/5.2 | 204 |
+| lantern_wall | 1.043/1.180 | 1.049/1.180 | 0.121/0.759 | 9x | 88443 | 7.0/1.9 | 283 |
+| last_ember | 0.160/0.203 | 0.160/0.207 | 0.018/0.029 | 9x | 52230 | 3.1/1.8 | 150 |
+| launcher | 0.150/0.163 | 0.149/0.156 | 0.043/0.060 | 3x | 14086 | 1.9/4.7 | 87 |
+| mosskeep | 1.670/1.973 | 1.650/1.955 | 0.149/1.082 | 11x | 388594 | 10.1/1.7 | 386 |
+| ridge_run | 1.838/2.427 | 1.842/2.486 | 0.072/0.392 | 26x | 286337 | 7.6/20.2 | 336 |
+| spire_flight | 0.441/0.505 | 0.442/0.505 | 0.030/0.573 | 15x | 65790 | 11.9/11.8 | 261 |
+| steamworks | 1.246/1.380 | 1.256/1.394 | 0.047/0.500 | 27x | 63667 | 6.3/9.9 | 255 |
+| sunward | 0.505/0.529 | 0.493/0.510 | 0.098/0.124 | 5x | 54662 | 8.4/7.5 | 296 |
+| tidewatch | 0.707/1.032 | 0.990/3.692 | 0.042/0.054 | 17x | 78908 | 5.4/11.9 | 273 |
+| updraft | 0.402/0.576 | 0.538/4.786 | 0.123/0.162 | 3x | 43575 | 4.4/3.7 | 183 |
+| warmlings | 0.450/0.521 | 0.713/4.835 | 0.046/0.057 | 10x | 33841 | 16.9/9.8 | 378 |
+
+**Results of the tests** (this branch, after the merge of the train's head 70a6dd40)
+- `cart_wasm_test.cjs --drafts ANS13_tools/drafts`, full: PASS, 223 runs, 25,399 trapped ticks resumed, 34 compiled and 3 refused
+  (the recursive fixtures), the background build, the random switching and the GPU view of the examples included.
+- `cart_wasm_browser.cjs . chromium`: PASS.
+- `console_abi_test.cjs` with the golden file on `ember_console.js` and `ember_console_js.js`: PASS, 183 checks, 0 failed each.
+- Native Release build with `-DEMBER_BUILD_LINUX_CONSOLE=ON`, `ctest -j6`: 535 of 539 passed. The four: `filter_lab_howl`, `filter_lab_cascade` and
+  `filter_lab_prism` timed out at 300 s on a host at load 30 (the console job of CI excludes the three); `backend_conf_corpus` failed on 3 scripts timing out under that load
+  and passes alone (48 s). `ctest -L backend_conf` on its own: 4 of 4 passed (corpus, controls, mutants, filters), 645 s of CPU.
+- `console_cart_wasm_check` (the census, native): passed; `web_shader`, `pocket_shader_e2e`, `console_headless` and `console_headless_jit`: passed.
+- The web gate: see the line below.
 
 
 ## Appendix A. How the measurements were made
