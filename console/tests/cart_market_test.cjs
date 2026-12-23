@@ -145,7 +145,7 @@ async function main() {
   check(built.format === 'ember-pocket-market' && built.api_version === 1 && built.carts.length >= 16,
     'build_index emits valid static index with linked pre-loaded official carts and seeded market/carts');
   const shippedSlugs = Object.keys(SHIPPED_CART_META);
-  check(shippedSlugs.length === 20, 'SHIPPED_CART_META defines all 20 pre-loaded shipped carts');
+  check(shippedSlugs.length === 25, 'SHIPPED_CART_META defines all 25 pre-loaded shipped carts');
   for (const s of shippedSlugs) {
     const sc = built.carts.find((c) => c.slug === s);
     check(!!sc && sc.official === true && sc.preloaded === true && sc.version_code === 100 && sc.has_icon === true,
