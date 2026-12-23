@@ -48,7 +48,7 @@ for (const game of Object.keys(Tool.GAMES)) {
   all.forEach((t) => t.replace(/const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*i64\s*=\s*(-?\d+)\s*;/g, (_, n, v) => { consts[n] = +v; return ''; }));
   const used = new Set(), unknown = [];
   all.forEach((t) => {
-    const re = /"""\s*,\s*([A-Za-z0-9_+\- ()*]+?)\s*\)\s*;/g; let mm;
+    const re = /\bsprite\(\s*r"""[^"]*"""\s*,\s*([A-Za-z0-9_+\- ()*]+?)\s*\)\s*;/g; let mm;     // sprite() only: texture() has its own slots
     while ((mm = re.exec(t))) {
       const e = mm[1].trim();
       if (/^\d+$/.test(e)) used.add(+e); else if (Object.prototype.hasOwnProperty.call(consts, e)) used.add(consts[e]); else unknown.push(e);
