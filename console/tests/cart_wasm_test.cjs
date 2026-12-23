@@ -35,12 +35,23 @@ function carts() {
     if (fs.existsSync(f)) out.push({ name: 'market_' + d, src: fs.readFileSync(f), kind: 'market' });
   }
   if (draftsDir && fs.existsSync(draftsDir)) for (const f of fs.readdirSync(draftsDir).sort()) if (f.endsWith('.ember')) out.push({ name: 'draft_' + f.slice(0, -6), src: fs.readFileSync(path.join(draftsDir, f)), kind: 'draft' });
-  // what no cart does: a recursive function, so the depth checks stay in the module and read the limit at run time
-  out.push({ name: 'fixture_recursion', kind: 'fixture', src: Buffer.from(
+  // what no cart does: a recursive function. The compiled back end refuses a recursive cart (it stays on the interpreter) until a
+  // measured stack rule exists; these must run on the interpreter, deep and wide, where the compiled code trapped.
+  const wide = Array.from({ length: 64 }, (_, i) => '  let v' + i + ': i64 = n * ' + (i + 3) + ' + frame();\n').join('');
+  const sum = Array.from({ length: 64 }, (_, i) => 'v' + i).join(' + ');
+  out.push({ name: 'fixture_recurse_fat', kind: 'refused', src: Buffer.from(
+    'global hits: i64 = 0;\n' +
+    'fn fat(n: i64) -> i64 { let mut a: i64[1024]; a[n & 1023] = n; hits = hits + 1; if (n <= 0) { return a[0]; } return fat(n - 1) + a[n & 1023]; }\n' +
+    '@on_tick fn tick() { cls(0); tracen(fat(200)); }\n') });
+  out.push({ name: 'fixture_recurse_wide', kind: 'refused', src: Buffer.from(
+    'fn wide(n: i64) -> i64 {\n' + wide +
+    '  if (n <= 0) { rect(0, 0, 160, 144); return text("bottom"); }\n  let r: i64 = wide(n - 1);\n  let acc: i64 = ' + sum + ';\n  return r + (acc & 255);\n}\n' +
+    '@on_tick fn tick() { cls(0); tracen(wide(250)); }\n') });
+  out.push({ name: 'fixture_recursion', kind: 'refused', src: Buffer.from(
     'global seen: i64 = 0;\n' +
     'fn dive(n: i64) -> i64 { if (n <= 0) { return 0; } return 1 + dive(n - 1); }\n' +
     '@on_tick\nfn tick() { cls(1); let n: i64 = 2 + (frame() % 11); seen = dive(n); color(7); cursor(4, 4); num(seen); pset(seen, 40, 9); }\n') });
-  return out;
+  return out.filter((c) => c.kind === 'refused').concat(out.filter((c) => c.kind !== 'refused'));   // the last cart run is a compiled one (the stack check below reads it)
 }
 
 const md5 = (b) => crypto.createHash('md5').update(b).digest('hex').slice(0, 12);
@@ -152,9 +163,9 @@ const LIMITS = {
       if (lname === 'default') {
         if (st !== 2) {
           const msg = c.name + ': not compiled (state ' + st + '): ' + why(B);
-          if (c.kind === 'draft') console.log('  note ' + msg); else check(false, msg);
+          if (c.kind === 'draft') console.log('  note ' + msg); else if (c.kind === 'refused') check(/recurs/i.test(why(B)), c.name + ': refused for another reason: ' + why(B)); else check(false, msg);
           stats.refused++;
-        } else { stats.compiled++; stats.emitMs += B._ec_wasm_stat(2) / 1000; stats.compileMs += B._ec_wasm_stat(3) / 1000; stats.bytes += B._ec_wasm_stat(1); }
+        } else { if (c.kind === 'refused') check(false, c.name + ': a recursive cart was compiled'); stats.compiled++; stats.emitMs += B._ec_wasm_stat(2) / 1000; stats.compileMs += B._ec_wasm_stat(3) / 1000; stats.bytes += B._ec_wasm_stat(1); }
       }
       if (st === 2) check(backendOf(B) === 3, c.name + '/' + lname + ': stat(16) is ' + backendOf(B) + ', not 3');
       check(rcA === rcB, c.name + '/' + lname + ': load rc ' + rcA + ' vs ' + rcB);
@@ -164,7 +175,7 @@ const LIMITS = {
     }
     console.log('  ' + c.name.padEnd(24) + (B._ec_wasm_stat(0) === 3 ? 'compiled' : 'interpreter') + '  ' + (Date.now() - t0) + ' ms');
   }
-  check(stats.compiled >= all.filter((c) => c.kind !== 'draft').length, 'only ' + stats.compiled + ' carts compiled');
+  check(stats.compiled >= all.filter((c) => c.kind !== 'draft' && c.kind !== 'refused').length, 'only ' + stats.compiled + ' carts compiled');
   check(stats.traps > 0, 'the low-limit runs trapped nowhere: they test nothing');
   {   // the shadow stack and the call-depth counter are put back after a trap (nothing else would notice a slow leak in 1 MiB of stack)
     const live = Object.values(B.ecw || {}).filter((e) => e && e.inst);

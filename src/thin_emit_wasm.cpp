@@ -1977,6 +1977,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         M.elide_depth = opt.depth_elision && imp_worst >= 0;
         if (M.elide_depth) M.min_depth = imp_worst + 3;
         M.budget_addr = opt.budget_addr; M.dlim_addr = opt.depth_limit_addr; M.trap_addr = opt.trap_addr;
+        if (opt.refuse_recursion && imp_worst < 0) { M.refuse("module", 0, "recursion", "the call graph recurses (or is not static): no measured stack rule yet, the cart stays on the interpreter"); return M.res; }
         if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return M.res; }
         if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return M.res; }
         if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return M.res; }
@@ -2109,6 +2110,11 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         if (M.elide_depth) {
             M.res.stack_need = M.max_frame_R * uint32_t(imp_worst + 1);
             if (M.res.stack_need > opt.stack_size) M.refuse("module", 0, "stack_size", "the call path needs " + std::to_string(M.res.stack_need) + " bytes of shadow stack and " + std::to_string(opt.stack_size) + " were given");
+        } else {
+            // depth checks stay: the deepest legal chain is the largest frame times the depth limit
+            const uint64_t need = uint64_t(M.max_frame_R) * uint64_t(ctx.max_call_depth > 0 ? ctx.max_call_depth : 0);
+            M.res.stack_need = need > 0xffffffffull ? 0xffffffffu : uint32_t(need);
+            if (need > opt.stack_size) M.refuse("module", 0, "stack_size", "the call path needs " + std::to_string(need) + " bytes of shadow stack and " + std::to_string(opt.stack_size) + " were given");
         }
         uint32_t top = M.stack_top;
         if (opt.embed_data) { top = std::max(top, M.rod_end); top = std::max(top, M.globals_base + gsize); }

@@ -26,6 +26,7 @@ struct WasmEmitOptions {
     std::vector<std::string> exports;
     std::string extra_meta;                  // appended verbatim to the "ember.meta" custom section (a JSON object body)
     bool allow_imports = true;               // false: a library native (sin, exp, ...) is refused instead of imported
+    bool refuse_recursion = false;           // imported memory: refuse a module whose call graph recurses (the host keeps it on its interpreter)
     bool depth_elision = true;               // drop the depth checks when the call graph is acyclic and shallow
     int mutant = 0;                          // deliberate emitter faults; only honoured when built with EMBER_WASM_MUTANTS
 

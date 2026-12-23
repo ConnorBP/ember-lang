@@ -938,8 +938,9 @@ operation. None of the 27 that were run has a recursive call (`voxel.ember` was 
 - A pass that grows the frame clears `agg_exts`. The emitter then uses the whole-frame rule it has now.
 
 **The shadow stack** is a block the console allocates per module and frees with it. With no recursion its size is the
-worst path of the call graph; otherwise the largest frame times the depth limit, and above 4 MiB the cart is refused. The
-prologue check stays.
+worst path of the call graph. A module that keeps its depth checks needs the largest frame times the depth limit, and the console
+retries at 4 MiB and refuses above (the emitter checks this since 2026-12-22). The console also refuses any cart whose call graph
+recurses (`refuse_recursion`): it stays on the interpreter. The prologue check stays.
 
 **Strings.**
 - The console compiles with string key 0, so the bytes already lie in `ThinFunction::rodata`, which lives as long as the
@@ -999,7 +1000,7 @@ object.
 - **The C++ stack** needs no repair: natives have returned before a cart can trap, and none calls back into a script. The
   trampoline still saves and restores the pointer, for an engine-level error inside a native.
 - **The engine's own stack:** a `RangeError`, or a trap with no site, is reported as a stack overflow. No cart recurses.
-  A recursive cart is compiled only if its largest frame of locals times the depth limit fits 256 KiB.
+  The console does not compile a recursive cart at all (found 2026-12-22: frame slots are wasm locals, so a recursive function of 64 locals overran the engine stack at about 250 frames, and the limit moves with the engine's tiering); a measured rule is the way back in.
 
 ### 12.7 The interfaces
 

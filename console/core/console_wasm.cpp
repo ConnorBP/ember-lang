@@ -145,6 +145,7 @@ bool WasmCart::emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg,
         o.trap_addr = uint32_t(reinterpret_cast<uintptr_t>(trap_));
         o.stack_base = base;
         o.stack_size = stack_bytes;
+        o.refuse_recursion = true;   // a recursive cart stays on the interpreter until the stack rule is measured (W-RUN-1)
 #if defined(EMBER_WASM_MUTANTS)
         o.mutant = ecw_mutant();
 #endif
