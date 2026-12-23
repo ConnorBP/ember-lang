@@ -310,7 +310,7 @@ fn gl_light(i: i64) {
     g_gl_hits = 0;
     for (let mut k: i64 = 0; k < 8; k += 1) { g_gd_on[k] = 0; }
     g_gl_live = 0;
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
 }
 
 fn gl_fall() {
@@ -349,13 +349,15 @@ fn gl_stun_done() {
     g_gl_cur = -1;
     g_gl_hits = 0;
     sv_set_field(SAV_WING_E, 0, 7, g_gl_lamps);
-    play_jingle(0);
     g_gl_t = 0;
     if ((g_gl_lamps & 7) == 7) {
         sv_set_field(SAV_PROGRESS, 9, 1, 1);
         g_gl_st = GS_DEAD;
         g_hub_inv = 400;
+        audio_hush();
+        play_jingle(STING_WIN);
     } else {
+        play_jingle(STING_FIND);
         g_gl_st = GS_WAKE;
     }
     sv_commit();

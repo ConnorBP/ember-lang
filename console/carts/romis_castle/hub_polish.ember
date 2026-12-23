@@ -35,7 +35,7 @@ fn hub_go_home() {
     sv_set_field(SAV_POS, 0, 7, 0);
     sv_set_field(SAV_PROGRESS, 15, 1, 1);
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
     mode_enter(M_HUB, 1);
 }
 

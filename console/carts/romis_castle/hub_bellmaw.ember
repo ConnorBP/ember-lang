@@ -70,7 +70,7 @@ fn hd_stun() {
     g_hd_dh = 0;
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
     hub_msg(35);
 }
 
@@ -114,7 +114,7 @@ fn hd_win() {
     sv_commit();
     for (let mut i: i64 = 0; i < 6; i += 1) { if (g_hub_ek[i] == EK_MOTH) { g_hub_ek[i] = EK_NONE; } }
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
-    play_jingle(0);
+    play_jingle(STING_WIN);
     hub_note_open(30);
 }
 

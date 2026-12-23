@@ -92,7 +92,7 @@ fn hub_door_open(i: i64) {
     g_hub_keyh = false;
     if (g_hub_wait >= 0) { g_hub_ek[g_hub_wait] = EK_HEART; g_hub_wait = -1; }
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_FIND);
     hub_msg(9);
 }
 
@@ -109,7 +109,7 @@ fn hub_end_check() {
     if ((p & all) != all || ((p >> 21) & 1) == 1) { return; }
     g_sv[SAV_PROGRESS] = p | (1 << 21);
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_GIFT);
     hub_note_open(SCR_GIFTS);
 }
 

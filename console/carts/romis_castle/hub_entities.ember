@@ -387,7 +387,7 @@ fn hub_interact_up() {
             g_hub_hp = hub_maxhp();
             sv_commit();
             g_hub_lit = true;
-            play_jingle(0);
+            play_jingle(STING_LANTERN);
             hub_msg(2);
             return;
         }
@@ -427,7 +427,7 @@ fn hub_shrine(a: i64) {
     g_hub_scroll_save = true;
     g_hub_scroll = a + 1;
     g_hub_state = HS_SCROLL;
-    play_jingle(0);
+    play_jingle(STING_GIFT);
 }
 
 // touching a starmote, a dew heart or the map scroll takes it; each is saved on the spot
@@ -472,7 +472,7 @@ fn hub_pickup(i: i64, k: i64, p: i64) {
             hub_msg(5);
         }
         sv_commit();
-        play_jingle(0);
+        play_jingle(STING_FIND);
     }
 }
 

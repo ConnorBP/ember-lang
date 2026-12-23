@@ -1317,29 +1317,42 @@ fn romi_art() {
 // --- end import: romi_art.ember ---
 // the tunes and the sound effects
 // --- begin import: audio.ember ---
-// ROMI'S CASTLE - the tunes (title and castle), the hub's sound effects and the lantern chime (plan 7).
-// Music calls are plain statements and gameplay never reads them back, so a muted copy plays the same game (the Music Kit's
-// insert test checks it). Each tune is called once at a scene change and in @on_reload, never every tick.
+// ROMI'S CASTLE - the stings, the sound effects, the tunes and the switch between them (plan 7 and "The polish pass: the music").
+// Gameplay never reads the music back, so a muted copy plays the same game (the Music Kit's insert test checks it).
 
-// ---- jingles (Hz), each ended by -1: 0 = the save lantern's three-note chime ----
-const RC_SEQ: i64[4] = [660, 880, 1320, -1];
+// ---- the stings, in the key of the tune that plays: a note is ticks * 10 + a column of STING_STEP, -1 ends a sting ----
+const STING_LANTERN: i64 = 0;    // fifth, root, fifth
+const STING_GIFT: i64 = 4;       // the head of the title melody
+const STING_FIND: i64 = 10;
+const STING_WIN: i64 = 14;
+const RC_SEQ: i64[20] = [
+    82, 84, 126, -1,
+    80, 41, 122, 83, 264, -1,
+    42, 44, 105, -1,
+    82, 44, 45, 126, 244, -1
+];
+// 1 3 5 7 8 10 12 in semitones, major then minor
+const STING_STEP: i64[14] = [0, 4, 7, 11, 12, 16, 19, 0, 3, 7, 10, 12, 15, 19];
+const STING_HZ: i64[12] = [262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494];
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
 
 fn play_jingle(start: i64) {
     g_seq_i = start;
     g_seq_t = 0;
+    if (start == STING_GIFT || start == STING_WIN) { music_duck(900); }
 }
 
 fn tick_jingle() {
-    if (g_seq_i < 0) { return; }
     if (g_seq_t > 0) { g_seq_t -= 1; return; }
-    let hz: i64 = RC_SEQ[g_seq_i];
-    if (hz < 0) { g_seq_i = -1; return; }
+    let e: i64 = RC_SEQ[g_seq_i];
+    if (e < 0) { g_seq_i = -1; return; }
+    let m: i64 = MUS_KEY[g_mus] % 12 + STING_STEP[e % 10 + (MUS_KEY[g_mus] >= 12 ? 7 : 0)];
+    let hz: i64 = STING_HZ[m % 12] << (m / 12);
     voice(2, 7);
-    tone(hz, hz, 90);
+    tone(hz, hz, e / 10 * 14);
     g_seq_i += 1;
-    g_seq_t = 7;
+    g_seq_t = e / 10 - 1;
 }
 
 // ---- sound effects (7.2); none ducks the music ----
@@ -1402,78 +1415,227 @@ fn sfx_chalk() {
     tone(900, 300, 60);
 }
 
-// ---- the title tune: lydian, a triangle lead, a music-box feel ----
-// @tune romi_title begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
-// The title tune: F lydian, a music box over a slow bass.
+// @tune romi_title begin  mood=calm
+// F lydian, a music box: the theme and its answer; wish floats on D minor.
 fn tune_romi_title() {
-    music(r"""tune romi_title tps 9 key F mode lydian lead triangle 7
-lead   0...2...4...6...|7.......6...4...|5...4...2...3...|0...............
-bass   r.......f.......|r.......f.......|t.......f.......|r.......--------
-arp    3...............|3...............|3...............|3.......--------
-drums  1.......4.......|1.......4.......|1.......4.......|1...............
-chords 0345
+    music(r"""tune romi_title tps 9 key F mode lydian lead triangle 7 glide 160
+lead   0...2.4.....6..~|7.......6.4.----|5.....4.3...1...|2..~4.......----|0...2.4.....6..~|9.......7.6.----|8.....6.5...3..~|4.....2.0...----
+bass   r.......f.......|r.......t.......|r.......f.......|r.......f...r...|r.......f.......|r.......t.......|r.......f.......|r.......o...----
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...--------|----3...----3...|----3...----3...|----3...----3...|----3...--------
+drums  1.......4.......|1.......4...4...|1.......4.......|1.......4...4...|1.......4.......|1.......4...4...|1.......4.......|1...............
+chords 05140210
+section wish
+lead   5.......9...7..~|6.....4.....----|5.......9...b..~|a...........----|9...7.6.....4..~|5.....4.2...----|3.....4.5...3...|4...........----
+chords 54512014
+order main:8 wish:8
     """);
 }
 // @tune romi_title end
 
-// ---- the castle tune: one tune, five sections (main, library, cellar, heights, crown; plan 2.2) ----
-// @tune castle begin  gen=1 mood=calm seed=2 rolls=0.0.0.0.0
-// The hub tune. main is D dorian (Garden, Halls, Ramparts); the other four sections colour a zone each.
+// @tune castle begin  mood=calm
+// Garden, Halls, Ramparts. D dorian, a walk with a lantern (long, short, long); hall opens it upward.
 fn tune_castle() {
-    music(r"""tune castle tps 8 key D mode dorian lead triangle 6
-lead   0...2...4...2...|3...4...6...4...|7...6...4...3...|2...0.......----
-bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
-arp    3...............|3...............|3...............|3.......--------
-drums  1.......4.......|1.......4.......|1.......4.......|1.......4...2...
-chords 0354
-vary lead every 4 for 1 mode motif seed 2401
-vary drums every 4 for 1 mode fill seed 2411
-section library tps 10 key A mode minor lead pulse 5
-lead   0.......2.......|3.......4...2...|0.......4.......|2...1...0...----
-bass   r...............|f...............|r...............|t.......r.......
-arp    4...............|4...............|4...............|4.......--------
-drums  1...............|1.......4.......|1...............|1.......4.......
-chords 0305
-section cellar tps 9 key E mode phrygian lead saw 4
-lead   0.1...0.....3...|4...3.1.....0...|0.1...3.....4...|3...1.0.....----
-bass   r.......r.......|r.......t.......|r.......f.......|r.......r.......
-arp    --------3.......|--------3.......|--------3.......|3.......--------
-drums  1.......1...4...|1.......1...4...|1.......1...4...|1.......1...2...
-chords 0101
-section heights tps 7 key G mode lydian lead triangle 7
-lead   0.2.4.7.9.7.4.2.|3.4.6.9.b.9.6.4.|7.6.4.2.4.6.7.9.|7.4.2.0...------
-bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
-arp    2...............|2...............|2...............|2.......--------
-drums  5...4...5...4...|5...4...5...4...|5...4...5...4...|5...4...5.1.2...
-chords 0345
-section crown tps 8 key F mode mixolydian lead pulse 7
-lead   0.......4.......|7...6...4...2...|0.......2...4...|5...4...2...0...
-bass   r.......f.......|r.......t.......|r.......f.......|r.......o.......
-arp    3...............|3...............|3...............|3...............
-drums  1...4...1...4...|1...4...1...4...|1...4...1...4...|1...4...1.2.4.6.
-chords 0436
+    music(r"""tune castle tps 8 key D mode dorian lead triangle 8 glide 120
+lead   0.....2.4...2..~|3.....4.6...----|7.....6.4...3..~|4...2.0.....----|0.....2.4.....6.|9.......7.6.----|8.....6.4...3...|2..~0.......----
+bass   r.......f...r...|r.......t.......|r.......f...r...|r.......f...----|r.......f...r...|r.......f.......|r.......t.......|r.......o...----
+arp    3...............|3...............|3...............|3.......--------|3...............|3...............|3...............|3.......--------
+drums  1.......4.......|1.......4...1...|1.......4.......|1.......4...2...|1.......4.......|1.......4...1...|1.......4.......|1...4...2...2...
+chords 03400260
+vary bass every 16 for 16 mode ornament seed 2401
+section hall
+lead   9.....7.6...4..~|8.......----4.6.|7.....6.7...9..~|8...7.5.....----|9.....7.6...4..~|a.......8...----|7.....5.3...5...|4...........----
+bass   r...f...r...f...|r...f...r...t...|r...f...r...f...|r...f...r...t...|r...f...r...f...|r...f...r...t...|r...t...f...t...|r...f...r...----
+chords 26032634
+order main:8 hall:8
     """);
 }
 // @tune castle end
 
-// the section of each zone of the castle: 0 Garden, 1 Halls, 2 Bells, 3 Library, 4 Undercroft, 5 Roof, 6 Ramparts, 7 Crown
-fn audio_zone_section(zone: i64) {
-    if (zone == 3) { music_section("library", 1); }
-    else if (zone == 4) { music_section("cellar", 1); }
-    else if (zone == 2 || zone == 5) { music_section("heights", 1); }
-    else if (zone == 7) { music_section("crown", 1); }
-    else { music_section("main", 1); }
+// @tune library begin  mood=calm
+// A minor, a quill in a 3-3-2 lilt over a ticking clock, hardly a slide; shelf has the long lines.
+fn tune_library() {
+    music(r"""tune library tps 10 key A mode minor lead pulse 11 glide 50
+lead   7..b..9.7...----|a..9..a.c...----|b..a..9.8...----|8.......6...----|7..9..b.d......~|e.......c...----|a..c..a.9...7...|8..~7.......----
+bass   r...----f...----|r...----t...----|r...----f...----|r...----f...----|r...----f...----|r...----t...----|r...----f...----|r...f...r...----
+arp    --------4...----|--------4...----|--------4...----|--------4...----|--------4...----|--------4...----|--------4...----|4.......--------
+drums  5...4...4...4...|4...4...4...4...|5...4...4...4...|4...4...4...4...|5...4...4...4...|4...4...4...4...|5...4...4...4...|4...4...4.......
+chords 03460530
+vary bass every 16 for 16 mode ornament seed 3301
+section shelf
+lead   5.......--7.9...|8...........----|7.......--9.b...|a..~8.......----|c.....b.9...7...|b.......9...----|a..9..7.5...3...|4...........----
+chords 56045234
+order main:8 shelf:8
+    """);
+}
+// @tune library end
+
+// @tune cellar begin  mood=tense
+// E phrygian, a saw that slides slowly over a heartbeat; the theme climbs (bar 5) and sinks. drip: drops.
+fn tune_cellar() {
+    music(r"""tune cellar tps 11 key E mode phrygian lead saw 7 glide 240
+lead   0.....1.0...----|----4.....3.2..~|1.......--3.5..~|4...........----|0...2.4.....6..~|5.......3...----|6.....5.3...1..~|0.........------
+bass   r..r....r...f...|r..r....r.......|r..r....r...f...|r..r....r.......|r..r....r...f...|r..r....r.......|r.......f...t...|r..r....--------
+drums  1..1........4...|1..1....4.......|1..1........4...|1..1....4.......|1..1........4...|1..1....4.......|1..1........4...|1..1....2.......
+chords 00100160
+section drip
+lead   --------7.5.3...|4...........----|--------8.5.3...|4..~2.......----|7.......5.3.----|8.......7.5.----|6...5.3.1......~|0.........------
+chords 30103160
+order main:8 drip:8
+    """);
+}
+// @tune cellar end
+
+// @tune heights begin  mood=bright
+// Bells and Roof. G lydian, a whistle with long slides; the theme arrives here. wind: long tones.
+fn tune_heights() {
+    music(r"""tune heights tps 7 key G mode lydian lead square 5 glide 180
+lead   7...9.b.....d..~|e...........----|c...a.8.....a..~|b...........----|7...9.b.....d..~|e...d.b.....c..~|a.......8...----|9.....8.7...----
+bass   r...f...o...f...|r...f...r...t...|r...f...r...t...|r...f...r...f...|r...f...o...f...|r...f...r...t...|r...f...o...f...|r...f...r.------
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5...4.4.1...4...|5...4...1...4.2.|5...4.4.1...4...|5...4...1...4.2.|5...4.4.1...4...|5...4...1...4.2.|5...4.4.1...4...|5...4...1...2.2.
+chords 05140510
+section wind
+lead   b...........9..~|a.......8...----|9...........b..~|c.......a...----|d...........b..~|d.......8...----|9.....b.c...b...|8...........----
+bass   r.......f...t...|r.......o.......|r.......f.......|r.......o...f...|r.......f...t...|r.......f.......|r.......f.......|r.......f...r.--
+chords 51210454
+order main:8 wind:8
+    """);
+}
+// @tune heights end
+
+// @tune crown begin  mood=wistful
+// F minor: the title melody with its light out, ending on the fifth; hush is a falling lament.
+fn tune_crown() {
+    music(r"""tune crown tps 12 key F mode minor lead pulse 10 glide 200
+lead   0...2.4.....6..~|7.......6.4.----|5.....4.3...1...|2..~4.......----|0...2.4.....6..~|9.......7.6.----|8.....6.5...3..~|4...........----
+bass   r.......f.......|r...........r...|r.......f.......|r...........r...|r.......f.......|r...........r...|r.......f.......|r.......r...----
+arp    4.......--------|4.......--------|4.......--------|4.......--------|4.......--------|4.......--------|4.......--------|4.......--------
+drums  1...........1.1.|1.......2.......|1...........1.1.|1.......2.......|1...........1.1.|1.......2.......|1...........1.1.|1.....1.2.......
+chords 05620264
+section hush
+lead   7.......4...2...|6.......3...----|5.......2...0...|4..~1.......----|7.......4...7..~|9.......6...----|8.....7.5...3...|4...........----
+chords 06540234
+order main:8 hush:8
+    """);
+}
+// @tune crown end
+
+// @tune boss begin  mood=tense
+// D minor, the theme cut short over a stalking bass; fury (phrygian, 3-3-2) from the first wound on.
+fn tune_boss() {
+    music(r"""tune boss tps 6 key D mode minor lead saw 7 glide 80
+lead   0.2.4...6..~7...|9.....7.5...----|--3.5.7.....5..~|4.......1...----|0.2.4...6..~7...|b.....9.6...----|a...7.5.3...5..~|4.....1.4...----
+bass   r..r..r.f...r...|r..r..r.t...f...|r..r..r.f...r...|r..r..f.r...----|r..r..r.f...r...|r..r..r.t...f...|r..r..r.f...r...|r..r..f.r...----
+drums  1...4...2...4...|1...4...2...4.1.|1...4...2...4...|1...4...2...4.1.|1...4...2...4...|1...4...2...4.1.|1...4...2...4...|1...4.1.2...2.2.
+chords 05340234
+section fury tps 5 mode phrygian lead saw 7 glide 60
+lead   7..8..7.4..~7...|8..9..8.5...----|b......~9...7...|8.....6.3...----|7..8..7.4..~7...|9..a..9.5...----|c......~a...8...|b...8.6.4...----
+bass   r.r.o.r.r.r.f.t.|r.r.o.r.r.f.t.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.f.t.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.f.t.r.|r.r.o.r.r.r.f.t.|r.r.o.r.f.t.r.--
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.2.4.5.1.2.4.|5.4.2.4.5.1.2.6.|5.4.2.4.5.1.2.4.|5.1.2.4.5.4.2.6.|5.4.2.4.5.1.2.4.|5.4.2.4.5.1.2.6.|5.4.2.4.5.1.2.4.|5.1.2.4.5.2.6.22
+chords 01060514
+    """);
+}
+// @tune boss end
+
+// @tune romi_dawn begin  mood=bright
+// The ending: the title melody with a full band; lit climbs to the high E and comes home.
+fn tune_romi_dawn() {
+    music(r"""tune romi_dawn tps 10 key F mode lydian lead triangle 7 glide 180
+lead   0...2.4.....6..~|7.......6.4.----|5.....4.3...1...|2..~4.......----|0...2.4.....6..~|9.......7.6.----|8.....6.5...3..~|4.....2.0...----
+bass   r...f...o...f...|r...f...r...t...|r...f...o...f...|r...f...r...t...|r...f...o...f...|r...f...r...t...|r...f...o...f...|r...f...r...----
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2...4.4.|1...4...2...4...|1...4...2...2.2.
+chords 05140210
+section lit lead pulse 12
+lead   5...7.9.....b..~|a.......8.5.----|b.......9.8.6..~|7.......4...----|5...7.9.....b..~|c.......a.8.----|d.......b...8..~|7.........------
+chords 51405140
+order main:8 lit:8
+    """);
+}
+// @tune romi_dawn end
+// ---- which tune plays ----
+// g_mus: 0 title, 1 castle, 2 library, 3 cellar, 4 heights, 5 crown, 6 boss, 7 boss (fury), 8 ending, -1 none yet. The sequencer steps once a tick,
+// so the cart counts the bars itself: in the hub a tune starts only on a bar line, and goes on through a fall or a walk home.
+const MUS_ZONE: i64[8] = [1, 1, 4, 2, 3, 4, 1, 5];      // by zone
+const MUS_BAR: i64[9] = [0, 128, 160, 176, 112, 192, 96, 80, 0];      // ticks in a bar: 16 * tps
+const MUS_KEY: i64[9] = [5, 14, 21, 16, 7, 17, 14, 14, 5];      // the root, + 12 when minor
+const MUS_BASS: i64[9] = [12, 12, 15, 15, 12, 14, 15, 15, 12];      // the bass lane: evens the loudness
+global g_mus: i64 = -1;
+global g_mus_k: i64 = 0;         // ticks since the bar line
+
+// every tick: the sting's next note; on a bar line of the hub, the tune the room asks for
+fn audio_tick() {
+    if (g_seq_i >= 0) { tick_jingle(); }
+    if (g_mus < 1 || g_mus > 7) { return; }
+    g_mus_k += 1;
+    if (g_mus_k < MUS_BAR[g_mus]) { return; }
+    g_mus_k = 0;
+    let w: i64 = audio_want();
+    if (w != g_mus) { audio_play(w); }
+    audio_arp();
 }
 
-// the tune of the current mode: the title, the intro and the ending scenes share the title tune, the hub has the castle
+// an awake boss's tune (fury from the first wound on), or else the zone's
+fn audio_want() -> i64 {
+    let mut b: i64 = -1;
+    if (g_hub_room == 15) { if (g_cw_on && g_cw_st != 5) { b = 3 - g_cw_hp; } }
+    else if (g_hub_room == 16) { if (g_hd_st == 1 || g_hd_st == 2) { b = g_hd_cracks; } }
+    else if (g_hub_room == 21) {
+        if (g_gl_st == GS_DEAD) { return g_mus; }
+        if (g_gl_st != GS_IDLE && g_gl_st != GS_DONE) { b = g_gl_lamps & 7; }
+    }
+    if (b >= 0) { return b > 0 ? 7 : 6; }
+    return MUS_ZONE[g_hub_zone];
+}
+
+// a softer arpeggio in the lantern rooms
+fn audio_arp() {
+    music_lane(2, hub_has_lantern(g_hub_room) ? 8 : 12);
+}
+
+fn audio_play(w: i64) {
+    let from: i64 = g_mus;
+    g_mus = w;
+    if (w == 1) { tune_castle(); }
+    else if (w == 2) { tune_library(); }
+    else if (w == 3) { tune_cellar(); }
+    else if (w == 4) { tune_heights(); }
+    else if (w == 5) { tune_crown(); }
+    else if (w == 8) { tune_romi_dawn(); }
+    else if (w == 0) { tune_romi_title(); }
+    else {
+        if (from + w != 13) { tune_boss(); }
+        if (w == 7) { music_section("fury", 1); }
+        music_lane(3, 12);
+    }
+    music_lane(1, MUS_BASS[w]);
+    if (w == 8) { music_lane(2, 12); }
+}
+
+// the Gloam's last breath: only the bass and the arpeggio go on
+fn audio_hush() {
+    music_lane(0, 0);
+    music_lane(3, 0);
+}
+
+// on the dark frame of a new mode; a tune that already plays goes on
 fn audio_start_mode_tune() {
     if (g_mode == M_HUB) {
-        tune_castle();
-        g_hub_tune = true;
-        hub_music_room();
-    } else {
-        tune_romi_title();
+        if (g_mus >= 1 && g_mus <= 7) { return; }
+        g_mus_k = 0;
+        audio_play(audio_want());
+        audio_arp();
+        return;
     }
+    let w: i64 = g_mode == M_SCENE && g_scene == SCENE_END ? 8 : 0;
+    if (w != g_mus) { audio_play(w); }
+}
+
+// @on_reload: the edited text goes on at the same place
+fn audio_reload() {
+    let w: i64 = g_mus;
+    if (w == 6 || w == 7) { tune_boss(); } else { audio_play(w < 0 ? 0 : w); }
 }
 // --- end import: audio.ember ---
 // the title, wing select, options and the intro
@@ -5319,6 +5481,7 @@ fn hub_cw_bolt(bx: i64, by: i64) -> bool {
         g_cw_st = g_cw_hp == 0 ? 5 : 4;
         g_cw_t = 0;
         sfx_hit();
+        if (g_cw_hp == 0) { play_jingle(STING_WIN); }
         return true;
     }
     sfx_clink();
@@ -5854,7 +6017,7 @@ fn hd_stun() {
     g_hd_dh = 0;
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
     for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
     hub_msg(35);
 }
 
@@ -5898,7 +6061,7 @@ fn hd_win() {
     sv_commit();
     for (let mut i: i64 = 0; i < 6; i += 1) { if (g_hub_ek[i] == EK_MOTH) { g_hub_ek[i] = EK_NONE; } }
     g_hd_rr[0] = 0; g_hd_rr[1] = 0;
-    play_jingle(0);
+    play_jingle(STING_WIN);
     hub_note_open(30);
 }
 
@@ -6869,7 +7032,7 @@ fn gl_light(i: i64) {
     g_gl_hits = 0;
     for (let mut k: i64 = 0; k < 8; k += 1) { g_gd_on[k] = 0; }
     g_gl_live = 0;
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
 }
 
 fn gl_fall() {
@@ -6908,13 +7071,15 @@ fn gl_stun_done() {
     g_gl_cur = -1;
     g_gl_hits = 0;
     sv_set_field(SAV_WING_E, 0, 7, g_gl_lamps);
-    play_jingle(0);
     g_gl_t = 0;
     if ((g_gl_lamps & 7) == 7) {
         sv_set_field(SAV_PROGRESS, 9, 1, 1);
         g_gl_st = GS_DEAD;
         g_hub_inv = 400;
+        audio_hush();
+        play_jingle(STING_WIN);
     } else {
+        play_jingle(STING_FIND);
         g_gl_st = GS_WAKE;
     }
     sv_commit();
@@ -8216,7 +8381,7 @@ fn hub_interact_up() {
             g_hub_hp = hub_maxhp();
             sv_commit();
             g_hub_lit = true;
-            play_jingle(0);
+            play_jingle(STING_LANTERN);
             hub_msg(2);
             return;
         }
@@ -8256,7 +8421,7 @@ fn hub_shrine(a: i64) {
     g_hub_scroll_save = true;
     g_hub_scroll = a + 1;
     g_hub_state = HS_SCROLL;
-    play_jingle(0);
+    play_jingle(STING_GIFT);
 }
 
 // touching a starmote, a dew heart or the map scroll takes it; each is saved on the spot
@@ -8301,7 +8466,7 @@ fn hub_pickup(i: i64, k: i64, p: i64) {
             hub_msg(5);
         }
         sv_commit();
-        play_jingle(0);
+        play_jingle(STING_FIND);
     }
 }
 
@@ -8736,8 +8901,6 @@ fn hub_floor_feet(tx: i64) -> i64 {
     return 120;
 }
 
-global g_hub_tune: bool = false;    // the castle tune is playing (music calls wait for it)
-
 fn hub_has_lantern(r: i64) -> bool {
     for (let mut i: i64 = 0; i < 5; i += 1) {
         if (HUB_LANT_ROOM[i] == r) { return true; }
@@ -8745,26 +8908,13 @@ fn hub_has_lantern(r: i64) -> bool {
     return false;
 }
 
-// the zone's music section, and a softer arpeggio in the lantern rooms
-fn hub_music_room() {
-    audio_zone_section(g_hub_zone);
-    if (hub_has_lantern(g_hub_room)) { music_lane(2, 8); } else { music_lane(2, 15); }
-}
-
-fn hub_set_zone(r: i64) {
-    let z: i64 = HUB_ZONE[r];
-    let changed: bool = z != g_hub_zone;
-    g_hub_zone = z;
-    if (changed && g_hub_tune) { hub_music_room(); }
-}
-
-// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point, the name card and the zone's music section
+// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point and the name card
 fn hub_room_ready(r: i64) {
     g_hub_room = r;
     hub_sync();
     hub_spawn_entities(r);
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
-    hub_set_zone(r);
+    g_hub_zone = HUB_ZONE[r];
     g_hub_name_t = NAME_T;
     g_hub_safe_x = hub_safe_pull(hub_px(), hub_py());
     g_hub_safe_y = hub_py();
@@ -8773,9 +8923,6 @@ fn hub_room_ready(r: i64) {
     g_hub_buf = 0;
     g_hub_lit = false;
     if (r >= 11) { hub_wing_enter(r); }
-    if (g_hub_tune) {
-        if (hub_has_lantern(r)) { music_lane(2, 8); } else { music_lane(2, 15); }
-    }
 }
 
 // called on the dark frame by mode_apply: Romi wakes with full hearts at the lantern (or at the start)
@@ -8796,7 +8943,6 @@ fn hub_enter() {
     g_hub_dashed = 0;
     g_hub_pips = HOVER_T;
     g_hub_zone = -1;
-    g_seq_i = -1;
     g_hub_pend = -1;
     g_hub_scroll = 0;
     g_hub_chk = true;
@@ -8949,7 +9095,6 @@ fn hub_play_tick() {
     hub_prune_step();
     hub_interact_tick();
     hub_edge_tick();
-    tick_jingle();
     if (g_hub_dead) {
         g_hub_dead = false;
         hub_die();
@@ -9463,7 +9608,7 @@ fn hub_door_open(i: i64) {
     g_hub_keyh = false;
     if (g_hub_wait >= 0) { g_hub_ek[g_hub_wait] = EK_HEART; g_hub_wait = -1; }
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_FIND);
     hub_msg(9);
 }
 
@@ -9480,7 +9625,7 @@ fn hub_end_check() {
     if ((p & all) != all || ((p >> 21) & 1) == 1) { return; }
     g_sv[SAV_PROGRESS] = p | (1 << 21);
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_GIFT);
     hub_note_open(SCR_GIFTS);
 }
 
@@ -9613,7 +9758,7 @@ fn hub_go_home() {
     sv_set_field(SAV_POS, 0, 7, 0);
     sv_set_field(SAV_PROGRESS, 15, 1, 1);
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_LANTERN);
     mode_enter(M_HUB, 1);
 }
 
@@ -9801,8 +9946,8 @@ fn pol_best_line() {
 // ROMI'S CASTLE - the mode dispatch, the curtain fade, the boot and the one tick (plan 9.4).
 //
 // mode_enter(m, arg) is the only way to change mode: it disarms the inputs, closes the curtain over 12 ticks, and on
-// the dark frame sets the new mode up (sprite bank, state, and music: music_stop() clears every dynamic music setting, then
-// the mode's tune starts); the curtain then opens over 12 more ticks. The hub does not tick while the curtain is down.
+// the dark frame sets the new mode up (sprite bank, state, and music: a tune with another name clears every dynamic music
+// setting; the hub's goes on through a fall or a walk home); the curtain then opens over 12 more ticks. The hub does not tick while the curtain is down.
 // The top-level tick only dispatches: every branch body is one call (a wing's body inlined in the tick would be charged
 // its whole size every tick, plan 9.4).
 
@@ -9814,14 +9959,12 @@ fn mode_enter(m: i64, arg: i64) {
     g_fade_t = 1;
 }
 
-// runs on the dark frame: the new mode's bank, its state and its music (music_stop() clears every dynamic music setting)
+// runs on the dark frame: the new mode's bank, its state and its music
 fn mode_apply() {
     g_mode = g_next_mode;
     g_scene_t = 0;
     g_intro_skip = false;
     g_msg_t = 0;
-    music_stop();
-    g_hub_tune = false;
     if (g_mode == M_HUB) {
         hub_art();
         hub_enter();
@@ -9883,12 +10026,13 @@ fn reloaded() {
     romi_art();
     if (g_mode == M_HUB) { let z: i64 = g_hub_artz; hub_art(); hub_art2(); if (z >= 0) { hub_zone_art(z); } } else { title_art(); }
     music_volume(sv_volume());
-    audio_start_mode_tune();
+    audio_reload();
 }
 
 @on_tick
 fn tick() {
     g_t += 1;
+    audio_tick();
     in_begin();
     if (g_lb_open) {
         let open_now: bool = lb_ui_tick();

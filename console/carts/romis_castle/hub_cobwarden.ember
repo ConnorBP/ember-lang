@@ -161,6 +161,7 @@ fn hub_cw_bolt(bx: i64, by: i64) -> bool {
         g_cw_st = g_cw_hp == 0 ? 5 : 4;
         g_cw_t = 0;
         sfx_hit();
+        if (g_cw_hp == 0) { play_jingle(STING_WIN); }
         return true;
     }
     sfx_clink();
