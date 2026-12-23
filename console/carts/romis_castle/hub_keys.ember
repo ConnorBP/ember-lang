@@ -203,19 +203,3 @@ fn hub_draw_goal() {
     if (k == 1) { hub_text_at("KEY: OPENS THE BANNER HALL DOOR", 114, AMBER); }
     else { hub_draw_counts(10, 114, FOG); }
 }
-
-fn hub_draw_next(g: i64) {
-    if (g == 0) { hub_text_at("NEXT: FLUTTER, ABOVE THE GREAT HALL", 105, GLOW); }
-    else if (g == 1) { hub_text_at("NEXT: GLIDE IN THE LIBRARY (WEST)", 105, GLOW); }
-    else if (g == 2) { hub_text_at("NEXT: DASH. SPARKLE THE FOYER CHALK", 105, GLOW); }
-    else if (g == 3) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
-    else if (g == 4) { hub_draw_next4(); }
-    else { hub_text_at("THE CASTLE IS LIT. FIND EVERY STAR", 105, GLOW); }
-}
-
-// all four gifts: the Castle Crest from the Belfry, then the Crown Gate, then the lamps
-fn hub_draw_next4() {
-    if (!gl_crest()) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
-    else if (g_hub_room == 21) { hub_text_at("NEXT: LIGHT A LAMP, STRIKE IT", 105, GLOW); }
-    else { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
-}

@@ -276,6 +276,7 @@ fn hub_draw_menu() {
     ui_menu_row("RESUME", 58, g_hub_menu == 0);
     ui_menu_row("MAP", 67, g_hub_menu == 1);
     ui_menu_row("QUIT TO TITLE", 76, g_hub_menu == 2);
+    pol_minimap();
     hub_draw_goal();
 }
 
