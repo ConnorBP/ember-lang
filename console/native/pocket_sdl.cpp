@@ -756,7 +756,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
         for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
         ember::display::ShaderGl::VoxFrame vf;
-        vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.tops = ec_vox_tops(); vf.display = ec_vox_info(7);
+        vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
         vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
         for (int k = 0; k < 3; ++k) vf.dims[k] = ec_vox_info(1 + k);
         vf.dims[3] = ec_vox_info(4);

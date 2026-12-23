@@ -258,12 +258,11 @@ void ShaderGl::upload_array(int id, const uint8_t* data, int len) {
   }
 }
 
-// The map of heights of one copy (and its tops): every texel 0, 0, 255, 0 (outside the world: no block, nothing hangs), until its rows arrive.
+// The map of heights of one copy: every texel 0, 0, 255, 0 (outside the world: no block, nothing hangs), until its rows arrive.
 void ShaderGl::make_map(int copy) {
   static const std::vector<uint8_t> blank = [] { std::vector<uint8_t> v(size_t(kMapW) * kMapH * 4, 0); for (size_t i = 2; i < v.size(); i += 4) v[i] = 255; return v; }();
-  static const std::vector<uint8_t> zero(size_t(kMapW) * kMapH, 0);
-  for (int k = 0; k < 2; ++k) {
-    unsigned& t = k == 0 ? map_tex_[copy] : top_tex_[copy];
+  for (int k = 0; k < 1; ++k) {
+    unsigned& t = map_tex_[copy];
     if (t) g_.DeleteTextures(1, &t);
     t = 0;
     g_.ActiveTexture(TEXTURE0 + 10);
@@ -273,8 +272,7 @@ void ShaderGl::make_map(int copy) {
     g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE);
     g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
-    if (k == 0) g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, blank.data());
-    else g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kMapW, kMapH, 0, kRedInteger, UNSIGNED_BYTE, zero.data());
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, blank.data());
   }
 }
 
@@ -306,16 +304,8 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
         g_.ActiveTexture(TEXTURE0 + 10);
         g_.BindTexture(TEXTURE_2D, map_tex_[o.copy]);
         g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRGBAInteger, UNSIGNED_BYTE, src);
-        const uint8_t* tsrc = f.tops ? f.tops + size_t(o.row) * kMapW : nullptr;
-        if (!tsrc) {
-          top_rows_.resize(size_t(o.rows) * kMapW);
-          for (size_t i = 0; i < top_rows_.size(); ++i) top_rows_[i] = src[i * 4];
-          tsrc = top_rows_.data();
-        }
-        g_.BindTexture(TEXTURE_2D, top_tex_[o.copy]);
-        g_.TexSubImage2D(TEXTURE_2D, 0, 0, o.row, kMapW, o.rows, kRedInteger, UNSIGNED_BYTE, tsrc);
-        vox_calls_ += 2;
-        vox_bytes_ += (long long)o.rows * kMapW * 5;
+        ++vox_calls_;
+        vox_bytes_ += (long long)o.rows * kMapW * 4;
       }
     } else if (o.kind == 1 && f.cells && vox_tex_[o.copy] && o.row >= 0 && o.row + o.rows <= vox_rows_[o.copy]) {
       bind(10, vox_tex_[o.copy]);
@@ -346,16 +336,14 @@ void ShaderGl::vox_frame(const VoxFrame& f) {
     g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kRow, 1, 0, kRedInteger, UNSIGNED_BYTE, zero);
   }
   if (!blank_map_) {   // what a shader sees of the map while no copy is complete
-    for (int k = 0; k < 2; ++k) {
-      unsigned& t = k == 0 ? blank_map_ : blank_top_;
+    for (int k = 0; k < 1; ++k) {
+      unsigned& t = blank_map_;
       g_.ActiveTexture(TEXTURE0 + 10);
       g_.GenTextures(1, &t);
       g_.BindTexture(TEXTURE_2D, t);
       set_params();
       static const std::vector<uint8_t> bm = [] { std::vector<uint8_t> v(size_t(kMapW) * kMapH * 4, 0); for (size_t i = 2; i < v.size(); i += 4) v[i] = 255; return v; }();
-      static const std::vector<uint8_t> bz(size_t(kMapW) * kMapH, 0);
-      if (k == 0) g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, bm.data());
-      else g_.TexImage2D(TEXTURE_2D, 0, (GLint)kR8UI, kMapW, kMapH, 0, kRedInteger, UNSIGNED_BYTE, bz.data());
+      g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRGBA8UI, kMapW, kMapH, 0, kRGBAInteger, UNSIGNED_BYTE, bm.data());
     }
   }
   vox_display_ = (f.display >= 0 && f.display <= 2 && vox_tex_[f.display] && map_tex_[f.display]) ? f.display : -1;
@@ -386,9 +374,9 @@ bool ShaderGl::read_vox_copy(int copy, std::vector<uint8_t>& out) {
   return true;
 }
 
-bool ShaderGl::read_vox_map(int copy, bool tops, std::vector<uint8_t>& out) {
+bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
   out.clear();
-  const unsigned tex = copy >= 0 && copy <= 2 ? (tops ? top_tex_[copy] : map_tex_[copy]) : 0;
+  const unsigned tex = copy >= 0 && copy <= 2 ? map_tex_[copy] : 0;
   if (!ready_ || !tex) return false;
   unsigned fbo = 0;
   g_.GenFramebuffers(1, &fbo);
@@ -401,8 +389,8 @@ bool ShaderGl::read_vox_map(int copy, bool tops, std::vector<uint8_t>& out) {
   g_.BindFramebuffer(FRAMEBUFFER, 0);
   g_.DeleteFramebuffers(1, &fbo);
   if (!ok) return false;
-  if (tops) { out.resize(size_t(kMapW) * kMapH); for (size_t i = 0; i < out.size(); ++i) out[i] = uint8_t(px[i * 4]); }
-  else { out.resize(px.size()); for (size_t i = 0; i < px.size(); ++i) out[i] = uint8_t(px[i]); }
+  out.resize(px.size());
+  for (size_t i = 0; i < px.size(); ++i) out[i] = uint8_t(px[i]);
   return true;
 }
 
@@ -423,8 +411,7 @@ void ShaderGl::free_all() {
   arrays_.clear();
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
-  for (unsigned& t : top_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
-  for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_, &blank_top_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
+  for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   for (int& r : vox_rows_) r = 0;
   look_ver_ = -1; vox_display_ = -1;
   for (Target& t : e_) del_t(t);
@@ -466,7 +453,6 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
-  p.u_vt = U("u_vt");
   p.u_vlook = U("u_vlook");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
@@ -520,7 +506,6 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     bind(9, look_tex_);
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
-    if (pr.u_vt >= 0) { bind(7, vox_display_ >= 0 ? top_tex_[vox_display_] : blank_top_); g_.Uniform1i(pr.u_vt, 7); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
     if (c.vcam)
       for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
