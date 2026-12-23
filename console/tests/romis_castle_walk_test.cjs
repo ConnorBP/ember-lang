@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // romis_castle_walk_test.cjs <REPO> [module.js]   (the lean gate of the whole game; ROMI_WALK=e2e|random|save|all, default all)
-//   e2e     the game played with real button masks from the title (NEW GAME) to the ending: the Foyer lantern, Flutter, the Library, Glide, the chalk and the cellar
+//   e2e     the game played with real button masks in ONE session from the title (NEW GAME, an empty save, three hearts) to the ending, shrine home kneels after Glide and Dash, Bellmaw with the bot: the Foyer lantern, Flutter, the Library, Glide, the chalk and the cellar
 //           door, Dash in the Cobweb Hall, the Hush veil home, Dash again through Bell Crown's veil, Hover on the Gutter Walk, the Banner Hall up to the Crown Gate, and the
 //           Throne. The route bot (hub_route.cjs, over all 22 rooms) walks and jumps; this file does the casts, the kneels, the doors and the two dashes. The same masks are
 //           then replayed on the plain bundle at the real limits: every tick must stay under 28,000 units except the hub entry (the wasm2js 8 ms cutoff).
@@ -21,10 +21,13 @@ const CB = require(path.join(BOTS, 'cobwarden_bot.cjs'));      // the Undercroft
 const TL = require(path.join(BOTS, 'throne_lib.cjs'));      // the Crown's harness: lib.cjs plus the Gloam's private ops
 const FB = require(path.join(BOTS, 'throne_bot.cjs'));
 const { L, R, U, D, A, B } = lib;
+const START = 64;
+const BB = require(path.join(BOTS, 'bellmaw_bot.cjs'));
 const WANT = process.env.ROMI_WALK || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
 const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
-const INSTR = TL.instrument(bundle);
+const INSTR = TL.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(g_hd_st); tracen(g_hd_cracks); tracen(g_hd_hits); tracen(g_hd_sp[0]); tracen(g_hd_sp[1]); tracen(g_hd_sp[2]); tracen(g_hd_stun); tracen(hd_bell_x());\n    } else {\n        rc_inner();');      // op 40: Bellmaw's state, for the fight bot
+if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 const rooms_src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');
 const EXITS = rooms_src.match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
 const BUDGET = 28000;
@@ -35,6 +38,7 @@ const NAMES = RT.ALL_ROOMS;
 (async () => {
   const M = await require(MODULE)();
   const S = new lib.Sess(M);
+  const bellState = () => { S.setSlot(54, 40); S.rawOp = true; const n = S.tick(0); S.rawOp = false; S.setSlot(54, 0); return { st: n[0], cr: n[1], hit: n[2], sp: [n[3], n[4], n[5]], stun: n[6], bx: n[7] }; };
   const cart = HM.loadCart(REPO);
   const world = new RT.World(cart, EXITS, { all: true });
   const node = (room, feet, x0, x1) => (n) => n.room === room && n.feet === feet && n.x1 >= x0 && n.x0 <= x1;
@@ -46,7 +50,7 @@ const NAMES = RT.ALL_ROOMS;
     const slotsOf = () => S.slots();
     // a part of the game: a fresh session on `saves`, the title, A (NEW GAME or CONTINUE), the intro or the wake-up, then the route bot and the scripted steps
     const newPart = (saves) => {
-      S.start(INSTR, { seed: 1, saves }); S.idle(0);
+      S.start(INSTR, { seed: 1, saves: saves || [] }); S.idle(0);
       const Rn = new RT.Runner(S, world);
       Rn.lag = 0; Rn.lagQ = [];
       Rn.log = process.env.ROMI_V ? (m) => console.log('   ' + m) : null;
@@ -55,7 +59,9 @@ const NAMES = RT.ALL_ROOMS;
       Rn.skip = [];      // the ticks of a curtain (the hub entry builds a whole room in one tick: the budget does not count it)
       Rn.step = (m) => { const r = raw(m); Rn.skip.push(r.fade > 0 || r.mode !== 1); return r; };
       for (let i = 0; i < 4; i++) Rn.step(0);
-      Rn.step(A); for (let i = 0; i < 70; i++) Rn.step(0);
+      Rn.step(A);
+      if (!saves) { for (let i = 0; i < 60; i++) Rn.step(0); Rn.step(START); }      // NEW GAME: the intro story, skipped with START
+      for (let i = 0; i < 70; i++) Rn.step(0);
       return Rn;
     };
     const tools = (Rn) => {
@@ -76,9 +82,11 @@ const NAMES = RT.ALL_ROOMS;
       return T;
     };
 
-    // ---- part 1: NEW GAME to the Glide shrine (the route bot's own four segments) ----
-    const save1 = lib.validBlock({ 1: 1 << 10 });
-    let Rn = newPart(save1), T = tools(Rn), ok = true;
+    // ---- one session, NEW GAME to the ending: no hand-edited save, the hearts of a real player (three: no dew heart is hunted), deaths and all ----
+    // (the old parts 2 and 3 started from edited saves because the way home from the Reading Nook was too long: the shrine's home kneel is that way now)
+    let Rn = newPart(null), T = tools(Rn), ok = true;
+    check(Rn.s.mode === 1 && (S.slot(1) >> 10 & 1) === 1 && Rn.s.maxhp === 3 && Rn.s.hp === 3, 'e2e: NEW GAME on an empty save, the intro and the wake-up: three hearts (' + Rn.s.hp + '/' + Rn.s.maxhp + ')');
+    const lights = () => (Rn.s.mode === 1 ? Rn.s.hp : 0);
     ok = T.go(node(3, 120, 36, 50), 90) && T.lanternAt(42);
     T.stage('the Foyer lantern', ok);
     ok = ok && T.go(node(7, 72, 128, 138), 160);
@@ -89,17 +97,16 @@ const NAMES = RT.ALL_ROOMS;
     ok = ok && T.go(node(10, 40, 76, 92), 200);
     if (ok) T.kneel(85);
     ok = T.stage('Glide at the Reading Nook shrine', ok && (T.ab() & 2) === 2);
-    runs.push({ saves: save1, masks: Rn.masks.slice(), skip: Rn.skip.slice() });
-    const part1 = Rn.masks.length;
-    const glideSlots = S.slots();
-
-    // ---- part 2: the walk home from the Reading Nook is the route bot's weakest leg (11,000 ticks and four hearts back through the Great Hall's snails), so the game goes on from the Foyer:
-    // the save of part 1 with the last lantern set to the Foyer's, as if Romi had walked back and lit it ----
-    const save2 = lib.validBlock({ 1: glideSlots[1], 2: (glideSlots[2] & ~7) | 0, 3: glideSlots[3], 4: glideSlots[4], 5: glideSlots[5] });
-    if (ok) {
-      Rn = newPart(save2); T = tools(Rn);
-      ok = T.stage('CONTINUE wakes in the Foyer with Flutter and Glide', Rn.s.room === 3 && (T.ab() & 3) === 3);
-    }
+    // the way home: kneel at the shrine again (UP is let go first, so the lesson's own press does not count)
+    const goHome = (name, nxt) => {
+      Rn.step(0); Rn.idle(10);
+      const t0 = Rn.masks.length;
+      for (let i = 0; i < 60 && Rn.s.room !== 3; i++) Rn.step(U);
+      let k = 0; while (Rn.s.room !== 3 && k++ < 100) Rn.step(0);
+      Rn.idle(10);
+      return T.stage(name + ': the shrine leads home to the Foyer in ' + (Rn.masks.length - t0) + ' ticks (hearts ' + Rn.s.hp + ')', Rn.s.room === 3 && Rn.masks.length - t0 < 1200 && Rn.s.hp === Rn.s.maxhp);
+    };
+    ok = ok && goHome('Glide');
     const slot = (i) => S.slot(i);
     // the chalk: two sparkles from the east, then the arch behind it is the cellar door
     ok = ok && T.go(node(3, 120, 40, 60), 60);
@@ -114,38 +121,13 @@ const NAMES = RT.ALL_ROOMS;
     // the cellar: west, down the Cistern's floor gap, west to the Cobweb Hall and its Dash shrine
     Rn.noHunt = true;      // the Undercroft is walked, not hunted: the bot's hunt of the Wine Cellar's Rattlepot walks it into the floor gap
     ok = ok && T.go(node(15, 120, 120, 154), 120);
-    if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls to three sparkles on its back lantern (' + fr.ticks + ' ticks, ' + fr.casts + ' casts, hearts ' + fr.hp + (fr.why ? ', ' + fr.why : '') + ')', fr.ok); Rn.idle(60); }
+    if (ok) { const fr = CB.fightCobwarden(Rn); ok = T.stage('the Cobwarden falls (' + fr.kinds.join(', ') + '; ' + fr.ticks + ' ticks, ' + fr.casts + ' casts, hearts ' + fr.hp + ', lost ' + fr.hurts + (fr.why ? ', ' + fr.why : '') + ')', fr.ok); Rn.idle(60); }
     ok = ok && T.go(node(15, 120, 60, 90), 120);
     if (ok) T.kneel(77);
     ok = T.stage('Dash at the Cobweb Hall shrine', ok && (T.ab() & 4) === 4);
-    // home through the Hush veil in the Root Tunnel: walk in, hop, dash east and on through the doorway
-    ok = ok && T.go(node(14, 120, 0, 40), 60);
-    if (ok) {
-      // the Root Tunnel's roof is 32 px up: two tap hops over the thorn roots (the route bot's flutter leaps hit the roof and drop in the roots), then the dash
-      const hopAt = (tx) => { Rn.settle(30); Rn.step(R); Rn.step(B); Rn.idle(26); for (let i = 0; i < 200 && Rn.px() < tx; i++) Rn.step(R); Rn.step(R | A); for (let i = 0; i < 40 && !(i > 3 && Rn.s.ground); i++) Rn.step(R); };
-      Rn.walkTo(6); Rn.step(R); Rn.step(B); Rn.idle(26);      // the first Dustling on the way
-      hopAt(74); hopAt(106);
-      Rn.settle(60); Rn.walkTo(125);
-      Rn.step(R | A); Rn.step(R | B); T.walkUntil(R, () => T.room() !== 14, 60);
-    }
-    ok = T.stage('the Root Tunnel veil is crossed with a dash (to the Cellar Stair)', ok && T.room() === 12 && Rn.s.hp > 0);
-    // the Cellar Stair's lantern (hearts back), then up the plank stair to the Wine Cellar, back out the Foyer's door, up to the Bell Crown veil
-    ok = ok && T.go(node(12, 120, 100, 122), 60) && T.lanternAt(114);
-    ok = T.stage('the Cellar Stair lantern is lit', ok && Rn.s.lit === 1);
-    ok = ok && T.go(node(11, 120, 100, 135), 120);
-    ok = T.stage('the Cellar Stair climbs back up to the Wine Cellar', ok);
-    if (ok) { Rn.settle(60); Rn.walkTo(133); Rn.step(U); Rn.idle(30); }
-    ok = T.stage('the Wine Cellar arch leads back to the Foyer', ok && T.room() === 3);
-    runs.push({ saves: save2, masks: Rn.masks.slice(), skip: Rn.skip.slice() });
-    const part2 = Rn.masks.length;
-    // ---- part 3: the Bell Crown veil, the Roof, Hover, the Crown and the Throne: from the save part 2 left, woken at the Foyer lantern ----
-    const s2 = S.slots();
-    // JOINER: Bellmaw (the Roof's builder) gives the Castle Crest, SAV_PROGRESS bit 4, and F1's gate needs it; until Bellmaw is in this build's route the crest is put into the save here
-    const save3 = lib.validBlock({ 1: s2[1] | 16, 2: (s2[2] & ~63) | (2 << 3), 3: s2[3], 4: s2[4], 5: s2[5] });      // five hearts, as in the user's save: the Paper Kites over Bell Crown's ledge are foes the route bot does not hunt
-    if (ok) {
-      Rn = newPart(save3); T = tools(Rn);
-      ok = T.stage('CONTINUE wakes in the Foyer with three gifts', Rn.s.room === 3 && (T.ab() & 7) === 7);
-    }
+    ok = ok && goHome('Dash');
+    Rn.noHunt = false;
+    // ---- the Bell Crown veil, the Roof, Hover, Bellmaw, the Crown and the Throne ----
     ok = ok && T.go(node(7, 32, 100, 112), 300);
     ok = T.stage('the way up to the Bell Crown veil', ok);
     if (ok) {
@@ -170,9 +152,24 @@ const NAMES = RT.ALL_ROOMS;
       ok = T.stage('Hover holds Romi up for a while (' + held + ' ticks)', held >= 30);
       Rn.step(0); Rn.settle(120);
     }
-    // back down the roof, west through the veil again (a dash west), then the Banner Hall and up to the Crown Gate
-    ok = ok && T.go(node(16, 120, 100, 150), 200);
-    if (ok) {      // fall through the Belfry's plank gap into the alcove
+    // Bellmaw: back east over the spire, the fight with three hearts; a fall wakes at the Spire Stair lantern and the cracks stay
+    let tries = 0, won = false, bm = null;
+    while (ok && !won && tries < 6) {
+      tries++;
+      ok = T.go(node(16, 120, 100, 150), 200);
+      if (!ok) break;
+      bm = BB.fightBellmaw(Rn, bellState, { cycles: 40 });
+      won = bm.won;
+      console.log('   bellmaw try ' + tries + (bm.won ? ' won' : bm.died ? ' fell, cracks kept ' + (slot(25) & 3) : ' stuck') + ' in ' + bm.ticks + ' ticks, hearts ' + bm.hp);
+      if (!bm.won && !bm.died) break;
+      if (bm.died) Rn.idle(60);
+      T.walkUntil(0, () => Rn.s.mode === 1 && Rn.s.hstate === 0 && Rn.s.pend < 0, 200);
+    }
+    ok = T.stage('Bellmaw falls to a Romi with three hearts in ' + tries + ' tries', ok && won && tries <= 3);
+    ok = ok && T.stage('the Castle Crest is saved', ((slot(1) >> 4) & 1) === 1);
+    { let k = 0; while (Rn.s.hstate !== 0 && k++ < 200) Rn.step(k % 20 === 15 ? A : 0); }
+    // down from the Belfry through the plank gap into the alcove, west through the veil again (a dash west), the Foyer, the Banner Hall and up to the Crown Gate
+    if (ok) {      // the Belfry's plank gap
       Rn.settle(60); Rn.walkTo(141); Rn.step(D | A); Rn.step(D);      // DOWN+A drops through the planks of the floor gap
       for (let i = 0; i < 120 && !(T.room() === 7 && Rn.s.ground); i++) Rn.step(0);
     }
@@ -187,6 +184,7 @@ const NAMES = RT.ALL_ROOMS;
     Rn.noHunt = true;      // two hearts or fewer: no hunting on the way to the Foyer lantern
     ok = ok && T.go(node(3, 120, 36, 50), 200) && T.lanternAt(42);
     Rn.noHunt = false;      // the long way home from the roof costs hearts: the Foyer lantern fills them before the Banner Hall
+    ok = T.stage('the Foyer lantern again (hearts ' + Rn.s.hp + '/' + Rn.s.maxhp + ')', ok);
     ok = ok && T.go(node(20, 120, 20, 130), 300);
     ok = T.stage('the Banner Hall, up through the ceiling gap to the Crown Gate', ok && T.room() === 20);
     ok = ok && T.go(node(21, 120, 40, 120), 60);
@@ -196,18 +194,22 @@ const NAMES = RT.ALL_ROOMS;
       const bot = new FB.FightBot(TL.attach(S), Rn, [0, 1, 2]);
       bot.heal = false;      // no refills: the masks are replayed on the plain bundle (no test ops)
       const res = bot.play(30000);
-      ok = T.stage('the three lamps are lit and the Gloam falls (hearts lost per lamp ' + res.hpLost.join(',') + ')', res.ok && ((slot(1) >> 9) & 1) === 1);
+      ok = T.stage('the three lamps are lit and the Gloam falls at ' + (3 + ((slot(2) >> 3) & 7)) + ' hearts (hearts lost per lamp ' + res.hpLost.join(',') + ')', res.ok && ((slot(1) >> 9) & 1) === 1);
       let k = 0; while (Rn.s.mode === 1 && k++ < 400) Rn.step(0);
       ok = T.stage('the ending scene follows the last strike', Rn.s.mode === 6 && Rn.s.scene === 2);
-      for (let page = 0; page < 3 && ok; page++) { Rn.idle(50); Rn.step(A); Rn.idle(3); }
+      const timeShown = slot(5);
+      for (let page = 0; page < 4 && ok; page++) { Rn.idle(50); Rn.step(A); Rn.idle(3); }
       Rn.idle(40);
-      ok = T.stage('A on the three pages goes back to the title', Rn.s.mode === 0);
+      ok = T.stage('A on the four pages (castle, card, credits, next tale) goes back to the title', Rn.s.mode === 0);
+      const ticksAll = Rn.masks.length;
+      check(timeShown > 0 && timeShown * 60 <= ticksAll && timeShown * 60 >= ticksAll * 0.5, 'e2e: the play time of the card (' + timeShown + ' s) is about the ticks played (' + ticksAll + ' ticks = ' + (ticksAll / 60).toFixed(0) + ' s, curtains and lessons not counted)');
+      check(slot(6) === timeShown, 'e2e: the best finishing time is the time shown (' + slot(6) + ')');
     }
     Rn.idle(40);
-    runs.push({ saves: save3, masks: Rn.masks.slice(), skip: Rn.skip.slice() });
+    runs.push({ saves: [], masks: Rn.masks.slice(), skip: Rn.skip.slice() });
     endSlots = S.slots();
     endMasks = runs;
-    console.log('   e2e: ' + (part1 + part2 + Rn.masks.length) + ' ticks (' + ((part1 + part2 + Rn.masks.length) / 3600).toFixed(1) + ' minutes of play), hearts ' + (Rn.s.hp || '-') + ', ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
+    console.log('   e2e: ' + Rn.masks.length + ' ticks (' + (Rn.masks.length / 3600).toFixed(1) + ' minutes of play), hearts ' + (Rn.s.hp || '-') + ', ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
     const g = endSlots[1], sec = endSlots[4];
     check((g & 15) === 15, 'e2e: all four gifts are in the save');
     check(((sec >> 4) & 0xfff) !== 0, 'e2e: starmotes were picked up on the way (' + (((sec >> 4) & 0xfff).toString(2).replace(/0/g, '').length) + ' of 12)');
