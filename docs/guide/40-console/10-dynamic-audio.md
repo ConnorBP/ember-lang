@@ -59,7 +59,44 @@ or `_`). Remaining settings can appear in any order:
 | `key K` | `C C# D D# E F F# G G# A A# B` or `0..11` | `C` | root note of the scale |
 | `mode M` | `major` (`0`), `dorian` (`1`), `phrygian` (`2`), `lydian` (`3`), `mixolydian` (`4`), `minor` (`5`), `pentatonic` (`6`), `minor_pentatonic` (`7`) | `major` | scale intervals for `lead`, `bass` and `arp` |
 | `lead W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` | `square 8` | timbre and loudness of the `lead` lane |
+| `bass W V` | wave `square`/`pulse`/`triangle`/`saw`, volume `1..15` (the volume may be left out: `10`) | `triangle 10` | timbre and loudness of the `bass` lane. A triangle has almost no harmonics, so a low-pass filter on it changes little: give a filtered bass a `saw` or `square` |
 | `glide G` | `0..1000` | `60` | milliseconds a slide (`~`, below) takes to reach the next pitch; a section inherits it and may set its own |
+
+### Filters (`filter`)
+
+A lane can run through one of the filters of the Filter Lab (the Ember scripts in `examples/filters`). A `filter` line
+goes after the header, before the rows, and names the lane (`lead`, `bass` or `arp`; the drums take none), the sound,
+and any of the words below in any order:
+
+```text
+filter bass howl cut 250 res 6 env 7 dec 170 drive 5 key 3
+filter lead howl cut 2500 res 2
+```
+
+| Word | Values | Default | Meaning |
+|---|---|---|---|
+| sound | `howl` `howl_hp` `howl_late` `cascade` `cascade12` `prism` `prism_bp` `squelch`, or `off` | none | `howl`: a two-pole low-pass with a screaming resonance peak (`howl_hp` its high-pass, `howl_late` the variant that saturates late); `cascade`: a transistor ladder, 24 dB per octave (`cascade12` 12 dB); `prism`: a clean state-variable low-pass (`prism_bp` its band-pass); `squelch`: a diode ladder, the one for acid growls |
+| `cut` | `20..20000` Hz | `1000` | where the filter starts to close |
+| `res` | `0..15` | `0` | resonance, the ring at the cutoff |
+| `env` | `0..15` | `0` | how far each note opens the filter above `cut`, 0 to 6 octaves (15 = 6) |
+| `dec` | `1..5000` ms | `200` | how long that opening takes to fall back |
+| `drive` | `0..15` | `0` | how hard the signal pushes into the filter (saturation) |
+| `key` | `0..15` | `0` | key tracking: how much the cutoff follows the note's pitch, so higher notes open the filter more (`0` ignores pitch) |
+
+- One filter per lane: its memory carries across the notes of the lane, so a note's tail rings through the next one. The
+  envelope restarts at each new note. A slid note (`~`) continues the old note: the envelope is not restarted.
+- A `section` takes the tune's `bass` word, `fallback` line and `filter` lines when it is made and may give its own; `filter lead off` in a
+  section turns the tune's filter off there.
+- A tune without these words sounds exactly as before.
+- The console runs the filter scripts as Ember: native, on the audio thread, as machine code that the build made from the
+  scripts (nothing is compiled when a cart starts, the first note is filtered); on the web as WebAssembly in an audio
+  worklet. If a machine is too slow, the console drops to the unfiltered sound for a while rather than stutter, and the
+  handheld (aarch64) filters one lane at once, in the order bass, lead, arp; a PC filters all three.
+- `fallback WAVE [VOL]` (a line of its own, after the header; at most once per tune and section) says how the bass sounds
+  while its filter is not running; the default is `triangle 10`, the bass as it was before filters. Without a filter the bass sounds so: a note that
+  starts while the filter is not ready, after the safety cut, or on the web where there is no audio worklet. The switch
+  happens at a note's start, never inside a note. A lead or an arpeggio without its filter plays its own wave, as before.
+- Try them in the Music panel: it has a filter row for each lane, with presets.
 
 ### Lane notation
 
@@ -193,6 +230,7 @@ when you start a different tune with `music()` or call `music_stop()`.
 | Native | Purpose |
 |---|---|
 | `music_lane(lane, vol)` | Set volume `0..15` on lane `0` (lead), `1` (bass), `2` (arp), `3` (drums), or `-1` (all). Pass `vol = -1` to reset to `15`. |
+| `music_filter(lane, cut, res)` | Move the filter of lane `0` (lead), `1` (bass), `2` (arp) or `-1` (all) to cutoff `cut` `20..20000` Hz and resonance `res` `0..15`. The tune's own sound, envelope, drive and key tracking stay; a lane with no filter gets a plain `howl`. It holds across sections, and each section keeps its own sound and envelope under it. `(lane, 0, 0)` turns the lane's filter off; a negative `cut` gives the lane back to the tune's `filter` line. It is cheap: move the cutoff with the speed of a car or the height of a boss, not per frame. |
 | `music_tempo(tps)` | Override ticks-per-step (`2..30`) live; `0` restores the section's default `tps`. |
 | `music_transpose(semi, mode)` | Transpose live by `-24..24` semitones and optionally remap scale to `mode` `0..7` (`-1` keeps the tune's mode). |
 | `music_vary(lane, every, for_bars, mode_seed)` | Enable, change, disable (`every = 0`), or restore (`every = -1`) procedural variation on a lane. |

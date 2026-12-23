@@ -137,6 +137,7 @@ fn reloaded() {
 fn tick() {
     if (g_mode == M_PLAY && btnp(SELECT)) { g_debug = !g_debug; }
     tick_jingle();
+    tick_bass_filter();
     g_t += 1;
 
     if (g_lb_open) {

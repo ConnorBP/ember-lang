@@ -238,6 +238,9 @@ global g_seq_t: i64 = 0;
 global g_music_tier: i64 = -1;
 global g_music_sec: i64 = 0;
 global g_arp_vol: i64 = 10;
+global g_bass_cut: i64 = 0;    // the bass filter's cutoff now, x16 (it glides)
+global g_bass_q: i64 = -1;     // the last cutoff and resonance sent; -1 = none yet
+global g_bass_t: i64 = 0;      // ticks of the title tune, for its breath
 
 // ---- 64-slot depth-sorted draw list (always slice-bound before loops!) ----
 global dl_z: i64[64] = [

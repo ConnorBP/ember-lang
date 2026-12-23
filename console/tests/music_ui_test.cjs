@@ -1311,6 +1311,54 @@ section('palette_and_theme', () => {
     return '(Slide tool key 4 and click, toggle, no-op, fix after erase, Glide field)';
   });
 
+  // plan_FILTER_LAB 6.1: the bass wave and the filter row of each lane, their presets, undo, sections, and the audition's filter table
+  section('filter_rows', () => {
+    const P = page(), M = P.M;
+    P.mount().show();
+    const num = (label) => { const r = P.dom.findAll(P.root, (e) => e.tagName === 'INPUT' && e.getAttribute('aria-label') === label)[0]; if (!r) throw new Error('no input ' + label); return r; };
+    const setNum = (label, v) => { const c = num(label); c.value = String(v); P.dom.fire(c, 'change', {}); };
+    const t0 = HEARTH(M, 3);
+    eq(sel(P, 'Bass wave').value, '2', 'the bass is a triangle by default');
+    eq(sel(P, 'Bass filter type').value, '0', 'no bass filter by default');
+    const before = M.printText(t0);
+    assert(before.indexOf('filter') < 0 && before.indexOf(' bass ') < 0, 'a tune with no filters prints no filter or bass word');
+    // pick a bass preset: it sets the filter and moves the bass off the triangle
+    setSel(P, 'Bass filter preset', M.FILTER_PRESETS.findIndex((x) => x.label === 'Bass pluck'));
+    eq(sel(P, 'Bass filter type').value, '1', 'the preset sets the type (howl)');
+    eq(num('Bass filter Cut Hz').value, '250', 'and the cutoff');
+    eq(sel(P, 'Bass wave').value, '3', 'and gives a triangle bass a saw, which a low-pass has something to remove from');
+    setNum('Bass filter Cut Hz', 99999);
+    eq(num('Bass filter Cut Hz').value, '20000', 'a cutoff clamps to 20000');
+    setNum('Lead filter Res', 7);
+    eq(sel(P, 'Lead filter type').value, '0', 'a number alone does not turn a lane on');
+    setSel(P, 'Lead filter type', 6);
+    eq(num('Lead filter Res').value, '7', 'a lane keeps its numbers while off');
+    eq(sel(P, 'Lead filter type').value, '6', 'prism on the lead');
+    P.dom.fire(canvas(P), 'keydown', { key: 'z', ctrlKey: true });
+    eq(sel(P, 'Lead filter type').value, '0', 'undo turns the lead filter off again');
+    P.dom.fire(canvas(P), 'keydown', { key: 'z', ctrlKey: true });
+    eq(num('Bass filter Cut Hz').value, '250', 'undo again restores the preset cutoff');
+    // the pure side: the text parses to the same tune and the core's lane bits show up on the bass only
+    const t1 = M.setFilter(M.revoice(t0, { bw: 3, bv: 10 }), 1, { type: 1, cut: 250, res: 6, env: 7, dec: 170, drive: 5, key: 3 });
+    const txt = M.printText(t1), back = M.parseText(txt);
+    assert(back.error === null && JSON.stringify(back.tune.flt) === JSON.stringify(t1.flt) && back.tune.bw === 3, 'print then parse keeps the filter and the bass wave');
+    assert(txt.indexOf('filter bass howl cut 250 res 6 env 7 dec 170 drive 5 key 3') >= 0 && txt.indexOf('bass saw 10') >= 0, 'the text carries both');
+    const ev = M.simulate(t1, 200), lanes = {};
+    let dry = 0;
+    ev.forEach((x) => x.ev.forEach((e) => { lanes[e[5]] = (lanes[e[5]] || 0) | ((e[0] >> 22) & 3); if (e[5] === 1) dry |= (e[0] >> 24) & 7; }));
+    eq(lanes[1], 2, 'bass records carry lane 2');
+    eq(dry, 3, 'and the fallback bits: the old triangle bass (wave + 1 = 3)');
+    eq(lanes[0] || 0, 0, 'lead records carry no lane bits');
+    eq(M.simulate(t0, 200).map((x) => x.ev.join(';')).join('|'), M.simulate(M.revoice(t0, {}), 200).map((x) => x.ev.join(';')).join('|'), 'a tune without filters plays as before');
+    // a section that turns every filter off must not inherit the tune's
+    let t2 = M.addSection(t1, 'b', {});
+    const bv = M.setFilter(M.getSectionTune(t2, 'b'), 1, null);
+    t2 = M.setSectionTune(t2, 'b', bv);
+    const p2 = M.parseText(M.printText(t2));
+    assert(p2.error === null && M.getSectionTune(p2.tune, 'b').flt.every((f) => !f), 'a section can turn the tune\'s filter off and it survives print and parse');
+    return '(bass wave, filter rows, presets, clamps, undo, print/parse, lane bits, section off)';
+  });
+
   // the hook block of app.js, the fenced Music panel rules of console.css, the panel file, the fake DOM and this file: ASCII, no forbidden API
   section('source_hygiene', () => {
     const js = path.join(WEB, 'ide_music.js');

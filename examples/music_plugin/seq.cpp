@@ -12,7 +12,7 @@
 namespace ember::console::seq {
 static inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 struct Work { int64_t extra = 0; };
-struct SeqDevice { int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields]; int aq_n = 0; int aq_music = 0; Music mu; };
+struct SeqDevice { int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields]; int aq_n = 0; int aq_music = 0; Music mu; int32_t fltab[kFilterLanes * kFilterFields] = {}; };   // fltab: the music core writes the filter table; Hearthbox has no filters
 static thread_local SeqDevice* t_dev = nullptr;
 static void log_str(const std::string&) {}
 #define Device SeqDevice
