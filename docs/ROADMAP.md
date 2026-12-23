@@ -3258,15 +3258,15 @@ The three finished Romi games (a rhythm game, a castle defence with a scoreboard
 
 Romi's Castle (`feat/romis-castle-2b`, cart `romis_castle`, 19th pre-loaded cart) was joined with GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT. The sorted launcher grid now holds 19 carts (20 bundled with the launcher); launch inputs, counts and the pins that move with the set were retaken from real runs. The cart is unchanged (md5 `4166b12a`). The review's open list:
 
-- [ ] Bellmaw keeps its cracks after a death, or its Mothling spawns get slower: decide which, then run the end-to-end test without hand-edited saves.
+- [x] Bellmaw keeps its cracks after a death or after leaving (SAV_WING_D bits 0-1) and its Mothlings come slower (first 420 ticks, then every 480); the end-to-end test now runs NEW GAME to the ending in one session at three hearts (2026-12-23, branch feat/romis-castle-polish; `plan_ROMIS_CASTLE.md` 16 "The polish pass: play and clarity").
 - [ ] Library rooms (Map Room, Reading Nook) are bare: furnish them.
 - [ ] Great Hall, Gallery and Banner Hall look alike: give each its own look.
-- [ ] Shortcuts after each gift (a way back to the hub once a wing gift is won).
-- [ ] The pause NEXT line does not know the Undercroft.
-- [ ] Hint toasts for the Cistern hole and the Hush veil.
+- [x] Shortcuts after each gift: kneel again at a used shrine and Romi is back at the Foyer lantern with full hearts in about 1.3 seconds (2026-12-23).
+- [x] The pause NEXT line knows every wing (nineteen numbered lines), and the pause screen has a small map with the goal room marked (2026-12-23).
+- [x] Hint toasts for the Cistern hole and the first Hush veil, each once (SAV_WING_C bits 0-1) (2026-12-23).
 - [ ] Music for zones 4 to 7 and for the ending.
-- [ ] Scoreboard submit, a finished badge on the title, credits, and check the TIME 0:00:00 on the ending screen.
-- [ ] Cobwarden art and a second attack.
+- [x] Scoreboard submit (SELECT on the ending card, the castle total `main`), a finished badge on the title, a credits page without names; the play time runs (could not reproduce 0:00:00: the clock counts castle ticks and is saved with every event; now checked in the end-to-end run and shown on the pause screen) (2026-12-23).
+- [ ] Cobwarden art (plain grey rects, tell made readable); the second attack, the rubble, is done (2026-12-23).
 - [ ] Bridge remnants in D2.
 - [ ] The Crown Gate's upper area.
 - [ ] The R1 moon over the corbel.
