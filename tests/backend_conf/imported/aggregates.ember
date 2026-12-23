@@ -1,0 +1,83 @@
+// Aggregate locals: two arrays side by side, structs, a struct returned through a hidden pointer, a struct passed by value, an array of
+// structs, floats inside a struct, CopyBytes in every direction (frame to frame, frame to global, global to frame, to a pointer).
+// conf-case: arrays_side_by_side
+// conf-case: struct_fields
+// conf-case: struct_return
+// conf-case: struct_by_value
+// conf-case: struct_callee_modifies
+// conf-case: global_struct
+// conf-case: struct_array
+// conf-case: float_struct
+// conf-case: calls_in_a_loop
+struct P { x: i64; y: i64; w: i16; flag: bool; }
+struct Q { a: i64; b: i64; c: i64; }
+struct F { u: f32; v: f64; k: i32; }
+global gp: P;
+global gq: Q;
+fn make(a: i64, b: i64) -> Q { return Q { a: a, b: b, c: a * b }; }
+fn mod_q(q: Q) -> i64 { let mut r: Q = q; r.a = r.a + 1000; r.c = 0; return r.a + r.b; }
+fn sum_q(q: Q) -> i64 { return q.a * 100 + q.b * 10 + q.c; }
+fn arrays_side_by_side() -> i64 {
+    let mut a: i64[2] = [1, 2];
+    let mut b: i64[2] = [30, 40];
+    a[1] = 5;
+    b[0] = b[0] + a[1];
+    return a[0] * 1000000 + a[1] * 10000 + b[0] * 100 + b[1];
+}
+fn struct_fields() -> i64 {
+    let mut p: P = P { x: 3, y: 4, w: (-5) as i16, flag: true };
+    p.w = ((p.w as i64) - 300) as i16;
+    p.x = p.x * p.y;
+    let mut s: i64 = p.x * 1000 + p.y + (p.w as i64) * 7;
+    if (p.flag) { s = s + 1; }
+    return s;
+}
+fn struct_return() -> i64 {
+    let q: Q = make(6, 7);
+    let r: Q = make(q.c, q.a);
+    return q.a + q.b * 10 + q.c * 100 + r.a * 1000 + r.b * 100000 + r.c;
+}
+fn struct_by_value() -> i64 {
+    let q: Q = make(2, 3);
+    return sum_q(q) + sum_q(make(4, 5)) * 1000;
+}
+fn struct_callee_modifies() -> i64 {
+    let q: Q = make(9, 8);
+    let r: i64 = mod_q(q);
+    return r * 1000 + q.a * 10 + q.c;
+}
+fn global_struct() -> i64 {
+    gp = P { x: 11, y: 12, w: 13 as i16, flag: false };
+    gq = make(3, 4);
+    let q: Q = gq;
+    gq.b = 100;
+    let p: P = gp;
+    return q.a + q.b * 10 + q.c * 100 + gq.b * 1000 + p.x + p.y * 7 + (p.w as i64) * 11;
+}
+fn struct_array() -> i64 {
+    let mut qs: Q[3];
+    for (let mut i: i64 = 0; i < 3; i = i + 1) { qs[i] = make(i + 1, i + 2); }
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i = i + 1) { s = s * 997 + qs[i].a + qs[i].b * 3 + qs[i].c; }
+    return s;
+}
+fn float_struct() -> i64 {
+    let mut f: F = F { u: 1.5, v: 2.25, k: 7 };
+    f.u = f.u * 2.0;
+    f.v = f.v + 0.5;
+    f.k = f.k * (3 as i32);
+    return ((f.u * 100.0) as i64) + ((f.v * 100.0) as i64) * 1000 + (f.k as i64) * 1000000;
+}
+fn depth(n: i64) -> i64 {
+    let mut a: i64[4];
+    a[n & 3] = n;
+    if (n <= 0) { return 0; }
+    return depth(n - 1) + a[n & 3];
+}
+fn calls_in_a_loop() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 6000; i = i + 1) { let m: Q = make(i, 2);
+        s = s + m.c + depth(3); }
+    return s;
+}
+fn main() -> i64 { return arrays_side_by_side(); }

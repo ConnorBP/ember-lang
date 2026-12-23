@@ -154,6 +154,10 @@ ctest -R vst3_soak
 
 The DSP harness verifies that processing N samples as one block gives the same result as processing them as multiple sub-blocks (e.g., 1024 as 1×1024 vs 4×256 vs 16×64).
 
+## Developer note: scripts a user wrote must be compiled untrusted
+
+The inline sample code (`CodeGenCtx::audio.inline_samples`, which turns `audio_load_sample` and `audio_store_sample` into inline loads and stores instead of native calls) skips `ScopedContextGuard`. That is safe for scripts shipped with the program, but a host that compiles scripts written by its user (a plugin's own-scripts folder, a pasted filter) must compile them with `EmberModule::untrusted`, so the guarded path is used. It was found by Cinderbox's own test after the audio fast path merged (PR #83).
+
 ## Limitations
 
 The current VST3 wrapper supports:

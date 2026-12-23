@@ -4,9 +4,15 @@
 #   corpus    every tests/lang valid_* and runtime_* script, the semantics matrix and the hand-built IR case, run on the ThinIR
 #             interpreter, the host JIT and the wasm module under node, with the passes off and on. The scripts the emitter
 #             refuses are listed in allowlist_<passes>.txt with the reason; an unlisted refusal fails, a listed script that now
-#             compiles fails, and fewer than 250 compared scripts fails.
-#   controls  an empty corpus must fail, and a deliberate difference on one backend must be reported.
-#   mutants   the 12 deliberate emitter faults: every one must make the corpus fail.
+#             compiles fails, and fewer than 250 compared scripts fails. Then the same again for the imported-memory module
+#             (the carts' form: a host that owns the memory, the budget and the natives; plan_WASM_BACKEND.md 12), with the
+#             scripts of imported/ added, its own allowlist_imported_<passes>.txt and a floor of 350.
+#   controls  an empty corpus must fail, and a deliberate difference on one backend must be reported (the wasm back end of
+#             either memory mode included).
+#   mutants   the 12 deliberate emitter faults of the self-contained module, then faults 1 to 22 of the imported one: every one
+#             must make its corpus fail. Fault 19 (the shadow frame not zeroed) cannot be seen: the lowering initialises every
+#             local, so no script reads a frame before it writes it, and the native JIT, which does not zero its stack, agrees
+#             with the interpreter. It is listed in UNREACHABLE below and the suite says so.
 #   filters   the four filters (Quality 0 and 1, a moving cutoff) as wasm against the native JIT, bit for bit, under node and (when
 #             Chromium is installed) inside an AudioWorklet.
 # Exit 0 pass, 1 fail, 77 skipped (no node).
@@ -25,13 +31,23 @@ fail=0
 A64=
 if [ -n "$EMBER_A64_RUNNER" ]; then A64="--a64 $EMBER_A64_RUNNER"; fi
 dirs="--dir $root/tests/lang:valid_,runtime_ --dir $here/matrix --dir $here/synthetic"
+idirs="$dirs --dir $here/imported"
+UNREACHABLE=" 19 "
 
 case "$mode" in
 corpus)
   for ps in none default; do
     "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" $A64 $dirs --tmp "$tmp" --passes $ps --jobs "${JOBS:-6}" \
       --allowlist "$here/allowlist_$ps.txt" --floor 250 || fail=1
-  done ;;
+  done
+  # the imported-memory module, and the call-depth limit changed after the module was made (a module without depth checks does not take a
+  # case below its smallest safe limit, so those are skipped and counted; one with them reads the limit at run time)
+  for ps in none default; do
+    "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported $idirs --tmp "$tmp" --passes $ps --jobs "${JOBS:-6}" \
+      --allowlist "$here/allowlist_imported_$ps.txt" --floor 350 || fail=1
+  done
+  "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --depth 6 --dir "$here/matrix" --dir "$here/imported" --tmp "$tmp" \
+    --passes default --jobs "${JOBS:-6}" || fail=1 ;;
 controls)
   mkdir -p "$tmp/empty"
   if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$tmp/empty" --tmp "$tmp" >/dev/null 2>&1; then
@@ -40,6 +56,14 @@ controls)
     echo "ok: a deliberate difference on the JIT is reported"; else echo "FAIL: a deliberate difference was not reported"; fail=1; fi
   if CONF_PERTURB=interp "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the interpreter is reported"; else echo "FAIL: a deliberate difference on the interpreter was not reported"; fail=1; fi
+  if CONF_PERTURB=wasm "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
+    echo "ok: a deliberate difference on the wasm module is reported"; else echo "FAIL: a deliberate difference on the wasm module was not reported"; fail=1; fi
+  if CONF_PERTURB=wasm "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --dir "$here/imported" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
+    echo "ok: a deliberate difference on the imported-memory module is reported"; else echo "FAIL: a deliberate difference on the imported-memory module was not reported"; fail=1; fi
+  # the control that matters most: a run in which no script compiled must fail, or every check passes while everything falls back
+  # (the floor does that: a corpus whose scripts all use natives the host does not provide compiles none)
+  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --dir "$here/matrix" --tmp "$tmp" --passes none --floor 100 >/dev/null 2>&1; then
+    echo "FAIL: a run that compared fewer scripts than its floor passed"; fail=1; else echo "ok: a run below its floor fails"; fi
   # ember_block must refuse frames > ember_max_frames (the sample helpers would write past the channel buffers)
   if "$build/ember_cli" emit-wasm "$here/audio/clamp_vst.ember" "$tmp/clamp.wasm" --profile audio >/dev/null 2>&1 && "$NODE" "$here/audio/clamp_check.cjs" "$tmp/clamp.wasm"; then
     echo "ok: ember_block refuses frames above ember_max_frames"; else echo "FAIL: ember_block accepted frames above ember_max_frames"; fail=1; fi ;;
@@ -52,6 +76,18 @@ mutants)
       echo "FAIL: mutant $m survived"; fail=1
     else
       echo "ok: mutant $m killed ($(grep -c '^MISMATCH' "$tmp/m$m.log") script(s) differ)"
+    fi
+    m=$((m + 1))
+  done
+  m=1
+  while [ $m -le 22 ]; do
+    case "$UNREACHABLE" in *" $m "*) echo "ok: imported mutant $m is not observable (see the header): not run"; m=$((m + 1)); continue ;; esac
+    depth=; [ $m = 14 ] && depth="--depth 6"   # the baked limit only shows where the host's limit differs
+    if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner_mut" --imported --mutant $m $depth $idirs --tmp "$tmp" --passes default \
+         --jobs "${JOBS:-6}" >"$tmp/im$m.log" 2>&1; then
+      echo "FAIL: imported mutant $m survived"; fail=1
+    else
+      echo "ok: imported mutant $m killed ($(grep -c '^MISMATCH\|^FAIL' "$tmp/im$m.log") script(s) differ)"
     fi
     m=$((m + 1))
   done ;;

@@ -1,0 +1,339 @@
+// CAIRNLIGHT - drawing: the world view and its sprites, the goal line, the marker, the prompt, the satchel bar, and the screens
+// (loading, title, pause, ledger, the finale). The HUD is drawn at the full 160 x 144 over the 3D view, with a dark outline on
+// every letter so it reads over sky and snow alike.
+
+global g_smoke_y: i64 = 0;
+
+// outlined text: the string is drawn five times
+fn otext(x: i64, y: i64, c: i64, s: u8[]) {
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); text(s);
+    cursor(x - 1, y); text(s);
+    cursor(x, y + 1); text(s);
+    cursor(x, y - 1); text(s);
+    color(c);
+    cursor(x, y); text(s);
+}
+fn ctext(y: i64, c: i64, s: u8[]) {
+    otext((160 - textw(s)) / 2, y, c, s);
+}
+fn onum(x: i64, y: i64, c: i64, v: i64) {
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); num(v);
+    cursor(x - 1, y); num(v);
+    cursor(x, y + 1); num(v);
+    cursor(x, y - 1); num(v);
+    color(c);
+    cursor(x, y); num(v);
+}
+fn panel(x: i64, y: i64, w: i64, h: i64) {
+    color(C_PANEL);
+    rect(x, y, w, h);
+    color(C_LINE);
+    rectb(x, y, w, h);
+}
+
+// ---- the sky and the clock ----
+// The day is 12 minutes (43,200 ticks): 7 of day, 1 of dusk, 3 of night, 1 of dawn. night_level is the console's 0 (day) .. 15 (night);
+// the light itself (the sky reaching in, lamps and fire, soft corners) is the console's.
+const DAY_TICKS: i64 = 43200;
+fn night_level() -> i64 {
+    if (g_won != 0) { return 0; }
+    let mut t: i64 = g_time % DAY_TICKS;
+    if (g_world == 1 && season() == SEASON_FROST) { t = (t + 3600) % DAY_TICKS; }
+    if (t < 25200) { return 0; }
+    if (t < 28800) { return ((t - 25200) * 15) / 3600; }
+    if (t < 39600) { return 15; }
+    return 15 - ((t - 39600) * 15) / 3600;
+}
+fn day_phase() -> i64 {
+    let n: i64 = night_level();
+    if (n < 2) { return 0; }
+    if (n < 5) { return 1; }
+    if (n < 9) { return 2; }
+    if (n < 13) { return 3; }
+    return 4;
+}
+// the lantern you carry reaches further as it gets dark: 6 blocks by day, 11 at night
+fn set_sky() {
+    let n: i64 = g_ashfall != 0 ? max_i64(night_level(), 5) : night_level();
+    vox_sky(SKY_HIGH[day_phase()], SKY_LOW[day_phase()], n, 6 * 256 + (n * 5 * 256) / 15);
+}
+
+// is the eye out of the sky's light? (the music goes quiet under the hill)
+fn check_under() {
+    let l: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+    g_under = (l >= 0 && ((l >> 4) & 7) <= 1) ? 1 : 0;
+}
+
+// ---- the world view: set the camera (and pick what the crosshair points at), then draw ----
+// the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
+fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
+fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
+    vox_cam(x, y, z);
+    // a sprint widens the view a step (normal to wide, narrow to normal)
+    let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
+    vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
+    if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+}
+fn view_draw() {
+    vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
+    set_sky();
+    vox_draw();
+    // far sprites first: the smoke over the cave, the fire column once the cairn burns
+    vox_at(112 * 256, g_smoke_y, 87 * 256);
+    vox_spr(1, 1100, 2560, 4);
+    vox_at(112 * 256 + 128, g_smoke_y + 2400, 87 * 256);
+    vox_spr(1, 900, 2100, 4);
+    if (g_world == 1) {
+        for (let mut k: i64 = 0; k < NCAIRN; k += 1) {
+            if (cairn_lit(k)) { vox_at(CAIRN_X[k] * 256 + 128, (CAIRN_GY[k] + 5) * 256, CAIRN_Z[k] * 256 + 128); vox_spr(2, 1500, 3400, 6); }
+        }
+    } else if (g_lit != 0) {
+        vox_at(CX * 256 + 128, (BOWL_Y + 1) * 256, CZ * 256 + 128);
+        vox_spr(2, 1500, 3400, 6);
+        vox_at(24 * 256, 22 * 256, 40 * 256);
+        vox_spr(1, 500, 1500, 4);
+        vox_at(104 * 256, 24 * 256, 28 * 256);
+        vox_spr(1, 500, 1500, 4);
+        vox_at(28 * 256, 22 * 256, 104 * 256);
+        vox_spr(1, 500, 1500, 4);
+    }
+    items_draw();
+    falls_draw();
+    bundles_draw();
+    doors_draw();
+    creatures_draw();
+}
+
+// ---- the satchel bar ----
+fn draw_hotbar() {
+    color(C_PANEL);
+    rect(0, 130, 160, 14);
+    color(C_SLATE);
+    rect(0, 130, 160, 1);
+    for (let mut i: i64 = 0; i < HOTBAR; i += 1) {
+        let x: i64 = 8 + i * 18;
+        color(i == g_sel ? C_ACCENT : C_SLATE);
+        rectb(x, 131, 18, 12);
+        if (i == g_sel) { rectb(x + 1, 132, 16, 10); }
+        if (g_inv_n[i] > 0) {
+            vox_icon(g_inv_id[i], x + 2, 133, 0);
+            color(C_TEXT);
+            cursor(x + 11, 135);
+            num(g_inv_n[i]);
+        }
+    }
+}
+
+fn draw_crosshair() {
+    color(C_TEXT_SHADOW);
+    rect(78, 71, 5, 3);
+    rect(79, 70, 3, 5);
+    color(C_TEXT);
+    rect(79, 72, 3, 1);
+    rect(80, 71, 1, 3);
+}
+
+// ---- the goal line, its hint and the marker ----
+fn hint_mine() -> i64 { if (g_stk != 0) { return text("R2"); } return text("A"); }
+fn hint_place() -> i64 { if (g_stk != 0) { return text("L2"); } return text("B"); }
+
+// each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
+fn goal_line1(y: i64, step: i64) -> i64 {
+    cursor(3, y);
+    if (step == 0) { return text("REACH THE COLD CAIRN"); }
+    if (step == 1) { text("TAKE LOAM "); num(min_i64(g_loam_taken, NEED_LOAM)); return text("/8"); }
+    if (step == 2) { text("CUT CINDERWOOD "); num(min_i64(g_wood_taken, NEED_WOOD)); return text("/4"); }
+    if (step == 3) { return text("MAKE A WORKSTONE"); }
+    if (step == 4) { return text("MAKE A SLATE PICK"); }
+    if (step == 5) { return text("NIGHT: BUILD A FIRE OR DIG IN"); }
+    if (step == 6) { return text("LIVE UNTIL DAWN"); }
+    if (step == 7) { return text("FIND AN EMBERSTONE"); }
+    if (step == 8) { return text("SET IT IN THE BOWL"); }
+    if (g_world == 1 && step == 9) { text("LIGHT THE OTHER CAIRNS "); num(cairns_lit_n() - 1); return text("/3"); }
+    if (step == 10) { return text("CLIMB TO THE GREAT CAIRN"); }
+    if (step == 11) { return text("HOLD THE FLAME UNTIL DAWN"); }
+    if (step == 12) { return text("THE SUN HOLDS"); }
+    return text("THE FIRST CAIRN BURNS");
+}
+fn goal_line2(y: i64, step: i64) -> i64 {
+    cursor(3, y);
+    if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 1) {
+        if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
+        text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
+    }
+    if (step == 2) { text("HOLD "); hint_mine(); return text(" ON A TREE TRUNK"); }
+    if (step == 3) { return text("6 SLATE, 2 WOOD. THEN OPEN MAKING"); }
+    if (step == 4) { return text("STAND AT THE WORKSTONE AND MAKE IT"); }
+    if (step == 5) { return text("HEARTH, RUSHLIGHTS OR A SEALED HOLE"); }
+    if (step == 6) { return text("STAY WARM. LIGHT KEEPS THEM OFF"); }
+    if (step == 7) { text("GLOWING VEINS ARE EMBERSTONE: "); return hint_mine(); }
+    if (step == 8) {
+        if (g_stk == 0) { return text("BUILD UP TO THE RIM. B PLACES"); }
+        text("BUILD UP TO THE RIM, AIM DOWN: "); return hint_place();
+    }
+    if (g_world == 1 && step == 9) { return text("FEN, TEETH, RIME: EACH HAS A PROBLEM"); }
+    if (step == 10) { return text("ON THE PEAK. ONE EMBERSTONE"); }
+    if (step == 11) { text("FLAME "); num(g_flame); return text("  RING THE PLAZA WITH LIGHT"); }
+    if (step == 12) { return text("THE ISLAND IS YOURS. KEEP BUILDING"); }
+    return text("THREE ARE STILL COLD. KEEP BUILDING");
+}
+
+fn draw_goal() {
+    if (g_world == 2) { return; }
+    let step: i64 = goal_step();
+    color(C_TEXT);
+    let w1: i64 = goal_line1(0 - 30, step);
+    color(C_PANEL);
+    rect(0, 0, w1 + 3, 9);
+    color(C_LINE);
+    rect(0, 9, w1 + 3, 1);
+    color((step == 9 && g_world != 1) || step == 12 ? C_GOOD : C_TEXT);
+    goal_line1(2, step);
+    color(C_DIM);
+    let w2: i64 = goal_line2(0 - 30, step);
+    color(C_PANEL);
+    rect(0, 10, w2 + 3, 8);
+    color(C_DIM);
+    goal_line2(11, step);
+}
+
+// the marker's screen x for the goal of `step`: where it would be seen (80 straight ahead, 114 pixels to the side per unit of
+// tangent), or 999 / -999 when the place is behind you to the right / left
+fn marker_sx_to(tx: i64, tz: i64) -> i64 {
+    let dx: i64 = tx - g_px;
+    let dz: i64 = tz - g_pz;
+    let yaw: i64 = g_yaw16 >> 4;
+    let sy: i64 = isin(yaw);
+    let cy: i64 = icos(yaw);
+    let f: i64 = (dx * sy + dz * cy) >> 14;
+    let r: i64 = (dx * cy - dz * sy) >> 14;
+    if (f > 0) { return clamp_i64(80 + (114 * r) / f, 0 - 999, 999); }
+    return r >= 0 ? 999 : 0 - 999;
+}
+fn marker_sx(step: i64) -> i64 { return marker_sx_to(goal_tx(step), goal_tz(step)); }
+
+// a marker: a diamond over the place when it is in view, an arrow at the edge when it is not, the distance below. my is the screen row
+fn marker_at(tx: i64, tz: i64, my: i64, c: i64) {
+    if (tx < 0) { return; }
+    let dx: i64 = tx - g_px;
+    let dz: i64 = tz - g_pz;
+    let d: i64 = isqrt(dx * dx + dz * dz) / 256;
+    let sx: i64 = marker_sx_to(tx, tz);
+    if (sx >= 8 && sx <= 151) {
+        color(C_TEXT_SHADOW);
+        rect(sx - 3, my - 1, 7, 3); rect(sx - 2, my - 2, 5, 5); rect(sx - 1, my - 3, 3, 7);
+        color(c);
+        rect(sx - 2, my, 5, 1); rect(sx - 1, my - 1, 3, 3); rect(sx, my - 2, 1, 5);
+        onum(sx - 3, my + 5, C_TEXT, d);
+    } else {
+        let left: bool = sx < 8;
+        let ax: i64 = left ? 4 : 155;
+        color(C_TEXT_SHADOW);
+        if (left) { rect(ax - 1, my - 4, 7, 9); } else { rect(ax - 5, my - 4, 7, 9); }
+        color(c);
+        for (let mut k: i64 = 0; k < 4; k += 1) {
+            if (left) { rect(ax + k, my - k, 1, 2 * k + 1); } else { rect(ax - k, my - k, 1, 2 * k + 1); }
+        }
+        if (left) { onum(ax, my + 6, C_TEXT, d); } else { onum(ax - 8, my + 6, C_TEXT, d); }
+    }
+}
+fn draw_marker() {
+    let step: i64 = goal_step();
+    if ((step == 9 && g_world != 1) || step == 12) { return; }
+    marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT);
+    // your bundle: a second marker, in frost
+    let b: i64 = nearest_bundle();
+    if (b >= 0) { marker_at(g_bd_x[b] * 256 + 128, g_bd_z[b] * 256 + 128, 70, C_FROST); }
+}
+
+// the prompt by the crosshair: what you can do here and which button does it; it stops after you have done it three times
+
+// the first seconds: how to move, until you have walked a little (settings can turn the hints off). Known from the first frame:
+// the console says which pad is in hand.
+fn draw_move_hint() {
+    if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
+    panel(6, 83, 148, 34);
+    if (g_stk != 0) {
+        ctext(86, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(94, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(102, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(102, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(102, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
+        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+    } else {
+        ctext(86, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(94, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(102, C_TEXT, "TAP UP TWICE TO SPRINT");
+        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+    }
+}
+
+
+
+// ---- screens ----
+fn draw_loading() {
+    cls(C_NIGHT);
+    ctext(52, C_SAND, "CAIRNLIGHT");
+    ctext(68, C_DIM, g_lt > 0 ? "LIGHTING THE ISLAND" : "LAYING THE ISLAND");
+    color(C_LINE);
+    rectb(40, 82, 80, 8);
+    color(C_SAND);
+    rect(42, 84, (min_i64(g_gen, gen_total()) * 76) / gen_total(), 4);
+}
+
+fn draw_title() {
+    // the island turns slowly behind the title
+    let a: i64 = (g_mt * 3) & 4095;
+    let ex: i64 = CX * 256 + 128 + (isin(a) * 9 * 256) / 16384;
+    let ez: i64 = CZ * 256 + 128 + (icos(a) * 9 * 256) / 16384;
+    view_setup(ex, 23 * 256 + 100, ez, (a + 2048) & 4095, 0 - 150, false);
+    view_draw();
+    panel(8, 14, 144, 64);
+    textscale(2);
+    let tw: i64 = textw("CAIRNLIGHT");
+    textscale(1);
+    textscale(2);
+    color(C_TEXT_SHADOW);
+    cursor((160 - tw) / 2 + 1, 21); text("CAIRNLIGHT");
+    color(C_SAND);
+    cursor((160 - tw) / 2, 20); text("CAIRNLIGHT");
+    textscale(1);
+    ctext(38, C_SAND, "SURVIVE THE NIGHT");
+    ctext(56, C_DIM, g_have_save != 0 ? "YOUR WORLD IS SAVED" : "THE WORLD SAVES ITSELF");
+    // the three worlds: left and right choose
+    color(C_ACCENT); cursor(30, 47); text("<"); cursor(126, 47); text(">");
+    if (g_world == 0) { ctext(47, C_TEXT, "SMALL ISLE"); } else if (g_world == 1) { ctext(47, C_TEXT, "WIDE ISLAND"); } else { ctext(47, C_TEXT, "BUILDER"); }
+    if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
+    panel(8, 80, 144, 62);
+    color(C_TEXT);
+    if (g_stk != 0) {
+        cursor(12, 84); text("STICKS: LEFT WALK, RIGHT LOOK");
+        cursor(12, 91); text("R2 MINE   L2 PLACE   A JUMP");
+        cursor(12, 98); text("L1 R1 CHOOSE BLOCK");
+        cursor(12, 105); text("CLICK LEFT STICK: SPRINT");
+        cursor(12, 112); text("CLICK RIGHT STICK: LEVEL VIEW");
+    } else {
+        cursor(12, 84); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 91); text("A MINE  B PLACE  SELECT+A JUMP");
+        cursor(12, 98); text("SELECT+UP DOWN TILT");
+        cursor(12, 105); text("SELECT+LEFT RIGHT CHOOSE BLOCK");
+        cursor(12, 112); text("TAP UP TWICE: SPRINT");
+    }
+    color(C_DIM);
+    cursor(12, 123); text("SELECT SETTINGS");
+    if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
+}
+
+
+// the corner: SAVING, SAVED or NOT SAVED, for a moment after each save
+fn draw_save_corner() {
+    if (g_sv_state == 0 || g_sv_t > 300 && g_sv_state != 3) { return; }
+    if (g_sv_state == 1) { otext(2, 2, C_DIM, "SAVING"); }
+    else if (g_sv_state == 2) { otext(2, 2, C_GOOD, "SAVED"); }
+    else { otext(2, 2, C_FLAME, "NOT SAVED"); }
+}
+
+

@@ -1,0 +1,396 @@
+// CAIRNLIGHT - everything about how the game looks, in ONE file: the colour names, the block ids, the 8x8 textures, how each
+// block is drawn (which texture on the sides and on top, glowing, holes, and the lamp light it gives: flags bits 4..7), and the two world sprites (smoke and the fire column).
+// Changing the palette later means changing this file only (colours, textures, sky), not the game: the rest of the cart uses
+// the names below and never a bare colour number for the world.
+
+// ---- CAIRNLIGHT, the game's own 16 colours (plan_CART_PALETTES 7.1), by job ----
+// Set by load_looks() with palette(); the console's own colours are never used. The glow marks (*n) say which colours are lights: only FLAME,
+// AMBER (fire, lamps, emberstone, a lit hearth or kiln) glow; the greens, the browns, the sand and every grey never do.
+const C_VOID: i64 = 0;
+const C_NIGHT: i64 = 1;
+const C_DUSK: i64 = 2;
+const C_SLATE: i64 = 3;
+const C_MOSS: i64 = 4;      // dark muted green: grass, leaves, reeds, the shade of the green things
+const C_FOG: i64 = 5;
+const C_MIST: i64 = 6;
+const C_FROST: i64 = 7;
+const C_CINDER: i64 = 8;    // dark red-brown: loam, board seams, the shade of wood
+const C_EMBER: i64 = 9;     // deep red: bricks, the warmth meter's low half (no glow)
+const C_FLAME: i64 = 10;    // *2 fire
+const C_TIMBER: i64 = 11;   // brown: wood, tools, the shade of sand
+const C_AMBER: i64 = 12;    // *5 the light: lamps, fire, emberstone, the dusk horizon
+const C_SAND: i64 = 13;     // pale yellow: the beach, the light of wood, text that matters
+const C_LICHEN: i64 = 14;   // light muted green: the lit side of grass and leaves, reeds
+const C_TIDE: i64 = 15;
+// jobs: the cairnfire's hottest colour, text, outline, the pointed-at block
+const C_CAIRNFIRE: i64 = 7;
+const C_TEXT: i64 = 7;
+const C_TEXT_SHADOW: i64 = 0;
+const C_DIM: i64 = 5;
+const C_OUTLINE: i64 = 7;
+const C_LINE: i64 = 5;      // rules and panel borders
+const C_ACCENT: i64 = 13;   // the selected thing, headings, hints (sand: a light, but not a glowing one)
+const C_GOOD: i64 = 14;     // done, saved, burning, enough
+const C_PANEL: i64 = 1;
+
+// ---- sky: [day, dusk, night] colours overhead and at the horizon ----
+// the sky by phase of the day: day, the first gold, sunset, afterglow, night (dusk and dawn are the same run of phases)
+const SKY_HIGH: i64[5] = [6, 6, 2, 1, 1];
+const SKY_LOW: i64[5] = [7, 13, 10, 9, 2];
+
+// ---- block ids ----
+const B_AIR: i64 = 0;
+const B_TURF: i64 = 1;
+const B_LOAM: i64 = 2;
+const B_SLATE: i64 = 3;
+const B_SAND: i64 = 4;
+const B_WATER: i64 = 5;
+const B_WOOD: i64 = 6;
+const B_LEAF: i64 = 7;
+const B_STONE: i64 = 8;     // emberstone
+const B_CAIRN: i64 = 9;     // cairnstone: cannot be broken
+const B_FIRE: i64 = 10;     // cairnfire
+const B_KEEL: i64 = 11;     // the bottom layer: cannot be broken
+const B_BOARDS: i64 = 12;
+const B_WORKSTONE: i64 = 13;
+const B_HEARTH: i64 = 14;       // cold
+const B_HEARTH_LIT: i64 = 15;
+const B_RUSH: i64 = 16;         // a rushlight, burning
+const B_RUSH_OUT: i64 = 17;     // burnt out; kindling lights it again
+const B_CRATE: i64 = 18;
+const B_REEDS: i64 = 19;
+const B_CURTAIN: i64 = 20;      // reed curtain: the player walks through it, nothing else does
+const B_BEDROLL: i64 = 21;
+const B_ASHROOT: i64 = 22;
+const B_CELLARCAP: i64 = 23;
+const B_KILN: i64 = 24;         // cold
+const B_KILN_LIT: i64 = 25;
+const B_BRICKS: i64 = 26;
+const B_GLASS: i64 = 27;
+const B_TINSTONE: i64 = 28;
+const B_COPPERSTONE: i64 = 29;
+const B_LAMP: i64 = 30;
+const B_LAMP_OUT: i64 = 31;
+const B_GLAZED: i64 = 32;       // a lamp behind glass: Gutterwings cannot put it out
+const B_DOOR: i64 = 33;         // closed; an open door is air, kept in the door list
+const B_SHUTTER: i64 = 34;
+const B_LADDER: i64 = 35;       // climbed by pushing against its face
+const B_STAIRS: i64 = 36;       // stand-in cubes until shapes exist (plan 4.6)
+const B_HALF: i64 = 37;
+const B_SLATEBRICK: i64 = 38;
+const B_SIGN: i64 = 39;
+const B_MUD: i64 = 40;        // fen ground
+const B_SNOW: i64 = 41;
+const B_ICE: i64 = 42;        // the lake of the Rime in frost; thin ice cracks under a long stand
+const B_SKYIRON: i64 = 43;    // iron that fell from the sky: deep, on the peak and under the Teeth
+const B_SPROUT: i64 = 44;     // a seedling: ripens by the clock into the crop it was sown as
+const B_RIMEKALE: i64 = 45;
+const B_WAYSTONE: i64 = 46;   // marks the old roads; cannot be broken
+const B_SLUICE: i64 = 47;     // the Fen's sluice plug: break it and the pool drains
+// items that are not blocks: they have an id and a picture (registered as blocks for vox_icon and dropped sprites) but are never placed
+const I_FIRST: i64 = 48;
+const I_DOWN: i64 = 48;
+const I_RESIN: i64 = 49;
+const I_KINDLING: i64 = 50;
+const I_SHARD: i64 = 51;        // rime shard
+const I_ROAST: i64 = 52;
+const I_BROTH: i64 = 53;
+const I_BRONZE: i64 = 54;
+const I_TIN: i64 = 55;
+const I_COPPER: i64 = 56;
+const I_SILK: i64 = 57;
+const I_CHITIN: i64 = 58;
+const I_WHET: i64 = 59;
+const I_BUCKET: i64 = 60;
+const I_CLAY: i64 = 61;
+const I_SEED_A: i64 = 62;     // ashroot seed
+const I_SEED_C: i64 = 63;     // cellarcap spores
+const I_SEED_K: i64 = 64;     // rimekale seed
+const I_SKYIRON: i64 = 65;
+const I_KALE: i64 = 66;       // a cooked-free meal: rimekale, eaten raw
+const I_LAST: i64 = 66;
+
+// ---- textures (0..95): the slot each block uses ----
+const T_TURF_TOP: i64 = 0;
+const T_TURF_SIDE: i64 = 1;
+const T_LOAM: i64 = 2;
+const T_SLATE: i64 = 3;
+const T_SAND: i64 = 4;
+const T_WATER: i64 = 5;
+const T_WOOD_SIDE: i64 = 6;
+const T_WOOD_TOP: i64 = 7;
+const T_LEAF: i64 = 8;
+const T_STONE: i64 = 9;
+const T_CAIRN_SIDE: i64 = 10;
+const T_CAIRN_TOP: i64 = 11;
+const T_FIRE: i64 = 12;
+const T_KEEL: i64 = 13;
+// every id from 12 up uses texture 2 + id for its side and 80 + id for its top (when it has its own); one table drives them
+const T_TOP0: i64 = 80;
+
+// the texture a block shows on its side, for a dropped item (vox_spr draws 64 + texture)
+fn side_tex(id: i64) -> i64 {
+    if (id == B_TURF) { return T_TURF_SIDE; }
+    if (id == B_LOAM) { return T_LOAM; }
+    if (id == B_SLATE) { return T_SLATE; }
+    if (id == B_SAND) { return T_SAND; }
+    if (id == B_WATER) { return T_WATER; }
+    if (id == B_WOOD) { return T_WOOD_SIDE; }
+    if (id == B_LEAF) { return T_LEAF; }
+    if (id == B_STONE) { return T_STONE; }
+    if (id == B_CAIRN) { return T_CAIRN_SIDE; }
+    if (id == B_FIRE) { return T_FIRE; }
+    if (id >= 12) { return 2 + id; }
+    return T_KEEL;
+}
+
+fn load_textures_a() {
+    vox_tex(r"""
+        44e44444
+        44444144
+        144444e4
+        44e44444
+        44444414
+        e4444444
+        44414e44
+        44444444
+    """, T_TURF_TOP);
+    vox_tex(r"""
+        4e414e44
+        14441414
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18888188
+    """, T_TURF_SIDE);
+    vox_tex(r"""
+        88b88188
+        81888b88
+        88188818
+        b8888818
+        88188b88
+        18b88188
+        88818888
+        81888b81
+    """, T_LOAM);
+    vox_tex(r"""
+        33335333
+        33333332
+        55333353
+        33233333
+        33333533
+        23333333
+        33353333
+        35333332
+    """, T_SLATE);
+    vox_tex(r"""
+        ddddbddd
+        dbddddbd
+        dddddddd
+        ddbddddd
+        dddddbdd
+        bddddddd
+        dddbdddd
+        dddddddb
+    """, T_SAND);
+    vox_tex(r"""
+        ffff6fff
+        ffffffff
+        f6ffffff
+        fffffff6
+        ffff66ff
+        ffffffff
+        6fffffff
+        ffffff6f
+    """, T_WATER);
+    vox_tex(r"""
+        b8bb8bb8
+        b8bb8b88
+        bbb8bbb8
+        8bbb8bb8
+        b8bb8bb8
+        b88b8b88
+        bbbb8bb8
+        b8bbbb88
+    """, T_WOOD_SIDE);
+    vox_tex(r"""
+        bbbbbbbb
+        bddddddb
+        bdbbbbdb
+        bdbddbdb
+        bdbddbdb
+        bdbbbbdb
+        bddddddb
+        bbbbbbbb
+    """, T_WOOD_TOP);
+}
+
+fn load_textures_b() {
+    vox_tex(r"""
+        4e.44e4e
+        441e4.44
+        .44e4414
+        4e4.444e
+        4e.44e.4
+        144e444e
+        44.144e4
+        e4.44e.4
+    """, T_LEAF);
+    vox_tex(r"""
+        33353333
+        33cc3335
+        5c7cc333
+        33cc3333
+        2233c73c
+        333ccc33
+        3353c3c3
+        33333233
+    """, T_STONE);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, T_CAIRN_SIDE);
+    vox_tex(r"""
+        55555555
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        56666665
+        55555555
+    """, T_CAIRN_TOP);
+    vox_tex(r"""
+        a7cccc7a
+        7cccccc7
+        ccc7cccc
+        cccccccc
+        cc7ccccc
+        cccccc7c
+        7ccccccc
+        a7cccc7a
+    """, T_FIRE);
+    vox_tex(r"""
+        22212222
+        22222221
+        12222222
+        22232222
+        22222122
+        22222222
+        32222221
+        22122222
+    """, T_KEEL);
+}
+
+// a block: texture on the four sides, texture on top, flags (1 liquid, 2 glowing, 4 holes, 8 not a target)
+fn load_blocks() {
+    vox_block(B_TURF, T_TURF_SIDE, T_TURF_TOP, 0);
+    vox_block(B_LOAM, T_LOAM, T_LOAM, 0);
+    vox_block(B_SLATE, T_SLATE, T_SLATE, 0);
+    vox_block(B_SAND, T_SAND, T_SAND, 0);
+    vox_block(B_WATER, T_WATER, T_WATER, 1);
+    vox_block(B_WOOD, T_WOOD_SIDE, T_WOOD_TOP, 0);
+    vox_block(B_LEAF, T_LEAF, T_LEAF, 4);
+    vox_block(B_STONE, T_STONE, T_STONE, 2 + 12 * 16);       // an emberstone gives light: set one anywhere as a lamp
+    vox_block(B_CAIRN, T_CAIRN_SIDE, T_CAIRN_TOP, 0);
+    vox_block(B_FIRE, T_FIRE, T_FIRE, 2 + 15 * 16);
+    vox_block(B_KEEL, T_KEEL, T_KEEL, 0);
+}
+
+fn load_sprites() {
+    // sprite 1: smoke, drawn by vox_spr flag 4 (only where the view shows sky, so it is seen from across the island)
+    sprite(r"""
+        ..5.........
+        ...3.5......
+        ....5.5.....
+        .......5.5.5
+        ......3.5...
+        .....5.3.5..
+        ..5.5.5.5.5.
+        ...3.5.5.3..
+        ....5.5.5...
+        ...5.5.3....
+        ..5.3.3.3...
+        ...5.5.5....
+        ..5.5.5.5...
+        ...5.3.5.5..
+        ....3...5...
+        ...5.5.5.3..
+        ......5.5...
+        .....3.3.5..
+        ......3.3...
+        .....5.3.3..
+        ....3.5.5...
+        .....5.3....
+        ......3.....
+        .....5.5....
+        ....3.......
+        .....5......
+        ....3.3.....
+        .......3....
+    """, 1);
+    // sprite 2: the cairnfire's column of flame
+    sprite(r"""
+        ......c.c.....
+        .....a.c.a....
+        ......c.c.c...
+        .....a.c.c.a..
+        ......c.c.c...
+        ...aacccccaa..
+        ...aacccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccaa..
+        .aacccccccccaa
+        .aacc77777ccaa
+        ..aacc77777cca
+        ..aacc77777cca
+        ..aacc77777cca
+        .aacc77777ccaa
+        .aacc77777ccaa
+        aacc77777ccaa.
+        aacc77777ccaa.
+        aacc77777ccaa.
+        .aacc77777ccaa
+        .aacc77777ccaa
+        ..aacc777ccaa.
+        ...aacc777ccaa
+        ...aacc777ccaa
+        ...aac777caa..
+        ...aac777caa..
+        aaacc77777ccaa
+        aacc77777ccaa.
+        .aacc777ccaa..
+        ..aac777caa...
+        ....ac777ca...
+    """, 2);
+}
+
+fn load_looks() {
+    // the 16 colours, a glow mark (*n) after the colour, a name after the mark
+    palette(r"""
+        0b0e14:VOID 151b27:NIGHT 212a3a:DUSK 35425a:SLATE
+        34503a:MOSS 687891:FOG a5b2c4:MIST dde5ee:FROST
+        40261c:CINDER 8e1d19:EMBER d4401c*2:FLAME 85552f:TIMBER
+        ffb53d*5:AMBER efd08c:SAND 83995e:LICHEN 4b9bc9:TIDE
+    """);
+    load_textures_a();
+    load_textures_b();
+    load_textures_c();
+    load_textures_d();
+    load_textures_e();
+    load_textures_f();
+    load_blocks();
+    load_blocks_b();
+    load_blocks_c();
+    load_sprites();
+    load_sprites_b();
+}

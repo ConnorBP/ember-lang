@@ -96,6 +96,7 @@ struct Music {
 
 struct Device {
     uint8_t fb[kFbBytes];
+    int64_t draw_us = 0;   // wall microseconds spent inside vox_draw since the host last read ec_stat(18) (the picture, apart from the tick)
     int pen = 7;
     int64_t cam_x = 0, cam_y = 0;
     int64_t cur_x = 0, cur_y = 0, cur_x0 = 0;
@@ -177,7 +178,7 @@ void device_palette_hot_swap(const char* src, size_t len);
 // top-level function of the same name keeps its own: compile_inner drops these natives from that cart's table.
 bool native_is_overridable(const std::string& name);
 
-// Registers the 94 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 128 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);
@@ -196,5 +197,8 @@ const std::string& runtime_diag();
 int runtime_stat(int which);
 void runtime_set_backend(int backend);
 const char* runtime_backend_reason();
+int runtime_wasm_step(int max_ms);
+int runtime_wasm_stat(int which);
+const std::string& runtime_wasm_check(const char* out_path);
 
 }  // namespace ember::console

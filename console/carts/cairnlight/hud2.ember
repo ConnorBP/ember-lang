@@ -1,0 +1,329 @@
+// CAIRNLIGHT - the survival HUD: the warmth meter (ten embers, banked ones in amber), the day clock, danger at the edge, the frost and the red flash,
+// the line above the hotbar, the prompt at the crosshair, the satchel's bundle and the open doors in the world, the pause screen and the ledger.
+
+fn creature_name(k: i64) -> i64 {
+    if (k == K_TUFT) { return text("TUFT"); }
+    if (k == K_RIMER) { return text("RIMER"); }
+    if (k == K_WING) { return text("GUTTERWING"); }
+    if (k == K_GNAWL) { return text("GNAWL"); }
+    if (k == K_TOLL) { return text("TOLL"); }
+    if (k == K_DRIFT) { return text("DRIFT"); }
+    if (k == K_SLAG) { return text("SLAGLING"); }
+    if (k == K_STILT) { return text("STILT"); }
+    return text("MOSSBACK");
+}
+// a thing's name, centred and outlined, at row y
+fn oname(id: i64, y: i64, c: i64) {
+    cursor(0 - 100, y);
+    let w: i64 = item_name(id) + 100;
+    let x: i64 = (160 - w) / 2;
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); item_name(id);
+    cursor(x - 1, y); item_name(id);
+    cursor(x, y + 1); item_name(id);
+    cursor(x, y - 1); item_name(id);
+    color(c);
+    cursor(x, y); item_name(id);
+}
+fn cname(k: i64, y: i64, c: i64) {
+    cursor(0 - 100, y);
+    let w: i64 = creature_name(k) + 100;
+    let x: i64 = (160 - w) / 2;
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, y); creature_name(k);
+    cursor(x - 1, y); creature_name(k);
+    cursor(x, y + 1); creature_name(k);
+    cursor(x, y - 1); creature_name(k);
+    color(c);
+    cursor(x, y); creature_name(k);
+}
+fn draw_msg() {
+    if (g_msg_t <= 0) { return; }
+    cursor(0 - 100, 112);
+    let w: i64 = msg_text(g_msg) + 100;
+    let x: i64 = (160 - w) / 2;
+    color(C_TEXT_SHADOW);
+    cursor(x + 1, 112); msg_text(g_msg);
+    cursor(x - 1, 112); msg_text(g_msg);
+    cursor(x, 113); msg_text(g_msg);
+    cursor(x, 111); msg_text(g_msg);
+    color(C_ACCENT);
+    cursor(x, 112); msg_text(g_msg);
+}
+
+// the prompt by the crosshair: what you point at and which button does what; the mining prompt stops after you have done it three times
+fn draw_prompt() {
+    if (g_wet == 2) { ctext(88, C_ACCENT, "HOLD A TO SWIM UP"); return; }
+    if (g_aimc >= 0) {
+        let k: i64 = c_k[g_aimc];
+        cname(k, 80, hostile_kind(k) ? C_FLAME : C_TEXT);
+        // its health in pips
+        color(hostile_kind(k) ? C_EMBER : C_LINE);
+        for (let mut q: i64 = 0; q < min_i64(c_hp[g_aimc], 8); q += 1) { rect(80 - 2 * min_i64(c_hp[g_aimc], 8) + q * 4, 89, 3, 2); }
+        if (k == K_TUFT && g_hint_seen != 0) { ctext(93, C_DIM, g_stk != 0 ? "SLOWLY, THEN X" : "SLOWLY, THEN B"); }
+        return;
+    }
+    if (g_hit >= 0) {
+        let c: i64 = g_hit & 0xffffff;
+        let id: i64 = vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+        if (usable(id)) {
+            oname(id, 80, C_TEXT);
+            ctext(89, C_ACCENT, g_stk != 0 ? "L2 OR X: USE" : "B: USE");
+            return;
+        }
+        if (mine_need(id) > 0 && g_mine_acts < 3) {
+            if (g_stk != 0) { otext(66, 80, C_ACCENT, "R2 MINE"); } else { otext(70, 80, C_ACCENT, "A MINE"); }
+            return;
+        }
+        if (hardness(id) == 0 && id != B_WATER && id != B_AIR && g_mine_acts < 3) { otext(62, 80, C_DIM, "TOO HARD"); return; }
+    }
+    if (g_inv_n[g_sel] > 0 && g_place_acts < 3 && place_target() >= 0 && placeable(g_inv_id[g_sel])) {
+        if (g_stk != 0) { otext(64, 80, C_ACCENT, "L2 PLACE"); } else { otext(68, 80, C_ACCENT, "B PLACE"); }
+    } else if (g_inv_n[g_sel] <= 0 && inv_total() > 0 && place_target() >= 0) {
+        if (g_stk != 0) { ctext(88, C_DIM, "EMPTY SLOT: L1 R1 CHOOSE"); } else { ctext(88, C_DIM, "EMPTY SLOT: SELECT+LEFT RIGHT"); }
+    }
+}
+
+// ---- warmth ----
+fn draw_warmth() {
+    let low: bool = g_warm < 3 * EMBER;
+    let blink: bool = low && ((g_play_t >> 3) & 1) == 0;
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let x: i64 = 3 + i * 7;
+        // the bank, in amber, behind: a strip above each ember it covers
+        let b: i64 = clamp_i64(g_bank - i * EMBER, 0, EMBER);
+        if (b > 0) { color(C_SAND); rect(x, 119, (b * 6) / EMBER + 1, 2); }
+        color(C_CINDER);
+        rect(x - 1, 121, 7, 8);
+        color(C_VOID);
+        rect(x, 122, 5, 6);
+        let f: i64 = clamp_i64(g_warm - i * EMBER, 0, EMBER);
+        let h: i64 = (f * 6 + EMBER - 1) / EMBER;
+        if (h > 0) {
+            color(blink ? C_CINDER : (g_warm < 5 * EMBER ? C_EMBER : C_FLAME));
+            rect(x, 128 - h, 5, h);
+            if (h >= 4 && !blink) { color(C_SAND); rect(x + 1, 128 - h, 3, 1); }
+        }
+    }
+    // what the cold is doing to it right now
+    if (g_rate != 0) {
+        color(g_rate > 0 ? C_GOOD : C_FLAME);
+        cursor(76, 122);
+        if (g_rate > 0) { text("+"); num(g_rate); } else { text("-"); num(0 - g_rate); }
+    }
+    // breath
+    if (g_breath < 600) {
+        color(C_TIDE);
+        for (let mut q: i64 = 0; q < (g_breath + 59) / 60; q += 1) { circb(6 + q * 8, 112, 2); }
+    }
+}
+// the day: day, dusk, night, dawn on a bar, with the hour marked
+fn draw_clock() {
+    let t: i64 = g_time % DAY_TICKS;
+    let x0: i64 = 90;
+    let w: i64 = 66;
+    let day_w: i64 = (w * 25200) / DAY_TICKS;
+    let dusk_w: i64 = (w * 3600) / DAY_TICKS;
+    let night_w: i64 = (w * 10800) / DAY_TICKS;
+    color(C_FOG); rect(x0, 123, day_w, 4);
+    color(C_SAND); rect(x0 + day_w, 123, dusk_w, 4);
+    color(C_DUSK); rect(x0 + day_w + dusk_w, 123, night_w, 4);
+    color(C_SAND); rect(x0 + day_w + dusk_w + night_w, 123, w - day_w - dusk_w - night_w, 4);
+    color(C_TEXT_SHADOW); rect(x0 + (w * t) / DAY_TICKS - 1, 121, 4, 8);
+    color(C_TEXT); rect(x0 + (w * t) / DAY_TICKS, 121, 2, 8);
+    color(C_DIM);
+    cursor(x0, 114);
+    text("DAY "); num(day_index() + 1);
+    if (g_world == 1) { color(C_DIM); text(" "); season_name(season()); }
+    if (g_gale != 0) { color(C_TIDE); text(" GALE"); }
+    else if (g_sleet != 0) { color(C_TIDE); text(" SLEET"); }
+    else if (g_ashfall != 0) { color(C_FOG); text(" ASH"); }
+    else if (night_level() >= 8) { color(C_FROST); text(" NIGHT"); }
+}
+fn draw_frost() {
+    if (g_warm < 3 * EMBER) {
+        color(C_FROST);
+        for (let mut y: i64 = 0; y < 144; y += 2) { pset(((y >> 1) & 1), y, C_FROST); pset(159 - ((y >> 1) & 1), y + 1, C_FROST); pset(2 + ((y >> 2) & 1), y + 1, C_MIST); pset(157 - ((y >> 2) & 1), y, C_MIST); }
+        for (let mut x: i64 = 0; x < 160; x += 2) { pset(x + ((x >> 3) & 1), 0, C_FROST); }
+    }
+    if (g_hurt_t > 0) {
+        color(C_EMBER);
+        let w: i64 = 1 + (g_hurt_t >> 2);
+        rect(0, 0, 160, w); rect(0, 144 - w, 160, w); rect(0, 0, w, 144); rect(160 - w, 0, w, 144);
+        if (g_hurt_x != 0 || g_hurt_z != 0) {
+            let sx: i64 = marker_sx_to(g_px + g_hurt_x, g_pz + g_hurt_z);
+            let on: bool = sx > 8 && sx < 152;
+            color(C_FLAME);
+            if (on) { rect(sx - 4, 104, 9, 2); rect(sx - 2, 106, 5, 2); } else if (sx <= 8) { rect(0, 70, 5, 10); } else { rect(155, 70, 5, 10); }
+        }
+    }
+}
+
+fn draw_play_hud() {
+    draw_crosshair();
+    draw_goal();
+    draw_marker();
+    draw_hint();
+    draw_prompt();
+    draw_move_hint();
+    draw_frost();
+    draw_danger();
+    draw_warmth();
+    draw_clock();
+    draw_hotbar();
+    draw_msg();
+    if (g_banner_t > 0) { draw_finale(); }
+    if (g_won != 0 && g_won_t < 700 && g_won_t > 0) { draw_ending(); }
+    draw_save_corner();
+}
+fn draw_finale() {
+    panel(10, 40, 140, 44);
+    if (g_banner_k == 0) {
+        ctext(46, C_ACCENT, "THE FIRST CAIRN BURNS");
+        ctext(56, C_TEXT, g_world != 1 ? "THREE ARE STILL COLD" : "THREE MORE ARE COLD");
+        ctext(66, C_DIM, "THE COLD KEEPS OFF 24 BLOCKS");
+        ctext(75, C_DIM, "KEEP BUILDING. ANY BUTTON");
+    } else if (g_banner_k == 4) {
+        ctext(46, C_FLAME, "THE GREAT CAIRN BURNS");
+        ctext(56, C_TEXT, "THE SKY GOES DARK");
+        ctext(66, C_DIM, "HOLD THE FLAME UNTIL DAWN");
+        ctext(75, C_DIM, "LAMPS KEEP THE RIMERS OFF");
+    } else {
+        ctext(46, C_ACCENT, g_banner_k == 1 ? "THE FEN CAIRN BURNS" : (g_banner_k == 2 ? "THE TEETH CAIRN BURNS" : "THE RIME CAIRN BURNS"));
+        ctext(56, C_TEXT, cairns_lit_n() >= 4 ? "ALL FOUR BURN" : "THE FROST SHORTENS");
+        ctext(66, C_DIM, cairns_lit_n() >= 4 ? "CLIMB THE PEAK" : "THE COLD KEEPS OFF 24 BLOCKS");
+        ctext(75, C_DIM, "ANY BUTTON");
+    }
+}
+// the ending: the Great flame held until dawn
+fn draw_ending() {
+    panel(8, 30, 144, 76);
+    ctext(36, C_ACCENT, "THE SUN HOLDS");
+    ctext(48, C_TEXT, "THE GREAT FLAME BURNT TO DAWN");
+    ctext(58, C_TEXT, "AND THE SKY WILL NOT FAIL NOW");
+    cursor(14, 72); color(C_DIM); text("DAYS "); num(day_index() + 1); text("  DEATHS "); num(g_deaths); text("  KILLS "); num(g_kills);
+    ctext(86, C_DIM, "THE ISLAND IS YOURS. KEEP BUILDING");
+    ctext(96, C_DIM, "ANY BUTTON");
+}
+
+// ---- in the world: your bundle and open doors ----
+fn bundles_draw() {
+    for (let mut b: i64 = 0; b < NBD; b += 1) {
+        if (g_bd_on[b] != 0) {
+            vox_at(g_bd_x[b] * 256 + 128, g_bd_y[b] * 256 + 4, g_bd_z[b] * 256 + 128);
+            vox_spr(13, 150, 150, 0);
+        }
+    }
+}
+fn doors_draw() {
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        if (g_dr_on[i] != 0) {
+            vox_at(g_dr_x[i] * 256 + 20, g_dr_y[i] * 256, g_dr_z[i] * 256 + 128);
+            vox_spr(14, 40, 480, 0);
+        }
+    }
+}
+
+// ---- the pause screen and the ledger ----
+fn draw_pause() {
+    panel(14, 30, 132, 84);
+    ctext(36, C_SAND, "PAUSED");
+    ctext(46, g_sv_state == 3 ? C_FLAME : C_GOOD, g_sv_state == 3 ? "NOT SAVED" : (g_sv_state == 1 ? "SAVING" : "SAVED"));
+    ctext(58, C_TEXT, "START  KEEP PLAYING");
+    ctext(67, C_TEXT, "A  SATCHEL AND MAKING");
+    ctext(76, C_TEXT, "SELECT  SETTINGS");
+    ctext(85, C_DIM, "B  SAVE AND BACK TO THE TITLE");
+    ctext(94, C_DIM, g_stk != 0 ? "CLICK L STICK SPRINT  R LEVEL" : "TAP UP TWICE: SPRINT");
+    ctext(103, C_DIM, g_diff == 0 ? "QUIET WORLD" : (g_diff == 1 ? "NORMAL WORLD" : "HARSH WORLD"));
+}
+fn ledger_line(y: i64, i: i64, step: i64) {
+    let done: bool = ((g_done >> i) & 1) != 0;
+    let now: bool = step == i;
+    let c: i64 = done ? C_GOOD : (now ? C_TEXT : C_DIM);
+    if (done) { otext(10, y, C_GOOD, "X"); } else if (now) { otext(10, y, C_ACCENT, ">"); } else { otext(10, y, C_DIM, "-"); }
+    if (i == 0) { otext(20, y, c, "REACH THE COLD CAIRN"); }
+    else if (i == 1) { otext(20, y, c, "TAKE EIGHT LOAM"); }
+    else if (i == 2) { otext(20, y, c, "CUT FOUR CINDERWOOD"); }
+    else if (i == 3) { otext(20, y, c, "MAKE A WORKSTONE"); }
+    else if (i == 4) { otext(20, y, c, "MAKE A SLATE PICK"); }
+    else if (i == 5) { otext(20, y, c, "FIND WARMTH AT FIRST DUSK"); }
+    else if (i == 6) { otext(20, y, c, "LIVE UNTIL DAWN"); }
+    else if (i == 7) { otext(20, y, c, "FIND AN EMBERSTONE"); }
+    else { otext(20, y, c, "SET IT IN THE BOWL"); }
+}
+global g_led_hint: i64 = 0;
+global g_led_show: i64 = 0;     // 1 while the re-read hint popup is up (up and down open it)
+fn draw_ledger() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_SAND, "THE LEDGER");
+    let step: i64 = goal_step();
+    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) { ledger_line(28 + i * 8, i, step); }
+    color(C_LINE); rect(6, 101, 148, 1);
+    // the day and your things
+    color(C_DIM);
+    cursor(8, 104); text("DAY "); num(day_index() + 1); text("  NIGHTS "); num(day_index()); text("  DEATHS "); num(g_deaths);
+    let b: i64 = nearest_bundle();
+    cursor(8, 112);
+    if (b >= 0) {
+        color(C_FROST); text("BUNDLE "); num(dist2d(g_px, g_pz, g_bd_x[b] * 256, g_bd_z[b] * 256) / 256); text(" BLOCKS AWAY");
+    } else if (g_lit != 0) { color(C_GOOD); text("THE FIRST CAIRN BURNS"); }
+    else { text("X DONE   > NOW   - NEXT"); }
+    // the hints seen: up and down read them
+    let mut n: i64 = 0;
+    for (let mut h: i64 = 0; h < NHINT; h += 1) { if (((g_hint_seen >> h) & 1) != 0) { n += 1; } }
+    cursor(8, 120);
+    color(C_ACCENT);
+    text("HINTS "); num(n); if (n > 0) { color(C_DIM); text("  UP DOWN: READ"); }
+}
+// the ledger's second page: a hint to read again
+fn draw_ledger_hint() {
+    let mut want: i64 = g_led_hint;
+    let mut found: i64 = 0 - 1;
+    for (let mut h: i64 = 0; h < NHINT; h += 1) {
+        if (((g_hint_seen >> h) & 1) != 0) { if (want == 0) { found = h; break; } want -= 1; }
+    }
+    if (found < 0) { g_led_hint = 0; return; }
+    panel(4, 70, 152, 24);
+    color(C_TEXT); cursor(8, 74); hint_l1(found);
+    color(C_DIM); cursor(8, 83); hint_l2(found);
+}
+
+// ---- the ledger as the guide: page 1 the cairns, page 2 the year (left and right turn the page) ----
+global g_led_page: i64 = 0;
+fn led_cairn_row(y: i64, k: i64, name_c: i64) {
+    let lit: bool = cairn_lit(k);
+    otext(8, y, lit ? C_GOOD : C_TEXT, lit ? "X" : "-");
+    cursor(16, y); color(lit ? C_GOOD : C_TEXT);
+    if (k == 0) { text("COLD CAIRN"); } else if (k == 1) { text("FEN CAIRN"); } else if (k == 2) { text("TEETH CAIRN"); } else if (k == 3) { text("RIME CAIRN"); } else { text("GREAT CAIRN"); }
+    cursor(100, y); color(lit ? C_GOOD : C_DIM); text(lit ? "BURNS" : "COLD");
+    color(C_DIM); cursor(16, y + 8);
+    if (k == 0) { text("AN EMBERSTONE IN THE BOWL"); }
+    else if (k == 1) { if (((g_hint_seen >> H_FEN) & 1) != 0 || lit) { text("WET HANDS: CAUSEWAY, SLUICE, DRY"); } else { text("SOMEWHERE EAST ON THE ROAD"); } }
+    else if (k == 2) { if (((g_hint_seen >> H_TEETH) & 1) != 0 || lit) { text("WIND: SHUT ALL 4 SIDES, OR DAWN"); } else { text("SOMEWHERE SOUTH ON THE ROAD"); } }
+    else if (k == 3) { if (((g_hint_seen >> H_RIME) & 1) != 0 || lit) { text("WARM HANDS: FROST ICE, CAUSEWAY"); } else { text("FAR SOUTH-EAST, ROAD ON ROAD"); } }
+    else { if (((g_hint_seen >> H_PEAK) & 1) != 0 || lit) { text("ALL FOUR, THEN HOLD TO DAWN"); } else { text("THE PEAK IN THE MIDDLE"); } }
+}
+fn draw_ledger_cairns() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_SAND, "THE CAIRNS");
+    for (let mut k: i64 = 0; k < NCAIRN; k += 1) { led_cairn_row(27 + k * 18, k, 0); }
+    color(C_LINE); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
+}
+fn draw_ledger_year() {
+    panel(4, 14, 152, 112);
+    ctext(18, C_SAND, "THE YEAR");
+    let s: i64 = season();
+    cursor(8, 28); color(C_TEXT); text("YEAR "); num(year_no()); text("  DAY "); num((day_index() % 12) + 1); text(" OF 12  "); color(C_ACCENT); season_name(s);
+    cursor(8, 37); color(s == 0 ? C_GOOD : C_DIM); text("THAW: CROPS GROW TWICE AS FAST");
+    cursor(8, 45); color(s == 1 ? C_GOOD : C_DIM); text("ASH: DIM DAYS, KEEP A LIGHT");
+    cursor(8, 53); color(s == 2 ? C_GOOD : C_DIM); text("FROST: LONG NIGHTS, LAKES FREEZE");
+    cursor(8, 65); color(C_TEXT); text("TODAY: ");
+    if (g_gale != 0) { text("GALE"); } else if (g_sleet != 0) { text("SLEET"); } else if (g_ashfall != 0) { text("ASHFALL"); } else { text("CLEAR"); }
+    cursor(8, 77); color(C_DIM); text("ASHROOT: SOW NEAR A FIRE");
+    cursor(8, 85); text("CELLARCAP: SOW IN THE DARK");
+    cursor(8, 93); text("RIMEKALE: SOW IN THE COLD");
+    cursor(8, 101); text("A PICKED CROP GIVES A SEED");
+    color(C_LINE); rect(6, 116, 148, 1);
+    otext(8, 118, C_DIM, "LEFT RIGHT: PAGES");
+}

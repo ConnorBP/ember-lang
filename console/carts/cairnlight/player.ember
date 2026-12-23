@@ -1,0 +1,228 @@
+// CAIRNLIGHT - the body and how it is driven: looking, walking, running, jumping, swimming. The console's body (body_*) does the
+// collision (one rule for the player, falling blocks and items): this file chooses a velocity each tick and reads the place back.
+// The body is 0.6 wide and 1.7 high. It has weight (the console's gravity), steps up one block, floats in water, and with the
+// careful button never walks off an edge. The walls are the world's sides, bottom and top.
+//
+// Feel: full walking speed in 6 ticks and a stop in 5, less control in the air, a sprint (one press of the left stick's click, or G,
+// or a second tap of UP on a D-pad alone) one and a half times as fast with a wider view, quicker steps and a longer jump, which goes
+// on while the stick is held forward and ends when it is let go, when you stop against something, in water, or on a second click; a
+// jump remembered for 6 ticks before landing and allowed for 6 ticks after leaving an edge, and the eye dips on a hard landing.
+// Jumping speed 848 (1/4096 block a tick) rises 1.27 blocks: over one block, not two. The right stick's click levels the view.
+
+const HW: i64 = 77;             // half the width
+const BH: i64 = 434;            // the body spans py .. py + BH
+const EYE: i64 = 384;           // the eye is 1.5 blocks up
+const JUMP_V: i64 = 848;
+const JUMP_V_SPRINT: i64 = 920;  // a sprinting jump goes higher and, at the faster speed, a good deal farther
+const WALK16: i64 = 288;        // 1/4096 block a tick at full stick: 4.2 blocks a second
+const REACH: i64 = 5 * 256;
+const PB: i64 = 0;              // the player's body
+
+// the input of the player, which is nothing while the satchel is open or the player is asleep
+global g_blind: bool = false;
+fn bt(b: i64) -> bool { if (g_blind) { return false; } return btn(b); }
+fn bp(b: i64) -> bool { if (g_blind) { return false; } return btnp(b); }
+fn sk(a: i64, b: i64) -> i64 { if (g_blind) { return 0; } return stick(a, b); }
+
+fn cx(v: i64) -> i64 { return ((v + 1024) >> 8) - 4; }
+
+// the shaping of a stick value: fine near the centre, linear at the end. Mouse look arrives as a small stick value.
+fn shape(v: i64) -> i64 { return (v + (v * abs_i64(v)) / 127) / 2; }
+
+// a stick value with the player's extra dead zone taken off
+fn dead(v: i64) -> i64 {
+    let dz: i64 = g_set_dz * 6;
+    if (abs_i64(v) <= dz) { return 0; }
+    return v > 0 ? ((v - dz) * 127) / (127 - dz) : ((v + dz) * 127) / (127 - dz);
+}
+
+// what the console says the player holds: sticks (or a keyboard, or a mouse) mean the STICKS layout from the first frame
+fn read_layout() {
+    g_caps = pad_caps();
+    if ((g_caps & (1 | 2 | 128 | 256)) != 0) { g_stk = 1; }
+}
+
+fn wet_of(r: i64) -> i64 {
+    if ((r & 32) != 0) { return 2; }
+    if ((r & 16) != 0) { return 1; }
+    return 0;
+}
+
+// put the body where g_px, g_py, g_pz say (a new run, or a test that moves the player)
+fn player_place() {
+    body_size(PB, 2 * HW, BH, 1);
+    body_set(PB, g_px, g_py, g_pz);
+    g_vx = 0; g_vz = 0; g_vy = 0;
+}
+
+fn approach(v: i64, target: i64, step: i64) -> i64 {
+    if (v < target) { return min_i64(v + step, target); }
+    return max_i64(v - step, target);
+}
+
+// the whole input for one tick of play: look, walk, jump
+fn player_tick() {
+    read_layout();
+    let lx: i64 = dead(sk(0, 0));
+    let ly: i64 = dead(sk(0, 1));
+    let rx: i64 = dead(sk(1, 0));
+    let ry: i64 = dead(sk(1, 1));
+    if (sk(0, 0) != 0 || sk(0, 1) != 0 || sk(1, 0) != 0 || sk(1, 1) != 0 || bt(8) || bt(9) || bt(10) || bt(11) || bt(12) || bt(13)) { g_stk = 1; }
+    let mut fwd: i64 = 0;
+    let mut strafe: i64 = 0;
+    let mut jump_held: bool = false;
+    let mut jump_press: bool = false;
+    let careful: bool = bt(5);
+    if (g_stk != 0) {
+        fwd = 0 - ly;
+        strafe = lx;
+        g_yaw16 += (shape(rx) * 5 * g_set_look) / 3;
+        g_pitch16 += (shape(g_set_inv != 0 ? ry : 0 - ry) * 3 * g_set_look) / 3;
+        jump_held = bt(4);
+        jump_press = bp(4);
+    } else {
+        if (bt(7)) {
+            if (bt(2)) { g_pitch16 += 400; }
+            if (bt(3)) { g_pitch16 -= 400; }
+            jump_held = bt(4);
+            jump_press = bp(4);
+        } else {
+            if (bt(2)) { fwd = 127; }
+            if (bt(3)) { fwd = 0 - 127; }
+            if (bt(0)) { g_yaw16 -= 600; }
+            if (bt(1)) { g_yaw16 += 600; }
+            // in water A swims up (the walk keys keep walking); out of it A mines, and SELECT + A jumps
+            if (g_wet > 0) { jump_held = bt(4); }
+        }
+    }
+    g_yaw16 = g_yaw16 & 65535;
+    g_pitch16 = clamp_i64(g_pitch16, 0 - 15900, 15900);
+    let yaw: i64 = g_yaw16 >> 4;
+    let sy: i64 = isin(yaw);
+    let cy: i64 = icos(yaw);
+    let a: i64 = abs_i64(fwd);
+    let b: i64 = abs_i64(strafe);
+    let len: i64 = max_i64(a, b) + (min_i64(a, b) * 3) / 8;
+    if (len > 127) { fwd = (fwd * 127) / len; strafe = (strafe * 127) / len; }
+
+    // sprint: one click starts it, it ends when the stick is let go or stops against something, in water, or on a second click
+    let pushing: bool = fwd > 25;
+    if (g_stk == 0) {
+        if (g_dtap > 0) { g_dtap -= 1; }
+        if (bp(2) && !bt(7)) {
+            if (g_dtap > 0) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; g_dtap = 0; }
+            else { g_dtap = 14; }
+        }
+    } else if (bp(18)) {
+        if (g_sprint != 0) { g_sprint = 0; }
+        else if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprint_idle = 0; g_sprints += 1; }
+        else { g_sprint = 1; g_sprint_t = 0; g_sprint_idle = 0; }
+    }
+    if (bp(19)) { g_pitch16 = 0; }
+    g_sprint_t += 1;
+    if (g_sprint == 1) {
+        if (pushing) { g_sprint = 2; g_sprint_t = 0; g_sprints += 1; }
+        else if (g_sprint_t > 40) { g_sprint = 0; }
+    } else if (g_sprint == 2) {
+        if (pushing) { g_sprint_idle = 0; } else { g_sprint_idle += 1; }
+        let sp: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+        if (g_sprint_idle >= 3 || g_wet > 0 || (g_sprint_t > 12 && sp < WALK16 / 2)) { g_sprint = 0; }
+    }
+    g_run = g_sprint == 2 ? 1 : 0;
+
+    // somebody moved the player (a new run, a test): the body follows
+    if (g_px != body_get(PB, 0) || g_py != body_get(PB, 1) || g_pz != body_get(PB, 2)) { player_place(); }
+
+    let wet: i64 = g_wet;
+    let mut full: i64 = WALK16;
+    if (g_run != 0 && wet == 0) { full = (WALK16 * 8) / 5; }
+    if (wet > 0) { full = WALK16 / 2; }
+    let tx: i64 = ((fwd * sy + strafe * cy) * full) / 2080768;
+    let tz: i64 = ((fwd * cy - strafe * sy) * full) / 2080768;
+    let moving: bool = tx != 0 || tz != 0;
+    let mut acc: i64 = full / 6;
+    if (!moving) { acc = full / 5; }
+    if (g_ground == 0 && wet == 0) { acc = full / 18; }        // little control in the air
+    let mut vx: i64 = approach(g_vx, tx, acc) + g_kn_x;
+    let mut vz: i64 = approach(g_vz, tz, acc) + g_kn_z;
+    // beyond the shelf a current pushes a swimmer back toward the island
+    if (wet > 0) {
+        let gx: i64 = (g_wx / 2) * 256 - g_px;
+        let gz: i64 = (g_wz / 2) * 256 - g_pz;
+        let rr: i64 = g_wx > 128 ? 150 : 56;
+        if (gx * gx + gz * gz > rr * 256 * rr * 256) {
+            vx += gx > 0 ? 90 : 0 - 90;
+            vz += gz > 0 ? 90 : 0 - 90;
+        }
+    }
+    // vertical: the body has the weight; here the jump and the swimming
+    let mut vy: i64 = body_get(PB, 4);
+    if (g_ground != 0) { g_coy = 6; } else if (g_coy > 0) { g_coy -= 1; }
+    if (jump_press || jump_held) { g_jbuf = 6; } else if (g_jbuf > 0) { g_jbuf -= 1; }
+    if (wet > 0) {
+        if (jump_held) {
+            if (wet == 2) { vy = min_i64(vy + 70, 330); }
+            else { vy = 480; }
+        }
+    } else if (g_jbuf > 0 && g_coy > 0) {
+        vy = g_run != 0 ? JUMP_V_SPRINT : JUMP_V;
+        g_jbuf = 0;
+        g_coy = 0;
+        g_jumps += 1;
+    }
+    if (g_kn_y > 0) { vy = max_i64(vy, g_kn_y); g_kn_y = 0; }
+    // a ladder: push against its face to climb, B holds still, otherwise you slide down it slowly
+    if (ladder_contact()) {
+        if (fwd > 25 || jump_held) { vy = 260; }
+        else if (careful) { vy = 64; }
+        else { vy = max_i64(vy, 0 - 90); }
+    }
+    // the Builder world flies: a double tap of A (or SELECT + A on the D-pad) toggles it; A climbs, B sinks
+    let mut flags: i64 = careful ? 3 : 1;
+    if (g_world == 2) {
+        if (g_fly_t > 0) { g_fly_t -= 1; }
+        if (jump_press) { if (g_fly_t > 0) { g_fly = 1 - g_fly; g_fly_t = 0; } else { g_fly_t = 14; } }
+        if (g_fly != 0) {
+            flags = 8 | 1;
+            vy = jump_held ? 420 : (bt(5) ? 0 - 420 : 0);
+        }
+    }
+    body_size(PB, 2 * HW, BH, flags);
+    body_vel(PB, vx, vy, vz);
+    curtains_open();
+    let r: i64 = body_step(PB);
+    curtains_close(false);
+    g_px = body_get(PB, 0);
+    g_py = body_get(PB, 1);
+    g_pz = body_get(PB, 2);
+    g_vx = body_get(PB, 3);
+    g_vy = body_get(PB, 4);
+    g_vz = body_get(PB, 5);
+    g_ground = r & 1;
+    g_wet = wet_of(r);
+    if ((r & 64) != 0) { g_lag -= 256; }
+    let fallen: i64 = r >> 8;
+    if (fallen >= 3) {
+        g_fall = fallen;
+        g_lag = min_i64(g_lag, 0 - min_i64(fallen * 9, 110));
+        sfx_step();
+        fall_harm(fallen);
+    }
+    // the eye settles after a step or a landing
+    if (g_lag < 0) { g_lag = min_i64(0, g_lag + 20); }
+    if (g_ground != 0 && moving) { g_walk_t += (g_run != 0 ? 2 : 1); g_dist_walked += (abs_i64(g_vx) + abs_i64(g_vz)) / 16; }
+}
+
+// is a ladder touching the body's sides, at the feet or the chest?
+fn ladder_contact() -> bool {
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        let dx: i64 = d == 0 ? HW + 50 : (d == 1 ? 0 - HW - 50 : 0);
+        let dz: i64 = d == 2 ? HW + 50 : (d == 3 ? 0 - HW - 50 : 0);
+        if (vox_get(cx(g_px + dx), cx(g_py + 90), cx(g_pz + dz)) == B_LADDER || vox_get(cx(g_px + dx), cx(g_py + 300), cx(g_pz + dz)) == B_LADDER) { return true; }
+    }
+    return false;
+}
+
+fn eye_x() -> i64 { return g_px; }
+fn eye_y() -> i64 { return g_py + EYE + g_lag; }
+fn eye_z() -> i64 { return g_pz; }

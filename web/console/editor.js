@@ -81,7 +81,41 @@
     ['lb_score', 'lb_score(idx: i64) -> i64', 'integer score of entry idx (0 if out of range)'],
     ['lb_draw_name', 'lb_draw_name(idx: i64, x: i64, y: i64) -> i64', 'draw the player tag for entry idx at (x, y); returns new cursor x'],
     ['lb_name_char', 'lb_name_char(idx: i64, pos: i64) -> i64', 'ASCII code of character pos in entry idx player tag (0 out of range)'],
-    ['lb_my_rank', 'lb_my_rank() -> i64', '1-based rank returned by your last lb_submit() (0 if none)']
+    ['lb_my_rank', 'lb_my_rank() -> i64', '1-based rank returned by your last lb_submit() (0 if none)'],
+    ['vox_new', 'vox_new(sx: i64, sy: i64, sz: i64) -> i64', 'make an empty block world (sx, sz 16..256, sy 16..64, at most 1,048,576 cells); returns the cell count, 0 if refused'],
+    ['vox_get', 'vox_get(x: i64, y: i64, z: i64) -> i64', 'the block at a cell: 0 air, 0 above the world, -1 beside or below it'],
+    ['vox_set', 'vox_set(x: i64, y: i64, z: i64, id: i64) -> i64', 'put block id (0..63); returns the old block, -1 if nothing was written'],
+    ['vox_box', 'vox_box(a: i64, b: i64, id: i64, over: i64) -> i64', 'fill the box between cells a and b (x | y << 8 | z << 16); over -1 fills all, 0..63 replaces only that block; returns cells changed'],
+    ['vox_ball', 'vox_ball(c: i64, r: i64, id: i64, over: i64) -> i64', 'fill a ball of radius r (quarter blocks, 0..64) around cell c; returns cells changed'],
+    ['vox_tex', 'vox_tex(art: u8[], t: i64) -> i64', 'texture t (0..95) from 8x8 hex art, a dot is a hole; 1 ok, 0 rejected'],
+    ['vox_block', 'vox_block(id: i64, side: i64, top: i64, flags: i64)', 'how block id (1..63) looks: side texture, top texture, flags 1 liquid, 2 glow, 4 holes, 8 not a target'],
+    ['vox_cam', 'vox_cam(x: i64, y: i64, z: i64)', 'the eye in 1/256 block, kept inside the world'],
+    ['vox_look', 'vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)', 'yaw 4096 to a turn, pitch -1000..1000 (up positive), view distance 4..32 blocks, flag 1 far hills'],
+    ['vox_sky', 'vox_sky(high: i64, low: i64, night: i64, lamp: i64)', 'sky colours (overhead, horizon and fog), night 0..3, lantern radius in 1/256 block'],
+    ['vox_mark', 'vox_mark(cell: i64, crack: i64, c: i64)', 'outline one cell in colour c with cracks 0..8; cell -1 clears it'],
+    ['vox_draw', 'vox_draw() -> i64', 'draw the view over the whole screen (160x72 rays); 1, or 0 with no world'],
+    ['vox_pick', 'vox_pick(reach: i64) -> i64', 'what the crosshair points at within reach (1/256 block): cell + (face << 24), or -1'],
+    ['vox_at', 'vox_at(x: i64, y: i64, z: i64)', 'where the next vox_spr stands (the middle of its feet)'],
+    ['vox_spr', 'vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64', 'an upright picture in the world (id 0..63 sprite, 64..159 texture), hidden by blocks; returns pixels drawn'],
+    ['vox_icon', 'vox_icon(id: i64, x: i64, y: i64, flags: i64)', 'block id as an 8x8 icon at screen x, y (flag 1: 16x16)'],
+    ['body_set', 'body_set(i: i64, x: i64, y: i64, z: i64)', 'put body i (0..47) at a place in 1/256 block, feet at y, at rest'],
+    ['body_size', 'body_size(i: i64, w: i64, h: i64, flags: i64)', 'size in 1/256 block; flags 1 steps up, 2 careful, 4 floats, 8 no weight, 16 curtain'],
+    ['body_vel', 'body_vel(i: i64, vx: i64, vy: i64, vz: i64)', 'speed in 1/4096 block a tick'],
+    ['body_step', 'body_step(i: i64) -> i64', 'one tick of weight and collision; bits 1 ground, 2 hit x, 4 hit z, 8 head, 16 wet, 32 eyes wet, 64 stepped up, fallen quarter blocks from bit 8'],
+    ['body_get', 'body_get(i: i64, what: i64) -> i64', '0..2 place, 3..5 speed (1/4096), 6 block underfoot, 7 on ground'],
+    ['vox_light', 'vox_light(x: i64, y: i64, z: i64) -> i64', 'light of an air cell: lamp bits 0..3, sky bits 4..6; 0 for a block, -1 outside'],
+    ['vox_relight', 'vox_relight() -> i64', 'work off owed light (100,000 units at most); 1 when all lit'],
+    ['vox_base', 'vox_base()', 'start recording changes to the world, for vox_pack'],
+    ['vox_tidy', 'vox_tidy() -> i64', 'pack one changed chunk; returns chunks left'],
+    ['vox_pack', 'vox_pack(dst: u8[], at: i64) -> i64', 'write the changes from byte at; the end, minus the end needed, or -(2^40) when untidy'],
+    ['vox_unpack', 'vox_unpack(src: u8[], at: i64) -> i64', 'read what vox_pack wrote, checked first; the end, or -1'],
+    ['vox_path', 'vox_path(cell: i64, r: i64) -> i64', 'walk field toward a cell within r (1..24) blocks; places reached'],
+    ['vox_toward', 'vox_toward(x: i64, y: i64, z: i64) -> i64', 'next cell to step to, or -1'],
+    ['blob_save', 'blob_save(data: u8[], arg: i64) -> i64', 'hand bytes to the host: arg = slot 0..3 + 16 * length (at most 131072); save number or 0'],
+    ['blob_load', 'blob_load(dst: u8[], slot: i64) -> i64', 'stored length, 0 none, minus the length if dst is too small'],
+    ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none 1 writing 2 stored 3 failed 4 damaged), 1 length, 2 save number'],
+    ['pad_caps', 'pad_caps() -> i64', 'what the player holds: 1 left stick, 2 right stick, 4 X Y, 8 shoulders, 16 triggers, 32 D-pad, 64 clicks, 128 keyboard, 256 mouse, 512 touch'],
+    ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],
@@ -216,7 +250,7 @@
   // ---- what a tick costs in milliseconds (the IDE's unit meter) ---------------------------------------------------
   // The same constants as console/core/ember_console.hpp (kHandheldNsPerUnit, kBrowserNsPerUnit, kFrameMs); a test keeps
   // the two in step. The handheld rate is the ANS13's JIT (2026-12-22), the browser rate the interpreter the web runs.
-  const NS_HANDHELD = 5.4, NS_BROWSER = 22, FRAME_MS = 1000 / 60;
+  const NS_HANDHELD = 5.4, NS_BROWSER = 22, NS_BROWSER_WASM = 1.3, FRAME_MS = 1000 / 60;   // NS_BROWSER_WASM: the cart runs as WebAssembly (kBrowserCompiledNsPerUnit)
   function p99Of(list) {              // the 99th percentile of a list of numbers (0 for an empty list)
     if (!list.length) return 0;
     const v = list.slice().sort(function (a, b) { return a - b; });
@@ -224,15 +258,15 @@
   }
   // costOf(units): about how many ms a tick of that many units takes on the handheld and in the browser, and which of the
   // two is over a frame ('', 'handheld', 'browser' or 'both')
-  function costOf(units) {
-    const hand = units * NS_HANDHELD / 1e6, web = units * NS_BROWSER / 1e6;
+  function costOf(units, compiled) {
+    const hand = units * NS_HANDHELD / 1e6, web = units * (compiled ? NS_BROWSER_WASM : NS_BROWSER) / 1e6;
     const h = hand > FRAME_MS, w = web > FRAME_MS;
     return { handheldMs: hand, browserMs: web, over: h && w ? 'both' : h ? 'handheld' : w ? 'browser' : '' };
   }
   function ms1(x) { return x < 10 ? x.toFixed(1) : String(Math.round(x)); }
   // perfText(unitsList): the meter's second half, e.g. "p99 1.9 ms handheld, 7.4 ms web", with a "!" on a figure over a frame
-  function perfText(unitsList) {
-    const c = costOf(p99Of(unitsList));
+  function perfText(unitsList, compiled) {
+    const c = costOf(p99Of(unitsList), !!compiled);
     return { text: 'p99 ' + ms1(c.handheldMs) + ' ms handheld' + (c.handheldMs > FRAME_MS ? '!' : '') + ', ' +
                    ms1(c.browserMs) + ' ms web' + (c.browserMs > FRAME_MS ? '!' : ''), over: c.over };
   }
@@ -1028,5 +1062,5 @@
   };
   EP.IDE = IDE;
 
-  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, SHADER_FNS: SHADER_FNS, SHADER_ANNS: SHADER_ANNS, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
+  EP.Editor = { create: create, hintFor: hintFor, tickCost: { NS_HANDHELD: NS_HANDHELD, NS_BROWSER: NS_BROWSER, NS_BROWSER_WASM: NS_BROWSER_WASM, FRAME_MS: FRAME_MS, p99Of: p99Of, costOf: costOf, perfText: perfText }, NATIVES: NATIVES, SHADER_FNS: SHADER_FNS, SHADER_ANNS: SHADER_ANNS, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
 })();

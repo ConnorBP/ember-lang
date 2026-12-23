@@ -1,0 +1,379 @@
+// CAIRNLIGHT - the wide island (world 1): 256 x 64 x 256. The old meadow island lies in its north-west corner, unchanged in its authored places; around it
+// are the Fen (east), the Teeth (south), the Rime (south-east) and the Peak in the middle, joined by land bridges and old roads with waystones.
+// Four cairns stand on the island, the Great Cairn on top of the Peak. Only integers. The world is laid in rows of columns, then features.
+
+const FEN_X: i64 = 192;
+const FEN_Z: i64 = 64;
+const TEE_X: i64 = 64;
+const TEE_Z: i64 = 192;
+const RIM_X: i64 = 192;
+const RIM_Z: i64 = 192;
+const PEAK_X: i64 = 128;
+const PEAK_Z: i64 = 128;
+const PEAK_R: i64 = 40;
+const PEAK_TOP: i64 = 45;      // the standing height (a body stands at y = PEAK_TOP) of the Great Cairn's plaza
+const REG_R: i64 = 44;          // the land of a region reaches this far from its middle, then slopes into the sea
+
+// the four lesser cairns and the great one (base cell and ground height); the bowl is 4 above the ground
+const NCAIRN: i64 = 5;
+const CAIRN_X: i64[5] = [60, 196, 70, 192, 128];
+const CAIRN_Z: i64[5] = [78, 64, 196, 198, 128];
+const CAIRN_GY: i64[5] = [17, 17, 46, 17, 45];
+// the Fen's pool, the Rime's lake (centres) and the Fen's sluice
+const POOL_X: i64 = 196;
+const POOL_Z: i64 = 64;
+const POOL_R: i64 = 17;
+const ILAKE_X: i64 = 192;
+const ILAKE_Z: i64 = 198;
+const ILAKE_R: i64 = 20;
+const SLUICE_X: i64 = 179;
+const SLUICE_Z: i64 = 64;
+const TOOTH_X: i64 = 70;       // the neck: a 5 x 5 spire rising from the cone's top
+const TOOTH_Z: i64 = 196;
+
+global g_nwa: i64 = 10;         // width of the two noise tables (the wide island uses bigger ones)
+global g_nwb: i64 = 18;
+global g_wa: i64[324];
+global g_wb: i64[1156];
+global g_ctop: i64 = 0;         // the surface block of the column being built
+global g_cwl: i64 = 0;          // the water level (water fills up to cwl - 1)
+global g_cstone: i64 = 0;       // 1: the column is slate right up to its top
+
+fn d8(dx: i64, dz: i64) -> i64 {
+    let a: i64 = abs_i64(dx);
+    let b: i64 = abs_i64(dz);
+    if (a > b) { return a + (b * 3) / 8; }
+    return b + (a * 3) / 8;
+}
+
+// the land of a capsule from (x0, z0) to (x1, z1): GROUND at the middle, sloping into the sea over 4 blocks beyond hw; 0 when outside
+fn bridge_h(x: i64, z: i64, x0: i64, z0: i64, x1: i64, z1: i64, hw: i64) -> i64 {
+    if (x < min_i64(x0, x1) - hw - 5 || x > max_i64(x0, x1) + hw + 5 || z < min_i64(z0, z1) - hw - 5 || z > max_i64(z0, z1) + hw + 5) { return 0; }
+    let dx: i64 = x1 - x0;
+    let dz: i64 = z1 - z0;
+    let l2: i64 = dx * dx + dz * dz;
+    let mut t: i64 = ((x - x0) * dx + (z - z0) * dz) * 1024 / l2;
+    if (t < 0) { t = 0; }
+    if (t > 1024) { t = 1024; }
+    let px: i64 = x0 + (dx * t) / 1024;
+    let pz: i64 = z0 + (dz * t) / 1024;
+    let d: i64 = d8(x - px, z - pz);
+    if (d <= hw) { return GROUND; }
+    if (d >= hw + 5) { return 0; }
+    return GROUND - ((d - hw) * 4) / 2;
+}
+
+fn region_of(x: i64, z: i64) -> i64 {
+    let dp: i64 = d8(x - PEAK_X, z - PEAK_Z);
+    if (dp < PEAK_R - 4) { return 4; }
+    let df: i64 = d8(x - FEN_X, z - FEN_Z);
+    let dt: i64 = d8(x - TEE_X, z - TEE_Z);
+    let dr: i64 = d8(x - RIM_X, z - RIM_Z);
+    let dm: i64 = d8(x - 64, z - 64);
+    let mut best: i64 = 0;
+    let mut bd: i64 = dm * 100 / 54;
+    if (df * 100 / 52 < bd) { best = 1; bd = df * 100 / 52; }
+    if (dt * 100 / 52 < bd) { best = 2; bd = dt * 100 / 52; }
+    if (dr * 100 / 52 < bd) { best = 3; }
+    return best;
+}
+
+// the height of the column at (x, z) on the wide island; sets g_ctop, g_cwl, g_cstone
+fn wide_h(x: i64, z: i64, ga: i64[], gb: i64[]) -> i64 {
+    g_ctop = B_TURF;
+    g_cwl = SEA;
+    g_cstone = 0;
+    let mut h: i64 = 7;
+    if (x < 128 && z < 128) { h = height_at(x, z, ga, gb); if (g_cur_m > 172) { g_ctop = B_LOAM; } if (lake_e(x, z) < 36864) { g_cwl = LAKE_TOP; } }
+    else { g_cur_m = noise(gb, g_nwb, 3, x, z); }
+    let n1: i64 = noise(ga, g_nwa, 4, x, z);
+    let jit: i64 = (n1 - 128) / 50 + (g_cur_m - 128) / 100;
+    // the Fen: low, wet ground, many pools
+    let df: i64 = d8(x - FEN_X, z - FEN_Z);
+    if (df < REG_R + 12) {
+        let mut hf: i64 = 16 + (n1 - 128) / 20 + (g_cur_m - 128) / 36;
+        if (df > REG_R - 4) { hf = min_i64(hf, 16 - ((df - (REG_R - 4)) * 9) / 16); }
+        if (df < REG_R) { g_cwl = 16; }
+        if (d8(x - POOL_X, z - POOL_Z) < POOL_R) { hf = clamp_i64(13 + (7 - d8(x - POOL_X, z - POOL_Z)), 13, 16); }
+        else if (d8(x - POOL_X, z - POOL_Z) < POOL_R + 2) { hf = 16; }
+        else if (d8(x - POOL_X, z - POOL_Z) < POOL_R + 6) { hf = max_i64(16, min_i64(hf, 17)); }
+        if (d8(x - POOL_X, z - POOL_Z) <= 3) { hf = GROUND; }
+        if (hf > h) { h = hf; if (g_cwl == 16 || df < REG_R) { g_ctop = (hf > 18) ? B_TURF : B_MUD; } }
+    }
+    // the Teeth: a cone with a neck, crags around it, bare slate
+    let dt: i64 = d8(x - TEE_X, z - TEE_Z);
+    if (dt < REG_R + 12) {
+        let mut ht: i64 = 17 + jit;
+        if (dt > REG_R - 4) { ht = min_i64(ht, 17 - ((dt - (REG_R - 4)) * 10) / 16); }
+        // crags: one spire in each 14 x 14 square, three squares in four
+        let gx: i64 = x / 14;
+        let gz: i64 = z / 14;
+        let hh: i64 = hash2(gx * 31 + 7, gz * 17 + 3);
+        if ((hh & 3) != 0 && dt > 14 && dt < REG_R - 4) {
+            let sx: i64 = gx * 14 + 3 + ((hh >> 2) & 7);
+            let sz: i64 = gz * 14 + 3 + ((hh >> 5) & 7);
+            let sd: i64 = d8(x - sx, z - sz);
+            let sh: i64 = 6 + ((hh >> 8) & 15);
+            let ts: i64 = 17 + sh - 3 * sd;
+            if (ts > ht) { ht = ts; }
+        }
+        // the Tooth: a cone of slope 1 up to 37, then the neck, 5 x 5, up to the cairn
+        let dc: i64 = d8(x - TOOTH_X, z - TOOTH_Z);
+        if (dc < 21) { let c: i64 = 17 + (20 - dc); if (c > ht) { ht = c; } }
+        if (abs_i64(x - TOOTH_X) <= 2 && abs_i64(z - TOOTH_Z) <= 2) { ht = max_i64(ht, 46); }
+        if (ht > h) { h = ht; g_ctop = B_SLATE; g_cstone = 1; if (g_cur_m < 90 && ht < 20) { g_ctop = B_TURF; g_cstone = 0; } }
+    }
+    // the Rime: snow, hills and a frozen lake with an islet
+    let dr: i64 = d8(x - RIM_X, z - RIM_Z);
+    if (dr < REG_R + 12) {
+        let mut hr: i64 = 17 + jit + (g_cur_m > 150 ? (g_cur_m - 150) / 8 : 0);
+        if (dr > REG_R - 4) { hr = min_i64(hr, 17 - ((dr - (REG_R - 4)) * 10) / 16); }
+        let dl: i64 = d8(x - ILAKE_X, z - ILAKE_Z);
+        if (dl < ILAKE_R) { hr = 11; g_cwl = 16; }
+        else if (dl < ILAKE_R + 4) { hr = min_i64(hr, 16); g_cwl = 16; }
+        if (d8(x - CAIRN_X[3], z - CAIRN_Z[3]) <= 3) { hr = GROUND; }
+        if (hr > h) { h = hr; g_ctop = B_SNOW; g_cstone = 0; }
+    }
+    // the Peak: a cone of slope 4/5 with a flat plaza on top
+    let dp: i64 = d8(x - PEAK_X, z - PEAK_Z);
+    if (dp < PEAK_R) {
+        let mut hp: i64 = 17 + ((PEAK_R - dp) * 4) / 5 + jit;
+        if (dp <= 6) { hp = PEAK_TOP; }
+        if (hp > h) { h = hp; g_ctop = hp > 38 ? B_SNOW : (hp > 28 ? B_SLATE : B_TURF); g_cstone = hp > 30 ? 1 : 0; }
+    }
+    // the land bridges
+    let mut hb: i64 = bridge_h(x, z, 108, 62, 150, 62, 6);
+    hb = max_i64(hb, bridge_h(x, z, 62, 108, 62, 150, 6));
+    hb = max_i64(hb, bridge_h(x, z, 192, 104, 192, 150, 6));
+    hb = max_i64(hb, bridge_h(x, z, 104, 192, 150, 192, 6));
+    hb = max_i64(hb, bridge_h(x, z, 90, 90, 100, 100, 9));
+    hb = max_i64(hb, bridge_h(x, z, 156, 100, 163, 93, 8));
+    hb = max_i64(hb, bridge_h(x, z, 100, 156, 93, 163, 8));
+    hb = max_i64(hb, bridge_h(x, z, 156, 156, 163, 163, 8));
+    if (hb > h) { h = hb; g_ctop = B_TURF; g_cstone = 0; g_cwl = SEA; }
+    return clamp_i64(h, 7, 58);
+}
+
+fn gen_column_w(x: i64, z: i64, h: i64) {
+    let top: i64 = h - 1;
+    if (g_cstone != 0) {
+        vox_box(cell(x, 6, z), cell(x, top - 1, z), B_SLATE, 0 - 1);
+    } else {
+        if (top - 3 >= 6) { vox_box(cell(x, 6, z), cell(x, top - 3, z), B_SLATE, 0 - 1); }
+        let lo: i64 = max_i64(6, top - 2);
+        if (top - 1 >= lo) { vox_box(cell(x, lo, z), cell(x, top - 1, z), B_LOAM, 0 - 1); }
+    }
+    let mut tb: i64 = g_ctop;
+    if (h <= LAKE_TOP && tb != B_MUD && tb != B_SNOW) { tb = B_SAND; }
+    vox_set(x, top, z, tb);
+    if (h < g_cwl) { vox_box(cell(x, h, z), cell(x, g_cwl - 1, z), B_WATER, 0 - 1); }
+}
+
+// half a row of columns (128) a tick
+fn gen_rows_w(row: i64, half: i64) {
+    let ga: i64[] = g_wa[..];
+    let gb: i64[] = g_wb[..];
+    for (let mut z: i64 = half * 128; z < half * 128 + 128; z += 1) { let h: i64 = wide_h(row, z, ga, gb); gen_column_w(row, z, h); }
+}
+
+fn wide_init_noise() {
+    for (let mut i: i64 = 0; i < 324; i += 1) { g_wa[i] = hash2(i, 1) & 255; }
+    for (let mut i: i64 = 0; i < 1156; i += 1) { g_wb[i] = hash2(i, 2) & 255; }
+}
+
+// a cairn: a 3 x 3 tower of cairnstone four layers high on the ground at (x, z), the rim layer with the bowl in its middle
+fn build_cairn_at(x: i64, z: i64, gy: i64) {
+    vox_box(cell(x - 1, gy, z - 1), cell(x + 1, gy + 3, z + 1), B_CAIRN, 0 - 1);
+    vox_box(cell(x - 1, gy + 4, z - 1), cell(x + 1, gy + 4, z + 1), B_CAIRN, 0 - 1);
+    vox_set(x, gy + 4, z, B_AIR);
+}
+
+fn road_seg(x0: i64, z0: i64, x1: i64, z1: i64) {
+    let dx: i64 = x1 - x0;
+    let dz: i64 = z1 - z0;
+    let n: i64 = max_i64(abs_i64(dx), abs_i64(dz));
+    for (let mut i: i64 = 0; i <= n; i += 1) {
+        let x: i64 = x0 + (dx * i) / n;
+        let z: i64 = z0 + (dz * i) / n;
+        for (let mut k: i64 = 0; k < 2; k += 1) {
+            let y: i64 = top_cell(x + k, z, g_wy - 3);
+            let b: i64 = vox_get(x + k, y, z);
+            if (b == B_TURF || b == B_LOAM || b == B_MUD || b == B_SNOW) { vox_set(x + k, y, z, B_SAND); }
+        }
+        // a waystone beside the road every 12 blocks
+        if ((i % 12) == 6) {
+            let y2: i64 = top_cell(x + 3, z, g_wy - 3);
+            if (vox_get(x + 3, y2, z) > 0 && vox_get(x + 3, y2, z) != B_WATER && vox_get(x + 3, y2 + 1, z) == 0) { vox_set(x + 3, y2 + 1, z, B_WAYSTONE); }
+        }
+    }
+}
+fn lay_roads_w(k: i64) {
+    if (k == 0) { road_seg(64, 76, 118, 62); road_seg(118, 62, 176, 64); }      // the meadow to the east bridge, then the Fen
+    if (k == 1) { road_seg(62, 90, 62, 140); road_seg(62, 140, 62, 172); road_seg(96, 96, 124, 124); }   // south to the Teeth; up the Peak
+    if (k == 2) { road_seg(192, 82, 192, 150); road_seg(192, 150, 192, 172); }  // Fen to Rime
+    if (k == 3) { road_seg(80, 192, 150, 192); road_seg(150, 192, 172, 192); }  // Teeth to Rime
+}
+
+// the cairns, the plaza on the Peak, and the Fen's sluice
+fn build_cairns_w() {
+    build_cairn_at(CAIRN_X[1], CAIRN_Z[1], CAIRN_GY[1]);
+    // the Teeth: the rim has two gaps in it, west and south
+    build_cairn_at(CAIRN_X[2], CAIRN_Z[2], CAIRN_GY[2]);
+    vox_set(CAIRN_X[2] - 1, CAIRN_GY[2] + 4, CAIRN_Z[2], B_AIR);
+    vox_set(CAIRN_X[2], CAIRN_GY[2] + 4, CAIRN_Z[2] + 1, B_AIR);
+    build_cairn_at(CAIRN_X[3], CAIRN_Z[3], CAIRN_GY[3]);
+    // the Great Cairn: a ring of cairnstone round the plaza, the tower in its middle
+    build_cairn_at(CAIRN_X[4], CAIRN_Z[4], CAIRN_GY[4]);
+    vox_box(cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] - 5), cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] - 5), B_CAIRN, 0 - 1);
+    vox_box(cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] + 5), cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] + 5), B_CAIRN, 0 - 1);
+    vox_box(cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] - 4), cell(CAIRN_X[4] - 5, PEAK_TOP, CAIRN_Z[4] + 4), B_CAIRN, 0 - 1);
+    vox_box(cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] - 4), cell(CAIRN_X[4] + 5, PEAK_TOP, CAIRN_Z[4] + 4), B_CAIRN, 0 - 1);
+    // the sluice: a grate in the shore on the road side, level with the ground. Break it and the pool drains
+    vox_set(SLUICE_X, 16, SLUICE_Z, B_SLUICE);
+}
+
+// worm tunnels: a mouth in the ground, a way down, then a wandering tunnel at the depth of the veins
+fn carve_tunnels(k0: i64, k1: i64) {
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let mut x: i64 = 6 + hash2(i, 51) % (g_wx - 12);
+        let mut z: i64 = 6 + hash2(i, 52) % (g_wz - 12);
+        if (too_close_w(x, z)) { continue; }
+        let mut y: i64 = top_cell(x, z, g_wy - 3);
+        if (vox_get(x, y, z) <= 0 || vox_get(x, y, z) == B_WATER || y < 15) { continue; }
+        let mut dx: i64 = (hash2(i, 53) & 1) == 0 ? 1 : 0 - 1;
+        let mut dz: i64 = (hash2(i, 54) & 1) == 0 ? 1 : 0 - 1;
+        for (let mut s: i64 = 0; s < 44; s += 1) {
+            vox_ball(cell(x, y, z), 11, B_AIR, 0 - 1);
+            if (y > 11 && (s & 1) == 0) { y -= 1; }
+            let r: i64 = hash2(i * 64 + s, 55) & 7;
+            if (r == 0) { dx = 0 - dx; }
+            if (r == 1) { dz = 0 - dz; }
+            if (r == 2) { y = clamp_i64(y + 1, 8, 13); }
+            if (r == 3 && y > 8) { y -= 1; }
+            x = clamp_i64(x + dx, 4, g_wx - 5);
+            z = clamp_i64(z + dz, 4, g_wz - 5);
+        }
+    }
+}
+// the authored places of the meadow, the cairns and the pools are left alone
+fn too_close_w(x: i64, z: i64) -> bool {
+    if (x < 126 && z < 126 && too_close(x, z, 9)) { return true; }
+    for (let mut k: i64 = 1; k < NCAIRN; k += 1) { if (near2(x, z, CAIRN_X[k], CAIRN_Z[k], 12)) { return true; } }
+    if (near2(x, z, POOL_X, POOL_Z, 26) || near2(x, z, ILAKE_X, ILAKE_Z, 26)) { return true; }
+    return false;
+}
+
+// small landmarks: each one a reason to walk somewhere
+fn build_landmarks_w(k: i64) {
+    if (k == 0) {
+        // the Fen: a sunken boat of boards, and a ring of reed stands on the north shore
+        vox_box(cell(176, 13, 100), cell(182, 13, 100), B_BOARDS, 0 - 1);
+        vox_box(cell(176, 14, 99), cell(176, 15, 99), B_BOARDS, 0 - 1);
+        vox_box(cell(182, 14, 101), cell(182, 15, 101), B_BOARDS, 0 - 1);
+    }
+    if (k == 1) {
+        // the Fen: stilt hut, a platform on four posts over the water at the east
+        vox_box(cell(222, 14, 70), cell(222, 20, 70), B_WOOD, 0 - 1);
+        vox_box(cell(226, 14, 70), cell(226, 20, 70), B_WOOD, 0 - 1);
+        vox_box(cell(222, 14, 74), cell(222, 20, 74), B_WOOD, 0 - 1);
+        vox_box(cell(226, 14, 74), cell(226, 20, 74), B_WOOD, 0 - 1);
+        vox_box(cell(222, 20, 70), cell(226, 20, 74), B_BOARDS, 0 - 1);
+    }
+    if (k == 2) {
+        // the Teeth: a broken tower of slate bricks
+        vox_box(cell(40, 17, 160), cell(44, 26, 164), B_SLATEBRICK, 0 - 1);
+        vox_box(cell(41, 17, 161), cell(43, 26, 163), B_AIR, 0 - 1);
+        vox_box(cell(42, 17, 160), cell(42, 18, 160), B_AIR, 0 - 1);
+    }
+    if (k == 3) {
+        // the Teeth: an arch of slate
+        vox_box(cell(88, 17, 205), cell(89, 25, 205), B_SLATE, 0 - 1);
+        vox_box(cell(96, 17, 205), cell(97, 25, 205), B_SLATE, 0 - 1);
+        vox_box(cell(88, 25, 205), cell(97, 26, 205), B_SLATE, 0 - 1);
+    }
+    if (k == 4) {
+        // the Rime: a ship frozen into the snow
+        vox_box(cell(222, 17, 205), cell(222, 20, 215), B_BOARDS, 0 - 1);
+        vox_box(cell(228, 17, 205), cell(228, 20, 215), B_BOARDS, 0 - 1);
+        vox_box(cell(223, 17, 215), cell(227, 19, 215), B_BOARDS, 0 - 1);
+        vox_box(cell(225, 17, 210), cell(225, 28, 210), B_WOOD, 0 - 1);
+    }
+    if (k == 5) {
+        // the Rime: pillars of ice standing in the snow
+        for (let mut i: i64 = 0; i < 7; i += 1) {
+            let x: i64 = 160 + hash2(i, 61) % 24;
+            let z: i64 = 215 + hash2(i, 62) % 18;
+            let y: i64 = top_cell(x, z, g_wy - 3);
+            if (vox_get(x, y, z) == B_SNOW) { vox_box(cell(x, y + 1, z), cell(x, y + 3 + (i & 3), z), B_ICE, 0 - 1); }
+        }
+    }
+    if (k == 6) {
+        // the Peak: a ring of standing stones on the shoulder
+        for (let mut i: i64 = 0; i < 8; i += 1) {
+            let x: i64 = 128 + (icos(i * 512) * 15) / 16384;
+            let z: i64 = 128 + (isin(i * 512) * 15) / 16384;
+            let y: i64 = top_cell(x, z, g_wy - 3);
+            vox_box(cell(x, y + 1, z), cell(x, y + 3, z), B_CAIRN, 0 - 1);
+        }
+    }
+    if (k == 7) {
+        // the meadow's east road: a gate of two cairnstone posts where the bridge begins
+        vox_box(cell(117, 17, 56), cell(117, 20, 56), B_CAIRN, 0 - 1);
+        vox_box(cell(117, 17, 68), cell(117, 20, 68), B_CAIRN, 0 - 1);
+    }
+}
+
+fn plant_trees_w(k0: i64, k1: i64) {
+    let gb: i64[] = g_wb[..];
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 3) % (g_wx - 8);
+        let z: i64 = 4 + hash2(i, 4) % (g_wz - 8);
+        let reg: i64 = region_of(x, z);
+        if (reg == 2 || reg == 4) { continue; }
+        if (x < 126 && z < 126 && (too_close(x, z, 6) || lake_e(x, z) <= 55000)) { continue; }
+        let forest: i64 = noise(gb, 34, 3, x, z);
+        if (forest > 130 || (hash2(i, 6) & 3) == 0) {
+            let y: i64 = top_cell(x, z, g_wy - 3);
+            let tb: i64 = vox_get(x, y, z);
+            if ((tb == B_TURF || tb == B_MUD || tb == B_SNOW) && vox_get(x, y + 1, z) == 0 && y >= 17) {
+                let th: i64 = 3 + hash2(i, 5) % 3;
+                vox_box(cell(x, y + 1, z), cell(x, y + th, z), B_WOOD, 0 - 1);
+                vox_ball(cell(x, y + th + 1, z), 10, B_LEAF, 0);
+            }
+        }
+    }
+}
+// reeds on the fen's mud, slate boulders on the Teeth, ash-coloured leafy bushes elsewhere
+fn scatter_w(k0: i64, k1: i64) {
+    for (let mut i: i64 = k0; i < k1; i += 1) {
+        let x: i64 = 4 + hash2(i, 41) % (g_wx - 8);
+        let z: i64 = 4 + hash2(i, 42) % (g_wz - 8);
+        if (x < 126 && z < 126 && (too_close(x, z, 7) || lake_e(x, z) <= 55000)) { continue; }
+        let y: i64 = top_cell(x, z, g_wy - 3);
+        let t: i64 = vox_get(x, y, z);
+        if (t > 0 && t != B_WATER && vox_get(x, y + 1, z) == 0 && !too_close_w(x, z)) {
+            if ((i & 1) == 0) { vox_ball(cell(x, y + 1, z), 8 + (hash2(i, 43) & 3), B_SLATE, 0); }
+            else { vox_ball(cell(x, y + 1, z), 6, B_LEAF, 0); }
+        }
+    }
+}
+
+// the stages after the columns: 12
+const GEN_FEAT_W: i64 = 17;
+fn gen_feature_w(f: i64) -> i64 {
+    if (f == 0) { build_cairn(); build_hut(); return 0; }
+    if (f == 1) { build_giant(); build_stones(); build_jetty(); return 0; }
+    if (f == 2) { carve_cave(); build_seat(); return 0; }
+    if (f == 3) { build_cairns_w(); return 0; }
+    if (f == 4) { build_landmarks_w(0); build_landmarks_w(1); build_landmarks_w(2); build_landmarks_w(3); return 0; }
+    if (f == 5) { build_landmarks_w(4); build_landmarks_w(5); build_landmarks_w(6); build_landmarks_w(7); return 0; }
+    if (f == 6) { carve_tunnels(0, 10); return 0; }
+    if (f == 7) { carve_tunnels(10, 20); return 0; }
+    if (f == 8) { plant_trees_w(0, 300); return 0; }
+    if (f == 9) { plant_trees_w(300, 600); return 0; }
+    if (f == 10) { scatter_w(0, 200); return 0; }
+    if (f == 11) { scatter_w(200, 400); return 0; }
+    if (f == 12) { lay_paths(); return 0; }
+    if (f < 17) { lay_roads_w(f - 13); return f == 16 ? 1 : 0; }
+    return 1;
+}

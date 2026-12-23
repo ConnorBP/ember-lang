@@ -495,7 +495,7 @@ saturators are within 0.01 dB of linear.
   the lab's band-limited oscillator with a simple amplitude envelope) and automation lines (`time param value
   ramp_ms`), including the CV input.
 - **Output:** 48 kHz float WAV. The stage worker converts each render to OGG with
-  `ffmpeg -i x.wav -c:a libvorbis -q:a 6 x.ogg` and puts it in `/home/connor/music_work/filters/`, outside the repo.
+  `ffmpeg -i x.wav -c:a libvorbis -q:a 6 x.ogg` and puts it in a work folder outside the repository, outside the repo.
 - **The set:**
   - a saw bass riff at 55-110 Hz with cutoff sweeps at resonance 0.3, 0.7 and 0.95, through every filter, plus the
     same riff through `filter_vst.ember` as a baseline;
@@ -1139,7 +1139,7 @@ filter is wanted quickly and no more will follow.
 | F2 | Cascade. | `filter_lab_cascade` |
 | F3 | Prism. | `filter_lab_prism` |
 | F4 | Squelch. | `filter_lab_squelch` |
-| R | Full-tier reports for all four, at all three rates. The aarch64 instruction counts of each filter (Appendix A.2 recipe, run directly with `qemu-aarch64`, never through `test_qemu_aarch64.sh`). OGG renders in `/home/connor/music_work/filters/`. `docs/VST3_PLUGIN_GUIDE.md` example table rows. Results written into section 10. | Reviewed, and the renders sent to the user. |
+| R | Full-tier reports for all four, at all three rates. The aarch64 instruction counts of each filter (Appendix A.2 recipe, run directly with `qemu-aarch64`, never through `test_qemu_aarch64.sh`). OGG renders in a work folder outside the repository. `docs/VST3_PLUGIN_GUIDE.md` example table rows. Results written into section 10. | Reviewed, and the renders sent to the user. |
 | I | Integration. D1 is decided: (a). The backend and the native audio tier come first (`plan_WASM_BACKEND.md`, stages W, N and S1). | Its own plan (`plan_MUSIC_FILTERS.md`, stage M there), sequenced after `feat/music-slide-lead` merges. |
 
 ## 8. Risks and contingencies
@@ -1377,7 +1377,7 @@ and Howl's `resonance` grid starts at 0.6 (at 0.3 there is no peak to measure).
 the save_state blob scan, `lint` (replaced by the assemble check), the acid-retrigger scenario, full-tier reports, the aarch64 instruction
 counts, the user's D1 to D6 (integration is not started), and the `cpu` figures.
 
-*Listening renders* (`/home/connor/music_work/filters/`, 12 s, 48 kHz, saw bass line, triangle cutoff sweep, Quality 1): per filter at
+*Listening renders* (a work folder outside the repository, 12 s, 48 kHz, saw bass line, triangle cutoff sweep, Quality 1): per filter at
 Resonance 0.3, 0.7 and 0.95 (`*_res_low|medium|high.ogg`; Howl in both characters; Prism in LP mode; Squelch with Comp 0.5), plus
 `howl_classic_scream.ogg` and `howl_late_scream.ogg` (Resonance 1.05, Drive 0.8), and `filter_responses.png`, a contact sheet of
 the measured and model responses. Judging by ear (D5, D6) is the user's.

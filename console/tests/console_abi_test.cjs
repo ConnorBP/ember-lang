@@ -220,7 +220,7 @@ async function main() {
   // ---- carts (always gating) ----
   const shipped = [
     'last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater',
-    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'romis_castle', 'launcher'
+    'ember_pong', 'cinder_run', 'ember_pinball', 'blaze_maze', 'steamworks', 'tidewatch', 'sunward', 'updraft', 'cairnlight', 'glasskey_hall', 'lantern_wall', 'spire_flight', 'romis_castle', 'launcher'
   ];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
@@ -351,7 +351,7 @@ async function main() {
     check(sv[0] === -127 && sv[1] === 127 && sv[2] === -127 && sv[3] === 127, 'ec_tick_ex clamps -128, 500 and -500 to -127, 127 and -127 (' + sv.slice(0, 4) + ')');
     M._ec_tick_ex(0x3F00 | 0x4000 | 0x8000, 0, 0, 0, 0);
     sv = saves();
-    check(sv[4] === 0x3F00 && sv[5] === 0, 'buttons 8..13 latch, bit 14 does not (' + sv[4] + ',' + sv[5] + ')');
+    check(sv[4] === 0x3F00 && sv[5] === 1, 'buttons 8..13 latch, and bit 14 (a stick click) latches too since Stage A (' + sv[4] + ',' + sv[5] + ')');
     M._ec_tick_ex(0, 60, 60, 60, 60);
     M._ec_tick(0x100 | 16);
     sv = saves();
@@ -437,9 +437,16 @@ async function main() {
     let allConsole = true;
     for (let i = 0; i < M._ec_cart_count(); i++) {
       load(cartSource(i), 1);
+      if (cartName(i) === 'cairnlight') {   // the one shipped cart with its own colours: exactly CAIRNLIGHT, glowing only in FLAME (*2) and AMBER (*5)
+        for (let t = 0; t < 300; t++) { if (M._ec_tick(0) === 1) break; }
+        const want = '0b0e14151b27212a3a35425a34503a687891a5b2c4dde5ee40261c8e1d19d4401c85552fffb53defd08c83995e4b9bc9';
+        const g = glowNow();
+        check(shown().hex === want && g.slice(0, 16).join() === [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 80, 0, 0, 0].join(), 'cairnlight shows its own CAIRNLIGHT colours and glows only in FLAME and AMBER');
+        continue;
+      }
       for (let t = 0; t < 300; t++) { if (M._ec_tick((t * 37) & 0x3FFF) === 1) break; if (!isConsole()) { allConsole = false; check(false, 'cart ' + cartName(i) + ' left the console palette'); break; } }
     }
-    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts keep the console palette and glow for 300 ticks');
+    check(allConsole, 'all ' + M._ec_cart_count() + ' shipped carts but cairnlight keep the console palette and glow for 300 ticks');
     clearSaves(); M._ec_log_clear();
   }
 

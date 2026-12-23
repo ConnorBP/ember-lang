@@ -136,7 +136,7 @@
     trapLine: $('trapLine'), trapHint: $('trapHint'), trapResume: $('trapResume'), trapReset: $('trapReset'),
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
-    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
+    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'), interp: $('chkInterp'),
     fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
@@ -182,7 +182,7 @@
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
   let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
-  let prefs = { cart: 'launcher', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
+  let prefs = { cart: 'launcher', keep: true, interp: false, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
@@ -212,8 +212,10 @@
     if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
     M.HEAPU8.set(bytes, p);
     markCompiling(cartId, bytes);
+    applyBackend();
     try {
       const rc = M._ec_load(bytes.length, flags);
+      if (rc === 0 && (flags & 1)) blobBind(cartId);   // a cold load clears the console's big-save slots: hand them over again
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
   }
@@ -234,6 +236,44 @@
   }
   function goToLine(line, col) { openAt(null, line, col); }
   function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
+
+  // ---- the back end (docs/planning/plan_WASM_BACKEND.md 12) ------------------------------------------------------------
+  // A cart starts on the interpreter. Once it has run for a moment the module builds it as WebAssembly in the background (the
+  // browser compiles it off the main thread) and switches at a tick boundary; ec_wasm_step does one slice of that work per frame.
+  // Only code we trust is compiled: bundled and official Market carts, and the visitor's own (a new cart or a copy). A shared
+  // link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has run
+  // clean (J1f); an origin that cannot be read counts as community. The pure-JavaScript module has nothing to compile with, and
+  // ?backend=interp or the Interpreter box turns the compiled back end off.
+  const FORCE_INTERP = QS.get('backend') === 'interp';
+  function compiledOrigin(c) {
+    if (!c || c.preview || c.id === PREVIEW_ID) return false;
+    if (c.user) {
+      const m = myCarts ? myCarts.list().carts.filter(function (x) { return x.id === c.id; })[0] : null;
+      return !!m && (m.from === 'new' || m.from === 'copy');
+    }
+    return !!SF && SF.cartOrigin(c) === 'official';
+  }
+  function wantCompiled() { return !usingJS && !FORCE_INTERP && !prefs.interp && compiledOrigin(cartById(cartId)); }
+  function applyBackend() {                           // before every load; the setting also takes effect at the next tick
+    if (M && typeof M._ec_set_backend === 'function') safe(function () { M._ec_set_backend(wantCompiled() ? 0 : 1); });
+  }
+  let backendLogged = '';
+  function compileStep() {                            // one slice of the background build, after the frame is on screen
+    if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
+    const st = safe(function () { return M._ec_wasm_step(2); });
+    if (st !== 2 && st !== 3) return;
+    const key = cartId + ':' + st;
+    if (key === backendLogged) return;
+    backendLogged = key;
+    if (st === 2) addLog('backend: compiled to WebAssembly ' + MID + ' ' + (M._ec_wasm_stat(1) >> 10) + ' KB ' + MID + ' emitted in ' + (M._ec_wasm_stat(2) / 1000).toFixed(1) + ' ms, browser compile ' + (M._ec_wasm_stat(3) / 1000).toFixed(1) + ' ms', 'ok');
+    else addLog('backend: staying on the interpreter ' + MID + ' ' + M.UTF8ToString(M._ec_backend_reason()), 'warn');
+  }
+  function backendName() {                            // for the meter: what runs the cart now
+    if (!M || typeof M._ec_stat !== 'function') return 'interpreter';
+    if (stat(16) === 3) return 'WebAssembly';
+    const w = typeof M._ec_wasm_stat === 'function' ? M._ec_wasm_stat(0) : 0;
+    return w === 1 || w === 2 ? 'interpreter, compiling' : 'interpreter';
+  }
 
   // The display block (docs/planning/plan_DISPLAY.md 2). null on an older cached module or a mock without it:
   // backlight 100, no plane. HEAPU8 is re-read every call: memory growth can replace the buffer.
@@ -291,6 +331,7 @@
     const r = safe(function () {
       drainAudio(tick);
       drainLog();
+      if (tick) blobPoll();
       if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
     });
     if (savesTouched) { savesTouched = false; refreshSavesUi(); }
@@ -329,6 +370,143 @@
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
     for (let i = 0; i < n; i++) M.HEAP32[p + i] = (a[i] | 0);
+  }
+
+  // ---- big saves (plan_BLOCK_GAME_FULL 2.2, 4.5): the block game's worlds in IndexedDB --------------------------------
+  // One record per slot and copy ("a" and "b") under the cart's id: { counter, crc, bytes }. A write goes to the copy with the
+  // lower counter, and done() is reported only when the transaction has completed. Both copies bad = damaged (state 4): nothing is
+  // written over it (a save of length 0, the cart's delete, is let through). The cart is not ticked until its slots are in.
+  const BLOB_DB = 'ember-pocket-blobs';
+  let blobDb = null, blobWait = false, blobGen = 0, blobBusy = 0, blobDamaged = [false, false, false, false];
+  function crc32(u8) {
+    let t = crc32.t;
+    if (!t) { t = crc32.t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } }
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = t[(c ^ u8[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function blobOpen() {
+    if (blobDb) return Promise.resolve(blobDb);
+    return new Promise(function (resolve) {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      let r;
+      try { r = indexedDB.open(BLOB_DB, 1); } catch (e) { resolve(null); return; }
+      r.onupgradeneeded = function () { r.result.createObjectStore('b'); };
+      r.onsuccess = function () { blobDb = r.result; resolve(blobDb); };
+      r.onerror = function () { resolve(null); };
+      r.onblocked = function () { resolve(null); };
+    });
+  }
+  function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
+  function blobGet(db, key) {
+    return new Promise(function (resolve) {
+      try {
+        const r = db.transaction('b', 'readonly').objectStore('b').get(key);
+        r.onsuccess = function () { resolve({ ok: true, v: r.result }); };
+        r.onerror = function () { resolve({ ok: false }); };
+      } catch (e) { resolve({ ok: false }); }
+    });
+  }
+  function blobGood(rec) {   // a record that checks out: counter, crc and bytes agree
+    if (!rec || !(rec.bytes instanceof Uint8Array || rec.bytes instanceof ArrayBuffer)) return null;
+    const u = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+    if (u.length > 131072 || (rec.counter >>> 0) !== rec.counter || crc32(u) !== rec.crc) return null;
+    return { counter: rec.counter, bytes: u };
+  }
+  async function blobReadSlot(db, id, slot) {
+    const base = blobKeyBase(id) + slot;
+    const ra = await blobGet(db, base + 'a'), rb = await blobGet(db, base + 'b');
+    const a = ra.ok ? blobGood(ra.v) : null, b = rb.ok ? blobGood(rb.v) : null;
+    const any = (ra.ok && ra.v != null) || (rb.ok && rb.v != null) || !ra.ok || !rb.ok;
+    const best = a && (!b || a.counter >= b.counter) ? a : b;
+    return { best: best, a: a, b: b, damaged: !best && any };
+  }
+  // At a cart load: hold the ticks until the cart's stored worlds are in the core.
+  function blobBind(id) {
+    const gen = ++blobGen;
+    blobWait = true;
+    blobDamaged = [false, false, false, false];
+    const go = typeof M._ec_blob_provide === 'function';
+    if (!go) { blobWait = false; return; }
+    blobOpen().then(async function (db) {
+      for (let s = 0; s < 4 && gen === blobGen; s++) {
+        let len = 0, state = 0, counter = 0;
+        if (db) {
+          const r = await blobReadSlot(db, id, s);
+          if (r.best) {
+            const p = M._ec_blob_buffer(s);
+            if (p) { M.HEAPU8.set(r.best.bytes, p); len = r.best.bytes.length; state = 2; counter = r.best.counter; }
+          } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
+        }
+        if (gen === blobGen) M._ec_blob_provide(s, len, state, counter);
+      }
+      if (gen === blobGen) blobWait = false;
+    }).catch(function () { if (gen === blobGen) blobWait = false; });
+  }
+  // After each tick: take what the cart saved and store it.
+  function blobPoll() {
+    if (!M || typeof M._ec_blob_pending !== 'function') return;
+    for (let s = 0; s < 4; s++) {
+      if (!M._ec_blob_pending(s)) continue;
+      const n = M._ec_blob_len(s), counter = M._ec_blob_counter(s) >>> 0, p = M._ec_blob_data(s);
+      const bytes = n > 0 ? M.HEAPU8.slice(p, p + n) : new Uint8Array(0);
+      M._ec_blob_taken(s);
+      const id = cartId, gen = blobGen;
+      blobBusy++;
+      blobStore(id, s, counter, bytes).then(function (ok) {
+        blobBusy--;
+        if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
+      });
+    }
+  }
+  async function blobStore(id, slot, counter, bytes) {
+    const db = await blobOpen();
+    if (!db) return false;
+    const r = await blobReadSlot(db, id, slot);
+    if (r.damaged && bytes.length > 0) return false;   // never over a damaged world
+    const base = blobKeyBase(id) + slot;
+    let put;
+    if (r.damaged) put = ['a', 'b'];                   // an explicit delete of a damaged slot
+    else put = [!r.a ? 'a' : (!r.b ? 'b' : (r.a.counter < r.b.counter ? 'a' : 'b'))];
+    return new Promise(function (resolve) {
+      try {
+        const tx = db.transaction('b', 'readwrite');
+        const os = tx.objectStore('b');
+        put.forEach(function (c) { os.put({ counter: counter, crc: crc32(bytes), bytes: bytes }, base + c); });
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = tx.onabort = function () { resolve(false); };
+      } catch (e) { resolve(false); }
+    });
+  }
+  // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
+  // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
+  function blobLeave() {
+    if (!M || crashed || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
+    safe(function () {
+      M._ec_set_leaving(1);
+      for (let i = 0; i < 30; i++) {
+        tickCore(0, [0, 0, 0, 0]);
+        blobPoll();
+        let writing = false;
+        for (let s = 0; s < 4; s++) writing = writing || !!M._ec_blob_pending(s);
+        if (i >= 1 && !writing) break;
+      }
+      M._ec_set_leaving(0);
+    });
+  }
+  // What the player has in hand (pad_caps): bits 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 D-pad,
+  // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch.
+  function webPadCaps() {
+    let c = 0;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < pads.length; i++) {
+      const g = pads[i];
+      if (g && g.connected) { c |= 3 | (g.buttons && g.buttons.length >= 4 ? 4 : 0) | (g.buttons && g.buttons.length >= 8 ? 24 : 0) | (g.buttons && g.buttons.length >= 16 ? 32 : 0) | (g.buttons && g.buttons.length >= 12 ? 64 : 0); break; }
+    }
+    const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (coarse || navigator.maxTouchPoints > 0 && !c) c |= 512;
+    if (!coarse) c |= 128 | 256;
+    return c;
   }
 
   // ---- save files and persistent storage (spec RC 4.B.14) ---------------------------------------------------------
@@ -619,7 +797,8 @@
   function hasTickEx() { return !!M && typeof M._ec_tick_ex === 'function'; }
   function tickCore(bits, axes) {   // _ec_tick_ex when the loaded module has it (an old cached module keeps _ec_tick)
     const ax = axes || [0, 0, 0, 0];
-    return hasTickEx() ? M._ec_tick_ex(bits & 0x3FFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
+    if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());
+    return hasTickEx() ? M._ec_tick_ex(bits & 0xFFFFF, ax[0] | 0, ax[1] | 0, ax[2] | 0, ax[3] | 0) : M._ec_tick(bits & 255);
   }
   function stepTicks(bits, n, axes) {
     const want = Math.max(1, Math.min(100000, (n | 0) || 1));
@@ -1740,7 +1919,8 @@
   const KEYMAP = {
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
     KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
-    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13
+    KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13,
+    KeyG: 18, KeyH: 19   // G sprints (the left stick's click) and H centres the view (the right stick's)
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
@@ -1816,7 +1996,8 @@
       const f = { bits: 0, axes: [0, 0, 0, 0] };
       const g = pickPad();
       if (!g) return f;
-      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [12, 4], [13, 8], [14, 1], [15, 2]];
+      // bits 14..17 are the physical D-pad alone (the stick folds into 0..3 too), 18 and 19 the stick clicks (standard buttons 10 and 11)
+      const map = [[0, 16], [1, 32], [2, 256], [3, 512], [4, 1024], [5, 2048], [6, 4096], [7, 8192], [8, 128], [9, 64], [10, 262144], [11, 524288], [12, 4 | 16384], [13, 8 | 32768], [14, 1 | 65536], [15, 2 | 131072]];
       for (let i = 0; i < map.length; i++) if (down(g, map[i][0])) f.bits |= map[i][1];
       const ax = g.axes || [];
       const raw = [rawOf(ax[0]), rawOf(ax[1]), rawOf(ax[2]), rawOf(ax[3])];
@@ -2015,6 +2196,8 @@
   window.addEventListener('blur', clearAllInput);
   window.addEventListener('pagehide', clearAllInput);
   document.addEventListener('visibilitychange', function () { if (document.hidden) clearAllInput(); });
+  window.addEventListener('pagehide', blobLeave);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) blobLeave(); });
   // click-only activation (assistive technology, button.click()): a pointer click already pressed through pointerdown
   padBtns.forEach(function (b) {
     b.addEventListener('click', function (ev) {
@@ -2080,7 +2263,7 @@
   let chordTicks = 0, waitChordRelease = false;
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
-  function canTick() { return M && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
+  function canTick() { return M && !blobWait && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }
@@ -2102,6 +2285,7 @@
             waitChordRelease = true;
             latched = 0;
             if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+            blobLeave();
             coldLoadCart('launcher');
             rebuildPicker();
             acc = 0;
@@ -2113,6 +2297,7 @@
         const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
         const rc = safe(function () { return tickCore(b, sf.axes); });
+        safe(blobPoll);
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
@@ -2149,6 +2334,7 @@
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
+    compileStep();
     requestAnimationFrame(frame);
   }
   function updatePerf(now) {
@@ -2157,15 +2343,15 @@
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
     const ms = tickN ? tickMsSum / tickN : 0;
-    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms', over = '';
+    let txt = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms ' + MID + ' ' + backendName(), over = '';
     if (unitRing.length >= UNIT_RING_MIN && EP.Editor && EP.Editor.tickCost) {   // the p99 tick on the handheld and in the browser
-      const pt = EP.Editor.tickCost.perfText(unitRing);
+      const pt = EP.Editor.tickCost.perfText(unitRing, stat(16) === 3);
       txt += ' ' + MID + ' ' + pt.text; over = pt.over;
     }
     el.perf.textContent = txt;
     el.perf.classList.toggle('perf-warn', over !== '');
     el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
-      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about 22 ns in the browser).'
+      ' (estimated from its units: about 5.4 ns a unit on the ANS13, about ' + (stat(16) === 3 ? '1.3 ns in the browser, compiled to WebAssembly' : '22 ns in the browser, on the interpreter') + ').'
       : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
   }
@@ -2377,7 +2563,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, interp: prefs.interp, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
   }
   function loadPrefs() {
     try {
@@ -2385,6 +2571,7 @@
       if (o && typeof o === 'object') {
         if (typeof o.cart === 'string') prefs.cart = o.cart;
         if (typeof o.keep === 'boolean') prefs.keep = o.keep;
+        if (typeof o.interp === 'boolean') prefs.interp = o.interp;
         if (typeof o.screen === 'string' && SCREENS.indexOf(o.screen) >= 0) prefs.screen = o.screen;
         else if (o.fx === false) prefs.screen = 'off';               // the old fx toggle: off stays off, on becomes the default look
         if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
@@ -2439,6 +2626,7 @@
   el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
+  el.interp.addEventListener('change', function () { prefs.interp = el.interp.checked; applyBackend(); savePrefs(); });
   function closeConfirm() { el.pop.hidden = true; }
   function closeScreenPop(focus) {
     if (el.screenPop.hidden) return;
@@ -3058,6 +3246,7 @@
     setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
     const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
+    if (myCarts) myCarts.setFrom(c.id, 'import');    // foreign code now: it stays on the interpreter (compiledOrigin)
     held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
@@ -3147,7 +3336,7 @@
         if (res.value !== 'create') return;
         const title = freeTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
-        const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? 'copy' : 'new' });
+        const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
       });
     },
@@ -3435,6 +3624,7 @@
     loadPrefs();
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
+    el.interp.checked = prefs.interp;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
     applyScreen(); applySoundButton(); applyMusicButton();

@@ -42,6 +42,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -451,7 +452,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[94] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[128] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -465,16 +466,20 @@ static void sec_shapes() {
         "market_icon", "market_installed", "market_info", "market_install", "market_launch", "market_progress",
         "lb_available", "lb_status", "lb_board", "lb_fetch", "lb_submit",
         "lb_count", "lb_rank", "lb_score", "lb_draw_name", "lb_name_char", "lb_my_rank", "stick",
-        "palette", "palette_fade", "palette_set", "palette_ui"};
-    std::set<std::string> want(kConsole, kConsole + 94);
+        "palette", "palette_fade", "palette_set", "palette_ui",
+        "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
+        "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon",
+        "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
+        "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving"};
+    std::set<std::string> want(kConsole, kConsole + 128);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 94 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 94 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, stick and the palette natives");
+    check(cn.size() == 128 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 128 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, the palette natives, the block renderer and its bodies, saves and pads");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 94 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 128 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1862,11 +1867,13 @@ static void sec_sticks() {
         }
         check(ok, "(d) bit " + num(bit) + " btn and btnp edges (16, 16, 0, 16 pattern)");
     }
-    // (e) bits 14 and up are not latched
+    // (e) bits 14..19 (the physical D-pad and the stick clicks) are latched; bits 20 and up are not
     cold_start_defaults();
     load(fixture("stick_probe.ember"), 1);
-    ec_tick_ex(0x4000 | 0x8000 | 1, 0, 0, 0, 0);
-    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bit 14 and 15 give btn false (held " + num(gi("g_held")) + ")");
+    ec_tick_ex(0x100000 | 0x200000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == 1 && gi("g_press") == 1, "(e) bits 20 and 21 give btn false (held " + num(gi("g_held")) + ")");
+    ec_tick_ex(0x4000 | 0x8000 | 0x40000 | 0x80000 | 1, 0, 0, 0, 0);
+    check(gi("g_held") == (0x4000 | 0x8000 | 0x40000 | 0x80000 | 1) && gi("g_press") == (0x4000 | 0x8000 | 0x40000 | 0x80000), "(e) the D-pad bits 14, 15 and the stick clicks 18, 19 reach the cart (held " + num(gi("g_held")) + ")");
     // (f) ec_tick latches buttons & 0xFF and zeroes the axes
     ec_tick_ex(0, 60, 60, 60, 60);
     check(pax(0, 0) == 60, "(f) axes set by ec_tick_ex");
@@ -1956,6 +1963,23 @@ static bool pal_stays_console(const std::string& src, int ticks) {
         if (!pal_is_console_now()) return false;
     }
     return pal_is_console_now();
+}
+// CAIRNLIGHT is the one shipped cart with its own colours (plan_CART_PALETTES 7.1): after 300 ticks it shows exactly these 16 and
+// glows only in FLAME (*2) and AMBER (*5), never in a green, a brown, the sand or a grey
+static bool pal_is_cairnlight(const std::string& src, int ticks) {
+    cold_start_defaults();
+    if (load(src, 1) < 0) return false;
+    for (int t = 0; t < ticks; ++t) if (ec_tick_ex(0, 0, 0, 0, 0) == 1) break;
+    static const uint8_t want[16][3] = {{0x0b, 0x0e, 0x14}, {0x15, 0x1b, 0x27}, {0x21, 0x2a, 0x3a}, {0x35, 0x42, 0x5a}, {0x34, 0x50, 0x3a}, {0x68, 0x78, 0x91},
+        {0xa5, 0xb2, 0xc4}, {0xdd, 0xe5, 0xee}, {0x40, 0x26, 0x1c}, {0x8e, 0x1d, 0x19}, {0xd4, 0x40, 0x1c}, {0x85, 0x55, 0x2f}, {0xff, 0xb5, 0x3d},
+        {0xef, 0xd0, 0x8c}, {0x83, 0x99, 0x5e}, {0x4b, 0x9b, 0xc9}};
+    const ember::console::Device& d = ember::console::device();
+    for (int i = 0; i < 16; ++i) {
+        for (int c = 0; c < 3; ++c) if (d.pal_rgba[i * 4 + c] != want[i][c]) return false;
+        const int g = (i == 10) ? 32 : (i == 12 ? 80 : 0);
+        if (d.pal_glow[i] != g) return false;
+    }
+    return !pal_is_console_now();
 }
 // a cart whose entry makes one palette-family call with `text` and leaves the result in r
 static std::string pal_entry_cart(const char* call, const std::string& text) {
@@ -2314,10 +2338,16 @@ static void sec_palette() {
 
     // ---- the name rule (1.5) ----
     {
-        // the list of natives a cart's own function replaces is exactly the five added after runtime 1.2.0
+        // the list of natives a cart's own function replaces is exactly the ones added after runtime 1.2.0 (natives 0..89): stick,
+        // the four palette natives, and the block game's vox_*, body_*, blob_*, pad_caps and leaving
         const auto ov = dbg::overridable_native_names();
-        check(std::set<std::string>(ov.begin(), ov.end()) == std::set<std::string>({"stick", "palette", "palette_fade", "palette_set", "palette_ui"}),
-              "(h) the overridable natives are exactly stick and the four palette natives");
+        std::set<std::string> want_ov = {"stick", "palette", "palette_fade", "palette_set", "palette_ui",
+            "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
+            "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
+            "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
+            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 39,
+              "(h) the overridable natives are exactly the 39 added after 1.2.0: stick, the four palette natives and the block game's");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
@@ -2383,8 +2413,8 @@ static void sec_palette() {
         for (int i = 0; i < ec_cart_count(); ++i) {
             const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
             const std::string s(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
-            const bool ok = pal_stays_console(s, 600);
-            if (!ok) check(false, "(i) cart " + name + " left the console palette");
+            const bool ok = name == "cairnlight" ? pal_is_cairnlight(s, 300) : pal_stays_console(s, 600);
+            if (!ok) check(false, "(i) cart " + name + (name == "cairnlight" ? " does not show its own CAIRNLIGHT palette and glow marks" : " left the console palette"));
             all = all && ok;
             ++n;
         }
@@ -7445,14 +7475,21 @@ static void sec_jit() {
 }
 #endif
 
+#include "console_vox_checks.inc"
+#include "console_block_checks.inc"
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
+    bool write_vox_golden = false;
+    bool vox_only = false;   // only the block renderer's section (a quick loop while working on it)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--repo" && i + 1 < argc) g_repo = argv[++i];
         else if (a == "--golden" && i + 1 < argc) golden_path = argv[++i];
         else if (a == "--write-golden") write_golden = true;
+        else if (a == "--write-vox-golden") write_vox_golden = true;
+        else if (a == "--vox-only") vox_only = true;
         else if (a == "--write-music-pins") g_write_music_pins = true;
         else if (a == "--music-only") g_music_only = true;
         else if (a == "--palette-only") g_palette_only = true;
@@ -7463,7 +7500,7 @@ int main(int argc, char** argv) {
             else if (b == "jit") g_backend_mode = 2;
             else { std::fprintf(stderr, "console_headless_test: --backend wants jit, interp or auto\n"); return 2; }
         }
-        else { std::fprintf(stderr, "usage: console_headless_test --repo <REPO> [--golden PATH] [--write-golden] [--backend jit|interp|auto]\n"); return 2; }
+        else { std::fprintf(stderr, "usage: console_headless_test --repo <REPO> [--golden PATH] [--write-golden] [--write-vox-golden] [--backend jit|interp|auto]\n"); return 2; }
     }
     if (g_repo.empty()) { std::fprintf(stderr, "console_headless_test: --repo is required\n"); return 2; }
 #ifdef __EMSCRIPTEN__
@@ -7472,6 +7509,13 @@ int main(int argc, char** argv) {
     ec_set_backend(g_backend_mode == 1 ? 1 : 0);
     std::printf("backend: %s\n", g_backend_mode == 1 ? "interp" : (g_backend_mode == 2 ? "jit (every load must end on the JIT)" : "auto"));
     if (golden_path.empty()) golden_path = g_repo + "/console/tests/golden.txt";
+    if (vox_only) {
+        voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
+        blocktest::sec_block();
+        std::printf("%d checks, %d failed\n", g_checks, g_fail);
+        std::printf("console_headless_test (vox only): %s\n", g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
 
     std::vector<GoldenEntry> golden;
     bool golden_exists = false;
@@ -7488,7 +7532,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "launcher"
     };
     sec_nomodule();
     sec_shapes();
@@ -7521,6 +7565,8 @@ int main(int argc, char** argv) {
     sec_display();
     sec_input();
     sec_sticks();
+    voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");
+    blocktest::sec_block();
     sec_palette();
     sec_lambda();
     sec_math();

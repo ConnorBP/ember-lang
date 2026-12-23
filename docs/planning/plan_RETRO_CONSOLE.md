@@ -301,6 +301,22 @@ of an interpreter call.
 | `btn(b: i64) -> bool` | `int64_t(int64_t)` | held this tick | 0 |
 | `btnp(b: i64) -> bool` | `int64_t(int64_t)` | pressed this tick and not the previous tick | 0 |
 | `stick(n: i64, axis: i64) -> i64` | `int64_t(int64_t, int64_t)` | native 90: analog stick `n` (0 left, 1 right), axis 0 X, 1 Y (down positive), -127..127 after the frontend deadzone; any other `n` or `axis` gives 0 | 0 |
+| `vox_new(sx: i64, sy: i64, sz: i64) -> i64` | `int64_t(int64_t x3)` | native 91 (plan_BLOCK_GAME 1.2, 1.9; guide "Blocks"): an empty block world held by the core, `sx`/`sz` 16..256, `sy` 16..64, at most 1,048,576 cells; returns the cells or 0 (refused, one log line, the old world stays) | `cells >> 6` |
+| `vox_get(x: i64, y: i64, z: i64) -> i64` | `int64_t(int64_t x3)` | native 92: the block, 0 for air or above the world, -1 beside or below it | 1 |
+| `vox_set(x: i64, y: i64, z: i64, id: i64) -> i64` | `int64_t(int64_t x4)` | native 93: put block 0..63; the old block or -1 | 1 + rescanned cells `>> 3` |
+| `vox_box(a: i64, b: i64, id: i64, over: i64) -> i64` | `int64_t(int64_t x4)` | native 94: fill the box between cells `a` and `b` (`x \| y << 8 \| z << 16`), `over` -1 or the one block to replace; cells changed | 1 + columns + cells visited `>> 4` |
+| `vox_ball(c: i64, r: i64, id: i64, over: i64) -> i64` | `int64_t(int64_t x4)` | native 95: the same for a ball, `r` in quarter blocks 0..64; cells changed | as `vox_box` |
+| `vox_tex(art: u8[], t: i64) -> i64` | `int64_t(uint8_t*,int64_t,int64_t)` | native 96: texture 0..95 from exactly 8 x 8 hex art, `.` a hole; 1 ok, 0 rejected (one log line) | `len >> 3` |
+| `vox_block(id: i64, side: i64, top: i64, flags: i64)` | `void(int64_t x4)` | native 97: the look of block 1..63: side and top textures, flags 1 liquid, 2 glow, 4 holes, 8 not a target, 16..128 light (reserved) | 1 |
+| `vox_cam(x: i64, y: i64, z: i64)` | `void(int64_t x3)` | native 98: the eye in 1/256 block | 1 |
+| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | `void(int64_t x4)` | native 99: yaw mod 4,096, pitch clamped to -1,000..1,000, distance 4..32 blocks, flag 1 far hills | 1 |
+| `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | `void(int64_t x4)` | native 100: sky colours, night 0..3, lantern radius | 1 |
+| `vox_mark(cell: i64, crack: i64, c: i64)` | `void(int64_t x3)` | native 101: outline and cracks 0..8 on one cell; -1 clears | 1 |
+| `vox_draw() -> i64` | `int64_t()` | native 102: the view at 160x72 rays over the whole 160x144 screen (follows `pal()` and the light plane, ignores `camera()` and `zmode()`); 1, or 0 without a world | `(160 * 144 >> 4) + 11,520 + (steps >> 1) + (far lookups >> 1)` |
+| `vox_pick(reach: i64) -> i64` | `int64_t(int64_t)` | native 103: the crosshair's block within `reach`, `cell + (face << 24)` or -1 | 1 + steps |
+| `vox_at(x: i64, y: i64, z: i64)` | `void(int64_t x3)` | native 104: the anchor of the next `vox_spr` | 1 |
+| `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | `int64_t(int64_t x4)` | native 105: an upright picture in the world, hidden by nearer blocks; pixels drawn | 1 + columns + pixels `>> 4` |
+| `vox_icon(id: i64, x: i64, y: i64, flags: i64)` | `void(int64_t x4)` | native 106: block `id` as an 8x8 (flag 1: 16x16) icon at screen x, y; follows `camera()` | pixels `>> 4` |
 | `voice(wave: i64, vol: i64)` | `void(int64_t,int64_t)` | voice for later `tone`/`beep`: wave clamped 0..4, vol 0..15; default (0, 8) | 0 |
 | `tone(f0: i64, f1: i64, ms: i64)` | `void(int64_t x3)` | queue a note sliding f0 to f1 Hz with the current voice (2.8); f clamped 20..20000, ms 1..2000; dropped if 32 already queued | 0 |
 | `beep(f: i64, ms: i64)` | `void(int64_t,int64_t)` | `tone(f, f, ms)` | 0 |
@@ -715,6 +731,8 @@ frees.** JS calls every export directly as `M._ec_name(...)` (no ccall/cwrap).
 | 13 | units used by the last `@entry` / `@on_reload` call |
 | 14 | compiled code ops of the installed module: ThinIR instructions plus one terminator per block, over every function (comments, whitespace and names never count) |
 | 15 | string literal bytes the installed module keeps (sprite, tune and text literals; raw-string indentation included) |
+| 16 | the backend of the current module: 0 interpreter, 1 JIT x86-64, 2 JIT AArch64 (plan_CONSOLE_JIT 4.8) |
+| 17 | the block world's hash (plan_BLOCK_GAME 1.10): FNV-1a over its three sizes and every cell, `& 0x7fffffff`; 0 when the cart has no world. The tests and `console_run` (`vox world=`) compare it across platforms |
 
 14 and 15 are read from the installed module: 0 before any load; a cold load, a hot swap and an `@entry` trap or decline (rc -2) report the new module; a failed load (rc -1, including `source too large`) and `ec_reset` leave them unchanged. An unknown selector (16 and up) is 0.
 

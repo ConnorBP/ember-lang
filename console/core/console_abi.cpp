@@ -8,6 +8,7 @@
 #include "console_internal.hpp"
 #include "console_shader.hpp"
 #include "ember_console.hpp"
+#include "console_blob.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -49,7 +50,7 @@ EC_API int ec_load(int len, int flags) {
 
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry) {
     const int axes[4] = {lx, ly, rx, ry};
-    return ember::console::runtime_tick(buttons & 0x3FFF, axes);
+    return ember::console::runtime_tick(buttons & 0xFFFFF, axes);
 }
 EC_API int ec_tick(int buttons) { return ec_tick_ex(buttons & 0xFF, 0, 0, 0, 0); }
 EC_API int ec_resume(void) { return ember::console::runtime_resume(); }
@@ -80,10 +81,25 @@ EC_API int ec_saves_dirty(void) {
 }
 EC_API int ec_save_count(void) { return ember::console::kSaveSlots; }
 EC_API const uint8_t* ec_display(void) { return ember::console::device().disp; }
+// ---- big saves, the leaving flag and the pad facts (console_blob.hpp) ----
+EC_API uint8_t* ec_blob_buffer(int slot) { return ember::console::blob::buffer(slot); }
+EC_API void ec_blob_provide(int slot, int len, int state, int counter) { ember::console::blob::provide(slot, len, state, counter); }
+EC_API int ec_blob_pending(int slot) { return ember::console::blob::pending(slot) ? 1 : 0; }
+EC_API const uint8_t* ec_blob_data(int slot) { return ember::console::blob::data(slot); }
+EC_API int ec_blob_len(int slot) { return ember::console::blob::length(slot); }
+EC_API int ec_blob_counter(int slot) { return ember::console::blob::counter(slot); }
+EC_API void ec_blob_taken(int slot) { ember::console::blob::taken(slot); }
+EC_API void ec_blob_done(int slot, int counter, int ok) { ember::console::blob::done(slot, counter, ok != 0); }
+EC_API int ec_blob_used(void) { return ember::console::blob::used() ? 1 : 0; }
+EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0); }
+EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
-EC_NATIVE_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
-EC_NATIVE_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
+EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
+EC_API const char* ec_backend_reason(void) { return ember::console::runtime_backend_reason(); }
+EC_API int ec_wasm_step(int max_ms) { return ember::console::runtime_wasm_step(max_ms); }
+EC_API int ec_wasm_stat(int which) { return ember::console::runtime_wasm_stat(which); }
+EC_NATIVE_API const char* ec_wasm_check(const char* out_path) { return ember::console::runtime_wasm_check(out_path).c_str(); }
 
 EC_API int ec_cart_count(void) { return ember::console::kEmbeddedCartCount; }
 EC_API const char* ec_cart_name_ptr(int i) {

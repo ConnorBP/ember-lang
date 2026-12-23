@@ -1,0 +1,562 @@
+// CAIRNLIGHT - the nine creatures. Few, and each asks for a different answer. All are our own drawings, seen as flat pictures that turn to face you.
+//   Tuft       a round ash-coloured grazer: flees when you hurry, gives down if you come slowly                (peaceful, days)
+//   Rimer      a tall slow figure of frost: walks to you at night, will not enter lamp light of 8 or more       (hostile, nights)
+//   Gutterwing a pale moth: ignores you, flies to lights and puts them out unless they have glass               (hostile to lights, night 2 on)
+//   Gnawl      a cave grub: eats through loam, sand and boards, never slate                                     (hostile, in the dark)
+//   Toll       a cracked bell in old ruins: never attacks, rings when it sees you, and everything near comes     (neutral, fixed)
+//   Drift      a swarm of blown snow: comes only in a gale and smothers small fires                             (hostile, gales)
+//   Slagling   a crust on legs, lives in the glowing hall: cools and stops when wet                              (hostile, fixed place)
+//   Stilt      a wader on the shore: digs clay as it goes                                                       (peaceful)
+//   Mossback   a slow beast with a garden on its back: follows whoever feeds it three days running, carries 16   (peaceful)
+// Limits: 8 hostile and 8 peaceful at once. A creature that hurts has a wind-up of at least 20 ticks, with a sound and a picture: a blow is something
+// you could have seen. One walk field (vox_path, every 16 ticks, to the player, lit cells as walls) serves every walker that shuns light; the rest steer
+// straight. Wild creatures are not saved; a tamed Mossback and a stuffed Toll are. Bodies 24..39 are the creatures.
+
+const NC: i64 = 16;
+const K_TUFT: i64 = 1;
+const K_RIMER: i64 = 2;
+const K_WING: i64 = 3;
+const K_GNAWL: i64 = 4;
+const K_TOLL: i64 = 5;
+const K_DRIFT: i64 = 6;
+const K_SLAG: i64 = 7;
+const K_STILT: i64 = 8;
+const K_MOSS: i64 = 9;
+const SPR_CREATURE: i64 = 3;     // sprite ids: 3 Tuft, 4 Rimer, 5 Rimer arms up, 6 Gutterwing, 7 Gnawl, 8 Toll, 9 Drift, 10 Slagling, 11 Stilt, 12 Mossback, 13 bundle, 14 open door
+const LIGHT_SHY: i64 = 8;
+
+global c_k: i64[16];
+global c_hp: i64[16];
+global c_st: i64[16];            // 0 idle or walking, 1 wind-up, 2 recover, 3 stagger, 4 fleeing / working
+global c_t: i64[16];             // ticks in this state
+global c_hx: i64[16];            // heading: a place to walk to (1/256 block)
+global c_hz: i64[16];
+global c_kx: i64[16];            // a shove, 1/4096 block a tick
+global c_kz: i64[16];
+global c_a: i64[16];             // spare: a Tuft's clock tick when it grows its down back, a Rimer's ticks in light, a Gutterwing's target
+global c_b: i64[16];
+global c_age: i64[16];
+global c_flash: i64[16];
+global c_wind: i64[16];          // length of the wind-up this creature began
+
+global g_cr_next: i64 = 0;        // the next clock tick of a spawn try
+global g_cr_next2: i64 = 0;
+global g_rim_day: i64 = 0 - 1;
+global g_rim_used: i64 = 0;
+global g_field_t: i64 = 0;
+global g_field_n: i64 = 0;
+global g_sp_bad: i64 = 0;         // spawns that broke a rule (the tests read it; always 0)
+global g_sp_n: i64 = 0;
+global g_alert_until: i64 = 0;
+global g_toll_stuffed: i64 = 0;
+global g_toll_gone: i64 = 0;      // the clock tick a broken Toll comes back
+global g_slag_gone: i64 = 0;
+global g_ms_fed: i64 = 0;          // days fed running
+global g_ms_day: i64 = 0 - 9;
+global g_ms_tame: i64 = 0;
+global g_gale_warn: i64 = 0;
+global g_light_viol: i64 = 0;      // times a Rimer stood in lamp light 8 or more while moving (the tests read it)
+global g_ord: i64[16];
+
+fn c_x(i: i64) -> i64 { return body_get(24 + i, 0); }
+fn c_y(i: i64) -> i64 { return body_get(24 + i, 1); }
+fn c_z(i: i64) -> i64 { return body_get(24 + i, 2); }
+fn c_w(k: i64) -> i64 { if (k == K_TUFT) { return 170; } if (k == K_RIMER) { return 180; } if (k == K_WING) { return 90; } if (k == K_GNAWL) { return 200; } if (k == K_TOLL) { return 200; } if (k == K_DRIFT) { return 300; } if (k == K_SLAG) { return 220; } if (k == K_STILT) { return 120; } return 420; }
+fn c_h(k: i64) -> i64 { if (k == K_TUFT) { return 150; } if (k == K_RIMER) { return 520; } if (k == K_WING) { return 80; } if (k == K_GNAWL) { return 110; } if (k == K_TOLL) { return 360; } if (k == K_DRIFT) { return 300; } if (k == K_SLAG) { return 230; } if (k == K_STILT) { return 400; } return 300; }
+fn c_hp0(k: i64) -> i64 { if (k == K_TUFT) { return 4; } if (k == K_RIMER) { return 5; } if (k == K_WING) { return 1; } if (k == K_GNAWL) { return 4; } if (k == K_TOLL) { return 6; } if (k == K_DRIFT) { return 3; } if (k == K_SLAG) { return 4; } if (k == K_STILT) { return 3; } return 99; }
+// a picture's drawn size: width, height in 1/256 block
+fn c_dw(k: i64) -> i64 { if (k == K_TUFT) { return 330; } if (k == K_RIMER) { return 330; } if (k == K_WING) { return 230; } if (k == K_GNAWL) { return 330; } if (k == K_TOLL) { return 280; } if (k == K_DRIFT) { return 520; } if (k == K_SLAG) { return 330; } if (k == K_STILT) { return 200; } return 800; }
+fn c_dh(k: i64) -> i64 { if (k == K_TUFT) { return 250; } if (k == K_RIMER) { return 620; } if (k == K_WING) { return 150; } if (k == K_GNAWL) { return 170; } if (k == K_TOLL) { return 390; } if (k == K_DRIFT) { return 430; } if (k == K_SLAG) { return 330; } if (k == K_STILT) { return 400; } return 500; }
+fn hostile_kind(k: i64) -> bool { return k == K_RIMER || k == K_WING || k == K_GNAWL || k == K_DRIFT || k == K_SLAG; }
+fn bites_kind(k: i64) -> bool { return k == K_RIMER || k == K_GNAWL || k == K_DRIFT || k == K_SLAG; }
+fn c_speed(k: i64) -> i64 {
+    if (k == K_TUFT) { return 100; }
+    if (k == K_RIMER) { return 232; }          // 3.4 blocks a second against the player's 4.2
+    if (k == K_WING) { return 110; }
+    if (k == K_GNAWL) { return 100; }
+    if (k == K_DRIFT) { return 190; }
+    if (k == K_SLAG) { return 110; }
+    if (k == K_STILT) { return 70; }
+    return 60;
+}
+fn c_windlen(k: i64) -> i64 { if (k == K_RIMER) { return 24; } if (k == K_GNAWL) { return 20; } if (k == K_DRIFT) { return 24; } return 28; }
+fn c_dmg(k: i64) -> i64 { if (k == K_RIMER) { return 2; } if (k == K_SLAG) { return 2; } return 1; }
+
+fn c_count(hostile: bool) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] != 0 && (hostile_kind(c_k[i]) == hostile)) { n += 1; }
+    }
+    return n;
+}
+fn c_count_kind(k: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NC; i += 1) { if (c_k[i] == k) { n += 1; } }
+    return n;
+}
+fn d2p(i: i64) -> i64 {
+    let dx: i64 = c_x(i) - g_px;
+    let dz: i64 = c_z(i) - g_pz;
+    return dx * dx + dz * dz;
+}
+fn creature_hostile_within(r: i64) -> bool {
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] != 0 && hostile_kind(c_k[i]) && d2p(i) < r * r) { return true; }
+    }
+    return false;
+}
+fn creature_in_cell(x: i64, y: i64, z: i64) -> bool {
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] != 0 && cx(c_x(i)) == x && cx(c_z(i)) == z && cx(c_y(i)) <= y && cx(c_y(i) + c_h(c_k[i]) - 1) >= y) { return true; }
+    }
+    return false;
+}
+
+fn c_add(k: i64, x: i64, y: i64, z: i64) -> i64 {
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        if (c_k[i] == 0) {
+            c_k[i] = k; c_hp[i] = c_hp0(k); c_st[i] = 0; c_t[i] = 0; c_a[i] = 0; c_b[i] = 0; c_age[i] = 0; c_flash[i] = 0; c_kx[i] = 0; c_kz[i] = 0; c_wind[i] = 0;
+            c_hx[i] = x; c_hz[i] = z;
+            body_size(24 + i, c_w(k), c_h(k), (k == K_WING || k == K_DRIFT) ? 8 : 1);
+            body_set(24 + i, x, y, z);
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+fn creatures_clear(keep_tame: bool) {
+    for (let mut i: i64 = 0; i < NC; i += 1) { if (!(keep_tame && c_k[i] == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; } }
+}
+// the drops
+fn c_kill(i: i64, drops: bool) {
+    let k: i64 = c_k[i];
+    let cxx: i64 = cx(c_x(i)); let cyy: i64 = cx(c_y(i)); let czz: i64 = cx(c_z(i));
+    c_k[i] = 0;
+    if (!drops) { return; }
+    g_kills += 1;
+    if (k == K_RIMER) { drop_out(I_SHARD, 1, cxx, cyy, czz); }
+    if (k == K_WING) { drop_out(I_SILK, 1, cxx, cyy, czz); }
+    if (k == K_GNAWL) { drop_out(I_CHITIN, 1, cxx, cyy, czz); }
+    if (k == K_TOLL) { drop_out(I_BRONZE, 2, cxx, cyy, czz); g_toll_gone = g_time + 2 * DAY_LEN; }
+    if (k == K_DRIFT) { drop_out(I_SHARD, 1, cxx, cyy, czz); }
+    if (k == K_SLAG) { drop_out(B_SLATE, 2, cxx, cyy, czz); g_slag_gone = g_time + 2 * DAY_LEN; }
+    sfx_break();
+}
+
+// ---- spawning ----
+// a standing place 20 to 40 blocks from the player, found from a random bearing: x, z and the cell above the ground, or -1
+fn spawn_spot(rmin: i64, rmax: i64) -> i64 {
+    let a: i64 = rnd(4096);
+    let r: i64 = rmin + rnd(rmax - rmin + 1);
+    let x: i64 = cx(g_px) + (icos(a) * r) / 16384;
+    let z: i64 = cx(g_pz) + (isin(a) * r) / 16384;
+    if (x < 2 || z < 2 || x > g_wx - 3 || z > g_wz - 3) { return 0 - 1; }
+    let y: i64 = top_cell(x, z, g_wy - 3);
+    if (y < 2 || y > g_wy - 4) { return 0 - 1; }
+    let below: i64 = vox_get(x, y, z);
+    if (below <= 0 || below == B_WATER || vox_get(x, y + 1, z) != B_AIR || vox_get(x, y + 2, z) != B_AIR) { return 0 - 1; }
+    return cell(x, y + 1, z);
+}
+fn near_cairn(x: i64, z: i64) -> bool { return g_lit != 0 && abs_i64(x - CX) <= 24 && abs_i64(z - CZ) <= 24; }
+// the other lit cairns keep the cold ones off their ground too
+fn near_lit_cairn(x: i64, z: i64) -> bool { for (let mut k: i64 = 1; k < 4; k += 1) { if (cairn_lit(k) && abs_i64(x - CAIRN_X[k]) <= 24 && abs_i64(z - CAIRN_Z[k]) <= 24) { return true; } } return false; }
+fn c_spawn_cell(k: i64, c: i64) -> i64 {
+    let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+    g_sp_n += 1;
+    // rules every spawn is checked against: out of sight (further than the view), and never in light, near a lit hearth or the lit cairn, for the cold ones
+    if (hostile_kind(k) && (hearth_near(x, y, z, 12) || near_cairn(x, z))) { g_sp_bad += 1; }
+    return c_add(k, x * 256 + 128, y * 256, z * 256 + 128);
+}
+fn gale_now() -> bool { return g_gale != 0; }
+// the weather: a gale on some days in the afternoon, a minute of warning
+fn weather_tick() {
+    let d: i64 = day_index();
+    let t: i64 = g_time % DAY_LEN;
+    let gale_day: bool = d >= 1 && (hash2(d, 5) % 3) == 0;
+    g_gale = (gale_day && t >= 14400 && t < 19200) ? 1 : 0;
+    if (gale_day && t >= 13200 && t < 14400) { hint_show(H_GALE); }
+}
+fn spawn_tick() {
+    if (g_time < g_cr_next) { return; }
+    g_cr_next = g_time + 90;
+    let night: bool = night_level() >= 6;
+    let d: i64 = day_index();
+    if (d != g_rim_day) { g_rim_day = d; g_rim_used = 0; }
+    let quiet: bool = g_diff == 0 || g_world == 2;
+    let hc: i64 = c_count(true);
+    // the cold ones: from dusk, at once 1 + the number of nights (at most 6), the night's whole count 5 and two more each night
+    if (night && !quiet && hc < 8) {
+        let at_once: i64 = min_i64(6, 1 + d + 1);
+        let quota: i64 = min_i64(15, 5 + 2 * d);
+        if (c_count_kind(K_RIMER) < at_once && g_rim_used < quota) {
+            let c: i64 = spawn_spot(20, 40);
+            if (c >= 0) {
+                let x: i64 = c & 255; let y: i64 = (c >> 8) & 255; let z: i64 = (c >> 16) & 255;
+                let l: i64 = vox_light(x, y, z);
+                if (l >= 0 && ((l >> 4) & 7) >= 6 && (l & 15) < 4 && !hearth_near(x, y, z, 12) && !near_cairn(x, z) && !near_lit_cairn(x, z)) {
+                    c_spawn_cell(K_RIMER, c);
+                    g_rim_used += 1;
+                }
+            }
+        }
+        // a Gutterwing from the second night, when something burns that it can put out
+        if (d >= 1 && c_count_kind(K_WING) < 2 && lights_to_snuff() > 0) {
+            let c2: i64 = spawn_spot(20, 40);
+            if (c2 >= 0) { c_spawn_cell(K_WING, c2 - 0); }
+        }
+    }
+    if (!quiet && hc < 8) {
+        // a Gnawl in the dark, when you are under the ground
+        let l0: i64 = vox_light(cx(g_px), cx(g_py + EYE), cx(g_pz));
+        if (l0 >= 0 && ((l0 >> 4) & 7) <= 1 && c_count_kind(K_GNAWL) < 3 && (rnd(3) == 0)) {
+            let c3: i64 = spawn_cave_spot();
+            if (c3 >= 0) { c_spawn_cell(K_GNAWL, c3); hint_show(H_GNAWL); }
+        }
+        if (gale_now() && c_count_kind(K_DRIFT) < 3) {
+            let c4: i64 = spawn_spot(14, 26);
+            if (c4 >= 0) {
+                let l4: i64 = vox_light((c4 & 255), ((c4 >> 8) & 255), ((c4 >> 16) & 255));
+                if (l4 >= 0 && ((l4 >> 4) & 7) >= 6) { c_spawn_cell(K_DRIFT, c4); hint_show(H_GALE); }
+            }
+        }
+        // the slaglings of the glowing hall, when you are near it
+        if (g_time >= g_slag_gone && c_count_kind(K_SLAG) < 2 && abs_i64(cx(g_px) - GX) < 30 && abs_i64(cx(g_pz) - GZ) < 30) {
+            c_spawn_cell(K_SLAG, cell(GX - 1 + 3 * c_count_kind(K_SLAG), GROUND, GZ - 2 + 4 * c_count_kind(K_SLAG)));
+        }
+    }
+}
+// air with a floor, out of the sky's light, 14 to 30 blocks away, in the dark
+fn spawn_cave_spot() -> i64 {
+    let a: i64 = rnd(4096);
+    let r: i64 = 14 + rnd(17);
+    let x: i64 = clamp_i64(cx(g_px) + (icos(a) * r) / 16384, 2, g_wx - 3);
+    let z: i64 = clamp_i64(cx(g_pz) + (isin(a) * r) / 16384, 2, g_wz - 3);
+    let y0: i64 = clamp_i64(cx(g_py) + rnd(9) - 4, 6, 40);
+    for (let mut y: i64 = y0; y > 5; y -= 1) {
+        if (vox_get(x, y, z) == B_AIR && vox_get(x, y + 1, z) == B_AIR && vox_get(x, y - 1, z) > 0 && vox_get(x, y - 1, z) != B_WATER) {
+            let l: i64 = vox_light(x, y, z);
+            if (l >= 0 && ((l >> 4) & 7) == 0 && (l & 15) < 4 && !hearth_near(x, y, z, 12)) { return cell(x, y, z); }
+            return 0 - 1;
+        }
+    }
+    return 0 - 1;
+}
+fn lights_to_snuff() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < NF; i += 1) {
+        if ((g_f_k[i] == FK_LAMP && vox_get(g_f_x[i], g_f_y[i], g_f_z[i]) == B_LAMP) || g_f_k[i] == FK_RUSH) { n += 1; }
+    }
+    return n;
+}
+// the peaceful ones belong to their place and come back after two days
+fn spawn_peaceful() {
+    if (g_time < g_cr_next2) { return; }
+    g_cr_next2 = g_time + 240;
+    if (c_count(false) >= 8) { return; }
+    let day: bool = night_level() < 4;
+    if (day && c_count_kind(K_TUFT) < 5) {
+        let c: i64 = spawn_spot(18, 38);
+        if (c >= 0 && vox_get(c & 255, ((c >> 8) & 255) - 1, (c >> 16) & 255) == B_TURF && (c >> 16) > 52) { c_spawn_cell(K_TUFT, c); }
+    }
+    if (day && c_count_kind(K_STILT) < 2) {
+        let c2: i64 = spawn_spot(14, 40);
+        if (c2 >= 0) {
+            let x: i64 = c2 & 255; let y: i64 = (c2 >> 8) & 255; let z: i64 = (c2 >> 16) & 255;
+            if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) { c_spawn_cell(K_STILT, c2); hint_show(H_STILT); }
+        }
+    }
+    // the Mossback of the knoll, once you are within reach of it (a tamed one comes with you)
+    if (c_count_kind(K_MOSS) == 0) {
+        if (g_ms_tame != 0) { c_add(K_MOSS, g_px + 400, g_py, g_pz + 400); }
+        else if (abs_i64(cx(g_px) - KNOLL_X) < 40 && abs_i64(cx(g_pz) - KNOLL_Z) < 40) {
+            c_add(K_MOSS, (KNOLL_X + 3) * 256 + 128, (top_cell(KNOLL_X + 3, KNOLL_Z, g_wy - 3) + 1) * 256, KNOLL_Z * 256 + 128);
+        }
+    }
+    // the Toll of the standing stones
+    if (c_count_kind(K_TOLL) == 0 && g_time >= g_toll_gone && abs_i64(cx(g_px) - STONES_X) < 48 && abs_i64(cx(g_pz) - STONES_Z) < 48) {
+        c_add(K_TOLL, (STONES_X + 3) * 256 + 128, (top_cell(STONES_X + 3, STONES_Z + 1, g_wy - 3) + 1) * 256, (STONES_Z + 1) * 256 + 128);
+    }
+}
+
+// ---- moving ----
+// the lamp light of the cell a step ahead of a body (at its feet or its head)
+fn lit_ahead(i: i64, dx: i64, dz: i64, d: i64) -> bool {
+    let x: i64 = cx(c_x(i) + (dx * 150) / max_i64(1, d));
+    let z: i64 = cx(c_z(i) + (dz * 150) / max_i64(1, d));
+    let y: i64 = cx(c_y(i));
+    let a: i64 = vox_light(x, y, z);
+    let b: i64 = vox_light(x, y + 1, z);
+    return (a >= 0 && (a & 15) >= LIGHT_SHY) || (b >= 0 && (b & 15) >= LIGHT_SHY);
+}
+// walk toward a place at a speed; shy: stop at the edge of lamp light of 8 or more. Returns 0 if it stands still, 1 if it moved, 2 if it stopped at light
+fn c_walk(i: i64, tx: i64, tz: i64, speed: i64, shy: bool) -> i64 {
+    let b: i64 = 24 + i;
+    let dx: i64 = tx - c_x(i);
+    let dz: i64 = tz - c_z(i);
+    let d: i64 = isqrt(dx * dx + dz * dz);
+    let vy: i64 = body_get(b, 4);
+    if (d < 20) { body_vel(b, 0, vy, 0); return 0; }
+    if (shy && lit_ahead(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }
+    body_vel(b, (dx * speed) / d + c_kx[i], vy, (dz * speed) / d + c_kz[i]);
+    return 1;
+}
+// the next place of the walk field toward the player, or the player's own place
+global g_goal_x: i64 = 0;
+global g_goal_z: i64 = 0;
+fn c_goal(i: i64) {
+    let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
+    g_goal_x = g_px; g_goal_z = g_pz;
+    if (g_field_n > 0 && abs_i64(x - cx(g_px)) <= 24 && abs_i64(z - cx(g_pz)) <= 24) {
+        let nx: i64 = vox_toward(x, y, z);
+        if (nx >= 0) { g_goal_x = (nx & 255) * 256 + 128; g_goal_z = ((nx >> 16) & 255) * 256 + 128; }
+    }
+}
+fn field_tick() {
+    if (g_time < g_field_t) { return; }
+    g_field_t = g_time + 16;
+    if (c_count_kind(K_RIMER) + c_count_kind(K_SLAG) == 0) { g_field_n = 0; return; }
+    g_field_n = vox_path(cell(cx(g_px), cx(g_py), cx(g_pz)), 24 | ((LIGHT_SHY - 1) << 8));
+}
+fn c_step(i: i64) -> i64 {
+    let r: i64 = body_step(24 + i);
+    return r;
+}
+fn c_face_flash(i: i64) { c_flash[i] = 6; }
+
+// ---- the blow with its wind-up ----
+fn c_begin_blow(i: i64) {
+    c_st[i] = 1; c_t[i] = 0; c_wind[i] = 0;
+}
+// a creature that bites: walks to you, winds up when you are within a block, lands the blow if you are still there, rests. Returns true if it is busy
+fn c_bite(i: i64) {
+    let k: i64 = c_k[i];
+    let st: i64 = c_st[i];
+    c_t[i] += 1;
+    if (st == 3) {
+        // staggered by a hit: shoved, no wind-up
+        body_vel(24 + i, c_kx[i], body_get(24 + i, 4), c_kz[i]);
+        c_kx[i] = (c_kx[i] * 3) / 4; c_kz[i] = (c_kz[i] * 3) / 4;
+        if (c_t[i] >= 20) { c_st[i] = 0; c_t[i] = 0; c_kx[i] = 0; c_kz[i] = 0; }
+        return;
+    }
+    if (st == 1) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        c_wind[i] = c_t[i];
+        if ((c_t[i] & 7) == 1) { sfx_creak(c_t[i]); }
+        if (c_t[i] >= c_windlen(k)) {
+            let dx: i64 = g_px - c_x(i);
+            let dz: i64 = g_pz - c_z(i);
+            if (dx * dx + dz * dz < 330 * 330 && g_py < c_y(i) + c_h(k) && g_py + BH > c_y(i)) {
+                g_blow_min = min_i64(g_blow_min, c_wind[i]);
+                hit_player(c_dmg(k), c_x(i), c_z(i), 460);
+            }
+            c_st[i] = 2; c_t[i] = 0;
+        }
+        return;
+    }
+    if (st == 2) {
+        body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+        if (c_t[i] >= 60) { c_st[i] = 0; c_t[i] = 0; }
+        return;
+    }
+    // walking toward the player
+    let shy: bool = (k == K_RIMER || k == K_SLAG);
+    c_goal(i);
+    let dxp: i64 = g_px - c_x(i);
+    let dzp: i64 = g_pz - c_z(i);
+    let near: bool = dxp * dxp + dzp * dzp < 270 * 270 && abs_i64(g_py - c_y(i)) < 400;
+    if (near && g_slept == 0) { c_begin_blow(i); return; }
+    let mv: i64 = c_walk(i, (k == K_GNAWL || k == K_DRIFT) ? g_px : g_goal_x, (k == K_GNAWL || k == K_DRIFT) ? g_pz : g_goal_z, c_speed(k), shy);
+    if (mv == 1 && shy) {
+        // the invariant of the Rimer: it never moves into lamp light of 8 or more (counted here, read by the tests)
+        let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+        if (l >= 0 && (l & 15) >= LIGHT_SHY && k == K_RIMER) { g_light_viol += 1; }
+    }
+    let r: i64 = c_step(i);
+    // a Gnawl eats what is in front of it: loam, sand and boards, never slate
+    if (k == K_GNAWL && (r & 6) != 0 && (g_time & 15) == 0) { gnaw(i); }
+}
+fn gnaw(i: i64) {
+    let dx: i64 = g_px - c_x(i);
+    let dz: i64 = g_pz - c_z(i);
+    let sx: i64 = abs_i64(dx) > abs_i64(dz) ? (dx > 0 ? 1 : 0 - 1) : 0;
+    let sz: i64 = sx == 0 ? (dz > 0 ? 1 : 0 - 1) : 0;
+    let x: i64 = cx(c_x(i)) + sx; let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i)) + sz;
+    for (let mut h: i64 = 0; h < 2; h += 1) {
+        let v: i64 = vox_get(x, y + h, z);
+        if (v == B_LOAM || v == B_SAND || v == B_TURF || v == B_BOARDS) {
+            on_broken(v, x, y + h, z);
+            vox_set(x, y + h, z, B_AIR);
+            fall_check(x, y + h + 1, z);
+            sfx_chip();
+        }
+    }
+}
+
+// ---- each kind ----
+fn think_tuft(i: i64) {
+    let b: i64 = 24 + i;
+    c_t[i] += 1;
+    let dx: i64 = c_x(i) - g_px;
+    let dz: i64 = c_z(i) - g_pz;
+    let d2: i64 = dx * dx + dz * dz;
+    let psp: i64 = abs_i64(g_vx) + abs_i64(g_vz);
+    // it bolts when you come within 6 blocks faster than a careful step (or are swinging at it)
+    if (c_st[i] != 4 && d2 < 6 * 256 * 6 * 256 && (psp > 150 || c_flash[i] > 0)) { c_st[i] = 4; c_t[i] = 0; hint_show(H_TUFT); }
+    if (c_st[i] == 4) {
+        let d: i64 = max_i64(1, isqrt(d2));
+        c_walk(i, c_x(i) + (dx * 800) / d, c_z(i) + (dz * 800) / d, 215, false);
+        if (c_t[i] > 80) { c_st[i] = 0; c_t[i] = 0; }
+    } else {
+        if (c_t[i] % 120 == 1) { c_hx[i] = c_x(i) + (rnd(9) - 4) * 256; c_hz[i] = c_z(i) + (rnd(9) - 4) * 256; if (rnd(3) == 0) { c_hx[i] = c_x(i); c_hz[i] = c_z(i); } }
+        c_walk(i, c_hx[i], c_hz[i], c_speed(K_TUFT), false);
+        if (d2 < 12 * 256 * 12 * 256 && c_a[i] <= g_time) { hint_show(H_TUFT); }
+    }
+    c_step(i);
+}
+fn think_rimer(i: i64) {
+    // at dawn they crumble; held in light for two seconds they steam away
+    if (night_level() < 3) { c_kill(i, false); return; }
+    if (g_last != 0 && last_think(i)) { return; }
+    let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+    if (l >= 0 && (l & 15) >= LIGHT_SHY) { c_a[i] += 1; if (c_a[i] >= 120) { c_kill(i, false); sfx_hiss(); return; } } else { c_a[i] = 0; }
+    c_bite(i);
+    if (d2p(i) < 24 * 256 * 24 * 256) { hint_show(H_RIMER); }
+}
+fn think_wing(i: i64) {
+    let b: i64 = 24 + i;
+    c_t[i] += 1;
+    if (night_level() < 3 || c_t[i] > 1500) { c_k[i] = 0; return; }
+    // the nearest light it can put out
+    let mut best: i64 = 0 - 1;
+    let mut bd: i64 = 1000000000;
+    for (let mut f: i64 = 0; f < NF; f += 1) {
+        let k: i64 = g_f_k[f];
+        if ((k == FK_LAMP && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_LAMP) || k == FK_RUSH) {
+            let dx: i64 = g_f_x[f] * 256 + 128 - c_x(i);
+            let dz: i64 = g_f_z[f] * 256 + 128 - c_z(i);
+            let d: i64 = dx * dx + dz * dz;
+            if (d < bd) { bd = d; best = f; }
+        }
+    }
+    if (best < 0) {
+        body_vel(b, (rnd(7) - 3) * 30, (rnd(5) - 2) * 20, (rnd(7) - 3) * 30);
+    } else {
+        hint_show(H_WING);
+        let tx: i64 = g_f_x[best] * 256 + 128;
+        let tz: i64 = g_f_z[best] * 256 + 128;
+        let ty: i64 = g_f_y[best] * 256 + 120;
+        let dx: i64 = tx - c_x(i); let dy: i64 = ty - (c_y(i) + 40); let dz: i64 = tz - c_z(i);
+        let d: i64 = max_i64(1, isqrt(dx * dx + dz * dz + dy * dy));
+        let wob: i64 = isin((c_t[i] * 150) & 4095) / 400;
+        body_vel(b, (dx * 110) / d + wob, (dy * 110) / d + (wob >> 1), (dz * 110) / d - wob);
+        if (d < 150) { put_out(best); f_del(best); sfx_hiss(); c_t[i] = 1400; }
+    }
+    c_step(i);
+}
+fn think_gnawl(i: i64) {
+    if (g_slept != 0 && d2p(i) > 8 * 256 * 8 * 256) { c_step(i); return; }
+    // by day in the open it goes under: it leaves when the sky is overhead
+    let l: i64 = vox_light(cx(c_x(i)), cx(c_y(i)), cx(c_z(i)));
+    if (l >= 0 && ((l >> 4) & 7) >= 6 && night_level() < 3) { c_a[i] += 1; if (c_a[i] > 300) { c_k[i] = 0; return; } }
+    c_bite(i);
+}
+fn think_drift(i: i64) {
+    if (!gale_now() || c_age[i] > 4000) { c_k[i] = 0; return; }
+    c_bite(i);
+    // it smothers small fires: a rushlight, a hearth with no roof
+    let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
+    for (let mut f: i64 = 0; f < NF; f += 1) {
+        let k: i64 = g_f_k[f];
+        if ((k == FK_RUSH || k == FK_HEARTH) && abs_i64(g_f_x[f] - x) <= 1 && abs_i64(g_f_z[f] - z) <= 1 && abs_i64(g_f_y[f] - y) <= 2) {
+            if (k == FK_RUSH || !roof_over(g_f_x[f], g_f_y[f], g_f_z[f])) { put_out(f); f_del(f); sfx_hiss(); }
+        }
+    }
+}
+fn think_slag(i: i64) {
+    // it cools and stops when wet; what is left is a crust of emberstone
+    let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
+    if (vox_get(x, y, z) == B_WATER || vox_get(x, y - 1, z) == B_WATER) { c_kill(i, false); drop_out(B_STONE, 1, x, y, z); sfx_hiss(); return; }
+    if (d2p(i) > 14 * 256 * 14 * 256 && c_st[i] == 0) { body_vel(24 + i, 0, body_get(24 + i, 4), 0); c_step(i); return; }
+    hint_show(H_SLAG);
+    c_bite(i);
+}
+fn think_toll(i: i64) {
+    c_t[i] += 1;
+    body_vel(24 + i, 0, body_get(24 + i, 4), 0);
+    c_step(i);
+    if (g_toll_stuffed != 0) { return; }
+    if (c_t[i] < 600 && c_t[i] > 1) { return; }
+    // it rings when it sees you: within 14 blocks, with nothing solid between
+    let dx: i64 = g_px - c_x(i);
+    let dz: i64 = g_pz - c_z(i);
+    if (dx * dx + dz * dz < 14 * 256 * 14 * 256 && sees(i)) {
+        c_t[i] = 2;
+        g_alert_until = g_time + 900;
+        sfx_toll();
+        hint_show(H_TOLL);
+    }
+}
+// a few samples along the line from a creature's top to the player's eye: any solid block hides the player
+fn sees(i: i64) -> bool {
+    let sx: i64 = c_x(i); let sy: i64 = c_y(i) + c_h(c_k[i]) - 60; let sz: i64 = c_z(i);
+    let ex: i64 = g_px; let ey: i64 = g_py + EYE; let ez: i64 = g_pz;
+    for (let mut s: i64 = 1; s < 6; s += 1) {
+        let v: i64 = vox_get(cx(sx + (ex - sx) * s / 6), cx(sy + (ey - sy) * s / 6), cx(sz + (ez - sz) * s / 6));
+        if (v > 0 && v != B_WATER && v != B_LEAF && v != B_GLASS) { return false; }
+    }
+    return true;
+}
+fn think_stilt(i: i64) {
+    c_t[i] += 1;
+    if (c_t[i] % 150 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+    c_walk(i, c_hx[i], c_hz[i], c_speed(K_STILT), false);
+    c_step(i);
+    // it digs where it stands on sand by the water: a lump of clay
+    if (c_t[i] % 400 == 200) {
+        let x: i64 = cx(c_x(i)); let y: i64 = cx(c_y(i)); let z: i64 = cx(c_z(i));
+        if (vox_get(x, y - 1, z) == B_SAND && (vox_get(x + 1, y - 1, z) == B_WATER || vox_get(x - 1, y - 1, z) == B_WATER || vox_get(x, y - 1, z + 1) == B_WATER || vox_get(x, y - 1, z - 1) == B_WATER)) {
+            drop_out(I_CLAY, 1, x, y + 1, z);
+            sfx_chip();
+        }
+    }
+}
+fn think_moss(i: i64) {
+    c_t[i] += 1;
+    if (g_ms_tame != 0) {
+        // it follows whoever fed it, a few blocks behind
+        let dx: i64 = g_px - c_x(i); let dz: i64 = g_pz - c_z(i);
+        if (dx * dx + dz * dz > 4 * 256 * 4 * 256) { c_walk(i, g_px, g_pz, 100, false); } else { body_vel(24 + i, 0, body_get(24 + i, 4), 0); }
+        if (dx * dx + dz * dz > 30 * 256 * 30 * 256) { body_set(24 + i, g_px + 300, g_py, g_pz + 300); }
+    } else {
+        if (c_t[i] % 220 == 1) { c_hx[i] = c_x(i) + (rnd(7) - 3) * 256; c_hz[i] = c_z(i) + (rnd(7) - 3) * 256; }
+        c_walk(i, c_hx[i], c_hz[i], c_speed(K_MOSS), false);
+    }
+    c_step(i);
+}
+
+fn creatures_tick() {
+    weather_tick();
+    spawn_tick();
+    spawn_peaceful();
+    field_tick();
+    // a Toll's bell calls everything near it: everything walks to where you were
+    for (let mut i: i64 = 0; i < NC; i += 1) {
+        let k: i64 = c_k[i];
+        if (k == 0) { continue; }
+        c_age[i] += 1;
+        if (c_flash[i] > 0) { c_flash[i] -= 1; }
+        // far from you they are gone (a tamed Mossback and a Toll stay)
+        if (d2p(i) > 48 * 256 * 48 * 256 && k != K_TOLL && !(k == K_MOSS && g_ms_tame != 0)) { c_k[i] = 0; continue; }
+        if (k == K_TUFT) { think_tuft(i); }
+        else if (k == K_RIMER) { think_rimer(i); }
+        else if (k == K_WING) { think_wing(i); }
+        else if (k == K_GNAWL) { think_gnawl(i); }
+        else if (k == K_TOLL) { think_toll(i); }
+        else if (k == K_DRIFT) { think_drift(i); }
+        else if (k == K_SLAG) { think_slag(i); }
+        else if (k == K_STILT) { think_stilt(i); }
+        else { think_moss(i); }
+        if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+    }
+}

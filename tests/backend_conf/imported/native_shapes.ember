@@ -1,0 +1,54 @@
+// The native shapes of the carts (plan_WASM_BACKEND.md 12.5): () I, () V, I I, I V, II I, II V, III I, III V, IIII I, IIII V, and the
+// floats. The natives are the t_* functions of backend_conf_runner.cpp, with JavaScript twins in run_wasm.cjs; the table they write is
+// read back through t_get so every effect reaches the result.
+// conf-case: ints
+// conf-case: floats
+// conf-case: table
+// conf-case: in_a_loop
+// conf-case: float_rem
+fn ints() -> i64 {
+    let a: i64 = t_k0();
+    let b: i64 = t_add2(a, 100);
+    let c: i64 = t_add3(a, b, -7);
+    let d: i64 = t_mix4(a, b, c, 123456789012);
+    return a * 3 + b * 5 + c * 7 + d;
+}
+fn floats() -> i64 {
+    let x: f32 = t_fz();
+    let y: f32 = t_f1(x);
+    let z: f32 = t_f2(y, 3.5);
+    let w: f32 = t_f3(x, y, z);
+    let v: f64 = t_d1(2.5);
+    return ((y * 1000.0) as i64) + ((z * 1000.0) as i64) * 7 + ((w * 1000.0) as i64) * 13 + ((v * 1000.0) as i64) * 31;
+}
+fn table() -> i64 {
+    t_clear();
+    t_set1(11);
+    t_set(3, 99);
+    t_set3(5, 7, 8);
+    t_note4(5, 1, 2, 3);
+    t_note4(9, 4, 5, 6);
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 16; i = i + 1) { s = s * 31 + t_get(i); }
+    return s;
+}
+fn in_a_loop() -> i64 {
+    t_clear();
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 400; i = i + 1) {
+        t_set(i, i * 3 + s);
+        s = s + t_get(i - 1) + t_add2(i, s);
+    }
+    return s;
+}
+fn float_rem() -> i64 {
+    let a: f64 = t_d1(4.0);
+    let b: f64 = t_d1(1.0);
+    let c: f32 = t_f1(t_fz());
+    let d: f32 = t_f2(c, 0.5);
+    let r: f64 = a % b;
+    let q: f32 = c % d;
+    let n: f64 = (0.0 - a) % b;
+    return ((r * 1000.0) as i64) + ((q * 1000.0) as i64) * 31 + ((n * 1000.0) as i64) * 997;
+}
+fn main() -> i64 { return ints(); }

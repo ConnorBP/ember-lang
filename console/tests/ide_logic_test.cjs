@@ -1576,6 +1576,10 @@ async function findWorkerChecks() {
   const num = (name) => { const m = new RegExp('constexpr double ' + name + ' = ([0-9.]+)').exec(hpp); return m ? Number(m[1]) : NaN; };
   eq(TC.NS_HANDHELD, num('kHandheldNsPerUnit'), 'the handheld ns per unit equals kHandheldNsPerUnit in ember_console.hpp');
   eq(TC.NS_BROWSER, num('kBrowserNsPerUnit'), 'the browser ns per unit equals kBrowserNsPerUnit in ember_console.hpp');
+  eq(TC.NS_BROWSER_WASM, num('kBrowserCompiledNsPerUnit'), 'the compiled browser ns per unit equals kBrowserCompiledNsPerUnit in ember_console.hpp');
+  check(Math.abs(TC.costOf(2000000, true).browserMs - 2.6) < 1e-9, 'the whole budget takes 2.6 ms in the browser when compiled');
+  eq(TC.costOf(2000000, true).over, '', 'the whole budget compiled is under a frame on both');
+  eq(TC.costOf(20000000, true).over, 'both', 'ten times the budget compiled is over a frame on both (26 ms in the browser)');
   check(/constexpr double kFrameMs = 1000\.0 \/ 60\.0;/.test(hpp) && Math.abs(TC.FRAME_MS - 1000 / 60) < 1e-9, 'a frame is 1000/60 ms in both');
   const budget = Number((/kDefaultTickBudget = ([0-9]+);/.exec(hpp) || [])[1]);
   eq(budget, 2000000, 'the tick budget is 2,000,000');

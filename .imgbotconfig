@@ -1,0 +1,6 @@
+{
+  "ignoredFiles": [
+    "tools/pwa/icons/*",
+    "web/console/icons/*"
+  ]
+}

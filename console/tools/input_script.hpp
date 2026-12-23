@@ -1,5 +1,5 @@
 // One parser for the scripted input of console_run and ember_pocket_native (plan_CONSOLE_STICKS 7).
-// An entry is `t:mask` or `t:mask:lx:ly:rx:ry`: mask bits 0..13, each axis -127..127, used as is (post-deadzone).
+// An entry is `t:mask` or `t:mask:lx:ly:rx:ry`: mask bits 0..19, each axis -127..127, used as is (post-deadzone).
 #pragma once
 #include <cerrno>
 #include <cstdlib>
@@ -45,7 +45,7 @@ inline bool parse_input_entry(const std::string& item, int* tick, ScriptFrame* o
     }
     if (f.size() != 2 && f.size() != 6) return false;
     long t = 0, m = 0;
-    if (!script_int(f[0], &t) || t < 0 || !script_int(f[1], &m) || m < 0 || m > 0x3FFF) return false;
+    if (!script_int(f[0], &t) || t < 0 || !script_int(f[1], &m) || m < 0 || m > 0xFFFFF) return false;
     ScriptFrame sf;
     sf.mask = int(m);
     for (size_t k = 2; k < f.size(); ++k) {

@@ -1,0 +1,94 @@
+// CAIRNLIGHT - the goal. Six steps, one line on screen at all times, and a marker that points at the next place. A step is done
+// by a latched flag (so progress never goes back), except "dig out an emberstone", which is true while you hold one: put it down
+// somewhere and the line asks for one again. Steps may be done in any order; the line always shows the first one still open.
+
+const GOAL_STEPS: i64 = 9;
+const GOAL_ALL: i64 = 511;
+const NEED_LOAM: i64 = 8;
+const NEED_WOOD: i64 = 4;
+
+fn dist2d(ax: i64, az: i64, bx: i64, bz: i64) -> i64 {
+    let dx: i64 = ax - bx;
+    let dz: i64 = az - bz;
+    return isqrt(dx * dx + dz * dz);
+}
+
+// the chain (plan 7.6): the cairn, eight loam, four cinderwood, a workstone, a pick; at first dusk, whatever you were doing, a fire or a hole; live
+// until dawn; an emberstone; the bowl. A step is done by a latched flag, except "an emberstone", which is true while you hold one.
+fn goal_update() {
+    if ((g_done & 1) == 0 && dist2d(g_px, g_pz, CX * 256 + 128, CZ * 256 + 128) < 4 * 256) { g_done = g_done | 1; sfx_goal(); }
+    if ((g_done & 2) == 0 && g_loam_taken >= NEED_LOAM) { g_done = g_done | 2; sfx_goal(); }
+    if ((g_done & 4) == 0 && g_wood_taken >= NEED_WOOD) { g_done = g_done | 4; sfx_goal(); }
+    // 3 (a workstone) is set when one is put down, 4 when a pick is on the belt
+    if ((g_done & 16) == 0 && g_tool[0] > 0) { g_done = g_done | 16; sfx_goal(); }
+    // first night: sheltered (walled in, roofed with light, or warmed by a hearth) while it is night
+    if ((g_done & 32) == 0 && day_index() == 0 && night_level() >= 6 && (g_where == 2 || g_where == 4 || g_where == 5)) { g_done = g_done | 32; sfx_goal(); }
+    // dawn of the second day, alive
+    if ((g_done & 64) == 0 && day_index() >= 1) { g_done = g_done | 32 | 64; if (g_deaths == 0) { sfx_goal(); } }
+    if (inv_count(B_STONE) > 0 || g_lit != 0) { g_done = g_done | 128; } else { g_done = g_done & (GOAL_ALL - 128); }
+    if (g_lit != 0) { g_done = GOAL_ALL; }
+}
+
+// the first open step, 0..8, or 9 when the cairn burns. The night steps are only in play on the first night
+fn goal_step() -> i64 {
+    if (g_lit != 0) { if (g_world == 1) { return wide_step(); } return 9; }
+    if (day_index() == 0 && night_level() >= 2) {
+        if ((g_done & 32) == 0) { return 5; }
+        return 6;
+    }
+    for (let mut i: i64 = 0; i < GOAL_STEPS; i += 1) {
+        if (i == 5 || i == 6) { continue; }
+        if (((g_done >> i) & 1) == 0) { return i; }
+    }
+    return 8;
+}
+
+// the world position the marker points at (x, z), or -1 for none
+fn goal_tx(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_X[k] * 256 + 128; }
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_x * 256 + 128 : 0 - 1; }
+    if (step == 7) { return vein_cx(vein_pick()) * 256 + 128; }
+    return CX * 256 + 128;
+}
+fn goal_tz(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 - 1 : CAIRN_Z[k] * 256 + 128; }
+    if (step == 5 || step == 6) { return g_home != 0 ? g_home_z * 256 + 128 : 0 - 1; }
+    if (step == 7) { return vein_cz(vein_pick()) * 256 + 128; }
+    return CZ * 256 + 128;
+}
+fn goal_ty(step: i64) -> i64 {
+    if (step >= 9) { let k: i64 = step == 9 ? next_cairn() : 4; return k < 0 ? 0 : (CAIRN_GY[k] + 4) * 256 + 128; }
+    if (step == 8) { return BOWL_Y * 256 + 128; }
+    return GROUND * 256 + 128;
+}
+
+// the three veins (anchor cells); index 3 is the middle of the hall
+fn vein_cx(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_X; } if (i == 1) { return VEIN_MID_X; } if (i == 2) { return VEIN_DEEP_X; } return GX; }
+fn vein_cz(i: i64) -> i64 { if (i == 0) { return VEIN_NEAR_Z; } if (i == 1) { return VEIN_MID_Z; } if (i == 2) { return VEIN_DEEP_Z; } return GZ; }
+// the nearest vein still standing, else the hall
+fn vein_pick() -> i64 {
+    let mut best: i64 = 3;
+    let mut bd: i64 = 1000000000;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let vx: i64 = vein_cx(i);
+        let vz: i64 = vein_cz(i);
+        if (vox_get(vx, GROUND + 1, vz) == B_STONE || vox_get(vx, GROUND, vz) == B_STONE) {
+            let d: i64 = dist2d(g_px, g_pz, vx * 256 + 128, vz * 256 + 128);
+            if (d < bd) { bd = d; best = i; }
+        }
+    }
+    return best;
+}
+
+// the cairn catches
+fn light_cairn() {
+    vox_set(CX, BOWL_Y, CZ, B_FIRE);
+    g_lit = 1;
+    g_cairns = g_cairns | 1;
+    g_banner_k = 0;
+    g_lit_t = 0;
+    g_banner_t = 600;
+    g_done = GOAL_ALL;
+    sfx_light();
+    music_lit();
+}

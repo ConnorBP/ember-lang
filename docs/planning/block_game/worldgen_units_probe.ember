@@ -1,0 +1,50 @@
+// Probe: units for a 128 x 128 column world with two noise octaves, an island mask, column fills and the per-tick collision reads.
+global g_a: i64[400];
+global g_b: i64[400];
+global g_col: i64 = 0;
+global g_sum: i64 = 0;
+fn hash2(i: i64, j: i64) -> i64 {
+    let mut h: i64 = (i * 374761393 + j * 668265263 + 1013904223) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    return (h ^ (h >> 16)) & 0xffff;
+}
+fn noise(a: i64[], w: i64, s: i64, x: i64, z: i64) -> i64 {
+    let m: i64 = (1 << s) - 1;
+    let i: i64 = (z >> s) * w + (x >> s);
+    let fx: i64 = x & m;
+    let fz: i64 = z & m;
+    let t: i64 = a[i] * (m + 1 - fx) + a[i + 1] * fx;
+    let b: i64 = a[i + w] * (m + 1 - fx) + a[i + w + 1] * fx;
+    return (t * (m + 1 - fz) + b * fz) >> (2 * s);
+}
+fn gen_row(x: i64, a: i64[], b: i64[]) {
+    for (let mut z: i64 = 0; z < 128; z += 1) {
+        let dx: i64 = x - 64;
+        let dz: i64 = z - 64;
+        let r2: i64 = dx * dx + dz * dz;
+        let mut h: i64 = 6 + ((noise(a, 10, 4, x, z) + (noise(b, 18, 3, x, z) >> 2)) * max_i64(0, 3700 - r2)) / 40000;
+        h = clamp_i64(h, 3, 40);
+        rect(x, 1 + (h - 3) * 256, z, 0);
+        rect(x, (h - 3) + (h - 1) * 256, z, 0);
+        rect(x, h - 1, z, 0);
+        if (h < 14) { rect(x, h + 14 * 256, z, 0); }
+        if ((hash2(x, z) & 63) == 0) { rect(x, h, z, 0); }
+        g_sum += h;
+    }
+}
+@entry
+fn boot() -> i64 {
+    for (let mut i: i64 = 0; i < 400; i += 1) { g_a[i] = hash2(i, 1) & 255; g_b[i] = hash2(i, 2) & 255; }
+    return 1;
+}
+fn collide() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < 24; i += 1) { if (pget(i, 3) != 0) { n += 1; } }
+    return n;
+}
+@on_tick
+fn tick() {
+    if (g_col < 128) {
+        for (let mut k: i64 = 0; k < 8 && g_col < 128; k += 1) { gen_row(g_col, g_a[..], g_b[..]); g_col += 1; }
+    } else { g_sum += collide(); }
+}
