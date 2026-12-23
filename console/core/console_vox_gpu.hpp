@@ -16,7 +16,7 @@ constexpr int kMapW = 256, kMapH = 320, kMapRow = kMapW * 4, kTopRow = kMapW;   
 
 // The first block hit by a walk (id 0: none, far = reach).
 struct WalkHit {
-    int id = 0, x = 0, y = 0, z = 0, side = 0;
+    int id = 0, x = 0, y = 0, z = 0, side = 0, kind = 0;   // kind: the block's flags & 255
     float far = 0, u = 0, v = 0;
 };
 // Cell value as a block id: 0 for air, for a column outside the world and for the world's floor and sides.
@@ -38,6 +38,17 @@ int block_flags(int id);   // vox_block flags & 255: bit 0 liquid, 1 glows, 2 cu
 // The light of the air cell (ax, ay, az) in front of face `side` at (u, v) of that face, blended with the cells beside it (soft corners), 0..1.
 // which 0 sky light (a cell's 0..7), 1 lamp light (0..15).
 float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which);
+// 1.0 when nothing stands in the way of a climbing ray (dy > 0) within `reach`, exactly when walk(...).id == 0 (also from inside liquid); 0.0 for a ray
+// that does not climb. Same results as the GLSL e_vox_clear.
+float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach);
+// A ray whose start is outside the world's columns or under its floor finds nothing (the GLSL as well; the old cell walk let it come in).
+// Reads of a cell outside its column the walks made since the start (a bug if not 0; the fuzz tests it).
+int64_t walk_oob_reads();
+int64_t walk_turns();   // all turns of the group, column and cell loops of every walk and clear since the start (a test takes the difference round one call)
+// The light of the four cells in front of a face (sky, lamps, corner shade), as the GLSL e_vox_light3. cs = light_cs(air cell, side); soft1 and soft2: blocks
+// (0: none) that cast no corner shade, liquid casts none either. out[0] is exactly light(.., which 0), out[1] light(.., which 1).
+int light_cs(int64_t ax, int64_t ay, int64_t az, int side);
+void light3(int cs, int soft1, int soft2, float u, float v, float* out);
 // The frame's camera, for a shader (and its ray): eye, three axes, focal, view distance, mark, sky. 24 floats.
 void camera(float* out);
 // vox_view: the camera of this tick is known without a vox_draw (a shader draws the world), so vox_spr and vox_pick work.

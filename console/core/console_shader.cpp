@@ -300,7 +300,8 @@ int64_t n_frame() { return g_frame; }
 float g_vcam_live[vox::kCamValues];
 const float* g_vcam = nullptr;       // the camera of the call being worked out on the CPU, else the live one
 float g_vdir[3] = {0, 0, 1}, g_vfrom[3] = {0, 0, 0}, g_vuv[2] = {0, 0};
-float g_vhit[8] = {};
+vox::WalkHit g_vhit;                  // the last walk's hit
+float g_vl[3] = {0, 0, 0};            // the last vox_light
 float g_vfar = 0.0f;
 const float* vcam_now() {
     if (g_vcam) return g_vcam;
@@ -319,20 +320,31 @@ float n_vox_uv(float u, float v) { g_vuv[0] = u; g_vuv[1] = v; return 0.0f; }
 float n_vox_far(float f) { g_vfar = f; return 0.0f; }
 float n_vox_dirc(int64_t i) { return (i >= 0 && i < 3) ? g_vdir[i] : 0.0f; }
 int64_t n_vox_walk(float reach) {
-    vox::WalkHit h;
-    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &h);
-    g_vhit[0] = float(h.x); g_vhit[1] = float(h.y); g_vhit[2] = float(h.z); g_vhit[3] = h.far;
-    g_vhit[4] = float(h.side); g_vhit[5] = h.u; g_vhit[6] = h.v; g_vhit[7] = float(h.id);
-    return h.id;
+    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit);
+    return g_vhit.id;
 }
-float n_vox_h(int64_t i) { return (i >= 0 && i < 8) ? g_vhit[i] : 0.0f; }
+// the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255
+int64_t n_vox_hi(int64_t i) {
+    const vox::WalkHit& h = g_vhit;
+    return i == 0 ? h.x : (i == 1 ? h.y : (i == 2 ? h.z : (i == 3 ? h.side : (i == 4 ? h.id : h.kind))));
+}
+float n_vox_h(int64_t i) { return i == 3 ? g_vhit.far : (i == 5 ? g_vhit.u : (i == 6 ? g_vhit.v : 0.0f)); }
+float g_cfrom[3] = {0, 0, 0}, g_cdir[3] = {0, 1, 0};   // what vox_clear stages: apart from g_vfrom and g_vdir, which belong to the last walk's hit
+float n_vox_cfrom(float x, float y, float z) { g_cfrom[0] = x; g_cfrom[1] = y; g_cfrom[2] = z; return 0.0f; }
+float n_vox_cdir(float x, float y, float z) { g_cdir[0] = x; g_cdir[1] = y; g_cdir[2] = z; return 0.0f; }
+float n_vox_clear(float reach) { return vox::clear(g_cfrom[0], g_cfrom[1], g_cfrom[2], g_cdir[0], g_cdir[1], g_cdir[2], reach); }
+int64_t n_vox_l3(int64_t cs, int64_t soft1, int64_t soft2) {
+    vox::light3(int(cs), int(soft1), int(soft2), g_vuv[0], g_vuv[1], g_vl);
+    return 0;
+}
+float n_vox_l(int64_t i) { return (i >= 0 && i < 3) ? g_vl[i] : 0.0f; }
 int64_t n_vox_kind(int64_t id) { return vox::block_flags(int(id & 127)); }
 int64_t n_vox_paint(int64_t id, int64_t side) {
     return vox::paint(int(id & 127), int(side), g_vuv[0], g_vuv[1], vox::near_face(g_vfar, g_vdir[0], g_vdir[1], g_vdir[2], int(side)));
 }
 int64_t n_vox_main(int64_t id, int64_t side) { return vox::paint_main(int(id & 127), int(side)); }
 float vox_light_cs(int64_t cs, int which) {
-    return vox::light((cs & 255) - 1, ((cs >> 8) & 255) - 1, ((cs >> 16) & 255) - 1, int((cs >> 24) & 255), g_vuv[0], g_vuv[1], which);
+    return vox::light((cs & 511) - 1, ((cs >> 9) & 511) - 1, ((cs >> 18) & 511) - 1, int((cs >> 27) & 7), g_vuv[0], g_vuv[1], which);
 }
 float n_vox_sky(int64_t cs) { return vox_light_cs(cs, 0); }
 float n_vox_lamp(int64_t cs) { return vox_light_cs(cs, 1); }
@@ -690,6 +702,12 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_dirc", F, {I}, (void*)&n_vox_dirc);
     b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
     b.add("__vox_h", F, {I}, (void*)&n_vox_h);
+    b.add("__vox_hi", I, {I}, (void*)&n_vox_hi);
+    b.add("__vox_clear", F, {F}, (void*)&n_vox_clear);
+    b.add("__vox_cfrom", F, {F, F, F}, (void*)&n_vox_cfrom);
+    b.add("__vox_cdir", F, {F, F, F}, (void*)&n_vox_cdir);
+    b.add("__vox_l3", I, {I, I, I}, (void*)&n_vox_l3);
+    b.add("__vox_l", F, {I}, (void*)&n_vox_l);
     b.add("__vox_kind", I, {I}, (void*)&n_vox_kind);
     b.add("__vox_paint", I, {I, I}, (void*)&n_vox_paint);
     b.add("__vox_main", I, {I, I}, (void*)&n_vox_main);
