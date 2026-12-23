@@ -3332,7 +3332,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
         # The byte-row routines (console/kern/kern.hpp): the NEON versions against their plain twins and an independent reference.
-        add_executable(kern_test console/tests/kern_test.cpp)
+        add_executable(kern_test console/tests/kern_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_include_directories(kern_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern)
         target_compile_options(kern_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
         add_test(NAME kern COMMAND kern_test)
