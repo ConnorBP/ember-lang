@@ -6,6 +6,7 @@
 //            and the Plus shell are photographed and measured: the game screen's CSS size (Plus never smaller than classic), every control's tap zone (the
 //            element's box and its ::after extension), sizes of the zones, overlaps, the safe area, no scrolling, the Code and ? buttons clear of the controls
 //   embed    ?embed=1&shell=1 with the Plus shell at three frames: nothing outside the frame, no overlap, sizes
+//   sheet    (SHEET=1) CAIRNLIGHT and RIDGE RUN running in the Plus shell at the sideways sizes, laid out on OUT/sheet.png (the pictures are OUT/sheet/*.png)
 //   play     two-thumb play through CDP touch events: left stick held, right stick moved, A tapped and L3 pressed at once, upright and sideways; the core's
 //            _ec_tick_ex receives every one of them; a rotation in the middle of it keeps the game and releases what was held
 // Pictures go to OUT/shots (with SHEET=1 also OUT/sheet.png); one line per check (ok / FAIL); exit 1 on a failure. Never the user's browser, never ports 8765-8768.
@@ -26,8 +27,11 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 // the safe-area insets of the case being shown: the page's own test hook (--ph-inset-* read by the phone shell's probe in place of env()) is appended to its stylesheet;
 // Emulation.setSafeAreaInsetsOverride is not in every Chromium, and the page reads the same numbers either way
 const INS = { t: 0, r: 0, b: 0, l: 0 };
+let sheetHtml = '';
 const srv = http.createServer((q, r) => {
   let u = '/';
+  if (q.url === '/__sheet.html') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(sheetHtml); return; }
+  if (q.url.startsWith('/__sheet/')) { const f = path.join(OUT, 'sheet', path.basename(q.url)); if (fs.existsSync(f)) { r.writeHead(200, { 'content-type': 'image/png' }); r.end(fs.readFileSync(f)); } else { r.writeHead(404); r.end(); } return; }
   try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
   const f = path.join(root, u);
   if (!(f === root || f.startsWith(root + path.sep)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
@@ -182,6 +186,7 @@ async function playSection() {
     await touch('touchStart', [p1, p2, a]); await touch('touchStart', [p1, p2, a, l3]);   // A tapped and L3 pressed, the sticks still held
     await sleep(250);
     const held = await ev(`(() => { const t = window.__ticks[window.__ticks.length - 1] || []; return { last: t, n: window.__ticks.length, state: EP.App.state.buttons, ps: EP.App.plusShell.poll() }; })()`);
+    await b.shot(path.join(shots, `play_${label}_${w}x${h}_held.png`));   // both sticks, A and L3 down
     await touch('touchEnd', [a, l3]);                           // A and L3 up (touchEnd lists the points that go), the sticks stay
     await sleep(200);
     const afterTap = await ev(`window.__ticks[window.__ticks.length - 1]`);
@@ -270,6 +275,32 @@ async function capsSection() {
   check((c & PLUS_BITS) === 0, `caps: the classic shell on a phone has no stick bits (${c})`);
 }
 
+// ---- sheet: the sideways sizes with CAIRNLIGHT and RIDGE RUN running, on one picture ----
+const SHEET_SIZES = [[844, 390, 3, P(0, 47, 21, 47), 'iPhone 14 notch both sides'], [844, 390, 2, Z, '844x390 at 2'], [915, 412, 2.625, Z, 'Pixel 915x412'], [667, 375, 2, Z, 'iPhone 8 667x375'], [932, 430, 3, P(0, 59, 21, 59), 'iPhone 14 Pro Max'], [568, 320, 2, Z, 'iPhone SE 568x320']];
+async function sheetSection() {
+  console.log('== sheet');
+  fs.mkdirSync(path.join(OUT, 'sheet'), { recursive: true });
+  const cells = [];
+  for (const [w, h, dpr, ins, label] of SHEET_SIZES) for (const cart of ['cairnlight', 'ridge_run']) {
+    await setup(w, h, dpr, 1, ins);
+    await open('cart=' + cart + '&console=plus', 2200);
+    const g = await ev(GEO);
+    const file = `${w}x${h}_${cart}.png`;
+    await b.shot(path.join(OUT, 'sheet', file));
+    check(g.loaded && g.mode === 'plus' && /plus-wide/.test(g.cls), `sheet: ${label} with ${cart}: wide Plus layout, screen ${g.screen[2].toFixed(0)}x${g.screen[3].toFixed(0)}`);
+    cells.push({ file, w, h, label: `${label}  ${cart}  screen ${g.screen[2].toFixed(0)}x${g.screen[3].toFixed(0)}` });
+  }
+  sheetHtml = `<!DOCTYPE html><html><body style="margin:0;background:#15171c;font:14px sans-serif;color:#dde"><div style="display:grid;grid-template-columns:repeat(2,820px);gap:14px;padding:14px">` +
+    cells.map((c) => `<figure style="margin:0"><img src="/__sheet/${c.file}" style="width:820px;display:block;border-radius:6px"><figcaption style="padding:4px 0">${c.label}</figcaption></figure>`).join('') + `</div></body></html>`;
+  await setup(1700, 2800, 1, 0, Z);
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/__sheet.html' });
+  await sleep(2500);
+  const hh = await ev('document.documentElement.scrollHeight');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: hh, deviceScaleFactor: 1, mobile: false });
+  await sleep(500);
+  await b.shot(path.join(OUT, 'sheet.png'));
+}
+
 async function main() {
   try {
     if (!ONLY || ONLY.test('layout')) await layoutSection();
@@ -277,6 +308,7 @@ async function main() {
     if (!ONLY || ONLY.test('play')) await playSection();
     if (!ONLY || ONLY.test('rotate')) await rotateSection();
     if (!ONLY || ONLY.test('caps')) await capsSection();
+    if (process.env.SHEET) await sheetSection();
   } finally {
     fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results.map((r) => ({ name: r.name, w: r.w, h: r.h, dpr: r.dpr, pocket: r.pocket && r.pocket.screen, plus: r.plus && r.plus.screen, smallest: r.smallest })), null, 1));
   }
