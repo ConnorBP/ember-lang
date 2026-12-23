@@ -1286,6 +1286,62 @@ static void sec_device() {
 
 // ---- depth buffer (plan_RETRO_CONSOLE 2.5 "Depth"): console/tests/fixtures/depth_probe.ember stores every reading
 // in a save slot; the expected values below are worked out by hand from the per-pixel rule, not copied from a run.
+// sprite rows (plan_ARM_SPEED.md P2): spr() draws whole rows when no depth mode is on; zmode(1) keeps the pixel loop (it draws the same picture and
+static void sec_sprite_rows() {
+    // writes only the depth buffer), so the same drawing must give the same picture, light plane and charge in both modes, edges and flips included
+    uint32_t seed = 0x51ED270Bu;
+    auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    auto art = [&](int w, int h, int clear_per_8) {
+        std::string a;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) a += (int(rnd() % 8) < clear_per_8) ? '.' : "0123456789abcdef"[rnd() % 16];
+            if (y + 1 < h) a += "\\n";
+        }
+        return a;
+    };
+    // sizes: a few that are not multiples of 8, the 16x16 of the games, the 32x32 maximum, one pixel, one row, one column
+    const int dims[][2] = {{16, 16}, {5, 3}, {32, 32}, {1, 1}, {31, 1}, {1, 7}, {9, 17}, {24, 8}};
+    int rounds = 0, bad = 0;
+    for (int lit = 0; lit < 2; ++lit) {
+        for (int variant = 0; variant < 6; ++variant) {
+            std::string boot = "@entry\nfn boot() -> i64 {\n";
+            for (int id = 0; id < 8; ++id)
+                boot += "    sprite(\"" + art(dims[id][0], dims[id][1], variant == 1 ? 0 : (variant == 2 ? 8 : 2 + variant % 3 * 2)) + "\", " + std::to_string(id) + ");\n";
+            boot += "    return 1;\n}\n";
+            std::string calls = "    cls(2);\n";
+            if (variant >= 3) calls += "    pal(3, 9);\n    pal(7, 1);\n    pal(15, 4);\n";
+            if (lit) calls += "    light(55);\n";
+            for (int i = 0; i < 90; ++i) {
+                if (lit && i % 9 == 0) calls += "    light(" + std::to_string(int(rnd() % 120) - 10) + ");\n";
+                const int id = int(rnd() % 8), flags = int(rnd() % 8);
+                int x = int(rnd() % 230) - 50, y = int(rnd() % 210) - 50;
+                if (i % 7 == 0) x = (i % 2) ? -dims[id][0] * (flags & 4 ? 2 : 1) + int(rnd() % 3) : 160 - int(rnd() % 3);   // right at an edge
+                if (i % 11 == 0) y = (i % 2) ? 144 - int(rnd() % 3) : -dims[id][1] * (flags & 4 ? 2 : 1) + int(rnd() % 3);
+                calls += "    spr(" + std::to_string(id) + ", " + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(flags) + ");\n";
+            }
+            std::vector<uint8_t> fb[2], lp[2];
+            int units[2] = {0, 0};
+            bool ran = true;
+            for (int mode = 0; mode < 2; ++mode) {
+                cold_start_defaults();
+                const std::string src = boot + "@on_tick\nfn tick() {\n    zmode(" + std::to_string(mode) + ");\n" + calls + "}\n";
+                ran = ran && load(src, 1) == 0 && ec_tick(0) == 0;
+                units[mode] = ec_stat(1);
+                fb[mode].assign(ec_framebuffer(), ec_framebuffer() + 160 * 144);
+                if (lit && ec_display()[2] == 1) lp[mode].assign(ec_light_plane(), ec_light_plane() + 160 * 144);
+            }
+            ++rounds;
+            if (!ran || fb[0] != fb[1] || lp[0] != lp[1] || units[0] != units[1] || (lit && lp[0].empty())) {
+                ++bad;
+                std::printf("sprite rows: lit=%d variant=%d ran=%d fb %s lp %s units %d vs %d\n", lit, variant, int(ran), fb[0] == fb[1] ? "same" : "DIFFER",
+                            lp[0] == lp[1] ? "same" : "DIFFER", units[0], units[1]);
+            }
+            if (rounds == 1) check(units[0] > 2000, "sprite rows: the drawing is charged (" + std::to_string(units[0]) + " units)");
+        }
+    }
+    check(bad == 0 && rounds == 12, "sprite rows: picture, light plane and units equal to the pixel loop in all " + std::to_string(rounds) + " scenes");
+}
+
 static void sec_depth() {
     section(33, "depth buffer");
     auto P3 = [](int a, int b, int c) { return a + 256 * b + 65536 * c; };
@@ -1417,6 +1473,7 @@ static void sec_depth() {
         const int p2 = units("zclear(255); zmode(2); zdepth(0); color(3); pset(5, 5, 3); line(0, 0, 100, 50); circb(80, 70, 30);");
         check(p2 == pz, "pset, line and circb charge rejected pixels too (" + std::to_string(p2) + " vs " + std::to_string(pz) + ")");
     }
+    sec_sprite_rows();
     // state: cold start clears it, a hot swap and a trap keep it
     const char* kDirty =
         "@entry\nfn boot() -> i64 {\n"
@@ -6005,6 +6062,7 @@ static MuTape mu_run(const std::string& src, int n, const std::function<void(int
 // pin (cinder_run, in S8). `--write-music-pins` rewrites the file.
 static bool g_write_music_pins = false;
 static bool g_music_only = false;
+static bool g_sprites_only = false;   // --sprites-only: just the sprite-row comparison (a quick loop, and the one run on a handheld)
 static bool g_palette_only = false;   // --palette-only: sections 1 (native lists) and 48 (per-game palettes)
 using ember::console::kAudioFlagMask;
 using ember::console::kAudioGlideShift;
@@ -7494,6 +7552,7 @@ int main(int argc, char** argv) {
         else if (a == "--write-music-pins") g_write_music_pins = true;
         else if (a == "--music-only") g_music_only = true;
         else if (a == "--palette-only") g_palette_only = true;
+        else if (a == "--sprites-only") g_sprites_only = true;
         else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "interp") g_backend_mode = 1;
@@ -7509,6 +7568,11 @@ int main(int argc, char** argv) {
 #endif
     ec_set_backend(g_backend_mode == 1 ? 1 : 0);
     std::printf("backend: %s\n", g_backend_mode == 1 ? "interp" : (g_backend_mode == 2 ? "jit (every load must end on the JIT)" : "auto"));
+    if (g_sprites_only) {
+        sec_sprite_rows();
+        std::printf("%d checks, %d failed\nconsole_headless_test (sprites only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
+        return g_fail ? 1 : 0;
+    }
     if (golden_path.empty()) golden_path = g_repo + "/console/tests/golden.txt";
     if (vox_only) {
         voxtest::sec_vox(write_vox_golden, g_repo + "/console/tests/vox_golden.txt");

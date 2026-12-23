@@ -3214,6 +3214,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
         PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>")
     target_include_directories(ember_console_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+    target_include_directories(ember_console_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern)
     target_link_libraries(ember_console_core PUBLIC ember ember_frontend ember_ext_math)
     if(EMBER_WASM_INTERP)
         target_compile_definitions(ember_console_core PUBLIC EMBER_WASM_INTERP)
