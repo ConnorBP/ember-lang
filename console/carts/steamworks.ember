@@ -95,7 +95,7 @@ const MAX_GATES: i64 = 6;
 const MAX_GOALS: i64 = 3;
 const MAX_PARTS: i64 = 16;
 const MAX_SPANS: i64 = 1024;
-const SAVE_MAGIC: i64 = 1398036273;
+const SAVE_MAGIC: i64 = 1398036274;
 
 // ---- sprite slots ----
 const S_STAR_ON: i64 = 0;
@@ -331,6 +331,8 @@ global g_last_stars: i64 = 0;
 global g_clay: i64 = 0;
 global g_clay_max: i64 = 0;
 global g_clay_used: i64 = 0;
+global g_acted: bool = false;
+global g_acted_prev: bool = false;
 global g_sel_t: i64 = 0;                 // ticks SELECT has been held
 global g_digs: i64 = -1;                 // digs left in the chamber, -1 = no limit
 global g_dig_used: i64 = 0;
@@ -617,6 +619,7 @@ global b_mixed: i64[129] = [0; 129];     // body holds more than one liquid (wat
 global mx_from: i64[2184] = [0; 2184];
 global mx_q: i64[2184] = [0; 2184];
 global mx_q2: i64[2184] = [0; 2184];
+global mx_path: i64[2184] = [0; 2184];
 global mx_seen: i64[2184] = [0; 2184];
 global mx_pick: i64[64] = [0; 64];
 global mx_pn: i64 = 0;
@@ -1611,22 +1614,19 @@ fn sim_mixed_xfer(W_g: u8[], W_s: i64[], si: i64, ki: i64) {
         }
     }
     if (from[si] != 0) {
-        // the path si -> ki as cells, classes first (path in pth: reuse q beyond n is not safe, so walk twice)
+        // path[0] = si ... path[len-1] = ki
+        let path: i64[] = mx_path[..];
         let mut len: i64 = 1;
         let mut c: i64 = si;
-        while (c != ki) { c = from[c]; len += 1; }
-        // border cells, from the ki end back to the si end: path[k] is the k-th cell from si
+        path[0] = si;
+        while (c != ki) { c = from[c]; path[len] = c; len += 1; }
         let mut ok: bool = true;
         let mut k: i64 = len - 1;
         let lastc: i64 = (W_g[ki] as i64) == M_WATER ? M_WATER : M_OIL;
         let firstc: i64 = (W_g[si] as i64) == M_WATER ? M_WATER : M_OIL;
         while (k > 0 && ok) {
-            // cell k and cell k-1 along the path
-            let mut ck: i64 = si;
-            let mut t: i64 = 0;
-            while (t < k - 1) { ck = from[ck]; t += 1; }
-            let cprev: i64 = ck;           // path[k-1]
-            let ccur: i64 = from[ck];      // path[k]
+            let ccur: i64 = path[k];
+            let cprev: i64 = path[k - 1];
             let clsk: i64 = (W_g[ccur] as i64) == M_WATER ? M_WATER : M_OIL;
             let clsp: i64 = (W_g[cprev] as i64) == M_WATER ? M_WATER : M_OIL;
             if (clsk != clsp) {
@@ -2286,6 +2286,7 @@ global u_g: u8[17472] = [0; 17472];
 global u_c: i64[17472] = [0; 17472];
 global u_rp: i64[1024] = [0; 1024];
 global u_sc: i64[512] = [0; 512];
+global u_xr: i64[512] = [0; 512];       // the row extents of each slot (the moving area may have shrunk since)
 
 fn undo_clear() {
     u_n = 0;
@@ -2320,7 +2321,7 @@ fn tool_would_clay(cx: i64, cy: i64) -> bool {
     return false;
 }
 
-fn undo_rows(save: bool, base: i64) {
+fn undo_rows(save: bool, base: i64, slot: i64) {
     let g: u8[] = g_grid[..];
     let a: i64[] = g_a[..];
     let s: i64[] = g_s[..];
@@ -2330,9 +2331,13 @@ fn undo_rows(save: bool, base: i64) {
     let xmax: i64[] = g_xmax[..];
     let ug: u8[] = u_g[..];
     let uc: i64[] = u_c[..];
+    let xr: i64[] = u_xr[..];
     for (let mut y: i64 = 1; y < GH - 1; y += 1) {
         let r0: i64 = y * GW;
-        for (let mut i: i64 = r0 + xmin[y]; i <= r0 + xmax[y]; i += 1) {
+        if (save) { xr[slot * 64 + y] = xmin[y] * 256 + xmax[y]; }
+        let lo: i64 = save ? xmin[y] : xr[slot * 64 + y] / 256;
+        let hi: i64 = save ? xmax[y] : xr[slot * 64 + y] % 256;
+        for (let mut i: i64 = r0 + lo; i <= r0 + hi; i += 1) {
             if (save) {
                 ug[base + i] = g[i];
                 uc[base + i] = a[i] + s[i] * 16777216 + (rg[i] + 1) * 281474976710656 + (st[i] as i64) * 72057594037927936;
@@ -2384,7 +2389,7 @@ fn undo_scalars(save: bool, o: i64) {
 // call before a tool action that will change something (between steps: g_ph == 0)
 fn undo_push() {
     let slot: i64 = u_head;
-    undo_rows(true, slot * 2184);
+    undo_rows(true, slot * 2184, slot);
     undo_scalars(true, slot * UNDO_SC);
     u_head = (u_head + 1) % UNDO_N;
     if (u_n < UNDO_N) { u_n += 1; }
@@ -2395,7 +2400,7 @@ fn undo_pop() -> bool {
     if (u_n <= 0) { return false; }
     u_head = (u_head + UNDO_N - 1) % UNDO_N;
     u_n -= 1;
-    undo_rows(false, u_head * 2184);
+    undo_rows(false, u_head * 2184, u_head);
     undo_scalars(false, u_head * UNDO_SC);
     g_ph = 0;
     g_dirty = 1;
@@ -4972,21 +4977,21 @@ fn tick_play() {
             // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
             if (g_arm_a && g_pend_a && g_hover_gate >= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push();
+                undo_push(); g_acted = true;
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_dig(g_cx, g_cy)) { undo_push(); }
+                if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; }
                 tool_dig(g_cx, g_cy);
             }
             // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
             if (g_arm_b && g_pend_b && g_hover_gate >= 0 && g_clay <= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push();
+                undo_push(); g_acted = true;
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_b && btn(BTN_B)) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_clay(g_cx, g_cy)) { undo_push(); }
+                if (tool_would_clay(g_cx, g_cy)) { undo_push(); g_acted = true; }
                 tool_clay(g_cx, g_cy);
             }
             g_pend_a = false;
@@ -4997,7 +5002,9 @@ fn tick_play() {
         if ((g_win_delay % 5) == 0) { emit_goal_celebration(); }
     }
 
-    sim_tick();
+    // the tick a tool acted on does not also run a simulation step (the step is only a tick later, never two heavy ticks in a row)
+    if (g_acted && !g_acted_prev) { g_acted_prev = true; } else { sim_tick(); g_acted_prev = false; }
+    g_acted = false;
     let solved: bool = g_won;
     render_world(g_win_delay == 0, true);
 

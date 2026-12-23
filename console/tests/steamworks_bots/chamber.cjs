@@ -35,9 +35,9 @@ fn pl_drive() {
     let op: i64 = load(60);
     let arg: i64 = load(61);
     if (op == 1) { pl_scene(arg); }
-    if (op == 2) { toggle_gate_group(arg); }
-    if (op == 3) { tool_dig(arg % 100, arg / 100); }
-    if (op == 4) { tool_clay(arg % 100, arg / 100); }
+    if (op == 2) { undo_push(); g_acted = true; toggle_gate_group(arg); }
+    if (op == 3) { undo_push(); g_acted = true; tool_dig(arg % 100, arg / 100); }
+    if (op == 4) { undo_push(); g_acted = true; tool_clay(arg % 100, arg / 100); }
     if (op == 5) { sim_tick(); }
     if (op == 6) { pl_report(); }
     if (op == 11 || op == 12 || op == 13) {
@@ -171,6 +171,14 @@ function undoTest(h, n) {
     const replay = JSON.stringify(run1) === JSON.stringify(run2);
     rows.push({ action: q, backToBefore: same, replayIdentical: replay });
     // carry on from the end of the replay
+  }
+  // deep: every action of the solution pushed with steps between them (up to 8), then all popped back: each pop gives the state before that action
+  h.tick(1, n - 1); steps(30);
+  const hs = []; let pushed = 0;
+  for (const q of seq.slice(0, 8)) { hs.push(hashNow()); h.tick(60, 0); act(q); steps(25); pushed++; }
+  for (let k = pushed - 1; k >= 0; k--) {
+    h.Mod._ec_log_clear(); h.tick(61, 0); const t = h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x));
+    rows.push({ action: 'deep pop ' + (pushed - k), backToBefore: t[0] === '1' && t[1] === hs[k], replayIdentical: true });
   }
   return rows;
 }

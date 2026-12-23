@@ -72,6 +72,7 @@ global b_mixed: i64[129] = [0; 129];     // body holds more than one liquid (wat
 global mx_from: i64[2184] = [0; 2184];
 global mx_q: i64[2184] = [0; 2184];
 global mx_q2: i64[2184] = [0; 2184];
+global mx_path: i64[2184] = [0; 2184];
 global mx_seen: i64[2184] = [0; 2184];
 global mx_pick: i64[64] = [0; 64];
 global mx_pn: i64 = 0;
@@ -1066,22 +1067,19 @@ fn sim_mixed_xfer(W_g: u8[], W_s: i64[], si: i64, ki: i64) {
         }
     }
     if (from[si] != 0) {
-        // the path si -> ki as cells, classes first (path in pth: reuse q beyond n is not safe, so walk twice)
+        // path[0] = si ... path[len-1] = ki
+        let path: i64[] = mx_path[..];
         let mut len: i64 = 1;
         let mut c: i64 = si;
-        while (c != ki) { c = from[c]; len += 1; }
-        // border cells, from the ki end back to the si end: path[k] is the k-th cell from si
+        path[0] = si;
+        while (c != ki) { c = from[c]; path[len] = c; len += 1; }
         let mut ok: bool = true;
         let mut k: i64 = len - 1;
         let lastc: i64 = (W_g[ki] as i64) == M_WATER ? M_WATER : M_OIL;
         let firstc: i64 = (W_g[si] as i64) == M_WATER ? M_WATER : M_OIL;
         while (k > 0 && ok) {
-            // cell k and cell k-1 along the path
-            let mut ck: i64 = si;
-            let mut t: i64 = 0;
-            while (t < k - 1) { ck = from[ck]; t += 1; }
-            let cprev: i64 = ck;           // path[k-1]
-            let ccur: i64 = from[ck];      // path[k]
+            let ccur: i64 = path[k];
+            let cprev: i64 = path[k - 1];
             let clsk: i64 = (W_g[ccur] as i64) == M_WATER ? M_WATER : M_OIL;
             let clsp: i64 = (W_g[cprev] as i64) == M_WATER ? M_WATER : M_OIL;
             if (clsk != clsp) {

@@ -16,9 +16,9 @@ const sel = (process.argv[3] || '1,3,5,8,11,13,20,21,22').split(',').map(Number)
   for (const n of sel) {
     const r = playChamber(h, n, levels[n - 1].solution);
     const calls = r.acts.map(([t, op, arg]) => {
-      if (op === 2) return `    if (bt == ${t}) { undo_push(); toggle_gate_group(${arg}); }`;
-      if (op === 3) return `    if (bt == ${t}) { if (tool_would_dig(${arg % 100}, ${Math.floor(arg / 100)})) { undo_push(); } tool_dig(${arg % 100}, ${Math.floor(arg / 100)}); }`;
-      return `    if (bt == ${t}) { if (tool_would_clay(${arg % 100}, ${Math.floor(arg / 100)})) { undo_push(); } tool_clay(${arg % 100}, ${Math.floor(arg / 100)}); }`;
+      if (op === 2) return `    if (bt == ${t}) { undo_push(); g_acted = true; toggle_gate_group(${arg}); }`;
+      if (op === 3) return `    if (bt == ${t}) { if (tool_would_dig(${arg % 100}, ${Math.floor(arg / 100)})) { undo_push(); g_acted = true; } tool_dig(${arg % 100}, ${Math.floor(arg / 100)}); }`;
+      return `    if (bt == ${t}) { if (tool_would_clay(${arg % 100}, ${Math.floor(arg / 100)})) { undo_push(); g_acted = true; } tool_clay(${arg % 100}, ${Math.floor(arg / 100)}); }`;
     });
     const src = base.replace(head, 'fn sw_game() {') + `
 global bt: i64 = 0;

@@ -480,21 +480,21 @@ fn tick_play() {
             // Smart Context A: Toggle Sluice Gate on press, or Dig Dirt/Clay while held!
             if (g_arm_a && g_pend_a && g_hover_gate >= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push();
+                undo_push(); g_acted = true;
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_dig(g_cx, g_cy)) { undo_push(); }
+                if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; }
                 tool_dig(g_cx, g_cy);
             }
             // B: Place Clay Plugs (or toggle gate if pressed on gate with 0 clay)
             if (g_arm_b && g_pend_b && g_hover_gate >= 0 && g_clay <= 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                undo_push();
+                undo_push(); g_acted = true;
                 toggle_gate_group(gt_mat[g_hover_gate]);
             } else if (g_arm_b && btn(BTN_B)) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
-                if (tool_would_clay(g_cx, g_cy)) { undo_push(); }
+                if (tool_would_clay(g_cx, g_cy)) { undo_push(); g_acted = true; }
                 tool_clay(g_cx, g_cy);
             }
             g_pend_a = false;
@@ -505,7 +505,9 @@ fn tick_play() {
         if ((g_win_delay % 5) == 0) { emit_goal_celebration(); }
     }
 
-    sim_tick();
+    // the tick a tool acted on does not also run a simulation step (the step is only a tick later, never two heavy ticks in a row)
+    if (g_acted && !g_acted_prev) { g_acted_prev = true; } else { sim_tick(); g_acted_prev = false; }
+    g_acted = false;
     let solved: bool = g_won;
     render_world(g_win_delay == 0, true);
 
