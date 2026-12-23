@@ -218,7 +218,7 @@ public:
             too_much(ns);
             return false;
         }
-        if (ns > kShaderPixelCostHint)
+        if (ns > kShaderPixelCostHint && !out_.uses_vox)   // a block-world shader is a ray walk (1,200 ns before anything else): the hint would fire for every one
             out_.warns.push_back({root.loc.line, root.loc.col,
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
