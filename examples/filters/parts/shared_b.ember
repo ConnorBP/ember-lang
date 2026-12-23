@@ -44,6 +44,24 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
         k = k + 1;
     }
     let mut tlc: f64 = log_f64(fx_clamp(fx_tgt[0], 20.0, 20000.0));
+    // Music lane control (ids 11..15, all 0 for a plain filter, which then runs exactly as before): the console's tune
+    // text drives a cutoff envelope (depth in octaves, decay in ms) that restarts whenever the trigger counter changes,
+    // and key tracking (the note's pitch against 440 Hz, scaled by the amount). Envelope level and last trigger live in
+    // the smoother array (slots 11 and 12; 13 holds the key term), so the state blob keeps its layout.
+    let ev_depth: f64 = (audio_get_parameter(ctx, 11) as f64) * 0.6931471805599453;
+    let ev_dec: f64 = fx_clamp(audio_get_parameter(ctx, 12) as f64, 1.0, 5000.0);
+    let ev_key: f64 = audio_get_parameter(ctx, 13) as f64;
+    let ev_note: f64 = audio_get_parameter(ctx, 14) as f64;
+    let ev_trig: f64 = audio_get_parameter(ctx, 15) as f64;
+    if (ev_trig != fx_sm[12]) {
+        fx_sm[12] = ev_trig;
+        fx_sm[11] = 1.0;
+        fx_sm[13] = 0.0;
+        if (ev_key != 0.0 && ev_note >= 1.0) { fx_sm[13] = ev_key * log_f64(ev_note / 440.0); }
+    }
+    let ev_coef: f64 = exp_f64(-1.0 / (0.001 * ev_dec * fs));
+    let tl_max: f64 = log_f64(20000.0);
+    let tl_min: f64 = log_f64(20.0);
     let changes: i64 = audio_get_param_change_count(ctx);
     let mut ci: i64 = 0;
 
@@ -66,7 +84,10 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
             hb_clear();
             fx_init = 1.0;
         } else {
-            fx_sm[0] = fx_sm[0] + (tlc - fx_sm[0]) * a;
+            let mut te: f64 = tlc + ev_depth * fx_sm[11] + fx_sm[13];
+            if (te > tl_max) { te = tl_max; }
+            if (te < tl_min) { te = tl_min; }
+            fx_sm[0] = fx_sm[0] + (te - fx_sm[0]) * a;
             fx_sm[1] = fl_flush(fx_sm[1] + (fx_tgt[1] - fx_sm[1]) * a);
             fx_sm[2] = fl_flush(fx_sm[2] + (fx_tgt[2] - fx_sm[2]) * a);
             fx_sm[4] = fl_flush(fx_sm[4] + (fx_tgt[4] - fx_sm[4]) * a);
@@ -78,6 +99,7 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
                 fx_qprev = tq as f64;
             }
         }
+        fx_sm[11] = fl_flush(fx_sm[11] * ev_coef);
         // discrete parameters take effect directly (the smoothers above already delay Character and Morph)
         fx_p[0] = exp_f64(fx_sm[0]);
         fx_p[1] = fx_clamp(fx_sm[1], 0.0, 1.1);

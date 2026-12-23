@@ -16,7 +16,12 @@
 // changed. Code is emitted for the architecture this tool runs on.
 #include "codegen.hpp"
 #include "context.hpp"
+#include "audio_jit_recipe.hpp"
 #include "dispatch_abi.hpp"
+#include "ember_pass.hpp"
+#include "ember_pass_pipeline.hpp"
+#include "ember_pass_registry.hpp"
+#include "ext_opt.hpp"
 #include "engine.hpp"
 #include "ext_audio.hpp"
 #include "ext_math.hpp"
@@ -213,11 +218,30 @@ bool build(const std::string& src, int variant, Built& out, std::string& err) {
     ctx.safe_defaults();
     ctx.fn_allowlist_base = 0x30000000LL * (variant + 1) + 0x2000;
     ctx.fn_slot_count = std::int64_t(slots.size());
-    // The wrapper's JIT options, unchanged (audio_pipeline.cpp EmberModule::compileSource). When the speed work
-    // changes them, this is the one place to change them too.
+    // The wrapper's default audio JIT options (audio_pipeline.cpp EmberModule::compileSource, spec kDefaultAudioJitSpec): the
+    // pass recipe, register allocation, whole-module inlining and the audio code generation switches. They change how the code
+    // is made, never what it computes (the output stays bit for bit the JIT's, fp_aot_equal), and they make it about a fifth
+    // faster than without: on the handheld the console's lane filter was at 45 percent of a core, so that matters. When the
+    // wrapper's options change, change them here too (the recipe itself is shared: audio_jit_recipe.hpp).
+    ember::EmberPassRegistry passRegistry;
+    ember::EmberPassManager passManager;
+    {
+        ember::ext_opt::register_passes(passRegistry);
+        std::string passError;
+        if (!ember::build_pipeline_from_string(EmberVst3::kAudioPassRecipe, passRegistry, passManager, &passError)) {
+            err = "audio JIT pass recipe: " + passError;
+            return false;
+        }
+        ctx.pass_manager = &passManager;
+        ctx.enable_ir_backend = true;
+        ctx.inline_funcs = &program.funcs;
+        ctx.inline_assume_static_module = true;
+        ctx.enable_regalloc = true;
+        ctx.audio.inline_samples = ctx.audio.forward = ctx.audio.operands = ctx.audio.cmp_branch = true;
+        ctx.audio.index = ctx.audio.layout = ctx.audio.frame_sp = true;
+    }
 #if defined(__APPLE__) && defined(__x86_64__)
     ctx.target_arch = ember::TargetArch::X64_SysV;
-    ctx.enable_ir_backend = true;
 #endif
 
     const std::size_t tab = (sizeof(ember::context_t) + 7) / 8 * 8;

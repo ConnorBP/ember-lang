@@ -208,4 +208,5 @@ fn hub_art2() {
         .cccccc.
         ........
     """, 63);
+    hub_art_cobwarden();      // 30, 31: the Cobwarden (hub_look_cw.ember)
 }

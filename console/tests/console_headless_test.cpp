@@ -452,7 +452,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[131] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[132] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -471,16 +471,16 @@ static void sec_shapes() {
         "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon",
         "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
         "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving",
-        "gpu", "away", "vox_view"};
-    std::set<std::string> want(kConsole, kConsole + 131);
+        "music_filter", "gpu", "away", "vox_view"};
+    std::set<std::string> want(kConsole, kConsole + 132);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 131 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 131 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, the palette natives, the block renderer and its bodies, saves, pads and the GPU world (gpu, away, vox_view)");
+    check(cn.size() == 132 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 132 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads and the GPU world (gpu, away, vox_view)");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 131 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 132 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -2425,15 +2425,15 @@ static void sec_palette() {
     // ---- the name rule (1.5) ----
     {
         // the list of natives a cart's own function replaces is exactly the ones added after runtime 1.2.0 (natives 0..89): stick,
-        // the four palette natives, and the block game's vox_*, body_*, blob_*, pad_caps and leaving
+        // the four palette natives, and the block game's vox_*, body_*, blob_*, pad_caps and leaving, and music_filter
         const auto ov = dbg::overridable_native_names();
         std::set<std::string> want_ov = {"stick", "palette", "palette_fade", "palette_set", "palette_ui",
             "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
-            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "gpu", "away", "vox_view"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 42,
-              "(h) the overridable natives are exactly the 42 added after 1.2.0: stick, the four palette natives, the block game's and gpu, away, vox_view");
+            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 43,
+              "(h) the overridable natives are exactly the 43 added after 1.2.0: stick, the four palette natives, the block game's, music_filter and gpu, away, vox_view");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
@@ -5980,6 +5980,7 @@ using MuRec = std::array<int, 5>;   // wave, f0, f1, ms, vol
 struct MuTape {
     std::vector<std::vector<MuRec>> music, cart;   // by tick; slot 0 holds the @entry window
     int max_cart = 0, max_music = 0, max_all = 0;
+    std::vector<std::array<int32_t, 24>> flt;   // ec_audio_filters() after each tick
     bool split_ok = true;   // 0 <= ec_audio_music() <= ec_audio_count() <= 40 and cart <= 32 in every window
 };
 static void mu_take(MuTape& tp, int t) {
@@ -5987,6 +5988,8 @@ static void mu_take(MuTape& tp, int t) {
     const int n = ec_audio_count(), mf = ec_audio_music();
     if (mf < 0 || mf > n || n > 40 || mf > 32) tp.split_ok = false;
     const int32_t* q = ec_audio_ptr();
+    if (int(tp.flt.size()) <= t) tp.flt.resize(size_t(t) + 1);
+    for (int k = 0; k < 24; ++k) tp.flt[size_t(t)][size_t(k)] = ec_audio_filters()[k];
     for (int r = 0; r < n; ++r) {
         const MuRec rec = {q[r * 5], q[r * 5 + 1], q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]};
         (r >= mf ? tp.music : tp.cart)[size_t(t)].push_back(rec);
@@ -6137,7 +6140,7 @@ static void sec_music_streams(const std::vector<std::string>& names) {
                 const int len = std::snprintf(line, sizeof line, "%d,%d,%d,%d,%d,%d\n", t, q[r * 5], q[r * 5 + 1],
                                               q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]);
                 if (r < mf) check((q[r * 5] & ~7) == 0 && (q[r * 5] & 7) <= 4, names[c] + ": a cart record carries no slide flags (t " + std::to_string(t) + ")");
-                else check((q[r * 5] & 7) <= 4 && (q[r * 5] & ~(7 | kAudioFlagMask)) == 0, names[c] + ": a music record's field 0 is a wave 0..4 plus flag bits only");
+                else check((q[r * 5] & 7) <= 4 && (q[r * 5] & ~(7 | kAudioFlagMask | ember::console::kAudioLaneMask | ember::console::kAudioDryMask)) == 0, names[c] + ": a music record's field 0 is a wave 0..4 plus flag, lane and fallback bits only");
                 uint32_t& h = r >= mf ? hm : hc;
                 for (int k = 0; k < len; ++k) { h ^= uint8_t(line[k]); h *= 16777619u; }
                 (r >= mf ? nm : nc) += 1;
@@ -6161,6 +6164,184 @@ static void sec_music_streams(const std::vector<std::string>& names) {
 }
 
 // plan_MUSIC_SLIDE T3/T5/T12: the slur mark, the glide word and the slide flags of the lead's records.
+
+// The music's filters (docs/planning/plan_FILTER_LAB.md 6.1): the `filter` line, the `bass` wave, lane bits in field 0,
+// ec_audio_filters(), music_filter(), and that a tune without them is byte for byte what it was.
+static void sec_music_filters() {
+    section(48, "music filters: filter lines, lane bits, ec_audio_filters, music_filter, the bass wave");
+    using ember::console::kAudioLaneMask;
+    using ember::console::kAudioLaneShift;
+    auto run_text = [&](const std::string& text, int ticks, const std::vector<std::pair<int, std::string>>& at = {}) {
+        return mu_run(mu_cart("    " + mu_call(text.c_str()) + "\n", "", at), ticks);
+    };
+    auto lane_of = [](const MuRec& r) { return (r[0] & kAudioLaneMask) >> kAudioLaneShift; };
+    auto lanes_seen = [&](const MuTape& tp, int from, int to) {   // bit set per lane + 1 seen in the music records of the ticks
+        int m = 0;
+        for (int t = from; t <= to && t < int(tp.music.size()); ++t)
+            for (const MuRec& r : tp.music[size_t(t)]) m |= 1 << lane_of(r);
+        return m;
+    };
+    const std::string rows =
+        "lead   0.2.4.2.0.2.4.7.\nbass   r.r.t.r.r.f.r.o.\narp    2...............\ndrums  5.5.5.5.5.5.5.5.\nchords 0\n";
+    const std::string plain = "tune f1 tps 5 key A mode minor lead saw 7\n" + rows;
+    const std::string flt = "tune f1 tps 5 key A mode minor lead saw 7\nfilter lead howl cut 1800 res 6 env 8 dec 220 key 6\n"
+                            "filter bass squelch cut 300 res 11 env 10 dec 160 drive 4\n" + rows;
+    const MuTape p = run_text(plain, 96), f = run_text(flt, 96);
+    // control: a tune without a filter line has no lane bits and an all-zero table, on every tick
+    check(lanes_seen(p, 1, 96) == 1, "no filter line: no record carries lane bits");
+    bool zero = true;
+    for (const auto& row : p.flt) for (int v : row) if (v != 0) zero = false;
+    check(zero, "no filter line: ec_audio_filters() is all zero on every tick");
+    // the filtered tune: lead and bass records carry lane 1 and 2, the arpeggio and drums none, and the sound records are otherwise identical
+    check(lanes_seen(f, 1, 96) == ((1 << 0) | (1 << 1) | (1 << 2)), "filter lead + bass: records of lane 1 and 2 and plain ones (lanes seen mask " + std::to_string(lanes_seen(f, 1, 96)) + ")");
+    bool same_sound = true;
+    for (size_t t = 1; t < p.music.size() && t < f.music.size(); ++t) {
+        if (p.music[t].size() != f.music[t].size()) { same_sound = false; break; }
+        for (size_t i = 0; i < p.music[t].size(); ++i) {
+            MuRec a = p.music[t][i], b = f.music[t][i];
+            b[0] &= ~kAudioLaneMask;
+            if (a != b) same_sound = false;
+        }
+    }
+    check(same_sound, "the filtered tune's records equal the plain tune's once the lane bits are masked: the sequencer is untouched");
+    bool lead_ok = true, bass_ok = true;
+    for (size_t t = 1; t < f.music.size(); ++t)
+        for (const MuRec& r : f.music[t]) {
+            const int w = r[0] & 7;
+            if (w == 3 && r[4] == 7 && lane_of(r) != 1) lead_ok = false;   // saw 7: the lead
+            if (w == 2 && r[4] == 12 && lane_of(r) != 0) bass_ok = false;   // the kick (triangle 12) is dry
+            if (w == 2 && r[4] == 10 && lane_of(r) != 2) bass_ok = false;   // the bass (triangle 10) is lane 2
+        }
+    check(lead_ok && bass_ok, "the lead's records carry lane 1; the kick and the arpeggio carry none");
+    const auto& row0 = f.flt[1];
+    check(row0[0] == 1 && row0[1] == 1800 && row0[2] == 6 && row0[3] == 8 && row0[4] == 220 && row0[5] == 0 && row0[6] == 6,
+          "ec_audio_filters row 0 = howl cut 1800 res 6 env 8 dec 220 drive 0 key 6");
+    check(row0[8] == 8 && row0[9] == 300 && row0[10] == 11 && row0[11] == 10 && row0[12] == 160 && row0[13] == 4 && row0[14] == 0,
+          "ec_audio_filters row 1 = squelch cut 300 res 11 env 10 dec 160 drive 4 key 0");
+    bool arp_zero = true;
+    for (size_t t = 1; t < f.flt.size(); ++t) for (int k = 16; k < 24; ++k) if (f.flt[t][size_t(k)] != 0) arp_zero = false;
+    check(arp_zero, "no filter on the arpeggio: its row stays zero");
+    // the bass wave: `bass saw 9` changes the bass records' wave and volume (the control above is triangle 10)
+    const MuTape bs = run_text("tune f2 tps 5 key A mode minor lead saw 7 bass saw 9\n" + rows, 48);
+    const MuTape bt = run_text("tune f2 tps 5 key A mode minor lead saw 7\n" + rows, 48);
+    auto bass_rec = [&](const MuTape& tp) { for (const MuRec& r : tp.music[1]) if (r[1] < 200 && (r[0] & 7) != 4 && r[4] >= 8) return r; return MuRec{-1, 0, 0, 0, 0}; };
+    check(bass_rec(bs)[0] == 3 && bass_rec(bs)[4] == 9, "bass saw 9: the bass note is wave 3 volume 9");
+    check(bass_rec(bt)[0] == 2 && bass_rec(bt)[4] == 10, "no bass word: the bass note is triangle volume 10, as it always was");
+    // the fallback: a filtered bass carries the sound it has while its filter is not running (field 0 bits 24-30); default triangle 10,
+    // the bass before filters; only when it differs from the filtered bass's own wave and volume
+    {
+        using ember::console::kAudioDryMask;
+        using ember::console::kAudioDryShift;
+        using ember::console::kAudioDryVolShift;
+        const std::string head0 = "tune f4 tps 5 key A mode minor lead saw 7";
+        const MuTape old = run_text(head0 + "\n" + rows, 96);                                         // triangle 10, no filter: the old bass
+        const MuTape sf = run_text(head0 + " bass saw 9\nfilter bass squelch cut 300 res 11\n" + rows, 96);
+        const MuTape sq = run_text(head0 + " bass saw 9\nfallback square 6\nfilter bass squelch cut 300 res 11\n" + rows, 96);
+        const MuTape tf = run_text(head0 + "\nfilter bass squelch cut 300 res 11\n" + rows, 96);      // triangle 10 filtered: nothing to fall back from
+        const MuTape sn = run_text(head0 + " bass saw 9\n" + rows, 96);                                // saw 9 with no filter: plain
+        auto dry_wave = [](const MuRec& r) { return ((r[0] >> kAudioDryShift) & 7) - 1; };
+        auto dry_vol = [](const MuRec& r) { return (r[0] >> kAudioDryVolShift) & 15; };
+        bool all = true, rest = true, any = false;
+        int dw_sq = -2, dv_sq = -1;
+        for (size_t t = 1; t < old.music.size() && t < sf.music.size(); ++t) {
+            if (old.music[t].size() != sf.music[t].size()) { all = false; break; }
+            for (size_t i = 0; i < old.music[t].size(); ++i) {
+                const MuRec& o = old.music[t][i];
+                const MuRec& n = sf.music[t][i];
+                if (lane_of(n) == 2) {   // the bass: saw 9 with the lane bits, and the old triangle 10 as its fallback
+                    any = true;
+                    if ((n[0] & 7) != 3 || n[4] != 9 || dry_wave(n) != (o[0] & 7) || dry_vol(n) != o[4] || n[1] != o[1] || n[2] != o[2] || n[3] != o[3]) all = false;
+                } else {
+                    MuRec m = n; m[0] &= ~kAudioLaneMask;
+                    if (m != o) rest = false;
+                }
+            }
+        }
+        check(any && all, "bass saw 9 + a bass filter: each bass record is saw 9 on lane 2 with the old triangle 10 as its fallback");
+        check(rest, "the other records of that tune are the old tune's");
+        for (size_t t = 1; t < sq.music.size(); ++t) for (const MuRec& r : sq.music[t]) if (lane_of(r) == 2) { dw_sq = dry_wave(r); dv_sq = dry_vol(r); }
+        check(dw_sq == 0 && dv_sq == 6, "fallback square 6: the bass record's fallback is wave 0 volume 6 (got " + std::to_string(dw_sq) + " " + std::to_string(dv_sq) + ")");
+        bool none_tf = true, none_sn = true;
+        for (size_t t = 1; t < tf.music.size(); ++t) for (const MuRec& r : tf.music[t]) if (r[0] & kAudioDryMask) none_tf = false;
+        for (size_t t = 1; t < sn.music.size(); ++t) for (const MuRec& r : sn.music[t]) if (r[0] & (kAudioDryMask | kAudioLaneMask)) none_sn = false;
+        check(none_tf, "a filtered triangle 10 bass has no fallback bits (it is its own fallback)");
+        check(none_sn, "saw 9 with no filter line: no lane and no fallback bits");
+        // the scaled volume: music_volume and music_lane scale the fallback as they scale the record's own volume
+        const MuTape lv = run_text(head0 + " bass saw 9\nfilter bass squelch cut 300 res 11\n" + rows, 96, {{3, "music_lane(1, 8);"}});
+        const MuTape lo = run_text(head0 + "\n" + rows, 96, {{3, "music_lane(1, 8);"}});
+        bool scaled = true; int checked = 0;
+        for (size_t t = 4; t < lv.music.size() && t < lo.music.size(); ++t)
+            for (size_t i = 0; i < lv.music[t].size() && i < lo.music[t].size(); ++i)
+                if (lane_of(lv.music[t][i]) == 2) { ++checked; if (dry_vol(lv.music[t][i]) != lo.music[t][i][4]) scaled = false; }
+        check(checked > 0 && scaled, "music_lane scales the fallback volume like the old bass's volume (" + std::to_string(checked) + " notes)");
+        // a section may say its own
+        const MuTape ss = run_text(head0 + " bass saw 9\nfilter bass squelch cut 300 res 11\n" + rows +
+                                       "section b tps 5\nfallback pulse 5\n" + rows + "order main:1 b:1\n", 220);
+        std::set<int> waves;
+        for (size_t t = 1; t < ss.music.size(); ++t) for (const MuRec& r : ss.music[t]) if (lane_of(r) == 2) waves.insert(dry_wave(r) * 100 + dry_vol(r));
+        check(waves.count(2 * 100 + 10) == 1 && waves.count(1 * 100 + 5) == 1 && waves.size() == 2, "section b: its own fallback (pulse 5), the tune's (triangle 10) in main");
+    }
+    // sections inherit the filter line and may override it (off included)
+    const std::string sec = "tune f3 tps 5 key A mode minor lead saw 7\nfilter lead prism cut 900 res 4\n" + rows +
+                            "section b tps 5\nfilter lead off\nfilter bass cascade cut 200 res 3\n" + rows + "order main:1 b:1\n";
+    const MuTape sc = run_text(sec, 220);
+    check(sc.flt[1][0] == 6 && sc.flt[1][1] == 900 && sc.flt[1][8] == 0, "main: the lead has prism cut 900, the bass none");
+    int tb = -1;
+    for (int t = 20; t < 220 && tb < 0; ++t) if (sc.flt[size_t(t)][0] == 0 && sc.flt[size_t(t)][8] == 4) tb = t;
+    check(tb > 0, "section b: the lead filter is off and the bass has cascade (tick " + std::to_string(tb) + ")");
+    check(tb > 0 && sc.flt[size_t(tb)][9] == 200 && sc.flt[size_t(tb)][10] == 3, "section b: cascade cut 200 res 3");
+    // bad lines are rejected whole, with one log line, and the music that played goes on
+    auto rejects = [&](const std::string& line, const char* what) {
+        const MuTape r = run_text("tune bad tps 5 lead saw 7\n" + line + "\n" + rows, 8);
+        const auto lg = mu_log();
+        bool logged = false;
+        for (const auto& l : lg) if (l.find("music:") != std::string::npos) logged = true;
+        bool silent = true;
+        for (size_t t = 1; t < r.music.size(); ++t) if (!r.music[t].empty()) silent = false;
+        check(logged && silent, std::string("rejected: ") + what);
+    };
+    rejects("filter drums howl", "a filter on the drums");
+    rejects("filter lead gizmo", "an unknown type");
+    rejects("filter lead howl res 16", "res 16");
+    rejects("filter lead howl cut 19", "cut 19");
+    rejects("filter lead howl cut 20001", "cut 20001");
+    rejects("filter lead howl dec 0", "dec 0");
+    rejects("filter lead howl wobble 3", "an unknown word");
+    rejects("filter lead howl cut", "a word without a value");
+    rejects("filter lead howl\nfilter lead prism", "a second filter line for the lane");
+    rejects("filter lead howl cut 100 res 1 env 2 dec 3 drive 4 key 5 x", "17 words");
+    rejects("fallback gizmo", "fallback with an unknown wave");
+    rejects("fallback saw 16", "fallback volume 16");
+    rejects("fallback", "fallback without a wave");
+    rejects("fallback saw 6 3", "fallback with a third word");
+    rejects("fallback saw 6\nfallback saw 7", "a second fallback line");
+    // music_filter: the game's hand on a lane
+    const MuTape o = run_text(flt, 140, {{20, "music_filter(1, 600, 12);"}, {60, "music_filter(1, 0, 0);"}, {100, "music_filter(1, -1, 0);"}});
+    check(o.flt[19][9] == 300 && o.flt[19][10] == 11, "before music_filter the bass has the tune's own cutoff and resonance");
+    check(o.flt[21][8] == 8 && o.flt[21][9] == 600 && o.flt[21][10] == 12 && o.flt[21][11] == 10 && o.flt[21][13] == 4,
+          "music_filter(1, 600, 12): cut 600 res 12, the tune's type, envelope and drive stay");
+    bool bass_dry = true, bass_seen = false;
+    for (int t = 62; t < 98; ++t) for (const MuRec& r : o.music[size_t(t)]) if ((r[0] & 7) == 2 && r[1] < 200) { bass_seen = true; if (lane_of(r) != 0) bass_dry = false; }
+    check(o.flt[62][8] == 0 && bass_seen && bass_dry, "music_filter(1, 0, 0): the bass filter is off, its records carry no lane bits");
+    check(o.flt[102][8] == 8 && o.flt[102][9] == 300, "music_filter(1, -1, 0) gives the lane back to the tune's own line");
+    // the override is the cutoff and resonance only: a section change brings the section's own type, envelope and drive
+    const std::string two = "tune f1 tps 5 key A mode minor lead saw 7\nfilter bass squelch cut 300 res 11 env 10 dec 160 drive 4\n" + rows +
+                            "section b\nfilter bass cascade cut 200 res 3 env 2 dec 90\n" + rows + "order main:1 b:1\n";
+    const MuTape sx = run_text(two, 200, {{20, "music_filter(1, 600, 12);"}, {120, "music_filter(1, -1, 0);"}});
+    check(sx.flt[70][8] == 8 && sx.flt[70][9] == 600 && sx.flt[70][11] == 10, "music_filter before the section change: main's squelch at 600");
+    check(sx.flt[90][8] == 4 && sx.flt[90][9] == 600 && sx.flt[90][10] == 12 && sx.flt[90][11] == 2 && sx.flt[90][12] == 90 && sx.flt[90][13] == 0,
+          "after it: section b's cascade, envelope and drive, still at the game's 600 and 12");
+    check(sx.flt[125][8] == 4 && sx.flt[125][9] == 200 && sx.flt[125][10] == 3, "given back: section b's own cutoff and resonance");
+    // lane 0 (the lead) and lane -1 (all), and a plain tune given a filter by the game
+    const MuTape g = run_text(plain, 40, {{5, "music_filter(0, 1200, 9);"}});
+    check(g.flt[6][0] == 1 && g.flt[6][1] == 1200 && g.flt[6][2] == 9 && (lanes_seen(g, 7, 40) & (1 << 1)), "a plain tune: music_filter(0, 1200, 9) gives the lead a howl");
+    // a new tune clears the game's override; stop clears the table
+    const MuTape st = run_text(flt, 60, {{10, "music_filter(1, 0, 0);"}, {20, "music_stop();"}});
+    check(st.flt[10][8] == 0 && st.flt[25][0] == 0 && st.flt[25][8] == 0, "music_stop(): the table is zero");
+    // the cue tune's own filters
+    const MuTape cu = mu_run(mu_cart("    music(" + mu_lit(plain) + ");\n", "", {{8, "music_cue(" + mu_lit(flt) + ", 0);"}}), 60);
+    check(cu.flt[9][0] == 1 || cu.flt[10][0] == 1, "a cue tune with a filter line shows its filters while it plays");
+}
 static void sec_music_slides() {
     section(48, "music slides: ~ and glide (plan_MUSIC_SLIDE T3, T5, T12)");
     constexpr int H = kAudioHold, S = kAudioSlide;
@@ -6319,7 +6500,7 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             {"tune Town", "tune Town\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"a 25-character name", "tune " + std::string(25, 'a') + "\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
             {"song a", "song a\nchords 0\n", "line 1: the first line must start with 'tune <name>'"},
-            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead, glide)"},
+            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead, bass, glide)"},
             {"chords twice", "tune a\nchords 0\nchords 1\n", "line 3: chords is given twice"},
             {"a space in a row", head + "lead   0... ...........\nchords 0\n", "line 2: lead needs one row with no spaces"},
             {"9 chord digits", "tune a\nchords 012345601\n", "line 2: chords needs 1 to 8 digits, one per bar"},
@@ -7640,6 +7821,7 @@ int main(int argc, char** argv) {
         const std::string e0(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0))), e2(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2))), e3(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
         sec_music(e0, e2, e3);
         sec_music_streams(names);
+        sec_music_filters();
         sec_music_slides();
         std::printf("%d checks, %d failed\nconsole_headless_test (music only): %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
         return g_fail ? 1 : 0;
@@ -7686,6 +7868,7 @@ int main(int argc, char** argv) {
     const std::string live_warm(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
     sec_music(live_ember, live_home, live_warm);
     sec_music_streams(names);
+    sec_music_filters();
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();

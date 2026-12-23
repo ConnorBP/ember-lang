@@ -152,7 +152,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark", "vox_draw", "vox_pick",
         "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light",
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
-        "blob_load", "blob_info", "pad_caps", "leaving", "gpu", "away", "vox_view"};
+        "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view"};
     for (const char* n : kNames)
         if (name == n) return true;
     return false;
@@ -1879,9 +1879,10 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_blob_info>(m, "blob_info", I, {I, I});                // 126
     reg<&n_pad_caps>(m, "pad_caps", I, {});                      // 127
     reg<&n_leaving>(m, "leaving", I, {});                        // 128
-    reg<&n_gpu>(m, "gpu", I, {});                                // 129
-    reg<&n_away>(m, "away", V, {I});                             // 130
-    reg<&n_vox_view>(m, "vox_view", I, {});                      // 131
+    reg<&n_music_filter>(m, "music_filter", V, {I, I, I});       // 129 (after the block natives; the four palette natives are 91..94)
+    reg<&n_gpu>(m, "gpu", I, {});                                // 130
+    reg<&n_away>(m, "away", V, {I});                             // 131
+    reg<&n_vox_view>(m, "vox_view", I, {});                      // 132
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

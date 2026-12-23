@@ -7,6 +7,7 @@ const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const APP = fs.readFileSync(path.join(REPO, 'web', 'console', 'app.js'), 'utf8');
 let checks = 0, failures = 0;
 function check(c, m) { checks++; if (!c) { failures++; console.log('FAIL: ' + m); } }
+const PlusShell = require(path.join(REPO, 'web', 'console', 'plus_shell.js'));
 const a = APP.indexOf('  const seenIn = {'), b = APP.indexOf('  // ---- save files and persistent storage');
 if (a < 0 || b < a) throw new Error('app.js: webPadCaps block not found');
 const code = APP.slice(a, b);
@@ -15,7 +16,7 @@ function world(o) {
   const win = { matchMedia: o.noMq ? undefined : function (q) { return { matches: !!(o.mq && o.mq[q]) }; } };
   const nav = { maxTouchPoints: o.touch || 0, getGamepads: function () { return o.pads || []; } };
   const doc = { addEventListener: function (t, f) { (listeners[t] = listeners[t] || []).push(f); } };
-  const ctx = vm.createContext({ window: win, navigator: nav, document: doc, EP: {} });   // EP.PlusShell is not loaded here: plusCaps() adds nothing
+  const ctx = vm.createContext({ window: win, navigator: nav, document: doc, EP: { PlusShell: PlusShell }, activeShell: o.shell || 'pocket' });
   const caps = vm.runInContext(code + '\nwebPadCaps', ctx);
   return { caps: caps, fire: function (t, e) { (listeners[t] || []).forEach(function (f) { f(e); }); } };
 }
@@ -37,9 +38,26 @@ check(w.caps() === 512 + 128, 'phone after a key: touch and keyboard, got ' + w.
 w.fire('pointerdown', { pointerType: 'mouse' });
 check(w.caps() === 512 + 128 + 256, 'phone after a mouse click: and mouse, got ' + w.caps());
 w = world({ mq: Object.assign({ '(any-pointer: fine)': 1 }, COARSE), touch: 5 });   // a tablet with a mouse
-check(w.caps() === 512 + 256, 'tablet with a mouse: touch and mouse, got ' + w.caps());
+check(w.caps() === 512, 'tablet whose main pointer is coarse and any-pointer fine (a pen, a mouse not yet used): touch only, got ' + w.caps());
+w.fire('pointermove', { pointerType: 'mouse' });
+check(w.caps() === 512 + 256, 'tablet after the mouse moved: touch and mouse, got ' + w.caps());
+w = world({ mq: Object.assign({ '(any-pointer: fine)': 1 }, COARSE), touch: 5 });
+w.fire('pointerdown', { pointerType: 'pen' });
+check(w.caps() === 512, 'a pen is no mouse, got ' + w.caps());
+w = world({ mq: FINE, touch: 5 });                           // a touch laptop: fine main pointer
+check(w.caps() === 128 + 256 + 512, 'laptop with a touch screen: keyboard, mouse and touch, got ' + w.caps());
 w = world({ noMq: true });                                     // no media queries: a desktop
 check(w.caps() === 128 + 256, 'no matchMedia: keyboard and mouse, got ' + w.caps());
+// the Plus shell's own sticks and buttons (plus_shell.js plusPadCaps) are added only for a player who can only touch, or who has used them
+const PLUS = 1 | 2 | 4 | 8 | 16 | 64;
+w = world({ mq: COARSE, touch: 5, shell: 'plus' });
+check(w.caps() === 512 + PLUS, 'phone in the Plus shell: touch and the shell\'s sticks and buttons, got ' + w.caps());
+w.fire('keydown', { isTrusted: true, keyCode: 87, target: { tagName: 'BODY' } });
+check(w.caps() === 512 + 128 + (w.caps() & 127) && (w.caps() & 127) === 0, 'phone in the Plus shell after a key: the shell adds nothing, got ' + w.caps());
+w = world({ mq: FINE, shell: 'plus' });
+check(w.caps() === 128 + 256, 'desktop with the Plus shell on (a cart can switch it on): keyboard and mouse, no sticks, got ' + w.caps());
+w = world({ mq: Object.assign({ '(any-pointer: fine)': 1 }, COARSE), touch: 5, shell: 'plus' });
+check(w.caps() === 512 + PLUS, 'tablet with a pen in the Plus shell: touch and the shell, no mouse bit, got ' + w.caps());
 // a pad that comes and goes
 const pads = [];
 w = world({ mq: FINE, pads: pads });

@@ -280,11 +280,11 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
         const float te = std::min(tgx, tgz);
         const float hh = C.top(256 + gx, gz);
         const float tH = (hh - fy) * iy;
-        bool in4 = up ? tH > t : tH < te;
+        bool in4 = up ? (tH > t || (tH == t && t > 0.0f)) : tH <= te;
         if (in4) {
             const uint8_t* m = C.texh(256 + gx, gz);
             const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
-            in4 = up ? !(k0 <= t && k1 >= te) : !(k1 <= t && k0 >= te);
+            in4 = up ? !(k0 < t && k1 > te) : !(k1 < t && k0 > te);
         }
         if (in4) {
             float tc = up ? t : std::max(t, tH);
@@ -297,14 +297,16 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                 const float tn = std::min(txx, txz);
                 const float hc = C.top(px, pz);
                 const float th = (hc - fy) * iy;
-                bool in1 = up ? th > tc : th < tn;
+                bool in1 = up ? (th > tc || (th == tc && tc > 0.0f)) : th <= tn;
                 if (in1) {
                     const uint8_t* m = C.texh(px, pz);
                     const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
-                    in1 = up ? !(k0 <= tc && k1 >= tn) : !(k1 <= tc && k0 >= tn);
+                    in1 = up ? !(k0 < tc && k1 > tn) : !(k1 < tc && k0 > tn);
                 }
                 if (in1) {
-                    int y = std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    const float yv = fy + dy * tc; int yi = ifl(yv);
+                    if (tc > 0.0f && (float(yi) - fy) * iy == tc && (up ? side == 2 : side == 1)) yi--;   // exactly on a y plane: after a z step the cell before the y step, after an x step the one after it (the old order z, y, x)
+                    int y = std::min(yi, int(hc) - 1), s = side;
                     float tt = tc;
                     if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
                     if (s < 0) y = cy0;
@@ -315,7 +317,7 @@ void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, floa
                         if (s >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
                         if (up) { y++; tt = (float(y) - fy) * iy; s = 3; if (float(y) >= hc) break; }
                         else { tt = (float(y) - fy) * iy; y--; s = 0; if (y < 0) break; }
-                        if (tt >= tn) break;
+                        if (tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
                     }
                 }
                 if (tn >= te || tn > far) break;
@@ -348,11 +350,11 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
     for (int i = 0; i < 48; i++) {
         ++g_turns;
         const float te = std::min(tgx, tgz);
-        bool in4 = (C.top(256 + gx, gz) - fy) * ivy > t;
+        const float tH = (C.top(256 + gx, gz) - fy) * ivy; bool in4 = tH > t || (tH == t && t > 0.0f);
         if (in4) {
             const uint8_t* m = C.texh(256 + gx, gz);
             const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
-            in4 = !(k0 <= t && k1 >= te);
+            in4 = !(k0 < t && k1 > te);
         }
         if (in4) {
             float tc = t;
@@ -362,14 +364,16 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
             for (int j = 0; j < 8; j++) {
                 ++g_turns;
                 const float tn = std::max(std::min(txx, txz), tc), hc = C.top(px, pz);
-                bool in1 = (hc - fy) * ivy > tc;
+                const float th = (hc - fy) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0f);
                 if (in1) {
                     const uint8_t* m = C.texh(px, pz);
                     const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
-                    in1 = !(k0 <= tc && k1 >= tn);
+                    in1 = !(k0 < tc && k1 > tn);
                 }
                 if (in1) {
-                    int y = side < 0 ? cy0 : std::min(ifl(fy + dy * tc), int(hc) - 1), s = side;
+                    int yi = ifl(fy + dy * tc);
+                    if (tc > 0.0f && (float(yi) - fy) * ivy == tc && side == 2) yi--;   // as in the walk
+                    int y = side < 0 ? cy0 : std::min(yi, int(hc) - 1), s = side;
                     const int base = (px * C.vdz + pz) * C.vdy;
                     float tt = tc;
                     for (int k = 0; k < 64; k++) {
@@ -379,7 +383,7 @@ float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float d
                             if (((h.id >> 8) & 1) == 0 || (block_flags(cell_id(cx0, cy0, cz0)) & 1) == 0) return 0.0f;
                         }
                         y++; tt = (float(y) - fy) * ivy; s = 3;
-                        if (float(y) >= hc || tt >= tn) break;
+                        if (float(y) >= hc || tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;
                     }
                 }
                 if (tn >= te || tn > far) break;

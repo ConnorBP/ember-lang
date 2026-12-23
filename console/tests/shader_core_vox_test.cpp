@@ -247,7 +247,7 @@ Ray make_ray(int sx, int sy, int sz, bool inside_only) {
   return r;
 }
 
-struct Counts { long rays = 0, diff = 0, ties = 0, outside = 0, outside_hit = 0, hits = 0, clear_diff = 0, clear_rays = 0; long long turns_max = 0; };
+struct Counts { long rays = 0, diff = 0, ties = 0, outside = 0, outside_hit = 0, hits = 0, clear_diff = 0, clear_rays = 0, tie_lost = 0; long long turns_max = 0; };
 // the new walk against the old one on n rays in the current world
 void walk_vs_ref(int n, Counts& c, const char* tag, bool show = true) {
   const vox::State& S = vox::state();
@@ -264,7 +264,10 @@ void walk_vs_ref(int n, Counts& c, const char* tag, bool show = true) {
     ref_walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &o);
     if (o.id) ++c.hits;
     const bool same = o.id == h.id && (o.id == 0 || (o.x == h.x && o.y == h.y && o.z == h.z && o.side == h.side && std::fabs(o.far - h.far) < 2e-3f));
-    if (!same && g_ref_tie) ++c.ties;   // a run through an edge: either neighbour is right
+    if (!same && g_ref_tie) {   // a run through an edge: either neighbour is right, or a graze of one corner
+      ++c.ties;
+      if (o.id != 0 && h.id == 0) ++c.tie_lost;   // the new walk found nothing: right when the ray only grazes a convex corner; room_tests demands a hit where the ray squeezes between two blocks
+    }
     else if (!same) {
       ++c.diff;
       if (show && c.diff <= 3)
@@ -299,6 +302,113 @@ bool load_island(const std::string& repo) {
   return false;
 }
 
+// ---- sealed rooms: no ray from inside may leave, also one through the edge where a wall meets a roof (ties between the planes) ----
+// A hollow box of stone whose roof covers the room only (kind 0: the wall tops lie one under the roof's edge, so wall and roof meet at an edge and nowhere else),
+// or the walls and the roof as one shell (kind 1), or a corridor with a step (kind 2). Rays start at half blocks and whole numbers and run along axes,
+// diagonals and halves (exact ties) and in random directions; each one must hit the shell.
+void room_tests() {
+  long rays = 0, leaks = 0, shown = 0;
+  const float dirs[][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {1, 1, 1}, {1, 1, -1}, {-1, 1, 1}, {-1, 1, -1}, {1, -1, 1}, {-1, -1, -1}, {1, 1, 0}, {0, 1, 1}, {-1, 1, 0}, {0, 1, -1},
+                           {1, 0, 1}, {-1, 0, -1}, {0.5f, 1, 1}, {1, 0.5f, 1}, {1, 1, 0.5f}, {-0.5f, 1, -1}, {2, 1, 1}, {1, 2, 1}, {1, 1, 2}, {-1, 0.5f, 2}, {0, 0.5f, 1}, {0.25f, 0.25f, 1}};
+  const int nd = int(sizeof dirs / sizeof dirs[0]);
+  for (int kind = 0; kind < 3; ++kind)
+    for (int rep = 0; rep < 100; ++rep) {
+      const int sx = 40 + rnd(40), sy = 36, sz = 40 + rnd(40);
+      ok(vox::new_world(sx, sy, sz, &U) > 0, "a room world");
+      block_setup();
+      const int wx = 2 + rnd(6), wz = 2 + rnd(9), wh = 2 + rnd(4);   // the room's inside
+      const int x0 = 4 + rnd(sx - wx - 10), z0 = 4 + rnd(sz - wz - 10), y0 = 6 + rnd(6);   // the first air cell
+      const int x1 = x0 + wx - 1, z1 = z0 + wz - 1, y1 = y0 + wh - 1;
+      auto B3 = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+      vox::box(B3(0, 0, 0), B3(sx - 1, y0 - 1, sz - 1), 2, -1, &U, &B);   // the ground
+      if (kind == 1) vox::box(B3(x0 - 1, y0, z0 - 1), B3(x1 + 1, y1 + 1, z1 + 1), 1, -1, &U, &B);   // a shell with the inside carved
+      else {
+        vox::box(B3(x0 - 1, y0, z0 - 1), B3(x1 + 1, y1, z1 + 1), 1, -1, &U, &B);                      // the walls' block (carved below)
+        vox::box(B3(x0, y1 + 1, z0), B3(x1, y1 + 1, z1), 4, -1, &U, &B);                                  // the roof over the inside only
+      }
+      vox::box(B3(x0, y0, z0), B3(x1, y1, z1), 0, -1, &U, &B);                                          // the inside
+      if (kind == 2) {   // a step in the floor and a lower roof piece in one end
+        vox::box(B3(x0, y0, z0), B3(x0 + wx / 2, y0, z0 + wz / 2), 3, -1, &U, &B);
+      }
+      relight_all();
+      const vox::State& S = vox::state();
+      for (int i = 0; i < 400; ++i) {
+        const int cx = x0 + rnd(wx), cy = y0 + rnd(wh), cz = z0 + rnd(wz);
+        if (vox::cell_id(cx, cy, cz) != 0) continue;
+        const bool whole = rnd(5) == 0;
+        const float fx = float(cx) + (whole ? 0.0f : 0.5f), fy = float(cy) + (whole ? 0.0f : 0.5f), fz = float(cz) + (whole ? 0.0f : 0.5f);
+        const float* d = dirs[rnd(nd)];
+        float dx = d[0], dy = d[1], dz = d[2];
+        if (rnd(3) == 0) { const float l = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l; }
+        if (rnd(2)) dx = -dx;
+        if (rnd(2)) dz = -dz;
+        vox::WalkHit h;
+        vox::walk(fx, fy, fz, dx, dy, dz, 90.0f, &h);
+        ++rays;
+        if (h.id == 0) {
+          ++leaks;
+          if (++shown <= 4) std::fprintf(stderr, "room kind %d: ray (%g %g %g) dir (%.9g %.9g %.9g) left the room; inside x %d..%d y %d..%d z %d..%d, world %dx%dx%d\n", kind, fx, fy, fz, dx, dy, dz, x0, x1, y0, y1, z0, z1, S.sx, S.sy, S.sz);
+        }
+        if (dy > 0.0f) {   // the same ray as a sun test: the room has a roof, so it is never clear
+          if (vox::clear(fx, fy, fz, dx, dy, dz, 90.0f) == 1.0f) { ++leaks; if (++shown <= 4) std::fprintf(stderr, "room kind %d: vox_clear lets ray (%g %g %g) dir (%.9g %.9g %.9g) out\n", kind, fx, fy, fz, dx, dy, dz); }
+        }
+      }
+    }
+  ok(rays > 10000, "the room test made its rays");
+  ok(leaks == 0, "no ray from inside a sealed room leaves it, also through an edge between wall and roof (" + std::to_string(leaks) + " of " + std::to_string(rays) + " leaked)");
+  std::printf("  rooms: %ld rays from inside sealed rooms, %ld left\n", rays, leaks);
+}
+
+// ---- the roofed corridor of the game's start place: eye at a half block, looking along z; rays within a few ulps of every wall/roof edge tie ----
+void corridor_tests() {
+  long rays = 0, leaks = 0, shown = 0;
+  auto B3 = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+  ok(vox::new_world(128, 40, 128, &U) > 0, "a corridor world");
+  block_setup();
+  vox::box(B3(0, 0, 0), B3(127, 16, 127), 2, -1, &U, &B);
+  vox::box(B3(58, 17, 69), B3(58, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(63, 17, 69), B3(63, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(59, 20, 69), B3(62, 20, 79), 4, -1, &U, &B);
+  vox::box(B3(58, 17, 79), B3(63, 20, 79), 1, -1, &U, &B);   // the far end is shut
+  relight_all();
+  for (int ey = 0; ey < 3; ++ey) {
+    const float fx = 60.5f, fy = 18.5f - 0.5f * float(ey), fz = 68.5f + float(ey);
+    for (int a = 1; a <= 24; ++a)
+      for (int b = 1; b <= 24; ++b)
+        for (int sx = -1; sx <= 1; sx += 2)
+          for (int ulps = -3; ulps <= 3; ++ulps) {
+            float dx = sx * float(a) * 0.05f, dy = float(b) * 0.05f - 0.4f, dz = 1.0f;
+            for (int u = 0; u < std::abs(ulps); ++u) dx = std::nextafter(dx, ulps < 0 ? -1e9f : 1e9f);
+            const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+            dx /= l; dy /= l; dz /= l;
+            vox::WalkHit h;
+            vox::walk(fx, fy, fz, dx, dy, dz, 90.0f, &h);
+            ++rays;
+            if (h.id == 0) { ++leaks; if (++shown <= 4) std::fprintf(stderr, "corridor: ray (%g %g %g) dir (%.9g %.9g %.9g) left\n", fx, fy, fz, dx, dy, dz); }
+          }
+  }
+  {   // the game's own pixel rays: the start pose, yaw 0 pitch 0, every pixel of the 160 x 144 picture, over a few focal lengths
+    const float focals[] = {60, 64, 70, 72, 80, 90, 96, 100, 110, 120, 128};
+    for (float eyey : {17.5f, 18.0f, 18.5f, 19.0f, 19.5f})
+    for (float foc : focals) {
+      long fl = 0;
+      const float z = 2.0f / foc;
+      for (int py = 0; py < 144; ++py)
+        for (int px = 0; px < 160; ++px) {
+          float dx = (float(px) + 0.5f - 80.0f) * z, dy = (71.5f - float(py)) * z, dz = 1.0f;
+          const float l = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l;
+          vox::WalkHit h;
+          vox::walk(60.5f, eyey, 68.5f, dx, dy, dz, 90.0f, &h);
+          ++rays;
+          if (h.id == 0 && !(dz < 0.5f)) { ++fl; if (shown++ < 4) std::fprintf(stderr, "pixel %d %d focal %g leaves\n", px, py, foc); }
+        }
+      std::fprintf(stderr, "eye %g focal %g: %ld pixels leave\n", eyey, foc, fl);
+      leaks += fl;
+    }
+  }
+  ok(leaks == 0, "no ray into the roofed corridor leaves it (" + std::to_string(leaks) + " of " + std::to_string(rays) + ")");
+}
+
 void island_tests(const std::string& repo) {
   if (repo.empty()) { std::printf("  (no --repo: the island is skipped)\n"); return; }
   ok(load_island(repo), "Cairnlight's island is made");
@@ -307,7 +417,7 @@ void island_tests(const std::string& repo) {
   ok(map_is_live(), "the map of Cairnlight's island");
   Counts c;
   walk_vs_ref(400000, c, "island");
-  std::printf("  island %dx%dx%d: %ld rays, %ld hit, %ld differ (and %ld through an edge), %ld climbing rays with %ld clear differences\n", S.sx, S.sy, S.sz, c.rays, c.hits, c.diff, c.ties, c.clear_rays, c.clear_diff);
+  std::printf("  island %dx%dx%d: %ld rays, %ld hit, %ld differ (and %ld through an edge, %ld of them grazing), %ld climbing rays with %ld clear differences\n", S.sx, S.sy, S.sz, c.rays, c.hits, c.diff, c.ties, c.tie_lost, c.clear_rays, c.clear_diff);
   ok(c.diff == 0, "the island: the new walk equals the old one");
   ok(c.clear_diff == 0, "the island: vox_clear equals walk(...).id == 0");
   ok(c.hits > c.rays / 20, "the island: the rays hit things");
@@ -330,11 +440,11 @@ void walk_tests(const std::string& repo) {
     ok(c.diff == 0, std::string("the new walk equals the old one (a run through an edge may choose the other neighbour): ") + tag);
     ok(c.clear_diff == 0, std::string("vox_clear equals walk(...).id == 0 for climbing rays: ") + tag);
     ok(c.outside_hit == 0, std::string("a start beside the columns or under the floor finds nothing: ") + tag);
-    std::printf("  %s: %ld rays, %ld hit, %ld differ (and %ld through an edge), %ld climbing rays with %ld clear differences, %ld started outside, most turns %lld\n", tag, c.rays, c.hits, c.diff, c.ties, c.clear_rays, c.clear_diff, c.outside, c.turns_max);
-    all.rays += c.rays; all.diff += c.diff; all.ties += c.ties; all.clear_diff += c.clear_diff; all.hits += c.hits; all.turns_max = std::max(all.turns_max, c.turns_max);
+    std::printf("  %s: %ld rays, %ld hit, %ld differ (and %ld through an edge, %ld of them grazing), %ld climbing rays with %ld clear differences, %ld started outside, most turns %lld\n", tag, c.rays, c.hits, c.diff, c.ties, c.tie_lost, c.clear_rays, c.clear_diff, c.outside, c.turns_max);
+    all.rays += c.rays; all.diff += c.diff; all.ties += c.ties; all.tie_lost += c.tie_lost; all.clear_diff += c.clear_diff; all.hits += c.hits; all.turns_max = std::max(all.turns_max, c.turns_max);
   }
   ok(vox::walk_oob_reads() == oob0, "no walk read a cell outside its column");
-  std::printf("  walks: %ld rays, %ld hit, %ld differ from the old walk (and %ld went through an edge and chose the other neighbour), %ld clear differences, most turns in one walk %lld, reads outside %lld\n", all.rays, all.hits, all.diff, all.ties, all.clear_diff, all.turns_max, (long long)(vox::walk_oob_reads() - oob0));
+  std::printf("  walks: %ld rays, %ld hit, %ld differ from the old walk (and %ld went through an edge and chose the other neighbour, %ld of them found nothing: grazes; room_tests below is the strict test), %ld clear differences, most turns in one walk %lld, reads outside %lld\n", all.rays, all.hits, all.diff, all.ties, all.tie_lost, all.clear_diff, all.turns_max, (long long)(vox::walk_oob_reads() - oob0));
   ok(all.turns_max <= 260, "the most turns of one walk stays under the bound the declared cost was set for");
 
   // ---- controls: a wrong map must be seen ----
@@ -672,6 +782,8 @@ int main(int argc, char** argv) {
   prelude_tests(repo);
   packing_test();
   walk_tests(repo);
+  room_tests();
+  corridor_tests();
   island_tests(repo);
   light_tests();
   map_tests();

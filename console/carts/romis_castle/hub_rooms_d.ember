@@ -11,7 +11,7 @@
 // Doorways, fixed by the neighbours: R3 floor gap columns 17-18 (planks; B2's ceiling gap is the same columns, behind the Hush veil), R3 west rows 13-14 (to R2 east), R2 east rows 13-14,
 // R2 west rows 13-14 (to R1 east), R1 east rows 13-14, D2 west rows 13-14 (to H3, whose east doorway is rows 13-14 and whose floor is row 15).
 // Dash is needed to enter this wing (B2's veil) and Hover is won in R1: nothing before R1's shrine may need Hover. The way back down to B2 is the same alcove and veil (dash west).
-// Reserved here: tile kinds 16..19 (characters g h j k: none used), toast and note ids 30..39 (30 31 33 35 36 and the panel 30 are used), SAV_PROGRESS bits 26-27 and SAV_WING_D (unused), chalk index 5
+// Reserved here: tile kinds 16..19 (characters g h j k: none used), toast and note ids 30..39 (30 31 33 35 36 and the panel 30 are used), SAV_PROGRESS bits 26-27 and SAV_WING_D (bits 0-1: Bellmaw's cracks), chalk index 5
 // (unused), mote indexes 10 (R2) and 11 (D2), boss bit 18 (Bellmaw). The three sockets of Bellmaw are not saved (they live in the fight).
 //
 // Decor characters (the Roof / the Ramparts): 1 far spires / far towers, 2 moon / sun, 3 cloud / cloud bands, 4 (Bellmaw's bell, drawn by the hook) / a broken arch, 5 gargoyle / pennant,
@@ -40,7 +40,7 @@ fn hub_room_r3() {
 // R2 Spire Stair: a spire fills the middle and the way over it is the stair: planks up the west face (rows 12, 9), the summit (row 6), planks down the east face (rows 9, 12). Lantern 4 stands under the east planks (column 15). Above the summit a bell turret (planks, row 4) holds a Hush veil (columns 11-12): a dash through it reaches the mote.
 fn hub_room_r2() {
     hub_load(r"""#*......#########.*#
-#..2....#...vv..#..#
+#2......#...vv..#..#
 #.......#...vv..#6.#
 #...3...#...vv..#..#
 #.......------===..#
@@ -60,7 +60,7 @@ fn hub_room_r2() {
 // R1 Gutter Walk: three gutter runs west along the roofline over a trough of thorns, and the Hover shrine on the top run's west end. Low run: planks over the thorns, two spouts drip on it. Middle run: a two-tile gap and a Mothling. High run: the ridge, past a spout; the shrine stands at its end. Porch (east) at the door.
 fn hub_room_r1() {
     hub_load(r"""#.*.............*..#
-#......2...3.......#
+#...........3.2....#
 #.....###..........#
 #...............7..#
 #..................#
@@ -88,8 +88,8 @@ fn hub_room_d2() {
 ==..................
 ##..................
 ##................==
-##--..............##
-##....1......1....##
+##--............6.##
+##5...1......1....##
 ##................##
 ##..--............##
 ..................##
@@ -126,6 +126,8 @@ const BM_AMP: i64 = 20;          // the swing, px each way
 const BM_STUN: i64 = 180;
 const BM_ROPE: i64 = 108;        // the rope's x
 const SOCK_T: i64 = 45;
+const BM_MOTH_FIRST: i64 = 420;   // ticks to the first Mothling after the rope or after a crack (was 240 and 120)
+const BM_MOTH_EVERY: i64 = 480;   // and between Mothlings (was 300)
 const HD_SOCK_X: i64[3] = [28, 132, 28];
 const HD_SOCK_Y: i64[3] = [60, 60, 16];
 const HD_COS: i64[24] = [16, 15, 14, 11, 8, 4, 0, -4, -8, -11, -14, -15, -16, -15, -14, -11, -8, -4, 0, 4, 8, 11, 14, 15];
@@ -180,7 +182,8 @@ fn hub_d_enter(r: i64) {
     g_hd_st = 0;
     if (r == 16) {
         g_hub_nent = 6;      // the Belfry has no table rows: its six slots are free for Bellmaw's Mothlings
-        if (((g_sv[SAV_PROGRESS] >> 18) & 1) == 1) { g_hd_st = 3; }
+        g_hd_cracks = g_sv[SAV_WING_D] & 3;      // the cracks are kept (SAV_WING_D bits 0-1)
+        if (((g_sv[SAV_PROGRESS] >> 18) & 1) == 1) { g_hd_st = 3; g_hd_cracks = 3; }
     }
 }
 
@@ -208,177 +211,13 @@ fn hd_vent_tick() {
     }
 }
 
-// ---- R3: Bellmaw ----
-fn hd_belfry_tick() {
-    g_hd_t += 1;
-    if (g_hd_st == 1 && g_hd_lamp == 0 && g_hub_msg_t == 0) { g_hd_lamp = 1; hub_msg(34); }
-    if (g_hd_st == 0 && g_hd_hint == 0 && g_hub_ground && g_hub_msg_t == 0 && hub_ability(AB_HOVER) && hd_abs(hub_px() + 3 - BM_ROPE) <= 12) { g_hd_hint = 1; hub_msg(32); }
-    if (g_hd_flash > 0) { g_hd_flash -= 1; }
-    if (g_hd_st == 1) { hd_awake_tick(); }
-    else if (g_hd_st == 2) { hd_stun_tick(); }
-}
-
-fn hd_awake_tick() {
-    hd_rings_tick();
-    hd_socks_tick();
-    hd_moth_tick();
-    hd_body_touch();
-}
-
-// a ring rings every 120 ticks out of the mouth; it grows 1 px a tick to 62 px; a ring that meets Romi (4 px thick) hurts, unless Romi is in its gap
-fn hd_rings_tick() {
-    g_hd_rt -= 1;
-    if (g_hd_rt <= 0) {
-        g_hd_rt = 120;
-        let slot: i64 = g_hd_rr[0] == 0 ? 0 : 1;
-        g_hd_rr[slot] = 6;
-        g_hd_rx[slot] = hd_bell_x();
-        g_hd_ry[slot] = BM_TOP + 22;
-        g_hd_rg[slot] = hd_swing_dir(g_hd_t);
-        sfx_thunk();
-    }
-    for (let mut i: i64 = 0; i < 2; i += 1) {
-        if (g_hd_rr[i] != 0) { hd_ring_step(i); }
-    }
-}
-
-fn hd_ring_step(i: i64) {
-    let r: i64 = g_hd_rr[i] + 1;
-    g_hd_rr[i] = r > 62 ? 0 : r;
-    let dx: i64 = hub_px() + 3 - g_hd_rx[i];
-    let dy: i64 = hub_py() + 5 - g_hd_ry[i];
-    let d2: i64 = dx * dx + dy * dy;
-    if (d2 < (r - 2) * (r - 2) || d2 > (r + 2) * (r + 2)) { return; }
-    if (dx * g_hd_rg[i] > 0 && hd_abs(dy) < 7) { return; }
-    hub_hurt(dx < 0 ? -1 : 1);
-}
-
-fn hd_socks_tick() {
-    let rx: i64 = hub_px() + 3;
-    let ry: i64 = hub_py() + 5;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        let sx: i64 = HD_SOCK_X[i];
-        let sy: i64 = HD_SOCK_Y[i];
-        if (g_hub_hovering && rx >= sx - 8 && rx < sx + 8 && ry >= sy - 8 && ry < sy + 8) {
-            g_hd_sp[i] += 1;
-            if (g_hd_sp[i] >= SOCK_T) { hd_stun(); return; }
-        } else if (g_hd_sp[i] > 0 && (g_hd_t & 1) == 0) {
-            g_hd_sp[i] -= 1;
-        }
-    }
-}
-
-// a socket is lit: the bell chimes, stops where it is and shows its clapper
-fn hd_stun() {
-    g_hd_fx = hd_swing(g_hd_t);
-    g_hd_st = 2;
-    g_hd_stun = BM_STUN;
-    g_hd_hits = 0;
-    g_hd_dh = 0;
-    g_hd_rr[0] = 0; g_hd_rr[1] = 0;
-    for (let mut i: i64 = 0; i < 3; i += 1) { g_hd_sp[i] = 0; }
-    play_jingle(0);
-    hub_msg(35);
-}
-
-fn hd_stun_tick() {
-    g_hd_stun -= 1;
-    if (g_hub_dash_t == 0) { g_hd_dh = 0; }
-    else if (g_hd_dh == 0 && hd_clapper_box(hub_px(), hub_py(), HB_W, HB_H)) { g_hd_dh = 1; hd_hit(); }
-    if (g_hd_stun <= 0 && g_hd_st == 2) {
-        g_hd_st = 1;
-        g_hd_rt = 60;
-    }
-}
-
-// the clapper's box: 10 px wide, hanging out of the mouth (y 62..76)
-fn hd_clapper_box(x: i64, y: i64, w: i64, h: i64) -> bool {
-    let cx: i64 = hd_bell_x();
-    return x + w > cx - 5 && x < cx + 5 && y + h > 62 && y < 76;
-}
-
-fn hd_hit() {
-    g_hd_hits += 1;
-    g_hd_flash = 8;
-    sfx_hit();
-    if (g_hd_hits < 2) { return; }
-    g_hd_cracks += 1;
-    g_hd_hits = 0;
-    if (g_hd_cracks >= 3) { hd_win(); return; }
-    g_hd_st = 1;
-    g_hd_rt = 80;
-    g_hd_mt = 120;
-}
-
-fn hd_win() {
-    g_hd_st = 3;
-    sv_set_field(SAV_PROGRESS, 4, 1, 1);
-    sv_set_field(SAV_PROGRESS, 18, 1, 1);
-    sv_commit();
-    for (let mut i: i64 = 0; i < 6; i += 1) { if (g_hub_ek[i] == EK_MOTH) { g_hub_ek[i] = EK_NONE; } }
-    g_hd_rr[0] = 0; g_hd_rr[1] = 0;
-    play_jingle(0);
-    hub_note_open(30);
-}
-
-// a Mothling comes out of the mouth every 300 ticks, two at most
-fn hd_moth_tick() {
-    g_hd_mt -= 1;
-    if (g_hd_mt > 0) { return; }
-    g_hd_mt = 300;
-    let mut n: i64 = 0;
-    let mut free: i64 = -1;
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        if (g_hub_ek[i] == EK_MOTH) { n += 1; }
-        else if (g_hub_ek[i] == EK_NONE && free < 0) { free = i; }
-    }
-    if (n >= 2 || free < 0) { return; }
-    g_hub_ek[free] = EK_MOTH;
-    g_hub_ex[free] = (hd_bell_x() - 4) * FP;
-    g_hub_ey[free] = 68;
-    g_hub_eyf[free] = 68 * FP;
-    g_hub_ev[free] = 1;
-    g_hub_ehp[free] = 1;
-    g_hub_ep[free] = 0;
-    g_hub_et[free] = 0;
-    g_hub_ez[free] = 0;
-    g_hub_ew[free] = 1;
-}
-
-// the awake bell's body hurts
-fn hd_body_touch() {
-    let cx: i64 = hd_bell_x();
-    let x: i64 = hub_px();
-    let y: i64 = hub_py();
-    if (x + HB_W > cx - 11 && x < cx + 11 && y + HB_H > BM_TOP && y < BM_TOP + 22) { hub_hurt(x + 3 < cx ? -1 : 1); }
-}
-
-// UP under the rope: wake the bell (Hover owned)
-fn hub_d_up() -> bool {
-    if (g_hub_room != 16 || !g_hub_ground || hd_abs(hub_px() + 3 - BM_ROPE) > 8) { return false; }
-    if (g_hd_st == 3) { hub_msg(33); return true; }
-    if (g_hd_st != 0) { return true; }
-    if (!hub_ability(AB_HOVER)) { hub_msg(30); return true; }
-    g_hd_st = 1;
-    g_hd_t = 0;
-    g_hd_rt = 90;
-    g_hd_mt = 240;
-    hub_msg(31);
-    sfx_thunk();
-    return true;
-}
-
-fn hub_d_bolt(bx: i64, by: i64) -> bool {
-    if (g_hub_room != 16 || g_hd_st != 2) { return false; }
-    if (bx >= hd_bell_x() - 5 && bx < hd_bell_x() + 5 && by >= 62 && by < 76) { hd_hit(); return true; }
-    return false;
-}
-
 fn hub_d_toast(m: i64) {
     if (m == 30) { ui_text_band("BELL SLEEPS", 5, FROST); }
     else if (m == 31) { ui_text_band("BELLMAW WAKES", 5, FLAME); }
     else if (m == 33) { ui_text_band("BELL CRACKED", 5, FOG); }
     else if (m == 32) { ui_text_band("UP: PULL ROPE", 5, GLOW); }
+    else if (m == 38) { ui_text_band("A CRACK STAYS", 5, GLOW); }
+    else if (m == 39) { ui_text_band("2 CRACKS STAY", 5, GLOW); }
     else if (m == 34) { ui_text_band("HOVER IN A LAMP", 5, GLOW); }
     else if (m == 35) { ui_text_band("HIT CLAPPER", 5, GLOW); }
     else if (m == 37) { ui_text_band("HOLD A TO GLIDE", 5, GLOW); }
@@ -455,11 +294,7 @@ fn hd_draw_sockets() {
         let sx: i64 = HD_SOCK_X[i];
         let sy: i64 = 16 + HD_SOCK_Y[i];
         let p: i64 = g_hd_sp[i];
-        color(STEEL);
-        rect(sx - 1, sy - 7, 3, 2);
-        rect(sx - 4, sy - 5, 8, 9);
-        color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
-        rect(sx - 3, sy - 4, 6, 7);
+        hd_draw_lamp(sx, sy, p);
         if (g_hd_st == 1) {
             // the 16x16 zone as a pulsing frame: a target to hover in
             color(p > 0 ? SPARK : ((g_hd_t >> 3) & 1) == 0 ? GLOW : FLAME);
@@ -468,6 +303,22 @@ fn hd_draw_sockets() {
             rect(sx - 6, sy + 6, p * 12 / SOCK_T, 1);
         }
     }
+}
+
+// a hover socket is a hanging lamp: a chain, a cap, an iron cage and a glass that is dark, pale while the bell is awake, and warm as Romi hovers in it
+fn hd_draw_lamp(sx: i64, sy: i64, p: i64) {
+    color(STEEL);
+    rect(sx, sy - 16, 1, 10);
+    rect(sx - 2, sy - 7, 5, 2);
+    rect(sx - 4, sy - 5, 8, 9);
+    color(DUSK);
+    rect(sx - 3, sy + 4, 6, 1);
+    color(p > 0 ? (p * 3 > SOCK_T * 2 ? SPARK : GLOW) : (g_hd_st == 1 ? FOG : DUSK));
+    rect(sx - 3, sy - 4, 6, 7);
+    color(p > 0 ? GLOW : g_hd_st == 1 ? MIST : STEEL);
+    rect(sx - 3, sy - 4, 1, 7);
+    color(STEEL);
+    rect(sx - 4, sy + 2, 8, 2);
 }
 
 fn hd_draw_ring(i: i64) {

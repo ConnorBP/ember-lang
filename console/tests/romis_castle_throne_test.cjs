@@ -107,7 +107,7 @@ const save = (prog, extra) => TL.lib.validBlock(Object.assign({ 1: prog, 2: 4 <<
   check(g.st === 13 && g.lamps === 7, 'ending: a beaten Gloam stays gone (state ' + g.st + ', three lamps lit)');
   T.step(0); T.step(U); T.run(0, 60); g = T.gl();
   check(g.mode === 6 && g.scene === 2, 'ending: UP at the throne plays the ending scene again (mode ' + g.mode + ', scene ' + g.scene + ')');
-  for (let page = 0; page < 3; page++) {
+  for (let page = 0; page < 4; page++) {      // the castle, the finished card, the credits, the next tale
     T.run(0, 50); g = T.gl();
     check(g.page === page, 'ending: page ' + page + ' of the scene (' + g.page + ')');
     T.step(A); T.run(0, 3);

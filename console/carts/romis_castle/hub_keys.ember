@@ -27,7 +27,9 @@ fn hub_time_add() {
 }
 
 fn hub_veil_hint(x: i64, y: i64) {
-    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) { hub_msg2(13); }
+    if (g_hub_veil_wall && g_hub_msg_t == 0 && (g_hub_anim & 7) == 0 && hub_hit_kind(x - 1, y, HB_W + 2, HB_H, T_VEIL)) {
+        if (!pol_seen(POL_VEIL)) { pol_mark(POL_VEIL); hub_msg2(16); } else { hub_msg2(13); }      // the first time says what opens it
+    }
 }
 
 fn hub_chk_tick() {
@@ -90,7 +92,7 @@ fn hub_door_open(i: i64) {
     g_hub_keyh = false;
     if (g_hub_wait >= 0) { g_hub_ek[g_hub_wait] = EK_HEART; g_hub_wait = -1; }
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_FIND);
     hub_msg(9);
 }
 
@@ -107,7 +109,7 @@ fn hub_end_check() {
     if ((p & all) != all || ((p >> 21) & 1) == 1) { return; }
     g_sv[SAV_PROGRESS] = p | (1 << 21);
     sv_commit();
-    play_jingle(0);
+    play_jingle(STING_GIFT);
     hub_note_open(SCR_GIFTS);
 }
 
@@ -200,20 +202,4 @@ fn hub_draw_goal() {
     let k: i64 = hub_key_state();
     if (k == 1) { hub_text_at("KEY: OPENS THE BANNER HALL DOOR", 114, AMBER); }
     else { hub_draw_counts(10, 114, FOG); }
-}
-
-fn hub_draw_next(g: i64) {
-    if (g == 0) { hub_text_at("NEXT: FLUTTER, ABOVE THE GREAT HALL", 105, GLOW); }
-    else if (g == 1) { hub_text_at("NEXT: GLIDE IN THE LIBRARY (WEST)", 105, GLOW); }
-    else if (g == 2) { hub_text_at("NEXT: DASH. SPARKLE THE FOYER CHALK", 105, GLOW); }
-    else if (g == 3) { hub_text_at("NEXT: HOVER. DASH BELL CROWN'S VEIL", 105, GLOW); }
-    else if (g == 4) { hub_draw_next4(); }
-    else { hub_text_at("THE CASTLE IS LIT. FIND EVERY STAR", 105, GLOW); }
-}
-
-// all four gifts: the Castle Crest from the Belfry, then the Crown Gate, then the lamps
-fn hub_draw_next4() {
-    if (!gl_crest()) { hub_text_at("NEXT: CREST, BELFRY ABOVE BELL CROWN", 105, GLOW); }
-    else if (g_hub_room == 21) { hub_text_at("NEXT: LIGHT A LAMP, STRIKE IT", 105, GLOW); }
-    else { hub_text_at("NEXT: THE GATE, UP FROM BANNER HALL", 105, GLOW); }
 }

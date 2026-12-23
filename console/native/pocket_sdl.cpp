@@ -6,6 +6,7 @@
 #include "display_core.hpp"
 #include "alsa_hw.hpp"
 #include "pocket_audio.hpp"
+#include "pocket_filters.hpp"
 #include "pocket_backend.hpp"
 #include "pocket_jit_guard.hpp"
 #include "pocket_perf.hpp"
@@ -55,6 +56,9 @@ static_assert(AudioScheduler::kFields == ember::console::kAudioFields, "audio re
 static_assert(AudioScheduler::kWaveMask == ember::console::kAudioWaveMask && AudioScheduler::kHold == ember::console::kAudioHold &&
                   AudioScheduler::kSlide == ember::console::kAudioSlide && AudioScheduler::kGlideShift == ember::console::kAudioGlideShift,
               "audio record field 0 flags (plan_MUSIC_SLIDE 5.1)");
+static_assert(AudioScheduler::kLaneShift == ember::console::kAudioLaneShift && AudioScheduler::kDryShift == ember::console::kAudioDryShift &&
+                  AudioScheduler::kDryVolShift == ember::console::kAudioDryVolShift,
+              "audio record field 0 lane and fallback bits (plan_MUSIC_FILTERS 1.3)");
 
 // The device's own rate: opening at it means the host's mixer (ALSA plug, PulseAudio, CoreAudio, WASAPI) has nothing to
 // resample. The synth renders at whatever rate SDL actually returns (docs/planning/plan_NATIVE_AUDIO_PARITY.md section 10).
@@ -122,6 +126,8 @@ static int pick_audio_buffer(bool quiet) {
 }
 
 struct AudioSynth {
+    std::unique_ptr<ember::pocket::EmberLaneFilters> filters;   // the music's lane filters (Ember scripts); declared before sched: it outlives it
+    int logged_trips = 0;      // the cut trips already reported on stderr
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
     int requested = 0;
@@ -205,6 +211,7 @@ struct AudioSynth {
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
         sched->set_buffer_samples(have.samples);
+        start_filters(have.freq);
         SDL_PauseAudioDevice(dev, 0);
         return true;
     }
@@ -216,11 +223,39 @@ struct AudioSynth {
         }
     }
 
-    void clear_voices() { if (sched) sched->clear_voices(); }
+    void clear_voices() { if (sched) { sched->clear_voices(); } }
+
+    // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
+    // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
+    // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
+    // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
+    // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
+    void start_filters(int rate) {
+        const char* off = std::getenv("EMBER_POCKET_FILTERS");
+        if (off && std::strcmp(off, "0") == 0) return;
+#if defined(__aarch64__)
+        int quality = 0, lanes = 1;
+#else
+        int quality = 1, lanes = 3;
+#endif
+        if (const char* q = std::getenv("EMBER_POCKET_FILTER_QUALITY")) quality = std::atoi(q) != 0;
+        if (const char* l = std::getenv("EMBER_POCKET_FILTER_LANES")) lanes = std::clamp(std::atoi(l), 1, 3);
+        filters = std::make_unique<ember::pocket::EmberLaneFilters>();
+        std::string err;
+        if (!filters->init(rate, quality, err)) { filters.reset(); return; }
+        sched->set_lane_hook(filters.get(), lanes);
+    }
 
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
         if (dev == 0 || !sched) return;
-        sched->queue(aq, count, music_from, frame, backlog);
+        sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters());
+        const int trips = sched->filter_trips();
+        if (trips != logged_trips) {
+            logged_trips = trips;
+            std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
+                         100.0 * sched->filter_load(), sched->last_trip_seconds(),
+                         sched->filters_sticky() ? "until the next cart" : "for 6 s, then the filters get one more try");
+        }
     }
 
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
@@ -1550,6 +1585,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     synth.shutdown();
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
+    }
+    if (!opt.quiet && synth.filters && synth.sched && synth.sched->filter_ns_total() > 0) {
+        std::printf("FILTERS quality=%d compile_ms=%.0f dead=%d cut=%d trips=%d first_trip_s=%.1f\n", synth.filters->quality(), synth.filters->init_ms(),
+                    synth.filters->dead_count(), synth.sched->filters_cut() ? 1 : 0, synth.sched->filter_trips(), synth.sched->first_trip_seconds());
     }
     if (use_gl) {
         glp.close();   // DisplayGl::destroy, the context, the window: before SDL_Quit (radeonsi crashed at exit without it)

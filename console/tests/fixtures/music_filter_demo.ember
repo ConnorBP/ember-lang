@@ -1,0 +1,20 @@
+// music_filter_demo: a tune with a filtered bass and lead, for the filter tests and the audio parity tools.
+// frame 900: music_filter(1, 600, 12) opens the bass by hand; frame 1500: music_filter(1, 0, 0) turns it off.
+@entry
+fn boot() -> i64 {
+    music(r"""tune demo tps 7 key A mode minor lead saw 7 bass saw 10
+filter lead howl cut 1800 res 6 env 8 dec 220 key 6
+filter bass squelch cut 300 res 11 env 10 dec 160 drive 4
+lead   0.2.4.2.0.2.4.7.|7.5.4.2.4.2.0.-.|0.2.4.2.0.2.4.7.|9.7.5.4.2.0.2.4.
+bass   r.r.t.r.r.f.r.o.|r.r.t.r.r.f.r.o.|r.r.t.r.r.f.r.o.|r.r.t.r.r.f.r.o.
+arp    2...............|3...............|2...............|3...............
+drums  5.5.5.5.5.5.5.5.|5.5.5.5.5.5.5.5.|5.5.5.5.5.5.5.5.|5.5.5.5.5.5.5.5.
+chords 0405""");
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    if (frame() == 900) { music_filter(1, 600, 12); }
+    if (frame() == 1500) { music_filter(1, 0, 0); }
+}

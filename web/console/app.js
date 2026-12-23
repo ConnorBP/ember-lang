@@ -322,7 +322,13 @@
     }
     if (n <= 0) return;
     const recs = M.HEAP32.slice(p, p + n * 5);
-    if (mf !== undefined) audio.play(recs, frame, mf);
+    // the music's filter settings of this tick (3 lanes of 8), only when a record of the window carries lane bits (bits 22-23)
+    let flt;
+    if (typeof M._ec_audio_filters === 'function') {
+      for (let i = 0; i < n; i++) if ((recs[i * 5] >> 22) & 3) { const fp = M._ec_audio_filters() >> 2; flt = M.HEAP32.slice(fp, fp + 24); break; }
+    }
+    if (flt) audio.play(recs, frame, mf, flt);
+    else if (mf !== undefined) audio.play(recs, frame, mf);
     else if (frame !== undefined) audio.play(recs, frame);
     else audio.play(recs);
   }
@@ -534,9 +540,9 @@
     }
     const coarse = mq('(pointer: coarse)'), fine = mq('(any-pointer: fine)'), noMq = !window.matchMedia;
     if (seenIn.key || !coarse) c |= 128;                           // a phone or tablet has none until a key is pressed
-    if (seenIn.mouse || fine || noMq) c |= 256;     // any-pointer: fine also covers a mouse beside a touch screen
+    if (seenIn.mouse || (fine && !coarse) || noMq) c |= 256;   // a fine pointer beside a coarse main one (a pen, a mouse on a tablet) is no mouse until one is used: the touch shell has no sticks
     if (seenIn.touch || coarse || mq('(any-pointer: coarse)') || (navigator.maxTouchPoints || 0) > 0) c |= 512;
-    c |= plusCaps();   // the Plus shell's sticks, X/Y, shoulders, triggers and stick clicks, when the player has them
+    c |= plusCaps();   // the Plus shell's sticks, X/Y, shoulders, triggers and stick clicks, when the player has them (only for a player who can only touch, or who used them)
     return c;
   }
 
@@ -3677,7 +3683,8 @@
       revealCaret: function () { editor.revealCaret(); }
     });
     renderer = EP.Render.create(el.screen, el.fx);
-    audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST });
+    audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST,
+                             loadScript: loadScript, onLog: function (line) { addLogBatch([line], 'trace'); } });
     // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out
     const iosWebKit = /iP(hone|ad|od)/.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && 'ongesturestart' in window);

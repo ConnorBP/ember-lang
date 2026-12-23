@@ -43,7 +43,7 @@ const EMBER_NATIVES = new Set([
   'btn', 'btnp', 'btnr', 'stick', 'mouse_x', 'mouse_y', 'mouse_btn',
   'beep', 'tone', 'voice', 'noise', 'sfx_play',
   'music_play', 'music_stop', 'music_pause', 'music_volume', 'music_lane',
-  'music_tempo', 'music_transpose', 'music_vary', 'music_section',
+  'music_filter', 'music_tempo', 'music_transpose', 'music_vary', 'music_section',
   'music_queue', 'music_cue', 'music_duck',
   'save_get', 'save_set', 'save_flush', 'save_clear',
   'lb_submit', 'lb_fetch', 'lb_count', 'lb_name', 'lb_score',

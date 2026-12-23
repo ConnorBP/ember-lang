@@ -285,7 +285,7 @@ fn hub_art_under() {
 const HUB_ENT0_C: i64[6] = [0, 4, 10, 14, 17, 18];
 const HUB_ENTS_C: i64[90] = [
     11, EK_ARCH, 16, 12, 20,            // the arch back to the Foyer (door 20)
-    11, EK_POT, 7, 14, 0,               // the Rattlepot between the pool and the gap (awake from the start: from the west it jumps at Romi and sinks)
+    11, EK_POT, 7, 14, 7864320,         // the Rattlepot between the pool and the gap: it sleeps while Romi stands at the arch (x >= 120; 7864320 = 120 * 65536), so a Romi who waits after the cellar door is not hit; from the west it jumps at Romi and sinks
     11, EK_SPOUT, 4, 1, 0,              // an Inkspout over the mote's shelf (the drop falls through the planks and into the pool)
     11, EK_MOTE, 2, 2, 7,               // mote 7 on the top shelf, under the drip
     12, EK_LANTERN, 14, 13, 0,          // save lantern 3 (HUB_LANT_TX/TY say where Romi wakes)
@@ -304,170 +304,6 @@ const HUB_ENTS_C: i64[90] = [
     15, EK_SHRINE, 9, 13, 2             // the DASH shrine (the Cobwarden's reward)
 ];
 
-// ---- the Cobwarden (U5): state in wing globals, hooks below. 3 lantern hits. A cycle: it walks at Romi, locks its facing and raises its arm (the tell), slams (a shockwave runs along the floor both ways:
-// jump it, or stand on a plank), then its back-lantern is bare for 120 ticks: only a sparkle from BEHIND (the side away from where it faces) hits it, and every hit ends the window. It
-// speeds up with each hit. The planks of the hall are the way round it (24 px a step: the west plank, the middle one above its head, the east plank). Its death saves SAV_PROGRESS bit 17 and
-// brings the Dash shrine; a fallen Romi meets it whole again. ----
-const CW_TOP: i64 = 88;                 // the body is drawn 32 x 32, feet on the floor (y 120); a sparkle is spent on it from y 88
-const CW_BODY: i64 = 103;                // but only the lower 17 px (belly and legs) hurt to touch: a leap over its shoulders from a plank is safe
-const CW_WALK: i64[3] = [100, 76, 54];  // ticks of walking before the tell, by phase (hits taken)
-const CW_TELL: i64[3] = [36, 30, 24];   // the tell: 24 ticks at least in every phase
-const CW_OPEN: i64 = 120;               // the lantern is bare this long after a slam (crossing over the middle plank takes about 90 ticks)
-const CW_XMIN: i64 = 56;                // the left edge of the body stays in 56..72 (the planks at its sides are clear of it, the middle plank is over it)
-const CW_XMAX: i64 = 72;
-global g_cw_on: bool = false;
-global g_cw_st: i64 = 0;                // 0 walking, 1 tell, 2 slam, 3 lantern bare, 4 hit, 5 falling
-global g_cw_t: i64 = 0;
-global g_cw_x: i64 = 0;                 // the left edge in sub-pixels
-global g_cw_f: i64 = 1;                 // facing: 0 east, 1 west
-global g_cw_hp: i64 = 3;
-global g_cw_wx: i64[2] = [0, 0];        // the shockwaves' x in sub-pixels (the centre)
-global g_cw_wd: i64[2] = [0, 0];        // 1 east, -1 west, 0 none
-
-fn hub_cw_start() {
-    g_cw_on = sv_field(SAV_PROGRESS, 17, 1) == 0;
-    g_cw_st = 0; g_cw_t = 0; g_cw_hp = 3; g_cw_f = 1;
-    g_cw_x = 64 * FP;
-    g_cw_wd[0] = 0; g_cw_wd[1] = 0;
-    if (g_cw_on) { g_hub_ek[0] = EK_NONE; }      // the shrine waits for the Cobwarden's fall
-    hub_cw_mirror();
-}
-
-// the state is mirrored into the arrays of entity slot 5 (kind none, so nothing else reads them) for the tests' state dump: e5x the left edge, e5y the state, e5v the facing, e5t the timer,
-// e5z the lantern hits left, e5hp 1 while it lives
-fn hub_cw_mirror() {
-    g_hub_ex[5] = g_cw_x; g_hub_ey[5] = g_cw_st; g_hub_ev[5] = g_cw_f; g_hub_et[5] = g_cw_t; g_hub_ez[5] = g_cw_hp; g_hub_ehp[5] = g_cw_on ? 1 : 0;
-}
-
-fn hub_cw_tick() {
-    hub_cw_waves();
-    g_cw_t += 1;
-    let st: i64 = g_cw_st;
-    let ph: i64 = 3 - g_cw_hp;
-    if (st == 0) { hub_cw_walk(ph); }
-    else if (st == 1) { if (g_cw_t >= CW_TELL[ph]) { hub_cw_slam(); } }
-    else if (st == 2) { if (g_cw_t >= 14) { g_cw_st = 3; g_cw_t = 0; } }
-    else if (st == 3) { if (g_cw_t >= CW_OPEN) { g_cw_st = 0; g_cw_t = 0; } }
-    else if (st == 4) { if (g_cw_t >= 30) { g_cw_st = 0; g_cw_t = 0; } }
-    else { hub_cw_fall(); hub_cw_mirror(); return; }
-    hub_cw_touch();
-    hub_cw_mirror();
-}
-
-// walking: face Romi and close in (0.4 px a tick), then the tell
-fn hub_cw_walk(ph: i64) {
-    let cx: i64 = (g_cw_x >> 8) + 16;
-    let rx: i64 = hub_px() + 3;
-    g_cw_f = rx < cx ? 1 : 0;
-    if (rx < cx - 6 || rx > cx + 6) {
-        let nx: i64 = g_cw_x + (g_cw_f == 1 ? -100 : 100);
-        if (nx >= CW_XMIN * FP && nx <= CW_XMAX * FP) { g_cw_x = nx; }
-    }
-    if (g_cw_t >= CW_WALK[ph]) { g_cw_st = 1; g_cw_t = 0; }
-}
-
-fn hub_cw_slam() {
-    g_cw_st = 2;
-    g_cw_t = 0;
-    let c: i64 = ((g_cw_x >> 8) + 16) * FP;
-    g_cw_wx[0] = c; g_cw_wd[0] = 1;
-    g_cw_wx[1] = c; g_cw_wd[1] = -1;
-    sfx_thunk();
-}
-
-// the shockwaves run at 1.5 px a tick, 8 px high along the floor
-fn hub_cw_waves() {
-    for (let mut k: i64 = 0; k < 2; k += 1) {
-        if (g_cw_wd[k] == 0) { continue; }
-        g_cw_wx[k] += g_cw_wd[k] * 384;
-        let x: i64 = g_cw_wx[k] >> 8;
-        if (x < -4 || x > 164) { g_cw_wd[k] = 0; continue; }
-        let rx: i64 = hub_px();
-        let ry: i64 = hub_py();
-        if (rx + HB_W > x - 4 && rx < x + 4 && ry + HB_H > 112) { hub_hurt(g_cw_wd[k]); }
-    }
-}
-
-// the body hurts to touch
-fn hub_cw_touch() {
-    let bx: i64 = g_cw_x >> 8;
-    let rx: i64 = hub_px();
-    let ry: i64 = hub_py();
-    if (rx + HB_W > bx + 6 && rx < bx + 26 && ry + HB_H > CW_BODY) { hub_hurt(rx + 3 < bx + 16 ? -1 : 1); }
-}
-
-// falling apart (50 ticks), then the Dash shrine stands where it was
-fn hub_cw_fall() {
-    if (g_cw_t >= 50) {
-        g_cw_on = false;
-        g_hub_ek[0] = EK_SHRINE;
-        sv_set_field(SAV_PROGRESS, 17, 1, 1);
-        sv_commit();
-        hub_msg(23);
-    }
-}
-
-// a sparkle at (bx, by): inside the body it is spent; it counts only on the lantern strip at the back while the lantern is bare
-fn hub_cw_bolt(bx: i64, by: i64) -> bool {
-    let x: i64 = g_cw_x >> 8;
-    if (g_cw_st == 5 || bx < x || bx >= x + 32 || by < CW_TOP || by >= 120) { return false; }
-    let back: bool = g_cw_f == 0 ? bx < x + 8 : bx >= x + 24;
-    if (g_cw_st == 3 && back) {
-        g_cw_hp -= 1;
-        g_cw_st = g_cw_hp == 0 ? 5 : 4;
-        g_cw_t = 0;
-        sfx_hit();
-        return true;
-    }
-    sfx_clink();
-    if (g_hub_msg_t == 0) { hub_msg(g_cw_st == 3 ? 21 : 22); }
-    return true;
-}
-
-fn hub_cw_draw() {
-    let x: i64 = g_cw_x >> 8;
-    let f: i64 = g_cw_f;
-    let st: i64 = g_cw_st;
-    let mut y: i64 = 16 + CW_TOP;
-    let bob: i64 = st == 0 ? (g_hub_anim / 12) % 2 : 0;
-    if (st == 5) { y += g_cw_t / 4; }
-    let flash: bool = st == 4 && (g_cw_t / 3) % 2 == 0;
-    color(3);
-    rect(x + 4, y + 24, 8, 8);
-    rect(x + 20, y + 24, 8, 8);
-    color(flash ? 7 : 4);
-    rect(x + 2, y + 6 + bob, 28, 20);
-    color(flash ? 7 : 5);
-    rect(x + 2, y + 6 + bob, 28, 2);
-    rect(x + 6, y + 12 + bob, 4, 1);
-    rect(x + 20, y + 16 + bob, 6, 1);
-    color(flash ? 7 : 5);
-    rect(f == 0 ? x + 16 : x + 4, y + bob, 12, 10);
-    color(st == 1 && (g_cw_t / 4) % 2 == 0 ? 14 : 10);
-    rect(f == 0 ? x + 25 : x + 5, y + 3 + bob, 2, 2);
-    rect(f == 0 ? x + 20 : x + 10, y + 3 + bob, 2, 2);
-    color(3);
-    let ax: i64 = f == 0 ? x + 26 : x - 2;
-    if (st == 1) { rect(ax, y - 10, 6, 18); }
-    else if (st == 2) { rect(f == 0 ? x + 28 : x - 4, y + 20, 8, 12); }
-    else { rect(ax, y + 12, 6, 16); }
-    let lx: i64 = f == 0 ? x - 3 : x + 29;
-    color(st == 3 ? 12 : 4);
-    rect(lx, y + 10, 6, 14);
-    if (st == 3) {
-        color((g_hub_anim / 4) % 2 == 0 ? 13 : 14);
-        rect(lx + 1, y + 12, 4, 10);
-    }
-    color(6);
-    pset(x + 3, y + 8, 6); pset(x + 28, y + 11, 6); pset(x + 14, y + 22, 6);
-    for (let mut k: i64 = 0; k < 2; k += 1) {
-        if (g_cw_wd[k] != 0) {
-            color((g_hub_anim / 3) % 2 == 0 ? 12 : 13);
-            rect((g_cw_wx[k] >> 8) - 4, 16 + 113, 8, 7);
-        }
-    }
-}
-
 // ---- the wing's hooks (called only in rooms 11..15; see hub_rooms.ember) ----
 fn hub_c_enter(r: i64) {
     g_hub_midy = 0;         // the masonry wall behind every Undercroft room (the zone's own decor sits on it)
@@ -477,6 +313,7 @@ fn hub_c_enter(r: i64) {
 // ink hurts like a thorn; a Rattlepot that lands in it, or falls down the gap, is gone
 fn hub_c_tick() {
     if (hub_hit_kind(hub_px(), hub_py(), HB_W, HB_H, 12)) { hub_hazard_hit(); }
+    if (g_hub_room == 13 && g_hub_ground && hub_px() >= 128 && g_hub_msg_t == 0 && !pol_seen(POL_HOLE)) { pol_mark(POL_HOLE); hub_msg2(15); }      // standing on the east ledge: the way on is the hole across the pool
     if (g_hub_room == 11) { hub_c_pots(); }
     else if (g_cw_on && g_hub_room == 15) { hub_cw_tick(); }
 }
@@ -519,6 +356,7 @@ fn hub_c_toast(m: i64) {
     if (m == 21) { ui_text_band("HIT ITS BACK", 5, AMBER); }
     else if (m == 22) { ui_text_band("LANTERN DARK", 5, AMBER); }
     else if (m == 23) { ui_text_band("IT CRUMBLES", 5, GLOW); }
+    else if (m == 24) { ui_text_band("LEAVE MARKS", 5, AMBER); }
 }
 
 fn hub_c_note(m: i64) {

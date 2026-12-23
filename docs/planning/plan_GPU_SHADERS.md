@@ -654,7 +654,7 @@ The game part (`land`, `sky`, the sun and lamps) is the next job; this is what t
 | `deep(colour, brightness, d)` | `lit` with a distance, in blocks of view depth, kept to 1/128 block |
 
 `Hit` and `View` are the console's own unless the cart defines its own (as the voxel example does): then the console's functions use the cart's field list (`id x y z far side u v at out`) and refuse another name with a message.
-These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Three new natives for the game: `gpu()` 129, `away(d)` 130, `vox_view()` 131; all three are in `native_is_overridable`
+These names exist only in a cart that has an `@shader` and uses them, as 2.8 says. Three new natives for the game: `gpu()` 130, `away(d)` 131, `vox_view()` 132; all three are in `native_is_overridable`
 (console_headless_test counts 42).
 
 **Sprites hide behind land by distance, and the CPU never reads the GPU's depth.** The cheapest correct way: a shader hands back its depth in the two spare bytes of the colour target it already writes
@@ -1091,6 +1091,8 @@ The standing scenes (the carts `cl_<scene>_v<view>_<light>`, 26 s each, so 16 s 
 | steep hillside, view 56, FULL | 39.1 / 35 / 44 | 58.4 / 59 / 48 |
 | lake (water in view), view 40, FULL | - | 60.1 / 61 / 52 |
 | lake (water in view), view 40, PLAIN | - | 60.1 / 61 / 52 |
+
+The final build (with the shallow water of `feat/cf-game` d024764d) was measured again on five scenes and two tours: the lake 61 in every second but the start of play (52, 53), day, forest and steep hillside at view 40 the same (50, 51, 50 at the start of play, 58 to 61 after), the day tours at view 40 and 56 with a lowest second of 58 and 57 (59.9 to 60.3 on average).
 
 - **What stays under 60 on the handheld.** (1) The first second of a cart: the driver compiles the shader, 2.7 s in one frame, before the first picture. (2) The second after it: 55 to 58 frames while the three copies of the world are sent (24 frames of 512 KB). (3) **The start of play**, in every run of every cart, old build and new: the second at about 10 s has 46 to 52 frames, and the next one or two 53 to 61 on the tours (day view 40: 50, 61, 59) while the old build is already on its way down (46, 39, 38). It was found by native: a tick of 20 ms (the light's first settling), 80 to 90 upload calls and about 470 KB a frame for a couple of frames, and 8 ms of `vox_frame`; a smaller upload budget (128 or 64 KB) did not help. Not removed; about 12 frames of 60 are lost once, 0.2 s.
 

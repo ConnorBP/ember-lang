@@ -191,7 +191,7 @@ async function main() {
   function framebuffer() { const p = M._ec_framebuffer(); return M.HEAPU8.subarray(p, p + 160 * 144); }
   function audio() { const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(); return M.HEAP32.slice(p, p + n * 5); }
   // plan_MUSIC_SLIDE 5.1 / T12: bits 0-2 are the wave (0..4); the sequencer's lead records may carry slide flags (bits 3-21), a cart's tone/beep never do
-  const FLAG_MASK = ~7 & ((1 << 22) - 1);
+  const FLAG_MASK = ~7 & 0x7fffffff;   // bits 22-23 are the filter lane (lane + 1) of a filtered lane, bits 24-30 the fallback sound of a filtered bass
   function waveOk(w, isMusic) { return (w & 7) <= 4 && w >= 0 && (isMusic ? (w & ~(7 | FLAG_MASK)) === 0 : (w & ~7) === 0); }
   function cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); }
   function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
@@ -517,6 +517,7 @@ async function main() {
   // ---- the music sequencer (plan_MUSIC_KIT 2.3): _ec_audio_music, natives 42-47 ----
   {
     check(typeof M._ec_audio_music === 'function', '_ec_audio_music is exported');
+    check(typeof M._ec_audio_filters === 'function', '_ec_audio_filters is exported (the music filter table, 3 rows of 8)');
     M._ec_reset();
     const tune = 'tune a tps 5 lead saw 9\nlead   4...............\nbass   r...............\narp    3...............\ndrums  5...............\nchords 0\n';
     const lit = 'r"""' + tune + '"""';

@@ -47,6 +47,8 @@ function createModel(kit) {
   };
   m.pos = function () { return m.on ? m.last : -1; };
   m.lane = function (lane, vol) { if (m.P && m.P.laneVol) m.P.laneVol(lane, vol); };
+  m.filter = function (lane, cut, res) { if (m.P && m.P.filter) m.P.filter(lane, cut, res); };
+  m.filters = function () { return m.P && m.P.filters ? m.P.filters(m.on) : new Array(24).fill(0); };
   m.tempo = function (tps) { if (m.P && m.P.tempo) m.P.tempo(tps); };
   m.transpose = function (semi, mode) { if (m.P && m.P.transpose) m.P.transpose(semi, mode); };
   m.vary = function (lane, ev, fb, ms) { if (m.P && m.P.setVary) m.P.setVary(lane, ev, fb, ms, m.T ? m.T.name : ''); };

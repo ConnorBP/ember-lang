@@ -257,6 +257,20 @@ async function main() {
     });
     check(lost === 0, 'standing still at a lantern for 900 ticks costs no heart at any of the ' + LR.length + ' lanterns (' + lost + ' do)');
   }
+  // the doors: a Romi who comes through a door (HUB_DOORS: id, room, x, feet) and stands still for 900 ticks loses no heart (door arrivals are not edges: the Wine Cellar's Rattlepot, which never
+  // slept, hit a waiting Romi at +193 ticks). The table is read from the cart source
+  if (MODE === 'still' && (!sharded || SHARD[0] === 0)) {
+    const dm = cart.src_rooms.match(/const HUB_DOORS: i64\[\d+\] = \[([^\]]*)\];/);
+    const DT = dm ? dm[1].replace(/\/\/[^\n]*/g, '').split(',').map((x) => +x.trim()).filter((x) => !isNaN(x)) : [];
+    let lost = 0, n = 0;
+    for (const ab of [3, 15]) for (let k = 0; k + 3 < DT.length; k += 4) {
+      boot(ab); S.tp(DT[k + 1], DT[k + 2], DT[k + 3]);
+      let ds = S.st(0); const hp = ds.hp; let first = -1; n++;
+      for (let t = 0; t < 900; t++) { ds = S.st(0); if (ds.hp < hp && first < 0) first = t; }
+      if (first >= 0) { lost++; console.log('   door ' + DT[k] + ' into ' + NAMES[DT[k + 1]] + ' ab' + ab + ': first heart lost after ' + first + ' ticks standing still'); }
+    }
+    check(n >= 6 && lost === 0, 'standing still after a door arrival for 900 ticks costs no heart at any of the ' + n + ' door arrivals (' + lost + ' do)');
+  }
   console.log('   ' + replays + ' replays, ' + vertLand + ' vertical landings checked, play tick max ' + maxPlay + ' units (' + maxPlayAt + '), flip tick max ' + maxFlip + ' units (' + maxFlipAt + '), ' + lib.stats.ticks + ' cart ticks');
   if (checks === 0) { failures++; console.log('FAIL no check ran'); }
   console.log('romis_castle_edges_test: ' + (failures === 0 ? 'PASS' : 'FAIL (' + failures + ')') + ' (' + checks + ' checks, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
