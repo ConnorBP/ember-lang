@@ -57,7 +57,7 @@ const char kPrelude[] =
 const char kVoxGlsl[] =
     "uniform highp usampler2D u_vox;\n"
     "uniform highp usampler2D u_vlook;\n"
-    "uniform highp usampler2D u_vt, u_vh;\n"
+    "uniform highp usampler2D u_vh;\n"
     "uniform int u_vdx, u_vdy, u_vdz, u_vdt;\n"
     "#define u_vdim ivec4(u_vdx, u_vdy, u_vdz, u_vdt)\n"
     "uniform float u_vcam[24];\n"
@@ -92,11 +92,13 @@ const char kVoxGlsl[] =
     "}\n"
     "int e_vox_main(int id, int side) { int ti = e_vox_tex(id, side); return ti >= 160 ? 6 : e_vlook(160, ti); }\n"
     R"GLSL(// ---- the block world's walk by heights (CPU twin: console_vox_gpu.cpp; keep them equal operation for operation) ----
-// u_vh: the map, one read a turn: r the top, g and b the gap. (u_vt, the tops alone, is declared for the hosts and no longer read: one RGBA read measured faster.) Texel (z, x): column (x, z);
-// texel (gz, 256 + gx): the group of 4 x 4 columns. r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it.
+// u_vh: the map, one read a turn: r the top, g and b the gap. Texel (z, x): column (x, z); texel (gz, 256 + gx): the group of 4 x 4 columns.
+// r: 1 + the highest block; g: the top of the ground under the largest air gap; b: the underside of what hangs over it. (the tops alone, u_vt, are no longer declared: one RGBA read a turn measured
+// faster, and the hosts may stop uploading ec_vox_tops().) The text follows the measured one (v_n4) and is not to be tidied without measuring on the handheld.
 struct VHit { ivec3 c; int side, id; float t, u, v; };   // id: the block | its flags << 8
-VHit e_vh;                                        // the last walk's hit (__vox_hi, __vox_h)
+VHit e_vh;                                        // the last walk's hit for the natives (__vox_hi, __vox_h); the cart's own walk does not write it
 int e_vox_cell(int i) { return int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r); }
+bool e_vox_nearf(float t, vec3 d, int side) { return t < 9.0 * abs(side == 1 ? d.x : (side == 2 ? d.z : d.y)); }   // for a unit direction
 bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inout VHit h) {
   int id = int(texelFetch(u_vox, ivec2(i & 2047, i >> 11), 0).r);
   if (id == 0 || id >= 128) return false;
@@ -105,13 +107,14 @@ bool e_vox_try(int i, ivec3 c, float t, int side, vec3 f, vec3 d, bool wet, inou
   vec3 q = f + d * t - vec3(c);
   h.u = clamp(side == 1 ? q.z : q.x, 0.0, 0.999);
   h.v = clamp((side == 1 || side == 2) ? 0.999 - q.y : q.z, 0.0, 0.999);
-  if ((kind & 4) != 0 && e_vox_near(t, d, side)) {
+  if ((kind & 4) != 0 && e_vox_nearf(t, d, side)) {
     int ti = e_vlook(side == 0 ? 162 : 161, id);
     if (ti < 160 && e_vlook(ti, int(h.v * 8.0) * 8 + int(h.u * 8.0)) == 255) return false;
   }
   h.c = c; h.side = side; h.id = id | (kind << 8); h.t = t;
   return true;
 }
+// the first block of a ray: f and d finite, f.x f.z inside the world's columns, f.y >= 0, reach < 1e5 (the callers test that)
 void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
   h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
   ivec3 c = ivec3(floor(f));
@@ -136,7 +139,7 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
       ivec2 p = clamp(ivec2(floor(f.xz + d.xz * tc)), lo, lo + 3);
       vec2 tx = (vec2(p) + q.xz - f.xz) * inv.xz, dx = abs(inv.xz);
       for (int j = 0; j < 8; j++) {
-        float tn = max(min(tx.x, tx.y), tc);
+        float tn = min(tx.x, tx.y);
         uvec4 m1 = texelFetch(u_vh, p.yx, 0); float hc = float(m1.r);
         float th = (hc - f.y) * inv.y;
         bool in1 = up ? th > tc : th < tn;
@@ -147,17 +150,16 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
           if (s < 0) y = c.y;
           int base = (p.x * u_vdz + p.y) * u_vdy;
           for (int k = 0; k < 64; k++) {
-            if (tt > far || y < 0) break;
+            if (tt > far || y < 0) break;                 // y < 0: a column without a block, or beyond the world, with a ray going down: nothing to read
             if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, wet, h)) return;
             if (up) { y++; tt = (float(y) - f.y) * inv.y; s = 3; if (float(y) >= hc) break; }
-            else { tt = (float(y) - f.y) * inv.y; y--; s = 0; }
+            else { tt = (float(y) - f.y) * inv.y; y--; s = 0; if (y < 0) break; }
             if (tt >= tn) break;
           }
         }
         if (tn >= te || tn > far) break;
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
-        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;    // rounding may say one more column: never look outside the group
       }
     }
     if (te > far) break;
@@ -165,17 +167,20 @@ void e_vox_go(vec3 f, vec3 d, float reach, out VHit h) {
     if (tg.x < tg.y) { g.x += st.x; tg.x += dg.x; side = 1; if (g.x < 0 || g.x >= gn.x) break; } else { g.y += st.y; tg.y += dg.y; side = 2; if (g.y < 0 || g.y >= gn.y) break; }
   }
 }
-// 1.0 when nothing stands in the way of a climbing ray: walk(...).id == 0. The caller has tested the numbers (e_vox_clearr).
+// 1.0 when nothing stands in the way of a climbing ray: walk(...).id == 0. Tests its numbers once; a ray with broken numbers (not below 1e6 in all), one that
+// does not climb or starts under the floor finds nothing to hide it from: 0.0 (no light from below), 1.0 beside the world
 float e_vox_clear(vec3 f, vec3 d, float reach) {
   ivec2 p = ivec2(floor(f.xz));
+  reach = min(reach, 1.0e5);
+  vec3 e_g = abs(f) + abs(d); if (!(e_g.x + e_g.y + e_g.z + abs(reach) < 1.0e6 && d.y > 0.0)) return 0.0;
   if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) return 1.0;
+  int sx = p.x, sz = p.y;
   vec2 q = step(vec2(0.0), d.xz), inv = 1.0 / (max(abs(d.xz), vec2(0.000001)) * (q * 2.0 - 1.0)), dx = abs(inv);
   ivec2 st = ivec2(q) * 2 - 1, g = p >> 2, gn = (ivec2(u_vdx, u_vdz) + 3) >> 2;
   float ivy = 1.0 / max(d.y, 0.000001), far = min(reach, (float(u_vdt) - f.y) * ivy), t = 0.0;
   vec2 tg = (vec2(g << 2) + 4.0 * q - f.xz) * inv;
   int side = -1;
   VHit h; int oy = int(floor(f.y));
-  int sx = p.x, sz = p.y;
   for (int i = 0; i < 48; i++) {
     float te = min(tg.x, tg.y);
     uvec4 m4 = texelFetch(u_vh, ivec2(g.y, 256 + g.x), 0); bool in4 = (float(m4.r) - f.y) * ivy > t;
@@ -192,7 +197,7 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
           int y = side < 0 ? oy : int(floor(f.y + d.y * tc)), base = (p.x * u_vdz + p.y) * u_vdy, s = side; float tt = tc;
           for (int k = 0; k < 64; k++) {
             if (tt > far) break;
-            if (s >= 0 && y >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) { if (((h.id >> 8) & 1) == 0 || (e_vox_kind(e_vox_get(sx, oy, sz)) & 1) == 0) return 0.0; }   // from inside liquid, liquid does not stand in the way (as in the walk): asked only when liquid is hit
+            if (s >= 0 && e_vox_try(base + y, ivec3(p.x, y, p.y), tt, s, f, d, false, h)) { if (((h.id >> 8) & 1) == 0 || (e_vox_kind(e_vox_get(sx, oy, sz)) & 1) == 0) return 0.0; }   // from inside liquid, liquid does not stand in the way (as in the walk): asked only when liquid is hit
             y++; tt = (float(y) - f.y) * ivy; s = 3;
             if (float(y) >= hc || tt >= tn) break;
           }
@@ -200,7 +205,6 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
         if (tn >= te || tn > far) break;
         tc = tn;
         if (tx.x < tx.y) { p.x += st.x; tx.x += dx.x; side = 1; } else { p.y += st.y; tx.y += dx.y; side = 2; }
-        if (uint((p.x ^ lo.x) | (p.y ^ lo.y)) > 3u) break;    // rounding may say one more column: never look outside the group
       }
     }
     if (te > far) break;
@@ -209,19 +213,12 @@ float e_vox_clear(vec3 f, vec3 d, float reach) {
   }
   return 1.0;
 }
-// the natives' side of it: the input tests that keep a stranger's numbers out of the loops (infinity, NaN, huge), then the walk
+// the natives' side of it (the CPU's staged way; the writer's own vox_walk and vox_clear call e_vox_go and e_vox_clear directly)
 int e_vox_walk(float reach) {
   vec3 f = e_vfrom, d = e_vdir;
-  if (!(abs(f.x) < 1.0e6)) f.x = 0.0;
-  if (!(abs(f.y) < 1.0e6)) f.y = 0.0;
-  if (!(abs(f.z) < 1.0e6)) f.z = 0.0;
-  if (!(abs(d.x) < 1.0e6)) d.x = 0.0;
-  if (!(abs(d.y) < 1.0e6)) d.y = 0.0;
-  if (!(abs(d.z) < 1.0e6)) d.z = 0.0;
-  if (!(abs(reach) < 1.0e6)) reach = reach > 0.0 ? 1.0e6 : 0.0;
-  ivec2 p = ivec2(floor(f.xz));
-  VHit h; h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;   // the hit is made in a local and copied once (writing the global in the loops cost 2 ms)
-  if (p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) { e_vh = h; return 0; }   // a ray that starts beside the world's columns or under its floor finds nothing
+  vec3 e_g = abs(f) + abs(d); reach = min(reach, 1.0e5); ivec2 p = ivec2(floor(f.xz));
+  VHit h; h.id = 0; h.c = ivec3(0); h.side = 0; h.t = reach; h.u = 0.0; h.v = 0.0;
+  if (!(e_g.x + e_g.y + e_g.z + abs(reach) < 1.0e6) || p.x < 0 || p.y < 0 || p.x >= u_vdx || p.y >= u_vdz || f.y < 0.0) { e_vh = h; return 0; }   // broken numbers, a start beside the world's columns or under its floor: nothing
   e_vox_go(f, d, reach, h);
   e_vh = h;
   return h.id & 255;
@@ -229,12 +226,7 @@ int e_vox_walk(float reach) {
 vec3 e_cfrom = vec3(0.0), e_cdir = vec3(0.0, 1.0, 0.0);   // what vox_clear stages: apart from e_vfrom and e_vdir, which belong to the last walk's hit
 float e_vox_cfrom(float x, float y, float z) { e_cfrom = vec3(x, y, z); return 0.0; }
 float e_vox_cdir(float x, float y, float z) { e_cdir = vec3(x, y, z); return 0.0; }
-float e_vox_clearr(float reach) {
-  vec3 f = e_cfrom, d = e_cdir;
-  if (!(abs(f.x) < 1.0e6 && abs(f.y) < 1.0e6 && abs(f.z) < 1.0e6 && abs(d.x) < 1.0e6 && d.y > 0.0 && d.y < 1.0e6 && abs(d.z) < 1.0e6)) return 0.0;
-  if (!(abs(reach) < 1.0e6)) reach = reach > 0.0 ? 1.0e6 : 0.0;
-  return e_vox_clear(f, d, reach);
-}
+float e_vox_clearr(float reach) { return e_vox_clear(e_cfrom, e_cdir, reach); }
 int e_vox_hi(int i) { return i == 0 ? e_vh.c.x : (i == 1 ? e_vh.c.y : (i == 2 ? e_vh.c.z : (i == 3 ? e_vh.side : (i == 4 ? (e_vh.id & 255) : (e_vh.id >> 8))))); }
 float e_vox_h(int i) { return i == 3 ? e_vh.t : (i == 5 ? e_vh.u : (i == 6 ? e_vh.v : 0.0)); }
 )GLSL"
@@ -526,6 +518,64 @@ private:
     static bool is_vecty(const Type* t) { return t && (t->struct_name == "vec2" || t->struct_name == "vec3"); }
     static bool is_bl(const Type* t) { return t && t->prim == Prim::Bool; }
 
+    // The library's `vox_walk(from, dir, reach) -> Hit` and `vox_clear(p, d, reach) -> f32` are Ember text made by shader_prep.cpp over the staged natives; the CPU runs
+    // that text. The GPU gets the same functions written straight in GLSL (the cart's Hit built from the walk's local hit, no global in between: that was 2 to
+    // 3 ms on the handheld). Returns false when the function is not the library's, or the cart's Hit has fields the walk does not fill by name and type.
+    bool special_vox(const FuncDecl& fn, const Type& rt, std::string& body) {
+        if (fn.params.size() != 3 || fn.body.stmts.empty()) return false;
+        auto* first = dynamic_cast<ExprStmt*>(fn.body.stmts[0].get());
+        auto* call = first ? dynamic_cast<CallExpr*>(first->expr.get()) : nullptr;
+        if (!call) return false;
+        if (fn.name == "vox_clear" && call->name == "__vox_cfrom") return true;
+        if (fn.name != "vox_walk" || call->name != "__vox_dir" || rt.struct_name.empty()) return false;
+        const StructDecl* sd = nullptr;
+        for (const StructDecl& d : prog_.structs) if (d.name == rt.struct_name) sd = &d;
+        if (!sd) return false;
+        std::string hit, miss;
+        for (const FieldDecl& f : sd->fields) {
+            const Type* ty = f.ty.get();
+            if (!ty) return false;
+            std::string h, m;
+            const bool whole = f.name == "id" || f.name == "x" || f.name == "y" || f.name == "z" || f.name == "side";
+            const bool real = f.name == "far" || f.name == "u" || f.name == "v";
+            const bool vec = f.name == "at" || f.name == "out";
+            if (!whole && !real && !vec) return false;
+            if (vec) {
+                if (ty->struct_name != "vec3") return false;
+                h = f.name == "at" ? "e_from + e_dir * h.t + n * 0.002" : "n";
+                m = f.name == "at" ? "e_from" : "vec3(0.0, 1.0, 0.0)";
+            } else {
+                if (!ty->struct_name.empty() || ty->is_slice || ty->array_len > 0) return false;
+                const bool isf = ty->prim == Prim::F32;
+                const bool isi = ty->is_int() && !is_uns(ty), isu = is_uns(ty);
+                if (real != isf || (whole && !isi && !isu)) return false;
+                const std::string cast = isu ? "uint" : "";
+                std::string he, me;
+                if (f.name == "id") { he = "h.id & 255"; me = "0"; }
+                else if (f.name == "x") { he = "h.c.x"; me = "0"; }
+                else if (f.name == "y") { he = "h.c.y"; me = "0"; }
+                else if (f.name == "z") { he = "h.c.z"; me = "0"; }
+                else if (f.name == "side") { he = "h.side"; me = "0"; }
+                else if (f.name == "far") { he = "h.t"; me = "e_reach"; }
+                else if (f.name == "u") { he = "h.u"; me = "0.0"; }
+                else { he = "h.v"; me = "0.0"; }
+                h = isu ? "uint(" + he + ")" : he;
+                m = isu ? "uint(" + me + ")" : me;
+            }
+            hit += std::string(hit.empty() ? "" : ", ") + h;
+            miss += std::string(miss.empty() ? "" : ", ") + m;
+        }
+        const std::string st = glsl_struct(rt.struct_name, fn.loc);
+        body = "  e_vdir = e_dir;                                     // the paint and the depth of this hit read the direction of the last walk\n"
+               "  vec3 e_g = abs(e_from) + abs(e_dir); float e_rc = min(e_reach, 1.0e5); ivec2 e_p = ivec2(floor(e_from.xz));\n"
+               "  if (!(e_g.x + e_g.y + e_g.z + abs(e_rc) < 1.0e6) || e_p.x < 0 || e_p.y < 0 || e_p.x >= u_vdx || e_p.y >= u_vdz || e_from.y < 0.0) return " + st + "(" + miss + ");\n"
+               "  VHit h; e_vox_go(e_from, e_dir, e_rc, h);\n"
+               "  if (h.id == 0) return " + st + "(" + miss + ");\n"
+               "  vec3 n = vec3(0.0); if (h.side == 0) n.y = 1.0; else if (h.side == 3) n.y = -1.0; else if (h.side == 1) n.x = e_dir.x >= 0.0 ? -1.0 : 1.0; else n.z = e_dir.z >= 0.0 ? -1.0 : 1.0;\n"
+               "  return " + st + "(" + hit + ");\n";
+        return true;
+    }
+
     // ---- functions ----
     std::string emit_fn(const FuncDecl& fn) {
         const std::string nm = "e_" + sanitize(fn.name);
@@ -558,6 +608,25 @@ private:
             scopes_.back().insert(p.name);
         }
         s += ") {\n";
+        std::string special;
+        if (special_vox(fn, rt, special)) {   // the library's walk and clear, written straight in GLSL (see special_vox)
+            add_cost(12000);
+            out_.uses_vox = true;
+            if (fn.name == "vox_clear") s = "";   // the prelude's e_vox_clear(vec3, vec3, float) is the function
+            else s += special + "}\n";
+            FnState st;
+            st.fn = &fn;
+            st.glsl = std::move(s);
+            st.cost = cost_;
+            st.done = true;
+            fns_[fn.slot] = std::move(st);
+            order_.push_back(fn.slot);
+            stack_.pop_back();
+            cur_ = saved_cur;
+            cost_ = saved_cost;
+            scopes_ = std::move(saved_scopes);
+            return nm;
+        }
         const bool is_root = &fn == root_;
         if (is_root) {
             if (fn.params.size() != 2 || !fn.params[0].ty || !fn.params[1].ty || fn.params[0].ty->prim != Prim::F32 ||

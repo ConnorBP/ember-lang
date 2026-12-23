@@ -159,7 +159,7 @@ void ref_walk(float fx, float fy, float fz, float dx, float dy, float dz, float 
     const float hx = fx + dx * far - float(x), hy = fy + dy * far - float(y), hz = fz + dz * far - float(z);
     const float u = std::min(std::max(side == 1 ? hz : hx, 0.0f), 0.999f);
     const float v = std::min(std::max((side == 1 || side == 2) ? 0.999f - hy : hz, 0.0f), 0.999f);
-    if ((kind & vox::kFlagHoles) && vox::near_face(far, dx, dy, dz, side)) {
+    if ((kind & vox::kFlagHoles) && far < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule of the new walk (a unit direction); the old one scaled by |d|^2
       const int ti = ref_tex_of(id, side);
       if (ti < vox::kTextures) {
         const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
@@ -216,6 +216,10 @@ void gen_world(int sx, int sy, int sz, int variant) {
   if (variant & 2) for (int i = 0; i < hills; ++i) {   // arches and floating slabs
     const int x = rnd(std::max(1, sx - 8)), z = rnd(std::max(1, sz - 8)), y = 3 + rnd(std::max(1, sy - 8));
     vox::box(x | (y << 8) | (z << 16), std::min(sx - 1, x + 2 + rnd(6)) | (std::min(sy - 1, y + rnd(2)) << 8) | (std::min(sz - 1, z + 2 + rnd(6)) << 16), 4, -1, &U, &B);
+  }
+  if (variant & 4) for (int i = 0; i < hills; ++i) {   // shafts down to the world's floor: columns without a block
+    const int x = rnd(sx), z = rnd(sz);
+    vox::box(x | (0 << 8) | (z << 16), std::min(sx - 1, x + rnd(3)) | ((sy - 1) << 8) | (std::min(sz - 1, z + rnd(3)) << 16), 0, -1, &U, &B);
   }
   for (int i = 0; i < 6; ++i) vox::set(rnd(sx), 1 + rnd(sy - 1), rnd(sz), 10, &U, &B);   // lamps
   relight_all();
@@ -315,7 +319,7 @@ void island_tests(const std::string& repo) {
 void walk_tests(const std::string& repo) {
   (void)repo;
   struct W { int sx, sy, sz, variant, rays; };
-  const W worlds[] = {{50, 30, 70, 3, 30000}, {100, 37, 33, 1, 30000}, {33, 61, 17, 2, 30000}, {64, 64, 64, 3, 30000}, {16, 16, 16, 1, 20000}, {61, 48, 83, 3, 30000},
+  const W worlds[] = {{50, 30, 70, 7, 30000}, {70, 40, 40, 5, 30000}, {100, 37, 33, 1, 30000}, {33, 61, 17, 2, 30000}, {64, 64, 64, 3, 30000}, {16, 16, 16, 1, 20000}, {61, 48, 83, 3, 30000},
                       {200, 20, 120, 2, 20000}, {256, 64, 256, 3, 30000}, {127, 64, 129, 1, 30000}, {48, 64, 48, 3, 30000}};
   Counts all;
   const int64_t oob0 = vox::walk_oob_reads();
