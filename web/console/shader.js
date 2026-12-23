@@ -2,11 +2,21 @@
    A JavaScript port of console/display/shader_gl.cpp: the core (ec_shade_*) hands over generated GLSL ES 3.00 and a list of `shade`
    calls; this draws each into its own 160x144 RGBA8 target, merges them with the cart's framebuffer (a pixel holding 16 + n is call
    n's) and leaves two textures, colour index and light in the red channel, that EPD.create(...).setOverride gives the display
-   pipeline. Nothing is read back unless asked (Calm, tests). */
+   pipeline. Nothing is read back unless asked (Calm, tests).
+   The block world (plan_GPU_SHADERS 7.3): three copies of the cells beside three copies of the map of heights (u_vh, RGBA8UI 256 x 320) and of its tops (u_vt, R8UI).
+   The fused pass (7.3 D): a frame with one full-screen shade call that neither reads the picture nor may leave a pixel is drawn in place of the
+   display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
+   frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
+   fuse(level) where it would draw P0. Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
+   u_fuse (an older module), with Calm, a second call, a rectangle or a picture under the call, everything runs as before. */
 (function () {
   'use strict';
   const EPS = (window.EPS = window.EPS || {});
   const W = 160, H = 144, MAXCALLS = 8;
+  // Texture units of a shader draw. The merge pass keeps u_fb, u_lp, u_hu, u_dz on 0, 1, 10, 11; a shader has at most 16 samplers, and a sampler
+  // of one type must not share a unit with one of another type (the arrays and the cells are usampler2D). Unit 7 is the scratch for uploads.
+  const U_FB = 0, U_LP = 1, U_LUT = 2, U_VH = 3, U_VT = 4, U_SCRATCH = 7, U_VOX = 8, U_LOOK = 9, U_HU = 10, U_DZ = 11, U_ARR = 12;
+  const VH_W = 256, VH_H = 320;
   const VS = '#version 300 es\nin vec2 a_pos;\nvoid main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n';
   const RESOLVE_FS = [
     '#version 300 es', 'precision highp float;', 'precision highp int;',
@@ -134,7 +144,7 @@
     function uploadArray(id, data, len) {
       let a = arrs[id];
       const rows = Math.ceil(len / ROW);
-      gl.activeTexture(gl.TEXTURE0 + 10);
+      gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       if (!a || a.rows !== rows || a.len !== len) {
         if (a) a.t.forEach(function (t) { gl.deleteTexture(t); });
@@ -171,24 +181,52 @@
     }
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
-    const voxTex = [null, null, null], voxRows = [0, 0, 0];
-    let lookTex = null, lookVer = -1, blankTex = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0;
+    const voxTex = [null, null, null], vhTex = [null, null, null], vtTex = [null, null, null], voxRows = [0, 0, 0];
+    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, blankVt = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0;
+    function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
+      const t = newTex();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, null);
+      return t;
+    }
+    function newVt() {                                      // the tops alone (byte r of the map), R8UI, the same 256 x 320: what the walk reads every turn
+      const t = newTex();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, VH_W, VH_H, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null);
+      return t;
+    }
     function voxFrame(v) {
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.activeTexture(gl.TEXTURE0 + 10);
+      gl.activeTexture(gl.TEXTURE0 + U_SCRATCH);
       for (let i = 0; i < v.ops.length; i++) {
         const o = v.ops[i];
         if (o.copy < 0 || o.copy > 2) continue;
         if (o.kind === 0) {
           if (voxTex[o.copy]) gl.deleteTexture(voxTex[o.copy]);
+          if (vhTex[o.copy]) gl.deleteTexture(vhTex[o.copy]);
+          if (vtTex[o.copy]) gl.deleteTexture(vtTex[o.copy]);
           voxTex[o.copy] = newTex();
           gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, o.rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null);
+          vhTex[o.copy] = newVh(); vtTex[o.copy] = newVt();
           voxRows[o.copy] = o.rows;
-        } else if (v.cells && voxTex[o.copy] && o.row >= 0 && o.row + o.rows <= voxRows[o.copy]) {
-          gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, ROW, o.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.cells.subarray(o.row * ROW, (o.row + o.rows) * ROW));
-          voxCalls++; voxBytes += o.rows * ROW;
+        } else if (o.kind === 1) {
+          if (v.cells && voxTex[o.copy] && o.row >= 0 && o.row + o.rows <= voxRows[o.copy]) {
+            gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, ROW, o.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.cells.subarray(o.row * ROW, (o.row + o.rows) * ROW));
+            voxCalls++; voxBytes += o.rows * ROW;
+          }
+        } else if (o.kind === 2) {                          // rows of the map of heights, 256 texels of 4 bytes a row
+          if (v.heights && vhTex[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= VH_H && v.heights.length >= (o.row + o.rows) * VH_W * 4) {
+            gl.bindTexture(gl.TEXTURE_2D, vhTex[o.copy]);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, VH_W, o.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.heights.subarray(o.row * VH_W * 4, (o.row + o.rows) * VH_W * 4));
+            vhCalls++; vhBytes += o.rows * VH_W * 4;
+          }
+          if (v.tops && vtTex[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= VH_H && v.tops.length >= (o.row + o.rows) * VH_W) {
+            gl.bindTexture(gl.TEXTURE_2D, vtTex[o.copy]);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, o.row, VH_W, o.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.tops.subarray(o.row * VH_W, (o.row + o.rows) * VH_W));
+            vhBytes += o.rows * VH_W;
+          }
         }
       }
       if (v.look && v.lookVer !== lookVer) {
@@ -196,29 +234,46 @@
         else { gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 176, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
         lookVer = v.lookVer;
       }
-      if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks
+      if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
         blankTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(ROW));
+        blankVh = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankVh);
+        const z = new Uint8Array(VH_W * VH_H * 4);
+        for (let i = 0; i < VH_W * VH_H; i++) z[i * 4 + 2] = 255;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, z);
+        blankVt = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankVt);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, VH_W, VH_H, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(VH_W * VH_H));
       }
-      voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display]) ? v.display : -1;
+      voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display] && vtTex[v.display]) ? v.display : -1;
       voxDims = voxDisplay >= 0 ? v.dims : [0, 0, 0, 0];
     }
-    // a copy of the world as the GPU holds it (tests): a synchronous read, rows x 2048 bytes
-    function readVoxCopy(c) {
-      if (c < 0 || c > 2 || !voxTex[c] || voxRows[c] <= 0) return null;
+    // a copy of the world as the GPU holds it (tests): a synchronous read, rows x 2048 bytes; the map of heights, 320 x 1024 bytes
+    function readInt(tex, w, h, comps, out, take) {
       const f = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, voxTex[c], 0);
-      const out = new Uint8Array(ROW * voxRows[c]), px = new Uint32Array(ROW * 16 * 4);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const px = new Uint32Array(w * 16 * 4);
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
-      for (let r = 0; r < voxRows[c]; r += 16) {
-        const n = Math.min(16, voxRows[c] - r);
-        gl.readPixels(0, r, ROW, n, gl.RGBA_INTEGER, gl.UNSIGNED_INT, px);
-        for (let i = 0; i < ROW * n; i++) out[r * ROW + i] = px[i * 4];
+      for (let r = 0; r < h; r += 16) {
+        const n = Math.min(16, h - r);
+        gl.readPixels(0, r, w, n, gl.RGBA_INTEGER, gl.UNSIGNED_INT, px);
+        for (let i = 0; i < w * n; i++) for (let k = 0; k < comps; k++) out[(r * w + i) * comps + k] = px[i * 4 + k];
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.deleteFramebuffer(f);
       return out;
+    }
+    function readVoxCopy(c) {
+      if (c < 0 || c > 2 || !voxTex[c] || voxRows[c] <= 0) return null;
+      return readInt(voxTex[c], ROW, voxRows[c], 1, new Uint8Array(ROW * voxRows[c]));
+    }
+    function readVtCopy(c) {
+      if (c < 0 || c > 2 || !vtTex[c]) return null;
+      return readInt(vtTex[c], VH_W, VH_H, 1, new Uint8Array(VH_W * VH_H));
+    }
+    function readVhCopy(c) {
+      if (c < 0 || c > 2 || !vhTex[c]) return null;
+      return readInt(vhTex[c], VH_W, VH_H, 4, new Uint8Array(VH_W * VH_H * 4));
     }
     function addProgram(hash, glsl, names, kinds, anames) {
       if (byHash[hash] !== undefined) return byHash[hash];
@@ -227,7 +282,10 @@
       const o = { p: p, view: loc(p, 'u_view'), pal0: loc(p, 'u_pal0'), pal1: loc(p, 'u_pal1'), pic: loc(p, 'u_pic'),
                   locs: names.map(function (n) { return loc(p, n); }), kinds: kinds,
                   aloc: (anames || []).map(function (n) { return loc(p, n); }),
-                  vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [] };
+                  vox: loc(p, 'u_vox'), vlook: loc(p, 'u_vlook'), vd: ['u_vdx', 'u_vdy', 'u_vdz', 'u_vdt'].map(function (n) { return loc(p, n); }), vcam: [],
+                  vh: loc(p, 'u_vh'), vt: loc(p, 'u_vt'),
+                  fuse: loc(p, 'u_fuse'), fuseOn: { fb: loc(p, 'u_fb'), lp: loc(p, 'u_lp'), hu: loc(p, 'u_hu'), dz: loc(p, 'u_dz'), lut: loc(p, 'u_lut'),
+                                                    plane: loc(p, 'u_plane'), away: loc(p, 'u_away'), level: loc(p, 'u_level') } };
       if (o.vox) for (let i = 0; i < 24; i++) o.vcam.push(loc(p, 'u_vcam[' + i + ']'));
       progs.push(o);
       byHash[hash] = progs.length - 1;
@@ -246,16 +304,111 @@
       into(dst, 0, 0, W, H);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    // frame = { fb, lp, plane, calls: [{ prog, x0, y0, x1, y1, camX, camY, frame, dl, pal0, pal1, uniforms, snapFb, snapLp, plane }] }
-    function render(frame) {
-      frameNo++;
-      if (frame.vox) voxFrame(frame.vox);
-      awayOn = !!(frame.away && frame.away.hu && frame.away.dz);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    // The three-attachment target of the fused pass: the display's cells texture, then oIdx and oLvl (7.3 D). One per cells texture.
+    const canFuse = (gl.getParameter(gl.MAX_DRAW_BUFFERS) >= 3 && gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) >= 3);
+    let fusedFbo = null;
+    function fuseTarget(cells) {                            // a complete framebuffer for this cells texture, or null
+      if (!canFuse || !cells) return null;
+      if (fusedFbo && fusedFbo.cells === cells) return fusedFbo.ok ? fusedFbo : null;
+      if (fusedFbo) gl.deleteFramebuffer(fusedFbo.f);
+      const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cells, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, oIdx.t, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, oLvl.t, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+      fusedFbo = { cells: cells, f: f, ok: gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return fusedFbo.ok ? fusedFbo : null;
+    }
+    // Everything a shader program reads that is not one of its own uniforms: the block world (the copy the core named, the look table, the map
+    // of heights, the sizes, the camera of the call), the arrays, and, for a program with the fused main, its planes and table. All samplers get
+    // a unit on every call, because a sampler left on unit 0 beside one of another type makes the draw fail. pic: the texture of u_pic (or null).
+    // arrTex: the array textures made by uploadArray for this call. fz: null for a call drawn as before, else { lut, plane, away, level }.
+    function setupCall(pr, c, arrTex, fz) {
+      gl.useProgram(pr.p);
+      gl.uniform4f(pr.view, c.camX, c.camY, c.frame, c.dl);
+      gl.uniform1i(pr.pal0, c.pal0); gl.uniform1i(pr.pal1, c.pal1);
+      if (pr.vox) {   // the block world: the copy the core named, the look table, the map of heights, the sizes, the camera of this call
+        bind(U_VOX, voxDisplay >= 0 ? voxTex[voxDisplay] : blankTex); gl.uniform1i(pr.vox, U_VOX);
+        bind(U_LOOK, lookTex); if (pr.vlook) gl.uniform1i(pr.vlook, U_LOOK);
+        for (let i = 0; i < 4; i++) if (pr.vd[i]) gl.uniform1i(pr.vd[i], voxDims[i]);
+        if (c.vcam) for (let i = 0; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
+      }
+      if (pr.vh) { bind(U_VH, voxDisplay >= 0 ? vhTex[voxDisplay] : blankVh); gl.uniform1i(pr.vh, U_VH); }
+      if (pr.vt) { bind(U_VT, voxDisplay >= 0 ? vtTex[voxDisplay] : blankVt); gl.uniform1i(pr.vt, U_VT); }
+      for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
+      if (pr.fuse) {                                        // the fused main: u_fuse 0 draws as before (its other outputs have no attachment)
+        const u = pr.fuseOn;
+        bind(U_FB, tFb); bind(U_LP, tLp); bind(U_HU, tHu); bind(U_DZ, tDz); bind(U_LUT, fz ? fz.lut : tFb);
+        if (u.fb) gl.uniform1i(u.fb, U_FB);
+        if (u.lp) gl.uniform1i(u.lp, U_LP);
+        if (u.hu) gl.uniform1i(u.hu, U_HU);
+        if (u.dz) gl.uniform1i(u.dz, U_DZ);
+        if (u.lut) gl.uniform1i(u.lut, U_LUT);
+        gl.uniform1i(pr.fuse, fz ? 1 : 0);
+        if (u.plane) gl.uniform1i(u.plane, fz && fz.plane ? 1 : 0);
+        if (u.away) gl.uniform1i(u.away, fz && fz.away ? 1 : 0);
+        if (u.level) gl.uniform1f(u.level, fz ? fz.level : 0);
+      }
+      const m = Math.min(pr.locs.length, c.uniforms.length);
+      for (let i = 0; i < m; i++) {
+        if (!pr.locs[i]) continue;
+        u32[0] = c.uniforms[i] >>> 0;
+        if (pr.kinds[i] === 0) gl.uniform1f(pr.locs[i], f32[0]); else gl.uniform1i(pr.locs[i], i32[0]);
+      }
+    }
+    function uploadArrays(pr, c) {                          // the u8 arrays the call reads, as { t, loc } by position
+      const out = [];
+      if (c.arrays) for (let a = 0; a < c.arrays.length && a < pr.aloc.length; a++) {
+        if (!pr.aloc[a]) continue;
+        out[a] = { t: uploadArray(c.arrays[a].id, c.arrays[a].data, c.arrays[a].len), loc: pr.aloc[a] };
+      }
+      return out;
+    }
+    function uploadPlanes(frame, pl) {
+      bind(U_FB, tFb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.fb);
+      if (pl) { bind(U_LP, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.lp); }
+      if (awayOn) {
+        bind(U_HU, tHu); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.away.hu);
+        bind(U_DZ, tDz); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, frame.away.dz);
+      }
+    }
+    function drawState() {
       [gl.DITHER, gl.BLEND, gl.DEPTH_TEST, gl.SCISSOR_TEST, gl.CULL_FACE].forEach(function (c) { gl.disable(c); });
       gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.clearColor(0, 0, 0, 1);
+    }
+    let lastFused = false;
+    // frame = { fb, lp, plane, calls: [{ prog, x0, y0, x1, y1, camX, camY, frame, dl, pal0, pal1, uniforms, snapFb, snapLp, plane, fusable }], vox, away,
+    //           defer: the display's fuseTargets() or absent }
+    // Returns { idx, lvl } with the merged picture drawn; or, when the frame can be fused (see the top) and frame.defer is given,
+    // { idx, lvl, fuse: function (level) } where nothing is drawn yet and fuse(level) draws the shader, the merge and the display's cells.
+    function render(frame) {
+      frameNo++;
+      lastFused = false;
+      if (frame.vox) voxFrame(frame.vox);
+      awayOn = !!(frame.away && frame.away.hu && frame.away.dz);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       const calls = frame.calls, n = Math.min(calls.length, MAXCALLS);
+      const pl = !!(frame.plane && frame.lp);
+      if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
+        const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
+        if (ft && c.fusable && !c.snapFb && c.x0 === 0 && c.y0 === 0 && c.x1 === W && c.y1 === H && frame.defer.lut) {
+          const arrTex = uploadArrays(pr, c);
+          uploadPlanes(frame, pl);
+          lastFused = true;
+          return { idx: oIdx.t, lvl: oLvl.t, fuse: function (level) {
+            drawState();
+            setupCall(pr, c, arrTex, { lut: frame.defer.lut, plane: pl, away: awayOn, level: level });
+            gl.bindFramebuffer(gl.FRAMEBUFFER, ft.f); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            return true;
+          } };
+        }
+      }
+      drawState();
       for (let j = 0; j < n; j++) {
         const c = calls[j];
         if (c.prog < 0 || c.prog >= progs.length) continue;
@@ -265,27 +418,9 @@
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
           resolve(c.plane && !!c.snapLp, 2, sT);
         }
-        gl.useProgram(pr.p);
-        gl.uniform4f(pr.view, c.camX, c.camY, c.frame, c.dl);
-        gl.uniform1i(pr.pal0, c.pal0); gl.uniform1i(pr.pal1, c.pal1);
+        const arrTex = uploadArrays(pr, c);
+        setupCall(pr, c, arrTex, null);
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }
-        if (pr.vox) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
-          bind(8, voxDisplay >= 0 ? voxTex[voxDisplay] : blankTex); gl.uniform1i(pr.vox, 8);
-          bind(9, lookTex); if (pr.vlook) gl.uniform1i(pr.vlook, 9);
-          for (let i = 0; i < 4; i++) if (pr.vd[i]) gl.uniform1i(pr.vd[i], voxDims[i]);
-          if (c.vcam) for (let i = 0; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
-        }
-        if (c.arrays) for (let a = 0; a < c.arrays.length && a < pr.aloc.length; a++) {
-          if (!pr.aloc[a]) continue;
-          const t = uploadArray(c.arrays[a].id, c.arrays[a].data, c.arrays[a].len);
-          bind(11 + a, t); gl.uniform1i(pr.aloc[a], 11 + a);
-        }
-        const m = Math.min(pr.locs.length, c.uniforms.length);
-        for (let i = 0; i < m; i++) {
-          if (!pr.locs[i]) continue;
-          u32[0] = c.uniforms[i] >>> 0;
-          if (pr.kinds[i] === 0) gl.uniform1f(pr.locs[i], f32[0]); else gl.uniform1i(pr.locs[i], i32[0]);
-        }
         const w = c.x1 - c.x0, h = c.y1 - c.y0;
         if (w <= 0 || h <= 0) continue;
         into(leaves ? pTmp : E[j], c.x0, c.y0, w, h);
@@ -298,13 +433,7 @@
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
       }
-      bind(0, tFb); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.fb);
-      const pl = !!(frame.plane && frame.lp);
-      if (pl) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.lp); }
-      if (awayOn) {
-        bind(10, tHu); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, frame.away.hu);
-        bind(11, tDz); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE, frame.away.dz);
-      }
+      uploadPlanes(frame, pl);
       resolve(pl, 0, oIdx, true);
       resolve(pl, 1, oLvl, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -322,8 +451,9 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { idx: idx, lvl: lvl };
     }
-    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render, readBack: readBack, readVoxCopy: readVoxCopy,
-             voxStat: function () { return { calls: voxCalls, bytes: voxBytes }; }, version: gl.getParameter(gl.VERSION) };
+    return { addProgram: addProgram, clearPrograms: clearPrograms, render: render, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy, readVtCopy: readVtCopy,
+             fused: function () { return lastFused; },
+             voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 
   // The core's side, read through the module's ec_shade_* exports into the objects EPS.create(...).render takes.
@@ -361,7 +491,9 @@
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);
-        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, display: M._ec_vox_info(7),
+        const tp2 = typeof M._ec_vox_tops === 'function' ? M._ec_vox_tops() : 0;      // the tops alone: 320 rows of 256 bytes
+        const hp2 = typeof M._ec_vox_heights === 'function' ? M._ec_vox_heights() : 0;   // the map of heights (7.3 A): 320 rows of 1,024 bytes; an older module has none
+        state.vox = { ops: ops, cells: cp ? M.HEAPU8.subarray(cp, cp + rows * 2048) : null, heights: hp2 ? M.HEAPU8.subarray(hp2, hp2 + 320 * 1024) : null, tops: tp2 ? M.HEAPU8.subarray(tp2, tp2 + 320 * 256) : null, display: M._ec_vox_info(7),
                       look: M.HEAPU8.subarray(lp2, lp2 + 256 * 176), lookVer: M._ec_vox_info(6),
                       dims: [M._ec_vox_info(1), M._ec_vox_info(2), M._ec_vox_info(3), M._ec_vox_info(4)] };
       }
@@ -370,6 +502,7 @@
         arrays: arrays,
         prog: state.prog[k], x0: M._ec_shade_info(i, 1), y0: M._ec_shade_info(i, 2), x1: M._ec_shade_info(i, 3), y1: M._ec_shade_info(i, 4),
         camX: M._ec_shade_info(i, 5), camY: M._ec_shade_info(i, 6), frame: M._ec_shade_info(i, 7), dl: M._ec_shade_info(i, 8),
+        fusable: (M._ec_shader_info(k, 1) & 3) === 0,       // neither reads the picture nor may leave a pixel: the fused pass may draw it
         plane: M._ec_shade_info(i, 9) !== 0, pal0: M._ec_shade_info(i, 11), pal1: M._ec_shade_info(i, 12),
         uniforms: nu ? new Uint32Array(M.HEAPU8.buffer.slice(up, up + 4 * nu)) : new Uint32Array(0),
         snapFb: sf ? M.HEAPU8.slice(sf, sf + W * H) : null, snapLp: sl ? M.HEAPU8.slice(sl, sl + W * H) : null });
