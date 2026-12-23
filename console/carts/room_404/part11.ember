@@ -1,0 +1,448 @@
+fn draw_world_badges() {
+    light(100);
+    // Subtle [A] interaction indicator (crisp, un-dithered AFTER shade!)
+    if (g_scene == 1 && !g_grounding) {
+        let pid: i64 = get_prompt_id();
+        if (pid != 0) {
+            let p_pt: Room404::ScreenPt = project_pt(g_px / 16, g_pz / 16);
+            let bx: i64 = clamp_i64(p_pt.sx - 8, 2, 142);
+            let by: i64 = max_i64(16, p_pt.sy - 32);
+            color(C_INK);
+            rect(bx, by, 17, 9);
+            color(C_AMBER);
+            rectb(bx, by, 17, 9);
+            color(C_PAPER);
+            cursor(bx + 2, by + 2);
+            text("[A]");
+        } else if (g_room == 0 && !g_onboard_moved_x && (g_calm || ((g_ticks / 18) & 1) == 0)) {
+            // Gentle pulsing [A] signifier above Moth Jar in 401!
+            color(C_INK);
+            rect(28, 36, 17, 9);
+            color(C_AMBER);
+            rectb(28, 36, 17, 9);
+            color(C_MOTH);
+            cursor(30, 38);
+            text("[A]");
+        }
+    }
+
+    // 3-beat breathing micro-label during B grounding
+    if (g_grounding) {
+        let p_pt: Room404::ScreenPt = project_pt(g_px / 16, g_pz / 16);
+        let bp: i64 = g_ground_t % 90;
+        let bx: i64 = clamp_i64(p_pt.sx - 14, 4, 128);
+        let by: i64 = max_i64(16, p_pt.sy - 34);
+        color(C_INK);
+        rect(bx, by, 28, 9);
+        color(C_AMBER);
+        rectb(bx, by, 28, 9);
+        color(C_MOTH);
+        cursor(bx + 3, by + 2);
+        if (bp < 30) { text("IN.."); }
+        else if (bp < 60) { text("HOLD"); }
+        else { text("OUT."); }
+    }
+
+    // Retiring [HOLD B] badge (appears ONLY when Load >= 35 or Shutdown, retires forever once grounded!)
+    if (g_scene == 1 && !g_grounding && !g_ground_hint_retired && (g_load >= 35 || g_shutdown)) {
+        let blink_on: bool = g_calm || ((g_ticks / 20) & 1) == 0;
+        color(C_INK);
+        rect(4, 129, 48, 11);
+        color(blink_on ? C_AMBER : C_STEEL);
+        rectb(4, 129, 48, 11);
+        color(C_PAPER);
+        cursor(7, 131);
+        text("[HOLD B]");
+    }
+
+    // Delayed Masking Debt whisper strip (non-blocking!)
+    if (g_scene == 1 && g_room == 1 && g_debt_whisper_t > 0) {
+        color(C_INK);
+        rect(20, 129, 120, 11);
+        color(C_SCARF);
+        rectb(20, 129, 120, 11);
+        color(C_PAPER);
+        cursor(25, 131);
+        match (g_debt_whisper_id) {
+            0 => { text("did I smile too late?"); },
+            1 => { text("sounded too flat?"); },
+            _ => { text("should've stayed?"); }
+        }
+    }
+    light(-1);
+}
+
+// ----------------------------------------------------------------------------
+// Crisp Un-dithered UI (ALWAYS drawn AFTER shade() under light(100)!)
+// ----------------------------------------------------------------------------
+fn draw_hud() {
+    light(100);
+    color(C_INK);
+    rect(0, 0, SCREEN_W, HUD_H);
+    color(C_STEEL);
+    line(0, HUD_H - 1, SCREEN_W - 1, HUD_H - 1);
+
+    // Room badge
+    color(g_room == 5 ? C_AMBER : C_SCARF);
+    rect(2, 2, 22, 9);
+    color(C_INK);
+    cursor(4, 3);
+    match (g_room) {
+        0 => { text("401"); },
+        1 => { text("4F "); },
+        2 => { text("402"); },
+        3 => { text("403"); },
+        4 => { text("405"); },
+        _ => { text("404"); }
+    }
+
+    // Energy / Spoons (6 crisp pips)
+    cursor(28, 4);
+    color(C_FOG);
+    text("E");
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        let filled: bool = i < g_spoons;
+        color(filled ? (g_shutdown ? C_DRIFT : C_AMBER) : C_DUSK);
+        rect(36 + i * 5, 4, 4, 6);
+    }
+
+    // Sensory Load micro bar
+    cursor(70, 4);
+    color(C_FOG);
+    text("L");
+    color(C_DUSK);
+    rect(78, 5, 22, 4);
+    color(g_load > 70 ? C_SCARF : C_MIST);
+    rect(78, 5, (g_load * 22) / 100, 4);
+
+    // Mask Strain micro bar
+    cursor(104, 4);
+    color(C_FOG);
+    text("M");
+    color(C_DUSK);
+    rect(112, 5, 20, 4);
+    color(g_strain > 60 ? C_EMBER : C_DRIFT);
+    rect(112, 5, (g_strain * 20) / 100, 4);
+
+    // Clues count + retiring [SEL] blink hint in HALL_4F!
+    let sel_blink: bool = (g_room == 1 && !g_sel_hint_seen && (g_calm || ((g_ticks / 18) & 1) == 0));
+    if (sel_blink) {
+        color(C_AMBER);
+        rect(132, 2, 26, 10);
+        color(C_INK);
+        cursor(135, 4);
+        text("SEL");
+    } else {
+        color(g_clues.len >= 3 ? C_MOTH : C_PAPER);
+        cursor(136, 4);
+        num(g_clues.len);
+        text("/3");
+    }
+}
+
+fn draw_panel(x: i64, y: i64, w: i64, h: i64, border: i64) {
+    color(C_INK);
+    rect(x, y, w, h);
+    color(C_NIGHT);
+    rect(x + 1, y + 1, w - 2, h - 2);
+    color(border);
+    rectb(x, y, w, h);
+    // Tiny crisp decorative hand-inked corner notches (keeps interior 100% solid & sharp!)
+    pset(x, y, C_INK);
+    pset(x + w - 1, y, C_INK);
+    pset(x, y + h - 1, C_INK);
+    pset(x + w - 1, y + h - 1, C_INK);
+    pset(x + 2, y + 2, border);
+    pset(x + w - 3, y + 2, border);
+    pset(x + 2, y + h - 3, border);
+    pset(x + w - 3, y + h - 3, border);
+}
+
+fn get_dialog_portrait() -> i64 {
+    match (g_dlg_speaker) {
+        2 => { return g_halv_revealed ? SPR_PORT_HALV_WARM : SPR_PORT_HALV_BLANK; },
+        3 => { return g_party_softened ? SPR_PORT_HOST_SOFT : SPR_PORT_HOST_BLANK; },
+        4 => { return (g_room == 5 && g_clues.len >= 3 && g_halv_revealed) ? SPR_PORT_EGO_OPEN : SPR_PORT_EGO_VEIL; },
+        5 => { return SPR_PORT_NOTE_ICON; },
+        6 => { return g_guest_befriended ? SPR_PORT_GUEST_WARM : SPR_PORT_GUEST_SHY; },
+        _ => {
+            if (g_grounding) { return SPR_PORT_NORA_GROUND; }
+            if (g_shutdown || g_strain > 65) { return SPR_PORT_NORA_TIRED; }
+            return SPR_PORT_NORA_CALM;
+        }
+    }
+    return SPR_PORT_NORA_CALM;
+}
+
+fn draw_dialog_box() {
+    light(100);
+    let accent: i64 = (g_dlg_speaker == 4) ? C_DRIFT : ((g_dlg_speaker == 2 || g_dlg_speaker == 6) ? C_AMBER : (g_dlg_speaker == 5 ? C_MOTH : C_PAPER));
+
+    // Main dialog box (preserves full crisp ~23 chars/line x 3 lines!)
+    draw_panel(4, 102, 152, 38, accent);
+
+    // Framed 24x24 portrait perched cleanly above-left (x=6..33, y=72..99)
+    draw_panel(6, 72, 28, 28, accent);
+    spr(get_dialog_portrait(), 8, 74, 0);
+
+    // Speaker tag pill right beside portrait
+    color(C_INK);
+    rect(36, 92, 66, 10);
+    color(accent == C_PAPER ? C_SCARF : accent);
+    rectb(36, 92, 66, 10);
+    color(C_PAPER);
+    cursor(40, 94);
+    match (g_dlg_speaker) {
+        0 => { text("NORA"); },
+        1 => { text("NORA"); },
+        2 => { text(g_halv_revealed ? "HALVORSEN" : "NEIGHBOR"); },
+        3 => { text("HOST"); },
+        4 => { text("ALTER EGO"); },
+        5 => { text("NOTE"); },
+        _ => { text(g_guest_befriended ? "CONFIDANT" : "GUEST"); }
+    }
+
+    // Crisp multi-beat static-literal dialog text (every line <= 23 chars!)
+    color(C_PAPER);
+    cursor(10, 108);
+    let p: i64 = g_dlg_page;
+    match (g_dlg_id) {
+        1 => {
+            if (p == 0) { text("Two moths. Warm glass.\nMy breath catches up."); }
+            else { text("Energy full. Load eases.\nThe jar hums softly."); }
+        },
+        2 => {
+            if (p == 0) { text("Night 4. Every face\nblurs flat and grey."); }
+            else { text("D-pad: Walk X/Z depth.\nSEL: Notebook. B: Calm."); }
+        },
+        4 => {
+            if (p == 0) { text("Oh, hello. Quite a storm\nwe're having, isn't it?"); }
+            else { text("Her face sits smooth,\nlike polite wet plaster."); }
+        },
+        5 => {
+            if (p == 0) { text("...Oh. You asked plain.\nNo small talk tonight."); }
+            else if (p == 1) { text("I hate loud guesses.\nHere. Keep this card."); }
+            else { text("CLUE: Literal Note.\n+Skill: Show Note!"); }
+        },
+        6 => {
+            if (g_pipe_seen) {
+                if (p == 0) { text("You heard the pipe too?\nTap, pause, tap, tap."); }
+                else { text("Door 404 isn't locked.\nGo gently up the arch."); }
+            } else if (g_clock_seen) {
+                if (p == 0) { text("9:14? That's when the\nbreaker sighed off."); }
+                else { text("Check 405's copper pipe.\nListen for 4-0-4."); }
+            } else {
+                if (p == 0) { text("Warm scarf suits you.\nTry the radio dial."); }
+                else { text("104.0 carries the knock\nstraight from room 405."); }
+            }
+        },
+        7 => {
+            if (p == 0) { text("Lovely night! You simply\nmust stay and chat!"); }
+            else { text("The overhead glare hums\nright behind your eyes."); }
+        },
+        8 => { text("Wonderful! Stay a while.\n(Mask bill sent to 4F.)"); },
+        9 => {
+            if (p == 0) { text("CLUE: Frozen Clock.\nHands locked at 9:14."); }
+            else { text("The guests keep looping\nas if time moved on."); }
+        },
+        10 => { text("Door 404 hums warm.\nIts plate sits inverted."); },
+        11 => { text("A quiet bench. Drop your\nshoulders and exhale."); },
+        12 => { text("Did I smile too late?\nMasking debt hits late."); },
+        13 => { text("Ah... yes. Nice weather.\n(Her face stays blank.)"); },
+        14 => { text("Take your time. No rush\nto fill the quiet here."); },
+        15 => { text("Three dryers spin slow.\nWarm cedar hums steady."); },
+        16 => {
+            if (p == 0) { text("CLUE: Pipe Rhythm 4-0-4.\nTAP.. pause.. TAP.. TAP."); }
+            else { text("Something answers back.\nDoor 404 latch lifts!"); }
+        },
+        17 => { text("Oh! Rather blunt, no?\nWe keep it light here."); },
+        18 => { text("Fair enough. Step back\nfor a quieter breath."); },
+        19 => {
+            if (p == 0) { text("Oh... I hadn't noticed\nhow loud it got here."); }
+            else { text("His tight grin softens.\nThe glare dims a little."); }
+        },
+        20 => {
+            if (g_clues.len >= 3 && g_halv_revealed) {
+                if (p == 0) { text("Every clue held steady.\nMaybe it wasn't locked."); }
+                else { text("What boundary do we\nname tonight, Nora?"); }
+            } else if (g_halv_revealed) {
+                if (p == 0) { text("She heard you plainly.\nThat counts for a lot."); }
+                else { text("Stay unmasked or keep\nthe quiet guard up?"); }
+            } else {
+                if (p == 0) { text("We kept the script on.\nToo tired to risk more?"); }
+                else { text("You survived intact.\nWhat happens now?"); }
+            }
+        },
+        22 => {
+            if (p == 0) { text("A mended teacup sits\nbeside the warm kettle."); }
+            else { text("Two quiet cracks filled\nwith pale brass glue."); }
+        },
+        23 => {
+            if (p == 0) { text("Oh—hey. Stepping out of\nthe bright table too?"); }
+            else { text("They tuck their cuffs,\nwatching the side exits."); }
+        },
+        24 => {
+            if (p == 0) { text("Too bright over there,\nhuh? Glad you stopped."); }
+            else { text("Check the coat pocket\nbeside me if you like."); }
+        },
+        25 => { text("Yeah... nice weather.\n(Both of us tire fast.)"); },
+        26 => { text("Cool glass feels safe.\nRest now, or keep on?"); },
+        27 => {
+            if (get_hall_stage() >= 2) {
+                if (p == 0) { text("One soft ring. Static.\nThen a familiar hush:"); }
+                else { text("Check the pipe in 405.\nIt's waiting for 4-0-4."); }
+            } else {
+                if (p == 0) { text("Just faint rain hiss\nacross an open line."); }
+                else { text("Maybe it'll connect\nonce more rooms wake."); }
+            }
+        },
+        28 => {
+            let st: i64 = get_hall_stage();
+            if (st == 0) {
+                if (p == 0) { text("FLOOR 4 NOTICE:\nLaundry open past 9 PM."); }
+                else { text("Report humming lamps\nto the ground office."); }
+            } else if (st == 1) {
+                if (p == 0) { text("A torn corner pinned:\nCHECK 9:14."); }
+                else { text("Ink still looks damp."); }
+            } else if (st == 2) {
+                if (p == 0) { text("A smudged index card:\n404 IS NOT LOCKED."); }
+                else { text("Stop knocking polite."); }
+            } else {
+                if (p == 0) { text("A paper moth rests on\nthe cork beside 404."); }
+                else { text("Tap. Pause. Tap. Tap."); }
+            }
+        },
+        29 => { text("STAMP: Coat Moth Pin.\nFor exit counters."); },
+        30 => {
+            if (p == 0) { text("Breaker 4F tripped clean\nat 9:14 sharp."); }
+            else { text("Half-power standby keeps\nthe lamps murmuring."); }
+        },
+        31 => {
+            if (p == 0) { text("Inside Lost & Found:\na pressed moth bookmark."); }
+            else { text("STAMP: Moth Bookmark.\nFolded around '404'."); }
+        },
+        32 => { text("Soft knit throw waiting.\nSafe corner to breathe."); },
+        33 => { text("Rain slides down glass.\nYour scarf glows warm."); },
+        34 => { text("Coats smelling of rain.\nThe guest looks shy."); },
+        35 => { text("Coasters printed alike:\nWEATHER / WEEKEND."); },
+        36 => {
+            if (g_halv_revealed) { text("402 ECHO: She lowered\nher voice and looked."); }
+            else { text("402 ECHO: Two voices\nbehind thick glass."); }
+        },
+        37 => {
+            if (g_guest_befriended) { text("403 ECHO: Quiet smiles\nby the dark coat rack."); }
+            else if (g_party_softened) { text("403 ECHO: Glare dimmed\nthe moment I showed it."); }
+            else { text("403 ECHO: Polite grins\nbank a heavy bill."); }
+        },
+        38 => {
+            if (g_pipe_seen) { text("405 ECHO: Tap. Pause.\nTap. Tap. It answered."); }
+            else { text("405 ECHO: Dryers rumble\nagainst silent pipes."); }
+        },
+        _ => { text("..."); }
+    }
+
+    // Page count + crisp advance cue
+    color(C_FOG);
+    if (g_dlg_pages > 1) {
+        cursor(10, 130);
+        num(g_dlg_page + 1);
+        text("/");
+        num(g_dlg_pages);
+    }
+    if ((g_ticks & 16) == 0 || g_calm) {
+        color(C_AMBER);
+        cursor(142, 130);
+        text("A>");
+    }
+}
+
+fn draw_choice_box() {
+    light(100);
+    let h: i64 = (g_choice_count >= 4) ? 58 : 48;
+    let y0: i64 = 140 - h;
+    draw_panel(8, y0, 144, h, g_choice_ctx == 2 ? C_AMBER : C_PAPER);
+    color(C_FOG);
+    cursor(14, y0 + 5);
+    match (g_choice_ctx) {
+        0 => { text("402: HOW TO REPLY?"); },
+        1 => { text("403: BRIGHT CHATTER"); },
+        2 => { text("404: FINAL BOUNDARY"); },
+        3 => { text("MOTH JAR: REST NOW?"); },
+        4 => { text("COAT-RACK GUEST"); },
+        _ => { text("401: ARMCHAIR REST?"); }
+    }
+
+    for (let mut i: i64 = 0; i < g_choice_count; i += 1) {
+        let ry: i64 = y0 + 16 + i * 9;
+        let sel: bool = i == g_choice_sel;
+        if (sel) {
+            color(C_AMBER);
+            rect(12, ry - 1, 136, 9);
+            color(C_INK);
+        } else {
+            color(C_PAPER);
+        }
+        cursor(16, ry);
+        if (g_choice_ctx == 0) {
+            if (g_shutdown) {
+                if (i == 0) { text("Silence (rest)"); }
+                else { text("Step back"); }
+            } else {
+                match (i) {
+                    0 => { text("Small Talk"); },
+                    1 => { text("Direct Ask"); },
+                    2 => { text("Silence"); },
+                    _ => { text("Show Note"); }
+                }
+            }
+        } else if (g_choice_ctx == 1) {
+            if (g_shutdown) {
+                if (i == 0) { text("Silence"); }
+                else { text("Step back"); }
+            } else {
+                match (i) {
+                    0 => { text("Polite Smile (debt)"); },
+                    1 => { text("Direct Ask"); },
+                    2 => { text("Step Back"); },
+                    _ => { text("Show Note"); }
+                }
+            }
+        } else if (g_choice_ctx == 3 || g_choice_ctx == 5) {
+            if (i == 0) { text("Rest behind glass"); }
+            else { text("Keep exploring"); }
+        } else if (g_choice_ctx == 4) {
+            match (i) {
+                0 => { text("Small Talk"); },
+                1 => { text("Silence (warm)"); },
+                2 => { text("Step Back"); },
+                _ => { text("Show Note"); }
+            }
+        } else {
+            if (g_clues.len >= 3 && g_halv_revealed) {
+                match (i) {
+                    0 => { text("Hear & Boundary"); },
+                    1 => { text("Open Door"); },
+                    2 => { text("Walk Out"); },
+                    _ => { text("Rest Here"); }
+                }
+            } else if (g_halv_revealed) {
+                match (i) {
+                    0 => { text("Open Door"); },
+                    1 => { text("Walk Out"); },
+                    _ => { text("Rest Here"); }
+                }
+            } else if (g_shutdown) {
+                match (i) {
+                    0 => { text("Rest Here"); },
+                    _ => { text("Walk Out"); }
+                }
+            } else {
+                match (i) {
+                    0 => { text("Walk Out"); },
+                    _ => { text("Rest Here"); }
+                }
+            }
+        }
+    }
+}
+

@@ -1,0 +1,466 @@
+fn draw_notebook() {
+    light(100);
+    draw_panel(10, 18, 140, 114, C_PAPER);
+    // Tabs
+    color(g_nb_tab == 0 ? C_AMBER : C_DUSK);
+    rect(16, 22, 60, 12);
+    color(g_nb_tab == 0 ? C_INK : C_FOG);
+    cursor(26, 25);
+    text("SKILLS");
+
+    color(g_nb_tab == 1 ? C_AMBER : C_DUSK);
+    rect(82, 22, 60, 12);
+    color(g_nb_tab == 1 ? C_INK : C_FOG);
+    cursor(95, 25);
+    text("CLUES");
+
+    color(C_STEEL);
+    line(14, 36, 146, 36);
+
+    if (g_nb_tab == 0) {
+        for (let mut i: i64 = 0; i < g_skills.len; i += 1) {
+            let sid: i64 = g_skills[i] as i64;
+            let ry: i64 = 41 + i * 11;
+            let sel: bool = i == g_nb_sel;
+            if (sel) {
+                color(C_AMBER);
+                rect(16, ry - 1, 128, 10);
+                color(C_INK);
+            } else {
+                color(C_PAPER);
+            }
+            cursor(20, ry + 1);
+            match (sid) {
+                0 => { text("Small Talk"); },
+                1 => { text("Polite Smile"); },
+                2 => { text("Direct Ask"); },
+                3 => { text("Step Back"); },
+                4 => { text("Silence"); },
+                _ => { text("Show Note"); }
+            }
+            if (sid == g_active_skill && !sel) {
+                color(C_AMBER);
+                cursor(128, ry + 1);
+                text("*");
+            }
+        }
+    } else {
+        if (g_clues.len == 0) {
+            color(C_FOG);
+            cursor(22, 54);
+            text("No clues logged yet.");
+            cursor(22, 66);
+            text("Check 402, 403, 405.");
+        } else {
+            for (let mut i: i64 = 0; i < g_clues.len; i += 1) {
+                let cid: i64 = g_clues[i] as i64;
+                let ry: i64 = 42 + i * 18;
+                color(C_NIGHT);
+                rect(16, ry - 1, 128, 15);
+                color(i == g_nb_sel ? C_MOTH : C_STEEL);
+                rectb(16, ry - 1, 128, 15);
+                color(C_AMBER);
+                cursor(20, ry + 2);
+                match (cid) {
+                    0 => { text("LITERAL NOTE (402)"); },
+                    1 => { text("FROZEN CLOCK (9:14)"); },
+                    _ => { text("PIPE RHYTHM (4-0-4)"); }
+                }
+            }
+        }
+    }
+
+    // Stamps row footer
+    color(C_STEEL);
+    line(14, 108, 146, 108);
+    color(C_FOG);
+    cursor(18, 113);
+    text("STAMPS ");
+    num(count_stamps());
+    text("/2");
+    if ((g_stamps & 1) != 0) { spr(SPR_STAMP_MOTH, 82, 111, 0); }
+    else { color(C_DUSK); rectb(82, 111, 10, 10); }
+    if ((g_stamps & 2) != 0) { spr(SPR_STAMP_BOOK, 96, 111, 0); }
+    else { color(C_DUSK); rectb(96, 111, 10, 10); }
+
+    color(C_FOG);
+    cursor(18, 123);
+    text("L/R TAB  B/SEL CLOSE");
+}
+
+fn draw_pause_menu() {
+    light(100);
+    draw_panel(20, 20, 120, 104, C_PAPER);
+    color(C_AMBER);
+    cursor(80 - textw("PAUSED") / 2, 26);
+    text("PAUSED");
+    color(C_STEEL);
+    line(26, 36, 134, 36);
+
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        let ry: i64 = 42 + i * 13;
+        let sel: bool = i == g_pause_sel;
+        if (sel) {
+            color(C_AMBER);
+            rect(26, ry - 2, 108, 11);
+            color(C_INK);
+        } else {
+            color(C_PAPER);
+        }
+        cursor(32, ry);
+        match (i) {
+            0 => { text("RESUME"); },
+            1 => { text(g_calm ? "CALM MODE: ON" : "CALM MODE: OFF"); },
+            2 => { text(g_muted ? "AUDIO: MUTED" : "AUDIO: ON"); },
+            3 => { text("RESTART"); },
+            _ => { text("TITLE"); }
+        }
+    }
+    color(C_FOG);
+    cursor(28, 112);
+    text("HOLD B: 3-BEAT BREATH");
+}
+
+fn draw_pipe_rhythm() {
+    light(100);
+    draw_panel(12, 26, 136, 94, C_AMBER);
+    color(C_MOTH);
+    cursor(80 - textw("4-0-4 PIPE TAP") / 2, 33);
+    text("4-0-4 PIPE TAP");
+    color(C_FOG);
+    cursor(20, 44);
+    text("TAP.. PAUSE.. TAP.. TAP");
+
+    // 3 beat slots visually synced to ph == 0, 40, 62!
+    let ph: i64 = g_ticks % 120;
+    let pulse: bool = (ph < 10) || (ph >= 40 && ph < 50) || (ph >= 62 && ph < 72);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let cx: i64 = (i == 0) ? 40 : ((i == 1) ? 88 : 114);
+        let done: bool = i < g_pipe_stage;
+        let active: bool = i == g_pipe_stage;
+        color(done ? C_MOTH : (active ? C_AMBER : C_STEEL));
+        circ(cx, 68, done ? 7 : 5);
+        if (active && pulse) {
+            color(C_MOTH);
+            circb(cx, 68, 11);
+        }
+        color(C_INK);
+        cursor(cx - 2, 65);
+        num(i + 1);
+    }
+
+    // Live rolling timeline bar (0..120 -> x=24..136)
+    color(C_DUSK);
+    rect(24, 86, 112, 6);
+    color(C_RUST);
+    rect(24, 86, 9, 6);
+    rect(24 + (40 * 112) / 120 - 2, 86, 9, 6);
+    rect(24 + (62 * 112) / 120 - 2, 86, 9, 6);
+    let px_bar: i64 = 24 + (ph * 112) / 120;
+    color(C_PAPER);
+    rect(px_bar - 1, 83, 2, 12);
+
+    color(g_pipe_fb == 1 ? C_MOTH : (g_pipe_fb == 2 ? C_SCARF : C_FOG));
+    let msg_x: i64 = 26;
+    cursor(msg_x, 99);
+    if (g_pipe_fb_t > 0 && g_pipe_fb == 1) {
+        text("RESONANT! KEEP GOING");
+    } else if (g_pipe_fb_t > 0 && g_pipe_fb == 2) {
+        text("WAIT FOR AMBER RING");
+    } else {
+        text(g_calm ? "CALM WINDOW: WIDE" : "PRESS [A] ON THE RING");
+    }
+    color(C_FOG);
+    cursor(44, 110);
+    text("[B] STEP BACK");
+}
+
+fn draw_radio_dial() {
+    light(100);
+    draw_panel(10, 28, 140, 92, C_AMBER);
+    color(C_MOTH);
+    cursor(80 - textw("SHORTWAVE RADIO") / 2, 35);
+    text("SHORTWAVE RADIO");
+
+    // Analog dial scale + copper needle
+    color(C_INK);
+    rect(20, 48, 120, 16);
+    color(C_STEEL);
+    rectb(20, 48, 120, 16);
+    for (let mut tx: i64 = 28; tx <= 132; tx += 8) {
+        line(tx, 58, tx, 62);
+    }
+    let nx: i64 = (g_radio_station == 0) ? 34 : ((g_radio_station == 1) ? 74 : 118);
+    color(C_SCARF);
+    rect(nx - 1, 49, 3, 14);
+
+    color(C_AMBER);
+    cursor(24, 68);
+    match (g_radio_station) {
+        0 => { text("88.4 FM  STORM STATIC"); },
+        1 => { text("91.4 FM  TIME SIGNAL"); },
+        _ => { text("104.0 FM  HOLLOW PIPE"); }
+    }
+    color(C_PAPER);
+    cursor(20, 82);
+    match (g_radio_station) {
+        0 => { text("Soft autumn rain hiss.\nDistant foghorn hums."); },
+        1 => { text("A muted repeating pip.\nClocks froze at 9:14."); },
+        _ => { text("Tap.. pause.. tap.. tap\nEchoing up from 405."); }
+    }
+    color(C_FOG);
+    cursor(20, 108);
+    text("L/R TUNE   A/B CLOSE");
+}
+
+fn draw_title_screen() {
+    cls(C_INK);
+    // Moody crosshatched corridor backdrop w/ canted 404 door & sagging wires
+    draw_room_walls(C_NIGHT, C_INK, C_SLATE);
+    draw_floor_plane(C_DUSK, C_NIGHT, C_SLATE);
+    draw_cord_curve(16, 26, 80, 31, 4, C_STEEL);
+    draw_cord_curve(80, 31, 144, 26, 4, C_STEEL);
+    draw_door(80, 404, true, false);
+    // Stacked atmospheric clutter in right corner
+    draw_book_stack(126, 77, 4, 2);
+    draw_ink_box(116, 67, 11, 11, C_DUSK, C_STEEL, C_INK);
+    // Warm glowing moth jar on curved shelf (organic circular stippled aura!)
+    light(100);
+    draw_stipple_disc(36, 70, 20, C_OXBLOOD);
+    color(C_OXBLOOD);
+    circ(36, 70, 15);
+    color(C_RUST);
+    circ(36, 70, 10);
+    color(C_EMBER);
+    circb(36, 70, 8);
+    spr(SPR_JAR, 30, 62, 0);
+    for (m in g_moths) {
+        let mspr: i64 = ((m.phase / 4) & 1) == 0 ? SPR_MOTH_A : SPR_MOTH_B;
+        spr(mspr, m.x / 16 - 3, m.y / 16 + 10, 0);
+    }
+    // Protagonist silhouette with vivid copper scarf
+    spr(SPR_HERO_IDLE, 108, 76, 1);
+    light(-1);
+
+    // Mood shader behind crisp title card
+    shade(room_mood);
+
+    light(100);
+    draw_panel(16, 4, 128, 22, C_SCARF);
+    color(C_PAPER);
+    textscale(2);
+    let tw_t: i64 = textw("ROOM 404");
+    cursor(80 - tw_t / 2, 9);
+    text("ROOM 404");
+    textscale(1);
+
+    // Menu options (centered, with built-in Calm Mode toggle!)
+    color(g_title_sel == 0 ? C_AMBER : C_INK);
+    rect(24, 94, 112, 13);
+    color(g_title_sel == 0 ? C_INK : C_PAPER);
+    cursor(80 - textw("ENTER FLOOR 4") / 2, 97);
+    text("ENTER FLOOR 4");
+
+    color(g_title_sel == 1 ? C_AMBER : C_INK);
+    rect(24, 110, 112, 13);
+    color(g_title_sel == 1 ? C_INK : C_MIST);
+    if (g_calm) {
+        cursor(80 - textw("CALM MODE: ON") / 2, 113);
+        text("CALM MODE: ON");
+    } else {
+        cursor(80 - textw("CALM MODE: OFF") / 2, 113);
+        text("CALM MODE: OFF");
+    }
+
+    color(C_FOG);
+    cursor(14, 131);
+    text("END ");
+    num(count_endings());
+    text("/4  STMP ");
+    num(count_stamps());
+    text("/2  SEL:C");
+}
+
+fn draw_ending_screen() {
+    cls(C_INK);
+    if (g_ending == 3) {
+        draw_room_walls(C_OXBLOOD, C_NIGHT, C_AMBER);
+        draw_floor_plane(C_RUST, C_OXBLOOD, C_AMBER);
+        light(100);
+        draw_stipple_disc(80, 44, 30, C_RUST);
+        color(C_AMBER);
+        circb(80, 44, 24);
+        circb(80, 44, 20);
+        color(C_MOTH);
+        circ(80, 44, 13);
+        for (m in g_moths) {
+            let mspr: i64 = ((m.phase / 4) & 1) == 0 ? SPR_MOTH_A : SPR_MOTH_B;
+            spr(mspr, 38 + ((m.x / 16) * 2), 20 + (m.y / 32), 0);
+        }
+    } else if (g_ending == 2) {
+        draw_room_walls(C_DUSK, C_NIGHT, C_AMBER);
+        draw_floor_plane(C_SLATE, C_DUSK, C_NIGHT);
+        draw_light_cone(78, 18, 78, 46, 26, 66, C_OXBLOOD);
+        light(100);
+        spr(SPR_HALV_WARM, 66, 46, 0);
+        spr(SPR_HERO_IDLE, 84, 46, 1);
+    } else if (g_ending == 1) {
+        draw_room_walls(C_NIGHT, C_INK, C_GLASS);
+        draw_floor_plane(C_DUSK, C_NIGHT, C_GLASS);
+        light(100);
+        draw_stipple_rect(60, 28, 40, 36, C_OXBLOOD);
+        color(C_GLASS); circb(80, 49, 14);
+        spr(SPR_JAR, 74, 42, 0);
+    } else {
+        draw_room_walls(C_NIGHT, C_INK, C_STEEL);
+        draw_floor_plane(C_DUSK, C_NIGHT, C_SLATE);
+        light(100);
+        draw_door(80, 404, false, false);
+    }
+    shade(room_mood);
+
+    // Custom un-dithered epilogue card with full stats!
+    light(100);
+    draw_panel(8, 66, 144, 72, g_ending == 3 ? C_MOTH : C_PAPER);
+    color(g_ending == 3 ? C_MOTH : C_AMBER);
+    cursor(14, 72);
+    match (g_ending) {
+        0 => { text("ENDING: UNHEARD"); },
+        1 => { text("ENDING: BEHIND GLASS"); },
+        2 => { text("ENDING: HEARD"); },
+        _ => { text("ENDING: CLEAR SIGNAL"); }
+    }
+    color(C_PAPER);
+    cursor(14, 83);
+    match (g_ending) {
+        0 => { text("Survived intact, unseen.\nThe floor waits at four."); },
+        1 => { text("Rest is valid tonight.\nTomorrow holds more room."); },
+        2 => { text("Someone listened plainly.\nNo script required here."); },
+        _ => { text("Boundaries named, warmth\nkept. The storm breaks."); }
+    }
+    color(C_STEEL);
+    line(14, 102, 146, 102);
+
+    color(C_AMBER);
+    cursor(14, 106);
+    text("END "); num(count_endings()); text("/4");
+    cursor(62, 106);
+    text("CLUE "); num(g_clues.len); text("/3");
+    cursor(108, 106);
+    text("RST "); num(g_rested_count);
+
+    color(C_MIST);
+    cursor(14, 116);
+    text("STAMPS "); num(count_stamps()); text("/2");
+    if ((g_stamps & 1) != 0) { spr(SPR_STAMP_MOTH, 68, 114, 0); }
+    if ((g_stamps & 2) != 0) { spr(SPR_STAMP_BOOK, 82, 114, 0); }
+    cursor(102, 116);
+    text("RUN "); num(load(SAVE_COUNT));
+    if (g_calm) { color(C_MOTH); cursor(134, 116); text("C"); }
+
+    color(C_FOG);
+    cursor(18, 128);
+    text("[A] PLAY   [START] TITLE");
+}
+
+// ----------------------------------------------------------------------------
+// Entry points
+// ----------------------------------------------------------------------------
+@entry
+fn boot() -> i64 {
+    seed(404);
+    load_palette();
+    load_sprites();
+    load_portraits();
+    load_save();
+    init_ambient();
+    g_scene = 0;
+    g_title_sel = 0;
+    g_music_state = -1;
+    g_music_stopped = false;
+    update_music();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_palette();
+    load_sprites();
+    load_portraits();
+    g_music_state = -1;
+    g_music_stopped = false;
+    update_music();
+}
+
+@on_tick
+fn tick() {
+    update_tick();
+
+    camera(0, 0);
+    zmode(0);
+    light(-1);
+
+    if (g_scene == 0) {
+        draw_title_screen();
+        return;
+    }
+    if (g_scene == 6) {
+        draw_ending_screen();
+        return;
+    }
+
+    // Subtle shake gated OFF in Calm mode
+    let sx: i64 = (g_shake > 0 && !g_calm) ? ((g_ticks & 1) == 0 ? 1 : -1) : 0;
+    camera(sx, 0);
+
+    cls(C_INK);
+    draw_room_scene();
+
+    // Lightweight mood shader masked behind crisp UI!
+    shade(room_mood);
+
+    camera(0, 0);
+
+    // Room step-in fade overlay
+    if (g_fade_phase != 0 && g_fade_t > 0) {
+        color(C_INK);
+        let h: i64 = (g_fade_t * SCREEN_H) / 16;
+        rect(0, 0, SCREEN_W, h / 2 + 1);
+        rect(0, SCREEN_H - h / 2, SCREEN_W, h / 2 + 1);
+    }
+
+    // Crisp un-dithered UI layer under full light(100)
+    draw_hud();
+    draw_world_badges();
+
+    // Alter Ego whisper bubble (drawn AFTER shade so grounding halo never dithers it!)
+    if (g_ego_msg_t > 0 && g_scene == 1 && g_room != 0 && g_room != 5) {
+        light(100);
+        let ept: Room404::ScreenPt = project_pt(g_ego_x / 16, g_ego_z / 16);
+        let bx: i64 = clamp_i64(ept.sx - 28, 4, 96);
+        let by: i64 = max_i64(16, ept.sy - 30);
+        color(C_INK);
+        rect(bx, by, 56, 9);
+        color(C_DRIFT);
+        rectb(bx, by, 56, 9);
+        color(C_PAPER);
+        cursor(bx + 3, by + 2);
+        match (g_ego_msg_id) {
+            0 => { text("smile more"); },
+            1 => { text("too loud.."); },
+            2 => { text("act normal"); },
+            _ => { text("too blunt?"); }
+        }
+        light(-1);
+    }
+
+    match (g_scene) {
+        2 => { draw_dialog_box(); },
+        3 => { draw_choice_box(); },
+        4 => { draw_notebook(); },
+        5 => { draw_pause_menu(); },
+        7 => { draw_pipe_rhythm(); },
+        8 => { draw_radio_dial(); },
+        _ => {}
+    }
+}

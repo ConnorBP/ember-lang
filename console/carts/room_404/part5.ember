@@ -1,0 +1,378 @@
+// ----------------------------------------------------------------------------
+// Dialogue & Choice Triggers
+// ----------------------------------------------------------------------------
+fn get_dlg_page_count(id: i64) -> i64 {
+    match (id) {
+        1 => { return 2; },   // Moth jar
+        2 => { return 2; },   // 401 desk note
+        4 => { return 2; },   // Halvorsen opening
+        5 => { return 3; },   // Halvorsen Double Empathy reveal!
+        6 => { return 2; },   // Halvorsen dynamic follow-up
+        7 => { return 2; },   // Host opening
+        9 => { return 2; },   // Frozen Clock
+        16 => { return 2; },  // Pipe Rhythm clue
+        19 => { return 2; },  // Host softened via Show Note
+        20 => { return 2; },  // Alter Ego 404 arrival / reaction
+        22 => { return 2; },  // Broken teacup
+        23 => { return 2; },  // Coat-Rack Guest intro
+        24 => { return 2; },  // Coat-Rack Guest warm click
+        27 => { return 2; },  // Payphone 1-ring call
+        28 => { return 2; },  // Bulletin board
+        30 => { return 2; },  // Fuse box 9:14
+        31 => { return 2; },  // Lost and found bookmark
+        _ => { return 1; }
+    }
+    return 1;
+}
+
+fn open_dialog(id: i64, speaker: i64, after: i64) {
+    g_dlg_id = id;
+    g_dlg_speaker = speaker;
+    g_dlg_after = after;
+    g_dlg_page = 0;
+    g_dlg_pages = get_dlg_page_count(id);
+    g_dlg_t = 0;
+    g_scene = 2;
+    play_voice_blip(speaker);
+}
+
+fn open_choice(ctx: i64) {
+    g_choice_ctx = ctx;
+    g_choice_sel = 0;
+    if (ctx == 0 || ctx == 1) {
+        g_choice_count = g_shutdown ? 2 : (has_skill(5) ? 4 : 3);
+    } else if (ctx == 2) {
+        // Finale 404 choices
+        if (g_clues.len >= 3 && g_halv_revealed) {
+            g_choice_count = g_shutdown ? 4 : 3;
+        } else if (g_halv_revealed) {
+            g_choice_count = g_shutdown ? 3 : 2;
+        } else {
+            g_choice_count = 2;
+        }
+    } else if (ctx == 3 || ctx == 5) {
+        // Moth Jar / Armchair Shutdown 2-option choice!
+        g_choice_count = 2;
+    } else {
+        // Coat-Rack Guest confidant choice
+        g_choice_count = has_skill(5) ? 4 : 3;
+    }
+    g_scene = 3;
+    sfx_ui();
+}
+
+fn queue_room_swap(room: i64, wx: i64, wz: i64) {
+    if (g_fade_phase != 0) { return; }
+    g_pending_room = room;
+    g_pending_wx = wx;
+    g_pending_wz = wz;
+    g_fade_phase = 1;
+    g_fade_t = 0;
+    sfx_door();
+}
+
+fn enter_room_now() {
+    g_room = g_pending_room;
+    g_px = g_pending_wx * 16;
+    g_pz = g_pending_wz * 16;
+    g_ego_x = g_px;
+    g_ego_z = clamp_i64(g_pz - 10 * 16, Z_MIN * 16, Z_MAX * 16);
+    g_trail.clear();
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+        g_trail.push(Room404::TrailPt { x: g_px, z: g_pz, facing: g_facing as i32 });
+    }
+    g_ego_msg_t = 0;
+
+    if (g_room == 2) { g_visited_402 = true; }
+    if (g_room == 3) { g_party_visited = true; g_visited_403 = true; }
+    if (g_room == 4) { g_visited_405 = true; }
+
+    // Check Delayed Masking Debt when returning to Hallway!
+    if (g_room == 1 && g_debt.len > 0) {
+        let _d: i32 = g_debt.pop();
+        g_debt_total += 1;
+        g_strain = clamp_i64(g_strain + 18, 0, 100);
+        if (g_spoons > 0) { g_spoons -= 1; }
+        if (g_spoons == 0 || g_load >= 95 || g_strain >= 100) {
+            g_shutdown = true;
+        }
+        g_shake = g_calm ? 0 : 8;
+        g_debt_whisper_t = 220;
+        g_debt_whisper_id = g_debt_total % 3;
+        spawn_popup(g_px / 16, calc_floor_y(g_pz / 16) - 24, 2);
+        sfx_debt();
+        g_fade_phase = 0;
+        g_fade_t = 0;
+        open_dialog(12, 4, 0); // Echo whisper from masked win
+    }
+    // Entering 404 triggers hard silence — NO auto-popup! Player walks across landing!
+    if (g_room == 5) {
+        g_fade_phase = 0;
+        g_fade_t = 0;
+        g_music_state = -1;
+        update_music();
+    } else {
+        // Ensure music cleanly reloads when returning from 404
+        g_music_state = -1;
+        update_music();
+    }
+}
+
+fn trigger_ending(id: i64) {
+    g_ending = id;
+    g_endings_mask = g_endings_mask | Room404::ending_bit(id as i32);
+    record_ending_save(id);
+    g_scene = 6;
+    g_end_timer = 0;
+    g_music_state = -1;
+    if (id == 3) {
+        cue_clear_signal();
+    } else {
+        update_music();
+    }
+}
+
+fn use_moth_jar() {
+    g_spoons = 6;
+    g_load = clamp_i64(g_load - 35, 0, 100);
+    g_strain = clamp_i64(g_strain - 30, 0, 100);
+    g_rested_count += 1;
+    if (g_shutdown) {
+        // Real 2-option choice: Rest behind glass OR keep exploring!
+        g_shutdown = false;
+        spawn_popup(36, 56, 6);
+        sfx_clue();
+        open_dialog(26, 0, 4);
+    } else {
+        spawn_popup(36, 56, 0);
+        sfx_clue();
+        open_dialog(1, 0, 0);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Input helpers (D-pad + optional Left Analog Stick!)
+// ----------------------------------------------------------------------------
+fn read_move_x() -> i64 {
+    let sx: i64 = stick(0, 0);
+    if (sx != 0) {
+        return clamp_i64(sx, -127, 127);
+    }
+    if (btn(BTN_LEFT)) { return -127; }
+    if (btn(BTN_RIGHT)) { return 127; }
+    return 0;
+}
+
+fn read_move_z() -> i64 {
+    let sy: i64 = stick(0, 1);
+    if (sy != 0) {
+        return clamp_i64(sy, -127, 127);
+    }
+    if (btn(BTN_UP)) { return -127; }
+    if (btn(BTN_DOWN)) { return 127; }
+    return 0;
+}
+
+// ----------------------------------------------------------------------------
+// Interactions per Room
+// ----------------------------------------------------------------------------
+fn get_prompt_id() -> i64 {
+    let wx: i64 = g_px / 16;
+    let wz: i64 = g_pz / 16;
+
+    match (g_room) {
+        0 => { // 401 Quiet Apt
+            if (wx >= 112 && wx <= 142 && wz <= 28) { return 10; } // Door to Hall
+            if (wx >= 18 && wx <= 54 && wz <= 44) { return 1; }    // Moth Jar
+            if (wx >= 58 && wx <= 94 && wz >= 28 && wz <= 68) { return 2; } // Desk note
+            if (wx >= 114 && wx <= 148 && wz >= 62) { return 3; }  // Armchair (rest in Shutdown!)
+            if (wx >= 56 && wx <= 94 && wz <= 20) { return 4; }    // Rain window
+            return 0;
+        },
+        1 => { // 4F Hallway
+            if (wz <= 24) {
+                if (wx >= 8 && wx <= 30) { return 11; }   // Door 401
+                if (wx >= 38 && wx <= 60) { return 12; }  // Door 402
+                if (wx >= 68 && wx <= 90) { return 13; }  // Door 403
+                if (wx >= 96 && wx <= 120) { return 14; } // Door 404
+                if (wx >= 126 && wx <= 150) { return 15; } // Door 405
+            }
+            if (wx >= 6 && wx <= 28 && wz >= 34 && wz <= 58) { return 17; } // Payphone (left side wall)
+            if (wx >= 130 && wz >= 26 && wz <= 56) { return 18; }            // Bulletin board (right side wall)
+            if (wx >= 46 && wx <= 78 && wz >= 48 && wz <= 82) { return 16; } // Bench
+            return 0;
+        },
+        2 => { // 402 Ms. Halvorsen
+            if (wx >= 116 && wx <= 144 && wz <= 28) { return 10; } // Door to Hall
+            if (wx >= 74 && wx <= 108 && wz >= 22 && wz <= 58) { return 20; } // Halvorsen
+            if (wx >= 28 && wx <= 64 && wz >= 26 && wz <= 62) { return 21; }  // Shortwave Radio Dial
+            if (wx >= 96 && wx <= 130 && wz >= 56 && wz <= 88) { return 22; } // Broken teacup / kettle
+            return 0;
+        },
+        3 => { // 403 Dinner Party
+            if (wx >= 116 && wx <= 144 && wz <= 28) { return 10; } // Door to Hall
+            if (wx >= 12 && wx <= 42 && wz >= 24 && wz <= 52) { return 32; } // Coat-Rack Guest
+            if (wx >= 12 && wx <= 38 && wz <= 23) { return 33; }             // Coat-Rack Pocket (Stamp #1!)
+            if (wx >= 26 && wx <= 56 && wz <= 26) { return 31; }             // Frozen Clock 9:14
+            if (wx >= 60 && wx <= 102 && wz >= 22 && wz <= 56) { return 30; } // Host
+            if (wx >= 60 && wx <= 102 && wz >= 57 && wz <= 82) { return 34; } // Dining coasters / punch
+            return 0;
+        },
+        4 => { // 405 Laundry Room
+            if (wx >= 12 && wx <= 38 && wz <= 28) { return 10; }   // Door to Hall
+            if (wx >= 12 && wx <= 38 && wz >= 29 && wz <= 50) { return 43; } // Fuse Box (9:14)
+            if (wx >= 118 && wx <= 148 && wz <= 54) { return 41; } // Steam Pipe 4-0-4 puzzle
+            if (wx >= 44 && wx <= 74 && wz >= 34 && wz <= 62) { return 42; } // Lost-and-Found (Stamp #2!)
+            if (wx >= 48 && wx <= 116 && wz <= 33) { return 40; }  // Dryers
+            return 0;
+        },
+        5 => { // 404 Walkable Storm Roof Landing
+            if (wx >= 58 && wx <= 102 && wz <= 36) { return 50; }  // Alter Ego at z=22
+            if (wx >= 28 && wx <= 60 && wz >= 54 && wz <= 76) { return 52; } // Echo 1 (402)
+            if (wx >= 96 && wx <= 130 && wz >= 42 && wz <= 64) { return 53; } // Echo 2 (403)
+            if (wx >= 34 && wx <= 68 && wz >= 28 && wz <= 48) { return 54; } // Echo 3 (405)
+            if (wx >= 58 && wx <= 102 && wz >= 80) { return 51; }  // Return arch -> HALL_4F
+            return 0;
+        },
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+fn do_interact(pid: i64) {
+    match (pid) {
+        1 => { use_moth_jar(); },
+        2 => { open_dialog(2, 5, 0); },
+        3 => {
+            if (g_shutdown) {
+                open_choice(5); // Rest behind glass OR keep going
+            } else {
+                open_dialog(32, 0, 0);
+            }
+        },
+        4 => { open_dialog(33, 0, 0); },
+        10 => {
+            // Return to Hallway near current room's door
+            let mut hx: i64 = 19;
+            if (g_room == 2) { hx = 49; }
+            else if (g_room == 3) { hx = 79; }
+            else if (g_room == 4) { hx = 138; }
+            queue_room_swap(1, hx, 24);
+        },
+        11 => { queue_room_swap(0, 126, 26); }, // -> 401
+        12 => { queue_room_swap(2, 128, 26); }, // -> 402
+        13 => { queue_room_swap(3, 128, 26); }, // -> 403
+        14 => {
+            if (g_door404_open || g_party_masked_wins >= 1 || g_shutdown) {
+                queue_room_swap(5, 80, 74);     // -> 404 Walkable Landing!
+            } else {
+                open_dialog(10, 0, 0);          // Locked hum
+            }
+        },
+        15 => { queue_room_swap(4, 26, 26); },  // -> 405
+        16 => {
+            g_load = clamp_i64(g_load - 12, 0, 100);
+            g_rested_count += 1;
+            spawn_popup(62, calc_floor_y(66) - 20, 1);
+            sfx_ground();
+            open_dialog(11, 0, 0);
+        },
+        17 => { // Hallway payphone (answers gently in Stage 2!)
+            g_payphone_answered = true;
+            sfx_phone_ring();
+            open_dialog(27, get_hall_stage() >= 2 ? 2 : 0, 0);
+        },
+        18 => { open_dialog(28, 5, 0); }, // 4-stage bulletin board
+        20 => {
+            if (g_halv_revealed) {
+                open_dialog(6, 2, 0);
+            } else {
+                open_dialog(4, 2, 1); // Double Empathy multi-beat -> choice
+            }
+        },
+        21 => { // Interactive 3-station shortwave radio dial!
+            g_scene = 8;
+            sfx_radio_pip(g_radio_station);
+        },
+        22 => { open_dialog(22, 0, 0); }, // Broken teacup / kettle
+        30 => {
+            if (g_party_softened) {
+                open_dialog(19, 3, 0);
+            } else {
+                open_dialog(7, 3, 2); // Dinner Party Host choice
+            }
+        },
+        31 => {
+            if (!g_clock_seen) {
+                g_clock_seen = true;
+                add_clue(1); // Frozen Clock
+                check_door404_unlock();
+                spawn_popup(38, 42, 3);
+                sfx_clue();
+            }
+            open_dialog(9, 5, 0);
+        },
+        32 => { // Coat-Rack Guest (Double Empathy confidant!)
+            if (g_guest_befriended) {
+                open_dialog(24, 6, 0);
+            } else {
+                open_dialog(23, 6, 5);
+            }
+        },
+        33 => { // Coat-Rack Pocket (STAMP_COAT_MOTH!)
+            if (g_guest_befriended) {
+                if ((g_stamps & 1) == 0) {
+                    award_stamp(1);
+                    spawn_popup(24, 52, 7);
+                    sfx_clue();
+                }
+                open_dialog(29, 5, 0);
+            } else {
+                open_dialog(34, 0, 0);
+            }
+        },
+        34 => { open_dialog(35, 0, 0); }, // Table coasters & punch
+        40 => { open_dialog(15, 0, 0); }, // Spinning dryers
+        41 => { // Interactive 4-0-4 copper pipe tap rhythm mini-puzzle!
+            g_pipe_stage = 0;
+            g_pipe_fb = 0;
+            g_pipe_fb_t = 0;
+            g_pipe_grace = 6;
+            g_scene = 7;
+            sfx_tap();
+        },
+        42 => { // Lost-and-Found shelf (STAMP_BOOKMARK!)
+            g_lost_inspected += 1;
+            if ((g_stamps & 2) == 0) {
+                award_stamp(2);
+                spawn_popup(56, 62, 7);
+                sfx_clue();
+            }
+            open_dialog(31, 5, 0);
+        },
+        43 => { open_dialog(30, 5, 0); }, // Fuse box (9:14 breaker)
+        50 => { // Alter Ego at z=22 on 404 landing!
+            open_dialog(20, 4, 3);
+        },
+        51 => { // Return arch back to HALL_4F (restarts music cleanly!)
+            queue_room_swap(1, 108, 24);
+        },
+        52 => { // Memory Echo 1: APT_402
+            g_echo_seen_mask = g_echo_seen_mask | 1;
+            sfx_ui();
+            open_dialog(36, 4, 0);
+        },
+        53 => { // Memory Echo 2: APT_403
+            g_echo_seen_mask = g_echo_seen_mask | 2;
+            sfx_ui();
+            open_dialog(37, 4, 0);
+        },
+        54 => { // Memory Echo 3: LAUNDRY_405
+            g_echo_seen_mask = g_echo_seen_mask | 4;
+            sfx_ui();
+            open_dialog(38, 4, 0);
+        },
+        _ => {}
+    }
+}
+

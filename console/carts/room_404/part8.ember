@@ -1,0 +1,243 @@
+fn draw_floor_plane(base_col: i64, alt_col: i64, line_col: i64) {
+    // Fill trapezoidal floor with rich horizontal depth bands
+    for (let mut z: i64 = 0; z <= 100; z += 4) {
+        let y0: i64 = calc_floor_y(z);
+        let y1: i64 = calc_floor_y(min_i64(100, z + 4));
+        let hw: i64 = calc_floor_half_w(z);
+        let x0: i64 = 80 - hw;
+        let w: i64 = hw * 2;
+        let c: i64 = ((z / 12) & 1) == 0 ? base_col : alt_col;
+        color(c);
+        rect(x0, y0, w, max_i64(1, y1 - y0 + 1));
+    }
+    // Side skirting triangles (void corners outside the trapezoid)
+    color(C_INK);
+    for (let mut y: i64 = FLOOR_BACK_Y; y <= FLOOR_FRONT_Y; y += 1) {
+        let z: i64 = ((y - FLOOR_BACK_Y) * 100) / (FLOOR_FRONT_Y - FLOOR_BACK_Y);
+        let hw: i64 = calc_floor_half_w(z);
+        if (hw < 80) {
+            rect(0, y, 80 - hw, 1);
+            rect(80 + hw, y, 80 - hw, 1);
+        }
+    }
+    // Converging perspective floor planks + staggered organic joints & wood knots!
+    color(line_col);
+    for (let mut wx: i64 = 16; wx <= 144; wx += 16) {
+        let x_back: i64 = calc_screen_x(wx, 0);
+        let x_front: i64 = calc_screen_x(wx, 100);
+        line(x_back, FLOOR_BACK_Y, x_front, FLOOR_FRONT_Y);
+    }
+    for (let mut z: i64 = 16; z <= 88; z += 18) {
+        let y: i64 = calc_floor_y(z);
+        let hw: i64 = calc_floor_half_w(z);
+        // Broken slightly organic cross-plank seams instead of sterile grid lines
+        let step_p: i64 = 24;
+        for (let mut px: i64 = 80 - hw + ((z & 16) == 0 ? 0 : 12); px < 80 + hw; px += step_p) {
+            line(px, y, min_i64(80 + hw, px + 14), y);
+            pset(min_i64(80 + hw, px + 6), y + 3, line_col);
+        }
+    }
+    // Moody stippled perimeter shadow falloff along back baseboard & front corners
+    draw_stipple_rect(18, FLOOR_BACK_Y, 124, 5, C_INK);
+    draw_hatch_rect(0, FLOOR_FRONT_Y - 12, 22, 12, 4, C_INK);
+    draw_hatch_rect(138, FLOOR_FRONT_Y - 12, 22, 12, 4, C_INK);
+    // Tiny worn floorboard scuff ticks
+    color(line_col);
+    pset(42, 92, C_INK); pset(43, 92, C_INK);
+    pset(114, 106, C_INK); pset(68, 114, C_INK); pset(98, 96, C_INK);
+    // Fill bottom apron under floor
+    color(C_INK);
+    rect(0, FLOOR_FRONT_Y, SCREEN_W, SCREEN_H - FLOOR_FRONT_Y);
+}
+
+fn draw_room_walls(wall_c: i64, side_c: i64, trim_c: i64) {
+    // Safe darker shade map (prevents index 8 OXBLOOD -> index 7 PAPER white wrap!)
+    let mut stripe_c: i64 = C_INK;
+    if (wall_c == C_DUSK) { stripe_c = C_NIGHT; }
+    else if (wall_c == C_SLATE) { stripe_c = C_DUSK; }
+    else if (wall_c == C_STEEL) { stripe_c = C_SLATE; }
+    else if (wall_c == C_FOG) { stripe_c = C_STEEL; }
+    else if (wall_c == C_MIST) { stripe_c = C_FOG; }
+    else if (wall_c == C_OXBLOOD) { stripe_c = C_INK; }
+
+    // Back wall
+    color(wall_c);
+    rect(18, WALL_TOP, 124, FLOOR_BACK_Y - WALL_TOP);
+    // Varied-width vintage wallpaper stripes + subtle wear ticks
+    color(stripe_c);
+    for (let mut wx: i64 = 22; wx < 138; wx += 9) {
+        let sw: i64 = ((wx & 4) == 0) ? 3 : 2;
+        rect(wx, WALL_TOP + 2, sw, FLOOR_BACK_Y - WALL_TOP - 15);
+        // Faint damask dot motifs in stripe gaps
+        if ((wx % 18) == 4) {
+            pset(wx + 5, WALL_TOP + 12, stripe_c);
+            pset(wx + 5, WALL_TOP + 26, stripe_c);
+            pset(wx + 5, WALL_TOP + 38, stripe_c);
+        }
+    }
+    // Moody stippled ceiling shadow falloff + corner crosshatching!
+    draw_stipple_rect(18, WALL_TOP + 2, 124, 9, C_INK);
+    draw_hatch_rect(18, WALL_TOP, 16, FLOOR_BACK_Y - WALL_TOP, 4, C_INK);
+    draw_hatch_rect(126, WALL_TOP, 16, FLOOR_BACK_Y - WALL_TOP, 4, C_INK);
+    // Organic plaster cracks & subtle peeling wallpaper corner
+    draw_crack(46, WALL_TOP + 6, 3, 1);
+    draw_crack(118, WALL_TOP + 8, 2, -1);
+    draw_peel(128, WALL_TOP + 3, 8, 7, stripe_c);
+
+    // Wainscoting lower wall band + slightly bowed chair rail molding
+    color(side_c);
+    rect(18, FLOOR_BACK_Y - 13, 124, 13);
+    draw_stipple_rect(18, FLOOR_BACK_Y - 13, 124, 4, C_INK);
+    color(trim_c);
+    line(18, FLOOR_BACK_Y - 13, 80, FLOOR_BACK_Y - 12);
+    line(80, FLOOR_BACK_Y - 12, 142, FLOOR_BACK_Y - 13);
+    color(stripe_c);
+    for (let mut wx: i64 = 24; wx < 136; wx += 12) {
+        let tilt: i64 = ((wx & 8) == 0) ? 0 : 1;
+        draw_ink_box(wx, FLOOR_BACK_Y - 11 + tilt, 9, 8, side_c, trim_c, C_INK);
+    }
+
+    // Perspective left & right side walls packed with diagonal crosshatching
+    color(side_c);
+    rect(0, HUD_H, 18, FLOOR_BACK_Y - HUD_H);
+    rect(142, HUD_H, 18, FLOOR_BACK_Y - HUD_H);
+    draw_hatch_rect(0, HUD_H, 18, FLOOR_BACK_Y - HUD_H, 5, C_INK);
+    draw_hatch_rect(142, HUD_H, 18, FLOOR_BACK_Y - HUD_H, 5, C_INK);
+    // Side wall wainscoting trim
+    color(trim_c);
+    line(0, FLOOR_BACK_Y - 6, 18, FLOOR_BACK_Y - 13);
+    line(142, FLOOR_BACK_Y - 13, 159, FLOOR_BACK_Y - 6);
+
+    // Ceiling strip + chunky bowed crown molding
+    color(C_INK);
+    rect(0, HUD_H, SCREEN_W, WALL_TOP - HUD_H);
+    color(stripe_c);
+    rect(18, WALL_TOP, 124, 3);
+    color(trim_c);
+    line(0, HUD_H, 18, WALL_TOP);
+    line(159, HUD_H, 142, WALL_TOP);
+    line(18, WALL_TOP, 80, WALL_TOP + 1);
+    line(80, WALL_TOP + 1, 142, WALL_TOP);
+    line(18, FLOOR_BACK_Y, 142, FLOOR_BACK_Y);
+    line(18, WALL_TOP, 18, FLOOR_BACK_Y);
+    line(142, WALL_TOP, 142, FLOOR_BACK_Y);
+    // Side baseboards sloping into foreground
+    line(18, FLOOR_BACK_Y, 0, FLOOR_FRONT_Y);
+    line(142, FLOOR_BACK_Y, 159, FLOOR_FRONT_Y);
+}
+
+fn draw_light_cone(top_x: i64, top_w: i64, bot_x: i64, bot_w: i64, y0: i64, y1: i64, col: i64) {
+    // Chiaroscuro light cone with soft stippled outer feather (never flat box!)
+    let h: i64 = max_i64(1, y1 - y0);
+    for (let mut y: i64 = y0; y <= y1; y += 2) {
+        let t: i64 = y - y0;
+        let cx: i64 = top_x + ((bot_x - top_x) * t) / h;
+        let w: i64 = top_w + ((bot_w - top_w) * t) / h;
+        let lo: i64 = cx - w / 2;
+        let inner_w: i64 = max_i64(2, w - 6);
+        color(col);
+        rect(cx - inner_w / 2, y, inner_w, 2);
+        // Stippled edge feather
+        pset(lo + ((y & 2) == 0 ? 0 : 1), y, col);
+        pset(lo + 2, y + 1, col);
+        pset(lo + w - 1 - ((y & 2) == 0 ? 0 : 1), y, col);
+        pset(lo + w - 3, y + 1, col);
+    }
+}
+
+fn draw_radiator(x: i64, y: i64, w: i64) {
+    // Chunky inked vintage radiator + curved feed pipe into wall
+    draw_ink_box(x - 1, y - 1, w + 2, 12, C_STEEL, C_MIST, C_INK);
+    color(C_SLATE);
+    for (let mut fx: i64 = x + 2; fx < x + w - 1; fx += 3) {
+        rect(fx, y + 1, 2, 8);
+        color(C_INK);
+        line(fx + 2, y + 1, fx + 2, y + 9);
+        color(C_SLATE);
+    }
+    // Feed valve & pipe elbow
+    draw_cord_curve(x + w, y + 4, x + w + 4, y + 11, 1, C_RUST);
+    color(C_AMBER);
+    pset(x + w + 1, y + 3, C_EMBER);
+    color(C_INK);
+    rect(x + 2, y + 10, 2, 2);
+    rect(x + w - 4, y + 10, 2, 2);
+}
+
+fn draw_door(wx: i64, num_id: i64, highlight: bool, upside_down: bool) {
+    let sx: i64 = calc_screen_x(wx, 0);
+    let dx: i64 = sx - 9;
+    let dy: i64 = 38;
+    // Slight cartoonish skew per door so the corridor feels alive & hand-drawn!
+    let skew: i64 = (num_id == 404) ? -1 : (((num_id & 1) == 0) ? 1 : 0);
+    let frame_col: i64 = highlight ? C_AMBER : C_STEEL;
+    // Arched transom header above door frame
+    color(C_INK);
+    circ(sx, dy + 1, 10);
+    color(frame_col);
+    circb(sx, dy + 1, 9);
+    // Thick inked skewed outer door casing
+    draw_skew_quad(dx - 2 + skew, dy - 1, dx + 20 + skew, dy - 1, dx + 19, dy + 40, dx - 1, dy + 40, frame_col, C_INK);
+    // Inner door slab
+    draw_skew_quad(dx + skew, dy, dx + 18 + skew, dy, dx + 17, dy + 39, dx, dy + 39, C_DUSK, C_INK);
+    if (g_fade_phase == 1 && g_pending_room == (num_id - 401)) {
+        color(C_INK);
+        rect(dx + 11, dy + 1, 7, 38);
+    }
+    // Recessed beveled door panels w/ subtle shadow
+    draw_ink_box(dx + 2 + skew, dy + 3, 14, 14, C_SLATE, C_STEEL, C_INK);
+    draw_ink_box(dx + 2, dy + 20, 14, 14, C_SLATE, C_STEEL, C_INK);
+    // Hinges + bottom brass kickplate
+    color(C_INK);
+    rect(dx, dy + 7, 2, 3);
+    rect(dx, dy + 27, 2, 3);
+    color(highlight ? C_AMBER : C_STEEL);
+    rect(dx + 1, dy + 36, 16, 2);
+    // Peephole ring + brass knocker + mail slot
+    color(highlight ? C_MOTH : C_STEEL);
+    pset(dx + 9 + skew, dy + 9, highlight ? C_MOTH : C_INK);
+    color(C_INK);
+    rectb(dx + 7 + skew, dy + 11, 4, 3);
+    color(C_STEEL);
+    rect(dx + 5, dy + 27, 7, 3);
+    color(C_INK);
+    rect(dx + 6, dy + 28, 5, 1);
+    // Knob + keyhole escutcheon
+    color(highlight ? C_MOTH : C_MIST);
+    rect(dx + 13, dy + 21, 3, 3);
+    pset(dx + 14, dy + 24, C_INK);
+
+    // Number plate (crisp centered badge; inverted red while 404 is locked!)
+    let py: i64 = upside_down ? dy + 3 : dy - 9;
+    let ph: i64 = upside_down ? 9 : 7;
+    let plate_w: i64 = 18;
+    let px: i64 = sx - plate_w / 2;
+    color(highlight ? C_OXBLOOD : (upside_down ? C_SCARF : C_INK));
+    rect(px, py, plate_w, ph);
+    if (upside_down) {
+        color(C_INK);
+        rectb(px, py, plate_w, ph);
+    }
+    let ty: i64 = upside_down ? py + 2 : py + 1;
+    color(highlight ? C_AMBER : (upside_down ? C_INK : C_MIST));
+    match (num_id) {
+        401 => { cursor(sx - textw("401") / 2, ty); text("401"); },
+        402 => { cursor(sx - textw("402") / 2, ty); text("402"); },
+        403 => { cursor(sx - textw("403") / 2, ty); text("403"); },
+        404 => {
+            if (!upside_down) {
+                color(highlight ? C_MOTH : C_SCARF);
+            }
+            cursor(sx - textw("404") / 2, ty);
+            text("404");
+        },
+        _ => { cursor(sx - textw("405") / 2, ty); text("405"); }
+    }
+}
+
+fn draw_actor_shadow(sx: i64, sy: i64, rx: i64) {
+    color(C_INK);
+    rect(sx - rx, sy - 1, rx * 2, 3);
+    rect(sx - rx + 1, sy - 2, (rx - 1) * 2, 1);
+}
+
