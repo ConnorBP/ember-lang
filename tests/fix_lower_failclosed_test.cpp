@@ -54,6 +54,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,7 +90,11 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
     if (!lr.ok) return Outcome::ParseError;
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) return Outcome::ParseError;
-    Program prog = std::move(pr.program);
+    // The checks read Type* of the kept ThinFunctions, which point into the Program and its layouts:
+    // both live until the test ends (freed memory looked right on Linux and wrong on macOS).
+    static std::deque<Program> programs;
+    static std::deque<StructLayoutTable> layout_tables;
+    Program& prog = programs.emplace_back(std::move(pr.program));
     std::unordered_map<std::string, int> slots;
     int si = 0;
     for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
@@ -107,7 +112,7 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
         NativeSig ns; ns.name = ov.fn_name; ns.fn_ptr = ov.fn_ptr; ns.ret = ov.ret; ns.params = ov.params;
         natives[ov.fn_name] = ns;
     }
-    StructLayoutTable layouts = build_struct_layouts(prog);
+    StructLayoutTable& layouts = layout_tables.emplace_back(build_struct_layouts(prog));
     prog.string_xor_key = o.xor_key;
     auto sr = sema(prog, natives, slots, 0, &overloads, &layouts);
     if (!sr.ok) {
@@ -163,8 +168,6 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
     return out;
 }
 
-// NOTE: a kept ThinFunction's Type* pointers point into the (destroyed)
-// Program; the checks below inspect ops / vregs / offsets / immediates only.
 static const ThinFunction* find_fn(const std::vector<ThinFunction>& v, const std::string& name) {
     for (const auto& f : v) if (f.name == name) return &f;
     return nullptr;
