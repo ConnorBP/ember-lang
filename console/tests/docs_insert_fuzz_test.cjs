@@ -35,6 +35,11 @@ const SHIPPED_REFUSALS = {
   'lantern_wall.ember': { call: 6984, decl: 101737 },
   'spire_flight.ember': { call: 5812, decl: 95824 },
   'romis_castle.ember': { call: 13643, decl: 179090 },
+  'wyrm_grid.ember': { call: 7954, decl: 62906, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'lantern_cross.ember': { call: 4294, decl: 58141, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'kiln_stack.ember': { call: 17653, decl: 70788, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'drift_rock.ember': { call: 7128, decl: 62843, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
+  'prism_break.ember': { call: 7102, decl: 70075, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
@@ -152,12 +157,12 @@ if (!isMainThread) {
       Object.keys(s).forEach((k) => { if (s[k].misplaced) fail(c.name + ' ' + k + ': ' + s[k].misplaced + ' misplaced'); });
       const pin = SHIPPED_REFUSALS[c.name];
       if (pin) {
-        const callRefusal = pin.callRefusal ? 'call: ' + pin.callRefusal : null;
+        const callRefusals = [].concat(pin.callRefusal || []).map((r) => 'call: ' + r);   // one reason, or a list of them
         if (s.call.refused !== pin.call) fail(c.name + ': ' + s.call.refused + ' refused calls, the pin is ' + pin.call);
         if (s.declaration.refused !== pin.decl) fail(c.name + ': ' + s.declaration.refused + ' refused declarations, the pin is ' + pin.decl);
         if (pin.call3 !== undefined && s.call.refused3 !== pin.call3) fail(c.name + ': ' + s.call.refused3 + ' refused calls at stride 3, the pin is ' + pin.call3);
         if (pin.decl3 !== undefined && s.declaration.refused3 !== pin.decl3) fail(c.name + ': ' + s.declaration.refused3 + ' refused declarations at stride 3, the pin is ' + pin.decl3);
-        Object.keys(c.refusals).forEach((k) => { if (k !== callRefusal && k !== 'call: ' + NOT_IN_BODY_REFUSAL && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
+        Object.keys(c.refusals).forEach((k) => { if (callRefusals.indexOf(k) < 0 && k !== 'call: ' + NOT_IN_BODY_REFUSAL && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
       }
     });
     console.log('wall ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s, load ' + require('os').loadavg()[0].toFixed(1));
