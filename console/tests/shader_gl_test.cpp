@@ -138,7 +138,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
     for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
     ShaderGl::VoxFrame vf;
-    vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.display = ec_vox_info(7);
+    vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
     vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
     for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
     vf.dims[3] = ec_vox_info(4);
@@ -267,7 +267,7 @@ bool exec_plan(ShaderGl& sg, int budget) {
   std::vector<ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
   for (int i = 0; i < nops; ++i) ops[size_t(i)] = {ec_vox_op(i, 0), ec_vox_op(i, 1), ec_vox_op(i, 2), ec_vox_op(i, 3)};
   ShaderGl::VoxFrame vf;
-  vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.display = ec_vox_info(7);
+  vf.ops = ops.data(); vf.n_ops = nops; vf.cells = ec_vox_cells(); vf.heights = ec_vox_heights(); vf.display = ec_vox_info(7);
   vf.look = ec_vox_look(); vf.look_ver = ec_vox_info(6);
   for (int d = 0; d < 3; ++d) vf.dims[d] = ec_vox_info(1 + d);
   vf.dims[3] = ec_vox_info(4);
@@ -278,7 +278,13 @@ bool copy_equals_world(ShaderGl& sg, int copy) {
   std::vector<uint8_t> gpu;
   if (!sg.read_vox_copy(copy, gpu)) return false;
   const size_t n = size_t(ec_vox_info(5)) * 2048;
-  return gpu.size() == n && ec_vox_cells() && std::memcmp(gpu.data(), ec_vox_cells(), n) == 0;
+  if (!(gpu.size() == n && ec_vox_cells() && std::memcmp(gpu.data(), ec_vox_cells(), n) == 0)) return false;
+  // a copy is ready only when its map of heights (u_vh, and the tops u_vt) is the core's too
+  std::vector<uint8_t> map, tops;
+  if (!sg.read_vox_map(copy, false, map) || !sg.read_vox_map(copy, true, tops) || !ec_vox_heights()) return false;
+  if (map.size() != 256u * 320u * 4u || std::memcmp(map.data(), ec_vox_heights(), map.size()) != 0) return false;
+  for (size_t i = 0; i < tops.size(); ++i) if (tops[i] != map[i * 4]) return false;
+  return true;
 }
 
 void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir) {
@@ -399,7 +405,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     sg.clear_programs();
     std::vector<int> prog_of;
     for (int pass = 0; pass < 3; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game
-      const int budget = pass == 0 ? 6000 : (1 << 30);
+      const int budget = pass == 0 ? 30000 : (1 << 30);   // small: the three copies of the map of heights alone are 3 x 327 KB, sent over the first frames
       std::string src = src0;
       if (pass == 2) src = repl_all(repl_all(repl_all(src, "vox_new(64, 32, 64)", "vox_new(128, 48, 128)"), "63 | (3 << 8) | (63 << 16)", "127 | (3 << 8) | (127 << 16)"), "63 | (1 << 8) | (63 << 16)", "127 | (1 << 8) | (127 << 16)");
       g_vox_budget = budget;

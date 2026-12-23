@@ -42,11 +42,14 @@ class ShaderGl {
 
   // The block world (ec_vox_*; plan_GPU_SHADERS stage 5). The core plans what to upload (ec_vox_plan); the host carries the ops out here, once
   // a frame before render(), and the shaders that read `vox` draw from copy `display`.
-  struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0 make the copy's texture (2,048 x rows, no data), 1 upload rows
+  // kind 0 make the copy's textures (the cells: 2,048 x rows R8UI, no data; the map of heights, 256 x 320, blank) and, 1 upload cell rows,
+  // 2 upload rows of the map of heights (1,024 bytes a row of ec_vox_heights(); the top byte of each texel also goes to the tops texture)
+  struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };
   struct VoxFrame {
     const VoxOp* ops = nullptr;
     int n_ops = 0;
     const uint8_t* cells = nullptr;   // ec_vox_cells (whole rows)
+    const uint8_t* heights = nullptr; // ec_vox_heights (256 x 320 RGBA8UI texels), taken after ec_vox_plan
     int display = -1;                 // ec_vox_info(7)
     const uint8_t* look = nullptr;    // ec_vox_look (256 x 176)
     int look_ver = 0;
@@ -57,6 +60,8 @@ class ShaderGl {
   long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
   // The bytes of a world copy as the GPU holds them (a synchronous read, for tests): rows x 2048, empty when there is no such copy.
   bool read_vox_copy(int copy, std::vector<uint8_t>& out);
+  // The map of heights of a copy as the GPU holds it: 256 x 320 x 4 bytes (u_vh), or with tops = true the 256 x 320 bytes of u_vt.
+  bool read_vox_map(int copy, bool tops, std::vector<uint8_t>& out);
 
   ShaderGl() = default;
   ShaderGl(const ShaderGl&) = delete;
@@ -93,6 +98,7 @@ class ShaderGl {
     std::vector<int> locs;
     std::vector<int> kinds;
     std::vector<int> aloc;   // the samplers of the u8 arrays
+    int u_vh = -1, u_vt = -1;   // the map of heights (-1: the shader does not read it)
     int u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
@@ -118,6 +124,7 @@ class ShaderGl {
   void into(const Target& t, int x, int y, int w, int h);
   void resolve(const uint8_t* fb, const uint8_t* lp, bool plane, int n_valid, int chan, const Target& dst, bool away = false);
   void free_all();
+  void make_map(int copy);
 
   gl::Gles2 g_;
   bool ready_ = false;
@@ -134,6 +141,8 @@ class ShaderGl {
   std::unordered_map<int, ArrTex> arrays_;
   // the block world: three copies (R8UI, 2,048 wide), the look table, and what the last frame said
   unsigned vox_tex_[3] = {0, 0, 0}, look_tex_ = 0, blank_tex_ = 0;
+  unsigned map_tex_[3] = {0, 0, 0}, top_tex_[3] = {0, 0, 0}, blank_map_ = 0, blank_top_ = 0;   // the map of heights and its tops, a set for each copy
+  std::vector<uint8_t> top_rows_;
   int vox_rows_[3] = {0, 0, 0};
   int look_ver_ = -1, vox_display_ = -1, vox_dims_[4] = {0, 0, 0, 0};
   long long vox_calls_ = 0, vox_bytes_ = 0;
