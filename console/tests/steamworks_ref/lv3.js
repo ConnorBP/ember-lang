@@ -10,7 +10,7 @@ module.exports = [
     m.goal('W', 38, 12, 8, 4, 18); },
   act: { neck1: ['clay', 20, 20], neck2: ['clay', 20, 18], digNeck: ['dig', 20, 20], digNeck2: ['dig', 20, 18] }, depth: 5,
   solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
-{ id: 'skim', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['B'],
+{ id: 'skim', open: 'one dig of three is a guess and fire before or after wins; two goals and a spout valve are to be built', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['B'],
   build(m) {
     m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
     m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
