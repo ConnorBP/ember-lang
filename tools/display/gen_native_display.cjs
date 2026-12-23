@@ -221,17 +221,24 @@ function buildVectors() {
   for (let i = 0; i < 16; i++) { palFlash[i * 4] = 40 + i * 5; palFlash[i * 4 + 1] = 30 + i * 6; palFlash[i * 4 + 2] = 60 + i * 4; palFlash[i * 4 + 3] = 255; }
   palFlash.set([8, 10, 40, 255], 4); palFlash.set([255, 240, 210, 255], 14 * 4);
   out.palettes = { page: hexOf(pal0), flash: hexOf(palFlash) };
+  const DEFAULT_GLOW = W.EPD.DEFAULT_GLOW;
+  const palDark = new Uint8Array(64), palWhite = new Uint8Array(64);              // the Calm palette flash: dark to white
+  for (let i = 0; i < 16; i++) { palDark.set([10, 10, 20, 255], i * 4); palWhite.set([250, 250, 240, 255], i * 4); }
 
   const fakeEl = () => ({ parentNode: { insertBefore() {} }, addEventListener() {}, style: { setProperty() {} }, classList: { toggle() {} },
     getAttribute: () => null, setAttribute() {}, className: '', width: 160, height: 144 });
   const screens = [];
   function Scr(name) {
     const calls = [], EPD = W.EPD;
-    let pipePal = new Uint8Array(64);
+    let pipePal = new Uint8Array(64), pipeGlow = null;
     EPD.create = function () {
       return { gl: { isContextLost: () => false },
-        setPalette: (p) => { pipePal = new Uint8Array(p); calls.push(['pal', fnvBytes(p)]); },
-        setLook: (P, floor) => calls.push(['look', P.label, P.k1, P.k2, floor, fnvBytes(EPD.buildLut(pipePal, P, floor))]),
+        setPalette: (p, g) => { pipePal = new Uint8Array(p); pipeGlow = g ? new Uint8Array(g) : null; calls.push(['pal', fnvBytes(p)]); },
+        setLook: (P, floor, lut) => {
+          const own = EPD.buildLut(pipePal, P, floor, undefined, pipeGlow || undefined);
+          if (lut && fnvBytes(lut) !== fnvBytes(own)) throw new Error('the table handed to the pipe is not the one for its palette and glow');
+          calls.push(['look', P.label, P.k1, P.k2, floor, fnvBytes(own)]);
+        },
         draw: (st) => calls.push(['draw', st.level, st.plane ? fnvBytes(st.plane) : null, st.s, st.fx, st.glow, st.gain, fnvBytes(st.fb)]),
         status: () => ({}) };
     };
@@ -248,6 +255,8 @@ function buildVectors() {
       screen(nm) { step({ op: 'screen', name: nm }, () => { r.setScreen(nm); }); },
       floor(n) { step({ op: 'floor', n }, () => { r.setFloor(n); }); },
       calm(on) { step({ op: 'calm', on }, () => { r.setCalm(on); }); },
+      // the cart's colours from the core (render.js syncPalette): hex = 16 RGBA bytes, glow = the 32 ec_palette_glow bytes
+      sync(pal, glow, snap) { return step({ op: 'sync', hex: hexOf(pal), glow: hexOf(glow || DEFAULT_GLOW), snap: !!snap }, () => r.syncPalette(pal, glow || DEFAULT_GLOW, !!snap)); },
       level(n) { step({ op: 'level', n }, () => { r.setLevel(n); }); },
       invalidate() { step({ op: 'invalidate' }, () => { r.invalidate(); }); },
       resize(aw, ah) { let q; step({ op: 'resize', aw, ah }, () => { q = r.resize(aw, ah); return undefined; }); const o = ops[ops.length - 1]; o.s = q.s; o.w = q.cssW; o.h = q.cssH; },
@@ -314,6 +323,28 @@ function buildVectors() {
   add(S);
   S = Scr('ladder_crisp_closed_loop'); S.palette('page'); S.resize(480, 432); S.screen('crisp'); S.loop(500, (k) => (k[0] > 0 ? 40 : 15));
   if (!(S.r.ladder > 0)) throw new Error('crisp closed loop did not demote');
+  add(S);
+  // ---- cart palettes (plan_CART_PALETTES 3.3): a palette change through syncPalette, one draw and one table each ----
+  S = Scr('palette_change'); S.palette('page'); S.resize(480, 432);
+  S.draw('bands', 100, null); S.sync(palFlash); S.draw('bands', 100, null); S.draw('bands', 100, null); S.sync(palFlash); S.sync(pal0); S.draw('bands', 100, null);
+  const g1 = new Uint8Array(DEFAULT_GLOW); g1[3] = 48; g1[16 + 3] = 0; g1[9] = 0;       // glow alone is a change
+  S.sync(pal0, g1); S.draw('bands', 100, null); S.sync(pal0, g1); S.draw('bands', 100, null); add(S);
+  S = Scr('palette_calm_flash'); S.palette('page'); S.resize(480, 432); S.calm(true); S.sync(palDark, null, true);
+  for (let i = 0; i < 3; i++) S.draw('fill1', 100, null);
+  S.sync(palWhite); for (let i = 0; i < 80; i++) S.draw('fill1', 100, null);
+  S.sync(palDark); for (let i = 0; i < 40; i++) S.draw('fill1', 100, null); add(S);
+  S = Scr('palette_calm_flash_plane'); S.palette('page'); S.resize(480, 432); S.calm(true); S.sync(palDark, null, true);
+  for (let i = 0; i < 3; i++) S.draw('fill1', 80, 'plane_a');
+  S.sync(palWhite); for (let i = 0; i < 80; i++) S.draw('fill1', 80, 'plane_a'); add(S);
+  S = Scr('palette_calm_glow_fade'); S.palette('page'); S.resize(480, 432); S.calm(true); S.draw('fire', 100, null);
+  const g2 = new Uint8Array(DEFAULT_GLOW); for (let i = 0; i < 16; i++) g2[i] = i < 8 ? 96 : 0;
+  S.sync(pal0, g2); for (let i = 0; i < 12; i++) S.draw('fire', 100, null);
+  S.sync(palFlash, DEFAULT_GLOW, true); S.draw('fire', 100, null); S.calm(false); S.draw('fire', 100, null); add(S);
+  S = Scr('palette_snap'); S.palette('page'); S.resize(480, 432); S.calm(true); S.draw('bands', 100, null);
+  S.sync(palFlash, null, false); S.draw('bands', 100, null); S.sync(palDark, null, true); S.draw('bands', 100, null);
+  S.sync(palDark, null, true); S.draw('bands', 100, null); add(S);
+  S = Scr('palette_60_in_60_frames'); S.palette('page'); S.resize(480, 432); S.draw('bands', 100, null);
+  for (let f = 0; f < 60; f++) { const p = new Uint8Array(pal0); p[4 + 0] = (11 + f) & 255; p[8 + 1] = (200 - f) & 255; S.sync(p); S.draw('bands', 100, null); }
   add(S);
   out.screen = screens;
   out.passes = buildPasses(bufArr, { page: pal0, flash: palFlash }, pj);

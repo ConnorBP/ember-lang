@@ -65,6 +65,14 @@ using ModuleExportTable = std::unordered_map<std::string, std::vector<ModuleExpo
 // No shipped native retains a slice ptr today, so C3 is "accidentally safe";
 // this field is the annotation surface a future retaining native sets to true
 // to get the guard. See demo/SLICE_ESCAPE_SAFETY_INVESTIGATION.md §5.4/§6.3.
+// A native the JIT emitters may replace with inline code (only when the compile asks for it: CodeGenCtx::audio). The
+// extension that registers the native sets it; a host that binds its own function to the same name replaces the whole
+// NativeSig, so the marker never outlives the function it describes.
+enum class NativeIntrinsic : uint8_t {
+    None = 0,
+    AudioLoadF32, AudioStoreF32, AudioLoadF64, AudioStoreF64,   // ext_audio's audio_load_sample / audio_store_sample (+_f64)
+};
+
 struct NativeSig {
     std::string name;
     void* fn_ptr = nullptr;
@@ -72,6 +80,8 @@ struct NativeSig {
     std::vector<Type> params;
     uint32_t permission = 0;
     bool retains = false;  // C3: may this native retain a slice ptr past the call?
+    NativeIntrinsic intrinsic = NativeIntrinsic::None;   // see NativeIntrinsic
+    bool weak = false;     // yields to a script fn of the same name in the caller's namespace (a native added after scripts were published)
 };
 
 // Operator-overload registry: (type_name, operator) -> native fn ptr + sig.

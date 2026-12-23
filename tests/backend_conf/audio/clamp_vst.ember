@@ -1,0 +1,13 @@
+global canary: i64[4] = [1111, 2222, 3333, 4444];
+@plugin("Clamp", "Ember", "1.0.0", "Fx")
+@param(0, "Gain", 0.0, 2.0, 1.0, "")
+@realtime
+fn process_f32(ctx: i64, frames: i64) -> void {
+    let mut i: i64 = 0;
+    while (i < frames) { audio_store_sample(ctx, 0, i, 0.5f); i += 1; }
+    canary[0] = canary[0] + 0;
+}
+fn get_latency() -> i64 { return canary[1]; }
+fn get_tail() -> i64 { return 0; }
+fn save_state() -> i64 { return 0; }
+fn load_state(ptr: i64, len: i64) -> void { return; }

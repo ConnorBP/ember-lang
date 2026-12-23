@@ -1604,6 +1604,10 @@ async function findWorkerChecks() {
   }
   if (!MODULES.length) console.log('-- module checks skipped (no module argument)');
   timing();
+  {
+    const names = Lex.paletteNames('palette(r"""\n  0b0e14:VOID  34503a:MOSS 8e1d19*1:EMBER #85552f:TIMBER ffb53d*5:amber\n  d4401c\n"""); let x: i64 = 0; // a:b 123456:toolongnamehere\n');
+    check(names['0b0e14'] === 'VOID' && names['34503a'] === 'MOSS' && names['8e1d19'] === 'EMBER' && names['85552f'] === 'TIMBER' && names['ffb53d'] === 'AMBER' && !('d4401c' in names) && Object.keys(names).length === 5, 'Lex.paletteNames reads NAME from palette text tokens (hash, glow mark, lower case), and nothing else');
+  }
   console.log('checks: ' + checks + ', failures: ' + failures);
   if (failures) { console.log('ide_logic_test: FAIL'); process.exit(1); }
   console.log('ide_logic_test: PASS');

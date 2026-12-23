@@ -446,6 +446,16 @@ fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang
     // 5. Articulated styled wheels
     draw_styled_wheel(rwx, rwy, rspin);
     draw_styled_wheel(fwx, fwy, fspin);
+
+    // MAGWHEELS fitted and on: a ring round each tire, brighter with the level, flickering when they are pulling
+    if (g_lv_mag > 0 && g_mag_on) {
+        let mc: i64 = (g_lv_mag >= 4) ? GLOW : ((g_lv_mag >= 2) ? SPARK : TIDE);
+        let pull: bool = show_fx && (g_t / 2) % 2 == 0;
+        color(pull ? FROST : mc);
+        circb(rwx, rwy, 5);
+        circb(fwx, fwy, 5);
+        if (g_lv_mag >= 3) { circb(rwx, rwy, 6); circb(fwx, fwy, 6); }
+    }
 }
 
 fn draw_vehicle() {
@@ -457,6 +467,19 @@ fn draw_vehicle() {
         g_fw_x / FP - cam_x_px, g_fw_y / FP - cam_y_px,
         g_ang, g_rw_spin, g_fw_spin, true
     );
+    draw_windup_bar(g_cx / FP - cam_x_px, g_cy / FP - cam_y_px);
+}
+
+// The gyro's wind-up while a direction is held in the air: a 12 px bar over the car, TIDE while it fills and GLOW when full.
+fn draw_windup_bar(sx: i64, sy: i64) {
+    if (g_mode != M_PLAY || g_rw_gnd || g_fw_gnd || g_spool == 0) { return; }
+    let w: i64 = clamp_i64((abs_i64(g_spool) * 12) / GYRO_FULL, 1, 12);
+    let bx: i64 = sx - 6;
+    let by: i64 = sy - 20;
+    color(VOID); rect(bx - 1, by - 1, 14, 4);
+    color(STEEL); rectb(bx - 1, by - 1, 14, 4);
+    color((w >= 12) ? ((g_t / 3) % 2 == 0 ? GLOW : SPARK) : TIDE);
+    rect(bx, by, w, 2);
 }
 
 fn draw_parts() {

@@ -1067,6 +1067,13 @@ struct Checker {
         return nullptr;
     }
 
+    // Does a bare call `name(...)` made inside namespace `ns` reach the native of that name? A weak native yields to `ns::name`.
+    // Every place that resolves a bare call asks here, so that they all agree.
+    bool bare_call_is_native(const std::string& name, const std::string& ns) const {
+        const auto it = natives->find(name);
+        if (it == natives->end()) return false;
+        return !(it->second.weak && !ns.empty() && script_slots->count(ns + "::" + name));
+    }
     // Security repair (K1-NS-HANDLE / lambda decoy / XK-NS-RETAIN /
     // K1-NS-UPGRADE): script fns are keyed by QUALIFIED name everywhere that
     // matters at runtime (script_slots, script_sigs, dispatch). Every lookup of
@@ -1147,7 +1154,7 @@ struct Checker {
             std::string q = c.module_alias + "::" + c.name;
             return script_slots->count(q) ? q : "";
         }
-        if (natives->count(c.name)) return "";
+        if (bare_call_is_native(c.name, ns)) return "";
         if (script_slots->count(c.name)) return c.name;
         if (!ns.empty()) {
             std::string q = ns + "::" + c.name;
@@ -3138,7 +3145,7 @@ struct Checker {
             auto it = natives->find(n);
             return it != natives->end() && it->second.retains;
         };
-        if (natives->count(c.name)) return native_retains(c.name);
+        if (bare_call_is_native(c.name, ns)) return native_retains(c.name);
         if (script_slots->count(c.name)) return false;
         if (!ns.empty()) {
             const std::string q = ns + "::" + c.name;
@@ -4770,7 +4777,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         namespace_resolved:
         // resolve: native first, then script function
-        auto nit = natives->find(c->name);
+        auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
         auto sit = script_slots->find(c->name);
         if (nit == natives->end() && sit == script_slots->end()) {
             // Tier 1 namespaces: if we're inside a namespace, try the qualified
