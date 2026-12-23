@@ -454,7 +454,7 @@ void vox_tests(ShaderGl& sg, const std::string& repo, const std::string& outdir)
     sg.clear_programs();
     std::vector<int> prog_of;
     for (int pass = 0; pass < 3; ++pass) {   // 0 a small budget, 1 no limit, 2 no limit in the 128 x 48 x 128 world of the game
-      const int budget = pass == 0 ? 30000 : (1 << 30);   // small: the three copies of the map of heights alone are 3 x 327 KB, sent over the first frames
+      const int budget = pass == 0 ? 12000 : (1 << 30);   // small: the map of heights (80 rows a copy in this world) is sent over the first frames too
       std::string src = src0;
       if (pass == 2) src = repl_all(repl_all(repl_all(src, "vox_new(64, 32, 64)", "vox_new(128, 48, 128)"), "63 | (3 << 8) | (63 << 16)", "127 | (3 << 8) | (127 << 16)"), "63 | (1 << 8) | (63 << 16)", "127 | (1 << 8) | (127 << 16)");
       g_vox_budget = budget;
