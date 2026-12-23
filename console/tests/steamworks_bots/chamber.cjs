@@ -30,6 +30,7 @@ fn pl_report() {
     tracen(g_dig_used);
     tracen(g_goal_n);
     for (let mut k: i64 = 0; k < g_goal_n; k += 1) { tracen(gl_cur[k]); tracen(gl_tgt[k]); }
+    tracen(g_lost_w + g_lost_l + g_lost_o);
 }
 fn pl_drive() {
     let op: i64 = load(50);
@@ -112,7 +113,7 @@ async function open(o = {}) {
   if (canC) for (let i = 0; i < 4000; i++) { Mod._ec_tick(0); const st = Mod._ec_wasm_step(50); if (st === 2 || st === 3) break; await new Promise((r) => setImmediate(r)); }
   const slots = Mod._ec_saves() >> 2;
   const tick = (op, arg) => { Mod.HEAP32[slots + 50] = op; Mod.HEAP32[slots + 51] = arg; Mod._ec_log_clear(); const r = Mod._ec_tick(0); if (r !== 0) throw new Error('tick rc ' + r + ' ' + Mod.UTF8ToString(Mod._ec_diag_ptr(), Mod._ec_diag_len())); return Mod._ec_stat(1); };
-  const report = () => { tick(6, 0); const t = Mod.UTF8ToString(Mod._ec_log_ptr(), Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); const n = t[4]; const goals = []; for (let k = 0; k < n; k++) goals.push([t[5 + 2 * k], t[6 + 2 * k]]); return { won: t[0] === 1, steps: t[1], clay: t[2], digs: t[3], goals }; };
+  const report = () => { tick(6, 0); const t = Mod.UTF8ToString(Mod._ec_log_ptr(), Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)).map(Number); const n = t[4]; const goals = []; for (let k = 0; k < n; k++) goals.push([t[5 + 2 * k], t[6 + 2 * k]]); return { won: t[0] === 1, steps: t[1], clay: t[2], digs: t[3], goals, lost: t[5 + 2 * n] }; };
   return { Mod, tick, report, backend: canC ? Mod._ec_stat(16) : 0 };
 }
 

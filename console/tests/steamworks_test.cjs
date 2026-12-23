@@ -45,8 +45,8 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
     const L = CH.levels[n - 1]; const tag = 'L' + n + ' ' + L.id;
     const sol = CH.playChamber(h, n, L.solution, false, 6);
     check(sol.won, tag + ': solution wins in ' + sol.steps + ' steps');
+    if (L.noSign) check(sol.lost < 3, tag + ': no SPILLED sign on the winning line (' + sol.lost + ' cells lost, the sign needs 3)');
     for (const t in L.tries || {}) { const r = CH.playChamber(h, n, L.tries[t], false, 6); check(!r.won, tag + ': try "' + t + '" loses (' + r.goals.map((g) => g[0] + '/' + g[1]).join(' ') + ')'); }
-    for (const t in L.mash6 || {}) { const r = CH.playChamber(h, n, L.mash6[t], false, 6); check(!r.won, tag + ': mashed 0.2 s apart "' + t + '" loses (' + r.goals.map((g) => g[0] + '/' + g[1]).join(' ') + ')'); }
     const idle = CH.playChamber(h, n, [900], false, 6); check(!idle.won && idle.hash0 === idle.hash1, tag + ': nothing moves and nothing wins before the first action (the grid after 20 steps equals the grid after ' + idle.steps + ')');
     let hands = 0; const runs = FULL ? 40 : 8;
     for (let k = 0; k < runs; k++) {

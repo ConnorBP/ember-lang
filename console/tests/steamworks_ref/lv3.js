@@ -10,13 +10,14 @@ module.exports = [
     m.goal('W', 38, 12, 8, 4, 18); },
   act: { neck1: ['clay', 20, 20], neck2: ['clay', 20, 18], digNeck: ['dig', 20, 20], digNeck2: ['dig', 20, 18] }, depth: 5,
   solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
-{ id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', goal: 'GOAL OIL 28, THEN PRESSURE 20', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
+{ id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'DIG FIRST. SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', goal: 'GOAL OIL 28, THEN PRESSURE 14', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
   build(m) {
     m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
     m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
     m.air(30, 10, 2, 20).air(32, 10, 12, 2).air(36, 12, 8, 4).fill(36, 9, 8, 1, G).fill(44, 10, 1, 2, G);
     m.gate0(33, 10, 2, 2, GA, 1);                                                                  // spout valve: open, the cup vents the tank
-    m.goal('O', 36, 12, 8, 4, 28).goal('P', 20, 19, 1, 1, 30, 20); },
+    m.fill(20, 14, 1, 4, X).fill(20, 13, 1, 1, G);                                                 // a brick lid in the roof of the tank: it bears 20, so a tank that is heated shut for long blows it
+    m.goal('O', 36, 12, 8, 4, 28).goal('P', 20, 19, 1, 1, 30, 14); },
   act: { top: ['dig', 29, 20], mid: ['dig', 29, 24], low: ['dig', 29, 29] }, solution: ['mid', 'B', 'g0', 'A'],
   tries: { top: ['top', 'B', 'g0', 'A'], low: ['low', 'B', 'g0', 'A'], oneValve: ['mid', 'B'], early: ['mid', 'A', 'B'], mash: ['mid', 'B', 'A'] } },
 { id: 'one_bang', hint1: 'IS THAT ENOUGH OIL FOR THREE BRICKS?', hint2: 'A BANG NEEDS A CLOSED ROOM', open: 'the sill doses the oil, so any wait wins (review of 2026-12-23); a valve at the foot of the tank with a slow flow is to be built', mirror: true, name: 'ONE BANG', digs: 0, clay: 0, gatesUsed: ['A', 'B'], twice: 2, depth: 4,
@@ -30,7 +31,7 @@ module.exports = [
     m.air(35, 14, 10, 8).fill(35, 16, 10, 6, W).fill(35, 13, 10, 1, G);                              // the water behind them
     m.goal('W', 22, 18, 10, 6, 20).goal('O', 10, 10, 12, 3, 30); },
   act: {}, solution: ['A', 60, 'A', 'B'], tries: { spark: ['B'], leaveOpen: ['A', 60, 'B'] } },
-{ id: 'water_lock', hint1: 'WHAT CAN THE BEND HOLD?', hint2: 'A COLUMN OF WATER IS A PLUG', mirror: true, name: 'WATER LOCK', digs: 1, clay: 0, gatesUsed: ['B'], twice: 1, depth: 3,
+{ id: 'water_lock', noSign: true, hint1: 'WHAT CAN THE BEND HOLD?', hint2: 'A COLUMN OF WATER IS A PLUG', mirror: true, name: 'WATER LOCK', digs: 1, clay: 0, gatesUsed: ['B'], twice: 1, depth: 3,
   build(m) {
     m.air(13, 20, 12, 9).fill(13, 23, 12, 6, W).fill(15, 20, 1, 7, S);                                  // boiler; its left end is a dip tube
     m.air(13, 12, 2, 8).air(2, 12, 11, 2).air(2, 14, 9, 5).fill(2, 11, 6, 1, G);                        // the tube goes up through the roof to the basin

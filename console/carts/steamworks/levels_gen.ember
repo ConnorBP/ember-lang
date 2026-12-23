@@ -233,8 +233,10 @@ fn build_lv9() {
     lv_fill(36, 9, 8, 1, M_GRATE);
     lv_fill(44, 10, 1, 2, M_GRATE);
     lv_gate(33, 10, 2, 2, M_GATE_A, 1);
+    lv_fill(20, 14, 1, 4, M_BRICK);
+    lv_fill(20, 13, 1, 1, M_GRATE);
     lv_goal(GOAL_OIL, 36, 12, 8, 4, 28, 0);
-    lv_goal(GOAL_GAUGE, 20, 19, 1, 1, 30, 20);
+    lv_goal(GOAL_GAUGE, 20, 19, 1, 1, 30, 14);
     lv_done();
 }
 
