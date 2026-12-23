@@ -345,7 +345,7 @@ jobs:
           - group: one
             tests: "core hub:a hub:b hub:c hub:d hub:e hub:f"
           - group: two
-            tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o"
+            tests: "hub:g hub:h hub:i hub:j hub:k hub:l hub:m hub:n hub:o polish music"
           - group: three
             tests: "hub:s0 hub:s1 hub:s2 hub:s3 hub:s4 hub:s5"
           - group: four

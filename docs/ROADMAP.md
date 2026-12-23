@@ -3258,18 +3258,18 @@ The three finished Romi games (a rhythm game, a castle defence with a scoreboard
 
 Romi's Castle (`feat/romis-castle-2b`, cart `romis_castle`, 19th pre-loaded cart) was joined with GLASSKEY HALL, LANTERN WALL and SPIRE FLIGHT. The sorted launcher grid now holds 19 carts (20 bundled with the launcher); launch inputs, counts and the pins that move with the set were retaken from real runs. The cart is unchanged (md5 `4166b12a`). The review's open list:
 
-- [ ] Bellmaw keeps its cracks after a death, or its Mothling spawns get slower: decide which, then run the end-to-end test without hand-edited saves.
-- [ ] Library rooms (Map Room, Reading Nook) are bare: furnish them.
-- [ ] Great Hall, Gallery and Banner Hall look alike: give each its own look.
-- [ ] Shortcuts after each gift (a way back to the hub once a wing gift is won).
-- [ ] The pause NEXT line does not know the Undercroft.
-- [ ] Hint toasts for the Cistern hole and the Hush veil.
-- [ ] Music for zones 4 to 7 and for the ending.
-- [ ] Scoreboard submit, a finished badge on the title, credits, and check the TIME 0:00:00 on the ending screen.
-- [ ] Cobwarden art and a second attack.
-- [ ] Bridge remnants in D2.
-- [ ] The Crown Gate's upper area.
-- [ ] The R1 moon over the corbel.
+- [x] Bellmaw keeps its cracks after a death or after leaving (SAV_WING_D bits 0-1) and its Mothlings come slower (first 420 ticks, then every 480); the end-to-end test now runs NEW GAME to the ending in one session at three hearts (2026-12-23, branch feat/romis-castle-polish; `plan_ROMIS_CASTLE.md` 16 "The polish pass: play and clarity").
+- [x] Library rooms (Map Room, Reading Nook) were bare: furnished (2026-12-23, the look pass; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the look").
+- [x] Great Hall, Gallery and Banner Hall looked alike: each has its own look (2026-12-23, the look pass; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the look").
+- [x] Shortcuts after each gift: kneel again at a used shrine and Romi is back at the Foyer lantern with full hearts in about 1.3 seconds (2026-12-23).
+- [x] The pause NEXT line knows every wing (nineteen numbered lines), and the pause screen has a small map with the goal room marked (2026-12-23).
+- [x] Hint toasts for the Cistern hole and the first Hush veil, each once (SAV_WING_C bits 0-1) (2026-12-23).
+- [x] Music for zones 4 to 7, for the bosses and for the ending: eight tunes on one theme, changed on bar lines, and stings in their keys (2026-12-23; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the music"). Not yet judged by ear, and the bass filters wait for the engine's filter lines (TODO).
+- [x] Scoreboard submit (SELECT on the ending card, the castle total `main`), a finished badge on the title, a credits page without names; the play time runs (could not reproduce 0:00:00: the clock counts castle ticks and is saved with every event; now checked in the end-to-end run and shown on the pause screen) (2026-12-23).
+- [x] Cobwarden art: a cobwebbed stone spider with a readable tell; the second attack, the rubble (2026-12-23).
+- [x] Bridge remnants in D2 (2026-12-23, the look pass; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the look").
+- [x] The Crown Gate's upper area (2026-12-23, the look pass; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the look").
+- [x] The R1 moon over the corbel (2026-12-23, the look pass; `plan_ROMIS_CASTLE.md` 16 "The polish pass: the look").
 - [x] The older Castle safety tests mended for all 22 rooms (2026-12-23, branch feat/romis-castle-2b). `romis_castle_stone_test.cjs` and `romis_castle_edges_test.cjs` read the rooms, exits and names from the cart source and fail on a room they do not cover: every edge in both directions crossed the way a player does on the real cart (no death, at most one heart, a safe point clear of thorns and foes, no bounce loop, no tick inside stone), random play from every foothold, a Romi who stands still after each arrival (240 ticks, 120 in a boss room) or at each lantern (900 ticks) loses no heart. Game faults fixed: D2's open west edge (arrived in H3's stone), the corner nudge that slid Romi out of a wall edge, H3's east-doorway Rattlepots (asleep from x 148 / x 64; the kit's east doorway freed the second pot to land in the key walk), the R2 and R1 Mothlings and the Cellar Stair Dustling that walked into a waiting Romi, a guard whose patrol is under 6 px wide is a post (the L4 west guard flickered), a safe point is never set on a footing a foe shares, the Hover scroll text (UP once falling). Hub parts a-o and s0-s5, door, keys, roof, throne, undercroft, exits and walk pass. Retired with the rules they pinned: the two-gift build's gifts notice, end card and H0 teaser (keys test), the L4 'every landing on the west stack is hurt' rule and L4unsafe I5 (user option A). Loosened, by name: the edges tick-cost bound 28,000 to 32,000 units (U3 glints reach 28.9k; the real limit is 1,000,000), the foes-mode hearts rule is at most one heart in the first 90 ticks and three in all (a bot that walks into a patrolling foe again after its i-frames is not an unfair room). Gate: `tools/check_console_web.sh` wave 4 runs the door and keys tests, stone parts a-d, edges still in 4 shards and one seed-picked shard of each of plain, glide and foes (`ROMI_SWEEP_SEED`); `ROMI_SWEEP=full` runs every shard and the late (Dash and Hover) mode too.
 
 ## CAIRNLIGHT Joins the Main Line and Gets Its Own 16 Colours (2026-12-22)

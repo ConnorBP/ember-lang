@@ -108,6 +108,8 @@ fn title_menu_draw() {
     textscale(1);
     if (g_sv_notice > 0) {
         ui_text_c("NEW SAVE", 32, AMBER);   // takes the subtitle's line while it shows
+    } else if (pol_finished()) {
+        pol_title_badge();      // the castle was lit: the subtitle says so, with two stars and the small grey owl on the tower
     } else {
         ui_text_c("A FAIRY ADVENTURE", 32, FOG);
     }
@@ -129,7 +131,8 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
-    // SCORES is a row, so the line under the panel is free: it stays empty (a series line would go here, plan 16, keys.md)
+    // under the panel: the best finishing time, once the castle has been lit
+    if (pol_finished() && g_sv[SAV_FIN_BEST] > 0) { pol_best_line(); }
 }
 
 // ---- options: the music volume (applied at once, kept in the save and written when the screen is left) ----

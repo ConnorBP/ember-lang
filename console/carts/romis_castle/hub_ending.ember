@@ -1,11 +1,14 @@
 // ROMI'S CASTLE - the ending scenes (SCENE_END, entered through mode_enter(M_SCENE, SCENE_END) by hub_ending): the light returns, the finished card, the teaser of the next tale.
 
 // ---- the ending: SCENE_END (the light returns, the finished card, the teaser), pages of A ----
+const END_LAST: i64 = 3;         // the pages: 0 the castle, 1 the finished card, 2 the credits, 3 the next tale
+
 fn end_scene_tick() {
     g_scene_t += 1;
+    if (g_end_page == 1 && g_scene_t > 40 && in_press(SELECT)) { ui_sfx_ok(); lb_ui_open(pol_score(), true, LB_MAIN); return; }
     if (g_scene_t > 40 && in_ok()) {
         ui_sfx_ok();
-        if (g_end_page >= 2) { mode_enter(M_TITLE, 0); return; }
+        if (g_end_page >= END_LAST) { mode_enter(M_TITLE, 0); return; }
         g_end_page += 1;
         g_scene_t = 0;
     }
@@ -14,6 +17,7 @@ fn end_scene_tick() {
 fn end_scene_draw() {
     if (g_end_page == 0) { end_draw_castle(); }
     else if (g_end_page == 1) { end_draw_card(); }
+    else if (g_end_page == 2) { end_draw_credits(); }
     else { end_draw_teaser(); }
 }
 
@@ -49,31 +53,48 @@ fn end_draw_castle() {
     if (t > 150 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 134, GLOW); }
 }
 
-// the finished card: what Romi found, how long it took and how many times Romi fell asleep
+// the finished card: what Romi found, how long it took, the score and how many times Romi fell asleep; SELECT opens the scoreboard with the score
 fn end_draw_card() {
     ui_backdrop();
-    ui_panel(10, 14, 140, 112, STEEL);
-    ui_text_shadow_c("THE CASTLE IS LIT", 20, GLOW, EMBER);
-    ui_text_c("ROMI'S CASTLE", 34, FROST);
-    spr(57, 34, 50, 0);
-    ui_count_at("", hub_motes_got(), HUB_NMOTES, 46, 51, FROST);
-    spr(S_HEART, 84, 50, 0);
-    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 94, 51, FROST);
-    cursor(24, 68);
+    ui_panel(10, 10, 140, 124, STEEL);
+    ui_text_shadow_c("THE CASTLE IS LIT", 16, GLOW, EMBER);
+    ui_text_c("ROMI'S CASTLE", 28, FROST);
+    spr(57, 34, 41, 0);
+    ui_count_at("", hub_motes_got(), HUB_NMOTES, 46, 42, FROST);
+    spr(S_HEART, 84, 41, 0);
+    ui_count_at("", hub_hearts_got(), HUB_NHEARTS, 94, 42, FROST);
+    cursor(24, 58);
     color(FROST);
     text("TIME ");
     ui_hms(g_sv[SAV_TIME]);
-    cursor(100, 68);
+    cursor(100, 58);
     text("DEATHS ");
     num(sv_field(SAV_POS, 6, 1023));
+    ui_text_c("SCORE", 71, FOG);
+    pol_score_draw(80);
     if (hub_motes_got() >= HUB_NMOTES) {
-        ui_text_c("EVERY STAR IN THE CASTLE IS LIT.", 84, GLOW);
+        ui_text_c("EVERY STAR IN THE CASTLE IS LIT.", 98, GLOW);
     } else {
-        ui_text_c("SOME STARS ARE STILL HIDDEN.", 84, FOG);
+        ui_text_c("SOME STARS ARE STILL HIDDEN.", 98, FOG);
     }
-    if (hub_hearts_got() >= HUB_NHEARTS) { ui_text_c("EVERY DEW HEART IS FOUND.", 94, GLOW); }
-    ui_text_c("THANK YOU FOR PLAYING", 108, FROST);
-    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 116, GLOW); }
+    if (hub_hearts_got() >= HUB_NHEARTS) { ui_text_c("EVERY DEW HEART IS FOUND.", 107, GLOW); }
+    ui_text_c("SELECT: SCOREBOARD", 116, AMBER);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 125, STEEL); }
+}
+
+// the credits: no names, only what the game is made of
+fn end_draw_credits() {
+    ui_backdrop();
+    ui_panel(10, 14, 140, 112, STEEL);
+    ui_text_shadow_c("ROMI'S CASTLE", 20, GLOW, EMBER);
+    ui_text_c("A GAME FOR EMBER POCKET", 36, FROST);
+    ui_text_c("WRITTEN IN EMBER", 48, FROST);
+    ui_text_c("STORY, PICTURES, MUSIC", 66, FOG);
+    ui_text_c("AND CODE ARE ALL IN", 75, FOG);
+    ui_text_c("THE CART YOU PLAYED", 84, FOG);
+    ui_text_c("THANK YOU FOR PLAYING", 102, GLOW);
+    spr(0 + (g_scene_t / 12) % 2, 76, 110, 0);
+    if (g_scene_t > 40 && (g_t / 24) % 2 == 0) { ui_text_c("PRESS A", 117, STEEL); }
 }
 
 // the teaser of the next tale of the series

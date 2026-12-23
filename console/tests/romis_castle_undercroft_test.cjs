@@ -86,6 +86,8 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
     check(Rn.s.room === 15 && Rn.s.e5hp === 1 && Rn.s.e0k === 0, 'boss: the Cobwarden stands in the hall and the shrine waits (shrine ' + (Rn.s.e0k === 0 ? 'hidden' : 'shown') + ')');
     const res = CB.fightCobwarden(Rn);
     check(res.ok, 'boss: three lantern hits beat the Cobwarden with real masks (' + res.ticks + ' ticks, ' + res.casts + ' casts, hearts ' + res.hp + ')' + (res.why ? ' ' + res.why : ''));
+    check(res.kinds.length >= 3 && res.kinds[0] === 'slam' && res.kinds[1] === 'rubble' && res.kinds.every((k, i) => k === (i % 2 === 0 ? 'slam' : 'rubble')), 'boss: the attacks alternate, slam first then rubble (' + res.kinds.join(', ') + ')');
+    check(res.hurts === 0, 'boss: a Romi who answers each tell (jump or plank for the slam, out of the marks for the rubble) loses no heart (lost ' + res.hurts + ')');
     Rn.idle(60);
     check(Rn.s.e0k === 13 && ((S.slot(1) >> 17) & 1) === 1, 'boss: the Dash shrine stands in its place and SAV_PROGRESS bit 17 is saved');
     // a restart: the boss does not come back; kneel at the shrine for Dash
@@ -97,6 +99,21 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: (1 << 10) | 3, 2: 593,
     for (let i = 0; i < 50; i++) s = S.st(U);
     for (let i = 0; i < 400 && s.hstate !== 0; i++) s = S.st(i % 20 === 5 ? A : 0);
     check((S.slot(1) & 4) === 4, 'boss: kneeling at the shrine teaches Dash');
+    // the control: a Romi who stands still on the east plank is safe from the slam but not from the rubble (the marks are set on where Romi stands, rocks fall through planks)
+    {
+      S.start(INSTR, { seed: 1, saves: SAVE() }); toHub();
+      S.tp(15, 125, 96); const R2 = new RT.Runner(S, world); R2.lag = 0; R2.lagQ = []; R2.s = S.st(0);
+      let slamSafe = true, hpAtRubble = -1, hurtByRock = 0, sawRubble = false, prevSt = -1;
+      for (let t = 0; t < 1500 && !hurtByRock; t++) {
+        const s2 = S.st(0);
+        if (s2.e5y === 1 && prevSt !== 1 && s2.e5p === 0) hpAtRubble = -2;
+        if (s2.e5y === 1 && s2.e5p === 1 && !sawRubble) { sawRubble = true; hpAtRubble = s2.hp; }
+        if (!sawRubble && s2.hp < R2.s.hp) slamSafe = false;
+        if (sawRubble && s2.hp < hpAtRubble) hurtByRock = hpAtRubble - s2.hp;
+        prevSt = s2.e5y;
+      }
+      check(slamSafe && sawRubble && hurtByRock > 0, 'boss: control: standing still on the plank, the slam misses but the rocks of the rubble hurt (' + hurtByRock + ' heart)');
+    }
   }
 
   if (want('walk')) {

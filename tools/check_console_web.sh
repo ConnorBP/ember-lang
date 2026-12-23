@@ -361,7 +361,7 @@ wave4_romis_sweeps() {
     ROMI_SHARD=$k/4 ROMI_HUB_PART=still node "$ROOT/console/tests/romis_castle_edges_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_edges_still_$k.log" 2>&1 &
     pids+=($!); names+=("romis_castle_edges_test still $k/4:$LOGDIR/romis_edges_still_$k.log:^romis_castle_edges_test: PASS")
   done
-  for m in door keys; do      # the Banner Hall walk (pots, 1 and 5 hearts) and the key, door and goal tests (about 2 and 3 minutes)
+  for m in door keys music; do      # the Banner Hall walk (pots, 1 and 5 hearts), the key, door and goal tests (about 2 and 3 minutes) and the music (20 s)
     node "$ROOT/console/tests/romis_castle_${m}_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/romis_$m.log" 2>&1 &
     pids+=($!); names+=("romis_castle_${m}_test:$LOGDIR/romis_$m.log:^romis_castle_${m}_test: PASS")
   done

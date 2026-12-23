@@ -32,12 +32,19 @@ import "hub_tiles.ember";
 // the layered style: zone banks, character tables, the layered draw
 import "hub_style.ember";
 import "hub_style_art.ember";
+import "hub_look.ember";
+import "hub_look_lib.ember";
+import "hub_look_halls.ember";
+import "hub_look_halls2.ember";
+import "hub_look_cw.ember";
 import "hub_art_foes.ember";
 import "hub_rooms.ember";
 import "hub_rooms_a.ember";
 import "hub_rooms_b.ember";
 import "hub_rooms_c.ember";
+import "hub_cobwarden.ember";
 import "hub_rooms_d.ember";
+import "hub_bellmaw.ember";
 import "hub_roof_art.ember";
 import "hub_rooms_e.ember";
 import "hub_gloam.ember";
@@ -51,5 +58,6 @@ import "hub_core.ember";
 import "hub_render.ember";
 
 import "hub_keys.ember";
+import "hub_polish.ember";
 // mode dispatch, the curtain fade, the boot and the tick
 import "modes.ember";

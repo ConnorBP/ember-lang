@@ -39,7 +39,7 @@ const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
 const BUNDLE = path.join(REPO, 'console', 'carts', 'romis_castle.ember');
 const TESTS_DIR = path.join(REPO, 'console', 'tests');
 const BOTS_DIR = path.join(TESTS_DIR, 'romis_castle_bots');
-const CHECKPOINT_BYTES = 330000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
+const CHECKPOINT_BYTES = 350000;   // the plan's KB is 1,000 bytes   // the whole of game 1 (2026-12-23: 345,000 became 350,000 for the polish fixes (a wake column, the goal line); 330,000 became 345,000 for the look pass, which added 26 KB of art: seven decor banks, three mid walls, the Cobwarden's two steps; the bundle is about 336 KB, the 450 KB fuzz ceiling is unchanged) (2026-12-22: the kit is 223 KB with the 11 stand-ins; the Undercroft, the Roof and the Crown are about 25 KB each, the Throne 20); OUR number, not the console's: the real limit is kMaxSourceBytes 1,048,576 (console/core/ember_console.hpp); the 450 KB fuzz ceiling and the stop rule (plan 9.2) are unchanged
 const cartSrc = fs.readFileSync(BUNDLE, 'utf8');
 // the neighbours of each room (HUB_EXITS: room * 4 + d), to tell an edge flip from a hub entry in the room-change logs
 const FLIP_EXITS = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8').match(/const HUB_EXITS: i64\[\d+\] = \[([\s\S]*?)\];/)[1].replace(/\/\/.*$/gm, '').split(',').map((x) => x.trim()).filter((x) => x).map(Number);
@@ -329,7 +329,7 @@ const pctl = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); return s
     o[19] &= 0x3f; cap(20, 999999); cap(21, 999999); o[22] = 0;
     if (((o[23] >> 4) & 7) > 4) o[23] &= 15;
     o[23] &= 0x7f;
-    for (let i = 24; i <= 26; i++) o[i] &= 0x7fffffff;      // the wing words C, D and E keep their 31 bits
+    o[24] &= 15; o[25] &= 3; if (o[25] === 3 && ((o[1] >> 18) & 1) === 0) o[25] = 2; o[26] &= 0x7fffffff;      // the wing words: C keeps the four toast bits, D the two crack bits (three cracks are a win: progress bit 18), E its 31 bits
     for (let i = 27; i < 31; i++) o[i] = 0;
     return o.slice(0, 31);
   };

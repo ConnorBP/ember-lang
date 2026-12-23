@@ -28,8 +28,6 @@ fn hub_floor_feet(tx: i64) -> i64 {
     return 120;
 }
 
-global g_hub_tune: bool = false;    // the castle tune is playing (music calls wait for it)
-
 fn hub_has_lantern(r: i64) -> bool {
     for (let mut i: i64 = 0; i < 5; i += 1) {
         if (HUB_LANT_ROOM[i] == r) { return true; }
@@ -37,26 +35,13 @@ fn hub_has_lantern(r: i64) -> bool {
     return false;
 }
 
-// the zone's music section, and a softer arpeggio in the lantern rooms
-fn hub_music_room() {
-    audio_zone_section(g_hub_zone);
-    if (hub_has_lantern(g_hub_room)) { music_lane(2, 8); } else { music_lane(2, 15); }
-}
-
-fn hub_set_zone(r: i64) {
-    let z: i64 = HUB_ZONE[r];
-    let changed: bool = z != g_hub_zone;
-    g_hub_zone = z;
-    if (changed && g_hub_tune) { hub_music_room(); }
-}
-
-// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point, the name card and the zone's music section
+// the rest of a room entry, once its tiles are loaded: entities, the visited bit, the safe point and the name card
 fn hub_room_ready(r: i64) {
     g_hub_room = r;
     hub_sync();
     hub_spawn_entities(r);
     g_sv[SAV_ROOMS] = g_sv[SAV_ROOMS] | (1 << r);
-    hub_set_zone(r);
+    g_hub_zone = HUB_ZONE[r];
     g_hub_name_t = NAME_T;
     g_hub_safe_x = hub_safe_pull(hub_px(), hub_py());
     g_hub_safe_y = hub_py();
@@ -65,9 +50,6 @@ fn hub_room_ready(r: i64) {
     g_hub_buf = 0;
     g_hub_lit = false;
     if (r >= 11) { hub_wing_enter(r); }
-    if (g_hub_tune) {
-        if (hub_has_lantern(r)) { music_lane(2, 8); } else { music_lane(2, 15); }
-    }
 }
 
 // called on the dark frame by mode_apply: Romi wakes with full hearts at the lantern (or at the start)
@@ -88,7 +70,6 @@ fn hub_enter() {
     g_hub_dashed = 0;
     g_hub_pips = HOVER_T;
     g_hub_zone = -1;
-    g_seq_i = -1;
     g_hub_pend = -1;
     g_hub_scroll = 0;
     g_hub_chk = true;
@@ -236,12 +217,11 @@ fn hub_play_tick() {
     hub_bolts_tick();
     hub_enemies_tick();
     hub_hazard_tick();
-    if (g_hub_room >= 11) { hub_wing_tick(); }
+    if (g_hub_room >= 11) { hub_wing_tick(); } else if (g_hub_room == 0) { pol_goal_hint(); }
     hub_pickup_tick();
     hub_prune_step();
     hub_interact_tick();
     hub_edge_tick();
-    tick_jingle();
     if (g_hub_dead) {
         g_hub_dead = false;
         hub_die();
