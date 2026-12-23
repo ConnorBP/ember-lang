@@ -10,7 +10,7 @@ module.exports = [
     m.goal('W', 38, 12, 8, 4, 18); },
   act: { neck1: ['clay', 20, 20], neck2: ['clay', 20, 18], digNeck: ['dig', 20, 20], digNeck2: ['dig', 20, 18] }, depth: 5,
   solution: ['neck1', 'neck2', 'B', 'g1', 'digNeck'], tries: { heat: ['B'], oneLump: ['neck1', 'B'] } },
-{ id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
+{ id: 'skim', hint1: 'THE OIL IS OUT. WHAT MAKES STEAM PRESSURE NOW?', hint2: 'SHUT A ONCE THE CUP HAS ITS OIL', name: 'SKIM THE OIL', goal: 'GOAL OIL 28, THEN PRESSURE 20', digs: 1, clay: 0, gatesUsed: ['A', 'B'], twice: 2,
   build(m) {
     m.air(14, 18, 14, 12).fill(14, 19, 14, 5, O).fill(14, 24, 14, 6, W); hearth(m, 9, 13, 29, 25, 4, 1);
     m.fill(28, 19, 2, 2, D).fill(28, 23, 2, 2, D).fill(28, 28, 2, 2, D);                           // three plugs: surface, border, bottom
@@ -55,7 +55,7 @@ module.exports = [
     m.goal('W', 45, 14, 5, 5, 23); },
   act: { clayTrap: ['clay', 34, 22], claySide: ['clay', 45, 20], clayTop: ['clay', 40, 12] }, solution: ['claySide', 'B', 'A'],
   tries: { heat: ['B'], clayTrap: ['clayTrap', 'B'], stoneOnly: ['A', 'B'], sealFirst: ['claySide', 'A', 'B'], sealFirstSlow: ['claySide', 'A', 60, 'B'], bothAtOnce: ['claySide', 'A', 'B', 'rest'], tooLate: ['claySide', 'B', 90, 'A'], noClay: ['B', 'A'] } },
-{ id: 'heavy_first', hint1: 'HOW MUCH DOES EACH JOB NEED?', hint2: 'LAVA IS TWICE AS HEAVY', name: 'HEAVY FIRST', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 3,
+{ id: 'heavy_first', hint1: 'HOW MUCH DOES EACH JOB NEED?', hint2: 'LAVA IS TWICE AS HEAVY', name: 'WHEEL FIRST', digs: 0, clay: 0, gatesUsed: ['A', 'B', 'C'], twice: 1, depth: 3,
   build(m) {
     m.steam(20, 11, 12, 7, 320);                                                                    // the bottle
     m.gate0(25, 9, 2, 2, GC, 0).air(22, 6, 8, 3).goal('T', 23, 4, 6, 2, 40, 20);                      // the wheel above it wants the highest pressure

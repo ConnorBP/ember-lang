@@ -292,10 +292,15 @@ fn emit_lava_run(px: i64, py: i64, pw: i64, x0: i64, y: i64, te: i64) {
 }
 
 fn emit_oil_run(px: i64, py: i64, pw: i64, y: i64, te: i64) {
-    color(VOID);
-    rect(px, py, pw, CS);
+    // oil: a brown body with an amber stripe on every other row, so a tank of oil never looks empty
     color(CINDER);
-    rect(px, py + 1, pw, 1);
+    rect(px, py, pw, CS);
+    color(VOID);
+    rect(px, py + CS - 1, pw, 1);
+    if (((y + 1) & 1) == 0) {
+        color(AMBER);
+        rect(px, py + 1, pw, 1);
+    }
     if (te != 0) {
         color(AMBER);
         rect(px, py, pw, 1);

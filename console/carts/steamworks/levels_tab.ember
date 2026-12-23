@@ -40,7 +40,7 @@ fn draw_level_title(lv: i64) {
     else if (lv == 9) { text("10: ONE BANG"); }
     else if (lv == 10) { text("11: WATER LOCK"); }
     else if (lv == 11) { text("12: STONE SEAL"); }
-    else if (lv == 12) { text("13: HEAVY FIRST"); }
+    else if (lv == 12) { text("13: WHEEL FIRST"); }
     else if (lv == 13) { text("14: WHAT GOES UP"); }
     else if (lv == 14) { text("15: THE STILL"); }
     else if (lv == 15) { text("16: THE LONG STRAW"); }
@@ -207,7 +207,7 @@ fn draw_level_goal(lv: i64) {
     else if (lv == 5) { text("GOAL WATER 20"); }
     else if (lv == 6) { text("GOAL WATER 16"); }
     else if (lv == 7) { text("GOAL WHEEL 30 + WATER 18"); }
-    else if (lv == 8) { text("GOAL OIL 28 + P 30"); }
+    else if (lv == 8) { text("GOAL OIL 28, THEN PRESSURE 20"); }
     else if (lv == 9) { text("GOAL WATER 20 + OIL 30"); }
     else if (lv == 10) { text("GOAL WATER 31"); }
     else if (lv == 11) { text("GOAL WATER 23"); }

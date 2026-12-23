@@ -40,7 +40,7 @@ fn build_lv12() {
     lv_done();
 }
 
-// ---- 13: HEAVY FIRST ----
+// ---- 13: WHEEL FIRST ----
 fn build_lv13() {
     lv_reset_base(0);
     lv_limits(0, 0);

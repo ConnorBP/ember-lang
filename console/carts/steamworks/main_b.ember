@@ -74,7 +74,7 @@ fn tick_pause_menu() {
         color(sel ? SPARK : FROST);
         cursor(49, ry);
         if (i == 0) { text("RESUME"); }
-        else if (i == 1) { text("HINT"); }
+        else if (i == 1) { text(g_mode == MODE_SANDBOX ? "NO HINT IN LAB" : "HINT"); }
         else if (i == 2) { text("RESET LEVEL"); }
         else if (i == 3) {
             if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }

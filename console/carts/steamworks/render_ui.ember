@@ -70,7 +70,11 @@ fn draw_fixtures() {
                         cursor(cx - 8, py + ph + 2);
                         text("done");
                     } else {
-                        cursor(cx - 6, py + ph + 2);
+                        // the pressure it needs, then how far it has turned
+                        cursor(cx - 14, py + ph + 2);
+                        text("P");
+                        num(gl_thr[i]);
+                        text(" ");
                         num(pct);
                         text("%");
                     }
