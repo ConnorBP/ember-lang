@@ -81,7 +81,7 @@ fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
-    vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
+    vox_mark(mark_cell(), crack_stage(), C_OUTLINE);
     set_sky();
     if (gl_on != 0) { gl_draw(); }
     else {

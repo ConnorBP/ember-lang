@@ -179,19 +179,70 @@ fn break_block(c: i64) {
     fall_check(x, y + 1, z);
 }
 
+// ---- digging: the block being dug (g_mcell, its progress g_mprog, the kind it had when digging began g_mkind) and two left behind
+// (g_mo_*: cell, progress, kind, ticks since you left). Leaving one never waits: with the button held, the block under the crosshair is
+// dug at once, and its own cracks come back if you return within two seconds. A block that changed its kind (sand landed, water came in)
+// starts again from zero, because the old progress belongs to the old block.
+fn mine_cell_id(c: i64) -> i64 { return c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255); }
+fn mine_forget() {
+    g_mprog = 0; g_mslip = 0; g_mkind = 0;
+    for (let mut i: i64 = 0; i < 2; i += 1) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+}
+// the dug block goes to the front of the left-behind ones (the older one is lost)
+fn mine_leave() {
+    if (g_mprog <= 0 || g_mcell < 0) { return; }
+    g_mo_c[1] = g_mo_c[0]; g_mo_p[1] = g_mo_p[0]; g_mo_k[1] = g_mo_k[0]; g_mo_t[1] = g_mo_t[0];
+    g_mo_c[0] = g_mcell; g_mo_p[0] = g_mprog; g_mo_k[0] = g_mkind; g_mo_t[0] = g_mslip;
+    g_mprog = 0;
+}
+// the progress left on this cell for this kind (and it is taken out of the list), else 0
+fn mine_recall(c: i64, id: i64) -> i64 {
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0 && g_mo_c[i] == c) {
+            let p: i64 = g_mo_k[i] == id ? g_mo_p[i] : 0;
+            g_mo_p[i] = 0; g_mo_c[i] = 0 - 1;
+            return p;
+        }
+    }
+    return 0;
+}
+// the cell whose outline and cracks are shown: the one being dug, else the one pointed at
+fn mark_cell() -> i64 {
+    if (g_mprog > 0 && g_mcell >= 0) { return g_mcell; }
+    return g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
+}
+fn sfx_nope() { voice(4, 3); tone(110, 60, 40); }
+
 // one tick of mining: hit is this tick's pick, held is the mine button
 fn mine_tick(held: bool) {
     let c: i64 = g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff);
-    let id: i64 = c < 0 ? 0 : vox_get(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    let id: i64 = mine_cell_id(c);
     let need: i64 = mine_need(id);
+    // the left-behind blocks fade after two seconds, or when their cell is no longer what it was
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_mo_p[i] > 0) {
+            g_mo_t[i] += 1;
+            if (g_mo_t[i] >= 120 || mine_cell_id(g_mo_c[i]) != g_mo_k[i]) { g_mo_p[i] = 0; g_mo_c[i] = 0 - 1; }
+        }
+    }
+    // the dug block turned into another (sand landed, water came in) or went: the old progress is gone
+    if (g_mprog > 0 && mine_cell_id(g_mcell) != g_mkind) { g_mprog = 0; g_mslip = 0; }
     if (!held || c < 0 || need == 0) {
-        // the cracks stay for two seconds when your aim slips off
-        if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; g_mcell = c; }
+        if (held && c >= 0 && need == 0 && c != g_mno) { sfx_nope(); }
+        g_mno = (held && c >= 0 && need == 0) ? c : 0 - 1;
+        // the aim is off (or the button up): the cracks stay for two seconds, then they heal
+        if (g_mprog > 0 && g_mslip < 120) { g_mslip += 1; } else { g_mprog = 0; g_mslip = 0; }
         return;
     }
+    g_mno = 0 - 1;
     if (c != g_mcell) {
-        if (g_mcell >= 0 && g_mslip < 120 && g_mprog > 0) { g_mslip += 1; return; }
-        g_mprog = 0; g_mcell = c;
+        mine_leave();
+        g_mcell = c;
+        g_mkind = id;
+        g_mprog = mine_recall(c, id);
+    } else if (g_mprog == 0) {
+        g_mkind = id;
+        g_mprog = mine_recall(c, id);
     }
     g_mslip = 0;
     g_mprog += 1;
@@ -205,8 +256,7 @@ fn mine_tick(held: bool) {
 // the crack stage for the outline, 0..8
 fn crack_stage() -> i64 {
     if (g_mcell < 0 || g_mprog == 0) { return 0; }
-    let id: i64 = vox_get(g_mcell & 255, (g_mcell >> 8) & 255, (g_mcell >> 16) & 255);
-    let need: i64 = mine_need(id);
+    let need: i64 = mine_need(mine_cell_id(g_mcell));
     if (need == 0) { return 0; }
     return min_i64(8, (g_mprog * 9) / need);
 }

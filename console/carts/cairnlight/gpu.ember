@@ -83,7 +83,8 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_sky_setup();
     gl_reach = gl_reach_now();
     gl_wet = g_wet >= 2 ? 1 : 0;
-    if (g_hit >= 0) { gl_mx = g_hit & 255; gl_my = (g_hit >> 8) & 255; gl_mz = (g_hit >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
+    let mc: i64 = mark_cell();
+    if (mc >= 0) { gl_mx = mc & 255; gl_my = (mc >> 8) & 255; gl_mz = (mc >> 16) & 255; } else { gl_mx = 0 - 1; gl_my = 0 - 1; gl_mz = 0 - 1; }
     gl_crack = crack_stage();
     gl_light = g_set_light;
     // the great flame: the bowl's fire (the small isle), or the Great Cairn's (the wide island)

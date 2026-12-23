@@ -117,7 +117,7 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
     g_cr_next = 0; g_cr_next2 = 0; g_rim_day = 0 - 1; g_rim_used = 0; g_field_t = 0; g_field_n = 0;
     g_stat_made = 0; g_stat_found = 0; g_stat_used = 0;
     g_bag = 0; g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
-    g_mslip = 0;
+    mine_forget();
     creatures_clear(false);
 }
 
