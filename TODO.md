@@ -727,7 +727,20 @@ Done and merged here from `feat/urgent-a`, `-b`, `-c`:
 
 Open, found on the way:
 
-- [ ] ThinIR: an empty case label (`case 1:` then `case 2: return 20;`) does not fall through on ThinIR (`ember_cli run`, the interpreter, the cart JIT); the tree-walker does. `thin_lower.cpp` around line 6150 jumps to the end label for an unterminated case; the fix is to jump to the next case label.
+- [x] A non-void function could run off its end and return an unset value (an empty case label counted as returning but jumped past the switch; an exhaustive enum `match` trusts the value to be a variant, but enum arithmetic such as `~d` or `Dir::South + Dir::East` leaves the variants; a struct return leaked host stack addresses to the cart). Fixed: an empty label falls into the next case, and the end of a non-void body is a Trap terminator on every backend (`ThinTerm.loc` gives all four the same trap site). Tests: `sema_valid_switch_empty_label_all_return`, `runtime_trap_match_enum_off_end`, `tests/backend_conf/imported/off_end_returns.ember` (struct forms).
+- [ ] The trap at the end of a non-void body reports reason `none`; add a dedicated missing-return `TrapReason` (all backends and the host messages).
+- [x] The tree-walker (codegen.cpp) now also traps at the end of a non-void body (it returned a leftover register value); `valid_math_off_end_missing_return` runs the empty label and the enum run-off on interp, tw, cli and a64-emit.
+- [ ] arm64 `ember_cli` hangs under QEMU even with no arguments (also on the Dec 18 and 19 builds, so not from this branch); use `console_run` and `math_matrix_runner` under QEMU for arm64 probes.
+- [ ] Constant folding does not cover `/`, `%` and the bit operators: `let d: i8 = 6 / 2` and `let e: u8 = 1 | 2` still give "let type mismatch (i8 = i64)".
+- [ ] Clearer messages: `u8var == 300` says "comparison requires same-type operands (got u8 and i64)" instead of "300 does not fit u8"; `true ? 1 : 3000000000` into an i32 says "ternary branches must have same type"; `let a: u8 = ~0` says "-1 does not fit u8".
+- [ ] Silent acceptances: `let g: f32 = 1.0e39` becomes infinity; `switch` on a u8 with `case 300` compiles and never matches; `let a: i32 = 1 << 64` compiles to 1 (same as at runtime).
+- [ ] A switch case body that is an if/else returning on both sides is refused ("nonempty switch case must end with break, continue, or return"); `case 1: { { return 1; } }` is accepted.
+- [ ] Namespaces: `&f` and a bare `f()` inside `M` pick a top-level `f` when one exists (calls and handles agree; `M::f` only when there is no top-level `f`).
+- [ ] `(c ? ga : gb)[i]` over two 128 KB globals is refused by ThinIR (256 KB frame) and accepted by the tree-walker; such a base is still charged as a copy.
+- [ ] No test exercises a shader stopped by its budget (shader_core now tests a division-by-zero trap).
+- [ ] console_run's COST line still uses the old ns-per-unit rates (same recalibration as above).
+- [ ] A cart using `&f` handles stays on the web interpreter ("the call graph recurses (or is not static)").
+- [ ] Not run after the second master merge: arm64 under QEMU (that merge changed no file under `src/`); the wasm2js module.
 - [ ] WebAssembly emitter refuses struct arguments and struct returns (`struct_arg`, `struct_return`); the nine `sema_valid_*` struct fixtures are named so for that reason. Add the cases to the emitter, then rename them back to `valid_*`.
 - [ ] Web lexer rejects the denormal literal `1.0e-310` ("floating-point literal out of range") while native accepts it.
 - [ ] Recalibrate the section 9 ns-per-unit rates (5, 22, 1) on the handheld after the GA-PERF-07 change; measured here: 0.2 to 3 ns per unit on the JIT, tick time unchanged.
