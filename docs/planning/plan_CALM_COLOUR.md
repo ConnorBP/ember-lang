@@ -78,10 +78,11 @@ the screen, which makes it stricter for spread-out changes and the same for one 
 | Web GL, CPU framebuffer | yes (`draw()` gate before the picture is adopted) |
 | Web 2D fallback (`draw2d`) | yes (same gate) |
 | Light plane | yes (each pixel at its own level, a 101 x 16 table) |
-| Web `@shader` frames | yes when Calm is on (the picture is read back for the limiter already; the gate holds it, the GPU textures are drawn again by the next presented picture) |
+| Web `@shader` frames | implemented (the picture is read back for the limiter already and the gate holds it), NOT tested: no test in the repository drives a shader frame under Calm. Known gap: the GPU textures already carry the new picture when it is held, so a redraw forced during a hold (a resize, a ladder step) shows it |
 | Native GL, CPU picture | yes (`ScreenModel::draw`) |
-| Native `@shader` frames | yes with `--calm` (`pocket_sdl` reads the picture back and calls `model.draw`); without Calm they are not looked at, as before |
-| Native `draw_gpu` without Calm | not applicable (no limiter) |
+| Native `@shader` frames | with `--calm` the picture is read back and goes through `model.draw`: implemented, NOT tested. Without Calm nothing is looked at, as before |
+| Native without GL (`!use_gl`) with `--calm` | goes through `model.draw` like the GL path (same gate); without Calm there is no limiter at all |
+| A host that never calls `clock()` | each `draw()` counts as one cart frame (so the guard cannot hold for ever) |
 | A palette swung back and forth faster than the 16-frame fade | NOT covered: the palette slew limits the step, the guard only looks at pictures that change. Open in TODO.md |
 | Flashing of a small area, fine detail | not covered (by design) |
 
@@ -108,20 +109,23 @@ UNMEASURED; the A35 is several times slower than this host, so the guess is 0.1 
 ## 6. The bundled carts (first look)
 
 `node tools/calm/flash_scan.cjs . web/console/ember_console.js 900 [cart,...]` runs each of the 27 bundled carts on the web
-module for 900 frames (15 s) twice (no input; a deterministic button presser) and measures every changed picture with
-the guard's detector without holding anything, and also runs the real guard on the same pictures. Result of 2026-12-24
-(the detector counts reversals over at least 1/8 of the screen; the most in any 60 frames):
+module for 900 frames (15 s) twice (no input; a deterministic button presser). Every cart frame it reads the cart's
+display block as `app.js` does (backlight level and light plane), feeds the real `EP.Render` with Calm on (a pipe that
+only counts) and reads how many pictures Calm held back, and measures the same pictures with the guard's detector
+without holding anything (the most reversals over at least 1/8 of the screen in any 60 frames). Result of 2026-12-24:
 
-- No bundled cart reverses colour over a large part of the screen faster than three flashes a second in these runs.
-- Closest to the line: `cinder_run` 6 reversals in a second (exactly three flashes, 3 through a red; the limit is
-  more than 6), `lantern_wall`, `steamworks`, `sunward`, `warmlings` 5, `ember_pong` 4 (all four through red; the red
-  budget is 4, it is not exceeded), `homefire` 4.
-- The real guard held 0 pictures in every cart, so with Calm on these carts show the same pictures as with Calm off as
-  far as the guard goes (the brightness limiter and the palette fade are untouched and as before).
+- ONE bundled cart flashes faster than three times a second without Calm: `cinder_run`, 7 reversals in a second (3 of
+  them through a saturated red), with its light and backlight in play (its first scan without the light plane showed 6).
+  With Calm on the guard held 23 of its pictures in the first 300 frames; the cart's colour and light changes beyond the
+  allowance are not shown. This is the one honest game that looks different with Calm on, and the reason is that it
+  flickers; whether the flicker is intended (a torch, a hit flash) was not looked at. The owner may want to calm the
+  cart itself.
+- All other carts: not held at all (0 pictures in 15 s), identical with Calm on as far as the guard goes (the brightness
+  limiter and the palette fade are untouched). Closest to the line: `lantern_wall`, `steamworks`, `sunward`, `warmlings`
+  5 reversals a second, `cairnlight` and `homefire` 4, `ember_pong` 4 through red (the red budget is 4: at it, not over).
+- `drift_rock`: 900 frames did not finish in 15 minutes on the interpreter; see the line below.
 - Limits of the look: 15 s of title and early play per cart, not a whole game; a cart that flashes only in a state the
-  presser does not reach (a boss, a death) is not seen; small-area flashes are not counted. Two heavy carts
-  (`drift_rock`, `room_404`) took 15 minutes each on the web module's interpreter. Re-run a cart with more frames
-  when a game changes.
+  presser does not reach (a boss, a death) is not seen; small-area flashes are not counted.
 
 Decisions made here (small, noted): 6 and 4 reversals per 60 frames; step 24/127 and 12/127; 1/8 area; hold the whole
 picture (not part of it) because a partial hold would show a picture that no cart drew.
