@@ -827,6 +827,23 @@ inline bool update_market_meta_json(const fs::path& dir, const std::string& slug
     return atomic_write_bytes(meta_path, reinterpret_cast<const uint8_t*>(out.data()), out.size());
 }
 
+// The record on disk speaks for an installed cart that the console's catalog does not list as a file of the games folder (the
+// default install folder is not scanned): an official install is replaced only by an official entry with a higher version.
+// Returns 0 when the install may go on, else the Market error to report.
+inline int install_over_record_error(const fs::path& dir, const std::string& slug, bool official, int version_code) {
+    if (dir.empty() || slug.empty()) return 0;
+    std::ifstream in(dir / ".market_meta.json", std::ios::binary);
+    if (!in) return 0;
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    JsonVal root;
+    if (!JsonParser(raw).parse(root) || root.type != JsonVal::Obj) return 0;   // update_market_meta_json refuses such a file
+    const JsonVal* rec = root.get(slug);
+    if (!rec || rec->type != JsonVal::Obj || !rec->bool_or("official", false)) return 0;
+    if (!official) return ember::console::kMarketErrBadSig;
+    if (version_code <= rec->int_or("version_code", 1)) return ember::console::kMarketErrAntiRollback;
+    return 0;
+}
+
 // Installs a cart's files in three steps so every crash point is safe for the JIT trust rule (pocket_backend.hpp: only a
 // cart whose record says official runs on the JIT):
 //   1. a provisional record with official=false (a crash from here on leaves the interpreter in charge of whatever
@@ -1363,6 +1380,13 @@ private:
         const std::string ver = (size_t(r.idx) < cached_entries_.size()) ? cached_entries_[size_t(r.idx)].version : "1.0.0";
 
         const fs::path dest_dir(install_dir_);
+        if (kind == 0) {
+            if (const int gerr = install_over_record_error(dest_dir, slug, is_official, vc)) {
+                if (!quiet_) std::fprintf(stderr, "MARKET REJECT idx=%d err=%d\n", r.idx, gerr);
+                ec_market_set_state(ember::console::kMarketError, gerr);
+                return;
+            }
+        }
         // Record, cart, real flag (install_cart_files): the JIT trust rule reads the record, so it must never say official
         // while the new source is absent, nor stay official over community bytes.
         const std::vector<uint8_t> no_icon;

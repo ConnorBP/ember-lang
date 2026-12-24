@@ -97,6 +97,11 @@ static void sec_bodies() {
     a.box(cellv(0, 0, 0), cellv(31, 7, 31), 1, -1);   // ground: the top is y = 8
     lit_all();
     bd::reset();
+    // body_set with huge numbers: the scaling must not wrap (2^60 + 1280 times 16 would wrap to a spot inside the world); the body goes to the far edge
+    bd::size(0, 154, 434, bd::kStepsUp);
+    check(bd::set(0, (int64_t(1) << 60) + 1280, INT64_MIN, INT64_MAX) && bd::get(0, 0) > 30 * 256 && bd::get(0, 1) == 0 && bd::get(0, 2) > 30 * 256,
+          "block: body_set with huge numbers is clamped to the edge of the world, not wrapped to a spot inside it");
+    bd::reset();
     bd::size(0, 154, 434, bd::kStepsUp);              // the player: 0.6 x 1.7
     bd::set(0, 16 * 256, 8 * 256, 16 * 256);
     for (int i = 0; i < 3; ++i) bd::step(0);
@@ -220,6 +225,16 @@ static void sec_pack() {
     int64_t u = 0;
     const int64_t need = vx::pack(buf.data(), 4, 0, &u);
     check(need < 0 && need != vx::kPackBusy && vx::pack(buf.data(), -need, 0, &u) == -need, "block: a buffer too small gets minus the bytes needed, and that size is enough");
+    // a start position far beyond any buffer is refused (-1) and writes nothing; the sum with the size must never wrap
+    {
+        std::vector<uint8_t> canary(4096, 0xA5);
+        bool refused = true;
+        for (const int64_t at : {(int64_t(1) << 32) + 1, int64_t(1) << 62, INT64_MAX / 2, INT64_MAX - 40, INT64_MAX})
+            refused = refused && vx::pack(canary.data(), int64_t(canary.size()), at, &u) == -1;
+        check(refused, "block: vox_pack with a start far past any buffer is refused with -1");
+        check(vx::pack(canary.data(), int64_t(canary.size()), 5000, &u) < 0 && canary[0] == 0xA5 && canary[4095] == 0xA5,
+              "block: vox_pack with a start past the end of a small buffer reports the size and writes nothing");
+    }
     // damaged packs: every cut is refused and changes nothing; changed bytes never crash and leave a world with legal cells
     make_island(a, 5);
     vx::base();

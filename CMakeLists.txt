@@ -3386,8 +3386,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
         add_executable(console_bootloader_test
             console/tests/console_bootloader_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
-        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
-        add_test(NAME console_bootloader COMMAND console_bootloader_test)
+        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts ${CMAKE_DL_LIBS})
+        add_test(NAME console_bootloader COMMAND console_bootloader_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
@@ -3626,6 +3626,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 set_tests_properties(pocket_backends_e2e PROPERTIES TIMEOUT 300 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
             endif()
             find_program(EMBER_NODE_EXE node)
+            if(EMBER_NODE_EXE AND NOT CMAKE_CROSSCOMPILING)
+                # A bundled game keeps its scoreboard, built in and as a file beside the program (every handheld package).
+                add_test(NAME handheld_scores COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/handheld_scores_test.cjs
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(handheld_scores PROPERTIES TIMEOUT 200)
+            endif()
             if(EMBER_NODE_EXE)
                 add_test(NAME display_native_gen
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/display/gen_native_display.cjs --check ${CMAKE_CURRENT_SOURCE_DIR})
