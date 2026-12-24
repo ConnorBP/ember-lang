@@ -19,7 +19,7 @@
 //             non-addressable base (`(g = mk()).a = v`, `(c ? a : b)[i] = v`,
 //             `(p = q).b = v`) are refused, never dropped / misdirected
 //   R4        `==` on by-value structs / fixed arrays is refused (was VReg 0)
-//   R8        a narrow struct-pattern capture slot is zero-filled before the copy
+//   R8        a narrow struct-pattern capture is a typed load stored as a whole word (no CopyBytes)
 //   R2        an aggregate copy in a loop is charged its size at the latch
 //   R3        lowered frame + known emitter slice homes over 128 KiB is refused
 //   R16       a key-0 string literal slice is copied (StringDecrypt, key 0)
@@ -54,6 +54,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,7 +90,11 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
     if (!lr.ok) return Outcome::ParseError;
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) return Outcome::ParseError;
-    Program prog = std::move(pr.program);
+    // The checks read Type* of the kept ThinFunctions, which point into the Program and its layouts:
+    // both live until the test ends (freed memory looked right on Linux and wrong on macOS).
+    static std::deque<Program> programs;
+    static std::deque<StructLayoutTable> layout_tables;
+    Program& prog = programs.emplace_back(std::move(pr.program));
     std::unordered_map<std::string, int> slots;
     int si = 0;
     for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
@@ -107,7 +112,7 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
         NativeSig ns; ns.name = ov.fn_name; ns.fn_ptr = ov.fn_ptr; ns.ret = ov.ret; ns.params = ov.params;
         natives[ov.fn_name] = ns;
     }
-    StructLayoutTable layouts = build_struct_layouts(prog);
+    StructLayoutTable& layouts = layout_tables.emplace_back(build_struct_layouts(prog));
     prog.string_xor_key = o.xor_key;
     auto sr = sema(prog, natives, slots, 0, &overloads, &layouts);
     if (!sr.ok) {
@@ -163,8 +168,6 @@ static Outcome lower_all(const std::string& src, const Opts& o, std::string* why
     return out;
 }
 
-// NOTE: a kept ThinFunction's Type* pointers point into the (destroyed)
-// Program; the checks below inspect ops / vregs / offsets / immediates only.
 static const ThinFunction* find_fn(const std::vector<ThinFunction>& v, const std::string& name) {
     for (const auto& f : v) if (f.name == name) return &f;
     return nullptr;
@@ -382,7 +385,7 @@ int main() {
         }
     }
 
-    // ── R8: narrow struct-pattern capture slot is zero-filled before the copy ──
+    // ── R8: a narrow struct-pattern capture is a typed load stored as a whole word ──
     {
         std::vector<ThinFunction> fns;
         why.clear();
@@ -391,19 +394,29 @@ int main() {
             "fn capf(m: M) -> i64 { let mut r: i64 = 0; match (m) { M { f } => { if (f) { r = 1; } else { r = 2; } }, _ => { r = 3; } } return r; }\n"
             "fn main() -> i64 { return capf(M{f: false, pad: 0x0101010101010101}); }\n", Opts{}, &why, &fns);
         check(r == Outcome::Lowered, "R8 control: bool capture lowers (" + why + ")");
-        bool zero_then_copy = false;
+        // The capture is now read with a typed 1-byte load of the field and
+        // stored back as one whole word (non-exact width), so no stale byte of
+        // the 8-byte slot is ever read and the WebAssembly emitter, which takes
+        // CopyBytes only inside aggregate locals, accepts it.
+        bool typed_load_whole_store = false, byte_copy = false;
         if (const ThinFunction* f = find_fn(fns, "capf")) {
             for (const auto& b : f->blocks)
-                for (size_t i = 0; i + 1 < b.instrs.size(); ++i) {
-                    const ThinInstr& st = b.instrs[i];
-                    const ThinInstr& cp = b.instrs[i + 1];
-                    if (st.op == ThinOp::StoreFrame && st.src2 == 0 && st.meta.width == 8 &&
-                        cp.op == ThinOp::CopyBytes && cp.dst == 0 && cp.meta.len == 1 &&
-                        cp.meta.frame_off == st.meta.frame_off)
-                        zero_then_copy = true;
+                for (size_t i = 0; i < b.instrs.size(); ++i) {
+                    const ThinInstr& ld = b.instrs[i];
+                    if (ld.op == ThinOp::CopyBytes && ld.meta.len == 1) byte_copy = true;
+                    if (ld.op != ThinOp::LoadFrame || ld.meta.width != 1 || !ld.meta.type || !ld.meta.type->is_bool())
+                        continue;
+                    for (size_t j = i + 1; j < b.instrs.size(); ++j) {
+                        const ThinInstr& st = b.instrs[j];
+                        if (st.op == ThinOp::StoreFrame && st.src1 == ld.dst && st.meta.field_off != 1) {
+                            typed_load_whole_store = true;
+                            break;
+                        }
+                    }
                 }
         }
-        check(zero_then_copy, "R8: the 8-byte bool capture slot is fully written before its 1-byte copy");
+        check(typed_load_whole_store && !byte_copy,
+              "R8: the bool capture is a typed 1-byte load stored as one whole word (no 1-byte CopyBytes)");
     }
 
     // ── R2: aggregate copy in a loop is charged its size per iteration ──

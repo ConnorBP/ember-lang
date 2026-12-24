@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_vox_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script>
+// The block world in a shader (plan_GPU_SHADERS stage 5) on the web host: console/tests/shaders_vox drawn by WebGL2 (web/console/shader.js) and by
+// the core on the CPU, the pictures compared; the three GPU copies of the world read back after each kind of change; sprites in front of and behind a hill.
+(async function () {
+  const log = [];
+  const say = (s) => log.push(s);
+  let fails = 0;
+  const ok = (c, m) => { if (!c) { fails++; say('FAIL ' + m); } };
+  try {
+    const cvs = document.createElement('canvas'); cvs.width = 160; cvs.height = 144; document.body.appendChild(cvs);
+    const gl = cvs.getContext('webgl2', { antialias: false, alpha: false });
+    if (!gl) { say('NO WEBGL2'); document.getElementById('log').textContent = log.join('\n'); return; }
+    const pipe = EPS.create(gl);
+    ok(!!pipe, 'EPS.create');
+    const M = await createEmberConsole();
+    const get = async (n) => await (await fetch('../tests/shaders_vox/' + n)).text();
+    const load = (src, ticks) => {
+      const bytes = new TextEncoder().encode(src);
+      const p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      const rc = M._ec_load(bytes.length, 1);
+      if (rc < 0) say('FAIL load: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      for (let t = 0; rc >= 0 && t < ticks; t++) M._ec_tick(0);
+      return rc >= 0;
+    };
+    const repl = (t, a, b) => { const i = t.indexOf(a); ok(i >= 0, 'text to change is there: ' + a.slice(0, 30)); return i < 0 ? t : t.slice(0, i) + b + t.slice(i + a.length); };
+    const replAll = (t, a, b) => t.split(a).join(b);
+    const cpuPic = (src, ticks) => { pipe.clearPrograms(); M._ec_shade_host(0); if (!load(src, ticks)) return null; const fp = M._ec_framebuffer(); return M.HEAPU8.slice(fp, fp + 23040); };
+    const state = EPS.newState();
+    const gpuPic = (src, ticks) => {
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1);
+      if (!load(src, ticks)) return null;
+      const calls = EPS.frame(M, pipe, state);
+      ok(!state.error, 'compiles: ' + state.error);
+      if (!gpuPic.told) { gpuPic.told = 1; const g = M.UTF8ToString(M._ec_shader_glsl(0), M._ec_shader_glsl_len(0)); say('INFO the generated shader reads the map: u_vh ' + g.includes('u_vh') + ', u_vt ' + g.includes('u_vt') + ', fused main (u_fuse) ' + g.includes('u_fuse')); }
+      const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+      pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: state.vox, away: state.away });
+      const r = pipe.readBack();
+      M._ec_shade_host(0);
+      return r.idx;
+    };
+    const diff = (a, b, norm) => {
+      let n = 0, inner = 0;
+      const f = (v) => (norm && v === 2 ? 1 : v);
+      for (let y = 0; y < 144; y++) for (let x = 0; x < 160; x++) {
+        const i = y * 160 + x;
+        if (f(a[i]) === f(b[i])) continue;
+        n++;
+        let edge = false;
+        for (let dy = -2; dy <= 2 && !edge; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= 160 || yy >= 144) continue;
+          if (f(a[yy * 160 + xx]) !== f(a[i]) || f(b[yy * 160 + xx]) !== f(b[i])) { edge = true; break; }
+        }
+        if (!edge) inner++;
+      }
+      return { n: n, inner: inner };
+    };
+    const count = (a, c) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] === c) n++; return n; };
+
+    // 1. the view: vox_draw against the shader
+    {
+      const src = await get('view.ember');
+      const A = cpuPic(repl(src, 'global g_cpu: i64 = 0;', 'global g_cpu: i64 = 1;'), 3), B = cpuPic(src, 3), C = gpuPic(src, 3);
+      const ac = diff(A, C, true), bc = diff(B, C, false);
+      say('VOX_VIEW_WEB vox_draw vs gpu shader: ' + ac.n + ' px differ (' + ac.inner + ' inside a face); cpu shader vs gpu shader: ' + bc.n);
+      ok(ac.inner === 0 && ac.n * 1000 <= 23040 * 15, 'the GPU shader matches vox_draw (<= 1.5% of pixels, none inside a face)');
+      ok(bc.n * 1000 <= 23040 * 5, 'the GPU shader matches the CPU shader (<= 0.5%)');
+      const M2 = gpuPic(repl(src, 'vox_cam(16 * 256', 'vox_cam(17 * 256'), 3);
+      ok(diff(A, M2, true).n > 23040 / 20, 'control: a camera moved by one block is seen by the comparison');
+    }
+    // 2. sprites in front of and behind a hill
+    {
+      const src = await get('sprites.ember');
+      const G = gpuPic(src, 3), C = cpuPic(src, 3);
+      const N = gpuPic(repl(src, 'return deep(vox_paint(h), 100, vox_depth(h));', 'return lit(vox_paint(h), 100);'), 3);
+      const H = gpuPic(repl(src, 'global g_hud: i64 = 0;', 'global g_hud: i64 = 1;'), 3);
+      const ng = count(G, 15), nc = count(C, 15), fg = count(G, 14), fc = count(C, 14), fn = count(N, 14);
+      say('VOX_SPRITES_WEB near gpu ' + ng + ' cpu ' + nc + '; far gpu ' + fg + ' cpu ' + fc + ' without deep ' + fn);
+      ok(ng > 100 && ng === nc, 'the near sprite shows in front of the hill, GPU like CPU');
+      ok(fg > 20 && Math.abs(fg - fc) * 25 <= fc + 25, 'the far sprite shows only beside the hill, GPU like CPU');
+      ok(fn > fg + fg / 4, 'control: without deep() the far sprite also shows over the hill (' + fn + ' against ' + fg + ')');
+      // each sprite alone against vox_draw (the CPU "land" with g_cpu 1), the order of drawing, and the sprite behind the wall at the corner
+      const one = (n, how) => { const t = repl(src, 'global g_only: i64 = 0;', 'global g_only: i64 = ' + n + ';'); return how === 'gpu' ? gpuPic(t, 3) : (how === 'cpu' ? cpuPic(t, 3) : cpuPic(repl(t, 'global g_cpu: i64 = 0;', 'global g_cpu: i64 = 1;'), 3)); };
+      const cols = [0, 15, 14, 13];
+      for (let n = 1; n <= 3; n++) {
+        const g = count(one(n, 'gpu'), cols[n]), c = count(one(n, 'cpu'), cols[n]), v = count(one(n, 'vox'), cols[n]);
+        say('VOX_SPRITE_ALONE_WEB ' + n + ' (colour ' + cols[n] + '): gpu ' + g + ' cpu ' + c + ' vox_draw ' + v);
+        if (n === 1) ok(g === v && c === v && v > 100, 'the near sprite alone is whole, as vox_draw draws it');
+        else ok(v > 20 && Math.abs(g - v) * 100 <= v * 8 + 100 && Math.abs(c - v) * 100 <= v * 8 + 100, 'sprite ' + n + ' is hidden as vox_draw hides it');
+        if (n === 1) {
+          const R = gpuPic(repl(src, 'global g_rev: i64 = 0;', 'global g_rev: i64 = 1;'), 3);
+          ok(count(G, 15) === v && count(R, 15) === v, 'with every sprite drawn, in either order, the near one is whole (' + count(G, 15) + ', ' + count(R, 15) + ' of ' + v + ')');
+        }
+        if (n === 3) {
+          const D = count(gpuPic(repl(repl(src, 'global g_only: i64 = 0;', 'global g_only: i64 = 3;'), 'return deep(vox_paint(h), 100, vox_depth(h));', 'return deep(vox_paint(h), 100, h.far);'), 3), 13);
+          ok(D > v + v / 3, 'control: ray distance as depth shows the corner sprite through the wall (' + D + ' against ' + v + ')');
+        }
+      }
+      let not4 = 0; for (let i = 0; i < H.length; i++) if (H[i] !== 4) not4++;
+      ok(not4 === 0, 'a rectangle drawn after the sprites covers them (' + not4 + ' pixels not colour 4)');
+    }
+    // the map of heights of a copy as the GPU holds them, against the core's live ones (null when the module has no map)
+    // a copy owes only the map rows a walk can read (the core says so): the columns' rows 0 .. sx - 1 and the groups' rows 256 .. 256 + (sx + 3) / 4 - 1
+    const mapEq = (c) => {
+      if (typeof M._ec_vox_heights !== 'function') return null;
+      const h = pipe.readVhCopy(c), hp = M._ec_vox_heights();
+      if (!h) return false;
+      const sx = M._ec_vox_info(1), gx = (sx + 3) >> 2;
+      for (const [r0, r1] of [[0, sx], [256, 256 + gx]]) {
+        for (let i = r0 * 1024; i < r1 * 1024; i++) if (h[i] !== M.HEAPU8[hp + i]) return false;
+      }
+      return true;
+    };
+    const HAS_MAP = typeof M._ec_vox_heights === 'function';
+    say('INFO the module ' + (HAS_MAP ? 'has' : 'has no') + ' map of heights');
+    // 3. every kind of change reaches the GPU: the copy drawn from equals the world, byte for byte
+    {
+      const src = await get('changes.ember');
+      for (let pass = 0; pass < 2; pass++) {
+        EPS.voxBudget = pass === 0 ? 16000 : (1 << 30);   // was 6000 (34 ready frames) before the map, which adds 1,024 bytes for each row the world's width and its groups need
+        pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+        M._ec_shade_host(1);
+        load(src, 0);
+        M._ec_vox_gpu_reset();
+        let mism = 0, ready = 0, first = -1, stale = 0, before = null, mapMism = 0, mapFirst = -1;
+        for (let t = 1; t <= 110; t++) {
+          if (t === 20) { const cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048; before = M.HEAPU8.slice(cp, cp + nb); }
+          M._ec_tick(0);
+          const calls = EPS.frame(M, pipe, state);
+          const fp = M._ec_framebuffer();
+          pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away });
+          if (M._ec_vox_info(8) === 1) {
+            ready++;
+            const copy = pipe.readVoxCopy(M._ec_vox_info(7)), cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048;
+            let bad = !copy || copy.length !== nb;
+            for (let i = 0; !bad && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) bad = true;
+            if (bad) { mism++; if (first < 0) first = t; }
+            if (HAS_MAP && mapEq(M._ec_vox_info(7)) !== true) { mapMism++; if (mapFirst < 0) mapFirst = t; }
+            if (pass === 1 && t >= 20 && t < 28 && before && copy && copy.length === before.length) {
+              let d = false; for (let i = 0; i < before.length && !d; i++) if (copy[i] !== before[i]) d = true;
+              if (d) stale++;
+            }
+          }
+        }
+        const usedBudget = EPS.voxBudget;
+        EPS.voxBudget = 1 << 30;
+        let eq = 0, eqMap = 0;
+        for (let k = 0; k < 6; k++) { const calls = EPS.frame(M, pipe, state); const fp = M._ec_framebuffer(); pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away }); }
+        for (let c = 0; c < 3; c++) {
+          const copy = pipe.readVoxCopy(c), cp = M._ec_vox_cells(), nb = M._ec_vox_info(5) * 2048;
+          let same = !!copy && copy.length === nb;
+          for (let i = 0; same && i < nb; i++) if (copy[i] !== M.HEAPU8[cp + i]) same = false;
+          if (same) eq++;
+          if (mapEq(c) !== false) eqMap++;
+        }
+        say('VOX_CHANGES_WEB budget=' + usedBudget + ' pass=' + pass + ' ready_frames=' + ready + ' mismatches=' + mism + ' copies_equal=' + eq + '/3 maps_equal=' + (HAS_MAP ? eqMap : 'n/a') + '/3 map_mismatches=' + mapMism + ' calls=' + pipe.voxStat().calls + ' bytes=' + pipe.voxStat().bytes);
+        ok(mism === 0, 'pass ' + pass + ': the copy drawn from equalled the world every frame it was ready (first bad tick ' + first + ')');
+        ok(ready >= (pass === 0 ? 25 : 100), 'pass ' + pass + ': the world was ready on most frames (' + ready + ')');
+        ok(eq === 3, 'pass ' + pass + ': all three copies equal the world at the end');
+        if (HAS_MAP) { ok(mapMism === 0, 'pass ' + pass + ': the map drawn from equalled the core\'s every frame the copy was ready (first bad tick ' + mapFirst + ')'); ok(eqMap === 3, 'pass ' + pass + ': all three maps equal the core\'s at the end'); }
+        if (pass === 1) ok(stale > 0, 'control: the readback tells a copy that lacks a change (' + stale + ' frames)');
+        M._ec_shade_host(0);
+      }
+    }
+    // 3b. control: kind 2 forgotten for one copy. The core calls the copy ready, and the comparison must see that its map is not the core's
+    if (HAS_MAP) {
+      EPS.voxBudget = 1 << 30;
+      pipe.clearPrograms(); state.prog = []; state.hash = []; state.error = '';
+      M._ec_shade_host(1);
+      load(await get('changes.ember'), 0);
+      M._ec_vox_gpu_reset();
+      let seen = 0, kept = 0;
+      for (let t = 1; t <= 40; t++) {
+        M._ec_tick(0);
+        const calls = EPS.frame(M, pipe, state);
+        if (state.vox) { const n0 = state.vox.ops.length; state.vox.ops = state.vox.ops.filter((o) => !(o.kind === 2 && o.copy === 1)); kept += n0 - state.vox.ops.length; }
+        const fp = M._ec_framebuffer();
+        pipe.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: null, plane: false, calls: calls, vox: state.vox, away: state.away });
+        if (t >= 30 && M._ec_vox_info(8) === 1 && mapEq(1) === false) seen++;
+      }
+      say('VOX_MAP_CONTROL web: kind 2 dropped for copy 1 (' + kept + ' ops): the comparison saw ' + seen + ' mismatching frames');
+      ok(kept > 0 && seen > 0, 'control: the comparison sees a map that lacks its upload (' + kept + ' ops dropped, ' + seen + ' frames)');
+      M._ec_shade_host(0);
+    }
+    // 4. both world sizes
+    for (const big of [0, 1]) {
+      const SX = big ? 256 : 128, SY = big ? 64 : 48;
+      let src = await get('big.ember');
+      src = replAll(replAll(replAll(src, 'SX', String(SX)), 'SY', String(SY)), 'SZ', String(SX));
+      EPS.voxBudget = 1 << 30;
+      const G = gpuPic(src, 3), C = cpuPic(src, 3);
+      const d = diff(G, C, false);
+      say('VOX_BIG_WEB ' + SX + 'x' + SY + 'x' + SX + ': gpu vs cpu ' + d.n + ' px differ');
+      ok(d.n * 1000 <= 23040 * 5, SX + ': the GPU picture is the CPU picture (<= 0.5%)');
+      ok(count(G, 11) + count(G, 10) > 500, SX + ': the picture shows ground and hills');
+    }
+    // 5. a lost and restored context: the world is sent again (the core is told with ec_vox_gpu_reset, as render.js does)
+    {
+      const src = await get('view.ember');
+      const before = gpuPic(src, 3);
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) {
+        const ev = (n) => new Promise((res) => gl.canvas.addEventListener(n, (e) => { e.preventDefault(); res(); }, { once: true }));   // preventDefault: the context may be restored
+        const lost = ev('webglcontextlost');
+        lose.loseContext(); await lost; await new Promise((r) => setTimeout(r, 50));
+        const back = ev('webglcontextrestored');
+        lose.restoreContext(); await back; await new Promise((r) => setTimeout(r, 50));
+        const pipe2 = EPS.create(gl);
+        ok(!!pipe2, 'EPS.create after the restore');
+        M._ec_vox_gpu_reset();
+        const st2 = EPS.newState();
+        M._ec_shade_host(1);
+        const calls = EPS.frame(M, pipe2, st2);
+        const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
+        pipe2.render({ fb: M.HEAPU8.slice(fp, fp + 23040), lp: M.HEAPU8.slice(lp, lp + 23040), plane: false, calls: calls, vox: st2.vox, away: st2.away });
+        const after = pipe2.readBack().idx;
+        M._ec_shade_host(0);
+        const d = diff(before, after, false);
+        say('VOX_LOSS_WEB after a lost context: ' + d.n + ' px differ');
+        ok(d.n === 0, 'the picture returns after a lost context (' + d.n + ' px differ)');
+      } else say('INFO no WEBGL_lose_context');
+    }
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_vox_page');
+  document.getElementById('log').textContent = log.join('\n');
+})();
+</script></body></html>

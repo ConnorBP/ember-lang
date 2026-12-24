@@ -452,7 +452,7 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[129] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[132] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
         "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
@@ -470,16 +470,17 @@ static void sec_shapes() {
         "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
         "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon",
         "body_set", "body_size", "body_vel", "body_step", "body_get", "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack",
-        "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter"};
-    std::set<std::string> want(kConsole, kConsole + 129);
+        "vox_path", "vox_toward", "vox_relight", "blob_save", "blob_load", "blob_info", "pad_caps", "leaving",
+        "music_filter", "gpu", "away", "vox_view"};
+    std::set<std::string> want(kConsole, kConsole + 132);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 129 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 129 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, the palette natives, the block renderer and its bodies, saves and pads");
+    check(cn.size() == 132 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 132 of 2.5, dynamic music kit, bootloader, cart market, leaderboards, sticks, music_filter, the palette natives, the block renderer and its bodies, saves, pads and the GPU world (gpu, away, vox_view)");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 129 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 132 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1139,6 +1140,31 @@ static void sec_sandbox() {
         check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == line_of(s, "fn gen") &&
                   contains(d[0].msg, "coroutines are not available on the console"),
               "err_yield: load record at gen's line");
+    }
+    {   // `new` and `delete`: the console has no heap; a plain load error with the line, never a crash (JIT: address 0)
+        struct HeapCase { const char* file; const char* word; const char* needle; };
+        const HeapCase hc[] = {{"err_new.ember", "new Node", "`new` is not available"},
+                               {"err_delete.ember", "delete head", "`delete` is not available"}};
+        for (const HeapCase& c : hc) {
+            const std::string s = fixture(c.file);
+            for (int be = 0; be <= 1; ++be) {   // 0 = JIT where there is one, 1 = interpreter
+                cold_start_defaults();
+                ec_set_backend(be);
+                const int rc = load_raw(s, 1);
+                const auto d = diag();
+                check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == line_of(s, c.word) &&
+                          contains(d[0].msg, c.needle) && contains(d[0].msg, "has no heap") && d.size() == 1,
+                      std::string(c.file) + " (backend " + std::to_string(be) + "): one load record at the line, 'has no heap'");
+            }
+            ec_set_backend(0);
+            // a hot swap to such a source keeps the running build
+            cold_start_defaults();
+            check(load(fx_swap_base, 1) == 0, std::string(c.file) + ": base loads");
+            const int builds = ec_stat(10);
+            check(load(s, 0) == -1 && ec_stat(10) == builds && ec_stat(4) == 0,
+                  std::string(c.file) + ": a hot swap to it is refused, same build");
+            check(ec_tick(0) == 0, std::string(c.file) + ": the previous program keeps ticking");
+        }
     }
     {
         cold_start_defaults();
@@ -1981,7 +2007,7 @@ static bool pal_is_cairnlight(const std::string& src, int ticks) {
     }
     return !pal_is_console_now();
 }
-// The five showcase games and STEAMWORKS draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
+// The five showcase games, STEAMWORKS and room_404 draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
 // ticks of no input, pinned from a real run (the same pins as console_abi_test.cjs, which reads them through the web module)
 struct OwnPal { const char* name; const char* hex; int glow[16]; };
 static const OwnPal kOwnPal[] = {
@@ -1991,6 +2017,7 @@ static const OwnPal kOwnPal[] = {
         {"drift_rock", "04060d080e1c111b321d2e4e3550705b7d9e9bc0d9eef7ff184e5e28a5bd7ef3ff992820ef4e35f59e24ffe56efffbe6", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 80, 32, 64, 64, 80, 96}},
         {"steamworks", "0b0e14151b27212a3a323e534b5a7071819aa5b2c4dde5ee3e13168e1d19d4401cf47b1bffb53dffe38bfff8e73fa6e8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 48, 64, 0, 0, 0, 0}},
         {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
+        {"room_404", "0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 80, 0, 0}},
 };
 static const OwnPal* own_pal_of(const std::string& name) {
     for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
@@ -2374,9 +2401,9 @@ static void sec_palette() {
             "vox_new", "vox_get", "vox_set", "vox_box", "vox_ball", "vox_tex", "vox_block", "vox_cam", "vox_look", "vox_sky", "vox_mark",
             "vox_draw", "vox_pick", "vox_at", "vox_spr", "vox_icon", "body_set", "body_size", "body_vel", "body_step", "body_get",
             "vox_light", "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight",
-            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter"};
-        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 40,
-              "(h) the overridable natives are exactly the 40 added after 1.2.0: stick, the four palette natives, the block game's natives and music_filter");
+            "blob_save", "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view"};
+        check(std::set<std::string>(ov.begin(), ov.end()) == want_ov && ov.size() == 43,
+              "(h) the overridable natives are exactly the 43 added after 1.2.0: stick, the four palette natives, the block game's, music_filter and gpu, away, vox_view");
         // a new native must join that list (a published cart may already have a function of the same name); runtime 1.2.0 shipped
         // exactly 89 console natives, so the others are the ones added since. Adding a native without listing it fails here.
         check(dbg::console_native_names().size() == 89 + ov.size(), "(h) every console native is one of the 89 released in runtime 1.2.0 or is overridable (" + std::to_string(dbg::console_native_names().size()) + " = 89 + " + std::to_string(ov.size()) + ")");
@@ -7255,6 +7282,40 @@ static void sec_float_pin() {
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
 }
 
+// ------------------------------------------------------------------ libm parity pin (GA-POCKET-08)
+// libm_parity.ember folds an exact fingerprint of the result of every transcendental native (21 functions, over 100,000
+// inputs each, specials included) into one integer per function and traces them on tick 302. They are pinned in
+// libm_parity.golden: the interpreter, the JIT (x86-64 and AArch64, QEMU too) and both web modules must print the same
+// 21 lines. They differ on glibc, macOS and MinGW libm, which is why the natives are musl's (thirdparty/musl_libm).
+static void sec_libm_pin() {
+    section(48, "libm parity pin");
+    cold_start_defaults();
+    std::string want;
+    if (!read_file(g_repo + "/console/tests/fixtures/libm_parity.golden", &want)) {
+        check(false, "libm_parity.golden is readable");
+        return;
+    }
+    check(load(fixture("libm_parity.ember"), 1) == 0, "libm_parity loads");
+    std::string got;
+    int trapped = 0;
+    for (int t = 1; t <= 302; ++t) {
+        if (ec_tick(0) != 0) ++trapped;
+        const std::string log(ec_log_ptr(), size_t(ec_log_len()));
+        size_t i = 0;
+        while (i < log.size()) {
+            size_t e = log.find('\n', i);
+            if (e == std::string::npos) e = log.size();
+            got += "t" + std::to_string(t) + " " + log.substr(i, e - i) + "\n";
+            i = e + 1;
+        }
+        ec_log_clear();
+    }
+    check(trapped == 0, "libm_parity: 302 ticks run without a trap");
+    check(got == want, "libm_parity: the 21 traced hashes equal libm_parity.golden" +
+                           (got == want ? std::string() : " (first difference near byte " + std::to_string(
+                                std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
+}
+
 // ------------------------------------------------------------------ native shims and host exceptions (all builds)
 // Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
 // delivered at the call site (line, column) on every backend, the web included.
@@ -7743,7 +7804,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "launcher"
     };
     sec_nomodule();
     sec_shapes();
@@ -7808,6 +7869,7 @@ int main(int argc, char** argv) {
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_libm_pin();
     sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();

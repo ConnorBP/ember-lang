@@ -28,6 +28,7 @@ fn load_assets() {
     load_palette();
     load_sprites_actors();
     load_sprites_world();
+    title_logo_load();
 }
 
 @entry

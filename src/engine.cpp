@@ -167,7 +167,20 @@ CompiledFn compile_fib_i64(int64_t table_base, uint32_t slot) {
     return CompiledFn{"fib", std::move(e.code), nullptr, nullptr};
 }
 
+bool native_fixups_bound(const CompiledFn& fn) {
+    for (const CompiledNativeBinding& nf : fn.native_fixups) {
+        if (uint64_t(nf.code_offset) + 8 > fn.bytes.size()) continue;
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= uint64_t(fn.bytes[nf.code_offset + i]) << (8 * i);
+        if (v == 0) return false;
+    }
+    return true;
+}
+
 bool finalize(CompiledFn& fn) {
+    // A native call whose target cell holds 0 would call address 0 (a crash, not an error): the host never bound the
+    // native. Refuse before anything is mapped. The cell is the 8-byte immediate at the fixup's code offset.
+    if (!native_fixups_bound(fn)) return false;
     std::vector<uint8_t> image = fn.bytes;
     image.insert(image.end(), fn.rodata.begin(), fn.rodata.end());
     if (!fn.rodata.empty()) {

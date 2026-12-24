@@ -166,42 +166,19 @@ fn draw_title() {
     draw_frame_walls();
     light(100);
 
-    // Floating prism gems framing the title
-    let bob: i64 = ((sin((g_ticks as f32) * 0.08) * 3.0) as i64);
-    spr(SPR_GEM, 22, 22 + bob, 0);
-    spr(SPR_GEM, 130, 22 - bob, 0);
-
-    // Decorative mini prism bricks rainbow bar
-    for (let mut i: i64 = 0; i < 10; i += 1) {
-        let c: i64 = 9 + ((i + (g_ticks / 12)) % 6);
-        color(c);
-        rect(20 + i * 12, 46, 10, 4);
-        color(C_NOVA);
-        line(20 + i * 12, 46, 28 + i * 12, 46);
-    }
-
-    // Title text with glow shadow
-    textscale(2);
-    let tw: i64 = textw("PRISM");
-    let tx: i64 = (SCREEN_W - tw) / 2;
-    color(C_PLUM); cursor(tx + 1, 19); text("PRISM");
-    color(C_CYAN); cursor(tx, 18); text("PRISM");
-
-    let bw: i64 = textw("BREAK");
-    let bx: i64 = (SCREEN_W - bw) / 2;
-    color(C_PLUM); cursor(bx + 1, 32); text("BREAK");
-    color(C_NOVA); cursor(bx, 31); text("BREAK");
+    // The hand-lettered logo (title_logo.ember): PRISM above the beam, BREAK below, with its little loop
+    title_logo_draw(4, 1, g_ticks);
 
     textscale(1);
-    draw_centered_panel(58, 46, C_CYAN);
+    draw_centered_panel(61, 46, C_CYAN);
     color(C_GOLD);
-    cursor((SCREEN_W - textw("BEST SCORE")) / 2, 65);
+    cursor((SCREEN_W - textw("BEST SCORE")) / 2, 68);
     text("BEST SCORE");
     color(C_ICE);
-    cursor((SCREEN_W - 24) / 2, 74);
+    cursor((SCREEN_W - 24) / 2, 77);
     numz(g_best, 6);
     color(C_MIST);
-    cursor((SCREEN_W - textw("MAX STAGE 0")) / 2, 85);
+    cursor((SCREEN_W - textw("MAX STAGE 0")) / 2, 88);
     text("MAX STAGE ");
     num(g_best_stage);
 
@@ -302,6 +279,7 @@ fn draw_overlay_end(win: bool) {
 @entry
 fn boot() -> i64 {
     load_assets();
+    title_logo_load();
     load_save();
     tune_prism();
     g_mode = prism::GameMode::Title as i64;
@@ -316,6 +294,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
     load_assets();
+    title_logo_load();
     tune_prism();
     g_mus_scene = -1;
     g_mus_sec = -1;

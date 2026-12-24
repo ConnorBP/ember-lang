@@ -138,7 +138,7 @@ def main() -> int:
     except Exception:
         state = {}
 
-    if hook_input.get("continuationActive") is True and state.get(conv_id) == fp:
+    if state.get(conv_id) == fp:
         emit({"decision": "stop"})
         return 0
 

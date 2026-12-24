@@ -409,11 +409,16 @@ static bool compile_to_em_module(const fs::path& file,
     fns_out.reserve(pr.program.funcs.size());
     for (auto& fn : pr.program.funcs) {
         CompiledFn cf = compile_func(fn, ctx);
-        if (!finalize(cf)) {
+        // A function that calls a native this bundler does not register (a coroutine body: the stub has no coroutine
+        // natives either, and refuses it at load) has a null native target, which finalize() refuses to map. The bundle
+        // only serializes the bytes and the stub binds natives by name, so such a function is kept, unmapped.
+        if (!native_fixups_bound(cf) && !cf.bytes.empty()) {
+            cf.exec = cf.entry = nullptr;
+        } else if (!finalize(cf)) {
             err_out = "ember_bundle: " + compile_fail_reason(fn, ctx, cf) + " for " + fn.name;
             return false;
         }
-        table.set(fn.slot, cf.entry);
+        if (cf.entry) table.set(fn.slot, cf.entry);
         fns_out.push_back(std::move(cf));
     }
 

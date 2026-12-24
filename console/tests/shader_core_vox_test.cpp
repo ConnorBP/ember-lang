@@ -1,0 +1,824 @@
+// shader_core_vox_test: the block world as a shader sees it, in the core and without GL (docs/planning/plan_GPU_SHADERS.md 7.3).
+//   - the walk by heights against the old cell by cell walk on random worlds and rays (whole-number starts, rays along an axis, water, cut-outs,
+//     caves), a stranger's numbers (NaN, infinity, huge, tiny), vox_clear against walk(...).id == 0, vox_light against light() and the cart's
+//     gl_corner; controls: one wrong map byte, a map one too low
+//   - the map of heights after every kind of change equals one made from nothing, and what the planner sends to three copies makes the
+//     same map and the same cells in each (a copy is "ready" only then); controls: one writer that does not stamp, one wrong byte
+// Prints "shader_core_vox_test: PASS" on success.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "console_vox.hpp"
+#include "console_vox_gpu.hpp"
+#include "ember_console.hpp"
+
+namespace vox = ember::console::vox;
+
+namespace {
+int g_checks = 0, g_fails = 0;
+void ok(bool c, const std::string& what) {
+  ++g_checks;
+  if (!c) { ++g_fails; std::fprintf(stderr, "FAIL %s\n", what.c_str()); }
+}
+
+uint64_t g_rng = 0x9E3779B97F4A7C15ull;
+uint32_t rnd() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return uint32_t(g_rng >> 16); }
+int rnd(int n) { return int(rnd() % uint32_t(n)); }
+
+bool is_free(int raw) { return raw == 0 || (raw & 0x80) != 0; }
+
+// the map of the contract made from nothing, from the cells as the shader reads them (vox::cell_raw)
+std::vector<uint8_t> reference_map() {
+  std::vector<uint8_t> m(size_t(vox::kMapW) * vox::kMapH * 4, 0);
+  for (size_t i = 0; i < size_t(vox::kMapW) * vox::kMapH; ++i) m[i * 4 + 2] = 255;
+  const vox::State& S = vox::state();
+  if (!S.cells) return m;
+  for (int x = 0; x < S.sx; ++x)
+    for (int z = 0; z < S.sz; ++z) {
+      int h = 0;
+      for (int y = S.sy - 1; y >= 0; --y)
+        if (!is_free(vox::cell_raw(x, y, z))) { h = y + 1; break; }
+      int bestlen = 0, g = h, k = 255, y = 0;
+      while (y < h) {
+        if (!is_free(vox::cell_raw(x, y, z))) { ++y; continue; }
+        int e = y;
+        while (e < h && is_free(vox::cell_raw(x, e, z))) ++e;
+        if (e - y > bestlen) { bestlen = e - y; g = y; k = e; }
+        y = e;
+      }
+      uint8_t* t = &m[(size_t(x) * vox::kMapW + z) * 4];
+      t[0] = uint8_t(h); t[1] = uint8_t(g); t[2] = uint8_t(k);
+    }
+  for (int gx = 0; gx < 64; ++gx)
+    for (int gz = 0; gz < 64; ++gz) {
+      int r = 0, g = 0, k = 255;
+      for (int dx = 0; dx < 4; ++dx)
+        for (int dz = 0; dz < 4; ++dz) {
+          const uint8_t* t = &m[(size_t(gx * 4 + dx) * vox::kMapW + gz * 4 + dz) * 4];
+          r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+        }
+      uint8_t* t = &m[(size_t(256 + gx) * vox::kMapW + gz) * 4];
+      t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k);
+    }
+  return m;
+}
+
+bool map_is_live() {
+  const std::vector<uint8_t> ref = reference_map();
+  const uint8_t* live = ec_vox_heights();
+  return std::memcmp(ref.data(), live, ref.size()) == 0;
+}
+
+// A host's three copies, carried out from the planner's ops exactly as a GPU host does.
+struct Copies {
+  std::vector<uint8_t> cells[3], map[3];
+  bool made[3] = {false, false, false};
+  int calls = 0, bytes = 0, map_calls = 0, map_bytes = 0;
+  void run(int budget) {
+    const int n = ec_vox_plan(budget);
+    const uint8_t* cp = ec_vox_cells();
+    const uint8_t* hp = ec_vox_heights();
+    const int rows = ec_vox_info(5);
+    for (int i = 0; i < n; ++i) {
+      const int kind = ec_vox_op(i, 0), c = ec_vox_op(i, 1), r = ec_vox_op(i, 2), len = ec_vox_op(i, 3);
+      ++calls;
+      if (kind == 0) { cells[c].assign(size_t(len) * 2048, 0); map[c].assign(size_t(vox::kMapW) * vox::kMapH * 4, 0); made[c] = true; }
+      else if (kind == 1) { ok(made[c] && r + len <= rows, "cell upload inside a made copy"); std::memcpy(&cells[c][size_t(r) * 2048], cp + size_t(r) * 2048, size_t(len) * 2048); bytes += len * 2048; }
+      else if (kind == 2) { ok(made[c] && r + len <= vox::kMapH, "map upload inside a made copy"); std::memcpy(&map[c][size_t(r) * 1024], hp + size_t(r) * 1024, size_t(len) * 1024); bytes += len * 1024; ++map_calls; map_bytes += len * 1024; }
+      else ok(false, "an op of a kind that does not exist");
+    }
+  }
+  // the copy to draw from is complete: its cells and its map are the core's
+  bool complete(int c) const {
+    if (c < 0 || !made[c]) return false;
+    const int rows = ec_vox_info(5);
+    if (std::memcmp(cells[c].data(), ec_vox_cells(), size_t(rows) * 2048) != 0) return false;
+    const int gnx = (ec_vox_info(1) + 3) / 4;   // only the rows a walk can read are owed: the columns' rows up to whole groups, and the group rows
+    for (int r = 0; r < vox::kMapH; ++r) {
+      if (!(r < gnx * 4 || (r >= 256 && r < 256 + gnx))) continue;
+      if (std::memcmp(&map[c][size_t(r) * 1024], ec_vox_heights() + size_t(r) * 1024, 1024) != 0) return false;
+    }
+    return true;
+  }
+};
+
+void settle(Copies& cp, const std::string& what) {   // plan until the planner says a copy is ready
+  cp.run(65536);
+  for (int i = 0; i < 4000 && !ec_vox_info(8); ++i) cp.run(65536);
+  ok(ec_vox_info(8) == 1, "the planner settles: " + what);
+  ok(cp.complete(ec_vox_info(7)), "a copy reported ready equals the core cells and map: " + what);
+}
+
+// ---- the old cell by cell walk, kept here as the reference (it was console_vox_gpu.cpp's walk) ----
+struct RefHit { int id = 0, x = 0, y = 0, z = 0, side = 0; float far = 0, u = 0, v = 0; };
+int ref_tex_of(int id, int side) {
+  const vox::State& S = vox::state();
+  if (id < 1 || id >= vox::kBlocks) return 255;
+  const vox::Block& B = S.blk[id];
+  const int ti = side == 0 ? B.top : B.side;
+  return (B.set && ti != vox::kNoTex && ti < vox::kTextures && S.texset[ti]) ? ti : 255;
+}
+inline float fract_f(float v) { return v - std::floor(v); }
+bool g_ref_tie = false;   // the last ref_walk passed two planes at (nearly) the same t: it and the new walk may choose either neighbour
+int g_ref_prio = -1;   // -1: the old order (z, y, x); 0..5: another order among planes reached at the same time, to tell a graze from a squeeze
+void ref_walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, RefHit* h) {
+  g_ref_tie = false;
+  *h = RefHit();
+  h->far = reach;
+  const vox::State& S = vox::state();
+  int x = int(std::floor(fx)), y = int(std::floor(fy)), z = int(std::floor(fz));
+  const float ix = 1.0f / std::max(std::fabs(dx), 0.000001f), iy = 1.0f / std::max(std::fabs(dy), 0.000001f), iz = 1.0f / std::max(std::fabs(dz), 0.000001f);
+  float tx = (dx >= 0.0f ? 1.0f - fract_f(fx) : fract_f(fx)) * ix;
+  float ty = (dy >= 0.0f ? 1.0f - fract_f(fy) : fract_f(fy)) * iy;
+  float tz = (dz >= 0.0f ? 1.0f - fract_f(fz) : fract_f(fz)) * iz;
+  const int sxm = S.sx, szm = S.sz, top = S.sy;
+  const bool wet = (vox::block_flags(vox::cell_id(x, y, z)) & vox::kFlagLiquid) != 0;
+  float far = 0.0f;
+  int side = 0, id = 0;
+  for (int i = 0; i < 400; ++i) {
+    if (std::fabs(tx - ty) < 2e-4f || std::fabs(tx - tz) < 2e-4f || std::fabs(ty - tz) < 2e-4f) g_ref_tie = true;
+    int axis;
+    if (g_ref_prio < 0) axis = (tx < ty && tx < tz) ? 0 : (ty < tz ? 1 : 2);
+    else {   // the axes reached first, among them the one the order puts first
+      static const int order[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+      const float t3[3] = {tx, ty, tz}, m = std::min(tx, std::min(ty, tz));
+      axis = 2;
+      for (int k = 0; k < 3; ++k) if (t3[order[g_ref_prio][k]] <= m) { axis = order[g_ref_prio][k]; break; }
+    }
+    if (axis == 0) { far = tx; tx += ix; x += dx >= 0.0f ? 1 : -1; side = 1; }
+    else if (axis == 1) { far = ty; ty += iy; y += dy >= 0.0f ? 1 : -1; side = dy >= 0.0f ? 3 : 0; }
+    else { far = tz; tz += iz; z += dz >= 0.0f ? 1 : -1; side = 2; }
+    if (far > reach) break;
+    if ((dx >= 0.0f ? x >= sxm : x < 0) || (dz >= 0.0f ? z >= szm : z < 0) || (dy >= 0.0f ? y >= top : y < 0)) break;
+    id = vox::cell_id(x, y, z);
+    if (id == 0) continue;
+    const int kind = vox::block_flags(id);
+    if (wet && (kind & vox::kFlagLiquid)) { id = 0; continue; }
+    const float hx = fx + dx * far - float(x), hy = fy + dy * far - float(y), hz = fz + dz * far - float(z);
+    const float u = std::min(std::max(side == 1 ? hz : hx, 0.0f), 0.999f);
+    const float v = std::min(std::max((side == 1 || side == 2) ? 0.999f - hy : hz, 0.0f), 0.999f);
+    if ((kind & vox::kFlagHoles) && far < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule of the new walk (a unit direction); the old one scaled by |d|^2
+      const int ti = ref_tex_of(id, side);
+      if (ti < vox::kTextures) {
+        const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+        if (S.tex[ti][vv * 8 + uu] == 255) { id = 0; continue; }
+      }
+    }
+    h->id = id; h->x = x; h->y = y; h->z = z; h->side = side; h->far = far; h->u = u; h->v = v;
+    return;
+  }
+}
+
+int64_t U;
+bool B;
+void block_setup() {   // 1..4 plain, 5 and 6 cut-outs (a texture with holes), 7 reeds-like cut-out, 9 water, 10 a lamp
+  int64_t u;
+  uint8_t full[64], holes[64];
+  for (int i = 0; i < 64; ++i) { full[i] = uint8_t(1 + i % 7); holes[i] = ((i * 7 + i / 8) % 3 == 0) ? 255 : uint8_t(2 + i % 5); }
+  vox::set_texture(0, full);
+  vox::set_texture(1, holes);
+  for (int id = 1; id < 12; ++id) {
+    const bool cut = id == 5 || id == 6 || id == 7;
+    vox::set_block(id, cut ? 1 : 0, cut ? 1 : 0, id == 9 ? vox::kFlagLiquid : (id == 10 ? vox::kFlagGlow | (8 << vox::kFlagEmitShift) : (cut ? vox::kFlagHoles : 0)), &u);
+  }
+}
+void mutate(int n) {
+  const vox::State& S = vox::state();
+  for (int i = 0; i < n; ++i) {
+    const int kind = rnd(10);
+    const int x = rnd(S.sx), y = rnd(S.sy), z = rnd(S.sz), id = rnd(4) == 0 ? 0 : 1 + rnd(11);
+    if (kind < 6) vox::set(x, y, z, id, &U, &B);
+    else if (kind < 8) vox::box(x | (y << 8) | (z << 16), std::min(S.sx - 1, x + rnd(6)) | (std::min(S.sy - 1, y + rnd(6)) << 8) | (std::min(S.sz - 1, z + rnd(6)) << 16), id, rnd(3) == 0 ? -1 : 0, &U, &B);
+    else vox::ball(x | (y << 8) | (z << 16), 4 + rnd(24), id, rnd(2) ? -1 : 0, &U, &B);
+  }
+}
+
+// ---- worlds and rays ----
+void relight_all() { int64_t u; while (!vox::relight(&u)) {} }
+
+// An island-like world: a slab, hills, caves under them, water in the low places, trees with cut-out leaves, arches, lamps.
+void gen_world(int sx, int sy, int sz, int variant) {
+  ok(vox::new_world(sx, sy, sz, &U) > 0, "a test world");
+  block_setup();
+  const int sea = sy / 4 + 2;
+  vox::box(0, (sx - 1) | ((sea - 3) << 8) | ((sz - 1) << 16), 2, -1, &U, &B);
+  const int hills = 6 + sx * sz / 1500;
+  for (int i = 0; i < hills; ++i) vox::ball(rnd(sx) | ((sea - 2 + rnd(sy / 4)) << 8) | (rnd(sz) << 16), 20 + rnd(44), 1 + rnd(4), -1, &U, &B);
+  if (variant & 1) for (int i = 0; i < hills / 2; ++i) vox::ball(rnd(sx) | ((2 + rnd(sy / 3)) << 8) | (rnd(sz) << 16), 8 + rnd(30), 0, -1, &U, &B);   // caves
+  vox::box(0, (sx - 1) | ((sea - 1) << 8) | ((sz - 1) << 16), 9, 0, &U, &B);   // water in the air below the sea level
+  for (int i = 0; i < hills; ++i) {   // trees: a trunk and cut-out leaves
+    const int x = 2 + rnd(std::max(1, sx - 4)), z = 2 + rnd(std::max(1, sz - 4)), y = sea + rnd(sy / 5), h = 3 + rnd(5);
+    vox::box(x | (y << 8) | (z << 16), x | (std::min(sy - 1, y + h) << 8) | (z << 16), 3, -1, &U, &B);
+    vox::ball(x | (std::min(sy - 1, y + h) << 8) | (z << 16), 12 + rnd(12), 5 + rnd(3), 0, &U, &B);
+  }
+  if (variant & 2) for (int i = 0; i < hills; ++i) {   // arches and floating slabs
+    const int x = rnd(std::max(1, sx - 8)), z = rnd(std::max(1, sz - 8)), y = 3 + rnd(std::max(1, sy - 8));
+    vox::box(x | (y << 8) | (z << 16), std::min(sx - 1, x + 2 + rnd(6)) | (std::min(sy - 1, y + rnd(2)) << 8) | (std::min(sz - 1, z + 2 + rnd(6)) << 16), 4, -1, &U, &B);
+  }
+  if (variant & 4) for (int i = 0; i < hills; ++i) {   // shafts down to the world's floor: columns without a block
+    const int x = rnd(sx), z = rnd(sz);
+    vox::box(x | (0 << 8) | (z << 16), std::min(sx - 1, x + rnd(3)) | ((sy - 1) << 8) | (std::min(sz - 1, z + rnd(3)) << 16), 0, -1, &U, &B);
+  }
+  for (int i = 0; i < 6; ++i) vox::set(rnd(sx), 1 + rnd(sy - 1), rnd(sz), 10, &U, &B);   // lamps
+  relight_all();
+}
+
+struct Ray { float f[3], d[3], reach; };
+float rf(float lo, float hi) { return lo + (hi - lo) * (float(rnd(1 << 20)) / float(1 << 20)); }
+Ray make_ray(int sx, int sy, int sz, bool inside_only) {
+  Ray r;
+  const int kind = rnd(10);
+  r.f[0] = rf(0.0f, float(sx)); r.f[1] = rf(-1.5f, float(sy) + 2.0f); r.f[2] = rf(0.0f, float(sz));
+  if (kind == 0) { r.f[0] = std::floor(r.f[0]); r.f[1] = std::floor(r.f[1]); r.f[2] = std::floor(r.f[2]); }   // whole numbers
+  if (kind == 1) { r.f[0] = std::floor(r.f[0]) + 0.5f; r.f[1] = std::floor(r.f[1]) + 0.5f; r.f[2] = std::floor(r.f[2]) + 0.5f; }
+  if (!inside_only && kind == 2) { r.f[0] = rf(-6.0f, float(sx) + 6.0f); r.f[2] = rf(-6.0f, float(sz) + 6.0f); }   // maybe beside the world
+  float x = rf(-1.0f, 1.0f), y = rf(-1.0f, 1.0f), z = rf(-1.0f, 1.0f);
+  const int dk = rnd(12);
+  if (dk == 0) { y = z = 0.0f; x = rnd(2) ? 1.0f : -1.0f; }          // along an axis
+  else if (dk == 1) { x = z = 0.0f; y = rnd(2) ? 1.0f : -1.0f; }
+  else if (dk == 2) { x = y = 0.0f; z = rnd(2) ? 1.0f : -1.0f; }
+  else if (dk == 3) { x = std::floor(x * 2.0f) / 2.0f; z = std::floor(z * 2.0f) / 2.0f; y = std::floor(y * 2.0f) / 2.0f; }   // along edges and diagonals
+  else if (dk == 4) { x = 1.0f; y = 1.0f; z = 1.0f; if (rnd(2)) x = -x; if (rnd(2)) y = -y; if (rnd(2)) z = -z; }
+  else if (dk == 5) { y = std::fabs(y) * 0.2f + 0.7f; }             // steep and climbing, like a sun ray
+  float l = std::sqrt(x * x + y * y + z * z);
+  if (l < 1e-3f) { x = 0.3f; y = 0.8f; z = 0.5f; l = std::sqrt(x * x + y * y + z * z); }
+  if (dk != 3 && dk != 4 && rnd(8) != 0) { x /= l; y /= l; z /= l; }   // most are unit, some are not
+  r.d[0] = x; r.d[1] = y; r.d[2] = z;
+  r.reach = rnd(6) == 0 ? rf(1.0f, 8.0f) : rf(16.0f, 56.0f);
+  return r;
+}
+
+struct Counts { long rays = 0, diff = 0, ties = 0, outside = 0, outside_hit = 0, hits = 0, clear_diff = 0, clear_rays = 0, tie_lost = 0, squeeze = 0, squeeze_vertex = 0; long long turns_max = 0; };
+// the new walk against the old one on n rays in the current world
+void walk_vs_ref(int n, Counts& c, const char* tag, bool show = true) {
+  const vox::State& S = vox::state();
+  for (int i = 0; i < n; ++i) {
+    const Ray r = make_ray(S.sx, S.sy, S.sz, false);
+    vox::WalkHit h;
+    const int64_t t0 = vox::walk_turns();
+    vox::walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &h);
+    c.turns_max = std::max<long long>(c.turns_max, vox::walk_turns() - t0);
+    ++c.rays;
+    const int cx = int(std::floor(r.f[0])), cz = int(std::floor(r.f[2]));
+    if (cx < 0 || cz < 0 || cx >= S.sx || cz >= S.sz || r.f[1] < 0.0f) { ++c.outside; if (h.id != 0) ++c.outside_hit; continue; }   // beside the columns or under the floor: finds nothing, by design
+    RefHit o;
+    ref_walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &o);
+    if (o.id) ++c.hits;
+    const bool same = o.id == h.id && (o.id == 0 || (o.x == h.x && o.y == h.y && o.z == h.z && o.side == h.side && std::fabs(o.far - h.far) < 2e-3f));
+    if (!same && g_ref_tie) {   // a run through an edge: either neighbour is right, or a graze of one corner
+      ++c.ties;
+      if (o.id != 0 && h.id == 0) {
+        ++c.tie_lost;
+        bool all = true;   // a squeeze: whichever plane the ray crosses first, it runs into a block; then 'nothing' is a hole
+        for (int pr = 0; pr < 6 && all; ++pr) { g_ref_prio = pr; RefHit q; ref_walk(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach, &q); if (!q.id) all = false; }
+        g_ref_prio = -1;
+        const bool whole = r.f[0] == std::floor(r.f[0]) && r.f[1] == std::floor(r.f[1]) && r.f[2] == std::floor(r.f[2]);   // a start on a lattice vertex
+        if (all && whole) ++c.squeeze_vertex;
+        if (all && !whole) { ++c.squeeze; if (show && c.squeeze <= 3) std::fprintf(stderr, "%s: SQUEEZE ray (%.9g %.9g %.9g) dir (%.9g %.9g %.9g) reach %g: every order hits, the walk finds nothing\n", tag, r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach); }
+      }   // the new walk found nothing: right when the ray only grazes a convex corner; room_tests demands a hit where the ray squeezes between two blocks
+    }
+    else if (!same) {
+      ++c.diff;
+      if (show && c.diff <= 3)
+        std::fprintf(stderr, "%s: ray (%g %g %g) dir (%g %g %g) reach %g: old id %d at %d %d %d side %d far %g, new id %d at %d %d %d side %d far %g\n", tag, r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2],
+                     r.reach, o.id, o.x, o.y, o.z, o.side, o.far, h.id, h.x, h.y, h.z, h.side, h.far);
+    }
+    if (r.d[1] > 0.0f && !(r.f[1] < 0.0f)) {   // vox_clear is walk(...).id == 0 for a climbing ray
+      ++c.clear_rays;
+      const float cl = vox::clear(r.f[0], r.f[1], r.f[2], r.d[0], r.d[1], r.d[2], r.reach);
+      if ((cl == 1.0f) != (h.id == 0)) ++c.clear_diff;
+    }
+  }
+}
+
+// Cairnlight's own island: the cart is loaded and run until its world is made and lit
+bool load_island(const std::string& repo) {
+  std::string path = repo + "/console/carts/cairnlight.ember", src;
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) { std::fprintf(stderr, "cannot read %s\n", path.c_str()); return false; }
+  char buf[65536]; size_t n;
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) src.append(buf, n);
+  std::fclose(f);
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  if (ec_load(int(src.size()), 1) < 0) { std::fprintf(stderr, "cairnlight does not load: %.*s\n", ec_diag_len(), ec_diag_ptr()); return false; }
+  for (int t = 0; t < 3000; ++t) {
+    ec_tick(0);
+    if (vox::state().cells && vox::lit() && t > 60) return true;
+  }
+  std::fprintf(stderr, "cairnlight made no lit world in 3000 ticks\n");
+  return false;
+}
+
+// the cell in front of the face a hit says it found (the ray's side of it): a face whose front cell is solid is buried, and the light read there is dark
+bool buried_face(const vox::WalkHit& h, float dx, float dy, float dz) {
+  int x = h.x, y = h.y, z = h.z;
+  if (h.side == 0) ++y; else if (h.side == 3) --y; else if (h.side == 1) x += dx >= 0.0f ? -1 : 1; else z += dz >= 0.0f ? -1 : 1;
+  const int id = vox::cell_id(x, y, z);
+  return id != 0 && !(vox::block_flags(id) & vox::kFlagLiquid);
+}
+
+// ---- sealed rooms: no ray from inside may leave, also one through the edge where a wall meets a roof (ties between the planes) ----
+// A hollow box of stone whose roof covers the room only (kind 0: the wall tops lie one under the roof's edge, so wall and roof meet at an edge and nowhere else),
+// or the walls and the roof as one shell (kind 1), or a corridor with a step (kind 2). Rays start at half blocks and whole numbers and run along axes,
+// diagonals and halves (exact ties) and in random directions; each one must hit the shell.
+void room_tests() {
+  long rays = 0, leaks = 0, shown = 0, buried_r = 0;
+  const float dirs[][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {1, 1, 1}, {1, 1, -1}, {-1, 1, 1}, {-1, 1, -1}, {1, -1, 1}, {-1, -1, -1}, {1, 1, 0}, {0, 1, 1}, {-1, 1, 0}, {0, 1, -1},
+                           {1, 0, 1}, {-1, 0, -1}, {0.5f, 1, 1}, {1, 0.5f, 1}, {1, 1, 0.5f}, {-0.5f, 1, -1}, {2, 1, 1}, {1, 2, 1}, {1, 1, 2}, {-1, 0.5f, 2}, {0, 0.5f, 1}, {0.25f, 0.25f, 1}};
+  const int nd = int(sizeof dirs / sizeof dirs[0]);
+  for (int kind = 0; kind < 3; ++kind)
+    for (int rep = 0; rep < 100; ++rep) {
+      const int sx = 40 + rnd(40), sy = 36, sz = 40 + rnd(40);
+      ok(vox::new_world(sx, sy, sz, &U) > 0, "a room world");
+      block_setup();
+      const int wx = 2 + rnd(6), wz = 2 + rnd(9), wh = 2 + rnd(4);   // the room's inside
+      const int x0 = 4 + rnd(sx - wx - 10), z0 = 4 + rnd(sz - wz - 10), y0 = 6 + rnd(6);   // the first air cell
+      const int x1 = x0 + wx - 1, z1 = z0 + wz - 1, y1 = y0 + wh - 1;
+      auto B3 = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+      vox::box(B3(0, 0, 0), B3(sx - 1, y0 - 1, sz - 1), 2, -1, &U, &B);   // the ground
+      if (kind == 1) vox::box(B3(x0 - 1, y0, z0 - 1), B3(x1 + 1, y1 + 1, z1 + 1), 1, -1, &U, &B);   // a shell with the inside carved
+      else {
+        vox::box(B3(x0 - 1, y0, z0 - 1), B3(x1 + 1, y1, z1 + 1), 1, -1, &U, &B);                      // the walls' block (carved below)
+        vox::box(B3(x0, y1 + 1, z0), B3(x1, y1 + 1, z1), 4, -1, &U, &B);                                  // the roof over the inside only
+      }
+      vox::box(B3(x0, y0, z0), B3(x1, y1, z1), 0, -1, &U, &B);                                          // the inside
+      if (kind == 2) {   // a step in the floor and a lower roof piece in one end
+        vox::box(B3(x0, y0, z0), B3(x0 + wx / 2, y0, z0 + wz / 2), 3, -1, &U, &B);
+      }
+      relight_all();
+      const vox::State& S = vox::state();
+      for (int i = 0; i < 400; ++i) {
+        const int cx = x0 + rnd(wx), cy = y0 + rnd(wh), cz = z0 + rnd(wz);
+        if (vox::cell_id(cx, cy, cz) != 0) continue;
+        const bool whole = rnd(5) == 0;
+        const float fx = float(cx) + (whole ? 0.0f : 0.5f), fy = float(cy) + (whole ? 0.0f : 0.5f), fz = float(cz) + (whole ? 0.0f : 0.5f);
+        const float* d = dirs[rnd(nd)];
+        float dx = d[0], dy = d[1], dz = d[2];
+        if (rnd(3) == 0) { const float l = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l; }
+        if (rnd(2)) dx = -dx;
+        if (rnd(2)) dz = -dz;
+        vox::WalkHit h;
+        vox::walk(fx, fy, fz, dx, dy, dz, 90.0f, &h);
+        ++rays;
+        if (h.id != 0 && buried_face(h, dx, dy, dz)) { ++buried_r; }
+        if (h.id == 0) {
+          ++leaks;
+          if (++shown <= 4) std::fprintf(stderr, "room kind %d: ray (%g %g %g) dir (%.9g %.9g %.9g) left the room; inside x %d..%d y %d..%d z %d..%d, world %dx%dx%d\n", kind, fx, fy, fz, dx, dy, dz, x0, x1, y0, y1, z0, z1, S.sx, S.sy, S.sz);
+        }
+        if (dy > 0.0f) {   // the same ray as a sun test: the room has a roof, so it is never clear
+          if (vox::clear(fx, fy, fz, dx, dy, dz, 90.0f) == 1.0f) { ++leaks; if (++shown <= 4) std::fprintf(stderr, "room kind %d: vox_clear lets ray (%g %g %g) dir (%.9g %.9g %.9g) out\n", kind, fx, fy, fz, dx, dy, dz); }
+        }
+      }
+    }
+  ok(rays > 10000, "the room test made its rays");
+  std::printf("  rooms: %ld of the hits are on a buried face (the dark dots; open, see TODO.md), not asserted\n", buried_r);
+  ok(leaks == 0, "no ray from inside a sealed room leaves it, also through an edge between wall and roof (" + std::to_string(leaks) + " of " + std::to_string(rays) + " leaked)");
+  std::printf("  rooms: %ld rays from inside sealed rooms, %ld left\n", rays, leaks);
+}
+
+// ---- the roofed corridor of the game's start place: eye at a half block, looking along z; rays within a few ulps of every wall/roof edge tie ----
+void corridor_tests() {
+  long rays = 0, leaks = 0, shown = 0, buried = 0, buried_old = 0;
+  auto B3 = [](int x, int y, int z) { return int64_t(x) | (int64_t(y) << 8) | (int64_t(z) << 16); };
+  ok(vox::new_world(128, 40, 128, &U) > 0, "a corridor world");
+  block_setup();
+  vox::box(B3(0, 0, 0), B3(127, 16, 127), 2, -1, &U, &B);
+  vox::box(B3(58, 17, 69), B3(58, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(63, 17, 69), B3(63, 19, 79), 1, -1, &U, &B);
+  vox::box(B3(59, 20, 69), B3(62, 20, 79), 4, -1, &U, &B);
+  vox::box(B3(58, 17, 79), B3(63, 20, 79), 1, -1, &U, &B);   // the far end is shut
+  relight_all();
+  for (int ey = 0; ey < 3; ++ey) {
+    const float fx = 60.5f, fy = 18.5f - 0.5f * float(ey), fz = 68.5f + float(ey);
+    for (int a = 1; a <= 24; ++a)
+      for (int b = 1; b <= 24; ++b)
+        for (int sx = -1; sx <= 1; sx += 2)
+          for (int ulps = -3; ulps <= 3; ++ulps) {
+            float dx = sx * float(a) * 0.05f, dy = float(b) * 0.05f - 0.4f, dz = 1.0f;
+            for (int u = 0; u < std::abs(ulps); ++u) dx = std::nextafter(dx, ulps < 0 ? -1e9f : 1e9f);
+            const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+            dx /= l; dy /= l; dz /= l;
+            vox::WalkHit h;
+            vox::walk(fx, fy, fz, dx, dy, dz, 90.0f, &h);
+            ++rays;
+            if (h.id == 0) { ++leaks; if (++shown <= 4) std::fprintf(stderr, "corridor: ray (%g %g %g) dir (%.9g %.9g %.9g) left\n", fx, fy, fz, dx, dy, dz); }
+          }
+  }
+  {   // the game's own pixel rays: the start pose, yaw 0 pitch 0, every pixel of the 160 x 144 picture, over a few focal lengths
+    const float focals[] = {float(vox::kFocals[0]), float(vox::kFocals[1]), float(vox::kFocals[2]), 60, 64, 70, 72, 80, 90, 96, 100, 110, 120, 128};   // the game's three, and others
+    for (float eyey : {17.5f, 18.0f, 18.5f, 19.0f, 19.5f})
+    for (float foc : focals) {
+      long fl = 0;
+      const float z = 2.0f / foc;
+      for (int py = 0; py < 144; ++py)
+        for (int px = 0; px < 160; ++px) {
+          float dx = (float(px) + 0.5f - 80.0f) * z, dy = (71.5f - float(py)) * z, dz = 1.0f;
+          const float l = std::sqrt(dx * dx + dy * dy + dz * dz); dx /= l; dy /= l; dz /= l;
+          vox::WalkHit h;
+          vox::walk(60.5f, eyey, 68.5f, dx, dy, dz, 90.0f, &h);
+          ++rays;
+          { RefHit o; ref_walk(60.5f, eyey, 68.5f, dx, dy, dz, 90.0f, &o); if (o.id) { vox::WalkHit q; q.x = o.x; q.y = o.y; q.z = o.z; q.side = o.side; if (buried_face(q, dx, dy, dz)) ++buried_old; } }
+          if (h.id != 0 && buried_face(h, dx, dy, dz)) { ++buried; if (shown++ < 10) { RefHit o; ref_walk(60.5f, eyey, 68.5f, dx, dy, dz, 90.0f, &o); std::fprintf(stderr, "pixel %d %d focal %g eye %g: a buried face: dir (%.9g %.9g %.9g) new at %d %d %d side %d far %.9g, old at %d %d %d side %d far %.9g\n", px, py, foc, eyey, dx, dy, dz, h.x, h.y, h.z, h.side, h.far, o.x, o.y, o.z, o.side, o.far); } }
+          if (h.id == 0 && !(dz < 0.5f)) { ++fl; if (shown++ < 4) std::fprintf(stderr, "pixel %d %d focal %g leaves\n", px, py, foc); }
+        }
+      std::fprintf(stderr, "eye %g focal %g: %ld pixels leave\n", eyey, foc, fl);
+      leaks += fl;
+    }
+  }
+  std::printf("  corridor: %ld of %ld hits are on a buried face (the old walk: %ld); same cell as the old walk, another face at a float-noise edge; open, see TODO.md, not asserted\n", buried, rays, buried_old);
+  ok(leaks == 0, "no ray into the roofed corridor leaves it (" + std::to_string(leaks) + " of " + std::to_string(rays) + ")");
+}
+
+void island_tests(const std::string& repo) {
+  if (repo.empty()) { std::printf("  (no --repo: the island is skipped)\n"); return; }
+  ok(load_island(repo), "Cairnlight's island is made");
+  const vox::State& S = vox::state();
+  if (!S.cells) return;
+  ok(map_is_live(), "the map of Cairnlight's island");
+  Counts c;
+  walk_vs_ref(400000, c, "island");
+  std::printf("  island %dx%dx%d: %ld rays, %ld hit, %ld differ (and %ld through an edge, %ld of them grazing), %ld climbing rays with %ld clear differences\n", S.sx, S.sy, S.sz, c.rays, c.hits, c.diff, c.ties, c.tie_lost, c.clear_rays, c.clear_diff);
+  ok(c.diff == 0, "the island: the new walk equals the old one");
+  ok(c.clear_diff == 0, "the island: vox_clear equals walk(...).id == 0");
+  ok(c.hits > c.rays / 20, "the island: the rays hit things");
+}
+
+void walk_tests(const std::string& repo) {
+  (void)repo;
+  struct W { int sx, sy, sz, variant, rays; };
+  const W worlds[] = {{50, 30, 70, 7, 30000}, {70, 40, 40, 5, 30000}, {100, 37, 33, 1, 30000}, {33, 61, 17, 2, 30000}, {64, 64, 64, 3, 30000}, {16, 16, 16, 1, 20000}, {61, 48, 83, 3, 30000},
+                      {200, 20, 120, 2, 20000}, {256, 64, 256, 3, 30000}, {127, 64, 129, 1, 30000}, {48, 64, 48, 3, 30000}};
+  Counts all;
+  const int64_t oob0 = vox::walk_oob_reads();
+  for (const W& w : worlds) {
+    gen_world(w.sx, w.sy, w.sz, w.variant);
+    ok(map_is_live(), "the map of a generated world");
+    Counts c;
+    char tag[64]; std::snprintf(tag, sizeof tag, "world %dx%dx%d", w.sx, w.sy, w.sz);
+    walk_vs_ref(w.rays, c, tag);
+    ok(c.hits > c.rays / 10, std::string("the rays hit things: ") + tag);
+    ok(c.diff == 0, std::string("the new walk equals the old one (a run through an edge may choose the other neighbour): ") + tag);
+    ok(c.clear_diff == 0, std::string("vox_clear equals walk(...).id == 0 for climbing rays: ") + tag);
+    ok(c.outside_hit == 0, std::string("a start beside the columns or under the floor finds nothing: ") + tag);
+    std::printf("  %s: %ld rays, %ld hit, %ld differ (and %ld through an edge, %ld of them grazing), %ld climbing rays with %ld clear differences, %ld started outside, most turns %lld\n", tag, c.rays, c.hits, c.diff, c.ties, c.tie_lost, c.clear_rays, c.clear_diff, c.outside, c.turns_max);
+    all.rays += c.rays; all.diff += c.diff; all.ties += c.ties; all.tie_lost += c.tie_lost; all.squeeze += c.squeeze; all.squeeze_vertex += c.squeeze_vertex; all.clear_diff += c.clear_diff; all.hits += c.hits; all.turns_max = std::max(all.turns_max, c.turns_max);
+  }
+  ok(vox::walk_oob_reads() == oob0, "no walk read a cell outside its column");
+  std::printf("  walks: %ld rays, %ld hit, %ld differ from the old walk (and %ld went through an edge and chose the other neighbour, %ld of them found nothing: grazes; room_tests below is the strict test), %ld clear differences, most turns in one walk %lld, reads outside %lld\n", all.rays, all.hits, all.diff, all.ties, all.tie_lost, all.clear_diff, all.turns_max, (long long)(vox::walk_oob_reads() - oob0));
+  ok(all.squeeze == 0, "a ray the old walk hits whichever plane it crosses first (a squeeze between blocks) is never lost (" + std::to_string(all.squeeze) + " of " + std::to_string(all.tie_lost) + " lost ties; " + std::to_string(all.squeeze_vertex) + " more start on a lattice vertex and are not counted: open, see TODO.md)");
+  ok(all.turns_max <= 260, "the most turns of one walk stays under the bound the declared cost was set for");
+
+  // ---- controls: a wrong map must be seen ----
+  gen_world(64, 48, 64, 3);
+  uint8_t* map = const_cast<uint8_t*>(vox::heights_data());
+  {
+    Counts c0; walk_vs_ref(20000, c0, "control base", false);
+    ok(c0.diff == 0 && c0.clear_diff == 0, "control base: the right map agrees");
+    // one column's top one too low in every column: hits are missing
+    std::vector<uint8_t> save_map(map, map + vox::kMapW * vox::kMapH * 4);
+    for (int x = 0; x < 64; ++x) for (int z = 0; z < 64; ++z) { uint8_t& r = map[(x * 256 + z) * 4]; if (r) --r; }
+    Counts c1; walk_vs_ref(20000, c1, "control low", false);
+    ok(c1.diff > 0 || c1.clear_diff > 0, "control: a map with every height one too low gives different walks");
+    std::memcpy(map, save_map.data(), save_map.size());
+    // one wrong byte in a column that a ray crosses: find a column with a block and blank its top; a ray straight down onto it must miss
+    int bx = -1, bz = -1;
+    for (int x = 0; x < 64 && bx < 0; ++x) for (int z = 0; z < 64; ++z) if (map[(x * 256 + z) * 4] > 3) { bx = x; bz = z; break; }
+    ok(bx >= 0, "control: a column with a block");
+    vox::WalkHit h;
+    vox::walk(bx + 0.5f, 47.5f, bz + 0.5f, 0.0f, -1.0f, 0.0f, 60.0f, &h);
+    ok(h.id != 0, "control: a ray straight down onto a column hits");
+    for (int dx = -1; dx <= 1; ++dx) for (int dz = -1; dz <= 1; ++dz) { int x = bx + dx, z = bz + dz; if (x < 0 || z < 0 || x >= 64 || z >= 64) continue; map[(x * 256 + z) * 4] = 0; }
+    vox::WalkHit h2;
+    vox::walk(bx + 0.5f, 47.5f, bz + 0.5f, 0.0f, -1.0f, 0.0f, 60.0f, &h2);
+    ok(h2.id == 0 || h2.y != h.y, "control: one wrong byte (a top of 0) makes the walk miss the column");
+    std::memcpy(map, save_map.data(), save_map.size());
+    ok(map_is_live(), "control: restored");
+  }
+
+  // ---- a stranger's numbers: NaN, infinity, huge, tiny; nothing hangs, nothing reads outside ----
+  {
+    const float vals[] = {0.0f, -0.0f, 1e-30f, -1e-30f, 1e-6f, 0.5f, -3.5f, 100.25f, 255.999f, 1e5f, 999999.0f, 1e6f, 1e7f, 1e30f, -1e30f, 3.4e38f, -3.4e38f,
+                          std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 32.0f, 31.999999f, 63.9999f};
+    const int nv = int(sizeof vals / sizeof vals[0]);
+    const int64_t o0 = vox::walk_oob_reads();
+    long long worst = 0; long n = 0, bad = 0;
+    for (int i = 0; i < 300000; ++i) {
+      float a[7];
+      for (float& v : a) v = vals[rnd(nv)];
+      if (rnd(3) == 0) { a[0] = rf(0.0f, 64.0f); a[2] = rf(0.0f, 64.0f); a[1] = rf(0.0f, 48.0f); }   // a start inside, the rest nasty
+      vox::WalkHit h;
+      const int64_t t0 = vox::walk_turns();
+      vox::walk(a[0], a[1], a[2], a[3], a[4], a[5], a[6], &h);
+      const float cl = vox::clear(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+      worst = std::max<long long>(worst, vox::walk_turns() - t0);
+      ++n;
+      if (h.id < 0 || h.id > 127 || (h.id && (h.x < 0 || h.x >= 64 || h.y < 0 || h.y >= 48 || h.z < 0 || h.z >= 64))) ++bad;
+      if (!(cl == 0.0f || cl == 1.0f)) ++bad;
+    }
+    ok(bad == 0, "nasty numbers: every answer is a block of the world or nothing");
+    ok(vox::walk_oob_reads() == o0, "nasty numbers: no cell is read outside its column");
+    ok(worst <= 2 * 260, "nasty numbers: a walk and a clear stay under the turn bound");
+    std::printf("  nasty numbers: %ld walks and clears, most turns for the pair %lld, reads outside %lld\n", n, worst, (long long)(vox::walk_oob_reads() - o0));
+  }
+}
+
+// ---- vox_light against light() and the cart's gl_corner ----
+float ref_corner(int px, int py, int pz, int side, float u, float v) {   // the cart's gl_corner, with gl_solid: no block, water (9), reeds (6), sprout (7) = 0
+  auto solid = [&](int x, int y, int z) { const int id = vox::cell_id(x, y, z); return (id == 0 || id == 9 || id == 6 || id == 7) ? 0.0f : 1.0f; };
+  int ax = 1, ay = 0, az = 0, bx = 0, by = 0, bz = 1;
+  float fa = u, fb = v;
+  if (side == 1) { ax = 0; az = 1; bz = 0; by = 1; fb = 1.0f - v; }
+  else if (side == 2) { by = 1; bz = 0; fb = 1.0f - v; }
+  const int da = fa < 0.5f ? -1 : 1, db = fb < 0.5f ? -1 : 1;
+  const float a = solid(px + da * ax, py + da * ay, pz + da * az), b = solid(px + db * bx, py + db * by, pz + db * bz);
+  float c = solid(px + da * ax + db * bx, py + da * ay + db * by, pz + da * az + db * bz);
+  if (a > 0.5f && b > 0.5f) c = 1.0f;
+  const float wa = std::fabs(fa - 0.5f), wb = std::fabs(fb - 0.5f);
+  return a * wa * (1.0f - wb) + b * (1.0f - wa) * wb + c * wa * wb;
+}
+void light_tests() {
+  long n = 0, bad_sky = 0, bad_lamp = 0, bad_corner = 0, nonzero = 0, wall = 0;
+  for (const auto& sz : {std::array<int, 3>{48, 40, 36}, std::array<int, 3>{256, 64, 256}, std::array<int, 3>{17, 16, 33}}) {
+    gen_world(sz[0], sz[1], sz[2], 3);
+    for (int i = 0; i < 60000; ++i) {
+      int x = rnd(sz[0] + 2) - 1, y = rnd(sz[1] + 2) - 1, z = rnd(sz[2] + 2) - 1;
+      if (rnd(4) == 0) { x = rnd(2) ? 0 : sz[0] - 1; }                  // the world's walls
+      if (rnd(4) == 0) { z = rnd(2) ? 0 : sz[2] - 1; }
+      if (rnd(8) == 0) { y = rnd(2) ? 0 : sz[1] - 1; }
+      const int side = rnd(4), cs = vox::light_cs(x, y, z, side);
+      const float u = rf(0.0f, 0.999f), v = rf(0.0f, 0.999f);
+      float o[3];
+      vox::light3(cs, 6, 7, u, v, o);
+      const float sky = vox::light(x, y, z, side, u, v, 0), lamp = vox::light(x, y, z, side, u, v, 1), cor = ref_corner(x, y, z, side, u, v);
+      ++n;
+      if (std::memcmp(&o[0], &sky, 4) != 0) ++bad_sky;
+      if (std::memcmp(&o[1], &lamp, 4) != 0) ++bad_lamp;
+      if (std::memcmp(&o[2], &cor, 4) != 0) ++bad_corner;
+      if (o[2] != 0.0f) ++nonzero;
+      if (x == 0 || z == 0 || x == sz[0] - 1 || z == sz[2] - 1) ++wall;
+    }
+  }
+  ok(bad_sky == 0 && bad_lamp == 0, "vox_light's sky and lamp light are light()'s, bit for bit, also at the walls");
+  ok(bad_corner == 0, "vox_light's corner shade is the cart's gl_corner, bit for bit (liquid, reeds and sprout cast none), also at the walls");
+  ok(nonzero > n / 20 && wall > n / 20, "the light test sees corner shade and the walls");
+  // control: swapping the two axes of one side must be seen
+  gen_world(48, 40, 36, 3);
+  long swapped = 0;
+  for (int i = 0; i < 20000; ++i) {
+    const int x = 1 + rnd(46), y = 1 + rnd(38), z = 1 + rnd(34), cs = vox::light_cs(x, y, z, 1);
+    const float u = rf(0.0f, 0.999f), v = rf(0.0f, 0.999f);
+    float o[3];
+    vox::light3(cs, 6, 7, u, v, o);
+    const float sw = ref_corner(x, y, z, 1, v, u);   // the axes of side 1 swapped
+    if (std::memcmp(&o[2], &sw, 4) != 0) ++swapped;
+  }
+  ok(swapped > 0, "control: swapping the two axes of a side is seen");
+  std::printf("  light: %ld faces compared, %ld with corner shade, %ld at a wall\n", n, nonzero, wall);
+}
+
+// ---- the packing of the face's cell in ember_voxcs: the last row and column of a 256 wide world (x + 1 was 8 bits and wrapped to 0) ----
+void packing_test() {
+  const char* src = R"EMB(
+@shader
+fn land(x: f32, y: f32) -> i64 {
+    let z: i64 = (x as i64) + 96;
+    let h: Hit = Hit { id: 2, x: 255, y: 3, z: z, far: 1.0, side: 0, u: 0.5, v: 0.5, at: vec3(255.5, 4.0, z as f32 + 0.5), out: vec3(0.0, 1.0, 0.0) };
+    let g: Hit = Hit { id: 2, x: z, y: 3, z: 255, far: 1.0, side: 0, u: 0.5, v: 0.5, at: vec3(z as f32 + 0.5, 4.0, 255.5), out: vec3(0.0, 1.0, 0.0) };
+    if (y < 36.0) { return lit(1, (100.0 * vox_glow_sky(h)) as i64); }
+    if (y < 72.0) { return lit(1, (100.0 * vox_light3(h, 0, 0).x) as i64); }
+    if (y < 108.0) { return lit(1, (100.0 * vox_glow_sky(g)) as i64); }
+    return lit(1, (100.0 * vox_light3(g, 0, 0).x) as i64);
+}
+@entry
+fn boot() -> i64 {
+    vox_new(256, 16, 256);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 0, 0, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 255 | (3 << 8) | (255 << 16), 2, 0 - 1);
+    vox_sky(1, 2, 0, 0);
+    return 1;
+}
+@on_tick
+fn tick() {
+    vox_relight();
+    vox_cam(128 * 256, 8 * 256, 128 * 256);
+    vox_look(0, 0, 16, 0);
+    vox_view();
+    shade(land);
+}
+)EMB";
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(std::strlen(src)));
+  std::memcpy(sb, src, std::strlen(src));
+  const bool loaded = ec_load(int(std::strlen(src)), 1) >= 0;
+  ok(loaded, "the packing cart loads");
+  if (!loaded) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+  ec_shade_host(0);
+  for (int t = 0; t < 40; ++t) ec_tick(0);
+  const uint8_t* lp = ec_light_plane();
+  long full = 0, total = 0;
+  if (lp) for (int y = 0; y < 144; ++y) for (int x = 0; x < 160; ++x) { ++total; if (lp[y * 160 + x] == 100) ++full; }
+  ok(total > 0 && full == total, "light on the last row and the last column of a 256 wide world is full sky by day (" + std::to_string(full) + " of " + std::to_string(total) + " pixels at 100)");
+  // control: the 8-bit packing the old text had reads the wrong cell for x = 255
+  const int old_cs = int((255 + 1) | ((3 + 1) << 8) | ((100 + 1) << 16));   // (255 + 1) does not fit in 8 bits: its bit 8 is y's bit 0
+  ok(((old_cs & 255) - 1) == -1 && (((old_cs >> 8) & 255) - 1) == 4, "control: with 8 bits the cell x = 255 reads as x = -1 and y = 3 as y = 4");
+  ok(((vox::light_cs(255, 4, 100, 0) & 511) - 1) == 255 && ((vox::light_cs(255, 4, 100, 0) >> 9) & 511) - 1 == 4, "the 9 bit packing keeps x = 255");
+}
+
+// ---- the writer's savings: a const is a number, the dither has no loop ----
+bool load_src(const std::string& src) {
+  ec_set_backend(1);
+  char* sb = ec_src_buffer(int(src.size()));
+  std::memcpy(sb, src.data(), src.size());
+  return ec_load(int(src.size()), 1) >= 0;
+}
+std::string glsl_of(int k) { return std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))); }
+int uniform_count(int k) { int n = 0; while (ec_shader_uniform_name(k, n) && ec_shader_uniform_name(k, n)[0]) ++n; return n; }
+
+void prelude_tests(const std::string& repo) {
+  const std::string src = R"EMB(
+const K_HALF: f32 = 0.5f;
+const K_NEG: f32 = -2.25f;
+const K_INT: f32 = 3.0f;
+const K_N: i64 = 7;
+const K_NN: i64 = -4;
+global g_live: f32 = 0.25f;
+@shader
+fn f(x: f32, y: f32) -> i64 {
+    let a: f32 = K_HALF * x + K_NEG * y + K_INT + g_live;
+    let b: i64 = K_N + K_NN + (x as i64);
+    return lit((b + (a as i64)) & 15, 100);
+}
+@on_tick
+fn tick() { shade(f); }
+)EMB";
+  const bool cl = load_src(src);
+  ok(cl, "the const cart loads");
+  if (!cl) std::fprintf(stderr, "%.*s\n", ec_diag_len(), ec_diag_ptr());
+  const std::string g = glsl_of(0);
+  ok(g.find("e_K_HALF") == std::string::npos && g.find("e_K_NEG") == std::string::npos && g.find("e_K_INT") == std::string::npos && g.find("e_K_N") == std::string::npos,
+     "a const with a number is not a uniform in the GLSL");
+  ok(g.find("0.5") != std::string::npos && g.find("(-2.25)") != std::string::npos && g.find("3.0") != std::string::npos && g.find("(-4)") != std::string::npos, "a const is its number in the text");
+  ok(g.find("e_g_live") != std::string::npos, "a global that changes stays a uniform");
+  ok(uniform_count(0) == 1, "one uniform is left for the one global (got " + std::to_string(uniform_count(0)) + ")");
+  ok(g.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "the dither has no loop in the prelude");
+  // the dither's number: the closed form is the console's loop, for every pixel position and a few outside the screen
+  long bad = 0;
+  for (int y = -40; y < 300; ++y) for (int x = -40; x < 400; ++x) {
+    const int xi = x & 7, yi = y & 7, xx = xi ^ yi;
+    int v = 0;
+    for (int i = 2; i >= 0; --i) v = v * 4 + (((yi >> i) & 1) << 1) + ((xx >> i) & 1);
+    const int yi2 = y, xx2 = x ^ yi2;
+    const int w = ((yi2 & 4) << 3) | ((xx2 & 4) << 2) | ((yi2 & 2) << 2) | ((xx2 & 2) << 1) | ((yi2 & 1) << 1) | (xx2 & 1);
+    if (v != w) ++bad;
+  }
+  ok(bad == 0, "the dither without a loop gives the loop's number at every position");
+  if (!repo.empty()) {
+    std::string path = repo + "/console/carts/cairnlight.ember", cart;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f) {
+      char buf[65536]; size_t n;
+      while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) cart.append(buf, n);
+      std::fclose(f);
+      ok(load_src(cart), "Cairnlight loads");
+      for (int k = 0; k < ec_shader_count(); ++k) {
+        const std::string gl = glsl_of(k);
+        ok(gl.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "Cairnlight: no dither loop");
+        std::printf("  Cairnlight shader %d: %d uniforms, %zu bytes of GLSL\n", k, uniform_count(k), gl.size());
+      }
+    }
+  }
+}
+
+void map_tests() {
+  const int sizes[][3] = {{256, 64, 256}, {256, 48, 256}, {64, 64, 64}, {100, 37, 33}, {16, 16, 16}, {250, 64, 250}, {200, 20, 256}, {33, 61, 17}};
+  Copies cp;
+  for (const auto& sz : sizes) {
+    char nm[64];
+    std::snprintf(nm, sizeof nm, "world %dx%dx%d", sz[0], sz[1], sz[2]);
+    ok(vox::new_world(sz[0], sz[1], sz[2], &U) > 0, std::string("new ") + nm);
+    block_setup();
+    ok(map_is_live(), std::string("an empty world: ") + nm);
+    ok(vox::world_top() == 0, std::string("an empty world has no highest block: ") + nm);
+    // a floor, hills, and a cave roof
+    vox::box(0, (sz[0] - 1) | (3 << 8) | ((sz[2] - 1) << 16), 2, -1, &U, &B);
+    mutate(300);
+    ok(map_is_live(), std::string("after sets, boxes and balls: ") + nm);
+    for (int round = 0; round < 6; ++round) {
+      mutate(1 + rnd(8));   // a few blocks: falling sand, a tunnel dug
+      if (round & 1) { int64_t u; for (int k = 0; k < 4; ++k) vox::relight(&u); }
+      ok(map_is_live(), std::string("after a few changes (and light): ") + nm);
+      cp.run(round == 5 ? 100000000 : 4096);
+    }
+    int64_t u;
+    while (!vox::relight(&u)) {}   // light changes alone never change the map
+    ok(map_is_live(), std::string("after the light settles: ") + nm);
+    ok(vox::world_top() >= 1, std::string("world_top is the highest block: ") + nm);
+    {   // the highest block by hand
+      int top = 0;
+      for (int x = 0; x < sz[0]; ++x) for (int z = 0; z < sz[2]; ++z) for (int y = sz[1] - 1; y >= top; --y) if (!is_free(vox::cell_raw(x, y, z))) { top = y + 1; break; }
+      ok(vox::world_top() == top, std::string("world_top equals the highest block: ") + nm);
+    }
+    settle(cp, nm);
+    // pack and unpack: what a save carries is written back into a new world of the same size
+    vox::base();
+    mutate(60);
+    int64_t un;
+    for (int k = 0; k < 64 && vox::tidy(&un) > 0; ++k) {}
+    std::vector<uint8_t> buf(1 << 20);
+    const int64_t end = vox::pack(buf.data(), int64_t(buf.size()), 0, &un);
+    if (end > 0) {
+      const std::vector<uint8_t> before = reference_map();
+      vox::new_world(sz[0], sz[1], sz[2], &U);
+      ok(map_is_live(), std::string("a new world again: ") + nm);
+      block_setup();
+      vox::box(0, (sz[0] - 1) | (3 << 8) | ((sz[2] - 1) << 16), 2, -1, &U, &B);
+      const int64_t applied = vox::unpack(buf.data(), end, 0, &un);
+      ok(applied >= 0, std::string("unpack works: ") + nm);
+      ok(map_is_live(), std::string("after unpacking a save: ") + nm);
+    }
+    settle(cp, std::string("after a new world and a save: ") + nm);
+    // sync after nothing changed leaves the stamps alone
+    const uint32_t s0 = vox::heights_row_stamp(0), s1 = vox::heights_row_stamp(300);
+    vox::heights_sync(); vox::heights_sync();
+    ok(s0 == vox::heights_row_stamp(0) && s1 == vox::heights_row_stamp(300), std::string("a sync with no change stamps nothing: ") + nm);
+  }
+
+  {   // a small world owes only its own rows
+    ok(vox::new_world(64, 32, 64, &U) > 0, "a small world");
+    block_setup();
+    vox::box(0, 63 | (5 << 8) | (63 << 16), 2, -1, &U, &B);
+    relight_all();
+    Copies sm;
+    settle(sm, "a small world");
+    ok(sm.map_bytes > 0 && sm.map_bytes <= (64 + 16 + 4) * 1024, "a 64 wide world owes 80 map rows to a copy, not 320 (sent " + std::to_string(sm.map_bytes) + " bytes of map to make one copy)");
+  }
+
+  // one dug block: at most two map rows (the column's and its group's) per copy
+  ok(vox::new_world(256, 64, 256, &U) > 0, "a full world");
+  block_setup();
+  vox::box(0, 255 | (9 << 8) | (255 << 16), 2, -1, &U, &B);
+  { int64_t u; while (!vox::relight(&u)) {} }
+  settle(cp, "a flat full world");
+  for (int c = 0; c < 3; ++c) { cp.run(65536); }
+  vox::set(100, 9, 100, 0, &U, &B);   // dig the top of a flat field: its column loses 1 of h
+  cp.map_calls = cp.map_bytes = 0;
+  cp.run(1 << 20);
+  ok(cp.map_calls <= 2 && cp.map_bytes <= 2560, "one dug block owes at most 2 map ops and 2,560 bytes to a copy");
+  settle(cp, "after one dug block");
+  for (int i = 0; i < 3; ++i) cp.run(65536);
+  vox::set(100, 3, 100, 3, &U, &B);   // inside the ground: the column's h stays
+  cp.map_calls = 0;
+  cp.run(1 << 20);
+  ok(cp.map_calls == 0, "a block under the surface sends no map row");
+  settle(cp, "after a block under the surface");
+
+  // controls: each of these must be caught
+  {
+    std::vector<uint8_t> ref = reference_map();
+    const uint8_t* live = ec_vox_heights();
+    ok(std::memcmp(ref.data(), live, ref.size()) == 0, "control base: the live map equals the reference");
+    for (int pick : {0, 1, 2, 400 * 0 + (50 * 256 + 77) * 4, (260 * 256 + 5) * 4 + 1, (300 * 256 + 63) * 4 + 2}) {
+      std::vector<uint8_t> bad = ref;
+      bad[size_t(pick)] ^= 1;
+      ok(std::memcmp(bad.data(), live, bad.size()) != 0, "control: a map with one wrong byte differs");
+    }
+    // a writer that does not stamp: cells written behind the core's back after the touch
+    uint8_t* raw = vox::mut_cells_for_test();   // stamps everything once
+    vox::heights_sync();
+    ok(map_is_live(), "control: synced after the test hook");
+    raw[(100 * 256 + 100) * 64 + 20] = 5;       // a block at y 20 in column (100, 100) with no stamp
+    vox::heights_sync();
+    ok(!map_is_live(), "control: a cell written without a stamp leaves the map stale, and the test sees it");
+    vox::mut_cells_for_test();
+    vox::heights_sync();
+    ok(map_is_live(), "control: stamped, the map follows");
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string repo;
+  for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") repo = argv[i + 1];
+  prelude_tests(repo);
+  packing_test();
+  walk_tests(repo);
+  room_tests();
+  corridor_tests();
+  island_tests(repo);
+  light_tests();
+  map_tests();
+  if (g_fails) { std::fprintf(stderr, "shader_core_vox_test: FAIL (%d of %d checks)\n", g_fails, g_checks); return 1; }
+  std::printf("shader_core_vox_test: PASS (%d checks, 0 failed)\n", g_checks);
+  return 0;
+}

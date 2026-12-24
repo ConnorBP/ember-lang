@@ -345,10 +345,12 @@ int main() {
   }
 
   // ---- a shader the CPU cannot finish says so on the screen (the voxel cart was a black picture with only the HUD) ----
+  // The first version of this shader read a big grid in a loop and ran out of its budget; since indexing a big array is
+  // no longer charged its size (GA-PERF-07) no loop inside the shader step limit runs out, so the pixel traps (a division by zero).
   {
     const std::string heavy =
         "@grid(64, 64, 64) global w: u8[262144];\n"
-        "@shader fn s(x: f32, y: f32) -> i64 { let mut n: i64 = 0; for (let mut i: i64 = 0; i < 70; i += 1) { n += w[i, 2, 3] as i64; } return 5 + n; }\n"
+        "@shader fn s(x: f32, y: f32) -> i64 { let d: i64 = x as i64 - x as i64; return 5 + 7 / d + w[1, 2, 3] as i64; }\n"
         "@on_tick fn tick() { cls(2); shade(s); }\n";
     ok(load(heavy) >= 0, "a shader too heavy for the CPU still loads (got: " + diag().substr(0, 160) + ")");
     ec_tick(0);
@@ -411,6 +413,20 @@ int main() {
   const uint32_t ca = run_ticks(at_call_a, 2, 1), cb = run_ticks(at_call_b, 2, 1), cc = run_ticks(at_call_c, 2, 1);
   ok(ca == cb, "globals as they were at the call: changing one after `shade` changes nothing");
   ok(ca != cc, "globals as they were at the call, control: a different value at the call does change the picture");
+
+  // ---- a shader that returns -1 leaves the pixel as it was, and the call under it stays alive (the `-1` is a cast of a literal after sema: it was not seen,
+  //      so a full-screen shader over another dropped the one under it, and the sky of a block world was gone) ----
+  {
+    const std::string two =
+        "@shader fn under(x: f32, y: f32) -> i64 { return 7; }\n"
+        "@shader fn over(x: f32, y: f32) -> i64 { if (x < 80.0) { return -1; } return 9; }\n"
+        "@on_tick fn tick() { shade(under); shade(over); }\n";
+    ok(load(two) >= 0, "a shader over a shader loads (got: " + diag().substr(0, 120) + ")");
+    ec_tick(0);
+    ok(ec_shade_count() == 2, "returning -1: both calls stay alive (" + std::to_string(ec_shade_count()) + ")");
+    ok((ec_shader_info(1, 1) & 2) != 0, "returning -1 is seen as 'can leave a pixel'");
+    ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
+  }
 
   // ---- names ----
   const std::string own_names =

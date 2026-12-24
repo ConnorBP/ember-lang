@@ -114,26 +114,25 @@ switch (x) {
 
 > **WARNING:** There is no fallthrough keyword because none is needed, C-style fallthrough is simply what happens by default. There is also no compiler check that flags a missing `break`/`return`/`continue`, an accidentally-omitted `break` is a silent runtime behavior change, not a compile error. If you need shared behavior across cases, either stack the empty labels as shown above, add an explicit `break` at the end of every case that should not fall through, or extract the shared logic into its own function and call it from each case.
 
-### The trailing-return-after-switch gotcha
+### A switch or match whose arms all return ends the function
 
-Sema's return-path analysis deliberately does not treat a `switch` as exhaustive, even when every case returns and a `default` is present. A function whose body ends in nothing but a `switch` will fail to compile with a missing-return error unless you add a trailing `return` after the switch:
+A `switch` with a `default` whose every case returns, a `match` with an unguarded `_` whose arms all return, and an exhaustive `match` (both values of a `bool`, or every variant of a typed enum that has a variant `0`) whose arms all return, satisfy the "every path returns" rule by themselves. No trailing `return` is needed:
 
 ```ember
 fn classify(x: i64) -> i64 {
     switch (x) {
         case 0:
             return 100;
-        case 1:
-            return 200;
+        case 1: { return 200; }
         default:
             return 999;
     }
-    // Still needed even though every case above returns:
-    return 0;
 }
 ```
 
-This is a conservative, deliberate limitation, not a bug: sema does not attempt to prove that a `switch`'s cases cover every possible value of the switch expression's type, so it always requires a statement after the switch to guarantee the function returns on every path.
+A trailing `return 0;` after such a switch is still accepted (older code has it); it is not reported as unreachable. A case that leaves with `break`, a guarded `match` arm, a `switch` without `default` and an empty last case do not count, and the missing-return error stays. An exhaustive `match` on a typed enum whose variants start at 1 does not count either: a zeroed global of that enum has no variant, and its value would run off the end of the function.
+
+Braces round a case body are accepted: `case 1: { r = 1; break; }`.
 
 ## break and continue
 
@@ -165,7 +164,7 @@ fn log_only(msg: string) {
 }
 ```
 
-A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;` with no expression, or may omit a final `return` entirely and just fall off the end of the block. A value-returning function must return a value of the declared return type on every possible path through its body, sema checks this exhaustively and rejects any function where a path exists that does not end in a `return expr;`. This is what drives the trailing-return-after-switch requirement described above.
+A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;` with no expression, or may omit a final `return` entirely and just fall off the end of the block. A value-returning function must return a value of the declared return type on every possible path through its body, sema checks this exhaustively and rejects any function where a path exists that does not end in a `return expr;`.
 
 ## match
 
@@ -252,4 +251,4 @@ Function parameters live in a scope that encloses the function body block, so a 
 
 ---
 
-For the consolidated list of statement-related pitfalls (switch fallthrough surprises, the trailing-return-after-switch requirement, `defer` and traps, and more), see [50-gotchas.md](50-gotchas.md).
+For the consolidated list of statement-related pitfalls (switch fallthrough surprises, which switch ends a function, `defer` and traps, and more), see [50-gotchas.md](50-gotchas.md).

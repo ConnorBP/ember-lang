@@ -53,6 +53,7 @@ struct State {
     // camera, sky, mark
     int64_t cx = 0, cy = 0, cz = 0;
     int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;
+    int64_t sprite_dist = 16;           // what vox_look asked, 4 to 64: how far a sprite of a shader frame shows (dist, 4 to 32, is for the CPU renderer)
     int sky_high = 6, sky_low = 7, night = 0;   // night 0 (day) .. 15 (darkest)
     int focal = kFocal;
     int64_t lamp = 0;
@@ -60,6 +61,7 @@ struct State {
     int mark_crack = 0, mark_col = 7;
     // the last vox_draw (vox_spr and vox_pick read it)
     bool drawn = false;                 // a vox_draw ran this tick
+    bool shaded = false;                // vox_view ran this tick: the frame's camera is known, a shader draws the world (no depth row; sprites carry their distance)
     int64_t f_ex = 0, f_ey = 0, f_ez = 0, f_dist256 = 0;
     int64_t f_fx = 0, f_fy = 0, f_fz = 0, f_rx = 0, f_rz = 0, f_ux = 0, f_uy = 0, f_uz = 0;   // Q14 axes
     int f_night = 0, f_high = 6, f_low = 7, f_focal = kFocal;
@@ -144,6 +146,9 @@ struct Sprite {
 struct SpriteSink {
     void* ctx;
     void (*put)(void* ctx, int x, int y, int colour, int level);   // level: the light plane level 0..100
+    // for a world a shader draws (vox_view without vox_draw): there is no depth row to test against, so the pixel goes out with its own
+    // view depth (1/256 block) and the picture decides. Null: put is used and the depth row of vox_draw tests.
+    void (*put_z)(void* ctx, int x, int y, int colour, int level, int z) = nullptr;
 };
 // Returns the screen pixels drawn (0 when hidden or when no vox_draw ran this tick).
 int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const SpriteSink& sink, int64_t* units);

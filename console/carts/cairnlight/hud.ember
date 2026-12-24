@@ -70,16 +70,23 @@ fn check_under() {
 // the view distance: NEAR 16, NORMAL 20, FAR 24 blocks (the setting). There is no automatic step down: the cart cannot see the wall time of a tick
 fn view_dist() -> i64 { return 16 + 4 * g_set_view; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
+    gl_decide();
     vox_cam(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
-    vox_look(yaw, pitch, view_dist(), 1 + fov * 16);
+    // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
+    vox_look(yaw, pitch, gl_on != 0 ? gl_reach_now() as i64 : view_dist(), 1 + fov * 16);
+    if (gl_on != 0) { vox_view(); }     // the camera is known without a vox_draw, so vox_pick and vox_spr work while the shaders draw
     if (pick) { g_hit = vox_pick(REACH); } else { g_hit = 0 - 1; }
+    if (gl_on != 0) { gl_tick_setup(x, y, z); }
 }
 fn view_draw() {
     vox_mark(g_hit < 0 ? 0 - 1 : (g_hit & 0xffffff), crack_stage(), C_OUTLINE);
     set_sky();
+    if (gl_on != 0) { gl_draw(); }
+    else {
     vox_draw();
+    }
     // far sprites first: the smoke over the cave, the fire column once the cairn burns
     vox_at(112 * 256, g_smoke_y, 87 * 256);
     vox_spr(1, 1100, 2560, 4);
@@ -136,8 +143,8 @@ fn draw_crosshair() {
 }
 
 // ---- the goal line, its hint and the marker ----
-fn hint_mine() -> i64 { if (g_stk != 0) { return text("R2"); } return text("A"); }
-fn hint_place() -> i64 { if (g_stk != 0) { return text("L2"); } return text("B"); }
+fn hint_mine() -> i64 { if (kb()) { return text("F"); } if (g_stk != 0) { return text("R2"); } return text("A"); }
+fn hint_place() -> i64 { if (kb()) { return text("R"); } if (g_stk != 0) { return text("L2"); } return text("B"); }
 
 // each goal line returns where it ended, so a backing panel can be sized to it (a first pass off screen measures it)
 fn goal_line1(y: i64, step: i64) -> i64 {
@@ -159,7 +166,7 @@ fn goal_line1(y: i64, step: i64) -> i64 {
 }
 fn goal_line2(y: i64, step: i64) -> i64 {
     cursor(3, y);
-    if (step == 0) { if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
+    if (step == 0) { if (kb()) { return text("W A S D WALK, ARROWS LOOK"); } if (g_stk != 0) { return text("LEFT STICK WALKS, RIGHT STICK LOOKS"); } return text("UP DOWN WALK, LEFT RIGHT TURN"); }
     if (step == 1) {
         if (g_stk == 0) { return text("HOLD A TO DIG. SELECT+DOWN AIMS DOWN"); }
         text("HOLD "); hint_mine(); return text(" ON TURF OR LOAM TO DIG");
@@ -255,19 +262,24 @@ fn draw_marker() {
 // the console says which pad is in hand.
 fn draw_move_hint() {
     if (g_set_hints == 0 || g_dist_walked > 2400 || g_play_t > 1500) { return; }
-    panel(6, 83, 148, 34);
-    if (g_stk != 0) {
-        ctext(86, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
-        ctext(94, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
-        if ((g_caps & 64) != 0) { ctext(102, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
-        else if ((g_caps & 128) != 0) { ctext(102, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
-        else { ctext(102, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+    panel(6, 75, 148, 34);
+    if (kb()) {
+        ctext(78, C_TEXT, "W A S D WALK  ARROWS LOOK");
+        ctext(86, C_TEXT, "SPACE JUMP  F MINE  R PLACE");
+        ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW");
+        ctext(102, C_DIM, "SHIFT LEDGER  ENTER PAUSE");
+    } else if (g_stk != 0) {
+        ctext(78, C_TEXT, "LEFT STICK WALK  RIGHT LOOK");
+        ctext(86, C_TEXT, "A JUMP  R2 MINE  L2 PLACE");
+        if ((g_caps & 64) != 0) { ctext(94, C_TEXT, "CLICK LEFT STICK: SPRINT"); }
+        else if ((g_caps & 128) != 0) { ctext(94, C_TEXT, "G SPRINT  H LEVEL THE VIEW"); }
+        else { ctext(94, C_TEXT, "PRESS LEFT STICK IN: SPRINT"); }
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     } else {
-        ctext(86, C_TEXT, "UP DOWN WALK, LEFT RIGHT TURN");
-        ctext(94, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
-        ctext(102, C_TEXT, "TAP UP TWICE TO SPRINT");
-        ctext(110, C_DIM, "SELECT LEDGER  START PAUSE");
+        ctext(78, C_TEXT, (g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "UP DOWN WALK, LEFT RIGHT TURN");
+        ctext(86, C_TEXT, "A MINE  B PLACE  SELECT + A JUMP");
+        ctext(94, C_TEXT, "TAP UP TWICE TO SPRINT");
+        ctext(102, C_DIM, "SELECT LEDGER  START PAUSE");
     }
 }
 
@@ -309,21 +321,27 @@ fn draw_title() {
     if (((g_mt >> 5) & 1) == 0) { ctext(66, C_GOOD, g_have_save != 0 ? "PRESS A TO CONTINUE" : "PRESS A TO BEGIN"); }
     panel(8, 80, 144, 62);
     color(C_TEXT);
-    if (g_stk != 0) {
+    if (kb()) {
+        cursor(12, 84); text("KEYS: W A S D WALK, ARROWS LOOK");
+        cursor(12, 91); text("F MINE   R PLACE   SPACE JUMP");
+        cursor(12, 98); text("Q E CHOOSE BLOCK");
+        cursor(12, 105); text("G SPRINT");
+        cursor(12, 112); text("H LEVEL THE VIEW");
+    } else if (g_stk != 0) {
         cursor(12, 84); text("STICKS: LEFT WALK, RIGHT LOOK");
         cursor(12, 91); text("R2 MINE   L2 PLACE   A JUMP");
         cursor(12, 98); text("L1 R1 CHOOSE BLOCK");
         cursor(12, 105); text("CLICK LEFT STICK: SPRINT");
         cursor(12, 112); text("CLICK RIGHT STICK: LEVEL VIEW");
     } else {
-        cursor(12, 84); text("D-PAD: UP DOWN WALK, L R TURN");
+        cursor(12, 84); text((g_caps & 512) != 0 ? "TOUCH PAD: UP DOWN WALK, TURN" : "D-PAD: UP DOWN WALK, L R TURN");
         cursor(12, 91); text("A MINE  B PLACE  SELECT+A JUMP");
         cursor(12, 98); text("SELECT+UP DOWN TILT");
         cursor(12, 105); text("SELECT+LEFT RIGHT CHOOSE BLOCK");
         cursor(12, 112); text("TAP UP TWICE: SPRINT");
     }
     color(C_DIM);
-    cursor(12, 123); text("SELECT SETTINGS");
+    cursor(12, 123); text(kb() ? "SHIFT SETTINGS" : "SELECT SETTINGS");
     if (g_have_save != 0) { cursor(12, 131); text("HOLD B: A NEW WORLD"); }
 }
 

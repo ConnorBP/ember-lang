@@ -1,0 +1,4 @@
+// GA-LANG-06: a named const i64 still does not become an i32.
+// expect-error: let type mismatch
+const K: i64 = 5;
+fn main() -> i64 { let a: i32 = K; return 0; }

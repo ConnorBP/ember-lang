@@ -355,6 +355,8 @@ jobs:
             tests: "edges:a edges:b edges:c edges:d"
           - group: six
             tests: "edges:foes edges:glide edges:still edges:late"
+          - group: seven      # the whole game from NEW GAME to the ending, and the wings that no other job plays
+            tests: "walk roof undercroft throne"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,0 +1,36 @@
+// expect: 42
+// A match whose arms all return ends the function when it has an unguarded `_`, covers both
+// bools, or covers every variant of a typed enum that has a variant 0.
+enum Dir : i32 { North = 0, East = 1, South = 2 }
+fn wild(n: i64) -> i64 {
+    match (n) {
+        0 => { return 5; },
+        _ => { return 6; }
+    }
+}
+fn by_bool(b: bool) -> i64 {
+    match (b) {
+        true => { return 1; },
+        false => { return 2; }
+    }
+}
+fn by_dir(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 10; },
+        Dir::East => { return 20; },
+        Dir::South => { return 30; }
+    }
+}
+fn guarded_wild(n: i64) -> i64 {
+    match (n) {
+        1 if n > 0 => { return 1; },
+        _ => { return 3; }
+    }
+}
+fn main() -> i64 {
+    if (wild(0) != 5 || wild(3) != 6) { return 1; }
+    if (by_bool(true) != 1 || by_bool(false) != 2) { return 2; }
+    if (by_dir(Dir::North) != 10 || by_dir(Dir::East) != 20 || by_dir(Dir::South) != 30) { return 3; }
+    if (guarded_wild(1) != 1 || guarded_wild(2) != 3) { return 4; }
+    return 42;
+}

@@ -476,7 +476,7 @@ A 3D view of a world made of blocks, drawn by the console itself (160 x 72 rays,
 | `vox_tex(art: u8[], t: i64) -> i64` | texture `t` (0 to 159): exactly 8 x 8, in the `sprite()` text format; `.` is a hole. Returns 1, or 0 with one log line |
 | `vox_block(id: i64, side: i64, top: i64, flags: i64)` | how block `id` (1 to 127) looks: the texture of its four sides, of its top (the bottom uses the side texture), and flags |
 | `vox_cam(x: i64, y: i64, z: i64)` | the eye, kept inside the world |
-| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks; flag 1 turns on the far hills; flags 16 and 32 together are the field of view: 0 normal (70 degrees), 16 narrow (55), 32 wide (85) |
+| `vox_look(yaw: i64, pitch: i64, dist: i64, flags: i64)` | where it looks: yaw 0 looks along +z and 1,024 along +x; pitch -1,000 to 1,000, positive looks up; view distance 4 to 32 blocks (when a shader draws the world, `vox_spr` shows sprites out to what you ask, up to 64); flag 1 turns on the far hills; flags 16 and 32 together are the field of view: 0 normal (70 degrees), 16 narrow (55), 32 wide (85) |
 | `vox_sky(high: i64, low: i64, night: i64, lamp: i64)` | the sky colour overhead, the colour at the horizon (also the fog), the night, 0 (day) to 15 (deepest), and the radius of the light you carry |
 | `vox_mark(cell: i64, crack: i64, c: i64)` | outline one cell in colour `c` and draw cracks at stage 0 to 8 on it; cell -1 clears the mark |
 | `vox_draw() -> i64` | draw the view over the whole screen. Returns 1, or 0 when there is no world |
@@ -557,6 +557,9 @@ These natives (107 to 124) make a game that moves like a game and stays when you
 | `blob_info(slot: i64, what: i64) -> i64` | 0 state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 which save |
 | `pad_caps() -> i64` | what the player holds, from the first frame: bit 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 a D-pad of its own, 6 stick clicks, 7 keyboard, 8 mouse, 9 touch |
 | `leaving() -> i64` | 1 while the console waits for the cart to save before closing it (the menu chord, a closed window or a hidden tab): save at once. The host runs up to 30 more ticks and stops when a save has gone through; only carts that used `blob_save` are asked |
+| `gpu() -> i64` | 0 when the console itself draws `@shader` functions (headless, no WebGL2, a shader that did not build, a lost context), 1 when a graphics chip does, 2 when it does but the block world is still being sent. A game with its own CPU picture (`vox_draw`) asks this every tick; see the GPU shaders page |
+| `away(d: i64)` | what is drawn next stands `d` away (1/256 block, like `vox_at`): where a shader drew land nearer (it said so with `deep`), the new pixels are hidden. `away(-1)` ends it. Draws that follow with no `away` clear it again |
+| `vox_view() -> i64` | for a world a shader draws: the camera of this tick is known, so `vox_spr` and `vox_pick` work without `vox_draw`. 1 when there is a world |
 
 `btn` and `btnp` take 0..19: 14 to 17 are the physical D-pad alone (0 to 3 also fire from the left stick and the keyboard), 18 and 19 the stick clicks where the pad has them.
 
@@ -1021,13 +1024,13 @@ compiles hot-swaps it in and clears the trap.
 - **Booleans are not numbers.** Write `b ? 1 : 0` instead of `b as i64`.
 - **Enums:** a plain `enum E { A, B }` makes `E::A` an integer constant, handy for modes. `enum E : i64 { ... }`
   makes a distinct type: its values can be stored in or passed as an `i64`, but arithmetic needs a cast
-  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) do not
-  work yet, as globals, locals or struct fields: store `i64[4]` and cast each element (`k as i64` in,
-  `match` on the integer out).
-- **Negative global initializers of a narrow type:** `global b: i32 = -1;` is rejected; declare it `i64`, or
-  set it in `@entry`.
+  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) work as
+  globals, locals and struct fields, on the interpreter, the native JIT and in the browser (the WebAssembly
+  compiler takes them): `global modes: Mode[4];` and `modes[i] = Mode::Run;` are fine.
 - **No f-strings and no string building.** Draw pieces: `text("SCORE "); num(score);`.
 - **No `yield` or coroutines** in carts.
+- **A cart has no heap:** `new` and `delete` are refused when the cart loads; use a fixed array of structs
+  as a pool (below).
 - **Slices cannot be mutable globals.** A `u8[]` global must be a fixed array literal; for text just pass the
   raw string straight to a native (`sprite(r"""...""", 0)` or `text("HI")`).
 - **Pools are fixed arrays of structs:** `struct Bullet { x: i64; y: i64; on: i64; }` and
@@ -1037,9 +1040,17 @@ compiles hot-swaps it in and clears the trap.
   (`Out { x: A + 1 }`).
 - **Performance rules.** The work budget is a metering rule, not real time, and it is charged in particular
   ways:
-  - A fixed array is charged its whole size on every index, so keep arrays small and typed (`u8`, `i16`)
-    and avoid struct arrays (each `pool[i].field` costs several times a plain `i64[]` access; fine for 8 or
-    16 items, and a ring cursor beats scanning for a free slot).
+  - An index, a field access or a view (`a[i]`, `pool[i].x`, `a[..]`) is charged for the access, not for the
+    array behind it: reading one byte of a 128 KB `u8` array costs a few units, the same as in a 16-byte
+    array. (Older builds charged the array's whole size on every index; a view then saved a lot, and now it
+    saves nothing: `v[i]` through `let v = big[..];` and `big[i]` cost the same, about 21 units a turn of a
+    loop that adds one byte.) A struct array costs about the same as a flat `i64[]` for the same fields:
+    scanning 16 items of `pool[i].x` and of `flat[i * 3]` came to 361 and 378 units a tick.
+  - What is still charged is a real copy: 1 unit per 8 bytes whenever a whole array or struct is read into
+    a variable, assigned, passed by value or returned, and for each element of a `for` over an array of
+    structs. So keep a big table in a global and index it where it lives; do not hand it around by value
+    (pass a view, or nothing), and do not copy a struct out of a pool just to read one field (`pool[i].x`,
+    not `let b = pool[i]; b.x`).
   - Code in untaken branches and in called functions is charged anyway, so dispatch to small functions and
     keep loop bodies small.
   - A function may hold at most 32 KB of string literals: split big sprite definitions across several

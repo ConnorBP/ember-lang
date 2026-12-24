@@ -419,6 +419,29 @@ ember_add_extension(mat       extensions/mat/ext_mat.cpp)
 ember_add_extension(string   extensions/string/ext_string.cpp)
 ember_add_extension(array    extensions/array/ext_array.cpp)
 ember_add_extension(math     extensions/math/ext_math.cpp)
+# GA-POCKET-08: the transcendental math natives are musl's functions (thirdparty/musl_libm), compiled the same way on
+# every platform, so a cart gets the same bits from glibc, macOS, MinGW and the web modules. A prefix header is
+# force-included (system headers first, then every symbol renamed, no fused multiply-add paths); -ffp-contract=off on
+# every compiler (AArch64 compilers contract by default), never fast-math. The C language is enabled at the top (ed25519).
+set(EMBER_MUSL_LIBM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/musl_libm)
+set(EMBER_MUSL_LIBM_SRC)
+foreach(f sin cos tan asin acos atan atan2 exp log log2 log10 pow hypot sinf cosf tanf atanf atan2f expf logf powf
+          __sin __cos __tan __sindf __cosdf __tandf __rem_pio2 __rem_pio2f __rem_pio2_large
+          __math_divzero __math_divzerof __math_invalid __math_invalidf __math_oflow __math_oflowf
+          __math_uflow __math_uflowf __math_xflow __math_xflowf
+          exp_data log_data log2_data pow_data exp2f_data logf_data powf_data)
+    list(APPEND EMBER_MUSL_LIBM_SRC ${EMBER_MUSL_LIBM_DIR}/${f}.c)
+endforeach()
+add_library(ember_musl_libm STATIC ${EMBER_MUSL_LIBM_SRC})
+target_include_directories(ember_musl_libm PUBLIC ${EMBER_MUSL_LIBM_DIR})
+if(NOT MSVC)
+    target_compile_options(ember_musl_libm PRIVATE -ffp-contract=off -include ${EMBER_MUSL_LIBM_DIR}/ember_musl_prefix.h
+        -fno-fast-math -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-variable -Wno-parentheses
+        -Wno-sign-compare -Wno-missing-braces -Wno-implicit-fallthrough -Werror=implicit-function-declaration)
+else()
+    target_compile_options(ember_musl_libm PRIVATE /fp:precise /FI${EMBER_MUSL_LIBM_DIR}/ember_musl_prefix.h /w)
+endif()
+target_link_libraries(ember_ext_math PUBLIC ember_musl_libm)
 # lerp_f64/lerp_f32 are `a + (b - a) * t`: no backend fuses it, so the host build must not either (GCC on AArch64
 # contracts to fmadd by default). The conformance suite (tests/backend_conf) compares the results bit for bit.
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/extensions/math/ext_math.cpp
@@ -524,7 +547,7 @@ option(EMBER_BUILD_VST3 "Build the Ember VST3 audio plugin wrapper" ON)
 set(EMBER_VST3_SDK_DIR "" CACHE PATH "Optional path to external Steinberg VST3 SDK")
 if(EMBER_BUILD_VST3)
     # Static libs linked into the .vst3 shared library module must be PIC on POSIX.
-    set_target_properties(ember_ed25519 ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
+    set_target_properties(ember_ed25519 ember_musl_libm ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt
         PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(EMBER_VST3_SDK_DIR AND EXISTS "${EMBER_VST3_SDK_DIR}/CMakeLists.txt")
         set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -896,6 +919,7 @@ if(EMBER_FILTER_LAB AND UNIX AND NOT APPLE)
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
         target_link_libraries(filter_ref PRIVATE ember_wasm_build ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt ${CMAKE_DL_LIBS})
     endif()
+    target_link_options(filter_ref PRIVATE -Wl,--wrap=ember_musl_tan -Wl,--wrap=ember_musl_exp -Wl,--wrap=ember_musl_log)
 endif()
 
 # filter_bench: CPU cost of the Ember filters, measured through the wrapper's own compile path (tools/filter_bench/main.cpp).
@@ -3191,6 +3215,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox.cpp
         console/core/console_vox_light.cpp
         console/core/console_vox_pack.cpp
+        console/core/console_vox_gpu.cpp
         console/core/console_vox_path.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
@@ -3244,6 +3269,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/kiln_stack.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/drift_rock.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/prism_break.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/room_404.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
@@ -3504,6 +3530,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(shader_core_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME shader_core COMMAND shader_core_test)
             set_tests_properties(shader_core PROPERTIES TIMEOUT 300)
+            add_executable(shader_core_vox_test console/tests/shader_core_vox_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(shader_core_vox_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(shader_core_vox_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME shader_core_vox COMMAND shader_core_vox_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(shader_core_vox PROPERTIES TIMEOUT 600)
             # The @shader carts drawn on the CPU and on a real OpenGL ES 3.0 context (Mesa llvmpipe), compared (plan_GPU_SHADERS 5.4, 7).
             add_executable(shader_gl_test console/tests/shader_gl_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_include_directories(shader_gl_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -3552,7 +3583,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_palette_glow,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_tick_ex,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_audio_filters,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len,_ec_runtime_version,_ec_runtime_version_ptr,_ec_runtime_version_len,_ec_set_bootloader_mode,_ec_bootloader_mode,_ec_bootloader_version_code,_ec_set_bootloader_version_code,_ec_catalog_upsert_cart,_ec_catalog_cart_version_code,_ec_market_buffer,_ec_market_reset,_ec_market_set_enabled,_ec_market_set_state,_ec_market_set_progress,_ec_market_set_latest_runtime,_ec_market_clear_entries,_ec_market_set_dev_pubkey,_ec_market_add_entry,_ec_market_set_entry_icon,_ec_market_verify_download,_ec_market_take_refresh_request,_ec_market_take_install_request,_ec_market_entry_count,_ec_market_entry_slug_ptr,_ec_market_entry_slug_len,_ec_market_entry_kind,_ec_market_entry_official,_ec_market_entry_version_code,_ec_lb_reset,_ec_lb_set_enabled,_ec_lb_available,_ec_lb_set_cart,_ec_lb_clear_cart,_ec_lb_set_status,_ec_lb_set_my_rank,_ec_lb_clear_entries,_ec_lb_add_entry,_ec_lb_take_request,_ec_lb_req_slug_ptr,_ec_lb_req_slug_len,_ec_lb_req_board_ptr,_ec_lb_req_board_len,_ec_lb_req_tag_ptr,_ec_lb_req_tag_len,_ec_lb_req_score,_ec_lb_req_sha256_ptr,_ec_lb_req_sha256_len,_ec_lb_req_version_code,_ec_shade_host,_ec_shader_count,_ec_shader_glsl,_ec_shader_glsl_len,_ec_shader_info,_ec_shader_uniform_name,_ec_shader_uniform_kind,_ec_shader_array_count,_ec_shader_array_name,_ec_shader_array_len,_ec_shader_array_id,_ec_shader_array_data,_ec_shade_count,_ec_shade_info,_ec_shade_uniforms,_ec_shade_snap_fb,_ec_shade_snap_lp,_ec_shade_vcam,_ec_away_hu,_ec_away_dist,_ec_vox_info,_ec_vox_cells,_ec_vox_heights,_ec_vox_look,_ec_vox_plan,_ec_vox_op,_ec_vox_gpu_reset,_ec_vox_stat,_ec_blob_buffer,_ec_blob_provide,_ec_blob_pending,_ec_blob_data,_ec_blob_len,_ec_blob_counter,_ec_blob_taken,_ec_blob_done,_ec_blob_used,_ec_set_leaving,_ec_set_pad_caps,_ec_set_backend,_ec_backend_reason,_ec_wasm_step,_ec_wasm_stat")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

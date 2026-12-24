@@ -46,6 +46,8 @@ struct GlslOut {
     bool can_leave = false;                // can return a negative number: leave the pixel as it was
     bool uses_lit = false;
     bool uses_frame = false;
+    bool uses_vox = false;                 // reads the console's block world (`vox`): the host supplies u_vox, u_vlook, u_vdim and u_vcam
+    bool uses_deep = false;                // returns deep(): a distance for sprites to hide behind
     int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
     std::vector<ShaderDiag> errs;
     std::vector<ShaderDiag> warns;

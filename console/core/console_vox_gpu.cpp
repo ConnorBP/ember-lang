@@ -1,0 +1,735 @@
+// console_vox_gpu.cpp - see console_vox_gpu.hpp. Float arithmetic here is written to match the GLSL in shader_glsl.cpp operation for operation.
+#include "console_vox_gpu.hpp"
+
+#include "console_vox.hpp"
+#include "console_vox_internal.hpp"
+#include "ember_console.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace ember::console::vox {
+
+uint32_t g_row_stamp[2048];
+uint32_t g_stamp = 1;
+bool g_world_moved = true;
+bool g_heights_dirty = true;
+static uint32_t g_look_ver = 1;
+
+void touch_range(int64_t i, int64_t n) {
+    if (n <= 0) return;
+    for (int64_t r = (i >> 11) & 2047, e = ((i + n - 1) >> 11) & 2047; r <= e; ++r) g_row_stamp[r] = g_stamp;
+    g_world_moved = true;
+    g_heights_dirty = true;
+}
+void touch_all() {
+    for (uint32_t& s : g_row_stamp) s = g_stamp;
+    g_world_moved = true;
+    g_heights_dirty = true;
+    heights_reset();
+}
+void look_changed() { ++g_look_ver; }
+uint32_t look_version() { return g_look_ver; }
+
+// ------------------------------------------------------------------ the cells
+int cell_raw(int64_t x, int64_t y, int64_t z) {
+    const State& S = state();
+    if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz || y < 0) return 0;
+    if (y >= S.sy) return 0x87;
+    return S.cells[(x * S.sz + z) * S.sy + y];
+}
+int cell_id(int64_t x, int64_t y, int64_t z) {
+    const int r = cell_raw(x, y, z);
+    return (r & 0x80) ? 0 : r;
+}
+
+// ------------------------------------------------------------------ the map of heights (plan_GPU_SHADERS 7.3 A)
+// 256 x 320 texels of 4 bytes (r g b a). Texel (z, x) is column (x, z); texel (gz, 256 + gx) is the group of 4 x 4 columns. See heights_sync().
+namespace {
+uint8_t g_map[kMapW * kMapH * 4];
+uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texel of the row (in the stamps of g_row_stamp)
+uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
+int g_top = 0;
+const uint8_t* g_hs_cells = nullptr;
+int g_hs_sx = 0, g_hs_sy = 0, g_hs_sz = 0;
+
+// one column's three bytes, from its cells alone (not from `cover`, which is stale while the light is not made)
+void column_bytes(const uint8_t* c, int sy, uint8_t out[3]) {
+    int h = 0;
+    for (int y = sy - 1; y >= 0; --y)
+        if (c[y] != 0 && !(c[y] & 0x80)) { h = y + 1; break; }
+    int bg = h, bk = 255, best = 0;
+    for (int y = 0; y < h;) {
+        if (c[y] == 0 || (c[y] & 0x80)) {
+            int e = y;
+            while (e < h && (c[e] == 0 || (c[e] & 0x80))) ++e;
+            if (e - y > best) { best = e - y; bg = y; bk = e; }   // the lowest of equal runs: only a longer one replaces it
+            y = e;
+        } else ++y;
+    }
+    out[0] = uint8_t(h); out[1] = uint8_t(bg); out[2] = uint8_t(bk);
+}
+}  // namespace
+
+void heights_reset() {
+    for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
+    for (uint32_t& s : g_map_stamp) s = g_stamp;
+    g_hs_seen = 0;
+    g_hs_cells = nullptr;
+    g_top = 0;
+    g_heights_dirty = true;
+}
+
+void heights_sync() {
+    State& S = mut();
+    if (!S.cells) {
+        if (g_hs_cells) heights_reset();
+        g_heights_dirty = false;
+        g_top = 0;
+        return;
+    }
+    if (!g_heights_dirty && g_hs_cells == S.cells && g_hs_sx == S.sx && g_hs_sy == S.sy && g_hs_sz == S.sz) return;
+    const int sx = S.sx, sy = S.sy, sz = S.sz;
+    if (g_hs_cells != S.cells || g_hs_sx != sx || g_hs_sy != sy || g_hs_sz != sz) {   // another world: all of it again
+        heights_reset();
+        g_hs_cells = S.cells; g_hs_sx = sx; g_hs_sy = sy; g_hs_sz = sz;
+    }
+    const uint32_t mark = g_stamp;
+    const int64_t ncols = int64_t(sx) * sz, n = ncols * sy;
+    const int rows = int((n + kVoxRow - 1) / kVoxRow);
+    uint8_t gdirty[64 * 64];
+    std::memset(gdirty, 0, sizeof gdirty);
+    bool any = false;
+    int64_t last = -1;
+    for (int r = 0; r < rows; ++r) {
+        if (g_row_stamp[r] <= g_hs_seen) continue;
+        int64_t c0 = (int64_t(r) * kVoxRow) / sy, c1 = ((int64_t(r) + 1) * kVoxRow - 1) / sy;
+        if (c1 >= ncols) c1 = ncols - 1;
+        if (c0 <= last) c0 = last + 1;
+        for (int64_t col = c0; col <= c1; ++col) {
+            const int x = int(col / sz), z = int(col % sz);
+            uint8_t b[3];
+            column_bytes(S.cells + col * sy, sy, b);
+            uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
+            if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2]) {
+                t[0] = b[0]; t[1] = b[1]; t[2] = b[2];
+                g_map_stamp[x] = mark;
+                gdirty[(x >> 2) * 64 + (z >> 2)] = 1;
+                any = true;
+            }
+        }
+        last = c1;
+    }
+    for (int gx = 0; gx < 64; ++gx)
+        for (int gz = 0; gz < 64; ++gz) {
+            if (!gdirty[gx * 64 + gz]) continue;
+            int r = 0, g = 0, k = 255;
+            for (int dx = 0; dx < 4; ++dx)
+                for (int dz = 0; dz < 4; ++dz) {
+                    const uint8_t* t = &g_map[(size_t(gx * 4 + dx) * kMapW + gz * 4 + dz) * 4];
+                    r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]);
+                }
+            uint8_t* t = &g_map[(size_t(256 + gx) * kMapW + gz) * 4];
+            if (t[0] != r || t[1] != g || t[2] != k) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); g_map_stamp[256 + gx] = mark; }
+        }
+    if (any || g_top == 0) {
+        int top = 0;
+        for (int gx = 0; gx < 64; ++gx)
+            for (int gz = 0; gz < 64; ++gz) top = std::max<int>(top, g_map[(size_t(256 + gx) * kMapW + gz) * 4]);
+        g_top = top;
+    }
+    g_hs_seen = g_stamp;   // touches from here on get a stamp above it
+    ++g_stamp;
+    g_heights_dirty = false;
+    g_world_moved = false;
+}
+const uint8_t* heights_data() { heights_sync(); return &g_map[0]; }
+uint32_t heights_row_stamp(int row) { return row >= 0 && row < kMapH ? g_map_stamp[row] : 0; }
+
+int world_top() {
+    heights_sync();
+    return g_top;
+}
+
+// ------------------------------------------------------------------ looks
+namespace {
+// the texture a face of block `id` shows, or 255 (a block that was never set up, a face without a texture or one that was never made)
+int tex_of(int id, int side) {
+    const State& S = state();
+    if (id < 1 || id >= kBlocks) return 255;
+    const Block& B = S.blk[id];
+    const int ti = side == 0 ? B.top : B.side;
+    return (B.set && ti != kNoTex && ti < kTextures && S.texset[ti]) ? ti : 255;
+}
+inline float fract_f(float v) { return v - std::floor(v); }
+}  // namespace
+
+int block_flags(int id) {
+    const State& S = state();
+    if (id < 1 || id >= kBlocks || !S.blk[id].set) return 0;
+    return S.blk[id].flags & 255;
+}
+bool near_face(float t, float dx, float dy, float dz, int side) {
+    const float l2 = dx * dx + dy * dy + dz * dz;
+    const float ax = std::fabs(side == 1 ? dx : (side == 2 ? dz : dy));
+    return t * l2 < 9.0f * ax;
+}
+int paint(int id, int side, float u, float v, bool near) {
+    const int ti = tex_of(id, side);
+    if (ti >= kTextures) return 6;
+    if (!near) return state().texmain[ti];
+    const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    const int t = state().tex[ti][vv * 8 + uu];
+    return t == 255 ? state().texmain[ti] : t;
+}
+int paint_main(int id, int side) {
+    const int ti = tex_of(id, side);
+    return ti >= kTextures ? 6 : state().texmain[ti];
+}
+
+void look_pack(uint8_t* out) {
+    const State& S = state();
+    std::memset(out, 0, size_t(kLookW) * kLookH);
+    for (int t = 0; t < kTextures; ++t) {
+        std::memcpy(out + size_t(t) * kLookW, S.tex[t], 64);
+        out[size_t(160) * kLookW + t] = S.texmain[t];
+        out[size_t(165) * kLookW + t] = S.texset[t] ? 1 : 0;
+    }
+    for (int id = 0; id < kBlocks; ++id) {
+        out[size_t(161) * kLookW + id] = uint8_t(tex_of(id, 1));
+        out[size_t(162) * kLookW + id] = uint8_t(tex_of(id, 0));
+        out[size_t(163) * kLookW + id] = uint8_t(block_flags(id));
+    }
+}
+
+// ------------------------------------------------------------------ the walk by heights
+// The same text as the GLSL of the prelude (e_vox_go, e_vox_clear, e_vox_light3 in shader_glsl.cpp), operation for operation, in C++ float (this
+// file is built with -ffp-contract=off). It reads the live map. Where the GLSL leaves a read outside the texture to the driver (returns 0), this has
+// a test: the answers are the same, and a stranger's cart cannot make the console read outside its memory. One whole number is made from a float
+// only through ifl(), which clamps (the GLSL's conversion of a huge number is undefined there).
+namespace {
+int g_oob_reads = 0;   // cell reads outside their column (a bug if ever not 0); see walk_oob_reads()
+int64_t g_map_oob = 0;   // reads of the map outside its texture (no harm: zeros; the walk steps at most one column beyond its group)
+int64_t g_turns = 0;   // turns of the three loops of the walks, see walk_turns()
+
+inline int ifl(float v) {
+    v = std::floor(v);
+    if (!(v > -1.0e9f)) return -1000000000;
+    if (v > 1.0e9f) return 1000000000;
+    return int(v);
+}
+inline int cell_at(const State& S, int64_t n, int i) { return (i < 0 || i >= n) ? 0 : S.cells[i]; }
+
+struct VH { int cx = 0, cy = 0, cz = 0, side = 0, id = 0; float t = 0, u = 0, v = 0; };   // id: the block | its flags << 8
+
+struct WalkCtx {
+    const State& S;
+    int64_t padded;   // bytes of cells there are (whole rows)
+    int vdx, vdy, vdz, vdt;
+    const uint8_t* vh;   // u_vh: 4 bytes a texel
+    // A read outside the map (the walk may step one column beyond its group, and so beyond the map at the world's edge) gives zeros, as a GL texture read outside does
+    inline const uint8_t* texh(int row, int col) const {
+        static const uint8_t zero[4] = {0, 0, 0, 0};
+        if (unsigned(row) >= unsigned(kMapH) || unsigned(col) >= unsigned(kMapW)) { ++g_map_oob; return zero; }
+        return vh + (size_t(row) * kMapW + size_t(col)) * 4;
+    }
+    inline float top(int row, int col) const { return float(texh(row, col)[0]); }
+};
+
+// is the cell a block the ray stops at?
+bool try_cell(const WalkCtx& C, int i, int cx, int cy, int cz, float t, int side, float fx, float fy, float fz, float dx, float dy, float dz, bool wet, VH& h) {
+    if (cy < 0 || cy >= C.vdy || cx < 0 || cx >= C.vdx || cz < 0 || cz >= C.vdz) { ++g_oob_reads; return false; }
+    const int id = cell_at(C.S, C.padded, i);
+    if (id == 0 || id >= 128) return false;
+    const int kind = block_flags(id);
+    if (wet && (kind & 1) != 0) return false;
+    const float qx = fx + dx * t - float(cx), qy = fy + dy * t - float(cy), qz = fz + dz * t - float(cz);
+    h.u = std::min(std::max(side == 1 ? qz : qx, 0.0f), 0.999f);
+    h.v = std::min(std::max((side == 1 || side == 2) ? 0.999f - qy : qz, 0.0f), 0.999f);
+    if ((kind & 4) != 0 && t < 9.0f * std::fabs(side == 1 ? dx : (side == 2 ? dz : dy))) {   // the near rule for a unit direction (the GLSL's e_vox_nearf)
+        const int ti = tex_of(id, side);
+        if (ti < 160 && C.S.tex[ti][int(h.v * 8.0f) * 8 + int(h.u * 8.0f)] == 255) return false;
+    }
+    h.cx = cx; h.cy = cy; h.cz = cz; h.side = side; h.id = id | (kind << 8); h.t = t;
+    return true;
+}
+
+// the ray's first block, for a start inside the column area and finite numbers below 1e6 (the callers test that)
+void go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach, VH& h) {
+    h = VH();
+    h.t = reach;
+    const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qy = dy >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iy = 1.0f / (std::max(std::fabs(dy), 0.000001f) * (qy * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
+    const bool up = dy >= 0.0f;
+    const float far = up ? std::min(reach, (float(C.vdt) - fy) * iy) : reach;
+    const bool wet = (block_flags(cell_id(cx0, cy0, cz0)) & 1) != 0;
+    int gx = cx0 >> 2, gz = cz0 >> 2;
+    const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
+    float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
+    const float dgx = 4.0f * std::fabs(ix), dgz = 4.0f * std::fabs(iz);
+    float t = 0.0f;
+    int side = -1;   // -1: still in the cell the ray starts in, which is never a hit
+    for (int i = 0; i < 48; i++) {   // group by group, then column by column, then cell by cell
+        ++g_turns;
+        const float te = std::min(tgx, tgz);
+        const float hh = C.top(256 + gx, gz);
+        const float tH = (hh - fy) * iy;
+        bool in4 = up ? (tH > t || (tH == t && t > 0.0f)) : tH <= te;
+        if (in4) {
+            const uint8_t* m = C.texh(256 + gx, gz);
+            const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
+            in4 = up ? !(k0 < t && k1 > te) : !(k1 < t && k0 > te);
+        }
+        if (in4) {
+            float tc = up ? t : std::max(t, tH);
+            const int lox = gx << 2, loz = gz << 2;
+            int px = std::min(std::max(ifl(fx + dx * tc), lox), lox + 3), pz = std::min(std::max(ifl(fz + dz * tc), loz), loz + 3);
+            float txx = (float(px) + qx - fx) * ix, txz = (float(pz) + qz - fz) * iz;
+            const float ddx = std::fabs(ix), ddz = std::fabs(iz);
+            for (int j = 0; j < 8; j++) {
+                ++g_turns;
+                const float tn = std::min(txx, txz);
+                const float hc = C.top(px, pz);
+                const float th = (hc - fy) * iy;
+                bool in1 = up ? (th > tc || (th == tc && tc > 0.0f)) : th <= tn;
+                if (in1) {
+                    const uint8_t* m = C.texh(px, pz);
+                    const float k0 = (float(m[1]) - fy) * iy, k1 = (float(m[2]) - fy) * iy;
+                    in1 = up ? !(k0 < tc && k1 > tn) : !(k1 < tc && k0 > tn);
+                }
+                if (in1) {
+                    const float yv = fy + dy * tc; int yi = ifl(yv);
+                    if (tc > 0.0f && (float(yi) - fy) * iy == tc && (up ? side == 2 : side == 1)) yi--;   // exactly on a y plane: after a z step the cell before the y step, after an x step the one after it (the old order z, y, x)
+                    int y = std::min(yi, int(hc) - 1), s = side;
+                    float tt = tc;
+                    if (!up && th >= tc && cy0 >= int(hc)) { y = int(hc) - 1; tt = th; s = 0; }
+                    if (s < 0) y = cy0;
+                    const int base = (px * C.vdz + pz) * C.vdy;
+                    for (int k = 0; k < 64; k++) {   // cell by cell up or down the column
+                        ++g_turns;
+                        if (tt > far || y < 0) break;   // y < 0: a column without a block (or one beyond the world) with a ray going down: nothing to read
+                        if (s >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, wet, h)) return;
+                        if (up) { y++; tt = (float(y) - fy) * iy; s = 3; if (float(y) >= hc) break; }
+                        else { tt = (float(y) - fy) * iy; y--; s = 0; if (y < 0) break; }
+                        if (tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;   // a cell the ray reaches exactly where it leaves through an x plane is tried first (the old order: y before x)
+                    }
+                }
+                if (tn >= te || tn > far) break;
+                tc = tn;
+                if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
+            }
+        }
+        if (te > far) break;
+        t = te;
+        if (tgx < tgz) { gx += stx; tgx += dgx; side = 1; if (gx < 0 || gx >= gnx) break; }
+        else { gz += stz; tgz += dgz; side = 2; if (gz < 0 || gz >= gnz) break; }
+    }
+}
+
+// 1.0 when nothing stands in the way of a climbing ray (d.y > 0), as walk(...).id == 0; start inside the column area, finite numbers below 1e6
+float clear_go(const WalkCtx& C, float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    const int cx0 = ifl(fx), cy0 = ifl(fy), cz0 = ifl(fz);
+    const float qx = dx >= 0.0f ? 1.0f : 0.0f, qz = dz >= 0.0f ? 1.0f : 0.0f;
+    const float ix = 1.0f / (std::max(std::fabs(dx), 0.000001f) * (qx * 2.0f - 1.0f));
+    const float iz = 1.0f / (std::max(std::fabs(dz), 0.000001f) * (qz * 2.0f - 1.0f));
+    const float ddx = std::fabs(ix), ddz = std::fabs(iz);
+    const int stx = int(qx) * 2 - 1, stz = int(qz) * 2 - 1;
+    int gx = cx0 >> 2, gz = cz0 >> 2;
+    const int gnx = (C.vdx + 3) >> 2, gnz = (C.vdz + 3) >> 2;
+    const float ivy = 1.0f / std::max(dy, 0.000001f), far = std::min(reach, (float(C.vdt) - fy) * ivy);
+    float t = 0.0f;
+    float tgx = (float(gx << 2) + 4.0f * qx - fx) * ix, tgz = (float(gz << 2) + 4.0f * qz - fz) * iz;
+    int side = -1;
+    VH h;
+    for (int i = 0; i < 48; i++) {
+        ++g_turns;
+        const float te = std::min(tgx, tgz);
+        const float tH = (C.top(256 + gx, gz) - fy) * ivy; bool in4 = tH > t || (tH == t && t > 0.0f);
+        if (in4) {
+            const uint8_t* m = C.texh(256 + gx, gz);
+            const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
+            in4 = !(k0 < t && k1 > te);
+        }
+        if (in4) {
+            float tc = t;
+            const int lox = gx << 2, loz = gz << 2;
+            int px = std::min(std::max(ifl(fx + dx * tc), lox), lox + 3), pz = std::min(std::max(ifl(fz + dz * tc), loz), loz + 3);
+            float txx = (float(px) + qx - fx) * ix, txz = (float(pz) + qz - fz) * iz;
+            for (int j = 0; j < 8; j++) {
+                ++g_turns;
+                const float tn = std::max(std::min(txx, txz), tc), hc = C.top(px, pz);
+                const float th = (hc - fy) * ivy; bool in1 = th > tc || (th == tc && tc > 0.0f);
+                if (in1) {
+                    const uint8_t* m = C.texh(px, pz);
+                    const float k0 = (float(m[1]) - fy) * ivy, k1 = (float(m[2]) - fy) * ivy;
+                    in1 = !(k0 < tc && k1 > tn);
+                }
+                if (in1) {
+                    int yi = ifl(fy + dy * tc);
+                    if (tc > 0.0f && (float(yi) - fy) * ivy == tc && side == 2) yi--;   // as in the walk
+                    int y = side < 0 ? cy0 : std::min(yi, int(hc) - 1), s = side;
+                    const int base = (px * C.vdz + pz) * C.vdy;
+                    float tt = tc;
+                    for (int k = 0; k < 64; k++) {
+                        ++g_turns;
+                        if (tt > far) break;
+                        if (s >= 0 && y >= 0 && try_cell(C, base + y, px, y, pz, tt, s, fx, fy, fz, dx, dy, dz, false, h)) {   // from inside liquid, liquid is not in the way (as in the walk): asked only when liquid is hit
+                            if (((h.id >> 8) & 1) == 0 || (block_flags(cell_id(cx0, cy0, cz0)) & 1) == 0) return 0.0f;
+                        }
+                        y++; tt = (float(y) - fy) * ivy; s = 3;
+                        if (float(y) >= hc || tt > tn || (tt == tn && !(txx == tn && txz > tn))) break;
+                    }
+                }
+                if (tn >= te || tn > far) break;
+                tc = tn;
+                if (txx < txz) { px += stx; txx += ddx; side = 1; } else { pz += stz; txz += ddz; side = 2; }
+            }
+        }
+        if (te > far) break;
+        t = te;
+        if (tgx < tgz) { gx += stx; tgx += 4.0f * ddx; side = 1; if (gx < 0 || gx >= gnx) break; }
+        else { gz += stz; tgz += 4.0f * ddz; side = 2; if (gz < 0 || gz >= gnz) break; }
+    }
+    return 1.0f;
+}
+
+bool walk_ctx(WalkCtx& store, const State& S) {
+    if (!S.cells) return false;
+    heights_sync();
+    store.padded = ((int64_t(S.sx) * S.sy * S.sz + kVoxRow - 1) / kVoxRow) * kVoxRow;
+    store.vdx = S.sx; store.vdy = S.sy; store.vdz = S.sz; store.vdt = world_top();
+    store.vh = g_map;
+    return true;
+}
+// a ray with broken numbers (the sum of all |from|, |dir| and |reach| not below 1e6: infinity, NaN, huge) finds nothing; the numbers are not repaired
+inline bool numbers_ok(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    const float gx = std::fabs(fx) + std::fabs(dx), gy = std::fabs(fy) + std::fabs(dy), gz = std::fabs(fz) + std::fabs(dz);
+    return gx + gy + gz + std::fabs(reach) < 1.0e6f;
+}
+}  // namespace
+
+int64_t walk_oob_reads() { return g_oob_reads; }
+int64_t walk_turns() { return g_turns; }
+int64_t walk_map_oob_reads() { return g_map_oob; }
+
+void walk(float fx, float fy, float fz, float dx, float dy, float dz, float reach, WalkHit* h) {
+    *h = WalkHit();
+    h->far = reach;
+    const State& S = state();
+    WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return;
+    reach = std::min(reach, 1.0e5f);
+    if (!numbers_ok(fx, fy, fz, dx, dy, dz, reach)) return;
+    const int cx = ifl(fx), cz = ifl(fz);
+    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return;   // a ray that starts beside the world's columns or under its floor finds nothing
+    VH v;
+    go(C, fx, fy, fz, dx, dy, dz, reach, v);
+    if (v.id == 0) return;
+    h->id = v.id & 255; h->kind = v.id >> 8; h->x = v.cx; h->y = v.cy; h->z = v.cz; h->side = v.side; h->far = v.t; h->u = v.u; h->v = v.v;
+}
+
+float clear(float fx, float fy, float fz, float dx, float dy, float dz, float reach) {
+    reach = std::min(reach, 1.0e5f);
+    if (!(numbers_ok(fx, fy, fz, dx, dy, dz, reach) && dy > 0.0f)) return 0.0f;
+    const State& S = state();
+    WalkCtx C{S, 0, 0, 0, 0, 0, nullptr};
+    if (!walk_ctx(C, S)) return 1.0f;
+    const int cx = ifl(fx), cz = ifl(fz);
+    if (cx < 0 || cz < 0 || cx >= C.vdx || cz >= C.vdz || fy < 0.0f) return 1.0f;
+    return clear_go(C, fx, fy, fz, dx, dy, dz, reach);
+}
+
+// ------------------------------------------------------------------ light
+namespace {
+// one channel of an air cell's byte, 0..1; a block gives 0
+inline float chan(int raw, int which) {
+    if (!(raw & 0x80)) return 0.0f;
+    return which ? float((raw >> 3) & 15) * (1.0f / 15.0f) : float(raw & 7) * (1.0f / 7.0f);
+}
+}  // namespace
+
+float light(int64_t ax, int64_t ay, int64_t az, int side, float u, float v, int which) {
+    const int own_raw = cell_raw(ax, ay, az);
+    const float own = chan(own_raw, which);
+    // the face's two axes: a runs along u, b along the other
+    int64_t sa[3] = {0, 0, 0}, sb[3] = {0, 0, 0};
+    float fa = u, fb = v;
+    if (side == 1) { sa[2] = 1; sb[1] = 1; fb = 1.0f - v; }        // faces towards x: u runs along z, v down y
+    else if (side == 2) { sa[0] = 1; sb[1] = 1; fb = 1.0f - v; }   // faces towards z: u along x, v down y
+    else { sa[0] = 1; sb[2] = 1; }                                 // top and underside: u along x, v along z
+    const int da = fa < 0.5f ? -1 : 1, db = fb < 0.5f ? -1 : 1;
+    const int ra = cell_raw(ax + da * sa[0], ay + da * sa[1], az + da * sa[2]);
+    const int rb = cell_raw(ax + db * sb[0], ay + db * sb[1], az + db * sb[2]);
+    const int rd = cell_raw(ax + da * sa[0] + db * sb[0], ay + da * sa[1] + db * sb[1], az + da * sa[2] + db * sb[2]);
+    auto val = [&](int r) { return (r & 0x80) ? chan(r, which) : own * 0.8f; };
+    const float la = val(ra), lb = val(rb), ld = (!(ra & 0x80) && !(rb & 0x80)) ? la : val(rd);
+    const float wa = fa < 0.5f ? 0.5f - fa : fa - 0.5f, wb = fb < 0.5f ? 0.5f - fb : fb - 0.5f;
+    return own * (1.0f - wa) * (1.0f - wb) + la * wa * (1.0f - wb) + lb * (1.0f - wa) * wb + ld * wa * wb;
+}
+
+// The light in front of a face from four cells, as the GLSL e_vox_light3: x the sky's light, y the lamps' light (as light() with which 0 and 1), z the corner
+// shade 0..1. `cs` packs the face's air cell and its side: see light_cs(). Two blocks (0: none) and liquid cast no shade.
+int light_cs(int64_t ax, int64_t ay, int64_t az, int side) {
+    return int((ax + 1) & 511) | (int((ay + 1) & 511) << 9) | (int((az + 1) & 511) << 18) | ((side & 7) << 27);
+}
+void light3(int cs, int soft1, int soft2, float u, float v, float* out) {
+    const int px = (cs & 511) - 1, py = ((cs >> 9) & 511) - 1, pz = ((cs >> 18) & 511) - 1, side = (cs >> 27) & 7;
+    int sa[3] = {1, 0, 0}, sb[3] = {0, 0, 1};
+    float fa = u, fb = v;
+    if (side == 1) { sa[0] = 0; sa[1] = 0; sa[2] = 1; sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
+    else if (side == 2) { sb[0] = 0; sb[1] = 1; sb[2] = 0; fb = 1.0f - v; }
+    if (fa < 0.5f) for (int& c : sa) c = -c;
+    if (fb < 0.5f) for (int& c : sb) c = -c;
+    const int r0 = cell_raw(px, py, pz), ra = cell_raw(px + sa[0], py + sa[1], pz + sa[2]), rb = cell_raw(px + sb[0], py + sb[1], pz + sb[2]);
+    const int rd = cell_raw(px + sa[0] + sb[0], py + sa[1] + sb[1], pz + sa[2] + sb[2]);
+    const bool aa = ra >= 128, ab = rb >= 128, ad = rd >= 128;
+    const float own0 = r0 >= 128 ? chan(r0, 0) : 0.0f, own1 = r0 >= 128 ? chan(r0, 1) : 0.0f;
+    const float dim0 = own0 * 0.8f, dim1 = own1 * 0.8f;
+    const float la0 = aa ? chan(ra, 0) : dim0, la1 = aa ? chan(ra, 1) : dim1, lb0 = ab ? chan(rb, 0) : dim0, lb1 = ab ? chan(rb, 1) : dim1;
+    const float ld0 = (!aa && !ab) ? la0 : (ad ? chan(rd, 0) : dim0), ld1 = (!aa && !ab) ? la1 : (ad ? chan(rd, 1) : dim1);
+    const float wa = std::fabs(fa - 0.5f), wb = std::fabs(fb - 0.5f);
+    out[0] = own0 * (1.0f - wa) * (1.0f - wb) + la0 * wa * (1.0f - wb) + lb0 * (1.0f - wa) * wb + ld0 * wa * wb;
+    out[1] = own1 * (1.0f - wa) * (1.0f - wb) + la1 * wa * (1.0f - wb) + lb1 * (1.0f - wa) * wb + ld1 * wa * wb;
+    auto shades = [&](int r) { return r != 0 && r != soft1 && r != soft2 && (block_flags(r & 127) & 1) == 0; };
+    const bool ba = !aa && shades(ra), bb = !ab && shades(rb);
+    const bool bd = (ba && bb) || (!ad && shades(rd));
+    out[2] = (ba ? wa * (1.0f - wb) : 0.0f) + (bb ? (1.0f - wa) * wb : 0.0f) + (bd ? wa * wb : 0.0f);
+}
+
+// ------------------------------------------------------------------ the camera
+void camera(float* c) {
+    const State& S = state();
+    for (int i = 0; i < kCamValues; ++i) c[i] = 0.0f;
+    const int64_t ex = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1) : S.cx;
+    const int64_t ey = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1) : S.cy;
+    const int64_t ez = S.cells ? std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1) : S.cz;
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    const int64_t Fx = fl_shr(sn_y * cs_p, 14), Fy = sn_p, Fz = fl_shr(cs_y * cs_p, 14);
+    const int64_t Rx = cs_y, Rz = -sn_y;
+    const int64_t Ux = -fl_shr(sn_y * sn_p, 14), Uy = cs_p, Uz = -fl_shr(cs_y * sn_p, 14);
+    const float k = 1.0f / 16384.0f;
+    c[0] = float(ex) * (1.0f / 256.0f); c[1] = float(ey) * (1.0f / 256.0f); c[2] = float(ez) * (1.0f / 256.0f);
+    c[3] = float(Fx) * k; c[4] = float(Fy) * k; c[5] = float(Fz) * k;
+    c[6] = float(Rx) * k; c[7] = 0.0f; c[8] = float(Rz) * k;
+    c[9] = float(Ux) * k; c[10] = float(Uy) * k; c[11] = float(Uz) * k;
+    c[12] = float(S.focal);
+    c[13] = float(S.dist);
+    if (S.mark_cell >= 0) {
+        c[14] = float(S.mark_cell & 255); c[15] = float((S.mark_cell >> 8) & 255); c[16] = float((S.mark_cell >> 16) & 255);
+    } else {
+        c[14] = c[15] = c[16] = -1.0f;
+    }
+    c[17] = float(S.mark_crack);
+    c[18] = float(S.mark_col);
+    c[19] = float(S.sky_high); c[20] = float(S.sky_low); c[21] = float(S.night);
+    c[22] = float(S.lamp) * (1.0f / 256.0f);
+}
+
+void latch_frame() {
+    State& S = mut();
+    if (!S.cells) return;
+    const int64_t ex = std::min<int64_t>(std::max<int64_t>(S.cx, 0), int64_t(S.sx) * 256 - 1);
+    const int64_t ey = std::min<int64_t>(std::max<int64_t>(S.cy, 0), int64_t(S.sy) * 256 - 1);
+    const int64_t ez = std::min<int64_t>(std::max<int64_t>(S.cz, 0), int64_t(S.sz) * 256 - 1);
+    const int64_t sn_y = sinq(S.yaw), cs_y = cosq(S.yaw), sn_p = sinq(S.pitch), cs_p = cosq(S.pitch);
+    S.f_ex = ex; S.f_ey = ey; S.f_ez = ez; S.f_dist256 = S.sprite_dist * 256;
+    S.f_fx = fl_shr(sn_y * cs_p, 14); S.f_fy = sn_p; S.f_fz = fl_shr(cs_y * cs_p, 14);
+    S.f_rx = cs_y; S.f_rz = -sn_y;
+    S.f_ux = -fl_shr(sn_y * sn_p, 14); S.f_uy = cs_p; S.f_uz = -fl_shr(cs_y * sn_p, 14);
+    S.f_night = S.night; S.f_high = S.sky_high; S.f_low = S.sky_low; S.f_lamp = S.lamp; S.f_focal = S.focal;
+    S.shaded = true;
+}
+
+// ------------------------------------------------------------------ the planner
+namespace {
+struct Planner {
+    int rows = 0;
+    bool made[3] = {false, false, false};
+    uint32_t gen[3] = {0, 0, 0};
+    std::vector<uint8_t> need[3];
+    int need_n[3] = {0, 0, 0};
+    std::vector<uint8_t> mneed[3];   // map rows owed to a copy
+    int mneed_n[3] = {0, 0, 0};
+    int disp = -1, prev = -1, fill = -1;
+    bool ready = false;
+    std::vector<VoxOp> ops;
+    int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
+    void forget() {
+        for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(2048, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
+        disp = prev = fill = -1;
+        ready = false;
+    }
+};
+Planner P;
+
+// The map rows a world's walks can read: the rows of its columns, rounded up to whole groups, and the rows of its groups. The rest of the 320 rows is never
+// read (a walk ends when it leaves the groups of the world), so a small world does not owe them to a copy.
+bool map_row_used(int r) {
+    const int gnx = (state().sx + 3) >> 2;
+    return r < gnx * 4 || (r >= 256 && r < 256 + gnx);
+}
+
+bool behind(int c) {
+    if (!P.made[c] || P.need_n[c] > 0 || P.mneed_n[c] > 0) return true;
+    for (int r = 0; r < P.rows; ++r)
+        if (g_row_stamp[r] > P.gen[c]) return true;
+    for (int r = 0; r < kMapH; ++r)
+        if (g_map_stamp[r] > P.gen[c] && map_row_used(r)) return true;
+    return false;
+}
+}  // namespace
+
+int gpu_plan(int budget) {
+    P.ops.clear();
+    P.last_calls = P.last_bytes = 0;
+    const State& S = state();
+    if (!S.cells) { P.forget(); P.rows = 0; return 0; }
+    heights_sync();   // the map first: its stamps are below the one this plan takes
+    const int64_t n = int64_t(S.sx) * S.sy * S.sz;
+    const int rows = int((n + kVoxRow - 1) / kVoxRow);
+    if (P.need[0].empty()) P.forget();
+    if (rows != P.rows) { P.forget(); P.rows = rows; }
+    const uint32_t V = g_stamp++;
+    ++P.plans;
+    if (P.fill < 0) {   // start on the copy that is behind and that no frame in flight can still be reading
+        int cand = -1;
+        for (int c = 0; c < 3; ++c) {
+            if (c == P.disp || c == P.prev) continue;
+            if (behind(c) && (cand < 0 || P.gen[c] < P.gen[cand])) cand = c;
+        }
+        P.fill = cand;
+    }
+    if (P.fill >= 0) {
+        const int c = P.fill;
+        if (!P.made[c]) {
+            P.ops.push_back({0, c, 0, rows});
+            P.made[c] = true;
+            P.gen[c] = 0;
+            std::fill(P.need[c].begin(), P.need[c].end(), uint8_t(0));
+            for (int r = 0; r < rows; ++r) P.need[c][size_t(r)] = 1;
+            P.need_n[c] = rows;
+            P.mneed_n[c] = 0;
+            for (int r = 0; r < kMapH; ++r) { P.mneed[c][size_t(r)] = map_row_used(r) ? 1 : 0; P.mneed_n[c] += P.mneed[c][size_t(r)]; }
+        }
+        for (int r = 0; r < rows; ++r)
+            if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
+        for (int r = 0; r < kMapH; ++r)
+            if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)] && map_row_used(r)) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
+        P.gen[c] = V;
+        int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
+        int r = 0;
+        while (r < rows && P.need_n[c] > 0 && room > 0) {
+            if (!P.need[c][size_t(r)]) { ++r; continue; }
+            int e = r;   // the run: needed rows, joined over a gap of one row (fewer calls)
+            for (int k = r + 1; k < rows && k <= e + 2; ++k)
+                if (P.need[c][size_t(k)]) e = k;
+            int len = e - r + 1;
+            if (int64_t(len) * kVoxRow > room) len = int(std::max<int64_t>(1, room / kVoxRow));
+            P.ops.push_back({1, c, r, len});
+            for (int k = r; k < r + len; ++k)
+                if (P.need[c][size_t(k)]) { P.need[c][size_t(k)] = 0; --P.need_n[c]; }
+            room -= int64_t(len) * kVoxRow;
+            P.last_bytes += int64_t(len) * kVoxRow;
+            r += len;
+        }
+        r = 0;   // then the map's rows, out of the same budget
+        while (r < kMapH && P.mneed_n[c] > 0 && room > 0) {
+            if (!P.mneed[c][size_t(r)]) { ++r; continue; }
+            int e = r;
+            for (int k = r + 1; k < kMapH && k <= e + 2; ++k)
+                if (P.mneed[c][size_t(k)]) e = k;
+            int len = e - r + 1;
+            if (int64_t(len) * kMapRow > room) len = int(std::max<int64_t>(1, room / kMapRow));
+            P.ops.push_back({2, c, r, len});
+            for (int k = r; k < r + len; ++k)
+                if (P.mneed[c][size_t(k)]) { P.mneed[c][size_t(k)] = 0; --P.mneed_n[c]; }
+            room -= int64_t(len) * kMapRow;
+            P.last_bytes += int64_t(len) * kMapRow;
+            r += len;
+        }
+        if (P.need_n[c] == 0 && P.mneed_n[c] == 0) {
+            if (P.disp != c) P.prev = P.disp;
+            P.disp = c;
+            P.fill = -1;
+        }
+    }
+    P.last_calls = int64_t(P.ops.size());
+    P.calls += P.last_calls;
+    P.bytes += P.last_bytes;
+    P.ready = P.disp >= 0 && !behind(P.disp);
+    return int(P.ops.size());
+}
+int gpu_op_count() { return int(P.ops.size()); }
+VoxOp gpu_op(int i) { return (i >= 0 && size_t(i) < P.ops.size()) ? P.ops[size_t(i)] : VoxOp(); }
+int gpu_display() { return P.disp; }
+bool gpu_ready() { return P.ready; }
+void gpu_reset() { P.forget(); P.rows = 0; }
+int64_t gpu_stat(int which) {
+    switch (which) {
+    case 0: return P.last_calls;
+    case 1: return P.last_bytes;
+    case 2: return P.calls;
+    case 3: return P.bytes;
+    case 4: return P.plans;
+    case 5: return P.rows;
+    default: return 0;
+    }
+}
+
+}  // namespace ember::console::vox
+
+// ------------------------------------------------------------------ the ABI
+using namespace ember::console;
+
+// 0 a world exists, 1 2 3 its sides, 4 the highest block (y + 1), 5 rows of 2,048 bytes, 6 the version of the look table, 7 the copy to draw from
+// (-1: none yet), 8 the drawn copy holds every change made before the last plan (1/0)
+EC_API int ec_vox_info(int which) {
+    const vox::State& S = vox::state();
+    switch (which) {
+    case 0: return S.cells ? 1 : 0;
+    case 1: return S.sx;
+    case 2: return S.sy;
+    case 3: return S.sz;
+    case 4: return vox::world_top();
+    case 5: return S.cells ? int((int64_t(S.sx) * S.sy * S.sz + vox::kVoxRow - 1) / vox::kVoxRow) : 0;
+    case 6: return int(vox::look_version());
+    case 7: return vox::gpu_display();
+    case 8: return vox::gpu_ready() ? 1 : 0;
+    default: return 0;
+    }
+}
+EC_API const uint8_t* ec_vox_cells(void) { return vox::state().cells; }
+// the map of heights, 256 x 320 texels of 4 bytes (console_vox_gpu.hpp): always this size, kept by the core; the bytes of the planner's kind 2 ops
+EC_API const uint8_t* ec_vox_heights(void) { return vox::heights_data(); }
+EC_API const uint8_t* ec_vox_look(void) {
+    static std::vector<uint8_t> buf;
+    static uint32_t ver = 0;
+    if (buf.empty() || ver != vox::look_version()) {
+        buf.assign(size_t(vox::kLookW) * vox::kLookH, 0);
+        vox::look_pack(buf.data());
+        ver = vox::look_version();
+    }
+    return buf.data();
+}
+EC_API int ec_vox_plan(int budget) { return vox::gpu_plan(budget); }
+// 0 kind (0 make the copy's texture, 2,048 wide and `rows` high, R8UI, no data, and its map textures, 256 x 320 RGBA8UI (u_vh), no data; 1 upload cell rows;
+// 2 upload map rows: rows `row`.. of ec_vox_heights(), 1,024 bytes a row), 1 copy, 2 first row, 3 rows
+EC_API int ec_vox_op(int i, int which) {
+    const vox::VoxOp o = vox::gpu_op(i);
+    switch (which) {
+    case 0: return o.kind;
+    case 1: return o.copy;
+    case 2: return o.row;
+    case 3: return o.rows;
+    default: return 0;
+    }
+}
+EC_API void ec_vox_gpu_reset(void) { vox::gpu_reset(); }
+// 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows of the world
+EC_API int ec_vox_stat(int which) { return int(std::min<int64_t>(vox::gpu_stat(which), 2147483647)); }

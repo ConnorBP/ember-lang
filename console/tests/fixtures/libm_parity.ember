@@ -1,0 +1,127 @@
+// libm_parity: the transcendental natives (sin cos tan atan atan2 exp log pow for f32; sin cos tan asin acos atan atan2
+// exp log log2 log10 pow hypot for f64) must give the same bits on every platform (GA-POCKET-08). Each function folds an
+// exact fingerprint of its result for over 100,000 inputs (tiny, large, mixed signs, and 0, -0, infinity, NaN,
+// the denormal range as pairs) into one integer; the 21 integers are traced on the last tick and pinned in
+// libm_parity.golden. The interpreter, the JIT (x86-64 and AArch64), QEMU and both web modules must print them.
+global n: i64 = 0;
+global s: i64 = 88172645463325252;
+global z: f64 = 0.0;
+global sc: f64[16] = [0.000000000000000000000000000001, 0.00000001, 0.001, 0.1, 0.5, 1.0, 2.0, 4.0, 10.0, 100.0, 700.0, 100000.0, 1000000000.0, 1000000000000000000.0, 1.0e100, 1.0e300];
+global sp: f64[16];
+global hs: i64[24];
+
+fn mix(h: i64, v: i64) -> i64 { return (h ^ v) * 1099511628211; }
+
+// an exact integer fingerprint of a double (not a rounding of it): NaN, the infinities and the zeros by code, the rest
+// by the integer part and three 52-bit slices of the fraction after exact power-of-two scaling
+fn fp(v: f64) -> i64 {
+    let ax: f64 = v < 0.0 ? 0.0 - v : v;
+    if (ax >= 0.00000095367431640625 && ax < 4294967296.0) {   // the common range: two exact slices cover all 53 bits
+        let y: f64 = v * 1073741824.0;
+        let t1: i64 = y as i64;
+        let t2: i64 = ((y - (t1 as f64)) * 4503599627370496.0) as i64;
+        return t1 * 1000003 + t2;
+    }
+    return fp_slow(v);
+}
+fn fp_slow(v: f64) -> i64 {
+    if (v != v) { return 7001; }
+    if (v == 0.0) { return (1.0 / v) < 0.0 ? 7002 : 7003; }
+    if (v > 1.0e308 * 1.5) { return 7004; }
+    if (v < -1.0e308 * 1.5) { return 7005; }
+    let mut x: f64 = v;
+    let mut h: i64 = 1469598103934665603;
+    let ax: f64 = x < 0.0 ? 0.0 - x : x;
+    if (ax >= 4.0e18) {
+        x = x * 0.0000000000000000000000000000007888609052210118;
+        h = mix(h, 11);
+    } else if (ax < 0.0000000000000000000000000000007888609052210118) {
+        x = x * 1267650600228229401496703205376.0;
+        h = mix(h, 12);
+    }
+    let mut i: i64 = 0;
+    while (i < 3) {
+        let t: i64 = x as i64;
+        h = mix(h, t);
+        x = (x - (t as f64)) * 4503599627370496.0;
+        i = i + 1;
+    }
+    return h;
+}
+fn fp32(v: f32) -> i64 { return fp(v as f64); }
+
+fn gen() -> f64 {
+    s = s * 6364136223846793005 + 1442695040888963407;
+    return (((s >> 16) & 281474976710655) as f64) * 0.000000000000003552713678800501 ;
+}
+fn scale() -> f64 {
+    s = s * 6364136223846793005 + 1442695040888963407;
+    return sc[(s >> 40) & 15];
+}
+
+fn step(j: i64, x1: f64, x2: f64, u1: f64, u2: f64, m1: f64) {
+    let even: bool = (j & 1) == 0;
+    let a32: f32 = x1 as f32;
+    let b32: f32 = x2 as f32;
+    hs[0] = (hs[0] ^ fp32(sin(a32))) * 1099511628211;
+    hs[1] = (hs[1] ^ fp32(cos(a32))) * 1099511628211;
+    hs[2] = (hs[2] ^ fp32(tan(a32))) * 1099511628211;
+    hs[3] = (hs[3] ^ fp32(atan(a32))) * 1099511628211;
+    hs[4] = (hs[4] ^ fp32(atan2(a32, b32))) * 1099511628211;
+    hs[5] = (hs[5] ^ fp32(exp(even ? ((u1 * 100.0) as f32) : a32))) * 1099511628211;
+    hs[6] = (hs[6] ^ fp32(log(((j & 15) == 0) ? a32 : (a32 < 0.0f ? 0.0f - a32 : a32)))) * 1099511628211;
+    hs[7] = (hs[7] ^ fp32(pow(even ? ((m1 * 4.0) as f32) : (a32 < 0.0f ? 0.0f - a32 : a32), (u2 * 20.0) as f32))) * 1099511628211;
+    hs[8] = (hs[8] ^ fp(sin_f64(x1))) * 1099511628211;
+    hs[9] = (hs[9] ^ fp(cos_f64(x1))) * 1099511628211;
+    hs[10] = (hs[10] ^ fp(tan_f64(x1))) * 1099511628211;
+    hs[11] = (hs[11] ^ fp(asin_f64(((j & 7) == 0) ? x1 : u1))) * 1099511628211;
+    hs[12] = (hs[12] ^ fp(acos_f64(((j & 7) == 0) ? x1 : u1))) * 1099511628211;
+    hs[13] = (hs[13] ^ fp(atan_f64(x1))) * 1099511628211;
+    hs[14] = (hs[14] ^ fp(atan2_f64(x1, x2))) * 1099511628211;
+    hs[15] = (hs[15] ^ fp(exp_f64(even ? u1 * 800.0 : x1))) * 1099511628211;
+    let ax: f64 = x1 < 0.0 ? 0.0 - x1 : x1;
+    let lg: f64 = ((j & 15) == 0) ? x1 : ax;
+    hs[16] = (hs[16] ^ fp(log_f64(lg))) * 1099511628211;
+    hs[17] = (hs[17] ^ fp(log2_f64(lg))) * 1099511628211;
+    hs[18] = (hs[18] ^ fp(log10_f64(lg))) * 1099511628211;
+    hs[19] = (hs[19] ^ fp(pow_f64(even ? m1 * 4.0 : ax, even ? u2 * 40.0 : u2 * 7.0))) * 1099511628211;
+    hs[20] = (hs[20] ^ fp(hypot_f64(x1, x2))) * 1099511628211;
+}
+
+@on_tick
+fn tick() {
+    n = n + 1;
+    if (n == 1) {
+        sp[0] = 0.0; sp[1] = z * -1.0; sp[2] = 1.0; sp[3] = -1.0; sp[4] = 0.5; sp[5] = 3.141592653589793;
+        sp[6] = 1.0e18; sp[7] = 1.0e-300; sp[8] = 1.7976931348623157e308; sp[9] = -2.5; sp[10] = 1.0 / z;
+        sp[11] = z / z; sp[12] = -1.0 / z; sp[13] = 710.0; sp[14] = -746.0; sp[15] = sp[7] * 1.0e-10;   // a denormal (the web lexer refuses the literal 1.0e-310)
+    }
+    if (n <= 16) {   // every special value against every special value, one row a tick (the budget)
+        let a: i64 = n - 1;
+        let mut b: i64 = 0;
+        while (b < 16) {
+            step(a, sp[a], sp[b], sp[a], sp[b], sp[a]);
+            step(a + 1, sp[b], sp[a], sp[b], sp[a], sp[b]);
+            b = b + 1;
+        }
+        return;
+    }
+    let mut j: i64 = 0;
+    while (j < 350) {
+        let m1: f64 = gen();
+        let m2: f64 = gen();
+        let u1: f64 = m1 * 2.0 - 1.0;
+        let u2: f64 = m2 * 2.0 - 1.0;
+        let x1: f64 = u1 * scale();
+        let x2: f64 = u2 * scale();
+        step(j, x1, x2, u1, u2, m1);
+        j = j + 1;
+    }
+    if (n == 302) {
+        let mut k: i64 = 0;
+        while (k < 21) {
+            tracen(hs[k]);
+            k = k + 1;
+        }
+    }
+}

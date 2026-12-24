@@ -86,11 +86,11 @@ switch (code) {
 
 If you are used to C's fallthrough-by-default, Ember behaves the same way, minus any keyword or attribute to make the intent explicit. Omitting `break` is legal and silent, so double-check every case when writing or reviewing a `switch`.
 
-## Switch Is Never Proven Exhaustive
+## A Switch Ends the Function Only With a default
 
-Sema's return-path analysis is deliberately conservative for `switch`. Even if a `switch` has a `default` clause and every single case returns a value, sema still will not treat the switch alone as covering every path through a non-void function.
+A `switch` with a `default` clause whose every case returns satisfies the return-path analysis; so does a `match` with an unguarded `_` (or an exhaustive `bool` / typed-enum `match` where the enum has a variant `0`) whose arms all return. A trailing `return` after it is still accepted but not needed.
 
-> **WARNING:** A function whose body ends in only a `switch`, even one with a `default` and a `return` in every case, still needs a trailing `return` statement after the switch. Without it, sema reports a missing-return error on an otherwise complete function.
+> **WARNING:** A `switch` without a `default`, a case that leaves with `break`, a guarded `match` arm, or an empty last case still leaves a path that does not return, and sema reports the missing return.
 
 ```ember
 fn classify(code: i64) -> i64 {
@@ -99,11 +99,8 @@ fn classify(code: i64) -> i64 {
         case 1: return 20;
         default: return -1;
     }
-    return -1;
 }
 ```
-
-That final `return -1;` after the closing brace is unreachable at runtime, since `default` already covers every remaining value, but sema requires it anyway. Always add a trailing return after a switch in a non-void function.
 
 ## Operator Overloads Resolve Statically
 

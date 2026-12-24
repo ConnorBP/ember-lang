@@ -1,8 +1,0 @@
-// expect-error: must be a plain
-// GA-LANG-14 phase 1: f(c[0]) with a struct element keeps the existing struct-argument shape rule.
-struct P { a: i64; b: i64; }
-fn g(p: P) -> i64 { return p.a; }
-fn main() -> i64 {
-    let c: P[..2] = [P { a: 1, b: 2 }];
-    return g(c[0]);
-}
