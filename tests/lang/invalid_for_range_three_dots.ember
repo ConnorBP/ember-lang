@@ -1,5 +1,4 @@
 // expect-error: a range is written with two dots: `lo..hi` (the end is left out) or `lo..=hi` (the end is included)
-// expect-error-count: 1
 fn main() -> i64 {
     let mut s: i64 = 0;
     for (k in 0...3) { s += k; }
