@@ -338,6 +338,8 @@ struct CodeGenCtx {
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
         bool consts = false;          // a constant read only in its own block is made where it is used (a mov into the register that wants it) and never
                                       // stored: no slot write or read (ARM64; a float constant only for float arithmetic)
+        bool boolbr = false;          // a compare (integer or float) whose bool is only tested for true or false by the block's branch becomes cmp + jump:
+                                      // no 0/1 value, no store, no zero compare (ARM64; with consts for the zero)
         bool regs = false;            // a number defined once and used only in the same block, with no call between, lives in a spare register (x4-x7, x16, x17;
                                       // d17-d31) and its frame home is not written (ARM64). Same values, fewer stores and loads. A function with a register
                                       // allocation, a GC frame or a use another way (address taken, a call between) keeps every home

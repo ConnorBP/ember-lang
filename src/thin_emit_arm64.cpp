@@ -2881,7 +2881,7 @@ struct EmitCtx {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
-        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx) compute_use_counts();
+        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx || ctx.audio.boolbr) compute_use_counts();
         if (ctx.audio.direct) compute_def_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
@@ -2967,6 +2967,12 @@ struct EmitCtx {
                 if (in.op == ThinOp::DepthCheck && ii + 1 < n_ins && inlines_native(blk.instrs[ii + 1])) {
                     x9_def_this_instr = v0_def_this_instr = false;
                     continue;
+                }
+                // audio.boolbr: a compare whose bool is only tested for false (or true) by the instruction that ends the block, or
+                // directly by the branch, becomes cmp + conditional jump. Nothing between the two may make code (a constant made at its use).
+                if (ctx.audio.boolbr && in.op == ThinOp::Cmp && blk.term.kind == TermKind::Branch && try_fuse_bool_branch(blk, ii, next_id)) {
+                    term_done = true;
+                    break;
                 }
                 // audio.cmp_branch: an integer compare that only feeds this block's branch
                 if (ctx.audio.cmp_branch && ii + 1 == n_ins && blk.term.kind == TermKind::Branch &&
@@ -4735,11 +4741,10 @@ struct EmitCtx {
     }
 
     // ─── compare (cmp + cset) ───
-    void emit_cmp(const ThinInstr& in) {
+    // Float compare: the fcmp, and the condition that is true when the predicate holds.
+    ArmCond emit_float_cmp_flags(const ThinInstr& in) {
         const Type* ty = in.meta.type;
-        bool is_float = (in.meta.is_f32 != 0) || (ty && ty->is_float());
-        uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
-        if (is_float) {
+        const uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
             // ARM fcmp sets NZCV with V=1 for unordered (NaN) operands. The
             // advisor-confirmed condition mapping (lt/le treat unordered as
             // true, which is WRONG for ember's float < / <= — they must be
@@ -4772,16 +4777,80 @@ struct EmitCtx {
             widen_if_f32(ArmVReg::v0, in.src1);
             v0_vreg = 0;   // v0 was widened in place: no longer src1's value
             e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
-            ArmCond cc;
-            switch (cmp_pred) {
-            case 0: cc = ArmCond::eq; break;   // Eq
-            case 1: cc = ArmCond::ne; break;   // Neq
-            case 2: cc = ArmCond::mi; break;   // Lt  (NOT lt — mi is false on unordered)
-            case 3: cc = ArmCond::ls; break;   // Le  (NOT le — ls is false on unordered)
-            case 4: cc = ArmCond::gt; break;   // Gt
-            case 5: cc = ArmCond::ge; break;   // Ge
-            default: cc = ArmCond::eq; break;
+        switch (cmp_pred) {
+        case 0: return ArmCond::eq;   // Eq
+        case 1: return ArmCond::ne;   // Neq
+        case 2: return ArmCond::mi;   // Lt  (NOT lt: mi is false on unordered)
+        case 3: return ArmCond::ls;   // Le  (NOT le: ls is false on unordered)
+        case 4: return ArmCond::gt;   // Gt
+        case 5: return ArmCond::ge;   // Ge
+        default: return ArmCond::eq;
+        }
+    }
+    // audio.boolbr (see the walk): `blk.instrs[ii]` is a Cmp. True when it was emitted together with the branch that ends the block.
+    bool try_fuse_bool_branch(const ThinBlock& blk, size_t ii, uint32_t next_id) {
+        const ThinInstr& p = blk.instrs[ii];
+        const size_t n = blk.instrs.size();
+        if (p.dst == 0 || use_count(p.dst) != 1) return false;
+        const bool pf = (p.meta.is_f32 != 0) || (p.meta.type && p.meta.type->is_float());
+        // 1. the compare is the last instruction: the branch tests its bool directly
+        bool invert = false;
+        size_t last = ii;
+        if (ii + 1 == n) {
+            if (p.dst != blk.term.cond) return false;
+        } else {
+            // 2. a test of the bool for false: `Cmp(eq|ne, p, zero)` or `Not p`, the last instruction, nothing that makes code between
+            const ThinInstr& f = blk.instrs[n - 1];
+            if (f.dst == 0 || f.dst != blk.term.cond || use_count(f.dst) != 1 || f.src1 != p.dst) return false;
+            for (size_t k = ii + 1; k + 1 < n; ++k) {
+                const ThinInstr& m = blk.instrs[k];
+                const bool k_konst = (m.op == ThinOp::ConstInt || m.op == ThinOp::ConstBool) && konst_.count(m.dst) && !konst_[m.dst].fp;
+                if (!k_konst) return false;
             }
+            if (f.op == ThinOp::Not) invert = true;
+            else if (f.op == ThinOp::Cmp && (f.meta.cmp == 0 || f.meta.cmp == 1)) {
+                const bool ff = (f.meta.is_f32 != 0) || (f.meta.type && f.meta.type->is_float());
+                if (ff) return false;
+                if (f.src2 == 0) { if (f.imm.i != 0) return false; }
+                else {
+                    auto kk = konst_.find(f.src2);
+                    if (kk == konst_.end() || kk->second.fp || kk->second.i != 0) return false;
+                    if (f.src2 == p.dst) return false;
+                }
+                invert = f.meta.cmp == 0;     // (p == 0): true when p is false
+            } else return false;
+            last = n - 1;
+        }
+        for (size_t k = ii + 1; k < last; ++k) emit_instr(blk.instrs[k]);   // constants made at their use: no code (bookkeeping only)
+        x9_def_this_instr = v0_def_this_instr = false;
+        const ArmCond cc = pf ? emit_float_cmp_flags(p) : emit_int_cmp_flags(p);
+        // neither bool is written, but their slots must still lie inside the frame
+        for (VReg d : {p.dst, last == ii ? VReg(0) : blk.instrs[last].dst}) {
+            if (d == 0) continue;
+            const ThinInstr& di = (d == p.dst) ? p : blk.instrs[last];
+            const int32_t off = di.meta.frame_off != 0 ? di.meta.frame_off : ext_home_for(d);
+            check_frame_span(off, 8, "store");
+        }
+        const ArmCond tcc = invert ? ArmCond(uint8_t(cc) ^ 1) : cc;   // the condition under which the branch is taken
+        const ArmCond inv = ArmCond(uint8_t(tcc) ^ 1);
+        if (ctx.audio.layout && blk.term.false_target == next_id) {
+            e.b_cond(tcc, label_for(blk.term.target));
+        } else if (ctx.audio.layout && blk.term.target == next_id) {
+            e.b_cond(inv, label_for(blk.term.false_target));
+        } else {
+            e.b_cond(tcc, label_for(blk.term.target));
+            e.b(label_for(blk.term.false_target));
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        return true;
+    }
+    void emit_cmp(const ThinInstr& in) {
+        const Type* ty = in.meta.type;
+        bool is_float = (in.meta.is_f32 != 0) || (ty && ty->is_float());
+        uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
+        if (is_float) {
+            // the compare and its condition: see emit_float_cmp_flags
+            const ArmCond cc = emit_float_cmp_flags(in);
             e.cset(XReg::x9, cc);   // x9 = (cond) ? 1 : 0
             const Type* resty = in.meta.type ? in.meta.type : &type_bool();
             record_dst_x9(in.dst, resty);

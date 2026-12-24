@@ -63,7 +63,7 @@ static bool ctx_has(const ember::CodeGenCtx& c, int lv) {   // the switches of a
     const auto& a = c.audio;
     const bool on = lv >= 1;
     return a.forward == on && a.operands == on && a.cmp_branch == on && a.index == on && a.layout == on && a.frame_sp == on &&
-           a.cold == (lv >= 2) && a.norm == (lv >= 2) && a.divc == (lv >= 2) && a.intidx == (lv >= 2) && a.direct == (lv >= 2) && a.nodepth == (lv >= 2) && a.regs == (lv >= 2) && a.consts == (lv >= 2);
+           a.cold == (lv >= 2) && a.norm == (lv >= 2) && a.divc == (lv >= 2) && a.intidx == (lv >= 2) && a.direct == (lv >= 2) && a.nodepth == (lv >= 2) && a.regs == (lv >= 2) && a.consts == (lv >= 2) && a.boolbr == (lv >= 2);
 }
 
 int main(int argc, char** argv) {
