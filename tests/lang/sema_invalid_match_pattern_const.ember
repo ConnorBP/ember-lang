@@ -1,0 +1,9 @@
+// expect-error: match pattern must be a literal constant (a number, `-number`, true or false, an enum variant); a named const or an expression is not allowed here: write its value
+// expect-error: case value must be a literal constant (a number, `-number`, true or false); a named const or an expression is not allowed here: write its value
+// expect-error-count: 3
+const A: i64 = 1;
+fn main() -> i64 {
+    let n: i64 = 1;
+    match (n) { A => { return 1; }, 1 + 1 | 4 => { return 2; }, _ => {} }
+    switch (n) { case A: return 3; default: return 0; }
+}

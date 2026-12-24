@@ -363,7 +363,7 @@ memory-indirection concept in the whole language.
   width/signedness), same-type-required rule for binary forms.
   Shift semantics (unchanged by the overflow work, and not checked in
   `--debug`): the count is taken modulo 64 for every operand width
-  (so an `i32` `1 << 33` shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C) and the result is
+  (so an `i32` `1 << n` with a run-time `n` of 33 shifts by 33 and normalizes to 0, it is not masked to 5 bits as in C; a CONSTANT count of the operand's width or more is a compile error) and the result is
   normalized back to the operand's width; `>>` is arithmetic for signed
   and logical for unsigned operands.
   `<<`/`>>` right-hand operand may be any unsigned integer type
@@ -425,10 +425,15 @@ is performed, and its result normalized, at that declared width
 - A decimal integer literal above 9223372036854775807 is an error ("N does not fit i64") unless it takes the type
   `u64` from its context (`let u: u64 = 18446744073709551615`, a `u64` operand, an `as u64` cast). Hex literals are bit patterns
   and are not checked. `-9223372036854775808` stays a valid `i64`.
-- (GA-LANG-06) An integer constant expression (literals, unary `-` `~`, binary `+ - * & | ^ << >>`) is folded in `i64`
+- (GA-LANG-06) An integer constant expression (literals, unary `-` `~`, binary `+ - * / % & | ^ << >>`) is folded in `i64`
   and checked against the narrow integer type it is used with (let, assignment, argument, return, array element, struct field,
   global/const initialiser, binary operand, both arms of a ternary); it becomes one literal of that type, or the error
-  names the value and the type ("300 does not fit u8"). A float literal expression takes `f32` where `f32` is wanted, so the
+  names the value and the type, the range and what to write ("300 does not fit u8 (u8 holds 0 to 255); use a value from
+  0 to 255, or write `(300) as u8` to wrap it on purpose"; a bare literal in a comparison or arithmetic operand counts too).
+  `/` and `%` fold with any divisor but 0: a constant 0 divisor is the error "division by zero in a constant"
+  (`MIN / -1` is not folded and traps at run time). A float literal that rounds to infinity in `f32` is an error. A constant
+  shift count of the operand's width or more (`i64 << 64`, `i32 << 32`, `u8 >> 8`; also `<<=` / `>>=`) is an error; a run-time
+  count keeps the count-mod-64 rule above. A float literal expression takes `f32` where `f32` is wanted, so the
   arithmetic is `f32` on every backend. An integer literal never becomes a float and a named `const K: i64` never becomes an `i32`.
 - A unary minus applied directly to an integer literal is a literal,
   not a negation: `-9223372036854775808` is a valid `i64` literal and
@@ -1017,7 +1022,8 @@ no-fallthrough arms (unlike `switch`). The type rules:
   refinement; v1 patterns are literals + `_` only.)
 - **Pattern type.** Each non-wildcard pattern must be a **literal constant** —
   an `IntLit` or a `BoolLit` (sema rejects a non-literal pattern with "match
-  pattern must be a literal constant"). The pattern's type must **match the
+  pattern must be a literal constant (a number, `-number`, true or false, an enum
+  variant); a named const or an expression is not allowed here: write its value"). The pattern's type must **match the
   subject**: either the same type, or both integer (an `i32` pattern against
   an `i64` subject is accepted since both are `is_int()`; a `bool` pattern
   against an `i64` subject is a type mismatch). A type mismatch is a compile
@@ -1037,18 +1043,40 @@ no-fallthrough arms (unlike `switch`). The type rules:
   exhaustive: missing false; add the arm or a '_' arm`, and for `switch`: `switch
   on enum 'Color' has no default and does not cover variant(s) Green, Blue; add
   the case(s) or a default`. A variant is covered when an arm without a guard
-  has its value; a guarded arm covers nothing. Integer subjects and untyped
-  enums are not checked. Exhaustiveness-based return analysis is still TODO.
+  has its value; a guarded arm covers nothing. Untyped enums are not checked;
+  integer subjects are checked only when an arm uses `|` or `..=` (see the
+  paragraph on or-patterns and range patterns below).
 - **No fallthrough.** Each arm is a separate branch; there is no `break` and no
   fallthrough-to-next-arm (the body jumps to the match exit). An arm body may
   be a block (`{ ... }`) or a single statement (`expr;` / `return ...;` / etc.).
-- **Return-path coverage.** `match` does **not** contribute to the
-  return-path-coverage check (§8) — a `match` with all-returning arms does NOT
-  satisfy "every path returns" for the enclosing function, because the match
-  may fall through (no exhaustiveness guarantee). A function ending in a
-  `match` still needs a trailing `return` or an `else`-balanced `if` to satisfy
-  §8. (A future refinement could track exhaustiveness and let an all-returning
-  + wildcard match satisfy §8; v1 does not.)
+- **Return-path coverage.** A `match` whose arms all return ends the function
+  for the return-path check (§8) only when it cannot fall through: it has an
+  unguarded `_` arm, or its unguarded arms cover every variant of a typed enum,
+  both `bool` values, or (with `|` / `..=` items) every value of the integer
+  type. Any other `match` may fall through, so the function still needs a
+  trailing `return`. If an enum value outside its variants reaches such a
+  match at run time, the function traps with `missing return in function 'f'`.
+
+**Or-patterns and range patterns (GA-LANG-07 stage 2).** An arm (or a `switch`
+case) may list several items separated by `|`; an item is a literal, a typed-enum
+variant, or an inclusive range `lo..=hi` of literals (integer subjects only; a
+negative end is written `-5..=-1`). The items are tested in source order and any hit takes
+the arm (then its guard, if any). Each item is checked like a single pattern (literal
+constant, type matches the subject); `lo` greater than `hi` is an error ("this range
+is empty"); `lo..hi` is a parse error that says to write `..=`. An item that earlier
+unguarded arms already handle completely can never match: an error when the arm uses
+`|` or `..=`, a warning for a plain repeated literal (older programs compile
+unchanged). When no unguarded `_`/`default` arm exists and the arms use `|` or `..=`
+on an integer subject, the union of the unguarded items is compared with the range of
+the subject's type: a gap is a warning naming it (`match on i64 does not handle 10 and
+above; add a '_' arm`), and a full cover (a `u8` with `0..=127` and `128..=255`) makes
+the match exhaustive for the all-returning rule of §8 (a `switch` too). A literal or
+range end outside the range of the subject's type can never match and is an error for
+`match` as for `switch` ("pattern 300 can never match: the match value is u8 (it holds 0
+to 255)"; "case 300 can never match: the switch value is u8 ..."). Lowering:
+single value = one Cmp; a range = `Cmp Ge lo` then `Cmp Le hi` (unsigned compares on an
+unsigned subject), identical on the ThinIR interpreter, x64, arm64, WebAssembly (all from
+ThinIR) and the x64 tree-walker. Arms with a single value keep their exact old code.
 
 ### 13.2 `for-each` iterable + element type rules
 
@@ -1136,6 +1164,44 @@ missing key).
 
 ember has two enum forms. Both are C-style named-constant declarations; they
 differ in whether the enum name is a real type.
+
+### 13.3 `for (i in a..b)` / `a..=b` (GA-LANG-16)
+
+`for (i in lo..hi) body` is desugared by the parser, before sema, to
+`{ let __tc$fNh = hi; for (let mut i = lo; i < __tc$fNh; i += 1) body }`
+(`..=` uses `<=`). A literal `hi` is used in place (no hoisted let). The loop is a plain
+`ForStmt`, so every back end emits exactly the code of the C-style loop (the hoist is
+outside the loop). Sema rules: both ends must be integers (a typed enum counts); an
+untyped integer literal on one end takes the other end's type (`LetStmt::adopt_from`);
+two literals give i64; `i` is flagged (`LetStmt::range_var`) and any assignment, compound
+assignment, `++` or `--` on it is an error that names the C-style loop as the way out; an
+inclusive range whose literal end is the largest value of the counter type is an error
+(`k in ..=255` on a `u8` would wrap). A non-literal inclusive end is hoisted with a hidden
+flag so that an end equal to the type's maximum still ends after that value:
+`{ let m = hi; let mut d = false; for (let mut i = lo; !d && i <= m; (d = (i == m)) ? i : (i += 1)) body }`
+(this costs a few more units per round than the plain loop; a loop with a literal end is unchanged). `for (x in slice)` is unchanged.
+
+
+### 13.4 `assert(cond[, "text"])` (GA-LANG-08)
+
+A statement. Sema (`tc_rewrite_assert`, before the statement is checked) rewrites a call of
+`assert` with no user-defined `assert` in scope into `if (cond) {} else { ThrowStmt{assert_trap} }`.
+The condition must be `bool` ("assert needs a bool condition (got T); write a comparison"), the optional
+second argument a string literal, else an error. The trap statement lowers to a `Trap` terminator with
+`TrapReason::AssertFailed` (ordinal after `OutOfMemory`), the assert's line:col and an interned detail
+`assertion failed[: text]` (`ThinTerm::trap_text`, not serialized: a loaded `.em` keeps the reason and
+loses the text). The interpreter, x64, arm64 and WebAssembly emitters and the x64 tree-walker all emit
+it; it is not catchable by try/catch, runs no defers, and is allowed in `@realtime` code. Debug builds
+(`--debug`, the console) add `file:line:col in fn` through the usual trap-location tables.
+
+### 13.5 Struct field defaults (GA-LANG-16)
+
+`struct P { x: i64 = 3; }` — a `FieldDecl` may carry a `DefaultValue` (bare int / float / bool / string
+literal, a leading `-` allowed on numbers; the parser rejects anything else). Sema checks the kind against the
+field type at declaration ("default for field 'x' of 'P' does not match its type"). `fill_struct_defaults`
+appends a synthesized literal for each omitted defaulted field to a `StructLit` (and a braced `new`) before its
+fields are checked, so adaptation (`i32`, `f32`) and every back end see a complete ordinary literal. A field
+without a default must still be written. `let p: P;` and a global without an initializer stay zero-filled.
 
 ### 15.1 Untyped enums (shipped v1.0)
 
@@ -1364,3 +1430,12 @@ in that namespace while an outer const of the same name exists; that is a forwar
 a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
 the type, the synthesized list struct name and the layout are identical to the literal form.
 Editing the const changes the type, so console hot swap resets a global of that type.
+
+### 13.6 f-string format specs (GA-LANG-16)
+
+`f"{expr:spec}"`: the parser splits the spec off at the first top-level `:` (not `::`, not claimed by a `?`
+of a ternary) and passes it as a second string-literal argument of `__fstring_to_string`. Only that
+two-argument form is touched by `Checker::check_fstring_spec`, which rewrites the call into the existing
+string natives (`string_format_i64`, `string_format_f64`, `string_pad_left/right`, `string_to_upper`) or
+`string_from_enum` (variant-name table baked in as a string literal). One-argument f-strings take the
+old path, so programs without a spec compile to the same code.

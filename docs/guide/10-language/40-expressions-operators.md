@@ -79,7 +79,7 @@ fn is_positive_and_even(v: i32) -> bool {
 
 `&`, `|`, `^`, `~`, `<<`, `>>`
 
-Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type. The shift count is taken modulo 64 whatever the width of the shifted value (not masked to the width as in C), and the result is truncated back to that width (an `i32` `1 << 33` is `0`); `>>` is arithmetic (sign-filling) for signed values and logical for unsigned ones. Shifts never trap, in either mode.
+Bitwise operators only accept integer operands. The two operands of a binary bitwise operator (`&`, `|`, `^`) must be the same type, following the same-type rule. `~` is unary bitwise-not. For the shift operators `<<` and `>>`, the value being shifted and the shift amount do not need to match types: the shift amount can be any unsigned integer type. The shift count is taken modulo 64 whatever the width of the shifted value (not masked to the width as in C), and the result is truncated back to that width (an `i32` `1 << n` with `n` equal to 33 at run time is `0`; a constant count like that is a compile error); `>>` is arithmetic (sign-filling) for signed values and logical for unsigned ones. Shifts never trap, in either mode. A constant count of the value's width or more (`x << 64` for an `i64`, `b << 32` for an `i32`) is a compile error that names the width.
 
 ```ember
 fn set_flag(flags: u32, bit: u32) -> u32 {
@@ -148,7 +148,6 @@ Ember distinguishes explicit narrowing casts from implicit safe widening.
 - Narrowing an integer type (`i64 as i32`, `u32 as u16`)
 - Converting between signed and unsigned, same or different width (`i32 as u32`, `u8 as i64`)
 - Converting between integer and float (`i32 as f64`, `u64 as f64`, `f64 as i32`, `f64 as u8`)
-- Converting integer to `bool` or `bool` to integer
 
 ```ember
 let big: i64 = 300;
@@ -157,9 +156,11 @@ let small: i32 = big as i32;
 let signed: i32 = -1;
 let unsigned: u32 = signed as u32;
 
-let flag: bool = (1 as bool);
-let as_int: i32 = flag as i32;
+let flag: bool = signed != 0;      // there is no `as bool` and no `bool as i32`: say what you mean
+let as_int: i32 = flag ? 1 : 0;
 ```
+
+`bool` takes part in no cast except to itself (`invalid cast from 'bool' to 'i32'`); write the comparison or the ternary.
 
 **Float to integer is saturating**, the same in debug and release on every platform (x64, ARM64, the interpreter, and constant folding): the value is truncated toward zero, `NaN` becomes 0, and anything out of range clamps to the TARGET type's MIN or MAX (to 0 for an unsigned target). There is no trap and no undefined result.
 
@@ -367,6 +368,21 @@ fn report_position(p_x: f32, p_y: f32) -> string {
     return f"position: ({p_x}, {p_y})";
 }
 ```
+
+### Format specs: `{value:spec}`
+
+A placeholder can carry a format after a colon: `[<|>][0][width][.digits][type]`.
+
+```ember
+let x: f64 = 3.14159;  let n: i64 = 255;  let d: Dir = Dir::East;
+f"{x:.2}"      // 3.14        decimals for a float (0 to 12)
+f"{n:x}"       // ff          x lower hex, X upper hex, b binary, o octal
+f"[{n:>6}]"    // [   255]    width 6; numbers align right, text left, or choose < or >
+f"[{n:08}]"    // [00000255]  0 pads an integer with zeros
+f"{d:?}"       // East        the variant name of a typed enum (`{d}` still prints the number)
+```
+
+The spec turns into calls of the `string` extension's existing formatters, so an f-string without a spec costs exactly what it did. A spec the compiler does not understand, or one that does not fit the value (`{n:.2}` on an integer, `{n:?}` on a non-enum), is an error that says what to write instead. A ternary's `:` inside the braces is not taken for a spec. Like every f-string, specs need the `string` extension and are not available in console carts.
 
 ## See Also
 

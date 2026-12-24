@@ -23,6 +23,12 @@ fn tick_pause_menu() {
             sfx_cursor();
             render_world(true, true);
             return;
+        } else if (g_pause_sel == 1 && g_pz >= 0) {
+            pz_skip_one();
+            return;
+        } else if (g_pause_sel == 3 && g_pz >= 0) {
+            pz_skip_all();
+            return;
         } else if (g_pause_sel == 1) {
             // HINT: the first line is a question, the second one the principle
             if (g_mode != MODE_SANDBOX) {
@@ -36,6 +42,7 @@ fn tick_pause_menu() {
             return;
         } else if (g_pause_sel == 2) {
             if (g_mode == MODE_SANDBOX) { build_sandbox(); }
+            else if (g_pz >= 0) { pz_load(g_pz); }
             else { level_load(g_lv); }
             disarm_inputs();
             sfx_reset();
@@ -52,6 +59,7 @@ fn tick_pause_menu() {
             }
             return;
         } else {
+            g_pz = -1;
             enter_title();
             return;
         }
@@ -74,10 +82,11 @@ fn tick_pause_menu() {
         color(sel ? SPARK : FROST);
         cursor(49, ry);
         if (i == 0) { text("RESUME"); }
-        else if (i == 1) { text(g_mode == MODE_SANDBOX ? "NO HINT IN LAB" : "HINT"); }
-        else if (i == 2) { text("RESET LEVEL"); }
+        else if (i == 1) { text(g_pz >= 0 ? "SKIP THIS PIECE" : (g_mode == MODE_SANDBOX ? "NO HINT IN LAB" : "HINT")); }
+        else if (i == 2) { text(g_pz >= 0 ? "START AGAIN" : "RESET LEVEL"); }
         else if (i == 3) {
-            if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
+            if (g_pz >= 0) { text("SKIP ALL PIECES"); }
+            else if (g_mode == MODE_SANDBOX) { text("PUZZLE SELECT"); }
             else { text("SANDBOX LAB"); }
         }
         else { text("TITLE SCREEN"); }
@@ -99,6 +108,7 @@ fn emit_goal_celebration() {
 }
 
 fn complete_current_level() {
+    if (g_pz >= 0) { pz_win(); return; }
     let stars: i64 = calc_stars();
     g_last_stars = stars;
     let mark: i64 = calc_mark();
@@ -128,11 +138,13 @@ fn complete_current_level() {
 
 fn note_move() {
     g_moves += 1;
+    g_prog_t = 0;
     if (g_t0 < 0) { g_t0 = g_lv_t; }
 }
 
 // ---- Puzzle Gameplay & Sandbox Gameplay ----
 fn tick_play() {
+    if (g_pz >= 0 && g_pz_end > 0) { tick_pz_end(); return; }
     if (!btn(BTN_A)) { g_arm_a = true; }
     if (!btn(BTN_B)) { g_arm_b = true; }
 
@@ -150,6 +162,8 @@ fn tick_play() {
         if (g_sel_t == 24) {
             if (g_mode == MODE_SANDBOX) {
                 build_sandbox();
+            } else if (g_pz >= 0) {
+                pz_load(g_pz);
             } else {
                 level_load(g_lv);
             }
@@ -198,7 +212,18 @@ fn tick_play() {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 undo_push(); g_acted = true; note_move();
                 toggle_gate_group(gt_mat[g_hover_gate]);
-            } else if (g_arm_a && btn(BTN_A) && g_hover_gate < 0) {
+            } else if (g_arm_a && g_digs0 > 0 && g_pend_a && g_hover_gate < 0) {
+                // a chamber with a limited number of cuts: one press is one cut, and a press that cuts nothing says why
+                if (tool_would_dig(g_cx, g_cy)) {
+                    if (g_toast_kind == 0) { g_toast_t = 0; }
+                    undo_push(); g_acted = true; note_move();
+                    tool_dig(g_cx, g_cy);
+                } else {
+                    sfx_no_clay();
+                    g_toast_kind = g_digs == 0 ? 8 : 9;
+                    g_toast_t = 70;
+                }
+            } else if (g_arm_a && g_digs0 <= 0 && btn(BTN_A) && g_hover_gate < 0) {
                 if (g_toast_kind == 0) { g_toast_t = 0; }
                 if (tool_would_dig(g_cx, g_cy)) { undo_push(); g_acted = true; note_move(); }
                 tool_dig(g_cx, g_cy);
@@ -223,6 +248,8 @@ fn tick_play() {
 
     // the tick a tool acted on does not also run a simulation step (the step is only a tick later, never two heavy ticks in a row)
     if (g_acted && !g_acted_prev) { g_acted_prev = true; } else { sim_tick(); g_acted_prev = false; }
+    pz_watch();
+    lab_scan();
     g_acted = false;
     let solved: bool = g_won;
     render_world(g_win_delay == 0, true);
@@ -318,6 +345,7 @@ fn boot() -> i64 {
     load_palette();
     load_sprites();
     load_progress();
+    pz_load_progress();
     enter_title();
     return 1;
 }
@@ -349,6 +377,8 @@ fn tick() {
     } else if (g_mode == MODE_PLAY || g_mode == MODE_SANDBOX) {
         if (g_paused) { tick_pause_menu(); }
         else { tick_play(); }
+    } else if (g_mode == MODE_HOW) {
+        tick_how();
     } else if (g_mode == MODE_WIN) {
         tick_win(false);
     } else {

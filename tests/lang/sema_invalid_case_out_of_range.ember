@@ -1,0 +1,13 @@
+// GA-DIAG-05: a case value outside the switch type can never match.
+// expect-error: case 300 can never match: the switch value is u8 (it holds 0 to 255); remove this case or switch on a wider type
+// expect-error: case -1 can never match: the switch value is u8 (it holds 0 to 255)
+// expect-error-count: 2
+fn main() -> i64 {
+    let u: u8 = 3;
+    switch (u) {
+        case 300: { return 1; }
+        case -1: { return 2; }
+        default: { return 3; }
+    }
+    return 0;
+}

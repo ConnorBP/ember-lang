@@ -1,0 +1,9 @@
+// expect: TRAP
+// expect-trap: bounds check
+// A range loop that runs one turn too far indexes past the array: the trap names the bounds check.
+fn main() -> i64 {
+    let a: i64[4];
+    let mut t: i64 = 0;
+    for (i in 0..=4) { a[i] = 1; t += a[i]; }
+    return t;
+}

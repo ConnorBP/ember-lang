@@ -11,7 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
-#   backend-conf — the wasm backend's conformance suite (ctest -L backend_conf), the only job that runs it
+#   backend-conf — the wasm backend's conformance suite and the differential fuzzer's fixed run (ctest -L backend_conf), the only job that runs them
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
@@ -79,7 +79,7 @@ defaults:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ---- Core: build + test on the supported Windows/MinGW path ----
@@ -255,7 +255,7 @@ jobs:
   # exclude the backend_conf label). NO_WORKLET=1: the AudioWorklet part of the filters test is not run here.
   backend-conf:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -268,7 +268,7 @@ jobs:
       - name: Configure + build the runners
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
-          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref math_matrix_runner
       - name: ctest -L backend_conf
         env:
           NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
@@ -420,7 +420,7 @@ jobs:
           # abort is a failed test or a dead runner, both fail here.
           # --trust-test-flags: the repo's own corpus may grant itself PERM_FFI
           # through `// flags: --ffi` (RV16: never honoured without it).
-          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
+          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { grep -A 12 '^not ok' lang.log | head -120; tail -5 lang.log; exit 1; }
           tail -5 lang.log
           # Floor on the number of tests the runner found and ran, so a broken
           # glob or a wrong cwd cannot turn into an empty, green run.
@@ -688,6 +688,34 @@ jobs:
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
 
+  # ---- Hostile programs (docs/planning/plan_ARM_SPEED.md 4.3, point 4) ----
+  # tests/hostile/gen_hostile.py makes nasty but valid programs (recursion at the depth limit, the budget running out everywhere, indexes at the
+  # edges of every width, division and shifts at their limits, floats, many live values, more than eight arguments, ...). Each runs on the
+  # interpreter and on JIT levels 0 and 2 in one process and must give the same result, the same trap (message, line, column), the same units.
+  # A fixed set: 1,500 programs on this machine's JIT and 150 on the AArch64 JIT under qemu-user (the same 150 natively: the interpreter's
+  # transcripts must also agree between the two architectures). The run itself takes about a minute; the build is the rest.
+  hostile-programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (GCC, Ninja, aarch64 cross-compiler, QEMU)
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build hostile_run (native and AArch64)
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON -B build_hostile
+          cmake -G Ninja -S . -B build_hostile_arm64 \
+            -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+          cmake --build build_hostile --target hostile_run -j "$(nproc)"
+          cmake --build build_hostile_arm64 --target hostile_run -j "$(nproc)"
+      - name: Run the fixed set
+        run: |
+          bash tests/hostile/run_hostile.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
+
   # ---- Linux AArch64 (glibc) native JIT under qemu-user (ADVISORY) ----
   # TODO: drop continue-on-error (or make required) once green for a few runs.
   linux-arm64-qemu:
@@ -737,6 +765,35 @@ jobs:
       - name: Build with branch protection and run under -cpu max
         run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
+  # ---- The released Linux x86-64 compiler: the default build (every target, the VST3 plug-ins included) and its whole ctest set ----
+  # Every other job builds a subset (-DEMBER_BUILD_VST3=OFF, or a hand-written ctest -R list), so the x64 JIT and the plug-in
+  # sources that only compile with the default options were not guarded on Linux. The wasm conformance suite (label
+  # backend_conf) has its own job; the long soaks, the timing benchmarks, the display-shader tests (linux-console) and the
+  # live Market run (release) are left out here.
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev zip unzip
+      - name: Configure (default options plus the console) and build everything
+        run: |
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_linux_x64
+          cmake --build build_linux_x64 -j "$(nproc)"
+      # Left out until they are understood (TODO.md): shader_core_vox fails one of its 1,854 checks with GCC 15 (the corner shade of
+      # vox_light against the test's own reference), web_shader's Cairnlight page fails when other tests run beside it.
+      - name: ctest (all but the soak and backend_conf labels)
+        run: |
+          cd build_linux_x64
+          ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
+            -E '^(shader_core_vox|web_shader|bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e)$'
+
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
@@ -761,7 +818,7 @@ jobs:
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"

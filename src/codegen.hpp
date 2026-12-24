@@ -180,6 +180,12 @@ struct CodeGenCtx {
     int32_t* depth_ptr = nullptr;
     int32_t max_call_depth = 512;
     bool emit_depth_checks = false;
+    // GA-SAFE-06 (TC43): at every depth check, also compare the stack pointer with
+    // context_t::stack_limit (an address; 0 = no limit) and trap StackOverflow below it, so
+    // deep recursion with big frames ends in a trap before the thread's stack runs out. Needs
+    // use_context_reg (the limit lives in the context); hosts arm the limit through the ember_call_*
+    // entries. Costs one compare and one branch per checked call, no store.
+    bool emit_stack_limit_check = true;
 
     // Secure opt-in as one operation, avoiding the historically unsafe pattern
     // where a host remembered only one of the independent guard flags. Pointer
@@ -336,6 +342,17 @@ struct CodeGenCtx {
                                       // instruction that uses it reads the slot), and a call argument is loaded into its register (ARM64)
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
+        bool consts = false;          // a constant read only in its own block is made where it is used (a mov into the register that wants it) and never
+                                      // stored: no slot write or read (ARM64; a float constant only for float arithmetic)
+        bool boolbr = false;          // a compare (integer or float) whose bool is only tested for true or false by the block's branch becomes cmp + jump:
+                                      // no 0/1 value, no store, no zero compare (ARM64; with consts for the zero)
+        bool mathops = false;         // sqrt, abs, floor, min and max of the math extension as one or two instructions, with the native's exact result (ARM64)
+        bool regs = false;            // a number defined once and used only in the same block, with no call between, lives in a spare register (x4-x7, x16, x17;
+                                      // d17-d31) and its frame home is not written (ARM64). Same values, fewer stores and loads. A function with a register
+                                      // allocation, a GC frame or a use another way (address taken, a call between) keeps every home
+        bool nodepth = false;         // a host that has checked the module's call graph (thin_call_graph_depth: no cycle, no indirect call, chain far below the depth
+                                      // limit) may clear emit_depth_checks: the count (about 9 instructions a call) can never fire. The emitters ignore this word; the
+                                      // console (select_jit_backend, level 2) and ember_aot act on it
     } audio;
 
     // --- Stage A: thin three-address IR backend (docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.3 Stage 2) ---

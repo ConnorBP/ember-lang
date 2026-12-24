@@ -101,6 +101,7 @@ struct ModuleInstance;
 struct ContextSwitchState {
     int32_t call_depth;
     int32_t max_call_depth;
+    uintptr_t stack_limit;   // GA-SAFE-06: the byte limit of the stack this state belongs to
     int32_t catch_depth;
     int32_t catch_pad;
     TrapReason last_trap;
@@ -116,6 +117,7 @@ struct ContextSwitchState {
     void save(const context_t* ctx) noexcept {
         call_depth     = ctx->call_depth;
         max_call_depth = ctx->max_call_depth;
+        stack_limit    = ctx->stack_limit;
         catch_pad      = ctx->_catch_pad;
         last_trap      = ctx->last_trap;
         thrown_value   = ctx->thrown_value;
@@ -135,6 +137,7 @@ struct ContextSwitchState {
     void restore(context_t* ctx) const noexcept {
         ctx->call_depth     = call_depth;
         ctx->max_call_depth = max_call_depth;
+        ctx->stack_limit    = stack_limit;
         ctx->_catch_pad     = catch_pad;
         ctx->last_trap      = last_trap;
         ctx->thrown_value   = thrown_value;

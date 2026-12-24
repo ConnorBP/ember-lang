@@ -1,0 +1,19 @@
+// expect: TRAP
+// expect-trap: missing return in function 'season_name'
+// expect-trap: missing return
+// A function with a result that runs off its end traps with its own reason, "missing return", and the message names the function
+// (it used to be reason "none"). Sema cannot see this one: an enum value built by arithmetic can be none of its variants.
+enum Season : i32 { Spring = 0, Summer = 1, Autumn = 2, Winter = 3 }
+fn season_name(s: Season) -> i64 {
+    match (s) {
+        Season::Spring => { return 1; },
+        Season::Summer => { return 2; },
+        Season::Autumn => { return 3; },
+        Season::Winter => { return 4; }
+    }
+}
+fn main() -> i64 {
+    let ok: i64 = season_name(Season::Winter);
+    let bad: Season = Season::Winter + Season::Summer;
+    return ok + season_name(bad);
+}

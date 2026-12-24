@@ -476,8 +476,10 @@ bool ScriptHost::compileAndPublish(int slot, const std::string& source, bool fro
         s.stoppedFlag.store(false); stopWhy_[std::size_t(slot)].store(nullptr);
         if (s.freshAttach && fromFile) { s.defaultsDue = true; s.freshAttach = false; }
         setState(s, ScriptInfo::Live, "");
+        // Still inside the lock: once the page can read the new number, the sound can take the new version too. Stored after the lock, a
+        // worker paused in between left the old script playing under the new one's name.
+        s.version.store(s.verSeq, std::memory_order_release);
     }
-    s.version.store(s.verSeq, std::memory_order_release);
     return true;
 }
 

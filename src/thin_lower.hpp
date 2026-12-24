@@ -130,4 +130,13 @@ struct FuncDecl;  // from ast.hpp (included via thin_ir.hpp)
 // empty and non_serializable is set (see the fallback note above).
 ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx);
 
+// The longest call chain of a module (functions of one module, by slot): the number of script calls below the deepest function, a
+// function that calls a native counting as one more level. -1 when the graph has a cycle or a call it cannot see (an indirect call, a
+// call into another module, a script slot not in `fns`). With a result N >= 0 no call nests deeper than N + 1 levels, so the depth
+// count of a limit above N + 3 can never fire (the arm64 and x64 emitters, the compiled-to-wasm module and ember_aot use this).
+// `indirect` names the functions (indexes into `fns`) an indirect call may reach; without it such a call gives -1.
+int32_t thin_call_graph_depth(const std::vector<const ThinFunction*>& fns,
+                              const std::function<std::vector<uint32_t>(const ThinInstr&)>& indirect = {});
+
+
 } // namespace ember

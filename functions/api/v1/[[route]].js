@@ -753,10 +753,22 @@ function sanitizeDisplayName(raw, fallback) {
   return s || fallback || 'Author';
 }
 
+// The runtime-version counters are a small fixed-size table: a new name is taken only while there is room, so no
+// sender can make the stored record grow.
+const MAX_RUNTIME_VERSIONS = 32;
+function bumpRuntimeVersion(stats, rv) {
+  if (!rv || !stats || !stats.runtime_versions) return;
+  const rvs = stats.runtime_versions;
+  const known = Object.prototype.hasOwnProperty.call(rvs, rv);
+  if (!known && Object.keys(rvs).length >= MAX_RUNTIME_VERSIONS) return;
+  rvs[rv] = (known ? rvs[rv] : 0) + 1;
+}
+
 function sanitizeRuntimeHeader(raw) {
   if (typeof raw !== 'string') return '';
   const s = raw.trim().slice(0, 32);
-  return /^[a-zA-Z0-9._-]+$/.test(s) ? s : '';
+  // a platform word and a dotted version only, e.g. web-1.2.0 or 1.2.0
+  return /^([a-z]{2,10}-)?[0-9]{1,3}(\.[0-9]{1,3}){1,3}$/.test(s) ? s : '';
 }
 
 function canonicalPayload(meta) {
@@ -1114,10 +1126,8 @@ async function checkRateLimit(kv, stats, key, maxOverride) {
   const existingRate = (await kv.get(key, 'json')) || [];
   const recent = Array.isArray(existingRate) ? existingRate.filter((t) => nowSec - t < RATE_WINDOW_SEC) : [];
   if (recent.length >= (maxOverride || RATE_MAX)) {
-    if (stats) {
-      stats.rate_limit_rejections = (stats.rate_limit_rejections || 0) + 1;
-      await saveStats(kv, stats);
-    }
+    // a refused request writes nothing: the count is kept in memory and is stored with the next accepted change
+    if (stats) stats.rate_limit_rejections = (stats.rate_limit_rejections || 0) + 1;
     return false;
   }
   recent.push(nowSec);
@@ -1566,11 +1576,11 @@ async function handlePostCart(request, env) {
     return jsonResp(400, { ok: false, error: 'missing cart source string' }, request, env);
   }
 
-  const pubToken = request.headers.get('x-publish-token') || '';
-  const pubTokenHash = pubToken ? await sha256Hex(enc.encode(pubToken)) : '';
-  const requireAuth = String(env.EMBER_REQUIRE_AUTH || '') === '1';
-  if (requireAuth && !auth.authenticated && !pubToken && !(payload.pubkey && payload.signature)) {
-    return jsonResp(401, { ok: false, error: 'authentication required to publish' }, request, env);
+  // Publishing needs a signed-in session or a valid official signature. A key the sender made up does not count, and neither
+  // does any header. EMBER_ALLOW_ANON_PUBLISH=1 is an explicit opt-in for a private test host only.
+  const allowAnon = String(env.EMBER_ALLOW_ANON_PUBLISH || '') === '1';
+  if (!auth.authenticated && !allowAnon && !(payload.pubkey && payload.signature)) {
+    return jsonResp(401, { ok: false, error: 'sign in to publish' }, request, env);
   }
 
   const kind = payload.kind === undefined ? 'game' : payload.kind;
@@ -1665,6 +1675,9 @@ async function handlePostCart(request, env) {
     sigVerified = true;
     entry.official = officialPubKeys.includes(pubkey);
   }
+  if (!auth.authenticated && !allowAnon && !entry.official) {
+    return jsonResp(401, { ok: false, error: 'sign in to publish' }, request, env);
+  }
   if (payload.official === true && (!entry.official || (auth.authenticated && auth.user.role !== 'admin'))) {
     return jsonResp(403, { ok: false, error: 'official carts require admin role and valid official Ed25519 signature' }, request, env);
   }
@@ -1689,13 +1702,9 @@ async function handlePostCart(request, env) {
       if (!isOwner && !isAdminSession && !entry.official) {
         return jsonResp(403, { ok: false, error: 'cart slug is owned by another author' }, request, env);
       }
-    } else if (existing.pubkey && !(sigVerified && entry.pubkey === existing.pubkey) && !entry.official && !isAdminSession) {
-      return jsonResp(403, { ok: false, error: 'author key mismatch' }, request, env);
-    } else if (existingAuth.publish_token_sha256) {
-      const tokenMatches = pubTokenHash && constantTimeEqual(pubTokenHash, existingAuth.publish_token_sha256);
-      if (!tokenMatches && !entry.official && !isAdminSession) {
-        return jsonResp(403, { ok: false, error: 'publish token mismatch' }, request, env);
-      }
+    } else if (!allowAnon && !entry.official && !isAdminSession) {
+      // a cart that has no owner on record is handled by an admin; no other sender may replace it
+      return jsonResp(403, { ok: false, error: 'cart has no owner on record; ask an admin' }, request, env);
     }
   }
 
@@ -1709,7 +1718,6 @@ async function handlePostCart(request, env) {
   const newAuth = Object.assign({}, existingAuth, { updated_at: nowIso });
   if (!existing) {
     newAuth.published_at = nowIso;
-    if (pubTokenHash) newAuth.publish_token_sha256 = pubTokenHash;
     if (auth.authenticated) {
       newAuth.owner_id = auth.user.id;
       newAuth.owner_handle = auth.user.handle;
@@ -2076,10 +2084,33 @@ async function handleAdminRoute(request, env, url) {
     if (parts.length !== 2 || !isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
       return jsonResp(400, { ok: false, error: 'invalid leaderboard target' }, request, env);
     }
-    const list = (await kv.get('lb:' + parts[0], 'json')) || [];
-    const filtered = Array.isArray(list) ? list.filter((e) => e && String(e.id) !== String(parts[1])) : [];
-    const removed = Array.isArray(list) && filtered.length < list.length;
-    if (removed) await kv.put('lb:' + parts[0], JSON.stringify(filtered));
+    // The second part is the player tag. Scores live at lb:<slug>:<board>; with no ?board= every board of the cart is searched.
+    const want = parts[1].toUpperCase();
+    const boardParam = url.searchParams.get('board');
+    const boards = [];
+    if (boardParam) {
+      if (/^[a-z0-9_-]{1,16}$/.test(boardParam)) boards.push(boardParam);
+    } else {
+      boards.push('main');
+      if (typeof kv.list === 'function') {
+        const listed = await kv.list({ prefix: 'lb:' + parts[0] + ':' });
+        for (const k of ((listed && listed.keys) || [])) {
+          const b = String(k.name || '').slice(('lb:' + parts[0] + ':').length);
+          if (/^[a-z0-9_-]{1,16}$/.test(b) && !boards.includes(b)) boards.push(b);
+        }
+      }
+    }
+    let removed = false;
+    for (const b of boards) {
+      const key = 'lb:' + parts[0] + ':' + b;
+      const rec = await kv.get(key, 'json');
+      if (!rec || !Array.isArray(rec.entries)) continue;
+      const kept = rec.entries.filter((e) => e && String(e.tag).toUpperCase() !== want);
+      if (kept.length < rec.entries.length) {
+        await kv.put(key, JSON.stringify(Object.assign({}, rec, { entries: kept })));
+        removed = true;
+      }
+    }
     const stats = await loadStats(kv);
     await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
     return jsonResp(200, { ok: true, slug: parts[0], entry_id: parts[1], removed }, request, env);
@@ -2236,7 +2267,7 @@ export async function onRequest(context) {
     stats.total_installs = (stats.total_installs || 0) + 1;
     stats.cart_installs[body.slug] = (stats.cart_installs[body.slug] || 0) + 1;
     const rv = sanitizeRuntimeHeader(body.runtime_version || request.headers.get('x-ember-runtime') || '');
-    if (rv) stats.runtime_versions[rv] = (stats.runtime_versions[rv] || 0) + 1;
+    bumpRuntimeVersion(stats, rv);
     await saveStats(kv, stats);
     return jsonResp(200, { ok: true, persisted: true }, request, env);
   }
@@ -2253,12 +2284,7 @@ export async function onRequest(context) {
     }
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
     const catalog = await loadMergedCatalog(env, rawUrl, false);
-    const rv = sanitizeRuntimeHeader(request.headers.get('x-ember-runtime') || '');
-    if (rv && kv && typeof kv.put === 'function') {
-      const stats = catalog._stats;
-      stats.runtime_versions[rv] = (stats.runtime_versions[rv] || 0) + 1;
-      await saveStats(kv, stats);
-    }
+    // a list request writes nothing to the store: a cheap read-only request must not be able to use up the write budget
     const starSet = await viewerStarSet(request, env);
     let carts = catalog.carts.map((c) => withViewerStar(c, starSet));
     const tag = url.searchParams.get('tag');
@@ -2321,13 +2347,20 @@ export async function onRequest(context) {
         return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
       }
 
+      // The download counter is best effort: it runs after the answer when the host allows it, and a counter that
+      // cannot be written never fails or delays the download.
       async function trackInstall() {
         if (parts[1] === 'cart.ember' && kv && typeof kv.put === 'function') {
-          stats.total_installs = (stats.total_installs || 0) + 1;
-          stats.cart_installs[slug] = (stats.cart_installs[slug] || 0) + 1;
-          const rv = sanitizeRuntimeHeader(request.headers.get('x-ember-runtime') || '');
-          if (rv) stats.runtime_versions[rv] = (stats.runtime_versions[rv] || 0) + 1;
-          await saveStats(kv, stats);
+          const job = (async () => {
+            try {
+              stats.total_installs = (stats.total_installs || 0) + 1;
+              stats.cart_installs[slug] = (stats.cart_installs[slug] || 0) + 1;
+              bumpRuntimeVersion(stats, sanitizeRuntimeHeader(request.headers.get('x-ember-runtime') || ''));
+              await saveStats(kv, stats);
+            } catch (e) { /* counter only */ }
+          })();
+          if (context && typeof context.waitUntil === 'function') context.waitUntil(job);
+          else await job;
         }
       }
 

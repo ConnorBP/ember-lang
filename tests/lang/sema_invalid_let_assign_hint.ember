@@ -1,0 +1,10 @@
+// GA-DIAG-03: assigning to a `let` says what to write (`let mut`); a `const` does not suggest it.
+// expect-error: cannot assign to const variable 'n'; 'n' was declared with `let`, which cannot change: write `let mut n` to allow assignment
+// expect-error-count: 2
+fn main() -> i64 {
+    let n: i64 = 1;
+    n = 2;
+    const K: i64 = 3;
+    K = 4;
+    return n + K;
+}

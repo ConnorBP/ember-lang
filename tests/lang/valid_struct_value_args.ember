@@ -1,0 +1,46 @@
+// expect: 42
+// A struct value as an argument may come from any expression of that type: a
+// field, a global field, an element, a ternary, a call. The callee gets a copy.
+struct Point { x: i64; y: i64; }
+struct Pair { a: Point; b: Point; }
+
+global gp: Pair = Pair { a: Point { x: 10, y: 20 }, b: Point { x: 30, y: 40 } };
+global garr: Point[3] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }, Point { x: 5, y: 6 }];
+global g_idx_calls: i64 = 0;
+
+fn sum_point(p: Point) -> i64 { return p.x + p.y; }
+fn clobber(p: Point) -> i64 { p.x = 1000; p.y = 2000; return p.x + p.y; }
+fn mkp(a: i64, b: i64) -> Point { return Point { x: a, y: b }; }
+fn next_idx() -> i64 { g_idx_calls += 1; return g_idx_calls; }
+
+fn main() -> i64 {
+    let pr: Pair = Pair { a: Point { x: 1, y: 2 }, b: Point { x: 3, y: 4 } };
+    if (sum_point(pr.a) != 3) { return 1; }
+    if (sum_point(pr.b) != 7) { return 2; }
+    if (sum_point(gp.b) != 70) { return 3; }
+    if (sum_point(garr[2]) != 11) { return 4; }
+    let arr: Point[2] = [Point { x: 7, y: 8 }, Point { x: 9, y: 10 }];
+    if (sum_point(arr[1]) != 19) { return 5; }
+    let flag: bool = pr.a.x == 1;
+    if (sum_point(flag ? pr.a : pr.b) != 3) { return 6; }
+    if (sum_point(!flag ? pr.a : pr.b) != 7) { return 7; }
+    if (sum_point(mkp(4, 5)) != 9) { return 8; }
+    // the index is evaluated once
+    g_idx_calls = 0;
+    if (sum_point(garr[next_idx()]) != 7) { return 9; }
+    if (g_idx_calls != 1) { return 10; }
+    // two arguments with side effects in the index
+    g_idx_calls = 0;
+    let t: i64 = sum_point(garr[next_idx()]) + sum_point(garr[next_idx()]);
+    if (t != 7 + 11 || g_idx_calls != 2) { return 11; }
+    // the callee writes its copy; the source is unchanged
+    if (clobber(pr.a) != 3000) { return 12; }
+    if (pr.a.x != 1 || pr.a.y != 2) { return 13; }
+    if (clobber(gp.a) != 3000) { return 14; }
+    if (gp.a.x != 10 || gp.a.y != 20) { return 15; }
+    if (clobber(garr[0]) != 3000) { return 16; }
+    if (garr[0].x != 1 || garr[0].y != 2) { return 17; }
+    if (clobber(arr[0]) != 3000) { return 18; }
+    if (arr[0].x != 7) { return 19; }
+    return 42;
+}

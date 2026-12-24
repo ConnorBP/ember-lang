@@ -1,0 +1,29 @@
+// expect: 99
+// GA-LANG-06: / and % fold with the other operators for the narrow integer types (`let d: i8 = 6 / 2`),
+// the same value on every back end as the run-time division gives.
+fn main() -> i64 {
+    let a: i8 = 6 / 2;
+    let b: u8 = 250 / 5 + 3;
+    let c: i16 = -7 % 4;
+    let d: i32 = (100 - 1) / 9 * 2;
+    let e: u16 = 65535 % 1000;
+    let f: u8 = 200 / 7 % 5;
+    let g: i8 = -128 / 2;
+    let h: i64 = 1000000 / 7;
+    let m1: i8 = 6 / -1;
+    let m2: i16 = -9 % -1;
+    if (a != 3) { return 1; }
+    if (b != 53) { return 2; }
+    if (c != -3) { return 3; }
+    if (d != 22) { return 4; }
+    if (e != 535) { return 5; }
+    if (f != 3) { return 6; }
+    if (g != -64) { return 7; }
+    if (h != 142857) { return 8; }
+    if (m1 != -6) { return 11; }
+    if (m2 != 0) { return 12; }
+    let n: i8 = 7;
+    if (n / 2 != 3 || n % 2 != 1) { return 9; }
+    if (b / 5 != 10) { return 10; }
+    return 99;
+}

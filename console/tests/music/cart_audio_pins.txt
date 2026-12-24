@@ -10,7 +10,7 @@ ember_pong 995 aba245f5 79 79b0ba88
 cinder_run 864 241dc289 143 71f443be
 ember_pinball 1165 5c6a2bdf 85 540755ae
 blaze_maze 515 2cb53825 32 6eb81a13
-steamworks 529 3ab27b6d 12 bceb7595
+steamworks 529 3ab27b6d 29 739cc0a5
 tidewatch 434 951de9d7 18 b8647533
 sunward 494 3d80b603 17 d4397da2
 updraft 925 b0354ff5 63 a50fdc99

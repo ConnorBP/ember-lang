@@ -1,0 +1,20 @@
+// expect: 72
+// GA-LANG-05: 0b binary literals, `_` digit separators (decimal, hex, binary, fraction), character literals
+// ('A' is a u8 unless the context asks for another integer type; escapes \n \t \r \\ \' \" \0 \xNN) and \xNN in strings.
+// 1.0e-310 (a subnormal) is a valid literal too.
+fn main() -> i64 {
+    let a: i64 = 0b1010;            // 10
+    let b: i64 = 1_000_000;         // 1000000
+    let c = 'A';                    // u8 65
+    let d: i64 = 0xFF_FF;           // 65535
+    let e: f64 = 1_0.5_0;           // 10.5
+    let f: i64 = 'a' as i64;        // 97
+    let g: u8 = '\x41';             // 65
+    let s: u8[] = "A\x42\xff";
+    let h: i64 = '\n' as i64;       // 10
+    let i2: i64 = 0B11 + 0b0_1;     // 4
+    let tiny: f64 = 1.0e-310;
+    if (tiny <= 0.0) { return 1; }
+    let mut t: i64 = a + b / 1000000 + (c as i64) + d / 65535 + (e as i64) + f + (g as i64) + (s[1] as i64) + (s[2] as i64) + h + i2;
+    return t % 256;
+}

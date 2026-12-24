@@ -7,6 +7,17 @@ name: filter-plugin
 on:
   push:
     branches: [feat/filter-plugin, feat/music-plugin]
+  # Pull requests that touch the plugin sources run the Linux job only (the other systems stay on the branch pushes
+  # and the manual start), so a change cannot reach master without the plugin test host having run once.
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'extensions/opt/**'
+      - 'examples/filters/**'
+      - 'examples/filter_plugin/**'
+      - 'examples/music_plugin/**'
+      - 'console/core/console_music.inc'
+      - '.github/workflows/filter-plugin.yml'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +37,7 @@ env:
 jobs:
   # ------------------------------------------------------------------------------------------------ Windows x64
   windows:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 80
     steps:
@@ -125,6 +137,7 @@ jobs:
 
   # ------------------------------------------------------------------------------------------------ macOS Apple Silicon
   macos-arm64:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 80
     steps:
@@ -334,6 +347,7 @@ jobs:
 
   # ------------------------------------------------------------------------------------------------ Linux with sanitizers
   linux-sanitizers:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     strategy:

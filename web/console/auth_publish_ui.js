@@ -828,6 +828,10 @@
         controls.appendChild(refBtn);
         body.appendChild(controls);
 
+        if (opts.marketHost) {
+          // the name of a Market that came from a link stays on screen for as long as the window is open
+          body.appendChild(h('p', 'ep-pub-hint', 'Market host: ' + opts.marketHost + ' (from the link; this is not the Ember Market)'));
+        }
         var statusLine = h('p', 'ep-pub-hint', 'Loading catalog...');
         body.appendChild(statusLine);
         var noteLine = h('p', 'ep-pub-hint ep-mkt-note', '');
@@ -1019,6 +1023,13 @@
             }
             var doc = await r.json();
             allCarts = (doc && Array.isArray(doc.carts)) ? doc.carts : [];
+            // The OFFICIAL badge comes from the console's own signature check, never from the server's field.
+            if (typeof opts.whenMarketReady === 'function') {
+              try { await opts.whenMarketReady(); } catch (e) { /* the catalog still shows as community */ }
+            }
+            allCarts = allCarts.map(function (c) {
+              return Object.assign({}, c, { official: typeof opts.verifyOfficial === 'function' ? !!opts.verifyOfficial(c) : false });
+            });
             syncAuthorOptions();
             if (focusSlug) {
               var found = allCarts.some(function (c) { return c && c.slug === focusSlug && c.kind !== 'bootloader'; });

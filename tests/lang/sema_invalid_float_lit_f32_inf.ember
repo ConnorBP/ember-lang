@@ -1,0 +1,10 @@
+// GA-DIAG-05: a float literal that would become infinity in f32 is refused.
+// expect-error: the float literal does not fit f32 (largest f32 is about 3.4028e38): it would become infinity
+// expect-error-count: 2
+fn main() -> i64 {
+    let a: f32 = 1e39;
+    let b: f32 = 3.5e38f;
+    let ok: f32 = 3.0e38f;
+    let big: f64 = 1e39;
+    return 0;
+}

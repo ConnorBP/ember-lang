@@ -1,0 +1,8 @@
+// expect-trap: divide by zero
+// A narrow constant division still traps at run time when the divisor is a variable that is 0.
+fn main() -> i64 {
+    let z: i8 = 0;
+    let a: i8 = 6 / 2;
+    let b: i8 = a / z;
+    return b as i64;
+}

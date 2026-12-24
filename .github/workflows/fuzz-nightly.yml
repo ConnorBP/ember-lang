@@ -1,0 +1,101 @@
+# The differential fuzzer, the long run (tools/fuzz/README.md). The fixed run of 1000 seeds is a ctest of the backend-conf job in
+# ci.yml; this workflow runs fresh seeds for a long time, every night and by hand. A difference fails the job and the smallest
+# program of each kind is kept as an artifact (fuzz_out), with the seed that makes it again: gen.py --seed N.
+name: fuzz-nightly
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "first seed (empty: derived from the run number, printed in the log)"
+        required: false
+        default: ""
+      minutes:
+        description: "minutes of fuzzing on x64 (the AArch64 job runs a quarter of that)"
+        required: false
+        default: "90"
+      features:
+        description: "comma list for gen.py --feature (empty: the default set; add subslice for sub-slices)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++
+      - name: Build the runners
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_fuzz
+          cmake --build build_fuzz -j "$(nproc)" --target ember_cli backend_conf_runner math_matrix_runner
+      - name: Fuzz
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+          MINUTES: ${{ github.event.inputs.minutes }}
+          FEATURES: ${{ github.event.inputs.features }}
+        run: |
+          SEED=${SEED_IN:-$(( 10000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          MINUTES=${MINUTES:-90}
+          echo "first seed $SEED, $MINUTES minutes, features '${FEATURES}'"
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 60 )) \
+            --jobs "$(nproc)" --feature "${FEATURES}" --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Keep the programs of any difference
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-x64-found
+          path: fuzz_out
+          if-no-files-found: ignore
+
+  fuzz-arm64:
+    # the slow form: the AArch64 JIT under qemu-user against the x64 back ends (the interpreter, the wasm module)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps, cross toolchain and QEMU
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build x64 and AArch64 runners
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_fuzz
+          cmake --build build_fuzz -j "$(nproc)" --target ember_cli backend_conf_runner math_matrix_runner
+          cmake -G Ninja -S . -B build_a64 -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON
+          cmake --build build_a64 -j "$(nproc)" --target backend_conf_runner
+      - name: Fuzz
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+          MINUTES: ${{ github.event.inputs.minutes }}
+          FEATURES: ${{ github.event.inputs.features }}
+        run: |
+          SEED=${SEED_IN:-$(( 20000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          MINUTES=${MINUTES:-90}
+          A64="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib $PWD/build_a64/backend_conf_runner"
+          echo "first seed $SEED, $(( MINUTES / 4 )) minutes, features '${FEATURES}'"
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 15 )) \
+            --jobs "$(nproc)" --feature "${FEATURES}" --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Keep the programs of any difference
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-arm64-found
+          path: fuzz_out
+          if-no-files-found: ignore

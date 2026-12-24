@@ -1,0 +1,4 @@
+// expect: 9
+// A function named assert that the program itself defines is still an ordinary function.
+fn assert(v: i64) -> i64 { return v + 4; }
+fn main() -> i64 { let r = assert(5); return r; }

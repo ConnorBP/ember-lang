@@ -123,16 +123,28 @@ static std::string read_stdin() {
     return out;
 }
 
-// A minimal assert_eq_i64 native so scripts that use it (the lang suite's
-// deep-nested-blocks + struct-reassign probes) sema + run. Returns 0; the
-// constexpr fold in sema does the real equality check at compile time.
+// The lang suite's assert_eq_* / assert_true test natives. A constant comparison is folded at compile
+// time by sema; the runtime calls below used to return 0 whatever the arguments were, so a failing
+// assert passed silently. They now record the failure, and the runner reports a TRAP and exits 70
+// (the language-level assert(cond) is a real trap in the interpreter and does not use these).
+static std::string g_assert_fail;
+static void note_assert_fail(const std::string& what) { if (g_assert_fail.empty()) g_assert_fail = what; }
 static int64_t n_assert_eq_i64(int64_t a, int64_t b) {
-    (void)a; (void)b;
+    if (a != b) note_assert_fail("assert_eq_i64(" + std::to_string(a) + ", " + std::to_string(b) + ")");
     return 0;
 }
-static int64_t n_assert_eq_f32(float a, float b) { (void)a; (void)b; return 0; }
-static int64_t n_assert_eq_f64(double a, double b) { (void)a; (void)b; return 0; }
-static int64_t n_assert_true(int64_t v) { (void)v; return 0; }
+static int64_t n_assert_eq_f32(float a, float b) {
+    if (!(a == b)) note_assert_fail("assert_eq_f32(" + std::to_string(a) + ", " + std::to_string(b) + ")");
+    return 0;
+}
+static int64_t n_assert_eq_f64(double a, double b) {
+    if (!(a == b)) note_assert_fail("assert_eq_f64(" + std::to_string(a) + ", " + std::to_string(b) + ")");
+    return 0;
+}
+static int64_t n_assert_true(int64_t v) {
+    if (v == 0) note_assert_fail("assert_true(0)");
+    return 0;
+}
 
 // Register the arch-neutral extension natives + the test-helper asserts.
 static void register_wasm_natives(std::unordered_map<std::string, NativeSig>& natives,
@@ -497,6 +509,10 @@ int main(int argc, char** argv) {
         trap_detail = effective_trap_detail(ectx);
     }
 
+    if (!trapped && !g_assert_fail.empty()) {
+        std::printf("TRAP assertion failed: %s\n", g_assert_fail.c_str());
+        return 70;
+    }
     if (trapped) {
         std::printf("TRAP %s%s%s\n", trap_reason_str(trap_reason),
                     trap_detail.empty() ? "" : ": ", trap_detail.c_str());

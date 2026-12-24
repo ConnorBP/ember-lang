@@ -70,25 +70,26 @@ fn risky(divisor: i64) -> i64 {
 
 Two details to know: a `defer` that itself throws replaces the value in flight, and the other pending defers still run; and a defer outside the `try` body of the function that catches stays pending until its own block exits.
 
-## Switch Falls Through Just Like C, With No Compile-Time Check
+## A Non-Empty Switch Case Must End
 
-Case bodies in a `switch` are emitted back to back with no jump inserted between them, so execution falls through from one case into the next exactly like C, unless the case ends in `break`, `return`, or `continue`. Unlike C, there is no `[[fallthrough]]`-style annotation needed to opt in, fallthrough is just the default. There is also no sema check that flags a case missing one of those three terminators: an accidentally-omitted `break` compiles cleanly and silently falls through at runtime.
-
-> **WARNING:** A `case` that just runs its statements and reaches the closing brace falls through into the next case's statements at runtime. This is not caught at compile time. Always add an explicit `break`, `return`, or `continue` at the end of every case that should not fall through, including `default` if it is not last.
+A `case` with statements in it must end in `break`, `return` or `continue`, or in an `if`/`else` whose branches all end that way. A case that just reaches the closing brace is the compile error `nonempty switch case must end with break, continue, or return ... implicit fallthrough is not allowed`, so a forgotten `break` is caught for you. Only an empty label shares the next case's body.
 
 ```ember
 switch (code) {
     case 1: print_string("one"); break;
-    case 2: print_string("two"); break;
+    case 2:
+    case 3: print_string("two or three"); break;
+    case 4:
+        if (ready) { return 1; } else { return 2; }
     default: print_string("other"); break;
 }
 ```
 
-If you are used to C's fallthrough-by-default, Ember behaves the same way, minus any keyword or attribute to make the intent explicit. Omitting `break` is legal and silent, so double-check every case when writing or reviewing a `switch`.
-
 ## A Switch Ends the Function Only With a default
 
 A `switch` with a `default` clause whose every case returns satisfies the return-path analysis; so does a `match` with an unguarded `_` (or an exhaustive `bool` / typed-enum `match` where the enum has a variant `0`) whose arms all return. A trailing `return` after it is still accepted but not needed.
+
+> **NOTE:** Sema cannot always prove a path returns. An enum value made by arithmetic can be none of its variants, so an exhaustive `match` over it can still run off the end of the function. That is a run time trap with its own reason, `missing return`, and the message names the function: `missing return in function 'season_name'`. Add a `_ =>` arm (or a final `return`) to give that case a value.
 
 > **WARNING:** A `switch` without a `default`, a case that leaves with `break`, a guarded `match` arm, or an empty last case still leaves a path that does not return, and sema reports the missing return.
 
@@ -153,7 +154,7 @@ if (count != 0) {
 }
 ```
 
-The same applies to loop conditions and the ternary operator's condition. There is an explicit `as bool` cast available for int-to-bool when you really do need that conversion, but it is never inferred for you.
+The same applies to loop conditions and the ternary operator's condition. There is no `as bool` cast: write the comparison (`x != 0`).
 
 ## No Implicit Int-Float Conversion
 
@@ -167,3 +168,16 @@ let average: f64 = (count as f64) / 3.0;
 ```
 
 This also applies to comparisons: comparing an `i64` against an `f64` directly does not compile, cast first. Only the numeric widening conversions (`i8` to `i32` to `i64`, `f32` to `f64`, and the unsigned equivalents) happen implicitly; crossing between the integer and floating-point families always needs an explicit `as` cast.
+
+## Reading a Compiler Message
+
+A message says what is wrong, where (`file:line:col`) and, where the compiler can tell, what to write instead.
+
+- One mistake gives one message. A name that is not defined is reported once; the expressions that use it stay quiet
+  (no "got void" behind it), so fix the first message and recompile.
+- A type mismatch names both types and the conversion: `let type mismatch (u8 = i64); write `x as u8` to convert`,
+  an integer literal into a float says to write `1.0`, a float into an integer says it is cut toward zero, an integer
+  for a `bool` says to write `x != 0`.
+- An unknown name, function, field or struct says the nearest one in scope: `undefined name 'spead'; did you mean 'speed'?`.
+  Built-in functions (natives) are in the list. A name that is a function says to call it or take `&name`.
+- A misspelled annotation (`@on_tik`) names the nearest known one.

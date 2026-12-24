@@ -5,15 +5,15 @@ module.exports = [
 { id: 'first_cut', hint1: 'FOLLOW BOTH PIPES WITH YOUR EYES', hint2: 'A GRATE LEADS OUTSIDE', breather: true, name: 'FIRST CUT', actName: 'COLD IRON', breather: true, digs: 2, clay: 0,
   build(m) {
     m.fill(4, 1, 44, 1, G).air(4, 2, 14, 12).fill(4, 6, 14, 8, W);           // the tank, open to the sky
-    m.fill(5, 14, 2, 3, D).air(5, 17, 2, 14).fill(5, 31, 2, 1, G);            // left plug: straight down a grate
-    m.fill(15, 14, 2, 3, D).air(15, 17, 2, 8).air(15, 25, 16, 2).air(29, 27, 2, 6).air(26, 28, 14, 10).fill(38, 27, 2, 1, G);
+    m.fill(5, 14, 2, 2, D).air(5, 16, 2, 15).fill(5, 31, 2, 1, G);            // left plug (two high, so that every cut that touches it takes all of it): straight down a grate
+    m.fill(15, 14, 2, 2, D).air(15, 16, 2, 9).air(15, 25, 16, 2).air(29, 27, 2, 6).air(26, 28, 14, 10).fill(38, 27, 2, 1, G);
     m.goal('W', 26, 28, 14, 10, 80); },
   act: { left: ['dig', 6, 15], right: ['dig', 16, 15] }, solution: ['right'], tries: { left: ['left', 'rest', 'right'] } },
 { id: 'stuck_tank', hint1: 'WHY DOES THE WATER STOP?', hint2: 'AIR MUST GET IN FROM OUTSIDE', breather: true, name: 'STUCK TANK', digs: 2, clay: 0,
   build(m) {
     m.air(12, 17, 26, 6).fill(12, 18, 26, 5, W);                              // sealed tank, one row of air
-    m.fill(17, 14, 2, 3, D).air(11, 9, 12, 5);                                 // roof plug 1: a closed pocket
-    m.fill(32, 14, 2, 3, D).air(32, 12, 10, 2).air(40, 3, 2, 9).fill(40, 2, 2, 1, G); // roof plug 2: a duct to the grate
+    m.fill(17, 15, 2, 2, D).air(11, 9, 12, 6);                                 // roof plug 1 (two high, so that every cut that touches it takes all of it): a closed pocket
+    m.fill(32, 15, 2, 2, D).air(32, 12, 10, 3).air(40, 3, 2, 9).fill(40, 2, 2, 1, G); // roof plug 2: a duct to the grate
     m.fill(24, 23, 2, 2, D).air(16, 25, 18, 11).air(34, 25, 4, 2).fill(38, 25, 1, 2, G); // floor plug, basin, its own air
     m.goal('W', 16, 25, 18, 11, 84); },
   act: { floor: ['dig', 24, 23], roofL: ['dig', 18, 15], roofR: ['dig', 33, 15] }, solution: ['floor', 'rest', 'roofR'], tries: { nearest: ['floor', 'rest', 'roofL'] } },

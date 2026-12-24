@@ -1,0 +1,7 @@
+// expect-error: this range is empty (9..=0 matches nothing): write the smaller number first, like `0..=9`
+fn f(n: i64) -> i64 {
+    match (n) {
+        9..=0 => { return 1; },
+        _ => { return 2; }
+    }
+}

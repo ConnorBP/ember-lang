@@ -767,6 +767,15 @@ if(NOT EMBER_WASM_INTERP)
     if(CMAKE_CROSSCOMPILING_EMULATOR)
         set_tests_properties(tw_gc_rooting PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 1800)
     endif()
+    # The tree-walker on the newer forms (`|` / `..=` items, assert, named missing return, for ranges): one answer with the interpreter.
+    add_test(NAME tw_new_forms
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tw_new_forms.sh
+                $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang ${CMAKE_CURRENT_SOURCE_DIR}/tests/tw_new_forms)
+    set_tests_properties(tw_new_forms PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        set_tests_properties(tw_new_forms PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}")
+    endif()
 endif()
 
 if(NOT EMBER_WASM_INTERP)
@@ -1187,6 +1196,22 @@ endif()
 add_test(NAME thread_safety COMMAND thread_safety_test)
 set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
 
+# stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
+if(NOT WIN32)
+    add_executable(stack_limit_test examples/stack_limit_test.cpp)
+    target_link_libraries(stack_limit_test PRIVATE ember ember_frontend ember_import Threads::Threads)
+    add_test(NAME stack_limit COMMAND stack_limit_test)
+    set_tests_properties(stack_limit PROPERTIES TIMEOUT 60)
+    # the control: the same script with the check compiled out must crash (so the test above is not vacuous)
+    set(_emu "")
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+    endif()
+    # Only a real crash counts (SIGSEGV 139 or SIGBUS 138): a program that could not be started at all would pass "greater than 127".
+    add_test(NAME stack_limit_control COMMAND sh -c "${_emu} \"$0\" control >/dev/null 2>&1; r=$?; [ $r -eq 139 ] || [ $r -eq 138 ]" $<TARGET_FILE:stack_limit_test>)
+    set_tests_properties(stack_limit_control PROPERTIES TIMEOUT 60)
+endif()
+
 # in_context_threads_test: Tier 4 in-context threads (the `thread` addon +
 # aint* atomics). Two ember-calling OS threads on ONE context_t, serialized by
 # context_t::call_mutex. Links ember_ext_thread (thread_spawn/join) +
@@ -1422,7 +1447,15 @@ if(UNIX)
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
-        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "backend_conf")
+        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2700 LABELS "backend_conf")
+    endforeach()
+
+    # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
+    # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
+    # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
+    foreach(mode fixed controls shrink)
+        add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
 endif()
 
@@ -1444,6 +1477,19 @@ foreach(stage IN ITEMS lex parse sema codegen thin_ir full_pipeline)
                 ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
                 --fn main --ffi)
     set_tests_properties(self_hosted_${stage} PROPERTIES TIMEOUT 60)
+    # GA-COMP-01/02: the same stage under a long pass list (ssa, sccp, gvn, licm, lsr, ... as -O2 will run them)
+    add_test(NAME self_hosted_${stage}_passes
+        COMMAND ember_cli run
+                ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
+                --fn main --ffi --passes inline,forward,copyprop,sccp,cse,gvn,licm,lsr,bounds-elim,dce,ssa)
+    set_tests_properties(self_hosted_${stage}_passes PROPERTIES TIMEOUT 120)
+endforeach()
+# ... and the biggest one under every profile
+foreach(prof IN ITEMS light balanced heavy)
+    add_test(NAME self_hosted_full_pipeline_${prof}
+        COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/full_pipeline_test.ember
+                --fn main --ffi --profile ${prof})
+    set_tests_properties(self_hosted_full_pipeline_${prof} PROPERTIES TIMEOUT 120)
 endforeach()
 
 # ---- standalone exe bundler (docs/planning/plan_STANDALONE_BUNDLER.md) ----
@@ -1541,6 +1587,16 @@ add_executable(bundler_test examples/bundler_test.cpp)
 add_test(NAME bundler_test COMMAND bundler_test
     $<TARGET_FILE:ember_bundle> $<TARGET_FILE:ember_stub_main> $<TARGET_FILE:ember_cli>)
 set_tests_properties(bundler_test PROPERTIES TIMEOUT 60)
+endif()
+
+# A bundle's raw code has no stack checks; the stub must turn a stack overflow into a clean trap (exit 70), not a crash.
+if(NOT WIN32 AND NOT APPLE)
+add_test(NAME bundle_stack_overflow COMMAND ${CMAKE_COMMAND}
+    -DBUNDLER=$<TARGET_FILE:ember_bundle> -DSTUB=$<TARGET_FILE:ember_stub_main>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle/deep_recursion.ember -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    "-DEMULATOR=${EMBER_TEST_EMULATOR}"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_stack_overflow.cmake)
+set_tests_properties(bundle_stack_overflow PROPERTIES TIMEOUT 60)
 endif()
 
 # Family A: `ember test` — native test runner (classify + compile + run/sema-check
@@ -2024,6 +2080,9 @@ ember_passes_case(stage3_opt_validation optimization_validation.ember 177
 # CallIndirect; checked execution rejected the value-correct IR, rc 2). The
 # lang suite runs the fixture without passes only; these run the recipes.
 ember_passes_case(guard_copied_handle_fcp valid_fix3_passes_guard_copied_handle.ember 84 forward,copyprop)
+# GA-COMP-02: sccp must keep the Move that is a call handle (it used to make a ConstInt the guard no longer named)
+ember_passes_case(guard_copied_handle_fcs valid_fix3_passes_guard_copied_handle.ember 84 forward,copyprop,sccp)
+ember_passes_case(guard_copied_handle_sccp valid_fix3_passes_guard_copied_handle.ember 84 sccp)
 ember_passes_case(guard_copied_handle_light valid_fix3_passes_guard_copied_handle.ember 84
     "constprop,forward,copyprop,instcombine,dce,dse,const_encode,mba_expand --profile light")
 ember_passes_case(guard_copied_handle_balanced valid_fix3_passes_guard_copied_handle.ember 84
@@ -2273,6 +2332,12 @@ add_test(NAME match_missing_variant_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_match_missing_variant_warns.ember)
 set_tests_properties(match_missing_variant_warning PROPERTIES
     PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
+
+# GA-DIAG: inside a namespace `f()` means M::f first; the warning names both (the fixture's result is the exit code 111)
+add_test(NAME ns_inner_function_first_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_ns_inner_function_first.ember)
+set_tests_properties(ns_inner_function_first_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION "inside namespace 'M', 'f\\(\\)' now means 'M::f\\(\\)' \\(before, the top-level 'f\\(\\)' won\\)")
 
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
@@ -3330,6 +3395,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
+        add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(hostile_run PRIVATE ember_console_core ember_console_carts)
+        target_include_directories(hostile_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+
         # The console JIT (docs/planning/plan_CONSOLE_JIT.md): Linux x86-64 and AArch64, Apple AArch64. Elsewhere the core
         # is built without it and ec_stat(16) is always 0.
         set(EMBER_CONSOLE_JIT_HOST OFF)
@@ -3353,6 +3423,26 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME prof_symbolize_names
                 COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
+        endif()
+        if(EMBER_PYTHON3)
+            # A fixed set of generated hostile programs (seed 1), interpreter against JIT levels 0 and 2 (native) or the same under the
+            # emulator (a smaller set: qemu runs about two programs a second).
+            if(CMAKE_CROSSCOMPILING)
+                set(EMBER_HOSTILE_COUNT 60)
+            else()
+                set(EMBER_HOSTILE_COUNT 400)
+            endif()
+            add_test(NAME hostile_programs_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 1 --count ${EMBER_HOSTILE_COUNT} --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs_gen PROPERTIES FIXTURES_SETUP hostile_fixed)
+            set(EMBER_HOSTILE_ARGS --strict --quiet)
+            if(EMBER_CONSOLE_JIT_HOST)
+                list(APPEND EMBER_HOSTILE_ARGS --min-jit 80)
+            endif()
+            add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
+            add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
@@ -3386,8 +3476,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
         add_executable(console_bootloader_test
             console/tests/console_bootloader_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
-        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
-        add_test(NAME console_bootloader COMMAND console_bootloader_test)
+        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts ${CMAKE_DL_LIBS})
+        add_test(NAME console_bootloader COMMAND console_bootloader_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
@@ -3648,6 +3738,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 set_tests_properties(pocket_backends_e2e PROPERTIES TIMEOUT 300 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
             endif()
             find_program(EMBER_NODE_EXE node)
+            if(EMBER_NODE_EXE AND NOT CMAKE_CROSSCOMPILING)
+                # A bundled game keeps its scoreboard, built in and as a file beside the program (every handheld package).
+                add_test(NAME handheld_scores COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/handheld_scores_test.cjs
+                         $<TARGET_FILE:ember_pocket_native> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(handheld_scores PROPERTIES TIMEOUT 200)
+            endif()
             if(EMBER_NODE_EXE)
                 add_test(NAME display_native_gen
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/display/gen_native_display.cjs --check ${CMAKE_CURRENT_SOURCE_DIR})

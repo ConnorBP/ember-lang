@@ -1,0 +1,2 @@
+// expect-error: `:?` prints the name of an enum variant; this value is i64 (leave `:?` out)
+fn main() -> i64 { let n: i64 = 1; let s = f"{n:?}"; return string_length(s); }

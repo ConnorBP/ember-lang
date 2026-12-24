@@ -1,0 +1,31 @@
+// expect: 77
+// A negative number is a case label (`case -1:`) on every back end, for signed switch values of any width.
+fn pick(x: i64) -> i64 {
+    switch (x) {
+        case -1: { return 10; }
+        case 0: { return 20; }
+        case 5: { return 30; }
+        default: { return 40; }
+    }
+    return 0;
+}
+fn pick8(x: i8) -> i64 {
+    switch (x) {
+        case -128: { return 1; }
+        case -1: { return 2; }
+        case 127: { return 3; }
+        default: { return 4; }
+    }
+    return 0;
+}
+fn main() -> i64 {
+    if (pick(-1) != 10) { return 1; }
+    if (pick(0) != 20) { return 2; }
+    if (pick(5) != 30) { return 3; }
+    if (pick(-2) != 40) { return 4; }
+    if (pick8(-128 as i8) != 1) { return 5; }
+    if (pick8(-1 as i8) != 2) { return 6; }
+    if (pick8(127 as i8) != 3) { return 7; }
+    if (pick8(0 as i8) != 4) { return 8; }
+    return 77;
+}
