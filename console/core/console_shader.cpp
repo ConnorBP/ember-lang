@@ -32,7 +32,50 @@ ExprPtr make_int(int64_t v, Loc l) {
     return e;
 }
 
+bool g_force_turns = false, g_retry_turns = false;
+
+// `if (__turn(k) != 0) { break; }` at the top of every loop that has a `break` or a `return` (the loops inside first are numbered later: pre-order)
+void insert_turns(Block& b, int& next) {
+    for (StmtPtr& sp : b.stmts) {
+        Stmt* s = sp.get();
+        if (auto* f = dynamic_cast<ForStmt*>(s)) {
+            const bool exits = shaderkit::loop_has_exit(*f);
+            const int id = exits ? next++ : -1;
+            insert_turns(f->body, next);
+            if (exits) {
+                const Loc l = f->loc;
+                auto call = std::make_unique<CallExpr>();
+                call->loc = l;
+                call->name = "__turn";
+                call->args.push_back(make_int(id, l));
+                auto cmp = std::make_unique<BinExpr>();
+                cmp->loc = l;
+                cmp->op = BinExpr::Op::Neq;
+                cmp->lhs = std::move(call);
+                cmp->rhs = make_int(0, l);
+                auto iff = std::make_unique<IfStmt>();
+                iff->loc = l;
+                iff->cond = std::move(cmp);
+                auto br = std::make_unique<BreakStmt>();
+                br->loc = l;
+                iff->then_b.stmts.push_back(std::move(br));
+                f->body.stmts.insert(f->body.stmts.begin(), std::move(iff));
+            }
+        } else if (auto* i = dynamic_cast<IfStmt*>(s)) {
+            insert_turns(i->then_b, next);
+            if (i->has_else) insert_turns(i->else_b, next);
+        } else if (auto* bs = dynamic_cast<BlockStmt*>(s)) {
+            insert_turns(bs->block, next);
+        } else if (auto* w = dynamic_cast<WhileStmt*>(s)) {
+            insert_turns(w->body, next);
+        }
+    }
+}
+
 }  // namespace
+
+void shader_force_turns(bool on) { g_force_turns = on; }
+bool shader_take_retry() { const bool r = g_retry_turns; g_retry_turns = false; return r; }
 
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src) {
     prep = ShadePrep{};
@@ -60,6 +103,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
             }
     if (prep.names.empty()) return false;
     prep.active = true;
+    prep.turns = g_force_turns;
     if (!shader_language_prepass(prog, src, errs)) return true;
 
     // the functions a shader can reach are shader code: `pget` and the maths there are the shader's
@@ -155,6 +199,11 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     }
     if (!errs.empty()) return true;
 
+    // the turn counter (plan 10.1): the first statement of every loop with an exit in shader code takes the turn off the budget
+    if (prep.turns)
+        for (FuncDecl& f : prog.funcs)
+            if (reach.count(f.name)) insert_turns(f.body, prep.turn_count);
+
     // the CPU drivers, appended as parsed declarations (never as prepended text: line numbers stay the cart's)
     std::string drv;
     for (size_t i = 0; i < prep.names.size(); ++i)
@@ -176,6 +225,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
 bool shader_build(const Program& prog, const std::unordered_map<std::string, int>& slots, const GlobalsBlock& gb, const StructLayoutTable& layouts,
                   const ShadePrep& prep, ShaderSet& out, std::vector<ShaderDiag>& errs, std::vector<ShaderDiag>& warns) {
     out.list.clear();
+    out.turn_cost.clear();
     for (size_t i = 0; i < prep.names.size(); ++i) {
         ShaderEntry e;
         e.name = prep.names[i];
@@ -195,7 +245,9 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         if (i < prep.pix.size()) { e.pw = prep.pix[i].first; e.ph = prep.pix[i].second; }
         e.g.pw = e.pw;
         e.g.ph = e.ph;
+        e.g.turns_pass = prep.turns;
         if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
+            if (e.g.needs_turns && !prep.turns) { g_retry_turns = true; errs.push_back({0, 0, "(prepared again with the turn counter)"}); return false; }
             for (const ShaderDiag& d : e.g.errs) errs.push_back(d);
             if (e.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do"});
             continue;
@@ -205,6 +257,10 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
         for (unsigned char ch : e.g.glsl) { h ^= ch; h *= 1099511628211ull; }
         e.hash = h;
         e.needs_pic = e.g.reads_pict || e.g.can_leave;
+        for (const auto& tc : e.g.turn_cost) {
+            if (size_t(tc.first) >= out.turn_cost.size()) out.turn_cost.resize(size_t(tc.first) + 1, 0);
+            out.turn_cost[size_t(tc.first)] = tc.second;
+        }
         out.list.push_back(std::move(e));
     }
     return errs.empty();
@@ -400,6 +456,8 @@ struct ShadeCall {
 };
 
 const ShaderSet* g_set = nullptr;
+std::vector<int> g_turn_cost;   // loop id -> steps a turn takes off the budget (the set's table)
+int64_t g_turn_left = 0;        // the steps this pixel's loops with an exit may still take
 uint8_t* g_globals = nullptr;
 ShaderDriverRunner g_runner = nullptr;
 std::vector<ShadeCall> g_calls;
@@ -512,7 +570,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
             bool ok = true;
-            if (new_row && new_col) { ok = g_runner && g_runner(se.drv_slot, &v); last_v = v; }
+            if (new_row && new_col) { g_turn_left = kShaderTurnBudget; ok = g_runner && g_runner(se.drv_slot, &v); last_v = v; }
             else if (new_row) v = last_v;
             else v = row_v[size_t(x - c.x0)];
             if (new_row) row_v[size_t(x - c.x0)] = v;
@@ -582,6 +640,12 @@ int64_t n_shade_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
     h = std::min<int64_t>(std::max<int64_t>(h, 0), 4096);
     return int64_t((uint64_t(x + 32768) & 0xffff) | ((uint64_t(y + 32768) & 0xffff) << 16) | ((uint64_t(w) & 0xffff) << 32) |
                    ((uint64_t(h) & 0xffff) << 48));
+}
+
+int64_t n_turn(int64_t k) {   // the CPU twin of `e_left -= cost; if (e_left < 0) break;` (plan 10.1)
+    if (k < 0 || size_t(k) >= g_turn_cost.size()) return 1;
+    g_turn_left -= g_turn_cost[size_t(k)];
+    return g_turn_left < 0 ? 1 : 0;
 }
 
 void n_shade(int64_t rect, int64_t idx) {
@@ -675,6 +739,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_calls.clear();
     invalidate();
     g_set = (set && !set->list.empty()) ? set : nullptr;
+    g_turn_cost = g_set ? g_set->turn_cost : std::vector<int>();
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
@@ -737,6 +802,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     const Type I = type_i64(), F = type_f32(), V = type_void();
     b.add("__shade_rect", I, {I, I, I, I}, (void*)&n_shade_rect);
     b.add("__shade", V, {I, I}, (void*)&n_shade);
+    b.add("__turn", I, {I}, (void*)&n_turn);
     b.add("__lit", I, {I, I}, (void*)&n_lit);
     b.add("__vox_get", I, {I, I, I}, (void*)&n_vox_get);
     b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
@@ -814,6 +880,7 @@ EC_API int ec_shader_info(int k, int which) {
     case 5: return int(std::min<int64_t>(s->g.size, INT32_MAX));   // the program written out in full, in steps
     case 6: return s->pw;                                          // `@shader(w, h)`: the pixel's width and height in screen pixels
     case 7: return s->ph;
+    case 8: return s->g.turn_cost.empty() ? 0 : 1;                 // 1: loops with an exit are counted while they run (the turn budget)
     default: return 0;
     }
 }

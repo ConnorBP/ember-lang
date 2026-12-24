@@ -16,6 +16,7 @@ console/tests/shaders/ints.ember 0 3965 a6158cedcb46f944
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
 console/tests/shaders/plasma.ember 0 3402 943e57ea439d2fe4
+console/tests/shaders/turns.ember 0 9744 fcb992519b533740
 console/tests/shaders/vectors.ember 0 5541 83a465dcfe2442ca
 console/tests/shaders/vox_smoke.ember 0 23368 2fa8cff205c0a821
 console/tests/shaders/warp.ember 0 3503 96dfaa4048d88ad0

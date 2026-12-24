@@ -19,6 +19,7 @@
 
 namespace {
 
+const char* kRepo = ".";
 int g_checks = 0, g_fails = 0;
 void ok(bool c, const std::string& what) {
   ++g_checks;
@@ -258,7 +259,8 @@ uint32_t run_ticks(const std::string& src, int ticks, int backend, int* max_unit
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--repo") kRepo = argv[i + 1];
   // ---- the rules, each broken once ----
   for (const Bad& b : kBad) {
     const int rc = load(b.src);
@@ -563,6 +565,42 @@ int main() {
     ec_shade_limits();
     ec_tick(0);
     ok(ec_shade_limits() == 0 && ec_shade_info(0, 14) == 1 && ec_shade_info(0, 15) == 1, "picture sum: 4 calls (660 ms) are all drawn fine");
+  }
+
+  // ---- loops with a way out are counted while they run (plan 10.1): over the 8,000 steps of a plain loop, they take their turns off a budget of 32,000 ----
+  {
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/turns.ember").c_str(), "rb");
+      ok(f != nullptr, "turns.ember is readable");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    ok(load(src) >= 0, "turn counter: a 120-turn walk of 36,000 steps loads (got: " + diag().substr(0, 200) + ")");
+    const std::string glsl = ec_shader_count() > 0 ? ec_shader_glsl(0) : "";
+    const size_t at = glsl.find("e_left -= ");
+    ok(at != std::string::npos, "turn counter: the GLSL takes each turn off e_left");
+    ok(ec_shader_info(0, 8) == 1, "turn counter: ec_shader_info says the loops are counted");
+    const int per_turn = at == std::string::npos ? 1 : std::atoi(glsl.c_str() + at + 10);
+    ok(per_turn > 270 && per_turn < 400, "turn counter: a turn costs about 300 steps (" + std::to_string(per_turn) + ")");
+    ok(ec_shader_info(0, 4) < 8000, "turn counter: the work outside the loops is small (" + std::to_string(ec_shader_info(0, 4)) + ")");
+    const uint32_t jit = run_ticks(src, 1, 1), interp = run_ticks(src, 1, 0);
+    ok(jit == interp && jit != 0, "turn counter: the same picture on the JIT and on the interpreter");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // x >= 80 never finds its end: it stops when the budget does, at turn floor(32000 / cost); the colour says how many turns it took
+    const int turns_taken = 32000 / per_turn;
+    const int want_far = 1 + (turns_taken & 14) / 2 + (turns_taken > 90 ? 7 : 0);
+    ok(fb[70 * 160 + 150] == want_far, "turn counter: a pixel that never ends took " + std::to_string(turns_taken) + " turns, colour " + std::to_string(want_far) + " (got " + std::to_string(fb[70 * 160 + 150]) + ")");
+    const int near_turns = 6 + 70 / 24;   // x < 80: breaks at turn i = 5 + y/24 (0-based): that many + 1 turns
+    const int want_near = 1 + (near_turns & 14) / 2 + (near_turns > 90 ? 7 : 0);
+    ok(fb[70 * 160 + 10] == want_near, "turn counter: a pixel that finds its end took " + std::to_string(near_turns) + " turns (colour " + std::to_string(want_near) + ", got " + std::to_string(fb[70 * 160 + 10]) + ")");
+    // control: a cart whose loops cost the same but stand outside the limit and have no way out is refused as before
+    std::string noexit = src;
+    {
+      const size_t i0 = noexit.find("        if (x < 80.0"), i1 = noexit.find('\n', i0);
+      noexit.replace(i0, i1 - i0, "        n += 0;");
+    }
+    ok(load(noexit) < 0 && diag().find("steps for one pixel; the limit is 8,000") != std::string::npos, "turn counter: the same loop without a way out is refused (got: " + diag().substr(0, 160) + ")");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

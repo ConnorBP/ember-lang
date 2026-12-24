@@ -434,6 +434,12 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d, bool 
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
         auto m = compile_inner(src, d, want_jit);
+        if (!m && shader_take_retry()) {   // a shader over the work limit has loops with an exit: prepared again, with the turn counter (plan_GPU_SHADERS 10.1)
+            d = DiagSink{};
+            shader_force_turns(true);
+            try { m = compile_inner(src, d, want_jit); } catch (...) { shader_force_turns(false); throw; }
+            shader_force_turns(false);
+        }
         if (m) {
             // everything recorded so far is non-blocking
             m->warn_text = d.text;

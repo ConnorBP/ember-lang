@@ -32,6 +32,7 @@ struct ShaderEntry {
 
 struct ShaderSet {
     std::vector<ShaderEntry> list;
+    std::vector<int> turn_cost;           // loop id -> the steps one turn takes off the pixel's budget (the same numbers as in the GLSL)
 };
 
 // ---- compile time ----
@@ -39,9 +40,15 @@ struct ShadePrep {
     bool active = false;                  // the cart has a @shader function
     std::vector<std::string> names;       // its @shader functions, in order
     std::vector<std::pair<int, int>> pix; // each one's `@shader(w, h)`, 1 x 1 when it has none
+    bool turns = false;                   // prepared a second time, with a `__turn(k)` in each loop that has an exit (plan 10.1)
+    int turn_count = 0;
 };
 // Before slots and sema: finds the shaders, gives the cart's calls of the shader names their hidden spelling (2.8: only in
 // a cart that has a shader), turns `shade(name)` into `__shade(__shade_rect(..), index)` and adds the CPU drivers.
+// A shader that is over the work limit but has loops with a way out is prepared a second time with the turn counter (plan 10.1):
+// shader_build asks for it (shader_take_retry), the caller starts again from the source after shader_force_turns(true).
+void shader_force_turns(bool on);
+bool shader_take_retry();
 bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& errs, const std::string& src);
 // The language part of it (shader_prep.cpp): vec2 and vec3, @grid and grid[x, y, z], functions that take a grid. Before sema.
 bool shader_language_prepass(Program& prog, const std::string& src, std::vector<ShaderDiag>& errs);

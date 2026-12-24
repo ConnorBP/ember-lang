@@ -392,6 +392,7 @@ public:
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
         if (out_.uses_vox) g += kVoxGlsl;
+        if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
         for (const ShaderArray& a : out_.arrays) {
             g += "uniform usampler2D " + a.glsl_name + ";\n";
             g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
@@ -454,6 +455,7 @@ private:
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
 
     static std::string sanitize(const std::string& s) {
@@ -514,7 +516,9 @@ private:
             return r;
         };
         // the model counts one step as one nanosecond of a pixel (plan 6.2)
-        std::string m = "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
+        out_.needs_turns = saw_exit_loop_;
+        std::string m = out_.turns_pass ? "outside its loops that can end with `break` or `return` this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + "."
+                                        : "this shader may take " + commas(ns) + " steps for one pixel; the limit is " + commas(kShaderPixelCostLimit) + ".";
         if (loop_lines_.size() >= 2) {
             m += " The loops in lines ";
             for (size_t i = 0; i < loop_lines_.size(); ++i)
@@ -777,6 +781,10 @@ private:
             return line + ind(d) + "return " + expr(*x->value) + ";\n";
         }
         if (auto* x = dynamic_cast<IfStmt*>(&st)) {
+            if (const int id = turn_id(*x); id >= 0) {   // the hidden turn counter of a loop with an exit: the budget falls, at 0 every loop ends
+                size_ = sat_add(size_, kCostStep);
+                return line + ind(d) + "if ((e_left -= @T" + std::to_string(id) + "@) < 0) { break; }\n";
+            }
             std::string s = line + ind(d) + "if (" + expr(*x->cond) + ") {\n";
             add_cost(kCostStep);
             const int64_t c0 = cost_;
@@ -812,6 +820,17 @@ private:
     }
 
     bool reads_leaves(const Expr& e) { return leaves(&e); }
+
+    // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
+    static int turn_id(const IfStmt& x) {
+        auto* be = dynamic_cast<const BinExpr*>(x.cond.get());
+        auto* ce = be ? dynamic_cast<const CallExpr*>(be->lhs.get()) : nullptr;
+        if (!ce || ce->name != "__turn" || ce->args.size() != 1) return -1;
+        const Expr* a = ce->args[0].get();
+        while (auto* c = dynamic_cast<const CastExpr*>(a)) a = c->operand.get();
+        auto* il = dynamic_cast<const IntLit*>(a);
+        return il ? int(il->v) : -1;
+    }
 
     // `for (let mut i: i64 = A; i < B; i += C)` with constants.
     std::string for_stmt(ForStmt& f, int d, bool is_root) {
@@ -873,12 +892,28 @@ private:
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
                         std::to_string(b) + (gt == "uint" ? "u" : "") + "; " + v + " += " + std::to_string(c) + (gt == "uint" ? "u" : "") + ") {\n";
-        if (trips > 1) loop_lines_.push_back(l.line);
+        const bool exit_loop = shaderkit::loop_has_exit(f);
+        int tid = -1;   // the loop counts its turns against the pixel's budget (plan 10.1)
+        if (!f.body.stmts.empty())
+            if (auto* first = dynamic_cast<IfStmt*>(f.body.stmts[0].get())) tid = turn_id(*first);
+        if (exit_loop && tid < 0 && !out_.turns_pass) saw_exit_loop_ = true;
+        if (trips > 1 && tid < 0) loop_lines_.push_back(l.line);
         const int64_t c0 = cost_;
         s += block(f.body, d + 1, is_root);
         const int64_t body = cost_ - c0 + kCostStep;
-        cost_ = sat_add(c0, sat_mul(body, trips));
-        check_cost();
+        if (tid >= 0) {
+            const int64_t per_turn = std::max<int64_t>(1, (body + 9) / 10);   // steps
+            const std::string token = "@T" + std::to_string(tid) + "@";
+            for (size_t at; (at = s.find(token)) != std::string::npos;) s.replace(at, token.size(), std::to_string(per_turn));
+            out_.turn_cost[tid] = int(per_turn);
+            const int64_t worst = sat_mul(per_turn, trips);
+            if (worst > kShaderTurnBudget)
+                out_.warns.push_back({l.line, l.col, "the loop in line " + std::to_string(l.line) + " may need " + commas(worst) + " steps; it ends after " + commas(kShaderTurnBudget)});
+            cost_ = c0;   // the loop pays out of the budget, not out of the pixel's own steps
+        } else {
+            cost_ = sat_add(c0, sat_mul(body, trips));
+            check_cost();
+        }
         s += ind(d) + "}\n";
         scopes_.pop_back();
         return s;

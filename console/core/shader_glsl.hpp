@@ -7,6 +7,7 @@
 #include "sema.hpp"      // StructLayoutTable
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -51,6 +52,9 @@ struct GlslOut {
     int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
     int64_t size = 0;                      // the program written out in full, in steps (plan 10.1): both sides of every branch, a helper at each call
     int pw = 1, ph = 1;                    // `@shader(w, h)`: the size of one drawn pixel, in screen pixels (input of the writer)
+    bool turns_pass = false;               // input: the cart was prepared with a `__turn` in each loop that has an exit (plan 10.1)
+    bool needs_turns = false;              // output: refused for its work, but loops with an exit exist: prepare the cart again with the turn counter
+    std::map<int, int> turn_cost;          // output: loop id -> steps one turn takes off the budget (the CPU version takes the same)
     std::vector<ShaderDiag> errs;
     std::vector<ShaderDiag> warns;
 };
@@ -59,6 +63,7 @@ struct GlslOut {
 constexpr int64_t kShaderPixelCostLimit = 8000;   // raised from 5000 for the voxel cart (a ray walk, a sun march and four lamps is about 5,300)
 constexpr int64_t kShaderPixelCostHint = 600;
 constexpr int64_t kShaderFrameCostLimit = 800000000;   // all calls of one picture, in ns by count (plan 10.1); what goes over is drawn in pixels of 2 x 2, else left out
+constexpr int64_t kShaderTurnBudget = 32000;           // steps a pixel's loops with an exit may take together (plan 10.1)
 constexpr int64_t kShaderSizeLimit = 20000;            // steps of the program written out in full: bounds the driver's compile time (plan 10.1)
 constexpr int64_t kShaderTextLimit = 65536;            // bytes of GLSL
 
