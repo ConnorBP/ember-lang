@@ -425,10 +425,15 @@ is performed, and its result normalized, at that declared width
 - A decimal integer literal above 9223372036854775807 is an error ("N does not fit i64") unless it takes the type
   `u64` from its context (`let u: u64 = 18446744073709551615`, a `u64` operand, an `as u64` cast). Hex literals are bit patterns
   and are not checked. `-9223372036854775808` stays a valid `i64`.
-- (GA-LANG-06) An integer constant expression (literals, unary `-` `~`, binary `+ - * & | ^ << >>`) is folded in `i64`
+- (GA-LANG-06) An integer constant expression (literals, unary `-` `~`, binary `+ - * / % & | ^ << >>`) is folded in `i64`
   and checked against the narrow integer type it is used with (let, assignment, argument, return, array element, struct field,
   global/const initialiser, binary operand, both arms of a ternary); it becomes one literal of that type, or the error
-  names the value and the type ("300 does not fit u8"). A float literal expression takes `f32` where `f32` is wanted, so the
+  names the value and the type, the range and what to write ("300 does not fit u8 (u8 holds 0 to 255); use a value from
+  0 to 255, or write `(300) as u8` to wrap it on purpose"; a bare literal in a comparison or arithmetic operand counts too).
+  `/` and `%` fold only with a divisor other than 0 and -1: a constant 0 divisor is the error "division by zero in a constant",
+  and -1 is left to the run time (`MIN / -1` traps). A float literal that rounds to infinity in `f32` is an error. A constant
+  shift count of the operand's width or more (`i64 << 64`, `i32 << 32`, `u8 >> 8`; also `<<=` / `>>=`) is an error; a run-time
+  count keeps the count-mod-64 rule above. A float literal expression takes `f32` where `f32` is wanted, so the
   arithmetic is `f32` on every backend. An integer literal never becomes a float and a named `const K: i64` never becomes an `i32`.
 - A unary minus applied directly to an integer literal is a literal,
   not a negation: `-9223372036854775808` is a valid `i64` literal and

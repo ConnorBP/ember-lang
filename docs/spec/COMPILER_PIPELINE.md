@@ -108,7 +108,7 @@ param        := IDENT ':' type ('=' literal)?      // optional trailing default 
 // has no keyword. This is a BUNDLING/linking concern (what the loader/linker
 // honors), distinct from in-module name scoping (namespaces, ROADMAP Tier 6).
 
-type         := prim_type | IDENT | IDENT '::' IDENT   // IDENT = struct/enum name; M::P is a type declared in `namespace M`. Inside M a bare P resolves to M::P first, then to the top level. A link alias (`link "x" as m`) cannot name a type.
+type         := prim_type | IDENT | IDENT '::' IDENT   // IDENT = struct/enum name; M::P is a type declared in `namespace M`. Inside M a bare P resolves to M::P first, then to the top level (a bare call `f()` and a handle `&f` follow the same order: M::f first, then the top-level f, with a native still first; a warning is given when both M::f and a top-level f exist). A link alias (`link "x" as m`) cannot name a type.
                | type '[' INT_LIT ']'          // fixed array
                | type '[' ']'                  // slice
                | 'fn'                          // Tier 2: bare function-handle type (i64 with is_fn_handle=true)

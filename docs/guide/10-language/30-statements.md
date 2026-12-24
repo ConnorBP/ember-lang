@@ -96,11 +96,11 @@ switch (kind) {
 }
 ```
 
-Case labels must be literal constants, an integer literal, a character-width literal, whatever literal form the switch expression's type accepts. You cannot use a `const`-declared name as a case label even though its value is known at compile time.
+Case labels must be literal constants: an integer literal (a negative one such as `case -1:` too), a character-width literal, `true` or `false`. You cannot use a `const`-declared name as a case label even though its value is known at compile time. A label outside the range of the switch value's type can never match and is an error (`case 300 can never match: the switch value is u8 (it holds 0 to 255)`).
 
-### Fallthrough is real and is not checked
+### Fallthrough: empty labels share, non-empty cases must end
 
-Ember's `switch` behaves exactly like C's: case bodies are emitted back to back with no jump between them, so execution falls through from one case into the next unless you end the case in `break`, `return`, or `continue`. This is *not* checked at compile time, an empty case that is meant to share a body with the next label (as `case 2:` does above, falling into `case 3:`) works for exactly the same reason a non-empty case without `break` also compiles and falls through, silently, into the next case's statements at runtime.
+An empty case shares the body of the next label (`case 2:` above falls into `case 3:`). A non-empty case must end in `break`, `return` or `continue`, or in an `if`/`else` (an `else if` chain too) whose every branch ends that way; anything else is the compile error `nonempty switch case must end with break, continue, or return ... implicit fallthrough is not allowed`. The example below is therefore rejected:
 
 ```ember
 switch (x) {
@@ -112,7 +112,7 @@ switch (x) {
 }
 ```
 
-> **WARNING:** There is no fallthrough keyword because none is needed, C-style fallthrough is simply what happens by default. There is also no compiler check that flags a missing `break`/`return`/`continue`, an accidentally-omitted `break` is a silent runtime behavior change, not a compile error. If you need shared behavior across cases, either stack the empty labels as shown above, add an explicit `break` at the end of every case that should not fall through, or extract the shared logic into its own function and call it from each case.
+> **Note:** There is no fallthrough keyword. If you need shared behavior across cases, either stack the empty labels as shown above, or extract the shared logic into its own function and call it from each case.
 
 ### A switch or match whose arms all return ends the function
 

@@ -229,6 +229,9 @@ fn render() { ... }
 fn sensitive() { ... }
 
 @realtime         // real-time safety validation (rejects GC/alloc/IO/threads)
+// A misspelled annotation (@on_tik, @realtme) is a compile error naming the nearest known one.
+// Switch: case labels are literals (`case -1:` ok); a case outside the switch type's range is an error;
+// a non-empty case must end in break/continue/return or an if/else whose branches all end that way.
 fn dsp_process() { ... }   // for VST3 audio plugins
 ```
 

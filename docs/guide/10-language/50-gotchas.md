@@ -167,3 +167,16 @@ let average: f64 = (count as f64) / 3.0;
 ```
 
 This also applies to comparisons: comparing an `i64` against an `f64` directly does not compile, cast first. Only the numeric widening conversions (`i8` to `i32` to `i64`, `f32` to `f64`, and the unsigned equivalents) happen implicitly; crossing between the integer and floating-point families always needs an explicit `as` cast.
+
+## Reading a Compiler Message
+
+A message says what is wrong, where (`file:line:col`) and, where the compiler can tell, what to write instead.
+
+- One mistake gives one message. A name that is not defined is reported once; the expressions that use it stay quiet
+  (no "got void" behind it), so fix the first message and recompile.
+- A type mismatch names both types and the conversion: `let type mismatch (u8 = i64); write `x as u8` to convert`,
+  an integer literal into a float says to write `1.0`, a float into an integer says it is cut toward zero, an integer
+  for a `bool` says to write `x != 0`.
+- An unknown name, function, field or struct says the nearest one in scope: `undefined name 'spead'; did you mean 'speed'?`.
+  Built-in functions (natives) are in the list. A name that is a function says to call it or take `&name`.
+- A misspelled annotation (`@on_tik`) names the nearest known one.
