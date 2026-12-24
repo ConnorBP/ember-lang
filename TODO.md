@@ -901,8 +901,8 @@ Open, found on the way:
 - [x] Practice pieces (HOW IT WORKS in the title menu): CUT before room 1, AIR before 2, VALVE and CLAY before 3, PUSH before 4, STEAM before 5, BURST before 6, WHEEL before 8, COLD before 12. Skippable (one or all), come once (slot 47 bits), old saves see a piece only for unsolved rooms.
 - [x] Reason line when nothing moves (burst, leak, suction "NO AIR GETS IN: FLOW STOPS", wheel took the steam, too little push, dry kettle, gauge too low, no water reached).
 - [x] Fixed: a clay cell beside flowing water trapped the cart (`sim_p_at`, body -1), found by the random player.
-- [ ] Primer pieces for LAVA and OIL are not built (the lava seal prototype did not seal; oil is told by its layers). Queue if a blind player stalls there.
-- [ ] Room 9 aim: a cursor on row 20 lies between two plugs; watch with a blind player.
+- [x] Primer pieces for LAVA and OIL: built in round 2 (see the second round below).
+- [x] Room 9 aim: between two plugs a press cuts nothing and says so; over a plug it cuts that plug (tested, round 2).
 
 - [x] Merged 2026-12-23: #115 (faster on the handhelds: JIT levels, kernels, Cairnlight plants; filter tests in CI).
 
