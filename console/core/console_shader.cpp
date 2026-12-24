@@ -786,7 +786,13 @@ void n_shade(int64_t rect, int64_t idx) {
     c.x0 = int(x0); c.y0 = int(y0); c.x1 = int(x1); c.y1 = int(y1);
     c.pw = se.pw; c.ph = se.ph;
     {   // the work of one picture, counted (plan 10.1): all calls together stay under kShaderFrameCostLimit; what goes over is drawn in pixels of 2 x 2, else left out
-        auto work = [](const ShaderEntry& e, int w, int h, int pw, int ph) { return int64_t((w + pw - 1) / pw) * ((h + ph - 1) / ph) * std::max<int64_t>(e.g.cost, 1); };
+        // (a shader with vox_see has the engine's walk drawn for the whole screen before it, however small its rectangle: that walk is counted, or eight
+        //  small rectangles would cost a chip eight whole walks and the sum would not see them)
+        auto work = [](const ShaderEntry& e, int w, int h, int pw, int ph) {
+            const int64_t cells = int64_t((w + pw - 1) / pw) * ((h + ph - 1) / ph);
+            const int64_t walk = e.g.uses_see ? std::max<int64_t>(int64_t(kScreenW) * kScreenH - cells, 0) * 12000 : 0;
+            return cells * std::max<int64_t>(e.g.cost, 1) + walk;
+        };
         // the calls that still show once this one is drawn are the pictures the chip works out (the others are dropped at the end of the tick)
         std::vector<char> live(g_calls.size() + 1, 0);
         {
