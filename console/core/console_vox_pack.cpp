@@ -129,7 +129,8 @@ int64_t tidy(int64_t* units) {
 int64_t pack(uint8_t* dst, int64_t cap, int64_t at, int64_t* units) {
     *units = 1;
     const State& S = mut();
-    if (!S.cells || !P.rec || at < 0) return -1;
+    // a position past 2^32 can never fit a cart buffer, and would make the size sums below wrap
+    if (!S.cells || !P.rec || at < 0 || at > (int64_t(1) << 32)) return -1;
     // chunks not yet packed: a few here, then the cart calls tidy() again
     int done = 0;
     const int nch = P.nchx * P.nchz;
@@ -157,7 +158,7 @@ int64_t pack(uint8_t* dst, int64_t cap, int64_t at, int64_t* units) {
     put_var(head, nrec);
     total += int64_t(head.size());
     *units += total >> 3;
-    if (!dst || at + total > cap) return -(at + total);
+    if (!dst || at > cap || total > cap - at) return -(at + total);
     uint8_t* o = dst + at;
     for (const uint8_t b : head) *o++ = b;
     for (int ci = 0; ci < nch; ++ci)

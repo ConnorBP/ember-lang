@@ -928,6 +928,40 @@ static void sec_lifecycle() {
     check(!vx::state().blk[1].set && !vx::state().texset[0], "vox: textures and block looks are forgotten on a cold start");
 }
 
+// ---- vox_pack with a position outside the buffer: refused, nothing written ----
+static void sec_pack_bounds() {
+    cold_start_defaults();
+    Api a;
+    a.world(16, 16, 16);
+    vx::base();
+    a.set(1, 1, 1, 5);
+    a.set(3, 1, 1, 6);
+    int64_t u = 0;
+    while (vx::tidy(&u) > 0) {}
+    // 64 guard bytes before and after a 128 byte window: any stray write shows
+    std::vector<uint8_t> raw(256, 0xA5);
+    uint8_t* win = raw.data() + 64;
+    auto guards_ok = [&]() {
+        for (int i = 0; i < 64; ++i)
+            if (raw[size_t(i)] != 0xA5 || raw[size_t(192 + i)] != 0xA5) return false;
+        return true;
+    };
+    const int64_t huge[] = {INT64_MAX, INT64_MAX - 3, INT64_MAX - 100, (int64_t(1) << 62), (int64_t(1) << 40), (int64_t(1) << 32) + 1};
+    for (const int64_t at : huge) {
+        const int64_t r = vx::pack(win, 128, at, &u);
+        check(r < 0 && guards_ok(), "vox: vox_pack at " + std::to_string((long long)at) + " is refused and writes nothing");
+    }
+    // a position past the window but inside 2^32 asks for more room and writes nothing
+    const int64_t r2 = vx::pack(win, 128, 4096, &u);
+    check(r2 < -4096 && guards_ok(), "vox: vox_pack past the end of the buffer answers minus the bytes needed and writes nothing");
+    // an honest call still works: at 0 and at a small offset, the same bytes
+    const int64_t e0 = vx::pack(win, 128, 0, &u);
+    check(e0 > 0 && e0 <= 128 && guards_ok(), "vox: an honest vox_pack still returns its end");
+    std::vector<uint8_t> first(win, win + e0);
+    const int64_t e8 = vx::pack(win, 128, 8, &u);
+    check(e8 == e0 + 8 && guards_ok() && std::equal(first.begin(), first.end(), win + 8), "vox: vox_pack at an offset writes the same record there");
+}
+
 // ---- the bench cart: golden frames ----
 struct VoxGold { int tick; uint32_t fb, world; int units; };
 static const int kVoxTicks[] = {17, 40, 90, 140, 200, 300, 380, 430, 520, 640};
@@ -1000,6 +1034,7 @@ static void sec_vox(bool write_golden, const std::string& golden_path) {
     sec_bad_args();
     sec_budget();
     sec_lifecycle();
+    sec_pack_bounds();
     sec_golden(write_golden, golden_path);
     cold_start_defaults();
 }
