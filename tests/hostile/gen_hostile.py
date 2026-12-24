@@ -1048,9 +1048,47 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H2 = mix(H2, %s(TK));" % fname)
 
+
+    def scn_misc(self):
+        """Named constants as divisors, shift counts and indexes, sizeof/offsetof, default parameters, namespaces."""
+        fname = self.name("smsc")
+        ns, st = self.name("NS"), self.name("MS")
+        fields = [("a", "u8"), ("b", self.pick(["i32", "u16", "i16"])), ("c", self.pick(["i64", "u64", "f64"]))]
+        self.decls.append("struct %s { %s }" % (st, " ".join("%s: %s;" % f for f in fields)))
+        t = self.pick(INTS)
+        kv = self.pick([v for v in edge_ints(t) if v != 0 and not (SIGNED[t] and v == -1)] + [3, 5, 7, 10, 42, 641])
+        kv = wrap(t, kv)
+        if kv == 0:
+            kv = 1
+        ck, cn, csz, coff, csh = self.name("CK"), self.name("CN"), self.name("CS"), self.name("CO"), self.name("CH")
+        n = self.pick([1, 2, 5, 8, 13])
+        arr = self.name("A")
+        self.decls.append("const %s: %s = %s;" % (ck, t, kv if kv != -(1 << 63) else "-9223372036854775808"))
+        self.decls.append("const %s: u64 = %d;" % (cn, n))
+        self.decls.append("const %s: u64 = sizeof(%s);" % (csz, st))
+        self.decls.append("const %s: u64 = offsetof(%s, c);" % (coff, st))
+        self.decls.append("const %s: u8 = %d;" % (csh, self.pick([0, 1, 7, 8, 31, 32, 63, 64, 65])))
+        self.decls.append("global %s: i32[%d];" % (arr, n))
+        self.decls.append("namespace %s {\n    const Z: i64 = %d;\n    fn f(a: i64, b: i64 = 4, c: u8 = 3) -> i64 { return a * b + (c as i64) + Z; }\n    fn g(a: %s) -> %s { return a / %s + a %% %s; }\n}" % (
+            ns, self.r.randint(-5, 90), t, t, "(%s)" % int_lit(t, 3) if True else "3", "(%s)" % int_lit(t, 7)))
+        tb = self.table(edge_ints(t) if t != "i64" else I64_EDGES, [])
+        arm = self.r.randint(3, 22) if self.chance(0.5) else 99
+        body = ["let mut r: i64 = t;", "let x: %s = %s;" % (t, self.q(tb, t)),
+                "r = mix(r, (x / %s) as i64);" % ck, "r = mix(r, (x %% %s) as i64);" % ck,
+                "r = mix(r, ((x << %s) >> %s) as i64);" % (csh, csh),
+                "r = mix(r, (%s as i64) ^ (%s as i64));" % (csz, coff),
+                "r = mix(r, %s::f(t) + %s::f(t, 2) + %s::f(t, 3, 4 as u8) + %s::Z);" % (ns, ns, ns, ns),
+                "r = mix(r, %s::g(x) as i64);" % ns,
+                "%s[%s - 1] = (r as i32);" % (arr, cn),
+                "if (t >= %d) { r = mix(r, %s[%s] as i64); }" % (arm, arr, cn),
+                "r = mix(r, %s.len);" % arr,
+                "return r;"]
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H3 = mix(H3, %s(TK));" % fname)
+
     # ------------------------------------------------------------------------------------------------ the program
     SCENARIOS = ["index", "divshift", "float", "spill", "ctrl", "recur", "frame", "args", "trapexpr", "throw", "budget", "rand",
-                 "cond", "alias", "copy", "narrow", "native", "list", "match"]
+                 "cond", "alias", "copy", "narrow", "native", "list", "match", "misc"]
 
     def program(self, only=None):
         names = only or self.r.sample(self.SCENARIOS, self.r.randint(2, 5))
