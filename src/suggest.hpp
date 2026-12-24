@@ -26,13 +26,13 @@ inline size_t suggest_distance(const std::string& a, const std::string& b) {
 }
 
 // The closest candidate to `name`, or "" when nothing is close enough to be a typo
-// (at most 1 edit for names of 1 to 3 letters, 2 up to 8 letters, 3 beyond; a difference
+// (no edit for names of 1 to 3 letters, 1 edit up to 5 letters, 2 up to 8, 3 beyond; a difference
 // in capitals only always counts). Ties go to the shorter, then the earlier candidate.
 inline std::string suggest_nearest(const std::string& name, const std::vector<std::string>& candidates) {
     if (name.empty()) return std::string();
     std::string lname = name;
     for (auto& c : lname) c = char(std::tolower((unsigned char)c));
-    const size_t limit = name.size() <= 3 ? 1 : name.size() <= 8 ? 2 : 3;
+    const size_t limit = name.size() <= 3 ? 0 : name.size() <= 5 ? 1 : name.size() <= 8 ? 2 : 3;
     std::string best;
     size_t best_d = limit + 1;
     for (const auto& c : candidates) {

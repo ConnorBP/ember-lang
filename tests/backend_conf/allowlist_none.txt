@@ -6,6 +6,7 @@ runtime_language_features.ember	frontend
 runtime_many_params_i64.ember	native-skip:gc-heap
 runtime_many_params_mixed.ember	native-skip:gc-heap
 runtime_many_params_struct_throw.ember	refused:CatchCleanup,Throw,TryCatch,struct_arg,struct_return
+runtime_ns_inner_handle_lambda.ember	refused:aggregate_param,aggregate_slot
 runtime_string_encryption.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
 runtime_string_encryption_long.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
 runtime_struct_reassign_loop.ember	refused:struct_arg,struct_return

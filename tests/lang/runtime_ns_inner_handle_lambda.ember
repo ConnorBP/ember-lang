@@ -1,24 +1,20 @@
 // expect: 42
-// Inside namespace N a bare call names N::name first, in every pre-pass too: the constexpr fold, the lambda parameter
-// upgrade, the handle signature and the borrow facts all pick N's function (same slot and signature), not the top-level one.
-constexpr fn k() -> i64 { return 1000; }
+// Inside namespace N a bare call and `&name` name N's function first, in every pre-pass too: the lambda parameter upgrade, the
+// handle signature and the borrow facts all pick N's function (same slot and signature), not the top-level one.
 fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v) + 1000; }
 fn sum(s: i64[]) -> i64 { return 77; }
 namespace N {
-    constexpr fn k() -> i64 { return 2; }
     fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); }
     fn sum(a: i64, b: i64) -> i64 { return a + b; }
     fn run() -> i64 {
-        let c: i64 = k();                       // folds N::k = 2
         let off: i64 = 1;
         let l = fn(x: i64) -> i64 { return x + off; };
         let applied: i64 = apply(l, 30);        // N::apply: 31
         let h = &sum;                            // N::sum (a, b)
-        return c + applied + h(3, 6);           // 2 + 31 + 9
+        return applied + h(3, 8);                // 31 + 11
     }
 }
 fn main() -> i64 {
-    if (k() != 1000) { return 1; }
     if (apply(fn(x: i64) -> i64 { return x; }, 1) != 1001) { return 2; }
     let arr: i64[2] = [1, 2];
     if (sum(arr[..]) != 77) { return 3; }

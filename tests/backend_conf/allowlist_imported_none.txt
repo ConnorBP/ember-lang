@@ -4,6 +4,7 @@ runtime_language_features.ember	frontend
 runtime_many_params_i64.ember	native-skip:gc-heap
 runtime_many_params_mixed.ember	native-skip:gc-heap
 runtime_many_params_struct_throw.ember	refused:CatchCleanup,Throw,TryCatch
+runtime_ns_inner_handle_lambda.ember	refused:lambda
 runtime_string_encryption.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
 runtime_string_encryption_long.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
 runtime_trap_debugloc_pending.ember	refused:native:array_new
