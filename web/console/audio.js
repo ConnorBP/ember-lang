@@ -17,7 +17,8 @@
     const padVoices = [];         // dedicated 3-slot triad pad pool (never steals from MAX_VOICES / SFX)
     let tie = null;               // the held lead voice a SLIDE record continues (plan_MUSIC_SLIDE 6)
     const MAX_VOICES = 8;
-    const MAX_PAD_VOICES = 3;
+    const MAX_PAD_VOICES = 6;     // two triads: the one that sounds and the one in its 180 ms release
+    let padSeq = 0;               // counts pad notes: which note of its triad one is (for the detune)
     const PAD_FLAG = 1 << 11;     // console kAudioPad
     const MIX_LANE_SHIFT = 5;     // console kAudioMixLaneShift (bits 5-7: 1..4 lead/bass/arp/pad, 5 kick, 6 snare/hat)
     const MIX_LANE_MASK = 7 << MIX_LANE_SHIFT;
@@ -270,7 +271,7 @@
       // Optional gentle detune on Quality 1 only across outer triad voices (-6c / 0 / +6c).
       let df0 = f0, df1 = f1;
       if (filterQuality) {
-        const slot = padVoices.length % 3;
+        const slot = padSeq++ % 3;
         const cents = slot === 0 ? -6 : slot === 2 ? 6 : 0;
         if (cents) { const mul = Math.pow(2, cents / 1200); df0 = Math.min(20000, f0 * mul); df1 = Math.min(20000, f1 * mul); }
       }
