@@ -601,11 +601,17 @@ void fill_light_row(int r) {
     const int64_t n = int64_t(S.sx) * S.sy * S.sz, base = S.xl_off, first = int64_t(r) * kVoxRow - base;
     if (!S.xl_on || first < 0) return;
     uint8_t* out = S.cells + base + first;
-    for (int64_t k = 0; k < kVoxRow; ++k) {
-        const int64_t i = first + k;
-        if (i >= n) { out[k] = 0; continue; }
-        const int v = S.cells[i];
-        out[k] = uint8_t((v & 0x80) || v == 0 || !flags_cross(S.blk[v].flags) ? v : (S.xl[i] | 0x80));
+    const int64_t len = std::min<int64_t>(kVoxRow, std::max<int64_t>(0, n - first));
+    if (len > 0) std::memcpy(out, S.cells + first, size_t(len));
+    if (len < kVoxRow) std::memset(out + len, 0, size_t(kVoxRow - len));
+    bool cr[128];
+    bool any = false;
+    for (int v = 0; v < 128; ++v) any |= (cr[v] = v != 0 && flags_cross(S.blk[v].flags));
+    if (!any) return;
+    const uint8_t* src = S.cells + first;
+    for (int64_t k = 0; k < len; ++k) {   // the plants: the light's own byte for the block
+        const uint8_t v = src[k];
+        if (!(v & 0x80) && cr[v]) out[k] = uint8_t(S.xl[first + k] | 0x80);
     }
 }
 namespace {
