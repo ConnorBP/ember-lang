@@ -1,0 +1,55 @@
+# The differential fuzzer (GA-COMP-06)
+
+A generator of random valid Ember programs and a driver that runs each one on every back end and compares what happened.
+The point: a miscompile, a back-end difference or a pass that changes a result shows up as a small program, not as a wrong
+frame in a game a year later. It is also the evidence for compiling community carts on the web
+(`docs/planning/plan_WASM_BACKEND.md`, step J1f).
+
+| File | What |
+|---|---|
+| `gen.py` | The generator. `gen.py --seed S [--size N] [--feature a,b]` prints a program; the same seed gives the same text. Programs are type-correct by construction (every expression is built for a wanted type), use integers of every width, floats, structs (nested, with array fields), fixed arrays, slices, enums, `match` (integer, enum, bool, struct with a guard), lambdas, `for`/`while`/for-each loops, calls, namespaces, constants and globals. `main` folds everything into one `i64`. A program may trap on purpose (divide by zero, bounds, `MIN / -1`). Features: `ints floats structs arrays slices enums match lambdas loops calls ns globals subslice`. Lambdas are in one program of five (the WebAssembly emitter refuses them). |
+| `fuzz.py` | The driver. `run` (many seeds, 3 jobs, prints the seeds, shrinks one program per kind of difference into `--out`), `file` (one program, every back end's line), `shrink`. |
+| `wasm_worker.cjs` | A long-lived node helper of `fuzz.py` (the wasm module is run under node, in the carts' imported-memory form). |
+| `run_fuzz_ci.sh` | The CI tests: `fixed` (1500 seeds), `controls` (a fault in each back end must be seen; an empty run and a missing build must fail; the same seed gives the same program), `shrink`. ctest names `diff_fuzz_fixed`, `diff_fuzz_controls`, `diff_fuzz_shrink`, label `backend_conf`: only the `backend-conf` job runs them. |
+| `../../.github/workflows/fuzz-nightly.yml` | The long run: every night and by hand (Actions, "fuzz-nightly", inputs seed, minutes, features), x64 and the AArch64 JIT under qemu. |
+
+## What is compared
+
+For each program, with the pass settings `none`, `default` (the wasm recipe) and the full recipe:
+
+1. **Back ends at one pass setting**: the ThinIR interpreter, the native JIT, the WebAssembly module and (with `--a64`) the AArch64 JIT
+   under qemu. The whole line must be equal: result bits or trap (reason, **line:column**, operands), the **budget units**, and a
+   hash of the globals.
+2. **Pass settings**: result or trap reason and the globals must not change between `none` and the others (a changed place alone
+   is reported as its own kind, `loc`).
+3. **The tree-walker** (`math_matrix_runner --backend tw`, x86-64 only): result or trap reason equal to the interpreter's.
+
+A program the WebAssembly emitter refuses is compared on the other back ends only and counted ("wasm refused").
+
+## Use
+
+```
+cmake --build build -j3 --target ember_cli backend_conf_runner math_matrix_runner
+python3 tools/fuzz/fuzz.py run --build build --seed 1 --count 5000 --jobs 3 --out /tmp/fz_out      # 3 jobs: the limit on a shared machine
+python3 tools/fuzz/gen.py --seed 1234 > p.ember                                                     # the program of one seed
+python3 tools/fuzz/fuzz.py file --build build p.ember                                               # every back end's line
+python3 tools/fuzz/fuzz.py shrink --build build --out small.ember p.ember
+# the AArch64 JIT, slower (about 1 program a second):
+python3 tools/fuzz/fuzz.py run --build build --a64 "qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib build_a64/backend_conf_runner" --seed 1 --count 200
+ctest -R diff_fuzz            # the three CI tests
+```
+
+Exit 0: no difference. 1: a difference (the shrunk programs are in `--out` as `diff_<seed>_<hash>.ember` with a `.txt` next to them).
+2: the harness failed (too few programs compared, too many rejected by the front end, a missing tool).
+`FUZZ_PERTURB=wasm|jit|tw|passes|a64` makes the driver flip a bit on that back end (the control).
+
+## Reading a difference
+
+`diff_*.ember.txt` names the kind: `backend:interp~wasm:value` (the interpreter and the wasm module gave different results at one
+pass setting), `passes:none~full:reason`, `tw:result`. Run the shrunk program through `fuzz.py file` to see every line. The pass list
+that triggers it is found by bisecting `--passes` on `backend_conf_runner` (`CONF_DUMP_IR=1` prints the IR). A repaired difference
+gets a fixture in `tests/lang` (the backend-conf corpus runs it on every back end), not a seed.
+
+## Findings
+
+`TODO.md` ("J1f") lists what the fuzzer found, what was repaired (each with a fixture in `tests/lang`) and what is open.

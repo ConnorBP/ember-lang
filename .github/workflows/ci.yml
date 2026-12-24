@@ -11,7 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
-#   backend-conf — the wasm backend's conformance suite (ctest -L backend_conf), the only job that runs it
+#   backend-conf — the wasm backend's conformance suite and the differential fuzzer's fixed run (ctest -L backend_conf), the only job that runs them
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
@@ -268,7 +268,7 @@ jobs:
       - name: Configure + build the runners
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
-          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref math_matrix_runner
       - name: ctest -L backend_conf
         env:
           NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
