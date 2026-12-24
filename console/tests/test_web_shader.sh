@@ -10,18 +10,25 @@ if [ -z "$CHROME" ] || ! command -v python3 >/dev/null; then echo "SKIP: no chro
 T="$(mktemp -d "${TMPDIR:-/tmp}/ember_web_shader.XXXXXX")"
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 # the served root holds the repo's web/ and console/ and, when node is there, Cairnlight's bench carts as /gen/ (web_shader_cairn_page)
-mkdir "$T/root"; ln -s "$REPO/web" "$T/root/web"; ln -s "$REPO/console" "$T/root/console"
+mkdir "$T/root"; ln -s "$REPO/console" "$T/root/console"
+if [ -n "${EMBER_WEB_MODULE_DIR:-}" ]; then   # a module built elsewhere (the repo's own is rebuilt when a branch lands): web/ with only the module files from that folder
+    mkdir "$T/root/web" "$T/root/web/console"
+    for f in "$REPO"/web/console/*; do ln -s "$f" "$T/root/web/console/$(basename "$f")"; done
+    for f in ember_console.js ember_console.wasm; do [ -e "$EMBER_WEB_MODULE_DIR/$f" ] && { rm -f "$T/root/web/console/$f"; ln -s "$EMBER_WEB_MODULE_DIR/$f" "$T/root/web/console/$f"; }; done
+else
+    ln -s "$REPO/web" "$T/root/web"
+fi
 CAIRN="${CAIRN_REPO:-$REPO}"   # the tree whose Cairnlight carts are drawn (the joiner: the same)
 if command -v node >/dev/null && [ -f "$CAIRN/tools/make_cairnlight_bench_carts.cjs" ]; then
     mkdir "$T/root/gen"; node "$CAIRN/tools/make_cairnlight_bench_carts.cjs" "$CAIRN" "$T/root/gen" >/dev/null 2>&1 || true
 fi
 python3 -m http.server "$PORT" --bind 127.0.0.1 -d "$T/root" >"$T/http.log" 2>&1 &
 SRV=$!
-cleanup() { kill "$SRV" 2>/dev/null || true; rm -f "$T/http.log" "$T/out.html" "$T/root/web" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true; }
+cleanup() { kill "$SRV" 2>/dev/null || true; rm -f "$T"/root/web/console/* "$T/http.log" "$T/out.html" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true; }
 trap cleanup EXIT
 sleep 1
 mkdir "$T/profile"
-for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     timeout -k 5 150 "$CHROME" --headless=new --no-sandbox --disable-gpu-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --user-data-dir="$T/profile" \
         --virtual-time-budget=60000 --dump-dom "http://127.0.0.1:$PORT/console/tests/$PAGE.html" >"$T/out.html" 2>"$T/err.log" || true
     rm -f "$T/err.log"

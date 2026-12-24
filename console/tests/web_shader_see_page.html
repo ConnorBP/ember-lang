@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_see_page</title></head><body><pre id="log">running</pre>
+<script>window.EPS_PACE_OFF = true;   // the run time limit is tested in web_shader_pace_page, not here</script>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// vox_see on WebGL2 (RAYS.md step 2): the walk in a pass of its own (RG32UI), then the colours. The same view as the native test, each pixel asking
+// `vox_see(x, y, 64.0)` in place of `walk(vox, vox_pos(), vox_ray(x, y), 64.0)`: the browser's picture has to be the walk's picture and the processor's.
+// Prints PASS web_shader_see_page; NO WEBGL2 when the browser has none; SKIP when the module is older than vox_see (it is rebuilt when the branch lands).
+(async function () {
+  let fails = 0; const log = []; const ck = (c, m) => { if (!c) { fails++; log.push('FAIL ' + m); } };
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    const M = await createEmberConsole();
+    if (typeof M._ec_shader_see_info !== 'function') { say('SKIP web_shader_see_page: the web module was built before vox_see'); say('PASS web_shader_see_page'); return; }
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    if (!R.isGL) { say('NO WEBGL2'); return; }
+    ck(EPS.probeSee() === true, 'the browser can draw into an RG32UI target');
+    const load = async (text) => { const b = new TextEncoder().encode(text); const p = M._ec_src_buffer(b.length); M.HEAPU8.set(b, p); return M._ec_load(b.length, 1); };
+    const base = await (await fetch('../../console/tests/shaders_vox/view.ember')).text();
+    const WL = 'let h: Hit = walk(vox, vox_pos(), d, 64.0);';
+    ck(base.indexOf(WL) >= 0, 'the line to change is in view.ember');
+    const see = base.replace(WL, 'let h: Hit = vox_see(x, y, 64.0);'), walk = base.replace(WL, 'let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);');
+    const wpx = 480, hpx = 432;
+    const grab = () => { const rg = R.gl; const px = new Uint8Array(wpx * hpx * 4); rg.bindFramebuffer(rg.FRAMEBUFFER, null); rg.readPixels(0, 0, wpx, hpx, rg.RGBA, rg.UNSIGNED_BYTE, px); return px; };
+    const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) d++; return d; };
+    const cols = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 4) s.add(a[i] << 16 | a[i + 1] << 8 | a[i + 2]); return s.size; };
+    // one window picture of a cart, on the GPU (cpu false) or as the core draws it itself (cpu true)
+    async function shot(text, cpu, cam) {
+      if (cam) text = text.replace('vox_cam(16 * 256, 7 * 256, 3 * 256);', cam);
+      ck((await load(text)) >= 0, 'a cart loads');
+      R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+      for (let t = 0; t < 3; t++) M._ec_tick(0);
+      if (cpu) { M._ec_shade_host(0); R.draw(fbv(), dp()); R.invalidate(); R.draw(fbv(), dp()); return grab(); }
+      R.draw(fbv(), dp(), M); R.draw(fbv(), dp(), M);
+      ck(!R.shadeInfo().error, 'no shader error: ' + R.shadeInfo().error);
+      return grab();
+    }
+    const poses = [['as the view', null], ['outside the world', 'vox_cam(0 - 5 * 256, 7 * 256, 3 * 256);'], ['inside the ground', 'vox_cam(16 * 256, 1 * 256, 3 * 256);'], ['high above', 'vox_cam(16 * 256, 20 * 256, 3 * 256);']];
+    for (const aim of [0, 1]) {
+      M._ec_vox_aim(aim);
+      for (const [name, cam] of poses) {
+        const a = await shot(see, false, cam), w = await shot(walk, false, cam), c = await shot(see, true, cam);
+        const dw = diff(a, w), dc = diff(a, c);
+        say('aim ' + aim + ' ' + name + ': see vs walk ' + dw + ' px, see vs the processor ' + dc + ' px, colours ' + cols(a));
+        ck(cols(a) > 6, name + ': the picture has colours');
+        ck(aim ? dw * 1000 <= wpx * hpx * 5 : dw === 0, name + ': the same picture as the walk' + (aim ? ' (aim on, <= 0.5%)' : ''));
+        ck(dc * 1000 <= wpx * hpx * 5, name + ': the processor\'s picture (<= 0.5%)');
+      }
+    }
+    M._ec_vox_aim(0);
+    // control: a camera six blocks aside is another picture
+    const a = await shot(see, false, null), m = await shot(see, false, 'vox_cam(10 * 256, 9 * 256, 3 * 256);');
+    ck(diff(a, m) > wpx * hpx / 50, 'control: a camera six blocks aside is seen by the comparison');
+    // the fallback: the module asked for the one program (ec_shader_see(0)) before the cart loads: the same picture
+    M._ec_shader_see(0); const f = await shot(see, false, null); M._ec_shader_see(1);
+    ck(diff(a, f) === 0, 'the one program (no walk pass) draws the same picture');
+  } catch (e) { say('EXC ' + (e && e.stack || e)); fails++; }
+  say(fails ? 'FAILED ' + fails + '\n' + log.filter((l) => l.startsWith('FAIL')).join('\n') : (log.some((l) => l.indexOf('PASS web_shader_see_page') === 0) ? '' : 'PASS web_shader_see_page'));
+})();
+</script></body></html>

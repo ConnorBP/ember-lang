@@ -479,8 +479,13 @@ float n_vox_from(float x, float y, float z) { g_vfrom[0] = x; g_vfrom[1] = y; g_
 float n_vox_uv(float u, float v) { g_vuv[0] = u; g_vuv[1] = v; return 0.0f; }
 float n_vox_far(float f) { g_vfar = f; return 0.0f; }
 float n_vox_dirc(int64_t i) { return (i >= 0 && i < 3) ? g_vdir[i] : 0.0f; }
+const float* g_vaim = nullptr;       // the aim table of the call being worked out on the CPU
+float g_vt0 = 0.0f;                  // where the next walk may start
+bool g_aim_on = false;               // the aim costs the processor time; off until a measurement says a scene gains (ec_vox_aim)
+float n_vox_start(float x, float y) { g_vt0 = g_vaim ? vox::aim_start(vcam_now(), g_vaim, x, y) : 0.0f; return g_vt0; }
 int64_t n_vox_walk(float reach) {
-    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit);
+    vox::walk(g_vfrom[0], g_vfrom[1], g_vfrom[2], g_vdir[0], g_vdir[1], g_vdir[2], reach, &g_vhit, std::max(g_vt0, 0.0f));
+    g_vt0 = 0.0f;
     return g_vhit.id;
 }
 // the last walk's hit: 0 x, 1 y, 2 z, 3 side, 4 block id, 5 the block's flags & 255
@@ -536,6 +541,7 @@ struct ShadeCall {
     std::vector<uint8_t> snap_fb, snap_lp;   // the picture at the call, for a shader that reads it
     bool has_vcam = false;                   // the shader reads `vox`: the camera at the call (console_vox_gpu.hpp camera())
     float vcam[vox::kCamValues] = {};
+    float aim[vox::kAimW * vox::kAimH] = {};
 };
 
 const ShaderSet* g_set = nullptr;
@@ -639,6 +645,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     const int save_cx = g_pic_cam_x, save_cy = g_pic_cam_y;
     const int64_t save_frame = g_frame;
     g_vcam = c.has_vcam ? c.vcam : nullptr;
+    g_vaim = c.has_vcam ? c.aim : nullptr;
     g_pic = pic_idx;
     g_pic_cam_x = c.cam_x;
     g_pic_cam_y = c.cam_y;
@@ -678,6 +685,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             e.lvl[k] = lb > 0 ? uint8_t(lb - 1) : uint8_t(c.dl);
         }
     g_vcam = nullptr;
+    g_vaim = nullptr;
     g_pic = save_pic;
     g_pic_cam_x = save_cx;
     g_pic_cam_y = save_cy;
@@ -810,6 +818,7 @@ void n_shade(int64_t rect, int64_t idx) {
     if (se.g.uses_vox) {
         c.has_vcam = true;
         vox::camera(c.vcam);
+        if (g_aim_on) vox::aim(c.vcam, c.aim);
     }
     if (se.needs_pic) {
         c.snap_fb.assign(d.fb, d.fb + kFbBytes);
@@ -930,6 +939,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__vox_far", F, {F}, (void*)&n_vox_far);
     b.add("__vox_dirc", F, {I}, (void*)&n_vox_dirc);
     b.add("__vox_walk", I, {F}, (void*)&n_vox_walk);
+    b.add("__vox_start", F, {F, F}, (void*)&n_vox_start);
     b.add("__vox_h", F, {I}, (void*)&n_vox_h);
     b.add("__vox_hi", I, {I}, (void*)&n_vox_hi);
     b.add("__vox_clear", F, {F}, (void*)&n_vox_clear);
@@ -1001,6 +1011,16 @@ EC_API int ec_shader_info(int k, int which) {
     default: return 0;
     }
 }
+// vox_see of shader k: 0 not used, 1 used with a reach that is no global, else 2 + the number of the uniform that holds it (list A owns ec_shader_info 5 to 8)
+EC_API int ec_shader_see_info(int k) {
+    const ShaderEntry* s = shader_at(k);
+    if (!s || !s->g.uses_see) return 0;
+    for (size_t i = 0; i < s->g.uniforms.size(); ++i) if (s->g.uniforms[i].key == s->g.see_reach) return 2 + int(i);
+    return 1;
+}
+EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
+EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)
+EC_API const char* ec_see_glsl(void) { static const std::string t = see_glsl(); return t.c_str(); }
 EC_API const char* ec_shader_uniform_name(int k, int u) {
     const ShaderEntry* s = shader_at(k);
     return (s && u >= 0 && size_t(u) < s->g.uniforms.size()) ? s->g.uniforms[size_t(u)].glsl_name.c_str() : "";
@@ -1067,5 +1087,6 @@ EC_API const uint32_t* ec_shade_uniforms(int i) { const ShadeCall* c = call_at(i
 EC_API const uint8_t* ec_shade_snap_fb(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_fb.empty() ? c->snap_fb.data() : nullptr; }
 EC_API const uint8_t* ec_away_hu() { return device().away_used ? device().hu : nullptr; }
 EC_API const uint16_t* ec_away_dist() { return device().away_used ? device().dz : nullptr; }
+EC_API const float* ec_shade_aim(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->aim : nullptr; }
 EC_API const float* ec_shade_vcam(int i) { const ShadeCall* c = call_at(i); return c && c->has_vcam ? c->vcam : nullptr; }
 EC_API const uint8_t* ec_shade_snap_lp(int i) { const ShadeCall* c = call_at(i); return c && !c->snap_lp.empty() ? c->snap_lp.data() : nullptr; }

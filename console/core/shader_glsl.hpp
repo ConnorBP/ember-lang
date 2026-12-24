@@ -48,6 +48,8 @@ struct GlslOut {
     bool uses_lit = false;
     bool uses_frame = false;
     bool uses_vox = false;                 // reads the console's block world (`vox`): the host supplies u_vox, u_vlook, u_vdim and u_vcam
+    bool uses_see = false;                 // calls vox_see: the host draws the engine's walk (see_glsl()) into u_hit first
+    std::string see_reach;                 // the f32 global given as its reach ("" : a number or something worked out: the walk then goes as far as the aim)
     bool uses_deep = false;                // returns deep(): a distance for sprites to hide behind
     int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
     int64_t size = 0;                      // the program written out in full, in steps (plan 10.1): both sides of every branch, a helper at each call
@@ -67,6 +69,11 @@ constexpr int64_t kShaderTurnBudget = 32000;           // steps a pixel's loops 
 constexpr int64_t kShaderSizeLimit = 20000;            // steps of the program written out in full: bounds the driver's compile time (plan 10.1)
 constexpr int64_t kShaderTextLimit = 65536;            // bytes of GLSL
 
+// vox_see: true (the default) = the host draws the engine's walk first (see_glsl) and the cart's shader reads where the ray ended; false = the shader walks
+// itself, as `walk(vox, ...)` does (a host whose context cannot draw into RG32UI says so before the cart loads: ec_shader_see(0)). Read when a cart is loaded.
+extern bool g_shader_see_gpu;
+// The walk pass of vox_see: where the ray of each pixel ends, 64 bits a pixel (RG32UI). The same text for every cart.
+std::string see_glsl();
 // True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out);
 

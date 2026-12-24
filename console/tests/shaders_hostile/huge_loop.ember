@@ -1,0 +1,10 @@
+// hostile: a bound just over the limit (100,000 turns)
+@shader
+fn big(x: f32, y: f32) -> i64 {
+    let mut s: f32 = x;
+    for (let mut i: i64 = 0; i < 100000; i += 1) { s = s + 0.5; }
+    return 1 + s as i64 % 15;
+}
+
+@on_tick
+fn tick() { shade(big); }

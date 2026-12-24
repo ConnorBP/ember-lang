@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_pace_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// The run time limit on the web (plan_GPU_SHADERS 10.1): the state machine and the guard in localStorage's shape, then an honest shader (never
+// slowed) and a hostile one of our own (many passes: slowed, no call over a second) on WebGL2. Prints PASS web_shader_pace_page.
+(async function () {
+  let fails = 0; const log = []; const ck = (c, m) => { if (!c) { fails++; log.push('FAIL ' + m); } };
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  try {
+    // 1. the state machine
+    let p = EPS.Pace(); p.start(false, false); let t = 0;
+    for (let i = 0; i < 59; i++) p.picture(3, t += 16.7);
+    ck(p.state() === 0 && !p.takeMadeGood(), '59 good pictures are not enough');
+    p.picture(3, t += 16.7);
+    ck(p.state() === 1 && p.takeMadeGood(), 'the 60th makes it good');
+    for (let i = 0; i < 5; i++) p.picture(50, t += 50);
+    p.picture(10, t += 16);
+    for (let i = 0; i < 5; i++) p.picture(50, t += 50);
+    ck(p.level() === 0, 'slow pictures that do not follow each other move nothing');
+    for (let i = 0; i < 6; i++) p.picture(50, t += 50);
+    ck(p.level() === 3 && p.state() === 2, '6 slow in a row: every other picture (coarser pixels are not built)');
+    let drawn = 0; for (let i = 0; i < 10; i++) if (!p.skipPicture()) drawn++;
+    ck(drawn === 5, 'every other picture is drawn');
+    for (let i = 0; i < 400; i++) p.picture(5, t += 16.7);
+    ck(p.level() === 0, '5 s with room: back to full');
+    p.start(false, false); p.picture(1200, 100); ck(p.state() === 3 && !p.off(), 'one picture over 1 s: bad');
+    p.picture(1500, 2000); ck(p.off(), 'a second one: off');
+    const c = EPS.Pace({ badMs: 1e12, slowMs: 1e12 }); c.start(false, false); c.picture(5000, 1); c.picture(5000, 2);
+    ck(!c.off() && c.level() === 0, 'control: without a limit nothing is done');
+    const store = {}; const st = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+    let g = EPS.Guard(st); g.init(); g.arm('A'); g.recordGood('B'); g.arm('A');
+    g = EPS.Guard(st); g.init();
+    ck(g.stale === 'A' && g.locked('A') && !g.locked('B') && g.knownGood('B') && st.getItem('ember.shader.booting') === null, 'a marker left behind locks that key at the next start');
+    g.tryAgain('A'); ck(!g.locked('A'), 'TRY AGAIN lifts it');
+    say('state machine and guard: done');
+    // 2. in the browser
+    const M = await createEmberConsole();
+    const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432; document.body.appendChild(cv);
+    const R = EP.Render.create(cv, null);
+    if (!R.isGL) { say('NO WEBGL2'); return; }
+    const load = async (path) => { const src = await (await fetch(path)).text(); const b = new TextEncoder().encode(src); const q = M._ec_src_buffer(b.length); M.HEAPU8.set(b, q); return M._ec_load(b.length, 1); };
+    const dp = () => ({ level: M.HEAPU8[M._ec_display() + 1], plane: M.HEAPU8[M._ec_display() + 2] ? M.HEAPU8.subarray(M._ec_light_plane(), M._ec_light_plane() + 23040) : null });
+    const fbv = () => M.HEAPU8.subarray(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+    // Headless Chromium runs in virtual time (no real clock, no fence that ever signals), so the clock and the fences here are ours: each picture "takes" `cost` ms. What is
+    // tested is the wiring: a fence after the picture, read when it is done, the steps taken, the pictures skipped, the CPU version when off.
+    let fake = 1000;
+    EPS.clock = () => fake;
+    EPS.fakeFences = true;
+    async function run(path, frames, cost) {
+      const rc = await load(path); ck(rc >= 0, path + ' loads');
+      let skipped = 0, offFrames = 0, last = null;
+      for (let f = 0; f < frames; f++) {
+        M._ec_tick(0);
+        const drew = R.draw(fbv(), dp(), M);
+        const info = R.shadeInfo();
+        if (f > 2 && (!drew || (info.pace && info.pace.off))) offFrames++;
+        fake += cost;
+        R.frame(fake, true);
+        fake += 17 - Math.min(16, cost);
+        if (info.pace) last = info.pace;
+      }
+      return { last: R.shadeInfo().pace || last, off: offFrames };
+    }
+    // refused at load: endless, huge, deep
+    for (const n of ['endless', 'huge_loop', 'deep_walk']) {
+      const t0 = performance.now(); const rc = await load('../../console/tests/shaders_hostile/' + n + '.ember'); const ms = performance.now() - t0;
+      const diag = rc < 0 ? M.UTF8ToString(M._ec_diag_ptr()) : '';
+      ck(rc < 0 && diag.indexOf('the limit is') >= 0 && ms < 1000, n + ' is refused with the limit named, fast');
+      say('hostile ' + n + ': ' + ms.toFixed(0) + ' ms: ' + diag.split('\n')[0]);
+    }
+    const honest = await run('../../console/tests/shaders/plasma.ember', 70, 3);
+    say('honest plasma (3 ms a picture): ' + JSON.stringify(honest.last));
+    ck(honest.last && honest.last.level === 0 && honest.last.state === 1 && honest.off === 0, 'an honest shader is not slowed and becomes good');
+    const hv = await run('../../console/tests/shaders_hostile/many_passes.ember', 36, 90);
+    say('hostile many_passes (90 ms a picture): ' + JSON.stringify(hv.last) + ' frames on the CPU version ' + hv.off);
+    ck(hv.last && hv.last.level === 3, 'a hostile shader is slowed to every other picture');
+    const bad = await run('../../console/tests/shaders_hostile/heavy_loop.ember', 14, 1500);
+    say('hostile heavy_loop (1.5 s a picture): ' + JSON.stringify(bad.last) + ' frames on the CPU version ' + bad.off);
+    ck(bad.off > 10, 'a picture over a second twice: the cart is drawn by the CPU version');
+    window.EPS_PACE_OFF = true;
+    const nopace = await run('../../console/tests/shaders_hostile/heavy_loop.ember', 6, 1500);
+    ck(nopace.off === 0, 'control: with the pace off the same hostile cart is drawn every picture');
+  } catch (e) { say('EXC ' + (e && e.stack || e)); fails++; }
+  say(fails ? 'FAILED ' + fails + '\n' + log.filter((l) => l.startsWith('FAIL')).join('\n') : 'PASS web_shader_pace_page');
+})();
+</script></body></html>
