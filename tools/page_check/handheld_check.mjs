@@ -47,7 +47,7 @@ const srv = http.createServer((q, r) => {
   r.end(body);
 }).listen(PORT, '127.0.0.1');
 
-const A = await launch(path.join(OUT, '.profile'), DBG, ['--headless=new', '--no-sandbox']);
+const A = await launch(path.join(OUT, '.profile'), DBG, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']);
 const dl = path.join(OUT, 'dl'); fs.mkdirSync(dl, { recursive: true });
 await A.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
 const wait = async (expr, ms = 15000) => { for (let t = 0; t < ms; t += 100) { if (await A.ev('!!(' + expr + ')')) return true; await sleep(100); } return false; };

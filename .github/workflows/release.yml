@@ -263,22 +263,24 @@ jobs:
   # the site build (tools/stage_handheld.sh) takes them from the latest release and the page checks the size, the SHA-256 and the ELF header.
   build-handheld-runtime:
     runs-on: ubuntu-latest
+    container: debian:bookworm      # the toolchain file was written against this cross compiler (see the handheld-export job of ci.yml)
     timeout-minutes: 60
     steps:
+      - name: Install build deps
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user python3 zip unzip
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Install build deps
-        run: |
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++-aarch64-linux-gnu qemu-user zip unzip
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Make the pinned glibc 2.28 sysroot
         run: bash tools/make_oldglibc_sysroot.sh "$RUNNER_TEMP/sysroot"
       - name: Build the handheld program from this tag
         run: |
-          VER="${GITHUB_REF_NAME}"
           bash tools/build_handheld_runtime.sh --sysroot "$RUNNER_TEMP/sysroot" --out dist-handheld --build-dir build_handheld_runtime \
-            --jobs "$(nproc)" --version "$VER"
+            --jobs "$(nproc)" --version "${GITHUB_REF_NAME}"
       - uses: actions/upload-artifact@v4
         with:
           name: release-handheld-runtime
