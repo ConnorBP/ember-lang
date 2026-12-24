@@ -1125,6 +1125,17 @@ Measured on the ANS13 (cooled, menu stopped, the real console, mean of the secon
 
 The cost is the rays that now go on through a hole (solid planes without a texel test cost the same as the cubes did, plants that let every ray through cost nearly all of it): the old cubes stopped each ray at the first plant. The runs differ by about 1 ms from one session to another for the same binary, so only the same run compares. The 0.6 ms budget for a field is kept only for a field seen from a distance.
 
+Second round (ANS13, 2026-12-23, view 40, full light, cooled, menu stopped; frames a second, show_ms in brackets; every row from one run, five builds one after the other): (a) before the plants, (b) the plants (92faa92c), (c) plants with the light of the cell above, then the light at the source (9d5a7870), (d) the joined branch (a12f40d9), (e) the light of the plants in a second plane of the texture, so the light reads one texel and `e_vox_fix` is gone.
+
+| Scene | a | b | c | d | e |
+|---|---|---|---|---|---|
+| day meadow, standing, natural plants | 60.1 (13.9) | 52.3 (16.1) | 50.6 (16.7) | 53.3 (15.5) | 56.0 (14.7) |
+| night, standing, lamp, natural plants | 60.9 (13.7) | 59.4 (14.0) | 52.6 (15.8) | 57.4 (14.3) | 60.4 (13.6) |
+| digging with the pick | 61.0 (13.7) | 60.6 (13.7) | 57.7 (14.4) | 58.1 (13.8) | 58.9 (13.7) |
+| middle of a dense reed field (half the cells, 30 x 30) | 58.1 (14.4) | 47.3 (17.8) | 43.6 (19.4) | 44.0 (18.8) | 50.7 (16.3) |
+
+What each step cost: the plants themselves (b), 1 to 3 ms in the day and in the field; the light of the cell above (c) another 0.6 to 2 ms (a second fetch for every block the light reads, a hit in every face); the light plane (e) takes 1 to 3 ms of that back, because one read gives both the cell and its light. It costs the upload of twice the rows when cells change (draw_ms +0.2 to +0.8; the row is copied and only the plants patched). Tried and not kept: the picture's texel test only within 5 blocks (a field 0.8 ms faster, the picture changes), 14 blocks (slower), a texture of two channels (the same bytes). A world with no plant in the same binary with the old shader text costs exactly what it did (60.2 against 60.4): the host has no fixed cost. The new shader text itself costs about 0.5 ms in the day view even in a world with no plant, and it does not matter which of the additions it is (the cross branch alone, the light changes alone, or the small side tests: 57.5 to 58.2 each, against 60.4 with none): the walk sits at an edge of the chip's register use, so that any addition to `e_vox_try` pays the same; taking two registers out of `e_vox_go` (`dg`, `gn`) did not move it. This is what is left of the loss to 60 in the open day views.
+
 ## 8. What the first version leaves out
 
 - **More than 160x144.** 320x288 made 43 frames a second on the ANS13, and the look is built around 160x144 cells.
