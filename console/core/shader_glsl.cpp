@@ -570,6 +570,7 @@ private:
     std::vector<std::set<std::string>> scopes_;
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
+    std::vector<Loc> call_locs_;   // the lines of the calls that led to the function being written (for messages)
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
@@ -588,7 +589,10 @@ private:
     }
 
     [[noreturn]] void fail(const Loc& l, const std::string& m) {
-        out_.errs.push_back({l.line, l.col, m});
+        // a grid's own read and write functions are text the console wrote (shader_prep): what is wrong in one of them is wrong in the author's line that
+        // uses the grid, so that line is named (the place in the written text means nothing to the author)
+        const Loc at = (cur_ && cur_->name.rfind("ember_grid_", 0) == 0 && !call_locs_.empty()) ? call_locs_.back() : l;
+        out_.errs.push_back({at.line, at.col, m});
         throw Stop{};
     }
     // the running cost is a lower bound of the worst case, so a shader is refused as soon as it passes the limit
@@ -1435,7 +1439,9 @@ private:
             if (!f) fail(c.loc, "`" + c.name + "` is not a function a shader can call");
             // a helper is shader code too: its own checks apply
             if (f->name == "deep") { out_.uses_deep = true; out_.uses_lit = true; }
+            call_locs_.push_back(c.loc);
             const std::string nm = emit_fn(*f);
+            call_locs_.pop_back();
             if (f->name == "vox_see" && c.args.size() == 3) if (auto* rid = dynamic_cast<Ident*>(c.args[2].get())) if (!is_local(rid->name)) out_.see_reach = rid->name;
             std::string s = nm + "(";
             int64_t args_cost = 0;

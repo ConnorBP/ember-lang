@@ -153,7 +153,19 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                 }
                 prep.pix.push_back({pw, ph});
             }
-    if (prep.names.empty()) return false;
+    if (prep.names.empty()) {
+        // `shade(name)` in a cart with no shader at all: say what is missing (the language would only say "unknown function 'shade'")
+        if (!user.count("shade"))
+            for (FuncDecl& f : prog.funcs)
+                shaderkit::visit_block(f.body, [&](Expr& e) {
+                    auto* c = dynamic_cast<CallExpr*>(&e);
+                    if (!c || c->name != "shade" || !c->module_alias.empty() || c->receiver || !errs.empty()) return;
+                    auto* id = c->args.empty() ? nullptr : dynamic_cast<Ident*>(c->args.back().get());
+                    errs.push_back({c->loc.line, c->loc.col, std::string("`shade` needs the name of a function marked `@shader`, and this cart has none") +
+                                                                 (id && user.count(id->name) ? ": write `@shader` in the line above `fn " + id->name + "`" : "")});
+                });
+        return !errs.empty();
+    }
     prep.active = true;
     prep.turns = g_force_turns;
     if (!shader_language_prepass(prog, src, errs)) return true;

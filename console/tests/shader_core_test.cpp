@@ -115,6 +115,28 @@ const Bad kBad[] = {
      "fn s(x: f32, y: f32) -> i64 { return a(1); }\n"
      "@on_tick fn tick() { shade(s); }\n",
      1, "`a` ends up calling itself (`a`, `b`, `a`), which a graphics chip cannot do"},
+    {"writing to a grid names the author's line",
+     "@grid(8, 8) global m: u8[64];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    m[1, 1] = 3;\n"
+     "    return 1;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     4, "a shader cannot write to an array or grid; it only reads them"},
+    {"a fifth grid names the author's line",
+     "@grid(4, 4) global a: u8[16];\n@grid(4, 4) global b: u8[16];\n@grid(4, 4) global c: u8[16];\n@grid(4, 4) global d: u8[16];\n@grid(4, 4) global e: u8[16];\n"
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    let n: u8 = a[0, 0] + b[0, 0] + c[0, 0] + d[0, 0];\n"
+     "    return (n + e[0, 0]) as i64;\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     9, "a shader can read 4 arrays; `e` is one more"},
+    {"shade in a cart without a shader",
+     "fn s(x: f32, y: f32) -> i64 { return 1; }\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     2, "`shade` needs the name of a function marked `@shader`, and this cart has none: write `@shader` in the line above `fn s`"},
     {"too much work",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
