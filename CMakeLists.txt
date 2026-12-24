@@ -1203,8 +1203,12 @@ if(NOT WIN32)
     add_test(NAME stack_limit COMMAND stack_limit_test)
     set_tests_properties(stack_limit PROPERTIES TIMEOUT 60)
     # the control: the same script with the check compiled out must crash (so the test above is not vacuous)
+    set(_emu "")
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " _emu)
+    endif()
     # Only a real crash counts (SIGSEGV 139 or SIGBUS 138): a program that could not be started at all would pass "greater than 127".
-    add_test(NAME stack_limit_control COMMAND sh -c "${EMBER_TEST_EMULATOR} \"$0\" control >/dev/null 2>&1; r=$?; [ $r -eq 139 ] || [ $r -eq 138 ]" $<TARGET_FILE:stack_limit_test>)
+    add_test(NAME stack_limit_control COMMAND sh -c "${_emu} \"$0\" control >/dev/null 2>&1; r=$?; [ $r -eq 139 ] || [ $r -eq 138 ]" $<TARGET_FILE:stack_limit_test>)
     set_tests_properties(stack_limit_control PROPERTIES TIMEOUT 60)
 endif()
 
