@@ -122,7 +122,6 @@ enum : GLenum {
   X(TexParameteri, void, (GLenum, GLenum, GLint))                                                                               \
   X(TexSubImage2D, void, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*))                          \
   X(Uniform1f, void, (GLint, GLfloat))                                                                                          \
-  X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))                                                                         \
   X(Uniform1i, void, (GLint, GLint))                                                                                            \
   X(Uniform2f, void, (GLint, GLfloat, GLfloat))                                                                                 \
   X(Uniform4f, void, (GLint, GLfloat, GLfloat, GLfloat, GLfloat))                                                               \
@@ -138,7 +137,8 @@ enum : GLenum {
   X(FenceSync, GLsync, (GLenum, GLbitfield))                                                                                    \
   X(ClientWaitSync, GLenum, (GLsync, GLbitfield, GLuint64))                                                                     \
   X(DeleteSync, void, (GLsync))                                                                                                 \
-  X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))
+  X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))                                                                       \
+  X(Uniform1fv, void, (GLint, GLsizei, const GLfloat*))
 
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
