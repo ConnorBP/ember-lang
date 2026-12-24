@@ -317,6 +317,17 @@ fn fl_hurt_enemy(i: i64, d: i64) {
     if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
 }
 
+// true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+fn fl_tell(k: i64, t: i64, x: i64) -> bool {
+    if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
+    if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
+    if (k == EK_LAMP) { return x < 150 * FP && x > 10 * FP && t % 120 >= 64 && t % 120 <= 79; }
+    if (k == EK_THIM) { return x < 150 * FP && x > 20 * FP && t % 80 >= 24 && t % 80 <= 39; }
+    if (k == EK_GILT) { return x < 140 * FP && x > 30 * FP && t % 120 >= 44 && t % 120 <= 59; }
+    return false;
+}
+
 fn fl_enemy_update(i: i64) {
     let k: i64 = g_ek[i];
     let t: i64 = g_et[i];

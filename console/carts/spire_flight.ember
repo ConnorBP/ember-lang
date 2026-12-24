@@ -2308,6 +2308,17 @@ fn fl_hurt_enemy(i: i64, d: i64) {
     if (g_ehp[i] <= 0) { fl_kill(i); } else { sfx_tick(); }
 }
 
+// true in the 16 ticks before a foe fires (t is the enemy's own clock g_et, x its position in FP): the drawing blinks a tell then.
+// The windows mirror the fire ticks and the x windows of fl_enemy_update(); a bellfly shows it while it dives in, before its one volley.
+fn fl_tell(k: i64, t: i64, x: i64) -> bool {
+    if (k == EK_SPOUT) { return x < 150 * FP && x > 10 * FP && t % 90 >= 44 && t % 90 <= 59; }
+    if (k == EK_CHAIN) { return x < 150 * FP && x > 10 * FP && t % 110 >= 54 && t % 110 <= 69; }
+    if (k == EK_LAMP) { return x < 150 * FP && x > 10 * FP && t % 120 >= 64 && t % 120 <= 79; }
+    if (k == EK_THIM) { return x < 150 * FP && x > 20 * FP && t % 80 >= 24 && t % 80 <= 39; }
+    if (k == EK_GILT) { return x < 140 * FP && x > 30 * FP && t % 120 >= 44 && t % 120 <= 59; }
+    return false;
+}
+
 fn fl_enemy_update(i: i64) {
     let k: i64 = g_ek[i];
     let t: i64 = g_et[i];
@@ -2496,7 +2507,8 @@ fn fl_bolt(x: i64, y: i64, vx: i64, vy: i64, dmg: i64, kind: i64) {
 fn fl_fire() {
     if (g_pbt > 0) { return; }
     if (g_pcd > 0) { g_pcd -= 1; }
-    if (!in_held(BTN_A) || g_pcd > 0) { return; }
+    // raw read: the arm-on-release latch is for menus; an A held since the gift pick or the stage card must fire
+    if ((g_in_now & (1 << BTN_A)) == 0 || g_pcd > 0) { return; }
     let x: i64 = g_px + 7 * FP;
     if (g_pwep == 0) {
         fl_bolt(x, g_py, BOLT_V, 0, 1, 1);
@@ -3333,6 +3345,24 @@ fn rd_enemy(i: i64) {
     }
     spr(id, x - w / 2, y - h / 2, 0);
     palreset();
+    // the stone turrets get one hot row so they stand out from the town
+    if (k == EK_SPOUT || k == EK_LAMP) {
+        color(FLAME);
+        rect(x - w / 2 + 1, y + h / 2, w - 2, 1);
+    }
+    // the tell: the foe blinks for 16 ticks before it fires. A ring (chain lamp, lantern turret) lights a frame; the rest light a spot at the mouth
+    if (fl_tell(k, g_et[i], g_ex[i])) {
+        let on: bool = ((g_et[i] / 2) & 1) == 0;
+        if (k == EK_CHAIN || k == EK_LAMP) {
+            color(on ? SPARK : AMBER);
+            rectb(x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4);
+        } else {
+            color(on ? SPARK : GLOW);
+            rect(x - w / 2 - 3, y - 1, 3, 3);
+            color(FLAME);
+            rect(x - w / 2 - 2, y, 1, 1);
+        }
+    }
 }
 
 fn rd_enemies() {
