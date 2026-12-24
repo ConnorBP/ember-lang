@@ -2,6 +2,7 @@
 #include "shader_gl.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -93,13 +94,58 @@ bool ShaderGl::compile(unsigned type, const std::string& src, unsigned& out, std
   return true;
 }
 
-bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err) {
+ProgramCache::Key ShaderGl::cache_key(const std::string& fs) const {
+  auto str = [&](unsigned name) { const GLubyte* v = g_.GetString(name); return std::string(v ? (const char*)v : ""); };
+  return ProgramCache::KeyBuilder().add(fs).add(std::string(kVS)).add(str(VERSION)).add(str(RENDERER)).add(str(VENDOR))
+      .add(str(SHADING_LANGUAGE_VERSION)).add(cache_build_).done();
+}
+
+void ShaderGl::set_program_cache(const std::string& dir, const std::string& build_id) {
+  cache_.set_dir(g_.can_save_programs() ? dir : std::string());
+  cache_build_ = build_id;
+  if (cache_.enabled()) {
+    GLint n = 0;
+    g_.GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &n);
+    if (n <= 0) cache_.set_dir(std::string());
+    g_.GetError();
+  }
+}
+
+bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err, bool cacheable) {
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  auto ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  const bool save = cacheable && cache_.enabled();
+  ProgramCache::Key key;
+  if (save) {
+    key = cache_key(fs);
+    uint32_t format = 0;
+    std::vector<uint8_t> bin;
+    if (cache_.load(key, format, bin)) {
+      const unsigned p = g_.CreateProgram();
+      g_.GetError();
+      g_.ProgramBinary(p, format, bin.data(), (GLsizei)bin.size());
+      GLint ok = 0;
+      g_.GetProgramiv(p, LINK_STATUS, &ok);
+      if (ok && g_.GetError() == NO_ERROR_) {
+        id = p;
+        ++cstats_.loaded;
+        cstats_.load_ms += ms();
+        return true;
+      }
+      g_.GetError();
+      g_.DeleteProgram(p);
+      ++cstats_.refused;   // the driver would not take it (an update the key did not see): built again below
+    }
+  }
+  const auto t1 = Clock::now();
   unsigned f = 0;
   if (!compile(FRAGMENT_SHADER, fs, f, err)) return false;
   const unsigned p = g_.CreateProgram();
   g_.AttachShader(p, vs_);
   g_.AttachShader(p, f);
   g_.BindAttribLocation(p, 0, "a_pos");
+  if (save) g_.ProgramParameteri(p, PROGRAM_BINARY_RETRIEVABLE_HINT, 1);
   g_.LinkProgram(p);
   g_.DeleteShader(f);
   GLint ok = 0;
@@ -110,6 +156,20 @@ bool ShaderGl::link(const std::string& fs, unsigned& id, std::string& err) {
     err = std::string("link: ") + log;
     g_.DeleteProgram(p);
     return false;
+  }
+  if (save) {
+    ++cstats_.built;
+    cstats_.build_ms += std::chrono::duration<double, std::milli>(Clock::now() - t1).count();
+    GLint len = 0;
+    g_.GetProgramiv(p, PROGRAM_BINARY_LENGTH, &len);
+    if (len > 0 && g_.GetError() == NO_ERROR_) {
+      std::vector<uint8_t> bin((size_t)len);
+      GLsizei got = 0;
+      GLenum format = 0;
+      g_.GetProgramBinary(p, len, &got, &format, bin.data());
+      if (got > 0 && g_.GetError() == NO_ERROR_ && cache_.store(key, (uint32_t)format, bin.data(), (size_t)got)) ++cstats_.stored;
+    }
+    g_.GetError();
   }
   id = p;
   return true;
@@ -440,7 +500,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   auto it = by_hash_.find(hash);
   if (it != by_hash_.end()) return it->second;
   Prog p;
-  if (!link(glsl, p.id, err)) return -1;
+  if (!link(glsl, p.id, err, true)) return -1;
   auto U = [&](const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
   p.u_view = U("u_view");
   p.u_pal0 = U("u_pal0");

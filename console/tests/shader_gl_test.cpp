@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -753,6 +754,89 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
 
 }  // namespace
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// Saved programs (plan_GPU_SHADERS 10.2, B1): a second start builds nothing, a cut or flipped file is refused, another driver/build key
+// does not find the file, and the picture is the same each way.
+void program_cache_tests(gl::Gles2& table, const std::vector<std::string>& carts) {
+  namespace fs = std::filesystem;
+  char tmpl[] = "/tmp/ember_spcache_XXXXXX";
+  if (!mkdtemp(tmpl)) { ok(false, "saved programs: a scratch folder"); return; }
+  const std::string dir = tmpl;
+  auto files = [&]() { std::vector<std::string> v; for (auto& e : fs::directory_iterator(dir)) v.push_back(e.path().string()); std::sort(v.begin(), v.end()); return v; };
+  struct Run { bool good = false; ShaderGl::CacheStats st; std::vector<uint8_t> idx; };
+  auto run_cart = [&](const std::string& path, const std::string& build, const std::string& cache_dir) {
+    Run r;
+    ShaderGl g;
+    std::string err;
+    if (!g.init(table, err)) return r;
+    if (!cache_dir.empty()) g.set_program_cache(cache_dir, build);
+    std::string src;
+    if (!read_file(path, src)) return r;
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) return r;
+    ec_shade_host(1);
+    for (int t = 0; t < 4; ++t) ec_tick(0);
+    std::vector<int> prog_of;
+    Compared c;
+    r.good = draw_gpu(g, prog_of, c, err, nullptr);
+    r.st = g.cache_stats();
+    r.idx = c.gpu_idx;
+    g.destroy();
+    return r;
+  };
+  std::string cart;
+  for (const std::string& c : carts) if (c.find("ints.ember") != std::string::npos) cart = c;
+  if (cart.empty() && !carts.empty()) cart = carts[0];
+  if (cart.empty()) { ok(false, "saved programs: a cart"); return; }
+  const Run none = run_cart(cart, "b1", "");
+  const Run first = run_cart(cart, "b1", dir);
+  ok(none.good && first.good, "saved programs: the cart draws");
+  if (first.st.built == 0 && first.st.loaded == 0) { std::printf("SHADER_GL program cache: SKIP (the driver has no program binaries)\n"); }
+  else {
+    ok(first.st.built >= 1 && first.st.stored == first.st.built && first.st.loaded == 0, "saved programs: the first start builds and writes");
+    ok(int(files().size()) == first.st.stored, "saved programs: one file for each program");
+    const Run second = run_cart(cart, "b1", dir);
+    std::printf("SHADER_GL program cache: first built %d in %.1f ms, second loaded %d in %.1f ms (built %d)\n", first.st.built, first.st.build_ms, second.st.loaded, second.st.load_ms, second.st.built);
+    ok(second.st.built == 0 && second.st.loaded == first.st.stored, "saved programs: the second start builds nothing");
+    ok(second.idx == none.idx && first.idx == none.idx, "saved programs: the same picture built, written and loaded");
+    // the control: another build (or driver) is another key, so nothing is found
+    const Run other = run_cart(cart, "b2", dir);
+    ok(other.st.loaded == 0 && other.st.built >= 1, "saved programs control: a key without the same build finds nothing");
+    ok(other.idx == none.idx, "saved programs: another key, the same picture");
+    // a cut file, then a flipped byte, then a longer file, then an empty one: each refused, built again, same picture
+    const std::vector<std::string> fl = files();
+    const std::string victim = fl[0];
+    std::vector<uint8_t> orig;
+    { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
+    auto put = [&](const std::vector<uint8_t>& d) { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)d.data(), (std::streamsize)d.size()); };
+    std::vector<std::vector<uint8_t>> bad;
+    bad.push_back(std::vector<uint8_t>(orig.begin(), orig.begin() + (std::ptrdiff_t)orig.size() / 2));
+    { auto f = orig; f[f.size() - 5] ^= 0x10; bad.push_back(f); }
+    { auto f = orig; f.push_back(0); bad.push_back(f); }
+    bad.push_back({});
+    int n = 0;
+    for (const auto& b : bad) {
+      put(b);
+      const Run r = run_cart(cart, "b1", dir);
+      ok(r.good && r.st.built >= 1 && r.idx == none.idx, "saved programs: a bad file (" + std::to_string(n) + ") is built again with the same picture");
+      ++n;
+    }
+    // the cap: a small cap keeps the folder under it, oldest first
+    ProgramCache pc;
+    pc.set_dir(dir);
+    pc.set_cap(orig.size() + 100);
+    for (int i = 0; i < 4; ++i) pc.store(ProgramCache::Key{uint64_t(i + 1), 7}, 1, orig.data(), orig.size() / 2);
+    uint64_t total = 0;
+    for (const std::string& f : files()) total += fs::file_size(f);
+    ok(total <= orig.size() + 100, "saved programs: the folder stays under its cap");
+    ok(!fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{1, 7})) && fs::exists(dir + "/" + ProgramCache::name_of(ProgramCache::Key{4, 7})), "saved programs: the oldest go first");
+  }
+  for (const std::string& f : files()) fs::remove(f);
+  fs::remove(dir);
+}
+
+
 int main(int argc, char** argv) {
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
@@ -915,6 +999,7 @@ int main(int argc, char** argv) {
       }
     }
   }
+  program_cache_tests(table, carts);
   vox_tests(sg, repo, outdir);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();

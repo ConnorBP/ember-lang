@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "gles2_lite.hpp"
+#include "program_cache.hpp"
 
 namespace ember::display {
 
@@ -78,6 +79,12 @@ class ShaderGl {
   // The same hash is never compiled twice. `uniform_names` and `kinds` (0 float, 1 int/bool) are the shader's own uniforms.
   int add_program(uint64_t hash, const std::string& glsl, const std::vector<std::string>& uniform_names, const std::vector<int>& kinds,
                   std::string& err, const std::vector<std::string>& array_names = {});
+  // Saved programs (plan_GPU_SHADERS 10.2): linked programs are kept as files in `dir` and loaded again by the next start. The key is the
+  // text, the driver's name and version and `build_id` (the console's build); a file that does not match, or does not link, is ignored and
+  // the program is built again. Does nothing when the driver has no program binaries. Call before add_program.
+  void set_program_cache(const std::string& dir, const std::string& build_id);
+  struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
+  const CacheStats& cache_stats() const { return cstats_; }
   // Forget every program (a new cart); the textures stay.
   void clear_programs();
 
@@ -128,7 +135,8 @@ class ShaderGl {
     int u_fb = -1, u_lp = -1, u_e[kMaxCalls] = {-1, -1, -1, -1, -1, -1, -1, -1}, u_plane = -1, u_chan = -1, u_p = -1, u_s = -1, u_hu = -1, u_dz = -1, u_away = -1;
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
-  bool link(const std::string& fs, unsigned& id, std::string& err);
+  bool link(const std::string& fs, unsigned& id, std::string& err, bool cacheable = false);
+  ProgramCache::Key cache_key(const std::string& fs) const;
   unsigned make_tex(int w, int h, unsigned fmt, const void* data);
   bool make_target(Target& t);
   void bind(int unit, unsigned tex);
@@ -140,6 +148,9 @@ class ShaderGl {
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;
+  ProgramCache cache_;
+  std::string cache_build_;
+  CacheStats cstats_;
   bool ready_ = false;
   std::string version_;
   unsigned quad_ = 0, vs_ = 0;
