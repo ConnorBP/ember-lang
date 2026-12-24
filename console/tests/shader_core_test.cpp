@@ -65,6 +65,13 @@ struct Bad { const char* name; const char* src; int line; const char* msg; };
 
 // Line numbers count from 1; every source starts with the cart's own text.
 const Bad kBad[] = {
+    {"the game's dice",
+     "@shader\n"
+     "fn s(x: f32, y: f32) -> i64 {\n"
+     "    return rnd(10);\n"
+     "}\n"
+     "@on_tick fn tick() { shade(s); }\n",
+     3, "`rnd` is the game's dice: a shader must give the same picture whenever it is drawn. Use `hash(x as i64, y as i64) % 10`"},
     {"changing a global",
      "global score: i64 = 0;\n"
      "@shader\n"

@@ -1447,6 +1447,8 @@ private:
         if (it == native_map_all().end()) {
             if (is_draw_native(shown))
                 fail(c.loc, "`" + shown + "` draws, and a shader cannot draw. Return the colour of this pixel instead");
+            if (shown == "rnd")
+                fail(c.loc, "`rnd` is the game's dice: a shader must give the same picture whenever it is drawn. Use `hash(x as i64, y as i64) % 10`, which is the same on every chip");
             fail(c.loc, "`" + shown + "` is not available in a shader");
         }
         const NativeMap& nm = it->second;
