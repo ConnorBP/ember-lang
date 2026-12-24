@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import os
 import random
+import re
 import shlex
 import subprocess
 import sys
@@ -47,6 +48,11 @@ def run(runner, binary, cart, ticks, inp, backend, level, work):
         cmd += ["--jit-level", str(level)]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     lines = [l for l in p.stdout.split("\n") if l.startswith(KEEP)]
+    if backend == "jit" and p.returncode != 3:
+        # the level that was asked for must be the level that ran (an ignored level would pass as "equal")
+        want = level if level in ("0", "1", "2") else "custom"
+        if not re.search(r"^backend: jit-[a-z0-9]+ level %s$" % want, p.stderr, re.M):
+            lines = ["LEVEL NOT APPLIED: wanted level %s, stderr: %s" % (want, p.stderr.strip()[-200:])]
     return p.returncode, lines, p.stderr
 
 

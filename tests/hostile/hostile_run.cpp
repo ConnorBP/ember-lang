@@ -151,6 +151,15 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
     r.loaded = rc != -1;
     if (rc == -1) return r;
     if (!interp && ec_stat(16) == 0) { r.nojit = true; r.why = ec_backend_reason(); }
+    // the mode that was asked for must be the mode that ran: an ignored level or a JIT under "i" must not pass as "equal"
+    if (interp && ec_stat(16) != 0) r.transcript += "MODE MISMATCH: the interpreter was asked for and the JIT ran\n";
+    if (!interp && ec_stat(16) != 0) {
+        const int want = (mode == "0" || mode == "1" || mode == "2") ? mode[0] - 0x30 : mode == "none" ? 0 : 3;   // 3 = a list of option words
+        if (ec_stat(19) != want) {
+            std::snprintf(line, sizeof line, "MODE MISMATCH: level %d was asked for and the JIT ran at level %d\n", want, ec_stat(19));
+            r.transcript += line;
+        }
+    }
     auto globals = [&](std::string* o) {
         static const char* names[] = {"H0", "H1", "H2", "H3"};
         for (const char* n : names) {
