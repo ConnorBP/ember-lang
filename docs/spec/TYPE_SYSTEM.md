@@ -1022,7 +1022,8 @@ no-fallthrough arms (unlike `switch`). The type rules:
   refinement; v1 patterns are literals + `_` only.)
 - **Pattern type.** Each non-wildcard pattern must be a **literal constant** —
   an `IntLit` or a `BoolLit` (sema rejects a non-literal pattern with "match
-  pattern must be a literal constant"). The pattern's type must **match the
+  pattern must be a literal constant (a number, `-number`, true or false, an enum
+  variant); a named const or an expression is not allowed here: write its value"). The pattern's type must **match the
   subject**: either the same type, or both integer (an `i32` pattern against
   an `i64` subject is accepted since both are `is_int()`; a `bool` pattern
   against an `i64` subject is a type mismatch). A type mismatch is a compile
@@ -1042,21 +1043,19 @@ no-fallthrough arms (unlike `switch`). The type rules:
   exhaustive: missing false; add the arm or a '_' arm`, and for `switch`: `switch
   on enum 'Color' has no default and does not cover variant(s) Green, Blue; add
   the case(s) or a default`. A variant is covered when an arm without a guard
-  has its value; a guarded arm covers nothing. Integer subjects and untyped
-  enums are not checked. Exhaustiveness-based return analysis is still TODO.
+  has its value; a guarded arm covers nothing. Untyped enums are not checked;
+  integer subjects are checked only when an arm uses `|` or `..=` (see the
+  paragraph on or-patterns and range patterns below).
 - **No fallthrough.** Each arm is a separate branch; there is no `break` and no
   fallthrough-to-next-arm (the body jumps to the match exit). An arm body may
   be a block (`{ ... }`) or a single statement (`expr;` / `return ...;` / etc.).
-- **Return-path coverage.** `match` does **not** contribute to the
-  return-path-coverage check (§8) — a `match` with all-returning arms does NOT
-  satisfy "every path returns" for the enclosing function, because the match
-  may fall through (no exhaustiveness guarantee). A function ending in a
-  `match` still needs a trailing `return` or an `else`-balanced `if` to satisfy
-  §8. (A future refinement could track exhaustiveness and let an all-returning
-  + wildcard match satisfy §8; v1 does not.) Since GA-LANG-07 the exceptions are the
-  ones named below and in §8: an all-returning match with an unguarded `_`, one that
-  covers every variant of a typed enum or both `bool` values, and one whose `|` /
-  `..=` items cover the whole integer type.
+- **Return-path coverage.** A `match` whose arms all return ends the function
+  for the return-path check (§8) only when it cannot fall through: it has an
+  unguarded `_` arm, or its unguarded arms cover every variant of a typed enum,
+  both `bool` values, or (with `|` / `..=` items) every value of the integer
+  type. Any other `match` may fall through, so the function still needs a
+  trailing `return`. If an enum value outside its variants reaches such a
+  match at run time, the function traps with `missing return in function 'f'`.
 
 **Or-patterns and range patterns (GA-LANG-07 stage 2).** An arm (or a `switch`
 case) may list several items separated by `|`; an item is a literal, a typed-enum
