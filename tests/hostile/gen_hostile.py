@@ -67,12 +67,15 @@ def edge_ints(t):
     b = BITS[t]
     s = {0, 1, 2, 3, 7, 8, 9, 10, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 127, 128, 255, 256,
          tmax(t), tmax(t) - 1, tmax(t) // 2, tmax(t) // 2 + 1, tmin(t), tmin(t) + 1, 1 << (b - 1) if SIGNED[t] else 0}
+    # immediate-range boundaries of the instruction encodings: 12 bit (4095/4096), shifted 12 bit, 16 bit, the ldur/stur +-256
+    s |= {255, 256, 257, 511, 512, 1023, 1024, 4095, 4096, 4097, 8191, 8192, 32767, 32768, 65535, 65536, 65537, 0xFFF000, 0xFFF001,
+          0xFFFFFF, 0x1000000, 0xFFFF0000, 0x10000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x100000000}
     if SIGNED[t]:
-        s |= {-1, -2, -3, -7, -8, -10, -128, -129}
+        s |= {-1, -2, -3, -7, -8, -10, -128, -129, -255, -256, -257, -4095, -4096, -4097, -65535, -65536, -65537}
     for k in (7, 8, 15, 16, 31, 32, 63):
         if k < b:
             s |= {(1 << k) - 1, (1 << k), (1 << k) + 1}
-    return sorted(wrap(t, v) for v in s)
+    return sorted(set(wrap(t, v) for v in s))
 
 
 I64_EDGES = [0, 1, -1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 32767, 32768, 65535, 65536,
