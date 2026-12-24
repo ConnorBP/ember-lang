@@ -180,32 +180,34 @@ fn kd_magic() {
     }
 }
 
+// a judgement label sits on its lane's socket, under the hit line, where it cannot cover a key that is still to arrive (the socket's flash
+// stays: the label is then dark on the GLOW)
 fn kd_pops() {
     let pk: i64[] = g_k_pop_k[..];
     let pt: i64[] = g_k_pop_t[..];
+    let fl: i64[] = g_k_flash[..];
     for (let mut l: i64 = 0; l < 4; l += 1) {
         if (pt[l] <= 0) { continue; }
         let k: i64 = pk[l];
-        let y: i64 = HIT_Y - 22 - (22 - pt[l]) / 4;
-        let x: i64 = kd_lane_x(l) + 11;
-        if (k == 1) { kd_pop_text("BRIGHT", x, y, GLOW); }
-        else if (k == 2) { kd_pop_text("GOOD", x, y, AMBER); }
-        else if (k == 3) { kd_pop_text("MISS", x, y, FOG); }
-        else if (k == 4) { kd_pop_text("CRACK", x, y, FROST); }
-        else if (k == 5) { kd_pop_text("EARLY", x, y, FOG); }
-        else if (k == 6) { kd_pop_text("OOPS", x, y, STEEL); }
-        else if (k == 7) { kd_pop_text("HELD", x, y, GLOW); }
-        else if (k == 8) { kd_pop_text("DROP", x, y, FLAME); }
-        else { kd_pop_text("LATE", x, y, FOG); }
+        let x: i64 = kd_lane_x(l);
+        let lit: bool = fl[l] > 0;
+        color(lit ? GLOW : VOID);
+        rect(x + 1, 127, LANE_W - 2, 10);
+        if (k == 1) { kd_pop_text("BRIGHT", x + 11, lit ? VOID : GLOW); }
+        else if (k == 2) { kd_pop_text("GOOD", x + 11, lit ? VOID : AMBER); }
+        else if (k == 3) { kd_pop_text("MISS", x + 11, FOG); }
+        else if (k == 4) { kd_pop_text("CRACK", x + 11, FLAME); }
+        else if (k == 5) { kd_pop_text("EARLY", x + 11, FOG); }
+        else if (k == 6) { kd_pop_text("OOPS", x + 11, STEEL); }
+        else if (k == 7) { kd_pop_text("HELD", x + 11, lit ? VOID : GLOW); }
+        else if (k == 8) { kd_pop_text("DROP", x + 11, FLAME); }
+        else { kd_pop_text("LATE", x + 11, FOG); }
     }
 }
 
-fn kd_pop_text(s: u8[], cx: i64, y: i64, col: i64) {
-    let w: i64 = textw(s);
-    color(VOID);
-    rect(cx - w / 2 - 1, y - 1, w + 2, 7);
+fn kd_pop_text(s: u8[], cx: i64, col: i64) {
     color(col);
-    cursor(cx - w / 2, y);
+    cursor(cx - textw(s) / 2, 129);
     text(s);
 }
 

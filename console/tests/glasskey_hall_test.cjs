@@ -481,6 +481,25 @@ function leadModel(m) {
     const ts = srcOf('title.ember');
     check(/PRESS ITS BUTTON WHEN AN INK KEY/.test(ts) && !/PRESS A BUTTON WHEN/.test(ts), 'G4: the intro names the lane button, not the A button (source)');
   }
+  // 5: the judgement label sits on the lane's socket (under the line) for POP_LIFE ticks, not as a box over the lanes
+  {
+    const m = models[3], g = freshAt(3), sched = schedule(m, 0, { rng: lcg(1), miss: 0 });
+    const k0 = m.tl.keys.find((k) => k.kind === 'ink' && !k.tail);
+    const kt = k0.s * m.tps, lx = 33 + k0.lane * 24;
+    playTo(g, sched, kt);
+    check(g.st.bright === 1 || g.st.bright + g.st.good >= 1, 'G5: the first key was hit at its tick');
+    const during = FB();
+    check(countIn(during, lx + 1, 127, 20, 10, C.GLOW) > 100 && countIn(during, lx + 1, 127, 20, 10, C.VOID) > 10, 'G5: the label (dark) sits on the flashing socket of the struck lane');
+    const popLife = +srcOf('constants.ember').match(/const POP_LIFE: i64 = (\d+)/)[1];
+    check(popLife <= 12, 'G5: a label lives at most 12 ticks (' + popLife + ')');
+    playTo(g, sched, kt + popLife + 1);
+    const after = FB();
+    check(countIn(after, lx + 1, 127, 20, 10, C.GLOW) === 0 && countIn(after, lx + 1, 127, 20, 10, C.FROST) > 0, 'G5: the socket shows its glyph again when the label is gone');
+    // nothing is drawn over the lanes above the line by a judgement: the pop code only draws at the sockets
+    const pd = srcOf('play_draw.ember');
+    const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the hall: a moonlit arch'));
+    check(!/HIT_Y - /.test(popFn) && /rect\(x \+ 1, 127/.test(popFn), 'G5: kd_pops draws only on the socket row (source)');
+  }
 
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');

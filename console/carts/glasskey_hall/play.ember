@@ -182,7 +182,7 @@ fn kp_pop(lane: i64, kind: i64) {
     let pk: i64[] = g_k_pop_k[..];
     let pt: i64[] = g_k_pop_t[..];
     pk[lane] = kind;
-    pt[lane] = 22;
+    pt[lane] = POP_LIFE;
 }
 
 // the shared bookkeeping of a key that was hit
