@@ -65,6 +65,7 @@ const MODE_PLAY: i64 = 2;
 const MODE_WIN: i64 = 3;
 const MODE_SANDBOX: i64 = 4;
 const MODE_ALL_DONE: i64 = 5;
+const MODE_HOW: i64 = 6;
 
 // ---- goal types ----
 const GOAL_NONE: i64 = 0;

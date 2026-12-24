@@ -59,7 +59,7 @@ fn pl_drive() {
         }
         if (op == 25) { sim_goals_update(W_g, W_a, W_s, W_rg, W_bd); }
     }
-    if (op == 30) { g_unlocked = NUM_LEVELS; start_puzzle(arg); }
+    if (op == 30) { g_unlocked = NUM_LEVELS; start_room(arg); }
     if (op == 31) { pl_inner(); }
     if (op == 49) { render_world(true, true); }
     if (op == 48) { rebuild_terrain_spans(); tracen(sr_n); }

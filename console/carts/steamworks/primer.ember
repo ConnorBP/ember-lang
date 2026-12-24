@@ -1,0 +1,180 @@
+// ============================================================================
+// primer.ember - the practice pieces (HOW IT WORKS): short rooms on the real simulation, one thing to do, one line, the buttons.
+// A piece comes right before the first room that needs its rule, once; it cannot be lost (it starts again by itself when it stands
+// still without a win), it can be skipped (START, then SKIP THIS PIECE or SKIP ALL), and HOW IT WORKS on the title plays any again.
+// The pieces themselves are generated (primer_gen.ember); their save bits live in slot 47 (bit k = piece k seen, bit 30 = all skipped).
+// ============================================================================
+
+const PZ_ALL: i64 = 1073741824;
+global g_pz: i64 = -1;             // the piece being played, -1 = a chamber
+global g_pz_room: i64 = 0;         // the chamber that follows the piece (0-based)
+global g_pz_menu: i64 = 0;         // 1 = started from HOW IT WORKS (comes back there)
+global g_pz_seen: i64 = 0;
+global g_pz_sel: i64 = 0;          // cursor of the HOW IT WORKS list
+global g_pz_act_t: i64 = 0;        // ticks since the last action of the player
+
+fn pz_load_progress() {
+    let v: i64 = load(47);
+    g_pz_seen = v < 0 ? 0 : v;
+}
+
+fn pz_save() {
+    save(47, g_pz_seen);
+}
+
+fn pz_is_seen(k: i64) -> bool {
+    return (g_pz_seen & PZ_ALL) != 0 || (g_pz_seen & (1 << k)) != 0;
+}
+
+// the first piece to show before chamber lv (0-based): one that has not been seen, and only for a chamber not yet solved
+fn pz_pending(lv: i64) -> i64 {
+    let st: i64[] = g_stars[..];
+    if (lv < 0 || lv >= NUM_LEVELS || st[lv] > 0) { return -1; }
+    for (let mut k: i64 = 0; k < NUM_PRIMER; k += 1) {
+        if (pz_before(k) == lv + 1 && !pz_is_seen(k)) { return k; }
+    }
+    return -1;
+}
+
+fn pz_load(k: i64) {
+    g_pz = k;
+    pz_build(k);
+    g_lv = iclamp(g_pz_room, 0, NUM_LEVELS - 1);
+    g_toast_kind = 0;
+    g_toast_t = 0;
+    g_pz_act_t = 0;
+}
+
+fn start_piece(k: i64, room: i64, menu: i64) {
+    lb_ui_run_begin();
+    g_pz_room = room;
+    g_pz_menu = menu;
+    pz_load(k);
+    g_mode = MODE_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    disarm_inputs();
+    sync_music();
+    sfx_confirm();
+    render_world(true, true);
+}
+
+// the piece is over (done or skipped): back to the menu it came from, or on to the next piece or the chamber
+fn pz_leave() {
+    let room: i64 = g_pz_room;
+    let menu: i64 = g_pz_menu;
+    g_pz = -1;
+    g_paused = false;
+    if (menu != 0) {
+        g_mode = MODE_HOW;
+        g_mode_t = 0;
+        sync_music();
+        return;
+    }
+    start_puzzle(room);
+}
+
+fn pz_done() {
+    g_pz_seen = g_pz_seen | (1 << g_pz);
+    pz_save();
+    sfx_win();
+    pz_leave();
+}
+
+fn pz_skip_one() {
+    g_pz_seen = g_pz_seen | (1 << g_pz);
+    pz_save();
+    pz_leave();
+}
+
+fn pz_skip_all() {
+    g_pz_seen = g_pz_seen | PZ_ALL;
+    pz_save();
+    pz_leave();
+}
+
+// a piece that stands still without a win starts again by itself
+fn pz_watch() {
+    if (g_pz < 0 || g_mode != MODE_PLAY || g_win_delay != 0 || g_won) { return; }
+    if (g_acted) { g_pz_act_t = 0; return; }
+    g_pz_act_t += 1;
+    if (g_moves > 0 && g_pz_act_t >= 120 && (g_idle_t >= 180 || g_pz_act_t >= 1500)) {
+        pz_load(g_pz);
+        sfx_reset();
+        g_toast_kind = 10;
+        g_toast_t = 60;
+        render_world(true, true);
+    }
+}
+
+// ---- buttons as pictures ----
+fn draw_btn_pic(x: i64, y: i64, kind: i64) {
+    let pulse: bool = ((g_tick / 14) & 1) == 0;
+    if (kind == 1) {
+        color(pulse ? MIST : FOG);
+        rect(x + 3, y, 5, 11);
+        rect(x, y + 3, 11, 5);
+        color(STEEL);
+        rect(x + 4, y + 4, 3, 3);
+    } else {
+        color(kind == 2 ? (pulse ? GLOW : AMBER) : (pulse ? SPARK : TIDE));
+        circ(x + 5, y + 5, 5);
+        color(VOID);
+        cursor(x + 3, y + 3);
+        if (kind == 2) { text("A"); } else { text("B"); }
+    }
+}
+
+// the head line of a piece: the buttons, the one line, and the way out
+fn draw_pz_head() {
+    let b: i64 = pz_btns(g_pz);
+    let mut x: i64 = 3;
+    if ((b & 1) != 0) { draw_btn_pic(x, 3, 1); x += 14; }
+    if ((b & 2) != 0) { draw_btn_pic(x, 3, 2); x += 14; }
+    if ((b & 4) != 0) { draw_btn_pic(x, 3, 4); x += 14; }
+    color(GLOW);
+    cursor(x + 3, 2);
+    pz_line(g_pz);
+    color(FOG);
+    cursor(x + 3, 9);
+    text("START: SKIP  ");
+    num(g_pz + 1);
+    text("/");
+    num(NUM_PRIMER);
+}
+
+// ---- HOW IT WORKS: the list of pieces ----
+fn tick_how() {
+    if (btnp(UP)) { g_pz_sel = (g_pz_sel + NUM_PRIMER - 1) % NUM_PRIMER; sfx_cursor(); }
+    else if (btnp(DOWN)) { g_pz_sel = (g_pz_sel + 1) % NUM_PRIMER; sfx_cursor(); }
+    else if (btnp(BTN_B)) { enter_title(); sfx_cursor(); return; }
+    else if (btnp(BTN_A) || btnp(START)) { start_piece(g_pz_sel, -1, 1); return; }
+
+    maintain_title_diorama();
+    sim_tick();
+    render_world(false, false);
+
+    draw_panel(10, 6, 140, 132, STEEL, AMBER);
+    center_text("HOW IT WORKS", 12, GLOW, VOID);
+    for (let mut k: i64 = 0; k < NUM_PRIMER; k += 1) {
+        let ry: i64 = 26 + k * 9;
+        let sel: bool = g_pz_sel == k;
+        if (sel) {
+            color(DUSK);
+            rect(16, ry - 2, 128, 9);
+            color(AMBER);
+            cursor(19, ry);
+            text(">");
+        }
+        color(sel ? SPARK : FROST);
+        cursor(28, ry);
+        num(k + 1);
+        cursor(44, ry);
+        pz_name(k);
+        if (pz_is_seen(k)) {
+            color(AMBER);
+            rect(132, ry + 1, 4, 4);
+        }
+    }
+    center_text("A:TRY IT   B:BACK", 126, SPARK, -1);
+}
