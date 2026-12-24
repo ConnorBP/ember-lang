@@ -83,7 +83,7 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   check(st.mode === MODE.select, 'a locked chamber does not start');
   s.press(BTN.L); s.press(BTN.L); st = s.press(BTN.A);
   check(st.mode === MODE.play && st.lv === 0, 'chamber 1 starts from the menu, entry tick ' + s.units[s.units.length - 2] + ' units');
-  check(s.units[s.units.length - 2] < 2000000, 'the entry tick is under the 2,000,000 budget');
+  check(s.units[s.units.length - 2] < 900000, 'the entry tick is under 900,000 units (measured 765,000 after the cheaper array indexing; the console budget is 2,000,000)');
   // hint menu: START, DOWN, A shows the first hint, again the second
   s.ticks(20, 0); s.press(BTN.START); s.press(BTN.D); st = s.press(BTN.A);
   check(st.hintN === 1 && st.paused === 0, 'HINT shows the first line and returns to the chamber');
