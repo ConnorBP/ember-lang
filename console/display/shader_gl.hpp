@@ -5,6 +5,7 @@
 // caller keeps the core's CPU version. The result of render() is two textures with the colour index and the light of every
 // pixel (RGBA8, the value in the red channel), exactly what DisplayGl reads for the cart's own picture (DisplayGl::set_override).
 #pragma once
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -61,6 +62,10 @@ class ShaderGl {
     int dims[4] = {0, 0, 0, 0};       // sx, sy, sz, highest block
   };
   void vox_frame(const VoxFrame& f);
+  // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
+  long long see_draws() const { return see_draws_; }
+  long long see_skips() const { return see_skips_; }
+  void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
   long long vox_calls() const { return vox_calls_; }    // TexSubImage2D calls made for the world so far (the ops of the plans)
   long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
   // The bytes of a world copy as the GPU holds them (a synchronous read, for tests): rows x 2048, empty when there is no such copy.
@@ -169,7 +174,15 @@ class ShaderGl {
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
   int hit_at_ = 0, see_prog_ = -1;
   bool see_ok_ = false;
-  bool see_pass(const CallDesc& c, std::string& err);
+  // The walk pass is drawn again only when its input changed (J14): the same camera, aim, reach, rectangle origin, program and world as the pass drawn last
+  // (one see call in the picture; with more the passes share the ring and are always drawn). `see_gen_` counts everything that changes what the walk reads.
+  struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
+    bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
+  SeeKey see_key_;
+  bool see_key_valid_ = false, see_skip_on_ = true;
+  unsigned long long see_gen_ = 1;
+  long long see_draws_ = 0, see_skips_ = 0;
+  bool see_pass(const CallDesc& c, bool single, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

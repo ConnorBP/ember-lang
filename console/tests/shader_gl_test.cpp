@@ -986,6 +986,64 @@ void see_tests(ShaderGl& sg, const std::string& repo) {
 }
 
 
+// The walk pass is drawn again only when something it reads changed (J14), and costs few driver calls when it is drawn.
+static long long g_n_u1f = 0, g_n_u1fv = 0;
+static void (EMBER_GLAPI* g_real_u1f)(gl::GLint, gl::GLfloat) = nullptr;
+static void (EMBER_GLAPI* g_real_u1fv)(gl::GLint, gl::GLsizei, const gl::GLfloat*) = nullptr;
+static void EMBER_GLAPI count_u1f(gl::GLint l, gl::GLfloat v) { ++g_n_u1f; g_real_u1f(l, v); }
+static void EMBER_GLAPI count_u1fv(gl::GLint l, gl::GLsizei n, const gl::GLfloat* v) { ++g_n_u1fv; g_real_u1fv(l, n, v); }
+void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
+  std::string src, err;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see skip: read view.ember"); return; }
+  bool f1 = false, f2 = false, f3 = false;
+  std::string t = repl(src, "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", &f1);
+  t = repl(t, "global g_cpu: i64 = 0;", "global g_cpu: i64 = 0;\nglobal g_n: i64 = 0;", &f2);
+  t = repl(t, "    vox_cam(16 * 256, 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n",
+           "    g_n += 1;\n    if (g_n == 5) { vox_box(15 | (4 << 8) | (9 << 16), 17 | (8 << 8) | (10 << 16), 3, 0 - 1); }\n"
+           "    vox_cam(16 * 256 + (g_n >= 8 ? 768 : 0), 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n", &f3);
+  ok(f1 && f2 && f3, "vox_see skip: the test cart was made from view.ember");
+  if (!(f1 && f2 && f3)) return;
+  // one run with the skip, one without it: the same pictures, tick by tick; the world changes at tick 5 and the camera at tick 8
+  struct Run { std::vector<std::vector<uint8_t>> pics; long long draws = 0, skips = 0, u1f = 0, u1fv = 0; bool ok_ = true; };
+  auto run = [&](bool skip_on) {
+    Run r;
+    ShaderGl& sg = sgm;
+    sg.clear_programs();
+    sg.set_see_skip(skip_on);
+    const long long d0 = sg.see_draws(), s0 = sg.see_skips();
+    ec_shade_host(1);
+    if (!load_src(t, 0)) { r.ok_ = false; return r; }
+    std::vector<int> prog_of;
+    g_n_u1f = g_n_u1fv = 0;
+    for (int tick = 0; tick < 12; ++tick) {
+      ec_tick(0);
+      Compared c;
+      if (!draw_gpu(sg, prog_of, c, err, nullptr)) { r.ok_ = false; break; }
+      r.pics.push_back(c.gpu_idx);
+      if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run (%s): tick %d draws %lld skips %lld shades %d sky %d c1 %d c2 %d cam %d\n", skip_on ? "on" : "off", tick, sg.see_draws(), sg.see_skips(), c.shades, count_of(c.gpu_idx, 0), count_of(c.gpu_idx, 1), count_of(c.gpu_idx, 2), ec_shade_info(0, 5));
+    }
+    r.draws = sg.see_draws() - d0; r.skips = sg.see_skips() - s0; r.u1f = g_n_u1f; r.u1fv = g_n_u1fv;
+    ec_shade_host(0);
+    sg.set_see_skip(true);
+    return r;
+  };
+  const Run on = run(true), off = run(false);
+  ok(on.ok_ && off.ok_ && on.pics.size() == 12 && off.pics.size() == 12, "vox_see skip: both runs drew 12 pictures (" + err + ")");
+  if (!(on.ok_ && off.ok_)) return;
+  bool same = true;
+  for (size_t i = 0; i < 12; ++i) same = same && compare_pics(on.pics[i], off.pics[i]).total == 0;
+  std::printf("VOX_SEE_SKIP with the skip: %lld passes drawn, %lld left out; without: %lld drawn, %lld left out; Uniform1f %lld, Uniform1fv %lld per run\n",
+              on.draws, on.skips, off.draws, off.skips, on.u1f, on.u1fv);
+  ok(same, "vox_see skip: every picture is the same with the pass left out and drawn again");
+  bool moved = false;
+  for (size_t i = 1; i < 12; ++i) { const int d = compare_pics(on.pics[i - 1], on.pics[i]).total; moved = moved || d > 0; if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run: tick %zu differs from the one before in %d px (size %zu)\n", i, d, on.pics[i].size()); }
+  ok(moved, "vox_see skip control: the world's change and the camera's change are seen in the pictures");
+  ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
+  ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
+  ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
+}
+
+
 // Cairnlight itself (the real shader, the real world after a few ticks): vox_see against the walk, chip and processor
 void cairnlight_see_test(ShaderGl& sg) {
   std::string src;
@@ -1082,6 +1140,8 @@ int main(int argc, char** argv) {
   gl::Gles2 table;
   std::string missing;
   if (!table.load(&egl_loader, &egl, missing)) { std::printf("shader_gl_test: FAIL: missing GL entry points: %s\n", missing.c_str()); return 1; }
+  g_real_u1f = table.Uniform1f; g_real_u1fv = table.Uniform1fv;
+  table.Uniform1f = count_u1f; table.Uniform1fv = count_u1fv;   // (the table counts the calls the walk pass makes; see_skip_tests)
   ShaderGl sg;
   std::string err;
   if (!sg.init(table, err)) {
@@ -1214,6 +1274,7 @@ int main(int argc, char** argv) {
   hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
   see_tests(sg, repo);
+  see_skip_tests(sg, repo);
   cairnlight_see_test(sg);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
