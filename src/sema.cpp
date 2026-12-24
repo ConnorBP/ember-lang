@@ -1042,6 +1042,7 @@ struct Checker {
     // out and that has a default, so the normal field checks (type adaptation) and every back end see
     // an ordinary full struct literal.
     std::unordered_map<std::string, const StructDecl*> struct_decl_map_;
+    std::unordered_set<std::string> bad_defaults_;   // "Struct.field": the default was already reported at its declaration
     void fill_struct_defaults(const std::string& struct_name, std::vector<std::pair<std::string, ExprPtr>>& fields, Loc at) {
         if (!prog) return;
         if (struct_decl_map_.empty()) for (auto& sd : prog->structs) struct_decl_map_[sd.name] = &sd;
@@ -1052,7 +1053,15 @@ struct Checker {
             bool given = false;
             for (auto& kv : fields) if (kv.first == fd.name) { given = true; break; }
             if (given) continue;
-            const DefaultValue& dv = fd.default_val;
+            DefaultValue dv = fd.default_val;
+            if (bad_defaults_.count(struct_name + "." + fd.name)) {   // a stand-in of the field's own kind: no second message here
+                const Type* ft = fd.ty.get();
+                dv = DefaultValue{};
+                if (ft && ft->is_bool()) { dv.kind = DefaultValue::Kind::Bool; dv.b = false; }
+                else if (ft && ft->is_float()) { dv.kind = DefaultValue::Kind::Float; dv.f = 0; dv.f_is_f32 = ft->prim == Prim::F32; }
+                else if (ft && ft->is_slice) { dv.kind = DefaultValue::Kind::String; }
+                else { dv.kind = DefaultValue::Kind::Int; dv.i = 0; }
+            }
             ExprPtr lit;
             switch (dv.kind) {
             case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; lit = std::move(l); break; }
@@ -2137,10 +2146,17 @@ struct Checker {
                                         (k == DefaultValue::Kind::Float && t->is_float()) ||
                                         (k == DefaultValue::Kind::Bool && t->is_bool()) ||
                                         (k == DefaultValue::Kind::String && t->is_slice);
-                        if (!ok)
+                        const uint32_t dl = fd.loc.line ? fd.loc.line : sd.loc.line, dc = fd.loc.line ? fd.loc.col : sd.loc.col;
+                        if (!ok) {
                             sema_err("default for field '" + fd.name + "' of '" + sd.name + "' does not match its type (" +
-                                     t->to_string() + "): a field default is a literal of that type, like `x: i64 = 3;`",
-                                     fd.loc.line ? fd.loc.line : sd.loc.line, fd.loc.line ? fd.loc.col : sd.loc.col);
+                                     t->to_string() + "): a field default is a literal of that type, like `x: i64 = 3;`", dl, dc);
+                            bad_defaults_.insert(sd.name + "." + fd.name);
+                        } else if (k == DefaultValue::Kind::Int && t->enum_name.empty() && t->prim != Prim::U64 &&
+                                   !int_value_fits(fd.default_val.i, t->prim)) {
+                            // said here, once, and not again at every `P {}` that takes the default
+                            sema_err("default for field '" + fd.name + "' of '" + sd.name + "': " + fit_message(fd.default_val.i, t, false), dl, dc);
+                            bad_defaults_.insert(sd.name + "." + fd.name);
+                        }
                     }
                 }
         for (auto& f : prog->funcs) {
