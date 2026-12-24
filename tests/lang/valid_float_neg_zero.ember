@@ -1,0 +1,27 @@
+// expect: 42
+// Unary minus on a float zero gives negative zero on every back end (found by the differential fuzzer, tools/fuzz): it used
+// to be lowered as `0.0 - x`, which is +0.0 for x = +0.0, so 1.0 / -(0.0) was +inf on the interpreter, the JIT and the WebAssembly
+// module, and -inf on the tree-walker. The zero comes from a global so that nothing folds.
+global gz64: f64 = 0.0;
+global gz32: f32 = 0.0f;
+fn neg64(x: f64) -> f64 { return -x; }
+fn neg32(x: f32) -> f32 { return -x; }
+fn main() -> i64 {
+    let a: f64 = 1.0 / (-gz64);
+    if (!(a < 0.0)) { return 1; }
+    let b: f32 = 1.0f / (-gz32);
+    if (!(b < 0.0f)) { return 2; }
+    let c: f64 = 1.0 / neg64(gz64);
+    if (!(c < 0.0)) { return 3; }
+    let d: f32 = 1.0f / neg32(gz32);
+    if (!(d < 0.0f)) { return 4; }
+    // and twice is back to positive zero
+    let e: f64 = 1.0 / (-(-gz64));
+    if (!(e > 0.0)) { return 5; }
+    let f: f64 = 1.0 / neg64(neg64(gz64));
+    if (!(f > 0.0)) { return 6; }
+    // ordinary values are untouched
+    if (neg64(2.5) != -2.5) { return 7; }
+    if (neg32(-1.5f) != 1.5f) { return 8; }
+    return 42;
+}

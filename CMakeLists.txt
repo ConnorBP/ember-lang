@@ -1449,6 +1449,14 @@ if(UNIX)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
         set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2700 LABELS "backend_conf")
     endforeach()
+
+    # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
+    # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
+    # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
+    foreach(mode fixed controls shrink)
+        add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
+    endforeach()
 endif()
 
 add_executable(ember_cli examples/ember_cli.cpp)

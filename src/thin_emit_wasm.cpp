@@ -651,6 +651,10 @@ struct FnEmit {
     Range* find_range(int32_t off) { for (auto& r : ranges) if (off >= r.off && off < r.off + r.size) return &r; return nullptr; }
     uint32_t range_pos(int32_t off) { Range* r = find_range(off); return r->pos + uint32_t(off - r->off); }
     void raddr(int32_t off) { code.local_get(fp32); code.i32c(int32_t(range_pos(off))); code.op(op::i32_add); }   // i32 address
+    // A Move typed as a plain scalar copies one register, even when its source is the first half of a slice's (pointer, length) pair:
+    // instcombine turns `ptr + 0` into such a Move, and treating it as a pair copy also wrote the vreg after the destination
+    // (its length), which a hoisted constant definition of that vreg (licm) never repairs. Moves with no type or a slice type stay pair copies.
+    static bool scalar_typed_move(const ThinInstr& in) { return in.meta.type && !in.meta.type->is_slice && !in.meta.type->is_lambda; }
     void pair_dst(const ThinInstr& in);
     void lit_addr(const ThinInstr& in);
     void emit_pair_arg(VReg v, uint32_t line) { get_i(v, line); get_i(MUT(21) ? v - 1 : v + 1, line); }   // the pointer, then the length: the next vreg
@@ -1165,7 +1169,7 @@ bool FnEmit::analyse_imp() {
         changed = false;
         for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
             if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
-            const bool pair = thin_defines_pair(in) || (in.op == ThinOp::Move && in.src1 < nv && pairv[in.src1]);
+            const bool pair = thin_defines_pair(in) || (in.op == ThinOp::Move && in.src1 < nv && pairv[in.src1] && !scalar_typed_move(in));
             if (pair) {
                 if (in.meta.type && in.meta.type->is_lambda) { refuse(in.loc.line, "lambda", "a lambda value"); return false; }
                 if (!pairv[in.dst]) { pairv[in.dst] = 1; changed = true; }
@@ -1350,7 +1354,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         code.i32c(int32_t(M.globals_base + in.meta.addend)); get_i(in.src1 + 1, line); code.mem(op::i64_store, 3, 8);
         return true;
     case ThinOp::Move:
-        if (!(pair || (in.src1 < nv && pairv[in.src1]))) return false;
+        if (!(pair || (in.src1 < nv && pairv[in.src1] && !scalar_typed_move(in)))) return false;
         if (!check_def(in.src1, line, "move") || !check_def(in.src1 + 1, line, "move")) return true;
         emit_pair_arg(in.src1, line); pair_dst(in); return true;
     case ThinOp::MakeSlice:

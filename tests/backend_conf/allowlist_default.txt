@@ -62,6 +62,7 @@ runtime_trap_subslice_loop.ember	refused:MakeSlice,undefined_vreg
 runtime_trap_subslice_loop_hi.ember	refused:MakeSlice
 runtime_trap_subslice_negative.ember	refused:aggregate_slot
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_wasm_move_pair_clobber.ember	refused:aggregate_slot
 valid_array_clear.ember	refused:native:array_clear,native:array_get_i64,native:array_length,native:array_new,native:array_push_i64
 valid_array_negative_index.ember	refused:native:array_get_i64,native:array_new,native:array_push_i64,native:array_set_i64
 valid_array_push_pop_i64.ember	refused:native:array_length,native:array_new,native:array_pop_i64,native:array_push_i64
