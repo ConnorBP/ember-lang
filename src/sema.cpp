@@ -1674,6 +1674,15 @@ struct Checker {
     }
     static std::string mismatch_hint(const Type* want, const Type* got, const Expr* ex) {
         std::string h = fn_mismatch_hint(want, got);
+        // "A" where a character is wanted, 'A' where a text is wanted (GA-LANG-16 character literals)
+        if (h.empty() && want && got && ex) {
+            const bool got_text = got->is_slice && got->elem && got->elem->prim == Prim::U8;
+            const bool want_text = want->is_slice && want->elem && want->elem->prim == Prim::U8;
+            if (auto* sl = dynamic_cast<const StringLit*>(ex); sl && got_text && is_num_int(want) && !want->is_bool() && sl->s.size() == 1)
+                return "; a text in double quotes is not a character: write it in single quotes, like 'A'";
+            if (auto* il = dynamic_cast<const IntLit*>(ex); il && il->is_char && want_text)
+                return "; a character in single quotes is not a text: write it in double quotes, like \"A\"";
+        }
         return h.empty() ? conv_hint(want, got, ex) : h;
     }
     static bool types_compatible(const Type* want, const Type* got) {
