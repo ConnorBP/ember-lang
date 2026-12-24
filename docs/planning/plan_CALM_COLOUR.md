@@ -123,7 +123,7 @@ without holding anything (the most reversals over at least 1/8 of the screen in 
 - All other carts: not held at all (0 pictures in 15 s), identical with Calm on as far as the guard goes (the brightness
   limiter and the palette fade are untouched). Closest to the line: `lantern_wall`, `steamworks`, `sunward`, `warmlings`
   5 reversals a second, `cairnlight` and `homefire` 4, `ember_pong` 4 through red (the red budget is 4: at it, not over).
-- `drift_rock`: 900 frames did not finish in 15 minutes on the interpreter; see the line below.
+- `drift_rock`: 900 frames did not finish in 15 minutes on the interpreter; 360 frames (6 s) were scanned: 2 reversals, not held.
 - Limits of the look: 15 s of title and early play per cart, not a whole game; a cart that flashes only in a state the
   presser does not reach (a boss, a death) is not seen; small-area flashes are not counted.
 
