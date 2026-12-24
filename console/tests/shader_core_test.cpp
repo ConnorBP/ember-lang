@@ -603,6 +603,28 @@ int main(int argc, char** argv) {
     ok(load(noexit) < 0 && diag().find("steps for one pixel; the limit is 8,000") != std::string::npos, "turn counter: the same loop without a way out is refused (got: " + diag().substr(0, 160) + ")");
   }
 
+  // ---- the examples of the new words ----
+  {
+    auto slurp = [&](const char* rel, std::string& out) {
+      FILE* f = std::fopen((std::string(kRepo) + "/" + rel).c_str(), "rb");
+      if (!f) return false;
+      char b[4096]; size_t n;
+      while ((n = std::fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+      std::fclose(f);
+      return true;
+    };
+    std::string m, mi;
+    ok(slurp("console/examples/shaders/mandel.ember", m) && load(m) >= 0, "example mandel.ember loads (got: " + diag().substr(0, 160) + ")");
+    ok(ec_shader_info(0, 8) == 1, "example mandel.ember: its 600-turn loop is counted while it runs");
+    const uint32_t h1 = run_ticks(m, 2, 1), h2 = run_ticks(m, 2, 0);
+    ok(h1 == h2 && h1 != 0, "example mandel.ember: the same picture on the JIT and on the interpreter");
+    int colours = 0;
+    { std::set<int> seen(ec_framebuffer(), ec_framebuffer() + 23040); colours = int(seen.size()); }
+    ok(colours >= 8, "example mandel.ember: the picture has many colours (" + std::to_string(colours) + ")");
+    ok(slurp("console/examples/shaders/mist.ember", mi) && load(mi) >= 0, "example mist.ember loads (got: " + diag().substr(0, 160) + ")");
+    ok(ec_shader_info(0, 6) == 2 && ec_shader_info(0, 7) == 2, "example mist.ember: pixels of 2 x 2");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

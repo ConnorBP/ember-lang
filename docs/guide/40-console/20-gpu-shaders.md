@@ -30,7 +30,7 @@ Numbers in a shader are `f32`: write `-1.0`, `x * 0.5`, `2.0 * 3.0` or `c ? 1.0 
 
 Where the CPU and the chip can differ: `sin`, `cos` and `tan` are exact enough up to about 500,000 (past that the CPU gives 0), `pow` of a negative number, `log` of a negative or zero, `atan2(y, 0)` and `tan` near its poles are undefined in GLSL and may give another answer on another chip, and dividing a whole number by zero gives 0 on the chip and a stopped pixel on the CPU.
 
-Each pixel may cost about 8,000 steps. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns.
+Each pixel may cost about 8,000 steps outside its loops that can end early. The console tells you when a shader is over that, with the lines whose loops multiply. Write fewer loop turns, or give the loop a way out (section 5b).
 
 ## 3. Reading a world: `@grid`
 
@@ -119,6 +119,23 @@ The walk goes by columns: besides the cells the console keeps a map of heights (
 - **Cost.** A water pixel never walks to the sun (a shadow of a wave has no use) and reads no corner shade, so a view full of water costs less than the flat water it replaces.
 
 A shader that returns `-1` leaves the pixel as it was, so a second full-screen shader can lay land over a sky shader (CAIRNLIGHT does: `console/carts/cairnlight/gpu.ember`).
+
+## 5a. Coarser pixels: `@shader(w, h)`
+
+`@shader(2, 2)` works out one value for every 2 x 2 block of the screen (taken at the block's top left corner), a quarter of the work for a soft look. Each number is 1 to 4. The chip and the CPU version agree exactly (`console/examples/shaders/mist.ember`). A picture whose shaders together are too heavy (more than 800 ms by the console's count) is drawn in 2 x 2 blocks by itself, from the last call that fits, and a call that still does not fit is left out; the log says which (`mist is drawn in pixels of 2 x 2, the picture may take 950 ms`).
+
+## 5b. Loops with a way out
+
+```shader
+for (let mut i: i64 = 0; i < 600; i += 1) {
+    ...
+    if (zx * zx + zy * zy > 4.0) { return lit(1 + i % 14, 100 - i / 4); }
+}
+```
+
+A loop with a `break` or a `return` may be long even when its worst case is over 8,000 steps: the console then counts its turns while they run. Each turn takes its steps off a budget of 32,000 for the pixel, the same numbers on the chip and on the CPU, and when the budget is gone every loop ends, so both stop at the same turn (`console/examples/shaders/mandel.ember`; a turn costs about a nanosecond on the handheld). The work outside such loops still has to stay under 8,000 steps. A loop that can need more than 32,000 gives a warning with its line.
+
+The program written out in full has to stay under 20,000 steps and 64 KB of text: both sides of every `if` and `?:` count, and a helper counts once for each place that calls it. Helpers that call each other from both sides of a `?:` double the program at each level, so the message names the helper that is used most.
 
 ## 5. Limits
 
