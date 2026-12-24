@@ -51,7 +51,6 @@ valid_blist_gc_box.ember	native-skip:gc-heap
 valid_blist_index.ember	native-skip:gc-heap
 valid_blist_push_pop.ember	native-skip:gc-heap
 valid_blist_push_pop_debug.ember	native-skip:gc-heap
-valid_blist_user_fn_collisions.ember	refused:CallIndirect,CallTargetGuard
 valid_catch_return.ember	refused:Throw,TryCatch
 valid_const_string.ember	refused:native:string_char_at,native:string_length
 valid_const_struct_empty_string_field.ember	refused:native:string_length
@@ -118,7 +117,6 @@ valid_fix_x86tw_handle_calls.ember	refused:lambda
 valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,lambda
 valid_fix_x86tw_try_nested_constructs.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fmt.ember	refused:lit_buffer,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
-valid_fn_types.ember	refused:CallIndirect,CallTargetGuard
 valid_for_each_array.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
 valid_for_each_array_break.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
 valid_for_each_array_continue.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_set_i64
