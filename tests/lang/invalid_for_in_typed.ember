@@ -1,0 +1,7 @@
+// expect-error: the variable of a `for ... in` loop takes its type from the range: write `for (i in a..b)`
+// expect-error-count: 1
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for (i: i64 in 0..3) { s += i; }
+    return s;
+}

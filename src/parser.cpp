@@ -555,6 +555,8 @@ struct P {
                 default:
                     throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", lt.line, lt.col);
                 }
+                if (at(Tk::Comma) || at(Tk::RBrace))
+                    throw ParseError("a struct field ends with `;`, not `,`: write `" + fd.name + ": TYPE = value;`", peek().line, peek().col);
                 if (!at(Tk::Semicolon))
                     throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", peek().line, peek().col);
             }
@@ -1422,6 +1424,9 @@ struct P {
             return le;
         }
         default:
+            if (t.kind == Tk::Kw_match)
+                throw ParseError("`match` is a statement and gives no value: set the variable inside the arms, like "
+                                 "`match (n) { 1 | 2 => { v = 10; }, _ => { v = 0; } }`", t.line, t.col);
             throw ParseError(std::string("unexpected token '")+tok_spelling(t.kind)+"'", t.line, t.col);
         }
     }
@@ -1510,6 +1515,8 @@ struct P {
         adv();   // '..'
         bool incl = false;
         if (at(Tk::Assign) && peek().line == dd.line && peek().col == dd.col + 2) { adv(); incl = true; }
+        if (at(Tk::Dot))
+            throw ParseError("a range is written with two dots: `lo..hi` (the end is left out) or `lo..=hi` (the end is included)", dd.line, dd.col);
         ExprPtr hi = parse_expr();
         if (at(Tk::DotDot))
             throw ParseError("a for range has two ends: write `for (i in lo..hi)`", peek().line, peek().col);
@@ -1611,7 +1618,14 @@ struct P {
             // — OR —
             // for ( NAME in EXPR ) { BODY }   (Tier 1 for-each over a slice)
             adv();
+            if (at(Tk::Ident) && peek(1).kind == Tk::Kw_in)
+                throw ParseError("the head of a `for` goes in parentheses: write `for (" + peek().text + " in 0..10) { ... }`", peek().line, peek().col);
             expect(Tk::LParen, "'('");
+            if ((at(Tk::Kw_let) || at(Tk::Kw_const)) && peek(1).kind == Tk::Ident && peek(2).kind == Tk::Kw_in)
+                throw ParseError("the variable of a `for ... in` loop is written without `let`: write `for (" + peek(1).text + " in ...)`", peek().line, peek().col);
+            if (at(Tk::Ident) && peek(1).kind == Tk::Colon)
+                throw ParseError("the variable of a `for ... in` loop takes its type from the range: write `for (" + peek().text +
+                                 " in a..b)` (give one end the type you want, like `0..n`)", peek(1).line, peek(1).col);
             // Detect for-each: IDENT 'in' ...
             if (at(Tk::Ident) && peek(1).kind == Tk::Kw_in) {
                 auto s = std::make_unique<ForEachStmt>();
@@ -1679,6 +1693,8 @@ struct P {
             adv();
             auto s = std::make_unique<MatchStmt>();
             s->loc = loc(t);
+            if (!at(Tk::LParen))
+                throw ParseError("the value after `match` goes in parentheses: write `match (value) { 1 | 2 => { ... }, _ => { ... } }`", peek().line, peek().col);
             expect(Tk::LParen, "'('");
             s->subject = parse_expr();
             expect(Tk::RParen, "')'");

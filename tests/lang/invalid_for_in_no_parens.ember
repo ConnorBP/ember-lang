@@ -1,0 +1,7 @@
+// expect-error: the head of a `for` goes in parentheses: write `for (i in 0..10) { ... }`
+// expect-error-count: 1
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    for i in 0..3 { s += i; }
+    return s;
+}
