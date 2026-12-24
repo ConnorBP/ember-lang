@@ -91,7 +91,7 @@ void pack_reset() { P = Pack(); }
 void base() {
     State& S = mut();
     P = Pack();
-    if (!S.cells) return;
+    if (!S.cells || S.endless) return;   // an endless world keeps its changes by piece (console_vox_window.cpp), not in this one save
     P.rec = true;
     P.nchx = (S.sx + 15) >> 4;
     P.nchz = (S.sz + 15) >> 4;
@@ -103,6 +103,7 @@ void base() {
 }
 
 void note_change(int x, int y, int z) {
+    if (mut().endless) { win_note(x, y, z); return; }
     if (!P.rec) return;
     const State& S = mut();
     const int64_t i = (int64_t(x) * S.sz + z) * S.sy + y;
@@ -174,7 +175,7 @@ int64_t pack(uint8_t* dst, int64_t cap, int64_t at, int64_t* units) {
 int64_t unpack(const uint8_t* src, int64_t len, int64_t at, int64_t* units) {
     *units = 1;
     State& S = mut();
-    if (!S.cells || !src || at < 0 || at > len) return -1;
+    if (!S.cells || S.endless || !src || at < 0 || at > len) return -1;
     const int nchx = (S.sx + 15) >> 4, nchz = (S.sz + 15) >> 4;
     int64_t pos = at;
     uint64_t v = 0;

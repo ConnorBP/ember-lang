@@ -3298,6 +3298,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_pack.cpp
         console/core/console_vox_gpu.cpp
         console/core/console_vox_path.cpp
+        console/core/console_vox_window.cpp
+        console/core/console_land.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
         console/core/console_jit.cpp
@@ -3694,6 +3696,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(shader_pins_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME shader_pins COMMAND shader_pins_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_pins PROPERTIES TIMEOUT 300)
+            # the endless block world: wide places, the moving window, @land; every rule with a control that must fail (block worlds plan steps 4 to 6)
+            add_executable(vox_endless_test console/tests/vox_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(vox_endless_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(vox_endless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME vox_endless COMMAND vox_endless_test)
+            set_tests_properties(vox_endless PROPERTIES TIMEOUT 900)
             add_executable(shader_core_vox_test console/tests/shader_core_vox_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_vox_test PRIVATE ember_console_core ember_console_carts)
             target_include_directories(shader_core_vox_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)

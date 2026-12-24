@@ -967,3 +967,11 @@ One study measured on the ANS13 (a tour by day with digging): Cairnlight 52.9 fr
 - [ ] Changes of an endless world in files by region; creatures, crates and crops sleep with their land.
 - [ ] THE LONG LAND, a third world in Cairnlight beside the two islands: cairns in a chain, always one next goal in sight.
 - [ ] Not proven: 60 frames with horizon, creatures and water together; the browser with the far map.
+
+## Endless block worlds (feat/endless-window), open points
+- [ ] The web modules and `console/web_module_inputs.txt` are stale (new natives `at`, `vox_endless`, `vox_ready`, `vox_face` 133 to 136, `@land`, two new core sources): rebuild at landing. `console/examples/endless.ember` loads only on the rebuilt module (`cart_wasm_test` runs every example); `web/console/ide_docs_data.js` is stale (the guide page changed): `node tools/embed_console_docs.cjs`.
+- [ ] The graphics side must wrap the walk and upload by pieces (the exact places are in the notes of the endless-window builder: `console_vox_gpu.cpp` `cell_raw` and `cell_at`, the eye clamps, the walk's wall tests, the upload by pieces); until then a window world is drawn by the processor.
+- [ ] Endless worlds have no files yet: `vox_base`, `vox_tidy`, `vox_pack` and `vox_unpack` refuse there; the changed pieces are kept in memory only (262,144 changed cells, then older ones are lost and the log says so). Regions kept in files is the next step.
+- [ ] Light is exact only once the window has been fed: after a walk and a drain `vox_endless_test` shows every byte equal to a window made from nothing, but light within 14 blocks of the missing pieces can still gain (`vox_ready` says how far the cells are made, not how far the light is final). A big `vox_box` or `vox_ball` (over 64 cells) relights the whole window over several ticks, and every piece that comes in that time restarts it: carts should build with small boxes in an endless world, or make the big thing in `@land`.
+- [ ] Not measured on the ANS13: the cost of a piece there (console side 5,340 units a piece, the example's rule 192,000 units, so about one piece a tick at 100,000 units a tick).
+- [ ] `@land` pieces are asked in nearest-first order only; a cart that wants its own order (towns first) has no hook yet.
