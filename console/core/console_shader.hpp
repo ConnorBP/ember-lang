@@ -25,6 +25,7 @@ struct ShaderEntry {
     int drv_slot = -1;     // the generated driver the CPU path calls for each pixel
     Loc loc{0, 0};
     GlslOut g;
+    int pw = 1, ph = 1;    // `@shader(w, h)`: the pixel's size in screen pixels (plan 10.1)
     uint64_t hash = 0;     // FNV-1a 64 of the GLSL, for host caches
     bool needs_pic = false;   // reads the picture or can leave a pixel as it was
 };
@@ -37,6 +38,7 @@ struct ShaderSet {
 struct ShadePrep {
     bool active = false;                  // the cart has a @shader function
     std::vector<std::string> names;       // its @shader functions, in order
+    std::vector<std::pair<int, int>> pix; // each one's `@shader(w, h)`, 1 x 1 when it has none
 };
 // Before slots and sema: finds the shaders, gives the cart's calls of the shader names their hidden spelling (2.8: only in
 // a cart that has a shader), turns `shade(name)` into `__shade(__shade_rect(..), index)` and adds the CPU drivers.

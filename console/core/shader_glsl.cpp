@@ -361,6 +361,8 @@ struct FnState {
     const FuncDecl* fn = nullptr;
     std::string glsl;      // the function's own text
     int64_t cost = 0;
+    int64_t size = 0;                       // tenths of a step: the text written out in full (plan 10.1)
+    std::map<int, int64_t> uses;            // every helper this one reaches, how many places it is written in
     bool done = false;
 };
 
@@ -380,6 +382,7 @@ public:
         // work limit (plan 6.2): the worst case of one pixel
         const int64_t ns = fns_[root.slot].cost / 10;
         out_.cost = ns;
+        out_.size = fns_[root.slot].size / 10;
         if (ns > kShaderPixelCostLimit) {
             too_much(ns);
             return false;
@@ -405,7 +408,11 @@ public:
         g += "  bool over = fb < 16;                         // the cart drew over the shader here: HUD, text, a sprite\n";
         g += "  int idx = fb, d16 = 65535, sidx = 0; float lvl = 255.0, slvl = 255.0;\n";
         g += "  if (!over || hu >= 16) {                     // under an opaque HUD pixel the shader is not worked out at all\n";
-        g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        if (out_.pw == 1 && out_.ph == 1)
+            g += "    float e_px = floor(gl_FragCoord.x) + u_view.x, e_py = floor(gl_FragCoord.y) + u_view.y;\n";
+        else   // `@shader(w, h)`: every w x h block of the screen takes the value worked out at its corner (the CPU version does the same)
+            g += "    float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
+                 std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
         g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
         g += "    if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // leave the pixel: red 16 (colours are 0..15), no distance; never in a fused call\n";
         // blue and alpha: the pixel's distance for deep() (1/128 block, 16 bits; 65535 for none), so that sprites can hide behind it
@@ -421,6 +428,11 @@ public:
         g += "  o_lvl = vec4(lvl / 255.0, 0.0, 0.0, 1.0);\n";
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
+        if (int64_t(g.size()) > kShaderTextLimit) {
+            refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
+                                 ". Use fewer helpers, or fewer places that call them");
+            return false;
+        }
         out_.glsl = std::move(g);
         return true;
     }
@@ -440,6 +452,8 @@ private:
     std::set<std::string> uniform_seen_;
     const FuncDecl* cur_ = nullptr;
     int64_t cost_ = 0;                            // tenths of ns of the function being written
+    int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
+    std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
 
     static std::string sanitize(const std::string& s) {
@@ -460,9 +474,32 @@ private:
         if (a <= 0 || b <= 0) return 0;
         return a > kCostCap / b ? kCostCap : a * b;
     }
-    void add_cost(int64_t v) {
+    // sz: what the step adds to the written-out size (a native's text is one call, however much work it does: the prelude holds it once)
+    void add_cost(int64_t v, int64_t sz = -1) {
         cost_ = sat_add(cost_, v);
+        size_ = sat_add(size_, sz < 0 ? std::min<int64_t>(v, kCostArray) : sz);
         check_cost();
+        check_size();
+    }
+    void check_size() {
+        if (size_ / 10 > kShaderSizeLimit) {
+            too_big();
+            throw Stop{};
+        }
+    }
+    void too_big() {
+        std::string m = "written out in full this shader has more than " + commas(kShaderSizeLimit) + " steps, which is the limit (both sides of every `if` count, and a helper counts once for each place that calls it)";
+        const FuncDecl* top = nullptr;
+        int64_t most = 1;
+        for (const auto& u : uses_)
+            if (u.second > most) { most = u.second; top = find_slot(u.first); }
+        if (top) m += ". `" + top->name + "` is used in " + commas(most) + " places: call it in fewer places, or call it once and keep the result";
+        refuse(cur_ ? cur_->loc : root_->loc, m);
+    }
+    static std::string commas(int64_t v) {   // 91000 -> "91,000"
+        std::string d = std::to_string(v), r;
+        for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+        return r;
     }
     void check_cost() {
         if (cost_ / 10 > kShaderPixelCostLimit) {
@@ -620,11 +657,14 @@ private:
         if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
         stack_.push_back(fn.slot);
         const FuncDecl* saved_cur = cur_;
-        const int64_t saved_cost = cost_;
+        const int64_t saved_cost = cost_, saved_size = size_;
+        auto saved_uses = std::move(uses_);
+        uses_.clear();
         auto saved_scopes = std::move(scopes_);
         scopes_.clear();
         cur_ = &fn;
         cost_ = 0;
+        size_ = 0;
         scopes_.emplace_back();
         std::string s;
         const Type rt = fn.ret ? *fn.ret : type_void();
@@ -647,12 +687,15 @@ private:
             st.fn = &fn;
             st.glsl = std::move(s);
             st.cost = cost_;
+            st.size = size_;
             st.done = true;
             fns_[fn.slot] = std::move(st);
             order_.push_back(fn.slot);
             stack_.pop_back();
             cur_ = saved_cur;
             cost_ = saved_cost;
+            size_ = saved_size;
+            uses_ = std::move(saved_uses);
             scopes_ = std::move(saved_scopes);
             return nm;
         }
@@ -672,12 +715,16 @@ private:
         st.fn = &fn;
         st.glsl = std::move(s);
         st.cost = cost_;
+        st.size = size_;
+        st.uses = uses_;
         st.done = true;
         fns_[fn.slot] = std::move(st);
         order_.push_back(fn.slot);
         stack_.pop_back();
         cur_ = saved_cur;
         cost_ = saved_cost;
+        size_ = saved_size;
+        uses_ = std::move(saved_uses);
         scopes_ = std::move(saved_scopes);
         return nm;
     }
@@ -1220,7 +1267,13 @@ private:
                 s += expr(*c.args[i]);
             }
             s += ")";
-            add_cost(fns_[f->slot].cost + kCostStep + args_cost);
+            {   // the helper is written out once more here: its uses and its size join this function's
+                const FnState& hs = fns_[f->slot];
+                auto bump = [&](int slot, int64_t n) { int64_t& u = uses_[slot]; u = std::min<int64_t>(u + n, int64_t(1) << 40); };
+                bump(f->slot, 1);
+                for (const auto& u : hs.uses) bump(u.first, u.second);
+                add_cost(hs.cost + kCostStep + args_cost, sat_add(hs.size, kCostStep));
+            }
             return s;
         }
         const std::string& bn = c.native_binding_name.empty() ? c.name : c.native_binding_name;

@@ -40,7 +40,24 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
     for (const FuncDecl& f : prog.funcs) user.insert(f.name);
     for (const FuncDecl& f : prog.funcs)
         for (const Annotation& a : f.annotations)
-            if (a.name == "shader") prep.names.push_back(f.name);
+            if (a.name == "shader") {
+                prep.names.push_back(f.name);
+                int pw = 1, ph = 1;
+                if (!a.args.empty()) {   // `@shader(2, 2)`: coarser pixels by the author's choice (plan 10.1)
+                    auto num = [](const std::string& t, int* v) {
+                        if (t.empty() || t.size() > 2) return false;
+                        int n = 0;
+                        for (char ch : t) { if (ch < '0' || ch > '9') return false; n = n * 10 + (ch - '0'); }
+                        *v = n;
+                        return true;
+                    };
+                    if (a.args.size() != 2 || !num(a.args[0], &pw) || !num(a.args[1], &ph) || pw < 1 || pw > 4 || ph < 1 || ph > 4) {
+                        errs.push_back({f.loc.line, f.loc.col, "`@shader(w, h)` takes the width and the height of one drawn pixel, each from 1 to 4 screen pixels: `@shader(2, 2)`"});
+                        pw = ph = 1;
+                    }
+                }
+                prep.pix.push_back({pw, ph});
+            }
     if (prep.names.empty()) return false;
     prep.active = true;
     if (!shader_language_prepass(prog, src, errs)) return true;
@@ -175,6 +192,9 @@ bool shader_build(const Program& prog, const std::unordered_map<std::string, int
             if (f.slot == e.fn_slot) fd = &f;
         if (!fd) continue;
         e.loc = fd->loc;
+        if (i < prep.pix.size()) { e.pw = prep.pix[i].first; e.ph = prep.pix[i].second; }
+        e.g.pw = e.pw;
+        e.g.ph = e.ph;
         if (!shader_to_glsl(prog, *fd, gb, layouts, e.g)) {
             for (const ShaderDiag& d : e.g.errs) errs.push_back(d);
             if (e.g.errs.empty()) errs.push_back({fd->loc.line, fd->loc.col, "this shader is not inside what a shader can do"});
@@ -366,6 +386,7 @@ namespace {
 struct ShadeCall {
     int shader = 0;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;      // clipped, in screen pixels
+    int pw = 1, ph = 1;                      // the size of a drawn pixel: the shader's own `@shader(w, h)`, or 2 x 2 when the picture is too heavy (plan 10.1)
     int cam_x = 0, cam_y = 0;
     int64_t frame = 0;
     int dl = 255;
@@ -386,6 +407,7 @@ bool g_ready = false;   // g_calls is constructed (device_reset also runs during
 struct ReadyMark { ReadyMark() { g_ready = true; } } g_ready_mark;
 bool g_host_draws = false;
 bool g_over_logged = false;
+bool g_picture_coarse = false, g_picture_cut = false, g_cost_logged = false;   // the work limit of one picture drew a call coarser / left one out (the host says so on the screen)
 bool g_cpu_stopped = false;   // a shader stopped on the CPU (too heavy for it): the picture says so
 
 // the CPU version's results, valid until the next call or compaction
@@ -481,12 +503,19 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
     g_frame = c.frame;
     bool reported = false;
     int fails_in_a_row = 0;
+    std::vector<int64_t> row_v(size_t(w), 0);   // the value of each column in the last row worked out (a pixel of w x h takes the value at its corner)
+    int64_t last_v = 0;
     for (int y = c.y0; y < c.y1 && fails_in_a_row < 8; ++y)   // a shader that stops on its first pixels stops on all of them: do not burn the budget 23,040 times
         for (int x = c.x0; x < c.x1 && fails_in_a_row < 8; ++x) {
-            g_px_x = float(x + c.cam_x);
-            g_px_y = float(y + c.cam_y);
+            const bool new_row = y == c.y0 || y % c.ph == 0, new_col = x == c.x0 || x % c.pw == 0;
+            g_px_x = float(x - x % c.pw + c.cam_x);
+            g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
-            const bool ok = g_runner && g_runner(se.drv_slot, &v);
+            bool ok = true;
+            if (new_row && new_col) { ok = g_runner && g_runner(se.drv_slot, &v); last_v = v; }
+            else if (new_row) v = last_v;
+            else v = row_v[size_t(x - c.x0)];
+            if (new_row) row_v[size_t(x - c.x0)] = v;
             const size_t k = size_t(y - c.y0) * size_t(w) + size_t(x - c.x0);
             fails_in_a_row = ok ? 0 : fails_in_a_row + 1;
             if (!ok) {
@@ -582,6 +611,30 @@ void n_shade(int64_t rect, int64_t idx) {
     ShadeCall c;
     c.shader = int(idx);
     c.x0 = int(x0); c.y0 = int(y0); c.x1 = int(x1); c.y1 = int(y1);
+    c.pw = se.pw; c.ph = se.ph;
+    {   // the work of one picture, counted (plan 10.1): all calls together stay under kShaderFrameCostLimit; what goes over is drawn in pixels of 2 x 2, else left out
+        auto work = [](const ShaderEntry& e, int w, int h, int pw, int ph) { return int64_t((w + pw - 1) / pw) * ((h + ph - 1) / ph) * std::max<int64_t>(e.g.cost, 1); };
+        int64_t sum = 0;
+        for (const ShadeCall& o : g_calls) sum += work(g_set->list[size_t(o.shader)], o.x1 - o.x0, o.y1 - o.y0, o.pw, o.ph);
+        const int w = c.x1 - c.x0, h = c.y1 - c.y0;
+        int64_t mine = work(se, w, h, c.pw, c.ph);
+        if (sum + mine > kShaderFrameCostLimit && (c.pw < 2 || c.ph < 2)) {
+            c.pw = std::max(c.pw, 2); c.ph = std::max(c.ph, 2);
+            mine = work(se, w, h, c.pw, c.ph);
+            if (sum + mine <= kShaderFrameCostLimit) {
+                if (!g_cost_logged) std::fprintf(stderr, "console: `%s` is drawn in pixels of %d x %d, the picture may take %lld ms\n", se.name.c_str(), c.pw, c.ph, (long long)((sum + mine) / 1000000));
+                g_picture_coarse = true;
+                g_cost_logged = true;
+            }
+        }
+        if (sum + mine > kShaderFrameCostLimit) {
+            if (!g_cost_logged) std::fprintf(stderr, "console: `%s` is left out: the pictures of this tick may take %lld ms, the limit is %lld ms\n", se.name.c_str(), (long long)((sum + mine) / 1000000),
+                         (long long)(kShaderFrameCostLimit / 1000000));
+            g_picture_cut = true;
+            g_cost_logged = true;
+            return;
+        }
+    }
     c.cam_x = int(d.cam_x); c.cam_y = int(d.cam_y);
     c.frame = d.frame_no;
     c.plane = d.disp[2] != 0;
@@ -625,6 +678,7 @@ void shade_install(const ShaderSet* set, uint8_t* globals, ShaderDriverRunner ru
     g_globals = globals;
     g_runner = runner;
     g_over_logged = false;
+    g_cost_logged = false;
 }
 
 void shade_clear() {
@@ -632,6 +686,7 @@ void shade_clear() {
     g_calls.clear();
     invalidate();
     g_over_logged = false;
+    g_cost_logged = false;
 }
 
 void shade_compact() {
@@ -745,7 +800,8 @@ EC_API void ec_shade_host(int on) { g_host_draws = on != 0; }
 EC_API int ec_shader_count(void) { return g_set ? int(g_set->list.size()) : 0; }
 EC_API const char* ec_shader_glsl(int k) { const ShaderEntry* s = shader_at(k); return s ? s->g.glsl.c_str() : ""; }
 EC_API int ec_shader_glsl_len(int k) { const ShaderEntry* s = shader_at(k); return s ? int(s->g.glsl.size()) : 0; }
-// 0 uniform count, 1 flags (1 reads the picture, 2 can leave a pixel, 4 uses lit, 8 uses frame), 2 and 3 the hash (low, high 32 bits), 4 cost ns
+// 0 uniform count, 1 flags (1 reads the picture, 2 can leave a pixel, 4 uses lit, 8 uses frame), 2 and 3 the hash (low, high 32 bits), 4 cost ns,
+// 5 size (steps, written out in full), 6 7 the pixel's width and height (`@shader(w, h)`)
 EC_API int ec_shader_info(int k, int which) {
     const ShaderEntry* s = shader_at(k);
     if (!s) return 0;
@@ -755,6 +811,9 @@ EC_API int ec_shader_info(int k, int which) {
     case 2: return int(uint32_t(s->hash));
     case 3: return int(uint32_t(s->hash >> 32));
     case 4: return int(s->g.cost);
+    case 5: return int(std::min<int64_t>(s->g.size, INT32_MAX));   // the program written out in full, in steps
+    case 6: return s->pw;                                          // `@shader(w, h)`: the pixel's width and height in screen pixels
+    case 7: return s->ph;
     default: return 0;
     }
 }
@@ -785,6 +844,12 @@ EC_API const uint8_t* ec_shader_array_data(int k, int a) {
     const ShaderEntry* s = shader_at(k);
     return (s && g_globals && a >= 0 && size_t(a) < s->g.arrays.size()) ? g_globals + s->g.arrays[size_t(a)].off : nullptr;
 }
+// What the work limit of one picture did since the last call of this function (plan 10.1): bit 0 a call drawn in 2 x 2, bit 1 a call left out. Clears.
+EC_API int ec_shade_limits(void) {
+    const int v = (g_picture_coarse ? 1 : 0) | (g_picture_cut ? 2 : 0);
+    g_picture_coarse = g_picture_cut = false;
+    return v;
+}
 EC_API int ec_shade_count(void) { return int(g_calls.size()); }
 // 0 shader, 1..4 the rectangle x0 y0 x1 y1 on the screen, 5 6 camera, 7 tick number, 8 draw light (255 ambient), 9 light plane on,
 // 10 the call has a picture snapshot, 11 12 the `pal` table (8 entries of 4 bits each), 13 uniform count
@@ -809,6 +874,8 @@ EC_API int ec_shade_info(int i, int which) {
         return int(v);
     }
     case 13: return int(c->u32.size());
+    case 14: return c->pw;   // the drawn pixel's size: the shader's own, or 2 x 2 when the picture was too heavy
+    case 15: return c->ph;
     default: return 0;
     }
 }

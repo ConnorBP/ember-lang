@@ -474,6 +474,97 @@ int main() {
     ok(same, "shade_compact's word scans mark and renumber exactly like the plain loops");
   }
 
+  // ---- the size of the program written out in full (plan 10.1): helpers that call each other from both sides of a `?:` double it ----
+  {
+    auto chain = [](int levels) {
+      std::string src = "fn h0(v: f32) -> f32 { return v * 2.0 + 1.0; }\n";
+      for (int i = 1; i < levels; ++i)
+        src += "fn h" + std::to_string(i) + "(v: f32) -> f32 { return v > 0.0 ? h" + std::to_string(i - 1) + "(v) : h" + std::to_string(i - 1) + "(v + 1.0); }\n";
+      src += "@shader\nfn s(x: f32, y: f32) -> i64 { return (h" + std::to_string(levels - 1) + "(x) as i64) & 15; }\n@on_tick fn tick() { shade(s); }\n";
+      return src;
+    };
+    ok(load(chain(4)) >= 0, "size count: 4 levels of helpers (16 copies) load (got: " + diag().substr(0, 160) + ")");
+    const auto t0 = std::chrono::steady_clock::now();
+    const int rc = load(chain(16));
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ok(rc < 0, "size count: 16 levels of helpers (65,536 copies, 96 ns counted) are refused");
+    const std::string d = diag();
+    ok(d.find("written out in full this shader has more than 20,000 steps") != std::string::npos, "size count: the message names the limit (got: " + d.substr(0, 200) + ")");
+    ok(d.find("`h0` is used in") != std::string::npos && d.find("places") != std::string::npos, "size count: the message names the helper that is used most (got: " + d.substr(0, 400) + ")");
+    ok(secs < 3.0, "size count: refused quickly (" + std::to_string(secs) + " s)");
+    // the control: one more branch level at a time, the limit sits between 10 and 12 levels
+    int last_ok = 0;
+    for (int n = 8; n <= 14; ++n) if (load(chain(n)) >= 0) last_ok = n;
+    ok(last_ok >= 9 && last_ok <= 12, "size count: the limit falls between 9 and 12 levels (last that loads: " + std::to_string(last_ok) + ")");
+  }
+
+  // ---- `@shader(w, h)`: coarser pixels by the author's choice ----
+  {
+    const char* bad[] = {"@shader(0, 2)", "@shader(5, 1)", "@shader(2)", "@shader(1, 2, 3)"};
+    for (const char* b : bad) {
+      const std::string src = std::string("\n") + b + "\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(src) < 0, std::string(b) + " is refused");
+      std::string got;
+      const bool right = diag_is(2, "`@shader(w, h)` takes the width and the height of one drawn pixel, each from 1 to 4 screen pixels: `@shader(2, 2)`", &got);
+      ok(right || diag_is(3, "`@shader(w, h)` takes the width", &got), std::string(b) + " says what it takes (got: " + got + ")");
+    }
+    ok(load("\n@shader(a, b)\nfn s(x: f32, y: f32) -> i64 { return 3; }\n@on_tick fn tick() { shade(s); }\n") < 0, "@shader(a, b) is refused (the parser: " + diag().substr(0, 100) + ")");
+    const std::string base = "@shader%s\nfn s(x: f32, y: f32) -> i64 { return 1 + ((x as i64 / 3 + y as i64 / 2) & 7); }\n@on_tick fn tick() { shade(s); }\n";
+    auto cart = [&](const char* attr) { char b[512]; std::snprintf(b, sizeof b, base.c_str(), attr); return std::string(b); };
+    ok(load(cart("(1, 1)")) >= 0, "@shader(1, 1) loads");
+    ec_tick(0);
+    std::vector<uint8_t> fine(ec_framebuffer(), ec_framebuffer() + 23040);
+    ok(load(cart("(2, 3)")) >= 0, "@shader(2, 3) loads");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    bool blocks = true, differs = false;
+    for (int y = 0; y < 144; ++y)
+      for (int x = 0; x < 160; ++x) {
+        if (fb[y * 160 + x] != fb[(y - y % 3) * 160 + (x - x % 2)]) blocks = false;   // every 2 x 3 block holds the colour of its corner
+        if (fb[y * 160 + x] != fine[size_t(y * 160 + x)]) differs = true;
+      }
+    ok(blocks, "@shader(2, 3): every block of 2 x 3 pixels has one colour, the corner's");
+    ok(differs, "@shader(2, 3): the picture is not the fine one (control)");
+    ok(ec_shader_info(0, 6) == 2 && ec_shader_info(0, 7) == 3, "@shader(2, 3): ec_shader_info tells the pixel size");
+    ok(std::strstr(ec_shader_glsl(0), "int(gl_FragCoord.x) / 2 * 2") != nullptr, "@shader(2, 3): the GLSL works the corner out");
+  }
+
+  // ---- the work of one picture is counted (plan 10.1): what goes over 800 ms is drawn in pixels of 2 x 2, else left out ----
+  {
+    // about 7,000 steps a pixel: a full-screen call is 165 ms by count, so the 5th goes over 800 ms in all
+    const std::string heavy =
+        "@shader\nfn s(x: f32, y: f32) -> i64 {\n"
+        "    let mut n: f32 = 0.0;\n"
+        "    for (let mut i: i64 = 0; i < 500; i += 1) { n += sin(x * 0.01 * (i as f32)) * cos(y * 0.01 + (i as f32)); }\n"
+        "    return 2 + (n as i64 & 7);\n}\n"
+        "@on_tick fn tick() { for (let mut i: i64 = 0; i < 8; i += 1) { shade(s); } }\n";
+    ok(load(heavy) >= 0, "picture sum: a heavy cart loads (got: " + diag().substr(0, 200) + ")");
+    const int64_t cost = ec_shader_info(0, 4);
+    ok(cost * 23040 > 160000000 && cost * 23040 < 175000000, "picture sum: one full call is about 165 ms by count (" + std::to_string(cost * 23040 / 1000000) + " ms)");
+    ec_shade_limits();
+    ec_tick(0);
+    // (the calls under the last one are gone after the tick: what is left is the last call drawn, the 7th)
+    ok(ec_shade_count() == 1 && ec_shade_info(0, 14) == 2 && ec_shade_info(0, 15) == 2, "picture sum: the last call that is drawn (the 7th) is in pixels of 2 x 2");
+    ok(ec_shade_limits() == 3, "picture sum: ec_shade_limits says coarser and left out");
+    ok(ec_shade_limits() == 0, "picture sum: and clears");
+    auto with_calls = [&](int n) {
+      std::string t = heavy;
+      const std::string pat = "i < 8; i += 1) { shade";
+      t.replace(t.find(pat), pat.size(), "i < " + std::to_string(n) + "; i += 1) { shade");
+      return t;
+    };
+    // 6 calls: the 5th and 6th are coarser, none is left out
+    ok(load(with_calls(6)) >= 0, "picture sum: 6 calls load");
+    ec_shade_limits();
+    ec_tick(0);
+    ok(ec_shade_limits() == 1 && ec_shade_info(0, 14) == 2, "picture sum: 6 calls (990 ms by count): coarser, none left out");
+    // control: 4 calls (660 ms) stay as they are
+    ok(load(with_calls(4)) >= 0, "picture sum: 4 calls load");
+    ec_shade_limits();
+    ec_tick(0);
+    ok(ec_shade_limits() == 0 && ec_shade_info(0, 14) == 1 && ec_shade_info(0, 15) == 1, "picture sum: 4 calls (660 ms) are all drawn fine");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

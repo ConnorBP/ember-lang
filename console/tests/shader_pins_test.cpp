@@ -57,7 +57,8 @@ int main(int argc, char** argv) {
   std::sort(files.begin(), files.end());
 
   std::vector<std::string> lines;
-  int shaders = 0;
+  int shaders = 0, max_size = 0, max_cost = 0;
+  std::string max_name;
   ec_set_backend(0);
   for (const std::string& f : files) {
     std::string src;
@@ -71,6 +72,8 @@ int main(int argc, char** argv) {
                     (unsigned long long)fnv64(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))));
       lines.push_back(line);
       ++shaders;
+      if (ec_shader_info(k, 5) > max_size) { max_size = ec_shader_info(k, 5); max_name = f; }
+      max_cost = std::max(max_cost, ec_shader_info(k, 4));
     }
   }
   const std::string pinfile = repo + "/console/tests/shader_pins.txt";
@@ -104,6 +107,6 @@ int main(int argc, char** argv) {
   }
   if (pinned.size() != lines.size()) { ++bad; std::fprintf(stderr, "FAIL pinned %zu shaders, found %zu\n", pinned.size(), lines.size()); }
   if (bad) { std::printf("shader_pins_test: FAIL (%d of %d)\n", bad, checks); return 1; }
-  std::printf("shader_pins_test: PASS (%d shaders in %zu files)\n", shaders, files.size());
+  std::printf("shader_pins_test: PASS (%d shaders in %zu files; largest written-out size %d steps in %s, worst counted cost %d)\n", shaders, files.size(), max_size, max_name.c_str(), max_cost);
   return 0;
 }

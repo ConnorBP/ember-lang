@@ -252,6 +252,7 @@ EC_API void ec_shade_host(int on);
 EC_API int ec_shader_count(void);                       // the @shader functions of the current module
 EC_API const char* ec_shader_glsl(int k);               // GLSL ES 3.00 fragment shader of shader k (NUL ended)
 EC_API int ec_shader_glsl_len(int k);
+EC_API int ec_shade_limits(void);                       // what the picture's work limit did since the last call: 1 a call drawn in 2 x 2, 2 a call left out; clears (plan 10.1)
 EC_API int ec_shader_info(int k, int which);            // 0 uniform count, 1 flags (1 reads the picture, 2 may leave a pixel, 4 lit, 8 frame), 2 3 hash low high, 4 worst case ns a pixel
 EC_API const char* ec_shader_uniform_name(int k, int u);
 EC_API int ec_shader_uniform_kind(int k, int u);        // 0 float, 1 int, 2 bool (sent as int 0 or 1)

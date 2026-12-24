@@ -49,6 +49,8 @@ struct GlslOut {
     bool uses_vox = false;                 // reads the console's block world (`vox`): the host supplies u_vox, u_vlook, u_vdim and u_vcam
     bool uses_deep = false;                // returns deep(): a distance for sprites to hide behind
     int64_t cost = 0;                      // worst case for one pixel, in ns of the ANS13's GPU (plan 6.2)
+    int64_t size = 0;                      // the program written out in full, in steps (plan 10.1): both sides of every branch, a helper at each call
+    int pw = 1, ph = 1;                    // `@shader(w, h)`: the size of one drawn pixel, in screen pixels (input of the writer)
     std::vector<ShaderDiag> errs;
     std::vector<ShaderDiag> warns;
 };
@@ -56,7 +58,9 @@ struct GlslOut {
 // The worst-case limits of plan 6.2 (first values).
 constexpr int64_t kShaderPixelCostLimit = 8000;   // raised from 5000 for the voxel cart (a ray walk, a sun march and four lamps is about 5,300)
 constexpr int64_t kShaderPixelCostHint = 600;
-constexpr int64_t kShaderFrameCostLimit = 120000000;
+constexpr int64_t kShaderFrameCostLimit = 800000000;   // all calls of one picture, in ns by count (plan 10.1); what goes over is drawn in pixels of 2 x 2, else left out
+constexpr int64_t kShaderSizeLimit = 20000;            // steps of the program written out in full: bounds the driver's compile time (plan 10.1)
+constexpr int64_t kShaderTextLimit = 65536;            // bytes of GLSL
 
 // True and `out.glsl` filled when the shader is inside the subset; otherwise false and out.errs says why.
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out);
