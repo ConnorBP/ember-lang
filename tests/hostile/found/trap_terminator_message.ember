@@ -1,0 +1,20 @@
+// KNOWN-1: the trap raised by a match that runs off its end (the "trap terminator") has the detail "trap terminator" on the
+// interpreter and "trap" on the x64 and arm64 JIT (every level). Same trap reason, line and column; only the message differs.
+//   interpreter:  trap  9  21  @on_tick: none: trap terminator
+//   JIT:          trap  9  21  @on_tick: none: trap
+// Places: src/thin_interp.cpp:2202 and :2206 ("trap terminator", as src/thin_emit_wasm.cpp:979 has it), src/thin_emit_arm64.cpp:3090 and
+// src/thin_emit.cpp:2942 (emit_trap(..., "trap")).
+enum Dir : i32 { North = 0, East = 1 }
+global H0: i64 = 0;
+fn a(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 1; },
+        Dir::East => { return 2; }
+    }
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let mut d: Dir = Dir::East;
+    d = ~d;
+    H0 = a(d);
+}

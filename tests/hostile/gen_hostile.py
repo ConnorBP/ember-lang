@@ -1016,9 +1016,41 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H1 = mix(H1, %s(TK));" % fname)
 
+
+    def scn_match(self):
+        """match on integers (guards, big literals), on bool and on an enum (an enum value outside its variants runs off the end of the match)."""
+        fname = self.name("smat")
+        en = self.name("EN")
+        bt = self.pick(["i32", "i64", "u8", "i16", "u16"])
+        vals = [0] + sorted(self.r.sample(range(1, min(tmax(bt), 100) + 1), 3))
+        names = ["A", "B", "C", "D"]
+        self.decls.append("enum %s : %s { %s }" % (en, bt, ", ".join("%s = %d" % (n, v) for n, v in zip(names, vals))))
+        ev = self.name("EV")
+        self.decls.append("global %s: %s[4] = [%s];" % (ev, en, ", ".join("%s::%s" % (en, n) for n in names)))
+        ef = self.name("hef")
+        self.decls.append("fn %s(d: %s) -> i64 {\n    match (d) {\n%s\n    }\n}" % (
+            ef, en, ",\n".join("        %s::%s => { return %d; }" % (en, n, 10 * (k + 1)) for k, n in enumerate(names))))
+        tb = self.table(list(range(0, 4)), [], arm=0)
+        tc = self.table([0], [1, 2], arm=0.5)   # 0: leave the enum alone, 1 and 2: corrupt it
+        mm = self.name("hmm")
+        lits = self.r.sample([0, 1, 2, 3, 5, 7, 100, 255, 256, 65535, 4294967296, 9223372036854775807], 4)
+        self.decls.append("fn %s(k: i64, r: i64) -> i64 {\n    let mut o: i64 = 0;\n    match (k) {\n        %s => { o = 1; },\n        %s if r > 5 => { o = 2; },\n        %s => { o = 3; },\n        _ => { o = 5; }\n    }\n    return o;\n}" % (
+            mm, lits[0], lits[1], lits[2]))
+        body = ["let mut r: i64 = t;", "let mut e: %s = %s[%s %% 4];" % (en, ev, self.q(tb)), "let c: i64 = %s;" % self.q(tc),
+                "if (c == 1) { e = ~e; } else if (c == 2) { e = e + %s::D; }" % en,
+                "r = mix(r, %s(%s[(t %% 4)], r));" % (mm, ev) if False else "r = mix(r, %s(%s, r));" % (mm, self.pick(["t", "t * 7", "r", str(lits[0]), str(lits[3])])),
+                "r = mix(r, %s(t - t + %s, r));" % (mm, lits[1]),
+                "let b: bool = (r & 1) == 0;",
+                "match (b) { true => { r = mix(r, 1); }, false => { r = mix(r, 2); } }",
+                "r = mix(r, (e as i64));",
+                "r = mix(r, %s(e));" % ef,
+                "return r;"]
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H2 = mix(H2, %s(TK));" % fname)
+
     # ------------------------------------------------------------------------------------------------ the program
     SCENARIOS = ["index", "divshift", "float", "spill", "ctrl", "recur", "frame", "args", "trapexpr", "throw", "budget", "rand",
-                 "cond", "alias", "copy", "narrow", "native", "list"]
+                 "cond", "alias", "copy", "narrow", "native", "list", "match"]
 
     def program(self, only=None):
         names = only or self.r.sample(self.SCENARIOS, self.r.randint(2, 5))
