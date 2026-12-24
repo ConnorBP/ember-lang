@@ -1115,6 +1115,7 @@ struct ThinLowerer {
                 if (a) n = cost_add(n, aggregate_copy_cost(a->ty, ctx.structs));
             }
             if (c->indirect_target) n = cost_add(n, expr_cost(*c->indirect_target));
+            if (c->lambda_target) n = cost_add(n, expr_cost(*c->lambda_target));   // as codegen.cpp's call cost does: both back ends charge the same
             return n;
         }
         return 1;
