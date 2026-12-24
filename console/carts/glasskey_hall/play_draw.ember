@@ -231,19 +231,28 @@ fn kd_hall() {
     ui_pipe(150, 108, 8, false);
 }
 
-// the harmony meter: 12 pips, bottom up; a tick marks the line under which the hall falls silent
+// the harmony meter: 12 pips, bottom up. FLAME under the line where the hall falls silent (the short mark), AMBER under the line a song needs
+// to be cleared (the long GLOW notch), GLOW above it: a meter that is not yet GLOW will not clear the song if it stays there
 fn kd_harmony() {
     let lit: i64 = kp_harm_pips();
     let kk: i64 = (g_k_K * 12) / HARM_N;
+    let rr: i64 = (g_k_R * 12 + 999) / 1000;
     color(VOID);
     rect(2, 18, 8, 100);
     for (let mut i: i64 = 0; i < 12; i += 1) {
         let y: i64 = 108 - i * 8;
-        color(i < lit ? ui_pip_color(i, kk) : SLATE);
+        color(i < lit ? ((i < kk) ? FLAME : (i < rr ? AMBER : GLOW)) : SLATE);
         rect(4, y, 4, 6);
     }
     color(FLAME);
     rect(2, 108 - kk * 8 + 7, 8, 1);
+    color(GLOW);
+    rect(1, 108 - rr * 8 + 7, 10, 1);
+}
+
+// keys needed to clear, as the result card counts them (strays so far count double)
+fn kd_need() -> i64 {
+    return (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
 }
 
 // the HUD band: score, combo and the three glass panes
@@ -261,6 +270,15 @@ fn kd_hud() {
         text("x");
         num(g_k_combo);
     }
+    // the live count: keys hit against keys needed; FLAME once the keys still to come cannot reach it any more
+    let hits: i64 = g_k_bright + g_k_good;
+    let need: i64 = kd_need();
+    let left: i64 = g_k_ink - hits - g_k_miss;
+    color(hits + left < need ? FLAME : (hits >= need ? GLOW : MIST));
+    cursor(90, 3);
+    num(hits);
+    text("/");
+    num(need);
     for (let mut i: i64 = 0; i < PANES; i += 1) {
         let x: i64 = 120 + i * 13;
         if (i < g_k_crack) {
@@ -387,7 +405,7 @@ fn kd_result_card() {
     } else {
         ui_text_c(g_k_fail == 2 ? "THE GLASS SHATTERED" : (g_k_fail == 1 ? "THE HALL FELL SILENT" : "NOT QUITE ENOUGH"), 21, FLAME);
         kd_song_title_c(g_song, 30, FROST);
-        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : "TRY AGAIN", 41, FOG);
+        ui_text_c(g_k_fail == 3 ? "TOO FEW KEYS HIT" : (g_k_fail == 2 ? "THREE PANES CRACKED" : "TOO MANY MISSES IN A ROW"), 41, FOG);
     }
     color(FROST);
     cursor(28, 50);
@@ -408,16 +426,16 @@ fn kd_result_card() {
     // the real clear rule: keys hit against keys needed, strays counting double in the denominator
     if (clear || g_k_fail == 3) {
         let hits: i64 = g_k_bright + g_k_good;
-        let need: i64 = (g_k_R * (g_k_ink + 2 * g_k_stray) + 999) / 1000;
+        let need: i64 = kd_need();
         kd_num_row("KEYS ", hits, 28, 83, hits >= need ? GLOW : FLAME);
         color(FOG);
         text("/NEED ");
         color(FROST);
         num(need);
     }
-    kd_num_row("STRAYS ", g_k_stray, 28, 91, g_k_stray > 0 ? AMBER : FOG);
+    kd_num_row("WRONG PRESSES ", g_k_stray, 21, 91, g_k_stray > 0 ? AMBER : FOG);
     color(FOG);
-    text(" COUNT 2X");
+    text(g_k_stray < 10 ? " (EACH COSTS 2)" : " (X2)");
     ui_menu_row(clear ? (g_song == NSONGS - 1 ? "THE FINALE..." : "CONTINUE") : "RETRY", 100, g_k_row == 0);
     ui_menu_row(clear ? "PLAY AGAIN" : "SONG LIST", 110, g_k_row == 1);
     ui_text_c("B: SONG LIST", 120, STEEL);

@@ -368,6 +368,42 @@ function leadModel(m) {
     check(g.st.mode === mode, 'progress ' + bits + ': continue lands on mode ' + mode + ' (' + g.st.mode + ')');
   }
 
+  // ------------------------------------------------------------ G: the polish (what a player is told, seen in the picture)
+  section('G polish');
+  const FB = () => { const q = M._ec_framebuffer(); return M.HEAPU8.slice(q, q + 160 * 144); };
+  const countIn = (fb, x0, y0, w, h, col) => { let n = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (fb[y * 160 + x] === col) n++; return n; };
+  const C = { VOID: 0, NIGHT: 1, DUSK: 2, SLATE: 3, STEEL: 4, FOG: 5, MIST: 6, FROST: 7, FLAME: 10, AMBER: 12, GLOW: 13, SPARK: 14 };
+  const playTo = (g, sched, rt, opts) => { let n = 0; while ((g.st.ph === 2 || g.st.ph === 3) && g.st.rt < rt && n++ < 12000) { const nrt = g.st.rt + 1; g.tick((sched.press.get(nrt) || 0) | (sched.hold.get(nrt) || 0) | ((opts && opts.extra) ? opts.extra(nrt, g.st) : 0)); } return g.st; };
+  // 1: the meter names the clear line, the HUD counts hits against need, the fail cards give reasons
+  {
+    // a player who drops about a third of the keys keeps the meter above its red zone and is told so before the end
+    let seed = 0, g = null, sched = null;
+    for (seed = 1; seed < 40; seed++) {
+      g = freshAt(0); sched = schedule(models[0], 0, { rng: lcg(seed * 31), miss: 0.37 });
+      playOut(g, sched);
+      if (g.st.ph === 4 && g.st.fail === 3) break;
+    }
+    check(g.st.ph === 4 && g.st.fail === 3, 'G1: a player who drops a third of the keys is failed at the END by the clear rule (seed ' + seed + ')');
+    const need = Math.floor((SONG_R[0] * (g.st.ink + 2 * g.st.stray) + 999) / 1000);
+    check(g.st.need === need && need === 50, 'G1: the cart computes the need the card shows (' + g.st.need + ')');
+    const fbEnd = FB();
+    check(countIn(fbEnd, 88, 2, 30, 8, C.FLAME) > 0, 'G1: the live hits/need in the HUD is FLAME when the keys left cannot reach it');
+    const g2 = freshAt(0);
+    playTo(g2, schedule(models[0], 0, { rng: lcg(1), miss: 0 }), 600);
+    const fb0 = FB();
+    const rr = Math.ceil(SONG_R[0] * 12 / 1000), kk = Math.floor(SONG_K[0] * 12 / 20);
+    const ny = 108 - rr * 8 + 7;
+    check(countIn(fb0, 1, ny, 10, 1, C.GLOW) === 10, 'G1: a GLOW notch on the meter at the clear line (pip ' + rr + ')');
+    check(countIn(fb0, 4, 108 - kk * 8, 4, 6, C.AMBER) === 24 && countIn(fb0, 4, 108 - (rr - 1) * 8, 4, 6, C.AMBER) === 24, 'G1: the pips between the fall line and the clear line are AMBER');
+    check(countIn(fb0, 4, 108 - rr * 8, 4, 6, C.GLOW) === 24, 'G1: the pips above the clear line are GLOW');
+    check(countIn(fb0, 88, 2, 30, 8, C.FLAME) === 0, 'G1: the hits/need is not FLAME while the keys left can still reach it');
+  }
+  const srcOf = (f) => fs.readFileSync(path.join(CART_DIR, f), 'utf8');
+  {
+    const pd = srcOf('play_draw.ember');
+    check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG PRESSES /.test(pd) && /EACH COSTS 2/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names wrong presses (source)');
+  }
+
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');
   {
