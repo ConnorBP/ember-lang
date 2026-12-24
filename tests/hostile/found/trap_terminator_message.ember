@@ -1,0 +1,16 @@
+// KNOWN-1 (repaired): the trap raised by a match that runs off its end (the "trap terminator") said "trap terminator" on the interpreter
+// and "trap" on the x64 and arm64 JIT. All now say "trap terminator". Same program as in ../fixed.txt.
+enum Dir : i32 { North = 0, East = 1 }
+global H0: i64 = 0;
+fn a(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 1; },
+        Dir::East => { return 2; }
+    }
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let mut d: Dir = Dir::East;
+    d = ~d;
+    H0 = a(d);
+}

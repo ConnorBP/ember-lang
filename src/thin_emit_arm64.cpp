@@ -55,6 +55,7 @@
 #include <array>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 #include <stdexcept>
 #include <memory>
 #include "trap_detail_intern.hpp"  // intern_native_budget_detail
@@ -144,6 +145,7 @@ struct EmitCtx {
     struct VRegInfo {
         int32_t frame_off = 0;   // 0 = not frame-backed
         const Type* type = nullptr;
+        int8_t reg = -1;         // audio.regs: the spare register that holds the value (x4-x7, x16, x17, or d17-d31 for a float); -1 = none
     };
     std::unordered_map<VReg, VRegInfo> vregs;
     VReg x9_vreg = 0;    // which VReg's int value is currently in x9 (0 = unknown)
@@ -736,7 +738,23 @@ struct EmitCtx {
     // Anything else FAILS CLOSED: the old best-effort "trust x9" fallback
     // turned an unhomed/undefined VReg into whatever x9 happened to hold
     // (a script-chosen value in several F21/F22 shapes).
+    // audio.regs: the spare register that holds v's value, or none
+    int8_t temp_reg_of(VReg v) const {   // the whole-number register, or -1 (a float register is 64 + its number: not read as a whole number)
+        auto it = vregs.find(v);
+        return it != vregs.end() && it->second.reg >= 0 && it->second.reg < 64 ? it->second.reg : int8_t(-1);
+    }
     void load_int_vreg(VReg v) {
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && !kk->second.fp) {
+            make_konst_int(XReg::x9, v, kk->second);
+            x9_vreg = v;
+            return;
+        }
+        if (const int8_t tr = temp_reg_of(v); tr >= 0) {
+            e.mov_reg(XReg::x9, XReg(tr));      // kept normalised when it was defined
+            if (ctx.audio.norm) if (const uint32_t k = norm_key(vreg_type(v))) x9_is_normal(k);
+            x9_vreg = v;
+            return;
+        }
         if (ra_in_reg(v)) {
             e.mov_reg(XReg::x9, ra_reg(v));
             normalize_x9(vreg_type(v));
@@ -767,6 +785,8 @@ struct EmitCtx {
     // x9/x9_vreg bookkeeping is untouched because x9 is not written.
     void load_int_vreg_into(XReg dst, VReg v) {
         if (dst == XReg::x9) { load_int_vreg(v); return; }
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && !kk->second.fp) { make_konst_int(dst, v, kk->second); return; }
+        if (const int8_t tr = temp_reg_of(v); tr >= 0) { e.mov_reg(dst, XReg(tr)); return; }
         if (ra_in_reg(v)) {
             e.mov_reg(dst, ra_reg(v));
             normalize_reg(dst, vreg_type(v));
@@ -791,6 +811,7 @@ struct EmitCtx {
     // loaded (and normalized) into `scratch`. With audio.forward, a value the previous instruction left in x9 is not
     // reloaded, but only when `first` says this is the instruction's first use of x9 (so x9 still holds it).
     XReg int_operand(VReg v, XReg scratch, bool first) {
+        if (const int8_t tr = temp_reg_of(v); tr >= 0) return XReg(tr);   // read-only use by every caller; the value is normalised
         if (ra_in_reg(v) && normalize_is_noop(vreg_type(v))) return ra_reg(v);
         if (scratch == XReg::x9) {
             load_int_vreg_first(v, first);
@@ -825,8 +846,19 @@ struct EmitCtx {
     // Load a float VReg's value into a SPECIFIED ArmVReg (e.g. v1 for a
     // binary op's second operand). Updates v0_vreg only when dst == v0.
     void load_float_vreg_into(ArmVReg dst, VReg v) {
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && kk->second.fp) {
+            load_float_imm_into(dst, kk->second.f, kk->second.f32);   // clobbers x9: the readers allowed for a float constant hold nothing in it
+            x9_vreg = 0;
+            if (dst == ArmVReg::v0) v0_vreg = v;
+            return;
+        }
         auto it = vregs.find(v);
-        if (it != vregs.end() && it->second.frame_off != 0) {
+        if (it != vregs.end() && it->second.reg >= 64) {
+            const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
+            if (is_f32) e.fmov_f32(dst, ArmVReg(it->second.reg - 64));
+            else        e.fmov_f64(dst, ArmVReg(it->second.reg - 64));
+            if (dst == ArmVReg::v0) v0_vreg = v;
+        } else if (it != vregs.end() && it->second.frame_off != 0) {
             bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
             require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
             if (is_f32) frame_load_f32(dst, it->second.frame_off);
@@ -875,6 +907,18 @@ struct EmitCtx {
         int32_t off = meta.frame_off != 0 ? meta.frame_off : ext_home_for(dst);
         vregs[dst] = VRegInfo{0, ty};
         const bool is_f32 = ty && ty->prim == Prim::F32;
+        if (auto tr = temp_reg_.find(dst); tr != temp_reg_.end()) {
+            // audio.regs: the value stays in a register; the home is not written (but it must still be a place inside the frame)
+            if (tr->second < 64) throw std::runtime_error("emit_arm64: internal: a float defined into a whole-number register (fn '" + thf.name + "')");
+            const int8_t fr = int8_t(tr->second - 64);
+            check_frame_span(off, is_f32 ? 4 : 8, "store");
+            if (is_f32) e.fmov_f32(ArmVReg(fr), ArmVReg::v0);
+            else        e.fmov_f64(ArmVReg(fr), ArmVReg::v0);
+            vregs[dst].reg = tr->second;
+            v0_vreg = dst;
+            v0_def_this_instr = true;
+            return;
+        }
         if (off != 0) {
             if (is_f32) frame_store_f32(ArmVReg::v0, off);
             else        frame_store_f64(ArmVReg::v0, off);
@@ -919,6 +963,8 @@ struct EmitCtx {
     // be two independently-defined scalars (the lambda {slot, env} words, as
     // forwarded by the forward pass), whose homes are unrelated.
     void load_pair_word_into(XReg dst, VReg w, const char* what) {
+        if (!konst_.empty()) if (auto kk = konst_.find(w); kk != konst_.end() && !kk->second.fp) { make_konst_int(dst, w, kk->second); return; }
+        if (const int8_t tr = temp_reg_of(w); tr >= 0) { e.mov_reg(dst, XReg(tr)); return; }
         if (ra_in_reg(w)) {
             e.mov_reg(dst, ra_reg(w));
             return;
@@ -980,7 +1026,7 @@ struct EmitCtx {
     void adopt_home_if_unhomed(VReg src, int32_t off, const Type* ty, bool two_word) {
         if (src == 0 || off == 0) return;
         auto it = vregs.find(src);
-        if (it != vregs.end() && it->second.frame_off != 0) return;
+        if (it != vregs.end() && (it->second.frame_off != 0 || it->second.reg >= 0)) return;
         vregs[src] = VRegInfo{off, ty};
         if (two_word) vregs[src + 1] = VRegInfo{off + 8, ty};
     }
@@ -1002,6 +1048,17 @@ struct EmitCtx {
         int32_t off = meta.frame_off != 0 ? meta.frame_off
                     : (ra_off != 0 ? ra_off : ext_home_for(dst));
         vregs[dst] = VRegInfo{0, ty};
+        if (auto tr = temp_reg_.find(dst); tr != temp_reg_.end()) {
+            // audio.regs: the value stays in a register; the home is not written (but it must still be a place inside the frame)
+            if (tr->second >= 64) throw std::runtime_error("emit_arm64: internal: a whole number defined into a float register (fn '" + thf.name + "')");
+            check_frame_span(off, 8, "store");
+            normalize_x9(ty);
+            e.mov_reg(XReg(tr->second), XReg::x9);
+            vregs[dst].reg = tr->second;
+            x9_vreg = dst;
+            x9_def_this_instr = true;
+            return;
+        }
         const int32_t ph = private_home_for(dst);
         if (off != 0 || ph != 0) normalize_x9(ty);
         if (off != 0) {
@@ -2085,6 +2142,183 @@ struct EmitCtx {
         if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
         frame_total = int32_t(next);
     }
+
+    // ─── audio.regs: values that live in a spare register ───
+    // A number defined by one instruction, read only later in the same block, with no call between, and whose home slot nothing else
+    // in the function names, stays in a register: its home is neither written nor read. The registers are ones this emitter never
+    // writes by itself outside a call: x4-x7 (argument registers, written only when a call's arguments are marshalled), x16, x17 (no
+    // use at all), and d17-d31 (v16 is the scratch of stacked float arguments). A trap path ends in a stub that never returns, so what it
+    // clobbers does not matter. A window with a call inside takes none (a call clobbers x4-x7, x16, x17 and d17-d31); a value whose last
+    // read IS a call (its argument) may sit in x16, x17 or d17-d31, which marshalling reads but never writes.
+    std::unordered_map<VReg, int8_t> temp_reg_;
+    // audio.consts: a constant read in its own block is made where it is used (a mov of the number into the register that wants it) and
+    // never stored: no slot write, no slot read, and the value in x9 / v0 before the constant stays where it is.
+    struct KonstInfo { bool fp = false, f32 = false; int64_t i = 0; double f = 0; };
+    std::unordered_map<VReg, KonstInfo> konst_;
+    bool no_clobber_this_instr = false;
+    void make_konst_int(XReg d, VReg v, const KonstInfo& k) {
+        e.mov_reg_imm64(d, k.i);
+        const Type* t = vreg_type(v);
+        if (!(k.i >= 0 && k.i <= 127) && !normalize_is_noop(t)) normalize_reg(d, t);
+    }
+    static bool regs_op_ok(ThinOp op) {
+        switch (op) {
+        case ThinOp::ConstInt: case ThinOp::ConstBool: case ThinOp::ConstFloat: case ThinOp::Move: case ThinOp::LoadFrame:
+        case ThinOp::StoreFrame: case ThinOp::StoreAddr: case ThinOp::LoadGlobal: case ThinOp::StoreGlobal:
+        case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::And: case ThinOp::Or: case ThinOp::Xor:
+        case ThinOp::Shl: case ThinOp::Shr: case ThinOp::Div: case ThinOp::Mod: case ThinOp::Neg: case ThinOp::Not:
+        case ThinOp::BitNot: case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv: case ThinOp::Cmp:
+        case ThinOp::LAnd: case ThinOp::LOr: case ThinOp::Cast: case ThinOp::FieldAddr: case ThinOp::IndexAddr:
+        case ThinOp::BoundsCheck: case ThinOp::DivOverflowCheck: case ThinOp::IntOverflowCheck: case ThinOp::DepthCheck:
+        case ThinOp::BudgetCheck:
+            return true;
+        default:
+            return false;
+        }
+    }
+    // The register class of a definition that goes through pin_int_dst / pin_float_dst with the value in x9 / v0: 1 whole number or bool,
+    // 2 float, 0 none. Decided by the operation (a float compare has the operand type in meta.type, its result is a bool).
+    int regs_def_class(const ThinInstr& in) const {
+        const Type* ty = in.meta.type;
+        auto plain = [&](const Type* t) { return t && !t->is_slice && !t->is_lambda && t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle; };
+        switch (in.op) {
+        case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::And: case ThinOp::Or: case ThinOp::Xor:
+        case ThinOp::Shl: case ThinOp::Shr: case ThinOp::Div: case ThinOp::Mod: case ThinOp::Neg: case ThinOp::BitNot:
+            return plain(ty) && ty->is_int() ? 1 : 0;
+        case ThinOp::Not: case ThinOp::Cmp: case ThinOp::LAnd: case ThinOp::LOr:
+            return 1;
+        case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv:
+            return plain(ty) && ty->is_float() ? 2 : 0;
+        case ThinOp::Cast: case ThinOp::Move: case ThinOp::LoadGlobal:
+            if (!plain(ty)) return 0;
+            if (ty->is_float()) return 2;
+            return (ty->is_int() || ty->prim == Prim::Bool) ? 1 : 0;
+        default:
+            return 0;
+        }
+    }
+    void plan_temp_regs() {
+        if ((!ctx.audio.regs && !ctx.audio.consts) || gc_active() || thf.blocks.empty()) return;
+        // every place a frame offset is named: the definition's own meta.frame_off counts once, anything else makes the slot not a temporary
+        std::unordered_map<int32_t, int> slot_refs;
+        std::unordered_map<VReg, int> defs_of;
+        auto ref = [&](int64_t off, int n = 1) { if (off != 0 && off != -1) slot_refs[int32_t(off)] += n; };
+        for (const auto& p : thf.frame.params) { ref(p.off, 1000); ref(int64_t(p.off) + 8, 1000); }
+        ref(thf.frame.struct_ret_ptr_offset, 1000);
+        ref(thf.frame.rbx_save_offset, 1000);
+        for (const auto& blk : thf.blocks)
+            for (const auto& in : blk.instrs) {
+                ref(in.meta.frame_off);
+                ref(in.meta.data_temp_off);
+                for (int32_t o : in.arg_frame_offs) ref(o);
+                if (in.dst != 0 && in.op != ThinOp::CopyBytes) ++defs_of[in.dst];
+            }
+        std::unordered_map<VReg, int> reads_total;
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                ++reads_total[in.src1]; ++reads_total[in.src2];
+                for (VReg a : in.args) ++reads_total[a];
+                if (in.op == ThinOp::CopyBytes) ++reads_total[in.dst];
+            }
+            ++reads_total[blk.term.cond]; ++reads_total[blk.term.ret];
+        }
+        struct Cand { VReg v; uint32_t def, last; bool fp, last_is_call; };
+        for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
+            const ThinBlock& blk = thf.blocks[b];
+            const uint32_t n = uint32_t(blk.instrs.size());
+            // every read of every VReg in this block, by position (the terminator is position n)
+            std::unordered_map<VReg, std::pair<uint32_t, uint32_t>> span;   // first, last read
+            std::unordered_map<VReg, int> reads_here;
+            auto note = [&](VReg v, uint32_t at) {
+                if (v == 0) return;
+                ++reads_here[v];
+                auto it = span.find(v);
+                if (it == span.end()) span[v] = {at, at};
+                else { it->second.first = std::min(it->second.first, at); it->second.second = std::max(it->second.second, at); }
+            };
+            for (uint32_t i = 0; i < n; ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                note(in.src1, i); note(in.src2, i);
+                for (VReg a : in.args) note(a, i);
+                if (in.op == ThinOp::CopyBytes) note(in.dst, i);
+            }
+            note(blk.term.cond, n); note(blk.term.ret, n);
+            std::vector<Cand> cands;
+            for (uint32_t i = 0; i < n; ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                const bool is_const = in.op == ThinOp::ConstInt || in.op == ThinOp::ConstBool || in.op == ThinOp::ConstFloat;
+                int cls = 0;
+                if (is_const) {
+                    const Type* ct = in.meta.type;
+                    const bool plain = ct && !ct->is_slice && !ct->is_lambda && ct->array_len == 0 && ct->struct_name.empty() && !ct->is_fn_handle;
+                    if (ctx.audio.consts && plain) cls = in.op == ThinOp::ConstFloat ? (ct->is_float() ? 3 : 0) : ((ct->is_int() || ct->prim == Prim::Bool) ? 4 : 0);
+                } else if (ctx.audio.regs) cls = regs_def_class(in);
+                if (in.dst == 0 || cls == 0 || in.meta.frame_off == 0) continue;
+                const VReg v = in.dst;
+                if (defs_of[v] != 1 || slot_refs[in.meta.frame_off] != 1) continue;
+                if (private_home.count(v) || ext_slice_home.count(v) || ra_get(v) || ra_frame_off(v) != 0) continue;
+                if (ra && ra->enabled && ra->frame_reg_map.count(in.meta.frame_off)) continue;
+                const bool fp = cls == 2 || cls == 3;
+                auto sp = span.find(v);
+                if (sp == span.end() || sp->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
+                // the reads must all be in this block (a read elsewhere is not in `span`); count them against the function-wide uses
+                cands.push_back({v, i, sp->second.second, fp, false});
+            }
+            if (cands.empty()) continue;
+            // a call (or anything outside the known list) inside the window
+            auto window_ok = [&](const Cand& c, bool& call_at_last) {
+                call_at_last = false;
+                for (uint32_t i = c.def + 1; i <= c.last && i < n; ++i) {
+                    const ThinInstr& in = blk.instrs[i];
+                    if (is_call_op(in.op)) {
+                        if (i != c.last) return false;
+                        call_at_last = true;
+                        continue;
+                    }
+                    if (!regs_op_ok(in.op)) return false;
+                }
+                return true;
+            };
+            static const int8_t kIntPool[] = {16, 17, 4, 5, 6, 7};      // x16, x17 first: a call may read them
+            static const int8_t kFpPool[] = {17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+            std::unordered_map<int, uint32_t> busy;   // register key -> last read index of its current value
+            for (const Cand& c0 : cands) {
+                Cand c = c0;
+                if (reads_total[c.v] != reads_here[c.v]) continue;   // also read in another block
+                bool call_at_last = false;
+                if (!window_ok(c, call_at_last)) continue;
+                if (blk.instrs[c.def].op == ThinOp::ConstInt || blk.instrs[c.def].op == ThinOp::ConstBool || blk.instrs[c.def].op == ThinOp::ConstFloat) {
+                    const ThinInstr& d = blk.instrs[c.def];
+                    if (c.fp) {   // reads load it through x9: only a float operation of v0 / v1 may read it
+                        bool ok = true;
+                        for (uint32_t i = c.def + 1; i <= c.last && i < n; ++i) {
+                            const ThinInstr& r = blk.instrs[i];
+                            if (r.src1 != c.v && r.src2 != c.v) continue;
+                            if (!(r.op == ThinOp::FAdd || r.op == ThinOp::FSub || r.op == ThinOp::FMul || r.op == ThinOp::FDiv)) ok = false;
+                        }
+                        if (!ok || c.last >= n) continue;
+                    }
+                    KonstInfo k; k.fp = c.fp; k.f32 = d.meta.is_f32 != 0; k.i = d.op == ThinOp::ConstBool ? (d.imm.i ? 1 : 0) : d.imm.i; k.f = d.imm.f;
+                    konst_[c.v] = k;
+                    continue;
+                }
+                if (!ctx.audio.regs) continue;
+                // a read in a call's argument list for a register the marshalling writes (x4-x7) would be clobbered: only x16/x17 and d17+
+                const int8_t* pool = c.fp ? kFpPool : kIntPool;
+                const size_t pn = c.fp ? sizeof kFpPool : sizeof kIntPool;
+                for (size_t k = 0; k < pn; ++k) {
+                    const int8_t r = pool[k];
+                    if (!c.fp && call_at_last && r < 16) continue;
+                    const int key = (c.fp ? 100 : 0) + r;
+                    auto bi = busy.find(key);
+                    if (bi != busy.end() && bi->second >= c.def) continue;
+                    busy[key] = c.last;
+                    temp_reg_[c.v] = int8_t(r + (c.fp ? 64 : 0));   // 64 and up: a float register
+                    break;
+                }
+            }
+        }
+    }
     int32_t private_home_for(VReg v) const {
         auto it = private_home.find(v);
         return it != private_home.end() ? it->second : 0;
@@ -2664,7 +2898,7 @@ struct EmitCtx {
             // nothing to emit
             CompiledFn out; out.name = thf.name; return out;
         }
-        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx) compute_use_counts();
+        if (ctx.audio.cmp_branch || ctx.audio.index || ctx.audio.intidx || ctx.audio.boolbr) compute_use_counts();
         if (ctx.audio.direct) compute_def_counts();
         // allocate block labels
         block_labels.resize(thf.blocks.size());
@@ -2684,6 +2918,7 @@ struct EmitCtx {
         // frame plan: emitter-allocated slice / private homes (must run
         // before the prologue sizes the frame).
         plan_frame();
+        plan_temp_regs();
         // prologue
         emit_prologue();
         // param spills (parameters are read back with LoadFrame)
@@ -2719,7 +2954,7 @@ struct EmitCtx {
                         info.frame_off = pit->second;
                     else if (in.meta.frame_off != 0 &&
                              in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice &&
-                             in.op != ThinOp::FieldAddr)
+                             in.op != ThinOp::FieldAddr && !temp_reg_.count(in.dst))
                         info.frame_off = in.meta.frame_off;
                 }
             }
@@ -2749,6 +2984,12 @@ struct EmitCtx {
                 if (in.op == ThinOp::DepthCheck && ii + 1 < n_ins && inlines_native(blk.instrs[ii + 1])) {
                     x9_def_this_instr = v0_def_this_instr = false;
                     continue;
+                }
+                // audio.boolbr: a compare whose bool is only tested for false (or true) by the instruction that ends the block, or
+                // directly by the branch, becomes cmp + conditional jump. Nothing between the two may make code (a constant made at its use).
+                if (ctx.audio.boolbr && in.op == ThinOp::Cmp && blk.term.kind == TermKind::Branch && try_fuse_bool_branch(blk, ii, next_id)) {
+                    term_done = true;
+                    break;
                 }
                 // audio.cmp_branch: an integer compare that only feeds this block's branch
                 if (ctx.audio.cmp_branch && ii + 1 == n_ins && blk.term.kind == TermKind::Branch &&
@@ -2882,11 +3123,13 @@ struct EmitCtx {
 
     // true when `in` is a CallNative this compile replaces with inline code
     NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
-        if (!ctx.audio.inline_samples || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
+        if ((!ctx.audio.inline_samples && !ctx.audio.mathops) || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
             return NativeIntrinsic::None;
         auto it = ctx.natives->find(in.meta.native_name);
         if (it == ctx.natives->end()) return NativeIntrinsic::None;
         const NativeIntrinsic k = it->second.intrinsic;
+        if (is_math_intrinsic(k)) return ctx.audio.mathops ? math_intrinsic_checked(in, k) : NativeIntrinsic::None;
+        if (!ctx.audio.inline_samples) return NativeIntrinsic::None;
         const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
         const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
         if (k == NativeIntrinsic::None) return k;
@@ -2902,7 +3145,77 @@ struct EmitCtx {
         }
         return k;
     }
-    bool inlines_native(const ThinInstr& in) const { return intrinsic_of(in) != NativeIntrinsic::None; }
+    // a math native keeps its DepthCheck (the call depth the native would have used is still counted); the sample accessors drop it
+    bool inlines_native(const ThinInstr& in) const { const NativeIntrinsic k = intrinsic_of(in); return k != NativeIntrinsic::None && !is_math_intrinsic(k); }
+    // the exact signature the native was registered with, else None (a script that binds another function to the name has a different NativeSig)
+    NativeIntrinsic math_intrinsic_checked(const ThinInstr& in, NativeIntrinsic k) const {
+        auto prim_is = [](const Type* t, Prim p) { return t && t->prim == p && t->struct_name.empty() && !t->is_slice && !t->is_lambda && t->array_len == 0; };
+        auto sig = [&](Prim ret, Prim a0, Prim a1, bool two) {
+            if (in.args.size() != (two ? 2u : 1u) || in.arg_types.size() != in.args.size() || !prim_is(in.ret_type, ret)) return false;
+            return prim_is(in.arg_types[0], a0) && (!two || prim_is(in.arg_types[1], a1));
+        };
+        bool ok = false;
+        switch (k) {
+        case NativeIntrinsic::MathSqrtF32: case NativeIntrinsic::MathAbsF32: case NativeIntrinsic::MathFloorF32: ok = sig(Prim::F32, Prim::F32, Prim::F32, false); break;
+        case NativeIntrinsic::MathSqrtF64: case NativeIntrinsic::MathAbsF64: case NativeIntrinsic::MathFloorF64: ok = sig(Prim::F64, Prim::F64, Prim::F64, false); break;
+        case NativeIntrinsic::MathAbsI64: ok = sig(Prim::I64, Prim::I64, Prim::I64, false); break;
+        case NativeIntrinsic::MathMinF32: case NativeIntrinsic::MathMaxF32: ok = sig(Prim::F32, Prim::F32, Prim::F32, true); break;
+        case NativeIntrinsic::MathMinF64: case NativeIntrinsic::MathMaxF64: ok = sig(Prim::F64, Prim::F64, Prim::F64, true); break;
+        case NativeIntrinsic::MathMinI64: case NativeIntrinsic::MathMaxI64: ok = sig(Prim::I64, Prim::I64, Prim::I64, true); break;
+        default: break;
+        }
+        // A native call counts one level of call depth (DepthCheck before, a decrement after). Inline code makes no call, so it is only
+        // equal to the native where the depth is not counted (nodepth, or a host without depth checks).
+        if (ctx.emit_depth_checks) ok = false;
+        return ok ? k : NativeIntrinsic::None;
+    }
+    // sqrt, abs, floor, min, max: the inline form of ext_math's function, same result for every input. min is `a < b ? a : b` and max
+    // is `a > b ? a : b` (so a NaN operand or a pair of zeros gives the second operand, as the native does): compare, then select.
+    void emit_inline_math(const ThinInstr& in, NativeIntrinsic k) {
+        const bool is_int = k == NativeIntrinsic::MathAbsI64 || k == NativeIntrinsic::MathMinI64 || k == NativeIntrinsic::MathMaxI64;
+        if (is_int) {
+            const bool two = k != NativeIntrinsic::MathAbsI64;
+            // x9 first, x10 last: a frame home out of ldur's reach is read through x10 (see frame_load64), and a load into x9 must not
+            // overwrite a second operand that lives only in x9
+            bool b_in_x9 = false;
+            if (two && in.args[1] == x9_vreg) {
+                auto bi = vregs.find(in.args[1]);
+                b_in_x9 = temp_reg_of(in.args[1]) < 0 && !konst_.count(in.args[1]) && !ra_in_reg(in.args[1]) &&
+                          (bi == vregs.end() || bi->second.frame_off == 0);
+            }
+            if (b_in_x9) e.mov_reg(XReg::x10, XReg::x9);
+            load_int_vreg(in.args[0]);                                 // x9 = a
+            if (two && !b_in_x9) load_int_vreg_into(XReg::x10, in.args[1]);
+            if (!two) { e.cmp_reg_imm(XReg::x9, 0); e.insn(0xDA800400u | (uint32_t(XReg::x9) << 16) | (uint32_t(ArmCond::ge) << 12) | (uint32_t(XReg::x9) << 5) | uint32_t(XReg::x9)); }   // x9 = x9 < 0 ? -x9 : x9
+            else {
+                e.cmp_reg(XReg::x9, XReg::x10);
+                e.csel(XReg::x9, XReg::x9, XReg::x10, k == NativeIntrinsic::MathMinI64 ? ArmCond::lt : ArmCond::gt);
+            }
+            x9_vreg = 0; v0_vreg = 0;
+            if (in.dst != 0) { record_dst_x9(in.dst, in.ret_type); pin_int_dst(in.dst, in.meta, in.ret_type); }
+            return;
+        }
+        const bool f32 = k == NativeIntrinsic::MathSqrtF32 || k == NativeIntrinsic::MathAbsF32 || k == NativeIntrinsic::MathFloorF32 ||
+                         k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMaxF32;
+        const bool two = k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMaxF32 || k == NativeIntrinsic::MathMinF64 || k == NativeIntrinsic::MathMaxF64;
+        if (two) load_float_vreg_into(ArmVReg::v1, in.args[1]);
+        load_float_vreg(in.args[0]);                                   // v0 = a
+        const uint32_t ft = f32 ? 0u : 0x400000u;                      // the type field: s = 0, d = 1 (bit 22)
+        switch (k) {
+        case NativeIntrinsic::MathSqrtF32: case NativeIntrinsic::MathSqrtF64: e.insn(0x1E21C000u | ft); break;   // fsqrt v0, v0
+        case NativeIntrinsic::MathAbsF32: case NativeIntrinsic::MathAbsF64:    e.insn(0x1E20C000u | ft); break;   // fabs v0, v0
+        case NativeIntrinsic::MathFloorF32: case NativeIntrinsic::MathFloorF64: e.insn(0x1E254000u | ft); break;  // frintm v0, v0
+        default: {
+            if (f32) e.fcmp_f32(ArmVReg::v0, ArmVReg::v1); else e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
+            const bool is_min = k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMinF64;
+            const ArmCond cc = is_min ? ArmCond::mi : ArmCond::gt;     // mi: a < b (false when unordered); gt: a > b (false when unordered)
+            e.insn(0x1E200C00u | ft | (1u << 16) | (uint32_t(cc) << 12) | (0u << 5) | 0u);   // fcsel v0, v0, v1, cc
+            break;
+        }
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        if (in.dst != 0) { record_dst_v0(in.dst, in.ret_type); pin_float_dst(in.dst, in.meta, in.ret_type); }
+    }
 
     // audio_load_sample / audio_store_sample (+_f64) as inline code. Same guards as extensions/audio/ext_audio.cpp: a null
     // context, the wrong sample precision, a channel or index out of range, a missing buffer table or channel pointer
@@ -3155,22 +3468,40 @@ struct EmitCtx {
     // else (scratch use of x9/v0 by guards, float immediates, libc helpers,
     // stores, ...) drops the claim, so load_*_vreg can never "find" a value in
     // a register that was clobbered in between.
+    // A constant made where it is used: no code here. Its slot must still be a place inside the frame (the same refusal as a store).
+    bool konst_def(const ThinInstr& in) {
+        auto kk = konst_.find(in.dst);
+        if (kk == konst_.end()) return false;
+        const int32_t off = in.meta.frame_off != 0 ? in.meta.frame_off : ext_home_for(in.dst);
+        check_frame_span(off, kk->second.fp && kk->second.f32 ? 4 : 8, "store");
+        vregs[in.dst] = VRegInfo{0, in.meta.type};
+        no_clobber_this_instr = true;
+        return true;
+    }
     void emit_instr(const ThinInstr& in) {
+        no_clobber_this_instr = false;
         x9_def_this_instr = false;
         v0_def_this_instr = false;
         emit_instr_body(in);
-        if (!x9_def_this_instr) x9_vreg = 0;
-        if (!v0_def_this_instr) v0_vreg = 0;
+        if (in.dst != 0 && !temp_reg_.empty() && temp_reg_.count(in.dst)) {
+            auto vi = vregs.find(in.dst);
+            if (vi == vregs.end() || vi->second.reg != temp_reg_[in.dst])
+                throw std::runtime_error("emit_arm64: internal: a register-kept value was not defined through its register (fn '" + thf.name + "')");
+        }
+        if (!x9_def_this_instr && !no_clobber_this_instr) x9_vreg = 0;
+        if (!v0_def_this_instr && !no_clobber_this_instr) v0_vreg = 0;
     }
     void emit_instr_body(const ThinInstr& in) {
         switch (in.op) {
         // ── constants ──
         case ThinOp::ConstInt:
+            if (konst_def(in)) break;
             e.mov_reg_imm64(XReg::x9, in.imm.i);
             record_dst_x9(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
             break;
         case ThinOp::ConstBool:
+            if (konst_def(in)) break;
             e.mov_reg_imm64(XReg::x9, in.imm.i ? 1 : 0);
             record_dst_x9(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
@@ -3180,6 +3511,7 @@ struct EmitCtx {
             // (mov_reg_imm64 of the reinterpreted bits) then fmov_int_to_fp.
             // Value-equivalent to emit_x64's movq/movd-from-rax rodata path.
             bool is_f32 = (in.meta.is_f32 != 0);
+            if (konst_def(in)) break;
             load_float_imm_into(ArmVReg::v0, in.imm.f, is_f32);
             record_dst_v0(in.dst, in.meta.type);
             pin_float_dst(in.dst, in.meta, in.meta.type);
@@ -4498,11 +4830,10 @@ struct EmitCtx {
     }
 
     // ─── compare (cmp + cset) ───
-    void emit_cmp(const ThinInstr& in) {
+    // Float compare: the fcmp, and the condition that is true when the predicate holds.
+    ArmCond emit_float_cmp_flags(const ThinInstr& in) {
         const Type* ty = in.meta.type;
-        bool is_float = (in.meta.is_f32 != 0) || (ty && ty->is_float());
-        uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
-        if (is_float) {
+        const uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
             // ARM fcmp sets NZCV with V=1 for unordered (NaN) operands. The
             // advisor-confirmed condition mapping (lt/le treat unordered as
             // true, which is WRONG for ember's float < / <= — they must be
@@ -4535,16 +4866,80 @@ struct EmitCtx {
             widen_if_f32(ArmVReg::v0, in.src1);
             v0_vreg = 0;   // v0 was widened in place: no longer src1's value
             e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
-            ArmCond cc;
-            switch (cmp_pred) {
-            case 0: cc = ArmCond::eq; break;   // Eq
-            case 1: cc = ArmCond::ne; break;   // Neq
-            case 2: cc = ArmCond::mi; break;   // Lt  (NOT lt — mi is false on unordered)
-            case 3: cc = ArmCond::ls; break;   // Le  (NOT le — ls is false on unordered)
-            case 4: cc = ArmCond::gt; break;   // Gt
-            case 5: cc = ArmCond::ge; break;   // Ge
-            default: cc = ArmCond::eq; break;
+        switch (cmp_pred) {
+        case 0: return ArmCond::eq;   // Eq
+        case 1: return ArmCond::ne;   // Neq
+        case 2: return ArmCond::mi;   // Lt  (NOT lt: mi is false on unordered)
+        case 3: return ArmCond::ls;   // Le  (NOT le: ls is false on unordered)
+        case 4: return ArmCond::gt;   // Gt
+        case 5: return ArmCond::ge;   // Ge
+        default: return ArmCond::eq;
+        }
+    }
+    // audio.boolbr (see the walk): `blk.instrs[ii]` is a Cmp. True when it was emitted together with the branch that ends the block.
+    bool try_fuse_bool_branch(const ThinBlock& blk, size_t ii, uint32_t next_id) {
+        const ThinInstr& p = blk.instrs[ii];
+        const size_t n = blk.instrs.size();
+        if (p.dst == 0 || use_count(p.dst) != 1) return false;
+        const bool pf = (p.meta.is_f32 != 0) || (p.meta.type && p.meta.type->is_float());
+        // 1. the compare is the last instruction: the branch tests its bool directly
+        bool invert = false;
+        size_t last = ii;
+        if (ii + 1 == n) {
+            if (p.dst != blk.term.cond) return false;
+        } else {
+            // 2. a test of the bool for false: `Cmp(eq|ne, p, zero)` or `Not p`, the last instruction, nothing that makes code between
+            const ThinInstr& f = blk.instrs[n - 1];
+            if (f.dst == 0 || f.dst != blk.term.cond || use_count(f.dst) != 1 || f.src1 != p.dst) return false;
+            for (size_t k = ii + 1; k + 1 < n; ++k) {
+                const ThinInstr& m = blk.instrs[k];
+                const bool k_konst = (m.op == ThinOp::ConstInt || m.op == ThinOp::ConstBool) && konst_.count(m.dst) && !konst_[m.dst].fp;
+                if (!k_konst) return false;
             }
+            if (f.op == ThinOp::Not) invert = true;
+            else if (f.op == ThinOp::Cmp && (f.meta.cmp == 0 || f.meta.cmp == 1)) {
+                const bool ff = (f.meta.is_f32 != 0) || (f.meta.type && f.meta.type->is_float());
+                if (ff) return false;
+                if (f.src2 == 0) { if (f.imm.i != 0) return false; }
+                else {
+                    auto kk = konst_.find(f.src2);
+                    if (kk == konst_.end() || kk->second.fp || kk->second.i != 0) return false;
+                    if (f.src2 == p.dst) return false;
+                }
+                invert = f.meta.cmp == 0;     // (p == 0): true when p is false
+            } else return false;
+            last = n - 1;
+        }
+        for (size_t k = ii + 1; k < last; ++k) emit_instr(blk.instrs[k]);   // constants made at their use: no code (bookkeeping only)
+        x9_def_this_instr = v0_def_this_instr = false;
+        const ArmCond cc = pf ? emit_float_cmp_flags(p) : emit_int_cmp_flags(p);
+        // neither bool is written, but their slots must still lie inside the frame
+        for (VReg d : {p.dst, last == ii ? VReg(0) : blk.instrs[last].dst}) {
+            if (d == 0) continue;
+            const ThinInstr& di = (d == p.dst) ? p : blk.instrs[last];
+            const int32_t off = di.meta.frame_off != 0 ? di.meta.frame_off : ext_home_for(d);
+            check_frame_span(off, 8, "store");
+        }
+        const ArmCond tcc = invert ? ArmCond(uint8_t(cc) ^ 1) : cc;   // the condition under which the branch is taken
+        const ArmCond inv = ArmCond(uint8_t(tcc) ^ 1);
+        if (ctx.audio.layout && blk.term.false_target == next_id) {
+            e.b_cond(tcc, label_for(blk.term.target));
+        } else if (ctx.audio.layout && blk.term.target == next_id) {
+            e.b_cond(inv, label_for(blk.term.false_target));
+        } else {
+            e.b_cond(tcc, label_for(blk.term.target));
+            e.b(label_for(blk.term.false_target));
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        return true;
+    }
+    void emit_cmp(const ThinInstr& in) {
+        const Type* ty = in.meta.type;
+        bool is_float = (in.meta.is_f32 != 0) || (ty && ty->is_float());
+        uint8_t cmp_pred = in.meta.cmp;  // 0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge
+        if (is_float) {
+            // the compare and its condition: see emit_float_cmp_flags
+            const ArmCond cc = emit_float_cmp_flags(in);
             e.cset(XReg::x9, cc);   // x9 = (cond) ? 1 : 0
             const Type* resty = in.meta.type ? in.meta.type : &type_bool();
             record_dst_x9(in.dst, resty);
@@ -4766,7 +5161,8 @@ struct EmitCtx {
             pass_x8_hidden = native_ret_cls.indirect;
         }
         if (const NativeIntrinsic k = intrinsic_of(in); k != NativeIntrinsic::None) {
-            emit_inline_sample(in, k);
+            if (is_math_intrinsic(k)) emit_inline_math(in, k);
+            else emit_inline_sample(in, k);
             return;
         }
         // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if pass_x8_hidden).

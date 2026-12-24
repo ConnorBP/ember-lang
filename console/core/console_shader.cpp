@@ -1,6 +1,7 @@
 // console_shader.cpp - see console_shader.hpp. Four parts: the compile-time pre-pass, the hidden natives, the frame list of
 // `shade` calls with the CPU version that resolves them, and the ec_shade_* ABI hosts that draw shaders themselves use.
 #include "console_shader.hpp"
+#include "console_shader_scan.hpp"
 
 #include "binding_builder.hpp"
 #include "console_internal.hpp"
@@ -638,17 +639,10 @@ void shade_compact() {
     Device& d = device();
     // a call is alive when a pixel shows it, or when a living call's snapshot of the picture has its pixels in it
     std::vector<char> live(g_calls.size(), 0);
-    for (int i = 0; i < kFbBytes; ++i)
-        {
-            if (d.fb[i] >= kHoleBase && size_t(d.fb[i] - kHoleBase) < live.size()) live[size_t(d.fb[i] - kHoleBase)] = 1;
-            if (d.away_used && d.hu[i] >= kHoleBase && size_t(d.hu[i] - kHoleBase) < live.size()) live[size_t(d.hu[i] - kHoleBase)] = 1;
-        }
+    scan::mark_live(d.fb, live.size(), live.data());
+    if (d.away_used) scan::mark_live(d.hu, live.size(), live.data());
     for (size_t j = g_calls.size(); j-- > 0;)
-        if (live[j] && !g_calls[j].snap_fb.empty())
-            for (int i = 0; i < kFbBytes; ++i) {
-                const int f = g_calls[j].snap_fb[size_t(i)];
-                if (f >= kHoleBase && size_t(f - kHoleBase) < j) live[size_t(f - kHoleBase)] = 1;
-            }
+        if (live[j] && !g_calls[j].snap_fb.empty()) scan::mark_live(g_calls[j].snap_fb.data(), j, live.data());
     int remap[256];
     for (int& r : remap) r = 0;
     std::vector<ShadeCall> keep;
@@ -659,13 +653,10 @@ void shade_compact() {
         }
     const bool changed = keep.size() != g_calls.size();   // the calls were moved into `keep` above: they go back either way
     if (changed) {
-        for (int i = 0; i < kFbBytes; ++i) {
-            if (d.fb[i] >= kHoleBase) d.fb[i] = uint8_t(remap[d.fb[i]]);
-            if (d.hu[i] >= kHoleBase) d.hu[i] = uint8_t(remap[d.hu[i]]);
-        }
+        scan::remap_px(d.fb, remap);
+        scan::remap_px(d.hu, remap);
         for (ShadeCall& c : keep)
-            for (uint8_t& f : c.snap_fb)
-                if (f >= kHoleBase) f = uint8_t(remap[f]);
+            if (!c.snap_fb.empty()) scan::remap_px(c.snap_fb.data(), remap);
     }
     g_calls = std::move(keep);
     if (changed) invalidate();

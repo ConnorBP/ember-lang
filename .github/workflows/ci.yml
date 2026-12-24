@@ -11,7 +11,7 @@
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
-#   backend-conf — the wasm backend's conformance suite (ctest -L backend_conf), the only job that runs it
+#   backend-conf — the wasm backend's conformance suite and the differential fuzzer's fixed run (ctest -L backend_conf), the only job that runs them
 #   console-web-modules - node ABI gate on the committed web/console modules
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
@@ -255,7 +255,7 @@ jobs:
   # exclude the backend_conf label). NO_WORKLET=1: the AudioWorklet part of the filters test is not run here.
   backend-conf:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -268,7 +268,7 @@ jobs:
       - name: Configure + build the runners
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_conf
-          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref
+          cmake --build build_conf -j "$(nproc)" --target ember_cli backend_conf_runner backend_conf_runner_mut filter_ref math_matrix_runner
       - name: ctest -L backend_conf
         env:
           NO_WORKLET: "1"   # no AudioWorklet render in CI whatever browser the image ships; it is run locally
@@ -688,6 +688,34 @@ jobs:
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
 
+  # ---- Hostile programs (docs/planning/plan_ARM_SPEED.md 4.3, point 4) ----
+  # tests/hostile/gen_hostile.py makes nasty but valid programs (recursion at the depth limit, the budget running out everywhere, indexes at the
+  # edges of every width, division and shifts at their limits, floats, many live values, more than eight arguments, ...). Each runs on the
+  # interpreter and on JIT levels 0 and 2 in one process and must give the same result, the same trap (message, line, column), the same units.
+  # A fixed set: 1,500 programs on this machine's JIT and 150 on the AArch64 JIT under qemu-user (the same 150 natively: the interpreter's
+  # transcripts must also agree between the two architectures). The run itself takes about a minute; the build is the rest.
+  hostile-programs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (GCC, Ninja, aarch64 cross-compiler, QEMU)
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build hostile_run (native and AArch64)
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON -B build_hostile
+          cmake -G Ninja -S . -B build_hostile_arm64 \
+            -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+          cmake --build build_hostile --target hostile_run -j "$(nproc)"
+          cmake --build build_hostile_arm64 --target hostile_run -j "$(nproc)"
+      - name: Run the fixed set
+        run: |
+          bash tests/hostile/run_hostile.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
+
   # ---- Linux AArch64 (glibc) native JIT under qemu-user (ADVISORY) ----
   # TODO: drop continue-on-error (or make required) once green for a few runs.
   linux-arm64-qemu:
@@ -786,11 +814,11 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test
+            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(handheld_scores|filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers|handheld_scores)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
@@ -811,6 +839,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_shader_e2e$' --output-on-failure
+      - name: Run the real binary with the tick overlapped with the GPU (the same state and window as without; a skip is a failure here)
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_overlap_e2e$' --output-on-failure
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native

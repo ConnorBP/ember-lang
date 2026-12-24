@@ -87,7 +87,7 @@ class ShaderGl {
   // The sprites that wait on the shaders' depth (ec_away_hu / ec_away_dist): set before render(), null for none.
   void set_away(const uint8_t* hu, const uint16_t* dz) { away_hu_ = hu; away_dz_ = dz; }
   // The fused pass (plan_GPU_SHADERS 7.3 D): one pass of 160 x 144 with three attachments (the display's cells, the colour index, the light) draws the one
-  // full-screen shader, merges the cart's picture and does the display's first pass. It is used for a frame of exactly one `shade` call with fuse_ok,
+  // shader (over the whole screen or a rectangle), merges the cart's picture and does the display's first pass. It is used for a frame of exactly one `shade` call with fuse_ok,
   // whose program has `u_fuse` (a generated shader with the new main), when set_draw_buffers() was given the function; every other frame is drawn as
   // before. render() then only prepares (the uploads); the display draws the pass from where it draws its P0 (DisplayGl::set_p0_hook), because the pass
   // needs the table and the level of this frame: draw_fused() does and returns the cells texture, 0 when this frame is not fused.

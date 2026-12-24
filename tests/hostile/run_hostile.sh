@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# run_hostile.sh - the fixed hostile-program set of plan_ARM_SPEED.md 4.3 (the CI job "hostile-programs"; about a minute).
+#
+#   tests/hostile/run_hostile.sh HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]
+#   tests/hostile/run_hostile.sh --long SECONDS SEED HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]    a long run by hand (batches of new programs)
+#
+# Fixed set: 1500 programs (seed 101) on this machine's JIT, and 150 programs (seed 102) on an AArch64 build under qemu-user, if the second
+# binary is given. In both, every program runs on the interpreter and on JIT levels 0 and 2 and the three must agree: same result, same trap
+# (message, line, column), same units, same globals. The 150 programs also run natively here and their interpreter transcripts must be
+# the same on both architectures (a digest per program). Exit 0 only if everything agrees and (--strict) every program compiled.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+GEN="$HERE/gen_hostile.py"
+QEMU="${QEMU:-qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib}"
+PY="${PYTHON:-python3}"
+WORK="$(mktemp -d)"
+
+if [ "${1:-}" = "--long" ]; then
+  SECS="$2"; SEED="$3"; HOST="$4"; ARM="${5:-}"
+  END=$(( $(date +%s) + SECS )); B=0; rc=0
+  while [ "$(date +%s)" -lt "$END" ]; do
+    "$PY" -B "$GEN" --seed "$SEED" --first $((B * 500)) --count 500 --out "$WORK/b.txt"
+    if [ -n "$ARM" ]; then
+      # shellcheck disable=SC2086
+      $QEMU "$ARM" --strict --verbose "$WORK/b.txt" || rc=1
+    else
+      "$HOST" --strict --verbose "$WORK/b.txt" || rc=1
+    fi
+    B=$((B + 1))
+  done
+  echo "long run done: $B batches of 500 (seed $SEED, first index 0), exit $rc"
+  exit $rc
+fi
+
+HOST="${1:?usage: run_hostile.sh HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]}"; ARM="${2:-}"
+"$PY" -B "$GEN" --seed 101 --count 1500 --out "$WORK/host.txt" || exit 1
+"$PY" -B "$GEN" --seed 102 --count 150 --out "$WORK/arm.txt" || exit 1
+rc=0
+"$HOST" --strict --min-jit 80 --verbose "$WORK/host.txt" > "$WORK/host.log" 2>&1 &
+P1=$!
+if [ -n "$ARM" ]; then
+  # shellcheck disable=SC2086
+  $QEMU "$ARM" --strict --min-jit 80 --verbose --digests "$WORK/arm.txt" > "$WORK/arm.log" 2>&1 &
+  P2=$!
+fi
+"$HOST" --strict --min-jit 80 --modes i --digests "$WORK/arm.txt" > "$WORK/arm_native.log" 2>&1 || rc=1
+wait "$P1" || { rc=1; echo "FAIL: native run"; }
+if [ -n "$ARM" ]; then
+  wait "$P2" || { rc=1; echo "FAIL: arm64 run under qemu"; }
+  if ! diff <(grep '^DIGEST' "$WORK/arm.log") <(grep '^DIGEST' "$WORK/arm_native.log") > "$WORK/digest.diff"; then
+    rc=1; echo "FAIL: interpreter transcripts differ between the architectures:"; head -20 "$WORK/digest.diff"
+  fi
+fi
+tail -3 "$WORK/host.log"
+[ -n "$ARM" ] && tail -3 "$WORK/arm.log"
+if [ "$rc" != 0 ]; then
+  grep -h -A8 '^DIFF\|^FAIL\|^HANG\|^INVALID' "$WORK/host.log" "${ARM:+$WORK/arm.log}" 2>/dev/null | head -80
+fi
+echo "hostile programs: exit $rc (logs in $WORK)"
+exit $rc

@@ -4315,13 +4315,15 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         }
         if (u->op == UnaryExpr::Op::Neg) {
             if (ot && ot->is_float()) {
-                // 0.0 - operand (value-equivalent; see thin_lower.hpp note on -0.0).
+                // operand * -1.0: exact for every finite value and infinity, and it keeps the sign of zero
+                // (-(+0.0) is -0.0, as on the tree-walker; `0.0 - x` gave +0.0, so 1.0 / -(0.0) was +inf
+                // here and -inf there). A NaN stays a NaN.
                 bool f64 = ot->prim == Prim::F64;
-                VReg zero = new_vreg(ot);
-                ThinInstr& z = emit(ThinOp::ConstFloat, zero, 0, 0, loc);
-                z.imm.f = 0.0; z.meta.type = ot; z.meta.is_f32 = f64 ? 0 : 1; z.meta.width = f64 ? 8 : 4;
+                VReg m1 = new_vreg(ot);
+                ThinInstr& z = emit(ThinOp::ConstFloat, m1, 0, 0, loc);
+                z.imm.f = -1.0; z.meta.type = ot; z.meta.is_f32 = f64 ? 0 : 1; z.meta.width = f64 ? 8 : 4;
                 VReg res = new_vreg(ot);
-                ThinInstr& in = emit(ThinOp::FSub, res, zero, operand.vreg, loc);
+                ThinInstr& in = emit(ThinOp::FMul, res, operand.vreg, m1, loc);
                 in.meta.type = ot; in.meta.is_f32 = f64 ? 0 : 1; in.meta.width = f64 ? 8 : 4;
                 return { LoweredValue::Scalar, res, 0, ot };
             }
@@ -6604,3 +6606,46 @@ ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx) {
 }
 
 } // namespace ember
+
+namespace ember {
+
+int32_t thin_call_graph_depth(const std::vector<const ThinFunction*>& fns,
+                              const std::function<std::vector<uint32_t>(const ThinInstr&)>& indirect) {
+    const size_t n = fns.size();
+    std::unordered_map<int32_t, uint32_t> slot_to_fn;
+    for (uint32_t i = 0; i < n; ++i) slot_to_fn[fns[i]->slot] = i;
+    std::vector<std::vector<uint32_t>> edges(n);
+    std::vector<uint8_t> has_native(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        for (const auto& b : fns[i]->blocks) for (const auto& in : b.instrs) {
+            if (in.op == ThinOp::CallScript) {
+                auto it = slot_to_fn.find(in.meta.slot);
+                if (it == slot_to_fn.end()) return -1;
+                edges[i].push_back(it->second);
+            } else if (in.op == ThinOp::CallNative) has_native[i] = 1;
+            else if (in.op == ThinOp::CallIndirect && indirect) {   // every function the handle may reach
+                for (uint32_t c : indirect(in)) edges[i].push_back(c);
+            }
+            else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
+        }
+    }
+    // longest chain by DFS with colours; any back edge means recursion
+    std::vector<int32_t> depth(n, -1);
+    std::vector<uint8_t> col(n, 0);
+    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
+        col[u] = 1;
+        int32_t d = has_native[u] ? 1 : 0;
+        for (uint32_t v : edges[u]) {
+            if (col[v] == 1) return false;
+            if (col[v] == 0 && !go(v)) return false;
+            d = std::max(d, depth[v] + 1);
+        }
+        col[u] = 2; depth[u] = d;
+        return true;
+    };
+    int32_t worst = 0;
+    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
+    return worst;
+}
+
+}  // namespace ember

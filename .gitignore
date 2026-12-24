@@ -32,6 +32,7 @@ editors/vscode/*.vsix
 /build_wasm_console_js
 .wrangler/
 tools/display/__pycache__/
+tests/hostile/__pycache__/
 /build-fp/
 /build-release/
 /build_aarch64_qemu/

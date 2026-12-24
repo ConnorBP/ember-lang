@@ -1447,7 +1447,15 @@ if(UNIX)
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
         add_test(NAME backend_conf_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/backend_conf/run_backend_conf.sh ${mode} ${CMAKE_BINARY_DIR})
-        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 LABELS "backend_conf")
+        set_tests_properties(backend_conf_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2700 LABELS "backend_conf")
+    endforeach()
+
+    # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
+    # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
+    # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
+    foreach(mode fixed controls shrink)
+        add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
+        set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
 endif()
 
@@ -3387,6 +3395,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
+        add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_link_libraries(hostile_run PRIVATE ember_console_core ember_console_carts)
+        target_include_directories(hostile_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+
         # The console JIT (docs/planning/plan_CONSOLE_JIT.md): Linux x86-64 and AArch64, Apple AArch64. Elsewhere the core
         # is built without it and ec_stat(16) is always 0.
         set(EMBER_CONSOLE_JIT_HOST OFF)
@@ -3410,6 +3423,26 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME prof_symbolize_names
                 COMMAND ${EMBER_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_prof_symbolize.py
                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/prof_symbolize.py)
+        endif()
+        if(EMBER_PYTHON3)
+            # A fixed set of generated hostile programs (seed 1), interpreter against JIT levels 0 and 2 (native) or the same under the
+            # emulator (a smaller set: qemu runs about two programs a second).
+            if(CMAKE_CROSSCOMPILING)
+                set(EMBER_HOSTILE_COUNT 60)
+            else()
+                set(EMBER_HOSTILE_COUNT 400)
+            endif()
+            add_test(NAME hostile_programs_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 1 --count ${EMBER_HOSTILE_COUNT} --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs_gen PROPERTIES FIXTURES_SETUP hostile_fixed)
+            set(EMBER_HOSTILE_ARGS --strict --quiet)
+            if(EMBER_CONSOLE_JIT_HOST)
+                list(APPEND EMBER_HOSTILE_ARGS --min-jit 80)
+            endif()
+            add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
+            set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
+            add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)
@@ -3621,6 +3654,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(pocket_perf_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
             add_test(NAME pocket_perf COMMAND pocket_perf_test)
             set_tests_properties(pocket_perf PROPERTIES TIMEOUT 60)
+            add_executable(pocket_overlap_test console/tests/pocket_overlap_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(pocket_overlap_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            add_test(NAME pocket_overlap COMMAND pocket_overlap_test)
+            set_tests_properties(pocket_overlap PROPERTIES TIMEOUT 60)
             add_executable(pocket_display_test console/tests/pocket_display_test.cpp)
             target_include_directories(pocket_display_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             target_link_libraries(pocket_display_test PRIVATE ember_pocket_display)
@@ -3674,6 +3711,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                add_test(NAME pocket_overlap_e2e
+                    COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_overlap_native.sh
+                            $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(pocket_overlap_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             endif()
             if(NOT CMAKE_CROSSCOMPILING)
                 # The real binary, headless, on both backends: launch/save/frame parity, the trust rule, the JIT quarantine marker and

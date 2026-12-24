@@ -1,0 +1,91 @@
+#!/bin/sh
+# run_fuzz_ci.sh MODE BUILD_DIR - the differential fuzzer's CI tests (tools/fuzz/README.md).
+#
+#   fixed     a fixed run: seeds 1..1000 on the interpreter, the x64 JIT, the WebAssembly module and the tree-walker, with the
+#             passes none, default and full. No difference may appear, at least 930 programs must be compared on every back end and the front end
+#             may reject at most 3 percent (a generator that stops producing valid programs must not pass).
+#   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|tw|passes) must be
+#             reported (exit 1); an empty run and a missing build must fail (exit 2); the same seed must give the same program.
+#   shrink    a difference is reduced: with a fault in the JIT a generated program of more than 100 lines must shrink to
+#             at most 12 lines and still show the difference.
+#   quick     the first 150 seeds only (a few seconds; for a change to the generator).
+# Exit 0 pass, 1 fail, 77 skipped (no python3 or no node).
+mode=$1
+build=$2
+here=$(cd "$(dirname "$0")" && pwd)
+PY=${PYTHON3:-$(command -v python3)}
+[ -x "$PY" ] || { echo "run_fuzz_ci: no python3"; exit 77; }
+if [ -z "$NODE" ]; then
+  NODE=$(command -v node)
+  for n in "$HOME"/emsdk/node/*/bin/node; do [ -z "$NODE" ] && [ -x "$n" ] && NODE=$n; done
+  export NODE
+fi
+[ -n "$NODE" ] && [ -x "$NODE" ] || { echo "run_fuzz_ci: no node"; exit 77; }
+[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2; }
+tmp=$(mktemp -d)
+JOBS=${FUZZ_JOBS:-3}   # three processes at most unless FUZZ_JOBS says otherwise
+fail=0
+cleanup() {
+  # only what this script made, by name, one level deep (no recursive delete)
+  for d in "$tmp"/*; do
+    if [ -d "$d" ]; then
+      for f in "$d"/*; do [ -f "$f" ] && rm -f "$f"; done
+      rmdir "$d" 2>/dev/null
+    elif [ -f "$d" ]; then rm -f "$d"; fi
+  done
+  rmdir "$tmp" 2>/dev/null
+}
+trap cleanup EXIT
+
+case "$mode" in
+fixed|quick)
+  count=1000; minc=930
+  if [ "$mode" = quick ]; then count=150; minc=140; fi
+  # every back end must really have run on most programs (a silent skip must not read as a pass); wasm is refused for the
+  # one program in five that has a lambda
+  floors="--floor interp=$minc --floor jit=$minc --floor wasm=$((minc * 6 / 10))"
+  [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$((minc * 4 / 10))"
+  "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count "$count" --jobs "$JOBS" --out "$tmp/out" \
+        --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
+  rc=$?
+  [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL fixed run exit $rc"; fail=1; }
+  ;;
+controls)
+  for m in wasm jit tw passes; do
+    FUZZ_PERTURB=$m "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 25 --jobs "$JOBS" --out "$tmp/o_$m" --no-shrink > "$tmp/c_$m.log" 2>&1
+    rc=$?
+    if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL a fault in '$m' gave exit $rc, wanted 1"; tail -3 "$tmp/c_$m.log"; fail=1
+    else echo "run_fuzz_ci: ok a fault in '$m' is reported"; fi
+  done
+  "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 0 --out "$tmp/o_empty" --min-compared 1 > "$tmp/c_empty.log" 2>&1
+  rc=$?
+  if [ $rc -ne 2 ]; then echo "run_fuzz_ci: FAIL an empty run gave exit $rc, wanted 2"; fail=1; else echo "run_fuzz_ci: ok an empty run fails"; fi
+  "$PY" "$here/fuzz.py" run --build "$tmp/no_such_build" --seed 1 --count 5 --jobs 1 --out "$tmp/o_nobuild" --min-compared 1 --no-shrink > "$tmp/c_nobuild.log" 2>&1
+  rc=$?
+  if [ $rc -eq 0 ]; then echo "run_fuzz_ci: FAIL a missing build passed"; fail=1; else echo "run_fuzz_ci: ok a missing build fails (exit $rc)"; fi
+  "$PY" "$here/gen.py" --seed 4242 > "$tmp/a.ember"
+  "$PY" "$here/gen.py" --seed 4242 > "$tmp/b.ember"
+  "$PY" "$here/gen.py" --seed 4243 > "$tmp/c.ember"
+  if ! cmp -s "$tmp/a.ember" "$tmp/b.ember"; then echo "run_fuzz_ci: FAIL the same seed gave two programs"; fail=1; fi
+  if cmp -s "$tmp/a.ember" "$tmp/c.ember"; then echo "run_fuzz_ci: FAIL two seeds gave one program"; fail=1; fi
+  ;;
+shrink)
+  "$PY" "$here/gen.py" --seed 12 --size 5 > "$tmp/big.ember"
+  before=$(wc -l < "$tmp/big.ember")
+  if [ "$before" -lt 100 ]; then echo "run_fuzz_ci: FAIL the program to shrink has only $before lines"; fail=1; fi
+  FUZZ_PERTURB=jit "$PY" "$here/fuzz.py" shrink --build "$build" --out "$tmp/small.ember" "$tmp/big.ember" > "$tmp/shrink.log" 2>&1
+  rc=$?
+  after=$(wc -l < "$tmp/small.ember" 2>/dev/null || echo 9999)
+  if [ $rc -ne 0 ] || [ "$after" -gt 12 ]; then echo "run_fuzz_ci: FAIL shrink exit $rc, $before lines to $after (wanted at most 12)"; tail -3 "$tmp/shrink.log"; fail=1
+  else
+    echo "run_fuzz_ci: ok $before lines shrunk to $after"
+    if FUZZ_PERTURB=jit "$PY" "$here/fuzz.py" file --build "$build" "$tmp/small.ember" > /dev/null 2>&1; then
+      echo "run_fuzz_ci: FAIL the shrunk program shows no difference"; fail=1
+    fi
+  fi
+  ;;
+*)
+  echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2 ;;
+esac
+[ $fail -eq 0 ] && echo "run_fuzz_ci: $mode PASS" || echo "run_fuzz_ci: $mode FAIL"
+exit $fail
