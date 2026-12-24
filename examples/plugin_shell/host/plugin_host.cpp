@@ -82,6 +82,14 @@ static int threadCount() {
 #endif
 }
 
+// Linux may list a joined thread for a few milliseconds more (measured: 44 of 60,000 joins, up to 3.9 ms), so a count right after a
+// join is given up to a second to come down. A thread that really lives on is still counted.
+static int threadCountSettled(int want) {
+    int n = threadCount();
+    for (int i = 0; i < 100 && n > want; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); n = threadCount(); }
+    return n;
+}
+
 // ---------------------------------------------------------------------------------------------------- PNG output
 static std::uint32_t crcTable[256];
 static std::uint32_t crc32(const std::uint8_t* d, std::size_t n, std::uint32_t c = 0) {

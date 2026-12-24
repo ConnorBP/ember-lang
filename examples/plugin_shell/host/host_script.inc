@@ -301,7 +301,8 @@ static void testScripts(Ctx& c) {
     }
     f.close();
     // the watcher thread ends with the plugin
-    check(threadCount() <= threadsBefore, "scripts: no thread outlives the plugin (the watcher is joined)", std::to_string(threadCount()) + " vs " + std::to_string(threadsBefore));
+    const int threadsAfter = threadCountSettled(threadsBefore);
+    check(threadsAfter <= threadsBefore, "scripts: no thread outlives the plugin (the watcher is joined)", std::to_string(threadsAfter) + " vs " + std::to_string(threadsBefore));
 }
 
 // ---- hostile input: what a host or a saved project or a script may hand over that the plugin must survive -------------------------
