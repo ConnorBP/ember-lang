@@ -1,4 +1,4 @@
-# The differential fuzzer, the long run (tools/fuzz/README.md). The fixed run of 1500 seeds is a ctest of the backend-conf job in
+# The differential fuzzer, the long run (tools/fuzz/README.md). The fixed run of 1000 seeds is a ctest of the backend-conf job in
 # ci.yml; this workflow runs fresh seeds for a long time, every night and by hand. A difference fails the job and the smallest
 # program of each kind is kept as an artifact (fuzz_out), with the seed that makes it again: gen.py --seed N.
 name: fuzz-nightly

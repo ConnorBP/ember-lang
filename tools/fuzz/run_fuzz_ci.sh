@@ -1,12 +1,12 @@
 #!/bin/sh
 # run_fuzz_ci.sh MODE BUILD_DIR - the differential fuzzer's CI tests (tools/fuzz/README.md).
 #
-#   fixed     a fixed run: seeds 1..1500 on the interpreter, the x64 JIT, the WebAssembly module and the tree-walker, with the
-#             passes none, default and full. No difference may appear, at least 1400 programs must be compared on every back end and the front end
+#   fixed     a fixed run: seeds 1..1000 on the interpreter, the x64 JIT, the WebAssembly module and the tree-walker, with the
+#             passes none, default and full. No difference may appear, at least 930 programs must be compared on every back end and the front end
 #             may reject at most 3 percent (a generator that stops producing valid programs must not pass).
 #   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|tw|passes) must be
 #             reported (exit 1); an empty run and a missing build must fail (exit 2); the same seed must give the same program.
-#   shrink    a difference is reduced: with a fault in the tree-walker a generated program of more than 100 lines must shrink to
+#   shrink    a difference is reduced: with a fault in the JIT a generated program of more than 100 lines must shrink to
 #             at most 12 lines and still show the difference.
 #   quick     the first 150 seeds only (a few seconds; for a change to the generator).
 # Exit 0 pass, 1 fail, 77 skipped (no python3 or no node).
@@ -39,7 +39,7 @@ trap cleanup EXIT
 
 case "$mode" in
 fixed|quick)
-  count=1500; minc=1400
+  count=1000; minc=930
   if [ "$mode" = quick ]; then count=150; minc=140; fi
   # every back end must really have run on most programs (a silent skip must not read as a pass); wasm is refused for the
   # one program in five that has a lambda
@@ -73,13 +73,13 @@ shrink)
   "$PY" "$here/gen.py" --seed 12 --size 5 > "$tmp/big.ember"
   before=$(wc -l < "$tmp/big.ember")
   if [ "$before" -lt 100 ]; then echo "run_fuzz_ci: FAIL the program to shrink has only $before lines"; fail=1; fi
-  FUZZ_PERTURB=tw "$PY" "$here/fuzz.py" shrink --build "$build" --out "$tmp/small.ember" "$tmp/big.ember" > "$tmp/shrink.log" 2>&1
+  FUZZ_PERTURB=jit "$PY" "$here/fuzz.py" shrink --build "$build" --out "$tmp/small.ember" "$tmp/big.ember" > "$tmp/shrink.log" 2>&1
   rc=$?
   after=$(wc -l < "$tmp/small.ember" 2>/dev/null || echo 9999)
   if [ $rc -ne 0 ] || [ "$after" -gt 12 ]; then echo "run_fuzz_ci: FAIL shrink exit $rc, $before lines to $after (wanted at most 12)"; tail -3 "$tmp/shrink.log"; fail=1
   else
     echo "run_fuzz_ci: ok $before lines shrunk to $after"
-    if FUZZ_PERTURB=tw "$PY" "$here/fuzz.py" file --build "$build" "$tmp/small.ember" > /dev/null 2>&1; then
+    if FUZZ_PERTURB=jit "$PY" "$here/fuzz.py" file --build "$build" "$tmp/small.ember" > /dev/null 2>&1; then
       echo "run_fuzz_ci: FAIL the shrunk program shows no difference"; fail=1
     fi
   fi

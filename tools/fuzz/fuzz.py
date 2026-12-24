@@ -80,11 +80,11 @@ class Tools:
             except Exception:
                 w.kill()
 
-    def wasm_run(self, path, case):
+    def wasm_run(self, path, case, depth=0):
         import select
         w = self.worker()
         try:
-            w.stdin.write(f"{path}\t{case}\n")
+            w.stdin.write(f"{path}\t{case}\t{depth}\n")
             w.stdin.flush()
             ready, _, _ = select.select([w.stdout], [], [], TIMEOUT * 2)
             if not ready:                      # a module that never returns: a finding, and a fresh worker for the next program
@@ -128,10 +128,14 @@ def parse_native(text):
     return per, info
 
 
-def run_config(tools, path, passes, tmp, tag):
+def run_config(tools, path, passes, tmp, tag, depth=0, debug=False):
     """One pass setting: interp, jit, wasm (and a64). Returns (dict backend -> text, info)."""
     wasm = os.path.join(tmp, f"{tag}.wasm")
     mut = ["--mutant", str(tools.mutant)] if tools.mutant else []
+    if depth:
+        mut += ["--depth", str(depth)]
+    if debug:
+        mut += ["--debug"]
     rc, out, err = sh([tools.runner, "--imported", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
     if rc == 124:
         return {"interp": "TIMEOUT", "jit": "TIMEOUT"}, {"refused": [], "compile_error": None, "timeout": True}
@@ -143,10 +147,10 @@ def run_config(tools, path, passes, tmp, tag):
         per.setdefault("jit", f"RUNNER-EXIT {rc}")
         info["runner_failed"] = True
         return per, info
-    if tools.use_wasm and not info["refused"] and os.path.exists(wasm):
-        per["wasm"] = tools.wasm_run(wasm, "main")
+    if tools.use_wasm and not debug and not info["refused"] and os.path.exists(wasm):
+        per["wasm"] = tools.wasm_run(wasm, "main", depth)
     if tools.a64:
-        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main", path], timeout=TIMEOUT * 6)
+        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
         p2, i2 = parse_native(out2)
         if rc2 != 0 and "jit" not in p2:
             per["a64-jit"] = f"RUNNER-EXIT {rc2}"
@@ -158,8 +162,8 @@ def run_config(tools, path, passes, tmp, tag):
     return per, info
 
 
-def run_tw(tools, path):
-    rc, out, err = sh([tools.tw, "--backend", "tw", "--all-cases", path])
+def run_tw(tools, path, debug=False):
+    rc, out, err = sh([tools.tw, "--backend", "tw", "--all-cases"] + (["--debug"] if debug else []) + [path])
     for line in out.splitlines():
         m = re.match(r"^CASE main (RESULT|TRAP) (.*)$", line)
         if m:
@@ -221,6 +225,35 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
         if info["refused"]:
             res["wasm_refused"] = sorted(set(info["refused"]))
         res["lines"][p if len(p) < 20 else "full"] = per
+    # a lower call-depth limit, the same on every back end (the wasm module takes it from its host): a stack overflow must happen in the
+    # same call on all of them
+    import zlib
+    D = [3, 5, 8, 12][zlib.crc32(open(path, "rb").read()) % 4]
+    per, info = run_config(tools, path, "none", tmp, "cd", depth=D)
+    if info.get("compile_error") is None and not info.get("timeout"):
+        if per.get("wasm") == "wasm SKIPPED" or per.get("wasm", "").endswith("SKIPPED"):
+            del per["wasm"]
+        cfgs[f"none@depth{D}"] = per
+        res["lines"][f"none@depth{D}"] = per
+    # checked arithmetic (ember_cli --debug): a signed overflow traps. The wasm emitter refuses it (not compared); the interpreter, the JIT
+    # and the tree-walker must trap in the same place, with the same operands
+    per, info = run_config(tools, path, "none", tmp, "cdbg", debug=True)
+    if info.get("compile_error") is None and not info.get("timeout"):
+        per.pop("wasm", None)
+        cfgs["none@debug"] = per
+        res["lines"]["none@debug"] = per
+        if want_tw and tools.use_tw and "interp" in per:
+            twd = run_tw(tools, path, debug=True)
+            if twd.startswith("NO-OUTPUT") and "unknown function" in twd:
+                twd = None
+            if twd is not None:
+                res["ran"].add("tw-debug")
+                res["lines"]["tw-debug"] = twd
+                b0 = split_line(per["interp"])
+                wantd = (f"RESULT {int(b0['value'], 16) - (1 << 64) if int(b0['value'], 16) >= 1 << 63 else int(b0['value'], 16)}"
+                         if b0["kind"] == "result" else f"TRAP {b0.get('reason')}")
+                if twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
+                    res["diffs"].append(("tw-debug:" + ("result" if b0["kind"] == "result" else "trap"), f"debug: interp [{per['interp']}] vs tree-walker [{twd}]"))
     # (1) back ends against each other at every pass setting
     for p, per in cfgs.items():
         pn = p if len(p) < 20 else "full"

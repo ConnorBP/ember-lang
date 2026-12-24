@@ -202,6 +202,15 @@ class Gen:
             return f"{k}({', '.join(a('i64') for _ in range(n))})"
         return self.leaf(t, env)
 
+    def canon(self, t, e):
+        """A float stored where the globals hash can see it (a global, an array, a slice) is never a NaN: the sign bit of a NaN is
+        not defined by WebAssembly, and V8 and the x86 JIT may differ in it without any program being able to tell."""
+        if t == "f64":
+            return f"cn64({e})"
+        if t == "f32":
+            return f"cn32({e})"
+        return e
+
     def structs_by_name(self):
         return {n: fs for n, fs in self.structs}
 
@@ -408,6 +417,10 @@ class Gen:
         if not ms:
             return self.st_let(env, d, ret_t, in_loop)
         n = self.pick(ms)
+        is_global = "::" in n or any(q == n for q, _, _ in self.globals)
+        if t in FLT_T and is_global:
+            self.emit(f"{n} = {self.canon(t, self.expr(t, env, 3))};")
+            return
         if t in INT_T and self.chance(0.4):
             op = self.pick(["+=", "-=", "*="] + (["/=", "%="] if self.chance(0.3) else []))
             rhs = self.expr(t, env, 2)
@@ -505,7 +518,7 @@ class Gen:
         if t in INT_T and self.chance(0.1):
             self.emit(self.pick([f"{a}[{self.index_expr(n, env, 1)}]++;", f"--{a}[{self.index_expr(n, env, 1)}];"]))
             return
-        self.emit(f"{a}[{self.index_expr(n, env, 1)}] = {self.expr(t, env, 2)};")
+        self.emit(f"{a}[{self.index_expr(n, env, 1)}] = {self.canon(t, self.expr(t, env, 2))};")
 
     def is_mut_arr(self, env, name):
         for scope in env:
@@ -552,7 +565,7 @@ class Gen:
             self.ind -= 1
             self.emit("}")
         elif k < 0.8:
-            self.emit(f"{s}[{self.index_expr(ln or None, env, 1)}] = {self.expr(ty[1], env, 2)};")
+            self.emit(f"{s}[{self.index_expr(ln or None, env, 1)}] = {self.canon(ty[1], self.expr(ty[1], env, 2))};")
         else:
             self.emit(f"h = h * 31 + {s}.len;")
 
@@ -767,6 +780,11 @@ class Gen:
                 else:
                     self.emit(f"global g{i}: {t} = {self.lit(t)};")
                     self.globals.append((f"g{i}", t, True))
+        if self.ftypes:
+            if "f64" in self.ftypes:
+                self.emit("fn cn64(x: f64) -> f64 { if (x == x) { return x; } return 0.0; }")
+            if "f32" in self.ftypes:
+                self.emit("fn cn32(x: f32) -> f32 { if (x == x) { return x; } return 0.0f; }")
         if self.has("lambdas"):
             self.emit("fn apply_fn(g: fn(i64) -> i64, v: i64) -> i64 { return g(v) + g(v + 1); }")
         # bounded recursion: r<k>(n) calls itself with n - 1 and, now and then, an earlier function

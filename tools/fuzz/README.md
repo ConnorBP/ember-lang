@@ -10,7 +10,7 @@ frame in a game a year later. It is also the evidence for compiling community ca
 | `gen.py` | The generator. `gen.py --seed S [--size N] [--feature a,b]` prints a program; the same seed gives the same text. Programs are type-correct by construction (every expression is built for a wanted type), use integers of every width, floats, structs (nested, with array fields), fixed arrays, slices, enums, `match` (integer, enum, bool, struct with a guard), lambdas, `for`/`while`/for-each loops, calls, namespaces, constants and globals. `main` folds everything into one `i64`. A program may trap on purpose (divide by zero, bounds, `MIN / -1`). Features: `ints floats structs arrays slices enums match lambdas loops calls ns globals subslice`. Lambdas are in one program of five (the WebAssembly emitter refuses them). |
 | `fuzz.py` | The driver. `run` (many seeds, 3 jobs, prints the seeds, shrinks one program per kind of difference into `--out`), `file` (one program, every back end's line), `shrink`. |
 | `wasm_worker.cjs` | A long-lived node helper of `fuzz.py` (the wasm module is run under node, in the carts' imported-memory form). |
-| `run_fuzz_ci.sh` | The CI tests: `fixed` (1500 seeds), `controls` (a fault in each back end must be seen; an empty run and a missing build must fail; the same seed gives the same program), `shrink`. ctest names `diff_fuzz_fixed`, `diff_fuzz_controls`, `diff_fuzz_shrink`, label `backend_conf`: only the `backend-conf` job runs them. |
+| `run_fuzz_ci.sh` | The CI tests: `fixed` (1000 seeds), `controls` (a fault in each back end must be seen; an empty run and a missing build must fail; the same seed gives the same program), `shrink`. ctest names `diff_fuzz_fixed`, `diff_fuzz_controls`, `diff_fuzz_shrink`, label `backend_conf`: only the `backend-conf` job runs them. |
 | `../../.github/workflows/fuzz-nightly.yml` | The long run: every night and by hand (Actions, "fuzz-nightly", inputs seed, minutes, features), x64 and the AArch64 JIT under qemu. |
 
 ## What is compared
@@ -24,7 +24,15 @@ For each program, with the pass settings `none`, `default` (the wasm recipe) and
    is reported as its own kind, `loc`).
 3. **The tree-walker** (`math_matrix_runner --backend tw`, x86-64 only): result or trap reason equal to the interpreter's.
 
-A program the WebAssembly emitter refuses is compared on the other back ends only and counted ("wasm refused").
+4. **A lower call-depth limit** (3, 5, 8 or 12, by the program's hash), the same on every back end, the wasm module taking it from its host:
+   a stack overflow must happen in the same call everywhere.
+5. **Checked arithmetic** (`--debug`: a signed overflow traps), on the interpreter, the JIT and the tree-walker; the wasm emitter refuses it,
+   so it is not compared there.
+
+A program the WebAssembly emitter refuses is compared on the other back ends only and counted ("wasm refused"). The tree-walker's runner has
+no math natives, so programs that call one (about half) are not run on it. A float stored in a global, an array or a slice goes through
+`cn64`/`cn32` (a NaN becomes 0.0): the sign bit of a NaN is not defined by WebAssembly (V8 and the x86 JIT differ in it), so the globals hash
+would differ with no program able to tell.
 
 ## Use
 
