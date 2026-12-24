@@ -2076,13 +2076,52 @@ async function handleAdminRoute(request, env, url) {
     if (parts.length !== 2 || !isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
       return jsonResp(400, { ok: false, error: 'invalid leaderboard target' }, request, env);
     }
-    const list = (await kv.get('lb:' + parts[0], 'json')) || [];
-    const filtered = Array.isArray(list) ? list.filter((e) => e && String(e.id) !== String(parts[1])) : [];
-    const removed = Array.isArray(list) && filtered.length < list.length;
-    if (removed) await kv.put('lb:' + parts[0], JSON.stringify(filtered));
+    // ?board=<name> limits the removal to one board; without it the player is removed from every board of the cart.
+    const boardParam = url.searchParams.get('board');
+    if (boardParam !== null && !/^[a-z0-9_-]{1,16}$/.test(boardParam)) {
+      return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' }, request, env);
+    }
+    const slug = parts[0];
+    const keys = [];
+    if (boardParam !== null) {
+      keys.push('lb:' + slug + ':' + boardParam);
+    } else {
+      if (typeof kv.list !== 'function') {
+        return jsonResp(503, { ok: false, error: 'admin storage cannot list boards (EMBER_MARKET_KV has no list)' }, request, env);
+      }
+      const prefix = 'lb:' + slug + ':';
+      let cursor;
+      for (let page = 0; page < 50; page++) {      // bounded: a board key is created only by a post, 1000 keys a page
+        const res = await kv.list(cursor ? { prefix, cursor } : { prefix });
+        for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
+          const name = k && typeof k.name === 'string' ? k.name : '';
+          if (name.startsWith(prefix) && /^[a-z0-9_-]{1,16}$/.test(name.slice(prefix.length))) keys.push(name);
+        }
+        if (!res || res.list_complete !== false || !res.cursor) break;
+        cursor = res.cursor;
+      }
+      keys.push('lb:' + slug);                       // the old single-list key
+    }
+    const tagUp = parts[1].toUpperCase();
+    const hit = (e) => e && (String(e.id) === parts[1] || String(e.tag).toUpperCase() === tagUp);
+    const boards = [];
+    let removedCount = 0;
+    for (const key of keys) {
+      const rec = await kv.get(key, 'json');
+      const isList = Array.isArray(rec);
+      const entries = isList ? rec : (rec && typeof rec === 'object' && Array.isArray(rec.entries) ? rec.entries : null);
+      if (!entries) continue;
+      const kept = entries.filter((e) => !hit(e));
+      if (kept.length === entries.length) continue;
+      removedCount += entries.length - kept.length;
+      boards.push(key === 'lb:' + slug ? '(legacy)' : key.slice(('lb:' + slug + ':').length));
+      await kv.put(key, JSON.stringify(isList ? kept : Object.assign({}, rec, { entries: kept })));
+    }
+    const removed = removedCount > 0;
     const stats = await loadStats(kv);
-    await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
-    return jsonResp(200, { ok: true, slug: parts[0], entry_id: parts[1], removed }, request, env);
+    await appendAuditKv(kv, stats, auth.user, 'admin.leaderboard.delete', slug + '/' + parts[1],
+      removed ? ('removed ' + removedCount + ' from ' + boards.join(',')) : 'not_found');
+    return jsonResp(200, { ok: true, slug, entry_id: parts[1], board: boardParam, removed, removed_count: removedCount, boards }, request, env);
   }
 
   return jsonResp(404, { ok: false, error: 'unknown admin endpoint' }, request, env);

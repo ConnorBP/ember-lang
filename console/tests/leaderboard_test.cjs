@@ -220,6 +220,23 @@ async function main() {
   check(LB.normalizePlayerTag('123') === '123', '3-char tag accepted');
   check(LB.normalizePlayerTag('12345678') === '12345678', '8-char tag accepted');
 
+  {   // moderation on disk: a fresh store (a restart) still finds every board file of the cart
+    const dd = path.join(scratch, 'mod_store');
+    const st1 = LB.createLeaderboardStore({ dataDir: dd, rateLimitIpMax: 0, rateLimitTagMax: 0 });
+    for (const b of ['main', 'table2']) {
+      st1.submitScore('1.1.1.1', 'modgame', { tag: 'CHEAT', board: b, score: 99 });
+      st1.submitScore('1.1.1.1', 'modgame', { tag: 'HONEST', board: b, score: 5 });
+    }
+    st1.submitScore('1.1.1.1', 'modgame2', { tag: 'CHEAT', board: 'main', score: 99 });
+    const st2 = LB.createLeaderboardStore({ dataDir: dd, rateLimitIpMax: 0, rateLimitTagMax: 0 });
+    check(st2.listBoards('modgame').join() === 'main,table2', 'a restarted store lists the boards on disk');
+    const rm = st2.removeEntry('modgame', 'cheat', null);
+    check(rm.removed === 2 && rm.boards.join() === 'main,table2', 'removeEntry reaches every board on disk');
+    const st3 = LB.createLeaderboardStore({ dataDir: dd, rateLimitIpMax: 0, rateLimitTagMax: 0 });
+    check(st3.getEntries('modgame', 'table2', 50).map((e) => e.tag).join() === 'HONEST', 'the removal is saved to disk');
+    check(st3.getEntries('modgame2', 'main', 50).length === 1, 'removeEntry leaves another cart alone');
+    check(st3.removeEntry('modgame', 'HONEST', 'nope!').removed === 0, 'removeEntry with an invalid board removes nothing');
+  }
   check(LB.normalizeBoard(undefined) === 'main', 'omitted board defaults to main');
   check(LB.normalizeBoard('') === 'main', 'empty board defaults to main');
   check(LB.normalizeBoard('hard-1') === 'hard-1', 'lowercase board hard-1 accepted');

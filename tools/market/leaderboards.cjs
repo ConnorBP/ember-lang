@@ -350,10 +350,50 @@ function createLeaderboardStore(opts) {
     return sendJson(res, 405, { ok: false, error: 'method not allowed' });
   }
 
+  // Names of the boards a cart has: those posted to in this run and those on disk.
+  function listBoards(slug) {
+    const names = new Set();
+    for (const key of memBoards.keys()) {
+      if (key.startsWith(slug + ':')) names.add(key.slice(slug.length + 1));
+    }
+    if (dataDirCanon && isValidLeaderboardSlug(slug)) {
+      const slugDir = path.resolve(dataDirCanon, slug);
+      if (slugDir.startsWith(dataDirCanon + path.sep) && fs.existsSync(slugDir)) {
+        for (const f of fs.readdirSync(slugDir)) {
+          if (f.endsWith('.json') && normalizeBoard(f.slice(0, -5)) === f.slice(0, -5)) names.add(f.slice(0, -5));
+        }
+      }
+    }
+    return Array.from(names).sort();
+  }
+
+  // Admin moderation: removes a player (by tag, any case) from one board, or from every board of the cart when board is
+  // null. Returns { removed: count, boards: [names that changed] }. Callers must have checked the admin role.
+  function removeEntry(slug, tag, board) {
+    const out = { removed: 0, boards: [] };
+    const tagUp = typeof tag === 'string' ? tag.toUpperCase() : '';
+    if (!isValidLeaderboardSlug(slug) || !tagUp) return out;
+    let targets;
+    if (board === null || board === undefined) targets = listBoards(slug);
+    else if (normalizeBoard(board) === board) targets = [board];
+    else return out;
+    for (const b of targets) {
+      const rec = loadBoard(slug, b);
+      const kept = rec.entries.filter((e) => !(e && String(e.tag).toUpperCase() === tagUp));
+      if (kept.length === rec.entries.length) continue;
+      out.removed += rec.entries.length - kept.length;
+      out.boards.push(b);
+      saveBoard(slug, b, { higher_is_better: rec.higher_is_better, entries: kept });
+    }
+    return out;
+  }
+
   return {
     getEntries,
     submitScore,
     handleRequest,
+    listBoards,
+    removeEntry,
   };
 }
 
