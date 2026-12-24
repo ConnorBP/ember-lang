@@ -91,14 +91,14 @@ module.exports = [
     m.air(36, 10, 10, 2).air(38, 12, 8, 4).fill(38, 9, 8, 1, G);
     m.goal('W', 38, 12, 8, 4, 12); },
   act: {}, solution: ['A', 60, 'A', 'B'], tries: { dry: ['B'] } },
-{ id: 'pz_stone', name: 'STONE', line: 'STOP THE LEAK', btns: ['A'], before: 10, cursor: [30, 30], digs: 0, clay: 0, gatesUsed: ['A', 'B'],
+{ id: 'pz_stone', name: 'STONE', line: 'STOP THE LEAK', btns: ['A'], before: 10, cursor: [30, 30], digs: 0, clay: 0, gatesUsed: ['A'],
   build(m) {
     m.hold(20);
-    m.fill(12, 2, 24, 1, G).air(12, 3, 24, 9).fill(12, 4, 24, 8, W).gate0(19, 12, 2, 2, GA, 0).air(19, 14, 2, 6);  // a water tank, valve A under it
+    m.fill(12, 2, 24, 1, G).air(12, 3, 24, 9).fill(12, 4, 24, 8, W).gate0(19, 12, 2, 2, GA, 0).air(19, 14, 2, 6);  // a water tank, valve A under it (it also opens the lava)
     m.air(21, 20, 8, 2).air(29, 20, 20, 8).air(19, 20, 2, 8).fill(19, 28, 2, 1, G);                              // a pipe to the pond, and a leak straight on down to a grate
-    m.fill(2, 18, 15, 1, G).air(2, 19, 15, 9).fill(2, 19, 15, 9, L).gate0(17, 24, 2, 2, GB, 0);                  // a lava tank beside the leak, valve B in its wall
+    m.fill(2, 18, 15, 1, G).air(2, 19, 15, 9).fill(2, 19, 15, 9, L).gate0(17, 24, 2, 2, GA, 0);                  // a lava tank beside the leak: its valve opens with valve A, so the stone does not depend on a timing
     m.goal('W', 29, 20, 20, 8, 50); },
-  act: {}, solution: ['B', 10, 'A'], tries: { first: ['A', 'B'] } },
+  act: {}, solution: ['A'], tries: {} },
 { id: 'pz_heavy', name: 'LAVA', line: 'ONE BOTTLE, TWO LIFTS', btns: ['A'], before: 11, cursor: [26, 28], digs: 0, clay: 0, gatesUsed: ['A', 'B'],
   build(m) {
     m.hold(20);
