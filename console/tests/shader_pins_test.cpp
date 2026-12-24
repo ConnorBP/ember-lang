@@ -1,0 +1,109 @@
+// shader_pins_test --repo ROOT [--update]: the generated GLSL of every shader in the repository's carts and examples is pinned
+// (plan_GPU_SHADERS 10, rule 1): the text may only change with a measurement that shows the new text faster. The block world's
+// shader sits at a register limit of the Mali-G31, so even a renamed temporary counts.
+// console/tests/shader_pins.txt lines: "<file> <k> <length> <fnv1a64 hex>" or "<file> refused". --update writes the file.
+// Prints "shader_pins_test: PASS" on success.
+#include <dirent.h>
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "ember_console.hpp"
+
+namespace {
+bool read_file(const std::string& p, std::string& out) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  std::stringstream ss;
+  ss << f.rdbuf();
+  out = ss.str();
+  return true;
+}
+uint64_t fnv64(const char* p, size_t n) {
+  uint64_t h = 1469598103934665603ull;
+  for (size_t i = 0; i < n; ++i) { h ^= uint8_t(p[i]); h *= 1099511628211ull; }
+  return h;
+}
+void list_dir(const std::string& root, const std::string& rel, std::vector<std::string>& out) {
+  if (DIR* d = opendir((root + "/" + rel).c_str())) {
+    while (dirent* e = readdir(d)) {
+      const std::string n = e->d_name;
+      if (n.size() > 6 && n.compare(n.size() - 6, 6, ".ember") == 0) out.push_back(rel + "/" + n);
+    }
+    closedir(d);
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string repo = ".";
+  bool update = false;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    if (a == "--repo" && i + 1 < argc) repo = argv[++i];
+    else if (a == "--update") update = true;
+  }
+  std::vector<std::string> files;
+  list_dir(repo, "console/examples/shaders", files);
+  list_dir(repo, "console/tests/shaders", files);
+  list_dir(repo, "console/tests/shaders_vox", files);
+  for (const char* c : {"wyrm_grid", "lantern_cross", "drift_rock", "cairnlight", "kiln_stack", "prism_break", "room_404"}) files.push_back(std::string("console/carts/") + c + ".ember");
+  files.push_back("console/examples/voxel.ember");
+  std::sort(files.begin(), files.end());
+
+  std::vector<std::string> lines;
+  int shaders = 0;
+  ec_set_backend(0);
+  for (const std::string& f : files) {
+    std::string src;
+    if (!read_file(repo + "/" + f, src)) { std::fprintf(stderr, "cannot read %s\n", f.c_str()); return 1; }
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) { lines.push_back(f + " refused"); continue; }
+    for (int k = 0; k < ec_shader_count(); ++k) {
+      char line[512];
+      std::snprintf(line, sizeof line, "%s %d %d %016llx", f.c_str(), k, ec_shader_glsl_len(k),
+                    (unsigned long long)fnv64(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))));
+      lines.push_back(line);
+      ++shaders;
+    }
+  }
+  const std::string pinfile = repo + "/console/tests/shader_pins.txt";
+  std::string want;
+  if (update) {
+    std::ofstream o(pinfile, std::ios::binary);
+    for (const auto& l : lines) o << l << "\n";
+    std::printf("shader_pins_test: wrote %zu lines (%d shaders)\n", lines.size(), shaders);
+    return 0;
+  }
+  if (!read_file(pinfile, want)) { std::printf("shader_pins_test: FAIL: %s is missing (run with --update)\n", pinfile.c_str()); return 1; }
+  std::map<std::string, std::string> pinned;
+  {
+    std::stringstream ss(want);
+    std::string l;
+    while (std::getline(ss, l)) {
+      const size_t sp = l.find(' ', l.find(' ') + 1);
+      pinned[sp == std::string::npos ? l.substr(0, l.find(' ')) : l.substr(0, sp)] = l;   // key: "<file> <k>" or "<file> refused"
+    }
+  }
+  int bad = 0, checks = 0;
+  for (const auto& l : lines) {
+    const size_t sp = l.find(' ', l.find(' ') + 1);
+    const std::string key = sp == std::string::npos ? l.substr(0, l.find(' ')) : l.substr(0, sp);
+    ++checks;
+    auto it = pinned.find(key);
+    if (it == pinned.end() || it->second != l) {
+      ++bad;
+      std::fprintf(stderr, "FAIL the generated GLSL changed: now '%s', pinned '%s'\n", l.c_str(), it == pinned.end() ? "(none)" : it->second.c_str());
+    }
+  }
+  if (pinned.size() != lines.size()) { ++bad; std::fprintf(stderr, "FAIL pinned %zu shaders, found %zu\n", pinned.size(), lines.size()); }
+  if (bad) { std::printf("shader_pins_test: FAIL (%d of %d)\n", bad, checks); return 1; }
+  std::printf("shader_pins_test: PASS (%d shaders in %zu files)\n", shaders, files.size());
+  return 0;
+}
