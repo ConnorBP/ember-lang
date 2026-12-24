@@ -1,0 +1,15 @@
+// GA-DIAG-06: a misspelled annotation is an error that names the nearest known one and its line.
+// expect-error: sema_invalid_annotation_typo.ember:7:1: unknown annotation '@on_tik' on fn 'tick': did you mean '@on_tick'?
+// expect-error: sema_invalid_annotation_typo.ember:10:1: unknown annotation '@realtme' on fn 'mix': did you mean '@realtime'?
+// expect-error-count: 2
+global T: i64 = 0;
+
+@on_tik
+fn tick() { T += 1; }
+
+@realtme
+fn mix(x: f64) -> f64 { return x * 0.5; }
+
+@on_tick
+fn fine() { T += 2; }
+fn main() -> i64 { return 0; }

@@ -5,6 +5,7 @@
 #include "safety.hpp"
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include "typed_containers.hpp"
+#include "suggest.hpp"       // did-you-mean (GA-DIAG-06)
 #include <cassert>
 #include <mutex>
 #include <climits>
@@ -10202,6 +10203,32 @@ SemaResult sema(Program& prog,
     }
     if (c.len_struct_callable) c.resolve_pending_len_calls();
     c.resolve_tc_calls();   // GA-LANG-14: any handled len / cap call still nested in an expression
+
+    // GA-DIAG-06: a misspelled annotation (`@on_tik`) silently dropped the contract it named.
+    // A name close to a known one is an error that says which; a far-off name stays a warning
+    // (a host may read its own tags).
+    {
+        static const std::vector<std::string> known = {
+            "entry", "on_tick", "on_reload", "event", "realtime", "noinline", "inline", "obf", "obf_keyed",
+            "shader", "grid", "param", "plugin", "preset", "sidechain", "export"};
+        for (const auto& f : prog.funcs) {
+            if (f.is_lambda) continue;
+            for (const auto& a : f.annotations) {
+                if (std::find(known.begin(), known.end(), a.name) != known.end()) continue;
+                const uint32_t ln = a.line ? a.line : f.loc.line, cl = a.line ? a.col : f.loc.col;
+                const std::string near = ember::suggest_nearest(a.name, known);
+                if (!near.empty())
+                    c.sema_err("unknown annotation '@" + a.name + "' on fn '" + f.name + "': did you mean '@" + near + "'?",
+                        ln, cl);
+                else {
+                    std::string list;
+                    for (const auto& k : known) list += (list.empty() ? "@" : ", @") + k;
+                    c.warn("unknown annotation '@" + a.name + "' on fn '" + f.name + "' has no effect unless the host reads it; "
+                        "the language's own are " + list, ln, cl);
+                }
+            }
+        }
+    }
 
     // TS6 (K5, sema side): a function annotated @entry / @on_tick / @event
     // is called by hosts through the zero-argument thunk (ember_call_void);

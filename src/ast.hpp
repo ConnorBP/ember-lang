@@ -585,7 +585,7 @@ struct DefaultValue {
     std::string s;                // Kind::String
 };
 struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };
-struct Annotation { std::string name; std::vector<std::string> args; };
+struct Annotation { std::string name; std::vector<std::string> args; uint32_t line = 0, col = 0; };
 struct FieldDecl { std::string name; std::shared_ptr<Type> ty; };
 
 // Lambda expression `fn(params) -> ret { body }` (#20, by-value capture).

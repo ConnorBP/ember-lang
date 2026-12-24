@@ -452,7 +452,7 @@ struct P {
     // --- annotations ---
     Annotation parse_annotation() {
         Annotation a;
-        expect(Tk::At, "'@'");
+        { const Token& at = expect(Tk::At, "'@'"); a.line = at.line; a.col = at.col; }
         a.name = expect(Tk::Ident, "annotation name").text;
         if (accept(Tk::LParen)) {
             if (!at(Tk::RParen)) {
