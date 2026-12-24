@@ -1,36 +1,14 @@
-// matrix: lambda_ref_capture
-// A by-reference lambda capture can change a local during a call. A value read before the call and used after it (an operand
-// of the same expression, a slice bound, an index) must see the new value on every backend, and a checked index must stay checked.
+// expect: 42
+// A by-reference lambda capture can change a local during a call. A value read before the call and used after it (an operand of the
+// same expression, a slice bound, an index) must keep the value it had when it was read, on the interpreter and on every native
+// back end; main returns the number of the first case that differs, or 42.
 global A: i64[4] = [10, 20, 30, 40];
-global Z: i64[64];
-global out: i64 = 0;
-fn main() -> i64 { return 0; }
 fn g(x: i64, y: i64) -> i64 { return x * 100000 + y; }
 fn pick(x: i64, y: i64) -> i64 { return x * 100000 + y; }
-
-// conf-case: a
 fn a() -> i64 { let mut k: i64 = 2; let f = fn[&k](x: i64) -> i64 { k = 1000; return x; }; return k + f(5); }
-// conf-case: b
 fn b() -> i64 { let mut k: i64 = 2; let f = fn[&k](x: i64) -> i64 { k = 1000; return x; }; return A[k] + f(5); }
-// conf-case: c
 fn c() -> i64 { let mut k: i64 = 2; let f = fn[&k](x: i64) -> i64 { k = 1000; return x; }; return g(k, f(5)); }
-// conf-case: d
 fn d() -> i64 { let mut k: i64 = 2; let f = fn[&k](x: i64) -> i64 { k = 1000; return x; }; let s = A[..]; let q = s[k..f(4)]; return q.len; }
-// conf-case: rd
-fn rd() -> i64 {
-  Z[20] = 4242;
-  let mut k: i64 = 2;
-  let f = fn[&k](x: i64) -> i64 { k = 1000; return x; };
-  return A[..k][f(24)];
-}
-// conf-case: wr
-fn wr() -> i64 {
-  let mut k: i64 = 2;
-  let f = fn[&k](x: i64) -> i64 { k = 1000; return x; };
-  A[..k][f(24)] = 777;
-  return Z[20];
-}
-// conf-case: loop_sum
 fn loop_sum() -> i64 {
   let mut k: i64 = 2;
   let h = fn[&k](x: i64) -> i64 { k = k + 1000; return x; };
@@ -39,9 +17,7 @@ fn loop_sum() -> i64 {
   while (i < 3) { s = s + (k + h(1)); i += 1; }
   return s;
 }
-// conf-case: loop_slice
 fn loop_slice() -> i64 {
-  Z[20] = 4242;
   let mut k: i64 = 2;
   let h = fn[&k](x: i64) -> i64 { k = k + 1000; return x; };
   let mut j: i64 = 0;
@@ -49,7 +25,6 @@ fn loop_slice() -> i64 {
   while (j < 2) { k = 2; s = s + A[..k][h(j)]; j += 1; }
   return s;
 }
-// conf-case: thrown
 fn thrown() -> i64 {
   let mut k: i64 = 2;
   let t = fn[&k](x: i64) -> i64 { k = 1000; if (x == 5) { throw 7; } return x; };
@@ -57,12 +32,13 @@ fn thrown() -> i64 {
   try { r = pick(k, t(5)); } catch (e) { r = k; }
   return r;
 }
-// conf-case: thrown_read
-fn thrown_read() -> i64 {
-  Z[20] = 4242;
-  let mut k: i64 = 2;
-  let t = fn[&k](x: i64) -> i64 { k = 1000; if (x == 5) { throw 7; } return x; };
-  let mut r: i64 = 0;
-  try { r = A[..k][t(24)]; } catch (e) { r = -1; }
-  return r;
+fn main() -> i64 {
+  if (a() != 7) { return 1; }
+  if (b() != 35) { return 2; }
+  if (c() != 200005) { return 3; }
+  if (d() != 2) { return 4; }
+  if (loop_sum() != 3009) { return 5; }
+  if (loop_slice() != 30) { return 6; }
+  if (thrown() != 1000) { return 7; }
+  return 42;
 }

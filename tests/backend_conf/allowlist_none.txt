@@ -349,3 +349,6 @@ runtime_trap_meter_big_struct_copy_loop.ember	refused:CopyBytes
 valid_match_struct_captures.ember	refused:aggregate_param,aggregate_slot
 valid_meter_index_big_global.ember	refused:aggregate_slot
 valid_gc_match_capture_pointer.ember	frontend
+runtime_lambda_ref_capture.ember	refused:Throw,aggregate_slot
+runtime_trap_lambda_ref_slice_read.ember	refused:aggregate_slot
+runtime_trap_lambda_ref_slice_write.ember	refused:aggregate_slot
