@@ -881,7 +881,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (uses_vox) vox_gpu_frame();
         for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
-        glp.dg.set_shader_away(ec_away_hu());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;
         if (err.empty() && !glp.sg.render(ec_framebuffer(), plane ? ec_light_plane() : nullptr, plane, calls.data(), n, err)) {}
