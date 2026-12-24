@@ -440,6 +440,23 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[10 * 160 + 10] == 7 && ec_framebuffer()[10 * 160 + 100] == 9, "returning -1: the pixel under shows where the shader leaves it, the new colour elsewhere");
   }
 
+  // ---- `frame()` in the game's own code of a cart with a shader is the device's count (it was 0 there: the name is the shader's in the whole cart, and the
+  //      shader's count was only set while a pixel was worked out; wyrm_grid and kiln_stack blink and decay by it) ----
+  {
+    const std::string fr =
+        "@shader fn bars(x: f32, y: f32) -> i64 { return 1 + frame() % 8; }\n"
+        "@on_tick fn tick() { cls(0); color(7); rect(frame() * 2, 2, 2, 2); shade(0, 8, 160, 136, bars); }\n";
+    for (int host = 0; host < 2; ++host) {
+      ok(load(fr) >= 0, "frame() in a cart with a shader loads (got: " + diag().substr(0, 120) + ")");
+      ec_shade_host(host);
+      for (int i = 0; i < 5; ++i) ec_tick(0);
+      const uint8_t* fb = ec_framebuffer();
+      ok(fb[2 * 160 + 10] == 7 && fb[2 * 160 + 0] == 0, std::string("frame() in the game of a shader cart counts the ticks") + (host ? " (a host draws the shaders)" : ""));
+      if (!host) ok(fb[100 * 160 + 50] == 1 + 5 % 8, "frame() in a shader is the tick of its shade call");
+      ec_shade_host(0);
+    }
+  }
+
   // ---- names ----
   const std::string own_names =
       "global lit: i64 = 5;\n"

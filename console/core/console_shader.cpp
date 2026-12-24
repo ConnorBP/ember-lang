@@ -412,7 +412,7 @@ int64_t dither_value(int64_t x, int64_t y) {
 
 // ---- state of the CPU version: what the running pixel sees ----
 float g_px_x = 0, g_px_y = 0;
-int64_t g_frame = 0;
+int64_t g_frame = -1;   // the tick of the shade call being worked out; -1 outside one (the game's own `frame()` is then the device's)
 const uint8_t* g_pic = nullptr;      // the picture as it was at `shade`: palette index per pixel, or null
 int g_pic_cam_x = 0, g_pic_cam_y = 0;
 
@@ -445,7 +445,9 @@ int64_t n_hills3(int64_t sd, int64_t x, int64_t y, int64_t z) {
 int64_t n_bits(int64_t a) { return __builtin_popcount(uint32_t(uint64_t(a))); }
 int64_t n_low_bit(int64_t a) { const uint32_t v = uint32_t(uint64_t(a)); return v == 0 ? -1 : __builtin_ctz(v); }
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
-int64_t n_frame() { return g_frame; }
+// `frame()` is this one name in every function of a cart with a shader: in a pixel it is the tick of its `shade` call (what the chip gets as u_view.z),
+// in the game it is the device's count as in any cart.
+int64_t n_frame() { return g_frame >= 0 ? g_frame : device().frame_no; }
 // ---- the block world in a shader (console_vox_gpu.cpp; the GLSL twin is in shader_glsl.cpp) ----
 // The interpreter calls only some shapes of native (all ints, all floats up to 3, a few mixed): so a walk is staged. dir, from and uv store
 // their numbers and return 0.0, walk(reach) runs, h(i) reads the hit, paint(id, side) and sky(cell) use the stored uv.
