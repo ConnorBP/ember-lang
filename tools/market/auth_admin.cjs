@@ -802,7 +802,7 @@ function createAuthAdmin(opts) {
     const list = state.leaderboards[slug];
     if (!Array.isArray(list)) return false;
     const before = list.length;
-    state.leaderboards[slug] = list.filter((e) => e && String(e.id) !== String(entryId));
+    state.leaderboards[slug] = list.filter((e) => !(e && (typeof e.id === 'string' || typeof e.id === 'number') && String(e.id) === String(entryId)));
     const removed = state.leaderboards[slug].length < before;
     if (removed) saveState();
     return removed;

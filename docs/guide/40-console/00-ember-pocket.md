@@ -329,6 +329,21 @@ console palette.
 - **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
   16-frame fade and cannot flash. A launch, Reset or reboot never fades in from the previous colours. With Calm off a game
   may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
+  Calm also limits flashing in the picture itself, in two ways. The brightness limiter lets the mean light of the screen
+  rise by at most 1.5% a frame. The colour guard looks at the mean colour of every 8 by 8 block: when the colour of at
+  least one eighth of the screen reverses (a red screen, then a green one, then red again), it lets that happen at most
+  6 times in any second (3 flashes), and a reversal to or from a saturated red at most 4 times. A picture that would be
+  one reversal too many is not shown: the screen keeps the last allowed picture, so a game that strobes red and green
+  every frame shows a few changes and then holds still. A game that changes colour a few times a second, fades, scrolls
+  or dithers looks the same with Calm on. What Calm does not cover: a colour cycle of more than two colours (the guard counts
+  only reversals, a change against the area's last change, so a cycle through three or more colours is mostly not
+  counted: measured over one second, a three-colour cycle changes the whole screen 12 times, a six-colour one 23 times
+  and `cls(t % 16)` 33 times, where a plain two-colour flip is cut to 6), a flash on a small part of the screen (under one
+  eighth), a fast change of fine detail with the same mean colour, a palette that a game swings back and forth
+  faster than the 16-frame fade (the fade limits each step, not the swing; the guard only looks at pictures that
+  change), and games on a display that is not the console's own
+  (the guard works on the 160 x 144 picture, not on what the monitor or a capture card does with it). It is a limit, not
+  a medical guarantee; a game should not strobe the screen in the first place.
 - **The launcher, the icons and the Market stay in the console palette.** An `icon.bmp` is drawn in it.
 - **Shared screens.** The scoreboard overlay and other panels that use fixed slot numbers call `palette_ui(slot)` for
   every colour. It returns `slot` unchanged in the console palette. In any other palette it maps slot 0 to the darkest

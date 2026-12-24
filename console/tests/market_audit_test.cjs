@@ -320,8 +320,8 @@ async function sectionBoards() {
   store.submitScore('1.1.1.3', 'lbgame', { tag: 'EVL', board: 'time', score: 9999, higher_is_better: true });
   const ents = store.getEntries('lbgame', 'time', 10);
   check(ents[0].tag === 'BBB' && ents[ents.length - 1].tag === 'EVL', 'boards (server.cjs): a later sender cannot turn a board round');
-  check(store.removeEntry('lbgame', 'evl') === true && !store.getEntries('lbgame', 'time', 10).some((e) => e.tag === 'EVL'), 'boards (server.cjs): removal by player tag works');
-  check(store.removeEntry('lbgame', 'nobody') === false, 'boards (server.cjs): removing a tag that is not there reports false');
+  check(store.removeEntry('lbgame', 'evl').removed === 1 && !store.getEntries('lbgame', 'time', 10).some((e) => e.tag === 'EVL'), 'boards (server.cjs): removal by player tag works');
+  check(store.removeEntry('lbgame', 'nobody').removed === 0, 'boards (server.cjs): removing a tag that is not there reports false');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

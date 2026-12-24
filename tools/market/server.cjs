@@ -884,9 +884,19 @@ function createMarketServer(opts) {
       if (parts.length !== 2 || !M.isValidSlug(parts[0]) || !/^[a-zA-Z0-9_-]{1,64}$/.test(parts[1])) {
         return sendJson(req, res, 400, { ok: false, error: 'invalid leaderboard target' });
       }
-      const removed = leaderboards.removeEntry(parts[0], parts[1], (urlObj.searchParams.get('board') || undefined));
-      aa.appendAudit(auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1], removed ? 'removed' : 'not_found');
-      return sendJson(req, res, 200, { ok: true, slug: parts[0], entry_id: parts[1], removed });
+      // ?board=<name> limits the removal to one board; without it the player leaves every board of the cart (and the old list).
+      const boardParam = urlObj.searchParams.get('board');
+      if (boardParam !== null && !/^[a-z0-9_-]{1,16}$/.test(boardParam)) {
+        return sendJson(req, res, 400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' });
+      }
+      const res2 = leaderboards.removeEntry(parts[0], parts[1], boardParam);
+      const legacy = boardParam === null && aa.deleteLeaderboardEntry(parts[0], parts[1]);
+      const boards = res2.boards.concat(legacy ? ['(legacy)'] : []);
+      const removedCount = res2.removed + (legacy ? 1 : 0);
+      const removed = removedCount > 0;
+      aa.appendAudit(auth.user, 'admin.leaderboard.delete', parts[0] + '/' + parts[1],
+        removed ? ('removed ' + removedCount + ' from ' + boards.join(',')) : 'not_found');
+      return sendJson(req, res, 200, { ok: true, slug: parts[0], entry_id: parts[1], board: boardParam, removed, removed_count: removedCount, boards });
     }
 
     return sendJson(req, res, 404, { ok: false, error: 'unknown admin endpoint' });
