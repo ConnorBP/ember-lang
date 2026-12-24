@@ -110,6 +110,14 @@ struct DepthLimitExceeded : std::runtime_error {
 // stack, e.g. a coroutine / private mmap'd stack).
 size_t stack_headroom_bytes();
 
+// The lowest address a script frame may start at on the current thread's native
+// stack (context_t::stack_limit), keeping `frame_slack` bytes for the frame the
+// check protects and the natives under it, besides the reserve the frontend's
+// guards keep. 0 when the bounds are unknown or the stack pointer is not on the
+// thread's stack (a coroutine / private stack): no byte check there. On a small
+// stack the slack shrinks to a third of the stack, so the entry frame can run.
+uintptr_t script_stack_floor(size_t frame_slack);
+
 // True when stack_headroom_bytes() has fallen below the reserve kept for
 // unwinding + non-recursive callees (128 KB, or a quarter of the thread's
 // stack when the stack is smaller than 512 KB). Cheap: one thread_local

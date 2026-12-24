@@ -1,5 +1,5 @@
 // expect: TRAP
-// expect-trap: none
+// expect-trap: missing return in function 'a'
 // An enum value can be outside its variants (arithmetic keeps the enum type), so a match that covers
 // every variant can run off the end of a non-void function. That traps; it must not return an unset value.
 enum Dir : i32 { North = 0, East = 1, South = 2 }

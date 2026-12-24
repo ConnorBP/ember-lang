@@ -1187,6 +1187,17 @@ endif()
 add_test(NAME thread_safety COMMAND thread_safety_test)
 set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
 
+# stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
+if(NOT WIN32)
+    add_executable(stack_limit_test examples/stack_limit_test.cpp)
+    target_link_libraries(stack_limit_test PRIVATE ember ember_frontend ember_import Threads::Threads)
+    add_test(NAME stack_limit COMMAND stack_limit_test)
+    set_tests_properties(stack_limit PROPERTIES TIMEOUT 60)
+    # the control: the same script with the check compiled out must crash (so the test above is not vacuous)
+    add_test(NAME stack_limit_control COMMAND sh -c "$0 control >/dev/null 2>&1; [ $? -gt 127 ]" $<TARGET_FILE:stack_limit_test>)
+    set_tests_properties(stack_limit_control PROPERTIES TIMEOUT 60)
+endif()
+
 # in_context_threads_test: Tier 4 in-context threads (the `thread` addon +
 # aint* atomics). Two ember-calling OS threads on ONE context_t, serialized by
 # context_t::call_mutex. Links ember_ext_thread (thread_spawn/join) +
@@ -1444,6 +1455,19 @@ foreach(stage IN ITEMS lex parse sema codegen thin_ir full_pipeline)
                 ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
                 --fn main --ffi)
     set_tests_properties(self_hosted_${stage} PROPERTIES TIMEOUT 60)
+    # GA-COMP-01/02: the same stage under a long pass list (ssa, sccp, gvn, licm, lsr, ... as -O2 will run them)
+    add_test(NAME self_hosted_${stage}_passes
+        COMMAND ember_cli run
+                ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/${stage}_test.ember
+                --fn main --ffi --passes inline,forward,copyprop,sccp,cse,gvn,licm,lsr,bounds-elim,dce,ssa)
+    set_tests_properties(self_hosted_${stage}_passes PROPERTIES TIMEOUT 120)
+endforeach()
+# ... and the biggest one under every profile
+foreach(prof IN ITEMS light balanced heavy)
+    add_test(NAME self_hosted_full_pipeline_${prof}
+        COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/full_pipeline_test.ember
+                --fn main --ffi --profile ${prof})
+    set_tests_properties(self_hosted_full_pipeline_${prof} PROPERTIES TIMEOUT 120)
 endforeach()
 
 # ---- standalone exe bundler (docs/planning/plan_STANDALONE_BUNDLER.md) ----
@@ -1541,6 +1565,15 @@ add_executable(bundler_test examples/bundler_test.cpp)
 add_test(NAME bundler_test COMMAND bundler_test
     $<TARGET_FILE:ember_bundle> $<TARGET_FILE:ember_stub_main> $<TARGET_FILE:ember_cli>)
 set_tests_properties(bundler_test PROPERTIES TIMEOUT 60)
+endif()
+
+# A bundle's raw code has no stack checks; the stub must turn a stack overflow into a clean trap (exit 70), not a crash.
+if(NOT WIN32 AND NOT APPLE)
+add_test(NAME bundle_stack_overflow COMMAND ${CMAKE_COMMAND}
+    -DBUNDLER=$<TARGET_FILE:ember_bundle> -DSTUB=$<TARGET_FILE:ember_stub_main>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle/deep_recursion.ember -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_stack_overflow.cmake)
+set_tests_properties(bundle_stack_overflow PROPERTIES TIMEOUT 60)
 endif()
 
 # Family A: `ember test` — native test runner (classify + compile + run/sema-check
@@ -2024,6 +2057,9 @@ ember_passes_case(stage3_opt_validation optimization_validation.ember 177
 # CallIndirect; checked execution rejected the value-correct IR, rc 2). The
 # lang suite runs the fixture without passes only; these run the recipes.
 ember_passes_case(guard_copied_handle_fcp valid_fix3_passes_guard_copied_handle.ember 84 forward,copyprop)
+# GA-COMP-02: sccp must keep the Move that is a call handle (it used to make a ConstInt the guard no longer named)
+ember_passes_case(guard_copied_handle_fcs valid_fix3_passes_guard_copied_handle.ember 84 forward,copyprop,sccp)
+ember_passes_case(guard_copied_handle_sccp valid_fix3_passes_guard_copied_handle.ember 84 sccp)
 ember_passes_case(guard_copied_handle_light valid_fix3_passes_guard_copied_handle.ember 84
     "constprop,forward,copyprop,instcombine,dce,dse,const_encode,mba_expand --profile light")
 ember_passes_case(guard_copied_handle_balanced valid_fix3_passes_guard_copied_handle.ember 84

@@ -254,6 +254,7 @@
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
     if (/assertion failed/.test(msg)) return 'An assert(...) in the cart saw a false condition: the text after the colon (if any) says what must hold.';
+    if (/missing return/.test(msg)) return 'A function with a result reached its end without `return`: end every path with `return value;` (the name in the message is the function).';
     return null;
   }
 

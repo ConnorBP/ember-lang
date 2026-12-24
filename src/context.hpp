@@ -52,6 +52,7 @@
 #include <csetjmp>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include "store_context.hpp"  // StoreQuota (per-context extension-store quota)
@@ -143,10 +144,15 @@ enum class TrapReason : uint8_t {
                           // the native call, JIT code at the next budget check.
     AssertFailed,         // GA-LANG-08: `assert(cond)` / `assert(cond, "text")` saw a false condition
                           // (every build, every back end; the trap detail is "assertion failed[: text]").
+    MissingReturn,        // a function with a result ran off the end of its body
+                          // without returning (an enum value outside its
+                          // variants slipped past an exhaustive match, ...).
+                          // The detail names the function. Appended last so
+                          // every serialised ordinal keeps its meaning.
 };
 
 // Highest valid TrapReason ordinal (deserializers reject anything above it).
-constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::AssertFailed);
+constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::MissingReturn);
 
 // ---- GA-DIAG-04: where a runtime trap happened (debug builds only) ----
 // One source position: file (mapped through the SourceMap, "<script>" with
@@ -278,6 +284,19 @@ struct context_t {
     //      thread's trap recovery).
     gc::GcParkedChain* gc_blocked_joiners = nullptr;
 
+    // ---- Byte-based stack limit (GA-SAFE-06 / TC43). JIT code compiled with
+    //      CodeGenCtx::emit_stack_limit_check reads this at every DepthCheck
+    //      ([ctx_reg + context_offsets::stack_limit()]) and traps StackOverflow
+    //      when the stack pointer is below it. It is an ADDRESS on the stack the
+    //      script currently runs on: the lowest address a script frame may start
+    //      at (the thread's stack floor plus the room one more frame, the natives
+    //      and the trap path need). 0 = unchecked (the stack's bounds are not
+    //      known: a private or coroutine stack, which keep the depth clamp).
+    //      Set by every ember_call_* entry for the calling thread's stack and
+    //      saved/restored across coroutine and thread switches with the call
+    //      depth. Not cleared by reset_for_call (the stack is the same). ----
+    uintptr_t stack_limit = 0;
+
     // ---- Extension-store quotas + deferred traps (NOT read by JIT'd code;
     //      appended after every JIT-read field, no baked offset moves). ----
     // The per-context quota every extension store charges (store_context.hpp).
@@ -354,9 +373,13 @@ struct context_offsets {
     // Both are POD-prefix pointers the JIT reads/writes via [r14 + off].
     static int32_t gc_frame_head()    { return int32_t(offsetof(context_t, gc_frame_head)); }
     static int32_t gc_global_roots()  { return int32_t(offsetof(context_t, gc_global_roots)); }
+    // GA-SAFE-06: byte-based stack limit (read at every DepthCheck).
+    static int32_t stack_limit()      { return int32_t(offsetof(context_t, stack_limit)); }
 };
 
 // Nothing moved: the flag took padding (see context_t).
+static_assert(offsetof(context_t, stack_limit) % 8 == 0 && offsetof(context_t, stack_limit) / 8 <= 4095,
+              "context_t::stack_limit must be reachable by an ARM64 scaled LDR (the depth check reads it)");
 static_assert(offsetof(context_t, last_trap) == 16, "context_t::last_trap offset (hand-written stubs store here)");
 static_assert(offsetof(context_t, pending_trap_flag) == 17, "pending_trap_flag is the padding byte after last_trap");
 static_assert(offsetof(context_t, catch_depth) == 20, "catch_depth offset moved");
@@ -388,8 +411,21 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::DivOverflow:        return "division overflow";
     case TrapReason::OutOfMemory:        return "out of memory";
     case TrapReason::AssertFailed:       return "assertion failed";
+    case TrapReason::MissingReturn:      return "missing return";
     }
     return "unknown";
+}
+
+// The text of a trap terminator's detail: a MissingReturn names the function (the others keep the plain word "trap"). The
+// JIT backends bake the pointer into code, so the text is interned for the life of the process (one entry per function name).
+inline std::string trap_term_detail(uint8_t reason, const std::string& fn) {
+    return reason == uint8_t(TrapReason::MissingReturn) ? "missing return in function '" + fn + "'" : std::string("trap");
+}
+inline const char* intern_trap_detail(const std::string& text) {
+    static std::mutex m;
+    static std::set<std::string> pool;
+    std::lock_guard<std::mutex> g(m);
+    return pool.insert(text).first->c_str();
 }
 
 // Raise a trap from a native that cannot longjmp: record it (first one wins),

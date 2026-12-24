@@ -502,6 +502,11 @@ struct EmitCtx {
         e.cmp_reg_imm32(Reg::r10, 0);
         Label ok = e.alloc_label(), trap = e.alloc_label(), after = e.alloc_label();
         e.jcc(Cond::l, trap);
+        if (ctx.use_context_reg && ctx.emit_stack_limit_check) {
+            // GA-SAFE-06: cmp rsp, [r14 + stack_limit]; jb trap (limit 0 never traps)
+            e.byte(0x49); e.byte(0x3B); e.byte(0xA6); e.imm32(context_offsets::stack_limit());
+            e.jcc(Cond::b, trap);
+        }
         e.cmp_reg_reg(Reg::r10, Reg::rax);
         e.jcc(Cond::l, ok);
         e.jmp(trap);
@@ -2939,7 +2944,7 @@ struct EmitCtx {
             break;
         case TermKind::Trap:
             if (dbg && term.loc.line != 0) dbg->note(uint32_t(e.code.size()), term.loc.line, term.loc.col);
-            emit_trap(int(term.trap_reason), term.trap_text ? trap_text_of(term.trap_text).c_str() : "trap");
+            emit_trap(int(term.trap_reason), term.trap_text ? trap_text_of(term.trap_text).c_str() : intern_trap_detail(trap_term_detail(term.trap_reason, thf.name)));
             break;
         case TermKind::None:
             // no terminator (shouldn't happen for a well-formed function)

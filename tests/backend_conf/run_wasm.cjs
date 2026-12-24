@@ -7,7 +7,7 @@
 const fs = require('fs');
 
 const REASONS = ['none', 'bounds check', 'budget exceeded', 'stack overflow', 'illegal instruction', 'divide by zero', 'bad call target',
-                 'unhandled throw', 'keyed dispatch padding', 'null dereference', 'integer overflow', 'division overflow', 'out of memory', 'assertion failed'];
+                 'unhandled throw', 'keyed dispatch padding', 'null dereference', 'integer overflow', 'division overflow', 'out of memory', 'assertion failed', 'missing return'];
 const BUDGET = 50000000n;   // keep in step with kBudget in backend_conf_runner.cpp
 
 function fnv(bytes) {

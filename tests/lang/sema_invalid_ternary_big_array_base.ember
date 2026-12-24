@@ -1,0 +1,7 @@
+// expect-error: a conditional expression over a 131072-byte array copies the chosen value into the frame, over the per-frame budget (32768 bytes); choose the element instead
+// A conditional over two big arrays used as an index base. ThinIR refused it with a 256 KB frame error while the tree-walker accepted
+// it; one rule now: over the per-frame budget it is a sema error on every back end (small arrays are still accepted).
+global ga: u8[131072];
+global gb: u8[131072];
+fn pick(c: bool, i: i64) -> i64 { return (c ? ga : gb)[i] as i64; }
+fn main() -> i64 { return pick(true, 3); }

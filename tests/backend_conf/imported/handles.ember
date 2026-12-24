@@ -1,0 +1,44 @@
+// Calls through function handles (&f): a scalar, a float, a struct by value in and out, a void handle that writes a global,
+// a handle in a struct field and in an array, several targets of one shape, and a target that traps. The module picks the target at run
+// time with a br_table over the functions of the same shape; every case must agree with the interpreter and the native JIT.
+// conf-case: scalar_handles
+// conf-case: float_handle
+// conf-case: struct_by_value
+// conf-case: struct_return
+// conf-case: void_handle
+// conf-case: handle_in_struct
+// conf-case: handle_table
+// conf-case: handle_chain
+// conf-case: target_traps
+struct P { x: i64; y: i64; }
+struct H { f: fn(i64) -> i64; k: i64; }
+global g: i64 = 0;
+fn inc(a: i64) -> i64 { return a + 1; }
+fn dbl(a: i64) -> i64 { return a * 2; }
+fn neg(a: i64) -> i64 { return 0 - a; }
+fn half(a: f64) -> f64 { return a / 2.0; }
+fn swap(p: P) -> P { return P { x: p.y, y: p.x }; }
+fn sum_p(p: P) -> i64 { return p.x * 10 + p.y; }
+fn mk(a: i64, b: i64) -> P { return P { x: a, y: b }; }
+fn bump() -> void { g = g + 5; }
+fn idx_trap(a: i64) -> i64 { let arr: i64[4] = [1, 2, 3, 4]; return arr[a]; }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+fn pick(n: i64) -> fn(i64) -> i64 { if (n == 0) { return &inc; } if (n == 1) { return &dbl; } return &neg; }
+fn scalar_handles() -> i64 { return apply(&inc, 10) * 10000 + apply(&dbl, 10) * 100 + apply(&neg, 5) + 1000; }
+fn float_handle() -> i64 { let f: fn(f64) -> f64 = &half; return (f(9.0) * 10.0) as i64; }
+fn struct_by_value() -> i64 { let f: fn(P) -> i64 = &sum_p; return f(P { x: 4, y: 2 }); }
+fn struct_return() -> i64 {
+    let a: fn(P) -> P = &swap;
+    let b: fn(i64, i64) -> P = &mk;
+    let r: P = a(b(7, 8));
+    return r.x * 100 + r.y;
+}
+fn void_handle() -> i64 { let f: fn() -> void = &bump; f(); f(); return g; }
+fn handle_in_struct() -> i64 { let h: H = H { f: &dbl, k: 21 }; let f = h.f; return f(h.k); }
+fn handle_table() -> i64 {
+    let mut s: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i = i + 1) { let h: fn(i64) -> i64 = pick(i); s = s * 100 + h(i + 20) + 50; }
+    return s;
+}
+fn handle_chain() -> i64 { let a: fn(i64) -> i64 = pick(1); let b: fn(i64) -> i64 = pick(2); return a(b(a(3))); }
+fn target_traps() -> i64 { let f: fn(i64) -> i64 = &idx_trap; return f(1) + f(7); }

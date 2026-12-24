@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include "module_instance.hpp"
 #include "trap_locs.hpp"         // GA-DIAG-04: debug_locs_register
+#include "lifecycle.hpp"          // kHostScriptFrameBoundBytes, kHostNativeReserveBytes (stack_limit)
 #include "hot_reload_domain.hpp"  // Red 8: HotReloadDomain::ExecutionGuard (generation guard, no frontend dep)
 #include <optional>
 #include <stdexcept>
@@ -12,6 +13,11 @@
 #endif
 
 namespace ember {
+
+// GA-SAFE-06: arm the byte-based stack limit for the stack this entry runs on (0 when its bounds are unknown).
+static inline void engine_arm_stack_limit(context_t* ctx) {
+    ctx->stack_limit = safety::script_stack_floor(kHostScriptFrameBoundBytes + kHostNativeReserveBytes);
+}
 
 void X64Emitter::resolve_fixups() {
     for (const auto& f : pending) {
@@ -405,12 +411,15 @@ asm(
 );
 
 int64_t ember_call_void(void* entry, context_t* ctx) {
+    engine_arm_stack_limit(ctx);
     return ember_call_void_thunk(entry, ctx);
 }
 int64_t ember_call_i64(void* entry, context_t* ctx, int64_t a) {
+    engine_arm_stack_limit(ctx);
     return ember_call_i64_thunk(entry, ctx, a);
 }
 int64_t ember_call_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b) {
+    engine_arm_stack_limit(ctx);
     return ember_call_i64_i64_thunk(entry, ctx, a, b);
 }
 
@@ -589,13 +598,16 @@ asm(
 );
 
 int64_t ember_keyed_reentry_void(void* entry, context_t* ctx, uint64_t route_word) {
+    engine_arm_stack_limit(ctx);
     return ember_keyed_reentry_void_thunk(entry, ctx, route_word);
 }
 int64_t ember_keyed_reentry_i64(void* entry, context_t* ctx, int64_t a, uint64_t route_word) {
+    engine_arm_stack_limit(ctx);
     return ember_keyed_reentry_i64_thunk(entry, ctx, a, route_word);
 }
 int64_t ember_keyed_reentry_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b,
                                     uint64_t route_word) {
+    engine_arm_stack_limit(ctx);
     return ember_keyed_reentry_i64_i64_thunk(entry, ctx, a, b, route_word);
 }
 
@@ -835,12 +847,15 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
     int64_t r = 0;
     switch (argc) {
     case 0:
+        engine_arm_stack_limit(&ctx);
         r = ember_keyed_void_thunk(entry, &ctx, route_word);
         break;
     case 1:
+        engine_arm_stack_limit(&ctx);
         r = ember_keyed_i64_thunk(entry, &ctx, a, route_word);
         break;
     case 2:
+        engine_arm_stack_limit(&ctx);
         r = ember_keyed_i64_i64_thunk(entry, &ctx, a, b, route_word);
         break;
     }
@@ -1065,14 +1080,17 @@ bool KeyedLease::shape_ok(int argc) {
 }
 int64_t KeyedLease::invoke_void() {
     if (!entry_ || !ctx_ || !shape_ok(0)) { rejected_ = true; return 0; }
+    engine_arm_stack_limit(ctx_);
     return ember_keyed_void_thunk(entry_, ctx_, route_word_);
 }
 int64_t KeyedLease::invoke_i64(int64_t a) {
     if (!entry_ || !ctx_ || !shape_ok(1)) { rejected_ = true; return 0; }
+    engine_arm_stack_limit(ctx_);
     return ember_keyed_i64_thunk(entry_, ctx_, a, route_word_);
 }
 int64_t KeyedLease::invoke_i64_i64(int64_t a, int64_t b) {
     if (!entry_ || !ctx_ || !shape_ok(2)) { rejected_ = true; return 0; }
+    engine_arm_stack_limit(ctx_);
     return ember_keyed_i64_i64_thunk(entry_, ctx_, a, b, route_word_);
 }
 
@@ -1420,12 +1438,15 @@ extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
 int64_t ember_call_void(void* entry, context_t* ctx) {
+    engine_arm_stack_limit(ctx);
     return ember_call_void_thunk(entry, ctx);
 }
 int64_t ember_call_i64(void* entry, context_t* ctx, int64_t a) {
+    engine_arm_stack_limit(ctx);
     return ember_call_i64_thunk(entry, ctx, a);
 }
 int64_t ember_call_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b) {
+    engine_arm_stack_limit(ctx);
     return ember_call_i64_i64_thunk(entry, ctx, a, b);
 }
 #else

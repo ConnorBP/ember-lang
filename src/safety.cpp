@@ -239,6 +239,17 @@ size_t stack_headroom_bytes() {
     return static_cast<size_t>(sp - b.low);
 }
 
+uintptr_t script_stack_floor(size_t frame_slack) {
+    const StackBounds& b = stack_bounds();
+    if (!b.known) return 0;
+    uintptr_t sp = current_sp();
+    if (sp <= b.low || sp > b.high) return 0;
+    const size_t total = b.high - b.low;
+    if (frame_slack > total / 3) frame_slack = total / 3;
+    const uintptr_t floor = b.low + b.reserve + frame_slack;
+    return floor;   // sp may already be below it: the next DepthCheck then traps StackOverflow, cleanly
+}
+
 bool stack_exhausted() {
     const StackBounds& b = stack_bounds();
     if (!b.known) return false;

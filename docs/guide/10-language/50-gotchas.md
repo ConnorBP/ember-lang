@@ -89,6 +89,8 @@ switch (code) {
 
 A `switch` with a `default` clause whose every case returns satisfies the return-path analysis; so does a `match` with an unguarded `_` (or an exhaustive `bool` / typed-enum `match` where the enum has a variant `0`) whose arms all return. A trailing `return` after it is still accepted but not needed.
 
+> **NOTE:** Sema cannot always prove a path returns. An enum value made by arithmetic can be none of its variants, so an exhaustive `match` over it can still run off the end of the function. That is a run time trap with its own reason, `missing return`, and the message names the function: `missing return in function 'season_name'`. Add a `_ =>` arm (or a final `return`) to give that case a value.
+
 > **WARNING:** A `switch` without a `default`, a case that leaves with `break`, a guarded `match` arm, or an empty last case still leaves a path that does not return, and sema reports the missing return.
 
 ```ember

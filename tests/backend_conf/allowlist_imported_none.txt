@@ -48,7 +48,6 @@ valid_array_negative_index.ember	refused:native:array_get_i64,native:array_new,n
 valid_array_push_pop_i64.ember	refused:native:array_length,native:array_new,native:array_pop_i64,native:array_push_i64
 valid_array_remove_shifts.ember	refused:native:array_get_i64,native:array_length,native:array_new,native:array_push_i64,native:array_remove
 valid_blist_gc_box.ember	native-skip:gc-heap
-valid_blist_handle_field_collisions.ember	refused:CallIndirect,CallTargetGuard
 valid_blist_index.ember	native-skip:gc-heap
 valid_blist_push_pop.ember	native-skip:gc-heap
 valid_blist_push_pop_debug.ember	native-skip:gc-heap
@@ -75,7 +74,7 @@ valid_fix2_hosts_flags_ffi.ember	frontend
 valid_fix2_hosts_flags_gc_env.ember	frontend
 valid_fix2_lower_else_if_chain.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fix2_passes_guard_lambda_arg.ember	refused:lambda
-valid_fix2_sema_forward_slice_controls.ember	refused:CallIndirect,CallTargetGuard,lambda,native:string_from_slice,native:string_length
+valid_fix2_sema_forward_slice_controls.ember	refused:lambda,native:string_from_slice,native:string_length
 valid_fix2_sema_fstring_u64.ember	refused:native:string_from_u64,native:string_length
 valid_fix2_sema_global_struct_omit_slice.ember	compiled:globals-hold-addresses (a slice inside a global struct is stored as an absolute address, which differs between the host and the module)
 valid_fix2_sema_lambda_global_slice_arg.ember	refused:lambda
@@ -83,7 +82,6 @@ valid_fix3_passes_guard_copied_handle.ember	refused:lambda
 valid_fix3_x86_empty_struct_arg.ember	refused:aggregate_param,range
 valid_fix_arm64_param_vreg_alias.ember	refused:lambda
 valid_fix_arm64_struct_arg_odd_tail.ember	refused:lambda
-valid_fix_ci_x86ir_call_target_guard.ember	refused:CallIndirect,CallTargetGuard
 valid_fix_conc_coroutine_deep_recursion_ok.ember	frontend
 valid_fix_conc_coroutine_stack_overflow_traps.ember	frontend
 valid_fix_conc_coroutine_thread_join_no_deadlock.ember	frontend
@@ -105,20 +103,18 @@ valid_fix_lower_catch_shadow.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fix_lower_loop_cost_control.ember	refused:CatchCleanup,TryCatch
 valid_fix_passes_obf_split_address.ember	refused:lambda
 valid_fix_passes_try_catch_cfg.ember	refused:CatchCleanup,Throw,TryCatch
-valid_fix_sema_bare_fn_scalar.ember	refused:CallIndirect,CallTargetGuard
 valid_fix_sema_global_fn_handles.ember	refused:lambda
-valid_fix_sema_lambda_capture_fn_handle_call.ember	refused:CallIndirect,CallTargetGuard,lambda
+valid_fix_sema_lambda_capture_fn_handle_call.ember	refused:lambda
 valid_fix_sema_lambda_forward.ember	refused:lambda
 valid_fix_sema_lambda_shadow_local.ember	refused:lambda
-valid_fix_sema_ns_handle_target.ember	refused:CallIndirect,CallTargetGuard
-valid_fix_sema_ns_qualified_upgrade.ember	refused:CallIndirect,CallTargetGuard,lambda
-valid_fix_sema_ns_upgrade_target.ember	refused:CallIndirect,CallTargetGuard,lambda
+valid_fix_sema_ns_qualified_upgrade.ember	refused:lambda
+valid_fix_sema_ns_upgrade_target.ember	refused:lambda
 valid_fix_sema_string_handle_ok.ember	refused:native:string_from_i64,native:string_length
 valid_fix_sema_string_neq.ember	refused:native:string_from_i64,native:string_from_slice
 valid_fix_ssa_sibling_gc_struct_locals.ember	native-skip:gc-heap
 valid_fix_x86ir_tail_gc.ember	frontend
 valid_fix_x86ir_try_regalloc.ember	refused:CatchCleanup,Throw,TryCatch
-valid_fix_x86tw_handle_calls.ember	refused:CallIndirect,CallTargetGuard,lambda
+valid_fix_x86tw_handle_calls.ember	refused:lambda
 valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,lambda
 valid_fix_x86tw_try_nested_constructs.ember	refused:CatchCleanup,Throw,TryCatch
 valid_fmt.ember	refused:lit_buffer,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
@@ -175,7 +171,6 @@ valid_lambda_nested.ember	refused:lambda
 valid_lambda_no_capture.ember	refused:lambda
 valid_len_shadowing.ember	refused:lambda
 valid_len_slices.ember	refused:Throw,TryCatch,lambda
-valid_len_struct_fn_field.ember	refused:CallIndirect,CallTargetGuard
 valid_map_get_missing.ember	refused:native:map_get,native:map_new,native:map_set
 valid_map_lifecycle.ember	refused:native:map_clear,native:map_contains,native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set
 valid_map_remove_missing.ember	refused:native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set
@@ -205,7 +200,7 @@ valid_nested_try_catch.ember	refused:Throw,TryCatch
 valid_ns_enum_qualified.ember	refused:Throw,TryCatch
 valid_ns_globals_lambda_bare.ember	refused:lambda
 valid_ns_struct_gc_qualified.ember	native-skip:gc-heap
-valid_ns_struct_qualified.ember	refused:CallIndirect,CallTargetGuard,lambda
+valid_ns_struct_qualified.ember	refused:lambda
 valid_ns_types_fstring.ember	frontend
 valid_obf_str_encrypt.ember	refused:lit_buffer,native:string_char_at,native:string_from_slice,native:string_length
 valid_ssa_tco_pipeline.ember	refused:CatchCleanup,TryCatch

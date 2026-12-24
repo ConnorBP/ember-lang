@@ -1,5 +1,4 @@
 // expect: 42
-// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 // A field of a struct-returning call result: `mk(4).pos`, `mk(4).pos.x`, `mk(4).tag`.
 struct Point { x: i64; y: i64; }
 struct Cell { pos: Point; tag: i64; }
