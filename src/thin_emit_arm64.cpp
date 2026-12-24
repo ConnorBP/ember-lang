@@ -3106,11 +3106,13 @@ struct EmitCtx {
 
     // true when `in` is a CallNative this compile replaces with inline code
     NativeIntrinsic intrinsic_of(const ThinInstr& in) const {
-        if (!ctx.audio.inline_samples || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
+        if ((!ctx.audio.inline_samples && !ctx.audio.mathops) || in.op != ThinOp::CallNative || !ctx.natives || in.meta.native_name.empty())
             return NativeIntrinsic::None;
         auto it = ctx.natives->find(in.meta.native_name);
         if (it == ctx.natives->end()) return NativeIntrinsic::None;
         const NativeIntrinsic k = it->second.intrinsic;
+        if (is_math_intrinsic(k)) return ctx.audio.mathops ? math_intrinsic_checked(in, k) : NativeIntrinsic::None;
+        if (!ctx.audio.inline_samples) return NativeIntrinsic::None;
         const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
         const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
         if (k == NativeIntrinsic::None) return k;
@@ -3126,7 +3128,77 @@ struct EmitCtx {
         }
         return k;
     }
-    bool inlines_native(const ThinInstr& in) const { return intrinsic_of(in) != NativeIntrinsic::None; }
+    // a math native keeps its DepthCheck (the call depth the native would have used is still counted); the sample accessors drop it
+    bool inlines_native(const ThinInstr& in) const { const NativeIntrinsic k = intrinsic_of(in); return k != NativeIntrinsic::None && !is_math_intrinsic(k); }
+    // the exact signature the native was registered with, else None (a script that binds another function to the name has a different NativeSig)
+    NativeIntrinsic math_intrinsic_checked(const ThinInstr& in, NativeIntrinsic k) const {
+        auto prim_is = [](const Type* t, Prim p) { return t && t->prim == p && t->struct_name.empty() && !t->is_slice && !t->is_lambda && t->array_len == 0; };
+        auto sig = [&](Prim ret, Prim a0, Prim a1, bool two) {
+            if (in.args.size() != (two ? 2u : 1u) || in.arg_types.size() != in.args.size() || !prim_is(in.ret_type, ret)) return false;
+            return prim_is(in.arg_types[0], a0) && (!two || prim_is(in.arg_types[1], a1));
+        };
+        bool ok = false;
+        switch (k) {
+        case NativeIntrinsic::MathSqrtF32: case NativeIntrinsic::MathAbsF32: case NativeIntrinsic::MathFloorF32: ok = sig(Prim::F32, Prim::F32, Prim::F32, false); break;
+        case NativeIntrinsic::MathSqrtF64: case NativeIntrinsic::MathAbsF64: case NativeIntrinsic::MathFloorF64: ok = sig(Prim::F64, Prim::F64, Prim::F64, false); break;
+        case NativeIntrinsic::MathAbsI64: ok = sig(Prim::I64, Prim::I64, Prim::I64, false); break;
+        case NativeIntrinsic::MathMinF32: case NativeIntrinsic::MathMaxF32: ok = sig(Prim::F32, Prim::F32, Prim::F32, true); break;
+        case NativeIntrinsic::MathMinF64: case NativeIntrinsic::MathMaxF64: ok = sig(Prim::F64, Prim::F64, Prim::F64, true); break;
+        case NativeIntrinsic::MathMinI64: case NativeIntrinsic::MathMaxI64: ok = sig(Prim::I64, Prim::I64, Prim::I64, true); break;
+        default: break;
+        }
+        // A native call counts one level of call depth (DepthCheck before, a decrement after). Inline code makes no call, so it is only
+        // equal to the native where the depth is not counted (nodepth, or a host without depth checks).
+        if (ctx.emit_depth_checks) ok = false;
+        return ok ? k : NativeIntrinsic::None;
+    }
+    // sqrt, abs, floor, min, max: the inline form of ext_math's function, same result for every input. min is `a < b ? a : b` and max
+    // is `a > b ? a : b` (so a NaN operand or a pair of zeros gives the second operand, as the native does): compare, then select.
+    void emit_inline_math(const ThinInstr& in, NativeIntrinsic k) {
+        const bool is_int = k == NativeIntrinsic::MathAbsI64 || k == NativeIntrinsic::MathMinI64 || k == NativeIntrinsic::MathMaxI64;
+        if (is_int) {
+            const bool two = k != NativeIntrinsic::MathAbsI64;
+            // x9 first, x10 last: a frame home out of ldur's reach is read through x10 (see frame_load64), and a load into x9 must not
+            // overwrite a second operand that lives only in x9
+            bool b_in_x9 = false;
+            if (two && in.args[1] == x9_vreg) {
+                auto bi = vregs.find(in.args[1]);
+                b_in_x9 = temp_reg_of(in.args[1]) < 0 && !konst_.count(in.args[1]) && !ra_in_reg(in.args[1]) &&
+                          (bi == vregs.end() || bi->second.frame_off == 0);
+            }
+            if (b_in_x9) e.mov_reg(XReg::x10, XReg::x9);
+            load_int_vreg(in.args[0]);                                 // x9 = a
+            if (two && !b_in_x9) load_int_vreg_into(XReg::x10, in.args[1]);
+            if (!two) { e.cmp_reg_imm(XReg::x9, 0); e.insn(0xDA800400u | (uint32_t(XReg::x9) << 16) | (uint32_t(ArmCond::ge) << 12) | (uint32_t(XReg::x9) << 5) | uint32_t(XReg::x9)); }   // x9 = x9 < 0 ? -x9 : x9
+            else {
+                e.cmp_reg(XReg::x9, XReg::x10);
+                e.csel(XReg::x9, XReg::x9, XReg::x10, k == NativeIntrinsic::MathMinI64 ? ArmCond::lt : ArmCond::gt);
+            }
+            x9_vreg = 0; v0_vreg = 0;
+            if (in.dst != 0) { record_dst_x9(in.dst, in.ret_type); pin_int_dst(in.dst, in.meta, in.ret_type); }
+            return;
+        }
+        const bool f32 = k == NativeIntrinsic::MathSqrtF32 || k == NativeIntrinsic::MathAbsF32 || k == NativeIntrinsic::MathFloorF32 ||
+                         k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMaxF32;
+        const bool two = k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMaxF32 || k == NativeIntrinsic::MathMinF64 || k == NativeIntrinsic::MathMaxF64;
+        if (two) load_float_vreg_into(ArmVReg::v1, in.args[1]);
+        load_float_vreg(in.args[0]);                                   // v0 = a
+        const uint32_t ft = f32 ? 0u : 0x400000u;                      // the type field: s = 0, d = 1 (bit 22)
+        switch (k) {
+        case NativeIntrinsic::MathSqrtF32: case NativeIntrinsic::MathSqrtF64: e.insn(0x1E21C000u | ft); break;   // fsqrt v0, v0
+        case NativeIntrinsic::MathAbsF32: case NativeIntrinsic::MathAbsF64:    e.insn(0x1E20C000u | ft); break;   // fabs v0, v0
+        case NativeIntrinsic::MathFloorF32: case NativeIntrinsic::MathFloorF64: e.insn(0x1E254000u | ft); break;  // frintm v0, v0
+        default: {
+            if (f32) e.fcmp_f32(ArmVReg::v0, ArmVReg::v1); else e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
+            const bool is_min = k == NativeIntrinsic::MathMinF32 || k == NativeIntrinsic::MathMinF64;
+            const ArmCond cc = is_min ? ArmCond::mi : ArmCond::gt;     // mi: a < b (false when unordered); gt: a > b (false when unordered)
+            e.insn(0x1E200C00u | ft | (1u << 16) | (uint32_t(cc) << 12) | (0u << 5) | 0u);   // fcsel v0, v0, v1, cc
+            break;
+        }
+        }
+        x9_vreg = 0; v0_vreg = 0;
+        if (in.dst != 0) { record_dst_v0(in.dst, in.ret_type); pin_float_dst(in.dst, in.meta, in.ret_type); }
+    }
 
     // audio_load_sample / audio_store_sample (+_f64) as inline code. Same guards as extensions/audio/ext_audio.cpp: a null
     // context, the wrong sample precision, a channel or index out of range, a missing buffer table or channel pointer
@@ -5072,7 +5144,8 @@ struct EmitCtx {
             pass_x8_hidden = native_ret_cls.indirect;
         }
         if (const NativeIntrinsic k = intrinsic_of(in); k != NativeIntrinsic::None) {
-            emit_inline_sample(in, k);
+            if (is_math_intrinsic(k)) emit_inline_math(in, k);
+            else emit_inline_sample(in, k);
             return;
         }
         // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if pass_x8_hidden).

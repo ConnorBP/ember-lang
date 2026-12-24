@@ -4127,7 +4127,7 @@ struct EmitCtx {
         auto it = ctx.natives->find(in.meta.native_name);
         if (it == ctx.natives->end()) return NativeIntrinsic::None;
         const NativeIntrinsic k = it->second.intrinsic;
-        if (k == NativeIntrinsic::None) return k;
+        if (k == NativeIntrinsic::None || is_math_intrinsic(k)) return NativeIntrinsic::None;   // the math ones are the ARM64 emitter's
         const bool store = k == NativeIntrinsic::AudioStoreF32 || k == NativeIntrinsic::AudioStoreF64;
         const bool f32 = k == NativeIntrinsic::AudioLoadF32 || k == NativeIntrinsic::AudioStoreF32;
         if (in.args.size() != (store ? 4u : 3u) || in.arg_types.size() != in.args.size()) return NativeIntrinsic::None;

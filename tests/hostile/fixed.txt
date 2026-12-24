@@ -248,3 +248,162 @@ fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
     H0 = f1(H0 + 1);
     H0 = H0 + r(100);
 }
+
+//@@ mathops_exact_results
+// sqrt, abs, floor, min and max (f32, f64, i64) on the edge values: NaN, -0, infinities, denormals, INT64_MIN.
+// The JIT at level 2 makes these one or two instructions (audio.mathops); the result must be the native's for every input.
+global H0: i64 = 0;
+global H1: i64 = 0;
+global H2: i64 = 0;
+global H3: i64 = 0;
+fn mix(h: i64, v: i64) -> i64 { return (h ^ v) * 1099511628211 + (h >> 17); }
+fn fk(x: f64) -> i64 {
+    if (x != x) { return 7777777; }
+    if (x == 0.0) { return (1.0 / x) > 0.0 ? 11 : 12; }
+    let mut a: f64 = x;
+    let mut sg: i64 = 0;
+    if (a < 0.0) { a = -a; sg = 1; }
+    if (a > 1.7976931348623157e308) { return 13 + sg; }
+    let mut e: i64 = 0;
+    while (a >= 2.0) { a = a / 2.0; e += 1; }
+    while (a < 1.0) { a = a * 2.0; e -= 1; }
+    return mix(mix(e, (a * 4503599627370496.0) as i64), sg);
+}
+fn ev(i: i64) -> f64 {
+    let z: f64 = 0.0;
+    if (i == 0) { return 0.0; }
+    if (i == 1) { return -(z); }
+    if (i == 2) { return 1.5; }
+    if (i == 3) { return -1.5; }
+    if (i == 4) { return 2.5; }
+    if (i == 5) { return -2.5; }
+    if (i == 6) { return 1e300; }
+    if (i == 7) { return -1e300; }
+    if (i == 8) { return 1e308 * 10.0; }
+    if (i == 9) { return -1e308 * 10.0; }
+    if (i == 10) { return z / z; }
+    if (i == 11) { return 5e-324; }
+    if (i == 12) { return -5e-324; }
+    if (i == 13) { return 0.49999999999999994; }
+    if (i == 14) { return 4503599627370497.5; }
+    return 3.0;
+}
+fn iv(i: i64) -> i64 {
+    if (i == 0) { return 0; }
+    if (i == 1) { return 1; }
+    if (i == 2) { return -1; }
+    if (i == 3) { return -9223372036854775807 - 1; }
+    if (i == 4) { return 9223372036854775807; }
+    if (i == 5) { return 5; }
+    return -5;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let mut h: i64 = H0;
+    let mut i: i64 = H2 & 15;
+    if (true) {
+        let a: f64 = ev(i);
+        let a32: f32 = a as f32;
+        h = mix(h, fk(sqrt_f64(a)));
+        h = mix(h, fk(abs_f64(a)));
+        h = mix(h, fk(floor_f64(a)));
+        h = mix(h, fk(sqrt(a32) as f64));
+        h = mix(h, fk(abs(a32) as f64));
+        h = mix(h, fk(floor(a32) as f64));
+        let mut j: i64 = 0;
+        while (j < 16) {
+            let b: f64 = ev(j);
+            let b32: f32 = b as f32;
+            h = mix(h, fk(min_f64(a, b)));
+            h = mix(h, fk(max_f64(a, b)));
+            h = mix(h, fk(min_f32(a32, b32) as f64));
+            h = mix(h, fk(max_f32(a32, b32) as f64));
+            j += 1;
+        }
+    }
+    H0 = h;
+    let mut g: i64 = H1;
+    let mut k: i64 = H2 % 7;
+    if (true) {
+        g = mix(g, abs_i64(iv(k)));
+        let mut m: i64 = 0;
+        while (m < 7) {
+            g = mix(g, min_i64(iv(k), iv(m)));
+            g = mix(g, max_i64(iv(k), iv(m)));
+            m += 1;
+        }
+    }
+    H1 = g;
+    H2 = H2 + 1;
+}
+
+//@@ mathops_far_frame
+// A big frame puts the values of the math natives out of reach of the short frame offsets: both operands are read through scratch registers.
+global H0: i64 = 0;
+global H1: i64 = 0;
+fn mix(h: i64, v: i64) -> i64 { return (h ^ v) * 1099511628211 + (h >> 17); }
+fn fk(x: f64) -> i64 { return x != x ? 7777777 : (x as i64); }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let mut h: i64 = H0 + 1;
+    let a0: i64 = h * 3 - 0;
+    let a1: i64 = h * 4 - 7;
+    let a2: i64 = h * 5 - 14;
+    let a3: i64 = h * 6 - 21;
+    let a4: i64 = h * 7 - 28;
+    let a5: i64 = h * 8 - 35;
+    let a6: i64 = h * 9 - 42;
+    let a7: i64 = h * 10 - 49;
+    let a8: i64 = h * 11 - 56;
+    let a9: i64 = h * 12 - 63;
+    let a10: i64 = h * 13 - 70;
+    let a11: i64 = h * 14 - 77;
+    let a12: i64 = h * 15 - 84;
+    let a13: i64 = h * 16 - 91;
+    let a14: i64 = h * 17 - 98;
+    let a15: i64 = h * 18 - 105;
+    let a16: i64 = h * 19 - 112;
+    let a17: i64 = h * 20 - 119;
+    let a18: i64 = h * 21 - 126;
+    let a19: i64 = h * 22 - 133;
+    let a20: i64 = h * 23 - 140;
+    let a21: i64 = h * 24 - 147;
+    let a22: i64 = h * 25 - 154;
+    let a23: i64 = h * 26 - 161;
+    let a24: i64 = h * 27 - 168;
+    let a25: i64 = h * 28 - 175;
+    let a26: i64 = h * 29 - 182;
+    let a27: i64 = h * 30 - 189;
+    let a28: i64 = h * 31 - 196;
+    let a29: i64 = h * 32 - 203;
+    let a30: i64 = h * 33 - 210;
+    let a31: i64 = h * 34 - 217;
+    let a32: i64 = h * 35 - 224;
+    let a33: i64 = h * 36 - 231;
+    let a34: i64 = h * 37 - 238;
+    let a35: i64 = h * 38 - 245;
+    let a36: i64 = h * 39 - 252;
+    let a37: i64 = h * 40 - 259;
+    let a38: i64 = h * 41 - 266;
+    let a39: i64 = h * 42 - 273;
+    let mut s: i64 = 0;
+    s = mix(s, max_i64(1, (a1 * 7) / 256));
+    s = mix(s, min_i64(a2, (a39 * 7) / 5));
+    s = mix(s, max_i64(a3, a38));
+    s = mix(s, max_i64(a38, a3));
+    s = mix(s, min_i64(a37, a36));
+    s = mix(s, max_i64(a35, a34));
+    s = mix(s, min_i64(a2, a1));
+    s = mix(s, abs_i64(a4 - a37));
+    s = mix(s, min_i64((a5 + a36) / 3, 1));
+    let f0: f64 = (a6 as f64) / 3.0;
+    let f1: f64 = (a35 as f64) / 7.0;
+    s = mix(s, fk(max_f64(f1, f0)));
+    s = mix(s, fk(max_f64(f0, f1)));
+    s = mix(s, fk(min_f64(f0, f1)));
+    s = mix(s, fk(abs_f64(f0 - f1)));
+    s = mix(s, fk(sqrt_f64(abs_f64(f0 * f1))));
+    s = mix(s, fk(floor_f64(f0 / f1)));
+    H1 = s + a0 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32 + a33 + a34;
+    H0 = h;
+}

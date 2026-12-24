@@ -10,6 +10,6 @@ namespace EmberVst3 {
 inline constexpr const char* kAudioPassRecipe =
     "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole";
 // What "default" means for EMBER_AUDIO_JIT and filter_bench --opts (parse_audio_jit_options).
-inline constexpr const char* kDefaultAudioJitSpec = "passes,regalloc,inline,samples,forward,operands,cmpbr,index,layout,framesp,cold,norm,divc,intidx,direct,nodepth,regs,consts,boolbr";
+inline constexpr const char* kDefaultAudioJitSpec = "passes,regalloc,inline,samples,forward,operands,cmpbr,index,layout,framesp,cold,norm,divc,intidx,direct,nodepth,regs,consts,boolbr,mathops";
 
 }  // namespace EmberVst3

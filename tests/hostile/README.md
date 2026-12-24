@@ -26,3 +26,5 @@ Hostile_run also fails a run whose requested level is not the level that ran (`M
 Not covered: garbage-collected objects (the console has no heap), strings and f-strings (not on the console), vec/mat handles, imports, hot reload, natives with
 struct arguments, music and shader natives, threads and coroutines, the per-call interpreter fallback (private stacks), call depth limit 0 (the console ignores it),
 and the made-up functions with stack places outside the frame (`emit_arm64_test` 40c, which belongs to the emitter's own unit test).
+
+Also not covered: frames so big that a value's home is out of the short frame offsets' reach (`ldur` +-255): they are read through x10, and the carts (`cart_cmp.sh`) are the guard for that today.

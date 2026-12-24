@@ -76,6 +76,7 @@ bool parse_audio_jit_options(const std::string& spec, AudioJitOptions& out, std:
         else if (w == "regs") out.codegen.regs = true;
         else if (w == "consts") out.codegen.consts = true;
         else if (w == "boolbr") out.codegen.boolbr = true;
+        else if (w == "mathops") out.codegen.mathops = true;
         else if (!w.empty()) { err = "unknown audio JIT option '" + w + "'"; return false; }
         pos = c + 1;
     }
