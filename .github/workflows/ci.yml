@@ -316,7 +316,7 @@ jobs:
   console-docs-insert-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Every caret of every cart, in four parts. In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
+    # Every caret of every cart, in four parts (a different split from the five parts of the web gate). In one piece it took 25 to 33 minutes and hit 45 on a slow runner (2026-12-23).
     strategy:
       fail-fast: false
       matrix:
