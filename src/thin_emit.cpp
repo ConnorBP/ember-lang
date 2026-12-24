@@ -1463,6 +1463,13 @@ struct EmitCtx {
             uses[v].push_back(p);
             if (two) uses[v + 1].push_back(p);
         };
+        // the slots whose address the function hands out (by-reference lambda captures): any call may write them
+        std::vector<int64_t> taken;
+        for (const auto& bk : thf.blocks)
+            for (const auto& in : bk.instrs)
+                if (in.op == ThinOp::FieldAddr && in.src1 == 0 && in.meta.frame_off + in.meta.field_off < 0)
+                    taken.push_back(int64_t(in.meta.frame_off) + in.meta.field_off);
+        std::sort(taken.begin(), taken.end()); taken.erase(std::unique(taken.begin(), taken.end()), taken.end());
         for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
             const ThinBlock& blk = thf.blocks[b];
             for (uint32_t i = 0; i < blk.instrs.size(); ++i) {
@@ -1493,6 +1500,7 @@ struct EmitCtx {
                 }
                 for (VReg a : in.args) use(a, p, false);   // pairs are flattened in args[]
 
+                if (is_call_op(in.op)) for (int64_t t : taken) write(t, 8, 0);
                 // ── direct frame writes (pointer-based stores are not modelled) ──
                 switch (in.op) {
                 case ThinOp::StoreFrame:
