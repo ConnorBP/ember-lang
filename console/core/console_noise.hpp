@@ -70,15 +70,16 @@ inline float perlin3(float x, float y, float z) {
 // n octaves, each twice as fine and half as strong, scaled back to 0 to 1: `which` 0 noise2, 1 noise3, 2 perlin2, 3 perlin3
 inline float layers(int32_t n, int which, float x, float y, float z) {
     n = n < 1 ? 1 : (n > 6 ? 6 : n);
-    float sum = 0.0f, amp = 1.0f, total = 0.0f, s = 1.0f;
+    float sum = 0.0f, amp = 1.0f, s = 1.0f;
     for (int32_t k = 0; k < n; ++k) {
         const float v = which == 0 ? noise2(x * s, y * s) : (which == 1 ? noise3(x * s, y * s, z * s) : (which == 2 ? perlin2(x * s, y * s) : perlin3(x * s, y * s, z * s)));
         sum += v * amp;
-        total += amp;
         amp *= 0.5f;
         s *= 2.0f;
     }
-    return sum / total;
+    // the weights add up to 2 - 2^(1-n): its reciprocal is a literal, so the chip and the processor both only multiply (a division need not be rounded the same on every chip)
+    static const float inv[7] = {0.0f, 1.0f, 0.666666687f, 0.571428597f, 0.533333361f, 0.516129017f, 0.507936537f};
+    return sum * inv[n];
 }
 
 // whole places as far out as 32 bits go: value noise on a lattice of 2^size blocks, 0 to 65535, one seed for each land

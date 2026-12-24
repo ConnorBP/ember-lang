@@ -21,7 +21,7 @@
 namespace {
 
 const char* kRepo = ".";
-const char* kNoisePin = "20c16fdae5771c2c";   // FNV-1a of 4,096 samples of the twin (console_noise.hpp); a change of any formula or constant must be on purpose
+const char* kNoisePin = "16165a11678f5d8d";   // FNV-1a of 4,096 samples of the twin (console_noise.hpp); a change of any formula or constant must be on purpose
 int g_checks = 0, g_fails = 0;
 void ok(bool c, const std::string& what) {
   ++g_checks;
