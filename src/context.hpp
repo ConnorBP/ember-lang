@@ -228,6 +228,21 @@ struct context_t {
     // POD prefix so the offset is stable and a host can set it once.
     gc::GcGlobalRoots* gc_global_roots = nullptr;
 
+    // ---- Byte-based stack limit (GA-SAFE-06 / TC43). JIT code compiled with
+    //      CodeGenCtx::emit_stack_limit_check reads this at every DepthCheck
+    //      ([ctx_reg + context_offsets::stack_limit()]) and traps StackOverflow
+    //      when the stack pointer is below it. It is an ADDRESS on the stack the
+    //      script currently runs on: the lowest address a script frame may start
+    //      at (the thread's stack floor plus the room one more frame, the natives
+    //      and the trap path need). 0 = unchecked (the stack's bounds are not
+    //      known: a private or coroutine stack, which keep the depth clamp).
+    //      Set by every ember_call_* entry for the calling thread's stack and
+    //      saved/restored across coroutine and thread switches with the call
+    //      depth. Not cleared by reset_for_call (the stack is the same). ----
+    // Kept before the jmp_buf: its offset is written into generated code, and what follows (jmp_buf, std::string, std::mutex) has
+    // another size on every system.
+    uintptr_t stack_limit = 0;
+
     // ---- checkpoint + host-side state (NOT read by JIT'd [ctx_reg+off]) ----
     jmp_buf checkpoint{};
     bool has_checkpoint = false;     // host sets true after setjmp, before raw B1 call
@@ -283,19 +298,6 @@ struct context_t {
     //      cleared by reset_for_call (a blocked joiner outlives another
     //      thread's trap recovery).
     gc::GcParkedChain* gc_blocked_joiners = nullptr;
-
-    // ---- Byte-based stack limit (GA-SAFE-06 / TC43). JIT code compiled with
-    //      CodeGenCtx::emit_stack_limit_check reads this at every DepthCheck
-    //      ([ctx_reg + context_offsets::stack_limit()]) and traps StackOverflow
-    //      when the stack pointer is below it. It is an ADDRESS on the stack the
-    //      script currently runs on: the lowest address a script frame may start
-    //      at (the thread's stack floor plus the room one more frame, the natives
-    //      and the trap path need). 0 = unchecked (the stack's bounds are not
-    //      known: a private or coroutine stack, which keep the depth clamp).
-    //      Set by every ember_call_* entry for the calling thread's stack and
-    //      saved/restored across coroutine and thread switches with the call
-    //      depth. Not cleared by reset_for_call (the stack is the same). ----
-    uintptr_t stack_limit = 0;
 
     // ---- Extension-store quotas + deferred traps (NOT read by JIT'd code;
     //      appended after every JIT-read field, no baked offset moves). ----
@@ -380,6 +382,7 @@ struct context_offsets {
 // Nothing moved: the flag took padding (see context_t).
 static_assert(offsetof(context_t, stack_limit) % 8 == 0 && offsetof(context_t, stack_limit) / 8 <= 4095,
               "context_t::stack_limit must be reachable by an ARM64 scaled LDR (the depth check reads it)");
+static_assert(sizeof(void*) != 8 || offsetof(context_t, stack_limit) == 56, "stack_limit must not depend on the size of jmp_buf (one code on every system)");
 static_assert(offsetof(context_t, last_trap) == 16, "context_t::last_trap offset (hand-written stubs store here)");
 static_assert(offsetof(context_t, pending_trap_flag) == 17, "pending_trap_flag is the padding byte after last_trap");
 static_assert(offsetof(context_t, catch_depth) == 20, "catch_depth offset moved");
