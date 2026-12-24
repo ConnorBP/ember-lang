@@ -1007,6 +1007,33 @@ struct Checker {
         return true;
     }
 
+    // GA-LANG-16: struct field defaults. Appends a synthesized literal for every field the literal leaves
+    // out and that has a default, so the normal field checks (type adaptation) and every back end see
+    // an ordinary full struct literal.
+    std::unordered_map<std::string, const StructDecl*> struct_decl_map_;
+    void fill_struct_defaults(const std::string& struct_name, std::vector<std::pair<std::string, ExprPtr>>& fields, Loc at) {
+        if (!prog) return;
+        if (struct_decl_map_.empty()) for (auto& sd : prog->structs) struct_decl_map_[sd.name] = &sd;
+        auto it = struct_decl_map_.find(struct_name);
+        if (it == struct_decl_map_.end()) return;
+        for (auto& fd : it->second->fields) {
+            if (fd.default_val.kind == DefaultValue::Kind::None) continue;
+            bool given = false;
+            for (auto& kv : fields) if (kv.first == fd.name) { given = true; break; }
+            if (given) continue;
+            const DefaultValue& dv = fd.default_val;
+            ExprPtr lit;
+            switch (dv.kind) {
+            case DefaultValue::Kind::Int:    { auto l = std::make_unique<IntLit>(); l->loc = at; l->v = dv.i; lit = std::move(l); break; }
+            case DefaultValue::Kind::Float:  { auto l = std::make_unique<FloatLit>(); l->loc = at; l->v = dv.f; l->is_f32 = dv.f_is_f32; lit = std::move(l); break; }
+            case DefaultValue::Kind::Bool:   { auto l = std::make_unique<BoolLit>(); l->loc = at; l->v = dv.b; lit = std::move(l); break; }
+            case DefaultValue::Kind::String: { auto l = std::make_unique<StringLit>(); l->loc = at; l->s = dv.s; lit = std::move(l); break; }
+            default: break;
+            }
+            if (lit) fields.emplace_back(fd.name, std::move(lit));
+        }
+    }
+
     // GA-LANG-07 stage 2: checks the items of one switch case / match arm (`v`, `a | b`, `lo..=hi`).
     // `cover` collects the closed intervals the unguarded arms handled so far (for "can never match"
     // and for integer exhaustiveness), `covered` the single values (enum / bool exhaustiveness).
@@ -1748,7 +1775,23 @@ struct Checker {
     void check_declared_types_not_enum() {
         for (auto& sd : prog->structs)
             if (!sd.synthesized)   // GA-LANG-14: the parser-made backing decls are validated by tc_validate_synth_decls
-                for (auto& fd : sd.fields) check_type_not_enum(fd.ty.get(), sd.loc);  // FieldDecl carries no Loc; report at the struct
+                for (auto& fd : sd.fields) {
+                    check_type_not_enum(fd.ty.get(), sd.loc);  // FieldDecl carries no Loc; report at the struct
+                    // GA-LANG-16: a field default must fit the field's own type (a bare literal of the right kind)
+                    if (fd.default_val.kind != DefaultValue::Kind::None && fd.ty) {
+                        const Type* t = fd.ty.get();
+                        const auto k = fd.default_val.kind;
+                        const bool plain = t->struct_name.empty() || !t->enum_name.empty();
+                        const bool ok = (k == DefaultValue::Kind::Int && is_num_int(t) && !t->is_bool() && plain && !t->is_slice && !t->array_len) ||
+                                        (k == DefaultValue::Kind::Float && t->is_float()) ||
+                                        (k == DefaultValue::Kind::Bool && t->is_bool()) ||
+                                        (k == DefaultValue::Kind::String && t->is_slice);
+                        if (!ok)
+                            sema_err("default for field '" + fd.name + "' of '" + sd.name + "' does not match its type (" +
+                                     t->to_string() + "): a field default is a literal of that type, like `x: i64 = 3;`",
+                                     fd.loc.line ? fd.loc.line : sd.loc.line, fd.loc.line ? fd.loc.col : sd.loc.col);
+                    }
+                }
         for (auto& f : prog->funcs) {
             for (auto& p : f.params) check_type_not_enum(p.ty.get(), p.loc);
             check_type_not_enum(f.ret.get(), f.loc);
@@ -4400,6 +4443,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("braced 'new " + aty->to_string() + " { ... }' requires a struct type",
                     ne->loc.line, ne->loc.col);
             } else {
+                fill_struct_defaults(aty->struct_name, ne->fields, ne->loc);   // GA-LANG-16
                 std::unordered_set<std::string> seen_fields;
                 for (auto& kv : ne->fields) {
                     if (!seen_fields.insert(kv.first).second)
@@ -6271,6 +6315,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = intern(type_void());
             return e.ty;
         }
+        fill_struct_defaults(sl->type_name, sl->fields, sl->loc);   // GA-LANG-16
         for (auto& kv : sl->fields) {
             auto fit = layout->fields.find(kv.first);
             if (fit == layout->fields.end()) {
@@ -6300,7 +6345,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 if (fit != layout->fields.end() && fit->second.ty && fit->second.ty->is_slice)
                     found = true;
             }
-            if (!found) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "'",
+            if (!found) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "' (write `" + fname +
+                            ": value`, or give the field a default in the struct: `" + fname + ": T = 0;`)",
                             sl->loc.line, sl->loc.col);
         }
         // The struct type: prim=Void for registered (by-value) structs

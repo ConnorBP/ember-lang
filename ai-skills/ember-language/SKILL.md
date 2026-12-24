@@ -115,6 +115,7 @@ enum Color : i32 { Red, Green, Blue }  // typed: Color is a real type backed by 
 struct Pair { a: i64; b: i64; }
 fn sum(p: Pair) -> i64 { return p.a + p.b; }
 let x : Pair = Pair { a: 10, b: 20 };
+struct Ship { hp: i64 = 100; alive: bool = true; }   // field defaults: a literal; Ship {} / Ship { hp: 5 } use them
 
 // struct destructure:
 let Pair { a, b } = x;    // binds a = 10, b = 20

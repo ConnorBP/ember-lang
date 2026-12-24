@@ -1182,6 +1182,15 @@ loses the text). The interpreter, x64, arm64 and WebAssembly emitters and the x6
 it; it is not catchable by try/catch, runs no defers, and is allowed in `@realtime` code. Debug builds
 (`--debug`, the console) add `file:line:col in fn` through the usual trap-location tables.
 
+### 13.5 Struct field defaults (GA-LANG-16)
+
+`struct P { x: i64 = 3; }` — a `FieldDecl` may carry a `DefaultValue` (bare int / float / bool / string
+literal, a leading `-` allowed on numbers; the parser rejects anything else). Sema checks the kind against the
+field type at declaration ("default for field 'x' of 'P' does not match its type"). `fill_struct_defaults`
+appends a synthesized literal for each omitted defaulted field to a `StructLit` (and a braced `new`) before its
+fields are checked, so adaptation (`i32`, `f32`) and every back end see a complete ordinary literal. A field
+without a default must still be written. `let p: P;` and a global without an initializer stay zero-filled.
+
 ### 15.1 Untyped enums (shipped v1.0)
 
 `enum E { A, B, C }` declares named constants. Variants are **i32 values**,

@@ -600,7 +600,10 @@ struct DefaultValue {
 };
 struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };
 struct Annotation { std::string name; std::vector<std::string> args; };
-struct FieldDecl { std::string name; std::shared_ptr<Type> ty; };
+// GA-LANG-16: `x: i64 = 3;` in a struct declaration gives the field a default (a bare literal, like a
+// parameter default): a struct literal that leaves the field out gets it. Zero-initialised
+// variables (`let p: P;`, globals without an initializer) stay all-zero.
+struct FieldDecl { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc{}; };
 
 // Lambda expression `fn(params) -> ret { body }` (#20, by-value capture).
 // The parser creates a synthetic FuncDecl `__lambda_N` for the body (added to

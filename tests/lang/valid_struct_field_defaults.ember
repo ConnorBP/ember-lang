@@ -1,0 +1,14 @@
+// expect: 15
+// GA-LANG-16: `x: i64 = 3;` gives a struct field a default. A struct literal (also `P {}` and the
+// braced `new P {}`) that leaves the field out gets it; a field written in the literal wins.
+// A variable without an initializer (`let d: P;`) is still all zero.
+struct P { x: i64 = 3; y: i64 = 0; r: f32 = 1.5f; on: bool = true; n: i32 = -7; }
+fn main() -> i64 {
+    let a = P {};
+    let b = P { y: 10, x: 4 };
+    let c = P { y: 2 };
+    let d: P;
+    let mut t: i64 = 0;
+    if (a.on) { t += 1; }
+    return t + a.x + a.y + b.x + b.y + c.x + (a.n as i64) + (a.r as i64) + d.x;   // 1+3+0+4+10+3-7+1+0
+}

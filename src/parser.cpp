@@ -538,9 +538,26 @@ struct P {
         expect(Tk::LBrace, "'{'");
         while (!at(Tk::RBrace) && !at(Tk::Eof)) {
             FieldDecl fd;
+            fd.loc = loc(peek());
             fd.name = expect(Tk::Ident, "field name").text;
             expect(Tk::Colon, "':'");
             fd.ty = parse_type();
+            if (accept(Tk::Assign)) {   // GA-LANG-16: field default, a bare literal (a number may be negative)
+                bool neg = false;
+                if (at(Tk::Minus) && (peek(1).kind == Tk::IntLit || peek(1).kind == Tk::FloatLit)) { neg = true; adv(); }
+                const Token& lt = peek();
+                switch (lt.kind) {
+                case Tk::IntLit:   fd.default_val.kind = DefaultValue::Kind::Int;   fd.default_val.i = neg ? -lt.ivalue : lt.ivalue; adv(); break;
+                case Tk::FloatLit: fd.default_val.kind = DefaultValue::Kind::Float; fd.default_val.f = neg ? -lt.fvalue : lt.fvalue; fd.default_val.f_is_f32 = lt.f32_suffix; adv(); break;
+                case Tk::BoolLit:  fd.default_val.kind = DefaultValue::Kind::Bool;  fd.default_val.b = lt.bvalue; adv(); break;
+                case Tk::StringLit:
+                case Tk::RawStringLit: fd.default_val.kind = DefaultValue::Kind::String; fd.default_val.s = lt.text; adv(); break;
+                default:
+                    throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", lt.line, lt.col);
+                }
+                if (!at(Tk::Semicolon))
+                    throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", peek().line, peek().col);
+            }
             s->fields.push_back(std::move(fd));
             expect(Tk::Semicolon, "';'");
         }
