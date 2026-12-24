@@ -1021,6 +1021,8 @@ std::string slurp(const fs::path& p) {
 
 void test_shipped_market_carts_verify_against_pinned_key() {
     if (g_repo.empty()) return;
+    ec_market_reset();
+    ec_market_set_enabled(1);
     ec_market_set_dev_pubkey(nullptr);   // only the pinned key counts here
     ember::ed25519::PubKey pinned{};
     std::memcpy(pinned.data(), kOfficialReleasePubKey, 32);
@@ -1051,8 +1053,16 @@ void test_shipped_market_carts_verify_against_pinned_key() {
         }
         check(parsed && ember::ed25519::verify(sig, reinterpret_cast<const uint8_t*>(pl.data()), pl.size(), pinned),
               "market/carts/" + name + ": the signature verifies against the key pinned in the program");
+        // the path the program takes: an entry built from meta.json, counted official with no test key set
+        const int idx = ec_market_add_entry(meta_str(meta, "kind") == "bootloader" ? 1 : 0, meta_str(meta, "slug").c_str(), "Title", "Author", "GAME",
+                                            meta_str(meta, "version").c_str(), meta_int(meta, "version_code"), meta_int(meta, "min_runtime_version"),
+                                            meta_int(meta, "size_bytes"), meta_str(meta, "sha256").c_str(), meta_str(meta, "icon_sha256").c_str(),
+                                            meta_str(meta, "pubkey").c_str(), meta_str(meta, "signature").c_str());
+        check(idx >= 0 && ec_market_entry_official(idx) == 1, "market/carts/" + name + ": the entry built from meta.json counts as official");
     }
     check(seen >= 3, "market/carts: the three shipped signed carts were checked");
+    ec_market_reset();
+    ec_market_set_enabled(0);
 }
 
 void test_global_leaderboards() {
