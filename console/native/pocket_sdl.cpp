@@ -570,6 +570,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (use_gl) {
             win = glp.win;
             // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
+            if (glp.sg.ready() && std::getenv("EMBER_SEE_SKIP") && std::string(std::getenv("EMBER_SEE_SKIP")) == "0") glp.sg.set_see_skip(false);   // (measuring: the walk pass drawn in every picture)
             if (glp.sg.ready() && (!glp.sg.see_ok() || std::getenv("EMBER_NO_SEE_PASS"))) {   // no RG32UI target: vox_see walks inside the shader; the first cart was loaded with the default, so it loads again
                 ec_shader_see(0);
                 if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
