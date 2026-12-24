@@ -591,7 +591,9 @@ void ShaderGl::pace_start(const std::string& dir, const std::string& key, const 
   pace_key_ = b;
   guard_.init(dir);
   const bool locked = guard_.locked(pace_key_);
-  pace_ = ShaderPace(lim);
+  ShaderPace::Limits l = lim;
+  l.coarse = false;   // coarser pixels (B6) are not built: a step goes straight to every other picture
+  pace_ = ShaderPace(l);
   pace_.start(guard_.known_good(pace_key_), locked);
   if (pace_.needs_marker()) guard_.arm(pace_key_);
   pace_on_ = true;
