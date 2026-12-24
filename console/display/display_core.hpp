@@ -239,6 +239,10 @@ class ScreenModel {
   int target() const { return target_; }
   bool plane() const { return planeOn_; }
   double gain() const { return gain_; }
+  // The picture the model last adopted (a picture the colour guard held back never gets here): a flat presenter paints these, not the
+  // live framebuffer. nullptr before the first draw(); the plane is nullptr when the last picture had none.
+  const uint8_t* shown_fb() const { return haveFb_ ? lastFb_ : nullptr; }
+  const uint8_t* shown_plane() const { return haveFb_ && planeOn_ ? lastPlane_ : nullptr; }
   int ladder_level() const { return lad_.level(); }
   LadderStatus ladder_status() const { return lad_.status(); }
   PresetDef effective_look() const;

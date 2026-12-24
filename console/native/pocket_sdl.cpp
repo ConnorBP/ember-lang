@@ -909,10 +909,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // (render.js draw2d).
     auto fill_flat = [&](uint32_t* dst) {
         if (!opt.calm) { render_fb_rgba(dst, fb_w, fb_h); return; }
-        const uint8_t* fbp = ec_framebuffer();
+        // The last picture the model adopted: the colour guard may be holding back the live one (before the first draw, the live one).
+        const uint8_t* fbp = model.shown_fb() ? model.shown_fb() : ec_framebuffer();
         const uint8_t* d = ec_display();
         if (!fbp || !d) return;
-        const uint8_t* plane = d[2] ? ec_light_plane() : nullptr;
+        const uint8_t* plane = model.shown_fb() ? model.shown_plane() : (d[2] ? ec_light_plane() : nullptr);
         const int shown = model.shown();
         const double gain = model.gain();
         static thread_local uint32_t row_px[101][16];
