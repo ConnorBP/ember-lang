@@ -52,6 +52,15 @@ s = s.replace("  macos-arm64:\n    runs-on: macos-15\n", "  macos-arm64:\n    ru
 open(sys.argv[2], 'w').write(s)
 PY
 expect_red "macos-arm64 marked continue-on-error (its tests no longer count)" 'not run by any' --workflow "$W4"
+W6="$TMP/ci_no_wasm_console.yml"
+sed "s/ctest -R '^console_' -j 3 --output-on-failure/true/" "$ROOT/.github/workflows/ci.yml" > "$W6"
+cmp -s "$W6" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (wasm console)"; fails=$((fails + 1)); }
+expect_red "the wasm job without its console ctests (names that exist only in the emscripten build)" 'ctest not run.*console_abi' --workflow "$W6"
+W7="$TMP/ci_vst3_advisory.yml"
+sed 's/      - name: VST3 ctests/      - name: VST3 ctests\n        continue-on-error: true/' "$ROOT/.github/workflows/ci.yml" > "$W7"
+cmp -s "$W7" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (vst3)"; fails=$((fails + 1)); }
+expect_red "the VST3 ctest step marked continue-on-error again" 'ctest not run.*vst3_stress' --workflow "$W7"
+rm -f "$W6" "$W7"
 rm -f "$W" "$W2" "$W3" "$W4" "$W5"
 rmdir "$TMP" 2>/dev/null || true
 if [ $fails -ne 0 ]; then echo "test_check_ci_coverage: $fails FAILED"; exit 1; fi

@@ -34,6 +34,25 @@ WORKFLOWS = [WORKFLOW]
 EXC_FILE = 'tools/ci/ci_coverage_exceptions.txt'
 
 
+# Names that exist in neither configured tree (Windows, macOS, emscripten, VST3 and arm64-only registrations) are claimed by the jobs
+# that configure for them; an unfiltered ctest line of another job does not count for them.
+CLAIMS = [
+    (r'^(win64_abi|bundler_test|binding_abi|ember_cli_pipe_live|keyed_dispatch_(codegen|extensions|hot_reload|modules|outer_thunk)|polymorphic_(cli|pass)|v0_4_hardening|bench_ember_vs_as)$', ['build-test']),
+    (r'^(aapcs64_classify|emit_arm64|x18_avoidance|keyed_dispatch_arm64_reject|coroutine_darwin|jit_memory_darwin)$', ['macos-arm64', 'linux-arm64-qemu']),
+    (r'^(coroutine_linux_arm64|jit_memory_linux_arm64)$', ['linux-arm64-qemu']),
+    (r'^(console_abi|console_cart_wasm|console_warmlings|wasm_interp_acceptance)$', ['wasm']),
+    (r'^vst3_', ['vst3-windows']),
+    (r'^(fp|hb)_', []),
+]
+
+
+def claim_jobs(n):
+    for rx, jobs in CLAIMS:
+        if re.search(rx, n):
+            return jobs
+    return None
+
+
 def read(p):
     with open(os.path.join(ROOT, p), encoding='utf-8', errors='replace') as f:
         return f.read()
@@ -262,6 +281,7 @@ def main():
     job_vst3 = {j: 'EMBER_BUILD_VST3=ON' in yaml.safe_dump(jd) for j, jd in (yaml.safe_load(read(WORKFLOW)).get('jobs') or {}).items()}
     cmds = workflow_ctests()
     vst3_only = {n for n, body in stat_by_name.items() if re.search(r'#FILE examples/(filter_plugin|music_plugin)/', body)}
+    static_only = {n for n in names if n not in default and n not in console and n not in args('--inject-ctest')}
     covered = set()
     for n, labs in names.items():
         for job, needs_console, fl, _e in cmds:
@@ -269,6 +289,10 @@ def main():
                 continue
             if n in vst3_only and not job_vst3.get(job):
                 continue
+            if n in static_only:
+                cj = claim_jobs(n)
+                if cj is None or job not in cj:
+                    continue
             if selected(n, labs, fl):
                 covered.add(n)
                 break
@@ -280,6 +304,9 @@ def main():
     def excepted(n):
         return n in exact or any(r.search(n) for r in rx.values())
     bad = [('ctest stride', m) for m in stride_bad]
+    for n in sorted(static_only):
+        if claim_jobs(n) is None and not excepted(n):
+            bad.append(('ctest registered only in a configuration this check does not build, and no job is named for it in CLAIMS', n))
     used = set()
     for n in sorted(names):
         if n in covered:
@@ -361,6 +388,8 @@ def main():
             mention(stat_by_name[n])
     while work:
         f = work.pop()
+        if f.startswith('tools/ci/') or not os.path.exists(os.path.join(ROOT, f)):
+            continue    # the check and its self-test name fake scripts on purpose
         if f.endswith(('.sh', '.cjs', '.mjs', '.py')) or (f.endswith('.js') and not f.startswith('web/')):
             mention(read(f))
     for f in sorted(scripts):

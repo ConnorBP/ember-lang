@@ -22,9 +22,8 @@
 #   linux-console - native Linux Ember Pocket runtime (EMBER_BUILD_LINUX_CONSOLE=ON)
 #                  with SDL2 dummy-driver smoke test, headless/live bootloader ctests,
 #                  PortMaster packaging, and RK3326 aarch64 Cortex-A35 QEMU validation.
-#   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
-#                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
-#                  verified on a runner; see the job comment.
+#   vst3-windows — the same MinGW toolchain with EMBER_BUILD_VST3=ON
+#                  (the VST3 wrapper + its stress/realtime/fuzz ctests); see the job comment.
 #   sanitizer-macos — Apple Silicon + Apple clang ASAN+UBSAN: every gate that
 #                  EXECUTES scripts (the lang suite, the optimization validation
 #                  gate, the .em loader / IR (de)serializer ctests). It runs on
@@ -116,7 +115,7 @@ jobs:
           # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
           # are skipped. The old unanchored 'bench' also dropped the
           # bench_output_names / bench_codegen_paths_selftest correctness tests.
-          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 and linux-arm64-qemu run them.
+          # The four long filter lab suites (11 minutes in a row) are skipped here only: macos-arm64 runs all of them (linux-arm64-qemu runs only filter_lab_selftest).
           ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|filter_lab_(howl|cascade|prism|squelch))$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
@@ -137,17 +136,14 @@ jobs:
   # EMBER_BUILD_VST3=OFF because, on 2026-07-13, the SDK's
   # smtg_setup_platform_toolset failed under the runner's MinGW, while local
   # MinGW builds of ember_gain work (examples/vst3_wrapper/CMakeLists.txt has
-  # MinGW shims). This job builds the plug-in and runs its ctests. Its steps
-  # are continue-on-error until they have passed on a runner; then drop those
-  # lines so a VST3 build break fails CI.
+  # MinGW shims). This job builds the plug-in and runs its ctests. The steps were
+  # continue-on-error, which hid a red step: 2026-12-24 the build was fine and
+  # vst3_abi_validator was "Not Run" (the SDK's validator is not built here) while
+  # the step still showed green. They count now; vst3_abi_validator and the 30 s
+  # soak are named in tools/ci/ci_coverage_exceptions.txt.
   vst3-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    # Advisory per STEP, not per job: a job-level continue-on-error still
-    # reports a failed check on the PR. Known failure (first runner run,
-    # 2026-12-01): the VST3 SDK's alignedalloc.h calls std::aligned_alloc,
-    # which MinGW's libstdc++ does not provide. Drop the step-level
-    # continue-on-error lines once the SDK builds here.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,7 +157,6 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-cmake
       - name: Configure + build (EMBER_BUILD_VST3=ON)
-        continue-on-error: true
         shell: msys2 {0}
         run: |
           test -f thirdparty/vst3sdk/CMakeLists.txt || { echo "::error::thirdparty/vst3sdk submodule missing"; exit 1; }
@@ -172,11 +167,10 @@ jobs:
             -B build_vst3
           cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests
       - name: VST3 ctests
-        continue-on-error: true
         shell: msys2 {0}
         run: |
           cd build_vst3
-          ctest -R '^vst3_' -LE soak --timeout 120 --output-on-failure
+          ctest -R '^vst3_' -E '^vst3_abi_validator$' -LE soak --timeout 120 --output-on-failure
 
   # ---- Apple Silicon: the AArch64 backend (the default backend on macOS) ----
   macos-arm64:
