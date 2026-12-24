@@ -2274,6 +2274,12 @@ add_test(NAME match_missing_variant_warning
 set_tests_properties(match_missing_variant_warning PROPERTIES
     PASS_REGULAR_EXPRESSION ":[0-9]+:[0-9]+: match on enum 'Color' is not exhaustive: missing variant\\(s\\) Blue")
 
+# GA-DIAG: inside a namespace `f()` means M::f first; the warning names both (the fixture's result is the exit code 111)
+add_test(NAME ns_inner_function_first_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/runtime_ns_inner_function_first.ember)
+set_tests_properties(ns_inner_function_first_warning PROPERTIES
+    PASS_REGULAR_EXPRESSION "inside namespace 'M', 'f\\(\\)' now means 'M::f\\(\\)' \\(before, the top-level 'f\\(\\)' won\\)")
+
 # slice-of-stack-local escape safety Stage 2 (C3 native `retains` metadata + C5
 # inter-procedural borrow/retain analysis, fn-handle + cross-module fail-closed)
 add_executable(slice_escape_stage2_test tests/slice_escape_stage2_test.cpp)

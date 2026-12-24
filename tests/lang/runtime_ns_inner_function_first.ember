@@ -1,0 +1,21 @@
+// expect: 111
+// Inside namespace M, `f()` and `&f` mean M::f first, then the top-level f. A compile warning tells the author when both exist
+// (ctest ns_inner_function_first_warning). Same result on every back end.
+fn f() -> i64 { return 1; }
+fn only_top() -> i64 { return 100; }
+namespace M {
+    fn f() -> i64 { return 10; }
+    fn only_m() -> i64 { return 1000; }
+    fn call_f() -> i64 { return f(); }
+    fn call_handle() -> i64 { let h = &f; return h(); }
+    fn call_top_only() -> i64 { return only_top(); }
+    fn call_sibling() -> i64 { return only_m(); }
+}
+fn main() -> i64 {
+    if (f() != 1) { return 1; }
+    if (M::call_f() != 10) { return 2; }
+    if (M::call_handle() != 10) { return 3; }
+    if (M::call_top_only() != 100) { return 4; }
+    if (M::call_sibling() != 1000) { return 5; }
+    return 111;
+}

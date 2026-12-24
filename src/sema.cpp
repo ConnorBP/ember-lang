@@ -1164,12 +1164,13 @@ struct Checker {
             return script_slots->count(q) ? q : "";
         }
         if (bare_call_is_native(c.name, ns)) return "";
-        if (script_slots->count(c.name)) return c.name;
-        if (!ns.empty()) {
+        // inside namespace M, `f` means M::f first, then the top-level f
+        if (!ns.empty() && c.name.find("::") == std::string::npos) {
             std::string q = ns + "::" + c.name;
             if (natives->count(q)) return "";
             if (script_slots->count(q)) return q;
         }
+        if (script_slots->count(c.name)) return c.name;
         return "";
     }
 
@@ -4769,11 +4770,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = err_type(); return e.ty;
         }
         auto sit = script_slots->find(id->name);
-        // `&f` inside namespace M gives M::f (top-level names keep priority, as for calls)
-        if (sit == script_slots->end() && !current_ns.empty() &&
-            id->name.find("::") == std::string::npos) {
+        // `&f` inside namespace M gives M::f first, then the top-level f (GA-DIAG-03 polish: same order as a call)
+        if (!current_ns.empty() && id->name.find("::") == std::string::npos) {
             auto qit = script_slots->find(current_ns + "::" + id->name);
-            if (qit != script_slots->end()) { id->name = current_ns + "::" + id->name; sit = qit; }
+            if (qit != script_slots->end()) {
+                if (sit != script_slots->end())
+                    warn("inside namespace '" + current_ns + "', '&" + id->name + "' now means '&" + current_ns + "::" + id->name +
+                        "' (before, the top-level '" + id->name + "' won); rename one of the two functions to say which you want",
+                        h->loc.line, h->loc.col);
+                id->name = current_ns + "::" + id->name; sit = qit;
+            }
         }
         if (sit == script_slots->end()) {
             sema_err("'" + id->name + "' is not a script function in this module "
@@ -5100,6 +5106,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // resolve: native first, then script function
         auto nit = bare_call_is_native(c->name, current_ns) ? natives->find(c->name) : natives->end();
         auto sit = script_slots->find(c->name);
+        // inside namespace M, a bare `f()` means M::f first, then the top-level f (a native keeps priority)
+        if (nit == natives->end() && !current_ns.empty() && c->module_alias.empty() &&
+            c->name.find("::") == std::string::npos) {
+            const std::string qualified = current_ns + "::" + c->name;
+            auto qsit = script_slots->find(qualified);
+            if (qsit != script_slots->end() && natives->find(qualified) == natives->end()) {
+                if (sit != script_slots->end())
+                    warn("inside namespace '" + current_ns + "', '" + c->name + "()' now means '" + qualified +
+                        "()' (before, the top-level '" + c->name + "()' won); rename one of the two functions "
+                        "to say which you want", c->loc.line, c->loc.col);
+                c->name = qualified;
+                sit = qsit;
+            }
+        }
         if (nit == natives->end() && sit == script_slots->end()) {
             // Tier 1 namespaces: if we're inside a namespace, try the qualified
             // name (CurrentNs::fn) before giving up.
