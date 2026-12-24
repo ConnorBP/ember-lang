@@ -1069,6 +1069,40 @@ struct Checker {
         return nullptr;
     }
 
+    // GA-DIAG-03: the names an author could have meant, for "did you mean" (locals and globals in scope).
+    std::vector<std::string> var_candidates() const {
+        std::vector<std::string> out;
+        for (const auto& sc : scopes) for (const auto& v : sc)
+            if (v.name.rfind("__", 0) != 0 && !v.from_outer_frame) out.push_back(v.name);
+        for (const auto& kv : globals) {
+            const std::string& k = kv.first;
+            if (!current_gns.empty() && k.rfind(current_gns + "::", 0) == 0) out.push_back(k.substr(current_gns.size() + 2));
+            else if (k.find("::") == std::string::npos) out.push_back(k);
+        }
+        return out;
+    }
+    // Functions (script, then natives) callable by a bare name from the current namespace.
+    std::vector<std::string> fn_candidates() const {
+        std::vector<std::string> out;
+        if (script_slots) for (const auto& kv : *script_slots) {
+            const std::string& k = kv.first;
+            if (k.rfind("__", 0) == 0) continue;
+            if (!current_ns.empty() && k.rfind(current_ns + "::", 0) == 0) out.push_back(k.substr(current_ns.size() + 2));
+            else if (k.find("::") == std::string::npos) out.push_back(k);
+        }
+        if (natives) for (const auto& kv : *natives)
+            if (kv.first.rfind("__", 0) != 0 && kv.first.find("::") == std::string::npos) out.push_back(kv.first);
+        for (const auto& sc : scopes) for (const auto& v : sc)    // a local that holds a function
+            if (v.ty && (v.ty->is_fn_handle || v.ty->is_lambda) && !v.from_outer_frame) out.push_back(v.name);
+        return out;
+    }
+    // " (did you mean 'x'?)" or ""; a name already known to be a function says how to use it.
+    static std::string did_you_mean(const std::string& name, std::vector<std::string> cands) {
+        std::sort(cands.begin(), cands.end());
+        cands.erase(std::unique(cands.begin(), cands.end()), cands.end());
+        const std::string n = ember::suggest_nearest(name, cands);
+        return n.empty() ? std::string() : "; did you mean '" + n + "'?";
+    }
     const Type* lookup_var(const std::string& n) {
         if (const Var* v = lookup_local_var(n)) return v->ty;
         const std::string gk = global_key_in(n, current_gns);
@@ -4484,8 +4518,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             kv.second->loc.line, kv.second->loc.col);
                     auto fit = layout->fields.find(kv.first);
                     if (fit == layout->fields.end()) {
-                        sema_err("struct '" + aty->struct_name + "' has no field '" + kv.first + "'",
-                            kv.second->loc.line, kv.second->loc.col);
+                        sema_err("struct '" + aty->struct_name + "' has no field '" + kv.first + "'" +
+                            did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
                         continue;
                     }
                     const Type* want = fit->second.ty;
@@ -4650,7 +4684,17 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = err_type(); return e.ty;
         }
         const Type* t = lookup_var(id->name);
-        if (!t) { sema_err("undefined name '" + id->name + "'", id->loc.line, id->loc.col); e.ty = err_type(); return e.ty; }
+        if (!t) {
+            std::string why;
+            if (script_slots && (script_slots->count(id->name) ||
+                (!current_ns.empty() && script_slots->count(current_ns + "::" + id->name))))
+                why = "; '" + id->name + "' is a function: call it as " + id->name + "(...), or write &" + id->name + " for a handle to it";
+            else if (natives && natives->count(id->name))
+                why = "; '" + id->name + "' is a built-in function: call it as " + id->name + "(...)";
+            else why = did_you_mean(id->name, var_candidates());
+            sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
         // Globals are keyed by QUALIFIED name everywhere downstream (codegen,
         // thin lowering, host layouts): canonicalize a global reference in
         // place (`v` inside namespace A -> `A::v`). A local keeps its name.
@@ -5341,6 +5385,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             {
                 std::string unk = "unknown function '" + c->name + "'";
+                if (c->module_alias.empty() && !c->receiver) {
+                    if (const Var* lv = lookup_local_var(c->name); lv && lv->ty)
+                        unk += "; '" + c->name + "' is a variable of type " + lv->ty->to_string() + ", not a function";
+                    else unk += did_you_mean(c->name, fn_candidates());
+                }
                 if ((c->name == "len" || c->name == "cap" || c->name == "pop" || c->name == "push" ||
                      c->name == "insert" || c->name == "remove" || c->name == "remove_swap" || c->name == "clear") &&
                     c->module_alias.empty()) {
@@ -6371,7 +6420,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         auto fit = layout->fields.find(fl->field);
         if (fit == layout->fields.end()) {
-            sema_err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'", fl->loc.line, fl->loc.col);
+            sema_err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'" +
+                did_you_mean(fl->field, layout->field_names), fl->loc.line, fl->loc.col);
             e.ty = err_type();
             return e.ty;
         }
@@ -6381,14 +6431,21 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* sl = dynamic_cast<StructLit*>(&e)) {
         const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
         if (!layout) {
-            sema_err("unknown struct type '" + sl->type_name + "'", sl->loc.line, sl->loc.col);
+            {
+                std::vector<std::string> sn;
+                if (structs) for (const auto& kv : *structs) sn.push_back(kv.first);
+                sema_err("unknown struct type '" + sl->type_name + "'" + did_you_mean(sl->type_name, sn), sl->loc.line, sl->loc.col);
+            }
             e.ty = err_type();
             return e.ty;
         }
+        bool unknown_field_named = false;   // a mistyped field name is the real error: no "missing field" behind it
         for (auto& kv : sl->fields) {
             auto fit = layout->fields.find(kv.first);
             if (fit == layout->fields.end()) {
-                sema_err("struct '" + sl->type_name + "' has no field '" + kv.first + "'", kv.second->loc.line, kv.second->loc.col);
+                sema_err("struct '" + sl->type_name + "' has no field '" + kv.first + "'" +
+                    did_you_mean(kv.first, layout->field_names), kv.second->loc.line, kv.second->loc.col);
+                unknown_field_named = true;
                 continue;
             }
             const Type* want = fit->second.ty;
@@ -6414,7 +6471,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 if (fit != layout->fields.end() && fit->second.ty && fit->second.ty->is_slice)
                     found = true;
             }
-            if (!found) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "'",
+            if (!found && !unknown_field_named) sema_err("struct literal for '" + sl->type_name + "' is missing field '" + fname + "'",
                             sl->loc.line, sl->loc.col);
         }
         // The struct type: prim=Void for registered (by-value) structs
