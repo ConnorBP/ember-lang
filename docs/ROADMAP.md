@@ -3466,3 +3466,9 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 **Rules:** a tune without the new words sounds exactly as before; the page and the native build agree within the limits of the present tests; the whole of the music stays under half a core on the RK3326; sound effects always come first.
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
+
+## Steamworks: primer, honest cuts, reason line (2026-12-24)
+
+- [x] Limited-cut rooms: one press is one cut, the cut takes the best position within one cell, the frame marks the cells that go, pick marks show the cuts left (`docs/planning/plan_STEAMWORKS_OVERHAUL.md`, last section).
+- [x] Nine practice pieces before the rooms that need them, skippable, once, findable under HOW IT WORKS; reason line when nothing moves.
+- [ ] Pieces for LAVA and OIL are not built; a partial cut in room 9 between two plugs needs a blind player's view.
