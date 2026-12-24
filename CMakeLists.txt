@@ -1461,6 +1461,18 @@ if(UNIX)
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
     add_test(NAME list_safety COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_safety/run_list_safety.sh ${CMAKE_BINARY_DIR})
     set_tests_properties(list_safety PROPERTIES TIMEOUT 600 ENVIRONMENT "LIST_SAFETY_NEED_CONTROLS=1")
+    # Random programs against a model (tests/list_model): clean run, then each store fault as a control that must be caught.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME list_model COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py ${CMAKE_BINARY_DIR} 1 10 200)
+        set_tests_properties(list_model PROPERTIES TIMEOUT 900)
+        foreach(f 1 2 3 4)
+            add_test(NAME list_model_fault_${f} COMMAND ${CMAKE_COMMAND} -DEXE=${Python3_EXECUTABLE}
+                -DARGS=${CMAKE_CURRENT_SOURCE_DIR}/tests/list_model/run_list_model.py\ ${CMAKE_BINARY_DIR}\ 1\ 6\ 300
+                -DENVVAR=LIST_MODEL_FAULT -DENVVAL=${f} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
+            set_tests_properties(list_model_fault_${f} PROPERTIES TIMEOUT 900)
+        endforeach()
+    endif()
 
     # tests/backend_conf/run_backend_conf.sh: needs node (exit 77 = skipped without it). Names are for ctest -R backend_conf.
     foreach(mode corpus controls mutants filters)
