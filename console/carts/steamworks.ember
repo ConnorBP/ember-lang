@@ -1348,6 +1348,7 @@ fn sim_p_at(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64)
     if (m == M_GRATE) { return 0; }
     if (sim_is_liq(m)) {
         let b: i64 = W_bd[i];
+        if (b < 0) { return NONE; }          // a liquid cell no body has claimed yet (clay just placed beside flowing water): no strain this step
         return w_b_phi[b] - (m == M_LAVA ? 32 : 16) * (GH - i / GW);
     }
     return NONE;

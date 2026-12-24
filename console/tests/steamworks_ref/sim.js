@@ -336,7 +336,7 @@ class Sim {
     if (be) this.swap(i, i + be);
   }
   // ---- 6. plugs: clay and brick burst when the pressure difference is more than their thickness holds ----
-  pAt(i) { const m = this.g[i]; if (m === 0) return this.rg[i] < 0 ? 0 : this.P[this.rg[i]]; if (m === M.GRATE) return 0; if (LIQ[m]) { const b = this.bd[i]; return this.phi[b] - (m === M.LAVA ? 32 : 16) * (GH - ((i / GW) | 0)); } return null; }
+  pAt(i) { const m = this.g[i]; if (m === 0) return this.rg[i] < 0 ? 0 : this.P[this.rg[i]]; if (m === M.GRATE) return 0; if (LIQ[m]) { const b = this.bd[i]; if (b < 0) return null; return this.phi[b] - (m === M.LAVA ? 32 : 16) * (GH - ((i / GW) | 0)); } return null; }
   plugs() {
     const g = this.g, seen = this._seen || (this._seen = new Uint8Array(GN)); seen.fill(0); const kill = []; this.tremble = 0;
     for (let i = GW; i < GN - GW; i++) {

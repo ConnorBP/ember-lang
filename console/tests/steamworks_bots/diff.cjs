@@ -15,7 +15,9 @@ const REF = path.join(root, 'console/tests/steamworks_ref');
 const { Sim, M, GW, GH, GN } = require(path.join(REF, 'sim.js'));
 const { recordBuild, recorder } = require(path.join(root, 'tools/steamworks_levels_gen.cjs'));
 const scenes = require(path.join(REF, 'scenes.js'));
-const levels = require(path.join(REF, 'levels.js'));
+const rooms = require(path.join(REF, 'levels.js'));
+const pieces = require(path.join(REF, 'primer.js'));
+const levels = rooms.concat(pieces);        // the practice pieces come after the chambers: n = 20, 21, ...
 const Rec = recorder(root);
 const NAMES = { A: M.GA, B: M.GB, C: M.GC };
 const enc = new TextEncoder();
@@ -100,7 +102,8 @@ function cartSource(items) {
   const wantScenes = (opt('--scenes', 'all')); const wantLevels = opt('--levels', 'none');
   const items = [];
   for (const sc of scenes) if (wantScenes === 'all' || wantScenes.split(',').includes(sc.name)) items.push(Object.assign({ kind: 'scene' }, sc, { clay: undefined }));
-  const lvSel = (() => { if (wantLevels === 'none') return []; if (wantLevels === 'all') return levels.map((l, i) => i + 1); const out = []; for (const t of wantLevels.split(',')) { const mm = /^(\d+)-(\d+)$/.exec(t); if (mm) for (let i = +mm[1]; i <= +mm[2]; i++) out.push(i); else out.push(+t); } return out; })();
+  const lvSel = (() => { if (wantLevels === 'none') return []; if (wantLevels === 'all') return levels.map((l, i) => i + 1);
+    if (wantLevels === 'pieces') return pieces.map((l, i) => rooms.length + i + 1); const out = []; for (const t of wantLevels.split(',')) { const mm = /^(\d+)-(\d+)$/.exec(t); if (mm) for (let i = +mm[1]; i <= +mm[2]; i++) out.push(i); else out.push(+t); } return out; })();
   for (const n of lvSel) items.push(Object.assign({ kind: 'level', n }, levels[n - 1]));
   // the chambers' sequences: the solution, then each try
   const cases = [];

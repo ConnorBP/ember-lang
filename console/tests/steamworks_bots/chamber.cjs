@@ -19,6 +19,8 @@ const REF = path.join(repo, 'console/tests/steamworks_ref');
 const { M, GW } = require(path.join(REF, 'sim.js'));
 const { recordBuild } = require(path.join(repo, 'tools/steamworks_levels_gen.cjs'));
 const levels = require(path.join(REF, 'levels.js'));
+const pieces = require(path.join(REF, 'primer.js'));     // the practice pieces: n = levels.length + 1 + their index
+const all = levels.concat(pieces);
 const NAMES = { A: M.GA, B: M.GB, C: M.GC };
 
 const DRIVER = (scenes) => `
@@ -59,7 +61,7 @@ fn pl_drive() {
         }
         if (op == 25) { sim_goals_update(W_g, W_a, W_s, W_rg, W_bd); }
     }
-    if (op == 30) { g_unlocked = NUM_LEVELS; start_room(arg); }
+    if (op == 30) { g_unlocked = NUM_LEVELS; if (arg >= NUM_LEVELS) { start_piece(arg - NUM_LEVELS, 0, 1); } else { start_room(arg); } }
     if (op == 31) { pl_inner(); }
     if (op == 49) { render_world(true, true); }
     if (op == 48) { rebuild_terrain_spans(); tracen(sr_n); }
@@ -92,7 +94,7 @@ fn tick() { pl_drive(); }
 
 async function open(o = {}) {
   const modPath = path.resolve(repo, o.module || 'web/console/ember_console.js');
-  const items = levels.map((l, i) => Object.assign({ kind: 'level', n: i + 1 }, l));
+  const items = all.map((l, i) => Object.assign({ kind: 'level', n: i + 1 }, l));
   let src = fs.readFileSync(path.join(repo, 'console/carts/steamworks.ember'), 'utf8');
   const head = '@on_tick\nfn tick() {';
   if (src.indexOf(head) < 0) throw new Error('cannot find @on_tick fn tick()');
@@ -121,7 +123,7 @@ async function open(o = {}) {
 let renderDone = false;
 const Mod_log = (h) => h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x))[0];
 function playChamber(h, n, seq, withDraw, gap, hook) {
-  const L = levels[n - 1];
+  const L = all[n - 1];
   if (gap === undefined) gap = +opt('--gap', 6);
   if (withDraw) h.tick(30, n - 1); else h.tick(1, n - 1);
   const units = [];
@@ -160,7 +162,7 @@ function playChamber(h, n, seq, withDraw, gap, hook) {
 }
 // undo test: the state after "one action back" is the state before the action, and playing the action again gives the very same steps
 function undoTest(h, n) {
-  const L = levels[n - 1];
+  const L = all[n - 1];
   const out = [];
   h.tick(1, n - 1);
   const steps = (k) => { const hs = []; for (let i = 0; i < k * 2; i++) { h.Mod._ec_log_clear(); h.tick(62, 0); const t = h.Mod.UTF8ToString(h.Mod._ec_log_ptr(), h.Mod._ec_log_len()).split('\n').filter((x) => /^-?\d+$/.test(x)); if (t.length) hs.push(t[0]); } return hs; };
@@ -191,7 +193,7 @@ function undoTest(h, n) {
   }
   return rows;
 }
-module.exports = { open, playChamber, levels, undoTest };
+module.exports = { open, playChamber, levels, pieces, all, undoTest };
 
 if (require.main === module) (async () => {
   const h = await open({ module: opt('--module') });
