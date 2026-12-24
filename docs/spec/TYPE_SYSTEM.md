@@ -1170,6 +1170,18 @@ inclusive range whose literal end is the largest value of the counter type is an
 maximum wraps and never ends (the step budget stops it). `for (x in slice)` is unchanged.
 
 
+### 13.4 `assert(cond[, "text"])` (GA-LANG-08)
+
+A statement. Sema (`tc_rewrite_assert`, before the statement is checked) rewrites a call of
+`assert` with no user-defined `assert` in scope into `if (cond) {} else { ThrowStmt{assert_trap} }`.
+The condition must be `bool` ("assert needs a bool condition (got T); write a comparison"), the optional
+second argument a string literal, else an error. The trap statement lowers to a `Trap` terminator with
+`TrapReason::AssertFailed` (ordinal after `OutOfMemory`), the assert's line:col and an interned detail
+`assertion failed[: text]` (`ThinTerm::trap_text`, not serialized: a loaded `.em` keeps the reason and
+loses the text). The interpreter, x64, arm64 and WebAssembly emitters and the x64 tree-walker all emit
+it; it is not catchable by try/catch, runs no defers, and is allowed in `@realtime` code. Debug builds
+(`--debug`, the console) add `file:line:col in fn` through the usual trap-location tables.
+
 ### 15.1 Untyped enums (shipped v1.0)
 
 `enum E { A, B, C }` declares named constants. Variants are **i32 values**,

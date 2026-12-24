@@ -559,8 +559,8 @@ struct ThinLowerer {
         ThinTerm t; t.kind = TermKind::Return; t.ret = ret;
         cur_block().term = t;
     }
-    void set_term_trap(uint8_t reason, Loc loc = Loc{}) {
-        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc;
+    void set_term_trap(uint8_t reason, Loc loc = Loc{}, uint32_t text = 0) {
+        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc; t.trap_text = text;
         cur_block().term = t;
     }
 
@@ -6522,6 +6522,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // longjmps to the nearest catch (or traps UnhandledThrow). Mirrors CG's
     // ThrowStmt.
     if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (th->assert_trap) {   // GA-LANG-08: a failed assert: a Trap terminator with its own reason, place and text
+            set_term_trap(uint8_t(TrapReason::AssertFailed), th->loc, intern_trap_text(th->assert_detail));
+            new_and_enter();
+            return;
+        }
         if (!ctx.use_context_reg) {
             non_serializable = true;
             non_serializable_reason =

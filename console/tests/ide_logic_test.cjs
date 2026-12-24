@@ -83,7 +83,7 @@ section('lexer: classes, golden fixture');
   check(html('line(1, 2, 3, 4);').indexOf('<span class="nat">line</span>(') === 0, 'a native followed by ( is nat');
   check(html('frame ()').indexOf('<span class="nat">frame</span>') === 0, 'nat allows spaces before (');
   check(html('x = load;').indexOf('nat') < 0, 'a native name not followed by ( is plain');
-  for (const w of ['as', 'try', 'catch', 'throw', 'yield', 'sizeof', 'offsetof', 'static_assert', 'link', 'true', 'false']) check(html(w + ' x').indexOf('<span class="kw">' + w + '</span>') === 0, 'kw ' + w);
+  for (const w of ['as', 'try', 'catch', 'throw', 'yield', 'sizeof', 'offsetof', 'static_assert', 'assert', 'link', 'true', 'false']) check(html(w + ' x').indexOf('<span class="kw">' + w + '</span>') === 0, 'kw ' + w);
   for (const w of ['auto', 'constexpr', 'namespace', 'priv', 'let', 'mut', 'defer']) check(html(w + ' x').indexOf('<span class="decl">' + w + '</span>') === 0, 'decl ' + w);
   check(html('@entry').indexOf('class="ann"') > 0 && html('@on_tick').indexOf('class="ann"') > 0 && html('@on_reload').indexOf('class="ann"') > 0 && html('@event').indexOf('class="ann"') > 0 && html('@other').indexOf('<span') < 0, 'annotations');
   check(html('const MAX_X: i64 = 0x1F;').indexOf('<span class="const">MAX_X</span>') > 0 && html('0x1F').indexOf('class="num"') > 0 && html('1_000').indexOf('class="num"') > 0, 'const and num');

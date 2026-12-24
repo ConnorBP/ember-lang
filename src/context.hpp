@@ -141,10 +141,12 @@ enum class TrapReason : uint8_t {
                           // failed. Raised as a PENDING trap (see
                           // context_t::pending_trap): the interpreter traps at
                           // the native call, JIT code at the next budget check.
+    AssertFailed,         // GA-LANG-08: `assert(cond)` / `assert(cond, "text")` saw a false condition
+                          // (every build, every back end; the trap detail is "assertion failed[: text]").
 };
 
 // Highest valid TrapReason ordinal (deserializers reject anything above it).
-constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::OutOfMemory);
+constexpr uint8_t TRAP_REASON_LAST = uint8_t(TrapReason::AssertFailed);
 
 // ---- GA-DIAG-04: where a runtime trap happened (debug builds only) ----
 // One source position: file (mapped through the SourceMap, "<script>" with
@@ -385,6 +387,7 @@ inline const char* trap_reason_str(TrapReason r) {
     case TrapReason::IntegerOverflow:    return "integer overflow";
     case TrapReason::DivOverflow:        return "division overflow";
     case TrapReason::OutOfMemory:        return "out of memory";
+    case TrapReason::AssertFailed:       return "assertion failed";
     }
     return "unknown";
 }

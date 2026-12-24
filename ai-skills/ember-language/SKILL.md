@@ -82,6 +82,7 @@ for (i in 0..n) { ... }   // i = 0 .. n-1 (a..=b includes b); i is read-only; n 
 for (hp in slice) { total += hp; }    // for-each over a slice, array handle, fixed array or bounded list
 
 do { i += 1; } while (i < 10);
+assert(n > 0, "n must be positive");   // statement; a false condition traps ("assertion failed: text"), not catchable
 
 switch (x) {
     case 1: { ... break; }

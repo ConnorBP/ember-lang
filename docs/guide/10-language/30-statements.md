@@ -212,6 +212,19 @@ Sema checks the arms in order. A value or range that earlier arms already handle
 
 > **Also shipped (not documented in this guide):** `try { ... } catch (name) { ... }` / `throw expr;` in-language exceptions (see `docs/ROADMAP.md` Tier 4). This guide predates them.
 
+## assert
+
+`assert(cond);` and `assert(cond, "text");` check something that must be true. When the condition holds nothing happens. When it is false the program stops with a trap named `assertion failed`, followed by your text:
+
+```ember
+fn half(n: i64) -> i64 {
+    assert(n % 2 == 0, "half needs an even number");
+    return n / 2;
+}
+```
+
+A failed `half(3)` ends the call with `assertion failed: half needs an even number`. In a debug build (`ember run --debug`, and the console) the trap also names the file, line, column and function of the assert, and the console marks that line in the editor. The condition must be a `bool` (write `assert(n != 0)`, not `assert(n)` for a number); the text is optional and must be a string literal. An assert is a trap, not an exception: `try`/`catch` does not catch it and deferred statements do not run. It is checked in every build and costs a compare and a branch, so keep it out of the innermost loop of a cart that is close to its step budget. `assert` is a statement; if your program defines its own function called `assert`, that function is called instead.
+
 ## defer
 
 ```ember

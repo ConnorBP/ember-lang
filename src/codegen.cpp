@@ -6139,6 +6139,10 @@ void CG::exec_stmt_body(const Stmt& s) {
     // entry rip; if catch_depth == 0, trap via UnhandledThrow (the host's
     // trap stub longjmps to the host checkpoint, mirroring runtime_error).
     if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (th->assert_trap) {   // GA-LANG-08: a failed assert traps with its own reason and text
+            emit_trap(int(TrapReason::AssertFailed), trap_text_of(intern_trap_text(th->assert_detail)).c_str());
+            return;
+        }
         if (!ctx.use_context_reg) {
             emit_trap(int(TrapReason::IllegalInstruction),
                       "throw requires a context register (use_context_reg)");

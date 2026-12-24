@@ -439,6 +439,7 @@ struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr ini
     uint8_t range_var = 0; bool range_bound = false; std::string adopt_from; };
 struct DeleteStmt : Stmt { ExprPtr expr; };
 struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
+    bool assert_if = false;   // GA-LANG-08: made by sema from `assert(cond[, text])` (cond errors say so)
     // An `else if` chain is stored as nested IfStmts (each else_b holds the
     // next arm), and the parser builds it iteratively, so the chain length is
     // not bounded by parser recursion. Unlink the chain iteratively here so
@@ -560,7 +561,10 @@ struct MatchStmt : Stmt { ExprPtr subject; std::vector<MatchArm> arms; };
 // error — the script may legitimately throw from a function with no try, expecting a
 // host-level caller to handle it, exactly like a runtime_error).
 struct TryCatchStmt : Stmt { Block try_body; std::string catch_name; Block catch_body; };
-struct ThrowStmt    : Stmt { ExprPtr value; };
+struct ThrowStmt    : Stmt { ExprPtr value;
+    // GA-LANG-08: sema's rewrite of `assert(cond[, "text"])` is `if (!(cond)) { <this> }`: a ThrowStmt with no
+    // value that traps (TrapReason::AssertFailed, never caught by try/catch) with `assert_detail`.
+    bool assert_trap = false; std::string assert_detail; };
 // Coroutines / yield (#21): `yield expr;` suspends the coroutine and emits
 // `expr` as the next() value. Sema marks a fn containing yield as a coroutine
 // (FuncDecl::is_coroutine). The yield value's type must match the coroutine's

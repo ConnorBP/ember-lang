@@ -11,7 +11,7 @@
   var EP = (window.EP = window.EP || {});
 
   var NOT_CALL = new Set(('if else while do for switch case default return match in as try catch throw yield sizeof ' +
-    'offsetof static_assert link let mut const global struct enum fn defer').split(' '));
+    'offsetof static_assert assert link let mut const global struct enum fn defer').split(' '));
 
   // ---- tokens ---------------------------------------------------------------------------------------------
   // kinds: 'id' 'num' 'str' 'p' (punctuation) 'ann'. Comments are skipped; an unterminated /* runs to the end.

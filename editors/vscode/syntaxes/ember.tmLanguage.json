@@ -178,7 +178,7 @@
 
     "keywords-control": {
       "comment": "Control-flow keywords incl. match and for-each 'in' (lexer: Kw_match, Kw_in)",
-      "match": "\\b(if|else|while|do|for|switch|case|default|break|continue|return|match|in)\\b",
+      "match": "\\b(if|else|while|do|for|switch|case|default|break|continue|return|match|in|assert)\\b",
       "name": "keyword.control.ember"
     },
 

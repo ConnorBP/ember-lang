@@ -2336,6 +2336,7 @@ struct Checker {
     void tc_rewrite_stmt(Block& b, size_t si);
     void tc_rewrite_blist_let(Block& b, size_t si, LetStmt& ls, ArrayLit& al, const Type& items);
     void tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es);
+    bool tc_rewrite_assert(Block& b, size_t si, ExprStmt& es);   // GA-LANG-08
     bool tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe);
     bool tc_try_pop(CallExpr& c);
     const Type* tc_items(const Type* t) const;                 // bounded list -> its `items` fixed-array type
@@ -6663,7 +6664,9 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         bool all_ret = true, has_final_else = false;
         for_each_if_arm(*is, [&](IfStmt& arm) {
             const Type* ct = check_expr(*arm.cond);
-            if (!ct->is_bool()) sema_err("if condition must be bool", arm.loc.line, arm.loc.col);
+            if (!ct->is_bool())
+                sema_err(arm.assert_if ? "assert needs a bool condition (got " + ct->to_string() + "); write a comparison, like `assert(n != 0);`"
+                                       : std::string("if condition must be bool"), arm.loc.line, arm.loc.col);
             push_scope();
             bool t_ret = false;
             check_block(arm.then_b, ret_ty, t_ret);
@@ -7010,6 +7013,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // sets `returns=true` — check_block's unreachable-code guard flags any
     // statement after a throw in the same block.
     if (auto* th = dynamic_cast<ThrowStmt*>(&s)) {
+        if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
         const Type* vt = check_expr(*th->value);
         if (!is_num_int(vt) || !is_plain_integer(vt))
             sema_err("throw value must be an i64 integer (got " + vt->to_string() + ")",
@@ -7481,6 +7485,7 @@ void Checker::validate_realtime_stmt(const Stmt& s) {
         return;
     }
     if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (th->assert_trap) return;   // an assert is a plain trap: allowed in realtime code
         sema_err("@realtime violation: throw statement (forbidden in realtime functions)",
             th->loc.line, th->loc.col);
         if (th->value) validate_realtime_expr(*th->value);
@@ -10178,7 +10183,7 @@ SemaResult sema(Program& prog,
 // Anything else (slice target, count mismatch, callable elements, ...) is left for the
 // ArrayLit check to report.
 void Checker::tc_rewrite_stmt(Block& b, size_t si) {
-    if (auto* es = dynamic_cast<ExprStmt*>(b.stmts[si].get())) { tc_rewrite_list_call(b, si, *es); return; }
+    if (auto* es = dynamic_cast<ExprStmt*>(b.stmts[si].get())) { if (tc_rewrite_assert(b, si, *es)) return; tc_rewrite_list_call(b, si, *es); return; }
     if (auto* fe = dynamic_cast<ForEachStmt*>(b.stmts[si].get())) { tc_rewrite_foreach(b, si, *fe); return; }
     auto* ls = dynamic_cast<LetStmt*>(b.stmts[si].get());
     if (!ls || !ls->init || ls->is_auto || !ls->ty) return;
@@ -10554,6 +10559,43 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
 // Statement forms of push / insert / remove / remove_swap / clear on a bounded list: the call
 // statement becomes a block with the argument temps, the explicit bounds checks and the stores.
 // Anything that is not a pure-path list (or not a list) is left for normal resolution.
+// GA-LANG-08: `assert(cond);` / `assert(cond, "text");` as a statement becomes
+//   if (cond) { } else { <ThrowStmt assert_trap> }
+// which every back end lowers to a branch and a Trap terminator (TrapReason::AssertFailed) carrying
+// the assert's line:col and text. A program that defines its own `assert` (a function, native or
+// variable) keeps calling that.
+bool Checker::tc_rewrite_assert(Block& b, size_t si, ExprStmt& es) {
+    auto* c = dynamic_cast<CallExpr*>(es.expr.get());
+    if (!c || c->name != "assert" || !c->module_alias.empty() || c->indirect_target || c->lambda_target || c->receiver)
+        return false;
+    if (natives->count("assert") || script_slots->count("assert") || lookup_var("assert")) return false;
+    if (!current_ns.empty() && (natives->count(current_ns + "::assert") || script_slots->count(current_ns + "::assert")))
+        return false;
+    auto bad = [&](const std::string& m, Loc at) {
+        sema_err(m, at.line, at.col);
+        auto empty = std::make_unique<BlockStmt>();   // no follow-up errors from the normal call path
+        empty->loc = es.loc;
+        b.stmts[si] = std::move(empty);
+        return true;
+    };
+    if (c->args.empty() || c->args.size() > 2)
+        return bad("assert takes a condition and an optional text: `assert(cond);` or `assert(cond, \"what must hold\");`", c->loc);
+    std::string detail = "assertion failed";
+    if (c->args.size() == 2) {
+        auto* sl = dynamic_cast<StringLit*>(c->args[1].get());
+        if (!sl)
+            return bad("the text of an assert must be a string literal, like `assert(n > 0, \"n must be positive\");`", c->args[1]->loc);
+        detail += ": " + sl->s;
+    }
+    auto th = std::make_unique<ThrowStmt>();
+    th->loc = c->loc; th->assert_trap = true; th->assert_detail = std::move(detail);
+    auto is = std::make_unique<IfStmt>();
+    is->loc = es.loc; is->cond = std::move(c->args[0]); is->has_else = true; is->assert_if = true;
+    is->else_b.stmts.push_back(std::move(th));
+    b.stmts[si] = std::move(is);
+    return true;
+}
+
 void Checker::tc_rewrite_list_call(Block& b, size_t si, ExprStmt& es) {
     auto* c = dynamic_cast<CallExpr*>(es.expr.get());
     if (!c || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;

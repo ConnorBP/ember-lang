@@ -1,0 +1,8 @@
+// expect: TRAP
+// expect-trap: assertion failed: n must be positive
+// A false assert traps with its own reason and the author's text.
+fn check(n: i64) -> i64 {
+    assert(n > 0, "n must be positive");
+    return n;
+}
+fn main() -> i64 { return check(0 - 3); }
