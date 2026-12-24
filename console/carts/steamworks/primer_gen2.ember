@@ -39,7 +39,7 @@ fn build_pz13() {
     lv_fill(2, 18, 15, 1, M_GRATE);
     lv_air(2, 19, 15, 9);
     lv_fill(2, 19, 15, 9, M_LAVA);
-    lv_gate(17, 24, 2, 2, M_GATE_A, 0);
+    lv_gate(17, 21, 2, 2, M_GATE_A, 0);
     lv_goal(GOAL_WATER, 29, 20, 20, 8, 50, 0);
     lv_done();
     g_cx = 30;
