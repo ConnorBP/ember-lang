@@ -1,4 +1,4 @@
-console/carts/cairnlight.ember 0 49646 fe3a19c5307fc42c
+console/carts/cairnlight.ember 0 50230 0a8eac3ae5285ec5
 console/carts/drift_rock.ember 0 7352 bb19aab593e03b5e
 console/carts/kiln_stack.ember 0 5108 5ca7946e4fcff3d0
 console/carts/lantern_cross.ember 0 6272 0af94dd058e547fb
