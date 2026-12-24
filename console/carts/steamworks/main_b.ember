@@ -138,6 +138,7 @@ fn complete_current_level() {
 
 fn note_move() {
     g_moves += 1;
+    g_prog_t = 0;
     if (g_t0 < 0) { g_t0 = g_lv_t; }
 }
 

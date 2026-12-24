@@ -17,5 +17,14 @@
  "one_fire": 680000,
  "cold_forge": 910000,
  "long_fuse": 420000,
- "great_engine": 1050000
+ "great_engine": 1050000,
+ "pz_cut": 380000,
+ "pz_air": 430000,
+ "pz_valve": 380000,
+ "pz_clay": 610000,
+ "pz_push": 440000,
+ "pz_steam": 480000,
+ "pz_burst": 580000,
+ "pz_wheel": 330000,
+ "pz_cold": 320000
 }

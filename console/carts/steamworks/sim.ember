@@ -94,6 +94,8 @@ global g_cr: i64 = -1;
 global g_lost_w: i64 = 0;
 global g_lost_l: i64 = 0;
 global g_lost_o: i64 = 0;
+global g_boiled: i64 = 0;         // water was boiled in this chamber (a fact for the reason line, not part of the simulation)
+global g_boil_last: i64 = 0;      // the step of the last boil
 global g_lost_s: i64 = 0;         // steam units that left through a vent (a fact for the STEAM LOST sign, not part of the simulation)
 global g_kill_n: i64 = 0;
 global g_dbg: i64 = 0;
@@ -239,6 +241,8 @@ fn sim_copper_groups(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]
 // ---- 1. heat ----
 // one hot contact heats water cell c: the steam appears above the column, and the column's top water cell is used up
 fn sim_boil(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
+    g_boiled = 1;
+    g_boil_last = g_step;
     let w_r_p: i64[] = r_p[..];
     let hb: i64[] = g_hb[..];
     let mut t: i64 = c;
