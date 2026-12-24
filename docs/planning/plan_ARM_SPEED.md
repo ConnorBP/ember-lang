@@ -402,3 +402,40 @@ Three parts were built side by side from the same commit and joined: kern (steps
 **Checks that ran on the joined tree** (with `feat/cairnlight-fast` and master merged in): the whole ctest of a native x64 build with the console on, except the two scripts that need a real device (542 of 544 pass: `pocket_shader_e2e` fails on its `vox_smoke` scene, the same on `feat/cairnlight-fast` without these parts, and `fp_host`, a timing test, failed once under load and passes alone). The web gate in its four parts (part 3 was killed twice by something outside it and passes on its own run). Under QEMU (Cortex-A35): `emit_arm64_test`, the language suite (1745 of 1745) and `cart_cmp` (all 26 carts MATCH, 300 ticks, none falls back) at levels 0, 1 and 2; `jit_level_test`; `kern_test` (46266 checks); `halo_cpu_test`; `pocket_shell_test`; and the console headless test's JIT run, whose only failure is the wall-clock check "6000-global type-change swap" that `test_qemu_oldglibc.sh` pins as a known limit of emulation. `test_qemu_oldglibc.sh` itself passes (steps 1 to 5). `tools/check_no_fma.sh` finds 0 fused instructions in 29 own objects of the handheld build. `backend_conf` has the three new generator test programs on its wasm allowlists, and `jit_level_test`'s golden file was recorded again for the carts master added (Cairnlight's machine code is unchanged by its new source). `pocket_jit_guard_test` has 3 failures under QEMU (the running-owner marker checks); the generator part found the same 3 on the build before the parts, and it was not run on the handheld.
 
 **Not done:** G4 (constants at their use; const globals as numbers); level 2 on x64 beyond level 1; skipping the depth count around natives (it would change the result at depth limit 0); P1b; the user's yes on the pairs; M (battery and heat: both programs and a start script are ready, outside the repository); the ArkOS devices; section 4.3 items 1 (1,800 ticks on a Mac and the handheld), 4, 5 on every game, 6. The look gate's part 2 (the pairs) is built and waits for the user. Level 2 is therefore not the default.
+
+## 11. Round two (2026-12-24, branches `feat/arm2-generator` and `feat/arm2-console`, joined)
+
+Two parts, built side by side and joined without conflicts on `feat/arm2-generator`: the generator (five new words of level 2) and the console (`shade_compact`, music voice blocks, the joined pass for a rectangle, the automatic overlap of tick and picture). Level 0 is still today's machine code byte for byte. The default level stays 0.
+
+**The five new words of level 2** (ARM64 only; x64 and wasm unchanged; each has its own test in `emit_arm64_test`): `nodepth` (no depth count where the call graph shows nothing reaches the limit), `regs` (a value used only inside its block lives in a spare register, its slot is not written but still checked), `consts` (a constant is made where it is used, no slot), `boolbr` (a compare that only the block's branch tests becomes cmp + b.cond, NaN rules kept), `mathops` (`sqrt`, `abs`, `floor`, `min`, `max` of ext_math as one or two instructions).
+
+**Checked on the join** (arm64 under QEMU unless noted): all 27 carts equal to the interpreter, 300 ticks, at level 2 and level 0, none falls back; the fixed hostile set (21 programs, modes i, 0, 2) 0 differences; 400 new hostile programs with 40 extra locals per function 0 differences; the same with frames at the 32 KB limit (287 valid) 0 differences; three directed programs (named bools, float constants as arguments, narrow types, 8 arguments) 0 differences, also on x64; a 26,000-function call chain loads and traps the same at interpreter, level 0 and level 2; `emit_arm64_test` and `pocket_audio_test` pass; host ctest 530 of 530. Review of the emitter found no wrong code. One thing to do: the float-constant filter of `consts` looks at readers only, not at call arguments; every marshalling path was checked and none holds x9 across the load, so it is safe today.
+
+**Measured on the ANS13, one run** (Cairnlight in dense reeds, 12 s warm-up, 5 s counted, chip at 76 to 77 degrees):
+
+| Program | Turns a second | Tick, ms |
+|---|---|---|
+| Before both branches, old level 2 | 54.2 | 2.13 |
+| Joined, old level 2 words, overlap off | 55.0, 55.8 | 1.73, 1.74 |
+| Joined, new level 2 words, overlap off | 56.0, 57.0 | 1.49, 1.46 |
+| Joined, new words, automatic overlap | 60.0 | 1.57 |
+
+- The overlap is what a player feels: the reeds go from about 55 to 60 turns a second; the switch fired by itself.
+- The new generator words are real but small: 0.27 ms off the tick, about one turn a second. `shade_compact` is confirmed: 2.13 to 1.73 ms.
+- The generator agent's per-item table of the handheld does not hold as a table: it spans three runs and the same build differs by 0.035 ms between them. Games that already hold 60 frames gain headroom, not something felt.
+- Not measured by the review: the joined rectangle pass and the music blocks (one handheld run each by the console agent), filters on the handheld.
+
+**Loading got slower** (one run, whole process, median of 4 to 5 starts, ms):
+
+| Game | Level 0 | Old level 2 words | New level 2 |
+|---|---|---|---|
+| Ridge Run | 1228 | 1224 | 1260 |
+| Cinder Run | 880 | 893 | 936 |
+| Mosskeep | 1556 | 1620 | 1642 |
+| Homefire | 1996 | 2036 | 2118 |
+| Steamworks | 1984 | 2031 | 2114 |
+| Cairnlight reeds | 4230 | 4279 | 4570 |
+
+Which of the five words costs it is not measured (a guess: the hash tables of `regs` and `consts` built for every block).
+
+**Level 2 is not the default.** Section 4.3 point 5 is not met (30 to 340 ms slower loading). With the new words none of these has run: the language suite under QEMU, 1,800 ticks of every game, a night of random programs, a Mac, all 26 games on the handheld; the owner's week of play has only seen the old words. The overlap switch (trips under 59.3 turns a second, never switches off within a game) was never measured on the two ArkOS handhelds; a panel slower than 59.3 Hz would switch it on for every game.
