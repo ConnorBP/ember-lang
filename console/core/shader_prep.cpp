@@ -1015,6 +1015,19 @@ bool shader_language_prepass(Program& prog, const std::string& src, std::vector<
                                 "    return lit(c, b) | ((q as i64 + 1) << 16);\n"
                                 "}\n");
     }
+    {   // smoothstep(a, b, x): GLSL's own word, as a helper of plain Ember (the same function runs on the CPU and is written for the chip); only when the cart uses it
+        bool uses = false;
+        if (!P.user_names.count("smoothstep"))
+            for (FuncDecl& f : prog.funcs)
+                walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+                    if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "smoothstep") uses = true;
+                });
+        if (uses)
+            gen += f32_literals("fn smoothstep(a: f32, b: f32, x: f32) -> f32 {\n"
+                                "    let t: f32 = min(max((x - a) / (b - a), 0.0), 1.0);\n"
+                                "    return t * t * (3.0 - 2.0 * t);\n"
+                                "}\n");
+    }
     if (P.vox_on) gen += vox_prelude(prog, P.user_names, P.vec_on, errs, prog.funcs.empty() ? Loc{1, 1} : prog.funcs[0].loc);
     if (!errs.empty()) return false;
     if (!gen.empty()) {

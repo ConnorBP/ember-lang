@@ -160,8 +160,6 @@ std::string shader_plain_message(const std::string& msg) {
         return msg + ": a number of one kind does not mix with another. Write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
     if (msg.rfind("comparison requires same-type operands (got ", 0) == 0 && between("(got ", " and ", ")", a, b) && numeric(a) && numeric(b))
         return msg + ": write `as " + a + "` after the " + b + ", or `as " + b + "` after the " + a;
-    if (msg == "unknown function 'smoothstep'")
-        return msg + ": a shader has no smoothstep. Write it as a helper: `fn smoothstep(a: f32, b: f32, x: f32) -> f32 { let t: f32 = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }`";
     if (msg == "unknown function 'sget'")
         return msg + ": a shader cannot read sprites yet. Put the colours in a global array of u8 (the game fills it) and read it with `name[i]`";
     if (msg == "unknown function 'walk'")

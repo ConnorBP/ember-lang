@@ -26,7 +26,7 @@ fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
 
 ## 2. What a shader may use
 
-`f32`, `i64` and `bool`; `+ - * /` and comparisons; `if`, `for` with fixed bounds (no `while`), `break`; `sin cos tan atan2 sqrt exp log pow abs min max clamp floor fract mix`; `pget`; your own functions (not recursive). It may also use `vec2` and `vec3` with `+ - *` and `/`, `.x .y .z`, `dot cross length normalize dist`, and **structs** (also as results, and global structs read as uniforms).
+`f32`, `i64` and `bool`; `+ - * /` and comparisons; `if`, `for` with fixed bounds (no `while`), `break`; `sin cos tan atan2 sqrt exp log pow abs min max clamp floor fract mix smoothstep`; `pget`; your own functions (not recursive). It may also use `vec2` and `vec3` with `+ - *` and `/`, `.x .y .z`, `dot cross length normalize dist`, and **structs** (also as results, and global structs read as uniforms).
 
 Numbers in a shader are `f32`: write `-1.0`, `x * 0.5`, `2.0 * 3.0` or `c ? 1.0 : 0.0` as they are (`-1.0f` means the same). Whole numbers are 32 bits, as on the graphics chip: a sum, product, shift or negation that passes 2,147,483,647 wraps round (a hash does what you expect), a shift count is taken from its low 5 bits, and a float too big for an int becomes the biggest int. The CPU does the same, so both pictures agree.
 
@@ -163,6 +163,8 @@ They are made of whole numbers (a 32-bit hash for the corners, the place between
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.
 - Shaders read numbers only: no strings, no `u8[]` parameters except through `@grid`, and no writing to arrays or globals.
+- Read a plain array (`cells[i]`) only inside it: on the chip an index outside gives 0, on the CPU it stops the pixel. The log then names the line and the reason (`console: shader 's' stopped on the CPU at pixel 16,0 (line 5: ... index out of range)`) and the screen says `A SHADER STOPPED AT LINE 5`; only a shader that really is too heavy for the CPU says `THIS CART NEEDS A GRAPHICS CHIP`. A `@grid` read outside gives 0 on both.
+- A shader has no `sget` (reading sprites); keep the colours in a global array of `u8` and read it with `name[i]`. Mixing `f32` and `i64` in a sum, or giving a `u8` cell to an `i64`, says where to write `as f32` or `as i64`.
 - A cart with a very heavy shader (the block world) needs the GPU. Without one (a browser with no WebGL2, a lost context, a chip that cannot build the shader) the CPU gives up after the first few pixels that run over their budget, draws those pixels in colour 0 and writes `THIS CART NEEDS A GRAPHICS CHIP` at the top left of the screen.
 
 The pictures of this page are in `docs/guide/40-console/img/` (the Docs panel shows their names).

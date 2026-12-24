@@ -172,14 +172,6 @@ const Bad kBad[] = {
      "}\n"
      "@on_tick fn tick() { shade(s); }\n",
      4, "A shader reads one cell at a time"},
-    {"smoothstep is not there",
-     "@shader\n"
-     "fn s(x: f32, y: f32) -> i64 {\n"
-     "    let t: f32 = smoothstep(0.0, 1.0, x);\n"
-     "    return 1;\n"
-     "}\n"
-     "@on_tick fn tick() { shade(s); }\n",
-     3, "a shader has no smoothstep. Write it as a helper"},
     {"sget in a shader",
      "@shader\n"
      "fn s(x: f32, y: f32) -> i64 {\n"
