@@ -60,6 +60,34 @@ W7="$TMP/ci_vst3_advisory.yml"
 sed 's/      - name: VST3 ctests/      - name: VST3 ctests\n        continue-on-error: true/' "$ROOT/.github/workflows/ci.yml" > "$W7"
 cmp -s "$W7" "$ROOT/.github/workflows/ci.yml" && { echo "FAIL self-test: the sed changed nothing (vst3)"; fails=$((fails + 1)); }
 expect_red "the VST3 ctest step marked continue-on-error again" 'ctest not run.*vst3_stress' --workflow "$W7"
+# a script name in a comment is no proof that the script runs (a comment in a workflow run block, in a shell script, in a js file)
+W8="$TMP/ci_comment_only.yml"
+sed 's|^      - name: Check that every test is in a job$|      - name: Check that every test is in a job\n        run: \|\n          # zz_plant_test.cjs will be wired in later|; ' "$ROOT/.github/workflows/ci.yml" > "$W8"
+python3 -I - "$W8" <<'PY'
+import sys, re
+s = open(sys.argv[1]).read()
+# the step above got a second `run:`; put the comment into the run block of the first step that has one instead
+s = re.sub(r'\n        run: \|\n          # zz_plant_test.cjs will be wired in later\n        run: ', '\n        run: |\n          # zz_plant_test.cjs will be wired in later\n          ', s, count=1)
+open(sys.argv[1], 'w').write(s)
+PY
+grep -q 'zz_plant_test.cjs will be wired' "$W8" || { echo "FAIL self-test: the comment was not planted"; fails=$((fails + 1)); }
+expect_red "a script named only in a comment line of a workflow run block" 'script not run.*zz_plant_test.cjs' --inject-script console/tests/zz_plant_test.cjs --workflow "$W8"
+W9="$TMP/ci_really_run.yml"
+sed 's|^          # zz_plant_test.cjs will be wired in later$|          node console/tests/zz_plant_test.cjs|' "$W8" > "$W9"
+out="$("${CHECK[@]}" --inject-script console/tests/zz_plant_test.cjs --workflow "$W9" 2>&1)"; rc=$?
+if [ $rc -eq 0 ]; then echo "ok   the same script named in a command line is counted as run"; else echo "FAIL a script named in a command line is not counted"; printf '%s\n' "$out" | tail -3; fails=$((fails + 1)); fi
+if python3 -I - "$HERE" <<'PY'
+import sys, importlib.util
+sys.dont_write_bytecode = True
+sp = importlib.util.spec_from_file_location('c', sys.argv[1] + '/check_ci_coverage.py'); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+sh = m.strip_comments('# a_test.sh\nbash b_test.sh   # c_test.sh\necho "${#x}" d_test.sh\n')
+js = m.strip_comments('// a_test.cjs\n/* b_test.cjs\n c_test.cjs */\nrequire("./d_test.cjs"); // e_test.cjs\nconst u = "http://x/f_test.cjs";\n', js=True)
+ok = all(n in sh for n in ('b_test.sh', 'd_test.sh')) and not any(n in sh for n in ('a_test.sh', 'c_test.sh')) \
+    and all(n in js for n in ('d_test.cjs', 'f_test.cjs')) and not any(n in js for n in ('a_test.cjs', 'b_test.cjs', 'c_test.cjs', 'e_test.cjs'))
+sys.exit(0 if ok else 1)
+PY
+then echo "ok   comments are cut from shell and js text, code is kept"; else echo "FAIL strip_comments"; fails=$((fails + 1)); fi
+rm -f "$W8" "$W9"
 rm -f "$W6" "$W7"
 rm -f "$W" "$W2" "$W3" "$W4" "$W5"
 rmdir "$TMP" 2>/dev/null || true

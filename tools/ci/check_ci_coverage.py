@@ -53,6 +53,16 @@ def claim_jobs(n):
     return None
 
 
+def strip_comments(text, js=False):
+    """text without comments: a script name in a comment is no proof that the script runs.
+    Shell/python/cmake/yaml run blocks: from a '#' at the start of a line or after blanks to the end of the line.
+    JavaScript (js=True): /* ... */ blocks and // to the end of the line (not after a ':' as in a URL)."""
+    if js:
+        text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+        return re.sub(r'(^|[^:])//[^\n]*', r'\1', text)
+    return re.sub(r'(^|\s)#[^\n]*', r'\1', text)
+
+
 def read(p):
     with open(os.path.join(ROOT, p), encoding='utf-8', errors='replace') as f:
         return f.read()
@@ -106,7 +116,7 @@ def workflow_text():
         parts.append(yaml.safe_dump(jd.get('strategy', {}), width=10 ** 9))
         for st in jd.get('steps', []):
             if st.get('continue-on-error') is not True:
-                parts.append(st.get('run', '') or '')
+                parts.append(strip_comments(st.get('run', '') or ''))
     return '\n'.join(parts)
 
 
@@ -363,7 +373,8 @@ def main():
     for m in re.finditer(r'tests:\s*[\'"]?([^\n\'"]*)', wtext):
         matrix_vals.update(x.split(':')[0] for x in m.group(1).split())
 
-    def mention(text):
+    def mention(text, js=False):
+        text = strip_comments(text, js)
         for w in set(re.findall(r'[A-Za-z0-9_.\-]+\.(?:sh|cjs|mjs|js|py)\b', text)):
             for f in basename_of.get(w, []):
                 if f not in reach:
@@ -391,7 +402,7 @@ def main():
         if f.startswith('tools/ci/') or not os.path.exists(os.path.join(ROOT, f)):
             continue    # the check and its self-test name fake scripts on purpose
         if f.endswith(('.sh', '.cjs', '.mjs', '.py')) or (f.endswith('.js') and not f.startswith('web/')):
-            mention(read(f))
+            mention(read(f), f.endswith(('.cjs', '.mjs', '.js')))
     for f in sorted(scripts):
         if f not in reach and f not in exact:
             bad.append(('script', f))
