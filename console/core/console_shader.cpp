@@ -1,6 +1,7 @@
 // console_shader.cpp - see console_shader.hpp. Four parts: the compile-time pre-pass, the hidden natives, the frame list of
 // `shade` calls with the CPU version that resolves them, and the ec_shade_* ABI hosts that draw shaders themselves use.
 #include "console_shader.hpp"
+#include "console_noise.hpp"
 #include "console_shader_scan.hpp"
 
 #include "binding_builder.hpp"
@@ -33,6 +34,57 @@ ExprPtr make_int(int64_t v, Loc l) {
 }
 
 bool g_force_turns = false, g_retry_turns = false;
+
+// `noise(x, y)`, `noise(x, y, z)`, `perlin(..)`, `hash(a, b)`, `hash(a, b, c)` and `layers(n, noise(..))` (plan 10.4): the hidden native is picked by the number of arguments.
+// True when the call was one of these (renamed, or refused with a message).
+bool noise_call(CallExpr& c, std::vector<ShaderDiag>& errs) {
+    const std::string& n = c.name;
+    const size_t k = c.args.size();
+    auto bad = [&](const std::string& m) { errs.push_back({c.loc.line, c.loc.col, m}); return true; };
+    if (n == "noise" || n == "perlin") {
+        if (k != 2 && k != 3) return bad("`" + n + "` takes a place: `" + n + "(x, y)` or `" + n + "(x, y, z)`");
+        c.name = "__" + n + std::to_string(k);
+        return true;
+    }
+    if (n == "hash") {
+        if (k != 2 && k != 3) return bad("`hash` takes two or three whole numbers: `hash(x as i64, y as i64)`");
+        c.name = "__hash" + std::to_string(k);
+        return true;
+    }
+    if (n == "hills3") {   // hills3(seed, size, x, y, z) -> __hills3(seed * 32 + size, x, y, z)
+        if (k != 5) return bad("`hills3` takes a seed, a size and a place: `hills3(seed, size, x, y, z)`");
+        auto mul = std::make_unique<BinExpr>();
+        mul->loc = c.loc; mul->op = BinExpr::Op::Mul; mul->lhs = std::move(c.args[0]); mul->rhs = make_int(32, c.loc);
+        auto add = std::make_unique<BinExpr>();
+        add->loc = c.loc; add->op = BinExpr::Op::Add; add->lhs = std::move(mul); add->rhs = std::move(c.args[1]);
+        c.args.erase(c.args.begin());
+        c.args[0] = std::move(add);
+        c.name = "__hills3";
+        return true;
+    }
+    if (n == "layers") {
+        auto* nn = k == 2 ? dynamic_cast<IntLit*>(c.args[0].get()) : nullptr;
+        auto* in = k == 2 ? dynamic_cast<CallExpr*>(c.args[1].get()) : nullptr;
+        const bool inner_ok = in && (in->name == "noise" || in->name == "perlin") && (in->args.size() == 2 || in->args.size() == 3);
+        if (!nn || nn->v < 1 || nn->v > 6 || !inner_ok)
+            return bad("`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`: `layers(4, noise(x * 0.05, y * 0.05))`");
+        const size_t dims = in->args.size();
+        const int64_t count = nn->v;
+        const Loc nloc = nn->loc;
+        const std::string name = "__layers" + std::to_string(dims) + (in->name == "noise" ? "n" : "p") + (dims == 3 ? std::to_string(count) : std::string());
+        std::vector<ExprPtr> inner = std::move(in->args);
+        c.name = name;
+        c.args.clear();   // the number and the inner call go; the inner arguments stay
+        if (dims == 2) {   // 2D takes the number as an f32 (a native with whole numbers and floats mixed is not safe in the JIT); 3D has it in the name
+            auto fl = std::make_unique<FloatLit>();
+            fl->loc = nloc; fl->v = double(count); fl->is_f32 = true;
+            c.args.push_back(std::move(fl));
+        }
+        for (ExprPtr& a : inner) c.args.push_back(std::move(a));
+        return true;
+    }
+    return false;
+}
 
 // `if (__turn(k) != 0) { break; }` at the top of every loop that has a `break` or a `return` (the loops inside first are numbered later: pre-order)
 void insert_turns(Block& b, int& next) {
@@ -133,6 +185,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
         {"sin", {"__sin", true}},      {"cos", {"__cos", true}},        {"tan", {"__tan", true}},
         {"atan2", {"__atan2", true}},  {"exp", {"__exp", true}},        {"log", {"__log", true}},
         {"pow", {"__pow", true}},      {"pget", {"__spget", true}},
+        {"hills", {"__hills", false}},
     };
     std::unordered_map<std::string, int> shader_index;
     for (size_t i = 0; i < prep.names.size(); ++i) shader_index[prep.names[i]] = int(i);
@@ -182,6 +235,7 @@ bool shader_prepare(Program& prog, ShadePrep& prep, std::vector<ShaderDiag>& err
                 c->args.push_back(make_int(si->second, l));
                 return;
             }
+            if (!user.count(c->name) && noise_call(*c, errs)) return;
             auto it = ren.find(c->name);
             if (it == ren.end() || user.count(c->name)) return;
             if (it->second.shader_only && !in_shader_code) return;
@@ -368,6 +422,24 @@ float n_px_y() { return g_px_y; }
 float n_dither(float x, float y) {
     const float fx = x < -1e9f ? -1e9f : (x > 1e9f ? 1e9f : x), fy = y < -1e9f ? -1e9f : (y > 1e9f ? 1e9f : y);
     return (float(dither_value(int64_t(fx), int64_t(fy))) + 0.5f) / 64.0f;
+}
+// whole-number noise and hashes (plan 10.4): console_noise.hpp, the twin of the GLSL prelude
+int64_t n_hash2(int64_t a, int64_t b) { return int64_t(nz::hh(int32_t(uint32_t(uint64_t(a))), int32_t(uint32_t(uint64_t(b)))) >> 16); }
+int64_t n_hash3(int64_t a, int64_t b, int64_t c) { return int64_t(nz::hh3(int32_t(uint32_t(uint64_t(a))), int32_t(uint32_t(uint64_t(b))), int32_t(uint32_t(uint64_t(c)))) >> 16); }
+float n_noise2(float x, float y) { return nz::noise2(x, y); }
+float n_noise3(float x, float y, float z) { return nz::noise3(x, y, z); }
+float n_perlin2(float x, float y) { return nz::perlin2(x, y); }
+float n_perlin3(float x, float y, float z) { return nz::perlin3(x, y, z); }
+float n_layers2n(float n, float x, float y) { return nz::layers(int32_t(n < 1.0f ? 1.0f : (n > 6.0f ? 6.0f : n)), 0, x, y, 0.0f); }
+}   // extern "C"
+template <int N, int W> float n_layers3(float x, float y, float z) { return nz::layers(N, W, x, y, z); }   // n is part of the name: a native with 4 floats is not safe in the JIT
+extern "C" {
+float n_layers2p(float n, float x, float y) { return nz::layers(int32_t(n < 1.0f ? 1.0f : (n > 6.0f ? 6.0f : n)), 2, x, y, 0.0f); }
+int64_t n_hills(int64_t seed, int64_t size, int64_t x, int64_t z) { return nz::hills(uint32_t(uint64_t(seed)), int32_t(std::min<int64_t>(std::max<int64_t>(size, 0), 16)), int32_t(uint32_t(uint64_t(x))), int32_t(uint32_t(uint64_t(z)))); }
+// hills3 gets its seed and size as one number, seed * 32 + size (a native takes 4 whole numbers at most): only the seed's low 27 bits count
+int64_t n_hills3(int64_t sd, int64_t x, int64_t y, int64_t z) {
+    const int32_t w = int32_t(uint32_t(uint64_t(sd)));
+    return nz::hills3(uint32_t(w >> 5), std::min(std::max(w & 31, 0), 16), int32_t(uint32_t(uint64_t(x))), int32_t(uint32_t(uint64_t(y))), int32_t(uint32_t(uint64_t(z))));
 }
 int64_t n_lit(int64_t c, int64_t b) { return (c & 15) | ((std::min<int64_t>(std::max<int64_t>(b, 0), 100) + 1) << 8); }
 int64_t n_frame() { return g_frame; }
@@ -804,6 +876,22 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__shade", V, {I, I}, (void*)&n_shade);
     b.add("__turn", I, {I}, (void*)&n_turn);
     b.add("__lit", I, {I, I}, (void*)&n_lit);
+    b.add("__hash2", I, {I, I}, (void*)&n_hash2);
+    b.add("__hash3", I, {I, I, I}, (void*)&n_hash3);
+    b.add("__noise2", F, {F, F}, (void*)&n_noise2);
+    b.add("__noise3", F, {F, F, F}, (void*)&n_noise3);
+    b.add("__perlin2", F, {F, F}, (void*)&n_perlin2);
+    b.add("__perlin3", F, {F, F, F}, (void*)&n_perlin3);
+    b.add("__layers2n", F, {F, F, F}, (void*)&n_layers2n);
+    b.add("__layers3n1", F, {F, F, F}, (void*)&n_layers3<1, 1>); b.add("__layers3n2", F, {F, F, F}, (void*)&n_layers3<2, 1>);
+    b.add("__layers3n3", F, {F, F, F}, (void*)&n_layers3<3, 1>); b.add("__layers3n4", F, {F, F, F}, (void*)&n_layers3<4, 1>);
+    b.add("__layers3n5", F, {F, F, F}, (void*)&n_layers3<5, 1>); b.add("__layers3n6", F, {F, F, F}, (void*)&n_layers3<6, 1>);
+    b.add("__layers3p1", F, {F, F, F}, (void*)&n_layers3<1, 3>); b.add("__layers3p2", F, {F, F, F}, (void*)&n_layers3<2, 3>);
+    b.add("__layers3p3", F, {F, F, F}, (void*)&n_layers3<3, 3>); b.add("__layers3p4", F, {F, F, F}, (void*)&n_layers3<4, 3>);
+    b.add("__layers3p5", F, {F, F, F}, (void*)&n_layers3<5, 3>); b.add("__layers3p6", F, {F, F, F}, (void*)&n_layers3<6, 3>);
+    b.add("__layers2p", F, {F, F, F}, (void*)&n_layers2p);
+    b.add("__hills", I, {I, I, I, I}, (void*)&n_hills);
+    b.add("__hills3", I, {I, I, I, I}, (void*)&n_hills3);
     b.add("__vox_get", I, {I, I, I}, (void*)&n_vox_get);
     b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
     b.add("__vox_cam", F, {I}, (void*)&n_vox_cam);

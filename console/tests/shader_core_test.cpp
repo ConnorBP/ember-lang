@@ -16,10 +16,12 @@
 #include <set>
 #include "ember_console.hpp"
 #include "console_shader_scan.hpp"
+#include "console_noise.hpp"
 
 namespace {
 
 const char* kRepo = ".";
+const char* kNoisePin = "20c16fdae5771c2c";   // FNV-1a of 4,096 samples of the twin (console_noise.hpp); a change of any formula or constant must be on purpose
 int g_checks = 0, g_fails = 0;
 void ok(bool c, const std::string& what) {
   ++g_checks;
@@ -623,6 +625,88 @@ int main(int argc, char** argv) {
     ok(colours >= 8, "example mandel.ember: the picture has many colours (" + std::to_string(colours) + ")");
     ok(slurp("console/examples/shaders/mist.ember", mi) && load(mi) >= 0, "example mist.ember loads (got: " + diag().substr(0, 160) + ")");
     ok(ec_shader_info(0, 6) == 2 && ec_shader_info(0, 7) == 2, "example mist.ember: pixels of 2 x 2");
+  }
+
+  // ---- noise and hashes made of whole numbers (plan 10.4): the processor's picture is the C++ twin's, and 4,096 values are pinned ----
+  {
+    namespace nz = ember::console::nz;
+    uint64_t pin = 1469598103934665603ull;   // FNV-1a over 4,096 samples of every function
+    auto eat = [&](uint32_t v) { for (int i = 0; i < 4; ++i) { pin ^= (v >> (8 * i)) & 255u; pin *= 1099511628211ull; } };
+    auto bits = [](float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; };
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99, c = (i * 53) % 61 - 30;
+      const float x = float(a) * 0.173f, y = float(b) * 0.211f, z = float(c) * 0.19f;
+      eat(bits(nz::noise2(x, y))); eat(bits(nz::noise3(x, y, z))); eat(bits(nz::perlin2(x, y))); eat(bits(nz::perlin3(x, y, z)));
+      eat(bits(nz::layers(4, 0, x, y, z))); eat(nz::hh(a, b) >> 16); eat(nz::hh3(a, b, c) >> 16);
+      eat(uint32_t(nz::hills(uint32_t(i), i % 9, a * 977, b * 1013))); eat(uint32_t(nz::hills3(uint32_t(i), i % 9, a * 977, c * 31, b * 1013)));
+    }
+    char want[40];
+    std::snprintf(want, sizeof want, "%016llx", (unsigned long long)pin);
+    ok(std::string(want) == kNoisePin, std::string("noise: 4,096 values equal the pinned ones (now ") + want + ")");
+    // control: the same samples with one constant of the hash changed must not give the pinned number
+    uint64_t other = 1469598103934665603ull;
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99;
+      uint32_t h = uint32_t(a) * 0x9E3779B3u ^ uint32_t(b) * 0x85EBCA77u;   // 0x...B3, not 0x...B1
+      h = (h ^ (h >> 15)) * 0x2C1B3C6Du; h ^= h >> 13;
+      for (int k = 0; k < 4; ++k) { other ^= ((h >> 16) >> (8 * k)) & 255u; other *= 1099511628211ull; }
+    }
+    uint64_t same = 1469598103934665603ull;
+    for (int i = 0; i < 4096; ++i) {
+      const int a = (i * 37) % 211 - 100, b = (i * 91) % 199 - 99;
+      const uint32_t h = nz::hh(a, b) >> 16;
+      for (int k = 0; k < 4; ++k) { same ^= (h >> (8 * k)) & 255u; same *= 1099511628211ull; }
+    }
+    ok(other != same, "noise: control: another constant gives other hashes");
+    // the range
+    float lo = 9, hi = -9, plo = 9, phi = -9;
+    for (int i = 0; i < 4096; ++i) {
+      const float x = float(i % 64) * 0.37f - 11.0f, y = float(i / 64) * 0.41f - 12.0f;
+      lo = std::min(lo, nz::noise2(x, y)); hi = std::max(hi, nz::noise2(x, y)); plo = std::min(plo, nz::perlin2(x, y)); phi = std::max(phi, nz::perlin2(x, y));
+    }
+    ok(lo >= 0.0f && hi < 1.0f && hi - lo > 0.8f, "noise: value noise stays in 0 to 1 and uses the range (" + std::to_string(lo) + " to " + std::to_string(hi) + ")");
+    ok(plo >= 0.0f && phi <= 1.0f && phi - plo > 0.5f, "noise: gradient noise stays in 0 to 1 (" + std::to_string(plo) + " to " + std::to_string(phi) + ")");
+    // the cart: the CPU version through the natives equals the twin's direct values, pixel for pixel
+    std::string src;
+    {
+      FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/noise.ember").c_str(), "rb");
+      ok(f != nullptr, "noise.ember is readable");
+      if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    }
+    ok(load(src) >= 0, "noise: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    int diff = 0;
+    const float t = 0.37f;
+    for (int py = 0; py < 144; ++py)
+      for (int px = 0; px < 160; ++px) {
+        const float x = float(px), y = float(py);
+        const float a = nz::noise2(x * 0.07f + t, y * 0.05f), b = nz::perlin3(x * 0.06f, y * 0.08f - t, t * 0.3f), c = nz::layers(4, 1, x * 0.03f, y * 0.03f, t), d = nz::layers(3, 2, x * 0.045f, y * 0.045f, 0.0f);
+        const int64_t h = int64_t(nz::hh3(px, py, 0) >> 16) % 97;
+        int want_idx;
+        if (h == 0) want_idx = 15;
+        else {
+          const float e = nz::noise3(x * 0.5f, y * 0.5f, t);
+          const int64_t v = int64_t(a * 3.0f + b * 3.0f + c * 3.0f + d * 3.0f + e * 2.0f) % 14;
+          want_idx = int(1 + v);
+        }
+        if (fb[py * 160 + px] != want_idx) { ++diff; if (diff < 6) std::fprintf(stderr, "note: pixel %d,%d got %d want %d (a %f b %f c %f d %f)\n", px, py, fb[py * 160 + px], want_idx, a, b, c, d); }
+      }
+    ok(diff == 0, "noise: the cart's CPU picture is the twin's in every pixel (" + std::to_string(diff) + " of 23040 differ)");
+    // the messages
+    const char* bads[][2] = {{"let a: f32 = noise(x);", "`noise` takes a place: `noise(x, y)` or `noise(x, y, z)`"},
+                             {"let a: f32 = perlin(x, y, 1.0, 2.0);", "`perlin` takes a place: `perlin(x, y)` or `perlin(x, y, z)`"},
+                             {"let a: i64 = hash(x as i64);", "`hash` takes two or three whole numbers"},
+                             {"let a: f32 = layers(9, noise(x, y));", "`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`"},
+                             {"let a: f32 = layers(2, x);", "`layers` takes a number from 1 to 6 and `noise(...)` or `perlin(...)`"}};
+    for (const auto& b : bads) {
+      const std::string cart = std::string("@shader\nfn s(x: f32, y: f32) -> i64 {\n    ") + b[0] + "\n    return 3;\n}\n@on_tick fn tick() { shade(s); }\n";
+      ok(load(cart) < 0 && diag_is(3, b[1]), std::string("noise: `") + b[0] + "` says '" + b[1] + "' on line 3 (got: " + diag().substr(0, 140) + ")");
+    }
+    // the cart's own function of the same name wins
+    ok(load("fn hash(a: i64, b: i64) -> i64 { return 3; }\n@shader\nfn s(x: f32, y: f32) -> i64 { return hash(1, 2); }\n@on_tick fn tick() { shade(s); }\n") >= 0, "noise: a cart's own `hash` keeps its meaning");
+    ec_tick(0);
+    ok(ec_framebuffer()[0] == 3, "noise: ... and the picture shows it");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

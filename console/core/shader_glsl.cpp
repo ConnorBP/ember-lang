@@ -52,6 +52,88 @@ const char kPrelude[] =
     "}\n";
 
 
+// Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.
+// layers(n, noise(x, y, z)) takes four floats in the C++ twin's native (the JIT passes 3 at most): one function for each n
+std::string noise_layers3_glsl() {
+    std::string r;
+    for (int n = 1; n <= 6; ++n)
+        for (int w = 0; w < 2; ++w)
+            r += "float e_layers3" + std::string(w ? "p" : "n") + std::to_string(n) + "(float x, float y, float z) { return e_layers(" + std::to_string(n) + ", " + (w ? "3" : "1") + ", x, y, z); }\n";
+    return r;
+}
+
+const char kNoiseGlsl[] =
+    "uint e_hh(int x, int y) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
+    "uint e_hh3(int x, int y, int z) { uint h = uint(x) * 0x9E3779B1u ^ uint(y) * 0x85EBCA77u ^ uint(z) * 0xC2B2AE3Du; h = (h ^ (h >> 15)) * 0x2C1B3C6Du; return h ^ (h >> 13); }\n"
+    "int e_hash2(int a, int b) { return int(e_hh(a, b) >> 16); }\n"
+    "int e_hash3(int a, int b, int c) { return int(e_hh3(a, b, c) >> 16); }\n"
+    "int e_nfl(float x) { return int(clamp(floor(x), -1073741824.0, 1073741824.0)); }\n"
+    "int e_nsm(int w) { return ((w * w >> 12) * (12288 - 2 * w)) >> 12; }\n"
+    "int e_nlp(int a, int b, int w) { return a + (((b - a) * w) >> 12); }\n"
+    "int e_nfx(float v) { return int((v - floor(v)) * 4096.0); }\n"
+    "int e_nc3(int x, int y, int z) { return int(e_hh3(x, y, z) >> 16); }\n"
+    "float e_noise2(float x, float y) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), wx = e_nsm(e_nfx(x)), wy = e_nsm(e_nfx(y));\n"
+    "  return float(e_nlp(e_nlp(int(e_hh(ix, iy) >> 16), int(e_hh(ix + 1, iy) >> 16), wx), e_nlp(int(e_hh(ix, iy + 1) >> 16), int(e_hh(ix + 1, iy + 1) >> 16), wx), wy)) * (1.0 / 65536.0);\n"
+    "}\n"
+    "float e_noise3(float x, float y, float z) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), iz = e_nfl(z), wx = e_nsm(e_nfx(x)), wy = e_nsm(e_nfx(y)), wz = e_nsm(e_nfx(z));\n"
+    "  int a = e_nlp(e_nlp(e_nc3(ix, iy, iz), e_nc3(ix + 1, iy, iz), wx), e_nlp(e_nc3(ix, iy + 1, iz), e_nc3(ix + 1, iy + 1, iz), wx), wy);\n"
+    "  int b = e_nlp(e_nlp(e_nc3(ix, iy, iz + 1), e_nc3(ix + 1, iy, iz + 1), wx), e_nlp(e_nc3(ix, iy + 1, iz + 1), e_nc3(ix + 1, iy + 1, iz + 1), wx), wy);\n"
+    "  return float(e_nlp(a, b, wz)) * (1.0 / 65536.0);\n"
+    "}\n"
+    "int e_g2(uint h, int dx, int dy) { int k = int((h >> 16) & 7u); int u = k < 6 ? dx : dy, v = k < 4 ? dy : 0; return ((k & 1) != 0 ? -u : u) + ((k & 2) != 0 ? -v : v); }\n"
+    "int e_g3(uint h, int dx, int dy, int dz) { int k = int((h >> 16) & 15u); int u = k < 8 ? dx : dy, v = k < 4 ? dy : ((k == 12 || k == 14) ? dx : dz); return ((k & 1) != 0 ? -u : u) + ((k & 2) != 0 ? -v : v); }\n"
+    "float e_pn(int v) { return float(clamp(v * 2 + 8192, 0, 16384)) * (1.0 / 16384.0); }\n"
+    "float e_perlin2(float x, float y) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), fx = e_nfx(x), fy = e_nfx(y), wx = e_nsm(fx), wy = e_nsm(fy);\n"
+    "  int a = e_nlp(e_g2(e_hh(ix, iy), fx, fy), e_g2(e_hh(ix + 1, iy), fx - 4096, fy), wx);\n"
+    "  int b = e_nlp(e_g2(e_hh(ix, iy + 1), fx, fy - 4096), e_g2(e_hh(ix + 1, iy + 1), fx - 4096, fy - 4096), wx);\n"
+    "  return e_pn(e_nlp(a, b, wy));\n"
+    "}\n"
+    "float e_perlin3(float x, float y, float z) {\n"
+    "  int ix = e_nfl(x), iy = e_nfl(y), iz = e_nfl(z), fx = e_nfx(x), fy = e_nfx(y), fz = e_nfx(z), wx = e_nsm(fx), wy = e_nsm(fy), wz = e_nsm(fz);\n"
+    "  int a = e_nlp(e_nlp(e_g3(e_hh3(ix, iy, iz), fx, fy, fz), e_g3(e_hh3(ix + 1, iy, iz), fx - 4096, fy, fz), wx),\n"
+    "                e_nlp(e_g3(e_hh3(ix, iy + 1, iz), fx, fy - 4096, fz), e_g3(e_hh3(ix + 1, iy + 1, iz), fx - 4096, fy - 4096, fz), wx), wy);\n"
+    "  int b = e_nlp(e_nlp(e_g3(e_hh3(ix, iy, iz + 1), fx, fy, fz - 4096), e_g3(e_hh3(ix + 1, iy, iz + 1), fx - 4096, fy, fz - 4096), wx),\n"
+    "                e_nlp(e_g3(e_hh3(ix, iy + 1, iz + 1), fx, fy - 4096, fz - 4096), e_g3(e_hh3(ix + 1, iy + 1, iz + 1), fx - 4096, fy - 4096, fz - 4096), wx), wy);\n"
+    "  return e_pn(e_nlp(a, b, wz));\n"
+    "}\n"
+    "float e_layers(int n, int which, float x, float y, float z) {\n"
+    "  n = clamp(n, 1, 6);\n"
+    "  float sum = 0.0, amp = 1.0, total = 0.0, s = 1.0;\n"
+    "  for (int k = 0; k < n; k++) {\n"
+    "    float v = which == 0 ? e_noise2(x * s, y * s) : (which == 1 ? e_noise3(x * s, y * s, z * s) : (which == 2 ? e_perlin2(x * s, y * s) : e_perlin3(x * s, y * s, z * s)));\n"
+    "    sum += v * amp; total += amp; amp *= 0.5; s *= 2.0;\n"
+    "  }\n"
+    "  return sum / total;\n"
+    "}\n"
+    "float e_layers2n(float n, float x, float y) { return e_layers(int(n), 0, x, y, 0.0); }\n"
+
+    "float e_layers2p(float n, float x, float y) { return e_layers(int(n), 2, x, y, 0.0); }\n"
+
+    "uint e_nmix(uint h) { h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; return h; }\n"
+    "uint e_sh2(uint s, int x, int z) { return e_nmix(s + uint(x) * 0x9E3779B1u + uint(z) * 0x85EBCA77u); }\n"
+    "uint e_sh3(uint s, int x, int y, int z) { return e_nmix(s + uint(x) * 0x9E3779B1u + uint(z) * 0x85EBCA77u + uint(y) * 0xC2B2AE3Du); }\n"
+    "int e_nfade8(int i) { return (i * i * (768 - 2 * i)) >> 16; }\n"
+    "int e_nfrac8(int v, int s) { int m = (1 << s) - 1; return s >= 8 ? (v & m) >> (s - 8) : (v & m) << (8 - s); }\n"
+    "int e_nl8(int a, int b, int f) { return a + (((b - a) * f) >> 8); }\n"
+    "int e_hills(int seed, int s, int x, int z) {\n"
+    "  s = clamp(s, 0, 16);\n"
+    "  int i = x >> s, k = z >> s, fx = e_nfade8(e_nfrac8(x, s)), fz = e_nfade8(e_nfrac8(z, s));\n"
+    "  int a = int(e_sh2(uint(seed), i, k) & 65535u), b = int(e_sh2(uint(seed), i + 1, k) & 65535u);\n"
+    "  int c = int(e_sh2(uint(seed), i, k + 1) & 65535u), d = int(e_sh2(uint(seed), i + 1, k + 1) & 65535u);\n"
+    "  return e_nl8(e_nl8(a, b, fx), e_nl8(c, d, fx), fz);\n"
+    "}\n"
+    "int e_nh3(int seed, int a, int b, int c) { return int(e_sh3(uint(seed), a, b, c) & 65535u); }\n"
+    "int e_hills3(int sd, int x, int y, int z) {   // the seed and the size come in one number: seed * 32 + size (a native takes 4 whole numbers at most)\n"
+    "  int seed = sd >> 5, s = clamp(sd & 31, 0, 16);\n"
+    "  int i = x >> s, j = y >> s, k = z >> s, fx = e_nfade8(e_nfrac8(x, s)), fy = e_nfade8(e_nfrac8(y, s)), fz = e_nfade8(e_nfrac8(z, s));\n"
+    "  int p = e_nl8(e_nl8(e_nh3(seed, i, j, k), e_nh3(seed, i + 1, j, k), fx), e_nl8(e_nh3(seed, i, j, k + 1), e_nh3(seed, i + 1, j, k + 1), fx), fz);\n"
+    "  int q = e_nl8(e_nl8(e_nh3(seed, i, j + 1, k), e_nh3(seed, i + 1, j + 1, k), fx), e_nl8(e_nh3(seed, i, j + 1, k + 1), e_nh3(seed, i + 1, j + 1, k + 1), fx), fz);\n"
+    "  return e_nl8(p, q, fy);\n"
+    "}\n";
+
 // The console's block world. u_vox holds the cells (R8UI, 2048 to a row, index (x * sz + z) * sy + y, an air cell carries its light), u_vlook the
 // textures and blocks (256 x 176), u_vdim = (sx, sy, sz, highest block). The C++ twin of every function is in console_vox_gpu.cpp: keep them equal.
 const char kVoxGlsl[] =
@@ -346,7 +428,26 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__vox_hi", {"e_vox_hi", kCostStep, 1}}, {"__vox_clear", {"e_vox_clearr", 12000, 1}}, {"__vox_cfrom", {"e_vox_cfrom", kCostStep, 3}}, {"__vox_cdir", {"e_vox_cdir", kCostStep, 3}}, {"__vox_l3", {"e_vox_l3", 2500, 3}}, {"__vox_l", {"e_vox_l", kCostStep, 1}},
         {"__vox_kind", {"e_vox_kind", 60, 1}}, {"__vox_paint", {"e_vox_paint", 150, 2}}, {"__vox_main", {"e_vox_main", 100, 2}},
         {"__vox_sky", {"e_vox_sky", 250, 1}},  {"__vox_lamp", {"e_vox_lamp", 250, 1}},
+        // whole-number noise and hashes (plan 10.4; console_noise.hpp is the CPU twin). Measured on the G31: noise 11 ns, 3D and perlin 19, a layer more each time
+        {"__hash2", {"e_hash2", 20, 2}},       {"__hash3", {"e_hash3", 25, 3}},
+        {"__noise2", {"e_noise2", 110, 2}},    {"__noise3", {"e_noise3", 190, 3}},   {"__perlin2", {"e_perlin2", 190, 2}}, {"__perlin3", {"e_perlin3", 330, 3}},
+        {"__layers2n", {"e_layers2n", 110, 3}}, {"__layers2p", {"e_layers2p", 190, 3}},
+        {"__hills", {"e_hills", 120, 4}},      {"__hills3", {"e_hills3", 200, 4}},
     };
+    return m;
+}
+const std::map<std::string, NativeMap>& native_map_all() {
+    static const std::map<std::string, NativeMap> m = [] {
+        std::map<std::string, NativeMap> r = native_map();
+        static std::vector<std::string> names;   // the strings the entries point to
+        names.reserve(16);
+        for (int n = 1; n <= 6; ++n)
+            for (int w = 0; w < 2; ++w) {
+                names.push_back("e_layers3" + std::string(w ? "p" : "n") + std::to_string(n));
+                r["__layers3" + std::string(w ? "p" : "n") + std::to_string(n)] = {names.back().c_str(), (w ? 330 : 190) * n, 3};
+            }
+        return r;
+    }();
     return m;
 }
 
@@ -392,6 +493,7 @@ public:
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
         if (out_.uses_vox) g += kVoxGlsl;
+        if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
         for (const ShaderArray& a : out_.arrays) {
             g += "uniform usampler2D " + a.glsl_name + ";\n";
@@ -455,6 +557,7 @@ private:
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
     bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
     std::vector<uint32_t> loop_lines_;            // the lines of the loops that run more than once
 
@@ -1322,14 +1425,22 @@ private:
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
-        auto it = native_map().find(bn);
-        if (it == native_map().end()) {
+        if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
+        auto it = native_map_all().find(bn);
+        if (it == native_map_all().end()) {
             if (is_draw_native(shown))
                 fail(c.loc, "`" + shown + "` draws, and a shader cannot draw. Return the colour of this pixel instead");
             fail(c.loc, "`" + shown + "` is not available in a shader");
         }
         const NativeMap& nm = it->second;
-        add_cost(nm.cost);
+        int64_t ncost = nm.cost;
+        if (bn == "__layers2n" || bn == "__layers2p") {   // `layers(n, ...)`: n octaves of the inner call, n is a number written in the source
+            const Expr* a0 = c.args.empty() ? nullptr : c.args[0].get();
+            while (auto* ce = dynamic_cast<const CastExpr*>(a0)) a0 = ce->operand.get();
+            auto* fl = dynamic_cast<const FloatLit*>(a0);
+            ncost = nm.cost * (fl ? std::min<int64_t>(std::max<int64_t>(int64_t(fl->v), 1), 6) : 6);
+        }
+        add_cost(ncost);
         std::string s = nm.glsl;
         const bool is_round = bn == "round";
         s += "(";

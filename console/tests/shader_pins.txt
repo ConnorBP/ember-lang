@@ -6,6 +6,7 @@ console/carts/prism_break.ember 0 4218 0c88fe15b2f07c6b
 console/carts/room_404.ember 0 5927 ec8c88b4b0d858ba
 console/carts/wyrm_grid.ember 0 5318 05a1f5f3779dbbed
 console/examples/shaders/cave.ember 0 4006 f11316e3e458b37e
+console/examples/shaders/clouds.ember 0 10701 265f41942e27ec3a
 console/examples/shaders/mandel.ember 0 4008 d995a3de65d49517
 console/examples/shaders/mist.ember 0 3757 20097ecfda4ab37e
 console/examples/shaders/plasma.ember 0 3402 943e57ea439d2fe4
@@ -18,6 +19,7 @@ console/tests/shaders/coarse.ember 0 3491 50957d3099eeee4b
 console/tests/shaders/ints.ember 0 3965 a6158cedcb46f944
 console/tests/shaders/layers.ember 0 3490 a0b55212bc4f25f1
 console/tests/shaders/layers.ember 1 3921 f8d4a23222c509e5
+console/tests/shaders/noise.ember 0 11022 9eda57656092d6c9
 console/tests/shaders/plasma.ember 0 3402 943e57ea439d2fe4
 console/tests/shaders/turns.ember 0 9744 fcb992519b533740
 console/tests/shaders/vectors.ember 0 5541 83a465dcfe2442ca

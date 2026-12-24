@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -43,10 +44,33 @@ void list_dir(const std::string& root, const std::string& rel, std::vector<std::
 int main(int argc, char** argv) {
   std::string repo = ".";
   bool update = false;
+  std::vector<std::string> probe;   // --file PATH: print what the writer made of one cart (size, cost, counted loops, pixel) and its messages; no pin check
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
     else if (a == "--update") update = true;
+    else if (a == "--file" && i + 1 < argc) probe.push_back(argv[++i]);
+  }
+  if (!probe.empty()) {
+    ec_set_backend(std::getenv("PROBE_JIT") ? 1 : 0);
+    for (const std::string& f : probe) {
+      std::string src;
+      if (!read_file(f, src)) { std::printf("%s: cannot read\n", f.c_str()); continue; }
+      char* buf = ec_src_buffer(int(src.size()));
+      std::memcpy(buf, src.data(), src.size());
+      const int rc = ec_load(int(src.size()), 1);
+      std::printf("%s: %s\n%s", f.c_str(), rc < 0 ? "REFUSED" : "loads", std::string(ec_diag_ptr(), size_t(ec_diag_len())).c_str());
+      if (rc >= 0) {
+        ec_tick(0);
+        ec_framebuffer();
+        std::printf("  first pixels:");
+        for (int i = 0; i < 12; ++i) std::printf(" %d", ec_framebuffer()[i]);
+        std::printf("\n");
+      }
+      for (int k = 0; rc >= 0 && k < ec_shader_count(); ++k)
+        std::printf("  shader %d: glsl %d bytes, size %d steps, cost %d steps, pixel %d x %d, counted %d\n", k, ec_shader_glsl_len(k), ec_shader_info(k, 5), ec_shader_info(k, 4), ec_shader_info(k, 6), ec_shader_info(k, 7), ec_shader_info(k, 8));
+    }
+    return 0;
   }
   std::vector<std::string> files;
   list_dir(repo, "console/examples/shaders", files);
