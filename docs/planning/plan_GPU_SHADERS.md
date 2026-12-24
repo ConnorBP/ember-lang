@@ -1319,3 +1319,18 @@ The core's calls a host may use, all new ones read-only:
 - The native host binds the world's textures for a shader that reads only the map of heights (`vox_top`): one line in `ShaderGl::set_call_state`, and `u_vcam` is set only when `u_vox` exists.
 
 Not built by A, in the order of the plan: A3 (the CPU version in 8 ms slices), A4 (`sget`, arrays of every number type in one texture, `soft`, `const` tables, `switch`, the texture count), A7 (a shader that fills a grid), A8 (`u64`, division by zero equal on both sides), A9's editor names. A5 (`vox_see`) went to list B by the main session. The JIT passes at most 3 float arguments and 4 whole-number ones to a native, and mixed whole-number and float arguments fail on it: that is why `layers` has one native for each `n` in 3D, why `hills3` takes `seed * 32 + size`, and why `layers` takes its number as an `f32` in 2D (a fix of the JIT would let the natives take what the words say).
+
+### 10.10 Join and review (2026-12-24, `feat/shader-hosts` merged into `feat/shader-complete`)
+
+| What | Where | Note |
+|---|---|---|
+| `frame()` outside a shader | `console_shader.cpp` (`g_frame`, `n_frame`) | -1 outside a pixel: the device's tick count; test in `shader_core_test.cpp` |
+| the types of the console's own words | `shader_prep.cpp` (`infer_wide`, `wide`) | only for the processor: `wrap32` and `__sat` (no GLSL text); `console/tests/shaders/words32.ember` |
+| the author's line for generated grid code | `shader_glsl.cpp` (`call_locs_`) | three rows in the bad-cart table |
+| the picture sum with `vox_see` | `console_shader.cpp` (`n_shade`, `work`) | (23,040 - the call's pixels) x 12,000 added |
+| the guard's strike | `shader_pace.hpp` (`shader_strikes.txt`, `armed()`), `shader_gl.cpp` (`pace_poll`), `web/console/shader.js` (`EPS.Guard`) | first stale marker: this run only; second: locked; a bad picture arms again |
+| the walk pass's units on the web | `web/console/shader.js` (`seePass`, `setupCall`) | `newTex` binds on the active unit |
+| Cairnlight | `console/carts/cairnlight/gpu.ember` | `vox_see(x, y, gl_reach)`; pin 50,230 bytes |
+| `shader_gl_test --press MASK` | `console/tests/shader_gl_test.cpp` | buttons on every 16th tick, for carts that shade only in play |
+
+Measured and open: `docs/ROADMAP.md`, "the Shader System: Join and Review". The handheld benches are folders `join_*` of the shader bench folder; the chip's own time comes from the research's `raybench` on dumps of the tour carts (the shipped text is the measured text, byte for byte).
