@@ -323,7 +323,10 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
             y_tbl = self.table([v for v in ev if v != 0 and not (SIGNED[t] and v == -1)] or [1], [0] + ([-1] if SIGNED[t] else []), arm=0.25)
             x, y = self.q(x_tbl, t), self.q(y_tbl, t)
             k = self.r.randint(0, 9)
-            if k == 0:   # unguarded division: the divisor table may bring the trapping value
+            if k == 0 and SIGNED[t] and self.chance(0.5):   # MIN / -1 and MIN % -1: the dividend is the minimum, the divisor table brings -1 or 0
+                xm = self.q(self.table([tmin(t), tmin(t), tmax(t), 5], []), t)
+                body.append("r = mix(r, (%s %s %s) as i64);" % (xm, self.pick(["/", "%"]), y))
+            elif k == 0:   # unguarded division: the divisor table may bring the trapping value
                 body.append("r = mix(r, (%s %s %s) as i64);" % (x, self.pick(["/", "%"]), y))
             elif k == 1:
                 body.append("r = mix(r, sel_div_%s_%s(%s, %s) as i64);" % (t, self.pick(["d", "r"]), x, y))
@@ -1086,9 +1089,29 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H3 = mix(H3, %s(TK));" % fname)
 
+
+    def scn_trydeep(self):
+        """try blocks nested through recursion (the catch stack holds 256 entries, the call depth limit may be above that), defer in every
+        level, a throw from the bottom that some levels rethrow."""
+        fname = self.name("std")
+        rec = self.name("htd")
+        lim = self.depth
+        catch_lim = 256
+        top = min(lim, 1024)
+        good = [0, 1, 2, 5, 10, 40, 100, 200, min(240, top - 4) if top > 8 else 1, 250]
+        good = [v for v in good if v < top - 3] or [1]
+        bad = [v for v in (catch_lim - 1, catch_lim, catch_lim + 1, catch_lim + 2, top - 2, top - 1, top, top + 1, top + 5) if v >= 0]
+        tb = self.table(good, bad, arm=0.6)
+        rem = self.pick([2, 3, 5, 7])
+        self.decls.append("fn %s(n: i64) -> i64 {\n    defer H3 = mix(H3, n);\n    if (n <= 0) { throw 7; }\n    let mut r: i64 = 0;\n"
+                          "    try { r = %s(n - 1) + 1; } catch (e) { r = e + n; if (n %% %d == 0) { throw r; } }\n    return r;\n}" % (rec, rec, rem))
+        body = ["let mut r: i64 = t;", "try { r = mix(r, %s(%s)); } catch (e) { r = mix(r, e); }" % (rec, self.q(tb)), "return r;"]
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H3 = mix(H3, %s(TK));" % fname)
+
     # ------------------------------------------------------------------------------------------------ the program
     SCENARIOS = ["index", "divshift", "float", "spill", "ctrl", "recur", "frame", "args", "trapexpr", "throw", "budget", "rand",
-                 "cond", "alias", "copy", "narrow", "native", "list", "match", "misc"]
+                 "cond", "alias", "copy", "narrow", "native", "list", "match", "misc", "trydeep"]
 
     def program(self, only=None):
         names = only or self.r.sample(self.SCENARIOS, self.r.randint(2, 5))
@@ -1097,6 +1120,8 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         # small depth limits and small budgets in some programs
         if self.chance(0.25):
             self.depth = self.pick([1, 2, 3, 5, 10, 33]) if self.chance(0.2) else self.pick([6, 10, 33, 64, 128])
+        if "trydeep" in names and "frame" not in names and self.depth == 256:
+            self.depth = self.pick([256, 600, 1000])   # above the catch stack's 256 entries the catch depth traps first
         names = sorted(names, key=lambda n: (n != "frame", n != "recur"))   # the frame scenario may lower the depth limit the recursion aims at
         for nm in names:
             getattr(self, "scn_" + nm)()
