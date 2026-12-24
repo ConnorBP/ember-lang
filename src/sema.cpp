@@ -1467,7 +1467,8 @@ struct Checker {
             switch (b->op) {
             case BinExpr::Op::Add: case BinExpr::Op::Sub: case BinExpr::Op::Mul:
             case BinExpr::Op::And: case BinExpr::Op::Or: case BinExpr::Op::Xor:
-            case BinExpr::Op::Shl: case BinExpr::Op::Shr: break;
+            case BinExpr::Op::Shl: case BinExpr::Op::Shr:
+            case BinExpr::Op::Div: case BinExpr::Op::Mod: break;   // GA-LANG-06: `let d: i8 = 6 / 2`
             default: return false;
             }
             if (b->is_overload) return false;
@@ -1494,6 +1495,20 @@ struct Checker {
         if (auto* b = dynamic_cast<const BinExpr*>(&e)) return tree_has_bitnot(*b->lhs) || tree_has_bitnot(*b->rhs);
         return false;
     }
+    static int int_bits(const Type* t) {
+        switch (t->prim) {
+        case Prim::U8: case Prim::I8: return 8;
+        case Prim::U16: case Prim::I16: return 16;
+        case Prim::U32: case Prim::I32: return 32;
+        default: return 64;
+        }
+    }
+    static void int_range(const Type* t, std::string& lo, std::string& hi) {
+        const int bits = int_bits(t);
+        if (t->is_uint()) { lo = "0"; hi = bits == 64 ? "18446744073709551615" : std::to_string((1ULL << bits) - 1); }
+        else { lo = bits == 64 ? "-9223372036854775808" : std::to_string(-(int64_t(1) << (bits - 1)));
+               hi = bits == 64 ? "9223372036854775807" : std::to_string((int64_t(1) << (bits - 1)) - 1); }
+    }
     // GA-DIAG-04: "300 does not fit u8 (u8 holds 0 to 255); ..." with what to write instead.
     static std::string fit_message(int64_t v, const Type* want, bool bitnot) {
         const Prim p = want->prim;
@@ -1519,6 +1534,61 @@ struct Checker {
         }
         return m;
     }
+    // The `/` or `%` node of an untyped literal tree whose divisor folds to 0 (nullptr if none).
+    static const Expr* zero_divisor_node(const Expr& e) {
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return zero_divisor_node(*u->operand);
+        auto* b = dynamic_cast<const BinExpr*>(&e);
+        if (!b) return nullptr;
+        if (auto* z = zero_divisor_node(*b->lhs)) return z;
+        if (auto* z = zero_divisor_node(*b->rhs)) return z;
+        int64_t r;
+        if ((b->op == BinExpr::Op::Div || b->op == BinExpr::Op::Mod) && fold_untyped_tree(*b->rhs, r) && r == 0) return b;
+        return nullptr;
+    }
+    // Folds an untyped-literal tree in i64 like try_eval_const_i64 and also / and %. A divisor of
+    // 0 or -1 is NOT folded (the zero divisor must still trap at run time, MIN / -1 likewise).
+    static bool fold_untyped_tree(const Expr& e, int64_t& out) {
+        if (auto* lit = dynamic_cast<const IntLit*>(&e)) { out = lit->v; return true; }
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+            int64_t v;
+            if (!fold_untyped_tree(*u->operand, v)) return false;
+            if (u->op == UnaryExpr::Op::Neg) { out = int64_t(uint64_t(0) - uint64_t(v)); return true; }
+            if (u->op == UnaryExpr::Op::BitNot) { out = ~v; return true; }
+            return false;
+        }
+        auto* b = dynamic_cast<const BinExpr*>(&e);
+        if (!b) return false;
+        if (b->op != BinExpr::Op::Div && b->op != BinExpr::Op::Mod) {
+            // no / or % below this node: the shared evaluator (its overflow checks included)
+            bool has_dm = false;
+            struct Scan { static void run(const Expr& x, bool& f) {
+                if (auto* bx = dynamic_cast<const BinExpr*>(&x)) {
+                    if (bx->op == BinExpr::Op::Div || bx->op == BinExpr::Op::Mod) f = true;
+                    run(*bx->lhs, f); run(*bx->rhs, f);
+                } else if (auto* ux = dynamic_cast<const UnaryExpr*>(&x)) run(*ux->operand, f);
+            } };
+            Scan::run(e, has_dm);
+            if (!has_dm) return try_eval_const_i64(e, out, true);
+            int64_t l, r;
+            if (!fold_untyped_tree(*b->lhs, l) || !fold_untyped_tree(*b->rhs, r)) return false;
+            switch (b->op) {
+            case BinExpr::Op::Add: return !__builtin_add_overflow(l, r, &out);
+            case BinExpr::Op::Sub: return !__builtin_sub_overflow(l, r, &out);
+            case BinExpr::Op::Mul: return !__builtin_mul_overflow(l, r, &out);
+            case BinExpr::Op::And: out = l & r; return true;
+            case BinExpr::Op::Or:  out = l | r; return true;
+            case BinExpr::Op::Xor: out = l ^ r; return true;
+            case BinExpr::Op::Shl: out = int64_t(uint64_t(l) << (r & 63)); return true;
+            case BinExpr::Op::Shr: out = l >> (r & 63); return true;
+            default: return false;
+            }
+        }
+        int64_t l, r;
+        if (!fold_untyped_tree(*b->lhs, l) || !fold_untyped_tree(*b->rhs, r)) return false;
+        if (r == 0 || r == -1) return false;
+        out = b->op == BinExpr::Op::Div ? l / r : l % r;
+        return true;
+    }
     // `demand_bare`: a lone literal that does not fit is an error too (check_value
     // is a demand; a BinExpr operand is only a hint, its bare literal keeps the old rules).
     void fold_narrow_const(ExprPtr& slot, const Type* want, bool demand_bare = true) {
@@ -1528,7 +1598,16 @@ struct Checker {
         if (!is_untyped_int_const_tree(*slot, has_op)) return;
         if (!has_op && !demand_bare) return;
         int64_t v;
-        if (!try_eval_const_i64(*slot, v, true)) return;
+        if (!fold_untyped_tree(*slot, v)) {
+            if (const Expr* z = zero_divisor_node(*slot)) {
+                sema_err("division by zero in a constant: this always traps; use a divisor other than 0",
+                    z->loc.line, z->loc.col);
+                auto lit = std::make_unique<IntLit>();      // quiet afterwards: one error, not a type mismatch too
+                lit->loc = slot->loc; lit->v = 0; lit->computed = true; lit->ty = want;
+                slot = std::move(lit);
+            }
+            return;
+        }
         if (!int_value_fits(v, want->prim)) {
             if (want->prim == Prim::U64 && !has_op) return;   // a bare literal: adapt_int_lit's rule
             sema_err(fit_message(v, want, tree_has_bitnot(*slot)), slot->loc.line, slot->loc.col);
@@ -4326,6 +4405,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (lit->is_f32) lit->ty = intern(make_prim(Prim::F32));
         else if (expected && expected->prim == Prim::F32) lit->ty = intern(make_prim(Prim::F32));
         else lit->ty = intern(make_prim(Prim::F64));
+        // GA-DIAG-05: a literal that rounds to infinity in f32 is an error, not a silent inf
+        if (lit->ty->prim == Prim::F32 && std::isfinite(lit->v) && std::isinf(float(lit->v)))
+            sema_err("the float literal does not fit f32 (largest f32 is about 3.4028e38): it would become infinity; "
+                "use a smaller number, or make the variable f64", lit->loc.line, lit->loc.col);
         e.ty = lit->ty; return e.ty;
     }
     if (auto* lit = dynamic_cast<BoolLit*>(&e)) { e.ty = lit->ty = &type_bool(); return e.ty; }
@@ -5726,6 +5809,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     "); shifting by a negative count is undefined behavior",
                     b->rhs->loc.line, b->rhs->loc.col);
             }
+            // GA-DIAG-05: a constant count of the operand's width or more is a mistake (the spec's
+            // count-mod-64 rule would give 0 / sign fill for i32 and the wrong bit for i64 `1 << 64`)
+            if (is_num_int(lt) && lt->enum_name.empty() && try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) &&
+                shift_amt >= int_bits(lt))
+                sema_err("shift count " + std::to_string(shift_amt) + " is not below the width of " + lt->to_string() +
+                    " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1) +
+                    (int_bits(lt) < 64 ? ", or convert the value to a wider type first" : ""),
+                    b->rhs->loc.line, b->rhs->loc.col);
             e.ty = lt; return e.ty;
         }
         if (!lt->same(*rt)) {
@@ -5986,6 +6077,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (a->compound && lt && !is_num_int(lt) && !lt->is_float()) {
             sema_err("compound-assign operator requires an integer or float target (got " +
                 lt->to_string() + ")", a->loc.line, a->loc.col);
+        }
+        if (a->compound && lt && is_num_int(lt) && lt->enum_name.empty() &&
+            (*a->compound == BinExpr::Op::Shl || *a->compound == BinExpr::Op::Shr)) {
+            int64_t n;
+            if (try_eval_const_i64(*a->value, n, checked_arith_) && n >= int_bits(lt))
+                sema_err("shift count " + std::to_string(n) + " is not below the width of " + lt->to_string() +
+                    " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1),
+                    a->value->loc.line, a->value->loc.col);
         }
         if (a->compound && lt && lt->is_float()) {
             switch (*a->compound) {
@@ -6768,11 +6867,28 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             } else {
                 // case values must be compile-time constants (codegen compares
                 // against them directly, no general constant-folding pass).
+                // `case -1:` is a negation of a literal: fold it to one literal (every back end sees an IntLit)
+                if (auto* un = dynamic_cast<UnaryExpr*>(c.value.get()); un && un->op == UnaryExpr::Op::Neg)
+                    if (auto* nl = dynamic_cast<IntLit*>(un->operand.get()); nl && !nl->wide && nl->v >= 0) {
+                        auto lit = std::make_unique<IntLit>();
+                        lit->loc = un->loc; lit->v = -nl->v; lit->computed = true;
+                        c.value = std::move(lit);
+                    }
                 if (!dynamic_cast<IntLit*>(c.value.get()) && !dynamic_cast<BoolLit*>(c.value.get()))
-                    sema_err("case value must be a literal constant", c.value->loc.line, c.value->loc.col);
+                    sema_err("case value must be a literal constant (a number, `-number`, true or false); "
+                        "a named const or an expression is not allowed here: write its value", c.value->loc.line, c.value->loc.col);
                 if (auto* il = dynamic_cast<IntLit*>(c.value.get())) sw_covered.push_back(il->v);
                 else if (auto* bl = dynamic_cast<BoolLit*>(c.value.get())) sw_covered.push_back(bl->v ? 1 : 0);
                 const Type* vt = check_expr(*c.value, subj_ty);
+                // GA-DIAG-05: a value outside the switch type's range can never match
+                if (auto* il = dynamic_cast<IntLit*>(c.value.get());
+                    il && !il->wide && is_num_int(subj_ty) && subj_ty->enum_name.empty() && subj_ty->struct_name.empty() &&
+                    !int_value_fits(il->v, subj_ty->prim)) {
+                    std::string lo, hi; int_range(subj_ty, lo, hi);
+                    sema_err("case " + std::to_string(il->v) + " can never match: the switch value is " +
+                        subj_ty->to_string() + " (it holds " + lo + " to " + hi + "); remove this case "
+                        "or switch on a wider type", c.value->loc.line, c.value->loc.col);
+                }
                 if (!vt->same(*subj_ty) && !(is_num_int(vt) && is_num_int(subj_ty)))
                     sema_err("case value type mismatch (switch on " + subj_ty->to_string() + ", case is " + vt->to_string() + ")",
                         c.value->loc.line, c.value->loc.col);
