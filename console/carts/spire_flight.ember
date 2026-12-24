@@ -3247,12 +3247,27 @@ fn rd_sky(stage: i64) {
         backlight(g_bl < 100 ? g_bl : 100);
         cls(g_flash > 2 ? MIST : NIGHT);
         if (g_flash <= 2) {
-            for (let mut i: i64 = 0; i < 5; i += 1) {
-                let cx: i64 = ((i * 67 + 10) - sc / 3) % 260;
-                rd_cloud((cx < -50 ? cx + 260 : cx) - 20, AREA_TOP + 4 + (i * 17) % 30, 54, DUSK);
+            // a few tall thin dark spires far off, a heavy cloud ceiling in two layers at two speeds, and a battlement wall below (no town, no windows)
+            rd_towers(sc / 2, 34, 144, 70, 40, VOID, DUSK, 0);
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                let cx: i64 = ((i * 83 + 10) - sc / 4) % 332;
+                rd_cloud((cx < -70 ? cx + 332 : cx) - 20, 18 + (i * 13) % 18, 78, DUSK);
             }
-            rd_towers(sc / 2, 20, 144, 44, 36, DUSK, SLATE, 0);
-            rd_towers(sc * 3 / 4, 24, 150, 24, 26, SLATE, STEEL, AMBER);
+            for (let mut i: i64 = 0; i < 4; i += 1) {
+                let cx: i64 = ((i * 91 + 40) - sc / 2) % 364;
+                rd_cloud((cx < -70 ? cx + 364 : cx) - 20, 12 + (i * 17) % 26, 74, SLATE);
+            }
+            color(SLATE);
+            rect(0, 130, 160, 14);
+            color(STEEL);
+            rect(0, 130, 160, 1);
+            let m0: i64 = (sc * 3 / 4) % 12;
+            for (let mut x: i64 = -m0; x < 160; x += 12) {
+                color(SLATE);
+                rect(x, 124, 7, 6);
+                color(STEEL);
+                rect(x, 124, 7, 1);
+            }
         }
     }
 }
@@ -3353,6 +3368,16 @@ fn rd_enemy(i: i64) {
     }
     if (g_ef[i] > 0) {
         for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); }
+    }
+    if (k == EK_CLOUD) {
+        // a pale rim so the grey body does not sink into the grey sky: the sprite in MIST one pixel off on four sides
+        for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, MIST); }
+        spr(id, x - w / 2 - 1, y - h / 2, 0);
+        spr(id, x - w / 2 + 1, y - h / 2, 0);
+        spr(id, x - w / 2, y - h / 2 - 1, 0);
+        spr(id, x - w / 2, y - h / 2 + 1, 0);
+        palreset();
+        if (g_ef[i] > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
     }
     spr(id, x - w / 2, y - h / 2, 0);
     palreset();
