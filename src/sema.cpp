@@ -1099,7 +1099,7 @@ struct Checker {
             return fail("f-string format `{value:" + spec + "}` is not understood: write `[<|>][0][width][.digits][x|X|b|o|d|?]`, like `{x:.2}`, `{n:x}`, `{name:>8}` or `{dir:?}`");
         auto mk = [&](const char* name, std::vector<ExprPtr> args) -> ExprPtr {
             auto cit = natives->find(name);
-            if (cit == natives->end()) { sema_err(std::string("internal: missing native '") + name + "'", c.loc.line, c.loc.col); return nullptr; }
+            if (cit == natives->end()) { sema_err("f-strings are not available here: this host has no string extension (no native '" + std::string(name) + "'); in a console cart draw the parts one after another with text(\"...\") and num(value)", c.loc.line, c.loc.col); return nullptr; }
             auto call = std::make_unique<CallExpr>();
             call->loc = c.loc; call->name = name; call->is_native = true;
             call->native_fn = cit->second.fn_ptr; call->native_binding_name = cit->first;
@@ -1170,14 +1170,14 @@ struct Checker {
         } else {
             return fail("cannot interpolate a value of type '" + (it ? it->to_string() : std::string("?")) + "' into an f-string");
         }
-        if (!out) { e.ty = intern(type_void()); return e.ty; }
+        if (!out) { e.ty = err_type(); return e.ty; }
         // width / alignment of the finished text (integers already did their own right alignment)
         const bool padded_by_native = (is_int || is_enum) && type != '?' && align != '<' && (zero || width > 0 || type);
         if (width > 0 && !padded_by_native && !(zero && (is_int || is_enum))) {
             const bool right = align == '>' || (align == 0 && numeric_default_right);
             std::vector<ExprPtr> a; a.push_back(std::move(out)); a.push_back(lit_int(width)); a.push_back(lit_int(' '));
             out = mk(right ? "string_pad_left" : "string_pad_right", std::move(a));
-            if (!out) { e.ty = intern(type_void()); return e.ty; }
+            if (!out) { e.ty = err_type(); return e.ty; }
         }
         auto* oc = static_cast<CallExpr*>(out.get());
         c.name = oc->name; c.is_native = true; c.native_fn = oc->native_fn; c.native_binding_name = oc->native_binding_name;
@@ -5305,7 +5305,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
             auto cit = natives->find(conv);
             if (cit == natives->end()) {
-                sema_err("internal: missing native '" + conv + "'", c->loc.line, c->loc.col);
+                sema_err("f-strings are not available here: this host has no string extension (no native '" + conv + "'); in a console cart draw the parts one after another with text(\"...\") and num(value)", c->loc.line, c->loc.col);
                 e.ty = err_type(); return e.ty;
             }
             c->name = conv;
