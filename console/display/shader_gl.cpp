@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace { constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; }
+namespace { constexpr unsigned kRG32UI = 0x823C, kRGInteger = 0x8228, kUnsignedInt = 0x1405, kR32F = 0x822E, kRedFmt = 0x1903, kColorBuf = 0x1800; constexpr unsigned kR8UI = 0x8232, kRedInteger = 0x8D94, kLumAlpha = 0x190A; constexpr int kRow = 2048; constexpr unsigned kRGBA8UI = 0x8D7C, kRGBAInteger = 0x8D99; constexpr int kMapW = 256, kMapH = 320; }
 namespace ember::display {
 
 using namespace gl;
@@ -263,6 +263,23 @@ bool ShaderGl::init(const Gles2& gl, std::string& err) {
     free_all();
     return false;
   }
+  // vox_see's walk pass: a complete RG32UI target and glClearBufferuiv (the walk is then drawn first; else the shader walks itself)
+  see_ok_ = false;
+  if (g_.can_clear_uint()) {
+    HitT& h = hit_[0];
+    g_.GenTextures(1, &h.tex);
+    bind(5, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.GenFramebuffers(1, &h.fbo);
+    g_.BindFramebuffer(FRAMEBUFFER, h.fbo);
+    g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    see_ok_ = g_.CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE && g_.GetError() == NO_ERROR_;
+    g_.BindFramebuffer(FRAMEBUFFER, 0);
+    if (!see_ok_) { g_.DeleteFramebuffers(1, &h.fbo); g_.DeleteTextures(1, &h.tex); h = HitT(); }
+    g_.GetError();
+  }
   ready_ = true;
   return true;
 }
@@ -457,7 +474,7 @@ bool ShaderGl::read_vox_map(int copy, std::vector<uint8_t>& out) {
 void ShaderGl::clear_programs() {
   for (Prog& p : progs_) if (p.id) g_.DeleteProgram(p.id);
   progs_.clear();
-  by_hash_.clear();
+  by_hash_.clear(); see_prog_ = -1;
 }
 
 void ShaderGl::free_all() {
@@ -470,6 +487,9 @@ void ShaderGl::free_all() {
   for (auto& kv : arrays_) for (unsigned& t : kv.second.tex) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   arrays_.clear();
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
+  for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
   for (int& r : vox_rows_) r = 0;
@@ -513,7 +533,7 @@ int ShaderGl::add_program(uint64_t hash, const std::string& glsl, const std::vec
   p.u_fuse = U("u_fuse"); p.u_plane = U("u_plane"); p.u_away = U("u_away"); p.u_level = U("u_level");
   p.u_fb = U("u_fb"); p.u_lp = U("u_lp"); p.u_hu = U("u_hu"); p.u_dz = U("u_dz"); p.u_lut = U("u_lut");
   p.u_vh = U("u_vh");
-  p.u_vlook = U("u_vlook");
+  p.u_vlook = U("u_vlook"); p.u_aim = U("u_aim"); p.u_hit = U("u_hit"); p.u_reach = U("u_reach");
   p.u_vd[0] = U("u_vdx"); p.u_vd[1] = U("u_vdy"); p.u_vd[2] = U("u_vdz"); p.u_vd[3] = U("u_vdt");
   if (p.u_vox >= 0)
     for (int i = 0; i < 24; ++i) p.u_vcam[i] = U((std::string("u_vcam[") + std::to_string(i) + "]").c_str());
@@ -567,6 +587,11 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
+    if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
+    if (pr.u_aim >= 0 && c.aim) {   // research: vox_see
+      if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
+      aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim); g_.Uniform1i(pr.u_aim, 7);
+    }
     if (c.vcam)
       for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
   }
@@ -631,6 +656,31 @@ void ShaderGl::pace_poll() {
   if (pace_.off() && !pace_key_.empty() && pace_.state() != ShaderPace::kLocked) { /* off for this run: locked at the end (pace_stop) */ }
 }
 
+// vox_see. The engine's own walk, once a call, before the cart's shader: where the ray of each pixel ends (RG32UI)
+bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
+  if (!see_ok_ || !c.see || !*c.see) { err = "vox_see: this context cannot draw the walk pass"; return false; }
+  if (see_prog_ < 0) { see_prog_ = add_program(0x5EE5EE5EE5EE5EEull, c.see, {}, {}, err, {}); if (see_prog_ < 0) return false; }   // the same text for every cart: a saved program keeps it
+  hit_at_ = (hit_at_ + 1) % 3; HitT& h = hit_[hit_at_];
+  if (!h.tex) {
+    g_.GenTextures(1, &h.tex); bind(5, h.tex);
+    g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, (GLint)NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, (GLint)CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, (GLint)CLAMP_TO_EDGE);
+    g_.TexImage2D(TEXTURE_2D, 0, (GLint)kRG32UI, kW, kH, 0, kRGInteger, kUnsignedInt, nullptr);
+    g_.GenFramebuffers(1, &h.fbo); g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, h.tex, 0);
+    if (g_.CheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE) { err = "no whole number target for vox_see"; return false; }
+  }
+  const Prog& pr = progs_[size_t(see_prog_)];
+  CallDesc d = c; d.n_uniforms = 0; d.n_arrays = 0;
+  bind(5, 0);
+  set_call_state(pr, d);
+  if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
+  g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
+  const unsigned none[4] = {0xffffffffu, 0, 0, 0};
+  if (g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff)
+  g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
+  g_.BindFramebuffer(FRAMEBUFFER, 0);
+  return true;
+}
+
 bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const CallDesc* calls, int n_calls, std::string& err) {
   ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
@@ -655,6 +705,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
     // (a rectangle fuses, too: outside it the picture holds plain colours, which the fused main takes as they are)
     // fused: only the uploads now; the display draws the pass (draw_fused) where it draws its first one
     const CallDesc& c = calls[0];
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     for (int a = 0; a < c.n_arrays && a < int(pr.aloc.size()); ++a)
       if (pr.aloc[size_t(a)] >= 0 && c.arr_data[a]) upload_array(c.arr_id[a], c.arr_data[a], c.arr_len[a]);
@@ -682,6 +733,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   for (int j = 0; j < n_calls; ++j) {
     const CallDesc& c = calls[j];
     if (c.prog < 0 || size_t(c.prog) >= progs_.size()) continue;
+    if (c.see && !see_pass(c, err)) return false;
     const Prog& pr = progs_[size_t(c.prog)];
     const bool leaves = c.snap_fb != nullptr;
     if (leaves) {

@@ -569,6 +569,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (use_gl) {
             win = glp.win;
+            // vox_see (plan_GPU_SHADERS, RAYS.md): the walk in a pass of its own where the context can draw it (RG32UI), else inside the shader. Before any cart loads.
+            if (glp.sg.ready() && (!glp.sg.see_ok() || std::getenv("EMBER_NO_SEE_PASS"))) {   // no RG32UI target: vox_see walks inside the shader; the first cart was loaded with the default, so it loads again
+                ec_shader_see(0);
+                if (ec_shader_count() > 0) load_cart_into_core(current, opt.saves_dir, true, &market);
+            }
+            { const char* aim = std::getenv("EMBER_VOX_AIM"); ec_vox_aim(aim && aim[0] == '1' ? 1 : 0); }   // the processor's aim table: off unless measured better
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
             if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
@@ -901,7 +907,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         bool uses_vox = false;
         for (int k = 0; k < ns; ++k) uses_vox = uses_vox || (ec_shader_info(k, 1) & 16) != 0;
         if (uses_vox) vox_gpu_frame();
-        for (int i = 0; i < n; ++i) calls[size_t(i)].vcam = ec_shade_vcam(i);
+        for (int i = 0; i < n; ++i) { calls[size_t(i)].vcam = ec_shade_vcam(i); calls[size_t(i)].aim = ec_shade_aim(i); const int sr = ec_shader_info(ec_shade_info(i, 0), 5); if (sr) { calls[size_t(i)].see = ec_see_glsl(); calls[size_t(i)].see_reach = 176.0f; if (sr > 1) std::memcpy(&calls[size_t(i)].see_reach, ec_shade_uniforms(i) + (sr - 2), 4); } }
         glp.sg.set_away(ec_away_hu(), ec_away_dist());
         const double tr0 = draw_trace ? tnow() : 0.0;
         if (draw_trace) dtr.pre += tr0 - tf0;

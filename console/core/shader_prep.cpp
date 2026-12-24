@@ -21,6 +21,7 @@
 #include <unordered_set>
 
 namespace ember::console {
+bool g_shader_see_gpu = true;
 namespace {
 
 using Slot = std::function<void(ExprPtr&)>;
@@ -685,7 +686,7 @@ bool too_deep_block(Block& b, int d) {
 // `vox` is a grid with no array of its own: `vox[x, y, z]` is the block id at that cell (0 for air and for outside the world), the same
 // number `vox_get` gives. `walk(vox, from, dir, reach)` is the console's own ray walk (a native on both sides: the GPU and the CPU), and
 // `vox_paint(h)`, `vox_glow(h)` ... are small functions over the cart's own `Hit`, written here as Ember so they follow its fields.
-const char* const kVoxCalls[] = {"vox_walk", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
+const char* const kVoxCalls[] = {"vox_walk", "vox_see", "vox_paint", "vox_glow", "vox_glow_sky", "vox_glow_lamp", "vox_kind", "vox_clear", "vox_light3", "vox_depth", "vox_eye", "vox_ray", "vox_pos", "vox_dist"};
 
 bool vox_used(Program& prog, const std::unordered_set<std::string>& user_names) {
     bool used = false;
@@ -831,6 +832,24 @@ std::string vox_prelude(Program& prog, const std::unordered_set<std::string>& us
              "    let at: vec3 = from + dir * tf + nrm * eps;\n"
              "    return " + lit(true) + ";\n"
              "}\n";
+    // vox_see is written only into a cart that calls it: the prelude's lines shift every other cart's `#line` numbers, and a shader that does not use it keeps its text byte for byte
+    bool see_called = false;
+    for (FuncDecl& f : prog.funcs)
+        walk_block(f.body, [](Stmt&) {}, [&](ExprPtr& p) {
+            if (auto* c = dynamic_cast<CallExpr*>(p.get())) if (!c->receiver && c->module_alias.empty() && c->name == "vox_see") see_called = true;
+        });
+    if (see_called && !have("vox_see") && !have("vox_walk")) {
+        if (g_shader_see_gpu)
+            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+                 "    let s: f32 = __vox_start(x, y);\n"
+                 "    let z: f32 = 0.0;\n"
+                 "    return vox_walk(vox_pos(), vox_ray(x, y), s < z ? z : reach);\n"
+                 "}\n";
+        else   // the one program: the shader walks itself, as `walk(vox, ...)` does
+            t += "fn vox_see(x: f32, y: f32, reach: f32) -> Hit {\n"
+                 "    return vox_walk(vox_pos(), vox_ray(x, y), reach);\n"
+                 "}\n";
+    }
     if (!have("vox_paint"))
         t += "fn vox_paint(h: Hit) -> i64 {\n"
              "    if (h.id == 0) { return 0; }\n"

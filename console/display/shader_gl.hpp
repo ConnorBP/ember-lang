@@ -39,6 +39,8 @@ class ShaderGl {
     int arr_id[kMaxArrays] = {};
     const uint8_t* arr_data[kMaxArrays] = {};
     int arr_len[kMaxArrays] = {};
+    const char* see = nullptr; float see_reach = 0;   // ec_see_glsl and the reach of vox_see (null: the shader does not call it)
+    const float* aim = nullptr;             // ec_shade_aim: 20 x 18 floats (vox_see); all 0 while the aim is off
     const float* vcam = nullptr;            // ec_shade_vcam: the camera of a shader that reads `vox` (24 floats)
     bool fuse_ok = false;                   // the shader neither reads the picture nor may leave a pixel (ec_shader_info(k, 1) & 3 == 0): it may be fused
   };
@@ -74,6 +76,9 @@ class ShaderGl {
   bool init(const gl::Gles2& gl, std::string& err);
   void destroy();
   bool ready() const { return ready_; }
+  // The walk pass of vox_see needs a whole number target (RG32UI) and glClearBufferuiv: true when this context has both. When false the host calls
+  // ec_shader_see(0) before a cart loads and vox_see walks inside the shader (today's single program).
+  bool see_ok() const { return see_ok_; }
   const std::string& version() const { return version_; }
 
   // Compile a generated fragment shader. Returns its number, -1 with err on failure (the driver's log, with the cart's lines).
@@ -130,6 +135,7 @@ class ShaderGl {
     std::vector<int> aloc;   // the samplers of the u8 arrays
     int u_fuse = -1, u_plane = -1, u_away = -1, u_level = -1, u_fb = -1, u_lp = -1, u_hu = -1, u_dz = -1, u_lut = -1;   // the fused main (-1: not there)
     int u_vh = -1;   // the map of heights (-1: the shader does not read it)
+    int u_aim = -1, u_hit = -1, u_reach = -1;
     int u_vox = -1, u_vlook = -1, u_vd[4] = {-1, -1, -1, -1}, u_vcam[24] = {};   // the block world (-1: the shader does not read it)
   };
   struct ArrTex {            // one u8 array on the GPU: 2048 cells to a row, R8UI
@@ -158,6 +164,12 @@ class ShaderGl {
   void free_all();
   void make_map(int copy);
   bool make_fused_target();
+  // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
+  unsigned aim_tex_[4] = {}; int aim_at_ = 0;
+  struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
+  int hit_at_ = 0, see_prog_ = -1;
+  bool see_ok_ = false;
+  bool see_pass(const CallDesc& c, std::string& err);
   void set_call_state(const Prog& pr, const CallDesc& c);
 
   gl::Gles2 g_;

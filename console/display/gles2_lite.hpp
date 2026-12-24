@@ -136,7 +136,8 @@ enum : GLenum {
   X(ProgramParameteri, void, (GLuint, GLenum, GLint))                                                                           \
   X(FenceSync, GLsync, (GLenum, GLbitfield))                                                                                    \
   X(ClientWaitSync, GLenum, (GLsync, GLbitfield, GLuint64))                                                                     \
-  X(DeleteSync, void, (GLsync))
+  X(DeleteSync, void, (GLsync))                                                                                                 \
+  X(ClearBufferuiv, void, (GLenum, GLint, const GLuint*))
 
 struct Gles2 {
 #define EMBER_GLES2_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
@@ -145,6 +146,7 @@ struct Gles2 {
 #define EMBER_GLES2_OPT_MEMBER(name, ret, args) ret(EMBER_GLAPI* name) args = nullptr;
   EMBER_GLES2_OPT_FUNCS(EMBER_GLES2_OPT_MEMBER)
 #undef EMBER_GLES2_OPT_MEMBER
+  bool can_clear_uint() const { return ClearBufferuiv != nullptr; }
   bool can_fence() const { return FenceSync && ClientWaitSync && DeleteSync; }
   bool can_save_programs() const { return GetProgramBinary && ProgramBinary && ProgramParameteri; }
 

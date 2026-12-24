@@ -174,7 +174,7 @@ bool draw_gpu(ShaderGl& sg, std::vector<int>& prog_of, Compared& r, std::string&
     c.pal0 = ec_shade_info(i, 11); c.pal1 = ec_shade_info(i, 12);
     c.uniforms = ec_shade_uniforms(i); c.n_uniforms = ec_shade_info(i, 13);
     c.snap_fb = ec_shade_snap_fb(i); c.snap_lp = ec_shade_snap_lp(i);
-    c.vcam = ec_shade_vcam(i);
+    c.vcam = ec_shade_vcam(i); c.aim = ec_shade_aim(i); const int sr = ec_shader_info(ec_shade_info(i, 0), 5); if (sr) { c.see = ec_see_glsl(); c.see_reach = 176.0f; if (sr > 1) std::memcpy(&c.see_reach, ec_shade_uniforms(i) + (sr - 2), 4); }
     c.fuse_ok = g_fuse_mode == 2 && (ec_shader_info(k, 1) & 3) == 0;
     c.n_arrays = std::min(ec_shader_array_count(k), int(ShaderGl::CallDesc::kMaxArrays));
     for (int a = 0; a < c.n_arrays; ++a) { c.arr_id[a] = ec_shader_array_id(k, a); c.arr_data[a] = ec_shader_array_data(k, a); c.arr_len[a] = ec_shader_array_len(k, a); }
@@ -683,7 +683,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
   const std::string sd = repo + "/console/tests/shaders/", vd = repo + "/console/tests/shaders_vox/";
   const std::vector<Case> cases = {
       {sd + "plasma.ember", "", "", "", ""}, {sd + "ints.ember", "", "", "", ""}, {sd + "arrays.ember", "", "", "", ""}, {sd + "water.ember", "", "", "", ""}, {sd + "warp.ember", "", "", "", ""},
-      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""},
+      {sd + "vox_smoke.ember", "", "", "", ""}, {vd + "sprites.ember", "", "", "", ""}, {vd + "sprites.ember", "global g_hud: i64 = 0;", "global g_hud: i64 = 1;", "rect(0, 0, 160, 144);", "rect(0, 0, 160, 14); rect(20, 100, 30, 20);"}, {vd + "view.ember", "", "", "", ""}, {vd + "view.ember", "let h: Hit = walk(vox, vox_pos(), d, 64.0);", "let h: Hit = vox_see(x, y, 64.0);", "", ""},
       // one call over a rectangle only (the fused pass takes these, too: outside the rectangle the picture holds plain colours)
       {sd + "plasma.ember", "shade(plasma);", "shade(20, 30, 100, 80, plasma);", "", ""}, {sd + "plasma.ember", "shade(plasma);", "shade(0, 0, 100, 60, plasma);", "", ""},
       // sprites with distances that cross the edge of the rectangle (the away planes are used; they never mark a pixel outside the one call)
@@ -931,7 +931,94 @@ void hostile_tests(gl::Gles2& table, const std::string& repo) {
 }
 
 
+// ------------------------------------------------------------------------------------------------------------------------------
+// vox_see (RAYS.md steps 1 and 2): the engine's walk in a pass of its own, then the colours. The same view as vox_tests, each pixel asking
+// `vox_see(x, y, 64.0)` in place of `walk(vox, vox_pos(), vox_ray(x, y), 64.0)`: the chip's picture has to be the walk's picture, the processor's too.
+void see_tests(ShaderGl& sg, const std::string& repo) {
+  std::string err;
+  std::string src;
+  if (!read_file(repo + "/console/tests/shaders_vox/view.ember", src)) { ok(false, "vox_see: read view.ember"); return; }
+  const std::string walk_line = "let h: Hit = walk(vox, vox_pos(), d, 64.0);";
+  bool found = false;
+  const std::string see_src = repl(src, walk_line, "let h: Hit = vox_see(x, y, 64.0);", &found);
+  ok(found, "vox_see: the line to change is in view.ember");
+  struct Pose { const char* name; const char* cam; };
+  const Pose poses[] = {{"as the view", "vox_cam(16 * 256, 7 * 256, 3 * 256);"}, {"outside the world", "vox_cam(0 - 5 * 256, 7 * 256, 3 * 256);"},
+                        {"inside the ground", "vox_cam(16 * 256, 1 * 256, 3 * 256);"}, {"high above", "vox_cam(16 * 256, 20 * 256, 3 * 256);"},
+                        {"beside a pillar", "vox_cam(12 * 256, 6 * 256, 12 * 256);"}};
+  auto with_cam = [&](const std::string& base, const char* cam) { return repl(base, "vox_cam(16 * 256, 7 * 256, 3 * 256);", cam); };
+  for (int aim = 0; aim <= 1; ++aim) {
+    ec_vox_aim(aim);
+    for (const Pose& p : poses) {
+      const std::string a = with_cam(see_src, p.cam), w = with_cam(src, p.cam);
+      const std::vector<uint8_t> G = picture(sg, 1, a, 3, err), C = picture(sg, 0, a, 3, err), Wg = picture(sg, 1, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err), Wc = picture(sg, 0, repl(w, walk_line, "let h: Hit = walk(vox, vox_pos(), vox_ray(x, y), 64.0);"), 3, err);
+      ok(G.size() == 23040 && C.size() == 23040 && Wg.size() == 23040 && Wc.size() == 23040, std::string("vox_see ") + p.name + ": the pictures were made (" + err + ")");
+      const Diff gc = compare_pics(C, G), gw = compare_pics(Wg, G), cw = compare_pics(Wc, C);
+      std::printf("VOX_SEE aim %d %s: chip vs processor %d px, chip vs the chip's walk %d, processor vs the processor's walk %d\n", aim, p.name, gc.total, gw.total, cw.total);
+      ok(gc.total * 1000 <= 23040 * 5, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the chip's picture is the processor's (<= 0.5%): " + std::to_string(gc.total));
+      ok(aim ? gw.total * 1000 <= 23040 * 5 : gw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the same picture as the chip's own walk" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+      ok(aim ? cw.total * 1000 <= 23040 * 5 : cw.total == 0, std::string("vox_see ") + p.name + (aim ? " (aim on)" : "") + ": the processor's picture is its walk's" + (aim ? " (<= 0.5%)" : ", to the pixel"));
+    }
+  }
+  ec_vox_aim(0);
+  // two calls in a frame draw the pass twice: the picture stays
+  {
+    const std::string two = repl(see_src, "shade(land);", "shade(land); shade(land);");
+    const std::vector<uint8_t> T = picture(sg, 1, two, 3, err), O = picture(sg, 1, see_src, 3, err);
+    ok(T.size() == 23040 && O.size() == 23040 && compare_pics(O, T).total == 0, "vox_see: two calls in a frame give the picture of one");
+  }
+  // the fallback: where the context cannot draw into RG32UI, the shader walks itself (ec_shader_see(0) before the cart loads): the same picture
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(0);
+    const std::vector<uint8_t> B = picture(sg, 1, see_src, 3, err);
+    ec_shader_see(1);
+    ok(A.size() == 23040 && B.size() == 23040 && compare_pics(A, B).total == 0, "vox_see: without the walk pass (the one program) the picture is the same");
+    ok(sg.see_ok(), "vox_see: this context can draw the walk pass");
+  }
+  // controls: the comparison can fail. A camera one block aside, and the pass drawn from a world one block moved, are different pictures
+  {
+    const std::vector<uint8_t> A = picture(sg, 1, see_src, 3, err), M = picture(sg, 1, with_cam(see_src, "vox_cam(17 * 256, 7 * 256, 3 * 256);"), 3, err);
+    ok(compare_pics(A, M).total > 23040 / 20, "vox_see control: a camera one block aside is seen by the comparison");
+    const std::vector<uint8_t> P = picture(sg, 1, repl(see_src, "vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);", "vox_box(15 | (4 << 8) | (14 << 16), 17 | (9 << 8) | (16 << 16), 2, 0 - 1);"), 3, err);
+    ok(compare_pics(A, P).total > 100, "vox_see control: a pillar one block aside is seen by the comparison");
+  }
+}
+
+
+// --glsl-dump: the text of every bundled cart's shaders (the catalog) and of the example and test shaders, as "GLSL name k fnv64 length", for comparing two builds
+// (a change to the writer must not change the text of a shader that does not use the new thing; plan_GPU_SHADERS 10, the three rules).
+int glsl_dump(const std::string& repo) {
+  auto fnv = [](const char* p, int n) { uint64_t h = 1469598103934665603ull; for (int i = 0; i < n; ++i) { h ^= (uint8_t)p[i]; h *= 1099511628211ull; } return h; };
+  auto one = [&](const std::string& name, const std::string& src) {
+    char* buf = ec_src_buffer(int(src.size()));
+    std::memcpy(buf, src.data(), src.size());
+    if (ec_load(int(src.size()), 1) < 0) { std::printf("GLSL %s LOAD-FAILED\n", name.c_str()); return; }
+    for (int k = 0; k < ec_shader_count(); ++k)
+    {
+      std::printf("GLSL %s %d %016llx %d\n", name.c_str(), k, (unsigned long long)fnv(ec_shader_glsl(k), ec_shader_glsl_len(k)), ec_shader_glsl_len(k));
+      if (const char* dd = std::getenv("GLSL_DUMP_DIR")) {   // the texts themselves, for a diff
+        std::string fn = std::string(dd) + "/" + name + "." + std::to_string(k) + ".frag";
+        for (char& ch : fn) if (ch == '/' && &ch > &fn[std::string(dd).size()]) ch = '_';
+        if (std::FILE* f = std::fopen(fn.c_str(), "wb")) { std::fwrite(ec_shader_glsl(k), 1, size_t(ec_shader_glsl_len(k)), f); std::fclose(f); }
+      }
+    }
+  };
+  ec_set_backend(0);
+  for (int i = 0; i < ec_catalog_count(); ++i)
+    one(std::string(ec_catalog_name_ptr(i), size_t(ec_catalog_name_len(i))), std::string(ec_catalog_src_ptr(i), size_t(ec_catalog_src_len(i))));
+  for (const char* d : {"/console/tests/shaders/", "/console/examples/shaders/", "/console/tests/shaders_vox/"}) {
+    std::vector<std::string> names;
+    if (DIR* dd = opendir((repo + d).c_str())) { while (dirent* e = readdir(dd)) { std::string n = e->d_name; if (n.size() > 6 && n.substr(n.size() - 6) == ".ember") names.push_back(n); } closedir(dd); }
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) { std::string src; if (read_file(repo + d + n, src)) one(std::string(d + 1) + n, src); }
+  }
+  return 0;
+}
+
+
 int main(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--glsl-dump") { std::string repo = "."; for (int j = 1; j + 1 < argc; ++j) if (std::string(argv[j]) == "--repo") repo = argv[j + 1]; return glsl_dump(repo); }
   setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
@@ -1097,6 +1184,7 @@ int main(int argc, char** argv) {
   program_cache_tests(table, repo);
   hostile_tests(table, repo);
   vox_tests(sg, repo, outdir);
+  see_tests(sg, repo);
   fuse_tests(table, egl, sg, repo);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
