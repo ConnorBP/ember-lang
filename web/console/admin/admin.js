@@ -3,17 +3,8 @@
 (function () {
   'use strict';
 
+  // The admin panel always talks to the server that served it: a link cannot point it at another host.
   function resolveApiBase() {
-    try {
-      var u = new URL(window.location.href);
-      var m = u.searchParams.get('market');
-      if (m) {
-        var parsed = new URL(m, window.location.origin);
-        if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'))) {
-          return parsed.href.replace(/\/+$/, '');
-        }
-      }
-    } catch (e) { /* ignore */ }
     return '/api/v1';
   }
 
@@ -824,15 +815,15 @@
     var lbCard = h('div', 'adm-card');
     lbCard.style.marginBottom = '16px';
     lbCard.appendChild(h('h3', '', 'Leaderboard Moderation'));
-    lbCard.appendChild(h('p', 'adm-muted', 'Remove an abusive or cheated leaderboard entry by cart slug and entry ID.'));
+    lbCard.appendChild(h('p', 'adm-muted', 'Remove an abusive or cheated leaderboard entry by cart slug and player tag (all boards).'));
     var lbForm = h('div', 'adm-lb-form');
     var inSlug = h('input', 'adm-input mono');
     inSlug.placeholder = 'cart slug (e.g. ember_spark)';
     var inEntry = h('input', 'adm-input mono');
-    inEntry.placeholder = 'entry_id';
+    inEntry.placeholder = 'player tag (e.g. ABC)';
     var lbBtn = btn('Remove Entry', 'adm-btn-danger', async function () {
       var s = inSlug.value.trim(), eid = inEntry.value.trim();
-      if (!s || !eid) { showToast('Enter both cart slug and entry ID.', 'err'); return; }
+      if (!s || !eid) { showToast('Enter both cart slug and player tag.', 'err'); return; }
       var yes = await askConfirm('Remove Leaderboard Entry?', 'Delete entry ' + eid + ' from ' + s + '?', 'Remove', true);
       if (!yes) return;
       var r = await apiRequest('DELETE', '/admin/leaderboards/' + encodeURIComponent(s) + '/' + encodeURIComponent(eid));
