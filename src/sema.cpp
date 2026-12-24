@@ -1007,6 +1007,118 @@ struct Checker {
         return true;
     }
 
+    // GA-LANG-07 stage 2: checks the items of one switch case / match arm (`v`, `a | b`, `lo..=hi`).
+    // `cover` collects the closed intervals the unguarded arms handled so far (for "can never match"
+    // and for integer exhaustiveness), `covered` the single values (enum / bool exhaustiveness).
+    using PatIv = std::pair<int64_t, int64_t>;
+    static bool pat_covered(const std::vector<PatIv>& cover, int64_t lo, int64_t hi) {
+        std::vector<PatIv> v(cover);
+        std::sort(v.begin(), v.end());
+        int64_t at = lo;   // everything below `at` within [lo, hi] is known covered
+        for (auto& iv : v) {
+            if (iv.second < at) continue;
+            if (iv.first > at) return false;
+            if (iv.second >= hi) return true;
+            at = iv.second + 1;
+        }
+        return false;
+    }
+    void check_pat_items(ExprPtr& first, ExprPtr& first_hi, std::vector<PatAlt>& alts, const Type* subj_ty,
+                         bool guarded, bool is_match, std::vector<PatIv>& cover, std::vector<int64_t>& covered,
+                         bool& new_form) {
+        const bool is_range_subject = is_num_int(subj_ty) && subj_ty->enum_name.empty() && !subj_ty->is_bool();
+        const bool multi = !alts.empty() || first_hi;
+        if (multi) new_form = true;
+        const char* what = is_match ? "match pattern" : "case value";
+        auto lit_of = [&](Expr& e, int64_t& out) {
+            if (auto* il = dynamic_cast<IntLit*>(&e)) { out = il->v; return true; }
+            if (auto* bl = dynamic_cast<BoolLit*>(&e)) { out = bl->v ? 1 : 0; return true; }
+            return false;
+        };
+        auto one = [&](ExprPtr& lo, ExprPtr& hi) {
+            int64_t a = 0, b = 0;
+            if (!lit_of(*lo, a)) {
+                sema_err(std::string(what) + " must be a literal constant", lo->loc.line, lo->loc.col);
+                return;
+            }
+            const Type* pt = check_expr(*lo, subj_ty);
+            if (!pt->same(*subj_ty) && !(is_num_int(pt) && is_num_int(subj_ty)))
+                sema_err(std::string(what) + " type mismatch (" + (is_match ? "match" : "switch") + " on " + subj_ty->to_string() +
+                         ", " + (is_match ? "pattern" : "case") + " is " + pt->to_string() + ")", lo->loc.line, lo->loc.col);
+            b = a;
+            if (hi) {
+                if (!is_range_subject) {
+                    sema_err("a range pattern needs an integer subject (this one is " + subj_ty->to_string() +
+                             "); for an enum or bool list the values with |, like `A | B =>`", hi->loc.line, hi->loc.col);
+                    return;
+                }
+                if (!lit_of(*hi, b)) {
+                    sema_err("the end of a range pattern must be a literal constant", hi->loc.line, hi->loc.col);
+                    return;
+                }
+                const Type* ht = check_expr(*hi, subj_ty);
+                if (!ht->same(*subj_ty) && !(is_num_int(ht) && is_num_int(subj_ty)))
+                    sema_err(std::string(what) + " type mismatch (" + (is_match ? "match" : "switch") + " on " + subj_ty->to_string() +
+                             ", range end is " + ht->to_string() + ")", hi->loc.line, hi->loc.col);
+                if (a > b) {
+                    sema_err("this range is empty (" + std::to_string(a) + "..=" + std::to_string(b) +
+                             " matches nothing): write the smaller number first, like `" +
+                             std::to_string(b) + "..=" + std::to_string(a) + "`", lo->loc.line, lo->loc.col);
+                    return;
+                }
+            }
+            if (!guarded && pat_covered(cover, a, b)) {
+                const std::string desc = hi ? std::to_string(a) + "..=" + std::to_string(b) : std::to_string(a);
+                const std::string msg = std::string("this ") + (is_match ? "pattern" : "case") + " can never match: " + desc +
+                    " is already handled by an earlier " + (is_match ? "arm" : "case") + " (remove it or reorder the " +
+                    (is_match ? "arms" : "cases") + ")";
+                if (multi) sema_err(msg, lo->loc.line, lo->loc.col); else warn(msg, lo->loc.line, lo->loc.col);
+            }
+            if (!guarded) {
+                cover.push_back({a, b});
+                if (!hi) covered.push_back(a);
+            }
+        };
+        one(first, first_hi);
+        for (auto& a : alts) one(a.lo, a.hi);
+    }
+    // The part of an integer type no unguarded arm covers, in words ("" = fully covered / not analysed).
+    std::string uncovered_ints(const Type* subj_ty, const std::vector<PatIv>& cover, bool& fully) const {
+        fully = false;
+        if (!is_num_int(subj_ty) || !subj_ty->enum_name.empty() || subj_ty->is_bool()) return "";
+        int64_t tlo = 0, thi = 0;
+        switch (subj_ty->prim) {
+        case Prim::I8: tlo = -128; thi = 127; break;
+        case Prim::I16: tlo = -32768; thi = 32767; break;
+        case Prim::I32: tlo = INT32_MIN; thi = INT32_MAX; break;
+        case Prim::I64: tlo = INT64_MIN; thi = INT64_MAX; break;
+        case Prim::U8: tlo = 0; thi = 255; break;
+        case Prim::U16: tlo = 0; thi = 65535; break;
+        case Prim::U32: tlo = 0; thi = int64_t(UINT32_MAX); break;
+        default: return "other values";   // u64: not analysed
+        }
+        std::vector<PatIv> v(cover);
+        std::sort(v.begin(), v.end());
+        std::string out; int n = 0;
+        auto gap = [&](int64_t a, int64_t b) {
+            if (++n > 3) return;
+            if (!out.empty()) out += ", ";
+            out += (a == b) ? std::to_string(a) : (a == tlo ? "up to " + std::to_string(b)
+                   : b == thi ? std::to_string(a) + " and above" : std::to_string(a) + ".." + std::to_string(b));
+        };
+        int64_t at = tlo; bool done = false;
+        for (auto& iv : v) {
+            if (done) break;
+            if (iv.second < at) continue;
+            if (iv.first > at) gap(at, iv.first - 1);
+            if (iv.second >= thi) { done = true; break; }
+            at = iv.second + 1;
+        }
+        if (!done) gap(at, thi);
+        if (out.empty()) fully = true;
+        return out;
+    }
+
     // GA-LANG-07 stage 1: a switch/match on a typed enum or bool with no
     // default / '_' arm that leaves variants uncovered gets a WARNING (never an
     // error). `covered` holds the literal values of the unguarded arms.
@@ -6664,6 +6776,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sw->loc.line, sw->loc.col);
         bool seen_default = false;
         std::vector<int64_t> sw_covered;
+        std::vector<PatIv> sw_cover; bool sw_new_form = false;
         std::vector<bool> sw_arm_returns, sw_arm_empty;
         ++switch_depth;
         for (auto& c : sw->cases) {
@@ -6673,14 +6786,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             } else {
                 // case values must be compile-time constants (codegen compares
                 // against them directly, no general constant-folding pass).
-                if (!dynamic_cast<IntLit*>(c.value.get()) && !dynamic_cast<BoolLit*>(c.value.get()))
-                    sema_err("case value must be a literal constant", c.value->loc.line, c.value->loc.col);
-                if (auto* il = dynamic_cast<IntLit*>(c.value.get())) sw_covered.push_back(il->v);
-                else if (auto* bl = dynamic_cast<BoolLit*>(c.value.get())) sw_covered.push_back(bl->v ? 1 : 0);
-                const Type* vt = check_expr(*c.value, subj_ty);
-                if (!vt->same(*subj_ty) && !(is_num_int(vt) && is_num_int(subj_ty)))
-                    sema_err("case value type mismatch (switch on " + subj_ty->to_string() + ", case is " + vt->to_string() + ")",
-                        c.value->loc.line, c.value->loc.col);
+                check_pat_items(c.value, c.value_hi, c.alts, subj_ty, false, false, sw_cover, sw_covered, sw_new_form);
             }
             push_scope();
             bool r = false;
@@ -6697,12 +6803,20 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             }
         }
         --switch_depth;
-        if (!seen_default) warn_nonexhaustive(subj_ty, sw_covered, false, sw->loc.line, sw->loc.col);
+        bool sw_full = false;
+        if (!seen_default) {
+            warn_nonexhaustive(subj_ty, sw_covered, false, sw->loc.line, sw->loc.col);
+            if (sw_new_form) {
+                const std::string gaps = uncovered_ints(subj_ty, sw_cover, sw_full);
+                if (!gaps.empty())
+                    warn("switch on " + subj_ty->to_string() + " does not handle " + gaps + "; add a default", sw->loc.line, sw->loc.col);
+            }
+        }
         // A switch with a `default` whose every arm returns ends the function. An
         // empty arm falls into the next one, so it only needs the next to return;
         // an empty LAST arm falls out of the switch.
         returns = false;
-        if (seen_default && !sw_arm_returns.empty()) {
+        if ((seen_default || sw_full) && !sw_arm_returns.empty()) {
             bool all = true;
             for (size_t i = 0; i < sw_arm_returns.size(); ++i) {
                 if (sw_arm_empty[i]) { if (i + 1 == sw_arm_returns.size()) all = false; continue; }
@@ -6732,6 +6846,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         bool seen_wildcard = false;
         std::vector<int64_t> ms_covered;
+        std::vector<PatIv> ms_cover; bool ms_new_form = false;
         bool unguarded_wild = false;
         bool all_arms_return = !ms->arms.empty();
         for (auto& arm : ms->arms) {
@@ -6769,17 +6884,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                         ms->loc.line, ms->loc.col);
                 }
             } else {
-                if (!dynamic_cast<IntLit*>(arm.pattern.get()) && !dynamic_cast<BoolLit*>(arm.pattern.get()))
-                    sema_err("match pattern must be a literal constant",
-                        arm.pattern->loc.line, arm.pattern->loc.col);
-                if (!arm.guard) {
-                    if (auto* il = dynamic_cast<IntLit*>(arm.pattern.get())) ms_covered.push_back(il->v);
-                    else if (auto* bl = dynamic_cast<BoolLit*>(arm.pattern.get())) ms_covered.push_back(bl->v ? 1 : 0);
-                }
-                const Type* pt = check_expr(*arm.pattern, subj_ty);
-                if (!pt->same(*subj_ty) && !(is_num_int(pt) && is_num_int(subj_ty)))
-                    sema_err("match pattern type mismatch (match on " + subj_ty->to_string() + ", pattern is " + pt->to_string() + ")",
-                        arm.pattern->loc.line, arm.pattern->loc.col);
+                check_pat_items(arm.pattern, arm.pattern_hi, arm.alts, subj_ty, arm.guard != nullptr, true,
+                                ms_cover, ms_covered, ms_new_form);
             }
             push_scope();
             // Tier 1 struct destructure: bind captured fields as locals.
@@ -6807,15 +6913,22 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             if (!r || block_breaks_out(arm.body)) all_arms_return = false;
             if (arm.is_wildcard && !arm.guard) unguarded_wild = true;
         }
-        if (!unguarded_wild && !has_struct_pat)
+        bool ms_full = false;
+        if (!unguarded_wild && !has_struct_pat) {
             warn_nonexhaustive(subj_ty, ms_covered, true, ms->loc.line, ms->loc.col);
+            if (ms_new_form) {
+                const std::string gaps = uncovered_ints(subj_ty, ms_cover, ms_full);
+                if (!gaps.empty())
+                    warn("match on " + subj_ty->to_string() + " does not handle " + gaps + "; add a '_' arm", ms->loc.line, ms->loc.col);
+            }
+        }
         // A match whose arms all return ends the function when it has an unguarded `_`
         // or is exhaustive: both values of a bool, or every variant of a typed enum
         // that has a variant 0 (a zeroed global of an enum that starts at 1 has no
         // variant, and its value would run off the end). A guarded arm covers nothing.
         returns = false;
         if (all_arms_return) {
-            bool exhaustive = unguarded_wild;
+            bool exhaustive = unguarded_wild || ms_full;
             if (!exhaustive && !has_struct_pat) {
                 auto has = [&](int64_t v) { for (int64_t c : ms_covered) if (c == v) return true; return false; };
                 if (subj_ty->is_bool()) exhaustive = has(0) && has(1);
@@ -8709,7 +8822,7 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
     if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
         lower_constexpr_calls_expr(sw->subject);
         for (auto& c : sw->cases) {
-            if (!c.is_default) lower_constexpr_calls_expr(c.value);
+            if (!c.is_default) { lower_constexpr_calls_expr(c.value); lower_constexpr_calls_expr(c.value_hi); for (auto& a : c.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
             lower_constexpr_calls_block(c.body);
         }
         return;
@@ -8717,7 +8830,7 @@ void Checker::lower_constexpr_calls_stmt(Stmt& s) {
     if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
         lower_constexpr_calls_expr(ms->subject);
         for (auto& arm : ms->arms) {
-            if (!arm.is_wildcard) lower_constexpr_calls_expr(arm.pattern);
+            if (!arm.is_wildcard) { lower_constexpr_calls_expr(arm.pattern); lower_constexpr_calls_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_constexpr_calls_expr(a.lo); lower_constexpr_calls_expr(a.hi); } }
             lower_constexpr_calls_block(arm.body);
         }
         return;
@@ -8790,7 +8903,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     if (auto* sw = dynamic_cast<SwitchStmt*>(&s)) {
         lower_enum_access_expr(sw->subject);
         for (auto& c : sw->cases) {
-            if (!c.is_default) lower_enum_access_expr(c.value);
+            if (!c.is_default) { lower_enum_access_expr(c.value); lower_enum_access_expr(c.value_hi); for (auto& a : c.alts) { lower_enum_access_expr(a.lo); lower_enum_access_expr(a.hi); } }
             lower_enum_access_block(c.body);
         }
         return;
@@ -8798,7 +8911,7 @@ void Checker::lower_enum_access_stmt(Stmt& s) {
     if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
         lower_enum_access_expr(ms->subject);
         for (auto& arm : ms->arms) {
-            if (!arm.is_wildcard) lower_enum_access_expr(arm.pattern);
+            if (!arm.is_wildcard) { lower_enum_access_expr(arm.pattern); lower_enum_access_expr(arm.pattern_hi); for (auto& a : arm.alts) { lower_enum_access_expr(a.lo); lower_enum_access_expr(a.hi); } }
             if (arm.guard) lower_enum_access_expr(arm.guard);
             for (auto& spf : arm.struct_pat.fields)
                 if (spf.literal) lower_enum_access_expr(spf.literal);

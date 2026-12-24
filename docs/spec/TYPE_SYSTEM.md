@@ -1050,6 +1050,24 @@ no-fallthrough arms (unlike `switch`). The type rules:
   §8. (A future refinement could track exhaustiveness and let an all-returning
   + wildcard match satisfy §8; v1 does not.)
 
+**Or-patterns and range patterns (GA-LANG-07 stage 2).** An arm (or a `switch`
+case) may list several items separated by `|`; an item is a literal, a typed-enum
+variant, or an inclusive range `lo..=hi` of literals (integer subjects only; a
+negative end is written `-5..=-1`). The items are tested in source order and any hit takes
+the arm (then its guard, if any). Each item is checked like a single pattern (literal
+constant, type matches the subject); `lo` greater than `hi` is an error ("this range
+is empty"); `lo..hi` is a parse error that says to write `..=`. An item that earlier
+unguarded arms already handle completely can never match: an error when the arm uses
+`|` or `..=`, a warning for a plain repeated literal (older programs compile
+unchanged). When no unguarded `_`/`default` arm exists and the arms use `|` or `..=`
+on an integer subject, the union of the unguarded items is compared with the range of
+the subject's type: a gap is a warning naming it (`match on i64 does not handle 10 and
+above; add a '_' arm`), and a full cover (a `u8` with `0..=127` and `128..=255`) makes
+the match exhaustive for the all-returning rule of §8 (a `switch` too). Lowering:
+single value = one Cmp; a range = `Cmp Ge lo` then `Cmp Le hi` (unsigned compares on an
+unsigned subject), identical on the ThinIR interpreter, x64, arm64, WebAssembly (all from
+ThinIR) and the x64 tree-walker. Arms with a single value keep their exact old code.
+
 ### 13.2 `for-each` iterable + element type rules
 
 `for (x in slice) { body }` — iterates a slice, binding each element to `x`.

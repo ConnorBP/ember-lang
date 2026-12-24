@@ -36,13 +36,13 @@ struct AstVisitor {
         if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { block(bs->block); return; }
         if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
             opt(sw->subject);
-            for (auto& c : sw->cases) { opt(c.value); block(c.body); }
+            for (auto& c : sw->cases) { opt(c.value); opt(c.value_hi); for (auto& a : c.alts) { opt(a.lo); opt(a.hi); } block(c.body); }
             return;
         }
         if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
             opt(ms->subject);
             for (auto& arm : ms->arms) {
-                opt(arm.pattern); opt(arm.guard);
+                opt(arm.pattern); opt(arm.pattern_hi); for (auto& a : arm.alts) { opt(a.lo); opt(a.hi); } opt(arm.guard);
                 for (auto& f : arm.struct_pat.fields) opt(f.literal);
                 block(arm.body);
             }

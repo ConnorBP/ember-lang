@@ -1,0 +1,11 @@
+// expect: TRAP
+// expect-trap: division by zero
+// The arm chosen by a range pattern really runs: its division traps.
+fn f(n: i64) -> i64 {
+    let z: i64 = 0;
+    match (n) {
+        0..=9 => { return 100 / z; },
+        _ => { return 1; }
+    }
+}
+fn main() -> i64 { return f(7); }

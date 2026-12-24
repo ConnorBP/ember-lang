@@ -93,6 +93,9 @@ match (type) {
     Damage::Physical => { return base; },
     _                => { return base; },   // _ = wildcard/default
 }
+// several values and inclusive ranges in one arm (ints; enums/bools list values with |)
+match (n) { 0 | 1 => { ... }, 2..=9 => { ... }, -5..=-1 => { ... }, _ => { ... } }
+switch (n) { case 1 | 2: ...; break;  case 10..=20: ...; break; }
 ```
 
 ### Enums (untyped + typed)

@@ -98,6 +98,8 @@ switch (kind) {
 
 Case labels must be literal constants, an integer literal, a character-width literal, whatever literal form the switch expression's type accepts. You cannot use a `const`-declared name as a case label even though its value is known at compile time.
 
+One case can list several values with `|` and inclusive ranges with `..=`: `case 1 | 2:` and `case 10..=20 | 30:`. Both ends of a range are included (`0..=9` is ten values), and a negative end is written `-5..=-1`. A case that repeats a value an earlier case already handles can never run; sema reports it ("this case can never match: 5 is already handled by an earlier case") when the case uses `|` or `..=`, and prints a warning for a plain repeated value.
+
 ### Fallthrough is real and is not checked
 
 Ember's `switch` behaves exactly like C's: case bodies are emitted back to back with no jump between them, so execution falls through from one case into the next unless you end the case in `break`, `return`, or `continue`. This is *not* checked at compile time, an empty case that is meant to share a body with the next label (as `case 2:` does above, falling into `case 3:`) works for exactly the same reason a non-empty case without `break` also compiles and falls through, silently, into the next case's statements at runtime.
@@ -180,6 +182,21 @@ fn size_word(n: i64) -> i64 {
     return 0;
 }
 ```
+
+One arm can take several values and ranges. Write the values with `|` and a range as `lo..=hi`; both ends are included, so `0..=9` is ten values. A negative end is `-5..=-1`. Ranges need an integer subject; for an enum or a `bool` list the variants with `|`.
+
+```ember
+fn grade(score: i64) -> i64 {
+    match (score) {
+        90..=100 => { return 4; },
+        80..=89 | 75 => { return 3; },
+        0..=79 => { return 1; },
+        _ => { return 0; }            // below 0 or above 100
+    }
+}
+```
+
+Sema checks the arms in order. A value or range that earlier arms already handle completely can never match, and is an error ("this pattern can never match: 3 is already handled by an earlier arm"); an empty range such as `9..=0` is an error too (write the smaller number first). Arms that use `|` or `..=` and leave some integers unhandled, with no `_` arm, give a warning that names the missing numbers. When the arms together handle every value of the subject's type (for example `0..=127` and `128..=255` on a `u8`), the match counts as exhaustive: if every arm returns, no trailing `return` is needed. Writing a range as `0..9` is a mistake the compiler explains: ranges in patterns always include the end, so write `0..=9`.
 
 > **Also shipped (not documented in this guide):** `try { ... } catch (name) { ... }` / `throw expr;` in-language exceptions (see `docs/ROADMAP.md` Tier 4). This guide predates them.
 

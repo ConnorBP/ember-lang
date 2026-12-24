@@ -1423,6 +1423,38 @@ struct P {
         return s;
     }
 
+    // GA-LANG-07 stage 2: one pattern item: `value` or an inclusive range `lo..=hi`.
+    // Each end is parsed above the `|` level, so `1 | 2` is two items, not a bit-or.
+    // A pattern end may be a negative literal (`-5`): fold `-` + integer literal into one literal.
+    ExprPtr parse_pat_end() {
+        ExprPtr e = parse_add();
+        if (auto* u = dynamic_cast<UnaryExpr*>(e.get()); u && u->op == UnaryExpr::Op::Neg)
+            if (auto* il = dynamic_cast<IntLit*>(u->operand.get()); il && il->v > 0 && !il->wide) {
+                auto folded = std::make_unique<IntLit>(*il);
+                folded->v = -il->v; folded->loc = e->loc;
+                return folded;
+            }
+        return e;
+    }
+    void parse_pat_item(ExprPtr& lo, ExprPtr& hi) {
+        lo = parse_pat_end();
+        if (!at(Tk::DotDot)) return;
+        const Token dd = peek();
+        adv();   // '..'
+        if (!(at(Tk::Assign) && peek().line == dd.line && peek().col == dd.col + 2))
+            throw ParseError("a range in a pattern is inclusive on both ends: write `lo..=hi` "
+                             "(for example `0..=9`)", dd.line, dd.col);
+        adv();   // '='
+        hi = parse_pat_end();
+    }
+    void parse_pat_items(ExprPtr& first, ExprPtr& first_hi, std::vector<PatAlt>& alts) {
+        parse_pat_item(first, first_hi);
+        while (accept(Tk::Pipe)) {
+            PatAlt a;
+            parse_pat_item(a.lo, a.hi);
+            alts.push_back(std::move(a));
+        }
+    }
     StmtPtr parse_stmt() {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
         const Token& t = peek();
@@ -1531,7 +1563,7 @@ struct P {
                     c.is_default = true;
                 } else {
                     expect(Tk::Kw_case, "'case' or 'default'");
-                    c.value = parse_expr();
+                    parse_pat_items(c.value, c.value_hi, c.alts);
                 }
                 expect(Tk::Colon, "':'");
                 while (!at(Tk::Kw_case) && !at(Tk::Kw_default) && !at(Tk::RBrace) && !at(Tk::Eof)) {
@@ -1580,7 +1612,7 @@ struct P {
                     }
                     expect(Tk::RBrace, "'}' after struct pattern fields");
                 } else {
-                    arm.pattern = parse_expr();
+                    parse_pat_items(arm.pattern, arm.pattern_hi, arm.alts);
                 }
                 // Tier 1 match guards: optional `if guard_expr` before =>
                 if (at(Tk::Kw_if)) {

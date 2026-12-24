@@ -505,7 +505,11 @@ struct BlockStmt: Stmt { Block block; };
 // one `case EXPR: stmts...` or `default: stmts...` clause. `value` is null
 // iff is_default. Sema requires each nonempty body to end in `break` or
 // `return`, so implicit fallthrough never reaches codegen.
-struct SwitchCase { ExprPtr value; bool is_default = false; Block body; };
+// GA-LANG-07 stage 2: a case/arm may list several values (`case 1 | 2:`) and inclusive
+// ranges (`case 0..=9:`). `value` / `value_hi` is the first item (`value_hi` set = range
+// value..=value_hi); `alts` holds the further items in source order.
+struct PatAlt { ExprPtr lo; ExprPtr hi; };   // hi null = a single value
+struct SwitchCase { ExprPtr value; bool is_default = false; Block body; ExprPtr value_hi; std::vector<PatAlt> alts; };
 struct SwitchStmt: Stmt { ExprPtr subject; std::vector<SwitchCase> cases; };
 
 // Tier 1: match — pattern matching. Like switch but without break (each arm
@@ -519,6 +523,8 @@ struct StructPatternField { std::string name; ExprPtr literal; };  // literal = 
 struct StructPattern { std::string struct_name; std::vector<StructPatternField> fields; };
 struct MatchArm {
     ExprPtr pattern;          // IntLit/BoolLit for literal patterns (existing)
+    ExprPtr pattern_hi;       // GA-LANG-07: set = the first item is the range pattern..=pattern_hi
+    std::vector<PatAlt> alts; // GA-LANG-07: further `| item` alternatives, in source order
     bool is_wildcard = false;
     StructPattern struct_pat;  // used when pattern is a struct destructure (struct_name non-empty)
     bool has_struct_pat = false;

@@ -1,0 +1,8 @@
+// expect-error: this case can never match: 5 is already handled by an earlier case
+fn f(n: i64) -> i64 {
+    switch (n) {
+        case 0..=9: return 1;
+        case 5 | 20: return 2;
+        default: return 3;
+    }
+}
