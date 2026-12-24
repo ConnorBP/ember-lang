@@ -37,7 +37,7 @@ for f in "$REPO"/console/tests/shaders/*.ember; do
     if ! cmp -s "$T/$c.gpu.ppm" "$T/$c.cpu.ppm"; then
         case "$c" in
             vox*)   # the block world: the chip fuses multiply-adds and the CPU twin does not, so a few pixels differ by a little (a few of 255 at worst): at most 4 of 255, in at most 1% of the pixels
-                d="$(cmp -l "$T/$c.gpu.ppm" "$T/$c.cpu.ppm" | awk 'function o(s,  i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 8 + substr(s, i, 1); return v }
+                d="$({ cmp -l "$T/$c.gpu.ppm" "$T/$c.cpu.ppm" || true; } | awk 'function o(s,  i, v) { v = 0; for (i = 1; i <= length(s); i++) v = v * 8 + substr(s, i, 1); return v }
                     { d = o($2) - o($3); if (d < 0) d = -d; if (d > m) m = d; px[int(($1 - 1) / 3)] = 1 } END { n = 0; for (k in px) n++; print m + 0, n }')"
                 set -- $d
                 total="$(( $(head -c 20 "$T/$c.cpu.ppm" | sed -n '2s/^\([0-9]*\) \([0-9]*\).*/\1 * \2/p') ))"
