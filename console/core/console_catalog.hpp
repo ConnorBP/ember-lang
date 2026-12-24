@@ -14,10 +14,10 @@ constexpr size_t kMaxBmpBytes = 262144;   // 256 KiB cap for icon BMPs
 
 // Pinned official Ember Pocket Ed25519 release public key (32 bytes, private key held offline).
 inline constexpr uint8_t kOfficialReleasePubKey[32] = {
-    0xa6, 0xa6, 0x70, 0x77, 0x47, 0x6a, 0x05, 0x83,
-    0x32, 0xad, 0x81, 0xd2, 0xe7, 0xd6, 0xe4, 0x0c,
-    0xa5, 0xb1, 0xb6, 0xa2, 0x25, 0xdf, 0x6d, 0x4f,
-    0xb3, 0x30, 0xc9, 0xb0, 0x52, 0xd6, 0x2a, 0xcf,
+    0x2e, 0xd6, 0xaa, 0x1a, 0x25, 0xf9, 0xc5, 0x6e,
+    0xac, 0x83, 0xff, 0x62, 0xda, 0x85, 0xbc, 0x54,
+    0x2d, 0x29, 0x19, 0x21, 0x92, 0x9f, 0x66, 0x9b,
+    0x07, 0x68, 0x52, 0x5b, 0xed, 0xd3, 0x1a, 0x56,
 };
 
 struct DecodedIcon {
@@ -39,6 +39,8 @@ struct CatalogEntry {
     std::string host_src_path;   // canonical path to .ember file (host mode only)
     std::string host_dir_path;   // canonical scoped directory for this cart (host mode only)
     bool is_dir_cart = false;    // true if <scripts>/<name>/main.ember, false if flat <scripts>/<name>.ember
+    bool market_record = false;      // host mode: <scripts>/.market_meta.json has a record for this cart (it was installed by the Market)
+    bool market_official = false;    // ... and that record says official
     mutable bool src_loaded = false;
     mutable std::string src_cache;
     bool has_icon = false;

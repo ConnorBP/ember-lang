@@ -3386,8 +3386,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
 
         add_executable(console_bootloader_test
             console/tests/console_bootloader_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
-        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
-        add_test(NAME console_bootloader COMMAND console_bootloader_test)
+        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts ${CMAKE_DL_LIBS})
+        add_test(NAME console_bootloader COMMAND console_bootloader_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).

@@ -227,6 +227,15 @@ bool verify_official_signature(const MarketState& s, const MarketEntry& e, const
         sig, reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), pub);
 }
 
+// The cart already on disk under this entry's slug in host mode (not a built-in), or null. A file the Market did not put there
+// (no record) is the user's own: no entry may replace it. An official install is replaced only by an official, newer entry.
+const CatalogEntry* installed_host_cart(const MarketEntry& e) {
+    if (e.kind != 0) return nullptr;
+    const int cidx = catalog_find_by_name(e.slug.c_str(), e.slug.size());
+    const CatalogEntry* ce = cidx >= 0 ? catalog_at(cidx) : nullptr;
+    return (ce && ce->from_host) ? ce : nullptr;
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------ SHA-256 public helpers
@@ -497,6 +506,24 @@ int market_verify_download(int idx, const char* src, size_t len) {
             s.last_error = kMarketErrAntiRollback;
             return kMarketErrAntiRollback;
         }
+    } else if (const CatalogEntry* ce = installed_host_cart(e)) {
+        if (!ce->market_record) {   // a file of the user's own is in the way
+            s.last_error = kMarketErrBadSig;
+            return kMarketErrBadSig;
+        }
+        if (ce->market_official) {
+            if (!verify_official_signature(s, e, got_sha)) {
+                s.last_error = kMarketErrBadSig;
+                return kMarketErrBadSig;
+            }
+            if (e.version_code <= ce->version_code) {
+                s.last_error = kMarketErrAntiRollback;
+                return kMarketErrAntiRollback;
+            }
+        } else if (e.official_verified && !verify_official_signature(s, e, got_sha)) {
+            s.last_error = kMarketErrBadSig;
+            return kMarketErrBadSig;
+        }
     } else if (e.official_verified) {
         if (!verify_official_signature(s, e, got_sha)) {
             s.last_error = kMarketErrBadSig;
@@ -548,6 +575,10 @@ int market_installed_status(int idx) {
     if (catalog_is_builtin_cart(e.slug.c_str(), e.slug.size()) && !e.official_verified) {
         return 1;
     }
+    // Nor over a cart of the user's own, nor over an official install unless the entry is official.
+    if (const CatalogEntry* ce = installed_host_cart(e)) {
+        if (!ce->market_record || (ce->market_official && !e.official_verified)) return 1;
+    }
     return (e.version_code > local_vc) ? 2 : 1;
 }
 
@@ -594,6 +625,15 @@ int market_request_install(int idx) {
             return 0;
         }
         if (local_vc > 0 && e.version_code <= local_vc) {
+            s.last_error = kMarketErrAntiRollback;
+            return 0;
+        }
+    } else if (const CatalogEntry* ce = installed_host_cart(e)) {
+        if (!ce->market_record || (ce->market_official && !e.official_verified)) {
+            s.last_error = kMarketErrBadSig;
+            return 0;
+        }
+        if (ce->market_official && e.version_code <= ce->version_code) {
             s.last_error = kMarketErrAntiRollback;
             return 0;
         }
