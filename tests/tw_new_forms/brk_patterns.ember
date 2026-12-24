@@ -1,0 +1,155 @@
+// matrix-case: prec_pipe
+// matrix-case: prec_guard
+// matrix-case: subj_once_match
+// matrix-case: subj_once_switch
+// matrix-case: narrow_u8
+// matrix-case: narrow_i8
+// matrix-case: narrow_i16_u16
+// matrix-case: narrow_u32_i32
+// matrix-case: i64_ends
+// matrix-case: enum_alts
+// matrix-case: bool_alts
+// matrix-case: char_cases
+// matrix-case: switch_shared
+// matrix-case: range_arm_trap
+// matrix-case: nested_match
+// matrix-case: off_end_enum
+// matrix-case: match_in_ns
+// matrix-case: many_alts
+global hits: i64 = 0;
+enum Dir : i32 { N = 0, E = 1, S = 2, W = 7 }
+fn tick(n: i64) -> i64 { hits += 1; return n; }
+fn prec_pipe() -> i64 {
+    // `1 | 2` is two items (3 must not match); bit-or stays bit-or in the body and the subject
+    let mut r: i64 = 0;
+    for (n in 0..6) {
+        match (n | 0) { 1 | 2 => { r += 10 | 1; }, 3 => { r += 100; }, 4 | 5 => { r += 1000 | 0; }, _ => { r += 7; } }
+    }
+    return r;
+}
+fn prec_guard() -> i64 {
+    let mut r: i64 = 0;
+    for (n in -3..=12) {
+        match (n) {
+            1 | 4..=6 if (n | 1) == 5 => { r += 100; },
+            -2..=-1 | 0 if n < 0 || n == 0 => { r += 3; },
+            1 | 4..=6 => { r += 50; },
+            10..=10 | 12..=12 => { r += 1; },
+            _ => { r += 1000; }
+        }
+    }
+    return r;
+}
+fn subj_once_match() -> i64 {
+    hits = 0;
+    let mut r: i64 = 0;
+    match (tick(9)) { 0 | 1 | 2 => { r = 1; }, 3..=5 | 7..=8 => { r = 2; }, 6 | 9 | 10..=20 => { r = 3; }, _ => { r = 4; } }
+    return r * 100 + hits;
+}
+fn subj_once_switch() -> i64 {
+    hits = 0;
+    let mut r: i64 = 0;
+    switch (tick(15)) { case 0 | 1: r = 1; break; case 2..=5: case 10..=20 | 30: r = 2; break; default: r = 3; break; }
+    return r * 100 + hits;
+}
+fn cls_u8(b: u8) -> i64 { match (b) { 0 => { return 1; }, 1..=127 => { return 2; }, 128..=254 => { return 3; }, 255 => { return 4; } } }
+fn narrow_u8() -> i64 {
+    let mut s: i64 = 0; let mut b: u8 = 0;
+    for (i in 0..256) { s += cls_u8(b) * (i + 1); b += 1; }
+    return s + cls_u8(b);
+}
+fn cls_i8(b: i8) -> i64 { match (b) { -128 => { return 1; }, -127..=-1 => { return 2; }, 0 | 1 => { return 3; }, 2..=127 => { return 4; } } }
+fn narrow_i8() -> i64 {
+    let mut s: i64 = 0; let mut b: i8 = -128;
+    for (i in 0..256) { s += cls_i8(b) * (i + 1); b += 1; }
+    return s;
+}
+fn cls16(a: i16, b: u16) -> i64 {
+    let mut r: i64 = 0;
+    switch (a) { case -32768..=-1: r = 1; break; case 0: r = 2; break; case 1..=32767: r = 3; break; }
+    switch (b) { case 0..=32767: r += 10; break; case 32768 | 65535: r += 20; break; default: r += 30; break; }
+    return r;
+}
+fn narrow_i16_u16() -> i64 {
+    let a: i16 = -32768; let b: u16 = 65535; let c: i16 = 32767; let d: u16 = 40000; let e: u16 = 32768;
+    return cls16(a, b) * 10000 + cls16(c, d) * 100 + cls16(0, e);
+}
+fn cls32(a: i32, b: u32) -> i64 {
+    let mut r: i64 = 0;
+    match (a) { -2147483648..=-1 => { r = 1; }, 0..=2147483647 => { r = 2; } }
+    match (b) { 0..=2147483647 => { r += 10; }, 2147483648..=4294967294 => { r += 20; }, 4294967295 => { r += 30; } }
+    return r;
+}
+fn narrow_u32_i32() -> i64 {
+    let a: i32 = -1; let b: u32 = 4294967295; let c: i32 = 2147483647; let d: u32 = 2147483648;
+    return cls32(a, b) * 100 + cls32(c, d);
+}
+fn sign(n: i64) -> i64 {
+    match (n) { -9223372036854775807..=-1 => { return 1; }, 0 => { return 2; }, 1..=9223372036854775807 => { return 3; }, _ => { return 4; } }
+}
+fn i64_ends() -> i64 {
+    let mn: i64 = -9223372036854775807 - 1;
+    return sign(mn) * 1000 + sign(mn + 1) * 100 + sign(9223372036854775807) * 10 + sign(0);
+}
+fn dname(d: Dir) -> i64 { match (d) { Dir::N | Dir::W => { return 1; }, Dir::E => { return 2; }, Dir::S => { return 3; } } }
+fn enum_alts() -> i64 { return dname(Dir::N) * 1000 + dname(Dir::W) * 100 + dname(Dir::E) * 10 + dname(Dir::S); }
+fn bsel(a: bool) -> i64 { match (a) { true | false => { return 5; } } }
+fn bool_alts() -> i64 { let mut r: i64 = 0; switch (hits == hits) { case true: r = 1; break; case false: r = 2; break; } return bsel(false) * 10 + r; }
+fn ckind(c: u8) -> i64 {
+    switch (c) {
+        case 'a'..='z': return 1;
+        case 'A'..='Z' | '_': return 2;
+        case '0'..='9': return 3;
+        case '\n' | '\t' | ' ': return 4;
+        case '\x7f'..='\xff': return 5;
+        case '\'' | '\\': return 6;
+        default: return 0;
+    }
+}
+fn char_cases() -> i64 {
+    let mut s: i64 = 0; let mut b: u8 = 0;
+    for (i in 0..256) { s = s * 7 % 1000003 + ckind(b); b += 1; }
+    return s;
+}
+fn switch_shared() -> i64 {
+    let mut r: i64 = 0;
+    for (n in -7..=8) {
+        switch (n) {
+            case -5..=-1:
+            case 6 | 7:
+                if (n < 0) { r += 1; break; } else { r += 20; break; }
+            case 1 | 2:
+            case 3:
+                r += 300; break;
+            case 0: { r += 4000; break; }
+            default: r += 50000; break;
+        }
+    }
+    return r;
+}
+fn pick(n: i64) -> i64 {
+    let a: i64[4] = [10, 20, 30, 40];
+    match (n) { 0..=3 => { return a[n]; }, 4..=9 => { return a[n - 2]; }, _ => { return -1; } }
+}
+fn range_arm_trap() -> i64 { return pick(1) + pick(5) + pick(6); }
+fn nested_match() -> i64 {
+    let mut r: i64 = 0;
+    for (a in 0..4) { for (b in 0..4) {
+        match (a) { 0 | 1 => { match (b) { 0..=1 => { r += 1; }, _ => { r += 10; } } }, 2..=3 => { switch (b) { case 1 | 3: r += 100; break; default: r += 1000; break; } }, _ => {} }
+    } }
+    return r;
+}
+fn off(d: Dir) -> i64 { match (d) { Dir::N | Dir::E => { return 1; }, Dir::S | Dir::W => { return 2; } } }
+fn off_end_enum() -> i64 { let mut d: Dir = Dir::S; d = ~d; return off(Dir::W) + off(d); }
+namespace Z {
+    const K: i64 = 3;
+    fn f(n: i64) -> i64 { match (n) { 0..=2 => { return K; }, 3 | 4 => { return g(n); }, _ => { return 0; } } }
+    fn g(n: i64) -> i64 { switch (n) { case 3: return 30; case 4: return 40; default: return 0; } }
+}
+fn g(n: i64) -> i64 { return 999; }
+fn match_in_ns() -> i64 { return Z::f(1) + Z::f(3) + Z::f(4) + Z::f(9); }
+fn many(n: i64) -> i64 {
+    match (n) { 0 | 2 | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 44 | 46 | 48 | 50 => { return 1; },
+                1..=1 | 3..=3 | 5..=5 | 7..=7 | 9..=9 | 11..=49 => { return 2; }, _ => { return 3; } }
+}
+fn many_alts() -> i64 { let mut s: i64 = 0; for (i in -2..=53) { s = s * 3 % 1000003 + many(i); } return s; }

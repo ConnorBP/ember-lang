@@ -897,7 +897,7 @@ Open, found on the way:
 
 ## Language join review (2026-12-24, `feat/lang-front` after merging `feat/lang-patterns` and `feat/lang-back`)
 - [x] Both branches merged; the checks of case and match items are one function; small repairs to messages of the new forms with fixtures (`sema_invalid_cascade_new_forms`, `sema_invalid_fstring_name_position`, `sema_invalid_did_you_mean_assert`, `invalid_for_in_*`, `invalid_for_range_three_dots`, `invalid_match_no_parens`, `invalid_match_as_value`, `invalid_struct_field_comma`, `invalid_range_as_value`, `sema_invalid_match_out_of_range`, `sema_invalid_match_pattern_const`, `sema_invalid_struct_default_range`). Break cases agree on interpreter, x64 JIT, WebAssembly and arm64 under qemu; carts unchanged (`docs/ROADMAP.md` section M).
-- [ ] The Win64 tree-walker code of the new forms (`|` / `..=` items, `assert`, named missing return) was never executed: read the Windows CI run of `tests/lang` before merging.
+- [x] The tree-walker on the new forms: runs natively on Linux x86-64 (`math_matrix_runner --backend tw`); ctest `tw_new_forms` compares it with the interpreter (18 files). Still read the Windows CI run once (ms_abi only).
 - [x] `for (i in a..=m)` with a variable end at the type maximum now ends after `m` (hidden done flag; fixtures `valid_for_range_inclusive_max*`).
 - [ ] Name the missing values in "not all paths return a value" when a range match nearly covers the type.
 - [ ] Small: the CLI repeats "(assertion failed)" after an assert's text; `{n:>}` is accepted and does nothing; an integer to enum cast has no hint; block-level parse recovery can leave one more message.

@@ -767,6 +767,15 @@ if(NOT EMBER_WASM_INTERP)
     if(CMAKE_CROSSCOMPILING_EMULATOR)
         set_tests_properties(tw_gc_rooting PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}" TIMEOUT 1800)
     endif()
+    # The tree-walker on the newer forms (`|` / `..=` items, assert, named missing return, for ranges): one answer with the interpreter.
+    add_test(NAME tw_new_forms
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tw_new_forms.sh
+                $<TARGET_FILE:math_matrix_runner>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang ${CMAKE_CURRENT_SOURCE_DIR}/tests/tw_new_forms)
+    set_tests_properties(tw_new_forms PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        set_tests_properties(tw_new_forms PROPERTIES ENVIRONMENT "MATH_MATRIX_EMULATOR=${_emu}")
+    endif()
 endif()
 
 if(NOT EMBER_WASM_INTERP)
