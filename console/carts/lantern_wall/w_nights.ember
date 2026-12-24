@@ -130,10 +130,10 @@ fn w_night_name(n: i64) {
 
 fn w_brief_line(n: i64, l: i64) {
     if (n == 0) {
-        if (l == 0) { text("DUSTLINGS CLIMB THE WALL TO SNUFF"); }
-        else if (l == 1) { text("THE GREAT LANTERN. YOU HAVE 90"); }
-        else if (l == 2) { text("GLIMMERS: THE SPOT YOU BUILD ON"); }
-        else { text("MATTERS. SOME PADS SEE MORE PATH."); }
+        if (l == 0) { text("DUSTLINGS SNUFF THE GREAT LANTERN."); }
+        else if (l == 1) { text("BUILD ON PADS THAT SEE MORE PATH."); }
+        else if (l == 2) { text("KILLS PAY GLIMMERS: KEEP BUILDING"); }
+        else { text("AT NIGHT. A ON A LOFT UPGRADES IT."); }
     } else if (n == 1) {
         if (l == 0) { text("RATTLEPOTS RUN FAST AND HOP OVER"); }
         else if (l == 1) { text("TRAPS. NEW: SAP POOLS SLOW WALKERS,"); }

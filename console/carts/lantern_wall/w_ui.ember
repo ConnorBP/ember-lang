@@ -256,11 +256,17 @@ fn w_draw_dawn() {
         w_lost_hint(w_worst_leak());
         color(FROST);
         cursor(22, 63);
-        w_lost_tip(w_worst_leak());
+        if (g_w_gold >= w_night_price(BD_COST[B_ARCH])) {
+            text("YOU HAD ");
+            num(g_w_gold);
+            text(" GLIMMERS LEFT.");
+            cursor(22, 70);
+            text("KILLS PAY: BUILD AT NIGHT TOO.");
+        } else { w_lost_tip(w_worst_leak()); }
         color(FOG);
-        cursor(22, 77);
+        cursor(22, 81);
         text("NOTHING IS LOST.");
-        cursor(22, 86);
+        cursor(22, 90);
         text("START, REBUILD LAST BOARD");
         color(GLOW);
         cursor(26, 104);

@@ -208,8 +208,10 @@ fn w_wheel_fill(c: i64) {
     g_w_wn = n;
 }
 
+fn w_night_price(base: i64) -> i64 { return (base * RUSH_PCT + 99) / 100; }
+
 fn w_price(base: i64) -> i64 {
-    if (g_w_ph == PH_NIGHT) { return (base * RUSH_PCT + 99) / 100; }
+    if (g_w_ph == PH_NIGHT) { return w_night_price(base); }
     return base;
 }
 

@@ -255,6 +255,7 @@ fn w_draw_hud() {
     rect(0, HUD_H - 1, 160, 1);
     spr(44, 2, 2, 0);
     color(g_w_gold > 0 ? GLOW : FOG);
+    if (g_w_ph == PH_NIGHT && g_w_gold >= w_price(BD_COST[B_ARCH]) && (g_t / 8) % 2 == 0) { color(AMBER); }
     cursor(12, 3);
     num(g_w_gold);
     for (let mut i: i64 = 0; i < GLOW_MAX; i += 1) {
