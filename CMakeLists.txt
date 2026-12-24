@@ -1203,7 +1203,8 @@ if(NOT WIN32)
     add_test(NAME stack_limit COMMAND stack_limit_test)
     set_tests_properties(stack_limit PROPERTIES TIMEOUT 60)
     # the control: the same script with the check compiled out must crash (so the test above is not vacuous)
-    add_test(NAME stack_limit_control COMMAND sh -c "$0 control >/dev/null 2>&1; [ $? -gt 127 ]" $<TARGET_FILE:stack_limit_test>)
+    # Only a real crash counts (SIGSEGV 139 or SIGBUS 138): a program that could not be started at all would pass "greater than 127".
+    add_test(NAME stack_limit_control COMMAND sh -c "${EMBER_TEST_EMULATOR} \"$0\" control >/dev/null 2>&1; r=$?; [ $r -eq 139 ] || [ $r -eq 138 ]" $<TARGET_FILE:stack_limit_test>)
     set_tests_properties(stack_limit_control PROPERTIES TIMEOUT 60)
 endif()
 
@@ -1581,6 +1582,7 @@ if(NOT WIN32 AND NOT APPLE)
 add_test(NAME bundle_stack_overflow COMMAND ${CMAKE_COMMAND}
     -DBUNDLER=$<TARGET_FILE:ember_bundle> -DSTUB=$<TARGET_FILE:ember_stub_main>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle/deep_recursion.ember -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    "-DEMULATOR=${EMBER_TEST_EMULATOR}"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_stack_overflow.cmake)
 set_tests_properties(bundle_stack_overflow PROPERTIES TIMEOUT 60)
 endif()
