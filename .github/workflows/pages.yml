@@ -47,6 +47,9 @@ jobs:
       - name: Stage the site
         run: bash tools/stage_console_site.sh . _site
 
+      - name: Add the handheld export files (the program comes from the latest release; left out, with a warning, when there is none)
+        run: bash tools/stage_handheld.sh . _site
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
