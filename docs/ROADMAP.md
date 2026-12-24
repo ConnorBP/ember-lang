@@ -3466,3 +3466,15 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 **Rules:** a tune without the new words sounds exactly as before; the page and the native build agree within the limits of the present tests; the whole of the music stays under half a core on the RK3326; sound effects always come first.
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
+
+## Calm: Colour Flicker (user-requested 2026-12-22, built 2026-12-24)
+
+Calm limited fast changes of brightness, but a cart that alternated a red and a green screen of the same light every frame still flipped the whole screen. Calm now also limits fast reversals of colour over a large part of the screen, saturated red first, on the web and natively with the same result.
+
+- Design, the WCAG 2.1 and 2.2 numbers it follows, how the area (1/8 of the screen) was chosen and where it is weak, the paths it covers and does not: `docs/planning/plan_CALM_COLOUR.md`.
+- Built: the guard in `render.js` and `display_core.cpp`, the clock of cart frames from both loops, vectors, tests, the guide text, `tools/calm/flash_scan.cjs`.
+- Open: the device cost (PERF run), palette swings faster than the fade, small patches, a longer scan of each cart.
+
+## Leaderboard Moderation Reaches Every Board (found 2026-12-22, fixed 2026-12-24)
+
+`DELETE /api/v1/admin/leaderboards/:slug/:tag[?board=name]` removes a player from one board, or from every board of the cart and the old single list, on the Pages function (KV list by prefix, 15 keys a call, `truncated` and `next_after`) and in `server.cjs` (`removeEntry`). Admin only, with CSRF and an audit line. Open: a removed player can post again (no ban list).

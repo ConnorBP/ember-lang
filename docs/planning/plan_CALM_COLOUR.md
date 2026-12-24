@@ -90,9 +90,10 @@ the screen, which makes it stricter for spread-out changes and the same for one 
 
 One pass over the 23,040 index bytes (a table lookup and add per pixel, eight at a time into one 32 bit word of three
 10 bit fields), then 360 cells compared. It runs only when the picture changed and Calm is on. Measured on the host
-(x86-64, -O2): see section 6. The handheld (RK3326, A35) cannot be reached from here: the figure for the device is
-UNMEASURED; the work is about 25k simple operations, which on that core should be well under the 0.2 ms limit, but only a
-`PERF` run on the device settles it.
+(x86-64, g++ -O2, a busy machine, random pictures, 3000 each): 0.010 to 0.018 ms a picture without a light plane and about
+0.022 to 0.037 ms with one (worst single picture was a scheduler hiccup, 4 ms, in both).  The handheld (RK3326, A35) cannot be reached from here: the figure for the device is
+UNMEASURED; the A35 is several times slower than this host, so the guess is 0.1 to 0.2 ms a picture that changed, which is AT the
+0.2 ms limit, not safely under it; only a `PERF` run on the device settles it. Calm is off by default.
 
 ## 5. Tests
 
@@ -107,7 +108,21 @@ UNMEASURED; the work is about 25k simple operations, which on that core should b
 
 ## 6. The bundled carts (first look)
 
-See the table at the end of this file (filled by the scan; `node tools/calm/flash_scan.cjs . web/console/ember_console.js 900`).
+`node tools/calm/flash_scan.cjs . web/console/ember_console.js 900 [cart,...]` runs each of the 27 bundled carts on the web
+module for 900 frames (15 s) twice (no input; a deterministic button presser) and measures every changed picture with
+the guard's detector without holding anything, and also runs the real guard on the same pictures. Result of 2026-12-24
+(the detector counts reversals over at least 1/8 of the screen; the most in any 60 frames):
+
+- No bundled cart reverses colour over a large part of the screen faster than three flashes a second in these runs.
+- Closest to the line: `cinder_run` 6 reversals in a second (exactly three flashes, 3 through a red; the limit is
+  more than 6), `lantern_wall`, `steamworks`, `sunward`, `warmlings` 5, `ember_pong` 4 (all four through red; the red
+  budget is 4, it is not exceeded), `homefire` 4.
+- The real guard held 0 pictures in every cart, so with Calm on these carts show the same pictures as with Calm off as
+  far as the guard goes (the brightness limiter and the palette fade are untouched and as before).
+- Limits of the look: 15 s of title and early play per cart, not a whole game; a cart that flashes only in a state the
+  presser does not reach (a boss, a death) is not seen; small-area flashes are not counted. Two heavy carts
+  (`drift_rock`, `room_404`) took 15 minutes each on the web module's interpreter. Re-run a cart with more frames
+  when a game changes.
 
 Decisions made here (small, noted): 6 and 4 reversals per 60 frames; step 24/127 and 12/127; 1/8 area; hold the whole
 picture (not part of it) because a partial hold would show a picture that no cart drew.

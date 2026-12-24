@@ -30,6 +30,7 @@
     const ar = new Int32Array(N), ag = new Int32Array(N), ab = new Int32Array(N);       // the anchors: each cell's sums when it last moved
     const dr = new Int32Array(N), dg = new Int32Array(N), db = new Int32Array(N);       // the direction of its last move
     const fl = new Uint8Array(N);                                                       // this picture: 0 still, 1 moved, 2 reversed, +4 red
+    const lvrow = new Int32Array(256);
     const pk = new Int32Array(101 * 16), pkPal = new Uint8Array(64);                    // (level, index) -> three 7 bit channels, 10 bits each
     const evAll = new Int32Array(CG.BUDGET), evRed = new Int32Array(CG.BUDGET_RED);     // the frames of the allowed reversals, newest at the head
     let hAll = 0, hRed = 0, frame = 0, primed = false, pkOk = false, held = 0;
@@ -47,6 +48,7 @@
       } else {
         for (let i = 0; i < 16; i++) pk[i] = entry(pal, level, i);
       }
+      if (plane) for (let l = 0; l < 256; l++) lvrow[l] = (l > 100 ? level : l) * 16;   // a plane value's row in pk: 255 (and anything over 100) is the backlight level
       sr.fill(0); sg.fill(0); sb.fill(0);
       for (let y = 0; y < 144; y++) {
         const row = y * 160, c0 = (y >> 3) * CW;
@@ -54,7 +56,8 @@
           const b = row + cx * 8;
           let a = 0;
           if (plane) {
-            for (let k = 0; k < 8; k++) { const l = plane[b + k]; a += pk[(l > 100 ? level : l) * 16 + (fb[b + k] & 15)]; }
+            a = pk[lvrow[plane[b]] + (fb[b] & 15)] + pk[lvrow[plane[b + 1]] + (fb[b + 1] & 15)] + pk[lvrow[plane[b + 2]] + (fb[b + 2] & 15)] + pk[lvrow[plane[b + 3]] + (fb[b + 3] & 15)] +
+                pk[lvrow[plane[b + 4]] + (fb[b + 4] & 15)] + pk[lvrow[plane[b + 5]] + (fb[b + 5] & 15)] + pk[lvrow[plane[b + 6]] + (fb[b + 6] & 15)] + pk[lvrow[plane[b + 7]] + (fb[b + 7] & 15)];
           } else {
             a = pk[fb[b] & 15] + pk[fb[b + 1] & 15] + pk[fb[b + 2] & 15] + pk[fb[b + 3] & 15] +
                 pk[fb[b + 4] & 15] + pk[fb[b + 5] & 15] + pk[fb[b + 6] & 15] + pk[fb[b + 7] & 15];

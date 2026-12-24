@@ -418,6 +418,8 @@ void ColourGuard::sums(const uint8_t* fb, const uint8_t* plane, const uint8_t pa
   } else {
     for (int i = 0; i < 16; ++i) pk_[i] = cg_entry(pal, level, i);
   }
+  int lvrow[256];                                       // a plane value's row in pk_: 255 (and anything over 100) is the backlight level
+  for (int l = 0; l < 256; ++l) lvrow[l] = (l > 100 ? level : l) * 16;
   std::memset(sr_, 0, sizeof sr_); std::memset(sg_, 0, sizeof sg_); std::memset(sb_, 0, sizeof sb_);
   for (int y = 0; y < 144; ++y) {
     const int row = y * 160, c0 = (y >> 3) * kCellsX;
@@ -426,7 +428,8 @@ void ColourGuard::sums(const uint8_t* fb, const uint8_t* plane, const uint8_t pa
       int32_t a = 0;
       if (plane) {
         const uint8_t* q = plane + row + cx * 8;
-        for (int k = 0; k < 8; ++k) a += pk_[(q[k] > 100 ? level : q[k]) * 16 + (p[k] & 15)];
+        a = pk_[lvrow[q[0]] + (p[0] & 15)] + pk_[lvrow[q[1]] + (p[1] & 15)] + pk_[lvrow[q[2]] + (p[2] & 15)] + pk_[lvrow[q[3]] + (p[3] & 15)] +
+            pk_[lvrow[q[4]] + (p[4] & 15)] + pk_[lvrow[q[5]] + (p[5] & 15)] + pk_[lvrow[q[6]] + (p[6] & 15)] + pk_[lvrow[q[7]] + (p[7] & 15)];
       } else {
         a = pk_[p[0] & 15] + pk_[p[1] & 15] + pk_[p[2] & 15] + pk_[p[3] & 15] + pk_[p[4] & 15] + pk_[p[5] & 15] + pk_[p[6] & 15] + pk_[p[7] & 15];
       }
