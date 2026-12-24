@@ -105,10 +105,16 @@
     }
   }
 
+  // A path on the page's own origin: one leading slash, then plain path characters only. A browser drops tabs and line
+  // breaks from an address and reads a backslash as a slash, so "/<tab>/host" or "/\host" would name another host.
+  function isPlainPath(raw) {
+    return /^\/(?!\/)[A-Za-z0-9._~\/-]*$/.test(raw);
+  }
+
   function isAllowedMarketUrl(raw) {
     if (typeof raw !== 'string' || !raw.length || raw.length > 512) return false;
     if (raw.indexOf('..') >= 0 || raw.indexOf('\0') >= 0) return false;
-    if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return true;
+    if (raw.charAt(0) === '/') return isPlainPath(raw);
     try {
       var u = new URL(raw);
       if (u.protocol === 'https:') return true;
@@ -136,7 +142,7 @@
   // A market address that comes from a link (?market=) is trusted without a question only when it is this page's own
   // origin, a path on it, or the visitor's own machine. Any other host must be confirmed by the visitor first.
   function isOwnOrLoopbackMarket(raw, loc) {
-    if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return true;
+    if (raw.charAt(0) === '/') return isPlainPath(raw);
     try {
       var u = new URL(raw);
       if (isLoopbackHost(u.hostname)) return true;

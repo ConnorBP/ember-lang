@@ -343,6 +343,13 @@ async function sectionLinks() {
   check(CartMarket.foreignMarketHost(withQ('?market=http://127.0.0.1:1/api/v1')) === '' && CartMarket.foreignMarketHost(withQ('')) === '', 'links: no question for loopback or for no link');
   check(CartMarket.buildCartLink(withQ('?market=https://evil.example/api/v1'), 'star-hopper') === 'https://ember.segfault.site/?market_cart=star-hopper', 'links: a copied link never passes on a foreign host');
   check(CartMarket.buildCartLink(withQ('?market=http://127.0.0.1:8787/api/v1'), 'a1').indexOf('&market=') > 0, 'links: a copied link still carries a loopback market');
+  for (const sneaky of ['/\t/evil.example/api', '/\n/evil.example/api', '/\r/evil.example/api', '/\\evil.example/api', '/\\/evil.example/api', '//evil.example/api', '/ /evil.example/api']) {
+    const got = R('?market=' + encodeURIComponent(sneaky), () => true);
+    let dest = 'none';
+    if (got !== null) { try { dest = new URL(got + '/index.json', 'https://ember.segfault.site/').origin; } catch (e) { dest = 'bad'; } }
+    check(got === null && !CartMarket.isAllowedMarketUrl(sneaky), 'links: a path that a browser would read as another host is refused (' + JSON.stringify(sneaky) + ' -> ' + dest + ')');
+  }
+  check(CartMarket.isAllowedMarketUrl('/api/v1') && CartMarket.isAllowedMarketUrl('/market-2/api_v1.x~y/'), 'links: plain paths are still allowed');
   check(R('?market=ftp://evil.example/x') === null && R('?market=javascript:alert(1)') === null, 'links: other schemes are refused');
   check(!/searchParams\.get\('market'\)/.test(read('web/console/admin/admin.js')), 'links: /admin/ takes no market address from the link');
   const pub = read('web/console/auth_publish_ui.js');
