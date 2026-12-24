@@ -1418,3 +1418,12 @@ in that namespace while an outer const of the same name exists; that is a forwar
 a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
 the type, the synthesized list struct name and the layout are identical to the literal form.
 Editing the const changes the type, so console hot swap resets a global of that type.
+
+### 13.6 f-string format specs (GA-LANG-16)
+
+`f"{expr:spec}"`: the parser splits the spec off at the first top-level `:` (not `::`, not claimed by a `?`
+of a ternary) and passes it as a second string-literal argument of `__fstring_to_string`. Only that
+two-argument form is touched by `Checker::check_fstring_spec`, which rewrites the call into the existing
+string natives (`string_format_i64`, `string_format_f64`, `string_pad_left/right`, `string_to_upper`) or
+`string_from_enum` (variant-name table baked in as a string literal). One-argument f-strings take the
+old path, so programs without a spec compile to the same code.

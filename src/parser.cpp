@@ -1130,6 +1130,27 @@ struct P {
                 throw ParseError("unterminated interpolation in f-string", expr_line, expr_col);
             std::string sub = body.substr(expr_start, pos - expr_start);
             step(body[pos]); // consume the matching '}'
+            // GA-LANG-16: `{expr:spec}`. The spec starts at the first ':' outside any bracket or quote that no
+            // `?` of a ternary claims (`{a ? b : c}` has none); `::` belongs to a namespace path.
+            std::string fspec; bool has_fspec = false;
+            {
+                int nest = 0, pend_q = 0;
+                for (size_t k = 0; k < sub.size(); ++k) {
+                    const char ch = sub[k];
+                    if (ch == '"' || ch == '\'') {
+                        for (++k; k < sub.size() && sub[k] != ch; ++k) if (sub[k] == '\\') ++k;
+                        continue;
+                    }
+                    if (ch == '(' || ch == '[' || ch == '{') ++nest;
+                    else if (ch == ')' || ch == ']' || ch == '}') --nest;
+                    else if (nest == 0 && ch == '?') ++pend_q;
+                    else if (nest == 0 && ch == ':') {
+                        if (k + 1 < sub.size() && sub[k + 1] == ':') { ++k; continue; }
+                        if (pend_q > 0) { --pend_q; continue; }
+                        fspec = sub.substr(k + 1); sub.resize(k); has_fspec = true; break;
+                    }
+                }
+            }
 
             if (fstring_depth + 1 > MAX_FSTRING_DEPTH)
                 throw ParseError("f-strings nested too deeply (more than " +
@@ -1172,6 +1193,11 @@ struct P {
             call->name = "__fstring_to_string";
             call->loc = {expr_line, expr_col};
             call->args.push_back(std::move(sub_expr));
+            if (has_fspec) {   // the format spec rides along as a string literal; sema reads it
+                auto sp = std::make_unique<StringLit>();
+                sp->loc = {expr_line, expr_col}; sp->s = fspec;
+                call->args.push_back(std::move(sp));
+            }
             segments.push_back(std::move(call));
         }
         if (!lit.empty()) flush_literal();

@@ -1,0 +1,2 @@
+// expect-error: f-string precision `.N` is for floats; this value is i64
+fn main() -> i64 { let n: i64 = 1; let s = f"{n:.2}"; return string_length(s); }

@@ -368,6 +368,21 @@ fn report_position(p_x: f32, p_y: f32) -> string {
 }
 ```
 
+### Format specs: `{value:spec}`
+
+A placeholder can carry a format after a colon: `[<|>][0][width][.digits][type]`.
+
+```ember
+let x: f64 = 3.14159;  let n: i64 = 255;  let d: Dir = Dir::East;
+f"{x:.2}"      // 3.14        decimals for a float (0 to 12)
+f"{n:x}"       // ff          x lower hex, X upper hex, b binary, o octal
+f"[{n:>6}]"    // [   255]    width 6; numbers align right, text left, or choose < or >
+f"[{n:08}]"    // [00000255]  0 pads an integer with zeros
+f"{d:?}"       // East        the variant name of a typed enum (`{d}` still prints the number)
+```
+
+The spec turns into calls of the `string` extension's existing formatters, so an f-string without a spec costs exactly what it did. A spec the compiler does not understand, or one that does not fit the value (`{n:.2}` on an integer, `{n:?}` on a non-enum), is an error that says what to write instead. A ternary's `:` inside the braces is not taken for a spec. Like every f-string, specs need the `string` extension and are not available in console carts.
+
 ## See Also
 
 - [Types](10-types.md) for the primitive, struct, array, slice, and handle types that these operators act on.

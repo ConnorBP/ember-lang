@@ -1034,6 +1034,118 @@ struct Checker {
         }
     }
 
+    // GA-LANG-16: `{value:spec}` in an f-string. spec = [<|>] [0] [width] [.prec] [type], type one of
+    // x X b o d (integers) or ? (a typed enum: the variant name). The parser hands the spec over as a
+    // second argument (a string literal). The call is rewritten in place into calls of the string
+    // extension's existing natives, so a program without a spec pays nothing and every back end
+    // sees ordinary native calls.
+    const Type* check_fstring_spec(CallExpr& c, Expr& e, const Type* it) {
+        auto fail = [&](const std::string& m) { sema_err(m, c.loc.line, c.loc.col); e.ty = intern(type_void()); return e.ty; };
+        auto* spec_lit = dynamic_cast<StringLit*>(c.args[1].get());
+        const std::string spec = spec_lit ? spec_lit->s : std::string();
+        char align = 0, type = 0; bool zero = false; int64_t width = 0, prec = -1;
+        size_t k = 0;
+        if (k < spec.size() && (spec[k] == '<' || spec[k] == '>' || spec[k] == '^')) align = spec[k++];
+        if (align == '^') return fail("f-string `^` (centre) is not available: use `<` or `>` with a width, like `{x:>8}`");
+        if (k < spec.size() && spec[k] == '0') { zero = true; ++k; }
+        while (k < spec.size() && std::isdigit((unsigned char)spec[k])) { width = width * 10 + (spec[k++] - '0'); if (width > 4096) return fail("f-string width is too large (at most 4096)"); }
+        if (k < spec.size() && spec[k] == '.') {
+            ++k; prec = 0; bool any = false;
+            while (k < spec.size() && std::isdigit((unsigned char)spec[k])) { prec = prec * 10 + (spec[k++] - '0'); any = true; if (prec > 12) return fail("f-string precision is too large (at most 12 decimals)"); }
+            if (!any) return fail("f-string precision needs digits: `{x:.2}`");
+        }
+        if (k < spec.size()) type = spec[k++];
+        if (k != spec.size() || (type && !std::strchr("xXbod?", type)))
+            return fail("f-string format `{value:" + spec + "}` is not understood: write `[<|>][0][width][.digits][x|X|b|o|d|?]`, like `{x:.2}`, `{n:x}`, `{name:>8}` or `{dir:?}`");
+        auto mk = [&](const char* name, std::vector<ExprPtr> args) -> ExprPtr {
+            auto cit = natives->find(name);
+            if (cit == natives->end()) { sema_err(std::string("internal: missing native '") + name + "'", c.loc.line, c.loc.col); return nullptr; }
+            auto call = std::make_unique<CallExpr>();
+            call->loc = c.loc; call->name = name; call->is_native = true;
+            call->native_fn = cit->second.fn_ptr; call->native_binding_name = cit->first;
+            call->args = std::move(args);
+            call->ty = intern(cit->second.ret);
+            return call;
+        };
+        auto lit_int = [&](int64_t v) { auto l = std::make_unique<IntLit>(); l->loc = c.loc; l->v = v; l->ty = intern(type_i64()); return ExprPtr(std::move(l)); };
+        auto lit_bool = [&](bool v) { auto l = std::make_unique<BoolLit>(); l->loc = c.loc; l->v = v; l->ty = &type_bool(); return ExprPtr(std::move(l)); };
+        ExprPtr val = std::move(c.args[0]);
+        c.args.clear();
+        const bool is_str = it && ((it->prim == Prim::I64 && it->struct_name == "string") || (it->is_slice && it->elem && it->elem->prim == Prim::U8));
+        const bool is_int = it && is_num_int(it) && !it->is_bool() && it->enum_name.empty();
+        const bool is_enum = it && !it->enum_name.empty();
+        const bool is_flt = it && it->is_float();
+        ExprPtr out;
+        bool numeric_default_right = false;   // numbers align right unless told otherwise; text aligns left
+        if (type == '?') {
+            if (!is_enum) return fail("`:?` prints the name of an enum variant; this value is " + (it ? it->to_string() : std::string("?")) + " (leave `:?` out)");
+            std::string table;
+            for (auto& en : prog->enums) {
+                if (en.name != it->enum_name) continue;
+                for (auto& v : en.variants) table += (table.empty() ? "" : ";") + std::to_string(v.resolved) + "=" + v.name;
+                break;
+            }
+            auto tl = std::make_unique<StringLit>(); tl->loc = c.loc; tl->s = table;
+            check_expr(*tl, intern(make_slice(std::make_shared<Type>(make_prim(Prim::U8)))));
+            std::vector<ExprPtr> a; a.push_back(std::move(val)); a.push_back(std::move(tl));
+            out = mk("string_from_enum", std::move(a));
+        } else if (is_int || is_enum) {
+            if (prec >= 0) return fail("f-string precision `.N` is for floats; this value is " + it->to_string());
+            const int64_t base = (type == 'x' || type == 'X') ? 16 : type == 'b' ? 2 : type == 'o' ? 8 : 10;
+            numeric_default_right = true;
+            if (is_enum && type) return fail("an enum value prints as a number with `{x}` or as its variant name with `{x:?}`");
+            if (base == 10 && !zero && width == 0 && !type) {
+                // `{n:d}` alone: the plain conversion
+                const bool u = it->is_uint() && natives->count("string_from_u64");
+                std::vector<ExprPtr> a; a.push_back(std::move(val));
+                out = mk(u ? "string_from_u64" : "string_from_i64", std::move(a));
+            } else {
+                std::vector<ExprPtr> a; a.push_back(std::move(val)); a.push_back(lit_int(base));
+                const bool left = align == '<';
+                a.push_back(lit_int(left ? 0 : width)); a.push_back(lit_bool(zero && !left));
+                out = mk("string_format_i64", std::move(a));
+                if (out && type == 'X') { std::vector<ExprPtr> u; u.push_back(std::move(out)); out = mk("string_to_upper", std::move(u)); }
+            }
+        } else if (is_flt) {
+            if (type) return fail(std::string("f-string type `") + type + "` is for integers; a float takes `.N` for decimals, like `{x:.2}`");
+            if (zero) return fail("`0` padding works on integers; pad a float with a width, like `{x:>8.2}` (write `{x:8.2}`)");
+            numeric_default_right = true;
+            if (prec >= 0) {
+                ExprPtr v64 = std::move(val);
+                if (it->prim == Prim::F32) {
+                    auto cast = std::make_unique<CastExpr>(); cast->loc = c.loc; cast->operand = std::move(v64);
+                    cast->to = std::make_shared<Type>(type_f64()); cast->ty = intern(type_f64());
+                    v64 = std::move(cast);
+                }
+                std::vector<ExprPtr> a; a.push_back(std::move(v64)); a.push_back(lit_int(prec));
+                out = mk("string_format_f64", std::move(a));
+            } else {
+                std::vector<ExprPtr> a; a.push_back(std::move(val));
+                out = mk(it->prim == Prim::F32 ? "string_from_f32" : "string_from_f64", std::move(a));
+            }
+        } else if (is_str || (it && it->is_bool())) {
+            if (type || prec >= 0 || zero) return fail("a text or bool value takes only an alignment and a width, like `{name:>8}`");
+            std::vector<ExprPtr> a; a.push_back(std::move(val));
+            out = mk(is_str ? ((it->prim == Prim::I64 && it->struct_name == "string") ? "string_identity" : "string_from_slice") : "string_from_bool", std::move(a));
+        } else {
+            return fail("cannot interpolate a value of type '" + (it ? it->to_string() : std::string("?")) + "' into an f-string");
+        }
+        if (!out) { e.ty = intern(type_void()); return e.ty; }
+        // width / alignment of the finished text (integers already did their own right alignment)
+        const bool padded_by_native = (is_int || is_enum) && type != '?' && align != '<' && (zero || width > 0 || type);
+        if (width > 0 && !padded_by_native && !(zero && (is_int || is_enum))) {
+            const bool right = align == '>' || (align == 0 && numeric_default_right);
+            std::vector<ExprPtr> a; a.push_back(std::move(out)); a.push_back(lit_int(width)); a.push_back(lit_int(' '));
+            out = mk(right ? "string_pad_left" : "string_pad_right", std::move(a));
+            if (!out) { e.ty = intern(type_void()); return e.ty; }
+        }
+        auto* oc = static_cast<CallExpr*>(out.get());
+        c.name = oc->name; c.is_native = true; c.native_fn = oc->native_fn; c.native_binding_name = oc->native_binding_name;
+        c.args = std::move(oc->args);
+        e.ty = oc->ty;
+        return e.ty;
+    }
+
     // GA-LANG-07 stage 2: checks the items of one switch case / match arm (`v`, `a | b`, `lo..=hi`).
     // `cover` collects the closed intervals the unguarded arms handled so far (for "can never match"
     // and for integer exhaustiveness), `covered` the single values (enum / bool exhaustiveness).
@@ -4879,6 +4991,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // no changes at all.
         if (c->name == "__fstring_to_string") {
             const Type* it = check_expr(*c->args[0]);
+            if (c->args.size() == 2) return check_fstring_spec(*c, e, it);   // GA-LANG-16: {value:spec}
             std::string conv;
             if (it && it->prim==Prim::I64 && it->struct_name=="string") conv = "string_identity";
             else if (it && it->is_bool())                               conv = "string_from_bool";
