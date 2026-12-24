@@ -280,6 +280,7 @@ EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/1
 EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
 EC_API const uint16_t* ec_away_dist();   // ... and the sprite's view depth (1/128 block); null until a cart used away() or vox_spr over a shader
 EC_API const char* ec_see_glsl(void);                    // the walk pass of vox_see (the same text for every cart); empty when the writer's text changed under it
+EC_API int ec_shader_see_info(int k);                   // vox_see of shader k: 0 not used, 1 used (the walk goes as far as the aim), else 2 + the uniform that holds its reach
 EC_API void ec_shader_see(int on);                      // before a cart loads: 0 = the host cannot draw the walk pass into an RG32UI target; vox_see then walks inside the shader (1 is the default)
 EC_API void ec_vox_aim(int on);                         // vox_see's aim table (how far each 8 x 8 squares's rays are free), worked out by the processor at each shade call: default off
 EC_API const float* ec_shade_aim(int i);                // the aim table of shade call i, 20 x 18 floats (all 0 while the aim is off)

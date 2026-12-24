@@ -765,13 +765,15 @@ EC_API int ec_shader_info(int k, int which) {
     case 2: return int(uint32_t(s->hash));
     case 3: return int(uint32_t(s->hash >> 32));
     case 4: return int(s->g.cost);
-    case 5: {   // vox_see: 0 not used, 1 used with a reach that is no global, else 2 + the uniform that holds it
-        if (!s->g.uses_see) return 0;
-        for (size_t i = 0; i < s->g.uniforms.size(); ++i) if (s->g.uniforms[i].key == s->g.see_reach) return 2 + int(i);
-        return 1;
-    }
     default: return 0;
     }
+}
+// vox_see of shader k: 0 not used, 1 used with a reach that is no global, else 2 + the number of the uniform that holds it (list A owns ec_shader_info 5 to 8)
+EC_API int ec_shader_see_info(int k) {
+    const ShaderEntry* s = shader_at(k);
+    if (!s || !s->g.uses_see) return 0;
+    for (size_t i = 0; i < s->g.uniforms.size(); ++i) if (s->g.uniforms[i].key == s->g.see_reach) return 2 + int(i);
+    return 1;
 }
 EC_API void ec_shader_see(int on) { g_shader_see_gpu = on != 0; }   // before a cart loads: 0 when the host cannot draw the walk pass (the shader then walks itself)
 EC_API void ec_vox_aim(int on) { g_aim_on = on != 0; }              // the aim table of vox_see: 1 on, 0 off (the default)

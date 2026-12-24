@@ -580,20 +580,22 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
     g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
   }
-  if (pr.u_vox >= 0) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
+  if (pr.u_vox >= 0 || pr.u_vh >= 0 || pr.u_vlook >= 0) {   // (a shader that only reads the map of heights, vox_top, has no u_vox left) the block world: the copy the core named, the look table, the sizes, the camera of this call
     bind(8, vox_display_ >= 0 ? vox_tex_[vox_display_] : blank_tex_);
     g_.Uniform1i(pr.u_vox, 8);
     bind(9, look_tex_);
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
+    if (c.vcam && pr.u_vox >= 0)   // (the camera's locations are looked up only for a shader that has u_vox)
+      for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
+  }
+  {   // vox_see: the walk pass's result (the colour pass) and the aim table (the walk pass); neither needs the block world's other names
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
-    if (pr.u_aim >= 0 && c.aim) {   // research: vox_see
+    if (pr.u_aim >= 0 && c.aim) {   // the aim table (an R32F texture of 20 x 18, four copies in turn)
       if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
       aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim); g_.Uniform1i(pr.u_aim, 7);
     }
-    if (c.vcam)
-      for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
   }
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
   for (int i = 0; i < n; ++i) {
