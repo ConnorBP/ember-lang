@@ -1048,7 +1048,7 @@ int main(int argc, char** argv) {
   setenv("LP_NUM_THREADS", "1", 0);   // Mesa's software rasteriser on one thread: a picture of eight heavy passes then takes long enough to be slow
   std::string repo = ".", outdir;
   std::vector<std::string> carts;
-  int ticks = 6, bench = 0;
+  int ticks = 6, bench = 0, press = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--repo" && i + 1 < argc) repo = argv[++i];
@@ -1056,6 +1056,7 @@ int main(int argc, char** argv) {
     else if (a == "--out" && i + 1 < argc) outdir = argv[++i];
     else if (a == "--cart" && i + 1 < argc) carts.push_back(argv[++i]);
     else if (a == "--bench" && i + 1 < argc) bench = std::atoi(argv[++i]);
+    else if (a == "--press" && i + 1 < argc) press = std::atoi(argv[++i]);   // a button mask, pressed on every 16th tick (a cart that shades only in play)
   }
   if (carts.empty()) {
     const std::string dir = repo + "/console/tests/shaders";
@@ -1104,7 +1105,7 @@ int main(int argc, char** argv) {
     ec_shade_host(1);
     int t = 0;
     double compile_ms = 0;
-    for (; t < ticks; ++t) ec_tick(0);
+    for (; t < ticks; ++t) ec_tick((press && t % 16 == 8) ? press : 0);
     Compared r;
     err.clear();
     if (!draw_gpu(sg, prog_of, r, err, &compile_ms)) { ok(false, path + ": GPU draw: " + err); continue; }
