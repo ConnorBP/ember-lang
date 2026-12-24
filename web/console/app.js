@@ -3468,6 +3468,70 @@
     importProject(r.project, name, r.kind);
   }
 
+  // ---- Export for handheld (web/console/handheld_export.js): a zip for the SD card of an ArkOS or EmuELEC handheld ----
+  function handheldGames() {
+    return carts.filter(function (c) { return c.id !== 'launcher' && !c.preview; }).map(function (c) {
+      const project = c.id === cartId ? currentProject() : cartStore.projectOf(c.id, cartStore.read(c.id, origOf(c)));
+      return { id: c.id, title: c.user ? c.title : c.title, user: !!c.user, project: project, current: c.id === cartId };
+    }).sort(function (a, b) { return (b.current ? 2 : 0) + (b.user ? 1 : 0) - ((a.current ? 2 : 0) + (a.user ? 1 : 0)); });
+  }
+  // the picture of the game on screen as a 24 x 24 BMP, or null (nothing running, a blank frame)
+  function handheldPicture() {
+    try {
+      if (!M || crashed || cartId === 'launcher') return null;
+      return EP.HandheldExport.bmpFromIndexed(framebuffer(), 160, 144, shownRgb() || CONSOLE_RGB);
+    } catch (e) { return null; }
+  }
+  function exportForHandheld() {
+    const H = EP.HandheldExport;
+    if (!H) { refuse('Export for handheld', 'The export is not loaded in this page. Reload it and try again.'); return; }
+    const io = H.browserIo(new URL('handheld/', document.baseURI).href);
+    say2('Handheld export: checking the player program...');
+    Promise.all([H.loadManifest(io), H.loadKit(io)]).then(function (r) {
+      if (!r[0].ok) { refuse('Export for handheld', r[0].reason); return null; }
+      if (!r[1].ok) { refuse('Export for handheld', r[1].reason); return null; }
+      const games = handheldGames();
+      if (!games.length) { refuse('Export for handheld', 'There is no game to export.'); return null; }
+      return shareUi.ask({
+        title: 'Export for handheld',
+        text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld.',
+        checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : ' (ready-made)'), checked: g.current }; }),
+        requireCheck: true,
+        choices: [{ value: 'full', label: 'The player program and the games (about 4 MB). Use this the first time.' },
+                  { value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' }],
+        buttons: [{ label: 'Make the zip', value: 'make', kind: 'primary' }]
+      }).then(function (res) {
+        if (res.value !== 'make') return null;
+        const chosen = games.filter(function (g) { return res.checked.indexOf(g.id) >= 0; });
+        const gamesOnly = res.choice === 'games';
+        const broken = [];
+        const list = chosen.map(function (g) {
+          const b = EP.CartFiles.bundleOf(g.project);
+          if (b.ok === false) broken.push(g.title);
+          const icon = g.current ? handheldPicture() : null;
+          return { title: g.title, source: b.text, icon: icon };
+        });
+        if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
+        say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about 11 MB) and checking it...'));
+        return (gamesOnly ? Promise.resolve({ ok: true, bytes: null }) : H.loadRuntime(io)).then(function (rt) {
+          if (!rt.ok) { refuse('Export for handheld', rt.reason); return null; }
+          return H.build({ games: list, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
+            download('ember-pocket-handheld.zip', out.bytes, 'application/zip');
+            return shareUi.ask({
+              title: 'Your handheld zip is ready',
+              text: 'ember-pocket-handheld.zip holds ' + chosen.length + (chosen.length === 1 ? ' game' : ' games') + (gamesOnly ? '' : ' and the player program') + '.\n\n' +
+                '1. Switch the handheld off and put its SD card in your computer (the one with folders such as gba, snes and ports).\n' +
+                '2. Unzip the file into the TOP folder of that card. If the computer asks about files that exist already, choose "Yes to all".\n' +
+                '3. Put the card back, switch on, open Ports and pick Ember Pocket. If it is not listed, use Update gamelists in the menu.\n\n' +
+                'Another export onto the same card adds games and keeps every save.',
+              notice: true
+            });
+          });
+        });
+      });
+    }).catch(function (e) { refuse('Export for handheld', 'The export failed: ' + String((e && e.message) || e)); });
+  }
+
   const actions = {
     copyCode: function (b) { copyCode(b, 'Copy code'); },
     copyCart: function (b) { copyWholeCart(b, 'Copy whole cart'); },
@@ -3477,6 +3541,7 @@
       if (problem) { return refuse('Cannot download the project', problem + ': rename it to download the project.'); }
       download(Share.slug(p.title) + '.cart.json', Share.projectFileText(p, { id: c && !c.preview ? c.id : '', tabs: p.tabs, active: p.active }), 'application/json');
     },
+    exportHandheld: function () { exportForHandheld(); },
     sendFile: function () {
       const f = emberFile();
       try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }

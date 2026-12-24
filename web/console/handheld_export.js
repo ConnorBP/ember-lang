@@ -219,7 +219,33 @@
     return zip(entries, spec.deflate).then(function (bytes) { return { bytes: bytes, names: names, files: entries.map(function (e) { return e.name; }) }; });
   }
 
-  var api = { zip: zip, crc32: crc32, checkKit: checkKit, loadManifest: loadManifest, loadRuntime: loadRuntime, loadKit: loadKit, gameNames: gameNames,
+  // ---- the browser's side: where the files are, the digest, the compression ----
+  function browserIo(base) {
+    return {
+      base: base,
+      fetch: function (url) { return fetch(url, { cache: 'no-cache', credentials: 'same-origin' }); },
+      digest: function (bytes) {
+        if (typeof crypto === 'undefined' || !crypto.subtle || typeof crypto.subtle.digest !== 'function') return Promise.reject(new Error('no subtle crypto'));
+        return crypto.subtle.digest('SHA-256', bytes).then(function (d) {
+          return Array.prototype.map.call(new Uint8Array(d), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+        });
+      }
+    };
+  }
+  // CompressionStream is feature-detected: without it every entry is stored (the zip is bigger and as valid)
+  function browserDeflate() {
+    try {
+      if (typeof CompressionStream !== 'function' || typeof Response !== 'function') return null;
+      void new CompressionStream('deflate-raw');
+    } catch (e) { return null; }
+    return function (bytes) {
+      var cs = new CompressionStream('deflate-raw'), w = cs.writable.getWriter();
+      w.write(bytes); w.close();
+      return new Response(cs.readable).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    };
+  }
+
+  var api = { browserIo: browserIo, browserDeflate: browserDeflate, zip: zip, crc32: crc32, checkKit: checkKit, loadManifest: loadManifest, loadRuntime: loadRuntime, loadKit: loadKit, gameNames: gameNames,
     bmpFlat: bmpFlat, bmpFromIndexed: bmpFromIndexed, build: build, pathProblem: pathProblem, isArm64Elf: isArm64Elf, NOT_THERE: NOT_THERE };
   EP.HandheldExport = api;
   if (typeof module === 'object' && module && module.exports) module.exports = api;
