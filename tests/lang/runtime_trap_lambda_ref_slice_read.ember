@@ -1,0 +1,11 @@
+// expect-trap: bounds check
+// The slice A[..k] is made with k = 2 before the call; the call changes k, but the index 24 is still outside the slice: a checked
+// trap on every back end, not a read of the memory that follows the array (Z[20] holds 4242 there).
+global A: i64[4] = [10, 20, 30, 40];
+global Z: i64[64];
+fn main() -> i64 {
+  Z[20] = 4242;
+  let mut k: i64 = 2;
+  let f = fn[&k](x: i64) -> i64 { k = 1000; return x; };
+  return A[..k][f(24)];
+}

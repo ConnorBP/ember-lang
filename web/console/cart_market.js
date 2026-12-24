@@ -105,10 +105,16 @@
     }
   }
 
+  // A path on the page's own origin: one leading slash, then plain path characters only. A browser drops tabs and line
+  // breaks from an address and reads a backslash as a slash, so "/<tab>/host" or "/\host" would name another host.
+  function isPlainPath(raw) {
+    return /^\/(?!\/)[A-Za-z0-9._~\/-]*$/.test(raw);
+  }
+
   function isAllowedMarketUrl(raw) {
     if (typeof raw !== 'string' || !raw.length || raw.length > 512) return false;
     if (raw.indexOf('..') >= 0 || raw.indexOf('\0') >= 0) return false;
-    if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return true;
+    if (raw.charAt(0) === '/') return isPlainPath(raw);
     try {
       var u = new URL(raw);
       if (u.protocol === 'https:') return true;
@@ -122,7 +128,51 @@
     }
   }
 
-  function resolveBaseUrl(explicitUrl, loc) {
+  function isLoopbackHost(h) {
+    return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1';
+  }
+
+  // The origin of a Location-like object: loc.origin, or protocol + host.
+  function locOrigin(loc) {
+    if (!loc) return '';
+    if (loc.origin && loc.origin !== 'null') return String(loc.origin);
+    return (loc.protocol || '') + '//' + (loc.host || '');
+  }
+
+  // A market address that comes from a link (?market=) is trusted without a question only when it is this page's own
+  // origin, a path on it, or the visitor's own machine. Any other host must be confirmed by the visitor first.
+  function isOwnOrLoopbackMarket(raw, loc) {
+    if (raw.charAt(0) === '/') return isPlainPath(raw);
+    try {
+      var u = new URL(raw);
+      if (isLoopbackHost(u.hostname)) return true;
+      return u.origin === locOrigin(loc);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var foreignDecisions = {};   // market address -> the visitor's answer, so the question is asked once per page load
+
+  // The host of a ?market= link that needs the visitor's answer first ('' when there is none: no link, an own or loopback
+  // address, or an address that is not allowed at all).
+  function foreignMarketHost(loc) {
+    if (!loc || (loc.protocol !== 'http:' && loc.protocol !== 'https:')) return '';
+    try {
+      var qm = new URLSearchParams(loc.search || '').get('market');
+      if (!qm || !isAllowedMarketUrl(qm)) return '';
+      var base = qm.replace(/\/+$/, '');
+      if (isOwnOrLoopbackMarket(base, loc)) return '';
+      return new URL(base).host;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // explicitUrl: an address the embedding code chose (kept as it was). A ?market= link in loc.search: own origin and
+  // loopback pass; any other https host passes only if confirmForeign(host, address) returns true (asked once, never
+  // stored); otherwise the page's own market is used.
+  function resolveBaseUrl(explicitUrl, loc, confirmForeign) {
     if (explicitUrl) {
       if (!isAllowedMarketUrl(explicitUrl)) return null;
       return explicitUrl.replace(/\/+$/, '');
@@ -132,7 +182,16 @@
         var q = new URLSearchParams(loc.search || '');
         var qm = q.get('market');
         if (qm) {
-          return isAllowedMarketUrl(qm) ? qm.replace(/\/+$/, '') : null;
+          if (!isAllowedMarketUrl(qm)) return null;
+          var base = qm.replace(/\/+$/, '');
+          if (isOwnOrLoopbackMarket(base, loc)) return base;
+          if (typeof confirmForeign !== 'function') return '/api/v1';
+          if (!Object.prototype.hasOwnProperty.call(foreignDecisions, base)) {
+            var host = '';
+            try { host = new URL(base).host; } catch (e2) { host = base; }
+            foreignDecisions[base] = !!confirmForeign(host, base);
+          }
+          return foreignDecisions[base] ? base : '/api/v1';
         }
       } catch (e) { /* ignore */ }
       return '/api/v1';
@@ -165,7 +224,8 @@
     var link = origin + pathname + '?' + key + '=' + encodeURIComponent(slug);
     try {
       var qm = new URLSearchParams(loc.search || '').get('market');
-      if (qm && isAllowedMarketUrl(qm)) link += '&market=' + encodeURIComponent(qm);
+      // only an address that needs no question is carried along: a link never passes on a foreign host
+      if (qm && isAllowedMarketUrl(qm) && isOwnOrLoopbackMarket(qm.replace(/\/+$/, ''), loc)) link += '&market=' + encodeURIComponent(qm);
     } catch (e) { /* ignore */ }
     return link;
   }
@@ -307,7 +367,7 @@
     var store = opts.store;
     var ns = opts.ns || 'ember-pocket:v1:';
     var fetchFn = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
-    var baseUrl = resolveBaseUrl(opts.baseUrl, opts.location || (typeof location !== 'undefined' ? location : null));
+    var baseUrl = resolveBaseUrl(opts.baseUrl, opts.location || (typeof location !== 'undefined' ? location : null), opts.confirmForeignMarket);
     var onInstallCart = typeof opts.onInstallCart === 'function' ? opts.onInstallCart : null;
     var onInstallBootloader = typeof opts.onInstallBootloader === 'function' ? opts.onInstallBootloader : null;
     var onCatalogReady = typeof opts.onCatalogReady === 'function' ? opts.onCatalogReady : null;
@@ -818,6 +878,18 @@
       enabled: function () { return enabled; },
       baseUrl: function () { return baseUrl; },
       entries: function () { return entriesCache.slice(); },
+      // True only when the console's own signature check (the pinned official key) accepted this exact catalog entry.
+      // The server's "official" field is never used.
+      verifiedOfficial: function (c) {
+        if (!c || !M || typeof M._ec_market_entry_official !== 'function') return false;
+        for (var i = 0; i < entriesCache.length; i++) {
+          var e = entriesCache[i];
+          if (e.slug === c.slug && e.sha256 === c.sha256 && (e.version_code | 0) === (c.version_code | 0) && e.kind === c.kind) {
+            return M._ec_market_entry_official(e._idx) === 1;
+          }
+        }
+        return false;
+      },
       restoreInstalled: restoreInstalled,
       getBootloaderOverride: getBootloaderOverride,
       armBootloaderWatchdog: armBootloaderWatchdog,
@@ -852,6 +924,7 @@
     sanitizeCartId: sanitizeCartId,
     isAllowedMarketUrl: isAllowedMarketUrl,
     resolveBaseUrl: resolveBaseUrl,
+    foreignMarketHost: foreignMarketHost,
     parseDeepLink: parseDeepLink,
     buildCartLink: buildCartLink,
     remixHeader: remixHeader,

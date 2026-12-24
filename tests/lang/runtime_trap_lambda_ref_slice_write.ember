@@ -1,0 +1,10 @@
+// expect-trap: bounds check
+// As runtime_trap_lambda_ref_slice_read, for a store: the write at index 24 of the 2-element slice is a trap, and Z[20] stays 0.
+global A: i64[4] = [10, 20, 30, 40];
+global Z: i64[64];
+fn main() -> i64 {
+  let mut k: i64 = 2;
+  let f = fn[&k](x: i64) -> i64 { k = 1000; return x; };
+  A[..k][f(24)] = 777;
+  return Z[20];
+}

@@ -150,7 +150,9 @@ node tools/market/server.cjs \
   --static-web web/console
 ```
 
-Point any Ember Pocket instance (or `/admin/`) at a local or custom server via `?market=http://127.0.0.1:8787/api/v1` (or any `https://` endpoint).
+Point any Ember Pocket instance at a local server via `?market=http://127.0.0.1:8787/api/v1`. A link that names any other `https://` host is asked about first (the host is shown, the answer is kept for that visit only); `/admin/` always talks to the server that served it.
+
+Publishing (`POST /api/v1/carts`) needs a signed-in session or a valid official Ed25519 signature. For a private test host only, `EMBER_ALLOW_ANON_PUBLISH=1` (or the `allowAnonPublish` option) lifts that.
 
 ### Cloudflare Pages Functions & Environment Variables
 
@@ -164,7 +166,7 @@ Point any Ember Pocket instance (or `/admin/`) at a local or custom server via `
   - **Google SSO:** `EMBER_OAUTH_GOOGLE_CLIENT_ID` and `EMBER_OAUTH_GOOGLE_CLIENT_SECRET` (same callback URL).
   - **Generic OIDC SSO:** `EMBER_OIDC_CLIENT_ID`, `EMBER_OIDC_CLIENT_SECRET`, `EMBER_OIDC_AUTH_URL`, `EMBER_OIDC_TOKEN_URL`, `EMBER_OIDC_USERINFO_URL`, and optional `EMBER_OIDC_NAME`.
   - **Admin Panel (`/admin/`):** `EMBER_ADMIN_EMAILS` and/or `EMBER_ADMIN_SUBS` (comma-separated bootstrap admin identities). Signed-in admins get the **Admin** link in the header and full catalog moderation, **Review Queue**, user role (`admin` / `trusted` / `author`) & ban management, leaderboard moderation, and backend telemetry at `/admin/`.
-  - **Policy & Signing:** set `EMBER_REQUIRE_AUTH=1` to require SSO login (or valid signature/token) on `POST /api/v1/carts`, and optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
+  - **Policy & Signing:** publishing always requires SSO login or a valid official signature (a made-up key or header does not count; a cart with no owner on record is replaced by an admin only), and optionally set `EMBER_OFFICIAL_PUBKEYS` to a comma-separated list of extra 64-hex Ed25519 public keys.
 
 ## 7. Approval Queue & Prompt-Injection-Resistant AI Auto-Reviewer
 

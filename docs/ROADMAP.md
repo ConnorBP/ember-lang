@@ -3490,3 +3490,53 @@ Open:
 - The CLI trap line repeats the reason after an assert's text ("assertion failed: text (assertion failed)").
 - `{n:>}` (an alignment with no width) is accepted and does nothing; an integer to enum cast is refused without saying what to write instead.
 - A parse error deep inside nested braces can still be followed by one more real-looking message (block-level recovery stops at the next `;`).
+
+## GLASSKEY HALL: the polish pass of a played review (2026-12-23, branch `feat/polish-glasskey`)
+
+A reviewer played the game: the base was sound (clear in a minute, fair timing, no lazy plan wins) but feedback misled and the songs felt alike. Seven fixes, each with a check in `console/tests/glasskey_hall_test.cjs` (section G reads the framebuffer, so what the player is shown is proven, not only the state). Charts, tunes and filters are untouched.
+
+- [x] **A song failed at its end with no warning.** The meter has a second GLOW notch at the clear line (`g_k_R * 12 / 1000` pips), pips under it are AMBER and under the fall line FLAME; the HUD shows a live `hits/need` (FLAME once the keys left cannot reach it); the fail cards say why (TOO MANY MISSES IN A ROW, THREE PANES CRACKED, TOO FEW KEYS HIT) and WRONG PRESSES n (EACH COSTS 2).
+- [x] **A late press said EARLY.** `kp_press` keeps the sign of the near key's offset: a press after the key pops LATE, before it EARLY. Three of one kind in a row show TRY OPTIONS: OFFSET once a song.
+- [x] **Long keys did not have to be held.** A drop now pushes a 0 into the meter, three stars need no drop, and the result card has HELD n/m.
+- [x] **Song 1 opened on 8 s of empty board.** A hint with the four lane glyphs shows from the first tick; bar lines (and beat dashes) scroll like keys, so speed and beat show in every gap; songs 2 to 4 say LISTEN... until the first key is on screen; the intro names the lane button ("PRESS ITS BUTTON WHEN AN INK KEY MEETS THE LINE").
+- [x] **Hit labels covered the keys to come.** Labels sit on the lane's socket under the line, no box, 12 ticks.
+- [x] **Text on lit pipes.** The ending, the title star count and the story cards' START: SKIP and PRESS A stand on dark panels; the ending lists the four songs with their stars.
+- [x] **Every song looked and opened alike.** The ready card names what is new with a drawn sample (FIRST SONG, NEW: LONG KEYS, NEW: TWO KEYS AT ONCE, LAST SONG: FAST, FULL OF GLASS) and says START PAUSES; the hall has a window sky, wall and floor per song (moonlit night, dusk, storm with lightning, pale dawn).
+- [ ] Song 4 needs one rule of its own (it is song 3 faster with more glass): a chart pass with `tools/romi_chart_draft.cjs`, more than an hour; R1 and R10 bind it and the test proves the charts stay on the music.
+- [ ] Double keys are rare in song 3 (12 of 194) and lane A carries 27 keys there against 70 on B: even it out in the draft tool.
+- [ ] Glass asks nothing of a player who reads the keys; a glass key right after an ink key in the same lane is the only real trap: more of those on the music.
+- [ ] GOOD hits do not say early or late (a small arrow would let players correct themselves).
+- [ ] The finale has no build-up: a short picture of the organ lighting pipe by pipe and Romi's bow as a drawn pose.
+- [ ] Nothing says what the stars are for; after the ending there is no reason to replay beyond the count.
+- [ ] The intro types about 12 s before PRESS A shows (a second A skips it); say "A: FASTER" on the label.
+- **For the user to judge:** how the three new halls feel in play (dusk and storm are darker, the dawn is bright: do the ink keys stay easy to read), whether the live `hits/need` in the HUD is clear, and the LATE/EARLY and OFFSET line on a real handheld. Not judged here: how it sounds.
+
+## Lantern Wall Polish Pass (2026-12-23, branch `feat/polish-lantern-wall`)
+
+A reviewer played the first pass. Verdict: the frame is good, the play is uneven. This pass answers it without a balance change: the reference plans still win, and the nights whose Dusk plans won with hundreds of glimmers unspent now lose.
+
+- **Night 1 teaches what it expects.** The card says kills pay glimmers, to keep building at night and that A on a loft upgrades it. The loss card says `YOU HAD n GLIMMERS LEFT` and `KILLS PAY: BUILD AT NIGHT TOO` when a loft was affordable (it used to say `MORE ARCHERS` after every glimmer had gone on archers). At night the glimmer number blinks while a loft is affordable.
+- **The gates speak.** A row's first foe sounds the horn and names the gate (`WAVE 2: TOP GATE`, `SEVERAL GATES` when two send at once, `THE SIEGE RAM IS AT THE GATE`); a gate about to send blinks an amber frame with the first foe of the group for 150 ticks. Sound and drawing only.
+- **The beam is capped.** A Glow Lantern pulse burns at most 4 / 6 / 8 foes (levels 1 / 2 / 3), not every foe in 4 cells. Dusk-only plans lose nights 3 and 6; reference plans win night 3 with 10 glow, night 6 with 8, night 7 with 5 and night 8 with 6. The loft text says level 1 cannot hurt armour; night 4's rows are tighter (2,535 to 1,818 ticks).
+- **Dustlings read one by one** (dark outline, light cap, dark feet), **the Siege Ram crumbles** (five bursts, a shake, a line) and **the dawn card waits 75 ticks** after the last foe, and **the ending is its own scene** (a sunrise band and eight wall lanterns that come on one by one).
+- **Small things done:** the wheel opens on the kind built last and B cancels; the Dusk HUD says `START: NIGHT MENU`; Romi hovers above the cell; the night 1 card names the new builds and the bramble icon is brighter; the dawn card says `B: LIST - A PERK IS READY`; `1 STAR`; a quiet night hints at SELECT for 2X.
+- **Test.** `console/tests/lantern_wall_test.cjs` now also checks the beam cap, armour, night 4's rows, the gate lines, the Ram's lines, the dawn beat, the loss card, the HUD blink, the ending's sunrise and lanterns, the wheel, and a run from NEW GAME to the scoreboard with the buttons only (`lantern_wall_bots/buttons.cjs`; the plan player no longer rewrites the reference plans).
+- **Still open** (the unchecked items in `TODO.md`): the score rewards not building (glow x 1000 plus unspent glimmers); whether night 5 (3 glow) and night 7 (5 glow) are too thin at a human's pace; the music agent's notes (nights 1 to 7 share one night tune, the ending runs on the Dusk tune); the web modules and the picture pins wait for the joiner.
+
+
+## Spire Flight: the polish round (2026-12-23, branch `feat/polish-spire-flight`)
+
+A reviewer played the game: the frame is good (title, story, gift, stage card say the goal; three stages with their own foes, hazards and tunes; standing still, camping and sweeping blind all lose). What spoiled it was reading the screen. Done in this round, each with a check in `console/tests/spire_flight_test.cjs` (section 8):
+
+- **Stage 2 shots readable.** The plain enemy bullet is a SPARK frame round a VOID centre and a FLAME core (it reads on red and on night); the decorative lanterns are 6, dark (EMBER on CINDER); the boss warning keeps its box on every tick and only the word WARNING blinks (the box is wider, the old text ran over its edge).
+- **A held A fires** from the stage card on (`fl_fire` reads the button raw; the arm-on-release latch stays for menus).
+- **Foes tell before they fire.** `fl_tell(k, t, x)` is true in the 16 ticks before a fire tick (spout, chain lamp, lantern turret, thimble, gilt beetle); the drawing blinks a frame round the shooter and a spot at the mouth of aimed foes; the spout and the lantern turret got a FLAME row. The Bellfly (one volley when it enters) has no tell yet.
+- **Pick-ups say what they did.** Banners at y 34 in their own slot (`g_pk`, so a boss banner is not overwritten): THISTLE / MOONBEAM LV n, (SWAPPED), MAX, FIREFLY, +1 LIFE, +1 BLOOM, SHOT WEAKER, and once per stage the first gust: GUST: FLY OUT OF THE WIND (the streaks are 2 px thick now).
+- **Stage 3 looks like its own place:** a cloud ceiling at two speeds, a few tall dark spires, a battlement wall at the bottom, no town and no amber windows; the Hush Cloud has a MIST rim.
+- **A won stage lights a spire:** it rises at x 122 (not 112: the words would touch it), the lantern is lit at tick 80 of the clear (flash, `sfx_life`), "SPIRE n OF 3 LIT"; the clear lasts 200 ticks; the result screen names the next stage.
+- **Bosses:** Grey Lamplighter 520 strength (phases at 364 and 156); the Kitebinder's aimed pairs are trios with a shot along the line to Romi, so "hold A at its height" loses from its door. A banner at tick 6000 says the boss flies off in 20 s.
+- **Score:** an unused bloom pays 500 (was 2000, which made "never press B" the best plan). Old bests stay as saved.
+
+Measured (planner that is never hit, boss clock from the door): Lamplighter 2493 ticks (41 s; was 57 s), Kitebinder 33 s. A planner that re-decides every 0.3 s clears stage 3; "track its height and hold A" loses stage 2.
+
+Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`) and the QEMU launch pins want taking again on a host build (the cart source changed; the web modules and the pins that move with them are for the joiner); the title still says "GOAL: STOP THE GREY LAMPLIGHTER" after the ending and shows no finished mark; the Hush Cloud bursts into six shots without a hint; the Kitebinder and Lamplighter hit flash is a white block; a tell for the Bellfly; the stage select already plays a deny sound on a locked stage (listen on a handheld, the reviewer heard nothing); a human playtest of the new balance (the Lamplighter fight is still about 40 to 50 s).

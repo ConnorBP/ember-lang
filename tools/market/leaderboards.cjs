@@ -167,19 +167,21 @@ function createLeaderboardStore(opts) {
           const rec = {
             higher_is_better: raw.higher_is_better !== false,
             entries: raw.entries,
+            created: true,
           };
           memBoards.set(key, rec);
           return rec;
         }
       } catch (e) { /* fall through to empty */ }
     }
-    const empty = { higher_is_better: true, entries: [] };
+    const empty = { higher_is_better: true, entries: [], created: false };
     memBoards.set(key, empty);
     return empty;
   }
 
   function saveBoard(slug, board, rec) {
     const key = slug + ':' + board;
+    rec.created = true;
     memBoards.set(key, rec);
     const fp = boardFilePath(slug, board);
     if (fp) {
@@ -269,9 +271,10 @@ function createLeaderboardStore(opts) {
     }
 
     const rec = loadBoard(slug, board);
-    const higherIsBetter = payload.higher_is_better === undefined
-      ? rec.higher_is_better
-      : payload.higher_is_better;
+    // The direction of a board is fixed by the first score that creates it; later senders cannot turn it round.
+    const higherIsBetter = (!rec.created && payload.higher_is_better !== undefined)
+      ? payload.higher_is_better
+      : rec.higher_is_better;
     const up = upsertLeaderboardEntry(rec.entries, {
       tag,
       score,
@@ -350,8 +353,38 @@ function createLeaderboardStore(opts) {
     return sendJson(res, 405, { ok: false, error: 'method not allowed' });
   }
 
+  // Moderation: removes one player's entry (by tag) from one board, or from every board of the cart when none is named.
+  function removeEntry(slug, tag, board) {
+    if (!isValidLeaderboardSlug(slug)) return false;
+    const want = String(tag || '').toUpperCase();
+    const boards = new Set();
+    if (board) boards.add(board);
+    else {
+      for (const key of memBoards.keys()) if (key.startsWith(slug + ':')) boards.add(key.slice(slug.length + 1));
+      if (dataDirCanon) {
+        try {
+          for (const f of fs.readdirSync(path.join(dataDirCanon, slug))) {
+            if (f.endsWith('.json') && normalizeBoard(f.slice(0, -5))) boards.add(f.slice(0, -5));
+          }
+        } catch (e) { /* no boards yet */ }
+      }
+    }
+    let removed = false;
+    for (const b of boards) {
+      if (!normalizeBoard(b)) continue;
+      const rec = loadBoard(slug, b);
+      const kept = rec.entries.filter((e) => e && String(e.tag).toUpperCase() !== want);
+      if (kept.length < rec.entries.length) {
+        saveBoard(slug, b, { higher_is_better: rec.higher_is_better, entries: kept });
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
   return {
     getEntries,
+    removeEntry,
     submitScore,
     handleRequest,
   };

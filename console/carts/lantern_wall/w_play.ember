@@ -1,5 +1,5 @@
 // LANTERN WALL - the board's flow: entering a night, Dusk (planning, the clock is stopped), Night (real time), Dawn (the result).
-// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on its CANCEL slot.
+// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on the kind built last (B cancels).
 
 fn w_clear_board() {
     let a: i64[] = g_w_bld[..];
@@ -41,6 +41,9 @@ fn w_enter(arg: i64) {
     g_w_spark_cd = 0;
     g_w_spark_t = 0;
     g_w_dusk_t = 0;
+    g_w_gate_t = -1;
+    g_w_gate_e = -1;
+    g_w_end_t = 0;
     g_w_brief = (arg & 256) == 0;
     g_w_cx = (g_w_lamp % GW) + 2;
     g_w_cy = g_w_lamp / GW;
@@ -63,6 +66,7 @@ fn w_romi_glide() {
 }
 
 fn w_begin_night() {
+    g_w_end_t = 0;
     g_w_ph = PH_NIGHT;
     g_w_ui = UI_FREE;
     g_w_t = 0;
@@ -100,7 +104,11 @@ fn w_finish(win: bool) {
 
 fn w_check_end() {
     if (g_w_glow <= 0) { w_finish(false); return; }
-    if (w_script_left() == 0 && w_alive() == 0) { w_finish(true); }
+    if (w_script_left() != 0 || w_alive() != 0) { g_w_end_t = 0; return; }
+    // a short beat before the dawn card, so the last foe's end is seen (the Ram crumbles here)
+    if (g_w_end_t == 0) { g_w_end_t = 75; return; }
+    g_w_end_t -= 1;
+    if (g_w_end_t == 0) { w_finish(true); }
 }
 
 // ---- Dusk and Night input ----
@@ -118,6 +126,10 @@ fn w_open_cell() {
     w_wheel_fill(c);
     if (g_w_wn <= 1) { w_say(4); sfx_deny(); return; }
     g_w_ui = UI_WHEEL;
+    // the wheel opens on the kind built last (else the first build); B cancels
+    g_w_sel = 1;
+    let wl: i64[] = g_w_wl[..];
+    for (let mut i: i64 = 1; i < g_w_wn; i += 1) { if (wl[i] == g_w_lastk) { g_w_sel = i; } }
     sfx_ok();
 }
 
@@ -166,6 +178,7 @@ fn w_wheel_input() {
     let r: i64 = w_build(c, k);
     if (r != 0) { w_say(r); sfx_deny(); return; }
     sfx_build();
+    g_w_lastk = k;
     g_w_ui = (k == B_GLOW) ? UI_AIM : UI_FREE;
     if (g_w_ph == PH_NIGHT && g_w_ui == UI_FREE) { w_say(7); }
 }

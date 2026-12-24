@@ -127,6 +127,11 @@ const BRAM_CHARGES: i64 = 6;
 const SPRING_CHARGES: i64 = 4;
 const BASH_CD: i64 = 30;
 const SIEGE_SPAWN_T: i64 = 300;
+// message codes of the prompt line (w_say): 1..8 are refusals and notes, then these
+const MSG_CRUMBLE: i64 = 16;
+const MSG_RAM: i64 = 17;
+const MSG_GATES: i64 = 18;
+const MSG_GATE: i64 = 20; // plus the script row
 
 // per kind of enemy: index 0 unused
 const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];
@@ -233,6 +238,8 @@ global g_w_xfy: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 global g_w_xfx2: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // x2
 global g_w_xfy2: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // y2
 global g_w_xft: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // ticks left
+global g_w_gate_t: i64 = -1; // the tick a row last announced its gate
+global g_w_gate_e: i64 = -1; // and the gate
 global g_w_ent: i64[3] = [0, 0, 0]; // entrance cells
 global g_w_wl: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // the wheel's builds
 global g_w_en: i64[512] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // the enemy pool, 32 slots of 16 fields (EF_*)
@@ -1490,15 +1497,15 @@ fn w_art_builds() {
         ................
         ................
         ..0.....0...0...
-        .080...080..080.
-        ..0908.0908.0900
-        .0890980989080..
-        ..08a9890a98.0..
-        .00989a9989a80..
-        ..0a9808908980..
-        .0890a98a0989...
-        ..0980890a980...
-        ...080.0890.0...
+        .090...090..090.
+        ..0a09.0a09.0a00
+        .09a0a90a9a090..
+        ..09ca9a0ca9.0..
+        .00a9acaa9ac90..
+        ..0ca909a09a90..
+        .09a0ca9c0a9a...
+        ..0a909a0ca90...
+        ...090.09a0.0...
         ....0...0.0.....
         ................
         ................
@@ -1607,30 +1614,30 @@ fn w_art_builds() {
 // LANTERN WALL - sprite bank (ids 32,33,34,35,36,37,38,39,40,41,42,43): defined on entering the board and in @on_reload.
 
 fn w_art_foes() {
-    // 32: dustling a
+    // 32: dustling a (outlined so a crowd reads one by one)
     sprite(r"""
-        ....66....
-        ..555555..
-        .55555555.
-        5505555055
-        5555555555
-        5555555555
-        .55555555.
-        ..5.55.5..
+        ...0000...
+        ..066660..
+        .05555550.
+        .05055050.
+        .05555550.
+        .05555550.
+        ..000000..
+        ..0.00.0..
         ..........
         ..........
     """, 32);
     // 33: dustling b
     sprite(r"""
         ..........
-        ...6666...
-        .55555555.
-        5505555055
-        5555555555
-        5555555555
-        .55555555.
-        .5.5..5.5.
-        ..........
+        ...0000...
+        ..066660..
+        .05555550.
+        .05055050.
+        .05555550.
+        .05555550.
+        ..000000..
+        .0.0..0.0.
         ..........
     """, 33);
     // 34: rattlepot a
@@ -1807,6 +1814,8 @@ global g_w_ry: i64 = 56;
 global g_w_spd: i64 = 1;
 global g_w_msg: i64 = 0;
 global g_w_msgt: i64 = 0;
+global g_w_lastk: i64 = 0; // the kind last built through the wheel: the wheel opens on it
+global g_w_end_t: i64 = 0; // the night is won and nothing is left: ticks before the dawn card
 global g_w_wn: i64 = 0;          // slots in the wheel
 global g_w_spark_cd: i64 = 0;
 global g_w_spark_x: i64 = -1;
@@ -1981,7 +1990,7 @@ fn w_unlocked(kind: i64) -> bool {
     return BD_NIGHT[kind] <= g_w_night + 1;
 }
 
-// the wheel for a cell: slot 0 is CANCEL, then every unlocked build that fits the cell
+// the wheel for a cell: slot 0 is CANCEL (the wheel opens on the last kind built, B cancels), then every unlocked build that fits the cell
 fn w_wheel_fill(c: i64) {
     let wl: i64[] = g_w_wl[..];
     wl[0] = 0;
@@ -1992,8 +2001,10 @@ fn w_wheel_fill(c: i64) {
     g_w_wn = n;
 }
 
+fn w_night_price(base: i64) -> i64 { return (base * RUSH_PCT + 99) / 100; }
+
 fn w_price(base: i64) -> i64 {
-    if (g_w_ph == PH_NIGHT) { return (base * RUSH_PCT + 99) / 100; }
+    if (g_w_ph == PH_NIGHT) { return w_night_price(base); }
     return base;
 }
 
@@ -2216,13 +2227,13 @@ fn w_night3() {
 
 // night 4, the twin stairs: three ways in, and the first paper kites fly over the walls
 fn w_night4() {
-    ws(1, 60, 0, E_DUST, 6, 53);
-    ws(1, 60, 2, E_DUST, 6, 53);
-    ws(2, 700, 1, E_POT, 6, 42);
-    ws(3, 1300, 1, E_KITE, 7, 53);
-    ws(4, 2100, 0, E_THIM, 2, 107);
-    ws(4, 2100, 2, E_THIM, 2, 107);
-    ws(4, 2100, 1, E_KITE, 7, 42);
+    ws(1, 60, 0, E_DUST, 6, 40);
+    ws(1, 60, 2, E_DUST, 6, 40);
+    ws(2, 500, 1, E_POT, 6, 36);
+    ws(3, 900, 1, E_KITE, 7, 40);
+    ws(4, 1400, 0, E_THIM, 2, 90);
+    ws(4, 1400, 2, E_THIM, 2, 90);
+    ws(4, 1400, 1, E_KITE, 7, 36);
 }
 
 // night 5: armour from one stair, hoppers from another, a kite flock over both
@@ -2290,10 +2301,10 @@ fn w_night_name(n: i64) {
 
 fn w_brief_line(n: i64, l: i64) {
     if (n == 0) {
-        if (l == 0) { text("DUSTLINGS CLIMB THE WALL TO SNUFF"); }
-        else if (l == 1) { text("THE GREAT LANTERN. YOU HAVE 90"); }
-        else if (l == 2) { text("GLIMMERS: THE SPOT YOU BUILD ON"); }
-        else { text("MATTERS. SOME PADS SEE MORE PATH."); }
+        if (l == 0) { text("DUSTLINGS SNUFF THE GREAT LANTERN."); }
+        else if (l == 1) { text("BUILD ON PADS THAT SEE MORE PATH."); }
+        else if (l == 2) { text("KILLS PAY GLIMMERS: KEEP BUILDING"); }
+        else { text("AT NIGHT. A ON A LOFT UPGRADES IT."); }
     } else if (n == 1) {
         if (l == 0) { text("RATTLEPOTS RUN FAST AND HOP OVER"); }
         else if (l == 1) { text("TRAPS. NEW: SAP POOLS SLOW WALKERS,"); }
@@ -2423,6 +2434,16 @@ fn w_kill(e: i64[], i: i64) {
     w_fx_add(2, x, y, 0, 0, 14);
     w_fx_add(4, x, y - 6, EN_GOLD[k], 0, 28);
     sfx_kill(k);
+    if (k == E_SIEGE) {
+        // the great ram comes apart: five bursts round it, a shake and a line (the dawn card waits, see w_check_end)
+        w_fx_add(2, x - 8, y - 4, 0, 0, 14);
+        w_fx_add(2, x + 8, y + 3, 0, 0, 13);
+        w_fx_add(2, x, y - 8, 0, 0, 12);
+        w_fx_add(2, x - 4, y + 6, 0, 0, 11);
+        w_fx_add(2, x + 5, y - 5, 0, 0, 10);
+        g_w_leak_t = 30;
+        w_say(MSG_CRUMBLE);
+    }
 }
 
 // damage through armour unless it pierces; a blocked hit makes a visible tink
@@ -2593,6 +2614,19 @@ fn w_foe_in(c: i64) -> bool {
 }
 
 // ---- the night's script: (wave, tick, entrance, kind, count, spacing) rows ----
+// a row sends its first foe: a horn and a line that names the gate (the Ram gets its own line); two gates on one tick say so.
+// Sound and text only: the night plays out the same.
+fn w_gate_say(r: i64) {
+    sfx_horn();
+    let ram: bool = g_w_sk[r] == E_SIEGE;
+    if (g_w_gate_t == g_w_t && g_w_msg == MSG_RAM) { return; }
+    if (ram) { w_say(MSG_RAM); }
+    else if (g_w_gate_t == g_w_t && g_w_se[r] != g_w_gate_e) { w_say(MSG_GATES); }
+    else { w_say(MSG_GATE + r); }
+    g_w_gate_t = g_w_t;
+    g_w_gate_e = g_w_se[r];
+}
+
 fn w_script_step(e: i64[]) {
     let sl: i64[] = g_w_sleft[..];
     let nx: i64[] = g_w_snx[..];
@@ -2602,7 +2636,9 @@ fn w_script_step(e: i64[]) {
     let sw: i64[] = g_w_sw[..];
     for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
         if (sl[r] <= 0 || g_w_t < nx[r]) { continue; }
+        let first: bool = sl[r] == g_w_sn[r];
         if (w_spawn_at(e, sk[r], se[r])) {
+            if (first) { w_gate_say(r); }
             sl[r] -= 1;
             nx[r] = g_w_t + sg[r];
             if (sw[r] > g_w_wave) { g_w_wave = sw[r]; }
@@ -2697,9 +2733,14 @@ fn w_fire_chime(e: i64[], c: i64) {
     sfx_chime();
 }
 
-// the beam: cells 1..len from the lantern along its aim (0 N, 1 E, 2 S, 3 W); every ground enemy in one takes a point
+// the beam: cells 1..len from the lantern along its aim (0 N, 1 E, 2 S, 3 W); a pulse burns up to w_beam_cap foes in them, a point each
 fn w_beam_len(c: i64) -> i64 {
     return (g_w_lvl[c] >= 2) ? 5 : 4;
+}
+
+fn w_beam_cap(c: i64) -> i64 {
+    let lv: i64 = g_w_lvl[c];
+    return (lv >= 3) ? 8 : ((lv == 2) ? 6 : 4);
 }
 
 fn w_fire_glow(e: i64[], c: i64) {
@@ -2711,7 +2752,9 @@ fn w_fire_glow(e: i64[], c: i64) {
     let len: i64 = w_beam_len(c);
     let bx: i64 = w_x(c);
     let by: i64 = w_y(c);
-    for (let mut i: i64 = 0; i < NEN; i += 1) {
+    let cap: i64 = w_beam_cap(c);
+    let mut hits: i64 = 0;
+    for (let mut i: i64 = 0; i < NEN && hits < cap; i += 1) {
         let b: i64 = i * ES;
         let k: i64 = e[b + EF_K];
         if (k == 0 || k == E_KITE) { continue; }
@@ -2721,6 +2764,7 @@ fn w_fire_glow(e: i64[], c: i64) {
         if (steps < 1 || steps > len) { continue; }
         if (dxs != 0 && ey != by) { continue; }
         if (dys != 0 && ex != bx) { continue; }
+        hits += 1;
         w_hurt(e, i, 1, true);
     }
 }
@@ -3018,7 +3062,7 @@ fn w_draw_romi() {
     let bob: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
     let casting: bool = g_w_spark_t > 0;
     let id: i64 = casting ? 12 : (g_w_ph == PH_NIGHT ? ROMI_FLAP[(g_t / 4) % 4] : (g_w_ui == UI_FREE ? 9 : ROMI_FLAP[(g_t / 6) % 4]));
-    spr(id, g_w_rx - 6, g_w_ry - 8 - bob, 0);
+    spr(id, g_w_rx - 6, g_w_ry - 14 - bob, 0);
 }
 
 fn w_draw_cursor() {
@@ -3056,6 +3100,7 @@ fn w_draw_hud() {
     rect(0, HUD_H - 1, 160, 1);
     spr(44, 2, 2, 0);
     color(g_w_gold > 0 ? GLOW : FOG);
+    if (g_w_ph == PH_NIGHT && g_w_gold >= w_price(BD_COST[B_ARCH]) && (g_t / 8) % 2 == 0) { color(AMBER); }
     cursor(12, 3);
     num(g_w_gold);
     for (let mut i: i64 = 0; i < GLOW_MAX; i += 1) {
@@ -3074,13 +3119,14 @@ fn w_draw_prompt() {
     if (g_w_msgt > 0) { w_draw_msg(g_w_msg); return; }
     if (g_w_ui == UI_WHEEL || g_w_ui == UI_CARD) { color(FOG); text("LEFT RIGHT CHOOSE   A OK   B BACK"); return; }
     if (g_w_ui == UI_AIM) { color(GLOW); text("D-PAD AIMS THE BEAM   A SETS IT"); return; }
-    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: BEGIN NIGHT"); return; }
+    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: NIGHT MENU"); return; }
     color(FOG);
     text("WAVE ");
     num(g_w_wave);
     text("/");
     num(g_w_nwave);
-    text("  A BUILD  B HOLD: SPARK");
+    if (g_w_spd == 1 && w_alive() == 0) { color(AMBER); text("  QUIET: SELECT = 2X"); }
+    else { text("  A BUILD  B HOLD: SPARK"); }
 }
 
 fn w_draw_msg(m: i64) {
@@ -3092,7 +3138,43 @@ fn w_draw_msg(m: i64) {
     else if (m == 5) { text("NO BOARD TO REBUILD"); }
     else if (m == 6) { text("REBUILT"); }
     else if (m == 7) { text("NIGHT BUILDS COST 25% MORE"); }
+    else if (m == MSG_CRUMBLE) { text("THE RAM CRUMBLES"); }
+    else if (m == MSG_RAM) { text("THE SIEGE RAM IS AT THE GATE"); }
+    else if (m == MSG_GATES) { text("WAVE "); num(g_w_wave); text(": SEVERAL GATES"); }
+    else if (m >= MSG_GATE) {
+        let r: i64 = m - MSG_GATE;
+        let e: i64 = g_w_se[r];
+        text("WAVE ");
+        num(g_w_sw[r]);
+        if (g_w_nent <= 1) { text(" IS COMING"); }
+        else if (e == 0) { text(": TOP GATE"); }
+        else if (e == g_w_nent - 1) { text(": BOTTOM GATE"); }
+        else { text(": MIDDLE GATE"); }
+    }
     else { text("THE BOARD IS EMPTY"); }
+}
+
+// at night, a gate about to send a group blinks an amber frame and shows the first foe of the group
+fn w_draw_gate_warn() {
+    if (g_w_ph != PH_NIGHT) { return; }
+    let sl: i64[] = g_w_sleft[..];
+    let sn: i64[] = g_w_sn[..];
+    let nx: i64[] = g_w_snx[..];
+    let se: i64[] = g_w_se[..];
+    let sk: i64[] = g_w_sk[..];
+    let en: i64[] = g_w_ent[..];
+    light(100);
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
+        if (sl[r] != sn[r] || nx[r] - g_w_t >= 150) { continue; }
+        let c: i64 = en[se[r]];
+        let x: i64 = w_cell_px(c);
+        let y: i64 = w_cell_py(c);
+        let k: i64 = sk[r];
+        let w: i64 = (k == E_SIEGE) ? 24 : ((k == E_MOP) ? 16 : 10);
+        let h: i64 = (k == E_SIEGE) ? 16 : ((k == E_MOP) ? 12 : ((k == E_THIM) ? 12 : ((k == E_KITE) ? 8 : 10)));
+        spr(w_foe_spr(k, g_t), x + 8 - w / 2, y + 8 - h / 2, 0);
+        if ((g_t / 6) % 2 == 0) { color(AMBER); rectb(x, y, 16, 16); }
+    }
 }
 
 // the whole board frame
@@ -3106,6 +3188,7 @@ fn w_draw() {
     light(-1);
     w_draw_tiles();
     w_draw_routes();
+    w_draw_gate_warn();
     w_draw_lamp();
     w_draw_builds();
     w_draw_foes();
@@ -3137,9 +3220,9 @@ fn w_bname(k: i64) {
 
 fn w_bdesc(k: i64) {
     if (k == 0) { text("CLOSE THIS MENU"); }
-    else if (k == B_ARCH) { text("SHOOTS GROUND AND AIR. ARMOUR -1."); }
+    else if (k == B_ARCH) { text("AIR+GROUND. LV 1 CANNOT HURT ARMOUR"); }
     else if (k == B_CHIME) { text("SLOWS EVERY FOE NEAR. NO DAMAGE."); }
-    else if (k == B_GLOW) { text("A BEAM BURNS GROUND FOES IN A LINE."); }
+    else if (k == B_GLOW) { text("BURNS UP TO 4 FOES IN A LINE."); }
     else if (k == B_NEST) { text("PIXIES HIT FLIERS ONLY. STRONG."); }
     else if (k == B_HEDGE) { text("BLOCKS THE WAY. RAMS BASH IT."); }
     else if (k == B_BRAM) { text("THORNS HURT WALKERS. POTS HOP IT."); }
@@ -3150,7 +3233,7 @@ fn w_bdesc(k: i64) {
 fn w_updesc(k: i64, l: i64) {
     if (k == B_ARCH) { if (l == 2) { text("2 DAMAGE A SHOT"); } else { text("2 DAMAGE, TWICE AS OFTEN"); } }
     else if (k == B_CHIME) { if (l == 2) { text("ALSO HURTS WALKERS, PAST ARMOUR"); } else { text("A WIDER RING"); } }
-    else if (k == B_GLOW) { if (l == 2) { text("THE BEAM REACHES 5 CELLS"); } else { text("BURNS NEARLY TWICE AS FAST"); } }
+    else if (k == B_GLOW) { if (l == 2) { text("REACHES 5 CELLS, BURNS UP TO 6"); } else { text("NEARLY TWICE AS FAST, UP TO 8"); } }
     else { if (l == 2) { text("3 DAMAGE A STING"); } else { text("TWO PIXIES AT ONCE"); } }
 }
 
@@ -3219,7 +3302,8 @@ fn w_draw_card() {
     if (w_is_tower(k)) { text("  LEVEL "); num(g_w_lvl[c]); }
     color(FROST);
     cursor(6, py + 13);
-    w_bdesc(k);
+    if (k == B_GLOW && g_w_lvl[c] > 1) { text("BURNS UP TO "); num(w_beam_cap(c)); text(" FOES IN A LINE."); }
+    else { w_bdesc(k); }
     let up: i64 = w_up_cost(c);
     let rows: i64 = w_card_rows();
     for (let mut i: i64 = 0; i < rows; i += 1) {
@@ -3318,18 +3402,30 @@ fn w_draw_brief() {
         if (BD_NIGHT[k] == g_w_night + 1) { spr(BD_SPR[k], x, 62, 0); x += 17; any = true; }
     }
     if (!any) { color(FOG); cursor(62, 68); text("NONE: USE YOUR KIT"); }
+    else {
+        color(FOG);
+        cursor(10, 79);
+        let mut first: bool = true;
+        for (let mut k: i64 = 1; k <= 8; k += 1) {
+            if (BD_NIGHT[k] == g_w_night + 1) {
+                if (!first) { text(", "); }
+                w_bname(k);
+                first = false;
+            }
+        }
+    }
     // the foes
     color(AMBER);
-    cursor(10, 86);
+    cursor(10, 88);
     text("THEY COME:");
     let mut fx: i64 = 10;
     for (let mut k: i64 = 1; k <= 6; k += 1) {
         let n: i64 = w_count_kind(k);
         if (n == 0) { continue; }
         let h: i64 = (k == E_SIEGE) ? 16 : 12;
-        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 97, 0);
+        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 99, 0);
         color(FROST);
-        cursor(fx + 2, 114);
+        cursor(fx + 2, 116);
         text("X");
         num(n);
         fx += (k == E_SIEGE) ? 28 : ((k == E_MOP) ? 20 : 17);
@@ -3371,6 +3467,11 @@ fn w_draw_dawn() {
         if (g_w_night + 1 == NIGHTS) { text("ONWARD"); } else { text("NEXT NIGHT"); }
         color(FOG);
         text("  B: LIST");
+        if (w_perk_ready()) {
+            color(AMBER);
+            cursor(26, 112);
+            text("B: LIST - A PERK IS READY");
+        }
     } else {
         ui_text_c("THE LANTERN WENT DARK", 30, FLAME);
         ui_text_c("THE GLOAM GOT THROUGH", 41, FROST);
@@ -3379,11 +3480,17 @@ fn w_draw_dawn() {
         w_lost_hint(w_worst_leak());
         color(FROST);
         cursor(22, 63);
-        w_lost_tip(w_worst_leak());
+        if (g_w_gold >= w_night_price(BD_COST[B_ARCH])) {
+            text("YOU HAD ");
+            num(g_w_gold);
+            text(" GLIMMERS LEFT.");
+            cursor(22, 70);
+            text("KILLS PAY: BUILD AT NIGHT TOO.");
+        } else { w_lost_tip(w_worst_leak()); }
         color(FOG);
-        cursor(22, 77);
+        cursor(22, 81);
         text("NOTHING IS LOST.");
-        cursor(22, 86);
+        cursor(22, 90);
         text("START, REBUILD LAST BOARD");
         color(GLOW);
         cursor(26, 104);
@@ -3391,6 +3498,13 @@ fn w_draw_dawn() {
         color(FOG);
         text("  B: LIST");
     }
+}
+
+// the stars not yet spent cover the cheapest perk still to buy
+fn w_perk_ready() -> bool {
+    let have: i64 = sv_stars_total() - sv_stars_spent();
+    for (let mut p: i64 = 0; p < 4; p += 1) { if (!sv_perk(p) && PERK_COST[p] <= have) { return true; } }
+    return false;
 }
 
 // the kind that leaked most (ties go to the more dangerous kind)
@@ -3417,7 +3531,7 @@ fn w_draw_overlay() {
 // --- end import: w_ui.ember ---
 // --- begin import: w_play.ember ---
 // LANTERN WALL - the board's flow: entering a night, Dusk (planning, the clock is stopped), Night (real time), Dawn (the result).
-// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on its CANCEL slot.
+// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on the kind built last (B cancels).
 
 fn w_clear_board() {
     let a: i64[] = g_w_bld[..];
@@ -3459,6 +3573,9 @@ fn w_enter(arg: i64) {
     g_w_spark_cd = 0;
     g_w_spark_t = 0;
     g_w_dusk_t = 0;
+    g_w_gate_t = -1;
+    g_w_gate_e = -1;
+    g_w_end_t = 0;
     g_w_brief = (arg & 256) == 0;
     g_w_cx = (g_w_lamp % GW) + 2;
     g_w_cy = g_w_lamp / GW;
@@ -3481,6 +3598,7 @@ fn w_romi_glide() {
 }
 
 fn w_begin_night() {
+    g_w_end_t = 0;
     g_w_ph = PH_NIGHT;
     g_w_ui = UI_FREE;
     g_w_t = 0;
@@ -3518,7 +3636,11 @@ fn w_finish(win: bool) {
 
 fn w_check_end() {
     if (g_w_glow <= 0) { w_finish(false); return; }
-    if (w_script_left() == 0 && w_alive() == 0) { w_finish(true); }
+    if (w_script_left() != 0 || w_alive() != 0) { g_w_end_t = 0; return; }
+    // a short beat before the dawn card, so the last foe's end is seen (the Ram crumbles here)
+    if (g_w_end_t == 0) { g_w_end_t = 75; return; }
+    g_w_end_t -= 1;
+    if (g_w_end_t == 0) { w_finish(true); }
 }
 
 // ---- Dusk and Night input ----
@@ -3536,6 +3658,10 @@ fn w_open_cell() {
     w_wheel_fill(c);
     if (g_w_wn <= 1) { w_say(4); sfx_deny(); return; }
     g_w_ui = UI_WHEEL;
+    // the wheel opens on the kind built last (else the first build); B cancels
+    g_w_sel = 1;
+    let wl: i64[] = g_w_wl[..];
+    for (let mut i: i64 = 1; i < g_w_wn; i += 1) { if (wl[i] == g_w_lastk) { g_w_sel = i; } }
     sfx_ok();
 }
 
@@ -3584,6 +3710,7 @@ fn w_wheel_input() {
     let r: i64 = w_build(c, k);
     if (r != 0) { w_say(r); sfx_deny(); return; }
     sfx_build();
+    g_w_lastk = k;
     g_w_ui = (k == B_GLOW) ? UI_AIM : UI_FREE;
     if (g_w_ph == PH_NIGHT && g_w_ui == UI_FREE) { w_say(7); }
 }
@@ -3852,10 +3979,10 @@ fn how_draw() {
         cursor(9, 60); text("SELECT   NIGHT: 2X SPEED");
         cursor(9, 70); text("         DUSK: REBUILD LAST BOARD");
         color(AMBER);
-        cursor(9, 86); text("THE WHEEL OPENS ON CANCEL: PICK WITH");
-        cursor(9, 94); text("LEFT AND RIGHT, THEN A. NO ONE KIND");
-        cursor(9, 102); text("OF TOWER WINS EVERY NIGHT: CHECK");
-        cursor(9, 110); text("THE NIGHT'S CARD FOR WHO IS COMING.");
+        cursor(9, 86); text("THE WHEEL OPENS ON YOUR LAST KIND:");
+        cursor(9, 94); text("A BUILDS IT AGAIN, LEFT AND RIGHT");
+        cursor(9, 102); text("PICK ANOTHER, B CANCELS. NO ONE");
+        cursor(9, 110); text("TOWER WINS ALL: READ EACH NIGHT.");
     }
     ui_text_c("LEFT RIGHT: PAGE   B: BACK", 128, FOG);
 }
@@ -4336,11 +4463,36 @@ fn scene_typed_all() -> bool {
     return g_scene_t / 2 >= 300;
 }
 
+// the ending's sunrise: dawn climbs over the wall, and the eight wall lanterns come on one by one (a gap holds Romi)
+fn end_lantern_x(i: i64) -> i64 {
+    return (i < 4) ? 8 + i * 18 : 98 + (i - 4) * 18;
+}
+
+fn end_lantern_at(i: i64) -> i64 { return 60 + i * 45; }
+
+fn scene_dawn() {
+    light(-1);
+    let h: i64 = min_i64(14, g_scene_t / 20);
+    color(EMBER);
+    rect(0, 53 - h, 160, h);
+    color(AMBER);
+    rect(0, 53 - (h * 2) / 3, 160, (h * 2) / 3);
+    color(GLOW);
+    rect(0, 53 - h / 3, 160, h / 3);
+    color(STEEL);
+    rect(0, 53, 160, 3);
+    light(100);
+    for (let mut i: i64 = 0; i < 8; i += 1) {
+        spr(g_scene_t >= end_lantern_at(i) ? 45 : 46, end_lantern_x(i), 46, 0);
+    }
+}
+
 fn scene_draw() {
     backlight(100);
     light(-1);
     camera(0, 0);
     ui_backdrop();
+    if (g_scene == SCENE_END) { scene_dawn(); }
     light(100);
     spr(g_scene == SCENE_INTRO ? 13 : 9, 76, 40, 0);
     ui_panel(4, 56, 152, 84, SLATE);
@@ -4370,6 +4522,9 @@ fn scene_stats_draw() {
 
 fn scene_tick() {
     g_scene_t += 1;
+    if (g_scene == SCENE_END) {
+        for (let mut i: i64 = 0; i < 8; i += 1) { if (g_scene_t == end_lantern_at(i)) { sfx_ok(); } }
+    }
     if (g_scene == SCENE_END && g_end_page == 1) {
         if (in_cancel()) { mode_enter(M_LIST, 0); }
         else if (in_ok()) { lb_ui_open(sv_total_score(), true); sfx_ok(); }
@@ -4455,7 +4610,7 @@ fn list_draw() {
             color(sel ? GLOW : FOG);
             cursor(14, y); text("WALL PERKS");
             color(FOG);
-            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS");
+            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); if (sv_stars_total() - sv_stars_spent() == 1) { text(" STAR"); } else { text(" STARS"); }
             continue;
         }
         let open: bool = i <= sv_cleared();

@@ -60,6 +60,13 @@ jobs:
         run: |
           ./build_rel_linux_x64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_x64.em"
           test -s "$RUNNER_TEMP/opt_x64.em"
+          # the compiler itself, as the other systems check it: hello.ember (109) and the validation program (177), plain and with passes
+          expect() { local want="$1"; shift; set +e; "$@"; local rc=$?; set -e
+                     [ "$rc" -eq "$want" ] || { echo "::error::$* rc=$rc (want $want)"; exit 1; }; }
+          expect 109 ./build_rel_linux_x64/ember_cli run hello.ember
+          expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main
+          expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr
+          expect 177 ./build_rel_linux_x64/ember_cli run --load-em "$RUNNER_TEMP/opt_x64.em" --fn main
           bash console/linux/test_headless.sh build_rel_linux_x64/ember_pocket_native
           bash console/linux/test_market_live.sh build_rel_linux_x64/ember_pocket_native
       - name: Package Linux x86_64 release archive

@@ -72,6 +72,7 @@ const FLY_CD: i64 = 12;
 const BLOOM_T: i64 = 45;
 const BLOOM_MAX: i64 = 5;
 const BLOOM_DMG: i64 = 20;
+const BLOOM_PAY: i64 = 500;      // points per unused bloom at the result (2000 made "never press B" the best score plan)
 const INV_HIT: i64 = 90;         // i-frames after a hit (the heart pulses)
 const LIVES0: i64 = 3;
 const ARM_DIST: i64 = 24;        // a bullet that spawns this close to the heart starts in telegraph

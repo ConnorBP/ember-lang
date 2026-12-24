@@ -97,6 +97,7 @@ wave1_music_js() {
   echo "== music_kit_test (wasm2js): $((SECONDS - t_music)) s (time is information only)"
   node "$ROOT/console/tests/music_balance_test.cjs" "$ROOT" > "$LOGDIR/music_balance.log" 2>&1 || { tail -20 "$LOGDIR/music_balance.log"; echo "::error::music_balance_test failed"; sub_rc=1; }
   grep -q '^music_balance_test: PASS$' "$LOGDIR/music_balance.log" || { echo "::error::music_balance_test printed no PASS line"; sub_rc=1; }
+  node "$ROOT/console/tests/music_mix_web_test.cjs" "$ROOT" > "$LOGDIR/music_mix_web.log" 2>&1 || { tail -20 "$LOGDIR/music_mix_web.log"; echo "::error::music_mix_web_test failed"; sub_rc=1; }
   return "$sub_rc"
 }
 
@@ -226,6 +227,9 @@ wave1_music_wasm_and_fast() {
   # leaderboard_test: Global Leaderboards (character-limited player IDs, server.cjs + Pages Function parity, EP.CartMarket bridge)
   node "$ROOT/console/tests/leaderboard_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/leaderboard.log" 2>&1 || { tail -40 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test failed"; sub_rc=1; }
   grep -q '^leaderboard_test: PASS$' "$LOGDIR/leaderboard.log" || { tail -20 "$LOGDIR/leaderboard.log"; echo "::error::leaderboard_test printed no PASS line"; sub_rc=1; }
+  # market_audit_test: the pinned signing key against the shipped carts, publishing needs a session or an official signature, GET requests write nothing, scoreboard direction and admin delete, ?market= links and the OFFICIAL badge, git ignore and the CI triggers
+  node "$ROOT/console/tests/market_audit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_audit.log" 2>&1 || { tail -40 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test failed"; sub_rc=1; }
+  grep -q '^market_audit_test: PASS$' "$LOGDIR/market_audit.log" || { tail -20 "$LOGDIR/market_audit.log"; echo "::error::market_audit_test printed no PASS line"; sub_rc=1; }
   # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
   t_ls=$SECONDS
   node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }
@@ -563,9 +567,9 @@ wave2_mod_wasm2js() {
 # pull request, and together they take longer than Cloudflare gives a build (a build of 2026-12-23 ran into its 20 minutes).
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
-    module=""; case "$t" in cart_market_test|leaderboard_test) module="$ROOT/web/console/ember_console.js" ;; esac
+    module=""; case "$t" in cart_market_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"
     else tail -30 "$LOGDIR/deploy_$t.log"; echo "::error::$t failed"; sub_rc=1; fi
   done

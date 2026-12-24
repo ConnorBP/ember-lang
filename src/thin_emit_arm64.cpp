@@ -1850,6 +1850,12 @@ struct EmitCtx {
         std::unordered_map<VReg, std::vector<Pos>> uses;
         std::vector<std::vector<std::pair<uint32_t, FrameRange>>> writes(thf.blocks.size());
         std::vector<FrameRange> wtmp;
+        std::vector<int64_t> taken;
+        for (const auto& bk : thf.blocks)
+            for (const auto& in : bk.instrs)
+                if (in.op == ThinOp::FieldAddr && in.src1 == 0 && in.meta.frame_off + in.meta.field_off < 0)
+                    taken.push_back(int64_t(in.meta.frame_off) + in.meta.field_off);
+        std::sort(taken.begin(), taken.end()); taken.erase(std::unique(taken.begin(), taken.end()), taken.end());
         auto use = [&](VReg v, Pos p, bool two) {
             if (v == 0) return;
             uses[v].push_back(p);
@@ -1875,6 +1881,7 @@ struct EmitCtx {
                 // ── direct frame writes ──
                 wtmp.clear();
                 frame_writes(in, wtmp);
+                if (is_call_op(in.op)) for (int64_t t : taken) wtmp.push_back({t, t + 8});
                 for (const FrameRange& r : wtmp) writes[b].push_back({i, r});
                 // ── defs ──
                 if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;

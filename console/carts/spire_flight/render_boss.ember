@@ -1,0 +1,100 @@
+// SPIRE FLIGHT - drawing the three bosses (from primitives; hp bar and flash). Split from render.ember.
+
+// ---- bosses (drawn from primitives; hp bar and flash) ----
+fn rd_boss_flash() {
+    if (g_bo_fl > 0) { for (let mut c: i64 = 1; c < 15; c += 1) { pal(c, SPARK); } }
+}
+
+fn rd_weathercock(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    // the pole and the crossed arms of the vane (they spin)
+    color(VOID); rect(x - 2, y - 17, 5, 36);
+    color(STEEL); rect(x - 1, y - 16, 3, 34);
+    let a: i64 = (t / 3) & 31;
+    color(MIST);
+    line(x + DIRX[a] / 12, y + 14 + DIRY[a] / 40, x - DIRX[a] / 12, y + 14 - DIRY[a] / 40);
+    line(x + DIRX[(a + 8) & 31] / 12, y + 14 + DIRY[(a + 8) & 31] / 40, x - DIRX[(a + 8) & 31] / 12, y + 14 - DIRY[(a + 8) & 31] / 40);
+    // the bird: tail fan, body, wing, head, comb, beak
+    rd_boss_flash();
+    color(VOID); circ(x - 1, y + 1, 11);
+    color(EMBER); circ(x - 1, y + 1, 10);
+    color(FLAME); circ(x - 2, y, 7);
+    color(BLAZE); circ(x - 3, y - 1, 3);
+    let wf: i64 = ((t / 6) & 1) == 0 ? -3 : 3;
+    color(AMBER); line(x + 4, y - 3, x + 14, y - 7 + wf); line(x + 4, y, x + 16, y - 2 + wf); line(x + 4, y + 3, x + 15, y + 3 + wf);
+    color(GLOW); line(x + 6, y - 2, x + 15, y - 5 + wf);
+    color(VOID); circ(x - 11, y - 8, 6);
+    color(FLAME); circ(x - 11, y - 8, 5);
+    color(AMBER); rect(x - 16, y - 9, 5, 2); rect(x - 17, y - 8, 2, 2);
+    color(SPARK); rect(x - 12, y - 10, 2, 2);
+    color(VOID); rect(x - 12, y - 10, 1, 1);
+    color(EMBER); rect(x - 13, y - 15, 2, 3); rect(x - 10, y - 16, 2, 4); rect(x - 7, y - 15, 2, 3);
+    palreset();
+}
+
+fn rd_kitebinder(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a hooded figure with a cloak of folded paper
+    color(VOID); rect(x - 10, y - 6, 22, 24);
+    color(CINDER); rect(x - 9, y - 5, 20, 22);
+    color(EMBER); rect(x - 7, y + 2, 16, 14);
+    color(FLAME); rect(x - 5, y + 7, 12, 8);
+    color(VOID); circ(x, y - 11, 8);
+    color(CINDER); circ(x, y - 11, 7);
+    color(AMBER); rect(x - 4, y - 12, 9, 4);
+    color(VOID); rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    color(SPARK); rect(x - 2, y - 11, 1, 1); rect(x + 2, y - 11, 1, 1);
+    // three kites on strings, circling
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let a: i64 = (t / 4 + k * 11) & 31;
+        let kx: i64 = x + DIRX[a] / 7;
+        let ky: i64 = y - 6 + DIRY[a] / 9;
+        color(MIST);
+        line(x, y - 2, kx, ky);
+        color(VOID); rect(kx - 5, ky - 5, 11, 11);
+        color(k == 1 ? GLOW : (k == 2 ? BLAZE : AMBER));
+        line(kx, ky - 5, kx + 5, ky); line(kx + 5, ky, kx, ky + 5); line(kx, ky + 5, kx - 5, ky); line(kx - 5, ky, kx, ky - 5);
+        rect(kx - 2, ky - 2, 5, 5);
+        color(EMBER);
+        rect(kx, ky - 1, 1, 3);
+        rect(kx - 1, ky, 3, 1);
+    }
+    palreset();
+}
+
+fn rd_lamplighter(x: i64, y: i64) {
+    let t: i64 = g_bo_t;
+    rd_boss_flash();
+    // a tall grey figure: robe, hood, a snuffer on a long pole
+    color(VOID); rect(x - 9, y - 4, 20, 26);
+    color(STEEL); rect(x - 8, y - 3, 18, 24);
+    color(SLATE); rect(x - 6, y + 4, 14, 17);
+    color(DUSK); rect(x - 6, y + 17, 14, 4);
+    color(VOID); circ(x + 1, y - 10, 8);
+    color(FOG); circ(x + 1, y - 10, 7);
+    color(STEEL); circ(x + 1, y - 10, 5);
+    color(VOID); rect(x - 3, y - 12, 7, 5);
+    color(g_bo_ph == 1 ? AMBER : MIST);
+    rect(x - 2, y - 11, 2, 2); rect(x + 2, y - 11, 2, 2);
+    let sw: i64 = SIN64[(t / 2) & 63] / 40;
+    color(VOID); line(x - 6, y + 4, x - 32, y - 14 + sw); line(x - 6, y + 5, x - 32, y - 13 + sw);
+    color(MIST); line(x - 6, y + 3, x - 32, y - 15 + sw);
+    // the snuffer: a cone at the pole's tip
+    color(VOID); rect(x - 38, y - 22 + sw, 9, 9);
+    color(FOG); rect(x - 37, y - 21 + sw, 7, 7);
+    color(MIST); rect(x - 37, y - 21 + sw, 7, 2);
+    palreset();
+}
+
+fn rd_boss() {
+    if (!g_bo_on) { return; }
+    light(100);
+    let x: i64 = g_bo_x / FP;
+    let y: i64 = g_bo_y / FP;
+    if (g_bo_st == 2 && ((g_bo_dead_t / 2) & 1) == 0) { return; }
+    if (g_bo_id == 0) { rd_weathercock(x, y); }
+    else if (g_bo_id == 1) { rd_kitebinder(x, y); }
+    else { rd_lamplighter(x, y); }
+}
+

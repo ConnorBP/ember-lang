@@ -484,6 +484,37 @@ static void sec_shapes() {
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
+// A by-reference lambda capture that a call changes: values read before the call keep their value, and a checked index stays
+// checked, on the interpreter and on the native JIT alike (this runs under --backend jit as console_headless_jit).
+static void sec_lambda_refs() {
+    cold_start_defaults();
+    const std::string ok =
+        "global A: i64[4] = [10, 20, 30, 40];\nglobal Z: i64[64];\n"
+        "global a: i64 = 0; global b: i64 = 0; global out: i64 = 0; global t: i64 = 0;\n"
+        "fn pick(x: i64, y: i64) -> i64 { return x * 100000 + y; }\n"
+        "@on_tick fn tick() {\n"
+        "  t += 1;\n  Z[20] = 4242;\n  let mut k: i64 = 2;\n"
+        "  let g = fn[&k](x: i64) -> i64 { k = k + 1000; return x; };\n"
+        "  let mut i: i64 = 0;\n  while (i < 3) { a = a + (k + g(1)); i += 1; }\n"
+        "  k = 2;\n  let th = fn[&k](x: i64) -> i64 { k = 1000; if (x == 5) { throw 7; } return x; };\n"
+        "  try { b = pick(k, th(5)); } catch (e) { b = k; }\n"
+        "  let mut j: i64 = 0;\n  while (j < 2) { k = 2; out = out + A[..k][g(j)]; j += 1; }\n"
+        "}\n";
+    check(load(ok, 1) == 0, "lambda refs: the cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+    check(ec_tick(0) == 0, "lambda refs: the tick runs");
+    check(gi("a") == 3009 && gi("b") == 1000 && gi("out") == 30,
+          "lambda refs: values read before a call that changes a captured local keep their value (a, b, out = " +
+              std::to_string(gi("a")) + ", " + std::to_string(gi("b")) + ", " + std::to_string(gi("out")) + ")");
+    const std::string bad =
+        "global A: i64[4] = [10, 20, 30, 40];\nglobal Z: i64[64];\nglobal out: i64 = 0;\n"
+        "@on_tick fn tick() {\n  Z[20] = 4242;\n  let mut k: i64 = 2;\n"
+        "  let f = fn[&k](x: i64) -> i64 { k = 1000; return x; };\n"
+        "  out = A[..k][f(24)];\n}\n";
+    check(load(bad, 1) == 0, "lambda refs: the second cart loads: " + std::string(ec_diag_ptr(), size_t(ec_diag_len())));
+    check(ec_tick(0) != 0 && gi("out") == 0, "lambda refs: an index past the slice made before the call traps, it does not read the next array");
+    cold_start_defaults();
+}
+
 static void sec_nomodule() {
     section(0, "no module yet");
     check(ec_stat(4) == 2, "status IDLE before any load");
@@ -7966,6 +7997,7 @@ int main(int argc, char** argv) {
     };
     sec_nomodule();
     sec_shapes();
+    sec_lambda_refs();
     sec_embedded(names);
     if (g_palette_only) {
         sec_palette();

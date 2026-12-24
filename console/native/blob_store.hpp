@@ -127,6 +127,14 @@ public:
         }
     }
 
+    // A cart failed to start: nothing it leaves waiting may be written under the name of the cart that was bound before it.
+    void unbind() {
+        wait_idle(8000);
+        drain_done();
+        std::lock_guard<std::mutex> lk(m_);
+        base_.clear();
+    }
+
     // After each tick: take what the cart saved, report what the thread has finished.
     void poll() {
         for (int s = 0; s < kBlobSlots; ++s) {

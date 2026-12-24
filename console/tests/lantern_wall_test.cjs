@@ -11,8 +11,9 @@ const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const lib = require('./lantern_wall_bots/lib.cjs');
 const P = require('./lantern_wall_bots/plans.cjs');
 const refs = require('./lantern_wall_bots/refs.cjs');
+const { Player } = require('./lantern_wall_bots/buttons.cjs');
 const Words = require('./lantern_wall_bots/lint_words.cjs');
-const { A, B, ST, U, D, SE } = lib;
+const { A, B, ST, U, D, SE, R } = lib;
 const BUDGET = 1000000, TARGET = 300000;
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } else console.log('ok: ' + m); };
@@ -34,6 +35,131 @@ function lint() {
     }
   }
   ok(bad === 0, 'lint: no forbidden word, pronoun or stray TIDE sprite in ' + files.length + ' files');
+}
+
+
+// ---- 5: the rules this polish changed, one by one, on fresh sessions ----
+async function rules(modjs, bundle) {
+  const S = await lib.open(modjs);
+  S.start(lib.instrument(bundle));
+  S.idle(5);
+  const hpOf = (k) => { const r = S.foe(k), o = []; for (let i = 0; i < r.length; i += 4) o.push(r[i + 2]); return o; };
+  // the beam burns at most 4 / 6 / 8 foes a pulse (night 3, where the lantern is unlocked; a pile of dustlings with 5 HP)
+  for (const [lv, cap] of [[1, 4], [2, 6], [3, 8]]) {
+    S.setupNight(2, false); S.idle(1);
+    S.build(26, 3, lv, 0, false); S.beginNight();
+    S.spawn(1, 16, 12); S.steps(1);
+    const hurt = hpOf(1).filter((h) => h < 5).length;
+    ok(hurt === cap, 'beam cap: a level ' + lv + ' Glow Lantern burns ' + hurt + ' of 12 foes in a pulse (cap ' + cap + ')');
+  }
+  // nights 3 and 6 are no longer won by a handful of Dusk builds and then watching
+  for (const [n, dusk] of [[2, [[26, 1], [59, 3, 1, 3], [44, 2]]], [5, [[11, 3, 1, 1], [61, 3, 1, 1], [32, 2], [22, 1]]]]) {
+    S.setupNight(n, false); S.idle(1);
+    const r = P.playPlan(S, { dusk });
+    ok(!r.win, 'night ' + (n + 1) + ': a few Dusk builds and then only watching lose (glow ' + r.glow + ', ' + r.gold + ' glimmers unspent)');
+  }
+  // a level 1 loft cannot hurt a Thimble Guard; level 2 can
+  for (const [lv, hurts] of [[1, false], [2, true]]) {
+    S.setupNight(0, false); S.idle(1);
+    S.build(26, 1, lv, 0, false); S.beginNight();
+    S.spawn(3, 16, 1); S.steps(40);
+    const h = hpOf(3);
+    ok(h.length === 1 && (h[0] < 12) === hurts, 'armour: a level ' + lv + ' loft ' + (hurts ? 'hurts' : 'cannot hurt') + ' a Thimble Guard (hp ' + h[0] + ')');
+  }
+  // night 4 (the twin stairs) rows are the tightened ones
+  S.setupNight(3, false); S.idle(1);
+  const rows = S.rows().map((r) => [r[1], r[5]].join('/')).join(' ');
+  ok(rows === '60/40 60/40 500/36 900/40 1400/90 1400/90 1400/36', 'night 4: tightened rows (start/spacing) ' + rows);
+  // a row's first foe names the gate: one gate says its wave, two say so, and the Ram has its own line
+  S.setupNight(0, false); S.idle(1); S.beginNight(); S.steps(70);
+  ok(S.st(0).msg === 20, 'gate line: night 1 wave 1 announces itself (msg ' + S.st(0).msg + ')');
+  S.setupNight(3, false); S.idle(1); S.beginNight(); S.steps(70);
+  ok(S.st(0).msg === 18, 'gate line: two gates on one tick say so (msg ' + S.st(0).msg + ')');
+  let ramMsg = -1, beat = 0, endT = -1;
+  const plan = Object.assign({}, refs[7], { hook: (SS, t) => { if (t >= 2310 && t < 2400 && ramMsg < 0) ramMsg = SS.st(0).msg; } });
+  S.setupNight(7, false); S.idle(1);
+  const r8 = P.playPlan(S, plan);
+  ok(ramMsg === 17, 'the Ram: its gate has its own line (msg ' + ramMsg + ')');
+  ok(r8.win && S.st(0).msg === 16, 'the Ram: its end has its own line (msg ' + S.st(0).msg + ')');
+  // the dawn card waits a beat after the last foe
+  S.setupNight(0, false); S.idle(1);
+  const plan1 = Object.assign({}, refs[0], { hook: (SS) => { const s = SS.st(0); if (s.ph === 1 && s.left === 0 && s.alive === 0) { beat++; endT = SS.endInfo()[0]; } } });
+  const r1 = P.playPlan(S, plan1);
+  ok(r1.win && beat >= 1 && endT > 0 && endT <= 75, 'dawn beat: the night idles ' + beat + ' samples with nothing left before the card (end timer ' + endT + ')');
+  // a lost night 1 with a lazy plan: the card tells how many glimmers were left, and the number blinks when a loft is affordable
+  S.setupNight(0, false); S.idle(1);
+  const lazy = P.playPlan(S, { dusk: [[26, 1], [47, 1], [44, 1]] });
+  ok(!lazy.win && lazy.gold >= 38, 'lost card: three lofts and no more builds lose night 1 with ' + lazy.gold + ' glimmers unspent');
+  const rowInk = () => { let n = 0; for (let y = 71; y < 77; y++) for (let x = 22; x < 130; x++) if (S.px(x, y) === 7) n++; return n; };
+  S.idle(40);
+  const withTip = rowInk();
+  S.setGold(5); S.idle(2);
+  ok(withTip > 20 && rowInk() === 0, 'lost card: the "YOU HAD n GLIMMERS LEFT" lines show only with a loft affordable (' + withTip + ' lit pixels vs ' + rowInk() + ')');
+  const blinkSet = (g) => {
+    S.setupNight(0, false); S.idle(1); S.beginNight(); S.setGold(g); S.idle(1);
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) { S.idle(1); for (let y = 3; y < 10; y++) for (let x = 12; x < 40; x++) seen.add(S.px(x, y)); }
+    return seen;
+  };
+  const rich = blinkSet(60), poor = blinkSet(10);
+  ok(rich.has(12) && rich.has(13) && !poor.has(12), 'HUD: the glimmer number blinks AMBER/GLOW at night when a loft is affordable, and not when it is not');
+}
+
+// the ending's sunrise and lanterns
+async function ending(modjs, bundle) {
+  const S = await lib.open(modjs);
+  S.start(lib.instrument(bundle), { saves: lib.validBlock({ 1: 1, 2: 8 }) });
+  S.idle(5);
+  S.setupNight(7, false); S.idle(1);
+  const r = P.playPlan(S, refs[7]);
+  let s = S.idle(40);
+  for (let i = 0; i < 6 && s.mode !== 1; i++) { S.press(A); s = S.idle(6); }
+  ok(r.win && s.mode === 1 && s.scene === 1, 'ending: night 8 won and the ending scene shows');
+  const lantern = (i) => S.px((i < 4 ? 8 + i * 18 : 98 + (i - 4) * 18) + 2, 49);
+  S.idle(30);
+  const early = [lantern(0), lantern(7), S.px(1, 40)];
+  S.idle(70);
+  const mid = [lantern(0), lantern(7)];
+  S.idle(330);
+  const late = [lantern(0), lantern(7), S.px(1, 40), S.px(1, 52)];
+  ok(early[0] === 3 && early[1] === 3 && early[2] !== 9, 'ending: at the start every wall lantern is dark and the dawn has not risen');
+  ok(mid[0] === 12 && mid[1] === 3, 'ending: lantern 1 comes on first, lantern 8 is still dark');
+  ok(late[0] === 12 && late[1] === 12 && late[2] === 9 && late[3] === 13, 'ending: later all eight are lit and the dawn band shows EMBER over AMBER over GLOW');
+}
+
+// ---- 6: the whole game with the buttons only: title, list, cards, wheel, building cards, aim, night menu, dawn cards, ending ----
+async function buttons(modjs, bundle) {
+  const S = await lib.open(modjs);
+  S.start(lib.instrument(bundle));
+  const pl = new Player(S);
+  pl.s = S.st(0);
+  const padsOf = (n) => new Set(P.MAPS[[0, 0, 0, 1, 1, 2, 2, 2][n]].pads);
+  // the wheel opens on the first build, then on the kind built last, and B cancels
+  S.setupNight(2, false); S.idle(2); pl.s = S.st(0);
+  pl.goto(26); pl.press(A);
+  ok(pl.s.ui === 1 && pl.s.sel === 1, 'wheel: opens on the first build, not on CANCEL (sel ' + pl.s.sel + ')');
+  pl.press(B);
+  ok(pl.s.ui === 0 && S.board().length === 0, 'wheel: B cancels and builds nothing');
+  pl.goto(59); pl.press(A); pl.press(R); pl.press(R); pl.press(A); pl.press(A);   // a Glow Lantern, aim set
+  ok(S.board().length === 1 && S.board()[0].k === 3, 'wheel: RIGHT RIGHT A builds the third kind (' + JSON.stringify(S.board()) + ')');
+  pl.goto(26); pl.press(A);
+  ok(pl.s.ui === 1 && pl.s.sel === 3, 'wheel: the next wheel opens on the kind built last (sel ' + pl.s.sel + ')');
+  pl.press(A);
+  ok(S.board().length === 2, 'wheel: A, A builds the same kind again');
+  // the full run
+  S.start(lib.instrument(bundle)); pl.s = S.st(0); pl.log.length = 0; pl.t = 0;
+  for (let g = 0; g < 60 && pl.s.mode !== 3; g++) pl.press(A, 2, 28);
+  let lost = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const s = pl.s;
+    if (s.mode === 3 && s.brief) { pl.press(A); continue; }
+    if (s.mode === 3 && s.ph === 0 && s.ui === 0) { pl.playNight(refs[s.night], padsOf(s.night)); continue; }
+    if (s.mode === 3 && s.ph === 2) { pl.wait(40); if (pl.s.win === 2) lost++; pl.press(A, 2, 10); continue; }
+    if (s.lbopen) break;
+    pl.press(A, 2, 28);
+  }
+  ok(pl.s.cleared === 8 && pl.s.lbopen === 1, 'buttons only: all eight nights cleared and the scoreboard reached (' + lost + ' lost attempts, ' + pl.t + ' ticks)');
+  ok(S.other.length === 0, 'buttons only: no trap and no stray log line');
 }
 
 async function main() {
@@ -78,6 +204,10 @@ async function main() {
   // CONTINUE from the title lands in the night list with every night cleared
   press(A); s = S2.idle(40);
   ok(s.mode === 2 && s.cleared === 8, 'restart: CONTINUE opens the night list with eight nights cleared');
+
+  await rules(modjs, bundle);
+  await ending(modjs, bundle);
+  await buttons(modjs, bundle);
 
   // ---- 3: a long random-input run on the real limits ----
   const S3 = await lib.open(modjs);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// console/tests/music_mix_web_test.cjs REPO: tests S3-S5 (pad lane 3-slot cap, EmberReverb & EmberGlue WASM AudioWorklet
+// console/tests/music_mix_web_test.cjs REPO: tests S3-S5 (pad lane 6-slot cap, EmberReverb & EmberGlue WASM AudioWorklet
 // processors from web/console/filter_modules.js, SFX dry bypass, and mix-off byte-identical AudioContext calls).
 const fs = require('fs');
 const path = require('path');
@@ -189,7 +189,7 @@ await check('audio_js_mix_off_identical_and_pad_cap_and_sfx_bypass', async () =>
   const sfxAndPad = Int32Array.from([
     // 1 SFX record (index 0 < musicFrom=1)
     0, 660, 660, 500, 12,
-    // 5 pad records (only 3 allowed in pad pool; must NOT kill SFX!)
+    // 5 pad records (6 fit in the pad pool; must NOT kill SFX!)
     2 | PAD | (4 << 5), 131, 131, 800, 6,
     2 | PAD | (4 << 5), 165, 165, 800, 6,
     2 | PAD | (4 << 5), 196, 196, 800, 6,
@@ -207,6 +207,31 @@ await check('audio_js_mix_off_identical_and_pad_cap_and_sfx_bypass', async () =>
          'pad voices must route to musicBus and revSend: ' + conns.join('; '));
   assert(glueN.calls.some((c) => c[0] === 'kickTrig' && c[1] === 1), 'expected kickTrig=1 scheduled on glueNode');
   return '(mix-off identical, pad pool isolated, SFX->master bypass, kickTrig scheduled)';
+});
+
+await check('pad_chord_rings_out_under_the_next_one', async () => {
+  const env = F.makeEnv({ keepLog: true });
+  const sb = { console, Math, Float32Array, Int32Array, Promise, URL: { createObjectURL() { return 'blob:x'; }, revokeObjectURL() {} }, Blob: function () {},
+    atob: (t) => Buffer.from(t, 'base64').toString('binary'), AudioContext: function () { return env.ctx; }, WebAssembly };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(path.join(repo, 'web/console/audio.js'), 'utf8'), sb, { filename: 'audio.js' });
+  const A = sb.EP.Audio.create({ onLog() {}, evenTicks: true, musicFirst: true });
+  A.unlock();
+  const chord = (fs3, ms) => Int32Array.from(fs3.flatMap((f) => [2 | 2048 | (4 << 5), f, f, ms, 6]));
+  const cutNow = () => env.log.filter((l) => /\.stop\(\)$/.test(l)).length;      // a stop without a time: cut at once
+  A.play(chord([131, 165, 196], 400), 1, 0);
+  env.advance(0.4);
+  A.play(chord([147, 175, 220], 400), 25, 0);
+  assert.strictEqual(cutNow(), 0, 'the second chord cut the first one');
+  A.play(chord([165, 196, 247], 400), 26, 0);
+  assert.strictEqual(cutNow(), 3, 'a third chord at once takes the oldest three notes');
+  // the detune spreads every triad: -6, 0 and +6 cents, also when the pool is full
+  const f = env.log.filter((l) => /frequency\.setValueAtTime\(/.test(l)).map((l) => parseFloat(l.split('setValueAtTime(')[1]));
+  const want = [131, 165, 196, 147, 175, 220, 165, 196, 247], c = [-6, 0, 6];
+  assert.strictEqual(f.length, 9, 'nine pad notes: ' + f.join(' '));
+  f.forEach((x, i) => assert(Math.abs(1200 * Math.log2(x / want[i]) - c[i % 3]) < 0.2, `note ${i}: ${x} is not ${want[i]} ${c[i % 3]} cents`));
+  return '(two chords overlap, a third takes the oldest, detune -6/0/+6)';
 });
 
   if (fail) { console.log(`music_mix_web_test: ${fail} FAILED`); process.exit(1); }

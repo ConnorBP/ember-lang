@@ -217,7 +217,7 @@ fn w_draw_romi() {
     let bob: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
     let casting: bool = g_w_spark_t > 0;
     let id: i64 = casting ? 12 : (g_w_ph == PH_NIGHT ? ROMI_FLAP[(g_t / 4) % 4] : (g_w_ui == UI_FREE ? 9 : ROMI_FLAP[(g_t / 6) % 4]));
-    spr(id, g_w_rx - 6, g_w_ry - 8 - bob, 0);
+    spr(id, g_w_rx - 6, g_w_ry - 14 - bob, 0);
 }
 
 fn w_draw_cursor() {
@@ -255,6 +255,7 @@ fn w_draw_hud() {
     rect(0, HUD_H - 1, 160, 1);
     spr(44, 2, 2, 0);
     color(g_w_gold > 0 ? GLOW : FOG);
+    if (g_w_ph == PH_NIGHT && g_w_gold >= w_price(BD_COST[B_ARCH]) && (g_t / 8) % 2 == 0) { color(AMBER); }
     cursor(12, 3);
     num(g_w_gold);
     for (let mut i: i64 = 0; i < GLOW_MAX; i += 1) {
@@ -273,13 +274,14 @@ fn w_draw_prompt() {
     if (g_w_msgt > 0) { w_draw_msg(g_w_msg); return; }
     if (g_w_ui == UI_WHEEL || g_w_ui == UI_CARD) { color(FOG); text("LEFT RIGHT CHOOSE   A OK   B BACK"); return; }
     if (g_w_ui == UI_AIM) { color(GLOW); text("D-PAD AIMS THE BEAM   A SETS IT"); return; }
-    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: BEGIN NIGHT"); return; }
+    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: NIGHT MENU"); return; }
     color(FOG);
     text("WAVE ");
     num(g_w_wave);
     text("/");
     num(g_w_nwave);
-    text("  A BUILD  B HOLD: SPARK");
+    if (g_w_spd == 1 && w_alive() == 0) { color(AMBER); text("  QUIET: SELECT = 2X"); }
+    else { text("  A BUILD  B HOLD: SPARK"); }
 }
 
 fn w_draw_msg(m: i64) {
@@ -291,7 +293,43 @@ fn w_draw_msg(m: i64) {
     else if (m == 5) { text("NO BOARD TO REBUILD"); }
     else if (m == 6) { text("REBUILT"); }
     else if (m == 7) { text("NIGHT BUILDS COST 25% MORE"); }
+    else if (m == MSG_CRUMBLE) { text("THE RAM CRUMBLES"); }
+    else if (m == MSG_RAM) { text("THE SIEGE RAM IS AT THE GATE"); }
+    else if (m == MSG_GATES) { text("WAVE "); num(g_w_wave); text(": SEVERAL GATES"); }
+    else if (m >= MSG_GATE) {
+        let r: i64 = m - MSG_GATE;
+        let e: i64 = g_w_se[r];
+        text("WAVE ");
+        num(g_w_sw[r]);
+        if (g_w_nent <= 1) { text(" IS COMING"); }
+        else if (e == 0) { text(": TOP GATE"); }
+        else if (e == g_w_nent - 1) { text(": BOTTOM GATE"); }
+        else { text(": MIDDLE GATE"); }
+    }
     else { text("THE BOARD IS EMPTY"); }
+}
+
+// at night, a gate about to send a group blinks an amber frame and shows the first foe of the group
+fn w_draw_gate_warn() {
+    if (g_w_ph != PH_NIGHT) { return; }
+    let sl: i64[] = g_w_sleft[..];
+    let sn: i64[] = g_w_sn[..];
+    let nx: i64[] = g_w_snx[..];
+    let se: i64[] = g_w_se[..];
+    let sk: i64[] = g_w_sk[..];
+    let en: i64[] = g_w_ent[..];
+    light(100);
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
+        if (sl[r] != sn[r] || nx[r] - g_w_t >= 150) { continue; }
+        let c: i64 = en[se[r]];
+        let x: i64 = w_cell_px(c);
+        let y: i64 = w_cell_py(c);
+        let k: i64 = sk[r];
+        let w: i64 = (k == E_SIEGE) ? 24 : ((k == E_MOP) ? 16 : 10);
+        let h: i64 = (k == E_SIEGE) ? 16 : ((k == E_MOP) ? 12 : ((k == E_THIM) ? 12 : ((k == E_KITE) ? 8 : 10)));
+        spr(w_foe_spr(k, g_t), x + 8 - w / 2, y + 8 - h / 2, 0);
+        if ((g_t / 6) % 2 == 0) { color(AMBER); rectb(x, y, 16, 16); }
+    }
 }
 
 // the whole board frame
@@ -305,6 +343,7 @@ fn w_draw() {
     light(-1);
     w_draw_tiles();
     w_draw_routes();
+    w_draw_gate_warn();
     w_draw_lamp();
     w_draw_builds();
     w_draw_foes();

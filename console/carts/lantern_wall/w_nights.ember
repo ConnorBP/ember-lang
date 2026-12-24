@@ -56,13 +56,13 @@ fn w_night3() {
 
 // night 4, the twin stairs: three ways in, and the first paper kites fly over the walls
 fn w_night4() {
-    ws(1, 60, 0, E_DUST, 6, 53);
-    ws(1, 60, 2, E_DUST, 6, 53);
-    ws(2, 700, 1, E_POT, 6, 42);
-    ws(3, 1300, 1, E_KITE, 7, 53);
-    ws(4, 2100, 0, E_THIM, 2, 107);
-    ws(4, 2100, 2, E_THIM, 2, 107);
-    ws(4, 2100, 1, E_KITE, 7, 42);
+    ws(1, 60, 0, E_DUST, 6, 40);
+    ws(1, 60, 2, E_DUST, 6, 40);
+    ws(2, 500, 1, E_POT, 6, 36);
+    ws(3, 900, 1, E_KITE, 7, 40);
+    ws(4, 1400, 0, E_THIM, 2, 90);
+    ws(4, 1400, 2, E_THIM, 2, 90);
+    ws(4, 1400, 1, E_KITE, 7, 36);
 }
 
 // night 5: armour from one stair, hoppers from another, a kite flock over both
@@ -130,10 +130,10 @@ fn w_night_name(n: i64) {
 
 fn w_brief_line(n: i64, l: i64) {
     if (n == 0) {
-        if (l == 0) { text("DUSTLINGS CLIMB THE WALL TO SNUFF"); }
-        else if (l == 1) { text("THE GREAT LANTERN. YOU HAVE 90"); }
-        else if (l == 2) { text("GLIMMERS: THE SPOT YOU BUILD ON"); }
-        else { text("MATTERS. SOME PADS SEE MORE PATH."); }
+        if (l == 0) { text("DUSTLINGS SNUFF THE GREAT LANTERN."); }
+        else if (l == 1) { text("BUILD ON PADS THAT SEE MORE PATH."); }
+        else if (l == 2) { text("KILLS PAY GLIMMERS: KEEP BUILDING"); }
+        else { text("AT NIGHT. A ON A LOFT UPGRADES IT."); }
     } else if (n == 1) {
         if (l == 0) { text("RATTLEPOTS RUN FAST AND HOP OVER"); }
         else if (l == 1) { text("TRAPS. NEW: SAP POOLS SLOW WALKERS,"); }
