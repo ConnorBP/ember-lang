@@ -20,6 +20,7 @@ function plan(P, seq) {
   for (const q of seq || P.solution) {
     if (typeof q === 'number') out.push({ wait: q * 2 });
     else if (q === 'rest') out.push({ wait: 160 });
+    else if (/^g\d/.test(q)) out.push({ wait: 240 });      // a goal wait: a few seconds of play (the order test only needs the signs on the screen)
     else if (NAMES[q]) out.push({ goto: gateCell(P, q), press: 'A', valve: true });
     else { const a = P.act[q]; if (!a) throw new Error(P.id + ': no action ' + q); const x = !P.mirror ? a[1] : a[0] === 'dig' ? 51 - a[1] : 50 - a[1]; out.push({ goto: [x, a[2]], press: a[0] === 'dig' ? 'A' : 'B' }); }
   }

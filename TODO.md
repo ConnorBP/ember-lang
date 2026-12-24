@@ -913,3 +913,5 @@ Open, found on the way:
 - [x] Reason line: oil lost or burned up ("THE OIL LEAKED AWAY", "THE OIL BURNED UP").
 - [x] Room 9: the frame over a plug cuts that plug, between two plugs it cuts nothing and says so (tested).
 - [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
+
+- [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.

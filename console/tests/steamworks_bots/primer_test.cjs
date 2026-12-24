@@ -65,9 +65,15 @@ async function primerTests(ctx) {
       PB.play(s, pieces[k], { onTick: seeLab }); PB.finish(s, k, 900, seeLab); if (k < pieces.length - 1) s.press(BTN.D);
     }
     const dup = got.filter((v, i) => got.indexOf(v) !== i);
-    check(dup.length === 0 && [0, 2, 4, 5, 6, 7, 8, 9].every((v) => got.includes(v)), 'labels: each new sign is labelled once while the pieces are played (labels ' + got.join(',') + '; twice: ' + dup.join(',') + ')');
-    check(((s.slot(47) >> 20) & 1023) === (got.reduce((a, v) => a | (1 << v), 0) | ((s.slot(47) >> 20) & 1023)) && got.every((v) => (s.slot(47) & (1 << (20 + v))) !== 0), 'labels: shown ones are marked in the save (slot 47, bits 20..29)'); }
-
+    const ORDER = [0, 3, 9, 8, 6, 1, 4, 5, 2, 7];     // by the piece that teaches it: AIR, PUSH (x2), STEAM, BURST (x2), WHEEL, OIL, HOLD, LAVA
+    check(dup.length === 0 && got.join() === ORDER.join(), 'labels: each sign is labelled once, in the order of the pieces that teach it (got ' + got.join(',') + ', want ' + ORDER.join(',') + ')');
+    check(got.every((v) => (s.slot(47) & (1 << (20 + v))) !== 0), 'labels: shown ones are marked in the save (slot 47, bits 20..29)'); }
+  // a label waits for its piece: pieces 1 to 4 show no pressure line and no lift line; an old save in room 4 gets both there
+  { boot({ 47: 0 }); toTitleItem(2); let early = [], prevT2 = 0;
+    for (let k = 0; k < 4; k++) { s.press(BTN.A); for (let i = 0; i < 40; i++) { s.tick(0); } PB.play(s, pieces[k], { onTick: () => { const t = s.s.labT; if (t > 0 && (prevT2 === 0 || t > prevT2) && (s.s.labK === 3 || s.s.labK === 9)) early.push(s.s.labK); prevT2 = t; } }); PB.finish(s, k, 900); s.press(BTN.D); }
+    check(early.length === 0, 'labels: the pressure line and the lift line stay quiet in pieces 1 to 4 (' + early.length + ' shown)'); }
+  { boot({ 0: SAVE_MAGIC, 1: 4, 47: PZ_ALL }); toTitleItem(1); for (let i = 0; i < 3; i++) s.press(BTN.R); s.press(BTN.A); const first = new Set(); for (let i = 0; i < 600; i++) { s.tick(0); if (s.s.labT > 0) first.add(s.s.labK); }
+    check(s.s.lv === 3 && first.has(8) && !first.has(1), 'labels: with the pieces skipped, room 4 still labels its valve letter and nothing that room has not shown (labels ' + [...first].join(',') + ')'); }
   // ---- skippable, one at a time and all at once; comes once
   boot(); s.press(BTN.A); s.press(BTN.START); s.press(BTN.D); st = s.press(BTN.A);
   check(st.mode === MODE.play && st.pz === -1 && st.lv === 0 && (s.slot(47) & 1) === 1, 'SKIP THIS PIECE goes on to chamber 1 and marks the piece seen');

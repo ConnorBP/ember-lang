@@ -20,14 +20,50 @@ fn lab_reset() {
     g_lab_k = -1;
 }
 
-fn lab_fire(k: i64, tx: i64, ty: i64) {
-    if (g_lab_t > 0 || lab_seen(k)) { return; }
+// the piece that teaches the thing a label points at (its place in the list), and the chamber from which an old save has met it anyway
+fn lab_teacher(k: i64) -> i64 {
+    if (k == 0) { return 1; }          // AIR
+    if (k == 1) { return 6; }          // BURST
+    if (k == 2) { return 11; }         // HOLD
+    if (k == 3) { return 4; }          // PUSH
+    if (k == 4) { return 8; }          // WHEEL
+    if (k == 5) { return 10; }         // OIL
+    if (k == 6) { return 6; }          // BURST (the first pressure goal)
+    if (k == 7) { return 13; }         // LAVA
+    if (k == 8) { return 5; }          // STEAM (the first valve that is not A)
+    return 4;                          // the lift line: PUSH
+}
+
+fn lab_room(k: i64) -> i64 {
+    if (k == 0) { return 2; }
+    if (k == 1) { return 6; }
+    if (k == 2) { return 9; }
+    if (k == 3) { return 4; }
+    if (k == 4) { return 8; }
+    if (k == 5) { return 9; }
+    if (k == 6) { return 6; }
+    if (k == 7) { return 11; }
+    if (k == 8) { return 5; }
+    return 4;
+}
+
+// a label waits until its piece is being played or is behind the player (done, skipped), or the chamber is one that needs it
+fn lab_ready(k: i64) -> bool {
+    let t: i64 = lab_teacher(k);
+    if (g_pz >= 0) { return g_pz >= t; }
+    return pz_is_seen(t) || g_lv + 1 >= lab_room(k);
+}
+
+fn lab_fire(k: i64, tx: i64, ty: i64) -> bool {
+    if (g_lab_t > 0) { return true; }
+    if (lab_seen(k) || !lab_ready(k)) { return false; }
     g_pz_seen = g_pz_seen | (1 << (20 + k));
     pz_save();
     g_lab_k = k;
     g_lab_t = 120;
     g_lab_x = tx;
     g_lab_y = ty;
+    return true;
 }
 
 fn lab_text(k: i64) {
@@ -51,10 +87,10 @@ fn lab_scan() {
     let gkind: i64[] = gl_kind[..];
     // a negative gauge
     for (let mut k: i64 = 0; k < gz_n; k += 1) {
-        if (r_p[gz_r[k]] <= -16) { lab_fire(0, PLAY_X + gz_x[k] * CS + 6, PLAY_Y + gz_y[k] * CS + 9); return; }
+        if (r_p[gz_r[k]] <= -16) { if (lab_fire(0, PLAY_X + gz_x[k] * CS + 6, PLAY_Y + gz_y[k] * CS + 9)) { return; } }
     }
     // the hold ring starts to fill
-    if (g_goal_n > 0 && g_win > 0) { lab_fire(2, 153, 12); return; }
+    if (g_goal_n > 0 && g_win > 0) { if (lab_fire(2, 153, 12)) { return; } }
     // the goal letters: where the box of the goal is in the head line
     let gw: i64 = g_goal_n <= 1 ? 78 : (g_goal_n == 2 ? 38 : 25);
     for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
@@ -67,18 +103,18 @@ fn lab_scan() {
         if (g_lab_t > 0) { return; }
     }
     // the bottom line with PRESSURE and SPACE
-    if (g_info_p != 0) { lab_fire(3, 20, PLAY_Y + (GH - 3) * CS); return; }
+    if (g_info_p != 0) { if (lab_fire(3, 20, PLAY_Y + (GH - 3) * CS)) { return; } }
     // a valve with a letter other than A
     for (let mut k: i64 = 0; k < g_gate_n; k += 1) {
-        if (gt_mat[k] != M_GATE_A) { lab_fire(8, PLAY_X + gt_x[k] * CS + 3, PLAY_Y + gt_y[k] * CS + 3); return; }
+        if (gt_mat[k] != M_GATE_A) { if (lab_fire(8, PLAY_X + gt_x[k] * CS + 3, PLAY_Y + gt_y[k] * CS + 3)) { return; } }
     }
     // the lift line
-    if (ll_n > 0) { lab_fire(9, 80, PLAY_Y + ll_y[0] * CS); return; }
+    if (ll_n > 0) { if (lab_fire(9, 80, PLAY_Y + ll_y[0] * CS)) { return; } }
     // a plug that trembles
     if (g_tremble > 0) {
         let st: u8[] = g_seen[..];
         for (let mut i: i64 = GW; i < GN - GW; i += 1) {
-            if ((st[i] as i64) != 0) { lab_fire(1, PLAY_X + (i % GW) * CS, PLAY_Y + (i / GW) * CS + 3); return; }
+            if ((st[i] as i64) != 0) { if (lab_fire(1, PLAY_X + (i % GW) * CS, PLAY_Y + (i / GW) * CS + 3)) { return; } }
         }
     }
 }
