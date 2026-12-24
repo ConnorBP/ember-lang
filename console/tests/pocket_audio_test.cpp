@@ -510,14 +510,36 @@ static void wrap_phase_tests() {
 
 // The voice blocks (a voice rendered a block at a time) against the same scheduler rendering frame by frame: the samples must be equal bit for bit.
 // Notes of every wave, with sweeps, slides, holds, pads, lane-less music and sound effects, over odd block sizes that cut notes in the middle.
+// A deterministic stand-in for the lane filters, the reverb and the glue (stateful, so the order of the sums shows in the result).
+struct StubHook : ember::pocket::LaneHook {
+    float lp[3] = {0, 0, 0}, rv[4] = {0, 0, 0, 0};
+    long lane_n = 0, rev_n = 0, glue_n = 0;
+    bool available(int, int) const override { return true; }
+    void start(int, const int32_t*, double, bool) override {}
+    void process(int l, float* b, int n) override { lane_n += n; for (int i = 0; i < n; ++i) { lp[l] = 0.6f * lp[l] + 0.4f * b[i]; b[i] = lp[l] + 0.1f * b[i]; } }
+    bool reverb_available() const override { return true; }
+    bool glue_available() const override { return true; }
+    void reverb_process(const float* in, float* out, int n, int, int) override {
+        rev_n += n;
+        for (int i = 0; i < n; ++i) { out[i] = 0.5f * rv[3] + in[i]; rv[3] = rv[2]; rv[2] = rv[1]; rv[1] = rv[0]; rv[0] = out[i] * 0.7f; }
+    }
+    void glue_process(float* b, int n, int, int, int, int, uint32_t) override { glue_n += n; for (int i = 0; i < n; ++i) b[i] *= 0.85f; }
+};
+
+
 static void voice_block_tests() {
     uint64_t seed = 0x2545F4914F6CDD1Dull;
     auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
-    long diff = 0, total = 0, loud = 0;
+    long diff = 0, total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
     for (int sr : {44100, 48000, 32000}) {
-        for (int variant = 0; variant < 6; ++variant) {
+        for (int variant = 0; variant < 8; ++variant) {
             AudioScheduler a(sr), b(sr);
             b.set_block_voices(false);
+            StubHook ha, hb;
+            const bool hooked = variant >= 4;
+            if (hooked) { a.set_lane_hook(&ha); b.set_lane_hook(&hb); a.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); b.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
+            const int32_t filt[24] = {1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+            const int32_t mixrow[16] = {3, 5, 8, 6, 6, 6, 6, 6, 4, 4, 0, 3, 100, 0, 0, 0};
             if (variant & 1) { a.set_master_stage(false); b.set_master_stage(false); }
             uint64_t s2 = seed + uint64_t(variant) * 977 + uint64_t(sr);
             auto nx = [&s2]() { s2 ^= s2 << 13; s2 ^= s2 >> 7; s2 ^= s2 << 17; return s2; };
@@ -534,11 +556,13 @@ static void voice_block_tests() {
                         if (nx() % 5 == 0) e0 |= AudioScheduler::kSlide;
                         if (nx() % 5 == 0) e0 |= AudioScheduler::kHold;
                         if (variant >= 2 && nx() % 4 == 0 && wave < 4) e0 |= AudioScheduler::kPad;
+                        if (hooked && nx() % 3 == 0 && wave < 4) e0 |= int(1 + nx() % 3) << AudioScheduler::kLaneShift;
                         rec[k * 5 + 0] = e0; rec[k * 5 + 1] = f0; rec[k * 5 + 2] = f1;
                         rec[k * 5 + 3] = 1 + int(nx() % 400); rec[k * 5 + 4] = 1 + int(nx() % 15);
                     }
                     const int mf = int(nx() % 3);
-                    a.queue(rec, cnt, mf, frame); b.queue(rec, cnt, mf, frame);
+                    a.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
+                    b.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
                     ++frame;
                 }
                 const int n = 1 + int(nx() % 1500);
@@ -547,6 +571,7 @@ static void voice_block_tests() {
                 a.render(xa.data(), n); b.render(xb.data(), n);
                 oa.insert(oa.end(), xa.begin(), xa.end()); ob.insert(ob.end(), xb.begin(), xb.end());
             }
+            lane_n += ha.lane_n; rev_n += ha.rev_n; glue_n += ha.glue_n;
             total += long(oa.size());
             for (size_t i = 0; i < oa.size(); ++i) {
                 if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++diff;
@@ -556,6 +581,7 @@ static void voice_block_tests() {
     }
     (void)seed; (void)next;
     CHECK(loud > 100000, "voice blocks: the test sound is not silent (%ld loud samples)", loud);
+    CHECK(lane_n > 10000 && rev_n > 10000 && glue_n > 10000, "voice blocks: the filter, reverb and glue branches ran (%ld %ld %ld samples)", lane_n, rev_n, glue_n);
     CHECK(diff == 0, "voice blocks: a block-wise voice renders the same samples as frame by frame (%ld of %ld differ)", diff, total);
 }
 

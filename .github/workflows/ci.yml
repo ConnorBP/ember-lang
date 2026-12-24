@@ -757,11 +757,11 @@ jobs:
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
-            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test
+            --target ember_pocket_native ember_cli pocket_filters_test pocket_filter_ref console_headless_test console_run console_bootloader_test pocket_shell_test pocket_display_test pocket_display_gl_test pocket_audio_test kern_test halo_cpu_test jit_level_test pocket_backend_test pocket_jit_guard_test pocket_perf_test pocket_overlap_test
       - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
-          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
+          ctest -R '^(filter_modules_current|filter_lane|pocket_filters|console_headless|console_headless_jit|console_run_backend|console_cart_cmp_script|console_bootloader|linux_console_headless|pocket_shell|pocket_display|display_native_gen|pocket_audio|kern|halo_cpu|jit_level|kern_no_fma_selftest|pocket_backend|pocket_jit_guard|pocket_perf|pocket_overlap|pocket_backends_e2e|prof_symbolize_names|pending_trap_writers)$' --output-on-failure
       - name: Run the display shaders on a real GLES2 context (Mesa llvmpipe, EGL surfaceless)
         env:
           EMBER_REQUIRE_GL: "1"
@@ -782,6 +782,12 @@ jobs:
         run: |
           cd build_linux_console
           ctest -R '^pocket_shader_e2e$' --output-on-failure
+      - name: Run the real binary with the tick overlapped with the GPU (the same state and window as without; a skip is a failure here)
+        env:
+          EMBER_REQUIRE_GL: "1"
+        run: |
+          cd build_linux_console
+          ctest -R '^pocket_overlap_e2e$' --output-on-failure
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native

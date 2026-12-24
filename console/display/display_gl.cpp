@@ -295,7 +295,8 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
     // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
     static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
-    if (!no_halo && halo_cpu_ && map_range_ && unmap_buffer_ && ready_ && fb && st_in.s >= 1 && draw_shader_cpu_halo(st_in, fb, plane)) return;
+    if (!no_halo && map_range_ && unmap_buffer_ && ready_ && fb && st_in.s >= 1 && draw_shader_cpu_halo(st_in, fb, plane)) return;
+    rb_have_ = false;   // a frame the passes drew: the next one has no picture right before it
     draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo && lut_glow_);
     return;
   }
@@ -366,15 +367,15 @@ void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* 
 // The halo of a shader picture on the processor, from the picture of the frame before (see set_async_halo). true: the frame is drawn. false: nothing was
 // done that the passes do not repeat (the caller draws it with them): no halo needed, or the joined pass did not take the frame.
 bool DisplayGl::draw_shader_cpu_halo(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
-  if (!p0_hook_ || !lut_glow_ || !ov_lvl_) return false;
+  if (!p0_hook_ || !lut_glow_ || !ov_lvl_) { rb_have_ = false; return false; }
   DrawState st = st_in;
   st.plane = true;
   st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok);
-  if (!pl.bloom) return false;
+  if (!pl.bloom) { rb_have_ = false; return false; }
   const unsigned fused = p0_hook_(t_lut_, pl.u_level);   // the cells, the colour index and the light, in one pass
-  if (!fused) return false;                                // (the passes then draw P0 from the textures; nothing was consumed twice)
+  if (!fused) { rb_have_ = false; return false; }                                // (the passes then draw P0 from the textures; nothing was consumed twice)
   constexpr unsigned kPackBuffer = 0x88EB, kStreamRead = 0x88E1, kReadOnly = 1;   // PIXEL_PACK_BUFFER, STREAM_READ, MAP_READ_BIT
   const size_t n = (size_t)kW * kH;
   if (!rb_pbo_[0]) {

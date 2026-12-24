@@ -86,7 +86,7 @@ class DisplayGl : public Sink {
   // only exists on the GPU (draw_gpu, a cart with a shader: set_force_bloom) always takes the passes. The two ways make the same picture to within the limits
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
-  // The halo of a shader picture on the processor (only with the processor's halo on, EMBER_HALO=cpu; an ES 3 context): after the joined pass, the index and
+  // The halo of a shader picture on the processor (its own switch, EMBER_SHADER_HALO=cpu in the native frontend, off; an ES 3 context; independent of EMBER_HALO): after the joined pass, the index and
   // light textures are read into pixel buffers (no waiting), the buffer of the frame before is mapped, and HaloCpu works the halo out from that picture, with
   // the pixels the game drew itself taken from this frame. So the halo of what the shader draws trails by one frame (a still scene: at most 2 of 255 off;
   // a moving shader light: more, in few values). Without the joined pass (several calls, a picture under the call, Calm) the passes draw as before.

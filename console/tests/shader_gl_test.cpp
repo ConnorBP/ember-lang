@@ -668,14 +668,26 @@ struct WinRt {
   void destroy() { if (fbo) g->DeleteFramebuffers(1, &fbo); if (tex) g->DeleteTextures(1, &tex); fbo = tex = 0; }
 };
 
-void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& repo) {
+void write_rgba_ppm(const std::string& dir, const std::string& name, int w, int h, const std::vector<uint8_t>& rgba) {
+  if (dir.empty() || rgba.size() < size_t(w) * h * 4) return;
+  std::FILE* f = std::fopen((dir + "/" + name + ".ppm").c_str(), "wb");
+  if (!f) return;
+  std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+  for (size_t i = 0; i < size_t(w) * h; ++i) std::fwrite(&rgba[i * 4], 1, 3, f);
+  std::fclose(f);
+}
+
+void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& repo, const std::string& outdir) {
   std::string err;
   DisplayGl dg;
   if (!dg.init(table, err)) { ok(false, "fused: the display starts (" + err + ")"); return; }
   if (void* f = egl.get_proc("glDrawBuffers")) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));
   void* map_fn = egl.get_proc("glMapBufferRange");
   void* unmap_fn = egl.get_proc("glUnmapBuffer");
-  if (map_fn && unmap_fn) dg.set_async_halo(reinterpret_cast<void* (*)(unsigned, long, long, unsigned)>(map_fn), reinterpret_cast<unsigned char (*)(unsigned)>(unmap_fn));
+  auto async_on = [&](bool on) {
+    if (on && map_fn && unmap_fn) dg.set_async_halo(reinterpret_cast<void* (*)(unsigned, long, long, unsigned)>(map_fn), reinterpret_cast<unsigned char (*)(unsigned)>(unmap_fn));
+    else dg.set_async_halo(nullptr, nullptr);
+  };
   dg.set_p0_hook([&sg](unsigned lut, double level) { return sg.draw_fused(lut, level); });
   dg.set_force_bloom(true);
   WinRt win;
@@ -740,21 +752,37 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
       if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
       ++compared;
-      if (variant == 1 && fb > 0 && map_fn && unmap_fn) {   // the halo of the shader picture on the processor, from the frame before: a still scene is close to the passes
-        dg.set_halo_cpu(true);
+      if (variant == 1 && fb > 0 && map_fn && unmap_fn) {   // the halo of the shader picture on the processor, from the frame before
+        // a still scene (two frames of one state): close to the passes' window
+        async_on(true);
         std::vector<uint8_t> W0, W1;
-        const bool made = window(2, level, false, W0, nullptr) && window(2, level, false, W1, nullptr);   // two frames of the same state
-        dg.set_halo_cpu(false);
-        if (!made) ok(false, "async halo: " + tag + ": a window was not made");
+        const bool made = window(2, level, false, W0, nullptr) && window(2, level, false, W1, nullptr);
+        async_on(false);
+        std::vector<uint8_t> P;
+        if (!made || !window(2, level, false, P, nullptr)) ok(false, "async halo: " + tag + ": a window was not made");
         else {
-          std::vector<uint8_t> P;
-          dg.set_halo_cpu(false);
-          window(2, level, false, P, nullptr);
           int worst = 0, nd = 0;
           for (size_t i = 0; i < P.size() && i < W1.size(); ++i) { const int d = std::abs(int(P[i]) - int(W1[i])); worst = std::max(worst, d); nd += d != 0; }
-          std::printf("ASYNC_HALO %s level=%d: second frame vs the passes: %d values differ, at most %d of 255\n", tag.c_str(), level, nd, worst);
+          std::printf("ASYNC_HALO still %s level=%d: second frame vs the passes: %d values differ, at most %d of 255\n", tag.c_str(), level, nd, worst);
           ok(worst <= 3, "async halo: " + tag + ": a still scene's halo on the processor is within 3 of 255 of the passes' (" + std::to_string(worst) + ")");
           ++async_cases;
+          write_rgba_ppm(outdir, "async_still_" + tag + ".passes", 480, 432, P);
+          write_rgba_ppm(outdir, "async_still_" + tag + ".cpu", 480, 432, W1);
+        }
+        // a moving scene: a tick between the two frames, so the halo of the shader's own pixels is one tick old
+        async_on(true);
+        std::vector<uint8_t> M0, M1;
+        window(2, level, false, M0, nullptr);   // the frame before the tick
+        ec_tick(0);
+        const bool made2 = window(2, level, false, M1, nullptr);
+        async_on(false);
+        std::vector<uint8_t> Q;
+        if (made2 && window(2, level, false, Q, nullptr)) {
+          int worst = 0, nd = 0, big = 0;
+          for (size_t i = 0; i < Q.size() && i < M1.size(); ++i) { const int d = std::abs(int(Q[i]) - int(M1[i])); worst = std::max(worst, d); nd += d != 0; big += d > 3; }
+          std::printf("ASYNC_HALO moving %s level=%d: one tick later vs the passes: %d values differ, %d (%.2f %%) by more than 3, at most %d of 255\n", tag.c_str(), level, nd, big, 100.0 * big / double(std::max<size_t>(1, Q.size())), worst);
+          write_rgba_ppm(outdir, "async_moving_" + tag + ".passes", 480, 432, Q);
+          write_rgba_ppm(outdir, "async_moving_" + tag + ".cpu", 480, 432, M1);
         }
       }
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
@@ -936,7 +964,7 @@ int main(int argc, char** argv) {
     }
   }
   vox_tests(sg, repo, outdir);
-  fuse_tests(table, egl, sg, repo);
+  fuse_tests(table, egl, sg, repo, outdir);
   sg.destroy();
   std::printf("shader_gl_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
