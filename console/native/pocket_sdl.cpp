@@ -844,7 +844,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // switched the shaders off); EMBER_SHADER_PACE=off turns it off (tests). A cart whose key is locked draws its CPU version.
         if (glp.sg.ready() && ec_shader_count() > 0) {
             static const bool pace_env_off = [] { const char* e = std::getenv("EMBER_SHADER_PACE"); return e && std::string(e) == "off"; }();
-            const std::string pk = ember::pocket::jit_key(current.id, current.src);
+            // the key is a sha256 of the whole cart (380 KB for Cairnlight): worked out when the cart changes, not every frame (measured: +12 ms a frame on the handheld)
+            static std::string pk_cached; static std::string pk_id; static size_t pk_len = 0; static const char* pk_ptr = nullptr;
+            if (pk_cached.empty() || pk_id != current.id || pk_len != current.src.size() || pk_ptr != current.src.data()) {
+                pk_cached = ember::pocket::jit_key(current.id, current.src); pk_id = current.id; pk_len = current.src.size(); pk_ptr = current.src.data();
+            }
+            const std::string& pk = pk_cached;
             if (pk != shade_pace_key) {
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
