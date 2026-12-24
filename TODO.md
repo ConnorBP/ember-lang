@@ -905,3 +905,11 @@ Open, found on the way:
 - [ ] Room 9 aim: a cursor on row 20 lies between two plugs; watch with a blind player.
 
 - [x] Merged 2026-12-23: #115 (faster on the handhelds: JIT levels, kernels, Cairnlight plants; filter tests in CI).
+
+## Steamworks: a piece before every new rule (2026-12-24, second round)
+
+- [x] 19 practice pieces (HOW IT WORKS, scrolling list, all named in order): CUT, AIR, VALVE, CLAY, PUSH, STEAM, BURST, DRY KETTLE (before 7), WHEEL and CUT CLAY (before 8), OIL and HOLD (before 9), STONE (10), LAVA (11), COLD and OIL FIRE (12), STILL (13), SUCTION (14), FUSE (18). At most two in a row before a room. Each ends with a second of quiet and its rule (at most 32 letters) in a box that stays until A.
+- [x] Ten one-time labels point at a sign the first time it shows in a room (minus gauge, trembling plug, hold ring, P and SPACE line, S, O, G, L, valve letter, lift line); slot 47 bits 20..29. Pieces keep bits 0..18, bit 30 = all skipped.
+- [x] Reason line: oil lost or burned up ("THE OIL LEAKED AWAY", "THE OIL BURNED UP").
+- [x] Room 9: the frame over a plug cuts that plug, between two plugs it cuts nothing and says so (tested).
+- [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
