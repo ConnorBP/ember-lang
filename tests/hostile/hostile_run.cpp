@@ -87,16 +87,7 @@ std::string esc(const std::string& s) {
     return r;
 }
 
-// KNOWN-1 (tests/hostile/found/trap_terminator_message.ember): the interpreter words the trap of a match that runs off its end "none: trap
-// terminator", the JIT "none: trap". Same reason, line and column. Until that is repaired in src/, the comparison reads the interpreter's
-// word as the JIT's, unless --exact is given.
-bool g_exact = false;
-std::string known_message_fix(std::string t) {
-    if (g_exact) return t;
-    static const std::string from = ": none: trap terminator", to = ": none: trap";
-    for (size_t at = 0; (at = t.find(from, at)) != std::string::npos; at += to.size()) t.replace(at, from.size(), to);
-    return t;
-}
+bool g_exact = false;  // accepted and ignored: messages are always compared exactly
 
 std::string last_trap_record() {
     const std::string d(ec_diag_ptr(), size_t(ec_diag_len()));
@@ -173,7 +164,7 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
         ec_log_clear();
     };
     if (rc == -2 && ec_stat(12) != 0) {
-        r.transcript += known_message_fix("TRAP t0 " + last_trap_record() + "\n");
+        r.transcript += "TRAP t0 " + last_trap_record() + "\n";
         r.trapped = true;
         return r;
     }
@@ -200,7 +191,6 @@ Run run_one(const Program& p, const std::string& mode, int ticks) {
     for (int i = 0; i < ec_save_count(); ++i) { fh ^= uint32_t(sv[i]); fh *= 16777619u; }
     std::snprintf(line, sizeof line, "end fb+saves=%08x\n", fh);
     r.transcript += line;
-    r.transcript = known_message_fix(r.transcript);
     if (!interp && !r.nojit && dbg::jit_call_fallbacks() != 0) { r.nojit = true; r.why = "per-call fallback"; }
     return r;
 }

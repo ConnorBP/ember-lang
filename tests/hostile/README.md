@@ -21,8 +21,7 @@ A difference: run the program alone with `hostile_run --verbose --modes i,0,2 FI
 find the option (every mode after `i` is compared with `i`), then cut the program down by hand (`--only scenario` in the generator, then lines).
 Hostile_run also fails a run whose requested level is not the level that ran (`MODE MISMATCH`), so an ignored level cannot pass as equal.
 
-`found/` holds the programs of differences found. KNOWN-1 (`found/trap_terminator_message.ember`) is read as equal by `hostile_run` unless `--exact` is given,
-so the CI set stays green until `src/` is repaired; remove `known_message_fix` from `hostile_run.cpp` then.
+`found/` holds the programs of differences found. KNOWN-1 (`found/trap_terminator_message.ember`, the message of the trap at the end of a `match`) is repaired in `src/`; the file stays as a regression test.
 
 Not covered: garbage-collected objects (the console has no heap), strings and f-strings (not on the console), vec/mat handles, imports, hot reload, natives with
 struct arguments, music and shader natives, threads and coroutines, the per-call interpreter fallback (private stacks), call depth limit 0 (the console ignores it),
