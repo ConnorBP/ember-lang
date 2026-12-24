@@ -5718,6 +5718,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
                 t->loc.line, t->loc.col);
+        // One rule on every back end: a conditional over arrays or structs hands back a copy of the chosen arm, which lives in the
+        // function's frame (ThinIR, and the tree-walker's stack) next to the other copy. Over the per-frame budget that is an
+        // error here, not a frame the ThinIR emitter refuses while the tree-walker accepts it.
+        if (const int64_t w = frame_byte_width(*tt, structs); w > MAX_FRAME_BYTES)
+            sema_err("a conditional expression over a " + std::to_string(w) + "-byte " + (tt->array_len > 0 ? "array" : "struct") +
+                " copies the chosen value into the frame, over the per-frame budget (" + std::to_string(MAX_FRAME_BYTES) +
+                " bytes); choose the element instead, e.g. `c ? ga[i] : gb[i]`, or use an if/else",
+                t->loc.line, t->loc.col);
         e.ty = tt; return e.ty;
     }
     if (auto* a = dynamic_cast<AssignExpr*>(&e)) {
