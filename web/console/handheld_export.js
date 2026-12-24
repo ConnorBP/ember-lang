@@ -2,9 +2,9 @@
  * handheld: the Ember Pocket program, its launchers, the chosen games and their pictures. No server takes part in the zip.
  *   zip(entries, deflate?) -> Promise<Uint8Array>            entries: [{ name, data: Uint8Array, mode? }]
  *   loadManifest(io) / loadRuntime(io) / loadKit(io)         io: { fetch(url) -> Promise<{ok,status,json(),arrayBuffer()}>, digest(bytes) -> Promise<hex>, base }
- *   gameNames(titles) -> [name]                              unique file names (never "launcher")
+ *   gameNames(titles | [{ title, name }]) -> [name]          unique file names (never "launcher")
  *   bmpFromIndexed(fb, w, h, palette16) / bmpFlat(rgb)       the 24 x 24 picture of a game
- *   build({ games: [{ title, source, icon? }], kit, runtime, gamesOnly, deflate }) -> Promise<Uint8Array>
+ *   build({ games: [{ title, source, name?, icon? }], kit, runtime, gamesOnly, deflate }) -> Promise<Uint8Array>
  * The zip is unpacked at the TOP of the games partition (the folder with gba, snes, ports ...):
  *   ports/Ember Pocket.sh, ports/emberpocket/..., ports_scripts/Ember Pocket.sh   (ArkOS reads ports, EmuELEC ports_scripts)
  * It holds no gamelist.xml (that would replace the card's whole Ports list) and no save, so a second export unpacked over the first adds
@@ -15,7 +15,7 @@
 
   var RUNTIME_FILE = 'ember_pocket_arkos';
   var ELF_MIN = 1000000, ELF_MAX = 25 * 1024 * 1024;        // a real program is about 10 MB; the host's file limit is 25 MiB
-  var KIT_MAX_FILES = 40, KIT_MAX_BYTES = 2 * 1024 * 1024;
+  var KIT_MAX_FILES = 40, KIT_MAX_BYTES = 2 * 1024 * 1024;        // of the files; the pictures are limited one by one
   var GAME_MAX_BYTES = 1048576;                              // kMaxSourceBytes: a cart is at most 1 MiB
   var DIR = 'ports/emberpocket/';
   var NAME_RE = /^[a-z0-9_-]+$/;
@@ -103,9 +103,15 @@
       if (f.path === 'ports_scripts/Ember Pocket.sh') hasEmu = true;
     }
     if (!hasEntry || !hasEmu) return { ok: false, reason: 'The launcher files of this site are incomplete.' };
-    var icon = null;
+    var icon = null, icons = {};
     if (typeof doc.defaultIcon === 'string') { try { icon = b64ToBytes(doc.defaultIcon); } catch (e) { icon = null; } }
-    return { ok: true, files: out, defaultIcon: icon };
+    if (doc.icons && typeof doc.icons === 'object') {
+      Object.keys(doc.icons).slice(0, 200).forEach(function (id) {
+        if (!NAME_RE.test(id)) return;
+        try { var b = b64ToBytes(String(doc.icons[id])); if (b.length > 54 && b.length <= 8192 && b[0] === 0x42 && b[1] === 0x4d) icons[id] = b; } catch (e) { /* that picture is skipped */ }
+      });
+    }
+    return { ok: true, files: out, defaultIcon: icon, icons: icons };
   }
 
   // ---- the program (runtime) ----
@@ -162,10 +168,13 @@
     var s = String(title).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 29).replace(/_+$/, '');
     return s || 'game';
   }
-  function gameNames(titles) {
+  // items: titles, or { title, name } where name is the file name wanted (a ready-made game keeps its id, so its saves and menu entry are the ones
+  // of a card that holds the packaged games already); a name that is not valid, or is taken, is made from the title
+  function gameNames(items) {
     var used = { launcher: true, main: true }, out = [];
-    titles.forEach(function (t) {
-      var base = slug(t), name = base, i = 2;
+    items.forEach(function (it) {
+      var title = typeof it === 'string' ? it : it.title, want = typeof it === 'string' ? '' : it.name;
+      var base = want && NAME_RE.test(want) && want.length <= 29 && want !== 'launcher' && want !== 'main' ? want : slug(title), name = base, i = 2;
       while (used[name]) name = base.slice(0, 26) + '_' + (i++);
       used[name] = true; out.push(name);
     });
@@ -202,12 +211,12 @@
   function build(spec) {
     var games = spec.games || [];
     if (!games.length) return Promise.reject(new Error('no game chosen'));
-    var names = gameNames(games.map(function (g) { return g.title; })), entries = [], i;
+    var names = gameNames(games), entries = [], i;
     for (i = 0; i < games.length; i++) {
       var src = utf8(String(games[i].source));
       if (!src.length || src.length > GAME_MAX_BYTES) return Promise.reject(new Error(games[i].title + ' is empty or over 1 MiB'));
       entries.push({ name: DIR + 'scripts/' + names[i] + '.ember', data: src });
-      var icon = games[i].icon || spec.kit && spec.kit.defaultIcon;
+      var icon = games[i].icon || (spec.kit && spec.kit.icons && games[i].name && spec.kit.icons[games[i].name]) || (spec.kit && spec.kit.defaultIcon);
       if (icon) entries.push({ name: DIR + 'scripts/' + names[i] + '.bmp', data: icon });
     }
     if (!spec.gamesOnly) {

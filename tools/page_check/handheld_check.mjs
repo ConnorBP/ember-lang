@@ -40,7 +40,7 @@ const srv = http.createServer((q, r) => {
   let u = '/'; try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
   if (u === '/') u = '/index.html';
   const f = path.join(site, u);
-  if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || (missing && u.startsWith('/handheld/'))) { r.writeHead(404); r.end(); return; }
+  if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || (missing && u.startsWith('/handheld/') && u !== '/handheld/kit.json')) { r.writeHead(404); r.end(); return; }
   let body = fs.readFileSync(f);
   if (damaged && u === '/handheld/ember_pocket_arkos') { body = Buffer.from(body); body[600000] ^= 1; }
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
@@ -115,10 +115,20 @@ check(!fs.readdirSync(dl).some((f) => f.endsWith('.zip') && !f.startsWith('first
 await clickModal('OK');
 damaged = false;
 
-// the program is not on the site: the dialog says so at once
+// the program is not on the site: the dialog still opens, says so and offers only the games
 missing = true;
 await open(); await openShare(); await clickRow();
-check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card .ep-modal-text"), function(p){return /not on this site yet/.test(p.textContent);})'), 'no program on the site: said at once, no dialog of games');
+check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card .ep-modal-text"), function(p){return /not on this site yet/.test(p.textContent);})'), 'no program on the site: the dialog says so');
+check(await A.ev('document.querySelectorAll(".ep-modal-card input[type=radio]").length') === 1, 'and offers only the games');
+for (const f of fs.readdirSync(dl)) if (f.endsWith('.zip') && !f.startsWith('first_')) fs.renameSync(path.join(dl, f), path.join(dl, 'second_' + f));
+check(await clickModal('Make the zip'), 'Make the zip with only games');
+let gz = null;
+for (let i = 0; i < 100 && !gz; i++) { await sleep(200); gz = fs.readdirSync(dl).find((f) => f.endsWith('.zip') && !f.startsWith('first_') && !f.startsWith('second_')); }
+check(!!gz, 'a zip was downloaded');
+if (gz) {
+  const names = spawnSync('unzip', ['-Z1', path.join(dl, gz)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+  check(names.length > 0 && names.every((n) => n.startsWith('ports/emberpocket/scripts/')), 'it holds nothing but the game and its picture');
+}
 A.close(); srv.close();
 console.log(fails ? fails + ' FAILED' : 'handheld_check: PASS');
 process.exit(fails ? 1 : 0);

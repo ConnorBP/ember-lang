@@ -49,9 +49,18 @@ for dest, src in files:
     except UnicodeDecodeError:
         kit['files'].append({'path': dest, 'b64': base64.b64encode(data).decode()})
 kit['defaultIcon'] = base64.b64encode(open(root + '/tools/arkos/default_icon.bmp', 'rb').read()).decode()
+# the pictures of the ready-made games: console/carts/<id>.bmp, or <id>/icon.bmp
+import glob, os
+icons = {}
+for f in sorted(glob.glob(root + '/console/carts/*.bmp')) + sorted(glob.glob(root + '/console/carts/*/icon.bmp')):
+    gid = os.path.basename(os.path.dirname(f)) if f.endswith('/icon.bmp') else os.path.basename(f)[:-4]
+    d = open(f, 'rb').read()
+    if len(d) <= 8192 and d[:2] == b'BM':
+        icons.setdefault(gid, base64.b64encode(d).decode())
+kit['icons'] = icons
 with open(out, 'w') as f:
     json.dump(kit, f, separators=(',', ':'))
-print('handheld/kit.json: %d files' % len(kit['files']), file=sys.stderr)
+print('handheld/kit.json: %d files, %d pictures' % (len(kit['files']), len(kit['icons'])), file=sys.stderr)
 PY
 
 skip() {

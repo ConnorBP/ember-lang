@@ -130,6 +130,19 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
     for (const n of out.names) assert(/^[a-z0-9_-]+$/.test(n) && n.length <= 29, 'name ' + n);
   });
 
+  await test('a ready-made game keeps its id and its own picture; a taken name gets a number', async () => {
+    eq(H.gameNames([{ title: 'ROOM 404', name: 'room_404' }, { title: 'Room 404', name: undefined }, { title: 'x', name: 'launcher' }, { title: 'y', name: 'Bad Name' }, { title: 'Room 404' }]),
+      ['room_404', 'room_404_2', 'x', 'y', 'room_404_3'], 'names');
+    assert(kit.icons && Object.keys(kit.icons).length >= 5 && kit.icons.last_ember && kit.icons.last_ember[0] === 0x42, 'the kit carries the pictures of the ready-made games');
+    const out = await H.build({ games: [{ title: 'LAST EMBER', source: GAME_A, name: 'last_ember' }, { title: 'Mine', source: GAME_B }], kit, runtime: rt.bytes, deflate });
+    assert(out.files.indexOf('ports/emberpocket/scripts/last_ember.ember') >= 0 && out.files.indexOf('ports/emberpocket/scripts/mine.ember') >= 0, 'file names ' + out.files.join(','));
+    const card = fresh('card'); unzipTo(out.bytes, card);
+    const pic = fs.readFileSync(path.join(card, 'ports/emberpocket/scripts/last_ember.bmp')), own = fs.readFileSync(path.join(card, 'ports/emberpocket/scripts/mine.bmp'));
+    assert(Buffer.compare(pic, Buffer.from(kit.icons.last_ember)) === 0, 'last_ember has its own picture');
+    assert(Buffer.compare(own, Buffer.from(kit.defaultIcon)) === 0, 'a game of the visitor has the shared picture');
+    for (const id of Object.keys(kit.icons)) assert(fs.existsSync(path.join(REPO, 'console', 'carts', id + '.ember')), 'a picture for a cart that does not exist: ' + id);
+  });
+
   await test('the launcher of the unpacked zip starts the program on the exported games (stub program)', async () => {
     const card = fresh('card');
     const out = await H.build({ games: [{ title: 'Moon Walk', source: GAME_A }, { title: 'Star Pond', source: GAME_B }], kit, runtime: rt.bytes, deflate });
@@ -146,6 +159,12 @@ const listAll = (dir, base) => fs.readdirSync(path.join(dir, base || ''), { with
     assert(/emberpocket-game/.test(emu) && emu.indexOf('__DEFAULT_MARKET_URL__') < 0, 'emuelec launcher');
     assert(fs.readFileSync(path.join(card, 'ports/Ember Pocket.sh'), 'utf8').indexOf('__DEFAULT_MARKET_URL__') < 0, 'placeholder left');
     eq(run('bash', ['-n', path.join(card, 'ports_scripts/Ember Pocket.sh')]).status, 0, 'emuelec launcher syntax');
+    // the EmuELEC entry runs too, from the unpacked card, with every helper it needs (a file missing from the kit shows here)
+    fs.rmSync(path.join(card, 'ports/emberpocket/stub_args.txt'));
+    const r2 = run('bash', [path.join(card, 'ports_scripts/Ember Pocket.sh')], { cwd: '/', env: Object.assign({}, process.env, { EMBER_POCKET_STOP_ES: '0', EMBER_POCKET_ES_CFG_DIR: path.join(card, 'no_es') }) });
+    assert(fs.existsSync(path.join(card, 'ports/emberpocket/stub_args.txt')), 'the EmuELEC entry did not start the program: ' + r2.stdout + r2.stderr);
+    const log = fs.readFileSync(path.join(card, 'ports/emberpocket/log.txt'), 'utf8');
+    assert(/game folder: .*ports\/emberpocket/.test(log) && !/No such file|not found/.test(log.replace(/gptokeyb|oga_controls/g, '')), 'its log: ' + log.slice(0, 600));
   });
 
   // ---- a damaged or false program is refused ----

@@ -3488,17 +3488,20 @@
     const io = H.browserIo(new URL('handheld/', document.baseURI).href);
     say2('Handheld export: checking the player program...');
     Promise.all([H.loadManifest(io), H.loadKit(io)]).then(function (r) {
-      if (!r[0].ok) { refuse('Export for handheld', r[0].reason); return null; }
       if (!r[1].ok) { refuse('Export for handheld', r[1].reason); return null; }
       const games = handheldGames();
       if (!games.length) { refuse('Export for handheld', 'There is no game to export.'); return null; }
+      const have = r[0].ok, mb = have ? Math.round(r[0].manifest.size / 1e6) : 0;
+      const choices = [];
+      if (have) choices.push({ value: 'full', label: 'The player program and the games. Use this the first time (the page downloads about ' + mb + ' MB; the zip is about ' + Math.max(1, Math.round(mb * 0.35)) + ' MB).' });
+      choices.push({ value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' });
       return shareUi.ask({
         title: 'Export for handheld',
-        text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld.',
+        text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld.' +
+          (have ? '' : '\n\nThe player program is not on this site yet, so this export holds only the games: the card needs Ember Pocket on it already.'),
         checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : ' (ready-made)'), checked: g.current }; }),
         requireCheck: true,
-        choices: [{ value: 'full', label: 'The player program and the games (about 4 MB). Use this the first time.' },
-                  { value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' }],
+        choices: choices,
         buttons: [{ label: 'Make the zip', value: 'make', kind: 'primary' }]
       }).then(function (res) {
         if (res.value !== 'make') return null;
@@ -3509,10 +3512,10 @@
           const b = EP.CartFiles.bundleOf(g.project);
           if (b.ok === false) broken.push(g.title);
           const icon = g.current ? handheldPicture() : null;
-          return { title: g.title, source: b.text, icon: icon };
+          return { title: g.title, source: b.text, icon: icon, name: g.user ? undefined : g.id };
         });
         if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
-        say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about 11 MB) and checking it...'));
+        say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about ' + mb + ' MB) and checking it...'));
         return (gamesOnly ? Promise.resolve({ ok: true, bytes: null }) : H.loadRuntime(io)).then(function (rt) {
           if (!rt.ok) { refuse('Export for handheld', rt.reason); return null; }
           return H.build({ games: list, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
