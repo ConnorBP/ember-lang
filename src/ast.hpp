@@ -73,6 +73,9 @@ struct Type {
     // GcFrameMap / GcGlobalRoots). `elem == nullptr` represents an untyped
     // `null` literal before adopting a concrete `*T`.
     bool is_gc_ref = false;
+    // Sema-internal: the type of an expression that already failed (its error was
+    // reported). Compatible with everything so no second error follows from it.
+    bool is_error = false;
 
     bool is_int() const;            // any i*/u*
     bool is_uint() const;          // any u*

@@ -891,6 +891,14 @@ struct Checker {
     void sema_err(const std::string& m, uint32_t l, uint32_t c) {
         errs.push_back({m, l, c});
     }
+    // GA-DIAG-03: the type of an expression whose error was just reported. It is
+    // compatible with every type (types_compatible / contains_void / operator
+    // checks all skip it), so one wrong name gives one error, not ten.
+    const Type* err_type() {
+        Type t = type_void(); t.is_error = true;
+        return intern(std::move(t));
+    }
+    static bool is_err_ty(const Type* t) { return t && t->is_error; }
     // Non-fatal deprecation notice (the CLI prints these to stderr but still runs).
     void warn(const std::string& m, uint32_t l, uint32_t c) {
         warns.push_back({m, l, c});
@@ -1289,6 +1297,7 @@ struct Checker {
     }
     static bool types_compatible(const Type* want, const Type* got) {
         if (!want || !got) return false;
+        if (want->is_error || got->is_error) return true;   // already reported (GA-DIAG-03)
         if (want->same(*got)) return true;
         // Tier 3 GC refs: untyped `null` (is_gc_ref && !elem) flows into any `*T`.
         if (want->is_gc_ref && got->is_gc_ref && !got->elem) return true;
@@ -1646,6 +1655,7 @@ struct Checker {
 
     static bool contains_void(const Type* t) {
         if (!t) return true;
+        if (t->is_error) return false;
         if (t->is_gc_ref) return t->elem ? contains_void(t->elem.get()) : false;
         if (t->is_slice || t->array_len) return !t->elem || contains_void(t->elem.get());
         return t->is_void();
@@ -4384,7 +4394,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!bt || !bt->is_gc_ref || !bt->elem) {
             sema_err("cannot dereference non-pointer type '" + (bt ? bt->to_string() : std::string("?")) + "'",
                 d->loc.line, d->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         e.ty = intern(*bt->elem);
@@ -4457,10 +4467,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (const Var* ov = lookup_local_var(id->name); ov && ov->from_outer_frame) {
             sema_err("lambda body references '" + id->name + "' from an enclosing frame without "
                 "capturing it", id->loc.line, id->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         const Type* t = lookup_var(id->name);
-        if (!t) { sema_err("undefined name '" + id->name + "'", id->loc.line, id->loc.col); e.ty = intern(type_void()); return e.ty; }
+        if (!t) { sema_err("undefined name '" + id->name + "'", id->loc.line, id->loc.col); e.ty = err_type(); return e.ty; }
         // Globals are keyed by QUALIFIED name everywhere downstream (codegen,
         // thin lowering, host layouts): canonicalize a global reference in
         // place (`v` inside namespace A -> `A::v`). A local keeps its name.
@@ -4505,7 +4515,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("'&" + h->module_alias + "::" + h->fn_name +
                     "' cannot resolve: no modules are linked in this module",
                     h->loc.line, h->loc.col);
-                e.ty = intern(type_void()); return e.ty;
+                e.ty = err_type(); return e.ty;
             }
             auto mit = module_exports->find(h->module_alias);
             if (mit == module_exports->end()) {
@@ -4514,7 +4524,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     "' (it is not linked; a cross-module handle requires the "
                     "target module to be registered at compile time)",
                     h->loc.line, h->loc.col);
-                e.ty = intern(type_void()); return e.ty;
+                e.ty = err_type(); return e.ty;
             }
             for (const auto& exp : mit->second) {
                 if (exp.fn_name == h->fn_name) {
@@ -4533,7 +4543,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             "' targets an export with no recorded signature (v1 .em); "
                             "handles to signature-less exports are not allowed",
                             h->loc.line, h->loc.col);
-                        e.ty = intern(type_void()); return e.ty;
+                        e.ty = err_type(); return e.ty;
                     }
                     {
                         std::string bad;
@@ -4541,7 +4551,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             sema_err("'&" + h->module_alias + "::" + h->fn_name + "': struct '" + bad +
                                 "' in its signature does not have the same layout in both modules "
                                 "(or the module publishes no layout for it)", h->loc.line, h->loc.col);
-                            e.ty = intern(type_void()); return e.ty;
+                            e.ty = err_type(); return e.ty;
                         }
                     }
                     // K1-XMOD-HANDLE-SPACE: calling through this handle would
@@ -4555,7 +4565,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             sema_err("'&" + h->module_alias + "::" + h->fn_name + "': its signature holds a fn "
                                 "handle / lambda, which cannot cross a module boundary" +
                                 std::string(HINT_XMOD_CALLABLE), h->loc.line, h->loc.col);
-                            e.ty = intern(type_void()); return e.ty;
+                            e.ty = err_type(); return e.ty;
                         }
                     }
                     t.has_recorded_sig = true;
@@ -4572,12 +4582,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 "' targets a function that is not exported by module '" +
                 h->module_alias + "' (it is private or undefined)",
                 h->loc.line, h->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         auto* id = dynamic_cast<Ident*>(h->operand.get());
         if (!id) {
             sema_err("'&' may only be applied to a function name, not an expression", h->loc.line, h->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         auto sit = script_slots->find(id->name);
         // `&f` inside namespace M gives M::f (top-level names keep priority, as for calls)
@@ -4590,7 +4600,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             sema_err("'" + id->name + "' is not a script function in this module "
                 "(cannot take a handle of a native or an unknown name)",
                 h->loc.line, h->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         h->slot = sit->second;
         // Build a fn-handle type carrying the source fn's recorded signature,
@@ -4610,12 +4620,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!target) {
             sema_err("'&" + id->name + "': no function declaration with that name in this module",
                 h->loc.line, h->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         if (target->is_lambda) {
             sema_err("'&" + id->name + "' names a compiler-generated lambda body; take the lambda "
                 "value itself instead", h->loc.line, h->loc.col);
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         // TS7 / F89: the slot comes from the same FuncDecl as the signature
         // (a legacy bare-name host map can name a different fn's slot).
@@ -4644,7 +4654,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         " arg(s) but the lambda takes " +
                         std::to_string(tt->recorded_params.size()),
                         c->loc.line, c->loc.col);
-                    e.ty = intern(type_void()); return e.ty;
+                    e.ty = err_type(); return e.ty;
                 }
                 size_t i = 0;
                 for (auto& a : c->args) {
@@ -4665,7 +4675,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("call target must be a function handle (fn), got '" +
                     (tt ? tt->to_string() : std::string("?")) + "'",
                     c->loc.line, c->loc.col);
-                e.ty = intern(type_void()); return e.ty;
+                e.ty = err_type(); return e.ty;
             }
             c->is_indirect = true;
             if (tt->has_recorded_sig) {
@@ -4675,7 +4685,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         " arg(s) but the function takes " +
                         std::to_string(tt->recorded_params.size()),
                         c->loc.line, c->loc.col);
-                    e.ty = intern(type_void()); return e.ty;
+                    e.ty = err_type(); return e.ty;
                 }
                 size_t i = 0;
                 if (c->receiver) {
@@ -4739,12 +4749,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             else {
                 sema_err("cannot interpolate a value of type '" + (it ? it->to_string() : std::string("?")) +
                     "' into an f-string", c->loc.line, c->loc.col);
-                e.ty = intern(type_void()); return e.ty;
+                e.ty = err_type(); return e.ty;
             }
             auto cit = natives->find(conv);
             if (cit == natives->end()) {
                 sema_err("internal: missing native '" + conv + "'", c->loc.line, c->loc.col);
-                e.ty = intern(type_void()); return e.ty;
+                e.ty = err_type(); return e.ty;
             }
             c->name = conv;
             c->is_native = true;
@@ -4958,7 +4968,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         " arg(s) but the lambda takes " +
                         std::to_string(v->ty->recorded_params.size()),
                         c->loc.line, c->loc.col);
-                    e.ty = intern(type_void()); return e.ty;
+                    e.ty = err_type(); return e.ty;
                 }
                 // RC44 (C5 for lambda calls): a lambda VALUE's body is not
                 // resolved at this call site (the local may hold any lambda;
@@ -5009,7 +5019,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             " arg(s) but the function takes " +
                             std::to_string(tt->recorded_params.size()),
                             c->loc.line, c->loc.col);
-                        e.ty = intern(type_void()); return e.ty;
+                        e.ty = err_type(); return e.ty;
                     }
                     size_t i = 0;
                     if (c->receiver) {
@@ -5079,7 +5089,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                     " arg(s) but the lambda takes " +
                                     std::to_string(fty->recorded_params.size()),
                                     c->loc.line, c->loc.col);
-                                e.ty = intern(type_void()); return e.ty;
+                                e.ty = err_type(); return e.ty;
                             }
                             for (size_t i = 0; i < c->args.size(); ++i) {
                                 const Type* want = fty->recorded_params[i].get();
@@ -5103,7 +5113,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                         " arg(s) but the function takes " +
                                         std::to_string(fty->recorded_params.size()),
                                         c->loc.line, c->loc.col);
-                                    e.ty = intern(type_void()); return e.ty;
+                                    e.ty = err_type(); return e.ty;
                                 }
                                 for (size_t i = 0; i < c->args.size(); ++i) {
                                     const Type* want = fty->recorded_params[i].get();
@@ -5140,7 +5150,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         // `push(nope, 1)`: an undefined / ill-typed list path is the real error
                         const size_t e0 = errs.size();
                         check_expr(*c->args[0]);
-                        if (errs.size() > e0) { e.ty = intern(type_void()); return e.ty; }
+                        if (errs.size() > e0) { e.ty = err_type(); return e.ty; }
                     }
                     if (a1 && !tc::is_pure_path(*a1) && tc_arg_is_list(*c))
                         unk += " (the bounded-list builtin needs a variable path such as `pool` or "
@@ -5148,7 +5158,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 }
                 sema_err(unk, c->loc.line, c->loc.col);
             }
-            e.ty = intern(type_void()); return e.ty;
+            e.ty = err_type(); return e.ty;
         }
         resolved_qualified:
         const Type* ret_ty;
@@ -5490,6 +5500,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         bool is_cmp = (b->op==BinExpr::Op::Eq||b->op==BinExpr::Op::Neq||b->op==BinExpr::Op::Lt||
                        b->op==BinExpr::Op::Le||b->op==BinExpr::Op::Gt||b->op==BinExpr::Op::Ge);
         bool is_logical = (b->op==BinExpr::Op::LAnd||b->op==BinExpr::Op::LOr);
+        if (is_err_ty(lt) || is_err_ty(rt)) {   // an operand already failed: stay quiet (GA-DIAG-03)
+            if (is_cmp || is_logical) { e.ty = &type_bool(); return e.ty; }
+            e.ty = is_err_ty(lt) ? lt : rt; return e.ty;
+        }
         if (is_logical) {
             if (!lt->is_bool() || !rt->is_bool())
                 sema_err("logical operator requires bool operands", b->loc.line, b->loc.col);
@@ -5664,8 +5678,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (u->op == UnaryExpr::Op::Neg)
             if (auto* wl = dynamic_cast<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
         const Type* ot = check_expr(*u->operand, u->op == UnaryExpr::Op::Neg && expected && expected->is_float() ? expected : nullptr);
+        if (is_err_ty(ot)) { e.ty = u->op == UnaryExpr::Op::Not ? &type_bool() : ot; return e.ty; }
         if (u->op == UnaryExpr::Op::Not) {
-            if (!ot->is_bool()) sema_err("'!' requires bool", u->loc.line, u->loc.col);
+            if (!ot->is_bool() && !is_err_ty(ot)) sema_err("'!' requires bool", u->loc.line, u->loc.col);
             e.ty = &type_bool();
         } else if (u->op == UnaryExpr::Op::Neg) {
             if (!is_num_int(ot) && !ot->is_float()) sema_err("unary '-' requires numeric", u->loc.line, u->loc.col);
@@ -5684,6 +5699,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // Explicit v1 cast matrix.  No representation reinterpretation is
         // permitted: slices, aggregates, opaque handles, bool, and function
         // handles can only take a same-type no-op cast.
+        if (is_err_ty(from)) { e.ty = to; return e.ty; }
         const bool same = from && from->same(*to);
         const bool int_to_int = is_plain_integer(from) && is_plain_integer(to);
         // Tier 1 typed enums (§6.3): explicit enum->int cast (the explicit
@@ -5710,11 +5726,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     }
     if (auto* t = dynamic_cast<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
-        if (!ct->is_bool()) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
+        if (!ct->is_bool() && !is_err_ty(ct)) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
         // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
         if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
         const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected)) ? expected : nullptr, allow_struct_ret_call);
         const Type* et = check_expr(*t->else_e, tt, allow_struct_ret_call);
+        if (is_err_ty(tt) || is_err_ty(et)) { e.ty = is_err_ty(tt) ? tt : et; return e.ty; }
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
                 t->loc.line, t->loc.col);
@@ -5944,7 +5961,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("a bounded list must be accessed through a variable path (e.g. `pool[i]`, "
                     "`world.pools[k][i]`); compute the index into a local first", ix->loc.line, ix->loc.col);
                 check_expr(*ix->index);
-                e.ty = titems->elem ? intern(*titems->elem) : intern(type_void()); return e.ty;
+                e.ty = titems->elem ? intern(*titems->elem) : err_type(); return e.ty;
             }
             ix->base = tc_view_of(std::move(ix->base), std::move(tc_pristine), titems, ix->loc);
             bt = ix->base->ty;
@@ -5989,7 +6006,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         } else {
             sema_err("indexing requires an array or slice type (got " + (bt ? bt->to_string() : "?") + ")",
                 ix->loc.line, ix->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
         }
         return e.ty;
     }
@@ -6072,7 +6089,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         } else {
             sema_err("'[..]' slicing requires a slice or a fixed-size array (got " + (bt ? bt->to_string() : "?") + ")",
                 v->loc.line, v->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
         }
         return e.ty;
     }
@@ -6098,7 +6115,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             else
                 sema_err("bounded list " + sty->to_string() + " has no field '" + fl->field +
                     "' (use c.len, len(c), cap(c), c[i], c[..])", fl->loc.line, fl->loc.col);
-            e.ty = fl->field == "items" ? titems : intern(type_void());
+            e.ty = fl->field == "items" ? titems : err_type();
             return e.ty;
         }
         // GA-LANG-04: `.len` / len(x). A struct base keeps its real field (the
@@ -6134,13 +6151,13 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             else
                 sema_err("field access requires a struct type (got " + (bt ? bt->to_string() : "?") + ")",
                     fl->loc.line, fl->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         auto fit = layout->fields.find(fl->field);
         if (fit == layout->fields.end()) {
             sema_err("struct '" + sty->struct_name + "' has no field '" + fl->field + "'", fl->loc.line, fl->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         e.ty = fit->second.ty; // stable: owned by Program::structs' FieldDecl, alive as long as prog
@@ -6150,7 +6167,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
         if (!layout) {
             sema_err("unknown struct type '" + sl->type_name + "'", sl->loc.line, sl->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         for (auto& kv : sl->fields) {
@@ -6242,7 +6259,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 sema_err("array literal requires a fixed-array or slice target type (got " +
                     expected->to_string() + ")", al->loc.line, al->loc.col);
             }
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         if (al->repeat) {
@@ -6280,7 +6297,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // carries no elements to validate against, so reject for v1.
             sema_err("empty array literal needs a declared type and at least one element (v1 does not infer array types)",
                 al->loc.line, al->loc.col);
-            e.ty = intern(type_void());
+            e.ty = err_type();
             return e.ty;
         }
         // v1 scope restriction (chunk c2): a FIXED-array ArrayLit may only
@@ -6330,7 +6347,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         return e.ty;
     }
     sema_err("codegen: expression node not yet supported by sema", e.loc.line, e.loc.col);
-    e.ty = intern(type_void()); return e.ty;
+    e.ty = err_type(); return e.ty;
 }
 
 // Tier 1 static_assert(cond, "msg") — compile-time assertion (shared by the
@@ -6352,7 +6369,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
 void Checker::check_static_assert(StaticAssertStmt& sa) {
     const Type* ct = check_expr(*sa.cond);
     tc_resolve_slot(sa.cond);   // GA-LANG-14: `cap(list)` folds
-    if (!ct->is_bool()) {
+    if (!ct->is_bool() && !is_err_ty(ct)) {
         sema_err("static_assert condition must be bool (got " + ct->to_string() + ")",
             sa.cond->loc.line, sa.cond->loc.col);
         return;
@@ -6535,7 +6552,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         bool all_ret = true, has_final_else = false;
         for_each_if_arm(*is, [&](IfStmt& arm) {
             const Type* ct = check_expr(*arm.cond);
-            if (!ct->is_bool()) sema_err("if condition must be bool", arm.loc.line, arm.loc.col);
+            if (!ct->is_bool() && !is_err_ty(ct)) sema_err("if condition must be bool", arm.loc.line, arm.loc.col);
             push_scope();
             bool t_ret = false;
             check_block(arm.then_b, ret_ty, t_ret);
@@ -6552,7 +6569,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     }
     if (auto* ws = dynamic_cast<WhileStmt*>(&s)) {
         const Type* ct = check_expr(*ws->cond);
-        if (!ct->is_bool()) sema_err("while condition must be bool", ws->loc.line, ws->loc.col);
+        if (!ct->is_bool() && !is_err_ty(ct)) sema_err("while condition must be bool", ws->loc.line, ws->loc.col);
         ++loop_depth; push_scope(); bool r=false; check_block(ws->body, ret_ty, r); pop_scope(); --loop_depth;
         return; // while doesn't guarantee return (condition may be false first)
     }
@@ -6588,7 +6605,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         ++loop_depth;
         push_scope();
         if (fs->init) check_stmt(*fs->init, ret_ty, returns);
-        if (fs->cond) { const Type* ct = check_expr(*fs->cond); if(!ct->is_bool()) sema_err("for cond must be bool", fs->loc.line, fs->loc.col); }
+        if (fs->cond) { const Type* ct = check_expr(*fs->cond); if(!ct->is_bool() && !is_err_ty(ct)) sema_err("for cond must be bool", fs->loc.line, fs->loc.col); }
         if (fs->step) check_expr(*fs->step);
         bool r=false; check_block(fs->body, ret_ty, r);
         pop_scope();
@@ -6599,7 +6616,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         ++loop_depth;
         push_scope(); bool r=false; check_block(ds->body, ret_ty, r); pop_scope();
         --loop_depth;
-        if (ds->cond) { const Type* ct = check_expr(*ds->cond); if(!ct->is_bool()) sema_err("do-while cond must be bool", ds->loc.line, ds->loc.col); }
+        if (ds->cond) { const Type* ct = check_expr(*ds->cond); if(!ct->is_bool() && !is_err_ty(ct)) sema_err("do-while cond must be bool", ds->loc.line, ds->loc.col); }
         return;
     }
     if (auto* fe = dynamic_cast<ForEachStmt*>(&s)) {
