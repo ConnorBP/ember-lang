@@ -76,6 +76,7 @@ Check off finished items (`- [x]`) as work lands. To temporarily pause automatic
     - [x] Chamber 15 (PULL, THEN PUSH, was 17): the cold plate is one copper cell, so the suction needs about 4 s; C then A one or two seconds later fails (11 to 15 of 17 cells), C, wait for the gauge, A, B wins. One more order still wins at a half second between presses: C, B, A (2 of 6 orders), noted as honest. Hint: watch the gauge.
     - [ ] Chamber 10 (STONE SEAL, was 12): the clay may come any time within about 1 s after B.
     - [ ] Pairs of chambers that share a room (5/6 and 15/19, 7/8 nearly); chamber 5 is not marked a breather; the lab opens covered in the dotted steam texture.
+    - [ ] `console/linux/test_qemu_oldglibc.sh`: since ROOM 404 joined the catalog (alphabetical), the launcher inputs of sunward, tidewatch, updraft, warmlings and spire_flight launch the cart before theirs, so their pins pin the wrong frames (found when the Steamworks input was fixed: it needed one more RIGHT; its pin is 858c5bee now). Fix the inputs and take the pins again on a host build.
     - [ ] Handheld run of the final build (see the finish-round record in ROADMAP item 8), sounds (whistle, rumble), quiet-frame render skip.
   1. Audit the 30 chambers by the decision each asks for.
   2. Redesign around scarce clay and digs, order-dependent reactions, timing, traps and chains, with a real difficulty curve; fewer, harder chambers if need be.
