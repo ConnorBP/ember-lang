@@ -280,7 +280,7 @@
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
     const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0];
-    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0;
+    let lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
     function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -293,6 +293,7 @@
       for (let i = 0; i < v.ops.length; i++) {
         const o = v.ops[i];
         if (o.copy < 0 || o.copy > 2) continue;
+        seeGen++;
         if (o.kind === 0) {
           if (voxTex[o.copy]) gl.deleteTexture(voxTex[o.copy]);
           if (vhTex[o.copy]) gl.deleteTexture(vhTex[o.copy]);
@@ -318,7 +319,7 @@
       if (v.look && v.lookVer !== lookVer) {
         if (!lookTex) { lookTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 256, 176, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
         else { gl.bindTexture(gl.TEXTURE_2D, lookTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 176, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.look); }
-        lookVer = v.lookVer;
+        lookVer = v.lookVer; seeGen++;
       }
       if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
         blankTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankTex);
@@ -328,8 +329,10 @@
         for (let i = 0; i < VH_W * VH_H; i++) z[i * 4 + 2] = 255;
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, z);
       }
+      const oldDisplay = voxDisplay, oldDims = voxDims;
       voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display]) ? v.display : -1;
       voxDims = voxDisplay >= 0 ? v.dims : [0, 0, 0, 0];
+      if (oldDisplay !== voxDisplay || oldDims[0] !== voxDims[0] || oldDims[1] !== voxDims[1] || oldDims[2] !== voxDims[2] || oldDims[3] !== voxDims[3]) seeGen++;
     }
     // a copy of the world as the GPU holds it (tests): a synchronous read, rows x 2048 bytes; the map of heights, 320 x 1024 bytes
     function readInt(tex, w, h, comps, out, take) {
@@ -371,7 +374,7 @@
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
     }
-    function clearPrograms() { seeProg = -1; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
+    function clearPrograms() { seeProg = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
     function resolve(plane, chan, dst, away) {
       gl.useProgram(pResolve);
       bind(0, tFb); gl.uniform1i(uR.fb, 0);
@@ -413,7 +416,10 @@
         bind(U_VOX, voxDisplay >= 0 ? voxTex[voxDisplay] : blankTex); gl.uniform1i(pr.vox, U_VOX);
         bind(U_LOOK, lookTex); if (pr.vlook) gl.uniform1i(pr.vlook, U_LOOK);
         for (let i = 0; i < 4; i++) if (pr.vd[i]) gl.uniform1i(pr.vd[i], voxDims[i]);
-        if (c.vcam) for (let i = 0; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
+        if (c.vcam) {                                       // one call for the 24 numbers (element 0 unused: the others one by one)
+          if (pr.vcam[0]) gl.uniform1fv(pr.vcam[0], c.vcam);
+          else for (let i = 1; i < 24; i++) if (pr.vcam[i]) gl.uniform1f(pr.vcam[i], c.vcam[i]);
+        }
       }
       if (pr.hit && seeTex[seeAt]) { bind(U_HIT, seeTex[seeAt]); gl.uniform1i(pr.hit, U_HIT); }
       if (pr.aim && c.aim) {                                // the aim table: four copies in turn, 20 x 18 floats
@@ -466,10 +472,18 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, seeProg = -1;
-    function seePass(c) {
+    let seeAt = 0, aimAt = 0, seeProg = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
+    function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+    // single: this is the only vox_see call of the picture. The pass is drawn again only when its input changed: the camera, the aim, the reach, the
+    // origin of the rectangle, the program and the world (seeGen); the target of the last pass is then still right.
+    function seePass(c, single) {
       if (!seeOk || !c.see) return false;
       if (seeProg < 0) { seeProg = addProgram('see', c.see, [], [], []); if (seeProg < 0) return false; }
+      const k = { camX: c.camX, camY: c.camY, reach: c.seeReach, prog: seeProg, gen: seeGen, display: voxDisplay, dims: voxDims.slice(0, 4), vcam: c.vcam, aim: c.aim };
+      if (single && seeSkipOn && seeKey && seeTex[seeAt] && seeKey.camX === k.camX && seeKey.camY === k.camY && seeKey.reach === k.reach && seeKey.prog === k.prog &&
+          seeKey.gen === k.gen && seeKey.display === k.display && sameFloats(seeKey.dims, k.dims) && sameFloats(seeKey.vcam, k.vcam) && sameFloats(seeKey.aim, k.aim)) { seeSkips++; return true; }
+      seeKey = single ? k : null;
+      seeDraws++;
       seeAt = (seeAt + 1) % 3;
       if (!seeTex[seeAt]) {
         gl.activeTexture(gl.TEXTURE0 + U_HIT);              // newTex binds on the active unit: this one is cleared again below
@@ -506,7 +520,7 @@
       if (frame.defer && n === 1 && calls.length === 1) {   // the fused pass?
         const c = calls[0], pr = c.prog >= 0 && c.prog < progs.length ? progs[c.prog] : null, ft = pr && pr.fuse ? fuseTarget(frame.defer.cells) : null;
         if (ft && c.fusable && !c.snapFb && frame.defer.lut) {
-          if (c.see) seePass(c);
+          if (c.see) seePass(c, true);
           const arrTex = uploadArrays(pr, c);
           uploadPlanes(frame, pl);
           lastFused = true;
@@ -520,6 +534,8 @@
           } };
         }
       }
+      let nSee = 0;
+      for (let j = 0; j < n; j++) nSee += (calls[j].see && calls[j].prog >= 0 && calls[j].prog < progs.length) ? 1 : 0;
       drawState();
       for (let j = 0; j < n; j++) {
         const c = calls[j];
@@ -530,7 +546,7 @@
           if (c.plane && c.snapLp) { bind(1, tLp); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, c.snapLp); }
           resolve(c.plane && !!c.snapLp, 2, sT);
         }
-        if (c.see) seePass(c);
+        if (c.see) seePass(c, nSee === 1);
         const arrTex = uploadArrays(pr, c);
         setupCall(pr, c, arrTex, null);
         if (pr.pic) { bind(0, sT.t); gl.uniform1i(pr.pic, 0); }
@@ -617,6 +633,7 @@
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy,
              fused: function () { return lastFused; },
+             seeStat: function () { return { draws: seeDraws, skips: seeSkips }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 

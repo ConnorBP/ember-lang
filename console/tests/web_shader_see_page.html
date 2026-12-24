@@ -58,6 +58,32 @@
     // control: a camera six blocks aside is another picture
     const a = await shot(see, false, null), m = await shot(see, false, 'vox_cam(10 * 256, 9 * 256, 3 * 256);');
     ck(diff(a, m) > wpx * hpx / 50, 'control: a camera six blocks aside is seen by the comparison');
+    // the walk pass is left out while the camera and the world stay (J14), and drawn when one changes: the same pictures as with the skip switched off
+    {
+      let t2 = see.replace('global g_cpu: i64 = 0;', 'global g_cpu: i64 = 0;\nglobal g_n: i64 = 0;');
+      t2 = t2.replace('    vox_cam(16 * 256, 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n',
+        '    g_n += 1;\n    if (g_n == 5) { vox_box(15 | (4 << 8) | (9 << 16), 17 | (8 << 8) | (10 << 16), 3, 0 - 1); }\n    vox_cam(16 * 256 + (g_n >= 8 ? 768 : 0), 7 * 256, 3 * 256);\n    vox_look(60, 0 - 120, 40, 0);\n');
+      ck(t2.indexOf('g_n += 1') >= 0, 'the skip test cart was made');
+      const run = async (skipOn) => {
+        R.setSeeSkip(skipOn);
+        ck((await load(t2)) >= 0, 'the skip test cart loads');
+        R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
+        const s0 = R.shadeInfo().see || { draws: 0, skips: 0 }, pics = [];
+        for (let t = 0; t < 12; t++) { M._ec_tick(0); R.draw(fbv(), dp(), M); pics.push(grab()); }
+        const s1 = R.shadeInfo().see || { draws: 0, skips: 0 };
+        ck(!R.shadeInfo().error, 'no shader error: ' + R.shadeInfo().error);
+        return { pics: pics, draws: s1.draws - s0.draws, skips: s1.skips - s0.skips };
+      };
+      const off = await run(false), on = await run(true);
+      let same = true, moved = false;
+      for (let i = 0; i < 12; i++) { same = same && diff(on.pics[i], off.pics[i]) === 0; if (i && diff(on.pics[i - 1], on.pics[i]) > 0) moved = true; }
+      say('skip: with ' + on.draws + ' drawn, ' + on.skips + ' left out; without ' + off.draws + ' drawn, ' + off.skips + ' left out');
+      ck(same, 'every picture is the same with the pass left out and drawn again');
+      ck(moved, 'control: the change of the world and of the camera is seen in the pictures');
+      ck(off.skips === 0 && off.draws === 12, 'control: switched off, every picture draws the pass');
+      ck(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, 'a still world and camera leave the pass out, a change draws it');
+      R.setSeeSkip(true);
+    }
     // the fallback: the module asked for the one program (ec_shader_see(0)) before the cart loads: the same picture
     M._ec_shader_see(0); const f = await shot(see, false, null); M._ec_shader_see(1);
     ck(diff(a, f) === 0, 'the one program (no walk pass) draws the same picture');
