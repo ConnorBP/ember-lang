@@ -196,18 +196,30 @@ fn w_draw_brief() {
         if (BD_NIGHT[k] == g_w_night + 1) { spr(BD_SPR[k], x, 62, 0); x += 17; any = true; }
     }
     if (!any) { color(FOG); cursor(62, 68); text("NONE: USE YOUR KIT"); }
+    else {
+        color(FOG);
+        cursor(10, 79);
+        let mut first: bool = true;
+        for (let mut k: i64 = 1; k <= 8; k += 1) {
+            if (BD_NIGHT[k] == g_w_night + 1) {
+                if (!first) { text(", "); }
+                w_bname(k);
+                first = false;
+            }
+        }
+    }
     // the foes
     color(AMBER);
-    cursor(10, 86);
+    cursor(10, 88);
     text("THEY COME:");
     let mut fx: i64 = 10;
     for (let mut k: i64 = 1; k <= 6; k += 1) {
         let n: i64 = w_count_kind(k);
         if (n == 0) { continue; }
         let h: i64 = (k == E_SIEGE) ? 16 : 12;
-        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 97, 0);
+        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 99, 0);
         color(FROST);
-        cursor(fx + 2, 114);
+        cursor(fx + 2, 116);
         text("X");
         num(n);
         fx += (k == E_SIEGE) ? 28 : ((k == E_MOP) ? 20 : 17);
@@ -249,6 +261,11 @@ fn w_draw_dawn() {
         if (g_w_night + 1 == NIGHTS) { text("ONWARD"); } else { text("NEXT NIGHT"); }
         color(FOG);
         text("  B: LIST");
+        if (w_perk_ready()) {
+            color(AMBER);
+            cursor(26, 112);
+            text("B: LIST - A PERK IS READY");
+        }
     } else {
         ui_text_c("THE LANTERN WENT DARK", 30, FLAME);
         ui_text_c("THE GLOAM GOT THROUGH", 41, FROST);
@@ -275,6 +292,13 @@ fn w_draw_dawn() {
         color(FOG);
         text("  B: LIST");
     }
+}
+
+// the stars not yet spent cover the cheapest perk still to buy
+fn w_perk_ready() -> bool {
+    let have: i64 = sv_stars_total() - sv_stars_spent();
+    for (let mut p: i64 = 0; p < 4; p += 1) { if (!sv_perk(p) && PERK_COST[p] <= have) { return true; } }
+    return false;
 }
 
 // the kind that leaked most (ties go to the more dangerous kind)

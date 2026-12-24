@@ -11,8 +11,9 @@ const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const lib = require('./lantern_wall_bots/lib.cjs');
 const P = require('./lantern_wall_bots/plans.cjs');
 const refs = require('./lantern_wall_bots/refs.cjs');
+const { Player } = require('./lantern_wall_bots/buttons.cjs');
 const Words = require('./lantern_wall_bots/lint_words.cjs');
-const { A, B, ST, U, D, SE } = lib;
+const { A, B, ST, U, D, SE, R } = lib;
 const BUDGET = 1000000, TARGET = 300000;
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } else console.log('ok: ' + m); };
@@ -126,6 +127,41 @@ async function ending(modjs, bundle) {
   ok(late[0] === 12 && late[1] === 12 && late[2] === 9 && late[3] === 13, 'ending: later all eight are lit and the dawn band shows EMBER over AMBER over GLOW');
 }
 
+// ---- 6: the whole game with the buttons only: title, list, cards, wheel, building cards, aim, night menu, dawn cards, ending ----
+async function buttons(modjs, bundle) {
+  const S = await lib.open(modjs);
+  S.start(lib.instrument(bundle));
+  const pl = new Player(S);
+  pl.s = S.st(0);
+  const padsOf = (n) => new Set(P.MAPS[[0, 0, 0, 1, 1, 2, 2, 2][n]].pads);
+  // the wheel opens on the first build, then on the kind built last, and B cancels
+  S.setupNight(2, false); S.idle(2); pl.s = S.st(0);
+  pl.goto(26); pl.press(A);
+  ok(pl.s.ui === 1 && pl.s.sel === 1, 'wheel: opens on the first build, not on CANCEL (sel ' + pl.s.sel + ')');
+  pl.press(B);
+  ok(pl.s.ui === 0 && S.board().length === 0, 'wheel: B cancels and builds nothing');
+  pl.goto(59); pl.press(A); pl.press(R); pl.press(R); pl.press(A); pl.press(A);   // a Glow Lantern, aim set
+  ok(S.board().length === 1 && S.board()[0].k === 3, 'wheel: RIGHT RIGHT A builds the third kind (' + JSON.stringify(S.board()) + ')');
+  pl.goto(26); pl.press(A);
+  ok(pl.s.ui === 1 && pl.s.sel === 3, 'wheel: the next wheel opens on the kind built last (sel ' + pl.s.sel + ')');
+  pl.press(A);
+  ok(S.board().length === 2, 'wheel: A, A builds the same kind again');
+  // the full run
+  S.start(lib.instrument(bundle)); pl.s = S.st(0); pl.log.length = 0; pl.t = 0;
+  for (let g = 0; g < 60 && pl.s.mode !== 3; g++) pl.press(A, 2, 28);
+  let lost = 0;
+  for (let guard = 0; guard < 200; guard++) {
+    const s = pl.s;
+    if (s.mode === 3 && s.brief) { pl.press(A); continue; }
+    if (s.mode === 3 && s.ph === 0 && s.ui === 0) { pl.playNight(refs[s.night], padsOf(s.night)); continue; }
+    if (s.mode === 3 && s.ph === 2) { pl.wait(40); if (pl.s.win === 2) lost++; pl.press(A, 2, 10); continue; }
+    if (s.lbopen) break;
+    pl.press(A, 2, 28);
+  }
+  ok(pl.s.cleared === 8 && pl.s.lbopen === 1, 'buttons only: all eight nights cleared and the scoreboard reached (' + lost + ' lost attempts, ' + pl.t + ' ticks)');
+  ok(S.other.length === 0, 'buttons only: no trap and no stray log line');
+}
+
 async function main() {
   lint();
   const modjs = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
@@ -171,6 +207,7 @@ async function main() {
 
   await rules(modjs, bundle);
   await ending(modjs, bundle);
+  await buttons(modjs, bundle);
 
   // ---- 3: a long random-input run on the real limits ----
   const S3 = await lib.open(modjs);

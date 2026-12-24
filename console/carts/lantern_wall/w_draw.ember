@@ -217,7 +217,7 @@ fn w_draw_romi() {
     let bob: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
     let casting: bool = g_w_spark_t > 0;
     let id: i64 = casting ? 12 : (g_w_ph == PH_NIGHT ? ROMI_FLAP[(g_t / 4) % 4] : (g_w_ui == UI_FREE ? 9 : ROMI_FLAP[(g_t / 6) % 4]));
-    spr(id, g_w_rx - 6, g_w_ry - 8 - bob, 0);
+    spr(id, g_w_rx - 6, g_w_ry - 14 - bob, 0);
 }
 
 fn w_draw_cursor() {
@@ -274,13 +274,14 @@ fn w_draw_prompt() {
     if (g_w_msgt > 0) { w_draw_msg(g_w_msg); return; }
     if (g_w_ui == UI_WHEEL || g_w_ui == UI_CARD) { color(FOG); text("LEFT RIGHT CHOOSE   A OK   B BACK"); return; }
     if (g_w_ui == UI_AIM) { color(GLOW); text("D-PAD AIMS THE BEAM   A SETS IT"); return; }
-    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: BEGIN NIGHT"); return; }
+    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: NIGHT MENU"); return; }
     color(FOG);
     text("WAVE ");
     num(g_w_wave);
     text("/");
     num(g_w_nwave);
-    text("  A BUILD  B HOLD: SPARK");
+    if (g_w_spd == 1 && w_alive() == 0) { color(AMBER); text("  QUIET: SELECT = 2X"); }
+    else { text("  A BUILD  B HOLD: SPARK"); }
 }
 
 fn w_draw_msg(m: i64) {

@@ -1497,15 +1497,15 @@ fn w_art_builds() {
         ................
         ................
         ..0.....0...0...
-        .080...080..080.
-        ..0908.0908.0900
-        .0890980989080..
-        ..08a9890a98.0..
-        .00989a9989a80..
-        ..0a9808908980..
-        .0890a98a0989...
-        ..0980890a980...
-        ...080.0890.0...
+        .090...090..090.
+        ..0a09.0a09.0a00
+        .09a0a90a9a090..
+        ..09ca9a0ca9.0..
+        .00a9acaa9ac90..
+        ..0ca909a09a90..
+        .09a0ca9c0a9a...
+        ..0a909a0ca90...
+        ...090.09a0.0...
         ....0...0.0.....
         ................
         ................
@@ -1814,6 +1814,7 @@ global g_w_ry: i64 = 56;
 global g_w_spd: i64 = 1;
 global g_w_msg: i64 = 0;
 global g_w_msgt: i64 = 0;
+global g_w_lastk: i64 = 0; // the kind last built through the wheel: the wheel opens on it
 global g_w_end_t: i64 = 0; // the night is won and nothing is left: ticks before the dawn card
 global g_w_wn: i64 = 0;          // slots in the wheel
 global g_w_spark_cd: i64 = 0;
@@ -1989,7 +1990,7 @@ fn w_unlocked(kind: i64) -> bool {
     return BD_NIGHT[kind] <= g_w_night + 1;
 }
 
-// the wheel for a cell: slot 0 is CANCEL, then every unlocked build that fits the cell
+// the wheel for a cell: slot 0 is CANCEL (the wheel opens on the last kind built, B cancels), then every unlocked build that fits the cell
 fn w_wheel_fill(c: i64) {
     let wl: i64[] = g_w_wl[..];
     wl[0] = 0;
@@ -3061,7 +3062,7 @@ fn w_draw_romi() {
     let bob: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
     let casting: bool = g_w_spark_t > 0;
     let id: i64 = casting ? 12 : (g_w_ph == PH_NIGHT ? ROMI_FLAP[(g_t / 4) % 4] : (g_w_ui == UI_FREE ? 9 : ROMI_FLAP[(g_t / 6) % 4]));
-    spr(id, g_w_rx - 6, g_w_ry - 8 - bob, 0);
+    spr(id, g_w_rx - 6, g_w_ry - 14 - bob, 0);
 }
 
 fn w_draw_cursor() {
@@ -3118,13 +3119,14 @@ fn w_draw_prompt() {
     if (g_w_msgt > 0) { w_draw_msg(g_w_msg); return; }
     if (g_w_ui == UI_WHEEL || g_w_ui == UI_CARD) { color(FOG); text("LEFT RIGHT CHOOSE   A OK   B BACK"); return; }
     if (g_w_ui == UI_AIM) { color(GLOW); text("D-PAD AIMS THE BEAM   A SETS IT"); return; }
-    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: BEGIN NIGHT"); return; }
+    if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: NIGHT MENU"); return; }
     color(FOG);
     text("WAVE ");
     num(g_w_wave);
     text("/");
     num(g_w_nwave);
-    text("  A BUILD  B HOLD: SPARK");
+    if (g_w_spd == 1 && w_alive() == 0) { color(AMBER); text("  QUIET: SELECT = 2X"); }
+    else { text("  A BUILD  B HOLD: SPARK"); }
 }
 
 fn w_draw_msg(m: i64) {
@@ -3400,18 +3402,30 @@ fn w_draw_brief() {
         if (BD_NIGHT[k] == g_w_night + 1) { spr(BD_SPR[k], x, 62, 0); x += 17; any = true; }
     }
     if (!any) { color(FOG); cursor(62, 68); text("NONE: USE YOUR KIT"); }
+    else {
+        color(FOG);
+        cursor(10, 79);
+        let mut first: bool = true;
+        for (let mut k: i64 = 1; k <= 8; k += 1) {
+            if (BD_NIGHT[k] == g_w_night + 1) {
+                if (!first) { text(", "); }
+                w_bname(k);
+                first = false;
+            }
+        }
+    }
     // the foes
     color(AMBER);
-    cursor(10, 86);
+    cursor(10, 88);
     text("THEY COME:");
     let mut fx: i64 = 10;
     for (let mut k: i64 = 1; k <= 6; k += 1) {
         let n: i64 = w_count_kind(k);
         if (n == 0) { continue; }
         let h: i64 = (k == E_SIEGE) ? 16 : 12;
-        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 97, 0);
+        spr(w_foe_spr(k, 0), fx + (k == E_MOP ? 0 : 3), 99, 0);
         color(FROST);
-        cursor(fx + 2, 114);
+        cursor(fx + 2, 116);
         text("X");
         num(n);
         fx += (k == E_SIEGE) ? 28 : ((k == E_MOP) ? 20 : 17);
@@ -3453,6 +3467,11 @@ fn w_draw_dawn() {
         if (g_w_night + 1 == NIGHTS) { text("ONWARD"); } else { text("NEXT NIGHT"); }
         color(FOG);
         text("  B: LIST");
+        if (w_perk_ready()) {
+            color(AMBER);
+            cursor(26, 112);
+            text("B: LIST - A PERK IS READY");
+        }
     } else {
         ui_text_c("THE LANTERN WENT DARK", 30, FLAME);
         ui_text_c("THE GLOAM GOT THROUGH", 41, FROST);
@@ -3481,6 +3500,13 @@ fn w_draw_dawn() {
     }
 }
 
+// the stars not yet spent cover the cheapest perk still to buy
+fn w_perk_ready() -> bool {
+    let have: i64 = sv_stars_total() - sv_stars_spent();
+    for (let mut p: i64 = 0; p < 4; p += 1) { if (!sv_perk(p) && PERK_COST[p] <= have) { return true; } }
+    return false;
+}
+
 // the kind that leaked most (ties go to the more dangerous kind)
 fn w_worst_leak() -> i64 {
     let lb: i64[] = g_w_leak_by[..];
@@ -3505,7 +3531,7 @@ fn w_draw_overlay() {
 // --- end import: w_ui.ember ---
 // --- begin import: w_play.ember ---
 // LANTERN WALL - the board's flow: entering a night, Dusk (planning, the clock is stopped), Night (real time), Dawn (the result).
-// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on its CANCEL slot.
+// Input goes through the input layer: B (cancel) wins over A in every menu, and the wheel opens on the kind built last (B cancels).
 
 fn w_clear_board() {
     let a: i64[] = g_w_bld[..];
@@ -3632,6 +3658,10 @@ fn w_open_cell() {
     w_wheel_fill(c);
     if (g_w_wn <= 1) { w_say(4); sfx_deny(); return; }
     g_w_ui = UI_WHEEL;
+    // the wheel opens on the kind built last (else the first build); B cancels
+    g_w_sel = 1;
+    let wl: i64[] = g_w_wl[..];
+    for (let mut i: i64 = 1; i < g_w_wn; i += 1) { if (wl[i] == g_w_lastk) { g_w_sel = i; } }
     sfx_ok();
 }
 
@@ -3680,6 +3710,7 @@ fn w_wheel_input() {
     let r: i64 = w_build(c, k);
     if (r != 0) { w_say(r); sfx_deny(); return; }
     sfx_build();
+    g_w_lastk = k;
     g_w_ui = (k == B_GLOW) ? UI_AIM : UI_FREE;
     if (g_w_ph == PH_NIGHT && g_w_ui == UI_FREE) { w_say(7); }
 }
@@ -3948,10 +3979,10 @@ fn how_draw() {
         cursor(9, 60); text("SELECT   NIGHT: 2X SPEED");
         cursor(9, 70); text("         DUSK: REBUILD LAST BOARD");
         color(AMBER);
-        cursor(9, 86); text("THE WHEEL OPENS ON CANCEL: PICK WITH");
-        cursor(9, 94); text("LEFT AND RIGHT, THEN A. NO ONE KIND");
-        cursor(9, 102); text("OF TOWER WINS EVERY NIGHT: CHECK");
-        cursor(9, 110); text("THE NIGHT'S CARD FOR WHO IS COMING.");
+        cursor(9, 86); text("THE WHEEL OPENS ON YOUR LAST KIND:");
+        cursor(9, 94); text("A BUILDS IT AGAIN, LEFT AND RIGHT");
+        cursor(9, 102); text("PICK ANOTHER, B CANCELS. NO ONE");
+        cursor(9, 110); text("TOWER WINS ALL: READ EACH NIGHT.");
     }
     ui_text_c("LEFT RIGHT: PAGE   B: BACK", 128, FOG);
 }
@@ -4579,7 +4610,7 @@ fn list_draw() {
             color(sel ? GLOW : FOG);
             cursor(14, y); text("WALL PERKS");
             color(FOG);
-            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); text(" STARS");
+            cursor(112, y); num(sv_stars_total() - sv_stars_spent()); if (sv_stars_total() - sv_stars_spent() == 1) { text(" STAR"); } else { text(" STARS"); }
             continue;
         }
         let open: bool = i <= sv_cleared();

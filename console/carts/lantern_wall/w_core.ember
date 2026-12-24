@@ -23,6 +23,7 @@ global g_w_ry: i64 = 56;
 global g_w_spd: i64 = 1;
 global g_w_msg: i64 = 0;
 global g_w_msgt: i64 = 0;
+global g_w_lastk: i64 = 0; // the kind last built through the wheel: the wheel opens on it
 global g_w_end_t: i64 = 0; // the night is won and nothing is left: ticks before the dawn card
 global g_w_wn: i64 = 0;          // slots in the wheel
 global g_w_spark_cd: i64 = 0;
@@ -198,7 +199,7 @@ fn w_unlocked(kind: i64) -> bool {
     return BD_NIGHT[kind] <= g_w_night + 1;
 }
 
-// the wheel for a cell: slot 0 is CANCEL, then every unlocked build that fits the cell
+// the wheel for a cell: slot 0 is CANCEL (the wheel opens on the last kind built, B cancels), then every unlocked build that fits the cell
 fn w_wheel_fill(c: i64) {
     let wl: i64[] = g_w_wl[..];
     wl[0] = 0;
