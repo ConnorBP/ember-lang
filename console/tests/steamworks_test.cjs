@@ -26,9 +26,11 @@ const bots = path.join(__dirname, 'steamworks_bots');
 const CH = require(path.join(bots, 'chamber.cjs'));
 const ABI = require(path.join(bots, 'abi.cjs'));
 const pins = JSON.parse(fs.readFileSync(path.join(__dirname, 'steamworks_pins.json'), 'utf8'));
+// the wasm2js fallback module is about ten times slower than the wasm one: its sub-runs get two hours, the wasm module fifteen minutes
+const SUB_TIMEOUT = /_js\.js$/.test(modulePath) ? 7200000 : 900000;
 const failures = [];
 const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } else console.log('  ok   ' + what); };
-const sub = (script, args) => { const r = spawnSync(process.execPath, [path.join(bots, script), root, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 900000 }); return { rc: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+const sub = (script, args) => { const r = spawnSync(process.execPath, [path.join(bots, script), root, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: SUB_TIMEOUT }); return { rc: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
 let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.floor((seed / 0x80000000) * n); };
 
 (async () => {
