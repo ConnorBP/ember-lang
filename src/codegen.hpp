@@ -336,6 +336,8 @@ struct CodeGenCtx {
                                       // instruction that uses it reads the slot), and a call argument is loaded into its register (ARM64)
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
+        bool consts = false;          // a constant read only in its own block is made where it is used (a mov into the register that wants it) and never
+                                      // stored: no slot write or read (ARM64; a float constant only for float arithmetic)
         bool regs = false;            // a number defined once and used only in the same block, with no call between, lives in a spare register (x4-x7, x16, x17;
                                       // d17-d31) and its frame home is not written (ARM64). Same values, fewer stores and loads. A function with a register
                                       // allocation, a GC frame or a use another way (address taken, a call between) keeps every home

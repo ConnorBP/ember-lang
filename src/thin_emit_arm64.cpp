@@ -744,6 +744,11 @@ struct EmitCtx {
         return it != vregs.end() && it->second.reg >= 0 && it->second.reg < 64 ? it->second.reg : int8_t(-1);
     }
     void load_int_vreg(VReg v) {
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && !kk->second.fp) {
+            make_konst_int(XReg::x9, v, kk->second);
+            x9_vreg = v;
+            return;
+        }
         if (const int8_t tr = temp_reg_of(v); tr >= 0) {
             e.mov_reg(XReg::x9, XReg(tr));      // kept normalised when it was defined
             if (ctx.audio.norm) if (const uint32_t k = norm_key(vreg_type(v))) x9_is_normal(k);
@@ -780,6 +785,7 @@ struct EmitCtx {
     // x9/x9_vreg bookkeeping is untouched because x9 is not written.
     void load_int_vreg_into(XReg dst, VReg v) {
         if (dst == XReg::x9) { load_int_vreg(v); return; }
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && !kk->second.fp) { make_konst_int(dst, v, kk->second); return; }
         if (const int8_t tr = temp_reg_of(v); tr >= 0) { e.mov_reg(dst, XReg(tr)); return; }
         if (ra_in_reg(v)) {
             e.mov_reg(dst, ra_reg(v));
@@ -840,6 +846,12 @@ struct EmitCtx {
     // Load a float VReg's value into a SPECIFIED ArmVReg (e.g. v1 for a
     // binary op's second operand). Updates v0_vreg only when dst == v0.
     void load_float_vreg_into(ArmVReg dst, VReg v) {
+        if (!konst_.empty()) if (auto kk = konst_.find(v); kk != konst_.end() && kk->second.fp) {
+            load_float_imm_into(dst, kk->second.f, kk->second.f32);   // clobbers x9: the readers allowed for a float constant hold nothing in it
+            x9_vreg = 0;
+            if (dst == ArmVReg::v0) v0_vreg = v;
+            return;
+        }
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.reg >= 64) {
             const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
@@ -951,6 +963,8 @@ struct EmitCtx {
     // be two independently-defined scalars (the lambda {slot, env} words, as
     // forwarded by the forward pass), whose homes are unrelated.
     void load_pair_word_into(XReg dst, VReg w, const char* what) {
+        if (!konst_.empty()) if (auto kk = konst_.find(w); kk != konst_.end() && !kk->second.fp) { make_konst_int(dst, w, kk->second); return; }
+        if (const int8_t tr = temp_reg_of(w); tr >= 0) { e.mov_reg(dst, XReg(tr)); return; }
         if (ra_in_reg(w)) {
             e.mov_reg(dst, ra_reg(w));
             return;
@@ -2120,6 +2134,16 @@ struct EmitCtx {
     // clobbers does not matter. A window with a call inside takes none (a call clobbers x4-x7, x16, x17 and d17-d31); a value whose last
     // read IS a call (its argument) may sit in x16, x17 or d17-d31, which marshalling reads but never writes.
     std::unordered_map<VReg, int8_t> temp_reg_;
+    // audio.consts: a constant read in its own block is made where it is used (a mov of the number into the register that wants it) and
+    // never stored: no slot write, no slot read, and the value in x9 / v0 before the constant stays where it is.
+    struct KonstInfo { bool fp = false, f32 = false; int64_t i = 0; double f = 0; };
+    std::unordered_map<VReg, KonstInfo> konst_;
+    bool no_clobber_this_instr = false;
+    void make_konst_int(XReg d, VReg v, const KonstInfo& k) {
+        e.mov_reg_imm64(d, k.i);
+        const Type* t = vreg_type(v);
+        if (!(k.i >= 0 && k.i <= 127) && !normalize_is_noop(t)) normalize_reg(d, t);
+    }
     static bool regs_op_ok(ThinOp op) {
         switch (op) {
         case ThinOp::ConstInt: case ThinOp::ConstBool: case ThinOp::ConstFloat: case ThinOp::Move: case ThinOp::LoadFrame:
@@ -2157,7 +2181,7 @@ struct EmitCtx {
         }
     }
     void plan_temp_regs() {
-        if (!ctx.audio.regs || gc_active() || thf.blocks.empty()) return;
+        if ((!ctx.audio.regs && !ctx.audio.consts) || gc_active() || thf.blocks.empty()) return;
         // every place a frame offset is named: the definition's own meta.frame_off counts once, anything else makes the slot not a temporary
         std::unordered_map<int32_t, int> slot_refs;
         std::unordered_map<VReg, int> defs_of;
@@ -2205,13 +2229,19 @@ struct EmitCtx {
             std::vector<Cand> cands;
             for (uint32_t i = 0; i < n; ++i) {
                 const ThinInstr& in = blk.instrs[i];
-                const int cls = regs_def_class(in);
+                const bool is_const = in.op == ThinOp::ConstInt || in.op == ThinOp::ConstBool || in.op == ThinOp::ConstFloat;
+                int cls = 0;
+                if (is_const) {
+                    const Type* ct = in.meta.type;
+                    const bool plain = ct && !ct->is_slice && !ct->is_lambda && ct->array_len == 0 && ct->struct_name.empty() && !ct->is_fn_handle;
+                    if (ctx.audio.consts && plain) cls = in.op == ThinOp::ConstFloat ? (ct->is_float() ? 3 : 0) : ((ct->is_int() || ct->prim == Prim::Bool) ? 4 : 0);
+                } else if (ctx.audio.regs) cls = regs_def_class(in);
                 if (in.dst == 0 || cls == 0 || in.meta.frame_off == 0) continue;
                 const VReg v = in.dst;
                 if (defs_of[v] != 1 || slot_refs[in.meta.frame_off] != 1) continue;
                 if (private_home.count(v) || ext_slice_home.count(v) || ra_get(v) || ra_frame_off(v) != 0) continue;
                 if (ra && ra->enabled && ra->frame_reg_map.count(in.meta.frame_off)) continue;
-                const bool fp = cls == 2;
+                const bool fp = cls == 2 || cls == 3;
                 auto sp = span.find(v);
                 if (sp == span.end() || sp->second.first <= i) continue;   // unread, or read before its definition (another block's loop)
                 // the reads must all be in this block (a read elsewhere is not in `span`); count them against the function-wide uses
@@ -2240,6 +2270,22 @@ struct EmitCtx {
                 if (reads_total[c.v] != reads_here[c.v]) continue;   // also read in another block
                 bool call_at_last = false;
                 if (!window_ok(c, call_at_last)) continue;
+                if (blk.instrs[c.def].op == ThinOp::ConstInt || blk.instrs[c.def].op == ThinOp::ConstBool || blk.instrs[c.def].op == ThinOp::ConstFloat) {
+                    const ThinInstr& d = blk.instrs[c.def];
+                    if (c.fp) {   // reads load it through x9: only a float operation of v0 / v1 may read it
+                        bool ok = true;
+                        for (uint32_t i = c.def + 1; i <= c.last && i < n; ++i) {
+                            const ThinInstr& r = blk.instrs[i];
+                            if (r.src1 != c.v && r.src2 != c.v) continue;
+                            if (!(r.op == ThinOp::FAdd || r.op == ThinOp::FSub || r.op == ThinOp::FMul || r.op == ThinOp::FDiv)) ok = false;
+                        }
+                        if (!ok || c.last >= n) continue;
+                    }
+                    KonstInfo k; k.fp = c.fp; k.f32 = d.meta.is_f32 != 0; k.i = d.op == ThinOp::ConstBool ? (d.imm.i ? 1 : 0) : d.imm.i; k.f = d.imm.f;
+                    konst_[c.v] = k;
+                    continue;
+                }
+                if (!ctx.audio.regs) continue;
                 // a read in a call's argument list for a register the marshalling writes (x4-x7) would be clobbered: only x16/x17 and d17+
                 const int8_t* pool = c.fp ? kFpPool : kIntPool;
                 const size_t pn = c.fp ? sizeof kFpPool : sizeof kIntPool;
@@ -3327,7 +3373,18 @@ struct EmitCtx {
     // else (scratch use of x9/v0 by guards, float immediates, libc helpers,
     // stores, ...) drops the claim, so load_*_vreg can never "find" a value in
     // a register that was clobbered in between.
+    // A constant made where it is used: no code here. Its slot must still be a place inside the frame (the same refusal as a store).
+    bool konst_def(const ThinInstr& in) {
+        auto kk = konst_.find(in.dst);
+        if (kk == konst_.end()) return false;
+        const int32_t off = in.meta.frame_off != 0 ? in.meta.frame_off : ext_home_for(in.dst);
+        check_frame_span(off, kk->second.fp && kk->second.f32 ? 4 : 8, "store");
+        vregs[in.dst] = VRegInfo{0, in.meta.type};
+        no_clobber_this_instr = true;
+        return true;
+    }
     void emit_instr(const ThinInstr& in) {
+        no_clobber_this_instr = false;
         x9_def_this_instr = false;
         v0_def_this_instr = false;
         emit_instr_body(in);
@@ -3336,18 +3393,20 @@ struct EmitCtx {
             if (vi == vregs.end() || vi->second.reg != temp_reg_[in.dst])
                 throw std::runtime_error("emit_arm64: internal: a register-kept value was not defined through its register (fn '" + thf.name + "')");
         }
-        if (!x9_def_this_instr) x9_vreg = 0;
-        if (!v0_def_this_instr) v0_vreg = 0;
+        if (!x9_def_this_instr && !no_clobber_this_instr) x9_vreg = 0;
+        if (!v0_def_this_instr && !no_clobber_this_instr) v0_vreg = 0;
     }
     void emit_instr_body(const ThinInstr& in) {
         switch (in.op) {
         // ── constants ──
         case ThinOp::ConstInt:
+            if (konst_def(in)) break;
             e.mov_reg_imm64(XReg::x9, in.imm.i);
             record_dst_x9(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
             break;
         case ThinOp::ConstBool:
+            if (konst_def(in)) break;
             e.mov_reg_imm64(XReg::x9, in.imm.i ? 1 : 0);
             record_dst_x9(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
@@ -3357,6 +3416,7 @@ struct EmitCtx {
             // (mov_reg_imm64 of the reinterpreted bits) then fmov_int_to_fp.
             // Value-equivalent to emit_x64's movq/movd-from-rax rodata path.
             bool is_f32 = (in.meta.is_f32 != 0);
+            if (konst_def(in)) break;
             load_float_imm_into(ArmVReg::v0, in.imm.f, is_f32);
             record_dst_v0(in.dst, in.meta.type);
             pin_float_dst(in.dst, in.meta, in.meta.type);

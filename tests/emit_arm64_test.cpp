@@ -2429,6 +2429,28 @@ int main() {
         ck(emit_throws(build(-4096, false), regs_ctx()), "[40c3] a register-kept value whose slot is below the frame fails closed");
     }
 
+    // [40c4] audio.consts makes a constant where it is used and writes no slot, but its slot must still lie inside the frame, and the
+    //     value read must still be the constant (the function returns 6 + 7).
+    {
+        auto build = [&](int32_t home) {
+            ThinFunction thf; thf.name = "span40k"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 6, home));
+            b0.instrs.push_back(k_int(2, 7, -24));
+            ThinInstr a; a.op = ThinOp::Add; a.dst = 3; a.src1 = 1; a.src2 = 2;
+            a.meta.frame_off = -32; a.meta.type = &type_i64(); a.meta.width = 8;
+            b0.instrs.push_back(a);
+            b0.term.kind = TermKind::Return; b0.term.ret = 3;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        auto kctx = []() { CodeGenCtx c; set_codegen_level(c, 2); c.audio.consts = true; return c; };
+        ck(!emit_throws(build(-16), kctx()),   "[40c4] control: a constant made at its use, slot in the frame, emits");
+        ck(emit_throws(build(8), kctx()),      "[40c4] a constant made at its use whose slot is the saved LR fails closed");
+        ck(emit_throws(build(-4096), kctx()),  "[40c4] a constant made at its use whose slot is below the frame fails closed");
+    }
+
     // [40c2] The same refusal at every level, for each kind of load that a level may leave without code (audio.direct): a number
     //     read from a stack place outside the frame fails the compile whether or not the load makes an instruction, and the load
     //     of a place inside the frame emits. The value read is also returned, so a skipped load still gives the right number.
