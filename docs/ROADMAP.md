@@ -3467,6 +3467,12 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
 
+## Steamworks: primer, honest cuts, reason line (2026-12-24)
+
+- [x] Limited-cut rooms: one press is one cut, the cut takes the best position within one cell, the frame marks the cells that go, pick marks show the cuts left (`docs/planning/plan_STEAMWORKS_OVERHAUL.md`, last section).
+- [x] Nine practice pieces before the rooms that need them, skippable, once, findable under HOW IT WORKS; reason line when nothing moves.
+- [ ] Pieces for LAVA and OIL are not built; a partial cut in room 9 between two plugs needs a blind player's view.
+
 ## 2026-12 section L: language front, messages and silent traps (`feat/lang-front`, 2026-12-24)
 
 Done on the branch (GA-DIAG-03 / -04 / -05 / -06 and four GA-LANG polish items): one report per unknown name per function and quiet expressions after a failed one; mismatch messages with the conversion to write; "N does not fit T (range; what to write)" for constants in lets, comparisons, ternary arms and `~0`; infinite `f32` literals, case labels outside the switch type and constant shift counts of the width or more are errors; `case -1:` works; `/` and `%` fold for the narrow types; a misspelled annotation is an error with the nearest name; a case may end in an if/else whose branches all end; `f()` and `&f` inside `namespace M` mean `M::f` first (warning when a top-level `f` exists too); did-you-mean for names, functions, natives, fields and structs.
@@ -3540,3 +3546,15 @@ A reviewer played the game: the frame is good (title, story, gift, stage card sa
 Measured (planner that is never hit, boss clock from the door): Lamplighter 2493 ticks (41 s; was 57 s), Kitebinder 33 s. A planner that re-decides every 0.3 s clears stage 3; "track its height and hold A" loses stage 2.
 
 Open (not done): the golden of the level-0 machine code (`jit_level0_golden.txt`) and the QEMU launch pins want taking again on a host build (the cart source changed; the web modules and the pins that move with them are for the joiner); the title still says "GOAL: STOP THE GREY LAMPLIGHTER" after the ending and shows no finished mark; the Hush Cloud bursts into six shots without a hint; the Kitebinder and Lamplighter hit flash is a white block; a tell for the Bellfly; the stage select already plays a deny sound on a locked stage (listen on a handheld, the reviewer heard nothing); a human playtest of the new balance (the Lamplighter fight is still about 40 to 50 s).
+
+## Steamworks: a piece before every new rule (2026-12-24, second round)
+
+- [x] 19 practice pieces (HOW IT WORKS, scrolling list, all named in order): CUT, AIR, VALVE, CLAY, PUSH, STEAM, BURST, DRY KETTLE (before 7), WHEEL and CUT CLAY (before 8), OIL and HOLD (before 9), STONE (10), LAVA (11), COLD and OIL FIRE (12), STILL (13), SUCTION (14), FUSE (18). At most two in a row before a room. Each ends with a second of quiet and its rule (at most 32 letters) in a box that stays until A.
+- [x] Ten one-time labels point at a sign the first time it shows in a room (minus gauge, trembling plug, hold ring, P and SPACE line, S, O, G, L, valve letter, lift line); slot 47 bits 20..29. Pieces keep bits 0..18, bit 30 = all skipped.
+- [x] Reason line: oil lost or burned up ("THE OIL LEAKED AWAY", "THE OIL BURNED UP").
+- [x] Room 9: the frame over a plug cuts that plug, between two plugs it cuts nothing and says so (tested).
+- [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
+
+- [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.
+
+- **Block worlds (2026-12-24):** two studies agree on the way: rays without meshes, the walk in a pass of its own (`vox_see`), then a window that moves over land made from a seed, a far map for the horizon, and a third world in Cairnlight. The steps are in the last section of `TODO.md`.

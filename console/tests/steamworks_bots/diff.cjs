@@ -15,7 +15,9 @@ const REF = path.join(root, 'console/tests/steamworks_ref');
 const { Sim, M, GW, GH, GN } = require(path.join(REF, 'sim.js'));
 const { recordBuild, recorder } = require(path.join(root, 'tools/steamworks_levels_gen.cjs'));
 const scenes = require(path.join(REF, 'scenes.js'));
-const levels = require(path.join(REF, 'levels.js'));
+const rooms = require(path.join(REF, 'levels.js'));
+const pieces = require(path.join(REF, 'primer.js'));
+const levels = rooms.concat(pieces);        // the practice pieces come after the chambers: n = 20, 21, ...
 const Rec = recorder(root);
 const NAMES = { A: M.GA, B: M.GB, C: M.GC };
 const enc = new TextEncoder();
@@ -100,13 +102,23 @@ function cartSource(items) {
   const wantScenes = (opt('--scenes', 'all')); const wantLevels = opt('--levels', 'none');
   const items = [];
   for (const sc of scenes) if (wantScenes === 'all' || wantScenes.split(',').includes(sc.name)) items.push(Object.assign({ kind: 'scene' }, sc, { clay: undefined }));
-  const lvSel = (() => { if (wantLevels === 'none') return []; if (wantLevels === 'all') return levels.map((l, i) => i + 1); const out = []; for (const t of wantLevels.split(',')) { const mm = /^(\d+)-(\d+)$/.exec(t); if (mm) for (let i = +mm[1]; i <= +mm[2]; i++) out.push(i); else out.push(+t); } return out; })();
+  const lvSel = (() => { if (wantLevels === 'none') return []; if (wantLevels === 'all') return levels.map((l, i) => i + 1);
+    if (wantLevels === 'pieces') return pieces.map((l, i) => rooms.length + i + 1); const out = []; for (const t of wantLevels.split(',')) { const mm = /^(\d+)-(\d+)$/.exec(t); if (mm) for (let i = +mm[1]; i <= +mm[2]; i++) out.push(i); else out.push(+t); } return out; })();
   for (const n of lvSel) items.push(Object.assign({ kind: 'level', n }, levels[n - 1]));
   // the chambers' sequences: the solution, then each try
   const cases = [];
   items.forEach((it, k) => {
     if (it.kind === 'level') { cases.push({ item: it, k, name: 'L' + it.n + ' ' + it.id + ' solution', seq: it.solution }); for (const t in it.tries || {}) cases.push({ item: it, k, name: 'L' + it.n + ' ' + it.id + ' try ' + t, seq: it.tries[t] }); }
     else cases.push({ item: it, k, name: it.name, seq: it.seq || [] });
+    // honest cut: the same solution with every dig aimed one or two cells off (the cart and the reference must aim the same way)
+    if (it.kind === 'level' && it.digs > 0) {
+      for (const a of Object.keys(it.act || {}).filter((q) => it.act[q][0] === 'dig' && it.solution.includes(q))) {
+        for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1], [-2, 0], [2, 0], [0, -2], [0, 2], [2, 2], [-2, -2]]) {
+          const nm = a + '@' + dx + ',' + dy; const it2 = Object.assign({}, it, { act: Object.assign({}, it.act, { [nm]: ['dig', it.act[a][1] + dx, it.act[a][2] + dy] }) });
+          cases.push({ item: it2, k, name: 'L' + it.n + ' ' + it.id + ' aim ' + nm, seq: it.solution.map((q) => (q === a ? nm : q)) });
+        }
+      }
+    }
   });
   const src = cartSource(items);
   const b = enc.encode(src);

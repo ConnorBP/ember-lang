@@ -1454,3 +1454,23 @@ Decided by the main session: a chamber that is no real decision does not ship. T
 - **PULL, THEN PUSH:** one copper cell cools the vessel, so the suction needs about 4 s; C, A, B pressed quickly loses; the player waits for the
   gauge to fall. C, B, A at half a second between presses still wins (2 of 6 orders).
 - **Order of the first chambers:** checked with the dull-player tool and kept (two breathers, then LEVEL BEST and COLD PRESSURE).
+
+
+## Primer and honest cuts (2026-12-24)
+
+- **Cuts:** in a room with a limited number of cuts one press of A is one cut. The cut takes the position within one cell of the frame that takes the most dirt (nearest wins a tie; a frame that touches nothing cuts nothing and says so). The frame marks exactly the cells that will go. The head line shows the cuts left as pick marks beside A. Rooms with unlimited cuts keep the held A.
+- **Rooms 1 and 2:** the plugs are two cells high, so every touching cut takes the whole plug (before: 376 of 1600 pairs of cursor positions won in room 1, 36 of 1521 in room 2; after: every pair that cuts the two right plugs wins, 512 of 1024 and 512 of 2304; no partial cut is left).
+- **Pieces:** nine short practice rooms on the real simulation, in `console/tests/steamworks_ref/primer.js` (generated to `primer_gen.ember`): CUT (before room 1), AIR (2), VALVE (3), CLAY (3), PUSH (4), STEAM (5), BURST (6), WHEEL (8), COLD (12). Each has one line, a button picture, cannot be lost (it restarts itself when stuck), is skippable and comes once (bits in slot 47). A piece comes before the room that needs it; for old saves only for unsolved rooms. HOW IT WORKS in the title menu plays any of them again.
+- **Not built:** LAVA and OIL pieces (see TODO.md).
+- **Reason line:** when nothing has moved for 2 s (or the goals have not grown for 10 s) the bottom shows the reason, never the solution, and how to go back.
+- **HUD:** rooms with valves show "A:VALVE".
+
+## Steamworks: a piece before every new rule (2026-12-24, second round)
+
+- [x] 19 practice pieces (HOW IT WORKS, scrolling list, all named in order): CUT, AIR, VALVE, CLAY, PUSH, STEAM, BURST, DRY KETTLE (before 7), WHEEL and CUT CLAY (before 8), OIL and HOLD (before 9), STONE (10), LAVA (11), COLD and OIL FIRE (12), STILL (13), SUCTION (14), FUSE (18). At most two in a row before a room. Each ends with a second of quiet and its rule (at most 32 letters) in a box that stays until A.
+- [x] Ten one-time labels point at a sign the first time it shows in a room (minus gauge, trembling plug, hold ring, P and SPACE line, S, O, G, L, valve letter, lift line); slot 47 bits 20..29. Pieces keep bits 0..18, bit 30 = all skipped.
+- [x] Reason line: oil lost or burned up ("THE OIL LEAKED AWAY", "THE OIL BURNED UP").
+- [x] Room 9: the frame over a plug cuts that plug, between two plugs it cuts nothing and says so (tested).
+- [ ] Watch with a blind player: whether the pieces are too many for a player who knows the game (skip is on START), and whether the boxes cover scene parts.
+
+- [x] Labels wait for their piece (round 2 fix): the pressure line and the lift line come in PUSH, the trembling plug in BURST, goal letters in the piece that first shows them; in a chamber a label shows if its piece is done or skipped, or the room is the one that needs it (old saves). Order in a fresh game: AIR minus gauge, PUSH lift line and pressure line, STEAM valve letter, BURST G and trembling, WHEEL S, OIL O, HOLD ring, LAVA L.
