@@ -1187,6 +1187,17 @@ endif()
 add_test(NAME thread_safety COMMAND thread_safety_test)
 set_tests_properties(thread_safety PROPERTIES TIMEOUT 30)
 
+# stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
+if(NOT WIN32)
+    add_executable(stack_limit_test examples/stack_limit_test.cpp)
+    target_link_libraries(stack_limit_test PRIVATE ember ember_frontend ember_import Threads::Threads)
+    add_test(NAME stack_limit COMMAND stack_limit_test)
+    set_tests_properties(stack_limit PROPERTIES TIMEOUT 60)
+    # the control: the same script with the check compiled out must crash (so the test above is not vacuous)
+    add_test(NAME stack_limit_control COMMAND sh -c "$0 control >/dev/null 2>&1; [ $? -gt 127 ]" $<TARGET_FILE:stack_limit_test>)
+    set_tests_properties(stack_limit_control PROPERTIES TIMEOUT 60)
+endif()
+
 # in_context_threads_test: Tier 4 in-context threads (the `thread` addon +
 # aint* atomics). Two ember-calling OS threads on ONE context_t, serialized by
 # context_t::call_mutex. Links ember_ext_thread (thread_spawn/join) +
@@ -1541,6 +1552,15 @@ add_executable(bundler_test examples/bundler_test.cpp)
 add_test(NAME bundler_test COMMAND bundler_test
     $<TARGET_FILE:ember_bundle> $<TARGET_FILE:ember_stub_main> $<TARGET_FILE:ember_cli>)
 set_tests_properties(bundler_test PROPERTIES TIMEOUT 60)
+endif()
+
+# A bundle's raw code has no stack checks; the stub must turn a stack overflow into a clean trap (exit 70), not a crash.
+if(NOT WIN32 AND NOT APPLE)
+add_test(NAME bundle_stack_overflow COMMAND ${CMAKE_COMMAND}
+    -DBUNDLER=$<TARGET_FILE:ember_bundle> -DSTUB=$<TARGET_FILE:ember_stub_main>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle/deep_recursion.ember -DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/bundle_stack_overflow.cmake)
+set_tests_properties(bundle_stack_overflow PROPERTIES TIMEOUT 60)
 endif()
 
 # Family A: `ember test` — native test runner (classify + compile + run/sema-check

@@ -276,6 +276,19 @@ struct context_t {
     //      thread's trap recovery).
     gc::GcParkedChain* gc_blocked_joiners = nullptr;
 
+    // ---- Byte-based stack limit (GA-SAFE-06 / TC43). JIT code compiled with
+    //      CodeGenCtx::emit_stack_limit_check reads this at every DepthCheck
+    //      ([ctx_reg + context_offsets::stack_limit()]) and traps StackOverflow
+    //      when the stack pointer is below it. It is an ADDRESS on the stack the
+    //      script currently runs on: the lowest address a script frame may start
+    //      at (the thread's stack floor plus the room one more frame, the natives
+    //      and the trap path need). 0 = unchecked (the stack's bounds are not
+    //      known: a private or coroutine stack, which keep the depth clamp).
+    //      Set by every ember_call_* entry for the calling thread's stack and
+    //      saved/restored across coroutine and thread switches with the call
+    //      depth. Not cleared by reset_for_call (the stack is the same). ----
+    uintptr_t stack_limit = 0;
+
     // ---- Extension-store quotas + deferred traps (NOT read by JIT'd code;
     //      appended after every JIT-read field, no baked offset moves). ----
     // The per-context quota every extension store charges (store_context.hpp).
@@ -352,9 +365,13 @@ struct context_offsets {
     // Both are POD-prefix pointers the JIT reads/writes via [r14 + off].
     static int32_t gc_frame_head()    { return int32_t(offsetof(context_t, gc_frame_head)); }
     static int32_t gc_global_roots()  { return int32_t(offsetof(context_t, gc_global_roots)); }
+    // GA-SAFE-06: byte-based stack limit (read at every DepthCheck).
+    static int32_t stack_limit()      { return int32_t(offsetof(context_t, stack_limit)); }
 };
 
 // Nothing moved: the flag took padding (see context_t).
+static_assert(offsetof(context_t, stack_limit) % 8 == 0 && offsetof(context_t, stack_limit) / 8 <= 4095,
+              "context_t::stack_limit must be reachable by an ARM64 scaled LDR (the depth check reads it)");
 static_assert(offsetof(context_t, last_trap) == 16, "context_t::last_trap offset (hand-written stubs store here)");
 static_assert(offsetof(context_t, pending_trap_flag) == 17, "pending_trap_flag is the padding byte after last_trap");
 static_assert(offsetof(context_t, catch_depth) == 20, "catch_depth offset moved");
