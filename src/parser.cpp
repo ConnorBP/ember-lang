@@ -1177,7 +1177,7 @@ struct P {
     ExprPtr parse_primary() {
         const Token& t = peek();
         switch (t.kind) {
-        case Tk::IntLit: { auto e=std::make_unique<IntLit>(); e->loc=loc(t); e->v=t.ivalue; e->wide=t.wide; adv(); return e; }
+        case Tk::IntLit: { auto e=std::make_unique<IntLit>(); e->loc=loc(t); e->v=t.ivalue; e->wide=t.wide; e->is_char=t.is_char; adv(); return e; }
         case Tk::FloatLit: { auto e=std::make_unique<FloatLit>(); e->loc=loc(t); e->v=t.fvalue; e->is_f32=t.f32_suffix; adv(); return e; }
         case Tk::BoolLit: { auto e=std::make_unique<BoolLit>(); e->loc=loc(t); e->v=t.bvalue; adv(); return e; }
         case Tk::Kw_null: { auto e=std::make_unique<NullLit>(); e->loc=loc(t); adv(); return e; }

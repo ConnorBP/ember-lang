@@ -49,6 +49,15 @@ In a ternary the wanted type reaches both arms. A float literal expression takes
 A decimal literal above 9223372036854775807 is an error (`9999999999999999999 does not fit i64`) unless it becomes a `u64`
 (`let u: u64 = 18446744073709551615;`). Hex patterns such as `0xFFFFFFFFFFFFFFFD` stay legal in any 64-bit integer.
 
+**Number and character literals.** An integer can be written in decimal (`255`), hex (`0xFF`) or binary (`0b1010`). In
+any of them a single `_` may sit between two digits to make a long number readable: `1_000_000`, `0xFF_FF`,
+`0b1111_0000`, `3.141_592`. A misplaced separator (`1_`, `1__0`, `_1` is a name) is a lex error that says so. A character
+literal is one ASCII character in single quotes, `'A'`, and is the number 65 as a `u8`: `let c = 'A';` gives a `u8`,
+`if (b == 'A')` compares with a `u8`, and where another integer type is wanted it takes that type (`let n: i64 =
+'A';`). The escapes are `'\n'`, `'\t'`, `'\r'`, `'\\'`, `'\''`, `'\"'`, `'\0'` and `'\x41'` (a byte as two hex digits). A
+literal that holds no character (`''`), more than one (`'ab'`) or a non-ASCII character is an error; use a string for
+text. A plain string takes `\xNN` too: `"A\x42\xff"`. A float literal can be as small as `1.0e-310` (a subnormal).
+
 ### Widening and Narrowing
 
 Safe widening conversions happen implicitly: `i8` to `i16` to `i32` to `i64`, `u8` to `u16` to `u32` to `u64`, and

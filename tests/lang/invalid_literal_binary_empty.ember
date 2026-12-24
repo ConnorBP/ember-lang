@@ -1,0 +1,2 @@
+// expect-error: binary literal requires at least one digit
+fn main() -> i64 { return 0b; }

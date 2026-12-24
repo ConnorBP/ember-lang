@@ -60,7 +60,7 @@
       "patterns": [
         {
           "name": "constant.character.escape.ember",
-          "match": "\\\\[ntr\\\\\"0]"
+          "match": "\\\\(?:[ntr\\\\\"0]|x[0-9a-fA-F]{2})"
         },
         {
           "comment": "doubled braces collapse to a literal brace",
@@ -95,7 +95,7 @@
         },
         {
           "name": "constant.character.escape.ember",
-          "match": "\\\\[ntr\\\\\"0]"
+          "match": "\\\\(?:[ntr\\\\\"0]|x[0-9a-fA-F]{2})"
         },
         {
           "name": "constant.character.escape.ember",
@@ -109,15 +109,24 @@
     },
 
     "numbers": {
-      "comment": "Hex, float (with optional exponent + f/F suffix), decimal int. Integer width suffixes (u8/i64...) are rejected by the lexer but tokenized here so they highlight as numbers rather than splitting.",
+      "comment": "Hex (0xFF_FF), binary (0b1010), character ('A'), float (with optional exponent + f/F suffix), decimal int. Integer width suffixes (u8/i64...) are rejected by the lexer but tokenized here so they highlight as numbers rather than splitting.",
       "patterns": [
         {
           "name": "constant.numeric.hex.ember",
-          "match": "\\b0[xX][0-9a-fA-F]+\\b"
+          "match": "\\b0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*\\b"
+        },
+        {
+          "name": "constant.numeric.binary.ember",
+          "match": "\\b0[bB][01]+(?:_[01]+)*\\b"
+        },
+        {
+          "comment": "character literal: one ASCII character or escape; a u8 value",
+          "name": "constant.character.ember",
+          "match": "'(?:\\\\(?:x[0-9a-fA-F]{2}|[ntr\\\\'\"0])|[^\\\\'\\n])'"
         },
         {
           "name": "constant.numeric.float.ember",
-          "match": "\\b[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?[fF]?\\b"
+          "match": "\\b[0-9]+(?:_[0-9]+)*\\.[0-9]+(?:_[0-9]+)*(?:[eE][+-]?[0-9]+)?[fF]?\\b"
         },
         {
           "name": "constant.numeric.float.ember",
@@ -125,7 +134,7 @@
         },
         {
           "name": "constant.numeric.integer.ember",
-          "match": "\\b[0-9]+(?:_?(?:i8|i16|i32|i64|u8|u16|u32|u64))?\\b"
+          "match": "\\b[0-9]+(?:_[0-9]+)*(?:_?(?:i8|i16|i32|i64|u8|u16|u32|u64))?\\b"
         }
       ]
     },

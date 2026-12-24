@@ -279,7 +279,7 @@
                 if (toks[mm + 1] && toks[mm + 1].t === '=') {
                   var ev = typeText(text, toks, mm + 2, [',', '}']);
                   mem.text = ev.text;
-                  var num = /^-?(0[xX][0-9a-fA-F]+|[0-9]+)$/.test(ev.text) ? Number(ev.text) : NaN;
+                  var num = /^-?(0[xX][0-9a-fA-F]+(_[0-9a-fA-F]+)*|0[bB][01]+(_[01]+)*|[0-9]+(_[0-9]+)*)$/.test(ev.text) ? Number(ev.text.replace(/_/g, '')) : NaN;
                   if (num === num) mem.value = num; else mem.value = null;
                 }
                 members.push(mem);

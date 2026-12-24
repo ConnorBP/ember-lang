@@ -28,7 +28,9 @@
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);
 
   var RE_ID = /[A-Za-z_][A-Za-z0-9_]*/y;
-  var RE_NUM = /(?:0[xX][0-9a-fA-F_]*|[0-9][0-9_]*(?:\.(?!\.)[0-9_]*)?(?:[eE][+-]?[0-9]+)?)[A-Za-z_0-9]*/y;
+  var RE_NUM = /(?:0[xX][0-9a-fA-F_]*|0[bB][01_]*|[0-9][0-9_]*(?:\.(?!\.)[0-9_]*)?(?:[eE][+-]?[0-9]+)?)[A-Za-z_0-9]*/y;
+  // a character literal 'A' / '\n' / '\x41' (one ASCII character or escape; a u8 value) is drawn like a number
+  var RE_CHAR = /'(?:\\x[0-9a-fA-F]{2}|\\[^x\n]|[^\\'\n])'/y;
   var RE_CONST = /^[A-Z][A-Z0-9_]+$/;
   var RE_AMP = /[&<>]/g;
   var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
@@ -145,6 +147,14 @@
           var w0 = '@' + ma[0];
           o += ANNS.has(w0) ? sp('ann', w0) : esc(w0);
           i += w0.length; plain = i; prevFn = false; continue;
+        }
+      }
+      if (c === 39) {
+        RE_CHAR.lastIndex = i;
+        var mc = RE_CHAR.exec(line);
+        if (mc) {
+          if (plain < i) o += esc(line.slice(plain, i));
+          o += sp('num', mc[0]); i += mc[0].length; plain = i; prevFn = false; continue;
         }
       }
       if (c >= 48 && c <= 57) {

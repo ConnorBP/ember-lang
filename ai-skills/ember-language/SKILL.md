@@ -207,9 +207,11 @@ must be the same type. Use `as` to convert one.
 42            // i64 (default integer type)
 42 as u64     // u64 (integer width suffixes like 42u / 1u8 are a compile error)
 0xFF          // hex (i64)
+0b1010        // binary (i64); 1_000_000 / 0xFF_FF: `_` between digits is allowed
+'A'           // character literal: u8 65 (u8 unless the context wants another int type); '\n' '\x41' escapes
 3.14f         // f32 (f suffix forces float)
 3.14          // f64 (default float type)
-"hello"       // slice<u8> (string literal)
+"hello"       // slice<u8> (string literal; escapes \n \t \r \\ \" \0 \xNN)
 true false    // bool
 ```
 

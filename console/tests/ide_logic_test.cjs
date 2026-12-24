@@ -90,6 +90,10 @@ section('lexer: classes, golden fixture');
   check(html('i64 u8 bool void').split('class="type"').length === 5, 'types');
   check(html('"a\\"b" x').indexOf('<span class="str">"a\\"b"</span>') === 0, 'string with an escaped quote');
   check(html('// c').indexOf('<span class="com">// c</span>') === 0 && html('a /* c */ b').indexOf('<span class="com">/* c */</span>') > 0, 'comments');
+  check(html('0b1010').indexOf('<span class="num">0b1010</span>') >= 0 && html('1_000_000').indexOf('<span class="num">1_000_000</span>') >= 0 &&
+    html("let c = 'A';").indexOf('<span class="num">&#39;A&#39;</span>') < 0 && html("x = 'A';").indexOf("<span class=\"num\">'A'</span>") >= 0 &&
+    html("x = '\\x41';").indexOf("<span class=\"num\">'\\x41'</span>") >= 0 && html('x = 1.0e-310;').indexOf('<span class="num">1.0e-310</span>') >= 0,
+    'binary, separator, character and subnormal literals draw as numbers');
   eq(Lex.lexLine('x /* open', 0, null).st, 1, 'an opener without look carries state 1');
   check(Lex.lexLine('x /* open', 0, null).html.indexOf('err') < 0, 'lexLine without look marks nothing err');
   check(lk('x /* open').html.indexOf('<span class="err">/* open</span>') > 0 && lk('x /* open').st === 0 && lk('x /* open').ut === '*/', 'an unterminated /* is err on its own line only');

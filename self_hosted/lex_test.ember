@@ -477,6 +477,59 @@ fn test_expanded_tokens() -> i64 {
     return 0;
 }
 
+// GA-LANG-05: binary literals, `_` digit separators, character literals, \xNN in strings, a subnormal float.
+fn test_literal_forms() -> i64 {
+    let mut r: i64 = 0;
+    {   // 0b1010 and 0B11_01
+        let arr: i64 = lex("0b1010 0B11_01");
+        r = ck(lex_failed(), 0, 11001); if (r != 0) { return r; }
+        r = ck(tok_kind(arr, 0), Tok::IntLit as i64, 11002); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 0), 10, 11003); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 1), 13, 11004); if (r != 0) { return r; }
+    }
+    {   // separators in decimal, hex and the fraction
+        let arr: i64 = lex("1_000_000 0xFF_FF 1_0.5_0");
+        r = ck(lex_failed(), 0, 11011); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 0), 1000000, 11012); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 1), 65535, 11013); if (r != 0) { return r; }
+        r = ck(tok_kind(arr, 2), Tok::FloatLit as i64, 11014); if (r != 0) { return r; }
+        let fv: f64 = tok_fvalue(arr, 2);
+        let mut ok: i64 = 0;
+        if (fv > 10.49 && fv < 10.51) { ok = 1; }
+        r = ck(ok, 1, 11015); if (r != 0) { return r; }
+    }
+    {   // character literals: value in ivalue, span keeps the quotes
+        let arr: i64 = lex("'A' '\\n' '\\x41' '\\'' '\\0'");
+        r = ck(lex_failed(), 0, 11021); if (r != 0) { return r; }
+        r = ck(tok_kind(arr, 0), Tok::IntLit as i64, 11022); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 0), 65, 11023); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 1), 10, 11024); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 2), 65, 11025); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 3), 39, 11026); if (r != 0) { return r; }
+        r = ck(tok_ivalue(arr, 4), 0, 11027); if (r != 0) { return r; }
+        r = cks(tok_text(arr, 0), string_from_slice("'A'"), 11028); if (r != 0) { return r; }
+    }
+    {   // \xNN in a string
+        let arr: i64 = lex("\"a\\x41\\xff\"");
+        r = ck(lex_failed(), 0, 11031); if (r != 0) { return r; }
+        r = ck(tok_kind(arr, 0), Tok::StringLit as i64, 11032); if (r != 0) { return r; }
+    }
+    {   // a subnormal float is a valid literal
+        let arr: i64 = lex("1.0e-310");
+        r = ck(lex_failed(), 0, 11041); if (r != 0) { return r; }
+        r = ck(tok_kind(arr, 0), Tok::FloatLit as i64, 11042); if (r != 0) { return r; }
+    }
+    // errors
+    let a1: i64 = lex("1_");       r = ck(lex_failed(), 1, 11051); if (r != 0) { return r; }
+    let a2: i64 = lex("1__0");     r = ck(lex_failed(), 1, 11052); if (r != 0) { return r; }
+    let a3: i64 = lex("0b102");    r = ck(lex_failed(), 1, 11053); if (r != 0) { return r; }
+    let a4: i64 = lex("0b");       r = ck(lex_failed(), 1, 11054); if (r != 0) { return r; }
+    let a5: i64 = lex("''");       r = ck(lex_failed(), 1, 11055); if (r != 0) { return r; }
+    let a6: i64 = lex("'ab'");     r = ck(lex_failed(), 1, 11056); if (r != 0) { return r; }
+    let a7: i64 = lex("\"\\x4\""); r = ck(lex_failed(), 1, 11057); if (r != 0) { return r; }
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 // the driver. Runs every test; returns 0 on full success, or the first failing
 // check's code. The CLI exit code is this value mod 256; 0 == pass.
@@ -494,6 +547,7 @@ fn run_all_checks() -> i64 {
     r = test_self();      if (r != 0) { return r; }
     r = test_errors();    if (r != 0) { return r; }
     r = test_expanded_tokens(); if (r != 0) { return r; }
+    r = test_literal_forms(); if (r != 0) { return r; }
 
     // every test passed. g_pass is the total number of individual checks that
     // passed (a sanity signal — return it encoded so a regression that passes

@@ -4338,7 +4338,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     // default: literals get expected type via adaptation where applicable
     if (auto* lit = dynamic_cast<IntLit*>(&e)) {
         if (expected) adapt_int_lit(*lit, expected);
-        if (!lit->ty) lit->ty = intern(make_prim(Prim::I64));
+        if (!lit->ty) lit->ty = intern(make_prim(lit->is_char ? Prim::U8 : Prim::I64));   // 'A' is a u8 unless the context asks for another integer type
         if (lit->wide && lit->ty->prim != Prim::U64 && !defer_wide_check)
             sema_err(std::to_string(uint64_t(lit->v)) + " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)",
                      lit->loc.line, lit->loc.col);
