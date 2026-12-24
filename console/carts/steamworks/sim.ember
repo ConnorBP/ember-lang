@@ -1,540 +1,480 @@
 // ============================================================================
-// sim.ember - Bounded real-time CA fluid physics core & particle updates
+// sim.ember - the pressure simulation (port of the designer's reference, integer only, fixed scan orders)
+// One STEP = 2 console ticks. Tick 1: heat, react, gas, bodies, plugs, goals. Tick 2: solver, falling.
+// Every empty cell holds gas (air a, steam s; 64 units = one cell of air at rest). Every closed empty space
+// has one pressure. Liquids hang together as bodies; a body moves one cell from where (height + pressure)
+// is highest to where it is lowest. Orders are semantics: neighbours are -GW, -1, +1, +GW, regions and bodies
+// are numbered by their first cell in scan order, remainders go to the first cells in scan order.
 // ============================================================================
 
-fn emit_pt(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64) {
-    let i: i64 = g_pt_idx;
-    g_pt_idx = (i + 1) & 15;
-    pt_x[i] = px * 16;
-    pt_y[i] = py * 16;
-    pt_vx[i] = vx;
-    pt_vy[i] = vy;
-    pt_life[i] = life;
-    pt_col[i] = col;
+// ---- tuning (same names and values as ref/sim.js) ----
+const ATM: i64 = 64;
+const BOIL: i64 = 640;
+const HEAT: i64 = 10;
+const COOL: i64 = 40;
+const FLOW: i64 = 2;
+const STR: i64 = 80;
+const BURST_T: i64 = 15;
+const PMAX: i64 = 640;
+const HOLD: i64 = 60;
+const LIFE: i64 = 60;
+const BUBBLE: i64 = 6;
+const SMOKE: i64 = 320;
+const NONE: i64 = -2000000000;
+const MAX_REG: i64 = 128;
+
+// water, lava, oil and burning oil
+fn sim_is_liq(m: i64) -> bool {
+    return ((23552 >> m) & 1) == 1;
 }
 
-fn spawn_cell_sparks(idx: i64, col1: i64, col2: i64) {
-    let gx: i64 = idx % GW;
-    let gy: i64 = idx / GW;
-    let px: i64 = PLAY_X + gx * CS + 1;
-    let py: i64 = PLAY_Y + gy * CS + 1;
-    emit_pt(px, py, rnd(25) - 12, -10 - rnd(16), 10 + rnd(8), col1);
-    emit_pt(px, py, rnd(25) - 12, -6 - rnd(14), 8 + rnd(8), col2);
-}
-
-fn wake_liq(rl: u8[], y: i64) {
-    let y0: i64 = y > 1 ? (y - 1) : 1;
-    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
-    for (let mut r: i64 = y0; r <= y1; r += 1) { rl[r] = 1; }
-}
-
-fn wake_gas(rg: u8[], y: i64) {
-    let y0: i64 = y > 1 ? (y - 1) : 1;
-    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
-    for (let mut r: i64 = y0; r <= y1; r += 1) { rg[r] = 1; }
-}
-
-fn wake_rows(rl: u8[], rg: u8[], y: i64) {
-    wake_liq(rl, y);
-    wake_gas(rg, y);
-}
-
-fn mark_fluid_span(fx0: u8[], fx1: u8[], xa: i64, xb: i64, y: i64) {
-    let lx0: i64 = xa > 4 ? (xa - 3) : 1;
-    let lx1: i64 = xb < GW - 5 ? (xb + 3) : (GW - 2);
-    let y0: i64 = y > 1 ? (y - 1) : 1;
-    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
-    let u0: u8 = lx0 as u8;
-    let u1: u8 = lx1 as u8;
-    for (let mut r: i64 = y0; r <= y1; r += 1) {
-        if (lx0 < (fx0[r] as i64)) { fx0[r] = u0; }
-        if (lx1 > (fx1[r] as i64)) { fx1[r] = u1; }
-    }
-}
-
-fn mark_fluid(fx0: u8[], fx1: u8[], x: i64, y: i64) {
-    mark_fluid_span(fx0, fx1, x, x, y);
-}
-
-fn clear_wake_rows(rl: u8[], rg: u8[], fx0: u8[], fx1: u8[]) {
-    for (let mut r: i64 = 0; r < GH; r += 1) {
-        rl[r] = 0;
-        rg[r] = 0;
-        fx0[r] = GW as u8;
-        fx1[r] = 0;
-    }
-}
-
-fn wake_nbrs(g: u8[], idx: i64) {
-    let u: i64 = idx - GW;
-    let d: i64 = idx + GW;
-    g[u - 1] = ((g[u - 1] as i64) & 63) as u8;
-    g[u] = ((g[u] as i64) & 63) as u8;
-    g[u + 1] = ((g[u + 1] as i64) & 63) as u8;
-    g[idx - 1] = ((g[idx - 1] as i64) & 63) as u8;
-    g[idx + 1] = ((g[idx + 1] as i64) & 63) as u8;
-    g[d - 1] = ((g[d - 1] as i64) & 63) as u8;
-    g[d] = ((g[d] as i64) & 63) as u8;
-    g[d + 1] = ((g[d + 1] as i64) & 63) as u8;
-}
-
-fn add_static_cell_span(g: u8[], x: i64, y: i64, m: i64) {
-    if (g_terrain_dirty != 0 || sr_n >= 220) {
-        g_terrain_dirty = 1;
-        return;
-    }
-    let row: i64 = y * GW;
-    let mut fl: i64 = 0;
-    if (((g[row - GW + x] as i64) & 15) != m) { fl = 1; }
-    if ((g[row + GW + x] as i64) == 0) { fl |= 2; }
-    let n: i64 = sr_n;
-    sr_x[n] = x as u8;
-    sr_y[n] = y as u8;
-    sr_w[n] = 1 as u8;
-    sr_h[n] = 1 as u8;
-    sr_m[n] = m as u8;
-    sr_flags[n] = fl as u8;
-    sr_n = n + 1;
-}
-
-// Convert Water at w_idx + Lava at l_idx -> Obsidian at l_idx + Steam burst!
-fn react_water_lava(g: u8[], rl: u8[], rg: u8[], w_idx: i64, l_idx: i64, tag: i64) {
-    g[l_idx] = M_OBSIDIAN as u8;
-    let ly: i64 = l_idx / GW;
-    let lx: i64 = l_idx % GW;
-    add_static_cell_span(g, lx, ly, M_OBSIDIAN);
-    g[w_idx] = (M_STEAM | tag) as u8;
-    let wy: i64 = w_idx / GW;
-    let wx: i64 = w_idx % GW;
-    let up_w: i64 = w_idx - GW;
-    if (up_w > GW && (g[up_w] as i64) == 0) {
-        g[up_w] = (M_STEAM | tag) as u8;
-        mark_fluid(g_fx0[..], g_fx1[..], wx, wy - 1);
-    } else {
-        let up_l: i64 = l_idx - GW;
-        if (up_l > GW && (g[up_l] as i64) == 0) {
-            g[up_l] = (M_STEAM | tag) as u8;
-            mark_fluid(g_fx0[..], g_fx1[..], lx, ly - 1);
-        }
-    }
-    mark_fluid(g_fx0[..], g_fx1[..], wx, wy);
-    wake_nbrs(g, w_idx);
-    wake_nbrs(g, l_idx);
-    wake_rows(rl, rg, wy);
-    wake_rows(rl, rg, ly);
-    g_reactions += 1;
-    if ((g_reactions & 3) == 1) {
-        spawn_cell_sparks(w_idx, FROST, SPARK);
-    }
-}
-
-fn ignite_oil(g: u8[], rl: u8[], rg: u8[], o_idx: i64, tag: i64) {
-    g[o_idx] = (M_FIRE | tag) as u8;
-    let oy: i64 = o_idx / GW;
-    let ox: i64 = o_idx % GW;
-    let up: i64 = o_idx - GW;
-    if (up > GW && (g[up] as i64) == 0) {
-        g[up] = (M_FIRE | tag) as u8;
-        mark_fluid(g_fx0[..], g_fx1[..], ox, oy - 1);
-    }
-    mark_fluid(g_fx0[..], g_fx1[..], ox, oy);
-    wake_nbrs(g, o_idx);
-    wake_rows(rl, rg, oy);
-    sfx_ignite();
-    if (rnd(3) == 0) {
-        spawn_cell_sparks(o_idx, BLAZE, GLOW);
-    }
-}
-
-fn do_water_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
-    if (((g[b] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, b, tag); return 1; }
-    if (((g[s1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, s1, tag); return 1; }
-    if (((g[o1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, o1, tag); return 1; }
-    if (((g[idx - GW] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, idx - GW, tag); return 1; }
+// weight class: oil and fire 1, water 2, lava 3, anything else 0
+fn sim_dens(m: i64) -> i64 {
+    if (m == 10) { return 2; }
+    if (m == 11) { return 3; }
+    if (m == 12 || m == 14) { return 1; }
     return 0;
 }
 
-// 3-cell head-pressure lateral spread when water sits directly above
-fn spread_water(g: u8[], idx: i64, s1: i64, o1: i64, sm1: i64, dir: i64, um: i64, nv: u8) -> i64 {
-    if (sm1 == 0) {
-        let s2: i64 = s1 + dir;
-        if ((g[s2] as i64) == 0) {
-            if (um == M_WATER && (g[s2 + dir] as i64) == 0) { g[s2 + dir] = nv; }
-            else { g[s2] = nv; }
-        } else {
-            g[s1] = nv;
-        }
-        g[idx] = 0;
-        return 1;
-    }
-    let o2: i64 = o1 - dir;
-    if ((g[o2] as i64) == 0) {
-        if (um == M_WATER && (g[o2 - dir] as i64) == 0) { g[o2 - dir] = nv; }
-        else { g[o2] = nv; }
-    } else {
-        g[o1] = nv;
-    }
-    g[idx] = 0;
-    return 1;
+// ---- state ----
+global g_a: i64[2184] = [0; 2184];
+global g_s: i64[2184] = [0; 2184];
+global g_rg: i64[2184] = [-1; 2184];
+global g_bd: i64[2184] = [-1; 2184];
+global g_cg: i64[2184] = [-1; 2184];
+global g_stk: i64[2184] = [0; 2184];
+global g_strain: u8[2184] = [0; 2184];
+global g_seen: u8[2184] = [0; 2184];
+global g_vis: i64[2184] = [0; 2184];
+global g_vis_stamp: i64 = 0;
+global g_hb: i64[52] = [0; 52];
+global g_cd: i64[52] = [0; 52];
+global g_cgn: i64 = 0;
+global g_hot: u8[128] = [0; 128];
+global g_cold: u8[128] = [0; 128];
+// gas regions
+global g_rn: i64 = 0;
+global r_v: i64[128] = [0; 128];
+global r_a: i64[128] = [0; 128];
+global r_s: i64[128] = [0; 128];
+global r_vent: i64[128] = [0; 128];
+global r_p: i64[128] = [0; 128];
+global r_t: i64[128] = [0; 128];
+global r_qa: i64[128] = [0; 128];
+global r_ra: i64[128] = [0; 128];
+global r_qs: i64[128] = [0; 128];
+global r_rs: i64[128] = [0; 128];
+// liquid bodies
+global g_bn: i64 = 0;
+global b_phi: i64[128] = [0; 128];
+global b_cnt: i64[129] = [0; 129];
+global b_mixed: i64[129] = [0; 129];     // body holds more than one liquid (water with oil or fire)
+global mx_from: i64[2184] = [0; 2184];
+global mx_q: i64[2184] = [0; 2184];
+global mx_q2: i64[2184] = [0; 2184];
+global mx_path: i64[2184] = [0; 2184];
+global mx_seen: i64[2184] = [0; 2184];
+global mx_pick: i64[64] = [0; 64];
+global mx_pn: i64 = 0;
+global mx_out: i64 = 0;
+global mx_life: i64 = 0;
+global b_0: i64[129] = [0; 129];
+global b_list: i64[2184] = [0; 2184];
+// clocks and counters
+global g_step: i64 = 0;
+global g_ph: i64 = 0;
+global g_ev_burst: i64 = -1;
+global g_ev_sizzle: i64 = 0;
+global g_tremble: i64 = 0;
+global g_win: i64 = 0;
+global g_hold: i64 = 60;          // how long all goals must hold (a chamber may ask for more: lv_hold)
+global g_won: bool = false;
+global g_ct: i64 = 0;
+global g_cr: i64 = -1;
+global g_lost_w: i64 = 0;
+global g_lost_l: i64 = 0;
+global g_lost_o: i64 = 0;
+global g_lost_s: i64 = 0;         // steam units that left through a vent (a fact for the STEAM LOST sign, not part of the simulation)
+global g_kill_n: i64 = 0;
+global g_dbg: i64 = 0;
+// static lists and the set of materials present (a superset: bits only come off in sim_scan_static)
+global g_cu: i64[2184] = [0; 2184];
+global g_cun: i64 = 0;
+global g_pl: i64[2184] = [0; 2184];
+global g_pln: i64 = 0;
+global g_mask: i64 = 0;
+global g_dirty: i64 = 1;
+global g_quiet: i64 = 0;
+global g_rdirty: i64 = 1;
+global g_xmin: i64[42] = [1; 42];
+global g_xmax: i64[42] = [0; 42];
+global g_sp: i64[2184] = [0; 2184];
+global g_spn: i64 = 0;
+global or_s: i64[1200] = [0; 1200];
+global or_e: i64[1200] = [0; 1200];
+global or_par: i64[1200] = [0; 1200];
+global or_reg: i64[1200] = [0; 1200];
+global or_row: i64[44] = [0; 44];
+global g_orn: i64 = 0;
+global lr_s: i64[1200] = [0; 1200];
+global lr_e: i64[1200] = [0; 1200];
+global lr_par: i64[1200] = [0; 1200];
+global lr_cls: i64[1200] = [0; 1200];
+global lr_row: i64[44] = [0; 44];
+global g_lrn: i64 = 0;
+global g_et: i64[2184] = [0; 2184];
+const MB_WATER: i64 = 1024;
+const MB_LAVA: i64 = 2048;
+const MB_OIL: i64 = 4096;
+const MB_FIRE: i64 = 16384;
+
+
+fn sim_p16(gas: i64, v: i64) -> i64 {
+    return (gas * 5) / (2 * v) - 160;
 }
 
-fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
-    let nv: u8 = (M_WATER | tag) as u8;
-    let b: i64 = idx + GW;
-    let bm: i64 = (g[b] as i64) & 15;
-    let s1: i64 = idx + dir;
-    let o1: i64 = idx - dir;
-    let sm1: i64 = (g[s1] as i64) & 15;
-    let um: i64 = (g[idx - GW] as i64) & 15;
-    // at the surface (no water above) the cell the scan just emptied behind this one reads as blocked, so a hole cannot
-    // race the whole row in one tick and shuttle back on the next (the sloshing that held sheets in place)
-    let sm2: i64 = (o1 == g_vac && um != M_WATER) ? M_STONE : ((g[o1] as i64) & 15);
-
-    if (g_reactions < 8 && (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA)) {
-        return do_water_react(g, rl, rg, idx, b, s1, o1, tag);
-    }
-    if (bm == M_OIL) { g[b] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
-    if (bm == M_STEAM) {
-        g[b] = nv;
-        g[idx] = (M_STEAM | tag) as u8;
-        wake_gas(rg, idx / GW);
-        return 1;
-    }
-
-    let bd1: i64 = b + dir;
-    let bd1m: i64 = (g[bd1] as i64) & 15;
-    if (bd1m == 0) { g[bd1] = nv; g[idx] = 0; return 1; }
-    if (bd1m == M_OIL) { g[bd1] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
-    let bd2: i64 = b - dir;
-    let bd2m: i64 = (g[bd2] as i64) & 15;
-    if (bd2m == 0) { g[bd2] = nv; g[idx] = 0; return 1; }
-    if (bd2m == M_OIL) { g[bd2] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
-    // a lone cell (both sides open, no head above) picks its side at random: the row's alternating dir would shuttle it
-    // between two cells forever and starve the sheet behind it (the flat-floor stall)
-    // when the sheet is on one side (water 2-3 cells along the row) the cell runs away from it, so the front advances; only a symmetric cell flips a coin
-    if (sm1 == 0 && sm2 == 0 && um != M_WATER) {
-        let aw: i64 = (((g[s1 + dir] as i64) & 15) == M_WATER || ((g[s1 + dir + dir] as i64) & 15) == M_WATER) ? 1 : 0;
-        let bw: i64 = (((g[o1 - dir] as i64) & 15) == M_WATER || ((g[o1 - dir - dir] as i64) & 15) == M_WATER) ? 1 : 0;
-        if (aw == 1 && bw == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
-        if (aw == bw && rnd(2) == 0) { return spread_water(g, idx, o1, s1, sm2, 0 - dir, um, nv); }
-    }
-    if (sm1 == 0 || sm2 == 0) { return spread_water(g, idx, s1, o1, sm1, dir, um, nv); }
-
-    // Keep awake if touching Lava while reaction budget throttled this tick, or held back from the cell emptied behind it.
-    if (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA || (o1 == g_vac && um != M_WATER)) {
-        g[idx] = M_WATER as u8;
-        return 1;
-    }
-    g[idx] = (M_WATER | 64) as u8;
-    return 0;
-}
-
-fn do_lava_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
-    let bm: i64 = (g[b] as i64) & 15;
-    let sm1: i64 = (g[s1] as i64) & 15;
-    let sm2: i64 = (g[o1] as i64) & 15;
-    if (g_reactions < 8) {
-        if (bm == M_WATER) { react_water_lava(g, rl, rg, b, idx, tag); return 1; }
-        if (sm1 == M_WATER) { react_water_lava(g, rl, rg, s1, idx, tag); return 1; }
-        if (sm2 == M_WATER) { react_water_lava(g, rl, rg, o1, idx, tag); return 1; }
-        if (((g[idx - GW] as i64) & 15) == M_WATER) { react_water_lava(g, rl, rg, idx - GW, idx, tag); return 1; }
-    }
-    let mut lit: i64 = 0;
-    if (bm == M_OIL) { ignite_oil(g, rl, rg, b, tag); lit = 1; }
-    if (sm1 == M_OIL) { ignite_oil(g, rl, rg, s1, tag); lit = 1; }
-    if (sm2 == M_OIL) { ignite_oil(g, rl, rg, o1, tag); lit = 1; }
-    return lit;
-}
-
-fn step_lava_side(g: u8[], idx: i64, s1: i64, o1: i64, sm1: i64, nv: u8) -> i64 {
-    if ((g_tick & 1) == 0) {
-        if (sm1 == 0) { g[s1] = nv; g[idx] = 0; return 1; }
-        g[o1] = nv; g[idx] = 0; return 1;
-    }
-    g[idx] = M_LAVA as u8;
-    return 1;
-}
-
-fn step_lava(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
-    let nv: u8 = (M_LAVA | tag) as u8;
-    let b: i64 = idx + GW;
-    let bm: i64 = (g[b] as i64) & 15;
-    let s1: i64 = idx + dir;
-    let o1: i64 = idx - dir;
-    let sm1: i64 = (g[s1] as i64) & 15;
-    let sm2: i64 = (g[o1] as i64) & 15;
-    let um: i64 = (g[idx - GW] as i64) & 15;
-
-    if (bm == M_WATER || sm1 == M_WATER || sm2 == M_WATER || um == M_WATER ||
-        bm == M_OIL || sm1 == M_OIL || sm2 == M_OIL) {
-        if (do_lava_react(g, rl, rg, idx, b, s1, o1, tag) != 0) { return 1; }
-    }
-    if (bm == M_STEAM) {
-        g[b] = nv;
-        g[idx] = (M_STEAM | tag) as u8;
-        wake_gas(rg, idx / GW);
-        return 1;
-    }
-    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
-    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
-    if (sm1 == 0 || sm2 == 0) { return step_lava_side(g, idx, s1, o1, sm1, nv); }
-
-    // Keep awake if touching Water while reaction budget throttled this tick.
-    if (bm == M_WATER || sm1 == M_WATER || sm2 == M_WATER || um == M_WATER) {
-        g[idx] = M_LAVA as u8;
-        return 1;
-    }
-    g[idx] = (M_LAVA | 64) as u8;
-    return 0;
-}
-
-fn step_oil(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
-    let nv: u8 = (M_OIL | tag) as u8;
-    let b: i64 = idx + GW;
-    let bm: i64 = (g[b] as i64) & 15;
-    let s1: i64 = idx + dir;
-    let o1: i64 = idx - dir;
-    let sm1: i64 = (g[s1] as i64) & 15;
-    let sm2: i64 = (g[o1] as i64) & 15;
-
-    if (bm == M_LAVA || bm == M_FIRE || sm1 == M_LAVA || sm1 == M_FIRE || sm2 == M_LAVA || sm2 == M_FIRE) {
-        ignite_oil(g, rl, rg, idx, tag);
-        return 1;
-    }
-    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
-    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
-    if (sm1 == 0) { g[s1] = nv; g[idx] = 0; return 1; }
-    if (sm2 == 0) { g[o1] = nv; g[idx] = 0; return 1; }
-    g[idx] = (M_OIL | 64) as u8;
-    return 0;
-}
-
-fn step_steam(g: u8[], rl: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
-    let nv: u8 = (M_STEAM | tag) as u8;
-    let a: i64 = idx - GW;
-    let am: i64 = (g[a] as i64) & 15;
-    if (am >= M_WATER && am <= M_OIL) {
-        g[a] = nv;
-        g[idx] = (am | tag) as u8;
-        wake_liq(rl, (idx / GW) - 1);
-        return 1;
-    }
-    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
-    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
-    let s1: i64 = idx + dir;
-    if ((g[s1] as i64) == 0) {
-        if ((g[s1 + dir] as i64) == 0) { g[s1 + dir] = nv; } else { g[s1] = nv; }
-        g[idx] = 0;
-        return 1;
-    }
-    if ((g[idx - dir] as i64) == 0) { g[idx - dir] = nv; g[idx] = 0; return 1; }
-    if (idx < GW * 3 && rnd(180) == 0) { g[idx] = 0; return 1; }
-    g[idx] = M_STEAM as u8;
-    return 0;
-}
-
-fn step_fire(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
-    let nv: u8 = (M_FIRE | tag) as u8;
-    let a: i64 = idx - GW;
-    let n0: i64 = idx + GW;
-    if (((g[n0] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, n0, tag); }
-    if (((g[idx + dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx + dir, tag); }
-    if (((g[idx - dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx - dir, tag); }
-    if (((g[a] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, a, tag); }
-
-    if (((g[n0] as i64) & 15) == M_WATER) {
-        g[n0] = (M_STEAM | tag) as u8;
-        g[idx] = (M_STEAM | tag) as u8;
-        wake_rows(rl, rg, n0 / GW);
-        g_reactions += 1;
-        return 1;
-    }
-    if (((g[a] as i64) & 15) == M_WATER) {
-        g[a] = (M_STEAM | tag) as u8;
-        g[idx] = (M_STEAM | tag) as u8;
-        wake_rows(rl, rg, a / GW);
-        g_reactions += 1;
-        return 1;
-    }
-    if (rnd(16) == 0) { g[idx] = 0; return 1; }
-    if ((g[a] as i64) == 0) { g[a] = nv; g[idx] = 0; return 1; }
-    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
-    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
-    g[idx] = M_FIRE as u8;
-    return 1;
-}
-
-fn check_resting_liq(g: u8[], idx: i64, m: i64) -> bool {
-    let l: i64 = (g[idx - 1] as i64) & 15;
-    if (l == 0 || (l >= 10 && l != m)) { return false; }
-    let r: i64 = (g[idx + 1] as i64) & 15;
-    if (r == 0 || (r >= 10 && r != m)) { return false; }
-    let u: i64 = (g[idx - GW] as i64) & 15;
-    if (u >= 10 && u != m) { return false; }
-    let dl: i64 = (g[idx + GW - 1] as i64) & 15;
-    if (dl == 0 || (dl >= 10 && dl != m)) { return false; }
-    let dr: i64 = (g[idx + GW + 1] as i64) & 15;
-    if (dr == 0 || (dr >= 10 && dr != m)) { return false; }
-    return true;
-}
-
-fn note_move_x(gx: i64) {
-    if (gx < g_mv_x0) { g_mv_x0 = gx; }
-    if (gx > g_mv_x1) { g_mv_x1 = gx; }
-}
-
-fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i64, tag: i64) -> i64 {
-    let m: i64 = c & 15;
-    if (m > M_OIL) { return 0; }
-    let b: i64 = idx + GW;
-    let bc: i64 = g[b] as i64;
-    if (bc == 0) {
-        g[b] = (m | tag) as u8;
-        g[idx] = 0;
-        wake_nbrs(g, idx);
-        note_move_x(idx - row);
-        g_vac = idx;
-        return 1;
-    }
-    let bm: i64 = bc & 15;
-    if ((bm < 10 || bm == m) && check_resting_liq(g, idx, m)) {
-        g[idx] = (m | 64) as u8;
-        return 0;
-    }
-    let mut mv: i64 = 0;
-    if (m == M_WATER) { mv = step_water(g, rl, rg, idx, dir, tag); }
-    else if (m == M_LAVA) { mv = step_lava(g, rl, rg, idx, dir, tag); }
-    else { mv = step_oil(g, rl, rg, idx, dir, tag); }
-    if (mv != 0) {
-        wake_nbrs(g, idx);
-        note_move_x(idx - row);
-        if ((g[idx] as i64) == 0) { g_vac = idx; }
-    }
-    return mv;
-}
-
-fn dispatch_gas(g: u8[], rl: u8[], rg: u8[], idx: i64, row: i64, c: i64, dir: i64, tag: i64) -> i64 {
-    let m: i64 = c & 15;
-    let mut mv: i64 = 0;
-    if (m == M_STEAM) {
-        let a: i64 = idx - GW;
-        if ((g[a] as i64) == 0) {
-            g[a] = (M_STEAM | tag) as u8;
-            g[idx] = 0;
-            wake_nbrs(g, idx);
-            note_move_x(idx - row);
-            return 1;
-        }
-        mv = step_steam(g, rl, idx, dir, tag);
-    } else if (m == M_FIRE) {
-        mv = step_fire(g, rl, rg, idx, dir, tag);
-    }
-    if (mv != 0) {
-        wake_nbrs(g, idx);
-        note_move_x(idx - row);
-    }
-    return mv;
-}
-
-fn sim_row_liq(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, tag: i64) -> i64 {
-    let row: i64 = y * GW;
-    let mut idx: i64 = row + (dir == 1 ? x0 : x1);
-    let mut moved: i64 = 0;
-    let cnt: i64 = x1 - x0 + 1;
-    g_mv_x0 = GW;
-    g_mv_x1 = 0;
-    g_vac = -1;
-    for (let mut k: i64 = 0; k < cnt; k += 1) {
-        let c: i64 = g[idx] as i64;
-        if (c >= 10 && c < 64 && (c & 48) != tag) { moved |= dispatch_liq(g, rl, rg, idx, row, c, dir, tag); }
-        idx += dir;
-    }
-    return moved;
-}
-
-fn sim_row_gas(g: u8[], rl: u8[], rg: u8[], y: i64, x0: i64, x1: i64, dir: i64, tag: i64) -> i64 {
-    let row: i64 = y * GW;
-    let mut idx: i64 = row + (dir == 1 ? x0 : x1);
-    let mut moved: i64 = 0;
-    let cnt: i64 = x1 - x0 + 1;
-    g_mv_x0 = GW;
-    g_mv_x1 = 0;
-    for (let mut k: i64 = 0; k < cnt; k += 1) {
-        let c: i64 = g[idx] as i64;
-        // a gas cell born or moved this tick has not had its turn yet: report it (2) so the row is not put to sleep
-        if (c >= 13) {
-            if ((c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, row, c, dir, tag); } else { moved |= 2; }
-        }
-        idx += dir;
-    }
-    return moved;
-}
-
-fn run_liq_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i64) {
-    let x0: i64 = fx0[y] as i64;
-    let x1: i64 = fx1[y] as i64;
-    if (x0 > x1) { rl[y] = 0; return; }
-    let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
-    let moved: i64 = sim_row_liq(g, rl, rg, y, x0, x1, dir, tag);
-    if (moved == 0) {
-        rl[y] = 0;
-    } else {
-        wake_liq(rl, y);
-        mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
-    }
-}
-
-fn run_gas_row(g: u8[], rl: u8[], rg: u8[], fx0: u8[], fx1: u8[], y: i64, tag: i64) {
-    let x0: i64 = fx0[y] as i64;
-    let x1: i64 = fx1[y] as i64;
-    if (x0 > x1) { rg[y] = 0; return; }
-    let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
-    let moved: i64 = sim_row_gas(g, rl, rg, y, x0, x1, dir, tag);
-    if (moved == 0) {
-        rg[y] = 0;
-    } else if ((moved & 1) != 0) {
-        // gas leaving a cell beside resting liquid frees it: wake the liquid rows too
-        wake_gas(rg, y);
-        wake_liq(rl, y);
-        mark_fluid_span(fx0, fx1, g_mv_x0, g_mv_x1, y);
-    }
-}
-
-fn particles_update() {
-    let px: i64[] = pt_x[..];
-    let py: i64[] = pt_y[..];
-    let pvx: i64[] = pt_vx[..];
-    let pvy: i64[] = pt_vy[..];
-    let pl: i64[] = pt_life[..];
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        let lf: i64 = pl[i];
-        if (lf > 0) {
-            px[i] += pvx[i];
-            py[i] += pvy[i];
-            pvy[i] += 2;
-            pl[i] = lf - 1;
+// give the gas of cell i to a neighbouring gas cell (before i becomes solid or liquid)
+fn sim_push_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
+    g_dirty = 1; g_rdirty = 1;
+    if (W_a[i] != 0 || W_s[i] != 0) {
+        let mut j: i64 = i - GW;
+        if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
+        else {
+            j = i - 1;
+            if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
+            else {
+                j = i + 1;
+                if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
+                else {
+                    j = i + GW;
+                    if ((W_g[j] as i64) == 0) { W_a[j] += W_a[i]; W_s[j] += W_s[i]; }
+                }
+            }
         }
     }
+    W_a[i] = 0;
+    W_s[i] = 0;
 }
 
-fn sim_step() {
-    g_reactions = 0;
-    let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let fx0: u8[] = g_fx0[..];
-    let fx1: u8[] = g_fx1[..];
-
-    spouts_update(g, rl, rg, fx0, fx1);
-
-    let tag: i64 = ((g_tick & 1) == 0) ? 16 : 32;
-    for (let mut y: i64 = GH - 2; y >= 1; y -= 1) {
-        if ((rl[y] as i64) != 0) { run_liq_row(g, rl, rg, fx0, fx1, y, tag); }
-    }
+// one scan: the copper cells and the clay and brick cells in scan order, and which materials are present
+// the moving area of every row (from the first to the last cell that is not a permanent wall), the clay and brick cells
+// in scan order, and which liquids are present. Tiny loops: a loop body is charged for its whole size on every iteration.
+fn sim_scan_static(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let pl: i64[] = g_pl[..];
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
+    let mut pn: i64 = 0;
+    let mut mask: i64 = 0;
     for (let mut y: i64 = 1; y < GH - 1; y += 1) {
-        if ((rg[y] as i64) != 0) { run_gas_row(g, rl, rg, fx0, fx1, y, tag); }
+        let base: i64 = y * GW;
+        let mut lo: i64 = 1;
+        while (lo < GW - 1 && ((8594 >> (W_g[base + lo] as i64)) & 1) == 1) { lo += 1; }
+        let mut hi: i64 = GW - 2;
+        while (hi >= lo && ((8594 >> (W_g[base + hi] as i64)) & 1) == 1) { hi -= 1; }
+        xmin[y] = lo;
+        xmax[y] = hi;
+        let mut x: i64 = lo;
+        while (x <= hi) {
+            while (x <= hi && ((24200 >> (W_g[base + x] as i64)) & 1) == 0) { x += 1; }
+            if (x > hi) { break; }
+            let m: i64 = W_g[base + x] as i64;
+            mask = mask | (1 << m);
+            if (m == M_CLAY || m == M_BRICK) { pl[pn] = base + x; pn += 1; }
+            x += 1;
+        }
     }
+    g_pln = pn;
+    g_mask = mask;
+}
 
-    if (g_reactions > 0) { sfx_sizzle(); }
-    particles_update();
+// copper never moves: its cells (a list in scan order), the groups of touching copper cells, and the grates and turbines
+// beside which gas collects. One tiny scan over the whole grid, then work only for the cells it finds.
+fn sim_copper_groups(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let cg: i64[] = g_cg[..];
+    let st: i64[] = g_stk[..];
+    let cu: i64[] = g_cu[..];
+    let sp: i64[] = g_sp[..];
+    let mut cn: i64 = 0;
+    let mut sn: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < GN) {
+        while (i < GN && ((8576 >> (W_g[i] as i64)) & 1) == 0) { i += 1; }
+        if (i >= GN) { break; }
+        if ((W_g[i] as i64) == M_COPPER) {
+            cg[i] = -1;
+            if (i >= GW && i < GN - GW) { cu[cn] = i; cn += 1; }
+        } else {
+            sp[sn] = i;
+            sn += 1;
+        }
+        i += 1;
+    }
+    g_cun = cn;
+    g_spn = sn;
+    g_cgn = 0;
+    for (let mut x: i64 = 0; x < cn; x += 1) {
+        let i0: i64 = cu[x];
+        if (cg[i0] < 0) {
+            let mut n: i64 = 0;
+            st[n] = i0;
+            n += 1;
+            cg[i0] = g_cgn;
+            while (n > 0) {
+                n -= 1;
+                let c: i64 = st[n];
+                let mut j: i64 = c - GW;
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                j = c - 1;
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                j = c + 1;
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+                j = c + GW;
+                if ((W_g[j] as i64) == M_COPPER && cg[j] < 0) { cg[j] = g_cgn; st[n] = j; n += 1; }
+            }
+            g_cgn += 1;
+        }
+    }
+}
+
+// ---- 1. heat ----
+// one hot contact heats water cell c: the steam appears above the column, and the column's top water cell is used up
+fn sim_boil(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
+    let w_r_p: i64[] = r_p[..];
+    let hb: i64[] = g_hb[..];
+    let mut t: i64 = c;
+    let mut u: i64 = c - GW;
+    while (sim_is_liq(W_g[u] as i64)) {
+        if ((W_g[u] as i64) == M_WATER) { t = u; }
+        u -= GW;
+    }
+    if ((W_g[u] as i64) == 0) {
+        let r: i64 = W_rg[u];
+        if (r >= 0 && w_r_p[r] >= PMAX) { return; }
+        g_dirty = 1; g_rdirty = 1;
+        W_s[u] += HEAT;
+        hb[0] += HEAT;
+        if (hb[0] >= BOIL) {
+            hb[0] -= BOIL;
+            W_g[t] = 0;
+            W_a[t] = 0;
+            W_s[t] = 0;
+            W_rg[t] = W_rg[u];
+        }
+    } else {
+        g_dirty = 1; g_rdirty = 1;
+        hb[1] += HEAT;
+        if (hb[1] >= BOIL) {
+            hb[1] -= BOIL;
+            W_g[t] = 0;
+            W_a[t] = 0;
+            W_s[t] = BOIL;
+            W_rg[t] = -1;
+        }
+    }
+}
+
+fn sim_condense(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], c: i64) {
+    let w_g_cd: i64[] = g_cd[..];
+    let q: i64 = W_s[c] < COOL ? W_s[c] : COOL;
+    if (q <= 0) { return; }
+    g_dirty = 1; g_rdirty = 1;
+    W_s[c] -= q;
+    w_g_cd[0] += q;
+    if (w_g_cd[0] >= BOIL) {
+        w_g_cd[0] -= BOIL;
+        sim_push_gas(W_g, W_a, W_s, W_rg, W_bd, c);
+        W_g[c] = M_WATER as u8;
+        g_mask = g_mask | MB_WATER;
+    }
+}
+
+fn sim_heat(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    if (g_cun == 0 && (g_mask & MB_FIRE) == 0) { return; }
+    let cg: i64[] = g_cg[..];
+    let cu: i64[] = g_cu[..];
+    let hot: u8[] = g_hot[..];
+    let cold: u8[] = g_cold[..];
+    for (let mut k: i64 = 0; k < g_cgn; k += 1) { hot[k] = 0; cold[k] = 0; }
+    for (let mut n: i64 = 0; n < g_cun; n += 1) {
+        let i: i64 = cu[n];
+        let k: i64 = cg[i];
+        let m1: i64 = W_g[i - GW] as i64;
+        let m2: i64 = W_g[i - 1] as i64;
+        let m3: i64 = W_g[i + 1] as i64;
+        let m4: i64 = W_g[i + GW] as i64;
+        if (m1 == M_LAVA || m1 == M_FIRE || m2 == M_LAVA || m2 == M_FIRE || m3 == M_LAVA || m3 == M_FIRE || m4 == M_LAVA || m4 == M_FIRE) { hot[k] = 1; }
+        else if (m1 == M_WATER || m2 == M_WATER || m3 == M_WATER || m4 == M_WATER) { cold[k] = 1; }
+    }
+    if ((g_mask & MB_FIRE) == 0) {
+        for (let mut n: i64 = 0; n < g_cun; n += 1) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[n]); }
+    } else {
+        // fire burns in the same scan order as the copper: walk every cell
+        // (copper lies outside the moving area: its list is merged in by cell number)
+        let xmin: i64[] = g_xmin[..];
+        let xmax: i64[] = g_xmax[..];
+        let mut ci: i64 = 0;
+        for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+            let base: i64 = y * GW;
+            for (let mut i: i64 = base + xmin[y]; i <= base + xmax[y]; i += 1) {
+                if ((W_g[i] as i64) == M_FIRE) {
+                    while (ci < g_cun && cu[ci] < i) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[ci]); ci += 1; }
+                    sim_heat_fire(W_g, W_a, W_s, W_rg, W_bd, i);
+                }
+            }
+        }
+        while (ci < g_cun) { sim_heat_copper(W_g, W_a, W_s, W_rg, W_bd, cu[ci]); ci += 1; }
+    }
+}
+
+fn sim_heat_copper(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
+    let k: i64 = g_cg[..][i];
+    let hot: u8[] = g_hot[..];
+    let cold: u8[] = g_cold[..];
+    if ((hot[k] as i64) != 0) {
+        if ((W_g[i - GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+        if ((W_g[i - 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+        if ((W_g[i + 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+        if ((W_g[i + GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
+    } else if ((cold[k] as i64) != 0) {
+        if ((W_g[i - GW] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+        if ((W_g[i - 1] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+        if ((W_g[i + 1] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+        if ((W_g[i + GW] as i64) == 0) { sim_condense(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
+    }
+}
+
+fn sim_heat_fire(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) {
+    g_dirty = 1; g_rdirty = 1;
+    if ((W_g[i - GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - GW); }
+    if ((W_g[i - 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i - 1); }
+    if ((W_g[i + 1] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + 1); }
+    if ((W_g[i + GW] as i64) == M_WATER) { sim_boil(W_g, W_a, W_s, W_rg, W_bd, i + GW); }
+    W_s[i] -= 1;
+    let life: i64 = W_s[i];
+    if ((life & 7) == 0) {
+        if ((W_g[i - GW] as i64) == M_OIL) { W_g[i - GW] = M_FIRE as u8; W_s[i - GW] = LIFE; }
+        if ((W_g[i - 1] as i64) == M_OIL) { W_g[i - 1] = M_FIRE as u8; W_s[i - 1] = LIFE; }
+        if ((W_g[i + 1] as i64) == M_OIL) { W_g[i + 1] = M_FIRE as u8; W_s[i + 1] = LIFE; }
+        if ((W_g[i + GW] as i64) == M_OIL) { W_g[i + GW] = M_FIRE as u8; W_s[i + GW] = LIFE; }
+    }
+    if (life <= 0) { W_g[i] = 0; W_s[i] = 0; W_a[i] = SMOKE; }
+}
+
+// ---- 2. water meets lava, lava meets oil ----
+fn sim_react(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    if ((g_mask & MB_LAVA) == 0 || (g_mask & (MB_WATER | MB_OIL)) == 0) { return; }
+    if (g_rdirty == 0) { return; }
+    g_rdirty = 0;
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
+    let lv: i64[] = g_et[..];
+    let mut ln: i64 = 0;
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        let base: i64 = y * GW;
+        for (let mut i: i64 = base + xmin[y]; i <= base + xmax[y]; i += 1) {
+            if ((W_g[i] as i64) == M_LAVA) { lv[ln] = i; ln += 1; }
+        }
+    }
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < ln; k += 1) {
+        let i: i64 = lv[k];
+        let wm: i64 = (1 << M_WATER) | (1 << M_OIL);
+        if ((((wm >> (W_g[i - GW] as i64)) | (wm >> (W_g[i - 1] as i64)) | (wm >> (W_g[i + 1] as i64)) | (wm >> (W_g[i + GW] as i64))) & 1) != 0) {
+            n = sim_react_cell(W_g, W_a, W_s, W_rg, W_bd, i, n);
+        }
+    }
+    if (n > 0) { g_ev_sizzle += n; }
+}
+
+// lava cell i touches water (turns to obsidian, the water becomes steam; at most 4 a step) or oil (catches fire); returns the new count
+fn sim_react_cell(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64, n0: i64) -> i64 {
+    let mut n: i64 = n0;
+    for (let mut q: i64 = 0; q < 4; q += 1) {
+        let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
+        let mj: i64 = W_g[j] as i64;
+        if (mj == M_WATER && n < 4) {
+            g_dirty = 1; g_rdirty = 1;
+            W_g[i] = M_OBSIDIAN as u8;
+            W_g[j] = 0;
+            W_a[j] = 0;
+            W_s[j] = BOIL;
+            n += 1;
+            g_terrain_dirty = 1;
+            break;
+        }
+        if (mj == M_OIL) { W_g[j] = M_FIRE as u8; W_s[j] = LIFE; g_mask = g_mask | MB_FIRE; g_dirty = 1; }
+    }
+    return n;
+}
+
+// ---- 3. gas regions: volume, air, steam, pressure ----
+// one scan of the cells that can move: row runs of gas cells and of liquid cells (lava apart from the rest)
+fn sim_scan_runs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let xmin: i64[] = g_xmin[..];
+    let xmax: i64[] = g_xmax[..];
+    let os: i64[] = or_s[..];
+    let oe: i64[] = or_e[..];
+    let orow: i64[] = or_row[..];
+    let ls: i64[] = lr_s[..];
+    let le: i64[] = lr_e[..];
+    let lc: i64[] = lr_cls[..];
+    let lrow: i64[] = lr_row[..];
+    let mut on: i64 = 0;
+    let mut ln: i64 = 0;
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        orow[y] = on;
+        lrow[y] = ln;
+        let base: i64 = y * GW;
+        let x1: i64 = xmax[y];
+        let mut x: i64 = xmin[y];
+        while (x <= x1) {
+            // skip walls and anything else that is neither gas nor liquid (tiny loop: its body is charged for every cell)
+            while (x <= x1 && sim_not_fluid(W_g[base + x] as i64)) { x += 1; }
+            if (x > x1) { break; }
+            let m: i64 = W_g[base + x] as i64;
+            let st: i64 = base + x;
+            if (m == 0) {
+                x += 1;
+                while (x <= x1 && (W_g[base + x] as i64) == 0) { x += 1; }
+                os[on] = st;
+                oe[on] = base + x - 1;
+                on += 1;
+            } else {
+                let lava: bool = m == M_LAVA;
+                x += 1;
+                while (x <= x1 && sim_same_liquid(W_g[base + x] as i64, lava)) { x += 1; }
+                ls[ln] = st;
+                le[ln] = base + x - 1;
+                lc[ln] = lava ? 1 : 0;
+                ln += 1;
+            }
+        }
+    }
+    orow[GH - 1] = on;
+    lrow[GH - 1] = ln;
+    g_orn = on;
+    g_lrn = ln;
+}
+
+fn sim_not_fluid(m: i64) -> bool {
+    return m != 0 && ((23552 >> m) & 1) == 0;
+}
+
+fn sim_same_liquid(m: i64, lava: bool) -> bool {
+    return ((23552 >> m) & 1) == 1 && (m == M_LAVA) == lava;
+}
+
+fn sim_uf_find(par: i64[], x0: i64) -> i64 {
+    let mut x: i64 = x0;
+    while (par[x] != x) {
+        par[x] = par[par[x]];
+        x = par[x];
+    }
+    return x;
+}
+
+fn sim_uf_union(par: i64[], a: i64, b: i64) {
+    let ra: i64 = sim_uf_find(par, a);
+    let rb: i64 = sim_uf_find(par, b);
+    if (ra < rb) { par[rb] = ra; } else if (rb < ra) { par[ra] = rb; }
 }

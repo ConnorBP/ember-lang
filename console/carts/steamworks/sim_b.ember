@@ -1,0 +1,530 @@
+// sim_b.ember - part of the cart, split from sim.ember
+
+// ---- 3. gas regions: volume, air, steam, pressure ----
+// regions are the 4-connected gas spaces, numbered by their first cell in scan order
+fn sim_label_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_a: i64[] = r_a[..];
+    let w_r_s: i64[] = r_s[..];
+    let w_r_vent: i64[] = r_vent[..];
+    let w_r_t: i64[] = r_t[..];
+    let os: i64[] = or_s[..];
+    let oe: i64[] = or_e[..];
+    let par: i64[] = or_par[..];
+    let reg: i64[] = or_reg[..];
+    let orow: i64[] = or_row[..];
+    let on: i64 = g_orn;
+    for (let mut k: i64 = 0; k < on; k += 1) { par[k] = k; reg[k] = -1; }
+    for (let mut y: i64 = 2; y < GH - 1; y += 1) {
+        let mut p: i64 = orow[y - 1];
+        let pe: i64 = orow[y];
+        let mut c: i64 = pe;
+        let ce: i64 = orow[y + 1];
+        let pb: i64 = (y - 1) * GW;
+        let cb: i64 = y * GW;
+        while (p < pe && c < ce) {
+            let pend: i64 = oe[p] - pb;
+            let cend: i64 = oe[c] - cb;
+            if (os[p] - pb <= cend && os[c] - cb <= pend) { sim_uf_union(par, p, c); }
+            if (pend < cend) { p += 1; } else { c += 1; }
+        }
+    }
+    let mut r: i64 = 0;
+    for (let mut k: i64 = 0; k < on; k += 1) {
+        let root: i64 = sim_uf_find(par, k);
+        if (reg[root] < 0 && r >= MAX_REG - 1) {
+            // too many gas spaces (a lab full of dots): the rest share the last one
+            reg[root] = MAX_REG - 1;
+        } else if (reg[root] < 0) {
+            reg[root] = r;
+            w_r_v[r] = 0;
+            w_r_a[r] = 0;
+            w_r_s[r] = 0;
+            w_r_vent[r] = 0;
+            w_r_t[r] = 0;
+            r += 1;
+        }
+        let q: i64 = reg[root];
+        reg[k] = q;
+        let mut ta: i64 = 0;
+        let mut ts: i64 = 0;
+        let st: i64 = os[k];
+        let en: i64 = oe[k];
+        for (let mut i: i64 = st; i <= en; i += 1) {
+            W_rg[i] = q;
+            ta += W_a[i];
+            ts += W_s[i];
+        }
+        w_r_v[q] += en - st + 1;
+        w_r_a[q] += ta;
+        w_r_s[q] += ts;
+    }
+    g_rn = r;
+    // grates let the gas out, turbines take work from it: the gas cells beside them
+    let sp: i64[] = g_sp[..];
+    for (let mut k: i64 = 0; k < g_spn; k += 1) {
+        let c: i64 = sp[k];
+        let grate: bool = (W_g[c] as i64) == M_GRATE;
+        for (let mut q: i64 = 0; q < 4; q += 1) {
+            let j: i64 = q == 0 ? c - GW : (q == 1 ? c - 1 : (q == 2 ? c + 1 : c + GW));
+            if (j >= 0 && j < GN && (W_g[j] as i64) == 0) {
+                if (grate) { w_r_vent[W_rg[j]] = 1; } else { w_r_t[W_rg[j]] = 1; }
+            }
+        }
+    }
+}
+
+// does goal k touch gas region r
+fn sim_goal_touches(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], k: i64, r: i64) -> bool {
+    let x0: i64 = gl_x[k];
+    let y0: i64 = gl_y[k];
+    for (let mut y: i64 = y0; y < y0 + gl_h[k]; y += 1) {
+        for (let mut x: i64 = x0; x < x0 + gl_w[k]; x += 1) {
+            let i: i64 = y * GW + x;
+            if ((W_g[i - GW] as i64) == 0 && W_rg[i - GW] == r) { return true; }
+            if ((W_g[i - 1] as i64) == 0 && W_rg[i - 1] == r) { return true; }
+            if ((W_g[i + 1] as i64) == 0 && W_rg[i + 1] == r) { return true; }
+            if ((W_g[i + GW] as i64) == 0 && W_rg[i + GW] == r) { return true; }
+        }
+    }
+    return false;
+}
+
+fn sim_gas(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_vent: i64[] = r_vent[..];
+    let w_r_t: i64[] = r_t[..];
+    let w_r_a: i64[] = r_a[..];
+    let w_r_s: i64[] = r_s[..];
+    let w_r_p: i64[] = r_p[..];
+    sim_scan_runs(W_g, W_a, W_s, W_rg, W_bd);
+    sim_label_gas(W_g, W_a, W_s, W_rg, W_bd);
+    let rn: i64 = g_rn;
+    for (let mut r: i64 = 0; r < rn; r += 1) {
+        if (w_r_vent[r] != 0) {
+            // open to the outside: always at rest; air leaves first, air comes in
+            let ex: i64 = w_r_a[r] + w_r_s[r] - ATM * w_r_v[r];
+            if (ex != 0) { g_dirty = 1; }
+            if (ex > 0) {
+                let q: i64 = ex < w_r_a[r] ? ex : w_r_a[r];
+                w_r_a[r] -= q;
+                w_r_s[r] -= ex - q;
+                g_lost_s += ex - q;
+            } else {
+                w_r_a[r] -= ex;
+            }
+        } else if (w_r_t[r] != 0) {
+            for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+                if (gl_kind[k] == GOAL_STEAM && sim_goal_touches(W_g, W_a, W_s, W_rg, W_bd, k, r)) {
+                    // need = ceil((thr * 16 + 160) * 2 * V / 5)
+                    let need: i64 = ((gl_thr[k] * 16 + 160) * 2 * w_r_v[r] + 4) / 5;
+                    let mut q: i64 = w_r_a[r] + w_r_s[r] - need;
+                    if (q > 160) { q = 160; }
+                    if (q > 0 || gl_vel[k] > 0) { g_dirty = 1; }
+                    if (q > 0) {
+                        let qs: i64 = q < w_r_s[r] ? q : w_r_s[r];
+                        w_r_s[r] -= qs;
+                        w_r_a[r] -= q - qs;
+                        gl_work[k] += q;
+                        gl_vel[k] = 8;
+                    } else if (gl_vel[k] > 0) {
+                        gl_vel[k] -= 1;
+                    }
+                }
+            }
+        }
+        w_r_p[r] = w_r_vent[r] != 0 ? 0 : sim_p16(w_r_a[r] + w_r_s[r], w_r_v[r]);
+    }
+    // write the averages back (the remainders go to the first cells in scan order)
+    let qa: i64[] = r_qa[..];
+    let ra: i64[] = r_ra[..];
+    let qs2: i64[] = r_qs[..];
+    let rs: i64[] = r_rs[..];
+    for (let mut r: i64 = 0; r < rn; r += 1) {
+        let v: i64 = w_r_v[r];
+        qa[r] = w_r_a[r] / v;
+        ra[r] = w_r_a[r] - qa[r] * v;
+        qs2[r] = w_r_s[r] / v;
+        rs[r] = w_r_s[r] - qs2[r] * v;
+    }
+    let os: i64[] = or_s[..];
+    let oe: i64[] = or_e[..];
+    let reg: i64[] = or_reg[..];
+    for (let mut k: i64 = 0; k < g_orn; k += 1) {
+        let r: i64 = reg[k];
+        let st: i64 = os[k];
+        let en: i64 = oe[k];
+        let n: i64 = en - st + 1;
+        // the first cells of a region (in scan order) take the remainders: a run takes as many as are left
+        let ea: i64 = ra[r] < n ? ra[r] : n;
+        let es: i64 = rs[r] < n ? rs[r] : n;
+        ra[r] -= ea;
+        rs[r] -= es;
+        let qa0: i64 = qa[r];
+        let qs0: i64 = qs2[r];
+        for (let mut x: i64 = 0; x < n; x += 1) {
+            let i: i64 = st + x;
+            let av: i64 = x < ea ? qa0 + 1 : qa0;
+            let sv: i64 = x < es ? qs0 + 1 : qs0;
+            if (W_a[i] != av || W_s[i] != sv) { g_dirty = 1; W_a[i] = av; W_s[i] = sv; }
+        }
+    }
+}
+
+// ---- 4. liquid bodies: water, oil and fire together; lava on its own ----
+fn sim_edge(g: u8[], i: i64) -> bool {
+    let u: i64 = g[i - GW] as i64;
+    let l: i64 = g[i - 1] as i64;
+    let r: i64 = g[i + 1] as i64;
+    let d: i64 = g[i + GW] as i64;
+    return u == 0 || l == 0 || r == 0 || d == 0 || u == M_GRATE || l == M_GRATE || r == M_GRATE || d == M_GRATE;
+}
+
+// bodies: 4-connected liquid (water, oil and fire together; lava on its own), numbered by their first cell in scan order
+fn sim_label_liq(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let w_b_phi: i64[] = b_phi[..];
+    let ls: i64[] = lr_s[..];
+    let le: i64[] = lr_e[..];
+    let lc: i64[] = lr_cls[..];
+    let par: i64[] = lr_par[..];
+    let lrow: i64[] = lr_row[..];
+    let reg: i64[] = or_reg[..];
+    let et: i64[] = g_et[..];
+    let ln: i64 = g_lrn;
+    let bmx: i64[] = b_mixed[..];
+    for (let mut k: i64 = 0; k < ln; k += 1) { par[k] = k; }
+    for (let mut y: i64 = 2; y < GH - 1; y += 1) {
+        let mut p: i64 = lrow[y - 1];
+        let pe: i64 = lrow[y];
+        let mut c: i64 = pe;
+        let ce: i64 = lrow[y + 1];
+        let pb: i64 = (y - 1) * GW;
+        let cb: i64 = y * GW;
+        while (p < pe && c < ce) {
+            let pend: i64 = le[p] - pb;
+            let cend: i64 = le[c] - cb;
+            if (ls[p] - pb <= cend && ls[c] - cb <= pend && lc[p] == lc[c]) { sim_uf_union(par, p, c); }
+            if (pend < cend) { p += 1; } else { c += 1; }
+        }
+    }
+    // body numbers: the root of a component is its first run; lr_row is not needed any more for the roots, so keep them in par
+    let mut b: i64 = 0;
+    let cnt: i64[] = b_cnt[..];
+    let b0: i64[] = b_0[..];
+    let bl: i64[] = b_list[..];
+    let mut en: i64 = 0;
+    // reg[] of the gas runs is not ours: use a separate numbering array in lr_cls's high bits
+    for (let mut k: i64 = 0; k < ln; k += 1) {
+        let root: i64 = sim_uf_find(par, k);
+        if (root == k) { lc[k] = lc[k] % 2 + 2 * (b < MAX_REG - 1 ? b : MAX_REG - 2); if (b < MAX_REG - 1) { b += 1; } bmx[lc[k] / 2] = 0; }
+    }
+    for (let mut k: i64 = 0; k < ln; k += 1) {
+        let root: i64 = sim_uf_find(par, k);
+        let bn: i64 = lc[root] / 2;
+        let st: i64 = ls[k];
+        let ee: i64 = le[k];
+        let m0: u8 = W_g[ls[root]];
+        for (let mut i: i64 = st; i <= ee; i += 1) {
+            W_bd[i] = bn;
+            if (W_g[i] != m0) { bmx[bn] = 1; }
+            if (sim_edge(W_g, i)) { et[en] = i; en += 1; }
+        }
+    }
+    g_bn = b;
+    for (let mut k: i64 = 0; k <= b; k += 1) { cnt[k] = 0; }
+    for (let mut t: i64 = 0; t < en; t += 1) { cnt[W_bd[et[t]]] += 1; }
+    let mut o: i64 = 0;
+    for (let mut k: i64 = 0; k < b; k += 1) { b0[k] = o; o += cnt[k]; cnt[k] = b0[k]; }
+    b0[b] = o;
+    for (let mut t: i64 = 0; t < en; t += 1) { let i: i64 = et[t]; let k: i64 = W_bd[i]; bl[cnt[k]] = i; cnt[k] += 1; }
+    for (let mut k: i64 = 0; k < b; k += 1) { w_b_phi[k] = sim_body_phi(W_g, W_a, W_s, W_rg, W_bd, k); }
+}
+
+// the pressure head of a body: the highest (height + gas pressure) over its free surfaces
+fn sim_body_phi(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], b: i64) -> i64 {
+    let w_r_p: i64[] = r_p[..];
+    let w_b_0: i64[] = b_0[..];
+    let bl: i64[] = b_list[..];
+    let mut best: i64 = -99999;
+    for (let mut k: i64 = w_b_0[b]; k < w_b_0[b + 1]; k += 1) {
+        let i: i64 = bl[k];
+        let w: i64 = (W_g[i] as i64) == M_LAVA ? 32 : 16;
+        let h: i64 = GH - i / GW;
+        let u: i64 = i - GW;
+        if ((W_g[u] as i64) == 0) {
+            let f: i64 = w * h + w_r_p[W_rg[u]];
+            if (f > best) { best = f; }
+        }
+    }
+    if (best == -99999) {
+        for (let mut k: i64 = w_b_0[b]; k < w_b_0[b + 1]; k += 1) {
+            let i: i64 = bl[k];
+            let w: i64 = (W_g[i] as i64) == M_LAVA ? 32 : 16;
+            let h: i64 = GH - i / GW;
+            if ((W_g[i - 1] as i64) == 0) { let f: i64 = w * h + w_r_p[W_rg[i - 1]]; if (f > best) { best = f; } }
+            if ((W_g[i + 1] as i64) == 0) { let f: i64 = w * h + w_r_p[W_rg[i + 1]]; if (f > best) { best = f; } }
+            if ((W_g[i + GW] as i64) == 0) { let f: i64 = w * (h - 1) + w_r_p[W_rg[i + GW]]; if (f > best) { best = f; } }
+        }
+    }
+    return best;
+}
+
+fn sim_p_inc(r: i64) -> i64 {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_a: i64[] = r_a[..];
+    let w_r_s: i64[] = r_s[..];
+    let w_r_vent: i64[] = r_vent[..];
+    if (w_r_vent[r] != 0) { return 0; }
+    return sim_p16(w_r_a[r] + w_r_s[r], w_r_v[r] + 1);
+}
+
+fn sim_p_dec(r: i64) -> i64 {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_a: i64[] = r_a[..];
+    let w_r_s: i64[] = r_s[..];
+    let w_r_vent: i64[] = r_vent[..];
+    if (w_r_vent[r] != 0) { return 0; }
+    if (w_r_v[r] <= 1) { return 99999; }
+    return sim_p16(w_r_a[r] + w_r_s[r], w_r_v[r] - 1);
+}
+
+fn sim_reP(r: i64) {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_a: i64[] = r_a[..];
+    let w_r_s: i64[] = r_s[..];
+    let w_r_vent: i64[] = r_vent[..];
+    let w_r_p: i64[] = r_p[..];
+    w_r_p[r] = (w_r_vent[r] != 0 || w_r_v[r] <= 0) ? 0 : sim_p16(w_r_a[r] + w_r_s[r], w_r_v[r]);
+}
+
+// ---- 5. plugs: clay and brick burst when the pressure difference is more than their thickness holds ----
+fn sim_p_at(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], i: i64) -> i64 {
+    let w_r_p: i64[] = r_p[..];
+    let w_b_phi: i64[] = b_phi[..];
+    let m: i64 = (W_g[i] as i64);
+    if (m == 0) { return W_rg[i] < 0 ? 0 : w_r_p[W_rg[i]]; }
+    if (m == M_GRATE) { return 0; }
+    if (sim_is_liq(m)) {
+        let b: i64 = W_bd[i];
+        return w_b_phi[b] - (m == M_LAVA ? 32 : 16) * (GH - i / GW);
+    }
+    return NONE;
+}
+
+fn sim_plugs(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let seen: u8[] = g_seen[..];
+    let strain: u8[] = g_strain[..];
+    g_tremble = 0;
+    g_kill_n = 0;
+    if (g_pln == 0) { return; }
+    let pl: i64[] = g_pl[..];
+    let pln: i64 = g_pln;
+    for (let mut x: i64 = 0; x < pln; x += 1) { seen[pl[x]] = 0; }
+    for (let mut x: i64 = 0; x < pln; x += 1) {
+        let i: i64 = pl[x];
+        for (let mut q: i64 = 0; q < 2; q += 1) {
+            let d: i64 = q == 0 ? 1 : GW;
+            let pm: i64 = W_g[i - d] as i64;
+            if (pm == M_CLAY || pm == M_BRICK) { continue; }
+            let mut e: i64 = i;
+            let mut n: i64 = 0;
+            while ((W_g[e] as i64) == M_CLAY || (W_g[e] as i64) == M_BRICK) { e += d; n += 1; }
+            let p1: i64 = sim_p_at(W_g, W_a, W_s, W_rg, W_bd, i - d);
+            let p2: i64 = sim_p_at(W_g, W_a, W_s, W_rg, W_bd, e);
+            if (p1 == NONE || p2 == NONE) { continue; }
+            let mut dp: i64 = p1 - p2;
+            if (dp < 0) { dp = -dp; }
+            if (dp * 10 >= STR * n * 7) {
+                g_tremble += 1;
+                let lvl: i64 = dp > STR * n ? 2 : 1;
+                let mut p: i64 = i;
+                while (p != e) {
+                    if (lvl > (seen[p] as i64)) { seen[p] = lvl as u8; }
+                    p += d;
+                }
+            }
+        }
+    }
+    let kill: i64[] = g_stk[..];
+    let mut kn: i64 = 0;
+    for (let mut x: i64 = 0; x < pln; x += 1) {
+        let i: i64 = pl[x];
+        if ((seen[i] as i64) == 2) {
+            g_dirty = 1;
+            strain[i] = ((strain[i] as i64) + 1) as u8;
+            if ((strain[i] as i64) >= BURST_T) { kill[kn] = i; kn += 1; }
+        } else {
+            if ((strain[i] as i64) != 0) { g_dirty = 1; }
+            strain[i] = 0;
+        }
+    }
+    // a plug goes as a whole: everything of clay and brick that hangs together with the burst cells
+    let mut q: i64 = 0;
+    while (q < kn) {
+        let c: i64 = kill[q];
+        W_g[c] = 0;
+        let mut dd: i64 = 0;
+        while (dd < 4) {
+            let j: i64 = c + (dd == 0 ? 0 - GW : (dd == 1 ? -1 : (dd == 2 ? 1 : GW)));
+            let mj: i64 = W_g[j] as i64;
+            if (mj == M_CLAY || mj == M_BRICK) { W_g[j] = 0; kill[kn] = j; kn += 1; }
+            dd += 1;
+        }
+        q += 1;
+    }
+    for (let mut k: i64 = 0; k < kn; k += 1) {
+        let i: i64 = kill[k];
+        W_g[i] = 0;
+        W_a[i] = ATM;
+        W_s[i] = 0;
+        strain[i] = 0;
+    }
+    if (kn > 0) {
+        g_ev_burst = kill[0];
+        g_terrain_dirty = 1;
+        g_rdirty = 1;
+        sim_scan_static(W_g, W_a, W_s, W_rg, W_bd);
+    }
+    g_kill_n = kn;
+}
+
+// ---- 6. goals ----
+fn sim_count(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], m: i64, x: i64, y: i64, w: i64, h: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut yy: i64 = y; yy < y + h; yy += 1) {
+        for (let mut xx: i64 = x; xx < x + w; xx += 1) {
+            if ((W_g[yy * GW + xx] as i64) == m) { n += 1; }
+        }
+    }
+    return n;
+}
+
+fn sim_goals_update(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let w_r_p: i64[] = r_p[..];
+    let mut all: bool = g_goal_n > 0;
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        let kind: i64 = gl_kind[k];
+        if (kind == GOAL_STEAM) {
+            gl_cur[k] = gl_work[k] / 64;
+        } else if (kind == GOAL_GAUGE) {
+            let i: i64 = gl_y[k] * GW + gl_x[k];
+            let r: i64 = (W_g[i] as i64) == 0 ? W_rg[i] : -1;
+            let p: i64 = r < 0 ? 0 : w_r_p[r];
+            if (p >= gl_thr[k] * 16) { gl_cur[k] += 1; } else { gl_cur[k] = 0; }
+            gl_p[k] = p;
+        } else {
+            let want: i64 = kind == GOAL_WATER ? M_WATER : (kind == GOAL_LAVA ? M_LAVA : M_OIL);
+            gl_cur[k] = sim_count(W_g, W_a, W_s, W_rg, W_bd, want, gl_x[k], gl_y[k], gl_w[k], gl_h[k]);
+        }
+        // progress for the bars and labels: current / target in percent, 100 when met
+        let tg: i64 = gl_tgt[k] > 0 ? gl_tgt[k] : 1;
+        gl_pct[k] = gl_cur[k] >= gl_tgt[k] ? 100 : (gl_cur[k] > 0 ? (gl_cur[k] * 100) / tg : 0);
+        if (gl_cur[k] < gl_tgt[k]) { all = false; }
+    }
+    if (all) {
+        g_win += 1;
+        if (g_win >= g_hold) { g_won = true; }
+    } else {
+        g_win = 0;
+    }
+}
+
+// ---- 7. solver ----
+fn sim_pk(r: i64, imp: bool) -> i64 {
+    let w_r_p: i64[] = r_p[..];
+    if (r < 0) { return 0; }
+    return imp ? sim_p_dec(r) : w_r_p[r];
+}
+
+fn sim_ps(r: i64, imp: bool) -> i64 {
+    let w_r_p: i64[] = r_p[..];
+    if (r < 0) { return 0; }
+    return imp ? sim_p_inc(r) : w_r_p[r];
+}
+
+fn sim_solve(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[]) {
+    let w_b_0: i64[] = b_0[..];
+    let w_b_list: i64[] = b_list[..];
+    for (let mut b: i64 = 0; b < g_bn; b += 1) {
+        if (w_b_0[b] == w_b_0[b + 1]) { continue; }
+        let lava: bool = (W_g[w_b_list[w_b_0[b]]] as i64) == M_LAVA;
+        if (lava && (g_step & 1) != 0) { continue; }
+        let k: i64 = lava ? 1 : FLOW;
+        for (let mut n: i64 = 0; n < k; n += 1) {
+            if (!sim_move(W_g, W_a, W_s, W_rg, W_bd, b, lava, false) && !sim_move(W_g, W_a, W_s, W_rg, W_bd, b, lava, true)) { break; }
+        }
+    }
+}
+
+// one move of one body: find the lowest sink and the highest source; imp = use the pressures after the move
+fn sim_move(W_g: u8[], W_a: i64[], W_s: i64[], W_rg: i64[], W_bd: i64[], b: i64, lava: bool, imp: bool) -> bool {
+    let w_r_v: i64[] = r_v[..];
+    let w_r_vent: i64[] = r_vent[..];
+    let w_r_p: i64[] = r_p[..];
+    let w_b_0: i64[] = b_0[..];
+    let bl: i64[] = b_list[..];
+    let w: i64 = lava ? 32 : 16;
+    let mut ks: i64 = 99999;
+    let mut kj: i64 = -1;
+    let mut ki: i64 = -1;
+    let later: i64 = g_step & 1;
+    let k0: i64 = w_b_0[b];
+    let k1: i64 = w_b_0[b + 1];
+    for (let mut k: i64 = k0; k < k1; k += 1) {
+        let i: i64 = bl[k];
+        if (!sim_is_liq(W_g[i] as i64)) { continue; }
+        let h: i64 = GH - i / GW;
+        let below: i64 = W_g[i + GW] as i64;
+        for (let mut q: i64 = 0; q < 4; q += 1) {
+            let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
+            let m: i64 = W_g[j] as i64;
+            if (m != 0 && m != M_GRATE) { continue; }
+            if (m == 0 && W_rg[j] < 0) { continue; }
+            let pj: i64 = m == 0 ? sim_pk(W_rg[j], imp) : 0;
+            let mut f: i64 = 0;
+            if (q == 0) { f = w * (h + 1) + pj; }
+            else if (q == 3) { f = w * (h - 1) + pj; }
+            else {
+                if (below == 0 || below == M_GRATE) { continue; }
+                f = w * h + pj;
+                let bj: i64 = W_g[j + GW] as i64;
+                if (m == M_GRATE || bj == 0 || bj == M_GRATE) { f -= w; }
+            }
+            if (m == 0 && w_r_v[W_rg[j]] <= 1 && w_r_vent[W_rg[j]] == 0) { continue; }
+            if (f < ks || (f == ks && later != 0)) { ks = f; kj = j; ki = i; }
+        }
+    }
+    if (kj < 0) { return false; }
+    let kx: i64 = kj % GW;
+    let rk: i64 = (W_g[kj] as i64) == 0 ? W_rg[kj] : -1;
+    let mut ss: i64 = -99999;
+    let mut si: i64 = -1;
+    let mut sr: i64 = -1;
+    let mut sd: i64 = -1;
+    for (let mut k: i64 = k0; k < k1; k += 1) {
+        let i: i64 = bl[k];
+        if (!sim_is_liq(W_g[i] as i64)) { continue; }
+        let h: i64 = GH - i / GW;
+        let mut dx: i64 = i % GW - kx;
+        if (dx < 0) { dx = -dx; }
+        for (let mut q: i64 = 0; q < 4; q += 1) {
+            let j: i64 = q == 0 ? i - GW : (q == 1 ? i - 1 : (q == 2 ? i + 1 : i + GW));
+            if ((W_g[j] as i64) != 0 || W_rg[j] < 0) { continue; }
+            let f: i64 = w * (q == 3 ? h - 1 : h) + sim_ps(W_rg[j], imp);
+            if (f > ss || (f == ss && dx > sd)) { ss = f; si = i; sr = W_rg[j]; sd = dx; }
+        }
+    }
+    if (si < 0) { return false; }
+    if (sr == rk) {
+        if (ss - ks < (imp ? 99999 : w)) { return false; }
+    } else {
+        if (!imp && ss - ks < w) { return false; }
+        // stability: the move must still be downhill with the pressures it leaves behind
+        let fs: i64 = ss - sim_ps(sr, imp) + sim_p_inc(sr);
+        let fk: i64 = rk < 0 ? ks : ks - sim_pk(rk, imp) + sim_p_dec(rk);
+        if (fs - fk < 1) { return false; }
+        if (imp && (ss - sim_ps(sr, imp) + w_r_p[sr]) - (rk < 0 ? ks : ks - sim_pk(rk, imp) + w_r_p[rk]) < w) { return false; }
+    }
+    sim_transfer(W_g, W_a, W_s, W_rg, W_bd, si, kj, ki, sr, rk, b);
+    return true;
+}

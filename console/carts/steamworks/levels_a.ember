@@ -1,94 +1,118 @@
 // ============================================================================
-// levels_a.ember - Level geometry primitives, diorama, sandbox, and Levels 1-5
+// levels_a.ember - chamber building primitives, the title scene and the lab
+// A chamber is built with these calls and then sim_init(); the chambers themselves are in levels_gen.ember
+// (generated from the designer's reference chambers by tools/steamworks_levels_gen.cjs).
 // ============================================================================
 
-fn lv_reset_base(clay_budget: i64) {
-    let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let fx0: u8[] = g_fx0[..];
-    let fx1: u8[] = g_fx1[..];
+fn emit_pt(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_idx;
+    g_pt_idx = (i + 1) & 15;
+    pt_x[i] = px * 16;
+    pt_y[i] = py * 16;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
 
-    for (let mut y: i64 = 0; y < GH; y += 1) {
-        let row: i64 = y * GW;
-        for (let mut x: i64 = 0; x < GW; x += 1) {
-            if (x == 0 || x == GW - 1 || y == 0 || y == GH - 1) {
-                g[row + x] = M_STONE as u8;
-            } else {
-                g[row + x] = 0;
-            }
+fn spawn_cell_sparks(idx: i64, col1: i64, col2: i64) {
+    let gx: i64 = idx % GW;
+    let gy: i64 = idx / GW;
+    let px: i64 = PLAY_X + gx * CS + 1;
+    let py: i64 = PLAY_Y + gy * CS + 1;
+    emit_pt(px, py, rnd(25) - 12, -10 - rnd(16), 10 + rnd(8), col1);
+    emit_pt(px, py, rnd(25) - 12, -6 - rnd(14), 8 + rnd(8), col2);
+}
+
+fn particles_update() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let lf: i64 = pt_life[i];
+        if (lf > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += 2;
+            pt_life[i] = lf - 1;
         }
     }
+}
 
-    g_spout_n = 0;
+fn lv_reset_base(clay_budget: i64) {
+    let w_g_a: i64[] = g_a[..];
+    let w_g_s: i64[] = g_s[..];
+    let w_g_rg: i64[] = g_rg[..];
+    let w_g_bd: i64[] = g_bd[..];
+    let g: u8[] = g_grid[..];
+    // like the reference's map: everything is stone until a chamber carves it
+    for (let mut i: i64 = 0; i < GN; i += 1) { g[i] = M_STONE as u8; }
+    for (let mut i: i64 = 0; i < GN; i += 1) {
+        w_g_a[i] = 0;
+        w_g_s[i] = 0;
+        w_g_rg[i] = -1;
+        w_g_bd[i] = -1;
+    }
     g_gate_n = 0;
     g_goal_n = 0;
     g_clay = clay_budget;
     g_clay_max = clay_budget + 16;
     g_clay_used = 0;
+    g_digs = -1;
+    g_dig_used = 0;
     g_lv_t = 0;
     g_win_delay = 0;
+    g_hold = 60;
+    g_moves = 0;
+    g_t0 = -1;
+    g_took_back = false;
+    g_hint_n = 0;
+    g_idle_t = 0;
+    gauges_reset();
     g_hover_gate = -1;
     g_terrain_dirty = 1;
+    g_terrain_now = 1;
+    undo_clear();
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
+    for (let mut k: i64 = 0; k < MAX_GOALS; k += 1) { gl_work[k] = 0; gl_cur[k] = 0; gl_vel[k] = 0; gl_thr[k] = 0; gl_p[k] = 0; gl_pct[k] = 0; gl_mile[k] = 0; gl_spin[k] = 0; }
+}
 
-    let pl: i64[] = pt_life[..];
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        pl[i] = 0;
-    }
-    clear_wake_rows(rl, rg, fx0, fx1);
+fn lv_hold(n: i64) { g_hold = n; }
+
+fn lv_limits(clay: i64, digs: i64) {
+    g_clay = clay;
+    g_clay_max = clay + 16;
+    g_digs = digs;
 }
 
 fn lv_fill(x0: i64, y0: i64, w: i64, h: i64, mat: i64) {
+    let w_g_a: i64[] = g_a[..];
+    let w_g_s: i64[] = g_s[..];
     let g: u8[] = g_grid[..];
-    let rl: u8[] = g_row_l[..];
-    let rg: u8[] = g_row_g[..];
-    let fx0: u8[] = g_fx0[..];
-    let fx1: u8[] = g_fx1[..];
     let xa: i64 = iclamp(x0, 0, GW - 1);
     let xb: i64 = iclamp(x0 + w - 1, 0, GW - 1);
     let ya: i64 = iclamp(y0, 0, GH - 1);
     let yb: i64 = iclamp(y0 + h - 1, 0, GH - 1);
-    let mv: u8 = mat as u8;
     for (let mut y: i64 = ya; y <= yb; y += 1) {
         let row: i64 = y * GW;
         for (let mut x: i64 = xa; x <= xb; x += 1) {
-            g[row + x] = mv;
+            g[row + x] = mat as u8;
+            w_g_a[row + x] = 0;
+            w_g_s[row + x] = 0;
         }
-        if (mat >= M_WATER && mat <= M_OIL) {
-            wake_liq(rl, y);
-            mark_fluid_span(fx0, fx1, xa, xb, y);
-        } else if (mat >= M_STEAM) {
-            wake_gas(rg, y);
-            mark_fluid_span(fx0, fx1, xa, xb, y);
-        }
-    }
-    if (mat < M_WATER) { g_terrain_dirty = 1; }
-}
-
-// Thick diagonal wall/ramp so diagonal CA steps never leak through corners
-fn lv_slope(x0: i64, y0: i64, x1: i64, y1: i64, thick: i64, mat: i64) {
-    let steps: i64 = iabs(x1 - x0) > iabs(y1 - y0) ? iabs(x1 - x0) : iabs(y1 - y0);
-    if (steps == 0) {
-        lv_fill(x0, y0, 1, thick, mat);
-        return;
-    }
-    for (let mut s: i64 = 0; s <= steps; s += 1) {
-        let x: i64 = x0 + ((x1 - x0) * s) / steps;
-        let y: i64 = y0 + ((y1 - y0) * s) / steps;
-        lv_fill(x, y, 2, thick, mat);
     }
 }
 
-fn lv_spout(x: i64, y: i64, mat: i64, rate: i64, rem: i64) {
-    if (g_spout_n >= MAX_SPOUTS) { return; }
-    let i: i64 = g_spout_n;
-    g_spout_n += 1;
-    sp_x[i] = x;
-    sp_y[i] = y;
-    sp_mat[i] = mat;
-    sp_rate[i] = rate;
-    sp_rem[i] = rem;
-    lv_fill(x, y, 1, 1, M_EMPTY);
+fn lv_air(x0: i64, y0: i64, w: i64, h: i64) {
+    lv_fill(x0, y0, w, h, M_EMPTY);
+}
+
+// empty cells holding steam (64 units a cell)
+fn lv_steam(x0: i64, y0: i64, w: i64, h: i64, u: i64) {
+    let w_g_s: i64[] = g_s[..];
+    lv_fill(x0, y0, w, h, M_EMPTY);
+    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+            if (x >= 0 && x < GW && y >= 0 && y < GH) { w_g_s[y * GW + x] = u; }
+        }
+    }
 }
 
 fn lv_gate(x: i64, y: i64, w: i64, h: i64, mat: i64, open: i64) {
@@ -101,259 +125,96 @@ fn lv_gate(x: i64, y: i64, w: i64, h: i64, mat: i64, open: i64) {
     gt_h[i] = h;
     gt_mat[i] = mat;
     gt_open[i] = open;
-    apply_gate_cells(g_grid[..], g_row_l[..], g_row_g[..], g_fx0[..], g_fx1[..], i);
+    lv_fill(x, y, w, h, open != 0 ? M_EMPTY : mat);
 }
 
-// Builds a stone U-basin around [x0..x0+w-1, y0..y0+h-1] and adds liquid goal
-fn lv_basin(kind: i64, x0: i64, y0: i64, w: i64, h: i64, tgt: i64) {
-    lv_fill(x0 - 2, y0, 2, h + 2, M_STONE);
-    lv_fill(x0 + w, y0, 2, h + 2, M_STONE);
-    lv_fill(x0 - 2, y0 + h, w + 4, 2, M_STONE);
-    lv_fill(x0, y0, w, h, M_EMPTY);
-
+// kind: GOAL_WATER / GOAL_LAVA / GOAL_OIL count cells in the box, GOAL_STEAM is a turbine (tgt = work/64, thr = pressure it needs),
+// GOAL_GAUGE watches the pressure at (x, y) for tgt steps
+fn lv_goal(kind: i64, x: i64, y: i64, w: i64, h: i64, tgt: i64, thr: i64) {
+    if (kind == GOAL_STEAM) { lv_fill(x, y, w, h, M_TURB); }
     if (g_goal_n >= MAX_GOALS) { return; }
     let i: i64 = g_goal_n;
     g_goal_n += 1;
     gl_kind[i] = kind;
-    gl_x[i] = x0;
-    gl_y[i] = y0;
+    gl_x[i] = x;
+    gl_y[i] = y;
     gl_w[i] = w;
     gl_h[i] = h;
     gl_cur[i] = 0;
     gl_tgt[i] = tgt;
+    gl_thr[i] = thr;
     gl_pct[i] = 0;
     gl_mile[i] = 0;
     gl_spin[i] = 0;
     gl_vel[i] = 0;
+    gl_work[i] = 0;
 }
 
-// Mounts a spinning Steam Turbine intake box near ceiling
-fn lv_turbine(x0: i64, y0: i64, w: i64, h: i64, tgt: i64) {
-    lv_fill(x0 - 2, y0 - 1, 2, h + 2, M_STONE);
-    lv_fill(x0 + w, y0 - 1, 2, h + 2, M_STONE);
-    lv_fill(x0, y0, w, h, M_EMPTY);
-
-    if (g_goal_n >= MAX_GOALS) { return; }
-    let i: i64 = g_goal_n;
-    g_goal_n += 1;
-    gl_kind[i] = GOAL_STEAM;
-    gl_x[i] = x0;
-    gl_y[i] = y0;
-    gl_w[i] = w;
-    gl_h[i] = h;
-    gl_cur[i] = 0;
-    gl_tgt[i] = tgt;
-    gl_pct[i] = 0;
-    gl_mile[i] = 0;
-    gl_spin[i] = 0;
-    gl_vel[i] = 5;
+fn lv_done() {
+    sim_init();
 }
 
-// ---- Live Title Screen Diorama (Water + Lava -> Obsidian + Rising Steam!) ----
+// ---- Title scene: a boiler that lifts water up a pipe into a high basin, and a turbine in the steam ----
 fn build_title_diorama() {
     lv_reset_base(0);
-    // Twin upper stone aqueduct ledges pouring toward central forge bowl
-    lv_slope(1, 14, 15, 22, 3, M_STONE);
-    lv_slope(50, 14, 35, 22, 3, M_STONE);
-
-    // Central reaction cauldron at bottom
-    lv_fill(13, 30, 3, 11, M_STONE);
-    lv_fill(36, 30, 3, 11, M_STONE);
-    lv_fill(13, 39, 26, 2, M_STONE);
-
-    // Pre-seed glowing lava bed, water cascade & active rising steam plume
-    lv_fill(16, 34, 20, 5, M_LAVA);
-    lv_fill(18, 30, 8, 3, M_WATER);
-    lv_fill(22, 16, 8, 4, M_STEAM);
-    lv_fill(6, 10, 6, 4, M_WATER);
-    lv_fill(40, 10, 6, 4, M_LAVA);
-
-    // Overhead decorative turbine spinning in the rising steam plume
-    lv_turbine(21, 2, 10, 4, 9999);
-
-    // Continuous spouts
-    lv_spout(5, 4, M_WATER, 2, 0);
-    lv_spout(46, 4, M_LAVA, 3, 0);
+    lv_air(2, 20, 10, 10);
+    lv_fill(2, 24, 10, 6, M_WATER);
+    lv_fill(2, 30, 10, 1, M_COPPER);
+    lv_fill(2, 31, 10, 2, M_LAVA);
+    lv_fill(12, 28, 4, 2, M_WATER);
+    lv_air(14, 5, 2, 23);
+    lv_fill(14, 24, 2, 6, M_WATER);
+    lv_air(16, 5, 10, 6);
+    lv_fill(20, 4, 2, 1, M_GRATE);
+    lv_air(20, 5, 2, 1);
+    lv_fill(28, 8, 10, 1, M_STONE);
+    lv_done();
 }
 
-// Periodically clear excess obsidian in title cauldron so reaction runs forever
 fn maintain_title_diorama() {
-    if (g_mode_t % 180 == 0) {
-        lv_fill(16, 31, 20, 4, M_EMPTY);
-        lv_fill(16, 35, 20, 4, M_LAVA);
-        let rl: u8[] = g_row_l[..];
-        for (let mut r: i64 = 29; r <= 39; r += 1) {
-            wake_liq(rl, r);
-        }
-    }
 }
 
-// ---- Freeplay Sandbox Laboratory ----
+// ---- Freeplay Laboratory: every new piece to try ----
 fn build_sandbox() {
     lv_reset_base(0);
-    // Fun multi-shelf alchemist testbench with overhead turbine + two catch bowls
-    lv_turbine(21, 2, 10, 4, 9999);
-    lv_slope(6, 16, 17, 21, 2, M_STONE);
-    lv_slope(44, 16, 33, 21, 2, M_STONE);
-    lv_fill(18, 25, 16, 3, M_DIRT);
-
-    // Left & right test basins
-    lv_fill(3, 33, 2, 8, M_STONE);
-    lv_fill(17, 33, 2, 8, M_STONE);
-    lv_fill(33, 33, 2, 8, M_STONE);
-    lv_fill(47, 33, 2, 8, M_STONE);
-
-    // Starter samples of Water & Lava
-    lv_fill(5, 35, 12, 5, M_WATER);
-    lv_fill(35, 35, 12, 5, M_LAVA);
-
+    lv_air(1, 1, 50, 40);
+    // a copper-floored boiler over lava, a riser to a high basin, a turbine, a grate, a cold plate, clay and brick
+    lv_air(2, 21, 12, 9);
+    lv_fill(2, 25, 12, 5, M_WATER);
+    lv_fill(2, 30, 12, 1, M_COPPER);
+    lv_fill(2, 31, 12, 3, M_LAVA);
+    lv_fill(14, 28, 4, 2, M_WATER);
+    lv_air(18, 8, 2, 22);
+    lv_fill(18, 24, 2, 6, M_WATER);
+    lv_air(20, 8, 10, 6);
+    lv_fill(24, 7, 2, 1, M_GRATE);
+    lv_air(24, 8, 2, 1);
+    lv_fill(30, 14, 4, 4, M_DIRT);
+    lv_steam(36, 10, 10, 8, 64);
+    lv_fill(36, 18, 10, 1, M_COPPER);
+    lv_fill(36, 19, 10, 6, M_WATER);
+    lv_fill(36, 8, 10, 1, M_STONE);
+    lv_fill(34, 28, 12, 2, M_BRICK);
+    lv_goal(GOAL_STEAM, 40, 9, 4, 2, 9999, 2);
+    lv_done();
     g_cx = 26;
     g_cy = 16;
     g_sb_brush = 0;
 }
 
-// ---- Level 1: FIRST FLOW (Carve Dirt to guide Water into Basin) ----
-fn build_lv1() {
-    lv_reset_base(0);
-    // Upper-left Water Reservoir (y=16..19 stone joins y=20..40 foundation cleanly)
-    lv_fill(1, 16, 14, 4, M_STONE);
-    lv_fill(15, 1, 3, 8, M_STONE);
-    lv_fill(1, 5, 14, 11, M_WATER);
-    lv_spout(6, 3, M_WATER, 4, 35);
-
-    // Thick sandstone barrier & stepped aqueduct ramp to Basin
-    lv_slope(14, 17, 34, 29, 4, M_STONE);
-    lv_fill(15, 9, 8, 9, M_DIRT);
-    lv_fill(25, 18, 7, 7, M_DIRT);
-
-    // Lower-right Water Basin (capacity 12x7=84, target 55)
-    lv_basin(GOAL_WATER, 35, 31, 12, 7, 55);
-    lv_fill(1, 20, 32, 21, M_STONE);
-    // Re-carve ramp & dirt pocket above solid foundation
-    lv_fill(15, 9, 8, 8, M_DIRT);
-    lv_fill(23, 16, 11, 6, M_EMPTY);
-    lv_fill(25, 18, 6, 5, M_DIRT);
-    lv_slope(14, 17, 34, 30, 4, M_STONE);
-
-    g_cx = 17;
-    g_cy = 13;
+// test scenes: one cell, and gas of every empty cell in a box
+fn lv_set(x: i64, y: i64, mat: i64) {
+    lv_fill(x, y, 1, 1, mat);
 }
 
-// ---- Level 2: PRESSURE RISING (Drip Water on Lava -> Steam Turbine) ----
-fn build_lv2() {
-    lv_reset_base(0);
-    // Overhead Steam Turbine + sloped stone collector hood extended left to x=12
-    lv_turbine(23, 2, 10, 4, 32);
-    lv_slope(12, 15, 21, 5, 3, M_STONE);
-    lv_slope(34, 5, 49, 14, 3, M_STONE);
-
-    // Upper-left Water Reservoir sealed down to y=16 by stone wall & dirt floor plug
-    lv_fill(13, 1, 3, 16, M_STONE);
-    lv_fill(1, 16, 8, 3, M_STONE);
-    lv_fill(9, 16, 5, 3, M_DIRT);
-    lv_fill(1, 4, 12, 12, M_WATER);
-    lv_spout(5, 2, M_WATER, 4, 45);
-
-    // Wide lower molten Lava Cauldron
-    lv_fill(1, 19, 11, 22, M_STONE);
-    lv_fill(12, 31, 3, 10, M_STONE);
-    lv_fill(47, 15, 4, 26, M_STONE);
-    lv_fill(15, 39, 32, 2, M_STONE);
-    lv_fill(15, 32, 32, 7, M_LAVA);
-    lv_spout(45, 28, M_LAVA, 5, 50);
-
-    g_cx = 11;
-    g_cy = 17;
-}
-
-// ---- Level 3: OBSIDIAN BRIDGE (Drop Lava into pit, then freeze Water bridge!) ----
-fn build_lv3() {
-    lv_reset_base(0);
-    // Left Water Reservoir (143 cells - cannot fill 154-cell pit alone!)
-    lv_fill(15, 1, 3, 11, M_STONE);
-    lv_fill(15, 12, 3, 5, M_DIRT);
-    lv_fill(1, 17, 17, 24, M_STONE);
-    lv_fill(1, 6, 14, 11, M_WATER);
-
-    // Gentle stone approach down to chasm lip at (22, 25)
-    lv_fill(18, 25, 5, 16, M_STONE);
-    lv_slope(16, 17, 21, 24, 3, M_STONE);
-
-    // Upper Lava Pocket sealed y=3..18 (y=1..2 open top steam vents), 154 lava = exact chasm volume!
-    lv_fill(21, 3, 2, 16, M_STONE);
-    lv_fill(34, 3, 2, 16, M_STONE);
-    lv_fill(23, 17, 11, 2, M_DIRT);
-    lv_fill(23, 3, 11, 14, M_LAVA);
-
-    // Central Chasm x=23..33, y=25..38 (11 * 14 = 154 cells -> flush bridge at y=25)
-    lv_fill(23, 39, 11, 2, M_STONE);
-    lv_fill(34, 25, 3, 16, M_STONE);
-
-    // Right Water Basin just beyond chasm lip (x=37..47, y=31..37)
-    lv_basin(GOAL_WATER, 37, 31, 11, 7, 55);
-    lv_slope(34, 25, 37, 30, 3, M_STONE);
-
-    g_cx = 28;
-    g_cy = 17;
-}
-
-// ---- Level 4: TWIN VALVES (Split Water with Gate A & Gate B) ----
-fn build_lv4() {
-    lv_reset_base(0);
-    // Top-center Water Reservoir with Gate A (left bottom) and Gate B (right wall)
-    lv_fill(16, 1, 2, 15, M_STONE);
-    lv_fill(33, 1, 2, 8, M_STONE);
-    lv_fill(23, 13, 12, 28, M_STONE);
-    lv_fill(18, 4, 15, 9, M_WATER);
-    lv_spout(25, 2, M_WATER, 3, 140);
-
-    lv_gate(18, 13, 5, 2, M_GATE_A, 0);
-    lv_gate(33, 9, 2, 4, M_GATE_B, 0);
-
-    // Left Chamber: Stone aqueduct into Water Basin
-    lv_slope(21, 17, 14, 27, 3, M_STONE);
-    lv_basin(GOAL_WATER, 3, 31, 12, 7, 55);
-
-    // Right Chamber: Clean chimney into Steam Turbine, sealed at x=50, Gate B clear!
-    lv_turbine(38, 2, 10, 4, 22);
-    lv_fill(50, 1, 1, 6, M_STONE);
-    lv_slope(35, 7, 37, 5, 2, M_STONE);
-    lv_fill(35, 32, 16, 7, M_LAVA);
-    lv_fill(35, 39, 16, 2, M_STONE);
-    lv_spout(49, 16, M_LAVA, 4, 60);
-
-    g_cx = 20;
-    g_cy = 14;
-}
-
-// ---- Level 5: LAVA SIPHON (Use Clay Plugs B to bridge Lava over Water Basin!) ----
-fn build_lv5() {
-    lv_reset_base(20);
-    // Upper-left Lava Reservoir behind Gate A
-    lv_fill(1, 12, 13, 3, M_STONE);
-    lv_fill(12, 1, 2, 8, M_STONE);
-    lv_fill(1, 4, 11, 8, M_LAVA);
-    lv_spout(6, 2, M_LAVA, 4, 55);
-    lv_gate(12, 8, 2, 4, M_GATE_A, 0);
-
-    // Stone aqueduct heading right toward Crucible - WITH A 4-CELL GAP (x=21..24, y=18..19)!
-    lv_slope(13, 13, 20, 18, 3, M_STONE);
-    // Gap at x=21..24, y=18..20 drops directly into Water Basin below if unsealed!
-    lv_slope(25, 19, 36, 28, 3, M_STONE);
-
-    // Lower-left clean Water Reservoir behind Dirt plug -> feeds Water Basin
-    lv_fill(1, 16, 2, 25, M_STONE);
-    lv_fill(1, 29, 13, 12, M_STONE);
-    lv_fill(11, 16, 2, 9, M_STONE);
-    lv_fill(11, 25, 3, 4, M_DIRT);
-    lv_fill(3, 18, 8, 11, M_WATER);
-
-    // Lower-center Water Basin (directly under the gap!)
-    lv_basin(GOAL_WATER, 15, 31, 11, 7, 52);
-
-    // Lower-right Lava Crucible
-    lv_basin(GOAL_LAVA, 37, 31, 11, 7, 52);
-
-    g_cx = 22;
-    g_cy = 18;
+fn lv_gas(x0: i64, y0: i64, w: i64, h: i64, a: i64, s: i64) {
+    let g: u8[] = g_grid[..];
+    let ga: i64[] = g_a[..];
+    let gs: i64[] = g_s[..];
+    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+            let i: i64 = y * GW + x;
+            if ((g[i] as i64) == 0) { ga[i] = a; gs[i] = s; }
+        }
+    }
 }
