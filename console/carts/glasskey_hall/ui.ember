@@ -17,6 +17,13 @@ fn ui_text_c(s: u8[], y: i64, col: i64) {
     text(s);
 }
 
+// a line of text on its own dark label (a screen with lit pipes behind it: the glyphs must stay readable)
+fn ui_label_c(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    ui_panel(ui_cx(w) - 4, y - 2, w + 8, 11, DUSK);
+    ui_text_c(s, y, col);
+}
+
 fn ui_text_shadow_c(s: u8[], y: i64, col: i64, shade: i64) {
     let x: i64 = ui_cx(textw(s));
     color(shade);

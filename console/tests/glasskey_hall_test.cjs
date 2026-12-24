@@ -500,6 +500,31 @@ function leadModel(m) {
     const popFn = pd.slice(pd.indexOf('fn kd_pops()'), pd.indexOf('// the hall: a moonlit arch'));
     check(!/HIT_Y - /.test(popFn) && /rect\(x \+ 1, 127/.test(popFn), 'G5: kd_pops draws only on the socket row (source)');
   }
+  // 6: the lines that sat on lit pipes now stand on dark panels (ending, title star count, story-card prompts)
+  {
+    const stars = 3 | (2 << 2) | (1 << 4) | (3 << 6);
+    S.start(inst, { audio: false, saves: lib.validBlock({ 1: 31, 6: stars }) });
+    const g = new Game(S); g.st = S.tick(0);
+    g.ticks(0, 5);
+    const titleFb = FB();
+    check(countIn(titleFb, 48, 125, 64, 1, C.DUSK) === 64 && countIn(titleFb, 49, 126, 62, 11, C.VOID) > 400, 'G6: the title star count stands on a dark panel');
+    g.press(A); g.settle(); g.ticks(0, 3);
+    check(g.st.mode === 4, 'G6: all four cleared and the ending unseen: continue opens the ending');
+    g.ticks(0, 420);
+    const efb = FB();
+    check(countIn(efb, 8, 66, 144, 1, C.DUSK) === 144 && countIn(efb, 9, 67, 142, 60, C.VOID) > 4000, 'G6: the ending text stands on a dark panel');
+    check(countIn(efb, 100, 82, 50, 38, C.SPARK) === 9, 'G6: the ending shows the stars of each song (9 lit stars seen)');
+    check(countIn(efb, 20, 84, 60, 34, C.FROST) > 60 && countIn(efb, 20, 117, 60, 9, C.GLOW) > 10, 'G6: the four song names and the star total are drawn in FROST and GLOW');
+    let seenPress = false;
+    for (let i = 0; i < 48; i++) { g.tick(0); if (countIn(FB(), 60, 129, 40, 1, C.DUSK) > 30) seenPress = true; }
+    check(seenPress, 'G6: PRESS A stands on its own dark label');
+    // a story card: START: SKIP is on a label while the text types
+    S.start(inst, { audio: false });
+    const h = new Game(S); h.st = S.tick(0);
+    h.ticks(0, 5); h.press(A); h.settle(); h.ticks(0, 40);
+    check(h.st.mode === 1 && countIn(FB(), 50, 129, 60, 1, C.DUSK) > 40, 'G6: START: SKIP on a story card stands on a dark label');
+    check(!/ui_text_c\("START: SKIP", 132, STEEL\)/.test(srcOf('title.ember')), 'G6: no STEEL prompt left on the story cards (source)');
+  }
 
   // ------------------------------------------------------------ E: random input, save, restart
   section('E random input, save, restart');
