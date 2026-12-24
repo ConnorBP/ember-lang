@@ -736,6 +736,21 @@ int main(int argc, char** argv) {
     ok(ec_framebuffer()[0] == 1 + 0 + (-1) + 1, "bits: bits(0) is 0 and low_bit(0) is -1");
   }
 
+  // ---- vox_top (plan 10.3) ----
+  {
+    std::string src;
+    FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/vox_top.ember").c_str(), "rb");
+    ok(f != nullptr, "vox_top.ember is readable");
+    if (f) { char b[4096]; size_t n; while ((n = std::fread(b, 1, sizeof b, f)) > 0) src.append(b, n); std::fclose(f); }
+    ok(load(src) >= 0, "vox_top: the cart loads (got: " + diag().substr(0, 200) + ")");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    // the floor's top is y 3, the tower in columns 14 to 16 reaches y 9 (the colour is 1 + (top + 1) % 14)
+    ok(fb[0] == 1 + (3 + 1) % 14, "vox_top: a floor column is 3 (colour " + std::to_string(fb[0]) + ")");
+    ok(fb[(14 * 6 + 1) * 160 + 14 * 6 + 1] == 1 + (9 + 1) % 14, "vox_top: the tower's column is 9 (colour " + std::to_string(fb[(14 * 6 + 1) * 160 + 14 * 6 + 1]) + ")");
+    ok(fb[(14 * 6 + 1) * 160 + 17 * 6 + 1] == 1 + (3 + 1) % 14, "vox_top: the column beside the tower is 3");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

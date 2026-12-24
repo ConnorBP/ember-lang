@@ -62,6 +62,10 @@ std::string noise_layers3_glsl() {
     return r;
 }
 
+// vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
+const char kVoxTopGlsl[] =
+    "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= 256 || z >= 256) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
+
 // Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
 const char kBitsGlsl[] =
     "int e_bits(int a) { uint v = uint(a); v -= (v >> 1) & 0x55555555u; v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u); return int((((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24); }\n"
@@ -427,6 +431,7 @@ const std::map<std::string, NativeMap>& native_map() {
         {"__pow", {"pow", 44, 2}},         {"__fract", {"fract", kCostStep, 1}},
         {"__lit", {"e_lit", kCostStep, 2}}, {"__dither", {"e_dither", 40, 2}},
         // the console's block world (console_vox_gpu.cpp is the CPU twin of each). A walk is counted as its worst case, 192 cells.
+        {"__vox_top", {"e_vtop", 30, 2}},
         {"__vox_get", {"e_vox_get", 60, 3}},   {"__vox_dim", {"e_vox_dim", kCostStep, 1}}, {"__vox_cam", {"e_vox_cam", kCostStep, 1}},
         {"__vox_dir", {"e_vox_dir", kCostStep, 3}}, {"__vox_from", {"e_vox_from", kCostStep, 3}}, {"__vox_uv", {"e_vox_uv", kCostStep, 2}},
         {"__vox_far", {"e_vox_far", kCostStep, 1}}, {"__vox_dirc", {"e_vox_dirc", kCostStep, 1}}, {"__vox_walk", {"e_vox_walk", 12000, 1}}, {"__vox_h", {"e_vox_h", kCostStep, 1}},
@@ -499,6 +504,7 @@ public:
                                   "this shader may take " + std::to_string(ns) + " ns a pixel in the worst case; the handheld may need coarser pixels"});
         std::string g = kPrelude;
         if (out_.uses_vox) g += kVoxGlsl;
+        if (uses_vox_top_) g += kVoxTopGlsl;
         if (uses_bits_) g += kBitsGlsl;
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
@@ -564,6 +570,7 @@ private:
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
+    bool uses_vox_top_ = false;                   // vox_top
     bool uses_bits_ = false;                      // bits or low_bit
     bool uses_noise_ = false;                     // noise, hash or hills: the prelude gets the whole-number noise
     bool saw_exit_loop_ = false;                  // a loop with `break` or `return` was met (the pass without the turn counter)
@@ -1434,6 +1441,7 @@ private:
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;
         if (bn == "__bits" || bn == "__low_bit") uses_bits_ = true;
+        if (bn == "__vox_top") uses_vox_top_ = true;
         if (bn.rfind("__hash", 0) == 0 || bn.rfind("__noise", 0) == 0 || bn.rfind("__perlin", 0) == 0 || bn.rfind("__layers", 0) == 0 || bn.rfind("__hills", 0) == 0) uses_noise_ = true;
         auto it = native_map_all().find(bn);
         if (it == native_map_all().end()) {

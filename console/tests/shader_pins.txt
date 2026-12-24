@@ -26,6 +26,7 @@ console/tests/shaders/plasma.ember 0 3402 943e57ea439d2fe4
 console/tests/shaders/turns.ember 0 9744 fcb992519b533740
 console/tests/shaders/vectors.ember 0 5541 83a465dcfe2442ca
 console/tests/shaders/vox_smoke.ember 0 23368 2fa8cff205c0a821
+console/tests/shaders/vox_top.ember 0 20781 1089a8bcd2d4b1e4
 console/tests/shaders/warp.ember 0 3503 96dfaa4048d88ad0
 console/tests/shaders/water.ember 0 3757 2b5ad9352ac2fd09
 console/tests/shaders_vox/big.ember refused

@@ -152,6 +152,10 @@ They are made of whole numbers (a 32-bit hash for the corners, the place between
 
 `bits(m)` is how many of the low 32 bits of a whole number are set; `low_bit(m)` is the index of the lowest one, or -1 when there is none. GLSL ES 3.00 has neither, so the console writes them out for the chip (about 1.9 and 1.0 ns); the CPU uses its own. The same numbers on both (`console/examples/shaders/bitfield.ember`).
 
+## 5e. The highest block of a column
+
+`vox_top(x, z)` is the y of the highest block of the column (x, z) of the console's block world, -1 for none or outside the world. It is one read of the map of heights the console keeps for its ray walk, in a shader and in `tick` alike (`console/tests/shaders/vox_top.ember`), so a sun map or a walk over the land needs no `vox_get` loop.
+
 ## 5. Limits
 
 - At most 8 `shade` calls a tick, 4 `@grid` or `u8` arrays read by shaders.

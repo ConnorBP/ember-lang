@@ -1,0 +1,46 @@
+// vox_top(x, z): the y of the highest block of a column, -1 for none (plan_GPU_SHADERS 10.3). The same number in the shader and in the game.
+global want: i64 = 0;
+
+@shader
+fn tops(x: f32, y: f32) -> i64 {
+    let t: i64 = vox_top(x as i64 / 6, y as i64 / 6);          // each screen pixel looks at the column below it, 6 pixels to a block
+    return lit(1 + (t + 1) % 14, 40 + t * 5);
+}
+
+@entry
+fn boot() -> i64 {
+    vox_new(32, 24, 32);
+    vox_tex(r"""
+        66666665
+        66666665
+        66666665
+        55555555
+        66656666
+        66656666
+        66656666
+        55555555
+    """, 0);
+    vox_tex(r"""
+        88888888
+        89999998
+        89888898
+        89899898
+        89899898
+        89888898
+        89999998
+        88888888
+    """, 1);
+    vox_block(1, 0, 0, 0);
+    vox_block(2, 1, 1, 0);
+    vox_box(0 | (0 << 8) | (0 << 16), 31 | (3 << 8) | (31 << 16), 1, 0 - 1);
+    vox_box(14 | (4 << 8) | (14 << 16), 16 | (9 << 8) | (16 << 16), 2, 0 - 1);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    vox_cam(16 * 256, 6 * 256, 4 * 256);
+    vox_look(0, 0 - 200, 24, 0);
+    want = vox_top(14, 14) * 100 + vox_top(0, 0) * 10 + vox_top(40, 3);   // 9, 3 and outside the world (-1)
+    shade(tops);
+}

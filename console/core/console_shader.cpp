@@ -461,6 +461,13 @@ const float* vcam_now() {
     return &g_vcam_live[0];
 }
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
+// the y of the highest block of column (x, z), -1 for none or outside the world: one read of the map of heights (plan 10.3)
+int64_t n_vox_top(int64_t x, int64_t z) {
+    if (x < 0 || z < 0 || x >= vox::kMapW || z >= vox::kMapW) return -1;
+    vox::heights_sync();
+    const uint8_t* m = vox::heights_data();
+    return m ? int64_t(m[(size_t(x) * vox::kMapW + size_t(z)) * 4]) - 1 : -1;
+}
 int64_t n_vox_dim(int64_t i) {
     const vox::State& S = vox::state();
     return i == 0 ? S.sx : (i == 1 ? S.sy : (i == 2 ? S.sz : vox::world_top()));
@@ -899,6 +906,7 @@ void register_shader_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("__hills3", I, {I, I, I, I}, (void*)&n_hills3);
     b.add("__vox_get", I, {I, I, I}, (void*)&n_vox_get);
     b.add("__vox_dim", I, {I}, (void*)&n_vox_dim);
+    b.add("__vox_top", I, {I, I}, (void*)&n_vox_top);
     b.add("__vox_cam", F, {I}, (void*)&n_vox_cam);
     b.add("__vox_dir", F, {F, F, F}, (void*)&n_vox_dir);
     b.add("__vox_from", F, {F, F, F}, (void*)&n_vox_from);

@@ -500,14 +500,14 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     { ArrTex& at = arrays_[c.arr_id[a]]; bind(11 + a, at.tex[at.cur]); }
     g_.Uniform1i(pr.aloc[size_t(a)], 11 + a);
   }
-  if (pr.u_vox >= 0) {   // the block world: the copy the core named, the look table, the sizes, the camera of this call
+  if (pr.u_vox >= 0 || pr.u_vh >= 0 || pr.u_vlook >= 0) {   // (a shader that only reads the map of heights, vox_top, has no u_vox left) the block world: the copy the core named, the look table, the sizes, the camera of this call
     bind(8, vox_display_ >= 0 ? vox_tex_[vox_display_] : blank_tex_);
     g_.Uniform1i(pr.u_vox, 8);
     bind(9, look_tex_);
     if (pr.u_vlook >= 0) g_.Uniform1i(pr.u_vlook, 9);
     if (pr.u_vh >= 0) { bind(6, vox_display_ >= 0 ? map_tex_[vox_display_] : blank_map_); g_.Uniform1i(pr.u_vh, 6); }
     for (int i = 0; i < 4; ++i) if (pr.u_vd[i] >= 0) g_.Uniform1i(pr.u_vd[i], vox_dims_[i]);
-    if (c.vcam)
+    if (c.vcam && pr.u_vox >= 0)   // (the camera's locations are looked up only for a shader that has u_vox)
       for (int i = 0; i < 24; ++i) if (pr.u_vcam[i] >= 0) g_.Uniform1f(pr.u_vcam[i], c.vcam[i]);
   }
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;
