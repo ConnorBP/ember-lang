@@ -1331,6 +1331,10 @@ Not built by A, in the order of the plan: A3 (the CPU version in 8 ms slices), A
 | the guard's strike | `shader_pace.hpp` (`shader_strikes.txt`, `armed()`), `shader_gl.cpp` (`pace_poll`), `web/console/shader.js` (`EPS.Guard`) | first stale marker: this run only; second: locked; a bad picture arms again |
 | the walk pass's units on the web | `web/console/shader.js` (`seePass`, `setupCall`) | `newTex` binds on the active unit |
 | Cairnlight | `console/carts/cairnlight/gpu.ember` | `vox_see(x, y, gl_reach)`; pin 50,230 bytes |
+| the walk pass's cost for the processor (J14) | `shader_gl.cpp` (`see_pass`, `set_call_state`, `see_key_`, `aim_last_`), `web/console/shader.js` (`seePass`, `setupCall`) | one `Uniform1fv`, the pass left out while `SeeKey` (camera, origin, reach, aim, program, world count) stays, shared by calls with one key, the aim table sent when it changed; tests `see_skip_tests`, `web_shader_see_page`; `EMBER_SEE_SKIP=0`, `EMBER_SEE_CLEAR=0` for measuring |
+| plain messages (J10) | `console_shader.cpp` (`shader_plain_message`), called from `console_runtime.cpp` for a cart with a shader | numbers of the wrong kind, a cell as a whole number, a whole array, `sget`, `walk` with five arguments; rows in the bad-cart table |
+| `smoothstep` | `shader_prep.cpp` (generated like `deep`) | plain Ember, written only when the cart uses it; `console/tests/shaders/smoothstep.ember` compares chip and processor |
+| a stopped pixel says why (J6, message only) | `console_shader.cpp` (`shade_note_stop`, `g_stop_for_label`) | the log and the screen name the line; `THIS CART NEEDS A GRAPHICS CHIP` only for the budget |
 | `shader_gl_test --press MASK` | `console/tests/shader_gl_test.cpp` | buttons on every 16th tick, for carts that shade only in play |
 
 Measured and open: `docs/ROADMAP.md`, "the Shader System: Join and Review". The handheld benches are folders `join_*` of the shader bench folder; the chip's own time comes from the research's `raybench` on dumps of the tour carts (the shipped text is the measured text, byte for byte).
