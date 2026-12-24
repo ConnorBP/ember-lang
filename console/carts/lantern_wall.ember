@@ -127,6 +127,11 @@ const BRAM_CHARGES: i64 = 6;
 const SPRING_CHARGES: i64 = 4;
 const BASH_CD: i64 = 30;
 const SIEGE_SPAWN_T: i64 = 300;
+// message codes of the prompt line (w_say): 1..8 are refusals and notes, then these
+const MSG_CRUMBLE: i64 = 16;
+const MSG_RAM: i64 = 17;
+const MSG_GATES: i64 = 18;
+const MSG_GATE: i64 = 20; // plus the script row
 
 // per kind of enemy: index 0 unused
 const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];
@@ -233,6 +238,8 @@ global g_w_xfy: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 global g_w_xfx2: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // x2
 global g_w_xfy2: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // y2
 global g_w_xft: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // ticks left
+global g_w_gate_t: i64 = -1; // the tick a row last announced its gate
+global g_w_gate_e: i64 = -1; // and the gate
 global g_w_ent: i64[3] = [0, 0, 0]; // entrance cells
 global g_w_wl: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // the wheel's builds
 global g_w_en: i64[512] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // the enemy pool, 32 slots of 16 fields (EF_*)
@@ -2595,6 +2602,19 @@ fn w_foe_in(c: i64) -> bool {
 }
 
 // ---- the night's script: (wave, tick, entrance, kind, count, spacing) rows ----
+// a row sends its first foe: a horn and a line that names the gate (the Ram gets its own line); two gates on one tick say so.
+// Sound and text only: the night plays out the same.
+fn w_gate_say(r: i64) {
+    sfx_horn();
+    let ram: bool = g_w_sk[r] == E_SIEGE;
+    if (g_w_gate_t == g_w_t && g_w_msg == MSG_RAM) { return; }
+    if (ram) { w_say(MSG_RAM); }
+    else if (g_w_gate_t == g_w_t && g_w_se[r] != g_w_gate_e) { w_say(MSG_GATES); }
+    else { w_say(MSG_GATE + r); }
+    g_w_gate_t = g_w_t;
+    g_w_gate_e = g_w_se[r];
+}
+
 fn w_script_step(e: i64[]) {
     let sl: i64[] = g_w_sleft[..];
     let nx: i64[] = g_w_snx[..];
@@ -2604,7 +2624,9 @@ fn w_script_step(e: i64[]) {
     let sw: i64[] = g_w_sw[..];
     for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
         if (sl[r] <= 0 || g_w_t < nx[r]) { continue; }
+        let first: bool = sl[r] == g_w_sn[r];
         if (w_spawn_at(e, sk[r], se[r])) {
+            if (first) { w_gate_say(r); }
             sl[r] -= 1;
             nx[r] = g_w_t + sg[r];
             if (sw[r] > g_w_wave) { g_w_wave = sw[r]; }
@@ -3095,7 +3117,43 @@ fn w_draw_msg(m: i64) {
     else if (m == 5) { text("NO BOARD TO REBUILD"); }
     else if (m == 6) { text("REBUILT"); }
     else if (m == 7) { text("NIGHT BUILDS COST 25% MORE"); }
+    else if (m == MSG_CRUMBLE) { text("THE RAM CRUMBLES"); }
+    else if (m == MSG_RAM) { text("THE SIEGE RAM IS AT THE GATE"); }
+    else if (m == MSG_GATES) { text("WAVE "); num(g_w_wave); text(": SEVERAL GATES"); }
+    else if (m >= MSG_GATE) {
+        let r: i64 = m - MSG_GATE;
+        let e: i64 = g_w_se[r];
+        text("WAVE ");
+        num(g_w_sw[r]);
+        if (g_w_nent <= 1) { text(" IS COMING"); }
+        else if (e == 0) { text(": TOP GATE"); }
+        else if (e == g_w_nent - 1) { text(": BOTTOM GATE"); }
+        else { text(": MIDDLE GATE"); }
+    }
     else { text("THE BOARD IS EMPTY"); }
+}
+
+// at night, a gate about to send a group blinks an amber frame and shows the first foe of the group
+fn w_draw_gate_warn() {
+    if (g_w_ph != PH_NIGHT) { return; }
+    let sl: i64[] = g_w_sleft[..];
+    let sn: i64[] = g_w_sn[..];
+    let nx: i64[] = g_w_snx[..];
+    let se: i64[] = g_w_se[..];
+    let sk: i64[] = g_w_sk[..];
+    let en: i64[] = g_w_ent[..];
+    light(100);
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
+        if (sl[r] != sn[r] || nx[r] - g_w_t >= 150) { continue; }
+        let c: i64 = en[se[r]];
+        let x: i64 = w_cell_px(c);
+        let y: i64 = w_cell_py(c);
+        let k: i64 = sk[r];
+        let w: i64 = (k == E_SIEGE) ? 24 : ((k == E_MOP) ? 16 : 10);
+        let h: i64 = (k == E_SIEGE) ? 16 : ((k == E_MOP) ? 12 : ((k == E_THIM) ? 12 : ((k == E_KITE) ? 8 : 10)));
+        spr(w_foe_spr(k, g_t), x + 8 - w / 2, y + 8 - h / 2, 0);
+        if ((g_t / 6) % 2 == 0) { color(AMBER); rectb(x, y, 16, 16); }
+    }
 }
 
 // the whole board frame
@@ -3109,6 +3167,7 @@ fn w_draw() {
     light(-1);
     w_draw_tiles();
     w_draw_routes();
+    w_draw_gate_warn();
     w_draw_lamp();
     w_draw_builds();
     w_draw_foes();
@@ -3468,6 +3527,8 @@ fn w_enter(arg: i64) {
     g_w_spark_cd = 0;
     g_w_spark_t = 0;
     g_w_dusk_t = 0;
+    g_w_gate_t = -1;
+    g_w_gate_e = -1;
     g_w_brief = (arg & 256) == 0;
     g_w_cx = (g_w_lamp % GW) + 2;
     g_w_cy = g_w_lamp / GW;

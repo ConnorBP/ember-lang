@@ -238,6 +238,19 @@ fn w_foe_in(c: i64) -> bool {
 }
 
 // ---- the night's script: (wave, tick, entrance, kind, count, spacing) rows ----
+// a row sends its first foe: a horn and a line that names the gate (the Ram gets its own line); two gates on one tick say so.
+// Sound and text only: the night plays out the same.
+fn w_gate_say(r: i64) {
+    sfx_horn();
+    let ram: bool = g_w_sk[r] == E_SIEGE;
+    if (g_w_gate_t == g_w_t && g_w_msg == MSG_RAM) { return; }
+    if (ram) { w_say(MSG_RAM); }
+    else if (g_w_gate_t == g_w_t && g_w_se[r] != g_w_gate_e) { w_say(MSG_GATES); }
+    else { w_say(MSG_GATE + r); }
+    g_w_gate_t = g_w_t;
+    g_w_gate_e = g_w_se[r];
+}
+
 fn w_script_step(e: i64[]) {
     let sl: i64[] = g_w_sleft[..];
     let nx: i64[] = g_w_snx[..];
@@ -247,7 +260,9 @@ fn w_script_step(e: i64[]) {
     let sw: i64[] = g_w_sw[..];
     for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
         if (sl[r] <= 0 || g_w_t < nx[r]) { continue; }
+        let first: bool = sl[r] == g_w_sn[r];
         if (w_spawn_at(e, sk[r], se[r])) {
+            if (first) { w_gate_say(r); }
             sl[r] -= 1;
             nx[r] = g_w_t + sg[r];
             if (sw[r] > g_w_wave) { g_w_wave = sw[r]; }

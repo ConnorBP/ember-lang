@@ -113,6 +113,11 @@ const BRAM_CHARGES: i64 = 6;
 const SPRING_CHARGES: i64 = 4;
 const BASH_CD: i64 = 30;
 const SIEGE_SPAWN_T: i64 = 300;
+// message codes of the prompt line (w_say): 1..8 are refusals and notes, then these
+const MSG_CRUMBLE: i64 = 16;
+const MSG_RAM: i64 = 17;
+const MSG_GATES: i64 = 18;
+const MSG_GATE: i64 = 20; // plus the script row
 
 // per kind of enemy: index 0 unused
 const EN_HP: i64[7] = [0, 5, 4, 12, 4, 24, 100];

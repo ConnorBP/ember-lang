@@ -292,7 +292,43 @@ fn w_draw_msg(m: i64) {
     else if (m == 5) { text("NO BOARD TO REBUILD"); }
     else if (m == 6) { text("REBUILT"); }
     else if (m == 7) { text("NIGHT BUILDS COST 25% MORE"); }
+    else if (m == MSG_CRUMBLE) { text("THE RAM CRUMBLES"); }
+    else if (m == MSG_RAM) { text("THE SIEGE RAM IS AT THE GATE"); }
+    else if (m == MSG_GATES) { text("WAVE "); num(g_w_wave); text(": SEVERAL GATES"); }
+    else if (m >= MSG_GATE) {
+        let r: i64 = m - MSG_GATE;
+        let e: i64 = g_w_se[r];
+        text("WAVE ");
+        num(g_w_sw[r]);
+        if (g_w_nent <= 1) { text(" IS COMING"); }
+        else if (e == 0) { text(": TOP GATE"); }
+        else if (e == g_w_nent - 1) { text(": BOTTOM GATE"); }
+        else { text(": MIDDLE GATE"); }
+    }
     else { text("THE BOARD IS EMPTY"); }
+}
+
+// at night, a gate about to send a group blinks an amber frame and shows the first foe of the group
+fn w_draw_gate_warn() {
+    if (g_w_ph != PH_NIGHT) { return; }
+    let sl: i64[] = g_w_sleft[..];
+    let sn: i64[] = g_w_sn[..];
+    let nx: i64[] = g_w_snx[..];
+    let se: i64[] = g_w_se[..];
+    let sk: i64[] = g_w_sk[..];
+    let en: i64[] = g_w_ent[..];
+    light(100);
+    for (let mut r: i64 = 0; r < g_w_nrow; r += 1) {
+        if (sl[r] != sn[r] || nx[r] - g_w_t >= 150) { continue; }
+        let c: i64 = en[se[r]];
+        let x: i64 = w_cell_px(c);
+        let y: i64 = w_cell_py(c);
+        let k: i64 = sk[r];
+        let w: i64 = (k == E_SIEGE) ? 24 : ((k == E_MOP) ? 16 : 10);
+        let h: i64 = (k == E_SIEGE) ? 16 : ((k == E_MOP) ? 12 : ((k == E_THIM) ? 12 : ((k == E_KITE) ? 8 : 10)));
+        spr(w_foe_spr(k, g_t), x + 8 - w / 2, y + 8 - h / 2, 0);
+        if ((g_t / 6) % 2 == 0) { color(AMBER); rectb(x, y, 16, 16); }
+    }
 }
 
 // the whole board frame
@@ -306,6 +342,7 @@ fn w_draw() {
     light(-1);
     w_draw_tiles();
     w_draw_routes();
+    w_draw_gate_warn();
     w_draw_lamp();
     w_draw_builds();
     w_draw_foes();

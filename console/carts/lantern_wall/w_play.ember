@@ -41,6 +41,8 @@ fn w_enter(arg: i64) {
     g_w_spark_cd = 0;
     g_w_spark_t = 0;
     g_w_dusk_t = 0;
+    g_w_gate_t = -1;
+    g_w_gate_e = -1;
     g_w_brief = (arg & 256) == 0;
     g_w_cx = (g_w_lamp % GW) + 2;
     g_w_cy = g_w_lamp / GW;
