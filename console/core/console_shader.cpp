@@ -463,7 +463,8 @@ const float* vcam_now() {
 int64_t n_vox_get(int64_t x, int64_t y, int64_t z) { return vox::cell_id(x, y, z); }
 // the y of the highest block of column (x, z), -1 for none or outside the world: one read of the map of heights (plan 10.3)
 int64_t n_vox_top(int64_t x, int64_t z) {
-    if (x < 0 || z < 0 || x >= vox::kMapW || z >= vox::kMapW) return -1;
+    const vox::State& S = vox::state();
+    if (!S.cells || x < 0 || z < 0 || x >= S.sx || z >= S.sz) return -1;   // the map's rows past the world are never sent to a chip
     vox::heights_sync();
     const uint8_t* m = vox::heights_data();
     return m ? int64_t(m[(size_t(x) * vox::kMapW + size_t(z)) * 4]) - 1 : -1;
@@ -540,6 +541,7 @@ struct ShadeCall {
 const ShaderSet* g_set = nullptr;
 std::vector<int> g_turn_cost;   // loop id -> steps a turn takes off the budget (the set's table)
 int64_t g_turn_left = 0;        // the steps this pixel's loops with an exit may still take
+bool g_turn_active = false;     // a pixel of a shader is being worked out (the budget counts only then)
 uint8_t* g_globals = nullptr;
 ShaderDriverRunner g_runner = nullptr;
 std::vector<ShadeCall> g_calls;
@@ -652,7 +654,7 @@ void render_call(size_t j, const uint8_t* pic_idx, const uint8_t* pic_lvl) {
             g_px_y = float(y - y % c.ph + c.cam_y);
             int64_t v = 0;
             bool ok = true;
-            if (new_row && new_col) { g_turn_left = kShaderTurnBudget; ok = g_runner && g_runner(se.drv_slot, &v); last_v = v; }
+            if (new_row && new_col) { g_turn_left = kShaderTurnBudget; g_turn_active = true; ok = g_runner && g_runner(se.drv_slot, &v); g_turn_active = false; last_v = v; }
             else if (new_row) v = last_v;
             else v = row_v[size_t(x - c.x0)];
             if (new_row) row_v[size_t(x - c.x0)] = v;
@@ -725,6 +727,7 @@ int64_t n_shade_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
 }
 
 int64_t n_turn(int64_t k) {   // the CPU twin of `e_left -= cost; if (e_left < 0) break;` (plan 10.1)
+    if (!g_turn_active) return 0;   // a function a shader reaches can also run in the game, where nothing counts: the budget is the pixel's
     if (k < 0 || size_t(k) >= g_turn_cost.size()) return 1;
     g_turn_left -= g_turn_cost[size_t(k)];
     return g_turn_left < 0 ? 1 : 0;
@@ -760,8 +763,21 @@ void n_shade(int64_t rect, int64_t idx) {
     c.pw = se.pw; c.ph = se.ph;
     {   // the work of one picture, counted (plan 10.1): all calls together stay under kShaderFrameCostLimit; what goes over is drawn in pixels of 2 x 2, else left out
         auto work = [](const ShaderEntry& e, int w, int h, int pw, int ph) { return int64_t((w + pw - 1) / pw) * ((h + ph - 1) / ph) * std::max<int64_t>(e.g.cost, 1); };
+        // the calls that still show once this one is drawn are the pictures the chip works out (the others are dropped at the end of the tick)
+        std::vector<char> live(g_calls.size() + 1, 0);
+        {
+            std::vector<uint8_t> tmp(d.fb, d.fb + kFbBytes);
+            for (int y = c.y0; y < c.y1; ++y) std::memset(tmp.data() + y * kScreenW + c.x0, uint8_t(kHoleBase + int(g_calls.size())), size_t(c.x1 - c.x0));
+            scan::mark_live(tmp.data(), g_calls.size(), live.data());
+            if (d.away_used) scan::mark_live(d.hu, g_calls.size(), live.data());
+            for (size_t j = g_calls.size(); j-- > 0;)
+                if (live[j] && !g_calls[j].snap_fb.empty()) scan::mark_live(g_calls[j].snap_fb.data(), j, live.data());
+        }
         int64_t sum = 0;
-        for (const ShadeCall& o : g_calls) sum += work(g_set->list[size_t(o.shader)], o.x1 - o.x0, o.y1 - o.y0, o.pw, o.ph);
+        for (size_t j = 0; j < g_calls.size(); ++j) {
+            const ShadeCall& o = g_calls[j];
+            if (live[j]) sum += work(g_set->list[size_t(o.shader)], o.x1 - o.x0, o.y1 - o.y0, o.pw, o.ph);
+        }
         const int w = c.x1 - c.x0, h = c.y1 - c.y0;
         int64_t mine = work(se, w, h, c.pw, c.ph);
         if (sum + mine > kShaderFrameCostLimit && (c.pw < 2 || c.ph < 2)) {

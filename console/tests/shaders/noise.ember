@@ -14,4 +14,14 @@ fn field(x: f32, y: f32) -> i64 {
     return lit(1 + (a * 3.0 + b * 3.0 + c * 3.0 + d * 3.0 + e * 2.0) as i64 % 14 , 30 + (k + m) * 2);
 }
 @on_tick
-fn tick() { t += 0.37; shade(field); }
+fn tick() {
+    t += 0.37;
+    shade(field);
+    // the game asks the same questions with the same numbers (bottom row, outside what the test compares): hash, noise, perlin, layers, hills, hills3
+    pset(0, 143, 1 + hash(3, 5) % 14);
+    pset(1, 143, 1 + (noise(1.5, 2.25) * 14.0) as i64);
+    pset(2, 143, 1 + (perlin(0.3, 1.7, 2.9) * 14.0) as i64);
+    pset(3, 143, 1 + (layers(4, noise(0.7, 1.3, 2.1)) * 14.0) as i64);
+    pset(4, 143, 1 + hills(7, 4, 1234, 5678) / 4682);
+    pset(5, 143, 1 + hills3(3, 3, 100, 20, 300) / 4682);
+}

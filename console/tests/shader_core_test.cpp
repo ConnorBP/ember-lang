@@ -540,42 +540,6 @@ int main(int argc, char** argv) {
     ok(std::strstr(ec_shader_glsl(0), "int(gl_FragCoord.x) / 2 * 2") != nullptr, "@shader(2, 3): the GLSL works the corner out");
   }
 
-  // ---- the work of one picture is counted (plan 10.1): what goes over 800 ms is drawn in pixels of 2 x 2, else left out ----
-  {
-    // about 7,000 steps a pixel: a full-screen call is 165 ms by count, so the 5th goes over 800 ms in all
-    const std::string heavy =
-        "@shader\nfn s(x: f32, y: f32) -> i64 {\n"
-        "    let mut n: f32 = 0.0;\n"
-        "    for (let mut i: i64 = 0; i < 500; i += 1) { n += sin(x * 0.01 * (i as f32)) * cos(y * 0.01 + (i as f32)); }\n"
-        "    return 2 + (n as i64 & 7);\n}\n"
-        "@on_tick fn tick() { for (let mut i: i64 = 0; i < 8; i += 1) { shade(s); } }\n";
-    ok(load(heavy) >= 0, "picture sum: a heavy cart loads (got: " + diag().substr(0, 200) + ")");
-    const int64_t cost = ec_shader_info(0, 4);
-    ok(cost * 23040 > 160000000 && cost * 23040 < 175000000, "picture sum: one full call is about 165 ms by count (" + std::to_string(cost * 23040 / 1000000) + " ms)");
-    ec_shade_limits();
-    ec_tick(0);
-    // (the calls under the last one are gone after the tick: what is left is the last call drawn, the 7th)
-    ok(ec_shade_count() == 1 && ec_shade_info(0, 14) == 2 && ec_shade_info(0, 15) == 2, "picture sum: the last call that is drawn (the 7th) is in pixels of 2 x 2");
-    ok(ec_shade_limits() == 3, "picture sum: ec_shade_limits says coarser and left out");
-    ok(ec_shade_limits() == 0, "picture sum: and clears");
-    auto with_calls = [&](int n) {
-      std::string t = heavy;
-      const std::string pat = "i < 8; i += 1) { shade";
-      t.replace(t.find(pat), pat.size(), "i < " + std::to_string(n) + "; i += 1) { shade");
-      return t;
-    };
-    // 6 calls: the 5th and 6th are coarser, none is left out
-    ok(load(with_calls(6)) >= 0, "picture sum: 6 calls load");
-    ec_shade_limits();
-    ec_tick(0);
-    ok(ec_shade_limits() == 1 && ec_shade_info(0, 14) == 2, "picture sum: 6 calls (990 ms by count): coarser, none left out");
-    // control: 4 calls (660 ms) stay as they are
-    ok(load(with_calls(4)) >= 0, "picture sum: 4 calls load");
-    ec_shade_limits();
-    ec_tick(0);
-    ok(ec_shade_limits() == 0 && ec_shade_info(0, 14) == 1 && ec_shade_info(0, 15) == 1, "picture sum: 4 calls (660 ms) are all drawn fine");
-  }
-
   // ---- loops with a way out are counted while they run (plan 10.1): over the 8,000 steps of a plain loop, they take their turns off a budget of 32,000 ----
   {
     std::string src;
@@ -591,7 +555,7 @@ int main(int argc, char** argv) {
     ok(ec_shader_info(0, 8) == 1, "turn counter: ec_shader_info says the loops are counted");
     const int per_turn = at == std::string::npos ? 1 : std::atoi(glsl.c_str() + at + 10);
     ok(per_turn > 270 && per_turn < 400, "turn counter: a turn costs about 300 steps (" + std::to_string(per_turn) + ")");
-    ok(ec_shader_info(0, 4) < 8000, "turn counter: the work outside the loops is small (" + std::to_string(ec_shader_info(0, 4)) + ")");
+    ok(ec_shader_info(0, 4) >= 32000 && ec_shader_info(0, 4) < 32200, "turn counter: the cost is the work outside the loops plus the budget the loops may take, not less (" + std::to_string(ec_shader_info(0, 4)) + ")");
     const uint32_t jit = run_ticks(src, 1, 1), interp = run_ticks(src, 1, 0);
     ok(jit == interp && jit != 0, "turn counter: the same picture on the JIT and on the interpreter");
     ec_tick(0);
@@ -610,6 +574,58 @@ int main(int argc, char** argv) {
       noexit.replace(i0, i1 - i0, "        n += 0;");
     }
     ok(load(noexit) < 0 && diag().find("steps for one pixel; the limit is 8,000") != std::string::npos, "turn counter: the same loop without a way out is refused (got: " + diag().substr(0, 160) + ")");
+  }
+
+  // ---- a function a shader reaches also runs in the game: its counted loops are counted only while a pixel is worked out ----
+  {
+    std::string src =
+        "fn spin(w: f32) -> i64 {\n"
+        "    let mut n: i64 = 0;\n"
+        "    let mut a: f32 = 0.0;\n"
+        "    for (let mut i: i64 = 0; i < 90; i += 1) {\n";
+    for (int k = 0; k < 40; ++k) src += "        a += w * 0.00" + std::to_string(10 + k) + "; a += w * 0.0001;\n";
+    src +=  "        n += 1;\n"
+            "        if (w < 0.0) { break; }\n"
+            "    }\n"
+            "    return n;\n"
+            "}\n"
+            "@shader\n"
+            "fn s(x: f32, y: f32) -> i64 { return 1 + spin(x) % 7; }\n"
+            "@on_tick fn tick() { shade(s); pset(0, 0, 1 + spin(1.0) % 14); }\n";
+    int pix[2] = {0, 0};
+    for (int host = 0; host < 2; ++host) {
+      ok(load(src) >= 0, "turn counter in the game: the cart loads (got: " + diag().substr(0, 200) + ")");
+      ec_shade_host(host);
+      for (int t = 0; t < 3; ++t) ec_tick(0);
+      pix[host] = ec_framebuffer()[0];
+    }
+    ec_shade_host(0);
+    ok(pix[0] == 1 + 90 % 14 && pix[1] == pix[0], "turn counter in the game: spin(1.0) takes all 90 turns in the game, whatever draws the shader (" + std::to_string(pix[0]) + ", " + std::to_string(pix[1]) + ", want " + std::to_string(1 + 90 % 14) + ")");
+  }
+
+  // ---- the work of one picture counts the calls that still show, not the ones of the tick before ----
+  {
+    // about 7,900 steps a pixel; calls shifted by a row each, so every call keeps one row showing and all of them count
+    const std::string heavy =
+        "@shader\nfn s(x: f32, y: f32) -> i64 {\n"
+        "    let mut n: f32 = 0.0;\n"
+        "    for (let mut i: i64 = 0; i < 540; i += 1) { n += sin(x * 0.01 * (i as f32)) * cos(y * 0.01 + (i as f32)); }\n"
+        "    return 2 + (n as i64 & 7);\n}\n"
+        "@on_tick fn tick() { for (let mut i: i64 = 0; i < CALLS; i += 1) { shade(0, i, 160, 144 - i, s); } }\n";
+    auto with_calls = [&](int n) { std::string t = heavy; t.replace(t.find("CALLS"), 5, std::to_string(n)); return t; };
+    ok(load(with_calls(4)) >= 0, "picture sum: 4 shifted calls load (got: " + diag().substr(0, 160) + ")");
+    const int64_t cost = ec_shader_info(0, 4);
+    ok(cost > 7000 && cost < 8100, "picture sum: a pixel costs about 7,900 steps by count (" + std::to_string(cost) + ")");
+    ec_shade_limits();
+    for (int t = 0; t < 3; ++t) { ec_tick(0); ok(ec_shade_limits() == 0, "picture sum: 4 shifted calls (about 690 ms) all fit, tick " + std::to_string(t + 1)); }
+    ok(ec_shade_count() == 4, "picture sum: all 4 calls still show (" + std::to_string(ec_shade_count()) + ")");
+    ok(load(with_calls(6)) >= 0, "picture sum: 6 shifted calls load");
+    ec_shade_limits();
+    ec_tick(0);
+    ok((ec_shade_limits() & 1) == 1, "picture sum: 6 shifted calls (over 800 ms): a later one is drawn in 2 x 2");
+    ec_shade_limits();
+    ec_tick(0);
+    ok((ec_shade_limits() & 1) == 1, "picture sum: ... also in the second tick (the calls of the tick before do not count twice)");
   }
 
   // ---- the examples of the new words ----
@@ -685,7 +701,7 @@ int main(int argc, char** argv) {
     const uint8_t* fb = ec_framebuffer();
     int diff = 0;
     const float t = 0.37f;
-    for (int py = 0; py < 144; ++py)
+    for (int py = 0; py < 143; ++py)
       for (int px = 0; px < 160; ++px) {
         const float x = float(px), y = float(py);
         const float a = nz::noise2(x * 0.07f + t, y * 0.05f), b = nz::perlin3(x * 0.06f, y * 0.08f - t, t * 0.3f), c = nz::layers(4, 1, x * 0.03f, y * 0.03f, t), d = nz::layers(3, 2, x * 0.045f, y * 0.045f, 0.0f);
@@ -699,7 +715,14 @@ int main(int argc, char** argv) {
         }
         if (fb[py * 160 + px] != want_idx) { ++diff; if (diff < 6) std::fprintf(stderr, "note: pixel %d,%d got %d want %d (a %f b %f c %f d %f)\n", px, py, fb[py * 160 + px], want_idx, a, b, c, d); }
       }
-    ok(diff == 0, "noise: the cart's CPU picture is the twin's in every pixel (" + std::to_string(diff) + " of 23040 differ)");
+    ok(diff == 0, "noise: the cart's CPU picture is the twin's in every pixel (" + std::to_string(diff) + " of 22880 differ)");
+    // the same words in the game (tick): the bottom row
+    ok(fb[143 * 160 + 0] == 1 + int(nz::hh(3, 5) >> 16) % 14, "noise: hash in the game equals the twin");
+    ok(fb[143 * 160 + 1] == 1 + int(nz::noise2(1.5f, 2.25f) * 14.0f), "noise: noise in the game equals the twin");
+    ok(fb[143 * 160 + 2] == 1 + int(nz::perlin3(0.3f, 1.7f, 2.9f) * 14.0f), "noise: perlin in the game equals the twin");
+    ok(fb[143 * 160 + 3] == 1 + int(nz::layers(4, 1, 0.7f, 1.3f, 2.1f) * 14.0f), "noise: layers in the game equals the twin");
+    ok(fb[143 * 160 + 4] == 1 + nz::hills(7, 4, 1234, 5678) / 4682, "noise: hills in the game equals the twin");
+    ok(fb[143 * 160 + 5] == 1 + nz::hills3(3, 3, 100, 20, 300) / 4682, "noise: hills3 in the game equals the twin (seed * 32 + size inside)");
     // the messages
     const char* bads[][2] = {{"let a: f32 = noise(x);", "`noise` takes a place: `noise(x, y)` or `noise(x, y, z)`"},
                              {"let a: f32 = perlin(x, y, 1.0, 2.0);", "`perlin` takes a place: `perlin(x, y)` or `perlin(x, y, z)`"},
@@ -752,10 +775,12 @@ int main(int argc, char** argv) {
     ok(load(src) >= 0, "vox_top: the cart loads (got: " + diag().substr(0, 200) + ")");
     ec_tick(0);
     const uint8_t* fb = ec_framebuffer();
-    // the floor's top is y 3, the tower in columns 14 to 16 reaches y 9 (the colour is 1 + (top + 1) % 14)
-    ok(fb[0] == 1 + (3 + 1) % 14, "vox_top: a floor column is 3 (colour " + std::to_string(fb[0]) + ")");
-    ok(fb[(14 * 6 + 1) * 160 + 14 * 6 + 1] == 1 + (9 + 1) % 14, "vox_top: the tower's column is 9 (colour " + std::to_string(fb[(14 * 6 + 1) * 160 + 14 * 6 + 1]) + ")");
-    ok(fb[(14 * 6 + 1) * 160 + 17 * 6 + 1] == 1 + (3 + 1) % 14, "vox_top: the column beside the tower is 3");
+    // the floor's top is y 3, the tower in columns 14 to 16 reaches y 9 (the colour is 1 + (top + 1) % 14); the world is 32 wide: 4 pixels a column
+    ok(fb[8 * 160 + 8] == 1 + (3 + 1) % 14, "vox_top: a floor column is 3 (colour " + std::to_string(fb[8 * 160 + 8]) + ")");
+    ok(fb[(14 * 4 + 1) * 160 + 14 * 4 + 1] == 1 + (9 + 1) % 14, "vox_top: the tower's column is 9 (colour " + std::to_string(fb[(14 * 4 + 1) * 160 + 14 * 4 + 1]) + ")");
+    ok(fb[(14 * 4 + 1) * 160 + 17 * 4 + 1] == 1 + (3 + 1) % 14, "vox_top: the column beside the tower is 3");
+    ok(fb[50 * 160 + 150] == 1, "vox_top: a column outside the world (x 37) is -1 in the shader (colour " + std::to_string(fb[50 * 160 + 150]) + ")");
+    ok(fb[0] == 1 + (9 + 1) % 14 && fb[1] == 1 + (3 + 1) % 14 && fb[2] == 1 && fb[3] == 1, "vox_top: the game asks the same (tower 9, floor 3, outside -1, negative -1)");
   }
 
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);

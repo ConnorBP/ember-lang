@@ -64,7 +64,7 @@ std::string noise_layers3_glsl() {
 
 // vox_top (plan 10.3): the map of heights, texel (z, x), r = 1 + the y of the highest block. Only in a shader that asks (the text of the others is pinned).
 const char kVoxTopGlsl[] =
-    "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= 256 || z >= 256) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
+    "int e_vtop(int x, int z) { if (x < 0 || z < 0 || x >= u_vdx || z >= u_vdz) return -1; return int(texelFetch(u_vh, ivec2(z, x), 0).r) - 1; }\n";
 
 // Counting bits (plan 10.6): GLSL ES 3.00 has no bit count, so it is written out. The C++ twin is n_bits / n_low_bit in console_shader.cpp.
 const char kBitsGlsl[] =
@@ -474,6 +474,7 @@ struct FnState {
     std::string glsl;      // the function's own text
     int64_t cost = 0;
     int64_t size = 0;                       // tenths of a step: the text written out in full (plan 10.1)
+    int64_t counted = 0;                    // steps the counted loops of this function may take (turns times the cost of a turn), the helpers' included
     std::map<int, int64_t> uses;            // every helper this one reaches, how many places it is written in
     bool done = false;
 };
@@ -493,7 +494,7 @@ public:
         if (!out_.errs.empty()) return false;
         // work limit (plan 6.2): the worst case of one pixel
         const int64_t ns = fns_[root.slot].cost / 10;
-        out_.cost = ns;
+        out_.cost = sat_add(ns, std::min<int64_t>(kShaderTurnBudget, fns_[root.slot].counted));   // the counted loops are bounded by the budget, not free
         out_.size = fns_[root.slot].size / 10;
         if (ns > kShaderPixelCostLimit) {
             too_much(ns);
@@ -569,6 +570,7 @@ private:
     const FuncDecl* cur_ = nullptr;
     int64_t cost_ = 0;                            // tenths of ns of the function being written
     int64_t size_ = 0;                            // the same function written out in full: both sides of every branch, every helper at each call (tenths of a step)
+    int64_t counted_ = 0;                         // steps of the counted loops of the function being written (plan 10.1)
     std::map<int, int64_t> uses_;                 // helpers this function reaches and in how many places
     bool uses_vox_top_ = false;                   // vox_top
     bool uses_bits_ = false;                      // bits or low_bit
@@ -779,7 +781,8 @@ private:
         if (fn.is_lambda || fn.is_coroutine) fail(fn.loc, "lambdas and coroutines are not available in a shader");
         stack_.push_back(fn.slot);
         const FuncDecl* saved_cur = cur_;
-        const int64_t saved_cost = cost_, saved_size = size_;
+        const int64_t saved_cost = cost_, saved_size = size_, saved_counted = counted_;
+        counted_ = 0;
         auto saved_uses = std::move(uses_);
         uses_.clear();
         auto saved_scopes = std::move(scopes_);
@@ -810,6 +813,7 @@ private:
             st.glsl = std::move(s);
             st.cost = cost_;
             st.size = size_;
+            st.counted = counted_;
             st.done = true;
             fns_[fn.slot] = std::move(st);
             order_.push_back(fn.slot);
@@ -817,6 +821,7 @@ private:
             cur_ = saved_cur;
             cost_ = saved_cost;
             size_ = saved_size;
+            counted_ = saved_counted;
             uses_ = std::move(saved_uses);
             scopes_ = std::move(saved_scopes);
             return nm;
@@ -838,6 +843,7 @@ private:
         st.glsl = std::move(s);
         st.cost = cost_;
         st.size = size_;
+        st.counted = counted_;
         st.uses = uses_;
         st.done = true;
         fns_[fn.slot] = std::move(st);
@@ -846,6 +852,7 @@ private:
         cur_ = saved_cur;
         cost_ = saved_cost;
         size_ = saved_size;
+        counted_ = saved_counted;
         uses_ = std::move(saved_uses);
         scopes_ = std::move(saved_scopes);
         return nm;
@@ -1027,6 +1034,7 @@ private:
             const int64_t worst = sat_mul(per_turn, trips);
             if (worst > kShaderTurnBudget)
                 out_.warns.push_back({l.line, l.col, "the loop in line " + std::to_string(l.line) + " may need " + commas(worst) + " steps; it ends after " + commas(kShaderTurnBudget)});
+            counted_ = sat_add(counted_, worst);
             cost_ = c0;   // the loop pays out of the budget, not out of the pixel's own steps
         } else {
             cost_ = sat_add(c0, sat_mul(body, trips));
@@ -1425,6 +1433,7 @@ private:
                 auto bump = [&](int slot, int64_t n) { int64_t& u = uses_[slot]; u = std::min<int64_t>(u + n, int64_t(1) << 40); };
                 bump(f->slot, 1);
                 for (const auto& u : hs.uses) bump(u.first, u.second);
+                counted_ = sat_add(counted_, hs.counted);
                 add_cost(hs.cost + kCostStep + args_cost, sat_add(hs.size, kCostStep));
             }
             return s;

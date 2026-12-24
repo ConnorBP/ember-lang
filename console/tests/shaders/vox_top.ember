@@ -1,9 +1,7 @@
 // vox_top(x, z): the y of the highest block of a column, -1 for none (plan_GPU_SHADERS 10.3). The same number in the shader and in the game.
-global want: i64 = 0;
-
 @shader
 fn tops(x: f32, y: f32) -> i64 {
-    let t: i64 = vox_top(x as i64 / 6, y as i64 / 6);          // each screen pixel looks at the column below it, 6 pixels to a block
+    let t: i64 = vox_top(x as i64 / 4, y as i64 / 4);          // each screen pixel looks at the column below it, 4 pixels to a block: the world is 32 wide, so the right quarter is outside it
     return lit(1 + (t + 1) % 14, 40 + t * 5);
 }
 
@@ -41,6 +39,9 @@ fn boot() -> i64 {
 fn tick() {
     vox_cam(16 * 256, 6 * 256, 4 * 256);
     vox_look(0, 0 - 200, 24, 0);
-    want = vox_top(14, 14) * 100 + vox_top(0, 0) * 10 + vox_top(40, 3);   // 9, 3 and outside the world (-1)
     shade(tops);
+    pset(0, 0, 1 + (vox_top(14, 14) + 1) % 14);   // the game asks the same: 9 in the tower, 3 on the floor, -1 outside the world
+    pset(1, 0, 1 + (vox_top(0, 0) + 1) % 14);
+    pset(2, 0, 1 + (vox_top(40, 3) + 1) % 14);
+    pset(3, 0, 1 + (vox_top(0 - 1, 3) + 1) % 14);
 }
