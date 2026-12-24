@@ -67,6 +67,7 @@ class ShaderGl {
   long long see_skips() const { return see_skips_; }
   long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
   void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
+  void set_see_clear(bool on) { see_clear_ = on; }   // measuring: the walk pass clears its target before the draw (default on)
   long long vox_calls() const { return vox_calls_; }    // TexSubImage2D calls made for the world so far (the ops of the plans)
   long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
   // The bytes of a world copy as the GPU holds them (a synchronous read, for tests): rows x 2048, empty when there is no such copy.
@@ -180,7 +181,7 @@ class ShaderGl {
   struct SeeKey { int cam_x = 0, cam_y = 0, display = -1, prog = -1, dims[4] = {0, 0, 0, 0}; float reach = 0, vcam[24] = {}, aim[360] = {}; unsigned long long gen = 0;
     bool same(const SeeKey& o) const { return cam_x == o.cam_x && cam_y == o.cam_y && display == o.display && prog == o.prog && gen == o.gen && reach == o.reach && !std::memcmp(dims, o.dims, sizeof dims) && !std::memcmp(vcam, o.vcam, sizeof vcam) && !std::memcmp(aim, o.aim, sizeof aim); } };
   SeeKey see_key_;
-  bool see_key_valid_ = false, see_skip_on_ = true;
+  bool see_key_valid_ = false, see_skip_on_ = true, see_clear_ = true;
   unsigned long long see_gen_ = 1;
   long long see_draws_ = 0, see_skips_ = 0;
   bool see_pass(const CallDesc& c, std::string& err);

@@ -704,7 +704,7 @@ bool ShaderGl::see_pass(const CallDesc& c, std::string& err) {
   if (pr.u_reach >= 0) g_.Uniform1f(pr.u_reach, c.see_reach);
   g_.BindFramebuffer(FRAMEBUFFER, h.fbo); g_.Viewport(0, 0, kW, kH);
   const unsigned none[4] = {0xffffffffu, 0, 0, 0};
-  if (g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff)
+  if (see_clear_ && g_.can_clear_uint()) g_.ClearBufferuiv(kColorBuf, 0, none);   // (a ray that finds nothing writes 0xffffffff; the pass writes every pixel itself, so the clear is for measuring only)
   g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
   g_.BindFramebuffer(FRAMEBUFFER, 0);
   return true;
