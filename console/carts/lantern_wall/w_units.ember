@@ -357,9 +357,14 @@ fn w_fire_chime(e: i64[], c: i64) {
     sfx_chime();
 }
 
-// the beam: cells 1..len from the lantern along its aim (0 N, 1 E, 2 S, 3 W); every ground enemy in one takes a point
+// the beam: cells 1..len from the lantern along its aim (0 N, 1 E, 2 S, 3 W); a pulse burns up to w_beam_cap foes in them, a point each
 fn w_beam_len(c: i64) -> i64 {
     return (g_w_lvl[c] >= 2) ? 5 : 4;
+}
+
+fn w_beam_cap(c: i64) -> i64 {
+    let lv: i64 = g_w_lvl[c];
+    return (lv >= 3) ? 8 : ((lv == 2) ? 6 : 4);
 }
 
 fn w_fire_glow(e: i64[], c: i64) {
@@ -371,7 +376,9 @@ fn w_fire_glow(e: i64[], c: i64) {
     let len: i64 = w_beam_len(c);
     let bx: i64 = w_x(c);
     let by: i64 = w_y(c);
-    for (let mut i: i64 = 0; i < NEN; i += 1) {
+    let cap: i64 = w_beam_cap(c);
+    let mut hits: i64 = 0;
+    for (let mut i: i64 = 0; i < NEN && hits < cap; i += 1) {
         let b: i64 = i * ES;
         let k: i64 = e[b + EF_K];
         if (k == 0 || k == E_KITE) { continue; }
@@ -381,6 +388,7 @@ fn w_fire_glow(e: i64[], c: i64) {
         if (steps < 1 || steps > len) { continue; }
         if (dxs != 0 && ey != by) { continue; }
         if (dys != 0 && ex != bx) { continue; }
+        hits += 1;
         w_hurt(e, i, 1, true);
     }
 }
