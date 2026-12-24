@@ -96,7 +96,7 @@ fn toggle_gate_group(mat: i64) {
         }
     }
     sfx_valve(opened);
-    g_toast_kind = 1;
+    g_toast_kind = opened ? 1 : 8;   // open or shut, in words
     g_toast_t = 45;
 }
 
