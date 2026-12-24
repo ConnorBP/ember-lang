@@ -1895,6 +1895,8 @@ struct P {
                     parse_namespace();
                 } else if (at(Tk::Semicolon)) {
                     adv(); // empty top-level stmt
+                } else if (!errs.empty()) {
+                    adv();   // after a first error the rest of a broken body lands here: no message per leftover token
                 } else {
                     throw ParseError("expected fn/struct/global/static_assert at top level", peek().line, peek().col);
                 }
