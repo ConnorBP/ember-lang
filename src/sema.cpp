@@ -1208,9 +1208,8 @@ struct Checker {
         auto one = [&](ExprPtr& lo, ExprPtr& hi) {
             int64_t a = 0, b = 0;
             if (!lit_of(*lo, a)) {
-                sema_err(is_match ? std::string(what) + " must be a literal constant"
-                                  : std::string("case value must be a literal constant (a number, `-number`, true or false); "
-                                    "a named const or an expression is not allowed here: write its value"),
+                sema_err(std::string(what) + " must be a literal constant (a number, `-number`, true or false" +
+                         (is_match ? ", an enum variant" : "") + "); a named const or an expression is not allowed here: write its value",
                          lo->loc.line, lo->loc.col);
                 return;
             }
@@ -1218,12 +1217,12 @@ struct Checker {
             // GA-DIAG-05: a value outside the switch type's range can never match
             auto out_of_range = [&](Expr& ex) {
                 auto* il = dynamic_cast<IntLit*>(&ex);
-                if (is_match || !il || il->wide || !is_num_int(subj_ty) || !subj_ty->enum_name.empty() ||
+                if (!il || il->wide || !is_num_int(subj_ty) || !subj_ty->enum_name.empty() ||
                     !subj_ty->struct_name.empty() || int_value_fits(il->v, subj_ty->prim)) return false;
                 std::string rlo, rhi; int_range(subj_ty, rlo, rhi);
-                sema_err("case " + std::to_string(il->v) + " can never match: the switch value is " +
-                    subj_ty->to_string() + " (it holds " + rlo + " to " + rhi + "); remove this case "
-                    "or switch on a wider type", ex.loc.line, ex.loc.col);
+                sema_err(std::string(is_match ? "pattern " : "case ") + std::to_string(il->v) + " can never match: the " +
+                    (is_match ? "match" : "switch") + " value is " + subj_ty->to_string() + " (it holds " + rlo + " to " + rhi +
+                    "); remove this " + (is_match ? "pattern or match" : "case or switch") + " on a wider type", ex.loc.line, ex.loc.col);
                 return true;
             };
             if (out_of_range(*lo)) return;
