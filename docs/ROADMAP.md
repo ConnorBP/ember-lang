@@ -3466,3 +3466,23 @@ What the engine has today: four lanes (lead, bass, arp, drums) over eight mono v
 **Rules:** a tune without the new words sounds exactly as before; the page and the native build agree within the limits of the present tests; the whole of the music stays under half a core on the RK3326; sound effects always come first.
 
 **Done when** the basslines are louder and the user likes them, every game's tunes pass the balance check, at least five tunes use a pad and three a reverb, and all of it plays on the page and on the handhelds without a dropout.
+
+## GLASSKEY HALL: the polish pass of a played review (2026-12-23, branch `feat/polish-glasskey`)
+
+A reviewer played the game: the base was sound (clear in a minute, fair timing, no lazy plan wins) but feedback misled and the songs felt alike. Seven fixes, each with a check in `console/tests/glasskey_hall_test.cjs` (section G reads the framebuffer, so what the player is shown is proven, not only the state). Charts, tunes and filters are untouched.
+
+- [x] **A song failed at its end with no warning.** The meter has a second GLOW notch at the clear line (`g_k_R * 12 / 1000` pips), pips under it are AMBER and under the fall line FLAME; the HUD shows a live `hits/need` (FLAME once the keys left cannot reach it); the fail cards say why (TOO MANY MISSES IN A ROW, THREE PANES CRACKED, TOO FEW KEYS HIT) and WRONG PRESSES n (EACH COSTS 2).
+- [x] **A late press said EARLY.** `kp_press` keeps the sign of the near key's offset: a press after the key pops LATE, before it EARLY. Three of one kind in a row show TRY OPTIONS: OFFSET once a song.
+- [x] **Long keys did not have to be held.** A drop now pushes a 0 into the meter, three stars need no drop, and the result card has HELD n/m.
+- [x] **Song 1 opened on 8 s of empty board.** A hint with the four lane glyphs shows from the first tick; bar lines (and beat dashes) scroll like keys, so speed and beat show in every gap; songs 2 to 4 say LISTEN... until the first key is on screen; the intro names the lane button ("PRESS ITS BUTTON WHEN AN INK KEY MEETS THE LINE").
+- [x] **Hit labels covered the keys to come.** Labels sit on the lane's socket under the line, no box, 12 ticks.
+- [x] **Text on lit pipes.** The ending, the title star count and the story cards' START: SKIP and PRESS A stand on dark panels; the ending lists the four songs with their stars.
+- [x] **Every song looked and opened alike.** The ready card names what is new with a drawn sample (FIRST SONG, NEW: LONG KEYS, NEW: TWO KEYS AT ONCE, LAST SONG: FAST, FULL OF GLASS) and says START PAUSES; the hall has a window sky, wall and floor per song (moonlit night, dusk, storm with lightning, pale dawn).
+- [ ] Song 4 needs one rule of its own (it is song 3 faster with more glass): a chart pass with `tools/romi_chart_draft.cjs`, more than an hour; R1 and R10 bind it and the test proves the charts stay on the music.
+- [ ] Double keys are rare in song 3 (12 of 194) and lane A carries 27 keys there against 70 on B: even it out in the draft tool.
+- [ ] Glass asks nothing of a player who reads the keys; a glass key right after an ink key in the same lane is the only real trap: more of those on the music.
+- [ ] GOOD hits do not say early or late (a small arrow would let players correct themselves).
+- [ ] The finale has no build-up: a short picture of the organ lighting pipe by pipe and Romi's bow as a drawn pose.
+- [ ] Nothing says what the stars are for; after the ending there is no reason to replay beyond the count.
+- [ ] The intro types about 12 s before PRESS A shows (a second A skips it); say "A: FASTER" on the label.
+- **For the user to judge:** how the three new halls feel in play (dusk and storm are darker, the dawn is bright: do the ink keys stay easy to read), whether the live `hits/need` in the HUD is clear, and the LATE/EARLY and OFFSET line on a real handheld. Not judged here: how it sounds.
