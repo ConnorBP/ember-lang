@@ -737,6 +737,33 @@ jobs:
       - name: Build with branch protection and run under -cpu max
         run: bash console/linux/test_bti_aarch64.sh --build-dir build_bti_aarch64
 
+  # ---- The released Linux x86-64 compiler: the default build (every target, the VST3 plug-ins included) and its whole ctest set ----
+  # Every other job builds a subset (-DEMBER_BUILD_VST3=OFF, or a hand-written ctest -R list), so the x64 JIT and the plug-in
+  # sources that only compile with the default options were not guarded on Linux. The wasm conformance suite (label
+  # backend_conf) has its own job; the long soaks, the timing benchmarks, the display-shader tests (linux-console) and the
+  # live Market run (release) are left out here.
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build deps
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ libsdl2-dev zip unzip
+      - name: Configure (default options plus the console) and build everything
+        run: |
+          cmake -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_LINUX_CONSOLE=ON -B build_linux_x64
+          cmake --build build_linux_x64 -j "$(nproc)"
+      - name: ctest (all but the soak and backend_conf labels)
+        run: |
+          cd build_linux_x64
+          ctest -j "$(nproc)" -LE 'soak|backend_conf' --timeout 300 --output-on-failure \
+            -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads|linux_market_live|filter_lab_(howl|cascade|prism|squelch)|pocket_display_gl|pocket_display_gl_cpu|shader_gl|pocket_display_e2e|pocket_shader_e2e)$'
+
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
