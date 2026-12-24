@@ -1,0 +1,250 @@
+//@@ trap_terminator_message
+// src/thin_emit.cpp:2942 (emit_trap(..., "trap")).
+enum Dir : i32 { North = 0, East = 1 }
+global H0: i64 = 0;
+fn a(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 1; },
+        Dir::East => { return 2; }
+    }
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    let mut d: Dir = Dir::East;
+    d = ~d;
+    H0 = a(d);
+}
+
+//@@ chain6_depth1
+//@depth 1
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth2
+//@depth 2
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth3
+//@depth 3
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth5
+//@depth 5
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth7
+//@depth 7
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth8
+//@depth 8
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth9
+//@depth 9
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth10
+//@depth 10
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain6_depth512
+//@depth 512
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn f2(x: i64) -> i64 { return f1(x) + 1; }
+fn f3(x: i64) -> i64 { return f2(x) + 1; }
+fn f4(x: i64) -> i64 { return f3(x) + 1; }
+fn f5(x: i64) -> i64 { return f4(x) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f5(H0 + 1);
+}
+
+//@@ chain2_rec100_depth1
+//@depth 1
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth2
+//@depth 2
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth10
+//@depth 10
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth33
+//@depth 33
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth100
+//@depth 100
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth101
+//@depth 101
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth102
+//@depth 102
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth103
+//@depth 103
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}
+
+//@@ chain2_rec100_depth512
+//@depth 512
+global H0: i64 = 0;
+fn f0(x: i64) -> i64 { return x + 1; }
+fn f1(x: i64) -> i64 { return f0(x) + 1; }
+fn r(x: i64) -> i64 { if (x <= 0) { return 0; } return r(x - 1) + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    H0 = f1(H0 + 1);
+    H0 = H0 + r(100);
+}

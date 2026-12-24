@@ -9,6 +9,7 @@
 #include "audio_abi.hpp"
 #include "globals.hpp"
 #include "thin_effects.hpp"
+#include "thin_lower.hpp"
 #include "wasm_writer.hpp"
 
 #include <algorithm>
@@ -1917,39 +1918,7 @@ void FnEmit::emit_instr(const ThinInstr& in) {
     }
 }
 
-// call-graph analysis: the longest call chain, or -1 when the graph is cyclic or has a call the module cannot see
-int32_t call_graph_depth(const Module& M) {
-    const size_t n = M.fns.size();
-    std::vector<std::vector<uint32_t>> edges(n);
-    std::vector<uint8_t> has_native(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        for (const auto& b : M.fns[i]->blocks) for (const auto& in : b.instrs) {
-            if (in.op == ThinOp::CallScript) {
-                auto it = M.slot_to_fn.find(in.meta.slot);
-                if (it == M.slot_to_fn.end()) return -1;
-                edges[i].push_back(it->second);
-            } else if (in.op == ThinOp::CallNative) has_native[i] = 1;
-            else if (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule) return -1;
-        }
-    }
-    // longest chain by DFS with colours; any back edge means recursion
-    std::vector<int32_t> depth(n, -1);
-    std::vector<uint8_t> col(n, 0);
-    std::function<bool(uint32_t)> go = [&](uint32_t u) -> bool {
-        col[u] = 1;
-        int32_t d = has_native[u] ? 1 : 0;
-        for (uint32_t v : edges[u]) {
-            if (col[v] == 1) return false;
-            if (col[v] == 0 && !go(v)) return false;
-            d = std::max(d, depth[v] + 1);
-        }
-        col[u] = 2; depth[u] = d;
-        return true;
-    };
-    int32_t worst = 0;
-    for (uint32_t i = 0; i < n; ++i) { if (col[i] == 0 && !go(i)) return -1; worst = std::max(worst, depth[i]); }
-    return worst;
-}
+int32_t call_graph_depth(const Module& M) { return thin_call_graph_depth(M.fns); }
 // acyclic and shallow enough that no depth check can fire
 bool depth_checks_unneeded(const Module& M) {
     const int32_t worst = call_graph_depth(M);

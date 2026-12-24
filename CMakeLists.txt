@@ -3376,6 +3376,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             endif()
             add_test(NAME hostile_programs COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_fixed.txt)
             set_tests_properties(hostile_programs PROPERTIES FIXTURES_REQUIRED hostile_fixed TIMEOUT 600)
+            # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
+            add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
         endif()
         find_program(EMBER_BASH bash)
         if(EMBER_BASH)

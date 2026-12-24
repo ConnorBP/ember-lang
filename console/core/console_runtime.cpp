@@ -83,6 +83,7 @@ struct Module {
 #if defined(EMBER_CONSOLE_HAS_JIT)
     std::unique_ptr<JitModule> jit;       // the executable pages live and die with the Module
     int jit_level = 0;                    // the code generation level it was emitted at (ec_stat(19))
+    int jit_min_depth = 0;                // 0: the JIT code counts call depth. N > 0: level 2 left the count out (nothing calls itself, no indirect call): the code is right at depth limits >= N, below that a call runs on the interpreter
     bool stack_event_logged = false;
 #endif
 #if defined(EMBER_CONSOLE_HAS_WASM)
@@ -201,6 +202,19 @@ bool g_codegen_spec_set = false;
 }
 [[maybe_unused]] int current_depth_limit();   // g_rt.depth (the runtime state is defined below)
 
+// Level 2 (word nodepth): where nothing in the module calls itself and no call is indirect, the call depth count cannot fire at the limits
+// from the returned one up, so the code leaves it out (about 9 instructions a call). 0: the code keeps the count. A host that sets a lower
+// limit gets the interpreter for that call (run_slot).
+[[maybe_unused]] int apply_nodepth(const Module& m, CodeGenCtx& cg) {
+    if (!cg.audio.nodepth || !cg.emit_depth_checks) return 0;
+    std::vector<const ThinFunction*> fns;
+    for (const ThinFunction& f : m.thfs) fns.push_back(&f);
+    const int worst = thin_call_graph_depth(fns);
+    if (worst < 0 || worst + 3 > 1024) return 0;   // the console never sets a limit above 1024
+    cg.emit_depth_checks = false;
+    return worst + 3;
+}
+
 // Emits the module's already-lowered functions with the JIT, or records why it stays on the interpreter.
 // Never throws and never leaves a half-emitted module: any refusal frees what was emitted.
 void select_jit_backend(Module& m) {
@@ -210,10 +224,12 @@ void select_jit_backend(Module& m) {
     CodeGenCtx cg = m.ctx;   // the level's switches go on a copy: the interpreter and the other emitters read m.ctx
     int level = 0;
     apply_codegen_spec(cg, codegen_spec(), &level, nullptr);   // checked when it was set
+    const int min_depth = apply_nodepth(m, cg);
     std::unique_ptr<JitModule> jm = jit_build(m.dispatch, cg, why);
     if (jm && !jit_stack_fits(jm->max_stack_bytes, current_depth_limit(), &why, kJitLoadStackSlackBytes)) jm.reset();
     if (jm) {
         m.jit_level = level;
+        m.jit_min_depth = min_depth;
         m.jit = std::move(jm);
         m.backend_reason.clear();
         return;
@@ -742,7 +758,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     }
 #endif
 #if defined(EMBER_CONSOLE_HAS_JIT)
-    if (m.jit && m.jit->table[slot]) {
+    if (m.jit && m.jit->table[slot] && g_rt.depth >= m.jit_min_depth) {
         std::string why;
         if (jit_stack_fits(m.jit->max_stack_bytes, g_rt.depth, &why)) {
             ActiveCtxScope scope(&ectx);
@@ -1186,6 +1202,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
     c.debug_trap_locs = true;
     c.target_arch = TargetArch::X64_SysV;
     c.stable_host_addresses = true;
+    (void)apply_nodepth(m, c);
     uint64_t total = 14695981039346656037ULL;
     size_t bytes = 0, fns = 0;
     std::string lines;

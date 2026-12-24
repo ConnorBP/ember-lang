@@ -1,9 +1,5 @@
-// KNOWN-1: the trap raised by a match that runs off its end (the "trap terminator") has the detail "trap terminator" on the
-// interpreter and "trap" on the x64 and arm64 JIT (every level). Same trap reason, line and column; only the message differs.
-//   interpreter:  trap  9  21  @on_tick: none: trap terminator
-//   JIT:          trap  9  21  @on_tick: none: trap
-// Places: src/thin_interp.cpp:2202 and :2206 ("trap terminator", as src/thin_emit_wasm.cpp:979 has it), src/thin_emit_arm64.cpp:3090 and
-// src/thin_emit.cpp:2942 (emit_trap(..., "trap")).
+// KNOWN-1 (repaired): the trap raised by a match that runs off its end (the "trap terminator") said "trap terminator" on the interpreter
+// and "trap" on the x64 and arm64 JIT. All now say "trap terminator". Same program as in ../fixed.txt.
 enum Dir : i32 { North = 0, East = 1 }
 global H0: i64 = 0;
 fn a(d: Dir) -> i64 {

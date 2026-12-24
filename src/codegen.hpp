@@ -336,6 +336,9 @@ struct CodeGenCtx {
                                       // instruction that uses it reads the slot), and a call argument is loaded into its register (ARM64)
         bool cold = false;            // trap paths (budget, depth, bounds, divide, after a native) are written after the last block (ARM64); the
                                       // budget and depth checks are shorter. Same traps, same messages, same lines and columns
+        bool nodepth = false;         // a host that has checked the module's call graph (thin_call_graph_depth: no cycle, no indirect call, chain far below the depth
+                                      // limit) may clear emit_depth_checks: the count (about 9 instructions a call) can never fire. The emitters ignore this word; the
+                                      // console (select_jit_backend, level 2) and ember_aot act on it
     } audio;
 
     // --- Stage A: thin three-address IR backend (docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.3 Stage 2) ---
