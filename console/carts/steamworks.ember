@@ -4803,7 +4803,7 @@ fn lab_text(k: i64) {
     else if (k == 5) { text("O: OIL TO COLLECT"); }
     else if (k == 6) { text("G: PRESSURE TO HOLD"); }
     else if (k == 7) { text("L: LAVA TO LIFT"); }
-    else if (k == 8) { text("THE LETTER NAMES THE VALVE"); }
+    else if (k == 8) { text("A LETTER NAMES ITS VALVE"); }
     else { text("LINE: HOW HIGH IT LIFTS"); }
 }
 
@@ -4851,7 +4851,7 @@ fn lab_scan() {
 fn draw_label() {
     if (g_lab_t <= 0 || g_mode != MODE_PLAY || g_paused || g_pz_end > 0) { return; }
     light(-1);
-    let len: i64 = g_lab_k == 0 ? 25 : (g_lab_k == 1 ? 23 : (g_lab_k == 2 ? 24 : (g_lab_k == 3 ? 22 : (g_lab_k == 4 ? 25 : (g_lab_k == 5 ? 17 : (g_lab_k == 6 ? 19 : (g_lab_k == 7 ? 15 : (g_lab_k == 8 ? 26 : 23))))))));
+    let len: i64 = g_lab_k == 0 ? 25 : (g_lab_k == 1 ? 23 : (g_lab_k == 2 ? 24 : (g_lab_k == 3 ? 22 : (g_lab_k == 4 ? 25 : (g_lab_k == 5 ? 17 : (g_lab_k == 6 ? 19 : (g_lab_k == 7 ? 15 : (g_lab_k == 8 ? 24 : 23))))))));
     let w: i64 = len * 6 + 6;
     let h: i64 = 11;
     let mut bx: i64 = g_lab_x - w / 2;

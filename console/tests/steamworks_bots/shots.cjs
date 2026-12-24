@@ -38,7 +38,7 @@ if (require.main === module) (async () => {
   for (let k = 0; k < pieces.length; k++) {
     const P = pieces[k]; s.clearSaves(); s.setSlot(47, 1073741824); s.boot(src); s.ticks(3, 0); s.press(BTN.D); s.press(BTN.D); s.press(BTN.A); for (let i = 0; i < k; i++) s.press(BTN.D); s.press(BTN.A); s.ticks(40, 0);
     const id = String(k + 1).padStart(2, '0') + '_' + P.id.replace('pz_', ''); save(id + '_start'); names.push(id);
-    let mid = 0; PB.play(s, P, { onTick: (n) => { if (s.s.moves >= 1 && !mid && n % 4 === 0) { mid = 1; save(id + '_mid'); } } });
+    let mid = 0; PB.play(s, P, { onTick: (n) => { if (s.s.moves >= 1 && !mid) { mid = 1; save(id + '_mid'); } } });
     for (let i = 0; i < 400 && s.s.pzEnd < 110 && s.s.pz === k; i++) s.tick(0);                // the quiet second, then the rule box
     save(id + '_end');
   }
