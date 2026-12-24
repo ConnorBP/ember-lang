@@ -1468,6 +1468,7 @@ private:
             add_cost(kCostRead);
             return "e_pget(" + expr(*c.args[0]) + ", " + expr(*c.args[1]) + ")";
         }
+        if (bn == "__sat" && c.args.size() == 1) return expr(*c.args[0]);   // the processor's clamp before a cast: the chip's cast has its own (e_f2i)
         if (bn == "__frame") { out_.uses_frame = true; return "int(u_view.z)"; }
         if (bn == "__lit") out_.uses_lit = true;
         if (bn.rfind("__vox_", 0) == 0) out_.uses_vox = true;

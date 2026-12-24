@@ -209,6 +209,11 @@ struct Prep {
 
     std::map<std::string, std::string> locals;   // the function being rewritten
 
+    // `wide`: also the types of the console's own words (`sin`, `floor`, `hash`, `frame` ...) and of a sum whose left side is one of them. Only
+    // shader_wrap32 asks this way, for the numbers of the processor's version; everything else asks as before, so the text written for the chip stays.
+    bool wide = false;
+    std::string infer_wide(const Expr& e) { wide = true; std::string t = infer(e); wide = false; return t; }
+
     std::string infer(const Expr& e) {
         if (dynamic_cast<const IntLit*>(&e)) return "i64";
         if (dynamic_cast<const FloatLit*>(&e)) return "f32";
@@ -227,13 +232,29 @@ struct Prep {
             if ((x->name == "normalize" || x->name == "cross") && !user_names.count(x->name) && !x->args.empty()) return infer(*x->args[0]);
             auto f = funcs.find(x->name);
             if (f != funcs.end() && f->second->ret) return tag(f->second->ret.get());
+            // the console's own words (asked only by shader_wrap32, see `wide`)
+            if (wide && !user_names.count(x->name)) {
+                static const std::unordered_set<std::string> f32s = {"sin", "cos", "tan", "atan", "atan2", "sqrt", "exp", "log", "pow", "floor", "ceil", "round", "fract",
+                                                                    "mix", "noise", "perlin", "layers", "dither", "vox_clear", "vox_glow", "vox_glow_sky",
+                                                                    "vox_glow_lamp", "vox_depth", "vox_dist"};
+                static const std::unordered_set<std::string> i64s = {"hash", "hills", "hills3", "bits", "low_bit", "pget", "frame", "lit", "deep", "vox_top", "vox_paint"};
+                if (f32s.count(x->name)) return "f32";
+                if (i64s.count(x->name)) return "i64";
+                if ((x->name == "min" || x->name == "max" || x->name == "clamp" || x->name == "abs") && !x->args.empty()) return infer(*x->args[0]);
+            }
             return "";
         }
         if (auto* x = dynamic_cast<const BinExpr*>(&e)) {
+            if (wide)
+                switch (x->op) {
+                case BinExpr::Op::Eq: case BinExpr::Op::Neq: case BinExpr::Op::Lt: case BinExpr::Op::Le: case BinExpr::Op::Gt: case BinExpr::Op::Ge:
+                case BinExpr::Op::LAnd: case BinExpr::Op::LOr: return "bool";
+                default: break;
+                }
             const std::string l = infer(*x->lhs), r = infer(*x->rhs);
             if (dim(l)) return l;
             if (dim(r)) return r;
-            return l;
+            return (wide && l.empty()) ? r : l;
         }
         if (auto* x = dynamic_cast<const UnaryExpr*>(&e)) return infer(*x->operand);
         if (auto* x = dynamic_cast<const TernaryExpr*>(&e)) return infer(*x->then_e);
@@ -1061,11 +1082,15 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             if ((arith || shift) && Q.infer(*b) == "i64") {
                 if (shift) b->rhs = mask31(std::move(b->rhs));
                 if (arith) p = wrap32(std::move(p));
+            } else if (arith && Q.infer_wide(*b) == "i64") {
+                // a whole number made from one of the console's own words (`frame() * 1000000000`, `hash(a, b) * 70001`): the chip wraps it at 32 bits by
+                // itself, the processor has to be told (it was not, and the two pictures parted). The cast writes nothing for the chip.
+                p = wrap32(std::move(p));
             }
             return;
         }
         if (auto* u = dynamic_cast<UnaryExpr*>(p.get())) {
-            if (u->op == UnaryExpr::Op::Neg && Q.infer(*u->operand) == "i64") p = wrap32(std::move(p));
+            if (u->op == UnaryExpr::Op::Neg && (Q.infer(*u->operand) == "i64" || Q.infer_wide(*u->operand) == "i64")) p = wrap32(std::move(p));
             return;
         }
         if (auto* c = dynamic_cast<CastExpr*>(p.get())) {
@@ -1076,6 +1101,13 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
                 args.push_back(float_lit(-2147483648.0, l));
                 args.push_back(float_lit(2147483520.0, l));
                 c->operand = call("__clamp", std::move(args), l);
+            } else if (is_int_type(c->to.get()) && Q.infer_wide(*c->operand) == "f32") {
+                // a float from one of the console's own words (`floor(x * 1.0e9) as i64`, `(exp(x) * 2.0) as i64`): the chip's cast clamps it (e_f2i),
+                // the processor's did not. `__sat` is the same clamp for the processor alone: the writer leaves it out, so the chip's text stays.
+                const Loc l = c->loc;
+                std::vector<ExprPtr> args;
+                args.push_back(std::move(c->operand));
+                c->operand = call("__sat", std::move(args), l);
             }
             return;
         }
