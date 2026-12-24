@@ -779,9 +779,22 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         if (present) SDL_RenderPresent(ren);
     };
     // GL: the border strips and the picture into the window; swap only when asked (the dump reads the back buffer).
+    // Tick while the GPU draws (plan_ARM_SPEED round two, item 1). A game that cannot hold 60 frames a second spends its frame as tick + draw + the wait
+    // for the GPU in the swap, one after the other. With this on, the frame's draw calls are only flushed (the GPU starts), the next tick runs on this
+    // same thread while it works, and the swap comes after it. EMBER_OVERLAP=0 never, =1 always, unset: from the second second in a row in which the game
+    // ran under 59.4 ticks a second (it stays on until the next cart). The price: the buttons are read one tick earlier relative to what the picture shows.
+    const int overlap_mode = std::getenv("EMBER_OVERLAP") ? std::atoi(std::getenv("EMBER_OVERLAP")) : 2;
+    bool overlap_on = overlap_mode == 1, overlap_pending = false;   // pending: a frame is drawn and flushed, not swapped yet
+    void (*gl_flush)() = nullptr;
+    uint64_t ov_win0 = 0;   // the second the switch counts ticks over
+    int ov_win_ticks = 0, ov_win_turns = 0, ov_bad = 0;   // ov_bad: seconds in a row under the limit
     auto present_gl = [&](bool swap) {
         const ScreenFit f = fit_screen(lay);
         glp.dg.present(0, lay_w, lay_h, lay.screen.x, lay.screen.y, lay.screen.w, lay.screen.h, f.nearest);
+        if (swap && overlap_on) {
+            if (!gl_flush) gl_flush = reinterpret_cast<void (*)()>(SDL_GL_GetProcAddress("glFlush"));
+            if (gl_flush) { gl_flush(); overlap_pending = true; return; }
+        }
         if (swap) SDL_GL_SwapWindow(win);
     };
     // The cart's @shader functions on the GPU. Returns true when it drew the frame (the display then reads the shader textures),
@@ -981,6 +994,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
+        if (overlap_mode == 2) { overlap_on = false; ov_win0 = 0; ov_win_ticks = ov_win_turns = ov_bad = 0; }   // each cart starts at today's timing
     };
     // One handler serves the poll loop and --pointer-script (which feeds it synthetic mouse events).
     auto handle_event = [&](const SDL_Event& ev) {
@@ -1164,6 +1178,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         accum += dt;
 
         int steps = 0;
+        bool borrowed = false;
+        if (overlap_pending && accum < tick_sec) {   // the GPU is drawing the last frame: run the next tick now instead of waiting for it
+            accum += tick_sec;
+            borrowed = true;
+        }
         while (accum >= tick_sec && steps < 4 && running && !g_quit_requested) {
             if (opt.explicit_ticks && total_ticks >= opt.ticks) {
                 running = false;
@@ -1339,6 +1358,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
             ++total_ticks;
         }
+        if (borrowed) accum -= tick_sec;   // paid back below: the swap's wait (or a sleep) brings the clock level again
+        double swap_ms = 0.0;
+        if (overlap_pending) {   // show the frame the GPU was working on (this waits for it)
+            overlap_pending = false;
+            const uint64_t s0 = SDL_GetPerformanceCounter();
+            SDL_GL_SwapWindow(win);
+            const uint64_t s1 = SDL_GetPerformanceCounter();
+            swap_ms = double(s1 - s0) * 1000.0 / freq;
+            double dd = double(s1 - prev_counter) / freq;
+            if (dd > 0.1) dd = 0.1;
+            prev_counter = s1;
+            accum += dd;
+            if (accum < -tick_sec) accum = -tick_sec;
+            if (accum < -0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(-accum));   // ahead of the clock: wait for the tick's own time
+        }
         // D7: drop the catch-up backlog beyond one tick. At most 4 ticks run per frame and dt is capped at 0.1 s, but the rest of a
         // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
         backlog_peak_ms = std::max(backlog_peak_ms, accum * 1000.0);
@@ -1448,6 +1482,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             const double perf_p0 = perf_on ? perf_now_ms() : 0.0;
             present_gl(true);
             if (perf_on) f_present_ms = perf_now_ms() - perf_p0;
+        }
+        if (perf_on) f_present_ms += swap_ms;
+        if (overlap_mode == 2 && !overlap_on) {   // the switch: two seconds in a row under 59.4 ticks, of at least 30 turns that ticked
+            const uint64_t nowc = SDL_GetPerformanceCounter();
+            if (ov_win0 == 0) ov_win0 = nowc;
+            ov_win_ticks += steps; ov_win_turns += steps > 0 ? 1 : 0;
+            const double span = double(nowc - ov_win0) / freq;
+            if (span >= 1.0) {
+                if (ov_win_turns >= 30 && double(ov_win_ticks) / span < 59.4) ++ov_bad; else ov_bad = 0;
+                if (ov_bad >= 2) {   // two seconds in a row: one hitch does not switch it on
+                    overlap_on = true;
+                    if (!opt.quiet) { std::printf("DISPLAY overlap=on ticks=%.1f/s\n", double(ov_win_ticks) / span); std::fflush(stdout); }
+                }
+                ov_win0 = nowc; ov_win_ticks = ov_win_turns = 0;
+            }
         }
         perf_frame(steps);
         {
