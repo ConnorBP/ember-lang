@@ -425,7 +425,10 @@
       if (pr.aim && c.aim) {                                // the aim table: four copies in turn, 20 x 18 floats
         gl.activeTexture(gl.TEXTURE0 + U_AIM);              // newTex binds on the active unit: not on the look table's, which the walk pass reads
         if (!aimTex[0]) for (let i = 0; i < 4; i++) { aimTex[i] = newTex(); bind(U_AIM, aimTex[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 20, 18, 0, gl.RED, gl.FLOAT, null); }
-        aimAt = (aimAt + 1) & 3; bind(U_AIM, aimTex[aimAt]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 20, 18, gl.RED, gl.FLOAT, c.aim); gl.uniform1i(pr.aim, U_AIM);
+        if (!sameFloats(aimLast, c.aim)) {                  // sent only when it changed (all 0 while the aim is off): the copy in the ring stays
+          aimAt = (aimAt + 1) & 3; bind(U_AIM, aimTex[aimAt]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 20, 18, gl.RED, gl.FLOAT, c.aim); aimLast = c.aim; aimUploads++;
+        } else bind(U_AIM, aimTex[aimAt]);
+        gl.uniform1i(pr.aim, U_AIM);
       }
       if (pr.vh) { bind(U_VH, voxDisplay >= 0 ? vhTex[voxDisplay] : blankVh); gl.uniform1i(pr.vh, U_VH); }
       for (let a = 0; a < arrTex.length; a++) if (arrTex[a]) { bind(U_ARR + a, arrTex[a].t); gl.uniform1i(arrTex[a].loc, U_ARR + a); }
@@ -472,7 +475,7 @@
     }
     // vox_see: the walk pass, one RG32UI target for each of three frames in turn
     const seeOk = EPS.seeProbe(gl), seeTex = [], seeFbo = [], aimTex = [];
-    let seeAt = 0, aimAt = 0, seeProg = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
+    let seeAt = 0, aimAt = 0, aimLast = null, aimUploads = 0, seeProg = -1, seeKey = null, seeSkipOn = true, seeDraws = 0, seeSkips = 0;
     function sameFloats(a, b) { if (!a || !b || a.length !== b.length) return a === b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
     // single: this is the only vox_see call of the picture. The pass is drawn again only when its input changed: the camera, the aim, the reach, the
     // origin of the rectangle, the program and the world (seeGen); the target of the last pass is then still right.
@@ -633,7 +636,7 @@
              paceState: function () { return pace ? { state: pace.state(), level: pace.level(), pictures: pace.pictures(), maxMs: pace.maxMs(), locked: pace.state() === 4, off: pace.off() } : null },
              paceContextLost: function () { if (pace) pace.contextLost(); }, readBack: readBack, readVoxCopy: readVoxCopy, readVhCopy: readVhCopy,
              fused: function () { return lastFused; },
-             seeStat: function () { return { draws: seeDraws, skips: seeSkips }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
+             seeStat: function () { return { draws: seeDraws, skips: seeSkips, aimUploads: aimUploads }; }, setSeeSkip: function (on) { seeSkipOn = !!on; seeKey = null; },
              voxStat: function () { return { calls: voxCalls, bytes: voxBytes, mapCalls: vhCalls, mapBytes: vhBytes }; }, version: gl.getParameter(gl.VERSION) };
   };
 

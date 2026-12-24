@@ -68,11 +68,11 @@
         R.setSeeSkip(skipOn);
         ck((await load(t2)) >= 0, 'the skip test cart loads');
         R.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)); R.resize && R.resize(3, 1);
-        const s0 = R.shadeInfo().see || { draws: 0, skips: 0 }, pics = [];
+        const s0 = R.shadeInfo().see || { draws: 0, skips: 0, aimUploads: 0 }, pics = [];
         for (let t = 0; t < 12; t++) { M._ec_tick(0); R.draw(fbv(), dp(), M); pics.push(grab()); }
         const s1 = R.shadeInfo().see || { draws: 0, skips: 0 };
         ck(!R.shadeInfo().error, 'no shader error: ' + R.shadeInfo().error);
-        return { pics: pics, draws: s1.draws - s0.draws, skips: s1.skips - s0.skips };
+        return { pics: pics, draws: s1.draws - s0.draws, skips: s1.skips - s0.skips, aimUp: s1.aimUploads - s0.aimUploads };
       };
       const off = await run(false), on = await run(true);
       let same = true, moved = false;
@@ -82,6 +82,7 @@
       ck(moved, 'control: the change of the world and of the camera is seen in the pictures');
       ck(off.skips === 0 && off.draws === 12, 'control: switched off, every picture draws the pass');
       ck(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, 'a still world and camera leave the pass out, a change draws it');
+      ck(off.aimUp <= 1, 'the aim table (all 0 while the aim is off) is sent once, not with every picture: ' + off.aimUp + ' in ' + off.draws + ' passes');
       R.setSeeSkip(true);
     }
     // the fallback: the module asked for the one program (ec_shader_see(0)) before the cart loads: the same picture

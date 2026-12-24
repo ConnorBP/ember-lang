@@ -494,6 +494,7 @@ void ShaderGl::free_all() {
   for (unsigned& t : vox_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (HitT& h : hit_) { if (h.fbo) g_.DeleteFramebuffers(1, &h.fbo); if (h.tex) g_.DeleteTextures(1, &h.tex); h = HitT(); }
   for (unsigned& t : aim_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
+  aim_have_ = false;
   see_ok_ = false;
   for (unsigned& t : map_tex_) if (t) { g_.DeleteTextures(1, &t); t = 0; }
   for (unsigned* t : {&look_tex_, &blank_tex_, &blank_map_}) if (*t) { g_.DeleteTextures(1, t); *t = 0; }
@@ -601,7 +602,12 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
     if (pr.u_hit >= 0 && hit_[hit_at_].tex) { bind(5, hit_[hit_at_].tex); g_.Uniform1i(pr.u_hit, 5); }
     if (pr.u_aim >= 0 && c.aim) {   // the aim table (an R32F texture of 20 x 18, four copies in turn)
       if (!aim_tex_[0]) for (unsigned& t : aim_tex_) { g_.GenTextures(1, &t); bind(7, t); g_.TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE); g_.TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE); g_.TexImage2D(TEXTURE_2D, 0, kR32F, 20, 18, 0, kRedFmt, FLOAT, nullptr); }
-      aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim); g_.Uniform1i(pr.u_aim, 7);
+      // the table is sent only when it changed (it is all 0 while the aim is off, and a picture's 360 numbers went up every time): the copy in the ring stays
+      if (!aim_have_ || std::memcmp(aim_last_, c.aim, sizeof aim_last_) != 0) {
+        aim_at_ = (aim_at_ + 1) & 3; bind(7, aim_tex_[aim_at_]); g_.TexSubImage2D(TEXTURE_2D, 0, 0, 0, 20, 18, kRedFmt, FLOAT, c.aim);
+        std::memcpy(aim_last_, c.aim, sizeof aim_last_); aim_have_ = true; ++aim_uploads_;
+      } else bind(7, aim_tex_[aim_at_]);
+      g_.Uniform1i(pr.u_aim, 7);
     }
   }
   const int n = int(pr.locs.size()) < c.n_uniforms ? int(pr.locs.size()) : c.n_uniforms;

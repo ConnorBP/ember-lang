@@ -65,6 +65,7 @@ class ShaderGl {
   // The walk pass of vox_see: how many times it was drawn and how many times it was left out because nothing it reads had changed (for tests)
   long long see_draws() const { return see_draws_; }
   long long see_skips() const { return see_skips_; }
+  long long aim_uploads() const { return aim_uploads_; }   // how many times the aim table went up (it is sent when it changed)
   void set_see_skip(bool on) { see_skip_on_ = on; see_key_valid_ = false; }
   long long vox_calls() const { return vox_calls_; }    // TexSubImage2D calls made for the world so far (the ops of the plans)
   long long vox_bytes() const { return vox_bytes_; }    // and the bytes in them
@@ -170,7 +171,7 @@ class ShaderGl {
   void make_map(int copy);
   bool make_fused_target();
   // vox_see: the engine's walk in a pass of its own (RG32UI, one target for each of three frames in turn), the aim table (R32F 20 x 18, four copies)
-  unsigned aim_tex_[4] = {}; int aim_at_ = 0;
+  unsigned aim_tex_[4] = {}; int aim_at_ = 0; float aim_last_[360] = {}; bool aim_have_ = false; long long aim_uploads_ = 0;
   struct HitT { unsigned tex = 0, fbo = 0; } hit_[3];
   int hit_at_ = 0, see_prog_ = -1;
   bool see_ok_ = false;

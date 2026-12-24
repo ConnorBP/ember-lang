@@ -1004,13 +1004,13 @@ void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
   ok(f1 && f2 && f3, "vox_see skip: the test cart was made from view.ember");
   if (!(f1 && f2 && f3)) return;
   // one run with the skip, one without it: the same pictures, tick by tick; the world changes at tick 5 and the camera at tick 8
-  struct Run { std::vector<std::vector<uint8_t>> pics; long long draws = 0, skips = 0, u1f = 0, u1fv = 0; bool ok_ = true; };
+  struct Run { std::vector<std::vector<uint8_t>> pics; long long draws = 0, skips = 0, u1f = 0, u1fv = 0, aim_up = 0; bool ok_ = true; };
   auto run = [&](bool skip_on) {
     Run r;
     ShaderGl& sg = sgm;
     sg.clear_programs();
     sg.set_see_skip(skip_on);
-    const long long d0 = sg.see_draws(), s0 = sg.see_skips();
+    const long long d0 = sg.see_draws(), s0 = sg.see_skips(), a0 = sg.aim_uploads();
     ec_shade_host(1);
     if (!load_src(t, 0)) { r.ok_ = false; return r; }
     std::vector<int> prog_of;
@@ -1022,7 +1022,7 @@ void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
       r.pics.push_back(c.gpu_idx);
       if (std::getenv("SHADER_GL_VERBOSE")) std::printf("  skip run (%s): tick %d draws %lld skips %lld shades %d sky %d c1 %d c2 %d cam %d\n", skip_on ? "on" : "off", tick, sg.see_draws(), sg.see_skips(), c.shades, count_of(c.gpu_idx, 0), count_of(c.gpu_idx, 1), count_of(c.gpu_idx, 2), ec_shade_info(0, 5));
     }
-    r.draws = sg.see_draws() - d0; r.skips = sg.see_skips() - s0; r.u1f = g_n_u1f; r.u1fv = g_n_u1fv;
+    r.draws = sg.see_draws() - d0; r.skips = sg.see_skips() - s0; r.aim_up = sg.aim_uploads() - a0; r.u1f = g_n_u1f; r.u1fv = g_n_u1fv;
     ec_shade_host(0);
     sg.set_see_skip(true);
     return r;
@@ -1040,6 +1040,7 @@ void see_skip_tests(ShaderGl& sgm, const std::string& repo) {
   ok(moved, "vox_see skip control: the world's change and the camera's change are seen in the pictures");
   ok(off.skips == 0 && off.draws == 12, "vox_see skip control: switched off, every picture draws the pass");
   ok(on.skips >= 5 && on.draws >= 3 && on.draws <= 7, "vox_see skip: a still world and camera leave the pass out, a change draws it (drawn " + std::to_string(on.draws) + ", left out " + std::to_string(on.skips) + ")");
+  ok(off.aim_up <= 1, "vox_see: the aim table (all 0 while the aim is off) is sent once, not with every picture (" + std::to_string(off.aim_up) + " in " + std::to_string(off.draws) + " passes)");
   ok(on.u1fv > 0 && on.u1f < 24, "vox_see skip: the 24 camera numbers go in one call (Uniform1f " + std::to_string(on.u1f) + " for " + std::to_string(on.draws) + " passes)");
 }
 
