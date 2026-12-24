@@ -1,0 +1,8 @@
+// expect-error: this pattern can never match: 3 is already handled by an earlier arm
+fn f(n: i64) -> i64 {
+    match (n) {
+        0..=5 => { return 1; },
+        7 | 3 => { return 2; },
+        _ => { return 3; }
+    }
+}

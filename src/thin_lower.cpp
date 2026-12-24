@@ -559,8 +559,8 @@ struct ThinLowerer {
         ThinTerm t; t.kind = TermKind::Return; t.ret = ret;
         cur_block().term = t;
     }
-    void set_term_trap(uint8_t reason, Loc loc = Loc{}) {
-        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc;
+    void set_term_trap(uint8_t reason, Loc loc = Loc{}, uint32_t text = 0) {
+        ThinTerm t; t.kind = TermKind::Trap; t.trap_reason = reason; t.loc = loc; t.trap_text = text;
         cur_block().term = t;
     }
 
@@ -1913,6 +1913,31 @@ struct ThinLowerer {
         cb.meta.is_unsigned = gt->is_uint() ? 1 : 0;
         set_term_branch(gbool, on_false, on_true);  // guard == 0 -> on_false
     }
+    // GA-LANG-07 stage 2: one pattern item of a multi-value / range arm. `get_subj` yields the
+    // subject vreg at the point of use. A single value is `s == v`; a range is `s >= lo && s <= hi`
+    // (signed or unsigned like the subject). Branches to on_true / on_false, leaving no open block.
+    template <class GetSubj>
+    void emit_pat_item(GetSubj get_subj, const Expr& lo, const Expr* hi, const Type* st,
+                       uint32_t on_true, uint32_t on_false, Loc loc) {
+        auto cmp = [&](VReg a, VReg b, uint8_t op) {
+            VReg c = new_vreg(&type_bool());
+            ThinInstr& cb = emit(ThinOp::Cmp, c, a, b, loc);
+            cb.meta.cmp = op; cb.meta.type = st; cb.meta.width = value_bytes(st, ctx.structs);
+            cb.meta.is_unsigned = (st && st->is_uint()) ? 1 : 0;
+            cb.meta.is_f32 = (st && st->prim == Prim::F32) ? 1 : 0;
+            return c;
+        };
+        VReg sv = get_subj();
+        LoweredValue lv = lower_expr(lo);
+        if (!hi) { set_term_branch(cmp(sv, lv.vreg, 0), on_true, on_false); return; }
+        uint32_t mid = new_block();
+        set_term_branch(cmp(sv, lv.vreg, 5), mid, on_false);   // subject >= lo
+        enter_block(mid);
+        VReg sv2 = get_subj();
+        LoweredValue hv = lower_expr(*hi);
+        set_term_branch(cmp(sv2, hv.vreg, 3), on_true, on_false);   // subject <= hi
+    }
+
     // RC32: the default dispatch after a match's compare chain. Sema allows at
     // most one `_` arm; it is tried after every pattern arm (source position
     // does not matter, as before). A guarded `_` runs only when its guard is
@@ -6164,6 +6189,22 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         int default_idx = -1;
         for (size_t i = 0; i < sw->cases.size(); ++i) {
             if (sw->cases[i].is_default) { default_idx = int(i); continue; }
+            if (sw->cases[i].value_hi || !sw->cases[i].alts.empty()) {
+                const SwitchCase& c = sw->cases[i];
+                uint32_t next_cmp = new_block();
+                auto subj_now = [&]() { return subj.vreg; };
+                const size_t n = 1 + c.alts.size();
+                for (size_t k = 0; k < n; ++k) {
+                    const Expr& lo = k == 0 ? *c.value : *c.alts[k - 1].lo;
+                    const Expr* hi = k == 0 ? c.value_hi.get() : c.alts[k - 1].hi.get();
+                    uint32_t nxt = (k + 1 == n) ? next_cmp : new_block();
+                    emit_pat_item(subj_now, lo, hi, sw->subject->ty, case_labels[i], nxt, loc);
+                    if (non_serializable) return;
+                    if (k + 1 < n) enter_block(nxt);
+                }
+                enter_block(next_cmp);
+                continue;
+            }
             LoweredValue cv = lower_expr(*sw->cases[i].value);
             VReg cbool = new_vreg(&type_bool());
             ThinInstr& cb = emit(ThinOp::Cmp, cbool, subj.vreg, cv.vreg, loc);
@@ -6340,6 +6381,29 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         int wildcard_idx = -1;
         for (size_t i = 0; i < ms->arms.size(); ++i) {
             if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
+            if (ms->arms[i].pattern_hi || !ms->arms[i].alts.empty()) {
+                // several values / ranges: test each item, any hit goes to the guard (if any) / the body
+                const MatchArm& arm = ms->arms[i];
+                uint32_t next_cmp = new_block();
+                uint32_t target = arm.guard ? new_block() : arm_labels[i];
+                auto subj_now = [&]() { return load_scalar_local(subj_off, ms->subject->ty, loc).vreg; };
+                const size_t n = 1 + arm.alts.size();
+                for (size_t k = 0; k < n; ++k) {
+                    const Expr& lo = k == 0 ? *arm.pattern : *arm.alts[k - 1].lo;
+                    const Expr* hi = k == 0 ? arm.pattern_hi.get() : arm.alts[k - 1].hi.get();
+                    uint32_t nxt = (k + 1 == n) ? next_cmp : new_block();
+                    emit_pat_item(subj_now, lo, hi, ms->subject->ty, target, nxt, loc);
+                    if (non_serializable) return;
+                    if (k + 1 < n) enter_block(nxt);
+                }
+                if (arm.guard) {
+                    enter_block(target);
+                    emit_guard_branch(*arm.guard, arm_labels[i], next_cmp, loc);
+                    if (non_serializable) return;
+                }
+                enter_block(next_cmp);
+                continue;
+            }
             // reload subject + load pattern, compare Eq
             LoweredValue sv = load_scalar_local(subj_off, ms->subject->ty, loc);
             LoweredValue pv = lower_expr(*ms->arms[i].pattern);
@@ -6458,6 +6522,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
     // longjmps to the nearest catch (or traps UnhandledThrow). Mirrors CG's
     // ThrowStmt.
     if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (th->assert_trap) {   // GA-LANG-08: a failed assert: a Trap terminator with its own reason, place and text
+            set_term_trap(uint8_t(TrapReason::AssertFailed), th->loc, intern_trap_text(th->assert_detail));
+            new_and_enter();
+            return;
+        }
         if (!ctx.use_context_reg) {
             non_serializable = true;
             non_serializable_reason =

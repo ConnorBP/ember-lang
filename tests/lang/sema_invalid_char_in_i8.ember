@@ -1,0 +1,2 @@
+// expect-error: does not fit
+fn main() -> i64 { let c: i8 = '\xC8'; return 0; }

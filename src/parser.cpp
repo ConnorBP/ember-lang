@@ -538,9 +538,26 @@ struct P {
         expect(Tk::LBrace, "'{'");
         while (!at(Tk::RBrace) && !at(Tk::Eof)) {
             FieldDecl fd;
+            fd.loc = loc(peek());
             fd.name = expect(Tk::Ident, "field name").text;
             expect(Tk::Colon, "':'");
             fd.ty = parse_type();
+            if (accept(Tk::Assign)) {   // GA-LANG-16: field default, a bare literal (a number may be negative)
+                bool neg = false;
+                if (at(Tk::Minus) && (peek(1).kind == Tk::IntLit || peek(1).kind == Tk::FloatLit)) { neg = true; adv(); }
+                const Token& lt = peek();
+                switch (lt.kind) {
+                case Tk::IntLit:   fd.default_val.kind = DefaultValue::Kind::Int;   fd.default_val.i = neg ? -lt.ivalue : lt.ivalue; adv(); break;
+                case Tk::FloatLit: fd.default_val.kind = DefaultValue::Kind::Float; fd.default_val.f = neg ? -lt.fvalue : lt.fvalue; fd.default_val.f_is_f32 = lt.f32_suffix; adv(); break;
+                case Tk::BoolLit:  fd.default_val.kind = DefaultValue::Kind::Bool;  fd.default_val.b = lt.bvalue; adv(); break;
+                case Tk::StringLit:
+                case Tk::RawStringLit: fd.default_val.kind = DefaultValue::Kind::String; fd.default_val.s = lt.text; adv(); break;
+                default:
+                    throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", lt.line, lt.col);
+                }
+                if (!at(Tk::Semicolon))
+                    throw ParseError("a field default must be a literal (a number, true/false or a string), like `x: i64 = 3;`", peek().line, peek().col);
+            }
             s->fields.push_back(std::move(fd));
             expect(Tk::Semicolon, "';'");
         }
@@ -1113,6 +1130,27 @@ struct P {
                 throw ParseError("unterminated interpolation in f-string", expr_line, expr_col);
             std::string sub = body.substr(expr_start, pos - expr_start);
             step(body[pos]); // consume the matching '}'
+            // GA-LANG-16: `{expr:spec}`. The spec starts at the first ':' outside any bracket or quote that no
+            // `?` of a ternary claims (`{a ? b : c}` has none); `::` belongs to a namespace path.
+            std::string fspec; bool has_fspec = false;
+            {
+                int nest = 0, pend_q = 0;
+                for (size_t k = 0; k < sub.size(); ++k) {
+                    const char ch = sub[k];
+                    if (ch == '"' || ch == '\'') {
+                        for (++k; k < sub.size() && sub[k] != ch; ++k) if (sub[k] == '\\') ++k;
+                        continue;
+                    }
+                    if (ch == '(' || ch == '[' || ch == '{') ++nest;
+                    else if (ch == ')' || ch == ']' || ch == '}') --nest;
+                    else if (nest == 0 && ch == '?') ++pend_q;
+                    else if (nest == 0 && ch == ':') {
+                        if (k + 1 < sub.size() && sub[k + 1] == ':') { ++k; continue; }
+                        if (pend_q > 0) { --pend_q; continue; }
+                        fspec = sub.substr(k + 1); sub.resize(k); has_fspec = true; break;
+                    }
+                }
+            }
 
             if (fstring_depth + 1 > MAX_FSTRING_DEPTH)
                 throw ParseError("f-strings nested too deeply (more than " +
@@ -1155,6 +1193,11 @@ struct P {
             call->name = "__fstring_to_string";
             call->loc = {expr_line, expr_col};
             call->args.push_back(std::move(sub_expr));
+            if (has_fspec) {   // the format spec rides along as a string literal; sema reads it
+                auto sp = std::make_unique<StringLit>();
+                sp->loc = {expr_line, expr_col}; sp->s = fspec;
+                call->args.push_back(std::move(sp));
+            }
             segments.push_back(std::move(call));
         }
         if (!lit.empty()) flush_literal();
@@ -1177,7 +1220,7 @@ struct P {
     ExprPtr parse_primary() {
         const Token& t = peek();
         switch (t.kind) {
-        case Tk::IntLit: { auto e=std::make_unique<IntLit>(); e->loc=loc(t); e->v=t.ivalue; e->wide=t.wide; adv(); return e; }
+        case Tk::IntLit: { auto e=std::make_unique<IntLit>(); e->loc=loc(t); e->v=t.ivalue; e->wide=t.wide; e->is_char=t.is_char; adv(); return e; }
         case Tk::FloatLit: { auto e=std::make_unique<FloatLit>(); e->loc=loc(t); e->v=t.fvalue; e->is_f32=t.f32_suffix; adv(); return e; }
         case Tk::BoolLit: { auto e=std::make_unique<BoolLit>(); e->loc=loc(t); e->v=t.bvalue; adv(); return e; }
         case Tk::Kw_null: { auto e=std::make_unique<NullLit>(); e->loc=loc(t); adv(); return e; }
@@ -1423,6 +1466,92 @@ struct P {
         return s;
     }
 
+    // GA-LANG-07 stage 2: one pattern item: `value` or an inclusive range `lo..=hi`.
+    // Each end is parsed above the `|` level, so `1 | 2` is two items, not a bit-or.
+    // A pattern end may be a negative literal (`-5`): fold `-` + integer literal into one literal.
+    ExprPtr parse_pat_end() {
+        ExprPtr e = parse_add();
+        if (auto* u = dynamic_cast<UnaryExpr*>(e.get()); u && u->op == UnaryExpr::Op::Neg)
+            if (auto* il = dynamic_cast<IntLit*>(u->operand.get()); il && il->v > 0 && !il->wide) {
+                auto folded = std::make_unique<IntLit>(*il);
+                folded->v = -il->v; folded->loc = e->loc;
+                return folded;
+            }
+        return e;
+    }
+    void parse_pat_item(ExprPtr& lo, ExprPtr& hi) {
+        lo = parse_pat_end();
+        if (!at(Tk::DotDot)) return;
+        const Token dd = peek();
+        adv();   // '..'
+        if (!(at(Tk::Assign) && peek().line == dd.line && peek().col == dd.col + 2))
+            throw ParseError("a range in a pattern is inclusive on both ends: write `lo..=hi` "
+                             "(for example `0..=9`)", dd.line, dd.col);
+        adv();   // '='
+        hi = parse_pat_end();
+    }
+    void parse_pat_items(ExprPtr& first, ExprPtr& first_hi, std::vector<PatAlt>& alts) {
+        parse_pat_item(first, first_hi);
+        while (accept(Tk::Pipe)) {
+            PatAlt a;
+            parse_pat_item(a.lo, a.hi);
+            alts.push_back(std::move(a));
+        }
+    }
+    // GA-LANG-16: `for (i in lo..hi) body` / `lo..=hi`, desugared here to a plain for loop
+    //   { let __tc$fNh = hi; for (let mut i = lo; i < __tc$fNh; i += 1) body }
+    // (the upper bound is evaluated once; a literal bound is used in place, so the loop costs exactly
+    // what the C-style loop costs). Sema marks `i` read-only (LetStmt::range_var) and types an untyped
+    // literal end from the other end.
+    StmtPtr finish_for_range(const Token& for_tok, std::string var, ExprPtr lo) {
+        const Token dd = peek();
+        adv();   // '..'
+        bool incl = false;
+        if (at(Tk::Assign) && peek().line == dd.line && peek().col == dd.col + 2) { adv(); incl = true; }
+        ExprPtr hi = parse_expr();
+        if (at(Tk::DotDot))
+            throw ParseError("a for range has two ends: write `for (i in lo..hi)`", peek().line, peek().col);
+        expect(Tk::RParen, "')'");
+        Block body = parse_block();
+        const Loc fl = loc(for_tok);
+        const int n = for_range_counter++;
+        const std::string hname = std::string("__tc$f") + std::to_string(n) + "h";
+        const bool lit_hi = dynamic_cast<IntLit*>(hi.get()) != nullptr;
+        const bool lit_lo = dynamic_cast<IntLit*>(lo.get()) != nullptr;
+        std::unique_ptr<LetStmt> hoist;
+        ExprPtr bound;
+        if (lit_hi) {
+            bound = std::move(hi);
+        } else {
+            hoist = std::make_unique<LetStmt>();
+            hoist->loc = hi->loc; hoist->name = hname; hoist->init = std::move(hi);
+            hoist->is_auto = true; hoist->is_const = true; hoist->range_bound = true;
+            bound = std::make_unique<Ident>(); bound->loc = hoist->loc;
+            static_cast<Ident*>(bound.get())->name = hname;
+        }
+        auto init = std::make_unique<LetStmt>();
+        init->loc = lo->loc; init->name = var; init->init = std::move(lo);
+        init->is_auto = true; init->is_const = false; init->range_var = incl ? 2 : 1;
+        if (lit_lo && hoist) init->adopt_from = hname;
+        auto idv = [&]() { auto e = std::make_unique<Ident>(); e->loc = init->loc; e->name = var; return e; };
+        auto cond = std::make_unique<BinExpr>();
+        cond->loc = init->loc; cond->op = incl ? BinExpr::Op::Le : BinExpr::Op::Lt;
+        cond->lhs = idv(); cond->rhs = std::move(bound);
+        auto one = std::make_unique<IntLit>(); one->loc = init->loc; one->v = 1;
+        auto step = std::make_unique<AssignExpr>();
+        step->loc = init->loc; step->target = idv(); step->value = std::move(one);
+        step->compound = BinExpr::Op::Add; step->tc_init_store = true;
+        auto fs = std::make_unique<ForStmt>();
+        fs->loc = fl; fs->init = std::move(init); fs->cond = std::move(cond); fs->step = std::move(step);
+        fs->body = std::move(body);
+        if (!hoist) return fs;
+        auto bs = std::make_unique<BlockStmt>();
+        bs->loc = fl;
+        bs->block.stmts.push_back(std::move(hoist));
+        bs->block.stmts.push_back(std::move(fs));
+        return bs;
+    }
+    int for_range_counter = 0;
     StmtPtr parse_stmt() {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
         const Token& t = peek();
@@ -1489,6 +1618,7 @@ struct P {
                 adv();  // IDENT
                 adv();  // 'in'
                 s->iter = parse_expr();
+                if (at(Tk::DotDot)) return finish_for_range(t, std::move(s->var), std::move(s->iter));
                 expect(Tk::RParen, "')'");
                 s->body = parse_block();
                 return s;
@@ -1531,7 +1661,7 @@ struct P {
                     c.is_default = true;
                 } else {
                     expect(Tk::Kw_case, "'case' or 'default'");
-                    c.value = parse_expr();
+                    parse_pat_items(c.value, c.value_hi, c.alts);
                 }
                 expect(Tk::Colon, "':'");
                 while (!at(Tk::Kw_case) && !at(Tk::Kw_default) && !at(Tk::RBrace) && !at(Tk::Eof)) {
@@ -1580,7 +1710,7 @@ struct P {
                     }
                     expect(Tk::RBrace, "'}' after struct pattern fields");
                 } else {
-                    arm.pattern = parse_expr();
+                    parse_pat_items(arm.pattern, arm.pattern_hi, arm.alts);
                 }
                 // Tier 1 match guards: optional `if guard_expr` before =>
                 if (at(Tk::Kw_if)) {

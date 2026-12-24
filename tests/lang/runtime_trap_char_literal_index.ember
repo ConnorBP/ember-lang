@@ -1,0 +1,4 @@
+// expect: TRAP
+// expect-trap: bounds check
+// a character literal used as an array index is a plain integer: 'z' (122) is past the end of a 4 element array
+fn main() -> i64 { let a: u8[4]; let i: i64 = 'z'; return a[i] as i64; }

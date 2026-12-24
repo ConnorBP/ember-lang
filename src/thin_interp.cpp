@@ -2198,8 +2198,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             result.i = normalize_int(ic.read_int_vreg(term.ret), thf.ret_type);
             return result;
         case TermKind::Trap:
-            if (term.loc.line != 0) {
-                InterpTrap tt(TrapReason(term.trap_reason), "trap terminator");
+            if (term.loc.line != 0 || term.trap_text) {
+                InterpTrap tt(TrapReason(term.trap_reason), term.trap_text ? trap_text_of(term.trap_text).c_str() : "trap terminator");
                 tt.loc = term.loc; tt.fn = &thf;
                 throw tt;
             }

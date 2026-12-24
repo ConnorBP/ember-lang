@@ -1,0 +1,2 @@
+// expect-error: the text of an assert must be a string literal
+fn main() -> i64 { let m: i64 = 1; assert(m == 1, m); return 0; }

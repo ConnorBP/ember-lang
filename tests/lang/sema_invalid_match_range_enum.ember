@@ -1,0 +1,8 @@
+// expect-error: a range pattern needs an integer subject
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn f(d: Dir) -> i64 {
+    match (d) {
+        Dir::N..=Dir::E => { return 1; },
+        _ => { return 2; }
+    }
+}

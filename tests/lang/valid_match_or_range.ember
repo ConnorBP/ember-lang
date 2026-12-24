@@ -1,0 +1,44 @@
+// expect: 127
+// GA-LANG-07 stage 2: several values (`1 | 2 | 3 =>`) and inclusive ranges (`0..=9 =>`) in one
+// match arm; negative ends, unsigned subjects, typed enums, guards, and exhaustive returns.
+enum Dir : i32 { N = 0, E = 1, S = 2 }
+fn cls(n: i64) -> i64 {
+    match (n) {
+        0 | 1 | 2 => { return 10; },
+        3..=9 => { return 20; },
+        -5..=-1 => { return 30; },
+        _ => { return 40; }
+    }
+}
+fn byte(b: u8) -> i64 {
+    // covers every u8, so the match ends the function
+    match (b) {
+        0..=127 => { return 1; },
+        128..=255 => { return 2; }
+    }
+}
+fn dir(d: Dir) -> i64 {
+    match (d) {
+        Dir::N | Dir::S => { return 5; },
+        Dir::E => { return 6; }
+    }
+}
+fn guarded(k: i64) -> i64 {
+    let mut t: i64 = 0;
+    match (k) {
+        1 | 4..=6 if k > 4 => { t = 100; },
+        1 | 4..=6 => { t = 50; },
+        _ => { t = 1; }
+    }
+    return t;
+}
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    t += cls(0) + cls(2) + cls(5) + cls(-3) + cls(100);   // 10+10+20+30+40 = 110
+    t += byte(5) + byte(200);                               // 3
+    t += dir(Dir::N) + dir(Dir::E);                         // 11
+    t += guarded(5) == 100 ? 1 : 0;                         // 1
+    t += guarded(4) == 50 ? 1 : 0;                          // 1
+    t += guarded(9) == 1 ? 1 : 0;                           // 1
+    return t;   // 110 + 3 + 11 + 3 = 127
+}

@@ -1,0 +1,9 @@
+// expect: TRAP
+// expect-trap: bounds check
+// the default (9) is used for the index: it is past the end of the 4 element array
+struct Cur { i: i64 = 9; }
+fn main() -> i64 {
+    let a: i64[4];
+    let c = Cur {};
+    return a[c.i];
+}

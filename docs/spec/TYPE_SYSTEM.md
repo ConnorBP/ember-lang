@@ -1055,6 +1055,24 @@ no-fallthrough arms (unlike `switch`). The type rules:
   §8. (A future refinement could track exhaustiveness and let an all-returning
   + wildcard match satisfy §8; v1 does not.)
 
+**Or-patterns and range patterns (GA-LANG-07 stage 2).** An arm (or a `switch`
+case) may list several items separated by `|`; an item is a literal, a typed-enum
+variant, or an inclusive range `lo..=hi` of literals (integer subjects only; a
+negative end is written `-5..=-1`). The items are tested in source order and any hit takes
+the arm (then its guard, if any). Each item is checked like a single pattern (literal
+constant, type matches the subject); `lo` greater than `hi` is an error ("this range
+is empty"); `lo..hi` is a parse error that says to write `..=`. An item that earlier
+unguarded arms already handle completely can never match: an error when the arm uses
+`|` or `..=`, a warning for a plain repeated literal (older programs compile
+unchanged). When no unguarded `_`/`default` arm exists and the arms use `|` or `..=`
+on an integer subject, the union of the unguarded items is compared with the range of
+the subject's type: a gap is a warning naming it (`match on i64 does not handle 10 and
+above; add a '_' arm`), and a full cover (a `u8` with `0..=127` and `128..=255`) makes
+the match exhaustive for the all-returning rule of §8 (a `switch` too). Lowering:
+single value = one Cmp; a range = `Cmp Ge lo` then `Cmp Le hi` (unsigned compares on an
+unsigned subject), identical on the ThinIR interpreter, x64, arm64, WebAssembly (all from
+ThinIR) and the x64 tree-walker. Arms with a single value keep their exact old code.
+
 ### 13.2 `for-each` iterable + element type rules
 
 `for (x in slice) { body }` — iterates a slice, binding each element to `x`.
@@ -1141,6 +1159,42 @@ missing key).
 
 ember has two enum forms. Both are C-style named-constant declarations; they
 differ in whether the enum name is a real type.
+
+### 13.3 `for (i in a..b)` / `a..=b` (GA-LANG-16)
+
+`for (i in lo..hi) body` is desugared by the parser, before sema, to
+`{ let __tc$fNh = hi; for (let mut i = lo; i < __tc$fNh; i += 1) body }`
+(`..=` uses `<=`). A literal `hi` is used in place (no hoisted let). The loop is a plain
+`ForStmt`, so every back end emits exactly the code of the C-style loop (the hoist is
+outside the loop). Sema rules: both ends must be integers (a typed enum counts); an
+untyped integer literal on one end takes the other end's type (`LetStmt::adopt_from`);
+two literals give i64; `i` is flagged (`LetStmt::range_var`) and any assignment, compound
+assignment, `++` or `--` on it is an error that names the C-style loop as the way out; an
+inclusive range whose literal end is the largest value of the counter type is an error
+(`k in ..=255` on a `u8` would wrap). A non-literal inclusive end equal to the type's
+maximum wraps and never ends (the step budget stops it). `for (x in slice)` is unchanged.
+
+
+### 13.4 `assert(cond[, "text"])` (GA-LANG-08)
+
+A statement. Sema (`tc_rewrite_assert`, before the statement is checked) rewrites a call of
+`assert` with no user-defined `assert` in scope into `if (cond) {} else { ThrowStmt{assert_trap} }`.
+The condition must be `bool` ("assert needs a bool condition (got T); write a comparison"), the optional
+second argument a string literal, else an error. The trap statement lowers to a `Trap` terminator with
+`TrapReason::AssertFailed` (ordinal after `OutOfMemory`), the assert's line:col and an interned detail
+`assertion failed[: text]` (`ThinTerm::trap_text`, not serialized: a loaded `.em` keeps the reason and
+loses the text). The interpreter, x64, arm64 and WebAssembly emitters and the x64 tree-walker all emit
+it; it is not catchable by try/catch, runs no defers, and is allowed in `@realtime` code. Debug builds
+(`--debug`, the console) add `file:line:col in fn` through the usual trap-location tables.
+
+### 13.5 Struct field defaults (GA-LANG-16)
+
+`struct P { x: i64 = 3; }` — a `FieldDecl` may carry a `DefaultValue` (bare int / float / bool / string
+literal, a leading `-` allowed on numbers; the parser rejects anything else). Sema checks the kind against the
+field type at declaration ("default for field 'x' of 'P' does not match its type"). `fill_struct_defaults`
+appends a synthesized literal for each omitted defaulted field to a `StructLit` (and a braced `new`) before its
+fields are checked, so adaptation (`i32`, `f32`) and every back end see a complete ordinary literal. A field
+without a default must still be written. `let p: P;` and a global without an initializer stay zero-filled.
 
 ### 15.1 Untyped enums (shipped v1.0)
 
@@ -1369,3 +1423,12 @@ in that namespace while an outer const of the same name exists; that is a forwar
 a parse error, never a silent bind to the outer const. The parser replaces the name by its number, so
 the type, the synthesized list struct name and the layout are identical to the literal form.
 Editing the const changes the type, so console hot swap resets a global of that type.
+
+### 13.6 f-string format specs (GA-LANG-16)
+
+`f"{expr:spec}"`: the parser splits the spec off at the first top-level `:` (not `::`, not claimed by a `?`
+of a ternary) and passes it as a second string-literal argument of `__fstring_to_string`. Only that
+two-argument form is touched by `Checker::check_fstring_spec`, which rewrites the call into the existing
+string natives (`string_format_i64`, `string_format_f64`, `string_pad_left/right`, `string_to_upper`) or
+`string_from_enum` (variant-name table baked in as a string literal). One-argument f-strings take the
+old path, so programs without a spec compile to the same code.

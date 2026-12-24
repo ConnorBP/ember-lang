@@ -253,6 +253,7 @@
     if (/division overflow/.test(msg)) return 'MIN / -1 does not fit the type.';
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
+    if (/assertion failed/.test(msg)) return 'An assert(...) in the cart saw a false condition: the text after the colon (if any) says what must hold.';
     return null;
   }
 

@@ -3087,7 +3087,7 @@ struct EmitCtx {
             break;
         case TermKind::Trap:
             if (dbg && term.loc.line != 0) dbg->note(uint32_t(e.code.size()), term.loc.line, term.loc.col);
-            emit_trap(int(term.trap_reason), "trap");
+            emit_trap(int(term.trap_reason), term.trap_text ? trap_text_of(term.trap_text).c_str() : "trap");
             break;
         case TermKind::None:
             break;

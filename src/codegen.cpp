@@ -5791,6 +5791,26 @@ void CG::exec_stmt_body(const Stmt& s) {
         int default_idx = -1;
         for (size_t i = 0; i < sw->cases.size(); ++i) {
             if (sw->cases[i].is_default) { default_idx = int(i); continue; }
+            if (sw->cases[i].value_hi || !sw->cases[i].alts.empty()) {
+                // GA-LANG-07 stage 2: several values / inclusive ranges in one case
+                const SwitchCase& c = sw->cases[i];
+                const bool uns = sw->subject->ty && sw->subject->ty->is_uint();
+                const size_t n = 1 + c.alts.size();
+                for (size_t k = 0; k < n; ++k) {
+                    const Expr& lo = k == 0 ? *c.value : *c.alts[k - 1].lo;
+                    const Expr* hi = k == 0 ? c.value_hi.get() : c.alts[k - 1].hi.get();
+                    eval(lo);
+                    e.cmp_reg_reg(Reg::r10, Reg::rax);
+                    if (!hi) { e.jcc(Cond::e, case_labels[i]); continue; }
+                    Label skip = e.alloc_label();
+                    e.jcc(uns ? Cond::b : Cond::l, skip);
+                    eval(*hi);
+                    e.cmp_reg_reg(Reg::r10, Reg::rax);
+                    e.jcc(uns ? Cond::be : Cond::le, case_labels[i]);
+                    e.bind(skip);
+                }
+                continue;
+            }
             eval(*sw->cases[i].value);
             e.cmp_reg_reg(Reg::r10, Reg::rax);
             e.jcc(Cond::e, case_labels[i]);
@@ -5958,6 +5978,39 @@ void CG::exec_stmt_body(const Stmt& s) {
         int wildcard_idx = -1;
         for (size_t i = 0; i < ms->arms.size(); ++i) {
             if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
+            if (ms->arms[i].pattern_hi || !ms->arms[i].alts.empty()) {
+                // GA-LANG-07 stage 2: several values / inclusive ranges in one arm
+                const MatchArm& arm = ms->arms[i];
+                const bool uns = subj_t && subj_t->is_uint();
+                Label next = e.alloc_label();
+                Label hit = arm.guard ? e.alloc_label() : arm_labels[i];
+                const size_t n = 1 + arm.alts.size();
+                for (size_t k = 0; k < n; ++k) {
+                    const Expr& lo = k == 0 ? *arm.pattern : *arm.alts[k - 1].lo;
+                    const Expr* hi = k == 0 ? arm.pattern_hi.get() : arm.alts[k - 1].hi.get();
+                    eval(lo);
+                    e.load_reg_mem(Reg::r10, Reg::rbp, subj_slot);
+                    e.cmp_reg_reg(Reg::r10, Reg::rax);
+                    if (!hi) { e.jcc(Cond::e, hit); continue; }
+                    Label skip = e.alloc_label();
+                    e.jcc(uns ? Cond::b : Cond::l, skip);          // subject < lo
+                    eval(*hi);
+                    e.load_reg_mem(Reg::r10, Reg::rbp, subj_slot);
+                    e.cmp_reg_reg(Reg::r10, Reg::rax);
+                    e.jcc(uns ? Cond::be : Cond::le, hit);         // subject <= hi
+                    e.bind(skip);
+                }
+                e.jmp(next);
+                if (arm.guard) {
+                    e.bind(hit);
+                    eval(*arm.guard);
+                    e.cmp_reg_imm32(Reg::rax, 0);
+                    e.jcc(Cond::e, next);
+                    e.jmp(arm_labels[i]);
+                }
+                e.bind(next);
+                continue;
+            }
             eval(*ms->arms[i].pattern);
             // RC32: a guarded literal arm (`3 if c => ...`) is taken only when
             // the pattern matches AND the guard is true; otherwise the next
@@ -6086,6 +6139,10 @@ void CG::exec_stmt_body(const Stmt& s) {
     // entry rip; if catch_depth == 0, trap via UnhandledThrow (the host's
     // trap stub longjmps to the host checkpoint, mirroring runtime_error).
     if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) {
+        if (th->assert_trap) {   // GA-LANG-08: a failed assert traps with its own reason and text
+            emit_trap(int(TrapReason::AssertFailed), trap_text_of(intern_trap_text(th->assert_detail)).c_str());
+            return;
+        }
         if (!ctx.use_context_reg) {
             emit_trap(int(TrapReason::IllegalInstruction),
                       "throw requires a context register (use_context_reg)");
