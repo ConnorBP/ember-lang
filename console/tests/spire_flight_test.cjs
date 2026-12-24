@@ -12,6 +12,8 @@
 //   5. the save survives a restart (CONTINUE appears with the cleared stages), and a corrupted save starts a new one without a trap
 //   6. the left stick flies Romi, the D-pad adds to it and the speed is capped
 //   7. a sit-still control loses (it does not reach the boss in three credits)
+//   8. the polish rules: a held A fires from the gift pick, foes tell before they fire, pick-ups name what they did, a won stage lights its spire,
+//      unused blooms pay 500, the last boss is shorter and the Kitebinder punishes standing in its line, the stage 2 shots and warning are readable
 // ASCII only. Prints "spire_flight_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -175,6 +177,199 @@ const INSTR = lib.instrument(SRC);
     } });
     check(lvlAtBoss >= 2, 'stage ' + (st + 1) + ': the boss fight starts with a level 2 shot or better (level ' + lvlAtBoss + ')');
     check(r.cleared && killT < 7200, 'stage ' + (st + 1) + ': the boss dies before the timeout from the midway checkpoint (cleared ' + r.cleared + ', boss clock ' + killT + ')');
+    if (st === 2) check(killT < 3300, 'the last boss is no grind: the planner (never hit) beats it in under 55 s (boss clock ' + killT + ')');
+  }
+
+  // ---- 8. the polish rules ----
+  // 8a. A held from the gift pick on fires: real menus, A pressed on the gift and never released
+  S.start(INSTR, { saves: [] });
+  {
+    let s = S.idle(30), pulse = 0, held = false, shots = 0, playTicks = 0;
+    for (let i = 0; i < 3000 && playTicks < 60; i++) {
+      let mask = 0;
+      pulse = (pulse + 1) & 3;
+      if (s.fade > 0 && !held) mask = 0;
+      else if (s.mode === 0 || s.mode === 2) mask = pulse === 0 ? A : 0;
+      else if (s.mode === 1) mask = pulse === 0 ? ST : 0;
+      else if (s.mode === 3) { mask = A; held = true; }
+      else if (s.mode === 4) mask = A;
+      s = S.st(mask);
+      if (s.mode === 4 && s.fs === 1) {
+        playTicks++;
+        const n = S.op(40);       // live bolts: [count*(x,y)..., n, pcd, arm, now, pbt] read from the end
+        shots = Math.max(shots, n[n.length - 5]);
+      }
+    }
+    check(held && playTicks >= 60, 'the gift was taken with A and A stayed down into flight');
+    check(shots > 0, 'A held since the gift pick fires at once (' + shots + ' bolts in the first 60 ticks of flight)');
+  }
+  // 8b. fl_tell: windows 16 ticks long ending at the fire tick, with the same x window as the update (static grid)
+  const WIN = { 3: [90, 44, 59, 10, 150], 6: [110, 54, 69, 10, 150], 9: [120, 64, 79, 10, 150], 8: [80, 24, 39, 20, 150], 10: [120, 44, 59, 30, 140] };
+  S.start(INSTR, { saves: [] });
+  S.into(0, 0, 0);
+  let tellBad = 0, tellOn = 0;
+  for (const k of Object.keys(WIN)) {
+    const [per, lo, hi, xl, xh] = WIN[k];
+    for (let t = 0; t < 2 * per; t++) for (const x of [xl - 1, xl + 1, 80, xh - 1, xh + 1]) {
+      const want = (t % per >= lo && t % per <= hi && x > xl && x < xh) ? 1 : 0;
+      const got = S.op(41, +k, t, x)[0];
+      if (got !== want) tellBad++;
+      tellOn += got;
+    }
+  }
+  check(tellBad === 0 && tellOn > 0, 'fl_tell is true exactly in the 16 ticks before each fire tick, inside the x window (' + tellBad + ' mismatches, ' + tellOn + ' true)');
+  check(S.op(41, 1, 50, 80)[0] === 0 && S.op(41, 2, 50, 80)[0] === 0, 'kites and dust never tell (they never fire)');
+  // 8c. in real stage runs every turret volley was told: the foe's tell was on the tick before its fire tick, and it is drawn
+  {
+    const FIRE = { 3: [90, 60, 10, 150], 6: [110, 70, 10, 150], 9: [120, 80, 10, 150], 8: [80, 40, 20, 150], 10: [120, 60, 30, 140] };
+    const fired = {}, told = {}; let drawn = 0, drawnTried = 0;
+    for (let st = 0; st < 3; st++) {
+      S.into(st, 0, 0);
+      const prev = {};
+      for (let i = 0; i < 2400; i++) {
+        if (i % 100 === 0) S.op(3);
+        const sx = S.st(i % 40 < 20 ? U : D);
+        if (sx.mode !== 4) break;
+        const n = S.op(42); let p = 1; const cnt = n[0];
+        for (let e = 0; e < cnt; e++, p += 6) {
+          const [slot, k, et, x16, y16, tl] = n.slice(p, p + 6);
+          const x = x16 / 16;
+          const f = FIRE[k];
+          if (f && et % f[0] === f[1] && x > f[2] + 15 && x < f[3] - 15 && prev[slot] && prev[slot].k === k && prev[slot].et === et - 1) {
+            fired[k] = (fired[k] || 0) + 1;
+            if (prev[slot].tl === 1) told[k] = (told[k] || 0) + 1;
+          }
+          prev[slot] = { k, et, tl };
+          if (tl === 1 && (k === 3 || k === 8 || k === 10) && drawnTried < 40) {
+            // the mouth spot is drawn: its centre pixel is FLAME (index 10)
+            S.op(20);
+            const fb = S.fb(); const W = { 3: 11, 8: 9, 10: 9 }[k];
+            const px = Math.floor(x) - (W >> 1) - 2, py = Math.floor(y16 / 16);
+            drawnTried++;
+            if (fb[py * 160 + px] === 10) drawn++;
+          }
+        }
+      }
+    }
+    const kinds = Object.keys(fired);
+    check(kinds.length >= 3, 'volleys of at least three turret kinds were observed (' + kinds.map((k) => k + ':' + fired[k]).join(' ') + ')');
+    check(kinds.every((k) => told[k] === fired[k]), 'every observed volley was told one tick before (' + kinds.map((k) => k + ':' + (told[k] || 0) + '/' + fired[k]).join(' ') + ')');
+    check(drawn > 0 && drawn >= drawnTried / 2, 'the tell is drawn at the mouth (' + drawn + ' of ' + drawnTried + ' checked frames)');
+  }
+  // 8d. pick-ups say what they did
+  S.start(INSTR, { saves: [] });
+  S.into(2, 0, 0);
+  {
+    let r = S.op(43, 1); check(r[0] === 20 && r[1] === 0 && r[2] === 70 && r[3] === 0 && r[4] === 2, 'a second Thistle: banner THISTLE, level 2 (' + r.join(',') + ')');
+    r = S.op(43, 2); check(r[0] === 21 && r[1] === 1 && r[2] === 70 && r[3] === 1 && r[4] === 2, 'Moonbeam swaps the weapon and keeps the level, banner says SWAPPED (' + r.join(',') + ')');
+    r = S.op(43, 2); check(r[0] === 21 && r[1] === 0 && r[4] === 3, 'a second Moonbeam raises the level to 3 (' + r.join(',') + ')');
+    r = S.op(43, 2); check(r[0] === 21 && r[1] === 2 && r[4] === 3, 'at level 3 the banner says MAX (' + r.join(',') + ')');
+    r = S.op(43, 3); check(r[0] === 22 && r[2] === 70, 'a firefly says FIREFLY');
+    r = S.op(43, 4); check(r[0] === 23, 'a dew says +1 LIFE');
+    r = S.op(43, 5); check(r[0] === 24, 'a star says +1 BLOOM');
+    r = S.op(44, 3); check(r[0] === 25 && r[1] === 70 && r[2] === 2, 'a hit that takes a level says SHOT WEAKER (' + r.join(',') + ')');
+    S.into(2, 0, 0);
+    r = S.op(44, 1); check(r[1] === 0 && r[2] === 1, 'a hit at level 1 takes no level and says nothing about the shot');
+  }
+  // 8e. a won stage raises a spire and lights its lantern; unused blooms pay 500 each
+  S.start(INSTR, { saves: [] });
+  {
+    S.into(0, 2, 0);
+    let s = S.idle(1); S.op(3);
+    const bl0 = 5; let clearAt = -1, score0 = 0, flashAt80 = null, lanternBefore = null, lanternAfter = null, sawResult = false, res = null;
+    for (let i = 0; i < 6000; i++) {
+      if (s.bo_on && s.bo_st === 1 && s.bo_hp > 4) S.op(4, 4);
+      s = S.st(s.fs === 5 ? 0 : (s.bo_on ? (i % 8 < 4 ? A | U : A | D) : A));
+      if (s.fs === 5 && clearAt < 0) { clearAt = i; score0 = s.score; }
+      if (s.fs === 5) {
+        if (s.fs_t === 40) { S.op(20); lanternBefore = S.fb()[53 * 160 + 129]; }
+        if (s.fs_t === 90) { S.op(20); lanternAfter = S.fb()[53 * 160 + 129]; flashAt80 = s.fs_t; }
+      }
+      if (s.mode === 5 && !sawResult) { sawResult = true; res = s; break; }
+    }
+    check(clearAt >= 0 && sawResult, 'the boss falls and the result screen follows');
+    check(lanternBefore !== 14 && lanternAfter === 14, 'the spire lantern core is lit (SPARK) at clear tick 90, not at 40 (' + lanternBefore + ' then ' + lanternAfter + ')');
+    check(res && res.bloom > 0 && res.score - score0 === res.bloom * 500, 'unused blooms pay 500 each (' + (res ? res.score - score0 : '?') + ')');
+  }
+  // 8f. bosses: strength and phase thresholds, the Kitebinder's aimed trio, and "stay at its height and hold A" no longer wins
+  S.start(INSTR, { saves: [] });
+  {
+    const bossAt = (st) => { let s = S.into(st, 2, 0); for (let i = 0; i < 700 && !(s.bo_on && s.bo_st === 1); i++) s = S.st(0); return s; };
+    const maxes = [300, 500, 520];
+    for (let st = 0; st < 3; st++) {
+      let s = S.into(st, 2, 0), mx = 0;
+      for (let i = 0; i < 700 && !(s.bo_on && s.bo_st === 1); i++) { s = S.st(0); mx = Math.max(mx, s.bo_hp); }
+      check(mx === maxes[st], 'boss ' + (st + 1) + ' has ' + maxes[st] + ' strength (' + mx + ')');
+    }
+    const phaseAt = (hp) => { bossAt(2); S.op(4, hp); S.op(3); const s = S.st(0); return s.bo_ph; };
+    check(phaseAt(365) === 0 && phaseAt(364) === 1 && phaseAt(157) === 1 && phaseAt(156) === 2, 'the last boss changes phase at 364 and 156');
+    // the trio: every aimed volley of the Kitebinder (phase 0) has a middle bullet that flies at Romi
+    let s = bossAt(1); let seen = 0, mid = 0, prevNear = 0;
+    for (let i = 0; i < 900 && s.fs === 1; i++) {
+      s = S.st(0); if (i % 50 === 0) S.op(3);
+      const ox = s.bo_x / 256 - 10, oy = s.bo_y / 256;
+      const near = s.bullets.filter((b) => Math.hypot(b.x - ox, b.y - oy) < 14 && b.vx < -0.9);
+      if (near.length >= 3 && prevNear < 3) {
+        seen++;
+        const aim = Math.atan2(s.hy - oy, s.hx - ox);
+        if (near.some((b) => Math.abs(Math.atan2(b.vy, b.vx) - aim) < 0.11)) mid++;
+      }
+      prevNear = near.length;
+    }
+    check(seen >= 2 && mid === seen, 'the Kitebinder fires a trio with one shot along the line to Romi (' + mid + ' of ' + seen + ' volleys)');
+    // "track its height and hold A" from its door loses with three continues
+    let cleared = false, conts = 0;
+    let t = S.into(1, 2, 0);
+    for (let i = 0; i < 16000 && t.mode === 4; i++) {
+      if (t.fs === 4) { if (conts >= 3) break; for (let k = 0; k < 70; k++) t = S.st(0); t = S.st(A); t = S.st(0); conts++; continue; }
+      if (t.fs === 5) { cleared = true; break; }
+      const by = t.bo_on ? t.bo_y / 256 : 77;
+      t = S.st(t.fs === 0 ? (i % 4 === 0 ? A : 0) : (A | (t.hy < by - 2 ? D : (t.hy > by + 2 ? U : 0))));
+    }
+    check(!cleared, 'stage 2: "hold A at the boss\'s height" does not win from the boss door in three continues');
+  }
+  // 8f2. a boss that is about to fly off says so 20 s before; the first gust lane names itself
+  S.start(INSTR, { saves: [] });
+  {
+    let s = S.into(0, 2, 0);
+    for (let i = 0; i < 700 && !(s.bo_on && s.bo_st === 1); i++) s = S.st(0);
+    const ink = (col, y0, y1) => { const f = S.fb(); let n = 0; for (let y = y0; y < y1; y++) for (let x = 0; x < 160; x++) if (f[y * 160 + x] === col) n++; return n; };
+    let before = -1, after = -1;
+    for (let i = 0; i < 7000 && s.bo_on && s.fs === 1; i++) {
+      s = S.st(0); if (i % 40 === 0) S.op(3);
+      if (s.bo_t === 5990) { S.op(20); before = ink(12, 24, 31); }
+      if (s.bo_t === 6010) { S.op(20); after = ink(12, 24, 31); break; }
+    }
+    check(before === 0 && after > 0, 'the boss warns at tick 6000 that it will fly off (amber banner pixels ' + before + ' then ' + after + ')');
+    let gust = -1;
+    for (let st = 0; st < 3 && gust < 0; st++) {
+      s = S.into(st, 0, 0);
+      for (let i = 0; i < 3600 && gust < 0; i++) {
+        s = S.st(A | (i % 60 < 30 ? U : D)); if (i % 80 === 0) S.op(3);
+        if (s.wind !== 0 && s.fs === 1) { S.op(20); gust = ink(7, 34, 43); }
+      }
+    }
+    check(gust > 10, 'the first gust lane shows its banner (' + gust + ' FROST pixels in the banner row)');
+  }
+  // 8g. the look: the stage 2 warning box stays while the word blinks; stage 3 has a wall and no amber town windows; stage 2's sky has no bright lanterns
+  S.start(INSTR, { saves: [] });
+  {
+    let s = S.into(1, 2, 0);
+    S.op(20); const f0 = Array.from(S.fb());
+    for (let i = 0; i < 10; i++) s = S.st(0);
+    S.op(20); const f10 = Array.from(S.fb());
+    const boxOk = (f) => f[58 * 160 + 16] === 0 && f[82 * 160 + 140] === 0 && f[56 * 160 + 14] === 10;
+    check(s.fs === 2 && boxOk(f0) && boxOk(f10), 'the boss warning box is drawn on both blink phases');
+    const word = (f) => { let n = 0; for (let y = 60; y < 67; y++) for (let x = 50; x < 110; x++) if (f[y * 160 + x] === 10) n++; return n; };
+    check(word(f0) > 0 && word(f10) === 0, 'only the word WARNING blinks (' + word(f0) + ' / ' + word(f10) + ' pixels)');
+    // stage 3 sky: a battlement row at the bottom, no amber window pixel anywhere in the sky
+    S.into(2, 0, 0); S.op(22); const sky3 = Array.from(S.fb());
+    S.into(0, 0, 0); S.op(22); const sky1 = Array.from(S.fb());
+    let amber3 = 0, wall3 = 0; for (let i = 0; i < 160 * 144; i++) if (sky3[i] === 12) amber3++;
+    for (let x = 0; x < 160; x++) if (sky3[133 * 160 + x] === 3) wall3++;
+    check(amber3 === 0 && wall3 === 160, 'stage 3: no amber windows and a full battlement wall (amber ' + amber3 + ', wall ' + wall3 + ')');
+    let diff = 0; for (let i = 0; i < 160 * 144; i++) if (sky3[i] !== sky1[i]) diff++;
+    check(diff > 160 * 144 / 3, 'stage 3 does not look like stage 1 (' + diff + ' of ' + 160 * 144 + ' pixels differ)');
   }
 
   console.log('spire_flight_test: ' + checks + ' checks in ' + Math.round((Date.now() - t0) / 1000) + ' s');

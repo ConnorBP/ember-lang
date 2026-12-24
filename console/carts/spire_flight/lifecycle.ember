@@ -34,6 +34,8 @@ fn fl_begin(stage: i64, cp: i64) {
     g_bo_on = false;
     g_bo_st = 0;
     g_note_t = 0;
+    g_pk_t = 0;
+    g_gust_seen = false;
     g_flash = 0;
     g_shake = 0;
     g_graze_t = 0;
@@ -83,6 +85,7 @@ fn fl_tick_play() {
     if (g_pinv > 0) { g_pinv -= 1; }
     if (g_graze_t > 0) { g_graze_t -= 1; }
     if (g_note_t > 0) { g_note_t -= 1; }
+    if (g_pk_t > 0) { g_pk_t -= 1; }
     if (g_flash > 0) { g_flash -= 1; }
     if (g_shake > 0) { g_shake -= 1; }
     g_scroll += 1;
@@ -172,5 +175,7 @@ fn fl_clear_tick() {
     g_shake = 0;
     if (g_fs_t == 1) { fl_bullets_clear(); music_stop(); }
     if (g_fs_t == 8) { sfx_clear(); }
-    if (g_fs_t > 170) { mode_enter(M_RESULT, 0); }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_fs_t == 80) { g_flash = 4; sfx_life(); }     // the spire's lantern is lit
+    if (g_fs_t > 200) { mode_enter(M_RESULT, 0); }
 }
