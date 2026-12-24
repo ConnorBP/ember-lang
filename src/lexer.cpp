@@ -332,7 +332,9 @@ LexResult tokenize(std::string_view src, const char*) {
                     // only covers up to i64::MAX and throws std::out_of_range,
                     // uncaught, past that - which used to crash the whole
                     // process (std::terminate) on this exact kind of literal.
-                    t.ivalue = int64_t(std::stoull(num, nullptr, 10));
+                    const unsigned long long uv = std::stoull(num, nullptr, 10);
+                    t.ivalue = int64_t(uv);
+                    t.wide = uv > (unsigned long long)INT64_MAX;
                 } catch (const std::exception&) {
                     r.ok = false; r.error = "integer literal out of range or malformed: " + num; r.err_line = sl; r.err_col = sc; return r;
                 }

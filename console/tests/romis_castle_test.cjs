@@ -98,7 +98,7 @@ section('1. bundle and files');
   console.log('   bundle ' + cartSrc.length + ' bytes in ' + partNames.length + ' parts');
   check(/^const WINGS_ON: i64 = 0;$/m.test(parts['constants.ember']) && /^const FINALE_ON: i64 = 0;$/m.test(parts['constants.ember']), 'WINGS_ON and FINALE_ON are pinned at 0 (12.1)');
   const emb = fs.readFileSync(path.join(REPO, 'CMakeLists.txt'), 'utf8');
-  check(/carts\/spire_flight\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/romis_castle\.ember\n(\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/[a-z_]+\.ember\n)*\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/launcher\.ember/.test(emb), 'CMakeLists.txt embeds romis_castle after spire_flight and before launcher');
+  check(/carts\/spire_flight\.ember\n\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/romis_castle\.ember\n(\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/[a-z0-9_]+\.ember\n)*\s*\$\{CMAKE_CURRENT_SOURCE_DIR\}\/console\/carts\/launcher\.ember/.test(emb), 'CMakeLists.txt embeds romis_castle after spire_flight and before launcher');
 }
 
 // =====================================================================================================================

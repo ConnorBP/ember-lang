@@ -1,0 +1,23 @@
+// A function that returns a struct and a function with an empty case label: the empty label falls into the next arm, and an enum
+// value outside its variants (arithmetic keeps the enum type) that runs off the end of an exhaustive match traps, on every backend,
+// instead of returning an unset value (host stack bytes through the hidden return pointer).
+// conf-case: empty_label_struct
+// conf-case: enum_off_end_struct
+enum Dir : i32 { North = 0, East = 1, South = 2 }
+struct S { x: i64; y: i64; z: i64; }
+fn f(x: i64) -> S {
+    switch (x) {
+        case 1:
+        case 2: return S { x: 1, y: 2, z: 3 };
+        default: return S { x: 7, y: 8, z: 9 };
+    }
+}
+fn a(d: Dir) -> S {
+    match (d) {
+        Dir::North => { return S { x: 1, y: 2, z: 3 }; },
+        Dir::East => { return S { x: 4, y: 5, z: 6 }; },
+        Dir::South => { return S { x: 7, y: 8, z: 9 }; }
+    }
+}
+fn empty_label_struct() -> i64 { let p: S = f(1); let q: S = f(2); let r: S = f(5); return p.x + p.z + q.y * 100 + r.x * 1000 + r.z; }
+fn enum_off_end_struct() -> i64 { let p: S = a(Dir::South + Dir::East); return p.x + p.z; }

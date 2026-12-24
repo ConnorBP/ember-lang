@@ -81,6 +81,8 @@
 #include "../src/context.hpp"
 #include "../src/ember_pass.hpp"
 #include "../src/thin_ir.hpp"
+#include "../src/thin_lower.hpp"
+#include "../src/lifecycle.hpp"
 
 #if defined(__x86_64__) && defined(__linux__)
 #include <csignal>
@@ -90,11 +92,18 @@
 #include <unistd.h>
 #endif
 #include <climits>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <map>
+#include <set>
+#include <sstream>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -492,6 +501,101 @@ int64_t tw_fake_ntok_mul_u8(int64_t a, int64_t b) { return a * b + 13; }
 int64_t tw_fake_ntok_div_i16(int64_t a, int64_t b) { return a - b + 17; }
 }  // namespace
 
+
+// ── GA-PERF-07 helpers: the static charge of a lowered function ────────────
+// What the ThinIR lowering charges at a function's entry (the BudgetCheck of
+// the entry block) and how many bytes its CopyBytes instructions move.
+struct FnCharge { std::string name; int64_t entry_units = 0; int64_t copy_bytes = 0; };
+static bool lowered_charges(const std::string& src, std::vector<FnCharge>& out) {
+    auto lr = tokenize(src, "<x86tw_repair>");
+    if (!lr.ok) return false;
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) return false;
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    NativeTable nt;
+    auto layouts = build_struct_layouts(prog);
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) return false;
+    // Typed globals as a host wires them, so a script with an array or struct
+    // global lowers (the case the place-base charge is about).
+    HostGlobalsLayout tgl;
+    GlobalsBlock gb;
+    std::string lerr;
+    if (!compute_host_globals_layout(prog, layouts, tgl, &lerr) ||
+        !register_host_globals(prog, tgl, gb, &lerr)) return false;
+    gb.base = 0x10000000;                       // baked, never dereferenced
+    CodeGenCtx ctx;
+    ctx.globals_base = gb.base;
+    ctx.globals_index = &gb.index;
+    ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    ctx.safe_defaults();
+    for (auto& fn : prog.funcs) {
+        ThinFunction tf;
+        try { tf = lower_function(fn, ctx); } catch (...) { return false; }
+        FnCharge c; c.name = fn.name;
+        if (!tf.blocks.empty())
+            for (auto& in : tf.blocks[0].instrs)
+                if (in.op == ThinOp::BudgetCheck) c.entry_units += in.imm.i;
+        for (auto& b : tf.blocks)
+            for (auto& in : b.instrs)
+                if (in.op == ThinOp::CopyBytes) c.copy_bytes += in.meta.len;
+        out.push_back(c);
+    }
+    return true;
+}
+// The entry charge of every function as the TREE-WALKER emits it (emit-only,
+// any host): the imm32 of the first `sub r10, imm32` (49 81 EA) of the
+// function's code, which is the budget check of emit_budget_check.
+static bool tw_entry_units(const std::string& src, const NativeTable& nt,
+                           std::map<std::string, int64_t>& out, std::string& err) {
+    auto lr = tokenize(src, "<x86tw_units>");
+    if (!lr.ok) { err = "lex"; return false; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { err = "parse"; return false; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    auto layouts = build_struct_layouts(prog);
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) { err = "sema: " + (sr.errors.empty() ? std::string() : sr.errors[0].msg); return false; }
+    GlobalsBlock gb;
+    g_globals_for_codegen = nullptr;
+    CodeGenCtx ctx;
+    ctx.globals_base = 0x10000000;
+    ctx.dispatch_base = 0x20000000;
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    ctx.use_context_reg = true;
+    ctx.emit_budget_checks = true;
+    for (auto& fn : prog.funcs) {
+        CompiledFn cf; std::string e;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &e)) { err = fn.name + ": " + e; return false; }
+        const auto& by = cf.bytes;
+        bool found = false;
+        for (size_t i = 0; i + 6 < by.size(); ++i)
+            if (by[i] == 0x49 && by[i + 1] == 0x81 && by[i + 2] == 0xEA) {
+                int32_t v; std::memcpy(&v, &by[i + 3], 4);
+                out[fn.name] = v; found = true; break;
+            }
+        if (!found) { err = fn.name + ": no budget check in the code"; return false; }
+    }
+    return true;
+}
+static std::string slurp_file(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::ostringstream ss; ss << f.rdbuf();
+    return ss.str();
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // keep the log if a JIT case crashes
     std::printf("=== x86tw_repair_test ===\n");
@@ -766,6 +870,87 @@ int main() {
               f.compiled ? "result " + std::to_string(f.result) + " used " + std::to_string(f.budget_used)
                          : f.reason);
     }
+
+
+    // ── [9c] GA-PERF-07: an index, a field access or a view of an array is
+    // charged for the access, not for the whole array; a ternary used as the
+    // base is still charged as a copy. The tree-walker charges the same units
+    // as the ThinIR lowering: the entry charge of every function, read out of
+    // the tree-walker's code (emit-only, so on every host) and out of the
+    // lowering's entry BudgetCheck.
+    {
+        struct Case { const char* name; const char* src; int64_t lo, hi; };
+        const Case cases[] = {
+            {"place bases (index, field, view of arrays of 16 KB / 4 KB elements)",
+             "struct P { x: i64; y: i64; pad: u8[4000]; }\n"
+             "fn main() -> i64 {\n"
+             "  let mut a: u8[16000]; a[5] = 1;\n"
+             "  let mut ps: P[2]; ps[1].y = 2;\n"
+             "  let v = a[..];\n"
+             "  return (a[5] as i64) + ps[1].y + v.len;\n}\n", 1, 3100},   // the two locals cost 3000 to declare; each access a few
+            {"a ternary as the base of a field access is a copy",
+             "struct P { x: i64; pad: u8[8000]; }\n"
+             "fn f(c: bool) -> i64 { let mut p: P; let mut q: P; p.x = 1; q.x = 2; return (c ? p : q).x; }\n"
+             "fn main() -> i64 { return f(true); }\n", 5000, 1000000},   // 5035 with the copy of the ternary (3 x 1000), 4035 without
+        };
+        for (const Case& c : cases) {
+            NativeTable nt;
+            std::map<std::string, int64_t> tw, ir;
+            std::string err;
+            const bool a = tw_entry_units(c.src, nt, tw, err);
+            std::vector<FnCharge> lc;
+            const bool b = lowered_charges(c.src, lc);
+            for (auto& x : lc) ir[x.name] = x.entry_units;
+            int64_t total = 0; for (auto& kv : ir) total += kv.second;
+            check(a && b && tw == ir, (std::string("[9c] tree-walker and ThinIR charge the same: ") + c.name).c_str(),
+                  a ? "differs or lowering failed" : err);
+            check(b && total >= c.lo && total <= c.hi, (std::string("[9c] the charge is in range: ") + c.name).c_str(),
+                  "units " + std::to_string(total));
+        }
+    }
+
+#ifdef EMBER_LANG_FIXTURES
+    // ── [9d] GA-PERF-07 guard: the charge must stay at least the copy. For every
+    // function of the language suite that compiles here, the units charged at
+    // its entry (the lowering's block cost of the whole body) are at least the
+    // bytes of its CopyBytes instructions divided by 8. This is what stops a
+    // loop that moves much memory for few units: a change that lets a copy go
+    // unmetered fails here. No function of the suite is an exception, before or
+    // after the place-base change (that change only lowers the charge of an
+    // access that copies nothing).
+    {
+        std::vector<std::string> bad;
+        int files = 0, fns = 0, skipped = 0, with_global_aggregate = 0;
+        std::vector<std::string> paths;
+        for (auto& de : std::filesystem::directory_iterator(EMBER_LANG_FIXTURES)) {
+            const std::string fn = de.path().filename().string();
+            if (de.path().extension() != ".ember") continue;
+            if (fn.rfind("valid_", 0) != 0 && fn.rfind("runtime_", 0) != 0) continue;
+            paths.push_back(de.path().string());
+        }
+        std::sort(paths.begin(), paths.end());
+        for (auto& path : paths) {
+            std::vector<FnCharge> cs;
+            const std::string text = slurp_file(path);
+            if (!lowered_charges(text, cs)) { ++skipped; continue; }
+            ++files;
+            if (text.find("global ") != std::string::npos && text.find("[") != std::string::npos) ++with_global_aggregate;
+            const std::string base = std::filesystem::path(path).filename().string();
+            for (auto& c : cs) {
+                ++fns;
+                if (c.entry_units * 8 >= c.copy_bytes) continue;
+                bad.push_back(base + ":" + c.name + " (units " + std::to_string(c.entry_units) +
+                              ", copy bytes " + std::to_string(c.copy_bytes) + ")");
+            }
+        }
+        std::string detail = std::to_string(files) + " scripts checked, " + std::to_string(skipped) +
+                             " skipped (front end refuses them or they need natives), " + std::to_string(fns) + " functions";
+        std::printf("[9d] %s; %d with a global and an array\n", detail.c_str(), with_global_aggregate);
+        for (size_t i = 0; i < bad.size() && i < 8; ++i) detail += "; " + bad[i];
+        check(files > 400 && bad.empty(),
+              "[9d] every function's entry charge covers its CopyBytes / 8", detail);
+    }
+#endif
 
     // ── [10] RC32: guards on literal and `_` match arms ────────────────────
     {

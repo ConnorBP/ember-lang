@@ -1,0 +1,14 @@
+// expect: 42
+// `&f` inside a namespace gives the handle of M::f; `&M::f` from outside is the same handle.
+namespace M {
+    fn f(x: i64) -> i64 { return x + 2; }
+    fn inside() -> i64 {
+        let h = &f;
+        return h(10);
+    }
+}
+fn main() -> i64 {
+    let g = &M::f;
+    if (M::inside() != 12) { return 1; }
+    return g(40);
+}

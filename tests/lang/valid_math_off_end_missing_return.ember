@@ -1,0 +1,26 @@
+// expect: 42
+// matrix-case: empty_label => 20
+// matrix-case: enum_off_end => trap none
+// matrix-case: enum_off_end_in_range => 30
+// Running off the end of a non-void function: an empty case label falls into the next arm, and an enum value outside its
+// variants (arithmetic keeps the enum type) that reaches the end of an exhaustive match traps on every backend (the
+// tree-walker, ThinIR, the JIT) instead of returning an unset value.
+enum Dir : i32 { North = 0, East = 1, South = 2 }
+fn f(x: i64) -> i64 {
+    switch (x) {
+        case 1:
+        case 2: return 20;
+        default: return 7;
+    }
+}
+fn a(d: Dir) -> i64 {
+    match (d) {
+        Dir::North => { return 10; },
+        Dir::East => { return 20; },
+        Dir::South => { return 30; }
+    }
+}
+fn empty_label() -> i64 { return f(1); }
+fn enum_off_end() -> i64 { let mut d: Dir = Dir::South; d = ~d; return a(d); }
+fn enum_off_end_in_range() -> i64 { return a(Dir::South); }
+fn main() -> i64 { if (f(1) != 20 || f(2) != 20 || f(5) != 7 || a(Dir::East) != 20) { return 1; } return 42; }

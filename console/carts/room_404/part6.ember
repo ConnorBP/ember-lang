@@ -1,0 +1,366 @@
+fn resolve_choice(ctx: i64, sel: i64) {
+    if (ctx == 0) {
+        // Ms. Halvorsen (Double Empathy encounter)
+        g_halv_talked = true;
+        if (g_shutdown) {
+            if (sel == 0) {
+                g_strain = clamp_i64(g_strain - 10, 0, 100);
+                open_dialog(14, 2, 0);
+            } else {
+                g_scene = 1;
+            }
+            return;
+        }
+        match (sel) {
+            0 => { // Small Talk (masked miss)
+                g_strain = clamp_i64(g_strain + 12, 0, 100);
+                spawn_popup(90, 56, 5);
+                open_dialog(13, 2, 0);
+            },
+            1 => { // Direct Ask -> Double Empathy click!
+                g_halv_revealed = true;
+                g_strain = clamp_i64(g_strain - 18, 0, 100);
+                g_spoons = clamp_i64(g_spoons + 1, 0, 6);
+                add_clue(0); // Literal Note
+                add_skill(5); // Show Note
+                check_door404_unlock();
+                spawn_popup(90, 48, 3);
+                sfx_clue();
+                open_dialog(5, 2, 0);
+            },
+            2 => { // Silence / Step back
+                g_load = clamp_i64(g_load - 8, 0, 100);
+                open_dialog(14, 2, 0);
+            },
+            _ => { // Show Note
+                g_strain = clamp_i64(g_strain - 10, 0, 100);
+                open_dialog(6, 2, 0);
+            }
+        }
+    } else if (ctx == 1) {
+        // 403 Dinner Party Host (Masking Debt mechanic!)
+        if (g_shutdown) {
+            g_load = clamp_i64(g_load - 12, 0, 100);
+            open_dialog(18, 3, 0);
+            return;
+        }
+        match (sel) {
+            0 => { // Polite Smile -> passes cleanly NOW, banks Delayed Masking Debt!
+                g_party_masked_wins += 1;
+                if (g_debt.len < cap(g_debt)) { g_debt.push(1); }
+                g_load = clamp_i64(g_load + 10, 0, 100);
+                spawn_popup(80, 50, 2);
+                sfx_confirm();
+                open_dialog(8, 3, 0);
+            },
+            1 => { // Direct Ask -> honest friction, zero debt
+                g_strain = clamp_i64(g_strain + 6, 0, 100);
+                open_dialog(17, 3, 0);
+            },
+            2 => { // Step Back -> lowers glare load
+                g_load = clamp_i64(g_load - 15, 0, 100);
+                spawn_popup(80, 52, 1);
+                open_dialog(18, 3, 0);
+            },
+            _ => { // Show Note -> softens the room + Host portrait shifts!
+                g_party_softened = true;
+                g_load = clamp_i64(g_load - 24, 0, 100);
+                spawn_popup(80, 50, 1);
+                sfx_clue();
+                open_dialog(19, 3, 0);
+            }
+        }
+    } else if (ctx == 3 || ctx == 5) {
+        // Moth Jar / Armchair Shutdown real 2-option choice!
+        if (sel == 0) {
+            trigger_ending(1); // BEHIND GLASS
+        } else {
+            g_shutdown = false;
+            g_spoons = 6;
+            g_load = clamp_i64(g_load - 20, 0, 100);
+            g_strain = clamp_i64(g_strain - 20, 0, 100);
+            g_scene = 1;
+            sfx_confirm();
+        }
+    } else if (ctx == 4) {
+        // Coat-Rack Guest (Double Empathy confidant!)
+        match (sel) {
+            0 => { // Small Talk -> mild mismatch
+                g_strain = clamp_i64(g_strain + 5, 0, 100);
+                open_dialog(25, 6, 0);
+            },
+            _ => { // Silence / Step Back / Show Note -> warm click + unlocks Coat Moth Stamp!
+                g_guest_befriended = true;
+                g_load = clamp_i64(g_load - 14, 0, 100);
+                g_strain = clamp_i64(g_strain - 10, 0, 100);
+                spawn_popup(28, 60, 1);
+                sfx_clue();
+                open_dialog(24, 6, 0);
+            }
+        }
+    } else {
+        // 404 Finale!
+        if (g_clues.len >= 3 && g_halv_revealed) {
+            match (sel) {
+                0 => { trigger_ending(3); }, // CLEAR SIGNAL
+                1 => { trigger_ending(2); }, // HEARD
+                2 => { trigger_ending(0); }, // UNHEARD
+                _ => { trigger_ending(1); }  // BEHIND GLASS
+            }
+        } else if (g_halv_revealed) {
+            match (sel) {
+                0 => { trigger_ending(2); }, // HEARD
+                1 => { trigger_ending(0); }, // UNHEARD
+                _ => { trigger_ending(1); }  // BEHIND GLASS
+            }
+        } else if (g_shutdown) {
+            match (sel) {
+                0 => { trigger_ending(1); }, // BEHIND GLASS
+                _ => { trigger_ending(0); }  // UNHEARD
+            }
+        } else {
+            match (sel) {
+                0 => { trigger_ending(0); }, // UNHEARD
+                _ => { trigger_ending(1); }  // BEHIND GLASS
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Per-Tick Simulation
+// ----------------------------------------------------------------------------
+fn update_ambient() {
+    // Moths orbit gently around warm jar
+    let calm_div: i64 = g_calm ? 2 : 1;
+    for (let mut i: i64 = 0; i < g_moths.len; i += 1) {
+        let mut m: Room404::Moth = g_moths[i];
+        m.phase = (m.phase + 1) & 31;
+        if ((g_ticks & (15 * calm_div)) == 0) {
+            let r: i64 = next_rng() & 3;
+            m.vx += (r - 1);
+            if (m.x < 28 * 16) { m.vx = 4; }
+            if (m.x > 46 * 16) { m.vx = -4; }
+            if (m.y < 46 * 16) { m.vy = 3; }
+            if (m.y > 64 * 16) { m.vy = -3; }
+            m.vx = clamp_i64(m.vx, -5, 5);
+            m.vy = clamp_i64(m.vy, -4, 4);
+        }
+        m.x += m.vx / calm_div;
+        m.y += m.vy / calm_div;
+        g_moths[i] = m;
+    }
+
+    // Normalized window & storm rain streaks (projected tightly inside each room's window/arch!)
+    if (!g_calm) {
+        for (let mut i: i64 = 0; i < g_rain.len; i += 1) {
+            let mut d: Room404::RainDrop = g_rain[i];
+            d.y += d.spd;
+            d.x -= 2;
+            if (d.y >= 80) { d.y -= 80; d.x = (next_rng() % 160); }
+            if (d.x < 0) { d.x += 160; }
+            g_rain[i] = d;
+        }
+    }
+
+    // Floating popups
+    let mut i: i64 = 0;
+    while (i < g_popups.len) {
+        let mut p: Room404::Popup = g_popups[i];
+        p.life -= 1;
+        if ((p.life & 3) == 0) { p.y -= 1; }
+        if (p.life <= 0) {
+            g_popups.remove_swap(i);
+        } else {
+            g_popups[i] = p;
+            i += 1;
+        }
+    }
+}
+
+fn update_play() {
+    // Handle room fade transition
+    if (g_fade_phase == 1) {
+        g_fade_t += 2;
+        if (g_fade_t >= 16) {
+            enter_room_now();
+            g_fade_phase = 2;
+        }
+        return;
+    } else if (g_fade_phase == 2) {
+        g_fade_t -= 2;
+        if (g_fade_t <= 0) {
+            g_fade_t = 0;
+            g_fade_phase = 0;
+        }
+    }
+
+    if (btnp(BTN_START)) {
+        g_prev_scene = 1;
+        g_pause_sel = 0;
+        g_scene = 5;
+        sfx_ui();
+        return;
+    }
+    if (btnp(BTN_SELECT)) {
+        g_prev_scene = 1;
+        g_nb_sel = 0;
+        g_sel_hint_seen = true;
+        g_scene = 4;
+        sfx_ui();
+        return;
+    }
+
+    // Hold B: 3-beat Stimming / Grounding mechanic (IN -> HOLD -> OUT)!
+    if (!btn(BTN_B)) { g_b_consumed = false; }
+    if (btn(BTN_B) && !g_b_consumed) {
+        if (!g_grounding) {
+            g_grounding = true;
+            g_ground_t = 0;
+            sfx_ground();
+        }
+        g_moving = false;
+        g_ground_t += 1;
+        let beat_ph: i64 = g_ground_t % 90;
+        if (beat_ph == 30) {
+            // Soft HOLD cue
+            if (!g_muted) { voice(2, g_calm ? 1 : 2); tone(196, 196, 55); }
+        } else if (beat_ph == 60) {
+            // Soft OUT exhale cue
+            if (!g_muted) { voice(2, g_calm ? 1 : 2); tone(196, 155, 85); }
+        } else if (beat_ph == 0 && g_ground_t > 0) {
+            // Completed 1 full 3-beat breath cycle!
+            g_load = clamp_i64(g_load - 10, 0, 100);
+            g_strain = clamp_i64(g_strain - 9, 0, 100);
+            g_ground_cycles_done += 1;
+            g_rested_count += 1;
+            g_ground_hint_retired = true;
+            spawn_popup(g_px / 16, calc_floor_y(g_pz / 16) - 24, 6);
+            sfx_ground();
+            if (g_shutdown && g_load < 60 && g_strain < 60) {
+                g_shutdown = false;
+                if (g_spoons == 0) { g_spoons = 1; }
+                spawn_popup(g_px / 16, calc_floor_y(g_pz / 16) - 34, 0);
+            }
+        }
+        update_music();
+        return;
+    } else if (g_grounding) {
+        g_grounding = false;
+        g_music_state = -1;
+        update_music();
+    }
+
+    // 2.5D Movement (D-pad or Left Analog Stick!)
+    let mx: i64 = read_move_x();
+    let mz: i64 = read_move_z();
+    let spd_x: i64 = g_shutdown ? 12 : 18;
+    let spd_z: i64 = g_shutdown ? 10 : 15;
+
+    if (mx != 0 || mz != 0) {
+        g_moving = true;
+        g_onboard_idle_t = 0;
+        if (mx != 0) { g_onboard_moved_x = true; }
+        if (mz != 0) { g_onboard_moved_z = true; }
+        g_walk_t += 1;
+        let dx: i64 = (mx * spd_x) / 127;
+        let dz: i64 = (mz * spd_z) / 127;
+        g_px = clamp_i64(g_px + dx, WX_MIN * 16, WX_MAX * 16);
+        g_pz = clamp_i64(g_pz + dz, Z_MIN * 16, Z_MAX * 16);
+        if (mx < 0) { g_facing = 0; }
+        else if (mx > 0) { g_facing = 1; }
+
+        if ((g_walk_t % (g_shutdown ? 20 : 14)) == 0) {
+            sfx_step();
+        }
+        // Record path for trailing Alter Ego shadow
+        if ((g_walk_t & 3) == 0) {
+            if (g_trail.len >= cap(g_trail)) {
+                let mut k: i64 = 1;
+                while (k < g_trail.len) {
+                    g_trail[k - 1] = g_trail[k];
+                    k += 1;
+                }
+                g_trail[g_trail.len - 1] = Room404::TrailPt { x: g_px, z: g_pz, facing: g_facing as i32 };
+            } else {
+                g_trail.push(Room404::TrailPt { x: g_px, z: g_pz, facing: g_facing as i32 });
+            }
+        }
+    } else {
+        g_moving = false;
+        g_onboard_idle_t += 1;
+    }
+
+    if (g_debt_whisper_t > 0) { g_debt_whisper_t -= 1; }
+
+    // Smooth Alter Ego lag follow
+    if (g_trail.len > 0) {
+        let tpt: Room404::TrailPt = g_trail[0];
+        let mut tx: i64 = tpt.x;
+        let mut tz: i64 = tpt.z;
+        if (g_px > tx) { tx -= 6 * 16; } else { tx += 6 * 16; }
+        tx = clamp_i64(tx, WX_MIN * 16, WX_MAX * 16);
+        tz = clamp_i64(tz, Z_MIN * 16, Z_MAX * 16);
+        g_ego_x += (tx - g_ego_x) / 14;
+        g_ego_z += (tz - g_ego_z) / 14;
+        g_ego_facing = tpt.facing as i64;
+    }
+
+    // Alter Ego anxious short whisper bubbles
+    if (g_ego_msg_t > 0) {
+        g_ego_msg_t -= 1;
+    } else {
+        g_ego_cd -= 1;
+        if (g_ego_cd <= 0 && g_room != 0 && g_room != 5) {
+            g_ego_msg_t = 180;
+            g_ego_cd = g_calm ? 420 : 300;
+            if (g_room == 3) { g_ego_msg_id = 1; }      // "too loud"
+            else if (g_debt_total > 0) { g_ego_msg_id = 3; } // "sounded blunt?"
+            else if (g_strain > 35) { g_ego_msg_id = 0; }    // "smile more"
+            else { g_ego_msg_id = 2; }                       // "act normal"
+        }
+    }
+
+    // Ambient room sensory load
+    if (g_room == 3 && !g_party_softened) {
+        let rate: i64 = g_calm ? 90 : 45;
+        if ((g_ticks % rate) == 0) {
+            g_load = clamp_i64(g_load + 1, 0, 100);
+            if (g_load >= 90 && !g_shutdown) {
+                g_shutdown = true;
+                spawn_popup(g_px / 16, calc_floor_y(g_pz / 16) - 24, 2);
+            }
+        }
+    } else if (g_room == 0) {
+        // Safe room gently recovers!
+        if ((g_ticks % 40) == 0) {
+            g_load = clamp_i64(g_load - 1, 0, 100);
+            g_strain = clamp_i64(g_strain - 1, 0, 100);
+        }
+        g_spoon_cd += 1;
+        if (g_spoon_cd >= 240 && g_spoons < 6) {
+            g_spoon_cd = 0;
+            g_spoons += 1;
+            spawn_popup(g_px / 16, calc_floor_y(g_pz / 16) - 22, 0);
+        }
+    } else if (g_room == 4 && (g_ticks % 120) == 0) {
+        g_load = clamp_i64(g_load + (g_calm ? 0 : 1), 0, 100);
+    }
+
+    // Pipe rhythm pulse sound in 405: TAP.. pause.. TAP.. tap (matches dialog 16 & 4-0-4 clue!)
+    if (g_room == 4 && !g_calm) {
+        let ph: i64 = g_ticks % 120;
+        if (ph == 0 || ph == 40 || ph == 62) {
+            sfx_tap();
+        }
+    }
+
+    // Interaction [A]
+    if (btnp(BTN_A)) {
+        let pid: i64 = get_prompt_id();
+        if (pid != 0) {
+            do_interact(pid);
+        }
+    }
+}
+

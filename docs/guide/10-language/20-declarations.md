@@ -32,7 +32,7 @@ fn add(a: i64, b: i64) -> i64 {
 }
 ```
 
-Parameters are comma-separated `name: type` pairs. Structs **can** be passed by value across a function call boundary (shipped 2026-07-10). A struct ≤8 bytes is passed in one register; a struct >8 bytes uses the Win64 hidden-pointer by-value path. A native by-value arg is rejected only if its registered struct size exceeds 128 bytes. A fn can `return V3 { ... };` directly and pass a struct literal / struct-returning call as a by-value arg. See `docs/spec/TYPE_SYSTEM.md` §12 + `docs/spec/CODEGEN_SPEC.md` §16.
+Parameters are comma-separated `name: type` pairs. Structs **can** be passed by value across a function call boundary (shipped 2026-07-10). A struct ≤8 bytes is passed in one register; a struct >8 bytes uses the Win64 hidden-pointer by-value path. A native by-value arg is rejected only if its registered struct size exceeds 128 bytes. A fn can `return V3 { ... };` directly and pass a struct literal / struct-returning call as a by-value arg. A struct value may come from any expression of that struct type: a local, a field (`pr.a`), an element (`arr[i]`, `garr[next()]`, evaluated once), a ternary, a call, or a field of a call (`mk(4).pos`). It can be an argument, a nested field of a struct literal, or a `return` value, and it is always a copy: the callee writing its parameter never changes the source. The rules against a slice of a local outliving its frame apply to these shapes too. See `docs/spec/TYPE_SYSTEM.md` §12 + `docs/spec/CODEGEN_SPEC.md` §16.
 
 ```ember
 struct Rect {
@@ -303,6 +303,10 @@ fn main() -> i64 {
 - Inside `namespace M`, a bare `P` or `E::B` names `M::P` / `M::E::B` first and falls back to a top-level type of
   that name. There is no syntax to reach a top-level type that a same-named type in the current namespace
   shadows: rename one of them.
+- Inside `namespace M`, a bare call `helper(x)` resolves a native first, then a top-level function, then `M::helper`.
+  A lambda written inside `M` follows the same rule, so it can call its sibling functions by their bare names.
+  `&f` inside `M` is the handle of `M::f` (a top-level `f` has priority, as for calls), and `&M::f` from outside is
+  the same handle, unless a linked module is named `M`, which keeps priority.
 - A namespace may be reopened later in the file or by an `import`, and two namespaces may each declare a type
   with the same name.
 - Namespaces do not nest: `A::B::P` is an error.

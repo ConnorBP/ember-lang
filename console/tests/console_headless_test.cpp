@@ -1141,6 +1141,31 @@ static void sec_sandbox() {
                   contains(d[0].msg, "coroutines are not available on the console"),
               "err_yield: load record at gen's line");
     }
+    {   // `new` and `delete`: the console has no heap; a plain load error with the line, never a crash (JIT: address 0)
+        struct HeapCase { const char* file; const char* word; const char* needle; };
+        const HeapCase hc[] = {{"err_new.ember", "new Node", "`new` is not available"},
+                               {"err_delete.ember", "delete head", "`delete` is not available"}};
+        for (const HeapCase& c : hc) {
+            const std::string s = fixture(c.file);
+            for (int be = 0; be <= 1; ++be) {   // 0 = JIT where there is one, 1 = interpreter
+                cold_start_defaults();
+                ec_set_backend(be);
+                const int rc = load_raw(s, 1);
+                const auto d = diag();
+                check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == line_of(s, c.word) &&
+                          contains(d[0].msg, c.needle) && contains(d[0].msg, "has no heap") && d.size() == 1,
+                      std::string(c.file) + " (backend " + std::to_string(be) + "): one load record at the line, 'has no heap'");
+            }
+            ec_set_backend(0);
+            // a hot swap to such a source keeps the running build
+            cold_start_defaults();
+            check(load(fx_swap_base, 1) == 0, std::string(c.file) + ": base loads");
+            const int builds = ec_stat(10);
+            check(load(s, 0) == -1 && ec_stat(10) == builds && ec_stat(4) == 0,
+                  std::string(c.file) + ": a hot swap to it is refused, same build");
+            check(ec_tick(0) == 0, std::string(c.file) + ": the previous program keeps ticking");
+        }
+    }
     {
         cold_start_defaults();
         const int rc = load(fixture("err_reload_param.ember"), 1);
@@ -1982,7 +2007,7 @@ static bool pal_is_cairnlight(const std::string& src, int ticks) {
     }
     return !pal_is_console_now();
 }
-// The five showcase games draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
+// The five showcase games and room_404 draw with their own 16 colours from boot (palette() in their load_palette); the colours and glow marks after 300
 // ticks of no input, pinned from a real run (the same pins as console_abi_test.cjs, which reads them through the web module)
 struct OwnPal { const char* name; const char* hex; int glow[16]; };
 static const OwnPal kOwnPal[] = {
@@ -1991,6 +2016,7 @@ static const OwnPal kOwnPal[] = {
         {"kiln_stack", "0d0a0c1b14182e22284d3b3f7c625ebfa496fff1dc46a6a8e8b438a8599e60a856d941363f73bfe6732cffcf5cfff7d6", {0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 16, 0, 48, 80, 96}},
         {"drift_rock", "04060d080e1c111b321d2e4e3550705b7d9e9bc0d9eef7ff184e5e28a5bd7ef3ff992820ef4e35f59e24ffe56efffbe6", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 80, 32, 64, 64, 80, 96}},
         {"prism_break", "07091411162c1c24442f3b6656658f98a8cfc8d4f0f2f6ff441236d92662ff6b2bffce292ee86c19d8ff8d5cffffffff", {0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 48, 64, 48, 64, 48, 96}},
+        {"room_404", "0b0d121418221f253330394b49556c6d7a929ea8b8e8ebf02a171c6e2329c84437e87a4af4b24effe3993b5169789bb8", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 64, 80, 0, 0}},
 };
 static const OwnPal* own_pal_of(const std::string& name) {
     for (const OwnPal& p : kOwnPal) if (name == p.name) return &p;
@@ -7255,6 +7281,40 @@ static void sec_float_pin() {
                                 std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
 }
 
+// ------------------------------------------------------------------ libm parity pin (GA-POCKET-08)
+// libm_parity.ember folds an exact fingerprint of the result of every transcendental native (21 functions, over 100,000
+// inputs each, specials included) into one integer per function and traces them on tick 302. They are pinned in
+// libm_parity.golden: the interpreter, the JIT (x86-64 and AArch64, QEMU too) and both web modules must print the same
+// 21 lines. They differ on glibc, macOS and MinGW libm, which is why the natives are musl's (thirdparty/musl_libm).
+static void sec_libm_pin() {
+    section(48, "libm parity pin");
+    cold_start_defaults();
+    std::string want;
+    if (!read_file(g_repo + "/console/tests/fixtures/libm_parity.golden", &want)) {
+        check(false, "libm_parity.golden is readable");
+        return;
+    }
+    check(load(fixture("libm_parity.ember"), 1) == 0, "libm_parity loads");
+    std::string got;
+    int trapped = 0;
+    for (int t = 1; t <= 302; ++t) {
+        if (ec_tick(0) != 0) ++trapped;
+        const std::string log(ec_log_ptr(), size_t(ec_log_len()));
+        size_t i = 0;
+        while (i < log.size()) {
+            size_t e = log.find('\n', i);
+            if (e == std::string::npos) e = log.size();
+            got += "t" + std::to_string(t) + " " + log.substr(i, e - i) + "\n";
+            i = e + 1;
+        }
+        ec_log_clear();
+    }
+    check(trapped == 0, "libm_parity: 302 ticks run without a trap");
+    check(got == want, "libm_parity: the 21 traced hashes equal libm_parity.golden" +
+                           (got == want ? std::string() : " (first difference near byte " + std::to_string(
+                                std::mismatch(got.begin(), got.end(), want.begin(), want.end()).first - got.begin()) + ")"));
+}
+
 // ------------------------------------------------------------------ native shims and host exceptions (all builds)
 // Every console native is registered through a noexcept NativeShim: a host exception becomes a pending trap that is
 // delivered at the call site (line, column) on every backend, the web included.
@@ -7743,7 +7803,7 @@ int main(int argc, char** argv) {
 
     const std::vector<std::string> names = {
         "last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater",
-        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "launcher"
+        "ember_pong", "cinder_run", "ember_pinball", "blaze_maze", "steamworks", "tidewatch", "sunward", "updraft", "cairnlight", "glasskey_hall", "lantern_wall", "spire_flight", "romis_castle", "wyrm_grid", "lantern_cross", "kiln_stack", "drift_rock", "prism_break", "room_404", "launcher"
     };
     sec_nomodule();
     sec_shapes();
@@ -7808,6 +7868,7 @@ int main(int argc, char** argv) {
     sec_music_slides();
     sec_compiled_size(live_ember);
     sec_float_pin();
+    sec_libm_pin();
     sec_shims();
 #ifndef __EMSCRIPTEN__
     if (g_backend_mode != 1) sec_jit();

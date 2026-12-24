@@ -1,0 +1,15 @@
+// A lambda in a namespace calls a sibling by its bare name: the escape analysis must see that
+// `keep` stores its slice in a global, so a slice of a local cannot be passed to it.
+// expect-error: cannot pass a slice derived from a stack local
+global g: i64[] = [0];
+namespace M {
+    fn keep(s: i64[]) -> i64 { g = s; return 0; }
+    fn go() -> i64 {
+        let f = fn() -> i64 {
+            let mut a: i64[4] = [1, 2, 3, 4];
+            return keep(a[..]);
+        };
+        return f();
+    }
+}
+fn main() -> i64 { return M::go(); }

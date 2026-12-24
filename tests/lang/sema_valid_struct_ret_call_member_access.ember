@@ -1,3 +1,5 @@
+// expect: 1
+// (sema_valid_: the WebAssembly emitter refuses struct arguments and returns, so the backend corpus does not take this file.)
 struct Point { x: i64; y: i64; }
 
 fn make_point(x: i64, y: i64) -> Point {
@@ -6,7 +8,7 @@ fn make_point(x: i64, y: i64) -> Point {
 }
 
 // Field access directly on a struct-returning call result (no intermediate
-// `let`) is also not one of the two allowed shapes.
+// `let`) is allowed: the call result is a temporary the field is read from.
 fn main() -> i64 {
     let r: i64 = make_point(1, 2).x;
     return r;

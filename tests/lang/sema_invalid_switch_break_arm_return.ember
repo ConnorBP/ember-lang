@@ -1,0 +1,9 @@
+// expect-error: not all paths return a value
+// One arm leaves the switch with `break`: the function can run off the end.
+fn f(n: i64) -> i64 {
+    switch (n) {
+        case 0: { if (n == 0) { break; } return 1; }
+        default: return 2;
+    }
+}
+fn main() -> i64 { return f(0); }

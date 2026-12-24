@@ -39,6 +39,16 @@ let big: u64 = 18446744073709551615;
 let ratio: f64 = 3.14159;
 ```
 
+**Constants take the type they are used with.** An integer expression made only of literals, with unary `-` and `~`
+and the operators `+ - * & | ^ << >>`, is folded first and then checked against the type it is used with: `let c: i32 =
+-1`, `f(-1)` for an `i32` parameter, `a > -1`, `let n: i32 = 6 * 7`, `const K: i32 = -7`, `global g: i8[3] = [-1, 2, -3]`
+and `-2147483648` as an `i32` all compile. A value that does not fit is an error that names it (`300 does not fit u8`).
+In a ternary the wanted type reaches both arms. A float literal expression takes `f32` where `f32` is wanted
+(`let f: f32 = -0.25`). An integer literal still does not become a float, and a named `const K: i64` does not become an `i32`.
+
+A decimal literal above 9223372036854775807 is an error (`9999999999999999999 does not fit i64`) unless it becomes a `u64`
+(`let u: u64 = 18446744073709551615;`). Hex patterns such as `0xFFFFFFFFFFFFFFFD` stay legal in any 64-bit integer.
+
 ### Widening and Narrowing
 
 Safe widening conversions happen implicitly: `i8` to `i16` to `i32` to `i64`, `u8` to `u16` to `u32` to `u64`, and

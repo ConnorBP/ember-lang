@@ -1,0 +1,418 @@
+fn draw_room_scene() {
+    let mut items: Room404::DrawItem[16] = [
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 },
+        Room404::DrawItem { z: 0, kind: 0, wx: 0 }
+    ];
+    let mut cnt: i64 = 0;
+
+    // Hero & Ego always participate in Z-sort
+    items[cnt] = Room404::DrawItem { z: g_pz / 16, kind: 0, wx: g_px / 16 };
+    cnt += 1;
+    if (g_room != 0 && g_room != 5) {
+        items[cnt] = Room404::DrawItem { z: g_ego_z / 16, kind: 1, wx: g_ego_x / 16 };
+        cnt += 1;
+    }
+
+    match (g_room) {
+        0 => { // 401 Quiet Apt (bookcase, billowing drapes, curled moth chart, pendant cord, fringed rug!)
+            draw_room_walls(C_NIGHT, C_INK, C_STEEL);
+            draw_floor_plane(C_DUSK, C_NIGHT, C_SLATE);
+            // Warm cozy stitched rug w/ tassels leading toward Desk & Door 401
+            draw_curved_rug(36, 92, 88, 17, C_OXBLOOD, C_RUST, C_EMBER);
+            // Crooked overflowing bookcase on far left back wall
+            draw_skew_quad(18, 28, 33, 27, 32, 77, 18, 77, C_OXBLOOD, C_INK);
+            color(C_RUST); line(19, 44, 32, 44); line(19, 60, 32, 60);
+            draw_book_stack(20, 44, 3, 0);
+            draw_book_stack(21, 60, 2, 2);
+            // Curled moth pin chart + pinned sticky note above shelf
+            draw_skew_quad(36, 33, 52, 32, 51, 50, 35, 51, C_NIGHT, C_INK);
+            color(C_STEEL); rectb(36, 34, 15, 16);
+            pset(40, 39, C_MOTH); pset(41, 40, C_AMBER); pset(42, 39, C_MOTH);
+            pset(46, 44, C_PAPER); pset(47, 45, C_MIST); pset(48, 44, C_PAPER);
+            draw_skew_quad(47, 29, 52, 28, 52, 33, 47, 34, C_AMBER, C_INK);
+            // Arched Rain Window w/ billowing draped curtains!
+            color(C_INK); circ(75, 42, 18); rect(57, 42, 36, 22);
+            color(C_GLASS); circ(75, 42, 16); rect(59, 42, 32, 20);
+            color(C_DRIFT);
+            for (d in g_rain) {
+                let rx: i64 = 59 + (d.x * 32) / 160;
+                let ry: i64 = 30 + (d.y * 32) / 80;
+                line(rx, ry, max_i64(59, rx - 2), min_i64(61, ry + 3));
+            }
+            color(C_STEEL);
+            rect(74, 26, 2, 36); rect(59, 45, 32, 2);
+            circb(75, 42, 17);
+            // Billowing side drapes
+            draw_skew_quad(52, 28, 60, 29, 63, 64, 54, 63, C_OXBLOOD, C_INK);
+            draw_skew_quad(90, 29, 98, 28, 96, 63, 87, 64, C_OXBLOOD, C_INK);
+            color(C_RUST); line(55, 30, 58, 62); line(94, 30, 91, 62);
+            // Curved pendant lamp cord swaying softly above desk
+            let lsway: i64 = g_calm ? 0 : (((g_ticks / 24) & 1) == 0 ? 0 : 1);
+            draw_cord_curve(75, WALL_TOP, 75 + lsway, 34, 2, C_INK);
+            color(C_SLATE); rect(71 + lsway, 34, 8, 3);
+            light(95); pset(75 + lsway, 37, C_MOTH); light(-1);
+            // Subtle Moth Jar stippled warm cone spilling onto rug
+            draw_light_cone(36, 10, 42, 28, 56, 86, C_OXBLOOD);
+            // Radiator w/ curved pipe beneath window
+            draw_radiator(60, 66, 28);
+            // Exit door (warm light leak invites leaving when ready!)
+            draw_door(126, 401, false, false);
+            let d401x: i64 = calc_screen_x(126, 0) - 9;
+            color(C_AMBER);
+            rect(d401x, 78, 18, 1);
+            // Props
+            items[cnt] = Room404::DrawItem { z: 26, kind: 2, wx: 34 }; cnt += 1; // Moth Jar
+            items[cnt] = Room404::DrawItem { z: 48, kind: 3, wx: 76 }; cnt += 1; // Desk
+            items[cnt] = Room404::DrawItem { z: 76, kind: 4, wx: 132 }; cnt += 1; // Armchair
+        },
+        1 => { // 4F Hallway (canted arched doors, sagging conduits, corkboard clutter, fire alarm, sconces!)
+            let stage: i64 = get_hall_stage();
+            draw_room_walls(C_DUSK, C_NIGHT, C_STEEL);
+            draw_floor_plane(C_SLATE, C_DUSK, C_NIGHT);
+            // Drooping fringed hallway runner rug
+            draw_curved_rug(18, 95, 124, 14, C_OXBLOOD, C_RUST, C_SCARF);
+            // Sagging ceiling conduit tubes & overhead pipes
+            draw_cord_curve(0, 18, 80, 22, 4, C_STEEL);
+            draw_cord_curve(80, 22, 159, 18, 4, C_STEEL);
+            draw_cord_curve(2, 21, 157, 21, 3, C_INK);
+            // Corner curved vertical radiator riser pipe on left wall edge
+            color(C_RUST); rect(15, WALL_TOP, 3, FLOOR_BACK_Y - WALL_TOP);
+            color(C_SCARF); line(16, WALL_TOP, 16, FLOOR_BACK_Y);
+            // Overhead fluorescent lamps + soft stippled floor cones
+            let lamp_n: i64 = (stage >= 3) ? 4 : 3;
+            for (let mut i: i64 = 0; i < lamp_n; i += 1) {
+                let lx: i64 = (lamp_n == 3) ? (36 + i * 44) : (26 + i * 36);
+                let blink: bool = !g_calm && (i == 1) && (stage < 3) && ((g_ticks % 90) > 82);
+                light(blink ? 20 : 95);
+                color(blink ? C_SLATE : ((stage >= 3 && i == 2) ? C_AMBER : C_PAPER));
+                rect(lx - 8, WALL_TOP + 1, 16, 2);
+                light(-1);
+                if (!blink) {
+                    draw_light_cone(lx, 12, lx, 28, WALL_TOP + 4, 78, C_DUSK);
+                }
+            }
+            // Doors 401..405 (canted arched doorways!)
+            draw_door(19, 401, false, false);
+            draw_door(49, 402, false, false);
+            draw_door(79, 403, false, false);
+            draw_door(108, 404, g_door404_open, !g_door404_open);
+            draw_door(138, 405, false, false);
+            // Stage 3 warm amber spill under Door 404!
+            if (stage >= 3 || g_door404_open) {
+                let d404x: i64 = calc_screen_x(108, 0) - 9;
+                light(100);
+                color(C_AMBER);
+                rect(d404x, 78, 18, 2);
+                color(C_OXBLOOD);
+                rect(d404x - 2, 80, 22, 4);
+                draw_stipple_rect(d404x - 5, 82, 28, 6, C_OXBLOOD);
+                light(-1);
+            }
+            // Quirky tilted red fire-alarm box on right wall above corkboard
+            draw_skew_quad(146, 27, 154, 28, 153, 36, 145, 35, C_SCARF, C_INK);
+            color(C_PAPER); pset(150, 31, C_PAPER);
+            // Overflowing crooked corkboard mounted cleanly on right wall!
+            draw_skew_quad(143, 41, 158, 42, 157, 62, 142, 61, C_OXBLOOD, C_INK);
+            color(C_STEEL); line(143, 41, 158, 42); line(142, 61, 157, 62);
+            color(C_PAPER);
+            draw_skew_quad(145, 44, 150, 45, 149, 50, 144, 49, C_PAPER, C_INK);
+            if (stage >= 1) { draw_skew_quad(151, 46, 156, 45, 155, 51, 150, 52, C_MIST, C_INK); }
+            if (stage >= 2) { draw_skew_quad(145, 52, 152, 53, 151, 58, 144, 57, C_AMBER, C_INK); }
+            if (stage >= 3) { light(100); pset(153, 55, C_MOTH); pset(154, 56, C_AMBER); light(-1); }
+            // Elevator display (4 -> 4. -> 9/0 -> 404!) — wide enough for full "404"!
+            draw_ink_box(1, 28, 20, 10, C_INK, C_SLATE, C_STEEL);
+            light(95);
+            color((stage >= 3 || g_door404_open) ? C_AMBER : C_SCARF);
+            cursor(2, 30);
+            if (stage >= 3 || g_door404_open) { text("4"); color(C_MOTH); text("04"); }
+            else if (stage == 2) {
+                if (!g_calm && ((g_ticks % 120) > 90)) { text(" 9"); }
+                else if (!g_calm && ((g_ticks % 120) > 60)) { text(" 0"); }
+                else { text(" 4."); }
+            } else if (stage == 1) {
+                text(" 4.");
+            } else {
+                text(" 4");
+            }
+            light(-1);
+            // Midground Z-depth props
+            items[cnt] = Room404::DrawItem { z: 46, kind: 21, wx: 8 }; cnt += 1;   // Payphone
+            items[cnt] = Room404::DrawItem { z: 66, kind: 5, wx: 62 }; cnt += 1;   // Bench
+            items[cnt] = Room404::DrawItem { z: 74, kind: 7, wx: 34 }; cnt += 1;   // Fern
+            items[cnt] = Room404::DrawItem { z: 80, kind: 6, wx: 120 }; cnt += 1;  // Rail Post
+        },
+        2 => { // 402 Ms. Halvorsen (varied quirky clocks + ledger stacks + spotlight CLEAR of every clock!)
+            draw_room_walls(g_halv_revealed ? C_DUSK : C_NIGHT, C_INK, g_halv_revealed ? C_AMBER : C_FOG);
+            draw_floor_plane(C_DUSK, C_NIGHT, C_SLATE);
+            // Warm spotlight cone tucked strictly BELOW the clocks (soft tapered feather!)
+            if (g_halv_revealed) {
+                draw_light_cone(90, 14, 90, 44, 56, 94, C_OXBLOOD);
+            }
+            // Oval stitched knit rug under Halvorsen
+            draw_curved_rug(68, 90, 44, 14, g_halv_revealed ? C_RUST : C_SLATE, g_halv_revealed ? C_AMBER : C_STEEL, C_PAPER);
+            // Hanging articulated magnifying lamp cord above her
+            draw_cord_curve(90, WALL_TOP, 90, 50, 1, C_STEEL);
+            color(C_STEEL); line(86, 51, 94, 51);
+            light(g_halv_revealed ? 100 : 50);
+            pset(90, 52, g_halv_revealed ? C_MOTH : C_FOG);
+            light(-1);
+            // 4 varied cartoonish wall clocks (round, cuckoo w/ pendulum, oval, slanted!)
+            let psw: i64 = g_calm ? 0 : ((((g_ticks / 14) & 1) == 0) ? -2 : 2);
+            draw_clock_var(30, 36, 0, psw);
+            draw_clock_var(52, 42, 1, psw);
+            draw_clock_var(74, 34, 2, psw);
+            draw_clock_var(100, 38, 3, psw);
+            // Framed moth sketch peeking beside radiator
+            draw_skew_quad(18, 46, 30, 45, 29, 60, 17, 61, C_NIGHT, C_INK);
+            pset(23, 52, C_MOTH); pset(24, 53, C_AMBER); pset(25, 52, C_MOTH);
+            // Towering crooked ledger/book stacks by walls
+            draw_book_stack(60, 77, 5, 2);
+            draw_book_stack(111, 77, 4, 1);
+            draw_radiator(30, 66, 26);
+            draw_door(128, 402, false, false);
+            items[cnt] = Room404::DrawItem { z: 44, kind: 8, wx: 46 }; cnt += 1;   // Radio Desk
+            items[cnt] = Room404::DrawItem { z: 38, kind: 9, wx: 90 }; cnt += 1;   // Ms. Halvorsen
+            items[cnt] = Room404::DrawItem { z: 72, kind: 10, wx: 114 }; cnt += 1; // Tea Table
+        },
+        3 => { // 403 Dinner Party (bowed heavy drapes, slanted art, glare tube on cords, crosshatched sides!)
+            let wcol: i64 = g_party_softened ? C_FOG : C_MIST;
+            draw_room_walls(wcol, C_STEEL, C_PAPER);
+            draw_floor_plane(C_FOG, C_SLATE, C_DUSK);
+            // Crosshatched chiaroscuro shadows on left/right edges
+            draw_hatch_rect(18, WALL_TOP, 22, FLOOR_BACK_Y - WALL_TOP, 4, C_SLATE);
+            draw_hatch_rect(118, WALL_TOP, 24, FLOOR_BACK_Y - WALL_TOP, 4, C_SLATE);
+            // Overhead slanted glare tube suspended on twin sagging cords
+            draw_cord_curve(46, WALL_TOP, 46, 29, 1, C_INK);
+            draw_cord_curve(114, WALL_TOP, 114, 29, 1, C_INK);
+            light(g_calm ? 65 : (g_party_softened ? 75 : 100));
+            draw_skew_quad(38, 26, 122, 27, 122, 31, 38, 30, g_party_softened ? C_MIST : C_PAPER, C_INK);
+            light(-1);
+            if (!g_party_softened) {
+                draw_light_cone(80, 48, 80, 92, 32, 78, C_MIST);
+            }
+            // Slanted framed abstract painting above Host
+            draw_skew_quad(60, 35, 84, 34, 83, 52, 59, 53, C_DUSK, C_INK);
+            color(C_STEEL); line(64, 46, 79, 39);
+            color(C_RUST); circ(72, 43, 3);
+            // Steamed arched rain window w/ bowed heavy drapes
+            color(C_INK); circ(101, 41, 10); rect(91, 41, 20, 17);
+            color(C_GLASS); circ(101, 41, 8); rect(93, 41, 16, 15);
+            color(C_DRIFT);
+            for (d in g_rain) {
+                let rx: i64 = 93 + (d.x * 16) / 160;
+                let ry: i64 = 34 + (d.y * 20) / 80;
+                pset(rx, ry, C_DRIFT);
+            }
+            draw_skew_quad(87, 30, 93, 31, 95, 58, 89, 57, C_OXBLOOD, C_INK);
+            draw_skew_quad(109, 31, 115, 30, 113, 57, 107, 58, C_OXBLOOD, C_INK);
+            // Stitched dining carpet
+            draw_curved_rug(40, 96, 80, 18, C_SLATE, C_STEEL, C_PAPER);
+            // Stopped wall clock 9:14 (distinct antique style!)
+            draw_clock_var(40, 38, 0, 0);
+            draw_door(128, 403, false, false);
+            items[cnt] = Room404::DrawItem { z: 22, kind: 19, wx: 20 }; cnt += 1; // Leaning Coat Tree
+            items[cnt] = Room404::DrawItem { z: 34, kind: 18, wx: 28 }; cnt += 1; // Coat-Rack Guest
+            items[cnt] = Room404::DrawItem { z: 38, kind: 11, wx: 80 }; cnt += 1; // Host
+            items[cnt] = Room404::DrawItem { z: 44, kind: 12, wx: 56 }; cnt += 1; // Guest L
+            items[cnt] = Room404::DrawItem { z: 44, kind: 13, wx: 108 }; cnt += 1; // Guest R
+            items[cnt] = Room404::DrawItem { z: 62, kind: 14, wx: 80 }; cnt += 1; // Dining Table
+        },
+        4 => { // 405 Laundry Room (rounded cartoonish dryers, snaking pipes, gauge, shelf, bare bulb, mop!)
+            draw_room_walls(C_SLATE, C_DUSK, C_MIST);
+            draw_floor_plane(C_DUSK, C_SLATE, C_NIGHT);
+            // Snaking overhead copper pipe w/ flanged elbows & round pressure gauge!
+            color(C_RUST); rect(18, 28, 116, 4);
+            color(C_SCARF); line(18, 29, 134, 29);
+            color(C_INK); rect(56, 27, 3, 6); rect(98, 27, 3, 6);
+            // Round pressure gauge
+            color(C_INK); circ(122, 34, 5); color(C_PAPER); circ(122, 34, 3);
+            color(C_SCARF); line(122, 34, 124, 32);
+            // Sagging wooden wall shelf stuffed w/ tilted soap boxes & hanging socks
+            draw_skew_quad(50, 36, 120, 38, 120, 41, 50, 39, C_OXBLOOD, C_INK);
+            draw_skew_quad(56, 31, 63, 30, 62, 37, 55, 37, C_PAPER, C_INK);
+            draw_skew_quad(66, 32, 72, 33, 71, 38, 65, 38, C_AMBER, C_INK);
+            draw_skew_quad(108, 32, 115, 31, 114, 38, 107, 38, C_GLASS, C_INK);
+            // Swaying bare bulb on curved cord
+            let bsw: i64 = g_calm ? 0 : (((g_ticks / 22) & 1) == 0 ? 0 : 1);
+            draw_cord_curve(88, WALL_TOP, 88 + bsw, 33, 2, C_INK);
+            light(95); pset(88 + bsw, 34, C_MOTH); light(-1);
+            // Crooked mop & metal bucket beside right dryer
+            color(C_STEEL); line(146, 52, 150, 77);
+            draw_skew_quad(141, 70, 151, 70, 150, 78, 142, 78, C_STEEL, C_INK);
+            color(C_GLASS); line(142, 72, 150, 72);
+            draw_door(26, 405, false, false);
+            // Fuse box on left wall (9:14 tripped breaker!) — clear of Door 405!
+            draw_ink_box(19, 46, 9, 14, C_NIGHT, C_STEEL, C_INK);
+            color(C_SCARF);
+            pset(23, 52, C_EMBER);
+            draw_cord_curve(23, 46, 23, 31, 1, C_INK);
+            // 3 Chunky Rounded Cartoonish Front-Loading Dryers w/ rivets, latch & frothy bubbles!
+            for (let mut i: i64 = 0; i < 3; i += 1) {
+                let dx: i64 = 52 + i * 24;
+                draw_ink_box(dx, 44, 21, 34, C_STEEL, C_MIST, C_INK);
+                color(C_INK); pset(dx + 2, 46, C_INK); pset(dx + 18, 46, C_INK);
+                color(C_DUSK); rect(dx + 2, 47, 13, 4);
+                // Control dial & LED
+                color(C_AMBER);
+                pset(dx + 17, 48, C_MOTH);
+                // Thick round drum bezel + hinged latch
+                color(C_INK); circ(dx + 10, 62, 8);
+                color(C_MIST); circb(dx + 10, 62, 7);
+                color(C_PAPER); rect(dx + 16, 61, 2, 3);
+                color(C_INK); circ(dx + 10, 62, 6);
+                let ang: i64 = g_calm ? 0 : ((g_ticks / 8 + i * 3) & 3);
+                light(78);
+                color(C_FOG);
+                match (ang) {
+                    0 => { line(dx + 7, 62, dx + 13, 62); pset(dx + 8, 60, C_SCARF); pset(dx + 12, 64, C_PAPER); },
+                    1 => { line(dx + 8, 59, dx + 12, 65); pset(dx + 12, 61, C_PAPER); pset(dx + 7, 63, C_DRIFT); },
+                    2 => { line(dx + 10, 58, dx + 10, 66); pset(dx + 11, 64, C_SCARF); pset(dx + 9, 60, C_PAPER); },
+                    _ => { line(dx + 12, 59, dx + 8, 65); pset(dx + 8, 63, C_PAPER); pset(dx + 11, 60, C_DRIFT); }
+                }
+                light(-1);
+                // Gentle steam curls above vents
+                if (!g_calm) {
+                    let sy_st: i64 = 41 - ((g_ticks / 10 + i * 5) % 8);
+                    pset(dx + 6 + ((g_ticks / 16 + i) & 1), sy_st, C_MIST);
+                    pset(dx + 12, max_i64(26, sy_st - 3), C_FOG);
+                }
+            }
+            // Copper Steam Pipe pulsing 4-0-4 rhythm: TAP.. pause.. TAP.. tap!
+            color(C_INK); rect(131, 24, 7, 54);
+            color(C_RUST); rect(132, 24, 5, 54);
+            color(C_SCARF); rect(133, 24, 2, 54);
+            color(C_INK); rect(130, 38, 9, 2); rect(130, 62, 9, 2);
+            // Small puddle beneath riser pipe
+            color(C_GLASS); rect(128, 79, 12, 2);
+            let ph: i64 = g_ticks % 120;
+            if (ph < 10 || (ph >= 40 && ph < 54) || (ph >= 62 && ph < 72)) {
+                light(100);
+                color(C_AMBER);
+                circb(134, 48, 7);
+                color(C_MOTH);
+                circb(134, 48, 4);
+                light(-1);
+            }
+            items[cnt] = Room404::DrawItem { z: 44, kind: 22, wx: 56 }; cnt += 1;  // Lost & Found
+            items[cnt] = Room404::DrawItem { z: 68, kind: 15, wx: 72 }; cnt += 1;  // Basket
+            items[cnt] = Room404::DrawItem { z: 58, kind: 16, wx: 112 }; cnt += 1; // Fold table
+        },
+        _ => { // 404 Walkable Storm Roof Landing (oversized crooked skylight, Gothic mullions, skyline, puddles!)
+            draw_room_walls(C_INK, C_INK, C_STEEL);
+            draw_floor_plane(C_NIGHT, C_INK, C_DUSK);
+            // Sweeping diagonal storm wall crosshatching
+            draw_hatch_rect(18, WALL_TOP, 32, 54, 4, C_DUSK);
+            draw_hatch_rect(110, WALL_TOP, 32, 54, 4, C_DUSK);
+            // Oversized crooked stone archway & skylight framing storm/dawn sky!
+            let dawn: bool = g_clues.len >= 3 && g_halv_revealed;
+            color(dawn ? C_OXBLOOD : C_GLASS);
+            circ(80, 50, 31);
+            rect(49, 50, 62, 28);
+            // Crooked chimney & antenna skyline silhouettes outside arch
+            color(C_INK);
+            rect(55, 62, 9, 16); rect(57, 56, 3, 6);
+            rect(96, 58, 11, 20); line(101, 58, 102, 46); line(98, 50, 106, 49);
+            // Sweeping diagonal storm cloud bands
+            color(dawn ? C_RUST : C_NIGHT);
+            draw_skew_quad(54, 34, 96, 30, 92, 36, 50, 40, dawn ? C_RUST : C_NIGHT, dawn ? C_RUST : C_NIGHT);
+            draw_skew_quad(64, 44, 108, 40, 106, 45, 62, 49, dawn ? C_OXBLOOD : C_DUSK, dawn ? C_OXBLOOD : C_DUSK);
+            // Dramatic wind-slanted rain sheets & swirling wind ribbons
+            if (!g_calm) {
+                color(C_DRIFT);
+                for (d in g_rain) {
+                    let rx: i64 = 52 + (d.x * 56) / 160;
+                    let ry: i64 = 24 + (d.y * 50) / 80;
+                    if ((rx - 80) * (rx - 80) + (ry - 50) * (ry - 50) < 784 || ry > 50) {
+                        line(rx, ry, max_i64(52, rx - 3), min_i64(76, ry + 5));
+                    }
+                }
+                let wx_r: i64 = 58 + ((g_ticks / 2) % 34);
+                draw_cord_curve(wx_r, 56, min_i64(104, wx_r + 18), 54, 2, C_MIST);
+            }
+            // Bowed Gothic arch mullions & thick stone ring
+            color(dawn ? C_AMBER : C_PAPER);
+            circb(80, 50, 31);
+            circb(80, 50, 29);
+            line(49, 50, 49, 78); line(111, 50, 111, 78);
+            color(C_STEEL);
+            draw_cord_curve(80, 20, 80, 78, 2, dawn ? C_AMBER : C_STEEL);
+            line(50, 52, 110, 50);
+            // Distant stars / moths
+            light(100);
+            pset(68, 32, C_MOTH); pset(88, 36, C_PAPER); pset(76, 42, C_AMBER); pset(92, 28, C_DRIFT);
+            light(-1);
+            // Warm glowing amber roof puddles reflecting the arch
+            color(dawn ? C_OXBLOOD : C_GLASS);
+            rect(30, 96, 18, 4); rect(108, 102, 22, 4);
+            color(dawn ? C_AMBER : C_DRIFT);
+            line(33, 97, 44, 97); line(112, 103, 126, 103);
+            // Ornate curved iron parapet guardrail scrollwork!
+            color(C_STEEL);
+            line(0, 120, 62, 120); line(98, 120, 159, 120);
+            for (let mut rx: i64 = 8; rx < 58; rx += 12) {
+                line(rx, 120, rx, 124);
+                circb(rx + 6, 122, 2);
+            }
+            for (let mut rx: i64 = 104; rx < 154; rx += 12) {
+                line(rx, 120, rx, 124);
+                circb(rx + 6, 122, 2);
+            }
+            items[cnt] = Room404::DrawItem { z: 22, kind: 17, wx: 80 }; cnt += 1;  // Alter Ego
+            items[cnt] = Room404::DrawItem { z: 38, kind: 25, wx: 52 }; cnt += 1;  // Echo 3 (405)
+            items[cnt] = Room404::DrawItem { z: 52, kind: 24, wx: 112 }; cnt += 1; // Echo 2 (403)
+            items[cnt] = Room404::DrawItem { z: 64, kind: 23, wx: 44 }; cnt += 1;  // Echo 1 (402)
+            items[cnt] = Room404::DrawItem { z: 92, kind: 26, wx: 80 }; cnt += 1;  // Return arch -> 4F
+        }
+    }
+
+    render_sorted_props(items[..], cnt);
+
+    // Diegetic idle micro-arrows around Nora in 401 before first movement
+    if (g_scene == 1 && g_room == 0 && g_onboard_idle_t > 120 && !(g_onboard_moved_x && g_onboard_moved_z)) {
+        light(100);
+        let p_pt: Room404::ScreenPt = project_pt(g_px / 16, g_pz / 16);
+        pset(p_pt.sx - 10, p_pt.sy - 6, C_AMBER);
+        pset(p_pt.sx + 10, p_pt.sy - 6, C_AMBER);
+        pset(p_pt.sx, p_pt.sy + 3, C_AMBER);
+        light(-1);
+    }
+
+    // Floating crisp status popups (tight pill background!)
+    light(100);
+    for (p in g_popups) {
+        let py: i64 = max_i64(16, p.y - 24);   // above the [A] prompt
+        let pw: i64 = (p.kind == 0) ? 24 : ((p.kind == 3 || p.kind == 4 || p.kind == 7) ? 30 : 34);
+        let px: i64 = clamp_i64(p.x - pw / 2, 4, 156 - pw);
+        color(C_INK);
+        rect(px - 2, py - 2, pw + 4, 9);
+        color(p.kind == 2 ? C_SCARF : ((p.kind == 3 || p.kind == 7) ? C_MOTH : C_AMBER));
+        rectb(px - 2, py - 2, pw + 4, 9);
+        cursor(px + 1, py);
+        match (p.kind) {
+            0 => { text("E +1"); },
+            1 => { text("CALMER"); },
+            2 => { text("DEBT+1"); },
+            3 => { text("CLUE!"); },
+            4 => { text("SKILL!"); },
+            5 => { text("STRAIN"); },
+            6 => { text("BREATH"); },
+            _ => { text("STAMP!"); }
+        }
+    }
+    light(-1);
+}
+

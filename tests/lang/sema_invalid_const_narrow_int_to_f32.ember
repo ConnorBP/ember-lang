@@ -1,0 +1,3 @@
+// GA-LANG-06: an integer literal still does not become a float.
+// expect-error: let type mismatch
+fn main() -> i64 { let a: f32 = 1; return 0; }

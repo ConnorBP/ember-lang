@@ -334,6 +334,8 @@ struct ThinTerm {
     uint32_t false_target = 0;// Branch false-target id (0 if none for Jmp).
     VReg ret = 0;             // Return value vreg (0 = void return).
     uint8_t trap_reason = 0;  // Trap reason ordinal (TrapReason).
+    Loc loc{};                // Trap source location (0 = none: the backends report the last
+                              // instruction's). Not serialized.
 };
 
 struct ThinBlock {

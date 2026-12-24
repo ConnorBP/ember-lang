@@ -1,0 +1,9 @@
+// expect-error: not all paths return a value
+// A guarded arm covers nothing: `true if c` and `false` are not exhaustive.
+fn f(b: bool, c: bool) -> i64 {
+    match (b) {
+        true if c => { return 1; },
+        false => { return 2; }
+    }
+}
+fn main() -> i64 { return f(true, true); }

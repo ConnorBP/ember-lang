@@ -1392,7 +1392,68 @@ struct Checker {
     // same-signedness widening is represented by the ordinary typed CastExpr
     // so codegen sees the conversion explicitly; narrowing/signedness changes
     // remain available only through source-level `as`.
+    // GA-LANG-06: an expression built only from untyped integer literals with
+    // unary - / ~ and the binary operators + - * & | ^ << >> takes the narrow
+    // integer type it is used with. The whole tree is folded in i64 first
+    // (so `-2147483648` works although 2147483648 alone does not fit i32) and
+    // checked against `want`; it then becomes ONE IntLit of that type. A tree
+    // that cannot be folded (division, a named const, a typed operand) is
+    // left to the ordinary rules. Idempotent: the result is a typed IntLit.
+    static bool is_untyped_int_const_tree(const Expr& e, bool& has_op) {
+        if (auto* l = dynamic_cast<const IntLit*>(&e))
+            return !l->computed && !l->wide && (!l->ty || (l->ty->prim == Prim::I64 && l->ty->enum_name.empty()));
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+            if (u->op != UnaryExpr::Op::Neg && u->op != UnaryExpr::Op::BitNot) return false;
+            has_op = true;
+            return is_untyped_int_const_tree(*u->operand, has_op);
+        }
+        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+            switch (b->op) {
+            case BinExpr::Op::Add: case BinExpr::Op::Sub: case BinExpr::Op::Mul:
+            case BinExpr::Op::And: case BinExpr::Op::Or: case BinExpr::Op::Xor:
+            case BinExpr::Op::Shl: case BinExpr::Op::Shr: break;
+            default: return false;
+            }
+            if (b->is_overload) return false;
+            has_op = true;
+            return is_untyped_int_const_tree(*b->lhs, has_op) && is_untyped_int_const_tree(*b->rhs, has_op);
+        }
+        return false;
+    }
+    static bool int_value_fits(int64_t v, Prim p) {
+        switch (p) {
+        case Prim::U8:  return v >= 0 && v <= 0xFF;
+        case Prim::U16: return v >= 0 && v <= 0xFFFF;
+        case Prim::U32: return v >= 0 && v <= 0xFFFFFFFFLL;
+        case Prim::U64: return v >= 0;
+        case Prim::I8:  return v >= -128 && v <= 127;
+        case Prim::I16: return v >= -32768 && v <= 32767;
+        case Prim::I32: return v >= -2147483648LL && v <= 2147483647LL;
+        default: return true;
+        }
+    }
+    // `demand_bare`: a lone literal that does not fit is an error too (check_value
+    // is a demand; a BinExpr operand is only a hint, its bare literal keeps the old rules).
+    void fold_narrow_const(ExprPtr& slot, const Type* want, bool demand_bare = true) {
+        if (!slot || !want || !is_num_int(want) || !want->enum_name.empty() || !want->struct_name.empty() ||
+            want->prim == Prim::I64) return;
+        bool has_op = false;
+        if (!is_untyped_int_const_tree(*slot, has_op)) return;
+        if (!has_op && !demand_bare) return;
+        int64_t v;
+        if (!try_eval_const_i64(*slot, v, true)) return;
+        if (!int_value_fits(v, want->prim)) {
+            if (want->prim == Prim::U64 && !has_op) return;   // a bare literal: adapt_int_lit's rule
+            sema_err(std::to_string(v) + " does not fit " + want->to_string(), slot->loc.line, slot->loc.col);
+        }
+        if (!has_op) return;   // a bare literal that fits: adapt_int_lit does it
+        auto lit = std::make_unique<IntLit>();
+        lit->loc = slot->loc; lit->v = v; lit->computed = true; lit->ty = want;
+        slot = std::move(lit);
+    }
+
     const Type* check_value(ExprPtr& slot, const Type* want, bool allow_struct_ret_call = false) {
+        fold_narrow_const(slot, want);
         const Type* got = check_expr(*slot, want, allow_struct_ret_call);
         tc_swap(slot);   // GA-LANG-14: a handled len / cap builtin call becomes its lowered node
         // Integer literals retain contextual adaptation (including a fitting
@@ -1424,17 +1485,13 @@ struct Checker {
     // that runs immediately before this.
     void check_struct_arg_shape(const Expr& arg, const Type* want) {
         if (!is_registered_struct(want)) return;
-        if (dynamic_cast<const Ident*>(&arg)) return;
-        if (auto* sl = dynamic_cast<const StructLit*>(&arg)) {
-            if (sl->type_name == want->struct_name) return;
-        }
-        if (auto* call = dynamic_cast<const CallExpr*>(&arg)) {
-            if (call->ty && is_registered_struct(call->ty) && call->ty->struct_name == want->struct_name)
-                return;
-        }
-        sema_err("a struct-by-value argument (type '" + want->struct_name + "') must be a plain "
-            "local variable, a struct literal of '" + want->struct_name + "', or a call "
-            "returning '" + want->struct_name + "'", arg.loc.line, arg.loc.col);
+        // Any expression whose type is the wanted struct: a local, a field, an
+        // element, a call, a ternary, a struct literal. The backends copy any
+        // struct-valued place or call into the argument stash (a value, never
+        // an alias), so the callee writing its parameter cannot touch the source.
+        if (arg.ty && is_registered_struct(arg.ty) && arg.ty->struct_name == want->struct_name) return;
+        sema_err("a struct-by-value argument (type '" + want->struct_name + "') must be a value of type '" +
+            want->struct_name + "'", arg.loc.line, arg.loc.col);
     }
 
     void reject_large_native_aggregate(const Type* want, const Loc& loc) {
@@ -3334,10 +3391,10 @@ struct Checker {
         std::vector<std::vector<size_t>> callees(n);
         for (size_t k = 0; k < n; ++k) {
             const BorrowRetainInfo& fi = infos[k];
-            prepass_ns = fi.f->ns; prepass_gns = gns_of(*fi.f);
+            prepass_ns = gns_of(*fi.f); prepass_gns = gns_of(*fi.f);
             for (const CallExpr* c : fi.scan.script_calls) {
-                if (call_body_is_opaque(*c, fi.f->ns)) continue;
-                auto it = script_sigs.find(resolve_script_call_key(*c, fi.f->ns));
+                if (call_body_is_opaque(*c, gns_of(*fi.f))) continue;
+                auto it = script_sigs.find(resolve_script_call_key(*c, gns_of(*fi.f)));
                 if (it == script_sigs.end()) continue;
                 auto o = sig_id.find(&it->second);
                 if (o != sig_id.end()) callees[k].push_back(owners[o->second].front());
@@ -3464,7 +3521,7 @@ struct Checker {
     // step (br_tick); the expression walks charge per node.
     void analyze_borrow_retain(BorrowRetainInfo& fi) {
         FuncDecl& f = *fi.f;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         ScriptSig& sig = *fi.sig;
         for (size_t i = 0; i < f.params.size(); ++i) {
             br_tick(br_name_units(f.params[i].name.size()));
@@ -3487,7 +3544,7 @@ struct Checker {
                     sig.retained_params.insert(i);
             }
             for (const CallExpr* c : fi.scan.script_calls) {
-                br_tick(br_name_units(br_call_name_bytes(*c, f.ns)));
+                br_tick(br_name_units(br_call_name_bytes(*c, gns_of(f))));
                 // RC44 (one hop out): a slice-holding param handed to a
                 // call whose body sema cannot resolve here - a call
                 // through a fn handle / lambda value (a local or param:
@@ -3497,7 +3554,7 @@ struct Checker {
                 // param is RETAINED and callers may not pass a stack-
                 // backed slice for it (`apply(f, a[..])` with
                 // `fn apply(f, s) { return f(s); }` and f storing s).
-                if (call_body_is_opaque(*c, f.ns)) {
+                if (call_body_is_opaque(*c, gns_of(f))) {
                     const ArityFacts* cands = nullptr;
                     const bool precise = opaque_call_facts(*c, fi.env, cands);
                     const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
@@ -3513,7 +3570,7 @@ struct Checker {
                 }
                 // Logs the callee as a dependency even when it has no facts
                 // yet (its facts growing later must requeue this fn).
-                const ScriptSig* callee_sig = prepass_find_sig(*c, f.ns);
+                const ScriptSig* callee_sig = prepass_find_sig(*c, gns_of(f));
                 if (!callee_sig) continue;
                 // RV-frontend-0: walk the callee's FACTS (ascending), not
                 // 0..arity, so the cost scales with what it borrows /
@@ -3560,7 +3617,7 @@ struct Checker {
             scan_body_for_escapes(f.body, wi.scan);
             wi.env = build_prepass_env(f, wi.scan);
             const PrepassGraph graph = build_prepass_graph(wi.scan, wi.env);
-            prepass_ns = f.ns; prepass_gns = gns_of(f);
+            prepass_ns = gns_of(f); prepass_gns = gns_of(f);
             wi.alias.resize(f.params.size());
             for (size_t i = 0; i < f.params.size(); ++i) {
                 if (!f.params[i].ty || !f.params[i].ty->is_slice) continue;
@@ -3575,7 +3632,7 @@ struct Checker {
             for (auto& wi : infos) {
                 FuncDecl& f = *wi.f;
                 ScriptSig& sig = *wi.sig;
-                prepass_ns = f.ns; prepass_gns = gns_of(f);
+                prepass_ns = gns_of(f); prepass_gns = gns_of(f);
                 for (size_t i = 0; i < f.params.size(); ++i) {
                     const auto& set = wi.alias[i];
                     if (set.empty()) continue;
@@ -3603,7 +3660,7 @@ struct Checker {
                         if (w) break;
                         br_tick();
                         const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                        const ScriptSig* callee = call_body_is_opaque(*c, f.ns) ? nullptr : prepass_find_sig(*c, f.ns);
+                        const ScriptSig* callee = call_body_is_opaque(*c, gns_of(f)) ? nullptr : prepass_find_sig(*c, gns_of(f));
                         for (size_t j = 0; j < nargs; ++j) {
                             br_tick();
                             const Expr* a = call_arg_for_param(*c, j);
@@ -3700,7 +3757,7 @@ struct Checker {
         scan_body_for_escapes(f.body, scan);
         PrepassEnv env = build_prepass_env(f, scan);
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_set<std::string> T;
         const PrepassGraph graph = build_prepass_graph(scan, env);
         run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
@@ -3760,7 +3817,7 @@ struct Checker {
         scan_body_for_escapes(f.body, scan);
         PrepassEnv env = build_prepass_env(f, scan);
         const std::string saved_ns = prepass_ns, saved_gns = prepass_gns;
-        prepass_ns = f.ns; prepass_gns = gns_of(f);
+        prepass_ns = gns_of(f); prepass_gns = gns_of(f);
         std::unordered_map<std::string, int> decls;
         for (const auto& p : f.params) ++decls[p.name];
         for (const auto& n : scan.names) ++decls[n];   // lets, for-each vars, catch / match bindings
@@ -3892,6 +3949,7 @@ struct Checker {
     // the callee's hidden return pointer, not a value to materialize in a
     // register - see the CallExpr check below).
     const Type* check_expr(Expr& e, const Type* expected = nullptr, bool allow_struct_ret_call = false);
+    bool defer_wide_check = false;   // a literal lhs of a BinExpr is typed by its rhs afterwards
 
     // try to adapt an IntLit's type to `target` (a numeric int type) if value fits
     void adapt_int_lit(IntLit& lit, const Type* target) {
@@ -3936,6 +3994,51 @@ struct Checker {
         case Prim::I64: lit.ty = target; return;
         default: break;
         }
+    }
+
+    // --- all-paths-return of switch / match (GA-LANG) ---
+    // A switch with a `default`, a match with an unguarded `_`, or an exhaustive
+    // match whose arms all return, satisfies "all paths return" WITHOUT making the
+    // next statement an `unreachable code` error (existing carts write a dead
+    // `return 0;` after such a switch). Each such statement bumps soft_ret_count;
+    // check_block only treats a statement's `returns` as hard (the unreachable
+    // guard) when no soft return was established inside it.
+    uint64_t soft_ret_count = 0;
+    // does this statement contain a `break` that leaves the enclosing switch / loop
+    // (one not bound by a loop or switch nested inside the statement)?
+    static bool block_breaks_out(const Block& b) {
+        for (const auto& st : b.stmts) if (stmt_breaks_out(*st)) return true;
+        return false;
+    }
+    static bool stmt_breaks_out(const Stmt& st) {
+        if (dynamic_cast<const BreakStmt*>(&st)) return true;
+        if (auto* is = dynamic_cast<const IfStmt*>(&st)) {
+            bool hit = false;
+            for_each_if_arm(*is, [&](const IfStmt& arm) { if (block_breaks_out(arm.then_b)) hit = true; },
+                                 [&](const Block& eb) { if (block_breaks_out(eb)) hit = true; });
+            return hit;
+        }
+        if (auto* bs = dynamic_cast<const BlockStmt*>(&st)) return block_breaks_out(bs->block);
+        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&st))
+            return block_breaks_out(tc->try_body) || block_breaks_out(tc->catch_body);
+        if (auto* ms = dynamic_cast<const MatchStmt*>(&st)) {
+            for (const auto& arm : ms->arms) if (block_breaks_out(arm.body)) return true;
+            return false;
+        }
+        return false;   // loops and switches bind their own breaks
+    }
+    // The statement a case body ends with, looking through trailing `{ ... }` blocks.
+    static const Stmt* last_stmt_through_blocks(const Block& b) {
+        const Block* cur = &b;
+        for (int depth = 0; depth < 256; ++depth) {
+            if (cur->stmts.empty()) return nullptr;
+            const Stmt* last = cur->stmts.back().get();
+            auto* bs = dynamic_cast<const BlockStmt*>(last);
+            if (!bs) return last;
+            if (bs->block.stmts.empty()) return last;
+            cur = &bs->block;
+        }
+        return nullptr;
     }
 
     // --- statements ---
@@ -4124,6 +4227,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* lit = dynamic_cast<IntLit*>(&e)) {
         if (expected) adapt_int_lit(*lit, expected);
         if (!lit->ty) lit->ty = intern(make_prim(Prim::I64));
+        if (lit->wide && lit->ty->prim != Prim::U64 && !defer_wide_check)
+            sema_err(std::to_string(uint64_t(lit->v)) + " does not fit i64 (a decimal literal above 9223372036854775807 is only legal as u64)",
+                     lit->loc.line, lit->loc.col);
         e.ty = lit->ty;
         return e.ty;
     }
@@ -4385,6 +4491,15 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // runtime guard still validates a (forged) cross-module handle against
         // the target module's allowlist before dispatch (REDSHELL #6 lifted
         // cross-module), so forged out-of-range / unregistered handles trap.
+        // `&M::f` where no linked module is named M but the program has `namespace M { fn f }`:
+        // the ordinary handle of that function (a real linked module of that name keeps priority).
+        if (h->is_cross_module && !(module_exports && module_exports->count(h->module_alias)) &&
+            script_slots->count(h->module_alias + "::" + h->fn_name)) {
+            auto qid = std::make_unique<Ident>();
+            qid->loc = h->loc; qid->name = h->module_alias + "::" + h->fn_name;
+            h->operand = std::move(qid);
+            h->is_cross_module = false;
+        }
         if (h->is_cross_module) {
             if (!module_exports) {
                 sema_err("'&" + h->module_alias + "::" + h->fn_name +
@@ -4465,6 +4580,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = intern(type_void()); return e.ty;
         }
         auto sit = script_slots->find(id->name);
+        // `&f` inside namespace M gives M::f (top-level names keep priority, as for calls)
+        if (sit == script_slots->end() && !current_ns.empty() &&
+            id->name.find("::") == std::string::npos) {
+            auto qit = script_slots->find(current_ns + "::" + id->name);
+            if (qit != script_slots->end()) { id->name = current_ns + "::" + id->name; sit = qit; }
+        }
         if (sit == script_slots->end()) {
             sema_err("'" + id->name + "' is not a script function in this module "
                 "(cannot take a handle of a native or an unknown name)",
@@ -5341,10 +5462,20 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 lt = cached->second;
                 prechecked_lhs.erase(cached);
             } else {
-                lt = check_expr(*b->lhs);
+                // a literal lhs is re-checked with the rhs type below, which is
+                // where a wide (u64-only) literal gets its type
+                const bool lit_lhs = dynamic_cast<IntLit*>(b->lhs.get()) != nullptr;
+                const bool saved = defer_wide_check;
+                if (lit_lhs) defer_wide_check = true;
+                // a float literal expression takes the wanted float type (`let f: f32 = 0.5 * 0.5`)
+                lt = check_expr(*b->lhs, expected && expected->is_float() ? expected : nullptr);
+                defer_wide_check = saved;
             }
         }
+        const bool is_shift_op = (b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr);
+        if (!is_shift_op) fold_narrow_const(b->rhs, lt, false);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
         const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
+        if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op) && op) fold_narrow_const(b->lhs, rt, false); }
         // re-check a literal lhs with rhs's type so `200.0f * s` (s:f32) adapts lhs to f32,
         // and `500 + u64var` adapts lhs int literal to u64 (docs/spec/TYPE_SYSTEM.md Section 6 literal adaptation).
         // StringLit is included here too so `"prefix: " + report` (literal on
@@ -5528,7 +5659,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = lt; return e.ty;
     }
     if (auto* u = dynamic_cast<UnaryExpr*>(&e)) {
-        const Type* ot = check_expr(*u->operand);
+        // `-9223372036854775808`: the literal is 2^63 (wide) and its negation is
+        // exactly INT64_MIN, a legal i64.
+        if (u->op == UnaryExpr::Op::Neg)
+            if (auto* wl = dynamic_cast<IntLit*>(u->operand.get()); wl && wl->wide && wl->v == INT64_MIN) wl->wide = false;
+        const Type* ot = check_expr(*u->operand, u->op == UnaryExpr::Op::Neg && expected && expected->is_float() ? expected : nullptr);
         if (u->op == UnaryExpr::Op::Not) {
             if (!ot->is_bool()) sema_err("'!' requires bool", u->loc.line, u->loc.col);
             e.ty = &type_bool();
@@ -5542,8 +5677,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         return e.ty;
     }
     if (auto* c = dynamic_cast<CastExpr*>(&e)) {
-        const Type* from = check_expr(*c->operand);
+        // `18446744073709551615 as u64`: the cast names the type of a wide literal
         const Type* to = intern(*c->to);
+        const auto* wide_op = dynamic_cast<const IntLit*>(c->operand.get());
+        const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
         // Explicit v1 cast matrix.  No representation reinterpretation is
         // permitted: slices, aggregates, opaque handles, bool, and function
         // handles can only take a same-type no-op cast.
@@ -5574,8 +5711,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* t = dynamic_cast<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
         if (!ct->is_bool()) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
-        const Type* tt = check_expr(*t->then_e);
-        const Type* et = check_expr(*t->else_e, tt);
+        // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
+        if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
+        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected)) ? expected : nullptr, allow_struct_ret_call);
+        const Type* et = check_expr(*t->else_e, tt, allow_struct_ret_call);
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
                 t->loc.line, t->loc.col);
@@ -5942,7 +6081,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // reaches here - the parser desugars that to a CallExpr with
         // `receiver` set (docs/spec/BINDING_API.md sec 3) before sema ever sees a bare
         // FieldExpr for a method call; only a genuine field access lands here.
-        const Type* bt = check_expr(*fl->base);
+        // a field of a struct-returning call (`mkc(4).pos`): the call result is a temporary the field is read from
+        const Type* bt = check_expr(*fl->base, nullptr, dynamic_cast<const CallExpr*>(fl->base.get()) != nullptr);
         // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
@@ -6027,12 +6167,6 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
                     ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
-            if (is_registered_struct(want) &&
-                !dynamic_cast<const Ident*>(kv.second.get()) &&
-                !dynamic_cast<const StructLit*>(kv.second.get()) &&
-                !(dynamic_cast<const ArrayLit*>(kv.second.get()) && tc_items(want)))   // GA-LANG-14: list literal (the ArrayLit check places it)
-                sema_err("nested struct field '" + kv.first + "' must be initialized from a local or struct literal",
-                    kv.second->loc.line, kv.second->loc.col);
         }
         // v1: every field must be explicitly initialized (keeps codegen
         // simple - one store per literal field, no separate zero-fill pass).
@@ -6388,19 +6522,6 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             // reaches here; any other aggregate expression (e.g. a field
             // access) has no destination address codegen can use and stays
             // rejected.
-            if (ret_ty && is_registered_struct(ret_ty)) {
-                bool is_ident = dynamic_cast<const Ident*>(rs->value.get()) != nullptr;
-                auto* call = dynamic_cast<const CallExpr*>(rs->value.get());
-                bool is_forwarding_call = call && vt->same(*ret_ty);
-                auto* sl = dynamic_cast<const StructLit*>(rs->value.get());
-                bool is_struct_lit = sl && sl->type_name == ret_ty->struct_name;
-                if (!is_ident && !is_forwarding_call && !is_struct_lit) {
-                    sema_err("a `return` of struct '" + ret_ty->struct_name + "' must be a plain "
-                        "local variable, a call to a function with the same struct return "
-                        "type, or a struct literal of '" + ret_ty->struct_name + "'",
-                        rs->loc.line, rs->loc.col);
-                }
-            }
         } else if (ret_ty && !ret_ty->is_void()) {
             sema_err("non-void function must return a value", rs->loc.line, rs->loc.col);
         }
@@ -6543,6 +6664,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sw->loc.line, sw->loc.col);
         bool seen_default = false;
         std::vector<int64_t> sw_covered;
+        std::vector<bool> sw_arm_returns, sw_arm_empty;
         ++switch_depth;
         for (auto& c : sw->cases) {
             if (c.is_default) {
@@ -6564,19 +6686,30 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             bool r = false;
             check_block(c.body, ret_ty, r);
             pop_scope();
+            sw_arm_returns.push_back(r && !block_breaks_out(c.body));
+            sw_arm_empty.push_back(c.body.stmts.empty());
             if (!c.body.stmts.empty()) {
-                Stmt* last = c.body.stmts.back().get();
-                if (!dynamic_cast<BreakStmt*>(last) && !dynamic_cast<ReturnStmt*>(last) &&
-                    !dynamic_cast<ContinueStmt*>(last))
+                const Stmt* last = last_stmt_through_blocks(c.body);
+                if (last && !dynamic_cast<const BreakStmt*>(last) && !dynamic_cast<const ReturnStmt*>(last) &&
+                    !dynamic_cast<const ContinueStmt*>(last))
                     sema_err("nonempty switch case must end with break, continue, or return; implicit fallthrough is not allowed",
                         last->loc.line, last->loc.col);
             }
         }
         --switch_depth;
         if (!seen_default) warn_nonexhaustive(subj_ty, sw_covered, false, sw->loc.line, sw->loc.col);
-        // Conservative: switch does not prove a return unless a future CFG
-        // analysis establishes exhaustive all-return cases.
+        // A switch with a `default` whose every arm returns ends the function. An
+        // empty arm falls into the next one, so it only needs the next to return;
+        // an empty LAST arm falls out of the switch.
         returns = false;
+        if (seen_default && !sw_arm_returns.empty()) {
+            bool all = true;
+            for (size_t i = 0; i < sw_arm_returns.size(); ++i) {
+                if (sw_arm_empty[i]) { if (i + 1 == sw_arm_returns.size()) all = false; continue; }
+                if (!sw_arm_returns[i]) { all = false; break; }
+            }
+            if (all) { returns = true; ++soft_ret_count; }
+        }
         return;
     }
     if (auto* ms = dynamic_cast<MatchStmt*>(&s)) {
@@ -6600,6 +6733,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         bool seen_wildcard = false;
         std::vector<int64_t> ms_covered;
         bool unguarded_wild = false;
+        bool all_arms_return = !ms->arms.empty();
         for (auto& arm : ms->arms) {
             if (arm.is_wildcard) {
                 if (seen_wildcard) sema_err("match has more than one '_' wildcard arm", ms->loc.line, ms->loc.col);
@@ -6670,11 +6804,33 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             bool r = false;
             check_block(arm.body, ret_ty, r);
             pop_scope();
+            if (!r || block_breaks_out(arm.body)) all_arms_return = false;
             if (arm.is_wildcard && !arm.guard) unguarded_wild = true;
         }
         if (!unguarded_wild && !has_struct_pat)
             warn_nonexhaustive(subj_ty, ms_covered, true, ms->loc.line, ms->loc.col);
+        // A match whose arms all return ends the function when it has an unguarded `_`
+        // or is exhaustive: both values of a bool, or every variant of a typed enum
+        // that has a variant 0 (a zeroed global of an enum that starts at 1 has no
+        // variant, and its value would run off the end). A guarded arm covers nothing.
         returns = false;
+        if (all_arms_return) {
+            bool exhaustive = unguarded_wild;
+            if (!exhaustive && !has_struct_pat) {
+                auto has = [&](int64_t v) { for (int64_t c : ms_covered) if (c == v) return true; return false; };
+                if (subj_ty->is_bool()) exhaustive = has(0) && has(1);
+                else if (!subj_ty->enum_name.empty()) {
+                    for (auto& en : prog->enums) {
+                        if (en.name != subj_ty->enum_name) continue;
+                        bool zero = false, all = !en.variants.empty();
+                        for (auto& v : en.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) all = false; }
+                        exhaustive = zero && all;
+                        break;
+                    }
+                }
+            }
+            if (exhaustive) { returns = true; ++soft_ret_count; }
+        }
         return;
     }
     // Tier 4: try { ... } catch (name) { ... } — in-language exceptions.
@@ -6749,6 +6905,7 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
     }
     struct DepthRestore { int& d; ~DepthRestore() { --d; } } dr{check_depth};
     returns = false;
+    bool hard_returns = false;
     push_scope();
     bool reported_unreachable = false;
     for (size_t si = 0; si < b.stmts.size(); ++si) {
@@ -6764,7 +6921,7 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
         // FIRST unreachable stmt rather than silently accept it. Keep type-
         // checking the rest (so any other real errors in the dead stmts still
         // surface) but report the unreachability only once per block.
-        if (returns) {
+        if (hard_returns) {
             if (!reported_unreachable) {
                 sema_err("unreachable code after a return/break/continue in this block",
                     s->loc.line, s->loc.col);
@@ -6775,8 +6932,12 @@ void Checker::check_block(Block& b, const Type* ret_ty, bool& returns) {
             continue;
         }
         bool r = false;
+        const uint64_t soft0 = soft_ret_count;
         check_stmt(*s, ret_ty, r);
-        if (r) returns = true;
+        if (r) {
+            returns = true;
+            if (soft_ret_count == soft0) hard_returns = true;   // a switch / match return is not a terminator for the next statement
+        }
     }
     pop_scope();
 }
@@ -6785,7 +6946,7 @@ void Checker::check_func(FuncDecl& f) {
     frame_bytes_total = 0;
     frame_budget_reported = false;
     current_gns = gns_of(f);
-    current_ns = f.ns;  // Tier 1: track the current namespace for bare-call resolution
+    current_ns = gns_of(f);  // Tier 1: track the current namespace for bare-call resolution
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
     // F7 (loop/defer order): flow-insensitive taint seed for this body.
@@ -7726,7 +7887,7 @@ void Checker::upgrade_lambda_param_types() {
             std::unordered_set<std::string> lam_locals;  // this fn's lambda-valued names
             for (auto& p : fn.params)
                 if (p.ty && p.ty->is_lambda) lam_locals.insert(p.name);
-            prepass_ns = fn.ns; prepass_gns = gns_of(fn);
+            prepass_ns = gns_of(fn); prepass_gns = gns_of(fn);
             upgrade_lambda_params_block(fn.body, lam_locals);
         }
     } while (lambda_upgrade_changed);
@@ -8283,7 +8444,7 @@ bool Checker::eval_constexpr_fn(const FuncDecl& fn, const std::vector<int64_t>& 
     if (!ce_charge(err)) return false;   // F107: every call is charged
     ConstEvalCtx ctx;
     ctx.depth = depth;
-    ctx.ns = fn.ns;
+    ctx.ns = gns_of(fn);
     ce_fn_value_range(fn, ctx.lo, ctx.hi);
     ctx.scopes.emplace_back();
     // bind params (F6: an argument outside the fn's value range - e.g. 200
@@ -8355,7 +8516,7 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
         if (auto* c = dynamic_cast<const CastExpr*>(&e)) { narrow(c->to.get()); walk_e(*c->operand); return; }
         if (auto* a = dynamic_cast<const AssignExpr*>(&e)) { if (a->target) walk_e(*a->target); if (a->value) walk_e(*a->value); return; }
         if (auto* c = dynamic_cast<const CallExpr*>(&e)) {
-            if (const FuncDecl* f = ce_find_fn(resolve_script_call_key(*c, fn.ns)))
+            if (const FuncDecl* f = ce_find_fn(resolve_script_call_key(*c, gns_of(fn))))
                 if (f->is_constexpr) narrow(f->ret.get());
             for (const auto& a : c->args) walk_e(*a);
             return;
@@ -9579,7 +9740,7 @@ SemaResult sema(Program& prog,
     }
     for (auto& f : prog.funcs) {
         if (!f.is_constexpr) continue;
-        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
+        c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();
@@ -9723,7 +9884,7 @@ SemaResult sema(Program& prog,
     // const-from-const global initializers finish folding.
     for (auto& f : prog.funcs) {
         if (f.is_constexpr) continue;
-        c.prepass_ns = f.ns; c.prepass_gns = Checker::gns_of(f);
+        c.prepass_ns = Checker::gns_of(f); c.prepass_gns = Checker::gns_of(f);
         c.lower_constexpr_calls_block(f.body);
     }
     c.prepass_ns.clear(); c.prepass_gns.clear();

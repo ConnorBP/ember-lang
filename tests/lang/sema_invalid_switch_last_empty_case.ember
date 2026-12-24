@@ -1,0 +1,9 @@
+// expect-error: not all paths return a value
+// An empty last arm falls out of the switch.
+fn f(n: i64) -> i64 {
+    switch (n) {
+        case 0: return 1;
+        default:
+    }
+}
+fn main() -> i64 { return f(0); }
