@@ -1383,6 +1383,7 @@ struct Checker {
             if (kv.first.rfind("__", 0) != 0 && kv.first.find("::") == std::string::npos) out.push_back(kv.first);
         for (const auto& sc : scopes) for (const auto& v : sc)    // a local that holds a function
             if (v.ty && (v.ty->is_fn_handle || v.ty->is_lambda) && !v.from_outer_frame) out.push_back(v.name);
+        out.push_back("assert");   // the built-in statement form (`asert(x)` -> did you mean 'assert'?)
         return out;
     }
     // " (did you mean 'x'?)" or ""; a name already known to be a function says how to use it.
