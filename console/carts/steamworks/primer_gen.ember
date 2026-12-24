@@ -13,8 +13,8 @@ fn build_pz1() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_fill(24, 15, 2, 3, M_DIRT);
     lv_air(24, 18, 2, 6);
-    lv_air(14, 24, 22, 12);
-    lv_goal(GOAL_WATER, 14, 24, 22, 12, 30, 0);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 12;
     g_cy = 24;
@@ -50,8 +50,8 @@ fn build_pz3() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_gate(24, 15, 2, 2, M_GATE_A, 0);
     lv_air(24, 17, 2, 7);
-    lv_air(14, 24, 22, 12);
-    lv_goal(GOAL_WATER, 14, 24, 22, 12, 30, 0);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 12;
     g_cy = 24;
@@ -224,8 +224,8 @@ fn build_pz10() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_fill(26, 15, 2, 4, M_CLAY);
     lv_air(26, 19, 2, 5);
-    lv_air(16, 24, 22, 12);
-    lv_goal(GOAL_WATER, 16, 24, 22, 12, 30, 0);
+    lv_air(16, 24, 22, 8);
+    lv_goal(GOAL_WATER, 16, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 14;
     g_cy = 24;

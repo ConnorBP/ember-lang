@@ -12,8 +12,8 @@ module.exports = [
     m.hold(20);
     m.fill(18, 5, 16, 1, G).air(18, 6, 16, 9).fill(18, 10, 16, 5, W);        // a tank open to the sky, 80 water
     m.fill(24, 15, 2, 3, D).air(24, 18, 2, 6);                                // the plug, the duct under it
-    m.air(14, 24, 22, 12);                                                    // the basin
-    m.goal('W', 14, 24, 22, 12, 30); },
+    m.air(14, 24, 22, 8);                                                    // the basin
+    m.goal('W', 14, 24, 22, 8, 30); },
   act: { plug: ['dig', 24, 16] }, solution: ['plug'], tries: {} },
 { id: 'pz_air', name: 'AIR', line: 'NO AIR IN, NO WATER OUT', btns: ['D', 'A'], before: 2, cursor: [12, 28], digs: 3, clay: 0,
   build(m) {
@@ -29,8 +29,8 @@ module.exports = [
     m.hold(20);
     m.fill(18, 5, 16, 1, G).air(18, 6, 16, 9).fill(18, 10, 16, 5, W);        // a tank open to the sky
     m.gate0(24, 15, 2, 2, GA, 0).air(24, 17, 2, 7);                           // valve A under it, the duct
-    m.air(14, 24, 22, 12);                                                    // the basin
-    m.goal('W', 14, 24, 22, 12, 30); },
+    m.air(14, 24, 22, 8);                                                    // the basin
+    m.goal('W', 14, 24, 22, 8, 30); },
   act: {}, solution: ['A'], tries: {} },
 { id: 'pz_clay', name: 'CLAY', line: 'PLUG THE HOLE WITH B', btns: ['B'], before: 3, cursor: [30, 18], digs: 0, clay: 8, gatesUsed: ['A'],
   build(m) {
@@ -133,7 +133,7 @@ module.exports = [
     m.steam(18, 14, 12, 8, 64);                                               // a closed vessel full of steam at rest
     m.fill(17, 16, 1, 4, CU);                                                 // a copper plate in its wall: plain, nothing touches it
     m.air(13, 16, 4, 4).air(13, 8, 4, 6).fill(13, 10, 4, 4, W).fill(13, 7, 4, 1, G).gate0(13, 14, 2, 2, GA, 0); // a cold tank behind it, open to the sky, shut by valve A
-    m.air(18, 26, 12, 2).fill(18, 28, 12, 8, W).fill(17, 26, 1, 2, G).fill(30, 26, 1, 2, G); // a pond open to the outside
+    m.air(18, 26, 12, 2).fill(18, 28, 12, 4, W).fill(17, 26, 1, 2, G).fill(30, 26, 1, 2, G); // a pond open to the outside
     m.air(23, 22, 2, 6).fill(22, 26, 1, 2, S).fill(25, 26, 1, 2, S);          // a straw from the vessel down into the water
     m.goal('W', 18, 14, 12, 8, 8); },
   act: {}, solution: ['A'], tries: {} },
@@ -166,8 +166,8 @@ module.exports = [
     m.hold(20);
     m.fill(18, 5, 16, 1, G).air(18, 6, 16, 9).fill(18, 10, 16, 5, W);        // a tank open to the sky, 80 water
     m.fill(24, 15, 2, 4, C).air(24, 19, 2, 5);                                // a plug of clay, the duct under it
-    m.air(14, 24, 22, 12);                                                    // the basin
-    m.goal('W', 14, 24, 22, 12, 30); },
+    m.air(14, 24, 22, 8);                                                    // the basin
+    m.goal('W', 14, 24, 22, 8, 30); },
   act: { d1: ['dig', 24, 16], d2: ['dig', 24, 18] }, solution: ['d1', 'd2'], tries: {} },
 ];
 // the order of the list (by the room a piece comes before, then as written here), the save bit of every piece (the first nine keep their bits from

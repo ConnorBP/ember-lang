@@ -2334,6 +2334,7 @@ global g_seen_steam: i64 = 0;
 global g_gz_stamp: i64 = -100;
 global g_prog_t: i64 = 0;           // steps without any progress towards a goal (the reason line also comes when a kettle keeps boiling to no end)
 global g_prog_sum: i64 = 0;
+global g_fire_seen: i64 = 0;        // there was fire in this run (oil burns)
 global g_burst_seen: i64 = 0;       // a plug burst in this run (for the reason line when everything stands still)
 global g_info_holds: i64 = 0;
 global g_info_bears: i64 = 0;
@@ -2350,6 +2351,7 @@ fn gauges_reset() {
     g_burst_seen = 0;
     g_boiled = 0;
     g_boil_last = 0;
+    g_fire_seen = 0;
     lab_reset();
     g_prog_t = 0;
     g_prog_sum = 0;
@@ -2437,6 +2439,7 @@ fn gauges_events() {
         g_seen_steam = g_lost_s;
         if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
     }
+    if ((g_mask & MB_FIRE) != 0) { g_fire_seen = 1; }
     if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
     // progress: the goals' counts, or a move of the player, restart the count
     let gc: i64[] = gl_cur[..];
@@ -2543,7 +2546,11 @@ fn stuck_reason() {
     let gc: i64[] = gl_cur[..];
     let gt: i64[] = gl_tgt[..];
     if (g_burst_seen != 0) { text("PRESSURE BURST A PLUG"); return; }
+    if (g_lost_o >= 3 && g_lost_o >= g_lost_w) { text("THE OIL LEAKED AWAY"); return; }
     if (lost_cells() >= 3) { text("THE WATER LEAKED AWAY"); return; }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_OIL && gc[k] < gt[k] && g_fire_seen != 0) { text("THE OIL BURNED UP"); return; }
+    }
     if (g_lost_s >= 1920) { text("THE STEAM LEAKED AWAY"); return; }
     let mut suction: bool = false;
     let mut push: bool = false;
@@ -3935,8 +3942,8 @@ fn build_pz1() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_fill(24, 15, 2, 3, M_DIRT);
     lv_air(24, 18, 2, 6);
-    lv_air(14, 24, 22, 12);
-    lv_goal(GOAL_WATER, 14, 24, 22, 12, 30, 0);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 12;
     g_cy = 24;
@@ -3972,8 +3979,8 @@ fn build_pz3() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_gate(24, 15, 2, 2, M_GATE_A, 0);
     lv_air(24, 17, 2, 7);
-    lv_air(14, 24, 22, 12);
-    lv_goal(GOAL_WATER, 14, 24, 22, 12, 30, 0);
+    lv_air(14, 24, 22, 8);
+    lv_goal(GOAL_WATER, 14, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 12;
     g_cy = 24;
@@ -4146,8 +4153,8 @@ fn build_pz10() {
     lv_fill(18, 10, 16, 5, M_WATER);
     lv_fill(26, 15, 2, 4, M_CLAY);
     lv_air(26, 19, 2, 5);
-    lv_air(16, 24, 22, 12);
-    lv_goal(GOAL_WATER, 16, 24, 22, 12, 30, 0);
+    lv_air(16, 24, 22, 8);
+    lv_goal(GOAL_WATER, 16, 24, 22, 8, 30, 0);
     lv_done();
     g_cx = 14;
     g_cy = 24;
@@ -4342,7 +4349,7 @@ fn build_pz18() {
     lv_fill(13, 7, 4, 1, M_GRATE);
     lv_gate(13, 14, 2, 2, M_GATE_A, 0);
     lv_air(18, 26, 12, 2);
-    lv_fill(18, 28, 12, 8, M_WATER);
+    lv_fill(18, 28, 12, 4, M_WATER);
     lv_fill(17, 26, 1, 2, M_GRATE);
     lv_fill(30, 26, 1, 2, M_GRATE);
     lv_air(23, 22, 2, 6);

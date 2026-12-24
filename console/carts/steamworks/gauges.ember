@@ -20,6 +20,7 @@ global g_seen_steam: i64 = 0;
 global g_gz_stamp: i64 = -100;
 global g_prog_t: i64 = 0;           // steps without any progress towards a goal (the reason line also comes when a kettle keeps boiling to no end)
 global g_prog_sum: i64 = 0;
+global g_fire_seen: i64 = 0;        // there was fire in this run (oil burns)
 global g_burst_seen: i64 = 0;       // a plug burst in this run (for the reason line when everything stands still)
 global g_info_holds: i64 = 0;
 global g_info_bears: i64 = 0;
@@ -36,6 +37,7 @@ fn gauges_reset() {
     g_burst_seen = 0;
     g_boiled = 0;
     g_boil_last = 0;
+    g_fire_seen = 0;
     lab_reset();
     g_prog_t = 0;
     g_prog_sum = 0;
@@ -123,6 +125,7 @@ fn gauges_events() {
         g_seen_steam = g_lost_s;
         if (g_sign_t < 20) { g_sign_kind = 3; g_sign_t = 70; }
     }
+    if ((g_mask & MB_FIRE) != 0) { g_fire_seen = 1; }
     if (g_dirty != 0) { g_idle_t = 0; } else { g_idle_t += 1; }
     // progress: the goals' counts, or a move of the player, restart the count
     let gc: i64[] = gl_cur[..];
@@ -229,7 +232,11 @@ fn stuck_reason() {
     let gc: i64[] = gl_cur[..];
     let gt: i64[] = gl_tgt[..];
     if (g_burst_seen != 0) { text("PRESSURE BURST A PLUG"); return; }
+    if (g_lost_o >= 3 && g_lost_o >= g_lost_w) { text("THE OIL LEAKED AWAY"); return; }
     if (lost_cells() >= 3) { text("THE WATER LEAKED AWAY"); return; }
+    for (let mut k: i64 = 0; k < g_goal_n; k += 1) {
+        if (gk[k] == GOAL_OIL && gc[k] < gt[k] && g_fire_seen != 0) { text("THE OIL BURNED UP"); return; }
+    }
     if (g_lost_s >= 1920) { text("THE STEAM LEAKED AWAY"); return; }
     let mut suction: bool = false;
     let mut push: bool = false;

@@ -164,7 +164,7 @@ fn build_pz18() {
     lv_fill(13, 7, 4, 1, M_GRATE);
     lv_gate(13, 14, 2, 2, M_GATE_A, 0);
     lv_air(18, 26, 12, 2);
-    lv_fill(18, 28, 12, 8, M_WATER);
+    lv_fill(18, 28, 12, 4, M_WATER);
     lv_fill(17, 26, 1, 2, M_GRATE);
     lv_fill(30, 26, 1, 2, M_GRATE);
     lv_air(23, 22, 2, 6);
