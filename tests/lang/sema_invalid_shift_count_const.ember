@@ -2,7 +2,7 @@
 // expect-error: shift count 64 is not below the width of i64 (64 bits): use a count from 0 to 63
 // expect-error: shift count 32 is not below the width of i32 (32 bits): use a count from 0 to 31, or convert the value to a wider type first
 // expect-error: shift count 8 is not below the width of u8 (8 bits)
-// expect-error-count: 4
+// expect-error-count: 5
 fn main() -> i64 {
     let a: i64 = 1;
     let b: i32 = 1;
@@ -12,6 +12,7 @@ fn main() -> i64 {
     let r2 = b << 32;
     let r3 = c >> 8;
     d <<= 40;
+    let narrow: u8 = 1 << 70;   // a constant count of 64 or more is not folded: one error, no type mismatch behind it
     let ok = a << 63;
     let n: i64 = 70;
     let rt = a << n;

@@ -880,6 +880,24 @@ struct Checker {
     std::unordered_map<std::string, ScriptSig> script_sigs;
     std::unordered_set<std::string> namespace_names;  // Tier 1: namespace names (for Foo::bar resolution)
     std::string current_ns;  // Tier 1: the namespace of the fn currently being checked ("" = top-level)
+    size_t fn_err_start = 0;   // errs index where the function being checked began (GA-DIAG-03: dedupe_unknown_errors)
+    // The first use of an unknown name or function says it; later uses of the same one in the same function stay quiet.
+    // Done after the fact, so the checks that look at errs.size() still see every error as it happens.
+    void dedupe_unknown_errors() {
+        std::unordered_set<std::string> seen;
+        size_t w = fn_err_start;
+        for (size_t r = fn_err_start; r < errs.size(); ++r) {
+            const std::string& m = errs[r].msg;
+            if (m.rfind("undefined name '", 0) == 0 || m.rfind("unknown function '", 0) == 0) {
+                const size_t q = m.find('\'', m.find('\'') + 1);
+                if (q != std::string::npos && !seen.insert(m.substr(0, q)).second) continue;
+            }
+            if (w != r) errs[w] = std::move(errs[r]);
+            ++w;
+        }
+        errs.resize(w);
+        fn_err_start = errs.size();
+    }
     FuncDecl* current_func = nullptr;  // #21: the fn currently being checked (for yield->coroutine marking)
 
     // owning type store (lives on the Program so it outlives sema + codegen;
@@ -1570,20 +1588,11 @@ struct Checker {
         }
         return m;
     }
-    // The `/` or `%` node of an untyped literal tree whose divisor folds to 0 (nullptr if none).
-    static const Expr* zero_divisor_node(const Expr& e) {
-        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return zero_divisor_node(*u->operand);
-        auto* b = dynamic_cast<const BinExpr*>(&e);
-        if (!b) return nullptr;
-        if (auto* z = zero_divisor_node(*b->lhs)) return z;
-        if (auto* z = zero_divisor_node(*b->rhs)) return z;
-        int64_t r;
-        if ((b->op == BinExpr::Op::Div || b->op == BinExpr::Op::Mod) && fold_untyped_tree(*b->rhs, r) && r == 0) return b;
-        return nullptr;
-    }
-    // Folds an untyped-literal tree in i64 like try_eval_const_i64 and also / and %. A divisor of
-    // 0 or -1 is NOT folded (the zero divisor must still trap at run time, MIN / -1 likewise).
+    // Folds an untyped-literal tree in i64 (one pass), like try_eval_const_i64 but also / and %, and with
+    // the counts of << and >> held to 0..63 (a count outside is not folded: the shift check reports it).
+    // A divisor of 0 is NOT folded (it must still trap at run time); -1 is, except for MIN / -1.
     static bool fold_untyped_tree(const Expr& e, int64_t& out) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::fold_untyped_tree");
         if (auto* lit = dynamic_cast<const IntLit*>(&e)) { out = lit->v; return true; }
         if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
             int64_t v;
@@ -1594,36 +1603,44 @@ struct Checker {
         }
         auto* b = dynamic_cast<const BinExpr*>(&e);
         if (!b) return false;
-        if (b->op != BinExpr::Op::Div && b->op != BinExpr::Op::Mod) {
-            // no / or % below this node: the shared evaluator (its overflow checks included)
-            bool has_dm = false;
-            struct Scan { static void run(const Expr& x, bool& f) {
-                if (auto* bx = dynamic_cast<const BinExpr*>(&x)) {
-                    if (bx->op == BinExpr::Op::Div || bx->op == BinExpr::Op::Mod) f = true;
-                    run(*bx->lhs, f); run(*bx->rhs, f);
-                } else if (auto* ux = dynamic_cast<const UnaryExpr*>(&x)) run(*ux->operand, f);
-            } };
-            Scan::run(e, has_dm);
-            if (!has_dm) return try_eval_const_i64(e, out, true);
-            int64_t l, r;
-            if (!fold_untyped_tree(*b->lhs, l) || !fold_untyped_tree(*b->rhs, r)) return false;
-            switch (b->op) {
-            case BinExpr::Op::Add: return !__builtin_add_overflow(l, r, &out);
-            case BinExpr::Op::Sub: return !__builtin_sub_overflow(l, r, &out);
-            case BinExpr::Op::Mul: return !__builtin_mul_overflow(l, r, &out);
-            case BinExpr::Op::And: out = l & r; return true;
-            case BinExpr::Op::Or:  out = l | r; return true;
-            case BinExpr::Op::Xor: out = l ^ r; return true;
-            case BinExpr::Op::Shl: out = int64_t(uint64_t(l) << (r & 63)); return true;
-            case BinExpr::Op::Shr: out = l >> (r & 63); return true;
-            default: return false;
-            }
-        }
         int64_t l, r;
         if (!fold_untyped_tree(*b->lhs, l) || !fold_untyped_tree(*b->rhs, r)) return false;
-        if (r == 0 || r == -1) return false;
-        out = b->op == BinExpr::Op::Div ? l / r : l % r;
-        return true;
+        switch (b->op) {
+        case BinExpr::Op::Add:
+            if (checked::signed_overflows(checked::Op::Add, l, r, 64)) return false;
+            out = int64_t(uint64_t(l) + uint64_t(r)); return true;
+        case BinExpr::Op::Sub:
+            if (checked::signed_overflows(checked::Op::Sub, l, r, 64)) return false;
+            out = int64_t(uint64_t(l) - uint64_t(r)); return true;
+        case BinExpr::Op::Mul:
+            if (checked::signed_overflows(checked::Op::Mul, l, r, 64)) return false;
+            out = int64_t(uint64_t(l) * uint64_t(r)); return true;
+        case BinExpr::Op::And: out = l & r; return true;
+        case BinExpr::Op::Or:  out = l | r; return true;
+        case BinExpr::Op::Xor: out = l ^ r; return true;
+        case BinExpr::Op::Shl:
+            if (r < 0 || r > 63) return false;
+            out = int64_t(uint64_t(l) << r); return true;
+        case BinExpr::Op::Shr:
+            if (r < 0 || r > 63) return false;
+            out = (l < 0 && r) ? int64_t(~(~uint64_t(l) >> r)) : int64_t(uint64_t(l) >> r); return true;
+        case BinExpr::Op::Div:
+        case BinExpr::Op::Mod:
+            if (r == 0 || (r == -1 && l == INT64_MIN)) return false;
+            out = b->op == BinExpr::Op::Div ? l / r : l % r; return true;
+        default: return false;
+        }
+    }
+    // The `/` or `%` node of an untyped literal tree whose divisor folds to 0 (nullptr if none).
+    static const Expr* zero_divisor_node(const Expr& e) {
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) return zero_divisor_node(*u->operand);
+        auto* b = dynamic_cast<const BinExpr*>(&e);
+        if (!b) return nullptr;
+        if (auto* z = zero_divisor_node(*b->lhs)) return z;
+        if (auto* z = zero_divisor_node(*b->rhs)) return z;
+        int64_t r;
+        if ((b->op == BinExpr::Op::Div || b->op == BinExpr::Op::Mod) && fold_untyped_tree(*b->rhs, r) && r == 0) return b;
+        return nullptr;
     }
     // `demand_bare`: a lone literal that does not fit is an error too (check_value
     // is a demand; a BinExpr operand is only a hint, its bare literal keeps the old rules).
@@ -4692,7 +4709,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             else if (natives && natives->count(id->name))
                 why = "; '" + id->name + "' is a built-in function: call it as " + id->name + "(...)";
             else why = did_you_mean(id->name, var_candidates());
-            sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);
+            sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);   // repeats are dropped per function (dedupe_unknown_errors)
             e.ty = err_type(); return e.ty;
         }
         // Globals are keyed by QUALIFIED name everywhere downstream (codegen,
@@ -5899,11 +5916,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             // GA-DIAG-05: a constant count of the operand's width or more is a mistake (the spec's
             // count-mod-64 rule would give 0 / sign fill for i32 and the wrong bit for i64 `1 << 64`)
             if (is_num_int(lt) && lt->enum_name.empty() && try_eval_const_i64(*b->rhs, shift_amt, checked_arith_) &&
-                shift_amt >= int_bits(lt))
+                shift_amt >= int_bits(lt)) {
                 sema_err("shift count " + std::to_string(shift_amt) + " is not below the width of " + lt->to_string() +
                     " (" + std::to_string(int_bits(lt)) + " bits): use a count from 0 to " + std::to_string(int_bits(lt) - 1) +
                     (int_bits(lt) < 64 ? ", or convert the value to a wider type first" : ""),
                     b->rhs->loc.line, b->rhs->loc.col);
+                e.ty = err_type();   // quiet afterwards
+                return e.ty;
+            }
             e.ty = lt; return e.ty;
         }
         if (!lt->same(*rt)) {
@@ -6035,7 +6055,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             if (const Var* v = lookup_local_var(tid->name)) {
                 if (v->is_const)
-                    sema_err("cannot assign to const variable '" + tid->name + "'",
+                    sema_err("cannot assign to const variable '" + tid->name + "'" +
+                        (v->decl_let && !v->decl_let->const_kw
+                             ? "; '" + tid->name + "' was declared with `let`, which cannot change: write `let mut " + tid->name + "` to allow assignment"
+                             : std::string()),
                         a->loc.line, a->loc.col);
             } else {
                 const GlobalVar* gi = find_global_in(tid->name, current_gns);
@@ -7253,6 +7276,7 @@ void Checker::check_func(FuncDecl& f) {
     frame_budget_reported = false;
     current_gns = gns_of(f);
     current_ns = gns_of(f);  // Tier 1: track the current namespace for bare-call resolution
+    dedupe_unknown_errors();    // GA-DIAG-03: the function before this one
     current_func = &f;  // #21: track for yield->coroutine marking
     scopes.clear();
     // F7 (loop/defer order): flow-insensitive taint seed for this body.
@@ -10247,6 +10271,7 @@ SemaResult sema(Program& prog,
         if (slot >= 0) c.rt_slot_to_func_idx[slot] = i;
     }
 
+    c.fn_err_start = c.errs.size();
     try {
     for (auto& f : prog.funcs) {
         if (!f.is_lambda) c.check_func(f);
@@ -10279,6 +10304,7 @@ SemaResult sema(Program& prog,
     for (size_t i = 0; i < prog.funcs.size(); ++i) {
         if (prog.funcs[i].is_lambda && !done[i]) c.check_func(prog.funcs[i]);
     }
+    c.dedupe_unknown_errors();
     c.validate_realtime_cycles();
     } catch (const SemaError& se) {
         c.sema_err(se.msg, se.line, se.col);
