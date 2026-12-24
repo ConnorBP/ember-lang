@@ -45,7 +45,7 @@ and the operators `+ - * / % & | ^ << >>`, is folded first and then checked agai
 and `-2147483648` as an `i32` all compile. A value that does not fit is an error that names it, the range and what to write (`300 does not fit u8 (u8 holds 0 to 255);
 use a value from 0 to 255, or write (300) as u8 to wrap it on purpose`). It is the same in a comparison (`u8var == 300` can
 never be true), and `~0` into a `u8` explains that `~` flips all 64 bits (write `255` or `(~0) as u8`). `let d: i8 = 6 / 2`
-folds to 3; a division by zero in such a constant is an error, and `-1` as a divisor is left to run time.
+folds to 3; a division by zero in such a constant is an error, and a constant shift count of 64 or more is not folded (it is reported as a shift error).
 In a ternary the wanted type reaches both arms. A float literal expression takes `f32` where `f32` is wanted
 (`let f: f32 = -0.25`). An integer literal still does not become a float, and a named `const K: i64` does not become an `i32`.
 
