@@ -1295,6 +1295,53 @@ struct Checker {
                    ": declare the value as " + want->to_string() + " instead of bare fn";
         return "";
     }
+    // GA-DIAG-03/-04: "what to write" for a plain number/bool mismatch. Names the
+    // conversion an author needs (`as T`, a float spelling, a comparison).
+    static std::string conv_hint(const Type* want, const Type* got, const Expr* ex) {
+        if (!want || !got || want->is_error || got->is_error) return "";
+        auto plain = [](const Type* t) {
+            return t->struct_name.empty() && t->enum_name.empty() && !t->is_slice && !t->is_gc_ref &&
+                   !t->is_lambda && !t->is_fn_handle && t->array_len == 0 && !t->elem;
+        };
+        if (!plain(want) || !plain(got)) return "";
+        auto num = [](const Type* t) { return t->is_int() || t->is_float(); };
+        std::string src = "value";
+        if (ex) {
+            const std::string t = expr_chain_text(*ex);
+            if (t != "?") src = t;
+            else if (dynamic_cast<const IntLit*>(ex) || dynamic_cast<const FloatLit*>(ex)) src = "";
+            else src = "";   // no short text for it: the hints below use a generic word
+        }
+        const std::string w = want->to_string();
+        if (num(want) && num(got)) {
+            if (want->is_float() && got->is_int() && src.empty()) {
+                const auto* il = dynamic_cast<const IntLit*>(ex);
+                return "; an integer literal is not a float: write it with a decimal point (e.g. " +
+                       (il ? std::to_string(il->v) : std::string("3")) + ".0)";
+            }
+            if (want->is_float() && got->prim == Prim::F64 && got->is_float() && src.empty())
+                return "; a float literal is f64 by default: write it with the f suffix (e.g. 0.5f)";
+            if (src.empty()) return "; write `(the value) as " + w + "` to convert";
+            if (want->is_int() && got->is_float())
+                return "; write `" + src + " as " + w + "` (a float is cut toward zero when it becomes an integer)";
+            return "; write `" + src + " as " + w + "` to convert (only a widening of the same signedness is implicit)";
+        }
+        if (want->is_bool() && got->is_int())
+            return "; an integer is not a bool: write `" + (src.empty() ? std::string("(the value)") : src) + " != 0`";
+        if (want->is_int() && got->is_bool())
+            return "; a bool is not a number: write `(" + (src.empty() ? std::string("the condition") : src) + " ? 1 : 0)`";
+        return "";
+    }
+    // Operands of one binary operator have two different types: say which side to convert.
+    static std::string operands_hint(const Type* lt, const Type* rt, const BinExpr& b) {
+        std::string h = conv_hint(lt, rt, b.rhs.get());
+        if (h.empty()) h = conv_hint(rt, lt, b.lhs.get());
+        return h;
+    }
+    static std::string mismatch_hint(const Type* want, const Type* got, const Expr* ex) {
+        std::string h = fn_mismatch_hint(want, got);
+        return h.empty() ? conv_hint(want, got, ex) : h;
+    }
     static bool types_compatible(const Type* want, const Type* got) {
         if (!want || !got) return false;
         if (want->is_error || got->is_error) return true;   // already reported (GA-DIAG-03)
@@ -1441,6 +1488,37 @@ struct Checker {
         default: return true;
         }
     }
+    static bool tree_has_bitnot(const Expr& e) {
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e))
+            return u->op == UnaryExpr::Op::BitNot || tree_has_bitnot(*u->operand);
+        if (auto* b = dynamic_cast<const BinExpr*>(&e)) return tree_has_bitnot(*b->lhs) || tree_has_bitnot(*b->rhs);
+        return false;
+    }
+    // GA-DIAG-04: "300 does not fit u8 (u8 holds 0 to 255); ..." with what to write instead.
+    static std::string fit_message(int64_t v, const Type* want, bool bitnot) {
+        const Prim p = want->prim;
+        const bool uns = want->is_uint();
+        int bits = (p == Prim::U8 || p == Prim::I8) ? 8 : (p == Prim::U16 || p == Prim::I16) ? 16 :
+                   (p == Prim::U32 || p == Prim::I32) ? 32 : 64;
+        const std::string t = want->to_string();
+        std::string lo, hi;
+        if (uns) { lo = "0"; hi = bits == 64 ? "18446744073709551615" : std::to_string((1ULL << bits) - 1); }
+        else { lo = std::to_string(-(int64_t(1) << (bits - 1))); hi = std::to_string((int64_t(1) << (bits - 1)) - 1); }
+        std::string m = std::to_string(v) + " does not fit " + t + " (" + t + " holds " + lo + " to " + hi + ")";
+        if (bitnot && uns)
+            m += "; `~` flips all 64 bits of a plain number, so ~0 is -1 here: write " + hi +
+                 " (or `(~0) as " + t + "` to cut it to " + t + ")";
+        else if (v < 0 && uns)
+            m += "; " + t + " has no negative numbers: use " + lo + " or more, or `(" + std::to_string(v) + ") as " + t + "` to wrap on purpose";
+        else if (bits < 64) {
+            const uint64_t mask = (1ULL << bits) - 1;
+            int64_t w = int64_t(uint64_t(v) & mask);
+            if (!uns && (uint64_t(w) >> (bits - 1))) w -= int64_t(1) << bits;
+            m += "; use a value from " + lo + " to " + hi + ", or write `(" + std::to_string(v) + ") as " + t +
+                 "` to wrap it on purpose (gives " + std::to_string(w) + ")";
+        }
+        return m;
+    }
     // `demand_bare`: a lone literal that does not fit is an error too (check_value
     // is a demand; a BinExpr operand is only a hint, its bare literal keeps the old rules).
     void fold_narrow_const(ExprPtr& slot, const Type* want, bool demand_bare = true) {
@@ -1453,9 +1531,9 @@ struct Checker {
         if (!try_eval_const_i64(*slot, v, true)) return;
         if (!int_value_fits(v, want->prim)) {
             if (want->prim == Prim::U64 && !has_op) return;   // a bare literal: adapt_int_lit's rule
-            sema_err(std::to_string(v) + " does not fit " + want->to_string(), slot->loc.line, slot->loc.col);
-        }
-        if (!has_op) return;   // a bare literal that fits: adapt_int_lit does it
+            sema_err(fit_message(v, want, tree_has_bitnot(*slot)), slot->loc.line, slot->loc.col);
+        } else if (!has_op) return;   // a bare literal that fits: adapt_int_lit does it
+        // fits: ONE typed literal; does not fit: the same, so no second "type mismatch" follows
         auto lit = std::make_unique<IntLit>();
         lit->loc = slot->loc; lit->v = v; lit->computed = true; lit->ty = want;
         slot = std::move(lit);
@@ -5190,7 +5268,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             (c->name == "thread_spawn"
                                  ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
                                    "worker and pass extra state through a global"
-                                 : fn_mismatch_hint(want, got)),
+                                 : mismatch_hint(want, got, c->receiver.get())),
                             c->receiver->loc.line, c->receiver->loc.col);
                     check_struct_arg_shape(*c->receiver, want);
                     reject_large_native_aggregate(want, c->receiver->loc);
@@ -5223,7 +5301,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             (c->name == "thread_spawn" && off + i == 0
                                  ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
                                    "worker and pass extra state through a global"
-                                 : fn_mismatch_hint(want, got)),
+                                 : mismatch_hint(want, got, c->args[i].get())),
                             c->args[i]->loc.line, c->args[i]->loc.col);
                     check_struct_arg_shape(*c->args[i], want);
                     reject_large_native_aggregate(want, c->args[i]->loc);
@@ -5386,7 +5464,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         if (!types_compatible(want, got))
                             sema_err("arg " + std::to_string(i+1) + " of '" + c->name +
                                 "': expected " + want->to_string() + ", got " + got->to_string() +
-                                fn_mismatch_hint(want, got),
+                                mismatch_hint(want, got, c->args[i].get()),
                                 c->args[i]->loc.line, c->args[i]->loc.col);
                         check_struct_arg_shape(*c->args[i], want);
                         reject_fixed_array_call_arg(want, *c->args[i]);   // TS3
@@ -5483,9 +5561,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             }
         }
         const bool is_shift_op = (b->op == BinExpr::Op::Shl || b->op == BinExpr::Op::Shr);
-        if (!is_shift_op) fold_narrow_const(b->rhs, lt, false);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
+        if (!is_shift_op) fold_narrow_const(b->rhs, lt, true);   // GA-LANG-06: `a > -1`, `a + 6 * 7`
         const Type* rt = check_expr(*b->rhs, lt); // give rhs a chance to adapt to lhs
-        if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op) && op) fold_narrow_const(b->lhs, rt, false); }
+        if (!is_shift_op) { bool op = false; if (is_untyped_int_const_tree(*b->lhs, op)) fold_narrow_const(b->lhs, rt, true); }
         // re-check a literal lhs with rhs's type so `200.0f * s` (s:f32) adapts lhs to f32,
         // and `500 + u64var` adapts lhs int literal to u64 (docs/spec/TYPE_SYSTEM.md Section 6 literal adaptation).
         // StringLit is included here too so `"prefix: " + report` (literal on
@@ -5624,7 +5702,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     cmp_ok = true;
             }
             if (!cmp_ok)
-                sema_err("comparison requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
+                sema_err("comparison requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
                     b->loc.line, b->loc.col);
             e.ty = &type_bool(); return e.ty;
         }
@@ -5651,7 +5729,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             e.ty = lt; return e.ty;
         }
         if (!lt->same(*rt)) {
-            sema_err("operator requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")",
+            sema_err("operator requires same-type operands (got " + lt->to_string() + " and " + rt->to_string() + ")" + operands_hint(lt, rt, *b),
                 b->loc.line, b->loc.col);
             e.ty = lt; return e.ty;
         }
@@ -5791,7 +5869,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* rt = a->compound ? check_expr(*a->value, lt) : check_value(a->value, lt);
         if (lt && rt && !types_compatible(lt, rt))
             sema_err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
-                fn_mismatch_hint(lt, rt), a->loc.line, a->loc.col);
+                mismatch_hint(lt, rt, a->value.get()), a->loc.line, a->loc.col);
         // GA-SAFE-01b: a const view stored anywhere but a plain local taints / escapes.
         const std::string cv_src = (!a->compound && a->value) ? const_view_source(*a->value) : std::string();
         if (!cv_src.empty() && !(dynamic_cast<Ident*>(a->target.get()) &&
@@ -6183,7 +6261,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     kv.second->loc.line, kv.second->loc.col);
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
-                    ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
+                    ")" + mismatch_hint(want, got, kv.second.get()), kv.second->loc.line, kv.second->loc.col);
         }
         // v1: every field must be explicitly initialized (keeps codegen
         // simple - one store per literal field, no separate zero-fill pass).
@@ -6247,7 +6325,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         el->loc.line, el->loc.col);
                 if (!types_compatible(lelem, got))
                     sema_err("list element type mismatch (expected " + lelem->to_string() +
-                        ", got " + got->to_string() + ")", el->loc.line, el->loc.col);
+                        ", got " + got->to_string() + ")" + mismatch_hint(lelem, got, el.get()), el->loc.line, el->loc.col);
             }
             return e.ty;
         }
@@ -6339,7 +6417,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     el->loc.line, el->loc.col);
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
-                    ", got " + got->to_string() + ")", el->loc.line, el->loc.col);
+                    ", got " + got->to_string() + ")" + mismatch_hint(elem_ty, got, el.get()), el->loc.line, el->loc.col);
         }
         // Bake the declared array/slice Type onto ->ty so codegen knows the
         // shape (fixed-array extent vs. slice {ptr,len}) and the element type.
@@ -6480,7 +6558,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             decl_ty = expected_ty;
             if (!types_compatible(decl_ty, init_ty))
                 sema_err(((tc_tmp && (ls->name[5] == 'e' || ls->name[5] == 'v')) ? "list element type mismatch (" : "let type mismatch (") + decl_ty->to_string() +
-                    " = " + init_ty->to_string() + ")" + fn_mismatch_hint(decl_ty, init_ty),
+                    " = " + init_ty->to_string() + ")" + mismatch_hint(decl_ty, init_ty, ls->init.get()),
                     ls->loc.line, ls->loc.col);
         }
         if (contains_void(decl_ty))
@@ -6517,7 +6595,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             const Type* vt = check_value(rs->value, ret_ty, true);
             if (ret_ty && !types_compatible(ret_ty, vt))
                 sema_err("return type mismatch (got " + vt->to_string() + ", fn returns " + ret_ty->to_string() + ")" +
-                    fn_mismatch_hint(ret_ty, vt), rs->loc.line, rs->loc.col);
+                    mismatch_hint(ret_ty, vt, rs->value.get()), rs->loc.line, rs->loc.col);
             if (is_local_view_value(vt, *rs->value))
                 sema_err("cannot return a slice/view derived from a stack local"
                     + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
@@ -9870,7 +9948,7 @@ SemaResult sema(Program& prog,
             c.report_lambda_env_escape(*g.init, "stored in global '" + g.name + "'");
         if (!Checker::types_compatible(want, got))
             c.sema_err("global initializer type mismatch (" + want->to_string() + " = " +
-                  got->to_string() + ")", g.loc.line, g.loc.col);
+                  got->to_string() + ")" + Checker::mismatch_hint(want, got, g.init.get()), g.loc.line, g.loc.col);
         // RC57 (K2): the load-time initializer bakes a TOP-LEVEL slice global
         // only from an ArrayLit (its elements go to the global's backing
         // region). Any other initializer - a non-empty string literal,
