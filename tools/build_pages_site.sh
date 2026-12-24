@@ -18,6 +18,8 @@
 #   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked, and
 #      its script and stylesheet URLs stamped with ?v=<content hash>. The staged site is a Progressive Web App (manifest,
 #      icons, sw.js with the hash as its version: tools/pwa/); web/console/ itself never registers a worker.
+#   2b. tools/stage_handheld.sh: OUT_DIR/handheld/ (kit.json, and ember_pocket_arkos + runtime.json when the latest release has them and they
+#      match their checksum), for "Export for handheld" in the Share menu. Added after staging: not in the content hash, not precached.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
 #      no CSP (the page loads Google Fonts and its inline handlers are not audited for one). The page and code
 #      files are always revalidated; the stamp (not these headers) keeps a new page from loading cached old scripts
@@ -39,6 +41,9 @@ if [ -d "$root/market/carts" ]; then
   node "$root/tools/market/build_index.cjs" --carts-dir "$root/market/carts" --out "$out/api/v1"
 fi
 
+# "Export for handheld": the launcher kit, and the program from the latest release (left out with a warning when there is none: never fails the build)
+bash "$root/tools/stage_handheld.sh" "$root" "$out"
+
 cat > "$out/_headers" <<'HEADERS'
 /*
   X-Content-Type-Options: nosniff
@@ -55,6 +60,8 @@ cat > "$out/_headers" <<'HEADERS'
 /manifest.webmanifest
   ! Content-Type
   Content-Type: application/manifest+json
+  Cache-Control: public, max-age=0, must-revalidate
+/handheld/*
   Cache-Control: public, max-age=0, must-revalidate
 /api/*
   Access-Control-Allow-Origin: *

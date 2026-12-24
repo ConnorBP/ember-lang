@@ -182,6 +182,11 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { tail -40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; sub_rc=1; }
   grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { tail -20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; sub_rc=1; }
   echo "== cart_share_test: $((SECONDS - t_sh)) s (time is information only)"
+  # handheld_export_test: "Export for handheld" (the zip and its layout, a second export keeps the saves, a damaged program is refused, a hostile kit); node, bash, python3 and unzip
+  t_he=$SECONDS
+  node "$ROOT/console/tests/handheld_export_test.cjs" "$ROOT" > "$LOGDIR/handheld_export.log" 2>&1 || { tail -40 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test failed"; sub_rc=1; }
+  grep -q '^handheld_export_test: PASS$' "$LOGDIR/handheld_export.log" || { tail -20 "$LOGDIR/handheld_export.log"; echo "::error::handheld_export_test printed no PASS line"; sub_rc=1; }
+  echo "== handheld_export_test: $((SECONDS - t_he)) s (time is information only)"
   # my_carts_test: the registry of the visitor's own carts (ids, a broken registry, write order, delete with trash and put back); node only
   node "$ROOT/console/tests/my_carts_test.cjs" "$ROOT" > "$LOGDIR/my_carts.log" 2>&1 || { tail -40 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test failed"; sub_rc=1; }
   grep -q '^my_carts_test: PASS$' "$LOGDIR/my_carts.log" || { tail -20 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test printed no PASS line"; sub_rc=1; }

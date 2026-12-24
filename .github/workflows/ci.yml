@@ -861,6 +861,57 @@ jobs:
       - name: Check that the check can fail
         run: bash tools/ci/test_check_ci_coverage.sh cov_default cov_console
 
+  # ---- Export for handheld: the program for ArkOS / EmuELEC (glibc 2.28), built from this source, and an export started under qemu ----
+  # The same recipe release.yml runs on a tag (that program is what the live site serves): pinned old-glibc sysroot, build, checks, runtime.json.
+  # Here the export is made by the page's own code from a staged site folder, unpacked like an SD card (a second export over it keeps a planted
+  # save), and the program and the launcher of the card are started under qemu-aarch64 on the real SDL 2.0.9 of the sysroot.
+  handheld-export:
+    runs-on: ubuntu-latest
+    # Debian 12 on purpose: the old-glibc toolchain (console/linux/toolchain-aarch64-rk3326-oldglibc.cmake, its libstdc++ shims and the gcc 8
+    # unwinder) was written and run against Debian 12's cross compiler (gcc 12.2); ubuntu-latest has gcc 13 and a glibc 2.39 libstdc++.a.
+    container: debian:bookworm
+    timeout-minutes: 60
+    steps:
+      - name: Install tools (git first, the checkout and git describe need it)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build make g++ g++-aarch64-linux-gnu binutils qemu-user \
+            python3 zip unzip chromium procps
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Host tests of the ArkOS launcher, the package script and the EmuELEC launcher
+        run: |
+          bash tools/arkos/test_arkos.sh
+          bash tools/ans13/test_launcher.sh
+      - name: Export page tests (zip, layout, second export keeps saves, damaged program refused, hostile kit)
+        run: node console/tests/handheld_export_test.cjs .
+      - name: The real page in a browser (Share menu, dialog, zip, damaged program, no program)
+        run: |
+          mkdir -p "$RUNNER_TEMP/handheld_page"
+          HS=/usr/bin/chromium OUT="$RUNNER_TEMP/handheld_page/out" node tools/page_check/handheld_check.mjs .
+      - name: Make the pinned glibc 2.28 sysroot (every package checked against its SHA256)
+        run: bash tools/make_oldglibc_sysroot.sh "$RUNNER_TEMP/sysroot"
+      - name: Build the handheld program
+        run: |
+          bash tools/build_handheld_runtime.sh --sysroot "$RUNNER_TEMP/sysroot" --out "$RUNNER_TEMP/handheld_runtime" \
+            --build-dir build_handheld_runtime --jobs "$(nproc)"
+      - name: Package the ArkOS folder with it
+        run: |
+          bash tools/package_arkos.sh --bin "$RUNNER_TEMP/handheld_runtime/ember_pocket_arkos" --zip "$RUNNER_TEMP/ember-pocket-arkos.zip"
+          unzip -tq "$RUNNER_TEMP/ember-pocket-arkos.zip"
+      - name: Start an export under qemu
+        run: bash tools/arkos/test_export_qemu.sh --sysroot "$RUNNER_TEMP/sysroot" --runtime-dir "$RUNNER_TEMP/handheld_runtime"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handheld-runtime
+          path: |
+            ${{ runner.temp }}/handheld_runtime/ember_pocket_arkos
+            ${{ runner.temp }}/handheld_runtime/runtime.json
+
   # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
