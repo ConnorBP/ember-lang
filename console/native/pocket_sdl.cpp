@@ -569,6 +569,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (use_gl) {
             win = glp.win;
+            // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
+            const char* sc = std::getenv("EMBER_SHADER_CACHE");
+            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
+                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string(), std::string("pocket ") + __DATE__ + " " + __TIME__);
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -859,9 +863,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 }
                 const uint64_t h = uint64_t(uint32_t(ec_shader_info(k, 2))) | (uint64_t(uint32_t(ec_shader_info(k, 3))) << 32);
                 const double t0 = double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency());
+                const int loaded0 = glp.sg.cache_stats().loaded;
                 shade_prog[size_t(k)] = glp.sg.add_program(h, std::string(ec_shader_glsl(k), size_t(ec_shader_glsl_len(k))), names, kinds, err, anames);
                 if (shade_prog[size_t(k)] < 0) { shade_prog[size_t(k)] = -2; break; }
-                if (!opt.quiet) std::printf("SHADER %d compiled on the GPU in %.1f ms (%d bytes of GLSL)\n", k, double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
+                if (!opt.quiet) std::printf("SHADER %d %s in %.1f ms (%d bytes of GLSL)\n", k, glp.sg.cache_stats().loaded > loaded0 ? "loaded from its saved program" : "compiled on the GPU", double(SDL_GetPerformanceCounter()) * 1000.0 / double(SDL_GetPerformanceFrequency()) - t0, ec_shader_glsl_len(k));
             }
             if (shade_prog[size_t(k)] < 0) { err = "shader did not compile"; break; }
             auto& c = calls[size_t(i)];
