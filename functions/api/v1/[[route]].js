@@ -2109,7 +2109,7 @@ async function handleAdminRoute(request, env, url) {
         cursor = res.cursor;
       }
     }
-    // A Worker may make only so many KV calls per request (50 on the free plan): at most 15 keys (a get and maybe a put each)
+    // A Worker may make only a limited number of KV calls per request (the limit depends on the plan): at most 15 keys (a get and maybe a put each)
     // are handled per call, the rest is reported as `truncated` with `next_after`; the admin repeats the call with ?after=<next_after>.
     const truncated = keys.length > LB_ADMIN_MAX_KEYS;
     keys.length = Math.min(keys.length, LB_ADMIN_MAX_KEYS);

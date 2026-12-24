@@ -213,7 +213,8 @@ class ScreenModel {
   void set_level(int n);
   void set_calm(bool on);
   // The cart frames run since the last call (the web loop's `steps`): the clock of the colour guard's budget. Call before draw().
-  void clock(int steps) { guard_.tick(steps); }
+  // A host that never calls it still gets one frame a draw() (see draw()), so the guard cannot hold for ever.
+  void clock(int steps) { guard_.tick(steps); clocked_ = true; }
   ColourGuard& colour_guard() { return guard_; }
   // s = the integer scale, w/h = the canvas size the ladder keys on (CSS px in the web; any consistent unit natively)
   void resize(int s, double w, double h);
@@ -256,6 +257,7 @@ class ScreenModel {
   Sink& sink_;
   Ladder lad_;
   ColourGuard guard_;
+  bool clocked_ = false;                    // clock() was called since the last draw()
   int look_ = kDefaultPreset, floor_ = 0;
   bool calm_ = false;
   int target_ = 100, shown_ = 100;

@@ -27,7 +27,6 @@ Read on 2026-12-24 (W3C pages, fetched, quoted exactly where in quotation marks)
 - Pixel equivalent: a 341 x 256 pixel rectangle on a 1024 x 768 screen "is a good estimate of a 10 degree visual field".
 - Not verified here: the broadcast guidance (Ofcom, Harding test) is said to use about a quarter of the screen and the
   same three flashes a second; the Ofcom text itself was not reached by the search, so no figure from it is used.
-- WCAG 2.0 / Harding's older red formula with `(R - G - B) x 320` was not found in the 2.1 or 2.2 pages and is not used.
 
 A flash is a PAIR of opposing transitions, so "more than three flashes a second" means more than six transitions, that
 is more than six reversals (a reversal = a transition that goes back against the one before it).

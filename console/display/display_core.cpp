@@ -402,6 +402,7 @@ void ScreenModel::context_restored() {
 // ---- Calm: the colour guard (the twin of createColourGuard in web/console/render.js) ----------------------------------------------
 void ColourGuard::reset() {
   primed_ = false; pkOk_ = false; held_ = 0; hAll_ = 0; hRed_ = 0;
+  std::memset(fl_, 0, sizeof fl_);
   for (auto& e : evAll_) e = -1000000;
   for (auto& e : evRed_) e = -1000000;
 }
@@ -530,6 +531,8 @@ void ScreenModel::present(bool advance) {               // advance: a draw() fra
 // Draws only when something changed (spec 7.4): the framebuffer bytes, the level, the prefs or the size; Calm keeps drawing
 // while its slew or gain is moving. Returns true when a frame was presented.
 bool ScreenModel::draw(const uint8_t* fb, int level, const uint8_t* plane) {
+  if (!clocked_) guard_.tick(1);                        // no clock() since the last draw: this call is one cart frame
+  clocked_ = false;
   set_level(level);
   const bool plane_flip = (plane != nullptr) != planeOn_;
   const bool d_plane = plane && plane != lastPlane_ && std::memcmp(lastPlane_, plane, W * H) != 0;   // the C library's compare is far faster than a byte loop

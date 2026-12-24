@@ -1343,6 +1343,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         // long frame's time stayed in `accum` and replayed (with audio queued for it) as fast-forward ticks after the cart recovered.
         backlog_peak_ms = std::max(backlog_peak_ms, accum * 1000.0);
         clamp_backlog(accum, tick_sec);
+        model.clock(steps);   // the cart frames run this turn (also 0): the clock of Calm's colour guard, before any draw() below
         const double perf_draw0 = perf_on ? perf_now_ms() : 0.0;
         f_draw_ms = f_present_ms = 0.0;
 
@@ -1407,7 +1408,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
         // ---- GL: draw the model's frame when something changed, present when anything did ----
         sync_palette();
-        model.clock(steps);                     // the cart frames run: the clock of Calm's colour guard
         {
             const uint8_t* d = ec_display();
             const double ts0 = draw_trace ? tnow() : 0.0;

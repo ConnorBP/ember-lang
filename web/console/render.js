@@ -80,7 +80,7 @@
       // the cart frames run (not display refreshes), presented or not: the clock of the budget
       tick: function (n) { frame += n === undefined ? 1 : n; },
       // a launch, Reset, reboot or Calm on: the next picture is the reference and no history is kept
-      reset: function () { primed = false; resetEvents(); held = 0; pkOk = false; },
+      reset: function () { primed = false; resetEvents(); held = 0; pkOk = false; fl.fill(0); },
       // pal: the 16 shown colours (rgba bytes); fb: 23040 index bytes; plane: the light plane or null; level: the backlight 0..100.
       // true = show it, false = hold the last one back.
       check: function (fb, plane, pal, level) {
@@ -332,6 +332,7 @@
     const palT = new Uint8Array(64), glowT = new Uint8Array(EPD.DEFAULT_GLOW);   // what the cart asked for
     palT.set(pal);
     const lastFb = new Uint8Array(W * H);
+    let clocked = false;                                    // clock() was called since the last draw(): a host that never calls it gets one frame a draw()
     const guard = createColourGuard();                      // Calm: holds back a picture that reverses too much colour
     const lastPlane = new Uint8Array(W * H);                // the light plane (0..100, 255 = ambient) while planeOn
     let planeOn = false;
@@ -345,7 +346,7 @@
     const hist = new Int32Array(16);
     const self = {
       isGL: false, setPalette: setPalette, syncPalette: syncPalette, draw: draw, resize: resize, invalidate: invalidate,
-      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, clock: function (n) { guard.tick(n); }, frame: frame, forgive: forgive,
+      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, clock: function (n) { guard.tick(n); clocked = true; }, frame: frame, forgive: forgive,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get held() { return guard.held; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       get palMoving() { return palMoving(); }, get glow() { return glow; }, get pal() { return pal; },
@@ -659,6 +660,8 @@
     let shadeActive = false;
     const HELD = 2;
     function draw(fb, disp, M) {
+      if (!clocked) guard.tick(1);
+      clocked = false;
       const sd = M ? shadeDraw(M, disp) : false;
       if (sd === HELD) return false;
       if (sd) {                        // a shader frame: always presented, the picture moves with `frame`
